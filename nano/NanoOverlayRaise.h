@@ -20,6 +20,7 @@
 #pragma once
 
 #include <initializer_list>
+#include <string>
 
 namespace android {
 namespace overlayraise {
@@ -42,6 +43,132 @@ inline bool catchUp(bool deferred, bool shown, bool mapAloneUp) { return deferre
 // the parked GPU working set: drawing it would reload it, unfrozen, on the map's first frame.
 inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (waveOn || musicWaves) && !mapAloneUp; }
 
+// How long the menu's fade-in is. Over an app the menu is wanted at once (the owner, 2026-12-28: "Keep the
+// fade in short"); as the home, with the wallpaper behind it, it keeps its slow entrance. setMs:
+// persist.gammaos.nano.overlay.fade_ms, for over an app (kFadeHomeMs gives the look before that back, 0 none).
+constexpr int kFadeOverAppMs = 150;
+constexpr int kFadeHomeMs = 520;
+constexpr int kFadeMostMs = 2000;
+inline int fadeMs(bool overApp, int setMs) {
+    return !overApp ? kFadeHomeMs : setMs < 0 ? kFadeOverAppMs : setMs > kFadeMostMs ? kFadeMostMs : setMs;
+}
+
+// What a raise over an app reads after its picture is up (NanoMenu::overlayListsStep): the lists of games.
+// The Quick Menu shows none of them, and looking the game folders up again took 58 to 94 ms before the first
+// frame of each raise that came over a minute after the last look (RG ARC-D, 2026-12-28). One step in each
+// pass of the loop, once the fade-in is over; all of the rest at once where the lists are about to be used.
+// Recently Played and the app in front are read before the picture, as they were: Close Game needs them.
+class LateLists {
+ public:
+    enum class Step { Edits, Folders, Store, ThemeSet, Collections, Flags, Done };
+    enum class Do { Nothing, Step, All };
+
+    void arm() { step_ = Step::Edits; }   // a raise; also one after a menu closed before they were read
+    bool pending() const { return step_ != Step::Done; }
+    Step step() const { return step_; }
+    // The step ran. more: it has another part.
+    void ran(bool more) {
+        if (pending() && !more) step_ = static_cast<Step>(static_cast<int>(step_) + 1);
+    }
+
+    // What this pass does. framesUp: frames of this raise that are out. fading: the fade-in runs.
+    // needed: something other than the Quick Menu itself shows, or is about to.
+    Do now(bool shown, int framesUp, bool fading, bool needed) const {
+        if (!pending() || !shown) return Do::Nothing;
+        if (needed) return Do::All;
+        return framesUp > 0 && !fading ? Do::Step : Do::Nothing;
+    }
+
+ private:
+    Step step_ = Step::Done;
+};
+
+// The Quick Menu drawn once where nobody sees it, behind the app (NanoMenu::overlayRehearse): its first
+// picture took 28 to 63 ms, a later one about 5. Drawn in parts, for the app's sake and so that a summon
+// never waits for a whole picture: every part goes through the same drawing code, and draws only its share
+// of what is drawn: each text, text measured, icon and rounded ring is a Share. What was drawn or measured
+// in the parts before is in a cache by then, so a part goes the same way up to where the last one stopped.
+class Rehearsal {
+ public:
+    using Clock = long long (*)();           // milliseconds
+    static constexpr int kMostParts = 200;   // a menu whose drawing never ends the same way twice
+
+    bool on() const { return on_; }
+
+    // Part `part`, from 0. budgetMs: new things are begun until it is used up, from this part's first one on
+    // (getting there costs a layout each time, which must not eat the whole part).
+    void begin(int part, Clock clock, int budgetMs) {
+        if (part == 0) next_ = 0;
+        part_ = part;
+        at_ = inside_ = 0;
+        first_ = next_;
+        clock_ = clock;
+        budgetMs_ = budgetMs;
+        full_ = false;
+        on_ = true;
+    }
+
+    // One thing to draw, for as long as it is being drawn; false: not in this part. Outside a rehearsal
+    // always true. What it draws itself with other Shares counts as it.
+    class Share {
+     public:
+        explicit Share(Rehearsal& r) : r_(r), counted_(r.on_), mine_(!r.on_ || r.inside_ > 0 || r.take()) {
+            if (counted_ && mine_) r_.inside_++;
+        }
+        ~Share() {
+            if (counted_ && mine_) r_.inside_--;
+        }
+        Share(const Share&) = delete;
+        Share& operator=(const Share&) = delete;
+        explicit operator bool() const { return mine_; }
+
+     private:
+        Rehearsal& r_;
+        const bool counted_;
+        const bool mine_;
+    };
+
+    // The part is over; true: something is left for another.
+    bool end() {
+        on_ = false;
+        return full_ && part_ + 1 < kMostParts;
+    }
+
+    int drawn() const { return next_; }
+
+ private:
+    // Whether this part draws the next thing: at least one, so every part gets further.
+    bool take() {
+        const int i = at_++;
+        if (i < next_ || full_) return false;
+        if (i == first_) {
+            endMs_ = clock_() + budgetMs_;
+        } else if (clock_() >= endMs_) {
+            full_ = true;
+            return false;
+        }
+        next_ = i + 1;
+        return true;
+    }
+
+    bool on_ = false;
+    bool full_ = false;
+    int part_ = 0;
+    int at_ = 0;           // the thing asked about next, in this part
+    int next_ = 0;         // the first one not drawn yet
+    int first_ = 0;        // next_ when the part began
+    int inside_ = 0;       // Shares being drawn
+    Clock clock_ = nullptr;
+    int budgetMs_ = 0;
+    long long endMs_ = 0;
+};
+
+// A park with the menu built and kept: whether it is rehearsed again. lookSeen: the look it was last drawn in
+// in full ("" never), lookNow: the one the next raise draws (theme, language, size, turn).
+inline bool rehearseAgain(bool built, bool kept, const std::string& lookSeen, const std::string& lookNow) {
+    return built && kept && lookSeen != lookNow;
+}
+
 // The Quick Menu built ahead, behind a running app, where the platform asks for it (the overlay layer
 // seam's appBehind; Linux). There the overlay is a new process at every launch, so every game's first
 // raise was the one that builds the menu: 1.6 to 1.9 s on the RG ARC-D, then 0.4 to 0.7 s until the GPU
@@ -50,6 +177,10 @@ inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (w
 // long, at a low priority; the raise then finds it built, and a raise that comes early builds only what
 // is left. Kept while the app runs as long as the device has the memory (free RAM, not the device's
 // size: the set is about 60 to 100 MB), and given back when it runs short.
+//
+// The small set comes first and always stays (persist.gammaos.nano.raise.small_set; CU-QUICK-RAISE-4): what the
+// Quick Menu's own first picture needs, a few MB beside the wave. It is built with less RAM free than the rest
+// (the other rows' icons, the wave's keyframes, the submenus' text), and only the rest is given back.
 //
 // Nano's home on an ES-DE theme builds the same menu the same way (kHomePace): it draws none of it, and
 // on Linux it is a new process after every game, so its first Quick Menu took over a second (RG ARC-D,
@@ -65,6 +196,7 @@ class Ahead {
     static constexpr long kBuildMb = 300;        // free RAM to start building
     static constexpr long kKeepMb = 200;         // free RAM at a park to keep what is built
     static constexpr long kDropMb = 120;         // below this the set is given back
+    static constexpr long kSmallMb = 150;        // free RAM to start the small set, which is finished then
 
     // What differs at the home. It has settled already when it may build (homeReadyMs).
     struct Pace {
@@ -96,16 +228,24 @@ class Ahead {
     }
 
     // What the parked loop does now. appUp: the app's picture is up. left: something is still to be
-    // built. freeMb() is asked only when a look is due.
+    // built. freeMb() is asked only when a look is due. small: what is to be built next is of the small set;
+    // a Drop is then never meant for it (the caller keeps it).
     template <typename FreeMb>
-    Do next(long long nowMs, bool appUp, bool left, FreeMb freeMb) {
-        if (gone_) return Do::Nothing;
+    Do next(long long nowMs, bool appUp, bool left, FreeMb freeMb, bool small = false) {
+        if (gone_ && !small) return Do::Nothing;
         if (!appUp) {
             readyMs_ = -1;
             return Do::Nothing;
         }
         if (readyMs_ < 0) readyMs_ = nowMs + pace_.settleMs;
         if (nowMs < readyMs_) return Do::Nothing;
+        if (small) {
+            if (!smallBegun_ && nowMs >= ramMs_) {
+                smallBegun_ = freeMb() >= kSmallMb;
+                ramMs_ = smallBegun_ ? 0 : nowMs + kRamCheckKeptMs;   // 0: the rest looks for itself
+            }
+            return smallBegun_ && nowMs >= partMs_ ? Do::Part : Do::Nothing;
+        }
         if (nowMs >= ramMs_) {
             const long mb = freeMb();
             ramMs_ = nowMs + (left && begun_ ? kRamCheckMs : kRamCheckKeptMs);
@@ -132,12 +272,16 @@ class Ahead {
 
     int sliceMs() const { return pace_.sliceMs; }
 
+    // Something is being built, or is about to be: the RAM was not looked at for the rest yet (small: what is
+    // next is of the small set).
+    bool busy(bool left, bool small) const { return left && (small || (!gone_ && (begun_ || ramMs_ == 0))); }
+
     // How long the parked loop may sleep (idleMs: what it sleeps by itself).
-    long long waitMs(long long nowMs, bool left, long long idleMs) const {
+    long long waitMs(long long nowMs, bool left, long long idleMs, bool small = false) const {
         // No picture (the hook went): next() has nothing until it is back, so no waking up for it.
-        if (gone_ || !left || readyMs_ < 0) return idleMs;
+        if ((gone_ && !small) || !left || readyMs_ < 0) return idleMs;
         // Not begun: up in time for the end of the settling, but not again and again while RAM is short.
-        if (!begun_ && nowMs >= readyMs_) return idleMs;
+        if (!(small ? smallBegun_ : begun_) && nowMs >= readyMs_) return idleMs;
         const long long w = (partMs_ > readyMs_ ? partMs_ : readyMs_) - nowMs;
         return w < 1 ? 1 : w < idleMs ? w : idleMs;
     }
@@ -149,7 +293,32 @@ class Ahead {
     long long partMs_ = 0;     // the next slice
     bool begun_ = false;       // there was RAM to build
     bool gone_ = false;        // given back: nothing more until the next park
+    bool smallBegun_ = false;  // there was RAM for the small set
 };
+
+// Whether the app behind a parked overlay has its picture up, where no one tells (Android): it has had focus,
+// the same app all along, for kPictureMs. Focus comes before the first picture, by 1 to 3 s in a big game; the
+// build ahead settles for another kSettleMs after this.
+class FocusedFor {
+ public:
+    static constexpr int kPictureMs = 4000;
+    // app: the package with focus, "" none.
+    bool up(long long nowMs, const std::string& app) {
+        if (app != app_) {
+            app_ = app;
+            sinceMs_ = nowMs;
+        }
+        return !app_.empty() && nowMs - sinceMs_ >= kPictureMs;
+    }
+
+ private:
+    std::string app_;
+    long long sinceMs_ = 0;
+};
+
+// The look draws the Quick Menu over an app without the wave: Minima leaves the picture under it alone and has
+// no glass (an ES-DE home lends its Quick Menu to Minima). The DSi look is not asked about: it stays as it was.
+inline bool lookHasNoWave(bool minima, bool esde, bool lent, bool dsi) { return (minima || esde || lent) && !dsi; }
 
 // When an ES-DE home has stood still long enough to build the menu: a second after its first frame, and
 // 400 ms after the last key or touch, or 3 s where the theme moves by itself (pictures that slide in, a

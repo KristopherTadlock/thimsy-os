@@ -129,7 +129,7 @@ std::string mountData(bool optimizeScan);
 // What a job has to reach.
 enum class Goal {
     Attach,    // a drive came: its image is mounted when that is quick; nothing is made or repaired
-    Port,      // a port starts
+    Port,      // a port starts: also made; where it cannot be, the port starts in the plain folder
     Browser,   // PortMaster starts: also made, and grown when it is nearly full
 };
 const char* toString(Goal g);

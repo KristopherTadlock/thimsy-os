@@ -4,7 +4,7 @@
 #
 #   upstream  <system>/<file>  license=<url>
 #       Keep a game from the GammaOS Next v1.2 ROM pack (checked against the
-#       author's official release).
+#       author's official release). None is taken from there since 2026-12-29 (owner: only firmware comes from GammaOS).
 #   add  <system>/<file>  url=<download>  sha256=<of the file>  [member=<file in archive>]  license=<url>
 #       Download, verify, and add a game.
 #   tree  <system>/<folder>/  url=<download>  sha256=<of the download>  member=<folder in archive>  license=<url>
@@ -24,7 +24,8 @@
 add  gb/Big2Small.gb  url=https://github.com/mdsteele/big2small/releases/download/v1.0.0/big2small.gb  sha256=59c096333f93c12c8eb25a5fcffa2be15001abcd5d20b9a82c2bc2dae7e625b2  license=https://github.com/mdsteele/big2small
 
 # --- Game Boy Color (sameboy): Tobu Tobu Girl Deluxe, Tangram Games. Code MIT, assets CC BY 4.0.
-upstream  gbc/Tobu Tobu Girl Deluxe.gbc  license=https://github.com/SimonLarsen/tobutobugirl-dx/blob/4985d4d282aa43229f250ffa3b0d86998ebd55d3/README.md
+# Its maker has it on itch.io only, which has no lasting address: Homebrew Hub's copy is the same file (2026-12-29).
+add  gbc/Tobu Tobu Girl Deluxe.gbc  url=https://raw.githubusercontent.com/gbdev/database/85f81ef3ab6f5a66ccf4ec2c6457b48026363ef0/entries/tobutobugirldeluxe/tobudx.gb  sha256=0a0e8018dbbc8d7f8cd99f05e7cdc7b4cc9e358ecfe9377ebfb2291a84c6e310  license=https://github.com/SimonLarsen/tobutobugirl-dx/blob/4985d4d282aa43229f250ffa3b0d86998ebd55d3/README.md
 
 # --- Game Boy Advance (mgba): The Hat Chooses the Wizard, Corwin Kuiper and Gwilym Inzani. MPL-2.0; music by Otto Halmén, CC BY 3.0.
 add  gba/The Hat Chooses the Wizard.gba  url=https://github.com/agbrs/agb/releases/download/v0.25.0/examples.zip  sha256=c417f2a110026b3553a9f0f26090b4bbbceeeac1e0c2ebb0f9d786fe2221021b  member=examples/the-hat-chooses-the-wizard.gba  license=https://github.com/agbrs/agb
@@ -68,7 +69,7 @@ add  mastersystem/Gravity Beam Master Gaiden.sms  url=https://www.smspower.org/u
 add  gamegear/Waternet.gg  url=https://github.com/joyrider3774/waternet/releases/download/v1.0/Waternet.Sega.Game.Gear.zip  sha256=ab9f288e2b556263cddd7856deb67269cfe08ac1e6729ca9e44c5e2c19bb1d8c  member=waternet.gg  license=https://github.com/joyrider3774/waternet
 
 # --- Genesis (genesis_plus_gx): Miniplanets REMIX, Javier Degirolmo (Sik). zlib.
-upstream  genesis/Miniplanets REMIX Ver.bin  license=https://github.com/sikthehedgehog/miniplanets
+add  genesis/Miniplanets REMIX Ver.bin  url=https://raw.githubusercontent.com/sikthehedgehog/miniplanets/0ac9c395289cc5d0837c96d45e61a27300e8eebc/Miniplanets%20REMIX%20Ver%20(REV04).bin  sha256=e8aee1b9fedca87b638a7624709d7f6e1a2aff8a5222083346d1cd63963acbe7  license=https://github.com/sikthehedgehog/miniplanets
 
 # --- Sega 32X (picodrive): Dungeons of Noudar 3D, Haroldo O. Pinheiro / Daniel Monteiro. BSD-2-Clause.
 add  sega32x/Dungeons of Noudar 3D.32x  url=https://github.com/haroldo-ok/noudar-32x/releases/download/v0.0.2/noudar.0.0.2.32x.zip  sha256=e162e5b9fc80b1671eaf8c68d886b8fc51601141ed2373b678f9465981875c0d  member=noudar.0.0.2.32x  license=https://github.com/haroldo-ok/noudar-32x

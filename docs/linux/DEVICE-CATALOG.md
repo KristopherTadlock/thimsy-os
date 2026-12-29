@@ -687,7 +687,7 @@ USB and btbcm. From `any.dat` at 20261124 that is 63 files, 4,864,795 bytes.
 Left out: `vntwusb.fw` and `rtlwifi/rtl8712u.bin` (their staging drivers are
 gone from mainline), `mediatek/mt7662u*.bin` (not asked for), ath6k's
 `bdata.bin` (ROCKNIX ships no ath6kl firmware), rtw89 USB adapters (Wi-Fi
-6/7, 20 to 43 MiB) and USB Ethernet (`rtl_nic`).
+6/7, 20 to 43 MiB; the RK3566 kernel has their drivers since CU-DRIVERS-3) and USB Ethernet (`rtl_nic`).
 
 The device groups (each product's full entry is in `hardware.json`):
 

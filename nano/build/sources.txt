@@ -145,6 +145,10 @@ NanoUsbGuard.cpp
 NanoWriteBuffer.cpp
 NanoEmuSync.cpp
 NanoTextWrap.cpp
+NanoFontIndex.cpp
+NanoFontSet.cpp
+NanoFontStream.cpp
+NanoFontWorker.cpp
 NanoPrompt.cpp
 NanoMenuPrompt.cpp
 NanoMenuNdsBanner.cpp
@@ -360,6 +364,12 @@ platform/linux/Volumes.cpp
 platform/linux/display/DrmBuffersGbm.cpp
 platform/linux/display/EglWraps.cpp
 platform/linux/display/PanelOrientation.cpp
+platform/linux/lazy/LazyArchive.cpp
+platform/linux/lazy/LazyCrypto.cpp
+platform/linux/lazy/LazyCurl.cpp
+platform/linux/lazy/LazyImages.cpp
+platform/linux/lazy/LazyLib.cpp
+platform/linux/lazy/LazyMedia.cpp
 platform/linux/media/HwDecode.cpp
 platform/linux/media/HwDecodeFfmpeg.cpp
 platform/linux/media/PrimeFrame.cpp
@@ -502,6 +512,7 @@ test/unit/NanoListMove_test.cpp
 test/unit/NanoLocaleCode_test.cpp
 test/unit/NanoMameProfiles_test.cpp
 test/unit/NanoManual_test.cpp
+test/unit/NanoMenuMemory_test.cpp
 test/unit/NanoMenuUtils_test.cpp
 test/unit/NanoMonitorMode_test.cpp
 test/unit/NanoMonitorPolicy_test.cpp
@@ -532,6 +543,7 @@ test/unit/NanoRescueShm_test.cpp
 test/unit/NanoRescueText_test.cpp
 test/unit/NanoRetroArchCmd_test.cpp
 test/unit/NanoReturnPlace_test.cpp
+test/unit/NanoRomFolders_test.cpp
 test/unit/NanoRomSeed_test.cpp
 test/unit/NanoRumbleRoute_test.cpp
 test/unit/NanoScrapeFetch_test.cpp

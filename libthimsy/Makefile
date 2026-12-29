@@ -95,11 +95,11 @@ $(O)/asan/thimsy-readfile: $(SRC)/tools/thimsy-readfile.cpp $(O)/asan/libthimsy.
 
 $(O)/rel/thimsy-readahead: $(SRC)/tools/thimsy-readahead.cpp | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) -MMD -MP $< -static-libstdc++ -static-libgcc -o $@
+	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) -MMD -MP $< -static-libstdc++ -static-libgcc -o $@
 
 $(O)/asan/thimsy-readahead: $(SRC)/tools/thimsy-readahead.cpp | guard
 	@mkdir -p $(@D)
-	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) -MMD -MP $< -o $@
+	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -MMD -MP $< -o $@
 
 # shade_store_test also links libthimsy-shade's C store reader (the shader hook's), which reads what
 # this library writes (docs/linux/global-shaders.md 6.2), and the shared shader model it includes.

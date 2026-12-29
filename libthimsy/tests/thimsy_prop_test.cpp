@@ -468,7 +468,7 @@ TEST_F(PropTool, BootWithBrokenOrMissingFiles) {
     EXPECT_NE(r.err.find("missing"), std::string::npos);
 }
 
-// OA-35: --defaults (S01props passes thimsy-data's copy of mods/nano-theme.props) stores each
+// OA-35: --defaults (S02props passes thimsy-data's copy of mods/nano-theme.props) stores each
 // persist.* default persist.props lacks, as a choice made in Settings is stored.
 TEST_F(PropTool, BootStoresTheDefaultsPersistPropsLacks) {
     writeBootFiles();

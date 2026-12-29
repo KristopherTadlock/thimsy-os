@@ -27,7 +27,7 @@ set(THIMSY_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "libthimsy's source tree (empty: t
 set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
     "Where Nano's shared headers are (shade/ShadeCompile.h and the others)")
 foreach(_h shade/ShadeCompile.h shade/GlobalShaderModel.h shade/GlobalShaderParams.inc shade/ShadeBundle.h
-           NanoWriteBufferCap.h NanoProxyKey.h NanoLowMem.h NanoKeepRule.h NanoAutoState.h)
+           NanoWriteBufferCap.h NanoProxyKey.h NanoLowMem.h NanoKeepRule.h NanoAutoState.h NanoSwapPlan.h)
     if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
         message(FATAL_ERROR "thimsy-session: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
     endif()
@@ -115,6 +115,8 @@ list(APPEND _core_sources src/core/InputRepeater.cpp)
 list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
 # The drivers a plugged-in USB Wi-Fi stick may load (core/UsbWifi.h).
 list(APPEND _core_sources src/core/UsbWifi.cpp)
+# CU-MEMORY: the swap file's folder and its cover (core/SwapCover.h).
+list(APPEND _core_sources src/core/SwapCover.cpp)
 
 # A static library: Session.cpp's makeModules() call pulls ModuleList.o, which pulls every module.
 add_library(thimsy_session_core STATIC ${_core_sources})
@@ -129,6 +131,14 @@ target_link_libraries(thimsy-session PRIVATE thimsy_session_core)
 include(GNUInstallDirs)
 install(PROGRAMS $<TARGET_FILE:thimsy-session> DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/thimsy RENAME session)
 
+# CU-MEMORY: compressed memory and the swap file (src/swap/main.cpp), started by D15swap, the session's
+# Swap module and rcK.
+set(_swap_sources src/swap/SwapStack.cpp src/swap/RealSwapSys.cpp)
+add_executable(thimsy-swap src/swap/main.cpp ${_swap_sources})
+target_compile_options(thimsy-swap PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(thimsy-swap PRIVATE thimsy_session_core)
+install(PROGRAMS $<TARGET_FILE:thimsy-swap> DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/thimsy RENAME swap)
+
 if(THIMSY_BUILD_TESTS)
     enable_testing()
     # The tests use libthimsy's GoogleTest stand-in (the Makefile's -I libthimsy/testing). Every
@@ -138,7 +148,7 @@ if(THIMSY_BUILD_TESTS)
     list(SORT _test_sources)
     foreach(_src IN LISTS _test_sources)
         get_filename_component(_t "${_src}" NAME_WE)
-        add_executable(${_t} ${_src} ${_core_sources})
+        add_executable(${_t} ${_src} ${_core_sources} ${_swap_sources})
         target_include_directories(${_t} PRIVATE src tests ${THIMSY_NANO_DIR} ${_generated_dir})
         target_compile_options(${_t} PRIVATE -Wall -Wextra -Werror ${_sanitize})
         target_link_options(${_t} PRIVATE ${_sanitize})

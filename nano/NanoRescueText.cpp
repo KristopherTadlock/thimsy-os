@@ -27,6 +27,7 @@
 
 #include "NanoBidi.h"
 #include "NanoCjkFace.h"
+#include "NanoFontStream.h"
 #include "NanoI18n.h"
 #include "NanoLocaleCode.h"
 #include "NanoThaiMarks.h"
@@ -49,20 +50,22 @@ std::vector<Font> fontsFor(const std::string& lang, const FontDirs& dirs) {
 struct Text::Impl {
     struct Face {
         std::vector<uint8_t> data;
+        std::shared_ptr<nanofont::OpenedFont> part;   // instead: it owns the face, and has a language's letters only
         FT_Face face = nullptr;
         int size = 0;
     };
 
     ~Impl() { unload(); }
 
-    // false: no font loaded.
-    bool load(const std::vector<Font>& fonts) {
+    // false: no font loaded. pack: the folder of the fonts' pack, or empty.
+    bool load(const std::vector<Font>& fonts, const std::string& pack) {
         unload();
         if (FT_Init_FreeType(&lib) != 0) {
             lib = nullptr;
             return false;
         }
-        for (const Font& font : fonts) addFace(font);
+        for (const Font& font : fonts)
+            if (pack.empty() || nanocjk::faceIn(font.path, 1) == 0 || !addPart(font, pack)) addFace(font);
         if (faces.empty()) unload();   // no face: no library held either
         return !faces.empty();
     }
@@ -140,17 +143,52 @@ struct Text::Impl {
         return moves;
     }
 
-    // Whether a face has each character of the text: one that none has is drawn as a box.
+    // Whether a face has each character of the text, and its outline is here: one that none has is drawn as a
+    // box, one that is not here not at all.
     bool covers(const std::string& utf8) {
-        for (char32_t cp : nanoraster::decodeUtf8(visual(utf8)))
-            if (std::none_of(faces.begin(), faces.end(),
-                             [cp](const std::unique_ptr<Face>& f) { return FT_Get_Char_Index(f->face, cp) != 0; }))
-                return false;
+        for (char32_t cp : nanoraster::decodeUtf8(visual(utf8))) {
+            const auto f = std::find_if(faces.begin(), faces.end(), [cp](const std::unique_ptr<Face>& face) {
+                return FT_Get_Char_Index(face->face, cp) != 0;
+            });
+            if (f == faces.end()) return false;
+            if ((*f)->part && FT_Load_Char((*f)->face, cp, FT_LOAD_NO_SCALE) != 0) return false;
+        }
         return true;
     }
 
     // The font's size in a line of pxHeight.
     static int emPx(int pxHeight) { return std::max(1, pxHeight * 13 / 16); }
+
+    // The CJK file (18 MB, which would be locked memory): what every letter needs, and the language's letters and
+    // the symbols out of the pack. Every text of the menu is in there (nano/fontpack). false: read the file.
+    bool addPart(const Font& font, const std::string& pack) {
+        using nanofont::PartKind;
+        const auto reader = std::make_shared<nanofont::FileReader>();
+        nanofont::OpenRequest q;
+        q.path = font.path;
+        q.face = font.index;
+        q.pack = pack + "/" + nanofont::kPackName;
+        q.index = nanofont::readIndex(*reader, pack);
+        const int n = q.index ? q.index->fontNamed(font.path) : -1;
+        const PartKind kind = font.index == nanocjk::kKorean ? PartKind::Korean
+                              : font.index == nanocjk::kSimplified ? PartKind::Simplified
+                              : font.index == nanocjk::kTraditional ? PartKind::Traditional : PartKind::Japanese;
+        if (n < 0 || q.index->partOf(n, kind) < 0) return false;
+        nanofont::OpenFailure failure;
+        auto f = std::make_unique<Face>();
+        f->part = nanofont::openFont(reader, q, &failure, nullptr);
+        if (!f->part || f->part->whole() || f->part->ownIndex()) return false;   // not the font of the pack
+        for (const PartKind k : {kind, PartKind::Symbols}) {
+            const int part = q.index->partOf(n, k);
+            bool damaged = false;
+            auto block = part < 0 ? nullptr : nanofont::readPart(*reader, q.pack, q.index->parts()[(size_t)part], &damaged);
+            if (!block && k == kind) return false;
+            f->part->store().add(std::move(block), nanofont::FontStore::Kind::Part, part, 0);
+        }
+        f->face = f->part->face();
+        faces.push_back(std::move(f));
+        return true;
+    }
 
     void addFace(const Font& font) {
         if (font.index < 0) return;
@@ -172,7 +210,8 @@ struct Text::Impl {
     }
 
     void unload() {
-        for (auto& f : faces) FT_Done_Face(f->face);
+        for (auto& f : faces)
+            if (!f->part) FT_Done_Face(f->face);
         faces.clear();
         if (lib) FT_Done_FreeType(lib);
         lib = nullptr;
@@ -215,11 +254,12 @@ Text::Text() : mImpl(std::make_unique<Impl>()) {}
 Text::~Text() = default;
 
 bool Text::load(const std::string& lang, const FontDirs& dirs) {
-    return loadFonts(fontsFor(lang, dirs));
+    const std::string folder = nanofont::kPackFolder;
+    return mFt = mImpl->load(fontsFor(lang, dirs), dirs.xmb.substr(0, dirs.xmb.rfind('/')) + folder.substr(folder.rfind('/')));
 }
 
 bool Text::loadFonts(const std::vector<Font>& fonts) {
-    mFt = mImpl->load(fonts);
+    mFt = mImpl->load(fonts, "");
     return mFt;
 }
 

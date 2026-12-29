@@ -63,6 +63,7 @@ struct DisplayConfig {
     int count = 1;            // displays; the first is the primary
     int rotationDeg = 0;      // the panel's install rotation (sDrmRotationDeg)
     bool pace = true;         // each present waits for the next "vblank" at refreshHz
+    bool lateRing = false;    // the first picture before the ring's other buffers, as Linux asks (NanoDrmRing.h)
 };
 void setDisplayConfig(const DisplayConfig& config);
 DisplayConfig displayConfig();

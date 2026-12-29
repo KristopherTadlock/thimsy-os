@@ -687,7 +687,7 @@ Rules shared by all:
 | The menu buffers | 3 x 1.2 MB at 640x480 ARGB; on the ARC another 3 x 1.2 MB for the linear set, only when path (d) or a game on Cluster0 needs it (2A.3) | CMA on H700 and S922X: the CMA pool must fit them beside the game's buffers (S7) |
 | The hook, in each game | under 1 MB *(guess)* | |
 
-Swap on 1 GB devices is the owner's experiment (OA-69 Q5): a 1 GB swap file against compressed swap in memory, measured in S7. Without swap, `MADV_PAGEOUT` reclaims file-backed pages only.
+Every device has compressed memory, and a swap file on the games drive when memory runs short (CU-MEMORY; OA-69 Q5 was the question). The overlays' own memory stays out of both. Without swap, `MADV_PAGEOUT` reclaims file-backed pages only.
 
 ---
 
@@ -1061,7 +1061,7 @@ This document does not edit `DECISIONS.md`. These entries are for the owner or t
 4. **Q4. Pause the game under the Quick Menu?** On Android it is not paused.
    - *Recommended: not paused, as on Android.* **Answered (OA-69): paused by default while the Quick Menu is open, on Android and Linux; the button map does not pause.** **Revised by OA-71: the button map pauses the game too, on both platforms.** On Linux the pause under either overlay is the hook's gate (2A.5); an SDL game that deadlocks under the gate runs unpaused instead, a listed divergence (5.1). On Android it is each game's lifecycle, or RetroArch's command port (2A.8, OA-72).
 5. **Q5. zram on 1 GB devices (S-14)?**
-   - **Answered (OA-69): an experiment in S7, a 1 GB swap file against compressed swap in memory.**
+   - **Answered (OA-69): an experiment in S7, a 1 GB swap file against compressed swap in memory.** **Decided 2026-12-28: compressed memory first, a swap file on the games drive behind it (CU-MEMORY).**
 6. **Q6. Games the overlay cannot reach** run without it in v1, with the emulator's own menu and the hotkey actions.
    - **Answered (OA-69): as recommended.** With this revision those are the games the hook cannot reach (4.5); Wayland-only and X11-only apps wait for O7.
 7. **Q7. External pads bypass padd in v1.**

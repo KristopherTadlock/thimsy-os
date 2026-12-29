@@ -174,6 +174,8 @@ void Context::unwatchFd(int fd) {
     services().unwatchFd(fd);
 }
 
+bool Context::launchOpen() { return host_->launchOpen(); }
+
 std::string Context::holdNanoForLaunch() {
     if (host_->stopped_) return "the session is stopping";
     if (host_->launchOwner_ != ModuleHost::kNoOwner && host_->launchOwner_ != index_) {
@@ -503,6 +505,25 @@ bool ModuleHost::launchOpen() {
         call(i, "open launch", [&] { open = entries_[i].module->launchOpen(*entries_[i].ctx); });
     }
     return open;
+}
+
+Ms ModuleHost::beforeShutdown() {
+    Ms wait = 0;
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        if (!entries_[i].running) continue;
+        call(i, "before a shutdown",
+             [&] { wait = std::max(wait, entries_[i].module->beforeShutdown(*entries_[i].ctx)); });
+    }
+    return wait;
+}
+
+bool ModuleHost::holdsShutdown() {
+    bool holds = false;
+    for (size_t i = 0; i < entries_.size() && !holds; ++i) {
+        if (!entries_[i].running) continue;
+        call(i, "holds a shutdown", [&] { holds = entries_[i].module->holdsShutdown(*entries_[i].ctx); });
+    }
+    return holds;
 }
 
 std::string ModuleHost::releaseDrive(const std::string& id) {

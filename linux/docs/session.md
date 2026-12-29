@@ -67,16 +67,17 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 |---|---|
 | `version` | `1`. A reader refuses a larger version it does not know. |
 | `volumes` | One entry per partition (or partitionless disk) that is a drive by the policy below, sorted by kernel name. Partitions that are not drives (the eMMC, the boot card's system partitions, a half-made games partition) never appear. |
-| `id` | The drive's id, `<VOLID>` of plan 7.3: the FAT or exFAT serial as `XXXX-XXXX` (upper case, as vold and blkid print it), or an ext4 UUID (lower case, dashed). Empty when the state is `unsupported` or `no_id`. |
-| `state` | `checking` (the filesystem check runs), `mounted`, `ejected` (unmounted by an `eject` request; it stays listed until the card is removed), `check_failed`, `mount_failed`, `unsupported` (no FAT, exFAT or ext4 filesystem), `no_id` (an all-zero or missing serial: plan 7.3 forbids using it), `duplicate` (a clone: another drive has the same id and is the one used, so this one is ignored until that one goes, or its check or mount fails; OA-64 A54, replacing decision 17's refusal of both. The one used is the one attached first; at start, when the drives arrive in name order, the lower slot). Only `mounted` drives may be used. |
+| `id` | The drive's id, `<VOLID>` of plan 7.3: the FAT or exFAT serial as `XXXX-XXXX`, the NTFS serial as 16 hex digits (both upper case, as vold and blkid print them), or an ext4 UUID (lower case, dashed). Empty when the state is `unsupported` or `no_id`. |
+| `state` | `checking` (the filesystem check runs, or an NTFS drive's mount), `mounted`, `ejected` (unmounted by an `eject` request; it stays listed until the card is removed), `check_failed`, `mount_failed`, `unsupported` (no FAT, exFAT, NTFS or ext4 filesystem, or one locked with BitLocker: `error` says so), `no_id` (an all-zero or missing serial: plan 7.3 forbids using it), `duplicate` (a clone: another drive has the same id and is the one used, so this one is ignored until that one goes, or its check or mount fails; OA-64 A54, replacing decision 17's refusal of both. The one used is the one attached first; at start, when the drives arrive in name order, the lower slot). Only `mounted` drives may be used. |
 | `path` | The mount point, `/storage/<id>`. It is a permanent directory on the data partition, made immutable (`chattr +i`) so nothing can be created in it while the drive is out: check `state`, and before writing compare the `st_dev` of `path` with `/storage`'s (plan 7.3). |
 | `media_rw` | The root-side alias, `/mnt/media_rw/<id>`, a symbolic link to `path` while mounted (B.5). |
 | `dev`, `disk`, `partition` | The block device, its disk, and its partition table entry (0 for a partitionless disk). |
-| `fs` | `vfat`, `exfat` or `ext4` (ext2 and ext3 show as `ext4`). |
+| `fs` | `vfat`, `exfat`, `ntfs` or `ext4` (ext2 and ext3 show as `ext4`). |
 | `label` | The filesystem label (exFAT's volume label entry; FAT's root-directory label, else the boot sector's; ext's). Bytes that are no UTF-8 (an ext4 label cut at 16 bytes) are U+FFFD. |
 | `kind` | `sd`, `usb`, `virtio` or `other`. |
 | `boot_disk` | On the card Thimsy booted from. The boot card's `games` partition is the default library drive (decision I44). |
-| `read_only` | The device is read-only (a card's lock switch): mounted `ro`, never checked. Also set when a mounted drive's device turns read-only while it is in (worn-out flash). |
+| `read_only` | The device is read-only (a card's lock switch): mounted `ro`, never checked. Also set when a mounted drive's device turns read-only while it is in (worn-out flash), and for an NTFS drive that Windows left unclean. |
+| `read_only_why` | Only for an NTFS drive that is read-only although the device could be written (CU-DRIVERS-4): `unclean` (it was not removed safely, or Windows still has work to do on it) or `hibernated` (the Windows on it is hibernated). `CardNotice` tells the player, once for each time the drive is put in. |
 | `size_bytes` | The partition's size. |
 | `ownership` | Only for a mounted ext2/3/4 drive that is not read-only (OA-29, below): `nano` (its top folder belongs to `nano`, uid and gid 1000: as it was made, or after `take-ownership`), `idmapped` (an idmapped mount shows the drive's owner as `nano`; the drive itself is unchanged), `needs_decision` (no idmapped mount could be made: the drive is mounted read-only until the user agrees to `take-ownership`; Nano should ask, and send `keep-read-only` if the user declines), `declined` (read-only: the user declined, and the session keeps that per drive id, so Nano does not ask again at each insert; `take-ownership` still works when the user asks for it), `fs_error` (the filesystem went read-only by itself, as ext4's `errors=remount-ro` does: read-only, nothing to ask; `error` says so). |
 | `error` | Present when there is something to say: why a check or mount failed, which drive a duplicate is a clone of, that an eject failed because the drive is busy. |
@@ -169,11 +170,11 @@ listed under System modules.
 | `sys.gammaos.ota.package` | Nano | The update file System Update chose (empty when its path is longer than a key holds; the `update` request then reads `/run/thimsy/update/source`). |
 | `sys.thimsy.update.state` | Nano (`queued`), then `thimsy-update` and the Update module | `queued`, `checking`, `writing`, `verifying`, `ready` (the next boot tries the update), `committing`, or `failed:<reason>` (`linux/docs/update.md` lists the reasons; `crashed` when `thimsy-update` died without writing one). Nano's Preparing screen reads it. |
 | `sys.thimsy.update.progress` | `thimsy-update` | `0` to `100` over writing and reading back, written when the percentage changes. |
-| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot reached Nano's first frame, `rolled-back:<version>` after one that never did; unset otherwise. |
+| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` after one that never was; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
-| `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start, and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
+| `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start and the drivers that load after the menu are in (`late-modules-done`), and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
 | `sys.thimsy.boot.cards_sent` | D10cards | `1` once it has had the kernel announce every drive that was in at boot. |
 | `sys.thimsy.boot.drives_scanned` | session | `1` once the drives that were in are in `/run/thimsy/volumes.json`: after `cards_sent` when the boot card has its games drive, else with `deferred_done` (above). `0` from the session's start until then. |
@@ -189,6 +190,7 @@ listed under System modules.
 | `sys.thimsy.hud.volume.n`, `sys.thimsy.hud.brightness.n` | session | Each kind's step count, written just after its level at every step (parity-08). A step at a limit (Volume Up at 100) rewrites the same level, which the store does not count as a change in another process; the count does, so Nano's bar shows on every press, as Android's does. It goes on from the key's value when the session starts again in the same boot. |
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each 0.5 s power-key hold while Nano or a game is in front: at the home Nano shows Quick Menu > Power; over a game the overlay toggles the Quick Menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
+| `sys.thimsy.power.deep_failed` | session; the `SleepNotice` module | `1` at the start after a deep sleep that did not wake, `told` once Nano has shown the notice for it (Sleep, below). |
 | `sys.thimsy.game.woken` | session | `1` once a wake has lit the screen and let the game run, `0` again just before `sleeping`. thimsy-padd drops a button press over a game while the device sleeps, until this is `1`; `sys.thimsy.power.state` says `awake` later, after Wi-Fi and the shares. A wake kept dark (`PlugWake`) leaves it `0`. |
 | `sys.thimsy.power.held` | session | `1` while the device sleeps without a suspend (`device.json`'s `power.mem_sleep` `none`; Sleep, below), `0` once it wakes. Nano reads it: it takes no input and draws nothing meanwhile. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
@@ -203,11 +205,12 @@ listed under System modules.
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17); cleared as a session starts. With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
 | `persist.thimsy.qr.closed` | session (Launch) | `saved` when RetroArch wrote its state at a power off or restart (the stage's `closed <step> saved`, for a launch whose `sys.thimsy.launch.autosave` is `1` while Quick Resume is on), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4, CU-AUTOSAVE-OFF-2). An older image's `graceful` resumes nothing. Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
 | `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
+| `sys.thimsy.storage.write_failed` | Nano (nanocompat's `setProperty`) | `1` when a `persist.*` key could not be written. The StorageRoom module gives the `storage_full` notice and clears it (CU-DATA-ROOM-6). |
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`, or what the home could not hand over, before its `launch:failed`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
 | `sys.thimsy.launch.picture` | session (Launch), cleared by Nano's Linux Display | `1` once a launch is over: what is on the screen (the launcher's last picture, or "Starting..." of a launch that failed) is for the Nano that comes, which goes on from it. Unset, Nano starts from a black screen and turns off what an earlier program left on a plane over its own (CU-ARCD-19). |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when a power off saves the launch starting now (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`: with `1` the power off closes it with `close save` instead of `close`. Read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). RetroArch's own Auto Save State is not involved (CU-AUTOSAVE-OFF-1). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
-| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile` and CardNotice's `wrong_table`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
+| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice, StorageRoom, SleepNotice and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile`, CardNotice's `wrong_table`, StorageRoom's `storage_low` and `storage_full` and SleepNotice's `deep_sleep_failed`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). The lock key is read only behind the `lock-sounds` marker, which is not installed: Android's Nano mode plays no lock sounds (CU-PARITY-12-2). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
@@ -245,7 +248,9 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    family directory) and the boot disk from `/run/thimsy/bootdisk`, which `S00base` wrote. Reads the
    GPU pack's `/usr/share/thimsy/gpu.json` (`thimsy-gpu-pack`): its `"env"` object (for the swrast
    pack `GALLIUM_DRIVER=softpipe` and `LIBGL_ALWAYS_SOFTWARE=1`) is added to Nano's environment, to
-   every game's, and to the stage's, which its overlay inherits (CU-FIRST-BOOT-3).
+   every game's, and to the stage's, which its overlay inherits (CU-FIRST-BOOT-3). With it goes
+   `MESA_SHADER_CACHE_MAX_SIZE`, `64M`, or `16M` when `/storage` is under 1 GiB (Mesa's own limit is
+   1 GB for each cache folder); the pack's or a definition's own value wins (CU-DATA-ROOM-5).
    Entries whose name is not a shell variable name or whose value is not a string are left out and
    logged; no file, or a bad one, means no GPU environment. Nano's environment also gets
    `ALSA_CARD`: the card `/etc/alsa/conf.d/10-thimsy-default.conf`'s `default` (plug over a dmix) and its control use (`/etc/asound.conf` until CU-REG-BUILD), so
@@ -279,10 +284,11 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
-   (`thimsy-session: nano started` in the kernel log). Nano's output goes to
+   (`thimsy-session: nano started` in the kernel log). Before that it waits for the GPU's driver while
+   `S03modules` still loads it, 3 s at most (`init.md`, "Modules"). Nano's output goes to
    `/run/thimsy/log/nano/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
    step 2, and Nano starts when the charge screen ends (Charge screen, below).
-4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
+4. Starts `thimsy-padd` if `S01padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
 5. Listens for uevents (only `block`, `input`, the node policy's subsystems and the subsystems its
    modules declared; the rest are dropped as they are read), applies the node policy once more (a
@@ -611,9 +617,9 @@ Sleep, Volume or Brightness key is tapped there and does what the device's own k
 
 ### Sleep
 
-In order: `sys.thimsy.power.state=sleeping`; SIGSTOP to the game's process group; Wi-Fi stopped
-(`/etc/init.d/deferred/D30net stop`, when `/run/wpa_supplicant.pid` names a running process);
-every backlight to 0; `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
+In order: `sys.thimsy.power.state=sleeping`; every backlight to 0; SIGSTOP to the game's process
+group; Wi-Fi stopped (`/etc/init.d/deferred/D30net stop`, when `/run/wpa_supplicant.pid` names a
+running process); `sync`; the family hook's `sleep-pre`; `/sys/power/mem_sleep` (`device.json`'s
 `power.mem_sleep`, default `deep`, if the kernel offers it, else `s2idle`); `mem` (else `freeze`)
 into `/sys/power/state`, which returns when the device wakes. Then the reverse: the backlights back;
 the hook's `sleep-post`; SIGCONT to the game; `D30net follow`; `sys.thimsy.power.state=awake`. (`follow`,
@@ -624,9 +630,23 @@ is before them. The family hook is run as `sh /usr/share/thimsy/family/<family>/
 hook or script that is stuck in the kernel, and so survives its SIGKILL, is given up on after 1 s
 more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 
-**`s2idle` on the ARC-D and ARC-S.** Their `device.json` says `"mem_sleep": "s2idle"`: the first ARC-D
-wakes from it (kernel patch 0107, CU-ARCD-SLEEP-2), and `deep` (the RK3566's BL31 turning the rails off)
-has not been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces.
+**A second press before the suspend (CU-ARCD-SLEEP-16), every device.** The screen is dark at once, the
+suspend about 2 s later, mostly Wi-Fi's stop. Just before the suspend the session looks at the power
+key's own device: a press since the screen went off leaves the suspend out and runs the wake
+("sleep: Power was pressed; no suspend"), and its release is no new sleep. The press that asked for the
+sleep is older than that.
+
+**A refused suspend (CU-ARCD-SLEEP-17), every device.** The kernel gives a suspend up when a driver is
+busy or a wake source fires. Until now the screen then came back on and stayed on. The session tries
+again instead, the screen still dark: five tries, 1 s apart, the last of a `deep` sleep in `s2idle`, and
+none after 10 s (`core/SleepPlan.h`'s `afterRefusal`). A press of Power, the lid opened, Nano's wake or a
+change of the outside power ends it. After the last one the screen stays dark: the device goes on as in a
+sleep without a suspend (below, with `sys.thimsy.power.held`), until Power, the lid or a charger wakes it.
+Lit, it would stay so over a game until the battery is empty. session.log names the device that refused.
+
+**Deep or `s2idle` (CU-ARCD-SLEEP-15).** The ARC-D's `device.json` says `"mem_sleep": "deep"` (the
+RK3566's BL31 turns the rails off); the ARC-S's says `s2idle` until an ARC-D has woken from deep. The
+session writes the mode after the hook, whose `deep` it replaces.
 
 **The way back from deep (CU-ARCD-SLEEP-12), every device and image.** In `deep` the firmware has the
 device, and one that hangs there is switched off by hand. So before each deep suspend, as it writes
@@ -634,17 +654,21 @@ device, and one that hangs there is switched off by hand. So before each deep su
 fsynced; `io/DeepSleepGuard.h`) and takes it away after the wake's last step. A session that finds a note
 from an earlier boot sleeps in `s2idle` from then on, whatever `device.json` or the test key says, until
 another image is installed or the file is removed and the device restarted; session.log says so. When
-the battery may have run out in that sleep, it is tried once more first. When the note cannot be written,
-that sleep is an `s2idle`.
+the battery may have run out in that sleep, it is tried once more first, but only on a device that this
+image has woken from deep before: the first such wake leaves the image's name in `deep-sleep-woke` beside
+the note. When the note cannot be written,
+that sleep is an `s2idle`. The start that turns deep off tells the player, once: the session sets
+`sys.thimsy.power.deep_failed` to `1`, and the `SleepNotice` module writes the notice
+`deep_sleep_failed` for the home's first look, for 10 s. When another notice took its place before the home
+was up, it is written again, every 12 s at most, and once Nano has shown it the key is `told`
+(CU-ARCD-SLEEP-18).
 
 **A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
 seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
 in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
 offers it, and the session goes back to its loop. Power wakes it, by a tap or a long press, as do the
 lid, the charger (PlugWake) and Nano's home; the wake is the whole wake above, and the Perf module puts
-the user's clocks back. The screen goes off first here, right after the power state: before a suspend
-it waits for Wi-Fi to stop, about 2 s, and a second tap in that time would wake a device that hears
-every tap. The press that asked for the sleep never wakes it, however late its release is
+the user's clocks back. The press that asked for the sleep never wakes it, however late its release is
 read (`KeyMachine::noteScreenOff`), and for 1 s after the wake a second tap is not a sleep. The volume
 keys do nothing meanwhile, and padd drops a button pressed over the frozen game, which would otherwise
 read it at the wake. Nano runs on too, so `sys.thimsy.power.held` is `1` meanwhile: the home stops in
@@ -687,8 +711,8 @@ relight; the others are still given back. With no backlight device the plan has 
 
 **The doze (W37-screen).** A sleep asked for while `thimsy-nano-scrape` runs does not suspend, as on
 Android, where the scraper's `nano_scrape` wakelock keeps the device up with the screen off. The
-session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, SIGSTOP to the game's
-group, every backlight to 0) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
+session runs the sleep's first steps (`sys.thimsy.power.state=sleeping`, every backlight to 0,
+SIGSTOP to the game's group) and leaves Wi-Fi up. When the scraper exits, the rest of the sleep runs
 (`D30net stop`, `sync`, the hook, `mem_sleep`, `state`) and the full wake follows it. Power, released
 1 s or more after the doze began and with the lid open, wakes it instead: the backlights back, SIGCONT
 to the game, `sys.thimsy.power.state=awake`. So does Power held 0.5 s, while it is still held: Nano is
@@ -1138,11 +1162,25 @@ A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 |---|---|---|
 | vfat | `fsck.fat -a`, only when the boot-sector state bit or FAT[1]'s clean bit says dirty | `utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush,uid=1000,gid=1003,fmask=0002,dmask=0002` |
 | exfat | `fsck.exfat -p`, only when the boot sector's VolumeDirty flag is set (OA-13) | `dirsync,noatime,nodev,nosuid,noexec,uid=1000,gid=1003,fmask=0002,dmask=0002` |
+| ntfs | none: there is no repair program for it here | `errors=remount-ro,windows_names,nocase,iocharset=utf8,dirsync,noatime,nodev,nosuid,noexec,nosymfollow,uid=1000,gid=1003,fmask=0002,dmask=0002`; `ro,` before them for a volume that was left unclean |
 | ext4 | `e2fsck -p`, always | `noatime,nodev,nosuid,noexec,nosymfollow` |
 
 FAT and exFAT keep no owners, so their files look owned by `nano` (OA-27) and group `library`
 (ROOT-ORDERS-2), which the games and the apps are in: files and folders 0775.
 Nothing on the card changes, so Android sees the same card.
+
+NTFS (CU-DRIVERS-4) is treated as exFAT is, with the same owner. The kernel's driver is a module; the
+session runs `modprobe ntfs` for the first such drive. The probe (`io/Blkid.cpp`) reads the volume's flags
+and its journal, and calls a volume unclean unless both say it is not: the driver itself does not look
+whether the journal is open, and empties it. A journal over 256 MB (Windows makes 64 at most) counts as
+unclean too. Nothing is ever forced. The boot card's games drive is exFAT.
+
+The driver writes the whole journal before `mount(2)` returns, and a slow or damaged drive makes that long.
+So a child mounts an NTFS drive (`startNtfsMount`): the drive is `checking` until the child ends, and the
+session goes on with everything else. A mount that ends after its drive was pulled is undone; the same drive
+put in again waits for that. What exFAT has and this driver has not: `dirsync` does nothing, and the mark
+that the volume is in use reaches the drive with the ordinary writeback, up to about 30 s after the first
+write. A drive pulled before that looks clean the next time, and there is no check for it here.
 
 `nosymfollow`: Nano, File Transfer, Syncthing and root follow no symbolic link on a card, so none leads
 them off it (ROOT-ORDERS-2). A launched game or app does follow them, in its own view.
@@ -1216,7 +1254,7 @@ plain folder on the data partition, as before.
 |---|---|
 | Boot | Nothing before Nano's first frame. Then, in a child at low priority: the image a drive has is checked and mounted. None is made, and a drive without one costs one look for the file |
 | PortMaster starts | No image: it is made, and what the plain folder has moves in. Nearly full: it grows. The launch waits meanwhile (`Module::launchFilesReady`), with Nano's start picture on the screen |
-| A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive the port is in the plain folder, and starts there |
+| A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive one is made, as at PortMaster's start, so a port's saves are on the card from its first game on (CU-CARD-FILES-15). With no drive, no room or a step that fails the port starts in the plain folder, without a notice, and no other port tries again while the card stays in |
 | A port or PortMaster has ended | What the image still has in memory is written to the card (`syncfs`, in a child) |
 | "Safely remove" | The image is unmounted first. While a port, PortMaster or a job uses it, the eject is refused with the reason |
 | The card is pulled | The image is detached at once; ports that run lose their files, as games on that card do |
@@ -1299,7 +1337,7 @@ left out (logged) until the session starts again; one that throws is logged and 
 | Request verbs, by prefix (`perf:`, `launch`, `reboot:safe`) | A request the built-in verbs refuse goes to the module with the longest matching prefix. A prefix matches a body equal to it, a body starting with it when it ends in `:`, or a body starting with it and then `:`. Built-ins win: a built-in's bare name, or anything under a built-in that takes an argument (`eject:`), is refused at start and logged. The module answers at once (`ok`, `error:<why>`) or later, through its context. |
 | Uevent subsystems (`drm`, `power_supply`, `extcon`, `udc` ...) | Added to the uevent filter (`io/Netlink.h`); each event of the subsystem goes to the modules that declared it. Events of a subsystem nobody declared are dropped before they are parsed. |
 | Store keys to watch: a key, or a prefix ending in `.` or `*` | The module hears of a change of value (not of a write of the same value, unless a module asked for the key's next write with `Context::hearNextWrite`, as `WriteBuffer` does after a write that failed; a removed key reads empty). Keys in the run directory come through the session's existing watch. `persist.*` keys live in one file, so the session watches that file's directory too, only when some module watches a `persist.*` key, and compares the watched keys after each replace. |
-| Sleep steps: before the suspend or after the wake, at a rank | Put into the sleep plan by rank (`core/SleepPlan.h`'s `sleeprank`: 100 the power state, 200 the game stopped, 300 Wi-Fi, 400 the backlight, 500 sync, 600 the family hook, 700 `mem_sleep`, 800 the suspend; after the wake 200 the backlight, 210 the hook, 300 the game continued, 400 Wi-Fi, 900 the power state). A step runs after the built-in steps of its rank or lower; nothing runs after the suspend or after `sys.thimsy.power.state=awake`. Steps run on the session's thread and keep under a second. |
+| Sleep steps: before the suspend or after the wake, at a rank | Put into the sleep plan by rank (`core/SleepPlan.h`'s `sleeprank`: 100 the power state, 110 the backlight, 200 the game stopped, 300 Wi-Fi, 500 sync, 600 the family hook, 700 `mem_sleep`, 800 the suspend; after the wake 200 the backlight, 210 the hook, 300 the game continued, 400 Wi-Fi, 900 the power state). A step runs after the built-in steps of its rank or lower; nothing runs after the suspend or after `sys.thimsy.power.state=awake`. Steps run on the session's thread and keep under a second. |
 
 **What a module gets** (`Context`): the store, the clock, `sysfs()` and `path()` under `--root`
 (so the same code runs on fake hardware), `device.json` and the family, `tool()` and `spawn()` (its
@@ -1465,7 +1503,9 @@ interface: the built-in one while there is one, else the stick (`init.md`, `D30n
 |---|---|---|
 | `persist.thimsy.power.saver` | Perf | Battery Saver (Android's global `low_power`, SEAM-SYS's alias): `1` runs `perf-powersave` whatever the mode; `0` gives the mode back. Refused (written back to `0`) while a charger is online, as Android's PowerManagerService refuses it while powered. |
 | `persist.thimsy.time.ntp` | Clock | Set via Internet (Android's `auto_time`): `0` runs `D40time stop`, anything else `D40time start`. One run at a time; the newest switch wins. |
-| `persist.gammaos.swap.size_mb` | Swap | Virtual Memory: runs `D15swap start`, once more if the key changed during a run. |
+| `persist.gammaos.swap.size_mb` | Swap | Virtual Memory: `0` is Off, no file on the card; anything else, also unset or a size from before, is Automatic. |
+| `persist.thimsy.swap.card` | Swap | `1`: the card may be used without the image's marker, for a test. |
+| `sys.thimsy.swap.ready` | Swap | `1` from `D15swap`: compressed memory is there. |
 | `persist.gammaos.fan_mode` | Fan | Fan Speed (below). |
 | `persist.gammaos.nano.system_name` | SystemName | System Name (W40-C9, below): the host name and the Bluetooth name. |
 | `persist.thimsy.bluetooth.enabled`, `sys.thimsy.btagent.ready` | SystemName | Turned to `1`: the Bluetooth name is asked for again. |
@@ -1481,7 +1521,7 @@ interface: the built-in one while there is one, else the stick (`init.md`, `D30n
 | `persist.thimsy.power.saver` | Perf | `0` when a charger comes online, or when the saver is turned on while one is. |
 | `sys.thimsy.safe_mode` | SafeMode | `1` for the boot after `reboot:safe` (Shared runtime keys, above). |
 | `persist.thimsy.safe_mode_next` | SafeMode | `1` until the next start, which clears it. |
-| `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap` (the Swap module runs it) | The swap in use (MB) and `on`, `off` or `error:<why>`. |
+| `sys.thimsy.swap.size_mb`, `sys.thimsy.swap.state` | `D15swap`, then Swap | The file's size (MB, 0 for none) and `memory`, `card`, `off` or `error:<why>`. |
 | `sys.thimsy.system.name` | SystemName | The name the device goes by: System Name, else `ro.product.model`, else `Thimsy`. |
 | `sys.thimsy.wbuf.applied` | WriteBuffer | The size last written to both files, or `error:<size>` when a write failed. |
 
@@ -1506,12 +1546,7 @@ mode are left as they are (CU-ARCD-JOEY64-4).
 is on, the RTC is written from the system clock when the session stops (at power-off), so the time
 ntpd kept survives a power cycle.
 
-**Swap.** `D15swap` (deferred, after `D10cards`) makes `/storage/.config/thimsy/root/swapfile` on the data
-partition (ext4, `fallocate`, `mkswap`, `swapon`) at the size the key asks, or at what the partition
-can spare: a quarter of it (at least 64 MiB) stays free, in steps of 64 MiB, and under 64 MiB is no
-swap. An unchanged size is only turned on again. `0` turns it off and deletes it; `rcK`'s
-`D15swap stop` turns it off before `/storage` is unmounted. One run at a time (`flock` on
-`/run/thimsy/swap.lock`). A kernel without swap reports `error:the kernel has no swap`.
+**Swap.** Compressed memory and the swap file on the games drive: the section of that name, below.
 
 **Fan Speed (Fan).** Only on a device whose `device.json` has a `fan` block
 (`linux/schema/device.d/fan.schema.json`; `Cap::Fan` is `ro.thimsy.device.fan`). `off` sets the PWM
@@ -1575,6 +1610,15 @@ The home shows that notice though it finds it at its first look (as `launch_fail
 `nanoprompt::shownAtStart`), so a slow start, or a Nano that ends before the look, does not lose it. A
 session that starts again after Nano's first frame does not repeat it. Written, uncompiled.
 
+**Internal storage that runs out of room (StorageRoom; CU-DATA-ROOM-6).** At the session's start, every
+60 s and 5 s after a launch ended, `statvfs` on `/storage`. Less free than 5 %, at most 500 MB and at least
+16 MiB: the `storage_low` notice. 1 MiB or less, or a setting that could not be saved
+(`sys.thimsy.storage.write_failed`): `storage_full`. Free is `f_bavail`, what games and apps can take. Each is
+given once, and again only after one and a half times the low limit was free in between; what was given is in
+`/run/thimsy/session/storage-room-told`. While a game runs nothing is said; the look after its end says it.
+Nothing on a boot whose `/storage` is a tmpfs. On a full disk `toast.json` cannot be made anew, so
+`writeNanoNotice` then writes into the one that is there.
+
 **A card that shows nothing because of its partition table (CardNotice).** The kernel can show the
 partitions of an earlier use of a card (an old GPT behind another system's MBR image); the session mounts
 none of them (REFACTORING-197). `volumes.json` names such a disk in `wrong_table`: at least one of its
@@ -1588,6 +1632,75 @@ Formatting the partition alone does not cure such a card, as the old GPT stays a
 new partition table (GParted: Create Partition Table; Windows: `diskpart`, `clean`), after its files are
 copied off. A drive that is damaged, unsupported or held has no notice; `volumes.json` has its `error`.
 Written, uncompiled.
+
+### Compressed memory and the swap file
+
+DECISIONS.md CU-MEMORY has the reasons. The parts:
+
+| Part | Does |
+|---|---|
+| `nano/NanoSwapPlan.h` | the arithmetic: sizes, marks, ages, times; no system calls, for both systems |
+| `/usr/libexec/thimsy/swap` (thimsy-swap, `src/swap/`) | every change to the kernel's devices, one verb a run, one run at a time (`flock` on `/run/thimsy-swap/lock`) |
+| `D15swap` | after the menu: the modules, `swap start`, then `sys.thimsy.swap.ready=1` |
+| the Swap module | when: the looks at the free memory, the drive, the setting, sleep, eject |
+| `rcK` | `swap off` after the last program has gone, 20 s at most |
+
+What is on what:
+
+```
+/dev/zram0                    the swap area, as large as the memory; lz4
+  -> thimsy-swap              dm-crypt, a key nobody keeps
+    -> thimsy-swap-room       the file's part, then "error"
+      -> /dev/loopN           direct I/O, blocks of 4 KiB, goes with its last user
+        -> .thimsy-swap/pages on the games drive
+```
+
+thimsy-swap's verbs: `start`; `place DRIVE` (the folder and its cover, no file yet); `write BUDGET URGENT AGES`
+(old pages to the card until there is enough free memory, 60 s at most; it makes the file and lets it grow);
+`trim` and `trim short` (cut off what is not in use); `fold` (read everything back, start again without a file
+and with a new key); `release` (as `fold`, then take the cover and the folder away, for an eject); `off`;
+`status`. Each prints one line, which is also in `/run/thimsy-swap/result`:
+
+```
+ok|error state=off|memory|card backing=0|1 size= file= used= stored= mem= wrote= [why=<text to the end>]
+```
+
+`backing=0` is compressed memory alone: the kernel lacks what the card needs, and `why` says what. Bytes:
+`size` the area, `file` the file, `used` its blocks with a page, `stored` all that is swapped, `mem` what
+compressed memory takes, `wrote` this run's.
+
+*Growing* is: blocks for the file, the loop device's new size, a new table for `thimsy-swap-room`, one
+suspend and resume of that device. *Shrinking* is the table first. `/run/thimsy-swap/state` has the highest
+block that may be in use, noted before each write, so a run that was killed anywhere leaves something the
+next one can mend. The kernel takes the lowest free block, so what was not reached need not be asked for.
+On a kernel before 6.16, or one that keeps no ages, thimsy-swap uses what there is (`idle` marks); it finds
+that out by trying.
+
+*The cover.* An empty tmpfs (0555 to nobody) lies over the folder, mounted once in the main system. Every
+launch's, Syncthing's and USB slot's view of a drive is a copy with the mounts on it, and follows the drive
+(`io/LaunchViews.h`): the cover is on it whenever it comes, and leaves with it, so a drive can be ejected
+under a program. Before thimsy-swap makes a file it reads every mount namespace's `mountinfo` and every
+process's working folder, root and open files; one way to the folder without the cover, and there is no file.
+
+*An eject.* The Swap module's part runs before the Usb module's (they run by name). `release` needs the
+memory for what is on the card; with a program open and a file there the answer is an error, and the drive
+stays.
+
+*When a job goes wrong.* Its reason is in `sys.thimsy.swap.state` and it is tried again after 5 minutes. A job
+that ended without a line is followed by `status`, and an area that is not in use any more (`state=off`: the
+read-back worked and the new start did not) by `start`, at the next look. A job that a launch or a sleep
+ended is no failure.
+
+*Sleep.* The step `swap-rest` (rank 460) ends a run and waits 3 s for it. Nothing is read back.
+
+*The marker.* The card is used where `/usr/share/thimsy/features/swap` exists or
+`persist.thimsy.swap.card` is `1`; the image has no marker yet (TODO.md, "CU-MEMORY").
+
+*In memory for good:* the session and `thimsy-padd` lock theirs as it is used (`mlockall`, `MCL_ONFAULT`).
+After a wake the session unlocks and locks again, so what was read in for the sleep, a few MB, stays too.
+A launch's `stage` group, with the overlays, has `memory.swap.max=0`.
+
+*Test in a virtual machine:* `linux/tests/qemu/swap_guest.py` (its head says how).
 
 ### Shader preload (`ShaderPreload`, SHADER-PKG)
 
@@ -1723,13 +1836,18 @@ uncompiled (OA-36).
   `sys.thimsy.update.state=checking`; `thimsy-update` writes the rest. A child that exits without
   `ready` or a `failed:` state of its own leaves `failed:crashed`.
 - **A doze while it writes:** its doze reason is "a system update is being written", so a sleep
-  turns the screen off and keeps writing.
+  turns the screen off and keeps writing. The settle or commit below holds a sleep the same way
+  ("a system update is being settled").
 - **Once the menu shows** (`sys.thimsy.nano.menu_shown`), once per session (also when the session
-  starts again after it), and never without it: on a trial
-  boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) `thimsy-update commit`
-  makes the new system the card's; on any other boot `thimsy-update settle` clears a trial that
-  failed or never started and writes `sys.thimsy.update.result`. While either runs, `update` is
-  refused with `failed:busy`.
+  starts again after it), and never without it: on a boot that is no trial `thimsy-update settle`
+  clears a trial that failed or never started and writes `sys.thimsy.update.result`. On a trial
+  boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) the module looks once a
+  second for the marks of rcD (`deferred-done`) and of the late drivers (`late-modules-done`, when there
+  is a `late-modules`), lets 10 s more pass, and only then `thimsy-update commit` makes the new
+  system the card's. While either runs, `update` is refused with `failed:busy`.
+- **A power-off or reboot** that begins after those marks commits at once and waits for it (at most
+  10 s; `Module::beforeShutdown` and `holdsShutdown`, which `Session::power` asks). Before the marks
+  the trial stays one, and so does it at the 12 s hold's forced power-off.
 - **Refusals write a reason.** A path that is not an update file under `/storage`, or a missing
   file, writes `failed:nofile`, so Nano's Preparing screen says so at once instead of waiting out
   its 20 s `queued` timeout. Only a request while an apply runs leaves the state alone.
@@ -1908,8 +2026,8 @@ gone. A compile that a crashed session left is killed at the next start, through
   looked at every second and it is killed past the same limit. shaderc's own `--max-mem`
   (`RLIMIT_DATA`) is there in both cases.
 - Killed after 60 s (`cgroup.kill`, its processes and its process group).
-- nice 10, idle I/O, `oom_score_adj` 500, and `SCHED_IDLE` whenever a game runs (at the start, then
-  every second, every thread).
+- nice 10, idle I/O, `oom_score_adj` 500, and whenever a game runs `SCHED_IDLE` for every thread and nice 19
+  for its session (at the start, then every second); without a game the session is at 10 again.
 - As Nano's user (`io/Privileges.h`): uid 0 with every capability
   dropped, `SECBIT_NOROOT` and `no_new_privs` until OA-27's switch, then nano (1000:1000), with
   `/run/thimsy/shaderc` given to nano. The child joins the cgroup as root, then drops, then opens the
@@ -1923,6 +2041,24 @@ directory's `thimsy-shaderc` as the session's user, without joining the cgroup o
 | Verb | Does | Answer |
 |---|---|---|
 | `wake` | Ends a doze with the screen on, as Power does (The docked doze, above). padd sends it for a controller's button while `sys.thimsy.dock.idle` is `1` (under a game, and at the home unless Nano's own sleep loop reads the buttons); Nano's `sys.gammaos.nano.dowake=1` sends it at the home. Awake, nothing. | `ok`; `error:wake takes no argument` |
+
+## Background work gives way (CU-KERNEL-CLEAN-3)
+
+The kernel shares a core between sessions (`setsid`) first and looks at `nice` only inside one, so a niced
+program in a session of its own kept a whole session's share. `io/Proc.cpp` therefore gives the new session
+the program's nice value too (`/proc/self/autogroup`, `libthimsy`'s `thimsy/session_weight.h`), before the
+child drops root's rights. At nice 10 a session weighs 110 against a game's 1024, at 19 it is 15; with a core
+to spare it runs as fast as before.
+
+| Program | Its session |
+|---|---|
+| Syncthing, the scraper, a button action's command (`pad-shell`) | 10 |
+| the mount of a drive's ports image after it came | 10, and 0 once a launch waits for it (written every 200 ms until the mount ends) |
+| `thimsy-shaderc` | 10, and 19 while a game runs |
+
+A program that calls `setsid` itself starts a session at 0 again; none of these does, but a button action's
+command may. A new background job needs only `SpawnSpec::nice` (and `newSession`, the default). One that
+something comes to wait for is raised with `setSessionNice(pid, 0)`.
 
 ## Wired network (`Wired`, CU-FIRST-BOOT-9 to 12)
 
@@ -2173,10 +2309,11 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/wrong-table-told` | the disks CardNotice has told of, a line each: a respawned session does not tell again |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |
-| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage, CardNotice and Launch modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
+| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage, CardNotice, StorageRoom, SleepNotice and Launch modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
 | `/usr/share/thimsy/sounds/charging.wav` | read: the Sounds module's charging sound (AOSP `android-15.0.0_r1`, `ATTRIBUTION.md` there; parity-12), not while the charge screen shows (CU-PARITY-12-4). No `lock.wav` or `unlock.wav` ships (CU-PARITY-12-2) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
-| `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |
+| `/run/thimsy-swap/` (0700) | thimsy-swap's: `lock`, `state` (the drive, the file, the highest block), `result` (its last line) |
+| `<games drive>/.thimsy-swap/pages` | the swap file, encrypted; hidden, under a cover, deleted at every start and shutdown |
 | `/run/thimsy/session/stage` | a private bind of itself, made before Nano starts; ext2/3/4 drives are mounted at `stage/<dev>` before they move to `/storage/<id>` (Drives) |
 | `/run/thimsy/log/session.log` | its own log (the modules' lines start with the module's name); `padd.log`, `scrape.log`, `fsck.log`, `deferred.log`, `session-tools.log` for the programs it starts (a module's programs log to `session-tools.log` unless it names a file); Nano's own output is `log/nano/nano.log` |
 | `/dev/kmsg` | markers: `thimsy-session: started`, `nano started`, `nano exited`, `deferred services starting`, `doze`, `sleep`, `awake`, `poweroff requested`; a launch's `Launch: launch <n>: stage <pid> ...`, `Launch: launch <n>: game <pid> ...`, `Launch: launch <n> ended` |
@@ -2211,7 +2348,7 @@ as libthimsy's Makefile, and runs:
   partitions with and without the games name, a second card with a `data` partition, the eMMC, two
   cards with one serial, an ext4 drive's ownership, the `take-ownership` and `keep-read-only`
   requests, mountinfo's superblock options), the supervisor's
-  back-off, the request parser, the jail plan, Blkid on exFAT, FAT16, FAT32, ext4, GPT and MBR images
+  back-off, the request parser, the jail plan, Blkid on exFAT, FAT16, FAT32, NTFS, BitLocker, ext4, GPT and MBR images
   built in the test, and the ext2/3/4 mount sequences for Nano (`idmap_test.cpp`: staging, the owner
   check, the idmapped mount and each failure's read-only fallback, a superblock gone read-only,
   taking the top folder, `nosuid` and `nodev` on every mount, the staging point made only before
@@ -2243,7 +2380,7 @@ as libthimsy's Makefile, and runs:
   modules the build has: the sorted list in the log, unclaimed verbs keeping the built-in errors,
   a uevent of a subsystem nobody declared dropped. `SystemModules` and `SafeModeBoot` run
   SESSION-SYS's verbs and keys on the real binary (a hook that logs its actions, stand-ins for
-  `D40time` and `D15swap`, a fake hwmon and thermal zone, a charger's `power_supply` uevent). `SessionPower` checks the low-battery notice at
+  `D40time` and thimsy-swap, a fake hwmon and thermal zone, a charger's `power_supply` uevent). `SessionPower` checks the low-battery notice at
   start, the volume mirror, function + Volume over a game, and a 7 s Power hold closing the game
   before `poweroff` (it holds the key 7 s). `AudioCardFollows` checks that
   `sys.thimsy.audio.card` follows Audio Output, the dock and a drm uevent with no Nano restart, and

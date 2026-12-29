@@ -146,7 +146,7 @@ void cardRefused(Base* b, const std::string& key, bool haveBase);
 // a file still to be filled again on a side that was found empty, as never synced, but known to be the user's.
 bool recordCounts(const State& s, int64_t card);
 
-// A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
+// A card volume id as Android names it (XXXX-XXXX, an NTFS drive's 16 hex digits, 32 of them, or a UUID's 8-4-4-4-12 as the
 // Cube names its card: 00000000-0000-0000-0000-000000000001).
 bool isVolumeId(const std::string& s);
 

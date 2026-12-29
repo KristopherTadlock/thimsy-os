@@ -33,6 +33,7 @@ class FakeCapabilities : public nanoplat::Capabilities {
         // The firmware's answers (platform/firmware/Capabilities.cpp).
         for (bool& a : answers_) a = true;
         answers_[static_cast<int>(nanoplat::Cap::ShaderStatusEveryCustomType)] = false;
+        answers_[static_cast<int>(nanoplat::Cap::SwapAutomatic)] = false;
         for (const auto& a : answers) {
             const int i = static_cast<int>(a.first);
             if (i >= 0 && i < kCapCount) answers_[i] = a.second;
@@ -95,6 +96,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::NetworkSharesFuse: return "NetworkSharesFuse";
     case Cap::Syncthing: return "Syncthing";
     case Cap::Swap: return "Swap";
+    case Cap::SwapAutomatic: return "SwapAutomatic";
     case Cap::SpeakerEq: return "SpeakerEq";
     case Cap::AirplaneMode: return "AirplaneMode";
     case Cap::WebBrowser: return "WebBrowser";
@@ -130,6 +132,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::WirelessDebugging: return "WirelessDebugging";
     case Cap::Wifi: return "Wifi";
     case Cap::Bluetooth: return "Bluetooth";
+    case Cap::EmulatorFilesMove: return "EmulatorFilesMove";
     case Cap::Count: return "";
     }
     return "";

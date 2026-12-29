@@ -67,6 +67,7 @@ inline int ndsFitRowsFor(int w, int h) { return (int)((kNdsListBot - kNdsListTop
 void NanoMenu::gsearchOpen() {
     if (minimaAppGridActive() && !ndsInModal()) { minimaAppGridOpenSearch(); return; }   // Minima Applications: its own search bar
     if (mLaunchPending) cancelPendingLaunch();   // a launch that waits would press A in the search
+    overlayListsNow("the search");   // its home shows the favourites
     mGSearchQuery.clear();
     mGSearchBuiltQuery.clear();
     mGSearchOnBar = true;
@@ -1230,7 +1231,7 @@ void NanoMenu::returnPlaceReadProp() {
     property_get("sys.gammaos.nano.return_game", v, "");
     if (!v[0]) return;
     if (nanoreturnplace::takesProperty(
-                mOverlayMode, nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked))
+                mOverlayMode, nanoseam::overlaylayer::endsWithApp()))
         property_set("sys.gammaos.nano.return_game", "");
     if (mEsdeTheme || mNdsTheme) return;
     mReturnWant = v;

@@ -99,6 +99,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <android/hardware/light/2.0/ILight.h>
 
 #include "NanoMenu.h"
+#include "NanoFontSet.h"   // nextMs: when the idle home draws for a text that waits for its letters
 #include "NanoDisplayTargetSf.h"
 #include "NanoScreenCal.h"
 #include "NanoScreenChoice.h"   // the old Controller Screen setting, cleared at boot
@@ -224,6 +225,7 @@ NanoMenu::NanoMenu()
     srand(elapsedRealtime());
     memset(mParticles, 0, sizeof(mParticles));
     memset(mFtFaces, 0, sizeof(mFtFaces));
+    std::fill(std::begin(mFtFont), std::end(mFtFont), -1);
     // Seed the idle-fps input stamp with "now": uptimeMillis() is system-wide,
     // and nano respawns constantly (the DRM home exits on every game launch),
     // so a fresh process must not inherit the whole boot uptime as "idle" and
@@ -1490,8 +1492,9 @@ bool NanoMenu::threadLoop() {
     // large buffers concurrently during startup).
     mallopt(M_CACHE_COUNT_MAX, 0);
     mallopt(M_PURGE_ALL, 0);
-    // MCL_CURRENT | MCL_FUTURE: keep EVERY mapping (fonts, glyph atlases, textures)
-    // pinned resident. This is REQUIRED on this EROFS/loop panel: dropping
+    // MCL_CURRENT | MCL_FUTURE: keep EVERY mapping (what is held of the fonts, glyph atlases, textures)
+    // pinned resident. (The fonts are no mappings any more: Nano reads what it needs of them into its own
+    // memory, on a thread, so no letter faults one back in: NanoFontSet.h.) This is REQUIRED on this EROFS/loop panel: dropping
     // MCL_FUTURE left the fonts reclaimable, so every on-screen-keyboard open then
     // demand-faulted font glyph pages back off the lz4-compressed system image,
     // and that decompress thrashed/OOMed (kernel panic in minimal boot, OOM-kill
@@ -1507,14 +1510,25 @@ bool NanoMenu::threadLoop() {
     gHomePagesLocked = true;   // but for the lock on a thread below: true once that is through
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
+    } else if (mOverlayMode && overlayLockCapMb() > 0) {
+        // It would read in every mapped page only for the first park to let go of it, and all of it would count
+        // as used: this overlay locks what its menu draws from, behind the app (overlayMemoryTick).
+        mOverlayPagesLocked = false;
+        ALOGI("NanoMenu: no mlockall: the Quick Menu's own memory is locked behind the app");
     } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
         gHomePagesLocked = false;
+        nanopagelock::Calls calls;
+        const auto lock = calls.lock;
+        calls.lock = [lock] {
+            nanoplat::get().boot->loadBeforeLateLock();
+            return lock();
+        };
         const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
             gHomePagesLocked = true;
             FrameFlag::nudge();   // an idle home may build its menu now (homeAheadTick)
             if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
             else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
-        });
+        }, calls);
         if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
         else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
         if (rc != 0) gHomePagesLocked = true;
@@ -2792,7 +2806,7 @@ bool NanoMenu::threadLoop() {
                 // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                 // thrash. overlayGpuUnpark rebuilds it before the next raise.
                 if (!mOverlayGpuParked) overlayGpuPark();
-                overlayAheadTick();   // the menu built behind the app, for its first raise (Linux)
+                overlayAheadTick();   // the menu built behind the app, for its first raise
                 // Show Touches / Pointer Location's settings (parity-13): parked, idleSleepTick does not run,
                 // so a row changed at the home or in an earlier Quick Menu is read here (once a second;
                 // nothing where Nano does not draw them, as on Android).
@@ -3168,7 +3182,9 @@ bool NanoMenu::threadLoop() {
                     // instant show_overlay changes. We rely on the wait's out-param for
                     // the serial because this bionic does not export
                     // __system_property_serial.
-                    struct timespec to = { 0, 250000000 };  // 250ms safety re-poll
+                    // The menu built behind the app shortens it, to its next part.
+                    const int64_t waitMs = std::min<int64_t>(hudWaitMs, 250);   // 250ms safety re-poll
+                    struct timespec to = { 0, (long)waitMs * 1000000L };
                     __system_property_wait(sShowPi, sShowSerial, &sShowSerial, &to);
                 } else {
                     usleep(100000);  // prop not created yet; poll at 10Hz until it appears
@@ -3851,7 +3867,8 @@ bool NanoMenu::threadLoop() {
             const bool polling = ndsSettled && frameTicksPending();
             const bool renderAsked = (FrameFlag::renderWants() || polling) && redrawDue;
             const uint32_t seenSeq = FrameFlag::seq();
-            const bool changed = sNdsLastDrawMs == 0 || forced || seenSeq != mDrawnSeq || settling || renderAsked
+            const int64_t fontsDueMs = mFonts ? mFonts->nextMs() : INT64_MAX;   // a letter waited for long enough
+            const bool changed = sNdsLastDrawMs == 0 || forced || nowMs >= fontsDueMs || seenSeq != mDrawnSeq || settling || renderAsked
                                  || clockKey != mDrawnClockKey || statusSig != mDrawnStatusSig;
             if (ndsSettled && !changed) {
                 ndsIdleSkip = true;
@@ -3884,7 +3901,10 @@ bool NanoMenu::threadLoop() {
                 if (!mStorageReady) waitMs = std::min<int64_t>(waitMs, 100);   // its poll
                 if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
                     waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
+                waitMs = std::min(waitMs, std::max<int64_t>(1, fontsDueMs - nowMs));
                 waitMs = homeAheadWaitMs(waitMs);
+                if (mLatePrograms.pending() || mIconTextures.late.pending())   // lateStartTick, a turn each
+                    waitMs = std::min<int64_t>(waitMs, 16);
                 if (waitMs < 1) waitMs = 1;
                 mIdleWaitReason = idleWait((int)waitMs, seenSeq);
                 fpsLogTick(false);
@@ -3899,7 +3919,9 @@ bool NanoMenu::threadLoop() {
         mMinimaWantsFrame = false;   // the Minima renderer re-arms it while anything animates
         mDrawnSeq = FrameFlag::seq();   // what was asked for before this frame is in it
         FrameFlag::takeRenderWants();   // render() asks again if it still needs frames
+        if (mOverlayMode) overlayBeforeFrame();
         render();
+        if (mOverlayMode) overlayAfterFrame();
         if (mHomeUpMs == 0) mHomeUpMs = uptimeMillis();
         if (mHomePress.pressMs != 0) homePressLog();
         fpsLogTick(true);
@@ -3957,6 +3979,7 @@ bool NanoMenu::threadLoop() {
             }
         }
         }   // !ndsIdleSkip
+        lateStartTick();
 
         // Frame pacing, clock-based: measure actual elapsed time so variable
         // swap durations don't cause frame-to-frame jitter. This now ALSO runs

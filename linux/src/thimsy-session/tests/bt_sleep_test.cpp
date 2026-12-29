@@ -181,10 +181,9 @@ TEST_F(BtSleepTest, StepsSitAfterWifiOnBothSides) {
         return -1;
     };
     const int wifiOff = indexOf(p.sleep, StepKind::Script), btOff = indexOf(p.sleep, StepKind::Module);
-    const int blOff = indexOf(p.sleep, StepKind::BacklightOff), suspend = indexOf(p.sleep, StepKind::Suspend);
+    const int suspend = indexOf(p.sleep, StepKind::Suspend);
     ASSERT_GE(wifiOff, 0);
     EXPECT_LT(wifiOff, btOff);
-    EXPECT_LT(btOff, blOff);
     EXPECT_LT(btOff, suspend);
     EXPECT_EQ(describe(p.sleep[btOff]), "module BtSleep bt-off");
     const int wifiOn = indexOf(p.wake, StepKind::Script), btOn = indexOf(p.wake, StepKind::Module);

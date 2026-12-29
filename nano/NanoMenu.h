@@ -44,6 +44,8 @@
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
+#include "NanoRomFolders.h"
+#include "NanoStartupWork.h"
 #include "NanoListMove.h"   // listmove::DeletedFiles
 #include "NanoPosterCache.h"   // the video rows' posters
 #include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
@@ -83,6 +85,7 @@
 #include "NanoWifiResult.h"  // how a Wi-Fi connect attempt ended (wrong password, not found, timeout)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
+#include "NanoMenuMemory.h"
 #include "NanoOverlayRaise.h" // the menu built ahead behind a running app or the home (overlayraise::Ahead)
 #include "NanoIconLater.h"   // icon textures whose pixels a worker makes
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
@@ -141,6 +144,7 @@ struct input_event;   // <linux/input.h>
 
 namespace android {
 
+namespace nanofont { class FontSet; }   // NanoFontSet.h
 class Surface;
 class SurfaceComposerClient;
 class SurfaceControl;
@@ -192,6 +196,11 @@ struct GlyphInfo {
     int advance;            // horizontal advance in pixels
     bool color;             // true for color emoji (BGRA)
     float scaleW, scaleH;  // display scale (for emoji normalization)
+    // A letter whose font is not (all) read yet, with the width it will have and no picture (bmpW 0): its key
+    // in mGlyphCache. 0: the letter is here.
+    uint64_t awaited = 0;
+    bool asked = false;     // its font has been asked for it (NanoFontSet.h); a text only measured asks for nothing
+    bool guessed = false;   // its width is not known yet either
 };
 
 // Static, table-driven 1:1 copy of the web index.html DATA[] tree. One entry
@@ -653,7 +662,8 @@ private:
     // scanSources when present, else reproduces the legacy default candidates.
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
-    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true);
+    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true,
+                                                 RomFolders* folders = nullptr);
     static std::string scanPathOverride(const XmbSystem& sys);   // persist.gammaos.nano.xmb.<id>.path, "" when unset
     // buildScanCandidates plus <romsRoot>/<each folder name of the system> that exists there (ES-DE's
     // ROM folder; a system whose scan sources the user chose is left to them): what the emulators'
@@ -1114,6 +1124,14 @@ private:
 
     // Rendering
     void initShaders();
+    // The programs a home may not need: drawn with only after needProgram(), which makes each once.
+    enum LateProgram : size_t { kEsdeFxProgram, kRoundProgram, kGlassProgram, kGlassDownProgram,
+                                kGlassGaussProgram, kParticleProgram, kFxProgram, kXmbProgram, kLatePrograms };
+    startupwork::FirstUse mLatePrograms;
+    void needProgram(LateProgram which) { mLatePrograms.need(which); }
+    void makeLateProgram(size_t which);
+    void lateStartTick();
+    int mLateStartTurns = 0;
     void initFonts();
     // Startup file work (font faces, icon PNG decode, systems/ROM-cache reads) run on a worker
     // while the render thread brings EGL up; initFonts/initIconTextures take its results.
@@ -1129,7 +1147,14 @@ private:
     // fracEm > 0 (ES-DE render only) rasterises at the FRACTIONAL em via FT_Set_Char_Size to match
     // real ES-DE (es-core Font FT_Set_Char_Size(size*64)); 0 keeps the integer FT_Set_Pixel_Sizes path
     // used by XMB/DSi/Minima. For integer em the two are identical, so those modes are byte-unchanged.
-    const GlyphInfo* ensureGlyph(uint32_t codepoint, int rasterPx, int preferFace = -1, float fracEm = 0.0f);
+    // measuring: only the width is wanted, so nothing is read from the storage for it.
+    const GlyphInfo* ensureGlyph(uint32_t codepoint, int rasterPx, int preferFace = -1, float fracEm = 0.0f,
+                                 bool measuring = false);
+    // What a text does about a letter that has no picture yet (GlyphInfo::awaited).
+    enum class Awaited { Here, LeaveOut, Gap };
+    Awaited awaitedGlyph(const GlyphInfo& gi, uint32_t codepoint, int rasterPx, int preferFace, float fracEm);
+    void fontsTick();   // once a frame, before its texts: what the background reader has brought
+    void foreseeText(uint32_t scripts);   // a list or a keyboard with these (nanofont::scriptsIn) opens: read ahead
     // Toggle anti-aliased (mipmapped) minification on the glyph atlas. Scoped to
     // the home-XMB menu content only (see renderPs3Xmb); off for dialogs, OSK,
     // setup wizard and legacy menus. Filter is texture-object state, so one call
@@ -1239,7 +1264,9 @@ private:
     static bool overlayRoomy();       // 3 GB or more: the park keeps the XMB GPU working set
     void overlayGpuPark();            // drop the XMB GPU working set while an app is in front
     void overlayGpuDrop();            // its drop, also when RAM runs short behind a kept set
-    void menuIconsFree();             // the menu's icon caches, but for what an open level shows
+    void overlayGpuFree(bool keepSmall);
+    void overlayGpuDropRest();        // the same, but for the small set (Ahead)
+    void menuIconsFree(bool keepSmall = false);   // the menu's icon caches, but for what an open level shows
     // The menu built behind the running app, ahead of its first raise, where the platform asks for it
     // (NanoOverlayRaise.h's Ahead; OverlayLayer.h's appBehind). Render thread, the parked loop only.
     void overlayAheadTick();
@@ -1248,6 +1275,22 @@ private:
     int64_t overlayAheadWaitMs(int64_t idleMs) const;
     overlayraise::Ahead mAhead;
     int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
+    static constexpr int kAheadRehearse = 5;   // the Quick Menu's first picture, drawn unseen
+    static constexpr int kAheadIcons = 6;      // with the small set: the icons it left out
+    static constexpr int kAheadText = 7;       // the text pre-warm, which no raise waits for
+    bool mSmallSet = false;           // persist.gammaos.nano.raise.small_set, as the last park found it
+    bool mRestGone = false;           // what is not of the small set was given back: the rows hold freed names
+    bool aheadSmall() const { return mSmallSet && mAheadPhase >= 0 && mAheadPhase <= kAheadRehearse; }
+    int mAheadThen = kAheadIcons;     // what follows the unseen picture: the icons, or what it was drawn again in the middle of
+    // What the Quick Menu draws from, kept in RAM (NanoMenuMemory.h's Keeper), and read in at the press (Press).
+    void overlayMemoryTick(bool up);  // each pass of the parked loop: a few compares
+    void overlayPressWatch();         // once: the thread that waits for the function button
+    static int overlayLockCapMb();    // persist.gammaos.nano.raise.lock_mb, in MB; 0: no lock
+    struct OverlayKeep;
+    std::shared_ptr<OverlayKeep> mKeep;
+    menumemory::KeepSteps mKeepSteps;
+    int mLockCapMb = 0;
+    bool overlayNoWave() const;       // the look draws the Quick Menu over an app without the wave
     int mAheadAt = 0;                 // and which one of them
     int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
     int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
@@ -1286,6 +1329,40 @@ private:
     int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
     OverlayFaults mRaiseFaults;       // before it, to tell a raise slowed by pages that went
     const char* mRaiseFound = "";     // what the raise found: built ahead, kept, partly built, nothing
+    // What decides what a raise still waits for, noted as it goes: a log line after the first frame, and one
+    // once nothing of the raise is left to do.
+    struct RaiseNotes {
+        std::string parts;            // the lists read before the picture, each with its time
+        int frames = 0;               // frames of this raise that are out
+        int64_t drawFromNs = 0;       // this frame's start
+        int64_t longestNs = 0;        // the longest frame after the first
+        int cpu = -1, mhz = 0;        // this thread's, and its clock, as the raise began
+        int looks = 0;                // mFolderLooks and mFolderLookNs then
+        int64_t lookNs = 0;
+        bool drawnBefore = false;     // its first picture is one drawn before (mLookSeen)
+        int lateSteps = 0;            // the lists read after the picture
+        int64_t lateNs = 0, lateLongestNs = 0;
+        const char* lateLongest = "";
+        bool over = true;
+    } mRaiseNotes;
+    int mFolderLooks = 0;             // times esdeSystemRoots looked for a system's folders on the drives
+    int64_t mFolderLookNs = 0;
+    void overlayBeforeFrame();        // around each frame of the raised overlay
+    void overlayAfterFrame();
+    static void overlayMemoryNote(const char* when);   // what this process holds, on a development image
+    // The lists of games, read after the picture of a raise over an app (NanoOverlayRaise.h's LateLists).
+    overlayraise::LateLists mLateLists;
+    int mLateAt = 0;                  // the system whose folders are looked for next
+    bool overlayListsPart(bool all);  // the step mLateLists is at; true: it has another part
+    void overlayListsStep(bool all);  // it, timed and noted
+    void overlayListsNow(const char* why);   // what is left of them, at once
+    // The Quick Menu drawn once behind the app before it is asked for (NanoOverlayRaise.h's Rehearsal).
+    overlayraise::Rehearsal mRehearsal;
+    int64_t mLookCheckMs = 0;         // when it is next compared behind the app
+    std::string mLookSeen;            // the look it was drawn in in full, here or by a raise (overlayLook)
+    std::string overlayLook() const;
+    bool overlayRehearse(int part);   // part of it; true: something is left
+    bool overlayMayRehearse() const;
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
     // that work took most of a second before the map's first frame. overlayPrepareXmb catches up
@@ -1724,6 +1801,7 @@ private:
                                       // first render), >=0 = actively animating,
                                       // -1 = done/settled. Drives the cold-boot-style
                                       // fade/float-in of the XMB chrome (<0 = settled)
+    float mOverlayFadeSec = 0.0f;     // this entrance's length (overlayraise::fadeMs)
     float mOverlayEnterElapsed = 0.0f;// accumulated CLAMPED seconds into the entrance,
                                       // so a slow first frame (lazy load) cannot skip
                                       // the animation (it advances per rendered frame)
@@ -3248,6 +3326,10 @@ private:
     std::map<std::string, int> mEsdeFontFaces;   // absolute .ttf path -> mFtFaces index (or -1)
     int esdeFontFace(const std::string& path);   // load-on-demand, returns the face index or -1
     void esdeFreeFonts();                        // a theme is (re)loaded: the last one's faces go
+    // A theme's font file, read by the thread that built the theme. false: it did not know of it. *bytes nullptr:
+    // it could not read it (NanoThemeFonts.h).
+    bool esdeTakeFont(const std::string& path, std::shared_ptr<const std::vector<uint8_t>>* bytes);
+    void esdeForgetFonts();                      // the files may be others by the next theme
     // DSi "4x" SVG-rasterised sprites (the real firmware assets, redrawn as vectors):
     // cell_00 selection frame (transparent centre) + the white pillow tile. Loaded lazily.
     GLuint ndsLoadTex(const char* name);   // decode /data|/system nano_xmb/nds/<name>.png -> RGBA tex
@@ -3348,6 +3430,9 @@ private:
     GLuint  mBootScreenBaseTex = 0, mBootScreenStatusTex = 0;
     int     mBootScreenStatusRect[4] = {0, 0, 0, 0};
     std::string mBootScreenStatus;
+    struct BootLender;
+    bool    mBootScreenUnfinished = false;   // a letter of the status is not here yet
+    uint32_t mBootScreenFontNews = 0;      // mFontNews when it was last drawn
     bool    mBootScreenHolding = false;   // this frame it only waits for the startup sound: no home under it
     void bootScreenArm();
     void bootScreenFrameStart();
@@ -3542,6 +3627,7 @@ private:
     void   warmEqPreview();        // preload the clip when entering GammaEQ (no playback)
     void   freeEqPcm();            // release the 25MB clip when leaving GammaEQ
 public:
+    static const char* esdeDefaultFontPath();   // Akrobat: ES-DE's texts without a <fontPath>
     int32_t eqFillAudio(void* audioData, int32_t numFrames);   // the preview stream's Fill (the audio thread)
 private:
     // Render-thread watchdog: render() bumps mRenderHeartbeat every frame; a
@@ -4135,7 +4221,8 @@ private:
     void ps3MenuNow();                       // initPs3Menu for a press: on an ES-DE home only what it shows
     void initPs3Menu(bool warmText = true);   // warmText false: the glyphs come as drawn, or by ps3MenuWarmText
     bool ps3MenuWarmText(int part);           // one part of that pre-warm; false: there is no such part
-    bool ps3MenuIconAhead(int at);            // one icon of the menu's columns, for overlayAheadPart; false: past the last
+    bool ps3MenuIconAhead(int at, bool rowsOnly = false);   // one icon of the menu's columns, for overlayAheadPart; false: past the last
+    void ps3SmallSetTextures(std::set<GLuint>* out) const;
     void buildPs3Cats();
     // Rebuild the cats after a background rescan changed ROM lists, re-finding
     // each category's selected item by label (no selection yank). Driven by
@@ -4221,6 +4308,7 @@ private:
     void openQuickPowerMenu();   // power-hold (menu visible) -> Quick Menu Power submenu, all themes
     void toggleQuickMenu();   // the Anbernic button -> Quick Menu, all themes
     bool quickMenuBackResumes() const;
+    void quickMenuLand(int quickIdx);
     bool quickMenuOpen() const;   // the Quick Menu, or a screen opened from it, is showing
     // Where the Anbernic button opened the Quick Menu from, restored when it closes it again.
     struct QsReturn {
@@ -5236,7 +5324,7 @@ private:
         std::string name;
         std::vector<std::string> files;   // references MusicTrack.file
         std::string m3uPath;              // non-empty: derived from this .m3u (regenerated on scan);
-                                          // empty: user-created (preserved across scans)
+                                          // empty: made in Nano and only on this device
         std::vector<nanom3u::Edit> unsaved;   // changes made here that are not in the .m3u yet, or could
                                               // not be written: a scan lays them over the file's list
         uint64_t editSeq = 0;             // the last change's number (mMusicEditSeq), 0 = none since the load
@@ -5267,6 +5355,7 @@ private:
     std::mutex mMusicScanMutex;
     std::vector<MusicTrack> mMusicScanResults;
     std::vector<MusicPlaylist> mMusicScanPlaylists;   // m3u-derived playlists from the last scan
+    std::string mMusicScanCard;            // the playlists' folder on the card when the last scan began
     uint64_t mMusicEditSeq = 0;            // counts the changes to .m3u playlists
     uint64_t mMusicScanEditSeq = 0;        // its value when the scan began whose results wait above
     uint64_t mMusicScanGone = 0;           // the same of mMediaGone.count()
@@ -5537,6 +5626,8 @@ private:
     std::string mEsdeStagingRomDir;     // a move to the card is staging: ES-DE's ROM folder there
     struct EsdeRoots { int64_t first = 0; std::string sig; std::vector<std::string> second; };
     std::unordered_map<std::string, EsdeRoots> mEsdeRootsCache;   // by system id
+    std::unique_ptr<RomFolders> mEsdeRootsLook;   // shared by the systems asked for one after another
+    int64_t mEsdeRootsLookMs = 0;
     std::map<std::string, std::map<std::string, std::map<std::string, std::string>>> mEsdeGlPending;
     int64_t mEsdeGlDueMs = 0;
     // The gamelist writer (NanoEsdeStore.cpp): a thread of its own writes each flush's edits, one batch
@@ -5921,7 +6012,9 @@ private:
     std::string musicSortLabelCur() const;
     void musicSortCycleY();                 // Y on the Music column: cycle sort + banner
     // playlists
-    void musicCreatePlaylist(const std::string& name);
+    int musicCreatePlaylist(const std::string& name);
+    std::string musicPlaylistFolder();
+    void musicPlaylistsToCard();
     void musicAddTrackToPlaylist(int plIdx, const std::string& file);
     void musicRemoveTrackFromPlaylist(int plIdx, const std::string& file);   // drop a track from a playlist + save
     void musicMoveInPlaylist(int plIdx, const std::string& file, int dir);   // reorder a track within a playlist (dir -1/+1) + save
@@ -7261,8 +7354,10 @@ private:
         uint8_t tile[8] = {0};        // per-tile ccActState() 0/1/2 (bg + icon colour + shape + perf label)
         int   wday = -1, mday = -1;   // clock date "MON 20"
         int   locale = -1;            // the UI language (the labels are baked translated)
+        uint32_t fontNews = 0;        // letters that came since: a label waited for them
         bool operator==(const CcStaticSig& o) const {
-            if (w != o.w || h != o.h || wday != o.wday || mday != o.mday || locale != o.locale) return false;
+            if (w != o.w || h != o.h || wday != o.wday || mday != o.mday || locale != o.locale ||
+                fontNews != o.fontNews) return false;
             for (int i = 0; i < 8; i++) if (tile[i] != o.tile[i]) return false;
             return true;
         }
@@ -7670,6 +7765,7 @@ private:
 
     // Icon rendering
     void initIconTextures();
+    GLuint makeIconTexture(int i, int iconCap);
     void ps3LoadCatIcons();          // (re)load the 7 category icon textures + their glass normal maps
     void ps3LoadCatIcon(int i);      // one of them, if it is not loaded yet
     void drawIcon(int iconIdx, float x, float y, float size,
@@ -7688,7 +7784,8 @@ private:
                        float saturation, float brightness, float cornerRadius = 0.0f,
                        const float* gradEnd = nullptr, bool gradHoriz = true,
                        bool flipH = false, bool flipV = false);
-    GLuint mIconTextures[21] = {}; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
+    // Each uploaded when it is first read (initShaders), like a plain array of names otherwise.
+    startupwork::LateHandles<GLuint, 21> mIconTextures; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
 
     // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
     // external code reads/writes directly; all new runtime state is in mOsk.
@@ -7825,13 +7922,25 @@ private:
     // face (e.g. Atari 50 Menu's carousel losing HarryHeavy). Each slot is one pointer; the glyph-cache
     // key packs the face index into bits 41+, so 48 stays well within range.
     static const int MAX_FT_FACES = 48;
+    // Only the fonts of nearly every text are open from the start (openFontFaces), whole in Nano's memory; the
+    // others are mFonts', which reads what a text needs of them in the background.
+    using FontBytes = std::shared_ptr<const std::vector<uint8_t>>;
     FT_Library mFtLib;
-    FT_Face mFtFaces[MAX_FT_FACES];
+    FT_Face mFtFaces[MAX_FT_FACES];       // nullptr: mFonts'
+    FontBytes mFtBytes[MAX_FT_FACES];     // the file, for as long as its face is open
+    std::vector<std::pair<std::string, FontBytes>> mFontFiles;   // those open since the start, by their path: for the
+                                                                 // Button Map and the boot screen, with faces of their own
+    FontBytes fontFileInMemory(const std::string& path) const;   // nullptr: not one of them
+    int mFtFont[MAX_FT_FACES];            // the font's number in mFonts, -1: it has its face here
+    bool mFtPictures[MAX_FT_FACES] = {};  // an emoji font
+    std::shared_ptr<nanofont::FontSet> mFonts;
+    FT_Face fontFace(int slot) const;     // nullptr: not open now
+    uint32_t mFontNews = 0;               // counted up when texts look different since letters came: baked texts
     int mFtNumFaces;
     int mFtOwnFaces = 0;   // Nano's own, first in the array; the theme's follow
     int mCjkSlot = -1;     // the CJK file's place in it, -1 = not loaded
     int mCjkLocale = -1;   // the NanoLocale its face was last chosen for (followCjkFace)
-    void followCjkFace();  // the CJK file's face for the language (NanoCjkFace.h)
+    void followCjkFace();  // the language's own letters, and the CJK file's face for it (NanoCjkFace.h)
     int mFontSize;  // render pixel size
     GLuint mGlyphAtlasTex;
     int mAtlasW, mAtlasH;
@@ -7854,8 +7963,9 @@ private:
     // Keyed by (rasterPx << 32 | codepoint): one entry per glyph per display
     // size, so each is rendered crisp at its native pixel size.
     std::unordered_map<uint64_t, GlyphInfo> mGlyphCache;
-    // Scale-independent text widths keyed by string (see measureText). Never
-    // invalidated: the font size is fixed at init and glyphs only get added.
+    // Scale-independent text widths keyed by string (see measureText). The font size is
+    // fixed at init and glyphs only get added; a letter that is not read yet has its
+    // width from the fonts' index, and should it turn out otherwise all of this goes.
     // Value: {summed advance of the regular glyphs, summed advance of the colour (emoji) glyphs}, each
     // scaled at the end by its own magnification (they differ once text is over the master size).
     std::unordered_map<std::string, std::pair<float, float>> mTextWidthCache;

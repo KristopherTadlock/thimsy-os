@@ -1,0 +1,46 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] 0011 folders: the browser's own folders, and a small page cache
+
+WebKit names its folders after the program when the network session is
+made. That is before g_application_run() sets the name, so what sites store
+and the kept pages were in "wpe" folders, beside Cog's own "cog" ones, and
+nothing hid them from games. The name is now set first.
+
+WebKit's page cache takes 100 MB on a disk with less than 1 GB free, and the
+internal storage has 256 MB in all. The document browser model takes 20 MB
+there; the pages kept in memory get smaller too (CacheModel.cpp).
+Thimsy's docs/linux/DECISIONS.md CU-DATA-ROOM-2 and -3.
+
+SPDX-License-Identifier: MIT
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ launcher/cog-launcher.c | 3 +++
+ launcher/cog.c          | 3 +++
+ 2 files changed, 6 insertions(+)
+
+diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
+--- a/launcher/cog-launcher.c
++++ b/launcher/cog-launcher.c
+@@ -1085,6 +1085,9 @@ create_web_view(CogLauncher *self)
+ 
+     if (s_options.doc_viewer) {
+         webkit_web_context_set_cache_model(web_context, WEBKIT_CACHE_MODEL_DOCUMENT_VIEWER);
++    } else {
++        /* About 20 MB of kept pages on the disk, not 100 (patch 0011). */
++        webkit_web_context_set_cache_model(web_context, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);
+     }
+ 
+     WebKitWebViewBackend *view_backend = NULL;
+diff --git a/launcher/cog.c b/launcher/cog.c
+--- a/launcher/cog.c
++++ b/launcher/cog.c
+@@ -22,6 +22,9 @@ int
+ main(int argc, char *argv[])
+ {
+     g_set_application_name("Cog");
++    /* Before the launcher is made (patch 0011): it opens WebKit's folders, which are named after the
++     * program, and g_application_run() would set the name only after that ("wpe" until then). */
++    g_set_prgname("cog");
+     cog_modules_add_directory(g_getenv("COG_MODULEDIR") ?: COG_MODULEDIR);
+ 
+     g_info("%s:", COG_MODULES_PLATFORM_EXTENSION_POINT);

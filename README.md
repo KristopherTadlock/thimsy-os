@@ -2481,8 +2481,8 @@ stops when one fails.
    edit made in the tree by hand and not yet in the patch is undone rather
    than built; it rewrites only the files that differ, so a build after a
    small patch change is incremental. It
-   then exports the system image, the `nano-bootlogo` host tool (with its
-   libraries) and the logo's SVG and font, with a `manifest.txt` of the base
+   then exports the system image, the host tools `nano-bootlogo` and
+   `nano-fontpack` (with their libraries) and the logo's SVG and font, with a `manifest.txt` of the base
    commit and the patch's and image's sha256s.
 2. The export is copied to `out/aosp/`.
 3. `scripts/build.sh` runs in Docker with `SYSTEM_IMG` and those files, as

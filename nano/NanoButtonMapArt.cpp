@@ -28,6 +28,7 @@
 
 #include "NanoBidi.h"
 #include "NanoCjkFace.h"
+#include "NanoFontSet.h"
 #include "NanoJson.h"
 #include "NanoTextWrap.h"   // where Chinese, Japanese and Thai text may break
 #include "NanoThaiMarks.h"  // where a Thai tone mark goes over a vowel
@@ -261,36 +262,91 @@ bool sceneFromJson(const std::string& json, Scene* out) {
 
 namespace {
 
+// The fonts in their order. One of Nano's own set (Assets::fonts) is lent by it, and lacks what has not been read
+// yet; any other is opened when a letter needs it, as Nano's memory is locked and an open file is in it whole.
 struct Font {
+    struct One {
+        std::string path;
+        int number = 0;        // the face in a collection
+        const std::vector<uint8_t>* held = nullptr;   // the file, where the caller has it (Assets::held)
+        int inSet = -1;        // lent: its number in the set
+        FT_Face face = nullptr;
+        bool tried = false;
+        int px = 0;            // the size the face was last given here
+    };
     FT_Library lib = nullptr;
-    std::vector<FT_Face> faces;   // the first, then fallbacks
-    Font(const std::string& path, const std::vector<std::string>& more, int cjkFace) {
+    std::vector<One> fonts;
+    One* base = nullptr;   // the first that opens: its lines, and the mark for what no font has
+    nanofont::FontSet* set;
+    int64_t nowMs;
+    int px = 16;
+
+    explicit Font(const Assets& as) : set(as.fonts.get()), nowMs(as.nowMs) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
-        open(path);   // a theme's font that does not read leaves the others
-        for (const auto& m : more) open(m, nanocjk::faceIn(m, cjkFace));
+        const auto add = [&](const std::string& path, int number, int inSet) {
+            One o{path, number};
+            o.inSet = inSet;
+            for (const auto& [name, bytes] : as.held)
+                if (name == path) o.held = bytes.get();
+            fonts.push_back(std::move(o));
+        };
+        add(as.fontPath, 0, -1);
+        for (const auto& m : as.fallbackFonts) add(m, nanocjk::faceIn(m, as.cjkFace), set ? set->find(m) : -1);
+        for (One& o : fonts)
+            if (o.inSet < 0 && open(&o)) { base = &o; break; }   // a theme's font that does not read leaves the others
     }
-    // Outlines only: a font of bitmaps has the sizes it has, in formats shapeLine does not draw.
-    void open(const std::string& path, int face = 0) {
-        FT_Face f = nullptr;
-        if (!nanocjk::openFace(face, [&](int i) { return FT_New_Face(lib, path.c_str(), i, &f) == 0; })) return;
-        if (FT_IS_SCALABLE(f)) faces.push_back(f);
-        else FT_Done_Face(f);
-    }
+    Font(const Font&) = delete;
+    Font& operator=(const Font&) = delete;
     ~Font() {
-        for (FT_Face f : faces) FT_Done_Face(f);
+        for (One& o : fonts)
+            if (o.inSet < 0 && o.face) FT_Done_Face(o.face);
         if (lib) FT_Done_FreeType(lib);
     }
-    bool ok() const { return !faces.empty(); }
-    void size(int px) {
-        for (FT_Face f : faces) FT_Set_Char_Size(f, 0, (FT_F26Dot6)px * 64, 72, 72);
+    bool ok() const { return base != nullptr; }
+    void size(int to) { px = to; }
+
+    // Its face at the size wanted. nullptr: it does not open, or not yet. Outlines only: a font of bitmaps has the
+    // sizes it has, in formats shapeLine does not draw.
+    FT_Face open(One* o) {
+        if (o->inSet >= 0) {
+            o->face = set->face(o->inSet);
+            if (o->face) set->use(o->inSet, nowMs);
+        } else if (!o->tried) {
+            o->tried = true;
+            if (!nanocjk::openFace(o->number, [&](int i) {
+                    return (o->held ? FT_New_Memory_Face(lib, o->held->data(), (FT_Long)o->held->size(), i, &o->face)
+                                    : FT_New_Face(lib, o->path.c_str(), i, &o->face)) == 0;
+                }))
+                o->face = nullptr;
+            else if (!FT_IS_SCALABLE(o->face)) {
+                FT_Done_Face(o->face);
+                o->face = nullptr;
+            }
+        }
+        if (o->face && o->px != px) {
+            FT_Set_Char_Size(o->face, 0, (FT_F26Dot6)px * 64, 72, 72);
+            o->px = px;
+        }
+        return o->face;
     }
-    int ascent(int px) {
-        size(px);
-        return (int)((faces[0]->size->metrics.ascender + 63) >> 6);
+    // The first font with the letter, open or lent and not here yet (face nullptr); the first one's mark if none has it.
+    One* fontFor(uint32_t cp, FT_UInt* glyph) {
+        *glyph = 0;
+        for (One& o : fonts) {
+            if (o.inSet >= 0 && set->has(o.inSet, cp) == nanofont::FontSet::Has::No) continue;
+            const FT_Face f = open(&o);
+            if (f ? (*glyph = FT_Get_Char_Index(f, cp)) != 0 : o.inSet >= 0) return &o;
+        }
+        open(base);
+        return base;
     }
-    int descent(int px) {
-        size(px);
-        return (int)((-faces[0]->size->metrics.descender + 63) >> 6);
+    int ascent(int to) {
+        size(to);
+        return (int)((open(base)->size->metrics.ascender + 63) >> 6);
+    }
+    int descent(int to) {
+        size(to);
+        return (int)((-open(base)->size->metrics.descender + 63) >> 6);
     }
 };
 
@@ -306,6 +362,8 @@ uint32_t nextCp(const std::string& t, size_t* i) {
 struct Glyph { int x, y, w, h; std::vector<uint8_t> a; bool moved = false; };   // moved: a Thai mark
 struct Shaped { std::vector<Glyph> g; int advance = 0; };
 
+constexpr uint64_t kAwaited = 1ull << 63;   // FontSet's keys for this panel's letters, apart from the menu's own
+
 // One line, visual order, pen from 0 at the baseline. measureOnly skips the bitmaps.
 Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) {
     Shaped out;
@@ -316,14 +374,22 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
     FT_UInt prev = 0;
     FT_Face prevFace = nullptr;
     nanothai::Marks thai;
+    bool waits = false;
     for (size_t i = 0; i < text.size();) {
         const uint32_t cp = nextCp(text, &i);
-        FT_Face face = f.faces[0];
-        FT_UInt gi = FT_Get_Char_Index(face, cp);
-        for (size_t k = 1; !gi && k < f.faces.size(); k++) {
-            const FT_UInt g2 = FT_Get_Char_Index(f.faces[k], cp);
-            if (g2) { face = f.faces[k]; gi = g2; }
-        }
+        FT_UInt gi = 0;
+        const Font::One* const one = f.fontFor(cp, &gi);
+        const FT_Face face = one->face;
+        // A letter Nano's fonts have not read yet: asked for, and its place kept. The text is drawn once it is
+        // whole, or has waited long enough (NanoFontSet.h); Nano then lays the panel out again.
+        const uint64_t key = kAwaited | cp;
+        const auto missing = [&] {
+            if (one->inSet < 0 || !f.set->wait(one->inSet, key, cp, f.nowMs)) return;
+            waits = waits || f.set->held(key, f.nowMs);
+            const int w = f.set->width(one->inSet, cp, px * 64);
+            pen += (w >= 0 ? w : cp >= 0x1100 ? px : px / 2) * 64;
+        };
+        if (!face) { missing(); prev = 0; continue; }
         if (prev && gi && face == prevFace && FT_HAS_KERNING(face)) {
             FT_Vector k;
             if (FT_Get_Kerning(face, prev, gi, FT_KERNING_UNFITTED, &k) == 0) pen += k.x;
@@ -335,7 +401,8 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
         const bool loaded = FT_Load_Glyph(face, gi, FT_LOAD_NO_BITMAP | FT_LOAD_NO_HINTING) == 0;
         const bool drawn = loaded && !measureOnly && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0;
         FT_Set_Transform(face, nullptr, nullptr);
-        if (!loaded) continue;
+        if (!loaded) { missing(); continue; }
+        if (one->inSet >= 0) f.set->drawn(key);
         const FT_GlyphSlot s = face->glyph;
         if (drawn && s->bitmap.pixel_mode == FT_PIXEL_MODE_GRAY && s->bitmap.pitch >= (int)s->bitmap.width) {
             Glyph g;
@@ -356,6 +423,7 @@ Shaped shapeLine(Font& f, const std::string& logical, int px, bool measureOnly) 
         }
         pen += s->advance.x;
     }
+    if (waits) out.g.clear();
     out.advance = (int)((pen + 63) >> 6);
     return out;
 }
@@ -1467,7 +1535,7 @@ bool doLayout(Font& f, const Scene& sc, const Assets& as, int w, int h, int px, 
 
 bool layout(const Scene& sc, const Assets& as, int w, int h, Layout* out) {
     if (w <= 0 || h <= 0) return false;
-    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
+    Font f(as);
     if (!f.ok()) return false;
     const int base = bodyPxFor(w, h, sc.fontScale);
     // Shrink in 8 % steps while some body text needs a second line, never below 14 px. The header
@@ -1597,7 +1665,7 @@ Rgba roleColor(const Scene& sc, const TextBox& t) {
 }  // namespace
 
 bool render(const Scene& sc, const Assets& as, const Layout& L, float scrollPx, std::vector<uint8_t>* rgba, bool moving) {
-    Font f(as.fontPath, as.fallbackFonts, as.cjkFace);
+    Font f(as);
     if (!f.ok() || L.w <= 0 || L.h <= 0) return false;
     rgba->assign((size_t)L.w * L.h * 4, 0);
     for (size_t i = 0; i < rgba->size(); i += 4) {

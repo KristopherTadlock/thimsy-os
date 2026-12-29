@@ -80,6 +80,7 @@ target_link_libraries(thimsy-readfile PRIVATE thimsy)
 # The start's read-ahead (S00base; BOOT-1500). It uses nothing of C++'s library, which it would have to load
 # from the card first.
 add_executable(thimsy-readahead tools/thimsy-readahead.cpp)
+target_include_directories(thimsy-readahead PRIVATE include)
 target_compile_options(thimsy-readahead PRIVATE -Wall -Wextra -Werror)
 target_link_options(thimsy-readahead PRIVATE -static-libstdc++ -static-libgcc)
 

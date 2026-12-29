@@ -32,7 +32,7 @@
 			description = "anbernic-rg-arc-s";
 			kernel = "kernel";
 			fdt = "fdt";
-			bootargs = "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3 vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4 driver_async_probe=Goodix-TS";
+			bootargs = "init=/init rootfstype=erofs ro rootwait=15 gpt quiet loglevel=3 vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4 driver_async_probe=Goodix-TS init_on_free=0";
 		};
 	};
 };

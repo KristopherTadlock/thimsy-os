@@ -4,6 +4,16 @@
 # scripts (board/common/rootfs-overlay, linux/docs/init.md) depend on them.
 # SPDX-License-Identifier: MIT
 
+# sh runs BusyBox's own tools itself (BOOT-1S 1.5): the few that BusyBox marks as fit for it (mkdir,
+# touch, readlink) in the shell's own process, others (chmod, chown, ln, rm, cp) in a copy of the shell
+# (which takes gpl/patches/busybox too), the rest from /proc/self/exe; none is looked up in PATH any more.
+# S00base runs about forty of them, one after the other. A full path (/usr/bin/tar) still runs that file, and bash is as before.
+#
+# So a tool the image takes from another package must be off here, or sh would run BusyBox's instead: the
+# list at the end of this file, which post-build.d/36-busybox-applets.sh checks. Way back: both options off.
+CONFIG_FEATURE_SH_STANDALONE=y
+CONFIG_FEATURE_SH_NOFORK=y
+
 # D30net: links up, addresses and routes for Wi-Fi; DHCP in the foreground of a
 # background job ("udhcpc -f -S -T 1 -A 2 -p PIDFILE").
 CONFIG_IP=y
@@ -23,8 +33,8 @@ CONFIG_UDHCPD=y
 CONFIG_NTPD=y
 
 # D30net, D35bluetooth and D50ssh: one start or stop at a time ("flock 9" on their
-# lock files).
-CONFIG_FLOCK=y
+# lock files): util-linux's.
+# CONFIG_FLOCK is not set
 
 # D50ssh: "tcpsvd -c 10 :: 22 ssh-gate dropbear -i ...". tcpsvd puts the
 # peer's address in TCPREMOTEADDR, which ssh-gate checks (local network
@@ -57,8 +67,9 @@ CONFIG_CHMOD=y
 CONFIG_CP=y
 # S00base: RetroArch's first settings file is on the disk before it has its name.
 CONFIG_FSYNC=y
-# S00base: Restore Default Settings clears the mount points' immutable flag.
-CONFIG_CHATTR=y
+# S00base: Restore Default Settings clears the mount points' immutable flag:
+# e2fsprogs's chattr.
+# CONFIG_CHATTR is not set
 # S00base: its order can be a link (a full data partition).
 CONFIG_READLINK=y
 
@@ -72,6 +83,13 @@ CONFIG_FEATURE_TAR_CREATE=y
 # gptokeyb with "pkill -9 -f". Neither is in Buildroot's default.
 CONFIG_PGREP=y
 CONFIG_PKILL=y
+# What ports call themselves (CU-W40-D10-7). No taskset: PortMaster's tasksetter would then start ports with
+# "taskset -c", which today run without.
+CONFIG_STAT=y
+CONFIG_FEATURE_STAT_FORMAT=y
+CONFIG_TIMEOUT=y
+CONFIG_FEATURE_FIND_DELETE=y
+CONFIG_SPLIT=y
 
 # D60firstboot reads the old library's exFAT boot sector and root directory
 # ("dd if=DISK bs=512 skip=N count=M", "od -A n -t u1 -v -j OFF -N LEN";
@@ -80,11 +98,39 @@ CONFIG_DD=y
 CONFIG_OD=y
 CONFIG_DESKTOP=y
 
-# D15swap (Toolbox > Virtual Memory, SESSION-SYS): the swap file ("df -P -k",
-# "fallocate -l", "mkswap", "swapon", "swapoff"; rm, chmod and mv as above).
+# D15swap removes an older image's swap file; thimsy-swap makes the swap area itself (DECISIONS.md CU-MEMORY).
+# df is for a look at a device; "mkswap", "swapon" and "swapoff" are util-linux's.
 CONFIG_DF=y
-CONFIG_FALLOCATE=y
-CONFIG_MKSWAP=y
-CONFIG_SWAPON=y
-CONFIG_SWAPOFF=y
 CONFIG_RM=y
+
+# Other packages' (util-linux, e2fsprogs, xz, bzip2), as they were before too: their programs replaced
+# BusyBox's links in the image.
+# CONFIG_BLKID is not set
+# CONFIG_BUNZIP2 is not set
+# CONFIG_BZCAT is not set
+# CONFIG_DMESG is not set
+# CONFIG_FDISK is not set
+# CONFIG_FSCK is not set
+# CONFIG_FSFREEZE is not set
+# CONFIG_FSTRIM is not set
+# CONFIG_GETOPT is not set
+# CONFIG_HEXDUMP is not set
+# CONFIG_LINUX32 is not set
+# CONFIG_LINUX64 is not set
+# CONFIG_LSATTR is not set
+# CONFIG_LSBLK is not set
+# CONFIG_LZCAT is not set
+# CONFIG_LZMA is not set
+# CONFIG_MKE2FS is not set
+# CONFIG_MKSWAP is not set
+# CONFIG_READPROFILE is not set
+# CONFIG_RENICE is not set
+# CONFIG_SETARCH is not set
+# CONFIG_SETSID is not set
+# CONFIG_SWAPOFF is not set
+# CONFIG_SWAPON is not set
+# CONFIG_UNLZMA is not set
+# CONFIG_UNXZ is not set
+# CONFIG_UUIDGEN is not set
+# CONFIG_XZ is not set
+# CONFIG_XZCAT is not set

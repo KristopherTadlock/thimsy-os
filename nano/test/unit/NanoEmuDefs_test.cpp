@@ -205,6 +205,81 @@ TEST(NanoEmuDefs, RefusesWhatBreaksTheRules) {
     EXPECT_EQ("(accepted)", refusal(withEntryKey("close", R"({"step": "key", "key": "KEY_ESC"})")));
 }
 
+// CU-CARD-FILES: what an emulator keeps on the card.
+std::string withShared(const std::string& entries, const std::string& folder = "ppsspp",
+                       const std::string& home = "/storage/.config/ppsspp") {
+    return R"({"schema": 1, "id": "ppsspp", "name": "P", "kind": "standalone", "systems": ["psp"],
+      "config": {"home": ")" + home + R"("},)" +
+           (folder.empty() ? "" : R"("storage": {"card_folder": ")" + folder + R"("},)") + R"("files": {"shared": [)" +
+           entries + R"(]}, "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/ppsspp"]}]}})";
+}
+
+TEST(NanoEmuDefs, ReadsWhatGoesOnTheCard) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(withShared(R"(
+        {"base": "config", "rel": "PSP/SAVEDATA", "class": "saves", "unit": "folder"},
+        {"base": "share", "rel": "data", "card": "data", "class": "bios", "point": "none"},
+        {"base": "share", "rel": "", "card": "data", "class": "saves"},
+        {"base": "config", "rel": "*.ram", "class": "saves", "point": "none"})"),
+                            defs::Origin::Image, &d, &error))
+            << error;
+    EXPECT_EQ("ppsspp", d.cardFolder);
+    ASSERT_EQ(4u, d.shared.size());
+    EXPECT_EQ("/storage/.config/ppsspp/PSP/SAVEDATA", d.shared[0].local);
+    EXPECT_EQ("PSP/SAVEDATA", d.shared[0].card);   // the same path on the card unless it says another
+    EXPECT_TRUE(d.shared[0].link && d.shared[0].whole);
+    EXPECT_EQ("/storage/.local/share/ppsspp/data", d.shared[1].local);
+    EXPECT_FALSE(d.shared[1].link || d.shared[1].whole);
+    EXPECT_EQ("/storage/.local/share/ppsspp", d.shared[2].local);   // the folder itself
+    EXPECT_EQ("data", d.shared[2].card);
+    EXPECT_EQ("/storage/.config/ppsspp", d.shared[3].local);
+    EXPECT_EQ("", d.shared[3].card);
+    EXPECT_EQ("*.ram", d.shared[3].pattern);
+}
+
+TEST(NanoEmuDefs, RefusesAFolderThatIsNotTheEmulatorsToMove) {
+    const char* good = R"({"base": "config", "rel": "saves", "class": "saves"})";
+    EXPECT_EQ("(accepted)", refusal(withShared(good)));
+    EXPECT_NE("(accepted)", refusal(withShared(good, "")));           // no folder on the card
+    EXPECT_NE("(accepted)", refusal(withShared(good, "PSP")));        // exFAT ignores case: one spelling
+    EXPECT_NE("(accepted)", refusal(withShared(good, "../psp")));
+    EXPECT_NE("(accepted)", refusal(withShared(good, "ppsspp", "/storage/ports")));   // not a settings folder
+    EXPECT_NE("(accepted)", refusal(withShared("")));
+    EXPECT_NE("(accepted)", refusal(withShared(std::string(good) + "," + good)));     // twice
+    for (const char* entry : {
+                 R"({"base": "config", "rel": "../other", "class": "saves"})",
+                 R"({"base": "config", "rel": "/etc", "class": "saves"})",
+                 R"({"base": "config", "rel": "a/../../b", "class": "saves"})",
+                 R"({"base": "config", "rel": "", "class": "saves"})",   // the settings folder itself as a link
+                 R"({"base": "share", "rel": "", "class": "saves"})",    // the card's folder itself must be said
+                 R"({"base": "home", "rel": "saves", "class": "saves"})",
+                 R"({"base": "config", "rel": "saves"})",
+                 R"({"base": "config", "rel": "saves", "class": "settings"})",
+                 R"({"base": "config", "rel": "saves", "class": "saves", "unit": "game"})",
+                 R"({"base": "config", "rel": "saves", "class": "saves", "point": "ini"})",
+                 R"({"base": "config", "rel": "saves", "class": "saves", "unit": "folder", "point": "none"})",
+                 R"({"base": "config", "rel": "*.ram", "class": "saves"})",   // files cannot be one link
+                 R"({"base": "config", "rel": "a*/b", "class": "saves", "point": "none"})",
+                 R"({"base": "config", "rel": "*.*", "class": "saves", "point": "none"})",
+                 R"({"base": "config", "rel": "saves", "card": "../up", "class": "saves"})",
+                 R"({"base": "config", "rel": "saves", "class": "saves", "owner": "nano"})"})
+        EXPECT_NE("(accepted)", refusal(withShared(entry))) << entry;
+}
+
+// Nano moves and deletes what these name, so a user's definition cannot; it works without.
+TEST(NanoEmuDefs, AUsersDefinitionMovesNothingToTheCard) {
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(withShared(R"({"base": "config", "rel": "saves", "class": "saves"})"), defs::Origin::User, &d,
+                            &error))
+            << error;
+    EXPECT_TRUE(d.cardFolder.empty() && d.shared.empty());
+    ASSERT_EQ(2u, d.notes.size());
+    EXPECT_NE(std::string::npos, d.notes[0].find("\"storage\""));
+    EXPECT_NE(std::string::npos, d.notes[1].find("\"files\""));
+}
+
 // Flycast's (CU-CLOSE58-1): Close Game asks the program to end and waits for it.
 TEST(NanoEmuDefs, ACleanCloseIsRead) {
     defs::Definition d;
@@ -371,6 +446,33 @@ TEST(NanoEmuDefs, AHalfMadeReplacementLeavesTheShippedOne) {
     EXPECT_EQ("Mine", r.defs[0].name);
     EXPECT_TRUE(r.errors.empty());
     EXPECT_TRUE(says(r.notes, "unknown key \"colour\""));   // a replacement's notes are kept too
+}
+
+// The user's own build of a shipped emulator keeps its saves on the card while it uses the same settings
+// folder; one with a folder of its own has nothing there (CU-CARD-FILES).
+TEST(NanoEmuDefs, AReplacementKeepsTheSavesOnTheCard) {
+    nanotest::TempDir dir("emudefs");
+    ASSERT_FALSE(dir.path().empty());
+    const std::string root = dir.path();
+    ASSERT_TRUE(mkdirs(root + defs::kImageDir) && mkdirs(root + kUserDir) && mkdirs(root + "/usr/bin"));
+    ASSERT_TRUE(writeFile(root + "/usr/bin/ppsspp", "#!/bin/sh\n", 0755));
+    ASSERT_TRUE(writeFile(root + defs::kImageDir + "/ppsspp.json",
+                          withShared(R"({"base": "config", "rel": "PSP/SAVEDATA", "class": "saves"})")));
+    defs::LoadOptions o;
+    o.root = root;
+    o.userDirs = {kUserDir};
+    for (const char* home : {"/storage/.config/ppsspp", "/storage/.config/my-ppsspp"}) {
+        ASSERT_TRUE(writeFile(root + kUserDir + "/ppsspp.json",
+                              std::string(R"({"schema": 1, "id": "ppsspp", "name": "Mine", "kind": "standalone",
+          "systems": ["psp"], "config": {"home": ")") + home + R"("},
+          "launch": {"linux": [{"id": "p", "argv": ["/usr/bin/ppsspp"]}]}})"));
+        const defs::LoadResult r = defs::load(o);
+        ASSERT_EQ(1u, r.defs.size());
+        EXPECT_EQ("Mine", r.defs[0].name);
+        const bool same = std::string(home) == "/storage/.config/ppsspp";
+        EXPECT_EQ(same ? 1u : 0u, r.defs[0].shared.size()) << home;
+        EXPECT_EQ(same ? "ppsspp" : "", r.defs[0].cardFolder) << home;
+    }
 }
 
 // PR 160: what a user's definition says to no effect is said in the log.

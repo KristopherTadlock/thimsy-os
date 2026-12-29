@@ -188,6 +188,7 @@ TEST(FakeCapabilities, FirmwaresUnlessAnswered) {
         EXPECT_EQ(all->has(static_cast<Cap>(i)), firmware->has(static_cast<Cap>(i))) << i;
     EXPECT_TRUE(all->has(Cap::GlobalShaders));   // W26-shaders: the firmware's answers
     EXPECT_FALSE(all->has(Cap::ShaderStatusEveryCustomType));
+    EXPECT_FALSE(all->has(Cap::SwapAutomatic));
     EXPECT_TRUE(all->has(Cap::CustomShaders));
     EXPECT_FALSE(all->has(Cap::Count));
     CapAnswers answers = {{Cap::FactoryReset, false}, {Cap::Mtp, false}, {Cap::Mtp, true}};
@@ -274,8 +275,9 @@ TEST(FirmwareCapabilities, AndroidHasThemAll) {
     for (int i = 0; i < static_cast<int>(Cap::Count); ++i) {
         const Cap cap = static_cast<Cap>(i);
         // W26-shaders: not a feature but how Android's shaders behave; only the GL chain publishes
-        // sys.gammaos.shader.status, so the firmware answers false.
-        EXPECT_EQ(caps->has(cap), cap != Cap::ShaderStatusEveryCustomType) << i;
+        // sys.gammaos.shader.status, so the firmware answers false. SwapAutomatic is how the size of the
+        // swap file comes about (CU-MEMORY-12): on Android it is the one chosen in Swap Size.
+        EXPECT_EQ(caps->has(cap), cap != Cap::ShaderStatusEveryCustomType && cap != Cap::SwapAutomatic) << i;
     }
 }
 

@@ -1,0 +1,104 @@
+SPDX-License-Identifier: GPL-2.0-or-later
+Thimsy-Provenance: written for Thimsy (step CU-BOOT-1S-KERNEL, boot plan step 1.4, 2026-12-28) against linux-7.3.5
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] mmc: dw_mmc-rockchip: the first tuning waits for the pads' voltage
+
+The boot slot's card switches its lines to 1.8 V before the IO-domain driver,
+which sets the SoC's pads to the voltage of their supply, has started: that
+one waits for the power chip's regulators and is probed again only at the end
+of the initcalls. The card is then tuned with pads set to 3.3 V, every phase
+is bad, and the core starts the card a second time. On the RG ARC-D that
+happened in 14 of 14 starts, with the first tuning at 0.70-0.72 s of the
+kernel's clock and the pads' driver at 0.74-0.75 s.
+
+A slot with "thimsy,io-domains" waits for that driver before its first tuning,
+2 s at most. The identification before it stays where it is: it works with the
+pads as they are, and it is time won. The wait is once per start. A slot
+without the property is as before.
+
+---
+diff --git a/drivers/mmc/host/dw_mmc-rockchip.c b/drivers/mmc/host/dw_mmc-rockchip.c
+--- a/drivers/mmc/host/dw_mmc-rockchip.c
++++ b/drivers/mmc/host/dw_mmc-rockchip.c
+@@ -6,9 +6,11 @@
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/clk.h>
++#include <linux/delay.h>
+ #include <linux/hw_bitfield.h>
+ #include <linux/mmc/host.h>
+ #include <linux/of_address.h>
++#include <linux/of_platform.h>
+ #include <linux/mmc/slot-gpio.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/slab.h>
+@@ -38,6 +40,7 @@
+ 	bool			internal_phase;
+ 	int                     sample_phase;
+ 	int                     drv_phase;
++	bool			pads_waited;
+ };
+ 
+ /*
+@@ -290,6 +293,52 @@
+ 	}
+ }
+ 
++/*
++ * The card's lines are at 1.8 V by now, and the pads are set to that by the
++ * IO-domain driver. The slot's first tuning can come before that driver has
++ * started: then no phase works, and the card is started all over again.
++ * "thimsy,io-domains" names the driver's node, and the first tuning waits until
++ * it is bound: tens of ms, and 2 s if it never is.
++ */
++static void dw_mci_rockchip_wait_for_pads(struct dw_mci *host)
++{
++	struct dw_mci_rockchip_priv_data *priv = host->priv;
++	struct platform_device *pads;
++	ktime_t start = ktime_get();
++	struct device_node *np;
++	bool bound;
++	s64 waited;
++
++	if (priv->pads_waited)
++		return;
++	priv->pads_waited = true;
++
++	np = of_parse_phandle(host->dev->of_node, "thimsy,io-domains", 0);
++	if (!np)
++		return;
++	pads = of_find_device_by_node(np);
++	of_node_put(np);
++	if (!pads)
++		return;
++
++	for (;;) {
++		device_lock(&pads->dev);
++		bound = device_is_bound(&pads->dev);
++		device_unlock(&pads->dev);
++		waited = ktime_ms_delta(ktime_get(), start);
++		if (bound || waited >= 2000)
++			break;
++		usleep_range(1000, 1500);
++	}
++	platform_device_put(pads);
++
++	if (!bound)
++		dev_warn(host->dev, "The pads' voltage driver did not start\n");
++	else if (waited)
++		dev_info(host->dev, "Waited %lld ms for the pads' voltage\n",
++			 waited);
++}
++
+ #define TUNING_ITERATION_TO_PHASE(i, num_phases) \
+ 		(DIV_ROUND_UP((i) * 360, num_phases))
+ 
+@@ -315,6 +364,8 @@
+ 		dev_err(host->dev, "Tuning clock (sample_clk) not defined.\n");
+ 		return -EIO;
+ 	}
++
++	dw_mci_rockchip_wait_for_pads(host);
+ 
+ 	ranges = kmalloc_objs(*ranges, priv->num_phases / 2 + 1);
+ 	if (!ranges)

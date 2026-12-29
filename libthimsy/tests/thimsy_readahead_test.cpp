@@ -14,6 +14,7 @@
 
 #include "test_util.h"
 #include "thimsy/atomic_file.h"
+#include "thimsy/session_weight.h"
 
 using thimsy_test::ScratchDir;
 
@@ -69,6 +70,15 @@ TEST_F(ReadAheadTool, PartsAndWholeFilesAreRead) {
         ASSERT_TRUE(thimsy::readFile(dir / mark, &at)) << mark;
         EXPECT_GT(atof(at.c_str()), 0.0) << mark;
     }
+}
+
+TEST_F(ReadAheadTool, MoreThanOneRequestIsReadToItsEnd) {
+    // 1 MiB at a time, in 64 KiB buffers: neither of them ends a part early or reads past it.
+    thimsy_test::spit(dir / "big", std::string(2560 * 1024 + 3, 'x'));
+    said(readList("0 0 /big\n"), " 2560 KiB read, 1 parts, 0 missing; the whole list");
+    said(readList("4096 1130496 /big\n"), " 1104 KiB read, 1 parts");         // 1 MiB, 64 KiB and 16 KiB
+    said(readList("1048576 1048576 /big\n0 1024 /big\n"), " 1025 KiB read, 2 parts");
+    said(readList("2097152 1048576 /big\n"), " 512 KiB read, 1 parts");       // to the file's end
 }
 
 TEST_F(ReadAheadTool, NoListIsNoError) {
@@ -141,10 +151,13 @@ TEST_F(ReadAheadTool, ItsSessionHasTheLeastWeight) {
 
 TEST_F(ReadAheadTool, TheWeightIsSetOnceProcIsMounted) {
     // S00base starts this before it mounts /proc. The list waits for a file that comes after it.
+    // A mount brings the folder and its files at once: one without the file is a kernel without groups.
     thimsy_test::spit(dir / "list", "wait /boot/go\n");
     const std::vector<std::string> script = {"/bin/sh", "-c",
-        "\"$1\" --root \"$2\" --limit 20 \"$2/list\" & sleep 0.2; mkdir -p \"$2/proc/self\"; "
-        "echo 0 > \"$2/new\"; mv \"$2/new\" \"$2/proc/self/autogroup\"; sleep 0.3; : > \"$2/boot/go\"; wait $!",
+        "\"$1\" --root \"$2\" --limit 20 \"$2/list\" & sleep 0.2; mkdir -p \"$2/new/self\"; "
+        "echo 0 > \"$2/new/self/autogroup\"; mv \"$2/new\" \"$2/proc\"; i=0; "
+        "until grep -q 19 \"$2/proc/self/autogroup\" || [ $i -ge 100 ]; do i=$((i+1)); sleep 0.1; done; "
+        ": > \"$2/boot/go\"; wait $!",
         "x", tool, dir.path()};
     EXPECT_TRUE(thimsy_test::exitedWith(thimsy_test::runTool(script).status, 0));
     EXPECT_EQ(thimsy_test::slurp(dir / "proc/self/autogroup").substr(0, 2), "19");
@@ -182,6 +195,35 @@ TEST_F(ReadAheadTool, RunGivesTheProgramTheLowPriority) {
         EXPECT_EQ(r.out, std::to_string(SCHED_IDLE) + "\na b\n");
     }
     EXPECT_TRUE(thimsy_test::exitedWith(run({"--run", wanted, dir / "none"}).status, 127));
+}
+
+TEST_F(ReadAheadTool, RunKeepsAProgramNothingWaitsForLow) {
+    ASSERT_EQ(mkdir((dir / "proc").c_str(), 0755), 0);
+    ASSERT_EQ(mkdir((dir / "proc/self").c_str(), 0755), 0);
+    thimsy_test::spit(dir / "proc/self/autogroup", "0");
+    auto r = run({"--run", "--root", dir.path(), "-", "sh", "-c",
+                  "[ \"$(ps -o sid= -p $$ | tr -d ' ')\" = $$ ] && echo own; "
+                  "sed -n 's/^policy *: *//p' /proc/$$/sched; exit 4"});
+    EXPECT_TRUE(thimsy_test::exitedWith(r.status, 4));
+    EXPECT_EQ(r.out.substr(0, 4), "own\n");
+    if (r.out != "own\n") {   // a kernel with SCHED_DEBUG says the policy
+        EXPECT_EQ(r.out, "own\n" + std::to_string(SCHED_IDLE) + "\n");
+    }
+    EXPECT_EQ(thimsy_test::slurp(dir / "proc/self/autogroup"), "19");
+}
+
+// thimsy/session_weight.h, which thimsy-session uses too.
+TEST_F(ReadAheadTool, TheSessionsWeightOfAnyProcess) {
+    ASSERT_EQ(mkdir((dir / "proc").c_str(), 0755), 0);
+    EXPECT_FALSE(thimsy::setSessionNice(dir.path().c_str(), "42", 10));   // gone, or a kernel without it
+    ASSERT_EQ(mkdir((dir / "proc/42").c_str(), 0755), 0);
+    EXPECT_FALSE(thimsy::setSessionNice(dir.path().c_str(), "42", 10));
+    EXPECT_NE(access((dir / "proc/42/autogroup").c_str(), F_OK), 0);      // never made
+    thimsy_test::spit(dir / "proc/42/autogroup", "");
+    EXPECT_TRUE(thimsy::setSessionNice(dir.path().c_str(), "42", 10));
+    EXPECT_EQ(thimsy_test::slurp(dir / "proc/42/autogroup"), "10");
+    EXPECT_FALSE(thimsy::setSessionNice(std::string(5000, 'x').c_str(), "42", 10));
+    EXPECT_FALSE(thimsy::writeSessionNice("/dev/full", "10"));            // refused
 }
 
 TEST_F(ReadAheadTool, WrongArgumentsAreAUsageError) {

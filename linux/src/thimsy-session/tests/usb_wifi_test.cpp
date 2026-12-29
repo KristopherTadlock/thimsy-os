@@ -25,6 +25,8 @@ constexpr const char* kAliases =
     "alias usb:v*p*d*dc*dsc*dp*icE0isc01ip01in* btusb\n"
     "alias usb:v1234p5678d*dc*dsc*dp*ic*isc*ip*in* some_old_driver\n"
     "alias sdio:c*v024CdC821* rtw88_8821cs\n"
+    "alias usb:v0BDApB832d*dc*dsc*dp*icFFiscFFipFFin* rtw89_8852bu\n"
+    "alias pci:v000010ECd0000B852sv*sd*bc*sc*i* rtw89_8852be\n"
     "alias usb:broken\n";
 
 std::vector<std::string> driversFor(const std::string& modalias) {
@@ -38,6 +40,7 @@ using Names = std::vector<std::string>;
 TEST(UsbWifi, AStickGetsItsDriver) {
     EXPECT_EQ(driversFor("usb:v0BDApC811d0200dc00dsc00dp00icFFiscFFipFFin02"), Names{"rtw88_8821cu"});
     EXPECT_EQ(driversFor("usb:v148Fp7601d0000dc00dsc00dp00icFFiscFFipFFin00"), Names{"mt7601u"});
+    EXPECT_EQ(driversFor("usb:v0BDApB832d0000dc00dsc00dp00icFFiscFFipFFin00"), Names{"rtw89_8852bu"});
 }
 
 TEST(UsbWifi, EachDriverOfOneIdOnce) {

@@ -23,13 +23,16 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "NanoButtonMap.h"
 #include "NanoButtonMapNav.h"
 
 namespace android {
+namespace nanofont { class FontSet; }   // NanoFontSet.h
 namespace bmart {
 
 struct Rgba { uint8_t r = 0, g = 0, b = 0, a = 255; };
@@ -125,6 +128,11 @@ struct Assets {
     std::string fontPath;
     std::vector<std::string> fallbackFonts;
     int cjkFace = 0;                   // the face of the .ttc among them, for the language (NanoCjkFace.h)
+    // Nano's own fonts, those of them that are read in the background, and the time for them; may be null.
+    std::shared_ptr<nanofont::FontSet> fonts;
+    int64_t nowMs = 0;
+    // Font files that are in memory already, by their path: those need not be read again.
+    std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>> held;
     std::string artDir;                // controllers.json and svg/
     const bmap::Catalog* catalog = nullptr;
 };

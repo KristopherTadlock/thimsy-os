@@ -185,6 +185,7 @@ plan) and scripts from `gammaos/`. GammaOS's overlays (`device/gammaos/overlay-c
 | `packages/apps/GammaEQ/res/raw/preview_fast.wav` (inside GammaEQ.apk) | the same Pixabay track as `preview.wav` | upstream GammaOS; Pixabay | CONFIRMED: `res/raw/credits.txt` | Pixabay Content License | KEEP |
 | `/system/etc/res/images/charger/battery_{fail,scale}.png` (`gammaos/utils/battery_*.png`) | charger images | AOSP healthd | CONFIRMED: md5 identical to `system/core/healthd/images/` | Apache-2.0 | KEEP |
 | `/system/fonts/*` (208 files: Roboto, Noto CJK/Naskh/Thai/Hebrew/Emoji, ...), `/system/product/fonts/{Lato,Rubik}-*` | system fonts, also Nano's script fallbacks | AOSP / LineageOS | standard AOSP and Lineage modules | Apache-2.0 / OFL 1.1 | KEEP |
+| `/system/etc/nano_xmb/fontpack/` (`nano-fonts.idx`, `nano-fonts.pack`, `OFL.txt`) | the letters Nano reads from its fonts when a text needs them, copied unchanged out of the image's `NotoSansCJK-Regular.ttc` and `dsvecnum.ttf` | made at build time by `nano/fontpack` | the fonts' name tables: OFL 1.1, no Reserved Font Name declared | OFL 1.1 (its text beside it) | KEEP |
 | `/system/product/media/audio/**` | ringtones, alarms, notifications, UI sounds | AOSP / LineageOS sound sets | standard modules | the projects' licences (Apache-2.0, PLAUSIBLE) | KEEP |
 
 ## Code-embedded data (outside this inventory, same question)

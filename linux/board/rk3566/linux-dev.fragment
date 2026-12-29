@@ -18,6 +18,12 @@
 # that restart: wait 30 s before cutting the power. SND_VERBOSE_PROCFS gives each
 # sound device its /proc/asound/card*/pcm*/sub*/hw_params and status, which S00devlog keeps
 # in sound.txt; ROCKNIX's configuration has it off, and so has a release card.
+# DEBUG_FS is off on release cards (linux.d/boot-small.fragment): S00devlog reads the
+# sound's ends and the drivers that still wait there. So a test card's kernel makes some
+# 20 ms of files more than a release card's (an estimate). FTRACE with the plain event
+# tracer lets thimsy-record-start note which pages of which files a start uses. No function
+# is traced, and no event is on unless asked for; what the code itself costs a start is not
+# measured, so compare a test card's start with a release card's before believing either.
 CONFIG_PM_DEBUG=y
 # needs: CONFIG_PM_DEBUG
 CONFIG_DPM_WATCHDOG=y
@@ -29,3 +35,9 @@ CONFIG_HARDLOCKUP_DETECTOR=y
 # needs: CONFIG_HARDLOCKUP_DETECTOR
 CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y
 CONFIG_SND_VERBOSE_PROCFS=y
+CONFIG_DEBUG_FS=y
+# needs: CONFIG_DEBUG_FS
+CONFIG_DEBUG_FS_ALLOW_ALL=y
+CONFIG_FTRACE=y
+# needs: CONFIG_FTRACE
+CONFIG_ENABLE_DEFAULT_TRACERS=y

@@ -1062,6 +1062,66 @@ class CommittedRecipes(unittest.TestCase):
             self.assertIn("-DSDL_LIBUDEV=$(if $(BR2_PACKAGE_HAS_LIBUDEV),ON,OFF)", mk)
         self.assertIn("libudev", lp.Recipe(LINUX / "package/retroarch/retroarch.mk").vars["RETROARCH_DEPENDENCIES"].split())
 
+    def test_only_the_browser_brings_icu_into_a_program(self):
+        # Buildroot gives ICU to libxml2 (libarchive) and libpsl (libcurl) because the browser selects it;
+        # external.mk takes it out of both, after Buildroot's recipes and with the option that wins, the last.
+        text = re.sub(r"(?m)^[ \t]*#.*$", "", (LINUX / "external.mk").read_text(encoding="utf-8"))
+        self.assertRegex(text, r"(?m)^LIBXML2_CONF_OPTS \+= --without-icu$")
+        self.assertRegex(text, r"(?m)^LIBPSL_CONF_OPTS \+= -Druntime=no$")
+        # Their dependencies stay Buildroot's, and the browser names ICU itself.
+        self.assertNotRegex(text, r"(LIBXML2|LIBPSL)_DEPENDENCIES")
+        wpe = (LINUX / "gpl/package/thimsy-wpewebkit/thimsy-wpewebkit.mk").read_text(encoding="utf-8")
+        self.assertRegex(wpe, r"\bicu\b")
+
+    def test_the_fonts_pack_is_made_from_the_images_fonts(self):
+        """nano/fontpack: made after thimsy-fonts and thimsy-data have installed the fonts, by a program for the
+        build machine, into the folder Nano reads; its license is OFL-1.1, as the fonts' own."""
+        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
+        both = "ifeq ($(BR2_PACKAGE_THIMSY_FONTS)$(BR2_PACKAGE_THIMSY_DATA),yy)"
+        self.assertIn(both, mk)
+        deps = (LINUX / "package/thimsy-nano/deps.d/fonts.mk").read_text(encoding="utf-8")
+        self.assertIn(both + "\nTHIMSY_NANO_DEPENDENCIES += host-freetype thimsy-fonts thimsy-data\nendif", deps)
+        self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_INSTALL_FONTPACK", mk)
+        body = mk[mk.index("define THIMSY_NANO_INSTALL_FONTPACK"):]
+        body = body[:body.index("endef")]
+        self.assertIn('CXX="$(HOSTCXX)"', body)
+        header = (REPO / "nano/NanoFontIndex.h").read_text(encoding="utf-8")
+        folder = re.search(r'kPackFolder = "([^"]+)"', header).group(1)
+        self.assertIn("$(@D)/fontpack-host/out/* $(TARGET_DIR)/usr/share/thimsy/system/etc/%s/" % folder, body)
+        fonts = (LINUX / "package/thimsy-fonts/thimsy-fonts.mk").read_text(encoding="utf-8")
+        self.assertIn("$(TARGET_DIR)" + re.search(r"^THIMSY_FONTS_INSTALL_DIR = (\S+)$", fonts, re.M).group(1) + " ", body)
+        v = lp.Recipe(LINUX / "package/thimsy-nano/thimsy-nano.mk").vars
+        self.assertIn("OFL-1.1", v["THIMSY_NANO_LICENSE"])
+        self.assertIn("fontpack/OFL.txt", v["THIMSY_NANO_LICENSE_FILES"].split())
+        self.assertIn("noto-cjk/LICENSE", fonts[fonts.index("THIMSY_FONTS_LICENSE_FILES"):].split("\n")[0])
+
+    def test_the_libraries_nano_loads_later_are_checked_in_the_image(self):
+        mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
+        self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_CHECK_LAZY_LIBS", mk)
+        body = mk[mk.index("define THIMSY_NANO_CHECK_LAZY_LIBS"):]
+        body = body[:body.index("endef")].split("\n", 1)[1].replace("\t@", "").replace("$$", "\0")
+        sh = shutil.which("sh")
+        if sh is None:
+            self.skipTest("no sh")
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "b/lazy").mkdir(parents=True)
+            (root / "t/usr/lib").mkdir(parents=True)
+            script = body.replace("$(@D)", "b").replace("$(TARGET_DIR)", "t").replace("\0", "$")
+
+            def run(header):
+                (root / "b/lazy/NanoLazySonames.gen.h").write_text(header, encoding="utf-8", newline="\n")
+                r = subprocess.run([sh, "-c", script], cwd=d, stdout=subprocess.PIPE, universal_newlines=True)
+                return r.returncode, r.stdout
+            two = '#define NANO_LAZY_SONAME_CURL "libcurl.so.4"\n#define NANO_LAZY_SONAME_GIF "libgif.so.7"\n'
+            (root / "t/usr/lib/libcurl.so.4").write_text("")
+            code, out = run(two)
+            self.assertEqual(code, 1)
+            self.assertIn("libgif.so.7", out)
+            (root / "t/usr/lib/libgif.so.7").write_text("")
+            self.assertEqual(run(two), (0, ""))
+            self.assertEqual(run("// none\n")[0], 1)
+
     def test_the_gptokeyb_recipes_install_from_their_build_folder(self):
         # gptokeyb (v1) is pinned to the commit PortMaster's tree pointed
         # at (its recipe says which and when), not to a tag: the exact
@@ -2478,7 +2538,7 @@ def bt_packed(pkg):
 
 OTHER = ("etc/init.d/deferred/D35bluetooth", "etc/init.d/deferred/D30net", "var/lib/bluetooth",
          "etc/alsa/conf.d/25-bluealsa.conf", "etc/alsa/conf.d/10-thimsy-default.conf",
-         "usr/share/thimsy/features/bluetooth-audio", "usr/share/thimsy/features/swap",
+         "usr/share/thimsy/features/bluetooth-audio", "usr/share/thimsy/features/factory-reset",
          "etc/dbus-1/system.d/thimsy-nano.conf")
 # EXTRA's files in the fixture: the overlay's and the link (OTHER), thimsy-btaudio (BT_TREE).
 BT_EXTRA = ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "etc/alsa/conf.d/25-bluealsa.conf",
@@ -2853,7 +2913,7 @@ class BtPack(unittest.TestCase):
             self.assertTrue((self.target / d).is_dir(), d)
         for rel in ("usr/lib/libglib-2.0.so.0", "usr/bin/thimsy-nano", "etc/init.d/deferred/D30net",
                     "usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so",
-                    "etc/alsa/conf.d/10-thimsy-default.conf", "usr/share/thimsy/features/swap"):
+                    "etc/alsa/conf.d/10-thimsy-default.conf", "usr/share/thimsy/features/factory-reset"):
             self.assertTrue((self.target / rel).is_file(), rel)
         self.assertEqual(m["left_in_root"], list(BT_KEPT))
         self.assertEqual(m["boot_scripts_dropped"], list(BT_BOOT))

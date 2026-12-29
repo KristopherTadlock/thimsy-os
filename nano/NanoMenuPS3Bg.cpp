@@ -899,6 +899,13 @@ static void drawFullQuad(GLint posLoc, GLint uvLoc) {
 // ---------------------------------------------------------------------------
 // init / shutdown
 // ---------------------------------------------------------------------------
+static void (*sLoadWatch)(bool) = nullptr;
+void setLoadWatch(void (*watch)(bool loading)) { sLoadWatch = watch; }
+struct LoadScope {
+    LoadScope() { if (sLoadWatch) sLoadWatch(true); }
+    ~LoadScope() { if (sLoadWatch) sLoadWatch(false); }
+};
+
 bool init(bool onePart) {
     // Ready, but without its textures (no memory for them): not drawn until they are due again.
     if (sReady) return sWorkTex != 0 || sFboRetry.due(nowMs());
@@ -909,6 +916,7 @@ bool init(bool onePart) {
     // lazily on the first home frame once setup finishes (sys.gammaos.nano.setup_active clears).
     if (android::base::GetBoolProperty("sys.gammaos.nano.setup_active", false)) return false;
     if (!sLoadRetry.due(nowMs())) return false;
+    const LoadScope loading;
     auto shaders = [] { return sBgProg && sWaveProg && sBlitProg && sCompProg; };
     if (!shaders()) {
         if (!sBgProg)   sBgProg   = linkProgram(VS_FULL, FS_BG);
@@ -1018,11 +1026,14 @@ void setClockWaveSurge(float reveal) { sClockReveal = reveal; }
 // manual colour (strength target -> 1); clearThemeColor reverts to the per-month
 // hue (strength target -> 0); setDayNightBlend forces the lighting (<0 = auto).
 void setThemeColor(float r, float g, float b) {
+    if (r == sThemeTgtR && g == sThemeTgtG && b == sThemeTgtB && sThemeStrTgt == 1.0f) return;
     sThemeTgtR = r; sThemeTgtG = g; sThemeTgtB = b; sThemeStrTgt = 1.0f;
     sScrimEpoch++;
 }
-void clearThemeColor() { sThemeStrTgt = 0.0f; sScrimEpoch++; }
-void setDayNightBlend(float b) { sDayNightTgt = b; sScrimEpoch++; }
+// Every raise of the overlay sets these again. The same as before is no change, or each raise would draw the
+// frozen picture anew, and load the keyframes for it where they were given back (freeWaveSeq).
+void clearThemeColor() { if (sThemeStrTgt != 0.0f) { sThemeStrTgt = 0.0f; sScrimEpoch++; } }
+void setDayNightBlend(float b) { if (b != sDayNightTgt) { sDayNightTgt = b; sScrimEpoch++; } }
 
 void setParticlesEnabled(bool e) { sParticlesEnabled = e; }
 void setWaveEnabled(bool e) { if (e != sWaveEnabled) { sWaveEnabled = e; sScrimEpoch++; } }
@@ -1391,6 +1402,7 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
     // one-time reload lands on the real home/wallpaper where the wave is actually
     // drawn - never while parked or while the overlay sits frozen over a game.
     if (sWaveGeoReady && !sSeqReady && sLoadRetry.due(nowMs())) {
+        const LoadScope loading;
         loadWaveSeq();
         if (sSeqReady) sLoadRetry.reset(); else sLoadRetry.failed(nowMs());
     }

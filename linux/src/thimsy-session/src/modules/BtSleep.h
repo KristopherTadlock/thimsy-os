@@ -40,7 +40,7 @@ class BtSleepModule : public Module {
     // Starts the program and waits up to timeoutMs (io/Proc.h's runWait by default; tests give theirs).
     using RunFn = std::function<int(const SpawnSpec& spec, int timeoutMs)>;
 
-    static constexpr int kPreRank = sleeprank::kWifi + 50;       // after Wi-Fi, before the backlight
+    static constexpr int kPreRank = sleeprank::kWifi + 50;       // after Wi-Fi
     static constexpr int kPostRank = sleeprank::kWakeWifi + 50;  // after Wi-Fi comes back
     static constexpr int kPowerOffTimeoutMs = 900;
     static constexpr const char* kStepOff = "bt-off";

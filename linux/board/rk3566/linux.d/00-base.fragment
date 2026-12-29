@@ -26,6 +26,11 @@ CONFIG_EXFAT_FS=y
 CONFIG_EFI_PARTITION=y
 CONFIG_PM_SLEEP=y
 
+# A panic restarts the device after a second: a root the kernel does not find
+# within rootwait's 15 s (tools/fit.py) too. boot.cmd gives an update's trial
+# 5 s and a test card's command line 30 s.
+CONFIG_PANIC_TIMEOUT=1
+
 # Idmapped mounts of ext4 drives made on a PC (decision OA-29). ROCKNIX's
 # config has NAMESPACES=y and USER_NS not set (read 2026-11-27).
 CONFIG_NAMESPACES=y

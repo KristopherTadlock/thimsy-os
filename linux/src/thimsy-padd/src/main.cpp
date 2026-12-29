@@ -18,7 +18,7 @@
 //   thimsy-padd [--device FILE] [--wait-ms N] [--no-hide] [--verbose]
 //   thimsy-padd --check [--device FILE]     read device.json's pad section and exit
 //
-// S02padd starts it in the background at boot; it runs until SIGTERM, SIGINT or SIGHUP.
+// S01padd starts it in the background at boot; it runs until SIGTERM, SIGINT or SIGHUP.
 
 #include <dirent.h>
 #include <errno.h>
@@ -27,6 +27,7 @@
 #include <signal.h>
 #include <string.h>
 #include <sys/epoll.h>
+#include <sys/mman.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -198,7 +199,7 @@ bool restoreNode(const std::string& sysDir, const std::string& devInputDir, cons
 constexpr int64_t kLedAgainNs = 1000 * 1000000LL;
 
 // How long after its first scan padd waits for the pads that were plugged in at power-on, on the first start
-// of a boot: S02padd runs while the USB ports are still being probed, and pads numbered as they turned up
+// of a boot: S01padd runs while the USB ports are still being probed, and pads numbered as they turned up
 // would change players from one boot to the next. No game runs yet, and the handheld's own controls do not
 // wait. A padd started again in the same boot has the slots file and does not wait at all.
 // *(guess: 3 s is enough for a hub of pads; docs/linux/controls.md C-15)*
@@ -1603,7 +1604,7 @@ int Daemon::run() {
         if (!restoreNode(opt_.sysDir, opt_.devInputDir, h)) say("%s: its node was not put back", h.event.c_str());
     }
     if (control_) control_->setReady(false);
-    // Last: a flip still being written waits for the disk, and S02padd kills padd after 2 s.
+    // Last: a flip still being written waits for the disk, and S01padd kills padd after 2 s.
     stopShaderWorker();
     return failed_ ? 1 : 0;
 }
@@ -1666,6 +1667,9 @@ int main(int argc, char** argv) {
                spec.buttons.size(), spec.axes.size(), spec.passThrough ? ", pass-through" : "");
         return 0;
     }
+    // What it uses stays in memory: a button never waits for compressed memory or the card (DECISIONS.md
+    // CU-MEMORY). Nothing is read in for it; where it is not allowed (a test), nothing is lost.
+    mlockall(MCL_CURRENT | MCL_FUTURE | MCL_ONFAULT);
     Daemon d(o, std::move(spec));
     return d.run();
 }

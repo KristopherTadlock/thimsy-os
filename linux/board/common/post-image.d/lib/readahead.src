@@ -5,7 +5,13 @@
 # thimsy-readahead reads that list as the start's first action. Paths are real ones, below the root (no
 # link: /lib is usr/lib, /system/etc is usr/share/thimsy/system/etc). A line that finds nothing is said in
 # the build's log and left out.
+#
+# A family with a recording (board/<family>/readahead.rec, made on a device by thimsy-record-start) gets the
+# pages a start really used instead. Then "early" and "as-is" lines still count, "not" lines leave files out of
+# the recording, and the others are for the files that have changed since it was made.
 #   full PATTERN    each file whole
+#   early PATTERN   the same; used before a recording can begin, so it is listed first with one too
+#   not PATTERN     never the menu's, though read beside it ("*" also goes over a "/")
 #   module NAME     a driver and the drivers it needs
 #   font PATTERN    a font's tables, without the glyphs themselves (a CJK font has 19 MB of them)
 #   libs PROGRAM    every library it needs, all the way down: of one not listed yet, what the dynamic
@@ -13,8 +19,8 @@
 #   as-is LINE      LINE, for the program itself (libthimsy/tools/thimsy-readahead.cpp)
 
 # rcS up to the session: the properties, the pads, the GPU's driver.
-full usr/bin/thimsy-prop
-full usr/bin/thimsy-splash
+early usr/bin/thimsy-prop
+early usr/bin/thimsy-splash
 full usr/lib/libstdc++.so.6.*[0-9]
 full usr/lib/libm.so.6
 full usr/lib/libgcc_s.so.1
@@ -36,10 +42,7 @@ full usr/lib/libexpat.so.*
 full usr/share/thimsy/emulators/*.json
 full usr/share/thimsy/system/etc/nano_xmb/fonts/*
 full usr/share/fonts/thimsy/Roboto-Regular.ttf
-full usr/share/fonts/thimsy/Noto*-Regular.ttf
-font usr/share/fonts/thimsy/NotoSansCJK-Regular.ttc
-font usr/share/fonts/thimsy/NotoColorEmoji.ttf
-font usr/share/thimsy/system/etc/nano_xmb/nds/dsvecnum.ttf
+full usr/share/thimsy/system/etc/nano_xmb/fontpack/nano-fonts.idx
 full usr/lib/libEGL.so.*
 full usr/lib/libGLESv2.so.*
 full usr/lib/libgallium-*.so
@@ -52,6 +55,13 @@ full usr/share/thimsy/system/etc/nano_esde_themes/colorful-simplified-es-de/_inc
 
 # The players' catalogue (loadEmuCatalog).
 full usr/share/thimsy/system/etc/nano_xmb/daijishou/*.json
+
+# What a recording has besides: the radios' drivers, loaded beside Nano, and the recording's own programs.
+not usr/lib/modules/*/kernel/drivers/net/*
+not usr/lib/modules/*/kernel/drivers/bluetooth/*
+not usr/lib/modules/*/kernel/net/*
+not etc/init.d/S00devlog
+not usr/bin/thimsy-record-start
 
 # Nano's own files, once /storage is mounted: Mesa's compiled shaders and the games' lists.
 as-is wait /run/thimsy/boot/s00-done

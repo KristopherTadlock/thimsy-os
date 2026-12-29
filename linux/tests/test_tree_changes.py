@@ -116,6 +116,23 @@ class Changes(unittest.TestCase):
         self.write("gpl/patches/zlib/0001.patch", "z2")
         self.assertEqual(self.after(), ["zlib"])
 
+    def test_an_option_external_mk_gives_a_package_of_buildroots_own(self):
+        # A tree that already built libxml2 with ICU would keep it so: the option is not in any file of a package.
+        self.write("external.mk", "# LIBXML2_CONF_OPTS += --no\ninclude x\nLIBXML2_CONF_OPTS += --without-icu\n")
+        self.assertEqual(self.after(), ["libxml2"])
+        with_it = self.state()
+        self.write("external.mk", "include y\nLIBXML2_CONF_OPTS += --without-icu\n")   # nothing of libxml2's
+        self.assertEqual(tree_changes.changed(with_it, self.state()), [])
+        self.write("external.mk", "include y\nLIBXML2_CONF_OPTS += --with-icu\n")
+        self.assertEqual(tree_changes.changed(with_it, self.state()), ["libxml2"])
+        (self.dir / "external.mk").unlink()   # Buildroot's recipe is still there, without our option
+        self.assertEqual(tree_changes.changed(with_it, self.state()), ["libxml2"])
+        # With our patches for it too, both count.
+        self.write("gpl/patches/libpsl/0001-a.patch", "a")
+        patched = self.state()
+        self.write("external.mk", "LIBPSL_CONF_OPTS += -Druntime=no\n")
+        self.assertEqual(tree_changes.changed(patched, self.state()), ["libpsl"])
+
     def test_our_last_patch_for_a_package_of_buildroots_own_goes(self):
         shutil.rmtree(str(self.dir / "package/mesa3d"))
         self.assertEqual(self.after(), ["mesa3d"])
@@ -153,6 +170,9 @@ class RealTree(unittest.TestCase):
                 seen |= {f for p in tree_changes.OUR_PATH.findall(value) for f in tree_changes.files_of(LINUX / p)}
         self.assertIn(LINUX / "board/common/busybox.fragment", seen)
         self.assertEqual(sorted(seen - followed), [])
+
+    def test_the_libraries_without_icu_are_followed(self):
+        self.assertEqual(sorted(tree_changes.options(LINUX)), ["libpsl", "libxml2"])
 
     def test_command_line(self):
         d = Path(tempfile.mkdtemp(prefix="thimsy-changes-"))

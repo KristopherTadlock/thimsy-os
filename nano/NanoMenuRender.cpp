@@ -84,6 +84,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoCjkFace.h"   // the CJK file's face for a language (host-tested)
+#include "NanoFontSet.h"    // the fonts beyond the Latin ones, read when a text needs them (host-tested)
 #include "NanoLocaleCode.h"
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
@@ -94,6 +95,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
 #include "NanoMenuDrm.h"
+#include "NanoDrmRing.h"   // where the ring starts after the first picture (host-tested)
 #include "NanoDisplayTargetSf.h"
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
@@ -508,8 +510,18 @@ void NanoMenu::overlayCaptureBackground() {
           mOverlayBgTex, mWidth, mHeight);
 }
 
-static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* numFaces,
-                          int* cjkSlot, int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace);
+// Nano's fonts as openFontFaces leaves them, by their place in mFtFaces.
+struct MenuFonts {
+    FT_Library lib = nullptr;
+    std::vector<FT_Face> faces;                                    // nullptr: the set's
+    std::vector<std::shared_ptr<const std::vector<uint8_t>>> bytes;   // the files of those that are open
+    std::vector<int> inSet;                                        // the font's number in the set, or -1
+    std::vector<char> pictures;                                    // an emoji font
+    std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>> files;   // bytes, by their path
+    std::shared_ptr<nanofont::FontSet> set;
+    int cjk = -1, nds = -1, esdeDefault = -1;
+};
+static void openFontFaces(MenuFonts* fonts, size_t maxFaces);
 
 // What the startup worker produced. The worker writes it only before join(); the render thread
 // reads it only after, so nothing in it is shared while both run.
@@ -521,9 +533,7 @@ struct NanoMenu::StartupPreload {
     // Font faces, opened in initFonts' order on the worker's own FT_Library (fontsOk). Skipped when
     // the persist props were not loaded yet (persist.gammaos.nano.font): initFonts opens them then.
     bool fontsOk = false;
-    FT_Library ftLib = nullptr;
-    FT_Face faces[MAX_FT_FACES] = {};
-    int numFaces = 0, cjkSlot = -1, ndsFontIdx = -1, ndsNumIdx = -1, esdeDefaultFace = -1;
+    MenuFonts fonts;
     // The 21 menu icons decoded to RGBA; initIconTextures uploads them. Once the screen's size is
     // known (startupPreloadSize) the worker also shrinks them to shrunkTo as createIconTexture would:
     // most of the 0.09 s they took the render thread on the RG ARC-D (BOOT-1500).
@@ -542,9 +552,9 @@ struct NanoMenu::StartupPreload {
     ~StartupPreload() {
         iconCap.giveUp();   // a start that failed before the size was known
         if (worker.joinable()) worker.join();
-        if (ftLib) {   // never adopted (initFonts did not run)
-            for (int i = 0; i < numFaces; i++) if (faces[i]) FT_Done_Face(faces[i]);
-            FT_Done_FreeType(ftLib);
+        if (fonts.lib) {   // never adopted (initFonts did not run)
+            for (FT_Face f : fonts.faces) if (f) FT_Done_Face(f);
+            FT_Done_FreeType(fonts.lib);
         }
     }
 };
@@ -560,12 +570,11 @@ void NanoMenu::startupPreloadStart() {
     pre->worker = std::thread([p, fonts, catalogAhead] {
         pthread_setname_np(pthread_self(), "nano-preload");
         setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_NORMAL);   // not the display priority it inherits
-        if (fonts && FT_Init_FreeType(&p->ftLib) == 0) {
-            openFontFaces(p->ftLib, p->faces, MAX_FT_FACES, &p->numFaces, &p->cjkSlot,
-                          &p->ndsFontIdx, &p->ndsNumIdx, &p->esdeDefaultFace);
+        if (fonts && FT_Init_FreeType(&p->fonts.lib) == 0) {
+            openFontFaces(&p->fonts, MAX_FT_FACES);
             p->fontsOk = true;
         } else {
-            p->ftLib = nullptr;
+            p->fonts.lib = nullptr;
         }
         for (int i = 0; i < 21; i++) {
             StartupPreload::Icon& ic = p->icons[i];
@@ -583,7 +592,7 @@ void NanoMenu::startupPreloadStart() {
         }
         p->workerMs = (int64_t)uptimeMillis() - p->startMs;
         ALOGI("startup preload: worker done in %lld ms (fonts %s, %d faces; icons decoded)",
-              (long long)p->workerMs, p->fontsOk ? "opened" : "left to initFonts", p->numFaces);
+              (long long)p->workerMs, p->fontsOk ? "opened" : "left to initFonts", (int)p->fonts.faces.size());
         // initXmbSystems parses these on the render thread; reading them here brings them into the
         // page cache first. Its own thread, so the render thread's join does not wait for it.
         std::thread([catalogAhead] {
@@ -602,16 +611,16 @@ void NanoMenu::startupPreloadStart() {
             // Parsed here, or only read where nobody asked for more.
             if (!catalogAhead)
                 for (auto& f : emuCatalogFiles()) files.push_back(std::move(f));
-            std::vector<char> buf(64 * 1024);
-            for (const auto& f : files) {
-                int fd = open(f.c_str(), O_RDONLY | O_CLOEXEC);
-                if (fd < 0) continue;
-                while (read(fd, buf.data(), buf.size()) > 0) {}
-                close(fd);
-            }
+            startupwork::readAhead(files, SIZE_MAX);
             if (catalogAhead) {
                 setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_NORMAL);   // the render thread may wait for one file
                 catalogAhead();
+                setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_BACKGROUND);
+                // The gamelists on the games' card (esdeStoreLoadFlags), if it is in by now: the render thread
+                // waited an estimated 0.16 s of the RG ARC-D's start for them and the folders (BOOT-1S). Of
+                // more than 16 MB the rest is read as it is parsed.
+                if (esdeStoreMode())
+                    startupwork::readAhead(startupwork::gamelistFiles(esdeDataDir()), 16 << 20);
             }
         }).detach();
         if (const int cap = p->iconCap.wait()) {
@@ -650,58 +659,42 @@ NanoMenu::StartupPreload* NanoMenu::startupPreloadJoin() {
 }
 
 void NanoMenu::initIconTextures() {
-    memset(mIconTextures, 0, sizeof(mIconTextures));
-    int fileLoaded = 0, embeddedLoaded = 0;
     // Right-size the console icons to this panel: they are drawn at ITEM_ICON_SIZE
     // virtual px, so a 256 source is oversized on a small panel. iconTexCap keeps
-    // them crisp on high-DPI screens (returns up to the full source there).
+    // them crisp on high-DPI screens (returns up to the full source there). Taken now: a second
+    // panel's pass draws with another size.
     const int iconCap = ps3::iconTexCap(mWidth, mHeight, ps3::ITEM_ICON_SIZE, 256);
-    StartupPreload* pre = startupPreloadJoin();
-    if (pre) {
-        for (int i = 0; i < 21; i++) {
-            StartupPreload::Icon& ic = pre->icons[i];
-            const bool mono = (i != 14);
-            if (!ic.ok) {
-                ALOGE("NanoMenu: failed to load icon %d from file or embedded data", i);
-                continue;
-            }
+    mIconTextures.late.start(21, [this, iconCap](size_t i) {
+        mIconTextures.made[i] = makeIconTexture((int)i, iconCap);
+    });
+}
+
+// One menu icon as a texture (0: none could be read): the startup worker's pixels, else from its file.
+GLuint NanoMenu::makeIconTexture(int i, int iconCap) {
+    const bool mono = (i != 14); // PICO-8 (index 14) keeps its original colors
+    GLuint tex = 0;
+    if (StartupPreload* pre = startupPreloadJoin()) {
+        StartupPreload::Icon& ic = pre->icons[i];
+        if (ic.ok) {
             // The worker's copy when it is this size's; the same pixels either way.
             const bool ready = pre->shrunkTo == iconCap && !ic.small.empty();
-            mIconTextures[i] = ready ? createIconTexture(ic.small.data(), ic.smallW, ic.smallH, iconCap)
-                                     : createIconTexture(ic.px.data(), ic.w, ic.h, iconCap);
-            if (ic.fromFile) {
-                ALOGD("NanoMenu: loaded PNG icon %s (%dx%d, %s)", ic.path.c_str(), ic.w, ic.h,
-                      mono ? "mono" : "color");
-                fileLoaded++;
-            } else {
-                ALOGD("NanoMenu: loaded embedded PNG icon (%dx%d, %s)", ic.w, ic.h, mono ? "mono" : "color");
-                embeddedLoaded++;
-            }
+            tex = ready ? createIconTexture(ic.small.data(), ic.smallW, ic.smallH, iconCap)
+                        : createIconTexture(ic.px.data(), ic.w, ic.h, iconCap);
+            ALOGD("NanoMenu: loaded %s PNG icon %s (%dx%d, %s)", ic.fromFile ? "file" : "embedded",
+                  ic.fromFile ? ic.path.c_str() : std::to_string(i).c_str(), ic.w, ic.h, mono ? "mono" : "color");
             std::vector<uint8_t>().swap(ic.px);
             std::vector<uint8_t>().swap(ic.small);
+            return tex;
         }
-        ALOGD("NanoMenu: loaded %d file + %d embedded icon textures", fileLoaded, embeddedLoaded);
-        return;
-    }
-    for (int i = 0; i < 21; i++) {
-        // Try loading high-res PNG from on-device RetroArch assets
-        bool mono = (i != 14); // PICO-8 (index 14) keeps its original colors
-        std::string pngPath;
+    } else {
+        // Try loading high-res PNG from on-device RetroArch assets, then the embedded 256x256 PNG data
         const char* fname = kIconPngNames[i];
-        if (fname) pngPath = std::string(kIconPngDir) + "/" + fname;
-        if (!pngPath.empty() && loadPngAsAlphaTexture(pngPath.c_str(), &mIconTextures[i], mono, iconCap)) {
-            fileLoaded++;
-            continue;
-        }
-        // Fallback: embedded 256x256 PNG data
-        const EmbeddedIcon& icon = kEmbeddedIcons[i];
-        if (loadPngFromMemory(icon.data, icon.size, &mIconTextures[i], mono, iconCap)) {
-            embeddedLoaded++;
-            continue;
-        }
-        ALOGE("NanoMenu: failed to load icon %d from file or embedded data", i);
+        if (fname && loadPngAsAlphaTexture((std::string(kIconPngDir) + "/" + fname).c_str(), &tex, mono, iconCap))
+            return tex;
+        if (loadPngFromMemory(kEmbeddedIcons[i].data, kEmbeddedIcons[i].size, &tex, mono, iconCap)) return tex;
     }
-    ALOGD("NanoMenu: loaded %d file + %d embedded icon textures", fileLoaded, embeddedLoaded);
+    ALOGE("NanoMenu: failed to load icon %d from file or embedded data", i);
+    return 0;
 }
 
 void NanoMenu::drawIcon(int iconIdx, float x, float y, float size,
@@ -794,6 +787,7 @@ void NanoMenu::flushSolidBatch() {
 }
 
 void NanoMenu::beginSolidBatch() {
+    needProgram(kParticleProgram);
     flushSolidBatch();
     sSolidN = 0;
     // Only batch if the per-vertex-colour program exists. This guarantees
@@ -841,6 +835,8 @@ void NanoMenu::drawRoundedRect(float x, float y, float w, float h, float radius,
 // painted once, so a translucent frame composites exactly (nested filled rects would stack).
 void NanoMenu::drawRoundedRing(float x, float y, float w, float h, float radius, float thick,
                                float r, float g, float b, float a) {
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     flushSolidBatch();   // submit any pending batched solids first so this SDF rect keeps painter order
     float x0 = (x / mWidth) * 2.0f - 1.0f;
     float y0 = 1.0f - ((y + h) / mHeight) * 2.0f;
@@ -853,6 +849,7 @@ void NanoMenu::drawRoundedRing(float x, float y, float w, float h, float radius,
     if (radius > mh) radius = mh;
     if (radius < 0.0f) radius = 0.0f;
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    needProgram(kRoundProgram);
     glUseProgram(mRoundProgram);
     glUniformMatrix2fv(mRoundLocRotation, 1, GL_FALSE, sDrmRotMat);
     glUniform2f(mRoundLocHalf, hw, hh);
@@ -4511,6 +4508,7 @@ void NanoMenu::blurGlassChain(GLuint srcTexIn, int srcWIn, int srcHIn,
     mGlassBlurTex = srcTexIn;
     mGlassBlurW = srcWIn;
     mGlassBlurH = srcHIn;
+    needProgram(kGlassDownProgram);
     if (mGlassDownProgram == 0 || srcWIn < 8 || srcHIn < 8) return;
     if (downLevels < 1) downLevels = 1;
     if (gaussIters < 0) gaussIters = 0;
@@ -4590,6 +4588,7 @@ void NanoMenu::blurGlassChain(GLuint srcTexIn, int srcWIn, int srcHIn,
     // gaussIters == 0 skips the Gaussian entirely: mGlassBlurTex keeps the box
     // downsample-pyramid result (cheaper, lighter frost). The downsample loop
     // already left mGlassBlurTex pointing at the last (smallest) level.
+    if (gaussIters > 0) needProgram(kGlassGaussProgram);
     bool gaussOk = (gaussIters > 0 && mGlassGaussProgram != 0 && pyramidOk && srcW >= 2 && srcH >= 2);
     if (gaussOk)
         gaussOk = ensureFbo(&mGlassGaussTex[0], &mGlassGaussFbo[0],
@@ -4729,6 +4728,7 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
     float texelX = (bw > 0) ? 1.0f / (float)bw : 0.02f;
     float texelY = (bh > 0) ? 1.0f / (float)bh : 0.02f;
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    needProgram(kGlassProgram);
     glUseProgram(mGlassProgram);
     glUniformMatrix2fv(mGlassLocRotation, 1, GL_FALSE, sDrmRotMat);
     glUniform2f(mGlassLocHalf, hw, hh);
@@ -4765,12 +4765,41 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
 
 static const char* const kCjkFont = "/system/fonts/NotoSansCJK-Regular.ttc";
 
-// Open nano's font faces into faces[] in their fixed order: the renderer addresses faces by index
-// (the NDS faces, FontAwesome and the ES-DE default face). Touches only lib and the outputs, so the
-// startup worker runs it with its own FT_Library, handed to the render thread once it is done.
-static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* numFaces,
-                          int* cjkSlot, int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace) {
-    int n = 0;
+// A font whole in memory, so that no letter of it ever waits for the storage. nullptr: no such file, or no font.
+static std::shared_ptr<const std::vector<uint8_t>> openFontFile(FT_Library lib, const std::string& path, FT_Face* face) {
+    nanofont::FileReader reader;
+    auto bytes = std::make_shared<std::vector<uint8_t>>();
+    if (!nanofont::readAll(reader, path, 32 * 1024 * 1024, bytes.get()) ||
+        FT_New_Memory_Face(lib, bytes->data(), (FT_Long)bytes->size(), 0, face) != 0)
+        return nullptr;
+    return bytes;
+}
+
+// Nano's fonts in their fixed order: a letter comes from the first one that has it, and the renderer addresses
+// some of them by their place. Open here, whole in Nano's memory, are only those that nearly every text of this
+// home needs: the Latin ones, and the theme's own. The others are the FontSet's, which reads what a text needs of
+// them in the background (NanoFontSet.h, CU-FONTS); the menu's language has its letters asked for right away.
+// Touches only what it is given, so the startup worker runs it with its own FT_Library, handed to the render
+// thread once it is done.
+static void openFontFaces(MenuFonts* fonts, size_t maxFaces) {
+    using Script = nanofont::FontSet::Script;
+    const auto reader = std::make_shared<nanofont::FileReader>();
+    const auto put = [&](FT_Face face, std::shared_ptr<const std::vector<uint8_t>> bytes, int inSet, bool pictures) {
+        fonts->faces.push_back(face);
+        fonts->bytes.push_back(std::move(bytes));
+        fonts->inSet.push_back(inSet);
+        fonts->pictures.push_back(pictures);
+        return (int)fonts->faces.size() - 1;
+    };
+    // Its place, or -1: no such file, or no font.
+    const auto openNow = [&](const char* path) {
+        FT_Face face = nullptr;
+        auto bytes = openFontFile(fonts->lib, path, &face);
+        if (!bytes || fonts->faces.size() >= maxFaces) return -1;
+        ALOGD("NanoMenu: loaded font: %s", path);
+        fonts->files.emplace_back(path, bytes);
+        return put(face, std::move(bytes), -1, !FT_IS_SCALABLE(face));
+    };
     // Theme override: a theme can replace the primary (Latin/UI) typeface by
     // pointing persist.gammaos.nano.font at any .ttf/.otf (absolute path). This is
     // the font-themeability hook; it loads as the first face so it wins for Latin,
@@ -4778,80 +4807,84 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // faces below. Empty / unloadable -> the bundled Rodin path runs as normal.
     char fontProp[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.font", fontProp, "");
-    if (fontProp[0] && FT_New_Face(lib, fontProp, 0, &faces[n]) == 0) {
-        ALOGD("NanoMenu: loaded theme font: %s", fontProp);
-        n++;
-    }
+    if (fontProp[0]) openNow(fontProp);
     // PS3 Rodin so Latin text uses the authentic XMB font when no theme font is
     // set. Prefer the dev push dir, then the shipped asset.
     const char* rodinPaths[] = {
         "/data/system/nano_xmb/fonts/ps3-rodin-regular.ttf",
         "/system/etc/nano_xmb/fonts/ps3-rodin-regular.ttf",
     };
-    if (n == 0) {
-        for (const char* rp : rodinPaths) {
-            if (FT_New_Face(lib, rp, 0, &faces[n]) == 0) {
-                ALOGD("NanoMenu: loaded PS3 Rodin: %s", rp);
-                n++;
-                break;
-            }
+    if (fonts->faces.empty())
+        for (const char* rp : rodinPaths)
+            if (openNow(rp) >= 0) break;
+
+    const std::string own = rodinPaths[1];
+    const std::string pack = own.substr(0, own.find("nano_xmb/")) + nanofont::kPackFolder;
+    std::string why;
+    nanofont::FontWorker::Setup setup;
+    setup.reader = reader;
+    setup.index = nanofont::readIndex(*reader, pack, &why);
+    if (!setup.index) ALOGW("NanoMenu: no pack of the common letters (%s): the fonts are read by themselves", why.c_str());
+    setup.pack = pack + "/" + nanofont::kPackName;
+    setup.open = nanofont::fontOpener(setup.index, setup.pack);
+    setup.wake = [] { FrameFlag::wake(); };
+    setup.nowMs = [] { return (int64_t)uptimeMillis(); };
+    fonts->set = std::make_shared<nanofont::FontSet>(std::move(setup));
+    const auto addLater = [&](const std::string& path, Script script, int face = 0) {
+        if (fonts->faces.size() >= maxFaces) return -1;
+        const int inSet = fonts->set->add(path, script, face);
+        if (inSet < 0) {
+            ALOGW("NanoMenu: no font: %s", path.c_str());
+            return -1;
         }
-    }
-    // The language as nanoInitLocaleFromSystem will read it: it has not run yet. followCjkFace mends the
-    // face if the two differ.
+        return put(nullptr, nullptr, inSet, script == Script::Emoji);
+    };
+
+    // The language as nanoInitLocaleFromSystem will read it: it has not run yet. followCjkFace mends it if the
+    // two differ.
     char locale[PROPERTY_VALUE_MAX] = {};
     property_get("persist.sys.locale", locale, "en-US");
-    const int cjkFace = nanocjk::menuFaceFor(nanolocale::i18nCodeForLocale(locale));
-    const char* fontPaths[] = {
-        "/system/fonts/Roboto-Regular.ttf",
-        "/system/fonts/DroidSans.ttf",
-        kCjkFont,
-        "/system/fonts/NotoNaskhArabic-Regular.ttf",
-        "/system/fonts/NotoSansThai-Regular.ttf",
-        "/system/fonts/NotoSansHebrew-Regular.ttf",
-        "/system/fonts/NotoColorEmoji.ttf",
+    const std::string language = nanolocale::i18nCodeForLocale(locale);
+    const struct {
+        const char* path;
+        Script script;
+    } fontPaths[] = {
+        {"/system/fonts/Roboto-Regular.ttf", Script::Other},
+        {"/system/fonts/DroidSans.ttf", Script::Other},
+        {kCjkFont, Script::Cjk},
+        {"/system/fonts/NotoNaskhArabic-Regular.ttf", Script::Arabic},
+        {"/system/fonts/NotoSansThai-Regular.ttf", Script::Thai},
+        {"/system/fonts/NotoSansHebrew-Regular.ttf", Script::Hebrew},
+        {"/system/fonts/NotoColorEmoji.ttf", Script::Emoji},
     };
-    for (const char* path : fontPaths) {
-        if (n >= maxFaces) break;
-        if (nanocjk::openFace(path == kCjkFont ? cjkFace : 0,
-                              [&](int face) { return FT_New_Face(lib, path, face, &faces[n]) == 0; })) {
-            ALOGD("NanoMenu: loaded font: %s", path);
-            if (path == kCjkFont) *cjkSlot = n;
-            n++;
-        } else {
-            ALOGW("NanoMenu: failed to load font: %s", path);
+    for (const auto& f : fontPaths) {
+        if (f.script != Script::Other) {
+            const int slot = addLater(f.script == Script::Emoji ? nanofont::emojiFile(f.path) : f.path, f.script,
+                                      f.script == Script::Cjk ? nanocjk::menuFaceFor(language) : 0);
+            if (f.script == Script::Cjk) fonts->cjk = slot;
+        } else if (!nanofont::sameFile(f.path, fontPaths[0].path) || f.path == fontPaths[0].path) {   // DroidSans is a link to Roboto
+            if (openNow(f.path) < 0) ALOGW("NanoMenu: failed to load font: %s", f.path);
         }
     }
+    // What this home writes with, beside those: the DSi's own typeface, or ES-DE's and its symbols.
+    const int home = property_get_int32("persist.gammaos.nano.ndstheme", 0);
+    const auto openOrLater = [&](const char* path, bool now) {
+        const int slot = now ? openNow(path) : -1;
+        return slot >= 0 ? slot : addLater(path, Script::Other);
+    };
     // FontAwesome icon glyphs. ES-DE merges FontAwesome as a fallback into its font stack so themes
     // can use its private-use-area codepoints: the gamelist info line's controller (U+F11B) and star
     // (U+F005) counters, the folder/filter markers, and similar. Loaded as a plain fallback face - it
     // carries no ASCII so it never shadows normal text; ensureGlyph reaches it only after the Latin,
     // CJK and emoji faces miss the codepoint. Dev push dir first, then the shipped asset.
-    if (n < maxFaces) {
-        const char* fa = (access("/data/system/nano_xmb/fonts/fontawesome-webfont.ttf", R_OK) == 0)
-                             ? "/data/system/nano_xmb/fonts/fontawesome-webfont.ttf"
-                             : "/system/etc/nano_xmb/fonts/fontawesome-webfont.ttf";
-        if (FT_New_Face(lib, fa, 0, &faces[n]) == 0) {
-            ALOGD("NanoMenu: loaded FontAwesome fallback: %s (face %d)", fa, n);
-            n++;
-        }
-    }
+    openOrLater(access("/data/system/nano_xmb/fonts/fontawesome-webfont.ttf", R_OK) == 0
+                    ? "/data/system/nano_xmb/fonts/fontawesome-webfont.ttf"
+                    : "/system/etc/nano_xmb/fonts/fontawesome-webfont.ttf", home == 3);
     // DSi System Menu theme font: M PLUS Rounded 1c (OFL), for letters and digits alike.
     // Loaded as an extra face; ensureGlyph prefers it only while mNdsFontPref is set, so
     // normal menu text is untouched. Dev-override under /data first, then the bundled path.
-    { struct { const char* dev; const char* sys; int* idx; } kNdsFonts[] = {
-        { "/data/system/nano_xmb/nds/dsvecnum.ttf", "/system/etc/nano_xmb/nds/dsvecnum.ttf", ndsNumIdx },
-      };
-      for (auto& f : kNdsFonts) {
-          if (n >= maxFaces) break;
-          const char* p = (access(f.dev, R_OK) == 0) ? f.dev : f.sys;
-          if (FT_New_Face(lib, p, 0, &faces[n]) == 0) {
-              *f.idx = n; n++;
-              ALOGD("NanoMenu: loaded NDS font: %s (face %d)", p, *f.idx);
-          }
-      }
-      *ndsFontIdx = *ndsNumIdx;
-    }
+    const char* ndsDev = "/data/system/nano_xmb/nds/dsvecnum.ttf";
+    fonts->nds = openOrLater(access(ndsDev, R_OK) == 0 ? ndsDev : "/system/etc/nano_xmb/nds/dsvecnum.ttf", home == 1);
     // ES-DE's built-in default typeface. ES-DE renders any theme element that does not set its own
     // <fontPath> - help prompts, the system-view game counter, unstyled labels - in this font. The
     // exact weight matters: ES-DE's getDefaultPath() returns FONT_PATH_REGULAR, which is defined as
@@ -4861,44 +4894,45 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     // SemiBold to match ES-DE's metrics (fall back to Regular only if SemiBold is absent). Returned
     // from esdeFontFace for an empty path; only the ES-DE engine consults it, XMB/DSi/Minima untouched.
     // Dev push dir first, then the shipped asset.
-    if (n < maxFaces) {
-        const char* kSemi[] = { "/data/system/nano_xmb/fonts/akrobat-semibold.ttf",
-                                "/system/etc/nano_xmb/fonts/akrobat-semibold.ttf" };
-        const char* kReg[]  = { "/data/system/nano_xmb/fonts/akrobat-regular.ttf",
-                                "/system/etc/nano_xmb/fonts/akrobat-regular.ttf" };
-        const char* akr = (access(kSemi[0], R_OK) == 0) ? kSemi[0]
-                        : (access(kSemi[1], R_OK) == 0) ? kSemi[1]
-                        : (access(kReg[0],  R_OK) == 0) ? kReg[0]
-                                                        : kReg[1];
-        if (FT_New_Face(lib, akr, 0, &faces[n]) == 0) {
-            *esdeDefaultFace = n; n++;
-            ALOGD("NanoMenu: loaded ES-DE default font (%s): face %d", akr, *esdeDefaultFace);
-        } else {
-            ALOGW("NanoMenu: ES-DE default font (Akrobat) not found; no-fontPath text uses the UI font");
-        }
-    }
-    *numFaces = n;
+    fonts->esdeDefault = openOrLater(NanoMenu::esdeDefaultFontPath(), home == 3);
+    if (fonts->esdeDefault < 0) ALOGW("NanoMenu: ES-DE default font (Akrobat) not found; no-fontPath text uses the UI font");
+    fonts->set->setLanguage(language, (int64_t)uptimeMillis());
+}
+
+const char* NanoMenu::esdeDefaultFontPath() {
+    const char* paths[] = {"/data/system/nano_xmb/fonts/akrobat-semibold.ttf",
+                           "/system/etc/nano_xmb/fonts/akrobat-semibold.ttf",
+                           "/data/system/nano_xmb/fonts/akrobat-regular.ttf",
+                           "/system/etc/nano_xmb/fonts/akrobat-regular.ttf"};
+    for (const char* p : paths)
+        if (access(p, R_OK) == 0) return p;
+    return paths[3];
 }
 
 void NanoMenu::initFonts() {
     StartupPreload* pre = startupPreloadJoin();
-    if (pre && pre->fontsOk) {
-        mFtLib = pre->ftLib;
-        pre->ftLib = nullptr;
-        mFtNumFaces = pre->numFaces;
-        for (int i = 0; i < pre->numFaces; i++) mFtFaces[i] = pre->faces[i];
-        mCjkSlot = pre->cjkSlot;
-        if (pre->ndsFontIdx >= 0) mNdsFontIdx = pre->ndsFontIdx;
-        if (pre->ndsNumIdx >= 0) mNdsNumIdx = pre->ndsNumIdx;
-        if (pre->esdeDefaultFace >= 0) mEsdeDefaultFace = pre->esdeDefaultFace;
-    } else {
-        if (FT_Init_FreeType(&mFtLib) != 0) {
+    MenuFonts own;
+    MenuFonts& fonts = pre && pre->fontsOk ? pre->fonts : own;
+    if (!fonts.lib) {
+        if (FT_Init_FreeType(&fonts.lib) != 0) {
             ALOGE("NanoMenu: FreeType init failed");
             return;
         }
-        openFontFaces(mFtLib, mFtFaces, MAX_FT_FACES, &mFtNumFaces, &mCjkSlot, &mNdsFontIdx,
-                      &mNdsNumIdx, &mEsdeDefaultFace);
+        openFontFaces(&fonts, MAX_FT_FACES);
     }
+    mFtLib = fonts.lib;
+    fonts.lib = nullptr;   // adopted
+    mFtNumFaces = (int)fonts.faces.size();
+    for (size_t i = 0; i < fonts.faces.size(); i++) {
+        mFtFaces[i] = fonts.faces[i];
+        mFtBytes[i] = std::move(fonts.bytes[i]);
+        mFtFont[i] = fonts.inSet[i];
+        mFtPictures[i] = fonts.pictures[i] != 0;
+    }
+    mFontFiles = std::move(fonts.files);
+    mFonts = std::move(fonts.set);
+    mNdsFontIdx = mNdsNumIdx = fonts.nds;
+    mEsdeDefaultFace = fonts.esdeDefault;
     mFtOwnFaces = mFtNumFaces;
     // Base atlas render size. Higher = sharper LARGE text (the setup-wizard
     // welcome greeting is drawn at ~57-85px and was upscaling/blurring from a
@@ -4906,11 +4940,11 @@ void NanoMenu::initFonts() {
     // mFontSize), so this only raises the source resolution: crisper big text
     // and crisper minified text, with no layout change and no outline change.
     mFontSize = 64;
-    for (int i = 0; i < mFtNumFaces; i++) {
-        if (!FT_HAS_COLOR(mFtFaces[i])) {
-            FT_Set_Pixel_Sizes(mFtFaces[i], 0, mFontSize);
-        }
-    }
+    // A menu in Japanese, Chinese, Korean, Arabic, Thai or Hebrew: its letters have been on their way since the
+    // startup worker began, and the first picture has them if the storage is no slower than this.
+    for (const int64_t t0 = (int64_t)uptimeMillis(); !mFonts->languageReady() && (int64_t)uptimeMillis() - t0 < 250;
+         usleep(2000))
+        if (mFonts->due((int64_t)uptimeMillis())) mFonts->take((int64_t)uptimeMillis());
     // Create RGBA glyph atlas: 2048x2048 (16 MB) with 2 GB of RAM or more, else
     // 1024x2048 (8 MB). One screen's working set is a few hundred glyphs, but glyphs
     // are cached per pixel size, and a monitor beside the panel (dual screen) draws
@@ -4939,26 +4973,11 @@ void NanoMenu::initFonts() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    // White-transparent (not black-transparent) gutters: mono glyphs store
-    // RGB=255/A=coverage, so when a mip level averages a glyph edge against the
-    // gutter the RGB stays 255 and only the coverage falls off -> no dark fringe
-    // on minified text (the text shader multiplies texel.rgb * colour).
-    // Allocate the atlas, then clear it to white-transparent (RGB=255, A=0) in
-    // horizontal strips. Uploading strips from a small reusable buffer caps the
-    // transient CPU allocation at ~1 MB instead of the full mAtlasW*mAtlasH*4
-    // (8 MB) one-shot vector, which avoids an 8 MB heap high-water spike at init.
+    // Not filled: each glyph brings its own ring of white with alpha 0 (ensureGlyph: RGB stays 255, so
+    // there is no dark fringe) and nothing past the ring is ever read, as after resetGlyphAtlas, which
+    // leaves the old glyphs in. Filling it sent 16 MB at every start (BOOT-1S).
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mAtlasW, mAtlasH, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    {
-        const int stripRows = 256;
-        std::vector<uint8_t> strip((size_t)mAtlasW * stripRows * 4, 255);
-        for (size_t i = 3; i < strip.size(); i += 4) strip[i] = 0;
-        for (int y = 0; y < mAtlasH; y += stripRows) {
-            int rows = (y + stripRows <= mAtlasH) ? stripRows : (mAtlasH - y);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, mAtlasW, rows,
-                            GL_RGBA, GL_UNSIGNED_BYTE, strip.data());
-        }
-    }
     // No mip chain: MIN_FILTER is GL_LINEAR (level 0 only), so the texture is
     // complete without one.
     ALOGD("NanoMenu: font atlas %dx%d, %d faces loaded", mAtlasW, mAtlasH, mFtNumFaces);
@@ -5024,32 +5043,48 @@ void NanoMenu::resetGlyphAtlas() {
     mAtlasRowH = 0;
 }
 
-// Called each frame and where a picker previews a language: one comparison, until the language is another.
-// Then the CJK file's face for it takes the place of the open one, and the glyphs cached from that one go. The
-// same face (every change but to or from Chinese) leaves all as it is. The old face
-// is closed as the new one takes over, and the file is opened by its path: Nano holds no copy of it. Render thread.
+// Called each frame and where a picker previews a language: one comparison, until the language is another. Then
+// its own letters are asked for, and the CJK file's face for it. Until that face is here (3 s at most, on a card
+// that answers slowly) the letters drawn already stand and new ones wait; fontsTick puts the new forms in their
+// place, all at once. Render thread.
 void NanoMenu::followCjkFace() {
     const int locale = (int)nanoGetLocale();
     if (locale == mCjkLocale) return;
-    mCjkLocale = locale;   // also when it fails below: once per change
-    if (mCjkSlot < 0) return;
-    // The low half of face_index is the face; a variable font's named instance is above it.
-    const auto number = [](FT_Face f) { return (int)(f->face_index & 0xFFFF); };
-    const int now = number(mFtFaces[mCjkSlot]), want = nanocjk::menuFaceFor(nanoLocaleCode());
-    if (want == now) return;
-    FT_Face face = nullptr;
-    if (!nanocjk::openFace(want, [&](int i) { return FT_New_Face(mFtLib, kCjkFont, i, &face) == 0; })) {
-        ALOGW("NanoMenu: %s: face %d not opened, face %d stays", kCjkFont, want, now);
-        return;
+    mCjkLocale = locale;
+    if (mFonts) mFonts->setLanguage(nanoLocaleCode(), (int64_t)uptimeMillis());
+}
+
+void NanoMenu::fontsTick() {
+    followCjkFace();
+    if (!mFonts) return;
+    const int64_t now = (int64_t)uptimeMillis();
+    if (!mFonts->due(now)) return;
+    const nanofont::FontSet::News news = mFonts->take(now);
+    if (news.forms) resetGlyphAtlas();
+    for (const uint64_t key : news.letters) {
+        auto it = mGlyphCache.find(key);
+        if (it == mGlyphCache.end() || it->second.awaited == 0) continue;
+        if (it->second.guessed) mGlyphCache.erase(it);   // its width may be known by now
+        else it->second.asked = false;                   // the next text with it tries again (awaitedGlyph)
     }
-    if (number(face) == now) {   // the file has no such face, and its first one is open
-        FT_Done_Face(face);
-        return;
-    }
-    FT_Set_Pixel_Sizes(face, 0, mFontSize);
-    FT_Done_Face(mFtFaces[mCjkSlot]);
-    mFtFaces[mCjkSlot] = face;
-    resetGlyphAtlas();
+    if (!news.redraw) return;
+    mFontNews++;
+    mPspBottomCacheValid = false;
+}
+
+NanoMenu::FontBytes NanoMenu::fontFileInMemory(const std::string& path) const {
+    for (const auto& [name, bytes] : mFontFiles)
+        if (name == path) return bytes;
+    return nullptr;
+}
+
+void NanoMenu::foreseeText(uint32_t scripts) {
+    if (mFonts) mFonts->foresee(scripts);
+}
+
+FT_Face NanoMenu::fontFace(int slot) const {
+    if (mFtFaces[slot]) return mFtFaces[slot];
+    return mFtFont[slot] >= 0 ? mFonts->face(mFtFont[slot]) : nullptr;
 }
 
 // Load an ES-DE theme's typeface (an absolute .ttf/.otf path from a text element's fontPath) into
@@ -5060,34 +5095,51 @@ int NanoMenu::esdeFontFace(const std::string& path) {
     // No <fontPath>: ES-DE falls back to its bundled Akrobat typeface, so use that (not nano's wider
     // UI default) to keep no-fontPath text at ES-DE's metrics. mEsdeDefaultFace is -1 if Akrobat did
     // not load, which drawText/measureText treat as the UI font (previous behaviour).
-    if (path.empty()) return mEsdeDefaultFace;
+    if (path.empty() && (mEsdeDefaultFace < 0 || mFtFaces[mEsdeDefaultFace])) return mEsdeDefaultFace;
     auto it = mEsdeFontFaces.find(path);
     if (it != mEsdeFontFaces.end()) return it->second;
-    int idx = -1;
-    if (mFtLib && mFtNumFaces < MAX_FT_FACES && access(path.c_str(), R_OK) == 0) {
-        if (FT_New_Face(mFtLib, path.c_str(), 0, &mFtFaces[mFtNumFaces]) == 0) {
-            idx = mFtNumFaces++;
+    // Its bytes have been read with the theme, on the thread that built it (EsdeThemeBuilder); here only where
+    // that thread did not know of it. Akrobat too, where the ES-DE home came up after another one.
+    int idx = path.empty() ? mEsdeDefaultFace : mFtNumFaces;
+    if (mFtLib && idx < MAX_FT_FACES) {
+        const std::string file = path.empty() ? esdeDefaultFontPath() : path;
+        FT_Face face = nullptr;
+        FontBytes bytes;
+        if (!esdeTakeFont(file, &bytes)) bytes = openFontFile(mFtLib, file, &face);
+        else if (bytes && FT_New_Memory_Face(mFtLib, bytes->data(), (FT_Long)bytes->size(), 0, &face) != 0) bytes.reset();
+        if (bytes) {
+            mFtFaces[idx] = face;
+            mFtBytes[idx] = std::move(bytes);
+            if (path.empty()) return idx;
+            mFtFont[idx] = -1;
+            mFtPictures[idx] = !FT_IS_SCALABLE(face);
+            mFtNumFaces++;
             ALOGD("NanoMenu: loaded ES-DE theme font: %s (face %d)", path.c_str(), idx);
+            return mEsdeFontFaces[path] = idx;
         }
     }
-    mEsdeFontFaces[path] = idx;
-    return idx;
+    return mEsdeFontFaces[path] = path.empty() ? idx : -1;
 }
 
 // Frees the theme's faces, and with them every cached glyph and width: those are kept by face number, and the
 // next theme's faces get the same numbers. Render thread, between two themes (ensureEsdeTheme).
 void NanoMenu::esdeFreeFonts() {
     mEsdeFontFaces.clear();   // the paths that failed too
+    if (mEsdeDocSerial != 0) esdeForgetFonts();   // before the first theme: they have been read ahead for it
     if (mFtNumFaces <= mFtOwnFaces) return;
     while (mFtNumFaces > mFtOwnFaces) {
         mFtNumFaces--;
         FT_Done_Face(mFtFaces[mFtNumFaces]);
         mFtFaces[mFtNumFaces] = nullptr;
+        mFtBytes[mFtNumFaces].reset();
     }
     resetGlyphAtlas();
 }
 
-const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace, float fracEm) {
+// The width of a letter that cannot be drawn yet and whose font does not say it: as wide as such letters are.
+static int guessedWidth(uint32_t cp, int px) { return cp >= 0x1100 ? px : px / 2; }
+
+const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace, float fracEm, bool measuring) {
     if (rasterPx < 6) rasterPx = 6;
     // Regular glyphs rasterise at their own size up to kMonoRasterMax (so text of 65..128 px is drawn
     // 1:1 on whole pixels, not magnified from a 64 px strike); drawText upscales only beyond that.
@@ -5122,36 +5174,37 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
     }
     if (mFtNumFaces == 0) return nullptr;
 
-    FT_Face face = nullptr;
+    using Has = nanofont::FontSet::Has;
+    int font = -1;
     FT_UInt gi = 0;
-    bool isColorFace = false;
+    // Whether that font has the letter. Unknown: it is opened to see, before a later font is asked.
+    const auto takes = [&](int i) {
+        if (const FT_Face f = fontFace(i)) gi = FT_Get_Char_Index(f, cp);
+        else if (mFtFont[i] < 0 || mFonts->has(mFtFont[i], cp) == Has::No) return false;
+        else gi = 0;
+        if (gi != 0 || !fontFace(i)) font = i;
+        return font >= 0;
+    };
     // ES-DE theme font: try the element's typeface first (it covers Latin), so CJK/Arabic/emoji
     // still fall through to the Noto faces below.
     // A theme font of pictures only (an emoji font) has no outlines to draw text with: the faces below.
-    if (preferFace >= 0 && FT_IS_SCALABLE(mFtFaces[preferFace])) {
-        gi = FT_Get_Char_Index(mFtFaces[preferFace], cp);
-        if (gi != 0) face = mFtFaces[preferFace];
-    }
+    if (preferFace >= 0 && !mFtPictures[preferFace]) takes(preferFace);
     // DSi theme: try the DSVec faces first (digits -> DSVecNum, else DSVec letters).
-    if (!face && mNdsFontPref) {
-        int pref = (cp >= '0' && cp <= '9' && mNdsNumIdx >= 0) ? mNdsNumIdx : mNdsFontIdx;
-        if (pref >= 0) { gi = FT_Get_Char_Index(mFtFaces[pref], cp); if (gi != 0) face = mFtFaces[pref]; }
-    }
-    for (int i = 0; !face && i < mFtNumFaces; i++) {
-        gi = FT_Get_Char_Index(mFtFaces[i], cp);
-        if (gi != 0) {
-            face = mFtFaces[i];
-            isColorFace = FT_HAS_COLOR(face);
-            break;
+    if (font < 0 && mNdsFontPref) {
+        const int pref = (cp >= '0' && cp <= '9' && mNdsNumIdx >= 0) ? mNdsNumIdx : mNdsFontIdx;
+        if (pref >= 0) {
+            // All of the DSi home's texts: the whole file at once.
+            if (!mFtFaces[pref] && mFtFont[pref] >= 0) mFonts->openAhead(mFtFont[pref], true);
+            takes(pref);
         }
     }
-    if (!face) {
+    for (int i = 0; font < 0 && i < mFtNumFaces; i++) takes(i);
+    if (font < 0 && mFtFaces[0]) {
         // Fallback to '?' in primary font
-        face = mFtFaces[0];
-        gi = FT_Get_Char_Index(face, '?');
-        isColorFace = false;
+        gi = FT_Get_Char_Index(mFtFaces[0], '?');
+        if (gi != 0) font = 0;
     }
-    if (!face || gi == 0) {
+    if (font < 0) {
         // No glyph anywhere (not even '?'): cache a blank so we do not re-probe
         // every face for this codepoint every frame.
         GlyphInfo blank = {};
@@ -5160,11 +5213,39 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
         auto r = mGlyphCache.emplace(monoKey, blank);
         return &r.first->second;
     }
+    FT_Face face = fontFace(font);
+    const int inSet = mFtFaces[font] ? -1 : mFtFont[font];   // the background reader's
+    const bool isColorFace = mFtPictures[font] || (inSet < 0 && font != preferFace && FT_HAS_COLOR(face));
 
     // Mono glyphs rasterize at the exact display size (crisp); color emoji use a
     // fixed strike normalized to mFontSize. The cache key picks the matching slot.
     const int px = isColorFace ? mFontSize : rasterPx;
     const uint64_t key = isColorFace ? colorKey : monoKey;
+    // The DSi theme's DSVec faces are pixel-grid designs and keep full hinting; all else is hinted lightly.
+    const bool dsvecFace = font == mNdsFontIdx || font == mNdsNumIdx;
+    // The letter's place in a text while it is not here: the width it will have, by the rule FreeType rounds it
+    // with (nanofont::widthAt, host-tested), so that nothing moves when it comes.
+    const auto awaited = [&](bool asked) {
+        GlyphInfo g = {};
+        g.awaited = key;
+        g.asked = asked;
+        g.color = isColorFace;
+        g.scaleW = g.scaleH = isColorFace ? (float)mFontSize / 128.0f : 1.0f;   // Noto's emoji: pictures of 136 by 128
+        const int size = useFrac ? (int)lroundf(fracEm * 64.0f) : px * 64;
+        g.advance = isColorFace ? 136 : dsvecFace ? -1 : mFonts->width(inSet, cp, size);
+        if (g.advance < 0) {
+            g.guessed = true;
+            g.advance = guessedWidth(cp, px);
+        }
+        return &mGlyphCache.insert_or_assign(key, g).first->second;
+    };
+    if (inSet >= 0) {
+        if (measuring && !mFonts->here(inSet, cp)) return awaited(false);
+        const int64_t now = (int64_t)uptimeMillis();
+        if (face) mFonts->use(inSet, now);
+        else if (mFonts->wait(inSet, key, cp, now)) return awaited(true);
+        else return ensureGlyph(cp, rasterPx, preferFace, fracEm);   // it cannot be opened: the next font
+    }
 
     if (isColorFace && FT_HAS_FIXED_SIZES(face)) {
         int bestIdx = 0;
@@ -5188,12 +5269,10 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
     // copy below reads one byte a pixel.
     loadFlags |= isColorFace ? FT_LOAD_COLOR : FT_LOAD_NO_BITMAP;
     // Light hinting snaps only vertically (baseline, x-height), so small text stays sharp without
-    // full hinting's stair-stepped horizontal edges; advances stay whole pixels either way. The
-    // DSi theme's DSVec faces are pixel-grid designs and keep full hinting.
-    const bool dsvecFace = (mNdsFontIdx >= 0 && face == mFtFaces[mNdsFontIdx]) ||
-                           (mNdsNumIdx >= 0 && face == mFtFaces[mNdsNumIdx]);
+    // full hinting's stair-stepped horizontal edges; advances stay whole pixels either way.
     if (!isColorFace && !dsvecFace) loadFlags |= FT_LOAD_TARGET_LIGHT;
     if (FT_Load_Glyph(face, gi, loadFlags) != 0) {
+        if (inSet >= 0 && mFonts->wait(inSet, key, cp, (int64_t)uptimeMillis())) return awaited(true);
         // Cache a blank so an unloadable glyph is not re-attempted (and re-read
         // off EROFS) every frame.
         GlyphInfo blank = {};
@@ -5202,6 +5281,8 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
         auto r = mGlyphCache.emplace(key, blank);
         return &r.first->second;
     }
+
+    if (inSet >= 0) mFonts->drawn(key);
 
     FT_Bitmap* bmp = &face->glyph->bitmap;
     int bw = (int)bmp->width;
@@ -5226,7 +5307,7 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
             if (!mGlyphAtlasReset) {
                 mGlyphAtlasReset = true;
                 resetGlyphAtlas();
-                return ensureGlyph(cp, rasterPx, preferFace, fracEm);
+                return ensureGlyph(cp, rasterPx, preferFace, fracEm, measuring);
             }
             // Already recycled this frame. Two ways here: a single frame whose
             // visible glyphs exceed the whole atlas (pathological, never happens
@@ -5306,6 +5387,29 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
     return stored;
 }
 
+// For a text that is being drawn and has a letter without a picture. Here: the letter has come, so the text is
+// laid out again. LeaveOut: it is being read, and the text keeps its space empty until all of it is here (3 s at
+// most). Gap: the text is drawn with a space for it; it comes in once it is read after all. `gi` is not to be used
+// afterwards.
+NanoMenu::Awaited NanoMenu::awaitedGlyph(const GlyphInfo& gi, uint32_t cp, int rasterPx, int preferFace, float fracEm) {
+    const uint64_t key = gi.awaited;
+    if (!gi.asked) {
+        const bool guessed = gi.guessed;
+        const float width = gi.advance * gi.scaleW;
+        mGlyphCache.erase(key);
+        const GlyphInfo* now = ensureGlyph(cp, rasterPx, preferFace, fracEm);
+        if (!now) return Awaited::Gap;   // no room in the atlas
+        if (now->awaited == 0) {
+            if (guessed || now->advance * now->scaleW != width) {   // laid out with another width: measured again
+                mTextWidthCache.clear();
+                requestFrame();
+            }
+            return Awaited::Here;
+        }
+    }
+    return mFonts->held(key, (int64_t)uptimeMillis()) ? Awaited::LeaveOut : Awaited::Gap;
+}
+
 // ---------------------------------------------------------------------------
 // Text measurement and rendering
 // ---------------------------------------------------------------------------
@@ -5335,6 +5439,7 @@ const char* NanoMenu::textForDisplay(const char* str) {
 
 float NanoMenu::measureText(const char* str, float scale, int preferFace) {
     if (!str || !*str) return 0.0f;
+    const overlayraise::Rehearsal::Share share(mRehearsal);
     if (preferFace < 0 || preferFace >= mFtNumFaces) preferFace = -1;
     str = textForDisplay(str);   // Arabic shaping / bidi (width = visual form's width)
     scale *= ps3::gFontScale;   // user Font Size (kept in lockstep with drawText so widths track)
@@ -5364,6 +5469,7 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
     key += str;
     auto cached = mTextWidthCache.find(key);
     if (cached != mTextWidthCache.end()) return cached->second.first * monoRes + cached->second.second * colorRes;
+    if (!share) return 0.5f * displayEm * (float)strlen(str);   // a rehearsal's next part measures it: about right, and not kept
     float unit = 0.0f, colorUnit = 0.0f;
     bool missing = false;
     for (const char* p = str; *p; ) {
@@ -5375,11 +5481,12 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
         else if ((b0 & 0xF0) == 0xE0) { cp = ((b0 & 0x0F) << 12) | ((p[1] & 0x3F) << 6) | (p[2] & 0x3F); p += 3; }
         else if ((b0 & 0xF8) == 0xF0) { cp = ((b0 & 0x07) << 18) | ((p[1] & 0x3F) << 12) | ((p[2] & 0x3F) << 6) | (p[3] & 0x3F); p += 4; }
         else { p++; continue; }
-        const GlyphInfo* gi = ensureGlyph(cp, rasterPx, preferFace, mEsdeTheme ? displayEm : 0.0f);
+        const GlyphInfo* gi = ensureGlyph(cp, rasterPx, preferFace, mEsdeTheme ? displayEm : 0.0f, /*measuring=*/true);
         if (gi) { if (gi->color) colorUnit += gi->advance * gi->scaleW; else unit += gi->advance * gi->scaleW; }
-        else missing = true;
+        if (!gi || gi->guessed) missing = true;
     }
-    if (missing) return unit * monoRes + colorUnit * colorRes;  // a glyph the full atlas had no room for: measured again later
+    // A glyph the full atlas had no room for, or one whose font is not known yet: measured again later.
+    if (missing) return unit * monoRes + colorUnit * colorRes;
     // Copy, not move: moving out of the reusable buffer would surrender the
     // capacity this reuse exists to keep. The map owns a string either way, so
     // this is the same allocation the old std::move paid - it has simply moved
@@ -5450,6 +5557,8 @@ void NanoMenu::panelTextBlend() {
 void NanoMenu::drawText(const char* str, float px, float py, float scale,
                         float r, float g, float b, float a, int preferFace) {
     if (!str || !*str || mFtNumFaces == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     str = textForDisplay(str);   // Arabic shaping / bidi reordering
     scale *= ps3::gFontScale;   // user Font Size (matches measureText so layout widths track)
     flushSolidBatch();   // submit any pending batched solids first so this glyph pass keeps painter order
@@ -5475,9 +5584,13 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
     int nGlyphs = 0;
     float curX = px;
     // A glyph atlas recycle part way through the string moves the glyphs laid out before it: lay the
-    // string out again in the fresh atlas (one recycle per frame, so at most once).
-    for (int pass = 0; pass < 2; pass++) {
+    // string out again in the fresh atlas (one recycle per frame, so at most once); and so does a letter that
+    // was only measured before and is drawn now.
+    bool leaveOut = false;
+    for (int pass = 0; pass < 3; pass++) {
         const uint32_t atlasGen = mGlyphAtlasGen;
+        bool came = false;
+        leaveOut = false;
         nGlyphs = 0;
         curX = px;
         nanothai::Marks thai;
@@ -5506,6 +5619,11 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
             }
             if (gi.bmpW == 0 || gi.bmpH == 0) {
                 curX += gi.advance * gi.scaleW * residual;
+                if (gi.awaited != 0) {
+                    const Awaited a = awaitedGlyph(gi, cp, rasterPx, preferFace, mEsdeTheme ? displayEm : 0.0f);
+                    came = came || a == Awaited::Here;
+                    leaveOut = leaveOut || a == Awaited::LeaveOut;
+                }
                 continue;
             }
 
@@ -5532,9 +5650,9 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
             curX += gi.advance * gi.scaleW * residual;
             nGlyphs++;
         }
-        if (mGlyphAtlasGen == atlasGen) break;
+        if (mGlyphAtlasGen == atlasGen && !came) break;
     }
-    if (nGlyphs == 0) return;
+    if (nGlyphs == 0 || leaveOut) return;   // whole, once all its letters are here (awaitedGlyph)
 
     // Shadow pass selection:
     // - XMB mode uses a single drop shadow (+1,+1). The XMB ribbon background
@@ -5632,6 +5750,8 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
 void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
                             float oR, float iR, float outerA, float innerA, float mainA) {
     if (!str || !*str || mFtNumFaces == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     str = textForDisplay(str);   // Arabic shaping / bidi reordering
     scale *= ps3::gFontScale;   // user Font Size (keep the glowing active label in step with inactive ones)
     float displayEm = (float)FONT_CHAR_H * scale;
@@ -5643,8 +5763,11 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
     const GlyphInfo* gl[TEXT_MAX_CHARS];
     int markDx[TEXT_MAX_CHARS], markUp[TEXT_MAX_CHARS];   // Thai marks, as drawText moves them
     int nG = 0;
-    for (int pass = 0; pass < 2; pass++) {   // again after an atlas recycle (it drops the cached glyphs)
+    bool leaveOut = false;
+    for (int pass = 0; pass < 3; pass++) {   // again after an atlas recycle (it drops the cached glyphs), as drawText
         const uint32_t atlasGen = mGlyphAtlasGen;
+        bool came = false;
+        leaveOut = false;
         nG = 0;
         nanothai::Marks thai;
         for (const char* p = str; *p && nG < TEXT_MAX_CHARS; ) {
@@ -5658,6 +5781,13 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
             else { p++; continue; }
             const GlyphInfo* gptr = ensureGlyph(cp, rasterPx);
             if (!gptr) continue;
+            if (gptr->bmpW == 0 && gptr->awaited != 0) {
+                const Awaited a = awaitedGlyph(*gptr, cp, rasterPx, -1, 0.0f);
+                came = came || a == Awaited::Here;
+                leaveOut = leaveOut || a == Awaited::LeaveOut;
+                gptr = ensureGlyph(cp, rasterPx);   // it may be another one now
+                if (!gptr) continue;
+            }
             const nanothai::Move move =
                 thai.next(cp, {gptr->bearingX, gptr->bearingY, gptr->bmpW, gptr->bmpH, gptr->advance}, rasterPx);
             if (nG > 0) markUp[nG - 1] += thai.before();
@@ -5665,9 +5795,9 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
             markUp[nG] = move.up;
             gl[nG++] = gptr;
         }
-        if (mGlyphAtlasGen == atlasGen) break;
+        if (mGlyphAtlasGen == atlasGen && !came) break;
     }
-    if (nG == 0) return;
+    if (nG == 0 || leaveOut) return;
     // The 15 copies, in submission order (8 outer ring, 6 inner ring, centre).
     struct Tap { float dx, dy, a; };
     Tap taps[15];
@@ -6690,7 +6820,7 @@ void NanoMenu::renderControlCenterFrame() {
     {
         const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
         const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
-        for (int i = 0; i < 5; i++) { glUseProgram(progs[i]); glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat); }
+        for (int i = 0; i < 5; i++) { if (progs[i]) { glUseProgram(progs[i]); glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat); } }
     }
     pollControlCenterStats();   // once per frame here (renderCcPass no longer polls) so the cache
                                 // signature and the dynamic numbers both read the same fresh sCc.
@@ -7086,7 +7216,7 @@ void NanoMenu::render() {
     mGlyphRecycleStreak = mGlyphAtlasGen != mGlyphGenAtFrame ? mGlyphRecycleStreak + 1 : 0;
     mGlyphGenAtFrame = mGlyphAtlasGen;
     mGlyphAtlasReset = false;
-    followCjkFace();   // before this frame's text
+    fontsTick();   // before this frame's text
 
     // (The glyph atlas has no mip chain: setGlyphAtlasAA is a no-op and all text
     // samples level 0 via GL_LINEAR, so there is nothing to regenerate here.)
@@ -7166,6 +7296,7 @@ void NanoMenu::render() {
         const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation,
                                 mFxLocRotation, mXmbLocRotation};
         for (int i = 0; i < 5; i++) {
+            if (!progs[i]) continue;   // not made yet: it takes the turn when it is (makeLateProgram)
             glUseProgram(progs[i]);
             glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat);
         }
@@ -7440,6 +7571,7 @@ void NanoMenu::render() {
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
     if (mOverlayMode) {
+        const bool waveWasThere = ps3bg::ready();
         if (ovWallpaper) {
             // Launcher / no-app state: render the user's CHOSEN wallpaper exactly
             // like the home XMB instead of a hardcoded wave. renderEffect() honours
@@ -7467,12 +7599,22 @@ void NanoMenu::render() {
             static int sOvWave = -1;
             if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
             bool mpWavesVis = (mMpActive && mMpVis == 0);
-            if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly() || mPromptStandalone)) {
+            // Minima has no glass and leaves the scrim alone: the wave (21 MB, a third of a second to load)
+            // is for a screen that is drawn in the XMB's look over it, as at the home below.
+            const bool covered = property_get_bool("persist.gammaos.nano.raise.small_set", true) &&
+                    waverules::minimaCovers(overlayNoWave(), ndsPlayerActive(),
+                                            mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f,
+                                            minimaXmbModal(/*oskOnSecondary=*/false),
+                                            mGpTestActive || mGpCalibActive || mGpCaptureActive || mCpActive);
+            if (covered) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
+            else if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly() || mPromptStandalone)) {
                 ps3::layoutComputeNative(mWidth, mHeight);
                 ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
                               nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
             }
         }
+        // Loaded just now, for one of those screens: frozen from here on, as overlayGpuUnpark does it.
+        if (!waveWasThere && ps3bg::ready()) ps3bg::setScrimWaveFreeze(true);
         // Standard chrome blend (separate-alpha in overlay so opaque white chrome
         // reaches framebuffer alpha 1 and the live app cannot bleed through it).
         setUiBlend();
@@ -8127,27 +8269,37 @@ void NanoMenu::render() {
             // once per process since the prop + slot availability don't change
             // at runtime.
             static int sXmbRingEnabled = -1;
+            bool shown = false;   // this picture is on the screen already (the first one, NanoDrmRing.h)
             if (sXmbRingEnabled < 0) {
                 char prop[PROPERTY_VALUE_MAX] = {};
                 property_get("persist.gammaos.nano.triple_buffer", prop, "1");
                 const bool flagOn = (prop[0] == '1');
                 bool slotsOk = (sEglCreateSyncKHR != nullptr) &&
                                (sRingEglDpy != EGL_NO_DISPLAY);
+                if (sDrmRingPending) {
+                    drmFrameEnd(mDisplay, mSurface);   // slot 0, as without a ring
+                    shown = true;
+                    slotsOk = flagOn && slotsOk && drmFinishRing(sRingEglDpy);
+                    ALOGI("the first picture is with the screen, before the ring's other buffers");
+                }
                 for (int i = 0; i < AHB_RING_DEPTH && slotsOk; i++) {
                     if (sAhbRingPrimary[i].glFbo == 0) slotsOk = false;
                 }
                 sXmbRingEnabled = (flagOn && slotsOk) ? 1 : 0;
                 if (sXmbRingEnabled) {
-                    sRingRenderIdx = 0;
-                    sRingPresentIdx = 0;
-                    sRingPrimedCount = 0;
+                    const drmring::Start at = drmring::start(shown);
+                    sRingRenderIdx = at.render;
+                    sRingPresentIdx = at.present;
+                    sRingPrimedCount = at.primed;
                 }
                 ALOGW("NanoMenu XMB ring %s (flag=%d slotsOk=%d)",
                       sXmbRingEnabled ? "ENABLED" : "disabled",
                       flagOn ? 1 : 0, slotsOk ? 1 : 0);
             }
 
-            if (sXmbRingEnabled) {
+            if (shown) {
+                // nothing left to do for it
+            } else if (sXmbRingEnabled) {
                 const int renderIdxNow = sRingRenderIdx;
                 // Unbind the AHB FBO and insert a native fence. This implicit
                 // flush kicks the GPU without waiting -- the fence will signal

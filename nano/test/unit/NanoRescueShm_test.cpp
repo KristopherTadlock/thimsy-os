@@ -150,6 +150,26 @@ TEST(RescueShm, AnUploadInsideAFrameLeavesTheFramesSectionOpen) {
     EXPECT_EQ(hb.gpuOpStartNs.load(), 0u);
 }
 
+TEST(RescueShm, ALoadInsideAPictureDrawnUnseenIsNoStuckGpu) {
+    // The rehearsal's part is a GPU section and no build (NanoMenuOverlay.cpp's overlayAheadTick); the wave's
+    // files read inside a section, its own or a frame's, are a build for as long as the reading takes.
+    OverlayHeartbeat hb{};
+    BuildScope notThis(nullptr, fakeNow);
+    GpuSub unseen(&hb, 1000);
+    EXPECT_EQ(hb.gpuOpStartNs.load(), 1000u);
+    EXPECT_FALSE(hb.flags.load() & kFlagBuilding);
+    {
+        sFakeNow = 7000;
+        BuildScope load(&hb, fakeNow);
+        EXPECT_EQ(hb.gpuOpStartNs.load(), 0u);
+        EXPECT_TRUE(hb.flags.load() & kFlagBuilding);
+    }
+    EXPECT_EQ(hb.gpuOpStartNs.load(), 7000u);
+    EXPECT_FALSE(hb.flags.load() & kFlagBuilding);
+    unseen.end(8000);
+    EXPECT_EQ(hb.gpuOpStartNs.load(), 0u);
+}
+
 TEST(RescueShm, AnOverlayThatEndsUpAsTheHomeLeavesNoHomeBehind) {
     // The DRM hand-off to a native game and a stop end the overlay without a hide.
     OverlayHeartbeat hb{};

@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include "core/Accounts.h"
+#include "io/Mounter.h"
 
 // The new mount API's numbers and constants, as io/Idmap.cpp has them (the reasons are there).
 #ifndef __NR_open_tree
@@ -33,6 +34,7 @@ namespace session {
 namespace {
 
 constexpr unsigned kOpenTreeClone = 1;            // OPEN_TREE_CLONE
+constexpr unsigned kAtRecursive = 0x8000;         // AT_RECURSIVE
 constexpr unsigned kMoveFromEmptyPath = 0x4;      // MOVE_MOUNT_F_EMPTY_PATH
 constexpr unsigned kMoveToEmptyPath = 0x40;       // MOVE_MOUNT_T_EMPTY_PATH
 constexpr uint64_t kAttrRdonly = 0x00000001;      // MOUNT_ATTR_RDONLY
@@ -127,21 +129,18 @@ class RealViewSys : public ViewSys {
         return e;
     }
 
-    int cloneTree(int folderFd, int* treeFd) override {
-        const long f = syscall(__NR_open_tree, folderFd, "", kOpenTreeClone | AT_EMPTY_PATH | O_CLOEXEC);
+    int cloneTree(int folderFd, bool withMounts, int* treeFd) override {
+        const unsigned below = withMounts ? kAtRecursive : 0;
+        const long f = syscall(__NR_open_tree, folderFd, "", kOpenTreeClone | AT_EMPTY_PATH | O_CLOEXEC | below);
         if (f < 0) return errno;
         *treeFd = static_cast<int>(f);
         return 0;
     }
 
-    int setTree(int treeFd, int nsFd, unsigned long flags) override {
+    int setTree(int treeFd, int nsFd, unsigned long flags, bool follow) override {
         ViewAttr a = {};
-        if (flags & MS_RDONLY) a.attrSet |= kAttrRdonly;
-        if (flags & MS_NOSUID) a.attrSet |= kAttrNosuid;
-        if (flags & MS_NODEV) a.attrSet |= kAttrNodev;
-        if (flags & MS_NOEXEC) a.attrSet |= kAttrNoexec;
-        a.attrClr = kAttrNosymfollow;
-        a.propagation = MS_PRIVATE;
+        viewMarks(flags, &a.attrSet, &a.attrClr);
+        a.propagation = follow ? MS_SLAVE : MS_PRIVATE;
         if (nsFd >= 0) {
             a.attrSet |= kAttrIdmap;
             a.usernsFd = static_cast<uint64_t>(nsFd);
@@ -285,16 +284,17 @@ class RealViewSys : public ViewSys {
     }
 };
 
-// A copy of the folder at path for the launch, *treeFd. nsFd < 0: its ids as they are.
-int viewOf(ViewSys& sys, const std::string& path, int nsFd, unsigned long flags, int* treeFd) {
+// A copy of the folder at path for the launch, *treeFd. nsFd < 0: its ids as they are. drive: with the
+// mounts on it, those to come too.
+int viewOf(ViewSys& sys, const std::string& path, int nsFd, unsigned long flags, int* treeFd, bool drive = false) {
     int folder = -1;
     int e = sys.openFolder(path, &folder);
     if (e != 0) return e;
     int tree = -1;
-    e = sys.cloneTree(folder, &tree);
+    e = sys.cloneTree(folder, drive, &tree);
     sys.closeFd(folder);
     if (e != 0) return e;
-    e = sys.setTree(tree, nsFd, flags);
+    e = sys.setTree(tree, nsFd, flags, drive);
     if (e != 0) {
         sys.closeFd(tree);   // a copy left detached goes with its last descriptor
         return e;
@@ -337,6 +337,24 @@ bool remappedDrive(const ViewContext& ctx, const LaunchViewPlan& plan, const Lau
 ViewSys& realViewSys() {
     static RealViewSys sys;
     return sys;
+}
+
+void viewMarks(unsigned long flags, uint64_t* set, uint64_t* clear) {
+    *set = *clear = 0;
+    if (flags & MS_RDONLY) *set |= kAttrRdonly;
+    if (flags & MS_NOSUID) *set |= kAttrNosuid;
+    if (flags & MS_NODEV) *set |= kAttrNodev;
+    if (flags & MS_NOEXEC) *set |= kAttrNoexec;
+    *(flags & kNoSymFollow ? set : clear) |= kAttrNosymfollow;
+}
+
+int bindFollowing(ViewSys& sys, const std::string& from, const std::string& to, unsigned long flags) {
+    int tree = -1;
+    int e = viewOf(sys, from, -1, flags, &tree, true);
+    if (e != 0) return e;
+    e = sys.attach(tree, to);
+    sys.closeFd(tree);
+    return e;
 }
 
 ViewNamespaces::~ViewNamespaces() {
@@ -490,7 +508,7 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
                 gid != kNanoGid && !ctx.namespaces.forOwner(plan, uid, gid, &own, &why)) {
                 ctx.log(d.path + "'s group is not mapped: " + why);
             }
-            e = viewOf(ctx.sys, d.path, own >= 0 ? own : ns, flags, &t.fd);
+            e = viewOf(ctx.sys, d.path, own >= 0 ? own : ns, flags, &t.fd, true);
             if (own >= 0) ctx.sys.closeFd(own);
             if (e != 0) why = strerror(e);
         }

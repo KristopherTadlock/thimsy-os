@@ -257,7 +257,7 @@ std::string contentExtensions(const std::string& coreSo, const std::string& pack
 }
 
 void biosLayout(android::nanobios::Layout* layout) {
-    nanolinux::biosLayoutFor(nanoplat::get().volumes ? nanoplat::get().volumes->cardRoot() : std::string(),
+    nanolinux::biosLayoutFor(nanoplat::get().volumes ? nanoplat::get().volumes->emulatorCard().path : std::string(),
                              defs(), nanolinux::deviceFacts(), std::string(), layout);
 }
 

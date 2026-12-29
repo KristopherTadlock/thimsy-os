@@ -438,11 +438,17 @@ void NanoMenu::initXmbSystems() {
         loadRomCacheForSystem(sys);
     }
     if (esdeStoreMode()) {   // the gamelists name games by their system folders: known from the lists now
+        // The folders by themselves first (kept for what follows), so the log tells the two apart.
+        const int64_t t0 = (int64_t)uptimeMillis();
+        if (esdeStoreReady()) for (int i = 0; i < (int)mXmbSystems.size(); i++) esdeSystemRoots(i);
+        const int64_t t1 = (int64_t)uptimeMillis();
         loadHiddenGames();
         loadFavorites();
         mRomNameOverrideLoaded = true;
         loadRomNameOverrides();
         for (auto& sys : mXmbSystems) if (sys.enabled) applyRomNameOverrides(sys);
+        ALOGI("NanoMenu: the games' folders took %lld ms (%d read), their gamelists %lld ms", (long long)(t1 - t0),
+              mEsdeRootsLook ? mEsdeRootsLook->foldersRead() : 0, (long long)((int64_t)uptimeMillis() - t1));
     }
 
     int enabledCount = 0;
@@ -2239,7 +2245,10 @@ std::string NanoMenu::scanPathOverride(const XmbSystem& sys) {
 // empty scanSources behave as before), expanded across the system's ES-DE /
 // libretro folder-name aliases minus any the user removed (disabledDefaultFolders).
 // A persist.gammaos.nano.xmb.<id>.path override is always prepended at the front.
-std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, bool withExternal) {
+// folders: what a caller that asks for several systems at once has read already.
+std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, bool withExternal, RomFolders* folders) {
+    RomFolders own;
+    RomFolders& look = folders ? *folders : own;
     // The ScummVM app's games are its own game list, kept as files in a folder of Nano's.
     if (scummvmListed(sys.romDir, sys.launchPkg)) return {nanoscummvm::mirrorDir(sys.launchPkg)};
     std::vector<std::string> scanPaths;
@@ -2289,16 +2298,16 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, boo
 
     // 2. External volumes -- case-insensitive matching for ROMs dir and system dir
     auto addExternalVolume = [&](const std::string& base) {
-        std::string romsDir = findCaseInsensitive(base, "ROMs");
+        std::string romsDir = look.find(base, "ROMs");
         for (const auto& a : aliases) {
             scanPaths.push_back(base + "/ROMs/" + a);
             scanPaths.push_back(base + "/roms/" + a);
             scanPaths.push_back(base + "/" + a);
             if (!romsDir.empty()) {
-                std::string sysDir = findCaseInsensitive(romsDir, a);
+                std::string sysDir = look.find(romsDir, a);
                 if (!sysDir.empty()) scanPaths.push_back(sysDir);
             }
-            std::string directDir = findCaseInsensitive(base, a);
+            std::string directDir = look.find(base, a);
             if (!directDir.empty()) scanPaths.push_back(directDir);
         }
     };
@@ -2306,29 +2315,15 @@ std::vector<std::string> NanoMenu::buildScanCandidates(const XmbSystem& sys, boo
         // A share is bind-mounted into /storage as well as /mnt/shares, so without this it gets
         // scanned twice for the same ROMs. Over a network that is slow rather than merely
         // redundant, and it produces duplicate entries; the share pass covers it once.
-        const std::vector<std::string> storageShareNames = mountedShareNames();
-        DIR* storageDir = opendir("/storage");
-        if (storageDir) {
-            struct dirent* sEntry;
-            while ((sEntry = readdir(storageDir)) != nullptr) {
-                if (sEntry->d_name[0] == '.') continue;
-                if (!strcmp(sEntry->d_name, "emulated")) continue;
-                if (!strcmp(sEntry->d_name, "self")) continue;
-                if (std::find(storageShareNames.begin(), storageShareNames.end(),
-                              std::string(sEntry->d_name)) != storageShareNames.end()) continue;
-                addExternalVolume(std::string("/storage/") + sEntry->d_name);
-            }
-            closedir(storageDir);
+        const std::vector<std::string>& storageShareNames = look.shares([this] { return mountedShareNames(); });
+        for (const RomFolders::Entry& e : look.entries("/storage")) {
+            if (e.name.empty() || e.name[0] == '.' || e.name == "emulated" || e.name == "self") continue;
+            if (std::find(storageShareNames.begin(), storageShareNames.end(), e.name) != storageShareNames.end())
+                continue;
+            addExternalVolume("/storage/" + e.name);
         }
-        DIR* mntDir = opendir("/mnt/media_rw");
-        if (mntDir) {
-            struct dirent* mEntry;
-            while ((mEntry = readdir(mntDir)) != nullptr) {
-                if (mEntry->d_name[0] == '.') continue;
-                addExternalVolume(std::string("/mnt/media_rw/") + mEntry->d_name);
-            }
-            closedir(mntDir);
-        }
+        for (const RomFolders::Entry& e : look.entries("/mnt/media_rw"))
+            if (!e.name.empty() && e.name[0] != '.') addExternalVolume("/mnt/media_rw/" + e.name);
     }
 
     // 3. Prop-overridden custom path (highest priority): prepend at front.

@@ -13,7 +13,8 @@ those and what depends on them; Buildroot then builds them again.
 A package's inputs: its folder in package/ or gpl/package/, its patches in
 gpl/patches/, every path of this tree its recipe names, and the build.sh
 tarballs it unpacks. A folder in package/ without a recipe (mesa3d), or one in
-gpl/patches/ alone, holds our patches for Buildroot's own package. The kernel, U-Boot and
+gpl/patches/ alone, holds our patches for Buildroot's own package. What external.mk adds to the
+options of a package of Buildroot's (LIBXML2_CONF_OPTS) is that package's too. The kernel, U-Boot and
 BusyBox are Buildroot's too, with our patches, device trees and configuration files.
 Buildroot follows the last by file time only: one changed while a build runs is older
 than what that build makes from its copy of the tree, and would never be taken up.
@@ -37,6 +38,8 @@ from pathlib import Path
 
 LINUX = Path(__file__).resolve().parents[1]
 OUR_PATH = re.compile(r"\$\(BR2_EXTERNAL_THIMSY_PATH\)/([\w./+-]+)")
+# external.mk's own words on a package of Buildroot's: LIBXML2_CONF_OPTS += --without-icu.
+OPTIONS = re.compile(r"(?m)^([A-Z][A-Z0-9_]*)_CONF_(?:OPTS|ENV) *[:+?]?=.*$")
 # Marks the digest of a package whose recipe is Buildroot's: it is still there when our folder goes.
 BUILDROOTS = "buildroot:"
 # Where theirs come from (configs/fragments/hw-*.fragment, userland.fragment).
@@ -46,6 +49,8 @@ UPSTREAM = {
               "board/*/linux.d", "board/*/linux-dev.fragment", "generated/*/linux-firmware.fragment"],
     "uboot": ["gpl/board/*/uboot", "gpl/patches/uboot", "board/*/uboot"],
     "busybox": ["gpl/patches/busybox", "board/common/busybox.fragment"],
+    # Its options are ours (WEP), and nothing else says that they changed.
+    "wpa_supplicant": ["configs/fragments/userland.fragment"],
 }
 
 
@@ -79,9 +84,19 @@ def tarballs(text: str, archives: dict) -> list:
     return sorted(set(found))
 
 
+def options(linux: Path) -> dict:
+    """Package name -> the lines of external.mk with options for it."""
+    mk = linux / "external.mk"
+    out = {}
+    for m in OPTIONS.finditer(mk.read_text(encoding="utf-8") if mk.is_file() else ""):
+        out.setdefault(m.group(1).lower().replace("_", "-"), []).append(m.group(0))
+    return out
+
+
 def state(linux: Path, archives: dict, tree_id) -> dict:
     """Package name -> digest of its inputs. tree_id(path) names a repository path's content."""
     out = {}
+    more = options(linux)
     for folder in sorted(linux.glob("package/*/")) + sorted(linux.glob("gpl/package/*/")):
         name = folder.name
         if name == "libretro" or not folder.is_dir():   # the cores' shared recipe is no package
@@ -91,7 +106,7 @@ def state(linux: Path, archives: dict, tree_id) -> dict:
         paths = [folder, linux / "gpl/patches" / name] + [linux / p.rstrip("/") for p in OUR_PATH.findall(text)]
         if name.startswith("libretro-"):
             paths.append(linux / "package/libretro")
-        extra = []
+        extra = more.pop(name, [])
         for tar, sub in tarballs(text, archives):
             src = archives[tar]
             extra.append("%s/%s %s" % (tar, sub, src if src.startswith("sha256:")
@@ -99,7 +114,9 @@ def state(linux: Path, archives: dict, tree_id) -> dict:
         out[name] = ("" if mk.is_file() else BUILDROOTS) + digest(linux, paths, extra)
     for folder in linux.glob("gpl/patches/*/"):
         if folder.is_dir() and folder.name not in out:
-            out[folder.name] = BUILDROOTS + digest(linux, [folder])
+            out[folder.name] = BUILDROOTS + digest(linux, [folder], more.pop(folder.name, []))
+    for name, lines in more.items():
+        out[name] = BUILDROOTS + digest(linux, [], lines)
     for name, globs in UPSTREAM.items():
         out[name] = digest(linux, [p for g in globs for p in linux.glob(g)])
     return out

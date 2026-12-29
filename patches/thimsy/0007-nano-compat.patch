@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp
 new file mode 100644
-index 00000000000..bc9fb0e91f5
+index 00000000000..a0e27a0abdf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,315 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -79,19 +79,38 @@ index 00000000000..bc9fb0e91f5
 +struct Font {
 +    FT_Library lib = nullptr;
 +    FT_Face face = nullptr;
-+    std::vector<FT_Face> fallbacks;
-+    explicit Font(const std::string& path, const std::vector<std::string>& more = {}, int cjkFace = 0) {
++    // The others, opened when a letter needs one: Nano's memory is locked, and an open font file is in it whole.
++    struct Fallback {
++        std::string path;
++        int cjkFace;
++        FT_Face face;
++        bool tried;
++    };
++    std::vector<Fallback> fallbacks;
++    FontLender* lender = nullptr;
++    // status: with the fonts for the status line's languages.
++    Font(const Art& art, bool status) {
 +        if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
-+        if (FT_New_Face(lib, path.c_str(), 0, &face) != 0) face = nullptr;
-+        for (const auto& m : more) {
-+            FT_Face f = nullptr;
-+            if (android::nanocjk::openFace(android::nanocjk::faceIn(m, cjkFace),
-+                                           [&](int i) { return FT_New_Face(lib, m.c_str(), i, &f) == 0; }))
-+                fallbacks.push_back(f);
++        if ((art.fontBytes ? FT_New_Memory_Face(lib, art.fontBytes->data(), (FT_Long)art.fontBytes->size(), 0, &face)
++                           : FT_New_Face(lib, art.fontPath.c_str(), 0, &face)) != 0)
++            face = nullptr;
++        if (!status) return;
++        lender = art.lender;
++        for (const auto& m : art.fallbackFonts) fallbacks.push_back({m, android::nanocjk::faceIn(m, art.cjkFace), nullptr, false});
++    }
++    // nullptr: it does not open.
++    FT_Face open(Fallback& f, float px) {
++        if (!f.tried) {
++            f.tried = true;
++            if (!android::nanocjk::openFace(f.cjkFace, [&](int i) { return FT_New_Face(lib, f.path.c_str(), i, &f.face) == 0; }))
++                f.face = nullptr;
++            else
++                FT_Set_Char_Size(f.face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
 +        }
++        return f.face;
 +    }
 +    ~Font() {
-+        for (FT_Face f : fallbacks) FT_Done_Face(f);
++        for (Fallback& f : fallbacks) if (f.face) FT_Done_Face(f.face);
 +        if (face) FT_Done_Face(face);
 +        if (lib) FT_Done_FreeType(lib);
 +    }
@@ -114,13 +133,14 @@ index 00000000000..bc9fb0e91f5
 +    struct G { int x, y, w, h; std::vector<uint8_t> a; };   // left/top offsets from the pen at the baseline
 +    std::vector<G> g;
 +    int left = 0, right = 0, top = 0, bottom = 0;   // the line's ink, relative to its origin
++    bool waits = false, gaps = false;               // letters that are being read: to be waited for, or not
 +};
 +
 +Glyphs shape(Font& font, const std::string& text, float px) {
 +    Glyphs out;
 +    if (!font.face || text.empty()) return out;
 +    FT_Set_Char_Size(font.face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
-+    for (FT_Face f : font.fallbacks) FT_Set_Char_Size(f, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
++    for (auto& f : font.fallbacks) if (f.face) FT_Set_Char_Size(f.face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
 +    long pen = 0;   // 26.6
 +    FT_UInt prev = 0;
 +    FT_Face prevFace = nullptr;
@@ -135,9 +155,27 @@ index 00000000000..bc9fb0e91f5
 +        i += n;
 +        FT_Face face = font.face;
 +        FT_UInt gi = FT_Get_Char_Index(face, cp);
-+        for (size_t f = 0; !gi && f < font.fallbacks.size(); f++) {
-+            const FT_UInt g2 = FT_Get_Char_Index(font.fallbacks[f], cp);
-+            if (g2) { face = font.fallbacks[f]; gi = g2; }
++        const std::string* lentBy = nullptr;
++        FontLender::Lent lent = FontLender::Lent::No;
++        for (size_t f = 0; font.lender && !gi && lent == FontLender::Lent::No && f < font.fallbacks.size(); f++) {
++            FT_Face other = nullptr;
++            lent = font.lender->borrow(font.fallbacks[f].path, cp, &other);
++            if (lent != FontLender::Lent::Here) continue;
++            lentBy = &font.fallbacks[f].path;
++            face = other;
++            gi = FT_Get_Char_Index(face, cp);
++            FT_Set_Char_Size(face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
++        }
++        const auto space = [&] {   // its place, as wide as such letters are
++            (lent == FontLender::Lent::Waits ? out.waits : out.gaps) = true;
++            pen += lroundf(px * (cp >= 0x1100 ? 64.0f : 32.0f));
++            prev = 0;
++        };
++        if (lent == FontLender::Lent::Waits || lent == FontLender::Lent::Gap) { space(); continue; }
++        for (size_t f = 0; !font.lender && !gi && f < font.fallbacks.size(); f++) {
++            const FT_Face other = font.open(font.fallbacks[f], px);
++            const FT_UInt g2 = other ? FT_Get_Char_Index(other, cp) : 0;
++            if (g2) { face = other; gi = g2; }
 +        }
 +        if (prev && gi && face == prevFace && FT_HAS_KERNING(face)) {
 +            FT_Vector k;
@@ -150,7 +188,11 @@ index 00000000000..bc9fb0e91f5
 +        const bool drawn = FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING) == 0
 +                           && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0;
 +        FT_Set_Transform(face, nullptr, nullptr);
-+        if (!drawn) continue;
++        if (!drawn) {
++            if (lentBy && (lent = font.lender->missing(*lentBy, cp)) != FontLender::Lent::No) space();
++            continue;
++        }
++        if (lentBy) font.lender->drawn(cp);
 +        const FT_GlyphSlot s = face->glyph;
 +        // One byte a pixel, or nothing: a font of bitmaps has rows of another size.
 +        if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || s->bitmap.pitch < (int)s->bitmap.width) continue;
@@ -242,7 +284,7 @@ index 00000000000..bc9fb0e91f5
 +        for (int k = 0; k < 3; k++) (*rgba)[i + k] = (uint8_t)((logo[i + k] * a + (*rgba)[i + k] * (255 - a) + 127) / 255);
 +    }
 +
-+    Font font(art.fontPath);
++    Font font(art, false);
 +    if (!font.face) return false;
 +    font.weight(kTitleWeight);
 +    blit(shape(font, art.title, L.titlePx), w / 2, L.titleBase, w, h, rgba);
@@ -253,10 +295,12 @@ index 00000000000..bc9fb0e91f5
 +    Line out;
 +    Layout L;
 +    if (text.empty() || !layout(art, w, h, &L)) return out;
-+    Font font(art.fontPath, art.fallbackFonts, art.cjkFace);
++    Font font(art, true);
 +    if (!font.face) return out;
 +    font.weight(400.0f);
 +    const Glyphs t = shape(font, text, L.statusPx);
++    out.unfinished = t.waits || t.gaps;
++    if (t.waits) return out;
 +    if (t.right <= t.left || t.bottom <= t.top) return out;
 +    out.w = t.right - t.left;
 +    out.h = t.bottom - t.top;
@@ -277,10 +321,10 @@ index 00000000000..bc9fb0e91f5
 +}  // namespace nanoboot
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h
 new file mode 100644
-index 00000000000..554493f2a69
+index 00000000000..6366f6db049
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,81 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -304,16 +348,36 @@ index 00000000000..554493f2a69
 +#pragma once
 +
 +#include <cstdint>
++#include <memory>
 +#include <string>
 +#include <vector>
 +
++struct FT_FaceRec_;   // FreeType's FT_Face
++
 +namespace nanoboot {
++
++// The further fonts of a program that reads them in the background (Nano, NanoFontSet.h), lent for a line of text.
++// Drawing then waits for no storage; a line with a letter that is not here yet is drawn again later.
++struct FontLender {
++    enum class Lent {
++        No,      // this font does not have the letter
++        Here,    // *face draws it; its size is whatever it was last given
++        Waits,   // it is being read
++        Gap,     // it has been waited for long enough: a space for now
++    };
++    virtual ~FontLender() = default;
++    virtual Lent borrow(const std::string& path, uint32_t cp, FT_FaceRec_** face) = 0;
++    virtual Lent missing(const std::string& path, uint32_t cp) = 0;   // FT_Load_Glyph has failed for it
++    virtual void drawn(uint32_t cp) = 0;                              // it has drawn the letter
++};
 +
 +struct Art {
 +    std::string svgPath;    // the logo
 +    std::string fontPath;   // the text's font
 +    std::vector<std::string> fallbackFonts;   // for the characters it lacks (the status line's languages)
 +    int cjkFace = 0;        // the face of the .ttc among them, for the status line's language (NanoCjkFace.h)
++    std::shared_ptr<const std::vector<uint8_t>> fontBytes;   // fontPath's file, where it is in memory; may be null
++    FontLender* lender = nullptr;                            // the fallbacks come from it
 +    std::string title = "Thimsy";
 +    uint8_t background[3] = {0x1a, 0x1a, 0x2e};   // Nano's "Midnight" (Background Colour presets)
 +};
@@ -336,7 +400,9 @@ index 00000000000..554493f2a69
 +
 +// A line of text, centred: its RGBA pixels (white, alpha = coverage) and where they go in the
 +// frame. Empty when the text is empty or the font cannot be read.
-+struct Line { int x = 0, y = 0, w = 0, h = 0; std::vector<uint8_t> rgba; };
++// unfinished: a letter of it is not here yet (Art::lender). The line is empty, or has a space for the letter once
++// that has been waited for long enough, and is to be made again when letters come.
++struct Line { int x = 0, y = 0, w = 0, h = 0; std::vector<uint8_t> rgba; bool unfinished = false; };
 +Line renderStatus(const Art& art, int w, int h, const std::string& text);
 +
 +}  // namespace nanoboot
@@ -9420,10 +9486,10 @@ index 00000000000..df2c725cced
 +#endif  // NANO_MEDIA_FFMPEG
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp
 new file mode 100644
-index 00000000000..9de7e0d8070
+index 00000000000..d37b7aeab96
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/properties.cpp
-@@ -0,0 +1,592 @@
+@@ -0,0 +1,597 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9705,6 +9771,10 @@ index 00000000000..9de7e0d8070
 +    return std::chrono::milliseconds(st && st->watching() ? 1000 : 20);
 +}
 +
++// Set when a setting could not be saved (the disk is full, or read-only after an error); thimsy-session's
++// StorageRoom module tells the player and clears it. In RAM, so it can be set then (CU-DATA-ROOM-6).
++constexpr const char* kWriteFailedKey = "sys.thimsy.storage.write_failed";
++
 +int setProperty(const char* key, const char* value) {
 +    if (key == nullptr) return -1;
 +    if (value == nullptr) value = "";
@@ -9717,6 +9787,7 @@ index 00000000000..9de7e0d8070
 +    if (r != thimsy::ConfigStore::SetResult::Ok) {
 +        if (r == thimsy::ConfigStore::SetResult::IoError) {
 +            __android_log_print(ANDROID_LOG_WARN, kTag, "property_set %s: %s", key, thimsy::toString(r));
++            if (strncmp(key, "persist.", 8) == 0) st->set(kWriteFailedKey, "1");
 +        }
 +        return -1;
 +    }
@@ -10756,1727 +10827,1051 @@ index cacf3cf02a3..6167fbf2ccb 100644
  `persist.gammaos.nano.esde.transition` override (`automatic` / `instant` / `slide` / `fade`).
  
  ## The ES-DE model (reverse-engineered from es-app/src/views/ViewController.cpp)
-diff --git a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
-index 41e93d385af..c00c879ba4b 100644
---- a/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
-+++ b/frameworks/base/cmds/gammaos-nano/gammaos-nano.rc
-@@ -65,10 +65,10 @@ service gammaos-nano /system/bin/gammaos-nano
- # context (SurfaceFlinger + WindowManager up) as a translucent, background-
- # blurred layer over the running app, created hidden and toggled by
- # sys.gammaos.nano.show_overlay (set by PhoneWindowManager on a power-hold).
--# Opt-in via persist.gammaos.nano.overlay=1, and only meaningful once the system
--# is fully up (SF must exist before readyToRun creates the layer), so it is
--# gated on sys.boot_completed. It is NOT oneshot: it stays alive, hidden, ready
--# to be summoned instantly. Same caps/groups/domain as the home service.
-+# On unless persist.gammaos.nano.overlay=0, and only meaningful once the system
-+# is fully up (SF must exist before readyToRun creates the layer): the first app
-+# launch starts it (below). It is NOT oneshot: it stays alive, hidden, ready
-+# to be summoned instantly. The home's groups and domain, and its caps plus KILL.
- service gammaos-nano-overlay /system/bin/gammaos-nano --overlay
-     class core animation
-     user root
-@@ -132,7 +132,10 @@ on property:sys.gammaos.nano.app_launched=1 && property:init.svc.gammaos-nano=st
- # re-acquires the CRTC and the flasher's OtaMenu OFF->ON power transition presents the flash UI with
- # no black gap. We do NOT restart surfaceflinger (that cascaded a zygote/system_server restart via
- # surfaceflinger.rc onrestart, relaunching the nano home over the flasher). prestage is a volatile
--# prop, so it never persists a reboot. gammaos-ota is disabled + oneshot.
-+# prop, so it never persists a reboot. gammaos-ota is disabled + oneshot. An overlay that was the
-+# home and exited for the flasher is restarted by init (it is not oneshot): main.cpp ends each such
-+# start while the flasher has the screen, so the home comes back only if the flasher ends without a
-+# reboot. prestage stays 1: setting it again fires this again, and NanoOtaCheck.cpp reads it.
- on property:sys.gammaos.ota.prestage=1
-     start gammaos-ota
- 
-@@ -180,8 +183,8 @@ service nano-ce-unlock /system/bin/nano-ce-unlock.sh
-     seclabel u:r:su:s0
- 
- # GammaOS Nano: raise the codec DAPM speaker power-down delay (pmdown_time) early, before
--# the boot chime's amp would power down (default ~5000 ms). On a first boot the setup wizard
--# idles far longer than that after the chime, so the external speaker amp powers off and the
-+# the early-boot audio's amp would power down (default ~5000 ms). On a first boot the setup wizard
-+# idles far longer than that after the first sound, so the external speaker amp powers off and the
- # vendor audio HAL never re-powers it -> the whole system is silent after setup (a reboot
- # "fixes" it). Keeping the amp warm through the setup idle fixes it without holding card0.
- # init-side (not nano-side) so it runs regardless of nano's render mode; device-agnostic glob
-@@ -252,11 +255,121 @@ service joypad_uevent_fixup /system/bin/joypad_uevent_fixup.sh
- on property:init.svc.gammaos-nano=running
-     start joypad_uevent_fixup
- 
-+# Thimsy: a Nano instance that stops (an exit, a crash, the watchdog) leaves no screen hold
-+# behind: PowerManagerService keeps the panel lit while sys.gammaos.nano.screen_hold (the home)
-+# or sys.gammaos.nano.overlay.screen_hold (the resident overlay) is 1 (GammaosNanoScreenPin;
-+# NanoIdlePolicy.h holdScreen). Each instance also clears its own when it starts. The same for the
-+# home's sys.gammaos.nano.own_timeout, set while it runs the screen timeout itself, and for
-+# sys.gammaos.nano.adb_usb_pause (adbd's USB side waits while it is 1), which only the instance
-+# holding the USB-C lock sets: either may hold it, and the other one's stop clearing it is said again
-+# by the holder within a tick (NanoMenuMtp.cpp adbUsbTick). The same for the kernel's write buffer,
-+# which only the holder scales: the idle 32 MB again (as at post-fs-data below), so a cap scaled
-+# down for a slow card is not left for a whole game when no Nano takes the lock over; a live holder
-+# sees its cap changed at its next look and writes it again (NanoMenuMtp.cpp writeBufferLoop). And
-+# a touch-only menu's hold on the panel's touches and the function button (dualfocus48;
-+# NanoMenuOverlay.cpp panelTouchSync): a Nano that stopped with one up must not leave the panel's
-+# app without touch or the game without the function button. (A crashed overlay is restarted, not
-+# stopped: the new instance writes both again at its first look, and drop_input at its start.)
-+on property:init.svc.gammaos-nano=stopped
-+    setprop sys.gammaos.nano.screen_hold 0
-+    setprop sys.gammaos.nano.own_timeout 0
-+    setprop sys.gammaos.nano.adb_usb_pause 0
-+    write /proc/sys/vm/dirty_bytes 33554432
-+    write /proc/sys/vm/dirty_background_bytes 16777216
-+    setprop sys.gammaos.nano.touch_hold -1
-+    setprop sys.gammaos.nano.touch_only 0
-+    setprop sys.gammaos.nano.mouse_hold 0
-+
-+# A crashed overlay is restarted, not stopped: its holds go with it so the game keeps its touches and mouse
-+# until the new process writes them (review51).
-+on property:init.svc.gammaos-nano-overlay=restarting
-+    setprop sys.gammaos.nano.touch_hold -1
-+    setprop sys.gammaos.nano.touch_only 0
-+    setprop sys.gammaos.nano.mouse_hold 0
-+
-+on property:init.svc.gammaos-nano-overlay=stopped
-+    setprop sys.gammaos.nano.overlay.screen_hold 0
-+    setprop sys.gammaos.nano.adb_usb_pause 0
-+    write /proc/sys/vm/dirty_bytes 33554432
-+    write /proc/sys/vm/dirty_background_bytes 16777216
-+    setprop sys.gammaos.nano.touch_hold -1
-+    setprop sys.gammaos.nano.touch_only 0
-+    setprop sys.gammaos.nano.mouse_hold 0
-+
- on property:apexd.status=ready
-     start joypad_uevent_fixup
- 
- on property:sys.boot_completed=1
-+    start nano-seedrng-save
-     start joypad_uevent_fixup
-+    start thimsy-dexopt
-+
-+# The kernel's write buffer: 32 MB before writes wait, 16 MB before it writes back, instead of
-+# Android's 20 % and 10 % of RAM (about 1.2 GB on the RG Cube). A computer's copy to a slow SD card
-+# filled that much, and every other write to the card waited behind it: saves took 19 s on average
-+# and up to 75 s, and Nano froze (test 48). Set here so it holds before Nano runs and while no Nano
-+# holds the USB-C lock; that Nano scales it while something is written and sets 32 MB again when
-+# writing ends and at its start (NanoWriteBuffer.h, NanoMenuMtp.cpp writeBufferLoop). Writing the
-+# *_bytes files sets the *_ratio ones to 0. post-fs-data: once /data is up, before the boot's own
-+# large writes (an update's dexopt, the first boot's app installs). On a low-RAM device init.rc's
-+# "on boot" sets dirty_background_ratio again; the kernel then writes back at half of dirty_bytes,
-+# the same 16 MB, until Nano sets it.
-+on post-fs-data
-+    write /proc/sys/vm/dirty_bytes 33554432
-+    write /proc/sys/vm/dirty_background_bytes 16777216
-+
-+# The CPU Quick Menu (nano-rescue, thimsy-os PLAN.md section 4): it watches the overlay's heartbeat
-+# in /dev/nano and, when the overlay's GPU work is stuck (a game holding the GPU), the overlay is dead
-+# or System Settings > CPU Quick Menu is on, shows the Quick Menu drawn by the CPU and gets past the
-+# stuck app. Resident from boot in Nano mode, restarted if it dies (not oneshot). The default mount
-+# namespace (not Nano's), so /proc lists every process for the direct close; SCHED_FIFO with locked
-+# memory, so a stalled system cannot starve it.
-+on early-init
-+    mkdir /dev/nano 0755 root graphics
-+
-+on property:sys.boot_completed=1 && property:sys.gammaos.minimal_boot=1 && property:persist.gammaos.nano.overlay=1
-+    start nano-rescue
-+
-+# One that dies with its menu up leaves the two keys it set: the game would get no controller, and the
-+# function button and the overlay would go on leaving the Quick Menu to it. The pads stay Nano's when
-+# the overlay is up (or asked for: it takes the raise now): given back first and then taken again, as
-+# show_overlay is unset, not 0, until the overlay is first up. What it froze, system_server lets go.
-+on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1
-+    setprop sys.gammaos.nano.drop_input 0
-+
-+on property:init.svc.nano-rescue=restarting && property:sys.gammaos.nano.rescue_active=1 && property:sys.gammaos.nano.show_overlay=1
-+    setprop sys.gammaos.nano.drop_input 1
-+
-+on property:init.svc.nano-rescue=restarting
-+    setprop sys.gammaos.nano.rescue_active 0
-+
-+service nano-rescue /system/bin/nano-rescue
-+    user root
-+    group root graphics input readproc package_info system
-+    capabilities SYS_NICE IPC_LOCK KILL
-+    ioprio rt 0
-+    rlimit rtprio 99 99
-+    rlimit memlock 134217728 134217728
-+    task_profiles MaxPerformance
-+    disabled
-+    seclabel u:r:su:s0
-+
-+# Puts the USB-C port back to dual role if Nano's monitor fix leaves it one-role (nano-typec-guard.sh).
-+# Nano restarts it (ctl.restart) with each try; outside Nano's process group, a Nano crash leaves it running.
-+service nano-typec-guard /system/bin/nano-typec-guard.sh
-+    user root
-+    group root
-+    seclabel u:r:su:s0
-+    disabled
-+    oneshot
-+
-+# Compiles the apps setup installed without dexopt, once (thimsy-dexopt.sh).
-+service thimsy-dexopt /system/bin/thimsy-dexopt.sh
-+    user root
-+    group root
-+    seclabel u:r:su:s0
-+    disabled
-+    oneshot
- 
- # GammaOS Nano: universal FIXED_PERFORMANCE power-mode hint while the overlay UI
- # is up, released when an app takes the foreground. nano flips
-@@ -290,8 +403,7 @@ on property:sys.gammaos.nano.fixedperf=0
- # default namespace) to inject KEYCODE_SLEEP / KEYCODE_WAKEUP. That drives
- # PowerManager's normal goToSleep -> doze -> suspend and wakeUp, giving a true
- # low-power sleep instead of a blanked busy-poll. dosleep/dowake are set ONLY by the
--# home nano (NanoMenuInput.cpp) and by drastic-nano's in-game power handler
--# (drastic-nano/main.cpp doSleep), so these never fire in normal Android. Each
-+# home nano (NanoMenuInput.cpp), so these never fire in normal Android. Each
- # trigger resets its prop so the next sleep/wake is a fresh edge.
- service nano-dosleep /system/bin/sh -c "/system/bin/input keyevent 223"
-     user root
-@@ -315,8 +427,84 @@ on property:sys.gammaos.nano.dowake=1
-     start nano-dowake
-     setprop sys.gammaos.nano.dowake 0
- 
--# Parked-home fallback: the resident home could not take the panel back after a
--# drastic-nano session (NanoMenu::drasticParkSession); restart it cold.
--on property:sys.gammaos.nano.park_restart=1
--    setprop sys.gammaos.nano.park_restart 0
--    restart gammaos-nano
-+# The background scrape service (NanoScrapeQueue.h): a home writes the queue and sets
-+# sys.gammaos.nano.scrape_run to a new token. It is its own process so a scrape outlives the home,
-+# which exits when it starts a game. Low CPU and I/O priority on the little cores, so it does not
-+# slow a game down. Its file label puts it in the homes' domain, whose network and storage access
-+# it needs. BLOCK_SUSPEND lets it hold the nano_scrape wakelock (/sys/power/wake_lock) while it
-+# runs, so a scrape goes on with the screen off; without it the write fails with EPERM.
-+service gammaos-nano-scrape /system/bin/gammaos-nano-scrape
-+    class core
-+    user root
-+    group root inet media_rw sdcard_rw everybody external_storage
-+    capabilities DAC_OVERRIDE DAC_READ_SEARCH BLOCK_SUSPEND
-+    disabled
-+    oneshot
-+    priority 10
-+    ioprio be 7
-+    task_profiles ServiceCapacityLow LowIoPriority
-+    # Killed before a running game when memory runs short (init's default makes it unkillable);
-+    # the home then reports the scrape as stopped.
-+    oom_score_adjust 800
-+
-+on property:sys.gammaos.nano.scrape_run=*
-+    start gammaos-nano-scrape
-+
-+# The kernel's random generator, credited at early-init with the seed the last boot saved when it is
-+# not ready yet (a device whose hardware generator does not feed it, like the RG Cube): otherwise
-+# the vendor's BoringSSL self tests block early-init for about two seconds waiting for it. This file
-+# is parsed before /vendor's, so this runs first. Nothing happens on a device whose generator is ready.
-+# Not in off-mode charging: there those two seconds are what let the RG Cube's battery driver (a vendor
-+# module) register before the charger looks for it. ro.bootmode is set before early-init; "unknown" is
-+# init's value when the bootloader names no mode.
-+on early-init && property:ro.bootmode=normal
-+    exec_start nano-seedrng-load
-+
-+on early-init && property:ro.bootmode=unknown
-+    exec_start nano-seedrng-load
-+
-+service nano-seedrng-load /system/bin/nano-seedrng load
-+    user root
-+    group root
-+    disabled
-+    oneshot
-+    seclabel u:r:su:s0
-+
-+service nano-seedrng-save /system/bin/nano-seedrng save
-+    user root
-+    group root
-+    disabled
-+    oneshot
-+    seclabel u:r:su:s0
-+
-+# The power button held: a shutdown even when system_server or Nano is stuck (nano-powerwatch). Not in
-+# charger mode, which triggers "charger" instead of late-init.
-+on late-init
-+    start nano-powerwatch
-+
-+service nano-powerwatch /system/bin/nano-powerwatch
-+    user root
-+    group root input
-+    capabilities SYS_BOOT
-+    shutdown critical
-+    seclabel u:r:su:s0
-+
-+# Shutdown and restart: init gives services 3 s to exit after SIGTERM and waits the whole 3 s for
-+# any that don't. wificond and the RG Cube vendor's GNSS daemon (gpsd, which ignores SIGTERM) held
-+# up every restart that way; stop kills them outright first.
-+on shutdown
-+    stop wificond
-+    stop gpsd
-+    # The hardware clock as the restart begins: the next boot logs how long it was from here to its
-+    # kernel starting (nano-seedrng load).
-+    exec u:r:su:s0 root root -- /system/bin/nano-seedrng shutdown
-+
-+# adbd's USB side waits while the USB-C port has no gadget (docked: the Cube is the USB host). Nano
-+# sets sys.gammaos.nano.adb_usb_pause (NanoMenuMtp.cpp, adbUsbTick). adbd waits at its next open of
-+# its USB function while sys.usb.adb.disabled is 1, and its network side runs on. Without it, adbd
-+# opened the function every second while docked, and init set the whole gadget up again each time.
-+on property:sys.gammaos.nano.adb_usb_pause=1
-+    setprop sys.usb.adb.disabled 1
-+
-+on property:sys.gammaos.nano.adb_usb_pause=0
-+    setprop sys.usb.adb.disabled 0
-diff --git a/frameworks/base/cmds/gammaos-nano/gen_ss_creds.py b/frameworks/base/cmds/gammaos-nano/gen_ss_creds.py
-index 64560a1f16f..52702c2f53a 100644
---- a/frameworks/base/cmds/gammaos-nano/gen_ss_creds.py
-+++ b/frameworks/base/cmds/gammaos-nano/gen_ss_creds.py
-@@ -23,7 +23,9 @@ def read_creds(path):
-     if not os.path.exists(path):
-         sys.exit("error: %s not found. Copy the values into it first." % path)
-     vals = {}
--    with open(path, "r", encoding="utf-8") as f:
-+    # -sig: Windows editors and PowerShell may start the file with a byte order mark,
-+    # which would become part of the first line's name.
-+    with open(path, "r", encoding="utf-8-sig") as f:
-         for line in f:
-             line = line.strip()
-             if not line or line.startswith("#") or "=" not in line:
-@@ -78,14 +80,18 @@ def main():
-         f.write("\n".join(lines))
-     os.chmod(OUT, 0o600)
- 
--    # Force a recompile of the translation unit that consumes the credentials.
-+    # Force a recompile of the translation units that consume the credentials.
-     # The generated header is pulled in via __has_include, which the build's
-     # dependency tracker does not record when the file was previously absent, so
-     # without this touch a rebuild would keep the stale object and ignore the
-     # (re)generated credentials.
--    consumer = os.path.join(HERE, "NanoMenuScraper.cpp")
--    if os.path.exists(consumer):
--        os.utime(consumer, None)
-+    for name in sorted(os.listdir(HERE)):
-+        if not name.endswith(".cpp"):
-+            continue
-+        consumer = os.path.join(HERE, name)
-+        with open(consumer, "rb") as f:
-+            if b'#include "NanoScraperDevCreds.h"' in f.read():
-+                os.utime(consumer, None)
- 
-     print("wrote %s (softname=%s, devid %d bytes, devpassword %d bytes)"
-           % (OUT, softname, len(devid), len(devpw)))
-diff --git a/frameworks/base/cmds/gammaos-nano/liba52/README.md b/frameworks/base/cmds/gammaos-nano/liba52/README.md
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/OFL.txt b/frameworks/base/cmds/gammaos-nano/fontpack/OFL.txt
 new file mode 100644
-index 00000000000..1e926f12945
+index 00000000000..7018d7ef734
 --- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/liba52/README.md
-@@ -0,0 +1,28 @@
-+# liba52 (vendored)
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/OFL.txt
+@@ -0,0 +1,106 @@
++nano-fonts.pack holds parts of two fonts, copied unchanged out of their files when the image is built
++(nano_fontpack_tool.cpp), so that Nano's menu can read the letters it needs without the whole files:
 +
-+The AC-3 decoder of a52dec 0.7.4 (2002, http://liba52.sourceforge.net/), under the GNU General Public
-+License, version 2 or later (`COPYING`). Only `../NanoAc3.cpp` calls it. Android's Nano links it; Linux's
-+decodes with FFmpeg.
++  Noto Sans CJK Regular 2.004 (https://github.com/notofonts/noto-cjk)
++  Copyright 2014-2021 Adobe (http://www.adobe.com/).
++  Noto is a trademark of Google Inc.
 +
-+## Base and changes
++  Rounded M+ 1c Medium 1.059 (http://jikasei.me/)
++  Copyright 2016 The Rounded M+ Project Authors.
 +
-+The version is the one its importer named. No checksum of the release was recorded and the files were
-+never compared with it, so take a newer version by comparing with a52dec 0.7.4 first. Changed here:
++It is a Modified Version of each in the sense of their license. Neither declares a Reserved Font Name, and the
++pack does not bear their names. It is under the same license, the SIL Open Font License, Version 1.1, and may
++not be sold by itself.
 +
-+- `include/config.h` is ours: float samples, plain C, no `memalign`.
-+- `liba52/parse.c`: `a52_init` clears the state, and `a52_frame` clears it for each frame but for the
-+  overlap samples and the dither. A frame whose first block reused what it had not sent used unset
-+  memory, or what an earlier frame, perhaps a damaged one, had left. Before that, `a52_frame` mixes the
-+  overlap samples down to the output's channels. Upstream took them for the new frame's channels: where a
-+  stream changed its channels (stereo to 5.1, mono to stereo), the first block had the last sound on the
-+  wrong side, or old sound in it. `a52_init` makes the transform's tables once per process, not again for
-+  each decoder: they are shared, and one that was playing got noise while they were made again.
-+- `liba52/bit_allocate.c`: `baptab` has more padding at both ends. Upstream's limits (-156 to 147) leave
-+  out the `lowcomp` of the first bands and `dbknee`; made-up frames read from -158 to 163.
++This Font Software is licensed under the SIL Open Font License,
++Version 1.1.
 +
-+## What the caller must do
++This license is copied below, and is also available with a FAQ at:
++http://scripts.sil.org/OFL
 +
-+liba52 is not told where a frame ends and reads as far as the frame's fields send it, up to 25 KB, and it
-+checks no checksum. `NanoAc3.cpp` gives it a copy with zeros after it and checks the checksum itself.
++-----------------------------------------------------------
++SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
++-----------------------------------------------------------
 +
-+The cases are in `../platform/linux/tests/ac3decoder_test.cpp`.
-diff --git a/frameworks/base/cmds/gammaos-nano/liba52/liba52/bit_allocate.c b/frameworks/base/cmds/gammaos-nano/liba52/liba52/bit_allocate.c
-index 0567b228528..72476c9799e 100644
---- a/frameworks/base/cmds/gammaos-nano/liba52/liba52/bit_allocate.c
-+++ b/frameworks/base/cmds/gammaos-nano/liba52/liba52/bit_allocate.c
-@@ -46,13 +46,18 @@ static int hthtab[3][50] = {
-      0x8d0, 0x8b0, 0x840, 0x7f0, 0x790, 0x760, 0x7a0, 0x7c0, 0x7b0, 0x720}
- };
- 
--static int8_t baptab[305] = {
++PREAMBLE
++The goals of the Open Font License (OFL) are to stimulate worldwide
++development of collaborative font projects, to support the font
++creation efforts of academic and linguistic communities, and to
++provide a free and open framework in which fonts may be shared and
++improved in partnership with others.
++
++The OFL allows the licensed fonts to be used, studied, modified and
++redistributed freely as long as they are not sold by themselves. The
++fonts, including any derivative works, can be bundled, embedded,
++redistributed and/or sold with any software provided that any reserved
++names are not used by derivative works. The fonts and derivatives,
++however, cannot be released under any other type of license. The
++requirement for fonts to remain under this license does not apply to
++any document created using the fonts or their derivatives.
++
++DEFINITIONS
++"Font Software" refers to the set of files released by the Copyright
++Holder(s) under this license and clearly marked as such. This may
++include source files, build scripts and documentation.
++
++"Reserved Font Name" refers to any names specified as such after the
++copyright statement(s).
++
++"Original Version" refers to the collection of Font Software
++components as distributed by the Copyright Holder(s).
++
++"Modified Version" refers to any derivative made by adding to,
++deleting, or substituting -- in part or in whole -- any of the
++components of the Original Version, by changing formats or by porting
++the Font Software to a new environment.
++
++"Author" refers to any designer, engineer, programmer, technical
++writer or other person who contributed to the Font Software.
++
++PERMISSION & CONDITIONS
++Permission is hereby granted, free of charge, to any person obtaining
++a copy of the Font Software, to use, study, copy, merge, embed,
++modify, redistribute, and sell modified and unmodified copies of the
++Font Software, subject to the following conditions:
++
++1) Neither the Font Software nor any of its individual components, in
++Original or Modified Versions, may be sold by itself.
++
++2) Original or Modified Versions of the Font Software may be bundled,
++redistributed and/or sold with any software, provided that each copy
++contains the above copyright notice and this license. These can be
++included either as stand-alone text files, human-readable headers or
++in the appropriate machine-readable metadata fields within text or
++binary files as long as those fields can be easily viewed by the user.
++
++3) No Modified Version of the Font Software may use the Reserved Font
++Name(s) unless explicit written permission is granted by the
++corresponding Copyright Holder. This restriction only applies to the
++primary font name as presented to the users.
++
++4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
++Software shall not be used to promote, endorse or advertise any
++Modified Version, except to acknowledge the contribution(s) of the
++Copyright Holder(s) and the Author(s) or with their explicit written
++permission.
++
++5) The Font Software, modified or unmodified, in part or in whole,
++must be distributed entirely under this license, and must not be
++distributed under any other license. The requirement for fonts to
++remain under this license does not apply to any document created using
++the Font Software.
++
++TERMINATION
++This license becomes null and void if any of the above conditions are
++not met.
++
++DISCLAIMER
++THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
++EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
++MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
++OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
++COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
++INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
++DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
++OTHER DEALINGS IN THE FONT SOFTWARE.
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/fontpack.mk b/frameworks/base/cmds/gammaos-nano/fontpack/fontpack.mk
+new file mode 100644
+index 00000000000..531abdb584c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/fontpack.mk
+@@ -0,0 +1,31 @@
++# Copyright (C) 2026 The Thimsy OS Project
++# SPDX-License-Identifier: Apache-2.0
++#
++# nano-fontpack, which makes the fonts' index and pack (nano_fontpack_tool.cpp), for the machine that builds:
++# g++ or clang++, make and FreeType, nothing of the target's. A makefile of its own for the reason
++# bootscreen/pack.mk has one (linux/package/thimsy-nano/thimsy-nano.mk runs it; tests/unit/test_fontpack.py too).
++#
++#   make -f nano/fontpack/fontpack.mk O=/tmp/fontpack FREETYPE_CFLAGS="$(pkg-config --cflags freetype2)" \
++#        FREETYPE_LIBS="$(pkg-config --libs freetype2)"
++#
++# Variables: O (the output folder, needed), CXX, CXXFLAGS, LDFLAGS, FREETYPE_CFLAGS, FREETYPE_LIBS.
++FONTPACK_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
++FONTPACK_NANO := $(abspath $(FONTPACK_DIR)/..)
++ifeq ($(O),)
++$(error fontpack.mk: O=<output folder> is needed)
++endif
++CXXFLAGS ?= -O2
++FREETYPE_CFLAGS ?= -I/usr/include/freetype2
++FREETYPE_LIBS ?= -lfreetype
++
++FONTPACK_OBJS := $(O)/fontpack/nano_fontpack_tool.o $(O)/NanoFontIndex.o $(O)/NanoFontStream.o
++
++.PHONY: all
++all: $(O)/nano-fontpack
++
++$(O)/nano-fontpack: $(FONTPACK_OBJS)
++	$(CXX) $(LDFLAGS) $^ $(FREETYPE_LIBS) -o $@
++
++$(O)/%.o: $(FONTPACK_NANO)/%.cpp $(wildcard $(FONTPACK_NANO)/NanoFont*.h)
++	@mkdir -p $(@D)
++	$(CXX) -std=gnu++17 -Wall $(CXXFLAGS) -I$(FONTPACK_NANO) $(FREETYPE_CFLAGS) -c $< -o $@
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/lists/ja.txt b/frameworks/base/cmds/gammaos-nano/fontpack/lists/ja.txt
+new file mode 100644
+index 00000000000..f6ecfc855e9
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/lists/ja.txt
+@@ -0,0 +1,57 @@
++# Japanese: JIS X 0208 without its Greek and Cyrillic rows, up to level 1 (rows 16 to 47). 3561 characters, made by make_lists.py.
++¢£§¨¬°±´¶×÷‐―‖‘’“”†‡‥…‰′″※℃Å←↑→↓⇒⇔∀∂∃∇∈∋−√∝∞∠∧∨∩∪∫∬∴∵∽≒≠≡≦≧≪≫⊂⊃⊆
++⊇⊥⌒─━│┃┌┏┐┓└┗┘┛├┝┠┣┤┥┨┫┬┯┰┳┴┷┸┻┼┿╂╋■□▲△▼▽◆◇○◎●◯★☆♀♂♪♭♯、。〃〄々〆〇〈〉《
++》「」『』【】〒〓〔〕〖〗〘〙〚〛〜〝〞〟〠〡〢〣〤〥〦〧〨〩〪〭〮〯〫〬〰〱〲〳〴〵〶〷〸〹〺〻〼〽〾〿ぁあぃいぅうぇえぉおか
++がきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりる
++れろゎわゐゑをんゔゕゖ゙゚゛゜ゝゞゟ゠ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネ
++ノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶヷヸヹヺ・ーヽヾヿ一丁七万丈三上下不与丑且世丘
++丙丞両並中串丸丹主乃久之乍乎乏乗乙九乞也乱乳乾亀了予争事二云互五井亘亙些亜亡交亥亦亨享京亭亮人什仁仇今介仏仔仕他付仙仝代令以仮仰
++仲件任企伊伍伎伏伐休会伝伯伴伶伸伺似伽佃但位低住佐佑体何余作佳併佼使侃例侍供依侠価侭侮侯侵侶便係促俄俊俗保信俣修俳俵俸俺倉個倍倒
++倖候借倣値倦倫倭倶倹偉偏停健偲側偵偶偽傍傑傘備催傭債傷傾僅働像僑僕僚僧僻儀億儒償優儲允元兄充兆兇先光克免兎児党兜入全八公六共兵其
++具典兼内円冊再冒冗写冠冥冨冬冴冶冷凄准凋凌凍凝凡処凧凪凱凶凸凹出函刀刃分切刈刊刑列初判別利到制刷券刺刻剃則削前剖剛剣剤剥副剰割創
++劃劇劉力功加劣助努劫励労効劾勃勅勇勉動勘務勝募勢勤勧勲勺勾勿匁匂包化北匙匝匠匡匪匹区医匿十千升午半卑卒卓協南単博卜占卦卯印危即却
++卵卸卿厄厘厚原厨厩厭厳去参又叉及友双反収叔取受叙叛叡叢口古句叩只叫召可台叱史右叶号司吃各合吉吊吋同名后吏吐向君吟吠否含吸吹吻吾呂
++呆呈呉告呑周呪味呼命咋和咲咳咽哀品哉員哨哩哲唄唆唇唐唖唯唱唾啄商問啓善喉喋喚喜喝喧喪喫喬喰営嗣嘆嘉嘗嘘嘩嘱噂噌噛器噴噸噺嚇嚢囚四
++回因団困囲図固国圃圏園土圧在圭地坂均坊坐坑坤坦坪垂型垢垣埋城埜域埠埴執培基埼堀堂堅堆堕堤堪堰報場堵堺塀塁塊塑塔塗塘塙塚塞塩填塵塾
++境墓増墜墨墳墾壁壇壊壌壕士壬壮声壱売壷変夏夕外夙多夜夢大天太夫央失夷奄奇奈奉奏契奔套奥奨奪奮女奴好如妃妄妊妓妖妙妥妨妬妹妻妾姉始
++姐姑姓委姥姦姪姫姶姻姿威娃娘娠娩娯娼婁婆婚婦婿媒媛嫁嫉嫌嫡嬉嬢嬬嬰子孔字存孜孝孟季孤学孫宅宇守安宋完宍宏宕宗官宙定宛宜宝実客宣室
++宥宮宰害宴宵家容宿寂寄寅密富寒寓寛寝察寡寧審寮寵寸寺対寿封専射将尉尊尋導小少尖尚尤尭就尺尻尼尽尾尿局居屈届屋屍屑展属屠屡層履屯山
++岐岡岨岩岬岱岳岸峠峡峨峯峰島峻崇崎崖崩嵐嵩嵯嶋嶺巌川州巡巣工左巧巨差己巳巴巷巻巽巾市布帆希帖帝帥師席帯帰帳常帽幅幌幕幡幣干平年幸
++幹幻幼幽幾庁広庄庇床序底庖店庚府度座庫庭庵庶康庸廃廉廊廓廟廠延廷建廻廼廿弁弄弊式弐弓弔引弗弘弛弟弥弦弧弱張強弼弾彊当形彦彩彪彫彬
++彰影役彼往征径待律後徐徒従得御復循微徳徴徹徽心必忌忍志忘忙応忠快念忽怒怖怜思怠急性怨怪怯恋恐恒恕恢恥恨恩恭息恰恵悉悌悔悟悠患悦悩
++悪悲悶悼情惇惑惚惜惟惣惨惰想惹愁愈愉意愚愛感慈態慌慎慕慢慣慧慨慮慰慶慾憂憎憐憤憧憩憲憶憾懇懐懲懸戊戎成我戒或戚戟戦戯戴戸戻房所扇
++扉手才打払托扮扱扶批承技抄把抑投抗折抜択披抱抵抹押抽担拍拐拒拓拘拙招拝拠拡括拭拳拶拷拾持指按挑挙挟挨挫振挺挽挿捉捌捕捗捜捧捨据捲
++捷捺捻掃授掌排掘掛掠採探接控推掩措掬掲掴掻揃描提揖揚換握揮援揺損搬搭携搾摂摘摩摸摺撃撒撚撞撤撫播撮撰撲撹擁操擢擦擬擾支改攻放政故
++敏救敗教敢散敦敬数整敵敷文斉斌斎斐斑斗料斜斡斤斥斧斬断斯新方於施旅旋族旗既日旦旧旨早旬旭旺昂昆昇昌明昏易昔星映春昧昨昭是昼時晃晋
++晒晦晩普景晴晶智暁暇暑暖暗暢暦暫暮暴曇曙曜曝曲曳更書曹曽曾替最月有朋服朔朕朗望朝期木未末本札朱朴机朽杉李杏材村杓杖杜束条杢来杭杯
++東杵杷松板枇析枕林枚果枝枠枢枯架柁柄柊柏某柑染柔柘柚柱柳柴柵査柾柿栂栃栄栓栖栗校栢株栴核根格栽桁桂桃案桐桑桓桔桜桝桟桧桶梁梅梓梗
++梢梧梨梯械梱梶梼棄棉棋棒棚棟森棲棺椀椅椋植椎椙椛検椴椿楊楓楕楚楠楢業楯楳極楼楽概榊榎榔榛構槌槍様槙槻槽樋樗標樟模権横樫樵樹樺樽橋
++橘機橡橿檀檎櫓櫛櫨欄欝欠次欣欧欲欺欽款歌歎歓止正此武歩歪歯歳歴死殆殉殊残殖殴段殺殻殿毅母毎毒比毘毛氏民気水氷永氾汀汁求汎汐汗汚汝
++江池汰汲決汽沃沈沌沓沖沙没沢沫河沸油治沼沿況泉泊泌法泡波泣泥注泰泳洋洗洛洞津洩洪洲活派流浄浅浜浦浩浪浬浮浴海浸消涌涙涛涜涯液涼淀
++淋淑淘淡淫深淳淵混添清渇済渉渋渓渚減渠渡渥渦温測港湊湖湘湛湧湯湾湿満溌源準溜溝溢溶溺滅滋滑滝滞滴漁漂漆漉漏演漕漠漢漣漫漬漸潅潔潜
++潟潤潮潰澄澗澱激濁濃濠濡濫濯瀕瀞瀦瀧瀬灘火灯灰灸灼災炉炊炎炭点為烈烏烹焔焚無焦然焼煉煎煙煤照煩煮煽熊熔熟熱燃燈燐燕燥燦燭爆爪爵父
++爺爽爾片版牌牒牙牛牝牟牡牢牧物牲特牽犀犠犬犯状狂狐狗狙狛狩独狭狸狼狽猛猟猪猫献猶猷猿獄獅獣獲玄率玉王玖玩玲珂珊珍珠珪班現球理琉琢
++琳琴琵琶瑚瑛瑞瑠瑳璃環璽瓜瓢瓦瓶甑甘甚甜生産甥用甫田由甲申男町画界畏畑畔留畜畝畠畢略畦番異畳畷畿疋疎疏疑疫疲疹疾病症痔痕痘痛痢痩
++痴療癌癒癖発登白百的皆皇皐皮皿盃盆盈益盗盛盟監盤目盲直相盾省眉看県真眠眺眼着睡督睦瞥瞬瞭瞳矛矢知矧矩短矯石砂研砕砥砦砧砲破砺砿硝
++硫硬硯硲碁碇碍碑碓碕碗碧碩確磁磐磨磯礁礎示礼社祁祇祈祉祐祖祝神祢祥票祭祷禁禄禅禍禎福禦禰禽禾禿秀私秋科秒秘租秤秦秩称移稀程税稔稗
++稚稜種稲稼稽稿穀穂穆積穎穏穐穣穫穴究空穿突窃窄窒窓窟窪窮窯窺竃立竜章竣童竪端競竹竺竿笈笑笛笠笥符第笹筆筈等筋筏筑筒答策箆箇箔箕算
++管箪箭箱箸節範篇築篠篤篭簡簸簾簿籍米籾粁粂粉粋粍粒粕粗粘粛粟粥粧精糊糎糖糞糟糠糧糸系糾紀約紅紋納紐純紗紘紙級紛素紡索紫紬累細紳紹
++紺終絃組経結絞絡絢給統絵絶絹継続綜綬維綱網綴綻綾綿緊緋総緑緒線締編緩緬緯練縁縄縛縞縦縫縮績繁繊繋繍織繕繭繰纂纏缶罪罫置罰署罵罷羅
++羊美群羨義羽翁翌習翠翫翰翻翼耀老考者而耐耕耗耳耶耽聖聞聡聯聴職聾肇肉肋肌肖肘肝股肢肥肩肪肯肱育肴肺胃胆背胎胞胡胤胴胸能脂脅脆脇脈
++脊脚脱脳脹腎腐腔腕腫腰腸腹腺腿膏膚膜膝膨膳膿臆臓臣臥臨自臭至致臼興舌舎舗舘舛舜舞舟航般舵舶舷船艇艦艮良色艶芋芙芝芥芦芭芯花芳芸芹
++芽苅苑苓苔苗苛若苦苧苫英茂茄茅茎茜茨茶茸草荊荏荒荘荷荻莞莫莱菅菊菌菓菖菜菟菩華菰菱萄萌萎萩萱落葉葎著葛葡董葦葬葱葵葺蒋蒐蒔蒙蒜蒲
++蒸蒼蓄蓉蓋蓑蓬蓮蔀蔑蔓蔚蔦蔭蔵蔽蕃蕉蕊蕎蕗蕨蕩蕪薄薗薙薦薩薪薫薬薮薯藁藍藤藩藷藻蘇蘭虎虐虚虜虞虫虹虻蚊蚕蚤蛇蛋蛍蛎蛙蛤蛭蛮蛸蛾蜂
++蜘蜜蝉蝋蝕蝦蝶蝿融螺蟹蟻血衆行術街衛衝衡衣表衰衷衿袈袋袖被袴袷裁裂装裏裕補裟裡裳裸製裾複褐褒襖襟襲西要覆覇見規視覗覚覧親観角解触
++言訂計訊討訓託記訟訣訪設許訳訴診註証詐詑詔評詞詠詣試詩詫詮詰話該詳誇誉誌認誓誕誘語誠誤説読誰課誹誼調談請諌諏諒論諜諦諭諮諸諺諾謀
++謁謂謄謎謙講謝謡謬謹識譜警議譲護讃讐谷豆豊豚象豪豹貌貝貞負財貢貧貨販貫責貯貰貴買貸費貼貿賀賂賃賄資賊賎賑賓賛賜賞賠賢賦質賭購贈贋
++赤赦赫走赴起超越趣趨足距跡跨路跳践踊踏蹄蹟蹴躍身躯車軌軍軒軟転軸軽較載輔輝輩輪輯輸輿轄轍轟轡辛辞辰辱農辺辻込辿迂迄迅迎近返迦迩迫
++迭述迷追退送逃逆透逐逓途逗這通逝速造逢連逮週進逸逼遁遂遅遇遊運遍過道達違遜遠遡遣遥適遭遮遵遷選遺遼避還邑那邦邪邸郁郊郎郡部郭郵郷
++都鄭酉酋酌配酎酒酔酢酪酬酵酷酸醇醍醐醒醗醜醤醸釆采釈里重野量金釘釜針釣釦釧鈍鈎鈴鈷鉄鉛鉢鉦鉱鉾銀銃銅銑銘銚銭鋒鋤鋪鋭鋲鋳鋸鋼錆錐
++錘錠錦錨錫錬錯録鍋鍍鍔鍛鍬鍵鍾鎌鎖鎗鎚鎧鎮鏑鏡鐘鐙鐸鑑鑓長門閃閉開閏閑間関閣閤閥閲闇闘阜阪防阻阿陀附降限陛院陣除陥陪陰陳陵陶陸険
++陽隅隆隈隊階随隔隙際障隠隣隷隻隼雀雁雄雅集雇雌雑雛離難雨雪雫雰雲零雷電需震霊霜霞霧露青靖静非面革靭靴鞄鞍鞘鞠鞭韓韮音韻響頁頂頃項
++順須預頑頒頓頗領頚頬頭頴頻頼題額顎顔顕願顛類顧風飛食飢飯飲飴飼飽飾餅養餌餐餓館饗首香馨馬馳馴駁駄駅駆駈駐駒駕駿騎騒験騨騰驚骨骸髄
++高髪髭鬼魁魂魅魔魚魯鮎鮒鮪鮫鮭鮮鯉鯖鯛鯨鯵鰍鰐鰭鰯鰹鰻鱈鱒鱗鳥鳩鳳鳴鳶鴇鴎鴛鴨鴫鴬鴻鵜鵠鵡鵬鶏鶴鷲鷹鷺鹸鹿麓麗麟麦麹麺麻麿黄黍黒
++黙黛鼎鼓鼠鼻齢龍！＂＃＄％＆＇（）＊＋，－．／０１２３４５６７８９：；＜＝＞？＠ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸ
++ＹＺ［＼］＾＿｀ａｂｃｄｅｆｇｈｉｊｋｌｍｎｏｐｑｒｓｔｕｖｗｘｙｚ｛｜｝～｟｠｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸ
++ｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟﾠﾡﾢﾣﾤﾥﾦﾧﾨﾩﾪﾫﾬﾭﾮﾯﾰﾱﾲﾳﾴﾵﾶﾷﾸ
++ﾹﾺﾻﾼﾽﾾￂￃￄￅￆￇￊￋￌￍￎￏￒￓￔￕￖￗￚￛￜ￠￡￢￣￤￥￦￨￩￪￫￬￭￮
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/lists/ko.txt b/frameworks/base/cmds/gammaos-nano/fontpack/lists/ko.txt
+new file mode 100644
+index 00000000000..74f2571b3a9
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/lists/ko.txt
+@@ -0,0 +1,40 @@
++# Korean: the Hangul of KS X 1001 (rows 4 and 16 to 40). 2443 characters, made by make_lists.py.
++ㄱㄲㄳㄴㄵㄶㄷㄸㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅃㅄㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣㅥㅦㅧㅨㅩㅪㅫㅬㅭㅮㅯㅰㅱ
++ㅲㅳㅴㅵㅶㅷㅸㅹㅺㅻㅼㅽㅾㅿㆀㆁㆂㆃㆄㆅㆆㆇㆈㆉㆊㆋㆌㆍㆎ가각간갇갈갉갊감갑값갓갔강갖갗같갚갛개객갠갤갬갭갯갰갱갸갹갼걀걋걍걔걘
++걜거걱건걷걸걺검겁것겄겅겆겉겊겋게겐겔겜겝겟겠겡겨격겪견겯결겸겹겻겼경곁계곈곌곕곗고곡곤곧골곪곬곯곰곱곳공곶과곽관괄괆괌괍괏광괘
++괜괠괩괬괭괴괵괸괼굄굅굇굉교굔굘굡굣구국군굳굴굵굶굻굼굽굿궁궂궈궉권궐궜궝궤궷귀귁귄귈귐귑귓규균귤그극근귿글긁금급긋긍긔기긱긴긷
++길긺김깁깃깅깆깊까깍깎깐깔깖깜깝깟깠깡깥깨깩깬깰깸깹깻깼깽꺄꺅꺌꺼꺽꺾껀껄껌껍껏껐껑께껙껜껨껫껭껴껸껼꼇꼈꼍꼐꼬꼭꼰꼲꼴꼼꼽꼿꽁
++꽂꽃꽈꽉꽐꽜꽝꽤꽥꽹꾀꾄꾈꾐꾑꾕꾜꾸꾹꾼꿀꿇꿈꿉꿋꿍꿎꿔꿜꿨꿩꿰꿱꿴꿸뀀뀁뀄뀌뀐뀔뀜뀝뀨끄끅끈끊끌끎끓끔끕끗끙끝끼끽낀낄낌낍낏낑
++나낙낚난낟날낡낢남납낫났낭낮낯낱낳내낵낸낼냄냅냇냈냉냐냑냔냘냠냥너넉넋넌널넒넓넘넙넛넜넝넣네넥넨넬넴넵넷넸넹녀녁년녈념녑녔녕녘녜
++녠노녹논놀놂놈놉놋농높놓놔놘놜놨뇌뇐뇔뇜뇝뇟뇨뇩뇬뇰뇹뇻뇽누눅눈눋눌눔눕눗눙눠눴눼뉘뉜뉠뉨뉩뉴뉵뉼늄늅늉느늑는늘늙늚늠늡늣능늦늪
++늬늰늴니닉닌닐닒님닙닛닝닢다닥닦단닫달닭닮닯닳담답닷닸당닺닻닿대댁댄댈댐댑댓댔댕댜더덕덖던덛덜덞덟덤덥덧덩덫덮데덱덴델뎀뎁뎃뎄뎅
++뎌뎐뎔뎠뎡뎨뎬도독돈돋돌돎돐돔돕돗동돛돝돠돤돨돼됐되된될됨됩됫됴두둑둔둘둠둡둣둥둬뒀뒈뒝뒤뒨뒬뒵뒷뒹듀듄듈듐듕드득든듣들듦듬듭듯
++등듸디딕딘딛딜딤딥딧딨딩딪따딱딴딸땀땁땃땄땅땋때땍땐땔땜땝땟땠땡떠떡떤떨떪떫떰떱떳떴떵떻떼떽뗀뗄뗌뗍뗏뗐뗑뗘뗬또똑똔똘똥똬똴뙈뙤
++뙨뚜뚝뚠뚤뚫뚬뚱뛔뛰뛴뛸뜀뜁뜅뜨뜩뜬뜯뜰뜸뜹뜻띄띈띌띔띕띠띤띨띰띱띳띵라락란랄람랍랏랐랑랒랖랗래랙랜랠램랩랫랬랭랴략랸럇량러럭런
++럴럼럽럿렀렁렇레렉렌렐렘렙렛렝려력련렬렴렵렷렸령례롄롑롓로록론롤롬롭롯롱롸롼뢍뢨뢰뢴뢸룀룁룃룅료룐룔룝룟룡루룩룬룰룸룹룻룽뤄뤘뤠
++뤼뤽륀륄륌륏륑류륙륜률륨륩륫륭르륵른를름릅릇릉릊릍릎리릭린릴림립릿링마막만많맏말맑맒맘맙맛망맞맡맣매맥맨맬맴맵맷맸맹맺먀먁먈먕머
++먹먼멀멂멈멉멋멍멎멓메멕멘멜멤멥멧멨멩며멱면멸몃몄명몇몌모목몫몬몰몲몸몹못몽뫄뫈뫘뫙뫼묀묄묍묏묑묘묜묠묩묫무묵묶문묻물묽묾뭄뭅뭇
++뭉뭍뭏뭐뭔뭘뭡뭣뭬뮈뮌뮐뮤뮨뮬뮴뮷므믄믈믐믓미믹민믿밀밂밈밉밋밌밍및밑바박밖밗반받발밝밞밟밤밥밧방밭배백밴밸뱀뱁뱃뱄뱅뱉뱌뱍뱐뱝
++버벅번벋벌벎범법벗벙벚베벡벤벧벨벰벱벳벴벵벼벽변별볍볏볐병볕볘볜보복볶본볼봄봅봇봉봐봔봤봬뵀뵈뵉뵌뵐뵘뵙뵤뵨부북분붇불붉붊붐붑붓
++붕붙붚붜붤붰붸뷔뷕뷘뷜뷩뷰뷴뷸븀븃븅브븍븐블븜븝븟비빅빈빌빎빔빕빗빙빚빛빠빡빤빨빪빰빱빳빴빵빻빼빽뺀뺄뺌뺍뺏뺐뺑뺘뺙뺨뻐뻑뻔뻗뻘
++뻠뻣뻤뻥뻬뼁뼈뼉뼘뼙뼛뼜뼝뽀뽁뽄뽈뽐뽑뽕뾔뾰뿅뿌뿍뿐뿔뿜뿟뿡쀼쁑쁘쁜쁠쁨쁩삐삑삔삘삠삡삣삥사삭삯산삳살삵삶삼삽삿샀상샅새색샌샐샘
++샙샛샜생샤샥샨샬샴샵샷샹섀섄섈섐섕서석섞섟선섣설섦섧섬섭섯섰성섶세섹센셀셈셉셋셌셍셔셕션셜셤셥셧셨셩셰셴셸솅소속솎손솔솖솜솝솟송
++솥솨솩솬솰솽쇄쇈쇌쇔쇗쇘쇠쇤쇨쇰쇱쇳쇼쇽숀숄숌숍숏숑수숙순숟술숨숩숫숭숯숱숲숴쉈쉐쉑쉔쉘쉠쉥쉬쉭쉰쉴쉼쉽쉿슁슈슉슐슘슛슝스슥슨슬
++슭슴습슷승시식신싣실싫심십싯싱싶싸싹싻싼쌀쌈쌉쌌쌍쌓쌔쌕쌘쌜쌤쌥쌨쌩썅써썩썬썰썲썸썹썼썽쎄쎈쎌쏀쏘쏙쏜쏟쏠쏢쏨쏩쏭쏴쏵쏸쐈쐐쐤쐬
++쐰쐴쐼쐽쑈쑤쑥쑨쑬쑴쑵쑹쒀쒔쒜쒸쒼쓩쓰쓱쓴쓸쓺쓿씀씁씌씐씔씜씨씩씬씰씸씹씻씽아악안앉않알앍앎앓암압앗았앙앝앞애액앤앨앰앱앳앴앵야
++약얀얄얇얌얍얏양얕얗얘얜얠얩어억언얹얻얼얽얾엄업없엇었엉엊엌엎에엑엔엘엠엡엣엥여역엮연열엶엷염엽엾엿였영옅옆옇예옌옐옘옙옛옜오옥
++온올옭옮옰옳옴옵옷옹옻와왁완왈왐왑왓왔왕왜왝왠왬왯왱외왹왼욀욈욉욋욍요욕욘욜욤욥욧용우욱운울욹욺움웁웃웅워웍원월웜웝웠웡웨웩웬웰
++웸웹웽위윅윈윌윔윕윗윙유육윤율윰윱윳융윷으윽은을읊음읍읏응읒읓읔읕읖읗의읜읠읨읫이익인일읽읾잃임입잇있잉잊잎자작잔잖잗잘잚잠잡잣
++잤장잦재잭잰잴잼잽잿쟀쟁쟈쟉쟌쟎쟐쟘쟝쟤쟨쟬저적전절젊점접젓정젖제젝젠젤젬젭젯젱져젼졀졈졉졌졍졔조족존졸졺좀좁좃종좆좇좋좌좍좔좝
++좟좡좨좼좽죄죈죌죔죕죗죙죠죡죤죵주죽준줄줅줆줌줍줏중줘줬줴쥐쥑쥔쥘쥠쥡쥣쥬쥰쥴쥼즈즉즌즐즘즙즛증지직진짇질짊짐집짓징짖짙짚짜짝짠
++짢짤짧짬짭짯짰짱째짹짼쨀쨈쨉쨋쨌쨍쨔쨘쨩쩌쩍쩐쩔쩜쩝쩟쩠쩡쩨쩽쪄쪘쪼쪽쫀쫄쫌쫍쫏쫑쫓쫘쫙쫠쫬쫴쬈쬐쬔쬘쬠쬡쭁쭈쭉쭌쭐쭘쭙쭝쭤쭸쭹
++쮜쮸쯔쯤쯧쯩찌찍찐찔찜찝찡찢찧차착찬찮찰참찹찻찼창찾채책챈챌챔챕챗챘챙챠챤챦챨챰챵처척천철첨첩첫첬청체첵첸첼쳄쳅쳇쳉쳐쳔쳤쳬쳰촁
++초촉촌촐촘촙촛총촤촨촬촹최쵠쵤쵬쵭쵯쵱쵸춈추축춘출춤춥춧충춰췄췌췐취췬췰췸췹췻췽츄츈츌츔츙츠측츤츨츰츱츳층치칙친칟칠칡침칩칫칭카
++칵칸칼캄캅캇캉캐캑캔캘캠캡캣캤캥캬캭컁커컥컨컫컬컴컵컷컸컹케켁켄켈켐켑켓켕켜켠켤켬켭켯켰켱켸코콕콘콜콤콥콧콩콰콱콴콸쾀쾅쾌쾡쾨쾰
++쿄쿠쿡쿤쿨쿰쿱쿳쿵쿼퀀퀄퀑퀘퀭퀴퀵퀸퀼큄큅큇큉큐큔큘큠크큭큰클큼큽킁키킥킨킬킴킵킷킹타탁탄탈탉탐탑탓탔탕태택탠탤탬탭탯탰탱탸턍터
++턱턴털턺텀텁텃텄텅테텍텐텔템텝텟텡텨텬텼톄톈토톡톤톨톰톱톳통톺톼퇀퇘퇴퇸툇툉툐투툭툰툴툼툽툿퉁퉈퉜퉤튀튁튄튈튐튑튕튜튠튤튬튱트특
++튼튿틀틂틈틉틋틔틘틜틤틥티틱틴틸팀팁팃팅파팍팎판팔팖팜팝팟팠팡팥패팩팬팰팸팹팻팼팽퍄퍅퍼퍽펀펄펌펍펏펐펑페펙펜펠펨펩펫펭펴편펼폄
++폅폈평폐폘폡폣포폭폰폴폼폽폿퐁퐈퐝푀푄표푠푤푭푯푸푹푼푿풀풂품풉풋풍풔풩퓌퓐퓔퓜퓟퓨퓬퓰퓸퓻퓽프픈플픔픕픗피픽핀필핌핍핏핑하학한
++할핥함합핫항해핵핸핼햄햅햇했행햐향허헉헌헐헒험헙헛헝헤헥헨헬헴헵헷헹혀혁현혈혐협혓혔형혜혠혤혭호혹혼홀홅홈홉홋홍홑화확환활홧황홰
++홱홴횃횅회획횐횔횝횟횡효횬횰횹횻후훅훈훌훑훔훗훙훠훤훨훰훵훼훽휀휄휑휘휙휜휠휨휩휫휭휴휵휸휼흄흇흉흐흑흔흖흗흘흙흠흡흣흥흩희흰흴
++흼흽힁히힉힌힐힘힙힛힝
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/lists/symbols.txt b/frameworks/base/cmds/gammaos-nano/fontpack/lists/symbols.txt
+new file mode 100644
+index 00000000000..c0ad75e45fd
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/lists/symbols.txt
+@@ -0,0 +1,5 @@
++# Symbols of any language, those in Nano's own texts, and the languages' names. 199 characters, made by make_lists.py.
++¢£§¨¬°±´¶×÷‐—―‖‘’“”†‡‥…‰′″‹›※℃℠™Å←↑→↓⇒⇔⇧⇪∀∂∃∇∈∋−√∝∞∠∧∨∩∪∫∬∴∵∽≒≠≡
++≦≧≪≫⊂⊃⊆⊇⊥⌒⌫─━│┃┌┏┐┓└┗┘┛├┝┠┣┤┥┨┫┬┯┰┳┴┷┸┻┼┿╂╋█■□▲△▼▽◆◇○◎●◯★☆♀♂♪♭♯、
++。〃々〆〇〈〉《》「」『』【】〒〓〔〕〜゛゜ゝゞ・ーヽヾ中仝体文日本简繁語體국어한！＃＄％＆（）＊＋，．／：；＜＝＞？＠［＼］＾
++＿｀｛｜｝￣￥
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/lists/zh-cn.txt b/frameworks/base/cmds/gammaos-nano/fontpack/lists/zh-cn.txt
+new file mode 100644
+index 00000000000..63814e7e682
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/lists/zh-cn.txt
+@@ -0,0 +1,70 @@
++# Simplified Chinese: GB 2312's marks and level 1 (rows 16 to 55). 4373 characters, made by make_lists.py.
++¤§¨°±×÷ˇˉ―‖‘’“”…‰′″※℃№ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ←↑→↓∈∏∑√∝∞∠∥∧∨∩∪∫∮∴∵∶∷∽≈≌≠≡≤≥≮
++≯⊙⊥⌒①②③④⑤⑥⑦⑧⑨⑩⑴⑵⑶⑷⑸⑹⑺⑻⑼⑽⑾⑿⒀⒁⒂⒃⒄⒅⒆⒇⒈⒉⒊⒋⒌⒍⒎⒏⒐⒑⒒⒓⒔⒕⒖⒗⒘⒙⒚⒛■□▲△◆◇○◎●★
++☆♀♂、。〃〄々〆〇〈〉《》「」『』【】〒〓〔〕〖〗〘〙〚〛〜〝〞〟〠〡〢〣〤〥〦〧〨〩〪〭〮〯〫〬〰〱〲〳〴〵〶〷〸〹〺〻〼〽
++〾〿ぁあぃいぅうぇえぉおかがきぎくぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽま
++みむめもゃやゅゆょよらりるれろゎわゐゑをんゔゕゖ゙゚゛゜ゝゞゟ゠ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダ
++チヂッツヅテデトドナニヌネノハバパヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶヷヸヹヺ・ーヽヾヿ㈠
++㈡㈢㈣㈤㈥㈦㈧㈨㈩一丁七万丈三上下不与丑专且世丘丙业丛东丝丢两严丧个丫中丰串临丸丹为主丽举乃久么义之乌乍乎乏乐乒乓乔乖乘乙九乞也
++习乡书买乱乳乾了予争事二于亏云互五井亚些亡亢交亥亦产亨亩享京亭亮亲人亿什仁仅仆仇今介仍从仑仓仔仕他仗付仙仟代令以仪们仰仲件价任份
++仿企伊伍伎伏伐休众优伙会伞伟传伤伦伪伯估伴伶伸伺似佃但位低住佐佑体何余佛作你佣佩佬佯佰佳使侄侈例侍侗供依侠侣侥侦侧侨侩侮侯侵便促
++俄俊俏俐俗俘保俞信俩俭修俯俱俺倍倒倔倘候倚借倡倦倪债值倾假偏做停健偶偷偿傀傅傈傍傣储催傲傻像僚僧僳僵僻儒儡儿允元兄充兆先光克免兑
++兔党兜兢入全八公六兰共关兴兵其具典兹养兼兽冀内冈冉册再冒冕冗写军农冠冤冬冯冰冲决况冶冷冻净凄准凉凋凌减凑凛凝几凡凤凭凯凰凳凶凸凹
++出击函凿刀刁刃分切刊刑划列刘则刚创初删判刨利别刮到制刷券刹刺刻刽剁剂剃削前剐剑剔剖剥剧剩剪副割剿劈力劝办功加务劣动助努劫励劲劳势
++勃勇勉勋勒勘募勤勺勾勿匀包匆匈化北匙匝匠匡匣匪匹区医匿十千升午卉半华协卑卒卓单卖南博卜卞占卡卢卤卧卫卯印危即却卵卷卸卿厂厄厅历厉
++压厌厕厘厚原厢厦厨厩去县叁参又叉及友双反发叔取受变叙叛叠口古句另只叫召叭叮可台史右叶号司叹叼吁吃各合吉吊同名后吏吐向吓吕吗君吝吞
++吟吠否吧吨吩含听吭吮启吱吴吵吸吹吻吼吾呀呆呈告呐呕员呛呜呢周味呵呸呻呼命咀咆咋和咎咏咐咒咕咖咙咨咬咯咱咳咸咽哀品哄哆哇哈哉响哎哑
++哗哟哥哦哨哩哪哭哮哲哺哼唁唆唇唉唐唤唬售唯唱唾啃啄商啊啡啤啥啦啪啮啸啼喀喂善喇喉喊喘喜喝喧喳喷喻嗅嗓嗜嗡嗣嗽嘉嘎嘘嘛嘱嘲嘴嘶嘻嘿
++噎器噪噬噶嚎嚏嚣嚷嚼囊囚四回因团囤园困囱围固国图圃圆圈土圣在圭地场圾址均坊坍坎坏坐坑块坚坛坝坞坟坠坡坤坦坪坯坷垂垃垄型垒垛垢垣垦
++垫垮埂埃埋城埔域埠培基堂堆堑堕堡堤堪堰堵塌塑塔塘塞填境墅墒墓墙增墟墨墩壁壕壤士壬壮声壳壶壹处备复夏夕外多夜够大天太夫央夯失头夷夸
++夹夺奄奇奈奉奋奎奏契奔奖套奠奢奥女奴奶奸她好如妄妆妇妈妊妒妓妖妙妥妨妮妹妻姆始姐姑姓委姚姜姥姨姬姻姿威娃娄娇娘娜娟娠娥娩娱娶婆婉
++婚婪婴婶婿媒媚媳嫁嫂嫉嫌嫡嫩子孔孕字存孙孜孝孟季孤学孩孪孰孵孺孽宁它宅宇守安宋完宏宗官宙定宛宜宝实宠审客宣室宦宪宫宰害宴宵家容宽
++宾宿寂寄寅密寇富寐寒寓寝寞察寡寥寨寸对寺寻导寿封射将尉尊小少尔尖尘尚尝尤尧就尸尹尺尼尽尾尿局屁层居屈屉届屋屎屏屑展属屠屡履屯山屹
++屿岁岂岔岗岛岩岭岳岸岿峙峡峦峨峪峭峰峻崇崎崔崖崩崭嵌巍川州巡巢工左巧巨巩巫差己已巳巴巷巾币市布帅帆师希帐帕帖帘帚帛帜帝带帧席帮常
++帽幂幅幌幕幢干平年并幸幻幼幽广庄庆庇床序庐库应底店庙庚府庞废度座庭庶康庸廉廊廓廖延廷建开异弃弄弊式弓引弗弘弛弟张弥弦弧弯弱弹强归
++当录彝形彤彦彩彪彬彭彰影役彻彼往征径待很徊律徐徒得徘御循微德徽心必忆忌忍志忘忙忠忧快忱念忻忽忿怀态怂怎怒怔怕怖怜思怠急性怨怪怯总
++恃恋恍恐恒恕恢恤恨恩恫恬恭息恰恳恶恼恿悄悉悍悔悟悠患悦您悬悯悲悸悼情惊惋惑惕惜惟惠惦惧惨惩惫惭惮惯惰想惶惹惺愁愈愉意愚感愤愧愿慈
++慌慎慑慕慢慧慨慰慷憋憎憨憾懂懈懊懒懦戈戊戌戍戎戏成我戒或战戚截戮戳戴户房所扁扇手才扎扑扒打扔托扛扣扦执扩扫扬扭扮扯扰扳扶批扼找承
++技抄抉把抑抒抓投抖抗折抚抛抠抡抢护报抨披抬抱抵抹押抽抿拂拄担拆拇拈拉拌拍拎拐拒拓拔拖拘拙招拜拟拢拣拥拦拧拨择括拭拯拱拳拴拷拼拽拾
++拿持挂指按挎挑挖挚挛挝挞挟挠挡挣挤挥挨挪挫振挺挽捂捅捆捉捌捍捎捏捐捕捞损捡换捣捧据捶捷捻掀掂掇授掉掌掏掐排掖掘掠探掣接控推掩措掳
++掷掸掺揉揍描提插揖握揣揩揪揭援揽搀搁搂搅搏搐搓搔搜搞搪搬搭携搽摄摆摇摈摊摔摘摧摩摸摹撂撅撇撑撒撕撞撤撩撬播撮撰撵撼擂擅操擎擒擞擦
++攀攒攘攫支收改攻放政故效敌敏救敖教敛敝敞敢散敦敬数敲整敷文斋斌斑斗料斜斟斡斤斥斧斩断斯新方施旁旅旋族旗无既日旦旧旨早旬旭旱时旷旺
++昂昆昌明昏易昔星映春昧昨昭是昼显晃晋晌晒晓晕晚晤晦晨普景晰晴晶智晾暂暇暑暖暗暮暴曙曝曰曲曳更曹曼曾替最月有朋服朔朗望朝期木未末本
++札术朱朴朵机朽杀杂权杆杉李杏材村杖杜束杠条来杨杭杯杰松板极构枉析枕林枚果枝枢枣枪枫枯架枷柄柏某柑柒染柔柜柞柠查柬柯柱柳柴柿栅标栈
++栋栏树栓栖栗校株样核根格栽桂桃桅框案桌桐桑桓桔档桥桨桩桶梁梅梆梗梢梦梧梨梭梯械梳检棉棋棍棒棕棘棚棠森棱棵棺椅植椎椒椭椰椽椿楔楚楞
++楷楼概榆榔榜榨榴榷槐槛槽樊樟模横樱橇橙橡橱檀檄檬欠次欢欣欧欲欺款歇歉歌止正此步武歧歪歹死歼殃殆殉殊残殖殴段殷殿毁毅毋母每毒比毕毖
++毗毙毛毡毫毯氏民氓气氖氛氟氢氦氧氨氮氯氰水永汀汁求汇汉汐汕汗汛汝汞江池污汤汪汰汲汹汽汾沁沂沃沈沉沏沙沛沟没沤沥沦沧沪沫沮河沸油治
++沼沽沾沿泄泅泉泊泌法泛泞泡波泣泥注泪泰泳泵泻泼泽洁洋洒洗洛洞津洪洱洲活洼洽派流浅浆浇浊测济浑浓浙浚浦浩浪浮浴海浸涂涅消涉涌涎涕涛
++涝涟涡涣涤润涧涨涩涪涯液涵涸淀淄淆淋淌淑淖淘淡淤淫淬淮深淳混淹添清渊渍渐渔渗渝渠渡渣渤温渭港渴游渺湃湍湖湘湛湾湿溃溅溉源溜溢溪溯
++溶溺滁滇滋滑滓滔滚滞满滤滥滦滨滩滴漂漆漏漓演漠漫漱漳漾潍潘潜潞潦潭潮澄澈澎澜澡澳激濒瀑灌火灭灯灰灵灶灸灼灾灿炉炊炎炒炔炕炙炬炭炮
++炯炳炸点炼炽烁烂烃烈烘烙烛烟烤烦烧烩烫烬热烯烷烹烽焉焊焕焙焚焦焰然煌煎煞煤照煮煽熄熊熏熔熙熟熬燃燎燕燥爆爪爬爱爵父爷爸爹爽片版牌
++牙牛牟牡牢牧物牲牵特牺犀犁犊犬犯状犹狂狄狈狐狗狙狞狠狡独狭狮狰狱狸狼猎猖猛猜猩猪猫献猴猾猿獭玄率玉王玖玛玩玫环现玲玻珊珍珐珠班球
++琅理琉琐琢琳琴琵琶琼瑚瑞瑟瑰瑶璃瓜瓢瓣瓤瓦瓮瓶瓷甄甘甚甜生甥用甩甫甭田由甲申电男甸画畅界畏畔留畜略畦番畴畸疆疏疑疗疙疚疟疡疤疥疫
++疮疯疲疵疹疼疽疾病症痈痉痊痒痔痕痘痛痞痢痪痰痴痹瘁瘟瘤瘦瘩瘪瘫瘴瘸癌癣癸登白百皂的皆皇皋皑皖皮皱皿盂盅盆盈益盎盏盐监盒盔盖盗盘盛
++盟目盯盲直相盼盾省眉看真眠眨眩眯眶眷眺眼着睁睛睡督睦睫睬睹瞄瞅瞎瞒瞥瞧瞩瞪瞬瞳瞻矗矛矢矣知矩矫短矮石矽矾矿码砂砌砍砒研砖砚砧砰破
++砷砸砾础硅硒硕硝硫硬确硷硼碉碌碍碎碑碗碘碟碧碰碱碳碴碾磁磅磊磋磐磕磨磷磺礁示礼社祁祈祖祝神祟祥票祭祷祸禁禄福禹离禽禾秀私秃秆秉秋
++种科秒秘租秤秦秧秩积称秸移秽稀程稍税稗稚稠稳稻稼稽稿穆穗穴究穷空穿突窃窄窍窑窒窖窗窘窜窝窟窥窿立竖站竞竟章竣童竭端竹竿笆笋笑笔笛
++符笨第笺笼等筋筏筐筑筒答策筛筷筹签简箍箔箕算管箩箭箱篆篇篓篙篡篮篱篷簇簧簿籍米类籽粉粒粕粗粘粟粤粥粪粮粱粳粹精糊糕糖糙糜糟糠糯系
++紊素索紧紫累絮繁纂纠红纤约级纪纫纬纯纱纲纳纵纶纷纸纹纺纽线练组绅细织终绊绍绎经绑绒结绕绘给绚络绝绞统绢绣绥绦继绩绪续绰绳维绵绷绸
++综绽绿缀缄缅缆缉缎缓缔缕编缘缚缝缠缨缩缮缴缸缺罐网罕罗罚罢罩罪置署羊羌美羔羚羞羡群羹羽翁翅翌翔翘翟翠翰翱翻翼耀老考者而耍耐耕耗耘
++耙耪耳耶耸耻耽耿聂聊聋职联聘聚聪肃肄肆肇肉肋肌肖肘肚肛肝肠股肢肤肥肩肪肮肯育肺肾肿胀胁胃胆背胎胖胚胜胞胡胯胰胳胶胸胺能脂脆脉脊脏
++脐脑脓脖脚脯脱脸脾腆腊腋腐腑腔腕腥腮腰腹腺腻腾腿膀膊膏膘膛膜膝膨膳臀臂臃臆臣自臭至致臻臼舀舅舆舌舍舒舔舜舞舟航般舰舱舵舶舷船艇艘
++良艰色艳艺艾节芋芍芒芜芝芥芦芬芭芯花芳芹芽苇苍苏苑苔苗苛苞苟若苦苫苯英苹茁茂范茄茅茎茧茨茫茬茵茶茸茹荆草荐荒荔荚荡荣荤荧荫药荷莆
++莉莎莫莱莲获莹莽菇菊菌菏菜菠菩菱菲萄萌萍萎萝萤营萧萨落著葛葡董葫葬葱葵蒂蒋蒙蒜蒲蒸蓄蓉蓑蓖蓝蓟蓬蔑蔓蔗蔚蔡蔫蔬蔷蔼蔽蕉蕊蕴蕾薄薛
++薪薯藉藏藐藕藤藩藻蘑蘸虎虏虐虑虚虞虫虱虹虽虾蚀蚁蚂蚊蚌蚕蚜蚤蛀蛆蛇蛊蛋蛔蛙蛛蛤蛮蛰蛹蛾蜀蜂蜒蜕蜗蜘蜜蜡蝇蝉蝎蝗蝴蝶融螟螺蟹蠕蠢血
++衅行衍衔街衙衡衣补表衫衬衰衷袁袄袋袍袒袖袜被袭袱裁裂装裔裕裙裤裳裴裸裹褂褐褒褥褪襄襟西要覆见观规觅视览觉角解触言詹誉誊誓警譬计订
++讣认讥讨让讫训议讯记讲讳讶许讹论讼讽设访诀证评诅识诈诉诊诌词译试诗诚诛话诞诡询诣该详诧诫诬语误诱诲说诵请诸诺读诽课谁调谅谆谈谊谋
++谍谎谐谓谗谚谜谢谣谤谦谨谩谬谭谰谱谴谷豁豆豌象豢豪豫豹豺貉貌贝贞负贡财责贤败账货质贩贪贫贬购贮贯贰贱贴贵贷贸费贺贼贾贿赁赂赃资赊
++赋赌赎赏赐赔赖赘赚赛赞赠赡赢赣赤赦赫走赴赵赶起趁超越趋趟趣足趴趾跃跋跌跑距跟跨跪路跳践跺踊踌踏踞踢踩踪蹄蹈蹋蹦蹬蹭蹲蹿躁躇身躬躯
++躲躺车轧轨轩转轮软轰轴轻载轿较辅辆辈辉辊辐辑输辕辖辗辙辛辜辞辟辣辨辩辫辰辱边辽达迁迂迄迅过迈迎运近返还这进远违连迟迢迪迫迭述迷迸
++迹追退送适逃逆选逊透逐递途逗通逛逝逞速造逢逮逸逻逼逾遁遂遇遍遏道遗遣遥遭遮遵避邀邑邓邢那邦邪邮邯邱邵邹邻郁郊郎郑郝郡郧部郭郴郸都
++鄂鄙酉酋酌配酒酗酚酝酞酣酥酪酬酮酱酵酶酷酸酿醇醉醋醒醚醛采釉释里重野量金釜鉴针钉钎钒钓钙钝钞钟钠钡钢钥钦钧钨钩钮钱钳钵钻钾铀铁铂
++铃铅铆铜铝铡铣铬铭铰铱铲银铸铺链销锁锄锅锈锋锌锐锑锗错锚锡锣锤锥锦锨锭键锯锰锹锻镀镁镇镊镍镐镑镜镣镭镰镶长门闪闭问闯闰闲间闷闸闹
++闺闻闽阀阁阂阅阉阎阐阑阔阜队阮防阳阴阵阶阻阿陀附际陆陇陈陋陌降限陕陛陡院除陨险陪陵陶陷隅隆隋随隐隔隘隙障隧隶难雀雁雄雅集雇雌雍雏
++雕雨雪零雷雹雾需霄震霉霍霓霖霜霞露霸霹青靖静靛非靠靡面革靳靴靶鞋鞍鞘鞠鞭韦韧韩韭音韵韶页顶顷项顺须顽顾顿颁颂预颅领颇颈颊颐频颓颖
++颗题颜额颠颤颧风飘飞食餐饥饭饮饯饰饱饲饵饶饺饼饿馁馅馆馈馋馏馒首香马驭驮驯驰驱驳驴驶驹驻驼驾骂骄骆骇骋验骏骑骗骚骡骤骨骸髓高鬃鬼
++魁魂魄魏魔鱼鲁鲍鲜鲤鲸鳃鳖鳞鸟鸡鸣鸥鸦鸭鸯鸳鸵鸽鸿鹃鹅鹊鹏鹤鹰鹿麓麦麻黄黍黎黑黔默鼎鼓鼠鼻齐齿龄龋龙龚龟！＂＃＄％＆＇（）＊＋，
++－．／０１２３４５６７８９：；＜＝＞？＠ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ［＼］＾＿｀ａｂｃｄｅｆｇｈｉｊｋｌ
++ｍｎｏｐｑｒｓｔｕｖｗｘｙｚ｛｜｝～｟｠｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌ
++ﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟﾠﾡﾢﾣﾤﾥﾦﾧﾨﾩﾪﾫﾬﾭﾮﾯﾰﾱﾲﾳﾴﾵﾶﾷﾸﾹﾺﾻﾼﾽﾾￂￃￄￅￆￇￊￋￌￍￎￏￒￓ
++ￔￕￖￗￚￛￜ￠￡￢￣￤￥￦￨￩￪￫￬￭￮
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/lists/zh-tw.txt b/frameworks/base/cmds/gammaos-nano/fontpack/lists/zh-tw.txt
+new file mode 100644
+index 00000000000..7469f982090
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/lists/zh-tw.txt
+@@ -0,0 +1,98 @@
++# Traditional Chinese: Big5's marks and level 1 (A440 to C67E). 6165 characters, made by make_lists.py.
++¢£¥§°±·×÷ˇˉˊˋˍ˙ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρστυφχψω–
++—‘’“”•‥…′‵※‾℃℅℉ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ←↑→↓↖↗↘↙√∞∟∠∣∥∩∪∫∮∴∵∼≒≠≡≦≧⊥⊿─│┌┐└┘├┤┬┴┼
++═╞╡╪╭╮╯╰╱╲╳╴▁▂▃▄▅▆▇█▉▊▋▌▍▎▏▔▕■□▲△▼▽◆◇○◎●◢◣◤◥★☆☉♀♁♂、。〃〄々〆〇〈〉《》「」『
++』【】〒〓〔〕〖〗〘〙〚〛〜〝〞〟〠〡〢〣〤〥〦〧〨〩〪〭〮〯〫〬〰〱〲〳〴〵〶〷〸〹〺〻〼〽〾〿ぁあぃいぅうぇえぉおかがきぎく
++ぐけげこごさざしじすずせぜそぞただちぢっつづてでとどなにぬねのはばぱひびぴふぶぷへべぺほぼぽまみむめもゃやゅゆょよらりるれろゎわ
++ゐゑをんゔゕゖ゙゚゛゜ゝゞゟ゠ァアィイゥウェエォオカガキギクグケゲコゴサザシジスズセゼソゾタダチヂッツヅテデトドナニヌネノハバパ
++ヒビピフブプヘベペホボポマミムメモャヤュユョヨラリルレロヮワヰヱヲンヴヵヶヷヸヹヺ・ーヽヾヿㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖ
++ㄗㄘㄙㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦㄧㄨㄩ㊣㎎㎏㎜㎝㎞㎡㏄㏎㏑㏒㏕一丁七丈三上下不丐丑且丕世丘丙丞丟並丫中丰串丸丹主乃久么之乍乎乏乒
++乓乖乘乙九乞也乩乳乾亂了予事二于云互五井亙些亞亟亡亢交亥亦亨享京亭亮亳人什仁仃仄仆仇今介仍仔仕他仗付仙仞仟代令以仰仲仳件任份仿企
++伉伊伋伍伏伐休伕伙伯估伴伶伸伺似伽佃但佇佈位低住佐佑佔何佗余佚佛作佝佞你佣佩佬佯佰佳併佺佻佾使侃來侈例侍侏侑侖供依侮侯侵侶侷便係
++促俄俊俎俏俐俑俗俘俚保俞俟俠信修俯俱俳俸俺俾倀倆倉個倌倍倏們倒倔倖倘候倚借倡倣倥倦倨倩倪倫倭值偃假偉偌偎偏偕做停健偭偯側偵偶偷偺
++偽傀傅傍傑傖傘備傚傢催傭傯傲傳債傷傻傾僅僇僎像僑僕僖僚僥僧僩僭僮僱僵價僻儀儂億儅儈儉儐儒儔儕儘償儡優儲儳儷儸儻儼儿兀允元兄充兆兇
++先光克兌免兒兔兕兗兙兛兜兝兞兡兢兣入內全兩八公六兮共兵其具典兼冀冉冊再冑冒冕冗冠冢冤冥冪冬冰冶冷冽准凋凌凍凜凝几凡凰凱凳凶凸凹出
++函刀刁刃分切刈刊刎刑划刖列初判別刨利刪刮到制刷券刺刻剁剃則削剋剌前剎剔剖剛剜剝剩剪副割剴創剷剽剿劂劃劇劈劉劊劍劑劓力功加劣助努劫
++劬劻劾勁勃勇勉勒動勗勘務勛勝勞募勢勣勤勦勰勳勵勸勺勻勾勿包匆匈匍匏匐匕化北匙匝匠匡匣匪匯匱匹匾匿區十千卄卅升午卉半卑卒卓協南博卜
++卞占卡卦卮卯印危即卵卷卸卹卻卿厄厚厝原厥厭厲去參又叉及友反叔取受叛叟叢口古句另叨叩只叫召叭叮可台叱史右叵司叻叼吁吃各吆合吉吊吋同
++名后吏吐向吒君吝吞吟吠否吧吩含听吭吮吱吳吵吶吸吹吻吼吾呀呂呃呆呈告呎呢周呱味呵呶呷呸呻呼命咀咄咆咋和咎咐咒咕咖咚咦咧咨咩咪咫咬咯
++咱咳咸咻咽咿哀品哂哄哇哈哉哎員哥哦哨哩哪哭哮哲哺哼哽唁唆唇唉唏唐唔唧唬售唯唱唳唷唸唾啁啃啄商啊問啕啖啗啜啞啟啡啣啤啦啪啻啼啾喀喂
++喃善喇喉喊喋喔喘喙喚喜喝喟喧喪喫喬單喱喲喳喻嗅嗆嗇嗉嗎嗑嗓嗚嗜嗟嗡嗣嗤嗥嗦嗧嗨嗯嗶嗷嗽嗾嘀嘆嘈嘉嘍嘎嘐嘔嘖嘗嘛嘟嘩嘮嘯嘰嘲嘴嘶嘹
++嘻嘿噎噓噗噙噢噤噥器噩噪噫噬噯噱噴噶噸噹嚀嚅嚇嚎嚏嚐嚕嚥嚨嚮嚴嚶嚷嚼囀囁囂囈囉囊囌囑囚四囝回因囤囪囫困固囿圃圄圈圉國圍園圓圖團土
++在圩圬圭圯地圳圻圾址均坊坍坎坏坐坑坡坤坦坩坪坷坼垂垃型垓垠垢垣垮埂埃埋城埔域埠埤執培基堂堅堆堉堊堝堠堡堤堪堯堰報場堵塊塋塌塑塒塔
++塗塘塚塞塢填塭塵塹塽塾墀境墅墊墓墜增墟墦墨墩墮墳墾壁壅壇壎壑壓壕壘壙壞壟壢壤壩士壬壯壹壺壽夏夔夕外夙多夜夠夢夤夥大天太夫夭央失夷
++夸夾奄奇奈奉奎奏奐契奔奕套奘奚奠奢奧奩奪奭奮女奴奶奸她好妁如妃妄妊妍妒妓妖妙妝妞妣妤妥妨妮妯妳妹妻妾姅姆姊始姍姐姑姒姓委姘姚姜姣
++姥姦姨姪姬姻姿威娃娉娌娑娓娘娛娜娟娠娣娥娩娶娼婀婁婆婉婊婚婢婦婪婷婿媒媚媛媧媲媳媼媽媾嫁嫂嫉嫌嫖嫗嫘嫡嫣嫦嫩嫵嫻嬈嬉嬋嬌嬝嬤嬪嬰
++嬴嬸孀孃子孑孓孔孕字存孚孛孜孝孟季孤孩孫孰孱孳孵學孺孽孿它宅宇守安宋完宏宗官宙定宛宜客宣室宥宦宮宰害宴宵家宸容宿寂寄寅密寇富寐寒
++寓寞察寡寢寤寥實寧寨審寫寬寮寰寵寶寸寺封射將專尉尊尋對導小少尖尚尢尤尬就尷尸尹尺尼尾尿局屁居屆屈屋屍屎屏屐屑展屘屜屝屠屢層履屨屬
++屯山屹岌岐岑岔岡岩岫岱岳岷岸峒峙峨峪峭峰峴島峻峽崁崆崇崎崑崔崖崗崙崛崢崤崧崩崴嵇嵌嵐嵩嵯嶄嶇嶔嶝嶸嶺嶼嶽巉巍巒巔巖川州巡巢工左巧
++巨巫差己已巳巴巷巽巾市布帆希帑帕帖帘帚帛帝帟帥師席帳帶帷常帽幀幃幅幌幔幕幗幛幟幡幢幣幫干平年并幸幹幻幼幽幾庇床序底庖店庚府庠度座
++庫庭庵庶康庸庾廁廂廄廈廉廊廓廖廚廝廟廠廢廣廬廳延廷建廾廿弁弄弈弊弋式弒弓弔引弗弘弛弟弦弧弩弭弱張強弼彆彈彊彌彎彗彙彝形彤彥彩彪彫
++彬彭彰影彷役彼彿往征待徇很徉徊律後徐徑徒得徘徙徜從徠御徨復循徬微徵德徹徽心必忌忍忖志忘忙忝忠忪快忱念忸忽忿怎怏怒怔怕怖怛思怠怡急
++性怨怩怪怫怯怵恃恆恍恐恕恙恢恣恤恥恨恩恪恫恬恭息恰恿悄悅悉悌悍悔悖悚悟悠患您悲悴悵悶悸悻悼悽情惆惇惋惑惕惘惚惜惟惠惡惦惰惱想惴惶
++惹惺惻愀愁愆愈愉愍愎意愒愕愚愛愜感愣愧愴愷愾愿慄慇慈態慌慍慎慕慘慚慝慟慢慣慧慨慫慮慰慵慶慷慼慾憂憊憎憐憑憔憚憤憧憩憫憬憮憲憶憾懂
++懇懈應懊懋懍懣懦懲懵懶懷懸懺懼懾懿戀戈戊戌戍戎成我戒戕或戚戛戟戡戢截戮戰戲戳戴戶戾房所扁扇扈扉手才扎扑扒打扔托扛扣扭扮扯扳扶批扼
++找承技抄抆抉把抑抒抓投抖抗折抨披抬抱抵抹押抽抿拂拄拆拇拈拉拋拌拍拎拐拒拓拔拖拗拘拙拚招拜括拭拮拯拱拳拴拷拼拽拾拿持挂指挈按挑挖挨
++挪挫振挺挽挾捂捆捉捌捍捎捏捐捕捧捨捩捫捱捲捶捷捺捻掀掃掄授掉掌掏排掖掘掙掛掠採探掣接控推掩措掬揀揆揉揍描提插揖揚換握揣揩揪揭揮援
++揹搆損搏搓搔搖搗搜搞搪搬搭搴搶搽搾摑摒摔摘摟摧摩摭摯摸摹摺摻撇撈撐撒撓撕撙撚撞撢撤撥撩撫撬播撮撰撲撳撻撼撾撿擁擂擄擅擇擊擋操擎擒
++擔擘據擠擢擦擬擭擰擱擲擴擷擺擻擾攀攆攏攔攘攙攜攝攣攤攪攫攬支收攸改攻放政故效敉敏救敔敕敖敗敘教敝敞敢散敦敬敲整敵敷數斂斃文斐斑斕
++斗料斛斜斟斡斤斥斧斫斬斯新斷方於施旁旅旋旌旎族旖旗既日旦旨早旬旭旱旺昀昂昆昇昊昌明昏易昔昕星映昤春昧昨昭是昱晁時晃晅晉晌晏晒晚晝
++晞晤晦晨普景晰晴晶晷智晾暄暇暈暉暍暑暖暗暘暝暢暨暫暮暱暴暸暹曄曆曇曉曖曙曜曝曠曦曩曬曰曲曳更曷書曹曼曾替最會月有朋服朔朕朗望朝期
++朦朧木未末本札朮朱朴朵朽杆杉李杏材村杓杖杗杜杞束杠杪杭杯杰東杲杳杵杷杼松板枇枉枋析枓枕林枚果枝枯枰枴架枸柄柏某柑柒染柔柙柚柝柞柢
++查柩柬柯柱柳柴柵柿栓栗栘校栩株核根格栽桀桁桂桃桅框案桌桐桑桓桔桶桿梁梂梃梅梆梓梔梗條梟梡梢梧梨梭梯械梱梳梵棄棉棋棍棒棕棗棘棚棟棠
++棣棧森棲棵棹棺棻椅植椎椒椰楊楓楔楚楛楝楞楠楣楨楫業楮極楷楹概榆榔榕榛榜榣榦榨榫榭榮榴榷榻槁槃構槌槍槐槓槨槭槳槽樁樂樅樊樑樓標樞樟
++模樣樵樸樹樺樽橄橇橈橋橘橙機橡橢橫橾檀檄檐檔檗檜檠檢檣檬檮檯檳檸檻櫂櫃櫓櫚櫛櫝櫥櫬櫺櫻欄權欐欖欠次欣欲欺欽款歇歉歌歎歐歙歜歟歡止
++正此步武歧歪歲歷歸歹死歿殃殆殉殊殖殘殤殮殯殲段殷殺殼殿毀毅毆毋母每毒毓比毗毚毛毫毬毯毽氅氈氏氐民氓氖氛氟氣氤氦氧氨氫氬氮氯氳水永
++氾汀汁求汍汎汐汕汗汙汛汝汞江池污汨汪汰汲汴汶決汽汾沁沂沃沅沆沈沉沌沍沐沒沔沖沘沙沛沫沬沮沱河沸油治沼沽沾沿況泄泅泉泊泌泓法泖泗泛
++泜泠泡波泣泥注泯泰泱泳泵洋洌洎洗洛洞津洧洩洪洫洮洱洲洵洶洸洹活洽派流浙浚浥浦浩浪浬浮浴海浸浹涅涇消涉涊涌涎涓涔涕涪涮涯液涵涸涼涿
++淄淅淆淇淋淌淑淒淘淙淚淞淡淤淦淨淪淫淬淮深淳淵混淹淺添清渙渚減渝渠渡渣渤渥渦測渭港渲渴游渺渾湃湄湊湍湎湔湖湘湛湟湣湧湩湮湯湲溉源
++準溘溜溝溢溥溧溪溫溯溴溶溺溼滂滄滅滇滋滌滑滓滔滕滬滯滲滴滷滾滿漁漂漆漏漓演漕漠漢漣漩漪漫漬漯漱漲漳漸漾漿潑潔潘潛潟潠潤潦潭潮潯潰
++潸潺潼澀澄澆澈澎澗澠澡澤澦澧澱澳澴澶澹激濁濂濃濕濘濛濟濠濡濤濩濫濬濮濯濰濱濺濾瀆瀉瀋瀏瀑瀕瀘瀚瀛瀝瀟瀨瀰瀲瀾灌灑灘灞灣灤火灰灶灸
++灼災炊炎炒炕炙炤炫炬炭炮炯炳炸為烈烊烏烘烙烤烯烹烽焉焊焙焚焜無焦焰然煆煉煌煎煖煙煜煞煤煥煦照煨煩煬煮煽熄熊熒熔熙熟熨熬熱熹熾燃燄
++燈燉燎燐燒燕燙燜營燠燥燦燧燬燭燮燴燸燻燼燾爆爍爐爛爨爪爬爭爰爵父爸爹爺爻爽爾牆片版牌牒牖牘牙牛牝牟牠牡牢牧物牯牲牴特牽犀犁犄犒犖
++犛犢犧犬犯狀狂狄狎狐狗狙狠狡狩狷狸狹狼狽猓猖猙猛猜猥猩猴猶猷猾猿獄獅獎獐獗獨獰獲獵獷獸獺獻玀玄玆率玉王玖玟玥玨玩玫玲玳玷玻珀珊珍
++珞珠珪班珮現球琅理琉琊琍琛琢琥琦琨琪琯琳琴琵琶琺琿瑁瑕瑙瑚瑛瑜瑞瑟瑣瑤瑩瑪瑭瑯瑰瑾璀璃璋璘璜璞璟璣璦璧璨璩環璽璿瓊瓏瓔瓖瓚瓜瓠瓢
++瓣瓤瓦瓩瓶瓷甄甌甍甕甘甚甜生產甥甦用甩甫甬甭田由甲申男甸甽畋界畎畏畔留畚畜畝畢略畦番畫異當畸畿疆疇疊疋疏疑疙疚疝疢疣疤疥疫疲疳疵
++疸疹疼疽疾痂病症痊痍痔痕痘痙痛痞痠痢痣痰痱痲痳痴痺痿瘀瘁瘉瘋瘍瘓瘟瘠瘡瘢瘤瘦瘧瘩瘴瘸瘺療癆癌癒癖癘癟癡癢癥癩癬癮癱癲癸登發白百皂
++的皆皇皈皋皎皓皖皚皮皰皴皺皿盂盃盅盆盈益盍盎盒盔盛盜盞盟盡監盤盥盧盪目盯盲直相盹盼盾省眇眉看真眠眨眩眶眷眸眺眼眾睏睛睜睞睡睢督睥
++睦睨睪睫睬睹睽睿瞄瞇瞋瞌瞎瞑瞞瞟瞠瞥瞧瞪瞬瞭瞰瞳瞻瞼瞽瞿矇矓矗矚矛矜矢矣知矩短矮矯石矽砂砌砍研砝砟砠砥砧砭砰砲破砷砸硃硎硝硫硬硯
++硼硿碉碌碎碑碓碗碘碟碣碧碩碰碳確碼碾磁磅磊磋磐磕磚磧磨磬磯磴磷磺礁礎礙礦礪礫礬示社祀祁祆祇祈祉祐祕祖祗祚祝神祟祠祥票祭祺祿禁禍禎
++福禦禧禪禮禱禳禹禺禽禾禿秀私秈秉秋科秒秘租秣秤秦秧秩移稀稅稈程稍稔稚稜稞稟稠種稱稷稻稼稽稿穀穆穋穌積穎穗穠穡穢穩穫穴究穹空穿突窄
++窈窒窕窖窗窘窟窠窩窪窮窯窺窿竄竅竇竊立站竟章竣童竭端競竹竺竽竿笆笑笙笛笞笠符笨第笮筆等筋筍筏筐筑筒答策筠筧筮筵筷箄箇箋箏箔箕算箝
++箠管箭箱箴箸節篁範篆篇築篌篙篛篠篡篤篦篩篷篾簇簌簍簑簞簡簣簧簪簫簷簸簽簾簿籀籃籌籍籐籟籠籣籤籥籬籮籲米籽粉粒粕粗粟粥粱粳粵粹粽精
++糊糎糕糖糙糜糝糞糟糠糢糧糯糰糸系糾紀紂約紅紆紇紉紊紋納紐純紕紗紙級紛紜素紡索紫紮累細紱紲紳紹紼絀終絃組絆結絕絛絞絡絢給絨絮絰統絲
++絳絹綁綏綑經綜綞綠綢綬維綰綱網綴綵綸綺綻綽綾綿緇緊緒緘緙線緝緞締緣編緩緬緯緲練緹緻縈縉縊縐縑縛縝縞縣縫縮縯縱縲縴縵縷縹總績縿繁繃
++繅繆繈繒織繕繙繚繞繡繩繪繫繭繳繹繼繽纂續纏纓纔纖纜缶缸缺缽罄罈罌罐罔罕罟罩罪置罰署罵罷罹羅羈羊羋羌美羔羚羞群羨義羯羲羶羸羹羼羽羿
++翁翅翌翎習翔翕翟翠翡翩翮翰翱翳翹翻翼耀老考耄者耆耋而耍耐耑耒耕耗耘耙耜耦耨耳耶耽耿聆聊聒聖聘聚聞聯聰聱聲聳聶職聽聾聿肄肅肆肇肉肋
++肌肓肖肘肚肛肝股肢肥肩肪肫肯肱育肴肺胃胄背胎胖胚胛胝胞胡胤胥胭胯胰胱胳胴胸胼能脂脅脆脈脊脖脣脤脩脫脯脰脹脾腆腋腌腎腐腑腓腔腕腥腦
++腫腮腰腱腳腴腸腹腺腿膀膂膈膊膏膘膚膛膜膝膠膨膩膳膺膽膾膿臀臂臃臆臉臍臏臘臚臟臢臣臥臧臨自臬臭至致臺臻臼臾舀舂舅與興舉舊舌舍舐舒舔
++舛舜舞舟舢舨航舫般舵舶舷船艇艋艘艙艦艮良艱色艷艾芋芍芒芙芝芟芣芥芬芭芯芰花芳芷芸芹芻芽芾苑苒苓苔苗苛苜苞苟苣若苦苧苯英茁茂范茄茅
++茆茉茗茨茫茱茲茴茵茶茸茹荀荃草荊荏荐荒荔荷荸荻荼莆莉莊莎莒莓莖莘莞莠莢莧莫莽菁菅菊菌菔菜菟菠菩華菰菱菲菴菸菽萃萄萇萊萋萌萍萎萬萱
++萵萸萼落葆葉著葛葡董葦葩葫葬葭葵葷蒂蒐蒙蒜蒞蒲蒸蒼蒿蓀蓄蓆蓉蓊蓋蓑蓓蓬蓮蓿蔆蔑蔓蔔蔗蔚蔡蔣蔥蔬蔭蔽蕃蕈蕉蕊蕙蕞蕨蕩蕪蕭蕾薄薇薊薑
++薔薛薜薦薨薩薪薯薰薹薺藉藍藏藐藕藝藤藥藩藪藷藹藺藻蘆蘇蘊蘋蘑蘗蘚蘭蘸蘿虎虐虔處虛虜虞號虧虫虱虹虺虻蚊蚌蚓蚜蚣蚤蚩蚪蚯蚱蚵蚶蛀蛄蛆
++蛇蛉蛋蛐蛔蛙蛛蛞蛟蛤蛭蛹蛻蛾蜀蜂蜃蜆蜇蜈蜊蜓蜘蜜蜢蜥蜩蜴蜷蜻蜿蝌蝓蝕蝗蝙蝠蝦蝨蝴蝶蝸螂螃融螞螟螢螫螳螺螻蟀蟆蟈蟋蟑蟒蟠蟬蟯蟲蟹蟻
++蟾蠅蠍蠔蠕蠟蠡蠢蠣蠱蠶蠹蠻血行衍術街衙衛衝衡衢衣表衫衰衷衹衽袁袂袈袋袍袒袖袞被袱裁裂裊裒裔裕裘裙補裝裟裡裨裯裳裴裸裹製褂複褊褐褒
++褓褕褚褡褥褪褫褲褶褸褻褽襄襖襞襟襠襤襪襬襯襲西要覃覆見規覓視覜覦親覬覲覺覽觀角觔解觴觸觼言訂訃計訊訌討訏訐訑訓訕訖託記訛訝訟訢訣
++訥訪設許訴訶診註証訾詁詆詐詔評詖詛詞詠詢詣試詨詩詫詬詭詮詰話該詳詹詻詼誅誇誌認誑誓誕誘誚語誠誡誣誤誥誦誧誨說誰課誶誹誼調諂諄談諉
++請諍諒論諛諜諦諧諫諭諮諱諳諶諷諸諺諼諾謀謁謂謄謊謎謐謗謙講謝謠謨謫謬謹譁譆證譎譏識譙譚譜譟警譫譬譯議譴護譽讀變讒讓讖讚讜谷谿豁豆
++豈豉豌豎豐豔豕豚象豢豪豫豬豭豳豹豺貂貉貊貌貍貓貝貞負財貢貧貨販貪貫責貯貲貳貴貶買貸費貼貽貿賀賁賂賃賄賅資賈賊賑賒賓賜賞賠賡賢賣賤
++賦質賬賭賴賸賺賻購賽贅贈贊贍贏贓贖贗贛赤赦赧赫赭走赳赴起趁超越趕趙趟趣趨足趴趺趾跆跋跌跎跑跚跛距跟跡跤跦跨跪路跳跺跼踏踐踝踞踟踡
++踢踩踫踱踴踵踹蹂蹄蹈蹉蹊蹋蹕蹙蹟蹣蹤蹦蹬蹲蹴蹶蹺蹼躁躂躅躇躉躊躋躍躑躓躡躪身躬躲躺軀車軋軌軍軏軒軔軛軟軸軻軼軾較載輊輒輓輔輕輛輜
++輝輞輟輥輦輩輪輯輳輸輻輾輿轂轄轅轉轍轎轔轟轡辛辜辟辣辦辨辭辮辯辰辱農迂迄迅迆迎近返迢迤迥迦迨迪迫迭述迴迷迸迺追退送逃逅逆逍透逐途
++逕逖逗這通逛逝逞速造逢連逮週進逵逶逸逼逾遁遂遇遊運遍過遏遐遑道達違遘遙遛遜遝遞遠遢遣遨適遭遮遲遴遵遷選遺遼遽避邀邁邂邃還邇邈邊邋
++邏邐邑邕邢那邦邪邱邵邶邸郁郃郊郎郝郡郢部郭郵都郾鄂鄉鄒鄗鄘鄙鄞鄧鄭鄰鄱鄴鄹酈酉酊酋酌配酒酗酣酥酩酪酬酴酵酷酸醃醇醉醋醒醜醞醣醫醬
++醮醱醴醺釀釁釅釆采釉釋里重野量釐金釗釘釙釜針釣釦釧釩釭釵鈇鈉鈍鈐鈑鈔鈕鈞鈣鈴鈷鈸鈹鈽鈾鈿鉀鉅鉉鉋鉍鉑鉗鉚鉛鉤鉸鉻鉼銀銅銑銓銖銘銜
++銨銬銲銳銷銻銼鋁鋅鋇鋒鋤鋪鋰鋸鋼錄錐錕錘錙錚錠錡錢錦錨錫錮錯錳錶鍊鍋鍍鍔鍚鍛鍥鍬鍰鍵鍾鎂鎊鎔鎖鎗鎘鎚鎢鎬鎮鎰鎳鏃鏈鏍鏑鏖鏗鏘鏜鏝
++鏟鏡鏢鏤鏨鏽鐃鐘鐫鐮鐲鐳鐵鐸鐺鑄鑑鑒鑠鑣鑤鑪鑰鑲鑷鑼鑽鑾鑿長門閂閃閉開閎閏閑閒間閔閘閡閣閤閥閨閩閭閱閻闆闈闊闋闌闐闔闕闖關闡闢阜
++阡阪阬阮阱防阻阿陀陂附陋陌降限陘陛陝陞陡院陣除陪陬陰陲陳陴陵陶陷陸陽隄隅隆隊隋隍階隔隕隘隙際障隧隨險隱隴隸隹隻雀雁雄雅集雇雉雊雋
++雌雍雒雕雖雙雛雜雞離難雨雩雪雯雲零雷雹電需霄霆震霉霍霎霏霑霓霖霜霞霤霧霪霰露霸霹霽霾靂靄靈青靖靛靜非靠靡面靦靨革靴靶靼鞅鞋鞍鞏鞘
++鞠鞣鞦鞭韁韃韆韉韋韌韓韜韭音韶韹韻響頁頂頃項順須頊頌預頑頒頓頗領頜頡頤頫頭頰頷頸頹頻顆題額顎顏顓願顛類顥顧顫顯顰顱風颯颱颳颶颺颼
++飄飛食飢飧飩飪飭飯飲飴飼飽飾餃餅餉養餌餐餒餓餘餚餛餞餡館餮餵餽餾餿饅饉饑饒饕饗饜饞首香馥馨馬馭馮馱馳馴駁駐駑駒駕駙駛駝駟駢駭駱駿
++騁騎騖騙騫騰騵騷騾驀驃驅驍驕驗驚驛驟驢驥驪骨骯骰骷骸骼髁髏髑髒髓體髖高髡髦髭髮髯髻鬃鬆鬍鬚鬢鬣鬥鬧鬨鬱鬲鬼魁魂魄魅魍魎魏魑魔魘魚
++魯魷鮑鮪鮫鮭鮮鯀鯈鯉鯊鯖鯛鯧鯨鯽鰍鰓鰥鰭鰱鰻鰾鱉鱔鱖鱗鱟鱷鱸鳥鳩鳳鳴鳶鴃鴆鴉鴒鴕鴛鴣鴦鴨鴻鴿鵑鵝鵠鵡鵪鵬鵲鶉鶯鶴鶸鷂鷓鷗鷥鷹鷺鸚
++鸛鸞鹵鹹鹼鹽鹿麂麋麒麓麗麝麟麥麩麴麵麻麼麾黃黌黍黎黏黑黔默黛黜黝點黠黨黯黴黷鼇鼎鼓鼕鼙鼠鼬鼯鼴鼻鼾齊齋齒齜齟齡齣齦齧齪齬齲齷龍龐
++龔龜︰︱︳︴︵︶︷︸︹︺︻︼︽︾︿﹀﹁﹂﹃﹄﹉﹊﹋﹌﹍﹎﹏﹐﹒﹔﹕﹖﹗﹙﹚﹛﹜﹝﹞﹟﹠﹡﹢﹣﹤﹥﹦﹩﹪﹫！＂＃＄％＆＇（）＊＋，
++－．／０１２３４５６７８９：；＜＝＞？＠ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ［＼］＾＿｀ａｂｃｄｅｆｇｈｉｊｋｌ
++ｍｎｏｐｑｒｓｔｕｖｗｘｙｚ｛｜｝～｟｠｡｢｣､･ｦｧｨｩｪｫｬｭｮｯｰｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌ
++ﾍﾎﾏﾐﾑﾒﾓﾔﾕﾖﾗﾘﾙﾚﾛﾜﾝﾞﾟﾠﾡﾢﾣﾤﾥﾦﾧﾨﾩﾪﾫﾬﾭﾮﾯﾰﾱﾲﾳﾴﾵﾶﾷﾸﾹﾺﾻﾼﾽﾾￂￃￄￅￆￇￊￋￌￍￎￏￒￓ
++ￔￕￖￗￚￛￜ￠￡￢￣￤￥￦￨￩￪￫￬￭￮
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/make_lists.py b/frameworks/base/cmds/gammaos-nano/fontpack/make_lists.py
+new file mode 100644
+index 00000000000..b72f39fa0d1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/make_lists.py
+@@ -0,0 +1,133 @@
++#!/usr/bin/env python3
++# Copyright (C) 2026 The Thimsy OS Project
++# SPDX-License-Identifier: Apache-2.0
++"""Writes lists/*.txt: the characters of each part of the fonts' pack (nano_fontpack_tool.cpp).
++
++    py -3.12 nano/fontpack/make_lists.py            writes them
++    py -3.12 nano/fontpack/make_lists.py --check    says which are not what it would write
++
++The common characters of a language are the ones its own character set lists first, by use: JIS X 0208's
++level 1, GB 2312's level 1, Big5's level 1, and the 2350 Hangul syllables of KS X 1001. They come from Python's
++codecs, which the build's own Python lacks: so the lists are in the repository, and the build only reads them.
++Nano's translations are not in them; the pack's maker adds those from nano/ps3xmb/i18n, so that a new word
++needs no new list.
++
++symbols.txt: the marks and shapes that names and Nano's own texts use in any language (JIS X 0208's rows 1, 2
++and 8), those in the string literals of Nano's sources, and the names of the languages for the pickers. A
++symbol the first fonts have (Roboto) does the list no harm: the maker leaves it out.
++"""
++import argparse
++import re
++import sys
++from pathlib import Path
++
++HERE = Path(__file__).resolve().parent
++NANO = HERE.parent
++LISTS = HERE / "lists"
++
++# Kana, East Asian punctuation, and the full-width and half-width forms: in all three Chinese-character parts.
++BLOCKS = [(0x3000, 0x303F), (0x3040, 0x30FF), (0xFF00, 0xFFEF)]
++LANGUAGE_NAMES = "\u65e5\u672c\u8a9e\u7b80\u4f53\u7e41\u9ad4\u4e2d\u6587\ud55c\uad6d\uc5b4"
++# Nano's dictionaries: characters it can type, not texts it draws at every start.
++DICTIONARIES = {"NanoOskKanji.h", "NanoOskPinyin.h"}
++STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
++# What a letter key or a hinted text may be: marks, arrows, shapes, no letters of a script.
++SYMBOLS = [(0x2010, 0x27BF), (0x2900, 0x2BFF)]
++
++
++def cells(codec, rows, cols=range(0x21, 0x7F)):
++    """The characters of a 94 by 94 character set's rows, numbered from 1, through its EUC form."""
++    out = set()
++    for row in rows:
++        for col in cols:
++            try:
++                out.add(bytes([0xA0 + row, col | 0x80]).decode(codec))
++            except UnicodeDecodeError:
++                pass
++    return out
++
++
++def big5(first, last):
++    out = set()
++    for code in range(first, last + 1):
++        low = code & 0xFF
++        if 0x40 <= low <= 0x7E or 0xA1 <= low <= 0xFE:
++            try:
++                out.add(bytes([code >> 8, low]).decode("big5"))
++            except UnicodeDecodeError:
++                pass
++    return out
++
++
++def blocks(ranges):
++    return {chr(c) for a, b in ranges for c in range(a, b + 1)}
++
++
++def literals(text):
++    """The characters of a source's string literals, its escapes read."""
++    text = re.sub(r"//[^\n]*", "", text)
++    out = set()
++    for m in STRING.finditer(text):
++        s = re.sub(r"\\u([0-9A-Fa-f]{4})", lambda e: chr(int(e[1], 16)), m[0])
++        s = re.sub(r"(?:\\x[0-9A-Fa-f]{2})+",
++                   lambda e: bytes(int(x, 16) for x in re.findall(r"\\x(..)", e[0])).decode("utf-8", "ignore"), s)
++        out |= set(s)
++    return out
++
++
++def in_sources():
++    """The symbols Nano's sources draw. Letters of a script are in that script's own font or part."""
++    out = set()
++    for path in sorted(NANO.glob("*.cpp")) + sorted(NANO.glob("*.h")) + sorted(NANO.glob("platform/**/*.cpp")):
++        if path.name not in DICTIONARIES:
++            out |= literals(path.read_text(encoding="utf-8"))
++    return {c for c in out if any(a <= ord(c) <= b for a, b in SYMBOLS)}
++
++
++def lists():
++    """Each list's name, what it is, and its characters."""
++    shared = blocks(BLOCKS)
++    return {
++        "ja": ("Japanese: JIS X 0208 without its Greek and Cyrillic rows, up to level 1 (rows 16 to 47)",
++               shared | cells("euc_jp", [1, 2, 3, 4, 5, 8]) | cells("euc_jp", range(16, 48))),
++        "ko": ("Korean: the Hangul of KS X 1001 (rows 4 and 16 to 40)",
++               cells("euc_kr", [4]) | cells("euc_kr", range(16, 41))),
++        "zh-cn": ("Simplified Chinese: GB 2312's marks and level 1 (rows 16 to 55)",
++                  shared | cells("gb2312", [1, 2, 3]) | cells("gb2312", range(16, 56))),
++        "zh-tw": ("Traditional Chinese: Big5's marks and level 1 (A440 to C67E)",
++                  shared | big5(0xA140, 0xA3BF) | big5(0xA440, 0xC67E)),
++        "symbols": ("Symbols of any language, those in Nano's own texts, and the languages' names",
++                    cells("euc_jp", [1, 2, 8]) | in_sources() | set(LANGUAGE_NAMES)),
++    }
++
++
++def text_of(what, chars):
++    chars = sorted(c for c in chars if ord(c) >= 0x80 and c.isprintable() and not c.isspace())
++    lines = ["# %s. %d characters, made by make_lists.py." % (what, len(chars))]
++    lines += ["".join(chars[i:i + 64]) for i in range(0, len(chars), 64)]
++    return "\n".join(lines) + "\n"
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
++    parser.add_argument("--check", action="store_true")
++    args = parser.parse_args()
++    stale = []
++    for name, (what, chars) in lists().items():
++        path = LISTS / (name + ".txt")
++        want = text_of(what, chars).encode("utf-8")
++        if args.check:
++            if not path.is_file() or path.read_bytes() != want:
++                stale.append(path.name)
++        else:
++            LISTS.mkdir(exist_ok=True)
++            path.write_bytes(want)
++            print("%-12s %5d bytes" % (path.name, len(want)))
++    if stale:
++        print("make_lists.py: not up to date: " + ", ".join(stale), file=sys.stderr)
++        return 1
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/make_pack.sh b/frameworks/base/cmds/gammaos-nano/fontpack/make_pack.sh
+new file mode 100644
+index 00000000000..dbfd3b9f56e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/make_pack.sh
+@@ -0,0 +1,37 @@
++#!/bin/sh
++# Copyright (C) 2026 The Thimsy OS Project
++# SPDX-License-Identifier: Apache-2.0
++#
++# Makes the fonts' index and pack from an image's own fonts: thimsy-nano.mk runs it for Linux, mods/50-nano.sh
++# for Android, so the fonts and their order are in one place. The order is the one Nano asks them in
++# (openFontFaces, NanoMenuRender.cpp); tests/unit/test_fontpack.py compares the two.
++#
++#   make_pack.sh TOOL FONTS NANO_XMB OUT
++#
++# TOOL: nano-fontpack. FONTS: the image's /system/fonts. NANO_XMB: its /system/etc/nano_xmb. OUT gets
++# nano-fonts.idx, nano-fonts.pack and OFL.txt. A font the image does not have is left out, as Nano does without
++# it; without the one for Chinese characters there is no pack to make, and that is an error.
++set -eu
++[ $# -eq 4 ] || { echo "usage: make_pack.sh TOOL FONTS NANO_XMB OUT" >&2; exit 2; }
++tool=$1 fonts=$2 xmb=$3 out=$4
++here=$(cd "$(dirname "$0")" && pwd)
++[ -r "$fonts/NotoSansCJK-Regular.ttc" ] || { echo "make_pack.sh: no $fonts/NotoSansCJK-Regular.ttc" >&2; exit 1; }
++
++set --
++for f in "$xmb/fonts/ps3-rodin-regular.ttf" "$fonts/Roboto-Regular.ttf"; do
++  if [ -r "$f" ]; then set -- "$@" --early "$f"; fi
++done
++for f in "$fonts/NotoSansCJK-Regular.ttc" "$fonts/NotoNaskhArabic-Regular.ttf" "$fonts/NotoSansThai-Regular.ttf" \
++  "$fonts/NotoSansHebrew-Regular.ttf" "$fonts/NotoColorEmoji.ttf" "$xmb/fonts/fontawesome-webfont.ttf" \
++  "$xmb/nds/dsvecnum.ttf" "$xmb/fonts/akrobat-semibold.ttf"; do
++  # The one of Android's two emoji fonts that Nano draws with (nanofont::emojiFile).
++  case $f in */NotoColorEmoji.ttf) if [ -r "${f%.ttf}Legacy.ttf" ]; then f=${f%.ttf}Legacy.ttf; fi ;; esac
++  if [ -r "$f" ]; then set -- "$@" --font "$f"; else echo "make_pack.sh: no $f in this image" >&2; fi
++done
++mkdir -p "$out"
++rm -f "$out/nano-fonts.idx" "$out/nano-fonts.pack"
++"$tool" "$@" --lists "$here/lists" --i18n "$here/../ps3xmb/i18n" --out "$out" || {
++  rm -f "$out/nano-fonts.idx" "$out/nano-fonts.pack"
++  exit 1
++}
++cp "$here/OFL.txt" "$out/OFL.txt"
+diff --git a/frameworks/base/cmds/gammaos-nano/fontpack/nano_fontpack_tool.cpp b/frameworks/base/cmds/gammaos-nano/fontpack/nano_fontpack_tool.cpp
+new file mode 100644
+index 00000000000..42e9e6052f0
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/fontpack/nano_fontpack_tool.cpp
+@@ -0,0 +1,411 @@
 +/*
-+ * Thimsy: indexed around baptab+160 from -160 to 169, so that no frame reads outside it; upstream's
-+ * 305 elements around baptab+156 were read from -158 to 163 (../README.md).
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
 + */
-+static int8_t baptab[341] = {
-+    16, 16, 16, 16,
-     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
-     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
-     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
-     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
-     16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,
--    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,	/* 93 padding elems */
-+    16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16,	/* 97 padding elems */
- 
-     16, 16, 16, 16, 16, 16, 16, 16, 16, 14, 14, 14, 14, 14, 14, 14,
-     14, 12, 12, 12, 12, 11, 11, 11, 11, 10, 10, 10, 10,  9,  9,  9,
-@@ -68,7 +73,9 @@ static int8_t baptab[305] = {
-      0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
-      0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
-      0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
--     0,  0,  0,  0					/* 148 padding elems */
-+     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
-+     0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,  0,
-+     0,  0,  0,  0					/* 180 padding elems */
- };
- 
- static int bndtab[30] = {21, 22,  23,  24,  25,  26,  27,  28,  31,  34,
-@@ -148,9 +155,9 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
-     hth = hthtab[state->fscod];
-     /*
-      * if there is no delta bit allocation, make deltba point to an area
--     * known to contain zeroes. baptab+156 here.
-+     * known to contain zeroes. baptab+160 here.
-      */
--    deltba = (ba->deltbae == DELTA_BIT_NONE) ? baptab + 156 : ba->deltba;
-+    deltba = (ba->deltbae == DELTA_BIT_NONE) ? baptab + 160 : ba->deltba;
-     floor = floortab[state->bai & 7];				/* floorcod */
-     snroffset = 960 - 64 * state->csnroffst - 4 * (ba->bai >> 3) + floor;
-     floor >>= 5;
-@@ -175,7 +182,7 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
- 	    psd = 128 * exp[i];
- 	    mask = psd + fgain + lowcomp;
- 	    COMPUTE_MASK ();
--	    bap[i] = (baptab+156)[mask + 4 * exp[i]];
-+	    bap[i] = (baptab+160)[mask + 4 * exp[i]];
- 	    i++;
- 	} while ((i < 3) || ((i < 7) && (exp[i] > exp[i-1])));
- 	fastleak = psd + fgain;
-@@ -193,7 +200,7 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
- 	    mask = ((fastleak + lowcomp < slowleak) ?
- 		    fastleak + lowcomp : slowleak);
- 	    COMPUTE_MASK ();
--	    bap[i] = (baptab+156)[mask + 4 * exp[i]];
-+	    bap[i] = (baptab+160)[mask + 4 * exp[i]];
- 	    i++;
- 	}
- 
-@@ -210,7 +217,7 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
- 	    mask = ((fastleak + lowcomp < slowleak) ?
- 		    fastleak + lowcomp : slowleak);
- 	    COMPUTE_MASK ();
--	    bap[i] = (baptab+156)[mask + 4 * exp[i]];
-+	    bap[i] = (baptab+160)[mask + 4 * exp[i]];
- 	    i++;
- 	} while (i < 20);
- 
-@@ -221,7 +228,7 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
- 	    mask = ((fastleak + lowcomp < slowleak) ?
- 		    fastleak + lowcomp : slowleak);
- 	    COMPUTE_MASK ();
--	    bap[i] = (baptab+156)[mask + 4 * exp[i]];
-+	    bap[i] = (baptab+160)[mask + 4 * exp[i]];
- 	    i++;
- 	}
- 	j = i;
-@@ -257,9 +264,10 @@ void a52_bit_allocate (a52_state_t * state, ba_t * ba, int bndstart,
- 	i++;
- 	j = startband;
- 	do {
--	    /* max(mask+4*exp)=147=-(minpsd+fgain-deltba-snroffset)>>5+4*exp */
--	    /* min(mask+4*exp)=-156=-(sgain-deltba-snroffset)>>5 */
--	    bap[j] = (baptab+156)[mask + 4 * exp[j]];
-+	    /* max(mask+4*exp)=169: 147=-(minpsd+fgain-deltba-snroffset)>>5+4*exp */
-+	    /* and 22=(psd-dbknee)>>2>>5, where a loud band's leak masks a quiet one */
-+	    /* min(mask+4*exp)=-160=-floor */
-+	    bap[j] = (baptab+160)[mask + 4 * exp[j]];
- 	} while (++j < endband);
-     } while (j < end);
- }
-diff --git a/frameworks/base/cmds/gammaos-nano/liba52/liba52/parse.c b/frameworks/base/cmds/gammaos-nano/liba52/liba52/parse.c
-index bcfa6dce8ab..902d1788a95 100644
---- a/frameworks/base/cmds/gammaos-nano/liba52/liba52/parse.c
-+++ b/frameworks/base/cmds/gammaos-nano/liba52/liba52/parse.c
-@@ -23,6 +23,7 @@
- 
- #include "config.h"
- 
-+#include <pthread.h>
- #include <stdlib.h>
- #include <string.h>
- #include <inttypes.h>
-@@ -51,12 +52,24 @@ typedef struct {
- 
- static uint8_t halfrate[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 2, 3};
- 
-+/*
-+ * Thimsy: once per process. The tables are shared by all states, and while they are made the window
-+ * holds values up to 5e7: a decoder started beside one that plays gave that one a burst of noise.
-+ * mm_accel would only choose djbfft, which is not built.
-+ */
-+static pthread_once_t imdct_once = PTHREAD_ONCE_INIT;
 +
-+static void imdct_init_once (void)
-+{
-+    a52_imdct_init (0);
++// nano-fontpack: makes nano-fonts.idx and nano-fonts.pack (NanoFontIndex.h) from the fonts an image has, on
++// the machine that builds it. What a part of the pack needs is found by drawing its characters with FreeType
++// and noting which places of the file it reads, so nothing here knows a font's format. The bytes are copied as
++// they are: no letter is changed, and nothing is made that the font did not have.
++//
++//   nano-fontpack --early FONT... --font FONT... --lists DIR --i18n DIR --out DIR
++//
++// --early: the fonts Nano opens at its start, which are asked first: what they have needs no place in the pack.
++// --font: the fonts it opens when a text needs them, in the order it asks them (openFontFaces,
++// NanoMenuRender.cpp). The first one with U+4E00 is the one the languages' parts are made from.
++// --lists: the characters of each part (make_lists.py). --i18n: Nano's own translations, whose characters are
++// all put in.
++//
++// It fails rather than leave a hole: when a character the font has cannot be drawn from what was put in, or a
++// font cannot be read. The same fonts and lists give the same files, byte for byte. Built by
++// fontpack/fontpack.mk (Linux) and nano/Android.bp.
++
++#include <ft2build.h>
++#include FT_FREETYPE_H
++
++#include <stdio.h>
++#include <string.h>
++
++#include <algorithm>
++#include <map>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "NanoCjkFace.h"
++#include "NanoFontIndex.h"
++#include "NanoFontReader.h"
++#include "NanoFontStream.h"
++
++using namespace android::nanofont;
++namespace nanocjk = android::nanocjk;
++
++namespace {
++
++constexpr uint32_t kPackMagic = 0x4B50464E;   // "NFPK": for whoever looks at the file; a part's sum is in the index
++constexpr int64_t kWholeAtMost = 1024 * 1024;
++constexpr uint32_t kJoin = 8;                 // a range costs 8 bytes in the pack: this near, one is cheaper than two
++constexpr uint32_t kOpenJoin = 4096;
++
++int fail(const std::string& why) {
++    fprintf(stderr, "nano-fontpack: %s\n", why.c_str());
++    return 1;
 +}
 +
- a52_state_t * a52_init (uint32_t mm_accel)
- {
-     a52_state_t * state;
-     int i;
- 
--    state = malloc (sizeof (a52_state_t));
-+    state = calloc (1, sizeof (a52_state_t));	/* Thimsy: was malloc */
-     if (state == NULL)
- 	return NULL;
- 
-@@ -73,7 +86,7 @@ a52_state_t * a52_init (uint32_t mm_accel)
- 
-     state->lfsr_state = 1;
- 
--    a52_imdct_init (mm_accel);
-+    pthread_once (&imdct_once, imdct_init_once);	/* Thimsy */
- 
-     return state;
- }
-@@ -136,6 +149,33 @@ int a52_frame (a52_state_t * state, uint8_t * buf, int * flags,
-     int chaninfo;
-     int acmod;
- 
-+    /*
-+     * Thimsy: the last block may have left the overlap samples in the channels of its own frame. Mix
-+     * them down to the output's as a52_block does, while that frame's channels and levels are still
-+     * known: this frame may have others.
-+     */
-+    if (!state->downmixed) {
-+	state->downmixed = 1;
-+	a52_downmix (state->samples + 1536 + ((state->output & A52_LFE) ? 256 : 0),
-+		     state->acmod, state->output, 0,
-+		     state->clev, state->slev);
++std::string hex(uint32_t cp) {
++    char b[16];
++    snprintf(b, sizeof(b), "U+%04X", (unsigned)cp);
++    return b;
++}
++
++// The characters of a text file beyond ASCII. A list's lines that begin with # are remarks. JSON's \uXXXX is
++// taken too. false: not read, or not UTF-8.
++bool charsIn(const std::string& path, bool list, std::set<uint32_t>* out) {
++    FileReader reader;
++    std::vector<uint8_t> b;
++    if (!readAll(reader, path, 16 * 1024 * 1024, &b)) return false;
++    bool lineStart = true, remark = false;
++    for (size_t i = 0; i < b.size();) {
++        uint32_t cp = b[i];
++        if (lineStart) remark = list && cp == '#';
++        lineStart = cp == '\n';
++        const size_t n = cp < 0x80 ? 1 : cp < 0xC2 ? 0 : cp < 0xE0 ? 2 : cp < 0xF0 ? 3 : cp < 0xF5 ? 4 : 0;
++        if (n == 0 || i + n > b.size()) return false;
++        if (n > 1) cp &= 0x7Fu >> n;
++        for (size_t k = 1; k < n; k++) {
++            if ((b[i + k] & 0xC0) != 0x80) return false;
++            cp = cp << 6 | (b[i + k] & 0x3Fu);
++        }
++        if (!list && cp == '\\' && i + 1 < b.size()) {
++            unsigned v = 0;
++            if (b[i + 1] == 'u' && i + 6 <= b.size() &&
++                sscanf(std::string(b.begin() + (long)i + 2, b.begin() + (long)i + 6).c_str(), "%4x", &v) == 1) {
++                if (v >= 0x80 && !(v >= 0xD800 && v < 0xE000)) out->insert(v);
++                i += 6;
++            } else {
++                i += 2;
++            }
++            continue;
++        }
++        if (cp >= 0x80 && !remark) out->insert(cp);
++        i += n;
++    }
++    return true;
++}
++
++struct Source {
++    std::string path;
++    std::set<uint32_t> has;
++    int64_t size = 0;
++};
++
++struct Maker {
++    std::shared_ptr<FileReader> reader = std::make_shared<FileReader>();
++    std::vector<Source> early, fonts;
++    IndexMaker index;
++    std::vector<uint8_t> pack;
++    std::string why;
++
++    bool say(const std::string& w) {
++        why = w;
++        return false;
 +    }
 +
-+    /*
-+     * Thimsy: a frame's first block sends everything the later ones may reuse, so nothing of an
-+     * earlier frame, whole or damaged, is kept but the overlap samples and the dither.
-+     */
-+    {
-+	sample_t * samples = state->samples;
-+	int downmixed = state->downmixed;
-+	uint16_t lfsr_state = state->lfsr_state;
-+
-+	memset (state, 0, sizeof (a52_state_t));
-+	state->samples = samples;
-+	state->downmixed = downmixed;
-+	state->lfsr_state = lfsr_state;
++    std::shared_ptr<OpenedFont> open(const std::string& path, int face, bool whole, std::vector<Range>* log) {
++        OpenRequest q;
++        q.path = path;
++        q.face = face;
++        q.whole = whole;
++        q.readsOnDemand = true;
++        q.log = log;
++        OpenFailure failure;
++        std::string w;
++        auto f = openFont(reader, q, &failure, &w);
++        if (!f) say("cannot open " + path + ": " + w);
++        return f;
 +    }
 +
-     state->fscod = buf[4] >> 6;
-     state->halfrate = halfrate[buf[5] >> 3];
-     state->acmod = acmod = buf[6] >> 5;
-diff --git a/frameworks/base/cmds/gammaos-nano/main.cpp b/frameworks/base/cmds/gammaos-nano/main.cpp
-index 8e387db4282..9cc53fbbee8 100644
---- a/frameworks/base/cmds/gammaos-nano/main.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/main.cpp
-@@ -21,35 +21,25 @@
- #include <stdio.h>
- #include <stdlib.h>
- #include <string.h>
--#include <dlfcn.h>
--#include <dirent.h>
- #include <fcntl.h>
--#include <sys/stat.h>
--#include <jni.h>
--#include <pthread.h>
- #include <sys/ioctl.h>
--#include <sys/syscall.h>
- #include <unistd.h>
- #include <drm.h>
- #include <drm_mode.h>
- 
--#include <atomic>
--#include <string>
--#include <thread>
--
- #include <binder/IPCThreadState.h>
- #include <binder/ProcessState.h>
--#include <binder/IServiceManager.h>
- #include <cutils/properties.h>
- #include <sys/resource.h>
- #include <utils/Log.h>
--#include <utils/SystemClock.h>
- 
--#include "DrasticRunner.h"
--#include "FakeJNI.h"
-+#include "NanoBootSequence.h"
- #include "NanoMenu.h"
- #include "NanoMenuDrm.h"
- #include "NanoMenuUtils.h"
-+#include "NanoOtaRules.h"
-+#include "NanoPlatform.h"
-+#include "NanoSoc.h"
- 
- using namespace android;
- 
-@@ -57,897 +47,28 @@ using namespace android;
- // HWC starts. On Qualcomm, this stays -1 (grab deferred to readyToRun).
- int gEarlyDrmFd = -1;
- 
--// Set by main() the moment runDrasticInitIfNeeded() returns. The preload
--// thread gates its heavy libOpenSLES warm-up on this so its dlopen (bionic
--// linker lock, ~200 transitive media libs, seconds when cold) can never
--// serialize against DrasticRunner's libdrastic dlopen or readyToRun's EGL
--// vendor-driver load on the boot-critical path.
--static std::atomic<bool> sDrasticEarlyInitDone{false};
--
- // waitForSurfaceFlinger removed: readyToRun() handles SF wait internally
- // when the SF path is needed (restart case). On the DRM boot path, SF is
- // not required at all.
- 
--// Drastic in-process quick-resume init.
--//
--// Fires on either of:
--//   (1) persist.gammaos.nano.drastic_smoke=1     -- debug smoke test
--//       (also accepts wait_audio / wait_system / wait_boot / ... for
--//       service-gate A/B experiments)
--//   (2) persist.gammaos.nano.qr_prepared=1 AND
--//       persist.gammaos.nano.qr_core="drastic"   -- real QR path
--//       primed by launchXmbGame() when the user opens a Nintendo DS
--//       game from NanoMenu's XMB.
--//
--// In either case the function runs DrasticRunner::init() against the
--// DE cache at /data/system/nano_cache/drastic/, which exercises:
--//   Phase 1 (FakeJNI JNI_OnLoad)
--//   Phase 3 (onInit + applyConfig + startGame)
--//
--// On success, drastic's main DS CPU thread and rasterizer pool will
--// be running in the background when this returns. We deliberately
--// do NOT tear them down here -- NanoMenu continues to its normal
--// boot path afterward, and the drastic threads just hum along until
--// the process exits at framework handoff.
--//
--// The QR path deliberately skips the wait_* service-gate modes: we
--// want drastic running ASAP (before system_server is up) so the
--// first frame lands at ~T+1.5s, not T+5s.
--//
--// Wait-for-service helper. Polls an init.svc.<name> property every
--// 25 ms until it reports "running", up to the given timeout. Used by
--// the smoke test's service-gate mode so we can A/B test whether the
--// boot-time drastic stall is caused by waiting for a specific
--// service to be ready.
--// Apply a one-shot binary patch to libdrastic_arm64.so in the
--// nano cache that short-circuits drastic's initialize_audio
--// function to return immediately.
--//
--// WHY
--// Drastic's initialize_audio (libdrastic_arm64.so:0x1d760) calls
--// libOpenSLES::slCreateEngine, which internally does a binder
--// waitForService("media.audio_flinger"). On a cold boot, that wait
--// blocks for ~15 seconds while audioserver finishes HAL enumeration
--// and registers its binder service. Drastic's DS CPU emulation is
--// gated on initialize_audio returning, so the user-visible "first
--// drastic frame" lands at T+15s cold.
--//
--// The other-agent disasm showed:
--//   1. initialize_audio has NO graceful failure path -- if
--//      slCreateEngine fails, drastic NULL-derefs the engine pointer
--//      at 0x1d81c.
--//   2. The caller at 0x7304c does NOT check initialize_audio's return
--//      value, so making the function return immediately is safe.
--//   3. Drastic's per-frame audio mix loop is gated on the
--//      _SoundEnabled config bit, so the NULL audio objects at
--//      master+0x10..0x28 are never touched after init when sound is
--//      disabled.
--//
--// WHAT
--// One 4-byte patch: replace the function entry with `ret`.
--//   Offset: 0x1d760 (function entry of initialize_audio)
--//   Original: ff 43 03 d1  (sub sp, sp, #0xd0)
--//   Patched:  c0 03 5f d6  (ret)
--//
--// The patch is idempotent: if we've already patched the cached
--// file, the first 4 bytes are already the ret sequence and we skip
--// the write. We verify the pre-patch bytes so we don't corrupt a
--// future drastic build with a different function layout.
--//
--// NOTE
--// This patches the CACHED copy at /data/system/nano_cache/drastic/
--// libdrastic_arm64.so, not the original under /data/app/. The
--// original APK is untouched.
--static void patchDrasticAudioInit() {
--    const char* path =
--            "/data/system/nano_cache/drastic/libdrastic_arm64.so";
--    int fd = open(path, O_RDWR);
--    if (fd < 0) {
--        ALOGW("drastic patch: cannot open %s: %s",
--              path, strerror(errno));
--        return;
--    }
--    const off_t kOffset = 0x1d760;
--    const uint32_t kOriginal = 0xd10343ff;  // sub sp, sp, #0xd0
--    const uint32_t kRet      = 0xd65f03c0;  // ret
--    uint32_t cur = 0;
--    if (pread(fd, &cur, 4, kOffset) != 4) {
--        ALOGW("drastic patch: pread at 0x%lx failed: %s",
--              (long)kOffset, strerror(errno));
--        close(fd);
--        return;
--    }
--    if (cur == kRet) {
--        ALOGI("drastic patch: libdrastic already patched "
--              "(initialize_audio=ret)");
--        close(fd);
--        return;
--    }
--    if (cur != kOriginal) {
--        ALOGW("drastic patch: unexpected bytes at 0x%lx: 0x%08x "
--              "(expected 0x%08x). Library version may have "
--              "changed -- refusing to patch.",
--              (long)kOffset, cur, kOriginal);
--        close(fd);
--        return;
--    }
--    if (pwrite(fd, &kRet, 4, kOffset) != 4) {
--        ALOGE("drastic patch: pwrite at 0x%lx failed: %s",
--              (long)kOffset, strerror(errno));
--        close(fd);
--        return;
--    }
--    // Sync to disk so the next mmap+exec sees the patched bytes.
--    // Without this, bionic's mmap of the file during dlopen could
--    // still see the pre-patched bytes if the pagecache hasn't
--    // flushed back to the underlying file.
--    fsync(fd);
--    close(fd);
--    ALOGW("drastic patch: libdrastic_arm64.so initialize_audio "
--          "short-circuited at 0x%lx (was 0x%08x -> 0x%08x)",
--          (long)kOffset, kOriginal, kRet);
--}
--
--static bool waitForService(const char* serviceName, int timeoutMs) {
--    char key[PROPERTY_KEY_MAX] = {};
--    snprintf(key, sizeof(key), "init.svc.%s", serviceName);
--    char val[PROPERTY_VALUE_MAX] = {};
--    int elapsed = 0;
--    while (elapsed < timeoutMs) {
--        property_get(key, val, "");
--        if (strcmp(val, "running") == 0) {
--            ALOGI("drastic smoke: %s running at waited %dms",
--                  serviceName, elapsed);
--            return true;
--        }
--        usleep(25 * 1000);
--        elapsed += 25;
--    }
--    ALOGW("drastic smoke: timed out waiting for %s (%dms)",
--          serviceName, timeoutMs);
--    return false;
--}
--
--static void runDrasticInitIfNeeded() {
--    // Persist props can race with our early start. gammaos-nano begins
--    // around T+7s on the Brick while persistent_properties loads at
--    // ~T+9-10s. Without waiting here, qr_prepared reads as "0" and
--    // DrasticRunner never gets created, even though NanoMenu's
--    // readyToRun later correctly detects the fast-path.
--    {
--        char ready[PROPERTY_VALUE_MAX] = {};
--        property_get("ro.persistent_properties.ready", ready, "");
--        if (strcmp(ready, "true") != 0) {
--            int waited = 0;
--            for (int i = 0; i < 200; i++) {
--                usleep(10000);
--                waited += 10;
--                property_get("ro.persistent_properties.ready",
--                             ready, "");
--                if (!strcmp(ready, "true")) break;
--            }
--            ALOGI("runDrasticInitIfNeeded: persist props ready "
--                  "after %d ms", waited);
--        }
--    }
--
--    // Read both triggers up front so we know which mode we're in.
--    char smoke[PROPERTY_VALUE_MAX] = {};
--    property_get("persist.gammaos.nano.drastic_smoke", smoke, "0");
--    bool smokeActive = !(smoke[0] == 0 || strcmp(smoke, "0") == 0);
--
--    char qp[PROPERTY_VALUE_MAX] = {};
--    char qc[PROPERTY_VALUE_MAX] = {};
--    property_get("persist.gammaos.nano.qr_prepared", qp, "0");
--    property_get("persist.gammaos.nano.qr_core", qc, "");
--    bool qrActive = (strcmp(qp, "1") == 0) && (strcmp(qc, "drastic") == 0);
--    // Loop guard: this is the first reader of the resume descriptor in the boot
--    // instance, so a blocked chain disarms it here for every later check too.
--    if (qrActive && qrResumeChainBlocked()) qrActive = false;
--
--    if (!smokeActive && !qrActive) return;
--
--    // Tag used in all subsequent logs. Smoke wins when both are set
--    // so A/B tests stay reproducible.
--    const char* tag = smokeActive ? "drastic smoke" : "drastic QR init";
--
--    if (smokeActive) {
--        // smoke values are one of:
--        //   "1"            -> run immediately (original behavior)
--        //   "wait_audio"   -> wait for audioserver, then run
--        //   "wait_system"  -> wait for system_server, then run
--        //   "wait_vendor"  -> wait for vendor.hwcomposer-2-1 or similar
--        //   "wait_boot"    -> wait for sys.boot_completed=1
--        //
--        // Used to A/B test whether the boot-time 15s stall is caused
--        // by drastic waiting for a specific service to be ready. The
--        // QR path deliberately skips these gates -- we want drastic
--        // up ASAP, not after audioserver or system_server.
--        if (strcmp(smoke, "wait_audio") == 0) {
--            ALOGI("%s: waiting for audioserver...", tag);
--            waitForService("audioserver", 30000);
--        } else if (strcmp(smoke, "wait_system") == 0) {
--            ALOGI("%s: waiting for system_server...", tag);
--            waitForService("system_server", 60000);
--        } else if (strcmp(smoke, "wait_boot") == 0) {
--            ALOGI("%s: waiting for sys.boot_completed...", tag);
--            char bc[PROPERTY_VALUE_MAX] = {};
--            int elapsed = 0;
--            while (elapsed < 90000) {
--                property_get("sys.boot_completed", bc, "");
--                if (strcmp(bc, "1") == 0) break;
--                usleep(100 * 1000);
--                elapsed += 100;
--            }
--            ALOGI("%s: boot_completed after %dms", tag, elapsed);
--        } else if (strcmp(smoke, "wait_sf") == 0) {
--            ALOGI("%s: waiting for surfaceflinger...", tag);
--            waitForService("surfaceflinger", 30000);
--        } else if (strcmp(smoke, "wait_audio_hal") == 0) {
--            ALOGI("%s: waiting for vendor.audio-hal...", tag);
--            waitForService("vendor.audio-hal", 30000);
--        } else if (strcmp(smoke, "wait_media") == 0) {
--            ALOGI("%s: waiting for media stack...", tag);
--            waitForService("vendor.audio-hal", 30000);
--            waitForService("audioserver", 30000);
--            waitForService("mediaserver", 30000);
--            waitForService("media", 30000);
--        } else if (strcmp(smoke, "wait_zygote_secondary") == 0) {
--            // zygote_secondary = the 64-bit zygote on split-zygote devices,
--            // or the only zygote on pure 64-bit. Often the last init svc
--            // to come up before ActivityManager starts.
--            ALOGI("%s: waiting for zygote_secondary...", tag);
--            waitForService("zygote_secondary", 60000);
--        }
--    }
--
--    ALOGI("%s: starting (smoke=%d qr=%d)", tag,
--          smokeActive ? 1 : 0, qrActive ? 1 : 0);
--
--    const std::string cacheDir = "/data/system/nano_cache/drastic";
--
--    // Check if drastic nano mode is active. When enabled, we load the
--    // ROM from its real storage path instead of the cache copy, and
--    // wait for external storage to mount if needed.
--    char dnProp[PROPERTY_VALUE_MAX] = {};
--    property_get("persist.gammaos.nano.drastic_nano", dnProp, "0");
--    bool drasticNano = (dnProp[0] == '1');
--
--    std::string romPath;
--
--    if (drasticNano) {
--        // Drastic nano: read real ROM path from the nano drastic file.
--        {
--            int fd = open("/data/system/nano_drastic_nano_rom.txt",
--                          O_RDONLY);
--            if (fd >= 0) {
--                char buf[4096];
--                ssize_t n = read(fd, buf, sizeof(buf));
--                close(fd);
--                if (n > 0) {
--                    romPath.assign(buf, (size_t)n);
--                    while (!romPath.empty() &&
--                           (romPath.back() == '\n' ||
--                            romPath.back() == '\r' ||
--                            romPath.back() == ' ')) {
--                        romPath.pop_back();
--                    }
--                }
--            }
--        }
--        if (romPath.empty()) {
--            ALOGW("%s: drastic nano active but no ROM path in "
--                  "nano_drastic_nano_rom.txt -- skipping", tag);
--            return;
--        }
--        // Cache first: the launch/shutdown staging keeps a copy of this
--        // exact game's ROM in the DE cache, which is readable the moment
--        // this process starts. The real path lives on FUSE /sdcard, which
--        // mounts many seconds after we run at boot, so preferring it here
--        // stalled the whole QR preview behind a storage wait (measured 15s
--        // on the RG Vita Pro) while the correct cached copy sat warm the
--        // entire time. Match by basename so a stale cache holding a
--        // different game can never preview the wrong title; identity is
--        // all the preview needs, and the post-handoff session re-reads the
--        // real path itself once storage is up.
--        {
--            std::string base = romPath;
--            size_t ls = base.rfind('/');
--            if (ls != std::string::npos) base = base.substr(ls + 1);
--            std::string cached = cacheDir + "/rom/" + base;
--            if (!base.empty() && access(cached.c_str(), R_OK) == 0) {
--                ALOGI("%s: drastic nano using cached ROM immediately: %s",
--                      tag, cached.c_str());
--                romPath = cached;
--            }
--        }
--        // Wait for external storage to mount. SD cards can take a few
--        // seconds after boot. We check if the ROM file is accessible,
--        // polling up to 15s. Internal storage (/data/) is always
--        // available, so this only blocks for external paths. Only reached
--        // when the cache had no staged copy of this game.
--        if (access(romPath.c_str(), R_OK) != 0) {
--            ALOGI("%s: drastic nano ROM not accessible yet, "
--                  "waiting for storage mount...", tag);
--            int waitMs = 0;
--            while (waitMs < 15000) {
--                usleep(100 * 1000);
--                waitMs += 100;
--                if (access(romPath.c_str(), R_OK) == 0) break;
--            }
--            if (access(romPath.c_str(), R_OK) != 0) {
--                // Real path not accessible (e.g. FUSE not mounted in
--                // this mount namespace during mid-session restart).
--                // Fall back to the cached ROM copy which populate_drastic
--                // already placed in the cache dir.
--                ALOGW("%s: drastic nano ROM not accessible after 15s: "
--                      "%s -- trying cache fallback",
--                      tag, romPath.c_str());
--                std::string romDir = cacheDir + "/rom";
--                DIR* d = opendir(romDir.c_str());
--                if (d) {
--                    // Accept every drastic-loadable extension, matching
--                    // the non-drastic-nano cache scanner below: a .zip
--                    // ROM staged in the cache must not strand the
--                    // preview on a text-only splash.
--                    auto loadable = [](const std::string& n, const char* ext) {
--                        size_t elen = strlen(ext);
--                        return n.size() >= elen &&
--                               strcasecmp(n.c_str() + n.size() - elen,
--                                          ext) == 0;
--                    };
--                    struct dirent* e;
--                    while ((e = readdir(d)) != nullptr) {
--                        std::string name(e->d_name);
--                        if (name == "." || name == "..") continue;
--                        if (loadable(name, ".nds") || loadable(name, ".zip") ||
--                            loadable(name, ".7z")  || loadable(name, ".rar")) {
--                            romPath = romDir + "/" + name;
--                            break;
--                        }
--                    }
--                    closedir(d);
--                }
--                if (access(romPath.c_str(), R_OK) != 0) {
--                    ALOGW("%s: cache fallback also failed -- skipping",
--                          tag);
--                    return;
--                }
--                ALOGI("%s: using cached ROM: %s", tag,
--                      romPath.c_str());
--            } else {
--                ALOGI("%s: drastic nano ROM accessible after %dms",
--                      tag, waitMs);
--            }
--        }
--        ALOGI("%s: drastic nano rom=%s", tag, romPath.c_str());
--    } else {
--        // Normal QR/smoke: discover ROM from cache directory.
--        auto hasExt = [](const std::string& name, const char* ext) {
--            size_t elen = strlen(ext);
--            return name.size() >= elen &&
--                   strcasecmp(name.c_str() + name.size() - elen,
--                              ext) == 0;
--        };
--        std::string romDir = cacheDir + "/rom";
--        DIR* d = opendir(romDir.c_str());
--        if (d) {
--            struct dirent* e;
--            while ((e = readdir(d)) != nullptr) {
--                std::string name(e->d_name);
--                if (name == "." || name == "..") continue;
--                if (hasExt(name, ".nds") || hasExt(name, ".zip") ||
--                    hasExt(name, ".7z")  || hasExt(name, ".rar")) {
--                    romPath = romDir + "/" + name;
--                    break;
--                }
--            }
--            closedir(d);
--        }
--        if (romPath.empty()) {
--            ALOGW("%s: no ROM in %s/rom -- skipping",
--                  tag, cacheDir.c_str());
--            return;
--        }
--        ALOGI("%s: rom=%s", tag, romPath.c_str());
--    }
--
--    // QR live-preview memory guard. runDrasticInitIfNeeded loads and RUNS the DS
--    // ROM in THIS process -- the gammaos-nano home -- which is oom_score_adj -1000
--    // (unkillable) and mlockall(MCL_CURRENT|MCL_FUTURE)-pinned. Loading a large
--    // ROM here at boot exhausts RAM and, because the home can never be OOM-killed,
--    // the kernel takes system_server instead -> DeadSystemException -> whole-device
--    // freeze that RE-FIRES every boot (a QR boot-loop; hit on the 968MB TrimUI
--    // Brick with the 512MB Pokemon White/Black 2). So skip the in-home LIVE preview
--    // when the ROM is large relative to RAM: the QR splash then falls back to the
--    // text-only "Quick Resuming..." overlay (previewDs stays uninitialized ->
--    // haveCore=false in NanoMenu.cpp) and the actual resume still happens in the
--    // KILLABLE drastic-nano binary handoff. Cap = persist.gammaos.nano.qr_preview_max_mb
--    // MB when set (0 = no limit, always preview), else MemTotal/4.
--    {
--        struct stat rst = {};
--        long romMb = (stat(romPath.c_str(), &rst) == 0)
--                         ? (long)(rst.st_size >> 20) : 0;
--        long capMb = -1;
--        char capProp[PROPERTY_VALUE_MAX] = {};
--        property_get("persist.gammaos.nano.qr_preview_max_mb", capProp, "");
--        if (capProp[0]) {
--            capMb = strtol(capProp, nullptr, 10);   // explicit; 0 = no limit
--        } else {
--            FILE* mf = fopen("/proc/meminfo", "r");
--            long memTotalKb = 0;
--            if (mf) {
--                char l[128];
--                while (fgets(l, sizeof(l), mf)) {
--                    if (sscanf(l, "MemTotal: %ld kB", &memTotalKb) == 1) break;
--                }
--                fclose(mf);
--            }
--            if (memTotalKb > 0) capMb = (memTotalKb / 1024) / 4;
--        }
--        if (capMb > 0 && romMb > capMb) {
--            ALOGW("%s: ROM %ldMB > in-home QR-preview cap %ldMB -- skipping the "
--                  "live preview (text splash + killable drastic-nano resume) so "
--                  "the unkillable home is not OOM'd at boot", tag, romMb, capMb);
--            return;
--        }
--    }
--
--    // Heap-allocate the runner so the background threads drastic
--    // spawns during startGame keep their state alive after this
--    // function returns. We intentionally never delete it.
--    auto* runner = new android::DrasticRunner();
--    bool ok = runner->init(cacheDir, romPath);
--    ALOGI("%s: DrasticRunner::init returned %s", tag,
--          ok ? "true" : "false");
--    if (!ok) {
--        ALOGW("%s: init failed -- see earlier logs", tag);
--        // Don't delete the runner even on failure -- we don't know
--        // which stage failed, and if drastic already spawned threads
--        // before the failure, destroying the runner would race them.
--    }
--
--    ALOGI("%s: done", tag);
--}
--
--// On-demand drastic QR preview trigger for interactive debugging.
--//
--// Usage from adb:
--//
--//   # Attach strace to gammaos-nano (via run-as or root shell)
--//   adb shell 'strace -f -p $(pidof gammaos-nano) -o /sdcard/drastic.strace' &
--//
--//   # Start a fresh drastic init (first-frame race reproduced)
--//   adb shell setprop sys.gammaos.nano.drastic_qr_test start
--//
--//   # ... wait for first frame, capture whatever you want ...
--//
--//   # Tear down so strace output stops growing
--//   adb shell setprop sys.gammaos.nano.drastic_qr_test stop
--//
--// The watcher runs a dedicated thread that polls the trigger
--// property ~every 250 ms. Transitions are edge-triggered: setting
--// the same value twice is a no-op.
--//
--// One start/stop cycle per gammaos-nano process is safe. A second
--// start after stop is BEST-EFFORT because libdrastic's global
--// rasterizer state + detached DS-CPU thread may still be live after
--// pauseSystem/quitSystem. If you need a clean slate between runs,
--// bounce the service:
--//   adb shell 'stop gammaos-nano; start gammaos-nano'
--//
--// The watcher is independent from the boot-time smoke test: the
--// smoke test (persist.gammaos.nano.drastic_smoke=1) runs once at
--// process entry before NanoMenu spins up. The on-demand watcher
--// also reads from /data/system/nano_cache/drastic/ so the cache
--// must be populated first. If drastic_smoke already ran, the
--// watcher's "start" command will create a SECOND runner --
--// harmless but wastes memory; disable drastic_smoke for clean
--// on-demand testing.
--static void startDrasticQrTestWatcher() {
--    std::thread([]() {
--        pthread_setname_np(pthread_self(), "drastic-qr-watch");
--
--        // Owned outside any shared pointer on purpose: we don't want
--        // the watcher and NanoMenu::getInstance() stepping on the same
--        // object. If the user also ran the smoke test, there will be
--        // two runners alive at once; logs will make the difference
--        // obvious (ALOGI lines tagged with different instance addrs).
--        android::DrasticRunner* runner = nullptr;
--        char last[PROPERTY_VALUE_MAX] = {};
--
--        ALOGI("drastic_qr_test: watcher thread started");
--
--        while (true) {
--            char val[PROPERTY_VALUE_MAX] = {};
--            property_get("sys.gammaos.nano.drastic_qr_test", val, "");
--
--            if (strcmp(val, last) != 0) {
--                ALOGW("drastic_qr_test: transition \"%s\" -> \"%s\"",
--                      last, val);
--                strncpy(last, val, sizeof(last) - 1);
--                last[sizeof(last) - 1] = 0;
--
--                if (strcmp(val, "start") == 0) {
--                    if (runner) {
--                        ALOGW("drastic_qr_test: runner already alive, "
--                              "ignoring start");
--                    } else {
--                        const std::string cacheDir =
--                                "/data/system/nano_cache/drastic";
--                        std::string romPath;
--                        {
--                            std::string romDir = cacheDir + "/rom";
--                            DIR* d = opendir(romDir.c_str());
--                            if (d) {
--                                struct dirent* e;
--                                auto endsWith = [](const std::string& s,
--                                                   const char* ext) {
--                                    size_t elen = strlen(ext);
--                                    return s.size() >= elen &&
--                                           strcasecmp(s.c_str() + s.size() - elen,
--                                                      ext) == 0;
--                                };
--                                while ((e = readdir(d)) != nullptr) {
--                                    std::string name(e->d_name);
--                                    if (name == "." || name == "..") continue;
--                                    // Accept drastic-loadable containers:
--                                    // raw .nds and .zip/.7z/.rar archives
--                                    // drastic unpacks internally. Without
--                                    // this the scanner only saw .nds and
--                                    // archive ROMs silently dropped QR.
--                                    if (endsWith(name, ".nds") ||
--                                        endsWith(name, ".zip") ||
--                                        endsWith(name, ".7z")  ||
--                                        endsWith(name, ".rar")) {
--                                        romPath = romDir + "/" + name;
--                                        break;
--                                    }
--                                }
--                                closedir(d);
--                            }
--                        }
--                        if (romPath.empty()) {
--                            ALOGW("drastic_qr_test: no ROM in %s/rom "
--                                  "-- ignoring start", cacheDir.c_str());
--                        } else {
--                            ALOGW("drastic_qr_test: START init, "
--                                  "rom=%s", romPath.c_str());
--                            runner = new android::DrasticRunner();
--                            bool ok = runner->init(cacheDir, romPath);
--                            ALOGW("drastic_qr_test: init returned %s",
--                                  ok ? "true" : "false");
--                            if (!ok) {
--                                delete runner;
--                                runner = nullptr;
--                            }
--                        }
--                    }
--                } else if (strcmp(val, "stop") == 0) {
--                    if (!runner) {
--                        ALOGW("drastic_qr_test: no runner to stop");
--                    } else {
--                        ALOGW("drastic_qr_test: STOP shutdown");
--                        runner->shutdown();
--                        // Delay delete by a beat so the detached
--                        // pixel-pull thread observes the running
--                        // flag flip before we free the object it
--                        // still has a pointer to.
--                        usleep(50 * 1000);
--                        delete runner;
--                        runner = nullptr;
--                        ALOGW("drastic_qr_test: shutdown done");
--                    }
--                }
--                // "reset" = clear the property so the next START is
--                // ready without having to go through STOP first. Useful
--                // when the user just wants to re-arm the trigger.
--                if (strcmp(val, "reset") == 0) {
--                    property_set("sys.gammaos.nano.drastic_qr_test", "");
--                    last[0] = 0;
--                }
--            }
--
--            usleep(250 * 1000);
--        }
--    }).detach();
--}
--
--// Detached preload thread that warms the drastic dependency chain.
--//
--// Motivation (strace findings 2026-04-11): when gammaos-nano triggers
--// a drastic QR init for the first time, the dynamic linker and drastic
--// internals spend several seconds cold-loading libraries:
--//
--//   A) libdrastic_arm64.so DT_NEEDED: libOpenSLES. libOpenSLES transitively
--//      drags in the entire Android media subsystem via libwilhelm
--//      (libmedia, libstagefright, libcamera_client, libandroid_runtime,
--//      ~200 libs via libandroid_runtime's tree).
--//
--//   B) libdrastic's startGame lazily dlopens, at RUNTIME, a second set
--//      of libraries we can't see from libdrastic's DT_NEEDED:
--//        - libandroid.so (sensor / ALooper / NDK surface)
--//        - libxml2.so (game_database.xml parsing)
--//        - android.hardware.power@1.1.so (HIDL power hint)
--//        - android.hardware.power-V5-ndk.so (NDK power hint)
--//      These show up INSIDE the startGame thread's syscall trace as
--//      openat/mmap/mprotect chains. They are NOT covered by a static
--//      preload of libdrastic_arm64.so because they're dlopen'd at
--//      runtime when startGame actually runs.
--//
--// The fix is to do ALL the dlopens in the background at gammaos-nano
--// startup, so the linker work + page cache warming for both A and B
--// overlap with NanoMenu shader compile / DRM splash setup. By the time
--// the user triggers drastic QR, every library drastic will need is
--// warm in the page cache and the dlopen from DrasticRunner + drastic's
--// internal dlopens resolve in milliseconds.
--//
--// Strace before the fix: ~10.9s from trigger to first frame.
--// Strace after the fix (OpenSLES + libdrastic only): ~767ms at boot+1m.
--// At boot time itself: ~15.8s (dominated by CPU contention from system
--// services, NOT dlopen). Adding the secondary preload should close the
--// boot-time gap further by warming the page cache for the libs
--// drastic's startGame needs during the contention window.
--//
--// We dlopen everything with RTLD_NOW | RTLD_GLOBAL so all transitive
--// deps are resolved immediately AND stay resident in the global
--// namespace so libdrastic's later dlopen sees them without re-resolving.
--//
--// If libdrastic itself isn't in the cache, we still preload the
--// Android-side libs because they're useful for any future cached run.
--static void startDrasticLibPreloadThread() {
--    std::thread([]() {
--        pthread_setname_np(pthread_self(), "drastic-preload");
--
--        int64_t t0 = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
--        ALOGI("drastic preload: starting at T+%lldms", t0);
--
--        // The point of the warm is the page cache: the file pages are hot for
--        // the drastic-nano process (and for the in-process QR path) once they
--        // have been read. Keeping the libraries MAPPED in the home is not needed
--        // and is expensive: this process runs mlockall(MCL_CURRENT | MCL_FUTURE),
--        // so every mapped page of libdrastic, libOpenSLES and its ~200 transitive
--        // media libraries stayed locked resident, plus libdrastic's 62 MB BSS as
--        // locked zero pages. Measured on the RG DS Plus (1 GB): the home sat at
--        // 384 MB RSS against 169 MB on the TrimUI Brick (no drastic preload), and
--        // the rest of the system lived in zram (lmkd busy, system_server stalls,
--        // audio dropouts). dlclose right after the load drops the mappings while
--        // the page cache stays warm; a library the QR path has open stays mapped
--        // through its own reference.
--        auto warmLib = [&](const char* name) {
--            int64_t s = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
--            void* h = dlopen(name, RTLD_NOW | RTLD_GLOBAL);
--            int64_t e = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
--            if (h) {
--                const int rc = dlclose(h);
--                ALOGI("drastic preload: %s warm (+%lldms, dlclose=%d)", name, e - s, rc);
--            } else {
--                ALOGW("drastic preload: %s failed: %s", name, dlerror());
--            }
--        };
--
--        // Gate the heavy preloads on the drastic cache being populated.
--        // The libOpenSLES.so warm-up pulls in ~200 transitive libs from
--        // the media stack and takes ~5 s on a cold f2fs page cache
--        // (TrimUI Brick / Allwinner A133 + slow eMMC). Because dlopen
--        // takes bionic's linker lock, that 5 s blocks NanoMenu's
--        // eglChooseConfig in readyToRun() (libEGL needs the linker to
--        // load libEGL_POWERVR_ROGUE.so), which delays first paint by the
--        // same 5 s. There is no point paying that cost when the cache
--        // isn't populated, because the user can't launch drastic via QR
--        // anyway - the cache is what feeds DrasticRunner. Once they
--        // launch drastic the first time and populate the cache, the
--        // next boot will preload everything.
--        //
--        // Note: drastic itself never calls slCreateEngine (patched out
--        // by patchDrasticAudioInit), so the libOpenSLES preload is pure
--        // page cache warmup with zero semantic effect on drastic.
--        const char* cpuPath =
--                "/data/system/nano_cache/drastic/libdrastic_cpu.so";
--        const char* arm64Path =
--                "/data/system/nano_cache/drastic/libdrastic_arm64.so";
--        bool cacheReady = (access(arm64Path, R_OK) == 0);
--        if (!cacheReady) {
--            ALOGI("drastic preload: cache not populated, skipping "
--                  "libOpenSLES + runner warmup to keep linker lock off "
--                  "the NanoMenu EGL init path");
--            int64_t t_end = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
--            ALOGI("drastic preload: total %lldms", t_end - t0);
--            return;
--        }
--
--        // (B) libdrastic's runtime-dlopen'd deps, observed via strace
--        // inside the startGame thread. Each of these is a system lib
--        // that drastic opens LATER (not at JNI_OnLoad time), so our
--        // static preload of libdrastic_arm64.so doesn't cover them.
--        // They're cheap individually (<10ms each warm) but hit the
--        // critical path inside drastic's startGame when cold.
--        warmLib("libandroid.so");
--        warmLib("libxml2.so");
--        warmLib("android.hardware.power@1.1.so");
--        warmLib("android.hardware.power-V5-ndk.so");
--
--        // libdrastic_{cpu,arm64}.so: cache is populated (we early-
--        // returned above when it wasn't), so warm them too so the
--        // user-visible dlopen in DrasticRunner::init is a pure cache
--        // hit.
--        auto warmFile = [](const char* path, off_t len) {
--            int fd = open(path, O_RDONLY | O_CLOEXEC);
--            if (fd < 0) {
--                ALOGI("drastic preload: warm %s: skip (no file)",
--                      path);
--                return;
--            }
--            off_t size = lseek(fd, 0, SEEK_END);
--            if (size < 0) size = 0;
--            lseek(fd, 0, SEEK_SET);
--            off_t want = (len == 0 || len > size) ? size : len;
--            int64_t s = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
--            // Force synchronous read into a throwaway buffer. We
--            // don't care about the data, only that the kernel page
--            // cache is populated afterwards.
--            static constexpr size_t kChunk = 64 * 1024;
--            char buf[kChunk];
--            off_t total = 0;
--            while (total < want) {
--                off_t remaining = want - total;
--                size_t req = (remaining < (off_t)kChunk)
--                        ? (size_t)remaining : kChunk;
--                ssize_t got = read(fd, buf, req);
--                if (got <= 0) break;
--                total += got;
--            }
--            int64_t e = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
--            ALOGI("drastic preload: warm %s -> %lld / %lld bytes "
--                  "(+%lldms)", path, (long long)total, (long long)want,
--                  e - s);
--            close(fd);
--        };
--        // The two drastic libraries are read, not mapped: a dlopen in the home left
--        // libdrastic's 62 MB BSS and text locked here for the life of the process
--        // (see warmLib). Reading the files puts them in the page cache just the same.
--        warmFile(cpuPath, 0);
--        warmFile(arm64Path, 0);
--
--        // Prefetch drastic's cold-read data files into the page cache.
--        // At boot time these are on f2fs that hasn't been touched yet,
--        // so drastic's first read blocks on I/O. We need the data
--        // ACTUALLY in the page cache when drastic reads it — not just
--        // "the kernel agrees to read it soon."
--        //
--        // readahead(2) and posix_fadvise(WILLNEED) are both async on
--        // Linux: they schedule IO and return. For boot-time prefetch
--        // this is worthless because drastic's sequential read happens
--        // ~1ms later, before the kernel has actually pulled the
--        // pages. The only reliable way to guarantee the file is hot
--        // is to actually read it into a throwaway buffer, which
--        // forces synchronous IO and populates the page cache.
--        //
--        // game_database.xml is ~1.6 MB and is read+parsed linearly by
--        // drastic during startGame. BIOS/firmware files are small
--        // (~20 KB total) but hit the critical path.
--        //
--        // For the ROM file we only warm the first 16 MB. A full read
--        // of a 512 MB ROM would waste bandwidth, and drastic only
--        // needs the header + ARM9/ARM7 binaries + a few data sections
--        // to boot. 16 MB covers all of that for every DS title.
--        auto fadviseWillneed = warmFile;  // alias, kept for clarity
--
--        if (cacheReady) {
--            fadviseWillneed(
--                "/data/system/nano_cache/drastic/game_database.xml", 0);
--            fadviseWillneed(
--                "/data/system/nano_cache/drastic/system/drastic_bios_arm9.bin", 0);
--            fadviseWillneed(
--                "/data/system/nano_cache/drastic/system/drastic_bios_arm7.bin", 0);
--            fadviseWillneed(
--                "/data/system/nano_cache/drastic/system/nds_firmware_modified.bin", 0);
--
--            // ROM: prefetch first 16 MB. Scan the rom/ subdir for the
--            // single staged .nds (populate_drastic only keeps one).
--            const char* romDir =
--                    "/data/system/nano_cache/drastic/rom";
--            DIR* d = opendir(romDir);
--            if (d) {
--                struct dirent* e;
--                while ((e = readdir(d)) != nullptr) {
--                    std::string name(e->d_name);
--                    if (name == "." || name == "..") continue;
--                    if (name.size() >= 4 &&
--                        name.compare(name.size() - 4, 4, ".nds") == 0) {
--                        std::string p =
--                                std::string(romDir) + "/" + name;
--                        fadviseWillneed(p.c_str(), 16 * 1024 * 1024);
--                        break;
--                    }
--                }
--                closedir(d);
--            }
--
--            // GammaOS Nano: warm the drastic APK + dex + native libs.
--            // DraSticActivity.onCreate took 8.2s on the cold-boot QR path,
--            // largely due to f2fs I/O for /data/app/.../base.apk and
--            // base.vdex. Reading these into the page cache here (while
--            // the QR preview is rendering) cuts ~3-5s off the Java
--            // launch when drastic actually starts after handoff.
--            //
--            // The APK directory has a random hash so we glob via opendir.
--            const char* appsRoot = "/data/app";
--            DIR* appsDir = opendir(appsRoot);
--            if (appsDir) {
--                struct dirent* outerEnt;
--                while ((outerEnt = readdir(appsDir)) != nullptr) {
--                    std::string outer(outerEnt->d_name);
--                    if (outer == "." || outer == "..") continue;
--                    // Top-level hashed dir, e.g. "~~e64G4SqpZ10aXMSOy6RMyQ=="
--                    std::string outerPath =
--                            std::string(appsRoot) + "/" + outer;
--                    DIR* inner = opendir(outerPath.c_str());
--                    if (!inner) continue;
--                    struct dirent* innerEnt;
--                    while ((innerEnt = readdir(inner)) != nullptr) {
--                        std::string innerName(innerEnt->d_name);
--                        // Inner dir, e.g. "com.dsemu.drastic-o1Z3oDew..."
--                        if (innerName.compare(
--                                0, strlen("com.dsemu.drastic"),
--                                "com.dsemu.drastic") != 0) {
--                            continue;
--                        }
--                        std::string pkgPath = outerPath + "/" + innerName;
--                        warmFile((pkgPath + "/base.apk").c_str(), 0);
--                        warmFile((pkgPath + "/oat/arm64/base.vdex").c_str(),
--                                 0);
--                        warmFile((pkgPath + "/oat/arm64/base.odex").c_str(),
--                                 0);
--                        warmFile((pkgPath + "/lib/arm64/libdrastic_arm64.so")
--                                         .c_str(), 0);
--                        warmFile((pkgPath + "/lib/arm64/libdrastic_cpu.so")
--                                         .c_str(), 0);
--                        break;
--                    }
--                    closedir(inner);
--                }
--                closedir(appsDir);
--            }
--        }
--
--        // (A) libdrastic's static DT_NEEDED heavy dep, warmed LAST.
--        // libOpenSLES pulls in libwilhelm -> libmedia -> ~200 lib media
--        // stack transitively and takes seconds on a cold page cache.
--        // dlopen holds bionic's linker lock, so doing this first used to
--        // serialize against DrasticRunner's libdrastic dlopen (the QR
--        // preview) and readyToRun's EGL vendor-driver load, delaying the
--        // first frame by the full warm-up. Nothing on the preview path
--        // needs OpenSLES (initialize_audio is patched out); this warm
--        // only serves the later full drastic session, so wait until the
--        // boot-critical dlopens are done (sDrasticEarlyInitDone, set the
--        // moment runDrasticInitIfNeeded returns) plus a short grace for
--        // readyToRun's EGL bring-up, then warm at leisure.
--        {
--            int waited = 0;
--            while (!sDrasticEarlyInitDone.load(std::memory_order_acquire)
--                   && waited < 25000) {
--                usleep(100 * 1000);
--                waited += 100;
--            }
--            usleep(2000 * 1000);
--            ALOGI("drastic preload: OpenSLES warm after %dms init-wait",
--                  waited);
--        }
--        warmLib("libOpenSLES.so");
--
--        int64_t t_end = systemTime(SYSTEM_TIME_MONOTONIC) / 1000000LL;
--        ALOGI("drastic preload: total %lldms", t_end - t0);
--    }).detach();
-+// The firmware's boot steps between sys.gammaos.nano.drm_active=0 and NanoMenu, which
-+// nanoBootSequence() runs there: binder's thread pool.
-+static void firmwareBootSteps() {
-+    sp<ProcessState> proc(ProcessState::self());
-+    ProcessState::self()->startThreadPool();
- }
- 
- int main(int argc, char** argv) {
-+    // The platform first (docs/linux/IMPLEMENTATION.md B.6): before any thread and before
-+    // either NanoMenu (the overlay's too). The firmware platform never fails to start.
-+    nanoplat::install(nanoplat::createPlatform(nanoplat::PlatformArgs{argc, argv}));
++    bool look(const std::string& path, Source* s) {
++        s->path = path;
++        s->size = reader->size(path);
++        auto f = open(path, 0, false, nullptr);
++        if (!f) return false;
++        for (const auto& [cp, advance] : charsOf(f->face())) s->has.insert(cp);
++        return true;
++    }
 +
-     // Overlay XMB mode: invoked as `gammaos-nano --overlay` by the
-     // gammaos-nano-overlay init service. This instance runs in the
-     // full-Android context (SurfaceFlinger + WindowManager up) as a
-     // translucent, background-blurred layer over the running app and is
--    // toggled by the power-button hold. It must NOT grab DRM master, must
--    // NOT run any drastic boot init, and must NOT touch menu_active /
-+    // toggled by the power-button hold. It must NOT grab DRM master and must
-+    // NOT touch menu_active /
-     // kill_pkg (that would tear down the running app). See NanoMenuOverlay.cpp.
-     bool overlayMode = false;
-     for (int i = 1; i < argc; i++) {
-@@ -977,12 +98,29 @@ int main(int argc, char** argv) {
-         // nor show_overlay is set, the DRM home is still the home and this overlay start
-         // is premature/stray - exit (mirrors the stray-home guard on the non-overlay
-         // branch below). Do NOT key on drm_active: the overlay never writes it.
--        if (!property_get_bool("sys.gammaos.nano.app_launched", false) &&
-+        // An overlay that crashed while hidden behind an app Nano did not start (both
-+        // flags 0) is no stray: it ran before (overlay_ran) and the DRM home is gone.
-+        // Exiting there left init starting it again every 5 s, for nothing.
-+        char homeSvc[PROPERTY_VALUE_MAX] = {};
-+        property_get("init.svc.gammaos-nano", homeSvc, "");
-+        const bool overlayIsHome = property_get_bool("sys.gammaos.nano.overlay_ran", false) &&
-+                                   strcmp(homeSvc, "running") != 0;
-+        if (!overlayIsHome &&
-+            !property_get_bool("sys.gammaos.nano.app_launched", false) &&
-             !property_get_bool("sys.gammaos.nano.show_overlay", false)) {
-             ALOGI("GammaOS Nano: overlay started while the DRM home owns the display "
-                   "(app_launched=0, show_overlay=0) - exiting so only the home runs");
-             return 0;
-         }
-+        // System Update started from this overlay as the home: it ended to give the flasher the
-+        // screen, and init starts it again as after a crash. Each start ends here until the
-+        // flasher does; the next one is then the home again.
-+        char flasher[PROPERTY_VALUE_MAX] = {};
-+        property_get("init.svc.gammaos-ota", flasher, "");
-+        if (nanoota::flasherHasScreen(flasher, property_get_bool("sys.gammaos.ota.staged", false))) {
-+            ALOGI("GammaOS Nano: overlay started while the system update has the screen, exiting");
++    bool inEarly(uint32_t cp) const {
++        return std::any_of(early.begin(), early.end(), [cp](const Source& s) { return s.has.count(cp) != 0; });
++    }
++    // The font Nano draws a character from, or -1: one of the first ones, or none.
++    int fontOf(uint32_t cp) const {
++        if (inEarly(cp)) return -1;
++        for (size_t i = 0; i < fonts.size(); i++)
++            if (fonts[i].has.count(cp)) return (int)i;
++        return -1;
++    }
++
++    // What drawing these characters reads, beyond `have`. Nano's sizes: 6 to 128 pixels.
++    bool reads(OpenedFont* f, std::vector<Range>* log, const std::set<uint32_t>& chars, bool everySize,
++               const std::vector<Range>& have, std::vector<Range>* out) {
++        for (const uint32_t cp : chars) {
++            const FT_UInt gi = FT_Get_Char_Index(f->face(), cp);
++            if (gi == 0) continue;
++            for (int px = everySize ? 6 : 24; px <= (everySize ? 128 : 24); px++) {
++                // The two ways Nano draws text: its own light hinting, and the full one of the DSi theme's font.
++                for (const FT_Int32 target : {FT_LOAD_TARGET_LIGHT, FT_LOAD_TARGET_NORMAL}) {
++                    if (target != FT_LOAD_TARGET_LIGHT && !everySize) continue;
++                    if (FT_Set_Pixel_Sizes(f->face(), 0, (FT_UInt)px) != 0 ||
++                        FT_Load_Glyph(f->face(), gi, FT_LOAD_RENDER | FT_LOAD_NO_BITMAP | target) != 0)
++                        return say("cannot draw " + hex(cp));
++                }
++            }
++        }
++        for (const Range& r : *log)
++            if (std::none_of(have.begin(), have.end(), [&r](const Range& h) { return r.off >= h.off && r.end() <= h.end(); }))
++                out->push_back(r);
++        log->clear();
++        return true;
++    }
++
++    bool addFont(const Source& s) {
++        IndexMaker::Font f;
++        f.name = s.path.substr(s.path.rfind('/') + 1);
++        f.size = (uint32_t)s.size;
++        FontLayout layout;
++        if (!layoutOf(*reader, s.path, &layout)) return say("not a TrueType or OpenType font: " + s.path);
++        std::vector<uint8_t> head(layout.headLen);
++        if (!reader->read(s.path, 0, head.data(), layout.headLen)) return say("cannot read " + s.path);
++        f.headLen = layout.headLen;
++        f.headCrc = crc32Of(head.data(), head.size());
++        f.mode = layout.ranges ? Mode::Ranges : Mode::Whole;
++        // The faces Nano knows how to choose (NanoCjkFace.h); the others of a collection are never opened.
++        for (int n = 0; n < std::min(layout.faces, nanocjk::kTraditional + 1); n++) {
++            std::vector<Range> log;
++            auto opened = open(s.path, n, false, &log);
++            if (!opened || opened->faceNumber() != n) return say("cannot open face " + std::to_string(n) + " of " + s.path);
++            IndexMaker::Face a;
++            a.number = n;
++            a.unitsPerEm = FT_IS_SCALABLE(opened->face()) ? opened->face()->units_per_EM : 0;
++            a.runs = IndexMaker::runsOf(charsOf(opened->face()));
++            if (layout.ranges) {
++                a.keep = keepRanges(*reader, s.path, n);
++                std::vector<Range> opening;
++                if (!openNoted(s.path, f, n, &opening)) return false;
++                a.open = joined(std::move(opening), kOpenJoin);
++            }
++            f.faces.push_back(std::move(a));
++        }
++        index.fonts.push_back(std::move(f));
++        return true;
++    }
++
++    // The font read through FreeType's callback from its first byte on, whatever its format, with every place
++    // FreeType asks for noted: an index that knows nothing but the file itself makes openFont do that.
++    std::shared_ptr<OpenedFont> openNoted(const std::string& path, IndexMaker::Font entry, int face, std::vector<Range>* log) {
++        IndexMaker one;
++        entry.mode = Mode::Ranges;
++        entry.faces.assign(1, IndexMaker::Face());
++        entry.faces[0].number = face;
++        one.fonts.push_back(std::move(entry));
++        OpenRequest q;
++        q.path = path;
++        q.face = face;
++        q.index = FontIndex::parse(one.bytes());
++        q.readsOnDemand = true;
++        q.log = log;
++        OpenFailure failure;
++        std::string w;
++        auto f = q.index ? openFont(reader, q, &failure, &w) : nullptr;
++        if (!f || f->whole()) {
++            say("cannot open " + path + " in ranges: " + w);
++            return nullptr;
++        }
++        if (FT_IS_SCALABLE(f->face())) FT_Set_Pixel_Sizes(f->face(), 0, 64);
++        else if (f->face()->num_fixed_sizes > 0) FT_Select_Size(f->face(), 0);
++        return f;
++    }
++
++    bool addPart(int font, PartKind kind, std::set<uint32_t> chars, uint32_t faces) {
++        const Source& s = fonts[(size_t)font];
++        IndexMaker::Font& f = index.fonts[(size_t)font];
++        const bool recorded = f.mode == Mode::Recorded;
++        std::vector<Range> want;
++        for (const IndexMaker::Face& a : f.faces) {
++            if (!(faces >> a.number & 1)) continue;
++            std::vector<Range> log;
++            if (recorded) {   // the opening's reads too: the file itself is then asked for nothing
++                auto opened = openNoted(s.path, f, a.number, &log);
++                if (!opened || !reads(opened.get(), &log, chars, true, {}, &want)) return false;
++            } else {
++                auto opened = open(s.path, a.number, false, &log);
++                log.clear();
++                if (!opened || !reads(opened.get(), &log, chars, false, a.keep, &want)) return false;
++            }
++        }
++        want = joined(std::move(want), kJoin);
++        if (want.empty()) return true;
++        auto block = FontBlock::read(want, [&](const Range& r, uint8_t* into) { return reader->read(s.path, r.off, into, r.len); });
++        if (!block) return say("cannot read " + s.path);
++        IndexMaker::Part p;
++        p.kind = kind;
++        p.font = font;
++        p.faces = faces;
++        pack.resize((pack.size() + 15) / 16 * 16, 0);
++        p.off = (uint32_t)pack.size();
++        p.len = (uint32_t)block->memory().size();
++        p.crc = crc32Of(block->memory().data(), block->memory().size());
++        p.chars.assign(chars.begin(), chars.end());
++        pack.insert(pack.end(), block->memory().begin(), block->memory().end());
++        static const char* const kNames[] = {"Japanese", "Korean", "Simplified Chinese", "Traditional Chinese", "symbols"};
++        printf("%-20s %5zu characters, %7u bytes in %5u ranges, from %s\n", kNames[(int)kind], chars.size(), p.len,
++               block->count(), f.name.c_str());
++        index.parts.push_back(std::move(p));
++        return true;
++    }
++
++    // Every character of every part drawn from what the files have, and nothing else.
++    bool check(const std::shared_ptr<const FontIndex>& x, const std::string& packPath) {
++        for (size_t i = 0; i < x->parts().size(); i++) {
++            const FontIndex::Part& p = x->parts()[i];
++            const std::string& path = fonts[(size_t)p.font].path;
++            for (const FontIndex::Face& a : x->fonts()[(size_t)p.font].faces) {
++                if (!(p.faces >> a.number & 1)) continue;
++                OpenRequest q;
++                q.path = path;
++                q.face = a.number;
++                q.index = x;
++                q.pack = packPath;
++                OpenFailure failure;
++                auto f = openFont(reader, q, &failure, &why);
++                if (!f || !why.empty()) return say(path + ": " + why);
++                bool damaged = false;
++                f->store().add(readPart(*reader, packPath, p, &damaged), FontStore::Kind::Part, (int)i, 0);
++                for (const uint32_t cp : index.parts[i].chars) {
++                    if (!p.has(cp) || !FontIndex::find(a, cp)) return say("the index lacks " + hex(cp));
++                    const FT_UInt gi = FT_Get_Char_Index(f->face(), cp);
++                    FT_Set_Pixel_Sizes(f->face(), 0, 32);
++                    if (gi == 0 || FT_Load_Glyph(f->face(), gi, FT_LOAD_RENDER | FT_LOAD_NO_BITMAP | FT_LOAD_TARGET_LIGHT) != 0)
++                        return say("the pack lacks something of " + hex(cp) + " of " + path);
++                }
++            }
++        }
++        return true;
++    }
++
++    int run(const std::vector<std::string>& earlyPaths, const std::vector<std::string>& paths, const std::string& lists,
++            const std::string& i18n, const std::string& out) {
++        for (const std::string& p : earlyPaths) {
++            early.emplace_back();
++            if (!look(p, &early.back())) return fail(why);
++        }
++        int cjk = -1;
++        for (const std::string& p : paths) {
++            fonts.emplace_back();
++            if (!look(p, &fonts.back())) return fail(why);
++            if (cjk < 0 && fonts.back().has.count(0x4E00)) cjk = (int)fonts.size() - 1;
++            if (!addFont(fonts.back())) return fail(why);
++        }
++        const uint32_t head[4] = {kPackMagic, 1, 0, 0};
++        pack.assign(reinterpret_cast<const uint8_t*>(head), reinterpret_cast<const uint8_t*>(head) + sizeof(head));
++
++        struct Language {
++            PartKind kind;
++            const char* code;
++            uint32_t faces;
++        };
++        // A Hangul syllable looks the same in every face (NanoCjkFace.h); the other three are their own face's.
++        const Language kLanguages[] = {
++            {PartKind::Japanese, "ja", 1u << nanocjk::kJapanese},
++            {PartKind::Korean, "ko", 0xF},
++            {PartKind::Simplified, "zh-cn", 1u << nanocjk::kSimplified},
++            {PartKind::Traditional, "zh-tw", 1u << nanocjk::kTraditional},
++        };
++        for (const Language& l : kLanguages) {
++            std::set<uint32_t> listed, chars;
++            const std::string list = lists + "/" + l.code + ".txt", texts = i18n + "/" + l.code + ".json";
++            if (!charsIn(list, true, &listed)) return fail("cannot read " + list);
++            if (listed.empty()) return fail("nothing in " + list);
++            if (!charsIn(texts, false, &listed)) return fail("cannot read " + texts);
++            size_t none = 0;
++            for (const uint32_t cp : listed) {
++                if (cjk >= 0 && fontOf(cp) == cjk) chars.insert(cp);
++                else if (!inEarly(cp) && fontOf(cp) < 0) none++;
++            }
++            if (none) printf("%s: %zu characters are in none of the fonts\n", list.c_str(), none);
++            if (cjk < 0) continue;
++            uint32_t faces = 0;
++            for (const IndexMaker::Face& a : index.fonts[(size_t)cjk].faces) faces |= l.faces & 1u << a.number;
++            if (faces && !addPart(cjk, l.kind, chars, faces)) return fail(why);
++        }
++        std::set<uint32_t> symbols;
++        if (!charsIn(lists + "/symbols.txt", true, &symbols)) return fail("cannot read " + lists + "/symbols.txt");
++        std::map<int, std::set<uint32_t>> bySource;
++        for (const uint32_t cp : symbols)
++            if (const int f = fontOf(cp); f >= 0) bySource[f].insert(cp);
++        for (const auto& [f, chars] : bySource) {
++            IndexMaker::Font& font = index.fonts[(size_t)f];
++            if (font.mode == Mode::Whole && fonts[(size_t)f].size > kWholeAtMost) font.mode = Mode::Recorded;
++            if (font.mode == Mode::Whole || font.faces[0].unitsPerEm == 0) continue;
++            uint32_t faces = 0;
++            for (const IndexMaker::Face& a : font.faces) faces |= 1u << a.number;
++            if (!addPart(f, PartKind::Symbols, chars, faces)) return fail(why);
++        }
++        pack.resize((pack.size() + 15) / 16 * 16, 0);
++        const uint32_t size = (uint32_t)pack.size();
++        memcpy(&pack[8], &size, 4);
++
++        const std::vector<uint8_t> bytes = index.bytes();
++        const std::string idxPath = out + "/" + kIndexName, packPath = out + "/" + kPackName;
++        if (!write(idxPath, bytes) || !write(packPath, pack)) return fail("cannot write to " + out);
++        const auto x = FontIndex::parse(bytes, &why);
++        if (!x) return fail("the index: " + why);
++        why.clear();
++        if (!check(x, packPath)) return fail(why);
++        printf("%s %zu bytes, %s %zu bytes\n", kIndexName, bytes.size(), kPackName, pack.size());
++        return 0;
++    }
++
++    static bool write(const std::string& path, const std::vector<uint8_t>& b) {
++        FILE* f = fopen(path.c_str(), "wb");
++        if (!f) return false;
++        const bool ok = fwrite(b.data(), 1, b.size(), f) == b.size();
++        return fclose(f) == 0 && ok;
++    }
++};
++
++}  // namespace
++
++int main(int argc, char** argv) {
++    std::vector<std::string> early, fonts;
++    std::string lists, i18n, out;
++    for (int i = 1; i < argc; i++) {
++        const std::string a = argv[i];
++        if (a == "--help") {
++            puts("nano-fontpack --early FONT... --font FONT... --lists DIR --i18n DIR --out DIR");
 +            return 0;
 +        }
-         // The overlay is the in-game power-hold XMB. It is summoned only while
-         // an app is running (i.e. the home nano has already exited and
-         // SurfaceFlinger + the app own the display), so it never fights the
-@@ -992,8 +130,8 @@ int main(int argc, char** argv) {
-         setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_DISPLAY);
-         // Do NOT write sys.gammaos.nano.drm_active here. It is a global,
-         // single-writer signal for "a nano DRM-direct renderer owns the
--        // panel", set by the home (1 at splash, 0 on drmStop) and by
--        // drastic-nano. The overlay is a resident SF process that starts
-+        // panel", set by the home (1 at splash, 0 on drmStop). The overlay
-+        // is a resident SF process that starts
-         // AFTER the DRM home and would clobber the home's 1 back to 0,
-         // which (among other things) defeats the volume/brightness
-         // indicator suppression that keys on this prop. The overlay never
-@@ -1004,38 +142,18 @@ int main(int argc, char** argv) {
- 
-         sp<NanoMenu> nano = new NanoMenu();
-         nano->setOverlayMode(true);
--        nano->run("GammaOSNanoOverlay", PRIORITY_DISPLAY);
-+        // No menu thread: end, so init starts the overlay again (as nanoBootSequence ends the home).
-+        const status_t started = nano->run("GammaOSNanoOverlay", PRIORITY_DISPLAY);
-+        if (started != NO_ERROR) {
-+            ALOGE("GammaOS Nano overlay: the menu thread did not start (%d); exiting", (int)started);
-+            _exit(1);
-+        }
- 
-         ALOGI("GammaOS Nano overlay running. Joining thread pool.");
-         IPCThreadState::self()->joinThreadPool();
-         return 0;
-     }
- 
--    // Honor a drastic-nano relaunch request. When the user picks
--    // "Restart Game" (or changes a restart-required setting), drastic-nano
--    // exits with sys.gammaos.drastic_nano.auto_relaunch=1 alongside
--    // session_done. init's session_done trigger brings us up here; instead
--    // of rendering the XMB we immediately re-fire the drastic launch so the
--    // ROM reloads in place (boot_fresh, set by drastic-nano, makes that a
--    // fresh-from-title boot; a settings relaunch resumes slot 9). We return
--    // before grabbing DRM master / readyToRun, so there is no XMB flash.
--    // This MUST come before the overlay_home stray-guard below: on the SF path a
--    // relaunch deliberately keeps app_launched=1 (the next session re-takes the
--    // panel), which would otherwise trip the stray-guard and silently drop the
--    // relaunch, leaving the game dead -- the "reload fails" symptom seen after a
--    // hardcore / Restart Game relaunch.
--    if (property_get_bool("persist.gammaos.nano.drastic_nano", false) &&
--        property_get_bool("sys.gammaos.drastic_nano.auto_relaunch", false)) {
--        ALOGI("GammaOS Nano: drastic-nano relaunch requested, "
--              "re-firing drastic-nano.start (no XMB)");
--        property_set("sys.gammaos.drastic_nano.auto_relaunch", "0");
--        // The init start trigger does `stop gammaos-nano; start
--        // drastic-nano`; this instance is exiting, so it just brings the
--        // standalone binary back up with the persisted ROM path.
--        property_set("sys.gammaos.drastic_nano.start", "1");
--        return 0;
--    }
--
-     // GammaOS: single-instance handover. In overlay_home mode the SF overlay
-     // becomes the home the moment anything is launched after cold boot, and the
-     // DRM-home service is oneshot+disabled - so if this non-overlay instance
-@@ -1047,12 +165,9 @@ int main(int argc, char** argv) {
-     // sys.gammaos.nano.drop_input, breaking the overlay's app isolation. Exit
-     // before any setup; oneshot keeps us down so only the overlay remains. The
-     // cold-boot home (app_launched=0, show_overlay=0) and the in-process
--    // QR/force_drm fast path (where this instance legitimately renders the game)
--    // are excluded, so the real cold-boot launcher still runs. A drastic-nano
--    // relaunch (auto_relaunch) is handled above, so it is never mistaken for a
--    // stray here.
-+    // Quick Resume path (where this instance legitimately renders the game)
-+    // are excluded, so the real cold-boot launcher still runs.
-     if (property_get_bool("persist.gammaos.nano.overlay_home", false) &&
--        !property_get_bool("sys.gammaos.nano.force_drm", false) &&
-         !property_get_bool("persist.gammaos.nano.qr_prepared", false) &&
-         (property_get_bool("sys.gammaos.nano.app_launched", false) ||
-          property_get_bool("sys.gammaos.nano.show_overlay", false))) {
-@@ -1060,8 +175,8 @@ int main(int argc, char** argv) {
-         // (or has run this boot, so the rc respawn rule brings it back). After a
-         // DRM-direct session the overlay never ran: nothing else will ever paint
-         // the panel, so exiting here leaves the user on the last game frame with
--        // no home (seen after Quick Resume boots, where a teardown fault in
--        // drastic-nano raised the flag). Treat that as a stale flag: clear it and
-+        // no home (seen after Quick Resume boots, where a teardown fault
-+        // raised the flag). Treat that as a stale flag: clear it and
-         // carry on as the DRM home.
-         const bool appUp = property_get_bool("sys.gammaos.nano.app_launched", false);
-         char svc[PROPERTY_VALUE_MAX] = {};
-@@ -1078,10 +193,11 @@ int main(int argc, char** argv) {
-               "is up - stale flag, clearing it and running as the DRM home", svc);
-         property_set("sys.gammaos.nano.show_overlay", "0");
-         property_set("sys.gammaos.nano.overlay_wallpaper", "0");
-+        property_set("sys.gammaos.nano.qs_summon", "0");
-     }
- 
-     // Grab DRM master early on non-Qualcomm SoCs to beat HWC.
--    // On Qualcomm SDE (ro.board.platform=bengal etc), SET_MASTER
-+    // On Qualcomm SDE (NanoSoc.h isQualcomm), SET_MASTER
-     // disrupts the backlight controller even without modeset, so we
-     // defer the grab to readyToRun() (after skip_nano check). On
-     // other SoCs (Rockchip, MediaTek), SET_MASTER is safe and we
-@@ -1089,6 +205,8 @@ int main(int argc, char** argv) {
-     {
-         char platform[PROPERTY_VALUE_MAX] = {};
-         property_get("ro.board.platform", platform, "");
-+        char hardware[PROPERTY_VALUE_MAX] = {};
-+        property_get("ro.hardware", hardware, "");
-         // GammaOS Nano: force-SurfaceFlinger home. On SoCs whose HWComposer relies on
-         // IMPLICIT DRM master and never calls drmSetMaster (Unisoc/Spreadtrum
-         // ums*/sc9*/sharkl*), a DRM-direct nano home that grabs card0 master starves
-@@ -1099,18 +217,9 @@ int main(int argc, char** argv) {
-         // persist.gammaos.nano.force_sf=1 is an explicit override; the SoC match is the
-         // default-on. (persist props are not loaded this early, so main() keys on the
-         // SoC string; the persist override is also honored later in readyToRun.)
--        bool forceSf = property_get_bool("persist.gammaos.nano.force_sf", false) ||
--                       strstr(platform, "ums") != nullptr ||
--                       strstr(platform, "sc98") != nullptr ||
--                       strstr(platform, "sc99") != nullptr ||
--                       strstr(platform, "sharkl") != nullptr;
--        bool isQualcomm = (strstr(platform, "bengal") != nullptr ||
--                           strstr(platform, "msm") != nullptr ||
--                           strstr(platform, "sdm") != nullptr ||
--                           strstr(platform, "sm") == platform ||
--                           strstr(platform, "lahaina") != nullptr ||
--                           strstr(platform, "taro") != nullptr ||
--                           strstr(platform, "kalama") != nullptr);
-+        const bool forceSf = property_get_bool("persist.gammaos.nano.force_sf", false) ||
-+                             nanosoc::isUnisoc(platform);
-+        const bool isQualcomm = nanosoc::isQualcomm(platform, hardware);
-         if (forceSf) {
-             ALOGI("GammaOS Nano: force-SF home (platform='%s'), NOT grabbing DRM "
-                   "master; SurfaceFlinger/HWComposer own the panel, nano composites "
-@@ -1166,48 +275,7 @@ int main(int argc, char** argv) {
-         }
-     }
- 
--    setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_DISPLAY);
--
--    ALOGI("GammaOS Nano starting... (earlyDrmFd=%d)", gEarlyDrmFd);
--
--    property_set("sys.gammaos.nano.drm_active", "0");
--
--    // SYNCHRONOUSLY patch libdrastic_arm64.so in the cache BEFORE
--    // any other drastic work. The patch short-circuits drastic's
--    // initialize_audio function to a single `ret`, which prevents
--    // the 15-second boot-time stall caused by slCreateEngine's
--    // binder waitForService("media.audio_flinger"). See the
--    // patchDrasticAudioInit() comment block for the full rationale.
--    //
--    // Must happen on the main thread before the smoke-test (or the
--    // preload thread) can possibly dlopen libdrastic_arm64.so —
--    // otherwise bionic will mmap the unpatched .text segment and
--    // the patch won't take effect until the next populate cycle.
--    patchDrasticAudioInit();
--
--    // Kick the drastic library preload in the background to warm
--    // the rest of the dependency chain (libandroid, libxml2, power
--    // HIDL, libdrastic itself, and sync prefetch of BIOS/ROM files).
--    // These are safe to load in parallel with the main thread's
--    // NanoMenu boot path.
--    startDrasticLibPreloadThread();
--
--    runDrasticInitIfNeeded();
--    // Unblock the preload thread's deferred libOpenSLES warm: every
--    // boot-critical dlopen (libdrastic, when QR is primed) is done now.
--    sDrasticEarlyInitDone.store(true, std::memory_order_release);
--    startDrasticQrTestWatcher();
--
--    sp<ProcessState> proc(ProcessState::self());
--    ProcessState::self()->startThreadPool();
--
--    sp<NanoMenu> nano = new NanoMenu();
--
--    // waitForSurfaceFlinger() removed: on the DRM boot path, SF is not
--    // needed at all (headless EGL + DRM direct).  On restart (boot_completed=1),
--    // readyToRun() creates SurfaceComposerClient which waits internally.
--
--    nano->run("GammaOSNano", PRIORITY_DISPLAY);
-+    sp<NanoMenu> nano = nanoBootSequence(firmwareBootSteps);
- 
-     ALOGI("GammaOS Nano running. Joining thread pool.");
- 
-diff --git a/frameworks/base/cmds/gammaos-nano/nano-pmdown.sh b/frameworks/base/cmds/gammaos-nano/nano-pmdown.sh
-index 7f134bf8839..4f4409a40dd 100644
---- a/frameworks/base/cmds/gammaos-nano/nano-pmdown.sh
-+++ b/frameworks/base/cmds/gammaos-nano/nano-pmdown.sh
-@@ -1,10 +1,10 @@
- #!/system/bin/sh
--# Raise the codec DAPM speaker power-down delay (pmdown_time) early, before the boot
--# chime's speaker amp would power down (default is short, e.g. rk817 = 5000 ms). On a first
--# boot the setup wizard idles far longer than that between the chime and the home, so the
-+# Raise the codec DAPM speaker power-down delay (pmdown_time) early, before the early-boot
-+# audio's speaker amp would power down (default is short, e.g. rk817 = 5000 ms). On a first
-+# boot the setup wizard idles far longer than that after the first sound, so the
- # external speaker amp powers off and the vendor audio HAL never re-powers it -> the whole
--# system is silent after setup (a reboot "fixes" it because a normal boot's continuous
--# chime->ambiance bed never idles that long). Keeping the amp warm through the setup idle
-+# system is silent after setup (a reboot "fixes" it because a normal boot's
-+# menu audio never idles that long). Keeping the amp warm through the setup idle
- # fixes it without holding card0 (which would EBUSY the audio HAL). Runs from init, not
- # nano, so it is independent of nano's render mode. Device-agnostic: writes every codec
- # dailink pmdown_time that exists, retried for a few seconds until the codec is probed.
-diff --git a/frameworks/base/cmds/gammaos-nano/nano-typec-guard.sh b/frameworks/base/cmds/gammaos-nano/nano-typec-guard.sh
-new file mode 100755
-index 00000000000..517afa3ed3e
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/nano-typec-guard.sh
-@@ -0,0 +1,23 @@
-+#!/system/bin/sh
-+# Puts the USB-C port back to dual role if Nano's monitor fix (NanoTypec.cpp) left it one-role, so
-+# the Cube still charges if Nano dies or stalls during a try. Nano restarts it with each source-only
-+# or sink-only write; it follows the try (sys.gammaos.nano.typec) and, if one state lasts 25 s,
-+# writes dual role back itself. An init service: a Nano crash takes down its own process group, not
-+# this.
-+
-+port=$(getprop sys.gammaos.nano.typec_port)
-+case "$port" in /sys/class/typec/port[0-9]) ;; *) exit 0 ;; esac
-+state=$(getprop sys.gammaos.nano.typec)
-+while :; do
-+    case "$state" in flip:*|sink:*) ;; *) exit 0 ;; esac
-+    sleep 25
-+    now=$(getprop sys.gammaos.nano.typec)
-+    if [ "$now" = "$state" ]; then
-+        for try in 1 2 3 4 5; do
-+            echo dual > "$port/port_type" && { setprop sys.gammaos.nano.typec tried:0; exit 0; }
-+            sleep 2
-+        done
-+        exit 1
-+    fi
-+    state=$now
-+done
++        const std::string v = i + 1 < argc ? argv[++i] : "";
++        if (v.empty()) return fail("nothing after " + a);
++        if (a == "--early") early.push_back(v);
++        else if (a == "--font") fonts.push_back(v);
++        else if (a == "--lists") lists = v;
++        else if (a == "--i18n") i18n = v;
++        else if (a == "--out") out = v;
++        else return fail("unknown argument " + a);
++    }
++    if (fonts.empty() || lists.empty() || i18n.empty() || out.empty())
++        return fail("needs --font, --lists, --i18n and --out");
++    return Maker().run(early, fonts, lists, i18n, out);
++}

@@ -112,9 +112,14 @@ TEST_F(SessionSysSettingsTest, VirtualMemoryWithTheSwapMarker) {
     std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(nullptr);
     ASSERT_TRUE(s != nullptr);
     EXPECT_TRUE(s->supports(SettingSource::kProp, "persist.gammaos.swap.size_mb"));
-    EXPECT_EQ(s->read(SettingSource::kProp, "persist.gammaos.swap.size_mb", "0"), "0");
-    EXPECT_TRUE(s->write(SettingSource::kProp, "persist.gammaos.swap.size_mb", "512"));
-    EXPECT_EQ(prop("persist.gammaos.swap.size_mb"), "512");   // D15swap's key
+    EXPECT_EQ(s->read(SettingSource::kProp, "persist.gammaos.swap.size_mb", "auto"), "auto");
+    EXPECT_TRUE(s->write(SettingSource::kProp, "persist.gammaos.swap.size_mb", "0"));
+    EXPECT_EQ(prop("persist.gammaos.swap.size_mb"), "0");   // the session's Swap module reads it
+    EXPECT_TRUE(s->write(SettingSource::kProp, "persist.gammaos.swap.size_mb", "auto"));
+    EXPECT_EQ(prop("persist.gammaos.swap.size_mb"), "auto");
+    std::unique_ptr<nanoplat::Capabilities> caps = nanolinux::caps::create();
+    EXPECT_TRUE(caps->has(nanoplat::Cap::Swap));
+    EXPECT_TRUE(caps->has(nanoplat::Cap::SwapAutomatic));   // so the row offers these two
     EXPECT_FALSE(s->supports(SettingSource::kProp, "persist.gammaos.fan_mode"));
 }
 

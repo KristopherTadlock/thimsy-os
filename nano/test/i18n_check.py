@@ -485,6 +485,7 @@ SENTENCES_NOT_SHOWN = (
     ('NanoMenuShares.cpp', 'This system cannot connect to '),         # an image with shares has all four types
     ('NanoFileJob.cpp', 'Thimsy OS is moving files here.'),           # in a file, for a computer
     # Notes for the log.
+    ('platform/linux/lazy/LazyLib.cpp', ''),            # what does not work without a library
     ('NanoArcadeRemap.cpp', ''),
     ('NanoDolphinWii.cpp', 'Wii Remote 1 had '),
     ('NanoDsLayout.cpp', "Azahar's Cycle Layout"),

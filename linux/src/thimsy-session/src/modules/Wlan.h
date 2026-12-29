@@ -22,7 +22,8 @@
 //   - At the start: a wlan interface, or a chip on the SDIO bus (handhelds' built-in Wi-Fi; a memory
 //     card is never on it), is Wi-Fi, also while its driver loads or after it failed. With neither,
 //     the module looks again after kSettleMs, twice as long as D30net waits for wlan0, and says "0"
-//     only then.
+//     only then. While the drivers that load after the menu are still to come (core/LateDrivers.h) it
+//     says nothing and looks again: one of them gives a built-in chip its power.
 //   - A wlan interface that appears later (a stick, a slow driver) is "1" at once.
 //   - One that goes makes the key "0" again only where the first look found none, after kSettleMs (a
 //     stick is off the bus for a moment on a wake). A device that had Wi-Fi at the start keeps "1" when
