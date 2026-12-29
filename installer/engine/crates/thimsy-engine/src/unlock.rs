@@ -800,14 +800,24 @@ fn spd_unlock(
         ) {
             return Err(e);
         }
+        // A port another program held for the whole wait is named as
+        // such, not as a device that never appeared: the tool retries
+        // opening it until its wait runs out.
+        let busy = wait
+            .borrow()
+            .seen
+            .port_busy
+            .clone()
+            .map(|port| format!(" — another program is using the device's serial port ({port})"))
+            .unwrap_or_default();
         if opts.probe {
             return Err(EngineError::new(
                 Code::UnlockFailed,
                 format!(
-                    "the probe didn't finish ({e:#}); nothing was erased — a probe sends nothing beyond the sync byte"
+                    "the probe didn't finish ({e:#}); nothing was erased — a probe sends nothing beyond the sync byte{busy}"
                 ),
             )
-            .hint("Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again.")
+            .hint("Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again.")
             .into());
         }
         if started.get() {
@@ -824,7 +834,7 @@ fn spd_unlock(
         return Err(EngineError::new(
             Code::UnlockFailed,
             format!(
-                "unlocking didn't finish ({e:#}); nothing was erased — the device never connected in download mode"
+                "unlocking didn't finish ({e:#}); nothing was erased — the device never connected in download mode{busy}"
             ),
         )
         .hint("Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.")
@@ -1182,6 +1192,34 @@ mod tests {
         assert_eq!(crate::error::code_of(&e).0, Code::UnlockFailed);
         assert!(e.to_string().contains("nothing was erased"), "{e}");
         assert!(!e.to_string().contains("may already be erased"), "{e}");
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spd_unlock_busy_port_is_named_not_a_missing_device() {
+        // The tool retries a held port for its whole wait, then gives
+        // up: the error names the busy port, and the busy line alone
+        // doesn't stop the wait early (the tool's own exit does).
+        let cat = Catalog::bundled().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "exit 1");
+        std::fs::write(
+            dir.path().join("component/thimsy-unlock-t820.exe"),
+            "#!/bin/sh\necho 'serial port COM5 is in use by another program'\necho 'serial port COM5 is in use by another program'\nexit 1\n",
+        )
+        .unwrap();
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockFailed);
+        assert!(
+            e.to_string()
+                .contains("another program is using the device's serial port (COM5)"),
+            "{e}"
+        );
+        assert!(e.to_string().contains("nothing was erased"), "{e}");
         set_driver(None);
         set_devices(None);
     }

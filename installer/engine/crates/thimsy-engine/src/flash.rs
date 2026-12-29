@@ -552,10 +552,15 @@ pub enum WaitAction {
 }
 
 pub fn windows_wait_action(seen: &SpdConnect, found: Option<&str>) -> WaitAction {
-    // Another program holds the port: nothing else can open it.
-    if seen.port_busy.is_some() {
-        return WaitAction::Stop(windows_problem(seen).expect("port in use"));
-    }
+    // A busy port waits, like a WinUSB device another program holds
+    // (`LIBUSB_ERROR_ACCESS` below): the holder is often transient (a
+    // Unisoc tool still closing, Windows probing the new COM port, the
+    // first transport's handle still being released), the user can
+    // close it while the wait runs, and spd_dump retries opening the
+    // port. Stopping at the first refusal threw away the whole
+    // `--wait` window for a lock that might clear in seconds. If the
+    // port is still held when spd_dump gives up, `windows_problem`
+    // says so then.
     // spd_dump reports no driver (or a problem) only once it has lasted.
     match found {
         // No driver and no problem yet: Windows may still be installing
@@ -589,12 +594,35 @@ pub enum WaitEffect {
 pub struct WindowsWait {
     /// What spd_dump said.
     pub seen: SpdConnect,
+    /// The busy port already told to the user, so spd_dump's retries
+    /// (a busy line each time it tries to open the port again) don't
+    /// repeat the message. Forgotten when what Windows has changes.
+    busy_reported: Option<String>,
 }
 
 impl WindowsWait {
     /// One line from spd_dump; an error stops it.
     pub fn line(&mut self, line: &str) -> Result<Vec<WaitEffect>> {
         let found = self.seen.line(line);
+        if line.trim().starts_with("Windows has: ") || line.trim().starts_with("connected through ")
+        {
+            self.busy_reported = None;
+        }
+        // The port is held: say so once and keep waiting (spd_dump
+        // retries); the user can close the other program meanwhile.
+        let busy_line = line.trim().starts_with("serial port ")
+            && line.trim().ends_with(" is in use by another program");
+        if busy_line {
+            if let Some(port) = &self.seen.port_busy {
+                if self.busy_reported.as_deref() != Some(port.as_str()) {
+                    self.busy_reported = Some(port.clone());
+                    return Ok(vec![WaitEffect::Info(
+                        "The device's serial port is in use by another program; waiting for it to be free. Close Unisoc's tools (UnlockBootloader, ResearchDownload) or any serial terminal using it.",
+                    )]);
+                }
+            }
+            return Ok(Vec::new());
+        }
         // Asked through Unisoc's driver both ways, without an answer: the
         // device must enter download mode again (spd_dump keeps waiting
         // and tries the next connection).
@@ -2245,14 +2273,14 @@ mod tests {
         opened.line("connected through Unisoc's driver (COM5, Windows serial I/O)");
         assert_eq!(opened, SpdConnect::default());
 
-        // Unisoc's tools hold the port.
+        // Unisoc's tools hold the port: the wait goes on (spd_dump
+        // retries opening it; the holder may be transient or be closed
+        // meanwhile), like a WinUSB device another program holds. Only
+        // giving up with the port still held is the error, below.
         let mut seen = SpdConnect::default();
         seen.line("serial port COM9 is in use by another program");
         assert_eq!(seen.port_busy.as_deref(), Some("COM9"));
-        assert!(matches!(
-            windows_wait_action(&seen, None),
-            WaitAction::Stop(_)
-        ));
+        assert!(matches!(windows_wait_action(&seen, None), WaitAction::Wait));
         // A new state from spd_dump clears it (said again if it holds).
         let mut later = seen.clone();
         later.line("Windows has: 1782:4d00 sprdvcom Ports COM9");
@@ -2320,15 +2348,34 @@ mod tests {
             vec![]
         );
         assert_eq!(w.seen, SpdConnect::default());
-        // A busy port stops it at once.
+        // A busy port is told to the user once and waited out, however
+        // often spd_dump retries and says so again; a new Windows state
+        // (the device replugged) tells them again if it still holds.
         let mut w = WindowsWait::default();
-        let e = w
+        let effects = w
             .line("serial port COM5 is in use by another program")
-            .unwrap_err();
+            .unwrap();
+        assert_eq!(effects.len(), 1);
         assert!(
-            e.to_string().contains("another program is using it (COM5)"),
-            "{e}"
+            matches!(effects[0], WaitEffect::Info(m) if m.contains("in use by another program"))
         );
+        assert_eq!(
+            w.line("serial port COM5 is in use by another program")
+                .unwrap(),
+            vec![]
+        );
+        assert_eq!(w.seen.port_busy.as_deref(), Some("COM5"));
+        w.line("Windows has: 1782:4d00 sprdvcom Ports COM5")
+            .unwrap();
+        assert_eq!(w.seen.port_busy, None);
+        let effects = w
+            .line("serial port COM5 is in use by another program")
+            .unwrap();
+        assert_eq!(effects.len(), 1);
+        // ...and connecting clears it.
+        w.line("connected through Unisoc's driver (COM5, Windows serial I/O)")
+            .unwrap();
+        assert_eq!(w.seen, SpdConnect::default());
         // A new state forgets a libusb error from before.
         let mut w = WindowsWait::default();
         w.line("download mode is connected, but libusb can't open it : LIBUSB_ERROR_ACCESS")

@@ -10,10 +10,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <ctype.h>
-#define INITGUID
 #include <windows.h>
 #include <setupapi.h>
-#include <devguid.h>
 
 struct win_ctx {
     HANDLE port;
@@ -39,13 +37,20 @@ static int contains_ci(const char *hay, const char *needle) {
  * fills port_name, 0 not present, -1 present only on another driver,
  * 2 more than one download-mode device (they share the USB id and
  * can't be told apart, so unlocking must refuse rather than open the
- * first). */
+ * first). Every class is scanned, not just Ports: a WinUSB-bound
+ * download-mode device is in the USBDevice class, and scanning Ports
+ * alone made "present on another driver" unreachable for exactly the
+ * binding this must refuse. A sprdvcom match wins over another-driver
+ * nodes in the same scan (a composite parent on usbccgp beside its
+ * sprdvcom interface is one usable device, not a conflict). */
 static int scan_once(char *port_name, size_t port_len) {
-    HDEVINFO set = SetupDiGetClassDevsA(&GUID_DEVCLASS_PORTS, NULL, NULL,
-                                        DIGCF_PRESENT);
+    HDEVINFO set = SetupDiGetClassDevsA(NULL, "USB", NULL,
+                                        DIGCF_PRESENT | DIGCF_ALLCLASSES);
     SP_DEVINFO_DATA info;
     DWORD idx;
     int other_driver = 0, matches = 0;
+    if (port_len)
+        port_name[0] = '\0';
     if (set == INVALID_HANDLE_VALUE)
         return 0;
     info.cbSize = sizeof(info);
@@ -56,8 +61,7 @@ static int scan_once(char *port_name, size_t port_len) {
                 set, &info, SPDRP_HARDWAREID, NULL, (PBYTE)hwids,
                 sizeof(hwids), NULL))
             continue;
-        if (!contains_ci(hwids, "VID_1782") ||
-            !contains_ci(hwids, "PID_4D00"))
+        if (!contains_ci(hwids, "VID_1782&PID_4D00"))
             continue;
         SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_SERVICE, NULL,
                                           (PBYTE)service, sizeof(service),
@@ -71,9 +75,12 @@ static int scan_once(char *port_name, size_t port_len) {
             key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0,
                                        DIREG_DEV, KEY_READ);
             if (key != INVALID_HANDLE_VALUE) {
-                DWORD len = (DWORD)port_len;
-                RegQueryValueExA(key, "PortName", NULL, NULL,
-                                 (LPBYTE)port_name, &len);
+                DWORD len = (DWORD)port_len, type = 0;
+                if (RegQueryValueExA(key, "PortName", NULL, &type,
+                                     (LPBYTE)port_name, &len) !=
+                        ERROR_SUCCESS ||
+                    type != REG_SZ)
+                    port_name[0] = '\0';
                 RegCloseKey(key);
             }
         }
@@ -90,7 +97,8 @@ static int win_wait_open(void *vctx, int wait_seconds, char *describe,
                          size_t describe_len, unlock_log_fn log,
                          void *log_ctx) {
     struct win_ctx *c = vctx;
-    int waited = 0, reported_other = 0;
+    int waited = 0, reported_other = 0, other_polls = 0;
+    char reported_busy[64] = "";
     for (;;) {
         char port[64] = "", path[80];
         int scan = scan_once(port, sizeof(port));
@@ -128,14 +136,44 @@ static int win_wait_open(void *vctx, int wait_seconds, char *describe,
                          "connected through Unisoc's driver (%s)", port);
                 return 0;
             }
-        } else if (scan == -1 && !reported_other) {
-            reported_other = 1;
-            if (log)
-                log(log_ctx,
-                    "error: capture: download mode uses another driver, "
-                    "not Unisoc's (SPRD U2S Diag); run the installer's "
-                    "driver fix first");
+            /* The exclusive open was refused. Another program holding
+             * the port (a Unisoc tool, a serial terminal, Windows
+             * probing the new COM port) is often transient, so keep
+             * retrying until the wait runs out — but say so once per
+             * port, in the wording the engine classifies, instead of
+             * waiting silently and reporting a missing device. */
+            {
+                DWORD err = GetLastError();
+                if ((err == ERROR_ACCESS_DENIED ||
+                     err == ERROR_SHARING_VIOLATION) &&
+                    strcmp(reported_busy, port) != 0) {
+                    char msg[128];
+                    snprintf(reported_busy, sizeof(reported_busy), "%s",
+                             port);
+                    snprintf(msg, sizeof(msg),
+                             "serial port %s is in use by another program",
+                             port);
+                    if (log)
+                        log(log_ctx, msg);
+                }
+            }
+        } else if (scan == -1) {
+            /* Only once it lasts: mid-enumeration the device can show
+             * on a parent/other binding for a moment before sprdvcom
+             * binds its interface. */
+            if (++other_polls >= 20 && !reported_other) {
+                reported_other = 1;
+                if (log)
+                    log(log_ctx,
+                        "error: capture: download mode uses another driver, "
+                        "not Unisoc's (SPRD U2S Diag); run the installer's "
+                        "driver fix first");
+            }
         }
+        if (scan != -1)
+            other_polls = 0;
+        if (scan != 1)
+            reported_busy[0] = '\0';
         Sleep(250);
         waited += 1; /* quarter-second polls; wait_seconds is a ceiling */
         if (waited >= wait_seconds * 4)

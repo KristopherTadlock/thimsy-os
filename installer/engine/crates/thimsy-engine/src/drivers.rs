@@ -1510,6 +1510,40 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn adb_and_modem_packages_for_other_pids_are_not_a_conflict() {
+        // As enumerated on a machine where flashing was reported to hit
+        // driver conflicts: sprdvcom binds download mode (1782:4d00,
+        // oem119.inf), a WinUSB package binds the Android composite
+        // interfaces (1782:4d01, oem4.inf, no 4d00) and a modem package
+        // binds another 4d01 interface (oem94.inf). The 4d01 packages
+        // cannot bind the 4d00 download-mode device, so neither the
+        // flash check nor the driver fix may flag or remove them.
+        let sprdvcom = "[SPRD.NTamd64]\r\n%USBCOMM_DL% = Serial_Inst, USB\\VID_1782&PID_4D00\r\n%USBCOMM_DIAG% = Serial_Inst, USB\\VID_1782&PID_4D01&MI_01\r\n[Serial_Inst.Services]\r\nAddService=sprdvcom,0x00000002,Serial_Service\r\n";
+        let adb_winusb = "[Devices.NTamd64]\r\n\"ADB\" = USB_Install, USB\\VID_1782&PID_4D01&MI_00\r\n[USB_Install]\r\nInclude = winusb.inf\r\nNeeds = WINUSB.NT\r\n[USB_Install.Services]\r\nInclude = winusb.inf\r\nAddService = WinUSB,0x00000002,WinUSB_ServiceInstall\r\n";
+        let modem = "[Modem.NTamd64]\r\n%MODEM% = Modem_Inst, USB\\VID_1782&PID_4D01&MI_02\r\n[Modem_Inst.Services]\r\nAddService=sprdmdm,0x00000002,Modem_Service\r\n";
+        assert!(inf_is_unisoc_for(sprdvcom, 0x1782, 0x4d00));
+        assert!(!inf_is_winusb_for(adb_winusb, 0x1782, 0x4d00));
+        assert!(!inf_is_unisoc_for(modem, 0x1782, 0x4d00));
+        assert!(!inf_is_winusb_for(modem, 0x1782, 0x4d00));
+        let ids = [(0x1782, 0x4d00)];
+        assert_eq!(
+            classify_spd_infs([sprdvcom, adb_winusb, modem].into_iter(), &ids),
+            SpdDriver::Sprdvcom
+        );
+        let plan = plan_driver_fix(
+            &[
+                ("oem119.inf".into(), sprdvcom.into()),
+                ("oem4.inf".into(), adb_winusb.into()),
+                ("oem94.inf".into(), modem.into()),
+            ],
+            &ids,
+        );
+        assert_eq!(plan.state, SpdDriver::Sprdvcom);
+        assert!(plan.remove.is_empty() && plan.shared.is_empty());
+        assert!(!plan.install && !plan.needed());
+    }
+
+    #[test]
     fn unlock_driver_step_needs_consent_to_fix_conflict_and_winusb() {
         let cat = crate::catalog::Catalog::bundled().unwrap();
         let d = cat.device("anbernic-rg-cube").unwrap();

@@ -465,7 +465,9 @@ Errors while flashing:
   or `no answer through Unisoc's driver (COMn, how)` for each way and then
   `the device didn't answer through Unisoc's driver; connect it again`;
   the engine then shows `enter_download_mode` again, and `spd_dump` tries
-  the next connection. While it waits, it logs what Windows has for any
+  the next connection. A port that couldn't be opened at all is retried
+  instead, without the connect-again prompt. While it waits, it logs
+  what Windows has for any
   Unisoc USB device whenever that changes (`Windows has: 1782:4d00
   sprdvcom Ports COM9`, with `problem N` when Device Manager reports one),
   and says, once per change, when the device has a driver it can't use
@@ -474,13 +476,17 @@ Errors while flashing:
   setting it up) or its port is in use (`serial port COMn is in use by
   another program`, when opening it is refused).
 
-  Errors: a port in use, another driver, or a lasting problem with the
-  driver end the run at once (`device_not_found`, nothing written): a
-  port in use says to close Unisoc's tools; another driver points to
-  Device Manager and the SPRD U2S Diag driver; a problem (`WinUSB
-  USBDevice problem 10`, `no driver USB problem 28`) suggests another USB
-  port. No driver without a problem keeps it waiting, since Windows may
-  still be installing one. When another program holds the WinUSB device
+  Errors: another driver or a lasting problem with the driver ends the
+  run at once (`device_not_found`, nothing written): another driver
+  points to Device Manager and the SPRD U2S Diag driver; a problem
+  (`WinUSB USBDevice problem 10`, `no driver USB problem 28`) suggests
+  another USB port. No driver without a problem keeps it waiting, since
+  Windows may still be installing one. A port in use also keeps it
+  waiting: `spd_dump` retries opening the port every few seconds (the
+  holder is often transient, and the user can close it meanwhile), the
+  engine says so once, and only a port still held when `spd_dump` gives
+  up is the error, saying to close Unisoc's tools. When another program
+  holds the WinUSB device
   (`LIBUSB_ERROR_ACCESS`/`BUSY`), or libusb couldn't open it for another
   reason (`download mode is connected, but libusb can't open it : …`),
   the error says so when `spd_dump` gives up. What `spd_dump` said about
