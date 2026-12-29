@@ -277,6 +277,21 @@ class OvzGameTest(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         self.assertNotIn("drmSetClientCap(k->fd", b, "the game's own descriptor stays legacy until the first show")
 
+    def test_a_run_stopped_by_a_signal_is_not_finished(self):
+        # Ctrl-C after 3 of Z2's 30 seconds printed PASS, and a bare run's 3 seconds became the baseline.
+        main = self.body("int main(int argc, char** argv)")
+        order = [main.index(s) for s in ("while (!g_stop) {", "stopped = g_stop;", "    g_stop = 1;\n",
+                                         "rc = summarise(stopped);")]
+        self.assertEqual(order, sorted(order), "asked before the end of every run sets g_stop")
+        b = self.body("static int summarise(int stopped)")
+        early = b[b.index("if (stopped) {"):]
+        early = early[:early.index("\n    }\n")]
+        self.assertIn("result: NOT FINISHED", early)
+        self.assertIn("return 1;", early)
+        self.assertLess(b.index("printf(\"flip interval:"), b.index("if (stopped) {"), "the numbers are still shown")
+        for later in ("fopen(opt.baseline", "fopen(opt.save", '"PASS"'):
+            self.assertLess(b.index("if (stopped) {"), b.index(later), later)
+
 
 class OvzKmsTest(unittest.TestCase):
     """What a commit must say itself, as a plane keeps its properties when a program ends."""
