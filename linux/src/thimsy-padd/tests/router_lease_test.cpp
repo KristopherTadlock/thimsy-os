@@ -783,14 +783,17 @@ TEST(RouterHoldHome, AKeptAppIsLeftRunning) {
 }
 
 TEST(RouterBackHold, WithNoNanoMenuOverTheGameQuittingItIsWhatBringsNanoBack) {
-    BackDev d;
-    d.host.store[pp::kOverlayPathKey] = "none";
-    d.router->applySettings(10 * kMs);
-    d.back(1, 2000);
-    d.router->tick(5000 * kMs);  // the long press quit it at 2.5 s; the 3 s hold asks nothing more
-    EXPECT_FALSE(d.host.called("set sys.gammaos.nano.go_home=1"));
-    EXPECT_EQ(std::count(d.host.calls.begin(), d.host.calls.end(), "stage close"), 1);
-    EXPECT_FALSE(d.router->intercept());
+    // "" too: a port that has shown nothing yet (the stage clears the key for each game).
+    for (const char* path : {"none", "none no hook within 60 s", ""}) {
+        BackDev d;
+        d.host.store[pp::kOverlayPathKey] = path;
+        d.router->applySettings(10 * kMs);
+        d.back(1, 2000);
+        d.router->tick(5000 * kMs);  // the long press quit it at 2.5 s; the 3 s hold asks nothing more
+        EXPECT_FALSE(d.host.called("set sys.gammaos.nano.go_home=1")) << path;
+        EXPECT_EQ(std::count(d.host.calls.begin(), d.host.calls.end(), "stage close"), 1) << path;
+        EXPECT_FALSE(d.router->intercept()) << path;
+    }
 }
 
 // Keep Running in Background (parity item 19): Back held 3 s over a kept package goes home without the
@@ -1127,6 +1130,82 @@ TEST(RouterLease, ASwitchReadsTheProfilesOncePerGame) {
     EXPECT_EQ(a.host.profileLoads, 3);
 }
 
+// The RG ARC-D, 2026-12-28: Joey64 hung, the player went home, and the quit's "then exit" (10 s) closed the
+// game picked from the home 3.5 s after it started: a switch keeps the stage, and so the launch.
+TEST(RouterLease, AQuitsFallbackNeverClosesTheNextGameOfASwitch) {
+    for (const bool sameDefinition : {true, false}) {
+        SCOPED_TRACE(sameDefinition);
+        Arc a({{pp::kOverlayPathKey, "a"}});
+        a.router->tapConnected(7, 0);
+        HotkeyProfile p;
+        std::string err;
+        ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+            "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+        a.host.profiles.add(p);
+        a.host.haveProfiles = true;
+        a.host.store[pp::kGameDefinitionKey] = "joey64";
+        a.set(pp::kStagePidKey, "100", 5);
+        a.set(pp::kGamePidKey, "200", 10);
+        a.fn(1, 1000);
+        a.router->tick(3000 * kMs);   // held 2 s: the way home, the quit in it
+        a.fn(0, 3100);
+        ASSERT_EQ(a.host.store[pp::kGoHomeKey], "1");
+        ASSERT_FALSE(a.host.called("stage close"));
+        a.set(pp::kGamePidKey, "", 7000);       // the switch: the old game has ended
+        if (!sameDefinition) a.host.store[pp::kGameDefinitionKey] = "ppsspp";
+        a.set(pp::kGamePidKey, "201", 7100);    // the one the player picked
+        a.router->tick(20000 * kMs);
+        EXPECT_FALSE(a.host.called("stage close"));
+    }
+}
+
+// The other window of the same fault: the next game is picked while the hung one is still being closed for it
+// (`close keep`, up to 6 s with its pid there). A `close` then would end the launch before that game starts.
+TEST(RouterLease, AQuitsFallbackLeavesASwitchsCloseAlone) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.router->tapConnected(7, 0);
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+        "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "joey64";
+    a.set(pp::kStagePidKey, "100", 5);
+    a.set(pp::kGamePidKey, "200", 10);
+    a.fn(1, 1000);
+    a.router->tick(3000 * kMs);
+    a.fn(0, 3100);
+    a.host.store[pp::kGameClosingKey] = "1";   // the stage's, from its close to the game's end
+    a.router->tick(13100 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+    a.host.store[pp::kGameClosingKey] = "";
+    a.router->tick(14000 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));   // dropped, not put off
+}
+
+TEST(RouterLease, AQuitsFallbackStillClosesTheGameItWasAskedFor) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    a.router->tapConnected(7, 0);
+    HotkeyProfile p;
+    std::string err;
+    ASSERT_TRUE(parseHotkeyProfile(R"({"id": "joey64", "actions": {
+        "quit": {"driver": "key", "key": "F8", "then": "exit", "timeout_ms": 10000}}})", &p, &err)) << err;
+    a.host.profiles.add(p);
+    a.host.haveProfiles = true;
+    a.host.store[pp::kGameDefinitionKey] = "joey64";
+    a.set(pp::kStagePidKey, "100", 5);
+    a.fn(1, 1000);
+    a.router->tick(3000 * kMs);
+    a.fn(0, 3100);
+    a.set(pp::kGamePidKey, "200", 3200);   // the launch's first pid ends nothing
+    a.set(pp::kSwapKey, "1", 3300);
+    a.router->tick(12900 * kMs);
+    EXPECT_FALSE(a.host.called("stage close"));
+    a.router->tick(13100 * kMs);
+    EXPECT_TRUE(a.host.called("stage close"));
+}
+
 // ---- a switch to another game of the same emulator: the same stage, the same definition ----
 
 namespace {
@@ -1192,8 +1271,8 @@ TEST(RouterSwitch, AnExitDueWhileTheOldGameStillSavesDoesNotEndTheSwitch) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     a.host.store[pp::kGamePidKey] = "200";
     quitWithItsKey(&a);
-    EXPECT_STREQ(kGameClosingKey, "sys.thimsy.game.closing");   // the stage's kKeyGameClosing
-    a.host.store[kGameClosingKey] = "1";   // its "close keep"
+    EXPECT_STREQ(pp::kGameClosingKey, "sys.thimsy.game.closing");   // the stage's kKeyGameClosing
+    a.host.store[pp::kGameClosingKey] = "1";   // its "close keep"
     a.router->tick(13000 * kMs);
     EXPECT_FALSE(a.host.called("stage close"));
 }
@@ -1211,7 +1290,7 @@ TEST(RouterSwitch, AQuitHeldWhileTheOldGameClosesEndsTheSwitchAtOnce) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     a.host.store[pp::kGamePidKey] = "200";
     quitWithItsKey(&a);
-    a.host.store[kGameClosingKey] = "1";
+    a.host.store[pp::kGameClosingKey] = "1";
     a.fn(1, 6000);
     a.router->tick(8000 * kMs);
     EXPECT_TRUE(a.host.called("stage close"));
@@ -1340,4 +1419,104 @@ TEST(RouterStart, APadThereBeforeThimsyGamepadJoinsItWithoutAPress) {
     EXPECT_TRUE(l1Calls(host).empty());  // held since before: neither its press nor its release
     l1(1, 40);
     EXPECT_EQ(l1Calls(host), kL1Down);
+}
+
+// ---- the ARC's A, B, X and Y by their print (CU-ARCD-LABELS-1) ----
+
+namespace {
+
+// What a button gives the game now; printed A is BTN_EAST and X BTN_NORTH.
+std::string gives(Arc* a, uint16_t code, int64_t ms) {
+    a->host.padBatches.clear();
+    a->key(a->buttons, code, 1, ms);
+    std::string got;
+    for (const auto& batch : a->host.padBatches) {
+        for (const OutEvent& e : batch) {
+            if (e.dev == Dev::Pad && e.type == EV_KEY && e.value == 1) got += eventCodeName(e.type, e.code);
+        }
+    }
+    a->key(a->buttons, code, 0, ms + 1);
+    return got;
+}
+std::string printedA(Arc* a, int64_t ms) { return gives(a, BTN_EAST, ms); }
+std::string printedX(Arc* a, int64_t ms) { return gives(a, BTN_NORTH, ms); }
+// As the session writes a launch's keys: the kind before the pids.
+void launch(Arc* a, const std::string& definition, const std::string& kind, const std::string& pid, int64_t ms) {
+    a->set(pp::kGameDefinitionKey, definition, ms);
+    a->set(pp::kGameKindKey, kind, ms);
+    a->set(pp::kStagePidKey, "100", ms);
+    a->set(pp::kGamePidKey, pid, ms);
+}
+
+}  // namespace
+
+TEST(RouterPrinted, TheProgramInFrontDecides) {
+    Arc a;
+    EXPECT_EQ(printedA(&a, 1), "BTN_EAST");  // Nano's home
+    a.set(pp::kGameKindKey, "standalone", 3);
+    EXPECT_EQ(printedA(&a, 4), "BTN_EAST");  // nothing runs yet
+    launch(&a, "retroarch", "retroarch", "200", 10);
+    EXPECT_EQ(printedA(&a, 11), "BTN_EAST");
+    // A switch of game under the same stage.
+    a.set(pp::kGamePidKey, "", 20);
+    a.set(pp::kGameDefinitionKey, "ppsspp", 21);
+    a.set(pp::kGameKindKey, "standalone", 21);
+    a.set(pp::kGamePidKey, "201", 22);
+    EXPECT_EQ(printedA(&a, 23), "BTN_SOUTH");
+    launch(&a, "cog", "app", "202", 30);
+    EXPECT_EQ(printedA(&a, 31), "BTN_SOUTH");
+    launch(&a, "portmaster", "port", "203", 40);
+    EXPECT_EQ(printedA(&a, 41), "BTN_SOUTH");
+    // Its end, as the session clears its keys: the pids first.
+    a.set(pp::kStagePidKey, "", 50);
+    a.set(pp::kGamePidKey, "", 51);
+    EXPECT_EQ(printedA(&a, 52), "BTN_EAST");
+}
+
+// Joey64 has 307 (BTN_NORTH) as X by itself: only A and B are exchanged for it.
+TEST(RouterPrinted, Joey64sXAndYAreByPrintAsTheyCome) {
+    Arc a;
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    EXPECT_EQ(printedX(&a, 2), "BTN_WEST");
+    launch(&a, "joey64", "standalone", "201", 10);
+    EXPECT_EQ(printedA(&a, 11), "BTN_SOUTH");
+    EXPECT_EQ(printedX(&a, 13), "BTN_NORTH");
+    launch(&a, "flycast", "standalone", "202", 40);
+    EXPECT_EQ(printedX(&a, 41), "BTN_WEST");
+}
+
+TEST(RouterPrinted, AButtonHeldAsAProgramEndsIsNoPressForTheHome) {
+    Arc a;
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    a.key(a.buttons, BTN_EAST, 1, 10);
+    EXPECT_TRUE(a.host.called("pad BTN_SOUTH 1"));
+    a.host.calls.clear();
+    a.set(pp::kStagePidKey, "", 20);
+    a.set(pp::kGamePidKey, "", 21);
+    EXPECT_TRUE(a.host.called("pad BTN_SOUTH 0"));
+    a.key(a.buttons, BTN_EAST, 0, 30);
+    EXPECT_FALSE(a.host.called("pad BTN_EAST 1"));
+}
+
+TEST(RouterPrinted, AParkedProgramThatComesBackHasItsOwn) {
+    Arc a({{pp::kKeepRunningKey, "1"}});
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    a.set(pp::kStagePidKey, "", 10);
+    a.set(pp::kGamePidKey, "", 10);
+    a.set(pp::kGameKindKey, "", 10);
+    EXPECT_EQ(printedA(&a, 11), "BTN_EAST");
+    launch(&a, "ppsspp", "standalone", "200", 20);
+    EXPECT_EQ(printedA(&a, 21), "BTN_SOUTH");
+}
+
+TEST(RouterPrinted, TheMenuOverAProgramReadsTheButtonsAsBefore) {
+    Arc a;
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 5 * kMs));
+    a.host.calls.clear();
+    a.key(a.buttons, BTN_EAST, 1, 10);
+    EXPECT_TRUE(a.host.called("tap BTN_EAST 1"));
+    a.key(a.buttons, BTN_EAST, 0, 11);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 20 * kMs));
+    EXPECT_EQ(printedA(&a, 30), "BTN_SOUTH");
 }

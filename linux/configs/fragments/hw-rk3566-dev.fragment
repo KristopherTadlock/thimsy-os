@@ -1,5 +1,8 @@
-# The RK3566 test card's kernel options (thimsy_rk3566_hw_dev), after the
-# release pack's fragments. The value is generated/rk3566/defconfig.fragment's
-# with one file more; test_defconfig.py fails when the two drift apart.
+# The RK3566 test card's kernel and U-Boot options (thimsy_rk3566_hw_dev), after
+# the release pack's fragments. The values are generated/rk3566/defconfig.fragment's
+# and hw-rk3566.fragment's with one file more each; test_defconfig.py fails when
+# they drift apart.
 # override: a test card's kernel also has the sleep debugging options
 BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/linux.d $(BR2_EXTERNAL_THIMSY_PATH)/generated/rk3566/linux-firmware.fragment $(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/linux-dev.fragment"
+# override: a test card's U-Boot can leave out single steps of the faster start
+BR2_TARGET_UBOOT_CONFIG_FRAGMENT_FILES="$(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/uboot/uboot.fragment $(BR2_EXTERNAL_THIMSY_PATH)/board/rk3566/uboot/uboot-dev.fragment"

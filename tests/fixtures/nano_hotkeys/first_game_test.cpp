@@ -318,7 +318,8 @@ TEST(FirstGame, WatermelonDsNoMarkNoControls) {
 TEST(FirstGame, SeedlessDsFromNothing) {
     // Just installed or its data cleared: keymap.xml as SeedlessDS's first game writes it
     // (_KeyMapVer 2, KeyMap.migrate: an older or missing version erases the k_ keys, never the s_
-    // shortcuts) plus Fast Forward, Quick Save and Quick Load; its display settings too.
+    // shortcuts) plus Fast Forward, Quick Save and Quick Load, and L3 and R3 for the screens
+    // (CU-ARCD-21); its display settings too.
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
     runProfile("seedlessds", app);
@@ -328,6 +329,8 @@ TEST(FirstGame, SeedlessDsFromNothing) {
                   "    <int name=\"s_1\" value=\"136\" />\n"
                   "    <int name=\"s_2\" value=\"132\" />\n"
                   "    <int name=\"s_3\" value=\"134\" />\n"
+                  "    <int name=\"s_4\" value=\"106\" />\n"
+                  "    <int name=\"s_5\" value=\"107\" />\n"
                   "</map>\n",
               slurp(app + "/shared_prefs/keymap.xml"));
     EXPECT_NE(std::string::npos, slurp(app + "/shared_prefs/seedless_config.xml").find("_DsKeepRatio"));
@@ -350,6 +353,8 @@ TEST(FirstGame, SeedlessDsVersion2Keymap) {
                   "    <int name=\"s_1\" value=\"136\" />\n"
                   "    <int name=\"s_2\" value=\"132\" />\n"
                   "    <int name=\"s_3\" value=\"134\" />\n"
+                  "    <int name=\"s_4\" value=\"106\" />\n"
+                  "    <int name=\"s_5\" value=\"107\" />\n"
                   "</map>\n",
               slurp(app + "/shared_prefs/keymap.xml"));
 }
@@ -367,11 +372,11 @@ TEST(FirstGame, SeedlessDsUsersBindsStay) {
                              "    <int name=\"k_4\" value=\"136\" />\n"
                              "    <int name=\"s_2\" value=\"99\" />\n"
                              "    <int name=\"s_4\" value=\"134\" />\n"
-                             "    <int name=\"p1_s_1\" value=\"132\" />\n"
-                             "</map>\n";
-    spit(app + "/shared_prefs/keymap.xml", mine);
+                             "    <int name=\"p1_s_1\" value=\"132\" />\n";
+    spit(app + "/shared_prefs/keymap.xml", mine + "</map>\n");
     runProfile("seedlessds", app);
-    EXPECT_EQ(mine, slurp(app + "/shared_prefs/keymap.xml"));
+    // R3 was free: it swaps the two layouts (s_5).
+    EXPECT_EQ(mine + "    <int name=\"s_5\" value=\"107\" />\n</map>\n", slurp(app + "/shared_prefs/keymap.xml"));
     // Another key map profile's shortcut (p1_) is not the first profile's: it does not block.
     const std::string other = std::string(kHead) +
                               "<map>\n"
@@ -641,15 +646,47 @@ TEST(FirstGame, LaunchOfAKeptAppTouchesNothing) {
     EXPECT_EQ("com.armsx2 5000000", testProperties()[nanohotkeys::kLaunchMarkProp]);   // still marked
 }
 
+// CU-DS-SIDE-DEFAULT: the launch step writes SeedlessDS's screens after the rules, so the rules run once
+// more when it moved them (nanodsl::beforeLaunch): L3 and R3 are off for this very game, and back with a
+// layout of the app's own.
+TEST(FirstGame, LaunchOfSeedlessDsFollowsItsLayout) {
+    Launch l({"com.seedlessds.app"});
+    ASSERT_TRUE(!l.root.empty());
+    l.in.state = [&l] {
+        nanohotkeys::ProvisionState s;
+        s.sidecar = l.root + "/owned";
+        return s;
+    };
+    const std::string dir = l.root + "/com.seedlessds.app/shared_prefs";
+    auto bound = [&dir] {
+        const std::string keys = slurp(dir + "/keymap.xml");
+        return (keys.find("name=\"s_4\"") != std::string::npos ? 1 : 0) + (keys.find("name=\"s_5\"") != std::string::npos ? 1 : 0);
+    };
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("com.seedlessds.app"));   // no layout yet: the app's own
+    EXPECT_EQ(2, bound());
+    const std::string moved = std::string(kHead) + "<map>\n    <float name=\"top_scale\" value=\"2.0\" />\n</map>\n";
+    spit(dir + "/ctrl_layout.xml", moved);
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("com.seedlessds.app"));
+    EXPECT_EQ(0, bound());
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("com.seedlessds.app"));   // the next game: still off
+    EXPECT_EQ(0, bound());
+    spit(dir + "/ctrl_layout.xml", std::string(kHead) + "<map>\n    <float name=\"top_scale\" value=\"1.0\" />\n</map>\n");
+    EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("com.seedlessds.app"));
+    EXPECT_EQ(2, bound());
+}
+
 TEST(FirstGame, LaunchWithHotkeysOffRunsOnlyAlwaysRules) {
-    // Universal Hotkeys off: SeedlessDS gets its trigger setting (marked "always"), no hotkeys.
+    // Universal Hotkeys off: SeedlessDS gets its trigger setting and L3 and R3 (marked "always"), no hotkeys.
     Launch l({"com.seedlessds.app"});
     ASSERT_TRUE(!l.root.empty());
     l.in.hotkeysOn = false;
     ASSERT_EQ(0, mkdir((l.root + "/com.seedlessds.app/shared_prefs").c_str(), 0771));
     spit(l.root + "/com.seedlessds.app/shared_prefs/seedless_config.xml", std::string(kHead) + "<map>\n</map>\n");
     EXPECT_EQ(nanohotkeys::LaunchRun::kDone, l.run("com.seedlessds.app"));
-    EXPECT_FALSE(exists(l.root + "/com.seedlessds.app/shared_prefs/keymap.xml"));
+    const std::string keys = slurp(l.root + "/com.seedlessds.app/shared_prefs/keymap.xml");
+    EXPECT_NE(std::string::npos, keys.find("<int name=\"s_4\" value=\"106\" />"));
+    EXPECT_NE(std::string::npos, keys.find("<int name=\"s_5\" value=\"107\" />"));
+    for (const char* hotkey : {"s_1", "s_2", "s_3"}) EXPECT_EQ(std::string::npos, keys.find(hotkey)) << hotkey;
     const std::string cfg = slurp(l.root + "/com.seedlessds.app/shared_prefs/seedless_config.xml");
     EXPECT_NE(std::string::npos, cfg.find("_AnalogTriggers"));
     EXPECT_EQ(std::string::npos, cfg.find("_DsKeepRatio"));

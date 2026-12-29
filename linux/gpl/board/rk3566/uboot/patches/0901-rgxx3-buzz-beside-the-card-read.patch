@@ -1,0 +1,175 @@
+SPDX-License-Identifier: GPL-2.0+
+Thimsy-Provenance: written for Thimsy (step CU-BOOT-1500, boot plan step 2b, 2026-12-28) against U-Boot 2026.10; switched by CONFIG_RGXX3_BUZZ_IN_BACKGROUND in linux/board/rk3566/uboot/uboot.fragment (off: the board waits 200 ms, as mainline does)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] board: rgxx3: let the start buzz run beside the card read
+
+startup_buzz() switched the motor on, waited 200 ms doing nothing and
+switched it off, before the card was touched. It now switches the motor
+on and returns, and a cyclic function switches it off 200 ms later while
+U-Boot reads the card.
+
+Cyclic functions run from schedule(), so two places that may wait long
+without it now call it: dw_mmc's wait for a transfer (the kernel is one
+transfer of about half a second) and for a busy card. The SPL has no
+cyclic functions (SPL_CYCLIC), and there schedule() is an empty inline
+function: its code does not change.
+
+The motor also stops, whatever the time, when
+- bootm starts: unpacking the kernel calls no schedule();
+- Linux takes over (board_quiesce_devices());
+- U-Boot gives up in hang(), through show_boot_progress().
+A script that ends early (no card, no boot partition, a read error)
+leaves U-Boot at its prompt, which calls schedule() while it waits for a
+key. The Powkiddy boards have no console: there getchar() returns at
+once, so the prompt's own loop calls schedule() too. "poweroff" and
+"reset" wait 100 ms with udelay(), which calls it as well.
+
+---
+diff --git a/board/anbernic/rgxx3_rk3566/Kconfig b/board/anbernic/rgxx3_rk3566/Kconfig
+--- a/board/anbernic/rgxx3_rk3566/Kconfig
++++ b/board/anbernic/rgxx3_rk3566/Kconfig
+@@ -9,4 +9,13 @@
+ config SYS_CONFIG_NAME
+ 	default "anbernic-rgxx3-rk3566"
+ 
++config RGXX3_BUZZ_IN_BACKGROUND
++	bool "Do not wait for the start buzz to end"
++	depends on DM_PWM && CYCLIC && BOOTSTAGE
++	select SHOW_BOOT_PROGRESS
++	help
++	  U-Boot runs the rumble motor for 200 ms to show that the device
++	  has started. With this option it reads the card meanwhile, and a
++	  cyclic function stops the motor. Without it, it waits.
++
+ endif
+diff --git a/board/anbernic/rgxx3_rk3566/rgxx3-rk3566.c b/board/anbernic/rgxx3_rk3566/rgxx3-rk3566.c
+--- a/board/anbernic/rgxx3_rk3566/rgxx3-rk3566.c
++++ b/board/anbernic/rgxx3_rk3566/rgxx3-rk3566.c
+@@ -5,6 +5,9 @@
+ 
+ #include <abuf.h>
+ #include <adc.h>
++#include <bootm.h>
++#include <bootstage.h>
++#include <cyclic.h>
+ #include <asm/io.h>
+ #include <display.h>
+ #include <dm.h>
+@@ -18,6 +21,7 @@
+ #include <panel.h>
+ #include <pwm.h>
+ #include <stdlib.h>
++#include <time.h>
+ #include <video_bridge.h>
+ 
+ DECLARE_GLOBAL_DATA_PTR;
+@@ -215,6 +219,51 @@
+ 	       (GPIO0_BASE + GPIO_SWPORT_DR_H));
+ }
+ 
++#define STARTUP_BUZZ_MS		200
++
++#if defined(CONFIG_RGXX3_BUZZ_IN_BACKGROUND) && !defined(CONFIG_XPL_BUILD)
++static struct udevice *buzz_pwm;	/* set while the motor runs */
++static struct cyclic_info buzz_cyclic;
++static ulong buzz_start;
++
++static void startup_buzz_stop(void)
++{
++	if (!buzz_pwm)
++		return;
++
++	pwm_set_enable(buzz_pwm, 0, 0);
++	buzz_pwm = NULL;
++	cyclic_unregister(&buzz_cyclic);
++}
++
++static void startup_buzz_poll(struct cyclic_info *c)
++{
++	if (get_timer(buzz_start) >= STARTUP_BUZZ_MS)
++		startup_buzz_stop();
++}
++
++/* Linux takes over */
++void board_quiesce_devices(void)
++{
++	startup_buzz_stop();
++}
++
++/*
++ * No schedule() runs while the kernel is unpacked, nor in hang(): the motor
++ * stops before both, however short it ran.
++ */
++void show_boot_progress(int val)
++{
++	/* Before relocation there is no .bss, and no buzz either */
++	if (!(gd->flags & GD_FLG_RELOC))
++		return;
++
++	if (val == BOOTSTAGE_ID_BOOTM_START ||
++	    val == -BOOTSTAGE_ID_NEED_RESET)
++		startup_buzz_stop();
++}
++#endif
++
+ /*
+  * Buzz the buzzer so the user knows something is going on. Make it
+  * optional in case PWM is disabled or if CONFIG_DM_PWM is not
+@@ -235,8 +284,15 @@
+ 		return;
+ 
+ 	pwm_set_enable(dev, 0, 1);
+-	mdelay(200);
++
++#if defined(CONFIG_RGXX3_BUZZ_IN_BACKGROUND) && !defined(CONFIG_XPL_BUILD)
++	buzz_pwm = dev;
++	buzz_start = get_timer(0);
++	cyclic_register(&buzz_cyclic, startup_buzz_poll, 5000, "startup_buzz");
++#else
++	mdelay(STARTUP_BUZZ_MS);
+ 	pwm_set_enable(dev, 0, 0);
++#endif
+ }
+ 
+ /*
+diff --git a/common/cli_readline.c b/common/cli_readline.c
+--- a/common/cli_readline.c
++++ b/common/cli_readline.c
+@@ -474,6 +474,8 @@
+ 		ichar = cli_ch_process(cch, 0);
+ 
+ 		if (!ichar) {
++			/* getchar() does not wait on a board without a console */
++			schedule();
+ 			if (bootretry_tstc_timeout())
+ 				return -2;	/* timed out */
+ 			if (first && timeout) {
+diff --git a/drivers/mmc/dw_mmc.c b/drivers/mmc/dw_mmc.c
+--- a/drivers/mmc/dw_mmc.c
++++ b/drivers/mmc/dw_mmc.c
+@@ -17,6 +17,7 @@
+ #include <asm/cache.h>
+ #include <linux/delay.h>
+ #include <power/regulator.h>
++#include <u-boot/schedule.h>
+ 
+ #define PAGE_SIZE 4096
+ 
+@@ -298,6 +299,8 @@
+ 			ret = -ETIMEDOUT;
+ 			break;
+ 		}
++
++		schedule();
+ 	}
+ 
+ 	dwmci_writel(host, DWMCI_RINTSTS, mask);
+@@ -356,6 +359,8 @@
+ 			      __func__);
+ 			break;
+ 		}
++
++		schedule();
+ 	}
+ }
+ 

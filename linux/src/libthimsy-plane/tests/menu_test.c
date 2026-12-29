@@ -51,6 +51,9 @@ static void test_proto(void) {
           "pause");
     CHECK(!parse("pause maybe", &m) && !parse("pause", &m), "pause needs on or off");
     CHECK(parse("heartbeat", &m) && m.kind == TP_MSG_HEARTBEAT, "heartbeat");
+    CHECK(parse("keep on", &m) && m.kind == TP_MSG_KEEP_ON && parse("keep off\n", &m) && m.kind == TP_MSG_KEEP_OFF &&
+              !parse("keep", &m) && !parse("keep it", &m) && !parse("keep on on", &m),
+          "keep");
     CHECK(!parse("show me", &m), "show takes no words");
     CHECK(!parse("", &m) && !parse("\n", &m), "empty");
     CHECK(!parse("frobnicate 1", &m), "an unknown verb is ignored");

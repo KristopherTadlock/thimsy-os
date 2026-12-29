@@ -687,13 +687,15 @@ class Recipe(unittest.TestCase):
 
 
 class ThimsyShaders(unittest.TestCase):
-    """SYNC56 (owner54-6, CU-SYNC56-7): Thimsy's sharp-bilinear-simple, the files Android ships
+    """SYNC56 (owner54-6, CU-SYNC56-7), CU-BORDER-DEFAULT: Thimsy's border shader, the default, and
+    sharp-bilinear-simple, the one before, the files Android ships
     (mods/shaders/thimsy, mods/54-shaders.sh), packed by build.sh and installed by the recipe in
     shaders_glsl/thimsy (shaders_slang/thimsy with the slang half), where the hotkey profiles' Linux
     rules name them."""
 
     SRC = REPO / "mods" / "shaders" / "thimsy"
-    GLSLP = "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp"
+    GLSLP = "/usr/share/retroarch/shaders/shaders_glsl/thimsy/thimsy-border.glslp"
+    NAMES = ("thimsy-border", "sharp-bilinear-simple")
 
     def setUp(self):
         self.mk = read(RECIPE / "retroarch.mk")
@@ -705,25 +707,27 @@ class ThimsyShaders(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1),
                          "$(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/emulator-shaders-$(THIMSY_GIT_SHA).tar.gz")
-        # Android installs the same four files from the same folder.
+        # Android installs the same files from the same folder.
         android = read(REPO / "mods" / "54-shaders.sh")
         self.assertIn('SRC="$MODS/shaders/thimsy"', android)
-        for f in ("sharp-bilinear-simple.glslp", "sharp-bilinear-simple.slangp",
-                  "shaders/sharp-bilinear-simple.glsl", "shaders/sharp-bilinear-simple.slang"):
+        for f in [f % n for n in self.NAMES for f in ("%s.glslp", "%s.slangp", "shaders/%s.glsl",
+                                                      "shaders/%s.slang")]:
             self.assertTrue((self.SRC / f).is_file(), f)
             self.assertIn(f, android)
 
     def test_recipe_installs_both_halves(self):
         glsl = re.search(r"(?ms)^define RETROARCH_INSTALL_THIMSY_SHADERS\n(.*?)^endef", self.mk).group(1)
         self.assertIn("$(RETROARCH_SHADERS_TARBALL)", glsl)
-        self.assertIn("$(@D)/thimsy-shaders/sharp-bilinear-simple.glslp \\\n"
-                      "\t\t$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/sharp-bilinear-simple.glslp", glsl)
-        self.assertIn("$(@D)/thimsy-shaders/shaders/sharp-bilinear-simple.glsl \\\n"
-                      "\t\t$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/shaders/sharp-bilinear-simple.glsl", glsl)
+        for n in self.NAMES:
+            self.assertIn("$(@D)/thimsy-shaders/%s.glslp \\\n"
+                          "\t\t$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/%s.glslp" % (n, n), glsl)
+            self.assertIn("$(@D)/thimsy-shaders/shaders/%s.glsl \\\n"
+                          "\t\t$(RETROARCH_SHADER_DIR)/shaders_glsl/thimsy/shaders/%s.glsl" % (n, n), glsl)
         slang = re.search(r"(?ms)^ifeq \(\$\(BR2_PACKAGE_RETROARCH_SLANG\),y\)\n"
                           r"define RETROARCH_INSTALL_THIMSY_SLANG_SHADERS\n(.*?)^endef", self.mk).group(1)
-        self.assertIn("shaders_slang/thimsy/sharp-bilinear-simple.slangp", slang)
-        self.assertIn("shaders_slang/thimsy/shaders/sharp-bilinear-simple.slang", slang)
+        for n in self.NAMES:
+            self.assertIn("shaders_slang/thimsy/%s.slangp" % n, slang)
+            self.assertIn("shaders_slang/thimsy/shaders/%s.slang" % n, slang)
         install = re.search(r"(?ms)^define RETROARCH_INSTALL_TARGET_CMDS\n(.*?)^endef", self.mk).group(1)
         # After the shader sets (which empty their folders first).
         self.assertLess(install.index("RETROARCH_INSTALL_SHADER_SET,$(RETROARCH_GLSL_SHADERS)"),
@@ -731,11 +735,12 @@ class ThimsyShaders(unittest.TestCase):
         self.assertIn("$(RETROARCH_INSTALL_THIMSY_SLANG_SHADERS)", install)
 
     def test_the_preset_names_the_shader_beside_it(self):
-        p = preset(self.SRC / "sharp-bilinear-simple.glslp")
-        self.assertEqual(p["shaders"], "1")
-        self.assertEqual(p["shader0"], "shaders/sharp-bilinear-simple.glsl")
-        self.assertTrue((self.SRC / p["shader0"]).is_file())
-        self.assertEqual(p["filter_linear0"], "true")
+        for n in self.NAMES:
+            p = preset(self.SRC / (n + ".glslp"))
+            self.assertEqual(p["shaders"], "1")
+            self.assertEqual(p["shader0"], "shaders/%s.glsl" % n)
+            self.assertTrue((self.SRC / p["shader0"]).is_file())
+            self.assertEqual(p["filter_linear0"], "true")
 
     def test_the_overlay_rules_name_the_installed_preset(self):
         overlay = json.loads(read(REPO / "mods" / "hotkeys" / "linux" / "retroarch.json"))

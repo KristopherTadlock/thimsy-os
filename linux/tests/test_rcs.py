@@ -463,7 +463,8 @@ exec "%s" -I -S "%s" "$@"
             return []
         root = posix(self.root)
         out = []
-        for line in self.log.read_text(encoding="utf-8").split("\n"):
+        # A line without its end yet is one a background script is still writing: not a call so far.
+        for line in self.log.read_text(encoding="utf-8").split("\n")[:-1]:
             if not line:
                 continue
             f = line.split("\t")
@@ -765,6 +766,55 @@ class TestS00Base(WorldCase):
         bd = self.bootdisk()
         self.assertEqual((bd["BOOT_DISK"], bd["ROOT_PART"], bd["DATA_PART"], bd["BOOT_HOW"],
                           bd["BOOT_EMMC"]), ("mmcblk1", "mmcblk1p3", "mmcblk1p4", "mountinfo", "0"))
+
+    def read_ahead_fake(self) -> None:
+        # It runs beside the scripts, so it notes its arguments outside the calls' order.
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\nprintf "%s\\n" "$@" > "$THIMSY_ROOT/ra.new"\n'
+                 'mv "$THIMSY_ROOT/ra.new" "$THIMSY_ROOT/ra"\n')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+
+    def test_the_read_ahead_starts_before_anything_else(self) -> None:
+        # BOOT-1500: with the card's own list, until the menu shows, and in the background.
+        self.read_ahead_fake()
+        self.w.write("usr/share/thimsy/readahead.list", "0 0 /usr/bin/thimsy-nano\n")
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")
+        for _ in range(100):
+            if (self.w.root / "ra").exists():
+                break
+            time.sleep(0.05)
+        root = posix(self.w.root)
+        self.assertEqual(self.w.read("ra").splitlines(),
+                         ["--root", root, "--until", root + "/run/thimsy/props/sys.thimsy.nano.menu_shown",
+                          "--report", root + "/run/thimsy/boot", root + "/usr/share/thimsy/readahead.list"])
+        script = (self.w.root / INITD / "S00base").read_text(encoding="utf-8")
+        steps = [x.split("#")[0].strip() for x in script.partition("\nstart)\n")[2].splitlines()]
+        self.assertEqual(steps[:2], ["read_ahead", "mount_base"])
+
+    def test_a_card_without_the_read_ahead_starts_as_before(self) -> None:
+        self.read_ahead_fake()
+        self.w.mounted_root("179:19")
+        self.w.run(INITD + "/S00base", "start")     # no list
+        self.assertFalse((self.w.root / "ra").exists())
+        self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
+        self.w.reboot()
+        (self.w.bin / "thimsy-readahead").unlink()  # a list, and no program
+        self.w.write("usr/share/thimsy/readahead.list", "0 0 /usr/bin/thimsy-nano\n")
+        r = self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(r.stderr, b"")
+        self.assertTrue((self.w.root / "run/thimsy/boot/s00-done").exists())
+
+    def test_the_start_has_the_quick_rcu(self) -> None:
+        # BOOT-1500: on from S00base (the session's boot_end_test has its end), and a kernel without it.
+        self.w.mounted_root("179:19")
+        self.w.write("sys/kernel/rcu_expedited", "0\n")
+        self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(self.w.read("sys/kernel/rcu_expedited"), "1\n")
+        self.w.reboot()
+        (self.w.root / "sys/kernel/rcu_expedited").unlink()
+        r = self.w.run(INITD + "/S00base", "start")
+        self.assertEqual(r.stderr, b"")
+        self.assertFalse((self.w.root / "sys/kernel/rcu_expedited").exists())
 
     def test_base_mounts(self) -> None:
         self.w.mounted_root("179:19")
@@ -2340,6 +2390,127 @@ class TestS04Board(WorldCase):
         self.assertTrue(self.result().startswith("wrong: this device has an eMMC"))
 
 
+# --- D61ports: PortMaster's game (CU-PM-READY-3) ---------------------------------------------
+
+class TestD61(WorldCase):
+    D61 = INITD + "/deferred/D61ports"
+    PORTS = "storage/ports"
+    STAMP = "storage/.config/thimsy/root/ports-game"
+
+    def setUp(self) -> None:
+        super().setUp()
+        for d in ("run/thimsy/log", "run/thimsy/props", "storage/.config/thimsy/root", self.PORTS,
+                  "usr/share/thimsy/portmaster/seed/ports"):
+            (self.w.root / d).mkdir(parents=True, exist_ok=True)
+        # In python3's place: logs its call, and does what seed.py leaves behind.
+        write_lf(self.w.bin / "python3", """#!/bin/sh
+echo "$*" >> "$THIMSY_ROOT/python.log"
+[ -z "${THIMSY_FAKE_NO_ROOM:-}" ] || exit 3
+: > "$5/.thimsy-game"
+""")
+        os.chmod(str(self.w.bin / "python3"), 0o755)
+        self.drives("mounted")
+
+    def drives(self, state: str, done: str = "1") -> None:
+        self.w.write("run/thimsy/props/sys.thimsy.boot.deferred_done", done)
+        self.w.write("run/thimsy/volumes.json",
+                     '{"version": 1, "volumes": [{"id": "AAAA-BBBB", "state": "%s"}]}\n' % state)
+
+    def image(self) -> None:
+        self.w.write("storage/AAAA-BBBB/Thimsy/PortMaster.img", "x")
+
+    def mounted(self) -> None:
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/loop0 /storage/ports ext4 rw 0 0\n")
+
+    def start(self, wait: str = "0", **env: str) -> None:
+        """start, and its work in the background to the end (it keeps no pipe of start's)."""
+        text = '. "$1" start; wait'
+        assert SH is not None
+        subprocess.run(SH + ["-c", text, "sh", posix(self.w.root / self.D61)],
+                       env=self.w._env(dict({"THIMSY_PORTS_WAIT_S": wait}, **env)), check=True, timeout=60)
+
+    def calls(self) -> List[str]:
+        p = self.w.root / "python.log"
+        return p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+
+    def test_installed_once_in_the_plain_folder(self) -> None:
+        self.w.write("storage/.config/thimsy/persist.props", "persist.gammaos.nano.esde.dir=/storage/AAAA-BBBB/ES-DE\n")
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+        call = self.calls()[0].replace(posix(self.w.root), "")
+        self.assertEqual(call, "-I /usr/share/thimsy/portmaster/seed.py game /usr/share/thimsy/portmaster/seed/ports "
+                               "/storage/ports /storage/AAAA-BBBB/ES-DE")
+        self.assertTrue((self.w.root / self.STAMP).is_file())
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_not_again_when_the_folder_moved_into_an_image_that_is_out(self) -> None:
+        self.start()
+        shutil.rmtree(self.w.root / self.PORTS)
+        (self.w.root / self.PORTS).mkdir()
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_power_cut_between_the_two_marks_is_made_good(self) -> None:
+        self.w.write(self.PORTS + "/.thimsy-game", "")
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.assertTrue((self.w.root / self.STAMP).is_file())
+
+    def test_a_mounted_image_gets_it_and_the_plain_folder_stays_unmarked(self) -> None:
+        self.image()
+        self.mounted()
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+        self.assertFalse((self.w.root / self.STAMP).exists())
+
+    def test_an_image_from_another_device_gets_it_too(self) -> None:
+        self.w.write(self.STAMP, "")
+        self.image()
+        self.mounted()
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_an_image_that_does_not_mount_leaves_it_for_the_next_boot(self) -> None:
+        self.image()
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.assertIn("next boot", self.w.boot_log())
+
+    def test_drives_not_known_yet_leave_it_for_the_next_boot(self) -> None:
+        for state, done in (("mounted", "0"), ("checking", "1")):
+            with self.subTest(state=state, done=done):
+                self.drives(state, done)
+                self.start()
+                self.assertEqual(self.calls(), [])
+
+    def test_no_room_is_tried_again(self) -> None:
+        self.start(THIMSY_FAKE_NO_ROOM="1")
+        self.assertFalse((self.w.root / self.STAMP).exists())
+        self.start()
+        self.assertTrue((self.w.root / self.STAMP).is_file())
+
+    def test_an_image_without_portmaster_does_nothing(self) -> None:
+        shutil.rmtree(self.w.root / "usr/share/thimsy/portmaster")
+        self.w.run(self.D61, "start")
+        self.w.run(self.D61, "stop")
+        self.assertEqual(self.calls(), [])
+
+    def test_start_does_not_wait_for_the_copy(self) -> None:
+        # rcD, and with it the session's boot, goes on while the drives are awaited.
+        self.drives("checking")
+        t = time.monotonic()
+        self.w.run(self.D61, "start", env={"THIMSY_PORTS_WAIT_S": "8"})
+        self.assertLess(time.monotonic() - t, 6)
+        self.drives("mounted")      # let it end before the folder goes
+        for _ in range(100):
+            if self.calls():
+                break
+            time.sleep(0.1)
+        self.assertEqual(len(self.calls()), 1)
+        time.sleep(1)
+
+
 # --- D62fwcheck -------------------------------------------------------------------------------
 
 @needs_sh
@@ -2635,6 +2806,20 @@ class TestPropsAndFamily(WorldCase):
         self.wait_for(self.BOOT + "late-modules-done")
         self.assertEqual([m for m in self.modprobes() if m != "panfrost"], ["rtw88_8821cs", "hci_uart"])
 
+    def test_radio_modules_load_at_the_lowest_priority(self) -> None:
+        # BOOT-1500: through thimsy-readahead --run, the GPU's driver as ever; the tests around this one
+        # have no such program, as an older libthimsy, and load them all by themselves.
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho "$1 ${2#"$THIMSY_ROOT"} ${3##*/} $4" >> '
+                                                  '"$THIMSY_ROOT/idle"\nshift 2\nexec "$@"\n')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+        self.w.run(INITD + "/S01props", "start",
+                   env={"THIMSY_FAKE_MODULES": "rtw88_8821cs panfrost hci_uart"})
+        self.w.run(INITD + "/S03modules", "start", env={"THIMSY_FAKE_FAIL": "rtw88_8821cs"})
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertEqual(self.w.read("idle").splitlines(), ["--run /%slate-modules-wanted modprobe %s" % (self.BOOT, m) for m in ("rtw88_8821cs", "hci_uart")])
+        self.assertEqual(sorted(self.modprobes()), ["hci_uart", "panfrost", "rtw88_8821cs"])
+        self.assertIn("modprobe rtw88_8821cs failed", self.w.boot_log())   # its answer still comes back
+
     def test_a_radio_that_does_not_load_is_said(self) -> None:
         self.w.run(INITD + "/S01props", "start",
                    env={"THIMSY_FAKE_MODULES": "panfrost rtw88_8821cs hci_uart"})
@@ -2674,6 +2859,69 @@ class TestPropsAndFamily(WorldCase):
         self.assertEqual([o.split()[0] for o in order], ["D05family", "D20sound", "D30net", "D35bluetooth"])
         self.assertEqual(order[2:], ["D30net", "D35bluetooth"])   # neither was early
         self.assertNotIn("still loading", self.w.boot_log())
+        # What thimsy-readahead --run looks for: the drivers have the usual priority from here on.
+        self.assertTrue((self.w.root / self.BOOT / "late-modules-wanted").exists())
+
+    def menu_world(self, first_frame: str = "1") -> None:
+        # Each deferred script writes its name, and " held" once the menu is there.
+        d = self.w.root / INITD / "deferred"
+        for p in d.glob("D*"):
+            p.unlink()
+        for name in ("D05family", "D10cards", "D15swap", "D20sound", "D30net", "D60firstboot"):
+            write_lf(d / name, '#!/bin/sh\ne=\n[ ! -e "$THIMSY_ROOT/%s" ] || e=" held"\n'
+                               'echo "${0##*/}$e" >> "$THIMSY_ROOT/order"\n' % self.MENU)
+            os.chmod(str(d / name), 0o755)
+        self.w.write("run/thimsy/props/sys.thimsy.nano.first_frame", first_frame)
+        (self.w.root / self.BOOT).mkdir(parents=True, exist_ok=True)
+
+    MENU = "run/thimsy/props/sys.thimsy.nano.menu_shown"
+
+    def test_rcd_holds_what_the_menu_does_not_need(self) -> None:
+        # BOOT-1500: the family's service, the drives and the sound at once, the rest when the menu shows.
+        self.menu_world()
+        order = self.w.root / "order"
+
+        def menu() -> None:   # it shows once the three have run, or never
+            end = time.monotonic() + 25
+            while time.monotonic() < end:
+                if order.exists() and "D20sound" in order.read_text():
+                    time.sleep(0.3)   # for what should have waited to give itself away
+                    self.w.write(self.MENU, "1")
+                    return
+                time.sleep(0.02)
+
+        t = threading.Thread(target=menu)
+        t.start()
+        try:
+            self.w.run(INITD + "/rcD", "start")
+        finally:
+            t.join()
+        self.assertEqual(self.w.read("order").splitlines(),
+                         ["D05family", "D10cards", "D20sound", "D15swap held", "D30net held", "D60firstboot held"])
+        self.assertTrue((self.w.root / self.BOOT / "menu-wait-done").exists())   # boot_times.py's row
+        self.assertTrue((self.w.root / self.BOOT / "deferred-done").exists())
+        self.assertNotIn("no menu", self.w.boot_log())
+
+    def test_rcd_goes_on_when_the_menu_never_shows(self) -> None:
+        self.menu_world()
+        self.w.write("etc/thimsy/init.conf", "THIMSY_MENU_WAIT_S=1\n")
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(self.w.read("order").splitlines(),
+                         ["D05family", "D10cards", "D20sound", "D15swap", "D30net", "D60firstboot"])
+        self.assertIn("no menu after 1 s", self.w.boot_log())
+        self.assertTrue((self.w.root / self.BOOT / "deferred-done").exists())
+
+    def test_rcd_does_not_wait_for_a_menu_that_is_not_coming(self) -> None:
+        # The session's fallback without a first frame (no Nano, a charge screen), and a menu there already.
+        in_order = ["D05family", "D10cards", "D15swap", "D20sound", "D30net", "D60firstboot"]
+        for first, menu in (("0", "0"), ("1", "1")):
+            with self.subTest(first_frame=first, menu_shown=menu):
+                self.menu_world(first)
+                self.w.write(self.MENU, menu)
+                self.w.write("order", "")
+                self.w.run(INITD + "/rcD", "start")
+                self.assertEqual([o.split()[0] for o in self.w.read("order").splitlines()], in_order)
+                self.assertFalse((self.w.root / self.BOOT / "menu-wait-done").exists())   # no wait at all
 
     def test_rcd_does_not_wait_without_radio_modules(self) -> None:
         self.stub_deferred()
@@ -2741,6 +2989,12 @@ class TestPropsAndFamily(WorldCase):
         if table.is_file():
             routes = {r.get("route") for r in json.loads(table.read_text(encoding="utf-8"))["rows"]}
             self.assertLessEqual({"hook:fixedperf-on", "hook:fixedperf-off"}, routes)
+
+    def test_d10cards_says_when_all_is_sent(self) -> None:
+        self.w.standard()
+        self.w.run(INITD + "/deferred/D10cards", "start")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"],
+                         [["set", "sys.thimsy.boot.cards_sent", "1"]])
 
     def test_d10cards_skips_the_emmc(self) -> None:
         self.w.standard()
@@ -3588,6 +3842,16 @@ class RcKMountsTest(WorldCase):
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
                          [["/storage/1234-ABCD"], [seed], ["/storage"]])
 
+    def test_roots_home_goes_before_the_data_partition(self) -> None:
+        # CU-ARCD-24: S00base binds /root to a folder of /storage. While that mount was left, the file
+        # system was never closed, and every start replayed its journal.
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\ntmpfs /run tmpfs rw 0 0\n"
+                     "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p4 /root ext4 rw 0 0\n"
+                     "/dev/mmcblk1p6 /storage/1234-ABCD exfat rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n")
+        self.w.run("etc/init.d/rcK")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [["/storage/1234-ABCD"], ["/root"], ["/storage"]])
+
     def test_the_ports_image_goes_before_its_drive(self) -> None:
         # CU-PORTS-IMAGE: mounted, and a new one that thimsy-session was filling when it was killed.
         fill = "/run/thimsy-ports/image"
@@ -3627,6 +3891,30 @@ class DevLogTest(WorldCase):
         self.assertEqual(sorted(p.name for p in log.iterdir()), ["3", "4", "5", "6", "7", "last"])
         self.assertIn("rcS: done", (log / "7/log/boot.log").read_text(encoding="utf-8"))
         self.assertIn("loglevel=7", (log / "7/state.txt").read_text(encoding="utf-8"))
+
+    def test_starts_that_were_cut_short_do_not_stay_for_ever(self) -> None:
+        # BOOT-1500: the clearing waits for the menu, so a start that ends before it removes nothing.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        for n in ("1", "2", "3", "14", "15"):
+            self.w.write("storage/.bootlog/%s/dmesg.txt" % n, "\n")
+        self.w.write("storage/.bootlog/7x/kept", "\n")   # not a start's
+        self.w.write("storage/.bootlog/last", "18\n")
+        self.once()
+        self.assertEqual(sorted(p.name for p in (self.w.root / "storage/.bootlog").iterdir()),
+                         ["15", "19", "7x", "last"])
+
+    def test_the_kernels_log_is_on_the_card_before_the_wait(self) -> None:
+        # A start that resets while Nano loads: its dmesg is what one wants to see.
+        script = self.SCRIPT.read_text(encoding="utf-8")
+        body, _, tail = script.partition('\ncase ${1:-start} in\n')
+        self.assertTrue(tail)
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("etc/init.d/devlog-test",
+                     body + '\nmenu_wait() { ls "$OUT"; exit 0; }\nrun start\n')
+        os.chmod(self.w.root / "etc/init.d/devlog-test", 0o755)
+        self.assertEqual(self.w.run("etc/init.d/devlog-test").stdout.decode().split(), ["dmesg.txt"])
+        self.assertIn(["/storage/.bootlog/1/dmesg.txt"],
+                      [[a.replace(posix(self.w.root), "") for a in c["args"]] for c in self.w.calls() if c["tool"] == "fsync"])
 
     def test_the_kernel_says_where_a_program_crashed(self) -> None:
         # CU-ARCD-7: also with no data partition, for the serial console and a shell.
@@ -3829,6 +4117,24 @@ class DevLogTest(WorldCase):
         self.assertEqual(sound.count("hw_ptr      : 512"), 2, sound)
         self.assertEqual(sum(1 for c in self.w.calls() if c["tool"] == "amixer"), 2)
 
+    def test_the_copies_wait_for_the_menu_but_not_for_ever(self) -> None:
+        # BOOT-1500: no log copy while Nano loads; a start with a dark screen still leaves its logs.
+        script = self.SCRIPT.read_text(encoding="utf-8")
+        body, _, tail = script.partition('\ncase ${1:-start} in\n')
+        self.assertTrue(tail)
+        self.w.write("etc/init.d/devlog-test", body + "\nMENU_WAIT_S=1\nmenu_wait\necho $i\n")
+        os.chmod(self.w.root / "etc/init.d/devlog-test", 0o755)
+        shown = "run/thimsy/props/sys.thimsy.nano.menu_shown"
+        for text, looks in ((None, "5"), ("0", "5"), ("1", "0")):   # the store writes no newline
+            if text is not None:
+                self.w.write(shown, text)
+            with self.subTest(menu_shown=text):
+                self.assertEqual(self.w.run("etc/init.d/devlog-test").stdout.decode().strip(), looks)
+        run = body.partition("\nrun() {")[2]
+        for later in ("crash_records", "loader_times", "copy_logs\n\t\tfor_windows"):
+            self.assertLess(run.index("menu_wait\n"), run.index(later), later)
+        self.assertLess(run.index("protect_emmc\n\t["), run.index("menu_wait\n"))   # at once, as before
+
     def test_a_crash_record_is_kept_once(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")
         self.w.write("sys/fs/pstore/dmesg-ramoops-0", "Kernel panic\n")
@@ -3840,14 +4146,28 @@ class DevLogTest(WorldCase):
         props = "usr/share/thimsy/persist-defaults.props"
         theme = "persist.gammaos.nano.nav_sounds=0\n"
         for kind, want in (("release", theme),
-                           ("dev", theme + "persist.thimsy.usb.debug=1\n"
-                                           "persist.thimsy.system.screen_off_timeout=-1\n")):
+                           ("dev", theme + "persist.thimsy.usb.debug=1\n")):
             self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=%s\n" % kind)
-            self.w.write(props, theme)
+            # A target an earlier build had left: its Never goes.
+            self.w.write(props, theme + ("persist.thimsy.system.screen_off_timeout=-1\n" if kind == "dev" else ""))
             for _ in range(2):   # the target is built again and again
                 assert SH is not None
                 subprocess.run(SH + [posix(self.DEFAULTS), posix(self.w.root)], check=True)
             self.assertEqual(self.w.read(props), want, kind)
+
+    def test_an_idle_home_sleeps_after_a_minute_as_on_android(self) -> None:
+        # CU-ARCD-SLEEP-11: no image's defaults name a Screen Timeout, so Nano's own holds: 60000 ms, in
+        # the timer and in the row that shows it, in the code both builds share.
+        key = "persist.thimsy.system.screen_off_timeout"
+        named = [p for d in ("board", "package", "configs") for p in (LINUX / d).rglob("*")
+                 if p.is_file() and p.suffix in (".props", ".sh", ".json", ".mk", ".in", "")
+                 and re.search(rb"(?m)^\s*(echo \"?)?" + key.encode() + rb"=", p.read_bytes())]
+        self.assertEqual(named, [])
+        nano = LINUX.parent / "nano"
+        self.assertIn('readSettingValue(SettingSource::kSystem, "screen_off_timeout", "60000")',
+                      (nano / "NanoMenuInput.cpp").read_text(encoding="utf-8"))
+        for name in ("NanoMenuSettingsTree.cpp", "NanoMenuPS3Menu.cpp"):
+            self.assertRegex((nano / name).read_text(encoding="utf-8"), r'"screen_off_timeout", "60000"', name)
 
 
 @needs_sh

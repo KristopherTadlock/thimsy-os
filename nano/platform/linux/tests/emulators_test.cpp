@@ -428,8 +428,24 @@ TEST_F(DefinitionsTest, APortDefinitionBringsThePortMasterPlaylist) {
     EXPECT_EQ(systems[0].package, "emu:portmaster");
     EXPECT_EQ(systems[0].exts, ".sh");
     EXPECT_EQ(systems[0].gamelist, "/roms/ports/gamelist.xml");   // gamelist-merge.py's, beside the ports
+    EXPECT_EQ(systems[0].icon, "");   // the definition names none
     // Safe mode (S-26b) sets ports aside, and the playlist with them.
     EXPECT_TRUE(make({"rk3566", 1024}, true)->platformSystems().empty());
+}
+
+TEST_F(DefinitionsTest, APortWithoutAPictureHasThePortDefinitionsIcon) {
+    const std::string icon = "/usr/share/thimsy/app-icons/portmaster-gui.png";
+    std::string def = kPortsDef;
+    def.insert(def.find("\"systems\""), "\"icon\": \"" + icon + "\", ");
+    define(emudefs::kImageDir, "portmaster", def.c_str());
+    install("/usr/share/thimsy/portmaster/run-port");
+    std::vector<nanoplat::PlatformSystem> systems = make({"rk3566", 1024})->platformSystems();
+    ASSERT_EQ(systems.size(), 1u);
+    EXPECT_EQ(systems[0].icon, "");   // not in this image: Nano's placeholder
+    install(icon);
+    systems = make({"rk3566", 1024})->platformSystems();
+    ASSERT_EQ(systems.size(), 1u);
+    EXPECT_EQ(systems[0].icon, root + icon);
 }
 
 TEST_F(DefinitionsTest, BrowsersListTheRunnableBrowserDefinitions) {
@@ -1585,8 +1601,10 @@ TEST_F(DefinitionsTest, DsLayoutPlacesForSeedlessDs) {
     ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/seedless_config.xml", &text));
     EXPECT_NE(text.find("sharp_bilinear"), std::string::npos);
     EXPECT_NE(text.find("name=\"_RotationMode\" value=\"0\""), std::string::npos) << text;
+    // 640x480: SeedlessDS's own Side by Side Big + Little, no moves (CU-DS-SIDE-DEFAULT).
+    EXPECT_NE(text.find("name=\"_DefaultLayout\" value=\"1\""), std::string::npos) << text;
     ASSERT_TRUE(p.io.read("/storage/.config/seedlessds/shared_prefs/ctrl_layout.xml", &text));
-    EXPECT_NE(text.find("top_scale"), std::string::npos);
+    EXPECT_NE(text.find("name=\"top_scale\" value=\"1.0\""), std::string::npos) << text;
     EXPECT_EQ(android::nanodsl::run(p).ran, android::nanodsl::Ran::kUnchanged);
     // While SeedlessDS runs, nothing is written.
     p.running = {"com.seedlessds.app"};

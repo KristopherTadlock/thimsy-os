@@ -11,6 +11,9 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
 
 - **ABXY Swap** (`persist.gammaos.gamepad.abxy_swap`): bottom <-> right and top <-> left on the
   output of Thimsy Gamepad, live (test 37).
+- **The RG ARC's A, B, X and Y by their print** (CU-ARCD-LABELS-1): outside RetroArch and in Mouse Mode the
+  built-in pad gives them as an Xbox pad's of those names (`facesByPrint`, `Merger::setPrinted`). Every other pad,
+  and the ARC's in RetroArch, goes by position.
 - **Code families** (OA-76 Q10, `nano/NanoPadStandard.h`): drivers send the top and left buttons on
   different codes (xpad's X, the left button, is 307, `gamepad.rst`'s top). Each pad's family comes
   from its driver (sysfs) or ids, and its routes into its player's device read its buttons through

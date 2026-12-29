@@ -272,7 +272,8 @@ void (*sDrmPlatformStopHook)() = nullptr;
 int (*sDrmPanelMainPortHook)() = nullptr;
 int (*sDrmPanelMountTurnHook)(int port) = nullptr;
 void (*sDrmDisplaysChangedHook)() = nullptr;
-void (*sDrmPlatformSplashPaint)(int fd, uint32_t connId, const DrmBuffer& buffer, uint32_t w, uint32_t h) = nullptr;
+void (*sDrmPlatformSplashPaint)(int fd, uint32_t crtcId, uint32_t connId, const DrmBuffer& buffer, uint32_t w,
+                                uint32_t h) = nullptr;
 
 // ---------------------------------------------------------------------------
 // EGL setup
@@ -736,8 +737,8 @@ static bool drmOutputMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mod
     return true;
 }
 
-// The platform's refresh lock on a panel (NanoMenuDrm.h, sDrmPanelModePick; DISPLAY-2, S-25b; never
-// on the firmware): the connector's modes (a probe, made only while the platform asks for a lock)
+// The platform's mode for a panel (NanoMenuDrm.h, sDrmPanelModePick; DISPLAY-2, S-25b; never
+// on the firmware): the connector's modes (a probe, made only when the platform has a pick)
 // go to the platform's pick with the mode about to be lit, and its choice replaces that mode. The
 // mode stays as it is when the connector cannot be read or the pick finds nothing.
 static void drmPlatformPanelMode(int fd, uint32_t connId, struct drm_mode_modeinfo* mode, const char* stage) {
@@ -757,7 +758,7 @@ static void drmPlatformPanelMode(int fd, uint32_t connId, struct drm_mode_modein
     const int pick = sDrmPanelModePick(modes.data(), n, mode);
     if (pick < 0 || pick >= n) return;
     if (memcmp(&modes[pick], mode, sizeof(*mode)) == 0) return;
-    ALOGW("NanoMenu DRM %s: connector %u locked to %ux%u@%u (was %ux%u@%u)", stage, connId,
+    ALOGW("NanoMenu DRM %s: connector %u set to %ux%u@%u (was %ux%u@%u)", stage, connId,
           modes[pick].hdisplay, modes[pick].vdisplay, modes[pick].vrefresh, mode->hdisplay, mode->vdisplay,
           mode->vrefresh);
     *mode = modes[pick];
@@ -818,9 +819,10 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
 
     if (!crtc.mode_valid) return false;
 
-    // The platform's refresh lock on a panel (sDrmPanelModePick; S-25b). Not on the output's own
-    // call: its pick (sDrmOutputModePick) has the lock already. The mode before the pick is kept: a
-    // locked mode the driver refuses falls back to it below (same size, so the same buffers).
+    // The platform's mode for a panel (sDrmPanelModePick; S-25b), not what a game left on the CRTC.
+    // Not on the output's own call: its pick (sDrmOutputModePick) has the lock already. The mode
+    // before the pick is kept: a picked mode the driver refuses falls back to it below (same size, so
+    // the same buffers).
     const struct drm_mode_modeinfo unlocked = crtc.mode;
     if (sDrmPlatformOutput && sDrmPanelModePick && strcmp(stage, "output") != 0)
         drmPlatformPanelMode(fd, connId, &crtc.mode, stage);
@@ -833,14 +835,14 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
         return false;
     }
 
-    if (sDrmPlatformSplashPaint) sDrmPlatformSplashPaint(fd, connId, buf0, w, h);
+    if (sDrmPlatformSplashPaint) sDrmPlatformSplashPaint(fd, crtcId, connId, buf0, w, h);
 
     crtc.fb_id = buf0.fbId;
     crtc.set_connectors_ptr = (uint64_t)(uintptr_t)&connId;
     crtc.count_connectors = 1;
     int ret = 0;
     int setcrtc_errno = 0;
-    // Twice at most: the second time only when the refresh lock changed the mode and the driver
+    // Twice at most: the second time only when the platform's pick changed the mode and the driver
     // refused it; the panel is then lit at the mode it had (CU-DISPLAY-2-9).
     for (int attempt = 0; attempt < 2; ++attempt) {
         ret = ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &crtc);
@@ -858,7 +860,7 @@ bool drmTryAddDisplay(int fd, uint32_t crtcId, uint32_t connId, const char* stag
             }
         }
         if (ret == 0 || attempt != 0 || memcmp(&unlocked, &crtc.mode, sizeof(unlocked)) == 0) break;
-        ALOGW("NanoMenu DRM %s: connector %u refused the locked %ux%u@%u (%s); back to %ux%u@%u", stage,
+        ALOGW("NanoMenu DRM %s: connector %u refused the picked %ux%u@%u (%s); back to %ux%u@%u", stage,
               connId, crtc.mode.hdisplay, crtc.mode.vdisplay, crtc.mode.vrefresh, strerror(setcrtc_errno),
               unlocked.hdisplay, unlocked.vdisplay, unlocked.vrefresh);
         crtc.mode = unlocked;

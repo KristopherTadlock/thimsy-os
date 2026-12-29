@@ -29,6 +29,9 @@ THIMSY_PADD_KEY(kKeepRunningPkgsKey, "persist.gammaos.nano.background_pkgs")
 // go and the rest of a key sequence waits, as on Android when the screen goes off.
 THIMSY_PADD_KEY(kPowerStateKey, "sys.thimsy.power.state")
 THIMSY_PADD_WATCH(kPowerStateKey)
+// "1" while thimsy-stage closes the game (its core/StageCore.h). Read when a quit
+// runs or its "then" is due, and by Nano's menu, which does not hold such a game (GamePause.h).
+THIMSY_PADD_KEY(kGameClosingKey, "sys.thimsy.game.closing")
 // "1" once a wake has lit the screen and let the game run, "0" again just before "sleeping" (the
 // session's). "awake" comes only after the radios, Wi-Fi and the shares are started again, and the user
 // plays before that. A wake that stays dark (PlugWake) leaves it "0".
@@ -58,3 +61,9 @@ THIMSY_PADD_KEY(kTapKeyRequest, "key ")
 THIMSY_PADD_KEY(kGameBrowserKey, "sys.thimsy.game.browser")
 THIMSY_PADD_WATCH(kGameBrowserKey)
 THIMSY_PADD_KEY(kTapActionRequest, "action ")
+
+// The kind of the launch in front (the session's Launch module, from its definition; written before the pids).
+// "retroarch" names the face buttons as RetroPad does; every other kind as an Xbox pad does, and gets the RG
+// ARC's own A, B, X and Y by their print (docs/linux/DECISIONS.md CU-ARCD-LABELS-1).
+THIMSY_PADD_KEY(kGameKindKey, "sys.thimsy.game.kind")
+THIMSY_PADD_WATCH(kGameKindKey)

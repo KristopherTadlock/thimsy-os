@@ -1763,3 +1763,41 @@ TEST(AutoAddPlayer, TheSplitOffFoldersHeal) {
     EXPECT_EQ(autoAddPlayer(imageDefaultsOf(imageSystems()), ids[adds[0].platform],
                             {autoAddCore("mgba_libretro_android.so"), autoAddCore("sameboy_libretro_android.so")}), 1);
 }
+
+// One file of the catalog, as loadEmuCatalog and the startup worker read it (BOOT-1500).
+TEST(AddCatalogFile, ThePlayersAsThePickerListsThem) {
+    std::vector<CatalogEntry> c;
+    addCatalogFile(R"({"platform": {"name": "Sony - PlayStation 2", "uniqueId": "ps2", "acceptedFilenameRegex": "^p$"},
+        "playerList": [
+          {"name": "ps2 - Aethersx2", "amStartArguments": "-n a.b/.C\n  -a  x\n", "acceptedFilenameRegex": "^q$"},
+          {"name": "PS2 - play! core", "amStartArguments": "-n com.retroarch.aarch64/.R -e LIBRETRO play"},
+          {"name": "ps2 - play! 32", "amStartArguments": "-n com.retroarch.ra32/.R -e LIBRETRO play"},
+          {"name": "ps2 - play!", "amStartArguments": "-n com.retroarch/.R -e LIBRETRO play"},
+          {"name": "ps2", "amStartArguments": "-n d.e/.F"},
+          {"name": "", "amStartArguments": "-n g.h/.I"},
+          {"name": "no command", "amStartArguments": " \n"}, 7]})", &c);
+    ASSERT_EQ(c.size(), 3u);
+    EXPECT_EQ(c[0].platform, "Sony - PlayStation 2");
+    EXPECT_EQ(c[0].platformId, "ps2");
+    EXPECT_EQ(c[0].player, "Aethersx2");
+    EXPECT_EQ(c[0].amArgs, "-n a.b/.C -a x");
+    EXPECT_EQ(c[0].playerRegex, "^q$");
+    EXPECT_EQ(c[0].platformRegex, "^p$");
+    EXPECT_EQ(c[1].player, "play! core");
+    EXPECT_EQ(c[2].player, "ps2");
+}
+
+TEST(AddCatalogFile, APlatformWithoutANameIsLeftToTheCaller) {
+    std::vector<CatalogEntry> c;
+    addCatalogFile(R"({"playerList": [{"name": "A", "amStartArguments": "-n a/.B"}]})", &c);
+    ASSERT_EQ(c.size(), 1u);
+    EXPECT_EQ(c[0].platform, "");
+    EXPECT_EQ(c[0].platformId, "");
+}
+
+TEST(AddCatalogFile, WhatIsNoCatalogFileAddsNothing) {
+    std::vector<CatalogEntry> c;
+    for (const char* text : {"", "{", "[]", R"({"platform": {"name": "X"}})", R"({"playerList": {"name": "A"}})"})
+        addCatalogFile(text, &c);
+    EXPECT_TRUE(c.empty());
+}

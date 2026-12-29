@@ -1,0 +1,3 @@
+# The pictures PortMaster's ports bring with them (NanoPlatformArt.h).
+[test-unit]
+test/unit/NanoPlatformArt_test.cpp

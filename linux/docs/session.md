@@ -31,9 +31,13 @@ only when the deferred services run, after Nano's first frame (`D10cards`, below
 games drive later still (`D60firstboot`). A reader that needs "these are the drives", not "the
 drives so far", also waits for `sys.thimsy.boot.deferred_done`: the session sets it `1` when it
 reaps rcD, after reading the uevents that were waiting then, so the list already holds what
-D60firstboot announced. rcD's own `/run/thimsy/boot/deferred-done` (`init.md`) is written after
+D60firstboot announced. A reader that needs only the drives, not the rest of rcD's work, may take
+`sys.thimsy.boot.drives_scanned` instead: rcD holds most of its scripts back until Nano's menu shows, and
+this key does not wait for them. It is `1` once D10cards has said that every drive is announced
+(`sys.thimsy.boot.cards_sent`), the session has read those uevents and the boot card's games drive is among
+them; on a first boot, which has none yet, it comes with `deferred_done`. rcD's own `/run/thimsy/boot/deferred-done` (`init.md`) is written after
 the last deferred script but before the session's loop has read that event, so it is not the
-signal. Nano's ROM seeding waits for the key (`Volumes.h`, `drivesSettled` and `firstScanDoneIn`;
+signal. Nano's ROM seeding waits for either key (`Volumes.h`, `drivesSettled` and `firstScanDoneIn`;
 with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `deferred-start`).
 
 ```json
@@ -161,6 +165,8 @@ listed under System modules.
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
 | `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start, and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
+| `sys.thimsy.boot.cards_sent` | D10cards | `1` once it has had the kernel announce every drive that was in at boot. |
+| `sys.thimsy.boot.drives_scanned` | session | `1` once the drives that were in are in `/run/thimsy/volumes.json`: after `cards_sent` when the boot card has its games drive, else with `deferred_done` (above). `0` from the session's start until then. |
 | `sys.thimsy.usb.state` | session (`Usb` module) | `unplugged`, `charger`, `connecting`, `connected` or `failed:<bind\|responder\|start>`; empty when unsupported. |
 | `sys.thimsy.usb.responder` | session (`Usb` module) | The running `umtprd`'s pid, empty when none runs. Nano's transfer watch reads its `io_thread`'s byte count while `state` reads `connected` (W40-D8e, OA-81). |
 | `sys.thimsy.usb.serial` | session (`Usb` module) | Bumped when a connection ends (unplug, sleep, the responder's end): the next one is a fresh connection. |
@@ -179,6 +185,7 @@ listed under System modules.
 | `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
 | `persist.gammaos.nano.volume`, `persist.gammaos.nano.volmax` | session | The index and range Nano's volume bar reads (Android's PhoneWindowManager publishes them): the level / 5, out of 20. Written at start and 1 s after the volume keys rest, when they change (Y-2b). |
 | `persist.gammaos.nano.brightness` | Nano; the session | Nano's brightness level (1-255). The session steps it on function + Volume over a game and sets the backlight from it (Keys); the record is written 1 s after the keys rest. |
+| `sys.thimsy.padd.summon_seq` | thimsy-padd (CU-ARCD-20) | The number of the summon whose show keys were just written; the summon's record on the tap carries the same one. The overlay drops the record of the raise it is already in, which would else count as a second press. |
 | `sys.thimsy.padd.fn` | thimsy-padd (PADD-CHORDS) | `1` while the function button is held. Read only for a volume key: function + Volume is brightness (Keys). |
 | `sys.thimsy.padd.fn_hold` | thimsy-padd (CU-W40-D13-4) | The CLOCK_MONOTONIC ms a clean function-button hold over a game began, `0` when it ends or a chord ends it. thimsy-rescue times it for PLAN D5's 2 s no-summon take-over (`overlay.md` 8.1); the session does not read it. |
 | `sys.thimsy.padd.fn_used` | thimsy-session | A running count, one more at each Volume press used as brightness: padd counts the function button as used in a chord (no Quick Menu on release, no hold to quit; CU-PADD-CHORDS-4). |
@@ -188,6 +195,7 @@ listed under System modules.
 | `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
 | `sys.thimsy.storage.write_failed` | Nano (nanocompat's `setProperty`) | `1` when a `persist.*` key could not be written. The StorageRoom module gives the `storage_full` notice and clears it (CU-DATA-ROOM-6). |
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`, or what the home could not hand over, before its `launch:failed`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
+| `sys.thimsy.launch.picture` | session (Launch), cleared by Nano's Linux Display | `1` once a launch is over: what is on the screen (the launcher's last picture, or "Starting..." of a launch that failed) is for the Nano that comes, which goes on from it. Unset, Nano starts from a black screen and turns off what an earlier program left on a plane over its own (CU-ARCD-19). |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when a power off saves the launch starting now (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`: with `1` the power off closes it with `close save` instead of `close`. Read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). RetroArch's own Auto Save State is not involved (CU-AUTOSAVE-OFF-1). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
 | `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice, StorageRoom and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile`, CardNotice's `wrong_table` and StorageRoom's `storage_low` and `storage_full`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
@@ -613,6 +621,15 @@ more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 wakes from it (kernel patch 0107, CU-ARCD-SLEEP-2), and `deep` (the RK3566's BL31 turning the rails off)
 has not been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces.
 
+**The way back from deep (CU-ARCD-SLEEP-12), every device and image.** In `deep` the firmware has the
+device, and one that hangs there is switched off by hand. So before each deep suspend, as it writes
+`mem_sleep`, the session puts a one-line note on the card (`/storage/.config/thimsy/root/deep-sleep`,
+fsynced; `io/DeepSleepGuard.h`) and takes it away after the wake's last step. A session that finds a note
+from an earlier boot sleeps in `s2idle` from then on, whatever `device.json` or the test key says, until
+another image is installed or the file is removed and the device restarted; session.log says so. When
+the battery may have run out in that sleep, it is tried once more first. When the note cannot be written,
+that sleep is an `s2idle`.
+
 **A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
 seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
 in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
@@ -650,7 +667,7 @@ back. The backlight waits for none of them, and before the suspend the session l
 memory (`mlockall`), so a dead card cannot keep the screen dark. On these images
 `persist.thimsy.power.mem_sleep` (`deep`, `s2idle`, `shallow` or `none`) replaces `device.json`'s mode at
 the next sleep, so a suspend can be tried without a new image; a release image does not read it.
-`thimsy-sleep-test` (these images only) tries the suspend a part at a time, over SSH or from the game
+`thimsy-sleep-test` (these images only) tries the suspend a part at a time, `deep` too, over SSH or from the game
 menu's shell, with an alarm that ends each round (`linux/board/rk3566/common/README.md`, "Sleep").
 
 The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel
@@ -748,11 +765,16 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
 3. Once Nano has gone (its card is closed, so master is free), the session makes
    `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it (cgroup v2, mounted by the
    session when init has not; `<n>` counts up from 1) and writes `sys.thimsy.game.definition`.
-   From Nano's first frame until the launch is over the session has the card open too, without being
-   its master: Nano's last picture is "Starting...", left on the screen when Nano goes
+   From Nano's first frame on the session has the card open too, without being its master: Nano's last picture is "Starting...", left on the screen when Nano goes
    (`DRM_IOCTL_MODE_CLOSEFB`), and the kernel would put its console there as the card's last file
    closed. The program's first mode set or flip replaces it. A switch from one game to the next, and
    the other panel of Dual Screen, are dark until the next frame, as before (CU-ARCD-JOEY64-3).
+   The file stays open when the launch is over, for the launcher's last picture on the way home:
+   `sys.thimsy.launch.picture` tells Nano to go on from it. When no Nano has taken it after 10 s the
+   session turns the planes and the CRTCs off and closes the file: the kernel's console replaces the
+   picture, unless a parked game has the card open too (the screen is dark then). Between two games, and
+   before a launch that follows another, the session turns the overlay planes off that still show
+   something (CU-ARCD-19).
 4. With `thimsy-stage` installed (the marker `/usr/share/thimsy/features/stage` and the program
    `/usr/bin/thimsy-stage`), it starts `thimsy-stage --display <kms|wayland> --def <id>
    [--output <connector>] --rotation <deg> --cgroup <launch-<n>/game> --launch
@@ -1322,6 +1344,7 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
 | `sys.thimsy.game.package` | SESSION-LAUNCH's `Launch` module | padd's Back hold (is this app on Keep Running's list); the shader hook in the game (`4x3.exclude`, `4x3.window.<package>`) | The running launch's package, from launch.json; empty with none, and while it is parked. |
 | `sys.thimsy.game.browser` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`BrowserMode`) | `1` while the running launch's definition is a web browser (CU-BROWSER), so the pad drives the page; empty otherwise. |
+| `sys.thimsy.game.kind` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`facesByPrint`) | The kind of the running launch's definition (`retroarch`, `standalone`, `app` or `port`), written before the pids: outside RetroArch the RG ARC's A, B, X and Y go by their print (CU-ARCD-LABELS-1); empty with none. |
 | `sys.thimsy.launch.parked` | SESSION-LAUNCH's `Launch` module | thimsy-padd, which keeps a parked app's players' devices (Nano reads `parked.json`) | The parked launches that stay, the newest that fit (Parked launches, above). |
 | `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
 | `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
@@ -1715,6 +1738,14 @@ uncompiled (OA-36).
 
 Tests: `tests/update_test.cpp` (the module through a `ModuleHost` with a fake `Services`) and the
 E2E's `SystemUpdate` case (a fake `thimsy-update`).
+
+### The start's end (`BootEnd`, BOOT-1500)
+
+When `sys.thimsy.nano.menu_shown` becomes `1` the module logs how often Nano had to wait for the card
+(its major page faults; `linux/tools/boot_times.py` prints the number), and sets
+`/sys/kernel/rcu_expedited`, which `S00base` set to 1, back to 0. When no menu comes that happens 30 s after
+the session's start, and at once in a session started again after the menu. It has no other task: a
+Nano that starts again later, or a game, sees nothing of it.
 
 ### LEDs (RGB-LED)
 

@@ -22,6 +22,7 @@
 #include "NanoRowFit.h"     // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
 #include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
+#include "NanoHttpAddress.h"   // a saved channel's address, as the lists read it
 #include "NanoLogUrl.h"   // a stream in the log without its login
 #include "NanoPhotoRules.h"   // file times in JSON, list windows, text cut by characters
 #include "NanoMenuUtils.h"   // readSelfMounts
@@ -224,6 +225,7 @@ bool NanoMenu::loadVideoConfig() {
                     if (!s.isObject()) continue;
                     VidStreamRef ref; ref.url = s.getString("url");
                     if (ref.url.empty()) continue;
+                    httpaddress::repair(&ref.url);   // older builds saved it as the list had it
                     ref.name = s.getString("n"); ref.group = s.getString("g");
                     pl.streams.push_back(std::move(ref));
                 }

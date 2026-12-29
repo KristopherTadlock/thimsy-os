@@ -200,9 +200,13 @@ int bmapPadTag(bmap::DeviceId* dev, int fd) {
 }
 
 // The code a chord's setting (FACE_SOUTH ...) has on dev, to compare with padModelCode: by the built-in pad's
-// model for a slot device, whichever member pressed, because that is how modelCode names the buttons.
+// model for a slot device, whichever member pressed, because that is how modelCode names the buttons (bottom
+// 305, right 304). thimsy-padd's device (Linux) sends codes of its own, bottom 304 and right 305, after Button
+// Remap.
 int chordCode(const std::string& setting, const bmap::DeviceId& dev, const bmap::GamepadState& gp) {
-    return bmap::buttonMapEvdev(setting, bmap::padModelFor(dev, padSpecs(), gp));
+    const bmap::PadModel m = bmap::padModelFor(dev, padSpecs(), gp);
+    if (bmap::paddPlayerOf(dev) == 0) return bmap::buttonMapEvdev(setting, m);
+    return nanoabxy::swappedAB(bmap::paddButtonEvdev(setting, m, gp));
 }
 
 const char* trUi(const char* s) { return trDyn(s); }
@@ -361,6 +365,7 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     probeVirtualTriggerKeys(&ui->gp);   // the map only: the key paths need no key bits (buttonMapEvdev)
     env.players = bmap::playersFrom(connectedGamepads(), ui->gp);
     ui->pad = padFor(dev, ui->gp, devTag);
+    ui->pad.givenByPrint = bmap::givenByPrint(env.paths, ctx, ui->pad);
     ui->result = bmap::build(env, ctx, ui->pad, ui->cat);
     if (ctx.kind == bmap::Context::kBrowser) {
         const bmap::BrowserState bs = bmap::browserState(ui->gp.running, prop("sys.gammaos.bindings.enabled") != "0",

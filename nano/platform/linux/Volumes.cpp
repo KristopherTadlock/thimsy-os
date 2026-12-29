@@ -102,11 +102,14 @@ class LinuxVolumes : public nanoplat::Volumes {
         }
         if (!opt_.uptime) opt_.uptime = bootSeconds;
         if (!opt_.sessionDeferredDone) {
-            const std::string key = opt_.deferredDoneKey;
-            opt_.sessionDeferredDone = [key] {
-                char v[PROPERTY_VALUE_MAX] = {};
-                property_get(key.c_str(), v, "0");
-                return v[0] == '1' && v[1] == '\0';
+            const std::string done = opt_.deferredDoneKey, scanned = opt_.drivesScannedKey;
+            opt_.sessionDeferredDone = [done, scanned] {
+                for (const std::string& key : {scanned, done}) {
+                    char v[PROPERTY_VALUE_MAX] = {};
+                    property_get(key.c_str(), v, "0");
+                    if (v[0] == '1' && v[1] == '\0') return true;
+                }
+                return false;
             };
         }
         // The session bumps the key after each write of the file: read it again on the next call.

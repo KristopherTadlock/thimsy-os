@@ -91,10 +91,28 @@ define PPSSPP_INSTALL_TARGET_CMDS
 	ln -sf ../share/ppsspp/PPSSPPSDL $(TARGET_DIR)/usr/bin/ppsspp
 endef
 
-# The Sharp Bilinear upscaler the hotkey profile's Linux rule selects once as
-# the first post-shader (mods/hotkeys/linux/ppsspp.json, owner54-6; CU-SYNC56-7):
-# held here, so a PPSSPP whose assets lost it stops the build instead of
-# leaving the setting naming a shader PPSSPP does not have.
+# Thimsy's border shader in PPSSPP's form (mods/shaders/ppsspp), packed by linux/build.sh as
+# ppsspp-shaders-<sha>.tar.gz. PPSSPP lists every .ini in its shaders folder; the
+# hotkey profile's Linux rule selects it once as the first post-shader
+# (mods/hotkeys/linux/ppsspp.json; CU-BORDER-DEFAULT).
+PPSSPP_SHADERS_TARBALL = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)/ppsspp-shaders-$(THIMSY_GIT_SHA).tar.gz
+define PPSSPP_INSTALL_BORDER_SHADER
+	@test -n "$(THIMSY_GIT_SHA)" || { \
+		echo "ppsspp: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
+			"which writes the PPSSPP shaders tarball"; exit 1; }
+	rm -rf $(@D)/thimsy-shaders
+	mkdir -p $(@D)/thimsy-shaders
+	$(TAR) -xzf $(PPSSPP_SHADERS_TARBALL) -C $(@D)/thimsy-shaders --strip-components=1
+	for f in thimsy_border.ini thimsy_border.fsh thimsy_border.vsh; do \
+		$(INSTALL) -D -m 0644 $(@D)/thimsy-shaders/$$f \
+			$(TARGET_DIR)/usr/share/ppsspp/assets/shaders/$$f || exit 1; \
+	done
+endef
+PPSSPP_POST_INSTALL_TARGET_HOOKS += PPSSPP_INSTALL_BORDER_SHADER
+
+# PPSSPP's own Sharp Bilinear upscaler, the default before (owner54-6;
+# CU-SYNC56-7): the setting of a player who goes back to it, and of a device the
+# rule has not run on yet, names it.
 define PPSSPP_CHECK_SHARP_BILINEAR
 	grep -q '^\[UpscaleSharpBilinear\]' $(TARGET_DIR)/usr/share/ppsspp/assets/shaders/defaultshaders.ini || { \
 		echo "ppsspp: assets/shaders/defaultshaders.ini has no [UpscaleSharpBilinear] (CU-SYNC56-7)"; exit 1; }

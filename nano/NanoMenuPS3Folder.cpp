@@ -1063,6 +1063,7 @@ void NanoMenu::fileCopyThreadFunc(std::vector<FileCopyPair> pairs) {
     };
     h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
     h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
+    if (mFileJobKind == 4) sdCardSerialRead(mSdMoveRoot);   // the card the files go to, for sdMoveFinish's adoption
     if (mFileJobKind == 3 || mFileJobKind == 4) h.mark = sdMoveMark(mSdMoveRoot, mFileJobKind == 3);
     nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
     if (mFileJobKind == 3 && !r.committed)

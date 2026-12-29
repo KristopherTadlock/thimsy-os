@@ -48,6 +48,7 @@
 #include "core/VolumePolicy.h"
 #include "io/Blkid.h"
 #include "io/Cgroup.h"
+#include "io/DeepSleepGuard.h"
 #include "io/Evdev.h"
 #include "io/Idmap.h"
 #include "io/Mounter.h"
@@ -108,6 +109,9 @@ constexpr const char* kKeyFirstFrame = "sys.thimsy.nano.first_frame";
 // has read the event. "0" from the session's start until then (linux/docs/session.md). The key, the
 // breadcrumbs and the give-up are thimsy/boot_marks.h's, which Nano reads them by too.
 constexpr const char* kKeyDeferredDone = bootmarks::kDeferredDoneKey;
+// The two keys of the first drive scan (thimsy/boot_marks.h): D10cards', and the session's answer.
+constexpr const char* kKeyCardsSent = bootmarks::kCardsSentKey;
+constexpr const char* kKeyDrivesScanned = bootmarks::kDrivesScannedKey;
 // rcD's own breadcrumb, written after its last script (init/lib.sh's thimsy_mark): a session
 // respawned while an earlier session's rcD still runs watches for it (init, tick).
 const std::string kDeferredDoneMark = std::string(bootmarks::kDir) + "/" + bootmarks::kDeferredDone;
@@ -337,6 +341,8 @@ class Session : public Services {
     void onKeyActions(const std::vector<KeyAction>& acts);
     void handleUevent(const Uevent& ev);
     void drainUevents();   // every uevent waiting now, handled (reap's deferred-done key)
+    void drivesAnnounced();   // D10cards has run, or this session scanned: kKeyDrivesScanned, when it holds
+    void setDeferredDone();   // rcD's end, or no rcD to wait for: both keys
     void drainStore();     // every property change waiting now, handled (reap's Nano, asking before it exits)
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
@@ -476,6 +482,8 @@ class Session : public Services {
     // The marks of each sleep on the card, on a development image (io/SleepLog.h).
     bool devImage_ = false;
     SleepLog sleepLog_;
+    // The note that sends a device whose deep sleep did not wake back to s2idle (every image).
+    DeepSleepGuard deepSleep_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
     // A wake kept dark (PlugWake, Services::keepScreenOff): keepDark_ while the wake runs,
@@ -780,6 +788,10 @@ void Session::loadDeviceFacts() {
     memSleepPref_ = dj["power"]["mem_sleep"].asString("");
     devImage_ = store_->get("ro.thimsy.build.type") == "dev";
     sleepLog_.start(sysfs_, devImage_);
+    const std::string deep =
+        deepSleep_.start(sysfs_, store_->get("ro.thimsy.build.version") + " " + store_->get("ro.thimsy.build.date.utc"),
+                         opts_.fakeHw ? 60000 : kNoteWaitMs);
+    if (!deep.empty()) log(deep);
     audioCards_ = audioCardsFromDevice(dj);
     // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
@@ -1298,7 +1310,10 @@ bool Session::init() {
     }
     struct stat st;
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
-    if (!deferredRan) store_->set(kKeyDeferredDone, "0");   // rcD has not run this boot (above)
+    if (!deferredRan) {   // rcD has not run this boot (above)
+        store_->set(kKeyDeferredDone, "0");
+        store_->set(kKeyDrivesScanned, "0");
+    }
     pid_t padd = readPidFile(P("/run/thimsy/padd.pid"));
     // Only when the pid is still padd's ("S02padd" too: its child before the exec). A pid file left
     // by one that died can name another process, and taking that for padd leaves the pad dead.
@@ -1368,13 +1383,15 @@ bool Session::init() {
             // coming. The scan above is this session's own, and any announcement still queued
             // is read before the key says the list holds it.
             drainUevents();
-            store_->set(kKeyDeferredDone, "1");
+            setDeferredDone();
         } else {
             // The marker says an earlier session started rcD, not that it finished: on a first
             // boot D60firstboot may not have made the games drive yet, and this scan cannot see
             // a drive that does not exist. The key stays "0" and tick watches for rcD's
             // breadcrumb, then reads the waiting uevents before setting it, as reap does.
             store_->set(kKeyDeferredDone, "0");
+            store_->set(kKeyDrivesScanned, "0");
+            drivesAnnounced();   // this scan is one
             deferredWatchAt_ = monoNow() + 250;
             // The give-up is Nano's: 300 s after deferred-start's stamp (seconds since boot,
             // CLOCK_BOOTTIME as Nano reads it), not 300 s after this respawn, which could hold
@@ -1515,7 +1532,7 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                 if (spawnChild(s, Role::Deferred) <= 0) {
                     // No rcD will finish: nothing is coming to announce the drives, so a reader
                     // waiting for the first scan must not wait for a reap that never comes.
-                    store_->set(kKeyDeferredDone, "1");
+                    setDeferredDone();
                 }
                 kmsg("deferred services starting");
                 break;
@@ -2271,7 +2288,12 @@ void Session::execStep(const Step& s) {
         case StepKind::Module: modules_.runSleepStep(s.hook); break;
         case StepKind::WriteSysfs: {
             std::string err;
-            if (!sysfs_.write(s.target, s.value, &err)) log("  " + s.target + ": " + err);
+            std::string value = s.value;
+            if (s.target == kMemSleepFile && value == "deep" && !deepSleep_.arm(&err)) {
+                log("  no note for the next start (" + err + "): s2idle, not deep");
+                value = "s2idle";
+            }
+            if (!sysfs_.write(s.target, value, &err)) log("  " + s.target + ": " + err);
             break;
         }
         case StepKind::Suspend: {
@@ -2303,10 +2325,11 @@ SleepContext Session::sleepContext() {
     if (ctx.hasFamilyHook && sysfs_.readAll("/usr/share/thimsy/family/" + family_ + "/hook", &hook))
         ctx.hookSavesPower = perf::hookActions(hook).count("perf-powersave") > 0;
     ctx.hasBacklight = !sysfs_.backlight().empty();
-    sysfs_.readLine("/sys/power/mem_sleep", &ctx.memSleepOffered);
+    sysfs_.readLine(kMemSleepFile, &ctx.memSleepOffered);
     sysfs_.readLine("/sys/power/state", &ctx.stateOffered);
     ctx.preferredMemSleep =
         preferredMemSleep(memSleepPref_, devImage_ ? store_->get(kTestMemSleepKey) : std::string(), devImage_);
+    if (!deepSleep_.allowed()) ctx.preferredMemSleep = withoutDeep(ctx.memSleepOffered, ctx.preferredMemSleep);
     ctx.moduleSteps = modules_.sleepSteps();
     return ctx;
 }
@@ -2459,6 +2482,7 @@ void Session::runSleep(const SleepPlan& plan) {
         log("wake: " + describe(s));
         execStep(s);
     }
+    deepSleep_.woke();
     sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
     if (suspends && !opts_.fakeHw) munlockall();
     kmsg("awake");
@@ -2594,6 +2618,8 @@ void Session::takeRequest(const std::string& v) {
 void Session::onPropChanged(const std::string& key) {
     if (key == kKeyFirstFrame) {
         if (store_->get(key) == "1") runSup(sup_.firstFrame(monoNow()));
+    } else if (key == kKeyCardsSent) {
+        if (store_->get(key) == "1") drivesAnnounced();
     } else if (key == kKeyRequest) {
         const std::string v = store_->get(key);
         const std::vector<std::string> asked = newRequests(v, lastRequest_);
@@ -2630,6 +2656,26 @@ void Session::drainUevents() {
     std::vector<Uevent> list;
     if (!uevents_->read(&list)) log("reading uevents failed");
     for (const Uevent& ev : list) handleUevent(ev);
+}
+
+// The drives that were in at boot are all announced: with those uevents read, the list holds them. It is
+// "the drives" for good only when the boot card's games drive is among them. On a first boot D60firstboot
+// has yet to make it, and saying so before would have Nano look for games on a card that has none.
+void Session::drivesAnnounced() {
+    if (store_->get(kKeyDrivesScanned) == "1") return;
+    drainUevents();
+    for (const auto& kv : vols_.volumes()) {
+        if (!kv.second.bootDisk) continue;
+        log("the drives that were in are listed, the games drive among them");
+        store_->set(kKeyDrivesScanned, "1");
+        return;
+    }
+    log("no games drive on the boot card yet: the first drive scan ends with the deferred services");
+}
+
+void Session::setDeferredDone() {
+    store_->set(kKeyDrivesScanned, "1");
+    store_->set(kKeyDeferredDone, "1");
 }
 
 void Session::drainStore() {
@@ -2672,7 +2718,10 @@ void Session::reap() {
         const pid_t pid = waitpid(si.si_pid, &st, WNOHANG);
         if (pid <= 0) continue;   // collected meanwhile
         auto it = children_.find(pid);
-        if (it == children_.end()) continue;
+        if (it == children_.end()) {
+            deepSleep_.reaped(pid);
+            continue;
+        }
         Child c = it->second;
         children_.erase(it);
         Ms now = monoNow();
@@ -2723,7 +2772,7 @@ void Session::reap() {
                 // queued before rcD exited; read them before saying the scan is done, so the
                 // key means the list already holds what they announced (kKeyDeferredDone).
                 drainUevents();
-                store_->set(kKeyDeferredDone, "1");
+                setDeferredDone();
                 break;
             case Role::Tool:
                 if (pid != shutdownToolPid_) break;
@@ -2765,13 +2814,13 @@ void Session::tick() {
             deferredGiveUpBoot_ = kNever;
             log("deferred services finished before this session; reading their announcements");
             drainUevents();   // D60firstboot's games drive among them, as in reap
-            store_->set(kKeyDeferredDone, "1");
+            setDeferredDone();
         } else if (bootNow() >= deferredGiveUpBoot_) {
             deferredWatchAt_ = kNever;
             deferredGiveUpBoot_ = kNever;
             log("deferred services did not finish; not holding the first drive scan up");
             drainUevents();
-            store_->set(kKeyDeferredDone, "1");
+            setDeferredDone();
         } else {
             deferredWatchAt_ = now + 250;
         }

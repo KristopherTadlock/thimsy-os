@@ -51,7 +51,7 @@
 // allocates and drops buffers in pump(), which each seam call runs first, and draws in present(). The
 // link thread owns the socket: it accepts, reads, waits for fences, sends, beats the heart and writes
 // the mirrors. No per-frame cost while the menu is hidden: the link thread sleeps in poll() with no
-// timeout (the first-frame timeout is the one timer, once per launch), and nothing reads a key or a
+// timeout (the first-frame timeout is the one timer, once per game), and nothing reads a key or a
 // file per frame.
 #pragma once
 
@@ -80,7 +80,7 @@ namespace overlayplane {
 
 constexpr const char* kOverlaySockEnv = "THIMSY_OVERLAY_SOCK";   // set by thimsy-stage (overlay.md 4.4)
 constexpr const char* kDefaultOverlaySock = "/run/thimsy/overlay.sock";
-constexpr const char* kLaunchJson = "/run/thimsy/launch.json";   // LAUNCH-NANO's: the timeout, and whether it is RetroArch
+constexpr const char* kLaunchJson = "/run/thimsy/launch.json";   // LAUNCH-NANO's: the timeout, and its kind
 constexpr const char* kLaunchJsonEnv = "THIMSY_LAUNCH_JSON";     // tests
 
 // The keys (overlay.md 4.2; global-shaders.md 6.1).
@@ -249,6 +249,9 @@ bool launchTakesFirstMode(const std::string& launchJsonPath);
 // file or field, 300 s at most). Only this process waits for it.
 int firstFrameTimeoutMs(const std::string& launchJsonPath);
 
+// Whether launch.json's program is a port (PortMaster's scripts). False without the file.
+bool launchIsPort(const std::string& launchJsonPath);
+
 // ---- The GPU -----------------------------------------------------------------------------------------
 
 // A dma-buf's layout (one plane).
@@ -336,6 +339,9 @@ class PlaneLayer {
     bool start();
     // Stops the link thread and closes the sockets (the socket file is removed).
     void stop();
+    // A switch has started another game under this overlay (overlay.md 4.4): its hook is waited for as the
+    // first game's was, from now and for its own timeout. Any thread.
+    void nextGame(int timeoutMs);
 
     // ---- Render thread ----
     // The layer is made: the Gpu and the layout size (the canvas). false when the canvas cannot be made.
@@ -363,6 +369,9 @@ class PlaneLayer {
     // either holds, and a new hook connection is told them again.
     void setActivity(bool shown, bool gated);
     void setOpaque(bool opaque);
+    // Whether what an opaque layer shows is to stay on the screen when the game ends (the hook's `keep`,
+    // CU-ARCD-19): yes from each show of one, no once a switch closes the game for the next.
+    void keepPicture(bool keep);
 
     // ---- State (any thread) ----
     bool connected() const;
@@ -380,6 +389,7 @@ class PlaneLayer {
     struct Out;
     void linkLoop();
     void acceptLocked(std::vector<KeyWrite>* writes, std::vector<std::string>* stage);
+    void queueLineLocked(const std::string& line);
     void readLocked(int64_t now, std::vector<KeyWrite>* writes, std::vector<std::string>* stage);
     void onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t now, std::vector<KeyWrite>* writes,
                          std::vector<std::string>* stage);
@@ -406,7 +416,7 @@ class PlaneLayer {
     bool connected_ = false;      // a hook's connection is accepted on connFd_ (its `hello` is only logged)
     bool everConnected_ = false;
     bool missReported_ = false;
-    int64_t startedMs_ = 0;
+    int64_t startedMs_ = 0;       // since when this game's hook is waited for
     uint64_t gen_ = 0;            // moves on at each hide and loss: older frames are not sent
     uint64_t link_ = 0;           // moves on at each loss: a lost hook's jobs are not done
     Buffers bufs_;
@@ -415,6 +425,7 @@ class PlaneLayer {
     Size layout_;
     Path path_ = Path::Unknown;
     bool shown_ = false, gated_ = false, opaque_ = false;
+    bool keeps_ = false;   // `keep on` holds: only while shown_ and opaque_
     bool beating_ = false;        // the stage has had a `heartbeat` since the last `heartbeat off`
     int64_t nextBeatMs_ = 0;
     int64_t showSentMs_ = 0, hideSentMs_ = 0;
@@ -442,6 +453,13 @@ bool overlayProcess();
 // The plane of this process, or null (OverlayLayer.cpp).
 PlaneLayer* processPlane();
 GpuFactory processGpuFactory();
+// The game a switch has just started, from its launch.json ($THIMSY_LAUNCH_JSON, else kLaunchJson); the
+// process's plane, if any, waits for that game's hook from now. Reads the file: the launch worker's.
+struct NextGame {
+    int firstFrameTimeoutMs = 0;
+    bool port = false;
+};
+NextGame nextGame();
 // The process plane's requestShot(), for the Control Center seam (ControlCenter.cpp): false with
 // no plane (no hook, single panel) or a shot already pending.
 bool requestShot();

@@ -1,0 +1,84 @@
+SPDX-License-Identifier: GPL-2.0+
+Thimsy-Provenance: written for Thimsy (step CU-BOOT-1500, boot plan step 11, 2026-12-28) against U-Boot 2026.10; switched by CONFIG_DEVICE_TREE_INCLUDES, off: linux/board/rk3566/uboot/uboot-dev.fragment has the line for a test card (without it the bus runs at 100 kHz, as in mainline)
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] rockchip: rgxx3: the power chip's bus at 375 kHz
+
+The rgxx3 trees give i2c0 no clock-frequency, so U-Boot reads and writes
+the RK817's registers at 100 kHz. The chip takes 400 kHz (fast mode).
+
+U-Boot's driver splits each clock period into two equal halves, and fast
+mode wants SCL low for at least 1.3 us: 375 kHz is the fastest round
+number that keeps to it at any of the bus's possible input clocks. The
+new rk3566-anbernic-rgxx3-i2c0.dtsi sets it; name it in
+CONFIG_DEVICE_TREE_INCLUDES. Only U-Boot's own control trees get it:
+the SPL's tree has no i2c0, and Linux takes its tree from the boot FIT.
+
+If a transfer fails above 100 kHz, the driver sets the bus to 100 kHz,
+where it stays, and does the whole transfer again. That covers what the
+driver sees: a refused byte (NAK) and a timeout. A bit that is read or
+written wrong on a bus with slow edges is acknowledged all the same, and
+nothing notices it. The CPU's regulator is on this bus, so a board gets
+this only after its registers were compared at both speeds. A chip that
+is not there costs one more try.
+
+---
+diff --git a/arch/arm/dts/rk3566-anbernic-rgxx3-i2c0.dtsi b/arch/arm/dts/rk3566-anbernic-rgxx3-i2c0.dtsi
+new file mode 100644
+--- /dev/null
++++ b/arch/arm/dts/rk3566-anbernic-rgxx3-i2c0.dtsi
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: GPL-2.0+
++
++/*
++ * The power chip's bus. U-Boot's driver splits the clock into equal halves:
++ * 375 kHz keeps SCL low for the 1.3 us that fast mode asks for.
++ */
++&i2c0 {
++	clock-frequency = <375000>;
++};
+diff --git a/drivers/i2c/rk_i2c.c b/drivers/i2c/rk_i2c.c
+--- a/drivers/i2c/rk_i2c.c
++++ b/drivers/i2c/rk_i2c.c
+@@ -334,10 +334,9 @@
+ 	return err;
+ }
+ 
+-static int rockchip_i2c_xfer(struct udevice *bus, struct i2c_msg *msg,
+-			     int nmsgs)
+-{
+-	struct rk_i2c *i2c = dev_get_priv(bus);
++static int rockchip_i2c_xfer_once(struct rk_i2c *i2c, struct i2c_msg *msg,
++				  int nmsgs)
++{
+ 	int ret = 0;
+ 
+ 	debug("i2c_xfer: %d messages\n", nmsgs);
+@@ -375,10 +374,28 @@
+ 	return ret;
+ }
+ 
++static int rockchip_i2c_xfer(struct udevice *bus, struct i2c_msg *msg,
++			     int nmsgs)
++{
++	struct rk_i2c *i2c = dev_get_priv(bus);
++	int ret;
++
++	ret = rockchip_i2c_xfer_once(i2c, msg, nmsgs);
++	if (ret && i2c->speed > I2C_SPEED_STANDARD_RATE) {
++		/* The bus may not work at this speed: 100 kHz from now on */
++		i2c->speed = I2C_SPEED_STANDARD_RATE;
++		rk_i2c_set_clk(i2c, i2c->speed);
++		ret = rockchip_i2c_xfer_once(i2c, msg, nmsgs);
++	}
++
++	return ret;
++}
++
+ int rockchip_i2c_set_bus_speed(struct udevice *bus, unsigned int speed)
+ {
+ 	struct rk_i2c *i2c = dev_get_priv(bus);
+ 
++	i2c->speed = speed;
+ 	rk_i2c_set_clk(i2c, speed);
+ 
+ 	return 0;

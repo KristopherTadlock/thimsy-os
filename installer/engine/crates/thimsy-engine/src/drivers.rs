@@ -142,7 +142,8 @@ fn windows_status(d: &Device) -> DriverStatus {
 }
 
 fn linux_status(d: &Device) -> DriverStatus {
-    if is_root() {
+    let pretended = test_rule();
+    if pretended.is_none() && is_root() {
         return DriverStatus {
             status: "ok",
             detail: tr("The installer runs as root, so it can open the device"),
@@ -151,7 +152,10 @@ fn linux_status(d: &Device) -> DriverStatus {
     let dirs: Vec<PathBuf> = UDEV_RULE_DIRS.iter().map(PathBuf::from).collect();
     let sysfs = Path::new("/sys/bus/usb/devices");
     let nodes = Path::new("/dev/bus/usb");
-    if rules_cover(&dirs, d, &Access::current()) && !connected_but_closed(sysfs, nodes, d) {
+    let set_up = pretended.unwrap_or_else(|| {
+        rules_cover(&dirs, d, &Access::current()) && !connected_but_closed(sysfs, nodes, d)
+    });
+    if set_up {
         return DriverStatus {
             status: "ok",
             detail: tr("USB access is set up for {ids}").replace("{ids}", &ids(d)),
@@ -701,22 +705,24 @@ pub fn replace_for(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
 /// driver `spd_dump` can use is there; Linux only warns when no udev rule
 /// covers the device (the app offers `drivers --install`; asking for a
 /// password in the middle of a flash would be a surprise); other hosts need
-/// nothing.
-pub fn ensure_for_flash(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
+/// nothing. Returns whether that rule is missing, for what the flash says
+/// if the device never answers.
+pub fn ensure_for_flash(d: &Device, host: Host, rep: &Reporter) -> Result<bool> {
     match host {
-        Host::Windows if needs_setup(d, host) => install(d, false, rep),
+        Host::Windows if needs_setup(d, host) => install(d, false, rep).map(|()| false),
         Host::Linux if needs_setup(d, host) => {
-            if linux_status(d).status != "ok" {
+            let missing = linux_status(d).status != "ok";
+            if missing {
                 rep.warn(format!(
                     "No udev rule gives this user access to {}; if the device isn't found, set up USB access and try again",
                     ids(d)
                 ));
             }
-            Ok(())
+            Ok(missing)
         }
         _ => {
             rep.info("No driver needed on this computer");
-            Ok(())
+            Ok(false)
         }
     }
 }
@@ -1501,6 +1507,11 @@ fn test_arm() -> Option<bool> {
     None
 }
 
+#[cfg(not(test))]
+fn test_rule() -> Option<bool> {
+    None
+}
+
 #[cfg(all(not(test), not(windows)))]
 fn test_driver() -> bool {
     false
@@ -1565,6 +1576,11 @@ fn test_arm() -> Option<bool> {
     test::ARM.with(|a| a.get())
 }
 
+#[cfg(test)]
+fn test_rule() -> Option<bool> {
+    test::RULE.with(|r| r.get())
+}
+
 #[cfg(all(test, not(windows)))]
 fn test_driver() -> bool {
     test::DRIVER.with(|w| w.get())
@@ -1580,6 +1596,8 @@ pub(crate) mod test {
         pub static DRIVER: Cell<bool> = const { Cell::new(false) };
         /// Whether this is a PC with an ARM processor (None: as it is).
         pub static ARM: Cell<Option<bool>> = const { Cell::new(None) };
+        /// Whether Linux has a USB rule for the device (None: as it is).
+        pub static RULE: Cell<Option<bool>> = const { Cell::new(None) };
         /// Another maker's driver the store has for download mode.
         pub static OTHER: RefCell<Option<String>> = const { RefCell::new(None) };
     }
@@ -1829,7 +1847,7 @@ pub(crate) mod tests {
         // elevated script isn't run.
         set(Some(0), Some("Acme, oem7.inf"));
         for r in [
-            ensure_for_flash(d, Host::Windows, &rep),
+            ensure_for_flash(d, Host::Windows, &rep).map(|_| ()),
             install_for(d, Host::Windows, &rep),
         ] {
             let err = r.unwrap_err();
@@ -1919,7 +1937,7 @@ pub(crate) mod tests {
         assert!(st.detail.contains("ARM processor"), "{}", st.detail);
         for r in [
             require_host(d, Host::Windows),
-            ensure_for_flash(d, Host::Windows, &rep),
+            ensure_for_flash(d, Host::Windows, &rep).map(|_| ()),
             install_for(d, Host::Windows, &rep),
             replace_for(d, Host::Windows, &rep),
         ] {
@@ -2122,7 +2140,7 @@ pub(crate) mod tests {
             assert!(status(none, host).detail.contains(&none.name));
             // No prompt, no rule file without a rule, no error.
             install_for(none, host, &rep).unwrap();
-            ensure_for_flash(none, host, &rep).unwrap();
+            assert!(!ensure_for_flash(none, host, &rep).unwrap());
         }
         // Unisoc's driver is for download mode only; Linux needs a rule for
         // any ID.

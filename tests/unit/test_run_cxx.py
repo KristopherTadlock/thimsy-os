@@ -98,14 +98,14 @@ class RunCxx(util.TestCase):
             return proc, f.read().splitlines()
 
     def scenarios(self, refuse="", creates="1", python_exit="0", composed=False, assets="", only="",
-                  jobs=""):
+                  jobs="", part=""):
         self.write("log", "")
         if composed:
             os.makedirs(self.path("root/work/nano-composed"), exist_ok=True)
         proc = util.run([os.path.join(self.bin, "bash"), self.path("root/tests/run.sh"), "scenarios"],
                         env={"PATH": self.bin, "HOME": self.path("home"), "CXX_LOG": self.log,
                              "REFUSE": refuse, "MAKE_CREATES": creates, "PYTHON_EXIT": python_exit,
-                             "THIMSY_SCENARIO": only, "THIMSY_CXX_JOBS": jobs,
+                             "THIMSY_SCENARIO": only, "THIMSY_CXX_JOBS": jobs, "THIMSY_CXX_PART": part,
                              "THIMSY_NANO_ASSETS": assets, "THIMSY_NANO_HEADLESS": "",
                              "THIMSY_SHADE_SETTINGS": "", "THIMSY_SCENARIOS_REQUIRED": "",
                              "THIMSY_TEST_MODE": "", "THIMSY_IMAGE": ""})
@@ -300,6 +300,16 @@ class RunCxx(util.TestCase):
         # No composed tree and no THIMSY_NANO_ASSETS: no export, the scenarios play without assets.
         self.assertFalse([line for line in log if "export-assets" in line], log)
         self.assertIn("assets=]", play[0])
+
+    def test_scenarios_builds_and_plays_whatever_part_of_cxx_is_set(self):
+        """THIMSY_CXX_PART left in the shell after repeating one of GitHub's cxx jobs."""
+        for part in ("nano", "services", "screen"):
+            with self.subTest(part):
+                proc, log = self.scenarios(part=part)
+                self.assertOk(proc)
+                self.guard_of(log, "-C nano/test/host headless")
+                self.guard_of(log, "-C linux/src/libthimsy-shade tools")
+                self.assertEqual(len([line for line in log if "-k NanoHeadless" in line]), 1, log)
 
     def test_scenarios_a_relative_assets_folder_is_the_checkouts(self):
         # Relative to the checkout, not to wherever the WSL copy plays from.

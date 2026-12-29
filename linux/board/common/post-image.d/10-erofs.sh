@@ -33,6 +33,9 @@
 # it (owners do not matter: mkfs.erofs runs with --all-root). A device with
 # Bluetooth on a tier with no pack fails the build.
 #
+# Each root also gets /usr/share/thimsy/readahead.list, the files a start reads
+# before the menu (lib/readahead_list.py, lib/readahead.src; BOOT-1500).
+#
 # As the first part, it also removes what an earlier build in this tree left for
 # the devices it makes: cards/<id>/, cards/.family/, the card and its update
 # file. 30-genimage.sh and 50-update-file.sh take what is in cards/<id>/, and a
@@ -237,6 +240,12 @@ for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 	if [ -f "$stage/usr/share/thimsy/build.props" ]; then
 		cp "$stage/usr/share/thimsy/build.props" "$out/build.props"
 	fi
+	# What the start reads before the menu, from this very root (BOOT-1500). A
+	# card without the list starts as well, only slower: no reason to end here.
+	$PY "$(dirname "$0")/lib/readahead_list.py" "$stage" || {
+		rm -f "$stage/usr/share/thimsy/readahead.list"
+		card_say "$id: no read-ahead list: its start is not sped up"
+	}
 	rm -f "$out/rootfs.erofs"
 	uuid=$(card_uuid "$id:root:$epoch")
 	card_say "$id: mkfs.erofs"

@@ -174,11 +174,11 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
         std::vector<NanoMenu::WifiNetEntry> saved,
         std::vector<NanoMenu::WifiNetEntry> scanned,
         const std::string& connectedSsid) {
-    // Dedup saved by SSID: keep the lowest network id (that's what
-    // connect-saved will target) and upgrade the security tier if a
-    // later entry advertises a stronger one (WPA3 > WPA2 > WEP).
+    // Dedup saved by SSID: keep the lowest network id (what connect-saved
+    // will target for a network out of range) and upgrade the security tier
+    // if a later entry advertises a stronger one (WPA3 > WPA2 > WEP).
     std::vector<NanoMenu::WifiNetEntry> savedDedup;
-    for (auto& v : saved) {
+    for (const auto& v : saved) {
         bool merged = false;
         for (auto& keep : savedDedup) {
             if (keep.ssid == v.ssid) {
@@ -191,7 +191,7 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
                 break;
             }
         }
-        if (!merged) savedDedup.push_back(std::move(v));
+        if (!merged) savedDedup.push_back(v);
     }
 
     // Dedup scanned by SSID: keep the strongest RSSI and prefer the
@@ -214,18 +214,14 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
         if (!merged) scannedDedup.push_back(std::move(s));
     }
 
-    // Cross-annotate: copy saved netId onto the in-range scan entry and mark
+    // Cross-annotate: copy saved netId onto the in-range scan entry (of two
+    // profiles of one name the one that fits its security) and mark
     // connected state. Keep the SCAN security (the AP's actually-advertised
     // capability) - do NOT upgrade it from the saved profile. A saved WPA2/WPA3
     // transition profile reports wpa3-sae even for a WPA2-only AP, and connecting
     // such an AP with the SAE token then fails to associate (the AP has no SAE).
     for (auto& s : scannedDedup) {
-        for (auto& v : savedDedup) {
-            if (v.ssid == s.ssid) {
-                s.savedNetId = v.savedNetId;
-                break;
-            }
-        }
+        s.savedNetId = nanonet::savedIdFor(saved, s.ssid, s.security);
         if (!connectedSsid.empty() && s.ssid == connectedSsid) s.connected = true;
     }
     // Append saved networks that weren't in scan results (shown as greyed).

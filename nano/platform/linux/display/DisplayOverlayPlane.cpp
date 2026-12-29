@@ -521,12 +521,16 @@ Size predictSize(const std::string& drmSysfs, const std::string& output, const s
     return s;
 }
 
-bool launchTakesFirstMode(const std::string& launchJsonPath) {
+static bool launchKindIs(const std::string& launchJsonPath, const char* kind) {
     std::string text;
     android::njson::Value root;
     return readSmallFile(launchJsonPath, &text, 1024 * 1024) && android::njson::parse(text, &root) &&
-           root.getString("kind") == "retroarch";
+           root.getString("kind") == kind;
 }
+
+bool launchTakesFirstMode(const std::string& launchJsonPath) { return launchKindIs(launchJsonPath, "retroarch"); }
+
+bool launchIsPort(const std::string& launchJsonPath) { return launchKindIs(launchJsonPath, "port"); }
 
 int firstFrameTimeoutMs(const std::string& launchJsonPath) {
     int s = 0;
@@ -722,6 +726,20 @@ void PlaneLayer::stop() {
     freeCv_.notify_all();
 }
 
+void PlaneLayer::nextGame(int timeoutMs) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        opts_.firstFrameTimeoutMs = timeoutMs;
+        startedMs_ = now();
+        // The old game is gone, its connection with it: one that is here is the new game's, whose hook was
+        // quicker than the session's answer.
+        everConnected_ = connected_;
+        missReported_ = false;
+        if (!connected_) path_ = Path::Unknown;
+    }
+    wake();   // the link thread sleeps with no timeout once a hook has come
+}
+
 bool PlaneLayer::started() const {
     std::lock_guard<std::mutex> lock(mu_);
     return running_;
@@ -835,6 +853,7 @@ void PlaneLayer::acceptLocked(std::vector<KeyWrite>* /*writes*/, std::vector<std
         // keeps its connection; this is a new one): the gate, then the menu.
         if (gated_) sendLocked("pause on\n", {});
         if (shown_) sendLocked("show\n", {});
+        if (keeps_) sendLocked("keep on\n", {});
         if (shown_ || gated_) nextBeatMs_ = now();
     }
 }
@@ -1433,13 +1452,18 @@ bool PlaneLayer::sendVerb(const std::string& verb) {
         else if (verb == "hide") activityLocked(false, false);   // the hook lifts its gate too
         else if (verb == "pause on") activityLocked(shown_, true);
         else if (verb == "pause off") activityLocked(shown_, false);
-        std::unique_ptr<Out> o(new Out());
-        o->line = verb + "\n";
-        o->queuedMs = now();
-        outbox_.push_back(std::move(o));
+        queueLineLocked(verb);
+        if (verb == "show" && keeps_) queueLineLocked("keep on");
     }
     wake();
     return true;
+}
+
+void PlaneLayer::queueLineLocked(const std::string& line) {
+    std::unique_ptr<Out> o(new Out());
+    o->line = line + "\n";
+    o->queuedMs = now();
+    outbox_.push_back(std::move(o));
 }
 
 bool PlaneLayer::requestShot() {
@@ -1479,14 +1503,30 @@ void PlaneLayer::setActivity(bool shown, bool gated) {
 
 void PlaneLayer::activityLocked(bool shown, bool gated) {
     const bool wasActive = shown_ || gated_;
+    if (shown != shown_) keeps_ = shown && opaque_;   // the hook forgets it at `hide`
     shown_ = shown;
     gated_ = gated;
     if (!wasActive && (shown || gated)) nextBeatMs_ = now();   // the first beat arms the stage's watch
 }
 
 void PlaneLayer::setOpaque(bool opaque) {
-    std::lock_guard<std::mutex> lock(mu_);
-    opaque_ = opaque;
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        opaque_ = opaque;
+    }
+    keepPicture(opaque);
+}
+
+void PlaneLayer::keepPicture(bool keep) {
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        keep = keep && shown_ && opaque_;
+        if (keep == keeps_) return;
+        keeps_ = keep;
+        if (!connected_) return;   // a hook that connects is told it (acceptLocked)
+        queueLineLocked(keep ? "keep on" : "keep off");
+    }
+    wake();
 }
 
 bool PlaneLayer::connected() const {
@@ -1534,6 +1574,16 @@ bool enableOverlayProcess(Options options, GpuFactory factory) {
     gPlane = plane;
     gFactory = std::move(factory);
     return true;
+}
+
+NextGame nextGame() {
+    const char* env = getenv(kLaunchJsonEnv);
+    const std::string path = env && *env ? env : kLaunchJson;
+    NextGame next;
+    next.firstFrameTimeoutMs = firstFrameTimeoutMs(path);
+    next.port = launchIsPort(path);
+    if (PlaneLayer* plane = processPlane()) plane->nextGame(next.firstFrameTimeoutMs);
+    return next;
 }
 
 bool requestShot() {

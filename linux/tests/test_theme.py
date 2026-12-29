@@ -87,6 +87,27 @@ THEME_XML = """<theme>
 """
 
 
+LAYOUT_43 = """<theme>
+   <view name="system">
+      <carousel name="
+         system-carousel
+         ">
+      </carousel>
+      <image name="
+         icon-arrow-left
+         ">
+         <path>./_inc/images/icon-arrow-left.svg</path>
+      </image>
+      <image name="
+         icon-arrow-right
+         ">
+         <path>./_inc/images/icon-arrow-right.svg</path>
+      </image>
+   </view>
+</theme>
+"""
+
+
 def meta_xml(colour: str) -> str:
     return ("<theme><variables><systemColor>%s</systemColor><systemColorPalette1>%s</systemColorPalette1>"
             "<systemColorPalette2>%s</systemColorPalette2><systemColorPalette3>%s</systemColorPalette3>"
@@ -100,13 +121,17 @@ def theme_files() -> Dict[str, str]:
         "README.md": "# Colorful (Simplified)\n\nCC BY-NC-SA 2.0.\n",
         "capabilities.xml": "<themeCapabilities/>\n",
         "theme.xml": THEME_XML,
+        "aspect-ratio-4-3.xml": LAYOUT_43,
+        "_inc/images/icon-arrow-left.svg": "svg", "_inc/images/icon-arrow-right.svg": "svg",
         "_inc/fonts/Gilroy-Light.ttf": "gilroy", "_inc/fonts/Gilroy-Regular.ttf": "gilroy",
         "_inc/fonts/Gilroy-SemiBold.ttf": "gilroy", "_inc/fonts/Gilroy-Bold.ttf": "gilroy",
         "_inc/fonts/Akrobat-Bold.ttf": "akrobat",
         "_inc/images/space.png": "png", "_inc/sounds/nav.wav": "wav",
         "_inc/systems/images/quake.webp": "the theme's quake", "_inc/systems/images/nes.webp": "nes",
+        "_inc/systems/images/ports.webp": "the theme's ports",
         "_inc/systems/metadata-global/quake.xml": meta_xml("FF0000"),
         "_inc/systems/metadata-global/moonlight.xml": meta_xml("00FF00"),
+        "_inc/systems/metadata-global/ports.xml": meta_xml("0000FF"),
         "_inc/systems/metadata-global/nes.xml": meta_xml("123456"),
         "_inc/systems/metadata-custom/nes.xml": "<theme/>\n",
     }
@@ -179,7 +204,11 @@ class ColorfulThemeScript(unittest.TestCase):
         self.assertNotIn("Gilroy", xml)
         self.assertNotIn("Akrobat", xml)
         self.assertNotIn(".gitignore", got)
-        # This project's pictures and metadata, the Quake picture in place of the theme's.
+        # The 4:3 layout's arrows, which nothing answers, are gone; the rest of the layout is as it was.
+        self.assertEqual(text(got["aspect-ratio-4-3.xml"]), LAYOUT_43[:LAYOUT_43.index("      <image")]
+                         + LAYOUT_43[LAYOUT_43.index("   </view>"):])
+        self.assertEqual([f for f in got if "icon-arrow-" in f], [])
+        # This project's pictures and metadata, the Quake and Ports pictures in place of the theme's.
         for kind in ("images", "metadata-global", "metadata-custom"):
             for p in sorted((PICTURES / kind).iterdir()):
                 self.assertEqual(got["_inc/systems/%s/%s" % (kind, p.name)], p.read_bytes(), p.name)
@@ -268,7 +297,6 @@ class SharedWithAndroid(unittest.TestCase):
         "persist.gammaos.nano.ndstheme": "3",
         "persist.gammaos.nano.esde.themeset": "colorful-simplified-es-de",
         "persist.gammaos.nano.esde.colorscheme": "colorful-dark",
-        "persist.gammaos.nano.esde.settingstheme": "minima",
         "persist.gammaos.nano.minima.bg": "1a1a2e",
         "persist.gammaos.nano.nav_sounds": "0",
     }

@@ -77,8 +77,14 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         # 0 and 1. The driver is built in, so a USB headset or dock that is there at power-on could
         # register before the HDMI card or the codec and take the number device.json gives them
         # (audio.hdmi_card_index 0, audio.card_index 1): no sound from the handheld until a restart.
+        # driver_async_probe: the touchscreen's driver resets its chip and reads its firmware's version
+        # with waits of its own (0.11 s in the RG ARC-D's log), so it probes beside the other drivers
+        # (BOOT-1500). The kernel waits for it before /init, so the touchscreen is there as before; only
+        # its event number and those of other input devices may differ, and nothing reads them. Only a driver whose device takes no
+        # number a file of ours names may be added here: a sound card, a display or a card slot may not.
         "bootargs": "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3 "
-                    "vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4",
+                    "vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4 "
+                    "driver_async_probe=Goodix-TS",
         "magic": b"THIMSFIT",
     },
 }

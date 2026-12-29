@@ -561,7 +561,65 @@ std::string playerRegexOf(const std::string& exts) {
     return names.empty() ? names : "^(.*)\\.(?:" + names + ")$";
 }
 
+// Whitespace-normalize an am string to single spaces (newlines/tabs -> space).
+std::string normalizeWs(const std::string& in) {
+    std::string s; bool sp = false;
+    for (char c : in) {
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { sp = true; }
+        else { if (sp && !s.empty()) s += ' '; sp = false; s += c; }
+    }
+    return s;
+}
+
 }  // namespace
+
+void addCatalogFile(const std::string& text, std::vector<CatalogEntry>* out) {
+    njson::Value root;
+    if (!njson::parse(text, &root) || !root.isObject()) return;
+    const njson::Value* plat = root.find("platform");
+    std::string platName = plat ? plat->getString("name") : "";
+    std::string platRegex = plat ? plat->getString("acceptedFilenameRegex") : "";
+    std::string platId = plat ? plat->getString("uniqueId") : "";
+    const njson::Value* players = root.find("playerList");
+    if (!players || !players->isArray()) return;
+    for (const auto& pv : players->arr) {
+        if (!pv.isObject()) continue;
+        CatalogEntry e;
+        e.platform = platName;
+        e.platformId = platId;
+        e.player = pv.getString("name");
+        e.amArgs = normalizeWs(pv.getString("amStartArguments"));
+        e.playerRegex = pv.getString("acceptedFilenameRegex");
+        e.platformRegex = platRegex;
+        if (e.player.empty() || e.amArgs.empty()) continue;
+        // The catalog lists every libretro core up to three times (the
+        // RetroArch / RetroArch 32 / RetroArch 64 player variants). Keep
+        // ONLY the 64-bit build (com.retroarch.aarch64): nano's native
+        // LibretroRunner dlopen()s aarch64 cores, so the universal and the
+        // 32-bit variants are pure duplicates here (the single 32-bit-only
+        // core in the whole set could never load anyway).
+        {
+            std::string pkg;
+            size_t np = e.amArgs.find("-n ");
+            if (np != std::string::npos) {
+                size_t s = np + 3;
+                size_t epos = e.amArgs.find_first_of(" /", s);
+                pkg = e.amArgs.substr(s, epos == std::string::npos
+                                             ? std::string::npos : epos - s);
+            }
+            if (pkg.rfind("com.retroarch", 0) == 0
+                && pkg != "com.retroarch.aarch64") continue;
+        }
+        // Players are named "<uid> - <player>" in the catalog; the picker
+        // label already leads with the platform display name, so drop the
+        // redundant uid prefix ("ps2 - Aethersx2" -> "Aethersx2").
+        if (!platId.empty() && e.player.size() > platId.size() + 3
+            && strncasecmp(e.player.c_str(), platId.c_str(), platId.size()) == 0
+            && e.player.compare(platId.size(), 3, " - ") == 0)
+            e.player = e.player.substr(platId.size() + 3);
+        out->push_back(std::move(e));
+    }
+}
 
 void addOwnEmulator(std::vector<CatalogEntry>* catalog, const std::string& name, const std::string& package,
                     const std::vector<std::string>& packages, const std::string& system, const std::string& exts) {

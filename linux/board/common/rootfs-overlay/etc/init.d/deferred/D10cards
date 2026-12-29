@@ -34,6 +34,9 @@ start)
 		echo add > "$d/uevent" && n=$((n + 1))
 	done
 	thimsy_log $TAG "re-sent add for $n block devices"
+	# All sent: the session, which has them in its socket, can say that it knows
+	# the drives (sys.thimsy.boot.drives_scanned), for Nano's games scan.
+	"$PROP" set sys.thimsy.boot.cards_sent 1 > /dev/null 2>&1 || :
 	;;
 stop) ;;
 *)

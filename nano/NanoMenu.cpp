@@ -80,7 +80,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoSoc.h"   // isUnisoc: nanoForceSfPath
 // Shared utility functions (path helpers, containsInsensitive)
 #include "NanoMenuUtils.h"
-#include "NanoListMove.h"   // listmove::gained, highlightedRow, keepsList
+#include "NanoListMove.h"   // listmove::gained, keepsList
 
 #include <aidl/android/hardware/light/ILights.h>
 #include <aidl/android/hardware/light/HwLight.h>
@@ -112,6 +112,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPageLock.h"   // threadLoop's mlockall, on a thread of its own on Linux
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunch.h"         // nanolaunch::resumableCore
+#include "NanoShareConfig.h"    // nanoshare::pathShare: a Quick Resume game on a network share
 #include "NanoEqUpdate.h"       // olderImageStateClear: the EQ settings of older builds
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/EmulatorPaths.h"   // romFoldersReady: the drives of this start are in
@@ -258,6 +259,7 @@ NanoMenu::NanoMenu()
 }
 
 NanoMenu::~NanoMenu() {
+    homeAheadLetGo();   // first: their joins come last
     // Shutdown: the render loop has stopped bumping the watchdog heartbeat, and this
     // destructor makes several blocking teardown joins (net/photo/scraper workers and, the
     // slow one, videoHardFree -> NanoVideo::finishRelease, which joins the async-release
@@ -539,6 +541,7 @@ status_t NanoMenu::readyToRunSetup() {
         mDrmBootPath = true;
 
         drmTakeSize();
+        startupPreloadSize();
         // The platform put Nano on a monitor (Linux's Docked, DISP-OUT; never the firmware): the
         // panels are off, as with the firmware's monitor target (touch, the dock notice's ask).
         if (drmOnPlatformOutput()) mTargetMonitor = true;
@@ -1501,15 +1504,20 @@ bool NanoMenu::threadLoop() {
     // The up-front cost is what reading every mapped file in takes: 1.4 s on the RG ARC-D's card, so
     // Linux's home locks on a thread of its own once the menu is up (locksPagesBeforeMenu,
     // NanoPageLock.h). The overlay locks here everywhere: it unlocks as soon as it parks.
+    gHomePagesLocked = true;   // but for the lock on a thread below: true once that is through
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
     } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
+        gHomePagesLocked = false;
         const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
+            gHomePagesLocked = true;
+            FrameFlag::nudge();   // an idle home may build its menu now (homeAheadTick)
             if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
             else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
         });
         if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
         else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
+        if (rc != 0) gHomePagesLocked = true;
     } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
         ALOGW("NanoMenu: mlockall done (scudo secondary cache disabled)");
     } else {
@@ -1739,7 +1747,10 @@ bool NanoMenu::threadLoop() {
     if (mQuickResumeEnabled && !mOverlayMode && mBoardStopModel.empty()) {
         std::string qrPrepared = android::base::GetProperty(
                 "persist.gammaos.nano.qr_prepared", "0");
-        if (qrPrepared == "1") {
+        // A resume whose network share did not come was tried in this boot, and stays armed for the next
+        // one: a Nano that starts again meanwhile (a turned screen) shows the home, not the splash or the game.
+        static constexpr const char* kShareMissing = "sys.gammaos.nano.qr_share_missing";
+        if (qrPrepared == "1" && !android::base::GetBoolProperty(kShareMissing, false)) {
             std::string qrRom = getQrRomPath();
             std::string qrCore = android::base::GetProperty(
                     "persist.gammaos.nano.qr_core", "");
@@ -1771,6 +1782,16 @@ bool NanoMenu::threadLoop() {
                     qrRom.clear();
                     qrCore.clear();
                 }
+            }
+
+            // The game lies on a network share that is not there: it could not be opened, and the launch
+            // would use up the saved point. The home shows instead, at once for a share that is switched
+            // off or deleted, after the waits below for one that does not come.
+            bool qrShareMissing = false;
+            if (!qrRom.empty() && nanoshare::pathShare(qrRom) == nanoshare::PathShare::kOff) {
+                qrShareMissing = true;
+                qrRom.clear();
+                qrCore.clear();
             }
 
             if (!qrRom.empty() && !qrCore.empty()) {
@@ -2055,6 +2076,11 @@ bool NanoMenu::threadLoop() {
                             int hotplugCounter = 0;
                             bool handoffPaused = false;
                             uint32_t inputGen = mInputGen;   // quickResumeReadInput when it moves
+                            // What was played in the preview, as the core has it now.
+                            const auto savePlayed = [&]() {
+                                runner.saveState(cacheDir + "/states/" + romBase + ".state.auto");
+                                runner.saveSRAM(cacheDir + "/saves/" + romBase + ".srm");
+                            };
 
                             while (!exitPending() && !qrCancelled) {
                                 // Check for new/swapped input devices every
@@ -2127,6 +2153,10 @@ bool NanoMenu::threadLoop() {
                                                             - backPressStartMs;
                                                     if (held < kBackHoldMs) {
                                                         handoffPaused = !handoffPaused;
+                                                        // The wait for a share starts anew: the time played
+                                                        // while paused does not end the game at once.
+                                                        if (nanoshare::pathShare(qrRom) != nanoshare::PathShare::kReady)
+                                                            handoffStorageWaitMs = 0;
                                                         ALOGI("Quick Resume: handoff %s",
                                                               handoffPaused ? "paused" : "unpaused");
                                                         if (handoffPaused) {
@@ -2238,7 +2268,10 @@ bool NanoMenu::threadLoop() {
                                     if (!handoffFired) {
                                         if (handoffStorageWaitMs == 0)
                                             handoffStorageWaitMs = elapsedRealtime();
-                                        bool handoffStorageOk = isQrRomStorageReady() && isRaConfigVolumeReady();
+                                        const bool shareOk =
+                                                nanoshare::pathShare(qrRom) == nanoshare::PathShare::kReady;
+                                        bool handoffStorageOk = isQrRomStorageReady() && isRaConfigVolumeReady()
+                                                && shareOk;
                                         // Bounded: after 30s of storage never
                                         // reporting ready, hand off anyway. The
                                         // relaunch monitor in SystemServer holds
@@ -2249,6 +2282,10 @@ bool NanoMenu::threadLoop() {
                                         if (!handoffStorageOk &&
                                             elapsedRealtime() - handoffStorageWaitMs
                                                     > 30000) {
+                                            if (!shareOk) {
+                                                qrShareMissing = true;
+                                                break;
+                                            }
                                             ALOGW("Quick Resume: storage not "
                                                   "ready after 30s -- handing "
                                                   "off anyway");
@@ -2304,8 +2341,7 @@ bool NanoMenu::threadLoop() {
                                             // Snapshot state + SRAM NOW so RetroArch resumes from
                                             // the correct auto-state; the in-process core keeps
                                             // running (not shut down) so the preview stays live.
-                                            runner.saveState(cacheDir + "/states/" + romBase + ".state.auto");
-                                            runner.saveSRAM(cacheDir + "/saves/" + romBase + ".srm");
+                                            savePlayed();
                                             handoffFired = true;
                                             handoffFiredAtMs = elapsedRealtime();
                                             unlink(previewMark.c_str());   // RetroArch is starting: no loop from here
@@ -2411,6 +2447,9 @@ bool NanoMenu::threadLoop() {
                                 runner.shutdown();
                                 property_set("persist.gammaos.nano.qr_prepared", "0");
                                 // Don't set mExitRequested — fall through to NanoMenu
+                            } else if (qrShareMissing) {
+                                savePlayed();        // the player did not ask for the end: as at a handoff
+                                runner.shutdown();   // to the home, as above
                             }
                         } else {
                             ALOGW("Quick Resume: native libretro init failed, "
@@ -2498,7 +2537,8 @@ bool NanoMenu::threadLoop() {
                                     // conditions already true at entry) does not present
                                     // an undefined (black) SF window buffer.
                                     if (frame > 0 && bc[0] == '1'
-                                            && nanoplat::get().boot->quickResumeReady(qrRom))
+                                            && nanoplat::get().boot->quickResumeReady(qrRom)
+                                            && nanoshare::pathShare(qrRom) == nanoshare::PathShare::kReady)
                                         break;
                                 }
                                 // Drain input; the splash takes only Back held for 3 s,
@@ -2568,9 +2608,11 @@ bool NanoMenu::threadLoop() {
                             ALOGI("Quick Resume: cancelled by BACK hold, "
                                   "returning to menu");
                             property_set("persist.gammaos.nano.qr_prepared", "0");
+                        } else {
+                            qrShareMissing = nanoshare::pathShare(qrRom) != nanoshare::PathShare::kReady;
                         }
                     }
-                    if (!nativeLaunch && !qrCancelled) {
+                    if (!nativeLaunch && !qrCancelled && !qrShareMissing) {
 
                         // parity-07: the launch fired below loads the saved state. Not
                         // handoff_fired, which stays set for the whole boot.
@@ -2596,9 +2638,16 @@ bool NanoMenu::threadLoop() {
                         runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));   // NR-4
                         mExitRequested = true;
                     }
-            } else {
+            } else if (!qrShareMissing) {
                 // ROM or core path empty/invalid — stale data
                 property_set("persist.gammaos.nano.qr_prepared", "0");
+            }
+            if (qrShareMissing) {
+                const bool keep = nanoplat::get().boot->quickResumeStaysArmed();
+                ALOGW("Quick Resume: the game's network share is not there, to the home; the prime %s",
+                      keep ? "stays armed" : "is cleared");
+                if (keep) property_set(kShareMissing, "1");
+                else property_set("persist.gammaos.nano.qr_prepared", "0");
             }
         }
     }
@@ -3384,6 +3433,7 @@ bool NanoMenu::threadLoop() {
                 if (!sSoVal && mpLoaded()) mediaKeysTick();
                 ambianceRest();        // nor the DSi home's music play over it
                 scraperFreeBoxart();   // never let scraped cover textures linger behind an app
+                homeAheadParked();     // nor a menu nobody opened, where RAM is short
                 // Dual screen: the app's own Switch Screen presses are not for this home once it
                 // is back.
                 propEdge(mScreenSwapEdge);
@@ -3437,6 +3487,7 @@ bool NanoMenu::threadLoop() {
         } else if (!mLaunchPending && mDiscLaunch.chosen >= 0) {
             mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear();   // the chooser's waiting launch was cancelled (a move, Back, a message)
         }
+        homeAheadTick();   // an ES-DE home: the Quick Menu built before it is asked for
         padOpenTick();   // a Custom Button Action's Launch App (Linux; CU-W40-D5-9)
 
         // Adaptive framerate:
@@ -3833,6 +3884,7 @@ bool NanoMenu::threadLoop() {
                 if (!mStorageReady) waitMs = std::min<int64_t>(waitMs, 100);   // its poll
                 if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
                     waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
+                waitMs = homeAheadWaitMs(waitMs);
                 if (waitMs < 1) waitMs = 1;
                 mIdleWaitReason = idleWait((int)waitMs, seenSeq);
                 fpsLogTick(false);
@@ -3848,6 +3900,8 @@ bool NanoMenu::threadLoop() {
         mDrawnSeq = FrameFlag::seq();   // what was asked for before this frame is in it
         FrameFlag::takeRenderWants();   // render() asks again if it still needs frames
         render();
+        if (mHomeUpMs == 0) mHomeUpMs = uptimeMillis();
+        if (mHomePress.pressMs != 0) homePressLog();
         fpsLogTick(true);
         // DSi theme: decode the launch clip once the home has settled (both the DRM/SF home and
         // the resident overlay-home, which never takes the idle-skip branch); on the launch's first
@@ -4175,14 +4229,6 @@ bool NanoMenu::threadLoop() {
                                    mPs3Stack.back().sel = keep; }
                             if (minimaAppGridActive()) minimaAppGridSync();   // input before the next draw
                         }
-                        // The ES-DE menu's Applications page: its highlight is a place in mAppEntries,
-                        // so it follows its app, or A would start the one that took the place.
-                        if (mEsdeMenuPage == ESDE_PG_APPS) {
-                            const int was = mEsdeMenuSel;
-                            mEsdeMenuSel = listmove::highlightedRow(
-                                    mAppEntries, [](const AppEntry& a) { return a.packageName; },
-                                    was >= 0 && was < (int)prevPkgs.size() ? prevPkgs[was] : std::string(), was);
-                        }
                         // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                         if (mMenuState == MENU_APPS) {
                             int target = -1;
@@ -4343,6 +4389,7 @@ bool NanoMenu::threadLoop() {
                             auto& res = mBgScanResults[i];
                             if (!sys.enabled) continue;   // disabled systems are never scanned
                             if (res.id != sys.id || res.scanInputsGen != sys.scanInputsGen) continue;   // see invalidateSystemScan
+                            if (!res.platformArt.empty()) platformArtAdopt(i, std::move(res.platformArt));   // the list the same or not
                             // Guard: don't replace with fewer ROMs when storage
                             // is partially mounted. Two checks:
                             // 1. Path count: if fewer source dirs, storage not ready
@@ -4583,7 +4630,7 @@ bool NanoMenu::threadLoop() {
                         mPs3CatsStale = true;
                     }
                     // Wi-Fi came or went (a USB stick, or the session now sure that there is none).
-                    if (mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) mPs3CatsStale = true;
+                    if (mPs3MenuBuilt && mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) mPs3CatsStale = true;
                     // Music library: reload nano_music.json if the OTHER nano process edited it
                     // (musicWriterIdle: not our own write), and swap in finished scan results. Both
                     // set mMusicCatsStale so the Music column rebuilds below. The reload is first: a
@@ -4632,7 +4679,8 @@ bool NanoMenu::threadLoop() {
                         videoScanAsync();
                     if (mPs3CatsStale || mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) {
                         if (mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) gsearchLibraryChanged();
-                        rebuildPs3CatsPreserveSel();
+                        // An ES-DE home's menu that was never built is built as things are then.
+                        if (mPs3MenuBuilt) rebuildPs3CatsPreserveSel();
                         mPs3CatsStale = false;
                         mMusicCatsStale = false;
                         mPhotoCatsStale = false;

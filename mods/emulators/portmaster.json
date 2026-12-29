@@ -3,6 +3,7 @@
   "id": "portmaster",
   "name": "PortMaster",
   "kind": "port",
+  "icon": "/usr/share/thimsy/app-icons/portmaster-gui.png",
   "systems": ["ports"],
   "defaults": [{"system": "ports"}],
   "extensions": [".sh"],
@@ -24,7 +25,7 @@
     ]
   },
   "notes": [
-    "PortMaster's ports are launch scripts in /roms/ports (the image links it to /storage/ports; LIBRARY-FORMAT.md 4.20). OA-22 replaces Android Games with them: Nano shows them as the PortMaster playlist (W40-D10, CU-W40-D10-2).",
+    "PortMaster's ports are launch scripts in /roms/ports (the image links it to /storage/ports; LIBRARY-FORMAT.md 4.20). OA-22 replaces Android Games with them: Nano shows them as the PortMaster playlist (W40-D10, CU-W40-D10-2). Each port shows its own cover or screenshot there, and one without a picture this icon, the one of PortMaster's browser.",
     "run-port (package thimsy-portmaster) prepares PortMaster's control folder and runs the port's script with bash in the script's folder, HOME at /storage, as ROCKNIX's ports do (docs/linux/research/portmaster.md).",
     "Installed is checked by argv[0], so the definition counts only in an image with the thimsy-portmaster package (CU-W40-D10-4).",
     "Safe mode (S-26b) sets this definition aside."

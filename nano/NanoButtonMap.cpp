@@ -700,7 +700,8 @@ bool loadCatalog(const std::string& controllersJson, const std::string& retropad
                 row.control = r.getString("control");
                 row.action = r.getString("action");
                 row.cursorAction = r.getString("cursor");
-                if (!row.control.empty() && !row.action.empty()) cat.browser.push_back(row);
+                row.noBookmarks = r.getString("noBookmarks");
+                if (!row.control.empty() && !(row.action.empty() && row.noBookmarks.empty())) cat.browser.push_back(row);
             }
         }
     }
@@ -1243,7 +1244,8 @@ std::vector<Row> makeRows(const std::vector<EmuBind>& binds, const Drawing* dr, 
 // The pad with the codes a game gets from it, behind Linux's thimsy-padd. PadModel's evdev codes are the
 // ones Nano reads, which undoes ABXY Swap for its own menus; Linux's emulators read what padd sends: the
 // button after ABXY Swap (its Android keycode already is) and then Button Remap, whose codes are
-// gammapad's (XInput's: 307 the left button, 308 the top one).
+// gammapad's (XInput's: 307 the left button, 308 the top one). givenByPrint: the four face buttons first give
+// each other's (Merger::setPrinted).
 PadModel asGamesSee(const PadModel& pad, const std::string& remap) {
     PadModel m = pad;
     m.sends.clear();
@@ -1258,11 +1260,12 @@ PadModel asGamesSee(const PadModel& pad, const std::string& remap) {
             addSend(&m, s.first, s.second);
             continue;
         }
+        const Phys p = pad.givenByPrint ? swappedPhys(s.second) : s.second;
         const int rule = evdevOf(PadCodes::XInput, button->phys);
         const int to = toStandard(PadCodes::XInput, remapCode(remap, rule));
-        addSend(&m, Input::evKey(to), s.second);
+        addSend(&m, Input::evKey(to), p);
         for (const StandardButton& b : kStandardButtons)
-            if (b.evdev == to) addSend(&m, Input::key(b.keycode), s.second);
+            if (b.evdev == to) addSend(&m, Input::key(b.keycode), p);
     }
     return m;
 }
@@ -1409,6 +1412,10 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
 
 }  // namespace
 
+bool givenByPrint(const ReaderPaths& paths, const Context& ctx, const PadModel& pad) {
+    return paths.facesByPrint && pad.readByPrint && ctx.emulator != "retroarch";
+}
+
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat) {
     MapResult r;
     r.ctx = ctx;
@@ -1426,7 +1433,9 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
         // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
         // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
         const bool byPosition = env.paths.browserPadAlways;
-        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap;
+        // givenByPrint has the four change places once already: ABXY Swap over it puts them back.
+        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap !=
+                                                pad.givenByPrint;
         auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {
             static const std::pair<const char*, int> kEv[] = {
                 {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},
@@ -1457,7 +1466,9 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
         };
         for (const auto& b : cat.browser) {
             Row row;
-            row.consoleName = b.action;
+            const bool own = ctx.browserNoBookmarks && !b.noBookmarks.empty();
+            if (!own && b.action.empty()) continue;   // another browser's
+            row.consoleName = own ? b.noBookmarks : b.action;
             if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
             // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
             // on any Linux device. Greyed, with the reason, rather than hidden or lying.
@@ -1467,7 +1478,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             const bool bookmarkRow = b.control == "BTN_Y" || b.control == "BTN_SELECT";
             const char* whyNot = nullptr;
             if (tabRow && !ctx.browserTabs) whyNot = "Not on this device";
-            if (bookmarkRow && ctx.browserNoBookmarks) whyNot = "Not in this browser";
+            if (bookmarkRow && ctx.browserNoBookmarks && !own) whyNot = "Not in this browser";
             // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
             std::string rest = b.control;
             if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
@@ -1928,6 +1939,14 @@ int buttonMapEvdev(const std::string& setting, const PadModel& m) {
     return in.kind == Input::kEvKey ? in.code : 0;
 }
 
+int paddButtonEvdev(const std::string& setting, const PadModel& m, const GamepadState& gp) {
+    const Phys p = settingButton(setting, m);
+    const int rule = evdevOf(PadCodes::XInput, gp.swap ? swappedPhys(p) : p);   // Button Remap's code for it
+    if (rule < 0) return buttonMapEvdev(setting, m);
+    const int sent = toStandard(PadCodes::XInput, remapCode(gp.remap, rule));
+    return gp.swap ? swapAbxy(sent) : sent;
+}
+
 namespace {
 
 const std::pair<Phys, const char*> kFaceSettings[] = {
@@ -2230,7 +2249,7 @@ const std::vector<const char*>& uiStrings() {
         "Controller Bindings is off (Quick Menu)",
         "Enter", "Left click (hold to drag)", "Back", "Refresh", "Right click", "Bookmark this page", "Previous tab",
         "Next tab", "Right click (hold to drag)", "Close tab", "New tab", "Scroll", "Mouse cursor", "Arrow keys",
-        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off",
+        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off", "Block ads on/off", "Mobile or desktop pages",
         "Passes through to the system (hotkeys, hold to quit)",
         // hotkeys
         "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",

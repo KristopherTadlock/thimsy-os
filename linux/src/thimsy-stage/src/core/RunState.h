@@ -57,7 +57,7 @@ class RunState {
         retroarch_ = retroarch;
         reasons_ &= kReasonSleep;
         toggled_ = false; settled_ = false; querying_ = false; queryDeadline_ = kNever;
-        sent_ = answered_ = active_ = 0; resumeTries_ = 0;
+        sent_ = answered_ = active_ = 0; resumeTries_ = 0; playingAnswers_ = 0;
     }
     Ms nextDeadline() const { return queryDeadline_; }
 
@@ -84,6 +84,7 @@ class RunState {
     uint64_t answered_ = 0;    // answers read
     uint64_t active_ = 0;      // the question being waited for (its number)
     int resumeTries_ = 0;
+    int playingAnswers_ = 0;   // PLAYING answers in a row at the resume of a game the stage paused
 };
 
 }  // namespace stage

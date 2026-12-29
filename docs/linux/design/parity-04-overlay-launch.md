@@ -94,7 +94,7 @@ The seam's Linux file, `switchFromHandshake`, the stage's `close keep` and `Betw
 | `closeForSwitch` | the stage refuses `close keep` | "did not start ... still running"; the game stays |
 | The close | the game ignores QUIT and SIGTERM | `cgroup.kill`; then as below |
 | After the close | `planFor` or a check fails, the session refuses `next`, the spawn fails, the overlay dies, 20 s pass | the launch ends; the home starts with the `launch_failed` banner |
-| After the start | no first frame in 30 s | `giveUp`: `close now`; the home with the banner |
+| After the start | no first frame in 30 s, or the definition's `first_frame_timeout_s` when longer | `giveUp`: `close now`; the home with the banner. A port is left running and the menu goes (`overlay.md` 4.4 step 6) |
 
 The old game is closed only by its normal save ladder, and every path after the close ends on the new game or on the home.
 

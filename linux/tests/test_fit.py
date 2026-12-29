@@ -227,6 +227,15 @@ class GoldenTest(unittest.TestCase):
             self.assertLess(mask, 0)
             self.assertEqual([c for c in cards if mask >> c & 1], [])
 
+    def test_only_the_touchscreen_probes_beside_the_others(self):
+        """BOOT-1500: the drivers whose numbers our files name (card0, mmcblk1, sound cards) keep their
+        order, so the list holds the touchscreen's driver alone, once."""
+        words = fit.FAMILIES["rk3566"]["bootargs"].split()
+        self.assertEqual([w for w in words if "async_probe" in w], ["driver_async_probe=Goodix-TS"])
+        base = os.path.join(HERE, os.pardir, "gpl", "generated", "rk3566", "linux", "config")
+        with open(base, encoding="utf-8") as f:
+            self.assertIn("\nCONFIG_TOUCHSCREEN_GOODIX=y\n", f.read())   # a module has its own option for this
+
     def test_board_device_jsons(self):
         """Every board device.json with a DTB resolves; the FIT names the DTB without its
         directory, and the command line still overrides the JSON."""

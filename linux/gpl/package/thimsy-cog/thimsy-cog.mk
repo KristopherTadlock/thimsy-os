@@ -8,10 +8,12 @@
 # browser (CU-BROWSER): DRM and headless platforms, no libmanette, user-bus
 # control, and Thimsy's patches (linux/gpl/patches/thimsy-cog/0.18.5/, MIT:
 # keys, Nano's keyboard, process/memory, tabs, input devices that may only be
-# read, the pointer), which Buildroot applies itself:
+# read, the pointer, the wheel, frame pacing, memory limits, mobile pages and
+# the ad filter), which Buildroot applies itself:
 # BR2_GLOBAL_PATCH_DIR's <package>/<version>/. It installs cog-start, the
-# keyboard layout it names (xkb/, Thimsy's own) and the web-browser feature
-# marker Cap::WebBrowser reads.
+# keyboard layout it names (xkb/, Thimsy's own), the list patch 0010 blocks
+# (block-ads.json, Thimsy's own too) and the web-browser feature marker
+# Cap::WebBrowser reads.
 THIMSY_COG_VERSION = 0.18.5
 THIMSY_COG_SITE = https://wpewebkit.org/releases
 THIMSY_COG_SOURCE = cog-$(THIMSY_COG_VERSION).tar.xz
@@ -37,6 +39,8 @@ define THIMSY_COG_INSTALL_START_AND_MARKER
 	$(foreach f,Compose rules/evdev keycodes/evdev types/basic compat/basic symbols/us, \
 		$(INSTALL) -D -m 0644 $(THIMSY_COG_PKGDIR)/xkb/$(f) \
 			$(TARGET_DIR)/usr/share/thimsy/xkb/$(f)$(sep))
+	$(INSTALL) -D -m 0644 $(THIMSY_COG_PKGDIR)/block-ads.json \
+		$(TARGET_DIR)/usr/share/thimsy/browser/block-ads.json
 	$(INSTALL) -D -m 0644 /dev/null \
 		$(TARGET_DIR)/usr/share/thimsy/features/web-browser
 endef

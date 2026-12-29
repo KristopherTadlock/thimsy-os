@@ -1,0 +1,29 @@
+# Mr. Rescue on Thimsy OS (CU-PM-READY-3): the game reads the controller itself
+# (bottom jumps, right grabs and throws, left shoots, Start pauses, the D-pad and
+# the stick move), so gptokeyb types nothing for those. Left out here, a button
+# would type gptokeyb's own default. Select is Esc, and Select + Start still quits.
+back = esc
+start = \"
+guide = \"
+a = \"
+b = \"
+x = \"
+y = \"
+l1 = \"
+l2 = \"
+l3 = \"
+r1 = \"
+r2 = \"
+r3 = \"
+up = \"
+down = \"
+left = \"
+right = \"
+left_analog_up = \"
+left_analog_down = \"
+left_analog_left = \"
+left_analog_right = \"
+right_analog_up = \"
+right_analog_down = \"
+right_analog_left = \"
+right_analog_right = \"
