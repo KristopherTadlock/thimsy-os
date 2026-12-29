@@ -3355,6 +3355,10 @@ class EsdeRootMenuWiring(util.TestCase):
                           "void NanoMenu::buildCatOrderList(Ps3Level& out)"):
             self.assertIn("catAlwaysShown(", SdAdoptWiring.body(menu, signature), signature)
 
+    def test_the_startup_menu_pushes_no_list_over_the_es_de_home(self):
+        landing = self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::ps3HomeLanding()")
+        self.assertIn("if (mEsdeTheme || mEsdeSettingsMinima || !applyBootToTarget()) {", landing)
+
     def test_the_nano_settings_chooser_is_gone(self):
         for rel in ("NanoMenu.h", "NanoMenuEsdeMenu.cpp", "NanoMenuPS3Menu.cpp"):
             text = nano_side(self.patch, rel)

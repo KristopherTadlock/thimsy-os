@@ -2153,7 +2153,8 @@ void NanoMenu::buildPs3Cats() {
 }
 
 void NanoMenu::ps3HomeLanding() {
-    if (!applyBootToTarget()) {
+    // The ES-DE home starts at its platforms list: a Startup Menu system would push its own list over it.
+    if (mEsdeTheme || mEsdeSettingsMinima || !applyBootToTarget()) {
         mPs3CatIdx = 0;
         for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { mPs3CatIdx = (int)i; break; }
         mPs3ItemIdx = 0;
