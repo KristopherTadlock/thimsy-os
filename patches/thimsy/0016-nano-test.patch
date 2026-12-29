@@ -6427,7 +6427,7 @@ index 00000000000..51ec6330a1b
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoFontIndex_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFontIndex_test.cpp
 new file mode 100644
-index 00000000000..61432167f2d
+index 00000000000..321e522f34c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoFontIndex_test.cpp
 @@ -0,0 +1,241 @@
@@ -6563,7 +6563,7 @@ index 00000000000..61432167f2d
 +    for (uint32_t c = 0; c < 70000; c++) chars.emplace_back(0x10000 + c, 600);
 +    chars.emplace_back(0x30000, 600);
 +    chars.emplace_back(0x30001, 601);
-+    const std::vector<Run> r = IndexMaker::runsOf(chars);
++    const auto r = IndexMaker::runsOf(chars);   // Run is a member of gtest's Test too
 +    ASSERT_EQ(r.size(), 4u);
 +    EXPECT_EQ(r[0].count, 0xFFFF);
 +    EXPECT_EQ(r[1].first, 0x10000u + 0xFFFF);
