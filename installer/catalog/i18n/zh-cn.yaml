@@ -34,7 +34,7 @@
 "Check the buttons, touch screen, sound and Wi-Fi, and start a game.": "检查按键、触摸屏、声音和 Wi-Fi，并启动一个游戏。"
 "Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.": "检查线缆和 USB 端口，确保没有其他与设备通信的程序打开，将设备充电到至少 50%，然后重试。"
 "Check the cable and that the device is still in its flashing mode, then try again.": "请检查数据线，并确认设备仍处于刷机模式，然后重试。"
-"Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again."
+"Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again."
 "Check the internet connection, or download the file yourself and choose it with Use a file I already downloaded.": "请检查网络连接，或自行下载该文件，然后通过“使用我已下载的文件”选择它。"
 "Check the screen": "检查屏幕"
 "Check the serial number": "检查序列号"

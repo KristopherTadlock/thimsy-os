@@ -34,7 +34,7 @@
 "Check the buttons, touch screen, sound and Wi-Fi, and start a game.": "Düğmeleri, dokunmatik ekranı, sesi ve Wi-Fi'ı kontrol edin ve bir oyun başlatın."
 "Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.": "Kabloyu ve USB bağlantı noktasını kontrol edin, aygıtla konuşan başka program olmadığından emin olun, aygıtı en az %50 şarj edip yeniden deneyin."
 "Check the cable and that the device is still in its flashing mode, then try again.": "Kabloyu ve cihazın hâlâ yükleme modunda olduğunu kontrol edip tekrar deneyin."
-"Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again."
+"Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again."
 "Check the internet connection, or download the file yourself and choose it with Use a file I already downloaded.": "İnternet bağlantısını kontrol edin veya dosyayı kendiniz indirip \"Önceden indirdiğim bir dosyayı kullan\" ile seçin."
 "Check the screen": "Ekranı kontrol edin"
 "Check the serial number": "Seri numarasını kontrol edin"

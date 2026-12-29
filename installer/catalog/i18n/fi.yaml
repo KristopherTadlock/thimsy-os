@@ -34,7 +34,7 @@
 "Check the buttons, touch screen, sound and Wi-Fi, and start a game.": "Tarkista painikkeet, kosketusnäyttö, ääni ja Wi-Fi ja käynnistä peli."
 "Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.": "Tarkista kaapeli ja USB-portti, varmista ettei mikään muu ohjelma puhu laitteelle, lataa se vähintään 50 %:iin ja yritä uudelleen."
 "Check the cable and that the device is still in its flashing mode, then try again.": "Tarkista kaapeli ja että laite on yhä flash-tilassa, ja yritä sitten uudelleen."
-"Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again."
+"Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again."
 "Check the internet connection, or download the file yourself and choose it with Use a file I already downloaded.": "Tarkista internetyhteys tai lataa tiedosto itse ja valitse se kohdasta ”Käytä jo lataamaani tiedostoa”."
 "Check the screen": "Tarkista näyttö"
 "Check the serial number": "Tarkista sarjanumero"

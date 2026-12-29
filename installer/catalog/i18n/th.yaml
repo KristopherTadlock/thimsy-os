@@ -34,7 +34,7 @@
 "Check the buttons, touch screen, sound and Wi-Fi, and start a game.": "ตรวจสอบปุ่ม หน้าจอสัมผัส เสียง และ Wi-Fi แล้วลองเริ่มเกม"
 "Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.": "ตรวจสอบสายและพอร์ต USB ตรวจสอบให้แน่ใจว่าไม่มีโปรแกรมอื่นคุยกับอุปกรณ์ ชาร์จอย่างน้อย 50% แล้วลองอีกครั้ง"
 "Check the cable and that the device is still in its flashing mode, then try again.": "ตรวจสอบสาย และตรวจสอบว่าอุปกรณ์ยังอยู่ในโหมดแฟลช แล้วลองอีกครั้ง"
-"Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again."
+"Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again."
 "Check the internet connection, or download the file yourself and choose it with Use a file I already downloaded.": "ตรวจสอบการเชื่อมต่ออินเทอร์เน็ต หรือดาวน์โหลดไฟล์ด้วยตนเองแล้วเลือกไฟล์ด้วย \"ใช้ไฟล์ที่ดาวน์โหลดไว้แล้ว\""
 "Check the screen": "ตรวจสอบหน้าจอ"
 "Check the serial number": "ตรวจสอบหมายเลขซีเรียล"

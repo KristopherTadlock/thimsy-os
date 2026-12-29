@@ -34,7 +34,7 @@
 "Check the buttons, touch screen, sound and Wi-Fi, and start a game.": "ボタン、タッチスクリーン、サウンド、Wi-Fi を確認し、ゲームを起動してください。"
 "Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.": "ケーブルと USB ポートを確認し、デバイスと通信する他のプログラムが開いていないことを確かめ、50% 以上充電してから、もう一度お試しください。"
 "Check the cable and that the device is still in its flashing mode, then try again.": "ケーブルと、デバイスがまだ書き込みモードになっていることを確認して、もう一度お試しください。"
-"Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again."
+"Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again."
 "Check the internet connection, or download the file yourself and choose it with Use a file I already downloaded.": "インターネット接続を確認するか、ファイルを自分でダウンロードして「ダウンロード済みのファイルを使う」で選択してください。"
 "Check the screen": "画面を確認"
 "Check the serial number": "シリアル番号を確認する"

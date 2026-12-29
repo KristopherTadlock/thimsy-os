@@ -34,7 +34,7 @@
 "Check the buttons, touch screen, sound and Wi-Fi, and start a game.": "버튼, 터치스크린, 소리, Wi-Fi를 확인하고 게임을 실행해 보세요."
 "Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.": "케이블과 USB 포트를 확인하고, 장치와 통신하는 다른 프로그램이 열려 있지 않은지 확인하고, 50% 이상 충전한 뒤 다시 시도하세요."
 "Check the cable and that the device is still in its flashing mode, then try again.": "케이블을 확인하고 기기가 아직 플래싱 모드인지 확인한 다음 다시 시도하세요."
-"Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, rehearse the download-mode entry, then probe again."
+"Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again.": "Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again."
 "Check the internet connection, or download the file yourself and choose it with Use a file I already downloaded.": "인터넷 연결을 확인하거나, 파일을 직접 다운로드한 다음 '이미 다운로드한 파일 사용'으로 선택하세요."
 "Check the screen": "화면 확인"
 "Check the serial number": "일련번호 확인하기"

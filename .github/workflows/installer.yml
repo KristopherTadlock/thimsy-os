@@ -242,7 +242,7 @@ jobs:
           echo "$LIBUSB_SHA256  libusb.tar.bz2" | sha256sum -c -
           mkdir libusb32 && tar -xjf libusb.tar.bz2 -C libusb32 --strip-components=1
           USB="$PWD/usb32"
-          (cd libusb32 && ./configure --host=i686-w64-mingw32 --prefix="$USB" --enable-static --disable-shared \
+          (cd libusb32 && CFLAGS="-D_WIN32_WINNT=0x0600" ./configure --host=i686-w64-mingw32 --prefix="$USB" --enable-static --disable-shared \
              && make -j3 && make install)
           git -c core.autocrlf=false clone "$SPD_DUMP_REPO" spd && cd spd && git checkout "$SPD_DUMP_COMMIT"
           # On Windows it also opens the device through WinUSB or Unisoc's
