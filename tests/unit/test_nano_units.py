@@ -154,6 +154,8 @@ PLAIN = {
     "btrows": (("NanoBtRows.h",), (), "test/unit/NanoBtRows_test.cpp"),
     # Applications and Recently Played in the ES-DE platforms list (CU-ESDE-PLATFORMS).
     "esdeplatforms": (("NanoEsdePlatforms.h", "NanoReturnPlace.h"), (), "test/unit/NanoEsdePlatforms_test.cpp"),
+    # L1 and R1 page through a game list of the ES-DE home (CU-ESDE-PAGE).
+    "esdepage": (("NanoEsdePage.h",), (), "test/unit/NanoEsdePage_test.cpp"),
     # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
     # dock removed while the device sleeps in Dual Screen is a single screen at the first look after.
     "dockstate": (("NanoDisplayTarget.h", "NanoDockState.h"), ("NanoDisplayTarget.cpp",),
@@ -1816,6 +1818,14 @@ class HostTests(util.TestCase):
                      "AListSortedAgainOrAMovedSystemIsRead"):
             self.assertIn("[       OK ] EsdePlatforms." + name + "\n", proc.stdout)
 
+    def test_esde_page(self):
+        """L1 and R1 in a game list of the ES-DE home (CU-ESDE-PAGE): a page, the ends, a grid's column."""
+        proc = self.build_and_run_plain("esdepage")
+        for name in ("AListGoesByTheRowsItShows", "NearAnEndItLandsOnTheEndAndStaysThere", "AListShorterThanAPage",
+                     "AGridKeepsItsColumn", "AGridWhoseLastRowIsNotFull", "OneVisibleRowOrGame",
+                     "OnlyWholeEntriesCount", "AGridsFirstAndLastRow"):
+            self.assertIn("[       OK ] EsdePage." + name + "\n", proc.stdout)
+
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
         if not gxx:
@@ -3385,7 +3395,7 @@ class EsdeRootMenuWiring(util.TestCase):
         # The resident overlay is Android's home after the first game: there Back opens the menu too.
         back = self.body("NanoMenuInput.cpp", "void NanoMenu::handleBack()")
         self.assertRegex(back, r"if \(!esdeBack\(\)\) \{\s+if \(mOverlayMode && !mOverlayWallpaper\) overlayResume\(\);"
-                               r"\s+else esdeOpenRootMenu\(3\);")
+                               r"\s+else esdeOpenRootMenu\(2\);")
 
     def test_a_swipe_down_does_what_back_does_without_a_platform_too(self):
         swipe = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeTouchSwipe(int axis, int dir)")
@@ -3486,10 +3496,24 @@ class EsdePlatformsWiring(util.TestCase):
 
     def test_every_change_of_game_list_takes_the_same_step(self):
         engine = self.side("NanoThemeEngine.cpp")
-        for signature, calls in (("void NanoMenu::esdeNav(int dx, int dy)", 2),
+        for signature, calls in (("void NanoMenu::esdeNav(int dx, int dy)", 3),
                                  ("void NanoMenu::esdeTouchSwipe(int axis, int dir)", 1),
-                                 ("void NanoMenu::esdeQuickSystemSelect(int dir)", 1)):
+                                 ("void NanoMenu::esdePage(int dir)", 0)):
             self.assertEqual(SdAdoptWiring.body(engine, signature).count("esdeStepSystem("), calls, signature)
+
+    def test_the_shoulders_page_by_what_the_list_shows(self):
+        # CU-ESDE-PAGE: L1, R1 and the nav hook; each kind of list notes what it shows, only as a game list.
+        text = self.side("NanoMenuInput.cpp")
+        self.assertEqual((text.count("esdePage(-1)"), text.count("esdePage(+1)")), (1, 1))
+        self.assertIn('esdePage(!strcmp(navbuf, "l1") ? -1 : +1)', text)
+        engine = self.side("NanoThemeEngine.cpp")
+        self.assertEqual(engine.count("if (gamelist) mEsdeShown = {"), 3)
+        self.assertEqual(engine.count("mEsdeShown = "), 3)
+
+    def test_the_system_prompt_names_the_buttons_that_do_it(self):
+        prompts = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeViewPrompts(")
+        self.assertIn('prompts.push_back({"lr", "page"});', prompts)
+        self.assertNotIn('sysIcon = "lr"', prompts)
 
     def test_the_games_stand_still_under_a_launch(self):
         # The return place is saved at the end of the fade, from the rows the game was started from.

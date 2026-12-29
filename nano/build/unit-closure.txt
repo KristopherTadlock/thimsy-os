@@ -29,6 +29,7 @@ NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
 NanoDisplayColour_test	-	-
 NanoDisplayTarget_test	NanoDisplayTarget.cpp	-
 NanoEmuSync_test	NanoEmuSync.cpp	-
+NanoEsdePage_test	-	-
 NanoEsdePlatforms_test	-	-
 NanoEsdeSystemArt_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb zlib.h
 NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@ps3xmb

@@ -341,7 +341,7 @@ void NanoMenu::esdeMenuSelect() {
             if (applicationsViewOpen()) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = row; }
             return;
         } else if (mEsdeMenuSel == esdeRowThimsySettings()) {   // THIMSY SETTINGS: the root menu
-            esdeOpenRootMenu(2);
+            esdeOpenRootMenu(1);
             return;
         } else {                                     // open an option picker
             int optRow = mEsdeMenuSel - 1;
@@ -446,7 +446,7 @@ void NanoMenu::esdeCloseRootMenu() {
     mEsdeRootMenu = false;
     if (mEsdeInGamelist && !esdeSplit()) { mEsdeXsActive = false; esdeApplyViewSwap(false); }
     esdeApplySettingsTheme();
-    esdeSfx(2);
+    esdeSfx(1);
 }
 
 // The platform row names the focused system ("N64 SETTINGS"), from its short name like ES-DE's own
@@ -1563,7 +1563,7 @@ bool NanoMenu::esdeOverlayNav(NavDir dir) {
         const int n = (int)mEsdeViewerFiles.size() + 1;   // the information page, then each image
         if (n > 1 && (dir == NavDir::Left || dir == NavDir::Right)) {
             mEsdeViewerIdx = (mEsdeViewerIdx + (dir == NavDir::Right ? 1 : n - 1)) % n;
-            esdeSfx(4);
+            esdeSfx(3);
             mDisplayDirty = true;
             return true;
         }

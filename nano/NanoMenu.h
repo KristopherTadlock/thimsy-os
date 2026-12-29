@@ -108,6 +108,7 @@
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
+#include "NanoEsdePage.h"      // a page of a game list of the ES-DE home
 #include "NanoEsdePlatforms.h" // Applications and Recently Played in the ES-DE platforms list
 #include "NanoFirstPad.h"   // whose hotkeys Nano takes with Controller Enable off
 #include "NanoExtPads.h"  // External Controllers: the rows, the picker, the lights (player_slots_plan.md 10)
@@ -2635,6 +2636,7 @@ private:
     float   mEsdeGridTransFactor = 1.0f;          // 0..1 focus scale/opacity ease (mTransitionFactor)
     int     mEsdeGridLastCursor = -1;             // previous selection, for its inverse ease
     int     mEsdeGridColumns = 1;                 // computed each grid frame; nav reads it for up/down
+    nanoesdepage::Shown mEsdeShown;               // what the game list shows at once, noted as it is drawn: a page
     int     mEsdeGamelistGrid = -1;               // cache: gamelist primary is a grid (-1 unknown/0/1)
     bool    esdeGamelistIsGrid();                 // true if the loaded gamelist view's primary is a grid
     bool    esdeGamelistIsHorizontal();           // true if it is a horizontal carousel (L/R scroll games)
@@ -2642,13 +2644,13 @@ private:
     // with the alphabetically-smallest name (ES-DE instantiates the first, skips the rest). Used so
     // the renderer and the nav model agree on one primary when a variant layers several.
     const nanoesde::Element* esdeChosenPrimary(const nanoesde::View* v);
-    // Play a theme navigation sound (ES-DE <sound name=...>): 0=systembrowse 1=quicksysselect
-    // 2=select 3=back 4=scroll 5=favorite 6=launch. Lazily loads the theme's wav into a shared
+    // Play a theme navigation sound (ES-DE <sound name=...>): 0=systembrowse 1=select
+    // 2=back 3=scroll 4=favorite 5=launch. Lazily loads the theme's wav into a shared
     // low-latency player (like the XMB/DSi/Minima SFX), no-op when the theme omits that sound.
     void esdeSfx(int which);
-    // Absolute wav paths for the 7 ES-DE sounds, cached when the theme loads (ensureEsdeTheme) so
+    // Absolute wav paths for the 6 ES-DE sounds, cached when the theme loads (ensureEsdeTheme) so
     // esdeSfx does not race the per-system doc reload on the render thread. Empty = sound absent.
-    std::string mEsdeSoundPath[7];
+    std::string mEsdeSoundPath[6];
     void esdeCacheSounds();   // populate mEsdeSoundPath from the loaded theme
 
     // Auto-scroll state for the gamelist description container (ES-DE ScrollableContainer):
@@ -3090,7 +3092,7 @@ private:
     bool esdeFocusedGame(int& sysIdx, int& gameIdx);
     void esdeToggleFavorite();
     void esdeOpenGameInfo();
-    void esdeQuickSystemSelect(int dir);
+    void esdePage(int dir);
     void esdeJumpToEdge(int dir);
     void esdeRandomGame();
     bool mPs3BottomClock = false; // persist.gammaos.nano.ps3xmb.bottomclock (PSP clock on the bottom panel, dual-screen XMB)

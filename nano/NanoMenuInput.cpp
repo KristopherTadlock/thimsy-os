@@ -370,7 +370,7 @@ void NanoMenu::handleBack() {
             // is one too) it opens the root menu.
             if (!esdeBack()) {
                 if (mOverlayMode && !mOverlayWallpaper) overlayResume();
-                else esdeOpenRootMenu(3);
+                else esdeOpenRootMenu(2);
             }
         }
         else ps3XmbBack();   // native XMB submenu drilled in (mPs3Stack): pop it, e.g. the power-hold Quick Menu
@@ -3773,6 +3773,10 @@ void NanoMenu::pollInput() {
                         && its[sel].kind == PS3_ITEMHIDE_ROW)
                         itemHideToggle(its[sel].payloadStr);
                 }
+                // ES-DE home: l1/r1 page its game list, as the buttons do (not the hidden XMB's column).
+                else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) {
+                    if (!mEsdeMenuActive && !mEsdeMenuClosing && strcmp(navbuf, "x")) esdePage(!strcmp(navbuf, "l1") ? -1 : +1);
+                }
                 // DSi / Minima drilled game/media list: l1/r1 fast page-skip (bumper scrolling),
                 // mirroring the physical L1/R1. x has no effect here.
                 else if ((mNdsTheme || mMinimaTheme) && mPs3Xmb && !mNdsAtRoot
@@ -5095,9 +5099,9 @@ void NanoMenu::pollInput() {
                         }
                         if (mMpActive) { mpPrev(); break; }   // L1: previous track in Now Playing
                         if (mPvActive) { pvStep(-1); break; }   // L1: previous photo in the viewer
-                        // ES-DE home: L1 is quick system select.
+                        // ES-DE home: L1 is a page up in a game list.
                         if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) break;
-                        if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdeQuickSystemSelect(-1); break; }
+                        if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdePage(-1); break; }
                         // Game Systems list: L1 moves the selected system up.
                         if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                             auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
@@ -5146,9 +5150,9 @@ void NanoMenu::pollInput() {
                         }
                         if (mMpActive) { mpNext(); break; }   // R1: next track in Now Playing
                         if (mPvActive) { pvStep(+1); break; }   // R1: next photo in the viewer
-                        // ES-DE home: R1 is quick system select.
+                        // ES-DE home: R1 is a page down in a game list.
                         if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) break;
-                        if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdeQuickSystemSelect(+1); break; }
+                        if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdePage(+1); break; }
                         // Game Systems list: R1 moves the selected system down.
                         if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                             auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
