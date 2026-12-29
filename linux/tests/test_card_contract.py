@@ -102,7 +102,8 @@ SET_ID = r"[a-z0-9._-]+"
 
 # Where the BIOS installer puts files on the card on Linux (4.14): the {card} folders of the "bios"
 # blocks in mods/emulators/*.json.
-BIOS_DIRS = r"emulator_config/(?:retroarch/system|joey64/bios|ppsspp/PSP/flash0/font)"
+BIOS_DIRS = (r"emulator_config/(?:retroarch/system|joey64/bios|ppsspp/PSP/flash0/font|flycast/data"
+             r"|yabasanshiro2/bios)")
 
 # What a Linux visit may add to a card (LIBRARY-FORMAT.md 3, 4.1 to 4.26).
 LINUX_MAY_ADD = re.compile(
@@ -114,8 +115,12 @@ LINUX_MAY_ADD = re.compile(
     r"|emulator_config/devices/linux-" + SET_ID + "/"
     r"|emulator_config/retroarch/system/Machines/MSX(?:2\+?)? - C-BIOS/[^/]+$"
     r"|emulator_config/retroarch/(?:saves|states)/(?:[^/]+/)*[^/]+$"
-    r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE)/"
-    r"|emulator_config/scummvm/saves/"
+    r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE|GAME|Cheats|TEXTURES)/"
+    r"|emulator_config/scummvm/(?:saves|extra)/"
+    r"|emulator_config/mupen64plus/save/"
+    r"|emulator_config/yabasanshiro2/(?:states/|[^/]+\.ram$)"
+    # The older of two saves, and a move's own folder (4.15, CU-CARD-FILES).
+    r"|emulator_config/[a-z0-9_-]+/(?:older-saves/\d{4}-\d\d-\d\d|\.thimsy-move)/"
     r"|" + BIOS_DIRS + "/"
     r"|ROMs/[^/]+/(?:[^/]+/)*[^/]+" + SAVE_EXT + "$"
     r"|ROMs/[^/]+/(?:[^/]+/)*(?:(?:opera|yabasanshiro|mame|fbneo|cdata)/(?:[^/]+/)*[^/]+|scd_[A-Za-z]+\.brm)$"
@@ -454,6 +459,17 @@ class Vectors(unittest.TestCase):
         for p in sorted((REPO / "mods" / "emulators").glob("*.json")):
             folders |= set(re.findall(r'"dir": "\{card\}/([^"]+)"', p.read_text(encoding="utf-8")))
         self.assertTrue(folders)
+        moved = set()   # what Nano moves there (files.shared, CU-CARD-FILES)
+        for p in sorted((REPO / "mods" / "emulators").glob("*.json")):
+            d = json.loads(p.read_text(encoding="utf-8"))
+            for f in d.get("files", {}).get("shared", []):
+                folder, star, last = f["rel"].rpartition("/") if "*" in f["rel"] else (f["rel"], "", "a.sav")
+                moved.add("/".join(x for x in ("emulator_config", d["storage"]["card_folder"], f.get("card", folder),
+                                               last.replace("*", "memory")) if x))
+        self.assertIn("emulator_config/yabasanshiro2/memory.ram", moved)
+        for rel in sorted(moved):
+            with self.subTest(moved=rel):
+                self.assertRegex(rel, LINUX_MAY_ADD)
         for folder in sorted(folders):
             with self.subTest(bios=folder):
                 self.assertRegex(folder, "^" + BIOS_DIRS + "$")
