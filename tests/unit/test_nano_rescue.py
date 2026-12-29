@@ -521,6 +521,14 @@ class Wiring(util.TestCase):
         self.assertEqual(re.findall(r"mAlive = (.*);", alive),
                          ["nanoprocs::countsAsRunning(mPackages.uidOf(f.pkg), !pidsOfPackage(mPackages, f.pkg).empty())"])
 
+    def test_the_cpu_menus_highlight_is_the_other_menus_red(self):
+        """The rows and the No/Yes buttons take Theme::selected; the Quick Menu drawn by the GPU, kOriginal."""
+        raster, accent = (util.slurp(os.path.join(util.ROOT, "nano", n), text=True)
+                          for n in ("NanoCpuRaster.h", "NanoMenuAccent.h"))
+        mine = re.search(r"Pixel selected = rgb\(0x(\w\w), 0x(\w\w), 0x(\w\w)\);", raster).groups()
+        theirs = re.search(r"kOriginal = \{(\d+)\.0f / 255\.0f, (\d+)\.0f / 255\.0f, (\d+)\.0f / 255\.0f\}", accent).groups()
+        self.assertEqual([int(v, 16) for v in mine], [int(v) for v in theirs])
+
     def test_the_unit_tests_build_the_rescue_sources(self):
         bp = self.shipped(BP)
         unit = self.module(bp, "gammaos_nano_unit_tests")
