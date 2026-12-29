@@ -20,8 +20,13 @@
 
 #include <gtest/gtest.h>
 
+#include <stdlib.h>
+#include <sys/stat.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdio>
 #include <map>
 #include <mutex>
 #include <string>
@@ -239,4 +244,51 @@ TEST(LateHandlesTest, AreReadLikeAnArray) {
     icons.late.all();
     EXPECT_EQ(icons[0], 100u);
     EXPECT_EQ(made, 3);
+}
+
+class ReadAheadTest : public ::testing::Test {
+protected:
+    void SetUp() override {
+        char t[] = "/tmp/nano_readahead_XXXXXX";
+        ASSERT_NE(mkdtemp(t), nullptr);
+        top = t;
+        for (const char* d : {"/gamelists", "/gamelists/nes", "/gamelists/snes", "/gamelists/.old"})
+            ASSERT_EQ(mkdir((top + d).c_str(), 0755), 0) << d;
+        write("/gamelists/nes/gamelist.xml", 100 * 1000);
+        write("/gamelists/.old/gamelist.xml", 5);
+    }
+    void TearDown() override {
+        if (!top.empty()) EXPECT_EQ(system(("rm -rf '" + top + "'").c_str()), 0);
+    }
+    void write(const std::string& name, size_t size) {
+        FILE* f = fopen((top + name).c_str(), "w");
+        ASSERT_NE(f, nullptr);
+        const std::string text(size, 'x');
+        EXPECT_EQ(fwrite(text.data(), 1, size, f), size);
+        fclose(f);
+    }
+    std::string top;
+};
+
+TEST_F(ReadAheadTest, EachSystemsGamelist) {
+    std::vector<std::string> files = gamelistFiles(top);
+    std::sort(files.begin(), files.end());
+    EXPECT_EQ(files, (std::vector<std::string>{top + "/gamelists/nes/gamelist.xml", top + "/gamelists/snes/gamelist.xml"}));
+    EXPECT_EQ(readAhead(files, SIZE_MAX), 100000u);   // snes has none: passed over
+}
+
+TEST_F(ReadAheadTest, ACardThatIsNotInHasNone) {
+    EXPECT_TRUE(gamelistFiles(top + "/other").empty());
+    EXPECT_EQ(readAhead({}, SIZE_MAX), 0u);
+}
+
+TEST_F(ReadAheadTest, AVeryLargeLibraryStopsAtTheLimit) {
+    write("/gamelists/snes/gamelist.xml", 100 * 1000);
+    EXPECT_EQ(readAhead(gamelistFiles(top), 130 * 1000), 130000u);
+    EXPECT_EQ(readAhead(gamelistFiles(top), 100 * 1000), 100000u);
+}
+
+TEST_F(ReadAheadTest, AFolderInAFilesPlaceIsPassedOver) {
+    ASSERT_EQ(mkdir((top + "/gamelists/snes/gamelist.xml").c_str(), 0755), 0);
+    EXPECT_EQ(readAhead(gamelistFiles(top), SIZE_MAX), 100000u);
 }

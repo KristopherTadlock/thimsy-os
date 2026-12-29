@@ -919,6 +919,10 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] `cat /sys/class/block/mmcblk*/force_ro`: 1 for the eMMC, 0 for the card.
 - [ ] After setup, the home says "Scanning for games..." and then shows the first system by itself, without a button press (CU-FIRST-BOOT-19).
 
+### Nano's own work before its first picture (CU-BOOT-1S-NANO): host-tested, device checks in TODO.md
+
+- [x] `NanoStartupWork_test`, `NanoRomFolders_test`, `NanoGlyphPack_test`, `linux/tests/test_nano_late_programs.py`.
+
 ### The start from /init to the menu (CU-BOOT-1500-1): host-tested, image and device checks owed
 
 - [x] `test_rcs`, `test_readahead`, `test_post_image`, `test_boot_times`, `test_fit`, `test_defconfig`, `thimsy_readahead_test`, `boot_end_test`, `volumes_test`, `NanoStartupWork_test`, `NanoSystemsHeal_test`, and the session's E2E (`DrivesScannedBeforeRcDEnds`, `FirstStartHasNoGamesDriveYet`).

@@ -22,6 +22,11 @@
 // No Android or NanoMenu dependencies, so host tests can use it.
 #pragma once
 
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -147,6 +152,34 @@ private:
     std::atomic<size_t> next_{0};
     size_t done_ = 0;
 };
+
+// Reads the files so that they are in memory for the thread that parses them, at most `most` bytes in all;
+// one that is not there is passed over. How much it read.
+inline size_t readAhead(const std::vector<std::string>& files, size_t most) {
+    std::vector<char> buf(64 * 1024);
+    size_t total = 0;
+    for (const std::string& f : files) {
+        if (total >= most) break;
+        const int fd = open(f.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);   // never waits for a pipe's other end
+        if (fd < 0) continue;
+        ssize_t n;
+        while (total < most && (n = read(fd, buf.data(), std::min(buf.size(), most - total))) > 0) total += (size_t)n;
+        close(fd);
+    }
+    return total;
+}
+
+// The gamelists of an ES-DE folder (gamelists/<system>/gamelist.xml); a system without one is in it too.
+inline std::vector<std::string> gamelistFiles(const std::string& esdeDir) {
+    std::vector<std::string> out;
+    const std::string lists = esdeDir + "/gamelists/";
+    if (DIR* d = opendir(lists.c_str())) {
+        while (struct dirent* e = readdir(d))
+            if (e->d_name[0] != '.') out.push_back(lists + e->d_name + "/gamelist.xml");
+        closedir(d);
+    }
+    return out;
+}
 
 // A numbered set of things each made once: when one is first needed, or by step(), one at a time. What
 // the first picture needs is then all that is made before it (BOOT-1S). One that fails is not tried

@@ -601,16 +601,16 @@ void NanoMenu::startupPreloadStart() {
             // Parsed here, or only read where nobody asked for more.
             if (!catalogAhead)
                 for (auto& f : emuCatalogFiles()) files.push_back(std::move(f));
-            std::vector<char> buf(64 * 1024);
-            for (const auto& f : files) {
-                int fd = open(f.c_str(), O_RDONLY | O_CLOEXEC);
-                if (fd < 0) continue;
-                while (read(fd, buf.data(), buf.size()) > 0) {}
-                close(fd);
-            }
+            startupwork::readAhead(files, SIZE_MAX);
             if (catalogAhead) {
                 setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_NORMAL);   // the render thread may wait for one file
                 catalogAhead();
+                setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_BACKGROUND);
+                // The gamelists on the games' card (esdeStoreLoadFlags), if it is in by now: the render thread
+                // waited an estimated 0.16 s of the RG ARC-D's start for them and the folders (BOOT-1S). Of
+                // more than 16 MB the rest is read as it is parsed.
+                if (esdeStoreMode())
+                    startupwork::readAhead(startupwork::gamelistFiles(esdeDataDir()), 16 << 20);
             }
         }).detach();
         if (const int cap = p->iconCap.wait()) {
