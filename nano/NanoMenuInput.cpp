@@ -2530,6 +2530,25 @@ void NanoMenu::functionHomeTick() {
     functionHomeHeld();
 }
 
+// On the way home: the players close (music plays on, minimised), and what leaving the open levels with Back
+// frees goes. The caller empties the menu stack.
+void NanoMenu::homeCloseScreens() {
+    if (mVidActive) closeVideoPlayer();
+    if (mMpActive) { if (mpIsOpening()) closeMusicPlayer(); else minimizeMusicPlayer(); }
+    if (mPvActive) closePhotoViewer();
+    if (mPhotoMultiActive) photoMultiClose();
+    if (mPdfActive) pdfClose();
+    if (mBiosDlgActive) biosDialogClose();
+    if (mWifiManageActive) wifiManageClose();
+    for (const auto* st : gameStacks())
+        for (const auto& lvl : *st) {
+            if (lvl.screenKind == PHOTO_GRID) closePhotoGrid();
+            else if (lvl.screenKind == GS_ICONGRID) closeIconGridPicker();
+        }
+    if (mEqGammaEqDepth >= 0) { stopEqPreview(); freeEqPcm(); mEqGammaEqDepth = -1; }
+    mNotifs.clear();
+}
+
 // Home, from the HOME function key's hold. Over a running app the app closes to the home, as Close
 // Current App does. In Nano's own menus every level, dialog, keyboard and player closes (music plays
 // on, minimised) and the home shows its top: the ES-DE home, the DSi or Minima root, or on the XMB
@@ -2546,21 +2565,8 @@ void NanoMenu::functionHomeHeld() {
     // An update being downloaded or prepared keeps its dialog, and Home does nothing, as Back does.
     for (int i = 0; i < 2 && mPs3DlgActive; i++) closePs3Dialog(false);
     if (mPs3DlgActive && otaInProgress()) return;
-    if (mVidActive) closeVideoPlayer();
-    if (mMpActive) { if (mpIsOpening()) closeMusicPlayer(); else minimizeMusicPlayer(); }
-    if (mPvActive) closePhotoViewer();
-    if (mPhotoMultiActive) photoMultiClose();
-    if (mPdfActive) pdfClose();
     cancelFullScreenPickers();
-    if (mBiosDlgActive) biosDialogClose();
-    if (mWifiManageActive) wifiManageClose();
-    // What leaving these levels with Back frees.
-    for (const auto& lvl : mPs3Stack) {
-        if (lvl.screenKind == PHOTO_GRID) closePhotoGrid();
-        else if (lvl.screenKind == GS_ICONGRID) closeIconGridPicker();
-    }
-    if (mEqGammaEqDepth >= 0) { stopEqPreview(); freeEqPcm(); mEqGammaEqDepth = -1; }
-    mNotifs.clear();
+    homeCloseScreens();
     if (mEsdeTheme || mEsdeSettingsMinima) {
         esdeReturnHome();
         return;

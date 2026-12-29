@@ -983,6 +983,13 @@ void NanoMenu::esdeRefreshRecent(bool open) {
     mEsdeRecent.update(mXmbSystems, mXmbRecent, [this](const XmbRecentEntry& re) { return recentSystemIndex(re); },
                        [](const std::string& a, const std::string& b) { return sameFile(a, b); }, &roms);
     if (roms == before) return;
+    // The names and favourites of a system that came after the prefetch (a card put in).
+    if (mEsdeGlPrefetched) {
+        int s = -1, g = -1;
+        std::set<int> of;
+        for (int row = 0; row < (int)roms.size(); row++)
+            if (mEsdeRecent.at(mXmbSystems, roms, row, &s, &g) && of.insert(s).second) esdeEnsureGamelistLoaded(s, kGlPrefetch);
+    }
     if (open) mEsdeGameSel = listmove::Moved(before, roms).highlight(mEsdeGameSel);
     // Another game has the art the theme's variant is chosen by.
     if (mEsdeLoadedSysIdx == nanoesdeplatforms::kRecent) mEsdeLoadedSysIdx = -1;
@@ -1080,6 +1087,11 @@ void NanoMenu::esdeRebuildSysList() {
         property_get("sys.gammaos.nano.esde_return", v, "");
         if (v[0]) property_set("sys.gammaos.nano.esde_return", "");   // one-shot
         mEsdeReturn = v;
+        // A fresh start has no place to go back to: a Startup Menu system's games open, by the same rules.
+        if (mEsdeReturn.empty() && !mOverlayMode && mLastPressMs == 0) {
+            property_get("persist.gammaos.nano.boot_to", v, "");
+            if (strncmp(v, "sys:", 4) == 0) mEsdeReturn = std::string(v + 4) + "|1|";
+        }
     }
     // Retried as the library loads, for a while, and never once the user has moved.
     if (!mEsdeReturn.empty()

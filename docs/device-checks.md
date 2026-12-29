@@ -683,7 +683,10 @@ device tests we need and we can do them later"). New ones are added here as the 
   opens and closes the Quick Menu over it, Select the search, and both come back to it. A swipe down at the platforms list opens
   it, and its Back pill works. The same after a game has run (on Android the menu is another process then).
 - [ ] **The root menu, Back held 3 s and one function button held 2 s (CU-ESDE-ROOT).** In the root menu, in a setting three levels
-  down and in Applications: the ES-DE home shows, not the root menu.
+  down and in Applications: the ES-DE home shows, not the root menu. The same in a photo folder and in a playing video. While a
+  system update downloads (on Android also after a game has run), Back held leaves the update and its screen alone.
+- [ ] **Startup Menu on the ES-DE home (CU-ESDE-ROOT-7, Android and Linux).** Set it to a game system and restart: the home comes up in
+  that system's game list, and Back is the platforms list. After a game from another system the home is where that was started.
 - [ ] **The root menu over a game (CU-ESDE-ROOT).** Start > Thimsy Settings opens it over the paused game; Back there resumes the
   game; Game, then Back at the platforms list, resumes it too.
 - [ ] **The root menu with Dual Screen beside a monitor (CU-ESDE-ROOT).** Back in the panel's game list opens it on the monitor, and

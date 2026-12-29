@@ -2282,13 +2282,17 @@ void NanoMenu::overlayGoToLauncher() {
     else if (mMenuState == MENU_BT) closeBtScreen();
     esdeOverlayCloseAll();
     mAppsSummoned = false;
+    // The ES-DE home's root menu, and what is open in it, too (the other themes keep their place), also when the
+    // overlay was the launcher already. An update being checked, downloaded or prepared keeps its dialog.
+    const bool esdeHome = (mEsdeTheme || mEsdeSettingsMinima) && !(mPs3DlgActive && otaInProgress());
+    if (esdeHome) homeCloseScreens();
     // As the launcher (no app behind it, the app thawed): the Quick Menu and the Applications view
     // then close by going back to the menu they were opened from, not by resuming an app.
     overlayStayAsLauncher("Back held");
     pspClockDrop();   // the slide clock too, or it would cover the menu; the game was let go just above
     if (quickMenuOpen()) toggleQuickMenu();
     if (applicationsViewOpen()) closeApplicationsView();
-    esdeReturnHome();   // the ES-DE home's root menu and settings too, also when the overlay was the launcher already
+    if (esdeHome) esdeReturnHome();
     // An overlay that ends with its game (Linux): a new home takes over from this picture (CU-ARCD-19), so it
     // stands where that one will. The DSi and ES-DE homes find their own place.
     if (nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked && !mPs3Cats.empty() &&

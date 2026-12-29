@@ -30,7 +30,7 @@
 {"wait_ms": 500}
 {"expect_persist": {"key": "persist.gammaos.nano.esde.apps", "equals": "0"}, "within_ms": 5000}
 {"expect_persist": {"key": "persist.gammaos.nano.esde.recent", "equals": "0"}, "within_ms": 5000}
-{"press": "B", "note": "the platforms list, on the last system"}
+{"press": "START", "note": "the platforms list, on the last system (B would go by the ES-DE menu)"}
 {"wait_ms": 500}
 {"press": "A", "note": "its games"}
 {"wait_ms": 1500}

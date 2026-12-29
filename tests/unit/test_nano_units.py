@@ -3357,6 +3357,22 @@ class EsdeRootMenuWiring(util.TestCase):
         self.assertLess(held.index("closeApplicationsView();"), held.index("esdeReturnHome();"))
         self.assertLess(held.index("esdeReturnHome();"), held.index("ps3HomeLanding();"))
 
+    def test_back_held_keeps_a_running_update_and_frees_what_was_open(self):
+        # esdeReturnHome hides any dialog, and an update without its dialog ends (otaFlowTick).
+        held = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayGoToLauncher()")
+        self.assertIn("&& !(mPs3DlgActive && otaInProgress());", held)
+        self.assertIn("if (esdeHome) esdeReturnHome();", held)
+        # The levels are read before the menu stack is emptied.
+        self.assertLess(held.index("if (esdeHome) homeCloseScreens();"), held.index("overlayStayAsLauncher("))
+        home = self.body("NanoMenuInput.cpp", "void NanoMenu::functionHomeHeld()")
+        self.assertLess(home.index("otaInProgress()"), home.index("homeCloseScreens();"))
+        self.assertLess(home.index("homeCloseScreens();"), home.index("esdeReturnHome();"))
+
+    def test_applications_closes_to_the_root_without_its_way_back(self):
+        # A Quick Menu opened over the grid drops mAppsReturn; Minima's own Game list never shows on this home.
+        closed = self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::closeApplicationsView()")
+        self.assertIn("if (mEsdeRootMenu && mPs3Stack.empty()) { mNdsAtRoot = true;", closed)
+
     def test_game_is_the_platforms_list_and_cannot_be_hidden(self):
         select = self.body("NanoMenuRender.cpp", "void NanoMenu::ndsNavSelect(bool allowLaunch)")
         self.assertIn('if (mEsdeRootMenu && mPs3Cats[mPs3CatIdx].name == "Game") { esdeCloseRootMenu(); return; }',
@@ -3370,6 +3386,9 @@ class EsdeRootMenuWiring(util.TestCase):
     def test_the_startup_menu_pushes_no_list_over_the_es_de_home(self):
         landing = self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::ps3HomeLanding()")
         self.assertIn("if (mEsdeTheme || mEsdeSettingsMinima || !applyBootToTarget()) {", landing)
+        # The home opens that system's games itself, at a fresh start only: no place to return to, no button pressed.
+        listed = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeRebuildSysList()")
+        self.assertIn("if (mEsdeReturn.empty() && !mOverlayMode && mLastPressMs == 0) {", listed)
 
     def test_the_nano_settings_chooser_is_gone(self):
         for rel in ("NanoMenu.h", "NanoMenuEsdeMenu.cpp", "NanoMenuPS3Menu.cpp"):

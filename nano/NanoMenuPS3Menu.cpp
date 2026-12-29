@@ -2153,7 +2153,7 @@ void NanoMenu::buildPs3Cats() {
 }
 
 void NanoMenu::ps3HomeLanding() {
-    // The ES-DE home starts at its platforms list: a Startup Menu system would push its own list over it.
+    // The ES-DE home opens a Startup Menu system's games itself (esdeRebuildSysList): no Minima list over it.
     if (mEsdeTheme || mEsdeSettingsMinima || !applyBootToTarget()) {
         mPs3CatIdx = 0;
         for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { mPs3CatIdx = (int)i; break; }
@@ -3253,6 +3253,9 @@ void NanoMenu::closeApplicationsView() {
     } else {
         if (!mPs3Stack.empty()) mPs3Stack.pop_back();
         mNdsCamera = mPs3Stack.empty() ? (float)mPs3ItemIdx : (float)mPs3Stack.back().sel;
+        // The way back went with a Quick Menu opened over the grid. In the ES-DE home's root menu that is its
+        // root: Minima's own Game list never shows there.
+        if (mEsdeRootMenu && mPs3Stack.empty()) { mNdsAtRoot = true; mNdsCamera = (float)mPs3CatIdx; }
     }
     mAppsReturn = QsReturn();
     mPs3SubAnimStart = -1.0f;

@@ -2619,6 +2619,7 @@ private:
     int64_t mAnbernicHomeDownMs = 0;
     void functionHomeTick();
     void functionHomeHeld();
+    void homeCloseScreens();
     // Start and Select, and the hotkey combo's buttons, act when they are let go, so a pair pressed
     // together can open the Quick Menu: Start + Select always, and the hotkey combo too when it is
     // another pair (hotkey_combo_plan.md 6.3). Buttons by hkcombo::kButtons index.
