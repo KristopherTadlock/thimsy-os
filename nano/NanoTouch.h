@@ -126,7 +126,7 @@ private:
     bool mHasPress = false, mHasScroll[3] = {false, false, false}, mHasSwipe = false;
     Zone mPress, mScroll[3], mSwipe;
     bool mScrolling = false;                          // the drag is moving mScroll[mAxis]
-    bool mRefused = false;                            // the content would not take a step this drag
+    int mRefused = 0;                                 // the direction the content last refused this drag, 0 none
     int mSteps = 0;                                   // steps the drag (and its fling) has taken
     float mLastPos = 0.0f, mVel = 0.0f;               // along the axis; px per ms
     int64_t mLastMs = 0;

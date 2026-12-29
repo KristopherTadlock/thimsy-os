@@ -83,6 +83,45 @@ TEST(TouchZones, ShortDragOnListTakesOneStepElseSwipes) {
   z.down(300, 50, 2000); z.move(240, 50, 2500); z.up(3000);
   EXPECT_EQ(swipes, 1);
 }
+// A list at its last entry, pulled past the end and back past where the finger landed by less than an entry
+// (review 766): it takes the one step back. In ES-DE the swipe left the game list instead.
+TEST(TouchZones, PulledPastTheEndAndBackTakesOneStepBack) {
+  for (int axis : {(int)TouchZones::kUpDown, (int)TouchZones::kAcross}) {   // a list or grid; a horizontal carousel
+    TouchZones z; int sel = 9, swipes = 0;
+    z.beginFrame();
+    z.swipe({0, 0, 800, 800}, [&](int, int) { swipes++; });
+    z.scroll({0, 0, 800, 800}, axis, 200, [&](int d) { if (sel + d < 0 || sel + d > 9) return false; sel += d; return true; });
+    z.endFrame();
+    auto at = [&](float pos, int64_t ms) { if (axis == TouchZones::kUpDown) z.move(400, 400 + pos, ms); else z.move(400 + pos, 400, ms); };
+    z.down(400, 400, 0);
+    at(-100, 100); at(-250, 200);
+    EXPECT_EQ(sel, 9);                         // refused: the last entry
+    at(0, 300); at(100, 400);
+    z.up(900);
+    EXPECT_EQ(sel, 8); EXPECT_EQ(swipes, 0);
+  }
+}
+// Let go past the end it is still the swipe it was: down over the first game goes back.
+TEST(TouchZones, PulledPastTheEndAndLetGoThereSwipes) {
+  TouchZones z; int sel = 0, axis = 0, dir = 0, swipes = 0;
+  z.beginFrame();
+  z.swipe({0, 0, 800, 800}, [&](int a, int d) { swipes++; axis = a; dir = d; });
+  z.scroll({0, 0, 800, 800}, TouchZones::kUpDown, 200, [&](int d) { if (sel + d < 0 || sel + d > 9) return false; sel += d; return true; });
+  z.endFrame();
+  z.down(400, 300, 0); z.move(400, 400, 100); z.move(400, 550, 200); z.up(700);
+  EXPECT_EQ(sel, 0); EXPECT_EQ(swipes, 1);
+  EXPECT_EQ(axis, (int)TouchZones::kUpDown); EXPECT_EQ(dir, 1);
+}
+// A list of one entry refuses both ways: the drag that comes back is a swipe the way it ends.
+TEST(TouchZones, ListOfOneEntrySwipesTheWayTheDragEnds) {
+  TouchZones z; int dir = 0, swipes = 0;
+  z.beginFrame();
+  z.swipe({0, 0, 800, 800}, [&](int, int d) { swipes++; dir = d; });
+  z.scroll({0, 0, 800, 800}, TouchZones::kUpDown, 200, [](int) { return false; });
+  z.endFrame();
+  z.down(400, 400, 0); z.move(400, 300, 100); z.move(400, 150, 200); z.move(400, 500, 400); z.up(900);
+  EXPECT_EQ(swipes, 1); EXPECT_EQ(dir, 1);
+}
 TEST(TouchRect, ClipAndGrow) {
   TouchRect r{10, 10, 10, 10};
   TouchRect c = r.clippedTo({15, 0, 100, 100}); EXPECT_FLOAT_EQ(c.x, 15); EXPECT_FLOAT_EQ(c.w, 5);
