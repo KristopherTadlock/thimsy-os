@@ -899,6 +899,13 @@ static void drawFullQuad(GLint posLoc, GLint uvLoc) {
 // ---------------------------------------------------------------------------
 // init / shutdown
 // ---------------------------------------------------------------------------
+static void (*sLoadWatch)(bool) = nullptr;
+void setLoadWatch(void (*watch)(bool loading)) { sLoadWatch = watch; }
+struct LoadScope {
+    LoadScope() { if (sLoadWatch) sLoadWatch(true); }
+    ~LoadScope() { if (sLoadWatch) sLoadWatch(false); }
+};
+
 bool init(bool onePart) {
     // Ready, but without its textures (no memory for them): not drawn until they are due again.
     if (sReady) return sWorkTex != 0 || sFboRetry.due(nowMs());
@@ -909,6 +916,7 @@ bool init(bool onePart) {
     // lazily on the first home frame once setup finishes (sys.gammaos.nano.setup_active clears).
     if (android::base::GetBoolProperty("sys.gammaos.nano.setup_active", false)) return false;
     if (!sLoadRetry.due(nowMs())) return false;
+    const LoadScope loading;
     auto shaders = [] { return sBgProg && sWaveProg && sBlitProg && sCompProg; };
     if (!shaders()) {
         if (!sBgProg)   sBgProg   = linkProgram(VS_FULL, FS_BG);
@@ -1394,6 +1402,7 @@ void render(int panelW, int panelH, float dt, const float rotMat2[4], bool /*rot
     // one-time reload lands on the real home/wallpaper where the wave is actually
     // drawn - never while parked or while the overlay sits frozen over a game.
     if (sWaveGeoReady && !sSeqReady && sLoadRetry.due(nowMs())) {
+        const LoadScope loading;
         loadWaveSeq();
         if (sSeqReady) sLoadRetry.reset(); else sLoadRetry.failed(nowMs());
     }

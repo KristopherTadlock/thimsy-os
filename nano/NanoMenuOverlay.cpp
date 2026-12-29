@@ -96,6 +96,7 @@
 #include <fcntl.h>
 #include <set>
 #include <thread>
+#include <optional>
 #include <tuple>
 #include <mutex>
 #include <condition_variable>
@@ -148,6 +149,15 @@ static uint64_t overlayNowNs() { return (uint64_t)systemTime(SYSTEM_TIME_MONOTON
 // heartbeat saying so (nano-rescue would take it for the home still being up).
 static std::atomic<nanorescue::OverlayHeartbeat*> sOverlayHb{nullptr};
 
+// The wave loads (ps3bg::setLoadWatch): CPU and disk, also inside a frame's GPU section, where nano-rescue
+// took a load of over 750 ms for a wedged GPU. The menu's look or a small set without the wave leaves the load
+// to the screen that shows it, and that is a frame.
+static void overlayWaveLoads(bool loading) {
+    static std::optional<nanorescue::BuildScope> sBuild;   // render thread only
+    if (loading) sBuild.emplace(sOverlayHb.load(), overlayNowNs);
+    else sBuild.reset();
+}
+
 // Shared with the threads, so a process that ends under them does not matter.
 struct NanoMenu::OverlayKeep {
     enum { kNone, kPrepared, kStopped, kRefused, kFits, kOver };
@@ -164,6 +174,7 @@ static std::atomic<bool> sParkedOverApp{false};
 static bool overlaySmallSetOn() { return property_get_bool("persist.gammaos.nano.raise.small_set", true); }
 
 void NanoMenu::overlayInitLayer() {
+    ps3bg::setLoadWatch(overlayWaveLoads);
     // Crash/kill recovery: if a previous overlay instance died while an app was
     // frozen, thaw it now. Then install a SIGTERM/SIGINT handler so a graceful
     // `stop gammaos-nano-overlay` also thaws (init does not restart a stopped
@@ -1482,6 +1493,12 @@ static int overlayCpuMhz(int* cpu) {
     return n > 0 ? atoi(buf) / 1000 : 0;
 }
 
+// What of this process is out of RAM (compressed or in a swap file), or what a host scenario says it is.
+static long overlaySwappedKb() {
+    const int said = property_get_int32("sys.gammaos.nano.raise_swap", -1);
+    return said >= 0 ? said : menumemory::kbOf(menumemory::readAll("/proc/self/status"), "VmSwap");
+}
+
 void NanoMenu::overlayShow() {
     // The CPU Quick Menu is up, or takes the Quick Menu itself (System Settings > CPU Quick Menu):
     // leave this raise to nano-rescue, and leave the summon it reads alone (PLAN.md section 5). Without
@@ -1704,9 +1721,11 @@ void NanoMenu::overlayShow() {
         // took 1 to 1.6 s on the Cube with its GPU working set dropped, more than the 800 ms a summon
         // may otherwise go without a frame (NanoGpuStall.h's kRaiseCapMs).
         // Not one that finds its first picture drawn before: that one is out within a few frames, and the longer
-        // cap would only keep the CPU's menu back when the GPU hangs.
+        // cap would only keep the CPU's menu back when the GPU hangs. With part of this process compressed or
+        // swapped out it is not: how long that takes to come back is the card's to say.
         const bool ready = !mapOnly && !promptOnly && mSmallSet && mPs3MenuBuilt && mOverlayGpuParked && mOverlayGpuKept
-                && !mOverlayWallpaper && !mLookSeen.empty() && mLookSeen == overlayLook();
+                && !mOverlayWallpaper && !mLookSeen.empty() && mLookSeen == overlayLook()
+                && overlaySwappedKb() < menumemory::Press::kSwapKb;
         nanorescue::setFlag(mHb, nanorescue::kFlagRaising, !ready);
         mHb->summonSeq.fetch_add(1);
     }
@@ -2363,7 +2382,11 @@ void NanoMenu::overlayAheadTick() {
     }
     // A summon meanwhile gets the build cap, not the 800 ms (NanoGpuStall.h): it is answered after this
     // slice, but a part can wait for the disk.
-    nanorescue::BuildScope build(mHb, overlayNowNs);
+    // A part of the unseen picture is GL work and no load: a GPU section, so a game that holds the GPU then
+    // has the CPU's menu up as fast as over any frame, not after the build cap's 6 s.
+    const bool drawing = mAheadPhase == kAheadRehearse;
+    nanorescue::BuildScope build(drawing ? nullptr : mHb, overlayNowNs);
+    nanorescue::GpuSub unseen(drawing ? mHb : nullptr, overlayNowNs());
     // Below the game's threads while it lasts, where the raise's own priority can be had back after it.
     const pid_t tid = (pid_t)syscall(SYS_gettid);
     errno = 0;
@@ -2373,6 +2396,7 @@ void NanoMenu::overlayAheadTick() {
                                                           (lim.rlim_cur == RLIM_INFINITY || (long)lim.rlim_cur >= 20 - nice)));
     if (lower) setpriority(PRIO_PROCESS, tid, 10);
     const bool left = aheadSlice();
+    unseen.end(overlayNowNs());
     if (lower && setpriority(PRIO_PROCESS, tid, nice) != 0)
         ALOGW("overlay: render thread priority not restored: %s", strerror(errno));
     if (small && !aheadSmall())
@@ -2481,8 +2505,7 @@ void NanoMenu::overlayPressWatch() {
             if (is == was) continue;
             was = is;
             if (!is) continue;
-            const int saidKb = property_get_int32("sys.gammaos.nano.raise_swap", -1);   // a host scenario
-            const long swapKb = saidKb >= 0 ? saidKb : menumemory::kbOf(menumemory::readAll("/proc/self/status"), "VmSwap");
+            const long swapKb = overlaySwappedKb();
             if (!press.begin(uptimeMillis(), sParkedOverApp.load(std::memory_order_relaxed), swapKb)) continue;
             const std::vector<menumemory::Range> ranges = menumemory::choose(menumemory::readAll("/proc/self/maps"));
             std::atomic<bool> go{true};
