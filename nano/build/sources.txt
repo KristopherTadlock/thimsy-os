@@ -146,6 +146,7 @@ NanoWriteBuffer.cpp
 NanoEmuSync.cpp
 NanoTextWrap.cpp
 NanoFontIndex.cpp
+NanoFontSet.cpp
 NanoFontStream.cpp
 NanoFontWorker.cpp
 NanoPrompt.cpp

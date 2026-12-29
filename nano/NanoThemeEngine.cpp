@@ -13,6 +13,8 @@
 
 #include "NanoMenu.h"
 #include "NanoEsdeTheme.h"
+#include "NanoFontReader.h"
+#include "NanoFontScripts.h"
 #include "NanoEsdeFiles.h"     // folderHolds, FolderNames
 #include "NanoEsdeThemeFallback.h"   // OA-37: a chosen set that is not installed
 #include "NanoEsdeSystemName.h"
@@ -384,6 +386,10 @@ struct NanoMenu::EsdeThemeBuilder {
     uint64_t floor = 1;
     bool stop = false;
     std::vector<std::thread> threads;
+    // The font files the themes write with, by their path, for esdeFontFace on the render thread. nullptr: being
+    // read, not read, or taken.
+    using FontBytes = std::shared_ptr<const std::vector<uint8_t>>;
+    std::map<std::string, FontBytes> fonts;
 
     ~EsdeThemeBuilder() {
         {
@@ -425,6 +431,35 @@ struct NanoMenu::EsdeThemeBuilder {
         queue.clear();
         done.clear();
         for (auto& j : running) j.cancel->store(true, std::memory_order_relaxed);
+    }
+    // With the theme, so that the render thread finds them in memory: each file once until forgetFonts.
+    void readFonts(const nanoesde::Theme& doc) {
+        std::set<std::string> paths = {NanoMenu::esdeDefaultFontPath()};
+        for (const char* v : {"system", "gamelist"})
+            if (const nanoesde::View* view = doc.view(v))
+                for (const auto& [name, e] : view->elements)
+                    if (!e.getPath("fontPath").empty()) paths.insert(e.getPath("fontPath"));
+        nanofont::FileReader reader;
+        for (const std::string& path : paths) {
+            {
+                std::lock_guard<std::mutex> lk(mu);
+                if (stop || !fonts.emplace(path, nullptr).second) continue;
+            }
+            auto bytes = std::make_shared<std::vector<uint8_t>>();
+            if (!nanofont::readAll(reader, path, 32 * 1024 * 1024, bytes.get())) continue;
+            std::lock_guard<std::mutex> lk(mu);
+            const auto it = fonts.find(path);
+            if (it != fonts.end()) it->second = std::move(bytes);
+        }
+    }
+    FontBytes takeFont(const std::string& path) {
+        std::lock_guard<std::mutex> lk(mu);
+        const auto it = fonts.find(path);
+        return it == fonts.end() ? nullptr : std::move(it->second);
+    }
+    void forgetFonts() {
+        std::lock_guard<std::mutex> lk(mu);
+        fonts.clear();
     }
     // The build of k: one already finished or under way (prebuilt), else a new one. Waits for it.
     std::unique_ptr<nanoesde::Theme> obtain(const EsdeBuildKey& k, bool* prebuilt, int64_t* buildMs) {
@@ -493,6 +528,7 @@ struct NanoMenu::EsdeThemeBuilder {
                       /*aspect=*/job.key.aspectRatio, job.key.fontSize, job.key.aspect,
                       esdeSysVars(job.key.sysTheme, job.key.sysName));
             doc->setCancel(nullptr);
+            if (doc->valid() && !job.cancel->load(std::memory_order_relaxed)) readFonts(*doc);
             const int64_t ms = (int64_t)uptimeMillis() - t0;
             {
                 std::lock_guard<std::mutex> lk(mu);
@@ -516,6 +552,13 @@ struct NanoMenu::EsdeThemeBuilder {
         }
     }
 };
+
+std::shared_ptr<const std::vector<uint8_t>> NanoMenu::esdeTakeFont(const std::string& path) {
+    return mEsdeBuilder ? mEsdeBuilder->takeFont(path) : nullptr;
+}
+void NanoMenu::esdeForgetFonts() {
+    if (mEsdeBuilder) mEsdeBuilder->forgetFonts();
+}
 
 // Startup (readyToRun, before EGL): start the builds the last boot used, if the persisted theme
 // choice still matches them. Needs only persist props and the theme files in /data or /system.
@@ -959,6 +1002,8 @@ void NanoMenu::esdeReloadForSystem(int sysIdx) {
     if (ok) {
         mEsdeRepSysTheme = sysTheme;
         mEsdeLoadedSysIdx = sysIdx;
+        // The carousel rests on it: the names of its games, before the list opens.
+        if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) foreseeText(nanofont::scriptsIn(mXmbSystems[sysIdx].displayNames));
     }
 }
 

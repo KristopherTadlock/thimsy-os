@@ -23,6 +23,7 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,7 @@
 #include "NanoButtonMapNav.h"
 
 namespace android {
+namespace nanofont { class FontSet; }   // NanoFontSet.h
 namespace bmart {
 
 struct Rgba { uint8_t r = 0, g = 0, b = 0, a = 255; };
@@ -125,6 +127,9 @@ struct Assets {
     std::string fontPath;
     std::vector<std::string> fallbackFonts;
     int cjkFace = 0;                   // the face of the .ttc among them, for the language (NanoCjkFace.h)
+    // Nano's own fonts, those of them that are read in the background, and the time for them; may be null.
+    std::shared_ptr<nanofont::FontSet> fonts;
+    int64_t nowMs = 0;
     std::string artDir;                // controllers.json and svg/
     const bmap::Catalog* catalog = nullptr;
 };

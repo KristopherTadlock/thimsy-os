@@ -52,6 +52,7 @@
 #include "NanoLaunch.h"    // nanolaunch::urlEncode for the search URL, internalRawPath
 #include "NanoMoveApp.h"   // Move to Other Screen's rows
 #include "NanoMenuShaders.h" // kEffectNames/kActiveEffects/sActiveEffectIdx for the Wallpaper picker
+#include "NanoFontScripts.h"     // the scripts of a game list's names, read ahead
 #include "NanoFileExplorerRules.h" // fexp: what the File Explorer's side menu offers on a row
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
@@ -1149,6 +1150,7 @@ void NanoMenu::buildRomSubmenu(int sysIdx, Ps3Level& out) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
     const XmbSystem& sys = mXmbSystems[sysIdx];
     out.title = sys.name;
+    foreseeText(nanofont::scriptsIn(sys.displayNames));
     // A ROM with no scraped boxart inherits the PARENT SYSTEM's console icon (resolved
     // once here, same as Recently Played does per game) instead of a generic cartridge.
     // Scraped boxart, when present, still replaces this in the column (drawList).

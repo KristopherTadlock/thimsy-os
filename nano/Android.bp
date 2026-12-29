@@ -171,6 +171,7 @@ cc_binary {
         "NanoEmuSync.cpp",       // emulator settings in app folders kept in step with the card (host-tested)
         "NanoTextWrap.cpp",      // line breaks of wrapped text: CJK, Thai, the description cap (host-tested)
         "NanoFontIndex.cpp",     // which font file has which character, and the fonts' pack (host-tested)
+        "NanoFontSet.cpp",       // the menu's fonts beyond the Latin ones: what a text waits for (host-tested)
         "NanoFontStream.cpp",    // FreeType over the parts of a font that are in memory (host-tested)
         "NanoFontWorker.cpp",    // reads the fonts from the storage in the background (host-tested)
         "NanoPrompt.cpp",        // Nano mode's pop-ups: request, press rule, layout (host-tested)
@@ -455,6 +456,8 @@ cc_binary {
         "rescue/nano_rescue.cpp",
         "NanoRescueCore.cpp",
         "NanoRescueText.cpp",
+        "NanoFontIndex.cpp",
+        "NanoFontStream.cpp",
         "NanoCpuRaster.cpp",
         "NanoTextWrap.cpp",
         "NanoAppSuspendClient.cpp",
@@ -855,6 +858,7 @@ cc_test_host {
         "NanoManual.cpp",
         "NanoTextWrap.cpp",
         "NanoFontIndex.cpp",
+        "NanoFontSet.cpp",
         "NanoFontStream.cpp",
         "NanoFontWorker.cpp",
         "NanoSdAdopt.cpp",
@@ -1031,6 +1035,10 @@ cc_test_host {
         "NanoButtonLabels.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
+        "NanoFontIndex.cpp",
+        "NanoFontSet.cpp",
+        "NanoFontStream.cpp",
+        "NanoFontWorker.cpp",
         "NanoTextWrap.cpp",
         "NanoBidi.cpp",
         "NanoJson.cpp",
@@ -1073,6 +1081,10 @@ cc_binary_host {
         "NanoButtonLabels.cpp",
         "NanoButtonMapNav.cpp",
         "NanoButtonMapArt.cpp",
+        "NanoFontIndex.cpp",
+        "NanoFontSet.cpp",
+        "NanoFontStream.cpp",
+        "NanoFontWorker.cpp",
         "NanoTextWrap.cpp",
         "NanoI18n.cpp",   // --i18n: the panel in another language
         "NanoBidi.cpp",

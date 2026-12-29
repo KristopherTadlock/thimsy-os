@@ -73,19 +73,32 @@ struct Svg {
 struct Font {
     FT_Library lib = nullptr;
     FT_Face face = nullptr;
-    std::vector<FT_Face> fallbacks;
+    // The others, opened when a letter needs one: Nano's memory is locked, and an open font file is in it whole.
+    struct Fallback {
+        std::string path;
+        int cjkFace;
+        FT_Face face;
+        bool tried;
+    };
+    std::vector<Fallback> fallbacks;
     explicit Font(const std::string& path, const std::vector<std::string>& more = {}, int cjkFace = 0) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
         if (FT_New_Face(lib, path.c_str(), 0, &face) != 0) face = nullptr;
-        for (const auto& m : more) {
-            FT_Face f = nullptr;
-            if (android::nanocjk::openFace(android::nanocjk::faceIn(m, cjkFace),
-                                           [&](int i) { return FT_New_Face(lib, m.c_str(), i, &f) == 0; }))
-                fallbacks.push_back(f);
+        for (const auto& m : more) fallbacks.push_back({m, android::nanocjk::faceIn(m, cjkFace), nullptr, false});
+    }
+    // nullptr: it does not open.
+    FT_Face open(Fallback& f, float px) {
+        if (!f.tried) {
+            f.tried = true;
+            if (!android::nanocjk::openFace(f.cjkFace, [&](int i) { return FT_New_Face(lib, f.path.c_str(), i, &f.face) == 0; }))
+                f.face = nullptr;
+            else
+                FT_Set_Char_Size(f.face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
         }
+        return f.face;
     }
     ~Font() {
-        for (FT_Face f : fallbacks) FT_Done_Face(f);
+        for (Fallback& f : fallbacks) if (f.face) FT_Done_Face(f.face);
         if (face) FT_Done_Face(face);
         if (lib) FT_Done_FreeType(lib);
     }
@@ -114,7 +127,7 @@ Glyphs shape(Font& font, const std::string& text, float px) {
     Glyphs out;
     if (!font.face || text.empty()) return out;
     FT_Set_Char_Size(font.face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
-    for (FT_Face f : font.fallbacks) FT_Set_Char_Size(f, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
+    for (auto& f : font.fallbacks) if (f.face) FT_Set_Char_Size(f.face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
     long pen = 0;   // 26.6
     FT_UInt prev = 0;
     FT_Face prevFace = nullptr;
@@ -130,8 +143,9 @@ Glyphs shape(Font& font, const std::string& text, float px) {
         FT_Face face = font.face;
         FT_UInt gi = FT_Get_Char_Index(face, cp);
         for (size_t f = 0; !gi && f < font.fallbacks.size(); f++) {
-            const FT_UInt g2 = FT_Get_Char_Index(font.fallbacks[f], cp);
-            if (g2) { face = font.fallbacks[f]; gi = g2; }
+            const FT_Face other = font.open(font.fallbacks[f], px);
+            const FT_UInt g2 = other ? FT_Get_Char_Index(other, cp) : 0;
+            if (g2) { face = other; gi = g2; }
         }
         if (prev && gi && face == prevFace && FT_HAS_KERNING(face)) {
             FT_Vector k;

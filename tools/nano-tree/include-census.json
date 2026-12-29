@@ -325,6 +325,7 @@
     "nano:NanoBidi.h",
     "nano:NanoButtonMapArt.h",
     "nano:NanoCjkFace.h",
+    "nano:NanoFontSet.h",
     "nano:NanoJson.h",
     "nano:NanoTextWrap.h",
     "nano:NanoThaiMarks.h",
@@ -591,6 +592,23 @@
     "nano:NanoFontStore.h"
    ]
   },
+  "NanoFontSet.cpp": {
+   "includes": [
+    "nano:NanoCjkFace.h",
+    "nano:NanoFontSet.h"
+   ]
+  },
+  "NanoFontSet.h": {
+   "includes": [
+    "lib:freetype:ft2build.h",
+    "nano:NanoFontIndex.h",
+    "nano:NanoFontQueue.h",
+    "nano:NanoFontReader.h",
+    "nano:NanoFontScripts.h",
+    "nano:NanoFontStream.h",
+    "nano:NanoFontWorker.h"
+   ]
+  },
   "NanoFontStore.h": {
    "includes": [
     "nano:NanoFontIndex.h"
@@ -823,6 +841,7 @@
     "nano:NanoDeviceKeys.h",
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoEqUpdate.h",
+    "nano:NanoFontSet.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoLaunch.h",
@@ -1555,6 +1574,7 @@
     "nano:NanoDeviceKeys.h",
     "nano:NanoDsLayout.h",
     "nano:NanoFileExplorerRules.h",
+    "nano:NanoFontScripts.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoImageCap.h",
@@ -1708,6 +1728,7 @@
     "nano:NanoDisplayTargetSf.h",
     "nano:NanoDrmRing.h",
     "nano:NanoEffectSteps.h",
+    "nano:NanoFontSet.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
     "nano:NanoLocaleCode.h",
@@ -2074,6 +2095,7 @@
   },
   "NanoOsk.cpp": {
    "includes": [
+    "nano:NanoFontScripts.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuShaders.h",
@@ -2261,6 +2283,7 @@
     "lib:freetype:ft2build.h",
     "nano:NanoBidi.h",
     "nano:NanoCjkFace.h",
+    "nano:NanoFontStream.h",
     "nano:NanoI18n.h",
     "nano:NanoLocaleCode.h",
     "nano:NanoRescueText.h",
@@ -2483,6 +2506,8 @@
     "nano:NanoEsdeSystemName.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeFallback.h",
+    "nano:NanoFontReader.h",
+    "nano:NanoFontScripts.h",
     "nano:NanoI18n.h",
     "nano:NanoImageCap.h",
     "nano:NanoLocaleCode.h",
@@ -6116,7 +6141,8 @@
     "gtest:gtest/gtest.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapArt.h",
-    "nano:NanoButtonMapNav.h"
+    "nano:NanoButtonMapNav.h",
+    "nano:NanoFontSet.h"
    ]
   },
   "test/e2e/NanoBiosWorker_e2e_test.cpp": {
@@ -7043,6 +7069,14 @@
     "nano:NanoFontQueue.h"
    ]
   },
+  "test/unit/NanoFontSet_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoCjkFace.h",
+    "nano:NanoFontSet.h",
+    "nano:test/unit/nano_test_font.h"
+   ]
+  },
   "test/unit/NanoFontStore_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7571,8 +7605,10 @@
   "test/unit/NanoRescueText_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoFontStream.h",
     "nano:NanoI18n.h",
-    "nano:NanoRescueText.h"
+    "nano:NanoRescueText.h",
+    "nano:test/unit/nano_test_font.h"
    ]
   },
   "test/unit/NanoRetroArchCmd_test.cpp": {
@@ -8648,16 +8684,35 @@
   "NanoFontIndex.cpp": {
    "modules": [
     "gammaos-nano",
+    "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
-    "nano-fontpack"
+    "nano-buttonmap",
+    "nano-fontpack",
+    "nano-rescue"
    ],
    "needs": {}
+  },
+  "NanoFontSet.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_buttonmap_tests",
+    "gammaos_nano_unit_tests",
+    "nano-buttonmap"
+   ],
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
   },
   "NanoFontStream.cpp": {
    "modules": [
     "gammaos-nano",
+    "gammaos_nano_buttonmap_tests",
     "gammaos_nano_unit_tests",
-    "nano-fontpack"
+    "nano-buttonmap",
+    "nano-fontpack",
+    "nano-rescue"
    ],
    "needs": {
     "lib:freetype": [
@@ -8668,7 +8723,9 @@
   "NanoFontWorker.cpp": {
    "modules": [
     "gammaos-nano",
-    "gammaos_nano_unit_tests"
+    "gammaos_nano_buttonmap_tests",
+    "gammaos_nano_unit_tests",
+    "nano-buttonmap"
    ],
    "needs": {}
   },
@@ -11027,7 +11084,11 @@
    "modules": [
     "gammaos_nano_buttonmap_tests"
    ],
-   "needs": {}
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
   },
   "test/e2e/NanoBiosWorker_e2e_test.cpp": {
    "modules": [
@@ -11504,6 +11565,16 @@
     "gammaos_nano_unit_tests"
    ],
    "needs": {}
+  },
+  "test/unit/NanoFontSet_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
   },
   "test/unit/NanoFontStore_test.cpp": {
    "modules": [
@@ -12000,7 +12071,11 @@
    "modules": [
     "gammaos_nano_unit_tests"
    ],
-   "needs": {}
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
   },
   "test/unit/NanoRetroArchCmd_test.cpp": {
    "modules": [
@@ -12485,6 +12560,7 @@
    "NanoEmuSync.cpp": "",
    "NanoTextWrap.cpp": "",
    "NanoFontIndex.cpp": "",
+   "NanoFontSet.cpp": "",
    "NanoFontStream.cpp": "",
    "NanoFontWorker.cpp": "",
    "NanoPrompt.cpp": "",

@@ -2,10 +2,12 @@
 # background reader. The production files are in [core] too (sources.txt).
 [test-unit]
 NanoFontIndex.cpp
+NanoFontSet.cpp
 NanoFontStream.cpp
 NanoFontWorker.cpp
 test/unit/NanoFontIndex_test.cpp
 test/unit/NanoFontQueue_test.cpp
+test/unit/NanoFontSet_test.cpp
 test/unit/NanoFontStore_test.cpp
 test/unit/NanoFontStream_test.cpp
 test/unit/NanoFontWorker_test.cpp

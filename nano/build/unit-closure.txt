@@ -79,7 +79,7 @@ NanoRescueInput_test	-	-
 NanoRescueMenu_test	-	-
 NanoRescueProcs_test	-	-
 NanoRescueShm_test	-	-
-NanoRescueText_test	NanoBidi.cpp NanoJson.cpp NanoI18n.cpp NanoTextWrap.cpp NanoCpuRaster.cpp NanoRescueText.cpp	ft2build.h
+NanoRescueText_test	NanoBidi.cpp NanoJson.cpp NanoI18n.cpp NanoTextWrap.cpp NanoCpuRaster.cpp NanoRescueText.cpp NanoFontIndex.cpp NanoFontStream.cpp	ft2build.h
 NanoRetroArchCmd_test	-	-
 NanoReturnPlace_test	-	-
 NanoRomFolders_test	-	-
@@ -142,6 +142,7 @@ NanoFirstPad_test	-	-
 NanoFolderLister_test	-	-
 NanoFontIndex_test	NanoFontIndex.cpp	-
 NanoFontQueue_test	-	-
+NanoFontSet_test	NanoFontIndex.cpp NanoFontSet.cpp NanoFontStream.cpp NanoFontWorker.cpp	ft2build.h
 NanoFontStore_test	NanoFontIndex.cpp	-
 NanoFontStream_test	NanoFontIndex.cpp NanoFontStream.cpp	ft2build.h
 NanoFontWorker_test	NanoFontIndex.cpp NanoFontWorker.cpp	-
