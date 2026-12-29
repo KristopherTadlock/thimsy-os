@@ -3546,7 +3546,7 @@ On a 1 GB and a 2 GB device, each with a slow and a fast card. The image has com
 Compressed memory alone (before an image with it goes out):
 
 - [ ] 1. The start: from the loader to the menu, five starts each with and without `D15swap`: no later menu. The log says "compressed memory is on"; `/proc/swaps` has `/dev/zram0`, as large as the memory.
-- [ ] 2. The processor: `grep -m1 Features /proc/cpuinfo` on H700, RK3326, RK3566 and S922X: with `aes` or without. Without it, `cat /proc/crypto` names `adiantum` once the area is there.
+- [ ] 2. The processor: `grep -m1 Features /proc/cpuinfo` on H700, RK3326, RK3566 and S922X: with `aes` or without. Without it, `cat /proc/crypto` names `adiantum` once the area is there, and the log of `D15swap` has no "no card".
 - [ ] 3. Both sleep modes with a game open and memory swapped: it sleeps, wakes and goes on; the time to the picture is as before. Then a sleep of a night.
 - [ ] 4. Shutdown and restart with a game open: not longer than before by more than a second or two.
 - [ ] 5. Frame times and button delay in a game that fits in memory, with and without it: no difference.
@@ -3561,5 +3561,6 @@ With the card allowed:
 - [ ] 11. Sleep, shutdown (20 s at most) and eject at home with something on the card; an eject with the game open is refused, and the drive stays usable. A card taken out while the file is in use: what is lost, and that the device can still be switched off.
 - [ ] 12. `compressed_writeback` on and off (`/sys/block/zram0/compressed_writeback`), on a kernel that has it: the time to bring a parked game back.
 - [ ] 13. How much is written in an hour of play (`bd_stat`, third number, times 4 KiB).
+- [ ] Each family with a kernel of its own (RK3588's 6.1 first), before the marker reaches it: thimsy-swap finds out by itself whether device mapper, the ciphers, write-back and direct I/O are there, but not whether that kernel's exFAT holds its lock while it copies names to a program (`fs/exfat/dir.c`, `s_lock` around `dir_emit`). Where it does, a program whose memory is on the card can stop the drive for good, so such a kernel gets compressed memory alone. 7.3.5 lets go of the lock first.
 - [ ] Then: add the marker `/usr/share/thimsy/features/swap` to the common overlay, so Virtual Memory shows and Automatic uses the card.
 - [ ] The new help text of Virtual Memory in 21 languages is a machine translation: have it read by people who speak them.
