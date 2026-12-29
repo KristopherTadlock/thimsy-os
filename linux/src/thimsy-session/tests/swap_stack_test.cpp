@@ -42,6 +42,7 @@ class FakeKernel : public SwapSys {
     std::string cpuinfo = "processor : 0\nFeatures : fp asimd aes pmull\n";
     Space drive{100 * kG, 50 * kG};
     bool exfat = true, readOnly = false, hasBacking = true, knowsAges = true, knowsRanges = true;
+    bool hasZram = true, hasDm = true;
     bool hasCompressedWriteback = true, reservesBlock0 = false, knowsLz4 = true;
     bool dmCryptWorks = true, cardFails = false, swapOffFails = false, busy = false;
     std::string uncoveredBy;
@@ -136,6 +137,7 @@ class FakeKernel : public SwapSys {
             if (swapped) *text += "/dev/zram0                              partition\t1\t0\t-2\n";
             return 0;
         }
+        if (!hasZram) return ENOENT;
         const std::string name = path.substr(path.rfind('/') + 1);
         if (name == "disksize") return *text = std::to_string(disksize) + "\n", 0;
         if (name == "backing_dev") {
@@ -159,6 +161,7 @@ class FakeKernel : public SwapSys {
         step("write " + path + " " + text);
         const std::string name = path.substr(path.rfind('/') + 1);
         if (path.compare(0, 6, "/proc/") == 0) return 0;
+        if (!hasZram) return ENOENT;
         const bool init = disksize > 0;
         if (name == "comp_algorithm") return init ? EBUSY : knowsLz4 ? (zram[name] = text, 0) : EINVAL;
         if (name == "compressed_writeback") {
@@ -207,6 +210,7 @@ class FakeKernel : public SwapSys {
 
     int dmCreate(const std::string& name) override {
         step("create " + name);
+        if (!hasDm) return ENXIO;
         if (dm.count(name)) return EBUSY;
         dm[name].minor = name == kRoomName ? 3 : 4;
         return 0;
@@ -562,6 +566,23 @@ TEST(SwapStackStart, AKernelThatCannotWriteBackStillCompresses) {
     EXPECT_TRUE(r.says("state=memory") && r.says("backing=0"));
 }
 
+TEST(SwapStackStart, AKernelWithoutDeviceMapperStillCompresses) {
+    Rig r;
+    r.k.hasDm = false;
+    ASSERT_TRUE(r.start());
+    EXPECT_TRUE(r.k.swapped);
+    EXPECT_TRUE(r.says("state=memory") && r.says("backing=0"));
+}
+
+TEST(SwapStackStart, AKernelWithoutZramSaysSoAndTheEndIsNoFailure) {
+    Rig r;
+    r.k.hasZram = r.k.hasDm = false;
+    EXPECT_FALSE(r.start());
+    EXPECT_NE(r.line.find("error state=off"), std::string::npos);
+    EXPECT_NE(r.line.find("no compressed memory (zram)"), std::string::npos);
+    EXPECT_TRUE(r.run([](SwapStack& s) { return s.off(); })) << r.line;   // rcK runs it all the same
+}
+
 TEST(SwapStackStart, OlderKernelsKeepTheirAlgorithmAndTheirWayOfWriting) {
     Rig r;
     r.k.knowsLz4 = r.k.hasCompressedWriteback = false;
@@ -675,6 +696,7 @@ TEST(SwapStackWrite, AnOlderKernelWithoutRangesStopsInstead) {
     r.k.touchPages(200000, 1);
     ASSERT_TRUE(r.write());
     EXPECT_EQ(r.k.onCard(), size_t(0));
+    EXPECT_EQ(r.k.file, -1);   // and made no file to find that out
 }
 
 TEST(SwapStackWrite, AnOlderKernelWithoutTimesMarksAllAndWaits) {

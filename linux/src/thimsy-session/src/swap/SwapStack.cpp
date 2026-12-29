@@ -593,8 +593,13 @@ bool SwapStack::writeOld(const WriteOrder& order) {
 
         // The file does not grow for nothing: with a limit of 0 the kernel says EIO when there is a page to
         // write, and nothing when there is none.
-        const bool some = plan::stepFits(now_.usedBlocks, blocks, now_.file, now_.area) ||
-                          sys_.write(kZram + "writeback", what) != 0;
+        const bool fits = plan::stepFits(now_.usedBlocks, blocks, now_.file, now_.area);
+        const int asked = fits ? EIO : sys_.write(kZram + "writeback", what);
+        if (asked == EINVAL && !marked) {
+            windows = false;   // before 6.16
+            continue;
+        }
+        const bool some = asked != 0;
         if (some && !makeRoomFor(blocks)) {
             if (!why_.empty()) return false;
             note_ = "the games drive has no more to give";
@@ -605,7 +610,7 @@ bool SwapStack::writeOld(const WriteOrder& order) {
         const Step step = some ? writeStep(what, blocks, &wrote) : Step::Nothing;
         if (step == Step::Unknown && !marked) {
             why_.clear();
-            windows = false;   // before 6.16
+            windows = false;
             continue;
         }
         if (step == Step::Failed || step == Step::Unknown) return false;

@@ -522,8 +522,10 @@ class RealSwapSys : public SwapSys {
     static bool holds(const std::string& base, const struct stat& folder) {
         auto here = [&](const std::string& link) {
             char to[4096];
-            const ssize_t n = readlink(link.c_str(), to, sizeof to);
-            if (n <= 0 || std::string(to, static_cast<size_t>(n)).find(kFolder) == std::string::npos) return false;
+            const ssize_t n = readlink(link.c_str(), to, sizeof to - 1);
+            if (n <= 0) return false;
+            to[n] = 0;
+            if (!strcasestr(to, kFolder)) return false;   // exFAT finds it in any case
             struct stat st;
             return stat(link.c_str(), &st) == 0 && st.st_dev == folder.st_dev;   // the cover is another file system
         };
