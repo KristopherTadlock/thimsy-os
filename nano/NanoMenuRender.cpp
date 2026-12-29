@@ -4918,26 +4918,11 @@ void NanoMenu::initFonts() {
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    // White-transparent (not black-transparent) gutters: mono glyphs store
-    // RGB=255/A=coverage, so when a mip level averages a glyph edge against the
-    // gutter the RGB stays 255 and only the coverage falls off -> no dark fringe
-    // on minified text (the text shader multiplies texel.rgb * colour).
-    // Allocate the atlas, then clear it to white-transparent (RGB=255, A=0) in
-    // horizontal strips. Uploading strips from a small reusable buffer caps the
-    // transient CPU allocation at ~1 MB instead of the full mAtlasW*mAtlasH*4
-    // (8 MB) one-shot vector, which avoids an 8 MB heap high-water spike at init.
+    // Not filled: each glyph brings its own ring of white with alpha 0 (ensureGlyph: RGB stays 255, so
+    // there is no dark fringe) and nothing past the ring is ever read, as after resetGlyphAtlas, which
+    // leaves the old glyphs in. Filling it sent 16 MB at every start (BOOT-1S).
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mAtlasW, mAtlasH, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-    {
-        const int stripRows = 256;
-        std::vector<uint8_t> strip((size_t)mAtlasW * stripRows * 4, 255);
-        for (size_t i = 3; i < strip.size(); i += 4) strip[i] = 0;
-        for (int y = 0; y < mAtlasH; y += stripRows) {
-            int rows = (y + stripRows <= mAtlasH) ? stripRows : (mAtlasH - y);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y, mAtlasW, rows,
-                            GL_RGBA, GL_UNSIGNED_BYTE, strip.data());
-        }
-    }
     // No mip chain: MIN_FILTER is GL_LINEAR (level 0 only), so the texture is
     // complete without one.
     ALOGD("NanoMenu: font atlas %dx%d, %d faces loaded", mAtlasW, mAtlasH, mFtNumFaces);
