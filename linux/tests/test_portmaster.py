@@ -27,6 +27,13 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
   * utils/pmsplash.txt is the image's own at every start (no program holds the screen while
     PortMaster opens it); mod_Thimsy.txt also adds thimsy-padd's SDL mapping to what get_controls
     makes, and gives each user its own pipe to PortMaster's messages;
+  * PortMaster is ready at its first start (CU-PM-READY-1): seed.py puts the image's settings and
+    lists of ports in its config folder, adds only what is missing and changes no choice of the
+    user's; start works without a seed, and PortMaster starts even when seed.py fails;
+  * the release's own code reads that seed with every list full and without asking the network
+    (with THIMSY_PORTMASTER_ZIP naming the release's zip; skipped without it);
+  * the game that comes with it is installed once, whole, only where there is room, and never
+    over the user's own or after the user removed it (CU-PM-READY-3);
   * a copy has the execute bits before anything of it runs, start ends with 1 when PortMaster
     ended with an error it caught itself, and BusyBox has the commands PortMaster calls.
 
@@ -34,7 +41,11 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
 """
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -521,15 +532,18 @@ class PortMasterScripts(unittest.TestCase):
                          ["/else/in /else/done"])
 
     def test_a_slow_server_does_not_end_portmaster(self) -> None:
-        """CU-ARCD-APPS-PM-6: the build changes the one line, and refuses a text it does not know."""
-        member = "pylibs/harbourmaster/util.py"
+        """CU-ARCD-APPS-PM-6: the build changes the one line, and refuses a text it does not know. The same for
+        CU-PM-READY-5's, by which Options > Update Ports loads Featured Ports whatever the date."""
+        member, other = "pylibs/harbourmaster/util.py", "pylibs/harbourmaster/harbour.py"
+        late = "        if TIME_SINCE_CHECK < self.INFO_CHECK_INTERVAL%s:\n            return\n"
         util = "    except requests.exceptions.%s as err:\n        return None\n"
         pylibs = self.root / "pylibs.zip"
 
-        def make(text: str) -> None:
+        def make(text: str, info: str = late % "") -> None:
             with zipfile.ZipFile(pylibs, "w") as z:
                 z.writestr("pylibs/a.txt", "kept", zipfile.ZIP_DEFLATED)
                 z.writestr(member, text)
+                z.writestr(other, info)
 
         def run() -> int:
             return subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(pylibs)],
@@ -539,12 +553,14 @@ class PortMasterScripts(unittest.TestCase):
         for _ in range(2):   # an install that runs again changes nothing more
             self.assertEqual(run(), 0)
             with zipfile.ZipFile(pylibs) as z:
-                self.assertEqual(z.namelist(), ["pylibs/a.txt", member])
+                self.assertEqual(z.namelist(), ["pylibs/a.txt", member, other])
                 self.assertEqual(z.read(member).decode(), util % "RequestException")
+                self.assertEqual(z.read(other).decode(), late % " and not force_load")
                 self.assertEqual(z.read("pylibs/a.txt"), b"kept")
                 self.assertEqual(z.getinfo("pylibs/a.txt").compress_type, zipfile.ZIP_DEFLATED)
-        make(util % "SomethingElse")
-        self.assertEqual(run(), 1)
+        for texts in ((util % "SomethingElse",), (util % "ConnectionError", "        return\n")):
+            make(*texts)
+            self.assertEqual(run(), 1)
         self.assertFalse(Path(str(pylibs) + ".new").exists())
         mk = (PKG / "thimsy-portmaster.mk").read_text()
         self.assertIn("$(HOST_DIR)/bin/python3 $(THIMSY_PORTMASTER_PKGDIR)/read-timeout.py", mk)
@@ -566,6 +582,20 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(lines[0], "pwd=" + str(self.ports / "PortMaster"))
         p = str(self.ports)
         self.assertEqual(lines[1], "tools=%s ports=%s scripts=%s" % (p, p, p))
+
+    def test_start_puts_the_images_settings_before_portmaster(self) -> None:
+        # The fake seed.py writes what it was asked; a failure does not hold PortMaster up.
+        (self.share / "seed" / "config").mkdir(parents=True)
+        (self.share / "seed.py").write_text("import sys\nprint('seed', *sys.argv[1:])\nsys.exit(1)\n")
+        r = self.run_script("start", "--prepare")
+        self.assertNotIn("seed", r.stdout)
+        r = self.run_script("start")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[0], "seed config %s %s" % (self.share / "seed" / "config",
+                                                          self.ports / "PortMaster"))
+        self.assertTrue(lines[1].startswith("pwd="), r.stdout)
+        self.assertIn("could not all be prepared", r.stderr)
 
     def test_the_copy_can_run_before_portmaster_ever_did(self) -> None:
         # The zip has the LÖVE runtime 0644; PortMaster.sh's splash runs before its own chmod.
@@ -760,6 +790,387 @@ class PortMasterScripts(unittest.TestCase):
             self.assertEqual(r.returncode, 2, args)
             self.assertIn("usage: run-port", r.stderr)
         self.assertFalse(self.control.exists())
+
+
+def load(name: str):
+    spec = importlib.util.spec_from_file_location("thimsy_" + name.replace("-", "_"), PKG / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def ports_list(newest: str, *names: str, **more) -> dict:
+    return dict({"thimsy-list": newest, "prefix": "pm", "version": 4, "last_checked": "2099-01-01T00:00:00",
+                 "data": {"ports": list(names), "utils": [], "data": {}, "info": {}}}, **more)
+
+
+class SeedConfig(unittest.TestCase):
+    LIST = "020_portmaster.source.json"
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.seed = Path(self._tmp.name) / "seed"
+        self.control = Path(self._tmp.name) / "PortMaster"
+        self.config = self.control / "config"
+        self.seed.mkdir()
+        self.config.mkdir(parents=True)
+        self.put(self.seed / "config.json", load("make-seed").CONFIG)
+        self.put(self.seed / self.LIST, ports_list("2026-12-19", "a.zip", "b.zip"))
+        self.put(self.seed / "runtimes.json", {"r.squashfs": {"name": "R", "remote": {"aarch64": {"md5": "new"}}}})
+        self.tool = load("seed")
+
+    @staticmethod
+    def put(path: Path, data) -> None:
+        path.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+
+    def get(self, name: str):
+        return json.loads((self.config / name).read_text(encoding="utf-8"))
+
+    def run_config(self) -> int:
+        return self.tool.config(self.seed, self.control)
+
+    def test_the_first_start_has_everything(self) -> None:
+        shutil.rmtree(self.config)
+        self.assertEqual(self.run_config(), 0)
+        c = self.get("config.json")
+        self.assertIs(c["disclaimer"], True)
+        self.assertIs(c["first-run"], False)
+        self.assertEqual(c["last-info-check"], "2099-01-01T00:00:00")
+        self.assertIn("update_checked", c)      # PortMaster's own update offer waits for the next start
+        self.assertEqual(self.get(self.LIST)["data"]["ports"], ["a.zip", "b.zip"])
+        self.assertIn("r.squashfs", self.get("runtimes.json"))
+        self.assertEqual(sorted(p.name for p in self.config.iterdir()),
+                         [self.LIST, "config.json", "runtimes.json"])    # no temporary file stays
+
+    def test_the_users_settings_stay(self) -> None:
+        self.put(self.config / "config.json", {"theme": "mine", "language": "de_DE", "first-run": True,
+                                               "update_checked": "2026-01-01T00:00:00", "version": 2})
+        self.assertEqual(self.run_config(), 0)
+        c = self.get("config.json")
+        self.assertEqual((c["theme"], c["language"], c["update_checked"]), ("mine", "de_DE", "2026-01-01T00:00:00"))
+        self.assertIs(c["disclaimer"], True)
+        self.assertIs(c["first-run"], False)
+
+    def test_a_settings_file_that_cannot_be_read_stays_and_the_rest_is_done(self) -> None:
+        (self.config / "config.json").write_text("{broken", encoding="utf-8")
+        self.assertEqual(self.run_config(), 1)
+        self.assertEqual((self.config / "config.json").read_text(encoding="utf-8"), "{broken")
+        self.assertEqual(len(self.get(self.LIST)["data"]["ports"]), 2)
+
+    def test_an_empty_list_is_filled(self) -> None:
+        # What a first start without a network left there.
+        for data in ({}, {"ports": [], "utils": [], "data": {}, "info": {}}):
+            with self.subTest(data=data):
+                self.put(self.config / self.LIST, ports_list("", last_checked="2026-12-28T10:00:00", data=data))
+                self.run_config()
+                self.assertEqual(self.get(self.LIST)["data"]["ports"], ["a.zip", "b.zip"])
+
+    def test_a_cut_list_is_replaced(self) -> None:
+        (self.config / self.LIST).write_text('{"data": {"po', encoding="utf-8")
+        self.assertEqual(self.run_config(), 0)
+        self.assertEqual(len(self.get(self.LIST)["data"]["ports"]), 2)
+
+    def test_a_newer_list_the_user_loaded_stays(self) -> None:
+        mine = ports_list("", "a.zip", "b.zip", "c.zip", last_checked="2027-01-05T10:00:00")
+        del mine["thimsy-list"]
+        self.put(self.config / self.LIST, mine)
+        self.run_config()
+        now = self.get(self.LIST)
+        self.assertEqual(now["data"]["ports"], ["a.zip", "b.zip", "c.zip"])
+        self.assertEqual(now["last_checked"], "2099-01-01T00:00:00")     # nothing to wait for
+        self.assertEqual(now["thimsy-list"], "2027-01-05")
+        # Not read again at the next start: only its first bytes are.
+        self.tool.read_json, real = lambda p: self.fail(p) if p.name == self.LIST else real(p), self.tool.read_json
+        self.assertEqual(self.run_config(), 0)
+
+    def test_a_list_loaded_again_by_portmaster_is_dated_again(self) -> None:
+        # PortMaster writes its list with the key it found there, in its own form.
+        mine = ports_list("2027-01-05", "a.zip", "b.zip", "c.zip", last_checked="2027-03-01T10:00:00")
+        (self.config / self.LIST).write_text(json.dumps(mine, indent=4), encoding="utf-8")
+        self.assertEqual(self.run_config(), 0)
+        now = self.get(self.LIST)
+        self.assertEqual((now["thimsy-list"], now["last_checked"]), ("2027-03-01", "2099-01-01T00:00:00"))
+        self.assertEqual(len(now["data"]["ports"]), 3)
+
+    def test_a_later_image_brings_its_newer_list(self) -> None:
+        self.put(self.config / self.LIST, ports_list("2026-06-01", "a.zip"))
+        self.put(self.config / "runtimes.json", {
+            "r.squashfs": {"name": "R", "remote": {"aarch64": {"md5": "old"}}, "local": {"status": "Verified"}},
+            "mine.squashfs": {"name": "M", "remote": {}}})
+        self.run_config()
+        self.assertEqual(self.get(self.LIST)["data"]["ports"], ["a.zip", "b.zip"])
+        r = self.get("runtimes.json")
+        self.assertEqual(r["r.squashfs"]["remote"]["aarch64"]["md5"], "new")
+        self.assertEqual(r["r.squashfs"]["local"], {"status": "Verified"})
+        self.assertIn("mine.squashfs", r)
+
+    def test_a_list_in_a_form_of_a_newer_portmaster_does_not_stop_the_rest(self) -> None:
+        self.put(self.config / self.LIST, {"version": 9, "data": ["a.zip"]})
+        self.assertEqual(self.run_config(), 1)
+        self.assertEqual(self.get(self.LIST), {"version": 9, "data": ["a.zip"]})
+        self.assertIn("r.squashfs", self.get("runtimes.json"))
+
+    def test_the_users_own_source_is_not_touched(self) -> None:
+        self.put(self.config / "050_mine.source.json", {"mine": 1})
+        self.run_config()
+        self.assertEqual(self.get("050_mine.source.json"), {"mine": 1})
+
+    def test_the_second_start_writes_nothing(self) -> None:
+        self.run_config()
+        before = {p.name: p.stat().st_mtime_ns for p in self.config.iterdir()}
+        self.assertEqual(self.run_config(), 0)
+        self.assertEqual({p.name: p.stat().st_mtime_ns for p in self.config.iterdir()}, before)
+
+
+@unittest.skipUnless(hasattr(os, "geteuid"), "needs POSIX")
+class SeedGame(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        root = Path(self._tmp.name)
+        self.seed, self.ports, self.esde = root / "seed", root / "ports", root / "ES-DE"
+        (self.seed / "game").mkdir(parents=True)
+        self.ports.mkdir()
+        (self.esde / "downloaded_media").mkdir(parents=True)
+        (self.seed / "Game.sh").write_text("#!/bin/bash\n")
+        os.chmod(self.seed / "Game.sh", 0o755)
+        (self.seed / "game" / "cover.png").write_text("png")
+        (self.seed / "game" / "gameinfo.xml").write_text(
+            "<gameList><game><path>./Game.sh</path><name>The Game</name><desc>Text</desc></game></gameList>")
+
+    def run_game(self, code: str = "", esde: str = "") -> subprocess.CompletedProcess:
+        # As another user than root, seed.py keeps the user it has.
+        text = "import importlib.util, os, shutil, sys; from pathlib import Path\n" \
+               "s = importlib.util.spec_from_file_location('seed', sys.argv[1]); m = importlib.util.module_from_spec(s)\n" \
+               "s.loader.exec_module(m); os.geteuid = lambda: 1000\n" + code + \
+               "\nsys.exit(m.main(['game', *sys.argv[2:]]))\n"
+        return subprocess.run([sys.executable, "-I", "-c", text, str(PKG / "seed.py"), str(self.seed),
+                               str(self.ports), esde or str(self.esde)], capture_output=True, text=True, timeout=60)
+
+    def names(self) -> list:
+        return sorted(p.name for p in self.ports.iterdir())
+
+    def test_the_game_is_installed_with_its_title_and_cover(self) -> None:
+        r = self.run_game()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.names(), [".thimsy-game", "Game.sh", "game", "gamelist.xml"])
+        self.assertTrue(os.access(self.ports / "Game.sh", os.X_OK))
+        self.assertIn("<name>The Game</name>", (self.ports / "gamelist.xml").read_text(encoding="utf-8"))
+        self.assertEqual((self.esde / "downloaded_media/ports/covers/Game.png").read_text(), "png")
+
+    def test_a_removed_game_stays_away(self) -> None:
+        self.assertEqual(self.run_game().returncode, 0)
+        shutil.rmtree(self.ports / "game")
+        (self.ports / "Game.sh").unlink()
+        self.assertEqual(self.run_game().returncode, 0)
+        self.assertNotIn("Game.sh", self.names())
+        self.assertNotIn("game", self.names())
+
+    def test_the_users_own_copy_stays(self) -> None:
+        for name in ("Game.sh", "game"):
+            with self.subTest(name=name):
+                shutil.rmtree(self.ports)
+                self.ports.mkdir()
+                (self.ports / name).write_text("mine")
+                self.assertEqual(self.run_game().returncode, 0)
+                self.assertEqual((self.ports / name).read_text(), "mine")
+                self.assertEqual(self.names(), sorted([".thimsy-game", name]))
+
+    def test_a_cut_copy_is_made_again(self) -> None:
+        (self.ports / ".thimsy-game.part" / "game").mkdir(parents=True)
+        (self.ports / ".thimsy-game.part" / "game" / "half").write_text("x")
+        self.assertEqual(self.run_game().returncode, 0)
+        self.assertEqual(sorted(p.name for p in (self.ports / "game").iterdir()), ["cover.png", "gameinfo.xml"])
+        self.assertNotIn(".thimsy-game.part", self.names())
+
+    def test_a_cut_between_the_renames_is_finished(self) -> None:
+        part = self.ports / ".thimsy-game.part"
+        shutil.copytree(self.seed, part)
+        (part / ".whole").touch()
+        os.rename(part / "game", self.ports / "game")
+        self.assertEqual(self.run_game().returncode, 0)
+        self.assertEqual(self.names(), [".thimsy-game", "Game.sh", "game", "gamelist.xml"])
+
+    def test_too_little_room_waits_for_a_later_boot(self) -> None:
+        r = self.run_game("os.statvfs = lambda p: type('S', (), {'f_bavail': 64 << 10, 'f_frsize': 1024})()")
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual(self.names(), [])
+        self.assertEqual(self.run_game().returncode, 0)
+        self.assertIn("Game.sh", self.names())
+
+    def test_a_card_that_fills_up_leaves_nothing_behind(self) -> None:
+        r = self.run_game("def full(a, b):\n Path(b).mkdir(); raise OSError(28, 'No space left')\n"
+                          "shutil.copytree = full")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.names(), [])
+
+    def test_a_folder_that_moved_during_the_copy_is_not_marked(self) -> None:
+        # PortMaster opened meanwhile: thimsy-session moved the folder into the card's image.
+        r = self.run_game("m.os.sync = lambda: (os.rename(sys.argv[3], sys.argv[3] + '-moved'), os.mkdir(sys.argv[3]),"
+                          " os.mkdir(sys.argv[3] + '/.thimsy-game.part'))")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertNotIn(".thimsy-game", self.names())
+
+    def test_no_pictures_folder_is_no_fault(self) -> None:
+        for esde in ("/nonexistent/ES-DE", str(self.seed)):
+            with self.subTest(esde=esde):
+                shutil.rmtree(self.ports)
+                self.ports.mkdir()
+                self.assertEqual(self.run_game(esde=esde).returncode, 0)
+                self.assertFalse((Path(esde) / "downloaded_media").exists())
+
+    def test_the_users_cover_stays(self) -> None:
+        covers = self.esde / "downloaded_media/ports/covers"
+        covers.mkdir(parents=True)
+        (covers / "Game.jpg").write_text("mine")
+        self.assertEqual(self.run_game().returncode, 0)
+        self.assertEqual([p.name for p in covers.iterdir()], ["Game.jpg"])
+
+
+class SeedPackage(unittest.TestCase):
+    def test_every_download_and_licence_has_its_hash(self) -> None:
+        mk = (PKG / "thimsy-portmaster.mk").read_text(encoding="utf-8")
+        hashes = {line.split()[2] for line in (PKG / "thimsy-portmaster.hash").read_text(encoding="utf-8").splitlines()
+                  if line and not line.startswith("#")}
+        for var in ("PORTS", "MULTIVERSE", "GAME"):
+            name = re.search(r"^THIMSY_PORTMASTER_%s = (\S+)$" % var, mk, re.M).group(1)
+            self.assertIn(name, hashes)
+            self.assertIn("/$(THIMSY_PORTMASTER_%s)" % var, mk)
+        for name in re.findall(r"^\t((?:licenses|mrrescue/licenses)/\S+)", mk, re.M):
+            self.assertIn(name, hashes)
+
+    def test_portmasters_own_licences_are_the_published_ones(self) -> None:
+        text = (PKG / "thimsy-portmaster.hash").read_text(encoding="utf-8")
+        for name in ("LICENSE-PortMaster-GUI.txt", "LICENSE-PortMaster-New.txt"):
+            data = (PKG / "licenses" / name).read_bytes().replace(b"\r\n", b"\n")
+            self.assertIn("%s  licenses/%s" % (hashlib.sha256(data).hexdigest(), name), text)
+
+    def test_the_disclaimer_stays_readable(self) -> None:
+        text = (PKG / "licenses" / "DISCLAIMER.txt").read_text(encoding="utf-8")
+        gui = json.loads((HERE.parents[1] / "mods/emulators/portmaster-gui.json").read_text(encoding="utf-8"))
+        notes = json.dumps(gui)
+        for part in ("PortMaster does not endorse or support any form of piracy.",
+                     "game files for ports that are not ready-to-run must be obtained legally"):
+            self.assertIn(part, text)
+            self.assertIn(part, notes)
+
+    def test_no_button_of_the_game_comes_twice(self) -> None:
+        # The game reads the pad itself; gptokeyb has a default for each name a file leaves out.
+        keys = {}
+        for line in (PKG / "mrrescue.gptk").read_text(encoding="utf-8").splitlines():
+            if not line.startswith("#"):
+                name, value = line.split(" = ")
+                keys[name] = value
+        self.assertEqual({k: v for k, v in keys.items() if v != '\\"'}, {"back": "esc"})
+        sticks = ["%s_analog_%s" % (s, d) for s in ("left", "right") for d in ("up", "down", "left", "right")]
+        self.assertEqual(sorted(keys), sorted(["back", "start", "guide", "a", "b", "x", "y", "l1", "l2", "l3", "r1",
+                                               "r2", "r3", "up", "down", "left", "right"] + sticks))
+
+    def game_zip(self, root: Path, leave_out: str = "", extra: str = "") -> Path:
+        tool = load("make-seed")
+        path = root / "mrrescue.zip"
+        port = json.dumps({"version": 4, "name": "mrrescue.zip", "items": [tool.GAME_SCRIPT, "mrrescue"],
+                           "items_opt": None, "attr": {"title": "Mr. Rescue", "rtr": True}})
+        with zipfile.ZipFile(path, "w") as z:
+            for name in [tool.GAME_SCRIPT] + ["mrrescue/" + n for n in tool.GAME_NEEDS]:
+                if name != leave_out:
+                    z.writestr(name, port if name.endswith("port.json") else "x")
+            if extra:
+                z.writestr(extra, "x")
+        return path
+
+    def test_the_game_is_laid_out_as_portmaster_installs_it(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            z = self.game_zip(Path(tmp))
+            load("make-seed").make_game(z, PKG / "mrrescue.gptk", Path(tmp) / "out")
+            port = json.loads((Path(tmp) / "out/mrrescue/port.json").read_text(encoding="utf-8"))
+            self.assertEqual(port["status"], {"source": "PortMaster", "status": "Installed",
+                                              "md5": hashlib.md5(z.read_bytes()).hexdigest()})
+            self.assertEqual((Path(tmp) / "out/mrrescue/mrrescue.gptk").read_bytes(),
+                             (PKG / "mrrescue.gptk").read_bytes())
+
+    def test_a_game_archive_laid_out_otherwise_stops_the_build(self) -> None:
+        for more in ({"leave_out": "mrrescue/mrrescue.love"}, {"extra": "other/file"}, {"extra": "mrrescue/../x"}):
+            with self.subTest(more=more), tempfile.TemporaryDirectory() as tmp:
+                z = self.game_zip(Path(tmp), **more)
+                with self.assertRaises(SystemExit):
+                    load("make-seed").make_game(z, PKG / "mrrescue.gptk", Path(tmp) / "out")
+
+
+RELEASE_ZIP = os.environ.get("THIMSY_PORTMASTER_ZIP", "")
+
+
+@unittest.skipUnless(RELEASE_ZIP and os.name == "posix", "needs the release: THIMSY_PORTMASTER_ZIP=PortMaster.zip")
+class SeedWithTheRelease(unittest.TestCase):
+    """make-seed.py and seed.py with the pinned release's own code."""
+    CHECK = """
+import json, os, sys, types
+work, control = sys.argv[1:3]
+calls = []
+offline = types.ModuleType("requests")
+offline.exceptions = types.SimpleNamespace(RequestException=OSError, ConnectionError=OSError)
+def get(url, *a, **k):
+    calls.append(url); raise OSError("no network")
+offline.get = get
+sys.modules["requests"] = offline
+sys.path[:0] = [work + "/code/exlibs", work + "/code/pylibs"]
+from loguru import logger
+logger.remove()
+import harbourmaster
+from pathlib import Path
+tools = Path(control).parent
+hm = harbourmaster.HarbourMaster({"quiet": True}, tools_dir=tools, ports_dir=tools, scripts_dir=tools,
+                                 temp_dir=Path(work) / "tmp")
+before = list(calls)
+hm.load_info(force_load=True)       # Options > Update Ports
+print(json.dumps({"calls": before, "asked": calls, "lists": {k: len(s.ports) for k, s in hm.sources.items()},
+                  "runtimes": len(hm.runtimes_info),
+                  "status": {k: v.get("status") for k, v in hm.installed_ports.items()}}))
+"""
+
+    def test_the_first_start_asks_the_network_for_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with zipfile.ZipFile(RELEASE_ZIP) as z:
+                (root / "pylibs.zip").write_bytes(z.read("PortMaster/pylibs.zip"))
+            subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(root / "pylibs.zip")], check=True)
+            game = SeedPackage.game_zip(self, root)
+
+            def remote(name: str) -> dict:
+                return {"date_added": "2026-01-01", "date_updated": "2026-12-19", "md5": "0" * 32, "size": 1,
+                        "release_id": "1", "url": "https://example.org/" + name}
+            ports = {n: {"version": 4, "name": n, "items": [n[:-4] + ".sh", n[:-4]], "items_opt": None,
+                         "attr": {"title": n, "porter": ["p"], "desc": "d", "genres": ["other"], "rtr": True,
+                                  "runtime": [], "reqs": [], "arch": ["aarch64"]}, "source": remote(n)}
+                     for n in ("mrrescue.zip", "other.zip")}
+            utils = {"r.squashfs": dict(remote("r.squashfs"), name="R", runtime_name="r.squashfs",
+                                        runtime_arch="aarch64")}
+            (root / "pm.json").write_text(json.dumps({"ports": ports, "utils": utils}))
+            (root / "mv.json").write_text(json.dumps({"ports": {"other.zip": ports["other.zip"]}, "utils": {}}))
+            subprocess.run([sys.executable, "-B", "-I", str(PKG / "make-seed.py"), str(root / "pylibs.zip"),
+                            str(root / "pm.json"), str(root / "mv.json"), str(game), str(PKG / "mrrescue.gptk"),
+                            str(root / "seed")], check=True, timeout=120, capture_output=True)
+            control = root / "ports" / "PortMaster"
+            control.mkdir(parents=True)
+            shutil.copytree(root / "seed" / "ports", root / "ports", dirs_exist_ok=True)
+            subprocess.run([sys.executable, "-I", str(PKG / "seed.py"), "config", str(root / "seed" / "config"),
+                            str(control)], check=True, timeout=60)
+            work = root / "work"
+            (work / "tmp").mkdir(parents=True)
+            with zipfile.ZipFile(root / "pylibs.zip") as z:
+                z.extractall(work / "code")
+            env = dict(os.environ, HOME=str(work), XDG_DATA_HOME=str(work), HM_TOOLS_DIR=str(root / "ports"),
+                       HM_PORTS_DIR=str(root / "ports"), HM_SCRIPTS_DIR=str(root / "ports"))
+            r = subprocess.run([sys.executable, "-B", "-W", "ignore", "-I", "-c", self.CHECK, str(work), str(control)],
+                               env=env, cwd=str(work / "tmp"), capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            got = json.loads(r.stdout.splitlines()[-1])
+            self.assertEqual(got["calls"], [])
+            self.assertEqual(len(got["asked"]), 1)      # PortMaster-Info, for Featured Ports
+            self.assertEqual(got["lists"], {"pm": 2, "pmmv": 1})
+            self.assertEqual(got["runtimes"], 1)
+            self.assertEqual(got["status"]["mrrescue.zip"]["status"], "Installed")
 
 
 class PortsImage(unittest.TestCase):
