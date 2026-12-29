@@ -2302,10 +2302,10 @@ On the RG ARC-D, with a development image (test layout) and a second one some ve
 
 Then:
 
-- [ ] **`thimsy_rk3566_hw` cannot be built until the programs are on the games drive** (CU-ONE-COPY-9): with them the system is 914 to 965 MB.
+- [ ] **`thimsy_rk3566_hw` cannot be built until the programs are on the games drive** (CU-ONE-COPY-9): with them the system is about 981 MB.
 - [ ] The download of updates by Nano itself. Today the player copies the file onto the drive.
 - [ ] Signed updates before the first public release (the item below).
-- [ ] Virtual Memory: merge memory compression with the growing swap file on the games drive (branch `arcd-sleep-deep`); with data at 128 MiB `D15swap` finds no room. That swap file is mounted from the same drive an update writes to; they do not know of each other yet.
+- [ ] Virtual Memory (CU-MEMORY), before the `swap` marker is added: on a device with `persist.thimsy.swap.card=1` and a swap file, start an update from the home: `sys.thimsy.swap.size_mb` is 0 before "Preparing" is through, and the update finds its room. With a game kept running the file stays, and a drive too full for the update says so without a word on closing games.
 - [ ] The installer that writes a card from its parts must blank the two record sectors (12287 and 16383) and the rest of the first 8 MiB behind the loader, or a used card's old record stays in force.
 - [ ] The build for other families: each needs a loader that reads the record, or it shows no System Update.
 
@@ -3651,8 +3651,9 @@ Device checks: docs/linux/TEST-PLAN.md, "Room on the data partition".
 - [ ] The firmware partition's padding: OA-63 has 32 MiB after the last 32 MiB step (64 MiB on RK3566, which has at most 3.9 MiB of firmware). The owner, 2026-12-28: "We planned for a dynamic allocation based on 32mb chunks with a 64mb buffer after the last fitted chunk". That would be 96 MiB on RK3566 and move its games drive by 32 MiB: the owner's decision; nothing is changed.
 - [ ] A reserve for cards in use (`tune2fs -m 3` at a boot): the owner's decision.
 - [ ] Android: Nano shows `storage_low` and `storage_full`, but nothing sends them there; ThimsyPromptService could, from Android's own low-storage broadcast.
-- [ ] Theme downloads: look at the free room first, as the scraper does; Android too (CU-DATA-ROOM-8).
-- [ ] Thumbnails: 96 MB is much for a data partition of 256 MiB; a smaller limit on a small one (CU-DATA-ROOM-8).
+- [ ] Theme downloads: look at the free room first, as the scraper does; Android too (CU-DATA-ROOM-8). On Linux they go to the games drive since CU-ONE-COPY-8, so they no longer fill the settings' partition. On a device: install a theme, it is in `ES-DE/themes` on the drive and loads.
+- [x] Thumbnails: a smaller limit on a small data partition (a tenth of it: CU-ONE-COPY-8).
+- [ ] The Syncthing pack (19.4 MiB of the data partition's 114) and the thumbnails: move them to the games drive or the system (CU-DATA-ROOM-9, CU-ONE-COPY-8). The pack is mounted by root, so on the games drive it needs a check that it is ours.
 
 ## The border shader is the emulators' default (2026-12-28; docs/linux/DECISIONS.md CU-BORDER-DEFAULT)
 

@@ -155,7 +155,7 @@ listed under System modules.
 | Key | Who writes it | Meaning |
 |---|---|---|
 | `sys.thimsy.nano.first_frame` | Nano | `1` once its first frame is on screen: the session starts the deferred services (once per boot) and notes when that Nano was first on screen (the launch-loop hold-back). The session sets it to `0` before each Nano start. |
-| `sys.thimsy.nano.menu_shown` | Nano | `1` once the first frame of its menu is on the panel, a second or more after `first_frame` (whose frame is Nano's splash); also as Nano gives the display up after a single frame, as a Quick Resume start may. Written once per boot and never cleared, so a Nano back from a game does not write it. The boot screen ends (`linux/docs/init.md`), Perf ends the boot's clocks and Update commits or settles. |
+| `sys.thimsy.nano.menu_shown` | Nano | `1` once the first frame of its menu is on the panel, a second or more after `first_frame` (whose frame is Nano's splash); also as Nano gives the display up after a single frame, as a Quick Resume start may. Written once per boot and never cleared, so a Nano back from a game does not write it. The boot screen ends (`linux/docs/init.md`), Perf ends the boot's clocks, and Update settles or, on an update's trial, begins to wait for the commit (Update, below). |
 | `sys.boot_completed` | Nano | `1` at the same moment as `first_frame` (its control keys, G9-11): Nano gates sleep and its idle work on it. The session never writes it. |
 | `sys.thimsy.game.pid` | the session (Launches); Nano only through LAUNCH-NANO's test switch, for images whose launcher still forks | The pid of the running game (its process group leader), written when the game starts and cleared when it ends. The session stops, continues and quits that group; when Nano has exited and left a game of its own running, the session clears the key once that game ends. |
 | `sys.thimsy.stage.pid` | the session (Launches) | The pid of the launch's `thimsy-stage` while it runs; empty otherwise, and on a launch with no stage. padd's hotkey layer acts while it is set (`controls.md` 6). |
@@ -1707,6 +1707,9 @@ that ended without a line is followed by `status`, and an area that is not in us
 read-back worked and the new start did not) by `start`, at the next look. A job that a launch or a sleep
 ended is no failure.
 
+*An update.* While thimsy-update writes (`sys.thimsy.update.state` is `checking`, `writing` or `verifying`),
+the drive's room is its: a file goes with `release` as soon as no game is open, and none is made or grows.
+
 *Sleep.* The step `swap-rest` (rank 460) ends a run and waits 3 s for it. Nothing is read back.
 
 *The marker.* The card is used where `/usr/share/thimsy/features/swap` exists or
@@ -1854,7 +1857,9 @@ fuse.thimsy-sharefs` with the options for descriptor 3.
   it runs `apply --without-backup`, and clears the key.
 - **A doze while it works:** its doze reason is "a system update is being written", so a sleep
   turns the screen off and keeps writing. The settle or commit below holds a sleep the same way
-  ("a system update is being settled").
+  ("a system update is being settled"). After `ready` it holds the doze for at most a minute more ("a
+  system update waits for the restart"): a doze that ended with the writing would suspend the device
+  before Nano has asked for the restart.
 - **Once the menu shows** (`sys.thimsy.nano.menu_shown`), once per session (also when the session
   starts again after it), and never without it: on a boot that is no trial `thimsy-update settle`
   ends an update that is over and writes `sys.thimsy.update.result`. When it exits with 3, the update's
@@ -2319,7 +2324,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | Path | What |
 |---|---|
 | `/run/thimsy/volumes.json` | the drives (above) |
-| `/storage/.nano-core/core.<program>` | development images: the memory of the Nano that crashed last, at most 512 MiB. Their `S00devlog` makes the folder (nano's, 0700) and sets `/proc/sys/kernel/core_pattern` to it; the session reads that when it starts Nano, and only then allows it a core (`nanoCoreBytes`, `core/Accounts.h`). The name has the program's path (`!` for `/`), since a helper Nano starts itself inherits the limit. A release image's Nano, the scraper, and the games and apps the session starts have none (CU-NANO-HEAP). Passwords can be in it: it is in no log copy |
+| `/storage/.nano-core/core.<program>` | development images: the memory of the Nano that crashed last, at most 512 MiB and at most what leaves 32 MiB of `/storage` free (a cut one still has the heaps; none when that is under 16 MiB). Their `S00devlog` makes the folder (nano's, 0700) and sets `/proc/sys/kernel/core_pattern` to it; the session reads that when it starts Nano, and only then allows it a core (`nanoCoreBytes`, `core/Accounts.h`). The name has the program's path (`!` for `/`), since a helper Nano starts itself inherits the limit. A release image's Nano, the scraper, and the games and apps the session starts have none (CU-NANO-HEAP). Passwords can be in it: it is in no log copy |
 | `/usr/share/thimsy/gpu.json` | read: the GPU pack's environment for Nano (At start) |
 | `/run/thimsy/nano.pid`, `/run/thimsy/padd.pid` | the processes it supervises |
 | `/run/thimsy/media_rw/<id>` | links to the mount points; the root's `/mnt/media_rw` must link here (G9's `10-android-links.sh`), since the root is read-only |

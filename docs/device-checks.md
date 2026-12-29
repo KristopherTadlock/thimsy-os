@@ -482,8 +482,6 @@ device tests we need and we can do them later"). New ones are added here as the 
   Manager within a few seconds, and a new install starts normally.
 - [ ] **RG DS, sleep and wake (R-247).** Android. Quick Menu open over a game, sleep and wake ten times: the menu is on the top screen as soon as it
   lights. The same in the home with a theme that draws on both screens: both pictures return together.
-- [ ] **An update with the same U-Boot (R-246).** Linux. Install an update whose U-Boot is unchanged (entry 7 stays empty): U-Boot still finds entries 8
-  and 9 and starts the new system.
 - [ ] **A monitor's kept resolution (R-244).** Linux. Keep a resolution, play a game, return, start another within 20 s, return: still kept. Docked on
   power, sleep, move to another TV's dock, wake: that TV's own mode. The same with HDMI only, on battery (open point: may keep the old mode). Storage
   full, Keep: an error shows and the old mode is back.
@@ -510,7 +508,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   Arcade Layout Fight pad: A Y, B B, C X, D A.
 - [ ] **Network Shares editor (R-234).** Add Share, type only a name, Back: the share stays. Add Share, then Back at once: it goes. With a game from a
   share kept running, rename the share or change its type: "Close the game first." Port 80800: refused, the old port kept.
-- [ ] **System update (R-233).** Linux, from a USB drive, twice, the second time with a changed U-Boot: both start, and games and saves are still there.
+- [ ] **System update (R-233).** Linux, from a USB drive, twice: both start, and games and saves are still there.
   Kill thimsy-session while an update is written, then start the update again: the second is refused, the first finishes.
 - [ ] **Forget during a Wi-Fi connect (R-232).** Linux, two saved networks, one out of range: connect that one and Forget it within 25 s: the other
   connects by itself within seconds. Again, and right after the Forget turn Wi-Fi off and on, or restart: the other still connects by itself, and
