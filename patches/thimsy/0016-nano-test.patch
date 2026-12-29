@@ -1,9 +1,9 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
 new file mode 100644
-index 00000000000..433a850dbec
+index 00000000000..94585b2460f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEmuSync_test.cpp
-@@ -0,0 +1,1076 @@
+@@ -0,0 +1,1300 @@
 +#include <gtest/gtest.h>
 +
 +#include <algorithm>
@@ -1079,6 +1079,230 @@ index 00000000000..433a850dbec
 +    EXPECT_EQ(Act::ToCard, look(100, 200, true));   // but not with Keep This Device's
 +    EXPECT_EQ(Act::None, look(-1, -1, false));      // gone from both
 +    EXPECT_TRUE(emusync::recordCounts({100, 200, 0}, -1));   // an earlier build's record without a hash does count
++}
++
++// ---------------------------------------------------------------------------
++// Which card is in (review 729): every RG Cube names its first card ...0001
++// ---------------------------------------------------------------------------
++
++namespace {
++
++const std::string kCube = "00000000-0000-0000-0000-000000000001", kCube2 = "00000000-0000-0000-0000-000000000002";
++const std::string kCardA = emusync::cardKey(kCube, "9602-C755"), kCardB = emusync::cardKey(kCube, "1A2B-3C4D");
++
++std::string fileKey(const std::string& id, const std::string& name = "a.xml") {
++    return emusync::baseKey(id, "ppsspp", "shared_prefs/" + name);
++}
++
++// Nano with a card's files synced: the properties, the records, and what follows when a card comes in.
++struct Device {
++    std::string adopted, skipped, failed;
++    emusync::Base base;
++
++    // A card synced here by a build before: the id alone, records without a mark.
++    static Device before() {
++        Device d;
++        d.adopted = kCube;
++        d.base[fileKey(kCube)] = {100, 200, 7};
++        d.base[emusync::baseKey(kCube, "\x1e", "/data/data/org.ppsspp.ppsspp")] = {55, -1, 0};
++        d.base[fileKey("")] = {100, -1, emusync::hash(kCube)};   // the app's copy came from the card
++        return d;
++    }
++    // The same one after its first sync with this build.
++    static Device withA() {
++        Device d = before();
++        EXPECT_TRUE(d.sync(kCardA));
++        return d;
++    }
++    emusync::CardStep in(const std::string& card) const { return emusync::cardStep(card, adopted, skipped, failed); }
++    // A sync with card, as emuSettingsSync begins it: false when nothing may be synced.
++    bool sync(const std::string& card, bool adopt = false) {
++        const emusync::CardSync what = emusync::cardSync(base, card, adopted, adopt);
++        if (what == emusync::CardSync::Refuse) {
++            if (emusync::sameCard(card, adopted)) adopted.clear();
++            return false;
++        }
++        if (what == emusync::CardSync::Forget) emusync::forgetCard(&base, card);
++        if (!emusync::cardMarked(base, card)) emusync::markCard(&base, card);
++        if (adopted == emusync::cardKeyId(card)) adopted = card;
++        base = emusync::baseLoad(emusync::baseSave(base));   // as the next sync finds it
++        return true;
++    }
++    bool asks(const std::string& card) const {
++        return in(card) == emusync::CardStep::New && emusync::cardSeen(base, card) == emusync::Seen::Others;
++    }
++};
++
++std::string sector(size_t size, std::initializer_list<std::pair<size_t, std::string>> parts) {
++    std::string s(size, '\0');
++    for (const auto& p : parts) s.replace(p.first, p.second.size(), p.second);
++    return s;
++}
++
++}  // namespace
++
++// The update: the card in is the one adopted, nothing is asked, its records count on, and it is known by
++// its serial from then on.
++TEST(EmuSyncCard, TheFirstRunAfterAnUpdateAsksNothing) {
++    Device d = Device::before();
++    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardA));
++    ASSERT_TRUE(d.sync(kCardA));
++    EXPECT_EQ(kCardA, d.adopted);
++    EXPECT_EQ((emusync::State{100, 200, 7}), d.base[fileKey(kCube)]);
++    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardA));
++    EXPECT_TRUE(d.sync(kCardA));
++}
++
++// The fault: another card under the same name was synced by the first one's records.
++TEST(EmuSyncCard, AnotherCardUnderTheSameNameIsAskedAboutAndNotSynced) {
++    Device d = Device::withA();
++    EXPECT_TRUE(d.asks(kCardB));
++    EXPECT_FALSE(emusync::sameCard(kCardB, d.adopted));   // so no sync before a game either
++    const emusync::Base records = d.base;
++    EXPECT_FALSE(d.sync(kCardB));   // one that was on its way when the cards were changed
++    EXPECT_EQ(records, d.base);
++    EXPECT_EQ(kCardA, d.adopted);
++}
++
++TEST(EmuSyncCard, NotNowLeavesThatCardAloneAndTheFirstOneGoesOn) {
++    Device d = Device::withA();
++    d.skipped = kCardB;
++    EXPECT_EQ(emusync::CardStep::Leave, d.in(kCardB));
++    EXPECT_FALSE(emusync::sameCard(kCardB, d.adopted));
++    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardA));   // back in the same boot: neither left alone nor asked about
++    EXPECT_TRUE(d.sync(kCardA));
++    EXPECT_EQ(1u, d.base.count(fileKey(kCube)));
++}
++
++// Adopted after the question: nothing the first card had counts as deleted on this one.
++TEST(EmuSyncCard, AnAdoptedCardIsAsOneNeverSynced) {
++    Device d = Device::withA();
++    d.adopted.clear();   // emuSdAdoptBegin
++    ASSERT_TRUE(d.sync(kCardB, true));
++    EXPECT_EQ(emusync::State{}, d.base[fileKey(kCube)]);
++    EXPECT_EQ(0u, d.base.count(emusync::baseKey(kCube, "\x1e", "/data/data/org.ppsspp.ppsspp")));
++    ASSERT_EQ(1u, d.base.count(fileKey("")));   // what the first card brought is told as another card's
++    EXPECT_NE(emusync::hash(kCube), d.base[fileKey("")].hash);
++    d.base[fileKey(kCube, "b.xml")] = {1, 2, 3};
++    ASSERT_TRUE(d.sync(kCardB, true));   // run again (it stopped early): its own records stay
++    EXPECT_EQ((emusync::State{1, 2, 3}), d.base[fileKey(kCube, "b.xml")]);
++}
++
++// The player's RetroArch profiles came from the first card in one go, so by their times they look like the
++// ones RetroArch unpacked (unpackedTogether): only their records' keys say they are not. On a card formatted
++// anew, or another one adopted, they must still be known, and go there.
++TEST(EmuSyncCard, ThePlayersControllerProfilesGoToTheNewCardToo) {
++    const std::string profile = emusync::baseKey(kCube, "retroarch", "autoconfig/android/My Pad.cfg");
++    for (const std::string& card : {emusync::cardKey(kCube, "7777-0001"), kCardB}) {
++        Device d = Device::withA();
++        d.base[profile] = {100, 200, 7};
++        d.adopted.clear();   // emuSdAdoptBegin
++        ASSERT_TRUE(d.sync(card, true));
++        ASSERT_EQ(1u, d.base.count(profile)) << card;
++        const emusync::State s = d.base[profile];
++        EXPECT_EQ(Act::ToCard, emusync::decide(emusync::recordCounts(s, -1), s.app, s.card, 100, -1));   // not deleted here
++        EXPECT_EQ(emusync::Seen::This, emusync::cardSeen(d.base, card));
++        EXPECT_TRUE(d.asks(kCardA));   // the blank records do not make the first card this one
++    }
++}
++
++TEST(EmuSyncCard, TheFirstCardBackAfterAnotherWasAdoptedIsAskedAbout) {
++    Device d = Device::withA();
++    d.adopted.clear();
++    ASSERT_TRUE(d.sync(kCardB, true));
++    EXPECT_TRUE(d.asks(kCardA));   // also when the other's adoption did not finish
++    d.adopted = kCardB;
++    EXPECT_TRUE(d.asks(kCardA));
++    EXPECT_FALSE(d.sync(kCardA));
++}
++
++TEST(EmuSyncCard, TheFirstCardBackBeforeTheOthersSyncRanGoesOn) {
++    Device d = Device::withA();
++    d.adopted.clear();
++    EXPECT_FALSE(d.asks(kCardA));
++    EXPECT_EQ(emusync::Seen::This, emusync::cardSeen(d.base, kCardA));
++}
++
++// Its serial cannot be read, or is 0: known by the id, as before, and what is known stays.
++TEST(EmuSyncCard, AnUnreadableSerialIsAsBefore) {
++    Device d = Device::withA();
++    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCube));
++    ASSERT_TRUE(d.sync(kCube));
++    EXPECT_EQ(kCardA, d.adopted);
++    EXPECT_TRUE(d.asks(kCardB));
++    Device old = Device::before();   // never readable
++    ASSERT_TRUE(old.sync(kCube));
++    EXPECT_EQ(kCube, old.adopted);
++    EXPECT_FALSE(emusync::cardMarked(old.base, kCube));
++}
++
++// Formatted anew it has another serial: as a card never synced, so nothing is deleted for being gone.
++TEST(EmuSyncCard, AFormattedCardIsANewOne) {
++    Device d = Device::withA();
++    const std::string formatted = emusync::cardKey(kCube, "7777-0001");
++    EXPECT_EQ(emusync::CardStep::New, d.in(formatted));
++    ASSERT_TRUE(d.sync(formatted, true));
++    EXPECT_EQ(emusync::State{}, d.base[fileKey(kCube)]);
++}
++
++// A copy made whole on a PC has the same serial: as before.
++TEST(EmuSyncCard, AClonedCardIsTheSameOne) {
++    const Device d = Device::withA();
++    EXPECT_EQ(emusync::CardStep::Keep, d.in(emusync::cardKey(kCube, "9602-C755")));
++}
++
++// A USB drive mounted first takes ...0001 and the card is ...0002: asked about, as before.
++TEST(EmuSyncCard, TheCardUnderAnotherNameIsAskedAbout) {
++    const Device d = Device::withA();
++    EXPECT_TRUE(d.asks(emusync::cardKey(kCube2, "9602-C755")));
++    EXPECT_TRUE(Device::before().asks(kCube2));
++}
++
++// Power lost between the records' mark and the property: the property still has the id alone.
++TEST(EmuSyncCard, TheRecordsMarkAloneKeepsAnotherCardOut) {
++    Device d = Device::withA();
++    d.adopted = kCube;
++    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardB));
++    EXPECT_FALSE(d.sync(kCardB));
++    EXPECT_TRUE(d.adopted.empty());
++    EXPECT_TRUE(d.asks(kCardB));
++}
++
++// Move Emulator Files to microSD chose the other card: no question, but not by the first one's records.
++TEST(EmuSyncCard, ACardAdoptedByAMoveFromTheMenu) {
++    Device d = Device::withA();
++    d.adopted = kCardB;
++    ASSERT_TRUE(d.sync(kCardB));
++    EXPECT_EQ(emusync::State{}, d.base[fileKey(kCube)]);
++    EXPECT_EQ(kCardB, d.adopted);
++}
++
++TEST(EmuSyncCard, AFailedAdoptionHoldsForThatCardOnly) {
++    Device d = Device::withA();
++    d.failed = kCardB;
++    EXPECT_EQ(emusync::CardStep::Leave, d.in(kCardB));
++    EXPECT_EQ(emusync::CardStep::New, d.in(emusync::cardKey(kCube, "7777-0001")));
++    d.failed = kCardA;
++    EXPECT_EQ(emusync::CardStep::Keep, d.in(kCardA));   // the one adopted is kept in step all the same
++    EXPECT_FALSE(emusync::sameCard("", kCardA));
++    EXPECT_FALSE(emusync::sameCard("", ""));
++}
++
++TEST(EmuSyncCard, SerialsOfTheFilesystemsACardCanHave) {
++    const std::string sig("\x55\xAA", 2), serial("\x55\xC7\x02\x96", 4), uuid("\x01\x23\x45\x67\x89\xAB\xCD\xEF\x01\x23\x45\x67\x89\xAB\xCD\xEF", 16);
++    const std::string jump("\xEB\x58\x90", 3), sector512("\x00\x02", 2), fats("\x02", 1), ext("\x29", 1), fatSize("\x10\x00", 2);
++    EXPECT_EQ("9602-C755", emusync::volumeSerial(sector(2048, {{3, "EXFAT   "}, {100, serial}, {510, sig}})));
++    EXPECT_EQ("9602-C755", emusync::volumeSerial(sector(2048, {{0, jump}, {11, sector512}, {16, fats}, {66, ext}, {67, serial}, {510, sig}})));   // FAT32
++    EXPECT_EQ("9602-C755", emusync::volumeSerial(sector(2048, {{0, jump}, {11, sector512}, {16, fats}, {22, fatSize}, {38, ext}, {39, serial}, {510, sig}})));   // FAT16
++    EXPECT_EQ("000000009602C755", emusync::volumeSerial(sector(2048, {{3, "NTFS    "}, {72, serial}, {510, sig}})));
++    EXPECT_EQ("0123456789ABCDEF0123456789ABCDEF", emusync::volumeSerial(sector(2048, {{1080, "\x53\xEF"}, {1128, uuid}})));   // ext4
++    EXPECT_EQ("0123456789ABCDEF0123456789ABCDEF", emusync::volumeSerial(sector(2048, {{1024, "\x10\x20\xF5\xF2"}, {1132, uuid}})));   // f2fs
++    // None: 0, a FAT without the field, a short read, another filesystem.
++    EXPECT_EQ("", emusync::volumeSerial(sector(2048, {{3, "EXFAT   "}, {510, sig}})));
++    EXPECT_EQ("", emusync::volumeSerial(sector(2048, {{0, jump}, {11, sector512}, {16, fats}, {67, serial}, {510, sig}})));
++    EXPECT_EQ("", emusync::volumeSerial(sector(100, {{3, "EXFAT   "}})));
++    EXPECT_EQ("", emusync::volumeSerial(std::string()));
++    EXPECT_EQ("", emusync::volumeSerial(std::string(2048, '\0')));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEqUpdate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEqUpdate_test.cpp
 new file mode 100644
@@ -7693,10 +7917,10 @@ index 00000000000..24d1e4060bf
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
 new file mode 100644
-index 00000000000..ccb13b2d661
+index 00000000000..64879504453
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLaunchGuard_test.cpp
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,168 @@
 +#include <gtest/gtest.h>
 +
 +#include "NanoLaunchGuard.h"
@@ -7826,6 +8050,29 @@ index 00000000000..ccb13b2d661
 +    EXPECT_FALSE(startFailed(true, true, false, 60000));                 // it drew
 +    EXPECT_FALSE(startFailed(false, false, false, 60000));               // a warm start is not watched
 +    EXPECT_FALSE(startFailed(true, false, true, 60000));                 // the old app is still closing
++}
++
++// Linux: an emulator whose definition asks for 60 s, started over a running game.
++TEST(LaunchGuard, AStartMayTakeAsLongAsThePlatformSays) {
++    StartLimit limit;
++    EXPECT_EQ(limit.ms, 30000);                      // Android's, unchanged
++    EXPECT_EQ(undrawnCeilingMs(limit), 90000);
++    limit.ms = 60000;
++    EXPECT_FALSE(startFailed(true, false, false, 31000, limit));
++    EXPECT_TRUE(startFailed(true, false, false, 61000, limit));
++    limit.ms = 300000;                               // the most a definition may ask for
++    EXPECT_GT(undrawnCeilingMs(limit), limit.ms);    // the backstop never comes before the give-up
++}
++
++// Linux: a port that unpacks without a picture, or draws where the hook does not see it. The overlay goes
++// at the limit and the port runs on.
++TEST(LaunchGuard, AStartThatIsLeftRunningIsNeverGivenUp) {
++    StartLimit limit;
++    limit.ms = 60000;
++    limit.leaveRunning = true;
++    EXPECT_FALSE(startFailed(true, false, false, 61000, limit));
++    EXPECT_FALSE(startFailed(true, false, false, 600000, limit));
++    EXPECT_EQ(undrawnCeilingMs(limit), 60000);
 +}
 +
 +TEST(LaunchGuard, TheOverlayDropsOnlyOnAnAppThatDrew) {
@@ -15007,10 +15254,10 @@ index 00000000000..cc0ef069507
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMoveGate_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMoveGate_test.cpp
 new file mode 100644
-index 00000000000..c95095d38f3
+index 00000000000..c11c8bcd3e1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMoveGate_test.cpp
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,167 @@
 +// What waits while emulator files move to the microSD card (NanoMoveGate.h): only what the move
 +// touches, a slow card noticed, a big move offered instead of run silently, and a launch waiting
 +// for the card to mount. Test 43: Android Settings was refused for the 51 s a silent move of
@@ -15151,6 +15398,24 @@ index 00000000000..c95095d38f3
 +    EXPECT_FALSE(c.waits(true, false, kCardWaitMs));
 +    EXPECT_TRUE(c.timedOut());
 +    EXPECT_FALSE(c.waits(true, false, kCardWaitMs + 1));   // never again in this Nano
++}
++
++// emuCardWaiting with no card adopted (an adoption that did not finish): the slot's volume is no longer on
++// its way once it is mounted, a moment before apps can reach it. A launch that waits goes on waiting.
++TEST(MoveGate, AWaitThatBeganIsKnownUntilItEnds) {
++    CardWait c;
++    EXPECT_FALSE(c.waiting());
++    EXPECT_FALSE(c.waits(false, false, 0));   // no card on its way: none begins
++    EXPECT_FALSE(c.waiting());
++    EXPECT_TRUE(c.waits(true, false, 1000));
++    EXPECT_TRUE(c.waiting());
++    EXPECT_TRUE(c.waits(c.waiting(), false, 2000));   // mounted, not reachable yet
++    EXPECT_FALSE(c.waits(true, true, 3000));
++    EXPECT_FALSE(c.waiting());
++    CardWait out;   // the card pulled out meanwhile: 15 s in all
++    EXPECT_TRUE(out.waits(true, false, 0));
++    EXPECT_FALSE(out.waits(out.waiting(), false, kCardWaitMs));
++    EXPECT_FALSE(out.waiting());
 +}
 +
 +TEST(MoveGate, NoCardExpectedNoWait) {
@@ -15690,10 +15955,10 @@ index 00000000000..82ba3b7bbdc
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp
 new file mode 100644
-index 00000000000..0c974299c78
+index 00000000000..7b6f93967b9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoNetLists_test.cpp
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,206 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15800,6 +16065,29 @@ index 00000000000..0c974299c78
 +    EXPECT_EQ(l.rows[0].cod, 1344);
 +    EXPECT_EQ(l.rows[1].name, "AA:BB:CC:DD:EE:01");
 +    EXPECT_FALSE(l.rows[1].bonded);
++}
++
++// A network changed from open to WPA2: Android keeps both profiles under the one name, and the lower id is the
++// old one's, which cannot join it any more.
++TEST(NanoNetLists, TheSavedProfileFitsTheNetworksSecurity) {
++    using nanowifi::kSecOpen;
++    using nanowifi::kSecOwe;
++    using nanowifi::kSecWep;
++    using nanowifi::kSecWpa2;
++    using nanowifi::kSecWpa3;
++    auto row = [](const std::string& ssid, int security, int id) { return Wifi{ssid, "", -127, security, id, false}; };
++    const std::vector<Wifi> saved = {row("Home", kSecOpen, 1), row("Cafe", kSecWpa2, 2), row("Home", kSecWpa2, 5)};
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWpa2), 5);
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWpa3), 5);   // WPA2 and WPA3 share a profile
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecOpen), 1);
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecOwe), 1);    // so do open and Enhanced Open
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Home", kSecWep), 1);    // none fits: the lowest, still shown as saved
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Cafe", kSecOpen), 2);
++    EXPECT_EQ(nanonet::savedIdFor(saved, "Other", kSecOpen), -1);
++    // Whatever their order; two that fit give the lowest id.
++    const std::vector<Wifi> wep = {row("Home", kSecWpa3, 7), row("Home", kSecWpa2, 6), row("Home", kSecWep, 3)};
++    EXPECT_EQ(nanonet::savedIdFor(wep, "Home", kSecWpa2), 6);
++    EXPECT_EQ(nanonet::savedIdFor(wep, "Home", kSecWep), 3);
 +}
 +
 +TEST(NanoNetLists, ReadsTheJoinedNetwork) {
@@ -35003,10 +35291,10 @@ index 00000000000..48bbc871542
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
 new file mode 100644
-index 00000000000..cd3c19fcc17
+index 00000000000..3b1990914da
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStreamList_test.cpp
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,655 @@
 +// SPDX-License-Identifier: Apache-2.0
 +// Copyright (C) 2026 The Thimsy OS Project
 +//
@@ -35279,6 +35567,9 @@ index 00000000000..cd3c19fcc17
 +    EXPECT_EQ(sl::address("a.example/L.m3u", kStandard), "http://a.example/L.m3u");
 +    EXPECT_EQ(sl::address("a.example/get?u=http://b.example", kStandard), "http://a.example/get?u=http://b.example");
 +    EXPECT_EQ(sl::address("ftp://a.example/L.m3u", kStandard), "ftp://a.example/L.m3u");   // refused, and the player told
++    // A file name as it is on the player's own server.
++    EXPECT_EQ(sl::address("192.168.1.5:8000/Anna's TV.m3u", kStandard), "http://192.168.1.5:8000/Anna%27s%20TV.m3u");
++    EXPECT_EQ(sl::address("http://a.example/My%20List.m3u", kStandard), "http://a.example/My%20List.m3u");
 +}
 +
 +TEST(NanoStreamList, NamesWithQuotesAndCommas) {
@@ -35304,6 +35595,145 @@ index 00000000000..cd3c19fcc17
 +    const sl::List tv = sl::parse(text, kTv);
 +    EXPECT_EQ(names(tv), Names({"Good"}));
 +    EXPECT_EQ(tv.entries[0].url, "https://a.example/good");
++}
++
++// A list the player wrote for the files on their own server: each address can be asked.
++TEST(NanoStreamList, AddressesAsPeopleWriteThem) {
++    const std::string text = "#EXTM3U\n#EXTINF:-1,Blank\nhttp://a.example/Channel One.m3u8\n"
++                             "#EXTINF:-1,Quote\nhttp://a.example:8000/Bob's Radio.mp3\n"
++                             "#EXTINF:-1,Capitals\nHTTP://A.example/Live\n"
++                             "#EXTINF:-1,Secure\nHttps://a.example/x\n"
++                             "#EXTINF:-1,Page\nHTTPS://www.youtube.com/watch\n"
++                             "#EXTINF:-1,Local\nhttp:/a.example/x\n#EXTINF:-1,Short\nhttp\n";
++    const sl::List tv = sl::parse(text, kTv);
++    ASSERT_EQ(names(tv), Names({"Blank", "Quote", "Capitals", "Secure"}));
++    EXPECT_EQ(tv.entries[0].url, "http://a.example/Channel%20One.m3u8");
++    EXPECT_EQ(tv.entries[1].url, "http://a.example:8000/Bob%27s%20Radio.mp3");
++    EXPECT_EQ(tv.entries[2].url, "http://A.example/Live");
++    EXPECT_EQ(tv.entries[3].url, "https://a.example/x");
++
++    const sl::List pls = sl::parse("[playlist]\nFile1=HTTP://a.example/Bob's Radio.mp3\nTitle1=Bob's Radio\n"
++                                   "File2=http://b.example/My Song.mp3\n", kRadio);
++    ASSERT_EQ(names(pls), Names({"Bob's Radio", "b.example"}));
++    EXPECT_EQ(pls.entries[0].url, "http://a.example/Bob%27s%20Radio.mp3");
++    EXPECT_EQ(pls.entries[1].url, "http://b.example/My%20Song.mp3");
++}
++
++// An address that could be asked before is the same to the byte: playlists and the player's rows know it by that.
++TEST(NanoStreamList, AnAddressThatWorksIsNotChanged) {
++    const Names addresses = {"http://a.example/Channel%20One%27s.m3u8",
++                             "https://u:p%40x@A.example:8443/L?t=a+b&u=HTTP://x",
++                             "http://a.example/%7Bid%7D/[ID]/{W}?q=\"x\"#Frag", "http://a.example/caf\xC3\xA9"};
++    for (const std::string& url : addresses) {
++        const sl::List l = sl::parse("#EXTINF:-1,One\n" + url + "\n", kTv);
++        ASSERT_EQ(l.entries.size(), 1u) << url;
++        EXPECT_EQ(l.entries[0].url, url);
++    }
++}
++
++// "Internet Radio Playlist URL" takes a .pls too.
++TEST(NanoStreamList, APlsIsAListOfStations) {
++    const std::string pls = "[playlist]\nNumberOfEntries=3\n"
++                            "File1=https://a.example/1\nTitle1=One\nLength1=-1\n"
++                            "File2=http://b.example:8000/2\nLength2=-1\n"
++                            "File3=http://c.example/3\nTitle3=Three = 3\nVersion=2\n";
++    Device d;
++    d.network = pls;
++    EXPECT_TRUE(d.open().refreshed);
++    EXPECT_EQ(d.screens.back(), Names({"One", "b.example:8000", "Three = 3"}));
++    // The saved copy opens without the network, after a restart too.
++    d.network.clear();
++    d.on.clear();
++    EXPECT_TRUE(d.open().shown);
++    EXPECT_EQ(d.screens.back(), Names({"One", "b.example:8000", "Three = 3"}));
++    EXPECT_EQ(d.fetches, 1);
++
++    const sl::List l = sl::parse(pls, kRadio);
++    ASSERT_EQ(l.entries.size(), 3u);
++    EXPECT_EQ(l.entries[0].url, "https://a.example/1");
++    EXPECT_EQ(l.entries[2].url, "http://c.example/3");
++    ASSERT_EQ(l.groups.size(), 1u);
++    EXPECT_EQ(l.groups[0].title, "All Stations");
++    EXPECT_EQ(l.groups[0].total, 3);
++    EXPECT_TRUE(sl::parse(pls, kTv).entries.empty());   // IPTV takes none, as before
++}
++
++TEST(NanoStreamList, APlsTitleStandsBeforeOrAfterItsFile) {
++    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\nFile2=http://a.example/2\n"
++                              "Title2=Two\nTitle1=One\n", kRadio)), Names({"One", "Two"}));
++    EXPECT_EQ(names(sl::parse("[playlist]\nTitle1=One\nTitle2=Two\n"
++                              "File2=http://a.example/2\nFile1=http://a.example/1\n", kRadio)), Names({"Two", "One"}));
++}
++
++TEST(NanoStreamList, APlsAsPeopleWriteThem) {
++    // A Windows editor's mark and line ends, capitals, blanks, and no [playlist] line or last line end.
++    const sl::List l = sl::parse("\xEF\xBB\xBF" "file1 = http://a.example/1\r\nTITLE1\t=  One \r\n"
++                                 "FILE2=http://b.example/2\r\ntitle2=\r\n File3= http://c.example/3", kRadio);
++    EXPECT_EQ(names(l), Names({"One", "b.example", "c.example"}));
++    EXPECT_EQ(l.entries[0].url, "http://a.example/1");
++    EXPECT_EQ(l.entries[2].url, "http://c.example/3");
++    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\n", kRadio)), Names({"a.example"}));
++}
++
++TEST(NanoStreamList, APlsWithOddNumbers) {
++    const std::string huge(400, '9');
++    EXPECT_EQ(names(sl::parse("File0=http://a.example/0\nTitle0=Zero\nTitle" + huge + "=Huge\n"
++                              "File" + huge + "=http://a.example/h\nFile4294967296=http://a.example/w\n"
++                              "File-1=http://a.example/m\nFile=http://a.example/n\nFile7\nTitle7=No file\n", kRadio)),
++              Names({"Zero", "Huge", "a.example"}));
++    // Files this device cannot open: their titles name no other station.
++    EXPECT_EQ(names(sl::parse("File1=http://a.example/1\nFile1=C:\\Music\\a.mp3\nTitle1=Song\n"
++                              "File2=\nTitle2=Nothing\n", kRadio)), Names({"a.example"}));
++    EXPECT_TRUE(sl::parse("[playlist]\nTitle1=One\nNumberOfEntries=1\n", kRadio).entries.empty());
++}
++
++TEST(NanoStreamList, SeveralPlsPutTogetherKeepTheirTitles) {
++    EXPECT_EQ(names(sl::parse("File1=http://a.example/1\nTitle1=A\nFile1=http://b.example/1\nTitle1=B\n", kRadio)),
++              Names({"A", "B"}));
++    EXPECT_EQ(names(sl::parse("Title1=A\nFile1=http://a.example/1\nTitle1=B\nFile1=http://b.example/1\n", kRadio)),
++              Names({"A", "B"}));
++    EXPECT_EQ(names(sl::parse("[playlist]\nFile1=http://a.example/1\n"
++                              "[playlist]\nTitle1=B\nFile1=http://b.example/1\n", kRadio)), Names({"a.example", "B"}));
++}
++
++TEST(NanoStreamList, APlsTakesNoMoreThanTheListHolds) {
++    std::string files, titles;
++    for (int i = 1; i <= 150; i++) {
++        files += "File" + std::to_string(i) + "=http://a.example/" + std::to_string(i) + "\n";
++        titles += "Title" + std::to_string(i) + "=S" + std::to_string(i) + "\n";
++    }
++    for (const std::string& text : {files + titles, titles + files}) {
++        const sl::List l = sl::parse(text, kRadio);   // up to 100
++        ASSERT_EQ(l.entries.size(), 100u);
++        EXPECT_EQ(l.entries.front().name, "S1");
++        EXPECT_EQ(l.entries.back().name, "S100");
++        EXPECT_EQ(l.entries.back().url, "http://a.example/100");
++    }
++    std::string same;
++    for (int i = 0; i < 150; i++) same += "File1=http://a.example/\n";
++    EXPECT_EQ(sl::parse(same, kRadio).entries.size(), 100u);
++}
++
++TEST(NanoStreamList, AVeryLongPlsTitleIsCutBetweenCharacters) {
++    const auto nameFor = [](const std::string& title) {
++        const sl::List l = sl::parse("File1=http://a.example/1\nTitle1=" + title + "\n", kRadio);
++        return l.entries.size() == 1 ? l.entries[0].name : std::string();
++    };
++    EXPECT_EQ(nameFor(std::string(200, 'x')), std::string(200, 'x'));
++    EXPECT_EQ(nameFor(std::string(100000, 'x')), std::string(197, 'x') + "...");
++    EXPECT_EQ(nameFor(std::string(196, 'x') + "\xC3\x89" + std::string(50, 'x')), std::string(196, 'x') + "...");
++}
++
++// A file with anything an .m3u has gives what it gave before .pls was read.
++TEST(NanoStreamList, AnM3uWithPlsLinesInItIsReadAsAnM3u) {
++    const sl::List l = sl::parse("#EXTM3U\nFile1=http://no.example/1\nTitle1=No\n"
++                                 "#EXTINF:-1 group-title=\"News\",Lost\nFile2=http://no.example/2\n"
++                                 "http://bare.example/1\n"
++                                 "#EXTINF:-1 group-title=\"News\",Good\nhttp://a.example/2\n", kRadio);
++    EXPECT_EQ(names(l), Names({"bare.example", "Good"}));
++    ASSERT_EQ(l.groups.size(), 2u);
++    EXPECT_EQ(l.groups[0].title, "All Stations");
++    EXPECT_EQ(l.groups[1].title, "News");
 +}
 +
 +TEST(NanoStreamList, PagesOfYouTubeAndTwitchAreNoStreams) {
@@ -45436,10 +45866,10 @@ index 00000000000..3e711c2ec4e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp
 new file mode 100644
-index 00000000000..9d0658310ca
+index 00000000000..97c47971dc6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiResult_test.cpp
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,284 @@
 +// How a Wi-Fi connect attempt ended (NanoWifiResult.h): the reason Android gives for a saved
 +// network in `dumpsys wifi`, the verdict from what the watch saw, the words, and the Wireless
 +// Debugging switch's network check.
@@ -45680,10 +46110,31 @@ index 00000000000..9d0658310ca
 +    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-SSID-TEMP-DISABLED id=0 reason=CONN_FAILED"), Fail::Unknown);
 +    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-NETWORK-NOT-FOUND"), Fail::NotFound);
 +    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-ASSOC-REJECT bssid=aa:bb status_code=17"), Fail::AssocRejected);
-+    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-AUTH-REJECT aa:bb auth_type=0 auth_transaction=2 status_code=1"),
-+              Fail::WrongPassword);
 +    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-CONNECTED - Connection to aa:bb completed"), Fail::None);
 +    EXPECT_EQ(failFromWpaEvent(""), Fail::None);
++}
++
++// PR 160: an access point with an address filter, or a full one, was called a wrong password, and the
++// new network was forgotten.
++TEST(WifiResult, AnAuthRejectIsAWrongPasswordOnlyWhenItProvesTheKey) {
++    auto reject = [](const std::string& rest) { return failFromWpaEvent("CTRL-EVENT-AUTH-REJECT aa:bb" + rest); };
++    // Open System (open, WPA2 and OWE networks): no key was used.
++    EXPECT_EQ(reject(" auth_type=0 auth_transaction=2 status_code=1"), Fail::AssocRejected);    // address filter
++    EXPECT_EQ(reject(" auth_type=0 auth_transaction=2 status_code=17"), Fail::AssocRejected);   // full
++    // WPA3: the first step carries no proof of the key, the second does.
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=1 status_code=1"), Fail::AssocRejected);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=1 status_code=17"), Fail::AssocRejected);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=15"), Fail::WrongPassword);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=1"), Fail::WrongPassword);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=17"), Fail::AssocRejected);
++    // WEP's shared key: only the failed challenge.
++    EXPECT_EQ(reject(" auth_type=1 auth_transaction=4 status_code=15"), Fail::WrongPassword);
++    EXPECT_EQ(reject(" auth_type=1 auth_transaction=2 status_code=1"), Fail::AssocRejected);
++    // A line that leaves a number out proves nothing.
++    EXPECT_EQ(reject(""), Fail::AssocRejected);
++    EXPECT_EQ(reject(" status_code=15"), Fail::AssocRejected);
++    EXPECT_EQ(reject(" auth_type=3 status_code=15"), Fail::AssocRejected);
++    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2"), Fail::AssocRejected);
 +}
 +
 +TEST(WifiResult, WirelessDebuggingNeedsANetworkToTurnOn) {
@@ -49795,10 +50246,10 @@ index 00000000000..aa159c3e08c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
 new file mode 100644
-index 00000000000..34184a80fed
+index 00000000000..6063d29947a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/hlsfetch_test.cpp
-@@ -0,0 +1,1151 @@
+@@ -0,0 +1,1203 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50638,6 +51089,34 @@ index 00000000000..34184a80fed
 +    EXPECT_EQ(mf::askStation(s.url("/gone"), stay).url, s.url("/gone"));
 +}
 +
++// A Shoutcast server that is full, or has no source, says so with its own status line, which comes as body.
++TEST_F(HlsFetchTest, AStationsNextServerIsAskedWhenAShoutcastServerIsFull) {
++    RouteServer s([](const std::string& path, const std::string&) {
++        Reply r;
++        if (path == "/full") r.statusLine = "ICY 401 Service Unavailable";
++        else if (path == "/no-source") r.statusLine = "ICY 404 Resource Not Found";
++        else r.statusLine = "ICY 200 OK";
++        if (path == "/live") r.body = "OggS" + bytes('o', 100);
++        return r;
++    });
++    ASSERT_TRUE(s.ok());
++    RouteServer pointer([&](const std::string&, const std::string&) {
++        Reply r;
++        r.body = "[playlist]\nFile1=" + s.url("/full") + "\nFile2=" + s.url("/no-source") + "\nFile3=" + s.url("/live") + "\n";
++        return r;
++    });
++    ASSERT_TRUE(pointer.ok());
++    const nanoseam::http::CancelFn stay = [] { return false; };
++    const mf::Station st = mf::askStation(pointer.url("/listen.pls"), stay);
++    EXPECT_EQ(st.url, s.url("/live"));
++    EXPECT_EQ(st.sniff, mf::IcySniff::kOgg);
++    // A station with this one server: its own address, for the player to fail on, as before.
++    const mf::Station one = mf::askStation(s.url("/full"), stay);
++    EXPECT_EQ(one.url, s.url("/full"));
++    EXPECT_EQ(one.sniff, mf::IcySniff::kUnknown);
++    EXPECT_FALSE(one.hls);
++}
++
 +// A directory's address that names no playlist: its text leads to a .pls, and that one to the stream.
 +TEST_F(HlsFetchTest, APointerIsKnownByItsText) {
 +    RouteServer s([&](const std::string& path, const std::string&) {
@@ -50779,11 +51258,24 @@ index 00000000000..34184a80fed
 +
 +// What the player is told of a list that did not come: to connect only when nothing answered.
 +TEST_F(HlsFetchTest, AListThatFailedSaysWhetherSomethingAnswered) {
-+    RouteServer s([](const std::string&, const std::string&) {
++    RouteServer s([](const std::string& path, const std::string&) {
 +        Reply r;
-+        r.code = 404;
-+        r.reason = "Not Found";
-+        r.body = "<html><body>Not Found</body></html>";
++        if (path == "/shoutcast") {
++            r.statusLine = "ICY 200 OK";
++            r.body = bytes('m', 4096);
++        } else if (path == "/circle") {
++            r.code = 302;
++            r.reason = "Found";
++            r.headers = "Location: /circle\r\n";
++        } else if (path == "/icecast") {
++            r.block = bytes('m', 4096);
++            r.streamBytes = -1;
++            r.blockDelayMs = 20;
++        } else {
++            r.code = 404;
++            r.reason = "Not Found";
++            r.body = "<html><body>Not Found</body></html>";
++        }
 +        return r;
 +    });
 +    ASSERT_TRUE(s.ok());
@@ -50796,6 +51288,17 @@ index 00000000000..34184a80fed
 +    EXPECT_FALSE(answered);
 +    EXPECT_FALSE(mf::fetchList("ftp://a.example/list", dst, mf::kRadioUserAgent, 16, true, stay, &answered));
 +    EXPECT_TRUE(answered);
++    // A station's own address in place of a list's, and a page that leads to itself.
++    for (const char* path : {"/shoutcast", "/circle"}) {
++        answered = false;
++        EXPECT_FALSE(mf::fetchList(s.url(path), dst, mf::kRadioUserAgent, 16, true, stay, &answered)) << path;
++        EXPECT_TRUE(answered) << path;
++    }
++    // A stream that never ends takes the whole time limit: one second here.
++    const nanoseam::http::Response r =
++            nanoseam::http::download(mf::request(s.url("/icecast"), mf::kRadioUserAgent, 1), dst);
++    EXPECT_TRUE(r.status == nanoseam::http::Status::Timeout);
++    EXPECT_TRUE(mf::somethingAnswered(r));
 +}
 +
 +// A server that ends every answer in a way curl takes for a drop: its channel is followed all the same.
@@ -51894,10 +52397,10 @@ index 00000000000..3514461ce00
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
 new file mode 100644
-index 00000000000..70e84c4e1af
+index 00000000000..80bf375828b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/media_apps/mediafetch_test.cpp
-@@ -0,0 +1,664 @@
+@@ -0,0 +1,697 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -52058,6 +52561,25 @@ index 00000000000..70e84c4e1af
 +    for (int code : {0, -1, 3, 22, 23, 42, 63, 1, 47}) EXPECT_FALSE(mf::connectionLost(code)) << code;
 +}
 +
++// "No network connection" is for a list that nothing answered for.
++TEST(MediaFetch, WhatAnswered) {
++    // A station's "ICY 200 OK", and a redirect in a circle.
++    for (int code : {1, 47}) EXPECT_TRUE(mf::somethingAnswered(response(Status::Network, code))) << code;
++    // No name, no connection, a reset, a program that did not start.
++    for (int code : {6, 7, 56, 127, -1}) EXPECT_FALSE(mf::somethingAnswered(response(Status::Network, code))) << code;
++    // The time was up: while a station's stream was coming, or with nothing from the server.
++    Response r = response(Status::Timeout, 28);
++    EXPECT_FALSE(mf::somethingAnswered(r));
++    r.bytes = 480000;
++    EXPECT_TRUE(mf::somethingAnswered(r));
++    r.status = Status::Cancelled;
++    EXPECT_FALSE(mf::somethingAnswered(r));
++    EXPECT_FALSE(mf::somethingAnswered(response(Status::Tls, 60)));
++    for (Status s : {Status::Ok, Status::HttpError, Status::CapReached, Status::BadRequest, Status::Io}) {
++        EXPECT_TRUE(mf::somethingAnswered(response(s, 0)));
++    }
++}
++
 +TEST(MediaFetch, UrlResolve) {
 +    const std::string pl = "https://cdn.example/live/ch1/index.m3u8?token=abc";
 +    EXPECT_EQ(mf::urlResolve(pl, "http://other.example/a.ts"), "http://other.example/a.ts");
@@ -52073,6 +52595,7 @@ index 00000000000..70e84c4e1af
 +    // File names with a blank or a quote, an address in capitals, and one that is not the web's.
 +    EXPECT_EQ(mf::urlResolve(pl, "seg 1.ts"), "https://cdn.example/live/ch1/seg%201.ts");
 +    EXPECT_EQ(mf::urlResolve(pl, "it's.ts"), "https://cdn.example/live/ch1/it%27s.ts");
++    EXPECT_EQ(mf::urlResolve(pl, "it%27s%201.ts"), "https://cdn.example/live/ch1/it%27s%201.ts");   // not twice
 +    EXPECT_EQ(mf::urlResolve(pl, "HTTP://Other.example/A.ts"), "http://Other.example/A.ts");
 +    EXPECT_FALSE(nanoseam::http::urlAllowed(mf::urlResolve(pl, "rtmp://other.example/live")));
 +}
@@ -52108,6 +52631,17 @@ index 00000000000..70e84c4e1af
 +    EXPECT_FALSE(mf::isText("ICY 200 OK\r\nicy-name:S\r\n\r\n"));   // sound follows
 +    EXPECT_FALSE(mf::isText(std::string("ID3\x04\0\nhttp://s.example/\n", 24)));
 +    EXPECT_FALSE(mf::isText("\x7F" "ELF"));
++}
++
++TEST(MediaFetch, AStationThatRefuses) {
++    EXPECT_TRUE(mf::icyRefuses("ICY 401 Service Unavailable\r\n\r\n"));
++    EXPECT_TRUE(mf::icyRefuses("ICY 404 Resource Not Found\r\n"));
++    EXPECT_TRUE(mf::icyRefuses("ICY 503"));
++    EXPECT_FALSE(mf::icyRefuses("ICY 200 OK\r\nicy-name:404\r\n\r\n"));
++    // No code that can be read: played, as before.
++    for (const char* head : {"", "ICY ", "ICY 40", "ICY OK\r\n", "ICY 4040 x", "HTTP/1.0 404 Not Found", "OggS 404"}) {
++        EXPECT_FALSE(mf::icyRefuses(head)) << head;
++    }
 +}
 +
 +TEST(MediaFetch, StationPointers) {
@@ -52480,6 +53014,8 @@ index 00000000000..70e84c4e1af
 +    EXPECT_TRUE(mf::listHeadLooksRight("junk #EXTINF:-1,A", false));
 +    EXPECT_FALSE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", false));
 +    EXPECT_TRUE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", true));
++    EXPECT_TRUE(mf::listHeadLooksRight("HTTP://a.example/one\nHttps://b.example/two\n", true));
++    EXPECT_FALSE(mf::listHeadLooksRight("HTTP://a.example/one\n", false));
 +    EXPECT_FALSE(mf::listHeadLooksRight("<html>404 Not Found</html>", true));
 +
 +    compat_test::ScratchDir dir;

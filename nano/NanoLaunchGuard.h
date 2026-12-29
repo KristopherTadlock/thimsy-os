@@ -27,6 +27,12 @@ constexpr int64_t kNeverDrewMs = 20000;
 // start (1 GB device, cold ART, a big disc) must not be stopped by mistake. A GUESS: measure the
 // heaviest content on the Cube (the "launch dismiss" log line has the time) and set it from that.
 constexpr int64_t kStartWatchMs = 30000;
+// How long one start is watched, and what then: the platform's answer (OverlayLaunch.h startLimit).
+// Android: always these defaults.
+struct StartLimit {
+    int64_t ms = kStartWatchMs;
+    bool leaveRunning = false;   // not given up: the overlay goes, and what was started runs on
+};
 // How long a running RetroArch gets to save and quit after the ESC, before it is stopped.
 // Unchanged from before: a slow save (a big state, a slow card) must not be cut.
 constexpr int kEscWaitMs = 10000;
@@ -130,8 +136,15 @@ inline bool useLaunchedApp(const std::string& launchApp, bool appLaunched, const
 // A launch Nano started: whether it is given up. WATCHING is set for a cold start of an app (a warm
 // one has drawn already); DRAWN says the target drew its first window; SINCE_START_MS counts from the
 // start command. KILLING: the launch worker still holds the transition (the old app is closing).
-inline bool startFailed(bool watching, bool drawn, bool killing, int64_t sinceStartMs) {
-    return watching && !drawn && !killing && sinceStartMs > kStartWatchMs;
+inline bool startFailed(bool watching, bool drawn, bool killing, int64_t sinceStartMs,
+                        const StartLimit& limit = StartLimit()) {
+    return watching && !drawn && !killing && !limit.leaveRunning && sinceStartMs > limit.ms;
+}
+
+// How long after its start command the overlay goes from over a watched start that has not drawn: at the
+// limit when it is left running, else a backstop a minute after the limit, should startFailed never run.
+inline int64_t undrawnCeilingMs(const StartLimit& limit) {
+    return limit.leaveRunning ? limit.ms : limit.ms + 60000;
 }
 
 // The overlay may drop onto the app once it is the foreground app and, when watched, has drawn.

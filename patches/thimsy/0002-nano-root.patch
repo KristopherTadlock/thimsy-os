@@ -42809,10 +42809,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..20d7c773a28
+index 00000000000..56130042a61
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2342 @@
+@@ -0,0 +1,2350 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44743,6 +44743,14 @@ index 00000000000..20d7c773a28
 +    return in.kind == Input::kEvKey ? in.code : 0;
 +}
 +
++int paddButtonEvdev(const std::string& setting, const PadModel& m, const GamepadState& gp) {
++    const Phys p = settingButton(setting, m);
++    const int rule = evdevOf(PadCodes::XInput, gp.swap ? swappedPhys(p) : p);   // Button Remap's code for it
++    if (rule < 0) return buttonMapEvdev(setting, m);
++    const int sent = toStandard(PadCodes::XInput, remapCode(gp.remap, rule));
++    return gp.swap ? swapAbxy(sent) : sent;
++}
++
 +namespace {
 +
 +const std::pair<Phys, const char*> kFaceSettings[] = {
@@ -45157,10 +45165,10 @@ index 00000000000..20d7c773a28
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..5c7062f1695
+index 00000000000..6b2148d3662
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,745 @@
+@@ -0,0 +1,750 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45782,7 +45790,8 @@ index 00000000000..5c7062f1695
 +// unknown device (no bmap_dev: no id and no name) is the built-in pad as apps see it now.
 +// The chords (Button Map, Switch Screen) take their wanted code from this model, not
 +// from padModelForSlot: nanoabxy::modelCode names every pad's face buttons by position in the built-in
-+// pad's codes, whichever of the slot's members pressed.
++// pad's codes, whichever of the slot's members pressed. For thimsy-padd's device, which has codes of its own,
++// they take paddButtonEvdev's.
 +PadModel padModelFor(const DeviceId& dev, const std::vector<PadSpec>& specs, const GamepadState& gp);
 +
 +// padmerge56 (section 12): "Thimsy Player N" -> N (1..16), else 0; and
@@ -45837,6 +45846,10 @@ index 00000000000..5c7062f1695
 +// button sending it. 0 when the setting is NONE or (evdev) the pad lacks the button.
 +int buttonMapKeycode(const std::string& setting, const PadModel& m);
 +int buttonMapEvdev(const std::string& setting, const PadModel& m);
++// The evdev code for thimsy-padd's device of player 1 (m: its padModelFor), which sends a button after ABXY
++// Swap and Button Remap at Nano's home too: the code sent, with the swap undone as nanoabxy::unswap undoes
++// it. So the button is the one at that position whatever the remap, as padd takes it over a game.
++int paddButtonEvdev(const std::string& setting, const PadModel& m, const GamepadState& gp);
 +
 +// Two hotkeys can't share a button (Settings > Gamepad Settings > Hotkeys). rows: every button row's
 +// current value; the Button Map row holds FACE_* or BUTTON_* and the hotkey rows Android keycode

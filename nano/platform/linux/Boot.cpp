@@ -72,6 +72,7 @@ class LinuxBoot : public nanoplat::Boot {
         nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
         return volumes != nullptr && volumes->present(id);
     }
+    bool quickResumeStaysArmed() override { return true; }
     // One-shot: the Launcher reads and clears it, so only the launch about to start auto-loads.
     void quickResumeStarting() override { property_set(launcher::kLaunchResumeKey, "1"); }
 };

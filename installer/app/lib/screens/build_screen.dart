@@ -42,16 +42,17 @@ class _BuildScreenState extends State<BuildScreen> {
     super.dispose();
   }
 
+  /// The picker can still be open when the build starts (after the space
+  /// check): the running build then keeps the folder it was started with.
   Future<void> _changeFolder(AppState s) async {
     final dir = await tryOrSay(
       context,
       AppLocalizations.of(context).pickerFailed,
       pickDirectory,
     );
-    if (dir != null) {
-      _workspace.text = dir;
-      s.setWorkspace(dir);
-    }
+    if (dir == null || !mounted || s.buildRun.running) return;
+    _workspace.text = dir;
+    s.setWorkspace(dir);
   }
 
   /// "Free up space…" on the not-enough-space notice; "Check again" there
@@ -60,7 +61,8 @@ class _BuildScreenState extends State<BuildScreen> {
     if (await showFreeUpDialog(context)) await s.checkSpace();
   }
 
-  /// Opens the file picker; nothing chosen keeps the current source.
+  /// Opens the file picker; nothing chosen keeps the current source, and so
+  /// does a build that started meanwhile (see [_changeFolder]).
   Future<void> _chooseFiles(AppState s) async {
     final l = AppLocalizations.of(context);
     final files = await tryOrSay(
@@ -68,7 +70,8 @@ class _BuildScreenState extends State<BuildScreen> {
       l.pickerFailed,
       () => pickPackFiles(l),
     );
-    if (files != null) s.setImportFiles(files);
+    if (files == null || !mounted || s.buildRun.running) return;
+    s.setImportFiles(files);
   }
 
   /// The server has a newer package than the one downloaded earlier: which
@@ -291,6 +294,7 @@ class _BuildScreenState extends State<BuildScreen> {
             icon: Icons.check_circle,
             title: l.buildComplete,
             body: s.image,
+            bodyIsPath: true,
             color: Colors.green,
           ),
       ],

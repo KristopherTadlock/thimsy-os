@@ -8341,7 +8341,7 @@ index 3f568ae08a5..8fd644a238c 100644
            theme, pkg ? pkg : "");
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
-index afbd4bb49c5..abc4d451cac 100644
+index afbd4bb49c5..8554a416556 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuOverlay.cpp
 @@ -26,7 +26,9 @@
@@ -11525,9 +11525,9 @@ index afbd4bb49c5..abc4d451cac 100644
 +}
 +}  // namespace
 +
-+// A launch Nano started drew no window within kStartWatchMs (overlayPoll's watch): the game or app is
-+// stopped, the menu says so, and Nano stays up as the launcher, working. Nothing in it can be saved:
-+// it never ran. Runs once per failed launch (the watch ends here), on the poll thread: the stop is on a
++// A launch Nano started drew no window within its limit (overlayPoll's watch; kStartWatchMs on Android):
++// the game or app is stopped, the menu says so, and Nano stays up as the launcher, working. Nothing in it
++// can be saved: it never ran. Runs once per failed launch (the watch ends here), on the poll thread: the stop is on a
 +// thread of its own.
 +void NanoMenu::overlayLaunchFailed(const std::string& target) {
 +    const std::string pkg = target;   // a copy: TARGET is mOverlayLaunchTarget, which is cleared below
@@ -12287,7 +12287,7 @@ index afbd4bb49c5..abc4d451cac 100644
      // Deferred dismiss after launching another app from the overlay: hold the
      // overlay layer up (it occludes the dying old app / black) until the new app
      // is the resumed activity, or a safety timeout. Throttle the ActivityManager
-@@ -1567,49 +3960,182 @@ void NanoMenu::overlayPoll() {
+@@ -1567,49 +3960,185 @@ void NanoMenu::overlayPoll() {
              // fall through to show/hide reconciliation below (do NOT return)
          } else {
              bool ready = false;
@@ -12308,14 +12308,16 @@ index afbd4bb49c5..abc4d451cac 100644
 +                        nanoseam::overlaylaunch::startedInFront(mOverlayLaunchTarget, overlayResolveForegroundPkg()));
              }
 -            // Ceiling is generous (12s): a RetroArch/DraStic clean-exit can take ~3s to
-+            // No window 30 s (kStartWatchMs) after the start command: the start hung (bad content or core, a broken state).
-+            // The app is stopped, the menu says so and works again; nothing waits on it.
++            // No window 30 s (kStartWatchMs; Linux: at least that, by the program's definition) after the start
++            // command: the start hung (bad content or core, a broken state). The app is stopped, the menu says so
++            // and works again; nothing waits on it. A Linux port is left running instead: the ceiling below.
 +            // The times count from the start command (0 until the worker has closed the old app and given it:
 +            // that can take 10+ s with an ESC wait, and is not the new app's time).
 +            const int64_t startedAt = mOverlayLaunchStartedMs.load();
 +            const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;
 +            (void)power.takePowerHold();   // parity item 5: a hold during a launch is dropped
-+            if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart)) {
++            const nanolaunchguard::StartLimit limit = nanoseam::overlaylaunch::startLimit();
++            if (startedAt > 0 && nanolaunchguard::startFailed(watching, drawn, switchInProgress, sinceStart, limit)) {
 +                overlayLaunchFailed(mOverlayLaunchTarget);
 +                return;
 +            }
@@ -12326,10 +12328,11 @@ index afbd4bb49c5..abc4d451cac 100644
 -            if (ready || el > 12000) {
 +            // dismisses the instant the new app is up; the ceiling is only a backstop. A watched start
 +            // that has not drawn is not dismissed onto nothing by it: startFailed ends it (and the
-+            // ceiling stays as the backstop at 90 s, should that ever not run).
++            // ceiling stays as the backstop at 90 s, should that ever not run). Only one that is left
++            // running (undrawnCeilingMs) is dismissed at its limit.
 +            // Before the start command (startedAt 0) only a long backstop applies: the worker is bounded
 +            // (the ESC wait 10 s + the stop + the waits), so 45 s ends it if it never gets there.
-+            const int64_t ceiling = (watching && !drawn) ? 90000 : 12000;
++            const int64_t ceiling = (watching && !drawn) ? nanolaunchguard::undrawnCeilingMs(limit) : 12000;
 +            if (ready || (startedAt > 0 ? sinceStart > ceiling : el > 45000)) {
                  mOverlayLaunchPending = false;
 +                mOverlayLaunchWatch = false;
@@ -12486,7 +12489,7 @@ index afbd4bb49c5..abc4d451cac 100644
      } else if (!want && mOverlayShown) {
          // Do NOT lower the overlay while a standalone clock summon is still retracting:
          // let drawPspClock's teardown clear show_overlay once the clock reaches reveal 0,
-@@ -1627,6 +4153,13 @@ void NanoMenu::overlayPoll() {
+@@ -1627,6 +4156,13 @@ void NanoMenu::overlayPoll() {
  }
  
  void NanoMenu::overlayLaunchGame() {
@@ -12500,7 +12503,7 @@ index afbd4bb49c5..abc4d451cac 100644
      // Launch the currently selected XMB game/ROM from the overlay by building the
      // SAME activity intent the home-mode launchXmbGame() hands the framework, but
      // starting it directly with `am start` (no DRM-exit handshake, which must never
-@@ -1634,25 +4167,41 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1634,25 +4170,41 @@ void NanoMenu::overlayLaunchGame() {
      // RetroArch gets the libretro extras (direct FUSE ROM path, no DE-cache shuffle
      // since the system is fully up). overlayLaunchCommand() handles the clean exit
      // of any running game first.
@@ -12545,7 +12548,7 @@ index afbd4bb49c5..abc4d451cac 100644
      // Same check as the home launcher: a game whose file is gone (deleted, or its card is not
      // mounted) must say so instead of replacing the running app with an emulator that then dies.
      if (!romLaunchExists(romPath)) {
-@@ -1663,157 +4212,65 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1663,157 +4215,65 @@ void NanoMenu::overlayLaunchGame() {
          return;
      }
  
@@ -12747,7 +12750,7 @@ index afbd4bb49c5..abc4d451cac 100644
          std::string apk = overlayShellCapture("pm path com.retroarch.aarch64 2>/dev/null");
          {   size_t pp = apk.find("package:");
              if (pp != std::string::npos) {
-@@ -1824,16 +4281,14 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1824,16 +4284,14 @@ void NanoMenu::overlayLaunchGame() {
                  apk.clear();
              }
          }
@@ -12766,7 +12769,7 @@ index afbd4bb49c5..abc4d451cac 100644
                " --es DATADIR " + overlayShq(dataDir) +
                " --es SDCARD " + overlayShq(std::string("/storage/emulated/0")) +
                " --es EXTERNAL " + overlayShq(ext);
-@@ -1848,8 +4303,10 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1848,8 +4306,10 @@ void NanoMenu::overlayLaunchGame() {
      // list the next time it is opened. mXmbSystemIndex/mXmbGameIndex still hold the
      // selected entry. For a re-launch from Recently Played itself, move it to front.
      if (mXmbSystemIndex == -1) {
@@ -12777,7 +12780,7 @@ index afbd4bb49c5..abc4d451cac 100644
              mXmbRecent.erase(mXmbRecent.begin() + mXmbGameIndex);
              mXmbRecent.insert(mXmbRecent.begin(), moved);
              saveXmbRecent();
-@@ -1857,51 +4314,33 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1857,51 +4317,33 @@ void NanoMenu::overlayLaunchGame() {
      } else {
          addXmbRecent(mXmbSystemIndex, mXmbGameIndex);
      }
@@ -12850,7 +12853,7 @@ index afbd4bb49c5..abc4d451cac 100644
  }
  
  // ===================== Orientation control =====================
-@@ -1916,7 +4355,7 @@ void NanoMenu::overlayLaunchGame() {
+@@ -1916,7 +4358,7 @@ void NanoMenu::overlayLaunchGame() {
  
  static int64_t nanoAppOrientMtime() {
      struct stat st;
@@ -12859,7 +12862,7 @@ index afbd4bb49c5..abc4d451cac 100644
      return (int64_t)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
  }
  
-@@ -1924,7 +4363,7 @@ void NanoMenu::appOrientLoad() {
+@@ -1924,7 +4366,7 @@ void NanoMenu::appOrientLoad() {
      mAppOrientLoaded = true;
      mAppOrient.clear();
      mAppOrientStamp = nanoAppOrientMtime();
@@ -12868,7 +12871,7 @@ index afbd4bb49c5..abc4d451cac 100644
      if (fd < 0) return;
      std::string content;
      struct stat st;
-@@ -1934,12 +4373,7 @@ void NanoMenu::appOrientLoad() {
+@@ -1934,12 +4376,7 @@ void NanoMenu::appOrientLoad() {
          while ((n = read(fd, buf, sizeof(buf))) > 0) content.append(buf, (size_t)n);
      }
      close(fd);
@@ -12882,7 +12885,7 @@ index afbd4bb49c5..abc4d451cac 100644
  }
  
  void NanoMenu::appOrientSave() {
-@@ -1950,8 +4384,9 @@ void NanoMenu::appOrientSave() {
+@@ -1950,8 +4387,9 @@ void NanoMenu::appOrientSave() {
      root.set("apps") = std::move(apps);
      std::string text = njson::serialize(root, true);
  
@@ -12894,7 +12897,7 @@ index afbd4bb49c5..abc4d451cac 100644
      int fd = open(tmp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
      if (fd < 0) { ALOGW("nano: cannot write %s (errno %d)", tmp, errno); return; }
      size_t off = 0; bool ok = true;
-@@ -1979,7 +4414,8 @@ std::string NanoMenu::appOrientGet(const std::string& pkg) {
+@@ -1979,7 +4417,8 @@ std::string NanoMenu::appOrientGet(const std::string& pkg) {
  
  void NanoMenu::appOrientSet(const std::string& pkg, const std::string& value) {
      if (pkg.empty()) return;
@@ -12904,7 +12907,7 @@ index afbd4bb49c5..abc4d451cac 100644
      if (value.empty() || value == "default") mAppOrient.erase(pkg);
      else                                     mAppOrient[pkg] = value;
      appOrientSave();
-@@ -2020,6 +4456,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2020,6 +4459,11 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          // and the overlay goes blank/upside-down (the "overlay over the app is blank at 90" bug).
          renderSelfRot = (physical - (int)state.orientation) & 3;
      }
@@ -12916,7 +12919,7 @@ index afbd4bb49c5..abc4d451cac 100644
      // Turn nano's own rendering to match, compensating for any SurfaceFlinger display transform.
      nanoSetOverlayRenderRotation(renderSelfRot);
      // Instrumentation for the seamless-rotation work: log only on a change so the sequence during a
-@@ -2040,8 +4481,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2040,8 +4484,15 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      const int lw = (int)state.layerStackSpaceRect.getWidth();
      const int lh = (int)state.layerStackSpaceRect.getHeight();
      if (lw <= 0 || lh <= 0) return;
@@ -12934,7 +12937,7 @@ index afbd4bb49c5..abc4d451cac 100644
      // We must land a producer buffer of the NEW size so SurfaceFlinger composites
      // us over the whole rotated display. setBuffersDimensions alone is not enough:
      // the GLES driver caches the window geometry at eglCreateWindowSurface time and
-@@ -2090,12 +4538,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2090,12 +4541,12 @@ void NanoMenu::overlayUpdateSurfaceSize() {
          ns = eglCreateWindowSurface(mDisplay, config, mFlingerSurface.get(), nullptr);
          if (ns == EGL_NO_SURFACE) {
              ALOGE("nano overlay: fallback surface create failed (0x%x)", eglGetError());
@@ -12949,7 +12952,7 @@ index afbd4bb49c5..abc4d451cac 100644
      }
      eglMakeCurrent(mDisplay, ns, ns, mContext);
      // Overlay pacing is swap-interval 0 (the threadLoop top-up sleep drives frames),
-@@ -2107,10 +4555,945 @@ void NanoMenu::overlayUpdateSurfaceSize() {
+@@ -2107,10 +4558,945 @@ void NanoMenu::overlayUpdateSurfaceSize() {
      EGLint qw = lw, qh = lh;
      eglQuerySurface(mDisplay, mSurface, EGL_WIDTH, &qw);
      eglQuerySurface(mDisplay, mSurface, EGL_HEIGHT, &qh);
@@ -13895,7 +13898,7 @@ index afbd4bb49c5..abc4d451cac 100644
  }
  
  void NanoMenu::orientationTick() {
-@@ -2163,10 +5546,6 @@ void NanoMenu::orientationTick() {
+@@ -2163,10 +5549,6 @@ void NanoMenu::orientationTick() {
          }).detach();
      }
  
@@ -13906,7 +13909,7 @@ index afbd4bb49c5..abc4d451cac 100644
      // Foreground context. nano is what the user sees when it holds the panel as
      // the DRM-direct home (drm_active) or when the overlay is raised over an app
      // (show_overlay). Otherwise an app owns the SurfaceFlinger display: resolve
-@@ -2182,35 +5561,13 @@ void NanoMenu::orientationTick() {
+@@ -2182,35 +5564,13 @@ void NanoMenu::orientationTick() {
      // independent axis (forcing the XMB home to portrait is the deferred DRM AHB item).
      // Note: an app that cannot render the forced orientation (e.g. a landscape-locked game
      // asked for portrait) will still black-screen - that is inherent to the app, not this.
@@ -18105,7 +18108,7 @@ index d1b72700c49..47c147c1778 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..30d7cf7c5ef 100644
+index b3221c1d5d6..bbb2cf45a3d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,49 @@
@@ -18876,7 +18879,7 @@ index b3221c1d5d6..30d7cf7c5ef 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -609,43 +863,533 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
+@@ -609,43 +863,534 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
      buildPs3Cats();
  }
  
@@ -19110,6 +19113,7 @@ index b3221c1d5d6..30d7cf7c5ef 100644
 +    };
 +    h.rawPath = [](const std::string& p) { return rawStoragePath(p); };
 +    h.groupsApart = mFileJobKind == 4;   // Move Emulator Files: one emulator that cannot move stops no other
++    if (mFileJobKind == 4) sdCardSerialRead(mSdMoveRoot);   // the card the files go to, for sdMoveFinish's adoption
 +    if (mFileJobKind == 3 || mFileJobKind == 4) h.mark = sdMoveMark(mSdMoveRoot, mFileJobKind == 3);
 +    nanofilejob::Result r = nanofilejob::run(std::move(pairs), h);
 +    if (mFileJobKind == 3 && !r.committed)
@@ -48861,7 +48865,7 @@ index 6a4a89c92ff..83997010fc1 100644
 +
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
-index f9a33380b54..108adaa4acb 100644
+index f9a33380b54..d1dcd72bce9 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettings.cpp
 @@ -33,6 +33,7 @@
@@ -49120,7 +49124,54 @@ index f9a33380b54..108adaa4acb 100644
  
  // Merge saved + scan results, dedup by SSID.
  //
-@@ -392,123 +252,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+@@ -314,11 +174,11 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+         std::vector<NanoMenu::WifiNetEntry> saved,
+         std::vector<NanoMenu::WifiNetEntry> scanned,
+         const std::string& connectedSsid) {
+-    // Dedup saved by SSID: keep the lowest network id (that's what
+-    // connect-saved will target) and upgrade the security tier if a
+-    // later entry advertises a stronger one (WPA3 > WPA2 > WEP).
++    // Dedup saved by SSID: keep the lowest network id (what connect-saved
++    // will target for a network out of range) and upgrade the security tier
++    // if a later entry advertises a stronger one (WPA3 > WPA2 > WEP).
+     std::vector<NanoMenu::WifiNetEntry> savedDedup;
+-    for (auto& v : saved) {
++    for (const auto& v : saved) {
+         bool merged = false;
+         for (auto& keep : savedDedup) {
+             if (keep.ssid == v.ssid) {
+@@ -331,7 +191,7 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+                 break;
+             }
+         }
+-        if (!merged) savedDedup.push_back(std::move(v));
++        if (!merged) savedDedup.push_back(v);
+     }
+ 
+     // Dedup scanned by SSID: keep the strongest RSSI and prefer the
+@@ -354,18 +214,14 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
+         if (!merged) scannedDedup.push_back(std::move(s));
+     }
+ 
+-    // Cross-annotate: copy saved netId onto the in-range scan entry and mark
++    // Cross-annotate: copy saved netId onto the in-range scan entry (of two
++    // profiles of one name the one that fits its security) and mark
+     // connected state. Keep the SCAN security (the AP's actually-advertised
+     // capability) - do NOT upgrade it from the saved profile. A saved WPA2/WPA3
+     // transition profile reports wpa3-sae even for a WPA2-only AP, and connecting
+     // such an AP with the SAE token then fails to associate (the AP has no SAE).
+     for (auto& s : scannedDedup) {
+-        for (auto& v : savedDedup) {
+-            if (v.ssid == s.ssid) {
+-                s.savedNetId = v.savedNetId;
+-                break;
+-            }
+-        }
++        s.savedNetId = nanonet::savedIdFor(saved, s.ssid, s.security);
+         if (!connectedSsid.empty() && s.ssid == connectedSsid) s.connected = true;
+     }
+     // Append saved networks that weren't in scan results (shown as greyed).
+@@ -392,123 +248,33 @@ std::vector<NanoMenu::WifiNetEntry> mergeWifiLists(
      return scannedDedup;
  }
  
@@ -49265,7 +49316,7 @@ index f9a33380b54..108adaa4acb 100644
          out.push_back(std::move(d));
      }
      return out;
-@@ -516,6 +286,13 @@ std::vector<NanoMenu::BtDevEntry> parseBtScanResults(const std::string& text) {
+@@ -516,6 +282,13 @@ std::vector<NanoMenu::BtDevEntry> parseBtScanResults(const std::string& text) {
  
  } // anonymous namespace
  
@@ -49279,7 +49330,7 @@ index f9a33380b54..108adaa4acb 100644
  // ---------------------------------------------------------------------------
  // Settings column lifecycle
  // ---------------------------------------------------------------------------
-@@ -527,7 +304,6 @@ void NanoMenu::initSettingsItems() {
+@@ -527,7 +300,6 @@ void NanoMenu::initSettingsItems() {
      mSettingsTreeSelected = 0;
      mSettingsTreeScrollTop = 0;
      mSettingsEditNodeIdx = -1;
@@ -49287,7 +49338,7 @@ index f9a33380b54..108adaa4acb 100644
      buildSettingsTree();
  }
  
-@@ -551,9 +327,7 @@ void NanoMenu::openWifiScreen() {
+@@ -551,9 +323,7 @@ void NanoMenu::openWifiScreen() {
      // take ~300 ms cold and would visibly freeze the XMB. The existing
      // scan thread does a refresh at the end of its cycle so we get a
      // populated list with a "Scanning..." status in the meantime.
@@ -49298,7 +49349,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
      startWifiScanAsync();
  }
-@@ -561,10 +335,7 @@ void NanoMenu::openWifiScreen() {
+@@ -561,10 +331,7 @@ void NanoMenu::openWifiScreen() {
  void NanoMenu::closeWifiScreen() {
      mWifiManageActive = false;
      mWifiRepromptPending.store(false, std::memory_order_relaxed);
@@ -49310,7 +49361,7 @@ index f9a33380b54..108adaa4acb 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -573,129 +344,47 @@ void NanoMenu::closeWifiScreen() {
+@@ -573,129 +340,47 @@ void NanoMenu::closeWifiScreen() {
      mDisplayDirty = true;
  }
  
@@ -49474,7 +49525,7 @@ index f9a33380b54..108adaa4acb 100644
      // Force the render pipeline to pick up the fresh list. Without this
      // the Wi-Fi screen keeps drawing stale entries (old "(Connected)"
      // marker, missing toggle-row state flip, etc.) until the next input
-@@ -703,26 +392,73 @@ void NanoMenu::refreshWifiList() {
+@@ -703,26 +388,73 @@ void NanoMenu::refreshWifiList() {
      mDisplayDirty = true;
  }
  
@@ -49561,7 +49612,7 @@ index f9a33380b54..108adaa4acb 100644
      // First-boot resilience. On a fresh wipe the Wi-Fi firmware/driver takes far
      // longer than one scan window to return results (the first boot is saturated by
      // the package scan + dexopt), so the single early scan above comes back empty and
-@@ -735,30 +471,32 @@ void NanoMenu::wifiScanThreadFunc() {
+@@ -735,30 +467,32 @@ void NanoMenu::wifiScanThreadFunc() {
      // no-op. Device-verified: the driver becomes ready on the SAME boot (no reboot),
      // just several tens of seconds in. The list populates live while the user is on the
      // AP list because it reads mWifiEntries, which each pass refreshes.
@@ -49609,7 +49660,7 @@ index f9a33380b54..108adaa4acb 100644
      // AOSP Android 14's `cmd wifi` has no "connect to saved network by
      // ID" subcommand. Kicking a scan and hoping auto-join picks the
      // right network doesn't actually switch between two saved networks
-@@ -774,27 +512,42 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -774,27 +508,42 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      // same 35s so it remains visible throughout the full
      // disconnect-scan-connect-maybe-retry cycle (cross-band switches
      // on congested 5 GHz need 20-25s end-to-end).
@@ -49666,7 +49717,7 @@ index f9a33380b54..108adaa4acb 100644
          }
          // Rebuild the list immediately so the connected marker and
          // selection land before the follow-up scan fires. refreshWifiList
-@@ -805,170 +558,195 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
+@@ -805,170 +554,195 @@ void NanoMenu::connectToSavedWifi(int savedNetId) {
      }).detach();
  }
  
@@ -49922,8 +49973,17 @@ index f9a33380b54..108adaa4acb 100644
 +
 +bool NanoMenu::wifiRadioAwaited() {
 +    return mWifiWant.load() == 1 && nanowifi::radioPending(1, wifiSteadyMs(), mWifiWantUntilMs.load());
-+}
-+
+ }
+ 
+-void NanoMenu::toggleWifiRadio(bool on) {
+-    if (!nanoNetBridgeCmd(on ? "wifi_enable" : "wifi_disable", ""))
+-        (void)runCmd(on ? "cmd wifi set-wifi-enabled enabled"
+-                        : "cmd wifi set-wifi-enabled disabled");
+-    { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
+-    mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
+-    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+-            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
+-    if (on) startWifiScanAsync();
 +// A connect sent before the radio is on can only fail (Linux: no wpa_supplicant yet; Android: Wi-Fi
 +// still disabled), and the saved networks cannot be read, so a refused key would forget a good profile.
 +// The attempt's time starts when the wait is over.
@@ -49936,17 +49996,8 @@ index f9a33380b54..108adaa4acb 100644
 +    if (!current()) return false;
 +    mWifiAttemptStartMs.store(wifiSteadyMs());
 +    return true;
- }
- 
--void NanoMenu::toggleWifiRadio(bool on) {
--    if (!nanoNetBridgeCmd(on ? "wifi_enable" : "wifi_disable", ""))
--        (void)runCmd(on ? "cmd wifi set-wifi-enabled enabled"
--                        : "cmd wifi set-wifi-enabled disabled");
--    { std::lock_guard<std::mutex> lk(mNetStateMutex); mWifiRadioOn = on; }
--    mWifiStatusMsg = trDyn(on ? "Enabling Wi-Fi..." : "Disabling Wi-Fi...");
--    mWifiStatusMsgUntilMs = std::chrono::duration_cast<std::chrono::milliseconds>(
--            std::chrono::steady_clock::now().time_since_epoch()).count() + 2000;
--    if (on) startWifiScanAsync();
++}
++
 +void NanoMenu::toggleWifiRadio(bool on, bool scan) {
 +    if (!on) wifiAttemptCancel(std::string());   // a connect under way must not go on
 +    const int turn = nextRun();
@@ -49992,7 +50043,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
  }
  
-@@ -1001,16 +779,14 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1001,16 +775,14 @@ void NanoMenu::handleWifiScreenSelect() {
          // can Connect / Change Password / Forget. This replaces the old "reconnect
          // with the saved key" behaviour, which had no way to correct a wrong saved
          // password -- the framework just silently retried the bad key. See
@@ -50011,7 +50062,7 @@ index f9a33380b54..108adaa4acb 100644
          return;
      }
      if (e.security == 0 || e.security == 4) {
-@@ -1021,13 +797,13 @@ void NanoMenu::handleWifiScreenSelect() {
+@@ -1021,13 +793,13 @@ void NanoMenu::handleWifiScreenSelect() {
      // Secure unsaved net: prompt for password.
      mWifiPendingSsid = e.ssid;
      mWifiPendingSecurity = e.security;
@@ -50029,7 +50080,7 @@ index f9a33380b54..108adaa4acb 100644
                  return;
              }
              addAndConnectWifi(mWifiPendingSsid, mWifiPendingSecurity, pw);
-@@ -1049,18 +825,15 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1049,18 +821,15 @@ void NanoMenu::handleWifiScreenY() {
                  || mWifiEntrySelected >= (int)mWifiEntries.size()) return;
          e = mWifiEntries[mWifiEntrySelected];
      }
@@ -50050,7 +50101,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
  }
  
-@@ -1068,54 +841,237 @@ void NanoMenu::handleWifiScreenY() {
+@@ -1068,54 +837,237 @@ void NanoMenu::handleWifiScreenY() {
  // Wi-Fi manage dialog (saved-network Connect / Change Password / Forget)
  // ---------------------------------------------------------------------------
  
@@ -50331,7 +50382,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  void NanoMenu::openWifiManage(const WifiNetEntry& e) {
-@@ -1168,28 +1124,24 @@ void NanoMenu::wifiManageActivate() {
+@@ -1168,28 +1120,24 @@ void NanoMenu::wifiManageActivate() {
      const std::string  ssid = mWifiManageSsid;
      const int security = mWifiManageSecurity;
      const bool wasConnected = mWifiManageConnected;
@@ -50365,7 +50416,7 @@ index f9a33380b54..108adaa4acb 100644
                  return;
              }
              // connect-network overwrites the saved profile with the new key;
-@@ -1201,9 +1153,8 @@ void NanoMenu::wifiManageActivate() {
+@@ -1201,9 +1149,8 @@ void NanoMenu::wifiManageActivate() {
      case WMA_FORGET:
          if (netId >= 0) {
              forgetWifiNetwork(netId);
@@ -50377,7 +50428,7 @@ index f9a33380b54..108adaa4acb 100644
          }
          break;
      default:
-@@ -1212,91 +1163,16 @@ void NanoMenu::wifiManageActivate() {
+@@ -1212,91 +1159,16 @@ void NanoMenu::wifiManageActivate() {
      mDisplayDirty = true;
  }
  
@@ -50477,7 +50528,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  // Themed overlay drawn on top of renderWifiScreen when the manage dialog is up.
-@@ -1313,6 +1189,15 @@ void NanoMenu::renderWifiManage() {
+@@ -1313,6 +1185,15 @@ void NanoMenu::renderWifiManage() {
          return "";
      };
      const int n = (int)mWifiManageActions.size();
@@ -50493,7 +50544,7 @@ index f9a33380b54..108adaa4acb 100644
  
      if (mNdsTheme) {
          // DSi glossy card, DS-256x192 mapped (mirrors renderNdsNetWizardBody chrome).
-@@ -1343,10 +1228,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1343,10 +1224,12 @@ void NanoMenu::renderWifiManage() {
          // glossy option list, vertically centered in the 56..164 band
          const float LB_X = 34.0f, LB_W = 186.0f, LB_H = 24.0f, pitch = 40.0f;
          float top0 = roundf(0.5f * (56.0f + 164.0f) - (float)(n - 1) * pitch * 0.5f - 12.0f);
@@ -50506,7 +50557,7 @@ index f9a33380b54..108adaa4acb 100644
              float ic = sel ? 1.0f : 0.157f, fs = fsFor(16.0f);
              std::string lbl = label(mWifiManageActions[i]);
              float tw = measureText(lbl.c_str(), fs), maxW = S(LB_W - 16.0f);
-@@ -1358,6 +1245,10 @@ void NanoMenu::renderWifiManage() {
+@@ -1358,6 +1241,10 @@ void NanoMenu::renderWifiManage() {
          drawText(trDyn("Back"), X(8.0f), Y(173.0f), fsFor(12.0f), 0.90f, 0.90f, 0.90f, 1.0f);
          { std::string ok = trDyn("OK"); float fs = fsFor(12.0f), tw = measureText(ok.c_str(), fs);
            drawText(ok.c_str(), X(248.0f) - tw, Y(173.0f), fs, 0.90f, 0.90f, 0.90f, 1.0f); }
@@ -50517,7 +50568,7 @@ index f9a33380b54..108adaa4acb 100644
          mTextOutlineMode = ndsPrevOutline; mNdsFontPref = ndsPrevFont;
      } else {
          // XMB dark PS3 panel, centered over the dimmed Wi-Fi list.
-@@ -1367,6 +1258,11 @@ void NanoMenu::renderWifiManage() {
+@@ -1367,6 +1254,11 @@ void NanoMenu::renderWifiManage() {
          float pX = ((float)mWidth - pw) * 0.5f, pY = ((float)mHeight - ph) * 0.5f;
          drawQuad(0, 0, mWidth, mHeight, 0.0f, 0.0f, 0.0f, 0.45f);
          drawRoundedRect(pX, pY, pw, ph, 14.0f * sf, 0.06f, 0.08f, 0.12f, 0.97f);
@@ -50529,7 +50580,7 @@ index f9a33380b54..108adaa4acb 100644
          drawRoundedRect(pX, pY, pw, 3.0f * sf, 1.5f * sf, 0.40f, 0.60f, 0.90f, 0.55f);   // top accent
          // title = SSID
          { float ts = 2.0f * sf; std::string s = mWifiManageSsid;
-@@ -1385,10 +1281,12 @@ void NanoMenu::renderWifiManage() {
+@@ -1385,10 +1277,12 @@ void NanoMenu::renderWifiManage() {
              float ts = 1.7f * sf, ty = ry + rowH * 0.5f - FONT_CHAR_H * ts * 0.5f;
              float c = sel ? 1.0f : 0.85f;
              drawText(lbl.c_str(), pX + 34.0f * sf, ty, ts, c, c, c, 1.0f);
@@ -50542,7 +50593,7 @@ index f9a33380b54..108adaa4acb 100644
      }
  }
  
-@@ -1396,71 +1294,6 @@ void NanoMenu::renderWifiManage() {
+@@ -1396,71 +1290,6 @@ void NanoMenu::renderWifiManage() {
  // Network Settings dialogs backed by the live system state
  // ---------------------------------------------------------------------------
  
@@ -50614,7 +50665,7 @@ index f9a33380b54..108adaa4acb 100644
  std::string NanoMenu::buildNetStatusBody() {
      std::string ssid; bool connected = false;
      {
-@@ -1468,23 +1301,15 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1468,23 +1297,15 @@ std::string NanoMenu::buildNetStatusBody() {
          ssid = mWifiSsid;
          connected = (mWifiLevel == kWifiLevel_Connected);
      }
@@ -50645,7 +50696,7 @@ index f9a33380b54..108adaa4acb 100644
      body += std::string(trDyn("IP Address")) + "  " + orDash(ip) + "\n";
      body += std::string(trDyn("Default Gateway")) + "  " + orDash(gw) + "\n";
      body += std::string(trDyn("Primary DNS")) + "  " + orDash(dns) + "\n";
-@@ -1494,7 +1319,10 @@ std::string NanoMenu::buildNetStatusBody() {
+@@ -1494,7 +1315,10 @@ std::string NanoMenu::buildNetStatusBody() {
  }
  
  // System Settings -> System Information: the real device facts (build/version,
@@ -50657,7 +50708,7 @@ index f9a33380b54..108adaa4acb 100644
  std::string NanoMenu::buildSysInfoBody() {
      char buf[PROPERTY_VALUE_MAX];
      auto prop = [&](const char* key, const char* def) -> std::string {
-@@ -1505,101 +1333,97 @@ std::string NanoMenu::buildSysInfoBody() {
+@@ -1505,101 +1329,97 @@ std::string NanoMenu::buildSysInfoBody() {
  
      std::string model = prop("ro.product.model", "");
      if (model.empty()) model = prop("ro.product.vendor.model", "");
@@ -50709,17 +50760,8 @@ index f9a33380b54..108adaa4acb 100644
 +    auto [mac, ip] = nanoplat::get().net->wifiMacAndIp();
 +
 +    const std::string storage = buildStorageBody();
- 
-     std::string body;
--    if (!gver.empty()) { body += "System Software\nGammaOS " + gver; if (!gvar.empty()) body += " (" + gvar + ")"; body += "\n\n"; }
--    body += "Android Version\n" + sw + "\n\n";
--    body += "Model\n" + orDash(model) + "\n\n";
--    if (!sec.empty()) body += "Security Patch Level\n" + sec + "\n\n";
--    if (!bdate.empty()) body += "Build Date\n" + bdate + "\n\n";
--    body += "Serial Number\n" + orDash(serial) + "\n\n";
--    body += "MAC Address (Wi-Fi)\n" + orDash(mac) + "\n\n";
--    body += "IP Address\n" + orDash(ip) + "\n\n";
--    body += "System Storage\n" + orDash(storage);
++
++    std::string body;
 +    auto head = [](const char* label) { return std::string(trDyn(label)) + "\n"; };
 +    if (!software.empty()) body += head("System Software") + software + "\n\n";
 +    body += head(sys.osHeading) + orDash(sys.osLine) + "\n\n";
@@ -50730,13 +50772,22 @@ index f9a33380b54..108adaa4acb 100644
 +    body += head("MAC Address (Wi-Fi)") + orDash(mac) + "\n\n";
 +    body += head("IP Address") + orDash(ip);
 +    if (!storage.empty()) body += "\n\n" + storage;
-     return body;
- }
++    return body;
++}
  
 +// System Settings -> Storage, and System Information's last lines: each storage place's free space, in
 +// the platform's order (the firmware's is /data alone). A place that cannot be read shows "-".
 +std::string NanoMenu::buildStorageBody() {
-+    std::string body;
+     std::string body;
+-    if (!gver.empty()) { body += "System Software\nGammaOS " + gver; if (!gvar.empty()) body += " (" + gvar + ")"; body += "\n\n"; }
+-    body += "Android Version\n" + sw + "\n\n";
+-    body += "Model\n" + orDash(model) + "\n\n";
+-    if (!sec.empty()) body += "Security Patch Level\n" + sec + "\n\n";
+-    if (!bdate.empty()) body += "Build Date\n" + bdate + "\n\n";
+-    body += "Serial Number\n" + orDash(serial) + "\n\n";
+-    body += "MAC Address (Wi-Fi)\n" + orDash(mac) + "\n\n";
+-    body += "IP Address\n" + orDash(ip) + "\n\n";
+-    body += "System Storage\n" + orDash(storage);
 +    for (const nanoseam::deviceinfo::StoragePlace& place : nanoseam::deviceinfo::storagePlaces()) {
 +        std::string line = "-";
 +        struct statvfs vfs;
@@ -50750,9 +50801,9 @@ index f9a33380b54..108adaa4acb 100644
 +        if (!body.empty()) body += "\n\n";
 +        body += std::string(trDyn(place.heading)) + "\n" + line;
 +    }
-+    return body;
-+}
-+
+     return body;
+ }
+ 
 +// The test ends by itself at its next step: a look at the link can take seconds, which the menu must
 +// not wait for.
  void NanoMenu::stopNetTest() {
@@ -50822,7 +50873,7 @@ index f9a33380b54..108adaa4acb 100644
              if (!ip.empty() || validated) break;
              nap(500);
          }
-@@ -1611,8 +1435,7 @@ void NanoMenu::startNetTest() {
+@@ -1611,8 +1431,7 @@ void NanoMenu::startNetTest() {
          bool inet = validated;
          for (int t = 0; t < 16 && haveIp && alive() && !inet; t++) {
              nap(700);
@@ -50832,7 +50883,7 @@ index f9a33380b54..108adaa4acb 100644
          }
          if (!alive()) return;
          // 3. Name resolution - Android's validation probe resolves a hostname over
-@@ -1626,9 +1449,8 @@ void NanoMenu::startNetTest() {
+@@ -1626,9 +1445,8 @@ void NanoMenu::startNetTest() {
                          + L3 + (dnsOk ? trDyn("Succeeded") : trDyn("Failed")) + "\n"
                          + "\n" + trDyn("IP Address") + "  "
                          + (!ip.empty() ? ip : (haveIp ? std::string("(IPv6)") : std::string("-"))) + "\n";
@@ -50844,7 +50895,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -1642,21 +1464,14 @@ void NanoMenu::openBtScreen() {
+@@ -1642,21 +1460,14 @@ void NanoMenu::openBtScreen() {
      // `dumpsys bluetooth_manager` is slow (sometimes > 500 ms) so we
      // never run it inline. Show a loading state and let the scan
      // thread populate the list.
@@ -50869,7 +50920,7 @@ index f9a33380b54..108adaa4acb 100644
      if (!mSettingsNavStack.empty()) {
          mMenuState = MENU_SETTINGS;
      } else {
-@@ -1666,160 +1481,60 @@ void NanoMenu::closeBtScreen() {
+@@ -1666,160 +1477,60 @@ void NanoMenu::closeBtScreen() {
  }
  
  void NanoMenu::refreshBtList() {
@@ -50963,13 +51014,8 @@ index f9a33380b54..108adaa4acb 100644
 -                mDisplayDirty = true;
 -                return;
 -            }
-+        auto l = nanonet::parseBt<BtDevEntry>(readBridgeFile("/data/system/nano_bt_list.txt"));
-+        if (l.haveRadio) {
-+            fromBridge = true;
-+            btOn = l.radioOn;
-+            devs = std::move(l.rows);
-         }
-     }
+-        }
+-    }
 -
 -    // gammaos-net bt list-bonded is the same getBondedDevices() call
 -    // Settings uses; it works whether or not `cmd bluetooth_manager`
@@ -51002,11 +51048,12 @@ index f9a33380b54..108adaa4acb 100644
 -        for (auto& d : mBtEntries) {
 -            if (d.address == "__TOGGLE__") continue;
 -            if (!d.bonded) preservedUnbonded.push_back(d);
--        }
-+    if (!fromBridge) {
-+        nanoplat::Network::BtList list = nanoplat::get().net->btListState();
-+        btOn = list.on;
-+        devs = toMenu(std::move(list.devices));
++        auto l = nanonet::parseBt<BtDevEntry>(readBridgeFile("/data/system/nano_bt_list.txt"));
++        if (l.haveRadio) {
++            fromBridge = true;
++            btOn = l.radioOn;
++            devs = std::move(l.rows);
+         }
      }
 -    if (btOn) {
 -        for (auto& u : preservedUnbonded) {
@@ -51016,7 +51063,11 @@ index f9a33380b54..108adaa4acb 100644
 -            }
 -            if (!alreadyBonded) devs.push_back(std::move(u));
 -        }
--    }
++    if (!fromBridge) {
++        nanoplat::Network::BtList list = nanoplat::get().net->btListState();
++        btOn = list.on;
++        devs = toMenu(std::move(list.devices));
+     }
 -    // Prepend a synthetic toggle row. Sentinel: address == "__TOGGLE__".
 -    // renderBtScreen / handleBtScreenSelect detect it via address.
 +    // Prepend a synthetic toggle row, its cod the radio's state (1 on). Sentinel: address ==
@@ -51069,7 +51120,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
  }
  
-@@ -1827,8 +1542,7 @@ void NanoMenu::discoverBtDevices() {
+@@ -1827,8 +1538,7 @@ void NanoMenu::discoverBtDevices() {
      // `gammaos-net bt scan` blocks until discovery finishes or the
      // timeout elapses (~8 s by default). Must NOT run on the UI thread;
      // callers go through startBtDiscoveryAsync() which spawns a thread.
@@ -51079,7 +51130,7 @@ index f9a33380b54..108adaa4acb 100644
      // Merge into the live list: update existing entries in place so
      // their connected state isn't clobbered, and append new ones.
      std::lock_guard<std::mutex> lk(mBtListMutex);
-@@ -1849,7 +1563,8 @@ void NanoMenu::discoverBtDevices() {
+@@ -1849,7 +1559,8 @@ void NanoMenu::discoverBtDevices() {
      mDisplayDirty = true;
  }
  
@@ -51089,7 +51140,7 @@ index f9a33380b54..108adaa4acb 100644
      // Populate the list immediately (runs on this background thread,
      // so the UI stays responsive).
      refreshBtList();
-@@ -1857,70 +1572,64 @@ void NanoMenu::btScanThreadFunc() {
+@@ -1857,70 +1568,64 @@ void NanoMenu::btScanThreadFunc() {
      // that transition from Paired to Connected after a reconnect appear
      // quickly. Real inquiry (ACL discovery) is a separate, heavier
      // path driven by startBtDiscoveryAsync().
@@ -51191,7 +51242,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  void NanoMenu::pairBtDevice(const std::string& mac) {
-@@ -1929,9 +1638,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1929,9 +1634,7 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
      // variants (the set Settings' BluetoothPairingController handles
      // without user input). Classic gamepads / headsets typically use
      // just-works or 0000, so this works without any extra UI from us.
@@ -51202,7 +51253,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
      // createBond() blocks for up to ~30 s on the pairing confirmation,
      // so run it on a thread and refresh the list when it resolves so
-@@ -1951,62 +1658,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
+@@ -1951,62 +1654,30 @@ void NanoMenu::pairBtDevice(const std::string& mac) {
                  for (auto& d : mBtEntries) if (d.address == macCopy && d.bonded) { ok = true; break; }
              }
          } else {
@@ -51279,7 +51330,7 @@ index f9a33380b54..108adaa4acb 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -2019,54 +1694,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
+@@ -2019,54 +1690,104 @@ void NanoMenu::connectBtDevice(const std::string& mac) {
  // ---------------------------------------------------------------------------
  void NanoMenu::btWizRefreshBondedAsync() {
      if (mBtWizToggling) return;   // a radio toggle owns the state until it settles
@@ -51412,7 +51463,7 @@ index f9a33380b54..108adaa4acb 100644
              std::lock_guard<std::mutex> lk(mBtWizMutex);
              for (auto& s : devs) {
                  bool found = false;
-@@ -2085,150 +1810,115 @@ void NanoMenu::btWizScanAsync() {
+@@ -2085,150 +1806,115 @@ void NanoMenu::btWizScanAsync() {
          if (nanoNetBridgeCmd("bt_scan_start", "")) {
              // Bridge runs BluetoothAdapter.startDiscovery() and streams found devices into
              // nano_bt_list.txt; read + merge each second so they appear live over ~15s.
@@ -51625,7 +51676,7 @@ index f9a33380b54..108adaa4acb 100644
      mDisplayDirty = true;
  }
  
-@@ -2274,8 +1964,7 @@ void NanoMenu::handleBtScreenSelect() {
+@@ -2274,8 +1960,7 @@ void NanoMenu::handleBtScreenSelect() {
          d = mBtEntries[mBtEntrySelected];
      }
      if (d.address == "__TOGGLE__") {
@@ -51635,7 +51686,7 @@ index f9a33380b54..108adaa4acb 100644
          return;
      }
      if (!d.bonded) {
-@@ -2369,11 +2058,9 @@ void NanoMenu::renderWifiScreen() {
+@@ -2369,11 +2054,9 @@ void NanoMenu::renderWifiScreen() {
      }
  
      // Status message (scan in progress, connecting, etc.)
@@ -51649,7 +51700,7 @@ index f9a33380b54..108adaa4acb 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mWifiScanInProgress) {
          drawText(trDyn("Scanning..."), pad, statusY,
-@@ -2385,6 +2072,14 @@ void NanoMenu::renderWifiScreen() {
+@@ -2385,6 +2068,14 @@ void NanoMenu::renderWifiScreen() {
      int visibleRows = (int)((mHeight - listTop - 60.0f * sf) / rowH);
      if (visibleRows < 4) visibleRows = 4;
  
@@ -51664,7 +51715,7 @@ index f9a33380b54..108adaa4acb 100644
      if (entries.empty()) {
          drawText(themeButtonText(trDyn("No Wi-Fi networks. Press Triangle to rescan.")).c_str(),
                   pad, listTop, rowScale, 0.6f, 0.6f, 0.65f, 0.85f);
-@@ -2403,6 +2098,13 @@ void NanoMenu::renderWifiScreen() {
+@@ -2403,6 +2094,13 @@ void NanoMenu::renderWifiScreen() {
              float y = listTop + (i - mWifiScrollTop) * rowH;
              bool sel = (i == mWifiEntrySelected);
              bool isToggle = (e.bssid == "__TOGGLE__");
@@ -51678,7 +51729,7 @@ index f9a33380b54..108adaa4acb 100644
  
              if (sel) {
                  drawQuad(pad - 6.0f * sf, y - 4.0f * sf,
-@@ -2419,7 +2121,8 @@ void NanoMenu::renderWifiScreen() {
+@@ -2419,7 +2117,8 @@ void NanoMenu::renderWifiScreen() {
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.90f,
                           sel ? 1.0f : 0.92f, 1.0f);
@@ -51688,7 +51739,7 @@ index f9a33380b54..108adaa4acb 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2431,7 +2134,7 @@ void NanoMenu::renderWifiScreen() {
+@@ -2431,7 +2130,7 @@ void NanoMenu::renderWifiScreen() {
              }
  
              // Signal bars (left side)
@@ -51697,7 +51748,7 @@ index f9a33380b54..108adaa4acb 100644
              if (e.rssi == -127 && e.savedNetId >= 0) bars = 0; // saved but not in range
              drawWifiIcon(pad + 4.0f * sf, y + rowH * 0.22f, sf * 1.1f, bars,
                           sel ? 0.95f : 0.85f,
-@@ -2474,17 +2177,24 @@ void NanoMenu::renderWifiScreen() {
+@@ -2474,17 +2173,24 @@ void NanoMenu::renderWifiScreen() {
      if (!mSetupWizardActive) {
          // Offer "Y: Forget" only when a saved network is selected.
          bool selSaved = false;
@@ -51724,7 +51775,7 @@ index f9a33380b54..108adaa4acb 100644
      }
  
      // Manage dialog (Connect / Change Password / Forget) for a saved network,
-@@ -2520,11 +2230,9 @@ void NanoMenu::renderBtScreen() {
+@@ -2520,11 +2226,9 @@ void NanoMenu::renderBtScreen() {
          devs = mBtEntries;
      }
  
@@ -51738,7 +51789,7 @@ index f9a33380b54..108adaa4acb 100644
                   footScale, 0.80f, 0.75f, 0.15f, 0.95f);
      } else if (mBtDiscoveryInProgress) {
          drawText(trDyn("Scanning for devices..."), pad, statusY,
-@@ -2562,14 +2270,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2562,14 +2266,15 @@ void NanoMenu::renderBtScreen() {
                           rowH, 0.15f, 0.35f, 0.70f, 0.65f);
              }
              if (isToggle) {
@@ -51756,7 +51807,7 @@ index f9a33380b54..108adaa4acb 100644
                  float pScale = rowScale * 0.9f;
                  float pw = measureText(pill, pScale);
                  drawText(pill, mWidth - pw - pad, y + rowH * 0.18f,
-@@ -2604,16 +2313,15 @@ void NanoMenu::renderBtScreen() {
+@@ -2604,16 +2309,15 @@ void NanoMenu::renderBtScreen() {
      }
  
      bool selBonded = false;

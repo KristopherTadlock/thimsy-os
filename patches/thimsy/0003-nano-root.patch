@@ -8748,10 +8748,10 @@ index 00000000000..f5ba3911f94
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
 new file mode 100644
-index 00000000000..13e391fcb3f
+index 00000000000..e093fa6af32
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.cpp
-@@ -0,0 +1,896 @@
+@@ -0,0 +1,1006 @@
 +// GammaOS Nano: emulator settings in app-private folders, kept in step with the microSD card.
 +//
 +// Move Emulator Files to microSD points each emulator at its folder on the card where it has a
@@ -8779,6 +8779,7 @@ index 00000000000..13e391fcb3f
 +// is taken as never synced, so what is left is copied back rather than deleted; an app copy another
 +// card's sync wrote, unchanged since, gives way to this card's. An item that is one file (scummvm.ini,
 +// layouts.json), or a folder with one file in it, is such a case too: deleted, it always comes back.
++// A card is this one by its id and its own serial (cardKey): the RG Cube gives every card the same id.
 +// Settings that name the emulator_config folder of a card that is out (a copy of the card with
 +// another id, the card this one replaced) are pointed at this card when they come in.
 +// Nano syncs when a card is adopted, every few seconds at the home screen, and for an emulator just
@@ -9116,6 +9117,115 @@ index 00000000000..13e391fcb3f
 +        b[l.substr(0, t1)] = {state(a), state(c), h};
 +    }
 +    return b;
++}
++
++// ---------------------------------------------------------------------------
++// Which card is in (review 729)
++// ---------------------------------------------------------------------------
++
++std::string volumeSerial(const std::string& head) {
++    auto at = [&head](size_t i) { return (unsigned)(unsigned char)head[i]; };
++    auto le16 = [&at](size_t i) { return at(i) | at(i + 1) << 8; };
++    auto le32 = [&at](size_t i) { return at(i) | at(i + 1) << 8 | at(i + 2) << 16 | at(i + 3) << 24; };
++    // n bytes from i as hex, from the last byte when they are a little-endian number; "" when all are 0.
++    auto hex = [&at](size_t i, size_t n, bool last) {
++        static const char kDigits[] = "0123456789ABCDEF";
++        std::string out;
++        bool any = false;
++        for (size_t k = 0; k < n; k++) {
++            const unsigned c = at(last ? i + n - 1 - k : i + k);
++            any = any || c != 0;
++            out += kDigits[c >> 4];
++            out += kDigits[c & 15];
++        }
++        return any ? out : std::string();
++    };
++    auto dashed = [](const std::string& s) { return s.empty() ? s : s.substr(0, 4) + "-" + s.substr(4); };   // as Android writes it
++    if (head.size() >= 512 && at(510) == 0x55 && at(511) == 0xAA) {
++        if (head.compare(3, 8, "EXFAT   ") == 0) return dashed(hex(100, 4, true));
++        if (head.compare(3, 8, "NTFS    ") == 0) return hex(72, 8, true);
++        const unsigned sector = le16(11), fats = at(16);
++        if ((at(0) == 0xEB || at(0) == 0xE9) && (sector == 512 || sector == 1024 || sector == 2048 || sector == 4096)
++            && (fats == 1 || fats == 2)) {
++            const size_t ext = le16(22) == 0 ? 64 : 36;   // FAT32, or FAT12 and FAT16
++            const bool has = at(ext + 2) == 0x29 || at(ext + 2) == 0x28;
++            return has ? dashed(hex(ext + 3, 4, true)) : std::string();
++        }
++    }
++    if (head.size() >= 1024 + 124) {   // the superblock, 1 KB in
++        if (le16(1024 + 56) == 0xEF53) return hex(1024 + 104, 16, false);       // ext4
++        if (le32(1024) == 0xF2F52010u) return hex(1024 + 108, 16, false);       // f2fs
++    }
++    return std::string();
++}
++
++std::string cardKey(const std::string& id, const std::string& serial) {
++    return serial.empty() ? id : id + "#" + serial;
++}
++
++std::string cardKeyId(const std::string& key) { return key.substr(0, key.find('#')); }
++
++static std::string cardKeySerial(const std::string& key) {
++    const size_t at = key.find('#');
++    return at == std::string::npos ? std::string() : key.substr(at + 1);
++}
++
++bool sameCard(const std::string& a, const std::string& b) {
++    const std::string id = cardKeyId(a), sa = cardKeySerial(a), sb = cardKeySerial(b);
++    return !id.empty() && id == cardKeyId(b) && (sa.empty() || sb.empty() || sa == sb);
++}
++
++CardStep cardStep(const std::string& card, const std::string& adopted, const std::string& skipped, const std::string& failed) {
++    if (sameCard(card, skipped)) return CardStep::Leave;
++    if (sameCard(card, adopted)) return CardStep::Keep;
++    return sameCard(card, failed) ? CardStep::Leave : CardStep::New;
++}
++
++// Beside the app folders' records ("\x1e" for the emulator), under a name no folder has.
++static std::string markKey(const std::string& card) { return baseKey(cardKeyId(card), "\x1e", "serial"); }
++
++void markCard(Base* b, const std::string& card) {
++    const std::string serial = cardKeySerial(card);
++    if (!serial.empty()) (*b)[markKey(card)] = {-1, -1, hash(serial)};
++}
++
++bool cardMarked(const Base& b, const std::string& card) { return b.count(markKey(card)) != 0; }
++
++bool recordsOfOther(const Base& b, const std::string& card) {
++    const std::string serial = cardKeySerial(card);
++    const auto it = b.find(markKey(card));
++    return !serial.empty() && it != b.end() && it->second.hash != hash(serial);
++}
++
++void forgetCard(Base* b, const std::string& card) {
++    const std::string id = cardKeyId(card), prefix = id + "\x1f", folders = baseKey(id, "\x1e", "");
++    const uint64_t tag = hash(id), gone = hash(prefix);
++    for (auto it = b->begin(); it != b->end();) {
++        if (it->first.compare(0, folders.size(), folders) == 0) {   // the app folders' records, and the mark
++            it = b->erase(it);
++            continue;
++        }
++        // Blank, not erased: of the profiles RetroArch got in one go only the key says they are the player's.
++        if (it->first.compare(0, prefix.size(), prefix) == 0) it->second = State{};
++        if (it->first[0] == '\x1f' && it->second.hash == tag) it->second.hash = gone;   // an app's file and the card it came from
++        ++it;
++    }
++}
++
++Seen cardSeen(const Base& b, const std::string& card) {
++    const bool others = recordsOfOther(b, card);
++    bool any = false;
++    for (const auto& kv : b) {
++        const std::string id = kv.first.substr(0, kv.first.find('\x1f'));
++        if (id == cardKeyId(card) && !others) return Seen::This;
++        any = any || !id.empty();
++    }
++    return any ? Seen::Others : Seen::None;
++}
++
++CardSync cardSync(const Base& b, const std::string& card, const std::string& adopted, bool adopt) {
++    if (!recordsOfOther(b, card)) return CardSync::Go;
++    return adopt || adopted == card ? CardSync::Forget : CardSync::Refuse;
 +}
 +
 +uint64_t hash(const std::string& data) {   // FNV-1a
@@ -9650,10 +9760,10 @@ index 00000000000..13e391fcb3f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
 new file mode 100644
-index 00000000000..16a53c758c3
+index 00000000000..394dca73617
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEmuSync.h
-@@ -0,0 +1,288 @@
+@@ -0,0 +1,330 @@
 +// The emulator settings that live in an app's private folder (Android preferences, button maps,
 +// ScummVM's scummvm.ini, Vita3K's config.yml, WatermelonDS's layouts, RetroArch's controller
 +// profiles), kept in step with a copy on the microSD card (NanoEmuSync.cpp has why and how). No
@@ -9805,6 +9915,48 @@ index 00000000000..16a53c758c3
 +// A card volume id as Android names it (XXXX-XXXX, 32 hex digits, or a UUID's 8-4-4-4-12 as the
 +// Cube names its card: 00000000-0000-0000-0000-000000000001).
 +bool isVolumeId(const std::string& s);
++
++// Which card is in. The RG Cube's vold names a card by its place in the mount order: every Cube's first
++// card is ...0001, so the id alone takes another card for the one adopted, whose files then went over
++// the emulators' and whose missing files were deleted there (review 729). So a card is known by its id
++// and its own serial (nanoplat::Volumes::serial).
++//
++// The serial in the first bytes of a volume (2 KB hold all of them): exFAT's, FAT's, NTFS's, or the UUID
++// of ext4 and f2fs. "" when there is none, it is 0, or the filesystem is another one.
++std::string volumeSerial(const std::string& head);
++// A card as the properties hold it (the card adopted, left alone, failed, taking this device's files):
++// "<id>#<serial>", or the id alone when the serial is not known, as builds before wrote it.
++std::string cardKey(const std::string& id, const std::string& serial);
++std::string cardKeyId(const std::string& key);   // its id
++// The same card: the same id, and the same serial where both are known. One that is not known (a
++// property from a build before, a serial that cannot be read) leaves it to the id, as before. "" is no card.
++bool sameCard(const std::string& a, const std::string& b);
++
++// What the home does with the card that came in (card: its key), from the properties' cards.
++enum class CardStep {
++    Keep,    // adopted before: kept in step
++    Leave,   // left alone this boot (Not Now), or its adoption failed
++    New,     // adopted, or asked about first (cardSeen)
++};
++CardStep cardStep(const std::string& card, const std::string& adopted, const std::string& skipped, const std::string& failed);
++
++// The records of the last sync are kept by the card's id, with a mark of whose they are: its serial.
++void markCard(Base* b, const std::string& card);   // no serial known: nothing
++bool cardMarked(const Base& b, const std::string& card);   // the records of its id name a card
++// The records of card's id are another card's (their mark names another serial).
++bool recordsOfOther(const Base& b, const std::string& card);
++// The records of card's id count no more, and what they brought into the apps is told as another card's from
++// now on: card is as one never synced, so nothing counts as deleted on either side. The files' records are
++// blanked (recordCounts), so the player's files stay known and go to the new card too.
++void forgetCard(Base* b, const std::string& card);
++// Whom the records know: this card, only others, or none.
++enum class Seen { This, Others, None };
++Seen cardSeen(const Base& b, const std::string& card);
++// What a sync with card does about the records. Refuse: they are another card's and nobody chose this one,
++// so nothing is synced and the card is to be asked about. Forget: they are another card's, and this one
++// is being adopted (adopt), or was by name and serial (a move from the menu).
++enum class CardSync { Go, Forget, Refuse };
++CardSync cardSync(const Base& b, const std::string& card, const std::string& adopted, bool adopt);
 +
 +// text with the emulator_config folder of a card that is out (absent(id)) named on the card with id
 +// instead: as a path (/storage/<id>/..., /mnt/media_rw/<id>/...) or in a content:// folder grant
@@ -23010,6 +23162,65 @@ index 00000000000..ba82a7b7c1b
 +
 +}  // namespace nanohotkeys
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoHttpAddress.h b/frameworks/base/cmds/gammaos-nano/NanoHttpAddress.h
+new file mode 100644
+index 00000000000..6a6e8b07c4e
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoHttpAddress.h
+@@ -0,0 +1,53 @@
++// SPDX-License-Identifier: Apache-2.0
++// Copyright (C) 2026 The Thimsy OS Project
++//
++// A stream's address as people and programs write it into a list, made one that can be asked. The lists of
++// Internet Radio and IPTV (NanoStreamList.h), what those lists' entries lead to (NanoMediaFetch.h) and the
++// channels saved in a video playlist all take this one rule.
++// Header only and plain C++, for the unit tests.
++#pragma once
++
++#include <algorithm>
++#include <cstddef>
++#include <string>
++#include <utility>
++
++namespace android {
++namespace httpaddress {
++
++// The length of the "http" or "https", in any capitals, that S begins with before "://"; 0 for anything else.
++inline size_t schemeLength(const std::string& s) {
++    const size_t n = s.size() > 4 && s[4] == ':' ? 4 : 5;
++    if (s.size() < n + 3 || s.compare(n, 3, "://") != 0) return 0;
++    for (size_t i = 0; i < n; i++) {
++        if ((s[i] | 0x20) != "https"[i]) return 0;   // 0x20: a capital's small letter
++    }
++    return n;
++}
++
++// A blank as %20 and a single quote as %27, which some lists leave in their file names: curl refuses the
++// one, the Http seam the other. Nothing else changes, so an address that is escaped already stays as it is.
++inline void escape(std::string* s) {
++    size_t at = std::min(s->find(' '), s->find('\''));
++    if (at == std::string::npos) return;
++    std::string out(*s, 0, at);
++    for (; at < s->size(); at++) {
++        const char c = (*s)[at];
++        if (c == ' ') out += "%20";
++        else if (c == '\'') out += "%27";
++        else out += c;
++    }
++    *s = std::move(out);
++}
++
++// Escapes S, and writes its "HTTP://" in small letters, as the seam wants it. False when it is no http(s)
++// address. One that could be asked before stays the same, byte for byte.
++inline bool repair(std::string* s) {
++    escape(s);
++    const size_t scheme = schemeLength(*s);
++    for (size_t i = 0; i < scheme; i++) (*s)[i] = "https"[i];
++    return scheme > 0;
++}
++
++}  // namespace httpaddress
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHudPark.h b/frameworks/base/cmds/gammaos-nano/NanoHudPark.h
 new file mode 100644
 index 00000000000..5fd26801bbb
@@ -25792,10 +26003,10 @@ index 00000000000..dafc3384a6f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h b/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h
 new file mode 100644
-index 00000000000..2231e2da56b
+index 00000000000..889c17afbe9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLaunchGuard.h
-@@ -0,0 +1,142 @@
+@@ -0,0 +1,155 @@
 +// Launch guard (item launchhang): what a launch from Nano does about the app that is already
 +// running, decided from the state alone, so a hung or leftover instance never blocks the next
 +// launch (owner, 2026-12-09: a RetroArch game that hung left every later game stuck until
@@ -25825,6 +26036,12 @@ index 00000000000..2231e2da56b
 +// start (1 GB device, cold ART, a big disc) must not be stopped by mistake. A GUESS: measure the
 +// heaviest content on the Cube (the "launch dismiss" log line has the time) and set it from that.
 +constexpr int64_t kStartWatchMs = 30000;
++// How long one start is watched, and what then: the platform's answer (OverlayLaunch.h startLimit).
++// Android: always these defaults.
++struct StartLimit {
++    int64_t ms = kStartWatchMs;
++    bool leaveRunning = false;   // not given up: the overlay goes, and what was started runs on
++};
 +// How long a running RetroArch gets to save and quit after the ESC, before it is stopped.
 +// Unchanged from before: a slow save (a big state, a slow card) must not be cut.
 +constexpr int kEscWaitMs = 10000;
@@ -25928,8 +26145,15 @@ index 00000000000..2231e2da56b
 +// A launch Nano started: whether it is given up. WATCHING is set for a cold start of an app (a warm
 +// one has drawn already); DRAWN says the target drew its first window; SINCE_START_MS counts from the
 +// start command. KILLING: the launch worker still holds the transition (the old app is closing).
-+inline bool startFailed(bool watching, bool drawn, bool killing, int64_t sinceStartMs) {
-+    return watching && !drawn && !killing && sinceStartMs > kStartWatchMs;
++inline bool startFailed(bool watching, bool drawn, bool killing, int64_t sinceStartMs,
++                        const StartLimit& limit = StartLimit()) {
++    return watching && !drawn && !killing && !limit.leaveRunning && sinceStartMs > limit.ms;
++}
++
++// How long after its start command the overlay goes from over a watched start that has not drawn: at the
++// limit when it is left running, else a backstop a minute after the limit, should startFailed never run.
++inline int64_t undrawnCeilingMs(const StartLimit& limit) {
++    return limit.leaveRunning ? limit.ms : limit.ms + 60000;
 +}
 +
 +// The overlay may drop onto the app once it is the foreground app and, when watched, has drawn.
@@ -29578,10 +29802,10 @@ index 00000000000..3a9c5f991ba
 +}  // namespace nanomanual
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
 new file mode 100644
-index 00000000000..b5d87a4f56e
+index 00000000000..4920afeb138
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMediaFetch.h
-@@ -0,0 +1,842 @@
+@@ -0,0 +1,851 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29631,6 +29855,7 @@ index 00000000000..b5d87a4f56e
 +#include <utility>
 +#include <vector>
 +
++#include "NanoHttpAddress.h"
 +#include "platform/seams/Http.h"
 +
 +namespace android {
@@ -29731,29 +29956,11 @@ index 00000000000..b5d87a4f56e
 +    return (sl == std::string::npos) ? base : base.substr(0, sl + 1);
 +}
 +
-+// An http(s) address with its scheme in lower case, as the seam wants it ("HTTP://" is as good); "" for
-+// anything else.
-+inline std::string httpAddress(const std::string& s) {
-+    const size_t n = s.find("://");
-+    if (n != 4 && n != 5) return std::string();
-+    std::string scheme = s.substr(0, n);
-+    for (char& c : scheme) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-+    if (scheme != "http" && scheme != "https") return std::string();
-+    return scheme + s.substr(n);
-+}
-+
-+// A possibly relative reference resolved against the URL its list came from. A blank and a single quote,
-+// which some lists leave in their file names, are escaped: curl refuses the one, the seam the other.
-+// "." and ".." are left to curl, which takes them out of every address.
++// A possibly relative reference resolved against the URL its list came from, and repaired
++// (NanoHttpAddress.h). "." and ".." are left to curl, which takes them out of every address.
 +inline std::string urlResolve(const std::string& listUrl, const std::string& reference) {
-+    std::string ref;
-+    for (char c : reference) {
-+        if (c == ' ') ref += "%20";
-+        else if (c == '\'') ref += "%27";
-+        else ref += c;
-+    }
-+    const std::string whole = httpAddress(ref);
-+    if (!whole.empty()) return whole;
++    std::string ref = reference;
++    if (httpaddress::repair(&ref)) return ref;
 +    const size_t scheme = ref.find("://");
 +    if (scheme != std::string::npos && ref.find_first_of("/?#") > scheme) return ref;   // rtmp:// ...: refused by the seam
 +    if (ref.compare(0, 2, "//") == 0) {
@@ -29830,12 +30037,22 @@ index 00000000000..b5d87a4f56e
 +    return true;
 +}
 +
++// Whether an answer is a Shoutcast server's refusal ("ICY 401 Service Unavailable": the server is full, or
++// has no source). Its status line comes as body (askPlainIcy), so curl reports no error for it.
++inline bool icyRefuses(const std::string& head) {
++    if (!startsWith(head, "ICY ") || head.size() < 7) return false;
++    for (size_t i = 4; i < 7; i++) {
++        if (!isdigit(static_cast<unsigned char>(head[i]))) return false;
++    }
++    return head[4] >= '4' && (head.size() == 7 || !isdigit(static_cast<unsigned char>(head[7])));
++}
++
 +// The addresses of a .pls, .m3u or .asx station pointer, in order: a station with several servers names
 +// each, and the first one may be down. Empty when there is none.
 +inline std::vector<std::string> stationPointers(const std::string& body, const std::string& listUrl) {
 +    std::vector<std::string> out;
 +    const auto add = [&out, &listUrl](const std::string& entry) {
-+        if (!httpAddress(entry).empty()) out.push_back(urlResolve(listUrl, entry));
++        if (httpaddress::schemeLength(entry) > 0) out.push_back(urlResolve(listUrl, entry));
 +    };
 +    std::string low = body;
 +    for (char& c : low) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
@@ -30262,10 +30479,10 @@ index 00000000000..b5d87a4f56e
 +// ---- the lists -----------------------------------------------------------------------------------
 +
 +// The first bytes of a list (NUL-terminated, as read): an #EXTM3U or #EXTINF playlist, or with
-+// bareUrls (the radio list) a list of http(s) URLs.
++// bareUrls (the radio list) a list of http(s) URLs, "HTTP://" included.
 +inline bool listHeadLooksRight(const char* head, bool bareUrls) {
 +    if (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")) return true;
-+    return bareUrls && (strstr(head, "http://") || strstr(head, "https://"));
++    return bareUrls && (strcasestr(head, "http://") || strcasestr(head, "https://"));
 +}
 +
 +// The downloaded list at `path`: longer than moreThanBytes, and its first 511 bytes look right.
@@ -30357,7 +30574,7 @@ index 00000000000..b5d87a4f56e
 +        // The first few KB (Range-limited; the cap and the 8 s timeout bound servers that ignore Range).
 +        std::string head;
 +        const nanoseam::http::Response r = nanoseam::http::get(probeRequest(url), &head, kProbeBytes, cancel);
-+        if (head.empty()) return false;
++        if (head.empty() || icyRefuses(head)) return false;
 +        if (isText(head)) {
 +            // Many addresses do not say that they are a pointer or an HLS list: the text does. The line it
 +            // was cut in is left out. An .m3u8 is no pointer: its entries are pieces of sound.
@@ -30393,13 +30610,32 @@ index 00000000000..b5d87a4f56e
 +    return s;
 +}
 +
++// Whether something answered a fetch that ended like this, so that a player whose list did not come is not
++// told to connect. Codes 1 (a station's "ICY 200 OK", a redirect to something else than http) and 47 (a
++// redirect in a circle) come from a server; so does a time limit with bytes before it: a station's stream,
++// which never ends. A stopped fetch and a program that did not start (-1) tell nothing.
++inline bool somethingAnswered(const nanoseam::http::Response& r) {
++    using nanoseam::http::Status;
++    switch (r.status) {
++        case Status::Network:
++            return r.transportCode == 1 || r.transportCode == 47;
++        case Status::Timeout:
++            return r.bytes > 0;
++        case Status::Tls:
++        case Status::Cancelled:
++            return false;
++        default:
++            return true;
++    }
++}
++
 +// The IPTV or radio list from `url` into `dst` (a temporary name the caller renames into place).
 +// True only when the download completed and a list that looks right arrived. `dst` is removed first,
 +// so a stale file from an earlier run is never taken for this download. A download cut short (the
 +// timeout, a dropped connection, the cap) or an answer of 400 or more is refused and its file removed, so the caller keeps the list it had (CU-MEDIA-APPS-3).
 +// `cancel` stops it (the menu goes). `answered` (may be null): whether it failed for another reason than
-+// the network, so that the player is not told to connect: an error, a page that is no list, an address
-+// that cannot be asked, a full card.
++// the network, so that the player is not told to connect: an error, a page that is no list, a station's
++// own address, an address that cannot be asked, a full card.
 +inline bool fetchList(const std::string& url, const std::string& dst, const char* userAgent,
 +                      int64_t moreThanBytes, bool bareUrls,
 +                      const nanoseam::http::CancelFn& cancel = nanoseam::http::CancelFn(),
@@ -30411,10 +30647,7 @@ index 00000000000..b5d87a4f56e
 +    const nanoseam::http::Response r =
 +            nanoseam::http::download(request(url, userAgent, kListTimeoutSec), dst, nanoseam::http::ProgressFn(),
 +                                     cancel, kListCapBytes);
-+    if (answered) {
-+        *answered = r.status != Status::Network && r.status != Status::Timeout && r.status != Status::Tls &&
-+                    r.status != Status::Cancelled;
-+    }
++    if (answered) *answered = somethingAnswered(r);
 +    if (r.status != Status::Ok) {
 +        unlink(dst.c_str());
 +        return false;
@@ -30594,7 +30827,7 @@ index 00000000000..bbf6e0fd9f8
 +}  // namespace mediakeys
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..1b065ae80ed 100644
+index dcd7bbaf475..753d2314ce5 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -30647,7 +30880,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  #include <aidl/android/hardware/light/HwLightState.h>
  #include <aidl/android/hardware/light/LightType.h>
  #include <android/binder_manager.h>
-@@ -84,13 +99,32 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
+@@ -84,13 +99,33 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
  #include <android/hardware/light/2.0/ILight.h>
  
  #include "NanoMenu.h"
@@ -30664,6 +30897,7 @@ index dcd7bbaf475..1b065ae80ed 100644
 +#include "NanoPageLock.h"   // threadLoop's mlockall, on a thread of its own on Linux
 +#include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 +#include "NanoLaunch.h"         // nanolaunch::resumableCore
++#include "NanoShareConfig.h"    // nanoshare::pathShare: a Quick Resume game on a network share
 +#include "NanoEqUpdate.h"       // olderImageStateClear: the EQ settings of older builds
 +#include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 +#include "platform/seams/EmulatorPaths.h"   // romFoldersReady: the drives of this start are in
@@ -30680,7 +30914,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
  extern int gEarlyDrmFd;
  
-@@ -120,7 +154,6 @@ NanoMenu::NanoMenu()
+@@ -120,7 +155,6 @@ NanoMenu::NanoMenu()
        mInotifyFd(-1),
        mExitRequested(false),
        mWaitForRelease(false),
@@ -30688,7 +30922,7 @@ index dcd7bbaf475..1b065ae80ed 100644
        mDrmBootPath(false),
        mMenuState(MENU_MAIN),
        mRecentSelectedIndex(0),
-@@ -133,9 +166,7 @@ NanoMenu::NanoMenu()
+@@ -133,9 +167,7 @@ NanoMenu::NanoMenu()
        mScrollPause(0),
        mLastScrolledIdx(-1),
        mMenuScrollTop(0),
@@ -30699,7 +30933,7 @@ index dcd7bbaf475..1b065ae80ed 100644
        mBrightness(128), mMaxBrightness(255),
        mShowBrightnessBar(false), mBrightnessBarTimer(0),
        mVolume(10), mMaxVolume(15),
-@@ -160,11 +191,10 @@ NanoMenu::NanoMenu()
+@@ -160,11 +192,10 @@ NanoMenu::NanoMenu()
        mSettingsSelectedIndex(0),
        mWifiEntrySelected(0), mWifiScrollTop(0),
        mWifiLastScanMs(0), mWifiScanInProgress(false), mWifiListDirty(false),
@@ -30712,7 +30946,7 @@ index dcd7bbaf475..1b065ae80ed 100644
        mOskPasswordMode(false),
        mOskActive(false),
        mSearchSelectedIndex(0), mSearchActive(false),
-@@ -186,7 +216,7 @@ NanoMenu::NanoMenu()
+@@ -186,7 +217,7 @@ NanoMenu::NanoMenu()
        mGreetingTransType(0),
        mTzSelected(0), mTzScrollTop(0),
        mSetupLogScrollTop(0), mSetupScriptRunning(false),
@@ -30721,7 +30955,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // mSession creation deferred to readyToRun() -- the SurfaceComposerClient
      // constructor calls waitForService("SurfaceFlingerAIDL") which blocks
      // until SF is up.  On the DRM boot path we don't need SF at all.
-@@ -215,102 +245,16 @@ NanoMenu::NanoMenu()
+@@ -215,102 +246,16 @@ NanoMenu::NanoMenu()
          sActiveEffectIdx = kNumActiveEffects - 1; // XMB
          mCurrentEffect = kActiveEffects[sActiveEffectIdx];
      }
@@ -30833,7 +31067,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  }
  
  NanoMenu::~NanoMenu() {
-@@ -326,30 +270,30 @@ NanoMenu::~NanoMenu() {
+@@ -326,30 +271,30 @@ NanoMenu::~NanoMenu() {
      // codec first so the wedged worker unblocks and the join finishes), so this only turns a
      // spurious abort into a clean, if slightly slow, exit; it is never reset (we are exiting).
      mVidTeardownExempt.store(true, std::memory_order_relaxed);
@@ -30883,7 +31117,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // Stop the PSP live-app capture worker (detached; join-free). Signal + bounded
      // wait so it is out of its binder call before the rest of teardown / stopProcess.
      // Bounded because the listener wait is bounded; can never deadlock.
-@@ -358,11 +302,18 @@ NanoMenu::~NanoMenu() {
+@@ -358,11 +303,18 @@ NanoMenu::~NanoMenu() {
      stopEqPreview();
      // Stop the setup log tailer if running.
      stopSetupLogThread();
@@ -30902,7 +31136,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // Stop the scraper-art async decode worker (join the thread; no GL in dtor).
      saStopArtWorker();
      // Tear down the auto-thumbnail machine (joins its headless open worker; a joinable std::thread member
-@@ -373,8 +324,11 @@ NanoMenu::~NanoMenu() {
+@@ -373,8 +325,11 @@ NanoMenu::~NanoMenu() {
      // otherwise std::terminate at destruction). It async-frees into mVidDying, which the synchronous
      // videoHardFree(true) below then drains. Watchdog already exempt above.
      if (mWpVideoTop || mWpVideoThread.joinable()) wpVideoStop();
@@ -30914,7 +31148,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
      // GammaOS: Clean up secondary display wallpaper resources.
      for (size_t i = 0; i < mSecondaryEglSurfaces.size(); i++) {
-@@ -426,18 +380,69 @@ static bool nanoForceSfPath() {
+@@ -426,18 +381,69 @@ static bool nanoForceSfPath() {
      if (property_get_bool("persist.gammaos.nano.force_sf", false)) return true;
      char platform[PROPERTY_VALUE_MAX] = {};
      property_get("ro.board.platform", platform, "");
@@ -30923,8 +31157,8 @@ index dcd7bbaf475..1b065ae80ed 100644
 -           strstr(platform, "sc99") != nullptr ||
 -           strstr(platform, "sharkl") != nullptr;
 +    return nanosoc::isUnisoc(platform);
-+}
-+
+ }
+ 
 +// The home's size from the lit display: the turn the home draws with is the install rotation and the
 +// Screen Orientation row's turn where the platform applies it (ORIENT W40-D4b; a portrait home lays
 +// out portrait). readyToRun, and a re-splash at another mode (monitorOutputTick).
@@ -30953,8 +31187,8 @@ index dcd7bbaf475..1b065ae80ed 100644
 +    displayMoved();   // the first frame at the new mode may wait on the display: not a stall
 +    mDisplayDirty = true;
 +    mMonitorFresh = false;
- }
- 
++}
++
 +// A start that fails (no EGL, no display from SurfaceFlinger) would leave the process up with no render
 +// loop, main() sitting in joinThreadPool with the display and, once readyToRunSetup's USB-C thread runs,
 +// the USB-C lock: the other Nano could not take the USB port, MTP and the dock over. Such a start ends the
@@ -30988,7 +31222,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // Release any stale "nano_music" kernel wakelock left behind by a previous nano
      // instance that died (LMK / watchdog / crash) while holding it for screen-off
      // playback. Named /sys/power/wake_lock entries persist past process death, and a
-@@ -456,7 +461,9 @@ status_t NanoMenu::readyToRun() {
+@@ -456,7 +462,9 @@ status_t NanoMenu::readyToRun() {
          wl = open("/sys/power/wake_unlock", O_WRONLY | O_CLOEXEC);
          if (wl >= 0) { ssize_t n = write(wl, "nano_ota", 8); (void)n; close(wl); }
          property_set("sys.gammaos.nano.ota_busy", "0");
@@ -30998,7 +31232,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
      // On non-Qualcomm SoCs, main() already grabbed DRM master early.
      // On Qualcomm, gEarlyDrmFd is -1 (grab deferred to after skip_nano).
-@@ -466,208 +473,35 @@ status_t NanoMenu::readyToRun() {
+@@ -466,208 +474,35 @@ status_t NanoMenu::readyToRun() {
          ALOGI("GammaOS Nano: using early DRM master fd=%d from main()", earlyDrmFd);
      }
  
@@ -31235,7 +31469,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      tlog("drmEarlySplash done");
  
      // Diagnostic: write DRM splash result to file (logcat overflows)
-@@ -688,7 +522,7 @@ status_t NanoMenu::readyToRun() {
+@@ -688,7 +523,7 @@ status_t NanoMenu::readyToRun() {
      // so it can be running alongside us with the same z-layer.
      //
      // CRITICAL: only the HOME nano may do this. The resident OVERLAY process also
@@ -31244,7 +31478,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // service.bootanim.exit and EXITS when it flips to 1 (it reads that as the
      // app-handoff signal). If the overlay set it, the home nano would exit into a
      // blank screen the moment the overlay service starts. The overlay is not the
-@@ -704,14 +538,10 @@ status_t NanoMenu::readyToRun() {
+@@ -704,14 +539,10 @@ status_t NanoMenu::readyToRun() {
          // rendering goes through AHB-backed FBOs flipped to DRM scanout.
          mDrmBootPath = true;
  
@@ -31263,7 +31497,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
          EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
          eglInitialize(display, nullptr, nullptr);
-@@ -831,7 +661,7 @@ status_t NanoMenu::readyToRun() {
+@@ -831,7 +662,7 @@ status_t NanoMenu::readyToRun() {
                  eglTerminate(display);
                  display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
                  eglInitialize(display, nullptr, nullptr);
@@ -31272,7 +31506,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              }
              if (config == nullptr) {
                  ALOGE("NanoMenu: EGL config still null after polling %dms, "
-@@ -888,19 +718,56 @@ status_t NanoMenu::readyToRun() {
+@@ -888,19 +719,56 @@ status_t NanoMenu::readyToRun() {
      initShaders();
      tlog("shaders compiled");
      buildMenu();
@@ -31281,6 +31515,10 @@ index dcd7bbaf475..1b065ae80ed 100644
 -        loadXmbRecent();
 -        loadCollections();
 -        loadFavorites();
+-    }
+-    openInputDevices();
+-    if (!sDrasticQrFastPath) {
+-        initEffects();
 +    initXmbSystems();
 +    loadXmbRecent();
 +    loadCollections();
@@ -31295,10 +31533,6 @@ index dcd7bbaf475..1b065ae80ed 100644
 +            || !strncmp(v, "DPAD_", 5))
 +            property_set(key.c_str(), "NONE");
      }
--    openInputDevices();
--    if (!sDrasticQrFastPath) {
--        initEffects();
--    }
 -    if (sDrasticQrFastPath) {
 -        tlog("drastic fast-path skipped XMB+effects");
 +    bmapMigrateSetting();   // Button Map, Switch Screen and Disc Swap Buttons off a button another row had
@@ -31340,7 +31574,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
      // Initialize brightness. Priority:
      // 1. Android settings (authoritative, but not available during early boot)
-@@ -928,7 +795,7 @@ status_t NanoMenu::readyToRun() {
+@@ -928,7 +796,7 @@ status_t NanoMenu::readyToRun() {
      // very bottom of the range, so restoring one looks like a broken device. But a
      // level the user EXPLICITLY set via the brightness control is written to Android
      // Settings and is authoritative -- honor it even if very dim, so a genuine low
@@ -31349,7 +31583,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // persist.gammaos.nano.brightness that applyBrightness keeps in sync).
      if (!trustedBrt && mBrightness < 24) mBrightness = 128;
      if (mBrightness > 255) mBrightness = 255;
-@@ -1044,13 +911,47 @@ status_t NanoMenu::readyToRun() {
+@@ -1044,13 +912,47 @@ status_t NanoMenu::readyToRun() {
  
      // Kick the network HUD poller. The thread spins even if wifi/bt
      // services aren't up yet -- shell-outs return empty and we keep
@@ -31399,7 +31633,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // Deferred SF surface creation: on the non-DRM path, all GL init
      // was done on a headless pbuffer while SF was starting up. Now
      // create the real SF surface and switch EGL to it.
-@@ -1088,18 +989,14 @@ status_t NanoMenu::readyToRun() {
+@@ -1088,18 +990,14 @@ status_t NanoMenu::readyToRun() {
          }
          if (ids.empty()) { ALOGE("No displays found"); return NAME_NOT_FOUND; }
  
@@ -31426,7 +31660,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
          mDisplayToken = SurfaceComposerClient::getPhysicalDisplayToken(chosenId);
          if (mDisplayToken == nullptr) return NAME_NOT_FOUND;
-@@ -1116,42 +1013,64 @@ status_t NanoMenu::readyToRun() {
+@@ -1116,42 +1014,64 @@ status_t NanoMenu::readyToRun() {
              return NO_INIT;
  
          ui::Size resolution = displayMode.resolution;
@@ -31525,7 +31759,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              t.show(control);
              char dsActive[PROPERTY_VALUE_MAX] = {};
              property_get("sys.gammaos.dualstack.active", dsActive, "0");
-@@ -1159,32 +1078,17 @@ status_t NanoMenu::readyToRun() {
+@@ -1159,32 +1079,17 @@ status_t NanoMenu::readyToRun() {
                  property_set("sys.gammaos.dualstack.active", "0");
                  property_set("sys.gammaos.nano.clear_forced_size", "1");
              }
@@ -31567,7 +31801,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          // Overlay: swap interval 0 + the threadLoop top-up sleep paces frames;
          // a vsync-blocking swap turned any frame a hair over 16.7ms into a
          // 33ms one (see the pacing comment in threadLoop). overlayShow switches
-@@ -1238,19 +1142,12 @@ void NanoMenu::perfHintReport() {
+@@ -1238,19 +1143,12 @@ void NanoMenu::perfHintReport() {
              (APerformanceHintSession*)mHintSession, workNs);
  }
  
@@ -31592,7 +31826,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  }
  
  // Re-apply the user's persisted performance mode (used on wake to restore whatever
-@@ -1261,24 +1158,87 @@ void NanoMenu::nanoRestorePerfClock() {
+@@ -1261,24 +1159,87 @@ void NanoMenu::nanoRestorePerfClock() {
      nanoApplyPerfClock(mode);
  }
  
@@ -31690,7 +31924,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  // be off, or nothing in the menu can be selected and only a power cycle recovers (reported
  // 2026-09-27: MiXplorer crashed with the mouse tile on). Polled once a second from the home's
  // housekeeping; a property write is all gammapad needs (it polls the flag).
-@@ -1295,9 +1255,124 @@ void NanoMenu::mouseModeHomeGuard() {
+@@ -1295,9 +1256,124 @@ void NanoMenu::mouseModeHomeGuard() {
      ALOGI("NanoMenu: mouse mode switched off, the home is the foreground again");
  }
  
@@ -31816,7 +32050,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
      // GammaOS: Real-time boost for the render thread.
      //
-@@ -1316,20 +1391,17 @@ bool NanoMenu::threadLoop() {
+@@ -1316,20 +1392,17 @@ bool NanoMenu::threadLoop() {
      // the Android audio/input tier (~FIFO 50), and below the kernel
      // migration / RCU tier (FIFO 99).
      //
@@ -31844,7 +32078,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      //   FIFO 80       -> 0 catastrophic frames per 3 min, p99=17.0 ms,
      //                   peak 17.2 ms (essentially one vblank)
      // The earlier "FIFO 90 regression to 40 fps" observation from RR
-@@ -1342,8 +1414,7 @@ bool NanoMenu::threadLoop() {
+@@ -1342,8 +1415,7 @@ bool NanoMenu::threadLoop() {
      // Nice=-20 is layered on top so the SCHED_OTHER fallback (below,
      // when RT is denied) still dominates normal threads.
      //
@@ -31854,7 +32088,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      {
          sched_param sp = {};
          sp.sched_priority = 80;
-@@ -1371,7 +1442,7 @@ bool NanoMenu::threadLoop() {
+@@ -1371,7 +1443,7 @@ bool NanoMenu::threadLoop() {
      // GammaOS: Render thread is NOT pinned to a specific CPU.
      //
      // Tried pinning to CPU 3 (2026-04-13) as an attempt to isolate
@@ -31863,7 +32097,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // result was WORSE: avg 58.5 vs 59.2 fps unpinned, 71 % at 60 fps
      // vs 82 %, 29 % spike rate vs 18 %. Conclusion: on this SMP
      // device the kernel's load balancer works in our favour -- when
-@@ -1427,8 +1498,18 @@ bool NanoMenu::threadLoop() {
+@@ -1427,8 +1499,18 @@ bool NanoMenu::threadLoop() {
      // unlock them. Paired with the mallopt above for the scudo/Mali calloc fix.
      // persist.gammaos.nano.mlockall=0 skips the lock (A/B on 1 GB devices, where the
      // ~370 MB locked home leaves the rest of the system in zram).
@@ -31882,7 +32116,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
          ALOGW("NanoMenu: mlockall done (scudo secondary cache disabled)");
      } else {
-@@ -1464,38 +1545,15 @@ bool NanoMenu::threadLoop() {
+@@ -1464,38 +1546,15 @@ bool NanoMenu::threadLoop() {
  
      // readyToRun() sets service.bootanim.exit=1 to kill the vendor bootanim.
      // Reset it here so our own exit check (further below) doesn't immediately
@@ -31930,7 +32164,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
      // Initialize locale from system property
      nanoInitLocaleFromSystem();
-@@ -1538,10 +1596,10 @@ bool NanoMenu::threadLoop() {
+@@ -1538,10 +1597,10 @@ bool NanoMenu::threadLoop() {
          }
      }
  
@@ -31945,7 +32179,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      mXmbMode = android::base::GetBoolProperty(
              "persist.gammaos.nano.xmb_mode", false);
      // PS3 XMB layout (NanoMenuPS3Menu.cpp). Dev-gated during build-up; takes
-@@ -1549,11 +1607,11 @@ bool NanoMenu::threadLoop() {
+@@ -1549,11 +1608,11 @@ bool NanoMenu::threadLoop() {
      mPs3Xmb = android::base::GetBoolProperty(
              "persist.gammaos.nano.ps3xmb", true);   // default on when the prop is unset
      // DSi System Menu theme: an optional home theme that takes priority over the PS3
@@ -31960,7 +32194,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // The separate persist.gammaos.nano.minima bool is still honoured as a fallback so a device already
      // toggled to Minima stays there across the enum migration.
      int homeTheme = android::base::GetIntProperty("persist.gammaos.nano.ndstheme", 0);
-@@ -1591,44 +1649,9 @@ bool NanoMenu::threadLoop() {
+@@ -1591,44 +1650,9 @@ bool NanoMenu::threadLoop() {
      mPs3HalfResWave  = android::base::GetBoolProperty("persist.gammaos.nano.ps3xmb.halfres.wave",  false);
      mPs3HalfResIcons = android::base::GetBoolProperty("persist.gammaos.nano.ps3xmb.halfres.icons", false);
      mPs3HalfResClock = android::base::GetBoolProperty("persist.gammaos.nano.ps3xmb.halfres.clock", false);
@@ -32006,7 +32240,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // Re-read wallpaper effect (constructor ran before persist props loaded)
      {
          char wallpaper[PROPERTY_VALUE_MAX] = {};
-@@ -1661,7 +1684,7 @@ bool NanoMenu::threadLoop() {
+@@ -1661,7 +1685,7 @@ bool NanoMenu::threadLoop() {
      {
          std::string retSys = android::base::GetProperty(
                  "sys.gammaos.nano.xmb_return_sys", "");
@@ -32015,7 +32249,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              int returnSysIdx = atoi(retSys.c_str());
              int returnGameIdx = atoi(android::base::GetProperty(
                      "sys.gammaos.nano.xmb_return_game", "0").c_str());
-@@ -1691,8 +1714,7 @@ bool NanoMenu::threadLoop() {
+@@ -1691,8 +1715,7 @@ bool NanoMenu::threadLoop() {
          }
          // GammaOS: mEffectTime is derived from CLOCK_BOOTTIME per frame in
          // the main loop, so the wallpaper hue cycle advances continuously
@@ -32025,7 +32259,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          // value. Still honour an explicit sys-prop override if something
          // set one (diagnostic/test knob only).
          std::string colorPhase = android::base::GetProperty(
-@@ -1704,1539 +1726,7 @@ bool NanoMenu::threadLoop() {
+@@ -1704,1539 +1727,7 @@ bool NanoMenu::threadLoop() {
          }
      }
  
@@ -33566,7 +33800,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
      // Quick Resume: auto-launch into saved game on boot if prepared.
      // Never in the resident overlay instance: it runs this same
-@@ -3244,9 +1734,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3244,16 +1735,28 @@ if (sRingPrimedCount >= 2) {
      // when overlayLaunchGame has just primed qr_prepared=1 with
      // handoff_fired still 0), and without the guard it could dlopen a
      // libretro core inside the SF overlay process and fire a spurious
@@ -33578,8 +33812,12 @@ index dcd7bbaf475..1b065ae80ed 100644
 +    if (mQuickResumeEnabled && !mOverlayMode && mBoardStopModel.empty()) {
          std::string qrPrepared = android::base::GetProperty(
                  "persist.gammaos.nano.qr_prepared", "0");
-         if (qrPrepared == "1") {
-@@ -3254,6 +1744,15 @@ if (sRingPrimedCount >= 2) {
+-        if (qrPrepared == "1") {
++        // A resume whose network share did not come was tried in this boot, and stays armed for the next
++        // one: a Nano that starts again meanwhile (a turned screen) shows the home, not the splash or the game.
++        static constexpr const char* kShareMissing = "sys.gammaos.nano.qr_share_missing";
++        if (qrPrepared == "1" && !android::base::GetBoolProperty(kShareMissing, false)) {
+             std::string qrRom = getQrRomPath();
              std::string qrCore = android::base::GetProperty(
                      "persist.gammaos.nano.qr_core", "");
  
@@ -33595,7 +33833,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              // If a prior NanoMenu instance already fired the handoff
              // (exited after setting do_launch=1), skip QR entirely.
              // Re-running QR after handoff confuses the relaunch
-@@ -3274,17 +1773,12 @@ if (sRingPrimedCount >= 2) {
+@@ -3274,17 +1777,22 @@ if (sRingPrimedCount >= 2) {
                  }
              }
  
@@ -33610,6 +33848,16 @@ index dcd7bbaf475..1b065ae80ed 100644
 -                      "branch unexpectedly (sDrasticQrFastPath=%d) -- "
 -                      "skipping libretro launch", sDrasticQrFastPath ? 1 : 0);
 -            } else if (!qrRom.empty() && !qrCore.empty()) {
++            // The game lies on a network share that is not there: it could not be opened, and the launch
++            // would use up the saved point. The home shows instead, at once for a share that is switched
++            // off or deleted, after the waits below for one that does not come.
++            bool qrShareMissing = false;
++            if (!qrRom.empty() && nanoshare::pathShare(qrRom) == nanoshare::PathShare::kOff) {
++                qrShareMissing = true;
++                qrRom.clear();
++                qrCore.clear();
++            }
++
 +            if (!qrRom.empty() && !qrCore.empty()) {
 +                // padmerge56 (sections 7.8, 15.2): the runner session, so
 +                // gammapad lets slots 2..8 through (not menu context). The
@@ -33619,7 +33867,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  // GammaOS: Ensure rotation uniforms are set for the QR screens.
                  // The QR path runs before render(), which uploads the matrix
                  // every frame. Without this, the text shader's uRotation is
-@@ -3348,13 +1842,22 @@ if (sRingPrimedCount >= 2) {
+@@ -3348,13 +1856,22 @@ if (sRingPrimedCount >= 2) {
                      std::string cachedRom = cacheDir + "/rom/";
                      std::string romFile, coreFile;
  
@@ -33648,7 +33896,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          std::string expectedBase;
                          {
                              size_t sl = qrRom.rfind('/');
-@@ -3369,13 +1872,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3369,13 +1886,7 @@ if (sRingPrimedCount >= 2) {
                              while ((e = readdir(d)) != nullptr) {
                                  std::string name(e->d_name);
                                  if (name == "." || name == "..") continue;
@@ -33663,7 +33911,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                                  bool isZip = (name.size() > 4 &&
                                      (name.compare(name.size()-4, 4, ".zip") == 0 ||
                                       name.compare(name.size()-4, 4, ".ZIP") == 0));
-@@ -3429,7 +1926,8 @@ if (sRingPrimedCount >= 2) {
+@@ -3429,7 +1940,8 @@ if (sRingPrimedCount >= 2) {
                                  }
                              }
                          }
@@ -33673,7 +33921,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          std::string qrCoreBase = qrCore;
                          size_t lastSlash = qrCoreBase.rfind('/');
                          if (lastSlash != std::string::npos)
-@@ -3439,19 +1937,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3439,19 +1951,7 @@ if (sRingPrimedCount >= 2) {
                          if (!qrCoreBase.empty() && stat(candidateCore.c_str(), &cst) == 0) {
                              coreFile = candidateCore;
                          } else {
@@ -33694,7 +33942,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          }
                      }
  
-@@ -3488,11 +1974,18 @@ if (sRingPrimedCount >= 2) {
+@@ -3488,11 +1988,18 @@ if (sRingPrimedCount >= 2) {
                          ALOGI("  rom=%s", romFile.c_str());
                          ALOGI("  state=%s", statePath.c_str());
                          ALOGI("  sram=%s", sramPath.c_str());
@@ -33713,7 +33961,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          bool coreUp = runner.init(coreFile, romFile,
                                                    statePath, sramPath);
                          // Run the very first core frame under the sigsetjmp
-@@ -3515,10 +2008,11 @@ if (sRingPrimedCount >= 2) {
+@@ -3515,10 +2022,11 @@ if (sRingPrimedCount >= 2) {
                              nativeLaunch = true;
  
                              // Set properties for RetroArch handoff
@@ -33729,7 +33977,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                              property_set("sys.gammaos.nano.cache_ready", "0");
                              property_set("sys.gammaos.nano.cache_op", "populate");
  
-@@ -3538,8 +2032,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3538,8 +2046,7 @@ if (sRingPrimedCount >= 2) {
                              // (sys.gammaos.nano.app_drawn=1, set by ActivityMetricsLogger for
                              // RetroActivityFuture) or a safety timeout. Without this the core
                              // is torn down at handoff and the panel freezes on a still through
@@ -33739,15 +33987,20 @@ index dcd7bbaf475..1b065ae80ed 100644
                              bool handoffFired = false;
                              int64_t handoffFiredAtMs = 0;
                              const int64_t kQrHandoffAppDrawnTimeoutMs = 10000;
-@@ -3561,6 +2054,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3561,6 +2068,12 @@ if (sRingPrimedCount >= 2) {
                              float loadScale = 2.5f * textScale;
                              int hotplugCounter = 0;
                              bool handoffPaused = false;
 +                            uint32_t inputGen = mInputGen;   // quickResumeReadInput when it moves
++                            // What was played in the preview, as the core has it now.
++                            const auto savePlayed = [&]() {
++                                runner.saveState(cacheDir + "/states/" + romBase + ".state.auto");
++                                runner.saveSRAM(cacheDir + "/saves/" + romBase + ".srm");
++                            };
  
                              while (!exitPending() && !qrCancelled) {
                                  // Check for new/swapped input devices every
-@@ -3579,13 +2073,51 @@ if (sRingPrimedCount >= 2) {
+@@ -3579,13 +2092,51 @@ if (sRingPrimedCount >= 2) {
                                  // to the libretro core.
                                  for (int fd : mInputFds) {
                                      struct input_event ev;
@@ -33801,7 +34054,18 @@ index dcd7bbaf475..1b065ae80ed 100644
                                                  if (pressed && !backWasDown) {
                                                      backPressStartMs =
                                                              elapsedRealtime();
-@@ -3607,48 +2139,49 @@ if (sRingPrimedCount >= 2) {
+@@ -3595,6 +2146,10 @@ if (sRingPrimedCount >= 2) {
+                                                             - backPressStartMs;
+                                                     if (held < kBackHoldMs) {
+                                                         handoffPaused = !handoffPaused;
++                                                        // The wait for a share starts anew: the time played
++                                                        // while paused does not end the game at once.
++                                                        if (nanoshare::pathShare(qrRom) != nanoshare::PathShare::kReady)
++                                                            handoffStorageWaitMs = 0;
+                                                         ALOGI("Quick Resume: handoff %s",
+                                                               handoffPaused ? "paused" : "unpaused");
+                                                         if (handoffPaused) {
+@@ -3607,48 +2162,49 @@ if (sRingPrimedCount >= 2) {
                                                  backWasDown = pressed;
                                                  continue;
                                              }
@@ -33882,7 +34146,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
                                  // Long-press BACK (3s) exits to XMB -- but only before the
                                  // handoff has fired. Once do_launch is out and RetroArch is
-@@ -3701,12 +2234,11 @@ if (sRingPrimedCount >= 2) {
+@@ -3701,12 +2257,14 @@ if (sRingPrimedCount >= 2) {
                                      // (start of the fade) so the RetroArch cold start overlaps
                                      // the fade + the app_drawn hold below, and the live preview
                                      // keeps rendering until RetroArch has actually drawn -- so
@@ -33893,11 +34157,25 @@ index dcd7bbaf475..1b065ae80ed 100644
                                          if (handoffStorageWaitMs == 0)
                                              handoffStorageWaitMs = elapsedRealtime();
 -                                        bool handoffStorageOk = isQrRomStorageReady();
-+                                        bool handoffStorageOk = isQrRomStorageReady() && isRaConfigVolumeReady();
++                                        const bool shareOk =
++                                                nanoshare::pathShare(qrRom) == nanoshare::PathShare::kReady;
++                                        bool handoffStorageOk = isQrRomStorageReady() && isRaConfigVolumeReady()
++                                                && shareOk;
                                          // Bounded: after 30s of storage never
                                          // reporting ready, hand off anyway. The
                                          // relaunch monitor in SystemServer holds
-@@ -3732,6 +2264,14 @@ if (sRingPrimedCount >= 2) {
+@@ -3717,6 +2275,10 @@ if (sRingPrimedCount >= 2) {
+                                         if (!handoffStorageOk &&
+                                             elapsedRealtime() - handoffStorageWaitMs
+                                                     > 30000) {
++                                            if (!shareOk) {
++                                                qrShareMissing = true;
++                                                break;
++                                            }
+                                             ALOGW("Quick Resume: storage not "
+                                                   "ready after 30s -- handing "
+                                                   "off anyway");
+@@ -3732,6 +2294,14 @@ if (sRingPrimedCount >= 2) {
                                              // bypass the slow init property-trigger chain.
                                              ALOGI("Quick Resume: handoff to RetroArch, "
                                                    "holding preview until app_drawn");
@@ -33912,7 +34190,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                                              handoffFade = true;
                                              // Clear app_drawn so a stale =1 from a previous boot
                                              // cannot make us exit before RetroArch actually draws.
-@@ -3739,25 +2279,28 @@ if (sRingPrimedCount >= 2) {
+@@ -3739,32 +2309,35 @@ if (sRingPrimedCount >= 2) {
                                              // Mark handoff done so respawned NanoMenu instances
                                              // skip QR (sys prop: auto-clears on reboot, survives
                                              // respawn) and open the startHomeOnTaskDisplayArea gate.
@@ -33950,15 +34228,16 @@ index dcd7bbaf475..1b065ae80ed 100644
                                              // Snapshot state + SRAM NOW so RetroArch resumes from
                                              // the correct auto-state; the in-process core keeps
                                              // running (not shut down) so the preview stays live.
-@@ -3765,6 +2308,7 @@ if (sRingPrimedCount >= 2) {
-                                             runner.saveSRAM(cacheDir + "/saves/" + romBase + ".srm");
+-                                            runner.saveState(cacheDir + "/states/" + romBase + ".state.auto");
+-                                            runner.saveSRAM(cacheDir + "/saves/" + romBase + ".srm");
++                                            savePlayed();
                                              handoffFired = true;
                                              handoffFiredAtMs = elapsedRealtime();
 +                                            unlink(previewMark.c_str());   // RetroArch is starting: no loop from here
                                          }
                                      }
                                      if (handoffFade) {
-@@ -3793,6 +2337,9 @@ if (sRingPrimedCount >= 2) {
+@@ -3793,6 +2366,9 @@ if (sRingPrimedCount >= 2) {
                                                                    : "app_drawn timeout",
                                                (long long)postHandoff);
                                          runner.shutdown();
@@ -33968,7 +34247,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                                          mExitRequested = true;
                                          break;
                                      }
-@@ -3809,11 +2356,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3809,11 +2385,7 @@ if (sRingPrimedCount >= 2) {
                                  // Text overlay -- fades naturally as saturation
                                  // approaches 1.0 (textAlpha -> 0). Game is
                                  // always playable underneath.
@@ -33981,7 +34260,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                                  glEnable(GL_BLEND);
                                  glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
                                  const char* msg = trDyn("Quick Resuming...");
-@@ -3836,13 +2379,11 @@ if (sRingPrimedCount >= 2) {
+@@ -3836,13 +2408,11 @@ if (sRingPrimedCount >= 2) {
                                  }
                                  glDisable(GL_BLEND);
  
@@ -33998,7 +34277,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                                  // drain; EGL path falls back to 16ms sleep.
                                  if (sDrmActive) {
                                      if (sVsyncEnabled < 0) {
-@@ -3853,19 +2394,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3853,19 +2423,7 @@ if (sRingPrimedCount >= 2) {
                                      if (sVsyncEnabled) {
                                          if (sDrmFd >= 0 && !sDrmDisplays.empty() &&
                                              !sDrmVblankBroken && sDrmDisplays.size() <= 1) {
@@ -34019,7 +34298,15 @@ index dcd7bbaf475..1b065ae80ed 100644
                                          }
                                          drmDrainPageFlipEvents();
                                      } else {
-@@ -3887,15 +2416,17 @@ if (sRingPrimedCount >= 2) {
+@@ -3882,20 +2440,25 @@ if (sRingPrimedCount >= 2) {
+                                 runner.shutdown();
+                                 property_set("persist.gammaos.nano.qr_prepared", "0");
+                                 // Don't set mExitRequested — fall through to NanoMenu
++                            } else if (qrShareMissing) {
++                                savePlayed();        // the player did not ask for the end: as at a handoff
++                                runner.shutdown();   // to the home, as above
+                             }
+                         } else {
                              ALOGW("Quick Resume: native libretro init failed, "
                                    "falling back to RetroArch APK");
                          }
@@ -34041,7 +34328,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          property_set("sys.gammaos.nano.cache_ready", "0");
                          property_set("sys.gammaos.nano.cache_op", "populate");
                          // Set return navigation to matching system/game
-@@ -3905,7 +2436,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3905,7 +2468,7 @@ if (sRingPrimedCount >= 2) {
                            snprintf(buf, sizeof(buf), "%d", returnGameIdx);
                            property_set("sys.gammaos.nano.xmb_return_game", buf);
                          }
@@ -34050,12 +34337,13 @@ index dcd7bbaf475..1b065ae80ed 100644
  
                          // Never exit frame-less. This branch used to set the
                          // launch props and quit immediately: the panel stayed
-@@ -3967,15 +2498,33 @@ if (sRingPrimedCount >= 2) {
+@@ -3967,15 +2530,34 @@ if (sRingPrimedCount >= 2) {
                                      // conditions already true at entry) does not present
                                      // an undefined (black) SF window buffer.
                                      if (frame > 0 && bc[0] == '1'
 -                                            && isQrRomStorageReady())
-+                                            && nanoplat::get().boot->quickResumeReady(qrRom))
++                                            && nanoplat::get().boot->quickResumeReady(qrRom)
++                                            && nanoshare::pathShare(qrRom) == nanoshare::PathShare::kReady)
                                          break;
                                  }
 -                                // Drain input; the splash is inert.
@@ -34087,7 +34375,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                                  }
                                  drmFrameBegin();
                                  // Dark-blue loading backdrop (matches the exit
-@@ -3985,11 +2534,7 @@ if (sRingPrimedCount >= 2) {
+@@ -3985,11 +2567,7 @@ if (sRingPrimedCount >= 2) {
                                  // even in the edge case where the text does not draw.
                                  glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                                  glClear(GL_COLOR_BUFFER_BIT);
@@ -34100,7 +34388,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                                  glEnable(GL_BLEND);
                                  glBlendFunc(GL_SRC_ALPHA,
                                              GL_ONE_MINUS_SRC_ALPHA);
-@@ -4019,6 +2564,17 @@ if (sRingPrimedCount >= 2) {
+@@ -4019,6 +2597,19 @@ if (sRingPrimedCount >= 2) {
                                  usleep(16666);
                              }
                          }
@@ -34108,9 +34396,11 @@ index dcd7bbaf475..1b065ae80ed 100644
 +                            ALOGI("Quick Resume: cancelled by BACK hold, "
 +                                  "returning to menu");
 +                            property_set("persist.gammaos.nano.qr_prepared", "0");
++                        } else {
++                            qrShareMissing = nanoshare::pathShare(qrRom) != nanoshare::PathShare::kReady;
 +                        }
 +                    }
-+                    if (!nativeLaunch && !qrCancelled) {
++                    if (!nativeLaunch && !qrCancelled && !qrShareMissing) {
 +
 +                        // parity-07: the launch fired below loads the saved state. Not
 +                        // handoff_fired, which stays set for the whole boot.
@@ -34118,7 +34408,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
                          // Fire the DIRECT handoff exactly like the native
                          // path: handoff_fired stops a respawned nano from
-@@ -4026,12 +2582,18 @@ if (sRingPrimedCount >= 2) {
+@@ -4026,18 +2617,31 @@ if (sRingPrimedCount >= 2) {
                          // init action-queue latency, and the legacy
                          // nano_retroarch prop keeps its init side effects
                          // (bootanim exit).
@@ -34141,8 +34431,22 @@ index dcd7bbaf475..1b065ae80ed 100644
 +                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));   // NR-4
                          mExitRequested = true;
                      }
-             } else {
-@@ -4045,6 +2607,8 @@ if (sRingPrimedCount >= 2) {
+-            } else {
++            } else if (!qrShareMissing) {
+                 // ROM or core path empty/invalid — stale data
+                 property_set("persist.gammaos.nano.qr_prepared", "0");
+             }
++            if (qrShareMissing) {
++                const bool keep = nanoplat::get().boot->quickResumeStaysArmed();
++                ALOGW("Quick Resume: the game's network share is not there, to the home; the prime %s",
++                      keep ? "stays armed" : "is cleared");
++                if (keep) property_set(kShareMissing, "1");
++                else property_set("persist.gammaos.nano.qr_prepared", "0");
++            }
+         }
+     }
+ 
+@@ -4045,6 +2649,8 @@ if (sRingPrimedCount >= 2) {
      bool stockClocksApplied = false;
      int64_t bootCompletedDetectedMs = 0;
      while (!exitPending() && !mExitRequested) {
@@ -34151,7 +34455,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          // Render-thread liveness for the watchdog. Bump the heartbeat once per loop
          // iteration (not only inside render()). EVERY intentional render-thread park
          // below - the overlay screen-off idle poll, the hidden-overlay prop-wait, the
-@@ -4057,7 +2621,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4057,7 +2663,11 @@ if (sRingPrimedCount >= 2) {
          // (This is the structural fix for the overlay audio dying ~8s into sleep:
          // the screen-off park at ~3455 used to skip render() and freeze the heartbeat.)
          mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -34163,7 +34467,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
          // GammaOS hardware-rotate (force-SF): SurfaceFlinger is pinned at ROTATION_0 for nano's
          // layer (DisplayRotation forces the angle from sys.gammaos.rotate.state whenever nano is
-@@ -4127,8 +2695,27 @@ if (sRingPrimedCount >= 2) {
+@@ -4127,8 +2737,27 @@ if (sRingPrimedCount >= 2) {
              // !mOverlayShown block below, so the CC teardown inside it is skipped. If the CC had slept the
              // bottom panel, restore its backlight here so the raised overlay is not left on a dark panel;
              // idempotent (ccRestoreBacklightIfSlept early-returns once settled), and re-arm the idle timer.
@@ -34192,7 +34496,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  // Parked behind a foreground app: the overlay renders nothing here, so
                  // release its mlockall pin (~122MB) and let those idle pages swap to zram
                  // for the running game (this is the single biggest RAM lever for in-game
-@@ -4156,6 +2743,18 @@ if (sRingPrimedCount >= 2) {
+@@ -4156,6 +2785,18 @@ if (sRingPrimedCount >= 2) {
                  // cannot swap, and that alone turned a 2.5 s RetroArch launch into 13 s of
                  // thrash. overlayGpuUnpark rebuilds it before the next raise.
                  if (!mOverlayGpuParked) overlayGpuPark();
@@ -34211,7 +34515,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  // KEY_ALL_APPLICATIONS: toggle the Control Center visible over ANY running app. Drained here
                  // (before the controlCenterActive() gate) so it works from every park sub-case, including a
                  // dual-stack app where the CC is otherwise inactive - toggling it on flips controlCenterActive()
-@@ -4164,7 +2763,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4164,7 +2805,11 @@ if (sRingPrimedCount >= 2) {
                  // the running app when dismissed (a dual-stack app or a grid-launched bottom app both want touch).
                  if (ccPollAllAppsKey()) {
                      mCcForceVisible = !mCcForceVisible;
@@ -34224,7 +34528,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          property_set("sys.gammaos.nano.drop_input", "1");   // CC grabs the bottom digitizer
                          mCcActiveSeeded = false;   // re-seed the idle timer so the summoned CC does not auto-sleep at once
                      } else {
-@@ -4238,6 +2841,15 @@ if (sRingPrimedCount >= 2) {
+@@ -4238,6 +2883,15 @@ if (sRingPrimedCount >= 2) {
                              mCcLastTouchMs = ccNowMs;
                          }
                      }
@@ -34240,7 +34544,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      // The exit watcher (off-thread) flagged that the bottom app the user launched has closed:
                      // clear it and re-seed so the CC fades back in on the bottom panel.
                      if (mCcBottomAppGone.load(std::memory_order_acquire)) {
-@@ -4340,7 +2952,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4340,7 +2994,10 @@ if (sRingPrimedCount >= 2) {
                          property_set("sys.gammaos.nano.cc.active", "1");
                      // Seed the idle timer on the activation edge so a freshly shown CC does not instantly
                      // auto-sleep. mCcActiveSeeded is cleared on teardown, so it re-arms per activation.
@@ -34252,7 +34556,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      // System IME up on the bottom panel: on a dual-screen device the soft keyboard is pinned
                      // to display 0, exactly where the CC renders, so the CC occludes it. HIDE the CC and stop
                      // rendering it while the keyboard is shown so it appears and is touchable (drop_input is
-@@ -4392,6 +3007,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4392,6 +3049,7 @@ if (sRingPrimedCount >= 2) {
                      if (ccIdleMs > 0 && !mCcSleeping && mCcSleepDir >= 0 && (ccNowMs - mCcLastTouchMs) >= ccIdleMs) {
                          ccBeginSleep();
                      }
@@ -34260,7 +34564,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      renderControlCenterFrame();
                      // Focus ring over the TOP app: here the CC pins the controller to the top, so a focus
                      // change fires a top-panel ring. The CC just rendered the bottom; present the ring on
-@@ -4430,7 +3046,15 @@ if (sRingPrimedCount >= 2) {
+@@ -4430,7 +3088,15 @@ if (sRingPrimedCount >= 2) {
                  // restore drop_input=1. Otherwise it would run orphaned with input isolation stuck off,
                  // and the next CC session would immediately hide behind the stale package. Force-stop here
                  // is off-thread and idempotent.
@@ -34277,7 +34581,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  ccSetFocusDisplay(-1);        // CC not active: release the focus pin, normal focus resumes
                  if (property_get_int32("sys.gammaos.nano.cc.active", 0) != 0)
                      property_set("sys.gammaos.nano.cc.active", "0");   // release the display-0 rotation pin
-@@ -4455,9 +3079,39 @@ if (sRingPrimedCount >= 2) {
+@@ -4455,9 +3121,39 @@ if (sRingPrimedCount >= 2) {
                  // we never miss a state change the wait did not observe.
                  static const prop_info* sShowPi = nullptr;
                  static uint32_t sShowSerial = 0;
@@ -34318,7 +34622,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      // Block until the property's serial advances past the last one
                      // we observed (or 250ms). sShowSerial starts at 0, so the first
                      // wait returns at once and hands back the live serial via the
-@@ -4483,170 +3137,44 @@ if (sRingPrimedCount >= 2) {
+@@ -4483,170 +3179,44 @@ if (sRingPrimedCount >= 2) {
                  // wakes ~every 250ms) so the foreground-package dumpsys probe does not
                  // steal CPU from the running game.
                  {
@@ -34519,7 +34823,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          // Apply stock clocks once boot is fully complete, with a 1 s
          // margin for PerformanceTile to re-sync performance_mode.
          //
-@@ -4678,10 +3206,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4678,10 +3248,11 @@ if (sRingPrimedCount >= 2) {
                          // sees the marker and re-runs the wizard instead of trusting the
                          // half-written provisioning state.
                          property_set("persist.gammaos.nano.dp_wizard", "1");
@@ -34535,7 +34839,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      }
                  }
              } else if (elapsedRealtime() - bootCompletedDetectedMs
-@@ -4731,6 +3260,17 @@ if (sRingPrimedCount >= 2) {
+@@ -4731,6 +3302,17 @@ if (sRingPrimedCount >= 2) {
              if (!sAlPi) sAlPi = __system_property_find("sys.gammaos.nano.app_launched");
              if (sAlPi) { uint32_t s = __system_property_serial(sAlPi); if (s != sAlSer) { sAlSer = s; sAlVal = property_get_bool("sys.gammaos.nano.app_launched", false); } }
              else sAlVal = false;
@@ -34553,7 +34857,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              if (!sSoPi) sSoPi = __system_property_find("sys.gammaos.nano.show_overlay");
              if (sSoPi) { uint32_t s = __system_property_serial(sSoPi); if (s != sSoSer) { sSoSer = s; sSoVal = property_get_bool("sys.gammaos.nano.show_overlay", false); } }
              else sSoVal = false;
-@@ -4825,6 +3365,11 @@ if (sRingPrimedCount >= 2) {
+@@ -4825,6 +3407,11 @@ if (sRingPrimedCount >= 2) {
                  // Parked (occluded by the foreground app): render() is skipped, so
                  // keep the watchdog heartbeat alive or it aborts this process after 8s.
                  mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
@@ -34565,7 +34869,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  // Occluded by a foreground app. If the music player was minimized into the
                  // background, free any Canyon/Globe visualizer GL now (a leave fade may have
                  // been interrupted mid-ramp before musicTick could free it), so the vis GL
-@@ -4834,13 +3379,24 @@ if (sRingPrimedCount >= 2) {
+@@ -4834,13 +3421,24 @@ if (sRingPrimedCount >= 2) {
                  // full-screen on the home, but never let a codec/worker/surface linger behind
                  // a foreground app). Idempotent.
                  videoHardFree();
@@ -34591,7 +34895,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          checkInputHotplug();
          // Offer the "Run on primary screen" prompt when system_server has flagged a dual-screen
          // app. Self-guards to the home root with no other modal up and no app foreground.
-@@ -4856,15 +3412,32 @@ if (sRingPrimedCount >= 2) {
+@@ -4856,15 +3454,32 @@ if (sRingPrimedCount >= 2) {
          // before isLaunchReady() was true; handleSelect() re-enters
          // the same launch path the original press hit. Navigation
          // handlers (handleUp/Down/Left/Right/Back) clear the pending
@@ -34628,7 +34932,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
          // Adaptive framerate:
          //   60fps for DRM, XMB, or procedural effects (vsync-locked, no usleep)
-@@ -4908,10 +3481,10 @@ if (sRingPrimedCount >= 2) {
+@@ -4908,10 +3523,10 @@ if (sRingPrimedCount >= 2) {
          bool ps3Settled = mPs3Xmb && !mPs3CatAnimActive
                         && mPs3ItemAnimStart < 0.0f && mPs3SubAnimStart < 0.0f
                         && mOverlayEnterStart < 0.0f
@@ -34641,7 +34945,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                         && !pspClockActive
                         && !ps3bg::themeFading();
          int frameTimeUs;
-@@ -4944,6 +3517,13 @@ if (sRingPrimedCount >= 2) {
+@@ -4944,6 +3559,13 @@ if (sRingPrimedCount >= 2) {
          } else {
              frameTimeUs = 100000; // 10fps idle
          }
@@ -34655,7 +34959,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          // Measure real frame delta for animations
          {
              struct timespec ts;
-@@ -4960,8 +3540,7 @@ if (sRingPrimedCount >= 2) {
+@@ -4960,8 +3582,7 @@ if (sRingPrimedCount >= 2) {
          }
          // GammaOS: Drive mEffectTime from CLOCK_BOOTTIME so the XMB hue
          // phase and all wallpaper animations advance continuously across
@@ -34665,7 +34969,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          // on persist.gammaos.nano.xmb_color_phase to survive restarts,
          // but that property is only written on XMB game launch — nano can
          // restart via several other paths in which case the restored
-@@ -5046,15 +3625,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5046,15 +3667,13 @@ if (sRingPrimedCount >= 2) {
              // user's mode when it returns (the framework drives display standby for the
              // overlay, but not the CPU clocks). Also fully close the home audio: the DSi
              // menu_ambiance BGM must NOT keep playing behind a dark screen, and a merely
@@ -34686,7 +34990,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              }
              else if (!screenOff && sOvlPwrSave) { property_set("sys.gammaos.nano.screenoff", "0"); nanoRestorePerfClock(); sOvlPwrSave = false; }
              // The framework drives suspend for the overlay; release the BT bluesleep
-@@ -5064,37 +3641,16 @@ if (sRingPrimedCount >= 2) {
+@@ -5064,37 +3683,16 @@ if (sRingPrimedCount >= 2) {
              // Keep background music alive across screen-off, including a real
              // suspend on battery: the framework drives standby for the overlay, but
              // nothing holds the SoC up for the in-process decode/AAudio threads, so
@@ -34731,7 +35035,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  usleep(250000);   // 4Hz idle poll while the panel is off (no audio)
                  continue;
              }
-@@ -5108,9 +3664,9 @@ if (sRingPrimedCount >= 2) {
+@@ -5108,9 +3706,9 @@ if (sRingPrimedCount >= 2) {
          // rendering the carousel at full rate AND looping the DSi menu_ambiance BGM behind
          // a dark screen (user report: NDS music keeps playing while the screen is off),
          // pegging a core (~25% during sleep = battery drain). Mirror the overlay: stop the
@@ -34744,7 +35048,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          // parked; the framework owns wake and flips sys.screen.state back on. Only a
          // DRM-direct home that GRABS input drives its own sleep via enterDrmSleep (which
          // blocks the render thread itself), so this is gated off there.
-@@ -5119,53 +3675,35 @@ if (sRingPrimedCount >= 2) {
+@@ -5119,53 +3717,35 @@ if (sRingPrimedCount >= 2) {
              static bool sSfPwrSave = false;
              if (screenOff && !sSfPwrSave) {
                  // Fully close nano's home audio behind the dark panel. Stopping the
@@ -34810,7 +35114,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
          // GammaOS: DSi theme idle. The DSi home has no continuous animation once the
          // carousel has landed, yet the loop above paces it like the XMB wave (60 fps,
-@@ -5176,9 +3714,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5176,9 +3756,12 @@ if (sRingPrimedCount >= 2) {
          // identical frames. When nothing on either panel is in motion and there has
          // been no input for 1.5 s, skip the render and the present (the scanout keeps
          // the last frame), wait on the input fds so a press wakes the loop at once,
@@ -34826,7 +35130,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          bool ndsIdleSkip = false;
          {
              static int64_t sNdsLastDrawMs = 0;
-@@ -5204,53 +3745,117 @@ if (sRingPrimedCount >= 2) {
+@@ -5204,53 +3787,117 @@ if (sRingPrimedCount >= 2) {
              const bool esdeQuiet = mEsdeTheme && !mNdsTheme && !mMinimaTheme && !mEsdeWantsFastFrame
                  && !mPs3OptActive && !mPs3OptClosing;
              const bool ndsSettled = (ndsQuiet || minimaQuiet || esdeQuiet) && mPs3Xmb && !mOverlayMode && sNdsIdleRedrawMs > 0
@@ -34919,10 +35223,7 @@ index dcd7bbaf475..1b065ae80ed 100644
 +                if (mEsdeTheme) {   // a theme dropped on the card (it polls every 1.5 s; no GL)
 +                    esdeSdcardThemesTick();
 +                    waitMs = std::min<int64_t>(waitMs, 1500);
-                 }
--                if (mInotifyFd >= 0) { pfds[nf].fd = mInotifyFd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; nf++; }
--                if (nf > 0) poll(pfds, nf, (int)waitMs);
--                else usleep((useconds_t)(waitMs * 1000));
++                }
 +                if (ambiance) waitMs = std::min<int64_t>(waitMs, 50);
 +                if (extPadsScreenOpen()) {  // pressed/vibrated checks, capped at 100 ms (10.5)
 +                    extPadsTick();
@@ -34932,7 +35233,10 @@ index dcd7bbaf475..1b065ae80ed 100644
 +                    const double dur = mMusicPlayer.duration(), left = dur - mMusicPlayer.position();
 +                    if (dur > 0.0 && left > -1.0)
 +                        waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(20, (int64_t)(left * 1000.0) + 20));
-+                }
+                 }
+-                if (mInotifyFd >= 0) { pfds[nf].fd = mInotifyFd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; nf++; }
+-                if (nf > 0) poll(pfds, nf, (int)waitMs);
+-                else usleep((useconds_t)(waitMs * 1000));
 +                if (!mStorageReady) waitMs = std::min<int64_t>(waitMs, 100);   // its poll
 +                if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
 +                    waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
@@ -34971,7 +35275,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              ndsSfxPreload(NDS_SFX_LAUNCH);
          }
  
-@@ -5315,7 +3920,11 @@ if (sRingPrimedCount >= 2) {
+@@ -5315,7 +3962,11 @@ if (sRingPrimedCount >= 2) {
              int64_t frameStartUs = mLastFrameNs / 1000LL;
              int64_t elapsedUs = nowUs - frameStartUs;
              int64_t remainUs = (int64_t)frameTimeUs - elapsedUs;
@@ -34984,7 +35288,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          }
  
          // Check every ~0.5s if an external trigger requested exit
-@@ -5324,13 +3933,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5324,13 +3975,13 @@ if (sRingPrimedCount >= 2) {
          if (++exitCheckCounter >= exitCheckInterval) {
              exitCheckCounter = 0;
              // Test hook: sys.gammaos.nano.direct_test=<wav> plays that file through the direct
@@ -35000,7 +35304,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  }
              }
              // GammaOS Nano orientation: publish the foreground-aware orientation
-@@ -5362,6 +3971,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5362,6 +4013,14 @@ if (sRingPrimedCount >= 2) {
                      ALOGI("GammaOS Nano: storage is now accessible");
                  }
              }
@@ -35015,7 +35319,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
              // GammaOS Nano: the Display Settings brightness row writes nano's own backlight level
              // (persist.gammaos.nano.brightness), because nano drives the panel itself and only
-@@ -5370,11 +3987,11 @@ if (sRingPrimedCount >= 2) {
+@@ -5370,11 +4029,11 @@ if (sRingPrimedCount >= 2) {
              // they agree this is a single integer compare and cannot loop.
              //
              // It also keeps the panel consistent with nano's level across every transition - boot,
@@ -35029,7 +35333,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              //      adopt and apply.
              //   2. an app just exited (app_launched fell 1->0): a foreground app / the framework may
              //      have driven the backlight, so re-assert nano's level. (DRM apps exit by
-@@ -5406,7 +4023,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5406,7 +4065,7 @@ if (sRingPrimedCount >= 2) {
                      // skipped while the setup wizard runs (below), so applyBrightness ran here every
                      // tick for the whole wizard: each call forked a shell on the render thread that
                      // ran a Java `settings put` (measured 4 forks a second, 70 to 100 ms frames, the
@@ -35038,7 +35342,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      // already asserted by the first call; a changed value re-asserts through it.
                      static int sBootAssertedValue = -1;
                      if (sBootAssertedValue != mBrightness) {
-@@ -5424,10 +4041,15 @@ if (sRingPrimedCount >= 2) {
+@@ -5424,10 +4083,15 @@ if (sRingPrimedCount >= 2) {
                      // must not inherit FIFO 80 / nice -20 either), at most once every 2 s until confirmed.
                      static std::atomic<int> sBrtConfirm{INT_MIN};   // INT_MIN idle, -1 running, -2 no value, else value
                      static int64_t sBrtConfirmLastMs = 0;
@@ -35054,7 +35358,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                              sBrtConfirm.store(INT_MIN);
                          }
                      }
-@@ -5505,6 +4127,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5505,6 +4169,7 @@ if (sRingPrimedCount >= 2) {
                          std::vector<std::string> prevPkgs;
                          prevPkgs.reserve(mAppEntries.size());
                          for (auto& a : mAppEntries) prevPkgs.push_back(a.packageName);
@@ -35062,7 +35366,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          // Re-read packages.list + the label cache (sets mAppsLoaded=true).
                          loadInstalledApps();
                          // First package present now but not before = the new install (if any).
-@@ -5523,9 +4146,14 @@ if (sRingPrimedCount >= 2) {
+@@ -5523,9 +4188,14 @@ if (sRingPrimedCount >= 2) {
                          // Rebuild the visible Applications level in place. If an app was just
                          // installed while this list is open, put the cursor on it so it scrolls
                          // into view; otherwise keep the cursor where it was.
@@ -35078,7 +35382,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                              int n = (int)mPs3Stack.back().items.size();
                              int target = -1;
                              if (!newPkg.empty())
-@@ -5546,7 +4174,11 @@ if (sRingPrimedCount >= 2) {
+@@ -5546,7 +4216,11 @@ if (sRingPrimedCount >= 2) {
                              else if (n <= 0) mPs3Stack.back().sel = 0;
                              else { if (keep < 0) keep = 0; if (keep > n - 1) keep = n - 1;
                                     mPs3Stack.back().sel = keep; }
@@ -35090,7 +35394,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                          if (mMenuState == MENU_APPS) {
                              int target = -1;
-@@ -5570,6 +4202,16 @@ if (sRingPrimedCount >= 2) {
+@@ -5570,6 +4244,16 @@ if (sRingPrimedCount >= 2) {
                                  if (mPs3DlgActive) closePs3Dialog(false);
                              }
                          }
@@ -35107,7 +35411,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          mDisplayDirty = true;
                      }
                  }
-@@ -5585,26 +4227,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5585,26 +4269,12 @@ if (sRingPrimedCount >= 2) {
              if (sDrmActive && sDrmZeroCopy && drmSuspendCycleDetected()) {
                  ALOGW("NanoMenu DRM: resumed from suspend, re-committing the modeset");
                  drmResumeRecommit();
@@ -35139,7 +35443,7 @@ index dcd7bbaf475..1b065ae80ed 100644
              // GammaOS: Defensive recovery for the secondary (wallpaper-only)
              // displays. After exiting a DualStack app, DualStackController
              // tears down its forced tall size via clearForcedDisplaySize,
-@@ -5618,7 +4246,12 @@ if (sRingPrimedCount >= 2) {
+@@ -5618,7 +4288,12 @@ if (sRingPrimedCount >= 2) {
              // secondary display states each ~0.5s and re-apply ROTATION_0
              // whenever the rotation drifts. Cheap: bounded by the number of
              // secondary displays (typically one).
@@ -35153,7 +35457,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  const sp<IBinder>& token = mSecondaryDisplayTokens[i];
                  if (token == nullptr) continue;
                  ui::DisplayState state;
-@@ -5641,12 +4274,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5641,12 +4316,13 @@ if (sRingPrimedCount >= 2) {
                  // scans out a stack that has no layer, and the bottom
                  // screen goes blank. Detect the drift and re-route our
                  // wallpaper SurfaceControl to whatever stack the secondary
@@ -35170,7 +35474,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      SurfaceComposerClient::Transaction lt;
                      lt.setLayerStack(mSecondaryWallpaperControls[i],
                                       state.layerStack);
-@@ -5680,6 +4314,7 @@ if (sRingPrimedCount >= 2) {
+@@ -5680,6 +4356,7 @@ if (sRingPrimedCount >= 2) {
                      property_get("sys.boot_completed", val, "0");
                      if (!strcmp(val, "1")) {
                          mXmbBootCompleted = true;
@@ -35178,7 +35482,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          // During the first-run setup wizard the device is under heavy memory
                          // pressure (RetroArch/ROM extraction). Defer the initial ROM scan, which
                          // reads and caches every share, until setup finishes. finishSetupWizard()
-@@ -5693,14 +4328,18 @@ if (sRingPrimedCount >= 2) {
+@@ -5693,14 +4370,18 @@ if (sRingPrimedCount >= 2) {
                  // Pick up results from background scan thread (lock-free check)
                  std::vector<std::pair<std::string, std::vector<std::string>>>
                      pendingCacheWrites;
@@ -35197,7 +35501,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                              // Guard: don't replace with fewer ROMs when storage
                              // is partially mounted. Two checks:
                              // 1. Path count: if fewer source dirs, storage not ready
-@@ -5738,14 +4377,15 @@ if (sRingPrimedCount >= 2) {
+@@ -5738,14 +4419,15 @@ if (sRingPrimedCount >= 2) {
                                      }
                                      curPaths = dirs.size();
                                  }
@@ -35215,7 +35519,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                              }
                              const bool rawRomsChanged = (res.roms != sys.roms);
                              if (rawRomsChanged || !sys.scanned) {
-@@ -5755,28 +4395,22 @@ if (sRingPrimedCount >= 2) {
+@@ -5755,28 +4437,22 @@ if (sRingPrimedCount >= 2) {
                                  sys.displayNames = std::move(res.displayNames);
                                  applyRomNameOverrides(sys);   // patch in per-game title overrides (render thread)
                                  const bool romsChanged = (sys.roms != oldRoms);
@@ -35252,7 +35556,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                                  }
                                  // Queue the cache write for the writer thread
                                  // below: the file I/O (mkdir/open/write/fsync
-@@ -5789,12 +4423,15 @@ if (sRingPrimedCount >= 2) {
+@@ -5789,12 +4465,15 @@ if (sRingPrimedCount >= 2) {
                                  if (romsChanged) pendingCacheWrites.emplace_back(sys.id, sys.roms);
                              }
                              sys.scanned = true;
@@ -35269,7 +35573,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  // A user-triggered rescan also clears out Recently Played rows whose ROM is gone.
                  // Done here, once the fresh scan results have been applied, so the recents match
                  // the library the user is now looking at. Only the explicit Rescan Games action
-@@ -5810,16 +4447,22 @@ if (sRingPrimedCount >= 2) {
+@@ -5810,16 +4489,22 @@ if (sRingPrimedCount >= 2) {
                  // results that passed the accept guards above.
                  if (!pendingCacheWrites.empty()) {
                      std::thread([writes = std::move(pendingCacheWrites)]() {
@@ -35300,7 +35604,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                          }
                      }).detach();
                      pendingCacheWrites.clear();
-@@ -5830,6 +4473,13 @@ if (sRingPrimedCount >= 2) {
+@@ -5830,6 +4515,13 @@ if (sRingPrimedCount >= 2) {
                  // the media drains below) because a scrape runs while the user is
                  // deep in the Settings submenu with the progress modal up.
                  scraperDrainResults();
@@ -35314,7 +35618,7 @@ index dcd7bbaf475..1b065ae80ed 100644
  
                  // IPTV: rebuild the open channel-groups screen when the background fetch/
                  // parse finishes. Must run every frame (not only at the settled XMB root)
-@@ -5854,13 +4504,21 @@ if (sRingPrimedCount >= 2) {
+@@ -5854,13 +4546,21 @@ if (sRingPrimedCount >= 2) {
                      // !mSetupWizardActive: never walk the ROM tree during setup (competes with
                      // setup.sh extraction I/O). Already unreachable in setup because the initial
                      // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
@@ -35338,7 +35642,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  // Deferred Game-column refreshes, applied only at the settled
                  // XMB root (never mid-navigation, mid-animation or with UI on
                  // top, so the user's position is preserved):
-@@ -5890,7 +4548,8 @@ if (sRingPrimedCount >= 2) {
+@@ -5890,7 +4590,8 @@ if (sRingPrimedCount >= 2) {
                  if (mPs3Xmb && mPs3Stack.empty()
                      && !mVidActive && !mMpActive && !mPvActive
                      && !mPs3DlgActive && !mOskActive && !mPs3WizActive
@@ -35348,7 +35652,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      && animSettledOrNonXmbTheme) {
                      // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                      // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
-@@ -5898,21 +4557,18 @@ if (sRingPrimedCount >= 2) {
+@@ -5898,21 +4599,18 @@ if (sRingPrimedCount >= 2) {
                      // extraction for the scarce MemAvailable and the slow SD I/O. finishSetupWizard() already
                      // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                      // so all content is discovered/loaded then instead of during the memory-critical window.
@@ -35380,7 +35684,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      }
                      // Home category order/visibility: reload nano_categories.json
                      // if the OTHER nano process (overlay vs DRM home) edited it, so
-@@ -5923,50 +4579,62 @@ if (sRingPrimedCount >= 2) {
+@@ -5923,50 +4621,62 @@ if (sRingPrimedCount >= 2) {
                          mCatOrderCfgStamp = catOrderConfigStamp();
                          mPs3CatsStale = true;
                      }
@@ -35465,7 +35769,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                      }
                  }
              }
-@@ -5991,11 +4659,41 @@ if (sRingPrimedCount >= 2) {
+@@ -5991,11 +4701,41 @@ if (sRingPrimedCount >= 2) {
      // We only do this when mExitRequested is set -- that way the
      // bootanim.exit "die quietly" path at the start of threadLoop also
      // exits cleanly without disturbing DRM state.
@@ -35507,7 +35811,7 @@ index dcd7bbaf475..1b065ae80ed 100644
          drmStop();
          if (!mDrmBootPath) {
              setupSecondaryEglSurfaces();
-@@ -6004,13 +4702,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6004,13 +4744,12 @@ if (sRingPrimedCount >= 2) {
  
      // Only re-apply performance clocks when launching an app (not on bootanim.exit)
      // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
@@ -35526,7 +35830,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      }
  
      // Transition: grab input devices. drop_input was already set in handleSelect()
-@@ -6019,8 +4716,7 @@ if (sRingPrimedCount >= 2) {
+@@ -6019,8 +4758,7 @@ if (sRingPrimedCount >= 2) {
      // ONLY the DRM home grabs here. The resident --overlay instance isolates a running app's
      // input through the framework drop_input prop, NEVER EVIOCGRAB (see openInputDevices /
      // NanoMenuInput.cpp). It also does not exit after a hand-off - it re-raises as the
@@ -35536,7 +35840,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // outlive the hand-off and starve InputReader, leaving the next app (a RetroArch game)
      // with no input until the overlay is restarted. Gate the grab on the DRM-home instance.
      if (!mOverlayMode) {
-@@ -6066,14 +4762,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6066,14 +4804,12 @@ if (sRingPrimedCount >= 2) {
              char launched[PROPERTY_VALUE_MAX] = {};
              for (int wait = 0; wait < 600; wait++) {
                  for (int fd : mInputFds) {
@@ -35555,7 +35859,7 @@ index dcd7bbaf475..1b065ae80ed 100644
                  glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                  glClear(GL_COLOR_BUFFER_BIT);
                  glEnable(GL_BLEND);
-@@ -6102,6 +4796,15 @@ if (sRingPrimedCount >= 2) {
+@@ -6102,6 +4838,15 @@ if (sRingPrimedCount >= 2) {
          }
      }
  
@@ -35571,7 +35875,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
      // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing
      // this cleanup, but by then eglTerminate had already invalidated the
-@@ -6118,6 +4821,7 @@ if (sRingPrimedCount >= 2) {
+@@ -6118,6 +4863,7 @@ if (sRingPrimedCount >= 2) {
      for (size_t i = 0; i < mSecondaryEglSurfaces.size(); i++) {
          eglDestroySurface(mDisplay, mSecondaryEglSurfaces[i]);
      }
@@ -35579,7 +35883,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      mSecondaryEglSurfaces.clear();
      mSecondarySurfaces.clear();
      if (!mSecondaryWallpaperControls.empty()) {
-@@ -6150,6 +4854,9 @@ if (sRingPrimedCount >= 2) {
+@@ -6150,6 +4896,9 @@ if (sRingPrimedCount >= 2) {
      eglDestroySurface(mDisplay, mSurface);
      mFlingerSurface.clear();
      mFlingerSurfaceControl.clear();
@@ -35589,7 +35893,7 @@ index dcd7bbaf475..1b065ae80ed 100644
      eglTerminate(mDisplay);
      eglReleaseThread();
      // Ensure the PSP live-app capture worker is fully out of its binder call before
-@@ -6157,7 +4864,146 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +4906,146 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);
@@ -35737,7 +36041,7 @@ index dcd7bbaf475..1b065ae80ed 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..27b2451b2a9 100644
+index 88e7cae6699..74ffe9206da 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -41654,7 +41958,7 @@ index 88e7cae6699..27b2451b2a9 100644
      // Defer startSetupScript() until the enter-transition into the installing step
      // has fully faded in AND a short grace period has passed, so setup.sh's CPU
      // spike does not stutter the animation or its final presented frame.
-@@ -5424,7 +7988,176 @@ private:
+@@ -5424,7 +7988,177 @@ private:
      int64_t mSetupScriptDoneMs = 0;    // when setup.sh finished (uptime ms); the installing step auto-advances 10 s later
      std::thread mSetupLogThread;
      std::mutex mSetupLogMutex;
@@ -41801,6 +42105,7 @@ index 88e7cae6699..27b2451b2a9 100644
 +    int mEmuMoveLockFd = -1;       // a move of emulator files holds it (kEmuMoveLock) until it ends
 +    std::atomic<int> mEmuSyncRestored{0};   // files the syncs brought into apps (setup's page)
 +    std::string mEmuSdCard;   // the card this Nano looked at ("" none yet, or out)
++    std::string mEmuSdKey;    // that card by its id and serial (emusync::cardKey): another one has the same path
 +    int64_t mEmuSdCheckMs = 0, mEmuSdSyncMs = 0;
 +    bool mEmuSdAdoptPending = false;
 +    bool mEmuSdAppWins = false;   // the card being adopted takes this device's files
@@ -41808,7 +42113,7 @@ index 88e7cae6699..27b2451b2a9 100644
 +    bool mSdMoveQuiet = false;    // that check's notices only go to the log
 +    bool mSdMoveQuietJob = false; // the move it started: its notices too
 +    bool mEmuSdAdoptStalled = false;   // the adoption waits on a scrape, a BIOS install or setup
-+    std::string mEmuSdAdoptingId;      // the card the adoption's move is for (kEmuSdCardProp once done)
++    std::string mEmuSdAdoptingId;      // the card the adoption's move is for, by its key (kEmuSdCardProp once done)
 +    int mEmuSdLockFd = -1;
 +    // What waits while emulator files move (NanoMoveGate.h; NanoSdMove.cpp). An overlay launch waits
 +    // only for a move that touches it, a game for any; after a game's move (or for the card to
@@ -42122,10 +42427,10 @@ index 00000000000..89a349b1eb6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..12a2cecf6ed
+index 00000000000..fdcd9504818
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1668 @@
+@@ -0,0 +1,1672 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42328,9 +42633,13 @@ index 00000000000..12a2cecf6ed
 +}
 +
 +// The code a chord's setting (FACE_SOUTH ...) has on dev, to compare with padModelCode: by the built-in pad's
-+// model for a slot device, whichever member pressed, because that is how modelCode names the buttons.
++// model for a slot device, whichever member pressed, because that is how modelCode names the buttons (bottom
++// 305, right 304). thimsy-padd's device (Linux) sends codes of its own, bottom 304 and right 305, after Button
++// Remap.
 +int chordCode(const std::string& setting, const bmap::DeviceId& dev, const bmap::GamepadState& gp) {
-+    return bmap::buttonMapEvdev(setting, bmap::padModelFor(dev, padSpecs(), gp));
++    const bmap::PadModel m = bmap::padModelFor(dev, padSpecs(), gp);
++    if (bmap::paddPlayerOf(dev) == 0) return bmap::buttonMapEvdev(setting, m);
++    return nanoabxy::swappedAB(bmap::paddButtonEvdev(setting, m, gp));
 +}
 +
 +const char* trUi(const char* s) { return trDyn(s); }

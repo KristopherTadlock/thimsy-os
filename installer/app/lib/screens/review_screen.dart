@@ -60,14 +60,20 @@ class ReviewScreen extends StatelessWidget {
     final s = context.watch<AppState>();
     final scheme = Theme.of(context).colorScheme;
     final plan = s.plan;
-    Widget row(String k, String v, {Key? key}) => Padding(
+    Widget row(String k, String v, {Key? key, bool path = false}) => Padding(
       key: key,
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(width: 160, child: Text(k)),
-          Expanded(child: SelectableText(v)),
+          Expanded(
+            child: SelectableText(
+              v,
+              textDirection: path ? TextDirection.ltr : null,
+              textAlign: path ? pathAlign(context) : null,
+            ),
+          ),
         ],
       ),
     );
@@ -95,7 +101,12 @@ class ReviewScreen extends StatelessWidget {
           key: const ValueKey('row-connected-as'),
         ),
         row(l.rowProfile, profileName),
-        row(l.rowImage, s.image ?? '—'),
+        row(
+          l.rowImage,
+          s.image ?? '—',
+          key: const ValueKey('row-image'),
+          path: s.image != null,
+        ),
         row(
           l.rowPartitions,
           plan == null ? '—' : partitionsText(l, plan, s.flashMode),

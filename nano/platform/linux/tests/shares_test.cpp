@@ -368,6 +368,43 @@ TEST_F(SharesTest, AnotherShareOfTheSameName) {
     EXPECT_EQ(otherShareNamed("NAS", 2, false), 0);
 }
 
+// Quick Resume's game at boot: a share that is switched on is waited for until it is mounted, one that is
+// off or deleted is not, and a game anywhere else never waits.
+TEST_F(SharesTest, TheShareAGameLiesOn) {
+    const std::string rom = "/mnt/shares/NAS/ROMs/snes/a.sfc";
+    const std::string none = "22 1 0:21 / / rw,relatime - ext4 /dev/root rw\n"
+                             "39 22 0:44 / /mnt/shares rw,nosuid - tmpfs tmpfs rw\n";
+    const std::string nasUp = none + "40 39 0:45 / /mnt/shares/NAS rw,nosuid - cifs //nas/media rw\n";
+    EXPECT_EQ(pathShareIn(rom, none), PathShare::kOff);        // no such share
+    ASSERT_TRUE(saveShare(nas()));
+    EXPECT_EQ(pathShareIn(rom, none), PathShare::kOff);        // there, switched off
+    ASSERT_TRUE(setShareEnabled(1, true));
+    EXPECT_EQ(pathShareIn(rom, none), PathShare::kAwaited);
+    EXPECT_EQ(pathShareIn(rom, nasUp), PathShare::kReady);
+    // Another share, up or not, is not this one, whatever its name begins with.
+    EXPECT_EQ(pathShareIn("/mnt/shares/NAS2/ROMs/snes/a.sfc", nasUp), PathShare::kOff);
+    EXPECT_EQ(pathShareIn(rom, none + "41 39 0:46 / /mnt/shares/NAS2 rw - cifs //nas/b rw\n"), PathShare::kAwaited);
+    for (const char* other : {"/storage/emulated/0/ROMs/snes/a.sfc", "/storage/1234-ABCD/ROMs/snes/a.sfc",
+                              "/data/roms/a.sfc", "/mnt/shares", "/mnt/shares/", ""}) {
+        EXPECT_EQ(pathShareIn(other, none), PathShare::kReady) << other;
+        EXPECT_EQ(pathShare(other), PathShare::kReady) << other;
+    }
+    ASSERT_TRUE(deleteShare(1));
+    EXPECT_EQ(pathShareIn(rom, none), PathShare::kOff);
+}
+
+// The kernel writes the space in a share's name as \040.
+TEST_F(SharesTest, AGameOnAShareWithASpaceInItsName) {
+    ShareConfig c = nas();
+    c.slot = 2;
+    c.name = "Share 2";
+    ASSERT_TRUE(saveShare(c));
+    ASSERT_TRUE(setShareEnabled(2, true));
+    const std::string rom = "/mnt/shares/Share 2/snes/a.sfc";
+    EXPECT_EQ(pathShareIn(rom, ""), PathShare::kAwaited);
+    EXPECT_EQ(pathShareIn(rom, "40 39 0:45 / /mnt/shares/Share\\0402 rw - nfs 1.2.3.4:/e rw\n"), PathShare::kReady);
+}
+
 // A rename or another type: a switched-on share is switched off first and stays off.
 TEST_F(SharesTest, ARenameLeavesTheShareOff) {
     ASSERT_TRUE(saveShare(nas()));

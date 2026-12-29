@@ -469,6 +469,59 @@ void main() {
     expect(key('install-unchecked'), findsNothing);
   });
 
+  // A path that starts with '/' would show that slash at its other end.
+  for (final (language, direction, align) in [
+    ('ar', TextDirection.rtl, TextAlign.right),
+    ('he', TextDirection.rtl, TextAlign.right),
+    ('en', TextDirection.ltr, TextAlign.left),
+  ]) {
+    testWidgets('the image path is drawn left to right ($language)', (
+      tester,
+    ) async {
+      final s = await start(
+        tester,
+        FakeEngine(step: Duration.zero),
+        language: language,
+      );
+      await toBuildStep(tester);
+      await tap(tester, key('start-build'));
+      final image = s.image!;
+      expect(image, startsWith('/'));
+      final built = find.descendant(
+        of: key('build-complete'),
+        matching: find.text(image),
+      );
+      expect(Directionality.of(tester.element(built)), direction);
+      expect(tester.widget<Text>(built).textDirection, TextDirection.ltr);
+      expect(tester.widget<Text>(built).textAlign, align);
+
+      await next(tester);
+      await tap(tester, key('backed-up'));
+      await next(tester);
+      await tap(tester, key('unlock-confirm'));
+      await next(tester);
+      await next(tester);
+      expect(key('install-button'), findsOneWidget);
+      SelectableText row() => tester.widget<SelectableText>(
+        find.descendant(
+          of: key('row-image'),
+          matching: find.byType(SelectableText),
+        ),
+      );
+      expect(row().data, image);
+      expect(row().textDirection, TextDirection.ltr);
+      expect(row().textAlign, align);
+
+      // Without an image the row's dash is like any other text.
+      s.buildRun.reset();
+      s.setDryRun(true);
+      await tester.pumpAndSettle();
+      expect(row().data, '—');
+      expect(row().textDirection, isNull);
+      expect(row().textAlign, isNull);
+    });
+  }
+
   group('C-5 device access on Linux', () {
     testWidgets('Linux: "Allow access to the device" installs the rule', (
       tester,

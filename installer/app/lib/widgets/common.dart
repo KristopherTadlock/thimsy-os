@@ -78,11 +78,21 @@ class StepPage extends StatelessWidget {
   }
 }
 
+/// How a path is aligned. It is drawn left to right in every language, and
+/// stays on the side where the page's text starts (beside its label).
+TextAlign pathAlign(BuildContext context) =>
+    Directionality.of(context) == TextDirection.rtl
+    ? TextAlign.right
+    : TextAlign.left;
+
 /// A coloured information card (info, warning or error).
 class Notice extends StatelessWidget {
   final IconData icon;
   final String title;
   final String? body;
+
+  /// [body] is a path: drawn left to right in every language.
+  final bool bodyIsPath;
   final Color? color;
   final Widget? action;
 
@@ -93,6 +103,7 @@ class Notice extends StatelessWidget {
     required this.icon,
     required this.title,
     this.body,
+    this.bodyIsPath = false,
     this.color,
     this.action,
     this.footer,
@@ -122,7 +133,11 @@ class Notice extends StatelessWidget {
                   Text(title, style: Theme.of(context).textTheme.titleMedium),
                   if (body != null && body!.isNotEmpty) ...[
                     const SizedBox(height: 4),
-                    Text(body!),
+                    Text(
+                      body!,
+                      textDirection: bodyIsPath ? TextDirection.ltr : null,
+                      textAlign: bodyIsPath ? pathAlign(context) : null,
+                    ),
                   ],
                   ?footer,
                   if (action != null) ...[const SizedBox(height: 8), action!],

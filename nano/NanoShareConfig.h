@@ -163,6 +163,18 @@ bool isShareMounted(const std::string& name);
 // The same check on mountinfo text; the kernel writes a space in a path as \040.
 bool mountInfoHasMountPoint(const std::string& mountinfo, const std::string& mountPoint);
 
+// Whether the share a file lies on is there (Quick Resume at boot, before the network is up). From the
+// kernel's mount table and the shares' keys only: never the file or its server.
+enum class PathShare {
+    kReady,     // on no share, or its share is mounted
+    kAwaited,   // its share is switched on and not mounted yet
+    kOff,       // its share is switched off or deleted: it does not come by itself
+};
+PathShare pathShare(const std::string& path);
+
+// The same on mountinfo text.
+PathShare pathShareIn(const std::string& path, const std::string& mountinfo);
+
 // Everything wrong with this share that would stop it mounting, as a short sentence, or "" when it
 // looks complete. Used to explain a greyed-out Enable rather than letting the mount fail silently.
 std::string shareProblem(const ShareConfig& cfg);

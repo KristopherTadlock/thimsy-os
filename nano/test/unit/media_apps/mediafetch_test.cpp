@@ -158,6 +158,25 @@ TEST(MediaFetch, WhatIsAskedForAgain) {
     for (int code : {0, -1, 3, 22, 23, 42, 63, 1, 47}) EXPECT_FALSE(mf::connectionLost(code)) << code;
 }
 
+// "No network connection" is for a list that nothing answered for.
+TEST(MediaFetch, WhatAnswered) {
+    // A station's "ICY 200 OK", and a redirect in a circle.
+    for (int code : {1, 47}) EXPECT_TRUE(mf::somethingAnswered(response(Status::Network, code))) << code;
+    // No name, no connection, a reset, a program that did not start.
+    for (int code : {6, 7, 56, 127, -1}) EXPECT_FALSE(mf::somethingAnswered(response(Status::Network, code))) << code;
+    // The time was up: while a station's stream was coming, or with nothing from the server.
+    Response r = response(Status::Timeout, 28);
+    EXPECT_FALSE(mf::somethingAnswered(r));
+    r.bytes = 480000;
+    EXPECT_TRUE(mf::somethingAnswered(r));
+    r.status = Status::Cancelled;
+    EXPECT_FALSE(mf::somethingAnswered(r));
+    EXPECT_FALSE(mf::somethingAnswered(response(Status::Tls, 60)));
+    for (Status s : {Status::Ok, Status::HttpError, Status::CapReached, Status::BadRequest, Status::Io}) {
+        EXPECT_TRUE(mf::somethingAnswered(response(s, 0)));
+    }
+}
+
 TEST(MediaFetch, UrlResolve) {
     const std::string pl = "https://cdn.example/live/ch1/index.m3u8?token=abc";
     EXPECT_EQ(mf::urlResolve(pl, "http://other.example/a.ts"), "http://other.example/a.ts");
@@ -173,6 +192,7 @@ TEST(MediaFetch, UrlResolve) {
     // File names with a blank or a quote, an address in capitals, and one that is not the web's.
     EXPECT_EQ(mf::urlResolve(pl, "seg 1.ts"), "https://cdn.example/live/ch1/seg%201.ts");
     EXPECT_EQ(mf::urlResolve(pl, "it's.ts"), "https://cdn.example/live/ch1/it%27s.ts");
+    EXPECT_EQ(mf::urlResolve(pl, "it%27s%201.ts"), "https://cdn.example/live/ch1/it%27s%201.ts");   // not twice
     EXPECT_EQ(mf::urlResolve(pl, "HTTP://Other.example/A.ts"), "http://Other.example/A.ts");
     EXPECT_FALSE(nanoseam::http::urlAllowed(mf::urlResolve(pl, "rtmp://other.example/live")));
 }
@@ -208,6 +228,17 @@ TEST(MediaFetch, WhatIsText) {
     EXPECT_FALSE(mf::isText("ICY 200 OK\r\nicy-name:S\r\n\r\n"));   // sound follows
     EXPECT_FALSE(mf::isText(std::string("ID3\x04\0\nhttp://s.example/\n", 24)));
     EXPECT_FALSE(mf::isText("\x7F" "ELF"));
+}
+
+TEST(MediaFetch, AStationThatRefuses) {
+    EXPECT_TRUE(mf::icyRefuses("ICY 401 Service Unavailable\r\n\r\n"));
+    EXPECT_TRUE(mf::icyRefuses("ICY 404 Resource Not Found\r\n"));
+    EXPECT_TRUE(mf::icyRefuses("ICY 503"));
+    EXPECT_FALSE(mf::icyRefuses("ICY 200 OK\r\nicy-name:404\r\n\r\n"));
+    // No code that can be read: played, as before.
+    for (const char* head : {"", "ICY ", "ICY 40", "ICY OK\r\n", "ICY 4040 x", "HTTP/1.0 404 Not Found", "OggS 404"}) {
+        EXPECT_FALSE(mf::icyRefuses(head)) << head;
+    }
 }
 
 TEST(MediaFetch, StationPointers) {
@@ -580,6 +611,8 @@ TEST(MediaFetch, ListChecks) {
     EXPECT_TRUE(mf::listHeadLooksRight("junk #EXTINF:-1,A", false));
     EXPECT_FALSE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", false));
     EXPECT_TRUE(mf::listHeadLooksRight("http://a.example/one\nhttp://b.example/two\n", true));
+    EXPECT_TRUE(mf::listHeadLooksRight("HTTP://a.example/one\nHttps://b.example/two\n", true));
+    EXPECT_FALSE(mf::listHeadLooksRight("HTTP://a.example/one\n", false));
     EXPECT_FALSE(mf::listHeadLooksRight("<html>404 Not Found</html>", true));
 
     compat_test::ScratchDir dir;
