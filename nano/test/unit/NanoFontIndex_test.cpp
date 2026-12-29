@@ -130,7 +130,7 @@ TEST(NanoFontIndex, RunsEndAtAGapAnotherWidthAndTheirLongest) {
     for (uint32_t c = 0; c < 70000; c++) chars.emplace_back(0x10000 + c, 600);
     chars.emplace_back(0x30000, 600);
     chars.emplace_back(0x30001, 601);
-    const std::vector<Run> r = IndexMaker::runsOf(chars);
+    const auto r = IndexMaker::runsOf(chars);   // Run is a member of gtest's Test too
     ASSERT_EQ(r.size(), 4u);
     EXPECT_EQ(r[0].count, 0xFFFF);
     EXPECT_EQ(r[1].first, 0x10000u + 0xFFFF);

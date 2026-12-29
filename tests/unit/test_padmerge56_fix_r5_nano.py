@@ -159,6 +159,7 @@ struct NanoBmapUi {
     std::map<std::pair<int, int>, bmap::PadModel> fdPads;
     std::set<int> swallowUp;
     std::string romPath, gameTitle;
+    struct { int fonts = 0, held = 0; } assets;   // the letters lent to the map's drawing, which is not here
     void startInput() { fdPads.clear(); }   // every pad read again; the sticks and the scrolling are not here
 };
 void bmapLoadAssets(NanoBmapUi*) {}
@@ -181,6 +182,7 @@ bmap::ContextInputs overAppInputs(const std::string&, const BmapPlaces&, std::st
 void browserInputs(bmap::ContextInputs*) {}
 struct NanoMenu {
     std::shared_ptr<NanoBmapUi> mBmap;
+    int mFonts = 0, mFontFiles = 0;
     std::vector<int> mInputFds{3, kFd};
     std::string mOverlayPausedPkg;
     bool mDualPanel = true, mKeyReplaying = false, mAnbernicHeld = true, mOverlayMode = false, mOverlayShown = false;
