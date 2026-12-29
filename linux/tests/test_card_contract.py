@@ -109,6 +109,7 @@ BIOS_DIRS = (r"emulator_config/(?:retroarch/system|joey64/bios|ppsspp/PSP/flash0
 LINUX_MAY_ADD = re.compile(
     r"^(?:ES-DE/nano/(?:format|systems|names|index)\.json$"
     r"|ES-DE/nano/(?:names|index)\.json\.damaged-[0-9-]+$"
+    r"|ES-DE/nano/pack-ins\.txt$"
     r"|ES-DE/settings/es_settings\.xml$"
     r"|ES-DE/custom_systems/es_systems\.xml$"
     r"|emulator_config/card\.json$"
@@ -449,7 +450,7 @@ class Vectors(unittest.TestCase):
         """Files today's code writes on a card that this visit did not need: a card without Nano's files,
         a damaged scrape index or titles file, a game with several discs (NanoDiscs.h), a BIOS install."""
         for rel in ("ES-DE/nano/systems.json", "ES-DE/nano/names.json", "ES-DE/nano/index.json",
-                    "ES-DE/nano/index.json.damaged-20261223-101500",
+                    "ES-DE/nano/index.json.damaged-20261223-101500", "ES-DE/nano/pack-ins.txt",
                     "ES-DE/nano/names.json.damaged-20261223-101500", "ES-DE/settings/es_settings.xml",
                     "ES-DE/custom_systems/es_systems.xml", "ROMs/psx/Game.ldci",
                     "ROMs/psx/Game.nano-disc2.state.auto", "ROMs/psx/Game.nano-prev.state.auto.png",
