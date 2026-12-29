@@ -289,9 +289,20 @@ class CogPatches(unittest.TestCase):
 
     def test_the_patches_with_spdx(self):
         patches = self.patches()
-        self.assertEqual([p.name[:4] for p in patches], ["%04d" % n for n in range(1, 11)])
+        self.assertEqual([p.name[:4] for p in patches], ["%04d" % n for n in range(1, 12)])
         for patch in patches:
             self.assertIn("SPDX-License-Identifier: MIT", patch.read_text())
+
+    def test_webkits_folders_are_cogs_and_its_page_cache_is_small(self):
+        """Patch 0011 (CU-DATA-ROOM-2, -3): the name WebKit's folders get is set before anything of WebKit's is
+        made, and is the one LaunchViews hides from games; the cache model is the one of 20 MB."""
+        text = (PATCH_DIR / "0011-folders.patch").read_text(encoding="utf-8")
+        main = text[text.index("+++ b/launcher/cog.c"):]
+        name = main.index('+    g_set_prgname("cog");')
+        self.assertLess(main.index(" main(int argc, char *argv[])"), name)
+        self.assertLess(name, main.index("     cog_modules_add_directory("))
+        self.assertIn("+    } else {\n", text)
+        self.assertIn("+        webkit_web_context_set_cache_model(web_context, WEBKIT_CACHE_MODEL_DOCUMENT_BROWSER);", text)
 
     def test_the_pointer_and_the_tab_bar_turn_with_the_page(self):
         """Patch 0006's cog_gl_rotate_ndc against the corners Cog's own page quad has at each

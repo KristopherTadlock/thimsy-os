@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Thimsy OS contributors
+"""thimsy-record-start: which pages of which files a start uses up to Nano's menu (development images only;
+docs/linux/DECISIONS.md, CU-BOOT-1S-KERNEL-6).
+
+  thimsy-record-start          records the next start: restart the device after it
+  thimsy-record-start print    after that start, once the menu shows: prints the list
+
+The list goes into the repository as linux/board/<family>/readahead.rec. The next image of the family then
+reads those pages ahead, in that order (board/common/post-image.d/lib/readahead_list.py). It is also in the
+start's logs, /storage/.bootlog/<n>/boot/start-pages.txt. The recorded start is slower than others: do not
+measure it.
+
+How it works: S00devlog finds the order on /storage, switches the kernel's events on for one start and calls
+"thimsy-record-start read" once the menu shows. An event says that a program read some pages of a file, or
+touched one it has mapped, whether it was in memory or not; so the order is the order of use, not that of the
+read-ahead. A touch of a page the kernel holds in a larger piece (a folio) maps the whole piece and is seen
+once, so all of the piece counts.
+
+The list: a "file SIZE MARK PATH" line for each file, numbered from 0, then "NUMBER FIRST COUNT" for each run
+of pages, in the order of first use, no page twice. Only files of the root: those on /storage are the user's.
+Standard library only.
+"""
+import os
+import re
+import struct
+import sys
+import time
+import zlib
+
+R = os.environ.get("THIMSY_ROOT", "")
+ORDER = R + "/storage/.record-start"
+TRACE = R + "/sys/kernel/tracing"
+DEBUG = R + "/sys/kernel/debug"
+OUT = R + "/run/thimsy/boot/start-pages.txt"
+PAGE = 4096
+WAIT_S = 90
+EVENT = re.compile(r" mm_filemap_(fault|get_pages|add_to_page_cache): dev[ =](\d+):(\d+) ino[ =]([0-9a-f]+) "
+                   r"(?:pfn=\S+ )?ofs=(\d+)(?:-(\d+))?(?: order=(\d+))?")
+COUNT = re.compile(r"^# entries-in-buffer/entries-written: (\d+)/(\d+)")
+
+
+def mark(path):
+    """The same as mark() in readahead_list.py, which has the reason."""
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if head[:6] == b"\x7fELF\x02\x01" and len(head) == 64:
+            phoff, shoff = struct.unpack_from("<QQ", head, 0x20)
+            phentsize, phnum, shentsize, shnum = struct.unpack_from("<HHHH", head, 0x36)
+            crc = zlib.crc32(head)
+            for at, size in ((phoff, phentsize * phnum), (shoff, shentsize * shnum)):
+                f.seek(at)
+                crc = zlib.crc32(f.read(size), crc)
+            return "elf-%08x" % crc
+        crc = zlib.crc32(head)
+        for block in iter(lambda: f.read(1 << 20), b""):
+            crc = zlib.crc32(block, crc)
+        return "all-%08x" % crc
+
+
+def uses(lines, device):
+    """[inode, first page, pages] in the order of first use, from the kernel's text. ValueError when the kernel
+    ran out of room, as the start's first pages would be missing."""
+    runs, seen, folios, events = [], set(), {}, 0
+    for line in lines:
+        m = COUNT.match(line)
+        if m and m[1] != m[2]:
+            raise ValueError("the kernel had room for %s of %s events: more in buffer_size_kb (S00devlog)"
+                             % (m[1], m[2]))
+        m = EVENT.search(line)
+        if not m or (int(m[2]), int(m[3])) != device:
+            continue
+        inode, first = int(m[4], 16), int(m[5]) // PAGE
+        if m[1] == "add_to_page_cache":
+            pages = range(first, first + (1 << int(m[7])))
+            folios.update(((inode, p), pages) for p in pages)
+            continue
+        events += 1
+        if m[1] == "fault":
+            pages = folios.get((inode, first), (first,))
+        else:
+            pages = range(first, int(m[6]) // PAGE + 1)
+        for page in pages:
+            if (inode, page) in seen:
+                continue
+            seen.add((inode, page))
+            if runs and runs[-1][0] == inode and sum(runs[-1][1:]) == page:
+                runs[-1][2] += 1
+            else:
+                runs.append([inode, page, 1])
+    if not events:
+        raise ValueError("the kernel noted nothing")
+    return runs
+
+
+def names(inodes, device):
+    """inode -> path below the root, of the regular files on the root's own file system."""
+    found, todo = {}, set(inodes)
+    top = R or "/"
+    for folder, folders, files in os.walk(top):
+        if folder == top and ".start" in folders:
+            folders.remove(".start")            # the image's second names of these very files
+        folders[:] = sorted(d for d in folders if os.lstat(os.path.join(folder, d)).st_dev == device)
+        for name in sorted(files):
+            path = os.path.join(folder, name)
+            try:
+                st = os.lstat(path)
+            except OSError:
+                continue
+            if st.st_ino in todo and st.st_dev == device and os.path.isfile(path) and not os.path.islink(path):
+                todo.discard(st.st_ino)
+                found[st.st_ino] = "/" + os.path.relpath(path, top)
+        if not todo:
+            break
+    return found
+
+
+def text(lines, build):
+    device = os.lstat(R or "/").st_dev
+    runs = uses(lines, (os.major(device), os.minor(device)))
+    found = names((run[0] for run in runs), device)
+    numbers, files, body, total = {}, [], [], 0
+    for inode, first, count in runs:
+        if inode not in found:
+            continue
+        path = R + found[inode]
+        size = os.lstat(path).st_size
+        # A read may ask for more than the file has.
+        count = min(count, -(-size // PAGE) - first)
+        if count < 1:
+            continue
+        if inode not in numbers:
+            numbers[inode] = len(files)
+            files.append("file %d %s %s" % (size, mark(path), found[inode]))
+        body.append("%d %d %d" % (numbers[inode], first, count))
+        total += count
+    head = ["# thimsy start pages 1", "# %s" % build,
+            "# %d KiB of %d files; %d files are not in the root any more"
+            % (total * PAGE // 1024, len(files), len({r[0] for r in runs} - set(found)))]
+    return "\n".join(head + files + body) + "\n"
+
+
+def build_name():
+    """The image's own words for itself, for the person who puts the list into the repository."""
+    props = {}
+    try:
+        with open(R + "/usr/share/thimsy/build.props", encoding="utf-8") as f:
+            props = dict(line.strip().split("=", 1) for line in f if "=" in line and line[0] != "#")
+    except OSError:
+        pass
+    return " ".join(props[k] for k in sorted(props) if k.startswith("ro.thimsy.build.")) or "an unknown image"
+
+
+def main(argv):
+    if argv == ["read"]:
+        try:
+            with open(TRACE + "/trace", encoding="utf-8", errors="replace") as f:
+                out = text(f, build_name())
+        except (OSError, ValueError) as e:
+            print("thimsy-record-start: %s" % e, file=sys.stderr)
+            return 1
+        with open(OUT + ".new", "w", encoding="utf-8") as f:
+            f.write(out)
+        os.rename(OUT + ".new", OUT)
+        return 0
+    if argv == ["print"]:
+        end = time.monotonic() + WAIT_S
+        while not os.path.exists(OUT):
+            if os.path.exists(ORDER):
+                print("Restart the device first: the next start is the one that is recorded.", file=sys.stderr)
+                return 1
+            if time.monotonic() > end:
+                print("This start was not recorded; /run/thimsy/log/record-start.log and boot.log may say why.",
+                      file=sys.stderr)
+                return 1
+            time.sleep(1)
+        with open(OUT, encoding="utf-8") as f:
+            sys.stdout.write(f.read())
+        return 0
+    if argv:
+        print(__doc__, file=sys.stderr)
+        return 64
+    for folder, option in ((TRACE, "FTRACE"), (DEBUG, "DEBUG_FS")):
+        if not os.path.isdir(folder):
+            print("This card's kernel cannot record: CONFIG_%s is off (linux-dev.fragment)." % option, file=sys.stderr)
+            return 1
+    with open(ORDER, "w", encoding="utf-8"):
+        pass
+    os.sync()
+    print("The next start is recorded. Restart the device; once the menu shows, run: thimsy-record-start print")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

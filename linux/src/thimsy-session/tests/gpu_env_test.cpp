@@ -49,3 +49,20 @@ TEST(GpuEnv, RefusesBadDocuments) {
     EXPECT_FALSE(gpuEnvFromJson("{\"env\": [\"GALLIUM_DRIVER=softpipe\"]}", &env, &err));
     EXPECT_NE(err.find("env"), std::string::npos);
 }
+
+// Mesa's shader cache on a small /storage, on a larger one, and with the pack's own value.
+TEST(GpuEnv, TheMesaCacheLimit) {
+    const uint64_t mib = 1024 * 1024;
+    std::vector<std::string> env = {"GALLIUM_DRIVER=panfrost"};
+    addMesaCacheLimit(244 * mib, &env);
+    EXPECT_EQ(env, (std::vector<std::string>{"GALLIUM_DRIVER=panfrost", "MESA_SHADER_CACHE_MAX_SIZE=16M"}));
+    env.clear();
+    addMesaCacheLimit(0, &env);   // not known: the small one
+    EXPECT_EQ(env, (std::vector<std::string>{"MESA_SHADER_CACHE_MAX_SIZE=16M"}));
+    env.clear();
+    addMesaCacheLimit(4000 * mib, &env);
+    EXPECT_EQ(env, (std::vector<std::string>{"MESA_SHADER_CACHE_MAX_SIZE=64M"}));
+    env = {"MESA_SHADER_CACHE_MAX_SIZE=200M"};
+    addMesaCacheLimit(244 * mib, &env);
+    EXPECT_EQ(env, (std::vector<std::string>{"MESA_SHADER_CACHE_MAX_SIZE=200M"}));
+}

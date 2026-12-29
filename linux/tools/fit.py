@@ -67,7 +67,11 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         "bootm_len": 64 * MIB,
         # gpt: a primary GPT torn by a cut-off write (D60firstboot's repartition) makes the
         # kernel read the backup at the card's end, as U-Boot does, instead of finding no
-        # partitions and waiting for root forever (device-safety-1).
+        # partitions and no root (device-safety-1).
+        # rootwait: at most 15 s (U-Boot has just read this kernel from the same card, and a card shows up
+        # in well under one). A root that is never found then ends in a panic, which restarts the device
+        # (CONFIG_PANIC_TIMEOUT, and panic=5 on an update's trial): a new kernel that cannot see the card
+        # uses up its three tries and the old system comes back, where it used to wait for ever.
         # console, vt.global_cursor_default: the kernel writes to the serial port and never to the panel.
         # Without a console= it takes the text screen (tty0) whatever the DT's stdout-path says, and
         # the panel shows that text screen again each time the last program on it ends, between Nano and
@@ -82,9 +86,15 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         # (BOOT-1500). The kernel waits for it before /init, so the touchscreen is there as before; only
         # its event number and those of other input devices may differ, and nothing reads them. Only a driver whose device takes no
         # number a file of ours names may be added here: a sound card, a display or a card slot may not.
-        "bootargs": "init=/init rootfstype=erofs ro rootwait gpt quiet loglevel=3 "
+        # Since BOOT-1S 1.3 the driver is a module that loads after the menu (late-drivers.fragment), and
+        # the word is for the way back only: modprobe ends when the probe has.
+        # init_on_free=0: ROCKNIX's kernel clears memory as it is freed, and so all of it at every start, as
+        # it is first handed to the allocator (BOOT-1S 1.1; the owner, 2026-12-28: "Yes, allow it"). Now it
+        # is cleared as it is given out, before a program or the kernel gets it (init_on_alloc, on in the
+        # kernel's config).
+        "bootargs": "init=/init rootfstype=erofs ro rootwait=15 gpt quiet loglevel=3 "
                     "vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4 "
-                    "driver_async_probe=Goodix-TS",
+                    "driver_async_probe=Goodix-TS init_on_free=0",
         "magic": b"THIMSFIT",
     },
 }

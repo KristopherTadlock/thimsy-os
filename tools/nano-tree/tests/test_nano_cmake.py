@@ -30,12 +30,17 @@ Fork-only, standard library only, Python 3.8 or later; run with
 """
 from __future__ import annotations
 
+import contextlib
 import glob
+import importlib.util
+import io
 import json
 import os
 import re
 import sys
+import tempfile
 import unittest
+import unittest.mock
 from typing import Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 TOOL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -666,7 +671,7 @@ class Sections(Base):
                    "platform/linux/display/DrmBuffersGbm.cpp", "platform/linux/display/EglWraps.cpp",
                    "test/host/headless/main_headless.cpp", "test/host/glstub/glue.c"}
         args = " ".join(a for c in self.cmds for a in c.args)      # code only, comments left out
-        named = set(re.findall(r"[\w/]+\.(?:cpp|c)\b", args))
+        named = set(re.findall(r"[\w/]+\.(?:cpp|c)\b", args.replace("${_lazy_dir}/probe.c", "")))   # it writes that one
         self.assertLessEqual(named, allowed)
         for p in allowed:
             self.assertIn(p, self.text)
@@ -729,7 +734,8 @@ class Targets(Base):
 
     def test_mutually_calling_archives_are_grouped(self):
         groups = [c.args for c in self.cmds if c.name == "nano_link_group"]
-        self.assertIn(["thimsy-nano", "nano_platform_linux", "nano_core"], groups)
+        # nano_compat too: its picture decoder calls platform/linux/lazy's __wrap_ functions.
+        self.assertIn(["thimsy-nano", "nano_platform_linux", "nano_core", "nano_compat"], groups)
         self.assertIn(["nano-headless", "nano_platform_host", "nano_core"], groups)
         self.assertIn(["thimsy-rescue", "nano_platform_linux", "nano_core"], groups)
 
@@ -826,7 +832,69 @@ class LinuxPlatform(Base):
         # every library named unless it is told not to, which only an image build would show.
         self.assertIn('target_link_options(${target} PRIVATE "LINKER:--as-needed")', self.text)
         self.assertEqual(sorted(c.args[0] for c in self.cmds if c.name == "nano_link_only_used"),
-                         ["thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue"])
+                         ["thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue"])
+
+    def lazy_libs(self):
+        return [c.args[1:] for c in self.cmds if c.name == "foreach" and c.args[0] == "_l" and "webpdemux" in c.args][0]
+
+    def test_nano_loads_these_libraries_at_their_first_use(self):
+        # platform/linux/lazy: the functions wrapped are read from the wrappers, for the libraries the build
+        # has; the host tests and LazyLib.cpp's table name the same libraries.
+        spec = importlib.util.spec_from_file_location("lazy_libs", os.path.join(CMAKE_DIR, "lazy_libs.py"))
+        lazy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(lazy)
+        folder = os.path.join(NANO, "platform", "linux", "lazy")
+        files = sorted(n for n in os.listdir(folder) if n.endswith(".cpp"))
+        self.assertEqual(sorted(p for p in self.src["linux"] if p.startswith("platform/linux/lazy/")),
+                         ["platform/linux/lazy/" + n for n in files])
+        found = [f for n in files for f in lazy.functions(_read(os.path.join(folder, n)))]
+        self.assertEqual({lib for lib, _ in found}, set(self.lazy_libs()))
+        names = [fn for _, fn in found]
+        self.assertEqual(len(names), len(set(names)))
+        for lib, fn in (("curl", "curl_easy_setopt"), ("curl", "curl_easy_init"), ("crypto", "SHA1"),
+                        ("archive", "archive_read_new"), ("avcodec", "avcodec_open2"), ("jpeg", "jpeg_std_error")):
+            self.assertIn((lib, fn), found)
+        table = _read(os.path.join(folder, "LazyLib.cpp"))
+        self.assertEqual(sorted(re.findall(r"(?m)^    \{Lib::(\w+), NANO_LAZY_SONAME_", table)), sorted(self.lazy_libs()))
+        mk = _read(os.path.join(NANO, "platform", "linux", "tests", "mk.d", "startup-libs.mk"))
+        self.assertIn("PLAT_LAZY_LIBS := " + ",".join(self.lazy_libs()) + "\n", mk)
+        with self.assertRaises(ValueError):   # a line the reader would pass over silently
+            lazy.functions("NANO_LAZY1(gif, DGifSlurp, 0)\n  NANO_LAZY1( gif, DGifOpen, 0)\n")
+        self.assertEqual(lazy.soname("webp", ["libwebpdemux.so.2", "libwebp.so.7"]), "libwebp.so.7")
+        self.assertIsNone(lazy.soname("webp", ["libwebpdemux.so.2"]))
+
+    def test_the_build_stops_when_nano_loads_one_of_them_at_its_start(self):
+        posts = [c.args for c in self.cmds if c.name == "add_custom_command" and c.args[:2] == ["TARGET", "thimsy-nano"]]
+        self.assertEqual(len(posts), 1)
+        self.assertEqual(posts[0][2], "POST_BUILD")
+        self.assertIn("check", posts[0])
+        self.assertIn("$<TARGET_FILE:thimsy-nano>", posts[0])
+        # What check answers, with a stand-in for objdump.
+        with tempfile.TemporaryDirectory() as d:
+            fake = os.path.join(d, "objdump.py")
+            with open(fake, "w", encoding="utf-8") as f:
+                f.write("import sys\nprint(open(sys.argv[2]).read())\n")
+            spec = importlib.util.spec_from_file_location("lazy_libs", os.path.join(CMAKE_DIR, "lazy_libs.py"))
+            lazy = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(lazy)
+            run = lazy.subprocess.run
+
+            def check(*libs):
+                path = os.path.join(d, "program")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("Dynamic Section:\n" + "".join("  NEEDED               %s\n" % n for n in libs))
+                err = io.StringIO()
+                with unittest.mock.patch.object(lazy.subprocess, "run",
+                                                lambda a, **k: run([sys.executable, fake] + a[1:], **k)), \
+                        contextlib.redirect_stderr(err):
+                    code = lazy.main(["check", "--objdump", "objdump", "--program", path,
+                                      "--libs", ",".join(self.lazy_libs())])
+                return code, err.getvalue()
+            self.assertEqual(check("libpng16.so.16", "libEGL.so.1", "libc.so.6"), (0, ""))
+            code, err = check("libpng16.so.16", "libcurl.so.4", "libc.so.6")
+            self.assertEqual(code, 1)
+            self.assertIn("libcurl.so.4", err)
+            self.assertEqual(check()[0], 1)
 
     def test_the_build_stops_when_the_cpu_quick_menu_loads_a_gpu_library(self):
         check = [c.args for c in self.cmds if c.name == "add_custom_command" and c.args[:2] == ["TARGET", "thimsy-rescue"]]
@@ -915,7 +983,9 @@ class Flags(Base):
         scrape_row = re.search(r"^\| `thimsy-nano-scrape` \|.*$", c2, re.M).group(0)
         self.assertIn("the same wrap", scrape_row)
         wraps = {c.args[0]: c.args[1:] for c in self.cmds if c.name == "nano_wrap"}
-        self.assertEqual(wraps, {"thimsy-nano": ["${NANO_LINUX_WRAPS}"],
+        first = [c.args for c in self.cmds if c.name == "nano_wrap" and c.args[0] == "thimsy-nano"]
+        self.assertEqual(first, [["thimsy-nano", "${NANO_LINUX_WRAPS}"], ["thimsy-nano", "${_lazy_wraps}"]])
+        self.assertEqual(wraps, {"thimsy-nano": ["${_lazy_wraps}"],
                                  "nano-headless": ["${NANO_HEADLESS_WRAPS}"],
                                  "thimsy-nano-scrape": ["${NANO_SHELL_WRAPS}"],
                                  "thimsy-rescue": ["${NANO_SHELL_WRAPS}"],

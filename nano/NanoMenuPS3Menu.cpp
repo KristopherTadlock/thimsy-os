@@ -451,6 +451,7 @@ void NanoMenu::drawIconTexFx(GLuint tex, float x, float y, float w, float h,
                              const float* gradEnd, bool gradHoriz, bool flipH, bool flipV) {
     if (tex == 0) return;
     if (mIconLater.any()) iconTexNow(tex);
+    needProgram(kEsdeFxProgram);
     if (mEsdeFxProgram == 0) {
         drawIconTex(tex, x, y, w, h, r, g, b, a, rot, flipV, 0.0f, 0.0f, 1.0f, 1.0f, flipH);
         return;

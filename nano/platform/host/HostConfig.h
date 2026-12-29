@@ -24,7 +24,7 @@
 //    "run_dir": "/run/thimsy/props",                     the property store's roots (libthimsy)
 //    "log_file": "/run/thimsy/log/nano/nano.log",             "" for stderr only
 //    "display": {"width": 1280, "height": 720, "refresh_hz": 60, "count": 1, "rotation": 0,
-//                "pace": true},
+//                "pace": true, "late_ring": false},
 //    "barrier": false,                                   start with the frame barrier on
 //    "nano_owns_boot_screen": true,                      false: Nano hands the boot over (FakeBoot.h)
 //    "quick_resume_boot": "firmware",                    "linux": Linux's Quick Resume answers at

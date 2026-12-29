@@ -266,6 +266,7 @@ void NanoMenu::renderEffect() {
             n++;
         }
         if (n > 0) {
+            needProgram(kParticleProgram);
             glUseProgram(mParticleProgram);
             glVertexAttribPointer(mParticleLocPosition, 2, GL_FLOAT, GL_FALSE, 0, pVerts);
             glEnableVertexAttribArray(mParticleLocPosition);
@@ -278,6 +279,7 @@ void NanoMenu::renderEffect() {
     } else if (eff >= 11 && eff <= 20) {
         // Fullscreen procedural shader. coordSwap/yFlip/xFlip computed above (shared with eff 21).
         GLfloat verts[] = { -1,-1, 1,-1, 1,1, 1,1, -1,1, -1,-1 };
+        needProgram(kFxProgram);
         glUseProgram(mFxProgram);
         glUniform1f(mFxLocTime, mEffectTime);
         glUniform2f(mFxLocResolution, (float)mWidth, (float)mHeight);
@@ -295,6 +297,7 @@ void NanoMenu::renderEffect() {
         // wallpaper is never blank while the wave assets load.
         // coordSwap/yFlip/xFlip computed above (shared with eff 11-20).
         GLfloat verts[] = { -1,-1, 1,-1, 1,1, 1,1, -1,1, -1,-1 };
+        needProgram(kXmbProgram);
         glUseProgram(mXmbProgram);
         glUniform1f(mXmbLocTime, mEffectTime);
         glUniform2f(mXmbLocResolution, (float)mWidth, (float)mHeight);

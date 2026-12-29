@@ -96,6 +96,7 @@ namespace {
 using jack::JackState;
 
 constexpr int kPollTimer = 1;
+constexpr int kFirstTimer = 2;
 
 class JackModule : public Module {
  public:
@@ -110,18 +111,20 @@ class JackModule : public Module {
             .watch(jack::kKeyMultiVolume);
     }
 
+    // The modules start before Nano, and the look at every input node takes a while (BOOT-1S 1.5: about 25 ms on
+    // an ARC-D) for a key nothing reads before there is sound: the loop's first round does it, with Nano running.
     bool start(Context& ctx) override {
-        scanExtcon(ctx);
-        scanSwitches(ctx);
-        ctx.log(sources());
-        publish(ctx, "the session started");
-        schedule(ctx);
+        ctx.setTimerIn(kFirstTimer, 0);
         return true;
     }
 
-    void stop(Context& ctx) override { ctx.cancelTimer(kPollTimer); }
+    void stop(Context& ctx) override {
+        ctx.cancelTimer(kFirstTimer);
+        ctx.cancelTimer(kPollTimer);
+    }
 
     void onUevent(Context& ctx, const Uevent& ev) override {
+        if (ctx.timerSet(kFirstTimer)) return;   // the first look sees it
         if (ev.subsystem == "input") {
             // A node added or removed (a headset's own input device, a pad): look again.
             if (ev.action == "change") return;
@@ -145,6 +148,14 @@ class JackModule : public Module {
     }
 
     void onTimer(Context& ctx, int id) override {
+        if (id == kFirstTimer) {
+            scanExtcon(ctx);
+            scanSwitches(ctx);
+            ctx.log(sources());
+            publish(ctx, "the session started");
+            schedule(ctx);
+            return;
+        }
         if (id != kPollTimer) return;
         publish(ctx, "the poll");
         schedule(ctx);

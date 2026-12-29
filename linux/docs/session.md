@@ -169,11 +169,11 @@ listed under System modules.
 | `sys.gammaos.ota.package` | Nano | The update file System Update chose (empty when its path is longer than a key holds; the `update` request then reads `/run/thimsy/update/source`). |
 | `sys.thimsy.update.state` | Nano (`queued`), then `thimsy-update` and the Update module | `queued`, `checking`, `writing`, `verifying`, `ready` (the next boot tries the update), `committing`, or `failed:<reason>` (`linux/docs/update.md` lists the reasons; `crashed` when `thimsy-update` died without writing one). Nano's Preparing screen reads it. |
 | `sys.thimsy.update.progress` | `thimsy-update` | `0` to `100` over writing and reading back, written when the percentage changes. |
-| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot reached Nano's first frame, `rolled-back:<version>` after one that never did; unset otherwise. |
+| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` after one that never was; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
-| `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start, and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
+| `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start and the drivers that load after the menu are in (`late-modules-done`), and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
 | `sys.thimsy.boot.cards_sent` | D10cards | `1` once it has had the kernel announce every drive that was in at boot. |
 | `sys.thimsy.boot.drives_scanned` | session | `1` once the drives that were in are in `/run/thimsy/volumes.json`: after `cards_sent` when the boot card has its games drive, else with `deferred_done` (above). `0` from the session's start until then. |
@@ -203,11 +203,12 @@ listed under System modules.
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17); cleared as a session starts. With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
 | `persist.thimsy.qr.closed` | session (Launch) | `saved` when RetroArch wrote its state at a power off or restart (the stage's `closed <step> saved`, for a launch whose `sys.thimsy.launch.autosave` is `1` while Quick Resume is on), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4, CU-AUTOSAVE-OFF-2). An older image's `graceful` resumes nothing. Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
 | `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
+| `sys.thimsy.storage.write_failed` | Nano (nanocompat's `setProperty`) | `1` when a `persist.*` key could not be written. The StorageRoom module gives the `storage_full` notice and clears it (CU-DATA-ROOM-6). |
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`, or what the home could not hand over, before its `launch:failed`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
 | `sys.thimsy.launch.picture` | session (Launch), cleared by Nano's Linux Display | `1` once a launch is over: what is on the screen (the launcher's last picture, or "Starting..." of a launch that failed) is for the Nano that comes, which goes on from it. Unset, Nano starts from a black screen and turns off what an earlier program left on a plane over its own (CU-ARCD-19). |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when a power off saves the launch starting now (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`: with `1` the power off closes it with `close save` instead of `close`. Read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). RetroArch's own Auto Save State is not involved (CU-AUTOSAVE-OFF-1). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
-| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile` and CardNotice's `wrong_table`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
+| `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice, StorageRoom and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile`, CardNotice's `wrong_table` and StorageRoom's `storage_low` and `storage_full`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
 | `persist.thimsy.sound.charging`, `persist.thimsy.sound.lock` | Nano (Settings > Sound Settings, `settings.d/sounds.inc`) | Charging Sounds and Screen Lock Sounds; `0` is off, anything else (unset included) on. Read by the Sounds module when it would play (Modules). The lock key is read only behind the `lock-sounds` marker, which is not installed: Android's Nano mode plays no lock sounds (CU-PARITY-12-2). |
 | `persist.gammaos.display.audio` | Nano (External Display > Audio Output) | `monitor` (the default) or `speakers`: read at each Nano start to choose Nano's sound card, and by the `AudioCard` module on each change (Sound card, below). |
 | `persist.gammaos.display.mode` | Nano (External Display's Docked, Dual Screen, Mirror rows) | `docked` (unset, or any value but `dual` and `mirror`), `dual` or `mirror`: the session docks Nano on a monitor only for docked (Docked output, below). |
@@ -245,7 +246,9 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    family directory) and the boot disk from `/run/thimsy/bootdisk`, which `S00base` wrote. Reads the
    GPU pack's `/usr/share/thimsy/gpu.json` (`thimsy-gpu-pack`): its `"env"` object (for the swrast
    pack `GALLIUM_DRIVER=softpipe` and `LIBGL_ALWAYS_SOFTWARE=1`) is added to Nano's environment, to
-   every game's, and to the stage's, which its overlay inherits (CU-FIRST-BOOT-3).
+   every game's, and to the stage's, which its overlay inherits (CU-FIRST-BOOT-3). With it goes
+   `MESA_SHADER_CACHE_MAX_SIZE`, `64M`, or `16M` when `/storage` is under 1 GiB (Mesa's own limit is
+   1 GB for each cache folder); the pack's or a definition's own value wins (CU-DATA-ROOM-5).
    Entries whose name is not a shell variable name or whose value is not a string are left out and
    logged; no file, or a bad one, means no GPU environment. Nano's environment also gets
    `ALSA_CARD`: the card `/etc/alsa/conf.d/10-thimsy-default.conf`'s `default` (plug over a dmix) and its control use (`/etc/asound.conf` until CU-REG-BUILD), so
@@ -279,10 +282,11 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
-   (`thimsy-session: nano started` in the kernel log). Nano's output goes to
+   (`thimsy-session: nano started` in the kernel log). Before that it waits for the GPU's driver while
+   `S03modules` still loads it, 3 s at most (`init.md`, "Modules"). Nano's output goes to
    `/run/thimsy/log/nano/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
    step 2, and Nano starts when the charge screen ends (Charge screen, below).
-4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
+4. Starts `thimsy-padd` if `S01padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
 5. Listens for uevents (only `block`, `input`, the node policy's subsystems and the subsystems its
    modules declared; the rest are dropped as they are read), applies the node policy once more (a
@@ -1575,6 +1579,15 @@ The home shows that notice though it finds it at its first look (as `launch_fail
 `nanoprompt::shownAtStart`), so a slow start, or a Nano that ends before the look, does not lose it. A
 session that starts again after Nano's first frame does not repeat it. Written, uncompiled.
 
+**Internal storage that runs out of room (StorageRoom; CU-DATA-ROOM-6).** At the session's start, every
+60 s and 5 s after a launch ended, `statvfs` on `/storage`. Less free than 5 %, at most 500 MB and at least
+16 MiB: the `storage_low` notice. 1 MiB or less, or a setting that could not be saved
+(`sys.thimsy.storage.write_failed`): `storage_full`. Free is `f_bavail`, what games and apps can take. Each is
+given once, and again only after one and a half times the low limit was free in between; what was given is in
+`/run/thimsy/session/storage-room-told`. While a game runs nothing is said; the look after its end says it.
+Nothing on a boot whose `/storage` is a tmpfs. On a full disk `toast.json` cannot be made anew, so
+`writeNanoNotice` then writes into the one that is there.
+
 **A card that shows nothing because of its partition table (CardNotice).** The kernel can show the
 partitions of an earlier use of a card (an old GPT behind another system's MBR image); the session mounts
 none of them (REFACTORING-197). `volumes.json` names such a disk in `wrong_table`: at least one of its
@@ -1723,13 +1736,18 @@ uncompiled (OA-36).
   `sys.thimsy.update.state=checking`; `thimsy-update` writes the rest. A child that exits without
   `ready` or a `failed:` state of its own leaves `failed:crashed`.
 - **A doze while it writes:** its doze reason is "a system update is being written", so a sleep
-  turns the screen off and keeps writing.
+  turns the screen off and keeps writing. The settle or commit below holds a sleep the same way
+  ("a system update is being settled").
 - **Once the menu shows** (`sys.thimsy.nano.menu_shown`), once per session (also when the session
-  starts again after it), and never without it: on a trial
-  boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) `thimsy-update commit`
-  makes the new system the card's; on any other boot `thimsy-update settle` clears a trial that
-  failed or never started and writes `sys.thimsy.update.result`. While either runs, `update` is
-  refused with `failed:busy`.
+  starts again after it), and never without it: on a boot that is no trial `thimsy-update settle`
+  clears a trial that failed or never started and writes `sys.thimsy.update.result`. On a trial
+  boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) the module looks once a
+  second for the marks of rcD (`deferred-done`) and of the late drivers (`late-modules-done`, when there
+  is a `late-modules`), lets 10 s more pass, and only then `thimsy-update commit` makes the new
+  system the card's. While either runs, `update` is refused with `failed:busy`.
+- **A power-off or reboot** that begins after those marks commits at once and waits for it (at most
+  10 s; `Module::beforeShutdown` and `holdsShutdown`, which `Session::power` asks). Before the marks
+  the trial stays one, and so does it at the 12 s hold's forced power-off.
 - **Refusals write a reason.** A path that is not an update file under `/storage`, or a missing
   file, writes `failed:nofile`, so Nano's Preparing screen says so at once instead of waiting out
   its 20 s `queued` timeout. Only a request while an apply runs leaves the state alone.
@@ -2173,7 +2191,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/wrong-table-told` | the disks CardNotice has told of, a line each: a respawned session does not tell again |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |
-| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage, CardNotice and Launch modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
+| `/storage/.config/thimsy/data/system/nano_prompt/toast.json` | the Battery, VolatileStorage, CardNotice, StorageRoom and Launch modules' notices for Nano's banner (`sys.gammaos.prompt.toast`) |
 | `/usr/share/thimsy/sounds/charging.wav` | read: the Sounds module's charging sound (AOSP `android-15.0.0_r1`, `ATTRIBUTION.md` there; parity-12), not while the charge screen shows (CU-PARITY-12-4). No `lock.wav` or `unlock.wav` ships (CU-PARITY-12-2) |
 | `/storage/.factory-reset` | written by the FactoryReset module before its reboot; `S00base` erases the settings and removes it (System modules) |
 | `/storage/.config/thimsy/root/swapfile`, `root/swapfile.mb` | Virtual Memory's swap file and the size `D15swap` made it |

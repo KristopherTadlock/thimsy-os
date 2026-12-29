@@ -1,0 +1,85 @@
+#!/bin/sh
+# D12drivers: the drivers Nano's menu does not need, after it (BOOT-1S 1.3).
+# SPDX-License-Identifier: MIT
+#
+# The touchscreen's, Wi-Fi's and Bluetooth's modules of ro.thimsy.modules
+# (device.json's "modules"; lib.sh's thimsy_module_kind), which S03modules left.
+# In the background, in one fixed order:
+#   1. the touchscreen;
+#   2. the power sequence of the Wi-Fi chip's slot. It switches on the chip's
+#      32 kHz clock too, which the Bluetooth half needs, and the kernel looks for
+#      the chip only once it is there: that slot waits, the other card slots and
+#      the eMMC do not;
+#   3. until the chip is found, at most THIMSY_SDIO_WAIT_S seconds;
+#   4. the Wi-Fi driver, then the Bluetooth driver;
+#   5. the mark boot/late-modules-done, whatever failed: rcD, D30net and
+#      D35bluetooth wait for it, and an update on trial is kept only after it.
+#      A driver that hangs leaves no mark, and one that brings the system down
+#      after the menu makes the trial fail (docs/update.md).
+# A module that is built into the kernel after all is no error (modprobe).
+#
+# They load at the lowest priority (thimsy-readahead --run; BOOT-1500) until
+# something waits for them (boot/late-modules-wanted), which rcD does before
+# D30net: a game that already runs then must not keep Bluetooth off.
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+TAG=D12drivers
+
+# load NAME...: each module; a failure is said and the next one tried.
+load() {
+	for m in "$@"; do
+		if command -v "$READAHEAD" > /dev/null 2>&1; then
+			"$READAHEAD" --run "$R/run/thimsy/boot/late-modules-wanted" "$MODPROBE" "$m"
+		else
+			"$MODPROBE" "$m"
+		fi || thimsy_warn $TAG "modprobe $m failed"
+	done
+}
+
+# wait_for_chip: until the SDIO bus has a device (a memory card is never on it).
+wait_for_chip() {
+	i=0
+	while [ "$i" -lt $((THIMSY_SDIO_WAIT_S * 10)) ]; do
+		for d in "$R"/sys/bus/sdio/devices/*; do
+			[ -e "$d" ] && return 0
+		done
+		sleep 0.1 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	thimsy_warn $TAG "no Wi-Fi chip $THIMSY_SDIO_WAIT_S s after its power sequence"
+}
+
+case ${1:-start} in
+start)
+	mods=
+	if [ -r "$R/run/thimsy/props/ro/ro.thimsy.modules" ]; then
+		read -r mods < "$R/run/thimsy/props/ro/ro.thimsy.modules" || :
+	fi
+	touch= power= wifi= bluetooth=
+	for m in $mods; do
+		thimsy_module_kind "$m"
+		case $KIND_OUT in
+		touch) touch="$touch $m" ;;
+		power) power="$power $m" ;;
+		wifi) wifi="$wifi $m" ;;
+		bluetooth) bluetooth="$bluetooth $m" ;;
+		esac
+	done
+	[ -n "$touch$power$wifi$bluetooth" ] || exit 0
+	{
+		load $touch
+		load $power
+		if [ -n "$power" ] && [ -n "$wifi$bluetooth" ]; then
+			wait_for_chip
+		fi
+		load $wifi
+		load $bluetooth
+		thimsy_mark late-modules-done
+	} < /dev/null >> "$R/run/thimsy/log/modules.log" 2>&1 &
+	;;
+stop) ;;
+*)
+	echo "usage: $0 start|stop" >&2
+	exit 2
+	;;
+esac

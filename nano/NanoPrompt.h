@@ -87,7 +87,8 @@ struct Banner {
 // thimsy-session writes launch_failed as it starts the home again after a switch whose next game never
 // started, storage_volatile before the boot's first Nano, when internal storage did not mount, and
 // wrong_table when a card or drive shows nothing because of its partition table: one that is in at boot is
-// found about when the home first looks.
+// found about when the home first looks. storage_low and storage_full (internal storage has little or no
+// room left) may be found before the boot's first Nano, or as a game has just ended.
 // kToastStartProp holds the generation of the last one shown, so a later start does not say it again.
 constexpr const char* kLaunchFailedKey = "launch_failed";
 constexpr const char* kStorageVolatileKey = "storage_volatile";
@@ -97,6 +98,8 @@ constexpr const char* kWrongTableKey = "wrong_table";
 constexpr const char* kFilesOnDeviceKey = "files_on_device";
 constexpr const char* kFilesCardFullKey = "files_card_full";
 constexpr const char* kFilesTwoCopiesKey = "files_two_copies";
+constexpr const char* kStorageLowKey = "storage_low";
+constexpr const char* kStorageFullKey = "storage_full";
 constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
 // What they say, with a %s for the emulator's name (the notice's argument); nullptr for any other notice. In
 // ps3xmb/i18n as these literals.
@@ -107,7 +110,8 @@ inline const char* cardFilesText(const Banner& b) {
     return nullptr;
 }
 inline bool startNotice(const Banner& b) {
-    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey || cardFilesText(b));
+    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey ||
+                        b.key == kStorageLowKey || b.key == kStorageFullKey || cardFilesText(b));
 }
 // Whether a banner found at the first look is shown: only those notices, by the home, once. Anything else
 // there is from before.

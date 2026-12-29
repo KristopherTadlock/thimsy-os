@@ -10,7 +10,7 @@
 // settings and state (/storage/.config: Thimsy's settings, Wi-Fi networks, Bluetooth pairings, SSH,
 // Nano's state, RetroArch's configuration; and /storage/emulated/0, Android's internal storage)
 // and keeps the games drive, as Android's reset erases userdata and keeps the microSD card. The
-// first-boot tree and the default settings are then made again (S00base, S01props). The flag is
+// first-boot tree and the default settings are then made again (S00base, S02props). The flag is
 // removed last, so a power cut during the erase erases again at the next boot; it is removed after one
 // full pass even when a name could not be erased, and S00base drops an order it does not know, so no
 // order waits for a later boot (CU-FIRST-IMAGE-4).

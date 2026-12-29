@@ -685,6 +685,18 @@ TEST(Prompt, TheCardNoticeOfABootIsShownAtTheHomesFirstLook) {
     EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
 }
 
+// Internal storage that runs out may be found before the first home, or as a game ends.
+TEST(Prompt, TheStorageRoomNoticesAreShownAtTheHomesFirstLook) {
+    for (const char* key : {kStorageLowKey, kStorageFullKey}) {
+        Banner b;
+        ASSERT_EQ(parseToast(std::string("{\"v\":1,\"gen\":4,\"kind\":\"notice\",\"key\":\"") + key +
+                             "\",\"arg\":\"\",\"duration_ms\":10000}", 4, &b), ParseResult::Ok);
+        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "3"));
+        EXPECT_FALSE(shownAtStart(b, false, "4"));   // shown by the last start
+        EXPECT_FALSE(shownAtStart(b, true, ""));     // the overlay is not the home
+    }
+}
+
 // A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time
 // counts from its opening. Its first frame starts the time anew.
 TEST(Prompt, OneThatIsNeverShownExpiresToo) {

@@ -75,6 +75,35 @@ TEST(Wlan, ADriverThatLoadsSlowlyIsNeverNone) {
     EXPECT_EQ(wifi(rig), "1");
 }
 
+// BOOT-1S 1.3: the slot of the built-in chip gets its power after the menu, and a first start's menu
+// may come long after the session.
+TEST(Wlan, NothingIsSaidWhileTheLateDriversAreStillToCome) {
+    Rig rig;
+    ASSERT_TRUE(rig.svc.write("/run/thimsy/boot/late-modules", "2.1\n"));
+    rig.start(makeWlanModule());
+    rig.advance(wlan::kSettleMs * 6);
+    EXPECT_EQ(wifi(rig), "");
+    ASSERT_TRUE(rig.svc.write("/sys/bus/sdio/devices/mmc2:0001:1/class", "0x07\n"));   // its power is on
+    plugIn(rig);
+    EXPECT_EQ(wifi(rig), "1");
+    ASSERT_TRUE(rig.svc.write("/run/thimsy/boot/late-modules-done", "70.0\n"));
+    // Built in, so a driver that crashes later hides nothing.
+    pull(rig);
+    rig.advance(wlan::kSettleMs * 3);
+    EXPECT_EQ(wifi(rig), "1");
+}
+
+TEST(Wlan, WithTheLateDriversInAndNoWifiItSaysNone) {
+    Rig rig;
+    ASSERT_TRUE(rig.svc.write("/run/thimsy/boot/late-modules", "2.1\n"));
+    rig.start(makeWlanModule());
+    rig.advance(wlan::kSettleMs + 1);
+    ASSERT_TRUE(rig.svc.write("/run/thimsy/boot/late-modules-done", "14.0\n"));
+    EXPECT_EQ(wifi(rig), "");
+    rig.advance(wlan::kSettleMs);
+    EXPECT_EQ(wifi(rig), "0");
+}
+
 TEST(Wlan, ABuiltInChipWithoutItsDriverIsWifi) {
     Rig rig;
     ASSERT_TRUE(rig.svc.write("/sys/bus/sdio/devices/mmc2:0001:1/class", "0x07\n"));

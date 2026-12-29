@@ -186,7 +186,7 @@ What the review of the linux-next stack fixed was built and tested on the host o
 
 Round 2 (2026-12-14):
 
-- [ ] The store's lock device check (Phase 0, any device; CU-REVIEW-26): `sysctl fs.protected_regular` reads 2. After a boot `ls -l /storage/.config/thimsy/persist.lock` shows root:nano 0660 and `persist.props` nano's, 0600. As root, `thimsy-prop set` of a `persist.` test key succeeds and the key is there after a reboot; S01props' defaults and the saved volume and brightness are applied at boot (no failed write in the boot log); a change made in Nano's settings is saved too. With a link or a FIFO put at `persist.props` as nano, the next boot removes it with a warning and does not hang.
+- [ ] The store's lock device check (Phase 0, any device; CU-REVIEW-26): `sysctl fs.protected_regular` reads 2. After a boot `ls -l /storage/.config/thimsy/persist.lock` shows root:nano 0660 and `persist.props` nano's, 0600. As root, `thimsy-prop set` of a `persist.` test key succeeds and the key is there after a reboot; S02props' defaults and the saved volume and brightness are applied at boot (no failed write in the boot log); a change made in Nano's settings is saved too. With a link or a FIFO put at `persist.props` as nano, the next boot removes it with a warning and does not hang.
 - [ ] The first-boot tree and index on BusyBox device check (Phase 0, a fresh card with pack-in games, and a card from an older image; CU-REVIEW-28): after the first boot `/data/system/nano_scrape/index.json` is nano's, a regular file, and names `/storage/<serial>` with the serial `blkid` gives the games partition; no `.thimsy-nano-index.tmp` is left in `/storage/.config`. BusyBox's `cd -P` and `ln -n` do there what dash and coreutils did in the host test. On the older card, with a link left as nano where `data/local/tmp` was, the boot logs the skip and the link's target keeps its mode. Pull the power during the first boot's format, once: the next boot formats again and the index names the new serial. Pull it again on another fresh card just after the retype (the boot log's `retyping entry 6 basic data`, before `Nano's box art index lists`): `/storage/.config/.thimsy-packin-index.pending` is there naming the serial, and the next boot writes the index naming `/storage/<serial>`, removes the marker and formats nothing (CU-W40-D9b-2).
 - [ ] Nano's requests after a padd request device check (Phase 0, any device; CU-REVIEW-29): after a boot, change the brightness in Nano, press a button whose action is Run Shell Command, then launch a game: the game starts. The same with the game quit by the pad's quit chord before the next launch, and with a sleep as the next request.
 - [ ] A drive that is read-only for nano over MTP device check (Phase 0, on the ARC-D with an ext4 drive whose ownership is `needs_decision`; CU-REVIEW-31; after the file transfer check above): the PC lists the drive, can copy a file from it, and is refused a write and a delete. Its slot under `/run/thimsy/mtp` is mounted read-only (`grep mtp /proc/mounts`) and `/run/thimsy/usb/umtprd.conf` has `ro,removable` in its storage line; umtprd starts with that line and lists the drive. After Take Ownership and a replug the PC can write.
@@ -742,7 +742,7 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 ### Web browser (parity item 18, CU-BROWSER): Nano's, padd's and the session's side host-tested; Cog and WPE WebKit not built; no device yet
 
 - [ ] The first Buildroot build of `features/web-browser.fragment` (`thimsy-wpewebkit`, `libwpe`, `wpebackend-fdo`, `cog` and their dependencies): it builds on every tier, and the package hashes match the downloads.
-- [ ] The ten Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
+- [ ] The eleven Cog patches (`linux/gpl/patches/thimsy-cog/0.18.5`) apply to the pinned Cog and compile, and the WPE input-method calls 0002 uses are the ones the pinned WebKit has.
 - [ ] The root's size with the browser, recorded in `docs/linux/firmware-sizes.md`, fits the 1 GiB EROFS slot. If it does not, the design's build without multimedia is used and recorded in PARITY.md.
 - [ ] The design's device checks 1 to 14 (`docs/linux/design/parity-18-web-browser.md`, "Testing"), on the ARC-D and the ARC-S.
 - [ ] Sound (CU-IMAGE-MEDIA-2, the design's check 14): a page that loads its sounds with WebAudio's `decodeAudioData` gets past loading and plays them; an Opus-only stream has sound; MP3 with an ID3 tag, Ogg, Opus and FLAC links play; an internet radio stream plays; the launch's log has no "GStreamer element ... not found". Memory with the longer plugin list goes into check 6's numbers.
@@ -954,6 +954,24 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] `echo c > /proc/sysrq-trigger`: the panic is on the serial port, the device restarts after 5 s, and the next start has it in `/storage/.bootlog/<n>/crash`.
 - [ ] `cat /sys/class/block/mmcblk*/force_ro`: 1 for the eMMC, 0 for the card.
 - [ ] After setup, the home says "Scanning for games..." and then shows the first system by itself, without a button press (CU-FIRST-BOOT-19).
+
+### Nano's own work before its first picture (CU-BOOT-1S-NANO): host-tested, device checks in TODO.md
+
+- [x] `NanoStartupWork_test`, `NanoRomFolders_test`, `NanoGlyphPack_test`, `linux/tests/test_nano_late_programs.py`.
+- [x] One screen buffer, the first picture, then the ring: `NanoDrmRing_test` (no slot drawn while a screen shows it, each late buffer failing in turn), `drm_host_test`. `boot_home_late_ring.jsonl` plays the real render loop with it (tests/run.sh scenarios; played on the PC on 2026-12-28 with the other 49, all passed).
+- [x] Libraries at their first use: `lazylibs_test` (every use, each library missing in turn, none at the start, all in the background), and `http_test`, `archiverar_test`, `media_test` linked through the same wrappers; `test_nano_cmake`, `test_packages`.
+
+### Room on the data partition (CU-DATA-ROOM-1 to -8): host-tested, no image built, device checks owed
+
+- [x] `test_cog_start` (what sites stored is moved once, cookies stay, kept pages go), `test_cog_patches`, `test_launch_views`, `test_rcs`, `test_post_image`, `test_packages`, `test_layout`, `test_gpt_check`, `test_card_image`, `test_defconfig`; thimsy-session's unit and end-to-end tests. Cog's two changed files compiled against the image build's headers (syntax only).
+- [ ] A build of Cog with patch 0011, and an image.
+- [ ] 1. RG ARC-D, a new card: `df -h /storage` says about 236 MB and the games drive starts where it did. `dumpe2fs -h` on data: about 3 % reserved.
+- [ ] 2. Fill `/storage` as a game's user (`dd`): on return to Nano the notice comes once, a setting is still saved and is there after a restart (a new card). On a card in use: "Internal storage is full." comes, and the old settings are whole.
+- [ ] 3. The browser on a card where it was used before: signed-in sites are still signed in, a site that stores data (a web app's settings) still has it, and `/storage/.cache/wpe` and `/storage/.local/share/wpe` are gone.
+- [ ] 4. After half an hour of browsing: `du -sh /storage/.cache/cog/WebKitCache` is about 20 MB, and no folder called `wpe` came back.
+- [ ] 5. Going from page to page and back on a news site and a video site is as quick as before (less is kept in memory).
+- [ ] 6. From a port's or game's shell: `/storage/.local/share/cog` and `/storage/.cache/cog` are empty.
+- [ ] 7. `du -sh /storage/.cache/*/mesa* /storage/.cache/mesa*` after some hours of games: 16 MB at most each; no new stutter in PPSSPP and Dolphin.
 
 ### The start from /init to the menu (CU-BOOT-1500-1): host-tested, image and device checks owed
 

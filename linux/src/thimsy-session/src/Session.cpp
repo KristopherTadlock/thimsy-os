@@ -13,6 +13,7 @@
 #include <sys/mount.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -98,6 +99,10 @@ constexpr const char* kDeviceJson = "/usr/share/thimsy/device.json";
 // padd's list of its devices is a line for each (thimsy/input_devices.h).
 constexpr size_t kInputListMax = 16 * 1024;
 constexpr const char* kGpuJson = "/usr/share/thimsy/gpu.json";
+// S03modules' marks: the GPU's driver loads beside this session's start, and it has (or could not).
+constexpr const char* kGpuModule = "/run/thimsy/boot/gpudriver";
+constexpr const char* kGpuModuleDone = "/run/thimsy/boot/gpudriver-done";
+constexpr Ms kGpuModuleWaitMs = 3000;
 constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
 
 constexpr const char* kKeyFirstFrame = "sys.thimsy.nano.first_frame";
@@ -308,6 +313,7 @@ class Session : public Services {
 
     void loadDeviceFacts();
     void loadGpuEnv();
+    void waitForGpu();
     std::string chooseAudioCard();
     void loadBootDisk();
     std::vector<std::string> jailPlan() const;
@@ -795,7 +801,7 @@ void Session::loadDeviceFacts() {
                          opts_.fakeHw ? 60000 : kNoteWaitMs);
     if (!deep.empty()) log(deep);
     audioCards_ = audioCardsFromDevice(dj);
-    // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
+    // The family: S02props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
     if (sysfs_.readLine("/run/thimsy/family", &f) && !f.empty()) {
         family_ = f;
@@ -837,22 +843,38 @@ std::string Session::chooseAudioCard() {
 
 // The GPU pack's environment (core/GpuEnv.h): read once, as the root is read-only.
 void Session::loadGpuEnv() {
-    std::string text;
-    if (!readFile(P(kGpuJson), &text)) {
-        log("no gpu.json: Nano gets no GPU environment");
-        return;
-    }
-    std::string err;
+    std::string text, err;
     std::vector<std::string> skipped;
-    if (!gpuEnvFromJson(text, &gpuEnv_, &err, &skipped)) {
-        log(err + ": Nano gets no GPU environment");
+    if (!readFile(P(kGpuJson), &text)) {
+        log("no gpu.json: Nano gets no GPU environment of a pack");
+    } else if (!gpuEnvFromJson(text, &gpuEnv_, &err, &skipped)) {
+        log(err + ": Nano gets no GPU environment of a pack");
         gpuEnv_.clear();
-        return;
     }
+    struct statvfs st;
+    const bool known = statvfs(P(kStorageDir).c_str(), &st) == 0;
+    addMesaCacheLimit(known ? static_cast<uint64_t>(st.f_blocks) * st.f_frsize : 0, &gpuEnv_);
     for (const std::string& k : skipped) log("gpu.json: env \"" + k + "\" left out (bad name or value)");
     std::string all;
     for (const std::string& kv : gpuEnv_) all += " " + kv;
     log("GPU environment for Nano:" + (all.empty() ? std::string(" none") : all));
+}
+
+// Nano needs the GPU's node, with its group set, when it starts. The driver is usually there by now; one that
+// hangs must not keep the home away for good, so the wait ends and Nano says what it finds.
+void Session::waitForGpu() {
+    struct stat st;
+    if (stat(P(kGpuModule).c_str(), &st) != 0) return;   // none is loading: built in, or no such module
+    const Ms from = monoNow();
+    while (stat(P(kGpuModuleDone).c_str(), &st) != 0) {
+        if (monoNow() - from >= kGpuModuleWaitMs) {
+            log("the GPU's driver is still loading after " + std::to_string(kGpuModuleWaitMs) + " ms: going on");
+            return;
+        }
+        usleep(2000);
+    }
+    const Ms waited = monoNow() - from;
+    if (waited > 0) log("waited " + std::to_string(waited) + " ms for the GPU's driver");
 }
 
 void Session::loadBootDisk() {
@@ -1302,6 +1324,7 @@ bool Session::init() {
     });
 
     // Nano first: everything else can wait for it. Its nodes' groups before it opens them.
+    waitForGpu();
     applyNodePolicy();
     // A launch an earlier session left runs until its module ends it (Launch.cpp's start): a device
     // it may have made is not Nano's until then.
@@ -1320,7 +1343,7 @@ bool Session::init() {
         store_->set(kKeyDrivesScanned, "0");
     }
     pid_t padd = readPidFile(P("/run/thimsy/padd.pid"));
-    // Only when the pid is still padd's ("S02padd" too: its child before the exec). A pid file left
+    // Only when the pid is still padd's ("S01padd" too: its child before the exec). A pid file left
     // by one that died can name another process, and taking that for padd leaves the pad dead.
     bool paddAlive = padd > 1 && alive(padd) && cmdline(padd).find("padd") != std::string::npos;
     if (paddAlive) paddPid_ = padd;
@@ -2128,8 +2151,9 @@ std::string Session::setBrightness(int percent) {
 // then the game closed through the "close game" hook point (closeGame_: the stage's ladder, waited
 // for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
 // kGameCloseWaitMs), with every app parked behind the home closed by its own ladder beside it (Keep
-// Running; at the home too, where no game is in front), then sync and BusyBox poweroff or reboot (init
-// then runs rcK). Nothing is started again from the first step on.
+// Running; at the home too, where no game is in front), and what a module has to finish waited for
+// (beforeShutdown: an update's commit), then sync and BusyBox poweroff or reboot (init then runs rcK).
+// Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
@@ -2138,12 +2162,16 @@ void Session::power(Verb v, const std::string& why) {
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
     const int pg = gamePgid();
+    Ms wait = modules_.beforeShutdown();
+    if (wait > 0) log(std::string("a module has something to finish before the ") + what);
     // A launch with no game in front counts too: apps parked behind the home save as they close, and
     // a stage between two games ends its launch.
     if ((pg > 0 || modules_.launchOpen()) && closeGame_) {
         log(pg > 0 ? "closing the game (group " + std::to_string(pg) + ") before the " + what
                    : std::string("closing the open launches before the ") + what);
-        const Ms wait = closeGame_(pg);
+        wait = std::max(wait, closeGame_(pg));
+    }
+    if (wait > 0) {
         const Ms now = monoNow();
         shutdownWaiting_ = true;
         shutdownWaitUntil_ = now + wait;
@@ -2865,11 +2893,11 @@ void Session::tick() {
     runPowerWatch(now);
     runSup(sup_.onTick(now));
     if (shutdownWaiting_ && now >= shutdownPollAt_) {
-        if (gamePgid() <= 0 && !modules_.launchOpen()) {
-            log("the game has ended: going on with the shutdown");
+        if (gamePgid() <= 0 && !modules_.launchOpen() && !modules_.holdsShutdown()) {
+            log("nothing is open any more: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
-            log("the game did not end in time: going on with the shutdown");
+            log("not everything ended in time: going on with the shutdown");
             finishShutdown();
         } else {
             shutdownPollAt_ = now + 100;
@@ -2965,7 +2993,7 @@ int Session::loop() {
                     close(paddPidfd_);
                     paddPidfd_ = -1;
                     paddPid_ = 0;
-                    log("thimsy-padd (started by S02padd) exited");
+                    log("thimsy-padd (started by S01padd) exited");
                     runSup(sup_.paddExited(monoNow()));
                     break;
                 case kTagGamePidfd:

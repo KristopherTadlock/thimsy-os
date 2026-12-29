@@ -1,0 +1,38 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-28) against BusyBox 1.38.0; docs/linux/DECISIONS.md CU-BOOT-1S-SYSTEM-5
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] ash: run NOEXEC applets without an exec again
+
+With FEATURE_SH_STANDALONE the shell runs an applet marked NOEXEC (chmod,
+chown, ln, rm, cp, ip) in a copy of itself, with no program started. ash in
+1.38.0 starts every simple command with vfork, though, and a vfork child
+shares its parent's memory, so tryexec_applet leaves the applet to an exec
+of /proc/self/exe: only a command in a pipe or a subshell still gains.
+
+Fork for these applets, as a pipe does, and keep vfork for everything else.
+A copy of a small shell costs less than an exec and the libraries' linking.
+
+Upstream: not sent
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ shell/ash.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/shell/ash.c b/shell/ash.c
+--- a/shell/ash.c
++++ b/shell/ash.c
+@@ -6272,6 +6272,14 @@
+ 
+ 	jp = makejob(1);
+ 
++#if ENABLE_FEATURE_SH_STANDALONE
++	/* A NOEXEC applet needs no exec, but memory of its own: fork */
++	if (idx < -1 && APPLET_IS_NOEXEC(- idx - 2)) {
++		if (forkshell(jp, n, FORK_FG) == 0)
++			shellexec(argv[0], argv, path, idx);
++		return jp;
++	}
++#endif
+ 	sigblockall(NULL);
+ 	vforked = 1;
+ 

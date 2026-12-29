@@ -782,6 +782,8 @@
  "Internal memory card for PS/PS2 saved data.": "Scheda di memoria interna per i dati salvati PS/PS2.",
  "Internal storage": "Memoria interna",
  "Internal storage failed. Changes made now are lost at restart.": "Errore della memoria interna. Le modifiche andranno perse al riavvio.",
+ "Storage space running out. Some system functions may not work.": "Spazio di archiviazione quasi esaurito. Alcune funzioni potrebbero non andare.",
+ "Internal storage is full. Changes to settings may be lost.": "Memoria interna piena. Le modifiche alle impostazioni potrebbero andare perse.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Scheda o unità non utilizzabile: tabella delle partizioni errata. Copia i file su un computer, poi ripartiziona.",
  "Internet Browser": "Browser Internet",
  "Internet Browser Start Control": "Controllo Avvio Browser Internet",

@@ -22,6 +22,7 @@
 #include "NanoAutoState.h"
 #include "NanoKeepRule.h"
 #include "NanoLowMem.h"
+#include "core/GpuEnv.h"
 #include "core/LaunchEnd.h"
 #include "core/LaunchViews.h"
 #include "core/NanoJail.h"
@@ -308,6 +309,8 @@ std::vector<std::string> mergeGameEnvironment(const Spec& spec, const Env& sessi
         const std::string value = entry.substr(eq + 1);
         if (name == "LD_PRELOAD") {
             e.prepend(name, value);
+        } else if (name == kMesaCacheLimitKey && e.has(name)) {
+            continue;   // a default (core/GpuEnv.h): the definition's own wins
         } else {
             e.set(name, value);
         }

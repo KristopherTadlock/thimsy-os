@@ -82,7 +82,7 @@ TEST(HostConfig, Full) {
       "events": "/run/e.jsonl", "control": "/run/ctl", "persist_file": "/p/persist.props",
       "run_dir": "/p/run", "log_file": "", "barrier": true, "nano_owns_boot_screen": false,
       "touch_viz_nano_draws": false, "overlay_layer": false,
-      "display": {"width": 640, "height": 480, "refresh_hz": 50, "count": 2, "rotation": 270, "pace": false},
+      "display": {"width": 640, "height": 480, "refresh_hz": 50, "count": 2, "rotation": 270, "pace": false, "late_ring": true},
       "devices": [{"path": "/dev/input/event0", "name": "Pad", "bus": 6, "vendor": 21576, "product": 1,
                    "keys": [304, 305], "abs": [{"code": 16, "min": -1, "max": 1}], "props": [0]}],
       "shell": {"rules": [{"match": "am ", "status": 0}, {"match": "id", "exact": true, "stdout": "uid=0\n"}],
@@ -113,6 +113,7 @@ TEST(HostConfig, Full) {
     EXPECT_EQ(c.display.count, 2);
     EXPECT_EQ(c.display.rotationDeg, 270);
     EXPECT_FALSE(c.display.pace);
+    EXPECT_TRUE(c.display.lateRing);
     ASSERT_EQ(c.devices.size(), 1u);
     EXPECT_EQ(c.devices[0].name, "Pad");
     EXPECT_EQ(c.devices[0].vendor, 21576);

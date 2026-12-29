@@ -44,6 +44,8 @@
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
+#include "NanoRomFolders.h"
+#include "NanoStartupWork.h"
 #include "NanoListMove.h"   // listmove::DeletedFiles
 #include "NanoPosterCache.h"   // the video rows' posters
 #include "NanoRelaxed.h"     // what a worker reads or writes beside the render thread (CU-NANO-HEAP)
@@ -653,7 +655,8 @@ private:
     // scanSources when present, else reproduces the legacy default candidates.
     // withExternal false: only the folders it was given and its default folders on internal storage,
     // none found on the volumes mounted now (systemsView: an answer that does not hang on a mount).
-    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true);
+    std::vector<std::string> buildScanCandidates(const XmbSystem& sys, bool withExternal = true,
+                                                 RomFolders* folders = nullptr);
     static std::string scanPathOverride(const XmbSystem& sys);   // persist.gammaos.nano.xmb.<id>.path, "" when unset
     // buildScanCandidates plus <romsRoot>/<each folder name of the system> that exists there (ES-DE's
     // ROM folder; a system whose scan sources the user chose is left to them): what the emulators'
@@ -1114,6 +1117,14 @@ private:
 
     // Rendering
     void initShaders();
+    // The programs a home may not need: drawn with only after needProgram(), which makes each once.
+    enum LateProgram : size_t { kEsdeFxProgram, kRoundProgram, kGlassProgram, kGlassDownProgram,
+                                kGlassGaussProgram, kParticleProgram, kFxProgram, kXmbProgram, kLatePrograms };
+    startupwork::FirstUse mLatePrograms;
+    void needProgram(LateProgram which) { mLatePrograms.need(which); }
+    void makeLateProgram(size_t which);
+    void lateStartTick();
+    int mLateStartTurns = 0;
     void initFonts();
     // Startup file work (font faces, icon PNG decode, systems/ROM-cache reads) run on a worker
     // while the render thread brings EGL up; initFonts/initIconTextures take its results.
@@ -5538,6 +5549,8 @@ private:
     std::string mEsdeStagingRomDir;     // a move to the card is staging: ES-DE's ROM folder there
     struct EsdeRoots { int64_t first = 0; std::string sig; std::vector<std::string> second; };
     std::unordered_map<std::string, EsdeRoots> mEsdeRootsCache;   // by system id
+    std::unique_ptr<RomFolders> mEsdeRootsLook;   // shared by the systems asked for one after another
+    int64_t mEsdeRootsLookMs = 0;
     std::map<std::string, std::map<std::string, std::map<std::string, std::string>>> mEsdeGlPending;
     int64_t mEsdeGlDueMs = 0;
     // The gamelist writer (NanoEsdeStore.cpp): a thread of its own writes each flush's edits, one batch
@@ -7673,6 +7686,7 @@ private:
 
     // Icon rendering
     void initIconTextures();
+    GLuint makeIconTexture(int i, int iconCap);
     void ps3LoadCatIcons();          // (re)load the 7 category icon textures + their glass normal maps
     void ps3LoadCatIcon(int i);      // one of them, if it is not loaded yet
     void drawIcon(int iconIdx, float x, float y, float size,
@@ -7691,7 +7705,8 @@ private:
                        float saturation, float brightness, float cornerRadius = 0.0f,
                        const float* gradEnd = nullptr, bool gradHoriz = true,
                        bool flipH = false, bool flipV = false);
-    GLuint mIconTextures[21] = {}; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
+    // Each uploaded when it is first read (initShaders), like a plain array of names otherwise.
+    startupwork::LateHandles<GLuint, 21> mIconTextures; // 0-14=systems, 15=history, 16=generic game cartridge, 17=setting, 18=app-grid, 19=4-square grid (Applications), 20=push-pin (Pinned Apps)
 
     // On-screen keyboard. mOskActive + mOskQuery are the keep-stable members
     // external code reads/writes directly; all new runtime state is in mOsk.

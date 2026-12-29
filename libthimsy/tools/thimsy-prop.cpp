@@ -14,7 +14,7 @@
 //                                       write ro.* from build.props, the running system (the
 //                                       kernel's release, the unit's serial), device.json and
 //                                       install.json, then seal ro.*; then store each persist.* default of
-//                                       --defaults that persist.props has no value for (S01props),
+//                                       --defaults that persist.props has no value for (S02props),
 //                                       also when ro.* can't be sealed or was already sealed.
 //                                       Exit 0, 2 when sealed with warnings, 1 when it failed or
 //                                       already ran this boot
@@ -552,7 +552,7 @@ Source propsSource(const std::string& text, const std::string& path, const char*
     return src;
 }
 
-// The image's defaults for settings (OA-35; S01props passes thimsy-data's copy of
+// The image's defaults for settings (OA-35; S02props passes thimsy-data's copy of
 // mods/nano-theme.props, the theme settings Android's build.prop gets): every persist.* key that
 // persist.props has no value for is stored there, as a choice made in Settings is; a stored value is
 // never changed, so a later choice sticks and a default changed by a later release reaches new
@@ -596,7 +596,7 @@ int cmdBoot(int argc, char** argv) {
     std::string devicePath = envOr("THIMSY_DEVICE_JSON", "/usr/share/thimsy/device.json");
     std::string buildPath = envOr("THIMSY_BUILD_PROPS", "/usr/share/thimsy/build.props");
     // The card's thimsy/ folder on the data partition, which S00base has mounted at /storage before
-    // S01props runs (G2e-14, linux/docs/init.md); S01props passes all three paths itself, and
+    // S02props runs (G2e-14, linux/docs/init.md); S02props passes all three paths itself, and
     // --defaults (OA-35).
     std::string installPath = envOr("THIMSY_INSTALL_JSON", "/storage/thimsy/install.json");
     std::string defaultsPath;  // no defaults unless given
@@ -613,7 +613,7 @@ int cmdBoot(int argc, char** argv) {
     auto store = openStore();
     if (!store) return 1;
     int warnings = 0;
-    // The defaults are seeded whenever the store opens, as S01props' old loop did after a failed
+    // The defaults are seeded whenever the store opens, as S02props' old loop did after a failed
     // boot: also when ro.* was already sealed this boot or can't be sealed (W8-DEFAULTS-10).
     if (store->readOnlySealed()) {
         fprintf(stderr, "thimsy-prop boot: ro.* is already sealed for this boot\n");

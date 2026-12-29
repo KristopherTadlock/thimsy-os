@@ -81,9 +81,9 @@ PLAT_SRCS_network_test := actions/Network.cpp actions/SystemActions.cpp actions/
 PLAT_SRCS_linuxplatform_test += actions/Network.cpp
 # W6-boot: the boot answers (Nano always owns the screen; nothing waits).
 PLAT_TESTS += boot_test
-PLAT_SRCS_boot_test := Boot.cpp
+PLAT_SRCS_boot_test := Boot.cpp lazy/LazyLib.cpp
 PLAT_NANO_SRCS_boot_test := NanoPlatform.cpp   # parity-07: quickResumeReady asks get().volumes
-PLAT_SRCS_linuxplatform_test += Boot.cpp
+PLAT_SRCS_linuxplatform_test += Boot.cpp lazy/LazyLib.cpp
 # W6-caps: the settings table (Nano's preferences; unknown keys fail closed) and the capabilities.
 PLAT_TESTS += settings_test
 PLAT_SRCS_settings_test := Settings.cpp Capabilities.cpp
