@@ -109,6 +109,13 @@ class LayoutTest(unittest.TestCase):
                     rep = gpt_check.check_genimage(path, family=fam, info_mib=card_info_mib(fam), card_layout=layout)
                     self.assertEqual(rep.errors, [], layout)
 
+    def test_the_boards_layout_has_its_programs_on_the_games_drive(self):
+        """linux/docs/programs.md 3.1: both boards make the "-1" layout; "-test1g" is the way back."""
+        for fam, layout in (("rk3566", "rk3566-1"), ("qemu-aarch64-virt", "qemu-1")):
+            text = (LINUX / "board" / fam / "card.conf").read_text(encoding="utf-8")
+            self.assertEqual(re.findall(r"(?m)^CARD_LAYOUT=(.*)$", text), [layout])
+            self.assertEqual(gpt_check.CARD_LAYOUTS[layout], (fam, 512))
+
     def test_info_size_is_card_conf_and_the_catalog(self):
         """DEVICE-CATALOG.md 6.1: one info size per family, in card.conf (which 28-info.sh and
         40-gpt-check.sh use) and in catalog/families.json's info_mib (OA-63); QEMU keeps

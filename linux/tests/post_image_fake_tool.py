@@ -22,7 +22,8 @@ can be followed end to end without Buildroot:
     sector 64, the cfg's disk-uuid and partition-uuid values, info at the
     cfg's size (64 MiB on RK3566) with the start of info.vfat at its place,
     and the 1 MiB tail after it; "basic" adds a second Microsoft basic data
-    entry (a vold breach);
+    entry (a vold breach); a cfg with a bundle (linux/docs/programs.md 2) gets the
+    guard where games will be, the bundle at the cfg's place and the tail after it;
   * bmaptool create writes the image's digest as its map;
   * fit.py build writes cards/<id>/fit/boot.img with the THIMSFIT header;
   * gpt_check.py fails for the device $FAKE_GPT_BAD names.
@@ -241,6 +242,13 @@ def genimage(args: List[str]) -> int:
         if os.path.isfile(p):
             with open(p, "rb") as f:
                 fs[g.DATA_END] = f.read(4096)
+        for e in im["partitions"]:
+            if e["name"] in ("guard", "bundle"):
+                with open(os.path.join(opts["--inputpath"], e["name"] + ".img"), "rb") as f:
+                    data = f.read()
+                at = parts[4][2] + info_s + 2 * g.MIB_S if e["name"] == "guard" else e["offset"] // 512
+                fs[at] = data
+                end = max(end, at + len(data) // 512) if e["name"] == "bundle" else end
         g.write_image(out, parts, end + g.MIB_S, idbloader=idb, fs=fs, guids=guids, disk=disk)
     else:
         # As long as a card's first 8 MiB, where the update record goes (card_inputs reads the text).
@@ -260,10 +268,12 @@ def bmaptool(args: List[str]) -> int:
     if len(args) != 4 or args[:2] != ["create", "-o"]:
         print("bmaptool: want create -o MAP IMAGE, got %r" % args, file=sys.stderr)
         return 2
+    digest = hashlib.sha256()
     with open(native(args[3]), "rb") as f:
-        digest = hashlib.sha256(f.read()).hexdigest()
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
     with open(native(args[2]), "w", encoding="utf-8") as f:
-        f.write(digest)
+        f.write(digest.hexdigest())
     return 0
 
 

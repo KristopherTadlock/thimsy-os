@@ -5,7 +5,8 @@
 #
 # In a tier tree: checks the root Buildroot made (rootfs.erofs, under
 # fakeroot, so users.table and device.table are applied) and that it fits
-# the smallest root slot of any family's card layout. Nothing is written.
+# the smallest root slot of the families whose layout keeps the programs in the
+# system (test1g). Nothing is written.
 #
 # In a hardware pack's tree, once per device (lib/card.sh says where each
 # part comes from): the tier's rootfs.erofs is unpacked with fsck.erofs, the
@@ -19,9 +20,19 @@
 # family's root partition: a warning from 75 % of it on, and no release above
 # 90 %, since the partition is as large for the life of a card.
 #
+# The programs (linux/docs/programs.md 3): in a layout "<name>-1" the emulators,
+# RetroArch's cores and shaders, the browser and PortMaster leave the unpacked root
+# before any device's root is made. tools/program_pack.py makes a file of each
+# (cards/.programs/), writes the list that names them into the root, and puts them
+# and the free games into the bundle behind the card's partitions, from which a new
+# card's first start copies them to the games drive. The kernel's modules, the GPU
+# pack, the family's overlay, the Bluetooth pack and Syncthing are there by then,
+# since a library any of them needs must stay. In a test1g layout nothing leaves.
+#
 # /usr/share/thimsy/card-layout says which layout the system is for (layout=,
 # what thimsy-update holds an update file against) and which kernel it was
-# built with (kernel=, card_kernel_mark; S00base compares it).
+# built with (kernel=, card_kernel_mark; S00base compares it), and where the
+# bundle is (bundle.*, D60firstboot).
 #
 # The GPU driver (CU-GPU-LINUX-3): before any root is made, lib/gpu_check.py
 # checks that the root has every part of the family's driver set (for panfrost:
@@ -81,6 +92,9 @@ if [ "$ROLE" != hw ]; then
 	size=$(card_size "$root")
 	smallest=
 	for b in "$EXT"/board/*/; do
+		case $(card_layout_name "${b%/}") in
+		*-1) continue ;;	# checked once the programs have left, in the hardware pack's tree
+		esac
 		cfg=$(card_layout_cfg "${b%/}")
 		[ -f "$cfg" ] || continue
 		slot=$(card_part_bytes "$cfg" root)
@@ -92,12 +106,12 @@ if [ "$ROLE" != hw ]; then
 	if [ -n "$smallest" ] && [ "$size" -gt "$smallest" ]; then
 		card_die "rootfs.erofs is $size bytes; the smallest root slot is $smallest"
 	fi
-	card_say "tier ${TIER_NAME:-?}: rootfs.erofs, $size bytes (root slot ${smallest:-unknown})"
+	card_say "tier ${TIER_NAME:-?}: rootfs.erofs, $size bytes (root slot ${smallest:-checked when a card is made})"
 	exit 0
 fi
 
 card_device_list
-rm -rf "$CARDS/.family"
+rm -rf "$CARDS/.family" "$CARDS/.programs"
 for id in $DEVICES; do
 	rm -rf "${CARDS:?}/$id"
 	rm -f "$BIN/thimsy-$id.img" "$BIN/thimsy-$id.img.bmap" \
@@ -182,19 +196,6 @@ if [ -d "$overlay" ]; then
 	done
 fi
 mkdir -p "$stage/usr/share/thimsy"
-rm -f "$stage/usr/share/thimsy/card-layout"
-printf 'layout=%s\nkernel=%s\n' "$CARD_LAYOUT" "$(card_kernel_mark)" > "$stage/usr/share/thimsy/card-layout"
-chmod 0644 "$stage/usr/share/thimsy/card-layout"
-
-# The whole driver set is in the root, or no card is made (CU-GPU-LINUX-3).
-if [ -n "${CARD_GPU_PACK:-}" ]; then
-	$PY "$(dirname "$0")/lib/gpu_check.py" "$stage" "$CARD_GPU_PACK" ||
-		card_die "the root has no working $CARD_GPU_PACK driver set (named above): check the tier's Mesa and gpu-$CARD_GPU_PACK.erofs"
-fi
-
-# So are the emulators: Nano says nothing of a definition whose program is not there.
-$PY "$(dirname "$0")/lib/emulators_check.py" "$stage" ||
-	card_die "the root lacks emulators its definitions start (named above): check the package's install path against mods/emulators"
 
 # Bluetooth (decision OA-15): devices without it first, then the pack, then
 # the devices with it. Checked before any root is made.
@@ -227,6 +228,69 @@ if [ -n "$with_bt" ]; then
 			card_die "board/$FAMILY/common/rootfs-overlay and the Bluetooth pack both have:$clashes"
 	fi
 fi
+
+# The programs leave the root (linux/docs/programs.md 3).
+bundle_conf=
+listed=
+if card_has_bundle; then
+	programs=$CARDS/.programs
+	sync_tree=$CARDS/.syncthing
+	rm -rf "$sync_tree"
+	set --
+	# Whichever devices this run makes: the programs must come out the same.
+	if [ ! -d "$bt_tree" ] && [ -f "$bt_pack" ]; then
+		mkdir -p "$bt_tree"
+		fsck.erofs --extract="$bt_tree" --overwrite "$bt_pack" ||
+			card_die "fsck.erofs could not unpack $bt_pack"
+	fi
+	[ ! -d "$bt_tree" ] || set -- --also "$bt_tree"
+	if [ -f "$TIER_IMAGES/syncthing.erofs" ]; then
+		mkdir -p "$sync_tree"
+		fsck.erofs --extract="$sync_tree" --overwrite "$TIER_IMAGES/syncthing.erofs" ||
+			card_die "fsck.erofs could not unpack $TIER_IMAGES/syncthing.erofs"
+		set -- "$@" --also "$sync_tree"
+	fi
+	card_say "the programs leave the system"
+	$PY "$TOOLS/program_pack.py" split --root "$stage" --table "$TOOLS/programs.json" \
+		--definitions "$stage/usr/share/thimsy/emulators" "$@" --tier-build "$CARD_TIER_DIR/build" \
+		--cache "$BIN/programs-cache" --out "$programs" ||
+		card_die "the programs could not be taken out of the system (named above): tools/programs.json"
+	rm -rf "$sync_tree"
+	listed=$programs/programs.json
+	# The free games go the same way; Nano's index of them stays.
+	mkdir -p "$programs/pack-ins"
+	for d in ROMs ES-DE; do
+		if [ -d "$stage/usr/share/thimsy/pack-ins/$d" ]; then
+			mv "$stage/usr/share/thimsy/pack-ins/$d" "$programs/pack-ins/$d"
+		fi
+	done
+	# games starts 2 MiB behind info (D60firstboot, gpt_check.py GAMES_GAP_MIB).
+	info_at=$(card_part_bytes "$CARD_CFG" info offset)
+	info_size=$(card_part_bytes "$CARD_CFG" info)
+	[ -n "$info_at" ] && [ -n "$info_size" ] || card_die "$CARD_CFG has no info partition (OA-2)"
+	mkdir -p "$CARDS/.family"
+	bundle_conf=$CARDS/.family/bundle.conf
+	$PY "$TOOLS/program_pack.py" bundle --opt "$programs/opt" --packins "$programs/pack-ins" \
+		--games-start $(((info_at + info_size) / 1048576 + 2)) -o "$CARDS/.family/bundle.img" \
+		--conf "$bundle_conf" --guard "$CARDS/.family/guard.img" || card_die "cannot make the bundle"
+	rm -rf "$programs/pack-ins"
+fi
+{
+	printf 'layout=%s\nkernel=%s\n' "$CARD_LAYOUT" "$(card_kernel_mark)"
+	[ -z "$bundle_conf" ] || cat "$bundle_conf"
+} > "$stage/usr/share/thimsy/card-layout.new"
+mv "$stage/usr/share/thimsy/card-layout.new" "$stage/usr/share/thimsy/card-layout"
+chmod 0644 "$stage/usr/share/thimsy/card-layout"
+
+# The whole driver set is in the root, or no card is made (CU-GPU-LINUX-3).
+if [ -n "${CARD_GPU_PACK:-}" ]; then
+	$PY "$(dirname "$0")/lib/gpu_check.py" "$stage" "$CARD_GPU_PACK" ||
+		card_die "the root has no working $CARD_GPU_PACK driver set (named above): check the tier's Mesa and gpu-$CARD_GPU_PACK.erofs"
+fi
+
+# So are the emulators: Nano says nothing of a definition whose program is not there.
+$PY "$(dirname "$0")/lib/emulators_check.py" "$stage" ${listed:+--programs "$listed"} ||
+	card_die "the root lacks emulators its definitions start (named above): check the package's install path against mods/emulators"
 
 for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 	if [ "$id" = --bluetooth ]; then

@@ -108,8 +108,11 @@ is `/usr/share/thimsy/programs.sha256`, the same files as `sha256sum -c` reads t
 ### 1.4 Which program holds what
 
 The table is `linux/tools/programs.json` (the build's; not to be confused with the list). An entry there has
-`id`, `kind`, `group`, `name`, `folder`, `package` (for the version), `paths` (globs, all under `usr/`),
-`with`. `provides` is not written by hand: the build takes it from the emulator definitions, and a core's is its
+`id`, `kind`, `group`, `name`, `folder`, `package` (for the version), `paths` (globs, all under `usr/`; `*` stays
+in one folder, a folder means all in it, `!` in front takes files out again), `with`, and `libraries` (globs of
+libraries it opens by name: the ones PortMaster's ports may need). The one entry `core-*` becomes a program for
+each core. Beside `programs` the table has `keep` (below), `drop` (deleted) and `folders` (empty mount points that
+stay). `provides` is not written by hand: the build takes it from the emulator definitions, and a core's is its
 `.so` files.
 
 | Program | Holds | Packed |
@@ -120,15 +123,16 @@ The table is `linux/tools/programs.json` (the build's; not to be confused with t
 | `scummvm` | `usr/bin/scummvm`, `usr/share/scummvm` | 129.8 |
 | `joey64` | `usr/bin/joey64`, `usr/lib/joey64`, `usr/share/thimsy/joey64` | 128.5 |
 | `browser` (cog) | `usr/bin/{cog,cogctl,bwrap,xdg-dbus-proxy,gst-*}`, `usr/lib/cog`, `usr/lib/libcogcore*`, `usr/lib/{libWPE*,libwpe*,wpe-webkit-2.0}`, `usr/libexec/{wpe-webkit-2.0,gstreamer-1.0,thimsy/cog-start}`, `usr/share/{wpe-webkit-2.0,gstreamer-1.0}`, `usr/lib/{libgst*,gstreamer-1.0,gio/modules}` | 63.0 |
-| `portmaster` | `usr/share/thimsy/portmaster`, `usr/lib/thimsy/portmaster`, Python (`usr/bin/python*`, `usr/lib/python3*`, `usr/lib/libpython3*`) | 22.4 |
+| `portmaster` | `usr/share/thimsy/portmaster`, `usr/lib/thimsy/portmaster`, Python (`usr/bin/python*`, `usr/lib/python3*`, `usr/lib/libpython3*`), its table entry's `libraries` | 44.0 |
 | `ppsspp` | `usr/bin/ppsspp`, `usr/share/ppsspp` | 22.9 |
 | `flycast` | `usr/bin/flycast` | 6.4 |
 | `seedlessds` | `usr/bin/seedlessds`, `usr/share/seedlessds` but `prefs-version` | 2.4 |
 | `mupen64plus` | `usr/bin/mupen64plus`, `usr/lib/mupen64plus`, `usr/lib/libmupen64plus*` | 1.5 |
 | `yabasanshiro2` | `usr/bin/yabasanshiro2` | 1.2 |
 
-Together 547 MiB; the system without them is 225 MiB (before the kernel's modules, which the hardware tree
-adds). BUILD completes the globs from the tier's file list; the build's own checks (3.2) say what is missing.
+Together 565 MiB in 40 files; the system without them, with the RK3566 card's modules, firmware and Bluetooth
+pack, is 273 MiB, 53 % of its 512. (The release tier of 2026-12-29, split by the script itself.) The build's own
+checks (3.2) say what a glob misses.
 
 **These stay in the system**, since Nano, the session or a shipped setting reads them without a launch:
 `usr/share/libretro/{info,thimsy-commits}`, `usr/share/retroarch/autoconfig`, `usr/share/mupen64plus`,
@@ -161,7 +165,8 @@ The card image has two raw areas in the place where the games drive will be, out
   image must overwrite an old library's first sectors too, or `D60firstboot` would take a half overwritten
   library for a whole one.
 - **Bundle.** Starts on a whole MiB. Its first MiB is a header: `THIMSYBUNDLE1\nid=<64 hex>\n`, zero padded.
-  Then a POSIX ustar archive, padded to a whole MiB. `id` is the SHA-256 of that archive. Members:
+  Then a POSIX ustar archive, padded to a whole MiB. `id` is the SHA-256 of all that follows the header, the
+  padding included. Members:
   `Linux/opt/...` first, then `ROMs/...`, `ES-DE/...`; folders before what is in them, owner 0:0, modes 0755
   and 0644, one fixed time. No links.
 - **Where.** `bundle.start` in MiB = games start + 72 (the largest exFAT's tables, 2 TB) + the size of all
@@ -185,7 +190,8 @@ nothing in a tier tree changes. The tier's `rootfs.erofs` stays complete; the ti
 holds it against a slot only when the family's layout is a `test1g` one.
 
 `linux/tools/program_pack.py split --root STAGE --table linux/tools/programs.json --definitions
-STAGE/usr/share/thimsy/emulators --also TREE... --tier-build DIR --cache DIR --out CARDS/.programs` moves the
+STAGE/usr/share/thimsy/emulators --also TREE... --tier-build DIR --cache DIR --out CARDS/.programs` (the trees are
+the Bluetooth pack, always, whichever devices are made, and Syncthing's) moves the
 files out of the stage, writes the `.img` files to `CARDS/.programs/opt/<folder>/` and `programs.json` and
 `programs.sha256` into both `CARDS/.programs/` and the stage. The version is what follows `<package>-` in the
 tier tree's `build/` folder (first 10 characters of a git hash).
@@ -209,7 +215,7 @@ It says, and goes on, which libraries moved, which are in more than one program 
 
 `readahead_list.py`, `gpu_check.py` and the size rules see the root after the split. The cache is keyed by
 the digest of the tree's paths, modes, contents and pack options, and lives in the hardware tree's
-`images/programs-cache`; entries not used by this run are deleted.
+`images/programs-cache`; entries not used by this run are deleted. `linux/build.sh` does not copy that folder out.
 
 ### 3.3 The card and the update file
 
@@ -534,6 +540,15 @@ drive already.
 - packing twice gave the same bytes;
 - splitting a development image of early December by this chapter's rules: no file that stays needed one that
   left. The sizes in 1.4 are from it.
+
+The same day, `program_pack.py` on the real release tier's root (nothing of it built again), with the build's own
+erofs-utils and genimage:
+
+- 40 programs; no file that stays needs one that left, `emulators_check.py` and `gpu_check.py` pass on the rest;
+- a second run without the cache, on a copy with every date changed: all 40 files and the list the same bytes;
+- the kernel's dm-verity (the same Linux 7.3.5) read every file of all 40 with the table of 1.2;
+- the bundle of 662 MiB in an image genimage wrote (2.24 GiB, with dummies for the parts a build makes):
+  `gpt_check.py --bundle` and `sfdisk --verify` pass, and `dd | tar` of the bundle gives files that fit `programs.sha256`.
 
 **Not tried:** any handheld; how long a launch takes there; SHA-256 at the RK3566's speed; the browser's
 sandbox and Joey64's Java on the overlay; FAT32 and ext4 drives; copying the bundle from the card onto

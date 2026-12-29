@@ -46,15 +46,18 @@
 #
 # The card's layout is card.conf's CARD_LAYOUT (tools/gpt_check.py CARD_LAYOUTS;
 # docs/linux/DECISIONS.md, CU-ONE-COPY): "<name>-1", the release's, is the board's
-# genimage.cfg; "<name>-test1g" its genimage-test1g.cfg, whose system still holds the
-# programs, and which a target that is published refuses.
+# genimage.cfg, and its programs are files on the games drive (linux/docs/programs.md);
+# "<name>-test1g" its genimage-test1g.cfg, whose system still holds the programs, and
+# which a target that is published refuses.
 # Tools come from PATH, which Buildroot starts with HOST_DIR/bin: fsck.erofs,
 # mkfs.erofs, mkfs.ext4, genimage, and bmaptool when the host has it.
 #
 # Outputs, under BINARIES_DIR:
 #   cards/<id>/rootfs.erofs, data.ext4, info.vfat, boot.img (FIT families),
 #   genimage.cfg (the board's with the device's GUIDs) and the other genimage
-#   inputs; thimsy-<id>.img (the card) and thimsy-<id>.img.bmap.
+#   inputs; thimsy-<id>.img (the card) and thimsy-<id>.img.bmap;
+#   cards/.programs/ (the programs' files and their list) and programs-cache/ (the
+#   same files for the next run), when the programs are not in the system.
 
 card_die() {
 	printf '%s: %s\n' "${CARD_PART:-card}" "$*" >&2
@@ -137,12 +140,23 @@ card_init() {
 	fi
 }
 
+# card_layout_name BOARDDIR: the layout its card.conf names, or nothing.
+card_layout_name() {
+	[ ! -f "$1/card.conf" ] || sed -n 's/^CARD_LAYOUT=//p' "$1/card.conf" | tail -n 1
+}
+
+# card_has_bundle: true when this run's cards have their programs on the games drive
+# (linux/docs/programs.md): the layouts "<name>-1". 10-erofs.sh made CARDS/.programs and the bundle.
+card_has_bundle() {
+	case $CARD_LAYOUT in
+	*-1) return 0 ;;
+	esac
+	return 1
+}
+
 # card_layout_cfg BOARDDIR: the genimage.cfg of the layout its card.conf names.
 card_layout_cfg() {
-	_layout=
-	if [ -f "$1/card.conf" ]; then
-		_layout=$(sed -n 's/^CARD_LAYOUT=//p' "$1/card.conf" | tail -n 1)
-	fi
+	_layout=$(card_layout_name "$1")
 	case $_layout in
 	'' | *-1) printf '%s\n' "$1/genimage.cfg" ;;
 	*) printf '%s\n' "$1/genimage-${_layout##*-}.cfg" ;;
@@ -254,13 +268,13 @@ print("true" if v else "false")
 ' "$1" "$2" || card_die "cannot read $2 from $1"
 }
 
-# card_part_bytes CFG NAME: the size of partition NAME in a genimage.cfg, in
-# bytes (sizes are explicit there; test_layout.py refuses implicit ones).
+# card_part_bytes CFG NAME [offset]: the size (or the offset) of partition NAME in a
+# genimage.cfg, in bytes (both are explicit there; test_layout.py refuses implicit ones).
 card_part_bytes() {
-	awk -v want="$2" '
+	awk -v want="$2" -v key="${3:-size}" '
 		/^[[:blank:]]*partition[[:blank:]]+/ { name = $2; sub(/[[:blank:]]*\{.*/, "", name); inpart = 1; next }
 		inpart && /^[[:blank:]]*\}/ { inpart = 0; name = ""; next }
-		inpart && name == want && /^[[:blank:]]*size[[:blank:]]*=/ {
+		inpart && name == want && $0 ~ ("^[[:blank:]]*" key "[[:blank:]]*=") {
 			v = $0; sub(/^[^=]*=[[:blank:]]*/, "", v); gsub(/["[:blank:];]/, "", v)
 			m = 1
 			if (v ~ /[kK]$/) m = 1024
