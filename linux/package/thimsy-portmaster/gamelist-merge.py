@@ -366,12 +366,15 @@ def merge(ports: Path) -> int:
                 path.text = rel
                 changed = True
         # No picture, or one that is not there: the port's own, if it has one.
+        # The one the list has already, where gameinfo.xml names none, is the
+        # player's: it stays while its file is there, in the ports folder or not.
         if info is not None:
             old = child(game, "image")
-            image = fields["image"] if "image" in fields else \
-                (old.text or "").strip() if old is not None else None
-            own = None if picture_there(image, ports) \
-                else folder_picture(info, ports)
+            listed = (old.text or "").strip() if old is not None else ""
+            there = picture_there(fields["image"], ports) \
+                if "image" in fields \
+                else bool(listed) and os.path.isfile(ports / listed)
+            own = None if there else folder_picture(info, ports)
             if own:
                 fields["image"] = own
         # A field gameinfo.xml owns once, however many times an old entry

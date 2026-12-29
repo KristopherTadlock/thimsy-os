@@ -66,6 +66,18 @@ class PortPictures(unittest.TestCase):
         (self.ports / "mine.png").unlink()
         self.assertEqual(self.image("<game><name>Celeste</name></game>"), "./celeste/cover.png")
 
+    def test_a_picture_of_the_players_outside_the_ports_folder_stays_too(self) -> None:
+        self.picture("celeste/cover.png")
+        mine = self.ports.parent / "mine.png"
+        for spelled in (mine.as_posix(), "../mine.png"):
+            with self.subTest(spelled):
+                mine.write_text("picture")
+                (self.ports / "gamelist.xml").write_text(
+                    "<gameList><game><path>./Celeste.sh</path><image>%s</image></game></gameList>" % spelled)
+                self.assertEqual(self.image("<game><name>Celeste</name></game>"), spelled)
+                mine.unlink()
+                self.assertEqual(self.image("<game><name>Celeste</name></game>"), "./celeste/cover.png")
+
     def test_a_port_without_any_keeps_what_it_names(self) -> None:
         self.assertEqual(self.image("<game><image>./celeste/later.png</image></game>"), "./celeste/later.png")
         self.assertIsNone(self.image("<game><image>/etc/passwd</image></game>"))
