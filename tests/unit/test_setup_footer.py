@@ -105,7 +105,9 @@ class SetupFooter(util.TestCase):
         wiz = "\n".join(code_lines(self.wizard))
         sd = body(self.bios, "void NanoMenu::renderSetupSdCard()")
         self.assertIn('drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);', sd)
-        self.assertIn("for (int i = 0; i < 2; i++) {", sd)   # the two options, no third row
+        # The two options, no third row; on Linux ES-DE's alone (the emulators' files are on the card already).
+        self.assertIn("const int rows = nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove) ? 2 : 1;", sd)
+        self.assertIn("for (int i = 0; i < rows; i++) {", sd)
         move = body(self.bios, "void NanoMenu::renderSetupSdMove()")
         self.assertIn('drawSetupFooter({{0, "Continue"}}, fr.S, fr.offX, fr.offY, alpha);', move)
         bios = body(self.bios, "void NanoMenu::renderSetupBios()")
@@ -136,7 +138,8 @@ class SetupFooter(util.TestCase):
         everywhere it did; B on setup's BIOS report goes back to the list (on Select Folder), Game
         Settings' OK still closes."""
         wiz = "\n".join(code_lines(self.wizard))
-        self.assertIn("        if (mSetupSdSel < 1) mSetupSdSel++;\n", wiz)
+        self.assertIn("        if (mSetupSdSel < 1 && nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove)) mSetupSdSel++;\n",
+                      wiz)
         self.assertIn("        if (mSetupDtSel < 2) mSetupDtSel++;\n", wiz)
         self.assertNotIn("mSetupDtSel < 3", wiz)
         self.assertNotIn("mSetupSdSel < 2", wiz)
