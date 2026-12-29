@@ -4,8 +4,8 @@
 #
 # The logs are in RAM (/run/thimsy/log), so a start that ends in a dark screen
 # leaves nothing behind (CU-FIRST-BOOT-17). This runs right after S00base has
-# mounted /storage and copies in the background, so rcS does not wait, and
-# only once the menu shows (menu_wait):
+# mounted /storage and copies in the background, so rcS does not wait, and,
+# but for the kernel's log up to then, only once the menu shows (menu_wait):
 #   /storage/.bootlog/<n>/   the last five starts: the kernel's log, Thimsy's
 #                            logs, what was probed, and pstore's records of a
 #                            crash before this start. Root's, 0700.
@@ -260,7 +260,26 @@ nano_core() {
 	echo /storage/.nano-core/core.%E > "$R/proc/sys/kernel/core_pattern"
 }
 
-# menu_wait: the copies read and write the card and run a dozen programs, just
+# old_folders: only the last KEEP starts' folders stay. All the older ones go,
+# also those of starts that ended before they came to this.
+old_folders() {
+	for _d in "$BASE"/[0-9]*; do
+		_n=${_d##*/}
+		case $_n in
+		*[!0-9]*) continue ;;
+		esac
+		[ "$_n" -le $((n - KEEP)) ] && rm -rf "$_d"
+	done
+}
+
+# first_copy: the kernel's log so far, on the card before the wait below, for a
+# start that ends within it (a reset, the power cut). About 100 KB.
+first_copy() {
+	dmesg > "$OUT/dmesg.txt" 2>/dev/null
+	"$FSYNC" "$OUT/dmesg.txt" 2>/dev/null
+}
+
+# menu_wait: the other copies read and write the card and run a dozen programs, just
 # while Nano loads, so they wait until the menu shows, or MENU_WAIT_S for a start
 # whose screen stays dark (BOOT-1500). rcK's TERM ends the wait with a copy.
 menu_wait() {
@@ -284,8 +303,11 @@ run() {
 	thimsy_log $TAG "keeping this start's logs in ${OUT#"$R"}"
 	last_sleep
 	protect_emmc
-	[ "$1" = once ] || menu_wait
-	rm -rf "$BASE/$((n - KEEP))"
+	[ "$1" = once ] || {
+		first_copy
+		menu_wait
+	}
+	old_folders
 	crash_records
 	loader_times 2>/dev/null
 	if [ "$1" = once ]; then

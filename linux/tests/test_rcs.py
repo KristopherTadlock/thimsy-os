@@ -3757,6 +3757,30 @@ class DevLogTest(WorldCase):
         self.assertIn("rcS: done", (log / "7/log/boot.log").read_text(encoding="utf-8"))
         self.assertIn("loglevel=7", (log / "7/state.txt").read_text(encoding="utf-8"))
 
+    def test_starts_that_were_cut_short_do_not_stay_for_ever(self) -> None:
+        # BOOT-1500: the clearing waits for the menu, so a start that ends before it removes nothing.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        for n in ("1", "2", "3", "14", "15"):
+            self.w.write("storage/.bootlog/%s/dmesg.txt" % n, "\n")
+        self.w.write("storage/.bootlog/7x/kept", "\n")   # not a start's
+        self.w.write("storage/.bootlog/last", "18\n")
+        self.once()
+        self.assertEqual(sorted(p.name for p in (self.w.root / "storage/.bootlog").iterdir()),
+                         ["15", "19", "7x", "last"])
+
+    def test_the_kernels_log_is_on_the_card_before_the_wait(self) -> None:
+        # A start that resets while Nano loads: its dmesg is what one wants to see.
+        script = self.SCRIPT.read_text(encoding="utf-8")
+        body, _, tail = script.partition('\ncase ${1:-start} in\n')
+        self.assertTrue(tail)
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.w.write("etc/init.d/devlog-test",
+                     body + '\nmenu_wait() { ls "$OUT"; exit 0; }\nrun start\n')
+        os.chmod(self.w.root / "etc/init.d/devlog-test", 0o755)
+        self.assertEqual(self.w.run("etc/init.d/devlog-test").stdout.decode().split(), ["dmesg.txt"])
+        self.assertIn(["/storage/.bootlog/1/dmesg.txt"],
+                      [[a.replace(posix(self.w.root), "") for a in c["args"]] for c in self.w.calls() if c["tool"] == "fsync"])
+
     def test_the_kernel_says_where_a_program_crashed(self) -> None:
         # CU-ARCD-7: also with no data partition, for the serial console and a shell.
         for storage in ("/dev/mmcblk1p4 /storage ext4", "tmpfs /storage tmpfs"):
