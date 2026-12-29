@@ -19,6 +19,7 @@
 {"events": [["ABS", "MT_TRACKING_ID", -1], ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0]], "device": "event1", "note": "let go: the list runs on"}
 {"wait_ms": 100}
 {"press": "L2", "note": "the first game, and the list stays there"}
+{"press": "L2", "note": "again: a slow machine can read the first one before the lift"}
 {"wait_ms": 1500}
 {"press": "A"}
 {"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Game 01.sfc"}, "within_ms": 15000}

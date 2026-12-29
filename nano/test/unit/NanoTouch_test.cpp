@@ -122,9 +122,9 @@ TEST(TouchZones, ListOfOneEntrySwipesTheWayTheDragEnds) {
   z.down(400, 400, 0); z.move(400, 300, 100); z.move(400, 150, 200); z.move(400, 500, 400); z.up(900);
   EXPECT_EQ(swipes, 1); EXPECT_EQ(dir, 1);
 }
-// A button press during a fling (the menus call stopFling or cancel): not one more entry, and the next
-// touch is a tap again, not the touch that stops a fling.
-TEST(TouchZones, ButtonPressEndsTheFling) {
+// What the menus call at a button press: after stopFling or cancel not one more entry, and the next touch is a
+// tap again, not the touch that stops a fling. That they call it: minima_touch_list.jsonl, esde_touch_list.jsonl.
+TEST(TouchZones, StopFlingAndCancelEndTheFling) {
   for (bool cancel : {false, true}) {
     TouchZones z; int steps = 0, taps = 0;
     z.beginFrame();
