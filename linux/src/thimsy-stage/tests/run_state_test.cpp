@@ -58,9 +58,46 @@ TEST(RunState, NotToggledBackWhenThePlayerAlreadyUnpaused) {
     rs.add(0, kReasonMenu);
     rs.raStatus(30, RaStatus::kPlaying);
     rs.remove(1000, kReasonMenu);
-    Acts a = rs.raStatus(1030, RaStatus::kPlaying);
-    EXPECT_EQ(count(a, ActKind::WriteRa, "PAUSE_TOGGLE"), 0);
+    for (int i = 1; i < thimsyra::kRaPlayingAnswers; i++) {
+        Acts more = rs.raStatus(1000 + 16 * i, RaStatus::kPlaying);
+        EXPECT_EQ(count(more, ActKind::WriteRa, "GET_STATUS"), 1);
+        EXPECT_EQ(count(more, ActKind::WriteRa, "PAUSE_TOGGLE"), 0);
+    }
+    Acts a = rs.raStatus(1100, RaStatus::kPlaying);
+    EXPECT_EQ(count(a, ActKind::WriteRa), 0);
     EXPECT_FALSE(rs.raToggled());
+    EXPECT_FALSE(rs.querying());
+}
+
+// RG ARC-D, 2026-12-28: held at its flip under the menu, RetroArch reads the toggle and the question at
+// the close together, answers PLAYING and pauses. The game stayed paused with the menu gone.
+TEST(RunState, APauseRetroArchHadNotActedOnYetIsStillTakenBack) {
+    RunState rs(RunStateConfig(), true);
+    rs.add(0, kReasonMenu);
+    rs.raStatus(30, RaStatus::kPlaying);
+    rs.remove(1000, kReasonMenu);
+    Acts a = rs.raStatus(1010, RaStatus::kPlaying);   // answered before the toggle acted
+    EXPECT_EQ(count(a, ActKind::WriteRa, "GET_STATUS"), 1);
+    EXPECT_TRUE(rs.raToggled());
+    a = rs.raStatus(1026, RaStatus::kPaused);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "PAUSE_TOGGLE"), 1);
+    EXPECT_FALSE(rs.raToggled());
+}
+
+TEST(RunState, TheMenuBackDuringTheSecondQuestionLeavesThePauseAlone) {
+    RunState rs(RunStateConfig(), true);
+    rs.add(0, kReasonMenu);
+    rs.raStatus(30, RaStatus::kPlaying);
+    rs.remove(1000, kReasonMenu);
+    rs.raStatus(1010, RaStatus::kPlaying);
+    rs.add(1015, kReasonMenu);
+    Acts a = rs.raStatus(1026, RaStatus::kPaused);
+    EXPECT_EQ(count(a, ActKind::WriteRa), 0);
+    EXPECT_TRUE(rs.raToggled());
+    a = rs.remove(2000, kReasonMenu);   // the next close asks from the start
+    EXPECT_EQ(count(a, ActKind::WriteRa, "GET_STATUS"), 1);
+    a = rs.raStatus(2010, RaStatus::kPaused);
+    EXPECT_EQ(count(a, ActKind::WriteRa, "PAUSE_TOGGLE"), 1);
 }
 
 TEST(RunState, MenuAndClockAreOnePause) {

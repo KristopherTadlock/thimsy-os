@@ -61,6 +61,8 @@ CORE_NAMES += core/LaunchViews io/LaunchViews
 CORE_NAMES += core/PortsImage io/PortsImageIo io/Loop
 # Where a sleep stopped, on a development image (io/SleepLog.h).
 CORE_NAMES += io/SleepLog
+# The way back from a deep sleep that does not wake (io/DeepSleepGuard.h).
+CORE_NAMES += io/DeepSleepGuard
 # ROOT-ORDERS-5: who may read and write an evdev node (core/InputNodes.h).
 CORE_NAMES += core/InputNodes
 # CU-ARCD-PAD-MENUS-4: input devices that join or leave, told to the running programs.

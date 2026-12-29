@@ -254,6 +254,7 @@ void NanoMenu::drawIconStroke(unsigned int tex, float x, float y, float w, float
     // A 5% dark silhouette under a fading icon is invisible against the wave;
     // skipping it culls four textured quads per icon during reveals/edge fades.
     if (a <= 0.05f || tex == 0) return;
+    if (mIconLater.any()) iconTexNow(tex);
     float r = ps3::devS(2.0f);
     // Batch the 4 offset shadow copies into ONE draw (same texture + colour)
     // instead of 4 drawIconTex calls (each a program bind + draw + 3 attrib
@@ -293,100 +294,8 @@ void NanoMenu::drawIconStroke(unsigned int tex, float x, float y, float w, float
     glDisableVertexAttribArray(mTextLocColor);
 }
 
-// ---------------------------------------------------------------------------
-// libpng loader -> mono-white (silvery) RGBA texture for the PS3 icons.
-// ---------------------------------------------------------------------------
-// Box-average downscale of an RGBA image to (dw x dh).
-static void ps3BoxDownscaleRGBA(const uint8_t* src, int sw, int sh,
-                                int dw, int dh, std::vector<unsigned char>& dst) {
-    dst.resize((size_t)dw * dh * 4);
-    for (int y = 0; y < dh; y++) {
-        int sy0 = y * sh / dh, sy1 = (y + 1) * sh / dh; if (sy1 <= sy0) sy1 = sy0 + 1;
-        for (int x = 0; x < dw; x++) {
-            int sx0 = x * sw / dw, sx1 = (x + 1) * sw / dw; if (sx1 <= sx0) sx1 = sx0 + 1;
-            uint32_t r = 0, g = 0, b = 0, a = 0, cnt = 0;
-            for (int yy = sy0; yy < sy1 && yy < sh; yy++)
-                for (int xx = sx0; xx < sx1 && xx < sw; xx++) {
-                    const uint8_t* p = src + ((size_t)yy * sw + xx) * 4;
-                    r += p[0]; g += p[1]; b += p[2]; a += p[3]; cnt++;
-                }
-            uint8_t* d = dst.data() + ((size_t)y * dw + x) * 4;
-            if (cnt) { d[0] = r / cnt; d[1] = g / cnt; d[2] = b / cnt; d[3] = a / cnt; }
-            else     { d[0] = d[1] = d[2] = 0; d[3] = 255; }
-        }
-    }
-}
-
 // The largest icon or theme picture decoded (64 MB as RGBA); a larger one is not shown.
 static constexpr int kIconSideMax = 4096;
-
-// maxSize>0 right-sizes the category icon to the panel (source art is 512 but is
-// drawn at <=CAT_ICON_ACTIVE px); 0 keeps full resolution.
-static GLuint loadPs3IconTex(const char* file, int maxSize = 0) {
-    char path[256];
-    FILE* fp = nullptr;
-    snprintf(path, sizeof(path), "/data/system/nano_xmb/icons/%s", file);
-    fp = fopen(path, "rb");
-    if (!fp) {
-        snprintf(path, sizeof(path), "/system/etc/nano_xmb/icons/%s", file);
-        fp = fopen(path, "rb");
-    }
-    if (!fp) return 0;
-    png_structp png = png_create_read_struct(PNG_LIBPNG_VER_STRING, nullptr, nullptr, nullptr);
-    if (!png) { fclose(fp); return 0; }
-    png_infop info = png_create_info_struct(png);
-    if (!info) { png_destroy_read_struct(&png, nullptr, nullptr); fclose(fp); return 0; }
-    if (setjmp(png_jmpbuf(png))) { png_destroy_read_struct(&png, &info, nullptr); fclose(fp); return 0; }
-    png_init_io(png, fp);
-    png_read_info(png, info);
-    int w = png_get_image_width(png, info);
-    int h = png_get_image_height(png, info);
-    if (w > kIconSideMax || h > kIconSideMax) {
-        png_destroy_read_struct(&png, &info, nullptr); fclose(fp);
-        return 0;
-    }
-    int color = png_get_color_type(png, info);
-    int depth = png_get_bit_depth(png, info);
-    if (depth == 16) png_set_strip_16(png);
-    if (color == PNG_COLOR_TYPE_PALETTE) png_set_palette_to_rgb(png);
-    if (color == PNG_COLOR_TYPE_GRAY && depth < 8) png_set_expand_gray_1_2_4_to_8(png);
-    if (png_get_valid(png, info, PNG_INFO_tRNS)) png_set_tRNS_to_alpha(png);
-    if (color == PNG_COLOR_TYPE_GRAY || color == PNG_COLOR_TYPE_GRAY_ALPHA) png_set_gray_to_rgb(png);
-    if (color == PNG_COLOR_TYPE_RGB || color == PNG_COLOR_TYPE_GRAY || color == PNG_COLOR_TYPE_PALETTE)
-        png_set_filler(png, 0xFF, PNG_FILLER_AFTER);
-    png_read_update_info(png, info);
-    size_t rowbytes = png_get_rowbytes(png, info);
-    std::vector<unsigned char> pixels(rowbytes * (size_t)h);
-    std::vector<png_bytep> rows((size_t)h);
-    for (int y = 0; y < h; y++) rows[(size_t)y] = pixels.data() + (size_t)y * rowbytes;
-    png_read_image(png, rows.data());
-    png_destroy_read_struct(&png, &info, nullptr);
-    fclose(fp);
-    for (size_t i = 0; i + 3 < pixels.size(); i += 4) { pixels[i] = 255; pixels[i+1] = 255; pixels[i+2] = 255; }
-    // Right-size to the panel before upload (no perceptible change: the icon is
-    // drawn far below its source resolution; high-DPI panels keep the full size).
-    const uint8_t* up = pixels.data();
-    std::vector<unsigned char> scaled;
-    if (maxSize > 0 && (w > maxSize || h > maxSize)) {
-        int dw = w, dh = h;
-        if (w >= h) { dw = maxSize; dh = (int)((long)h * maxSize / w); }
-        else        { dh = maxSize; dw = (int)((long)w * maxSize / h); }
-        if (dw < 1) dw = 1; if (dh < 1) dh = 1;
-        ps3BoxDownscaleRGBA(pixels.data(), w, h, dw, dh, scaled);
-        up = scaled.data(); w = dw; h = dh;
-    }
-    GLuint tex = 0;
-    glGenTextures(1, &tex);
-    glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, up);
-    // Mipmaps so the inactive (minified) category icon does not shimmer/alias.
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    return tex;
-}
 
 // The pixels of a PNG as RGBA, 8 bits a channel; false on any failure. maxSide: larger is refused. The vectors are the caller's: libpng leaves a broken file by longjmp, which runs no destructor, so
 // ones made here would leak at every try.
@@ -428,7 +337,7 @@ static bool readColorPng(const char* absPath, int maxSide, std::vector<unsigned 
 
 // libpng loader -> full-COLOUR RGBA texture from an ABSOLUTE path. Used for the
 // real APK icons cached at /data/system/nano_app_icons/<pkg>.png. Same as
-// loadPs3IconTex but keeps the original RGB (no silvery-white force) and takes an
+// iconTexColour but keeps the original RGB (no silvery-white force) and takes an
 // absolute path. Returns 0 on any failure (missing file / decode error).
 // listed: an icon the platform's own app list names (CU-APP-ICONS). It is one size for
 // every screen, so it gets mipmaps, and a user's definition may name it, so a picture
@@ -473,6 +382,7 @@ void NanoMenu::drawIconTex(GLuint tex, float x, float y, float w, float h,
                            float r, float g, float b, float a, float rot, bool flipV,
                            float sharpUpW, float sharpUpH, float uMaxU, float uMaxV, bool flipH) {
     if (tex == 0) return;
+    if (mIconLater.any()) iconTexNow(tex);
     GLfloat verts[12];
     if (rot == 0.0f) {
         float x0 = (x / mWidth) * 2.0f - 1.0f;
@@ -540,6 +450,7 @@ void NanoMenu::drawIconTexFx(GLuint tex, float x, float y, float w, float h,
                              float saturation, float brightness, float cornerRadius,
                              const float* gradEnd, bool gradHoriz, bool flipH, bool flipV) {
     if (tex == 0) return;
+    if (mIconLater.any()) iconTexNow(tex);
     if (mEsdeFxProgram == 0) {
         drawIconTex(tex, x, y, w, h, r, g, b, a, rot, flipV, 0.0f, 0.0f, 1.0f, 1.0f, flipH);
         return;
@@ -637,7 +548,8 @@ GLuint NanoMenu::iconTexForIcon(int iconIndex) {
     if (tex == 0) {
         char file[32];
         snprintf(file, sizeof(file), "xmb_icon_%03d.png", iconIndex);
-        tex = loadPs3IconTex(file);
+        // The source art is 512 px. Its largest use is the Minima preview, a third of the panel's height.
+        tex = iconTexColour(file, ps3::iconTexCap(mWidth, mHeight, 300.0f, 512));
     }
     mPs3IconTexByIndex[iconIndex] = tex;   // cache even 0 so we do not retry every frame
     return tex;
@@ -828,7 +740,7 @@ NanoMenu::Ps3Item NanoMenu::makeDataItem(const Ps3DataItem* d, const std::string
 // copied the old handles into Ps3Cat/Ps3Item entries must rebuild them (buildPs3Cats).
 void NanoMenu::ps3LoadCatIcons() {
     for (int i = 0; i < 7; i++) {
-        if (mPs3CatTex[i]) glDeleteTextures(1, &mPs3CatTex[i]);
+        if (mPs3CatTex[i]) iconTexDelete(mPs3CatTex[i]);
         mPs3CatTex[i] = 0;
         ps3LoadCatIcon(i);
     }
@@ -842,7 +754,7 @@ void NanoMenu::ps3LoadCatIcon(int i) {
     if (i < 0 || i >= 7 || mPs3CatTex[i]) return;
     char file[32];
     snprintf(file, sizeof(file), "xmb_icon_%03d.png", kCatIcons[i]);
-    mPs3CatTex[i] = loadPs3IconTex(file, ps3::iconTexCap(mWidth, mHeight, ps3::CAT_ICON_ACTIVE, 512));
+    mPs3CatTex[i] = iconTexColour(file, ps3::iconTexCap(mWidth, mHeight, ps3::CAT_ICON_ACTIVE, 512));
     mPs3CatNmap[i] = nmapForIcon(kCatIcons[i]);
 }
 
@@ -909,6 +821,28 @@ void NanoMenu::initPs3Menu(bool warmText) {
         nanoseam::overlaylayer::appBehind() == nanoseam::overlaylayer::AppBehind::NotAsked)
         ndsRestoreReturnPath();
     returnPlaceReadProp();   // XMB and Minima: the place a search launch left (item searchret)
+}
+
+// The menu for a press that opens it now. On an ES-DE home, which draws none of it, homeAheadTick has
+// built it before the press, or is at it: then only what the first picture shows is made here (its icons
+// as they are drawn), and homeAheadTick makes the rest after that picture, with less RAM free too. The
+// other homes draw this menu from their first frame on and build all of it there.
+void NanoMenu::ps3MenuNow() {
+    if (mOverlayMode || (!mEsdeTheme && !mEsdeSettingsMinima)) { initPs3Menu(); return; }
+    const int64_t startMs = uptimeMillis();
+    if (!mPs3MenuBuilt) {
+        if (homeMenuWave()) ps3bg::prepareSeq();   // beside the work here
+        mIconsLater = true;
+        initPs3Menu(false);
+        mIconsLater = false;
+    } else if (mHomeMenuUnseen) {
+        quickMenuRefresh();   // its rows as things are now
+    }
+    mHomePress.setupMs = uptimeMillis() - startMs;
+    mHomeMenuUnseen = false;
+    homeAheadBegin();
+    mAhead.opened();
+    mHomeAheadDone = false;
 }
 
 // initPs3Menu's pre-warm, a part at a time: a root row of the static tree with all below it, then a
@@ -1069,7 +1003,7 @@ bool NanoMenu::themeSettingRowVisible(const char* name) const {
     // there: the same question as controlCenterActive's, in every theme, at the home and in the Quick Menu.
     if (is("Control Centre") || is("Control Centre Double Tap") || is("Control Centre Timeout"))
         return hasSecondaryDisplay() && nanoplat::get().has(nanoplat::Cap::ControlCenter);   // CU-DUAL-PANEL-3
-    if (is("Settings Theme") || is("ES-DE Media Folder")) return mEsdeTheme || mEsdeSettingsMinima;
+    if (is("ES-DE Media Folder")) return mEsdeTheme || mEsdeSettingsMinima;
     // The swivel/slide sensor settings, hidden on a device that has no slide: the build says so
     // (ro.gammaos.nano.no_slide, Android) or the platform has no slide switch to act on them
     // (Cap::SlideSwitch; on Linux device.json's slide block and padd's marker, so a device with
@@ -3033,7 +2967,8 @@ void NanoMenu::openQuickPowerMenu() {
     }
     esdeOverlayCloseAll();   // the ES-DE media viewer / game information would hide it
     mAppsReturn = QsReturn(); mAppsSummoned = false;
-    if (!mPs3MenuBuilt) initPs3Menu();
+    homePressNote(uptimeMillis(), "the power hold");
+    ps3MenuNow();
     int quickIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx : 0;
     if (quickIdx < 0 || quickIdx >= (int)mPs3Cats.size()) return;
     // Clean, top-level Quick Menu state (mirrors the overlay Quick-Menu raise).
@@ -3113,7 +3048,7 @@ void NanoMenu::toggleQuickMenu() {
         mDisplayDirty = true;
         return;
     }
-    if (!mPs3MenuBuilt) initPs3Menu();
+    ps3MenuNow();
     if (mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) quickMenuRefresh();
     int quickIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx : 0;
     if (quickIdx < 0 || quickIdx >= (int)mPs3Cats.size()) return;
@@ -3174,7 +3109,7 @@ void NanoMenu::openApplicationsView() {
     }
     if (mMenuState == MENU_WIFI) closeWifiScreen();
     else if (mMenuState == MENU_BT) closeBtScreen();
-    if (!mPs3MenuBuilt) initPs3Menu();
+    ps3MenuNow();
     mAppsReturn.valid = true;
     mAppsReturn.stack = mPs3Stack;
     mAppsReturn.cat = mPs3CatIdx; mAppsReturn.item = mPs3ItemIdx;
@@ -3268,7 +3203,7 @@ void NanoMenu::esdeOpenGameSettings(int page) {
     const int sysIdx = (mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size()) ? mEsdeSysList[mEsdeSysSel] : -1;
     if (page == 0 && sysIdx < 0) return;
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
-    if (!mPs3MenuBuilt) initPs3Menu();
+    ps3MenuNow();
     mPs3Stack.clear();
     mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
     mMenuState = MENU_MAIN;
@@ -3299,7 +3234,7 @@ void NanoMenu::openGameOptions(int sysIdx, int romIdx) {
     if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
     if (romIdx < 0 || romIdx >= (int)mXmbSystems[sysIdx].roms.size()) return;
     mGameOptSys = sysIdx; mGameOptRom = romIdx; mGameOptPath = mXmbSystems[sysIdx].roms[romIdx];
-    if (!mPs3MenuBuilt) initPs3Menu();
+    ps3MenuNow();
     mPs3Stack.clear();
     mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
     mMenuState = MENU_MAIN;
@@ -5302,6 +5237,9 @@ void NanoMenu::buildBootToSubmenu(Ps3Level& out) {
 // (caller then skips the default Game landing). "cat:<Name>" lands on that category; "sys:<id>"
 // lands on Game with the system tile focused and its game list pushed. Empty / unknown = false.
 bool NanoMenu::applyBootToTarget() {
+    // The ES-DE home is its own place; it only builds this menu for the Quick Menu (often ahead, unseen),
+    // and a game list pushed here would open over it.
+    if (mEsdeTheme || mEsdeSettingsMinima) return false;
     const std::string v = readSettingValue(SettingSource::kProp, "persist.gammaos.nano.boot_to", "");
     if (v.empty() || v == "default") return false;
     if (v.rfind("cat:", 0) == 0) {
@@ -11163,8 +11101,6 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     // closePs3Dialog. "0"/empty = GammaOS XMB, "1" = the DSi Menu theme.
     {"Home Theme", SettingSource::kProp, "persist.gammaos.nano.ndstheme", "0",
      "0:Thimsy XMB,1:DSi Menu,2:Minima,3:Custom / ES-DE"},
-    {"Settings Theme", SettingSource::kProp, "persist.gammaos.nano.esde.settingstheme", "xmb",
-     "xmb:Thimsy XMB,minima:Minima"},
     {"Video Audio", SettingSource::kProp, "persist.gammaos.nano.esde.videoaudio", "1", "0:Off,1:On"},
     {"Startup Sound", SettingSource::kProp, "persist.gammaos.nano.boot_sound", "1", "0:Off,1:On"},
     {"Kiosk Mode", SettingSource::kProp, "persist.gammaos.nano.kiosk", "0", "0:Off,1:On"},
@@ -14397,7 +14333,6 @@ void NanoMenu::closePs3Dialog(bool apply) {
                         }
                         esdeApplySettingsTheme();
                     }
-                    if (!strcmp(b->label, "Settings Theme")) esdeApplySettingsTheme();
                     // DSi Dark Theme on/off: apply LIVE. mNdsDark is read every frame by ndsPal()
                     // in each DSi renderer, so flipping the member repaints the DSi home dark/light
                     // with no restart (the persist prop was already written above for reboot).
@@ -14728,7 +14663,6 @@ void NanoMenu::toggleAppPin(const std::string& pkg) {
         mPs3AutoScrollTarget = -1;   // a glide to a new app was to a place in the old order
         if (minimaAppGridActive()) minimaAppGridSync();
     }
-    if (mEsdeMenuPage == ESDE_PG_APPS) esdeMenuSortApps(esdeMenuAppPkg(mEsdeMenuSel));
     // The "Pinned Apps" home row appears with the first pin and vanishes with the last, so the home
     // categories must rebuild. buildPs3Cats also invalidates the DSi card cache (all themes update).
     buildPs3Cats();
@@ -20707,7 +20641,7 @@ void NanoMenu::renderTimezoneGlobe() {
     auto FS = [&](float px) { return S * px * fb / 16.0f; };
 
     // Header: Date/Time icon (xmb_icon_022) + "Time Zone" + the two dividers.
-    if (mPs3TzHeaderTex == 0) mPs3TzHeaderTex = loadPs3IconTex("xmb_icon_022.png");
+    if (mPs3TzHeaderTex == 0) mPs3TzHeaderTex = iconTexColour("xmb_icon_022.png", 0);
     float iconSz = DS(36.0f);
     if (mPs3TzHeaderTex)
         drawIconTex(mPs3TzHeaderTex, X(130.0f) - iconSz * 0.5f, Y(175.0f) - iconSz * 0.5f,

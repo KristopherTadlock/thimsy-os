@@ -53,12 +53,17 @@ is on the card (`/storage/.bootlog/sleep-test.txt`) before it starts, and the
 kernel's last words are in the next start's `/storage/.bootlog/<n>/crash`.
 `thimsy-sleep-test report` prints what the last run found. `-u` takes the USB
 host controllers out first; `-n 20` does twenty rounds; `deep` is tried only
-when named. The freeze above came with the CPU and the GPU at full speed, so set
+when named, and `deep-devices`, `deep-platform`, `deep-processors` and `deep-core`
+go into it a step at a time without BL31's own sleep. `thimsy-sleep-test facts`
+reads what must be right first. The steps for the first deep on an ARC-D are in
+docs/linux/TEST-PLAN.md (DEEPSLEEP). A deep sleep that does not wake sends the
+device back to `s2idle` at its next start (CU-ARCD-SLEEP-12). The freeze above came with the CPU and the GPU at full speed, so set
 both governors to `performance` first.
 
 Under its Android, the RK817's register 0xf4 reads 0x18
 (the sleep pin's function is reset, its polarity low); mainline's rk8xx suspend
-sets the function and never the polarity, so `deep` may leave the PMIC asleep.
+sets the function and never the polarity, so `deep` may leave the PMIC asleep (a
+guess: other RK3566 handhelds are reported to sleep with mainline's code).
 To try it on a test card: `thimsy-prop set
 persist.thimsy.power.mem_sleep deep`, sleep once, and read `/storage/.bootlog`
 after the next start. Test cards also have `linux-dev.fragment` (the kernel's sleep debugging, and each sound device's
@@ -86,7 +91,8 @@ unit and never redistributed; rkbin's BL31 is the fallback. The path:
    `bin/rk35/rk3568_bl31_v1.44.elf` into `u-boot.itb` as `atf-1`..`atf-N`,
    one image per loadable ELF segment (binman). That is the only BL31 a
    release image or the build's outputs ever carry, and a card made from the
-   image alone boots with it.
+   image alone boots with it. The first ARC-D's card does (read from the card,
+   v1.44); its own BL31, of July 2022, is in the eMMC only.
 2. **Read the unit's own.** When the installer makes a card for one unit, it
    reads the unit's BL31 from where the unit keeps it, read-only:
    - **RG ARC-D:** Android's eMMC `uboot` partition (a Rockchip FIT holding

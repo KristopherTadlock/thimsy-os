@@ -1,3 +1,736 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp
+new file mode 100644
+index 00000000000..bc9fb0e91f5
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.cpp
+@@ -0,0 +1,271 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include "NanoBootArt.h"
++
++#include <ft2build.h>
++#include FT_FREETYPE_H
++#include FT_MULTIPLE_MASTERS_H
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++
++#include "NanoCjkFace.h"     // the CJK file's face for a language
++#include "NanoThaiMarks.h"   // where a Thai tone mark goes over a vowel
++
++extern "C" {
++#include "nanosvg.h"
++#include "nanosvgrast.h"
++}
++
++namespace nanoboot {
++
++// Proportions of the frame's shorter side, chosen so a 640x480 screen still has room below the
++// status line: the logo is half of it, the title and text sit just outside the logo.
++static constexpr float kLogoH = 0.50f;
++static constexpr float kTitlePx = 0.085f, kTitleGap = 0.050f;
++static constexpr float kStatusPx = 0.036f, kStatusGap = 0.040f;
++static constexpr float kTitleWeight = 600.0f;   // Roboto's weight axis; the rest is its default (400)
++
++namespace {
++
++struct Svg {
++    NSVGimage* img = nullptr;
++    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;   // the drawing's own bounds, in SVG units
++    explicit Svg(const std::string& path) {
++        std::vector<char> buf;
++        if (FILE* f = fopen(path.c_str(), "rb")) {
++            char tmp[65536];
++            size_t n;
++            while ((n = fread(tmp, 1, sizeof(tmp), f)) > 0) buf.insert(buf.end(), tmp, tmp + n);
++            fclose(f);
++        }
++        if (buf.empty()) return;
++        buf.push_back('\0');
++        img = nsvgParse(buf.data(), "px", 96.0f);   // parses in place
++        if (!img) return;
++        bool any = false;
++        for (NSVGshape* s = img->shapes; s; s = s->next) {
++            if (!(s->flags & NSVG_FLAGS_VISIBLE)) continue;
++            if (!any) { x0 = s->bounds[0]; y0 = s->bounds[1]; x1 = s->bounds[2]; y1 = s->bounds[3]; any = true; }
++            x0 = std::min(x0, s->bounds[0]); y0 = std::min(y0, s->bounds[1]);
++            x1 = std::max(x1, s->bounds[2]); y1 = std::max(y1, s->bounds[3]);
++        }
++        if (!any || x1 <= x0 || y1 <= y0) { nsvgDelete(img); img = nullptr; }
++    }
++    ~Svg() { if (img) nsvgDelete(img); }
++};
++
++struct Font {
++    FT_Library lib = nullptr;
++    FT_Face face = nullptr;
++    std::vector<FT_Face> fallbacks;
++    explicit Font(const std::string& path, const std::vector<std::string>& more = {}, int cjkFace = 0) {
++        if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
++        if (FT_New_Face(lib, path.c_str(), 0, &face) != 0) face = nullptr;
++        for (const auto& m : more) {
++            FT_Face f = nullptr;
++            if (android::nanocjk::openFace(android::nanocjk::faceIn(m, cjkFace),
++                                           [&](int i) { return FT_New_Face(lib, m.c_str(), i, &f) == 0; }))
++                fallbacks.push_back(f);
++        }
++    }
++    ~Font() {
++        for (FT_Face f : fallbacks) FT_Done_Face(f);
++        if (face) FT_Done_Face(face);
++        if (lib) FT_Done_FreeType(lib);
++    }
++    void weight(float w) {   // a variable font's weight; a static one stays as it is
++        FT_MM_Var* mm = nullptr;
++        if (!face || !FT_HAS_MULTIPLE_MASTERS(face) || FT_Get_MM_Var(face, &mm) != 0) return;
++        std::vector<FT_Fixed> c(mm->num_axis);
++        for (FT_UInt i = 0; i < mm->num_axis; i++) {
++            c[i] = mm->axis[i].def;
++            if (mm->axis[i].tag == FT_MAKE_TAG('w', 'g', 'h', 't'))
++                c[i] = std::clamp<FT_Fixed>((FT_Fixed)(w * 65536.0f), mm->axis[i].minimum, mm->axis[i].maximum);
++        }
++        FT_Set_Var_Design_Coordinates(face, mm->num_axis, c.data());
++        FT_Done_MM_Var(lib, mm);
++    }
++};
++
++// Text measured and drawn in 26.6 pixels, so a line's glyphs keep their sub-pixel advances.
++struct Glyphs {
++    struct G { int x, y, w, h; std::vector<uint8_t> a; };   // left/top offsets from the pen at the baseline
++    std::vector<G> g;
++    int left = 0, right = 0, top = 0, bottom = 0;   // the line's ink, relative to its origin
++};
++
++Glyphs shape(Font& font, const std::string& text, float px) {
++    Glyphs out;
++    if (!font.face || text.empty()) return out;
++    FT_Set_Char_Size(font.face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
++    for (FT_Face f : font.fallbacks) FT_Set_Char_Size(f, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
++    long pen = 0;   // 26.6
++    FT_UInt prev = 0;
++    FT_Face prevFace = nullptr;
++    bool any = false;
++    android::nanothai::Marks thai;
++    for (size_t i = 0; i < text.size();) {
++        // UTF-8 to a code point
++        uint32_t cp = (unsigned char)text[i];
++        int n = cp < 0x80 ? 1 : cp < 0xE0 ? 2 : cp < 0xF0 ? 3 : 4;
++        if (n > 1) cp &= (0x7F >> n);
++        for (int k = 1; k < n && i + k < text.size(); k++) cp = (cp << 6) | ((unsigned char)text[i + k] & 0x3F);
++        i += n;
++        FT_Face face = font.face;
++        FT_UInt gi = FT_Get_Char_Index(face, cp);
++        for (size_t f = 0; !gi && f < font.fallbacks.size(); f++) {
++            const FT_UInt g2 = FT_Get_Char_Index(font.fallbacks[f], cp);
++            if (g2) { face = font.fallbacks[f]; gi = g2; }
++        }
++        if (prev && gi && face == prevFace && FT_HAS_KERNING(face)) {
++            FT_Vector k;
++            if (FT_Get_Kerning(face, prev, gi, FT_KERNING_UNFITTED, &k) == 0) pen += k.x;
++        }
++        prev = gi;
++        prevFace = face;
++        FT_Vector shift = {pen & 63, 0};
++        FT_Set_Transform(face, nullptr, &shift);
++        const bool drawn = FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING) == 0
++                           && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0;
++        FT_Set_Transform(face, nullptr, nullptr);
++        if (!drawn) continue;
++        const FT_GlyphSlot s = face->glyph;
++        // One byte a pixel, or nothing: a font of bitmaps has rows of another size.
++        if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || s->bitmap.pitch < (int)s->bitmap.width) continue;
++        Glyphs::G g;
++        g.w = (int)s->bitmap.width;
++        g.h = (int)s->bitmap.rows;
++        const android::nanothai::Move move =
++            thai.next(cp, {s->bitmap_left, s->bitmap_top, g.w, g.h, (int)(s->advance.x >> 6)}, (int)lroundf(px));
++        if (thai.before() > 0 && !out.g.empty()) {   // the tone mark before sara am, over its ring
++            out.g.back().y -= thai.before();
++            out.top = std::min(out.top, out.g.back().y);
++        }
++        g.x = (int)(pen >> 6) + s->bitmap_left + move.dx;
++        g.y = -s->bitmap_top - move.up;
++        g.a.resize((size_t)g.w * g.h);
++        for (int r = 0; r < g.h; r++) memcpy(&g.a[(size_t)r * g.w], s->bitmap.buffer + r * s->bitmap.pitch, g.w);
++        if (g.w > 0 && g.h > 0) {
++            if (!any) { out.left = g.x; out.right = g.x + g.w; out.top = g.y; out.bottom = g.y + g.h; any = true; }
++            out.left = std::min(out.left, g.x); out.right = std::max(out.right, g.x + g.w);
++            out.top = std::min(out.top, g.y); out.bottom = std::max(out.bottom, g.y + g.h);
++        }
++        pen += s->advance.x;
++        out.g.push_back(std::move(g));
++    }
++    return out;
++}
++
++// White text over an RGBA frame, its line centred on cx with its baseline at base.
++void blit(const Glyphs& t, int cx, int base, int w, int h, std::vector<uint8_t>* rgba) {
++    const int ox = cx - (t.left + t.right) / 2;
++    for (const auto& g : t.g)
++        for (int r = 0; r < g.h; r++) {
++            const int y = base + g.y + r;
++            if (y < 0 || y >= h) continue;
++            for (int c = 0; c < g.w; c++) {
++                const int x = ox + g.x + c;
++                if (x < 0 || x >= w) continue;
++                const int a = g.a[(size_t)r * g.w + c];
++                uint8_t* p = &(*rgba)[((size_t)y * w + x) * 4];
++                for (int k = 0; k < 3; k++) p[k] = (uint8_t)((255 * a + p[k] * (255 - a) + 127) / 255);
++            }
++        }
++}
++
++}  // namespace
++
++bool layout(const Art& art, int w, int h, Layout* out) {
++    Svg svg(art.svgPath);
++    if (!svg.img || w <= 0 || h <= 0) return false;
++    const float u = (float)std::min(w, h);
++    Layout L;
++    L.w = w; L.h = h;
++    L.logoScale = kLogoH * u / (svg.y1 - svg.y0);
++    L.logoW = (int)ceilf((svg.x1 - svg.x0) * L.logoScale);
++    L.logoH = (int)ceilf((svg.y1 - svg.y0) * L.logoScale);
++    L.logoLeft = (w - L.logoW) / 2;
++    L.logoTop = (h - L.logoH) / 2;
++    L.logoX = L.logoLeft - (int)lroundf(svg.x0 * L.logoScale);
++    L.logoY = L.logoTop - (int)lroundf(svg.y0 * L.logoScale);
++    L.titlePx = kTitlePx * u;
++    L.statusPx = kStatusPx * u;
++    // Baselines: the title's sits a gap above the logo; the status line's is a gap plus its ascent
++    // (taken as 0.72 of its size, Roboto's cap height) below the logo.
++    L.titleBase = L.logoTop - (int)lroundf(kTitleGap * u);
++    L.statusBase = L.logoTop + L.logoH + (int)lroundf(kStatusGap * u + 0.72f * L.statusPx);
++    *out = L;
++    return true;
++}
++
++bool renderBase(const Art& art, int w, int h, std::vector<uint8_t>* rgba) {
++    Layout L;
++    if (!layout(art, w, h, &L)) return false;
++    rgba->resize((size_t)w * h * 4);
++    for (size_t i = 0; i < rgba->size(); i += 4) {
++        for (int k = 0; k < 3; k++) (*rgba)[i + k] = art.background[k];
++        (*rgba)[i + 3] = 255;
++    }
++
++    // The logo, rasterised at its final size (never scaled as pixels), over the background.
++    Svg svg(art.svgPath);
++    if (!svg.img) return false;
++    std::vector<uint8_t> logo((size_t)w * h * 4, 0);
++    if (NSVGrasterizer* r = nsvgCreateRasterizer()) {
++        nsvgRasterize(r, svg.img, (float)L.logoX, (float)L.logoY, L.logoScale, logo.data(), w, h, w * 4);
++        nsvgDeleteRasterizer(r);
++    }
++    for (size_t i = 0; i < logo.size(); i += 4) {
++        const int a = logo[i + 3];
++        for (int k = 0; k < 3; k++) (*rgba)[i + k] = (uint8_t)((logo[i + k] * a + (*rgba)[i + k] * (255 - a) + 127) / 255);
++    }
++
++    Font font(art.fontPath);
++    if (!font.face) return false;
++    font.weight(kTitleWeight);
++    blit(shape(font, art.title, L.titlePx), w / 2, L.titleBase, w, h, rgba);
++    return true;
++}
++
++Line renderStatus(const Art& art, int w, int h, const std::string& text) {
++    Line out;
++    Layout L;
++    if (text.empty() || !layout(art, w, h, &L)) return out;
++    Font font(art.fontPath, art.fallbackFonts, art.cjkFace);
++    if (!font.face) return out;
++    font.weight(400.0f);
++    const Glyphs t = shape(font, text, L.statusPx);
++    if (t.right <= t.left || t.bottom <= t.top) return out;
++    out.w = t.right - t.left;
++    out.h = t.bottom - t.top;
++    out.x = w / 2 - (t.left + t.right) / 2 + t.left;
++    out.y = L.statusBase + t.top;
++    out.rgba.assign((size_t)out.w * out.h * 4, 0);
++    for (const auto& g : t.g)
++        for (int r = 0; r < g.h; r++)
++            for (int c = 0; c < g.w; c++) {
++                const int x = g.x - t.left + c, y = g.y - t.top + r;
++                uint8_t* p = &out.rgba[((size_t)y * out.w + x) * 4];
++                p[0] = p[1] = p[2] = 255;
++                p[3] = std::max<uint8_t>(p[3], g.a[(size_t)r * g.w + c]);
++            }
++    return out;
++}
++
++}  // namespace nanoboot
+diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h
+new file mode 100644
+index 00000000000..554493f2a69
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootArt.h
+@@ -0,0 +1,59 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The boot screen's picture: the title and the logo centred in the frame, and a status line, drawn for any screen size from the vector logo and the font. Nano draws it on the device
++// (NanoBootScreen.cpp) and the host tool nano-bootlogo draws the same picture, without a status,
++// for the bootloader's logo partition, so the bootloader's picture turns into Nano's unchanged.
++
++#pragma once
++
++#include <cstdint>
++#include <string>
++#include <vector>
++
++namespace nanoboot {
++
++struct Art {
++    std::string svgPath;    // the logo
++    std::string fontPath;   // the text's font
++    std::vector<std::string> fallbackFonts;   // for the characters it lacks (the status line's languages)
++    int cjkFace = 0;        // the face of the .ttc among them, for the status line's language (NanoCjkFace.h)
++    std::string title = "Thimsy";
++    uint8_t background[3] = {0x1a, 0x1a, 0x2e};   // Nano's "Midnight" (Background Colour presets)
++};
++
++struct Layout {   // in pixels of a w x h frame
++    int w = 0, h = 0;
++    float logoScale = 0;                 // SVG units -> pixels
++    int logoX = 0, logoY = 0;            // where the SVG's origin lands
++    int logoW = 0, logoH = 0;            // the logo's drawn box
++    int logoLeft = 0, logoTop = 0;
++    float titlePx = 0, statusPx = 0;
++    int titleBase = 0, statusBase = 0;   // text baselines
++};
++
++// The frame's layout. False when the logo cannot be read.
++bool layout(const Art& art, int w, int h, Layout* out);
++
++// The whole frame as RGBA (w x h, opaque): the background, the title and the logo.
++bool renderBase(const Art& art, int w, int h, std::vector<uint8_t>* rgba);
++
++// A line of text, centred: its RGBA pixels (white, alpha = coverage) and where they go in the
++// frame. Empty when the text is empty or the font cannot be read.
++struct Line { int x = 0, y = 0, w = 0, h = 0; std::vector<uint8_t> rgba; };
++Line renderStatus(const Art& art, int w, int h, const std::string& text);
++
++}  // namespace nanoboot
+diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootStatus.h b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootStatus.h
+new file mode 100644
+index 00000000000..87e29338920
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootStatus.h
+@@ -0,0 +1,51 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++// The boot screen's status lines on Linux: the key the init scripts, thimsy-splash and Nano pass on
++// (/run/thimsy/boot/status, NanoPlatform.h Display::bootStatus) and the English text it stands for,
++// which is also the key of its translation (ps3xmb/i18n). nano-bootpack draws them into the pack
++// (NanoBootPack.h); Android's boot screen writes its own (NanoBootScreen.cpp bootScreenStatus), and
++// the texts both show are the same words.
++#pragma once
++
++namespace nanoboot {
++
++struct StatusText {
++    const char* key;
++    const char* english;
++    bool translated;   // false: shown before the language is known, so only in English
++};
++
++constexpr const char kStatusStarting[] = "starting";
++constexpr const char kStatusServices[] = "services";
++constexpr const char kStatusMenu[] = "menu";
++constexpr const char kStatusTheme[] = "theme";
++constexpr const char kStatusFailed[] = "failed";
++
++constexpr StatusText kStatusTexts[] = {
++    {kStatusStarting, "Starting up", true},
++    // S00base's two, before the settings on the data partition may be read (nano_owner).
++    {"storage-check", "Checking the storage", false},
++    {"reset", "Restoring default settings", false},
++    // A start that tries a new system (thimsy.slot=next).
++    {"update", "Finishing the update", true},
++    {kStatusServices, "Starting system services", true},
++    {kStatusMenu, "Getting the menu ready", true},
++    {kStatusTheme, "Loading your theme", true},
++    // thimsy-splash's: a minute after the services with no menu.
++    {kStatusFailed, "Thimsy could not start. Hold Power to switch off.", true},
++};
++
++}  // namespace nanoboot
+diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootlogo.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootlogo.cpp
+new file mode 100644
+index 00000000000..f9b26b8c69f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootlogo.cpp
+@@ -0,0 +1,55 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// nano-bootlogo SVG FONT WIDTH HEIGHT OUT.rgba [STATUS]
++// The boot screen as Nano draws it (NanoBootArt), as raw RGBA: for the bootloader's logo partition
++// (no status) and for checking the layout at other screen sizes.
++
++#include "NanoBootArt.h"
++
++#include <cstdio>
++#include <cstdlib>
++
++int main(int argc, char** argv) {
++    if (argc != 6 && argc != 7) {
++        fprintf(stderr, "usage: nano-bootlogo SVG FONT WIDTH HEIGHT OUT.rgba [STATUS]\n");
++        return 2;
++    }
++    nanoboot::Art art;
++    art.svgPath = argv[1];
++    art.fontPath = argv[2];
++    const int w = atoi(argv[3]), h = atoi(argv[4]);
++    std::vector<uint8_t> rgba;
++    if (!nanoboot::renderBase(art, w, h, &rgba)) {
++        fprintf(stderr, "nano-bootlogo: cannot draw %s with %s\n", argv[1], argv[2]);
++        return 1;
++    }
++    if (argc == 7) {
++        const nanoboot::Line s = nanoboot::renderStatus(art, w, h, argv[6]);
++        for (int y = 0; y < s.h; y++)
++            for (int x = 0; x < s.w; x++) {
++                const int fx = s.x + x, fy = s.y + y;
++                if (fx < 0 || fy < 0 || fx >= w || fy >= h) continue;
++                const uint8_t* p = &s.rgba[((size_t)y * s.w + x) * 4];
++                uint8_t* q = &rgba[((size_t)fy * w + fx) * 4];
++                for (int k = 0; k < 3; k++) q[k] = (uint8_t)((p[k] * p[3] + q[k] * (255 - p[3]) + 127) / 255);
++            }
++    }
++    FILE* f = fopen(argv[5], "wb");
++    if (!f || fwrite(rgba.data(), 1, rgba.size(), f) != rgba.size()) { perror(argv[5]); return 1; }
++    fclose(f);
++    return 0;
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp
+new file mode 100644
+index 00000000000..acff98d73e6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp
+@@ -0,0 +1,211 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++// nano-bootpack: draws the boot screen's pack (NanoBootPack.h) for one screen size, on the machine
++// that builds the image, with the functions Android draws its boot screen with (NanoBootArt) and the
++// translations Nano ships. Every status line of NanoBootStatus.h goes in, in English and in each
++// language that translates it. It fails rather than leave a hole: on a character no font has, on a
++// line that does not fit the screen, on a language file it cannot read.
++//
++//   nano-bootpack --svg LOGO.svg --font TEXT.ttf [--title-font TITLE.ttf] [--fallback FONT]...
++//                 --i18n DIR --size WxH [--preview KEY LANG OUT.ppm] OUT.pack
++//
++// --title-font: the title is drawn at weight 600, which --font gives only when it is a variable font.
++// --preview: the picture with that line, as a PPM, to look at.
++//
++// Its own program beside nano-bootlogo, which Android builds and this leaves as it is. Built by
++// bootscreen/pack.mk.
++
++#include <dirent.h>
++#include <ft2build.h>
++#include FT_FREETYPE_H
++
++#include <algorithm>
++#include <cstdio>
++#include <cstring>
++#include <string>
++#include <vector>
++
++#include "NanoBidi.h"
++#include "NanoBootArt.h"
++#include "NanoCjkFace.h"
++#include "splash/NanoBootPack.h"
++#include "NanoBootStatus.h"
++#include "NanoI18n.h"
++
++namespace {
++
++int fail(const std::string& why) {
++    fprintf(stderr, "nano-bootpack: %s\n", why.c_str());
++    return 1;
++}
++
++std::string hex(uint32_t cp) {
++    char b[16];
++    snprintf(b, sizeof(b), "U+%04X", (unsigned)cp);
++    return b;
++}
++
++// Every character of the text has a glyph in one of the fonts (a missing one would be drawn as a box).
++class Coverage {
++ public:
++    explicit Coverage(const nanoboot::Art& art) {
++        if (FT_Init_FreeType(&lib_) != 0) return;
++        std::vector<std::string> paths = {art.fontPath};
++        paths.insert(paths.end(), art.fallbackFonts.begin(), art.fallbackFonts.end());
++        for (size_t i = 0; i < paths.size(); i++) {
++            const std::string& p = paths[i];
++            FT_Face f = nullptr;
++            // The face renderStatus draws from.
++            if (!android::nanocjk::openFace(i ? android::nanocjk::faceIn(p, art.cjkFace) : 0,
++                                            [&](int face) { return FT_New_Face(lib_, p.c_str(), face, &f) == 0; })) {
++                bad_ = p;
++                return;
++            }
++            faces_.push_back(f);
++        }
++    }
++    ~Coverage() {
++        for (FT_Face f : faces_) FT_Done_Face(f);
++        if (lib_) FT_Done_FreeType(lib_);
++    }
++    const std::string& unreadable() const { return bad_; }
++    // "" when all are there, else the first that is not.
++    std::string missing(const std::string& utf8) const {
++        for (size_t i = 0; i < utf8.size();) {
++            uint32_t cp = (unsigned char)utf8[i];
++            const int n = cp < 0x80 ? 1 : cp < 0xE0 ? 2 : cp < 0xF0 ? 3 : 4;
++            if (n > 1) cp &= (0x7Fu >> n);
++            for (int k = 1; k < n && i + k < utf8.size(); k++) cp = (cp << 6) | ((unsigned char)utf8[i + k] & 0x3F);
++            i += n;
++            if (std::none_of(faces_.begin(), faces_.end(), [cp](FT_Face f) { return FT_Get_Char_Index(f, cp) != 0; }))
++                return hex(cp);
++        }
++        return "";
++    }
++
++ private:
++    FT_Library lib_ = nullptr;
++    std::vector<FT_Face> faces_;
++    std::string bad_;
++};
++
++bool writeFile(const std::string& path, const void* data, size_t n) {
++    FILE* f = fopen(path.c_str(), "wb");
++    if (!f) return false;
++    const bool ok = fwrite(data, 1, n, f) == n;
++    return fclose(f) == 0 && ok;
++}
++
++}  // namespace
++
++int main(int argc, char** argv) {
++    nanoboot::Art art;
++    std::string titleFont, i18nDir, out, previewKey, previewLang, preview;
++    int w = 0, h = 0;
++    for (int i = 1; i < argc; i++) {
++        const std::string a = argv[i];
++        auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
++        if (a == "--svg") art.svgPath = next();
++        else if (a == "--font") art.fontPath = next();
++        else if (a == "--title-font") titleFont = next();
++        else if (a == "--fallback") art.fallbackFonts.push_back(next());
++        else if (a == "--i18n") i18nDir = next();
++        else if (a == "--size") {
++            if (sscanf(next().c_str(), "%dx%d", &w, &h) != 2) return fail("--size takes WIDTHxHEIGHT");
++        } else if (a == "--preview") {
++            previewKey = next();
++            previewLang = next();
++            preview = next();
++        } else if (a.compare(0, 2, "--") == 0 || !out.empty()) return fail("unknown argument " + a);
++        else out = a;
++    }
++    if (art.svgPath.empty() || art.fontPath.empty() || i18nDir.empty() || out.empty() || w <= 0 || h <= 0 ||
++        w > 65535 || h > 65535)
++        return fail("needs --svg, --font, --i18n, --size WxH and the file to write");
++
++    const std::string unreadable = Coverage(art).unreadable();
++    if (!unreadable.empty()) return fail("cannot read the font " + unreadable);
++
++    nanoboot::Art titled = art;
++    if (!titleFont.empty()) titled.fontPath = titleFont;
++    std::vector<uint8_t> rgba;
++    if (!nanoboot::renderBase(titled, w, h, &rgba)) return fail("cannot draw " + art.svgPath + " with " + titled.fontPath);
++    nanoboot::BootPackWriter pack(w, h, art.background);
++    pack.base(rgba);
++
++    // English, then the shipped languages by name.
++    std::vector<std::string> langs;
++    if (DIR* d = opendir(i18nDir.c_str())) {
++        while (const struct dirent* e = readdir(d)) {
++            const std::string n = e->d_name;
++            if (n.size() > 5 && n.compare(n.size() - 5, 5, ".json") == 0) langs.push_back(n.substr(0, n.size() - 5));
++        }
++        closedir(d);
++    }
++    if (langs.empty()) return fail("no translations in " + i18nDir);
++    std::sort(langs.begin(), langs.end());
++    langs.insert(langs.begin(), "en");
++
++    int lines = 0;
++    for (const std::string& lang : langs) {
++        std::string json;
++        if (lang != "en" && !android::i18nReadFile((i18nDir + "/" + lang + ".json").c_str(), &json))
++            return fail("cannot read " + i18nDir + "/" + lang + ".json");
++        android::i18nLoadFromText(lang.c_str(), json);
++        art.cjkFace = android::nanocjk::menuFaceFor(lang);
++        const Coverage fonts(art);
++        for (const nanoboot::StatusText& t : nanoboot::kStatusTexts) {
++            if (lang != "en" && !t.translated) continue;
++            const std::string text = android::trDyn(t.english);
++            if (lang != "en" && text == t.english) return fail(lang + " does not translate \"" + t.english + "\"");
++            const std::string shown = android::nanoBidiVisual(text);
++            const std::string where = std::string(t.key) + " in " + lang;
++            const std::string gone = fonts.missing(shown);
++            if (!gone.empty()) return fail(where + ": no font has " + gone);
++            const nanoboot::Line line = nanoboot::renderStatus(art, w, h, shown);
++            if (line.rgba.empty()) return fail(where + ": nothing was drawn");
++            std::vector<uint8_t> coverage((size_t)line.w * line.h);
++            for (size_t p = 0; p < coverage.size(); p++) coverage[p] = line.rgba[p * 4 + 3];
++            if (!pack.strip(t.key, lang, nanoboot::Box{line.x, line.y, line.w, line.h}, coverage))
++                return fail(where + ": " + std::to_string(line.w) + "x" + std::to_string(line.h) + " at " +
++                            std::to_string(line.x) + "," + std::to_string(line.y) + " does not fit " +
++                            std::to_string(w) + "x" + std::to_string(h));
++            lines++;
++        }
++    }
++
++    const std::vector<uint8_t> bytes = pack.bytes();
++    nanoboot::BootPack check;
++    if (!check.parse(bytes)) return fail("the pack made does not read back");
++    if (!writeFile(out, bytes.data(), bytes.size())) return fail("cannot write " + out);
++    printf("nano-bootpack: %s: %dx%d, %d lines in %zu languages, %zu bytes\n", out.c_str(), w, h, lines, langs.size(),
++           bytes.size());
++
++    if (!preview.empty()) {
++        std::vector<uint8_t> px((size_t)w * h * 4);
++        nanoboot::Surface s;
++        s.pixels = px.data();
++        s.w = w;
++        s.h = h;
++        s.pitch = (size_t)w * 4;
++        check.paint(s, 0, previewKey, previewLang);
++        const std::string head = "P6 " + std::to_string(w) + " " + std::to_string(h) + " 255\n";
++        std::vector<uint8_t> ppm(head.begin(), head.end());
++        for (size_t p = 0; p < px.size(); p += 4) ppm.insert(ppm.end(), {px[p + 2], px[p + 1], px[p]});
++        if (!writeFile(preview, ppm.data(), ppm.size())) return fail("cannot write " + preview);
++    }
++    return 0;
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk b/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk
+new file mode 100644
+index 00000000000..93f88e6214f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk
+@@ -0,0 +1,42 @@
++# Copyright (C) 2026 The Thimsy OS Project
++# SPDX-License-Identifier: Apache-2.0
++#
++# nano-bootpack, the Linux boot screen's pack writer (nano_bootpack_tool.cpp), for the machine that
++# builds: g++ or clang++, make and FreeType, nothing of the target's. A makefile of its own because
++# nano/CMakeLists.txt configures for the target and needs its libraries
++# (linux/package/thimsy-nano/thimsy-nano.mk runs it; so does anyone who wants to see the picture).
++#
++#   make -f nano/bootscreen/pack.mk O=/tmp/bootpack FREETYPE_CFLAGS="$(pkg-config --cflags freetype2)" \
++#        FREETYPE_LIBS="$(pkg-config --libs freetype2)"
++#
++# Variables: O (the output folder, needed), CC, CXX, CFLAGS, CXXFLAGS, LDFLAGS, FREETYPE_CFLAGS,
++# FREETYPE_LIBS.
++PACK_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
++PACK_NANO := $(abspath $(PACK_DIR)/..)
++ifeq ($(O),)
++$(error pack.mk: O=<output folder> is needed)
++endif
++CFLAGS ?= -O2
++CXXFLAGS ?= -O2
++FREETYPE_CFLAGS ?= -I/usr/include/freetype2
++FREETYPE_LIBS ?= -lfreetype
++
++PACK_CXX_SRCS := bootscreen/nano_bootpack_tool.cpp bootscreen/NanoBootArt.cpp \
++                 platform/linux/splash/NanoBootPack.cpp NanoBidi.cpp NanoI18n.cpp NanoJson.cpp
++PACK_C_SRCS := nanosvg/nanosvg_impl.c
++PACK_OBJS := $(PACK_CXX_SRCS:%.cpp=$(O)/%.o) $(PACK_C_SRCS:%.c=$(O)/%.o)
++PACK_INCLUDES := -I$(PACK_NANO) -I$(PACK_NANO)/platform/linux -I$(PACK_NANO)/bootscreen -I$(PACK_NANO)/nanosvg
++
++.PHONY: all
++all: $(O)/nano-bootpack
++
++$(O)/nano-bootpack: $(PACK_OBJS)
++	$(CXX) $(LDFLAGS) $^ $(FREETYPE_LIBS) -lm -lpthread -o $@
++
++$(O)/%.o: $(PACK_NANO)/%.cpp
++	@mkdir -p $(@D)
++	$(CXX) -std=gnu++17 -Wall $(CXXFLAGS) $(PACK_INCLUDES) $(FREETYPE_CFLAGS) -c $< -o $@
++
++$(O)/%.o: $(PACK_NANO)/%.c
++	@mkdir -p $(@D)
++	$(CC) -std=gnu11 -w $(CFLAGS) $(PACK_INCLUDES) -c $< -o $@
+diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/thimsy.svg b/frameworks/base/cmds/gammaos-nano/bootscreen/thimsy.svg
+new file mode 100644
+index 00000000000..25dcf62f117
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/bootscreen/thimsy.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480" width="640" height="480"><path fill="#FFFFFF" fill-rule="evenodd" d="M210.0,411.1 L212.6,403.4 L214.5,400.3 L219.0,395.8 L222.2,394.2 L223.8,393.8 L228.1,394.2 L230.6,396.0 L231.4,397.5 L231.4,398.7 L231.0,399.9 L227.5,402.6 L227.1,403.4 L227.1,407.4 L229.2,410.3 L232.4,410.7 L240.4,406.6 L240.8,400.3 L241.6,398.3 L243.8,395.8 L247.7,393.8 L250.5,393.8 L251.4,392.8 L251.8,387.7 L252.2,387.3 L253.0,373.6 L255.0,363.8 L251.1,358.6 L251.1,355.5 L254.6,350.4 L254.2,342.9 L256.6,334.3 L259.3,328.8 L259.3,328.0 L266.4,314.6 L266.4,313.1 L261.7,309.1 L258.1,302.1 L256.9,298.1 L256.6,292.6 L253.0,287.1 L249.9,280.9 L247.1,273.4 L245.6,267.1 L242.8,264.8 L241.2,262.4 L240.4,259.6 L240.4,257.7 L241.2,255.3 L244.4,251.4 L244.4,245.5 L245.6,243.1 L248.9,240.6 L254.8,239.4 L273.6,219.4 L278.4,216.2 L282.3,212.3 L285.6,210.5 L285.6,209.8 L283.9,208.0 L283.1,208.0 L281.9,209.2 L277.2,211.9 L274.8,210.3 L269.7,210.7 L269.1,209.4 L270.7,207.8 L271.5,206.2 L271.5,204.6 L270.1,203.7 L267.0,203.3 L264.6,202.1 L261.9,200.1 L258.7,197.0 L257.1,198.6 L255.2,197.0 L254.4,197.8 L252.8,197.8 L251.1,200.3 L251.1,203.9 L251.4,204.2 L250.1,204.8 L247.5,201.9 L245.9,197.6 L245.9,192.9 L247.1,189.7 L246.5,188.7 L245.0,189.1 L241.0,191.5 L236.7,195.4 L235.7,194.8 L236.1,192.1 L238.1,187.8 L242.0,182.6 L239.1,182.4 L235.5,183.6 L234.9,183.0 L235.3,181.9 L237.9,179.3 L241.0,177.7 L244.6,177.3 L245.2,176.8 L244.4,174.4 L244.4,170.9 L244.8,170.1 L246.1,169.1 L250.5,169.5 L251.1,166.5 L252.2,164.2 L251.8,161.4 L249.5,155.1 L247.5,147.7 L233.0,103.3 L233.0,98.2 L235.7,91.9 L237.7,89.1 L246.9,80.3 L254.0,75.6 L263.4,70.9 L270.5,68.5 L276.0,67.3 L278.8,67.3 L279.1,66.9 L285.4,67.3 L290.1,69.3 L293.1,72.2 L322.9,113.5 L329.8,121.9 L333.0,122.7 L334.9,123.9 L337.9,126.9 L339.8,130.0 L341.2,130.6 L343.0,129.2 L346.1,124.1 L346.5,122.1 L346.1,118.6 L347.1,118.0 L348.5,119.4 L350.1,123.3 L350.1,128.0 L348.9,130.8 L348.9,132.4 L355.4,132.9 L356.3,133.9 L355.8,134.5 L353.0,135.3 L352.4,136.3 L355.8,138.1 L359.5,141.4 L360.3,142.6 L359.7,143.9 L350.6,142.0 L347.7,142.2 L348.1,143.8 L349.7,145.3 L351.2,148.5 L351.6,152.8 L351.0,153.4 L349.5,153.4 L348.5,155.5 L348.5,157.5 L346.9,165.0 L346.9,170.1 L346.1,173.6 L346.7,174.6 L348.1,172.8 L348.1,171.6 L349.7,168.1 L354.4,163.8 L355.2,161.4 L357.1,158.7 L360.1,156.5 L365.2,155.7 L378.7,142.2 L384.6,134.3 L384.6,128.0 L385.4,124.1 L386.6,120.6 L387.4,119.8 L387.4,118.2 L385.8,116.2 L385.0,114.3 L385.0,110.8 L386.2,108.4 L388.0,106.6 L389.5,105.8 L395.8,106.2 L396.4,105.6 L396.8,74.6 L397.2,74.2 L397.2,59.3 L397.6,57.3 L401.5,46.7 L406.2,37.3 L409.6,33.9 L412.3,34.3 L414.1,36.1 L416.1,40.8 L419.2,50.6 L420.8,58.1 L420.8,62.0 L420.4,62.4 L419.2,74.2 L418.0,80.1 L416.4,95.4 L416.1,95.8 L416.1,98.2 L414.9,104.1 L414.9,107.2 L415.5,107.8 L419.4,107.4 L421.8,108.2 L423.9,110.4 L424.7,111.9 L425.1,113.9 L424.7,117.0 L423.5,119.0 L421.4,120.4 L420.0,122.1 L420.4,123.3 L419.6,126.5 L420.0,133.5 L418.0,137.1 L417.6,141.0 L416.4,143.4 L413.9,145.9 L411.7,147.3 L410.2,151.6 L408.4,153.4 L404.9,154.9 L401.3,154.9 L399.8,154.2 L397.8,154.2 L388.6,168.9 L381.5,177.9 L381.5,180.7 L382.3,183.8 L382.3,188.9 L381.5,192.1 L379.9,194.8 L378.5,196.2 L374.6,197.8 L372.4,200.7 L370.3,202.5 L368.3,203.3 L364.8,203.7 L355.9,213.3 L349.3,221.9 L348.5,223.9 L348.5,237.2 L348.9,237.6 L348.9,240.0 L351.2,249.4 L356.3,260.8 L356.3,263.6 L355.6,265.1 L353.0,267.7 L346.1,272.2 L345.7,275.0 L350.1,280.1 L355.9,291.5 L363.8,303.6 L363.8,306.0 L363.0,307.6 L360.3,310.3 L360.3,311.9 L367.3,325.6 L370.9,333.9 L372.4,339.0 L372.8,343.3 L373.2,343.7 L372.8,349.6 L377.6,357.1 L377.2,359.8 L374.0,363.8 L376.4,370.0 L377.9,376.3 L378.7,383.0 L379.1,383.4 L379.1,386.1 L379.5,386.5 L379.5,389.3 L379.9,389.7 L379.9,392.4 L381.1,398.3 L382.5,399.7 L385.2,399.7 L389.5,401.7 L390.9,403.0 L392.5,405.8 L393.3,408.9 L393.3,412.9 L397.8,415.8 L401.3,417.4 L403.7,417.0 L404.7,416.0 L405.8,413.2 L405.1,409.3 L401.5,406.6 L401.9,403.4 L404.9,401.3 L409.6,400.9 L411.1,401.3 L415.1,403.6 L418.8,408.1 L420.8,412.1 L422.3,417.2 L422.7,425.8 L421.9,429.8 L420.0,434.5 L418.4,436.8 L413.1,441.7 L407.6,444.1 L401.7,445.3 L391.9,445.3 L386.0,443.7 L379.3,439.8 L374.6,440.9 L369.5,440.6 L364.4,439.4 L360.9,437.8 L358.7,435.6 L356.3,429.0 L356.7,420.7 L354.8,418.4 L353.2,414.0 L353.2,412.1 L354.4,408.1 L358.7,403.8 L358.3,401.5 L355.6,396.0 L351.2,389.7 L347.3,382.2 L345.7,376.7 L344.9,371.6 L344.4,371.0 L340.4,369.8 L339.1,368.5 L338.3,366.5 L338.3,361.4 L337.9,360.6 L333.2,355.9 L329.2,349.6 L325.3,341.8 L321.4,335.9 L316.1,330.6 L313.3,328.6 L311.8,328.6 L304.9,335.5 L302.5,338.6 L300.9,341.0 L295.8,351.6 L293.1,355.5 L289.6,359.0 L289.6,364.9 L288.8,366.5 L287.0,367.9 L284.6,368.7 L284.1,369.6 L283.7,375.9 L282.1,381.0 L277.0,390.1 L274.2,396.4 L274.2,397.1 L278.6,401.1 L279.7,403.0 L280.1,409.3 L278.9,412.1 L277.0,414.4 L277.8,418.4 L277.4,423.1 L275.4,427.0 L275.0,429.0 L272.9,431.1 L267.0,433.1 L261.9,433.5 L261.5,433.9 L257.5,433.9 L255.2,433.1 L253.2,433.1 L245.8,436.6 L240.2,437.8 L234.0,438.2 L233.6,437.8 L226.5,437.4 L220.2,435.1 L215.7,431.3 L211.8,425.0 L210.0,419.3 Z M410.0,37.5 L405.1,46.3 L400.3,58.5 L399.6,108.8 L398.6,110.2 L397.0,110.2 L393.5,109.0 L390.3,109.0 L388.2,111.1 L388.6,114.7 L389.9,116.1 L393.7,117.8 L389.7,121.4 L388.9,122.9 L387.4,130.0 L387.4,132.8 L387.8,133.1 L387.4,136.3 L380.7,144.5 L366.4,158.9 L361.6,159.3 L358.3,162.2 L356.3,166.5 L352.0,170.1 L350.4,175.6 L338.9,187.2 L337.9,186.6 L338.3,185.8 L338.3,181.9 L338.7,180.7 L341.8,177.1 L343.4,173.2 L344.2,162.6 L346.1,153.2 L346.1,150.8 L345.5,150.2 L341.2,153.0 L340.6,152.4 L340.2,150.0 L339.1,147.3 L340.4,146.3 L341.2,146.3 L348.3,148.7 L348.5,147.7 L346.9,145.3 L344.8,143.2 L343.2,142.4 L342.2,141.0 L343.2,140.0 L345.1,140.0 L345.5,139.6 L353.2,139.8 L351.4,138.4 L347.9,137.7 L345.1,137.7 L344.6,137.1 L345.1,136.1 L346.9,135.1 L346.7,134.5 L345.1,134.5 L344.6,133.9 L347.3,129.2 L347.5,127.1 L341.2,134.1 L338.5,135.3 L337.9,134.7 L337.1,130.8 L335.9,129.2 L331.8,125.5 L328.2,125.1 L326.5,123.3 L291.9,75.8 L288.6,72.1 L286.6,70.9 L283.5,70.1 L278.4,70.1 L270.5,71.7 L260.3,75.6 L249.3,82.3 L243.8,87.0 L238.9,92.7 L236.5,97.0 L236.1,98.2 L236.1,103.7 L241.6,119.4 L241.6,120.6 L245.9,132.8 L245.9,133.9 L255.4,162.6 L255.4,165.0 L254.2,166.9 L253.8,168.9 L254.2,169.3 L254.6,173.6 L254.0,174.2 L252.4,174.2 L248.9,172.6 L247.5,173.2 L247.9,175.2 L249.5,177.5 L249.5,178.7 L248.9,179.3 L244.2,179.3 L243.6,179.9 L246.1,180.5 L247.5,181.5 L246.1,183.2 L244.2,184.0 L240.8,187.4 L240.4,188.9 L241.0,189.1 L242.6,187.9 L247.3,186.0 L251.2,186.0 L251.8,186.6 L249.5,189.3 L247.9,193.6 L247.9,197.2 L248.9,198.9 L250.3,192.9 L250.9,192.3 L251.6,193.4 L253.0,191.3 L256.0,188.7 L256.6,189.3 L256.4,192.7 L257.5,191.9 L258.7,191.9 L260.9,194.8 L264.2,198.2 L266.6,199.7 L269.7,200.9 L273.2,200.9 L274.2,201.9 L274.0,207.2 L275.8,205.8 L277.2,203.3 L277.8,203.9 L278.0,208.0 L279.5,206.4 L280.7,206.4 L281.7,204.6 L282.7,204.1 L285.4,206.0 L291.3,208.4 L291.9,209.8 L289.0,212.7 L283.9,215.1 L281.5,217.8 L275.6,221.7 L256.0,242.6 L255.2,242.9 L251.6,242.9 L248.9,244.1 L247.5,245.9 L247.1,247.5 L247.5,252.6 L244.4,256.1 L243.6,258.1 L243.6,259.6 L244.4,261.6 L248.7,265.9 L249.9,271.8 L252.2,278.5 L256.2,286.4 L259.7,291.9 L260.1,298.5 L260.9,300.9 L264.4,307.6 L266.2,308.9 L267.0,308.9 L269.9,311.9 L270.3,313.9 L267.9,317.8 L259.3,335.9 L257.3,342.5 L257.3,346.5 L258.1,348.8 L258.1,350.8 L254.2,356.3 L254.6,358.6 L258.5,362.6 L256.2,373.6 L254.2,396.4 L253.2,397.3 L248.1,396.9 L245.4,398.5 L243.6,401.9 L243.6,405.4 L244.4,407.8 L239.1,411.1 L235.1,413.1 L232.4,413.8 L229.2,413.8 L227.7,413.1 L225.1,410.5 L224.3,408.9 L223.9,403.4 L225.1,400.7 L227.5,398.3 L226.1,396.9 L222.6,397.3 L220.6,398.5 L216.9,402.2 L214.9,405.8 L212.9,413.2 L212.9,417.2 L213.7,421.1 L216.9,427.8 L220.6,431.5 L224.1,433.5 L232.0,435.1 L240.6,434.7 L245.4,433.5 L253.2,429.6 L257.5,430.7 L263.0,430.7 L270.9,428.8 L272.3,427.4 L272.7,425.4 L274.6,421.5 L274.6,418.0 L273.4,414.8 L273.4,413.2 L276.2,410.5 L277.0,408.9 L277.0,404.6 L276.2,403.0 L274.4,401.3 L271.3,399.7 L270.3,398.3 L273.1,390.9 L277.4,383.8 L279.3,379.5 L280.9,373.6 L280.9,368.1 L281.3,366.9 L282.3,365.9 L285.4,365.1 L286.4,364.1 L286.8,362.6 L286.4,357.1 L291.9,352.0 L294.3,348.0 L297.8,340.2 L302.1,333.9 L307.8,327.8 L311.8,324.7 L313.7,325.1 L317.6,327.8 L323.7,333.9 L328.8,341.8 L334.7,352.8 L341.0,359.0 L341.4,359.8 L341.0,361.8 L341.4,366.1 L342.8,367.5 L347.1,368.3 L348.1,369.6 L348.9,376.3 L350.8,382.6 L359.1,396.0 L362.6,404.2 L362.6,405.0 L361.2,406.4 L358.5,407.9 L357.1,409.7 L356.3,411.7 L356.3,414.4 L357.1,416.4 L360.3,419.5 L360.3,421.9 L359.5,423.9 L359.5,428.6 L361.1,431.7 L361.1,433.3 L362.8,435.4 L367.5,437.0 L372.6,437.4 L373.0,437.8 L375.0,437.8 L378.1,436.6 L380.1,436.6 L387.6,440.9 L391.5,442.1 L397.8,442.5 L398.2,442.1 L401.7,442.1 L402.1,441.7 L406.0,441.3 L411.9,439.0 L416.1,434.9 L418.4,430.5 L419.6,425.8 L419.2,417.6 L416.8,410.9 L413.1,406.0 L409.6,404.0 L406.4,404.0 L405.4,404.6 L405.4,405.4 L407.4,407.0 L408.6,409.3 L409.0,411.3 L408.6,415.2 L407.4,417.6 L405.6,419.3 L404.5,420.1 L400.9,420.5 L397.8,419.3 L395.0,417.4 L390.7,415.4 L389.7,414.4 L390.1,408.5 L389.3,406.2 L386.8,403.6 L384.8,402.8 L379.7,403.2 L378.7,401.9 L377.2,394.8 L376.4,386.1 L376.0,385.8 L374.8,376.7 L373.2,370.4 L370.5,363.8 L370.5,362.2 L374.4,357.9 L373.2,355.5 L369.7,351.2 L370.1,343.7 L369.7,343.3 L369.3,339.4 L367.3,333.5 L359.5,317.4 L359.5,316.6 L356.3,311.1 L356.3,309.9 L360.3,306.0 L360.7,304.4 L352.8,292.2 L346.9,280.9 L343.0,276.5 L342.2,275.0 L342.2,273.0 L343.8,269.9 L344.8,268.9 L349.5,266.5 L353.2,262.8 L353.2,261.6 L350.8,256.9 L347.3,247.1 L345.7,239.6 L345.3,223.9 L346.5,220.4 L353.2,211.7 L362.8,200.9 L366.8,200.5 L368.7,199.7 L372.6,195.0 L375.8,194.2 L377.9,192.1 L379.1,188.9 L379.1,183.0 L377.9,179.1 L378.3,176.8 L386.2,166.9 L396.4,150.0 L397.8,149.1 L399.8,151.0 L401.3,151.8 L404.9,151.8 L406.4,151.0 L408.2,148.9 L408.6,145.7 L411.9,143.6 L414.1,141.4 L414.9,139.8 L414.9,136.7 L416.8,133.1 L417.2,131.2 L416.4,128.8 L416.4,126.5 L417.2,124.9 L417.2,122.5 L416.1,119.4 L417.4,118.4 L419.8,118.0 L421.6,116.2 L421.9,113.5 L421.6,112.3 L419.4,110.6 L411.9,110.9 L411.3,110.4 L411.3,107.2 L411.7,106.8 L411.7,104.5 L412.1,104.1 L412.1,101.7 L413.3,95.8 L414.5,83.6 L414.9,83.2 L416.4,69.1 L417.2,66.0 L417.2,63.2 L417.6,62.8 L417.6,57.7 L416.1,50.6 L412.5,40.0 L411.3,37.7 L410.0,37.5 Z M410.0,43.4 L411.3,44.4 L412.5,47.9 L414.5,55.4 L415.3,60.9 L414.9,61.2 L414.5,67.1 L414.1,67.5 L413.3,76.2 L412.9,76.6 L412.9,78.9 L411.7,84.8 L411.7,87.6 L411.3,88.0 L411.3,90.7 L410.6,93.9 L409.0,108.0 L408.6,110.0 L407.6,110.9 L406.4,110.9 L405.8,110.4 L405.8,106.4 L406.2,106.0 L406.2,100.9 L406.6,100.5 L407.4,85.6 L407.8,85.2 L407.8,80.5 L408.2,80.1 L408.6,66.4 L408.2,66.4 L408.2,68.3 L407.8,68.7 L407.0,79.7 L406.6,80.1 L405.1,109.6 L404.1,110.6 L402.9,110.6 L401.9,109.2 L401.9,105.2 L402.3,104.9 L402.3,83.2 L402.7,82.9 L402.7,61.6 L403.1,61.2 L403.1,58.5 L404.7,53.8 L409.0,44.4 L410.0,43.4 Z M278.4,73.2 L284.2,73.2 L286.2,74.0 L288.4,76.2 L288.4,77.8 L289.2,79.3 L290.5,79.9 L292.3,81.7 L293.9,84.0 L293.9,84.8 L296.2,87.6 L294.3,89.5 L295.2,90.5 L296.0,90.5 L297.2,89.3 L298.2,89.9 L299.8,92.3 L299.4,95.0 L300.4,96.0 L301.9,96.0 L303.7,97.4 L304.9,100.9 L308.4,103.7 L323.7,125.3 L322.8,126.3 L316.9,127.4 L310.6,129.4 L296.4,135.3 L282.7,142.8 L272.5,149.8 L271.3,149.8 L270.3,148.9 L268.3,144.9 L264.4,135.1 L262.8,132.4 L262.1,130.0 L262.1,127.6 L259.3,124.9 L261.3,122.5 L261.3,119.4 L260.3,118.4 L257.5,118.0 L256.6,116.6 L256.6,115.9 L253.8,113.1 L255.8,110.0 L255.8,108.4 L254.0,106.2 L252.4,106.2 L251.4,105.2 L251.4,104.1 L249.5,102.5 L250.3,96.6 L248.5,94.4 L247.7,94.4 L246.7,93.5 L245.9,90.7 L246.7,89.1 L249.7,86.2 L258.7,79.9 L267.4,76.0 L278.4,73.2 Z M284.6,77.6 L284.4,78.9 L285.8,79.5 L286.4,78.5 L285.4,77.6 L284.6,77.6 Z M279.9,78.7 L279.7,80.1 L281.1,80.3 L281.3,79.3 L279.9,78.7 Z M274.4,80.7 L274.2,81.3 L274.8,81.9 L275.8,81.7 L275.2,80.7 L274.4,80.7 Z M268.5,82.7 L267.9,83.6 L268.9,84.6 L269.9,83.6 L268.5,82.7 Z M290.1,83.1 L289.6,84.4 L290.1,85.0 L291.3,85.0 L291.5,84.0 L290.1,83.1 Z M285.0,84.2 L284.8,85.2 L285.8,86.2 L286.8,85.2 L286.2,84.2 L285.0,84.2 Z M280.7,85.0 L280.1,86.0 L281.5,87.0 L282.1,86.0 L280.7,85.0 Z M263.0,85.4 L262.1,86.4 L262.1,87.2 L262.6,87.8 L263.8,87.8 L264.0,86.0 L263.0,85.4 Z M274.8,87.4 L274.2,88.4 L275.2,89.3 L276.2,88.8 L276.2,88.0 L274.8,87.4 Z M257.5,88.6 L256.6,89.1 L256.6,90.7 L257.9,91.7 L258.9,90.7 L258.9,89.5 L257.5,88.6 Z M289.8,89.3 L289.6,90.7 L291.3,91.3 L291.5,89.9 L290.9,89.3 L289.8,89.3 Z M268.5,90.1 L267.9,91.1 L268.9,92.1 L269.7,92.1 L270.3,90.7 L269.7,90.1 L268.5,90.1 Z M285.8,91.3 L285.2,91.9 L286.2,92.5 L286.4,91.9 L285.8,91.3 Z M251.6,91.7 L251.1,92.7 L251.4,94.2 L252.8,95.6 L253.8,95.0 L254.2,93.1 L253.2,91.7 L251.6,91.7 Z M280.7,91.7 L280.5,93.1 L281.1,93.7 L282.3,93.7 L282.5,92.3 L281.9,91.7 L280.7,91.7 Z M263.0,92.9 L262.4,93.5 L262.4,95.0 L263.4,95.6 L264.4,94.6 L264.4,93.5 L263.0,92.9 Z M274.8,94.4 L274.6,95.8 L276.0,96.4 L276.6,95.4 L276.2,94.6 L274.8,94.4 Z M294.9,94.4 L294.3,95.0 L294.7,96.2 L295.6,96.8 L296.4,96.4 L296.6,95.4 L295.6,94.4 L294.9,94.4 Z M257.5,96.0 L256.6,97.0 L256.9,98.6 L257.5,99.2 L258.7,99.2 L259.3,98.6 L259.3,97.0 L257.5,96.0 Z M288.2,96.4 L288.0,97.8 L288.6,98.4 L289.8,98.4 L289.9,97.0 L289.4,96.4 L288.2,96.4 Z M268.9,97.2 L268.3,98.6 L269.3,99.6 L270.1,99.6 L270.7,98.2 L269.7,97.2 L268.9,97.2 Z M281.5,98.8 L280.9,99.4 L281.3,100.1 L282.7,100.7 L283.3,99.4 L282.7,98.8 L281.5,98.8 Z M251.2,99.2 L251.1,100.1 L251.8,102.5 L252.8,103.9 L253.6,103.9 L255.0,102.1 L254.6,100.1 L253.6,99.2 L251.2,99.2 Z M300.8,99.2 L299.8,100.5 L300.8,101.9 L301.9,101.9 L302.1,100.1 L300.8,99.2 Z M263.0,100.3 L262.4,100.9 L262.8,102.5 L263.4,103.1 L264.6,103.1 L265.2,102.1 L264.8,100.9 L264.2,100.3 L263.0,100.3 Z M294.9,100.7 L294.3,101.3 L294.3,102.5 L295.6,103.5 L296.6,102.1 L296.0,101.1 L294.9,100.7 Z M275.2,101.5 L274.6,102.5 L276.0,103.5 L276.6,102.1 L275.2,101.5 Z M288.2,103.1 L288.0,104.5 L288.6,105.1 L289.8,105.1 L289.9,103.7 L289.4,103.1 L288.2,103.1 Z M257.9,103.5 L257.3,104.1 L257.3,106.8 L258.7,107.4 L259.7,106.8 L260.1,104.9 L259.5,103.9 L257.9,103.5 Z M269.3,104.3 L268.3,105.6 L270.1,107.4 L271.1,106.4 L271.1,105.2 L270.1,104.3 L269.3,104.3 Z M306.2,105.1 L305.7,105.6 L306.1,106.4 L306.6,107.0 L307.8,107.0 L308.0,105.6 L307.4,105.1 L306.2,105.1 Z M281.9,105.8 L281.3,106.4 L281.7,107.6 L283.1,107.8 L283.7,106.8 L282.7,105.8 L281.9,105.8 Z M300.8,105.8 L300.6,107.2 L301.5,108.2 L302.3,108.2 L302.9,106.8 L301.9,105.8 L300.8,105.8 Z M294.9,107.4 L294.3,108.0 L294.3,109.2 L294.9,109.8 L296.0,109.8 L296.6,108.8 L296.0,107.8 L294.9,107.4 Z M263.0,107.8 L262.8,109.6 L263.2,110.4 L263.8,110.9 L265.0,110.9 L265.6,108.8 L264.6,107.8 L263.0,107.8 Z M275.2,109.0 L275.0,110.4 L275.6,110.9 L276.8,110.9 L277.4,110.4 L276.8,109.0 L275.2,109.0 Z M288.6,110.2 L288.0,111.5 L289.4,112.1 L289.9,110.8 L288.6,110.2 Z M258.3,110.6 L257.3,111.1 L257.3,113.9 L257.9,115.3 L259.5,115.7 L260.5,115.1 L260.9,113.1 L260.5,111.9 L258.3,110.6 Z M269.7,111.7 L268.7,112.3 L268.7,114.3 L269.3,114.9 L270.9,114.9 L271.5,113.1 L270.9,112.1 L269.7,111.7 Z M391.9,111.7 L394.6,111.7 L396.6,112.5 L401.3,112.9 L401.7,113.3 L418.2,113.3 L418.8,114.7 L417.4,115.7 L415.5,116.1 L410.0,116.1 L409.6,116.4 L402.1,116.1 L392.3,114.1 L391.3,113.1 L391.9,111.7 Z M282.3,112.9 L281.3,114.3 L281.9,115.3 L283.1,115.3 L283.7,113.9 L282.3,112.9 Z M263.8,115.3 L262.8,116.2 L262.8,117.4 L264.6,119.2 L266.0,118.2 L266.0,116.2 L265.0,115.3 L263.8,115.3 Z M275.6,116.1 L275.0,117.8 L276.0,118.8 L276.8,118.8 L277.4,118.2 L277.4,116.6 L275.6,116.1 Z M399.4,118.8 L401.5,120.2 L402.3,121.8 L402.7,124.5 L404.3,128.0 L403.3,129.0 L400.5,129.0 L398.4,127.2 L397.0,125.1 L395.8,125.5 L395.2,126.5 L396.8,128.4 L397.6,130.8 L396.8,136.3 L398.0,137.9 L399.2,142.6 L398.2,143.9 L395.4,143.6 L394.8,144.1 L395.2,144.5 L395.2,146.5 L394.4,148.1 L384.2,164.2 L377.9,172.4 L371.1,179.7 L369.9,180.1 L367.7,177.5 L366.2,174.0 L365.0,169.7 L365.0,166.5 L366.6,163.8 L371.3,157.9 L382.7,146.5 L388.2,139.4 L389.9,137.7 L390.9,137.5 L390.9,135.9 L390.1,133.9 L390.1,128.8 L391.3,124.1 L392.1,122.5 L393.9,121.2 L399.4,118.8 Z M408.4,119.2 L411.1,119.6 L413.5,120.8 L414.5,122.1 L414.5,124.9 L413.3,126.9 L413.3,128.0 L414.5,130.0 L414.5,132.4 L412.5,135.5 L412.1,139.4 L409.6,141.6 L407.6,140.4 L402.1,140.0 L400.3,138.2 L400.3,137.1 L401.3,135.7 L408.4,135.3 L409.0,134.7 L408.4,134.1 L406.0,134.1 L405.6,133.7 L401.3,133.7 L400.3,132.8 L400.9,131.8 L404.9,131.0 L408.0,127.1 L409.6,127.1 L410.2,126.5 L410.0,125.9 L406.4,125.5 L405.1,124.1 L404.7,122.9 L404.7,121.0 L406.4,119.6 L408.4,119.2 Z M269.7,119.6 L268.7,121.0 L269.1,122.1 L270.9,122.7 L271.9,121.0 L270.9,119.6 L269.7,119.6 Z M264.2,122.7 L263.6,123.3 L263.6,126.1 L264.2,126.7 L265.4,126.7 L266.4,125.7 L266.4,124.1 L265.8,123.1 L264.2,122.7 Z M324.7,128.2 L329.8,128.2 L331.8,129.4 L334.3,132.8 L334.3,135.1 L333.8,135.7 L332.2,134.9 L326.3,135.3 L321.6,136.5 L309.4,140.8 L294.9,147.9 L287.0,152.6 L279.9,157.7 L276.8,159.3 L274.0,159.3 L271.7,156.1 L270.5,156.1 L268.5,157.7 L267.9,157.1 L272.9,152.6 L279.9,147.5 L292.9,139.6 L307.4,132.9 L317.2,129.8 L318.8,129.8 L324.7,128.2 Z M328.6,138.4 L332.2,138.4 L333.6,139.4 L332.8,140.6 L334.1,141.6 L339.2,142.4 L341.4,143.8 L340.8,144.3 L334.9,143.9 L333.6,144.5 L336.7,148.5 L335.1,149.6 L336.7,153.2 L336.1,154.6 L330.6,149.1 L325.5,146.7 L319.6,145.1 L316.7,143.0 L318.4,141.2 L328.6,138.4 Z M252.0,139.2 L253.8,141.0 L254.6,144.1 L260.1,158.3 L260.1,159.9 L259.1,160.8 L257.7,159.9 L252.6,144.5 L252.6,143.4 L251.4,140.6 L252.0,139.2 Z M309.4,146.3 L311.0,146.7 L315.1,151.6 L316.3,154.4 L317.2,158.9 L317.8,157.5 L317.8,154.8 L316.7,150.4 L315.9,149.2 L316.5,148.3 L317.6,148.3 L320.4,149.8 L321.2,149.8 L322.0,148.7 L325.9,149.4 L328.2,150.6 L330.4,153.2 L331.6,157.9 L331.6,169.7 L334.3,176.8 L335.1,180.3 L335.1,183.8 L333.6,189.3 L330.0,194.8 L324.3,200.5 L318.8,204.4 L315.7,206.0 L311.4,207.2 L303.9,207.2 L303.5,206.8 L299.6,206.8 L293.3,205.6 L290.9,204.8 L284.6,201.3 L278.8,195.8 L277.6,195.8 L276.0,197.4 L271.7,198.2 L269.7,197.8 L265.0,195.0 L262.4,192.1 L256.9,183.0 L253.0,178.7 L252.6,177.5 L254.0,176.9 L256.4,177.7 L261.5,178.1 L268.5,179.7 L272.1,181.7 L277.6,188.3 L279.5,189.5 L280.7,189.5 L280.9,188.5 L278.6,183.4 L278.6,181.9 L281.3,174.8 L281.3,169.3 L279.3,163.0 L283.1,159.7 L291.3,154.2 L293.3,153.4 L294.5,152.2 L298.0,151.8 L300.9,154.4 L302.5,157.5 L302.9,159.5 L302.5,166.9 L303.1,167.1 L308.4,161.8 L310.0,158.3 L311.6,156.3 L311.6,154.8 L312.7,152.8 L312.7,151.6 L311.9,150.0 L308.8,146.9 L309.4,146.3 Z M305.1,146.7 L306.6,146.7 L307.6,147.7 L308.8,154.4 L307.6,159.9 L306.1,163.0 L304.7,164.4 L304.1,163.8 L304.9,160.6 L304.5,155.5 L303.3,152.8 L300.9,150.0 L300.9,149.2 L303.1,147.5 L305.1,146.7 Z M342.4,155.3 L343.4,155.9 L343.4,157.1 L342.6,158.7 L341.8,162.6 L341.0,171.6 L339.4,176.0 L337.7,177.3 L336.7,176.4 L335.9,172.0 L337.9,170.1 L337.5,166.9 L339.4,162.6 L338.5,162.8 L336.7,164.6 L334.9,167.5 L334.3,166.9 L334.3,163.8 L335.5,161.8 L342.4,155.3 Z M323.1,159.3 L319.0,163.0 L315.1,168.1 L315.3,169.1 L317.2,169.1 L317.8,169.7 L318.2,171.6 L320.0,174.2 L321.6,174.2 L322.6,173.2 L322.6,169.3 L321.4,167.3 L320.2,166.5 L320.2,165.4 L323.1,162.0 L325.3,160.6 L325.1,159.7 L323.1,159.3 Z M362.4,162.4 L363.8,163.0 L362.6,165.0 L363.0,172.8 L364.2,176.8 L366.9,182.6 L368.5,185.0 L371.1,187.6 L372.6,188.3 L374.8,187.0 L375.2,184.6 L375.8,184.0 L376.4,184.6 L376.0,188.9 L373.0,191.9 L369.1,191.5 L364.6,188.9 L364.6,190.1 L365.4,191.7 L368.1,194.8 L368.1,195.6 L366.8,197.0 L364.8,197.0 L362.8,196.2 L357.5,190.9 L355.6,187.0 L353.6,179.1 L353.6,174.8 L354.4,172.0 L355.4,171.1 L356.7,171.6 L357.1,175.2 L357.7,176.2 L358.3,176.0 L358.7,175.2 L359.1,167.3 L360.7,163.8 L362.4,162.4 Z M276.0,165.2 L277.2,165.2 L277.8,165.8 L278.9,168.9 L278.9,174.0 L278.4,174.6 L276.8,173.0 L276.2,174.0 L275.8,180.7 L276.6,183.8 L276.0,184.4 L274.6,182.6 L273.4,178.7 L270.9,175.8 L269.5,175.2 L269.5,174.4 L268.7,173.6 L269.9,170.9 L276.0,165.2 Z M289.4,167.9 L286.4,170.5 L286.4,171.2 L287.8,171.4 L289.0,170.7 L290.1,170.7 L294.1,171.8 L294.7,173.2 L293.5,175.6 L293.9,177.9 L296.0,180.9 L298.0,180.5 L298.6,179.5 L298.2,173.6 L298.8,173.0 L301.5,173.0 L302.5,172.4 L302.5,171.6 L292.5,168.3 L289.4,167.9 Z M313.7,178.9 L312.1,179.3 L310.4,181.1 L314.5,180.9 L315.5,181.9 L315.5,183.0 L316.1,183.6 L316.7,183.0 L316.7,181.1 L315.3,179.3 L313.7,178.9 Z M350.2,180.5 L351.6,181.5 L351.6,183.0 L353.2,188.1 L355.6,192.9 L359.5,197.6 L359.5,199.1 L348.5,211.7 L342.8,219.0 L342.2,218.4 L342.2,214.5 L341.4,214.9 L339.4,222.3 L339.4,227.4 L340.6,228.6 L340.6,229.8 L339.2,230.4 L335.1,225.9 L332.8,220.4 L331.2,212.1 L331.6,201.5 L333.6,196.8 L335.9,194.0 L337.7,192.3 L340.0,191.9 L345.7,185.0 L350.2,180.5 Z M259.5,181.7 L259.7,182.6 L261.5,184.0 L263.8,185.2 L266.6,185.6 L267.9,187.4 L268.3,190.1 L269.7,191.5 L270.3,191.3 L270.3,189.7 L272.7,188.1 L272.3,187.0 L270.1,184.8 L267.4,183.2 L259.5,181.7 Z M300.8,192.3 L299.4,193.6 L300.0,195.0 L301.1,194.6 L305.5,196.2 L311.0,196.2 L312.5,195.8 L315.5,194.0 L305.9,194.6 L303.1,193.8 L301.5,192.3 L300.8,192.3 Z M329.0,200.1 L330.0,200.7 L329.6,204.6 L329.2,205.0 L329.6,214.5 L332.0,223.1 L335.1,229.0 L337.7,231.6 L340.4,232.7 L342.0,230.8 L343.0,231.4 L343.0,234.9 L343.4,235.3 L343.4,238.8 L343.8,239.2 L344.2,243.5 L346.9,253.0 L350.1,259.6 L350.1,260.8 L349.5,261.4 L339.2,263.0 L327.1,266.9 L324.3,267.3 L322.9,265.5 L322.2,262.4 L320.6,250.6 L320.2,250.2 L319.8,243.1 L319.4,242.8 L319.4,237.6 L319.0,237.2 L319.0,220.0 L319.4,219.6 L319.4,216.8 L322.6,211.7 L324.5,204.2 L329.0,200.1 Z M321.2,207.6 L321.8,208.2 L319.4,213.7 L313.1,220.4 L311.6,222.7 L311.2,224.7 L311.8,224.9 L316.5,220.2 L317.4,220.8 L317.1,232.5 L317.4,232.9 L317.8,244.7 L318.2,245.1 L319.4,256.9 L321.8,268.7 L322.8,269.7 L324.7,269.7 L334.1,266.5 L339.2,265.7 L339.8,266.3 L339.8,269.9 L337.7,272.4 L336.1,273.2 L333.0,274.0 L332.4,273.4 L332.4,271.8 L331.8,271.6 L327.1,275.9 L323.1,277.5 L321.6,277.5 L319.6,278.3 L313.7,278.7 L308.6,277.5 L307.6,276.5 L310.8,273.0 L309.8,272.8 L303.9,275.9 L299.6,279.1 L296.0,280.7 L292.9,281.1 L286.2,279.1 L284.4,277.7 L284.4,275.8 L285.4,274.4 L292.9,274.8 L294.3,273.4 L295.1,266.7 L295.4,266.3 L295.4,263.6 L295.8,263.2 L295.8,259.2 L296.2,258.9 L296.2,246.3 L295.8,245.9 L296.2,227.0 L297.2,226.1 L298.0,226.1 L300.4,228.0 L301.7,228.2 L301.7,227.0 L300.9,225.5 L298.8,222.9 L294.5,220.9 L291.9,218.8 L291.5,215.2 L293.1,212.5 L295.2,210.3 L296.8,209.9 L297.8,210.9 L296.2,214.5 L296.2,217.6 L302.5,224.3 L304.5,228.6 L305.3,233.3 L305.9,233.9 L306.8,232.5 L307.2,228.2 L310.0,220.0 L316.7,214.1 L321.2,207.6 Z M302.7,211.1 L309.0,211.9 L309.4,212.3 L313.3,211.9 L313.9,212.5 L308.8,217.6 L307.2,220.4 L306.4,223.1 L305.5,224.1 L304.5,223.5 L302.9,220.8 L299.4,217.2 L300.0,215.8 L301.1,215.8 L301.7,215.2 L302.1,211.7 L302.7,211.1 Z M288.2,215.1 L289.6,215.6 L289.6,217.6 L290.3,220.0 L294.7,223.9 L294.7,229.4 L294.3,229.8 L294.7,258.9 L294.3,259.2 L294.3,263.2 L293.9,263.6 L293.5,268.7 L292.7,271.4 L291.3,272.4 L278.8,272.0 L278.2,271.0 L280.1,265.9 L282.1,256.1 L282.1,250.6 L282.5,250.2 L282.1,229.0 L282.5,228.6 L282.9,222.3 L284.4,217.2 L288.2,215.1 Z M280.3,222.5 L280.9,223.1 L280.9,225.9 L280.1,229.4 L280.1,239.2 L279.5,239.8 L278.0,237.8 L277.4,238.8 L277.8,242.4 L278.9,245.5 L278.9,247.9 L278.2,249.0 L274.0,253.2 L272.1,254.7 L271.3,254.7 L267.0,252.0 L258.3,248.1 L257.7,246.7 L260.9,242.4 L272.7,229.4 L278.4,223.7 L280.3,222.5 Z M305.9,237.4 L304.1,238.8 L304.1,242.0 L305.1,243.3 L306.2,243.3 L307.2,242.4 L307.2,240.0 L307.6,239.6 L307.2,238.4 L305.9,237.4 Z M252.0,246.1 L253.2,246.1 L254.8,248.8 L265.8,254.7 L272.3,260.4 L271.7,261.8 L270.1,261.8 L267.4,260.6 L266.4,260.8 L269.9,264.8 L269.9,266.3 L269.3,266.9 L261.1,263.8 L249.7,261.4 L247.1,259.6 L247.5,257.3 L250.1,254.7 L251.2,254.7 L252.4,255.5 L253.4,255.3 L253.4,254.5 L251.8,253.0 L250.3,249.8 L250.3,247.9 L252.0,246.1 Z M278.8,253.6 L280.1,254.1 L279.3,260.4 L277.0,268.7 L275.0,272.6 L275.0,274.2 L276.8,275.9 L280.3,277.5 L282.5,280.5 L282.9,282.0 L281.5,284.2 L279.9,284.2 L278.4,283.4 L272.1,283.8 L271.1,282.4 L270.3,278.9 L269.9,271.8 L273.1,269.1 L273.4,265.5 L275.4,263.2 L275.8,262.0 L275.8,260.0 L275.0,257.7 L278.8,253.6 Z M305.5,255.5 L304.5,256.9 L304.1,258.9 L304.5,260.0 L305.5,261.0 L306.2,261.0 L307.2,260.0 L306.1,258.9 L306.1,257.7 L307.2,256.1 L306.6,255.5 L305.5,255.5 Z M253.2,265.3 L263.8,268.1 L266.0,269.9 L267.9,281.6 L268.7,283.2 L268.7,284.4 L270.1,286.6 L272.1,286.9 L274.8,286.2 L277.6,286.2 L278.9,287.1 L278.6,289.1 L276.8,290.1 L276.2,291.1 L276.2,293.4 L275.4,295.0 L268.5,305.4 L267.4,305.4 L266.0,304.0 L263.6,299.3 L262.8,297.0 L262.8,291.9 L262.4,290.7 L258.5,284.4 L254.6,275.8 L252.2,267.1 L252.2,266.3 L253.2,265.3 Z M336.5,274.8 L338.5,274.8 L339.1,275.4 L338.1,276.7 L331.4,278.7 L327.9,280.3 L316.9,283.0 L309.8,283.8 L309.4,284.2 L305.9,284.2 L305.5,284.6 L295.6,284.6 L293.7,284.2 L293.1,283.6 L294.9,282.6 L296.8,282.6 L299.6,281.8 L310.6,281.4 L311.0,281.1 L314.1,281.1 L320.4,279.9 L329.0,277.5 L336.5,274.8 Z M274.0,278.3 L273.8,279.7 L274.4,280.3 L276.0,280.3 L276.6,279.7 L275.6,278.7 L274.0,278.3 Z M338.1,278.3 L340.4,278.7 L343.4,282.0 L349.3,293.4 L354.4,300.9 L355.2,302.5 L354.6,303.1 L346.3,303.1 L342.8,303.8 L338.5,305.4 L330.6,309.7 L322.0,313.7 L311.8,316.0 L299.2,315.6 L293.7,314.1 L280.7,308.6 L275.6,307.4 L272.9,307.4 L272.3,306.8 L273.4,304.0 L277.8,297.4 L282.9,287.9 L285.8,284.6 L288.2,284.6 L289.2,286.0 L288.0,291.9 L288.6,295.6 L289.2,295.0 L290.3,290.7 L291.5,288.3 L293.7,286.2 L309.4,285.8 L309.8,285.4 L312.1,285.4 L322.4,283.4 L329.4,281.1 L331.8,281.1 L333.2,282.4 L336.3,290.3 L337.3,290.9 L337.5,287.9 L335.5,281.2 L335.5,279.7 L338.1,278.3 Z M347.9,307.0 L349.5,307.0 L351.2,308.8 L359.1,324.5 L359.1,325.2 L361.8,330.4 L365.0,337.8 L366.2,342.5 L366.2,348.8 L365.4,352.0 L364.6,353.1 L364.6,354.3 L365.2,354.9 L367.5,354.1 L369.7,356.7 L369.7,357.9 L368.3,359.2 L364.4,361.6 L358.9,363.6 L353.0,364.7 L347.1,364.7 L345.3,363.8 L344.9,361.4 L345.9,360.4 L351.0,359.6 L352.4,358.6 L346.3,356.9 L343.2,355.3 L338.3,350.8 L332.8,341.4 L333.4,340.8 L334.1,340.8 L334.9,341.6 L335.9,341.4 L334.3,338.6 L319.8,324.1 L320.4,323.1 L322.0,323.5 L324.5,323.3 L323.1,321.9 L318.4,319.9 L317.4,319.0 L318.8,318.0 L322.8,317.2 L327.9,315.2 L340.0,308.9 L347.9,307.0 Z M276.8,311.7 L283.5,313.7 L294.9,318.8 L301.1,320.7 L302.1,322.1 L297.0,325.6 L300.0,325.8 L303.1,325.1 L303.7,326.0 L293.9,337.4 L293.1,339.0 L293.5,341.0 L288.8,349.6 L285.0,353.3 L282.7,354.5 L282.3,354.1 L280.3,354.1 L278.8,355.3 L274.4,356.5 L273.8,357.1 L274.4,358.1 L276.0,358.4 L281.9,358.4 L282.9,359.4 L282.9,361.4 L280.7,362.8 L276.8,362.8 L276.4,363.2 L269.7,362.8 L264.2,361.2 L261.9,360.0 L258.5,357.5 L258.5,356.3 L260.3,353.7 L263.0,354.9 L264.0,354.7 L264.0,353.9 L262.1,350.4 L261.3,347.2 L261.3,342.5 L262.1,339.0 L264.4,333.1 L273.1,316.2 L275.0,313.1 L276.8,311.7 Z M262.2,364.7 L269.7,366.7 L276.8,367.1 L277.4,367.7 L277.4,372.4 L276.6,376.3 L274.6,381.4 L270.7,387.7 L268.3,393.2 L266.8,397.9 L265.2,405.8 L264.2,406.8 L260.7,407.2 L259.3,406.2 L259.3,405.4 L256.9,401.1 L256.9,398.7 L258.1,392.8 L258.1,389.3 L258.5,388.9 L260.1,371.2 L260.9,367.3 L262.2,364.7 Z M365.6,364.7 L366.8,364.7 L368.1,366.5 L370.9,375.5 L372.8,385.8 L373.6,392.8 L374.8,397.5 L374.8,399.5 L376.4,404.6 L376.0,407.0 L374.8,408.1 L373.2,412.1 L371.9,413.4 L369.1,413.1 L368.1,411.7 L367.7,408.9 L363.8,397.9 L360.3,390.9 L356.7,385.8 L354.0,380.2 L352.0,372.8 L352.0,369.6 L353.0,368.7 L359.3,367.5 L365.6,364.7 Z M248.9,400.5 L251.2,400.5 L252.8,401.3 L255.0,403.4 L257.7,409.7 L258.7,410.7 L259.9,410.7 L261.5,409.9 L263.8,409.9 L268.5,407.9 L269.9,406.2 L269.1,404.2 L269.7,402.8 L271.3,402.8 L273.1,404.2 L273.8,405.4 L273.8,407.4 L273.1,408.9 L269.3,411.9 L265.2,414.0 L265.8,415.0 L268.9,414.6 L270.3,415.6 L270.7,416.8 L271.1,420.7 L269.9,423.9 L268.5,425.6 L265.0,426.8 L260.3,427.2 L259.7,426.6 L260.1,425.4 L259.5,424.8 L256.8,424.8 L252.8,426.0 L243.4,430.3 L239.5,430.7 L239.1,431.1 L233.2,431.1 L232.8,430.7 L228.9,430.3 L224.9,428.4 L223.4,428.4 L220.0,425.4 L217.7,421.1 L216.9,418.0 L216.9,411.3 L218.1,406.6 L220.2,403.6 L221.2,404.6 L220.8,406.6 L221.6,410.5 L223.9,414.4 L226.5,416.6 L228.9,417.8 L230.8,417.8 L232.4,416.6 L236.7,416.6 L239.9,417.4 L238.9,414.8 L239.9,413.8 L246.9,410.3 L249.7,409.9 L252.4,411.1 L253.0,410.9 L253.0,409.7 L250.9,407.2 L248.1,406.8 L247.1,405.8 L246.7,402.6 L248.9,400.5 Z M382.1,406.4 L385.2,406.8 L386.6,408.1 L387.0,410.9 L385.6,413.1 L383.2,413.1 L381.3,414.2 L379.5,416.0 L379.1,417.6 L382.9,416.2 L386.0,416.2 L392.3,419.3 L395.2,421.9 L392.1,424.6 L392.3,425.2 L396.6,423.7 L399.0,423.7 L399.4,423.3 L400.9,423.3 L402.3,424.6 L401.9,425.4 L402.5,426.0 L404.5,424.8 L410.2,419.1 L411.7,414.8 L411.7,411.3 L412.7,410.7 L414.1,412.5 L415.7,416.4 L416.1,424.6 L414.5,430.1 L412.5,433.3 L411.1,434.7 L409.2,435.4 L408.6,434.9 L409.4,433.3 L408.8,433.1 L405.6,435.8 L400.5,438.2 L393.9,438.6 L387.6,437.0 L383.2,434.3 L376.6,431.5 L373.8,431.5 L373.2,432.1 L373.6,433.3 L372.6,434.3 L365.6,432.7 L364.2,431.3 L364.2,430.1 L363.4,429.0 L363.0,424.6 L363.8,422.3 L364.8,421.3 L367.1,421.3 L368.1,420.3 L367.1,419.3 L362.4,417.0 L360.3,414.8 L359.5,412.9 L359.9,411.3 L362.0,409.1 L363.2,408.7 L364.2,409.7 L364.2,410.9 L363.4,412.1 L365.2,414.2 L367.5,415.4 L371.9,416.2 L373.4,418.2 L375.2,416.4 L376.0,412.5 L377.6,409.7 L379.3,407.9 L382.1,406.4 Z"/></svg>
+\ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/include/android-base/file.h b/frameworks/base/cmds/gammaos-nano/compat/include/android-base/file.h
 new file mode 100644
 index 00000000000..7493ca3f50b
@@ -9691,7 +10424,7 @@ index 040ddf286f1..2ce8cf14911 100644
  player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and
  `/system/etc/gammaos-nano/`; loaders check `/data/system/nano_xmb/` first for dev pushes.
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-index 91b9957dbc6..820bc60d0f2 100644
+index 91b9957dbc6..17d339fbea7 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 @@ -314,7 +314,8 @@ goes through one function, `esdeArtTex(path, boxW, boxH)`, which returns a cache
@@ -9704,13 +10437,19 @@ index 91b9957dbc6..820bc60d0f2 100644
  - `.png` -> libpng (`loadColorIconTexAbs`).
  - `.jpg` / `.jpeg` / `.bmp` -> stb_image.
  - `.webp` / `.gif` / `.heif` / `.avif` -> **Android `AImageDecoder`** (`esdeLoadImageDecoderTex`),
-@@ -355,15 +356,23 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
+@@ -355,15 +356,17 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
    screen fractions (ES-DE MenuComponent) so it scales to any panel.
  - **Theme downloader** fetches the ES-DE themes list (`themes.json`) and installs a chosen theme
    by downloading its repo zip archive, unzipping it and placing it under the data theme root
 -  (then it appears in the THEME picker). The native home has no network of its own, so the fetch
 -  and install downloads are routed through the `gammaos-net` framework helper (a `download` verb
 -  that `requestNetwork()`s an internet network and fetches over `Network.openConnection()`).
+-- **Applications** (`kEsdeRowApps`) opens a scrollable launcher listing the installed apps
+-  (`mAppEntries`, the same list the XMB Applications submenu uses; lazily populated by
+-  `loadInstalledApps`). A launches the highlighted app through `overlayLaunchPackage` (resolve
+-  the LAUNCHER activity, `am start` pinned to the panel) after closing the overlay; B returns to
+-  the root page. This gives the ES-DE home a way to reach any app without switching to the XMB
+-  home, mirroring how ES-DE lets a user quit to other applications.
 +  (then it appears in the THEME picker). The steps are shared (`NanoEsdeThemeDownload.h`) and run
 +  on the platform seams: `nanoseam::http::download`, `nanoarc::extract` and `nanoseam::fileops`
 +  (catch-up ESDE-THEMES). On Android the native home has no network of its own, so the firmware
@@ -9718,20 +10457,14 @@ index 91b9957dbc6..820bc60d0f2 100644
 +  `requestNetwork()`s an internet network and fetches over `Network.openConnection()`), and the
 +  firmware FileOps runs `mkdir`, `rm`, `mv`, `chown` and `restorecon`; on Linux they are libcurl
 +  and system calls.
- - **Applications** (`kEsdeRowApps`) opens a scrollable launcher listing the installed apps
-   (`mAppEntries`, the same list the XMB Applications submenu uses; lazily populated by
-   `loadInstalledApps`). A launches the highlighted app through `overlayLaunchPackage` (resolve
-   the LAUNCHER activity, `am start` pinned to the panel) after closing the overlay; B returns to
-   the root page. This gives the ES-DE home a way to reach any app without switching to the XMB
-   home, mirroring how ES-DE lets a user quit to other applications.
-+  Pinned apps come first, with a push-pin (`NanoAppOrder.h`, order `mEsdeAppOrder`); the left button (X in
-+  ES-DE's prompts) pins and unpins. The Minima grid and the XMB list show the same order while ES-DE is the home.
++- **Applications** (`kEsdeRowApps`) opens Minima's Applications grid, lent like the settings screens; B returns
++  to this row. Pinned apps come first, with a push-pin (`NanoAppOrder.h`), while ES-DE is the home.
 +- **Colours**: ES-DE's dark panel, or the Background Colour. The selected row's bar is `minimaAccent()`, the
 +  accent of Minima and the Quick Menu (Theme Settings > Colour), with text by `NanoEsdeMenuInk.h`.
  - **Nano Settings** (`kEsdeRowNanoSettings`, the last root row) hands off to the shared XMB menu
    stack (Quick Menu / Full Settings), the same tree the built-in homes reach.
  
-@@ -381,16 +390,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
+@@ -381,16 +384,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
  
  ## Module layout
  
@@ -9756,7 +10489,7 @@ index 91b9957dbc6..820bc60d0f2 100644
  - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
    status, the coordinate model, and the theme-set install layout.
  
-@@ -398,7 +406,7 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -398,7 +400,7 @@ Dependencies (both already suitable for a system binary / low-end target):
  
  - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
    libinput, apexd, libvintf). Linked via `static_libs`.
@@ -9765,7 +10498,7 @@ index 91b9957dbc6..820bc60d0f2 100644
    bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
    so this is required for real-theme compatibility. Pairs with the existing `stb_image`
    for raster art.
-@@ -434,7 +442,9 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -434,7 +436,9 @@ Dependencies (both already suitable for a system binary / low-end target):
    The per-frame path only walks the resolved element list and draws.
  - **Cache rasterization.** SVG logos and scaled raster art are rasterized/decoded once
    and cached as GL textures keyed by (path, pixel size); re-rasterize only on a resize
@@ -9776,7 +10509,7 @@ index 91b9957dbc6..820bc60d0f2 100644
  - **Reuse the shared art path.** Game covers/fan-art use the existing async
    `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
    decode a whole gamelist on the render thread.
-@@ -511,7 +521,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+@@ -511,7 +515,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
  - **Variant triggers**: a variant's `<override>` `noMedia`/`noVideos` triggers (parsed from the
    child `<trigger>`/`<mediaType>`/`<useVariant>` elements, not an attribute) are applied per focused
    system exactly like `ViewController`: a system whose games have none of the listed media types
@@ -11730,933 +12463,3 @@ index 00000000000..517afa3ed3e
 +    fi
 +    state=$now
 +done
-diff --git a/frameworks/base/cmds/gammaos-nano/nanosvg/README.md b/frameworks/base/cmds/gammaos-nano/nanosvg/README.md
-index 14cafd5eed7..98faed60f60 100644
---- a/frameworks/base/cmds/gammaos-nano/nanosvg/README.md
-+++ b/frameworks/base/cmds/gammaos-nano/nanosvg/README.md
-@@ -6,4 +6,30 @@ github.com/memononen/nanosvg, zlib license. The ES-DE theme engine
- upload them as GL textures (cached). `nanosvg_impl.c` is the single translation unit
- that instantiates the implementation; it is built as the static lib `libnanosvg_nano`
- with warnings relaxed (the upstream source is not `-Werror` clean), mirroring the
--`liba52_nano` / `librcheevos_nano` vendoring pattern.
-+`liba52_nano` vendoring pattern.
-+
-+## Base and changes
-+
-+The base is upstream's commit `239e102ec2c6` (2026-07-09), as PR 160's review found by comparing the
-+files on 2026-12-22. Take a newer upstream as a three-way merge against it, or these changes are lost:
-+
-+- `<clipPath>` and `<mask>` subtrees are not drawn (`nonRenderDepth`).
-+- Limits on the file, numbers, shapes, points, gradients, stops, class styles and the steps spent on
-+  them (`NSVG_MAX_*`), and on a picture's edges, dashes and drawing steps (`NSVG__MAX*`). A theme's SVG
-+  files are anybody's: a few hundred bytes could take all memory or never finish.
-+- `class` and `style` inside a style declaration are ignored (a class naming itself never ended).
-+- `transform`: a function without its arguments is ignored instead of using unset values, and a broken
-+  list is passed over once.
-+- A failed `realloc` keeps the old block; a shape that can't be added takes its paths with it.
-+- Numbers that are infinite or no number are replaced as they are read (told by their bits where it
-+  matters, since Nano is built with `-ffast-math`). A shape that still ends out
-+  of range has its `NSVG_FLAGS_VISIBLE` cleared, and an image size out of range is 0.
-+- The casts of CVE-2026-88366, CVE-2026-88367 and CVE-2026-88368 are bounded.
-+- `nsvg__xformInverse` writes the identity to its result for a matrix without an inverse; a gradient
-+  of no length is its last colour.
-+- A comment ends at `-->`; a style text ending in spaces is not read past its end; a `viewBox` may
-+  start with a space; a gradient's plain `href` works like `xlink:href`.
-+- The rasterizer passes over the rows a shape does not reach, and resets only the memory pages the last
-+  shape used. The pixels are the same.
-+
-+The cases are in `../test/unit/NanoSvg_test.cpp`.
-diff --git a/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvg.h b/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvg.h
-index fb23181f077..aa8e2713146 100644
---- a/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvg.h
-+++ b/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvg.h
-@@ -24,6 +24,8 @@
-  *
-  * Bounding box calculation based on http://blog.hackers-cafe.net/2009/06/how-to-calculate-bezier-curves-bounding.html
-  *
-+ * This is an altered version: Thimsy OS changed it. README.md beside it lists the changes; most are
-+ * marked "Thimsy:" where they are.
-  */
- 
- #ifndef NANOSVG_H
-@@ -209,6 +211,18 @@ void nsvgDelete(NSVGimage* image);
- #define NSVG_ALIGN_MEET 1
- #define NSVG_ALIGN_SLICE 2
- 
-+// Thimsy: a theme's SVG files are anybody's, so a damaged or made-up one ends at these limits. A real
-+// drawing stays far below them.
-+#define NSVG_MAX_FILE_BYTES (32l << 20)		// nsvgParseFromFile's file
-+#define NSVG_MAX_NUMBER 1e15				// a number in the file
-+#define NSVG_MAX_COORD 1e9f					// a coordinate or length of a finished shape
-+#define NSVG_MAX_SHAPES 100000
-+#define NSVG_MAX_POINTS (1 << 21)			// the points of all paths together
-+#define NSVG_MAX_GRADIENTS 10000
-+#define NSVG_MAX_STOPS 256					// of one gradient
-+#define NSVG_MAX_STYLE_BYTES ((size_t)4 << 20)
-+#define NSVG_MAX_WORK 100000000				// steps through class styles and gradients
-+
- #define NSVG_NOTUSED(v) do { (void)(1 ? (void)0 : ( (void)(v) ) ); } while(0)
- #define NSVG_RGB(r, g, b) (((unsigned int)r) | ((unsigned int)g << 8) | ((unsigned int)b << 16))
- 
-@@ -343,7 +357,14 @@ int nsvg__parseXML(char* input,
- 	char* mark = s;
- 	int state = NSVG_XML_CONTENT;
- 	while (*s) {
--		if (*s == '<' && state == NSVG_XML_CONTENT) {
-+		if (*s == '<' && state == NSVG_XML_CONTENT && strncmp(s, "<!--", 4) == 0) {
-+			// Thimsy: a comment ends at "-->", not at its first '>', so the markup in it is not drawn.
-+			char* end = strstr(s + 4, "-->");
-+			*s = '\0';
-+			nsvg__parseContent(mark, contentCb, ud);
-+			if (end == NULL) return 1;
-+			s = mark = end + 3;
-+		} else if (*s == '<' && state == NSVG_XML_CONTENT) {
- 			// Start of a tag
- 			*s++ = '\0';
- 			nsvg__parseContent(mark, contentCb, ud);
-@@ -474,8 +495,22 @@ typedef struct NSVGparser
- 	char defsFlag;
- 	char styleFlag;
- 	int  nonRenderDepth;	// inside <clipPath>/<mask>: geometry there is a definition, not drawn
-+	// Thimsy: what the limits above count.
-+	int nshapes;
-+	int npathPts;
-+	int ngradients;
-+	size_t styleBytes;
-+	int work;				// steps left; below 0 no class style or gradient is looked up any more
- } NSVGparser;
- 
-+// Thimsy: told by the bits, since Nano is built with -ffast-math, where comparing a NaN says nothing.
-+static int nsvg__isFinite(float v)
-+{
-+	unsigned int u;
-+	memcpy(&u, &v, sizeof(u));
-+	return (u & 0x7f800000u) != 0x7f800000u;
-+}
-+
- static void nsvg__xformIdentity(float* t)
- {
- 	t[0] = 1.0f; t[1] = 0.0f;
-@@ -532,12 +567,14 @@ static void nsvg__xformMultiply(float* t, float* s)
- 	t[4] = t4;
- }
- 
--static void nsvg__xformInverse(float* inv, float* t)
-+// Thimsy: returns 0, with the identity in inv, for a matrix that has no inverse (it left inv unset and
-+// changed t).
-+static int nsvg__xformInverse(float* inv, float* t)
- {
- 	double invdet, det = (double)t[0] * t[3] - (double)t[2] * t[1];
- 	if (det > -1e-6 && det < 1e-6) {
--		nsvg__xformIdentity(t);
--		return;
-+		nsvg__xformIdentity(inv);
-+		return 0;
- 	}
- 	invdet = 1.0 / det;
- 	inv[0] = (float)(t[3] * invdet);
-@@ -546,6 +583,7 @@ static void nsvg__xformInverse(float* inv, float* t)
- 	inv[1] = (float)(-t[1] * invdet);
- 	inv[3] = (float)(t[0] * invdet);
- 	inv[5] = (float)(((double)t[1] * t[4] - (double)t[0] * t[5]) * invdet);
-+	return 1;
- }
- 
- static void nsvg__xformPremultiply(float* t, float* s)
-@@ -647,6 +685,7 @@ static NSVGparser* nsvg__createParser(void)
- 	p->image = (NSVGimage*)malloc(sizeof(NSVGimage));
- 	if (p->image == NULL) goto error;
- 	memset(p->image, 0, sizeof(NSVGimage));
-+	p->work = NSVG_MAX_WORK;
- 
- 	// Init style
- 	nsvg__xformIdentity(p->attr[0].xform);
-@@ -733,9 +772,14 @@ static void nsvg__resetPath(NSVGparser* p)
- static void nsvg__addPoint(NSVGparser* p, float x, float y)
- {
- 	if (p->npts+1 > p->cpts) {
--		p->cpts = p->cpts ? p->cpts*2 : 8;
--		p->pts = (float*)realloc(p->pts, p->cpts*2*sizeof(float));
--		if (!p->pts) return;
-+		// Thimsy: a failed realloc keeps the old block.
-+		int cpts = p->cpts ? p->cpts*2 : 8;
-+		float* pts;
-+		if (cpts > NSVG_MAX_POINTS) return;
-+		pts = (float*)realloc(p->pts, cpts*2*sizeof(float));
-+		if (!pts) return;
-+		p->pts = pts;
-+		p->cpts = cpts;
- 	}
- 	p->pts[p->npts*2+0] = x;
- 	p->pts[p->npts*2+1] = y;
-@@ -842,9 +886,10 @@ static float nsvg__convertToPixels(NSVGparser* p, NSVGcoordinate c, float orig,
- static NSVGgradientData* nsvg__findGradientData(NSVGparser* p, const char* id)
- {
- 	NSVGgradientData* grad = p->gradients;
--	if (id == NULL || *id == '\0')
-+	if (id == NULL || *id == '\0' || p->work < 0)
- 		return NULL;
- 	while (grad != NULL) {
-+		p->work--;
- 		if (strcmp(grad->id, id) == 0)
- 			return grad;
- 		grad = grad->next;
-@@ -882,9 +927,12 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
- 		if (refIter > 32) break; // prevent infite loops on malformed data
- 	}
- 	if (stops == NULL) return NULL;
-+	p->work -= nstops * (int)sizeof(NSVGgradientStop);	// every shape gets its own copy
-+	if (p->work < 0) return NULL;
- 
- 	grad = (NSVGgradient*)malloc(sizeof(NSVGgradient) + sizeof(NSVGgradientStop)*(nstops-1));
- 	if (grad == NULL) return NULL;
-+	grad->fx = grad->fy = 0.0f;
- 
- 	// The shape width and height.
- 	if (data->units == NSVG_OBJECT_SPACE) {
-@@ -923,8 +971,10 @@ static NSVGgradient* nsvg__createGradient(NSVGparser* p, const char* id, const f
- 		grad->xform[0] = r; grad->xform[1] = 0;
- 		grad->xform[2] = 0; grad->xform[3] = r;
- 		grad->xform[4] = cx; grad->xform[5] = cy;
--		grad->fx = fx / r;
--		grad->fy = fy / r;
-+		if (r != 0.0f) {
-+			grad->fx = fx / r;
-+			grad->fy = fy / r;
-+		}
- 	}
- 
- 	nsvg__xformMultiply(grad->xform, data->xform);
-@@ -987,6 +1037,7 @@ static void nsvg__addShape(NSVGparser* p)
- 	if (p->plist == NULL)
- 		return;
- 
-+	if (p->nshapes >= NSVG_MAX_SHAPES) goto error;
- 	shape = (NSVGshape*)malloc(sizeof(NSVGshape));
- 	if (shape == NULL) goto error;
- 	memset(shape, 0, sizeof(NSVGshape));
-@@ -1054,11 +1105,14 @@ static void nsvg__addShape(NSVGparser* p)
- 	else
- 		p->shapesTail->next = shape;
- 	p->shapesTail = shape;
-+	p->nshapes++;
- 
- 	return;
- 
- error:
--	if (shape) free(shape);
-+	// Thimsy: its paths go with it, not to the next shape.
-+	nsvg__deletePaths(p->plist);
-+	p->plist = NULL;
- }
- 
- static void nsvg__addPath(NSVGparser* p, char closed)
-@@ -1078,6 +1132,8 @@ static void nsvg__addPath(NSVGparser* p, char closed)
- 	// Expect 1 + N*3 points (N = number of cubic bezier segments).
- 	if ((p->npts % 3) != 1)
- 		return;
-+	if (p->npts > NSVG_MAX_POINTS - p->npathPts)
-+		return;
- 
- 	path = (NSVGpath*)malloc(sizeof(NSVGpath));
- 	if (path == NULL) goto error;
-@@ -1111,6 +1167,7 @@ static void nsvg__addPath(NSVGparser* p, char closed)
- 
- 	path->next = p->plist;
- 	p->plist = path;
-+	p->npathPts += path->npts;
- 
- 	return;
- 
-@@ -1173,10 +1230,15 @@ static double nsvg__atof(const char* s)
- 		cur++; // skip 'E'
- 		expPart = strtol(cur, &end, 10); // Parse digit sequence with sign
- 		if (cur != end) {
--			res *= pow(10.0, (double)expPart);
-+			if (res != 0.0)	// Thimsy: 0e999 is 0, not 0 times infinity
-+				res *= pow(10.0, (double)expPart);
- 		}
- 	}
- 
-+	// Thimsy: 1e999 is infinite, which may not reach the geometry.
-+	if (res > NSVG_MAX_NUMBER)
-+		res = NSVG_MAX_NUMBER;
-+
- 	return res * sign;
- }
- 
-@@ -1305,9 +1367,9 @@ static unsigned int nsvg__parseColorRGB(const char* str)
- 			else break;
- 		}
- 		if (i == 3) {
--			rgbi[0] = roundf(rgbf[0] * 2.55f);
--			rgbi[1] = roundf(rgbf[1] * 2.55f);
--			rgbi[2] = roundf(rgbf[2] * 2.55f);
-+			rgbi[0] = roundf(nsvg__minf(rgbf[0], 100.0f) * 2.55f);
-+			rgbi[1] = roundf(nsvg__minf(rgbf[1], 100.0f) * 2.55f);
-+			rgbi[2] = roundf(nsvg__minf(rgbf[2], 100.0f) * 2.55f);
- 		} else {
- 			rgbi[0] = rgbi[1] = rgbi[2] = 128;
- 		}
-@@ -1580,16 +1642,18 @@ static int nsvg__parseTransformArgs(const char* str, float* args, int maxNa, int
- 	*na = 0;
- 	ptr = str;
- 	while (*ptr && *ptr != '(') ++ptr;
--	if (*ptr == 0)
--		return 1;
- 	end = ptr;
- 	while (*end && *end != ')') ++end;
-+	// Thimsy: without its brackets no function follows either, so the rest is passed over at once.
- 	if (*end == 0)
--		return 1;
-+		return (int)(end - str);
- 
- 	while (ptr < end) {
- 		if (*ptr == '-' || *ptr == '+' || *ptr == '.' || nsvg__isdigit(*ptr)) {
--			if (*na >= maxNa) return 0;
-+			if (*na >= maxNa) {
-+				*na = 0;	// Thimsy: too many: not a function, and passed over at once
-+				return (int)(end - str);
-+			}
- 			ptr = nsvg__parseNumber(ptr, it, 64);
- 			args[(*na)++] = (float)nsvg__atof(it);
- 		} else {
-@@ -1616,6 +1680,7 @@ static int nsvg__parseTranslate(float* xform, const char* str)
- 	float t[6];
- 	int na = 0;
- 	int len = nsvg__parseTransformArgs(str, args, 2, &na);
-+	if (na < 1) return len;
- 	if (na == 1) args[1] = 0.0;
- 
- 	nsvg__xformSetTranslation(t, args[0], args[1]);
-@@ -1629,6 +1694,7 @@ static int nsvg__parseScale(float* xform, const char* str)
- 	int na = 0;
- 	float t[6];
- 	int len = nsvg__parseTransformArgs(str, args, 2, &na);
-+	if (na < 1) return len;
- 	if (na == 1) args[1] = args[0];
- 	nsvg__xformSetScale(t, args[0], args[1]);
- 	memcpy(xform, t, sizeof(float)*6);
-@@ -1641,6 +1707,7 @@ static int nsvg__parseSkewX(float* xform, const char* str)
- 	int na = 0;
- 	float t[6];
- 	int len = nsvg__parseTransformArgs(str, args, 1, &na);
-+	if (na < 1) return len;
- 	nsvg__xformSetSkewX(t, args[0]/180.0f*NSVG_PI);
- 	memcpy(xform, t, sizeof(float)*6);
- 	return len;
-@@ -1652,6 +1719,7 @@ static int nsvg__parseSkewY(float* xform, const char* str)
- 	int na = 0;
- 	float t[6];
- 	int len = nsvg__parseTransformArgs(str, args, 1, &na);
-+	if (na < 1) return len;
- 	nsvg__xformSetSkewY(t, args[0]/180.0f*NSVG_PI);
- 	memcpy(xform, t, sizeof(float)*6);
- 	return len;
-@@ -1664,6 +1732,7 @@ static int nsvg__parseRotate(float* xform, const char* str)
- 	float m[6];
- 	float t[6];
- 	int len = nsvg__parseTransformArgs(str, args, 3, &na);
-+	if (na != 1 && na != 3) return len;
- 	if (na == 1)
- 		args[1] = args[2] = 0.0f;
- 	nsvg__xformIdentity(m);
-@@ -1693,6 +1762,7 @@ static void nsvg__parseTransform(float* xform, const char* str)
- 	nsvg__xformIdentity(xform);
- 	while (*str)
- 	{
-+		nsvg__xformIdentity(t);	// Thimsy: a function without its arguments leaves t as it is
- 		if (strncmp(str, "matrix", 6) == 0)
- 			len = nsvg__parseMatrix(t, str);
- 		else if (strncmp(str, "translate", 9) == 0)
-@@ -1850,7 +1920,11 @@ static void nsvg__applyClassStyles(NSVGparser* p, const char* value)
- 		classLen = (size_t)(cur - classStart);
- 
- 		for (style = p->styles; style != NULL; style = style->next) {
-+			p->work -= 1 + (int)(classLen >> 4);
-+			if (p->work < 0)
-+				return;
- 			if (strncmp(style->className, classStart, classLen) == 0 && style->className[classLen] == '\0') {
-+				p->work -= (int)strlen(style->propertiesText);
- 				nsvg__parseStyle(p, style->propertiesText);
- 			}
- 		}
-@@ -1957,6 +2031,10 @@ static int nsvg__parseNameValue(NSVGparser* p, const char* start, const char* en
- 	if (n) memcpy(name, start, n);
- 	name[n] = 0;
- 
-+	// Thimsy: neither is a property, and a class whose style names its own class would never end.
-+	if (strcmp(name, "class") == 0 || strcmp(name, "style") == 0)
-+		return 0;
-+
- 	while (val < end && (*val == ':' || nsvg__isspace(*val))) ++val;
- 
- 	n = (int)(end - val);
-@@ -1975,6 +2053,7 @@ static void nsvg__parseStyle(NSVGparser* p, const char* str)
- 	while (*str) {
- 		// Left Trim
- 		while(*str && nsvg__isspace(*str)) ++str;
-+		if (!*str) break;	// Thimsy: only spaces were left; end + 1 below would be past the text
- 		start = str;
- 		while(*str && *str != ';') ++str;
- 		end = str;
-@@ -2302,6 +2381,14 @@ static void nsvg__pathArcTo(NSVGparser* p, float* cpx, float* cpy, float* args,
- 	else if (fs == 1 && da < 0)
- 		da += 2 * NSVG_PI;
- 
-+	// Thimsy: radii too large for a float give no angle, and ndivs below is an int (CVE-2026-88366).
-+	if (!nsvg__isFinite(da) || fabsf(da) > 4 * NSVG_PI) {
-+		nsvg__lineTo(p, x2, y2);
-+		*cpx = x2;
-+		*cpy = y2;
-+		return;
-+	}
-+
- 	// Approximate the arc using cubic spline segments.
- 	t[0] = cosrx; t[1] = sinrx;
- 	t[2] = -sinrx; t[3] = cosrx;
-@@ -2679,6 +2766,7 @@ static void nsvg__parseSVG(NSVGparser* p, const char** attr)
- 			} else if (strcmp(attr[i], "viewBox") == 0) {
- 				const char *s = attr[i + 1];
- 				char buf[64];
-+				while (*s && nsvg__isspace(*s)) s++;	// Thimsy: " 0 0 24 24" is a viewBox too
- 				s = nsvg__parseNumber(s, buf, 64);
- 				p->viewMinx = nsvg__atof(buf);
- 				while (*s && (nsvg__isspace(*s) || *s == '%' || *s == ',')) s++;
-@@ -2725,8 +2813,11 @@ static void nsvg__parseSVG(NSVGparser* p, const char** attr)
- static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char type)
- {
- 	int i;
--	NSVGgradientData* grad = (NSVGgradientData*)malloc(sizeof(NSVGgradientData));
-+	NSVGgradientData* grad;
-+	if (p->ngradients >= NSVG_MAX_GRADIENTS) return;
-+	grad = (NSVGgradientData*)malloc(sizeof(NSVGgradientData));
- 	if (grad == NULL) return;
-+	p->ngradients++;
- 	memset(grad, 0, sizeof(NSVGgradientData));
- 	grad->units = NSVG_OBJECT_SPACE;
- 	grad->type = type;
-@@ -2780,9 +2871,11 @@ static void nsvg__parseGradient(NSVGparser* p, const char** attr, signed char ty
- 					grad->spread = NSVG_SPREAD_REFLECT;
- 				else if (strcmp(attr[i+1], "repeat") == 0)
- 					grad->spread = NSVG_SPREAD_REPEAT;
--			} else if (strcmp(attr[i], "xlink:href") == 0) {
-+			} else if (strcmp(attr[i], "xlink:href") == 0 || strcmp(attr[i], "href") == 0) {
-+				// Thimsy: also SVG 2's plain href.
- 				const char *href = attr[i+1];
--				strncpy(grad->ref, href+1, 62);
-+				if (*href == '#') href++;
-+				strncpy(grad->ref, href, 62);
- 				grad->ref[62] = '\0';
- 			}
- 		}
-@@ -2797,6 +2890,7 @@ static void nsvg__parseGradientStop(NSVGparser* p, const char** attr)
- 	NSVGattrib* curAttr = nsvg__getAttr(p);
- 	NSVGgradientData* grad;
- 	NSVGgradientStop* stop;
-+	NSVGgradientStop* stops;
- 	int i, idx;
- 
- 	curAttr->stopOffset = 0;
-@@ -2811,9 +2905,12 @@ static void nsvg__parseGradientStop(NSVGparser* p, const char** attr)
- 	grad = p->gradients;
- 	if (grad == NULL) return;
- 
-+	// Thimsy: a failed realloc keeps the old stops.
-+	if (grad->nstops >= NSVG_MAX_STOPS) return;
-+	stops = (NSVGgradientStop*)realloc(grad->stops, sizeof(NSVGgradientStop)*(grad->nstops+1));
-+	if (stops == NULL) return;
-+	grad->stops = stops;
- 	grad->nstops++;
--	grad->stops = (NSVGgradientStop*)realloc(grad->stops, sizeof(NSVGgradientStop)*grad->nstops);
--	if (grad->stops == NULL) return;
- 
- 	// Insert
- 	idx = grad->nstops-1;
-@@ -3015,11 +3112,15 @@ static void nsvg__content(void* ud, const char* s)
- 		// 3) Allocate propertiesText for each pending style. Commit successful ones to
- 		//    p->styles (head-insertion); free any whose allocation fails.
- 		for (i = 0; i < nstyles; i++) {
--			styles[i]->propertiesText = nsvg__strndup(propsStart, (size_t)(propsEnd - propsStart));
-+			// Thimsy: the text is copied for each of its classes, so the copies are counted.
-+			size_t size = 64 + strlen(styles[i]->className) + (size_t)(propsEnd - propsStart);
-+			if (size <= NSVG_MAX_STYLE_BYTES - p->styleBytes)
-+				styles[i]->propertiesText = nsvg__strndup(propsStart, (size_t)(propsEnd - propsStart));
- 			if (styles[i]->propertiesText == NULL) {
- 				free(styles[i]->className);
- 				free(styles[i]);
- 			} else {
-+				p->styleBytes += size;
- 				styles[i]->next = p->styles;
- 				p->styles = styles[i];
- 			}
-@@ -3068,13 +3169,32 @@ static void nsvg__scaleGradient(NSVGgradient* grad, float tx, float ty, float sx
- 
- 	nsvg__xformSetScale(t, sx, sy);
- 	nsvg__xformMultiply (grad->xform, t);
-+
-+	// The rasterizer goes from the picture to the gradient.
-+	memcpy(t, grad->xform, sizeof(float)*6);
-+	if (!nsvg__xformInverse(grad->xform, t)) {
-+		// Thimsy: a gradient of no length is its last colour everywhere.
-+		memset(grad->xform, 0, sizeof(float)*6);
-+		grad->xform[5] = 1.0f;
-+	}
-+}
-+
-+// Thimsy: whether these are all numbers a picture can have.
-+static int nsvg__inRange(const float* v, int n)
-+{
-+	int i;
-+	for (i = 0; i < n; i++) {
-+		if (!nsvg__isFinite(v[i]) || v[i] < -NSVG_MAX_COORD || v[i] > NSVG_MAX_COORD)
-+			return 0;
-+	}
-+	return 1;
- }
- 
- static void nsvg__scaleToViewbox(NSVGparser* p, const char* units)
- {
- 	NSVGshape* shape;
- 	NSVGpath* path;
--	float tx, ty, sx, sy, us, bounds[4], t[6], avgs;
-+	float tx, ty, sx, sy, us, bounds[4], avgs;
- 	int i;
- 	float* pt;
- 
-@@ -3141,24 +3261,29 @@ static void nsvg__scaleToViewbox(NSVGparser* p, const char* units)
- 				pt[0] = (pt[0] + tx) * sx;
- 				pt[1] = (pt[1] + ty) * sy;
- 			}
-+			if (!nsvg__inRange(path->pts, path->npts*2))
-+				shape->flags = 0;	// Thimsy: not a shape that can be drawn: hidden
- 		}
- 
- 		if (shape->fill.type == NSVG_PAINT_LINEAR_GRADIENT || shape->fill.type == NSVG_PAINT_RADIAL_GRADIENT) {
- 			nsvg__scaleGradient(shape->fill.gradient, tx,ty, sx,sy);
--			memcpy(t, shape->fill.gradient->xform, sizeof(float)*6);
--			nsvg__xformInverse(shape->fill.gradient->xform, t);
- 		}
- 		if (shape->stroke.type == NSVG_PAINT_LINEAR_GRADIENT || shape->stroke.type == NSVG_PAINT_RADIAL_GRADIENT) {
- 			nsvg__scaleGradient(shape->stroke.gradient, tx,ty, sx,sy);
--			memcpy(t, shape->stroke.gradient->xform, sizeof(float)*6);
--			nsvg__xformInverse(shape->stroke.gradient->xform, t);
- 		}
- 
- 		shape->strokeWidth *= avgs;
- 		shape->strokeDashOffset *= avgs;
- 		for (i = 0; i < shape->strokeDashCount; i++)
- 			shape->strokeDashArray[i] *= avgs;
-+		if (!nsvg__inRange(shape->bounds, 4) || !nsvg__inRange(&shape->strokeWidth, 1) ||
-+			!nsvg__inRange(&shape->strokeDashOffset, 1) || !nsvg__inRange(shape->strokeDashArray, shape->strokeDashCount))
-+			shape->flags = 0;
- 	}
-+
-+	// Thimsy: a size that is no number is no size.
-+	if (!nsvg__inRange(&p->image->width, 1) || !nsvg__inRange(&p->image->height, 1))
-+		p->image->width = p->image->height = 0.0f;
- }
- 
- static void nsvg__createGradients(NSVGparser* p)
-@@ -3222,14 +3347,16 @@ NSVGimage* nsvgParseFromFile(const char* filename, const char* units, float dpi)
- {
- 	FILE* fp = NULL;
- 	size_t size;
-+	long len;
- 	char* data = NULL;
- 	NSVGimage* image = NULL;
- 
- 	fp = fopen(filename, "rb");
- 	if (!fp) goto error;
- 	if (fseek(fp, 0, SEEK_END)) goto error;
--	size = ftell(fp);
--	if (size == -1l) goto error;
-+	len = ftell(fp);
-+	if (len < 0 || len > NSVG_MAX_FILE_BYTES) goto error;	// Thimsy: a limit
-+	size = (size_t)len;
- 	if (fseek(fp, 0, SEEK_SET)) goto error;
- 	data = (char*)malloc(size+1);
- 	if (data == NULL) goto error;
-diff --git a/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvgrast.h b/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvgrast.h
-index ba512c74e41..c4ca80a35a6 100644
---- a/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvgrast.h
-+++ b/frameworks/base/cmds/gammaos-nano/nanosvg/nanosvgrast.h
-@@ -20,6 +20,8 @@
-  * The polygon rasterization is heavily based on stb_truetype rasterizer
-  * by Sean Barrett - http://nothings.org/
-  *
-+ * This is an altered version: Thimsy OS changed it. README.md beside it lists the changes; each is
-+ * marked "Thimsy:" where it is.
-  */
- 
- #ifndef NANOSVGRAST_H
-@@ -86,6 +88,14 @@ void nsvgDeleteRasterizer(NSVGrasterizer*);
- #define NSVG__FIXMASK		(NSVG__FIX-1)
- #define NSVG__MEMPAGE_SIZE	1024
- 
-+// Thimsy: limits for a damaged or made-up file, which a real drawing stays far below. One step of
-+// work is about one pixel or one edge on one scan line; a picture whose work runs out stays as far as
-+// it got.
-+#define NSVG__MAXWORK		(1 << 30)
-+#define NSVG__MAXITEMS		(1 << 20)	// edges of a shape, points of a path: 32 MB for each list
-+#define NSVG__MAXDASHES		65536		// dashes and gaps of one path; the rest of it is drawn unbroken
-+#define NSVG__MAXX			524288.0f	// an edge's x in pixels, so that x and dx fit fixed point
-+
- typedef struct NSVGedge {
- 	float x0,y0, x1,y1;
- 	int dir;
-@@ -148,6 +158,8 @@ struct NSVGrasterizer
- 
- 	unsigned char* bitmap;
- 	int width, height, stride;
-+
-+	long long work;		// Thimsy: steps left for this picture; below 0 it ends
- };
- 
- NSVGrasterizer* nsvgCreateRasterizer(void)
-@@ -215,6 +227,9 @@ static void nsvg__resetPool(NSVGrasterizer* r)
- 	NSVGmemPage* p = r->pages;
- 	while (p != NULL) {
- 		p->size = 0;
-+		// Thimsy: the pages after this one were not used since the last reset. Without this, one shape of
-+		// very many edges made each shape after it walk all its pages.
-+		if (p == r->curpage) break;
- 		p = p->next;
- 	}
- 	r->curpage = r->pages;
-@@ -225,13 +240,24 @@ static unsigned char* nsvg__alloc(NSVGrasterizer* r, int size)
- 	unsigned char* buf;
- 	if (size > NSVG__MEMPAGE_SIZE) return NULL;
- 	if (r->curpage == NULL || r->curpage->size+size > NSVG__MEMPAGE_SIZE) {
--		r->curpage = nsvg__nextPage(r, r->curpage);
-+		// Thimsy: without memory the edge is left out.
-+		NSVGmemPage* page = nsvg__nextPage(r, r->curpage);
-+		if (page == NULL) return NULL;
-+		r->curpage = page;
- 	}
- 	buf = &r->curpage->mem[r->curpage->size];
- 	r->curpage->size += size;
- 	return buf;
- }
- 
-+// Thimsy: told by the bits (-ffast-math), as nsvg__isFinite in nanosvg.h.
-+static int nsvg__finiteEdge(float v)
-+{
-+	unsigned int u;
-+	memcpy(&u, &v, sizeof(u));
-+	return (u & 0x7f800000u) != 0x7f800000u;
-+}
-+
- static int nsvg__ptEquals(float x1, float y1, float x2, float y2, float tol)
- {
- 	float dx = x2 - x1;
-@@ -239,6 +265,21 @@ static int nsvg__ptEquals(float x1, float y1, float x2, float y2, float tol)
- 	return dx*dx + dy*dy < tol*tol;
- }
- 
-+// Thimsy: room for one more point; a failed realloc keeps the old block.
-+static int nsvg__roomForPoint(NSVGrasterizer* r)
-+{
-+	NSVGpoint* points;
-+	int cpoints;
-+	if (r->npoints+1 <= r->cpoints) return 1;
-+	cpoints = r->cpoints > 0 ? r->cpoints * 2 : 64;
-+	if (cpoints > NSVG__MAXITEMS) return 0;
-+	points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * cpoints);
-+	if (points == NULL) return 0;
-+	r->points = points;
-+	r->cpoints = cpoints;
-+	return 1;
-+}
-+
- static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
- {
- 	NSVGpoint* pt;
-@@ -251,11 +292,7 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
- 		}
- 	}
- 
--	if (r->npoints+1 > r->cpoints) {
--		r->cpoints = r->cpoints > 0 ? r->cpoints * 2 : 64;
--		r->points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * r->cpoints);
--		if (r->points == NULL) return;
--	}
-+	if (!nsvg__roomForPoint(r)) return;
- 
- 	pt = &r->points[r->npoints];
- 	pt->x = x;
-@@ -266,39 +303,50 @@ static void nsvg__addPathPoint(NSVGrasterizer* r, float x, float y, int flags)
- 
- static void nsvg__appendPathPoint(NSVGrasterizer* r, NSVGpoint pt)
- {
--	if (r->npoints+1 > r->cpoints) {
--		r->cpoints = r->cpoints > 0 ? r->cpoints * 2 : 64;
--		r->points = (NSVGpoint*)realloc(r->points, sizeof(NSVGpoint) * r->cpoints);
--		if (r->points == NULL) return;
--	}
-+	if (!nsvg__roomForPoint(r)) return;
- 	r->points[r->npoints] = pt;
- 	r->npoints++;
- }
- 
--static void nsvg__duplicatePoints(NSVGrasterizer* r)
-+static int nsvg__duplicatePoints(NSVGrasterizer* r)
- {
- 	if (r->npoints > r->cpoints2) {
-+		// Thimsy: a failed realloc keeps the old block.
-+		NSVGpoint* points2 = (NSVGpoint*)realloc(r->points2, sizeof(NSVGpoint) * r->npoints);
-+		if (points2 == NULL) return 0;
-+		r->points2 = points2;
- 		r->cpoints2 = r->npoints;
--		r->points2 = (NSVGpoint*)realloc(r->points2, sizeof(NSVGpoint) * r->cpoints2);
--		if (r->points2 == NULL) return;
- 	}
- 
- 	memcpy(r->points2, r->points, sizeof(NSVGpoint) * r->npoints);
- 	r->npoints2 = r->npoints;
-+	return 1;
- }
- 
- static void nsvg__addEdge(NSVGrasterizer* r, float x0, float y0, float x1, float y1)
- {
- 	NSVGedge* e;
- 
-+	r->work -= 16;
-+
- 	// Skip horizontal edges
- 	if (y0 == y1)
- 		return;
- 
-+	// Thimsy: no edge from or to a number that ran off, and a failed realloc keeps the old block.
-+	if (!nsvg__finiteEdge(x0) || !nsvg__finiteEdge(x1) || !nsvg__finiteEdge(y0) || !nsvg__finiteEdge(y1))
-+		return;
- 	if (r->nedges+1 > r->cedges) {
--		r->cedges = r->cedges > 0 ? r->cedges * 2 : 64;
--		r->edges = (NSVGedge*)realloc(r->edges, sizeof(NSVGedge) * r->cedges);
--		if (r->edges == NULL) return;
-+		int cedges = r->cedges > 0 ? r->cedges * 2 : 64;
-+		NSVGedge* edges;
-+		if (cedges > NSVG__MAXITEMS) {
-+			r->work = -1;
-+			return;
-+		}
-+		edges = (NSVGedge*)realloc(r->edges, sizeof(NSVGedge) * cedges);
-+		if (edges == NULL) return;
-+		r->edges = edges;
-+		r->cedges = cedges;
- 	}
- 
- 	e = &r->edges[r->nedges];
-@@ -342,6 +390,8 @@ static void nsvg__flattenCubicBez(NSVGrasterizer* r,
- 	float dx,dy,d2,d3;
- 
- 	if (level > 10) return;
-+	r->work -= 8;
-+	if (r->work < 0) return;
- 
- 	x12 = (x1+x2)*0.5f;
- 	y12 = (y1+y2)*0.5f;
-@@ -602,7 +652,11 @@ static void nsvg__straightJoin(NSVGrasterizer* r, NSVGpoint* left, NSVGpoint* ri
- static int nsvg__curveDivs(float r, float arc, float tol)
- {
- 	float da = acosf(r / (r + tol)) * 2.0f;
--	int divs = (int)ceilf(arc / da);
-+	int divs;
-+	// Thimsy: a line so wide that r + tol is r gives no angle (CVE-2026-88367); the widest others need
-+	// fewer than this many.
-+	if (!(da > 0.0f)) return 5000;
-+	divs = (int)ceilf(arc / da);
- 	if (divs < 2) divs = 2;
- 	return divs;
- }
-@@ -646,7 +700,7 @@ static void nsvg__expandStroke(NSVGrasterizer* r, NSVGpoint* points, int npoints
- 			nsvg__roundCap(r, &left, &right, p0, dx, dy, lineWidth, ncap, 0);
- 	}
- 
--	for (j = s; j < e; ++j) {
-+	for (j = s; j < e && r->work >= 0; ++j) {
- 		if (p1->flags & NSVG_PT_CORNER) {
- 			if (lineJoin == NSVG_JOIN_ROUND)
- 				nsvg__roundJoin(r, &left, &right, p0, p1, lineWidth, ncap);
-@@ -768,7 +822,7 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
- 		}
- 
- 		if (shape->strokeDashCount > 0) {
--			int idash = 0, dashState = 1;
-+			int idash = 0, dashState = 1, ndash = 0;
- 			float totalDist = 0, dashLen, allDashLen, dashOffset;
- 			NSVGpoint cur;
- 
-@@ -776,7 +830,8 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
- 				nsvg__appendPathPoint(r, r->points[0]);
- 
- 			// Duplicate points -> points2.
--			nsvg__duplicatePoints(r);
-+			if (!nsvg__duplicatePoints(r))
-+				continue;
- 
- 			r->npoints = 0;
-  			cur = r->points2[0];
-@@ -820,6 +875,12 @@ static void nsvg__flattenShapeStroke(NSVGrasterizer* r, NSVGshape* shape, float
- 					dashState = !dashState;
- 					idash = (idash+1) % shape->strokeDashCount;
- 					dashLen = shape->strokeDashArray[idash] * scale;
-+					// Thimsy: a dash too short to move cur at all would never reach the path's end.
-+					r->work -= 64;
-+					if (++ndash >= NSVG__MAXDASHES || r->work < 0) {
-+						dashState = 1;
-+						dashLen = 1e30f;	// longer than any path
-+					}
- 					// Restart
- 					cur.x = x;
- 					cur.y = y;
-@@ -857,6 +918,13 @@ static int nsvg__cmpEdge(const void *p, const void *q)
- }
- 
- 
-+// Thimsy: fixed point as an int whatever the float is (CVE-2026-88368).
-+static int nsvg__fixToInt(float v)
-+{
-+	if (!(v > -1073741824.0f)) return -(1 << 30);
-+	return v < 1073741824.0f ? (int)v : (1 << 30);
-+}
-+
- static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float startPoint)
- {
- 	 NSVGactiveEdge* z;
-@@ -875,10 +943,10 @@ static NSVGactiveEdge* nsvg__addActive(NSVGrasterizer* r, NSVGedge* e, float sta
- //	STBTT_assert(e->y0 <= start_point);
- 	// round dx down to avoid going too far
- 	if (dxdy < 0)
--		z->dx = (int)(-nsvg__roundf(NSVG__FIX * -dxdy));
-+		z->dx = nsvg__fixToInt(-nsvg__roundf(NSVG__FIX * -dxdy));
- 	else
--		z->dx = (int)nsvg__roundf(NSVG__FIX * dxdy);
--	z->x = (int)nsvg__roundf(NSVG__FIX * (e->x0 + dxdy * (startPoint - e->y0)));
-+		z->dx = nsvg__fixToInt(nsvg__roundf(NSVG__FIX * dxdy));
-+	z->x = nsvg__fixToInt(nsvg__roundf(NSVG__FIX * (e->x0 + dxdy * (startPoint - e->y0))));
- //	z->x -= off_x * FIX;
- 	z->ey = e->y1;
- 	z->next = 0;
-@@ -1128,8 +1196,16 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
- 	int e = 0;
- 	int maxWeight = (255 / NSVG__SUBSAMPLES);  // weight per vertical scanline
- 	int xmin, xmax;
-+	int nactive;
- 
- 	for (y = 0; y < r->height; y++) {
-+		// Thimsy: a row no edge reaches stays as it is.
-+		if (active == NULL) {
-+			if (e >= r->nedges) return;
-+			if (r->edges[e].y0 >= (float)((y + 1)*NSVG__SUBSAMPLES)) continue;
-+		}
-+		r->work -= 16;
-+		if (r->work < 0) return;
- 		memset(r->scanline, 0, r->width);
- 		xmin = r->width;
- 		xmax = 0;
-@@ -1137,6 +1213,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
- 			// find center of pixel for this scanline
- 			float scany = (float)(y*NSVG__SUBSAMPLES + s) + 0.5f;
- 			NSVGactiveEdge **step = &active;
-+			nactive = 0;
- 
- 			// update all active edges;
- 			// remove all active edges that terminate before the center of this scanline
-@@ -1149,12 +1226,15 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
- 				} else {
- 					z->x += z->dx; // advance to position for current scanline
- 					step = &((*step)->next); // advance through list
-+					nactive++;
- 				}
- 			}
- 
- 			// resort the list if needed
- 			for (;;) {
- 				int changed = 0;
-+				r->work -= nactive;
-+				if (r->work < 0) return;
- 				step = &active;
- 				while (*step && (*step)->next) {
- 					if ((*step)->x > (*step)->next->x) {
-@@ -1172,6 +1252,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
- 
- 			// insert all edges that start before the center of this scanline -- omit ones that also end on this scanline
- 			while (e < r->nedges && r->edges[e].y0 <= scany) {
-+				if (r->work < 0) return;
- 				if (r->edges[e].y1 > scany) {
- 					NSVGactiveEdge* z = nsvg__addActive(r, &r->edges[e], scany);
- 					if (z == NULL) break;
-@@ -1185,8 +1266,10 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
- 					} else {
- 						// find thing to insert AFTER
- 						NSVGactiveEdge* p = active;
--						while (p->next && p->next->x < z->x)
-+						while (p->next && p->next->x < z->x) {
- 							p = p->next;
-+							r->work--;
-+						}
- 						// at this point, p->next->x is NOT < z->x
- 						z->next = p->next;
- 						p->next = z;
-@@ -1203,6 +1286,7 @@ static void nsvg__rasterizeSortedEdges(NSVGrasterizer *r, float tx, float ty, fl
- 		if (xmin < 0) xmin = 0;
- 		if (xmax > r->width-1) xmax = r->width-1;
- 		if (xmin <= xmax) {
-+			r->work -= xmax - xmin;
- 			nsvg__scanlineSolid(&r->bitmap[y * r->stride] + xmin*4, xmax-xmin+1, &r->scanline[xmin], xmin, y, tx,ty, scale, cache);
- 		}
- 	}
-@@ -1383,15 +1467,17 @@ void nsvgRasterize(NSVGrasterizer* r,
-     int j;
-     unsigned char paintOrder;
- 
-+	r->work = NSVG__MAXWORK;
- 	r->bitmap = dst;
- 	r->width = w;
- 	r->height = h;
- 	r->stride = stride;
- 
- 	if (w > r->cscanline) {
-+		unsigned char* scanline = (unsigned char*)realloc(r->scanline, w);
-+		if (scanline == NULL) return;
-+		r->scanline = scanline;
- 		r->cscanline = w;
--		r->scanline = (unsigned char*)realloc(r->scanline, w);
--		if (r->scanline == NULL) return;
- 	}
- 
- 	for (i = 0; i < h; i++)
-@@ -1400,6 +1486,8 @@ void nsvgRasterize(NSVGrasterizer* r,
- 	for (shape = image->shapes; shape != NULL; shape = shape->next) {
- 		if (!(shape->flags & NSVG_FLAGS_VISIBLE))
- 			continue;
-+		if (r->work < 0)
-+			break;
- 
-         for (j = 0; j < 3; j++) {
-             paintOrder = (shape->paintOrder >> (2 * j)) & 0x03;
-@@ -1414,9 +1502,9 @@ void nsvgRasterize(NSVGrasterizer* r,
-                 // Scale and translate edges
-                 for (i = 0; i < r->nedges; i++) {
-                     e = &r->edges[i];
--                    e->x0 = tx + e->x0;
-+                    e->x0 = nsvg__clampf(tx + e->x0, -NSVG__MAXX, NSVG__MAXX);
-                     e->y0 = (ty + e->y0) * NSVG__SUBSAMPLES;
--                    e->x1 = tx + e->x1;
-+                    e->x1 = nsvg__clampf(tx + e->x1, -NSVG__MAXX, NSVG__MAXX);
-                     e->y1 = (ty + e->y1) * NSVG__SUBSAMPLES;
-                 }
- 
-@@ -1441,9 +1529,9 @@ void nsvgRasterize(NSVGrasterizer* r,
-                 // Scale and translate edges
-                 for (i = 0; i < r->nedges; i++) {
-                     e = &r->edges[i];
--                    e->x0 = tx + e->x0;
-+                    e->x0 = nsvg__clampf(tx + e->x0, -NSVG__MAXX, NSVG__MAXX);
-                     e->y0 = (ty + e->y0) * NSVG__SUBSAMPLES;
--                    e->x1 = tx + e->x1;
-+                    e->x1 = nsvg__clampf(tx + e->x1, -NSVG__MAXX, NSVG__MAXX);
-                     e->y1 = (ty + e->y1) * NSVG__SUBSAMPLES;
-                 }
- 

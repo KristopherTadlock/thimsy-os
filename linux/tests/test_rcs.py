@@ -3850,14 +3850,28 @@ class DevLogTest(WorldCase):
         props = "usr/share/thimsy/persist-defaults.props"
         theme = "persist.gammaos.nano.nav_sounds=0\n"
         for kind, want in (("release", theme),
-                           ("dev", theme + "persist.thimsy.usb.debug=1\n"
-                                           "persist.thimsy.system.screen_off_timeout=-1\n")):
+                           ("dev", theme + "persist.thimsy.usb.debug=1\n")):
             self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=%s\n" % kind)
-            self.w.write(props, theme)
+            # A target an earlier build had left: its Never goes.
+            self.w.write(props, theme + ("persist.thimsy.system.screen_off_timeout=-1\n" if kind == "dev" else ""))
             for _ in range(2):   # the target is built again and again
                 assert SH is not None
                 subprocess.run(SH + [posix(self.DEFAULTS), posix(self.w.root)], check=True)
             self.assertEqual(self.w.read(props), want, kind)
+
+    def test_an_idle_home_sleeps_after_a_minute_as_on_android(self) -> None:
+        # CU-ARCD-SLEEP-11: no image's defaults name a Screen Timeout, so Nano's own holds: 60000 ms, in
+        # the timer and in the row that shows it, in the code both builds share.
+        key = "persist.thimsy.system.screen_off_timeout"
+        named = [p for d in ("board", "package", "configs") for p in (LINUX / d).rglob("*")
+                 if p.is_file() and p.suffix in (".props", ".sh", ".json", ".mk", ".in", "")
+                 and re.search(rb"(?m)^\s*(echo \"?)?" + key.encode() + rb"=", p.read_bytes())]
+        self.assertEqual(named, [])
+        nano = LINUX.parent / "nano"
+        self.assertIn('readSettingValue(SettingSource::kSystem, "screen_off_timeout", "60000")',
+                      (nano / "NanoMenuInput.cpp").read_text(encoding="utf-8"))
+        for name in ("NanoMenuSettingsTree.cpp", "NanoMenuPS3Menu.cpp"):
+            self.assertRegex((nano / name).read_text(encoding="utf-8"), r'"screen_off_timeout", "60000"', name)
 
 
 @needs_sh

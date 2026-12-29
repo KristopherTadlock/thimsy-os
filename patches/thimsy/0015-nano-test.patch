@@ -25965,27 +25965,27 @@ index 00000000000..e0ae8057925
 +Rumble/Motor = `Android/0/Device Sensors:Motor 0`
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/dslayout/seedless_layout_golden.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/dslayout/seedless_layout_golden.json
 new file mode 100644
-index 00000000000..aa49c120de6
+index 00000000000..c7dd2fd7176
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/dslayout/seedless_layout_golden.json
 @@ -0,0 +1,101 @@
 +{
-+ "_comment": ["SeedlessDS's screen layout as Nano writes it (nano/NanoDsLayout.cpp seedlessConfig, seedlessCtrl, seedlessNudges) and the screen rects SeedlessDS 1.0.1's layout 0 gives from those values (seedlessBase moved by seedlessXform; one screen centred with _SingleScreen), window pixels [x, y, w, h], top-left origin.", "Checked by nano/test/unit/NanoDsLayout_test.cpp (DsLayoutSeedless.GoldenTable). A copy sits in the SeedlessDS app fork's linux/tests at the commit linux/package/seedlessds pins, read by the Linux frontend's layout test (parity-17, DECISIONS.md CU-SEEDLESS-LINUX-2). A change to Nano's SeedlessDS maths updates both copies in the same change."],
++ "_comment": ["SeedlessDS's screen layout as Nano writes it (nano/NanoDsLayout.cpp seedlessConfig, seedlessCtrl, seedlessNudges) and the screen rects SeedlessDS 1.0.1 gives from those values (DsGlView.kt rawRects: _DefaultLayout 0 or 1, exchanged with _ScreenSwap, then the screens' moves; one screen centred with _SingleScreen), window pixels [x, y, w, h], top-left origin. The side by side layouts and one screen are the app's own, without moves; the stacked ones are layout 0 moved (CU-DS-SIDE-DEFAULT).", "Checked by nano/test/unit/NanoDsLayout_test.cpp (DsLayoutSeedless.GoldenTable). A copy sits in the SeedlessDS app fork's linux/tests at the commit linux/package/seedlessds pins, read by the Linux frontend's layout test (parity-17, DECISIONS.md CU-SEEDLESS-LINUX-2). A change to Nano's SeedlessDS maths updates both copies in the same change."],
 + "cases": [
-+  {"w": 640, "h": 480, "mode": "handheld", "layout": "auto", "swap": false, "resolved": "stacked_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.5", "top_offx": "float:0.375", "top_offy": "float:-0.125", "bot_scale": "float:0.5", "bot_offx": "float:-0.125", "bot_offy": "float:0.375", "screen_scale": "float:1.5", "screen_offx": "float:0.375", "screen_offy": "float:-0.125", "ext_scale": "float:1.0"},
-+   "top": [80.0, 0.0, 480.0, 360.0], "bottom": [240.0, 360.0, 160.0, 120.0]},
-+  {"w": 640, "h": 480, "mode": "handheld", "layout": "auto", "swap": true, "resolved": "stacked_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.125", "top_offy": "float:0.375", "bot_scale": "float:1.5", "bot_offx": "float:-0.375", "bot_offy": "float:-0.125", "screen_scale": "float:0.5", "screen_offx": "float:0.125", "screen_offy": "float:0.375", "ext_scale": "float:1.0"},
-+   "top": [240.0, 360.0, 160.0, 120.0], "bottom": [80.0, 0.0, 480.0, 360.0]},
++  {"w": 640, "h": 480, "mode": "handheld", "layout": "auto", "swap": false, "resolved": "side_bl",
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [0.0, 67.2, 460.8, 345.6], "bottom": [478.4, 356.8, 153.6, 115.2]},
++  {"w": 640, "h": 480, "mode": "handheld", "layout": "auto", "swap": true, "resolved": "side_bl",
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [478.4, 356.8, 153.6, 115.2], "bottom": [0.0, 67.2, 460.8, 345.6]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "single", "swap": false, "resolved": "single",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 0.0, 640.0, 480.0], "bottom": [0.0, 0.0, 0.0, 0.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "single", "swap": true, "resolved": "single",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:true"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 0.0, 0.0, 0.0], "bottom": [0.0, 0.0, 640.0, 480.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "stacked", "swap": false, "resolved": "stacked",
@@ -26005,35 +26005,35 @@ index 00000000000..aa49c120de6
 +   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.125", "top_offy": "float:0.375", "bot_scale": "float:1.5", "bot_offx": "float:-0.375", "bot_offy": "float:-0.125", "screen_scale": "float:0.5", "screen_offx": "float:0.125", "screen_offy": "float:0.375", "ext_scale": "float:1.0"},
 +   "top": [240.0, 360.0, 160.0, 120.0], "bottom": [80.0, 0.0, 480.0, 360.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "side", "swap": false, "resolved": "side",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:1"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 120.0, 320.0, 240.0], "bottom": [320.0, 120.0, 320.0, 240.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "side", "swap": true, "resolved": "side",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:1"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [320.0, 120.0, 320.0, 240.0], "bottom": [0.0, 120.0, 320.0, 240.0]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "side_bl", "swap": false, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.5", "top_offx": "float:0.25", "top_offy": "float:0.0", "bot_scale": "float:0.5", "bot_offx": "float:0.25", "bot_offy": "float:0.0", "screen_scale": "float:1.5", "screen_offx": "float:0.25", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [0.0, 60.0, 480.0, 360.0], "bottom": [480.0, 180.0, 160.0, 120.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [0.0, 67.2, 460.8, 345.6], "bottom": [478.4, 356.8, 153.6, 115.2]},
 +  {"w": 640, "h": 480, "mode": "handheld", "layout": "side_bl", "swap": true, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.5", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:0.5", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [480.0, 180.0, 160.0, 120.0], "bottom": [0.0, 60.0, 480.0, 360.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [478.4, 356.8, 153.6, 115.2], "bottom": [0.0, 67.2, 460.8, 345.6]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "auto", "swap": false, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.5", "top_offx": "float:0.25", "top_offy": "float:0.0", "bot_scale": "float:0.5", "bot_offx": "float:0.25", "bot_offy": "float:0.0", "screen_scale": "float:1.5", "screen_offx": "float:0.25", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [0.0, 0.0, 1440.0, 1080.0], "bottom": [1440.0, 360.0, 480.0, 360.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [0.0, 21.6, 1382.4, 1036.8], "bottom": [1451.2, 726.4, 460.8, 345.6]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "auto", "swap": true, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.5", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:0.5", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [1440.0, 360.0, 480.0, 360.0], "bottom": [0.0, 0.0, 1440.0, 1080.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [1451.2, 726.4, 460.8, 345.6], "bottom": [0.0, 21.6, 1382.4, 1036.8]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "single", "swap": false, "resolved": "single",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [240.0, 0.0, 1440.0, 1080.0], "bottom": [0.0, 0.0, 0.0, 0.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "single", "swap": true, "resolved": "single",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:true"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:true", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 0.0, 0.0, 0.0], "bottom": [240.0, 0.0, 1440.0, 1080.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "stacked", "swap": false, "resolved": "stacked",
@@ -26053,21 +26053,21 @@ index 00000000000..aa49c120de6
 +   "ctrl_layout": {"top_scale": "float:0.375", "top_offx": "float:0.09375", "top_offy": "float:0.375", "bot_scale": "float:1.125", "bot_offx": "float:-0.28125", "bot_offy": "float:-0.125", "screen_scale": "float:0.375", "screen_offx": "float:0.09375", "screen_offy": "float:0.375", "ext_scale": "float:1.0"},
 +   "top": [780.0, 810.0, 360.0, 270.0], "bottom": [420.0, 0.0, 1080.0, 810.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "side", "swap": false, "resolved": "side",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:1"},
 +   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [0.0, 180.0, 960.0, 720.0], "bottom": [960.0, 180.0, 960.0, 720.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "side", "swap": true, "resolved": "side",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:1"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
 +   "top": [960.0, 180.0, 960.0, 720.0], "bottom": [0.0, 180.0, 960.0, 720.0]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "side_bl", "swap": false, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:1.5", "top_offx": "float:0.25", "top_offy": "float:0.0", "bot_scale": "float:0.5", "bot_offx": "float:0.25", "bot_offy": "float:0.0", "screen_scale": "float:1.5", "screen_offx": "float:0.25", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [0.0, 0.0, 1440.0, 1080.0], "bottom": [1440.0, 360.0, 480.0, 360.0]},
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [0.0, 21.6, 1382.4, 1036.8], "bottom": [1451.2, 726.4, 460.8, 345.6]},
 +  {"w": 1920, "h": 1080, "mode": "docked", "layout": "side_bl", "swap": true, "resolved": "side_bl",
-+   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:0", "_ScreenSwap": "boolean:false", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false"},
-+   "ctrl_layout": {"top_scale": "float:0.5", "top_offx": "float:0.5", "top_offy": "float:0.0", "bot_scale": "float:1.5", "bot_offx": "float:-0.5", "bot_offy": "float:0.0", "screen_scale": "float:0.5", "screen_offx": "float:0.5", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
-+   "top": [1440.0, 360.0, 480.0, 360.0], "bottom": [0.0, 0.0, 1440.0, 1080.0]}
++   "seedless_config": {"_IntegerScale": "boolean:false", "_DsKeepRatio": "boolean:true", "_DsSameSize": "boolean:false", "_RotationMode": "int:1", "_ExtDisplayDelay": "int:0", "_DefaultLayout": "int:1", "_ScreenSwap": "boolean:true", "_DualScreenPreset": "int:0", "_ExtDisplayType": "int:0", "_SingleScreen": "boolean:false", "_SingleScreenBottom": "boolean:false", "_ScreenLayout2": "int:0"},
++   "ctrl_layout": {"top_scale": "float:1.0", "top_offx": "float:0.0", "top_offy": "float:0.0", "bot_scale": "float:1.0", "bot_offx": "float:0.0", "bot_offy": "float:0.0", "screen_scale": "float:1.0", "screen_offx": "float:0.0", "screen_offy": "float:0.0", "ext_scale": "float:1.0"},
++   "top": [1451.2, 726.4, 460.8, 345.6], "bottom": [0.0, 21.6, 1382.4, 1036.8]}
 + ]
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/esde/basic/capabilities.xml b/frameworks/base/cmds/gammaos-nano/test/fixtures/esde/basic/capabilities.xml
@@ -49916,10 +49916,10 @@ index 00000000000..bf0d115eb77
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..8daafc9847b
+index 00000000000..9a70e2be2e6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2195 @@
+@@ -0,0 +1,2217 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -51380,6 +51380,10 @@ index 00000000000..8daafc9847b
 +            EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
 +            EXPECT_TRUE(phys["Refresh"] == want(Phys::West)) << swap << " " << d.vendor;
 +            EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
++            Context cog = ctx;   // what thimsy-padd sends for it to Cog
++            cog.browserNoBookmarks = true;
++            for (const Row& row : build(env, cog, pad, catalog()).rows) phys[row.consoleName] = row.phys;
++            EXPECT_TRUE(phys["Block ads on/off"] == want(Phys::North)) << swap << " " << d.vendor;
 +        }
 +    }
 +}
@@ -51405,7 +51409,7 @@ index 00000000000..8daafc9847b
 +}
 +
 +// CU-BROWSER: Cog is the Linux browser; its tab rows grey on the low-memory device and its
-+// bookmark rows grey everywhere on Linux.
++// bookmarks row greys everywhere on Linux, where Y has its own action (CU-BROWSER-SPEED-1).
 +TEST(ButtonMapBrowser, CogContextAndGreyedRows) {
 +    EXPECT_TRUE(isBrowserPackage("", "emu:cog", "emu:cog"));
 +    EXPECT_FALSE(isBrowserPackage("", "com.brave.browser", "emu:cog"));
@@ -51426,10 +51430,18 @@ index 00000000000..8daafc9847b
 +        EXPECT_TRUE(byAction[action]->dim) << action;
 +        EXPECT_EQ("Not on this device", rowKeys(*byAction[action], cube(true))) << action;
 +    }
-+    for (const char* action : {"Bookmark this page", "Bookmarks"}) {
-+        ASSERT_TRUE(byAction.count(action)) << action;
-+        EXPECT_TRUE(byAction[action]->dim) << action;
-+        EXPECT_EQ("Not in this browser", rowKeys(*byAction[action], cube(true))) << action;
++    ASSERT_TRUE(byAction.count("Bookmarks"));
++    EXPECT_TRUE(byAction["Bookmarks"]->dim);
++    EXPECT_EQ("Not in this browser", rowKeys(*byAction["Bookmarks"], cube(true)));
++    EXPECT_FALSE(byAction.count("Bookmark this page"));
++    // Y is the top button, printed X on the Cube.
++    const std::map<std::string, std::string> own = {{"Block ads on/off", "X"}, {"Mobile or desktop pages", "Select + X"}};
++    for (const auto& a : own) {
++        ASSERT_TRUE(byAction.count(a.first)) << a.first;
++        EXPECT_FALSE(byAction[a.first]->dim) << a.first;
++        EXPECT_EQ(a.second, rowKeys(*byAction[a.first], cube(true))) << a.first;
++        EXPECT_EQ(1, std::count_if(uiStrings().begin(), uiStrings().end(),
++                                   [&](const char* s) { return a.first == s; })) << a.first;
 +    }
 +    const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
 +    for (const Row& row : r.rows)
@@ -51439,6 +51451,12 @@ index 00000000000..8daafc9847b
 +    const MapResult d = build(env, ctx, cube(true), catalog());
 +    for (const Row& row : d.rows)
 +        if (row.consoleName == "Next tab") EXPECT_FALSE(row.dim);
++    // Android's browsers keep their bookmark rows and have none of Cog's.
++    ctx.browserNoBookmarks = false;
++    std::set<std::string> android;
++    for (const Row& row : build(env, ctx, cube(true), catalog()).rows) android.insert(row.consoleName);
++    EXPECT_TRUE(android.count("Bookmark this page"));
++    for (const auto& a : own) EXPECT_FALSE(android.count(a.first)) << a.first;
 +}
 +
 +// CU-BROWSER: the platform's browser list (Linux's runnable browser definitions) is the default
@@ -51699,7 +51717,11 @@ index 00000000000..8daafc9847b
 +    }
 +    EXPECT_TRUE(seen.count(browserHint(BrowserState::kNeedsControllerEnable)));
 +    EXPECT_TRUE(seen.count(browserHint(BrowserState::kBindingsOff)));
-+    for (const auto& r : catalog().browser) EXPECT_TRUE(seen.count(r.action)) << r.action;
++    for (const auto& r : catalog().browser) {
++        EXPECT_FALSE(r.action.empty() && r.noBookmarks.empty()) << r.control;
++        if (!r.action.empty()) EXPECT_TRUE(seen.count(r.action)) << r.action;
++        if (!r.noBookmarks.empty()) EXPECT_TRUE(seen.count(r.noBookmarks)) << r.noBookmarks;
++    }
 +}
 +
 +// The arcade panels (arcade_controls_plan.md §7.4, phase 4): each drawing has the anchors the
@@ -58895,10 +58917,10 @@ index 00000000000..fffccd91971
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
 new file mode 100644
-index 00000000000..ce0144dde68
+index 00000000000..b6e7c7ac50d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDsLayout_test.cpp
-@@ -0,0 +1,2452 @@
+@@ -0,0 +1,2883 @@
 +// DS and 3DS screen profiles (NanoDsLayout.h, dslayout53): the geometry on every screen size
 +// GammaOS runs at, the choice file, each app's settings text, and the launch step's ownership rule.
 +#include "NanoDsLayout.h"
@@ -59108,35 +59130,53 @@ index 00000000000..ce0144dde68
 +    EXPECT_EQ(pixels(g.bottom, 1600, 1440), (Rect{480, 960, 640, 480}));
 +}
 +
++// CU-DS-SIDE-DEFAULT (owner 2026-12-28): side by side from 5:4 on, stacked on anything narrower, for the DS
++// and the 3DS alike, swapped or not.
 +TEST(DsLayoutGeometry, AutoPicksByShape) {
 +    struct Case { int w, h; Profile want; };
-+    const Case cases[] = {{720, 720, Profile::kStackedBL},   {640, 480, Profile::kStackedBL},
-+                          {1280, 960, Profile::kStackedBL},  {1024, 768, Profile::kStackedBL},
-+                          {1600, 1440, Profile::kStackedBL}, {1240, 1080, Profile::kStackedBL},
-+                          {1080, 1240, Profile::kStackedBL}, {1920, 1080, Profile::kSideBL},
-+                          {1280, 720, Profile::kSideBL},     {3840, 2160, Profile::kSideBL},
++    const Case cases[] = {// 4:3 (RG ARC-D and others), 3:2, 5:3, 16:10, 16:9, ultrawide
++                          {640, 480, Profile::kSideBL},      {960, 720, Profile::kSideBL},
++                          {1024, 768, Profile::kSideBL},     {1280, 960, Profile::kSideBL},
 +                          {960, 640, Profile::kSideBL},      {1620, 1080, Profile::kSideBL},
-+                          {800, 480, Profile::kSideBL},      {960, 544, Profile::kSideBL},
-+                          {1334, 750, Profile::kSideBL}};
++                          {800, 480, Profile::kSideBL},      {1920, 1200, Profile::kSideBL},
++                          {960, 544, Profile::kSideBL},      {1334, 750, Profile::kSideBL},
++                          {1280, 720, Profile::kSideBL},     {1920, 1080, Profile::kSideBL},
++                          {2560, 1440, Profile::kSideBL},    {3840, 2160, Profile::kSideBL},
++                          {2560, 1080, Profile::kSideBL},
++                          // 5:4 itself, and one pixel narrower
++                          {1280, 1024, Profile::kSideBL},    {1279, 1024, Profile::kStackedBL},
++                          // the Cube, 10:9, 8:7, portrait
++                          {720, 720, Profile::kStackedBL},   {1600, 1440, Profile::kStackedBL},
++                          {1240, 1080, Profile::kStackedBL}, {1080, 1240, Profile::kStackedBL},
++                          {480, 640, Profile::kStackedBL},   {480, 800, Profile::kStackedBL},
++                          {0, 0, Profile::kStackedBL}};
 +    for (const Case& k : cases) {
 +        SCOPED_TRACE(std::to_string(k.w) + "x" + std::to_string(k.h));
-+        EXPECT_EQ(autoProfile(Console::kDs, false, k.w, k.h), k.want);
-+        EXPECT_EQ(layout(Console::kDs, Profile::kAuto, false, k.w, k.h).profile, k.want);
++        EXPECT_EQ(autoProfile(k.w, k.h), k.want);
++        for (Console c : {Console::kDs, Console::k3ds})
++            for (bool swap : {false, true}) EXPECT_EQ(layout(c, Profile::kAuto, swap, k.w, k.h).profile, k.want);
 +    }
-+    // 3DS on the square and 16:9.
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 720, 720), Profile::kStackedBL);
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 1920, 1080), Profile::kSideBL);
-+    // The 3DS's wider top screen: 16:10 and wider side by side (the turn is at 1.58:1), 3:2 stacked
-+    // (the DS puts 3:2 side by side).
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 2560, 1080), Profile::kSideBL);
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 960, 640), Profile::kStackedBL);
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 1620, 1080), Profile::kStackedBL);
-+    EXPECT_EQ(autoProfile(Console::k3ds, false, 1920, 1200), Profile::kSideBL);   // 1516 wide against 1500
-+    EXPECT_EQ(autoProfile(Console::kDs, false, 1920, 1200), Profile::kSideBL);
-+    const Geometry g3 = layout(Console::k3ds, Profile::kAuto, false, 960, 640);
-+    EXPECT_EQ(pixels(g3.top, 960, 640).w, 800);
++    // Every size of Thimsy's devices and monitors has its place in the table above.
++    for (Size s : kSizes) {
++        bool listed = false;
++        for (const Case& k : cases) listed = listed || (k.w == s.w && k.h == s.h);
++        EXPECT_TRUE(listed) << s.w << "x" << s.h;
++    }
 +    // Emulator's own lays out as Single (nothing is written for it).
 +    EXPECT_EQ(layout(Console::kDs, Profile::kOwn, false, 720, 720).profile, Profile::kSingle);
++}
++
++// The rule before it, the bigger first screen: only to know the files Nano wrote with it.
++TEST(DsLayoutGeometry, AutoAsItWasBefore) {
++    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 720, 720), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 640, 480), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::kDs, true, 1280, 960), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 960, 640), Profile::kSideBL);
++    EXPECT_EQ(autoProfileBefore(Console::kDs, false, 1920, 1080), Profile::kSideBL);
++    // The 3DS turned at 1.58:1: 3:2 was stacked too.
++    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 960, 640), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 1620, 1080), Profile::kStackedBL);
++    EXPECT_EQ(autoProfileBefore(Console::k3ds, false, 1920, 1200), Profile::kSideBL);
 +}
 +
 +TEST(DsLayoutGeometry, SwapPutsTheBottomScreenFirst) {
@@ -59421,6 +59461,11 @@ index 00000000000..ce0144dde68
 +    ASSERT_EQ(c.size(), 2u);
 +    EXPECT_EQ(c[1].find("rect")->getInt("x"), 1440);   // the little screen to the right
 +    EXPECT_EQ(c[1].find("rect")->getInt("y"), 360);
++    // A 4:3 panel: side by side too (CU-DS-SIDE-DEFAULT).
++    Screens arc;
++    arc.main = arc.panel = {640, 480};
++    EXPECT_EQ(screensAt(melonLayout(Console::kDs, Profile::kAuto, false, melonSizes(arc)), {640, 480}),
++              (V{{"TOP_SCREEN", 480}, {"BOTTOM_SCREEN", 160}}));
 +    // Swapped: the touch screen big.
 +    const njson::Value s = melonLayout(Console::kDs, Profile::kAuto, true, melonSizes(cube()));
 +    EXPECT_EQ(screensAt(s, {1920, 1080}), (V{{"TOP_SCREEN", 480}, {"BOTTOM_SCREEN", 1440}}));
@@ -59551,6 +59596,54 @@ index 00000000000..ce0144dde68
 +    njson::Value other = e;
 +    other.set("id") = njson::Value::makeString("11111111-2222-3333-4444-555555555555");
 +    EXPECT_FALSE(melonEntryIsNanos(Console::kDs, other));
++}
++
++namespace {
++// Thimsy's Auto layout as Nano wrote it before CU-DS-SIDE-DEFAULT, for a 4:3 panel.
++njson::Value melonAutoBefore(bool swap, const Screens& s) {
++    const MelonSizes sizes = melonSizes(s);
++    njson::Value e = melonLayout(Console::kDs, Profile::kAuto, swap, sizes);
++    const njson::Value st = melonLayout(Console::kDs, Profile::kStackedBL, swap, sizes);
++    auto& vs = e.set("layoutVariants");
++    vs = njson::Value::makeArray();
++    const njson::Value now = melonLayout(Console::kDs, Profile::kAuto, swap, sizes);
++    for (size_t i = 0; i < st.find("layoutVariants")->arr.size(); i++) {
++        const njson::Value& v = st.find("layoutVariants")->arr[i];
++        const njson::Value* ui = v.find("variant")->find("uiSize");
++        const bool stacked = autoProfileBefore(Console::kDs, swap, ui->getInt("x"), ui->getInt("y")) == Profile::kStackedBL;
++        vs.arr.push_back(stacked ? v : now.find("layoutVariants")->arr[i]);
++    }
++    return e;
++}
++}  // namespace
++
++// Thimsy's Auto layout from before, with 4:3 stacked, is still Nano's and becomes the new one: from this
++// device (its hash is recorded) and from another device's card (nothing recorded).
++TEST(DsLayoutMelon, TheAutoLayoutFromBeforeIsStillNanos) {
++    Screens arc;
++    arc.main = arc.panel = {640, 480};
++    for (bool swap : {false, true}) {
++        const njson::Value old = melonAutoBefore(swap, arc), now = melonLayout(Console::kDs, Profile::kAuto, swap, melonSizes(arc));
++        ASSERT_NE(entryHash(old), entryHash(now));
++        EXPECT_TRUE(melonEntryIsNanos(Console::kDs, old));
++        for (bool recorded : {false, true}) {
++            std::map<std::string, std::string> owned;
++            if (recorded) owned[melonLayoutId(Profile::kAuto, swap)] = entryHash(old);
++            MelonMerge m;
++            ASSERT_TRUE(melonMerge("[" + njson::serialize(old, false) + "]", {now}, owned, &m,
++                                   [](const njson::Value& e) { return melonEntryIsNanos(Console::kDs, e); }));
++            EXPECT_TRUE(m.kept.empty());
++            EXPECT_EQ(m.written[melonLayoutId(Profile::kAuto, swap)], entryHash(now));
++        }
++        // One pixel moved by the user is still the user's.
++        std::string t = njson::serialize(old, false);
++        const size_t at = t.find("\"x\":80,");
++        ASSERT_NE(at, std::string::npos);
++        t.replace(at, 7, "\"x\":81,");
++        njson::Value edited;
++        ASSERT_TRUE(njson::parse(t, &edited));
++        EXPECT_FALSE(melonEntryIsNanos(Console::kDs, edited));
++    }
 +}
 +
 +// A rewrite by the app (Gson: members in its class's order, nulls left out, 1.0 for alpha) hashes the same.
@@ -59693,6 +59786,110 @@ index 00000000000..ce0144dde68
 +
 +// The nudges move SeedlessDS's own base rects (layout 0) onto the targets, through a port of its maths,
 +// on every size and profile; its research values where it has them.
++namespace {
++// What SeedlessDS 1.0.1 shows for the settings Nano wrote (DsGlView.kt rawRects and writeScreenGeometry).
++void seedlessShows(const std::map<std::string, std::string>& v, int w, int h, RectF* top, RectF* bottom) {
++    auto num = [&](const char* k) { return strtod(v.at(k).c_str(), nullptr); };
++    auto on = [&](const char* k) { return v.at(k) == "true"; };
++    auto fit = [](double mw, double mh) {
++        RectF r;
++        r.w = std::min(mw, mh * 4 / 3);
++        r.h = r.w * 3 / 4;
++        return r;
++    };
++    const Nudge nt{num("top_scale"), num("top_offx"), num("top_offy")}, nb{num("bot_scale"), num("bot_offx"), num("bot_offy")};
++    *top = *bottom = RectF();
++    if (on("_SingleScreen")) {
++        RectF r = fit(w, h);
++        r.x = (w - r.w) / 2;
++        r.y = (h - r.h) / 2;
++        const bool b = on("_SingleScreenBottom") != on("_ScreenSwap");
++        *(b ? bottom : top) = seedlessXform(r, w, h, b ? nb : nt);
++        return;
++    }
++    RectF first = seedlessBase(false, w, h), second = seedlessBase(true, w, h);
++    if (v.at("_DefaultLayout") == "1") {
++        first = fit(w * 0.72, h);
++        first.y = (h - first.h) / 2;
++        second.w = w * 0.24;
++        second.h = second.w * 3 / 4;
++        second.x = w - second.w - 8;
++        second.y = h - second.h - 8;
++    } else {
++        ASSERT_EQ(v.at("_DefaultLayout"), "0");   // no other is ever written
++    }
++    if (on("_ScreenSwap")) std::swap(first, second);
++    *top = seedlessXform(first, w, h, nt);
++    *bottom = seedlessXform(second, w, h, nb);
++}
++
++std::map<std::string, std::string> seedlessValues(Profile p, bool swap, Size s, bool before = false) {
++    const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
++    std::map<std::string, std::string> v;
++    for (const auto& pr : seedlessConfig(g, Mode::kHandheld, swap, 1, before)) v[pr.name] = pr.value;
++    for (const auto& pr : seedlessCtrl(seedlessNudges(g, s.w, s.h, before))) v[pr.name] = pr.value;
++    return v;
++}
++}  // namespace
++
++// CU-DS-SIDE-DEFAULT: Single and the two side by side profiles are SeedlessDS's own layouts with its own
++// swap and no move, so both screens are on the display, apart, and L3 (its swap) gives exactly Nano's
++// swapped profile. The stacked ones are moved, with the app's swap off, as before.
++TEST(DsLayoutSeedless, ItsOwnLayoutsAndTheMovedOnes) {
++    for (Size s : kSizes)
++        for (Profile p : kResolved)
++            for (bool swap : {false, true}) {
++                SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + " " + profileId(p) + (swap ? " swap" : ""));
++                std::map<std::string, std::string> v = seedlessValues(p, swap, s);
++                const bool moved = p == Profile::kStacked || p == Profile::kStackedBL;
++                EXPECT_EQ(seedlessMoved(p), moved);
++                EXPECT_EQ(v["_DefaultLayout"], p == Profile::kSideBL ? "1" : "0");
++                EXPECT_EQ(v["_ScreenSwap"], swap && !moved ? "true" : "false");
++                EXPECT_EQ(v["_SingleScreen"], p == Profile::kSingle ? "true" : "false");
++                EXPECT_EQ(v["_SingleScreenBottom"], "false");
++                RectF t, b;
++                seedlessShows(v, s.w, s.h, &t, &b);
++                const double wide = std::min(t.x + t.w, b.x + b.w) - std::max(t.x, b.x);
++                const double high = std::min(t.y + t.h, b.y + b.h) - std::max(t.y, b.y);
++                EXPECT_TRUE(p == Profile::kSingle || wide < 0.01 || high < 0.01) << wide << " x " << high;
++                for (const RectF& r : {t, b}) {
++                    EXPECT_GE(r.x, -0.01);
++                    EXPECT_GE(r.y, -0.01);
++                    EXPECT_LE(r.x + r.w, s.w + 0.01);
++                    EXPECT_LE(r.y + r.h, s.h + 0.01);
++                }
++                const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
++                if (p != Profile::kSideBL) {   // exactly Nano's own geometry
++                    EXPECT_NEAR(t.x, g.top.x, 0.01);
++                    EXPECT_NEAR(t.y, g.top.y, 0.01);
++                    EXPECT_NEAR(t.w, g.top.w, 0.01);
++                    EXPECT_NEAR(b.x, g.bottom.x, 0.01);
++                    EXPECT_NEAR(b.y, g.bottom.y, 0.01);
++                    EXPECT_NEAR(b.w, g.bottom.w, 0.01);
++                }
++                if (moved) {
++                    EXPECT_NE(v["top_scale"] + v["top_offx"] + v["top_offy"], "1.00.00.0");
++                    EXPECT_EQ(v.count("_ScreenLayout2"), 0u);   // the app's or the user's own
++                    continue;
++                }
++                for (const Pref& none : seedlessCtrl(SeedlessNudges())) EXPECT_EQ(v[none.name], none.value) << none.name;
++                // L3 (s_4): the same as Nano's own swap.
++                v["_ScreenSwap"] = swap ? "false" : "true";
++                EXPECT_EQ(v, seedlessValues(p, !swap, s));
++                v["_ScreenSwap"] = swap ? "true" : "false";
++                // R3 (s_5): the other side by side layout, and back. One screen: nothing changes at all.
++                std::swap(v["_DefaultLayout"], v["_ScreenLayout2"]);
++                EXPECT_EQ(v, seedlessValues(p == Profile::kSide ? Profile::kSideBL : p == Profile::kSideBL ? Profile::kSide : p,
++                                            swap, s));
++            }
++    // The RG ARC-D's default: 461x346 and 154x115 in the corner.
++    RectF t, b;
++    seedlessShows(seedlessValues(Profile::kAuto, false, {640, 480}), 640, 480, &t, &b);
++    EXPECT_EQ(pixels(t, 640, 480), (Rect{0, 67, 461, 346}));
++    EXPECT_EQ(pixels(b, 640, 480), (Rect{478, 357, 154, 115}));
++}
++
++// The nudges of the stacked profiles, and as Nano wrote them before for the side by side ones too.
 +TEST(DsLayoutSeedless, TheNudgesReproduceTheTargets) {
 +    const Size sizes[] = {{720, 720}, {1920, 1080}, {640, 480}, {960, 640}, {1920, 1152}, {480, 640}, {2560, 1440},
 +                          {1280, 720}, {1600, 1440}, {1240, 1080}};
@@ -59701,7 +59898,7 @@ index 00000000000..ce0144dde68
 +            for (bool swap : {false, true}) {
 +                SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + " " + profileId(p));
 +                const Geometry g = layout(Console::kDs, p, swap, s.w, s.h);
-+                const SeedlessNudges n = seedlessNudges(g, s.w, s.h);
++                const SeedlessNudges n = seedlessNudges(g, s.w, s.h, true);
 +                if (p == Profile::kSingle) {
 +                    EXPECT_EQ(n.top.scale, 1);
 +                    EXPECT_EQ(n.bot.offx, 0);
@@ -59736,18 +59933,18 @@ index 00000000000..ce0144dde68
 +    EXPECT_NEAR(n.top.offy, -0.25, 1e-6);
 +    EXPECT_NEAR(n.bot.offx, -0.333333, 1e-6);
 +    // Side by side same size on 16:9 is layout 0 itself.
-+    n = seedlessNudges(layout(Console::kDs, Profile::kSide, false, 1920, 1080), 1920, 1080);
++    n = seedlessNudges(layout(Console::kDs, Profile::kSide, false, 1920, 1080), 1920, 1080, true);
 +    EXPECT_NEAR(n.top.scale, 1, 1e-9);
 +    EXPECT_NEAR(n.bot.offy, 0, 1e-9);
 +    // 1080p side by side big + little (the little screen centred): top 1.5/0.25/0, bottom 0.5/0.25/0.
-+    n = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1920, 1080), 1920, 1080);
++    n = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1920, 1080), 1920, 1080, true);
 +    EXPECT_NEAR(n.top.scale, 1.5, 1e-9);
 +    EXPECT_NEAR(n.top.offx, 0.25, 1e-9);
 +    EXPECT_NEAR(n.bot.scale, 0.5, 1e-9);
 +    EXPECT_NEAR(n.bot.offx, 0.25, 1e-9);
 +    EXPECT_NEAR(n.bot.offy, 0, 1e-9);
 +    // Only the shape counts: 720p and 1440p get 1080p's numbers.
-+    const SeedlessNudges a = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1280, 720), 1280, 720);
++    const SeedlessNudges a = seedlessNudges(layout(Console::kDs, Profile::kSideBL, false, 1280, 720), 1280, 720, true);
 +    EXPECT_NEAR(a.bot.offx, n.bot.offx, 1e-9);
 +}
 +
@@ -59778,13 +59975,15 @@ index 00000000000..ce0144dde68
 +    for (const auto& p : seedlessConfig(layout(Console::kDs, Profile::kSingle, true, 720, 720), Mode::kHandheld, true))
 +        cfg[p.name] = p.value;
 +    EXPECT_EQ(cfg["_SingleScreen"], "true");
-+    EXPECT_EQ(cfg["_SingleScreenBottom"], "true");
++    EXPECT_EQ(cfg["_SingleScreenBottom"], "false");   // the app's own swap does it
++    EXPECT_EQ(cfg["_ScreenSwap"], "true");
++    EXPECT_EQ(cfg["_ScreenLayout2"], cfg["_DefaultLayout"]);
 +}
 +
 +// The golden table the SeedlessDS Linux frontend's layout test reads too (parity-17,
 +// CU-SEEDLESS-LINUX-2; test/fixtures/dslayout/seedless_layout_golden.json, copied into the app fork's
 +// linux/tests): for each size, profile and swap, the seedless_config and ctrl_layout values Nano
-+// writes, and the rects SeedlessDS 1.0.1's layout 0 gives from them. A change to Nano's SeedlessDS
++// writes, and the rects SeedlessDS 1.0.1 gives from them. A change to Nano's SeedlessDS
 +// maths shows here and updates both copies.
 +TEST(DsLayoutSeedless, GoldenTable) {
 +    std::ifstream in(nanotest::fixture("dslayout/seedless_layout_golden.json"));
@@ -59829,21 +60028,20 @@ index 00000000000..ce0144dde68
 +        const std::vector<Pref> nudges = seedlessCtrl(n);
 +        EXPECT_EQ(nudges.size(), ctl->obj.size()) << what;
 +        for (const Pref& pr : nudges) EXPECT_EQ(ctl->getString(pr.name), pr.type + ":" + pr.value) << what << " " << pr.name;
-+        // Nano's geometry is the table's rects.
-+        EXPECT_TRUE(near(g.top, rectOf(c.find("top")), 1e-3)) << what;
-+        EXPECT_TRUE(near(g.bottom, rectOf(c.find("bottom")), 1e-3)) << what;
-+        // And SeedlessDS's own maths gives them back from the written values (the floats as written,
-+        // seven digits), as the frontend computes them: two screens through layout 0 and the nudges.
-+        if (g.showTop && g.showBottom) {
-+            auto val = [&](const char* k) {
-+                const std::string t = ctl->getString(k);
-+                return strtod(t.c_str() + t.find(':') + 1, nullptr);
-+            };
-+            const Nudge top{val("top_scale"), val("top_offx"), val("top_offy")};
-+            const Nudge bot{val("bot_scale"), val("bot_offx"), val("bot_offy")};
-+            EXPECT_TRUE(near(seedlessXform(seedlessBase(false, w, h), w, h, top), rectOf(c.find("top")), 0.05)) << what;
-+            EXPECT_TRUE(near(seedlessXform(seedlessBase(true, w, h), w, h, bot), rectOf(c.find("bottom")), 0.05)) << what;
++        // Nano's geometry is the table's rects, but for the app's own Side by Side Big + Little.
++        if (g.profile != Profile::kSideBL) {
++            EXPECT_TRUE(near(g.top, rectOf(c.find("top")), 1e-3)) << what;
++            EXPECT_TRUE(near(g.bottom, rectOf(c.find("bottom")), 1e-3)) << what;
 +        }
++        // And SeedlessDS's own maths gives them back from the written values (the floats as written,
++        // seven digits), as the frontend computes them.
++        std::map<std::string, std::string> v;
++        for (const njson::Value* from : {cfg, ctl})
++            for (const auto& kv : from->obj) v[kv.first] = kv.second.asString().substr(kv.second.asString().find(':') + 1);
++        RectF top, bottom;
++        seedlessShows(v, w, h, &top, &bottom);
++        EXPECT_TRUE(near(top, rectOf(c.find("top")), 0.05)) << what;
++        EXPECT_TRUE(near(bottom, rectOf(c.find("bottom")), 0.05)) << what;
 +    }
 +}
 +
@@ -59975,6 +60173,45 @@ index 00000000000..ce0144dde68
 +    }
 +}
 +
++// Auto (CU-DS-SIDE-DEFAULT) on every size Thimsy knows, swapped or not: both screens whole on the display,
++// apart, through Azahar's own preset or, below its minimum and in portrait, Custom; the side by side ones
++// have the little screen right in the middle (1), the stacked ones below (7).
++TEST(DsLayoutAzahar, AutoIsNeverCutOff) {
++    for (Size s : knownSizes())
++        for (bool swap : {false, true}) {
++            SCOPED_TRACE(std::to_string(s.w) + "x" + std::to_string(s.h) + (swap ? " swap" : ""));
++            const Geometry g = layout(Console::k3ds, Profile::kAuto, swap, s.w, s.h);
++            const AzaharPlan a = azaharPlan(g, Mode::kHandheld, s.w, s.h);
++            auto m = iniMap(a);
++            Rect t, b;
++            if (a.custom) {
++                const std::string at = s.h > s.w ? "Layout/custom_portrait_" : "Layout/custom_";
++                auto rect = [&](const std::string& which) {
++                    auto n = [&](const char* k) { return atoi(m[at + which + k].c_str()); };
++                    return Rect{n("_x"), n("_y"), n("_width"), n("_height")};
++                };
++                t = rect("top");
++                b = rect("bottom");
++            } else {
++                EXPECT_EQ(m["Layout/layout_option"], "2");
++                const bool below = g.profile == Profile::kStackedBL;
++                EXPECT_EQ(m["Layout/small_screen_position"], below ? "7" : "1");
++                azaharLarge(s.w, s.h, swap, (float)std::stod(m["Layout/large_screen_proportion"]), below, &t, &b);
++            }
++            EXPECT_TRUE(inside(t, s)) << str(t);
++            EXPECT_TRUE(inside(b, s)) << str(b);
++            EXPECT_FALSE(overlap(t, b)) << str(t) << " / " << str(b);
++            EXPECT_GT(t.w, 0);
++            EXPECT_GT(b.w, 0);
++            // Every landscape size is above the preset's minimum: R3 has its Large Screen stop there.
++            if (s.w >= s.h) EXPECT_FALSE(a.custom);
++        }
++    // The RG ARC-D: 505x303 beside 135x101.
++    const Geometry arc = layout(Console::k3ds, Profile::kAuto, false, 640, 480);
++    EXPECT_EQ(pixels(arc.top, 640, 480).w, 505);
++    EXPECT_EQ(iniMap(azaharPlan(arc, Mode::kHandheld, 640, 480))["Layout/large_screen_proportion"], "3");
++}
++
 +TEST(DsLayoutAzahar, PresetsAndTheirKeys) {
 +    auto m = iniMap(azaharPlan(layout(Console::k3ds, Profile::kSingle, true, 720, 720), Mode::kHandheld, 720, 720));
 +    EXPECT_EQ(m["Layout/layout_option"], "1");
@@ -60081,6 +60318,11 @@ index 00000000000..ce0144dde68
 +TEST(DsLayoutAzahar, TheCycleStopsElsewhere) {
 +    // 640x480: same-size side by side would be cut off (Custom): not a stop...
 +    EXPECT_EQ(azaharCycleText(azaharCycle(Profile::kAuto, false, Mode::kHandheld, 640, 480)), "1, 0, 2");
++    // R3's big + little stop there is Auto's, side by side: written beside another profile.
++    const AzaharPlan arc = azaharPlan(layout(Console::k3ds, Profile::kSingle, false, 640, 480), Mode::kHandheld, 640, 480);
++    ASSERT_EQ(arc.beside.size(), 2u);
++    EXPECT_EQ(arc.beside[0].key + "=" + arc.beside[0].value, "small_screen_position=1");
++    EXPECT_EQ(arc.beside[1].key + "=" + arc.beside[1].value, "large_screen_proportion=3");
 +    // ...unless it is the profile in use, as Custom.
 +    EXPECT_EQ(azaharCycleMap(azaharCycle(Profile::kSide, false, Mode::kHandheld, 640, 480)),
 +              "1=single,0=stacked,2=auto,5=side");
@@ -60435,8 +60677,10 @@ index 00000000000..ce0144dde68
 +    const std::string ctrl = w.p.seedlessData + "/shared_prefs/ctrl_layout.xml";
 +    EXPECT_EQ(w.pref(cfg, "_CurrentFx"), "sharp_bilinear");
 +    EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "false");
-+    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.5");   // Auto on 640x480: Stacked Big + Little
-+    EXPECT_EQ(w.pref(ctrl, "bot_scale"), "0.5");
++    EXPECT_EQ(w.pref(cfg, "_DefaultLayout"), "1");   // Auto on 640x480: Side by Side Big + Little, its own
++    EXPECT_EQ(w.pref(cfg, "_ScreenLayout2"), "0");
++    EXPECT_EQ(w.pref(ctrl, "top_scale"), "1.0");
++    EXPECT_EQ(w.pref(ctrl, "bot_scale"), "1.0");
 +    struct stat st;
 +    EXPECT_NE(stat((w.d / "seedless/shared_prefs/seedless_config.xml").c_str(), &st), 0);   // not Android's folder
 +
@@ -60754,6 +60998,215 @@ index 00000000000..ce0144dde68
 +        spit(w.p.seedlessData + "/shared_prefs/seedless_config.xml", t);
 +        EXPECT_EQ(run(w.p).ran, kv.second);
 +    }
++}
++
++namespace {
++struct Seedless : World {
++    std::string cfg, ctrl;
++    explicit Seedless(Size s) : World(kSeedlessPkg) {
++        p.screens = Screens();
++        p.screens.main = p.screens.panel = s;
++        cfg = p.seedlessData + "/shared_prefs/seedless_config.xml";
++        ctrl = p.seedlessData + "/shared_prefs/ctrl_layout.xml";
++    }
++    void choose(Profile pr, bool swap) {
++        Choices c;
++        Choice& e = c.systems[systemKey(Console::kDs)];
++        e.hasProfile = e.hasSwap = true;
++        e.profile = pr;
++        e.swap = swap;
++        saveChoices(p.choicesFile, c);
++    }
++    // The two files as Nano wrote them before CU-DS-SIDE-DEFAULT for a screen of `s`. saved: the app has
++    // saved its settings since, with every key it knows.
++    void before(Profile pr, bool swap, Size s, bool saved) {
++        const Geometry g = layout(Console::kDs, pr == Profile::kAuto ? autoProfileBefore(Console::kDs, swap, s.w, s.h) : pr,
++                                  swap, s.w, s.h);
++        std::string t = emptyPrefs();
++        prefSet(&t, seedlessConfig(g, Mode::kHandheld, swap, 1, true));
++        if (saved) prefSet(&t, {{"_ScreenLayout2", "int", "2"}, {"_Volume", "int", "7"}});
++        spit(cfg, t);
++        t = emptyPrefs();
++        prefSet(&t, seedlessCtrl(seedlessNudges(g, s.w, s.h, true)));
++        spit(ctrl, t);
++    }
++    // What this launch would have recorded for the files as they are.
++    void record() {
++        for (const std::string& f : {cfg, ctrl}) {
++            nanoowned::FileRecord r;
++            r.file = f;
++            r.owner = kOwner;
++            const std::string t = slurp(f);
++            for (const auto& pr : f == cfg ? seedlessConfig(Geometry(), Mode::kHandheld, false, 1, true)
++                                           : seedlessCtrl(SeedlessNudges())) {
++                r.keys.push_back(pr.name);
++                prefGet(t, pr.name, &r.values[pr.name]);
++            }
++            r.keys.push_back("ds:picked");
++            r.values["ds:picked"] = "0";
++            r.sha256 = nanoowned::sha256Hex(t);
++            nanoowned::recordFile(p.sidecar, r);
++        }
++    }
++    // The app's files hold what Nano writes now.
++    void expectNow(Profile pr, bool swap) {
++        const Size s = p.screens.main;
++        const Geometry g = layout(Console::kDs, pr, swap, s.w, s.h);
++        for (const auto& k : seedlessConfig(g, Mode::kHandheld, swap)) EXPECT_EQ(pref(cfg, k.name), k.value) << k.name;
++        for (const auto& k : seedlessCtrl(seedlessNudges(g, s.w, s.h)))
++            EXPECT_NEAR(strtod(pref(ctrl, k.name).c_str(), nullptr), strtod(k.value.c_str(), nullptr), 1e-4) << k.name;
++    }
++};
++}  // namespace
++
++// CU-DS-SIDE-DEFAULT: the files Nano wrote with the formula before (every profile over layout 0 with moves,
++// Auto stacked on 4:3) are Nano's still, on this device (recorded) and from another device's card (nothing
++// recorded, or this device's own record), as the app saved them too. They become the new form.
++TEST(DsLayoutRun, SeedlessDsFilesFromBeforeAreStillNanos) {
++    for (Size here : {Size{640, 480}, Size{720, 720}})
++        for (Size from : {Size{640, 480}, Size{720, 720}, Size{1620, 1080}})
++            for (Profile pr : {Profile::kAuto, Profile::kSingle, Profile::kStacked, Profile::kStackedBL, Profile::kSide,
++                               Profile::kSideBL})
++                for (bool swap : {false, true})
++                    for (int how = 0; how < 3; how++) {
++                        SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap " : " ") + std::to_string(from.w) + " on "
++                                     + std::to_string(here.w) + " how " + std::to_string(how));
++                        Seedless w(here);
++                        w.choose(pr, swap);
++                        if (how == 2) ASSERT_EQ(run(w.p).ran, Ran::kWritten);   // the new form, then the card's files
++                        w.before(pr, swap, from, true);
++                        if (how == 1) w.record();
++                        const Result r = run(w.p);
++                        EXPECT_NE(r.ran, Ran::kKept) << (r.notes.empty() ? "" : r.notes[0]);
++                        w.expectNow(pr, swap);
++                        EXPECT_FALSE(loadChoices(w.p.choicesFile).kept.count(kSeedlessPkg));
++                        EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++                    }
++}
++
++// What L3 and R3 left in SeedlessDS is the user's until a pick in Nano, for each layout they work in: it
++// never reads like Nano's own files for another layout or size. In one screen R3
++// changes nothing.
++TEST(DsLayoutRun, SeedlessDsL3AndR3StayUntilAPick) {
++    for (Size s : {Size{640, 480}, Size{720, 720}, Size{1920, 1080}, Size{480, 800}})
++        for (Profile pr : {Profile::kAuto, Profile::kSingle, Profile::kSide, Profile::kSideBL})
++            for (bool swap : {false, true})
++                for (int key : {3, 5, 8}) {   // L3, R3, both
++                    if (seedlessMoved(layout(Console::kDs, pr, swap, s.w, s.h).profile)) continue;
++                    SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap " : " ") + std::to_string(s.w) + "x"
++                                 + std::to_string(s.h) + " key " + std::to_string(key));
++                    Seedless w(s);
++                    w.choose(pr, swap);
++                    ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++                    std::string t = slurp(w.cfg);
++                    if (key != 5) prefSet(&t, {{"_ScreenSwap", "boolean", swap ? "false" : "true"}});
++                    if (key != 3)
++                        prefSet(&t, {{"_DefaultLayout", "int", w.pref(w.cfg, "_ScreenLayout2")},
++                                     {"_ScreenLayout2", "int", w.pref(w.cfg, "_DefaultLayout")}});
++                    spit(w.cfg, t);
++                    if (pr == Profile::kSingle && key == 5) {
++                        EXPECT_EQ(run(w.p).ran, Ran::kUnchanged);
++                        continue;
++                    }
++                    EXPECT_EQ(run(w.p).ran, Ran::kKept);
++                    EXPECT_EQ(slurp(w.cfg), t);
++                    EXPECT_EQ(run(w.p).ran, Ran::kKept);
++                    // A pick in Nano: the profile picked, as Nano writes it.
++                    Choices c = loadChoices(w.p.choicesFile);
++                    cycleSystem(&c, Console::kDs, Item::kSwap);
++                    saveChoices(w.p.choicesFile, c);
++                    EXPECT_NE(run(w.p).ran, Ran::kKept);   // unchanged where L3 had already done the same
++                    w.expectNow(pr, !swap);
++                }
++}
++
++// The user resets the moved screens in SeedlessDS's Edit controls and saves: no moves, as beside Nano's own
++// layouts for another screen, but its settings are still the moved layout's. Theirs until a pick in Nano.
++// (Reset alone clears the file.) With a card's settings of the same layout the same file is Nano's.
++TEST(DsLayoutRun, SeedlessDsMovesResetInTheAppStay) {
++    for (Profile pr : {Profile::kAuto, Profile::kStacked, Profile::kStackedBL})
++        for (bool swap : {false, true})
++            for (bool saved : {false, true}) {
++                SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap" : "") + (saved ? " saved" : ""));
++                Seedless w({720, 720});
++                w.choose(pr, swap);
++                ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++                std::string t = emptyPrefs();
++                if (saved) prefSet(&t, seedlessCtrl(SeedlessNudges()));
++                spit(w.ctrl, t);
++                EXPECT_EQ(run(w.p).ran, Ran::kKept);
++                EXPECT_EQ(slurp(w.ctrl), t);
++            }
++    // The RG ARC-D's two files on the Cube: Nano's, and stacked again.
++    for (bool swap : {false, true}) {
++        Seedless w({720, 720});
++        w.choose(Profile::kAuto, swap);
++        ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++        const Geometry g = layout(Console::kDs, Profile::kAuto, swap, 640, 480);
++        std::string t = slurp(w.cfg), c = slurp(w.ctrl);
++        prefSet(&t, seedlessConfig(g, Mode::kHandheld, swap));
++        prefSet(&c, seedlessCtrl(SeedlessNudges()));
++        spit(w.cfg, t);
++        spit(w.ctrl, c);
++        EXPECT_EQ(run(w.p).ran, Ran::kWritten);
++        w.expectNow(Profile::kAuto, swap);
++    }
++}
++
++// From one of the app's own layouts to a stacked one and back, as docking the Cube does: the moves come and
++// go with it, and the app's own swap is never left on beside them.
++TEST(DsLayoutRun, SeedlessDsBetweenItsOwnAndTheMovedLayouts) {
++    for (bool swap : {false, true}) {
++        Seedless w({720, 720});
++        w.choose(Profile::kAuto, swap);
++        for (Size s : {Size{720, 720}, Size{1920, 1080}, Size{720, 720}, Size{640, 480}}) {
++            SCOPED_TRACE(std::to_string(s.w) + (swap ? " swap" : ""));
++            w.p.screens.main = s;
++            ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++            w.expectNow(Profile::kAuto, swap);
++            const bool moved = s.w == 720;
++            EXPECT_EQ(w.pref(w.ctrl, "top_scale") + w.pref(w.ctrl, "bot_scale") == "1.01.0", !moved);
++            EXPECT_EQ(w.pref(w.cfg, "_ScreenSwap"), swap && !moved ? "true" : "false");
++        }
++    }
++}
++
++// Azahar with Nano's Auto from before (4:3 stacked, 3:2 stacked), recorded here or brought by a card: still
++// Nano's, and side by side now.
++TEST(DsLayoutRun, AzaharAutoFromBeforeIsStillNanos) {
++    for (Size s : {Size{640, 480}, Size{960, 640}, Size{1620, 1080}})
++        for (bool swap : {false, true}) {
++            // Swapped (the narrower touch screen first), 3:2 was side by side already.
++            if (swap && s.w != 640) continue;
++            for (bool recorded : {false, true}) {
++                SCOPED_TRACE(std::to_string(s.w) + (swap ? " swap" : "") + (recorded ? " recorded" : ""));
++                World w(kAzaharPkg);
++                w.p.screens = Screens();
++                w.p.screens.main = w.p.screens.panel = s;
++                if (swap) w.pick(Console::k3ds, Item::kSwap);
++                const std::string ini = w.p.azaharUser + "/config/config.ini";
++                ASSERT_EQ(run(w.p).ran, Ran::kWritten);
++                const std::string now = slurp(ini);
++                EXPECT_EQ(iniGet(now, "Layout", "small_screen_position"), "1");
++                const Geometry g = layout(Console::k3ds, autoProfileBefore(Console::k3ds, swap, s.w, s.h), swap, s.w, s.h);
++                ASSERT_EQ(g.profile, Profile::kStackedBL);
++                std::string old = now;
++                for (const auto& k : azaharPlan(g, Mode::kHandheld, s.w, s.h).ini) iniSet(&old, k.section, k.key, k.value);
++                ASSERT_NE(old, now);
++                spit(ini, old);
++                if (recorded) {   // as the Nano before wrote it
++                    nanoowned::FileRecord r;
++                    ASSERT_TRUE(nanoowned::fileRecord(w.p.sidecar, ini, &r));
++                    for (const auto& k : azaharPlan(g, Mode::kHandheld, s.w, s.h).ini)
++                        r.values[k.section + "/" + k.key] = k.value;
++                    r.sha256 = nanoowned::sha256Hex(old);
++                    ASSERT_TRUE(nanoowned::recordFile(w.p.sidecar, r));
++                }
++                EXPECT_EQ(run(w.p).ran, Ran::kWritten);
++                EXPECT_EQ(slurp(ini), now);
++                EXPECT_EQ(systemValue(loadChoices(w.p.choicesFile), Console::k3ds, Item::kLayout), "Auto");
++            }
++        }
 +}
 +
 +TEST(DsLayoutRun, SeedlessDsOtherVersionsAreLeftAlone) {
@@ -61350,971 +61803,4 @@ index 00000000000..ce0144dde68
 +        EXPECT_NE(w.scale(), "1.7");
 +        EXPECT_EQ(w.pref(cfg, "_SingleScreen"), "true");
 +    }
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDvbSub_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDvbSub_test.cpp
-new file mode 100644
-index 00000000000..0fa6ac170fb
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDvbSub_test.cpp
-@@ -0,0 +1,854 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// nano/NanoDvbSub.cpp on small broadcast recordings made here: when a subtitle shows, what it looks
-+// like, and what a damaged or made-up file may not do.
-+
-+#include "NanoDvbSub.h"
-+
-+#include <fcntl.h>
-+#include <unistd.h>
-+
-+#include <algorithm>
-+#include <array>
-+#include <map>
-+
-+#include <gtest/gtest.h>
-+
-+#include "nano_test_fs.h"
-+
-+namespace {
-+
-+using Bytes = std::vector<uint8_t>;
-+using Zero = NanoDvbSub::Zero;
-+
-+constexpr int kPmtPid = 0x100, kVideoPid = 0x101, kAudioPid = 0x102, kSubPid = 0x103;
-+constexpr int64_t kSecond = 90000;                    // PTS ticks
-+constexpr int64_t kBroadcast = 19300 * kSecond;       // where the clock stands when the recording starts
-+
-+void put16(Bytes& b, int v) { b.push_back((uint8_t)(v >> 8)); b.push_back((uint8_t)v); }
-+void append(Bytes& b, const Bytes& more) { b.insert(b.end(), more.begin(), more.end()); }
-+
-+// ---- the transport stream ----
-+
-+struct Stream { int type; int pid; Bytes descriptors; };
-+
-+// A language in a subtitling descriptor: its page and the one it shares.
-+struct Language { const char* code; int page, shared; };
-+
-+Bytes subtitling(const std::vector<Language>& languages) {
-+    Bytes b = {0x59, (uint8_t)(8 * languages.size())};
-+    for (const Language& l : languages) {
-+        append(b, {(uint8_t)l.code[0], (uint8_t)l.code[1], (uint8_t)l.code[2], 0x10});
-+        put16(b, l.page);
-+        put16(b, l.shared);
-+    }
-+    return b;
-+}
-+
-+const Bytes kSubtitling = subtitling({{"eng", 1, 1}});
-+const Bytes kTeletext = {0x56, 5, 'e', 'n', 'g', 0x09, 0x00};
-+
-+class Ts {
-+public:
-+    Bytes out;
-+
-+    // One packet; a short payload is filled up with an adaptation field.
-+    void packet(int pid, const uint8_t* p, size_t n, bool start) {
-+        const int cc = mCc[pid]++ & 0x0f;
-+        out.push_back(0x47);
-+        out.push_back((uint8_t)((start ? 0x40 : 0) | (pid >> 8)));
-+        out.push_back((uint8_t)pid);
-+        out.push_back((uint8_t)((n < 184 ? 0x30 : 0x10) | cc));
-+        if (n < 184) {
-+            const size_t fill = 184 - n;
-+            out.push_back((uint8_t)(fill - 1));
-+            if (fill > 1) out.push_back(0x00);
-+            for (size_t i = 2; i < fill; i++) out.push_back(0xff);
-+        }
-+        out.insert(out.end(), p, p + n);
-+    }
-+
-+    void split(int pid, const Bytes& data) {
-+        for (size_t at = 0; at < data.size(); at += 184)
-+            packet(pid, data.data() + at, std::min<size_t>(184, data.size() - at), at == 0);
-+    }
-+
-+    // A table with its length and its CRC.
-+    void section(int pid, int table, const Bytes& body) {
-+        Bytes s = {0x00, (uint8_t)table};             // pointer_field, table_id
-+        put16(s, 0xb000 | (int)(body.size() + 4));
-+        append(s, body);
-+        uint32_t crc = 0xffffffffu;
-+        for (size_t i = 1; i < s.size(); i++) {
-+            crc ^= (uint32_t)s[i] << 24;
-+            for (int bit = 0; bit < 8; bit++) crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04c11db7u : 0u);
-+        }
-+        put16(s, (int)(crc >> 16));
-+        put16(s, (int)(crc & 0xffff));
-+        split(pid, s);
-+    }
-+
-+    // The channels, each by its table's PID; they are numbered 1, 2, ...
-+    void channels(const std::vector<int>& pmtPids) {
-+        Bytes pat = {0, 1, 0xc1, 0, 0};
-+        for (size_t i = 0; i < pmtPids.size(); i++) {
-+            put16(pat, (int)i + 1);
-+            put16(pat, 0xe000 | pmtPids[i]);
-+        }
-+        section(0, 0x00, pat);
-+    }
-+
-+    void channel(int number, int pmtPid, const std::vector<Stream>& streams) {
-+        Bytes pmt;
-+        put16(pmt, number);
-+        append(pmt, {0xc1, 0, 0});
-+        put16(pmt, 0xe000 | kVideoPid);
-+        put16(pmt, 0xf000);
-+        for (const Stream& s : streams) {
-+            pmt.push_back((uint8_t)s.type);
-+            put16(pmt, 0xe000 | s.pid);
-+            put16(pmt, 0xf000 | (int)s.descriptors.size());
-+            append(pmt, s.descriptors);
-+        }
-+        section(pmtPid, 0x02, pmt);
-+    }
-+
-+    void program(const std::vector<Stream>& streams) {
-+        channels({kPmtPid});
-+        channel(1, kPmtPid, streams);
-+    }
-+
-+    void pes(int pid, int streamId, int64_t pts, const Bytes& payload) {
-+        pts &= (int64_t(1) << 33) - 1;
-+        Bytes p = {0, 0, 1, (uint8_t)streamId};
-+        put16(p, (int)payload.size() + 8);
-+        append(p, {0x80, 0x80, 5, (uint8_t)(0x21 | ((pts >> 29) & 0x0e)), (uint8_t)(pts >> 22),
-+                   (uint8_t)(((pts >> 14) & 0xfe) | 1), (uint8_t)(pts >> 7), (uint8_t)(((pts << 1) & 0xfe) | 1)});
-+        append(p, payload);
-+        split(pid, p);
-+    }
-+
-+    void video(int64_t pts) { pes(kVideoPid, 0xe0, pts, Bytes(20, 0x55)); }
-+    void audio(int64_t pts) { pes(kAudioPid, 0xc0, pts, Bytes(20, 0x55)); }
-+    void subtitle(int64_t pts, const Bytes& segments, int pid = kSubPid) {
-+        Bytes p = {0x20, 0x00};                       // data_identifier, subtitle_stream_id
-+        append(p, segments);
-+        p.push_back(0xff);
-+        pes(pid, 0xbd, pts, p);
-+    }
-+
-+    void nothing(int packets) {
-+        const Bytes p(184, 0xff);
-+        for (int i = 0; i < packets; i++) packet(0x1fff, p.data(), p.size(), false);
-+    }
-+
-+private:
-+    std::map<int, int> mCc;
-+};
-+
-+// ---- the subtitle segments ----
-+
-+Bytes segment(int type, const Bytes& body, int page = 1) {
-+    Bytes s = {0x0f, (uint8_t)type};
-+    put16(s, page);
-+    put16(s, (int)body.size());
-+    append(s, body);
-+    return s;
-+}
-+
-+struct At { int id, x, y; };
-+
-+// The page: which regions show, and where. A new epoch forgets the regions and colours before it.
-+Bytes pageOf(int version, const std::vector<At>& regions, int timeout = 60, bool newEpoch = false, int page = 1) {
-+    Bytes b = {(uint8_t)timeout, (uint8_t)((version << 4) | (newEpoch ? 0x08 : 0x00))};
-+    for (const At& r : regions) {
-+        b.push_back((uint8_t)r.id);
-+        b.push_back(0xff);
-+        put16(b, r.x);
-+        put16(b, r.y);
-+    }
-+    return segment(0x10, b, page);
-+}
-+
-+constexpr int k16Colours = 0x48, k256Colours = 0x6c;   // a region's level and depth
-+
-+// A region filled with colour 1 of colour table 0.
-+Bytes regionOf(int id, int version, int w, int h, const std::vector<At>& objects = {}, int page = 1,
-+               int depth = k16Colours) {
-+    Bytes b = {(uint8_t)id, (uint8_t)((version << 4) | 0x08)};
-+    put16(b, w);
-+    put16(b, h);
-+    append(b, {(uint8_t)depth, 0x00, 0x01, 0x10});    // colour table 0, fill colour 1
-+    for (const At& o : objects) {
-+        put16(b, o.id);
-+        put16(b, o.x);
-+        put16(b, o.y);
-+    }
-+    return segment(0x11, b, page);
-+}
-+
-+struct Colour { int id, y, cr, cb, transparency; };
-+
-+// Colours of colour table 0, for a region of either depth.
-+Bytes coloursOf(int version, const std::vector<Colour>& colours, int page = 1) {
-+    Bytes b = {0x00, (uint8_t)(version << 4)};
-+    for (const Colour& c : colours)
-+        append(b, {(uint8_t)c.id, 0x61, (uint8_t)c.y, (uint8_t)c.cr, (uint8_t)c.cb, (uint8_t)c.transparency});
-+    return segment(0x12, b, page);
-+}
-+
-+// The canvas regions are placed on; with x or y, in a window of it.
-+Bytes canvasOf(int version, int w, int h, int x = 0, int y = 0) {
-+    const bool window = x > 0 || y > 0;
-+    Bytes b = {(uint8_t)((version << 4) | (window ? 0x08 : 0x00))};
-+    put16(b, w - 1);
-+    put16(b, h - 1);
-+    if (window) {
-+        put16(b, x);
-+        put16(b, w - 1);
-+        put16(b, y);
-+        put16(b, h - 1);
-+    }
-+    return segment(0x14, b);
-+}
-+
-+// An object: its top field's pixel data, used for both fields.
-+Bytes objectOf(int id, const Bytes& field, int page = 1) {
-+    Bytes b;
-+    put16(b, id);
-+    b.push_back(0x00);
-+    put16(b, (int)field.size());
-+    put16(b, 0);
-+    append(b, field);
-+    return segment(0x13, b, page);
-+}
-+
-+// A whole subtitle: one region of w x h at (x, y).
-+Bytes subtitleAt(int version, int x, int y, int w = 8, int h = 4) {
-+    Bytes s = pageOf(version, {{0, x, y}}, 60, true);
-+    append(s, regionOf(0, version, w, h));
-+    return s;
-+}
-+
-+// ---- reading it ----
-+
-+class Recording {
-+public:
-+    explicit Recording(const Bytes& bytes) : mDir("dvbsub"), mPath(mDir / "rec.ts") {
-+        const int fd = ::open(mPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-+        EXPECT_GE(fd, 0);
-+        size_t at = 0;
-+        while (fd >= 0 && at < bytes.size()) {
-+            const ssize_t n = ::write(fd, bytes.data() + at, bytes.size() - at);
-+            if (n <= 0) { ADD_FAILURE() << "write"; break; }
-+            at += (size_t)n;
-+        }
-+        if (fd >= 0) ::close(fd);
-+    }
-+    const std::string& path() const { return mPath; }
-+
-+private:
-+    nanotest::TempDir mDir;
-+    std::string mPath;
-+};
-+
-+int probed(const Ts& ts) {
-+    const Recording rec(ts.out);
-+    const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
-+    return tracks.empty() ? -1 : tracks[0].pid;
-+}
-+
-+// The tracks of a recording as "PID language page/shared", one after the other.
-+std::string tracksOf(const Ts& ts) {
-+    const Recording rec(ts.out);
-+    std::string all;
-+    for (const NanoDvbSub::Track& t : NanoDvbSub::probe(rec.path())) {
-+        if (!all.empty()) all += ", ";
-+        all += std::to_string(t.pid) + " " + (t.lang.empty() ? "?" : t.lang) + " " + std::to_string(t.pages[0]) +
-+               "/" + std::to_string(t.pages[1]);
-+    }
-+    return all;
-+}
-+
-+std::string tracksWith(const Bytes& descriptors) {
-+    Ts ts;
-+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, descriptors}});
-+    ts.nothing(4);
-+    return tracksOf(ts);
-+}
-+
-+// All that is in a stream, whatever its pages.
-+NanoDvbSub::Track wholeStream(int pid) {
-+    NanoDvbSub::Track t;
-+    t.pid = pid;
-+    return t;
-+}
-+const NanoDvbSub::Track kSub = wholeStream(kSubPid);
-+
-+using Pixel = std::array<uint8_t, 4>;
-+
-+Pixel pixel(const NanoDvbSub::Region& r, int x, int y) {
-+    Bytes rgba;
-+    r.paint(rgba);
-+    EXPECT_EQ(rgba.size(), (size_t)r.w * (size_t)r.h * 4);
-+    const size_t at = ((size_t)y * (size_t)r.w + (size_t)x) * 4;
-+    if (at + 4 > rgba.size()) return {};
-+    return {rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]};
-+}
-+
-+const std::vector<Stream> kUsual = {{0x02, kVideoPid, {}}, {0x03, kAudioPid, {}}, {0x06, kSubPid, kSubtitling}};
-+
-+}  // namespace
-+
-+// ---- when a subtitle shows ----
-+
-+TEST(NanoDvbSub, TimesCountFromTheFirstPicture) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + 2 * kSecond, subtitleAt(1, 100, 500));
-+    ts.subtitle(kBroadcast + 5 * kSecond, pageOf(2, {}));
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 1u);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 2.0);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 5.0);
-+    EXPECT_EQ(sub.regions()[0].x, 100);
-+    EXPECT_EQ(sub.regions()[0].y, 500);
-+}
-+
-+// The system's extractor starts at the earliest stream, NanoTsDemux at the first picture.
-+TEST(NanoDvbSub, TimesCountFromThePlayersZero) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast + kSecond);
-+    ts.audio(kBroadcast);
-+    ts.subtitle(kBroadcast + 3 * kSecond, subtitleAt(1, 0, 0));
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub, nullptr, Zero::FirstVideo));
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 2.0);
-+    ASSERT_TRUE(sub.open(rec.path(), kSub, nullptr, Zero::EarliestStream));
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 3.0);
-+}
-+
-+TEST(NanoDvbSub, TheClockMayStartAgainDuringTheRecording) {
-+    const int64_t wrap = int64_t(1) << 33;
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(wrap - 2 * kSecond);
-+    ts.subtitle(wrap - kSecond, subtitleAt(1, 0, 0));
-+    ts.subtitle(wrap + kSecond, subtitleAt(2, 8, 0));
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 2u);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 1.0);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 3.0);
-+    EXPECT_DOUBLE_EQ(sub.regions()[1].startSec, 3.0);
-+}
-+
-+TEST(NanoDvbSub, SubtitlesOutOfOrderAreSorted) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + 5 * kSecond, subtitleAt(1, 5, 0));
-+    ts.subtitle(kBroadcast + 3 * kSecond, subtitleAt(2, 3, 0));
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 2u);
-+    EXPECT_EQ(sub.regions()[0].x, 3);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 3.0);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 5.0);
-+    EXPECT_EQ(sub.regions()[1].x, 5);
-+}
-+
-+TEST(NanoDvbSub, ASubtitleGoesWhenItsTimeIsOut) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    const auto shownFor = [](int version, int timeout) {
-+        Bytes s = pageOf(version, {{0, version, 0}}, timeout, true);
-+        append(s, regionOf(0, version, 8, 4));
-+        return s;
-+    };
-+    ts.subtitle(kBroadcast + 1 * kSecond, shownFor(1, 2));
-+    ts.subtitle(kBroadcast + 90 * kSecond, shownFor(2, 20));
-+    ts.subtitle(kBroadcast + 95 * kSecond, shownFor(3, 0));       // says no time
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 3u);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 3.0);
-+    EXPECT_DOUBLE_EQ(sub.regions()[1].endSec, 95.0);
-+    EXPECT_DOUBLE_EQ(sub.regions()[2].endSec, 103.0);
-+}
-+
-+// Broadcasters send a page again for those who tune in later.
-+TEST(NanoDvbSub, APageSentAgainStaysAndIsKeptOnce) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    for (const int at : {1, 5}) {
-+        Bytes s = pageOf(1, {{0, 0, 0}}, 5, at == 1);
-+        append(s, regionOf(0, 1, 8, 4));
-+        ts.subtitle(kBroadcast + at * kSecond, s);
-+    }
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 1u);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 1.0);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 10.0);
-+}
-+
-+TEST(NanoDvbSub, ARegionMayChangeUnderTheSamePage) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + 1 * kSecond, subtitleAt(1, 0, 0, 8, 4));
-+    Bytes s = pageOf(1, {{0, 0, 0}});
-+    append(s, regionOf(0, 2, 8, 6));
-+    ts.subtitle(kBroadcast + 3 * kSecond, s);
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 2u);
-+    EXPECT_EQ(sub.regions()[0].h, 4);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 3.0);
-+    EXPECT_EQ(sub.regions()[1].h, 6);
-+}
-+
-+TEST(NanoDvbSub, OneSubtitleMayComeInTwoPieces) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + kSecond, pageOf(1, {{0, 0, 0}}, 60, true));
-+    ts.subtitle(kBroadcast + kSecond, regionOf(0, 1, 8, 4));
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 1u);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].startSec, 1.0);
-+}
-+
-+// ---- which stream ----
-+
-+TEST(NanoDvbSub, OtherPrivateStreamsAreNotSubtitles) {
-+    Ts teletext;
-+    teletext.program({{0x02, kVideoPid, {}}, {0x06, 0x110, kTeletext}});
-+    teletext.nothing(4);
-+    EXPECT_EQ(probed(teletext), -1);
-+    Ts ac3;
-+    ac3.program({{0x02, kVideoPid, {}}, {0x06, 0x110, {0x6a, 1, 0}}});
-+    ac3.nothing(4);
-+    EXPECT_EQ(probed(ac3), -1);
-+    Ts both;
-+    both.program({{0x02, kVideoPid, {}}, {0x06, 0x110, kTeletext}, {0x06, kSubPid, kSubtitling}});
-+    both.nothing(4);
-+    EXPECT_EQ(probed(both), kSubPid);
-+}
-+
-+// Some tools leave the descriptor out; then nothing says the stream is something else.
-+TEST(NanoDvbSub, APrivateStreamWithNoDescriptorMayBeSubtitles) {
-+    Ts ts;
-+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, {0x0a, 4, 'e', 'n', 'g', 0}}});
-+    ts.nothing(4);
-+    EXPECT_EQ(probed(ts), kSubPid);
-+}
-+
-+TEST(NanoDvbSub, AFileThatIsNoTransportStreamHasNone) {
-+    Ts none;
-+    none.out.assign(4000, 0x00);
-+    none.out[10] = 0x47;
-+    EXPECT_EQ(probed(none), -1);
-+}
-+
-+// Two languages in one stream use the same region numbers, each on its own page.
-+TEST(NanoDvbSub, EachLanguageOfAStreamIsATrackAndShowsItsOwn) {
-+    Ts ts;
-+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, subtitling({{"eng", 1, 1}, {"deu", 2, 2}})}});
-+    ts.video(kBroadcast);
-+    Bytes s;
-+    for (const int page : {1, 2}) {
-+        append(s, pageOf(1, {{0, page, 0}}, 60, true, page));
-+        append(s, regionOf(0, 1, 8, 4, {}, page));
-+    }
-+    ts.subtitle(kBroadcast + kSecond, s);
-+    const Recording rec(ts.out);
-+    const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
-+    ASSERT_EQ(tracks.size(), 2u);
-+    EXPECT_EQ(tracks[0].lang, "eng");
-+    EXPECT_EQ(tracks[1].lang, "deu");
-+    for (const int page : {1, 2}) {
-+        NanoDvbSub sub;
-+        ASSERT_TRUE(sub.open(rec.path(), tracks[(size_t)page - 1]));
-+        ASSERT_EQ(sub.regions().size(), 1u);
-+        EXPECT_EQ(sub.regions()[0].x, page);
-+    }
-+}
-+
-+TEST(NanoDvbSub, EachStreamIsATrackAndShowsItsOwn) {
-+    constexpr int kSecondPid = 0x104;
-+    Ts ts;
-+    ts.program({{0x02, kVideoPid, {}},
-+                {0x06, kSubPid, kSubtitling},
-+                {0x06, kSecondPid, subtitling({{"deu", 1, 1}})}});
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + kSecond, subtitleAt(1, 1, 0));
-+    ts.subtitle(kBroadcast + kSecond, subtitleAt(1, 2, 0), kSecondPid);
-+    EXPECT_EQ(tracksOf(ts), "259 eng -1/-1, 260 deu -1/-1");
-+    const Recording rec(ts.out);
-+    const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
-+    ASSERT_EQ(tracks.size(), 2u);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), tracks[1]));
-+    ASSERT_EQ(sub.regions().size(), 1u);
-+    EXPECT_EQ(sub.regions()[0].x, 2);
-+}
-+
-+// German says it shares English's own page, where the same numbers are used for other pictures. Whether English's
-+// region has the version of German's or another, German shows its own size, pixels and colours.
-+TEST(NanoDvbSub, AnotherLanguagesOwnPageIsNotShared) {
-+    for (const int version : {1, 2}) {
-+        Ts ts;
-+        ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, subtitling({{"eng", 1, 1}, {"deu", 2, 1}})}});
-+        ts.video(kBroadcast);
-+        Bytes s = pageOf(1, {{0, 2, 0}}, 60, true, 2);
-+        append(s, regionOf(0, 1, 8, 4, {{0, 0, 0}}, 2));
-+        append(s, coloursOf(1, {{1, 16, 128, 128, 0}, {2, 235, 128, 128, 0}}, 2));
-+        append(s, objectOf(0, {0x11, 0x20, 0x00, 0xf0}, 2));              // colour 2
-+        append(s, pageOf(1, {{0, 1, 0}}, 60, true, 1));
-+        append(s, regionOf(0, version, 16, 4, {{0, 0, 0}}, 1));
-+        append(s, coloursOf(2, {{1, 126, 128, 128, 0}, {2, 126, 128, 128, 0}}, 1));
-+        append(s, objectOf(0, {0x11, 0x12, 0x00, 0xf0}, 1));              // colours 1, 2
-+        ts.subtitle(kBroadcast + kSecond, s);
-+        EXPECT_EQ(tracksOf(ts), "259 eng 1/1, 259 deu 2/2");
-+        const Recording rec(ts.out);
-+        const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
-+        ASSERT_EQ(tracks.size(), 2u);
-+        NanoDvbSub sub;
-+        ASSERT_TRUE(sub.open(rec.path(), tracks[1]));
-+        ASSERT_EQ(sub.regions().size(), 1u);
-+        const NanoDvbSub::Region& r = sub.regions()[0];
-+        EXPECT_EQ(r.x, 2);
-+        EXPECT_EQ(r.w, 8);
-+        EXPECT_EQ(pixel(r, 0, 0), (Pixel{255, 255, 255, 255}));
-+        EXPECT_EQ(pixel(r, 1, 0), (Pixel{0, 0, 0, 255}));
-+    }
-+}
-+
-+// Colours and objects on a page that is no language's own are there for each of them.
-+TEST(NanoDvbSub, ASharedPageBringsColoursAndObjects) {
-+    Ts ts;
-+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, subtitling({{"eng", 1, 3}, {"deu", 2, 3}})}});
-+    ts.video(kBroadcast);
-+    Bytes s;
-+    for (const int page : {1, 2}) {
-+        append(s, pageOf(1, {{0, page, 0}}, 60, true, page));
-+        append(s, regionOf(0, 1, 8, 4, {{7, 0, 0}}, page));
-+    }
-+    append(s, coloursOf(1, {{1, 16, 128, 128, 0}, {2, 235, 128, 128, 0}}, 3));
-+    append(s, objectOf(7, {0x11, 0x20, 0x00, 0xf0}, 3));                  // colour 2
-+    append(s, pageOf(2, {{0, 9, 0}}, 60, true, 3));                       // does not belong there
-+    ts.subtitle(kBroadcast + kSecond, s);
-+    EXPECT_EQ(tracksOf(ts), "259 eng 1/3, 259 deu 2/3");
-+    const Recording rec(ts.out);
-+    const std::vector<NanoDvbSub::Track> tracks = NanoDvbSub::probe(rec.path());
-+    ASSERT_EQ(tracks.size(), 2u);
-+    for (const int page : {1, 2}) {
-+        NanoDvbSub sub;
-+        ASSERT_TRUE(sub.open(rec.path(), tracks[(size_t)page - 1]));
-+        ASSERT_EQ(sub.regions().size(), 1u);
-+        const NanoDvbSub::Region& r = sub.regions()[0];
-+        EXPECT_EQ(r.x, page);
-+        EXPECT_EQ(pixel(r, 0, 0), (Pixel{255, 255, 255, 255}));
-+        EXPECT_EQ(pixel(r, 1, 0), (Pixel{0, 0, 0, 255}));
-+    }
-+}
-+
-+TEST(NanoDvbSub, ADescriptorMayBeOdd) {
-+    // The same language twice is two sets of pictures; the same page twice is one.
-+    EXPECT_EQ(tracksWith(subtitling({{"eng", 1, 1}, {"eng", 2, 2}})), "259 eng 1/1, 259 eng 2/2");
-+    EXPECT_EQ(tracksWith(subtitling({{"eng", 1, 1}, {"deu", 1, 1}})), "259 eng -1/-1");
-+    EXPECT_EQ(tracksWith(subtitling({{"und", 7, 7}, {"eng", 7, 7}, {"deu", 8, 8}})), "259 eng 7/7, 259 deu 8/8");
-+    // Languages in capitals, not said, and no letters.
-+    EXPECT_EQ(tracksWith(subtitling({{"ENG", 1, 1}, {"und", 2, 2}, {"1 2", 3, 3}})),
-+              "259 eng 1/1, 259 ? 2/2, 259 ? 3/3");
-+    // Nothing in it, less than one language, and one and a half.
-+    EXPECT_EQ(tracksWith({0x59, 0}), "259 ? -1/-1");
-+    EXPECT_EQ(tracksWith({0x59, 3, 'e', 'n', 'g'}), "259 ? -1/-1");
-+    EXPECT_EQ(tracksWith({0x59, 12, 'e', 'n', 'g', 0x10, 0, 1, 0, 1, 'd', 'e', 'u', 0x10}), "259 eng -1/-1");
-+    // A length past the stream's descriptors.
-+    EXPECT_EQ(tracksWith({0x59, 200, 'e', 'n', 'g', 0x10, 0, 1, 0, 1}), "259 eng -1/-1");
-+    // The language is in a descriptor of its own.
-+    EXPECT_EQ(tracksWith({0x0a, 4, 'n', 'l', 'd', 0, 0x59, 0}), "259 nld -1/-1");
-+    EXPECT_EQ(tracksWith({0x0a, 4, 'n', 'l', 'd', 0}), "259 nld -1/-1");
-+}
-+
-+TEST(NanoDvbSub, AStreamListedTwiceIsThereOnce) {
-+    Ts ts;
-+    ts.program({{0x02, kVideoPid, {}}, {0x06, kSubPid, kSubtitling}, {0x06, kSubPid, kSubtitling}});
-+    ts.nothing(4);
-+    EXPECT_EQ(tracksOf(ts), "259 eng -1/-1");
-+}
-+
-+// The player shows the first channel that is there with a picture; the others' subtitles are not its own.
-+TEST(NanoDvbSub, OfSeveralChannelsTheOneThatPlaysCounts) {
-+    constexpr int kOtherPmt = 0x200, kOtherSub = 0x203;
-+    const std::vector<Stream> other = {{0x02, 0x201, {}}, {0x06, kOtherSub, subtitling({{"fra", 1, 1}})}};
-+    Ts both;
-+    both.channels({kPmtPid, kOtherPmt});
-+    both.channel(2, kOtherPmt, other);
-+    both.channel(1, kPmtPid, kUsual);
-+    both.nothing(4);
-+    EXPECT_EQ(tracksOf(both), "259 eng -1/-1");
-+    Ts gone;                                          // the first one was not recorded
-+    gone.channels({kPmtPid, kOtherPmt});
-+    gone.channel(2, kOtherPmt, other);
-+    gone.nothing(4);
-+    EXPECT_EQ(tracksOf(gone), "515 fra -1/-1");
-+    Ts radio;
-+    radio.channels({kPmtPid, kOtherPmt});
-+    radio.channel(1, kPmtPid, {{0x03, kAudioPid, {}}});
-+    radio.channel(2, kOtherPmt, other);
-+    radio.nothing(4);
-+    EXPECT_EQ(tracksOf(radio), "515 fra -1/-1");
-+}
-+
-+// ---- damaged recordings ----
-+
-+TEST(NanoDvbSub, AWholeTableCountsMoreThanADamagedOne) {
-+    const Bytes english = {'e', 'n', 'g'};
-+    Ts ts;
-+    ts.program(kUsual);
-+    const auto at = std::search(ts.out.begin(), ts.out.end(), english.begin(), english.end());
-+    ASSERT_NE(at, ts.out.end());
-+    *at = 'x';
-+    ts.nothing(4);
-+    EXPECT_EQ(tracksOf(ts), "259 xng -1/-1");         // there is no better one
-+    ts.program(kUsual);
-+    EXPECT_EQ(tracksOf(ts), "259 eng -1/-1");
-+}
-+
-+// Read past its end, the page would have no regions and clear the screen.
-+TEST(NanoDvbSub, ASegmentCutOffChangesNothing) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + 1 * kSecond, subtitleAt(1, 0, 0));
-+    ts.subtitle(kBroadcast + 3 * kSecond, {0x0f, 0x10, 0, 1, 0, 50, 60, 0x20});
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 1u);
-+    EXPECT_DOUBLE_EQ(sub.regions()[0].endSec, 61.0);
-+}
-+
-+TEST(NanoDvbSub, PacketsAreFoundAgainAfterMissingBytes) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.nothing(4);
-+    ts.out.resize(ts.out.size() - 100);
-+    ts.nothing(1100);                                 // more than one piece of the reading
-+    ts.subtitle(kBroadcast + 2 * kSecond, subtitleAt(1, 0, 0));
-+    ts.nothing(4);
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    EXPECT_EQ(sub.regions().size(), 1u);
-+}
-+
-+// 450 bytes of stuffing before the subtitle make its PES three packets long.
-+TEST(NanoDvbSub, ALostPacketCostsOneSubtitleAndARepeatedOneNone) {
-+    const auto big = [](int version, int x) {
-+        Bytes s = segment(0xff, Bytes(450, 0x00));
-+        append(s, subtitleAt(version, x, 0));
-+        return s;
-+    };
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + 1 * kSecond, big(1, 1));
-+    const size_t second = ts.out.size();
-+    ts.subtitle(kBroadcast + 2 * kSecond, big(2, 2));
-+    const size_t third = ts.out.size();
-+    ts.subtitle(kBroadcast + 3 * kSecond, big(3, 3));
-+    ASSERT_EQ(third - second, 3u * 188);
-+
-+    const Bytes repeated(ts.out.begin() + (long)third + 188, ts.out.begin() + (long)third + 2 * 188);
-+    ts.out.insert(ts.out.begin() + (long)third + 188, repeated.begin(), repeated.end());
-+    ts.out.erase(ts.out.begin() + (long)second + 188, ts.out.begin() + (long)second + 2 * 188);
-+
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 2u);
-+    EXPECT_EQ(sub.regions()[0].x, 1);
-+    EXPECT_EQ(sub.regions()[1].x, 3);
-+}
-+
-+// ---- the pictures, and how much memory they may take ----
-+
-+TEST(NanoDvbSub, APictureIsPaintedAsItWasSent) {
-+    for (const int depth : {k16Colours, k256Colours}) {
-+        Ts ts;
-+        ts.program(kUsual);
-+        ts.video(kBroadcast);
-+        Bytes s = pageOf(1, {{0, 0, 0}}, 60, true);
-+        append(s, regionOf(0, 1, 720, 80, {{7, 2, 4}}, 1, depth));
-+        append(s, coloursOf(1, {{1, 16, 128, 128, 0}, {2, 235, 128, 128, 0}}));
-+        append(s, objectOf(7, {0x11, 0x21, 0x20, 0x00, 0xf0}));       // colours 2, 1, 2, then the line's end
-+        ts.subtitle(kBroadcast + kSecond, s);
-+        const Recording rec(ts.out);
-+        NanoDvbSub sub;
-+        ASSERT_TRUE(sub.open(rec.path(), kSub));
-+        ASSERT_EQ(sub.regions().size(), 1u);
-+        const NanoDvbSub::Region& r = sub.regions()[0];
-+        const Pixel black = pixel(r, 0, 0), white = pixel(r, 2, 4);
-+        EXPECT_EQ(black, (Pixel{0, 0, 0, 255}));                      // sent as 16, video's black
-+        EXPECT_EQ(white, (Pixel{255, 255, 255, 255}));                // sent as 235, video's white
-+        EXPECT_EQ(pixel(r, 1, 4), black);
-+        EXPECT_EQ(pixel(r, 3, 4), black);
-+        EXPECT_EQ(pixel(r, 4, 4), white);
-+        EXPECT_EQ(pixel(r, 5, 4), black);
-+        EXPECT_EQ(pixel(r, 2, 5), white);                             // the other field's line
-+        EXPECT_EQ(pixel(r, 2, 6), black);
-+        EXPECT_EQ(pixel(r, 719, 79), black);
-+        EXPECT_LT(r.runs.size(), 4000u);                              // of 57600 pixels
-+    }
-+}
-+
-+// The table's two bytes would otherwise be read as pixels and a line's end.
-+TEST(NanoDvbSub, AMapTableIsNoPicture) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    Bytes s = pageOf(1, {{0, 0, 0}}, 60, true);
-+    append(s, regionOf(0, 1, 8, 4, {{7, 0, 0}}));
-+    append(s, coloursOf(1, {{1, 16, 128, 128, 0}, {2, 235, 128, 128, 0}}));
-+    append(s, objectOf(7, {0x20, 0x11, 0xf0, 0x11, 0x20, 0x00, 0xf0}));
-+    ts.subtitle(kBroadcast + kSecond, s);
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 1u);
-+    EXPECT_EQ(pixel(sub.regions()[0], 0, 0), (Pixel{255, 255, 255, 255}));
-+    EXPECT_EQ(pixel(sub.regions()[0], 1, 0), (Pixel{0, 0, 0, 255}));
-+    EXPECT_EQ(pixel(sub.regions()[0], 0, 2), (Pixel{0, 0, 0, 255}));
-+}
-+
-+// Colour 1 is red in both of the standard's tables, three quarters transparent in the large one.
-+TEST(NanoDvbSub, WithoutAColourTableTheStandardsColoursShow) {
-+    for (const int depth : {k16Colours, k256Colours}) {
-+        Ts ts;
-+        ts.program(kUsual);
-+        ts.video(kBroadcast);
-+        Bytes s = pageOf(1, {{0, 0, 0}}, 60, true);
-+        append(s, regionOf(0, 1, 8, 4, {}, 1, depth));
-+        ts.subtitle(kBroadcast + kSecond, s);
-+        const Recording rec(ts.out);
-+        NanoDvbSub sub;
-+        ASSERT_TRUE(sub.open(rec.path(), kSub));
-+        ASSERT_EQ(sub.regions().size(), 1u);
-+        const uint8_t alpha = depth == k16Colours ? 255 : 63;
-+        EXPECT_EQ(pixel(sub.regions()[0], 0, 0), (Pixel{255, 0, 0, alpha}));
-+    }
-+}
-+
-+TEST(NanoDvbSub, TheCanvasHoldsForTheSetsAfterIt) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + 1 * kSecond, subtitleAt(1, 5, 0));
-+    Bytes hd = canvasOf(1, 1920, 1080, 10, 20);
-+    append(hd, subtitleAt(2, 5, 0));
-+    ts.subtitle(kBroadcast + 2 * kSecond, hd);
-+    ts.subtitle(kBroadcast + 3 * kSecond, subtitleAt(3, 6, 0));
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 3u);
-+    EXPECT_EQ(sub.regions()[0].canvasW, 720);
-+    EXPECT_EQ(sub.regions()[0].canvasH, 576);
-+    EXPECT_EQ(sub.regions()[1].canvasW, 1920);
-+    EXPECT_EQ(sub.regions()[1].x, 15);
-+    EXPECT_EQ(sub.regions()[1].y, 20);
-+    EXPECT_EQ(sub.regions()[2].canvasW, 1920);
-+    EXPECT_EQ(sub.regions()[2].canvasH, 1080);
-+    EXPECT_EQ(sub.regions()[2].x, 16);
-+}
-+
-+TEST(NanoDvbSub, ARegionNoScreenCouldShowIsLeftOut) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    Bytes s = pageOf(1, {{0, 0, 0}, {1, 9, 0}}, 60, true);
-+    append(s, regionOf(0, 1, 65535, 65535));
-+    append(s, regionOf(1, 1, 8, 4));
-+    ts.subtitle(kBroadcast + kSecond, s);
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    ASSERT_EQ(sub.regions().size(), 1u);
-+    EXPECT_EQ(sub.regions()[0].x, 9);
-+}
-+
-+// Each fits a screen; 256 of them would not fit the memory.
-+TEST(NanoDvbSub, AllRegionsTogetherHaveALimit) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    std::vector<At> all;
-+    for (int id = 0; id < 256; id++) all.push_back({id, 0, 0});
-+    Bytes s = pageOf(1, all, 60, true);
-+    for (int id = 0; id < 256; id++) append(s, regionOf(id, 1, 1920, 1080));
-+    ts.subtitle(kBroadcast + kSecond, s);
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    EXPECT_EQ(sub.regions().size(), 4u);
-+}
-+
-+TEST(NanoDvbSub, ARegionListedTwiceShowsOnce) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    Bytes s = pageOf(1, {{0, 1, 0}, {0, 2, 0}}, 60, true);
-+    append(s, regionOf(0, 1, 8, 4));
-+    ts.subtitle(kBroadcast + kSecond, s);
-+    const Recording rec(ts.out);
-+    NanoDvbSub sub;
-+    ASSERT_TRUE(sub.open(rec.path(), kSub));
-+    EXPECT_EQ(sub.regions().size(), 1u);
-+}
-+
-+TEST(NanoDvbSub, ACancelledReadingLeavesNothing) {
-+    Ts ts;
-+    ts.program(kUsual);
-+    ts.video(kBroadcast);
-+    ts.subtitle(kBroadcast + kSecond, subtitleAt(1, 0, 0));
-+    const Recording rec(ts.out);
-+    const std::atomic<bool> abort{true};
-+    NanoDvbSub sub;
-+    EXPECT_FALSE(sub.open(rec.path(), kSub, &abort));
-+    EXPECT_FALSE(sub.isOpen());
-+    EXPECT_TRUE(sub.regions().empty());
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEarlyAudio_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEarlyAudio_test.cpp
-new file mode 100644
-index 00000000000..f5bbfebfc10
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEarlyAudio_test.cpp
-@@ -0,0 +1,53 @@
-+#include <gtest/gtest.h>
-+
-+#include "NanoEarlyAudio.h"
-+
-+using namespace earlyaudio;
-+
-+TEST(NanoEarlyAudio, TheHomeHasTheCardUntilTheBootIsComplete) {
-+    EXPECT_TRUE(cardIsOurs(false, false, false));
-+    EXPECT_FALSE(cardIsOurs(false, false, true));
-+}
-+
-+// Its startup sound plays through Android's audio service before the boot is complete: with the card held
-+// by Nano it was silent.
-+TEST(NanoEarlyAudio, TheEsdeHomeLeavesTheCardToItsStartupSound) {
-+    const bool waiting = esdeNeedsService(true, false, true, false);
-+    EXPECT_TRUE(waiting);
-+    EXPECT_FALSE(cardIsOurs(false, waiting, false));
-+}
-+
-+// Startup Sound off: the menu can be used before the service is up, and its sounds are heard on the card.
-+TEST(NanoEarlyAudio, TheEsdeHomeWithoutAStartupSoundHasTheCardUntilTheServiceIsUp) {
-+    const bool before = esdeNeedsService(true, false, false, false);
-+    const bool after = esdeNeedsService(true, false, false, true);
-+    EXPECT_TRUE(cardIsOurs(false, before, false));
-+    EXPECT_FALSE(cardIsOurs(false, after, false));   // its theme's sounds
-+}
-+
-+TEST(NanoEarlyAudio, TheFirstSetupAndTheOtherHomesDoNotWaitForTheService) {
-+    EXPECT_FALSE(esdeNeedsService(true, true, false, true));
-+    EXPECT_FALSE(esdeNeedsService(false, false, false, true));
-+}
-+
-+// Quick Resume can start a game before the boot is complete, and the overlay with it.
-+TEST(NanoEarlyAudio, TheOverlayNeverTakesTheCardFromAGame) {
-+    EXPECT_FALSE(cardIsOurs(true, false, false));
-+}
-+
-+// It was the loudest there is.
-+TEST(NanoEarlyAudio, AVolumeNeverSavedIsTheVolumeBarsOwn) {
-+    const float first = gain(0.8f, "", "");
-+    EXPECT_FLOAT_EQ(first, gain(0.8f, "15", "10"));
-+    EXPECT_FLOAT_EQ(first, gain(0.8f, "15", ""));
-+    EXPECT_LT(first, 0.8f * 0.25f);
-+    EXPECT_GT(first, 0.8f * 0.15f);
-+}
-+
-+TEST(NanoEarlyAudio, TheSavedVolumeFollowsAndroidsCurve) {
-+    EXPECT_FLOAT_EQ(gain(0.8f, "15", "0"), 0.0f);
-+    EXPECT_FLOAT_EQ(gain(0.8f, "15", "15"), 0.8f);
-+    EXPECT_FLOAT_EQ(gain(0.8f, "15", "25"), 0.8f);        // past the range: the top of it
-+    EXPECT_NEAR(gain(1.0f, "100", "60"), 0.1413f, 0.001f);   // -17 dB
-+    EXPECT_NEAR(gain(1.0f, "100", "20"), 0.0100f, 0.0001f);  // -40 dB
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEffectSteps_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEffectSteps_test.cpp
-new file mode 100644
-index 00000000000..0b404537a07
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEffectSteps_test.cpp
-@@ -0,0 +1,42 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The particle wallpapers keep their speed when the menu draws fewer frames.
-+#include <gtest/gtest.h>
-+
-+#include "NanoEffectSteps.h"
-+
-+using android::effectsteps::stepsFor;
-+
-+TEST(NanoEffectSteps, SixtyFramesASecondIsOneStepEach) {
-+    EXPECT_EQ(stepsFor(1.0f / 60.0f), 1);
-+    EXPECT_EQ(stepsFor(0.0145f), 1);   // a frame a little early or late
-+    EXPECT_EQ(stepsFor(0.019f), 1);
-+}
-+
-+TEST(NanoEffectSteps, TheSettledMenusSlowerFramesMoveAsFarASecond) {
-+    EXPECT_EQ(stepsFor(33333e-6f), 2);   // its idle rate, 30 fps
-+    EXPECT_EQ(stepsFor(0.0319f), 2);
-+    EXPECT_EQ(stepsFor(0.0355f), 2);
-+    EXPECT_EQ(stepsFor(0.05f), 3);       // persist.gammaos.nano.ps3xmb.idlefps set to 20
-+}
-+
-+TEST(NanoEffectSteps, NeverNoneAndNeverMoreThanATenthOfASecond) {
-+    EXPECT_EQ(stepsFor(0.0f), 1);
-+    EXPECT_EQ(stepsFor(0.001f), 1);
-+    EXPECT_EQ(stepsFor(0.1f), 6);
-+    EXPECT_EQ(stepsFor(5.0f), 6);
 +}

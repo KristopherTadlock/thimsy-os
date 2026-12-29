@@ -53,11 +53,11 @@
   },
   "android_paths": {
     "/config": 13,
-    "/data": 307,
+    "/data": 303,
     "/mnt": 56,
     "/sdcard": 22,
     "/storage": 147,
-    "/system": 80
+    "/system": 76
   },
   "device_literals": {
     "baseparameter": 4,

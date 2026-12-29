@@ -23,6 +23,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <string>
 
 #include <cutils/properties.h>
@@ -94,6 +95,8 @@ void beforeLaunch(const std::string& pkg, bool withGame) {
     const Result r = run(p);
     close(lock);
     if (p.io.relabel) p.io.relabel(r.written);
+    if (pkg == kSeedlessPkg && std::find(r.written.begin(), r.written.end(), seedlessCtrlFile(p.seedlessData)) != r.written.end())
+        nanohotkeys::provisionBeforeLaunch(pkg);   // L3 and R3 follow the layout now in the file
     clock_gettime(CLOCK_MONOTONIC, &t1);
     const long ms = (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000);
     ALOGI("ds layouts: %s %s, %s %dx%d%s, %s%s, %ld ms", pkg.c_str(), ranName(r.ran),

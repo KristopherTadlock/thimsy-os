@@ -259,6 +259,7 @@ NanoMenu::NanoMenu()
 }
 
 NanoMenu::~NanoMenu() {
+    homeAheadLetGo();   // first: their joins come last
     // Shutdown: the render loop has stopped bumping the watchdog heartbeat, and this
     // destructor makes several blocking teardown joins (net/photo/scraper workers and, the
     // slow one, videoHardFree -> NanoVideo::finishRelease, which joins the async-release
@@ -1502,15 +1503,20 @@ bool NanoMenu::threadLoop() {
     // The up-front cost is what reading every mapped file in takes: 1.4 s on the RG ARC-D's card, so
     // Linux's home locks on a thread of its own once the menu is up (locksPagesBeforeMenu,
     // NanoPageLock.h). The overlay locks here everywhere: it unlocks as soon as it parks.
+    gHomePagesLocked = true;   // but for the lock on a thread below: true once that is through
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
     } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
+        gHomePagesLocked = false;
         const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
+            gHomePagesLocked = true;
+            FrameFlag::nudge();   // an idle home may build its menu now (homeAheadTick)
             if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
             else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
         });
         if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
         else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
+        if (rc != 0) gHomePagesLocked = true;
     } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
         ALOGW("NanoMenu: mlockall done (scudo secondary cache disabled)");
     } else {
@@ -3426,6 +3432,7 @@ bool NanoMenu::threadLoop() {
                 if (!sSoVal && mpLoaded()) mediaKeysTick();
                 ambianceRest();        // nor the DSi home's music play over it
                 scraperFreeBoxart();   // never let scraped cover textures linger behind an app
+                homeAheadParked();     // nor a menu nobody opened, where RAM is short
                 // Dual screen: the app's own Switch Screen presses are not for this home once it
                 // is back.
                 propEdge(mScreenSwapEdge);
@@ -3479,6 +3486,7 @@ bool NanoMenu::threadLoop() {
         } else if (!mLaunchPending && mDiscLaunch.chosen >= 0) {
             mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear();   // the chooser's waiting launch was cancelled (a move, Back, a message)
         }
+        homeAheadTick();   // an ES-DE home: the Quick Menu built before it is asked for
         padOpenTick();   // a Custom Button Action's Launch App (Linux; CU-W40-D5-9)
 
         // Adaptive framerate:
@@ -3875,6 +3883,7 @@ bool NanoMenu::threadLoop() {
                 if (!mStorageReady) waitMs = std::min<int64_t>(waitMs, 100);   // its poll
                 if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
                     waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
+                waitMs = homeAheadWaitMs(waitMs);
                 if (waitMs < 1) waitMs = 1;
                 mIdleWaitReason = idleWait((int)waitMs, seenSeq);
                 fpsLogTick(false);
@@ -3890,6 +3899,8 @@ bool NanoMenu::threadLoop() {
         mDrawnSeq = FrameFlag::seq();   // what was asked for before this frame is in it
         FrameFlag::takeRenderWants();   // render() asks again if it still needs frames
         render();
+        if (mHomeUpMs == 0) mHomeUpMs = uptimeMillis();
+        if (mHomePress.pressMs != 0) homePressLog();
         fpsLogTick(true);
         // DSi theme: decode the launch clip once the home has settled (both the DRM/SF home and
         // the resident overlay-home, which never takes the idle-skip branch); on the launch's first
@@ -4169,7 +4180,6 @@ bool NanoMenu::threadLoop() {
                         std::vector<std::string> prevPkgs;
                         prevPkgs.reserve(mAppEntries.size());
                         for (auto& a : mAppEntries) prevPkgs.push_back(a.packageName);
-                        const std::string esdeApp = esdeMenuAppPkg(mEsdeMenuSel);
                         // Re-read packages.list + the label cache (sets mAppsLoaded=true).
                         loadInstalledApps();
                         // First package present now but not before = the new install (if any).
@@ -4218,9 +4228,6 @@ bool NanoMenu::threadLoop() {
                                    mPs3Stack.back().sel = keep; }
                             if (minimaAppGridActive()) minimaAppGridSync();   // input before the next draw
                         }
-                        // The ES-DE menu's Applications page: its highlight follows its app, or A
-                        // would start the one that took the place.
-                        if (mEsdeMenuPage == ESDE_PG_APPS) esdeMenuSortApps(esdeApp);
                         // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                         if (mMenuState == MENU_APPS) {
                             int target = -1;
@@ -4622,7 +4629,7 @@ bool NanoMenu::threadLoop() {
                         mPs3CatsStale = true;
                     }
                     // Wi-Fi came or went (a USB stick, or the session now sure that there is none).
-                    if (mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) mPs3CatsStale = true;
+                    if (mPs3MenuBuilt && mQuickWifiShown != nanoplat::get().has(nanoplat::Cap::Wifi)) mPs3CatsStale = true;
                     // Music library: reload nano_music.json if the OTHER nano process edited it
                     // (musicWriterIdle: not our own write), and swap in finished scan results. Both
                     // set mMusicCatsStale so the Music column rebuilds below. The reload is first: a
@@ -4671,7 +4678,8 @@ bool NanoMenu::threadLoop() {
                         videoScanAsync();
                     if (mPs3CatsStale || mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) {
                         if (mMusicCatsStale || mPhotoCatsStale || mVideoCatsStale) gsearchLibraryChanged();
-                        rebuildPs3CatsPreserveSel();
+                        // An ES-DE home's menu that was never built is built as things are then.
+                        if (mPs3MenuBuilt) rebuildPs3CatsPreserveSel();
                         mPs3CatsStale = false;
                         mMusicCatsStale = false;
                         mPhotoCatsStale = false;

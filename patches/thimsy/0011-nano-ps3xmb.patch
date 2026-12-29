@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..c5cac22efcf 100644
+index 858e735ad3e..b7cb64b4a82 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1119,7 +1119,7 @@ index 858e735ad3e..c5cac22efcf 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1742,2152 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -1506,7 +1506,6 @@ index 858e735ad3e..c5cac22efcf 100644
 + "Custom / ES-DE": "Özel / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "Yalnızca Özel / ES-DE teması: ana ekranda oyun ve tema videolarının sesini oynatır. Sessiz videolar için kapatın.",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "Yalnızca Özel / ES-DE teması: temanın oyun medyasını (kapaklar, ekran görüntüleri, afişler, kılavuzlar) okuduğu klasör; ES-DE'nin downloaded_media klasörü, örneğin SD karttaki. Varsayılan klasörde kalan medya görünmeye devam eder. Medyanızı yeni klasöre kopyalayabilirsiniz (orada zaten bulunan dosyalar korunur).",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "Yalnızca Özel / ES-DE teması: Nano Ayarları ve Hızlı Menü ekranlarının görünümü. Oyun menüleri ES-DE temasını korur.",
 + "Custom Button Actions": "Özel Düğme İşlemleri",
 + "Custom Colour": "Özel Renk",
 + "Custom System...": "Özel Sistem...",
@@ -2106,7 +2105,6 @@ index 858e735ad3e..c5cac22efcf 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "Ana menünün ve uygulamaların yönünü ayarlar. İvmeölçeri izlemek için Otomatik'i seçin veya sabit bir yöne kilitleyin.",
 + "Sets the screen brightness.": "Ekran parlaklığını ayarlar.",
 + "Setting changed": "Ayar değiştirildi",
-+ "Settings Theme": "Ayarlar Teması",
 + "Shader: ": "Gölgelendirici: ",
 + "Share Name": "Paylaşım Adı",
 + "Share Type": "Paylaşım Türü",
@@ -2393,7 +2391,6 @@ index 858e735ad3e..c5cac22efcf 100644
 + "Zoom": "Yakınlaştırma",
 + "Zoom In": "Yakınlaştır",
 + "Zoom Out": "Uzaklaştır",
-+ "android games": "android oyunları",
 + "applications": "uygulamalar",
 + "back": "geri",
 + "back cover": "arka kapak",
@@ -2760,6 +2757,8 @@ index 858e735ad3e..c5cac22efcf 100644
 + "Address bar": "Adres çubuğu",
 + "Bookmarks": "Yer imleri",
 + "Cursor mode on/off": "İmleç modu açık/kapalı",
++ "Block ads on/off": "Reklam engelleme açık/kapalı",
++ "Mobile or desktop pages": "Mobil veya masaüstü sayfaları",
 + "Passes through to the system (hotkeys, hold to quit)": "Sisteme iletilir (kısayollar, çıkmak için basılı tutun)",
 + "Save state": "Durumu kaydet",
 + "Load state": "Durumu yükle",
@@ -3335,7 +3334,7 @@ index 858e735ad3e..c5cac22efcf 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..968694ba2d8 100644
+index cfdda019e0b..13f0df1a079 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4488,7 +4487,7 @@ index cfdda019e0b..968694ba2d8 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1742,2152 @@
+@@ -1836,82 +1742,2151 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -4875,7 +4874,6 @@ index cfdda019e0b..968694ba2d8 100644
 + "Custom / ES-DE": "自定义 / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "仅限自定义 / ES-DE主题：在主界面播放游戏和主题视频的声音。关闭则视频静音。",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "仅限自定义 / ES-DE主题：主题读取游戏媒体(封面、截图、横幅图、说明书)的文件夹，即ES-DE的downloaded_media文件夹，例如位于SD卡上的文件夹。仍在默认文件夹中的媒体会继续显示。您可以将媒体复制到新文件夹(已有的文件会保留)。",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "仅限自定义 / ES-DE主题：Nano设置和快速菜单界面的外观。游戏菜单保持ES-DE主题。",
 + "Custom Button Actions": "自定义按键动作",
 + "Custom Colour": "自定义颜色",
 + "Custom System...": "自定义系统...",
@@ -5475,7 +5473,6 @@ index cfdda019e0b..968694ba2d8 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "设置主菜单和应用的方向。选择“自动”可跟随加速度计，或锁定为固定方向。",
 + "Sets the screen brightness.": "设置屏幕亮度。",
 + "Setting changed": "设置已更改",
-+ "Settings Theme": "设置主题",
 + "Shader: ": "着色器： ",
 + "Share Name": "共享名称",
 + "Share Type": "共享类型",
@@ -5762,7 +5759,6 @@ index cfdda019e0b..968694ba2d8 100644
 + "Zoom": "缩放",
 + "Zoom In": "放大",
 + "Zoom Out": "缩小",
-+ "android games": "Android游戏",
 + "applications": "应用程序",
 + "back": "返回",
 + "back cover": "封底",
@@ -6129,6 +6125,8 @@ index cfdda019e0b..968694ba2d8 100644
 + "Address bar": "地址栏",
 + "Bookmarks": "书签",
 + "Cursor mode on/off": "开关光标模式",
++ "Block ads on/off": "开关广告拦截",
++ "Mobile or desktop pages": "移动版或桌面版页面",
 + "Passes through to the system (hotkeys, hold to quit)": "交由系统处理（快捷键、长按退出）",
 + "Save state": "保存即时存档",
 + "Load state": "读取即时存档",
@@ -6704,7 +6702,7 @@ index cfdda019e0b..968694ba2d8 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..84e94e707fd 100644
+index dfca5685285..9ecff878b78 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -7857,7 +7855,7 @@ index dfca5685285..84e94e707fd 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1742,2152 @@
+@@ -1836,82 +1742,2151 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -8244,7 +8242,6 @@ index dfca5685285..84e94e707fd 100644
 + "Custom / ES-DE": "自訂 / ES-DE",
 + "Custom / ES-DE theme only: plays the sound of game and theme videos on the home screen. Turn off for silent videos.": "僅限自訂 / ES-DE 佈景主題：在主介面播放遊戲和佈景主題影片的聲音。關閉則影片靜音。",
 + "Custom / ES-DE theme only: the folder the theme reads game media (covers, screenshots, marquees, manuals) from, ES-DE's downloaded_media folder, for instance one on the SD card. Media still in the default folder keeps showing. You can copy your media to the new folder (files already there are kept).": "僅限自訂 / ES-DE 佈景主題：佈景主題讀取遊戲媒體（封面、截圖、橫幅圖、說明書）的資料夾，即 ES-DE 的 downloaded_media 資料夾，例如位於 SD 卡上的資料夾。仍在預設資料夾中的媒體會繼續顯示。您可以將媒體複製到新資料夾（已有的檔案會保留）。",
-+ "Custom / ES-DE theme only: the look of the Nano Settings and Quick Menu screens. The game menus keep the ES-DE theme.": "僅限自訂 / ES-DE 佈景主題：Nano 設定和快速功能表畫面的外觀。遊戲功能表維持 ES-DE 佈景主題。",
 + "Custom Button Actions": "自訂按鍵動作",
 + "Custom Colour": "自訂顏色",
 + "Custom System...": "自訂系統...",
@@ -8844,7 +8841,6 @@ index dfca5685285..84e94e707fd 100644
 + "Sets the orientation of the home menu and apps. Choose Auto to follow the accelerometer, or lock to a fixed orientation.": "設定主功能表和應用程式的方向。選擇「自動」可跟隨加速度計，或鎖定為固定方向。",
 + "Sets the screen brightness.": "設定螢幕亮度。",
 + "Setting changed": "設定已變更",
-+ "Settings Theme": "設定佈景主題",
 + "Shader: ": "著色器： ",
 + "Share Name": "共用名稱",
 + "Share Type": "共用類型",
@@ -9131,7 +9127,6 @@ index dfca5685285..84e94e707fd 100644
 + "Zoom": "縮放",
 + "Zoom In": "放大",
 + "Zoom Out": "縮小",
-+ "android games": "Android 遊戲",
 + "applications": "應用程式",
 + "back": "返回",
 + "back cover": "封底",
@@ -9498,6 +9493,8 @@ index dfca5685285..84e94e707fd 100644
 + "Address bar": "網址列",
 + "Bookmarks": "書籤",
 + "Cursor mode on/off": "開關游標模式",
++ "Block ads on/off": "開關廣告封鎖",
++ "Mobile or desktop pages": "行動版或電腦版頁面",
 + "Passes through to the system (hotkeys, hold to quit)": "交由系統處理（快速鍵、長按退出）",
 + "Save state": "儲存即時存檔",
 + "Load state": "讀取即時存檔",

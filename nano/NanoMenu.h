@@ -83,7 +83,8 @@
 #include "NanoWifiResult.h"  // how a Wi-Fi connect attempt ended (wrong password, not found, timeout)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
-#include "NanoOverlayRaise.h" // the menu built ahead behind a running app (overlayraise::Ahead)
+#include "NanoOverlayRaise.h" // the menu built ahead behind a running app or the home (overlayraise::Ahead)
+#include "NanoIconLater.h"   // icon textures whose pixels a worker makes
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoAppIcons.h"    // which file an app's icon is (CU-APP-ICONS)
 #include "NanoAppOrder.h"    // pinned apps first in the ES-DE home's Applications
@@ -165,6 +166,14 @@ void nanoBtLpmSuspendGate(bool screenOff, bool& disabled);
 // NanoMenuSystem.cpp; friended so the volume/brightness HUD looks
 // the same in every theme.
 struct NanoMenuSliderBackend;
+
+// The render thread's page faults (NanoMenuOverlay.cpp): `major` had to bring the page back, from the
+// disk or from zram, `minor` found it in memory.
+struct OverlayFaults { long major = 0, minor = 0; };
+OverlayFaults overlayThreadFaults();
+
+// The home's page lock is through, or there is none (NanoMenuOverlay.cpp; set where it is made).
+extern std::atomic<bool> gHomePagesLocked;
 
 static const int MAX_PARTICLES = 150;
 static const int NUM_EFFECTS = 22; // total effect IDs (some disabled)
@@ -1227,10 +1236,12 @@ private:
     static bool overlayRoomy();       // 3 GB or more: the park keeps the XMB GPU working set
     void overlayGpuPark();            // drop the XMB GPU working set while an app is in front
     void overlayGpuDrop();            // its drop, also when RAM runs short behind a kept set
+    void menuIconsFree();             // the menu's icon caches, but for what an open level shows
     // The menu built behind the running app, ahead of its first raise, where the platform asks for it
     // (NanoOverlayRaise.h's Ahead; OverlayLayer.h's appBehind). Render thread, the parked loop only.
     void overlayAheadTick();
     bool overlayAheadPart();          // the next part; false once all is built
+    bool aheadSlice();                // parts for one slice, timed; false once all is built
     int64_t overlayAheadWaitMs(int64_t idleMs) const;
     overlayraise::Ahead mAhead;
     int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
@@ -1238,8 +1249,39 @@ private:
     int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
     int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
     long mAheadFreeMb = 0;            // free RAM at its first part
+    int mAheadHold = -2;              // a host scenario: a slice ends before this kind of part
+    // The same at an ES-DE home, which draws none of that menu until the Quick Menu is asked for.
+    void homeAheadTick();             // each pass of the home's loop; a few compares once it is done
+    void homeAheadBegin();
+    bool homeAheadMay(int64_t nowMs); // the home stands still and has nothing else to do
+    bool homeAheadLeft() const;       // something is still to be built
+    int64_t homeAheadReadyMs() const; // when it has stood still for long enough
+    int64_t homeAheadWaitMs(int64_t idleMs) const;
+    bool homeMenuWave() const;        // the Quick Menu opened there shows the wave
+    void homeAheadDrop();             // RAM runs short
+    void homeAheadLetGo();            // a game starts
+    void homeAheadParked();           // each pass behind an app
+    void homeAheadLog(const char* what) const;
+    bool mHomeAheadBegun = false, mHomeAheadDone = false;
+    bool mHomeWasParked = false;
+    bool mHomeMenuUnseen = false;     // built ahead, and not opened since
+    int64_t mHomeUpMs = 0;            // the home's first frame
+    // A press for the Quick Menu at the home, from its release to the first frame with it (homePressLog).
+    struct HomePress {
+        int64_t pressMs = 0;          // the key's own stamp; 0: none
+        int64_t readMs = 0;           // when this thread got to it
+        const char* what = "";
+        int64_t setupMs = 0;          // the menu's set-up on the press
+        int icons = 0;                // mIconsNow then
+        const char* found = "";       // what the press found
+    } mHomePress;
+    void homePressNote(int64_t pressMs, const char* what);
+    void homePressLog();
+    int64_t mLastEventStampMs = 0;    // of the input event read last (its device's clock)
+    int64_t lastEventMs() const;
     // This raise's parts, for its one log line (after its first frame).
     int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
+    OverlayFaults mRaiseFaults;       // before it, to tell a raise slowed by pages that went
     const char* mRaiseFound = "";     // what the raise found: built ahead, kept, partly built, nothing
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
@@ -2544,7 +2586,7 @@ private:
     // page (ESDE_PG_THEME + optRow) and Back maps it back via (page - ESDE_PG_THEME). The two
     // trailing pages (downloader, apps) are handled by name, so they can live at the end.
     enum EsdeMenuPage { ESDE_PG_ROOT, ESDE_PG_THEME, ESDE_PG_VARIANT, ESDE_PG_COLOR,
-                        ESDE_PG_ASPECT, ESDE_PG_FONT, ESDE_PG_DOWNLOADER, ESDE_PG_APPS };
+                        ESDE_PG_ASPECT, ESDE_PG_FONT, ESDE_PG_DOWNLOADER };
     struct EsdeInstalledSet { std::string dir, name; nanoesde::Capabilities caps; };
     struct EsdeDlEntry {
         std::string name, reponame, url, author;
@@ -2709,8 +2751,9 @@ private:
     // A summon on the feed (nanoseam::kMenuSummonEvent, NanoOverlayRaise.h's kSummon*): padd's
     // hotkey layer keeps the function button from the menu and sends its chords instead; each is
     // handled as nano-144's evdev path handles the button (CU-W40-D3-2).
-    void menuSummon(int which);
+    void menuSummon(int which, int seq);
     bool mGamePadSilenced = false;
+    int mRaiseSummonSeq = 0;   // the summon that raised the overlay (menuFeedSummonSeq), until its record came
     int mMenuFeedFd = -1;
     std::deque<::input_event> mMenuFeed;
     // Beside each event of mMenuFeed, the code a Custom Button Actions capture stores for it
@@ -2750,7 +2793,7 @@ private:
     bool kioskAppsOpen() const {   // Applications opened by Start in Kiosk Mode is the only level open
         return mPs3Stack.size() == 1 && applicationsViewOpen();
     }
-    // Settings Theme "minima": the ES-DE home's settings screens are open in the Minima theme.
+    // The ES-DE home's settings screens are open: they are in the Minima theme (esdeApplySettingsTheme).
     bool         mEsdeSettingsMinima = false;
     void         esdeApplySettingsTheme();
     void         esdeSettingsThemeTick();
@@ -2773,13 +2816,6 @@ private:
     void esdeMenuCycle(int dir);
     void esdeMenuSelect();
     void esdeMenuBack();
-    void esdeMenuToggleAndroidGame();   // Y in Applications
-    void esdeMenuTogglePin();           // X in Applications (the left button)
-    // The menu's Applications page: its rows are mEsdeAppOrder's, not mAppEntries'.
-    apporder::Order mEsdeAppOrder;
-    const AppEntry* esdeMenuApp(int row) const;
-    std::string esdeMenuAppPkg(int row) const;
-    void esdeMenuSortApps(const std::string& keep);
     void esdeMenuApplyOption(const char* prop, const std::string& value);
     // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
     // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose
@@ -3037,7 +3073,7 @@ private:
     bool ndsAccentIsDefault() const;                                // true = Colour "Original" (keep the baked blue sprites)
     void ndsRecolor(float& r, float& g, float& b) const;            // hue-rotate a DSi blue shade toward the accent
     GLuint ndsFrameTexAccented();                                   // selection-frame sprite hue-rotated toward the accent (cached)
-    bool minimaSolidBg(float* r, float* g, float* b);               // Theme > Background Colour: solid backdrop (else black)
+    bool minimaSolidBg(float* r, float* g, float* b) const;               // Theme > Background Colour: solid backdrop (else black)
     void minimaSfx(int which);                                      // trigger a Minima SFX (MIN_SFX_* id, NanoMenuPS3Boot.cpp)
     void minimaSfxTick();                                           // per-frame: fire nav/drill/back/launch by state diff
     // Minima render/animation state (NextUI feel: pill glides between rows, list windows to keep sel visible).
@@ -3107,6 +3143,7 @@ private:
     bool  ndsInModal() const;              // a chooser/dialog/OSK/player owns nav -> delegate to XMB handlers
     int   ndsFocusSel() const;             // current selection index of the focused carousel
     int   ndsFocusCount() const;           // number of cards in the focused carousel
+    bool  minimaXmbModal(bool oskOnSecondary) const;
     bool  ndsPlayerActive() const;         // a media player is up -> show the XMB player, not the carousel
     bool  ndsDlgIsSidePanel() const;       // the active dialog is a chooser/slider (list) vs a confirm (buttons)
     void  ndsSaveReturnPath();             // persist the nav path (cat + stack sels) before a launch-exit
@@ -4061,6 +4098,7 @@ private:
     bool   mIconGlassReady = false;
     bool   mIconGlassTried = false;
 
+    void ps3MenuNow();                       // initPs3Menu for a press: on an ES-DE home only what it shows
     void initPs3Menu(bool warmText = true);   // warmText false: the glyphs come as drawn, or by ps3MenuWarmText
     bool ps3MenuWarmText(int part);           // one part of that pre-warm; false: there is no such part
     bool ps3MenuIconAhead(int at);            // one icon of the menu's columns, for overlayAheadPart; false: past the last
@@ -7309,6 +7347,17 @@ private:
     GLuint uiIconTexForIcon(int iconIndex);// framework UI icon (idx>=kUiIconBase): mono silhouette as a plain tex (else 0)
     GLuint bevelForIconIdx(int iconIdx);   // bevel normal from a console icon's alpha
     GLuint bevelFromRGBA(const uint8_t* px, int w, int h);   // bevel normal from any silhouette buffer
+    static bool bevelPixels(const uint8_t* px, int w, int h, int panelW, int panelH, iconlater::Pixels* out);
+    GLuint iconTexColour(const char* file, int cap);         // xmb_icon_NNN.png as a white silhouette
+    // Icon textures filled later (NanoIconLater.h), while the menu is built ahead or for a press.
+    iconlater::Later mIconLater;
+    bool mIconsLater = false;               // the icons asked for now are for a worker
+    int mIconsNow = 0;                      // drawn before their pixels were there: made or waited for
+    bool iconTexMake(iconlater::Make make, GLuint* first, GLuint* second = nullptr);
+    void iconLaterFill(const iconlater::Made& made);
+    void iconLaterUpload(int ms);
+    void iconTexNow(GLuint tex);
+    void iconTexDelete(GLuint tex);         // glDeleteTextures, for an icon that may still be on its way
     // Favourites loveheart icon, rasterised procedurally from the implicit heart curve (no PNG
     // asset needed): a white-on-alpha silhouette uploaded as the flat colour tex (DSi/Minima tint
     // it red) and beveled into a normal map for the XMB glass relight. Lazily built + cached.

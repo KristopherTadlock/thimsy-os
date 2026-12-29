@@ -309,7 +309,6 @@ void NanoMenu::loadRecentPlaylist() {
 
 void NanoMenu::loadInstalledApps() {
     mAppEntries.clear();
-    mEsdeAppOrder = {};       // its places were in the old list
     mAppsLoaded = false;
     mAppIconSource = {};      // Android's icon folder, unless the platform's list names the files
     mAppIconMisses.clear();   // the list may have changed: look for a missing icon again

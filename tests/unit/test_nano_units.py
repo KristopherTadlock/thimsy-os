@@ -3323,7 +3323,7 @@ class SearchEntryWiring(util.TestCase):
         self.assertIn("returnPlaceApply(false);", self.side("NanoMenuOverlay.cpp"))
 
     def test_the_search_view_is_never_lent_to_the_minima_settings_theme(self):
-        # Settings Theme "minima" lends the ES-DE home to Minima while a menu level is open: with the search
+        # The ES-DE home is lent to Minima while a menu level is open: with the search
         # open over Game Options that drew the Minima list instead of the platform list's view.
         esde = self.side("NanoMenuEsdeMenu.cpp")
         body = SdAdoptWiring.body(esde, "void NanoMenu::esdeApplySettingsTheme()")

@@ -199,7 +199,6 @@ persist.gammaos.nano.esde.gotosys
 persist.gammaos.nano.esde.mediadir
 persist.gammaos.nano.esde.menublur
 persist.gammaos.nano.esde.menucolorscheme
-persist.gammaos.nano.esde.settingstheme
 persist.gammaos.nano.esde.themes_url
 persist.gammaos.nano.esde.themeset
 persist.gammaos.nano.esde.transition
@@ -648,7 +647,11 @@ sys.gammaos.nano.globe.live
 sys.gammaos.nano.go_home
 sys.gammaos.nano.handoff_fired
 sys.gammaos.nano.home_ack
+sys.gammaos.nano.home_ahead_hold
+sys.gammaos.nano.home_ahead_ram
 sys.gammaos.nano.home_launching
+sys.gammaos.nano.home_menu
+sys.gammaos.nano.home_menu_found
 sys.gammaos.nano.hotkeys_launch
 sys.gammaos.nano.ime_away
 sys.gammaos.nano.ime_need_switch
