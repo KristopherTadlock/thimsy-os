@@ -882,7 +882,8 @@ Cube (1:1) toasts are in the black bars, on most other screens they're over the 
 worker analyses (Pass A's readback as received, time, generation, orientation) and the locks it published,
 to `/data/misc/wmtrace/thimsy_grid_*.tgr`; `tools/pixel_grid/grid_pull.sh` pulls them and
 `tools/pixel_grid/grid_replay.cpp` replays them through any copy of the grid code, so a fix can be judged on
-the frames the Cube really saw. Not compiled for Android yet.
+the frames the Cube really saw. With the border ring (section 19) both kinds of readback go through one
+`LayerGrids`, in the order the worker had them. Not compiled for Android yet.
 
 ## 19. The border ring (2026-12-24)
 
