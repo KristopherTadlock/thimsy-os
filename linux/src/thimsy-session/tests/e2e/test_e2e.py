@@ -868,6 +868,7 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.set_prop("sys.powerctl", "shutdown,userrequested")
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertIn("thimsy-session: poweroff requested", self.r.read("/dev/kmsg"))
+        self.assertRegex(self.r.read("/run/thimsy/boot/shutdown"), r"^poweroff \d+\.\d\d \d+\.\d\d\n$")   # rcK's
 
 
 class CardWithAnOldTable(SessionCase):
@@ -3297,6 +3298,7 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
         self.assertEqual(self.ask(80, "reboot"), "ok")
         wait_for(lambda: self.ran("reboot"), what="reboot")
         self.assertIn("thimsy-session: reboot requested", self.r.read("/dev/kmsg"))
+        self.assertRegex(self.r.read("/run/thimsy/boot/shutdown"), r"^reboot \d+\.\d\d \d+\.\d\d\n$")   # rcK's
         self.assertEqual(self.ran("poweroff"), [])
 
 

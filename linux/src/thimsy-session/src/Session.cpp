@@ -183,6 +183,10 @@ constexpr const char* kKeyNanoVolmax = "persist.gammaos.nano.volmax";
 constexpr Ms kPersistRestMs = 1000;
 // The longest the orderly shutdown waits for the game to end: the quit's SIGKILL comes at 3 s.
 constexpr Ms kGameCloseWaitMs = 4000;
+// For rcK (CU-SHUTDOWN): "poweroff" or "reboot", and when it was asked for and when nothing was open any
+// more, in /proc/uptime's seconds. With it rcK ends the device itself, without init's own two waits of
+// 1 s, and says how long each step took. In boot/, root's own folder.
+constexpr const char* kShutdownFile = "/run/thimsy/boot/shutdown";
 // Fake hardware: where the emergency power-off is recorded instead of done.
 constexpr const char* kEmergencyMarker = "/run/thimsy/session/emergency";
 
@@ -503,6 +507,7 @@ class Session : public Services {
     bool shutdownWaiting_ = false;
     Ms shutdownWaitUntil_ = kNever;
     Ms shutdownPollAt_ = kNever;
+    Ms shutdownAskedBoot_ = kNever;     // bootNow() at its first step
     pid_t shutdownToolPid_ = 0;         // BusyBox poweroff or reboot, while it runs
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
     // (STAGE-2, W40-D1), the parked launches' too; with no stage, the game's process group gets
@@ -2359,11 +2364,13 @@ std::string Session::setBrightness(int percent) {
 // for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
 // kGameCloseWaitMs), with every app parked behind the home closed by its own ladder beside it (Keep
 // Running; at the home too, where no game is in front), and what a module has to finish waited for
-// (beforeShutdown: an update's commit), then sync and BusyBox poweroff or reboot (init then runs rcK).
+// (beforeShutdown: an update's commit), then sync and BusyBox poweroff or reboot (init then runs rcK,
+// which ends the device: kShutdownFile).
 // Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
+    shutdownAskedBoot_ = bootNow();
     sup_.shutdown();
     store_->set(kKeyShutdownStarted, "1");
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
@@ -2393,7 +2400,9 @@ void Session::finishShutdown() {
     shutdownWaitUntil_ = kNever;
     shutdownPollAt_ = kNever;
     const char* what = shutdownVerb_ == Verb::Reboot ? "reboot" : "poweroff";
+    const Ms closed = bootNow();
     flushPersist(monoNow(), /*all=*/true);   // a level stepped in the last second is kept
+    writeFileAtomic(P(kShutdownFile), shutdownLine(what, shutdownAskedBoot_ == kNever ? closed : shutdownAskedBoot_, closed), {0644, false});
     sync();   // the card first: a shutdown that stalls later has lost nothing written so far
     SpawnSpec s;
     s.argv = {tool(what)};
@@ -3189,14 +3198,14 @@ void Session::tick() {
     onKeyActions(keys_.onTick(now, ctx));
     runPowerWatch(now);
     runSup(sup_.onTick(now));
-    if (shutdownWaiting_ && now >= shutdownPollAt_) {
+    if (shutdownWaiting_) {   // at each wake: the end of a game is one, so no poll is waited out
         if (gamePgid() <= 0 && !modules_.launchOpen() && !modules_.holdsShutdown()) {
             log("nothing is open any more: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
             log("not everything ended in time: going on with the shutdown");
             finishShutdown();
-        } else {
+        } else if (now >= shutdownPollAt_) {
             shutdownPollAt_ = now + 100;
         }
     }

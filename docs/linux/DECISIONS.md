@@ -506,7 +506,7 @@ Recorded on 2026-11-25 from the step reports of waves 1 and 2, all merged into t
 - **G2e-7:** D60firstboot reads its state from `sfdisk --dump` every run: an entry 5 typed Linux reserved and named "games" is always (re)formatted, never probed for a filesystem; basic data means done; any other entry 5 is left alone.
 - **G2e-8:** D10cards mounts nothing: it writes "add" to each non-eMMC block device's uevent, so thimsy-session's single volume policy handles drives present at boot.
 - **G2e-9:** Family hooks are one file per family, `/usr/share/thimsy/family/<family>/hook`, sourced by the init scripts with THIMSY_HOOK=ACTION and run by thimsy-session as "hook ACTION". The family comes from ro.thimsy.family, else the only family directory present, and is written to `/run/thimsy/family`; a new D05family runs the hook's deferred action (governors back from performance after the first frame).
-- **G2e-10:** rcD is the deferred runner, "start" in order and "stop" in reverse; thimsy-session runs `rcD start` after the first frame, and rcK runs `rcD stop`.
+- **G2e-10:** rcD is the deferred runner, "start" in order and "stop" in reverse; thimsy-session runs `rcD start` after the first frame, and rcK runs `rcD stop`. *Since 2026-12-29 there is no `rcD stop`: rcK saves the mixer and ends every program at once (CU-SHUTDOWN-2).*
 - **G2e-11:** Persistent switches are read straight from `persist.props`: persist.thimsy.wifi.enabled, persist.thimsy.time.ntp, persist.thimsy.ssh.enabled. SSH defaults on for dev builds; release builds start it only when turned on, and then with `-s` (key-only).
 - **G2e-12:** `build.props` lives at `/usr/share/thimsy/build.props`, as B.3 says (not under /etc); ro.thimsy.build.type is "release" when there is no root login and no serial getty; the date comes from SOURCE_DATE_EPOCH.
 - **G2e-13:** `30-permissions.sh` adds the dev serial getty to inittab (marked "# THIMSY_SERIAL", because the overlay's inittab replaces the one Buildroot edits), links `/etc/localtime` and `/root` into `/storage/.config/thimsy`, creates `/storage`, and fails the build if `/dev/block/by-name` exists. The getty here takes over G2a-7's dev overlay; the `/root` link may break Buildroot's makedevs (see the open items).
@@ -4443,7 +4443,7 @@ Android asks Flycast to end itself before it stops it (`ThimsyCleanClose`, the o
   | A game started over another | `close keep`: the same ladder, then the next game | Thawed first |
   | A game started while its app's old copy is parked, or still closes | The session sends the copy `close`; the launch waits for its end, or grace and 7 s | Thawed first |
   | Power off, restart, safe mode, factory reset, the update's restart, an empty battery | `Session::power()`: `close` to the running game and every parked one at once, waits for the longest grace and 4 s, then sync and init | Thawed first; the overlay gives the game back its run when the shutdown starts, and the stage ends the CPU Quick Menu (CU-CLOSE58-6) |
-  | Init after that (`rcK`) | SIGTERM to a game that is left, 3 s, SIGKILL; then everything else, 5 s, SIGKILL | Only one the steps above did not end |
+  | Init after that (`rcK`) | SIGTERM to a game that is left, 3 s, SIGKILL; then everything else at once, 5 s at most, SIGKILL (CU-SHUTDOWN) | Only one the steps above did not end |
   | No stage (it could not start, or its channel is gone) | The session: SIGCONT and SIGTERM to the group, 3 s, SIGKILL | Continued first |
   | Sleep | Nothing is closed: the cgroup is frozen, thawed at the wake | |
   | A parked game under memory pressure | `cgroup.kill` at once | As Android's low-memory killer |
@@ -5223,3 +5223,28 @@ The owner, in full: "Wait we are loading the font for every language"; "Yes only
 - **FONTS-17, Android's emoji.** Android has two emoji fonts. Nano used `NotoColorEmoji.ttf`, whose pictures are described in a way FreeType does not draw (COLR version 1), so an emoji was an empty space there. It now uses `NotoColorEmojiLegacy.ttf` beside it, which holds pictures like Linux's only one, in the menu and in the pack.
 - **FONTS-18, letters that come behind a game (2026-12-29).** `render()` does not run while the overlay is parked, so nobody took over what the reader had brought: a notice over the game could stay without its text, and the Quick Menu's unseen first picture (CU-QUICK-RAISE-3) counted as drawn without it. The parked loop takes them over now, draws a banner that is up again, and the unseen picture once more. Found when the branches were reviewed together.
 - **Looked at and left.** No limit on how many new letters one picture draws: it would show a Japanese list in pieces. The overlay parked behind a game holds its fonts as the home does. Subtitles go through the same text drawing and are not asked for early.
+
+## CU-SHUTDOWN (2026-12-29): the power goes as soon as everything is saved
+
+The owner: "shut down time is long. Could be improved". The aim is under 2 s from the press with no game running, and what a running game needs to save on top. Nothing here has run on a device; the RG ARC-D's numbers are from a development image's logs of 2026-12-26 (restart from the menu's row, no game).
+
+| Step | Before | Now |
+|---|---|---|
+| Nano's row to the session | 0.004 s [measured] | the same, and the screen says it |
+| The game saves and closes | 0 without a game; at most its own grace and 4 s (7 s for most) | the same; its end is seen at once and not at the next 0.1 s |
+| Settings flushed, sync, init runs `rcK` | 0.025 s [measured] | the same |
+| The services stopped one after the other | 0.3 s without Wi-Fi, 0.7 s with it [measured]; at most 2 s for each of 8 daemons | only the mixer's state is saved [time unknown] |
+| Every program ended | about 7.5 s, with the drives closed [9.5 s measured, less init's 2]; at most 50 looks, which come to about 7 s | ends with the last program, 5 s of waiting at most |
+| Memory in the swap file read back | up to 0.1 s too long; at most 20 s | up to 0.05 s too long; at most 20 s |
+| Written out, drives and data partition closed | inside the 7.5 s | the same work, now timed |
+| BusyBox init's own two waits | 2 s [from its source] | none |
+| The kernel's drivers | the card 0.015 s [measured]; screen, Wi-Fi and power chip unknown | the same |
+| The power chip and U-Boot | unknown | the same |
+| Together, no game | 10.25 s [measured] | under 2 s if every program ends when asked [expected] |
+
+- **CU-SHUTDOWN-1, what took the 7.5 s is not proven.** The old wait counted a program that had ended but was not collected yet as running, and misread names with a space. In QEMU the old `rcK` ran to its last look because of a login shell, which ignores the signal; the RG ARC-D had none. Which program it was there, the new line in the log says.
+- **CU-SHUTDOWN-2, all at once.** Every program gets SIGTERM in the same moment, the services too. Only the mixer is saved first, by `D20sound stop`. Wi-Fi's, Bluetooth's and Syncthing's programs write what they have when they are asked to end, and keep the time for it: 5 s, then SIGKILL, then up to 1 s until they are gone, so no file is open when the drives are closed. Before, a killed program was not waited for. Bluetooth's had 2 s each and now have the 5 s that all share.
+- **CU-SHUTDOWN-3, `rcK` ends the device.** The session writes which end was asked for to `/run/thimsy/boot/shutdown`; after the last unmount `rcK` turns the backlight off and runs `poweroff -f` or `reboot -f`. Without the file, as with `reboot` at a root shell, init does it with its 2 s. The order of SIGTERM, sync, unmount and the read-only fallback is as it was, and so is the wait for the first boot's partition write.
+- **CU-SHUTDOWN-4, the screen says so at once** (Android and Linux, 21 languages). "Shutting down..." or "Restarting...": at home in the middle of the panel, over a game as a notice that takes no key. Also for the 7 s hold and an empty battery on Linux. An update has its own words. On Android a RetroArch game that closes holds Nano's drawing, so there the notice can come after the save. The screen goes dark when nothing is written any more, not before.
+- **CU-SHUTDOWN-5, each step's time is in the next start's log.** `boot.log` gets `last shutdown: poweroff at 812.40 s: games closed ..., init ..., sound ..., programs ... (last NAME), written ..., drives ...`. A start after a cut in the power has no such line. A development image also keeps the kernel's log over a restart, and there the time from `rcK done` to `Restarting system` is what the drivers take.
+- **Left as they are:** the 0.5 s press for the menu, the 7 s and 12 s holds (the same as Android), and the game's own time to save.
