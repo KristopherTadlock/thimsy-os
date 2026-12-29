@@ -26,6 +26,11 @@ if [ -z "$BUILD_TARGET" ]; then
 	BUILD_TARGET=${BUILD_TARGET##*/output-}
 fi
 DEV_BOOTARGS="loglevel=7 panic=5 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000"
+# Test cards for the faster start's checks (docs/linux/DECISIONS.md, CU-BOOT-1S-KERNEL): take
+# the "#" off the line here and commit; a card made without it is as before. It runs the
+# power chip's bus at 400 kHz, only to compare the chips' registers and voltages with those of
+# a card without it.
+#DEV_BOOTARGS="$DEV_BOOTARGS i2c_rk3x.bus_hz=400000"
 
 kernel=
 for k in "$BIN/Image" "$BIN/Image.zst"; do
