@@ -3834,6 +3834,8 @@ bool NanoMenu::threadLoop() {
                 if (!mStorageReady) waitMs = std::min<int64_t>(waitMs, 100);   // its poll
                 if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
                     waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
+                if (mLatePrograms.pending() || mIconTextures.late.pending())   // lateStartTick, a turn each
+                    waitMs = std::min<int64_t>(waitMs, 16);
                 if (waitMs < 1) waitMs = 1;
                 mIdleWaitReason = idleWait((int)waitMs, seenSeq);
                 fpsLogTick(false);
@@ -3904,6 +3906,7 @@ bool NanoMenu::threadLoop() {
             }
         }
         }   // !ndsIdleSkip
+        lateStartTick();
 
         // Frame pacing, clock-based: measure actual elapsed time so variable
         // swap durations don't cause frame-to-frame jitter. This now ALSO runs

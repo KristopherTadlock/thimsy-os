@@ -649,58 +649,42 @@ NanoMenu::StartupPreload* NanoMenu::startupPreloadJoin() {
 }
 
 void NanoMenu::initIconTextures() {
-    memset(mIconTextures, 0, sizeof(mIconTextures));
-    int fileLoaded = 0, embeddedLoaded = 0;
     // Right-size the console icons to this panel: they are drawn at ITEM_ICON_SIZE
     // virtual px, so a 256 source is oversized on a small panel. iconTexCap keeps
-    // them crisp on high-DPI screens (returns up to the full source there).
+    // them crisp on high-DPI screens (returns up to the full source there). Taken now: a second
+    // panel's pass draws with another size.
     const int iconCap = ps3::iconTexCap(mWidth, mHeight, ps3::ITEM_ICON_SIZE, 256);
-    StartupPreload* pre = startupPreloadJoin();
-    if (pre) {
-        for (int i = 0; i < 21; i++) {
-            StartupPreload::Icon& ic = pre->icons[i];
-            const bool mono = (i != 14);
-            if (!ic.ok) {
-                ALOGE("NanoMenu: failed to load icon %d from file or embedded data", i);
-                continue;
-            }
+    mIconTextures.late.start(21, [this, iconCap](size_t i) {
+        mIconTextures.made[i] = makeIconTexture((int)i, iconCap);
+    });
+}
+
+// One menu icon as a texture (0: none could be read): the startup worker's pixels, else from its file.
+GLuint NanoMenu::makeIconTexture(int i, int iconCap) {
+    const bool mono = (i != 14); // PICO-8 (index 14) keeps its original colors
+    GLuint tex = 0;
+    if (StartupPreload* pre = startupPreloadJoin()) {
+        StartupPreload::Icon& ic = pre->icons[i];
+        if (ic.ok) {
             // The worker's copy when it is this size's; the same pixels either way.
             const bool ready = pre->shrunkTo == iconCap && !ic.small.empty();
-            mIconTextures[i] = ready ? createIconTexture(ic.small.data(), ic.smallW, ic.smallH, iconCap)
-                                     : createIconTexture(ic.px.data(), ic.w, ic.h, iconCap);
-            if (ic.fromFile) {
-                ALOGD("NanoMenu: loaded PNG icon %s (%dx%d, %s)", ic.path.c_str(), ic.w, ic.h,
-                      mono ? "mono" : "color");
-                fileLoaded++;
-            } else {
-                ALOGD("NanoMenu: loaded embedded PNG icon (%dx%d, %s)", ic.w, ic.h, mono ? "mono" : "color");
-                embeddedLoaded++;
-            }
+            tex = ready ? createIconTexture(ic.small.data(), ic.smallW, ic.smallH, iconCap)
+                        : createIconTexture(ic.px.data(), ic.w, ic.h, iconCap);
+            ALOGD("NanoMenu: loaded %s PNG icon %s (%dx%d, %s)", ic.fromFile ? "file" : "embedded",
+                  ic.fromFile ? ic.path.c_str() : std::to_string(i).c_str(), ic.w, ic.h, mono ? "mono" : "color");
             std::vector<uint8_t>().swap(ic.px);
             std::vector<uint8_t>().swap(ic.small);
+            return tex;
         }
-        ALOGD("NanoMenu: loaded %d file + %d embedded icon textures", fileLoaded, embeddedLoaded);
-        return;
-    }
-    for (int i = 0; i < 21; i++) {
-        // Try loading high-res PNG from on-device RetroArch assets
-        bool mono = (i != 14); // PICO-8 (index 14) keeps its original colors
-        std::string pngPath;
+    } else {
+        // Try loading high-res PNG from on-device RetroArch assets, then the embedded 256x256 PNG data
         const char* fname = kIconPngNames[i];
-        if (fname) pngPath = std::string(kIconPngDir) + "/" + fname;
-        if (!pngPath.empty() && loadPngAsAlphaTexture(pngPath.c_str(), &mIconTextures[i], mono, iconCap)) {
-            fileLoaded++;
-            continue;
-        }
-        // Fallback: embedded 256x256 PNG data
-        const EmbeddedIcon& icon = kEmbeddedIcons[i];
-        if (loadPngFromMemory(icon.data, icon.size, &mIconTextures[i], mono, iconCap)) {
-            embeddedLoaded++;
-            continue;
-        }
-        ALOGE("NanoMenu: failed to load icon %d from file or embedded data", i);
+        if (fname && loadPngAsAlphaTexture((std::string(kIconPngDir) + "/" + fname).c_str(), &tex, mono, iconCap))
+            return tex;
+        if (loadPngFromMemory(kEmbeddedIcons[i].data, kEmbeddedIcons[i].size, &tex, mono, iconCap)) return tex;
     }
-    ALOGD("NanoMenu: loaded %d file + %d embedded icon textures", fileLoaded, embeddedLoaded);
+    ALOGE("NanoMenu: failed to load icon %d from file or embedded data", i);
+    return 0;
 }
 
 void NanoMenu::drawIcon(int iconIdx, float x, float y, float size,
@@ -793,6 +777,7 @@ void NanoMenu::flushSolidBatch() {
 }
 
 void NanoMenu::beginSolidBatch() {
+    needProgram(kParticleProgram);
     flushSolidBatch();
     sSolidN = 0;
     // Only batch if the per-vertex-colour program exists. This guarantees
@@ -852,6 +837,7 @@ void NanoMenu::drawRoundedRing(float x, float y, float w, float h, float radius,
     if (radius > mh) radius = mh;
     if (radius < 0.0f) radius = 0.0f;
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    needProgram(kRoundProgram);
     glUseProgram(mRoundProgram);
     glUniformMatrix2fv(mRoundLocRotation, 1, GL_FALSE, sDrmRotMat);
     glUniform2f(mRoundLocHalf, hw, hh);
@@ -4501,6 +4487,7 @@ void NanoMenu::blurGlassChain(GLuint srcTexIn, int srcWIn, int srcHIn,
     mGlassBlurTex = srcTexIn;
     mGlassBlurW = srcWIn;
     mGlassBlurH = srcHIn;
+    needProgram(kGlassDownProgram);
     if (mGlassDownProgram == 0 || srcWIn < 8 || srcHIn < 8) return;
     if (downLevels < 1) downLevels = 1;
     if (gaussIters < 0) gaussIters = 0;
@@ -4580,6 +4567,7 @@ void NanoMenu::blurGlassChain(GLuint srcTexIn, int srcWIn, int srcHIn,
     // gaussIters == 0 skips the Gaussian entirely: mGlassBlurTex keeps the box
     // downsample-pyramid result (cheaper, lighter frost). The downsample loop
     // already left mGlassBlurTex pointing at the last (smallest) level.
+    if (gaussIters > 0) needProgram(kGlassGaussProgram);
     bool gaussOk = (gaussIters > 0 && mGlassGaussProgram != 0 && pyramidOk && srcW >= 2 && srcH >= 2);
     if (gaussOk)
         gaussOk = ensureFbo(&mGlassGaussTex[0], &mGlassGaussFbo[0],
@@ -4719,6 +4707,7 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
     float texelX = (bw > 0) ? 1.0f / (float)bw : 0.02f;
     float texelY = (bh > 0) ? 1.0f / (float)bh : 0.02f;
     glBindBuffer(GL_ARRAY_BUFFER, 0);
+    needProgram(kGlassProgram);
     glUseProgram(mGlassProgram);
     glUniformMatrix2fv(mGlassLocRotation, 1, GL_FALSE, sDrmRotMat);
     glUniform2f(mGlassLocHalf, hw, hh);
@@ -6680,7 +6669,7 @@ void NanoMenu::renderControlCenterFrame() {
     {
         const GLuint progs[] = {mShaderProgram, mTextProgram, mParticleProgram, mFxProgram, mXmbProgram};
         const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation, mFxLocRotation, mXmbLocRotation};
-        for (int i = 0; i < 5; i++) { glUseProgram(progs[i]); glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat); }
+        for (int i = 0; i < 5; i++) { if (progs[i]) { glUseProgram(progs[i]); glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat); } }
     }
     pollControlCenterStats();   // once per frame here (renderCcPass no longer polls) so the cache
                                 // signature and the dynamic numbers both read the same fresh sCc.
@@ -7156,6 +7145,7 @@ void NanoMenu::render() {
         const GLint  locs[]  = {mLocRotation, mTextLocRotation, mParticleLocRotation,
                                 mFxLocRotation, mXmbLocRotation};
         for (int i = 0; i < 5; i++) {
+            if (!progs[i]) continue;   // not made yet: it takes the turn when it is (makeLateProgram)
             glUseProgram(progs[i]);
             glUniformMatrix2fv(locs[i], 1, GL_FALSE, sDrmRotMat);
         }

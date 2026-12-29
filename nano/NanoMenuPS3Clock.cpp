@@ -2271,6 +2271,7 @@ void NanoMenu::pspClockChromeGlowPass(
         float gr, float gg, float gb, float alpha,
         int cacheSlot, bool cacheable) {
     if (alpha <= 0.002f) return;
+    needProgram(kGlassDownProgram);
     if (mGlassDownProgram == 0) return;   // blur pipeline not ready -> skip (never a hard fill)
 
     // Size the glow buffer to the CURRENT viewport (panel-native under rotation) so the
