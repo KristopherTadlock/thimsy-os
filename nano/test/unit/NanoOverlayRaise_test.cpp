@@ -227,3 +227,16 @@ TEST(OverlayRaise, TheMapAloneDrawsNoScrimWave) {
     EXPECT_FALSE(scrimWave(true, false, true));    // ps3bg::render would init it, unfrozen, for nothing
     EXPECT_FALSE(scrimWave(true, true, true));
 }
+
+// The owner, 2026-12-28: "Keep the fade in short". Over a game alone; the home's entrance stays.
+TEST(OverlayFade, ShortOverAnApp) {
+    EXPECT_EQ(fadeMs(true, -1), 150);        // nothing set
+    EXPECT_EQ(fadeMs(true, 520), 520);       // the look before it back
+    EXPECT_EQ(fadeMs(true, 0), 0);
+    EXPECT_EQ(fadeMs(true, 90000), kFadeMostMs);
+}
+
+TEST(OverlayFade, TheHomeKeepsItsEntrance) {
+    EXPECT_EQ(fadeMs(false, -1), 520);
+    EXPECT_EQ(fadeMs(false, 0), 520);        // the setting is for over an app
+}

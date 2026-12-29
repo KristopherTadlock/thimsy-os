@@ -8693,7 +8693,8 @@ void NanoMenu::renderPs3Xmb() {
 
     // Overlay entrance: when the in-game overlay is raised, the blurred backdrop
     // is already there; the XMB chrome (category labels/icons, item list, clock)
-    // fades + pops in, through the chrome reveal multipliers, eased over ~520ms. Wrap-safe against mEffectTime's fmod-500.
+    // fades + pops in, through the chrome reveal multipliers, eased over 150 ms over an app and ~520ms as the
+    // home (NanoOverlayRaise.h fadeMs). Wrap-safe against mEffectTime's fmod-500.
     // Pending sentinel (-2): stamp the real start on this first rendered frame
     // (after the blocking capture in overlayShow) so the entrance plays.
     // Advance the entrance by accumulated CLAMPED per-frame dt rather than wall-clock
@@ -8719,12 +8720,15 @@ void NanoMenu::renderPs3Xmb() {
         // First rendered frame after the raise: begin the entrance, fully faded out.
         mOverlayEnterStart = 0.0f;       // active (>=0); see ps3Settled / 60fps gate
         mOverlayEnterElapsed = 0.0f;
+        // Over an app a short one; as the home its own (NanoOverlayRaise.h). Read once for each raise.
+        mOverlayFadeSec = overlayraise::fadeMs(!mOverlayWallpaper, !mOverlayWallpaper
+                ? property_get_int32("persist.gammaos.nano.overlay.fade_ms", -1) : -1) / 1000.0f;
         mPs3ChromeIconReveal = 0.0f;
         mPs3ChromeLabelReveal = 0.0f;
     } else if (mOverlayMode && mOverlayEnterStart >= 0.0f) {
         float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.033f) dt = 0.033f;
         mOverlayEnterElapsed += dt;
-        const float dur = 0.52f;
+        const float dur = mOverlayFadeSec;
         if (mOverlayEnterElapsed >= dur) {
             mPs3ChromeIconReveal = 1.0f;
             mPs3ChromeLabelReveal = 1.0f;

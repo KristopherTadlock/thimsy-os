@@ -42,6 +42,16 @@ inline bool catchUp(bool deferred, bool shown, bool mapAloneUp) { return deferre
 // the parked GPU working set: drawing it would reload it, unfrozen, on the map's first frame.
 inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (waveOn || musicWaves) && !mapAloneUp; }
 
+// How long the menu's fade-in is. Over an app the menu is wanted at once (the owner, 2026-12-28: "Keep the
+// fade in short"); as the home, with the wallpaper behind it, it keeps its slow entrance. setMs:
+// persist.gammaos.nano.overlay.fade_ms, for over an app (kFadeHomeMs gives the look before that back, 0 none).
+constexpr int kFadeOverAppMs = 150;
+constexpr int kFadeHomeMs = 520;
+constexpr int kFadeMostMs = 2000;
+inline int fadeMs(bool overApp, int setMs) {
+    return !overApp ? kFadeHomeMs : setMs < 0 ? kFadeOverAppMs : setMs > kFadeMostMs ? kFadeMostMs : setMs;
+}
+
 // The Quick Menu built ahead, behind a running app, where the platform asks for it (the overlay layer
 // seam's appBehind; Linux). There the overlay is a new process at every launch, so every game's first
 // raise was the one that builds the menu: 1.6 to 1.9 s on the RG ARC-D, then 0.4 to 0.7 s until the GPU

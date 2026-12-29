@@ -1735,6 +1735,7 @@ private:
                                       // first render), >=0 = actively animating,
                                       // -1 = done/settled. Drives the cold-boot-style
                                       // fade/float-in of the XMB chrome (<0 = settled)
+    float mOverlayFadeSec = 0.0f;     // this entrance's length (overlayraise::fadeMs)
     float mOverlayEnterElapsed = 0.0f;// accumulated CLAMPED seconds into the entrance,
                                       // so a slow first frame (lazy load) cannot skip
                                       // the animation (it advances per rendered frame)

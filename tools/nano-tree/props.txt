@@ -256,6 +256,7 @@ persist.gammaos.nano.osk_touch_flipy
 persist.gammaos.nano.osk_touch_swap
 persist.gammaos.nano.overlay
 persist.gammaos.nano.overlay.dim
+persist.gammaos.nano.overlay.fade_ms
 persist.gammaos.nano.overlay.opaque_wallpaper
 persist.gammaos.nano.overlay.pause
 persist.gammaos.nano.overlay.wave
