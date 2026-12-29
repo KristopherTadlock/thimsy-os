@@ -1,15 +1,17 @@
 #!/bin/sh
-# D60firstboot: the boot disk's first-boot work: random GPT GUIDs, the games
-# partition (GPT entry 6) and the info entry's retirement.
+# D60firstboot: the boot disk's first-boot work: random GPT GUIDs, the data
+# partition's growth, the games partition (GPT entry 6) and the info entry's
+# retirement.
 # SPDX-License-Identifier: MIT
 #
 # The written image has entries 1 to 5 (IMPLEMENTATION E.6, decisions I39,
 # OA-2): uboot, boot, root, data and info, a FAT that Android's vold mounts
 # so a fresh card is not offered for formatting, which also holds the
-# device's firmware pack (DEVICE-CATALOG.md 6.1; 64 MiB on RK3566, 2408 to
-# 2472 MiB, so games starts at 2474 MiB; 1 MiB on QEMU, games at 2411 MiB).
-# Nothing here depends on info's size: games starts from the last entry's
-# end, whatever it is. On every boot this
+# device's firmware pack (DEVICE-CATALOG.md 6.1; 64 MiB on RK3566, 1 MiB on
+# QEMU). On the disk info lies before data (CU-DATA-ROOM-1), so data is the
+# last entry and can grow; an image from before that has data before info and
+# is treated as it always was. Nothing here depends on info's size: games
+# starts from the last entry's end, whatever it is. On every boot this
 # script, on the boot disk only and never on an eMMC (decision I40):
 #   R. replaces the image's pinned GPT GUIDs with random ones (OA-9). The
 #      image's are name-based (version 5) and the same on every card written
@@ -20,6 +22,12 @@
 #      the installer wrote already has random ones and is left as it is;
 #   0. moves the backup GPT to the end of the card if the image left it at
 #      the image's end (sfdisk --relocate gpt-bak-std);
+#   G. grows data, on a card without a games entry, to a quarter of the
+#      card's room, up to 4 GiB (data_target; CU-DATA-ROOM-2): one sfdisk
+#      write of entry 4's size, then, now or at a later boot, the kernel is
+#      told (partx) and the mounted ext4 grown (resize2fs). Not when an old
+#      library lies where games starts behind the image's data: that library
+#      is kept, and data stays as it is;
 #   1. creates entry 6 over the free space from GAP_MIB after the last
 #      entry, typed Linux reserved and named "games", and has the kernel add
 #      that one partition (partx), so the drive is made and used at the first
@@ -42,7 +50,10 @@
 # partition. Each step is safe to repeat after a power cut: the state is
 # read from the GPT on every run, and an entry 6 that is still Linux reserved
 # and named games is ours and not finished, so it is formatted (again),
-# unless a library on FAT or ext4 lies there (below).
+# unless a library on FAT or ext4 lies there (below). Data's entry and its
+# ext4 may differ in size after a cut: the ext4 is the smaller one, works as
+# it is, and is grown at the next boot. games starts from the entry's end, so
+# its place does not depend on whether the ext4 has grown.
 #
 # The kernel is told of the new partition only (tell_kernel). It keeps its
 # list of the others as it read them at boot, which is still right but for
@@ -62,6 +73,10 @@
 # formatted. That is one sfdisk write, so a power cut leaves either no entry 6
 # (adopted at the next boot) or the adopted one. When the region can't be
 # read, nothing is done until the next boot: a read error never formats.
+# Two places are looked at (CU-DATA-ROOM-2): behind the image's own data,
+# where games was on every card before data grew and is on a small card, and
+# behind the grown data. The first one wins: data grows only when nothing is
+# there, so a library there is never older than one at the second place.
 #
 # A library on FAT or ext4 is kept too: the player formatted the games drive
 # on a PC (Windows proposes FAT32 up to 32 GB). That is looked at just before
@@ -84,6 +99,7 @@
 TAG=D60firstboot
 RESERVED=8da63339-0007-60c0-c436-083ac8230908
 BASICDATA=ebd0a0a2-b9e5-4433-87c0-68b6b72699c7
+LINUXHOME=933ac7e1-2eb4-4f13-b844-0e14e2aef915
 LOG=$R/run/thimsy/log/firstboot.log
 # The setup wizard's "Configuring Thimsy..." page tails this (parity-01): one user-facing
 # line per step, as Android's page tails setup.sh's step lines. Root's, 0644, in the
@@ -124,8 +140,16 @@ NANO_ID=1000
 # The kernel's random GUIDs: a new one on every read.
 UUID_SRC=$R/proc/sys/kernel/random/uuid
 # The entries (E.6; gpt_check.py's INFO_INDEX and GAMES_INDEX).
+DATA_N=4
 INFO_N=5
 GAMES_N=6
+# data's size (data_target): as the image has it, in steps, and at most, in
+# MiB. FROZEN (CU-DATA-ROOM-2): a card written again finds its library only
+# where these numbers put it. The installer (sdcard.rs) and gpt_check.py have
+# the same rule: linux/tests/fixtures/data-room.json holds all three to it.
+DATA_MIB=256
+DATA_STEP_MIB=128
+DATA_MAX_MIB=4096
 # games starts GAP_MIB after the 1 MiB boundary that ends the last entry; the
 # image ends 1 MiB after that boundary (E.6; gpt_check.py's GAMES_GAP_MIB).
 GAP_MIB=2
@@ -204,7 +228,13 @@ parse_entry() {
 			esac
 		fi
 	fi
-	if [ "$_n" = "$GAMES_N" ]; then
+	if [ "$_n" = "$DATA_N" ]; then
+		thimsy_lower_hex "$_type"
+		DE_START=$_start
+		DE_SIZE=$_size
+		DE_TYPE=$LOWER_OUT
+		DE_NAME=$_name
+	elif [ "$_n" = "$GAMES_N" ]; then
 		thimsy_lower_hex "$_type"
 		GE=1
 		GE_START=$_start
@@ -212,6 +242,7 @@ parse_entry() {
 		GE_NAME=$_name
 	elif [ "$_n" = "$INFO_N" ]; then
 		thimsy_lower_hex "$_type"
+		IE_START=$_start
 		IE_TYPE=$LOWER_OUT
 		IE_NAME=$_name
 	fi
@@ -219,10 +250,11 @@ parse_entry() {
 
 # read_table: LABEL, DISK_ID, LAST_LBA, SSZ, MAX_END, the GUIDs in use
 # (USED), the image entries whose GUIDs are still pinned (PINNED), entry 6
-# (GE_*) and entry 5 (IE_*) from the disk.
+# (GE_*), entry 5 (IE_*) and entry 4 (DE_*) from the disk.
 read_table() {
 	LABEL= DISK_ID= LAST_LBA= SSZ=512 MAX_END=0 USED= PINNED=
-	GE= GE_START= GE_TYPE= GE_NAME= IE_TYPE= IE_NAME=
+	GE= GE_START= GE_TYPE= GE_NAME= IE_START= IE_TYPE= IE_NAME=
+	DE_START= DE_SIZE= DE_TYPE= DE_NAME=
 	_dump=$("$SFDISK" --dump "$DISK_DEV" 2>> "$LOG") || return 1
 	while IFS= read -r _l; do
 		case $_l in
@@ -474,11 +506,40 @@ other_library() {
 	OTHER_FS="a FAT"
 }
 
-# Steps 0 and 1. Returns 0 when entry 6 exists afterwards, 1 on an error,
-# 2 when there is no room for it, 3 when the games start could not be read
-# (nothing created). ADOPTED=1 when an old library was taken.
-create_entry() {
-	ADOPTED=
+# look_at START: whether the region at sector START holds a library, of any
+# kind that is kept. 0: an exFAT (probe_library's ADOPT_*); 1: nothing; 2: it
+# could not be read; 3: a FAT or ext4 (OTHER_FS).
+look_at() {
+	probe_library "$1"
+	_probe=$?
+	if [ "$_probe" -eq 1 ]; then
+		other_library "$1"
+		case $? in
+		0) _probe=3 ;;
+		1) ;;
+		*) _probe=2 ;;
+		esac
+	fi
+	rm -f "$PROBE"
+	return "$_probe"
+}
+
+# data_target START_MIB CARD_MIB: DATA_TARGET, the size in MiB of a data
+# partition that starts START_MIB into a card of CARD_MIB: a quarter of the
+# room behind START (less the card's last MiB, which has the backup GPT, and
+# the gap before games), in whole steps, within the limits above.
+data_target() {
+	DATA_TARGET=$((($2 - 1 - $1 - GAP_MIB) / 4 / DATA_STEP_MIB * DATA_STEP_MIB))
+	if [ "$DATA_TARGET" -gt "$DATA_MAX_MIB" ]; then
+		DATA_TARGET=$DATA_MAX_MIB
+	elif [ "$DATA_TARGET" -lt "$DATA_MIB" ]; then
+		DATA_TARGET=$DATA_MIB
+	fi
+}
+
+# Step 0: the backup GPT to the card's end. Sets align (the sectors of a MiB)
+# and total (the card's sectors, 0 when the kernel does not say).
+use_whole_card() {
 	align=$((1048576 / SSZ))
 	total=0
 	if [ -r "$R/sys/class/block/$BOOT_DISK/size" ]; then
@@ -490,6 +551,125 @@ create_entry() {
 		gpt_write --relocate gpt-bak-std "$DISK_DEV" || return 1
 		read_table || return 1
 	fi
+}
+
+# is_data: entry 4 is Thimsy's data partition.
+is_data() {
+	[ "$DE_NAME" = data ] && [ "$DE_TYPE" = "$LINUXHOME" ]
+}
+
+# Step G, the entry. Only on a card without a games entry (firstboot), whose
+# data is as the image has it: DATA_MIB long, the last entry, with info before
+# it. Returns 1 when the place of an old library could not be read or the
+# table was not written: the games entry must not be made then, as it would
+# fix data's size for good.
+grow_data_entry() {
+	is_data && [ "$DE_SIZE" -eq $((DATA_MIB * align)) ] || return 0
+	[ $((DE_START % align)) -eq 0 ] && [ $((DE_START + DE_SIZE)) -eq "$MAX_END" ] &&
+		[ -n "$IE_START" ] && [ "$IE_START" -lt "$DE_START" ] || return 0
+	data_target $((DE_START / align)) $((total / align))
+	[ "$DATA_TARGET" -gt "$DATA_MIB" ] || return 0
+	start=$((MAX_END + GAP_MIB * align))
+	look_at "$start"
+	case $? in
+	1) ;;
+	2)
+		thimsy_warn $TAG "could not read $BOOT_DISK at sector $start: nothing done, trying again at the next boot"
+		return 1
+		;;
+	*)
+		thimsy_warn $TAG "the internal storage stays $DATA_MIB MiB: a games library is right behind it"
+		return 0
+		;;
+	esac
+	thimsy_log $TAG "growing entry $DATA_N (data) from $DATA_MIB to $DATA_TARGET MiB"
+	# Only the size: sfdisk keeps the start, type, name and GUID. It must not
+	# clear the signature of the ext4 that is mounted from there.
+	printf 'size=%s\n' $((DATA_TARGET * align)) |
+		gpt_write --force --wipe-partitions never -N "$DATA_N" "$DISK_DEV" ||
+		thimsy_warn $TAG "sfdisk could not grow entry $DATA_N"
+	"$SYNC"
+	_from=$DE_START
+	read_table && is_data && [ "$DE_START" = "$_from" ] &&
+		[ "$DE_SIZE" -eq $((DATA_TARGET * align)) ] || {
+		thimsy_warn $TAG "entry $DATA_N is not $DATA_TARGET MiB: trying again at the next boot"
+		return 1
+	}
+}
+
+# data_fs_sectors PART: DATA_FS, the length of the ext4 on PART in 512-byte
+# sectors, from its superblock, read through PART's own node, whose cache the
+# mounted filesystem writes it in.
+data_fs_sectors() {
+	DATA_FS=
+	rm -f "$PROBE"
+	"$DD" if="$R/dev/$1" of="$PROBE" bs=512 skip=2 count=2 2>/dev/null && [ -s "$PROBE" ] || return 1
+	le 56 2 && [ "$LE_OUT" -eq 61267 ] || return 1
+	le 24 4 && [ "$LE_OUT" -le 6 ] || return 1
+	_unit=$((2 << LE_OUT))
+	le 4 4 || return 1
+	rm -f "$PROBE"
+	DATA_FS=$((LE_OUT * _unit))
+}
+
+# data_mounted PART: /storage is PART's ext4 (S00base may have had to use
+# memory instead: then the ext4 is left as it is).
+data_mounted() {
+	while read -r _dev _mnt _type _rest; do
+		if [ "$_mnt" = /storage ]; then
+			[ "$_dev" = "/dev/$1" ] && [ "$_type" = ext4 ]
+			return
+		fi
+	done 2>/dev/null < "$R/proc/mounts"
+	return 1
+}
+
+# Step G, the ext4: grown to its entry's size, mounted as it is, when it is
+# smaller: after grow_data_entry, on a card the installer wrote (which sets
+# the entry's size itself), or after a power cut. Never fails the script: a
+# smaller ext4 works, and the next boot tries again.
+grow_data_fs() {
+	# A card with the image's data size, as every card before CU-DATA-ROOM,
+	# has nothing to grow: not even looked at.
+	is_data && [ "$DE_SIZE" -gt $((DATA_MIB * 1048576 / SSZ)) ] || return 0
+	thimsy_partname "$BOOT_DISK" "$DATA_N"
+	_part=$PARTNAME_OUT
+	_want=$((DE_SIZE * SSZ / 512))
+	if ! data_mounted "$_part"; then
+		thimsy_log $TAG "/storage is not $_part: its size is not looked at"
+		return 0
+	fi
+	if ! data_fs_sectors "$_part"; then
+		rm -f "$PROBE"
+		thimsy_warn $TAG "could not read the size of the ext4 on $_part"
+		return 0
+	fi
+	[ "$DATA_FS" -lt "$_want" ] || return 0
+	setup_step "Preparing internal storage."
+	_has=0
+	{ read -r _has < "$R/sys/class/block/$_part/size"; } 2>/dev/null || :
+	if [ "$_has" != "$_want" ]; then
+		"$PARTX" --update --nr "$DATA_N" "$DISK_DEV" >> "$LOG" 2>&1 || :
+		{ read -r _has < "$R/sys/class/block/$_part/size"; } 2>/dev/null || :
+	fi
+	if [ "$_has" != "$_want" ]; then
+		thimsy_warn $TAG "the kernel still has the old size of $_part; growing /storage at the next boot"
+		return 0
+	fi
+	thimsy_log $TAG "growing the ext4 on $_part to $((_want / 2048)) MiB"
+	if "$RESIZE2FS" "$R/dev/$_part" >> "$LOG" 2>&1; then
+		"$SYNC"
+		thimsy_warn $TAG "the internal storage on $_part is $((_want / 2048)) MiB now"
+	else
+		thimsy_warn $TAG "resize2fs failed on $_part: /storage keeps its size, trying again at the next boot"
+	fi
+}
+
+# Step 1, after use_whole_card. Returns 0 when entry 6 exists afterwards, 1 on
+# an error, 2 when there is no room for it, 3 when the games start could not
+# be read (nothing created). ADOPTED=1 when an old library was taken.
+create_entry() {
+	ADOPTED=
 	start=$(((MAX_END + align - 1) / align * align + GAP_MIB * align))
 	free_mib=$(((LAST_LBA + 1 - start) / align))
 	if [ "$free_mib" -lt "$THIMSY_GAMES_MIN_MIB" ]; then
@@ -498,21 +678,15 @@ create_entry() {
 	fi
 	# --force: the disk is in use (root and /storage are mounted), which
 	# sfdisk refuses otherwise.
-	probe_library "$start"
+	look_at "$start"
 	probe=$?
 	_extent=
-	if [ "$probe" -eq 1 ]; then
+	if [ "$probe" -eq 3 ]; then
 		# A FAT or ext4 (keep_other retypes the entry): give it every
 		# sector its filesystem can have.
-		other_library "$start"
-		case $? in
-		0) _extent=" size=$((LAST_LBA + 1 - start))," ;;
-		1) ;;
-		*) probe=2 ;;
-		esac
+		_extent=" size=$((LAST_LBA + 1 - start)),"
 	fi
 	if [ "$probe" -eq 2 ]; then
-		rm -f "$PROBE"
 		thimsy_warn $TAG "could not read $BOOT_DISK at sector $start: entry $GAMES_N not created, trying again at the next boot"
 		return 3
 	fi
@@ -533,7 +707,6 @@ create_entry() {
 			gpt_write --force -N "$GAMES_N" "$DISK_DEV" || return 1
 		ADOPTED=1
 	else
-		rm -f "$PROBE"
 		thimsy_log $TAG "creating entry $GAMES_N at sector $start ($free_mib MiB), Linux reserved"
 		printf 'start=%s,%s type=%s, name="%s"\n' "$start" "$_extent" "$RESERVED" "$THIMSY_GAMES_NAME" |
 			gpt_write --force -N "$GAMES_N" "$DISK_DEV" || return 1
@@ -869,6 +1042,14 @@ firstboot() {
 	fi
 	randomise_guids
 	[ "$?" -eq 2 ] && return 1
+	if [ -z "$GE" ]; then
+		use_whole_card || {
+			thimsy_warn $TAG "could not move the backup GPT to the end of $BOOT_DISK"
+			return 1
+		}
+		grow_data_entry || return 1
+	fi
+	grow_data_fs
 	if [ -z "$GE" ]; then
 		create_entry
 		rc=$?

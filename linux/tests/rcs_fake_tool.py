@@ -6,7 +6,7 @@
 
 The init scripts run tools through THIMSY_TOOLDIR; test_rcs.py puts a small
 sh wrapper per tool there that execs this file. Each call is appended to
-THIMSY_FAKE_LOG as one tab-separated line. Only sfdisk, partx, mkfs.exfat and
+THIMSY_FAKE_LOG as one tab-separated line. Only sfdisk, partx, mkfs.exfat, resize2fs and
 thimsy-readfile (not logged: it only reads) are here; test_rcs.py writes
 the trivial tools as sh scripts (a Python start per call is slow on Windows).
 
@@ -20,7 +20,9 @@ and ``$THIMSY_ROOT/dev/<partition>`` is {"kind": "part", "disk", "n"}.
 kernel does at boot. sfdisk changes the table only: the kernel refuses to
 read it again while the disk is in use, as a boot disk always is. partx adds
 one partition to the tree (``blkpg_add``), without the PARTNAME and PARTUUID
-only a read of the table gives.
+only a read of the table gives, or gives one it has its new size
+(``blkpg_resize``). resize2fs grows the ext4 superblock at a partition's start to
+the size the tree has for it.
 
 A disk may also have bytes: ``$THIMSY_ROOT/dev/<disk>.img``, a sparse file
 as large as the disk. Then the sh fake ``dd`` reads it for ``if=<disk>``,
@@ -37,11 +39,12 @@ source: after each GUID write the fake writes a fresh version 4 GUID there,
 since a real read gives a new one every time.
 
 Power cuts. THIMSY_FAKE_POWERCUT="STEP:MODE" cuts the power at the first
-call of STEP (guid: --disk-id or --part-uuid; relocate, create, mkfs;
+call of STEP (guid: --disk-id or --part-uuid; relocate, create, mkfs; grow:
+sfdisk's new size for an entry; update: partx --update; resize: resize2fs;
 retype: --part-type of any entry but info; retire: --part-type of the entry
 named info): MODE "before" drops the
-call's effect, "after" keeps it, "torn" (mkfs only) leaves a filesystem
-that was started and not finished. The cut writes $THIMSY_ROOT/.powercut;
+call's effect, "after" keeps it, "torn" (mkfs, resize) leaves a filesystem
+that was started and not finished (resize: whole, and grown by half). The cut writes $THIMSY_ROOT/.powercut;
 while it exists every fake tool fails without an effect, so nothing after
 the cut reaches the disk, as on a device. A test "reboots" by removing it,
 emptying /run and calling sync_kernel_view.
@@ -139,6 +142,16 @@ def blkpg_add(root: Path, disk: str, n: int) -> bool:
             return False
     _add_part(root, d, n, names=False)
     return True
+
+
+def blkpg_resize(root: Path, disk: str, n: int) -> None:
+    """BLKPG_RESIZE_PARTITION: the kernel's partition N gets its entry's size."""
+    d = load_disk(root, disk)
+    text = "%d\n" % (d["parts"][str(n)]["size"] * d["sector_size"] // 512)
+    name = part_name(disk, n)
+    cls = root / "sys" / "class" / "block"
+    for base in (cls / disk / name, cls / name):
+        _write(base / "size", text)
 
 
 def sync_kernel_view(root: Path, disk: str) -> None:
@@ -320,6 +333,11 @@ def write_ext4(path: Path, offset: int, volume_bytes: int, label: str, group: in
     patch_bytes(path, offset + 1024, bytes(b))
 
 
+def ext4_bytes(path: Path, offset: int) -> int:
+    """The length of the ext4 at byte OFFSET, by its superblock (4 KiB blocks)."""
+    return struct.unpack("<I", read_bytes(path, offset + 1024 + 4, 4))[0] * 4096
+
+
 def sniff_fs(path: Path, offset: int) -> Optional[Dict[str, Any]]:
     """The filesystem at byte OFFSET as the fake kernel's "fs" record, by the names blkid looks
     for (not by the fields D60firstboot reads), or None."""
@@ -378,7 +396,7 @@ def node(path: str) -> Dict[str, Any]:
 def sfdisk(args: List[str]) -> int:
     root = root_dir()
     force = "--force" in args
-    args = [a for a in args if a not in ("--force", "--no-tell-kernel")]
+    args = [a for a in args if a not in ("--force", "--no-tell-kernel", "--wipe-partitions", "never")]
     if args[:1] == ["--dump"] and len(args) == 2:
         d = load_disk(root, dev_name(args[1]))
         out = ["label: gpt", "label-id: %s" % d.get("disk_id", DISK_ID).upper(),
@@ -458,6 +476,23 @@ def sfdisk(args: List[str]) -> int:
             k, _, v = f.strip().partition("=")
             fields[k.strip()] = v.strip().strip('"')
         d = load_disk(root, disk)
+        if set(fields) == {"size"}:
+            # An entry that is there gets a new size and keeps the rest.
+            p = d["parts"][n]
+            size = int(fields["size"])
+            if any(k != n and p["start"] < q["start"] + q["size"] and q["start"] < p["start"] + size
+                   for k, q in d["parts"].items()) or p["start"] + size - 1 > d["last_lba"]:
+                sys.stderr.write("sfdisk: no room for that size\n")
+                return 1
+            if "sfdisk-grow" in os.environ.get("THIMSY_FAKE_FAIL", "").split():
+                return 1
+            mode = cut_point("grow")
+            if mode != "before":
+                p["size"] = size
+                save_disk(root, d)
+            if mode:
+                power_cut()
+            return 0
         start = int(fields["start"])
         if start < d["first_lba"] or start > d["last_lba"]:
             sys.stderr.write("sfdisk: start out of range\n")
@@ -486,7 +521,18 @@ def sfdisk(args: List[str]) -> int:
 
 
 def partx(args: List[str]) -> int:
-    """partx --add --nr N DISK. THIMSY_FAKE_FAIL=partx: the kernel refuses."""
+    """partx --add --nr N DISK, or --update for one the kernel has. THIMSY_FAKE_FAIL=partx: the
+    kernel refuses to add one; =partx-update: to give one its new size."""
+    if args[:2] == ["--update", "--nr"] and len(args) == 4:
+        if "partx-update" in os.environ.get("THIMSY_FAKE_FAIL", "").split():
+            sys.stderr.write("partx: %s: error updating partition %s\n" % (args[3], args[2]))
+            return 1
+        mode = cut_point("update")
+        if mode != "before":
+            blkpg_resize(root_dir(), dev_name(args[3]), int(args[2]))
+        if mode:
+            power_cut()
+        return 0
     if args[:2] != ["--add", "--nr"] or len(args) != 4:
         sys.stderr.write("fake partx: unsupported arguments %r\n" % (args,))
         return 2
@@ -525,6 +571,30 @@ def mkfs_exfat(args: List[str]) -> int:
     elif mode != "before":
         p["fs"] = {"type": "exfat", "label": label, "complete": True}
         save_disk(root, d)
+    if mode:
+        power_cut()
+    return 0
+
+
+def resize2fs(args: List[str]) -> int:
+    """resize2fs PARTITION: its ext4 as long as the kernel's partition. THIMSY_FAKE_FAIL=resize2fs."""
+    if len(args) != 1:
+        sys.stderr.write("fake resize2fs: unsupported arguments %r\n" % (args,))
+        return 2
+    if "resize2fs" in os.environ.get("THIMSY_FAKE_FAIL", "").split():
+        return 1
+    root = root_dir()
+    info = node(args[0])
+    d = load_disk(root, info["disk"])
+    img = image_path(root, info["disk"])
+    offset = d["parts"][str(info["n"])]["start"] * d["sector_size"]
+    size = int((root / "sys/class/block" / dev_name(args[0]) / "size").read_text(encoding="utf-8")) * 512
+    old = ext4_bytes(img, offset)
+    mode = cut_point("resize")
+    if mode == "torn":
+        size = old + (size - old) // 2
+    if mode != "before":
+        patch_bytes(img, offset + 1024 + 4, struct.pack("<I", size // 4096))
     if mode:
         power_cut()
     return 0
@@ -578,6 +648,7 @@ TOOLS = {
     "sfdisk": sfdisk,
     "partx": partx,
     "mkfs.exfat": mkfs_exfat,
+    "resize2fs": resize2fs,
     "thimsy-readfile": readfile,
 }
 

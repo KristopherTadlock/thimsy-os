@@ -34,9 +34,9 @@ BASIC = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
 LINUXFS = "0FC63DAF-8483-4772-8E79-3D69D8477DE4"
 
 MIB_S = 2048  # sectors per MiB
-# The E.6 layout, shrunk: 1 MiB regions tiled from LBA 16384 with equal spares,
-# then info (OA-2), 1 MiB (QEMU's size) right behind data; RK3566's 64 MiB info
-# is info_image()'s.
+# The E.6 layout, shrunk, in the order of the images before CU-DATA-ROOM-1 (cards in use
+# keep it): 1 MiB regions tiled from LBA 16384 with equal spares, then data and info (OA-2),
+# 1 MiB (QEMU's size); RK3566's 64 MiB info is info_image()'s. NEW is today's order.
 DATA_END = 16384 + 7 * MIB_S          # first LBA after data
 INFO = ("info", BASIC, DATA_END, MIB_S)
 GOOD = [
@@ -46,6 +46,8 @@ GOOD = [
     ("data", HOME, 16384 + 6 * MIB_S, MIB_S),
     INFO,
 ]
+NEW_INFO, NEW_DATA = DATA_END - MIB_S, DATA_END      # today: info, and data behind it
+NEW = GOOD[:3] + [("data", HOME, NEW_DATA, MIB_S), ("info", BASIC, NEW_INFO, MIB_S)]
 IMAGE_END = DATA_END + MIB_S          # first LBA after info, the image's last entry
 TOTAL = IMAGE_END + MIB_S             # a written image: a 1 MiB tail ending in the backup GPT
 GAMES = IMAGE_END + 2 * MIB_S         # where D60firstboot puts games (device-safety-2)
@@ -345,6 +347,61 @@ class GptCheckTest(unittest.TestCase):
             with self.subTest(what=what):
                 write_image(self.img, parts, total, fs={at: fat12_boot_sector()})
                 self.assertFails(self.check(), needle)
+
+    # -- info before data (CU-DATA-ROOM-1), and data grown at the first boot (-2)
+
+    def test_image_with_info_before_data(self):
+        write_image(self.img, NEW, fs={NEW_INFO: fat12_boot_sector()})
+        rep = self.check(info_mib=1)
+        self.assertEqual(rep.errors, [])
+        self.assertEqual([(e["index"], e["name"]) for e in rep.info["entries"]][3:], [(4, "data"), (5, "info")])
+
+    def test_info_before_data_with_a_gap_or_an_overlap(self):
+        for what, info, data, needle in (
+                ("info late", NEW_INFO + MIB_S, NEW_DATA + MIB_S, "info starts at LBA %d; behind root" % NEW_DATA),
+                ("a gap between", NEW_INFO, NEW_DATA + MIB_S, "it must start right behind info"),
+                ("overlap", NEW_INFO, NEW_INFO + 1, "inside or before entry 5 ('info')")):
+            with self.subTest(what=what):
+                write_image(self.img, NEW[:3] + [("data", HOME, data, MIB_S), ("info", BASIC, info, MIB_S)],
+                            data + 2 * MIB_S, fs={info: fat12_boot_sector()})
+                self.assertFails(self.check(), needle)
+
+    def test_no_other_entry_may_be_out_of_order(self):
+        parts = list(NEW)
+        parts[1], parts[2] = (("boot", RESERVED) + NEW[2][2:], ("root", ROOT) + NEW[1][2:])
+        write_image(self.img, parts, fs={NEW_INFO: fat12_boot_sector()})
+        self.assertFails(self.check(), "inside or before")
+
+    def grown_card(self, data_mib: int, card_mib: int = 16384) -> None:
+        """A booted card of CARD_MIB, sparse, with data of DATA_MIB."""
+        games = NEW_DATA + (data_mib + 2) * MIB_S
+        card = card_mib * MIB_S
+        parts = NEW[:3] + [("data", HOME, NEW_DATA, data_mib * MIB_S), ("info", RESERVED, NEW_INFO, MIB_S),
+                           ("games", BASIC, games, card - 34 - games + 1)]
+        write_image(self.img, parts, card, fs={NEW_INFO: fat12_boot_sector(), games: exfat_boot_sector()})
+
+    @unittest.skipIf(os.name == "nt", "needs a sparse file of 16 GiB")
+    def test_card_with_grown_data(self):
+        want = gpt_check.data_target_mib(NEW_DATA // MIB_S, 16384)
+        for mib in (gpt_check.DATA_MIB, want):
+            with self.subTest(mib=mib):
+                self.grown_card(mib)
+                self.assertEqual(self.check(mode="card").errors, [])
+        for mib in (want - 1, want + 128, 512):
+            with self.subTest(mib=mib):
+                self.grown_card(mib)
+                self.assertFails(self.check(mode="card"), "data is %d MiB" % mib, "CU-DATA-ROOM-2")
+
+    def test_the_frozen_size_rule(self):
+        """data-room.json, which D60firstboot (test_rcs.py) and the installer (sdcard.rs) are held to."""
+        with open(os.path.join(HERE, "fixtures", "data-room.json"), encoding="utf-8") as f:
+            cards = json.load(f)["cards"]
+        self.assertGreater(len(cards), 20)
+        for c in cards:
+            with self.subTest(card=c["what"]):
+                mib = gpt_check.data_target_mib(c["data_start_mib"], c["card_sectors"] // MIB_S)
+                self.assertEqual(mib, c["data_mib"])
+                self.assertEqual(c["data_start_mib"] + mib + gpt_check.GAMES_GAP_MIB, c["games_start_mib"])
 
     def info_image(self, mib: int, *, at: int = DATA_END) -> int:
         """The layout with info of mib MiB (RK3566's is 64) and the tail behind it; returns

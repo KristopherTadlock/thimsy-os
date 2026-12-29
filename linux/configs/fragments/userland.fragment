@@ -55,7 +55,10 @@ BR2_PACKAGE_ALSA_UTILS_AMIXER=y
 # (BR2_PACKAGE_UTIL_LINUX_BINARIES), and partx has the kernel add that entry
 # while the card's other partitions are mounted (CU-FIRST-BOOT-5): BusyBox's
 # partprobe only re-reads the whole table, which a mounted disk refuses.
+# resize2fs grows the data partition's ext4 at a new card's first boot
+# (D60firstboot, CU-DATA-ROOM-3).
 BR2_PACKAGE_E2FSPROGS=y
+BR2_PACKAGE_E2FSPROGS_RESIZE2FS=y
 BR2_PACKAGE_EXFATPROGS=y
 BR2_PACKAGE_DOSFSTOOLS=y
 BR2_PACKAGE_DOSFSTOOLS_FSCK_FAT=y

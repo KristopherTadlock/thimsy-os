@@ -1,6 +1,6 @@
 """Each board's genimage.cfg, read statically against E.6 (D.4 test_layout).
 
-Names, type GUIDs, order, explicit 1 MiB-aligned offsets and sizes, the
+Names, type GUIDs, order (info lies before data on the disk, CU-DATA-ROOM-1), explicit 1 MiB-aligned offsets and sizes, the
 regions tiled from LBA 16384 with their spares, the raw idbloader ending
 before the first partition, and one entry of a type vold mounts: info, a
 FAT (OA-2; the games entry is made at first boot, I39) of the board's
@@ -32,16 +32,19 @@ BOARDS = {
     "rk3566": os.path.join(LINUX_DIR, "board", "rk3566", "genimage.cfg"),
     "qemu-aarch64-virt": os.path.join(LINUX_DIR, "board", "qemu-aarch64-virt", "genimage.cfg"),
 }
-# E.6's table: name, type GUID, offset, size; info's size is the board's.
+# E.6's table: name, type GUID, offset, size; info's size is the board's, and data, right
+# behind info, starts where it ends.
 E6 = [
     ("uboot", "8DA63339-0007-60C0-C436-083AC8230908", 8 * MIB, 8 * MIB),
     ("boot", "8DA63339-0007-60C0-C436-083AC8230908", 24 * MIB, 40 * MIB),
     ("root", "B921B045-1DF0-41C3-AF44-4C6F280D3FAE", 104 * MIB, 1024 * MIB),
-    ("data", "933AC7E1-2EB4-4F13-B844-0E14E2AEF915", 2152 * MIB, 256 * MIB),
 ]
+DATA_TYPE = "933AC7E1-2EB4-4F13-B844-0E14E2AEF915"
 INFO_TYPE = "EBD0A0A2-B9E5-4433-87C0-68B6B72699C7"
-INFO_OFFSET = 2408 * MIB
-# DEVICE-CATALOG.md 6.1: info's size per board, and where games starts behind it.
+INFO_OFFSET = 2152 * MIB
+DATA_MIB = {"rk3566": 2216, "qemu-aarch64-virt": 2153}
+# DEVICE-CATALOG.md 6.1: info's size per board, and where games starts behind data
+# that has not grown (CU-DATA-ROOM-2 moves it on a card with room).
 INFO_MIB = {"rk3566": 64, "qemu-aarch64-virt": 1}
 GAMES_MIB = {"rk3566": 2474, "qemu-aarch64-virt": 2411}
 IMAGE_MIB = {"rk3566": 2473, "qemu-aarch64-virt": 2410}
@@ -82,8 +85,8 @@ class LayoutTest(unittest.TestCase):
                 self.assertEqual(im["hdimage"].get("partition-table-type"), "gpt")
                 table = [p for p in im["partitions"] if p["in_table"]]
                 got = [(p["name"], p["type"], p["offset"], p["size"]) for p in table]
-                self.assertEqual(got, E6 + [("info", INFO_TYPE, INFO_OFFSET,
-                                             INFO_MIB[fam] * MIB)])
+                self.assertEqual(got, E6 + [("data", DATA_TYPE, DATA_MIB[fam] * MIB, 256 * MIB),
+                                            ("info", INFO_TYPE, INFO_OFFSET, INFO_MIB[fam] * MIB)])
 
     def test_info_size_is_card_conf_and_the_catalog(self):
         """DEVICE-CATALOG.md 6.1: one info size per family, in card.conf (which 28-info.sh and
@@ -108,13 +111,15 @@ class LayoutTest(unittest.TestCase):
                 self.assertEqual(p["offset"] % MIB, 0, p["name"])
                 self.assertEqual(p["size"] % MIB, 0, p["name"])
             self.assertEqual(table[0]["offset"], 16384 * 512)
-            tiled = table[:4]   # uboot, boot, root (each with its spare), data
+            tiled = table[:3] + [table[4]]   # uboot, boot, root (each with its spare), info
             for a, b in zip(tiled, tiled[1:]):
                 self.assertEqual(b["offset"], a["offset"] + 2 * a["size"],
                                  "%s must follow %s and its spare" % (b["name"], a["name"]))
             data, info = table[3], table[4]
-            self.assertEqual(info["offset"], data["offset"] + data["size"],
-                             "info must follow data, with no spare (OA-2)")
+            self.assertEqual(data["offset"], info["offset"] + info["size"],
+                             "data must follow info, with no spare (CU-DATA-ROOM-1)")
+            self.assertEqual(max(table, key=lambda p: p["offset"]), data,
+                             "data is the last entry, or it cannot grow (CU-DATA-ROOM-1)")
 
     def test_info_is_the_only_vold_type(self):
         """OA-2: the written image has one entry vold mounts, info (entry 5), so Android
@@ -211,8 +216,10 @@ class LayoutTest(unittest.TestCase):
     def test_refuses_info_without_image_or_misplaced(self):
         rep = self.mutated("rk3566", '\t\timage = "info.vfat"\n', "")
         self.assertTrue(any("names no image" in e for e in rep.errors), rep.errors)
-        rep = self.mutated("qemu-aarch64-virt", "offset = 2408M", "offset = 2409M")
-        self.assertTrue(any("right behind data" in e for e in rep.errors), rep.errors)
+        rep = self.mutated("qemu-aarch64-virt", "offset = 2152M", "offset = 2151M")
+        self.assertTrue(any("info starts at LBA" in e for e in rep.errors), rep.errors)
+        rep = self.mutated("qemu-aarch64-virt", "offset = 2153M", "offset = 2154M")
+        self.assertTrue(any("right behind info" in e for e in rep.errors), rep.errors)
         reserved = "8DA63339-0007-60C0-C436-083AC8230908"
         rep = self.mutated("rk3566",
                            'partition info {\n\t\tpartition-type-uuid = '
@@ -223,14 +230,15 @@ class LayoutTest(unittest.TestCase):
     def test_refuses_an_info_size_off_the_rule(self):
         """DEVICE-CATALOG.md 6.5: 1 MiB or whole 32 MiB steps up to 256 MiB; with --info-mib,
         exactly the board's size."""
-        info64 = "offset = 2408M\n\t\tsize = 64M"
+        info64 = "offset = 2152M\n\t\tsize = 64M"
         for size, image in ((48, 2457), (2, 2411), (288, 2697)):
             with self.subTest(size=size):
                 text, _, _ = load("rk3566")
                 d = tempfile.mkdtemp(prefix="layout")
                 path = os.path.join(d, "genimage.cfg")
                 with open(path, "w", encoding="utf-8") as f:
-                    f.write(text.replace(info64, "offset = 2408M\n\t\tsize = %dM" % size, 1)
+                    f.write(text.replace(info64, "offset = 2152M\n\t\tsize = %dM" % size, 1)
+                            .replace("offset = 2216M", "offset = %dM" % (2152 + size), 1)
                             .replace("size = 2473M", "size = %dM" % image, 1))
                 try:
                     rep = gpt_check.check_genimage(path, family="rk3566")
@@ -248,7 +256,7 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(any("--info-mib 48 is not an info size" in e for e in rep.errors),
                         rep.errors)
 
-    def test_image_ends_a_mib_after_info(self):
+    def test_image_ends_a_mib_after_data(self):
         """device-safety-2: the image's backup GPT (its last 33 sectors) ends 1 MiB before
         the games start D60firstboot computes, so a re-written image leaves the old
         library's boot region (its first 24 sectors) intact."""
@@ -258,7 +266,11 @@ class LayoutTest(unittest.TestCase):
         self.assertIsNotNone(m, "D60firstboot has no GAP_MIB")
         gap = int(m.group(1))
         self.assertEqual(gap, gpt_check.GAMES_GAP_MIB)
-        for name, want in (("INFO_N", gpt_check.INFO_INDEX), ("GAMES_N", gpt_check.GAMES_INDEX)):
+        for name in ("DATA_MIB", "DATA_STEP_MIB", "DATA_MAX_MIB"):
+            m = re.search(r"^%s=(\d+)$" % name, d60, re.M)
+            self.assertIsNotNone(m, "D60firstboot has no %s" % name)
+            self.assertEqual(int(m.group(1)), getattr(gpt_check, name), name)
+        for name, want in (("DATA_N", gpt_check.INFO_INDEX - 1), ("INFO_N", gpt_check.INFO_INDEX), ("GAMES_N", gpt_check.GAMES_INDEX)):
             m = re.search(r"^%s=(\d+)$" % name, d60, re.M)
             self.assertIsNotNone(m, "D60firstboot has no %s" % name)
             self.assertEqual(int(m.group(1)), want, name)
@@ -317,7 +329,7 @@ class LayoutTest(unittest.TestCase):
         self.assertTrue(any("no explicit offset" in e for e in rep.errors), rep.errors)
 
     def test_refuses_misalignment(self):
-        rep = self.mutated("qemu-aarch64-virt", "offset = 2152M", "offset = 2152516K")
+        rep = self.mutated("qemu-aarch64-virt", "offset = 2153M", "offset = 2153516K")
         self.assertTrue(any("1 MiB boundary" in e for e in rep.errors), rep.errors)
 
     def test_refuses_reorder(self):

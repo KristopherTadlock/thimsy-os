@@ -32,6 +32,7 @@ thimsy_tool PADD thimsy-padd
 thimsy_tool FSCK_EXT4 e2fsck
 thimsy_tool SFDISK sfdisk
 thimsy_tool PARTX partx
+thimsy_tool RESIZE2FS resize2fs
 thimsy_tool MKFS_EXFAT mkfs.exfat
 thimsy_tool DD dd
 thimsy_tool CHOWN chown
@@ -58,7 +59,7 @@ thimsy_tool READFILE thimsy-readfile
 thimsy_tool SPLASH thimsy-splash
 
 # Tunables; /etc/thimsy/init.conf may override them.
-THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev
+THIMSY_DATA_MOUNT_OPTS=noatime,nosuid,nodev,resuid=1000
 THIMSY_GAMES_NAME=games
 THIMSY_GAMES_LABEL=THIMSY
 THIMSY_GAMES_MIN_MIB=64

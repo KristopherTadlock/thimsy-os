@@ -44,7 +44,7 @@ RELEASE = "1.2.0"
 DEVICE = "anbernic-rg-arc-d"
 EPOCH = 1700000000            # 2023-11-14T22:13:20Z
 MIB = 1024 * 1024
-INFO_LBA = 2408 * MIB // 512   # info's offset in sectors, both boards
+INFO_LBA = 2152 * MIB // 512   # info's offset in sectors, both boards
 FWPACK = os.path.join(HERE, "fixtures", "fwpack")
 ENGINE = os.path.join(os.path.dirname(LINUX), "installer", "engine", "crates", "thimsy-engine", "src")
 # spec.json's sha256 in the installer's copy of the fixture (branch step/linux-cfw), which its

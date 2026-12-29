@@ -1,0 +1,28 @@
+{
+ "about": "CU-DATA-ROOM-2, FROZEN: the data partition's size and the games start on a new card. D60firstboot (sh), the installer's sdcard.rs and linux/tools/gpt_check.py are each held to these rows. A changed row is a card whose library is not found when it is written again.",
+ "cards": [
+  {"what": "a card just larger than the image", "data_start_mib": 2216, "card_sectors": 5197824, "data_mib": 256, "games_start_mib": 2474},
+  {"what": "a small 4 GB card", "data_start_mib": 2216, "card_sectors": 7274496, "data_mib": 256, "games_start_mib": 2474},
+  {"what": "4 GB", "data_start_mib": 2216, "card_sectors": 7743488, "data_mib": 384, "games_start_mib": 2602},
+  {"what": "8 GB", "data_start_mib": 2216, "card_sectors": 15523840, "data_mib": 1280, "games_start_mib": 3498},
+  {"what": "16 GB", "data_start_mib": 2216, "card_sectors": 31115264, "data_mib": 3200, "games_start_mib": 5418},
+  {"what": "32 GB", "data_start_mib": 2216, "card_sectors": 62332928, "data_mib": 4096, "games_start_mib": 6314},
+  {"what": "64 GB", "data_start_mib": 2216, "card_sectors": 124735488, "data_mib": 4096, "games_start_mib": 6314},
+  {"what": "128 GB", "data_start_mib": 2216, "card_sectors": 249737216, "data_mib": 4096, "games_start_mib": 6314},
+  {"what": "1 TB", "data_start_mib": 2216, "card_sectors": 2000408576, "data_mib": 4096, "games_start_mib": 6314},
+  {"what": "a sector below the step to 384 MiB", "data_start_mib": 2216, "card_sectors": 7690239, "data_mib": 256, "games_start_mib": 2474},
+  {"what": "the step to 384 MiB", "data_start_mib": 2216, "card_sectors": 7690240, "data_mib": 384, "games_start_mib": 2602},
+  {"what": "a sector above the step to 384 MiB", "data_start_mib": 2216, "card_sectors": 7690241, "data_mib": 384, "games_start_mib": 2602},
+  {"what": "a sector below the step to 512 MiB", "data_start_mib": 2216, "card_sectors": 8738815, "data_mib": 384, "games_start_mib": 2602},
+  {"what": "the step to 512 MiB", "data_start_mib": 2216, "card_sectors": 8738816, "data_mib": 512, "games_start_mib": 2730},
+  {"what": "a sector above the step to 512 MiB", "data_start_mib": 2216, "card_sectors": 8738817, "data_mib": 512, "games_start_mib": 2730},
+  {"what": "a sector below the step to 2048 MiB", "data_start_mib": 2216, "card_sectors": 21321727, "data_mib": 1920, "games_start_mib": 4138},
+  {"what": "the step to 2048 MiB", "data_start_mib": 2216, "card_sectors": 21321728, "data_mib": 2048, "games_start_mib": 4266},
+  {"what": "a sector above the step to 2048 MiB", "data_start_mib": 2216, "card_sectors": 21321729, "data_mib": 2048, "games_start_mib": 4266},
+  {"what": "a sector below the step to 4096 MiB", "data_start_mib": 2216, "card_sectors": 38098943, "data_mib": 3968, "games_start_mib": 6186},
+  {"what": "the step to 4096 MiB", "data_start_mib": 2216, "card_sectors": 38098944, "data_mib": 4096, "games_start_mib": 6314},
+  {"what": "a sector above the step to 4096 MiB", "data_start_mib": 2216, "card_sectors": 38098945, "data_mib": 4096, "games_start_mib": 6314},
+  {"what": "QEMU's disk as the image has it", "data_start_mib": 2153, "card_sectors": 4935680, "data_mib": 256, "games_start_mib": 2411},
+  {"what": "QEMU's disk of 16 GiB", "data_start_mib": 2153, "card_sectors": 33554432, "data_mib": 3456, "games_start_mib": 5611}
+ ]
+}
