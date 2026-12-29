@@ -17,6 +17,16 @@
   "bios": [
     {"slot": "retroarch", "dir": "{card}/emulator_config/retroarch/system", "no_card_dir": "/storage/.config/retroarch/system"}
   ],
+  "storage": {"card_folder": "retroarch"},
+  "files": {
+    "shared": [
+      {"base": "config", "rel": "saves", "class": "saves"},
+      {"base": "config", "rel": "states", "class": "states"},
+      {"base": "config", "rel": "cheats", "class": "content"},
+      {"base": "config", "rel": "screenshots", "class": "content"},
+      {"base": "config", "rel": "system", "class": "bios", "point": "none"}
+    ]
+  },
   "launch": {
     "linux": [
       {

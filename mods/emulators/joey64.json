@@ -11,6 +11,7 @@
   "bios": [
     {"slot": "joey64", "dir": "{card}/emulator_config/joey64/bios", "no_card_dir": "{home}/files/bios"}
   ],
+  "storage": {"card_folder": "joey64"},
   "defaults": [{"system": "n64"}, {"system": "n64dd"}],
   "launch": {
     "linux": [

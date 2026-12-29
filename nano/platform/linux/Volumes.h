@@ -42,6 +42,10 @@
 // folder is a mount, so a launch waits for a card that is on its way; directMountOk() is false, as
 // /storage/<id> has no FUSE layer to skip. Nothing here opens a block device (decision I40).
 //
+// The card emulator files are kept on (CU-CARD-FILES): emulatorCard() is the boot card's games drive
+// when Nano can write to it, else cardRoot()'s answer. With slot 2 in use as well, the saves so stay with
+// the library's card, whichever slot is listed first.
+//
 // The default store (G1, CU-ESDE-STORE): bootGamesDrive() and defaultStoreFolder() below name the
 // boot card's games drive and its ES-DE folder, which become Nano's store at the first start.
 #pragma once

@@ -73,8 +73,10 @@ FLYCAST_POST_CONFIGURE_HOOKS += FLYCAST_CHECK_VERSION
 # Flycast installs its program to CMAKE_INSTALL_BINDIR (install(TARGETS ...)):
 # /usr/bin/flycast, mods/emulators/flycast.json's argv[0]. Its settings and
 # data follow XDG under the game's HOME (/storage): emu.cfg in
-# /storage/.config/flycast, the BIOS and VMUs in /storage/.local/share/flycast
-# (guess from Flycast's Linux paths, checked at the first run; TODO.md CORES).
+# /storage/.config/flycast, the BIOS, VMUs and states in
+# /storage/.local/share/flycast itself (core/linux-dist/main.cpp; no data/
+# folder, which is Android's). Nano makes that a link to the card's
+# emulator_config/flycast/data (CU-CARD-FILES).
 
 # Flycast's keyboard defaults (Flycast 2.7's KeyboardInputMapping, SDL
 # scancodes) with the universal hotkeys' F2, F4 and F6 bound to quick save,

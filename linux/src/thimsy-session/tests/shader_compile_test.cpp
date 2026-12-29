@@ -4,7 +4,7 @@
 // The ShaderCompile module (modules/ShaderCompile.h; SHADER-CUSTOM, W40-D6b): a job read and run
 // with the session's own paths and limits, the result under the job's id, a newer job replacing a
 // running one, the 60 s timeout, the RSS watch without a memory cgroup, a cgroup oom_kill,
-// SCHED_IDLE while a game runs, a killed compile that does not go, one a crashed session left, and the helper cgroup itself (io/Cgroup.h) on the fake tree.
+// SCHED_IDLE and the least share while a game runs, a killed compile that does not go, one a crashed session left, and the helper cgroup itself (io/Cgroup.h) on the fake tree.
 #include <signal.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -105,6 +105,16 @@ struct ShadercRig : Rig {
         io.exits[n](900 + static_cast<pid_t>(n), waitStatus);
     }
     std::string result() { return svc.store().get(ls::kResultKey); }
+};
+
+// Only its context, for the system side.
+struct CtxModule : Module {
+    Context* ctx = nullptr;
+    const char* name() const override { return "Ctx"; }
+    bool start(Context& c) override {
+        ctx = &c;
+        return true;
+    }
 };
 
 int signalled(int sig) { return sig & 0x7f; }   // WIFSIGNALED's encoding
@@ -274,6 +284,40 @@ TEST(ShaderCompile, IdleWhileAGameRuns) {
     r.advance(1000);
     ASSERT_EQ(r.io.idles.size(), 2u);
     EXPECT_TRUE(r.io.idles[1].second);
+}
+
+// The system side: the least share for its session while a game runs, the job's own afterwards.
+TEST(ShaderCompile, ItsSessionGivesWayToAGame) {
+    EXPECT_EQ(sessionNice(true, 10), 19);
+    EXPECT_EQ(sessionNice(false, 10), 10);
+    // A process that leads a session of its own.
+    SpawnSpec sleeper;
+    sleeper.argv = {"sleep", "60"};
+    const pid_t pid = spawn(sleeper);
+    ASSERT_GT(pid, 0);
+    for (int i = 0; i < 500 && getsid(pid) != pid; ++i) usleep(10000);
+    Rig r;
+    CtxModule* mod = new CtxModule;
+    r.start(std::unique_ptr<Module>(mod));
+    CompileJob job;
+    job.binary = "/tools/thimsy-shaderc";
+    job.nice = 10;
+    const std::unique_ptr<ShaderCompileIo> io = makeShaderCompileIo(*mod->ctx);
+    ASSERT_GT(io->start(job, true, nullptr), 0);
+    EXPECT_EQ(r.svc.spawned.back().nice, 10);
+    EXPECT_EQ(r.svc.spawned.back().sessionNice, 19);
+    ASSERT_GT(io->start(job, false, nullptr), 0);
+    EXPECT_EQ(r.svc.spawned.back().sessionNice, 10);
+    const std::string file = "/proc/" + std::to_string(pid) + "/autogroup";
+    r.svc.write(file, "");
+    io->setIdle(pid, true);
+    EXPECT_EQ(r.svc.read(file), "19");
+    r.svc.write(file, "");
+    io->setIdle(pid, false);
+    EXPECT_EQ(r.svc.read(file), "10");
+    kill(pid, SIGKILL);
+    int st = 0;
+    EXPECT_TRUE(waitChild(pid, 5000, &st));
 }
 
 TEST(ShaderCompile, ANewerJobReplacesTheRunningOne) {

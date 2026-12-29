@@ -70,6 +70,7 @@ void closeInherited() {
 
 constexpr int kTimerJob = 1;
 constexpr int kTimerAttach = 2;
+constexpr int kTimerWaited = 3;
 
 class DeviceSystem : public PortsSystem {
  public:
@@ -100,7 +101,7 @@ class DeviceSystem : public PortsSystem {
         SpawnSpec s;
         s.argv = {"thimsy-ports-image"};   // never executed: preExec does the job and ends the child
         s.logFile = kLogFile;
-        if (job.goal == Goal::Attach) {    // nobody waits for it
+        if (job.goal == Goal::Attach) {    // nobody waits for it, until waitedFor
             s.nice = 10;
             s.ioprioIdle = true;
         }
@@ -116,6 +117,7 @@ class DeviceSystem : public PortsSystem {
         });
     }
 
+    void waitedFor(pid_t pid) override { setSessionNice(pid, 0); }
     void cancelJob(pid_t pid) override { kill(-pid, SIGKILL); }
     int unmount(int waitMs) override { return unmountImage(kPortsDir, waitMs); }
     int detach() override { return detachImage(kPortsDir); }
@@ -212,6 +214,8 @@ class PortsImageModule : public Module {
             sys_->cancelJob(job_);
         } else if (id == kTimerAttach) {
             look(ctx);
+        } else if (id == kTimerWaited && job_ > 0 && waiting_) {
+            jobWaitedFor(ctx);
         }
     }
 
@@ -229,7 +233,11 @@ class PortsImageModule : public Module {
         }
         waiting_ = true;
         goal_ = goal;
-        if (job_ <= 0) prepare(ctx);   // else the mount after the drive came is under way: its end goes on here
+        if (job_ <= 0) {
+            prepare(ctx);
+        } else {   // the mount after the drive came is under way: its end goes on here
+            jobWaitedFor(ctx);
+        }
     }
 
     void onLaunchEnded(Context&) override {
@@ -295,8 +303,15 @@ class PortsImageModule : public Module {
         }
         bool has = false;
         const Drive* d = choose(&has);
-        if (goal == Goal::Port) return !has;   // no image anywhere: the port is in the plain folder
+        // No image, and no drive for one or one that did not get one: the port is in the plain folder.
+        if (goal == Goal::Port) return !has && (!d || left_.count(d->id));
         return !d && sys_->folderServes();
+    }
+
+    // The write is lost when the child has not made its session yet, or lowers it right after.
+    void jobWaitedFor(Context& ctx) {
+        sys_->waitedFor(job_);
+        ctx.setTimerIn(kTimerWaited, kWaitedAgainMs);
     }
 
     // The next step for the launch that waits.
@@ -326,8 +341,11 @@ class PortsImageModule : public Module {
         std::string parked;
         job.parked = readFile(ctx.path(launch::kParkedJson), &parked) && portsParked(parked);
         const std::string id = d.id;
+        const bool parkedPort = job.parked;
         Context* c = &ctx;
-        job_ = sys_->startJob(job, [this, c, goal, id](Result r) { jobEnded(*c, goal, id, r); });
+        job_ = sys_->startJob(job, [this, c, goal, id, parkedPort](Result r) {
+            jobEnded(*c, goal, id, r, parkedPort && r == Result::Folder);
+        });
         if (job_ <= 0) {
             job_ = 0;
             ctx.log("the job for the ports' image could not start");
@@ -339,15 +357,17 @@ class PortsImageModule : public Module {
         ctx.log(std::string("ports' image, ") + toString(goal) + ": " + id);
     }
 
-    void jobEnded(Context& ctx, Goal goal, const std::string& id, Result r) {
+    // later: it only waits for a parked port to end, and the next start tries again.
+    void jobEnded(Context& ctx, Goal goal, const std::string& id, Result r, bool later) {
         job_ = 0;
         jobDrive_.clear();
         ctx.cancelTimer(kTimerJob);
+        ctx.cancelTimer(kTimerWaited);
         // What is mounted decides: a job that was stopped may have come so far, or have unmounted it.
         const std::string drive = driveOfImage(sys_->mountedImage());
         setMounted(ctx, drive.empty() ? "" : drive.substr(drive.rfind('/') + 1));
         ctx.log(std::string("ports' image, ") + toString(goal) + ": " + toString(r) + " (" + kLogFile + ")");
-        if (r != Result::Mounted) left_.insert(id);   // not again by itself while the drive stays
+        if (r != Result::Mounted && !later) left_.insert(id);   // not again by itself while the drive stays
         if (waiting_ && goal == Goal::Attach) {
             prepare(ctx);
         } else if (waiting_) {
@@ -389,7 +409,7 @@ class PortsImageModule : public Module {
     std::vector<Drive> drives_;
     std::string emuCard_;
     std::string mountedOn_;       // the drive's id; "" for the plain folder
-    std::set<std::string> left_;  // drives whose image did not mount by itself
+    std::set<std::string> left_;  // drives whose image did not mount by itself, or could not be made
     bool firstFrame_ = false;
     pid_t job_ = 0;
     std::string jobDrive_;

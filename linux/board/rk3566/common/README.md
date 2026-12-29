@@ -41,10 +41,18 @@ to use (decision 18; Phase 0 measures it). When the BL31 offers no system
 suspend, the kernel lists no `deep`, the write is refused and `s2idle` stays.
 Nothing is needed after resume yet (`sleep-post`).
 
-The ARC-D and ARC-S sleep in `s2idle` (`power.mem_sleep` in their device files,
-CU-ARCD-SLEEP-1). The first ARC-D froze on its way into a sleep because the USB
-2.0 hosts' PHY clock went off under them; kernel patch 0107 names it
-(CU-ARCD-SLEEP-2). `deep` has not been tried on it since.
+The radios need no step of their own (read in the 7.3.5 sources). mac80211 stops
+the Wi-Fi chip at every suspend, and rtw88 then turns its power off, whether or
+not `wlan0` is down: keep rtw88 loaded. The Bluetooth half (`realtek,rtl8723bs-bt`
+in `hci_h5`) is switched off by its enable pin and set up again at the resume.
+
+The ARC-D sleeps in `deep` and the ARC-S in `s2idle` (`power.mem_sleep` in their
+device files; CU-ARCD-SLEEP-15). No ARC has been seen to wake from `deep` yet:
+the first ARC-D froze on its way into a sleep because the USB 2.0 hosts' PHY
+clock went off under them, and kernel patch 0107, which names that clock
+(CU-ARCD-SLEEP-2), came after its only try. A `deep` that does not wake costs
+one held Power: the next start is in `s2idle` and says so. The word `s2idle` in
+the ARC-D's file is the way back for a build.
 `thimsy-sleep-test` on a test card checks a device: `thimsy-sleep-test` alone runs
 the parts of a suspend one after the other (tasks, devices, platform, then a
 real `s2idle`), three rounds each, with the screen on, an RTC alarm that ends
@@ -56,17 +64,15 @@ host controllers out first; `-n 20` does twenty rounds; `deep` is tried only
 when named, and `deep-devices`, `deep-platform`, `deep-processors` and `deep-core`
 go into it a step at a time without BL31's own sleep. `thimsy-sleep-test facts`
 reads what must be right first. The steps for the first deep on an ARC-D are in
-docs/linux/TEST-PLAN.md (DEEPSLEEP). A deep sleep that does not wake sends the
-device back to `s2idle` at its next start (CU-ARCD-SLEEP-12). The freeze above came with the CPU and the GPU at full speed, so set
-both governors to `performance` first.
+docs/linux/TEST-PLAN.md (DEEPSLEEP). The freeze above came with the CPU and the
+GPU at full speed, so set both governors to `performance` first.
 
 Under its Android, the RK817's register 0xf4 reads 0x18
 (the sleep pin's function is reset, its polarity low); mainline's rk8xx suspend
 sets the function and never the polarity, so `deep` may leave the PMIC asleep (a
 guess: other RK3566 handhelds are reported to sleep with mainline's code).
-To try it on a test card: `thimsy-prop set
-persist.thimsy.power.mem_sleep deep`, sleep once, and read `/storage/.bootlog`
-after the next start. Test cards also have `linux-dev.fragment` (the kernel's sleep debugging, and each sound device's
+On a test card `thimsy-prop set persist.thimsy.power.mem_sleep s2idle` (or `deep`)
+chooses the mode without a new image, from the next sleep on. Test cards also have `linux-dev.fragment` (the kernel's sleep debugging, and each sound device's
 set-up in `/proc/asound`, which `S00devlog` keeps in `sound.txt`).
 
 The pieces (catch-up package DEEPSLEEP, item Y-1c; written, uncompiled, not

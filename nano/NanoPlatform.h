@@ -251,6 +251,19 @@ class Volumes {
     // The microSD card: the first removable volume Nano can write to (/storage/<id>), the slot's
     // before a USB drive's; "" when there is none (NanoMenu::sdCardRoot).
     virtual std::string cardRoot() = 0;
+    // The card the emulators keep their files on (CU-CARD-FILES): one rule for the launcher, the BIOS
+    // installer and Joey64's start script.
+    struct EmulatorCard {
+        std::string path;        // "" for none
+        bool onItsWay = false;   // a drive may still come in, which this answer may change: worth a short wait
+        bool readOnly = false;   // no card, though one is in that nothing can be written to
+    };
+    // The card in use, unless the platform knows better (Linux: the boot card's games drive first).
+    virtual EmulatorCard emulatorCard() {
+        EmulatorCard c;
+        c.path = cardRoot();
+        return c;
+    }
     // The volume at storagePath (/storage/<id>) is the microSD slot's (an MMC disk), not a USB
     // drive's (NanoSdMove.cpp's sdIsSlot).
     virtual bool isSlot(const std::string& storagePath) = 0;
@@ -904,6 +917,11 @@ enum class Cap {
     // The device has Bluetooth (off still counts): the menus' Bluetooth device screens. The firmware: every
     // device has it. Linux: ro.thimsy.device.bluetooth, as the Bluetooth switch (bluetooth_on).
     Bluetooth,
+    // The user decides whether the emulators' files are on the card: Move Emulator Files to microSD, Keep
+    // Emulator Files on microSD and the setup's row. The firmware: Android's emulators keep them in their own
+    // folders until then. Linux: never; saves are on the games drive or a card by themselves
+    // (Launcher's settleCardFiles, DECISIONS.md CU-CARD-FILES).
+    EmulatorFilesMove,
     Count                // not a capability: how many there are
 };
 

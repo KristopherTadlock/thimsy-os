@@ -80,6 +80,11 @@ std::string withoutDeep(const std::string& offered, const std::string& preferred
     return chooseMemSleep(offered, preferred) == "deep" ? "s2idle" : preferred;
 }
 
+AfterRefusal afterRefusal(int refused, Ms since, bool deep) {
+    if (refused >= kSuspendTries || since >= kSuspendGiveUpMs) return AfterRefusal::GiveUp;
+    return deep && refused == kSuspendTries - 1 ? AfterRefusal::TryS2idle : AfterRefusal::TryAgain;
+}
+
 std::string chooseState(const std::string& offered) {
     if (offers(offered, "mem")) return "mem";
     if (offers(offered, "freeze")) return "freeze";
@@ -93,6 +98,7 @@ SleepPlan planSleep(const SleepContext& ctx) {
         list->push_back(Ranked{rank, INT_MIN, std::move(s)});
     };
     add(&sleep, kPowerState, prop("sys.thimsy.power.state", "sleeping"));
+    if (ctx.hasBacklight) add(&sleep, kBacklight, Step(StepKind::BacklightOff));
     if (ctx.gamePgid > 0) {
         Step s(StepKind::SignalGroup);
         s.pgid = ctx.gamePgid;
@@ -100,7 +106,6 @@ SleepPlan planSleep(const SleepContext& ctx) {
         add(&sleep, kStopGame, s);
     }
     if (ctx.wifiRunning) add(&sleep, kWifi, Step(StepKind::Script, "D30net", "stop"));
-    if (ctx.hasBacklight) add(&sleep, kBacklight, Step(StepKind::BacklightOff));
     add(&sleep, kSync, Step(StepKind::Sync));
     if (ctx.hasFamilyHook) add(&sleep, kFamilyHook, Step(StepKind::Hook, "", "sleep-pre"));
     std::string mode = chooseMemSleep(ctx.memSleepOffered, ctx.preferredMemSleep);
@@ -129,13 +134,13 @@ SleepPlan planSleep(const SleepContext& ctx) {
 DozePlan planDoze(const SleepContext& ctx) {
     DozePlan d;
     d.doze.push_back(prop("sys.thimsy.power.state", "sleeping"));
+    if (ctx.hasBacklight) d.doze.push_back(Step(StepKind::BacklightOff));
     if (ctx.gamePgid > 0) {
         Step s(StepKind::SignalGroup);
         s.pgid = ctx.gamePgid;
         s.signal = SIGSTOP;
         d.doze.push_back(s);
     }
-    if (ctx.hasBacklight) d.doze.push_back(Step(StepKind::BacklightOff));
 
     if (ctx.hasBacklight) d.wake.push_back(Step(StepKind::BacklightRestore));
     if (ctx.gamePgid > 0) {
@@ -178,10 +183,7 @@ SleepPlan planScreenOff(const SleepContext& ctx) {
             if (!ctx.hookSavesPower) continue;
             s.value = "perf-powersave";
         }
-        // Right after the power state. Before a suspend the screen waits for Wi-Fi to stop, about 2 s; a
-        // second, impatient tap in that time would wake a device that hears every tap.
-        const bool off = s.kind == StepKind::BacklightOff && !held.empty();
-        held.insert(off ? held.begin() + 1 : held.end(), std::move(s));
+        held.push_back(std::move(s));
     }
     p.sleep = std::move(held);
     return p;
