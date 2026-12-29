@@ -31707,10 +31707,10 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..801661d12f3
+index 00000000000..634d16cf4b8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
-@@ -0,0 +1,798 @@
+@@ -0,0 +1,799 @@
 +#!/usr/bin/env python3
 +"""Consistency check for Nano's translation files (ps3xmb/i18n/*.json).
 +
@@ -32198,6 +32198,7 @@ index 00000000000..801661d12f3
 +    ('NanoMenuShares.cpp', 'This system cannot connect to '),         # an image with shares has all four types
 +    ('NanoFileJob.cpp', 'Thimsy OS is moving files here.'),           # in a file, for a computer
 +    # Notes for the log.
++    ('platform/linux/lazy/LazyLib.cpp', ''),            # what does not work without a library
 +    ('NanoArcadeRemap.cpp', ''),
 +    ('NanoDolphinWii.cpp', 'Wii Remote 1 had '),
 +    ('NanoDsLayout.cpp', "Azahar's Cycle Layout"),
