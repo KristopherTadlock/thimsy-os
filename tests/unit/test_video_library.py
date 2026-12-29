@@ -21,7 +21,8 @@ class LibraryVersion(unittest.TestCase):
 
     def test_a_save_keeps_the_version_the_list_was_read_by(self):
         save = self.body("saveVideoConfig")
-        self.assertIn('root.set("version") = njson::Value::makeNumber(mVideoCfgVersion);', save)
+        self.assertIn("VideoLibrary{mVideoCfgVersion, ", save)
+        self.assertIn('root.set("version") = njson::Value::makeNumber(lib.version);', self.text)
         self.assertNotIn("kVideoMetaVersion", save)
 
     def test_only_a_finished_scan_raises_it(self):

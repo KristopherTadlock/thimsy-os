@@ -76,6 +76,8 @@ public:
     // never redirected, so a port left set cannot make the core read
     // another player's pad. One runner runs at a time.
     void setCurrentPort(int port) { mInput.setWritePort(port); }
+    // Every port's controls let go, before they are read from the devices (NanoMenu::quickResumeReadInput).
+    void releaseInput() { mInput.releaseAll(); }
 
     // retro_set_controller_port_device for the ports whose type is not the RetroPad default
     // (section 15.2). Call before init(): init() then reads RetroArch's remap chain (config file

@@ -1,0 +1,200 @@
+/*
+ * Copyright (C) 2026 The Thimsy OS Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+// NanoEsdeArt.h: which of the theme engine's pictures stay in graphics memory, and the size of one that is
+// drawn at a changing size.
+
+#include "NanoEsdeArt.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <set>
+#include <string>
+#include <vector>
+
+using android::esdeart::fit;
+using android::esdeart::restingScale;
+using android::esdeart::standsInBetter;
+using android::esdeart::Use;
+
+namespace {
+
+constexpr size_t kScreen = 1024u * 768u * 4u;
+
+std::string background(int system) { return "/themes/t/" + std::to_string(system) + "/bg.webp"; }
+
+// A frame that draws these pictures, making the ones that are not there. Returns how many it made.
+int draw(Use* use, std::set<std::string>* have, const std::vector<std::string>& keys, size_t bytes) {
+    use->frame();
+    for (const std::string& k : use->over()) have->erase(k);
+    int made = 0;
+    for (const std::string& k : keys) {
+        if (have->insert(k).second) { use->made(k, bytes); made++; }
+        use->drawn(k);
+    }
+    return made;
+}
+
+}  // namespace
+
+TEST(EsdeArtUse, AHundredBackgroundsScrolledThroughStayUnderTheLimit) {
+    Use use;
+    std::set<std::string> have;
+    size_t most = 0;
+    for (int s = 0; s < 100; s++) {
+        draw(&use, &have, {background(s)}, kScreen);
+        most = std::max(most, use.bytes());
+        EXPECT_EQ(have.size() * kScreen, use.bytes());
+    }
+    EXPECT_LE(most, Use::kMaxBytes + kScreen);   // the one just made
+    EXPECT_EQ(0, draw(&use, &have, {background(99)}, kScreen));
+    EXPECT_EQ(0, draw(&use, &have, {background(95)}, kScreen));   // the last ones seen are still there
+    EXPECT_EQ(1, draw(&use, &have, {background(0)}, kScreen));
+}
+
+TEST(EsdeArtUse, AScreenThatNeedsMoreThanTheLimitKeepsAllItDraws) {
+    Use use;
+    std::set<std::string> have;
+    std::vector<std::string> screen;
+    for (int i = 0; i < 60; i++) screen.push_back(background(i));   // 180 MB
+    EXPECT_EQ(60, draw(&use, &have, screen, kScreen));
+    for (int f = 0; f < 10; f++) EXPECT_EQ(0, draw(&use, &have, screen, kScreen));
+    EXPECT_EQ(60u, have.size());
+}
+
+TEST(EsdeArtUse, NothingGoesWhileAMenuIsOpenOverSuchAScreen) {
+    Use use;
+    std::set<std::string> have;
+    std::vector<std::string> screen;
+    for (int i = 0; i < 60; i++) screen.push_back(background(i));
+    draw(&use, &have, screen, kScreen);
+    draw(&use, &have, screen, kScreen);
+    for (int f = 0; f < 10; f++) draw(&use, &have, {}, kScreen);   // the Quick Menu, the home not drawn
+    EXPECT_EQ(0, draw(&use, &have, screen, kScreen));
+}
+
+TEST(EsdeArtUse, OneDrawnInTheLastFrameOnlyStays) {
+    Use use;
+    use.made("last", Use::kMaxBytes);
+    use.frame();
+    use.made("now", kScreen);
+    EXPECT_TRUE(use.over().empty());
+    use.frame();
+    use.drawn("now");
+    use.made("next", kScreen);
+    EXPECT_EQ(std::vector<std::string>{"last"}, use.over());
+    EXPECT_EQ(2 * kScreen, use.bytes());
+}
+
+TEST(EsdeArtUse, AStepBackAndForthDecodesNoAnimationAgain) {
+    // A 64 MB animation for each system, over a full-screen background. Returns the animations made.
+    Use use;
+    std::set<std::string> have;
+    size_t most = 0;
+    auto visit = [&](int system) {
+        int decoded = 0;
+        for (int f = 0; f < 3; f++) {
+            use.frame();
+            for (const std::string& k : use.over()) have.erase(k);
+            const std::string anim = background(system) + " anim";
+            if (have.insert(background(system)).second) use.made(background(system), kScreen);
+            if (have.insert(anim).second) { use.made(anim, 64u << 20, true); decoded++; }
+            use.drawn(background(system));
+            use.drawn(anim);
+        }
+        most = std::max(most, use.bytes());
+        return decoded;
+    };
+    for (int s = 0; s < 3; s++) EXPECT_EQ(1, visit(s));
+    for (int i = 0; i < 5; i++) {
+        EXPECT_EQ(0, visit(1));
+        EXPECT_EQ(0, visit(2));
+    }
+    EXPECT_EQ(1, visit(0));   // two steps away: it went
+    EXPECT_EQ(2 * (64u << 20) + kScreen, most);
+}
+
+TEST(EsdeArtUse, PicturesGoBeforeAnAnimationDrawnLongerAgo) {
+    Use use;
+    use.made("anim 1", 8u << 20, true);
+    use.made("anim 2", 8u << 20, true);
+    use.frame();
+    use.made("cover", 60u << 20);
+    use.frame();
+    use.frame();
+    use.made("now", 60u << 20);
+    EXPECT_EQ(std::vector<std::string>{"cover"}, use.over());
+    EXPECT_EQ(76u << 20, use.bytes());
+}
+
+TEST(EsdeArtUse, APictureMadeAgainLargerCountsOnceAndAForgottenOneNot) {
+    Use use;
+    use.made("logo", 1000);
+    use.made("logo", 4000);
+    EXPECT_EQ(4000u, use.bytes());
+    use.made("cover", 500);
+    use.forget("logo");
+    use.forget("logo");
+    EXPECT_EQ(500u, use.bytes());
+    use.drawn("logo");   // not made: nothing to count
+    EXPECT_EQ(1u, use.size());
+    use.clear();
+    EXPECT_EQ(0u, use.bytes());
+}
+
+TEST(EsdeArtScale, ASlideMakesALogoAtTwoSizesOnly) {
+    std::set<int> sizes;
+    for (int i = 0; i <= 100; i++) {
+        const float ss = 1.0f + (1.2f - 1.0f) * ((float)i / 100.0f);   // a neighbour becoming the focused one
+        sizes.insert((int)(160.0f * restingScale(ss, 1.0f, 1.2f)));
+    }
+    EXPECT_EQ((std::set<int>{160, (int)(160.0f * 1.2f)}), sizes);
+}
+
+TEST(EsdeArtScale, AtRestItIsMadeAtTheSizeItIsDrawn) {
+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 1.2f));
+    EXPECT_EQ(1.2f, restingScale(1.2f, 1.0f, 1.2f));
+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 0.7f));   // a focused item smaller than the others
+    EXPECT_EQ(0.7f, restingScale(0.7f, 1.0f, 0.7f));
+    EXPECT_EQ(1.0f, restingScale(1.0f, 1.0f, 1.0f));
+}
+
+TEST(EsdeArtScale, NeverDrawnAtLessThanHalfItsSize) {
+    EXPECT_EQ(1.0f, restingScale(1.4f, 1.0f, 3.0f));
+    EXPECT_EQ(3.0f, restingScale(1.6f, 1.0f, 3.0f));
+}
+
+TEST(EsdeArtFit, KeepsTheShapeInTheBox) {
+    EXPECT_EQ(std::make_pair(100, 50), fit(200, 100, 100, 100));
+    EXPECT_EQ(std::make_pair(80, 40), fit(200, 100, 200, 40));
+    EXPECT_EQ(std::make_pair(240, 120), fit(200, 100, 240, 240));
+    EXPECT_EQ(std::make_pair(100, 1), fit(4000, 2, 100, 100));   // never nothing
+    EXPECT_EQ(std::make_pair(0, 0), fit(0, 0, 100, 100));
+}
+
+TEST(EsdeArtFit, TheSmallestLargeEnoughStandsInElseTheLargest) {
+    auto pick = [](const std::vector<int>& have, int want) {
+        int best = 0;
+        for (int w : have) if (standsInBetter(w, best, want)) best = w;
+        return best;
+    };
+    EXPECT_EQ(120, pick({80, 200, 120}, 100));
+    EXPECT_EQ(120, pick({120, 200, 80}, 100));
+    EXPECT_EQ(80, pick({40, 80, 60}, 100));
+    EXPECT_EQ(100, pick({200, 100}, 100));
+    EXPECT_EQ(0, pick({}, 100));
+}

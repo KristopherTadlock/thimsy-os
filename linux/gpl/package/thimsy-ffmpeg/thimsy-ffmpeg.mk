@@ -46,7 +46,10 @@ THIMSY_FFMPEG_CPE_ID_VENDOR = ffmpeg
 THIMSY_FFMPEG_CPE_ID_PRODUCT = ffmpeg
 # libudev: the v4l2request hwdevice finds its media device through libudev's
 # enumeration (libudev-zero on the image, which has no udev daemon).
-THIMSY_FFMPEG_DEPENDENCIES = host-pkgconf libdrm libudev
+# dav1d (BSD-2-Clause): AV1 video, which Android decodes on every device.
+# FFmpeg's own AV1 decoder is for hardware only. The image has dav1d anyway,
+# for libavif (img.fragment).
+THIMSY_FFMPEG_DEPENDENCIES = host-pkgconf dav1d libdrm libudev
 
 # The formats ES-DE media and the music player use (OA-24): mp4, mkv, webm,
 # avi and MPEG-TS video, mp3, aac, flac, ogg, opus and wav audio. Nano fetches
@@ -55,19 +58,20 @@ THIMSY_FFMPEG_DEPENDENCIES = host-pkgconf libdrm libudev
 # decoder (NanoAc3Ffmpeg.cpp, CU-MEDIA-CORE), where Android uses liba52; mp2 is
 # MPEG-TS and MPEG-PS broadcast audio.
 THIMSY_FFMPEG_DECODERS = \
-	h264 hevc vp8 vp9 mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 mpeg1video mpeg2video mjpeg \
+	h264 hevc vp8 vp9 libdav1d mpeg4 msmpeg4v1 msmpeg4v2 msmpeg4v3 mpeg1video mpeg2video mjpeg \
 	aac ac3 eac3 mp3 mp3float mp2 mp2float flac vorbis opus \
 	pcm_s16le pcm_s16be pcm_s24le pcm_s32le pcm_f32le pcm_u8 pcm_alaw pcm_mulaw
 THIMSY_FFMPEG_DEMUXERS = mov matroska avi mpegts mpegps ogg flac mp3 aac wav
 THIMSY_FFMPEG_PARSERS = \
-	h264 hevc vp8 vp9 mpeg4video mpegvideo mpegaudio aac ac3 flac vorbis opus mjpeg
+	h264 hevc vp8 vp9 av1 mpeg4video mpegvideo mpegaudio aac ac3 flac vorbis opus mjpeg
 # Nano's extractor gives H.264 and HEVC samples in Annex B, as Android's does
 # (compat/src/ndk_media_ffmpeg.cpp): MP4 and Matroska store them length-prefixed.
 # --disable-everything leaves every bitstream filter out, so these are named.
 THIMSY_FFMPEG_BSFS = h264_mp4toannexb hevc_mp4toannexb
 # The request-API hwaccels for every codec a Rockchip stateless decoder has:
 # RK3566's Hantro does MPEG-2, H.264 and VP8; its VDPU346 (not in mainline yet)
-# HEVC, H.264 and VP9. AV1 is left out: no RK3566 block decodes it.
+# HEVC, H.264 and VP9. AV1's is left out: no RK3566 block decodes it, so dav1d
+# does it on the CPU.
 THIMSY_FFMPEG_HWACCELS = \
 	h264_v4l2request hevc_v4l2request vp8_v4l2request vp9_v4l2request mpeg2_v4l2request
 
@@ -92,6 +96,7 @@ THIMSY_FFMPEG_CONF_OPTS = \
 	--enable-runtime-cpudetect \
 	--disable-symver \
 	--enable-neon \
+	--enable-libdav1d \
 	--enable-libdrm \
 	--enable-libudev \
 	--enable-v4l2-request \

@@ -52,6 +52,7 @@ struct Reply {
     int64_t streamBytes = 0;
     std::string block;
     int blockDelayMs = 1;     // between two blocks
+    bool drop = false;        // closes the connection without a word, as when the network goes
 };
 
 // path (the request target, query included) and the request head -> the answer.
@@ -159,6 +160,7 @@ class RouteServer {
             heads_[target] = req;
         }
         const Reply r = handler_(target, req);
+        if (r.drop) return;
         std::string head = r.statusLine.empty()
                 ? "HTTP/1.1 " + std::to_string(r.code) + " " + r.reason + "\r\n"
                 : r.statusLine + "\r\n";

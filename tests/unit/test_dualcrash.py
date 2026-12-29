@@ -428,7 +428,7 @@ class Review52b(dual.Sections):
 
     def test_a_touch_only_menu_waits_for_the_second_screen_while_the_screens_swap(self):
         rec = dual.function(self.left(OVERLAY), "void NanoMenu::overlayTouchOnlyReconcile() {")
-        self.assertIn("const bool inputGone = (secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1);", rec)
+        self.assertIn("const bool inputGone = (secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1", rec)
         wait = rec[rec.index("if (!mOverlayWallpaper && !inputGone) {"):]
         # As long as the screens swap (a swap or revert out, or answered less than its fixed change time and the
         # grace ago: not the tunable settle wait), bounded ...

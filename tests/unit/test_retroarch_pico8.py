@@ -20,9 +20,9 @@ class RetroArchPico8(unittest.TestCase):
                 (rule,) = self.rules(name)
                 self.assertEqual(rule["file"], file)
                 self.assertEqual(rule["format"], "retroarch_cfg")
-                self.assertEqual(rule["mode"], "onceIfDefault")
+                # "once", not "onceIfDefault": that is a controller rule, skipped with Controller Enable off.
+                self.assertEqual(rule["mode"], "once")
                 self.assertIs(rule["always"], True)
-                self.assertEqual(rule["defaults"][KEY], ["true"])
                 self.assertEqual(rule["values"][KEY], "false")
 
     def test_a_new_linux_config_has_it(self):

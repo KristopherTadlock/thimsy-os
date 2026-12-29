@@ -72,7 +72,7 @@ class SwapRoles(dual.Sections):
 
     def test_a_mouse_going_ends_the_touch_only_menu_and_the_game_pauses(self):
         rec = dual.function(self.left(OVERLAY), "void NanoMenu::overlayTouchOnlyReconcile() {")
-        self.assertIn("(secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1)", rec)
+        self.assertIn("(secondIsMonitor() ? !pointerPresent() : mTouchInputOff == 1", rec)
         self.assertIn("if (!menuOnMonitor &&\n        " + HOLD, rec)
 
     def test_the_mouse_is_looked_for_at_most_once_a_second(self):

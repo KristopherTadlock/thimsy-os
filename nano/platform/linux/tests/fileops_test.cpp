@@ -121,6 +121,19 @@ TEST(FileOps, MoveTo) {
     EXPECT_FALSE(fo::moveTo(d / "missing", d / "y"));
 }
 
+// Android's restorecon gets -D for these alone (platform/firmware/FileOps.cpp).
+TEST(FileOps, AnAppsPrivateDataIsToldFromSharedStorage) {
+    EXPECT_TRUE(fo::inAppData("/data/data/com.rfandango.haku_x/files/native/hdd"));
+    EXPECT_TRUE(fo::inAppData("/data/user/0/com.rfandango.haku_x/files"));
+    EXPECT_FALSE(fo::inAppData("/data/data/"));  // every app's: never as one
+    EXPECT_FALSE(fo::inAppData("/data/data"));
+    EXPECT_FALSE(fo::inAppData("/data/media/0/Android/data/org.vita3k.emulator/files"));
+    EXPECT_FALSE(fo::inAppData("/storage/emulated/0/ROMs"));
+    EXPECT_FALSE(fo::inAppData("/mnt/media_rw/1234-5678/emulator_config"));
+    EXPECT_FALSE(fo::inAppData("/data/system/nano_esde_themes/mini-es-de"));
+    EXPECT_FALSE(fo::inAppData(""));
+}
+
 TEST(FileOps, FixOwnershipChangesNothing) {
     ScratchDir d;
     ASSERT_TRUE(writeText(d / "f", "x"));

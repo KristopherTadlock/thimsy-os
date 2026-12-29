@@ -473,9 +473,10 @@ bool NanoMenu::promptKey(int type, int code, int value) {
     if (type == EV_REL) return code == REL_WHEEL;             // the pointer still moves
     if (mKeyReplaying) return true;                           // only real presses answer
     // A key pressed with the Anbernic button held is a chord (Disc Swap, Anbernic + a direction): the
-    // pop-up takes the key, and the Anbernic button's release opens nothing.
+    // pop-up takes the key, and the Anbernic button's release opens nothing. Not another player's key.
     if (mAnbernicArmed && ((type == EV_KEY && value == 1) ||
-                           (type == EV_ABS && (code == ABS_HAT0X || code == ABS_HAT0Y) && value != 0))) {
+                           (type == EV_ABS && (code == ABS_HAT0X || code == ABS_HAT0Y) && value != 0))
+        && fdHotkeys(mCurrentInputFd)) {
         mAnbernicArmed = false;
         mAnbernicHomeDownMs = 0;
     }

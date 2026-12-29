@@ -197,6 +197,9 @@ TEST(PadClass, CodeFamilies) {
     EXPECT_EQ(padCodesOf(node(0x2dc8, 0x301b, "hid-generic")), PadCodes::XInput);  // 8BitDo Ultimate 2C over Bluetooth
     EXPECT_EQ(padCodesOf(node(0x2dc8, 0x6101, "hid-generic")), PadCodes::NintendoPrint);  // 8BitDo SN30 Pro, D-input
     EXPECT_EQ(padCodesOf(node(0x0f0d, 0x00c1, "hid-generic")), PadCodes::DirectInput);    // HORIPAD S
+    EXPECT_EQ(padCodesOf(node(0x20d6, 0xa711, "hid-generic")), PadCodes::DirectInput);    // PowerA's wired Switch pad
+    EXPECT_EQ(padCodesOf(node(0x046d, 0xc219, "logitech")), PadCodes::DirectInput);       // Logitech F710 on D
+    EXPECT_EQ(padCodesOf(node(0x20bc, 0x5500, "betop")), PadCodes::XInput);               // GameSir G3w over USB
     EXPECT_EQ(padCodesOf(node(0x2dc8, 0x6006, "")), PadCodes::Standard);  // unknown: gamepad.rst
     // padd's own devices send by position, whatever pads are behind them: Nano and the image's programs read
     // gamepad.rst's family from the phys.

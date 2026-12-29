@@ -17,7 +17,8 @@
 //     next with EBUSY until vblank() lands it, RMFB removes a framebuffer that `fbs` holds,
 //     and GETRESOURCES lists `fbs` as the calling file's own;
 //   - a plane listed in `rotation` has that property, which SETCRTC leaves alone. An atomic commit needs
-//     the client cap and master; `keepsPrimary` is a driver that refuses to take a lit CRTC's primary off.
+//     the client cap and master; `keepsPrimary` is a driver that refuses to take a lit CRTC's primary off;
+//   - GETPLANE says which CRTC a plane in `planeCrtc` is on, SETPLANE without a framebuffer takes it off.
 #pragma once
 
 #include <drm/drm.h>
@@ -211,6 +212,18 @@ class FakeKms {
                 if (!pl) return err(ENOENT);
                 p->possible_crtcs = pl->possibleCrtcs;
                 p->count_format_types = 0;
+                const auto on = planeCrtc.find(pl->id);
+                p->crtc_id = on == planeCrtc.end() ? 0 : on->second;
+                p->fb_id = on == planeCrtc.end() ? 0 : 1;
+                return 0;
+            }
+            case DRM_IOCTL_MODE_SETPLANE: {   // off is all kms.h sends
+                auto* p = static_cast<struct drm_mode_set_plane*>(arg);
+                if (!master) return err(EACCES);
+                if (!findPlane(p->plane_id)) return err(ENOENT);
+                if (p->fb_id != 0) return err(EINVAL);
+                planeCrtc.erase(p->plane_id);
+                kmsCalls.push_back("plane " + std::to_string(p->plane_id) + " off");
                 return 0;
             }
             case DRM_IOCTL_MODE_OBJ_GETPROPERTIES: {

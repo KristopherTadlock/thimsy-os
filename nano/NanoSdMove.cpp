@@ -381,7 +381,8 @@ int runArgv(const std::vector<std::string>& args, std::string* out, int timeoutM
 
 // Gives `path` (and everything under it, with recursive) the SELinux label of where it now is, as
 // nano-144's restorecon calls did, through the platform's FileOps (OA-4; W39-SYNC035B): Android runs
-// /system/bin/restorecon [-R] with the same timeout; Linux has no labels and does nothing.
+// /system/bin/restorecon [-R] (-RD in an app's private data) with the same timeout; Linux has no
+// labels and does nothing.
 static void sdRelabel(const std::string& path, bool recursive, int timeoutMs) {
     nanoseam::fileops::Options o;
     o.timeoutMs = timeoutMs;
@@ -1498,15 +1499,15 @@ static void hakuxRecover() {
 // An earlier build's move that stopped part way left native.nanomove (the folder as it was, on
 // internal storage). No `native` at all: it is put back as the folder. A real `native` beside it: each
 // internal-only child (the hard disk) that the folder lacks is moved back in from it. Nothing is
-// deleted or copied over; what is left in it stays for the owner.
-static void hakuxRestoreLeftover(const emusync::InternalOnly& t) {
+// deleted or copied over; what is left in it stays for the owner. What needs its label: *relabel.
+static void hakuxRestoreLeftover(const emusync::InternalOnly& t, std::vector<std::string>* relabel) {
     const std::string aside = std::string(kHakuxNative) + ".nanomove";
     struct stat st;
     if (lstat(aside.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) return;
     if (lstat(kHakuxNative, &st) != 0) {
         if (rename(aside.c_str(), kHakuxNative) == 0) {
             ALOGW("sdmove: hakuX's folder left by an earlier move was put back");
-            sdRelabel(kHakuxNative, true, 120000);
+            relabel->push_back(kHakuxNative);
         }
         return;
     }
@@ -1524,16 +1525,38 @@ static void hakuxRestoreLeftover(const emusync::InternalOnly& t) {
         if (lstat(into.c_str(), &st) == 0) continue;   // hakuX made its own: the old one stays where it is
         if (rename((aside + "/" + n).c_str(), into.c_str()) == 0) {
             ALOGW("sdmove: hakuX's %s left by an earlier move was put back", n.c_str());
-            sdRelabel(into, true, 120000);
+            relabel->push_back(into);
         }
     }
 }
 
+// The folder p itself and what is directly in it have the label `want` (len bytes). Not the whole tree:
+// this is asked at every look, and hakuX's C: holds thousands of files.
+static bool hakuxLabelled(const std::string& p, const char* want, ssize_t len) {
+    const auto same = [want, len](const std::string& f) {
+        char have[256] = {};
+        const ssize_t n = lgetxattr(f.c_str(), "security.selinux", have, sizeof have - 1);
+        return n == len && memcmp(want, have, (size_t)len) == 0;
+    };
+    if (!same(p)) return false;
+    bool ok = true;
+    if (DIR* d = opendir(p.c_str())) {
+        while (dirent* e = readdir(d)) {
+            const std::string n = e->d_name;
+            if (n == "." || n == "..") continue;
+            if (!same(p + "/" + n)) { ok = false; break; }
+        }
+        closedir(d);
+    }
+    return ok;
+}
+
 // A real `native` whose internal-only folder (hdd) is not labelled as `native` is: a stop between
-// hakuxFinish's rename and its restorecon left it so, and hakuX could not open its disk. Labelled now.
-static void hakuxRelabel(const emusync::InternalOnly& t) {
+// hakuxFinish's rename and its restorecon left it so, or an earlier build, whose restorecon labelled
+// the folder and nothing in it. hakuX could not open its disk where SELinux enforces. Added to *relabel.
+static void hakuxRelabel(const emusync::InternalOnly& t, std::vector<std::string>* relabel) {
     struct stat st;
-    char want[256] = {}, have[256] = {};
+    char want[256] = {};
     if (lstat(kHakuxNative, &st) != 0 || !S_ISDIR(st.st_mode)) return;
     const ssize_t wn = lgetxattr(kHakuxNative, "security.selinux", want, sizeof want - 1);
     if (wn <= 0) return;
@@ -1548,11 +1571,23 @@ static void hakuxRelabel(const emusync::InternalOnly& t) {
     for (const auto& n : kids) {
         const std::string p = std::string(kHakuxNative) + "/" + n;
         if (lstat(p.c_str(), &st) != 0 || !S_ISDIR(st.st_mode)) continue;
-        const ssize_t hn = lgetxattr(p.c_str(), "security.selinux", have, sizeof have - 1);
-        if (hn == wn && memcmp(want, have, (size_t)wn) == 0) continue;
-        ALOGW("sdmove: hakuX's %s was not labelled as its folder (a move stopped part way); labelled now", n.c_str());
-        sdRelabel(p, true, 120000);
+        if (hakuxLabelled(p, want, wn) || std::find(relabel->begin(), relabel->end(), p) != relabel->end()) continue;
+        ALOGW("sdmove: hakuX's %s was not labelled as its folder; labelled now", n.c_str());
+        relabel->push_back(p);
     }
+}
+
+// Labels the trees on a thread of its own: a hard disk holds thousands of files and emuMoveStart runs on
+// the render thread (Nano's 8 s watchdog). Only labels change, so nothing waits for it. While an earlier
+// one still runs nothing is started; the next look finds what is left (hakuxRelabel).
+static void hakuxRelabelAside(std::vector<std::string> paths) {
+    static std::atomic<bool> sBusy{false};
+    if (paths.empty() || sBusy.exchange(true)) return;
+    std::thread([paths = std::move(paths)]() {
+        nanoThreadNormalPriority();
+        for (const auto& p : paths) sdRelabel(p, true, 120000);
+        sBusy = false;
+    }).detach();
 }
 
 // Both folders hold the same names, and every file the same size (the copy engine checked each
@@ -2352,8 +2387,12 @@ void NanoMenu::emuMoveStart() {
         const emusync::InternalOnly* split = emusync::internalOnlyFor(kHakuxPkg);
         const std::string cardNative = card + "/hakux/native";
         hakuxRecover();
-        if (split) hakuxRestoreLeftover(*split);
-        if (split) hakuxRelabel(*split);
+        if (split) {
+            std::vector<std::string> relabel;
+            hakuxRestoreLeftover(*split, &relabel);
+            hakuxRelabel(*split, &relabel);
+            hakuxRelabelAside(std::move(relabel));
+        }
         // hakuX never started (no `native` yet) and the card holds a hard disk: `native` is first made
         // the old whole-folder link to the card's folder (as test 50 made it), so the copy below is the
         // migration (hakuxhdd-2: the disk copied in, then the link swapped for a real folder). A copy
@@ -3481,10 +3520,20 @@ bool NanoMenu::overlayLaunchWaits(const std::string& pkg, bool game) {
     return dockArrangeWaiting();
 }
 
-// A microSD card's removable volume is there, before it mounts; a USB drive on the dock, with the card
-// out, is no reason to wait (review44 round 1: every launch waited the full 15 s). The firmware reads
-// vold's public:<major>,<minor> nodes, Linux the session's volumes.json (nanoplat::Volumes::
-// slotVolumePresent; W37-storage).
+// Why an app opened on a screen of its own (startAppOnScreen) must not start now, as overlayLaunchCommand
+// holds a launch: the English text to show, nullptr when it may start. Only said, never queued.
+const char* NanoMenu::appStartHeld(const std::string& pkg) {
+    if (biosWorkerBusy()) return "A BIOS install is running. Try again when it finishes.";
+    if (!overlayLaunchWaits(pkg, false)) return nullptr;
+    if (mFileJobKind == 4 || emuSdAdopting() || emuMoveRunning())
+        return "Emulator files are moving to the microSD card. Try again when it finishes.";
+    return "Please wait...";   // the card mounting, or the screens being arranged: seconds
+}
+
+// A microSD card's removable volume is there and not mounted yet; a USB drive on the dock, with the card
+// out, is no reason to wait (review44 round 1: every launch waited the full 15 s), nor is another card
+// that is mounted already. The firmware reads vold's public:<major>,<minor> nodes, Linux the session's
+// volumes.json (nanoplat::Volumes::slotVolumePresent; W37-storage).
 static bool sdSlotVolumeThere() {
     return nanoplat::get().volumes->slotVolumePresent();
 }
@@ -3515,7 +3564,9 @@ bool NanoMenu::emuCardWaiting() const {
         ready = raw && (isDir("/storage/" + card + "/emulator_config")
                         || (isDir("/storage/" + card)
                             && !isDir(nanoplat::get().volumes->rawRoot(card) + "/emulator_config")));
-        if (!ready) expected = sdSlotVolumeThere();   // no microSD card in: nothing to wait for
+        // Its own mount is there and /storage follows, or a card is on its way that may be this one;
+        // else (no microSD card in, or only another one) there is nothing to wait for.
+        if (!ready) expected = raw || sdSlotVolumeThere();
     }
     const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());
     if (!waits && mEmuCardWait.timedOut() && !mEmuCardWaitLogged) {
@@ -3622,19 +3673,61 @@ std::string NanoMenu::emuSdSlotCard() {
 // other, each under the provisioning lock (SeedlessDS's rules once more when the profile moved its
 // screens or put them back: its L3 and R3 depend on it). A kept app may still be running (a process list can miss
 // one named otherwise): its hotkey files are left to the background run. Every launch path of both
-// homes calls this.
-void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg) {
+// homes calls this; an app opened on a screen of its own comes here through startAppOnScreen (beside):
+// it starts no game, so the profile takes none (the launched game is the other screen's), and one that
+// runs already is only brought there, so it is not stopped for what the card has.
+void NanoMenu::emuSettingsSyncLaunch(const std::string& pkg, bool beside) {
     if (pkg.empty()) return;
+    const bool kept = backgroundHas(pkg);   // before the waits: the home may be gone after them (panelLaunch)
     // owner54-7: not while Nano is installing this app's image build (pm freezes it; the launch would fail).
     nanoseam::apps::waitWhileAppRefreshes(pkg);
     const std::string card = emuSdMode() ? emuSdSlotCard() : std::string();
-    if (!card.empty()) {
+    if (!card.empty() && !(beside && sdPkgRunning(pkg))) {
         char v[PROPERTY_VALUE_MAX] = {};
         property_get(kEmuSdCardProp, v, "");
         if (card.substr(card.find_last_of('/') + 1) == v) emuSettingsSync(card, pkg, true, false);
     }
-    nanohotkeys::provisionBeforeLaunch(pkg, backgroundHas(pkg));
-    nanodsl::beforeLaunch(pkg);
+    nanohotkeys::provisionBeforeLaunch(pkg, kept);
+    nanodsl::beforeLaunch(pkg, !beside);
+}
+
+// The one start of an app on a screen of its own, past overlayLaunchCommand and the home's hand-off: the
+// Control Center's three (ccLaunchBottomApp) and the second screen's (panelLaunch). What every launch does
+// first (emuSettingsSyncLaunch), then the start; stopPkg, the app it replaces, stops only then, so its
+// screen is empty no longer than before. display < 0: the default display (a dual-stack app). wanted, when
+// given, is asked once, right before the start: false starts nothing. On a worker thread only: this can take
+// seconds. Nothing of the menu's is used after the preparation but what wanted uses.
+void NanoMenu::startAppOnScreen(const std::string& stopPkg, const std::string& pkg, int display,
+                                const std::function<bool()>& wanted) {
+    nanoThreadNormalPriority();   // not the render thread's real-time priority, nor its children's
+    emuSettingsSyncLaunch(pkg, true);
+    // Thimsy's Wii Remote layouts too, as the overlay's launch of Dolphin by itself has them.
+    if (pkg == kDolphinPkg && !sdPkgRunning(pkg)) nanohotkeys::dolphinWiiBeforeLaunch();
+    if (wanted && !wanted()) {
+        ALOGI("NanoMenu: %s is not started from here: closed, replaced or started meanwhile", pkg.c_str());
+        return;
+    }
+    if (display < 0) nanoseam::apps::launchReplacing(stopPkg, pkg);
+    else nanoseam::apps::launchOnDisplay(stopPkg, pkg, display);
+}
+
+bool NanoMenu::panelStartWanted(uint32_t gen) const {
+    return mPanelAppGen.load(std::memory_order_acquire) == gen &&
+           mPanelAppGoneGen.load(std::memory_order_acquire) != gen;
+}
+
+// The home leaves for a game while the second screen's app is still being made ready (a lock can hold that
+// for seconds): the app starts now, as it is, or it would end with this process, never started. Its worker
+// starts nothing then. The token: ~NanoMenu waits a moment, so the start is on its way before the process ends.
+void NanoMenu::firePanelStart() {
+    const std::shared_ptr<PanelStart> start = std::move(mPanelStart);
+    mPanelStart.reset();
+    if (!start || !start->held.exchange(false) || !panelStartWanted(start->gen)) return;
+    ALOGI("NanoMenu: %s starts on the second screen now, the home is leaving", start->pkg.c_str());
+    std::thread([start, running = mWorkerExit.enter()] {
+        nanoThreadNormalPriority();
+        nanoseam::apps::launchOnDisplay("", start->pkg, start->display);
+    }).detach();
 }
 
 // A card new to this device (never synced here) that has emulator files while this device kept its
@@ -3726,6 +3819,13 @@ void NanoMenu::emuSdAdoptBegin(const std::string& card, bool appWins) {
     mEmuSdAdoptSynced = false;
     property_set(kEmuSdAppWinsProp, appWins ? cardId.c_str() : "");
     emuSettingsSyncAsync(card, appWins, true);
+}
+
+bool NanoMenu::emuSdAdopting() const {
+    if (mFileJobKind == 4 && (mSdMoveAdopt || !mEmuSdAdoptingId.empty())) return true;
+    if (!mEmuSdAdoptPending) return false;
+    if (mEmuSyncRunning.load() > 0) return true;
+    return !mEmuSdAdoptStalled && !property_get_bool("sys.gammaos.nano.app_launched", false);   // as emuSdTick
 }
 
 // At the home screen: a card new to this device is adopted, its settings first; the card adopted

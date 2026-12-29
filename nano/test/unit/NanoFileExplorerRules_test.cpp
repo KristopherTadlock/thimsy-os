@@ -44,6 +44,85 @@ TEST(FileExplorerRules, WhatIsOnADriveMayBeMovedAndDeleted) {
         EXPECT_FALSE(fexp::isDriveTop(p)) << p;
 }
 
+TEST(FileExplorerRules, TheDeleteQuestionNamesTheEmulatorsFolder) {
+    for (const char* p : {"/storage/emulated/0/Android", "/sdcard/Android", "/data/media/0/Android", "/storage/1234-ABCD/Android",
+                          "/mnt/shares/nas/ANDROID", "/storage/emulated/0/Android/data"})
+        EXPECT_TRUE(fexp::isAndroidFolder(p)) << p;
+    for (const char* p : {"/storage/emulated/0/Android/media", "/storage/emulated/0/ROMs/Android", "/storage/emulated/0/data",
+                          "/storage/emulated/0/Android Games", "/storage/emulated/0/Android/data/com.armsx2"})
+        EXPECT_FALSE(fexp::isAndroidFolder(p)) << p;
+}
+
+// Without internal storage's Android folder no game starts: deleted or moved away, it is there again.
+TEST(FileExplorerRules, TheAndroidFolderIsMadeAgain) {
+    TempDir t("fexp");
+    const std::string dir = t / "Android";
+    makeDir(dir);
+    ASSERT_EQ(0, ::chmod(dir.c_str(), 0770));
+    makeFile(dir + "/save");
+    const fexp::KeptFolder kept(dir.c_str());
+    ASSERT_EQ(0, ::rename(dir.c_str(), (t / "Android old").c_str()));
+    EXPECT_TRUE(kept.keep());
+    struct stat st;
+    ASSERT_EQ(0, ::lstat(dir.c_str(), &st));
+    EXPECT_TRUE(S_ISDIR(st.st_mode));
+    EXPECT_EQ(0770, (int)(st.st_mode & 07777));
+    EXPECT_NE(0, ::access((dir + "/save").c_str(), F_OK));
+    EXPECT_EQ(0, ::access((t / "Android old/save").c_str(), F_OK));
+}
+
+// The storage is not mounted yet: a folder made in its place would let games start without their files.
+TEST(FileExplorerRules, AFolderThatWasNotThereIsNotMade) {
+    TempDir t("fexp");
+    const std::string dir = t / "Android";
+    const fexp::KeptFolder kept(dir.c_str());
+    EXPECT_FALSE(kept.keep());
+    EXPECT_NE(0, ::access(dir.c_str(), F_OK));
+}
+
+TEST(FileExplorerRules, AFolderThatStayedKeepsItsFiles) {
+    TempDir t("fexp");
+    const std::string dir = t / "Android";
+    makeDir(dir);
+    makeFile(dir + "/save");
+    const fexp::KeptFolder kept(dir.c_str());
+    EXPECT_TRUE(kept.keep());
+    EXPECT_EQ(0, ::access((dir + "/save").c_str(), F_OK));
+}
+
+// A rename of 100 ms shows no window; a copy whose window opened just before its end is not a flash.
+TEST(FileExplorerRules, TheProgressWindowDoesNotFlash) {
+    EXPECT_FALSE(fexp::progressDue(5000, 5100));
+    EXPECT_TRUE(fexp::progressDue(5000, 6000));
+    EXPECT_FALSE(fexp::progressMayEnd(6000, 6050));
+    EXPECT_TRUE(fexp::progressMayEnd(6000, 7000));
+    EXPECT_TRUE(fexp::progressMayEnd(0, 100));   // none open: the result shows at once
+}
+
+// The window opens under a thumb that was scrolling the list: that press cancels no copy.
+TEST(FileExplorerRules, APressForTheListDoesNotCancel) {
+    EXPECT_FALSE(fexp::progressCloseMeant(true, 6000, 6100));
+    EXPECT_TRUE(fexp::progressCloseMeant(true, 6000, 8000));
+    EXPECT_TRUE(fexp::progressCloseMeant(true, 0, 100));   // an archive's, which the player opened
+}
+
+// Power held during a copy: Nano puts the window and the explorer away for the Power menu, and the copy goes on.
+TEST(FileExplorerRules, ThePowerMenuDoesNotCancel) {
+    EXPECT_FALSE(fexp::progressCloseMeant(false, 6000, 600000));
+    EXPECT_FALSE(fexp::progressCloseMeant(false, 0, 600000));
+}
+
+// Cancelled while thousands of originals are deleted on a share, or a copy there is taken back: that can take
+// minutes, and is not given up while it gets on. A server that is gone is, 30 s after the last sign of it.
+TEST(FileExplorerRules, ACancelledOperationIsGivenUpOnlyWhenItStandsStill) {
+    EXPECT_FALSE(fexp::cancelStuck(0, 1000, 900000));   // not cancelled
+    EXPECT_FALSE(fexp::cancelStuck(10000, 9000, 39000));
+    EXPECT_TRUE(fexp::cancelStuck(10000, 9000, 40000));
+    EXPECT_FALSE(fexp::cancelStuck(10000, 299000, 300000));
+    EXPECT_TRUE(fexp::cancelStuck(10000, 299000, 329000));
+    EXPECT_FALSE(fexp::cancelStuck(10000, 10050, 10040));   // the worker's clock is read later than ours
+}
+
 // The explorer's first screen: a Move there would put the file in memory and delete the original.
 TEST(FileExplorerRules, NothingIsPastedBesideTheDrives) {
     TempDir t("fexp");
@@ -158,6 +237,15 @@ TEST(FileExplorerRules, ADeleteOnAShareThatFailsSaysSo) {
     EXPECT_EQ(job.paths, tried);
     EXPECT_TRUE(job.done.load());
     EXPECT_FALSE(job.ok);
+    EXPECT_EQ((std::vector<std::string>{"a", "c"}), job.gone);   // the music player drops these and keeps b
+}
+
+TEST(FileExplorerRules, AFileThatIsGoneAlreadyIsDeleted) {
+    TempDir t("fexp");
+    makeFile(t / "there");
+    EXPECT_FALSE(fexp::goneAlready(t / "there"));
+    EXPECT_TRUE(fexp::goneAlready(t / "song.mp3"));
+    EXPECT_FALSE(fexp::goneAlready(t / "unmounted/song.mp3"));   // the share is not there
 }
 
 // A long delete that gets on is waited for; one whose files only fail, each after a wait, is not.

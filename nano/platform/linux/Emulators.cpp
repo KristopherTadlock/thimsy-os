@@ -220,6 +220,8 @@ class LinuxEmulators : public nanoplat::Emulators {
         return platformSystemsFor(defs(), facts_, root_);
     }
 
+    std::vector<nanoplat::OwnEmulator> ownEmulators() override { return ownEmulatorsFor(defs(), facts_, root_); }
+
     bool listsBrowsers() override { return true; }   // CU-BROWSER: from the definitions, below
     std::optional<std::vector<nanoplat::BrowserApp>> browsers() override {
         return browsersFor(defs(), facts_, root_);
@@ -537,6 +539,32 @@ std::vector<nanoplat::PlatformSystem> platformSystemsFor(const std::vector<emude
         for (const std::string& e : def.extensions) p.exts += (p.exts.empty() ? "" : ",") + e;
         p.gamelist = p.folder + "/gamelist.xml";   // thimsy-portmaster's gamelist-merge.py writes it
         out.push_back(std::move(p));
+    }
+    return out;
+}
+
+std::vector<nanoplat::OwnEmulator> ownEmulatorsFor(const std::vector<emudefs::Definition>& defs,
+                                                   const emudefs::DeviceFacts& facts, const std::string& root) {
+    std::vector<nanoplat::OwnEmulator> out;
+    for (const emudefs::Definition& def : defs) {
+        if (def.origin != emudefs::Origin::User || def.kind != emudefs::Kind::Standalone ||
+            !runnableHere(def, facts, root))
+            continue;
+        std::vector<std::string> systems = def.systems;
+        for (const emudefs::LinuxLaunch& e : def.launch)
+            if (e.id != "app") systems.insert(systems.end(), e.systems.begin(), e.systems.end());
+        std::set<std::string> listed;
+        for (const std::string& system : systems) {
+            if (!listed.insert(system).second) continue;
+            const std::vector<std::string>* exts = &def.extensions;
+            for (const emudefs::LinuxLaunch& e : def.launch) {
+                if (e.id == "app" || std::find(e.systems.begin(), e.systems.end(), system) == e.systems.end()) continue;
+                if (!e.extensions.empty()) exts = &e.extensions;
+                break;   // the entry that starts this system's games
+            }
+            out.push_back({def.name.empty() ? def.id : def.name, "emu:" + def.id, def.packages, system,
+                           emudefs::joinExtensions(*exts)});
+        }
     }
     return out;
 }

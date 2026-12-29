@@ -8,7 +8,10 @@ cd "$(dirname "$0")/.."
 log="$(mktemp)"
 trap 'rm -f "$log"' EXIT
 bash scripts/ci_archive_sources.sh work/archive-src
-nice -n 19 make -C nano/test/host -j"${THIMSY_CXX_JOBS:-1}" O="$HOME/.cache/thimsy/nano-archive" ARCHIVE_FUZZ_SECONDS=60 \
+# A build folder for each checkout, as in tests/run.sh cxx: make goes by time alone, and would take another checkout's
+# newer objects for this one's.
+key=$(printf '%s' "$PWD" | cksum | cut -d' ' -f1)
+nice -n 19 make -C nano/test/host -j"${THIMSY_CXX_JOBS:-1}" O="$HOME/.cache/thimsy/nano-archive-$key" ARCHIVE_FUZZ_SECONDS=60 \
   check-archive check-archive-rar check-archive-fuzz | tee "$log"
 if grep -q '^SKIP' "$log"; then
   echo "an archive suite was skipped" >&2

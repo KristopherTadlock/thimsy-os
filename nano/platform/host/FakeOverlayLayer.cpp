@@ -23,6 +23,8 @@
 #include <mutex>
 #include <string>
 
+#include <cutils/properties.h>
+
 #include "HostControl.h"
 
 // eglSwapBuffers by its ABI (EGLBoolean is unsigned int, EGLDisplay and EGLSurface are pointers), as
@@ -132,6 +134,13 @@ void setOpaque(bool opaque) {
 }
 
 bool present(void* eglDisplay, void* eglSurface) {
+    if (property_get_bool("sys.thimsy.host.overlay_no_hook", false)) {
+        std::lock_guard<std::mutex> lock(gMu);
+        if (gBook.created()) {
+            nanohost::overlayEvent("frame", false);
+            return false;
+        }
+    }
     {
         std::lock_guard<std::mutex> lock(gMu);
         if (gBook.present() && gBook.framesSinceHide() == 1)

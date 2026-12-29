@@ -23,6 +23,7 @@
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -89,6 +90,18 @@ std::string autoAddExts(const std::string& platformExts);
 bool drivesServed(const std::string& mediaRw, const std::string& mounts);
 // The first drive drivesServed waits for ("" when none), for the log.
 std::string driveNotServed(const std::string& mediaRw, const std::string& mounts);
+
+// Where the network shares are mounted.
+inline constexpr char kShares[] = "/mnt/shares/";
+
+// What of the storage apps see is mounted now: the mount points right under /storage and the network
+// shares under /mnt/shares, from /proc/self/mounts' text. An empty folder under /storage (Linux keeps one
+// for each drive it has seen) is none, and no server is asked.
+std::set<std::string> storageRoots(const std::string& mounts);
+// Something has come since before that a media library is to be scanned for: a card or a drive (every one's
+// media folders are scanned), or a share one of the library's own folders is on.
+bool storageCame(const std::set<std::string>& before, const std::set<std::string>& now,
+                 const std::vector<std::string>& folders);
 
 // A split-off folder right under a ROM root, and its catalog platform (platformForFolder).
 struct FoundFolder {
@@ -168,10 +181,11 @@ struct ImageDefault {
 // The default stored for a system: by its ROM folder, else by its id (the
 // store's keys, OA-38), else, for either in turn, under the name the emulator
 // catalog calls by it ("wonderswan" for "ws": esdesys::emuCatalogPlatformOf), so
-// a system the catalog made has its image default too; defaults.end() when there
-// is none. The one lookup takeImageDefaults, NanoMenu::emuDefaultFields and
-// imageDefaultPlayer make, so a seeded system, one adopted from a card and one
-// Nano adds by itself find the same default.
+// a system the catalog made has its image default too, else the first system's for
+// a second one of a platform ("psx_2"); defaults.end() when there is none. The one
+// lookup takeImageDefaults, NanoMenu::emuDefaultFields and imageDefaultPlayer make,
+// so a seeded system, one adopted from a card and one Nano adds by itself find the
+// same default.
 std::map<std::string, ImageDefault>::const_iterator findImageDefault(
     const std::map<std::string, ImageDefault>& defaults, const std::string& romDir, const std::string& id);
 
@@ -217,12 +231,36 @@ struct Player {
 // How the emulator picker shows a player: "RetroArch 64 - mgba" -> "mgba (RetroArch)".
 std::string playerLabel(const std::string& name);
 
+// One player of one platform in Nano's emulator catalog (the Daijishou platform files), as they have it.
+struct CatalogEntry {
+    std::string platform;       // platform display name ("Sony - PlayStation 2")
+    std::string platformId;     // platform uniqueId ("ps2") -> conventional rom folder
+    std::string player;         // player display name ("Aethersx2")
+    std::string amArgs;         // amStartArguments (whitespace-normalized)
+    std::string playerRegex;    // player acceptedFilenameRegex
+    std::string platformRegex;  // platform acceptedFilenameRegex
+};
+
+// Puts an emulator the user added (nanoplat::OwnEmulator, whose fields these are) in the catalog under its
+// own name, for one system: name, the package that starts it ("emu:<id>"), the Android packages it stands
+// for, the system's ES-DE folder name and the file types it opens (".nds,.zip", "" when it does not say:
+// the platform's then). The catalog's own row of an app it stands for is that program here, so it takes the
+// name and keeps its launch, which systems and games hold; else it gets a row. A system the catalog does
+// not know is a new platform.
+void addOwnEmulator(std::vector<CatalogEntry>* catalog, const std::string& name, const std::string& package,
+                    const std::vector<std::string>& packages, const std::string& system, const std::string& exts);
+
 // The file types of a catalog player's games (".cue,.chd"), from the two acceptedFilenameRegex: the
 // player's first (?:a|b) group, without the types the platform's closing (?<!a|b) leaves out. Daijisho
 // lists a file only when both allow it: a PlayStation game's .bin tracks are not games beside its .cue,
 // though DuckStation opens a .bin. The player's own when that leaves none; "" when it names none.
 // scripts/nano_systems.py does the same.
 std::string catalogExts(const std::string& playerRegex, const std::string& platformRegex);
+
+// Whether the .dat files in a system's folders are games: those of a system that opens Infocom's story
+// files (.dat, .z1, .z3). Elsewhere a .dat is a list or saved data beside the games (Atomiswave's and
+// NAOMI's emulators open one too), and the ROM scan passes it over. exts: the system's types (".dat").
+bool datFilesAreGames(const std::set<std::string>& exts);
 
 // Whether two launches start the same emulator: the same core, or the same app (whatever its intent).
 bool sameEmulator(const SeededLaunch& a, const SeededLaunch& b);

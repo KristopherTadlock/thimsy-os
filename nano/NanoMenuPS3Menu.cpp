@@ -34,6 +34,7 @@
 #include "NanoPadAxes.h"   // the right stick's codes on gammapad's virtual pad (calibration)
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
 #include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
+#include "NanoThaiMarks.h"  // the room a tone mark needs above its line
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoWizText.h"    // wiztext: where the texts of the network and Bluetooth wizard go
 #include "NanoOskText.h"    // nanoosk::visibleText: the end of a long value in the wizard's text field
@@ -55,7 +56,7 @@
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
 #include "NanoWifiRadio.h" // how long the wizard's scan page waits for a radio it turned on
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
-#include "NanoListMove.h"  // where each game of a changed list is now
+#include "NanoListMove.h"  // where each game, song, photo and video of a changed list is now
 #include "NanoKeepRule.h"  // Keep Running in Background's list, shared with thimsy-padd and thimsy-session
 #include "NanoPkgList.h"   // the per-app package lists (Dual-Stack Display's and the rest)
 #include "shade/GlobalShaderModel.h" // the global shaders' types, parameters, files and status (W26-shaders)
@@ -134,6 +135,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "platform/seams/Debug.h"         // the debugging rows' help text (parity-14)
 #include "platform/seams/FactoryReset.h"  // Restore Default Settings (CU-MENU-A-3)
 #include "platform/seams/GameMenu.h"      // the Quick Menu's "<Emulator> Menu" row (parity item 21)
+#include "platform/seams/MenuFeed.h"      // whether thimsy-padd carries out the button actions (the "press a button" screen)
 #include "platform/seams/OverlayLayer.h"  // appBehind: the return place is the home's where the overlay ends with the game
 #include "platform/seams/PadAxes.h"       // the right stick's codes on this platform's pads (calibration)
 #include "platform/seams/PadOpen.h"       // Launch App's request to the home (CU-W40-D5-9)
@@ -2123,11 +2125,7 @@ void NanoMenu::buildPs3Cats() {
         // First build (a fresh boot/restart): honour the user's Startup Menu choice (a category, or
         // drill straight into a game system), else land on Game by default. On the DSi theme an
         // app-exit return path (ndsRestoreReturnPath, called from initPs3Menu) still overrides this.
-        if (!applyBootToTarget()) {
-            mPs3CatIdx = (gameCatRuntimeIdx >= 0) ? gameCatRuntimeIdx : 0;
-            mPs3ItemIdx = 0;
-        }
-        if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3CatItemSel.size()) mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
+        ps3HomeLanding();
     } else {
         int n = (int)mPs3Cats[mPs3CatIdx].items.size();
         if (mPs3ItemIdx >= n) mPs3ItemIdx = n > 0 ? n - 1 : 0;
@@ -2146,6 +2144,15 @@ void NanoMenu::buildPs3Cats() {
     iconTexFreeOld();
 }
 
+void NanoMenu::ps3HomeLanding() {
+    if (!applyBootToTarget()) {
+        mPs3CatIdx = 0;
+        for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { mPs3CatIdx = (int)i; break; }
+        mPs3ItemIdx = 0;
+    }
+    if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3CatItemSel.size()) mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
+}
+
 // Rebuild the category tree in place (a background rescan changed some
 // system's ROM list, so Game tiles may appear/disappear or change count)
 // WITHOUT yanking the user's position: re-find each category's selected item
@@ -2156,15 +2163,16 @@ void NanoMenu::rebuildPs3CatsPreserveSel() {
     // mXmbSystems index for a system tile, the action for a Quick Menu row, and so on), with
     // the label only as a tiebreaker. Two items can share a label (a user-added system named
     // like a builtin one, two games with the same title), so a label alone can refocus the
-    // wrong one; the identity cannot.
-    struct SelKey { bool valid = false; int kind = 0, a = 0, b = 0; std::string label; };
+    // wrong one; the identity cannot. A row with a payload of its own (a video's file, an album's key)
+    // is found by that first: its a is a place in a list, which a scan moves.
+    struct SelKey { bool valid = false; int kind = 0, a = 0, b = 0; std::string label, payload; int was = 0; };
     std::vector<SelKey> keys(mPs3Cats.size());
     for (size_t c = 0; c < mPs3Cats.size(); c++) {
         int s = ((int)c == catIdx) ? mPs3ItemIdx
               : (c < mPs3CatItemSel.size() ? mPs3CatItemSel[c] : 0);
         if (s >= 0 && s < (int)mPs3Cats[c].items.size()) {
             const Ps3Item& it = mPs3Cats[c].items[s];
-            keys[c] = { true, it.kind, it.a, it.b, it.label };
+            keys[c] = { true, it.kind, it.a, it.b, it.label, it.payloadStr, s };
         }
     }
     buildPs3Cats();
@@ -2173,7 +2181,9 @@ void NanoMenu::rebuildPs3CatsPreserveSel() {
         const SelKey& k = keys[c];
         if (!k.valid) continue;
         const auto& its = mPs3Cats[c].items;
-        int found = -1;
+        bool there = false;
+        const int at = listmove::highlightedRow(its, [](const Ps3Item& r) { return r.payloadStr; }, k.payload, k.was, &there);
+        int found = there ? at : -1;
         // 1. full identity including the label; 2. identity alone (an item relabeled in the
         // rebuild, e.g. a renamed system); 3. label alone (items whose kind carries no payload).
         for (size_t i = 0; i < its.size() && found < 0; i++)
@@ -5458,7 +5468,8 @@ void NanoMenu::buildSlideActionSubmenu(Ps3Level& out, bool up) {
 // --- Combo map + axis-to-button list editors --------------------------------
 // Add/remove lists built as a single Ps3Level whose contents depend on an add-flow
 // stage (rebuilt in place, no nested push/pop). Stage 0 = list of entries + "Add..".
-// Stages 1..3 = pick the parts; the final pick appends the entry and returns to stage 0.
+// Stages 1..3 = pick the parts; the final pick adds the entry, in place of one for the same
+// buttons or axis (NanoPadRemap.h's addCombo and addAxisButton), and returns to stage 0.
 
 // "Button Combo Map": entries "b1+b2=emit" (both held -> emit). mComboStage drives the
 // add flow: 1 pick first button, 2 pick second, 3 pick the emitted button.
@@ -5947,6 +5958,23 @@ bool NanoMenu::gpCaptureHandleKey(int code, int value) {
     if (code == BTN_SELECT) { mGpCaptureActive = false; mDisplayDirty = true; return true; }  // cancel
     int captured = code;
     int purpose = mGpCapturePurpose;
+    // Where thimsy-padd carries out the rules (it has the menu feed), a press that could never work is
+    // not stored. gammapad's own rule reader is not in this tree: the firmware takes any, as before.
+    if (nanoseam::menuFeedPresent()) {
+        using android::padactions::Capture;
+        const bool function = devkeys::isFunctionCode(code);
+        const Capture what = purpose == 0 ? android::padactions::captureSource(code, function)
+                                          : android::padactions::captureTarget(code);
+        if (what != Capture::Take) {
+            if (what == Capture::Leave) mGpCaptureActive = false;
+            if (what == Capture::Refuse || function)
+                showXmbMessage(trDyn(purpose == 0 ? "Add Button Mapping" : "Choose Target Button"),
+                               (function ? devkeys::functionPrompt() : actButtonName(code)) + "   -   "
+                                   + trDyn("Unavailable"), 120);
+            mDisplayDirty = true;
+            return true;
+        }
+    }
     mGpCaptureActive = false;
     if (purpose == 0) {
         mActionEditCode = captured;
@@ -8301,10 +8329,10 @@ void NanoMenu::ps3XmbSelect() {
                     }
                     else if (mComboStage == 2) { mComboB2 = it.b; mComboStage = 3; }
                     else if (mComboStage == 3) {
-                        std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
-                        std::vector<std::string> ents = gpSplit(cur, ',');
-                        ents.push_back(std::to_string(mComboB1) + "+" + std::to_string(mComboB2) + "=" + std::to_string(it.b));
-                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", gpJoin(ents, ','));
+                        // In place of a combo the same two buttons had: that one would keep firing.
+                        const std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
+                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", padremap::addCombo(cur,
+                            std::to_string(mComboB1) + "+" + std::to_string(mComboB2) + "=" + std::to_string(it.b)));
                         mComboStage = 0;
                     }
                     if (!mPs3Stack.empty()) buildComboSubmenu(mPs3Stack.back());
@@ -8327,10 +8355,10 @@ void NanoMenu::ps3XmbSelect() {
                     if (mAxbStage == 1) { mAxbAxis = it.b; mAxbStage = 2; }
                     else if (mAxbStage == 2) { mAxbBtn = it.b; mAxbStage = 3; }
                     else if (mAxbStage == 3) {
-                        std::vector<std::string> ents = gpSplit(readSettingValue(SettingSource::kProp,
-                            "persist.gammaos.gamepad.axis_btn", ""), ',');
-                        ents.push_back(std::to_string(mAxbAxis) + ":" + std::to_string(mAxbBtn) + ":" + it.value);
-                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", gpJoin(ents, ','));
+                        // In place of the rule this axis and button had: both would act at once.
+                        const std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", "");
+                        saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", padremap::addAxisButton(cur,
+                            std::to_string(mAxbAxis) + ":" + std::to_string(mAxbBtn) + ":" + it.value));
                         mAxbStage = 0;
                     }
                     if (!mPs3Stack.empty()) buildAxisBtnSubmenu(mPs3Stack.back());
@@ -9238,6 +9266,8 @@ void NanoMenu::renderPs3Xmb() {
                      && !mXmbRecent[it.a].romPath.empty()
                      && (mScrapeBoxartOn || romUsesCartArt(mXmbRecent[it.a].romPath)))
                 boxTex = romBoxartTex(mXmbRecent[it.a].romPath, &boxAR);   // boxart in Recently Played too
+            else if (it.kind == PS3_VIDEO_FILE && it.b == 1)
+                boxTex = videoPosterTex(it.payloadStr);
             if (isFolderKind) {
                 drawFolderIcon(ix, iy, dsz, alpha, folderCover);
             } else if (boxTex) {
@@ -9580,7 +9610,8 @@ void NanoMenu::renderPs3Xmb() {
                 ps3FillCircle(cxg, cyg, gr * 0.50f,  0.70f, 0.95f, 1.0f, gb);
             }
             GLuint albumArt = (it.kind == PS3_MUSIC_ALBUM) ? mpAlbumArt(it.payloadStr)
-                            : (it.kind == PS3_PHOTO_ALBUM && it.b >= 0) ? photoGroupCover(it.b) : 0;
+                            : (it.kind == PS3_PHOTO_ALBUM && it.b >= 0) ? photoGroupCover(it.b)
+                            : (it.kind == PS3_VIDEO_FILE && it.b == 1) ? videoPosterTex(it.payloadStr) : 0;
             if (albumArt) {
                 drawIconStroke(albumArt, ix, iy, dsz, dsz, mPs3ShadowAlpha * 0.7f * a);
                 drawIconTex(albumArt, ix, iy, dsz, dsz, 1.0f, 1.0f, 1.0f, a);
@@ -10635,15 +10666,17 @@ void NanoMenu::loadWallpaperTextures() {
         std::string np(b);
         if (!np.empty() && wpIsVideoPath(np) && np != mWpVideoRefused) {
             if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; }
-            mWpTopW = 0; mWpTopH = 0; mWpPathTop = np;
-            mWpTopIsVideo = true;
-            if (mWpVideoPath != np) wpVideoStart(np);   // (re)open only on a real change
+            mWpTopW = 0; mWpTopH = 0;
+            mWpTopIsVideo = true; mWpPathTop = np;
+            if (mWpVideoPath != np) wpVideoWant(np);   // (re)open only on a real change
         } else if (!np.empty() && wpIsVideoPath(np)) {
             // Refused this session (too large for the device, or its decoder failed for
             // good): leave the video closed and show nothing extra; no re-open churn.
-            if (mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
+            if (mWpTopIsVideo) { mWpTopIsVideo = false; wpVideoClose(); }
+            if (mWpTexTop) { glDeleteTextures(1, &mWpTexTop); mWpTexTop = 0; }   // another look's picture
+            mWpTopW = 0; mWpTopH = 0; mWpPathTop = np;
         } else {
-            if (mWpTopIsVideo) { wpVideoStop(); mWpTopIsVideo = false; }
+            if (mWpTopIsVideo) { mWpTopIsVideo = false; wpVideoClose(); }   // one still opening: wpVideoTick ends it
             reload(topProp, mWpPathTop, mWpTexTop, mWpTopW, mWpTopH);
         }
     }
@@ -11234,32 +11267,37 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Split Colours", SettingSource::kProp, "persist.gammaos.rgb.color_split", "0", "0:Off,1:On"},
     {"Left Colour", SettingSource::kProp, "persist.gammaos.rgb.left_hex_custom", "", "@rgbcolor"},
     {"Right Colour", SettingSource::kProp, "persist.gammaos.rgb.right_hex_custom", "", "@rgbcolor"},
-    // The defaults of the EQ rows are the values GammaEqDsp.h (and AudioFlinger, which it copies) uses
-    // while a key is unset, so a row shows what is heard (tools/nano-tree/tests/test_prefs.py).
-    // GammaEQ master (persist.sys.gammaeq.*; every write bumps the .seq props - see ps3BumpEqSeqs)
+    // The defaults of the EQ rows are the values GammaEqDsp.h uses while a key is unset, so a row shows
+    // what is heard (tools/nano-tree/tests/test_prefs.py); the ranges are its too (loadParams).
+    // GammaEQ master (persist.sys.gammaeq.*; every write bumps the counter - see ps3BumpEqSeq)
     {"Enable EQ", SettingSource::kProp, "persist.sys.gammaeq.enable", "0", "0:Off,1:On"},
     {"Speaker Only", SettingSource::kProp, "persist.sys.gammaeq.spk_only", "1", "0:Off,1:On"},
     {"Preamp (dB)", SettingSource::kProp, "persist.sys.gammaeq.preamp_db", "0", "slider:-24:6:1:0"},
     {"Postgain (dB)", SettingSource::kProp, "persist.sys.gammaeq.postgain_db", "0", "slider:-12:12:1:0"},
+    // GammaEQ's five bands (persist.sys.spk.eq.*)
+    {"Bass (dB)", SettingSource::kProp, "persist.sys.spk.eq.bass", "0", "slider:-12:12:1:0"},
+    {"Low Mids (dB)", SettingSource::kProp, "persist.sys.spk.eq.low_mid", "0", "slider:-12:12:1:0"},
+    {"Mids (dB)", SettingSource::kProp, "persist.sys.spk.eq.mid", "0", "slider:-12:12:1:0"},
+    {"High Mids (dB)", SettingSource::kProp, "persist.sys.spk.eq.high_mid", "0", "slider:-12:12:1:0"},
+    {"Treble (dB)", SettingSource::kProp, "persist.sys.spk.eq.treble", "0", "slider:-12:12:1:0"},
     // GammaEQ Crystalizer (persist.sys.spk.cryst*)
     {"Crystalizer", SettingSource::kProp, "persist.sys.spk.cryst", "0", "0:Off,1:On"},
     {"Cryst Amount", SettingSource::kProp, "persist.sys.spk.cryst.amount", "4.0", "slider:0:4:0.1:1"},
     {"Cryst Mix", SettingSource::kProp, "persist.sys.spk.cryst.mix", "0.95", "slider:0:1:0.05:2"},
     {"Cryst Frequency", SettingSource::kProp, "persist.sys.spk.cryst.hz", "9000", "slider:2000:20000:500:0"},
-    {"Cryst Limit", SettingSource::kProp, "persist.sys.spk.cryst.limit", "0.30", "slider:0:1:0.05:2"},
     {"Cryst Pre-gain", SettingSource::kProp, "persist.sys.spk.cryst.pregain_db", "-8", "slider:-24:6:1:0"},
     {"Cryst Post-gain", SettingSource::kProp, "persist.sys.spk.cryst.postgain_db", "0", "slider:-12:12:1:0"},
     // GammaEQ Bass Limiter (persist.sys.spk.lbp*)
     {"Bass Limiter", SettingSource::kProp, "persist.sys.spk.lbp", "0", "0:Off,1:On"},
-    {"Bass Threshold", SettingSource::kProp, "persist.sys.spk.lbp.thr", "0.85", "slider:0:2.5:0.05:2"},
+    {"Bass Threshold", SettingSource::kProp, "persist.sys.spk.lbp.thr", "0.50", "slider:0.05:1:0.05:2"},
     {"Bass Attack", SettingSource::kProp, "persist.sys.spk.lbp.atk", "4", "slider:1:50:1:0"},
-    {"Bass Release", SettingSource::kProp, "persist.sys.spk.lbp.rel", "60", "slider:10:500:10:0"},
-    {"Bass Frequency", SettingSource::kProp, "persist.sys.spk.lbp.fc", "120", "slider:20:400:5:0"},
+    {"Bass Release", SettingSource::kProp, "persist.sys.spk.lbp.rel", "100", "slider:10:500:10:0"},
+    {"Bass Frequency", SettingSource::kProp, "persist.sys.spk.lbp.fc", "200", "slider:40:400:5:0"},
     // GammaEQ Mid Protector (persist.sys.spk.mp*)
     {"Mid Protector", SettingSource::kProp, "persist.sys.spk.mp", "0", "0:Off,1:On"},
-    {"Mid High-Pass", SettingSource::kProp, "persist.sys.spk.mp.hpf", "200", "slider:20:1000:10:0"},
+    {"Mid High-Pass", SettingSource::kProp, "persist.sys.spk.mp.hpf", "200", "slider:100:1000:10:0"},
     {"Mid Low-Pass", SettingSource::kProp, "persist.sys.spk.mp.lpf", "6000", "slider:2000:16000:100:0"},
-    {"Mid Threshold", SettingSource::kProp, "persist.sys.spk.mp.thr", "0.90", "slider:0:1:0.01:2"},
+    {"Mid Threshold", SettingSource::kProp, "persist.sys.spk.mp.thr", "0.60", "slider:0.05:1:0.05:2"},
     {"Mid Attack", SettingSource::kProp, "persist.sys.spk.mp.atk", "3", "slider:1:50:1:0"},
     {"Mid Release", SettingSource::kProp, "persist.sys.spk.mp.rel", "80", "slider:10:500:10:0"},
     // GammaEQ Stereo Widener (persist.sys.spk.wide*). Its Pre-gain is a plain factor, not dB: 0 is silence.
@@ -11269,16 +11307,6 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Widener Pre-gain", SettingSource::kProp, "persist.sys.spk.wide.pre", "1.00", "slider:0.1:2:0.05:2"},
     {"Widener Limit", SettingSource::kProp, "persist.sys.spk.wide.limit", "1.00", "slider:0:1:0.05:2"},
     {"Widener High-Pass", SettingSource::kProp, "persist.sys.spk.wide.hpf", "2500", "slider:500:16000:250:0"},
-    {"Widener Centre", SettingSource::kProp, "persist.sys.spk.wide.fc", "2000", "slider:500:16000:250:0"},
-    // GammaEQ Parametric EQ bands (persist.sys.spk.peq*/peq2* biquad b0/b1/b2)
-    {"Parametric EQ 1", SettingSource::kProp, "persist.sys.spk.peq", "0", "0:Off,1:On"},
-    {"PEQ1 Band 0", SettingSource::kProp, "persist.sys.spk.peq.b0", "1.0", "slider:0:3:0.05:2"},
-    {"PEQ1 Band 1", SettingSource::kProp, "persist.sys.spk.peq.b1", "0", "slider:-4:4:0.05:2"},
-    {"PEQ1 Band 2", SettingSource::kProp, "persist.sys.spk.peq.b2", "0", "slider:0:2:0.05:2"},
-    {"Parametric EQ 2", SettingSource::kProp, "persist.sys.spk.peq2", "0", "0:Off,1:On"},
-    {"PEQ2 Band 0", SettingSource::kProp, "persist.sys.spk.peq2.b0", "1.0", "slider:0:3:0.05:2"},
-    {"PEQ2 Band 1", SettingSource::kProp, "persist.sys.spk.peq2.b1", "0", "slider:-4:4:0.05:2"},
-    {"PEQ2 Band 2", SettingSource::kProp, "persist.sys.spk.peq2.b2", "0", "slider:0:2:0.05:2"},
     // Boxart / cover scraper (persist.gammaos.scraper.* props). The ScreenScraper
     // developer credentials are compiled into Nano, obfuscated, like ES-DE, and are
     // no setting at all; users only optionally add their own account
@@ -11417,20 +11445,14 @@ static std::vector<std::pair<std::string,std::string>> ps3RgbEffectList() {
     return v;
 }
 
-// The GammaEQ FastMixer re-reads a module's params when its .seq prop changes.
-// The GammaEQ app bumps every .seq on any change, so do the same after a write.
-static void ps3BumpEqSeqs() {
-    static const char* kSeqKeys[] = {
-        "persist.sys.spk.peq.seq", "persist.sys.spk.cryst.seq", "persist.sys.spk.lbp.seq",
-        "persist.sys.spk.mp.seq",  "persist.sys.spk.wide.seq",  "persist.sys.spk.peq2.seq",
-    };
-    for (const char* k : kSeqKeys) {
-        char buf[PROPERTY_VALUE_MAX] = {};
-        property_get(k, buf, "0");
-        long cur = strtol(buf, nullptr, 10);
-        char out[24]; snprintf(out, sizeof(out), "%ld", cur + 1);
-        property_set(k, out);
-    }
+// Android's AudioFlinger loads the EQ's settings again at once when this counter moves (and once a second
+// anyway). Linux's thimsy-eq follows the settings themselves.
+static void ps3BumpEqSeq() {
+    static const char kSeqKey[] = "persist.sys.spk.peq.seq";
+    char buf[PROPERTY_VALUE_MAX] = {};
+    property_get(kSeqKey, buf, "0");
+    char out[24]; snprintf(out, sizeof(out), "%ld", strtol(buf, nullptr, 10) + 1);
+    property_set(kSeqKey, out);
 }
 
 // "#RRGGBB" for a kPs3ColorOpts swatch (uses the swatch display RGB).
@@ -13981,6 +14003,7 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
                 if (mMediaDelLib == 0) {
                     mVideos.erase(std::remove_if(mVideos.begin(), mVideos.end(),
                         [&](const VideoItem& v){ return inDelSet(v.file); }), mVideos.end());
+                    mediaRowsFollow(PS3_VIDEO_FILE);   // a playlist or folder it was deleted from
                     videoRefresh(); mVideoCatsStale = true;
                 } else if (mMediaDelLib == 2) {
                     mMusicTracks.erase(std::remove_if(mMusicTracks.begin(), mMusicTracks.end(),
@@ -14339,6 +14362,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                             applyRomNameOverridesToRecents();
                             mPs3CatsStale = true;
                             if (wantDsi) ensureNdsAssets();
+                            loadWallpaperTextures();   // the DSi look has wallpapers of its own
                             if (wantEsde) {   // force a (re)load of the ES-DE theme set, reset its view
                                 mEsdeLoaded = false; mEsdeInGamelist = false;
                                 mEsdeSysSel = 0; mEsdeGameSel = 0;
@@ -14508,9 +14532,9 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     mDisplayDirty = true;
                 }
             }
-            // GammaEQ writes only take effect once the matching .seq prop changes.
+            // An EQ setting is heard at once, not up to a second later.
             if (strstr(b->key, "persist.sys.gammaeq") || strstr(b->key, "persist.sys.spk"))
-                ps3BumpEqSeqs();
+                ps3BumpEqSeq();
             // Confirmation toast: one brief self-fading pill on a successful settings-bound
             // commit. Inside `if (apply)`, so never on cancel; a slider commits only here on
             // close, so never per-frame/per-drag. Turning Controller Bindings off says what it
@@ -14756,6 +14780,7 @@ void NanoMenu::openXmbOpt() {
         || mPs3BrightSlider || mOskActive || mVidPlChooserActive || mMpPlChooserActive || mPvPlChooserActive) return;
     if (mOverlayMode && !mOverlayWallpaper) return;
     if (minimaAppGridActive() && !minimaAppGridOnTile()) return;   // the Minima grid's search bar has no options
+    if (mWpVideoPick && ps3TopScreenKind() == PHOTO_GRID) return;   // its cells are videos: the menu would name photos
     ps3Sfx(PS3_SFX_OPTION);       // PS3 XMB: option / information panel sound as the menu opens
 
     // Opening the option menu stops a touch fling, so the menu is built for the row it settled on.
@@ -14889,7 +14914,8 @@ void NanoMenu::openXmbOpt() {
         add("Information", "photoinfo", false);
         mPs3OptCtxKind = PS3_PHOTO; mPs3OptCtxA = pIdx; mPs3OptCtxB = 0;
         mPs3OptCtxLabel = (pIdx >= 0 && pIdx < (int)mPhotos.size()) ? mPhotos[pIdx].name : std::string();
-        mPs3OptCtxPayload.clear(); mPs3OptCtxDesc.clear();
+        mPs3OptCtxPayload = (pIdx >= 0 && pIdx < (int)mPhotos.size()) ? mPhotos[pIdx].file : std::string();
+        mPs3OptCtxDesc.clear();
         mPs3OptCtxList.clear(); mPs3OptCtxSel = 0; mPs3OptCtxPlaylist = mPhotoGridFromPl;
         mPs3OptSel = xmbOptDefaultSel(); mPs3OptActive = true; mPs3OptClosing = false; mPs3OptAnim = 0.0f; mPs3OptBlurValid = false;
         return;
@@ -15042,12 +15068,13 @@ void NanoMenu::openXmbOpt() {
             add("Open", "pplopen", true);
             add("Delete Playlist", "pdelpl", false);
             add("Information", "info", false); break;
-        case PS3_VIDEO_FILE:
+        case PS3_VIDEO_FILE: {
             // Web video option menu (index.html 13446-13464): a watched title (resumeSec>0)
             // shows Resume + Play from Beginning; an unwatched one shows a single Play. Then
             // Copy / Delete / Information. "Add to Playlist" is a nano addition (web video has
             // no playlists), inserted after the play row(s).
-            if (it.a >= 0 && it.a < (int)mVideos.size() && mVideos[it.a].resumeSec > 0.0) {
+            const int vi = listmove::FilePlaces<std::vector<VideoItem>>(mVideos).of(it.a, it.payloadStr);
+            if (vi >= 0 && mVideos[vi].resumeSec > 0.0) {
                 add("Resume", "vplay", true);
                 add("Play from Beginning", "vplaybegin", false);
             } else {
@@ -15060,6 +15087,7 @@ void NanoMenu::openXmbOpt() {
             }
             add("Copy", "vcopy", false); add("Delete", "vdelete", false);
             add("Information", "vinfo", false); break;
+        }
         case PS3_IPTV_CHANNEL:
             // Live channel: Watch + Add to Playlist (so a channel can be saved like a video).
             add("Watch", "iptvplay", true);
@@ -15172,6 +15200,48 @@ void NanoMenu::closeXmbOpt() {
     mPs3OptSubOpen = false;
 }
 
+// The menu keeps its item's place in a list that may have changed since (a scan's result, a song on a share
+// deleted meanwhile): the place is found again by the item's path, or its album's or folder's name. -1: it is
+// not there any more, and no action takes another in its stead.
+void NanoMenu::xmbOptFollow() {
+    const auto byName = [this](const std::vector<std::string>& names, const std::string& name) {
+        bool there = false;
+        const int at = listmove::highlightedRow(names, [](const std::string& n) { return n; }, name, mPs3OptCtxA, &there);
+        mPs3OptCtxA = there ? at : -1;
+    };
+    switch (mPs3OptCtxKind) {
+        case PS3_MUSIC_TRACK:
+            mPs3OptCtxA = listmove::FilePlaces<std::vector<MusicTrack>>(mMusicTracks).of(mPs3OptCtxA, mPs3OptCtxPayload);
+            break;
+        case PS3_VIDEO_FILE:
+            mPs3OptCtxA = listmove::FilePlaces<std::vector<VideoItem>>(mVideos).of(mPs3OptCtxA, mPs3OptCtxPayload);
+            break;
+        case PS3_PHOTO:
+            mPs3OptCtxA = listmove::FilePlaces<std::vector<PhotoItem>>(mPhotos).of(mPs3OptCtxA, mPs3OptCtxPayload);
+            break;
+        case PS3_MUSIC_ALBUM: byName(musicAlbumNames(), mPs3OptCtxPayload); break;
+        case PS3_PHOTO_ALBUM: {
+            std::vector<std::string> names;
+            for (const auto& g : photoGroups()) names.push_back(g.name);
+            byName(names, mPs3OptCtxLabel);
+            break;
+        }
+        default: break;
+    }
+}
+
+// Songs (KIND PS3_MUSIC_TRACK) or videos (PS3_VIDEO_FILE) were just taken out of the library. The open lists
+// follow, and a menu opened for one of them closes.
+void NanoMenu::mediaRowsFollow(int kind) {
+    const auto follow = [this, kind](auto places) {
+        for (auto& lvl : mPs3Stack) listmove::followFiles(&lvl.items, &lvl.sel, kind, &places);
+        if (mPs3OptActive && mPs3OptCtxKind == kind && places.of(mPs3OptCtxA, mPs3OptCtxPayload) < 0) closeXmbOpt();
+    };
+    if (kind == PS3_MUSIC_TRACK) follow(listmove::FilePlaces<std::vector<MusicTrack>>(mMusicTracks));
+    else if (kind == PS3_VIDEO_FILE) follow(listmove::FilePlaces<std::vector<VideoItem>>(mVideos));
+    mDisplayDirty = true;
+}
+
 // Default cursor: the first per-item action (the first non-separator row after the
 // list-level group's separator), or row 0 if there is no separator (web openOptMenu).
 int NanoMenu::xmbOptDefaultSel() {
@@ -15261,7 +15331,7 @@ void NanoMenu::touchTuneLoad() {
     mOskTouchTuneRead = true;
 }
 
-bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
+bool NanoMenu::touchMapRaw(const nanotouch::TouchRange& range, int rawX, int rawY, float& px, float& py) {
     // Mouse clicks arrive already in logical-pixel space (the cursor is accumulated from
     // EV_REL), so bypass the digitizer range/rotation mapping and hand back the cursor
     // position directly. This lets a left click reuse every existing per-screen touch
@@ -15270,9 +15340,8 @@ bool NanoMenu::touchMapRaw(int rawX, int rawY, float& px, float& py) {
         px = mCursorX; py = mCursorY;
         return true;
     }
-    if (mTouchMaxX <= mTouchMinX || mTouchMaxY <= mTouchMinY || rawX < 0) return false;
-    float nx = (float)(rawX - mTouchMinX) / (float)(mTouchMaxX - mTouchMinX);
-    float ny = (float)(rawY - mTouchMinY) / (float)(mTouchMaxY - mTouchMinY);
+    float nx = 0.0f, ny = 0.0f;
+    if (!range.place(rawX, rawY, nx, ny)) return false;
     // The digitizer's mounting. A force-SF device whose digitizer is turned from the picture
     // (ro.input_flinger.primary_touch_orientation, e.g. ORIENTATION_90 on the RG Cube) is calibrated
     // by the osk_touch props below (the Air X's ORIENTATION_270 is swap + flipx). When none of them is
@@ -15650,6 +15719,7 @@ void NanoMenu::xmbOptEnter() {
 
 // Apply a chosen submenu row, then close the whole option menu (web applyOptSub).
 void NanoMenu::xmbOptApplySub(const Ps3OptSub& sr) {
+    xmbOptFollow();
     if (sr.kind == 0) {            // Sort By
         photoSetSort(sr.field, sr.dir);
         closeXmbOpt();
@@ -15763,6 +15833,7 @@ void NanoMenu::mediaCopyToClipboard(const std::string& name) {
 
 void NanoMenu::xmbOptAction(const std::string& act) {
     if (act.size() >= 2 && act[0] == 'f' && act[1] == 'e') { feAction(act); return; }   // File Explorer ops
+    xmbOptFollow();
     // Imported-media / scan-source folder removal (mPs3OptCtxA is the folder index).
     if (act == "rmmusicfolder") { musicRemoveFolder(mPs3OptCtxA); return; }
     if (act == "rmvideofolder") { videoRemoveFolder(mPs3OptCtxA); return; }
@@ -16380,7 +16451,10 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         return;
     }
     if (act == "playtrack") { openMusicPlayer(mPs3OptCtxList, mPs3OptCtxSel); return; }
-    if (act == "addpltrack") { mpOpenAddChooser(mPs3OptCtxA); return; }   // add the focused browse track to a playlist (chooser over the column)
+    if (act == "addpltrack") {   // add the focused browse track to a playlist (chooser over the column)
+        if (mPs3OptCtxA >= 0) mpOpenAddChooser(mPs3OptCtxA);   // -1 would be the song playing now
+        return;
+    }
     if (act == "rmfrompl") {   // remove the focused track from the playlist being browsed
         int pl = mPs3OptCtxPlaylist;
         if (pl >= 0 && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mMusicTracks.size()) {
@@ -16578,6 +16652,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         return;
     }
     if (act == "pgview" || act == "pgslidegrid") {   // open / slideshow the focused grid photo
+        if (mPs3OptCtxA < 0) return;
         int vi = 0; for (size_t i = 0; i < mPhotoGridList.size(); i++)
             if (mPhotoGridList[i] == mPs3OptCtxA) { vi = (int)i; break; }
         if (act == "pgview") openPhotoViewer(mPhotoGridList, vi);
@@ -16785,6 +16860,9 @@ void NanoMenu::renderXmbOpt() {
         const float availW = (float)mWidth - txDev - ps3::devS(24.0f) - (rowHasSub ? ps3::devS(46.0f) : 0.0f);
         const float lblWfull = measureText(txt, fs);
         const float rowHDev = ps3::devS(SP_ITEM_PITCH);
+        // A clipped row's top: past the pitch where the text is large for it, for Thai tone marks.
+        const float clipTop = fminf(cyDev - rowHDev * 0.5f, ty - nanothai::aboveLine(ps3::emPx(fs) * ps3::gFontScale));
+        const float clipH = cyDev + rowHDev * 0.5f - clipTop;
         if (mPs3OptActive)
             mTouch.tap({pLeftDev, cyDev - rowHDev * 0.5f, mainRowRight - pLeftDev, rowHDev}, [this, i]() { xmbOptTouchRow(i); });
         auto drawShadowMain = [&]() {
@@ -16801,13 +16879,13 @@ void NanoMenu::renderXmbOpt() {
                 if (mPs3OptMarquee >= loopW) mPs3OptMarquee -= loopW;
             }
             mDisplayDirty = true;
-            scissorLogicalRect(txDev, cyDev - rowHDev * 0.5f, availW, rowHDev);
+            scissorLogicalRect(txDev, clipTop, availW, clipH);
             const float tx0 = txDev - mPs3OptMarquee;
             drawText(txt, tx0,          ty, fs, 1.0f, 1.0f, 1.0f, a2);
             drawText(txt, tx0 + loopW,  ty, fs, 1.0f, 1.0f, 1.0f, a2);   // wrap copy for a seamless loop
             glDisable(GL_SCISSOR_TEST);
         } else {                                            // non-focused + too long -> clip cleanly
-            scissorLogicalRect(txDev, cyDev - rowHDev * 0.5f, availW, rowHDev);
+            scissorLogicalRect(txDev, clipTop, availW, clipH);
             drawShadowMain();
             glDisable(GL_SCISSOR_TEST);
         }
@@ -18065,7 +18143,7 @@ void NanoMenu::wizEnter(int id, int dir) {
     }
     // Date and Time: Set via Internet -> enable Android automatic time + time zone
     // (NTP) and set the clock on a background thread. The page shows for 2.6 s at least, and until
-    // the clock was set or could not be (8 s on Android, 15 s on Linux at most).
+    // the clock was set or could not be (8 s on Android, kSyncWaitMs on Linux at most); Back leaves it.
     if (id == WS_DT_SVI_PROGRESS) {
         // Daylight Saving Off left a fixed Etc/GMT zone, which nothing here replaces (no telephony
         // or location zone provider): go back to the real zone.
@@ -20468,6 +20546,7 @@ void NanoMenu::langPickerNav(int dir) {
 
 void NanoMenu::renderLanguagePicker() {
     nanoSetLocale((NanoLocale)mLangSelected);   // live locale preview as you scroll
+    followCjkFace();
     setGlyphAtlasAA(true);                       // crisp list text (renderPs3Xmb turned it off)
     // Open transition: ease the panel + frosted backdrop in exactly like the
     // fullscreen System Update dialog (renderPs3Dialog: exp ease + per-frame

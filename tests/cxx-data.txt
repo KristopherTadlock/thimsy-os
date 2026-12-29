@@ -1,0 +1,15 @@
+# What the C++ tests and their Makefiles read outside nano/, libthimsy/ and linux/, one path a line. tests/run.sh
+# (cxx, scenarios) and tools/nano-tree/tests/test_nano_host.py add these to the copy they make in WSL of a checkout
+# on a Windows drive; a test that reads another one fails there and nowhere else. Name the file or the smallest
+# folder that has it: all of it is copied at every run. tests/unit/test_wsl_run.py holds the list to the sources.
+mods/buttonmap-arcade
+mods/device-keys.json
+mods/emulators
+mods/gammapad/players.txt
+mods/hotkeys
+mods/nano-systems.txt
+mods/retroarch-cores.txt
+mods/retroarch-multitap/games.json
+tests/fixtures/device_keys
+tests/fixtures/nano_gtest
+tests/fixtures/pixel_grid

@@ -18,6 +18,7 @@
 
 #include "NanoBiosCatalog.h"
 #include "NanoDigest.h"   // streaming SHA-1 and MD5 on EVP (OpenSSL 3 deprecates SHA1_*, MD5_*)
+#include "NanoLocaleCode.h"   // the region of a locale
 
 #include <ctype.h>
 #include <errno.h>
@@ -860,6 +861,11 @@ Region regionForLocale(const std::string& langIn, const std::string& regionIn) {
                                             "sr", "sl", "et", "lv", "lt", "is", "ga", "ca", "eu", "gl"};
     for (const char* l : kEuropean) if (lang == l) return REGION_EUR;
     return REGION_USA;   // English without a region, and the languages of other regions
+}
+
+Region regionForLocaleTag(const std::string& locale) {
+    const std::vector<std::string> tags = nanolocale::subtags(locale);
+    return regionForLocale(tags.empty() ? std::string() : tags[0], nanolocale::regionOf(locale));
 }
 
 const char* slotPackage(int kind) {

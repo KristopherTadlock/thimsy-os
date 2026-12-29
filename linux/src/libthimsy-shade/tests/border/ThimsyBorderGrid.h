@@ -97,7 +97,7 @@ inline GridView fromC(const bg_view& c) {
     v.generation = c.generation;
     v.x = fromC(c.x);
     v.y = fromC(c.y);
-    v.wantLines = c.want_lines != 0;
+    v.wantLines = c.want_lines;
     v.plan = c.plan;
     v.border = c.border;
     v.grids = fromC(c.grids);
@@ -112,7 +112,7 @@ inline bg_view toC(const GridView& v) {
     c.generation = v.generation;
     c.x = toC(v.x);
     c.y = toC(v.y);
-    c.want_lines = v.wantLines ? 1 : 0;
+    c.want_lines = v.wantLines;
     c.plan = v.plan;
     c.border = v.border;
     c.grids.x = toC(v.grids.x);
@@ -154,7 +154,7 @@ inline bool same(const BorderGrids& a, const bg_grids& b) {
 }
 
 inline bool same(const GridView& a, const bg_view& b) {
-    return a.generation == b.generation && same(a.x, b.x) && same(a.y, b.y) && a.wantLines == (b.want_lines != 0) &&
+    return a.generation == b.generation && same(a.x, b.x) && same(a.y, b.y) && a.wantLines == b.want_lines &&
            same(a.plan, b.plan) && same(a.border, b.border) && same(a.grids, b.grids) &&
            a.shownX == (b.shown_x != 0) && a.shownY == (b.shown_y != 0);
 }

@@ -238,6 +238,51 @@ struct ParseHash {
     }
 };
 
+// Which variant a system without pictures gets (variantForMedia).
+std::vector<nanoesde::Capability> coverVariants() {
+    nanoesde::Capability cover, list, video;
+    cover.name = "cover";
+    cover.triggerNoMedia = "list";
+    cover.triggerNoMediaTypes = {"cover", "screenshot"};
+    list.name = "list";
+    video.name = "video";
+    video.triggerNoVideos = "cover";
+    return {cover, list, video};
+}
+
+TEST(EsdeVariantForMedia, WithNoneChosenASystemWithoutPicturesGetsTheFirstVariantsLayoutForIt) {
+    std::vector<std::string> asked;
+    const auto none = [&](const std::vector<std::string>& types) { asked = types; return false; };
+    EXPECT_EQ("list", nanoesde::variantForMedia("", coverVariants(), none));
+    EXPECT_EQ((std::vector<std::string>{"cover", "screenshot"}), asked);
+    EXPECT_EQ("list", nanoesde::variantForMedia("of another theme", coverVariants(), none));
+    EXPECT_EQ("list", nanoesde::variantForMedia("cover", coverVariants(), none));
+}
+
+TEST(EsdeVariantForMedia, WithPicturesTheChoiceStaysAsItIs) {
+    const auto all = [](const std::vector<std::string>&) { return true; };
+    EXPECT_EQ("", nanoesde::variantForMedia("", coverVariants(), all));   // the key of the load before it
+    EXPECT_EQ("cover", nanoesde::variantForMedia("cover", coverVariants(), all));
+    EXPECT_EQ("video", nanoesde::variantForMedia("video", coverVariants(), all));
+}
+
+TEST(EsdeVariantForMedia, AVariantWithoutTriggersIsNotAskedAbout) {
+    int asked = 0;
+    const auto none = [&](const std::vector<std::string>&) { asked++; return false; };
+    EXPECT_EQ("list", nanoesde::variantForMedia("list", coverVariants(), none));
+    EXPECT_EQ("", nanoesde::variantForMedia("", {}, none));
+    EXPECT_EQ(0, asked);
+}
+
+TEST(EsdeVariantForMedia, NoVideosCountsOnlyWithoutANoMediaThatFires) {
+    const auto onlyCovers = [](const std::vector<std::string>& types) { return types.front() != "video"; };
+    EXPECT_EQ("cover", nanoesde::variantForMedia("video", coverVariants(), onlyCovers));
+    std::vector<nanoesde::Capability> both = coverVariants();
+    both[0].triggerNoVideos = "video";
+    EXPECT_EQ("video", nanoesde::variantForMedia("", both, onlyCovers));
+    EXPECT_EQ("list", nanoesde::variantForMedia("", both, [](const std::vector<std::string>&) { return false; }));
+}
+
 // Every variant x colour scheme x aspect x system, as test/README.md describes; the expected
 // values were recorded with the parser before the H6 limits were added. Slate's hash is newer: its
 // game video's <delay> (1.7 s) is kept since the parser's table has it, and nothing else changed.

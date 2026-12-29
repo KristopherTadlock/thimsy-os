@@ -41,7 +41,10 @@ namespace nanoseam {
 namespace sysclock {
 
 // How long Linux's setFromInternet waits for the session's answer (ntpd's one try and the RTC).
-constexpr int kSyncWaitMs = 15000;
+// Longer than the try itself may take (THIMSY_NTP_SYNC_S in D40time, 20 s, up to a second more for its
+// loop): giving up first says the clock could not be set, and the session then sets it.
+// linux/tests/test_session_sys.py holds the two together.
+constexpr int kSyncWaitMs = 22000;
 
 // Set Manually: network time off, then the clock set to `epochMs` (milliseconds since the epoch,
 // UTC). Nothing for epochMs <= 0.

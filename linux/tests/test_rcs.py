@@ -462,7 +462,8 @@ exec "%s" -I -S "%s" "$@"
             return []
         root = posix(self.root)
         out = []
-        for line in self.log.read_text(encoding="utf-8").split("\n"):
+        # A line without its end yet is one a background script is still writing: not a call so far.
+        for line in self.log.read_text(encoding="utf-8").split("\n")[:-1]:
             if not line:
                 continue
             f = line.split("\t")

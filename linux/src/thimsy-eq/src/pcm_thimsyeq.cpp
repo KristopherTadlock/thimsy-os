@@ -30,11 +30,12 @@
  * S16, two channels, any rate, on both sides: no conversion here ("default"'s plug converts, and
  * every Thimsy dmix is S16 stereo at 48 kHz). Each period the transfer callback:
  *   - reads EqWatch's generation (one atomic load); when it moved, takes the new snapshot (a
- *     try-lock, never a wait) and works out the gate (EqGate.h) and, when on, loads the chain;
- *   - with the EQ off (the default: persist.sys.gammaeq.enable unset), a stage-less chain, or not
+ *     try-lock, never a wait), works out the gate (EqGate.h) and hands both to the chain;
+ *   - with the EQ off (the default: persist.sys.gammaeq.enable unset), nothing set in it, or not
  *     a playback stream: copies the frames (thimsy_pre's `empty` made no copy; this is the
  *     plugin's only cost while off);
- *   - else runs the chain (EqChain.h, nano/GammaEqDsp.h's stages) over them, 256 frames at a time.
+ *   - else runs the chain (EqChain.h, nano/GammaEqDsp.h) over them, 256 frames at a time. A change,
+ *     and the EQ going off, take 20 ms to fade.
  * No key or file is read on the audio thread, and nothing runs per video frame.
  *
  * Apache-2.0 (it compiles Nano's GammaEqDsp.h), linking libthimsy (MIT) and alsa-lib (LGPL-2.1):
@@ -96,7 +97,6 @@ struct EqPcm {
     std::shared_ptr<EqWatch> watch;
     EqChain chain;
     uint32_t gen = 0;
-    bool on = false;          // the gate is on and the chain has something to do
     bool playback = true;
     bool live = false;        // THIMSY_AUDIO_ROUTE=live: the stream follows the session's card
     int openCard = 0;
@@ -104,15 +104,9 @@ struct EqPcm {
     unsigned rate = 48000;
     int16_t buf[2 * EqChain::kChunkFrames];
 
-    // Works out the gate from snap and, when on, loads the chain.
-    void apply(const Snapshot& snap) {
-        const bool gate = playback && thimsyeq::eqOn(thimsyeq::gateFacts(snap, live, openCard, builtinCard));
-        if (gate) {
-            chain.load(snap, rate);
-            on = chain.active();
-        } else {
-            on = false;
-        }
+    // The gate: snap where the EQ runs on this stream, nullptr where it does not.
+    const Snapshot* gated(const Snapshot& snap) const {
+        return playback && thimsyeq::eqOn(thimsyeq::gateFacts(snap, live, openCard, builtinCard)) ? &snap : nullptr;
     }
 
     // Once per period: a new snapshot only when the generation moved, and only if it can be had
@@ -123,7 +117,7 @@ struct EqPcm {
         std::shared_ptr<const Snapshot> snap;
         uint32_t got = 0;
         if (!watch->tryLatest(&snap, &got) || !snap) return;
-        apply(*snap);
+        chain.set(gated(*snap));
         gen = got;
     }
 };
@@ -143,7 +137,7 @@ snd_pcm_sframes_t eqTransfer(snd_pcm_extplug_t* ext, const snd_pcm_channel_area_
     } catch (...) {
         // An allocation failed while loading: the stream plays on as it was.
     }
-    if (!p->on || ext->channels != 2 || ext->format != SND_PCM_FORMAT_S16) {
+    if (!p->chain.busy() || ext->channels != 2 || ext->format != SND_PCM_FORMAT_S16) {
         snd_pcm_areas_copy(dst, dstOffset, src, srcOffset, ext->channels, size, ext->format);
         return static_cast<snd_pcm_sframes_t>(size);
     }
@@ -165,7 +159,7 @@ snd_pcm_sframes_t eqTransfer(snd_pcm_extplug_t* ext, const snd_pcm_channel_area_
     return static_cast<snd_pcm_sframes_t>(size);
 }
 
-// The rate is known now: load again for it, waiting for the lock (not the audio thread).
+// The rate is known now: start the chain for it, waiting for the lock (not the audio thread).
 int eqHwParams(snd_pcm_extplug_t* ext, snd_pcm_hw_params_t* /*params*/) {
     EqPcm* p = static_cast<EqPcm*>(ext->private_data);
     try {
@@ -173,7 +167,7 @@ int eqHwParams(snd_pcm_extplug_t* ext, snd_pcm_hw_params_t* /*params*/) {
         uint32_t gen = 0;
         std::shared_ptr<const Snapshot> snap = p->watch->latest(&gen);
         if (snap) {
-            p->apply(*snap);
+            p->chain.start(p->gated(*snap), p->rate);
             p->gen = gen;
         }
     } catch (...) {
@@ -297,7 +291,7 @@ SND_PCM_PLUGIN_DEFINE_FUNC(thimsyeq) {
         uint32_t gen = 0;
         std::shared_ptr<const Snapshot> snap = p->watch->latest(&gen);
         if (snap) {
-            p->apply(*snap);
+            p->chain.start(p->gated(*snap), p->rate);
             p->gen = gen;
         }
     } catch (...) {

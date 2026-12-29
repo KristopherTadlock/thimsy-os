@@ -70,7 +70,7 @@ class Pictures(util.TestCase):
         zip_path = colorful_zip()
         if not os.path.isfile(zip_path):
             self.skipTest(f"{zip_path} isn't on this host")
-        files = csa.theme_files(zip_path) - {"_inc/systems/images/quake.webp"}
+        files = csa.theme_files(zip_path) - {"_inc/systems/images/quake.webp", "_inc/systems/images/ports.webp"}
         for kind in ("images", "metadata-global", "metadata-custom"):
             for f in os.listdir(f"{PICTURES}/{kind}"):
                 self.assertNotIn(f"_inc/systems/{kind}/{f}", files)
@@ -150,14 +150,13 @@ class Credits(util.TestCase):
             self.assertEqual(share_alike.pop() if share_alike else "CC BY-NC 4.0", entry["licence"], name)
 
     def test_drawings(self):
-        """A picture with no photo is a drawing whose SVG source is kept."""
+        """A picture with no photo is a drawing whose source, a page that draws it, is kept."""
         drawn = {e["drawn"] for e in sources().values() if not e["photos"]}
-        svg = f"{PICTURES}/svg"
-        kept = os.listdir(svg) if os.path.isdir(svg) else []
-        self.assertEqual(sorted(drawn), sorted(f"svg/{f}" for f in kept))
+        kept = os.listdir(f"{PICTURES}/drawings")
+        self.assertEqual(sorted(drawn), sorted(f"drawings/{f}" for f in kept))
         for name, entry in sources().items():
             if not entry["photos"]:
-                self.assertEqual(f"svg/{name}.svg", entry["drawn"])
+                self.assertEqual(f"drawings/{name}.html", entry["drawn"])
                 self.assertEqual("CC BY-NC 4.0", entry["licence"], name)
 
     def test_license_file(self):

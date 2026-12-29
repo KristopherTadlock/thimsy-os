@@ -6,8 +6,8 @@ This project modifies GammaOS Next by TheGammaSqueeze
 Apache License 2.0. It is not affiliated with or endorsed by the GammaOS
 project or Anbernic.
 
-ATTRIBUTION.md credits every image, font and sound in the image, with its
-author, source and license.
+ATTRIBUTION.md credits the images, fonts and sounds in the Android and Linux
+images, with their author, source and license.
 
 The Thimsy logo (bootscreen/thimsy.svg in the Nano patch) and the pictures
 drawn from it (the boot screen, the bootloader's boot picture and Android's
@@ -20,7 +20,8 @@ non-commercial purposes only. No commercial use is permitted.
 
 The console pictures Thimsy OS adds to the Colorful (Simplified) theme
 (mods/console-pictures) are made by the Thimsy OS project from freely
-licensed photos on Wikimedia Commons (public domain, CC0, CC BY and CC BY-SA).
+licensed photos on Wikimedia Commons (public domain, CC0, CC BY and CC BY-SA);
+the picture for Ports is the project's own drawing.
 mods/console-pictures/LICENSE, installed with the theme as
 _inc/systems/THIMSY-PICTURES-LICENSE.txt, and ATTRIBUTION.md give each
 picture's source photos with their authors and licenses. A picture made from

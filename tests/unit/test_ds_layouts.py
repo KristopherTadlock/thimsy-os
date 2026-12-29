@@ -358,10 +358,10 @@ class ScreenProfiles(util.TestCase):
         files are not on the card."""
         src = shipped("NanoSdMove.cpp")
         self.assertIn('#include "NanoDsLayoutApply.h"', src)
-        fn = re.search(r"\nvoid NanoMenu::emuSettingsSyncLaunch\(const std::string& pkg\) \{\n(.*?)\n\}\n", src, re.S)
+        fn = re.search(r"\nvoid NanoMenu::emuSettingsSyncLaunch\(const std::string& pkg, bool beside\) \{\n(.*?)\n\}\n", src, re.S)
         self.assertIsNotNone(fn)
         body = fn.group(1)
-        self.assertLess(body.index("emuSettingsSync(card, pkg, true, false);"), body.index("nanodsl::beforeLaunch(pkg);"))
+        self.assertLess(body.index("emuSettingsSync(card, pkg, true, false);"), body.index("nanodsl::beforeLaunch(pkg, !beside);"))
         self.assertNotIn("!emuSdMode()) return", body)
 
     def test_the_device_glue(self):
@@ -456,7 +456,8 @@ class ScreenProfiles(util.TestCase):
                                 os.path.join(work, "NanoDsLayoutApply.cpp"), "-o", exe], timeout=300))
         proc = self.assertOk(util.run([exe], env=dict(os.environ, THIMSY_WORK=os.path.realpath(work)), timeout=120))
         for name in ("WaitsForAMultitapPass", "DoesNotWaitWithoutEnd", "OtherAppsDoNotWait",
-                     "SeedlessDsRulesFollowTheMoves"):
+                     "SeedlessDsRulesFollowTheMoves",
+                     "AnAppOpenedBesideAGameTakesNoGame"):
             self.assertIn("[       OK ] DsApply." + name + "\n", proc.stdout)
 
     def test_the_menu(self):

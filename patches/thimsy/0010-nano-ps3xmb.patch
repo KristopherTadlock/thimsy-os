@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..c32f0109353 100644
+index 858e735ad3e..6eba10e1a93 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -253,15 +253,16 @@ index 858e735ad3e..c32f0109353 100644
   "CRT Shader": "CRT Gölgelendirici",
   "CRT Simple Shader": "Basit CRT Gölgelendirici",
   "Calibrate Motion Controller": "Hareket Kontrolcüsünü Ayarla",
-@@ -290,6 +305,7 @@
+@@ -290,7 +305,7 @@
   "Cancelled": "İptal Edildi",
   "Cannot open folder": "Klasör açılamıyor",
   "Cannot paste a folder into itself.": "Bir klasör kendi içine yapıştırılamaz.",
+- "Centre frequency for the widener (Hz).": "Genişletici için merkez frekans (Hz).",
 + "It is already in this folder.": "Zaten bu klasörde.",
-  "Centre frequency for the widener (Hz).": "Genişletici için merkez frekans (Hz).",
   "Centre frequency of the crystalizer band.": "Kristalizör bandının merkez frekansı.",
   "Change Password": "Şifreyi Değiştir",
-@@ -302,10 +318,6 @@
+  "Change the number assigned to the controller that is currently in use.": "Şu anda kullanılmakta olan denetleyiciye atanan numarayı değiştir.",
+@@ -302,10 +317,6 @@
   "Character Set": "Karakter Seti",
   "Charging Sounds": "Şarj Sesleri",
   "Chat Settings": "Sohbet Ayarları",
@@ -272,7 +273,7 @@ index 858e735ad3e..c32f0109353 100644
   "Checking network configuration...\nPlease wait.": "Ağ yapılandırması kontrol ediliyor...\nLütfen bekleyin.",
   "Choose Icon": "İkon Seç",
   "Choose the LED lighting mode: off, follow the screen, a solid colour or a numbered effect.": "LED aydınlatma modunu seçin: kapalı, ekranı takip et, düz renk veya numaralı efekt.",
-@@ -316,17 +328,11 @@
+@@ -316,17 +327,11 @@
   "Clear All": "Tümünü Temizle",
   "Clear Cache": "Önbelleği Temizle",
   "Clear Data": "Verileri Temizle",
@@ -290,7 +291,7 @@ index 858e735ad3e..c32f0109353 100644
   "Component / D-Terminal": "Bileşen / D-Terminal",
   "Computer": "Bilgisayar",
   "Configure Ad Hoc Mode settings for PSP® Remasters.": "PSP® Yeniden Basımları için Ad Hoc Modu ayarlarını yapılandır.",
-@@ -335,7 +341,6 @@
+@@ -335,7 +340,6 @@
   "Configure the screen saver settings.": "Ekran koruyucu ayarlarını yapılandır.",
   "Configure the screen size for PSP® Remasters.": "PSP® Yeniden Basımları için ekran boyutunu yapılandır.",
   "Configure video output settings according to your TV.": "Televizyonunuza göre video çıkışı ayarlarını yapılandır.",
@@ -298,7 +299,7 @@ index 858e735ad3e..c32f0109353 100644
   "Connect": "Bağlan",
   "Connect PS Vita System Using Network": "Ağı Kullanarak PS Vita Sistemini Bağla",
   "Connected": "Bağlandı",
-@@ -345,6 +350,7 @@
+@@ -345,6 +349,7 @@
   "Connection": "Bağlantı",
   "Connection Method": "Bağlantı Yöntemi",
   "Connection Status": "Bağlantı Durumu",
@@ -306,7 +307,7 @@ index 858e735ad3e..c32f0109353 100644
   "Contents": "İçerik",
   "Continue": "Devam Et",
   "Contrast": "Kontrast",
-@@ -370,7 +376,7 @@
+@@ -370,7 +375,7 @@
   "Create New Internal Memory Card": "Yeni İç Hafıza Kartı Oluştur",
   "Create New Playlist": "Yeni Oynatma Listesi Oluştur",
   "Create a new internal memory card.": "Yeni bir iç hafıza kartı oluştur.",
@@ -315,7 +316,15 @@ index 858e735ad3e..c32f0109353 100644
   "Crimson": "Kıpkızıl",
   "Cross  Enter      Circle  Back": "Cross  Onayla      Circle  Geri",
   "Cross Color Reduction Filter": "Çapraz Renk Azaltma Filtresi",
-@@ -393,7 +399,6 @@
+@@ -382,7 +387,6 @@
+  "Crossover frequency for the bass limiter (Hz).": "Bas sınırlayıcı için geçiş frekansı (Hz).",
+  "Cryst Amount": "Krist Miktarı",
+  "Cryst Frequency": "Krist Frekansı",
+- "Cryst Limit": "Krist Sınırı",
+  "Cryst Mix": "Krist Karışım",
+  "Cryst Post-gain": "Krist Son Kazanç",
+  "Cryst Pre-gain": "Krist Ön Kazanç",
+@@ -393,7 +397,6 @@
   "Custom (SkSL)": "Özel (SkSL)",
   "Custom (Vulkan)": "Özel (Vulkan)",
   "Custom (type core / package)...": "Özel (çekirdek / paket yazın)...",
@@ -323,7 +332,7 @@ index 858e735ad3e..c32f0109353 100644
   "Custom Package": "Özel Paket",
   "Custom Preset": "Özel Ön Ayar",
   "Custom Res Scale": "Özel Çözünürlük Ölçeği",
-@@ -431,14 +436,12 @@
+@@ -431,14 +434,12 @@
   "Day": "Gündüz",
   "Day/Night": "Gündüz/Gece",
   "Daylight Saving": "Yaz Saati Uygulaması",
@@ -338,7 +347,7 @@ index 858e735ad3e..c32f0109353 100644
   "Delete": "Sil",
   "Delete BD data saved on the system storage.": "Sistem depolamasında kaydedilen BD verilerini sil.",
   "Delete Backup Data": "Yedek Verileri Sil",
-@@ -456,6 +459,7 @@
+@@ -456,6 +457,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "Ekran klavyesi kullanırken sözlüğe otomatik olarak eklenen sözcükleri siler.\n\nTahminleyici metin sözlüğü silinecektir.\nDevam etmek istediğinizden emin misiniz?",
   "Deleting...": "Siliniyor...",
   "Denied": "Reddedildi",
@@ -346,7 +355,7 @@ index 858e735ad3e..c32f0109353 100644
   "Description": "Açıklama",
   "Desktop & Taskbar": "Masaüstü ve Görev Çubuğu",
   "Desktop Fullscreen": "Masaüstü Tam Ekran",
-@@ -466,8 +470,6 @@
+@@ -466,8 +468,6 @@
   "Devices to Capture": "Yakalanacak Cihazlar",
   "Dictionary Type": "Sözlük Türü",
   "Disable": "Devre Dışı Bırak",
@@ -355,7 +364,7 @@ index 858e735ad3e..c32f0109353 100644
   "Disable GL Backpressure": "GL Geri Basıncını Devre Dışı Bırak",
   "Disabled": "Devre Dışı Bırakıldı",
   "Disabling Bluetooth...": "Bluetooth devre dışı bırakılıyor...",
-@@ -483,7 +485,6 @@
+@@ -483,7 +483,6 @@
   "Display ID": "Ekran Kimliği",
   "Display Name": "Görünen Ad",
   "Display PSP® Remasters in 3D.": "PSP® Yeniden Basımlarını 3D olarak görüntüle.",
@@ -363,7 +372,7 @@ index 858e735ad3e..c32f0109353 100644
   "Display Settings": "Görüntü Ayarları",
   "Display Tweaks": "Görüntü Ayarlamaları",
   "Display Unique Names": "Benzersiz Ekran Adları",
-@@ -492,7 +493,7 @@
+@@ -492,7 +491,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "Bu sistemle kaydedilmiş cihazların listesini gösterir.\n\nŞu anda uzaktan oynatma için hiçbir cihaz kaydedilmemiştir.",
   "Displays current network settings and connection status.": "Geçerli ağ ayarlarını ve bağlantı durumunu görüntüler.",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "Mevcut ağ ayarlarını ve İnternet bağlantısı durumunu gösterir.\n\nBağlantı Adı       Varsayılan\nBağlantı Türü      Kablolu\nIP Adresi          192.168.1.10\nAlt Ağ Maskesi     255.255.255.0\nVarsayılan Ağ Geçidi    192.168.1.1\nBirincil DNS       8.8.8.8\nİkincil DNS        8.8.4.4",
@@ -372,7 +381,7 @@ index 858e735ad3e..c32f0109353 100644
   "Displays the registration code that is required to play DivX® VOD content.": "DivX® VOD içeriğini oynatmak için gereken kayıt kodunu görüntüler.",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "DivX® VOD içeriğini oynatmak için gereken kayıt kodunu görüntüler.\n\nKayıt Kodu:\n\n8C9D7E1F\n\nKodun nasıl kaydedileceği hakkında talimatlar için http://www.divx.com/vod/ adresini ziyaret edin.",
   "DivX® VOD Registration Code": "DivX® VOD Kayıt Kodu",
-@@ -522,14 +523,10 @@
+@@ -522,14 +521,10 @@
   "Effect": "Efekt",
   "Effect Name": "Efekt Adı",
   "Effect Speed": "Efekt Hızı",
@@ -387,16 +396,19 @@ index 858e735ad3e..c32f0109353 100644
   "Enable EQ": "EQ'yu Etkinleştir",
   "Enable PWM rumble output for controllers.": "Kontrol cihazları için PWM titreşim çıkışını etkinleştir.",
   "Enable RGB LED lighting effects.": "RGB LED aydınlatma efektlerini etkinleştir.",
-@@ -537,7 +534,7 @@
+@@ -537,10 +532,8 @@
   "Enable additional display tuning options.": "Ek ekran ayarlama seçeneklerini etkinleştir.",
   "Enable debug mode when a USB device is connected.": "Bir USB cihazı bağlı olduğunda hata ayıklama modunu etkinleştir.",
   "Enable the GammaEQ equalizer and speaker enhancements.": "GammaEQ ekolayzırını ve hoparlör iyileştirmelerini etkinleştirir.",
 - "Enable the GammaOS gamepad input layer.": "GammaOS kumanda giriş katmanını etkinleştir.",
 + "Enable the Thimsy gamepad input layer.": "Thimsy kumanda giriş katmanını etkinleştir.",
   "Enable the dual-stack display compositor.": "Çift yığınlı ekran bileşenini etkinleştir.",
-  "Enable the first parametric EQ band.": "İlk parametrik EQ bandını etkinleştirir.",
-  "Enable the second parametric EQ band.": "İkinci parametrik EQ bandını etkinleştirir.",
-@@ -558,13 +555,11 @@
+- "Enable the first parametric EQ band.": "İlk parametrik EQ bandını etkinleştirir.",
+- "Enable the second parametric EQ band.": "İkinci parametrik EQ bandını etkinleştirir.",
+  "Enable touchscreen mapping for controllers.": "Kontrol cihazları için dokunmatik ekran eşlemesini etkinleştir.",
+  "Enabled": "Etkinleştirildi",
+  "Enabling Bluetooth...": "Bluetooth etkinleştiriliyor...",
+@@ -558,13 +551,11 @@
   "Enter a valid date (YYYY/MM/DD)": "Geçerli bir tarih girin (YYYY/AA/GG)",
   "Enter a valid day for that month": "O ay için geçerli bir gün girin",
   "Enter a valid time (HH:MM, 24-hour)": "Geçerli bir saat girin (SS:DD, 24 saat)",
@@ -410,7 +422,7 @@ index 858e735ad3e..c32f0109353 100644
   "Extensions": "Uzantılar",
   "Extensions (comma-separated)": "Uzantılar (virgülle ayrılmış)",
   "External Display": "Harici Ekran",
-@@ -572,7 +567,7 @@
+@@ -572,7 +563,7 @@
   "Extracting": "Ayıklanıyor",
   "FF Vibrate Device": "FF Titreşim Cihazı",
   "FPS": "FPS",
@@ -419,7 +431,7 @@ index 858e735ad3e..c32f0109353 100644
   "Factory Reset": "Fabrika Ayarlarına Sıfırla",
   "Fade Enable": "Solmayı Etkinleştir",
   "Fade FPS": "Solma FPS",
-@@ -582,10 +577,8 @@
+@@ -582,10 +573,8 @@
   "Fan Speed": "Fan Hızı",
   "Fast Forward": "Hızlı İleri",
   "Fast Reverse": "Hızlı Geri",
@@ -430,17 +442,19 @@ index 858e735ad3e..c32f0109353 100644
   "Fetch box art and background art for every enabled game system now.": "Etkin her oyun sistemi için kutu resmi ve arka plan resmini şimdi getirir.",
   "File": "Dosya",
   "File Explorer": "Dosya Gezgini",
-@@ -594,7 +587,8 @@
+@@ -594,10 +583,7 @@
   "Film Date": "Film Tarihi",
   "Filter Emulators": "Emülatörleri Filtrele",
   "Filter Icons": "Simgeleri Filtrele",
 - "First parametric EQ b0 coefficient.": "İlk parametrik EQ b0 katsayısı.",
+- "First parametric EQ b1 coefficient.": "İlk parametrik EQ b1 katsayısı.",
+- "First parametric EQ b2 coefficient.": "İlk parametrik EQ b2 katsayısı.",
+- "First parametric EQ band.": "İlk parametrik EQ bandı.",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "Emülatörün çizdiği görüntüde oyunun kendi piksellerini bulur ve her birini keskin tutar. Kapalı, görüntüyü yumuşak ölçekler.",
-+ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "İlk parametrik EQ b0 katsayısı. 0 değerinde ses çıkmayabilir.",
-  "First parametric EQ b1 coefficient.": "İlk parametrik EQ b1 katsayısı.",
-  "First parametric EQ b2 coefficient.": "İlk parametrik EQ b2 katsayısı.",
-  "First parametric EQ band.": "İlk parametrik EQ bandı.",
-@@ -615,15 +609,9 @@
+  "Fixed ": "Sabit ",
+  "Flash the LED when Start and Select are pressed together.": "Start ve Select düğmelerine birlikte basıldığında LED'i yanıp söndür.",
+  "Folder": "Klasör",
+@@ -615,15 +601,9 @@
   "Format Utility": "Biçimlendirme Aracı",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "Sistem depolamasını biçimlendirir ve sistem yazılımını varsayılan ayarlarına geri yükler.\n\nSabit diskteki tüm veriler silinecek ve sistem yazılımı yeniden yüklenecektir.\nDevam etmek istiyor musunuz?",
   "Formats the system storage. All data on the system storage will be deleted during formatting.\nSelect an option.": "Sistem depolamasını biçimlendirir. Biçimlendirme sırasında sistem depolamadaki tüm veriler silinecektir.\nBir seçenek seçin.",
@@ -457,7 +471,7 @@ index 858e735ad3e..c32f0109353 100644
   "GMT+00:00 Dublin": "GMT+00:00 Dublin",
   "GMT+00:00 Lisbon": "GMT+00:00 Lizbon",
   "GMT+00:00 London": "GMT+00:00 Londra",
-@@ -675,7 +663,7 @@
+@@ -675,7 +655,7 @@
   "GMT-05:00 Lima": "GMT-05:00 Lima",
   "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 Merkez Saati (ABD ve Kanada)",
   "GMT-06:00 Mexico City": "GMT-06:00 Meksiko Şehri",
@@ -466,7 +480,7 @@ index 858e735ad3e..c32f0109353 100644
   "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 Dağ Saati (ABD ve Kanada)",
   "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 Pasifik Saati (ABD ve Kanada)",
   "GMT-08:00 Tijuana": "GMT-08:00 Tijuana",
-@@ -689,14 +677,32 @@
+@@ -689,14 +669,32 @@
   "Game Data Utility": "Oyun Veri Yardımcısı",
   "Game Settings": "Oyun Ayarları",
   "Game Systems": "Oyun Sistemleri",
@@ -503,7 +517,7 @@ index 858e735ad3e..c32f0109353 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "Alt ekrana üst ekranla aynı kalibrasyonu verir.",
   "Global Shaders": "Genel Gölgelendiriciler",
-@@ -705,18 +711,7 @@
+@@ -705,18 +703,7 @@
   "How vivid the bottom screen's colours are. 0 is greyscale, 50 leaves it unchanged, higher is more vivid.": "Renklerin canlılığı (alt ekran). 0 gri tonlamadır, 50 değiştirmez, yükseldikçe canlanır.",
   "How vivid the top screen's colours are. 0 is greyscale, 50 leaves it unchanged, higher is more vivid.": "Renklerin canlılığı (üst ekran). 0 gri tonlamadır, 50 değiştirmez, yükseldikçe canlanır.",
   "Hue": "Ton",
@@ -522,7 +536,7 @@ index 858e735ad3e..c32f0109353 100644
   "Red level of the bottom screen, for white balance. 100% is the untouched panel.": "Beyaz dengesi için kırmızı seviyesi (alt ekran). %100 özgün paneldir.",
   "Red level of the top screen, for white balance. 100% is the untouched panel.": "Beyaz dengesi için kırmızı seviyesi (üst ekran). %100 özgün paneldir.",
   "Reset Bottom Screen": "Alt ekranı sıfırla",
-@@ -725,8 +720,6 @@
+@@ -725,8 +712,6 @@
   "Returns both screens to their untouched picture.": "İki ekranı da özgün görüntüsüne döndürür.",
   "Returns the bottom screen to its untouched picture.": "Alt ekranı özgün görüntüsüne döndürür.",
   "Returns the top screen to its untouched picture.": "Üst ekranı özgün görüntüsüne döndürür.",
@@ -531,7 +545,7 @@ index 858e735ad3e..c32f0109353 100644
   "Scanline Density": "Tarama Satırı Yoğunluğu",
   "Fine": "İnce",
   "Coarse": "Kaba",
-@@ -753,12 +746,6 @@
+@@ -753,12 +738,6 @@
   "HW Contrast": "Donanım Kontrastı",
   "Half 4K": "Yarı 4K",
   "Half Resolution": "Yarı Çözünürlük",
@@ -544,7 +558,7 @@ index 858e735ad3e..c32f0109353 100644
   "Hide Source Device": "Kaynak Cihazı Gizle",
   "Hide the original controller device from apps.": "Orijinal kontrol cihazını uygulamalardan gizle.",
   "Hide the status and navigation bars for a fullscreen experience.": "Tam ekran deneyimi için durum ve gezinti çubuklarını gizle.",
-@@ -773,9 +760,7 @@
+@@ -773,9 +752,7 @@
   "How quickly the midrange protector recovers (ms).": "Orta bant koruyucunun toparlanma hızı (ms).",
   "How quickly the midrange protector responds (ms).": "Orta bant koruyucunun tepki hızı (ms).",
   "Human Interface Device": "İnsan Arayüzü Cihazı",
@@ -554,7 +568,16 @@ index 858e735ad3e..c32f0109353 100644
   "IP Address": "IP Adresi",
   "IP Address Setting": "IP Adresi Ayarı",
   "IPTV": "IPTV",
-@@ -804,6 +789,8 @@
+@@ -793,7 +770,7 @@
+  "Information": "Bilgi",
+  "Information unavailable.": "Bilgi mevcut değil.",
+  "Input Device": "Giriş Cihazı",
+- "Input gain applied before the equalizer.": "Ekolayzırdan önce uygulanan giriş kazancı.",
++ "Input gain applied before the equalizer. Raise it if raised bands made the rest too quiet.": "Ekolayzırdan önce uygulanan giriş kazancı. Yükseltilen bantlar geri kalanı fazla kıstıysa artırın.",
+  "Insert black frames to reduce motion blur (BFI).": "Hareket bulanıklığını azaltmak için siyah kareler ekle (BFI).",
+  "Installed": "Yüklendi",
+  "Installer": "Yükleyici",
+@@ -804,6 +781,8 @@
   "Internal Memory Card": "İç Hafıza Kartı",
   "Internal memory card for PS/PS2 saved data.": "PS/PS2 kaydedilmiş verileri için iç hafıza kartı.",
   "Internal storage": "Dahili depolama",
@@ -563,7 +586,7 @@ index 858e735ad3e..c32f0109353 100644
   "Internet Browser": "İnternet Tarayıcı",
   "Internet Browser Start Control": "İnternet Tarayıcı Başlat Denetimi",
   "Internet Connection": "İnternet Bağlantısı",
-@@ -813,7 +800,6 @@
+@@ -813,7 +792,6 @@
   "Internet Radio Playlist URL": "İnternet Radyosu Oynatma Listesi URL'si",
   "Internet Search": "İnternet Araması",
   "Internet connection settings have been completed.\n\nSave completed.": "İnternet bağlantısı ayarları tamamlanmıştır.\n\nKayıt tamamlandı.",
@@ -571,7 +594,7 @@ index 858e735ad3e..c32f0109353 100644
   "Invert Left Stick": "Sol Çubuğu Ters Çevir",
   "Invert Right Stick": "Sağ Çubuğu Ters Çevir",
   "Invert the left analog stick axes.": "Sol analog çubuk eksenlerini ters çevir.",
-@@ -830,10 +816,8 @@
+@@ -830,10 +808,8 @@
   "Kill All Apps": "Tüm Uygulamaları Kapat",
   "Kill Background Apps": "Arka Plan Uygulamalarını Kapat",
   "Kill Packages": "Paketleri Kapat",
@@ -582,7 +605,7 @@ index 858e735ad3e..c32f0109353 100644
   "LED Brightness": "LED Parlaklığı",
   "LED Colour": "LED Rengi",
   "Language": "Dil",
-@@ -845,12 +829,10 @@
+@@ -845,8 +821,6 @@
   "Launch Type": "Başlatma Türü",
   "Launch args (am tokens)": "Başlatma parametreleri (am belirteçleri)",
   "Layer": "Katman",
@@ -590,14 +613,8 @@ index 858e735ad3e..c32f0109353 100644
 - "Leaderboards": "Liderlik Tabloları",
   "Left Colour": "Sol Renk",
   "Length": "Süre",
-- "Level at which the bass limiter engages.": "Bas sınırlayıcının devreye girdiği seviye.",
-- "Level at which the midrange protector engages.": "Orta bant koruyucunun devreye girdiği seviye.",
-+ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "Bas sınırlayıcının devreye girdiği seviye. 0 değerinde neredeyse hiç ses çıkmayabilir.",
-+ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "Orta bant koruyucunun devreye girdiği seviye. 0 değerinde neredeyse hiç ses çıkmayabilir.",
-  "Libretro Core": "Libretro Çekirdeği",
-  "License": "Lisans",
-  "Light (press at 50%)": "Hafif (%50'de basın)",
-@@ -862,23 +844,14 @@
+  "Level at which the bass limiter engages.": "Bas sınırlayıcının devreye girdiği seviye.",
+@@ -862,23 +836,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "Kayıtlı PS Vita Sistemlerinin Listesi",
   "Live": "Canlı",
@@ -621,7 +638,7 @@ index 858e735ad3e..c32f0109353 100644
   "London": "Londra",
   "Low-pass corner for the midrange protector (Hz).": "Orta bant koruyucu için alçak geçiş köşesi (Hz).",
   "Luma Threshold": "Parlaklık Eşiği",
-@@ -889,7 +862,7 @@
+@@ -889,7 +854,7 @@
   "Manage Bluetooth® Devices": "Bluetooth® Cihazlarını Yönet",
   "Manage Bluetooth® devices.": "Bluetooth® cihazlarını yönet.",
   "Manage apps from full Android Settings": "Uygulamaları tam Android Ayarları'ndan yönet",
@@ -630,7 +647,7 @@ index 858e735ad3e..c32f0109353 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "PlayStation® ve PlayStation®2 biçimi yazılımı ile kullanılmak üzere iç hafıza kartlarını yönetir.",
   "Manual": "Manuel",
   "Map the D-Pad to the analog stick.": "D-Tuş'u analog çubuğa eşle.",
-@@ -902,7 +875,6 @@
+@@ -902,7 +867,6 @@
   "Memory Card Utility (PS/PS2)": "Hafıza Kartı Yardımcısı (PS/PS2)",
   "Menu": "Menü",
   "Merge Controllers": "Kontrol Cihazlarını Birleştir",
@@ -638,7 +655,7 @@ index 858e735ad3e..c32f0109353 100644
   "Microphone": "Mikrofon",
   "Microphone Level": "Mikrofon Seviyesi",
   "Mid Attack": "Orta Atak",
-@@ -935,7 +907,6 @@
+@@ -935,7 +899,6 @@
   "Never": "Asla",
   "New Playlist...": "Yeni Oynatma Listesi...",
   "New System": "Yeni Sistem",
@@ -646,7 +663,7 @@ index 858e735ad3e..c32f0109353 100644
   "Night": "Gece",
   "Nintendo DS": "Nintendo DS",
   "No": "Hayır",
-@@ -946,15 +917,11 @@
+@@ -946,15 +909,11 @@
   "No Wi-Fi networks. Press X to rescan.": "Hiçbir Wi-Fi ağı bulunamadı. Yeniden taramak için X tuşuna basın.",
   "No channels": "Kanal yok",
   "No chapters": "Bölüm yok",
@@ -662,7 +679,7 @@ index 858e735ad3e..c32f0109353 100644
   "No matches for \"": "\"",
   "No music folders added yet": "Henüz müzik klasörü eklenmedi",
   "No networks found. Press Triangle to rescan.": "Ağ bulunamadı. Yeniden taramak için Triangle tuşuna basın.",
-@@ -980,7 +947,6 @@
+@@ -980,7 +939,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "İnternet aracılığıyla doğru tarih ve saati otomatik olarak alır ve sisteminize ayarlar.",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "İnternet aracılığıyla doğru tarih ve saati otomatik olarak alır ve sisteminize ayarlar.\n\nBu özellik için bir ağ bağlantısı gereklidir.",
   "Off": "Kapalı",
@@ -670,7 +687,7 @@ index 858e735ad3e..c32f0109353 100644
   "On": "Açık",
   "Online Instruction Manuals": "Çevrimiçi Kullanım Kılavuzları",
   "Open": "Aç",
-@@ -992,7 +958,6 @@
+@@ -992,22 +950,14 @@
   "Screen Calibration": "Ekran kalibrasyonu",
   "Screen Orientation": "Ekran Yönü",
   "Original": "Orijinal",
@@ -678,7 +695,31 @@ index 858e735ad3e..c32f0109353 100644
   "Out Frames": "Çıkış Kareleri",
   "Output Device": "Çıkış Cihazı",
   "Output gain applied after the equalizer.": "Ekolayzırdan sonra uygulanan çıkış kazancı.",
-@@ -1039,7 +1004,6 @@
+- "Output limiter ceiling for the crystalizer.": "Kristalizör için çıkış sınırlayıcı tavanı.",
+  "Output limiter ceiling for the widener.": "Genişletici için çıkış sınırlayıcı tavanı.",
+  "Outputs Deep Color video signal. If the video output is not clean or the colors do not look right, set this option to [Off].": "Derin Renk video sinyali çıkarır. Video çıkışı temiz değilse veya renkler doğru görünmüyorsa bu seçeneği [Kapalı] olarak ayarlayın.",
+  "Overall brightness of the RGB LEDs.": "RGB LED'lerin genel parlaklığı.",
+  "Override the back button behaviour inside RetroArch.": "RetroArch içinde geri düğmesi davranışını geçersiz kıl.",
+  "Overwrite Existing": "Mevcut Olanın Üzerine Yaz",
+- "PEQ1 Band 0": "PEQ1 Band 0",
+- "PEQ1 Band 1": "PEQ1 Band 1",
+- "PEQ1 Band 2": "PEQ1 Band 2",
+- "PEQ2 Band 0": "PEQ2 Band 0",
+- "PEQ2 Band 1": "PEQ2 Band 1",
+- "PEQ2 Band 2": "PEQ2 Band 2",
+  "PIN must be 1-16 digits": "PIN 1-16 basamak olmalı",
+  "PIN must be digits only": "PIN yalnızca rakamlardan oluşmalı",
+  "PLAYSTATION 3": "PLAYSTATION 3",
+@@ -1027,8 +977,6 @@
+  "Paired": "Eşleştirildi",
+  "Pairing...": "Eşleştiriliyor...",
+  "Parameters": "Parametreler",
+- "Parametric EQ 1": "Parametrik EQ 1",
+- "Parametric EQ 2": "Parametrik EQ 2",
+  "Parental Control": "Ebeveyn Denetimi",
+  "Pass Key (enter the same on the device, default 0000)": "Geçiş Anahtarı (cihazda da aynı şeyi girin, varsayılan 0000)",
+  "Pass Key:  ": "Geçiş Anahtarı:  ",
+@@ -1039,7 +987,6 @@
   "Paste Here": "Buraya Yapıştır",
   "Path": "Yol",
   "Pattern": "Desen",
@@ -686,7 +727,7 @@ index 858e735ad3e..c32f0109353 100644
   "Performance": "Performans",
   "Performance Mode": "Performans Modu",
   "Permissions": "İzinler",
-@@ -1048,8 +1012,6 @@
+@@ -1048,8 +995,6 @@
   "Photo": "Fotoğraf",
   "Photo Folders": "Fotoğraf Klasörleri",
   "Photo Gallery": "Fotoğraf Galerisi",
@@ -695,7 +736,7 @@ index 858e735ad3e..c32f0109353 100644
   "Pick a trigger sensitivity": "Bir tetik hassasiyeti seçin",
   "Pick the AXIS (e.g. a trigger)": "EKSENİ seçin (örn. bir tetik)",
   "Pin IME to Display": "IME'yi Ekrana Sabitle",
-@@ -1074,8 +1036,7 @@
+@@ -1074,8 +1019,7 @@
   "Pop": "Pop",
   "Port Number": "Bağlantı Noktası Numarası",
   "Port must be 1-65535": "Bağlantı noktası 1-65535 arasında olmalı",
@@ -705,15 +746,27 @@ index 858e735ad3e..c32f0109353 100644
   "Postgain (dB)": "Son Kazanç (dB)",
   "Power": "Güç",
   "Power & Performance": "Güç ve Performans",
-@@ -1083,7 +1044,6 @@
+@@ -1083,9 +1027,18 @@
   "Power Off": "Kapat",
   "Power Save Settings": "Güç Tasarrufu Ayarları",
   "Power Saver": "Güç Tasarrufu",
 - "Powering off...": "Kapatılıyor...",
   "Powersave": "Enerji Tasarrufu",
   "Pre-FX Sampling": "FX Öncesi Örnekleme",
++ "Bass (dB)": "Bas (dB)",
++ "Low Mids (dB)": "Alt Orta (dB)",
++ "Mids (dB)": "Orta (dB)",
++ "High Mids (dB)": "Üst Orta (dB)",
++ "Treble (dB)": "Tiz (dB)",
++ "Low notes and drums. Small speakers play little of this, headphones more.": "Kalın notalar ve davullar. Küçük hoparlörler bunları az, kulaklıklar daha çok verir.",
++ "Warmth, around 500 Hz. Lower it if the sound is muffled.": "Sıcaklık, 500 Hz civarı. Ses boğuksa azaltın.",
++ "Voices and most instruments, around 1200 Hz.": "Sesler ve çoğu enstrüman, 1200 Hz civarı.",
++ "Clear speech, around 3000 Hz. Lower it if the sound is harsh.": "Net konuşma, 3000 Hz civarı. Ses sertse azaltın.",
++ "Cymbals and other high sounds, above about 7000 Hz.": "Ziller ve diğer tiz sesler, yaklaşık 7000 Hz üzeri.",
   "Preamp (dB)": "Ön Amfi (dB)",
-@@ -1097,14 +1057,11 @@
+  "Preferred region for box art when a game has more than one regional release.": "Bir oyunun birden fazla bölgesel sürümü olduğunda kutu resmi için tercih edilen bölge.",
+  "Preparing...\nPlease wait.": "Hazırlanıyor...\nLütfen bekleyin.",
+@@ -1097,14 +1050,11 @@
   "Press X or O to close": "Kapatmak için X veya O tuşuna basın",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "Erişim noktasının \"AOSS Düğmesi\"ne AOSS göstergesi yanıp söyene kadar basılı tutun.\nDüğmeye 2 dakika içinde basmazsanız, işlem iptal edilecektir.",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "Erişim noktasının \"Rakuraku Başlat Düğmesi\"ne \"POWER\" LED'i [Yeşil] olarak yanıp söyene kadar basılı tutun.\nDüğmeye 1 dakika içinde basmazsanız, işlem iptal edilecektir.",
@@ -728,7 +781,7 @@ index 858e735ad3e..c32f0109353 100644
   "Protect the midrange from distortion.": "Orta bandı distorsiyondan korur.",
   "Proxy Server": "Ara Sunucu",
   "QS Blacklist": "QS Kara Listesi",
-@@ -1113,7 +1070,6 @@
+@@ -1113,7 +1063,6 @@
   "Quick Resume": "Hızlı Devam Ettirme",
   "Quick Resuming...": "Hızlı Devam Ettiriliyor...",
   "Quick Settings": "Hızlı Ayarlar",
@@ -736,7 +789,7 @@ index 858e735ad3e..c32f0109353 100644
   "RGB Blue": "RGB Mavi",
   "RGB Full Range (HDMI)": "RGB Tam Aralığı (HDMI)",
   "RGB Green": "RGB Yeşil",
-@@ -1123,7 +1079,6 @@
+@@ -1123,7 +1072,6 @@
   "Re-download art for games that have already been scraped.": "Zaten taranmış oyunlar için resmi yeniden indirir.",
   "Reassign Controllers": "Kontrolcüleri Yeniden Atama",
   "Reboot": "Yeniden Başlat",
@@ -744,7 +797,7 @@ index 858e735ad3e..c32f0109353 100644
   "Receive Registration Request": "Kayıt İsteği Al",
   "Recently Played": "Son Oynananlar",
   "Reconnecting...": "Yeniden bağlanıyor...",
-@@ -1140,7 +1095,7 @@
+@@ -1140,7 +1088,7 @@
   "Register Device": "Cihazı Kaydet",
   "Register New Device": "Yeni Cihaz Kaydet",
   "Register PlayStation®Vita": "PlayStation®Vita Kaydettir",
@@ -753,7 +806,7 @@ index 858e735ad3e..c32f0109353 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "PS3\" sistemi ile kullanmak üzere bir BD uzaktan kumandasını kaydedin.\n\nKaydettirmek istediğiniz BD uzaktan kumandasının START düğmesine ve ENTER düğmesine aynı anda basın ve ekran değişene kadar basılı tutun.",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Bu sistem ile uzaktan oynatma için kullanılacak bir cihazı (PS Vita veya PSP\" sistemi gibi) kaydedin. İlk kez kullanıyorsanız uzaktan oynatma için bir cihazı kaydetmek için bu seçeneği seçin.\n\nUzak cihazda aşağıdaki numarayı girin:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "Bu sistem ile uzaktan oynama için kullanılacak bir cihazı (PS Vita veya PSP™ sistemi gibi) kaydettir. İlk kez kullanıyorsanız bir cihazı uzaktan oynama için kaydetmek için bu seçeneği seçin.\n\nUzak cihaza aşağıdaki numarayı girin:\n\n12345678",
-@@ -1177,23 +1132,15 @@
+@@ -1177,23 +1125,15 @@
   "Resolution Scale": "Çözünürlük Ölçeği",
   "Response Time": "Tepki Süresi",
   "Restart": "Yeniden Başlat",
@@ -779,7 +832,7 @@ index 858e735ad3e..c32f0109353 100644
   "RetroArch & Emulation": "RetroArch ve Emülasyon",
   "RetroArch Back Button Override": "RetroArch Geri Düğmesi Geçersiz Kılma",
   "RetroArch Intent": "RetroArch Niyeti",
-@@ -1206,7 +1153,6 @@
+@@ -1206,7 +1146,6 @@
   "Rounded": "Yuvarlak",
   "Run desktop applications in fullscreen.": "Masaüstü uygulamalarını tam ekranda çalıştır.",
   "SD: ": "SD: ",
@@ -787,7 +840,7 @@ index 858e735ad3e..c32f0109353 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "Güvenli Mod",
-@@ -1215,15 +1161,12 @@
+@@ -1215,15 +1154,12 @@
   "Sampling FPS": "Örnekleme FPS",
   "Saturation": "Doygunluk",
   "Saturation Boost": "Doygunluk Artışı",
@@ -804,7 +857,7 @@ index 858e735ad3e..c32f0109353 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "Kapatırken veya yeniden başlattığınızda oyununuzu kaydeder ve bir sonraki açılışta otomatik olarak devam ettirir.",
   "Scale the LED brightness together with the display brightness.": "LED parlaklığını ekran parlaklığıyla birlikte ölçeklendirir.",
   "Scale with Brightness": "Parlaklıkla Ölçeklendir",
-@@ -1238,7 +1181,7 @@
+@@ -1238,7 +1174,7 @@
   "Scanning for devices...": "Cihazlar taranıyor...",
   "Scanning...": "Taranıyor...",
   "Scanning...\nPlease wait.": "Taraniyor...\nLütfen bekleyin.",
@@ -813,7 +866,7 @@ index 858e735ad3e..c32f0109353 100644
   "Scene Search": "Sahne Arama",
   "Scrape All Systems": "Tüm Sistemleri Tara",
   "Scrape Region": "Tarama Bölgesi",
-@@ -1252,8 +1195,6 @@
+@@ -1252,8 +1188,6 @@
   "Screen Lock Sounds": "Ekran Kilidi Sesleri",
   "Screen Map": "Ekran Eşlemesi",
   "Screen Saver": "Ekran Koruyucu",
@@ -822,7 +875,7 @@ index 858e735ad3e..c32f0109353 100644
   "Screen Timeout": "Ekran Zaman Aşımı",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper Parolası",
-@@ -1265,13 +1206,12 @@
+@@ -1265,16 +1199,11 @@
   "Seam Follow Brightness": "Dikiş Takip Parlaklığı",
   "Search": "Ara",
   "Search Results": "Arama Sonuçları",
@@ -834,11 +887,13 @@ index 858e735ad3e..c32f0109353 100644
   "Search:": "Ara:",
   "Search: ": "Ara: ",
 - "Second parametric EQ b0 coefficient.": "İkinci parametrik EQ b0 katsayısı.",
-+ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "İkinci parametrik EQ b0 katsayısı. 0 değerinde ses çıkmayabilir.",
-  "Second parametric EQ b1 coefficient.": "İkinci parametrik EQ b1 katsayısı.",
-  "Second parametric EQ b2 coefficient.": "İkinci parametrik EQ b2 katsayısı.",
-  "Second parametric EQ band.": "İkinci parametrik EQ bandı.",
-@@ -1284,6 +1224,7 @@
+- "Second parametric EQ b1 coefficient.": "İkinci parametrik EQ b1 katsayısı.",
+- "Second parametric EQ b2 coefficient.": "İkinci parametrik EQ b2 katsayısı.",
+- "Second parametric EQ band.": "İkinci parametrik EQ bandı.",
+  "Secondary DNS": "İkincil DNS",
+  "Secondary Display": "İkincil Ekran",
+  "Secondary Display Apps": "İkincil Ekran Uygulamaları",
+@@ -1284,6 +1213,7 @@
   "Secondary Home Package": "İkincil Ana Ekran Paketi",
   "Security": "Güvenlik",
   "Security Settings": "Güvenlik Ayarları",
@@ -846,7 +901,7 @@ index 858e735ad3e..c32f0109353 100644
   "Select": "Seç",
   "Select All": "Tümünü Seç",
   "Select This Folder": "Bu Klasörü Seç",
-@@ -1301,8 +1242,6 @@
+@@ -1301,8 +1231,6 @@
   "Select the operation mode of the network device.": "Ağ cihazının işletim modunu seçin.",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Ağ cihazının işletim modunu seçin.\nÇoğu durumda Otomatik Algıla seçeneğini belirtin.",
   "Select...": "Seç...",
@@ -855,7 +910,7 @@ index 858e735ad3e..c32f0109353 100644
   "Set": "Ayarla",
   "Set Manually": "Elle Ayarla",
   "Set how far the stick must move to register as a D-Pad press.": "Çubuğun D-Tuş basması olarak kaydedilmesi için ne kadar hareket etmesi gerektiğini ayarla.",
-@@ -1360,17 +1299,14 @@
+@@ -1360,17 +1288,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "Uzaktan oynama için kaydedilmiş bir cihaz bağlandığında bu sistemin otomatik olarak açılıp açılmayacağını ayarlar.",
   "Sets whether or not to use key tones in the menu.": "Menüde tuş seslerinin kullanılıp kullanılmayacağını ayarlar.",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "Titreşim işlevinin kullanılıp kullanılmayacağını ayarlar. Bu ayar titreşim işlevini destekleyen tüm denetleyicilere uygulanır.",
@@ -873,7 +928,7 @@ index 858e735ad3e..c32f0109353 100644
   "Show Touches": "Dokunuşları Göster",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "Oyun menüsünde genel oyun simgesi yerine taranmış kapak resmini gösterir.",
   "Show the IPTV live channel browser in the Video menu.": "Video menüsünde IPTV canlı kanal gezginini gösterir.",
-@@ -1382,18 +1318,15 @@
+@@ -1382,18 +1307,15 @@
   "Show visual feedback for taps on the screen.": "Ekrana dokunuş için görsel geri bildirim göster.",
   "Sidecar": "Sidecar",
   "Sigma": "Sigma",
@@ -892,7 +947,7 @@ index 858e735ad3e..c32f0109353 100644
   "Software Instruction Manuals": "Yazılım Kullanım Kılavuzları",
   "Solid colour for the left LED zone when Split Colours is on.": "Bölünmüş Renkler açıkken sol LED bölgesi için düz renk.",
   "Solid colour for the right LED zone when Split Colours is on.": "Bölünmüş Renkler açıkken sağ LED bölgesi için düz renk.",
-@@ -1427,7 +1360,6 @@
+@@ -1427,7 +1349,6 @@
   "Strength": "Güç",
   "Strength of the crystalizer enhancement.": "Kristalizör iyileştirmesinin gücü.",
   "Strength of the stereo widening.": "Stereo genişletmenin gücü.",
@@ -900,7 +955,7 @@ index 858e735ad3e..c32f0109353 100644
   "Subframe Cadence Min": "Alt Kare Minimum Kadansı",
   "Subframe Enable": "Alt Kareyi Etkinleştir",
   "Subframe Phase Step": "Alt Kare Faz Adımı",
-@@ -1438,7 +1370,6 @@
+@@ -1438,7 +1359,6 @@
   "SurfaceView Only": "Yalnızca SurfaceView",
   "Swap Displays": "Ekranları Değiştir",
   "Swap IME": "IME'yi Değiştir",
@@ -908,7 +963,7 @@ index 858e735ad3e..c32f0109353 100644
   "Swap the A/B and X/Y face buttons.": "A/B ve X/Y yüz düğmelerini değiş.",
   "Switch the USB port between host and device mode for controllers.": "Kontrol cihazları için USB bağlantı noktasını ana bilgisayar ve cihaz modu arasında değiştir.",
   "System": "Sistem",
-@@ -1449,28 +1380,25 @@
+@@ -1449,28 +1369,25 @@
   "System Language": "Sistem Dili",
   "System Name": "Sistem Adı",
   "System Settings": "Sistem Ayarları",
@@ -940,7 +995,7 @@ index 858e735ad3e..c32f0109353 100644
   "The solid LED colour used by the Solid effect.": "Düz efekt tarafından kullanılan düz LED rengi.",
   "The system and devices connected via HDMI can operate each other.": "Sistem ve HDMI aracılığıyla bağlı cihazlar birbirini çalıştırabilir.",
   "The wallpaper has been set.": "Duvar kağıdı ayarlandı.",
-@@ -1486,9 +1414,6 @@
+@@ -1486,9 +1403,6 @@
   "There are no titles": "Hiçbir başlık yok",
   "This application requests no adjustable permissions.": "Bu uygulama ayarlanabilir izin istemiyor.",
   "This feature is not yet implemented.": "Bu özellik henüz uygulanmadı.",
@@ -950,7 +1005,7 @@ index 858e735ad3e..c32f0109353 100644
   "Time (HH:MM)": "Saat (SS:DD)",
   "Time Format": "Saat Biçimi",
   "Time Zone": "Saat Dilimi",
-@@ -1499,7 +1424,7 @@
+@@ -1499,7 +1413,7 @@
   "Track": "Parça",
   "Track No.": "Parça No.",
   "Tracks": "Parçalar",
@@ -959,7 +1014,7 @@ index 858e735ad3e..c32f0109353 100644
   "Transfers data that is saved on one PS3\" system to another PS3\" system. You can use this feature when replacing the PS3\" system that you usually use with another PS3\" system.": "Bir PS3\" sistemi üzerinde kaydedilen verileri başka bir PS3\" sistemine aktarır. Genellikle kullandığınız PS3\" sistemini başka bir PS3\" sistemiyle değiştirirken bu özelliği kullanabilirsiniz.",
   "Transition Animation Scale": "Geçiş Animasyonu Ölçeği",
   "Triangle: Control Panel": "Triangle: Kontrol Paneli",
-@@ -1507,7 +1432,9 @@
+@@ -1507,7 +1421,9 @@
   "Turn Bluetooth Off": "Bluetooth'u Kapat",
   "Turn Bluetooth On": "Bluetooth'u Aç",
   "Turn Off System Automatically After Background Download": "Arka Plan İndirmesinden Sonra Sistemi Otomatik Olarak Kapat",
@@ -970,7 +1025,7 @@ index 858e735ad3e..c32f0109353 100644
   "Turn on the power of the connected device.": "Bağlı cihazın gücünü açın.",
   "Type": "Tür",
   "UPnP": "UPnP",
-@@ -1515,6 +1442,8 @@
+@@ -1515,6 +1431,8 @@
   "USB Controller Switch": "USB Kumanda Değiştiricisi",
   "USB Debugging": "USB Hata Ayıklaması",
   "USB Headset": "USB Kulaklık",
@@ -979,7 +1034,7 @@ index 858e735ad3e..c32f0109353 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "Ultra Düşük Güç Tasarrufu",
   "Unavailable": "Kullanılamıyor",
-@@ -1524,11 +1453,10 @@
+@@ -1524,11 +1442,10 @@
   "Unknown Album": "Bilinmeyen Albüm",
   "Unknown Artist": "Bilinmeyen Sanatçı",
   "Unlocked": "Kilidi Açık",
@@ -992,7 +1047,7 @@ index 858e735ad3e..c32f0109353 100644
   "Update via Internet": "İnternet Aracılığıyla Güncelle",
   "Update via Storage Media": "Depolama Ortamı Aracılığıyla Güncelle",
   "Updated": "Güncellendi",
-@@ -1552,7 +1480,6 @@
+@@ -1552,7 +1469,6 @@
   "Video Output Settings": "Video Çıkışı Ayarları",
   "Video Settings": "Video Ayarları",
   "View": "Görüntüle",
@@ -1000,7 +1055,7 @@ index 858e735ad3e..c32f0109353 100644
   "View Mode (PSP Remasters)": "Görüntüleme Modu (PSP Yeniden Basımları)",
   "View Web pages on the Internet.": "İnternette web sayfalarını görüntüle.",
   "View the online instruction manuals.\nThe latest version of the manual will be available.": "Çevrimiçi kullanım kılavuzlarını görüntüle.\nKılavuzun en son sürümü mevcut olacak.",
-@@ -1583,7 +1510,9 @@
+@@ -1583,10 +1499,11 @@
   "Watch": "İzle",
   "Wearable": "Giyilebilir",
   "White": "Beyaz",
@@ -1009,8 +1064,11 @@ index 858e735ad3e..c32f0109353 100644
 + "Wi-Fi address (BSSID)": "Wi-Fi adresi (BSSID)",
   "Widen the stereo image.": "Stereo görüntüyü genişletir.",
   "Widener Amount": "Genişletici Miktarı",
-  "Widener Centre": "Genişletici Merkez",
-@@ -1595,7 +1524,10 @@
+- "Widener Centre": "Genişletici Merkez",
+  "Widener High-Pass": "Genişletici Yüksek Geçiş",
+  "Widener Limit": "Genişletici Sınırı",
+  "Widener Mix": "Genişletici Karışım",
+@@ -1595,7 +1512,10 @@
   "Wired Connection": "Kablolu Bağlantı",
   "Wireless": "Kablosuz",
   "Wireless (Wi-Fi)": "Kablosuz (Wi-Fi)",
@@ -1021,7 +1079,7 @@ index 858e735ad3e..c32f0109353 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "Sarı",
   "Yes": "Evet",
-@@ -1609,17 +1541,15 @@
+@@ -1609,17 +1529,15 @@
   "filter": "Filtre",
   "icons": "simge",
   "of": "/",
@@ -1041,7 +1099,7 @@ index 858e735ad3e..c32f0109353 100644
   "1 day": "1 gün",
   "1 hour": "1 saat",
   "Accept folders this device offers without asking.": "Bu cihazın sunduğu klasörleri sormadan kabul et.",
-@@ -1637,6 +1567,7 @@
+@@ -1637,6 +1555,7 @@
   "Apply Limits on LAN": "Sınırları Yerel Ağda da Uygula",
   "Auto Accept Folders": "Klasörleri Otomatik Kabul Et",
   "Choose a path for the folder first.": "Önce klasör için bir yol seçin.",
@@ -1049,7 +1107,7 @@ index 858e735ad3e..c32f0109353 100644
   "Cleaning": "Temizleniyor",
   "Completion": "Tamamlanma",
   "Compression": "Sıkıştırma",
-@@ -1756,7 +1687,10 @@
+@@ -1756,7 +1675,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "Bu geçerli bir Cihaz Kimliği değil. 56 harf ve rakamdan oluşur, genellikle 7'li gruplar halinde gösterilir.",
   "That is this device's own ID.": "Bu, bu cihazın kendi kimliği.",
   "The folder on this device. Cannot be changed once created.": "Bu cihazdaki klasör. Oluşturulduktan sonra değiştirilemez.",
@@ -1061,7 +1119,7 @@ index 858e735ad3e..c32f0109353 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1754,2148 @@
+@@ -1820,82 +1742,2150 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -2605,6 +2663,8 @@ index 858e735ad3e..c32f0109353 100644
 + "%s has a name a zip can't store. No zip was created.": "%s, zip'in saklayamayacağı bir ada sahip. Zip oluşturulmadı.",
 + "Could not read %s. No zip was created.": "Okunamadı: %s. Zip oluşturulmadı.",
 + "Compression was cancelled. No zip was created.": "Sıkıştırma iptal edildi. Zip oluşturulmadı.",
++ "Delete was cancelled. What was deleted before that is gone.": "Silme iptal edildi. Ondan önce silinenler geri gelmez.",
++ "Saves and settings that emulators keep in this folder are deleted too.": "Emülatörlerin bu klasörde tuttuğu kayıtlar ve ayarlar da silinir.",
 + "The destination ran out of space. No zip was created.": "Hedefte yer kalmadı. Zip oluşturulmadı.",
 + "Could not write the zip: %s": "Zip yazılamadı: %s",
 + "System default": "Sistem Varsayılanı",
@@ -3273,7 +3333,7 @@ index 858e735ad3e..c32f0109353 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..d2c7be97378 100644
+index cfdda019e0b..ec4c19a5cf4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -3528,15 +3588,16 @@ index cfdda019e0b..d2c7be97378 100644
   "CRT Shader": "CRT着色器",
   "CRT Simple Shader": "CRT简易着色器",
   "Calibrate Motion Controller": "校准动作控制器",
-@@ -291,6 +305,7 @@
+@@ -291,7 +305,7 @@
   "Cancelled": "已取消",
   "Cannot open folder": "无法打开文件夹",
   "Cannot paste a folder into itself.": "无法将文件夹粘贴到其自身内。",
+- "Centre frequency for the widener (Hz).": "展宽器的中心频率(Hz)。",
 + "It is already in this folder.": "它已在此文件夹中。",
-  "Centre frequency for the widener (Hz).": "展宽器的中心频率(Hz)。",
   "Centre frequency of the crystalizer band.": "晶化器频段的中心频率。",
   "Change Password": "更改密码",
-@@ -303,10 +318,6 @@
+  "Change the number assigned to the controller that is currently in use.": "更改当前使用中的控制器的分配号码。",
+@@ -303,10 +317,6 @@
   "Character Set": "字符集",
   "Charging Sounds": "充电声音",
   "Chat Settings": "聊天设置",
@@ -3547,7 +3608,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Checking network configuration...\nPlease wait.": "正在检查网络配置...\n请稍候。",
   "Choose Icon": "选择图标",
   "Choose the LED lighting mode: off, follow the screen, a solid colour or a numbered effect.": "选择LED灯光模式：关闭、跟随屏幕、纯色或编号效果。",
-@@ -317,17 +328,11 @@
+@@ -317,17 +327,11 @@
   "Clear All": "清除全部",
   "Clear Cache": "清除缓存",
   "Clear Data": "清除数据",
@@ -3565,7 +3626,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Component / D-Terminal": "分量 / D-Terminal",
   "Computer": "计算机",
   "Configure Ad Hoc Mode settings for PSP® Remasters.": "为PSP®Remasters配置Ad Hoc模式设置。",
-@@ -336,7 +341,6 @@
+@@ -336,7 +340,6 @@
   "Configure the screen saver settings.": "配置屏幕保护程序设置。",
   "Configure the screen size for PSP® Remasters.": "为PSP®Remasters配置屏幕大小。",
   "Configure video output settings according to your TV.": "根据您的电视配置视频输出设置。",
@@ -3573,7 +3634,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Connect": "连接",
   "Connect PS Vita System Using Network": "使用网络连接PS Vita系统",
   "Connected": "已连接",
-@@ -346,6 +350,7 @@
+@@ -346,6 +349,7 @@
   "Connection": "连接",
   "Connection Method": "连接方式",
   "Connection Status": "连接状态",
@@ -3581,7 +3642,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Contents": "内容",
   "Continue": "继续",
   "Contrast": "对比度",
-@@ -371,7 +376,7 @@
+@@ -371,7 +375,7 @@
   "Create New Internal Memory Card": "创建新内存卡",
   "Create New Playlist": "创建新播放列表",
   "Create a new internal memory card.": "创建新内存卡。",
@@ -3590,7 +3651,15 @@ index cfdda019e0b..d2c7be97378 100644
   "Crimson": "深红色",
   "Cross  Enter      Circle  Back": "Cross  确定      Circle  返回",
   "Cross Color Reduction Filter": "交叉色彩减少滤镜",
-@@ -394,7 +399,6 @@
+@@ -383,7 +387,6 @@
+  "Crossover frequency for the bass limiter (Hz).": "低音限制器的分频频率(Hz)。",
+  "Cryst Amount": "晶化量",
+  "Cryst Frequency": "晶化频率",
+- "Cryst Limit": "晶化限制",
+  "Cryst Mix": "晶化混合",
+  "Cryst Post-gain": "晶化后增益",
+  "Cryst Pre-gain": "晶化前增益",
+@@ -394,7 +397,6 @@
   "Custom (SkSL)": "自定义 (SkSL)",
   "Custom (Vulkan)": "自定义 (Vulkan)",
   "Custom (type core / package)...": "自定义(输入核心/包名)...",
@@ -3598,7 +3667,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Custom Package": "自定义包",
   "Custom Preset": "自定义预设",
   "Custom Res Scale": "自定义分辨率缩放",
-@@ -420,10 +424,7 @@
+@@ -420,10 +422,7 @@
   "DVD Audio Language": "DVD音频语言",
   "DVD Parental Control": "DVD家长监管",
   "Dark Blue": "深蓝色",
@@ -3609,7 +3678,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Dark Theme": "深色主题",
   "Data Transfer Utility": "数据传输实用程序",
   "Date": "日期",
-@@ -435,15 +436,12 @@
+@@ -435,15 +434,12 @@
   "Day": "日",
   "Day/Night": "日间/夜间",
   "Daylight Saving": "夏令时",
@@ -3625,7 +3694,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Delete": "删除",
   "Delete BD data saved on the system storage.": "删除保存在系统存储上的BD数据。",
   "Delete Backup Data": "删除备份数据",
-@@ -461,6 +459,7 @@
+@@ -461,6 +457,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "删除使用屏幕键盘时自动添加到词典的词汇。\n\n预测文本词典将被删除。\n您确定要继续吗？",
   "Deleting...": "正在删除...",
   "Denied": "已拒绝",
@@ -3633,7 +3702,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Description": "描述",
   "Desktop & Taskbar": "桌面和任务栏",
   "Desktop Fullscreen": "桌面全屏",
-@@ -471,8 +470,6 @@
+@@ -471,8 +468,6 @@
   "Devices to Capture": "要捕获的设备",
   "Dictionary Type": "字典类型",
   "Disable": "禁用",
@@ -3642,7 +3711,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Disable GL Backpressure": "禁用GL背压",
   "Disabled": "已禁用",
   "Disabling Bluetooth...": "正在禁用Bluetooth...",
-@@ -488,7 +485,6 @@
+@@ -488,7 +483,6 @@
   "Display ID": "显示器ID",
   "Display Name": "显示名称",
   "Display PSP® Remasters in 3D.": "以3D显示PSP®Remasters。",
@@ -3650,7 +3719,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Display Settings": "显示设置",
   "Display Tweaks": "显示调整",
   "Display Unique Names": "显示唯一名称",
-@@ -497,7 +493,7 @@
+@@ -497,7 +491,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "显示与此系统注册的设备的列表。\n\n当前未注册任何远程游戏设备。",
   "Displays current network settings and connection status.": "显示当前网络设置和连接状态。",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "显示当前网络设置和互联网连接状态。\n\n连接名称          默认\n连接类型          有线\nIP地址           192.168.1.10\n子网掩码          255.255.255.0\n默认网关          192.168.1.1\n主DNS            8.8.8.8\n次DNS            8.8.4.4",
@@ -3659,7 +3728,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Displays the registration code that is required to play DivX® VOD content.": "显示播放DivX®VOD内容所需的注册码。",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "显示播放DivX®VOD内容所需的注册码。\n\n注册码:\n\n8C9D7E1F\n\n访问 http://www.divx.com/vod/ 了解如何注册码的说明。",
   "DivX® VOD Registration Code": "DivX®VOD注册码",
-@@ -527,14 +523,10 @@
+@@ -527,14 +521,10 @@
   "Effect": "效果",
   "Effect Name": "效果名称",
   "Effect Speed": "效果速度",
@@ -3674,16 +3743,19 @@ index cfdda019e0b..d2c7be97378 100644
   "Enable EQ": "启用EQ",
   "Enable PWM rumble output for controllers.": "为控制器启用PWM振动输出。",
   "Enable RGB LED lighting effects.": "启用RGB LED灯光效果。",
-@@ -542,7 +534,7 @@
+@@ -542,10 +532,8 @@
   "Enable additional display tuning options.": "启用其他显示调整选项。",
   "Enable debug mode when a USB device is connected.": "连接USB设备时启用调试模式。",
   "Enable the GammaEQ equalizer and speaker enhancements.": "启用GammaEQ均衡器和扬声器增强。",
 - "Enable the GammaOS gamepad input layer.": "启用GammaOS游戏手柄输入层。",
 + "Enable the Thimsy gamepad input layer.": "启用Thimsy游戏手柄输入层。",
   "Enable the dual-stack display compositor.": "启用双栈显示合成器。",
-  "Enable the first parametric EQ band.": "启用第一个参数EQ频段。",
-  "Enable the second parametric EQ band.": "启用第二个参数EQ频段。",
-@@ -563,13 +555,11 @@
+- "Enable the first parametric EQ band.": "启用第一个参数EQ频段。",
+- "Enable the second parametric EQ band.": "启用第二个参数EQ频段。",
+  "Enable touchscreen mapping for controllers.": "为控制器启用触屏映射。",
+  "Enabled": "已启用",
+  "Enabling Bluetooth...": "正在启用Bluetooth...",
+@@ -563,13 +551,11 @@
   "Enter a valid date (YYYY/MM/DD)": "输入有效的日期(YYYY/MM/DD)",
   "Enter a valid day for that month": "输入该月的有效日期",
   "Enter a valid time (HH:MM, 24-hour)": "输入有效的时间(HH:MM, 24小时制)",
@@ -3697,7 +3769,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Extensions": "扩展名",
   "Extensions (comma-separated)": "扩展名(逗号分隔)",
   "External Display": "外接显示器",
-@@ -577,7 +567,7 @@
+@@ -577,7 +563,7 @@
   "Extracting": "正在解压",
   "FF Vibrate Device": "FF震动设备",
   "FPS": "FPS",
@@ -3706,7 +3778,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Factory Reset": "恢复出厂设置",
   "Fade Enable": "渐变启用",
   "Fade FPS": "渐变FPS",
-@@ -587,10 +577,8 @@
+@@ -587,10 +573,8 @@
   "Fan Speed": "风扇速度",
   "Fast Forward": "快进",
   "Fast Reverse": "快退",
@@ -3717,17 +3789,19 @@ index cfdda019e0b..d2c7be97378 100644
   "Fetch box art and background art for every enabled game system now.": "立即为每个已启用的游戏系统获取封面图和背景图。",
   "File": "文件",
   "File Explorer": "文件浏览器",
-@@ -599,7 +587,8 @@
+@@ -599,10 +583,7 @@
   "Film Date": "拍摄日期",
   "Filter Emulators": "筛选模拟器",
   "Filter Icons": "筛选图标",
 - "First parametric EQ b0 coefficient.": "第一个参数EQ的b0系数。",
+- "First parametric EQ b1 coefficient.": "第一个参数EQ的b1系数。",
+- "First parametric EQ b2 coefficient.": "第一个参数EQ的b2系数。",
+- "First parametric EQ band.": "第一个参数EQ频段。",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "在模拟器绘制的画面中找出游戏本身的像素，并保持每个像素清晰。关闭时平滑缩放画面。",
-+ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "第一个参数EQ的b0系数。设为0时可能没有声音。",
-  "First parametric EQ b1 coefficient.": "第一个参数EQ的b1系数。",
-  "First parametric EQ b2 coefficient.": "第一个参数EQ的b2系数。",
-  "First parametric EQ band.": "第一个参数EQ频段。",
-@@ -620,15 +609,9 @@
+  "Fixed ": "固定 ",
+  "Flash the LED when Start and Select are pressed together.": "同时按下Start和Select时LED闪烁。",
+  "Folder": "文件夹",
+@@ -620,15 +601,9 @@
   "Format Utility": "格式化实用程序",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "格式化系统存储并将系统软件恢复为默认设置。\n\n硬盘上的所有数据将被删除，系统软件将被重新安装。\n您要继续吗？",
   "Formats the system storage. All data on the system storage will be deleted during formatting.\nSelect an option.": "格式化系统存储。格式化期间，系统存储上的所有数据都将被删除。\n请选择一个选项。",
@@ -3744,7 +3818,7 @@ index cfdda019e0b..d2c7be97378 100644
   "GMT+00:00 Dublin": "GMT+00:00 都柏林",
   "GMT+00:00 Lisbon": "GMT+00:00 里斯本",
   "GMT+00:00 London": "GMT+00:00 伦敦",
-@@ -680,7 +663,7 @@
+@@ -680,7 +655,7 @@
   "GMT-05:00 Lima": "GMT-05:00 利马",
   "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 中部时间(美国和加拿大)",
   "GMT-06:00 Mexico City": "GMT-06:00 墨西哥城",
@@ -3753,7 +3827,7 @@ index cfdda019e0b..d2c7be97378 100644
   "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 山地时间(美国和加拿大)",
   "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 太平洋时间(美国和加拿大)",
   "GMT-08:00 Tijuana": "GMT-08:00 蒂华纳",
-@@ -694,14 +677,32 @@
+@@ -694,14 +669,32 @@
   "Game Data Utility": "游戏数据实用程序",
   "Game Settings": "游戏设置",
   "Game Systems": "游戏系统",
@@ -3790,7 +3864,7 @@ index cfdda019e0b..d2c7be97378 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "让下屏幕使用与上屏幕相同的校准。",
   "Global Shaders": "全局着色器",
-@@ -710,36 +711,15 @@
+@@ -710,36 +703,15 @@
   "How vivid the bottom screen's colours are. 0 is greyscale, 50 leaves it unchanged, higher is more vivid.": "颜色鲜艳程度（下屏幕）。0 为灰度，50 为不变，越高越鲜艳。",
   "How vivid the top screen's colours are. 0 is greyscale, 50 leaves it unchanged, higher is more vivid.": "颜色鲜艳程度（上屏幕）。0 为灰度，50 为不变，越高越鲜艳。",
   "Hue": "色调",
@@ -3827,7 +3901,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Scanline Density": "扫描线密度",
   "Fine": "细",
   "Coarse": "粗",
-@@ -766,12 +746,6 @@
+@@ -766,12 +738,6 @@
   "HW Contrast": "HW对比度",
   "Half 4K": "半4K",
   "Half Resolution": "半分辨率",
@@ -3840,7 +3914,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Hide Source Device": "隐藏源设备",
   "Hide the original controller device from apps.": "向应用隐藏原始控制器设备。",
   "Hide the status and navigation bars for a fullscreen experience.": "隐藏状态栏和导航栏以获得全屏体验。",
-@@ -786,9 +760,7 @@
+@@ -786,9 +752,7 @@
   "How quickly the midrange protector recovers (ms).": "中频保护器的恢复速度(ms)。",
   "How quickly the midrange protector responds (ms).": "中频保护器的响应速度(ms)。",
   "Human Interface Device": "人机界面设备",
@@ -3850,7 +3924,16 @@ index cfdda019e0b..d2c7be97378 100644
   "IP Address": "IP地址",
   "IP Address Setting": "IP地址设置",
   "IPTV": "IPTV",
-@@ -817,6 +789,8 @@
+@@ -806,7 +770,7 @@
+  "Information": "信息",
+  "Information unavailable.": "信息不可用。",
+  "Input Device": "输入设备",
+- "Input gain applied before the equalizer.": "均衡器之前应用的输入增益。",
++ "Input gain applied before the equalizer. Raise it if raised bands made the rest too quiet.": "均衡器之前应用的输入增益。如果提高频段后其余声音太小，请调高此项。",
+  "Insert black frames to reduce motion blur (BFI).": "插入黑帧以减少动态模糊(BFI)。",
+  "Installed": "已安装",
+  "Installer": "安装程序",
+@@ -817,6 +781,8 @@
   "Internal Memory Card": "内存卡",
   "Internal memory card for PS/PS2 saved data.": "用于PS/PS2保存数据的内存卡。",
   "Internal storage": "内部存储",
@@ -3859,7 +3942,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Internet Browser": "互联网浏览器",
   "Internet Browser Start Control": "互联网浏览器启动控制",
   "Internet Connection": "互联网连接",
-@@ -826,7 +800,6 @@
+@@ -826,7 +792,6 @@
   "Internet Radio Playlist URL": "网络电台播放列表URL",
   "Internet Search": "互联网搜索",
   "Internet connection settings have been completed.\n\nSave completed.": "互联网连接设置已完成。\n\n保存完成。",
@@ -3867,7 +3950,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Invert Left Stick": "反转左摇杆",
   "Invert Right Stick": "反转右摇杆",
   "Invert the left analog stick axes.": "反转左模拟摇杆轴。",
-@@ -843,10 +816,8 @@
+@@ -843,10 +808,8 @@
   "Kill All Apps": "杀死所有应用",
   "Kill Background Apps": "杀死后台应用",
   "Kill Packages": "终止应用包",
@@ -3878,7 +3961,7 @@ index cfdda019e0b..d2c7be97378 100644
   "LED Brightness": "LED亮度",
   "LED Colour": "LED颜色",
   "Language": "语言",
-@@ -858,12 +829,10 @@
+@@ -858,8 +821,6 @@
   "Launch Type": "启动类型",
   "Launch args (am tokens)": "启动参数(am token)",
   "Layer": "图层",
@@ -3886,14 +3969,8 @@ index cfdda019e0b..d2c7be97378 100644
 - "Leaderboards": "排行榜",
   "Left Colour": "左侧颜色",
   "Length": "时长",
-- "Level at which the bass limiter engages.": "低音限制器启动的电平。",
-- "Level at which the midrange protector engages.": "中频保护器启动的电平。",
-+ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "低音限制器启动的电平。设为0时可能几乎没有声音。",
-+ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "中频保护器启动的电平。设为0时可能几乎没有声音。",
-  "Libretro Core": "Libretro核心",
-  "License": "许可证",
-  "Light (press at 50%)": "轻(在50%时按下)",
-@@ -875,23 +844,14 @@
+  "Level at which the bass limiter engages.": "低音限制器启动的电平。",
+@@ -875,23 +836,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "已注册PS Vita系统列表",
   "Live": "直播",
@@ -3917,7 +3994,7 @@ index cfdda019e0b..d2c7be97378 100644
   "London": "伦敦",
   "Low-pass corner for the midrange protector (Hz).": "中频保护器的低通拐点频率(Hz)。",
   "Luma Threshold": "亮度阈值",
-@@ -902,7 +862,7 @@
+@@ -902,7 +854,7 @@
   "Manage Bluetooth® Devices": "管理Bluetooth®设备",
   "Manage Bluetooth® devices.": "管理Bluetooth®设备。",
   "Manage apps from full Android Settings": "在完整的Android设置中管理应用",
@@ -3926,7 +4003,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "管理用于PlayStation®和PlayStation®2格式软件的内存卡。",
   "Manual": "手动",
   "Map the D-Pad to the analog stick.": "将D-Pad映射到模拟摇杆。",
-@@ -915,7 +875,6 @@
+@@ -915,7 +867,6 @@
   "Memory Card Utility (PS/PS2)": "内存卡实用程序(PS/PS2)",
   "Menu": "菜单",
   "Merge Controllers": "合并控制器",
@@ -3934,7 +4011,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Microphone": "麦克风",
   "Microphone Level": "麦克风音量",
   "Mid Attack": "中频起音",
-@@ -948,7 +907,6 @@
+@@ -948,7 +899,6 @@
   "Never": "从不",
   "New Playlist...": "新建播放列表...",
   "New System": "新建系统",
@@ -3942,7 +4019,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Night": "夜晚",
   "Nintendo DS": "Nintendo DS",
   "No": "否",
-@@ -959,15 +917,11 @@
+@@ -959,15 +909,11 @@
   "No Wi-Fi networks. Press X to rescan.": "未找到Wi-Fi网络。按X重新扫描。",
   "No channels": "无频道",
   "No chapters": "无章节",
@@ -3958,7 +4035,7 @@ index cfdda019e0b..d2c7be97378 100644
   "No matches for \"": "未找到\"",
   "No music folders added yet": "尚未添加音乐文件夹",
   "No networks found. Press Triangle to rescan.": "未找到网络。按Triangle重新扫描。",
-@@ -993,7 +947,6 @@
+@@ -993,7 +939,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "通过互联网自动获取正确的日期和时间，并将其设置在您的系统上。",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "通过互联网自动获取正确的日期和时间，并将其设置在您的系统上。\n\n此功能需要网络连接。",
   "Off": "关闭",
@@ -3966,7 +4043,7 @@ index cfdda019e0b..d2c7be97378 100644
   "On": "开启",
   "Online Instruction Manuals": "在线说明书",
   "Open": "开放",
-@@ -1005,7 +958,6 @@
+@@ -1005,22 +950,14 @@
   "Screen Calibration": "屏幕校准",
   "Screen Orientation": "屏幕方向",
   "Original": "原始",
@@ -3974,7 +4051,31 @@ index cfdda019e0b..d2c7be97378 100644
   "Out Frames": "淡出帧数",
   "Output Device": "输出设备",
   "Output gain applied after the equalizer.": "均衡器之后应用的输出增益。",
-@@ -1052,7 +1004,6 @@
+- "Output limiter ceiling for the crystalizer.": "晶化器的输出限制器上限。",
+  "Output limiter ceiling for the widener.": "展宽器的输出限制器上限。",
+  "Outputs Deep Color video signal. If the video output is not clean or the colors do not look right, set this option to [Off].": "输出深色视频信号。如果视频输出不清晰或颜色看起来不对,请将此选项设置为[关闭]。",
+  "Overall brightness of the RGB LEDs.": "RGB LED的整体亮度。",
+  "Override the back button behaviour inside RetroArch.": "覆盖RetroArch内的返回按钮行为。",
+  "Overwrite Existing": "覆盖现有",
+- "PEQ1 Band 0": "PEQ1 频段 0",
+- "PEQ1 Band 1": "PEQ1 频段 1",
+- "PEQ1 Band 2": "PEQ1 频段 2",
+- "PEQ2 Band 0": "PEQ2 频段 0",
+- "PEQ2 Band 1": "PEQ2 频段 1",
+- "PEQ2 Band 2": "PEQ2 频段 2",
+  "PIN must be 1-16 digits": "PIN必须为1-16位数字",
+  "PIN must be digits only": "PIN必须仅为数字",
+  "PLAYSTATION 3": "PlayStation 3",
+@@ -1040,8 +977,6 @@
+  "Paired": "已配对",
+  "Pairing...": "正在配对...",
+  "Parameters": "参数",
+- "Parametric EQ 1": "参数EQ 1",
+- "Parametric EQ 2": "参数EQ 2",
+  "Parental Control": "家长监管",
+  "Pass Key (enter the same on the device, default 0000)": "通行密钥(在设备上输入相同的密钥，默认0000)",
+  "Pass Key:  ": "通行密钥:  ",
+@@ -1052,7 +987,6 @@
   "Paste Here": "粘贴到此处",
   "Path": "路径",
   "Pattern": "图案",
@@ -3982,7 +4083,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Performance": "性能",
   "Performance Mode": "性能模式",
   "Permissions": "权限",
-@@ -1061,8 +1012,6 @@
+@@ -1061,8 +995,6 @@
   "Photo": "照片",
   "Photo Folders": "照片文件夹",
   "Photo Gallery": "照片库",
@@ -3991,7 +4092,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Pick a trigger sensitivity": "选择扳机灵敏度",
   "Pick the AXIS (e.g. a trigger)": "选择轴(例如扳机)",
   "Pin IME to Display": "将IME固定到显示器",
-@@ -1087,8 +1036,7 @@
+@@ -1087,8 +1019,7 @@
   "Pop": "流行",
   "Port Number": "端口号",
   "Port must be 1-65535": "端口必须为1-65535",
@@ -4001,15 +4102,27 @@ index cfdda019e0b..d2c7be97378 100644
   "Postgain (dB)": "后增益(dB)",
   "Power": "电源",
   "Power & Performance": "电源和性能",
-@@ -1096,7 +1044,6 @@
+@@ -1096,9 +1027,18 @@
   "Power Off": "关闭电源",
   "Power Save Settings": "省电设置",
   "Power Saver": "省电模式",
 - "Powering off...": "正在关机...",
   "Powersave": "省电",
   "Pre-FX Sampling": "特效前采样",
++ "Bass (dB)": "低音(dB)",
++ "Low Mids (dB)": "中低音(dB)",
++ "Mids (dB)": "中音(dB)",
++ "High Mids (dB)": "中高音(dB)",
++ "Treble (dB)": "高音(dB)",
++ "Low notes and drums. Small speakers play little of this, headphones more.": "低沉的音符和鼓声。小扬声器能播放的不多，耳机更多。",
++ "Warmth, around 500 Hz. Lower it if the sound is muffled.": "声音的温暖感，约 500 Hz。声音发闷时请调低。",
++ "Voices and most instruments, around 1200 Hz.": "人声和大多数乐器，约 1200 Hz。",
++ "Clear speech, around 3000 Hz. Lower it if the sound is harsh.": "语音清晰度，约 3000 Hz。声音刺耳时请调低。",
++ "Cymbals and other high sounds, above about 7000 Hz.": "镲片和其他高音，约 7000 Hz 以上。",
   "Preamp (dB)": "前置放大(dB)",
-@@ -1110,14 +1057,11 @@
+  "Preferred region for box art when a game has more than one regional release.": "当游戏有多个地区版本时，封面图的首选地区。",
+  "Preparing...\nPlease wait.": "正在准备...\n请稍候。",
+@@ -1110,14 +1050,11 @@
   "Press X or O to close": "按X或O关闭",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "按住接入点的\"AOSS按钮\"直到AOSS指示灯开始闪烁。\n如果您在2分钟内未按下该按钮，操作将被取消。",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "按住接入点的\"Rakuraku启动按钮\"直到\"POWER\" LED以[绿色]闪烁。\n如果您在1分钟内未按下该按钮，操作将被取消。",
@@ -4024,7 +4137,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Protect the midrange from distortion.": "保护中频免受失真。",
   "Proxy Server": "代理服务器",
   "QS Blacklist": "QS黑名单",
-@@ -1126,7 +1070,6 @@
+@@ -1126,7 +1063,6 @@
   "Quick Resume": "快速恢复",
   "Quick Resuming...": "正在快速恢复...",
   "Quick Settings": "快速设置",
@@ -4032,7 +4145,7 @@ index cfdda019e0b..d2c7be97378 100644
   "RGB Blue": "RGB蓝色",
   "RGB Full Range (HDMI)": "RGB完整范围(HDMI)",
   "RGB Green": "RGB绿色",
-@@ -1136,7 +1079,6 @@
+@@ -1136,7 +1072,6 @@
   "Re-download art for games that have already been scraped.": "为已刮削的游戏重新下载图片。",
   "Reassign Controllers": "重新分配控制器",
   "Reboot": "重启",
@@ -4040,7 +4153,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Receive Registration Request": "接收注册请求",
   "Recently Played": "最近玩过",
   "Reconnecting...": "正在重新连接...",
-@@ -1153,7 +1095,7 @@
+@@ -1153,7 +1088,7 @@
   "Register Device": "注册设备",
   "Register New Device": "注册新设备",
   "Register PlayStation®Vita": "注册PlayStation®Vita",
@@ -4049,7 +4162,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "注册BD遥控器以与PS3系统配合使用。\n\n同时按下要注册的BD遥控器的START按钮和ENTER按钮，并按住直到屏幕改变。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "注册要与此系统进行远程游戏的设备(如PS Vita或PSP系统)。如果首次使用，请选择此选项以注册用于远程游戏的设备。\n\n在远程设备上输入以下号码:\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "注册设备(如PS Vita或PSP™系统)以与该系统一起用于远程游玩。如果第一次使用,请选择此选项来注册远程游玩设备。\n\n在远程设备上输入以下号码:\n\n12345678",
-@@ -1190,23 +1132,15 @@
+@@ -1190,23 +1125,15 @@
   "Resolution Scale": "分辨率缩放",
   "Response Time": "响应时间",
   "Restart": "重启",
@@ -4075,7 +4188,7 @@ index cfdda019e0b..d2c7be97378 100644
   "RetroArch & Emulation": "RetroArch和模拟",
   "RetroArch Back Button Override": "RetroArch返回按钮覆盖",
   "RetroArch Intent": "RetroArch Intent",
-@@ -1219,7 +1153,6 @@
+@@ -1219,7 +1146,6 @@
   "Rounded": "圆形",
   "Run desktop applications in fullscreen.": "以全屏方式运行桌面应用。",
   "SD: ": "SD卡: ",
@@ -4083,7 +4196,7 @@ index cfdda019e0b..d2c7be97378 100644
   "SSID": "SSID",
   "START": "START",
   "Safe Mode": "安全模式",
-@@ -1228,15 +1161,12 @@
+@@ -1228,15 +1154,12 @@
   "Sampling FPS": "采样FPS",
   "Saturation": "饱和度",
   "Saturation Boost": "饱和度增强",
@@ -4100,7 +4213,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "在关机或重启时保存您的游戏，并在下次启动时自动恢复。",
   "Scale the LED brightness together with the display brightness.": "使LED亮度随显示亮度一同缩放。",
   "Scale with Brightness": "随亮度缩放",
-@@ -1251,7 +1181,7 @@
+@@ -1251,7 +1174,7 @@
   "Scanning for devices...": "正在扫描设备...",
   "Scanning...": "正在扫描...",
   "Scanning...\nPlease wait.": "正在扫描...\n请稍候。",
@@ -4109,7 +4222,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Scene Search": "场景搜索",
   "Scrape All Systems": "刮削所有系统",
   "Scrape Region": "刮削地区",
-@@ -1265,8 +1195,6 @@
+@@ -1265,8 +1188,6 @@
   "Screen Lock Sounds": "屏幕锁定声音",
   "Screen Map": "屏幕映射",
   "Screen Saver": "屏幕保护程序",
@@ -4118,7 +4231,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Screen Timeout": "屏幕超时",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper密码",
-@@ -1278,13 +1206,12 @@
+@@ -1278,16 +1199,11 @@
   "Seam Follow Brightness": "接缝跟随亮度",
   "Search": "搜索",
   "Search Results": "搜索结果",
@@ -4130,11 +4243,13 @@ index cfdda019e0b..d2c7be97378 100644
   "Search:": "搜索:",
   "Search: ": "搜索: ",
 - "Second parametric EQ b0 coefficient.": "第二个参数EQ的b0系数。",
-+ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "第二个参数EQ的b0系数。设为0时可能没有声音。",
-  "Second parametric EQ b1 coefficient.": "第二个参数EQ的b1系数。",
-  "Second parametric EQ b2 coefficient.": "第二个参数EQ的b2系数。",
-  "Second parametric EQ band.": "第二个参数EQ频段。",
-@@ -1297,6 +1224,7 @@
+- "Second parametric EQ b1 coefficient.": "第二个参数EQ的b1系数。",
+- "Second parametric EQ b2 coefficient.": "第二个参数EQ的b2系数。",
+- "Second parametric EQ band.": "第二个参数EQ频段。",
+  "Secondary DNS": "辅DNS",
+  "Secondary Display": "副显示器",
+  "Secondary Display Apps": "副显示器应用",
+@@ -1297,6 +1213,7 @@
   "Secondary Home Package": "副屏主页应用包",
   "Security": "安全",
   "Security Settings": "安全设置",
@@ -4142,7 +4257,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Select": "选择",
   "Select All": "全选",
   "Select This Folder": "选择此文件夹",
-@@ -1314,8 +1242,6 @@
+@@ -1314,8 +1231,6 @@
   "Select the operation mode of the network device.": "选择网络设备的操作模式。",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "选择网络设备的操作模式。\n在大多数情况下，选择自动检测。",
   "Select...": "选择...",
@@ -4151,7 +4266,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Set": "设置",
   "Set Manually": "手动设置",
   "Set how far the stick must move to register as a D-Pad press.": "设置摇杆必须移动多远才能被识别为D-Pad按下。",
-@@ -1373,17 +1299,14 @@
+@@ -1373,17 +1288,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "设置当连接已注册设备进行远程游玩时是否自动启动该系统。",
   "Sets whether or not to use key tones in the menu.": "设置是否在菜单上使用按键音。",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "设置是否使用振动功能。此设置将应用于所有支持振动功能的控制器。",
@@ -4169,7 +4284,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Show Touches": "显示触点",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "在游戏菜单中用刮削的封面图替代通用游戏图标。",
   "Show the IPTV live channel browser in the Video menu.": "在视频菜单中显示IPTV直播频道浏览器。",
-@@ -1395,18 +1318,15 @@
+@@ -1395,18 +1307,15 @@
   "Show visual feedback for taps on the screen.": "为屏幕上的轻击显示视觉反馈。",
   "Sidecar": "外挂字幕",
   "Sigma": "Sigma",
@@ -4188,7 +4303,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Software Instruction Manuals": "软件说明书",
   "Solid colour for the left LED zone when Split Colours is on.": "启用分色时左侧LED区域的纯色。",
   "Solid colour for the right LED zone when Split Colours is on.": "启用分色时右侧LED区域的纯色。",
-@@ -1440,7 +1360,6 @@
+@@ -1440,7 +1349,6 @@
   "Strength": "强度",
   "Strength of the crystalizer enhancement.": "晶化增强的强度。",
   "Strength of the stereo widening.": "立体声展宽的强度。",
@@ -4196,7 +4311,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Subframe Cadence Min": "子帧最小节奏",
   "Subframe Enable": "子帧启用",
   "Subframe Phase Step": "子帧相位步长",
-@@ -1451,7 +1370,6 @@
+@@ -1451,7 +1359,6 @@
   "SurfaceView Only": "仅SurfaceView",
   "Swap Displays": "交换显示器",
   "Swap IME": "切换IME",
@@ -4204,7 +4319,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Swap the A/B and X/Y face buttons.": "交换A/B和X/Y面按钮。",
   "Switch the USB port between host and device mode for controllers.": "在控制器的主机和设备模式之间切换USB端口。",
   "System": "系统",
-@@ -1462,28 +1380,25 @@
+@@ -1462,28 +1369,25 @@
   "System Language": "系统语言",
   "System Name": "系统名称",
   "System Settings": "系统设置",
@@ -4236,7 +4351,7 @@ index cfdda019e0b..d2c7be97378 100644
   "The solid LED colour used by the Solid effect.": "纯色效果使用的LED纯色。",
   "The system and devices connected via HDMI can operate each other.": "该系统和通过HDMI连接的设备可以彼此操作。",
   "The wallpaper has been set.": "壁纸已设置。",
-@@ -1499,30 +1414,27 @@
+@@ -1499,30 +1403,27 @@
   "There are no titles": "没有标题",
   "This application requests no adjustable permissions.": "此应用未请求可调整的权限。",
   "This feature is not yet implemented.": "此功能尚未实现。",
@@ -4271,7 +4386,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Turn on the power of the connected device.": "打开连接设备的电源。",
   "Type": "类型",
   "UPnP": "UPnP",
-@@ -1530,6 +1442,8 @@
+@@ -1530,6 +1431,8 @@
   "USB Controller Switch": "USB控制器切换",
   "USB Debugging": "USB调试",
   "USB Headset": "USB耳机",
@@ -4280,7 +4395,7 @@ index cfdda019e0b..d2c7be97378 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "超低功耗省电",
   "Unavailable": "不可用",
-@@ -1539,11 +1453,10 @@
+@@ -1539,11 +1442,10 @@
   "Unknown Album": "未知专辑",
   "Unknown Artist": "未知艺术家",
   "Unlocked": "已解锁",
@@ -4293,7 +4408,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Update via Internet": "通过互联网更新",
   "Update via Storage Media": "通过存储媒体更新",
   "Updated": "更新日期",
-@@ -1567,13 +1480,11 @@
+@@ -1567,13 +1469,11 @@
   "Video Output Settings": "视频输出设置",
   "Video Settings": "视频设置",
   "View": "查看",
@@ -4307,7 +4422,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Virtual Device Name": "虚拟设备名称",
   "Voice Changer": "变声器",
   "Volume": "音量",
-@@ -1599,7 +1510,9 @@
+@@ -1599,10 +1499,11 @@
   "Watch": "观看",
   "Wearable": "可穿戴",
   "White": "白色",
@@ -4316,8 +4431,11 @@ index cfdda019e0b..d2c7be97378 100644
 + "Wi-Fi address (BSSID)": "WLAN 地址 (BSSID)",
   "Widen the stereo image.": "展宽立体声声像。",
   "Widener Amount": "展宽量",
-  "Widener Centre": "展宽中心",
-@@ -1611,7 +1524,10 @@
+- "Widener Centre": "展宽中心",
+  "Widener High-Pass": "展宽高通",
+  "Widener Limit": "展宽限制",
+  "Widener Mix": "展宽混合",
+@@ -1611,7 +1512,10 @@
   "Wired Connection": "有线连接",
   "Wireless": "无线",
   "Wireless (Wi-Fi)": "无线(Wi-Fi)",
@@ -4328,7 +4446,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr 超白(HDMI)",
   "Yellow": "黄色",
   "Yes": "是",
-@@ -1625,17 +1541,15 @@
+@@ -1625,17 +1529,15 @@
   "filter": "筛选",
   "icons": "图标",
   "of": "/",
@@ -4348,7 +4466,7 @@ index cfdda019e0b..d2c7be97378 100644
   "1 day": "1 天",
   "1 hour": "1 小时",
   "Accept folders this device offers without asking.": "不经询问直接接受此设备提供的文件夹。",
-@@ -1653,6 +1567,7 @@
+@@ -1653,6 +1555,7 @@
   "Apply Limits on LAN": "局域网内也应用限速",
   "Auto Accept Folders": "自动接受文件夹",
   "Choose a path for the folder first.": "请先为文件夹选择路径。",
@@ -4356,7 +4474,7 @@ index cfdda019e0b..d2c7be97378 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "压缩",
-@@ -1772,7 +1687,10 @@
+@@ -1772,7 +1675,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "这不是有效的设备 ID。它由 56 个字母和数字组成，通常每 7 个一组显示。",
   "That is this device's own ID.": "这是本设备自己的 ID。",
   "The folder on this device. Cannot be changed once created.": "此设备上的文件夹。创建后无法更改。",
@@ -4368,7 +4486,7 @@ index cfdda019e0b..d2c7be97378 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1754,2148 @@
+@@ -1836,82 +1742,2150 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -5912,6 +6030,8 @@ index cfdda019e0b..d2c7be97378 100644
 + "%s has a name a zip can't store. No zip was created.": "%s的名称无法存入zip。未创建zip。",
 + "Could not read %s. No zip was created.": "无法读取%s。未创建zip。",
 + "Compression was cancelled. No zip was created.": "压缩已取消。未创建zip。",
++ "Delete was cancelled. What was deleted before that is gone.": "删除已取消。在此之前删除的内容无法恢复。",
++ "Saves and settings that emulators keep in this folder are deleted too.": "模拟器保存在此文件夹中的存档和设置也会被删除。",
 + "The destination ran out of space. No zip was created.": "目标位置空间不足。未创建zip。",
 + "Could not write the zip: %s": "无法写入zip：%s",
 + "System default": "系统默认",
@@ -6580,7 +6700,7 @@ index cfdda019e0b..d2c7be97378 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..b5c3e049a4a 100644
+index dfca5685285..b040743181d 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -6835,15 +6955,16 @@ index dfca5685285..b5c3e049a4a 100644
   "CRT Shader": "CRT 著色器",
   "CRT Simple Shader": "CRT 簡易著色器",
   "Calibrate Motion Controller": "校準動作控制器",
-@@ -291,6 +305,7 @@
+@@ -291,7 +305,7 @@
   "Cancelled": "已取消",
   "Cannot open folder": "無法開啟資料夾",
   "Cannot paste a folder into itself.": "無法將資料夾貼上到自身內。",
+- "Centre frequency for the widener (Hz).": "加寬器的中心頻率（Hz）。",
 + "It is already in this folder.": "它已在此資料夾中。",
-  "Centre frequency for the widener (Hz).": "加寬器的中心頻率（Hz）。",
   "Centre frequency of the crystalizer band.": "晶化器頻帶的中心頻率。",
   "Change Password": "變更密碼",
-@@ -303,10 +318,6 @@
+  "Change the number assigned to the controller that is currently in use.": "變更目前使用中之控制器指定的號碼。",
+@@ -303,10 +317,6 @@
   "Character Set": "字元集",
   "Charging Sounds": "充電音效",
   "Chat Settings": "聊天設定",
@@ -6854,7 +6975,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Checking network configuration...\nPlease wait.": "檢查網路設定中...\n請稍候。",
   "Choose Icon": "選擇圖示",
   "Choose the LED lighting mode: off, follow the screen, a solid colour or a numbered effect.": "選擇 LED 燈光模式：關閉、跟隨螢幕、單色或編號效果。",
-@@ -317,17 +328,11 @@
+@@ -317,17 +327,11 @@
   "Clear All": "清除全部",
   "Clear Cache": "清除快取",
   "Clear Data": "清除資料",
@@ -6872,7 +6993,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Component / D-Terminal": "分量 / D-Terminal",
   "Computer": "電腦",
   "Configure Ad Hoc Mode settings for PSP® Remasters.": "設定 PSP® 重製版的 Ad Hoc 模式設定。",
-@@ -336,7 +341,6 @@
+@@ -336,7 +340,6 @@
   "Configure the screen saver settings.": "設定螢幕保護裝置設定。",
   "Configure the screen size for PSP® Remasters.": "設定 PSP® 重製版的螢幕大小。",
   "Configure video output settings according to your TV.": "根據您的電視設定視訊輸出設定。",
@@ -6880,7 +7001,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Connect": "連線",
   "Connect PS Vita System Using Network": "使用網路連線 PS Vita 系統",
   "Connected": "已連線",
-@@ -346,6 +350,7 @@
+@@ -346,6 +349,7 @@
   "Connection": "連線",
   "Connection Method": "連線方式",
   "Connection Status": "連線狀態",
@@ -6888,7 +7009,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Contents": "內容",
   "Continue": "繼續",
   "Contrast": "對比",
-@@ -371,7 +376,7 @@
+@@ -371,7 +375,7 @@
   "Create New Internal Memory Card": "建立新的內部記憶卡",
   "Create New Playlist": "建立新播放清單",
   "Create a new internal memory card.": "建立新的內部記憶卡。",
@@ -6897,7 +7018,15 @@ index dfca5685285..b5c3e049a4a 100644
   "Crimson": "深紅色",
   "Cross  Enter      Circle  Back": "Cross  確定      Circle  返回",
   "Cross Color Reduction Filter": "串色抑制濾鏡",
-@@ -394,7 +399,6 @@
+@@ -383,7 +387,6 @@
+  "Crossover frequency for the bass limiter (Hz).": "低音限幅器的分頻頻率（Hz）。",
+  "Cryst Amount": "晶化量",
+  "Cryst Frequency": "晶化頻率",
+- "Cryst Limit": "晶化限制",
+  "Cryst Mix": "晶化混合",
+  "Cryst Post-gain": "晶化後級增益",
+  "Cryst Pre-gain": "晶化前級增益",
+@@ -394,7 +397,6 @@
   "Custom (SkSL)": "自訂 (SkSL)",
   "Custom (Vulkan)": "自訂 (Vulkan)",
   "Custom (type core / package)...": "自訂（輸入核心 / 套件）...",
@@ -6905,7 +7034,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Custom Package": "自訂套件",
   "Custom Preset": "自訂預設",
   "Custom Res Scale": "自訂解析度縮放",
-@@ -420,10 +424,7 @@
+@@ -420,10 +422,7 @@
   "DVD Audio Language": "DVD 音訊語言",
   "DVD Parental Control": "DVD 家長監護控制",
   "Dark Blue": "深藍色",
@@ -6916,7 +7045,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Dark Theme": "深色佈景主題",
   "Data Transfer Utility": "資料傳輸工具",
   "Date": "日期",
-@@ -435,15 +436,12 @@
+@@ -435,15 +434,12 @@
   "Day": "白天",
   "Day/Night": "日間/夜間",
   "Daylight Saving": "日光節約時間",
@@ -6932,7 +7061,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Delete": "刪除",
   "Delete BD data saved on the system storage.": "刪除儲存在系統儲存空間上的 BD 資料。",
   "Delete Backup Data": "刪除備份資料",
-@@ -461,6 +459,7 @@
+@@ -461,6 +457,7 @@
   "Deletes words that were added automatically to the dictionary when using the on-screen keyboard.\n\nThe predictive text dictionary will be deleted.\nAre you sure you want to continue?": "刪除在使用螢幕鍵盤時自動新增至字典的詞語。\n\n預測文字字典將被刪除。\n您確定要繼續嗎？",
   "Deleting...": "刪除中...",
   "Denied": "已拒絕",
@@ -6940,7 +7069,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Description": "說明",
   "Desktop & Taskbar": "桌面和工作列",
   "Desktop Fullscreen": "桌面全螢幕",
-@@ -471,8 +470,6 @@
+@@ -471,8 +468,6 @@
   "Devices to Capture": "要擷取的裝置",
   "Dictionary Type": "字典類型",
   "Disable": "停用",
@@ -6949,7 +7078,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Disable GL Backpressure": "停用 GL 反壓",
   "Disabled": "已停用",
   "Disabling Bluetooth...": "正在停用 Bluetooth...",
-@@ -488,7 +485,6 @@
+@@ -488,7 +483,6 @@
   "Display ID": "顯示器 ID",
   "Display Name": "顯示名稱",
   "Display PSP® Remasters in 3D.": "以 3D 顯示 PSP® 重製版。",
@@ -6957,7 +7086,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Display Settings": "顯示設定",
   "Display Tweaks": "顯示調整",
   "Display Unique Names": "顯示裝置唯一名稱",
-@@ -497,7 +493,7 @@
+@@ -497,7 +491,7 @@
   "Displays a list of devices registered with this system.\n\nNo devices are currently registered for remote play.": "顯示向此系統註冊的裝置清單。\n\n目前未有裝置已註冊進行遠端遊玩。",
   "Displays current network settings and connection status.": "顯示目前的網路設定和連線狀態。",
   "Displays current network settings and the Internet connection status.\n\nConnection Name    Default\nConnection Type    Wired\nIP Address         192.168.1.10\nSubnet Mask        255.255.255.0\nDefault Gateway    192.168.1.1\nPrimary DNS        8.8.8.8\nSecondary DNS      8.8.4.4": "顯示目前的網路設定和網際網路連線狀態。\n\n連線名稱           預設\n連線類型           有線\nIP 位址            192.168.1.10\n子網路遮罩         255.255.255.0\n預設閘道           192.168.1.1\n主要 DNS           8.8.8.8\n次要 DNS           8.8.4.4",
@@ -6966,7 +7095,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Displays the registration code that is required to play DivX® VOD content.": "顯示播放 DivX® VOD 內容所需的登錄代碼。",
   "Displays the registration code that is required to play DivX® VOD content.\n\nRegistration Code:\n\n8C9D7E1F\n\nVisit http://www.divx.com/vod/ for instructions on how to register the code.": "顯示播放 DivX® VOD 內容所需的登錄代碼。\n\n登錄代碼：\n\n8C9D7E1F\n\n請造訪 http://www.divx.com/vod/ 以了解如何登錄代碼的指示。",
   "DivX® VOD Registration Code": "DivX® VOD 登錄代碼",
-@@ -527,14 +523,10 @@
+@@ -527,14 +521,10 @@
   "Effect": "效果",
   "Effect Name": "特效名稱",
   "Effect Speed": "效果速度",
@@ -6981,16 +7110,19 @@ index dfca5685285..b5c3e049a4a 100644
   "Enable EQ": "啟用 EQ",
   "Enable PWM rumble output for controllers.": "為控制器啟用 PWM 振動輸出。",
   "Enable RGB LED lighting effects.": "啟用 RGB LED 光效。",
-@@ -542,7 +534,7 @@
+@@ -542,10 +532,8 @@
   "Enable additional display tuning options.": "啟用其他顯示調整選項。",
   "Enable debug mode when a USB device is connected.": "當 USB 裝置連線時啟用偵錯模式。",
   "Enable the GammaEQ equalizer and speaker enhancements.": "啟用 GammaEQ 等化器與喇叭強化效果。",
 - "Enable the GammaOS gamepad input layer.": "啟用 GammaOS 遊戲控制器輸入層。",
 + "Enable the Thimsy gamepad input layer.": "啟用 Thimsy 遊戲控制器輸入層。",
   "Enable the dual-stack display compositor.": "啟用雙堆疊顯示合成器。",
-  "Enable the first parametric EQ band.": "啟用第一個參數式 EQ 頻帶。",
-  "Enable the second parametric EQ band.": "啟用第二個參數式 EQ 頻帶。",
-@@ -563,13 +555,11 @@
+- "Enable the first parametric EQ band.": "啟用第一個參數式 EQ 頻帶。",
+- "Enable the second parametric EQ band.": "啟用第二個參數式 EQ 頻帶。",
+  "Enable touchscreen mapping for controllers.": "為控制器啟用觸控螢幕對應。",
+  "Enabled": "已啟用",
+  "Enabling Bluetooth...": "正在啟用 Bluetooth...",
+@@ -563,13 +551,11 @@
   "Enter a valid date (YYYY/MM/DD)": "輸入有效日期 (YYYY/MM/DD)",
   "Enter a valid day for that month": "輸入該月份的有效日期",
   "Enter a valid time (HH:MM, 24-hour)": "輸入有效的時間（HH:MM，24 小時制）",
@@ -7004,7 +7136,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Extensions": "副檔名",
   "Extensions (comma-separated)": "副檔名（以逗號分隔）",
   "External Display": "外接顯示器",
-@@ -577,7 +567,7 @@
+@@ -577,7 +563,7 @@
   "Extracting": "正在解壓縮",
   "FF Vibrate Device": "FF 震動裝置",
   "FPS": "FPS",
@@ -7013,7 +7145,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Factory Reset": "回復原廠設定",
   "Fade Enable": "啟用漸變",
   "Fade FPS": "漸變 FPS",
-@@ -587,10 +577,8 @@
+@@ -587,10 +573,8 @@
   "Fan Speed": "風扇速度",
   "Fast Forward": "快進",
   "Fast Reverse": "快退",
@@ -7024,17 +7156,19 @@ index dfca5685285..b5c3e049a4a 100644
   "Fetch box art and background art for every enabled game system now.": "立即為所有已啟用的遊戲系統擷取封面圖與背景圖。",
   "File": "檔案",
   "File Explorer": "檔案總管",
-@@ -599,7 +587,8 @@
+@@ -599,10 +583,7 @@
   "Film Date": "拍攝日期",
   "Filter Emulators": "篩選模擬器",
   "Filter Icons": "篩選圖示",
 - "First parametric EQ b0 coefficient.": "第一個參數式 EQ 的 b0 係數。",
+- "First parametric EQ b1 coefficient.": "第一個參數式 EQ 的 b1 係數。",
+- "First parametric EQ b2 coefficient.": "第一個參數式 EQ 的 b2 係數。",
+- "First parametric EQ band.": "第一個參數式 EQ 頻帶。",
 + "Finds the game's own pixels in what the emulator drew and keeps each one sharp. Off scales the picture smoothly.": "在模擬器繪製的畫面中找出遊戲本身的像素，並保持每個像素清晰。關閉時平滑縮放畫面。",
-+ "First parametric EQ b0 coefficient. At 0 there may be no sound.": "第一個參數式 EQ 的 b0 係數。設為 0 時可能沒有聲音。",
-  "First parametric EQ b1 coefficient.": "第一個參數式 EQ 的 b1 係數。",
-  "First parametric EQ b2 coefficient.": "第一個參數式 EQ 的 b2 係數。",
-  "First parametric EQ band.": "第一個參數式 EQ 頻帶。",
-@@ -620,15 +609,9 @@
+  "Fixed ": "固定 ",
+  "Flash the LED when Start and Select are pressed together.": "同時按下 Start 和 Select 時閃爍 LED。",
+  "Folder": "資料夾",
+@@ -620,15 +601,9 @@
   "Format Utility": "格式化工具",
   "Formats the system storage and restores the system software to its default settings.\n\nAll data on the hard disk will be deleted, and the system software will be reinstalled.\nDo you want to continue?": "格式化系統儲存空間並將系統軟體還原為預設設定。\n\n硬碟上的所有資料將被刪除，系統軟體將重新安裝。\n您要繼續嗎？",
   "Formats the system storage. All data on the system storage will be deleted during formatting.\nSelect an option.": "格式化系統儲存空間。格式化期間，系統儲存空間上的所有資料將被刪除。\n選擇一個選項。",
@@ -7051,7 +7185,7 @@ index dfca5685285..b5c3e049a4a 100644
   "GMT+00:00 Dublin": "GMT+00:00 都柏林",
   "GMT+00:00 Lisbon": "GMT+00:00 里斯本",
   "GMT+00:00 London": "GMT+00:00 倫敦",
-@@ -680,7 +663,7 @@
+@@ -680,7 +655,7 @@
   "GMT-05:00 Lima": "GMT-05:00 利馬",
   "GMT-06:00 Central Time (US & Canada)": "GMT-06:00 中部時間（美國和加拿大）",
   "GMT-06:00 Mexico City": "GMT-06:00 墨西哥城",
@@ -7060,7 +7194,7 @@ index dfca5685285..b5c3e049a4a 100644
   "GMT-07:00 Mountain Time (US & Canada)": "GMT-07:00 山地時間（美國和加拿大）",
   "GMT-08:00 Pacific Time (US & Canada)": "GMT-08:00 太平洋時間（美國和加拿大）",
   "GMT-08:00 Tijuana": "GMT-08:00 蒂華納",
-@@ -694,14 +677,32 @@
+@@ -694,14 +669,32 @@
   "Game Data Utility": "遊戲資料工具",
   "Game Settings": "遊戲設定",
   "Game Systems": "遊戲系統",
@@ -7097,7 +7231,7 @@ index dfca5685285..b5c3e049a4a 100644
   "GammaRGB": "GammaRGB",
   "Gives the bottom screen the same calibration as the top screen.": "讓下螢幕使用與上螢幕相同的校準。",
   "Global Shaders": "全域著色器",
-@@ -710,36 +711,15 @@
+@@ -710,36 +703,15 @@
   "How vivid the bottom screen's colours are. 0 is greyscale, 50 leaves it unchanged, higher is more vivid.": "顏色鮮豔程度（下螢幕）。0 為灰階，50 為不變，越高越鮮豔。",
   "How vivid the top screen's colours are. 0 is greyscale, 50 leaves it unchanged, higher is more vivid.": "顏色鮮豔程度（上螢幕）。0 為灰階，50 為不變，越高越鮮豔。",
   "Hue": "色調",
@@ -7134,7 +7268,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Scanline Density": "掃描線密度",
   "Fine": "細",
   "Coarse": "粗",
-@@ -766,12 +746,6 @@
+@@ -766,12 +738,6 @@
   "HW Contrast": "硬體對比",
   "Half 4K": "半 4K",
   "Half Resolution": "半解析度",
@@ -7147,7 +7281,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Hide Source Device": "隱藏來源裝置",
   "Hide the original controller device from apps.": "從應用程式隱藏原始控制器裝置。",
   "Hide the status and navigation bars for a fullscreen experience.": "隱藏狀態列和導航列以獲得全螢幕體驗。",
-@@ -786,9 +760,7 @@
+@@ -786,9 +752,7 @@
   "How quickly the midrange protector recovers (ms).": "中頻保護器恢復的速度（ms）。",
   "How quickly the midrange protector responds (ms).": "中頻保護器反應的速度（ms）。",
   "Human Interface Device": "人性化介面裝置",
@@ -7157,7 +7291,16 @@ index dfca5685285..b5c3e049a4a 100644
   "IP Address": "IP 位址",
   "IP Address Setting": "IP 位址設定",
   "IPTV": "IPTV",
-@@ -817,6 +789,8 @@
+@@ -806,7 +770,7 @@
+  "Information": "資訊",
+  "Information unavailable.": "無法取得資訊。",
+  "Input Device": "輸入裝置",
+- "Input gain applied before the equalizer.": "在等化器之前套用的輸入增益。",
++ "Input gain applied before the equalizer. Raise it if raised bands made the rest too quiet.": "在等化器之前套用的輸入增益。如果提高頻段後其餘聲音太小，請調高此項。",
+  "Insert black frames to reduce motion blur (BFI).": "插入黑框以減少動態模糊 (BFI)。",
+  "Installed": "已安裝",
+  "Installer": "安裝程式",
+@@ -817,6 +781,8 @@
   "Internal Memory Card": "內部記憶卡",
   "Internal memory card for PS/PS2 saved data.": "PS/PS2 儲存資料的內部記憶卡。",
   "Internal storage": "內部儲存空間",
@@ -7166,7 +7309,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Internet Browser": "網際網路瀏覽器",
   "Internet Browser Start Control": "網際網路瀏覽器啟動控制",
   "Internet Connection": "網際網路連線",
-@@ -826,7 +800,6 @@
+@@ -826,7 +792,6 @@
   "Internet Radio Playlist URL": "網路電台播放清單網址",
   "Internet Search": "網際網路搜尋",
   "Internet connection settings have been completed.\n\nSave completed.": "網際網路連線設定已完成。\n\n儲存完成。",
@@ -7174,7 +7317,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Invert Left Stick": "反轉左搖桿",
   "Invert Right Stick": "反轉右搖桿",
   "Invert the left analog stick axes.": "反轉左類比搖桿軸。",
-@@ -843,10 +816,8 @@
+@@ -843,10 +808,8 @@
   "Kill All Apps": "關閉所有應用程式",
   "Kill Background Apps": "關閉背景應用程式",
   "Kill Packages": "關閉套件",
@@ -7185,7 +7328,7 @@ index dfca5685285..b5c3e049a4a 100644
   "LED Brightness": "LED 亮度",
   "LED Colour": "LED 顏色",
   "Language": "語言",
-@@ -858,12 +829,10 @@
+@@ -858,8 +821,6 @@
   "Launch Type": "啟動類型",
   "Launch args (am tokens)": "啟動引數（am 代碼）",
   "Layer": "圖層",
@@ -7193,14 +7336,8 @@ index dfca5685285..b5c3e049a4a 100644
 - "Leaderboards": "排行榜",
   "Left Colour": "左側顏色",
   "Length": "長度",
-- "Level at which the bass limiter engages.": "低音限幅器啟動的電平。",
-- "Level at which the midrange protector engages.": "中頻保護器啟動的電平。",
-+ "Level at which the bass limiter engages. At 0 there may be almost no sound.": "低音限幅器啟動的電平。設為 0 時可能幾乎沒有聲音。",
-+ "Level at which the midrange protector engages. At 0 there may be almost no sound.": "中頻保護器啟動的電平。設為 0 時可能幾乎沒有聲音。",
-  "Libretro Core": "Libretro 核心",
-  "License": "授權",
-  "Light (press at 50%)": "輕（在 50% 按下）",
-@@ -875,23 +844,14 @@
+  "Level at which the bass limiter engages.": "低音限幅器啟動的電平。",
+@@ -875,23 +836,14 @@
   "Linear PCM": "Linear PCM",
   "List of Registered PS Vita Systems": "已註冊 PS Vita 系統的清單",
   "Live": "直播",
@@ -7224,7 +7361,7 @@ index dfca5685285..b5c3e049a4a 100644
   "London": "倫敦",
   "Low-pass corner for the midrange protector (Hz).": "中頻保護器的低通轉角頻率（Hz）。",
   "Luma Threshold": "亮度閾值",
-@@ -902,7 +862,7 @@
+@@ -902,7 +854,7 @@
   "Manage Bluetooth® Devices": "管理 Bluetooth® 裝置",
   "Manage Bluetooth® devices.": "管理 Bluetooth® 裝置。",
   "Manage apps from full Android Settings": "從完整的 Android 設定管理應用程式",
@@ -7233,7 +7370,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Manages internal memory cards for use with PlayStation® and PlayStation®2 format software.": "管理供 PlayStation® 和 PlayStation®2 格式軟體使用的內部記憶卡。",
   "Manual": "手動",
   "Map the D-Pad to the analog stick.": "將方向鍵對應至類比搖桿。",
-@@ -915,7 +875,6 @@
+@@ -915,7 +867,6 @@
   "Memory Card Utility (PS/PS2)": "記憶卡工具（PS/PS2）",
   "Menu": "選單",
   "Merge Controllers": "合併控制器",
@@ -7241,7 +7378,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Microphone": "麥克風",
   "Microphone Level": "麥克風電平",
   "Mid Attack": "中頻起音",
-@@ -948,7 +907,6 @@
+@@ -948,7 +899,6 @@
   "Never": "永不",
   "New Playlist...": "新增播放清單...",
   "New System": "新增系統",
@@ -7249,7 +7386,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Night": "晚間",
   "Nintendo DS": "Nintendo DS",
   "No": "否",
-@@ -959,15 +917,11 @@
+@@ -959,15 +909,11 @@
   "No Wi-Fi networks. Press X to rescan.": "找不到 Wi-Fi 網路。按 X 以重新掃描。",
   "No channels": "沒有頻道",
   "No chapters": "沒有章節",
@@ -7265,7 +7402,7 @@ index dfca5685285..b5c3e049a4a 100644
   "No matches for \"": "無符合「",
   "No music folders added yet": "尚未新增音樂資料夾",
   "No networks found. Press Triangle to rescan.": "找不到網路。按 Triangle 以重新掃描。",
-@@ -993,7 +947,6 @@
+@@ -993,7 +939,6 @@
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.": "透過網際網路自動取得正確的日期和時間，並將其設定在您的系統上。",
   "Obtains the correct date and time automatically via the Internet, and sets them on your system.\n\nA network connection is required for this feature.": "透過網際網路自動取得正確的日期和時間，並將其設定在您的系統上。\n\n此功能需要網路連線。",
   "Off": "關閉",
@@ -7273,7 +7410,7 @@ index dfca5685285..b5c3e049a4a 100644
   "On": "啟用",
   "Online Instruction Manuals": "線上使用手冊",
   "Open": "開放",
-@@ -1005,7 +958,6 @@
+@@ -1005,22 +950,14 @@
   "Screen Calibration": "螢幕校準",
   "Screen Orientation": "螢幕方向",
   "Original": "原始",
@@ -7281,7 +7418,31 @@ index dfca5685285..b5c3e049a4a 100644
   "Out Frames": "輸出幀數",
   "Output Device": "輸出裝置",
   "Output gain applied after the equalizer.": "在等化器之後套用的輸出增益。",
-@@ -1052,7 +1004,6 @@
+- "Output limiter ceiling for the crystalizer.": "晶化器的輸出限幅上限。",
+  "Output limiter ceiling for the widener.": "加寬器的輸出限幅上限。",
+  "Outputs Deep Color video signal. If the video output is not clean or the colors do not look right, set this option to [Off].": "輸出深色視訊訊號。如果視訊輸出不清晰或顏色看起來不正確，請將此選項設定為【關閉】。",
+  "Overall brightness of the RGB LEDs.": "RGB LED 的整體亮度。",
+  "Override the back button behaviour inside RetroArch.": "覆寫 RetroArch 內的返回按鈕行為。",
+  "Overwrite Existing": "覆寫現有檔案",
+- "PEQ1 Band 0": "PEQ1 Band 0",
+- "PEQ1 Band 1": "PEQ1 Band 1",
+- "PEQ1 Band 2": "PEQ1 Band 2",
+- "PEQ2 Band 0": "PEQ2 Band 0",
+- "PEQ2 Band 1": "PEQ2 Band 1",
+- "PEQ2 Band 2": "PEQ2 Band 2",
+  "PIN must be 1-16 digits": "PIN 必須為 1-16 位數字",
+  "PIN must be digits only": "PIN 必須僅包含數字",
+  "PLAYSTATION 3": "PlayStation 3",
+@@ -1040,8 +977,6 @@
+  "Paired": "已配對",
+  "Pairing...": "配對中...",
+  "Parameters": "參數",
+- "Parametric EQ 1": "參數式 EQ 1",
+- "Parametric EQ 2": "參數式 EQ 2",
+  "Parental Control": "家長監護控制",
+  "Pass Key (enter the same on the device, default 0000)": "通行碼（在裝置上輸入相同的碼，預設 0000）",
+  "Pass Key:  ": "通行碼：  ",
+@@ -1052,7 +987,6 @@
   "Paste Here": "貼上到此處",
   "Path": "路徑",
   "Pattern": "圖案",
@@ -7289,7 +7450,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Performance": "效能",
   "Performance Mode": "效能模式",
   "Permissions": "權限",
-@@ -1061,8 +1012,6 @@
+@@ -1061,8 +995,6 @@
   "Photo": "相片",
   "Photo Folders": "相片資料夾",
   "Photo Gallery": "相片庫",
@@ -7298,7 +7459,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Pick a trigger sensitivity": "選擇板機靈敏度",
   "Pick the AXIS (e.g. a trigger)": "選擇軸（例如板機）",
   "Pin IME to Display": "將 IME 固定至顯示器",
-@@ -1087,8 +1036,7 @@
+@@ -1087,8 +1019,7 @@
   "Pop": "流行音樂",
   "Port Number": "連接埠編號",
   "Port must be 1-65535": "連接埠必須為 1-65535",
@@ -7308,15 +7469,27 @@ index dfca5685285..b5c3e049a4a 100644
   "Postgain (dB)": "後級增益（dB）",
   "Power": "電源",
   "Power & Performance": "電源和效能",
-@@ -1096,7 +1044,6 @@
+@@ -1096,9 +1027,18 @@
   "Power Off": "關機",
   "Power Save Settings": "省電設定",
   "Power Saver": "省電模式",
 - "Powering off...": "正在關機...",
   "Powersave": "省電",
   "Pre-FX Sampling": "特效前取樣",
++ "Bass (dB)": "低音（dB）",
++ "Low Mids (dB)": "中低音（dB）",
++ "Mids (dB)": "中音（dB）",
++ "High Mids (dB)": "中高音（dB）",
++ "Treble (dB)": "高音（dB）",
++ "Low notes and drums. Small speakers play little of this, headphones more.": "低沉的音符和鼓聲。小喇叭能播放的不多，耳機較多。",
++ "Warmth, around 500 Hz. Lower it if the sound is muffled.": "聲音的溫暖感，約 500 Hz。聲音發悶時請調低。",
++ "Voices and most instruments, around 1200 Hz.": "人聲和大多數樂器，約 1200 Hz。",
++ "Clear speech, around 3000 Hz. Lower it if the sound is harsh.": "語音清晰度，約 3000 Hz。聲音刺耳時請調低。",
++ "Cymbals and other high sounds, above about 7000 Hz.": "銅鈸和其他高音，約 7000 Hz 以上。",
   "Preamp (dB)": "前級放大（dB）",
-@@ -1110,14 +1057,11 @@
+  "Preferred region for box art when a game has more than one regional release.": "當遊戲有多個地區版本時，封面圖偏好的地區。",
+  "Preparing...\nPlease wait.": "準備中...\n請稍候。",
+@@ -1110,14 +1050,11 @@
   "Press X or O to close": "按 X 或 O 以關閉",
   "Press and hold the \"AOSS Button\" of the access point until the AOSS indicator starts blinking.\nIf you don't press the button within 2 minutes, the operation will be canceled.": "按住存取點的「AOSS 按鈕」，直到 AOSS 指示燈開始閃爍。\n如果您在 2 分鐘內未按下按鈕，操作將被取消。",
   "Press and hold the \"Rakuraku Start Button\" of the access point until the \"POWER\" LED blinks in [Green].\nIf you don't press the button within 1 minute, the operation will be canceled.": "按住存取點的「Rakuraku 啟動按鈕」，直到「POWER」LED 以【綠色】閃爍。\n如果您在 1 分鐘內未按下按鈕，操作將被取消。",
@@ -7331,7 +7504,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Protect the midrange from distortion.": "保護中頻不受失真影響。",
   "Proxy Server": "Proxy 伺服器",
   "QS Blacklist": "QS 黑名單",
-@@ -1126,7 +1070,6 @@
+@@ -1126,7 +1063,6 @@
   "Quick Resume": "快速恢復",
   "Quick Resuming...": "快速恢復...",
   "Quick Settings": "快速設定",
@@ -7339,7 +7512,7 @@ index dfca5685285..b5c3e049a4a 100644
   "RGB Blue": "RGB 藍色",
   "RGB Full Range (HDMI)": "RGB 完整範圍（HDMI）",
   "RGB Green": "RGB 綠色",
-@@ -1136,7 +1079,6 @@
+@@ -1136,7 +1072,6 @@
   "Re-download art for games that have already been scraped.": "重新下載已擷取過的遊戲美術圖。",
   "Reassign Controllers": "重新指定控制器",
   "Reboot": "重新啟動",
@@ -7347,7 +7520,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Receive Registration Request": "接收註冊請求",
   "Recently Played": "最近播放",
   "Reconnecting...": "重新連線中...",
-@@ -1153,7 +1095,7 @@
+@@ -1153,7 +1088,7 @@
   "Register Device": "註冊裝置",
   "Register New Device": "註冊新裝置",
   "Register PlayStation®Vita": "登錄 PlayStation®Vita",
@@ -7356,7 +7529,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Register a BD remote control for use with the PS3\" system.\n\nPress the START button and ENTER button of the BD remote control you want to register at the same time, and hold down until the screen changes.": "為了與 PS3\" 系統搭配使用而註冊 BD 遠端控制器。\n\n同時按要註冊的 BD 遠端控制器的 START 按鈕和 ENTER 按鈕，並按住直到螢幕變化。",
   "Register a device (such as a PS Vita or a PSP\" system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "註冊要與此系統搭配使用進行遠端遊玩的裝置（例如 PS Vita 或 PSP\" 系統）。如果第一次使用，選擇此選項以為遠端遊玩註冊裝置。\n\n在遠端裝置上輸入下列編號：\n\n12345678",
   "Register a device (such as a PS Vita or a PSP™ system) to be used for remote play with this system. Select this option to register a device for remote play if using it for the first time.\n\nEnter the following number on the remote device:\n\n12345678": "登錄要與此系統搭配用於遠端操作的裝置（例如 PS Vita 或 PSP™ 系統）。若第一次使用，請選取此選項以為遠端操作登錄裝置。\n\n在遠端裝置上輸入下列號碼：\n\n12345678",
-@@ -1190,23 +1132,15 @@
+@@ -1190,23 +1125,15 @@
   "Resolution Scale": "解析度縮放",
   "Response Time": "反應時間",
   "Restart": "重新啟動",
@@ -7382,7 +7555,7 @@ index dfca5685285..b5c3e049a4a 100644
   "RetroArch & Emulation": "RetroArch 和模擬",
   "RetroArch Back Button Override": "RetroArch 返回按鈕覆寫",
   "RetroArch Intent": "RetroArch 意圖",
-@@ -1219,7 +1153,6 @@
+@@ -1219,7 +1146,6 @@
   "Rounded": "圓形",
   "Run desktop applications in fullscreen.": "以全螢幕執行桌面應用程式。",
   "SD: ": "SD： ",
@@ -7390,7 +7563,7 @@ index dfca5685285..b5c3e049a4a 100644
   "SSID": "SSID",
   "START": "開始",
   "Safe Mode": "安全模式",
-@@ -1228,15 +1161,12 @@
+@@ -1228,15 +1154,12 @@
   "Sampling FPS": "取樣 FPS",
   "Saturation": "飽和度",
   "Saturation Boost": "飽和度提升",
@@ -7407,7 +7580,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Saves your game when you power off or restart, and resumes it automatically on the next boot.": "在關機或重新啟動時儲存您的遊戲，並在下次啟動時自動繼續。",
   "Scale the LED brightness together with the display brightness.": "讓 LED 亮度隨顯示亮度一同調整。",
   "Scale with Brightness": "隨亮度調整",
-@@ -1251,7 +1181,7 @@
+@@ -1251,7 +1174,7 @@
   "Scanning for devices...": "掃描裝置中...",
   "Scanning...": "掃描中...",
   "Scanning...\nPlease wait.": "掃描中...\n請稍候。",
@@ -7416,7 +7589,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Scene Search": "場景搜尋",
   "Scrape All Systems": "擷取所有系統",
   "Scrape Region": "擷取地區",
-@@ -1265,8 +1195,6 @@
+@@ -1265,8 +1188,6 @@
   "Screen Lock Sounds": "螢幕鎖定音效",
   "Screen Map": "螢幕對應",
   "Screen Saver": "螢幕保護裝置",
@@ -7425,7 +7598,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Screen Timeout": "螢幕逾時",
   "ScreenScraper": "ScreenScraper",
   "ScreenScraper Password": "ScreenScraper 密碼",
-@@ -1278,13 +1206,12 @@
+@@ -1278,16 +1199,11 @@
   "Seam Follow Brightness": "接縫跟隨亮度",
   "Search": "搜尋",
   "Search Results": "搜尋結果",
@@ -7437,11 +7610,13 @@ index dfca5685285..b5c3e049a4a 100644
   "Search:": "搜尋：",
   "Search: ": "搜尋： ",
 - "Second parametric EQ b0 coefficient.": "第二個參數式 EQ 的 b0 係數。",
-+ "Second parametric EQ b0 coefficient. At 0 there may be no sound.": "第二個參數式 EQ 的 b0 係數。設為 0 時可能沒有聲音。",
-  "Second parametric EQ b1 coefficient.": "第二個參數式 EQ 的 b1 係數。",
-  "Second parametric EQ b2 coefficient.": "第二個參數式 EQ 的 b2 係數。",
-  "Second parametric EQ band.": "第二個參數式 EQ 頻帶。",
-@@ -1297,6 +1224,7 @@
+- "Second parametric EQ b1 coefficient.": "第二個參數式 EQ 的 b1 係數。",
+- "Second parametric EQ b2 coefficient.": "第二個參數式 EQ 的 b2 係數。",
+- "Second parametric EQ band.": "第二個參數式 EQ 頻帶。",
+  "Secondary DNS": "次要 DNS",
+  "Secondary Display": "次要顯示器",
+  "Secondary Display Apps": "次要顯示器應用程式",
+@@ -1297,6 +1213,7 @@
   "Secondary Home Package": "次要顯示器主畫面套件",
   "Security": "安全性",
   "Security Settings": "安全設定",
@@ -7449,7 +7624,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Select": "選擇",
   "Select All": "全選",
   "Select This Folder": "選擇此資料夾",
-@@ -1314,8 +1242,6 @@
+@@ -1314,8 +1231,6 @@
   "Select the operation mode of the network device.": "選擇網路裝置的操作模式。",
   "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "選擇網路裝置的操作模式。\n在大多數情況下，選擇「自動偵測」。",
   "Select...": "選擇...",
@@ -7458,7 +7633,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Set": "設定",
   "Set Manually": "手動設定",
   "Set how far the stick must move to register as a D-Pad press.": "設定搖桿必須移動多遠才能登錄為方向鍵按下。",
-@@ -1373,17 +1299,14 @@
+@@ -1373,17 +1288,14 @@
   "Sets whether or not to turn on this system automatically when a registered device is connected for remote play.": "設定當已登錄裝置連線以進行遠端操作時，是否自動開啟此系統。",
   "Sets whether or not to use key tones in the menu.": "設定是否在功能表上使用按鍵音。",
   "Sets whether or not to use the vibration function. This setting will be applied to all controllers that support the vibration function.": "設定是否使用振動功能。此設定將套用至支援振動功能的所有控制器。",
@@ -7476,7 +7651,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Show Touches": "顯示觸控",
   "Show scraped cover art in place of the generic game icon in the Game menu.": "在遊戲選單中，以擷取的封面圖取代通用的遊戲圖示。",
   "Show the IPTV live channel browser in the Video menu.": "在影片選單中顯示 IPTV 直播頻道瀏覽器。",
-@@ -1395,18 +1318,15 @@
+@@ -1395,18 +1307,15 @@
   "Show visual feedback for taps on the screen.": "為螢幕上的點擊顯示視覺回饋。",
   "Sidecar": "附屬檔案",
   "Sigma": "Sigma",
@@ -7495,7 +7670,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Software Instruction Manuals": "軟體使用手冊",
   "Solid colour for the left LED zone when Split Colours is on.": "當「分割顏色」開啟時，左側 LED 區域的單色。",
   "Solid colour for the right LED zone when Split Colours is on.": "當「分割顏色」開啟時，右側 LED 區域的單色。",
-@@ -1440,7 +1360,6 @@
+@@ -1440,7 +1349,6 @@
   "Strength": "強度",
   "Strength of the crystalizer enhancement.": "晶化強化的強度。",
   "Strength of the stereo widening.": "立體聲加寬的強度。",
@@ -7503,7 +7678,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Subframe Cadence Min": "子幀最小節奏",
   "Subframe Enable": "啟用子幀",
   "Subframe Phase Step": "子幀相位步階",
-@@ -1451,7 +1370,6 @@
+@@ -1451,7 +1359,6 @@
   "SurfaceView Only": "僅 SurfaceView",
   "Swap Displays": "交換顯示器",
   "Swap IME": "交換 IME",
@@ -7511,7 +7686,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Swap the A/B and X/Y face buttons.": "互換 A/B 和 X/Y 按鈕。",
   "Switch the USB port between host and device mode for controllers.": "在控制器的主機和裝置模式之間切換 USB 連接埠。",
   "System": "系統",
-@@ -1462,28 +1380,25 @@
+@@ -1462,28 +1369,25 @@
   "System Language": "系統語言",
   "System Name": "系統名稱",
   "System Settings": "系統設定",
@@ -7543,7 +7718,7 @@ index dfca5685285..b5c3e049a4a 100644
   "The solid LED colour used by the Solid effect.": "「單色」效果所使用的 LED 單色。",
   "The system and devices connected via HDMI can operate each other.": "系統和透過 HDMI 連線的裝置可以互相操作。",
   "The wallpaper has been set.": "已設定壁紙。",
-@@ -1499,30 +1414,27 @@
+@@ -1499,30 +1403,27 @@
   "There are no titles": "沒有標題",
   "This application requests no adjustable permissions.": "此應用程式未要求任何可調整的權限。",
   "This feature is not yet implemented.": "此功能尚未實作。",
@@ -7578,7 +7753,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Turn on the power of the connected device.": "開啟已連線裝置的電源。",
   "Type": "類型",
   "UPnP": "UPnP",
-@@ -1530,6 +1442,8 @@
+@@ -1530,6 +1431,8 @@
   "USB Controller Switch": "USB 控制器切換",
   "USB Debugging": "USB 偵錯",
   "USB Headset": "USB 耳機",
@@ -7587,7 +7762,7 @@ index dfca5685285..b5c3e049a4a 100644
   "UTC": "UTC",
   "Ultra Low Power Saving": "超省電",
   "Unavailable": "無法使用",
-@@ -1539,11 +1453,10 @@
+@@ -1539,11 +1442,10 @@
   "Unknown Album": "未知專輯",
   "Unknown Artist": "未知演出者",
   "Unlocked": "已解鎖",
@@ -7600,7 +7775,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Update via Internet": "透過網際網路更新",
   "Update via Storage Media": "透過儲存媒體更新",
   "Updated": "更新日期",
-@@ -1567,13 +1480,11 @@
+@@ -1567,13 +1469,11 @@
   "Video Output Settings": "視訊輸出設定",
   "Video Settings": "視訊設定",
   "View": "檢視",
@@ -7614,7 +7789,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Virtual Device Name": "虛擬裝置名稱",
   "Voice Changer": "變聲器",
   "Volume": "音量",
-@@ -1599,7 +1510,9 @@
+@@ -1599,10 +1499,11 @@
   "Watch": "觀看",
   "Wearable": "穿戴式裝置",
   "White": "白色",
@@ -7623,8 +7798,11 @@ index dfca5685285..b5c3e049a4a 100644
 + "Wi-Fi address (BSSID)": "Wi-Fi 位址 (BSSID)",
   "Widen the stereo image.": "加寬立體聲聲場。",
   "Widener Amount": "加寬量",
-  "Widener Centre": "加寬中心",
-@@ -1611,7 +1524,10 @@
+- "Widener Centre": "加寬中心",
+  "Widener High-Pass": "加寬高通",
+  "Widener Limit": "加寬限制",
+  "Widener Mix": "加寬混合",
+@@ -1611,7 +1512,10 @@
   "Wired Connection": "有線連線",
   "Wireless": "無線",
   "Wireless (Wi-Fi)": "無線（Wi-Fi）",
@@ -7635,7 +7813,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Y Pb/Cb Pr/Cr Super-White (HDMI)": "Y Pb/Cb Pr/Cr Super-White (HDMI)",
   "Yellow": "黃色",
   "Yes": "是",
-@@ -1625,17 +1541,15 @@
+@@ -1625,17 +1529,15 @@
   "filter": "篩選",
   "icons": "圖示",
   "of": "/",
@@ -7655,7 +7833,7 @@ index dfca5685285..b5c3e049a4a 100644
   "1 day": "1 天",
   "1 hour": "1 小時",
   "Accept folders this device offers without asking.": "不經詢問直接接受此裝置提供的資料夾。",
-@@ -1653,6 +1567,7 @@
+@@ -1653,6 +1555,7 @@
   "Apply Limits on LAN": "區域網路內也套用限速",
   "Auto Accept Folders": "自動接受資料夾",
   "Choose a path for the folder first.": "請先為資料夾選擇路徑。",
@@ -7663,7 +7841,7 @@ index dfca5685285..b5c3e049a4a 100644
   "Cleaning": "清理中",
   "Completion": "完成度",
   "Compression": "壓縮",
-@@ -1772,7 +1687,10 @@
+@@ -1772,7 +1675,10 @@
   "That is not a valid Device ID. It is 56 letters and digits, usually shown in groups of 7.": "這不是有效的裝置 ID。它由 56 個字母和數字組成，通常每 7 個一組顯示。",
   "That is this device's own ID.": "這是本裝置自己的 ID。",
   "The folder on this device. Cannot be changed once created.": "此裝置上的資料夾。建立後無法變更。",
@@ -7675,7 +7853,7 @@ index dfca5685285..b5c3e049a4a 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1754,2148 @@
+@@ -1836,82 +1742,2150 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -9219,6 +9397,8 @@ index dfca5685285..b5c3e049a4a 100644
 + "%s has a name a zip can't store. No zip was created.": "%s 的名稱無法存入 zip。未建立 zip。",
 + "Could not read %s. No zip was created.": "無法讀取 %s。未建立 zip。",
 + "Compression was cancelled. No zip was created.": "壓縮已取消。未建立 zip。",
++ "Delete was cancelled. What was deleted before that is gone.": "刪除已取消。在此之前刪除的內容無法復原。",
++ "Saves and settings that emulators keep in this folder are deleted too.": "模擬器保存在此資料夾中的存檔和設定也會被刪除。",
 + "The destination ran out of space. No zip was created.": "目的地空間不足。未建立 zip。",
 + "Could not write the zip: %s": "無法寫入 zip：%s",
 + "System default": "系統預設",

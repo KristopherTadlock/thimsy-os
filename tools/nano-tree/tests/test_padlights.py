@@ -231,6 +231,14 @@ class PadLights(unittest.TestCase):
         main = read(os.path.join(PADD, "src", "main.cpp"))
         self.assertIn('#include "NanoPadLights.h"', main)
         self.assertIn("android::padlights::showPlayer(m.sysPath, m.lit", main)
+        # The pads of one Xbox 360 wireless receiver: padd keeps each pad's ring from the moment it comes
+        # (before the Router lights it) and counts only the rings of pads that are still there.
+        opened = re.search(r"void Daemon::openPad\(.*?\n\}", main, re.S).group(0)
+        self.assertIn("p.ring = android::padlights::findLeds(p.sysPath", opened)
+        self.assertLess(opened.index("p.ring = "), opened.index("router_.padArrived("))
+        self.assertIn("&m.ring, ringsTaken(m))", main)
+        taken = re.search(r"Daemon::ringsTaken\(.*?\n\}", main, re.S).group(0)
+        self.assertIn("p->src->connected()", taken)
         self.assertIn("n.sysPath = real;", read(os.path.join(PADD, "src", "io", "EvdevSource.cpp")))
         for rel in ("CMakeLists.txt", "Makefile"):
             self.assertIn("NanoPadLights.h", read(os.path.join(PADD, rel)), rel)

@@ -469,6 +469,7 @@ test/unit/NanoButtonMapReaders_test.cpp
 test/unit/NanoButtonMap_test.cpp
 test/unit/NanoCanvasTurn_test.cpp
 test/unit/NanoCatalog_test.cpp
+test/unit/NanoCjkFace_test.cpp
 test/unit/NanoCloseLabel_test.cpp
 test/unit/NanoConfirm_test.cpp
 test/unit/NanoCpuRaster_test.cpp
@@ -548,6 +549,7 @@ test/unit/NanoStorageUse_test.cpp
 test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp
 test/unit/NanoTextWrap_test.cpp
+test/unit/NanoThaiMarks_test.cpp
 test/unit/NanoTouchMount_test.cpp
 test/unit/NanoTouchViz_test.cpp
 test/unit/NanoTouch_test.cpp

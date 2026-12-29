@@ -69,7 +69,7 @@
 // it, then the mirror key is written.
 //
 // The hotkey layer's actions (overlay.md 4.2, 5.2 and 5.3, thimsy/padd_protocol.h): a summon gives the
-// leases, writes sys.gammaos.nano.bmap_dev (summon 3: the pad's "vid:pid::name"), qs_summon and
+// leases, writes sys.gammaos.nano.bmap_dev (summon 3: the pad, padIdentity), qs_summon and
 // show_overlay with Android's names so the overlay reads them unchanged, and sends the tap's summon
 // record. Whenever intercept turns on (a summon or a lease request) the router's held keys are let
 // go. A hotkey (save_state, load_state, fast_forward, rewind), a quit (the 3 s holds, the Quit Game
@@ -381,8 +381,10 @@ class Router {
     void setBrowserLowMemory(bool low) { browserLowMemory_ = low; browser_.setLowMemory(low); }
     // Clears every published player key (padd stopping).
     void clearPlayers() { publishPlayers(true); }
-    // Android's bmap_dev form of player 1's device: "vid:pid::name" (no descriptor on Linux).
-    static std::string padIdentity();
+    // Android's bmap_dev form of player 1's device: "vid:pid:<pad>:name". A padd device has no descriptor; in
+    // its place stands which of player 1's pads pressed, in the slots file's words: "ext" (an external one) or
+    // "builtin" (bmap::takePaddTag reads it).
+    static std::string padIdentity(bool external);
 
  private:
     static constexpr int kMaxPlayers = android::padslots::kMaxPlayers;
@@ -468,6 +470,12 @@ class Router {
     void setIntercept(bool on);
     // The hotkey router follows the launch, its definition, the stage and sleep (applySettings).
     void followGame();
+    // The game's pid as it is now. One that went or changed was another game's, under the same stage too (a
+    // switch): its quit's "exit" to come and its waiting keys go with it.
+    void followGamePid(const std::string& gamePid);
+    // A hotkey's action in the game's profile. For a quit the router first hears whether the game is closing,
+    // or gone with a switch's next one still to come.
+    void runHotkey(const std::string& action);
     // Keep Running (parity item 19): a parked launch is back (its stage's pid again): every device
     // lets go of what it holds into the game, as after a sleep's thaw (Merger::releaseHeld).
     void releaseIntoGame();
@@ -578,7 +586,7 @@ class Router {
     // stays short.
     static constexpr int kHandleSpan = 1000000;
     int nextHandle_ = kBuiltInMember + 1;
-    int lastPressed_ = -1;  // player 1's pad pressed last (rumble): kBuiltInPress, a pad id, -1 none
+    int lastPressed_ = -1;  // player 1's pad pressed last (rumble, bmap_dev): kBuiltInPress, a pad id, -1 none
     Chords chords_;
     bool triggerChord_ = false;  // the last triggerChord() told to the devices
     StartSelect startSelect_;  // Start+Select LED's chord (CU-RGB-LED-12)
@@ -614,9 +622,8 @@ class Router {
     // The game pid the hotkey profiles were last read for under this launch ("" before its game has a
     // pid): a switch (parity item 4) starts a new game under the same stage, read once when its pid appears.
     std::string profilesGame_;
-    // The game pid followed last under this launch: once it goes or another comes, what was asked for that
-    // game is dropped (HotkeyRouter::gameChanged).
-    std::string followedGame_;
+    // The game pid last seen (followGamePid), "" between a switch's two games.
+    std::string hotGame_;
     // Keep Running: the launches that went away while the image keeps apps (maybe parked), newest
     // last, at most kGoneLaunchesKept; one that comes back was resumed.
     static constexpr size_t kGoneLaunchesKept = 16;

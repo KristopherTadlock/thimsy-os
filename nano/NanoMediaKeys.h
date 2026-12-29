@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 
 #include "NanoJson.h"
 
@@ -27,6 +28,71 @@ std::string takeCommand(uint32_t& seen, Serial serial, Read read, Clear clear) {
     std::string cmd = read();
     if (!cmd.empty()) clear();
     return cmd;
+}
+
+// How long the device stays up with the screen off once its music no longer plays (NanoMenuInput.cpp
+// enterDrmSleep, NanoMenuMedia.cpp musicKeepsAwake). The end of the queue lets it sleep soon. A button
+// on the remote gives it longer: asleep, the device hears no Play. The time counts from the last button,
+// so it ends whatever was pressed.
+class SleepHold {
+public:
+    static constexpr int64_t kQuietMs = 2000;        // more than the gap between two tracks
+    static constexpr int64_t kRemoteMs = 120 * 1000;
+
+    void button(int64_t nowMs) {
+        mButtonMs = nowMs;
+        mButton = true;
+    }
+
+    // Each pass of the sleep loop; true: the device may sleep.
+    bool over(int64_t nowMs, bool playing) {
+        if (playing) {
+            mQuiet = false;
+            return false;
+        }
+        if (!mQuiet) {
+            mQuiet = true;
+            mQuietSinceMs = nowMs;
+        }
+        return nowMs - mQuietSinceMs >= kQuietMs && (!mButton || nowMs - mButtonMs >= kRemoteMs);
+    }
+
+private:
+    bool mQuiet = false, mButton = false;
+    int64_t mQuietSinceMs = 0, mButtonMs = 0;
+};
+
+// Whether Play has to open the station or the song again (NanoMenuMusic.cpp mpAudioCmd): with nothing left
+// to play the output starts all the same, and the remote reads "playing" over silence. A station that is
+// not playing always does: Stop let it go, and after a Pause it is live again rather than going on with
+// what it had stored. Not while it still connects (`opening`), or every press would start that anew.
+// `opened`: the player's answers are about this one, no longer about the last. `over`: it is, and the
+// song or the station ended or did not open; its output may run on in silence, which still is `playing`.
+inline bool playOpensAgain(bool radio, bool opening, bool opened, bool playing, bool over) {
+    return over || (radio && !opening && !(opened && playing));
+}
+
+// Puts a command in the music worker's queue (NanoMenuMusic.cpp). An open is for another song or station,
+// or for this one anew: nothing asked before it counts any more, and an open among that would only be
+// waited for. Of seeks in a row the last counts.
+template <class Queue, class Req>
+void queueCommand(Queue& queue, Req req, bool open, bool seek) {
+    if (open) queue.clear();
+    if (seek && !queue.empty() && queue.back().cmd == req.cmd) queue.back() = std::move(req);
+    else queue.push_back(std::move(req));
+}
+
+// Pause and then Play while a station connects ask for it once more (playOpensAgain). Where `done`, the
+// open the worker is just through with, was for the same one, that is it: true, `done` has the new open's
+// number, and the station is not asked a second time.
+template <class Queue, class Req>
+bool takeSameOpen(Queue& queue, Req& done) {
+    if (queue.empty()) return false;
+    const auto& next = queue.front();   // an open is always first (queueCommand)
+    if (next.cmd != done.cmd || next.path != done.path || next.radio != done.radio) return false;
+    done.id = next.id;
+    queue.pop_front();
+    return true;
 }
 
 // A song's title as Now Playing shows it: the file's tag, else the library's title, else the file's name.
@@ -81,6 +147,16 @@ inline std::string metaJson(const std::string& title, const std::string& artist,
     meta.set("kind") = line(kind);
     meta.set("dur") = njson::Value::makeNumber((int)(dur + 0.5));
     return njson::serialize(meta, false);
+}
+
+// Puts a new song's file in place of the last one's. Where that fails (the storage is full), the last
+// song's file goes: it was read as the new song's, whose length alone was right. What it held is free
+// then, so the write is tried once more. False: there is no file, and the remote shows no title.
+template <class Write, class Remove>
+bool replaceMeta(Write write, Remove remove) {
+    if (write()) return true;
+    remove();
+    return write();
 }
 
 }  // namespace mediakeys

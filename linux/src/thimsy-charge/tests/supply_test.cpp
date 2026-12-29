@@ -111,6 +111,24 @@ TEST(Supply, ThePadsBatteryAndAnAbsentOneAreNotTheConsoles) {
     EXPECT_FALSE(s.online);
 }
 
+// RK817's driver tells of the pulled cable before it reads the battery's new status, and of nothing after:
+// the 10 s to the power-off count from here, not from the next 30 s read.
+TEST(Supply, APulledChargerIsOutWhateverTheBatteryStillSays) {
+    for (const char* status : {"Charging", "Full"}) {
+        Root r;
+        r.supply("battery", "Battery", {{"capacity", "60"}, {"status", status}});
+        r.supply("rk817-charger", "USB", {{"online", "0"}});
+        EXPECT_FALSE(readSupply(r.path).online) << status;
+        r.supply("usb2", "USB", {{"online", "1"}});   // another one is in
+        EXPECT_TRUE(readSupply(r.path).online) << status;
+    }
+    // A charger whose online cannot be read says nothing: the battery's word counts.
+    Root r;
+    r.supply("battery", "Battery", {{"capacity", "60"}, {"status", "Charging"}});
+    r.supply("ac", "Mains", {});
+    EXPECT_TRUE(readSupply(r.path).online);
+}
+
 TEST(Supply, TheLevelFromChargeOrEnergyWhenNoCapacity) {
     Root r;
     r.supply("battery", "Battery", {{"charge_now", "1500000"}, {"charge_full", "3000000"}, {"status", "Full"}});

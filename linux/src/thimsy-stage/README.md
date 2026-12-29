@@ -77,6 +77,9 @@ What it does:
   own process group, with `THIMSY_STAGE_SOCK` set and its log at `rescue.log`, and restarted by the
   same rule in a slot of its own (giving up leaves only the overlay's menu). The stage writes
   `sys.gammaos.nano.rescue_active=0` first, since a key left at 1 keeps the overlay from raising.
+  Before the overlay of a launch's start or an unpark it removes the heartbeat the last overlay left
+  (`--overlay-hb`, default `/run/thimsy/nano/overlay_hb`), by which the rescue would call the new one
+  dead; not when one of the two is started again.
   While the rescue says its menu is up (`rescue-active 1`, sent with the key), the overlay's restart
   waits, so a crash under a wedged GPU does not use up the overlay's five; at `rescue-active 0` it
   goes on. At the rescue's exit the stage writes the key back to 0. What a child sent before it died

@@ -16,7 +16,8 @@
 
 // NanoTsRead: how a broadcast recording or a live channel (MPEG-TS) is read. Plain C++ without a decoder
 // or a player, so the host tests build it (test/unit/NanoTsRead_test.cpp). NanoTsDemux plays with it;
-// NanoDvbSub shares the packets, the tables' sections and the clock's arithmetic.
+// NanoDvbSub shares the packets, the tables' sections and the clock's arithmetic, NanoTsDescramble the
+// packets and the tables.
 //
 // The bytes come from outside: no length in them is believed before it is checked against what is there.
 #pragma once
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace nanots {
@@ -322,15 +324,17 @@ struct SectionAssembler {
     }
 };
 
-// Whether a section arrived whole: the CRC over all of it, its own CRC included, is 0.
-inline bool sectionIntact(const std::vector<uint8_t>& s) {
+inline uint32_t sectionCrc(const uint8_t* s, size_t n) {
     uint32_t crc = 0xffffffffu;
-    for (uint8_t b : s) {
-        crc ^= (uint32_t)b << 24;
+    for (size_t k = 0; k < n; k++) {
+        crc ^= (uint32_t)s[k] << 24;
         for (int i = 0; i < 8; i++) crc = (crc << 1) ^ ((crc & 0x80000000u) ? 0x04c11db7u : 0u);
     }
-    return crc == 0;
+    return crc;
 }
+
+// Whether a section arrived whole: the CRC over all of it, its own CRC included, is 0.
+inline bool sectionIntact(const std::vector<uint8_t>& s) { return sectionCrc(s.data(), s.size()) == 0; }
 
 // The PMT PIDs a PAT section lists, in its order.
 inline std::vector<int> patPrograms(const std::vector<uint8_t>& s) {
@@ -480,6 +484,293 @@ inline void followTracks(std::vector<TsStream>& tracks, const TsProgram& now) {
         tracks[t].pid = s.pid;
         tracks[t].type = s.type;
     }
+}
+
+// ---- a clear recording whose table says it is protected ----
+//
+// A tuner or a set-top box takes a channel's protection off and often leaves the CA descriptors in the
+// program's table (PMT). Android's extractor then takes the streams for scrambled ones and nothing plays, so
+// it is given the file with those descriptors gone. The pictures and the sound are never changed, and a
+// recording that really is scrambled is left as it is.
+
+constexpr int kLeastPmt = 16;                       // a PMT section without a stream
+
+inline int length12(const uint8_t* p) { return ((p[0] & 0x0f) << 8) | p[1]; }
+inline int pidAt(const uint8_t* p) { return ((p[0] & 0x1f) << 8) | p[1]; }
+
+// Calls fn(at, end) for each stream a PMT section of `size` bytes (its CRC included) lists.
+template <typename Fn>
+void eachStream(const uint8_t* s, int size, Fn&& fn) {
+    const int last = size - 4;
+    int at = 12 + length12(s + 10);
+    while (at + 5 <= last) {
+        const int end = at + 5 + length12(s + at + 3);
+        if (end > last) return;
+        fn(at, end);
+        at = end;
+    }
+}
+
+// Calls fn(at, len, lengthAt) for each CA descriptor in it, in their order: `lengthAt` is where the length
+// of the list it stands in is written.
+template <typename Fn>
+void eachCa(const uint8_t* s, int size, Fn&& fn) {
+    const auto list = [&](int from, int end, int lengthAt) {
+        for (int d = from; d + 2 <= end;) {
+            const int len = std::min(2 + (int)s[d + 1], end - d);
+            if (s[d] == 0x09) fn(d, len, lengthAt);
+            d += len;
+        }
+    };
+    const int streams = 12 + length12(s + 10);
+    if (streams > size - 4) return;
+    list(12, streams, 10);
+    eachStream(s, size, [&](int at, int end) { list(at + 5, end, at + 3); });
+}
+
+inline void putCrc(uint8_t* s, size_t size) {
+    const uint32_t crc = sectionCrc(s, size - 4);
+    for (size_t i = 0; i < 4; i++) s[size - 4 + i] = (uint8_t)(crc >> (24 - 8 * i));
+}
+
+// The PMT section without its CA descriptors, or nothing when it has none.
+inline std::vector<uint8_t> withoutCa(const std::vector<uint8_t>& table) {
+    struct Cut { int at, len, lengthAt; };
+    std::vector<Cut> cuts;
+    eachCa(table.data(), (int)table.size(),
+           [&](int at, int len, int lengthAt) { cuts.push_back({at, len, lengthAt}); });
+    if (cuts.empty()) return {};
+    std::vector<uint8_t> out = table;
+    const auto shorten = [&](int lengthAt, int by) {
+        uint8_t* const p = out.data() + lengthAt;
+        const int len = length12(p) - by;
+        p[0] = (uint8_t)((p[0] & 0xf0) | (len >> 8));
+        p[1] = (uint8_t)len;
+    };
+    for (auto c = cuts.rbegin(); c != cuts.rend(); ++c) {    // from the end: what is before stays where it is
+        out.erase(out.begin() + c->at, out.begin() + c->at + c->len);
+        shorten(c->lengthAt, c->len);
+        shorten(1, c->len);
+    }
+    putCrc(out.data(), out.size());
+    return out;
+}
+
+// What is needed to give such a recording as the clear one it is.
+struct MarkedProgram {
+    int pmtPid = -1;
+    std::vector<int> sound;          // the PIDs of its sound
+    std::vector<int> judged;         // those that tell whether it is scrambled: the picture, else every stream
+    // A table that goes on in further packets: as it is sent, where in it each packet's part begins, and
+    // without its CA descriptors.
+    std::vector<uint8_t> table, clean;
+    std::vector<size_t> parts;
+};
+
+// Of the pieces (PES) of `pids` that begin in these packets: how many more are clear than scrambled.
+inline int clearPieces(const uint8_t* d, size_t n, const std::vector<int>& pids) {
+    int more = 0;
+    TsPacket p;
+    for (size_t i = 0; i + kPacket <= n; i += kPacket) {
+        if (!readPacket(d + i, p) || !p.start) continue;
+        if (std::find(pids.begin(), pids.end(), p.pid) == pids.end()) continue;
+        const uint8_t* const b = p.payload;
+        if (p.len >= 3 && b[0] == 0 && b[1] == 0 && b[2] == 1) {
+            // Its header can be read, so the packet is clear, whatever its flags say; the rest may not be.
+            more += p.len >= 7 && (b[6] & 0xe0) == 0xa0 ? -1 : 1;
+        } else if (d[i + 3] & 0x80) {
+            more--;
+        }
+    }
+    return more;
+}
+
+enum class TableSays {
+    Nothing,         // no program's table is in there
+    Clear,
+    Marked,          // protected, and it is not scrambled
+    Scrambled,
+};
+
+// What the program's table in a file's first bytes says. The first program of the PAT whose table is there
+// counts: a recording may hold one program while its PAT still lists the channel's others.
+inline TableSays readMarks(const uint8_t* head, size_t n, MarkedProgram& out) {
+    std::vector<uint8_t> section;
+    std::vector<int> programs;
+    SectionAssembler parts;
+    TsPacket p;
+    for (size_t i = 0; i + kPacket <= n && programs.empty(); i += kPacket) {
+        if (readPacket(head + i, p) && p.pid == 0 && parts.feed(p.payload, p.len, p.start, section))
+            programs = patPrograms(section);
+    }
+    if (programs.size() > 64) programs.resize(64);
+    for (int pid : programs) {
+        out = MarkedProgram();
+        out.pmtPid = pid;
+        parts = SectionAssembler();
+        std::vector<size_t> begins;
+        bool there = false, marked = false;
+        for (size_t i = 0; i + kPacket <= n; i += kPacket) {
+            if (!readPacket(head + i, p) || p.pid != pid) continue;
+            if (p.start) begins.clear();
+            else if (parts.buf.empty()) continue;
+            begins.push_back(p.start ? 0 : parts.buf.size());
+            if (!parts.feed(p.payload, p.len, p.start, section)) continue;
+            if (section.size() < (size_t)kLeastPmt || section[0] != 0x02) continue;   // another table
+            const bool goesOn = begins.size() > 1;
+            if (goesOn && !sectionIntact(section)) continue;                          // a packet is missing
+            there = true;
+            eachStream(section.data(), (int)section.size(), [&](int at, int) {
+                switch (section[(size_t)at]) {
+                    case 0x03: case 0x04: case 0x0f: case 0x11:      // MP1, MP2, AAC (ADTS, LATM)
+                    case 0x81: case 0x87: case 0x8a: {               // AC-3, E-AC-3, DTS
+                        const int es = pidAt(&section[(size_t)at + 1]);
+                        if (std::find(out.sound.begin(), out.sound.end(), es) == out.sound.end()) out.sound.push_back(es);
+                        break;
+                    }
+                    default: break;
+                }
+            });
+            std::vector<uint8_t> clean = withoutCa(section);
+            if (clean.empty()) continue;
+            if (!marked) {
+                marked = true;
+                TsProgram named;
+                if (parseProgram(section, named) && named.video.pid >= 0) {
+                    out.judged.push_back(named.video.pid);
+                } else {
+                    eachStream(section.data(), (int)section.size(), [&](int at, int) {
+                        out.judged.push_back(pidAt(&section[(size_t)at + 1]));
+                    });
+                }
+            }
+            if (goesOn && out.table.empty()) {
+                out.table = section;
+                out.clean = std::move(clean);
+                out.parts = begins;
+            }
+        }
+        if (!there) continue;
+        if (!marked) return TableSays::Clear;
+        return clearPieces(head, n, out.judged) < 0 ? TableSays::Scrambled : TableSays::Marked;
+    }
+    return TableSays::Nothing;
+}
+
+// Whether the file is such a recording. read(to, bytes, at) is pread. A full channel may send more than the
+// first look reads before its table comes: with `longLook` a second one reads four times as much, when the
+// first found no table. Where the recording starts scrambled, as before a card is ready, it also looks at
+// three places further on. Off the render thread only.
+template <typename Read>
+bool findMarked(Read&& read, int64_t fileSize, bool longLook, MarkedProgram& out) {
+    std::vector<uint8_t> buf;
+    for (size_t packets : {4000, 16000}) {
+        buf.resize(packets * kPacket);
+        const int64_t n = read(buf.data(), buf.size(), (int64_t)0);
+        if (n < 8 * kPacket || buf[0] != 0x47 || buf[kPacket] != 0x47 || buf[2 * kPacket] != 0x47) return false;
+        const TableSays says = readMarks(buf.data(), (size_t)n, out);
+        if (says == TableSays::Marked) return true;
+        if (says == TableSays::Clear || !longLook) return false;
+        if (says == TableSays::Scrambled) {
+            for (int quarter = 1; quarter < 4; quarter++) {
+                const int64_t at = fileSize / 4 * quarter / kPacket * kPacket;
+                const int64_t got = read(buf.data(), (size_t)kPacket * 1000, at);
+                if (got > 0 && clearPieces(buf.data(), (size_t)got, out.judged) > 0) return true;
+            }
+            return false;
+        }
+        if (n < (int64_t)buf.size()) return false;           // that was all of it
+    }
+    return false;
+}
+
+// A null packet: every reader leaves it out.
+inline void nullPacket(uint8_t* p) {
+    p[1] = (uint8_t)((p[1] & 0xe0) | 0x1f);
+    p[2] = 0xff;
+}
+
+// Writes the clean table over the part of the marked one that begins at `from`, when that is what the `room`
+// bytes at `s` are. False too when nothing of the clean one is left for this packet.
+inline bool putClean(const MarkedProgram& m, size_t from, uint8_t* s, size_t room) {
+    if (from >= m.clean.size()) return false;                // it is shorter than the marked one
+    const size_t there = std::min(room, m.table.size() - from);
+    if (memcmp(s, m.table.data() + from, there) != 0) return false;
+    const size_t n = std::min(there, m.clean.size() - from);
+    memcpy(s, m.clean.data() + from, n);
+    memset(s + n, 0xff, room - n);
+    return true;
+}
+
+// One packet as the extractor may see it. A table that is whole in its packet stays where it is, its CA
+// descriptors get a tag nobody knows. Of a longer one the clean copy is given. Anything else on the table's
+// PID becomes a null packet: Android's parser gives up at another table there (HDHomeRun sends its own, 0xc0),
+// and at the rest of a table whose start it did not get.
+inline void cleanPacket(const MarkedProgram& m, uint8_t* p) {
+    if (p[0] != 0x47 || pidAt(p + 1) != m.pmtPid) return;
+    TsPacket t;
+    if (readPacket(p, t)) {
+        uint8_t* const payload = p + (kPacket - t.len);
+        if (t.start) {
+            const int skip = 1 + payload[0], room = t.len - skip;     // the pointer_field, and what is behind it
+            if (room >= 3 && payload[skip] == 0x02) {
+                uint8_t* const s = payload + skip;
+                const int size = 3 + length12(s + 1);
+                if (size >= kLeastPmt && size <= room) {
+                    bool changed = false;
+                    eachCa(s, size, [&](int at, int, int) {
+                        s[at] = 0xff;
+                        changed = true;
+                    });
+                    if (changed) putCrc(s, (size_t)size);
+                    return;
+                }
+                if (size > room && putClean(m, 0, s, (size_t)room)) return;
+            }
+        } else {
+            for (size_t k = 1; k < m.parts.size(); k++)
+                if (putClean(m, m.parts[k], payload, (size_t)t.len)) return;
+        }
+    }
+    nullPacket(p);
+}
+
+// The file as the extractor may see it: like pread, from any place, -1 at the end. With `noSound` the sound's
+// packets are null packets too. Several threads may read at once, and nothing is allocated.
+template <typename Read>
+int64_t readCleaned(Read&& read, int64_t fileSize, const MarkedProgram& m, bool noSound, int64_t offset,
+                    uint8_t* to, size_t bytes) {
+    if (bytes == 0) return 0;
+    if (offset < 0 || offset >= fileSize) return -1;
+    const auto clean = [&](uint8_t* p) {
+        cleanPacket(m, p);
+        if (noSound && p[0] == 0x47 && std::find(m.sound.begin(), m.sound.end(), pidAt(p + 1)) != m.sound.end())
+            nullPacket(p);
+    };
+    bytes = (size_t)std::min<int64_t>((int64_t)bytes, fileSize - offset);
+    size_t done = 0;
+    while (done < bytes) {
+        const int64_t at = offset + (int64_t)done;
+        const size_t into = (size_t)(at % kPacket), left = bytes - done;
+        if (into == 0 && left >= (size_t)kPacket) {
+            const int64_t got = read(to + done, left / kPacket * kPacket, at);
+            if (got <= 0) break;
+            const size_t whole = (size_t)got / kPacket * kPacket;
+            for (size_t i = 0; i < whole; i += kPacket) clean(to + done + i);
+            done += whole > 0 ? whole : (size_t)got;
+            if (whole == 0) break;                           // the file ends within a packet
+        } else {
+            uint8_t one[kPacket] = {};                       // the read begins or ends within a packet
+            const int64_t got = read(one, sizeof(one), at - (int64_t)into);
+            if (got <= (int64_t)into) break;
+            if (got == kPacket) clean(one);
+            const size_t n = std::min((size_t)got - into, left);
+            memcpy(to + done, one + into, n);
+            done += n;
+            if (got < kPacket) break;
+        }
+    }
+    return done > 0 ? (int64_t)done : -1;
 }
 
 // ---- where a time is in the file ----

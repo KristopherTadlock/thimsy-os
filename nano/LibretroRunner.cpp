@@ -699,6 +699,17 @@ void LibretroRunner::onInputPoll() {
 // NanoSlots.h cannot include libretro.h (the host tests build it alone): its copies are pinned here.
 static_assert(android::nanoslots::kRetroPad == RETRO_DEVICE_JOYPAD, "NanoSlots.h kRetroPad");
 static_assert(android::nanoslots::kRetroAnalog == RETRO_DEVICE_ANALOG, "NanoSlots.h kRetroAnalog");
+static_assert([] {
+    using android::nanoslots::retroPadButton;
+    return retroPadButton(BTN_A) == RETRO_DEVICE_ID_JOYPAD_A && retroPadButton(BTN_B) == RETRO_DEVICE_ID_JOYPAD_B &&
+           retroPadButton(BTN_X) == RETRO_DEVICE_ID_JOYPAD_X && retroPadButton(BTN_Y) == RETRO_DEVICE_ID_JOYPAD_Y &&
+           retroPadButton(BTN_TL) == RETRO_DEVICE_ID_JOYPAD_L && retroPadButton(BTN_TR) == RETRO_DEVICE_ID_JOYPAD_R &&
+           retroPadButton(BTN_TL2) == RETRO_DEVICE_ID_JOYPAD_L2 && retroPadButton(BTN_TR2) == RETRO_DEVICE_ID_JOYPAD_R2 &&
+           retroPadButton(BTN_START) == RETRO_DEVICE_ID_JOYPAD_START && retroPadButton(BTN_SELECT) == RETRO_DEVICE_ID_JOYPAD_SELECT &&
+           retroPadButton(BTN_THUMBL) == RETRO_DEVICE_ID_JOYPAD_L3 && retroPadButton(BTN_THUMBR) == RETRO_DEVICE_ID_JOYPAD_R3 &&
+           retroPadButton(KEY_UP) == RETRO_DEVICE_ID_JOYPAD_UP && retroPadButton(KEY_DOWN) == RETRO_DEVICE_ID_JOYPAD_DOWN &&
+           retroPadButton(KEY_LEFT) == RETRO_DEVICE_ID_JOYPAD_LEFT && retroPadButton(KEY_RIGHT) == RETRO_DEVICE_ID_JOYPAD_RIGHT;
+}(), "NanoSlots.h retroPadButton");
 
 int16_t LibretroRunner::onInputState(unsigned port, unsigned device,
                                       unsigned index, unsigned id) {

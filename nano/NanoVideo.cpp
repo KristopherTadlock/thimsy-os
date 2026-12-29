@@ -82,7 +82,7 @@ static std::string codecShortName(const char* mime) {
     return s;
 }
 
-bool NanoVideo::probe(const std::string& path, Meta& out) {
+bool NanoVideo::probe(const std::string& path, Meta& out, bool longLook) {
     int fd = ::open(path.c_str(), O_RDONLY);
     if (fd < 0) return false;
     off_t len = lseek(fd, 0, SEEK_END);
@@ -91,10 +91,10 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
     // Scrambled-TS files (CA descriptor in the PMT) need the descramble data source or
     // the extractor reports the tracks as "...scrambled". Use it for the probe too so
     // the library shows the real codec/size, not SCRAMBLED.
-    AMediaDataSource* ds = nullptr; void* ud = nullptr; int pmtPid = -1;
+    AMediaDataSource* ds = nullptr; void* ud = nullptr; nanots::MarkedProgram marked;
     media_status_t st;
-    if (tsNeedsDescramble(fd, pmtPid)) {
-        ds = tsMakeDataSource(fd, (off64_t)len, pmtPid, &ud);
+    if (tsNeedsDescramble(fd, marked, longLook)) {
+        ds = tsMakeDataSource(fd, (off64_t)len, marked, &ud);
         st = ds ? AMediaExtractor_setDataSourceCustom(ex, ds) : AMEDIA_ERROR_UNKNOWN;
     } else {
         st = AMediaExtractor_setDataSourceFd(ex, fd, 0, len);
@@ -133,6 +133,24 @@ bool NanoVideo::probe(const std::string& path, Meta& out) {
     return gotVideo;
 }
 
+// The quarter turns clockwise a track asks for. The key is AMEDIAFORMAT_KEY_ROTATION's value: the Linux back
+// end's headers do not have the name.
+static int turnsOf(AMediaFormat* fmt) {
+    int32_t degrees = 0;
+    return AMediaFormat_getInt32(fmt, "rotation-degrees", &degrees) ? nanovideo::quarterTurns(degrees) : 0;
+}
+
+// AMEDIAFORMAT_KEY_COLOR_RANGE's value, by its text for the same reason. 0: nothing is said.
+static int32_t colorRangeOf(AMediaFormat* fmt) {
+    int32_t told = 0;
+    return AMediaFormat_getInt32(fmt, "color-range", &told) ? told : 0;
+}
+
+void NanoVideo::takeTrackRange(AMediaFormat* fmt) {
+    mTrackFull = fmt && nanovideo::fullRange(colorRangeOf(fmt), false);
+    mFullRange.store(mTrackFull);
+}
+
 // RENDER THREAD (EGL current): allocate the GL output pipeline only, sized by hint. The
 // blocking open work runs later on a worker via openAsyncRun*, reusing this GL state.
 bool NanoVideo::openBegin(int wHint, int hHint) {
@@ -146,6 +164,8 @@ bool NanoVideo::openBegin(int wHint, int hHint) {
     mDurationSec = 0.0;
     mWidth = wHint > 0 ? wHint : 1;
     mHeight = hHint > 0 ? hHint : 1;
+    mTurns = 0;
+    takeTrackRange(nullptr);
 
     mYuvMode = nanoVideoUseYuvPath();
     if (mYuvMode) {
@@ -220,12 +240,12 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
     lseek(fd, 0, SEEK_SET);
 
     mEx = AMediaExtractor_new();
-    int pmtPid = -1;
+    nanots::MarkedProgram marked;
     media_status_t st;
-    if (tsNeedsDescramble(fd, pmtPid)) {
-        mDataSource = tsMakeDataSource(fd, (off64_t)len, pmtPid, &mTsPatch, /*stripAudio=*/true);
+    if (tsNeedsDescramble(fd, marked, /*longLook=*/true)) {
+        mDataSource = tsMakeDataSource(fd, (off64_t)len, marked, &mTsPatch, /*stripAudio=*/true);
         st = mDataSource ? AMediaExtractor_setDataSourceCustom(mEx, mDataSource) : AMEDIA_ERROR_UNKNOWN;
-        if (st == AMEDIA_OK) LOGV("TS descramble active (PMT pid %d, audio stripped) for %s", pmtPid, path.c_str());
+        if (st == AMEDIA_OK) LOGV("TS descramble active (PMT pid %d, audio stripped) for %s", marked.pmtPid, path.c_str());
     } else {
         st = AMediaExtractor_setDataSourceFd(mEx, fd, 0, len);
     }
@@ -251,6 +271,8 @@ bool NanoVideo::openAsyncRun(const std::string& path) {
     AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, &h);
     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
     mWidth = w > 0 ? w : 1; mHeight = h > 0 ? h : 1;
+    mTurns = turnsOf(fmt);
+    takeTrackRange(fmt);
     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);   // resize from hint (IPC, not GL)
 
@@ -350,6 +372,8 @@ bool NanoVideo::openAsyncRunUrl(const std::string& url) {
     AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, &h2);
     AMediaFormat_getInt64(fmt, AMEDIAFORMAT_KEY_DURATION, &durUs);
     mWidth = w > 0 ? w : 1; mHeight = h2 > 0 ? h2 : 1;
+    mTurns = turnsOf(fmt);
+    takeTrackRange(fmt);
     mDurationSec = durUs > 0 ? durUs / 1e6 : 0.0;   // 0 for live
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
 
@@ -400,6 +424,8 @@ bool NanoVideo::openAsyncRunFed(const std::string& mime, int width, int height, 
         if (AMediaFormat_getInt32(srcFmt, AMEDIAFORMAT_KEY_HEIGHT, &h) && h > 0) height = h;
     }
     mWidth = width > 0 ? width : 1; mHeight = height > 0 ? height : 1;
+    mTurns = srcFmt ? turnsOf(srcFmt) : 0;
+    takeTrackRange(srcFmt);
     mDurationSec = 0.0;
     if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
     if (mCancel.load()) { mFed = false; return false; }
@@ -850,6 +876,17 @@ void NanoVideo::decodeLoop() {
                     int64_t step = waitNs > 30000000LL ? 30000000LL : waitNs;
                     usleep((useconds_t)(step / 1000));
                     waitNs -= step;
+                    if (waitNs > nanovideo::PicturePace::kHeldSlackNs) {   // the sound may have moved meanwhile
+                        std::lock_guard<std::mutex> lk(mClockMx);
+                        double clock = mClockFn ? mClockFn() : -1.0;
+                        if (clock >= 0.0 && mFed) clock += mMpeg2AvOffsetSec;
+                        const int64_t t = monoNs();
+                        const int64_t left = pace.heldFor(pts, waitNs, clock, t <= seekGraceUntilNs);
+                        if (left != waitNs) {
+                            waitNs = left;
+                            mClockBaseNs = t; mClockBasePts = pts - (double)left / 1e9;
+                        }
+                    }
                     if (gapWait) mPosSec = pts - (double)waitNs / 1e9;   // the film goes on: subtitles, no spinner
                 }
                 // A seek (or the end) cut the wait short: this picture is from before it. Showing it would
@@ -898,6 +935,12 @@ void NanoVideo::decodeLoop() {
             int32_t w = 0, h = 0;
             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_WIDTH, &w) && w > 0) mWidth = w;
             if (AMediaFormat_getInt32(of, AMEDIAFORMAT_KEY_HEIGHT, &h) && h > 0) mHeight = h;
+            // Many files give the range in the picture stream only, which the decoder reads.
+            const int32_t range = colorRangeOf(of);
+            const bool full = nanovideo::fullRange(range, mTrackFull);
+            mFullRange.store(full);
+            LOGV("decoder output %dx%d, color-range %d, track full %d, full %d, yuv path %d", mWidth, mHeight,
+                 range, (int)mTrackFull, (int)full, (int)mYuvMode);
             if (mConsumer != nullptr) mConsumer->setDefaultBufferSize(mWidth, mHeight);
             AMediaFormat_delete(of);
             hardErr = 0; inFail = 0;
@@ -1055,6 +1098,11 @@ bool NanoVideo::ensureYuvProgram() {
     return true;
 }
 
+float NanoVideo::shownAspect() const {
+    const nanovideo::ShownSize s = nanovideo::shownSize((float)mWidth, (float)mHeight, mDisplayAspect.load(), mTurns);
+    return s.w > 0.0f && s.h > 0.0f ? s.w / s.h : 0.0f;
+}
+
 void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, float rh,
                      float alpha, int fitMode, const float* rotMat) {
     if (!mOpen || mWidth <= 0 || mHeight <= 0 || alpha <= 0.001f) return;
@@ -1074,8 +1122,8 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
     float vw = (mYuvMode && mYuvW > 0) ? (float)mYuvW : (float)mWidth;
     float vh = (mYuvMode && mYuvH > 0) ? (float)mYuvH : (float)mHeight;
     float dar = mDisplayAspect.load();
-    float dispW = (dar > 0.0f) ? (vh * dar) : vw;
-    float dispH = vh;
+    const nanovideo::ShownSize disp = nanovideo::shownSize(vw, vh, dar, mTurns);
+    const float dispW = disp.w, dispH = disp.h;
     float s;
     switch (fitMode) {
         case 1:  s = fmaxf(rw / dispW, rh / dispH); break;
@@ -1102,36 +1150,28 @@ void NanoVideo::draw(int screenW, int screenH, float rx, float ry, float rw, flo
     float v[4];
     if (mYuvMode) { v[0] = 0.0f; v[1] = 0.0f; v[2] = 1.0f; v[3] = 1.0f; }
     else          { v[0] = 1.0f; v[1] = 1.0f; v[2] = 0.0f; v[3] = 0.0f; }
+    // A file that asks to be turned: uST does it in the OES path, as the decoder's window tells the
+    // GLConsumer; the AImageReader's planes come as they are stored.
     const int order[6] = {0, 1, 2, 0, 2, 3};
     GLfloat verts[12], uvs[12];
     for (int k = 0; k < 6; k++) {
         int c = order[k];
         verts[k * 2] = ndcX(px[c]); verts[k * 2 + 1] = ndcY(py[c]);
-        uvs[k * 2] = u[c]; uvs[k * 2 + 1] = v[c];
+        const int from = mYuvMode ? nanovideo::storedCorner(c, mTurns) : c;
+        uvs[k * 2] = u[from]; uvs[k * 2 + 1] = v[from];
     }
     static const float kId[4] = {1.0f, 0.0f, 0.0f, 1.0f};
 
     if (mYuvMode) {
-        // Limited-range YUV->RGB matrix (column-major mat3): BT.709 for HD (>=720 lines),
-        // BT.601 for SD, matching how the browser the web XMB mirrors decodes each.
-        const float a = 255.0f / 219.0f;    // luma gain (16..235)
-        const float c = 255.0f / 224.0f;    // chroma gain (16..240)
-        bool hd = (vh >= 720.0f);
-        float ur = hd ?  0.0f      :  0.0f;
-        float ug = hd ? -0.1873f   : -0.344136f;
-        float ub = hd ?  1.8556f   :  1.772f;
-        float vr = hd ?  1.5748f   :  1.402f;
-        float vg = hd ? -0.4681f   : -0.714136f;
-        float vb = hd ?  0.0f      :  0.0f;
-        const float mat[9] = { a, a, a,                 // col0: Yc -> (r,g,b)
-                               ur * c, ug * c, ub * c,  // col1: Uc -> (r,g,b)
-                               vr * c, vg * c, vb * c }; // col2: Vc -> (r,g,b)
-        const float off[3] = { 16.0f / 255.0f, 128.0f / 255.0f, 128.0f / 255.0f };
+        // BT.709 for HD (>=720 lines), BT.601 for SD, matching how the browser the web XMB mirrors
+        // decodes each. The range is the video's own.
+        const nanovideo::YuvToRgb rgb =
+            nanovideo::yuvToRgb(mFullRange.load(std::memory_order_relaxed), vh >= 720.0f);
         glUseProgram(mYuvProg);
         if (mYuvLocRot >= 0)   glUniformMatrix2fv(mYuvLocRot, 1, GL_FALSE, rotMat ? rotMat : kId);
         if (mYuvLocAlpha >= 0) glUniform1f(mYuvLocAlpha, alpha);
-        if (mYuvLocMat >= 0)   glUniformMatrix3fv(mYuvLocMat, 1, GL_FALSE, mat);
-        if (mYuvLocOff >= 0)   glUniform3fv(mYuvLocOff, 1, off);
+        if (mYuvLocMat >= 0)   glUniformMatrix3fv(mYuvLocMat, 1, GL_FALSE, rgb.mat);
+        if (mYuvLocOff >= 0)   glUniform3fv(mYuvLocOff, 1, rgb.off);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, mTexY);
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, mTexU);
         glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, mTexV);

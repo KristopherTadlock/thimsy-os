@@ -71,6 +71,8 @@
 # development files) or lack an encoder; without it they are left out or skipped.
 # THIMSY_NEED_SHARE_SERVERS=1 (as on GitHub) fails cxx where thimsy-sharefs's requests cannot be tried
 # against real servers (Ubuntu's apache2-bin and proftpd-core); without it that test is skipped.
+# THIMSY_NEED_USERNS=1 (as on GitHub) fails the tests that need unprivileged user namespaces where there are none
+# (the network shares' mounts in cxx, the mods' in quick); without it those tests are skipped.
 # THIMSY_NEED_NANO_BASE=1 (as on GitHub) fails gammapad's tests where a file of its base is missing
 # (tools/nano-tree/nano_tree.py fetch gets them); without it those tests are skipped.
 # THIMSY_NEED_HISTORY=1 (as on GitHub) fails nano where the clone lacks the commits that
@@ -81,10 +83,16 @@
 # (tests/parallel.py), and fails where they ran another number of tests than one after another would.
 # THIMSY_CXX_JOBS=<n> (as on GitHub) compiles n files at once in cxx, scenarios and nano's check-unit-0; the
 # C++ tests still run one after another. Both default to 1: elsewhere an Android build may share the machine.
+# THIMSY_TEST_TMP=<folder>, for example /dev/shm/thimsy, keeps the files that Nano's unit programs write there.
+# They sync each one, and on a USB hard disk that alone takes a program past its time limit.
 # THIMSY_CXX_PART=nano|services|screen runs one part of cxx's suites; GitHub runs each in a job of its own.
 # THIMSY_PYTHON picks the interpreter of the nano and linux modes (default python3; "py -3.12" on
 # Windows).
 # AOSP=<tree>, THIMSY_TEST_AOSP=1, AOSP_GIT=<checkout>, THIMSY_REQUIRE_AOSP=1: the AOSP tree some tests read, see below.
+#
+# From Git Bash, cxx, scenarios, image-* and nano's check-unit-0 run in WSL, and what they read of these settings
+# crosses with them; THIMSY_TEST_TMP is a folder of WSL's there too. Not the folders AOSP, AOSP_GIT, THIMSY_TEST_CACHE
+# and, with image-*, THIMSY_NANO_ASSETS and THIMSY_NANO_FONTS: for those start the run inside WSL.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -120,6 +128,8 @@ left_out() {
 
 case "$mode" in
   nano)
+    # Git Bash would give Windows' Python this Linux path as a Windows one, and test_nano_host.py hands it on to WSL.
+    export MSYS2_ENV_CONV_EXCL="${MSYS2_ENV_CONV_EXCL:+$MSYS2_ENV_CONV_EXCL;}THIMSY_TEST_TMP"
     # shellcheck disable=SC2086 # THIMSY_PYTHON may carry arguments
     if [ "$test_jobs" -gt 1 ] || [ -n "$by_file" ]; then
       exec ${THIMSY_PYTHON:-python3} -I -B -W ignore::ResourceWarning tests/parallel.py "$test_jobs" \
@@ -136,9 +146,13 @@ case "$mode" in
       win=$(pwd -W 2>/dev/null || pwd)
       drive=$(printf '%s' "$win" | cut -c1 | tr 'A-Z' 'a-z')
       wslroot="/mnt/$drive$(printf '%s' "$win" | cut -c3- | tr '\\' '/')"
-      # MSYS_NO_PATHCONV: Git Bash would turn the /mnt/... argument into a Windows path.
-      # The scenarios mode's environment crosses with it (WSLENV: /p translates a Windows path).
-      WSLENV="${WSLENV:+$WSLENV:}THIMSY_NANO_ASSETS/p:THIMSY_NANO_FONTS/p:THIMSY_SCENARIO:THIMSY_HEADLESS_TIME_SCALE" \
+      # MSYS_NO_PATHCONV: Git Bash would turn the /mnt/... argument, and THIMSY_TEST_TMP's Linux path in
+      # the environment, into Windows paths. WSL passes on only the variables that WSLENV names (/p
+      # translates a Windows path): a setting missing here is ignored without a word.
+      settings=THIMSY_NANO_ASSETS/p:THIMSY_NANO_FONTS/p:THIMSY_SCENARIO:THIMSY_HEADLESS_TIME_SCALE
+      settings=$settings:THIMSY_IMAGE:THIMSY_CXX_PART:THIMSY_CXX_JOBS:THIMSY_TEST_TMP
+      settings=$settings:THIMSY_NEED_ALL:THIMSY_NEED_FFMPEG:THIMSY_NEED_SHARE_SERVERS:THIMSY_NEED_USERNS
+      WSLENV="${WSLENV:+$WSLENV:}$settings" \
         MSYS_NO_PATHCONV=1 exec wsl.exe -d "${THIMSY_WSL_DISTRO:-Ubuntu}" -- bash "$wslroot/tests/run.sh" "$mode" "$@"
     fi
     # A relative assets or fonts folder is the checkout's, wherever the copy below plays from.
@@ -169,13 +183,13 @@ case "$mode" in
         copy="$HOME/.cache/thimsy/cxx-src-$key"
         echo "=== copying the sources to $copy"
         rm -rf "$copy" && mkdir -p "$copy"
-        # libthimsy-shade's check also reads Android's files out of the patch and the GoogleTest
-        # stand-in under tests/fixtures. The scenarios mode also plays from the copy: its runner
-        # (tests/e2e, tests/util.py) and the asset exporter (tools/nano-tree). mods/: the lists Nano's unit
-        # tests hold its catalogues to, and the emulator definitions emulators_test loads.
-        tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy tests/fixtures/nano_gtest \
-          tests/__init__.py tests/util.py tests/e2e tools/nano-tree \
-          mods/hotkeys mods/emulators mods/buttonmap-arcade mods/retroarch-multitap mods/retroarch-cores.txt mods/nano-systems.txt |
+        # libthimsy-shade's check also reads Android's files out of the patch. The scenarios mode also
+        # plays from the copy: its runner (tests/e2e, tests/util.py) and the asset exporter
+        # (tools/nano-tree). tests/cxx-data.txt: what else the C++ tests read.
+        data="$(grep -v '^#' "$ROOT/tests/cxx-data.txt")"
+        # shellcheck disable=SC2086 # one path a word
+        tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy \
+          tests/__init__.py tests/util.py tests/e2e tools/nano-tree $data |
           tar -C "$copy" -xf -
         cd "$copy"
         ROOT="$copy" ;;

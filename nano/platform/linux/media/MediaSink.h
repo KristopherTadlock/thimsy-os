@@ -55,9 +55,14 @@ class VideoSink {
     virtual void queueFrame(AVFrame* frame) = 0;
 
     // Hardware frames are to be copied to memory from now on (the policy chose HwDecode.h's
-    // kHardwareCopy for this video). The sink copies them itself in queueFrame; a sink that always
-    // works in memory (the image reader) ignores this.
+    // kHardwareCopy for this video, or one of its frames could not be imported). The sink copies them
+    // itself in queueFrame; a sink that always works in memory (the image reader) ignores this.
     virtual void useMemoryFrames() = 0;
+
+    // From configure on: the pictures are to be shown turned by this much clockwise (0, 90, 180 or 270),
+    // which the texture's transform tells, as a window's buffer transform does on Android. The image
+    // reader ignores it: there too its images come as they are stored.
+    virtual void setRotation(int degrees) = 0;
 
     // The decoder was flushed or stopped: drop a frame queued but not yet taken.
     virtual void discardPending() = 0;

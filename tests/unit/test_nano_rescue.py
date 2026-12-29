@@ -11,6 +11,7 @@ setting is in both settings trees, the overlay's Close row and dialog, PhoneWind
 the translations of every new string.
 """
 import json
+import os
 import re
 
 from tests import util
@@ -217,7 +218,9 @@ class Programs(util.TestCase):
         """The CPU drawing fits 640x480 to 1080p in every rotation, and a full 1080p frame is fast."""
         self.expect_passed(self.run_program("cpuraster"), "CpuRaster.TheMenuFitsEveryPanelInEveryRotation",
                            "CpuRaster.TheDialogFitsEveryPanel", "CpuRaster.RotatedOutputIsTheUnrotatedOutputRotated",
-                           "CpuRaster.AFull1080pFrameIsFast")
+                           "CpuRaster.AFull1080pFrameIsFast", "CpuRaster.ALineWithRaisedMarksIsWholeInItsRow",
+                           "CpuRaster.AMarkBeforeTheLinesStartIsWholeAndTheLineStaysInPlace",
+                           "CpuRaster.TheFallbackFontCoversLatin1Only")
 
     def test_gpu_lock_end_to_end(self):
         """The GPU lock: a game holds the GPU, the overlay's frame never comes, the CPU Quick Menu opens,
@@ -228,6 +231,7 @@ class Programs(util.TestCase):
                            "RescueE2E.AnOverlayThatStaysStuckAfterTheCloseIsRestarted",
                            "RescueE2E.BlindModeStillClosesWithARightA", "RescueE2E.AHealthyOverlayIsNeverReplaced",
                            "RescueE2E.TheSmallestPanelFitsTheMenuAndDialog",
+                           "RescueE2E.ANameTheFontCannotDrawIsNotARowOfBoxes",
                            "RescueE2E.RestartAndPowerOffAskAndThenGoThroughInit",
                            "RescueE2E.AnOverlayThatNeverComesBackLeavesTheMenu",
                            "RescueE2E.ACloseWithSystemServerStuckAndTheOverlayDownRaisesTheHome",
@@ -489,6 +493,16 @@ class Wiring(util.TestCase):
         # The overlay's Close goes through the firmware GamePause since W34-1 (its appctl driver).
         pause = self.shipped(NANO + "/platform/firmware/GamePause.cpp")
         self.assertIn("if (nanoappctl::closeFallbackAllowed(st)) {", pause)
+
+    def test_only_a_pads_stick_moves_the_cpu_menu(self):
+        """A USB touch monitor's or a motion sensor's ABS_X and ABS_Y: nanoabxy::isStickFd (NanoAbxy_test holds
+        its rule) says no, and the decoder gets an empty range (NanoRescueInput_test) before any range is read."""
+        src = util.slurp(os.path.join(util.ROOT, "nano/rescue/nano_rescue.cpp"), text=True)
+        open1 = src[src.index("    void open1("):src.index("    void close1(")]
+        self.assertRegex(open1, r"const bool stick = nanoabxy::isStickFd\(fd\);\s+for \(int axis : \{ABS_X, ABS_Y\}\)")
+        refused = re.search(r"if \(!stick\) \{\s+mDecoder\.setRange\(fd, axis, \{0, 0\}\);\s+continue;", open1)
+        self.assertIsNotNone(refused)
+        self.assertLess(refused.start(), open1.index("EVIOCGABS(axis)"))
 
     def test_whether_the_app_still_runs_is_the_rule_the_programs_test(self):
         """Android's Settings run on a system uid, whose processes are never looked for: taken as gone,

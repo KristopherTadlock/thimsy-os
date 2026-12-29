@@ -2504,6 +2504,851 @@ index 725e5a6de86..85eb8fe8cca 100644
      String8 filteredKeyValuePairs = keyValuePairs;
      filterReservedParameters(filteredKeyValuePairs, IPCThreadState::self()->getCallingUid());
  
+diff --git a/frameworks/av/services/audioflinger/ThimsyEq.h b/frameworks/av/services/audioflinger/ThimsyEq.h
+new file mode 100644
+index 00000000000..2d96e0ae64f
+--- /dev/null
++++ b/frameworks/av/services/audioflinger/ThimsyEq.h
+@@ -0,0 +1,208 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Thimsy: Settings > EQ on Android. ThimsyEqDsp.h is the sound (byte for byte nano/GammaEqDsp.h, which
++// Linux's thimsy-eq compiles too); this file says when it runs, when the settings are read, and turns the
++// mixer's samples into float and back.
++//
++// Two places call it, and a sound passes one of them only: FastMixer.cpp where the output has a fast mixer
++// (the normal mixer's sound goes through that one too), else PlaybackThread::threadLoop_write in
++// Threads.cpp. Nothing here locks, logs, waits, or allocates for a buffer.
++//
++// Host-tested by tests/unit/test_audioflinger_eq.py. Include it before a macro named max.
++#pragma once
++
++#include <math.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <sys/types.h>
++
++#include <algorithm>
++
++#include <audio_utils/primitives.h>
++#include <cutils/properties.h>
++#include <system/audio.h>
++#include <utils/Timers.h>
++
++#include "ThimsyEqDsp.h"
++
++namespace thimsy {
++
++// Enable EQ: off until the player turns it on.
++inline bool eqEnabled() {
++    return property_get_bool("persist.sys.gammaeq.enable", false);
++}
++
++// Speaker Only (on by default), unless the hidden force switch asks for every output.
++inline bool eqSpeakerOnly() {
++    return property_get_bool("persist.sys.gammaeq.spk_only", true)
++            && !property_get_bool("persist.sys.gammaeq.force", false);
++}
++
++// Whether the EQ is to be heard now. Threads.cpp keeps the route's property.
++inline bool eqGateOpen() {
++    return eqEnabled()
++            && (!eqSpeakerOnly() || property_get_bool("sys.gammaeq.route.spk", true));
++}
++
++// The EQ of one mixer thread; every call comes from that thread.
++class MixerEq {
++public:
++    // The EQ over `bytes` of PCM at `buffer`, in place, just before they go to the sink. True: samples
++    // were changed. Only stereo is handled (frameSize: one frame of all channels); any other sound, and a
++    // compressed one, stays as it is.
++    bool process(void* buffer, size_t bytes, audio_format_t format, size_t frameSize, uint32_t rate) {
++        if (bytes == mAgain) return false;
++        const size_t sampleSize = sampleSizeOf(format);
++        if (sampleSize == 0 || frameSize != 2 * sampleSize) return false;
++        follow(rate);
++        if (!mChain.busy()) return false;
++
++        size_t frames = bytes / frameSize;
++        if (format == AUDIO_FORMAT_PCM_FLOAT) {
++            mChain.process(static_cast<float*>(buffer), frames);
++            return true;
++        }
++        uint8_t* at = static_cast<uint8_t*>(buffer);
++        while (frames > 0) {
++            const size_t n = std::min(frames, kPiece);
++            toFloat(mWork, at, format, 2 * n);
++            mChain.process(mWork, n);
++            fromFloat(at, mWork, format, 2 * n);
++            at += n * frameSize;
++            frames -= n;
++        }
++        return true;
++    }
++
++    // The sink took `written` of the `bytes` it was given. The thread offers the rest again, already
++    // processed: the next process() leaves it alone.
++    void wrote(size_t bytes, ssize_t written) {
++        const bool rest = written >= 0 && static_cast<size_t>(written) < bytes;
++        mAgain = rest ? bytes - static_cast<size_t>(written) : 0;
++    }
++
++private:
++    static constexpr size_t kPiece = 256;                // frames in float at a time
++    static constexpr int64_t kReloadNs = 1000000000;     // for a setting written without the counter
++    static constexpr float kQ823 = 8388608.f;            // full scale of 8.23
++
++    // The gate and the settings now. A new rate (a new thread, too) starts the filters afresh; everything
++    // else fades in.
++    void follow(uint32_t rate) {
++        const bool fresh = rate != mRate;
++        mRate = rate;
++        if (!eqGateOpen()) {
++            if (fresh) {
++                mChain.start(gammaeq::Params(), rate);
++            } else if (mOpen) {
++                mChain.bypass();
++            }
++            mOpen = false;
++            return;
++        }
++        // The counter first: a setting written while the others are read moves it again.
++        const int32_t seq = property_get_int32("persist.sys.spk.peq.seq", 0);
++        const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
++        if (fresh) {
++            mChain.start(gammaeq::loadParams(), rate);
++        } else if (!mOpen || seq != mSeq || now - mLoadedNs >= kReloadNs) {
++            mChain.set(gammaeq::loadParams());
++        } else {
++            return;
++        }
++        mOpen = true;
++        mSeq = seq;
++        mLoadedNs = now;
++    }
++
++    // 0: not a format the EQ handles.
++    static size_t sampleSizeOf(audio_format_t format) {
++        switch (format) {
++            case AUDIO_FORMAT_PCM_16_BIT:
++                return 2;
++            case AUDIO_FORMAT_PCM_24_BIT_PACKED:
++                return 3;
++            case AUDIO_FORMAT_PCM_8_24_BIT:
++            case AUDIO_FORMAT_PCM_32_BIT:
++            case AUDIO_FORMAT_PCM_FLOAT:
++                return 4;
++            default:
++                return 0;
++        }
++    }
++
++    static void toFloat(float* to, const void* from, audio_format_t format, size_t samples) {
++        switch (format) {
++            case AUDIO_FORMAT_PCM_16_BIT:
++                memcpy_to_float_from_i16(to, static_cast<const int16_t*>(from), samples);
++                break;
++            case AUDIO_FORMAT_PCM_24_BIT_PACKED:
++                memcpy_to_float_from_p24(to, static_cast<const uint8_t*>(from), samples);
++                break;
++            case AUDIO_FORMAT_PCM_8_24_BIT: {
++                const int32_t* x = static_cast<const int32_t*>(from);
++                for (size_t i = 0; i < samples; i++) to[i] = static_cast<float>(x[i]) / kQ823;
++                break;
++            }
++            case AUDIO_FORMAT_PCM_32_BIT:
++                memcpy_to_float_from_i32(to, static_cast<const int32_t*>(from), samples);
++                break;
++            default:
++                break;
++        }
++    }
++
++    static void fromFloat(void* to, const float* from, audio_format_t format, size_t samples) {
++        switch (format) {
++            case AUDIO_FORMAT_PCM_16_BIT:
++                memcpy_to_i16_from_float(static_cast<int16_t*>(to), from, samples);
++                break;
++            case AUDIO_FORMAT_PCM_24_BIT_PACKED:
++                memcpy_to_p24_from_float(static_cast<uint8_t*>(to), from, samples);
++                break;
++            case AUDIO_FORMAT_PCM_8_24_BIT: {
++                int32_t* x = static_cast<int32_t*>(to);
++                for (size_t i = 0; i < samples; i++) {
++                    const float v = std::min(std::max(from[i] * kQ823, -kQ823), kQ823 - 1.f);
++                    x[i] = static_cast<int32_t>(lrintf(v));
++                }
++                break;
++            }
++            case AUDIO_FORMAT_PCM_32_BIT:
++                memcpy_to_i32_from_float(static_cast<int32_t*>(to), from, samples);
++                break;
++            default:
++                break;
++        }
++    }
++
++    gammaeq::Chain mChain;
++    uint32_t mRate = 0;
++    bool mOpen = false;
++    int32_t mSeq = 0;
++    int64_t mLoadedNs = 0;
++    size_t mAgain = 0;
++    float mWork[2 * kPiece] = {};
++};
++
++// The calling mixer thread's own EQ: its filters remember the sound this thread played.
++inline MixerEq& eqOfThisThread() {
++    static thread_local MixerEq sEq;
++    return sEq;
++}
++
++}  // namespace thimsy
+diff --git a/frameworks/av/services/audioflinger/ThimsyEqDsp.h b/frameworks/av/services/audioflinger/ThimsyEqDsp.h
+new file mode 100644
+index 00000000000..5ec1cf655c0
+--- /dev/null
++++ b/frameworks/av/services/audioflinger/ThimsyEqDsp.h
+@@ -0,0 +1,625 @@
++// GammaEQ's sound chain (Settings > EQ): five bands, Crystalizer, Bass Limiter, Mid Protector and Stereo
++// Widener, on interleaved stereo float samples.
++//
++// This file is the source of the chain for both builds. Linux compiles it in thimsy-eq (linux/src/thimsy-eq).
++// Android's AudioFlinger must run the same bytes, as frameworks/av/services/audioflinger/ThimsyEqDsp.h: a
++// change here belongs in that copy too. The gate (Enable EQ, Speaker Only, the route, the jack) and the moment
++// to load the settings are the caller's. linux/src/thimsy-eq/tests/gen_golden.py works the same steps out in
++// Python; the tests compare the two.
++//
++// The order, once for all of them:
++//     headroom and Preamp, the five bands, Crystalizer, Bass Limiter, Mid Protector, Stereo Widener, Postgain,
++//     the last limiter; then, while a change fades in, the mix of the old and the new sound.
++//
++// Rules the chain keeps:
++//   - A stage that is off, a band at 0 dB, and a limiter with nothing to hold leave every sample as it was.
++//   - Coefficients never move inside a running filter. A change loads a second copy of the chain, and 20 ms of
++//     fade lead from the old copy to the new one: no click, for a slider, a switch, or the whole EQ.
++//   - Nothing here waits, allocates or reads a file. Settings are read only in loadParams().
++#pragma once
++#include <cutils/properties.h>
++#include <algorithm>
++#include <cmath>
++#include <cstddef>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++
++namespace gammaeq {
++
++// ---- The settings -----------------------------------------------------------------------------------
++
++constexpr int kBands = 5;
++
++// Every setting the sound depends on. Floats only, the switches too (0 or 1), so two of them compare as a
++// whole. All 0 is the plain input.
++struct Params {
++    float preampDb = 0.f, postgainDb = 0.f;
++    float band[kBands] = {};   // dB: Bass, Low Mids, Mids, High Mids, Treble
++    float cryst = 0.f, crystAmount = 0.f, crystMix = 0.f, crystHz = 0.f, crystPreDb = 0.f, crystPostDb = 0.f;
++    float bass = 0.f, bassThr = 0.f, bassAtkMs = 0.f, bassRelMs = 0.f, bassHz = 0.f;
++    float mid = 0.f, midThr = 0.f, midAtkMs = 0.f, midRelMs = 0.f, midLowHz = 0.f, midHighHz = 0.f;
++    float wide = 0.f, wideAmount = 0.f, wideMix = 0.f, widePre = 0.f, wideLimit = 0.f, wideHz = 0.f;
++};
++static_assert(sizeof(Params) == 30 * sizeof(float), "Params is compared byte for byte");
++
++inline bool sameParams(const Params& a, const Params& b) { return memcmp(&a, &b, sizeof(Params)) == 0; }
++
++inline float propFloat(const char* key, float d) {
++    char v[PROPERTY_VALUE_MAX] = {};
++    if (property_get(key, v, nullptr) <= 0) return d;
++    const float f = static_cast<float>(atof(v));
++    return std::isnan(f) ? d : f;   // "nan" is a number to atof
++}
++
++inline float propSwitch(const char* key) { return property_get_bool(key, false) ? 1.f : 0.f; }
++
++// The nearest value the menu's slider has.
++inline float inRange(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
++
++// Reads the 30 keys of the sound. Each default is the menu's (NanoMenuPS3Menu.cpp), and so is each range:
++// Android's GammaEQ app writes some of these keys too, and older builds had wider sliders.
++inline Params loadParams() {
++    Params p;
++    p.preampDb = inRange(propFloat("persist.sys.gammaeq.preamp_db", 0.f), -24.f, 6.f);
++    p.postgainDb = inRange(propFloat("persist.sys.gammaeq.postgain_db", 0.f), -12.f, 12.f);
++
++    p.band[0] = inRange(propFloat("persist.sys.spk.eq.bass", 0.f), -12.f, 12.f);
++    p.band[1] = inRange(propFloat("persist.sys.spk.eq.low_mid", 0.f), -12.f, 12.f);
++    p.band[2] = inRange(propFloat("persist.sys.spk.eq.mid", 0.f), -12.f, 12.f);
++    p.band[3] = inRange(propFloat("persist.sys.spk.eq.high_mid", 0.f), -12.f, 12.f);
++    p.band[4] = inRange(propFloat("persist.sys.spk.eq.treble", 0.f), -12.f, 12.f);
++
++    p.cryst = propSwitch("persist.sys.spk.cryst");
++    p.crystAmount = inRange(propFloat("persist.sys.spk.cryst.amount", 4.0f), 0.f, 4.f);
++    p.crystMix = inRange(propFloat("persist.sys.spk.cryst.mix", 0.95f), 0.f, 1.f);
++    p.crystHz = inRange(propFloat("persist.sys.spk.cryst.hz", 9000.f), 2000.f, 20000.f);
++    p.crystPreDb = inRange(propFloat("persist.sys.spk.cryst.pregain_db", -8.f), -24.f, 6.f);
++    p.crystPostDb = inRange(propFloat("persist.sys.spk.cryst.postgain_db", 0.f), -12.f, 12.f);
++
++    p.bass = propSwitch("persist.sys.spk.lbp");
++    p.bassThr = inRange(propFloat("persist.sys.spk.lbp.thr", 0.50f), 0.05f, 1.f);
++    p.bassAtkMs = inRange(propFloat("persist.sys.spk.lbp.atk", 4.f), 1.f, 50.f);
++    p.bassRelMs = inRange(propFloat("persist.sys.spk.lbp.rel", 100.f), 10.f, 500.f);
++    p.bassHz = inRange(propFloat("persist.sys.spk.lbp.fc", 200.f), 40.f, 400.f);
++
++    p.mid = propSwitch("persist.sys.spk.mp");
++    p.midThr = inRange(propFloat("persist.sys.spk.mp.thr", 0.60f), 0.05f, 1.f);
++    p.midAtkMs = inRange(propFloat("persist.sys.spk.mp.atk", 3.f), 1.f, 50.f);
++    p.midRelMs = inRange(propFloat("persist.sys.spk.mp.rel", 80.f), 10.f, 500.f);
++    p.midLowHz = inRange(propFloat("persist.sys.spk.mp.hpf", 200.f), 100.f, 1000.f);
++    p.midHighHz = inRange(propFloat("persist.sys.spk.mp.lpf", 6000.f), 2000.f, 16000.f);
++
++    p.wide = propSwitch("persist.sys.spk.wide");
++    p.wideAmount = inRange(propFloat("persist.sys.spk.wide.amount", 1.0f), 0.f, 2.f);
++    p.wideMix = inRange(propFloat("persist.sys.spk.wide.mix", 0.35f), 0.f, 1.f);
++    p.widePre = inRange(propFloat("persist.sys.spk.wide.pre", 1.00f), 0.1f, 2.f);
++    p.wideLimit = inRange(propFloat("persist.sys.spk.wide.limit", 1.00f), 0.f, 1.f);
++    p.wideHz = inRange(propFloat("persist.sys.spk.wide.hpf", 2500.f), 500.f, 16000.f);
++    return p;
++}
++
++// ---- The coefficients -------------------------------------------------------------------------------
++
++constexpr double kPi = 3.14159265358979323846;
++
++// A corner or centre at or above this share of the rate is out of reach of the filters here.
++constexpr double kTopShare = 0.45;
++
++inline float db2lin(float db) { return powf(10.f, db * (1.f / 20.f)); }
++
++struct Shape {
++    double b0, b1, b2, a1, a2;
++};
++
++// The five bands. A handheld's speaker plays little under about 300 Hz, so the lowest band is a shelf that
++// starts well above the usual 60 Hz, and Treble starts where older consoles still have sound.
++constexpr double kBandHz[kBands] = {180.0, 500.0, 1200.0, 3000.0, 7000.0};
++
++// Band i at db decibels: a low shelf, three peaks, a high shelf (Robert Bristow-Johnson's Audio EQ Cookbook).
++// A shelf gives half of db at its frequency and all of it beyond.
++inline Shape bandShape(int i, double db, double rate) {
++    const bool peak = i > 0 && i < kBands - 1;
++    const double A = pow(10.0, db / 40.0);
++    const double w = 2.0 * kPi * kBandHz[i] / rate;
++    const double c = cos(w);
++    const double al = sin(w) / (2.0 * (peak ? 0.9 : 0.7071));
++    double b0, b1, b2, a0, a1, a2;
++    if (peak) {
++        b0 = 1.0 + al * A;
++        b1 = -2.0 * c;
++        b2 = 1.0 - al * A;
++        a0 = 1.0 + al / A;
++        a1 = -2.0 * c;
++        a2 = 1.0 - al / A;
++    } else {
++        const double r = 2.0 * sqrt(A) * al;
++        const double m = i == 0 ? 1.0 : -1.0;   // the high shelf is the low one mirrored
++        const double s = m * c;
++        b0 = A * ((A + 1.0) - (A - 1.0) * s + r);
++        b1 = m * 2.0 * A * ((A - 1.0) - (A + 1.0) * s);
++        b2 = A * ((A + 1.0) - (A - 1.0) * s - r);
++        a0 = (A + 1.0) + (A - 1.0) * s + r;
++        a1 = m * -2.0 * ((A - 1.0) + (A + 1.0) * s);
++        a2 = (A + 1.0) + (A - 1.0) * s - r;
++    }
++    return Shape{b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0};
++}
++
++inline bool bandRuns(int i, float db, double rate) { return db != 0.f && kBandHz[i] < kTopShare * rate; }
++
++// How many dB louder the bands make pink noise (24 third-octave points, 63 Hz to 12.5 kHz); 0 when they make
++// it quieter. The chain lowers its input by this much, so a raised band changes the tone and hardly the volume,
++// and the last limiter has little to do.
++inline double headroomDb(const Params& p, double rate) {
++    static constexpr double kPoints[] = {63,   80,   100,  125,  160,  200,  250,  315,  400,  500,  630,   800,
++                                         1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500};
++    Shape shapes[kBands] = {};
++    int n = 0;
++    for (int i = 0; i < kBands; i++) {
++        if (bandRuns(i, p.band[i], rate)) shapes[n++] = bandShape(i, p.band[i], rate);
++    }
++    if (n == 0) return 0.0;
++    double sum = 0.0;
++    int points = 0;
++    for (const double f : kPoints) {
++        if (f >= kTopShare * rate) break;
++        const double c1 = cos(2.0 * kPi * f / rate);
++        const double c2 = cos(4.0 * kPi * f / rate);
++        double power = 1.0;
++        for (int i = 0; i < n; i++) {
++            const Shape& q = shapes[i];
++            const double top = q.b0 * q.b0 + q.b1 * q.b1 + q.b2 * q.b2 + 2.0 * (q.b0 * q.b1 + q.b1 * q.b2) * c1 +
++                               2.0 * q.b0 * q.b2 * c2;
++            const double bottom =
++                    1.0 + q.a1 * q.a1 + q.a2 * q.a2 + 2.0 * (q.a1 + q.a1 * q.a2) * c1 + 2.0 * q.a2 * c2;
++            power *= top / bottom;
++        }
++        sum += power;
++        points++;
++    }
++    return std::max(0.0, 10.0 * log10(sum / points));
++}
++
++struct Biquad {
++    float b0 = 1.f, b1 = 0.f, b2 = 0.f, a1 = 0.f, a2 = 0.f;
++};
++
++// One pole at hz: b is the input's share, a the memory's.
++struct OnePole {
++    float a = 0.f, b = 0.f;
++};
++
++inline OnePole onePole(float hz, float rate) {
++    const float f = std::min(hz, rate * 0.45f);
++    OnePole o;
++    o.a = expf(-2.f * static_cast<float>(kPi) * f / rate);
++    o.b = 1.f - o.a;
++    return o;
++}
++
++// A state-variable filter (Andrew Simper's trapezoidal form). Its low part v2, k times its band part v1, and
++// the rest always add up to the input.
++struct Split {
++    float k = 0.f, a1 = 0.f, a2 = 0.f, a3 = 0.f;
++};
++
++inline Split splitOf(double g, double k) {
++    const double a1 = 1.0 / (1.0 + g * (g + k));
++    const double a2 = g * a1;
++    Split s;
++    s.k = static_cast<float>(k);
++    s.a1 = static_cast<float>(a1);
++    s.a2 = static_cast<float>(a2);
++    s.a3 = static_cast<float>(g * a2);
++    return s;
++}
++
++// v2 is the bass below hz, 3 dB down there.
++inline Split bassSplit(double hz, double rate) { return splitOf(tan(kPi * hz / rate), sqrt(2.0)); }
++
++// k * v1 is the band from low to high: whole in the middle, 3 dB down at both ends.
++inline Split midSplit(double low, double high, double rate) {
++    const double l = tan(kPi * low / rate);
++    const double h = tan(kPi * std::min(high, kTopShare * rate) / rate);
++    const double g = sqrt(l * h);
++    return splitOf(g, (h - l) / g);
++}
++
++// How a limiter follows the level: the peak is held and falls with the release time, and the level moves
++// towards it with the attack time. So a wave's own ups and downs hardly count, and the two sliders decide
++// when the limiter acts, not how much.
++struct Follower {
++    float atk = 0.f, oneAtk = 0.f, rel = 0.f;
++};
++
++inline float msDecay(float ms, float rate) { return expf(-1.f / (ms * 0.001f * rate)); }
++
++inline Follower followerOf(float atkMs, float relMs, float rate) {
++    Follower f;
++    f.atk = msDecay(atkMs, rate);
++    f.oneAtk = 1.f - f.atk;
++    f.rel = msDecay(relMs, rate);
++    return f;
++}
++
++// ---- The stages -------------------------------------------------------------------------------------
++//
++// Each works in place and keeps its memory in z. No fused multiply-adds (clang makes them by itself on
++// Android): the samples are then the ones the golden vectors have.
++
++inline void runGain(float g, float* x, size_t frames) {
++    if (g == 1.f) return;
++    for (size_t i = 0; i < 2 * frames; i++) x[i] *= g;
++}
++
++inline void runBiquad(const Biquad& q, float* z, float* x, size_t frames) {
++#ifdef __clang__
++#pragma clang fp contract(off)
++#endif
++    const float b0 = q.b0, b1 = q.b1, b2 = q.b2, a1 = q.a1, a2 = q.a2;
++    float z1L = z[0], z2L = z[1], z1R = z[2], z2R = z[3];
++    for (size_t i = 0; i < frames; i++) {
++        const float xl = x[2 * i], xr = x[2 * i + 1];
++        const float yl = b0 * xl + z1L;
++        const float yr = b0 * xr + z1R;
++        z1L = b1 * xl - a1 * yl + z2L;
++        z1R = b1 * xr - a1 * yr + z2R;
++        z2L = b2 * xl - a2 * yl;
++        z2R = b2 * xr - a2 * yr;
++        x[2 * i] = yl;
++        x[2 * i + 1] = yr;
++    }
++    z[0] = z1L;
++    z[1] = z2L;
++    z[2] = z1R;
++    z[3] = z2R;
++}
++
++// Crystalizer: adds a softly bent copy of what lies above the corner.
++inline void runCrystalizer(const OnePole& pole, float amount, float mix, float pre, float post, float* z, float* x,
++                           size_t frames) {
++#ifdef __clang__
++#pragma clang fp contract(off)
++#endif
++    const float a = pole.a, b = pole.b, dry = 1.f - mix;
++    float lpL = z[0], lpR = z[1];
++    for (size_t i = 0; i < frames; i++) {
++        const float L = x[2 * i] * pre;
++        const float R = x[2 * i + 1] * pre;
++        lpL = b * L + a * lpL;
++        lpR = b * R + a * lpR;
++        const float eL = (L - lpL) * amount;
++        const float eR = (R - lpR) * amount;
++        const float nL = eL / (1.f + fabsf(eL));
++        const float nR = eR / (1.f + fabsf(eR));
++        x[2 * i] = (dry * L + mix * (L + nL)) * post;
++        x[2 * i + 1] = (dry * R + mix * (R + nR)) * post;
++    }
++    z[0] = lpL;
++    z[1] = lpR;
++}
++
++// Bass Limiter: when the bass of the louder channel passes thr, both channels' bass goes down by the same
++// amount, as a low shelf would take it down; what lies above stays.
++inline void runBassLimiter(const Split& s, const Follower& fo, float thr, float* z, float* level, float* x,
++                           size_t frames) {
++#ifdef __clang__
++#pragma clang fp contract(off)
++#endif
++    const float k = s.k, a1 = s.a1, a2 = s.a2, a3 = s.a3;
++    const float atk = fo.atk, oneAtk = fo.oneAtk, rel = fo.rel;
++    float s1L = z[0], s2L = z[1], s1R = z[2], s2R = z[3];
++    float peak = level[0], e = level[1];
++    for (size_t i = 0; i < frames; i++) {
++        const float xl = x[2 * i], xr = x[2 * i + 1];
++        const float v3L = xl - s2L;
++        const float v3R = xr - s2R;
++        const float v1L = a1 * s1L + a2 * v3L;
++        const float v1R = a1 * s1R + a2 * v3R;
++        const float v2L = s2L + a2 * s1L + a3 * v3L;
++        const float v2R = s2R + a2 * s1R + a3 * v3R;
++        s1L = 2.f * v1L - s1L;
++        s1R = 2.f * v1R - s1R;
++        s2L = 2.f * v2L - s2L;
++        s2R = 2.f * v2R - s2R;
++        peak = std::max(std::max(fabsf(v2L), fabsf(v2R)), rel * peak);
++        e = atk * e + oneAtk * peak;
++        if (e > thr) {
++            const float g = thr / e;
++            const float band = k * (sqrtf(g) - 1.f);
++            const float low = g - 1.f;
++            x[2 * i] = xl + (band * v1L + low * v2L);
++            x[2 * i + 1] = xr + (band * v1R + low * v2R);
++        }
++    }
++    z[0] = s1L;
++    z[1] = s2L;
++    z[2] = s1R;
++    z[3] = s2R;
++    level[0] = peak;
++    level[1] = e;
++}
++
++// Mid Protector: the same between two corners.
++inline void runMidProtector(const Split& s, const Follower& fo, float thr, float* z, float* level, float* x,
++                            size_t frames) {
++#ifdef __clang__
++#pragma clang fp contract(off)
++#endif
++    const float k = s.k, a1 = s.a1, a2 = s.a2, a3 = s.a3;
++    const float atk = fo.atk, oneAtk = fo.oneAtk, rel = fo.rel;
++    float s1L = z[0], s2L = z[1], s1R = z[2], s2R = z[3];
++    float peak = level[0], e = level[1];
++    for (size_t i = 0; i < frames; i++) {
++        const float xl = x[2 * i], xr = x[2 * i + 1];
++        const float v3L = xl - s2L;
++        const float v3R = xr - s2R;
++        const float v1L = a1 * s1L + a2 * v3L;
++        const float v1R = a1 * s1R + a2 * v3R;
++        const float v2L = s2L + a2 * s1L + a3 * v3L;
++        const float v2R = s2R + a2 * s1R + a3 * v3R;
++        s1L = 2.f * v1L - s1L;
++        s1R = 2.f * v1R - s1R;
++        s2L = 2.f * v2L - s2L;
++        s2R = 2.f * v2R - s2R;
++        const float bandL = k * v1L;
++        const float bandR = k * v1R;
++        peak = std::max(std::max(fabsf(bandL), fabsf(bandR)), rel * peak);
++        e = atk * e + oneAtk * peak;
++        if (e > thr) {
++            const float down = thr / e - 1.f;
++            x[2 * i] = xl + down * bandL;
++            x[2 * i + 1] = xr + down * bandR;
++        }
++    }
++    z[0] = s1L;
++    z[1] = s2L;
++    z[2] = s1R;
++    z[3] = s2R;
++    level[0] = peak;
++    level[1] = e;
++}
++
++// Stereo Widener: what differs between the channels, above the corner, made louder and blended in.
++inline void runWidener(const OnePole& pole, const Params& p, float* z, float* x, size_t frames) {
++#ifdef __clang__
++#pragma clang fp contract(off)
++#endif
++    const float b = pole.b, pre = p.widePre, amount = p.wideAmount, limit = p.wideLimit;
++    const float wet = p.wideMix, dry = 1.f - wet;
++    float lp = z[0];
++    for (size_t i = 0; i < frames; i++) {
++        const float L = x[2 * i] * pre;
++        const float R = x[2 * i + 1] * pre;
++        const float M = 0.5f * (L + R);
++        const float S = 0.5f * (L - R);
++        lp += (S - lp) * b;
++        float side = (S - lp) * amount;
++        if (limit < 1.f) side = std::min(std::max(side, -limit), limit);
++        x[2 * i] = dry * L + wet * (M + side);
++        x[2 * i + 1] = dry * R + wet * (M - side);
++    }
++    z[0] = lp;
++}
++
++// The last limiter: full scale is the ceiling, for both channels together so the image stays put. No delay;
++// it lets go over 200 ms. Up to full scale it changes nothing.
++inline void runLastLimiter(float rel, float* z, float* x, size_t frames) {
++    float e = z[0];
++    for (size_t i = 0; i < frames; i++) {
++        e = std::max(std::max(fabsf(x[2 * i]), fabsf(x[2 * i + 1])), e * rel);
++        if (e > 1.f) {
++            const float g = 1.f / e;
++            x[2 * i] *= g;
++            x[2 * i + 1] *= g;
++        }
++    }
++    z[0] = e;
++}
++
++// ---- One copy of the chain --------------------------------------------------------------------------
++
++inline bool allFinite(const float* v, size_t n) {
++    uint32_t top = 0;
++    for (size_t i = 0; i < n; i++) {
++        uint32_t bits = 0;
++        memcpy(&bits, &v[i], sizeof(bits));
++        top = std::max(top, bits & 0x7fffffffu);
++    }
++    return top < 0x7f800000u;
++}
++
++class Copy {
++ public:
++    // Works out everything p needs at this rate. The filters start from the memory of `from`, the copy that
++    // plays now, where they are the same filters, and from silence elsewhere; nullptr: all from silence. A
++    // limiter that was on keeps its memory whatever its corners are now: one that measured the level afresh
++    // would let the sound jump up for as long as its attack.
++    void load(const Params& p, uint32_t sampleRate, const Copy* from) {
++        const float rate = static_cast<float>(sampleRate);
++        p_ = p;
++        std::fill(z_, z_ + kMemory, 0.f);
++        const bool keep = from != nullptr && from->on_;
++
++        const double headroom = headroomDb(p, rate);
++        inGain_ = db2lin(p.preampDb);
++        if (headroom > 0.0) inGain_ *= static_cast<float>(pow(10.0, -headroom / 20.0));
++        outGain_ = db2lin(p.postgainDb);
++        on_ = inGain_ != 1.f || outGain_ != 1.f;
++
++        for (int i = 0; i < kBands; i++) {
++            bandOn_[i] = bandRuns(i, p.band[i], rate);
++            if (!bandOn_[i]) continue;
++            on_ = true;
++            const Shape s = bandShape(i, p.band[i], rate);
++            band_[i].b0 = static_cast<float>(s.b0);
++            band_[i].b1 = static_cast<float>(s.b1);
++            band_[i].b2 = static_cast<float>(s.b2);
++            band_[i].a1 = static_cast<float>(s.a1);
++            band_[i].a2 = static_cast<float>(s.a2);
++            if (keep && from->p_.band[i] == p.band[i]) take(*from, kBand + 4 * i, 4);
++        }
++        if (p.cryst != 0.f) {
++            on_ = true;
++            crystPole_ = onePole(p.crystHz, rate);
++            crystPre_ = db2lin(p.crystPreDb);
++            crystPost_ = db2lin(p.crystPostDb);
++            if (keep && from->p_.cryst != 0.f && from->p_.crystHz == p.crystHz) take(*from, kCryst, 2);
++        }
++        if (p.bass != 0.f) {
++            on_ = true;
++            bassSplit_ = bassSplit(p.bassHz, rate);
++            bassLevel_ = followerOf(p.bassAtkMs, p.bassRelMs, rate);
++            if (keep && from->p_.bass != 0.f) take(*from, kBass, 6);
++        }
++        if (p.mid != 0.f) {
++            on_ = true;
++            midSplit_ = midSplit(p.midLowHz, p.midHighHz, rate);
++            midLevel_ = followerOf(p.midAtkMs, p.midRelMs, rate);
++            if (keep && from->p_.mid != 0.f) take(*from, kMid, 6);
++        }
++        if (p.wide != 0.f) {
++            on_ = true;
++            widePole_ = onePole(p.wideHz, rate);
++            if (keep && from->p_.wide != 0.f && from->p_.wideHz == p.wideHz) take(*from, kWide, 1);
++        }
++        lastRel_ = msDecay(200.f, rate);
++        if (keep && on_) take(*from, kLast, 1);
++    }
++
++    const Params& params() const { return p_; }
++    // False: run() leaves the samples as they are.
++    bool on() const { return on_; }
++
++    void run(float* x, size_t frames) {
++        if (!on_) return;
++        runGain(inGain_, x, frames);
++        for (int i = 0; i < kBands; i++) {
++            if (bandOn_[i]) runBiquad(band_[i], z_ + kBand + 4 * i, x, frames);
++        }
++        if (p_.cryst != 0.f)
++            runCrystalizer(crystPole_, p_.crystAmount, p_.crystMix, crystPre_, crystPost_, z_ + kCryst, x, frames);
++        if (p_.bass != 0.f) runBassLimiter(bassSplit_, bassLevel_, p_.bassThr, z_ + kBass, z_ + kBass + 4, x, frames);
++        if (p_.mid != 0.f) runMidProtector(midSplit_, midLevel_, p_.midThr, z_ + kMid, z_ + kMid + 4, x, frames);
++        if (p_.wide != 0.f) runWidener(widePole_, p_, z_ + kWide, x, frames);
++        runGain(outGain_, x, frames);
++        runLastLimiter(lastRel_, z_ + kLast, x, frames);
++        // An app on Android may send a sample that is no number. It would stay in the filters for good: this
++        // piece becomes silence instead, and the filters start again.
++        if (!allFinite(x, 2 * frames) || !allFinite(z_, kMemory)) {
++            std::fill(x, x + 2 * frames, 0.f);
++            std::fill(z_, z_ + kMemory, 0.f);
++        }
++        // After the sound stops, the memories fade towards numbers some processors are slow with.
++        for (float& z : z_) {
++            if (fabsf(z) < 1e-15f) z = 0.f;
++        }
++    }
++
++ private:
++    // Where each stage's memory lies in z_.
++    enum { kBand = 0, kCryst = 4 * kBands, kBass = kCryst + 2, kMid = kBass + 6, kWide = kMid + 6, kLast, kMemory };
++
++    void take(const Copy& from, int at, int n) { std::copy(from.z_ + at, from.z_ + at + n, z_ + at); }
++
++    Params p_;
++    bool on_ = false;
++    float inGain_ = 1.f, outGain_ = 1.f;
++    bool bandOn_[kBands] = {};
++    Biquad band_[kBands];
++    OnePole crystPole_, widePole_;
++    float crystPre_ = 1.f, crystPost_ = 1.f;
++    Split bassSplit_, midSplit_;
++    Follower bassLevel_, midLevel_;
++    float lastRel_ = 0.f;
++    float z_[kMemory] = {};
++};
++
++// ---- The chain --------------------------------------------------------------------------------------
++
++// One per stream or mixer thread, with every call from that thread.
++class Chain {
++ public:
++    // A stream opened, or its rate changed: p from the first sample on, no fade.
++    void start(const Params& p, uint32_t rate) {
++        rate_ = std::max<uint32_t>(rate, 8000);
++        now_ = 0;
++        left_ = 0;
++        waiting_ = false;
++        copy_[0].load(p, rate_, nullptr);
++    }
++
++    // The settings now. The same ones again: nothing happens. Others fade in over 20 ms; during a fade the
++    // newest ones wait for its end.
++    void set(const Params& p) {
++        if (left_ > 0) {
++            next_ = p;
++            waiting_ = true;
++        } else {
++            change(p);
++        }
++    }
++
++    // The gate closed: fades to the plain input.
++    void bypass() { set(Params()); }
++
++    // False: process() would leave the samples as they are, so the caller need not call it.
++    bool busy() const { return left_ > 0 || copy_[now_].on(); }
++
++    void process(float* x, size_t frames) {
++#ifdef __clang__
++#pragma clang fp contract(off)
++#endif
++        while (frames > 0) {
++            size_t n = std::min(frames, kPiece);
++            if (left_ == 0) {
++                if (!copy_[now_].on()) return;
++                copy_[now_].run(x, n);
++            } else {
++                n = std::min(n, left_);
++                std::copy(x, x + 2 * n, fresh_);
++                copy_[1 - now_].run(x, n);
++                copy_[now_].run(fresh_, n);
++                const size_t length = fadeFrames();
++                const float step = 1.f / static_cast<float>(length);
++                for (size_t i = 0; i < n; i++) {
++                    const float w = static_cast<float>(length - left_ + i + 1) * step;
++                    x[2 * i] += (fresh_[2 * i] - x[2 * i]) * w;
++                    x[2 * i + 1] += (fresh_[2 * i + 1] - x[2 * i + 1]) * w;
++                }
++                left_ -= n;
++                if (left_ == 0 && waiting_) {
++                    waiting_ = false;
++                    change(next_);
++                }
++            }
++            x += 2 * n;
++            frames -= n;
++        }
++    }
++
++    size_t fadeFrames() const { return rate_ / 50; }
++
++ private:
++    static constexpr size_t kPiece = 256;
++
++    void change(const Params& p) {
++        const Copy& old = copy_[now_];
++        if (sameParams(old.params(), p)) return;
++        Copy& fresh = copy_[1 - now_];
++        fresh.load(p, rate_, &old);
++        if (old.on() || fresh.on()) left_ = fadeFrames();
++        now_ = 1 - now_;
++    }
++
++    uint32_t rate_ = 48000;
++    Copy copy_[2];
++    int now_ = 0;          // the copy the sound comes from, or fades to
++    size_t left_ = 0;      // frames of the fade still to play
++    bool waiting_ = false;
++    Params next_;
++    float fresh_[2 * kPiece];
++};
++
++}  // namespace gammaeq
 diff --git a/frameworks/av/services/audioflinger/ThimsyFrozenUids.h b/frameworks/av/services/audioflinger/ThimsyFrozenUids.h
 new file mode 100644
 index 00000000000..6afed4b5d05
@@ -2631,18 +3476,786 @@ index 00000000000..6afed4b5d05
 +
 +}  // namespace thimsy
 diff --git a/frameworks/av/services/audioflinger/Threads.cpp b/frameworks/av/services/audioflinger/Threads.cpp
-index 94baf082922..bdbf39b6cc9 100644
+index 94baf082922..e07df6b831f 100644
 --- a/frameworks/av/services/audioflinger/Threads.cpp
 +++ b/frameworks/av/services/audioflinger/Threads.cpp
-@@ -21,6 +21,7 @@
+@@ -21,6 +21,8 @@
  #define ATRACE_TAG ATRACE_TAG_AUDIO
  
  #include "Threads.h"
++#include "ThimsyEq.h"
 +#include "ThimsyFrozenUids.h"
  
  #include "Client.h"
  #include "IAfEffect.h"
-@@ -6554,7 +6555,11 @@ PlaybackThread::mixer_state MixerThread::prepareTracks_l(
+@@ -474,475 +476,6 @@
+     // Only mixer-style threads may clear it to "0". Others skip.
+     if (!shouldWriteGammaEqRouteZero(type)) return;
+     updateGammaEqSpeakerRouteProp(outDevices);
+-}
+-
+-/* GammaEQ speaker-only gating (fast-path safe) */
+-static inline bool gammaeqSpeakerOnlyEnabled() {
+-    return property_get_bool("persist.sys.gammaeq.spk_only", true);
+-}
+-
+-static inline bool gammaeqForceAllOutputs() {
+-    return property_get_bool("persist.sys.gammaeq.force", false);
+-}
+-
+-// Master enable for the whole GammaEQ chain (OFF by default).
+-// Nothing will run unless you explicitly set persist.sys.gammaeq.enable=1.
+-static inline bool gammaeqMasterEnabled() {
+-    return property_get_bool("persist.sys.gammaeq.enable", false);
+-}
+-
+-static inline bool isSpeakerRoutedNow() {
+-    // Property maintained by Threads.cpp when SPEAKER route is active.
+-    return property_get_bool("sys.gammaeq.route.spk", true);
+-}
+-
+-// ---- Simple 2-stage stereo PEQ with soft limiter (properties-driven) --------
+-struct SpeakerPEQ {
+-    struct BQ {
+-        float b0{1.f}, b1{0.f}, b2{0.f}, a1{0.f}, a2{0.f};
+-        float z1L{0.f}, z2L{0.f}, z1R{0.f}, z2R{0.f};
+-        inline void reset() { z1L = z2L = z1R = z2R = 0.f; }
+-        inline void process(float* x, size_t frames) {
+-            for (size_t i = 0; i < frames; ++i) {
+-                const float xl = x[2 * i + 0], xr = x[2 * i + 1];
+-                const float yl = b0 * xl + z1L;
+-                const float yr = b0 * xr + z1R;
+-                z1L = b1 * xl - a1 * yl + z2L; z1R = b1 * xr - a1 * yr + z2R;
+-                z2L = b2 * xl - a2 * yl;       z2R = b2 * xr - a2 * yr;
+-                x[2 * i + 0] = yl; x[2 * i + 1] = yr;
+-            }
+-        }
+-    };
+-    bool enabled{false};
+-    bool s2enabled{false};
+-    float pregain{1.0f};
+-    bool  keepHeadroom{true};
+-    float limiter{0.0f}; // 0 = off
+-    int   seq{0};
+-    int64_t lastCheckNs{0};
+-    BQ s1, s2;
+-
+-    inline void softLimit(float* x, size_t n) const {
+-        if (limiter <= 0.f) return;
+-        const float t = limiter;
+-        for (size_t i = 0; i < n; ++i) {
+-            float v = x[i];
+-            if (v > t)  v = t + (v - t) * 0.25f;
+-            if (v < -t) v = -t + (v + t) * 0.25f;
+-            x[i] = v;
+-        }
+-    }
+-
+-    inline void process(float* interleaved, size_t frames, int channels) {
+-        if (!enabled || channels < 2) return;
+-        const size_t n = frames * (size_t)channels;
+-        if (pregain != 1.0f) {
+-            for (size_t i = 0; i < n; ++i) interleaved[i] *= pregain;
+-        }
+-        s1.process(interleaved, frames);
+-        if (s2enabled) {
+-            s2.process(interleaved, frames);
+-        }
+-        if (!keepHeadroom) softLimit(interleaved, n);
+-    }
+-};
+-
+-// --- GammaEQ property helpers ------------------------------------------------
+-static inline float propFloat(const char* k, float d) {
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
+-}
+-
+-static inline int propInt(const char* k, int d) {
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    return property_get(k, v, nullptr) > 0 ? atoi(v) : d;
+-}
+-
+-// dB to linear helper (CrystalizerLite)
+-static inline float db2lin(float db) {
+-    return powf(10.f, db * (1.f / 20.f));
+-}
+-
+-// Fills coefficients and switches from the properties. The biquad state is
+-// deliberately left alone: this runs once a second from the mixer thread, and
+-// zeroing the delay lines each time put a discontinuity (an audible tick,
+-// measured with a microphone on the RG DS Plus speaker) into the output every
+-// second. A coefficient change with the state kept is a smooth transition; the
+-// state is reset only when the stage is switched on from off.
+-static inline void loadSpeakerPEQFromProps(SpeakerPEQ& s) {
+-    const bool wasEnabled = s.enabled;
+-    s.enabled   = property_get_bool("persist.sys.spk.peq", false);
+-    s.s2enabled = property_get_bool("persist.sys.spk.peq2", false);
+-    s.pregain   = propFloat("persist.sys.spk.peq.pregain", 1.f);
+-    s.keepHeadroom = property_get_bool("persist.sys.spk.peq.keepheadroom", true);
+-    s.limiter   = propFloat("persist.sys.spk.peq.limit",   0.f);
+-    s.seq       = propInt  ("persist.sys.spk.peq.seq",     0);
+-
+-    s.s1.b0 = propFloat("persist.sys.spk.peq.b0", 1.f);
+-    s.s1.b1 = propFloat("persist.sys.spk.peq.b1", 0.f);
+-    s.s1.b2 = propFloat("persist.sys.spk.peq.b2", 0.f);
+-    s.s1.a1 = propFloat("persist.sys.spk.peq.a1", 0.f);
+-    s.s1.a2 = propFloat("persist.sys.spk.peq.a2", 0.f);
+-
+-    s.s2.b0 = propFloat("persist.sys.spk.peq2.b0", 1.f);
+-    s.s2.b1 = propFloat("persist.sys.spk.peq2.b1", 0.f);
+-    s.s2.b2 = propFloat("persist.sys.spk.peq2.b2", 0.f);
+-    s.s2.a1 = propFloat("persist.sys.spk.peq2.a1", 0.f);
+-    s.s2.a2 = propFloat("persist.sys.spk.peq2.a2", 0.f);
+-    if (s.enabled && !wasEnabled) { s.s1.reset(); s.s2.reset(); }
+-}
+-
+-static inline void maybeReloadPEQ(SpeakerPEQ& s) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    const bool due = (now - s.lastCheckNs) > seconds(1);
+-    // Consider bumps on BOTH seq props (A13 parity for hot-reload).
+-    int cur = s.seq;
+-    if (due) {
+-        const int seq1 = propInt("persist.sys.spk.peq.seq",  s.seq);
+-        const int seq2 = propInt("persist.sys.spk.peq2.seq", s.seq);
+-        cur = max(seq1, seq2);
+-    }
+-    if (!due && cur == s.seq) return;
+-    loadSpeakerPEQFromProps(s);
+-    s.lastCheckNs = now;
+-}
+-
+-// ---- Low-Band Protector (LBP): tame bass peaks without dulling mids/highs ----
+-struct LowBandProtector {
+-    std::atomic<bool>  enabled{false};
+-    std::atomic<float> fc{120.f};
+-    std::atomic<float> thr{0.85f};
+-    std::atomic<float> atk_ms{4.f}, rel_ms{60.f};
+-    int seq{0};
+-    int64_t lastCheckNs{0};
+-    float zL{0}, zR{0};
+-    float envL{0}, envR{0};
+-    float aAtk{0}, aRel{0};
+-
+-    void updateCoef(uint32_t sampleRate) {
+-        const float sr = (float)((sampleRate < 8000u) ? 8000u : sampleRate);
+-        const float f  = min(max(fc.load(), 20.f), 400.f);
+-        const float x  = expf(-2.f * (float)M_PI * f / sr);
+-        const float b  = 1.f - x;
+-        // Simple one-pole HP: y[n] = x[n] - lp(x[n])
+-        // We'll use zL/zR as lp(x) state with coef b/x.
+-        // Attack/release envelope coefficients.
+-        const float atk  = max(atk_ms.load(),  1.f);
+-        const float rel  = max(rel_ms.load(), 10.f);
+-        aAtk = expf(-1.f / (atk * 0.001f * sr));
+-        aRel = expf(-1.f / (rel * 0.001f * sr));
+-        // reuse zL/zR for HPF state, envL/envR for envelope.
+-        (void)b; // b used implicitly in process.
+-    }
+-
+-    inline void process(float* x, size_t frames, int ch) {
+-        if (!enabled || ch < 2) return;
+-        const float t = thr.load();
+-        const float atk = aAtk;
+-        const float rel = aRel;
+-        float lpL = zL, lpR = zR;
+-        float eL = envL, eR = envR;
+-        for (size_t i = 0; i < frames; ++i) {
+-            float L = x[2 * i + 0];
+-            float R = x[2 * i + 1];
+-            // crude HP on L/R via subtracting LP
+-            lpL += (L - lpL) * (1.f - atk); // reuse atk as LP coef
+-            lpR += (R - lpR) * (1.f - atk);
+-            const float hL = L - lpL;
+-            const float hR = R - lpR;
+-            const float aL = fabsf(hL);
+-            const float aR = fabsf(hR);
+-            eL = (aL > eL) ? (atk * eL + (1.f - atk) * aL)
+-                           : (rel * eL + (1.f - rel) * aL);
+-            eR = (aR > eR) ? (atk * eR + (1.f - atk) * aR)
+-                           : (rel * eR + (1.f - rel) * aR);
+-            const float gL = eL > t ? t / (eL + 1e-6f) : 1.f;
+-            const float gR = eR > t ? t / (eR + 1e-6f) : 1.f;
+-            x[2 * i + 0] = hL * gL + lpL;
+-            x[2 * i + 1] = hR * gR + lpR;
+-        }
+-        zL = lpL; zR = lpR;
+-        envL = eL; envR = eR;
+-    }
+-};
+-
+-static inline void lbpLoad(LowBandProtector& c) {
+-    c.enabled.store(property_get_bool("persist.sys.spk.lbp", false));
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    auto rf = [&](const char* k, float d)->float {
+-        return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
+-    };
+-    c.fc.store     (rf("persist.sys.spk.lbp.fc",   120.f));
+-    c.thr.store    (rf("persist.sys.spk.lbp.thr",  0.85f));
+-    c.atk_ms.store (rf("persist.sys.spk.lbp.atk",  4.f));
+-    c.rel_ms.store (rf("persist.sys.spk.lbp.rel", 60.f));
+-    c.seq = property_get_int32("persist.sys.spk.lbp.seq", 0);
+-}
+-
+-static inline void lbpMaybeReload(LowBandProtector& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-            property_get_int32("persist.sys.spk.lbp.seq", c.seq) != c.seq) {
+-        lbpLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
+-
+-// ---- Mid Protector (MP): limit *center* (Mid L+R) but keep side spacious ----
+-struct MidProtector {
+-    std::atomic<bool>  enabled{false};
+-    std::atomic<float> hpf{120.f}, lpf{6000.f};
+-    std::atomic<float> thr{0.90f};
+-    std::atomic<float> atk_ms{3.f}, rel_ms{80.f};
+-    int seq{0};
+-    int64_t lastCheckNs{0};
+-    float zLpL{0}, zLpR{0};
+-    float env{0};
+-    float aAtk{0}, aRel{0};
+-
+-    void updateCoef(uint32_t sampleRate) {
+-        const float sr = (float)((sampleRate < 8000u) ? 8000u : sampleRate);
+-        // LPF coef
+-        const float fL  = min(max(lpf.load(), 300.f), 10000.f);
+-        const float xL  = expf(-2.f * (float)M_PI * fL / sr);
+-        const float bL  = 1.f - xL;
+-        (void)bL; // used implicitly in process via (1 - xL)
+-        // HPF coef (for mid)
+-        const float fH  = min(max(hpf.load(), 20.f), 2000.f);
+-        const float xH  = expf(-2.f * (float)M_PI * fH / sr);
+-        (void)xH;
+-
+-        const float atk  = max(atk_ms.load(),  1.f);
+-        const float rel  = max(rel_ms.load(), 10.f);
+-        aAtk = expf(-1.f / (atk * 0.001f * sr));
+-        aRel = expf(-1.f / (rel * 0.001f * sr));
+-    }
+-
+-    inline void process(float* x, size_t frames, int ch) {
+-        if (!enabled || ch < 2) return;
+-        const float t   = thr.load();
+-        const float atk = aAtk;
+-        const float rel = aRel;
+-        float lpL = zLpL, lpR = zLpR;
+-        float e = env;
+-        for (size_t i = 0; i < frames; ++i) {
+-            float L = x[2 * i + 0];
+-            float R = x[2 * i + 1];
+-            // mid/side
+-            float M = 0.5f * (L + R);
+-            float S = 0.5f * (L - R);
+-            // bandpass mid via HPF/LPF style; here simplified.
+-            lpL += (M - lpL) * (1.f - atk);
+-            const float bandM = M - lpL;
+-            const float a = fabsf(bandM);
+-            e = (a > e) ? (atk * e + (1.f - atk) * a)
+-                        : (rel * e + (1.f - rel) * a);
+-            const float g = e > t ? t / (e + 1e-6f) : 1.f;
+-            M = bandM * g + lpL;
+-            // back to L/R
+-            L = M + S;
+-            R = M - S;
+-            x[2 * i + 0] = L;
+-            x[2 * i + 1] = R;
+-        }
+-        zLpL = lpL; zLpR = lpR;
+-        env = e;
+-    }
+-};
+-
+-static inline void mpLoad(MidProtector& c) {
+-    c.enabled.store(property_get_bool("persist.sys.spk.mp", false));
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    auto rf = [&](const char* k, float d)->float {
+-        return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
+-    };
+-    c.hpf.store (rf("persist.sys.spk.mp.hpf",  200.f));
+-    c.lpf.store (rf("persist.sys.spk.mp.lpf", 6000.f));
+-    c.thr.store (rf("persist.sys.spk.mp.thr",  0.90f));
+-    c.atk_ms.store(rf("persist.sys.spk.mp.atk",  3.f));
+-    c.rel_ms.store(rf("persist.sys.spk.mp.rel", 80.f));
+-    c.seq = property_get_int32("persist.sys.spk.mp.seq", 0);
+-}
+-
+-static inline void mpMaybeReload(MidProtector& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-            property_get_int32("persist.sys.spk.mp.seq", c.seq) != c.seq) {
+-        mpLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
+-
+-// ---- CrystalizerLite (A13 parity): high-band enhancer with pre/post gain & HPF corner ----
+-struct CrystalizerLite {
+-    std::atomic<bool>  enabled{false};
+-    std::atomic<float> amount{3.f}, mix{0.9f};
+-    std::atomic<float> pregain_db{-6.f}, postgain_db{0.f};
+-    std::atomic<float> cornerHz{9000.f};
+-    int seq{0};
+-    int64_t lastCheckNs{0};
+-    float zL{0}, zR{0};
+-    float a{0}, b{0};
+-
+-    void updateCoef(uint32_t sr) {
+-        const float srf = (float)((sr < 8000u) ? 8000u : sr);
+-        const float f   = min(max(cornerHz.load(), 2000.0f), srf * 0.45f);
+-        const float x   = expf(-2.f * (float)M_PI * f / srf);
+-        b = 1.f - x;
+-        a = x;
+-    }
+-
+-    inline void process(float* interleaved, size_t frames, int ch) {
+-        if (!enabled || ch < 2) return;
+-        const float amt = amount.load();
+-        const float mx  = mix.load();
+-        const float pre = db2lin(pregain_db.load());
+-        const float post = db2lin(postgain_db.load());
+-        float hpL = zL, hpR = zR;
+-        for (size_t i = 0; i < frames; ++i) {
+-            float L = interleaved[2 * i + 0] * pre;
+-            float R = interleaved[2 * i + 1] * pre;
+-            // high-pass via y = x - lp(x)
+-            hpL = b * L + a * hpL;
+-            hpR = b * R + a * hpR;
+-            const float hL = L - hpL;
+-            const float hR = R - hpR;
+-            // soft nonlinearity
+-            const float eL = hL * amt;
+-            const float eR = hR * amt;
+-            const float nL = eL / (1.f + fabsf(eL));
+-            const float nR = eR / (1.f + fabsf(eR));
+-            // wet/dry mix
+-            const float outL = (1.f - mx) * L + mx * (L + nL);
+-            const float outR = (1.f - mx) * R + mx * (R + nR);
+-            interleaved[2 * i + 0] = outL * post;
+-            interleaved[2 * i + 1] = outR * post;
+-        }
+-        zL = hpL; zR = hpR;
+-    }
+-};
+-
+-static inline void crystLoad(CrystalizerLite& c) {
+-    c.enabled.store(property_get_bool("persist.sys.spk.cryst", false));
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    auto rf = [&](const char* k, float d)->float {
+-        return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
+-    };
+-    c.amount.store   (rf("persist.sys.spk.cryst.amount", 4.0f));
+-    c.mix.store      (rf("persist.sys.spk.cryst.mix",    0.95f));
+-    c.pregain_db.store(rf("persist.sys.spk.cryst.pregain_db", -8.f));
+-    c.postgain_db.store(rf("persist.sys.spk.cryst.postgain_db",  0.f));
+-    c.cornerHz.store (rf("persist.sys.spk.cryst.hz",     9000.f));
+-    c.seq = property_get_int32("persist.sys.spk.cryst.seq", 0);
+-}
+-
+-static inline void crystMaybeReload(CrystalizerLite& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-            property_get_int32("persist.sys.spk.cryst.seq", c.seq) != c.seq) {
+-        crystLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
+-
+-// ---- Stereo widener: M/S with side HPF, wet/dry mix, no pregain/limiter ----
+-struct StereoWidenerHB {
+-    std::atomic<bool>  enabled{false};
+-    std::atomic<float> amount{1.0f}, mix{0.35f}, pregain{1.0f}, limit{1.0f}, fc{2500.0f};
+-    int seq{0}; int64_t lastCheckNs{0};
+-    float zL{0}, zR{0}, a{0}, b{0};
+-    float sLP{0};
+-    void updateCoef(uint32_t sr) {
+-        const float srf = (float)((sr < 8000u) ? 8000u : sr);
+-        const float f   = min(max(fc.load(), 20.0f), srf * 0.45f);
+-        const float x   = expf(-2.f * (float)M_PI * f / srf);
+-        b = 1.f - x;
+-        a = x;
+-    }
+-
+-    inline void process(float* interleaved, size_t frames, int ch) {
+-        if (!enabled || ch < 2) return;
+-        const float wet   = mix.load();
+-        const float dry   = 1.f - wet;
+-        const float pre   = pregain.load();
+-        const float limitVal = limit.load();
+-        float lpS  = sLP;
+-        for (size_t i = 0; i < frames; ++i) {
+-            float L = interleaved[2 * i + 0] * pre;
+-            float R = interleaved[2 * i + 1] * pre;
+-            float M = 0.5f * (L + R);
+-            float S = 0.5f * (L - R);
+-            // HPF-ish on S: remove some low-mid.
+-            lpS += (S - lpS) * b;
+-            const float Sh = S - lpS;
+-            // widen by boosting side with soft limit
+-            float Sw = Sh * amount.load();
+-            if (limitVal < 1.f) {
+-                const float aL = fabsf(Sw);
+-                if (aL > limitVal && aL > 1e-6f) {
+-                    Sw = Sw * (limitVal / aL);
+-                }
+-            }
+-            const float Lw = M + Sw;
+-            const float Rw = M - Sw;
+-            interleaved[2 * i + 0] = dry * L + wet * Lw;
+-            interleaved[2 * i + 1] = dry * R + wet * Rw;
+-        }
+-        sLP = lpS;
+-    }
+-};
+-
+-static inline void wideLoad(StereoWidenerHB& w) {
+-    w.enabled.store(property_get_bool("persist.sys.spk.wide", false));
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    auto rf = [&](const char* k, float d)->float {
+-        return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
+-    };
+-    w.amount.store(rf("persist.sys.spk.wide.amount", 1.0f));  // not used by A13 algo
+-    w.mix.store   (rf("persist.sys.spk.wide.mix",    0.35f));
+-    w.pregain.store(rf("persist.sys.spk.wide.pre",   1.00f));
+-    w.limit.store (rf("persist.sys.spk.wide.limit",  1.00f));
+-    w.fc.store    (rf("persist.sys.spk.wide.hpf",  2500.f));
+-    w.seq = property_get_int32("persist.sys.spk.wide.seq", 0);
+-}
+-
+-static inline void wideMaybeReload(StereoWidenerHB& w) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - w.lastCheckNs > seconds(1) ||
+-            property_get_int32("persist.sys.spk.wide.seq", w.seq) != w.seq) {
+-        wideLoad(w);
+-        w.lastCheckNs = now;
+-    }
+-}
+-
+-// Optional global post-gain (after chain) to restore loudness safely.
+-static inline float getGlobalPostampLin() {
+-    static float sLin = 1.0f;
+-    static int64_t sLast = 0;
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - sLast > seconds(1)) {
+-        char v[PROPERTY_VALUE_MAX] = {};
+-        const float db = (property_get("persist.sys.gammaeq.postgain_db", v, nullptr) > 0)
+-                         ? (float)atof(v) : 0.0f;
+-        sLin = db2lin(db);
+-        sLast = now;
+-    }
+-    return sLin;
+-}
+-
+-// Optional global pre-attenuator (dB) to avoid tripping HAL speaker protection
+-static inline float getGlobalPreampLin() {
+-    static float sLin = 1.0f;
+-    static int64_t sLast = 0;
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - sLast > seconds(1)) {
+-        char v[PROPERTY_VALUE_MAX] = {};
+-        const float db = (property_get("persist.sys.gammaeq.preamp_db", v, nullptr) > 0)
+-                         ? (float)atof(v) : 0.0f;
+-        sLin = db2lin(db);
+-        sLast = now;
+-    }
+-    return sLin;
+ }
+ 
+ static pthread_once_t sFastTrackMultiplierOnce = PTHREAD_ONCE_INIT;
+@@ -4141,8 +3674,7 @@
+         const int64_t nowNs = systemTime(SYSTEM_TIME_MONOTONIC);
+         if (mBytesRemaining > 0 && (nowNs - sLastSelfHealNs) >= kSelfHealIntervalNs) {
+             sLastSelfHealNs = nowNs;
+-            if (gammaeqMasterEnabled() && gammaeqSpeakerOnlyEnabled()
+-                    && !gammaeqForceAllOutputs()) {
++            if (thimsy::eqEnabled() && thimsy::eqSpeakerOnly()) {
+                 DeviceTypeSet devs;
+                 {
+                     // outDeviceTypes_l() requires ThreadBase::mutex() held.
+@@ -4159,114 +3691,11 @@
+ 
+         const size_t count = mBytesRemaining / mFrameSize;
+ 
+-        // GammaEQ processing for "normal" mixer path when writing directly to HAL
+-        // Only run when mNormalSink is the HAL sink (mOutputSink), not the FastMixer pipe.
++        // Thimsy: Settings > EQ, where this thread writes to the HAL itself. With a fast mixer the
++        // sound still passes FastMixer.cpp, which has the EQ: here as well, it would be heard twice.
+         if (mNormalSink.get() == mOutputSink.get()) {
+-            do {
+-                static SpeakerPEQ       sPEQ;
+-                static StereoWidenerHB  sWide;
+-                static CrystalizerLite  sCryst;
+-                static LowBandProtector sLBP;
+-                static MidProtector     sMP;
+-
+-                // Hard master gate: OFF by default.
+-                if (!gammaeqMasterEnabled()) {
+-                    break;
+-                }
+-
+-                maybeReloadPEQ(sPEQ);
+-                wideMaybeReload(sWide);
+-                crystMaybeReload(sCryst);
+-                lbpMaybeReload(sLBP);
+-                mpMaybeReload(sMP);
+-
+-                // Only process when speaker is routed (unless forced).
+-                const bool forceAll = gammaeqForceAllOutputs();
+-                const bool spkOnly  = gammaeqSpeakerOnlyEnabled();
+-                if (!forceAll && spkOnly && !isSpeakerRoutedNow()) {
+-                    break;
+-                }
+-
+-                // Global pre/post gain for headroom / loudness. Read BEFORE the bail gate:
+-                // preamp / postgain (and the Bass Limiter / Mid Protector modules) are real,
+-                // audible changes on their own, so a non-unity gain with every parametric band
+-                // disabled must still engage the chain. The old gate only tested PEQ/Wide/Cryst,
+-                // so a preamp-only or Bass-Limiter-only setup silently did nothing.
+-                const float preamp  = getGlobalPreampLin();
+-                const float postamp = getGlobalPostampLin();
+-
+-                // Bail only when the chain is a genuine no-op: no module on AND unity gain.
+-                if (!sPEQ.enabled && !sWide.enabled && !sCryst.enabled
+-                        && !sLBP.enabled && !sMP.enabled
+-                        && preamp == 1.0f && postamp == 1.0f) {
+-                    break;
+-                }
+-
+-                const audio_format_t fmt = mFormat;
+-                const int            ch  = mChannelCount;
+-                const size_t         frameCount = count;
+-                const size_t         sampCount  = frameCount * (size_t)ch;
+-                if (ch < 2 || frameCount == 0) {
+-                    break;
+-                }
+-
+-                void* const buffer = (char *)mSinkBuffer + offset;
+-
+-                switch (fmt) {
+-                case AUDIO_FORMAT_PCM_16_BIT: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_i16(tmp.data(),
+-                            reinterpret_cast<const int16_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f)
+-                        for (size_t i = 0; i < sampCount; ++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f)
+-                        for (size_t i = 0; i < sampCount; ++i) tmp[i] *= postamp;
+-                    memcpy_to_i16_from_float(reinterpret_cast<int16_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_8_24_BIT: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_q4_27(tmp.data(),
+-                            reinterpret_cast<const int32_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f)
+-                        for (size_t i = 0; i < sampCount; ++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f)
+-                        for (size_t i = 0; i < sampCount; ++i) tmp[i] *= postamp;
+-                    memcpy_to_q4_27_from_float(reinterpret_cast<int32_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_FLOAT:
+-                case AUDIO_FORMAT_PCM_24_BIT_PACKED:
+-                case AUDIO_FORMAT_PCM_32_BIT:
+-                    // Normal mixer on your tree only uses 16-bit / 8_24 here.
+-                    // Leave these as no-op for now; they are fully handled
+-                    // in the FastMixer path or in the DIRECT branch below.
+-                default:
+-                    break;
+-                }
+-            } while (false);
++            thimsy::eqOfThisThread().process((char *)mSinkBuffer + offset, mBytesRemaining,
++                    mFormat, mFrameSize, mSampleRate);
+         }
+ 
+         ATRACE_BEGIN("write");
+@@ -4296,148 +3725,9 @@
+     } else {
+         // Direct output and offload threads
+ 
+-        // GammaEQ processing (PlaybackThread direct/offload path)
+-        do {
+-            static SpeakerPEQ sPEQ;
+-            static StereoWidenerHB sWide;
+-            static CrystalizerLite sCryst;
+-            static LowBandProtector sLBP;
+-            static MidProtector sMP;
+-
+-            // Hard master gate: OFF by default.
+-            if (!gammaeqMasterEnabled()) {
+-                break;
+-            }
+-            maybeReloadPEQ(sPEQ);
+-            wideMaybeReload(sWide);
+-            crystMaybeReload(sCryst);
+-            lbpMaybeReload(sLBP);
+-            mpMaybeReload(sMP);
+-
+-            // Only process when speaker is routed (unless forced) and feature enabled.
+-            const bool forceAll = gammaeqForceAllOutputs();
+-            const bool spkOnly  = gammaeqSpeakerOnlyEnabled();
+-            if (!forceAll && spkOnly && !isSpeakerRoutedNow()) break;
+-
+-            // Headroom before chain + optional makeup after chain. Read BEFORE the bail gate:
+-            // preamp / postgain (and Bass Limiter / Mid Protector) engage the chain on their own,
+-            // so a non-unity gain with every parametric band disabled is still applied.
+-            const float preamp  = getGlobalPreampLin();
+-            const float postamp = getGlobalPostampLin();
+-
+-            // Bail only when the chain is a genuine no-op: no module on AND unity gain.
+-            if (!sPEQ.enabled && !sWide.enabled && !sCryst.enabled
+-                    && !sLBP.enabled && !sMP.enabled
+-                    && preamp == 1.0f && postamp == 1.0f) break;
+-
+-            const audio_format_t fmt = mFormat;
+-            const int ch = mChannelCount;
+-            const size_t frameCount = mBytesRemaining / mFrameSize;
+-            const size_t sampCount = frameCount * (size_t)ch;
+-            if (ch < 2 || frameCount == 0) break;
+-
+-            void* const buffer = (char *)mSinkBuffer + offset;
+-
+-            switch (fmt) {
+-                case AUDIO_FORMAT_PCM_16_BIT: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_i16(tmp.data(),
+-                            reinterpret_cast<const int16_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) tmp[i] *= postamp;
+-                    memcpy_to_i16_from_float(reinterpret_cast<int16_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_8_24_BIT: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_q4_27(tmp.data(),
+-                            reinterpret_cast<const int32_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) tmp[i] *= postamp;
+-                    memcpy_to_q4_27_from_float(reinterpret_cast<int32_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_24_BIT_PACKED: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_p24(tmp.data(),
+-                            reinterpret_cast<const uint8_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) tmp[i] *= postamp;
+-                    memcpy_to_p24_from_float(reinterpret_cast<uint8_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_FLOAT: {
+-                    float* fbuf = reinterpret_cast<float*>(buffer);
+-                    if (preamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) fbuf[i] *= preamp;
+-                    sPEQ.process(fbuf, frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(fbuf, frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(fbuf, frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(fbuf, frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(fbuf, frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) fbuf[i] *= postamp;
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_32_BIT: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_i32(tmp.data(),
+-                            reinterpret_cast<const int32_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i = 0; i < sampCount; ++i) tmp[i] *= postamp;
+-                    memcpy_to_i32_from_float(reinterpret_cast<int32_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                default:
+-                    break;
+-            }
+-        } while (false);
++        // Thimsy: Settings > EQ. Compressed sound (offload) stays as it is.
++        thimsy::eqOfThisThread().process((char *)mSinkBuffer + offset, mBytesRemaining,
++                mFormat, mFrameSize, mSampleRate);
+ 
+         if (mUseAsyncWrite) {
+             ALOGW_IF(mWriteAckSequence & 1, "threadLoop_write(): out of sequence write request");
+@@ -4460,6 +3750,9 @@
+             mCallbackThread->setWriteBlocked(mWriteAckSequence);
+         }
+     }
++
++    // Thimsy: what the sink did not take comes again, and must not pass the EQ twice.
++    thimsy::eqOfThisThread().wrote(mBytesRemaining, bytesWritten);
+ 
+     mNumWrites++;
+     mInWrite = false;
+@@ -6554,7 +5847,11 @@
                          break;
                      }
                      // there has recently been an "empty" underrun: decrement the retry counter
@@ -2655,7 +4268,7 @@ index 94baf082922..bdbf39b6cc9 100644
                          break;
                      }
                      // indicate to client process that the track was disabled because of underrun;
-@@ -7035,7 +7040,13 @@ PlaybackThread::mixer_state MixerThread::prepareTracks_l(
+@@ -7035,7 +6332,13 @@
              } else {
                  // No buffers for this track. Give it a few chances to
                  // fill a buffer, then remove it from active list.
@@ -2670,7 +4283,7 @@ index 94baf082922..bdbf39b6cc9 100644
                      ALOGI("BUFFER TIMEOUT: remove(%d) from active list on thread %p",
                              trackId, this);
                      tracksToRemove->add(track);
-@@ -7045,8 +7056,8 @@ PlaybackThread::mixer_state MixerThread::prepareTracks_l(
+@@ -7045,8 +6348,8 @@
                  // If one track is not ready, mark the mixer also not ready if:
                  //  - the mixer was ready during previous round OR
                  //  - no other track is ready
@@ -2711,6 +4324,639 @@ index 4d0782136d6..dc4ac60f567 100644
      // client is not in server, so FUTEX_WAKE is needed instead of FUTEX_WAKE_PRIVATE
      (void) syscall(__NR_futex, &cblk->mFutex, FUTEX_WAKE, INT_MAX);
  }
+diff --git a/frameworks/av/services/audioflinger/fastpath/FastMixer.cpp b/frameworks/av/services/audioflinger/fastpath/FastMixer.cpp
+index 468ab8c654f..07a43b75d37 100644
+--- a/frameworks/av/services/audioflinger/fastpath/FastMixer.cpp
++++ b/frameworks/av/services/audioflinger/fastpath/FastMixer.cpp
+@@ -43,476 +43,7 @@
+ #include <media/AudioMixer.h>
+ #include "FastMixer.h"
+ #include <afutils/TypedLogger.h>
+-// --- GammaEQ: fast-path helpers
+-#include <utils/Timers.h>
+-#include <cutils/properties.h>
+-#include <audio_utils/primitives.h>
+-#include <vector>
+-#include <atomic>
+-#include <math.h>
+-#include <algorithm>
+-
+-// -----------------------------------------------------------------------------
+-/* GammaEQ speaker-only gating (fast-path safe) */
+-static inline bool gammaeqSpeakerOnlyEnabled() {
+-    return property_get_bool("persist.sys.gammaeq.spk_only", true);
+-}
+-
+-static inline bool gammaeqForceAllOutputs() {
+-    return property_get_bool("persist.sys.gammaeq.force", false);
+-}
+-
+-// Master enable for the whole GammaEQ chain (OFF by default).
+-// Nothing will run unless you explicitly set persist.sys.gammaeq.enable=1.
+-static inline bool gammaeqMasterEnabled() {
+-    return property_get_bool("persist.sys.gammaeq.enable", false);
+-}
+-
+-static inline bool isSpeakerRoutedNow() {
+-    // Property maintained by Threads.cpp when SPEAKER route is active.
+-    return property_get_bool("sys.gammaeq.route.spk", true);
+-}
+-
+-// ---- Simple 2-stage stereo PEQ with soft limiter (properties-driven) --------
+-struct SpeakerPEQ {
+-    struct BQ {
+-        float b0{1.f}, b1{0.f}, b2{0.f}, a1{0.f}, a2{0.f};
+-        float z1L{0.f}, z2L{0.f}, z1R{0.f}, z2R{0.f};
+-        inline void reset() { z1L=z2L=z1R=z2R=0.f; }
+-        inline void process(float* x, size_t frames) {
+-            for (size_t i=0;i<frames;++i) {
+-                const float xl = x[2*i+0], xr = x[2*i+1];
+-                const float yl = b0*xl + z1L;
+-                const float yr = b0*xr + z1R;
+-                z1L = b1*xl - a1*yl + z2L; z1R = b1*xr - a1*yr + z2R;
+-                z2L = b2*xl - a2*yl;       z2R = b2*xr - a2*yr;
+-                x[2*i+0] = yl; x[2*i+1] = yr;
+-            }
+-        }
+-    };
+-    bool enabled{false};
+-    bool s2enabled{false};
+-    float pregain{1.0f};
+-    bool  keepHeadroom{true};
+-    float limiter{0.0f}; // 0 = off
+-    int   seq{0};
+-    int64_t lastCheckNs{0};
+-    BQ s1, s2;
+-
+-    inline void softLimit(float* x, size_t n) const {
+-        if (limiter <= 0.f) return;
+-        const float t = limiter;
+-        for (size_t i=0;i<n;++i) {
+-            float v = x[i];
+-            if (v >  t) v = t + (v - t) * 0.25f;
+-            if (v < -t) v = -t + (v + t) * 0.25f;
+-            x[i] = v;
+-        }
+-    }
+-
+-    inline void process(float* interleaved, size_t frames, int ch) {
+-        if (!enabled || ch < 2) return;
+-        const float pre = pregain;
+-        const float inv = pre > 0.f ? 1.f / pre : 1.f;
+-        if (pre != 1.0f) for (size_t i=0;i<frames*ch;++i) interleaved[i] *= pre;
+-        s1.process(interleaved, frames);
+-        if (s2enabled) s2.process(interleaved, frames);
+-        softLimit(interleaved, frames*ch);
+-        if (!keepHeadroom && pre != 1.0f) for (size_t i=0;i<frames*ch;++i) interleaved[i] *= inv;
+-    }
+-};
+-
+-static inline float propFloat(const char* k, float d) {
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    return property_get(k, v, nullptr) > 0 ? (float)atof(v) : d;
+-}
+-
+-static inline int propInt(const char* k, int d) {
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    return property_get(k, v, nullptr) > 0 ? atoi(v) : d;
+-}
+-
+-// dB to linear helper (CrystalizerLite)
+-static inline float db2lin(float db) {
+-    return powf(10.f, db * (1.f/20.f));
+-}
+-
+-// Fills coefficients and switches from the properties. The biquad state is
+-// deliberately left alone: this runs once a second from the mixer thread, and
+-// zeroing the delay lines each time put a discontinuity (an audible tick,
+-// measured with a microphone on the RG DS Plus speaker) into the output every
+-// second. A coefficient change with the state kept is a smooth transition; the
+-// state is reset only when the stage is switched on from off.
+-static inline void loadSpeakerPEQFromProps(SpeakerPEQ& s) {
+-    const bool wasEnabled = s.enabled;
+-    s.enabled   = property_get_bool("persist.sys.spk.peq", false);
+-    s.s2enabled = property_get_bool("persist.sys.spk.peq2", false);
+-    s.pregain   = propFloat("persist.sys.spk.peq.pregain", 1.f);
+-    s.keepHeadroom = property_get_bool("persist.sys.spk.peq.keepheadroom", true);
+-    s.limiter   = propFloat("persist.sys.spk.peq.limit",   0.f);
+-    s.seq       = propInt  ("persist.sys.spk.peq.seq",     0);
+-
+-    s.s1.b0 = propFloat("persist.sys.spk.peq.b0", 1.f);
+-    s.s1.b1 = propFloat("persist.sys.spk.peq.b1", 0.f);
+-    s.s1.b2 = propFloat("persist.sys.spk.peq.b2", 0.f);
+-    s.s1.a1 = propFloat("persist.sys.spk.peq.a1", 0.f);
+-    s.s1.a2 = propFloat("persist.sys.spk.peq.a2", 0.f);
+-
+-    s.s2.b0 = propFloat("persist.sys.spk.peq2.b0", 1.f);
+-    s.s2.b1 = propFloat("persist.sys.spk.peq2.b1", 0.f);
+-    s.s2.b2 = propFloat("persist.sys.spk.peq2.b2", 0.f);
+-    s.s2.a1 = propFloat("persist.sys.spk.peq2.a1", 0.f);
+-    s.s2.a2 = propFloat("persist.sys.spk.peq2.a2", 0.f);
+-    if (s.enabled && !wasEnabled) { s.s1.reset(); s.s2.reset(); }
+-}
+-
+-static inline void maybeReloadPEQ(SpeakerPEQ& s) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    const bool due = (now - s.lastCheckNs) > seconds(1);
+-    // Consider bumps on BOTH seq props (A13 parity for hot-reload).
+-    int cur = s.seq;
+-    if (due) {
+-        const int seq1 = propInt("persist.sys.spk.peq.seq",  s.seq);
+-        const int seq2 = propInt("persist.sys.spk.peq2.seq", seq1);
+-        cur = std::max(seq1, seq2);
+-    }
+-    if (due || cur != s.seq) {
+-        loadSpeakerPEQFromProps(s);
+-        // Track combined sequence so either bump retriggers immediately next time.
+-        const int seq1 = propInt("persist.sys.spk.peq.seq",  s.seq);
+-        const int seq2 = propInt("persist.sys.spk.peq2.seq", seq1);
+-        s.seq = std::max(seq1, seq2);
+-        s.lastCheckNs = now;
+-    }
+-}
+-
+-// ---- Stereo widener: M/S with side HPF, wet/dry mix, no pregain/limiter ----
+-struct StereoWidenerHB {
+-    std::atomic<bool>  enabled{false};
+-    std::atomic<float> amount{1.0f}, mix{0.35f}, pregain{1.0f}, limit{1.0f}, fc{2500.0f};
+-    int seq{0}; int64_t lastCheckNs{0};
+-    float zL{0}, zR{0}, a{0}, b{0};
+-    float sLP{0};
+-    void updateCoef(uint32_t sr) {
+-        const float srf = (float)((sr < 8000u) ? 8000u : sr);
+-        const float f   = std::min(std::max(fc.load(), 20.0f), srf * 0.45f);
+-        const float x   = expf(-2.f * (float)M_PI * f / srf);
+-        a = x; b = 1.f - x;
+-    }
+-
+-    inline void process(float* interleaved, size_t frames, int ch) {
+-        if (!enabled.load() || ch < 2) return;
+-        const float m  = mix.load();       // wet/dry
+-        const float amt = amount.load();   // side gain scaler (new; default 1.0 keeps parity)
+-        const float aa = a, bb = b;        // one-pole LP for side; HP = S - LP(S)
+-        for (size_t i = 0; i < frames; ++i) {
+-            const float L = interleaved[2*i + 0];
+-            const float R = interleaved[2*i + 1];
+-            // Mid/Side
+-            const float M = 0.5f * (L + R);
+-            const float S = 0.5f * (L - R);
+-            // Side HPF
+-            sLP = aa * sLP + bb * S;
+-            const float Sh = (S - sLP) * amt;
+-            // Widened L/R from M and high-passed side
+-            const float Lw = M + Sh;
+-            const float Rw = M - Sh;
+-            const float dry = 1.f - m, wet = m;
+-            interleaved[2*i + 0] = dry * L + wet * Lw;
+-            interleaved[2*i + 1] = dry * R + wet * Rw;
+-        }
+-    }
+-};
+-
+-static inline void wideLoad(StereoWidenerHB& w) {
+-    w.enabled.store(property_get_bool("persist.sys.spk.wide", false));
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    auto rf=[&](const char* k, float d)->float{
+-        return property_get(k,v,nullptr)>0 ? (float)atof(v) : d;
+-    };
+-    w.amount.store(rf("persist.sys.spk.wide.amount", 1.0f));  // not used by A13 algo
+-    w.mix.store   (rf("persist.sys.spk.wide.mix",    0.35f));
+-    w.pregain.store(rf("persist.sys.spk.wide.pre",   1.00f));
+-    w.limit.store (rf("persist.sys.spk.wide.limit",  1.00f));
+-    // Support both A14 fc and legacy A13 hpf properties; prefer fc if set.
+-    w.fc.store    (rf("persist.sys.spk.wide.fc",
+-                      rf("persist.sys.spk.wide.hpf", 2500.f)));
+-    w.seq = property_get_int32("persist.sys.spk.wide.seq", 0);
+-}
+-
+-static inline void wideMaybeReload(StereoWidenerHB& w) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - w.lastCheckNs > seconds(1) ||
+-        property_get_int32("persist.sys.spk.wide.seq", w.seq) != w.seq) {
+-        wideLoad(w);
+-        w.lastCheckNs = now;
+-    }
+-}
+-
+-// Optional global post-gain (after chain) to restore loudness safely.
+-static inline float getGlobalPostampLin() {
+-    static float sLin = 1.0f;
+-    static int64_t sLast = 0;
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - sLast > seconds(1)) {
+-        char v[PROPERTY_VALUE_MAX] = {};
+-        const float db = (property_get("persist.sys.gammaeq.postgain_db", v, nullptr) > 0)
+-                         ? (float)atof(v) : 0.0f;
+-        sLin = db2lin(db);
+-        sLast = now;
+-    }
+-    return sLin;
+-}
+-
+-// ---- CrystalizerLite (A13 parity): high-band enhancer with pre/post gain & HPF corner ----
+-struct CrystalizerLite {
+-    std::atomic<bool> enabled{false};
+-    std::atomic<float> amount{0.5f};          // how much high band to add
+-    std::atomic<float> mix{1.0f};             // wet/dry
+-    std::atomic<float> pregain_db{-6.0f};     // headroom before enhancement
+-    std::atomic<float> postgain_db{-6.0f};    // bring back down after
+-    std::atomic<float> fc{3500.0f};           // HPF corner for high-band extraction
+-    std::atomic<float> limit{1.0f};           // soft limit for added high-band (1.0 = off)
+-    int seq{0};
+-    int64_t lastCheckNs{0};
+-    float a{0}, b{0}, lpL{0}, lpR{0};
+-    void updateCoef(uint32_t sr) {
+-        const float srf = (float)((sr < 8000u) ? 8000u : sr);
+-        const float f   = std::min(std::max(fc.load(), 20.0f), srf * 0.45f);
+-        const float x   = expf(-2.f * (float)M_PI * f / srf);
+-        a = x; b = 1.f - x;
+-    }
+-
+-    inline void process(float* interleaved, size_t frames, int ch) {
+-        if (!enabled.load() || ch < 2) return;
+-        const float m  = mix.load();
+-        const float dry = 1.f - m, wet = m;
+-        const float pre  = db2lin(pregain_db.load());
+-        const float post = db2lin(postgain_db.load());
+-        const float lim  = limit.load();   // linear threshold for added HB; 1.0 means disabled
+-        const float aa = a, bb = b;
+-        for (size_t i=0;i<frames;++i) {
+-            float L = interleaved[2*i+0] * pre;
+-            float R = interleaved[2*i+1] * pre;
+-            // high-band = x - lowpass(x)
+-            lpL = aa*lpL + bb*L; const float hL = L - lpL;
+-            lpR = aa*lpR + bb*R; const float hR = R - lpR;
+-            // add high band with an optional soft ceiling on the *added* component
+-            float addL = amount.load() * hL;
+-            float addR = amount.load() * hR;
+-            if (lim < 1.0f) {
+-                addL = lim * tanhf(addL / lim);
+-                addR = lim * tanhf(addR / lim);
+-            }
+-            const float Lc = L + addL;
+-            const float Rc = R + addR;
+-            const float Lo = dry * (L) + wet * (Lc);
+-            const float Ro = dry * (R) + wet * (Rc);
+-            interleaved[2*i+0] = Lo * post;
+-            interleaved[2*i+1] = Ro * post;
+-        }
+-    }
+-};
+-
+-static inline void crystLoad(CrystalizerLite& c) {
+-    c.enabled.store(property_get_bool("persist.sys.spk.cryst", false));
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    auto rf=[&](const char* k, float d)->float{
+-        return property_get(k,v,nullptr)>0 ? (float)atof(v) : d;
+-    };
+-    c.amount.store     (rf("persist.sys.spk.cryst.amount",      0.5f));
+-    c.mix.store        (rf("persist.sys.spk.cryst.mix",         1.0f));
+-    c.pregain_db.store (rf("persist.sys.spk.cryst.pregain_db", -6.0f));
+-    c.postgain_db.store(rf("persist.sys.spk.cryst.postgain_db",-6.0f));
+-    c.fc.store         (rf("persist.sys.spk.cryst.hz",         3500.f));
+-    c.limit.store      (rf("persist.sys.spk.cryst.limit",       1.0f));
+-    c.seq = property_get_int32("persist.sys.spk.cryst.seq", 0);
+-}
+-
+-static inline void crystMaybeReload(CrystalizerLite& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-        property_get_int32("persist.sys.spk.cryst.seq", c.seq) != c.seq) {
+-        crystLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
+-
+-// ---- Optional global pre-attenuator (dB) to avoid tripping HAL speaker protection ----
+-static inline float getGlobalPreampLin() {
+-    static float sLin = 1.0f;
+-    static int64_t sLast = 0;
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - sLast > seconds(1)) {
+-        char v[PROPERTY_VALUE_MAX] = {};
+-        const float db = (property_get("persist.sys.gammaeq.preamp_db", v, nullptr) > 0)
+-                         ? (float)atof(v) : 0.0f;
+-        sLin = db2lin(db);
+-        sLast = now;
+-    }
+-    return sLin;
+-}
+-
+-// ---- Low-Band Protector (LBP): tame bass peaks without dulling mids/highs ----
+-struct LowBandProtector {
+-    std::atomic<bool> enabled{false};
+-    std::atomic<float> fc{180.f};     // LPF corner for bass extraction
+-    std::atomic<float> thr{0.30f};    // limiter threshold on bass envelope (linear, ~ -10.5 dBFS)
+-    std::atomic<float> atk_ms{5.f};   // attack (ms)
+-    std::atomic<float> rel_ms{60.f};  // release (ms)
+-    int seq{0}; int64_t lastCheckNs{0};
+-    // state
+-    float aLP{0}, bLP{0};    // low-pass coef
+-    float env{0.f};          // envelope follower
+-    float gain{1.f};         // smoothed gain
+-    float aAtk{0}, aRel{0};  // smoothing coefs for envelope/gain
+-    void updateCoef(uint32_t sr) {
+-        const float srf = (float)((sr < 8000u) ? 8000u : sr);
+-        const float f   = std::min(std::max(fc.load(), 20.f), 400.f);
+-        const float x   = expf(-2.f * (float)M_PI * f / srf);
+-        aLP = x; bLP = 1.f - x;
+-        const float atk = std::max(1.f, atk_ms.load());
+-        const float rel = std::max(1.f, rel_ms.load());
+-        aAtk = expf(-1000.f / (atk * srf));   // ~1 sample attack smoothing
+-        aRel = expf(-1000.f / (rel * srf));
+-    }
+-    inline void process(float* interleaved, size_t frames, int ch) {
+-        if (!enabled.load() || ch < 2) return;
+-        const float T = std::clamp(thr.load(), 0.05f, 0.95f); // 0.05..0.95
+-        const float aL = aLP, bL = bLP, aA = aAtk, aR = aRel;
+-        float g = gain, e = env;
+-        for (size_t i=0;i<frames;++i) {
+-            float L = interleaved[2*i+0];
+-            float R = interleaved[2*i+1];
+-            // extract bass with LPF per channel
+-            static float lpfL=0.f, lpfR=0.f;
+-            lpfL = aL*lpfL + bL*L;
+-            lpfR = aL*lpfR + bL*R;
+-            const float lowL = lpfL;
+-            const float lowR = lpfR;
+-            // envelope on max of stereo low band
+-            const float mag = std::max(fabsf(lowL), fabsf(lowR));
+-            const float aEnv = (mag > e) ? aA : aR;
+-            e = aEnv*e + (1.f - aEnv)*mag;
+-            // instantaneous limiter gain
+-            const float gInst = (e > T) ? (T / (e + 1e-6f)) : 1.f;
+-            // smooth gain (fast attack, slow release)
+-            const float aG = (gInst < g) ? aA : aR;
+-            g = aG*g + (1.f - aG)*gInst;
+-            // apply *only* to low band; reconstruct per channel
+-            interleaved[2*i+0] = (L - lowL) + lowL * g;
+-            interleaved[2*i+1] = (R - lowR) + lowR * g;
+-        }
+-        gain = g; env = e;
+-    }
+-};
+-
+-static inline void lbpLoad(LowBandProtector& c) {
+-    c.enabled.store(property_get_bool("persist.sys.spk.lbp", false));
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    auto rf=[&](const char* k, float d)->float{
+-        return property_get(k,v,nullptr)>0 ? (float)atof(v) : d;
+-    };
+-    c.fc.store   (rf("persist.sys.spk.lbp.fc",     180.f));
+-    c.thr.store  (rf("persist.sys.spk.lbp.thr",    0.30f));
+-    c.atk_ms.store(rf("persist.sys.spk.lbp.atk",    5.f));
+-    c.rel_ms.store(rf("persist.sys.spk.lbp.rel",   60.f));
+-    c.seq = property_get_int32("persist.sys.spk.lbp.seq", 0);
+-}
+-
+-static inline void lbpMaybeReload(LowBandProtector& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-        property_get_int32("persist.sys.spk.lbp.seq", c.seq) != c.seq) {
+-        lbpLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
+-
+-// ---- Mid Protector (MP): limit *center* (Mid L+R) bursts in 200–6k band ----
+-struct MidProtector {
+-    std::atomic<bool>  enabled{false};
+-    std::atomic<float> hpf{200.f};     // HPF corner to ignore bass (LBP already handles it)
+-    std::atomic<float> lpf{6000.f};    // LPF corner to ignore airy top
+-    std::atomic<float> thr{0.90f};     // limiter threshold on Mid envelope (linear)
+-    std::atomic<float> atk_ms{3.f};    // attack (ms)
+-    std::atomic<float> rel_ms{80.f};   // release (ms)
+-    int seq{0}; int64_t lastCheckNs{0};
+-    // state
+-    float aHP{0}, bHP{0};   // simple 1st order HPF (x - lp(x))
+-    float aLP{0}, bLP{0};   // simple 1st order LPF
+-    float env{0.f};
+-    float gain{1.f};
+-    float aAtk{0}, aRel{0};
+-    float hpState{0}, lpState{0};
+-    void updateCoef(uint32_t sr) {
+-        const float srf = (float)((sr < 8000u) ? 8000u : sr);
+-        // LPF coef
+-        const float fL  = std::min(std::max(lpf.load(), 300.f), 10000.f);
+-        const float xL  = expf(-2.f * (float)M_PI * fL / srf);
+-        aLP = xL; bLP = 1.f - xL;
+-        // HPF via 1st-order LP then subtract: y = x - lp(x)
+-        const float fH  = std::min(std::max(hpf.load(), 20.f), 2000.f);
+-        const float xH  = expf(-2.f * (float)M_PI * fH / srf);
+-        aHP = xH; bHP = 1.f - xH; // reused as LP for HPF trick
+-        // envelope smoothing
+-        const float atk = std::max(1.f, atk_ms.load());
+-        const float rel = std::max(1.f, rel_ms.load());
+-        aAtk = expf(-1000.f / (atk * srf));
+-        aRel = expf(-1000.f / (rel * srf));
+-    }
+-    inline void process(float* interleaved, size_t frames, int ch) {
+-        if (!enabled.load() || ch < 2) return;
+-        const float T  = std::clamp(thr.load(), 0.50f, 0.99f); // safety bounds
+-        const float aA = aAtk, aR = aRel;
+-        float e = env, g = gain;
+-        float hp = hpState, lp = lpState;
+-        for (size_t i=0;i<frames;++i) {
+-            const float L = interleaved[2*i+0];
+-            const float R = interleaved[2*i+1];
+-            const float M0 = 0.5f * (L + R);
+-            const float S0 = 0.5f * (L - R);
+-            // HPF on M: hp = aHP*hp + bHP*M0; Mh = M0 - hp
+-            hp = aHP*hp + bHP*M0; const float Mh = M0 - hp;
+-            // then LPF to isolate 200..6k
+-            lp = aLP*lp + bLP*Mh; const float Mb = lp;
+-            // envelope on band-limited Mid
+-            const float mag = fabsf(Mb);
+-            const float aEnv = (mag > e) ? aA : aR;
+-            e = aEnv*e + (1.f - aEnv)*mag;
+-            // limiter gain for Mid only
+-            const float gInst = (e > T) ? (T / (e + 1e-6f)) : 1.f;
+-            const float aG = (gInst < g) ? aA : aR;
+-            g = aG*g + (1.f - aG)*gInst;
+-            // apply to Mid and reconstruct L/R; keep Side untouched
+-            const float M1 = M0 * g;
+-            interleaved[2*i+0] = M1 + S0;
+-            interleaved[2*i+1] = M1 - S0;
+-        }
+-        env = e; gain = g; hpState = hp; lpState = lp;
+-    }
+-};
+-static inline void mpLoad(MidProtector& c) {
+-    c.enabled.store(property_get_bool("persist.sys.spk.mp", false));
+-    char v[PROPERTY_VALUE_MAX] = {};
+-    auto rf=[&](const char* k, float d)->float{
+-        return property_get(k,v,nullptr)>0 ? (float)atof(v) : d;
+-    };
+-    c.hpf.store (rf("persist.sys.spk.mp.hpf",  200.f));
+-    c.lpf.store (rf("persist.sys.spk.mp.lpf", 6000.f));
+-    c.thr.store (rf("persist.sys.spk.mp.thr",  0.90f));
+-    c.atk_ms.store(rf("persist.sys.spk.mp.atk",  3.f));
+-    c.rel_ms.store(rf("persist.sys.spk.mp.rel", 80.f));
+-    c.seq = property_get_int32("persist.sys.spk.mp.seq", 0);
+-}
+-static inline void mpMaybeReload(MidProtector& c) {
+-    const int64_t now = systemTime(SYSTEM_TIME_MONOTONIC);
+-    if (now - c.lastCheckNs > seconds(1) ||
+-        property_get_int32("persist.sys.spk.mp.seq", c.seq) != c.seq) {
+-        mpLoad(c);
+-        c.lastCheckNs = now;
+-    }
+-}
++#include "../ThimsyEq.h"
+ 
+ namespace android {
+ 
+@@ -949,142 +480,14 @@
+         //       but this code should be modified to handle both non-blocking and blocking sinks
+         dumpState->mWriteSequence++;
+         ATRACE_BEGIN("write");
+-        // ---- GammaEQ processing (fast-path friendly) -------------------------
+-        do {
+-            static SpeakerPEQ sPEQ;
+-            static StereoWidenerHB sWide;
+-            static CrystalizerLite sCryst;
+-            static LowBandProtector sLBP;
+-            static MidProtector sMP;
+-            // Hard master gate: OFF by default.
+-            if (!gammaeqMasterEnabled()) {
+-                break;
+-            }
+-            maybeReloadPEQ(sPEQ);
+-            wideMaybeReload(sWide);
+-            crystMaybeReload(sCryst);
+-            lbpMaybeReload(sLBP);
+-            mpMaybeReload(sMP);
+-            // Only process when speaker is routed (unless forced) and feature enabled.
+-            const bool forceAll = gammaeqForceAllOutputs();
+-            const bool spkOnly  = gammaeqSpeakerOnlyEnabled();
+-            if (!forceAll && spkOnly && !isSpeakerRoutedNow()) break;
+-            // Headroom before chain + optional makeup after chain. Read BEFORE the bail gate:
+-            // preamp / postgain (and the Bass Limiter / Mid Protector modules) are audible on
+-            // their own, so a non-unity gain with every parametric band disabled must still
+-            // engage the chain (matches Threads.cpp normal-path).
+-            const float preamp  = getGlobalPreampLin();
+-            const float postamp = getGlobalPostampLin();
+-            // Bail only when the chain is a genuine no-op: no module on AND unity gain.
+-            if (!sPEQ.enabled && !sWide.enabled && !sCryst.enabled
+-                    && !sLBP.enabled && !sMP.enabled
+-                    && preamp == 1.0f && postamp == 1.0f) break;
+-
+-            const audio_format_t fmt = mFormat.mFormat;
+-            const int ch = mAudioChannelCount;
+-            const size_t sampCount = frameCount * (size_t)ch;
+-            if (ch < 2) break; // only stereo processing for now
+-            switch (fmt) {
+-                case AUDIO_FORMAT_PCM_16_BIT: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_i16(tmp.data(),
+-                            reinterpret_cast<const int16_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f) for (size_t i=0;i<sampCount;++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i=0;i<sampCount;++i) tmp[i] *= postamp;
+-                    memcpy_to_i16_from_float(reinterpret_cast<int16_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_8_24_BIT: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_q4_27(tmp.data(),
+-                            reinterpret_cast<const int32_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f) for (size_t i=0;i<sampCount;++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i=0;i<sampCount;++i) tmp[i] *= postamp;
+-                    memcpy_to_q4_27_from_float(reinterpret_cast<int32_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_24_BIT_PACKED: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_p24(tmp.data(),
+-                            reinterpret_cast<const uint8_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f) for (size_t i=0;i<sampCount;++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i=0;i<sampCount;++i) tmp[i] *= postamp;
+-                    memcpy_to_p24_from_float(reinterpret_cast<uint8_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_FLOAT: {
+-                    float* fbuf = reinterpret_cast<float*>(buffer);
+-                    if (preamp != 1.0f) for (size_t i=0;i<sampCount;++i) fbuf[i] *= preamp;
+-                    sPEQ.process(fbuf, frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(fbuf, frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(fbuf, frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(fbuf, frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(fbuf, frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i=0;i<sampCount;++i) fbuf[i] *= postamp;
+-                    break;
+-                }
+-                case AUDIO_FORMAT_PCM_32_BIT: {
+-                    static thread_local std::vector<float> tmp;
+-                    tmp.resize(sampCount);
+-                    memcpy_to_float_from_i32(tmp.data(),
+-                            reinterpret_cast<const int32_t*>(buffer), sampCount);
+-                    if (preamp != 1.0f) for (size_t i=0;i<sampCount;++i) tmp[i] *= preamp;
+-                    sPEQ.process(tmp.data(), frameCount, ch);
+-                    sCryst.updateCoef(mSampleRate);
+-                    sCryst.process(tmp.data(), frameCount, ch);
+-                    sLBP.updateCoef(mSampleRate);
+-                    sLBP.process(tmp.data(), frameCount, ch);
+-                    sMP.updateCoef(mSampleRate);
+-                    sMP.process(tmp.data(), frameCount, ch);
+-                    sWide.updateCoef(mSampleRate);
+-                    sWide.process(tmp.data(), frameCount, ch);
+-                    if (postamp != 1.0f) for (size_t i=0;i<sampCount;++i) tmp[i] *= postamp;
+-                    memcpy_to_i32_from_float(reinterpret_cast<int32_t*>(buffer),
+-                            tmp.data(), sampCount);
+-                    break;
+-                }
+-                default:
+-                    break;
+-            }
+-        } while (0);
+-        // ----------------------------------------------------------------------
++        // Thimsy: Settings > EQ. An output with a fast mixer has it here only, for every sound. A
++        // silent buffer the EQ wrote to is cleared before the next cycle: else the filters would
++        // get their own output as input, over and over.
++        const size_t eqFrameSize = mSinkChannelCount * audio_bytes_per_sample(mFormat.mFormat);
++        if (thimsy::eqOfThisThread().process(buffer, frameCount * eqFrameSize, mFormat.mFormat,
++                eqFrameSize, mSampleRate) && mMixerBufferState == ZEROED) {
++            mMixerBufferState = UNDEFINED;
++        }
+         const ssize_t framesWritten = mOutputSink->write(buffer, frameCount);
+         ATRACE_END();
+         dumpState->mWriteSequence++;
 diff --git a/frameworks/base/apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java b/frameworks/base/apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java
 index 3e585a2d051..6f5ea6f09e7 100644
 --- a/frameworks/base/apex/jobscheduler/service/java/com/android/server/usage/AppStandbyController.java

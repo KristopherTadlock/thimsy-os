@@ -37,8 +37,8 @@ inline constexpr const char* kPrefs = "/data/data/com.rfandango.haku_x/shared_pr
 // The folders Thimsy last wrote, one URI a line: the ones it may take out again.
 inline constexpr const char* kThimsyKey = "thimsy_folders";
 
-// A folder hakuX can be given, on "primary" or on a card (its volume uuid; not an NTFS drive's, whose
-// folders Android's side of the bridge refuses).
+// A folder hakuX can be given, on "primary" or on a card or drive (its volume uuid, in a form Android's side
+// of the bridge takes).
 struct Folder {
     std::string volume;
     std::string rel;   // below the volume's root: "ROMs/xbox", "Games/Xbox", "xbox"

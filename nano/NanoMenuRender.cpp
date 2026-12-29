@@ -83,9 +83,13 @@ extern "C" uint32_t __system_property_area_serial(void);
 
 #include "NanoMenu.h"
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
+#include "NanoCjkFace.h"   // the CJK file's face for a language (host-tested)
+#include "NanoLocaleCode.h"
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextDirection.h"   // textForDisplay's cache per reading direction
+#include "NanoEffectSteps.h"  // how far the particle wallpapers move in a frame (host-tested)
 #include "NanoGlyphPack.h"    // glyph atlas packing, raster size and pixel snapping (host-tested)
+#include "NanoThaiMarks.h"    // where a Thai tone mark goes over a vowel (host-tested)
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
 #include "NanoMenuDrm.h"
@@ -533,7 +537,7 @@ void NanoMenu::overlayCaptureBackground() {
 }
 
 static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* numFaces,
-                          int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace);
+                          int* cjkSlot, int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace);
 
 // What the startup worker produced. The worker writes it only before join(); the render thread
 // reads it only after, so nothing in it is shared while both run.
@@ -547,7 +551,7 @@ struct NanoMenu::StartupPreload {
     bool fontsOk = false;
     FT_Library ftLib = nullptr;
     FT_Face faces[MAX_FT_FACES] = {};
-    int numFaces = 0, ndsFontIdx = -1, ndsNumIdx = -1, esdeDefaultFace = -1;
+    int numFaces = 0, cjkSlot = -1, ndsFontIdx = -1, ndsNumIdx = -1, esdeDefaultFace = -1;
     // The 21 menu icons decoded to RGBA; initIconTextures resizes and uploads them.
     struct Icon {
         bool ok = false, fromFile = false;
@@ -576,8 +580,8 @@ void NanoMenu::startupPreloadStart() {
         pthread_setname_np(pthread_self(), "nano-preload");
         setpriority(PRIO_PROCESS, 0, ANDROID_PRIORITY_NORMAL);   // not the display priority it inherits
         if (fonts && FT_Init_FreeType(&p->ftLib) == 0) {
-            openFontFaces(p->ftLib, p->faces, MAX_FT_FACES, &p->numFaces, &p->ndsFontIdx,
-                          &p->ndsNumIdx, &p->esdeDefaultFace);
+            openFontFaces(p->ftLib, p->faces, MAX_FT_FACES, &p->numFaces, &p->cjkSlot,
+                          &p->ndsFontIdx, &p->ndsNumIdx, &p->esdeDefaultFace);
             p->fontsOk = true;
         } else {
             p->ftLib = nullptr;
@@ -1571,7 +1575,8 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
         // value right-aligned so the enable state reads at a glance (user 2026-07-30).
         const int  iconIdx     = items[i].data ? items[i].data->icon : -1;   // -1 = Quick/dynamic (no DATA node)
         const bool genericIcon = (iconIdx == 22);                            // shared placeholder settings glyph
-        const bool hasIcon     = items[i].iconTex && !genericIcon;
+        const GLuint rowIcon   = videoRowIcon(items[i]);
+        const bool hasIcon     = rowIcon && !genericIcon;
         const bool showVal     = (items[i].kind == PS3_GS_SYSTEM_ROW || items[i].kind == PS3_GS_FIELD
                                   || items[i].kind == PS3_CATORDER_ROW || items[i].kind == PS3_ITEMHIDE_ROW
                                   || items[i].kind == PS3_ST_ROW || ps3FolderRowKind(items[i].kind)
@@ -1621,7 +1626,7 @@ void NanoMenu::renderNdsSubmenu(float rx, float ry, float rw, float rh) {
             drawText(lbl.c_str(), labelLeft, Y(rowY + 6.0f), fs, ic, ic, ic, 1.0f);
         } else if (hasIcon) {
             float isz = S(18.0f);
-            drawIconTex(items[i].iconTex, X(bx + 8.0f), Y(rowY + (bh - 18.0f) * 0.5f), isz, isz, ic, ic, ic, 1.0f);
+            drawIconTex(rowIcon, X(bx + 8.0f), Y(rowY + (bh - 18.0f) * 0.5f), isz, isz, ic, ic, ic, 1.0f);
             float labelLeft = X(bx + 32.0f);                                 // label left-aligned after the icon
             float lmax = rightEdge - labelLeft;
             float lw = measureText(lbl.c_str(), fs);
@@ -2216,7 +2221,9 @@ void NanoMenu::renderNdsDialog(float rx, float ry, float rw, float rh) {
                 mDisplayDirty = true;                              // keep the marquee animating
             }
             glEnable(GL_SCISSOR_TEST);
-            scissorLogicalRect(X(16.0f), bandTop, S(224.0f), bandH);
+            // The first line starts at the band's top: room for a Thai tone mark above it.
+            const float over = nanothai::hasToneMark(lines[0].c_str()) ? nanothai::aboveLine(FONT_CHAR_H * fs * ps3::gFontScale) : 0.0f;
+            scissorLogicalRect(X(16.0f), bandTop - over, S(224.0f), bandH + over);
             for (int k = 0; k < total; k++) {
                 float ty = bandTop + (float)k * lineH - off;
                 if (ty > bandBot || ty + lineH < bandTop) continue;   // fully outside the band
@@ -2406,6 +2413,7 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
     }
     if (mPs3LangActive) {
         nanoSetLocale((NanoLocale)mLangSelected);   // live locale preview as you scroll
+        followCjkFace();
         std::vector<std::string> labels; labels.reserve(LOCALE_COUNT);
         for (int i = 0; i < LOCALE_COUNT; i++) labels.push_back(nanoGetLocaleInfo((NanoLocale)i).nativeName);
         renderNdsPickerList(rx, ry, rw, rh, trDyn("System Language"), labels, mLangSelected);
@@ -2932,10 +2940,12 @@ void NanoMenu::renderNdsCarousel(float rx, float ry, float rw, float rh, bool si
             }
         }
         NdsPal gp = ndsPal();
-        if (it->iconTex) {
-            if (it->flatOwnTint)  drawIconTex(it->iconTex, ix, iy, sz, sz, it->iconR, it->iconG, it->iconB, 1.0f);  // keep the item's own colour (e.g. the red loveheart)
-            else if (it->nmapTex) drawIconTex(it->iconTex, ix, iy, sz, sz, gp.glyphR, gp.glyphG, gp.glyphB, 1.0f);  // flat glyph (theme-tinted, dark on light / light on dark)
-            else                  drawIconTex(it->iconTex, ix, iy, sz, sz, 1.0f, 1.0f, 1.0f, 1.0f);      // colour art
+        GLuint iconNmap = 0;
+        const GLuint iconTex = videoRowIcon(*it, &iconNmap);
+        if (iconTex) {
+            if (it->flatOwnTint)  drawIconTex(iconTex, ix, iy, sz, sz, it->iconR, it->iconG, it->iconB, 1.0f);  // keep the item's own colour (e.g. the red loveheart)
+            else if (iconNmap)    drawIconTex(iconTex, ix, iy, sz, sz, gp.glyphR, gp.glyphG, gp.glyphB, 1.0f);  // flat glyph (theme-tinted, dark on light / light on dark)
+            else                  drawIconTex(iconTex, ix, iy, sz, sz, 1.0f, 1.0f, 1.0f, 1.0f);      // colour art
         }
         // Deliberately NO drawGlassIcon fallback on the DSi theme: the glass/normal-map relit look is
         // XMB-only. A builder that set only nmapTex (no colour tex) degrades to no icon, never glass.
@@ -4041,7 +4051,7 @@ void NanoMenu::renderNdsTop(float rx, float ry, float rw, float rh) {
         if (s >= 0 && s < (int)its.size()) { sub = its[s].label; selItem = &its[s]; }
     }
     // For a focused item/app/game inside a category or submenu, use that item's own icon.
-    if (selItem) { hlIconTex = selItem->iconTex; hlNmapTex = selItem->nmapTex;
+    if (selItem) { hlIconTex = videoRowIcon(*selItem, &hlNmapTex);
                    hlIconR = selItem->iconR; hlIconG = selItem->iconG; hlIconB = selItem->iconB;
                    hlOwnTint = selItem->flatOwnTint; }
     if (head.empty()) head = "Thimsy";
@@ -4429,6 +4439,27 @@ bool NanoMenu::captureGlass(float /*x*/, float /*y*/, float /*w*/, float /*h*/) 
     return true;
 }
 
+bool NanoMenu::copyGlassBlur(GLuint* tex, int* w, int* h) {
+    if (mGlassBlurTex == 0 || mGlassBlurTex != mGlassGaussTex[1] || mGlassGaussFbo[1] == 0) return false;
+    glActiveTexture(GL_TEXTURE0);
+    if (*tex == 0) { glGenTextures(1, tex); *w = *h = 0; }
+    glBindTexture(GL_TEXTURE_2D, *tex);
+    if (*w != mGlassBlurW || *h != mGlassBlurH) {
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mGlassBlurW, mGlassBlurH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        *w = mGlassBlurW; *h = mGlassBlurH;
+    }
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, mGlassGaussFbo[1]);   // blurGlassChain's last target
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, mGlassBlurW, mGlassBlurH);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    return true;
+}
+
 // Blur the PS3 XMB live wave/gradient scene (ps3bg::workTex) WITHOUT a full
 // framebuffer capture. workTex is already rendered into its own FBO each frame
 // (the gradient + additive wave), so reading it costs no mid-frame tile flush -
@@ -4719,11 +4750,13 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
 // FreeType font initialization
 // ---------------------------------------------------------------------------
 
+static const char* const kCjkFont = "/system/fonts/NotoSansCJK-Regular.ttc";
+
 // Open nano's font faces into faces[] in their fixed order: the renderer addresses faces by index
 // (the NDS faces, FontAwesome and the ES-DE default face). Touches only lib and the outputs, so the
 // startup worker runs it with its own FT_Library, handed to the render thread once it is done.
 static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* numFaces,
-                          int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace) {
+                          int* cjkSlot, int* ndsFontIdx, int* ndsNumIdx, int* esdeDefaultFace) {
     int n = 0;
     // Theme override: a theme can replace the primary (Latin/UI) typeface by
     // pointing persist.gammaos.nano.font at any .ttf/.otf (absolute path). This is
@@ -4751,10 +4784,15 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
             }
         }
     }
+    // The language as nanoInitLocaleFromSystem will read it: it has not run yet. followCjkFace mends the
+    // face if the two differ.
+    char locale[PROPERTY_VALUE_MAX] = {};
+    property_get("persist.sys.locale", locale, "en-US");
+    const int cjkFace = nanocjk::menuFaceFor(nanolocale::i18nCodeForLocale(locale));
     const char* fontPaths[] = {
         "/system/fonts/Roboto-Regular.ttf",
         "/system/fonts/DroidSans.ttf",
-        "/system/fonts/NotoSansCJK-Regular.ttc",
+        kCjkFont,
         "/system/fonts/NotoNaskhArabic-Regular.ttf",
         "/system/fonts/NotoSansThai-Regular.ttf",
         "/system/fonts/NotoSansHebrew-Regular.ttf",
@@ -4762,8 +4800,10 @@ static void openFontFaces(FT_Library lib, FT_Face* faces, int maxFaces, int* num
     };
     for (const char* path : fontPaths) {
         if (n >= maxFaces) break;
-        if (FT_New_Face(lib, path, 0, &faces[n]) == 0) {
+        if (nanocjk::openFace(path == kCjkFont ? cjkFace : 0,
+                              [&](int face) { return FT_New_Face(lib, path, face, &faces[n]) == 0; })) {
             ALOGD("NanoMenu: loaded font: %s", path);
+            if (path == kCjkFont) *cjkSlot = n;
             n++;
         } else {
             ALOGW("NanoMenu: failed to load font: %s", path);
@@ -4834,6 +4874,7 @@ void NanoMenu::initFonts() {
         pre->ftLib = nullptr;
         mFtNumFaces = pre->numFaces;
         for (int i = 0; i < pre->numFaces; i++) mFtFaces[i] = pre->faces[i];
+        mCjkSlot = pre->cjkSlot;
         if (pre->ndsFontIdx >= 0) mNdsFontIdx = pre->ndsFontIdx;
         if (pre->ndsNumIdx >= 0) mNdsNumIdx = pre->ndsNumIdx;
         if (pre->esdeDefaultFace >= 0) mEsdeDefaultFace = pre->esdeDefaultFace;
@@ -4842,9 +4883,10 @@ void NanoMenu::initFonts() {
             ALOGE("NanoMenu: FreeType init failed");
             return;
         }
-        openFontFaces(mFtLib, mFtFaces, MAX_FT_FACES, &mFtNumFaces, &mNdsFontIdx, &mNdsNumIdx,
-                      &mEsdeDefaultFace);
+        openFontFaces(mFtLib, mFtFaces, MAX_FT_FACES, &mFtNumFaces, &mCjkSlot, &mNdsFontIdx,
+                      &mNdsNumIdx, &mEsdeDefaultFace);
     }
+    mFtOwnFaces = mFtNumFaces;
     // Base atlas render size. Higher = sharper LARGE text (the setup-wizard
     // welcome greeting is drawn at ~57-85px and was upscaling/blurring from a
     // 48px atlas). Displayed text size is FONT_CHAR_H*scale (independent of
@@ -4969,6 +5011,34 @@ void NanoMenu::resetGlyphAtlas() {
     mAtlasRowH = 0;
 }
 
+// Called each frame and where a picker previews a language: one comparison, until the language is another.
+// Then the CJK file's face for it takes the place of the open one, and the glyphs cached from that one go. The
+// same face (every change but to or from Chinese) leaves all as it is. The old face
+// is closed as the new one takes over, and the file is opened by its path: Nano holds no copy of it. Render thread.
+void NanoMenu::followCjkFace() {
+    const int locale = (int)nanoGetLocale();
+    if (locale == mCjkLocale) return;
+    mCjkLocale = locale;   // also when it fails below: once per change
+    if (mCjkSlot < 0) return;
+    // The low half of face_index is the face; a variable font's named instance is above it.
+    const auto number = [](FT_Face f) { return (int)(f->face_index & 0xFFFF); };
+    const int now = number(mFtFaces[mCjkSlot]), want = nanocjk::menuFaceFor(nanoLocaleCode());
+    if (want == now) return;
+    FT_Face face = nullptr;
+    if (!nanocjk::openFace(want, [&](int i) { return FT_New_Face(mFtLib, kCjkFont, i, &face) == 0; })) {
+        ALOGW("NanoMenu: %s: face %d not opened, face %d stays", kCjkFont, want, now);
+        return;
+    }
+    if (number(face) == now) {   // the file has no such face, and its first one is open
+        FT_Done_Face(face);
+        return;
+    }
+    FT_Set_Pixel_Sizes(face, 0, mFontSize);
+    FT_Done_Face(mFtFaces[mCjkSlot]);
+    mFtFaces[mCjkSlot] = face;
+    resetGlyphAtlas();
+}
+
 // Load an ES-DE theme's typeface (an absolute .ttf/.otf path from a text element's fontPath) into
 // a spare FT face and return its mFtFaces index, so drawText/measureText can prefer it. Cached by
 // path (failures cached as -1). Returns -1 for an empty path, a missing file, or no free face slot,
@@ -4989,6 +5059,19 @@ int NanoMenu::esdeFontFace(const std::string& path) {
     }
     mEsdeFontFaces[path] = idx;
     return idx;
+}
+
+// Frees the theme's faces, and with them every cached glyph and width: those are kept by face number, and the
+// next theme's faces get the same numbers. Render thread, between two themes (ensureEsdeTheme).
+void NanoMenu::esdeFreeFonts() {
+    mEsdeFontFaces.clear();   // the paths that failed too
+    if (mFtNumFaces <= mFtOwnFaces) return;
+    while (mFtNumFaces > mFtOwnFaces) {
+        mFtNumFaces--;
+        FT_Done_Face(mFtFaces[mFtNumFaces]);
+        mFtFaces[mFtNumFaces] = nullptr;
+    }
+    resetGlyphAtlas();
 }
 
 const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace, float fracEm) {
@@ -5384,6 +5467,7 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
         const uint32_t atlasGen = mGlyphAtlasGen;
         nGlyphs = 0;
         curX = px;
+        nanothai::Marks thai;
         for (const char* p = str; *p && nGlyphs < TEXT_MAX_CHARS; ) {
             uint32_t cp;
             uint8_t b0 = (uint8_t)*p;
@@ -5401,6 +5485,12 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
             // the text is bigger than the master (upscaled) or a color emoji strike.
             float residual = gi.color ? nanoglyph::colorResidual(displayEm, mFontSize)
                                       : nanoglyph::monoResidual(displayEm, nanoglyph::kMonoRasterMax);
+            const nanothai::Move move =
+                thai.next(cp, {gi.bearingX, gi.bearingY, gi.bmpW, gi.bmpH, gi.advance}, rasterPx);
+            if (thai.before() > 0 && nGlyphs > 0) {   // the tone mark before sara am, over its ring
+                glyphs[nGlyphs - 1].y0 += thai.before() * residual * invH;
+                glyphs[nGlyphs - 1].y1 += thai.before() * residual * invH;
+            }
             if (gi.bmpW == 0 || gi.bmpH == 0) {
                 curX += gi.advance * gi.scaleW * residual;
                 continue;
@@ -5415,6 +5505,8 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
             // fractional (even spacing); only the blit origin snaps. Upscaled/color
             // glyphs keep sub-pixel positions (smooth).
             if (residual == 1.0f) { gx = nanoglyph::snapPx(gx); gy = nanoglyph::snapPx(gy); }
+            gx += move.dx * residual;
+            gy -= move.up * residual;
 
             GlyphPos& gp = glyphs[nGlyphs];
             gp.x0 = gx * invW - 1.0f;
@@ -5536,10 +5628,12 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
     float invW = 2.0f / mWidth, invH = 2.0f / mHeight;
     // Pass 1: resolve glyphs ONCE (the expensive UTF-8 decode + cache lookup).
     const GlyphInfo* gl[TEXT_MAX_CHARS];
+    int markDx[TEXT_MAX_CHARS], markUp[TEXT_MAX_CHARS];   // Thai marks, as drawText moves them
     int nG = 0;
     for (int pass = 0; pass < 2; pass++) {   // again after an atlas recycle (it drops the cached glyphs)
         const uint32_t atlasGen = mGlyphAtlasGen;
         nG = 0;
+        nanothai::Marks thai;
         for (const char* p = str; *p && nG < TEXT_MAX_CHARS; ) {
             uint32_t cp;
             uint8_t b0 = (uint8_t)*p;
@@ -5551,6 +5645,11 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
             else { p++; continue; }
             const GlyphInfo* gptr = ensureGlyph(cp, rasterPx);
             if (!gptr) continue;
+            const nanothai::Move move =
+                thai.next(cp, {gptr->bearingX, gptr->bearingY, gptr->bmpW, gptr->bmpH, gptr->advance}, rasterPx);
+            if (nG > 0) markUp[nG - 1] += thai.before();
+            markDx[nG] = move.dx;
+            markUp[nG] = move.up;
             gl[nG++] = gptr;
         }
         if (mGlyphAtlasGen == atlasGen) break;
@@ -5606,6 +5705,8 @@ void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
             // Snap the crisp centre copy (the actual active label) to the grid;
             // halo copies stay sub-pixel so the glow stays smooth.
             if (isCenter && residual == 1.0f) { gx = nanoglyph::snapPx(gx); gy = nanoglyph::snapPx(gy); }
+            gx += markDx[i] * residual;
+            gy -= markUp[i] * residual;
             if (n >= TEXT_BUF_QUADS) flush();
             float qx0 = gx * invW - 1.0f;
             float qy0 = 1.0f - (gy + gh) * invH;
@@ -6072,14 +6173,8 @@ int NanoMenu::touchVizParkedFd() {
         const bool isTouch = hasBits && bit(absBits, ABS_MT_POSITION_X) && bit(keyBits, BTN_TOUCH) && direct &&
                              strcmp(name, "virtual_gamepad") != 0;
         if (!isTouch) { close(fd); continue; }
-        struct input_absinfo ax {}, ay {};
-        if (mTouchMaxX <= mTouchMinX && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > ax.minimum) {
-            mTouchMinX = ax.minimum; mTouchMaxX = ax.maximum;
-        }
-        if (mTouchMaxY <= mTouchMinY && ioctl(fd, EVIOCGABS(ABS_MT_POSITION_Y), &ay) == 0 && ay.maximum > ay.minimum) {
-            mTouchMinY = ay.minimum; mTouchMaxY = ay.maximum;
-        }
         mTouchVizFd = fd;
+        mTouchVizRange = touchRangeOf(fd);
         ALOGI("touch viz: parked reader on %s (%s), no grab", path, name);
         break;
     }
@@ -6099,7 +6194,7 @@ int NanoMenu::touchVizParkedFd() {
     touchVizSetupBatch(mTouchVizFd, mTouchVizParkedBatch);
     input_event drop[64];
     while (read(mTouchVizFd, drop, sizeof(drop)) > 0) {}
-    if (touchVizReadDevice(mTouchVizFd, mTouchVizParkedBatch)) mTouchVizPending = true;
+    if (touchVizReadDevice(mTouchVizFd, mTouchVizRange, mTouchVizParkedBatch)) mTouchVizPending = true;
     return mTouchVizFd;
 }
 
@@ -6126,6 +6221,10 @@ int NanoMenu::touchVizWaitMs(bool& withTouch) {
         withTouch = false;
         return (int)(kTouchVizFrameMs - since);
     }
+    if (mTouchVizBlocked && mParkedRetry.holds(nowMs)) {   // no report can be drawn before then
+        withTouch = false;
+        return (int)mParkedRetry.leftMs(nowMs);
+    }
     return redraw ? 0 : 250;
 }
 
@@ -6145,7 +6244,7 @@ void NanoMenu::touchVizParkedTick() {
     if (fd >= 0) {
         input_event evs[64];
         ssize_t n;
-        auto map = [this](int rx, int ry, float& x, float& y) { return touchMapRaw(rx, ry, x, y); };
+        auto map = [this](int rx, int ry, float& x, float& y) { return touchMapRaw(mTouchVizRange, rx, ry, x, y); };
         while ((n = read(fd, evs, sizeof(evs))) > 0) {
             const int64_t nowMs = (int64_t)uptimeMillis();
             for (ssize_t i = 0; i < n / (ssize_t)sizeof(input_event); i++) {
@@ -6160,7 +6259,7 @@ void NanoMenu::touchVizParkedTick() {
         if (err == ENODEV) {   // the touchscreen went: searched for again
             ALOGI("touch viz: parked reader's device went");
             touchVizParkedClose();
-        } else if (mTouchVizParkedBatch.needsResync() && touchVizReadDevice(fd, mTouchVizParkedBatch)) {
+        } else if (mTouchVizParkedBatch.needsResync() && touchVizReadDevice(fd, mTouchVizRange, mTouchVizParkedBatch)) {
             // A drop (SYN_DROPPED): the queue is read to its end, so the device's state is now's.
             mTouchVizPending = true;
         }
@@ -6187,7 +6286,7 @@ void NanoMenu::touchVizParkedTick() {
     if (!needDraw) return;
     // 30 draws a second over a game at most (overlay.md 7.3); the wait wakes when the frame is up.
     if (mTouchVizLayerShown && nowMs - mTouchVizDrawMs < kTouchVizFrameMs) return;
-    if (!nanoseam::overlaylayer::ready()) { mTouchVizBlocked = true; return; }
+    if (mParkedRetry.holds(nowMs) || !nanoseam::overlaylayer::ready()) { mTouchVizBlocked = true; return; }
     if (mUiOnPanel) uiToPanel(false);
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     nanoTargetViewport(mWidth, mHeight);
@@ -6204,7 +6303,11 @@ void NanoMenu::touchVizParkedTick() {
     glEnable(GL_BLEND);
     drawTouchViz();
     glDisable(GL_BLEND);
-    nanoseam::overlaylayer::present(mDisplay, mSurface);
+    if (!nanoseam::overlaylayer::present(mDisplay, mSurface)) {   // it did not go out: all of it is still to draw
+        mParkedRetry.failed((int64_t)uptimeMillis());
+        mTouchVizBlocked = true;
+        return;
+    }
     // The whole layer (no crop): the dots go anywhere. Shown with its first frame; after that the
     // layer stays as it is, until something else takes it (a raise, the focus ring), which clears
     // mTouchVizLayerShown (bannerLayerRelease, overlayHide), so the next frame shows it again.
@@ -6252,7 +6355,8 @@ void NanoMenu::bannerParkedTick() {
         return;
     }
     if (show && !mUiOnPanel && mSurface != EGL_NO_SURFACE) {
-        if (!mBannerLayerShown || mBannerDrawnGen != mBanner.cur.gen) renderParkedBanner();
+        if ((!mBannerLayerShown || mBannerDrawnGen != mBanner.cur.gen) &&
+            !mParkedRetry.holds(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000)) renderParkedBanner();
     } else if (mBannerLayerShown) {
         bannerLayerRelease(true);
     }
@@ -6295,7 +6399,12 @@ void NanoMenu::renderParkedBanner() {
     glClearColor(0.0f, 0.0f, 0.0f, 0.0f);   // transparent: the app shows everywhere but the banner
     glClear(GL_COLOR_BUFFER_BIT);
     const nanoprompt::Rect box = drawBanner();
-    nanoseam::overlaylayer::present(mDisplay, mSurface);   // the overlay layer seam (CU-OVERLAY-SEAM)
+    if (!nanoseam::overlaylayer::present(mDisplay, mSurface)) {   // the overlay layer seam (CU-OVERLAY-SEAM)
+        // A game still loading takes no frame yet: the banner is not noted as drawn, so
+        // bannerParkedTick draws it again while its time runs.
+        mParkedRetry.failed(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
+        return;
+    }
     // The layer cropped to the banner: SurfaceFlinger blends that box over the app, not a whole
     // transparent screen, for the banner's 2 to 4 s. Only with the overlay drawn upright (no render
     // rotation or flip), where the surface's pixels are the layout's; otherwise the whole layer, as
@@ -6374,6 +6483,7 @@ void NanoMenu::hudParkedTick() {
         hudApplyStep(step.kind == nanoseam::hud::Step::Kind::Volume ? 0 : 1, step.value);
         stepped = true;
     }
+    if (stepped) mParkedRetry.clear();
     // Show Touches / Pointer Location on (parity-13): the parked frame is touchVizParkedTick's, right
     // after this, with the banner, the bars and the dots in it. A bar to draw or one whose time is over
     // only asks for that frame; without anything left to show, that tick hides the layer.
@@ -6412,6 +6522,7 @@ void NanoMenu::hudParkedTick() {
             return;
         case android::hudpark::Action::RedrawBannerAlone:
             hudBarsOff();
+            mBannerDrawnGen = 0;   // the layer holds the bar too until this frame, or a later one, goes out
             // The banner's frame alone, cropped to it again (renderParkedBanner's own crop).
             if (mSurface != EGL_NO_SURFACE && nanoseam::overlaylayer::ready()) renderParkedBanner();
             return;
@@ -6419,14 +6530,16 @@ void NanoMenu::hudParkedTick() {
             break;
     }
     if (mTopRingShown || mSurface == EGL_NO_SURFACE || !mDisplayShown) return;   // drawn when it can be
+    if (mParkedRetry.holds(now)) return;
     // Asked last, as bannerParkedTick does: on Linux it binds the layer's next target.
     if (!nanoseam::overlaylayer::ready()) return;
     // mUiOnPanel follows only as Nano draws: parked after a menu on the bottom panel, it still says
     // the panel. The bar is the game's layer's: the UI's surface goes back to it, as for a banner.
     if (mUiOnPanel) uiToPanel(false);
     if (mUiOnPanel || mSurface == EGL_NO_SURFACE) return;
-    renderParkedHud();
+    if (!renderParkedHud()) return;   // still pending: tried again until the bar's time is over
     mHudPark.drawn(now, bannerNow, mBanner.cur.gen);
+    if (bannerNow) mBannerDrawnGen = mBanner.cur.gen;   // also one whose own frame did not go out before
 }
 
 // The bars in a parked frame (renderParkedHud's, or touchVizParkedTick's with the dots): the flat
@@ -6446,7 +6559,7 @@ void NanoMenu::drawParkedHudBars() {
 // the bars. Always shown, whole (the bar is not cropped): another owner
 // may have hidden the layer since the last frame (the Quick Menu's hide, the focus ring's), and
 // showing a shown layer is nothing on every platform.
-void NanoMenu::renderParkedHud() {
+bool NanoMenu::renderParkedHud() {
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     nanoTargetViewport(mWidth, mHeight);
     {
@@ -6458,9 +6571,13 @@ void NanoMenu::renderParkedHud() {
     glClear(GL_COLOR_BUFFER_BIT);
     if (mBanner.up && mBannerLayerShown) drawBanner();
     drawParkedHudBars();
-    nanoseam::overlaylayer::present(mDisplay, mSurface);
+    if (!nanoseam::overlaylayer::present(mDisplay, mSurface)) {
+        mParkedRetry.failed(systemTime(SYSTEM_TIME_MONOTONIC) / 1000000);
+        return false;
+    }
     // Shown after its frame is drawn, never a stale one.
     nanoseam::overlaylayer::setCrop(0, 0, 0, 0, nanoseam::overlaylayer::Visibility::Show);
+    return true;
 }
 
 // Present one focus-ring frame on the BOTTOM secondary surface. Reused over the CC dashboard (already
@@ -6956,6 +7073,7 @@ void NanoMenu::render() {
     mGlyphRecycleStreak = mGlyphAtlasGen != mGlyphGenAtFrame ? mGlyphRecycleStreak + 1 : 0;
     mGlyphGenAtFrame = mGlyphAtlasGen;
     mGlyphAtlasReset = false;
+    followCjkFace();   // before this frame's text
 
     // (The glyph atlas has no mip chain: setGlyphAtlasAA is a no-op and all text
     // samples level 0 via GL_LINEAR, so there is nothing to regenerate here.)
@@ -6967,8 +7085,9 @@ void NanoMenu::render() {
 
     // Once-per-frame state update for background effects (particle motion,
     // XMB ribbon time advance). Must run before either pass below so both
-    // AHBs render the same effect state.
-    updateEffect();
+    // AHBs render the same effect state. A frame that took longer moves the particles
+    // on by as many 1/60 s steps, so they keep their speed at the idle 30 fps.
+    for (int n = effectsteps::stepsFor(mFrameDt); n > 0; --n) updateEffect();
     // Same per-frame gate for the PS3 wave background: the first ps3bg::render
     // call this frame advances the wave/glitter/theme time and rebuilds the
     // work texture; the wallpaper passes for any additional displays then
@@ -7437,6 +7556,8 @@ void NanoMenu::render() {
         externalDisplayTick();   // every theme: the DSi and Minima homes skip renderPs3Xmb
         extPadsTick();           // External Controllers: lights, answers, list (same reason)
         musicWriterTick();       // the music library and playlists: what became of a save (same reason)
+        videoPosterTick(true);   // the video rows' posters
+        mEsdeUnderMoves = true;  // until the ES-DE home below says otherwise
         // PS3 XMB layout (NanoMenuPS3Menu.cpp). renderPs3Xmb() draws the Wi-Fi /
         // Bluetooth sub-screens itself when mMenuState is MENU_WIFI / MENU_BT.
         // The DSi System Menu theme (persist.gammaos.nano.ndstheme) swaps the home
@@ -7600,6 +7721,7 @@ void NanoMenu::render() {
                 nsTick();
                 mEsdeWantsFastFrame = false;
                 renderEsde();
+                mEsdeUnderMoves = mEsdeWantsFastFrame;
                 renderEsdeMenu();
             } else {
                 // The native Quick Menu (power-hold -> openQuickPowerMenu) and any drilled-in XMB
@@ -7633,6 +7755,7 @@ void NanoMenu::render() {
                     // renderEsde() plus any active system<->gamelist transition; on a cold boot,
                     // once the boot screen has shown (the first draw loads the theme, a stall).
                     if (!bootScreenDefersHome()) renderEsdeHome();
+                    mEsdeUnderMoves = mEsdeWantsFastFrame || mEsdeXsActive;
                     if (esdeDiscList) renderEsdeDiscList();
                 }
             }
@@ -7655,6 +7778,7 @@ void NanoMenu::render() {
         renderButtonMap();        // the button map (Anbernic + the bottom button), over any theme
         renderEsdeInfo();         // ES-DE game information panel (Game Options > Information)
         renderEsdeViewer();       // ES-DE media viewer (X in a game list), full screen
+        esdeBackdropFrameEnd();
         renderPdf();              // a game's manual, opened from the media viewer
         // Dual-screen: the home OSK (search / Wi-Fi password / System Name) draws on the BOTTOM touch
         // panel via the secondary pass (oskOnSecondary hoisted above the setup-wizard branch); a

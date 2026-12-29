@@ -283,3 +283,18 @@ TEST(Abxy, PlayerByPhys) {
     EXPECT_FALSE(menuEventAllowed(-1, true));
     EXPECT_TRUE(menuEventAllowed(-1, false));   // no slot device (Controller Enable off): every pad
 }
+
+// Which devices' ABS_X and ABS_Y move the menus (isStickFd's rule), as each one's bits give it.
+TEST(Abxy, OnlyAPadsAxesAreAStick) {
+    // A USB or built-in pad read directly: ABS_X and BTN_SOUTH.
+    EXPECT_TRUE(isRawStick(classifyPlayer("usb-1/input0", true, true), false, false, false));
+    // The touchscreen: ABS_X, BTN_TOUCH, INPUT_PROP_DIRECT, no pad button.
+    EXPECT_FALSE(isRawStick(classifyPlayer("goodix-ts/input0", true, false), true, true, false));
+    // A touchscreen driver that also sends keys of a pad.
+    EXPECT_FALSE(isRawStick(classifyPlayer("input/ts", true, true), true, false, false));
+    // QEMU's USB tablet, a drawing tablet: an absolute pointer with mouse or pen buttons.
+    EXPECT_FALSE(isRawStick(classifyPlayer("usb-2/input0", true, false), false, false, false));
+    // A DualSense's motion sensors: axes alone, INPUT_PROP_ACCELEROMETER.
+    EXPECT_FALSE(isRawStick(classifyPlayer("usb-1/input3", true, false), false, false, true));
+    EXPECT_FALSE(isRawStick(classifyPlayer("usb-1/input3", true, true), false, false, true));
+}

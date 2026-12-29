@@ -186,6 +186,54 @@ TEST(EsdeSystemName, AstrocadeArtIsNamedAstrocade) {
     EXPECT_EQ("Bally Astrocade", esdeSystemFullName("astrocde"));
 }
 
+// Add System names a second system of a platform "<first>_<number>" (nano_makeUniqueSystem).
+TEST(EsdeSystemName, OnlyNanosNumberMakesASecondSystem) {
+    EXPECT_EQ("psx", secondSystemOf("psx_2"));
+    EXPECT_EQ("psx", secondSystemOf("psx_9"));
+    EXPECT_EQ("naomi2", secondSystemOf("naomi2_2"));
+    EXPECT_EQ("new_system", secondSystemOf("new_system_2"));
+    for (const char* own : {"", "_2", "psx", "ps2", "naomi2", "psx_1", "psx_02", "pc_88", "trs_80", "ps_2", "PS_2"})
+        EXPECT_EQ("", secondSystemOf(own)) << own;
+}
+
+// A second PlayStation has PlayStation's art, commands and definition; its own name and the folders of its
+// gamelist and media stay its own, so what a player has under them is still found.
+TEST(EsdeSystemName, ASecondSystemPlaysAsTheFirst) {
+    EXPECT_EQ("psx", esdeArtSystemName("psx_2", "Sony PlayS"));
+    EXPECT_EQ("psx", esdePlayedSystemName("psx_2", "Sony PlayS"));
+    EXPECT_EQ("n3ds", esdeArtSystemName("3ds_2", ""));       // by the catalog's id
+    EXPECT_EQ("n3ds", esdePlayedSystemName("3ds_2", ""));
+    EXPECT_EQ("wonderswan", esdeArtSystemName("ws_3", ""));   // by a folder's short name
+    EXPECT_EQ("wii", esdeArtSystemName("wiiware_2", ""));
+    EXPECT_EQ("wiiware_2", esdePlayedSystemName("wiiware_2", ""));   // no ES-DE system, as wiiware
+    EXPECT_EQ("astrocade", esdeArtSystemName("astrocade_2", ""));
+    EXPECT_EQ("astrocde", esdePlayedSystemName("astrocade_2", ""));
+
+    EXPECT_EQ("psx_2", esdeCanonSystemName("psx_2", "Sony PlayS"));
+    EXPECT_EQ("psx_2", esdePlatformSystemName("psx_2", "Sony PlayS"));
+    EXPECT_EQ("psx_2", esdeThemeSystemName("psx_2", "Sony PlayS"));
+    EXPECT_EQ("", esdeSystemFullName(esdeThemeSystemName("psx_2", "Sony PlayS")));   // so Nano's name shows
+}
+
+// Any other system is what it was.
+TEST(EsdeSystemName, OtherSystemsKeepTheirOwnNames) {
+    for (const char* own : {"psx", "PS", "naomi2", "ps_2", "pc_88", "my_games", "new_system_2", "Hacks_2"}) {
+        EXPECT_EQ(esdeThemeSystemName(own, ""), esdeArtSystemName(own, "")) << own;
+        EXPECT_EQ(esdePlatformSystemName(own, ""), esdePlayedSystemName(own, "")) << own;
+    }
+    EXPECT_EQ("megadrive", esdeArtSystemName("", "MD"));
+    EXPECT_EQ("", esdeArtSystemName("", ""));
+}
+
+TEST(EsdeSystemName, ASecondSystemOfEveryCatalogPlatformHasItsArt) {
+    const std::vector<std::string> uids = catalogPlatforms();
+    ASSERT_GT(uids.size(), 100u) << dataDir();
+    for (const auto& uid : uids) {
+        EXPECT_EQ(esdeThemeSystemName(uid, ""), esdeArtSystemName(uid, "")) << uid;
+        EXPECT_EQ(esdeThemeSystemName(uid, ""), esdeArtSystemName(uid + "_2", "")) << uid;
+    }
+}
+
 TEST(EsdeSystemName, EmulatorKeys) {
     EXPECT_EQ("core:snes9x", esdeEmulatorKey(true, "snes9x_libretro_android.so", ""));
     EXPECT_EQ("core:snes9x", esdeEmulatorKey(true, "/data/data/x/cores/snes9x_libretro_android.so", "x"));

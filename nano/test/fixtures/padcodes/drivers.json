@@ -68,6 +68,57 @@
       "source": "Vendor_0f0d_Product_00c1.kl (AOSP), the HORIPAD for Nintendo Switch over USB: Y 0x130, B 0x131, A 0x132, X 0x133. keys: the codes the layout names, not read from a pad."
     },
     {
+      "id": "powera-switch-wired",
+      "name": "PowerA Nintendo Switch Wired Controller",
+      "bus": 3, "vendor": "20d6", "product": "a711", "driver": "hid-generic", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "DirectInput",
+      "codes": {"South": 305, "East": 306, "North": 307, "West": 304, "L1": 308, "R1": 309, "L2": 310, "R2": 311, "Select": 312, "Start": 313, "Home": 316, "L3": 314, "R3": 315},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317],
+      "sdl": {"guid": "03000000d620000011a7000011010000", "a": "b1", "b": "b2", "x": "b0", "y": "b3", "leftshoulder": "b4", "rightshoulder": "b5", "back": "b8", "start": "b9", "guide": "b12"},
+      "source": "SDL_GameControllerDB's line; no driver of its own in Linux 7.3.5: hid-input.c, HID_GD_GAMEPAD. keys: by likeness with the HORIPAD S, not read from a pad."
+    },
+    {
+      "id": "horipad-4-ps4",
+      "name": "HORIPAD 4 (its switch on PS4)",
+      "bus": 3, "vendor": "0f0d", "product": "0066", "driver": "hid-generic", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "DirectInput",
+      "codes": {"South": 305, "East": 306, "North": 307, "West": 304, "L1": 308, "R1": 309, "L2": 310, "R2": 311, "Select": 312, "Start": 313, "Home": 316, "L3": 314, "R3": 315},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317],
+      "sdl": {"guid": "030000000d0f00006600000011010000", "a": "b1", "b": "b2", "x": "b0", "y": "b3", "leftshoulder": "b4", "rightshoulder": "b5", "back": "b8", "start": "b9", "guide": "b12"},
+      "source": "SDL_GameControllerDB's line, as the row above. Its right stick is ABS_Z and ABS_RZ (a2, a5) and its triggers ABS_RX and ABS_RY (a3, a4): merger_test. keys: by likeness with the HORIPAD S, not read from a pad."
+    },
+    {
+      "id": "logitech-f710-d",
+      "name": "Logitech Logitech Cordless RumblePad 2",
+      "bus": 3, "vendor": "046d", "product": "c219", "driver": "logitech", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "DirectInput",
+      "codes": {"South": 305, "East": 306, "North": 307, "West": 304, "L1": 308, "R1": 309, "L2": 310, "R2": 311, "Select": 312, "Start": 313, "L3": 314, "R3": 315},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315],
+      "kl": {"file": "Vendor_046d_Product_c219.kl", "keycodes": {"304": "BUTTON_X", "305": "BUTTON_A", "306": "BUTTON_B", "307": "BUTTON_Y", "308": "BUTTON_L1", "309": "BUTTON_R1", "310": "BUTTON_L2", "311": "BUTTON_R2", "312": "BACK", "313": "BUTTON_START", "314": "BUTTON_THUMBL", "315": "BUTTON_THUMBR"}, "skip": {"Select": "the layout makes Back Android's BACK key"}},
+      "sdl": {"guid": "030000006d04000019c2000011010000", "a": "b1", "b": "b2", "x": "b0", "y": "b3", "leftshoulder": "b4", "rightshoulder": "b5", "back": "b8", "start": "b9"},
+      "source": "Vendor_046d_Product_c219.kl (AOSP), the F710 with its switch on D. drivers/hid/hid-lg.c claims it for its rumble (LG_FF) and maps none of its buttons: hid-input.c, HID_GD_GAMEPAD. keys: the codes the layout names, not read from a pad."
+    },
+    {
+      "id": "gamesir-g3w-usb",
+      "name": "GameSir G3w",
+      "bus": 3, "vendor": "20bc", "product": "5500", "driver": "betop", "phys": "usb-xhci-hcd.0.auto-1/input0",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "L3": 317, "R3": 318},
+      "keys": [304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318],
+      "sdl": {"guid": "03000000bc2000000055000011010000", "a": "b0", "b": "b1", "x": "b3", "y": "b4", "leftshoulder": "b6", "rightshoulder": "b7", "back": "b10", "start": "b11"},
+      "source": "drivers/hid/hid-betopff.c claims it (USB_VENDOR_ID_BETOP_2185V2BFM) for its rumble and maps no button: hid-input.c. SDL_GameControllerDB's line gives the order; that it counts from 304 is by likeness, not read from a pad."
+    },
+    {
+      "id": "samsung-gamepad-bt",
+      "name": "Samsung GamePad",
+      "bus": 5, "vendor": "04e8", "product": "a000", "driver": "samsung", "phys": "a0:b1:c2:d3:e4:fa",
+      "family": "XInput",
+      "codes": {"South": 304, "East": 305, "West": 307, "North": 308, "L1": 310, "R1": 311, "L2": 312, "R2": 313, "Select": 314, "Start": 315, "L3": 317, "R3": 318},
+      "keys": [158, 172, 304, 305, 306, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317, 318, 319],
+      "sdl": {"guid": "05000000e804000000a000001b010000", "a": "b0", "b": "b1", "x": "b3", "y": "b4", "leftshoulder": "b6", "rightshoulder": "b7", "back": "b10", "start": "b11"},
+      "source": "drivers/hid/hid-samsung.c: samsung_gamepad_input_mapping gives button 1 BTN_A, 2 BTN_B, 4 BTN_X, 5 BTN_Y, 7 BTN_TL up to 15 BTN_THUMBR. SDL_GameControllerDB's line: x:b3 (307), y:b4 (308)."
+    },
+    {
       "id": "razer-raiju-ultimate-bt",
       "name": "Razer Raiju Ultimate Edition",
       "bus": 5, "vendor": "1532", "product": "1009", "driver": "hid-generic", "phys": "a0:b1:c2:d3:e4:f9",

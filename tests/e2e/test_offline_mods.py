@@ -383,7 +383,7 @@ class OfflineMods(ModCase):
                     self.assertIn("Setting up the MaliSX2 driver in Azahar.", result.log)
                     self.assertTrue(os.path.isfile(os.path.join(got, "libvulkan_malisx2.so")))
                     self.assertEqual(util.slurp(os.path.join(box.root, mark), text=True), "malisx2-0.7.1.zip\n")
-                    self.assertIn("restorecon -R /data/data/org.azahar_emu.azahar/files", result.calls)
+                    self.assertIn("restorecon -RD /data/data/org.azahar_emu.azahar/files", result.calls)
                     self.assertTrue(os.path.isfile(os.path.join(box.root, listed)))
                 else:
                     self.assertNotIn("Setting up the MaliSX2 driver in Azahar.", result.log)
@@ -417,7 +417,7 @@ class OfflineMods(ModCase):
         hook = setup[setup.index("post_dolphin() {"):]
         self.assertLess(setup.index("post_dolphin() {"), setup.index('step "Starting configuration of the Thimsy system..."'))
         self.assertIn("tar -xzf /system/etc/dolphin-malisx2.tar.gz -C / && own_app_data org.dolphinemu.dolphinemu && "
-                      "restorecon -R /data/data/org.dolphinemu.dolphinemu/files && \\\n                dolphin_ini_add "
+                      "restorecon -RD /data/data/org.dolphinemu.dolphinemu/files && \\\n                dolphin_ini_add "
                       f"/{self.DOLPHIN_CONFIG}/GFX.ini Settings DriverLibName libvulkan_malisx2.so; }}; then\n", hook)
         # A run that fails or is cut off is tried again: setup's own MaliSX2 left unpicked counts as no driver.
         self.assertIn('grep -q "\\"libraryName\\"[[:space:]]*:[[:space:]]*\\"libvulkan_malisx2.so\\"" '
@@ -630,7 +630,7 @@ class OfflineMods(ModCase):
                     self.assertEqual(sorted(os.listdir(driver)), ["libvulkan_malisx2.so", "meta.json"])
                     self.assertIn("Setting up the MaliSX2 driver in Dolphin.", result.log)
                     self.assertIn("chown -R root:root /data/data/org.dolphinemu.dolphinemu", result.calls)
-                    self.assertIn("restorecon -R /data/data/org.dolphinemu.dolphinemu/files", result.calls)
+                    self.assertIn("restorecon -RD /data/data/org.dolphinemu.dolphinemu/files", result.calls)
                 else:
                     self.assertNotIn("Setting up the MaliSX2 driver in Dolphin.", result.log)
                 self.assertFalse(os.path.exists(os.path.join(box.root, f"{gfx}.thimsy")))
@@ -831,7 +831,7 @@ class OfflineMods(ModCase):
                     self.assertEqual(got, self.SCUMMVM_INI)
                     self.assertIn("Adding Beneath a Steel Sky to ScummVM.", result.log)
                     self.assertIn("chown -R root:root /data/data/org.scummvm.scummvm", result.calls)
-                    self.assertIn("restorecon -R /data/data/org.scummvm.scummvm/files", result.calls)
+                    self.assertIn("restorecon -RD /data/data/org.scummvm.scummvm/files", result.calls)
                     self.assertNotIn("scummvm.tar.zst", result.log)   # no missing-payload or extract warning
                     self.assertNotIn("no owner captured", result.log)
 
@@ -923,7 +923,7 @@ class OfflineMods(ModCase):
                     self.assertEqual(len(grants), 1)
                     self.assertEqual(got, self.HAKUX_PREFS)
                     self.assertIn("chown -R root:root /data/data/com.rfandango.haku_x", result.calls)
-                    self.assertIn("restorecon -R /data/data/com.rfandango.haku_x/shared_prefs", result.calls)
+                    self.assertIn("restorecon -RD /data/data/com.rfandango.haku_x/shared_prefs", result.calls)
                     self.assertNotIn("hakux.tar.zst", result.log)   # no missing-payload or extract warning
                     self.assertNotIn("not given", result.log)
                     self.assertNotIn("no owner captured", result.log)
@@ -1062,7 +1062,7 @@ class OfflineMods(ModCase):
             self.assertEqual(sorted(os.listdir(os.path.join(box.root, store))), sorted([self.PANVK_ZIP, "malisx2-0.7.1.zip"]))
             self.assertEqual(util.slurp(os.path.join(box.root, store, self.PANVK_ZIP)), etc[self.PANVK_ZIP])
             self.assertIn("chown -R root:root /data/data/com.rfandango.haku_x" + ("" if nano else "/files"), result.calls)
-            self.assertIn("restorecon -R /data/data/com.rfandango.haku_x/files", result.calls)
+            self.assertIn("restorecon -RD /data/data/com.rfandango.haku_x/files", result.calls)
             self.assertIn("chown -R root:ext_data_rw /sdcard/Android/data/com.rfandango.haku_x", result.calls)
             self.assertIn(f"chown root:root /{mark}", result.calls)
             self.assertIn(f"restorecon /{mark}", result.calls)
@@ -1114,7 +1114,7 @@ class OfflineMods(ModCase):
         with self.subTest("failed, then the next run", nano=nano):
             box = box_for("failed", True, False)
             restorecon = util.slurp(os.path.join(box.root, "fake/restorecon"), text=True)
-            box._write("fake/restorecon", restorecon + '[ "$1" = -R ]\n', 0o755)
+            box._write("fake/restorecon", restorecon + '[ "$1" = -RD ]\n', 0o755)
             result = box.run(umask=0o077)
             self.assertEqual(result.returncode, 0, result.output + result.log)
             self.assertIn("warning: PanVK was not set up in hakuX; the next setup run tries again.", log(result))

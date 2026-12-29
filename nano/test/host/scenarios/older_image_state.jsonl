@@ -2,10 +2,18 @@
 # (NanoMenu::olderImageStateClear), with Quick Resume off too: a Quick Resume prime whose core is no
 # libretro core's file (that image's own DS player) is cleared and starts nothing, and the performance
 # mode a DS game's own setting had parked is the performance mode again, applied and its key cleared.
-{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.quick_resume": "0", "persist.gammaos.nano.qr_prepared": "1", "persist.gammaos.nano.qr_core": "drastic", "persist.gammaos.nano.qr_rom": "/storage/1234-ABCD/ROMs/nds/Old Game.nds", "persist.gammaos.drastic.perf_restore": "powersave", "sys.boot_completed": "1"}, "files": {"/data/system/nano_qr_rom.txt": "/storage/1234-ABCD/ROMs/nds/Old Game.nds"}, "shell": {"rules": [{"match": "am start", "status": 0}]}}}
+# A Parametric EQ that halved every sound is gone: Preamp is 6 dB lower instead (NanoEqUpdate.h).
+# The host answers as Android: a Bass Threshold held only the bass and does not count for Preamp, and Widener
+# Pre-gain and Widener Limit, which were not heard, are 1.00.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.quick_resume": "0", "persist.gammaos.nano.qr_prepared": "1", "persist.gammaos.nano.qr_core": "drastic", "persist.gammaos.nano.qr_rom": "/storage/1234-ABCD/ROMs/nds/Old Game.nds", "persist.gammaos.drastic.perf_restore": "powersave", "persist.sys.spk.peq": "1", "persist.sys.spk.peq.b0": "0.50", "persist.sys.spk.lbp": "1", "persist.sys.spk.lbp.thr": "0.30", "persist.sys.spk.wide.pre": "0", "persist.sys.spk.wide.limit": "0.30", "sys.boot_completed": "1"}, "files": {"/data/system/nano_qr_rom.txt": "/storage/1234-ABCD/ROMs/nds/Old Game.nds"}, "shell": {"rules": [{"match": "am start", "status": 0}]}}}
 {"expect": {"event": {"ev": "sys", "call": "perf powersave"}}, "within_ms": 30000, "note": "the parked mode applied"}
 {"expect_persist": {"key": "persist.gammaos.performance_mode", "equals": "powersave"}, "within_ms": 5000}
 {"expect_persist": {"key": "persist.gammaos.nano.qr_prepared", "equals": "0"}, "within_ms": 5000}
+{"expect_persist": {"key": "persist.sys.gammaeq.preamp_db", "equals": "-6"}, "within_ms": 5000}
+{"expect_persist": {"key": "persist.sys.spk.wide.pre", "equals": "1.00"}, "within_ms": 5000}
+{"expect_persist": {"key": "persist.sys.spk.wide.limit", "equals": "1.00"}, "within_ms": 5000}
+{"expect_prop": {"key": "persist.sys.spk.lbp.thr", "equals": "0.30"}}
+{"expect_persist": {"key": "persist.gammaos.nano.eq_bands", "equals": "1"}, "within_ms": 5000}
 {"expect_prop": {"key": "persist.gammaos.nano.qr_core", "nonempty": false}}
 {"expect_prop": {"key": "persist.gammaos.drastic.perf_restore", "nonempty": false}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}

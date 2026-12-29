@@ -12,6 +12,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
+#include <sys/prctl.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -79,8 +80,12 @@ class PrivateBus {
                                "  <allow send_destination=\"*\" eavesdrop=\"true\"/>\n"
                                "  <allow eavesdrop=\"true\"/>\n  <allow own=\"*\"/>\n </policy>\n</busconfig>\n";
         const std::string arg = "--config-file=" + conf;
+        const pid_t parent = getpid();
         pid_ = fork();
         if (pid_ == 0) {
+            // It ends with the test, also when that crashes: it holds tests/run.sh's lock and output.
+            prctl(PR_SET_PDEATHSIG, SIGKILL);
+            if (getppid() != parent) _exit(127);
             execlp("dbus-daemon", "dbus-daemon", arg.c_str(), "--nofork", static_cast<char*>(nullptr));
             _exit(127);
         }

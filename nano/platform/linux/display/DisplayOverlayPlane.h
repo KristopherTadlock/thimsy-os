@@ -363,6 +363,9 @@ class PlaneLayer {
     // either holds, and a new hook connection is told them again.
     void setActivity(bool shown, bool gated);
     void setOpaque(bool opaque);
+    // Whether what an opaque layer shows is to stay on the screen when the game ends (the hook's `keep`,
+    // CU-ARCD-19): yes from each show of one, no once a switch closes the game for the next.
+    void keepPicture(bool keep);
 
     // ---- State (any thread) ----
     bool connected() const;
@@ -380,6 +383,7 @@ class PlaneLayer {
     struct Out;
     void linkLoop();
     void acceptLocked(std::vector<KeyWrite>* writes, std::vector<std::string>* stage);
+    void queueLineLocked(const std::string& line);
     void readLocked(int64_t now, std::vector<KeyWrite>* writes, std::vector<std::string>* stage);
     void onMessageLocked(const Msg& m, std::vector<int>& fds, int64_t now, std::vector<KeyWrite>* writes,
                          std::vector<std::string>* stage);
@@ -415,6 +419,7 @@ class PlaneLayer {
     Size layout_;
     Path path_ = Path::Unknown;
     bool shown_ = false, gated_ = false, opaque_ = false;
+    bool keeps_ = false;   // `keep on` holds: only while shown_ and opaque_
     bool beating_ = false;        // the stage has had a `heartbeat` since the last `heartbeat off`
     int64_t nextBeatMs_ = 0;
     int64_t showSentMs_ = 0, hideSentMs_ = 0;

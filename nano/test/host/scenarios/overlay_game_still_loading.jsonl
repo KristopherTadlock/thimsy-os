@@ -1,0 +1,23 @@
+# A notice or the volume bar that comes while the game has no picture yet: Linux's present() answers false
+# until the game's hook takes frames (sys.thimsy.host.overlay_no_hook stands for that). The parked overlay
+# must not note such a frame as drawn, or show the layer for it: it draws again, and the notice and the bar
+# come up with the game's picture if their time still runs.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.hud.volume": "60", "sys.thimsy.host.overlay_no_hook": "1"}, "files": {"/data/system/nano_prompt/toast.json": "{\"v\":1,\"gen\":7,\"kind\":\"toast\",\"text\":\"Battery\",\"pkg\":\"com.example.game\",\"duration_ms\":4000}"}}}
+{"expect": {"event": {"ev": "input", "op": "standby", "on": true}}, "within_ms": 30000, "note": "parked behind the game"}
+{"expect_prop": {"key": "sys.gammaos.prompt.ready", "contains": "|overlay"}, "within_ms": 10000}
+{"wait_ms": 500}
+{"set_prop": {"sys.gammaos.prompt.toast": "7"}, "note": "the notice"}
+{"expect": {"event": {"ev": "overlay", "op": "frame", "applied": false}}, "within_ms": 5000, "note": "drawn, and not taken"}
+{"expect": {"none": {"ev": "overlay", "op": "show"}}, "note": "no layer for it"}
+{"set_prop": {"sys.thimsy.host.overlay_no_hook": "0"}, "note": "the game's picture"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}, "after": {"ev": "overlay", "op": "frame", "applied": false}}, "within_ms": 5000, "note": "the notice comes up"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 10000, "note": "and ends at its own time"}
+{"set_prop": {"sys.thimsy.host.overlay_no_hook": "1"}}
+{"set_prop": {"sys.thimsy.hud.volume": "65"}, "note": "the same for a volume step"}
+{"expect": {"event": {"ev": "overlay", "op": "frame", "applied": false}, "after": {"ev": "overlay", "op": "hide"}}, "within_ms": 5000}
+{"set_prop": {"sys.thimsy.host.overlay_no_hook": "0"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}, "after": {"ev": "overlay", "op": "frame", "applied": false}}, "within_ms": 5000, "note": "the bar comes up"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 5000}
+{"expect_no_event": {"ev": "pause", "op": "pause"}, "note": "the game was never paused"}
+{"expect": {"exited": false}}
+{"quit": true}

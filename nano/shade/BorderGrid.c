@@ -102,7 +102,7 @@ void bg_view_init(bg_view* v) {
     pg_axis_lock_init(&v->x);
     pg_axis_lock_init(&v->y);
     bg_grids_init(&v->grids);
-    v->want_lines = 1;
+    v->want_lines = PG_ASKED_ALL;
 }
 
 bg_case bg_use(const bg_view* v, int custom_preset) { return custom_preset ? v->grids.custom : v->grids.crop; }
@@ -214,7 +214,7 @@ static void bg_update(bg_layer* l) {
         pg_axis_lock_init(&v->x);
         pg_axis_lock_init(&v->y);
         v->shown_x = v->shown_y = 0;
-        v->want_lines = 1;
+        v->want_lines = PG_ASKED_ALL;
     }
 }
 
@@ -265,7 +265,7 @@ static void bg_take_back(bg_layer* l) {
     bg_no_changes(l);
     pg_axis_lock_init(&v->x);
     pg_axis_lock_init(&v->y);
-    v->want_lines = 1;
+    v->want_lines = PG_ASKED_ALL;
     v->grids = bg_border_grids(&v->border, &l->buffer.region, l->buffer.image_w, l->buffer.image_h, &l->ws);
 }
 

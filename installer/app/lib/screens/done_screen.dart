@@ -56,7 +56,7 @@ class DoneScreen extends StatelessWidget {
           Notice(
             key: const ValueKey('finish-on-windows'),
             icon: Icons.desktop_windows,
-            title: l.finishOnWindows,
+            title: otherPcText(l, s.host, l.finishOnWindows),
             body:
                 '${needsWindowsText(l, s.device)}\n\n${l.finishOnWindowsBody}',
           )

@@ -1105,6 +1105,13 @@ void Router::tick(int64_t nowNs) {
         break;
     }
     chords_.tick(nowNs, &actions_);
+    if (hot_.thenDue(nowNs)) {
+        // A quit's exit is due. The session takes the old game's pid away before the stage says it is done
+        // closing: the pid read last, a switch's old game is seen as closing or gone, though the loop may
+        // not have come to the change yet.
+        hot_.setClosing(host_->get(pp::kGameClosingKey) == "1");
+        followGamePid(host_->get(pp::kGamePidKey));
+    }
     hot_.tick(nowNs, &hotOut_);
     runActions();
 }
@@ -1180,7 +1187,7 @@ void Router::goHome(bool quitSent) {
         host_->set(pp::kShowOverlayKey, "1");
     }
     // ESC and STOP in one: the profile's quit (the emulator's own quit key, then the stage's close).
-    if (p.quit) hot_.run("quit", now_, &hotOut_);
+    if (p.quit) runHotkey("quit");
 }
 
 void Router::sendGoHome() {
@@ -1304,6 +1311,23 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
     return ok;
 }
 
+void Router::runHotkey(const std::string& action) {
+    if (action == "quit") {
+        // Between a switch's two games the stage has cleared the key, and nothing is there to read the
+        // emulator's own quit key either. A launch whose first game is still to come is not that.
+        const bool between = !profilesGame_.empty() && host_->get(pp::kGamePidKey).empty() &&
+                             hot_.launch() == "stage " + host_->get(pp::kStagePidKey);
+        hot_.setClosing(between || host_->get(pp::kGameClosingKey) == "1");
+    }
+    hot_.run(action, now_, &hotOut_);
+}
+
+void Router::followGamePid(const std::string& gamePid) {
+    // The first pid of a launch, or of one that came back, takes nothing away: there was none before it.
+    if (!hotGame_.empty() && gamePid != hotGame_) hot_.gameGone(&hotOut_);
+    hotGame_ = gamePid;
+}
+
 void Router::followGame() {
     // The launch: the stage's pid, else (no stage) the game's (C-7a); a new value is another app.
     const std::string stagePid = host_->get(pp::kStagePidKey);
@@ -1342,9 +1366,7 @@ void Router::followGame() {
         if (!host_->hotkeyProfiles(host_->get(pp::kSafeModeKey) == "1", &profiles)) profiles = HotkeyProfiles();
         hot_.setProfiles(std::move(profiles));
     }
-    if (!launch.empty() && launch == hot_.launch() && !followedGame_.empty() && gamePid != followedGame_)
-        hot_.gameChanged(&hotOut_);
-    followedGame_ = gamePid;
+    followGamePid(gamePid);
     hot_.setGame(definition, launch, now_, &hotOut_);
     chords_.setOwnMenu(hot_.opensMenu(), hot_.menuButton());
     hot_.setStage(!stagePid.empty());
@@ -1407,10 +1429,10 @@ void Router::flushHotkeys() {
     }
 }
 
-std::string Router::padIdentity() {
+std::string Router::padIdentity(bool external) {
     char ids[24];
     std::snprintf(ids, sizeof ids, "%04x:%04x", static_cast<unsigned>(kVendor), static_cast<unsigned>(kPadProduct));
-    return std::string(ids) + "::" + kPadName;
+    return std::string(ids) + (external ? ":ext:" : ":builtin:") + kPadName;
 }
 
 void Router::propagateTriggerChord() {
@@ -1448,7 +1470,7 @@ void Router::runActions() {
                     for (int c : tapClients_) leases_.insert(c);
                     if (!leases_.empty()) setIntercept(true);
                     // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
-                    if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity().substr(0, 91));
+                    if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity(lastPressed_ >= 0).substr(0, 91));
                     host_->set(pp::kSummonSeqKey, std::to_string(++summonSeq_));
                     host_->set(pp::kSummonKey, std::to_string(a.summon));
                     host_->set(pp::kShowOverlayKey, "1");
@@ -1456,12 +1478,12 @@ void Router::runActions() {
                     break;
                 case ChordAction::Kind::Hotkey:
                     // The profile's action for the game that runs (overlay.md 5.2).
-                    hot_.run(a.hotkey, now_, &hotOut_);
+                    runHotkey(a.hotkey);
                     break;
                 case ChordAction::Kind::Quit:
                     // The profile's quit: exit (the stage's close, with the session's quit-game as the
                     // fallback without a stage) for most, the emulator's own quit key then exit for some.
-                    hot_.run("quit", now_, &hotOut_);
+                    runHotkey("quit");
                     break;
                 case ChordAction::Kind::Emergency:
                     // The 10 s hold: every lease dropped, so the pad goes back to the game whatever the

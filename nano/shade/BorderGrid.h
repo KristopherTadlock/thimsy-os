@@ -71,7 +71,7 @@ typedef struct {
 typedef struct {
     uint32_t generation;
     pg_axis_lock x, y;    /* the tracker's; unlocked while the detector is off */
-    int want_lines;       /* the tracker wants Pass A's raw lines */
+    int want_lines;       /* the tracker wants Pass A's raw lines: 0, or what for (pg_tracker_wants_lines) */
     tgb_plan plan;        /* the lines to read next, and whether the detector runs */
     tgb_border border;    /* valid while there is one */
     bg_grids grids;       /* its grid */

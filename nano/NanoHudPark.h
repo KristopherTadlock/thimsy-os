@@ -131,5 +131,24 @@ private:
     int64_t frameGen_ = 0;     // the banner generation that frame holds
 };
 
+// A parked frame that did not go out: OverlayLayer.h's present() answered false (Linux: the game has
+// not set its screen up yet, so its hook takes no frame, or the hook holds every buffer). What the frame
+// was for stays to be drawn, and is tried again at the parked loop's own re-poll: not at each of the
+// loop's wakes, which any property brings, and without shortening its wait.
+class Retry {
+public:
+    void failed(int64_t nowMs) { atMs_ = nowMs + kRepollMs; }
+    void clear() { atMs_ = 0; }   // something new to show: tried at once
+    // How long no frame is tried yet; 0: it may be (also after a clock that went back).
+    int64_t leftMs(int64_t nowMs) const {
+        const int64_t left = atMs_ == 0 ? 0 : atMs_ - nowMs;
+        return left > 0 && left <= kRepollMs ? left : 0;
+    }
+    bool holds(int64_t nowMs) const { return leftMs(nowMs) > 0; }
+
+private:
+    int64_t atMs_ = 0;
+};
+
 }  // namespace hudpark
 }  // namespace android

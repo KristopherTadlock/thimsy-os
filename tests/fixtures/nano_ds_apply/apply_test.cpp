@@ -13,6 +13,7 @@
 #include <thread>
 #include <vector>
 
+#include <cutils/properties.h>
 #include <gtest/gtest.h>
 
 #include "NanoDsLayout.h"
@@ -28,6 +29,7 @@ bool gLocked = false;   // the config lock was held at the last run
 std::vector<std::string> gWritten;      // what the faked step says it wrote
 std::vector<std::string> gProvisioned;  // the apps whose hotkey rules ran after it
 bool gProvisionLocked = false;          // ...while the lock was still held (they take it themselves)
+std::string gRom;       // the game the last run was for
 
 bool lockHeld() {
     const int fd = open(android::nanora::kRaConfigLock, O_RDWR | O_CLOEXEC);
@@ -62,8 +64,9 @@ Console consoleOf(const std::string& pkg, bool* known) {
     *known = pkg == kMelonPkg || pkg == kSeedlessPkg || pkg == kAzaharPkg;
     return pkg == kAzaharPkg ? Console::k3ds : Console::kDs;
 }
-Result run(const Places&) {
+Result run(const Places& p) {
     ++gRuns;
+    gRom = p.romPath;
     gLocked = lockHeld();
     Result r;
     r.ran = Ran::kWritten;
@@ -155,4 +158,19 @@ TEST(DsApply, SeedlessDsRulesFollowTheMoves) {
         for (const auto& pkg : gProvisioned) EXPECT_EQ(std::string(c.pkg), pkg);
         EXPECT_FALSE(gProvisionLocked);
     }
+}
+
+// An emulator opened beside a game (the RG DS's Control Center, the second screen): launch_game is the other
+// screen's game, whose own layout must not be used or recorded for this app.
+TEST(DsApply, AnAppOpenedBesideAGameTakesNoGame) {
+    const int fd = openLock();
+    ASSERT_GE(fd, 0);
+    property_set("sys.gammaos.nano.launch_game", "/storage/emulated/0/ROMs/nds/a.nds");
+    android::nanodsl::beforeLaunch(android::nanodsl::kSeedlessPkg);
+    EXPECT_EQ("/storage/emulated/0/ROMs/nds/a.nds", gRom);
+    android::nanodsl::beforeLaunch(android::nanodsl::kSeedlessPkg, false);
+    EXPECT_EQ("", gRom);
+    EXPECT_EQ(2, gRuns);
+    property_set("sys.gammaos.nano.launch_game", "");
+    close(fd);
 }

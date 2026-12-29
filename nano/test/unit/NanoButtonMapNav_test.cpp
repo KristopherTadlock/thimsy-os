@@ -39,6 +39,33 @@ const std::vector<std::string> kRows = {"btn-a", "btn-b", "btn-x", "btn-y", "btn
 
 }  // namespace
 
+// The RG ARC-D's own buttons on Linux: B at the bottom, A on the right. padd gives apps 304 for the bottom one and
+// Nano reads it as Back (305), so the hints name B for Close and A for OK. An external pad reads as given.
+TEST(ButtonMapNavNames, TheHintsFollowThePrintNanoReads) {
+    using namespace android::bmap;
+    const auto printed = [](int code) -> std::string {
+        return code == 304 ? "B" : code == 305 ? "A" : code == 307 ? "X" : code == 308 ? "Y" : "";
+    };
+    android::nanoslots::Slots slots;
+    slots.ok = true;
+    android::nanoslots::Member own, xbox;
+    own.id = 0; own.player = 1; own.builtin = true;
+    own.vid = 0x5448; own.pid = 0x0001; own.name = "Thimsy Gamepad";
+    xbox.id = 7; xbox.player = 1;
+    xbox.vid = 0x045e; xbox.pid = 0x0b13; xbox.name = "Xbox Wireless Controller";
+    slots.members = {own, xbox};
+    const GamepadState gp;
+    const PadModel arc = padModelForPadd(paddPlayerOne(), slots, {}, gp, slotMemberByTag(slots, 1, 1), printed);
+    EXPECT_EQ("B", arc.labelOf(navNamesFor(arc).back));
+    EXPECT_EQ("A", arc.labelOf(navNamesFor(arc).ok));
+    EXPECT_EQ("Y", arc.labelOf(navNamesFor(arc).toggle));
+    EXPECT_EQ("X", arc.labelOf(navNamesFor(arc).edit));
+    EXPECT_EQ(Phys::East, navConfigFor(arc).back);   // the keys: as the codes Nano reads map on this model
+    const PadModel ext = padModelForPadd(paddPlayerOne(), slots, {}, gp, slotMemberByTag(slots, 1, 2), printed);
+    EXPECT_EQ("B", ext.labelOf(navNamesFor(ext).back));
+    EXPECT_EQ("A", ext.labelOf(navNamesFor(ext).ok));
+}
+
 // Down still held as the box opens: the box stays on No, and OK resets nothing.
 TEST(ButtonMapNavDrop, TheResetBoxStaysOnNo) {
     Editor e;

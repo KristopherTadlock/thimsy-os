@@ -25,8 +25,8 @@ APKS=(
 # RetroArch cores and their assets have no stable releases; this takes the
 # buildbot's nightlies, the same files RetroArch's online updater uses, pinned
 # in retroarch-cores.lock by scripts/refresh_cores.sh. REFRESH_CORES=1 runs it
-# first, to take the current ones; ALLOW_BUNDLED_CORES=1 lets a core that can't
-# be downloaded as locked keep the base image's copy.
+# first, to take the current ones; ALLOW_BUNDLED_CORES=1 lets a core, or the
+# cores' info files, that can't be downloaded as locked keep the base image's copy.
 LOCK="$MODS/retroarch-cores.lock"
 # The same nightlies as a Thimsy image shipped them, unpacked: file, the locked zip's sha256, and
 # the unpacked file's own. The buildbot drops a nightly once it builds the next, so a machine
@@ -177,21 +177,27 @@ if grep -qE '^input_descriptor_label_show *= *"?false' "$ra_cfg" 2>/dev/null; th
   exit 1
 fi
 
+core_info="updated RetroArch core info"
 if shipped_copy info.zip "$work/info.tar"; then
   mkdir -p "$work/tree/$RA_DATA/info"
   tar -xf "$work/info.tar" --no-same-owner -C "$work/tree/$RA_DATA/info"
-else
-  fetch_locked info.zip "$work/info.zip"
+elif fetch_locked info.zip "$work/info.zip"; then
   unzip -oq "$work/info.zip" -d "$work/tree/$RA_DATA/info"
+elif [[ "${ALLOW_BUNDLED_CORES:-}" == 1 && -n "$(find "$work/tree/$RA_DATA/info" -name '*.info' -print -quit)" ]]; then
+  echo "WARNING: kept the base's RetroArch core info (download failed)" >&2
+  core_info="kept the base's RetroArch core info"
+else
+  echo "failed to get RetroArch's core info (ALLOW_BUNDLED_CORES=1 keeps the base's copy)" >&2
+  exit 1
 fi
 # The PPSSPP core's assets are only kept, refreshed, when that core ships.
 rm -rf "$work/tree/sdcard/RetroArch/system/PPSSPP"
 if [[ -f "$cores_dir/ppsspp_libretro_android.so" ]]; then
   fetch_locked PPSSPP.zip "$work/ppsspp.zip"
   unzip -oq "$work/ppsspp.zip" -d "$work/tree/sdcard/RetroArch/system"
-  echo "updated RetroArch core info and PPSSPP core assets"
+  echo "$core_info and updated the PPSSPP core's assets"
 else
-  echo "updated RetroArch core info; removed the PPSSPP core's assets (core not shipped)"
+  echo "$core_info; removed the PPSSPP core's assets (core not shipped)"
 fi
 
 # RetroArch's ScummVM core isn't shipped. On the 1.4.4 base its settings list

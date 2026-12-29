@@ -264,5 +264,45 @@ inline constexpr ActionKey kActionKeys[] = {
     {21,"Y"}, {44,"Z"},
 };
 
+// The other keys thimsy-padd can tap: its hotkey profiles' (core/HotkeyRouter.cpp's kKeyNames) that the
+// list above has not. A keyboard's press gives them in the editor's "press to set". padd's
+// button_actions_test holds the two lists together to exactly what padd taps (ButtonActions::tapKeys).
+inline constexpr int kMoreTapKeys[] = {
+    29, 97, 42, 54, 56, 100, 125, 126,           // Ctrl, Shift, Alt and Meta, left and right
+    12, 13, 26, 27, 43, 39, 40, 41, 51, 52, 53,  // - = [ ] \ ; ' ` , . /
+    99, 70,                                      // SysRq, Scroll Lock
+};
+inline bool isTapKey(int code) {
+    for (const ActionKey& k : kActionKeys)
+        if (k.code == code) return true;
+    for (int k : kMoreTapKeys)
+        if (k == code) return true;
+    return false;
+}
+
+// A gamepad's button: BTN_JOYSTICK to BTN_THUMBR (every pad's own are in there), or one of the extra
+// buttons (BTN_TRIGGER_HAPPY1 to 40). Not a key, a mouse's button or a pen's.
+inline bool isPadButton(int code) { return (code >= 0x120 && code <= 0x13e) || (code >= 0x2c0 && code <= 0x2e7); }
+
+// What the editor's "press a button" screen does with a press where thimsy-padd carries out the rules.
+enum class Capture {
+    Take,    // the button or key is stored
+    Refuse,  // it could never work: the screen says so and waits for another
+    Leave,   // the screen closes and nothing is stored
+};
+// The button to map. padd's rules see the gamepad's buttons only: a volume button, a keyboard's key or a
+// mouse's button would be listed and never fire. The function button is never a rule's either
+// (ButtonActions::keys). That one, Power, Back and Escape close the screen, so that it holds up neither
+// the Quick Menu nor somebody whose device has no Select in reach.
+inline Capture captureSource(int code, bool functionButton) {
+    constexpr int kEsc = 1, kPower = 116, kBack = 158, kMode = 0x13c;
+    if (functionButton || code == kMode || code == kPower || code == kBack || code == kEsc) return Capture::Leave;
+    return isPadButton(code) ? Capture::Take : Capture::Refuse;
+}
+// The button or key an action taps: a gamepad's button (Guide too), or a key Thimsy Keys carries.
+inline Capture captureTarget(int code) {
+    return isPadButton(code) || isTapKey(code) ? Capture::Take : Capture::Refuse;
+}
+
 }  // namespace padactions
 }  // namespace android

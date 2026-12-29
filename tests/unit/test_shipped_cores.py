@@ -1,5 +1,6 @@
 """The RetroArch cores taken from a Thimsy image when the buildbot no longer has the locked nightlies
-(scripts/shipped_cores.sh, shipped_copy in mods/10-update-emulators.sh)."""
+(scripts/shipped_cores.sh, shipped_copy in mods/10-update-emulators.sh), and the base's core info kept
+under ALLOW_BUNDLED_CORES=1 where there is neither."""
 import hashlib
 import os
 import shutil
@@ -121,6 +122,42 @@ class ShippedCores(unittest.TestCase):
         self.assertEqual(r.returncode, 1)
         self.assertIn(self.core, r.stderr)
         self.assertIsNone(self.copy(self.core + ".zip"))
+
+
+class CoreInfo(unittest.TestCase):
+    """The mod's own lines for info.zip, with the locked file gone from the buildbot and no shipped copy."""
+
+    def info(self, base_files, **env):
+        mod = util.slurp(f"{util.MODS}/10-update-emulators.sh", text=True)
+        functions = mod[mod.index("fetch_locked() {"):mod.index("\nupdated=0\n")]
+        step = mod[mod.index('core_info="'):mod.index("# The PPSSPP core's assets are only kept")]
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        folder = f"{tmp}/work/tree/{RA}/info"
+        os.makedirs(folder)
+        for name in base_files:
+            with open(f"{folder}/{name}", "w") as f:
+                f.write("the base's")
+        with open(f"{tmp}/lock", "w") as f:
+            f.write("info.zip  %s  https://x/info.zip\n" % ("a" * 64))
+        script = (f'source "{util.SCRIPTS}/modlib.sh"\n{functions}\nbuildbot_get() {{ echo newer >"$2"; }}\n{step}\n'
+                  'echo "$core_info"')
+        full = {k: v for k, v in os.environ.items() if k != "ALLOW_BUNDLED_CORES"}
+        full.update(env, LOCK=f"{tmp}/lock", SHIPPED=f"{tmp}/none", CACHE=f"{tmp}/cache", RA_DATA=RA,
+                    work=f"{tmp}/work")
+        return subprocess.run(["bash", "-euo", "pipefail", "-c", script], env=full, capture_output=True, text=True)
+
+    def test_the_base_info_is_kept_only_when_asked_for(self):
+        r = self.info(["mgba_libretro.info"])
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("ALLOW_BUNDLED_CORES=1 keeps the base's copy", r.stderr)
+        r = self.info(["mgba_libretro.info"], ALLOW_BUNDLED_CORES="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("WARNING: kept the base's RetroArch core info", r.stderr)
+        self.assertEqual(r.stdout.splitlines()[-1], "kept the base's RetroArch core info")
+
+    def test_a_base_without_info_files_still_stops(self):
+        self.assertEqual(self.info([], ALLOW_BUNDLED_CORES="1").returncode, 1)
 
 
 class ShippedLock(unittest.TestCase):

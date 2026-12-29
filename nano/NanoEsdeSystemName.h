@@ -32,6 +32,16 @@ bool esdeKnownSystem(const std::string& n);
 // The ES-DE full name of an ES-DE system name, "" when unknown.
 std::string esdeSystemFullName(const std::string& esdeName);
 
+// The first system's name in the name nano_makeUniqueSystem gives a second system of a platform that is
+// listed already ("psx_2", up to "psx_9": "psx"); "" for any other name. The number alone says little: ask
+// for it only when the whole name is no system. "ps_2" is a PlayStation 2 folder; Nano calls none that.
+inline std::string secondSystemOf(const std::string& name) {
+    const size_t n = name.size();
+    if (n < 3 || name[n - 2] != '_' || name[n - 1] < '2' || name[n - 1] > '9') return std::string();
+    const std::string first = name.substr(0, n - 2);
+    return first == "ps" || first == "PS" ? std::string() : first;
+}
+
 // The ES-DE system name of a ROM folder (or, without one, a short name): the name when ES-DE knows
 // it, else its lowercase, else the ES-DE system a MinUI-style folder name means (PS, MD, GG), else
 // the name as it is. Names the gamelists/ and downloaded_media/ folders.
@@ -42,6 +52,11 @@ std::string esdeCanonSystemName(const std::string& romDir, const std::string& sh
 // platform id as its folder ("coleco", "3ds", "tgcd").
 std::string esdePlatformSystemName(const std::string& romDir, const std::string& shortname);
 
+// The ES-DE system whose games and commands a Nano system has: esdePlatformSystemName, or for a second
+// system of a platform ("psx_2") the first's. Never for its folders under gamelists/ and
+// downloaded_media/, nor to tell two systems apart (nanosys::sameSystem).
+std::string esdePlayedSystemName(const std::string& romDir, const std::string& shortname);
+
 // The emulator catalog's platform id (ps3xmb uniqueId) for a system name the catalog calls
 // otherwise: "wonderswan" -> "ws", "mastersystem" and "sms" -> "master", "pcengine" -> "tg16", ...
 // Case is ignored; "" when the name has no such alias (it may still be a platform id itself).
@@ -51,9 +66,14 @@ std::string emuCatalogAlias(const std::string& name);
 // plays the catalog platform uid: the same name, case aside, or its emuCatalogAlias.
 bool emuCatalogPlatformOf(const std::string& name, const std::string& uid);
 
-// The system a theme draws a Nano system as (${system.theme}): esdePlatformSystemName, or, for a
-// catalog platform of games for another console (WiiWare, MSU-MD), that console's.
+// A Nano system's own name in the theme engine: esdePlatformSystemName, or, for a catalog platform of
+// games for another console (WiiWare, MSU-MD), that console's. A second system of a platform keeps its
+// own ("psx_2"): its games' media is looked up under it, and it shows its own name.
 std::string esdeThemeSystemName(const std::string& romDir, const std::string& shortname);
+
+// The system a theme draws a Nano system as (${system.theme}): esdeThemeSystemName, or for a second
+// system of a platform the first's, so "psx_2" has PlayStation's logo and art.
+std::string esdeArtSystemName(const std::string& romDir, const std::string& shortname);
 
 // One of ES-DE's commands for a system (es_systems.xml <command>).
 struct EsdeCommand {

@@ -195,7 +195,9 @@ std::vector<std::string> sharesInMountInfo(const std::string& mountinfo);
 // Whether the device has a network, from /proc/net/route (IPv4: a route that is up, through an
 // interface other than lo) and /proc/net/if_inet6 (IPv6: an address of global scope on such an
 // interface). operstate gives an interface's /sys/class/net/<if>/operstate ("" when unknown); an
-// interface that is "down" or "lowerlayerdown" does not count. Unknown when neither file was read.
+// interface that is "down" or "lowerlayerdown" does not count. Nor does the route of USB Debugging's
+// own link (UsbGadget.h kDebugAddress): it is there while a computer is on the cable, and leads to
+// that computer only. A phone or an adapter on USB counts. Unknown when neither file was read.
 enum class NetState { Down, Up, Unknown };
 NetState networkFrom(const std::string* route, const std::string* inet6,
                      const std::function<std::string(const std::string& iface)>& operstate);

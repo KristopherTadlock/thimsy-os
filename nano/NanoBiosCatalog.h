@@ -141,6 +141,8 @@ const char* needNothingLine();
 
 // The recommended region for a language and region code ("en", "GB"): Japan, Europe or USA.
 Region regionForLocale(const std::string& lang, const std::string& region);
+// The same for a whole locale as persist.sys.locale holds it ("en-GB", "zh-Hant-TW", "en-GB-u-mu-celsius").
+Region regionForLocaleTag(const std::string& locale);
 
 // The emulator app a slot kind belongs to, and its name for reports.
 const char* slotPackage(int kind);

@@ -702,9 +702,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
         if (core.empty() && handshake.keys[std::string(kKeyPrefix) + "launch_app"] == kRetroarchPackage)
             core = getProp((std::string(kKeyPrefix) + "launch_game_core").c_str());
         // What the session calls it if it does not start: Nano's rule, not the session's (MIT; I5).
-        const std::string prefix = kKeyPrefix;
-        property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(handshake.keys[prefix + "launch_app"],
-                                                                       handshake.keys[prefix + "launch_game"])
+        property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(fullValue("launch_app"), fullValue("launch_game"))
                                              ? "game" : "app");
         const nanoplat::LaunchRequest request = requestFor(handshake);
         std::string why;
@@ -1100,9 +1098,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // A launch refused here ends Nano's menu like any other, and the home that starts next has nothing to
     // say it with: the session, which can write Nano's notices as root, leaves the launch_failed one.
     void reportNotStarted() {
-        const std::string prefix = kKeyPrefix;
-        property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(getProp((prefix + "launch_app").c_str()),
-                                                                       getProp((prefix + "launch_game").c_str()))
+        property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(fullValue("launch_app"), fullValue("launch_game"))
                                              ? "game" : "app");
         const std::string verb = std::string(kLaunchVerb) + ":failed";
         if (options_.sessionRequest) options_.sessionRequest(verb);
@@ -1139,6 +1135,15 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // holds what the launch asked for is another's. Outside mu_, as an observer may run.
     static void takePlanName(const char* key, const std::string& asked, const std::string& name) {
         if (!asked.empty() && asked != name && getProp(key) == asked) property_set(key, name.c_str());
+    }
+
+    // A handshake key's value now, whole where the store refused the path commit() wrote.
+    std::string fullValue(const char* name) const {
+        const std::string prop = std::string(kKeyPrefix) + name;
+        const std::string stored = getProp(prop.c_str());
+        std::lock_guard<std::mutex> lock(mu_);
+        auto it = written_.find(prop);
+        return it != written_.end() && it->second.stored == stored ? it->second.full : stored;
     }
 
     void note(const char* name, const std::string& full) {

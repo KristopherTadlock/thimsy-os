@@ -61,13 +61,13 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
 | Code | Name | When |
 |---|---|---|
 | 21 | `unreachable` | The name does not resolve, nothing answers, or the connection times out |
-| 22 | `signin` | HTTP 401, FTP 530 |
+| 22 | `signin` | HTTP 401 (but see 27 and 28), FTP 530 |
 | 23 | `notfound` | HTTP 404, 409 or 410; FTP cannot enter the folder; the path is a file |
 | 24 | `denied` | HTTP 403 |
 | 25 | `certificate` | The certificate is self-signed or for another name (and Allow Self-Signed is off) |
 | 26 | `tls` | The TLS connection cannot be set up (no HTTPS on that port, AUTH TLS refused) |
-| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP |
-| 28 | `failed` | Anything else |
+| 27 | `protocol` | Something answered, but not as WebDAV (no 207 Multi-Status to PROPFIND, 405, 400) or FTP. Also a 401 behind a redirect to another scheme or port: curl leaves the sign-in out there, and Nano's text for this error names the port and the encryption setting. And an untrusted certificate behind one from http to https |
+| 28 | `failed` | Anything else. Also a 401 behind a redirect that changes only the host: the sign-in is left out there too, and Nano's text for this error names the server address |
 
 ## What the mount does
 
@@ -109,8 +109,11 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   until a send has worked). No try begins later than that, but each has its own limits (10 s to
   connect, 30 s without a byte), and nothing else on the share is answered meanwhile: about half a
   minute from the close on when the server is off, about a minute and a half when it stops in the
-  middle of each try. Past 16 MiB a spool file leaves 128 MiB of the partition free: what does not
-  fit is refused (ENOSPC), before it is fetched. A file one of whose writes was refused is not sent, and
+  middle of each try. Once a WebDAV upload is out whole, the server has a second more for each 16 MiB
+  to answer (4 GiB: 286 s), as a proxy may hand the file on only then, or the server move it to
+  another disk. A server switched off in that time is noticed after about a minute, by TCP's own
+  probes, if the last bytes had arrived. Past 16 MiB a spool file leaves 128 MiB of the partition
+  free: what does not fit is refused (ENOSPC), before it is fetched. A file one of whose writes was refused is not sent, and
   close gives the error again: the server keeps the old one. A new file is visible in the mount from its
   creation; opening a file that another handle is still writing first sends what that handle has. A
   temporary file renamed over the old one (how ES-DE and Nano save) replaces it; what was still open
@@ -158,7 +161,9 @@ UBSan. Where libcurl's and libfuse3's headers are installed it also builds the p
 requests themselves (`Curl.cpp`, `DavBackend.cpp`, `FtpBackend.cpp`) against Apache's mod_dav and
 ProFTPD, with and without MLSD, which the test starts on 127.0.0.1 and stops (Ubuntu's `apache2-bin`
 and `proftpd-core`; without them it is skipped, on GitHub it fails), and against a small server of its
-own for what those two never answer (a proxy that rewrites paths, a DELETE done in part). The mount itself
+own for what those two never answer (a proxy that rewrites paths, a DELETE done in part, a long silence
+after an upload, a Digest sign-in). The redirects between http and https need the `openssl` program too, for a
+certificate. The mount itself
 (`FuseGlue.cpp`, `main.cpp`) needs a device. `tests/run.sh cxx` runs all of it. The session's side is
 tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
 `WebdavShareRefused`, `WebdavShareStillReaching`, `WebdavWithoutTheClient`, with a script standing in for this program).

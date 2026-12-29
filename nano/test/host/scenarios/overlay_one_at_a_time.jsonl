@@ -1,0 +1,32 @@
+# One overlay at a time over a game (HOTKEYS.md, NanoOverlayGate.h) for the function button's chords as
+# Linux gives them, summon records on the menu feed: function + Start over the Quick Menu opens nothing,
+# so one Back closes the Quick Menu (Applications on top of it would take that Back and leave the menu
+# up); over Applications the same chord closes it, and the function button opens nothing.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
+{"expect": {"event": {"ev": "input", "op": "standby", "on": true}}, "within_ms": 10000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}, "note": "the function button, as padd writes it"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.drop_input", "equals": "1"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"feed": [{"summon": 2}], "note": "function + Start"}
+{"wait_ms": 1000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}, "within_ms": 10000}
+{"feed": [{"press": "B"}], "note": "one Back"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "resume_target", "package": "com.retroarch.aarch64"}, "after": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "2", "sys.gammaos.nano.show_overlay": "1"}, "note": "function + Start over the game: Applications"}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true}, "after": {"ev": "overlay", "op": "hide", "applied": true}}, "within_ms": 10000}
+{"expect_prop": {"key": "sys.gammaos.nano.drop_input", "equals": "1"}, "within_ms": 10000}
+{"wait_ms": 1000}
+{"feed": [{"summon": 1}], "note": "the function button: nothing"}
+{"wait_ms": 1000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}, "within_ms": 10000}
+{"feed": [{"summon": 2}], "note": "its own chord closes it"}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "resume_target", "package": "com.retroarch.aarch64"}, "after": {"ev": "pause", "op": "pause"}}, "within_ms": 5000}
+{"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 10000}
+{"expect": {"exited": false}}
+{"quit": true}

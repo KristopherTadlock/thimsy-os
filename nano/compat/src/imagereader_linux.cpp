@@ -85,6 +85,7 @@ class ReaderSink : public nm::VideoSink {
     }
 
     void useMemoryFrames() override {}   // frames always reach the image reader in memory
+    void setRotation(int /*degrees*/) override {}
 
     void discardPending() override {
         std::lock_guard<std::mutex> l(mu_);

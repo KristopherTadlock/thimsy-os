@@ -472,7 +472,13 @@ void NanoMenu::nsOpenRemoveConfirm() {
 void NanoMenu::nsRemoveShare() {
     if (mNsEditSlot < 1) return;
     ALOGI("shares: removing slot %d", mNsEditSlot);
-    nanoshare::deleteShare(mNsEditSlot);
+    if (!nanoshare::deleteShare(mNsEditSlot)) {
+        // Still there, so the editor stays, with what is left of it (it may be switched off by now).
+        feInfoDialog(trDyn("Cannot Save"), trDyn("The share settings could not be saved."));
+        mPs3DlgKeepOpen = true;   // the confirm dialog that called this is closing: the message stays up
+        nsRefreshStackLevels();
+        return;
+    }
     mNsEditSlot = 0; mNsEditIsNew = false;
     // Leave the editor, then refresh the list underneath it.
     if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == NS_EDITOR) mPs3Stack.pop_back();

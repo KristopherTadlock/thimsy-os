@@ -261,6 +261,54 @@ TEST(WriteBuffer, AStarvedCardAtFourGrows) {
     EXPECT_EQ(c.applied(), at);
 }
 
+TEST(WriteBuffer, ACardInAStallIsGivenNoMoreData) {
+    // A copy to a nearly full card at 8 MB/s; then the card completes nothing for 3 s with its writes in
+    // flight, 5.4 counts no io_ticks for it, and the copy keeps the buffer full. The cap may take the one
+    // step a single empty look allows, not climb to 64 MB with a game's save waiting behind all of it.
+    writebuf::Controller c;
+    Disk card(5, writebuf::Kind::Removable);
+    c.look({card.look()}, 0, 0);
+    int64_t t = 1000;
+    card.run(8 * kMiB, 1000, 4);
+    c.look({card.look()}, 4 * kMiB, t);
+    while (t < 6000) {
+        card.run(800 * 1024, 100, 4);
+        c.look({card.look()}, c.applied(), t += 100);
+    }
+    const int64_t before = c.applied();
+    EXPECT_LE(before, 8 * kMiB);
+    while (t < 9000) {
+        card.run(0, 0, 4);
+        c.look({card.look()}, c.applied(), t += 100);
+        EXPECT_TRUE(c.device(5)->written(t)) << t;
+        EXPECT_LE(c.applied(), before + writebuf::kStep) << t;
+    }
+    // It goes on, now waiting for data: it grows again at once.
+    const int64_t stalled = c.applied();
+    card.run(kMiB / 2, 40, 1);
+    c.look({card.look()}, c.applied(), t += 100);
+    EXPECT_EQ(c.applied(), stalled + writebuf::kStep);
+}
+
+TEST(WriteBuffer, ASlowCardWithAnEmptyLookNowAndThenGrowsAtEveryLook) {
+    // A healthy card the small cap starves, writing in large requests: every other look sees none complete.
+    // It gets its 4 MB at each look all the same, so it is at 20 MB as soon as one that completes at every look.
+    writebuf::Controller c;
+    Disk card(5, writebuf::Kind::Removable);
+    c.look({card.look()}, 0, 0);
+    card.run(30 * kMiB, 1000, 1);
+    c.look({card.look()}, 24 * kMiB, 1000);
+    ASSERT_EQ(c.applied(), 4 * kMiB);
+    int64_t t = 1000;
+    bool empty = false;
+    for (int64_t want = 8 * kMiB; want <= 20 * kMiB; want += 4 * kMiB) {
+        card.run(empty ? 0 : kMiB, empty ? 0 : 40, 1);
+        empty = !empty;
+        c.look({card.look()}, c.applied(), t += 100);
+        EXPECT_EQ(c.applied(), want) << t;
+    }
+}
+
 TEST(WriteBuffer, InternalStorageStartsAt32AndStays32To64) {
     // A 4 GiB fill from RAM to UFS: it starts at 32 MB, and half a second of ~240 MB/s is far over
     // 32, so the shrink never bites; it stays within 32..64 MB the whole time.

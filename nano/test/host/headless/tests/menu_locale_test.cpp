@@ -115,6 +115,16 @@ TEST_F(MenuLocaleTest, AnotherLanguageIsStoredWithItsRegion) {
     EXPECT_TRUE(stored("zh-TW"));
 }
 
+// The font's face is chosen by it (NanoCjkFace.h): the two Chinese ones are told apart.
+TEST_F(MenuLocaleTest, TheCodeIsTheTranslationFiles) {
+    startWith("zh-Hant-HK");
+    EXPECT_STREQ(nanoLocaleCode(), "zh-tw");
+    nanoSetLocale(LOCALE_ZH_CN);
+    EXPECT_STREQ(nanoLocaleCode(), "zh-cn");
+    nanoSetLocale(LOCALE_JA);
+    EXPECT_STREQ(nanoLocaleCode(), "ja");
+}
+
 TEST_F(MenuLocaleTest, ALanguageThatCannotBeStoredIsTold) {
     startWith("en-US");
     shell::setRules({}, 1);

@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
+#include <iterator>
 
 #include "thimsy/padd_protocol.h"
 
@@ -42,6 +43,9 @@ Held heldBy(uint16_t key) {
     }
 }
 constexpr uint16_t kBoostKey = BTN_WEST;  // the left face button
+
+// Held together they open RetroArch's menu, which reads them from the pad (gammapad: TriggerGate.h kMenuButtons).
+constexpr uint16_t kMenuButtons[] = {BTN_TL, BTN_TR, BTN_START, BTN_SELECT};
 
 void send(const Held& h, int32_t value, std::vector<OutEvent>* out) {
     out->push_back(OutEvent{h.dev, EV_KEY, h.code, value});
@@ -92,6 +96,12 @@ bool MouseMode::pushed(uint16_t x, uint16_t y, double deadZone) const {
 
 bool MouseMode::down(uint16_t key) const { return held_.count(key) > 0 && suppressed_.count(key) == 0; }
 
+bool MouseMode::lastOfFour(uint16_t key) const {
+    const auto isHeld = [this](uint16_t k) { return held_.count(k) > 0; };
+    return std::find(std::begin(kMenuButtons), std::end(kMenuButtons), key) != std::end(kMenuButtons) &&
+           std::all_of(std::begin(kMenuButtons), std::end(kMenuButtons), isHeld);
+}
+
 int MouseMode::dpad(uint16_t hat, uint16_t less, uint16_t more) const {
     const double h = stickPart(hat);
     const int v = (h > 0 ? 1 : h < 0 ? -1 : 0) + (down(more) ? 1 : 0) - (down(less) ? 1 : 0);
@@ -128,8 +138,12 @@ void MouseMode::setActive(bool on, int64_t nowNs, std::vector<OutEvent>* out) {
     }
     for (uint16_t k : pressed_) send(heldBy(k), 0, out);
     pressed_.clear();
-    // The game never saw these pressed: their releases are dropped. The axes are the game's again.
-    for (uint16_t k : held_) suppressed_.insert(k);
+    // The game never saw these pressed (but for the four it was given): their releases are dropped. The axes are
+    // the game's again.
+    for (uint16_t k : held_) {
+        if (given_.count(k) == 0) suppressed_.insert(k);
+    }
+    given_.clear();
     for (auto& a : axes_) {
         if (a.second.value == a.second.rest) continue;
         out->push_back(OutEvent{Dev::Pad, EV_ABS, a.first, a.second.value});
@@ -180,9 +194,17 @@ void MouseMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
                 held_.insert(e.code);
                 const Held h = heldBy(e.code);
                 if (active_ && h.code != 0 && pressed_.insert(e.code).second) send(h, 1, &made);
+                if (active_ && lastOfFour(e.code)) {
+                    for (uint16_t k : kMenuButtons) {
+                        suppressed_.erase(k);
+                        if (given_.insert(k).second && k != e.code) kept.push_back(OutEvent{Dev::Pad, EV_KEY, k, 1});
+                    }
+                    pass = true;
+                }
             } else if (e.value == 0) {
                 held_.erase(e.code);
                 if (suppressed_.erase(e.code)) pass = false;
+                if (given_.erase(e.code)) pass = true;
                 if (pressed_.erase(e.code)) send(heldBy(e.code), 0, &made);
             }
         } else if (e.type == EV_ABS) {

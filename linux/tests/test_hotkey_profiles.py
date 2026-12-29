@@ -300,7 +300,7 @@ class ShippedProfiles(unittest.TestCase):
 
     def _player_rules(self, name):
         rules = [r for r in self.profiles[name].get("provision", []) if r.get("mode") == "onceIfDefault"
-                 and not {RA_MENU_COMBO, "builtin_imageviewer_enable"} & set(r.get("values", {}))]
+                 and RA_MENU_COMBO not in r.get("values", {})]
         for r in rules:
             self.assertIs(r["always"], True)     # with Universal Hotkeys off too
             self.assertNotIn("requires", r)
@@ -343,7 +343,7 @@ class ShippedProfiles(unittest.TestCase):
         self.assertFalse([k for k in rule["values"] if "joypad_index" in k])   # RetroArch's own, per run
         # Android's rule on the same keys: the same values but player 1's name and the 8 ports.
         android, = [r for r in json.loads((BASE / "retroarch.json").read_text(encoding="utf-8"))["provision"]
-                    if r.get("mode") == "onceIfDefault" and "builtin_imageviewer_enable" not in r["values"]]
+                    if r.get("mode") == "onceIfDefault"]
         for k, v in android["values"].items():
             if k in ("input_player1_reserved_device", "input_max_users", "android_input_disconnect_workaround"):
                 continue

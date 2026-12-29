@@ -32,6 +32,7 @@
 #define PROBE_MAX 32
 #define RETRY_SOLO_NS (100LL * 1000 * 1000)
 #define RETRY_SETS_NS (1000LL * 1000 * 1000)
+#define KEEP_TRIES 20 /* 2 s of RETRY_SOLO_NS */
 #define NANO_ANSWER_NS (3LL * 1000 * 1000 * 1000) /* its GPU starts with the first menu */
 
 static int s_live; /* atomic: tp_menu_busy */
@@ -154,7 +155,7 @@ static void free_buf(int idx) {
     tp_menu_quad_drop_locked(idx);
     if (fd_ok()) {
         if (b->fb_opaque && b->fb_opaque != b->fb_id && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, b->fb_opaque);
-        if (b->fb_id && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, b->fb_id);
+        if (b->fb_id && b->given == TP_FB_OWN && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, b->fb_id);
         if (b->handle && b->dumb) {
             struct drm_mode_destroy_dumb dd;
             memset(&dd, 0, sizeof(dd));
@@ -178,12 +179,39 @@ static void drop_set(int first) {
     tp_menu_set_dropped(M, first);
 }
 
+/* A framebuffer in format on b's memory. 0, or libdrm's error with *id 0. */
+static int add_fb(const tp_menu_buf* b, uint32_t format, uint32_t* id) {
+    const uint32_t handles[4] = {b->handle, 0, 0, 0}, pitches[4] = {b->pitch, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
+    const uint64_t mods[4] = {b->modifier, 0, 0, 0};
+    int r = -ENOSYS;
+    if (b->modifier != DRM_FORMAT_MOD_LINEAR) {
+        if (tp_real.drmModeAddFB2WithModifiers)
+            r = tp_real.drmModeAddFB2WithModifiers(tp_g.drm_fd, b->w, b->h, format, handles, pitches, offsets, mods, id,
+                                                   DRM_MODE_FB_MODIFIERS);
+    } else if (tp_real.drmModeAddFB2) {
+        r = tp_real.drmModeAddFB2(tp_g.drm_fd, b->w, b->h, format, handles, pitches, offsets, id, 0);
+    }
+    if (r != 0) *id = 0;
+    return r;
+}
+
+/* Buffer idx can be named in a commit: its framebuffer, made again where the last one was given up. */
+static int ensure_fb(int idx) {
+    tp_menu_buf* b = &MK->bufs[idx];
+    uint32_t id = 0;
+    if (b->fb_id == 0) return 0;
+    if (b->given != TP_FB_GONE) return 1;
+    if (add_fb(b, b->format, &id) != 0) return 0;
+    b->fb_id = id;
+    b->given = TP_FB_OWN;
+    return 1;
+}
+
 /* A linear 32-bit dumb buffer of w x h on the game's fd (overlay.md 2A.3: needs no master), with a
  * framebuffer in format: the overlay's ARGB8888, or the CPU menu's XBGR8888 (its RGBX bytes). */
 static int make_dumb(int idx, uint32_t w, uint32_t h, uint32_t format) {
     tp_menu_buf* b = &MK->bufs[idx];
     struct drm_mode_create_dumb cd;
-    uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
     free_buf(idx);
     memset(&cd, 0, sizeof(cd));
     cd.width = w;
@@ -197,11 +225,7 @@ static int make_dumb(int idx, uint32_t w, uint32_t h, uint32_t format) {
     b->pitch = cd.pitch;
     b->format = format;
     b->modifier = DRM_FORMAT_MOD_LINEAR;
-    handles[0] = cd.handle;
-    pitches[0] = cd.pitch;
-    if (tp_real.drmModeAddFB2 == NULL ||
-        tp_real.drmModeAddFB2(tp_g.drm_fd, w, h, format, handles, pitches, offsets, &b->fb_id, 0) != 0) {
-        b->fb_id = 0;
+    if (add_fb(b, format, &b->fb_id) != 0) {
         free_buf(idx);
         return 0;
     }
@@ -212,27 +236,13 @@ static int make_dumb(int idx, uint32_t w, uint32_t h, uint32_t format) {
  * menu's XBGR8888 has no alpha: its own framebuffer is the opaque one. */
 static int ensure_opaque(int idx) {
     tp_menu_buf* b = &MK->bufs[idx];
-    uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
-    uint64_t mods[4] = {0, 0, 0, 0};
-    int r;
     if (b->fb_opaque) return 1;
     if (b->handle == 0) return 0;
     if (b->format != DRM_FORMAT_ARGB8888 && b->modifier == DRM_FORMAT_MOD_LINEAR) {
         b->fb_opaque = b->fb_id;
         return b->fb_opaque != 0;
     }
-    handles[0] = b->handle;
-    pitches[0] = b->pitch;
-    mods[0] = b->modifier;
-    if (b->modifier != DRM_FORMAT_MOD_LINEAR && tp_real.drmModeAddFB2WithModifiers)
-        r = tp_real.drmModeAddFB2WithModifiers(tp_g.drm_fd, b->w, b->h, DRM_FORMAT_XRGB8888, handles, pitches, offsets,
-                                               mods, &b->fb_opaque, DRM_MODE_FB_MODIFIERS);
-    else if (tp_real.drmModeAddFB2)
-        r = tp_real.drmModeAddFB2(tp_g.drm_fd, b->w, b->h, DRM_FORMAT_XRGB8888, handles, pitches, offsets, &b->fb_opaque, 0);
-    else
-        r = -ENOSYS;
-    if (r != 0) b->fb_opaque = 0;
-    return b->fb_opaque != 0;
+    return add_fb(b, DRM_FORMAT_XRGB8888, &b->fb_opaque) == 0;
 }
 
 static int export_fd(uint32_t handle) {
@@ -322,23 +332,13 @@ static void take_nano_buffers(const tp_msg* m, const int* fds, int nfds) {
     drop_set(0);
     for (i = 0; i < m->n; i++) {
         tp_menu_buf* b = &MK->bufs[i];
-        uint32_t handles[4] = {0, 0, 0, 0}, pitches[4] = {0, 0, 0, 0}, offsets[4] = {0, 0, 0, 0};
-        uint64_t mods[4] = {0, 0, 0, 0};
         if (drmPrimeFDToHandle(tp_g.drm_fd, fds[i], &b->handle) != 0) break;
         b->w = m->w;
         b->h = m->h;
         b->pitch = m->pitch;
         b->format = m->format;
         b->modifier = m->modifier;
-        handles[0] = b->handle;
-        pitches[0] = m->pitch;
-        mods[0] = m->modifier;
-        if (tp_real.drmModeAddFB2WithModifiers == NULL ||
-            tp_real.drmModeAddFB2WithModifiers(tp_g.drm_fd, m->w, m->h, m->format, handles, pitches, offsets, mods,
-                                               &b->fb_id, DRM_MODE_FB_MODIFIERS) != 0) {
-            b->fb_id = 0;
-            break;
-        }
+        if (add_fb(b, m->format, &b->fb_id) != 0) break;
     }
     if (i < m->n) {
         tp_log("Nano's buffer %d cannot be imported or added", i);
@@ -481,8 +481,10 @@ static int crtc_index_of(uint32_t crtc_id) {
 static int is_ours(uint32_t fb) {
     int i;
     if (fb == 0) return 0;
-    for (i = 0; i < TP_MENU_SLOTS; i++)
-        if (MK->bufs[i].fb_id == fb || MK->bufs[i].fb_opaque == fb) return 1;
+    for (i = 0; i < TP_MENU_SLOTS; i++) {
+        const tp_menu_buf* b = &MK->bufs[i];
+        if ((b->fb_id == fb && b->given != TP_FB_GONE) || b->fb_opaque == fb) return 1;
+    }
     return 0;
 }
 
@@ -597,10 +599,14 @@ static int read_planes(probed_plane* out, int max) {
     /* The game's planes: those on its CRTC showing a framebuffer that is not the menu's. */
     {
         int j;
-        for (j = 0; j < n; j++)
+        for (j = 0; j < n; j++) {
+            if (MK->left_fb != 0 && out[j].info.id == MK->left_plane && out[j].info.fb_id != MK->left_fb)
+                MK->left_fb = 0; /* another picture is there now */
             out[j].info.game_uses = (game_shown() != 0 && out[j].info.id == game_shown()) ||
                                     (menu_crtc() != 0 && out[j].info.crtc_id == menu_crtc() &&
-                                     out[j].info.fb_id != 0 && !is_ours(out[j].info.fb_id));
+                                     out[j].info.fb_id != 0 && !is_ours(out[j].info.fb_id) &&
+                                     !(MK->left_fb != 0 && out[j].info.id == MK->left_plane));
+        }
     }
     return n;
 }
@@ -822,7 +828,7 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
     b = &MK->bufs[idx];
     plane = MK->menu_plane;
     pp = &MK->menu_props;
-    if (b->fb_id == 0) return -1;
+    if (!ensure_fb(idx)) return -1;
     r |= need(req, plane, pp->fb_id, b->fb_id);
     r |= need(req, plane, pp->crtc_id, menu_crtc());
     r |= need(req, plane, pp->src_x, 0);
@@ -846,10 +852,45 @@ static int add_plane(drmModeAtomicReqPtr req, int idx) {
 static int s_on_idx = -1; /* the menu's buffer on its plane, -1 with none (tp_g.lock) */
 
 static void note_on_plane(int idx) {
+    int i;
+    for (i = 0; i < TP_MENU_BUFS; i++)
+        if (i != idx && MK->bufs[i].given == TP_FB_KEPT) MK->bufs[i].given = TP_FB_GONE;
     s_on_idx = idx;
     if (idx < 0) return;
     MK->on_plane = MK->menu_plane;
     MK->on_props = MK->menu_props;
+    if (MK->left_plane == MK->on_plane) MK->left_fb = 0;
+}
+
+/* Gives a framebuffer up: it is the descriptor's no more, so nothing removes it when the game closes that
+ * or is killed, and it goes with the last plane that shows it (DRM_IOCTL_MODE_CLOSEFB, Linux 6.8). */
+static int close_fb(uint32_t fb) {
+    struct { uint32_t fb_id, pad; } c = {fb, 0}; /* struct drm_mode_closefb, in libdrm from 2.4.117 */
+    if (tp_real.drmModeCloseFB) return tp_real.drmModeCloseFB(tp_g.drm_fd, fb);
+    return drmIoctl(tp_g.drm_fd, DRM_IOWR(0xD0, c), &c) == 0 ? 0 : -errno;
+}
+
+/* `keep on` with the menu on a plane of its own: the framebuffer there is given up. At every commit, not at
+ * the game's end: a killed game runs nothing of the hook's. */
+static void let_go(void) {
+    tp_menu_buf* b;
+    int r;
+    if (!MK->keep || MK->keep_failed || s_on_idx < 0 || s_on_idx >= TP_MENU_BUFS) return;
+    b = &MK->bufs[s_on_idx];
+    if (b->fb_id == 0 || b->given != TP_FB_OWN) return;
+    r = close_fb(b->fb_id);
+    if (r != 0) {
+        tp_log("the launcher's picture cannot be kept (%d): the screen goes dark when the game ends", r);
+        MK->keep_failed = 1;
+        return;
+    }
+    b->given = TP_FB_KEPT;
+}
+
+/* After a commit that carried the menu's plane, path (a)'s. */
+static void on_menu_plane(int idx) {
+    note_on_plane(idx);
+    let_go();
 }
 
 /* What (d) puts back: the game's last frame on its plane (the shaded copy while a shader is on). */
@@ -948,6 +989,7 @@ static int primary_commit(const tp_menu_plan* p) {
         tp_real.drmModeAtomicFree(req);
         if (r == 0) {
             if (p->idx < 0) MK->primary_rect_saved = 0;
+            if (MK->on_plane == MK->primary) note_on_plane(-1); /* what (a) had there is replaced */
             tp_bfi_primary_replaced_locked(menu_crtc());
             return 1;
         }
@@ -984,7 +1026,7 @@ static int plane_commit(const tp_menu_plan* p) {
         }
     }
     tp_real.drmModeAtomicFree(req);
-    if (r == 0) note_on_plane(p->idx);
+    if (r == 0) on_menu_plane(p->idx);
     return r == 0;
 }
 
@@ -993,7 +1035,7 @@ static int cursor_commit(const tp_menu_plan* p) {
     int r;
     if (p->idx >= 0) {
         const tp_menu_buf* b = &MK->bufs[p->idx];
-        if (b->fb_id == 0 || MK->menu_plane == 0) return 0;
+        if (MK->menu_plane == 0 || !ensure_fb(p->idx)) return 0;
         r = drmModeSetPlane(tp_g.drm_fd, MK->menu_plane, menu_crtc(), b->fb_id, 0, 0, 0, MK->mode_w, MK->mode_h, 0, 0,
                             b->w << 16, b->h << 16);
         if (r == 0) note_on_plane(p->idx);
@@ -1005,11 +1047,18 @@ static int cursor_commit(const tp_menu_plan* p) {
     return r == 0;
 }
 
+static int plane_off(uint32_t plane) {
+    return drmModeSetPlane(tp_g.drm_fd, plane, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0) == 0;
+}
+
 /* The plane does not let go of buffer idx: its framebuffer is removed, which turns the plane off, and
  * the set it was of is made again. */
 static void drop_shown(int idx) {
     if (idx < 0) return;
-    s_on_idx = -1; /* tp_menu_keep_plane_locked: there is no buffer to keep there */
+    /* A framebuffer that was given up is not the hook's to remove: the plane is turned off by itself. */
+    if (MK->bufs[idx].given == TP_FB_KEPT && MK->on_plane != 0 && !plane_off(MK->on_plane))
+        tp_log("plane %u keeps the menu's last picture", (unsigned)MK->on_plane);
+    note_on_plane(-1);
     if (idx >= TP_MENU_RESCUE_FIRST) {
         free_rescue();
         if (!M->rescue_connected) return;
@@ -1022,6 +1071,74 @@ static void drop_shown(int idx) {
     MK->set0_sent = 0;
     MK->sets_retry_ns = 0;
     wake_thread();
+}
+
+/* The launcher's picture that a teardown left behind is still on its plane. */
+static int left_there(void) {
+    drmModePlanePtr p;
+    int there = 0;
+    if (MK->left_fb == 0 || !fd_ok()) return 0;
+    p = drmModeGetPlane(tp_g.drm_fd, MK->left_plane);
+    if (p != NULL) {
+        there = p->fb_id == MK->left_fb;
+        drmModeFreePlane(p);
+    }
+    if (!there) MK->left_fb = 0;
+    return there;
+}
+
+static int kept_shown(void) {
+    return s_on_idx >= 0 && s_on_idx < TP_MENU_BUFS && MK->bufs[s_on_idx].given == TP_FB_KEPT;
+}
+
+/* The game goes on after all (`keep off`): the picture on the plane is the hook's again, on a framebuffer
+ * that goes with the game, and one a teardown left is taken off. Returns when to try again, 0 for done. */
+static int64_t take_back(int64_t now) {
+    int failed = 0;
+    if (MK->keep || (MK->left_fb == 0 && !kept_shown()) || MK->keep_tries >= KEEP_TRIES) return 0;
+    if (now < MK->keep_retry_ns) return MK->keep_retry_ns;
+    if (left_there()) {
+        if (plane_off(MK->left_plane)) MK->left_fb = 0;
+        else failed = 1;
+    }
+    if (kept_shown() && M->want_shown && atomic_ready()) { /* one that goes down anyway needs none */
+        tp_menu_buf* b = &MK->bufs[s_on_idx];
+        const uint32_t kept = b->fb_id;
+        drmModeAtomicReqPtr req = drmModeAtomicAlloc();
+        b->given = TP_FB_GONE;
+        if (req == NULL || add_plane(req, s_on_idx) != 0 || commit(req, 0, NULL) != 0) {
+            if (b->given == TP_FB_OWN && tp_real.drmModeRmFB) tp_real.drmModeRmFB(tp_g.drm_fd, b->fb_id);
+            b->fb_id = kept;
+            b->given = TP_FB_KEPT;
+            failed = 1;
+        }
+        if (req != NULL) tp_real.drmModeAtomicFree(req);
+    }
+    if (!failed) return 0;
+    MK->keep_tries++;
+    MK->keep_retry_ns = now + RETRY_SOLO_NS;
+    return MK->keep_retry_ns;
+}
+
+static void set_keep(int on) {
+    MK->keep = on;
+    MK->keep_tries = 0;
+    MK->keep_retry_ns = 0;
+    if (on && M->plane >= 0 && M->plane_mech == TP_MECH_PLANE) let_go(); /* the picture that is up already */
+}
+
+int tp_menu_keeps_crtc_locked(uint32_t crtc_id) {
+    if (!MK->keep || crtc_id == 0) return 0;
+    if (kept_shown()) return crtc_id == menu_crtc();
+    return MK->left_crtc == crtc_id && left_there();
+}
+
+int tp_menu_foreign_fb_locked(uint32_t fb) {
+    return fb == 0 || fb == MK->found_fb || tp_fbtable_find(&tp_g.fbs, fb) == NULL;
+}
+
+void tp_menu_found_fb_locked(uint32_t fb) {
+    if (fb != 0 && tp_fbtable_find(&tp_g.fbs, fb) == NULL) MK->found_fb = fb;
 }
 
 /* A commit of the hook's own: blocking, with no event (2A.4 a), under tp_g.lock. */
@@ -1168,6 +1285,7 @@ static void link_up(void) {
 void tp_menu_on_connect_locked(int64_t now) {
     link_up();
     tp_menu_connected(M, now);
+    set_keep(0); /* until this overlay asks */
     s_last_path[0] = '\0'; /* a new overlay hears the path again */
     if (MK->nano_failed) { /* the one before this */
         MK->nano_failed = 0;
@@ -1185,6 +1303,7 @@ void tp_menu_on_connect_locked(int64_t now) {
 
 void tp_menu_on_lost_locked(void) {
     tp_menu_lost(M);
+    set_keep(0);
     MK->set0_sent = 0;
     MK->drop_nano_set = 1; /* once the menu is down (tp_menu_thread_locked) */
     tp_menu_drain_locked();
@@ -1202,7 +1321,15 @@ void tp_menu_on_message_locked(const tp_msg* m, int* fds, int nfds, int64_t now)
             summon_prepare();
             tp_menu_show(M, now);
             break;
-        case TP_MSG_HIDE: tp_menu_hide(M, now); break;
+        case TP_MSG_HIDE:
+            set_keep(0);
+            tp_menu_hide(M, now);
+            break;
+        case TP_MSG_KEEP_ON:
+        case TP_MSG_KEEP_OFF:
+            tp_menu_heartbeat(M, now);
+            set_keep(m->kind == TP_MSG_KEEP_ON);
+            break;
         case TP_MSG_PAUSE_ON:
             summon_prepare();
             tp_menu_pause(M, 1, now);
@@ -1344,6 +1471,7 @@ static int64_t sets_due(int64_t now) {
 
 int64_t tp_menu_thread_locked(int64_t now) {
     int64_t next = 0;
+    const int64_t back = take_back(now);
     const int64_t sets = sets_due(now);
     tp_menu_plan p;
     if (tp_menu_tick(M, now, &next)) tp_log("no heartbeat from the overlay for 2 s: the menu is down, the gate lifted");
@@ -1371,6 +1499,7 @@ int64_t tp_menu_thread_locked(int64_t now) {
     }
     if (next != 0 && next <= now) next = MK->solo_retry_ns > now ? MK->solo_retry_ns : now + 1000000LL;
     if (sets != 0 && (next == 0 || sets < next)) next = sets > now ? sets : now + 1000000LL;
+    if (back != 0 && (next == 0 || back < next)) next = back > now ? back : now + 1000000LL;
     return next;
 }
 
@@ -1427,7 +1556,7 @@ int tp_menu_page_flip_locked(int fd, uint32_t crtc_id, uint32_t fb_id, uint32_t 
     }
     tp_real.drmModeAtomicFree(req);
     if (ok) {
-        note_on_plane(p.idx);
+        on_menu_plane(p.idx);
         tp_menu_committed(M, &p, 1, 0, 1, tp_now_ns());
         *handled = 1;
     }
@@ -1462,7 +1591,7 @@ int tp_menu_atomic_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags, void*
     }
     tp_real.drmModeAtomicFree(dup);
     if (ok) {
-        note_on_plane(p.idx);
+        on_menu_plane(p.idx);
         tp_menu_committed(M, &p, 1, !(f & DRM_MODE_ATOMIC_NONBLOCK), 1, tp_now_ns());
         *handled = 1;
     }
@@ -1493,7 +1622,7 @@ int tp_menu_bfi_repeat_locked(uint32_t crtc_id, uint32_t fb, uint32_t ev, void* 
     }
     tp_real.drmModeAtomicFree(req);
     if (ok) {
-        note_on_plane(p.idx);
+        on_menu_plane(p.idx);
         tp_menu_committed(M, &p, 1, 0, 0, tp_now_ns());
     }
     tp_menu_drain_locked();
@@ -1626,6 +1755,11 @@ int tp_menu_reshade_locked(uint32_t fb) {
 
 void tp_menu_teardown_locked(const char* why) {
     int i;
+    if (kept_shown()) { /* it stays on its plane, which this device knows no more */
+        MK->left_plane = MK->on_plane;
+        MK->left_crtc = menu_crtc();
+        MK->left_fb = MK->bufs[s_on_idx].fb_id;
+    }
     tp_menu_quad_forget_locked();
     for (i = 0; i < TP_MENU_SLOTS; i++) free_buf(i); /* the device is still valid here */
     tp_menu_display_gone(M);

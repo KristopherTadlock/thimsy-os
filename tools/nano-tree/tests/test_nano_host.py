@@ -23,6 +23,7 @@ MAKEFILE_DIR = os.path.join(ROOT, "nano", "test", "host")
 DISTRO = os.environ.get("THIMSY_WSL_DISTRO", "Ubuntu")
 TIMEOUT = 1800
 SUMMARY = re.compile(r"^nano check-unit-0: (\d+) tests, (\d+) failed, (\d+) skipped, in (\d+) programs$", re.M)
+FAILURE = re.compile(r"^\[  FAILED  \]|: Failure$|ERROR: AddressSanitizer|runtime error: ")
 REFUSED = re.compile(r"^(build_guard: refused: .*|nano compat: refusing .*|.*: refusing to build: .*)$", re.M)
 
 
@@ -49,7 +50,8 @@ def _wsl_has_distro() -> bool:
 # with wsl.exe --exec, so no outer shell expands it). It holds the C++ lock from the copy through the
 # make, so another run can't replace the copy under it (test-quality-2). A checkout on /mnt (a
 # Windows drive seen from WSL, slow 9p) is copied to ~/.cache/thimsy/cxx-src-<key> first, as
-# tests/run.sh cxx does, and every checkout builds under its own ~/.cache/thimsy/cxx-<key>/nano-host
+# tests/run.sh cxx does (tests/cxx-data.txt: what the tests read outside nano/ and libthimsy/), and every
+# checkout builds under its own ~/.cache/thimsy/cxx-<key>/nano-host
 # (<key>: cksum of the checkout's path; the same trees tests/run.sh cxx uses), so make never takes
 # another worktree's objects as up to date (test-quality-1). The base's assets (work/nano-composed)
 # are read where they are.
@@ -66,7 +68,8 @@ data=; [ -d "$root/work/nano-composed" ] && data="NANO_DATA=$root/work/nano-comp
 case "$root" in
   /mnt/*) copy=$HOME/.cache/thimsy/cxx-src-$key
           rm -rf "$copy" && mkdir -p "$copy"
-          tar -C "$root" -cf - nano libthimsy linux/tools | tar -C "$copy" -xf -
+          files=$(grep -v '^#' "$root/tests/cxx-data.txt")
+          tar -C "$root" -cf - nano libthimsy linux/tools $files | tar -C "$copy" -xf -
           root=$copy ;;
 esac
 cd "$root/nano/test/host"
@@ -80,6 +83,16 @@ exec nice -n 19 make -j1 "$target" O="$out" $data
 
 def script(root: str, target: str) -> str:
     return "ROOT=%s TARGET=%s\n%s" % (shlex.quote(root), shlex.quote(target), SCRIPT)
+
+
+def environment(environ) -> dict:
+    """ENVIRON for wsl.exe: WSL passes on only what WSLENV names. THIMSY_TEST_TMP is a folder of WSL's; a value that
+    is not (Git Bash rewrites it for a Windows program unless told not to, as tests/run.sh nano does) stays out."""
+    names = [environ["WSLENV"]] if environ.get("WSLENV") else []
+    names.append("THIMSY_CXX_JOBS")
+    if environ.get("THIMSY_TEST_TMP", "").startswith("/"):
+        names.append("THIMSY_TEST_TMP")
+    return dict(environ, WSLENV=":".join(names))
 
 
 def command(target: str):
@@ -104,14 +117,17 @@ class CheckUnit0(unittest.TestCase):
         if argv is None:
             self.skipTest(how)
         try:
-            proc = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIMEOUT)
+            proc = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=TIMEOUT,
+                                  env=environment(os.environ) if os.name == "nt" else None)
         except subprocess.TimeoutExpired:
             self.fail("check-unit-0 took more than %d s (%s)" % (TIMEOUT, how))
         out = proc.stdout.decode("utf-8", "replace")
         refused = REFUSED.findall(out)
         if proc.returncode != 0 and refused:
             self.skipTest("the memory guard refused (%s): %s" % (how, "; ".join(refused)))
-        tail = "\n".join(out.splitlines()[-60:])
+        lines = out.splitlines()
+        # What failed, wherever it stands, before the last lines.
+        tail = "\n".join([ln for ln in lines[:-60] if FAILURE.search(ln)][:40] + lines[-60:])
         self.assertEqual(proc.returncode, 0, "check-unit-0 failed (%s):\n%s" % (how, tail))
         m = SUMMARY.search(out)
         self.assertIsNotNone(m, "no summary line (%s):\n%s" % (how, tail))
@@ -127,8 +143,19 @@ class Helpers(unittest.TestCase):
             self.skipTest("Windows paths")
         self.assertEqual(wsl_path("C:\\Users\\x\\repo"), "/mnt/c/Users/x/repo")
 
+    def test_the_settings_that_reach_wsl(self):
+        self.assertEqual(environment({"THIMSY_CXX_JOBS": "4"}), {"THIMSY_CXX_JOBS": "4", "WSLENV": "THIMSY_CXX_JOBS"})
+        env = environment({"THIMSY_TEST_TMP": "/dev/shm/thimsy", "WSLENV": "OWN/p"})
+        self.assertEqual(env["WSLENV"], "OWN/p:THIMSY_CXX_JOBS:THIMSY_TEST_TMP")
+        self.assertEqual(env["THIMSY_TEST_TMP"], "/dev/shm/thimsy")
+        env = environment({"THIMSY_TEST_TMP": "C:/Program Files/Git/dev/shm/thimsy"})
+        self.assertEqual(env["WSLENV"], "THIMSY_CXX_JOBS")
+
     def test_patterns(self):
         self.assertTrue(SUMMARY.search("x\nnano check-unit-0: 120 tests, 0 failed, 1 skipped, in 19 programs\n"))
+        self.assertTrue(FAILURE.search("[  FAILED  ] NanoStreamList.Names"))
+        self.assertTrue(FAILURE.search("NanoStreamList_test.cpp:166: Failure"))
+        self.assertFalse(FAILURE.search("[       OK ] NanoJson.Grammar"))
         self.assertTrue(REFUSED.search("build_guard: refused: MemAvailable is 1 kB, under the floor of 2 kB"))
 
 

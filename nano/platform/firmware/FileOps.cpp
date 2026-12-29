@@ -141,7 +141,7 @@ bool fixOwnership(const std::string& path, Owner owner, bool recursive, const Op
         ok = run(chown, opt.diagLog) == 0;
     }
     std::vector<std::string> label = {"/system/bin/restorecon"};
-    if (recursive) label.push_back("-R");
+    if (recursive) label.push_back(inAppData(path) ? "-RD" : "-R");
     label.push_back(path);
     return run(label, opt.diagLog, opt.timeoutMs) == 0 && ok;
 }

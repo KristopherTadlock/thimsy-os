@@ -82,41 +82,42 @@ public class PlayerOneCheck {
     static void check(boolean cond, String what) {
         if (!cond) { System.out.println("FAIL " + what); fails++; }
     }
+    static boolean one(String name, int vendor, int product, int sources, boolean external) {
+        return ThimsyDeviceKeys.playerOneDevice(
+                new ThimsyDeviceKeys.Device(name, vendor, product, sources, external, 1));
+    }
     public static void main(String[] args) {
         final int GP = ThimsyDeviceKeys.SOURCE_GAMEPAD;
         final int JS = ThimsyDeviceKeys.SOURCE_JOYSTICK;
         final int KB = ThimsyDeviceKeys.SOURCE_KEYBOARD;
         // T-P3, section 11's order. The last argument is InputDevice.isExternal().
-        check(ThimsyDeviceKeys.playerOneDevice(false, "Xbox Wireless Controller", 0x045e, 0x0b13, GP, true),
-                "gammapad off: raw pad is player 1 (Q18)");
-        check(ThimsyDeviceKeys.playerOneDevice(false, "Thimsy Player 2", 0x045e, 0x0b13, GP, false),
-                "gammapad off: even a slot name passes");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 1", 0x045e, 0x0b13, GP, false), "slot 1");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 2", 0x045e, 0x0b13, GP, false), "slot 2");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 16", 0x045e, 0x0b13, GP, false), "slot 16");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Trigger Keys", 0x045e, 0x0f02, KB, false),
+        // Without gammapad: ThimsyDeviceKeys.playerOneDevices (test_device_keys, player_one.json).
+        check(one("Thimsy Player 1", 0x045e, 0x0b13, GP, false), "slot 1");
+        check(!one("Thimsy Player 2", 0x045e, 0x0b13, GP, false), "slot 2");
+        check(!one("Thimsy Player 16", 0x045e, 0x0b13, GP, false), "slot 16");
+        check(one("Thimsy Trigger Keys", 0x045e, 0x0f02, KB, false),
                 "trigger keys (keyboard-only, before the source check)");
         // Review JM4: the built-in controller is always player 1 (owner requirement 14), also when
         // gammapad has not grabbed it (start-up window, grab failure, no profile): the handheld's own
         // pad is not external, so its Back hold and chords keep working.
-        check(ThimsyDeviceKeys.playerOneDevice(true, "retrogame_joypad", 0x484b, 0x1101, GP | JS, false),
+        check(one("retrogame_joypad", 0x484b, 0x1101, GP | JS, false),
                 "JM4: the built-in pad, not grabbed, is player 1");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "gkd_atom_joypad", 0x0001, 0x2103, GP, false),
+        check(one("gkd_atom_joypad", 0x0001, 0x2103, GP, false),
                 "JM4: any internal gamepad node is player 1");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "retrogame_joypad", 0x484b, 0x1101, GP, true),
+        check(one("retrogame_joypad", 0x484b, 0x1101, GP, true),
                 "JM4: the built-in pad's identity wins even if Android flags it external");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Xbox Wireless Controller", 0x045e, 0x0b13, GP, true),
+        check(!one("Xbox Wireless Controller", 0x045e, 0x0b13, GP, true),
                 "an external raw pad gammapad does not grab");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Microsoft X-Box 360 pad", 0x045e, 0x028e, GP | JS, true),
+        check(!one("Microsoft X-Box 360 pad", 0x045e, 0x028e, GP | JS, true),
                 "a wired pad that is not grabbed is not player 1");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Some Joystick", 0x1234, 0x5678, JS, true),
+        check(!one("Some Joystick", 0x1234, 0x5678, JS, true),
                 "joystick source only");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "gpio-keys", 0, 0, KB, false), "gpio-keys");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "Bluetooth Keyboard", 0x1234, 0x5678, KB, true),
+        check(one("gpio-keys", 0, 0, KB, false), "gpio-keys");
+        check(one("Bluetooth Keyboard", 0x1234, 0x5678, KB, true),
                 "bluetooth keyboard");
-        check(ThimsyDeviceKeys.playerOneDevice(true, "Xbox Wireless Controller Consumer Control",
+        check(one("Xbox Wireless Controller Consumer Control",
                 0x045e, 0x0b13, KB, true), "slot 1 member's companion node (keyboard source)");
-        check(!ThimsyDeviceKeys.playerOneDevice(true, "Thimsy Player 1", 0x1234, 0x5678, GP, true),
+        check(!one("Thimsy Player 1", 0x1234, 0x5678, GP, true),
                 "slot name with wrong vid:pid is a raw external pad");
         // Review JM3 / Jm1: the answers are one immutable snapshot, so the reader, dispatcher and handler
         // threads share it with no lock, and a held-button poll asks player 1's devices only.
@@ -296,12 +297,17 @@ class Phase4(util.TestCase):
         # Nano: mFdPlayer filter in pollInput + anbernicPhysicallyDown (T-N20/T-N21).
         self.assertIn("std::map<int, int> mFdPlayer;", patch)
         self.assertIn("if (menuFd < 0) menuFd = fdMenuAllowed(fd) ? 1 : 0;", patch)   # once per fd and pass (NM-6)
-        self.assertIn("nanoabxy::menuEventAllowed(fdPlayer(fd), anySlot)", patch)
+        self.assertIn("return nanoabxy::menuEventAllowed(fdPlayer(fd), anySlotFd());", patch)
+        # The hotkeys Nano takes itself: player 1's, with Controller Enable off too (NanoFirstPad.h).
+        down = patch[patch.index("bool NanoMenu::anbernicPhysicallyDown(int* fdOut) {"):]
+        self.assertIn("if (!fdHotkeys(fd)) continue;", down[:down.index("\n}\n")])
+        self.assertIn("&& !mGpTestActive && !mGpCalibActive && !fdHotkeys(fd)) continue;", patch)
+        self.assertIn("if (e.type == EV_KEY) devices.settleGuests();", patch)
         # ABXY Swap player 1 only (T-N22): the swap question of the one unswap every platform shares.
         self.assertIn("unswapWith(fd, ev, isGammapadPad, [fd] { return swapOn() && slotOf(fd) <= 1; }, codesOf);",
                       patch)
         # PhoneWindowManager: chord gate, held helpers, pad device by name, fallback (T-P1..T-P6).
-        self.assertIn("final boolean nanoPlayerOne = nanoPlayerOneKey(event);", patch)
+        self.assertIn("final boolean nanoPlayerOne = nanoPlayerOnePress(event, policyFlags);", patch)
         self.assertIn("final boolean nanoChordKey = ThimsyDeviceKeys.chordKeyCounts(", patch)
         self.assertIn("private boolean nanoPlayerOneKey(KeyEvent event)", patch)
         self.assertIn("nanoHeldOnPlayerOne(keyCode)", patch)
@@ -331,7 +337,7 @@ class Phase4(util.TestCase):
         # The BACK/HOME/MENU fallback block sits where the fallback action is chosen, for every action,
         # so a blocked key-up neither sends a stray BACK up nor drops a player 1 press's entry.
         self.assertIn("ThimsyDeviceKeys.fallbackBlocked(fallbackAction.keyCode,\n"
-                      "                            nanoPlayerOneKey(event))", patch)
+                      "                            !nanoPlayerOneSnapshot().gammapadRunning || nanoPlayerOneKey(event))", patch)
         self.assertIn("if (initialDown) fallbackAction.recycle();", patch)
         # Review Jm1/JM3: no property read per key, no mutable shared cache.
         body = patch[patch.index("private boolean nanoPlayerOneKey(KeyEvent event) {"):]

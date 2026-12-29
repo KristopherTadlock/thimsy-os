@@ -470,8 +470,16 @@ static sgr_in_ sgr_input_of_(int kind, int index, int* in_index) {
     }
 }
 
+/* A member of a .slang pass's uniform or push block, by the names shaderc gives the blocks. */
+static int sgr_is_block_member_(const char* name) {
+    return strncmp(name, "TUV.", 4) == 0 || strncmp(name, "TUF.", 4) == 0 || strncmp(name, "TPV.", 4) == 0 ||
+           strncmp(name, "TPF.", 4) == 0;
+}
+
 /* The active uniforms of pass p's program: format 1 by name, format 2 by the bind table. 0 with err
- * set for a format-2 uniform with no bind line, or a uniform block (shaderc emits plain uniforms). */
+ * set for a format-2 uniform with no bind line, or a uniform block (shaderc emits plain uniforms). A
+ * block member with no line is one the pass never reads: a driver may report every member of a block
+ * once one of them is read, and shaderc names only those that are. It stays at the driver's default. */
 static int sgr_reflect_(sgr_chain* c, int p, char* err, size_t err_len) {
     sgr_prog_* pp = &c->passes[p];
     const sb_manifest* m = c->m;
@@ -514,6 +522,7 @@ static int sgr_reflect_(sgr_chain* c, int p, char* err, size_t err_len) {
                 }
             }
             if (found < 0) {
+                if (sgr_is_block_member_(name)) continue;
                 snprintf(err, err_len, "pass %d: unbound uniform %s", p, name);
                 glUseProgram(0);
                 return 0;

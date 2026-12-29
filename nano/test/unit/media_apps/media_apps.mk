@@ -19,11 +19,12 @@
 #   nice -n 19 make -f nano/test/unit/media_apps/media_apps.mk -j1 check
 #
 #   mediafetch_test        NanoMediaFetch.h's rules (no network, no outside library)
+#   aacdec_test            NanoAacDec over a codec that fails after its start (its own stand-in for the NDK's)
 #   hlsfetch_test          NanoHls over Linux's Http (libcurl) against a loopback server
 #                          (libcurl4-openssl-dev, nano/test/host/DEPS.md)
 #   media_apps_ffmpeg_test the back end's tags, cover, audio seek and streaming sources, and
-#                          NanoHls feeding it; built only when pkg-config finds FFmpeg 6.1 or later
-#                          (libavcodec 60.31) with libswresample and libswscale, as mk.d/media.mk's
+#                          NanoHls feeding it, and NanoAacDec over it; built only when pkg-config finds
+#                          FFmpeg 6.1 or later (libavcodec 60.31) with libswresample and libswscale, as mk.d/media.mk's
 #                          media_test (NANO_MEDIA_FFMPEG defined, hardware decoding off)
 #
 # With THIMSY_NEED_FFMPEG=1 (as on GitHub) check fails when media_apps_ffmpeg_test is left out.
@@ -51,8 +52,9 @@ MA_CPPFLAGS := $(COMPAT_TEST_CPPFLAGS) -iquote $(MA_DIR) -I$(MA_PLAT) -iquote $(
 MA_NANO_WARN := -Wall -Werror -Wno-class-memaccess -Wno-stringop-truncation -Wno-format-truncation \
 	-Wno-dangling-else -Wno-misleading-indentation
 
-MA_TESTS := mediafetch_test hlsfetch_test
+MA_TESTS := mediafetch_test aacdec_test hlsfetch_test
 # MA_NANO_SRCS_<test>: files of nano/; MA_PLAT_SRCS_<test>: files of nano/platform/linux/.
+MA_NANO_SRCS_aacdec_test := NanoAacDec.cpp
 MA_NANO_SRCS_hlsfetch_test := NanoHls.cpp
 MA_PLAT_SRCS_hlsfetch_test := Http.cpp
 MA_LIBS_hlsfetch_test := -lcurl
@@ -61,7 +63,7 @@ MA_MEDIA_PKGS := libavformat libavcodec libavutil libswresample libswscale
 MA_HAVE_FFMPEG := $(shell pkg-config --exists 'libavcodec >= 60.31' $(MA_MEDIA_PKGS) 2>/dev/null && echo yes)
 ifeq ($(MA_HAVE_FFMPEG),yes)
 MA_TESTS += media_apps_ffmpeg_test
-MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
+MA_NANO_SRCS_media_apps_ffmpeg_test := NanoHls.cpp NanoAacDec.cpp compat/src/ndk_media_ffmpeg.cpp compat/src/imagereader_linux.cpp
 MA_PLAT_SRCS_media_apps_ffmpeg_test := Http.cpp media/MediaSink.cpp media/MediaMime.cpp media/MediaCsd.cpp \
 	media/Ac3Frame.cpp media/NanoAc3Ffmpeg.cpp media/HwDecode.cpp media/HwDecodeFfmpeg.cpp media/V4l2Probe.cpp \
 	media/PrimeFrame.cpp
@@ -107,14 +109,15 @@ check-media-apps: compat-guard $(MA_TESTS:%=$(MA_O)/bin/%)
 		echo "$$t: left out, but THIMSY_NEED_FFMPEG=1" >&2; bad="$$bad $$t"; done; fi; \
 	for t in $(MA_TESTS); do \
 		echo "== $$t"; \
-		if TMPDIR=$(MA_O)/tmp $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(MA_O)/bin/$$t >$(MA_O)/log/$$t.log 2>&1; then ok=1; else ok=0; fi; \
+		if TMPDIR=$(MA_O)/tmp $(COMPAT_TEST_ENV) $(COMPAT_TEST_RUN) $(MA_O)/bin/$$t >$(MA_O)/log/$$t.log 2>&1; then ok=1; late=; else \
+			if [ $$? = 124 ]; then late="(timed out after $(COMPAT_TEST_TIMEOUT) s)"; else late=; fi; ok=0; fi; \
 		cat $(MA_O)/log/$$t.log; \
 		line=$$(grep -E '^[0-9]+ tests, [0-9]+ failed$$' $(MA_O)/log/$$t.log | tail -n 1); \
 		n=$$(echo "$$line" | awk '{print $$1}'); m=$$(echo "$$line" | awk '{print $$3}'); \
 		s=$$(sed -n 's/^\[  SKIPPED \] \([0-9][0-9]*\) tests\{0,1\}, listed below:$$/\1/p' $(MA_O)/log/$$t.log | tail -n 1); \
 		total=$$((total + $${n:-0})); failed=$$((failed + $${m:-0})); skipped=$$((skipped + $${s:-0})); \
 		want=$$(grep -cE '^TEST(_F)?\(' $(MA_DIR)/$$t.cpp); \
-		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t"; \
+		if [ $$ok = 0 ] || [ -z "$$line" ]; then bad="$$bad $$t$$late"; \
 		elif [ "$$n" != "$$want" ]; then echo "$$t: ran $$n of the $$want tests in its source" >&2; bad="$$bad $$t"; fi; \
 	done; \
 	echo "nano media-apps: $$total tests, $$failed failed, $$skipped skipped"; \

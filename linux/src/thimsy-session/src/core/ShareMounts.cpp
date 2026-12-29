@@ -2,9 +2,13 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/ShareMounts.h"
 
+#include "core/UsbGadget.h"
 #include "core/VolumePolicy.h"
 
+#include <arpa/inet.h>
 #include <errno.h>
+#include <netinet/in.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mount.h>
@@ -125,6 +129,22 @@ bool interfaceUp(const std::string& iface, const std::function<std::string(const
     if (iface.empty() || iface == "lo") return false;
     const std::string st = operstate ? operstate(iface) : std::string();
     return st != "down" && st != "lowerlayerdown" && st != "notpresent";
+}
+
+// Whether a /proc/net/route line (its fields) is the subnet of USB Debugging's own link: the
+// destination and the mask of usb::kDebugAddress. The kernel prints both as numbers in network byte
+// order. Not told by the interface's name: a tethering phone is a usbN too.
+bool debugLinkRoute(const std::vector<std::string>& f) {
+    if (f.size() < 8) return false;
+    const std::string address = usb::kDebugAddress;
+    const size_t slash = address.find('/');
+    if (slash == std::string::npos) return false;
+    in_addr ip{};
+    if (inet_pton(AF_INET, address.substr(0, slash).c_str(), &ip) != 1) return false;
+    const int prefix = atoi(address.c_str() + slash + 1);
+    if (prefix < 1 || prefix > 32) return false;
+    const uint32_t mask = htonl(UINT32_MAX << (32 - prefix));
+    return strtoul(f[1].c_str(), nullptr, 16) == (ip.s_addr & mask) && strtoul(f[7].c_str(), nullptr, 16) == mask;
 }
 
 // The SMB share and the folders below it, as cifs wants them after "//host/": no leading slash,
@@ -596,6 +616,7 @@ NetState networkFrom(const std::string* route, const std::string* inet6,
             if (f.size() < 4) continue;
             const unsigned long fl = strtoul(f[3].c_str(), nullptr, 16);
             if ((fl & 0x1UL) == 0) continue;   // RTF_UP
+            if (debugLinkRoute(f)) continue;
             if (interfaceUp(f[0], operstate)) return NetState::Up;
         }
     }

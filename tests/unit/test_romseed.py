@@ -274,6 +274,23 @@ class RomSeedGlue(util.TestCase):
 
 
 class RomSeedGrantList(util.TestCase):
+    def test_the_volumes_nano_asks_for_are_the_ones_android_gives(self):
+        """A volume name system_server refuses holds up every other folder of the app, so both native places
+        (the ROM folders, hakuX's) and NanoUriGrant.parse take the same forms: a FAT or exFAT serial, an NTFS
+        one's 16 digits, 32 digits and a UUID."""
+        java = arrangement.shipped_text(util.thimsy_patch(text=True), f"{GAMMAOS}/NanoUriGrant.java")
+        parts = re.search(r'"primary"\) \|\| p\[1\]\.matches\((.*?)\);', java, re.S).group(1)
+        given = "".join(re.findall(r'"([^"]*)"', parts))
+        self.assertEqual(4, len(given.split("|")))
+        engine, hakux = shipped(self, "NanoRomSeed.cpp", "NanoHakuxSetup.cpp")
+        for text, function in ((engine, "bool grantVolume("), (hakux, "bool isVolumeUuid(")):
+            body = function_body(text, function)
+            forms = re.findall(r'form == "([x-]+)"', body)
+            forms += ["x" * int(n) for n in re.findall(r"form == std::string\((\d+), 'x'\)", body)]
+            self.assertEqual([9, 16, 32, 36], sorted(map(len, forms)), function)
+            for form in forms:
+                self.assertRegex(form.replace("x", "A"), f"^({given})$", function)
+
     def test_every_writer_that_needs_a_grant_is_in_the_grant_list(self):
         """NanoUriGrant.APPS holds exactly the apps Nano gives folders: hakuX, ScummVM, Joey64 (its first-run hook) and the writers with a grant;
         RetroArch (a path) is not in it. Dolphin is, so a tree URI in its ISOPath is readable."""
@@ -369,6 +386,9 @@ class RomSeed53(util.TestCase):
         self.assertIn("systems.push_back(nanoromseed::SystemFolders{s.id, other, dirs, std::string()});", body)
         seeders = function_body(glue, "std::vector<std::string> seedersOf(const NanoMenu::XmbSystem& s) {")
         self.assertIn("nanoromseed::seedersFor({s.id, s.romDir, esde}, player, raCan)", seeders)
+        # A second system of a platform ("n64_2") is looked up, there and in ES-DE's commands, as the first.
+        self.assertIn("const std::string first = esdesys::secondSystemOf(s.romDir);", seeders)
+        self.assertIn("esdesys::esdeCanonSystemName(first.empty() ? s.romDir : first, s.shortname);", seeders)
         # CU-YABA2-LINUX-1: a writer the platform does not run (YabaSanshiro 2's on Linux, where Nano
         # is the library) is dropped; firmware answers true for every writer, so Android is unchanged.
         self.assertIn("if ((p == player || nanoseam::romSeedInstalled(p)) && nanoseam::romSeedWriterOnPlatform(p))"

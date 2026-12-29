@@ -389,6 +389,12 @@ NavConfig navConfigFor(const PadModel& pad) {
     return c;
 }
 
+NavConfig navNamesFor(const PadModel& pad) {
+    NavConfig c = navConfigFor(pad);
+    if (pad.readByPrint) std::swap(c.back, c.ok);
+    return c;
+}
+
 void NavInput::hold(NavAction a, int64_t ms) {
     mHeld = a;
     mNext = ms + mCfg.repeatDelayMs;

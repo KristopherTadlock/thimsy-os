@@ -293,7 +293,9 @@ because players 2 and up never send those system keys). See HOTKEYS.md,
 **Controller Enable** is on by default where it was never set; if you turned
 it off, it stays off. With it off there are no players and no Merge:
 controllers reach apps as they are, apps number them in the order they see
-them, and every controller uses the menus and Thimsy's hotkeys.
+them, and every controller moves in Nano's menus. Thimsy's hotkeys and the
+Back hold are still player 1's alone: the handheld's own controls and, with
+Merge Controllers on, the first external controller.
 
 Each player device has exactly the axes a real Xbox Wireless Controller
 has: the left stick, the right stick (Z/RZ), the two analog triggers and the
@@ -558,12 +560,12 @@ hakuX reads only folders picked in Android's folder picker, so on the 1.4.4
 base first-boot setup gives it `ROMs/xbox` on internal storage that way, through
 system_server, with settings naming it: hakuX skips its first-start setup.
 After that Nano keeps hakuX's games folders to the Xbox system's folders in
-Game Settings (in `ROMs` or anywhere else on internal storage or a
-microSD card) each time the systems are saved and when the home starts, while
+Game Settings (in `ROMs` or anywhere else on internal storage, a microSD
+card or a USB drive) each time the systems are saved and when the home starts, while
 hakuX is closed. A card that is out keeps its folder; folders you add in
 hakuX stay, after Nano's. Some places can't be given to hakuX: a whole card,
 anything in `Android`, `DCIM`, `Documents`, `Movies`, `Pictures`, `Recordings` or
-`Nano Backup`, an NTFS drive and a network share. If the Xbox system has only
+`Nano Backup` and a network share. If the Xbox system has only
 such a folder, hakuX asks for a games folder: move the games, for example to
 `ROMs/xbox`.
 
@@ -2262,8 +2264,8 @@ The last line names the package, its version, release and commit.
   `REFRESH_CORES=1`) downloads the current ones into `work/cache` and rewrites
   the lock. The buildbot keeps only its latest nightly, so a build without
   those cached files fails once a core is rebuilt there, until the lock is
-  refreshed. `ALLOW_BUNDLED_CORES=1` lets a core that can't be downloaded as
-  pinned keep the base image's copy instead of failing.
+  refreshed. `ALLOW_BUNDLED_CORES=1` lets a core, or the info files, that can't
+  be downloaded as pinned keep the base image's copy instead of failing.
 - The Button Map's arcade tables (`mods/buttonmap-arcade`) are checked
   against the arcade cores the build ships (`scripts/check_arcade_tables.py`
   from `mods/10-update-emulators.sh`, on the 1.4.4 base, which installs
@@ -2800,7 +2802,8 @@ The last three are the whole of an image's tests: on Linux or in WSL, with the l
 `scripts/ci_host_libraries.sh`, or in the build's container (Building with Docker), which has them all. A library
 that is missing fails them, and so does a test skipped for a reason that is not in `tests/skips.txt`: none passes
 for one that ran. `THIMSY_TEST_JOBS=4 THIMSY_CXX_JOBS=4` runs four at a time where no
-Android build shares the machine. They run everything even when a part fails, and name what failed last. A test
+Android build shares the machine. On a slow disk, `THIMSY_TEST_TMP=/dev/shm/thimsy` keeps the
+files Nano's unit programs write in memory. They run everything even when a part fails, and name what failed last. A test
 is both images' unless `tests/images.txt` gives it to one: name a new test there only when the code it tests is
 in one image alone. GitHub runs `image-both` on each pull request into `linux-next` and each push to it, in
 jobs side by side; Actions, Host tests, Run workflow runs one image's (`gh workflow run host-tests.yml --ref
@@ -3712,4 +3715,4 @@ logo and the pictures drawn from it are under
 and redistribute, with credit to the Thimsy OS project, but not for commercial
 use.
 [ATTRIBUTION.md](ATTRIBUTION.md) credits the art, fonts and sounds in the
-image.
+images.

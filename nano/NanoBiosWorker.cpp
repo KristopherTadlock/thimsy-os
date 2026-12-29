@@ -124,6 +124,23 @@ uint64_t treeMeasure(const std::string& dir, int depth = 0) {
     return total;
 }
 
+// Removes a folder and what is in it, links not followed.
+void removeTree(const std::string& path, int depth = 0) {
+    struct stat st;
+    if (depth > 16 || lstat(path.c_str(), &st) != 0) return;
+    if (!S_ISDIR(st.st_mode)) {
+        removeAt(path, 0);
+        return;
+    }
+    std::vector<std::string> names;
+    if (DIR* d = opendir(path.c_str())) {
+        while (dirent* e = readdir(d)) if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) names.push_back(e->d_name);
+        closedir(d);
+    }
+    for (const auto& n : names) removeTree(path + "/" + n, depth + 1);
+    removeAt(path, AT_REMOVEDIR);
+}
+
 // Lines of the log since an epoch second that hold any of the needles: the index of the first found, or -1.
 // pid: only that process's lines ("" = all).
 int logcatFind(const RunFn& run, time_t since, const std::vector<const char*>& needles, const std::string& pid) {
@@ -558,13 +575,16 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
             }
             if (m.file < 0) {
                 // A file named and sized as one the catalogue knows by its hash, whose contents it does
-                // not know (another dump of it, or a damaged one): said with its system, never only
+                // not know (another dump of it, or a damaged one), or an arcade BIOS zip by its name (one
+                // that is incomplete, from an old set or broken): said with its system, never only
                 // counted among the others.
                 int named = -1;
                 for (size_t i = 0; i < cat.size() && named < 0; i++)
-                    if ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size
+                    if ((cat[i].match == MATCH_ZIPSET
+                         || ((cat[i].match == MATCH_SHA1 || cat[i].match == MATCH_MD5) && cat[i].size == f.size))
                         && strcasecmp(baseName(cat[i].name).c_str(), name.c_str()) == 0)
                         named = (int)i;
+                const bool zipSet = named >= 0 && cat[named].match == MATCH_ZIPSET;   // of any size: never hashed
                 // GameCube fonts: Dolphin reads them only from an IPL dump (or its own copies).
                 const bool font = lname == "font_western.bin" || lname == "font_japanese.bin";
                 if (font) {
@@ -573,7 +593,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     lines.push_back(tfmt("%s: %s was not recognised (not a known dump)", rowSystem(named).c_str(), name.c_str()));
                     ALOGW("bios: %s has the name and size of a known file, not its contents", f.path.c_str());
                 }
-                if (hashed && (font || named >= 0)) {
+                if (zipSet || (hashed && (font || named >= 0))) {
                     unknown++;
                     unknownSaid++;
                 } else if (hashed) {
@@ -1260,11 +1280,24 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
         auto present = [&](bool font) {
             return pathExists(pref + (font ? "/sa0/data/font/pvf/ltn0.pvf" : "/vs0/vsh/shell/shell.self"));
         };
+        // Vita3K extracts into PUP_DEC and removes it as the last step: while it is there an install was cut
+        // off (the device went off, Vita3K was closed), whatever files it had written by then.
+        const std::string work = cpref + "/PUP_DEC";
+        // PUP_DEC does not say which package it was, and the next install of either one replaces it. So each has
+        // a mark of Nano's own, from before Vita3K is asked to install it until it is in.
+        auto markOf = [&](bool font) { return cpref + (font ? "/.nano-font-unfinished" : "/.nano-system-unfinished"); };
+        auto mark = [&](bool font) {
+            if (!pathExists(markOf(font)) && !appFileWrite(markOf(font), "1\n", env.run, R))
+                ALOGW("bios: %s could not be written", markOf(font).c_str());
+        };
+        // Left with no mark (by an install made in Vita3K itself, say): it may be either.
+        const bool eitherCut = prefOk && pathExists(work) && !pathExists(markOf(false)) && !pathExists(markOf(true));
+        auto whole = [&](bool font) { return present(font) && !eitherCut && !pathExists(markOf(font)); };
         std::vector<size_t> todo;
         std::set<bool> kinds;
         for (size_t mi : pups) {
             BiosMatch& m = matches[mi];
-            if (present(m.font)) { m.already++; continue; }
+            if (whole(m.font)) { m.already++; continue; }
             // Vita3K does not notice a package cut short (its pup.cpp): it would install a broken firmware, whose
             // files then keep a whole one out.
             if (m.cutShort) {
@@ -1322,6 +1355,7 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 removeAt(P(kVita3kStage), AT_REMOVEDIR);
             };
             size_t tried = 0;   // staged ones Vita3K was asked to install; the rest failed (skipped)
+            bool complete = false;   // the last one it was asked to install is done
             if (!staged.empty() && !cancelled()) {
                 // Each log window starts in a second after everything before it (bounded: the
                 // wall clock may jump).
@@ -1336,6 +1370,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     const size_t e = out.find_first_not_of("0123456789");
                     return out.substr(0, e);
                 };
+                // The one not installed now stays unfinished when PUP_DEC is gone.
+                for (const bool font : {false, true}) if (eitherCut && present(font)) mark(font);
                 const time_t t0 = nextSecond();
                 run({"/system/bin/am", "start", "-W", "-n", "org.vita3k.emulator/.MainActivity"}, nullptr, 30000);
                 std::string pid = vitaPid();
@@ -1359,25 +1395,28 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     const bool font = m.font;
                     progress([&](InstallProgress& p) { p.current = "Vita3K: " + std::string(cat[m.file].name); });
                     const time_t t1 = nextSecond();
+                    complete = false;
+                    mark(font);
                     run({"/system/bin/am", "start-foreground-service", "-n", "org.vita3k.emulator/.InstallForegroundService",
                              "--el", "operation_id", std::to_string(++opId), "--es", "operation_type", "FIRMWARE",
                              "--es", "path", shown(st.second)}, nullptr, 15000);
                     int result = -1;   // 0 done, 1 failed; a timeout stays -1 (a failure)
                     bool sawDec = false;   // PUP_DEC made by this install (a leftover is older than t1)
-                    // 5 minutes; longer while the extraction still grows (checked every 5 s), up to 15
-                    // minutes, and given up after 60 s without growth.
+                    // 5 minutes; longer while the extraction still goes on (checked every 5 s), up to 15 minutes,
+                    // and given up after 60 s without a change. Any change counts, not only growth: a try before
+                    // this one may have left more than this one has written yet.
                     const int64_t start = monoMs(), soft = start + 300000, hard = start + 900000;
-                    int64_t lastGrowth = start;
+                    int64_t lastChange = start;
                     uint64_t measure = 0;
-                    bool grew = false;   // since the first look (a partial vs0/sa0 may be there before)
+                    bool changed = false;   // since the first look (a partial vs0/sa0 may be there before)
                     for (int s = 0; s < 1200 && result < 0; s++) {
                         const int64_t now = monoMs();
-                        if (now >= hard || (now >= soft && now - lastGrowth > 60000)) break;
+                        if (now >= hard || (now >= soft && now - lastChange > 60000)) break;
                         if (s % 5 == 0) {
                             const uint64_t m2 = treeMeasure(pref + "/PUP_DEC") + treeMeasure(pref + (font ? "/sa0" : "/vs0"));
-                            if (m2 > measure) { grew = s > 0; measure = m2; lastGrowth = now; }
+                            if (m2 != measure) { changed = s > 0; measure = m2; lastChange = now; }
                         }
-                        if (!sawDec && !grew && cancelled()) { aborted = true; break; }   // nothing extracted yet
+                        if (!sawDec && !changed && cancelled()) { aborted = true; break; }   // nothing extracted yet
                         sleep(1);
                         if (pid.empty()) pid = vitaPid();
                         const int f = logcatFind(run, t1, {"installed successfully", "installation failed"}, pid);
@@ -1389,7 +1428,9 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                     }
                     if (aborted) break;
                     tried++;
-                    if (result == 0) {
+                    complete = result == 0;
+                    if (complete) {
+                        removeAt(markOf(font), 0);
                         vitaInstalled = true;
                         m.installed++;
                         m.targets.push_back(pref + (font ? "/sa0" : "/vs0"));
@@ -1404,6 +1445,8 @@ bool runInstall(const Env& env, InstallShared& shared, const std::string& folder
                 }
                 unstage();
                 forceStop(kVita3kPkg);
+                // Stopped before it could, or it failed to: left there, a whole install would count as cut off.
+                if (complete) removeTree(work);
                 // Nano's home kept the panel meanwhile (DRM) or is the overlay above the apps: nothing
                 // to bring back.
             } else {

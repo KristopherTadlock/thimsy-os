@@ -41,6 +41,7 @@ static int lease_copy(const char* path, int flags) {
     if (!tp_lease_wants(path, flags)) return -1;
     fd = tp_lease_parse_fd(getenv(TP_LEASE_ENV));
     if (fd < 0) return -1;
+    tp_retarget_reopen(fd);
     return fcntl(fd, (flags & O_CLOEXEC) ? F_DUPFD_CLOEXEC : F_DUPFD, 0);
 }
 

@@ -24,6 +24,7 @@
 
 #include "NanoMenu.h"
 #include "NanoAbxy.h"
+#include "NanoMenuPS3.h"   // ps3::gFontScale
 #include "NanoPlatform.h"  // Cap::BrowserTabs for the browser rows (CU-BROWSER)
 #include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/LaunchWatch.h"  // the launch that runs in front (Linux)
@@ -53,6 +54,7 @@
 #include "NanoButtonMapArt.h"
 #include "NanoButtonMapNav.h"
 #include "NanoButtonMapReaders.h"
+#include "NanoCjkFace.h"
 #include "NanoDeviceKeys.h"
 #include "NanoDolphinWii.h"
 #include "NanoHotkeys.h"
@@ -61,6 +63,7 @@
 #include "NanoMenuUtils.h"
 #include "NanoOwnedFiles.h"
 #include "platform/seams/ButtonMapPaths.h"
+#include "platform/seams/MenuFeed.h"
 
 namespace android {
 
@@ -170,7 +173,8 @@ bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, i
         m = bmap::padModelForSlot(player, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
     } else if (const int player = bmap::paddPlayerOf(dev)) {
         const nanoslots::Slots slots = readSlots();
-        m = bmap::padModelForPadd(dev, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag));
+        m = bmap::padModelForPadd(dev, slots, padSpecs(), gp, bmap::slotMemberByTag(slots, player, tag),
+                                  nanoseam::builtInButtonLabel);
     } else {
         m = bmap::padModelFor(dev, padSpecs(), gp);
     }
@@ -179,6 +183,20 @@ bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, i
     if (m.has(bmap::Phys::Home) && !padSpecs().empty() && m.id == padSpecs().front().id && !f.empty() && !f[0].label.empty())
         m.label[(int)bmap::Phys::Home] = f[0].label;
     return m;
+}
+
+// Whether FD, the pad a map is opened for, is no input node but the menu feed (Linux: player 1's pads while
+// Nano holds the game's input), or none, no pad key having come yet. Never on a platform without a feed.
+bool onMenuFeed(int fd) {
+    return nanoseam::menuFeedPresent() && (fd < 0 || fd == nanoseam::menuFeedFd());
+}
+
+// Which of a slot's members the map is for, as a source tag: the last one seen on FD. With a menu feed: the pad
+// thimsy-padd names in bmap_dev (the chord), else the last one seen on player 1's feed.
+int bmapPadTag(bmap::DeviceId* dev, int fd) {
+    if (!nanoseam::menuFeedPresent()) return nanoabxy::sourceTag(fd);
+    if (const int named = bmap::takePaddTag(dev)) return named;
+    return nanoabxy::sourceTag(onMenuFeed(fd) ? nanoabxy::tapKey(1) : fd);
 }
 
 // The code a chord's setting (FACE_SOUTH ...) has on dev, to compare with padModelCode: by the built-in pad's
@@ -405,6 +423,7 @@ static void bmapNextView(NanoBmapUi* ui) {
 // The scene as shown now: the view (drawing or table) and the user's language.
 static void bmapPrepareScene(NanoBmapUi* ui) {
     bmart::Scene& s = ui->scene;
+    s.fontScale = ps3::gFontScale > 0.0f ? ps3::gFontScale : 1.0f;   // the user's Font Size
     if (ui->editing) {   // edit mode: always the table (bmapEditScene)
         s.table = true;
         return;
@@ -433,6 +452,7 @@ static bmart::Scene bmapTranslated(const bmart::Scene& s) {
 static bool bmapLayout(NanoBmapUi* ui, int w, int h) {
     bmapPrepareScene(ui);
     const bmart::Scene shown = bmapTranslated(ui->scene);
+    ui->assets.cjkFace = nanocjk::menuFaceFor(nanoLocaleCode());
     if (!bmart::layout(shown, ui->assets, w, h, &ui->layout)) return false;
     bmap::NavModel m = ui->layout.nav();
     const float unit = (float)std::min(w, h);
@@ -540,6 +560,9 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
 // rowDev: the pad that pressed the Quick Menu's Button Map row (bmapOpenFromQuickMenu); nullptr for the
 // chord over the game, whose pad PhoneWindowManager names in sys.gammaos.nano.bmap_dev.
 void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
+    // Font Size, which render() reads for every other text: a raise for the map alone lays it out before the
+    // overlay's first frame, and the parked overlay draws none.
+    refreshUserFontScale();
     if (!mBmap) mBmap = std::make_shared<NanoBmapUi>();
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
@@ -554,14 +577,16 @@ void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
     if (rowDev) dev = *rowDev;
     else if (!bmap::parseDeviceId(prop("sys.gammaos.nano.bmap_dev"), &dev)) dev = bmap::DeviceId();
     // Which of the slot's members pressed: the tag last seen on its device (for the chord over the game the
-    // raise read it off the queued events it dropped).
+    // raise read it off the queued events it dropped). On Linux the overlay opens none of padd's pads (bmapPadTag).
     int tag = 0;
     if (const int player = bmap::isSlotDevice(dev) ? bmap::slotFromDeviceName(dev.name) : bmap::paddPlayerOf(dev)) {
+        int from = -1;
         for (int fd : mInputFds) {
             if (fdPlayer(fd) != player) continue;
-            tag = nanoabxy::sourceTag(fd);
+            from = fd;
             break;
         }
+        tag = bmapPadTag(&dev, from);
     }
     ui->editing = false;
     if (!bmapBuild(ui, ctx, dev, tag, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
@@ -733,7 +758,9 @@ bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic,
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
     ui->editing = false;
     ui->editClosesMap = false;
-    if (!bmapBuild(ui, ctx, dev, nanoabxy::sourceTag(fd), profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
+    bmap::DeviceId pad = dev;
+    const int tag = bmapPadTag(&pad, fd);
+    if (!bmapBuild(ui, ctx, pad, tag, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
                    bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
         || !bmapLayout(ui, mWidth, mHeight)) {
         ALOGI("buttonmap: nothing to map here");
@@ -762,8 +789,11 @@ bool NanoMenu::bmapQuickRowShown() {
 // The pad that pressed a menu row that opens the map (Nano's OK on the Quick Menu or Game Options row):
 // the device of the last key pressed, else the built-in pad. Not sys.gammaos.nano.bmap_dev, which
 // PhoneWindowManager sets only for the chord over a game and so can name another pad, even one gone
-// (wiibmap53 review): the footer and the "Your controller" column are that pad's labels.
+// (wiibmap53 review): the footer and the "Your controller" column are that pad's labels. Linux: over a game
+// the row's key comes on the menu feed, which is no input device to ask; it is player 1's (bmapPadTag says
+// which of their pads), and so is the map with no key pressed yet.
 static bmap::DeviceId bmapRowDevice(int lastKeyFd) {
+    if (onMenuFeed(lastKeyFd)) return bmap::paddPlayerOne();
     return lastKeyFd >= 0 ? deviceOfFd(lastKeyFd) : bmap::DeviceId();
 }
 
@@ -827,9 +857,10 @@ void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
     browserInputs(&in);
     in.profiles = profileRefs(profiles);
     const bmap::Context ctx = bmap::resolveContext(in, ui->cat);
-    const bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);   // the pad that pressed Game Options' row
+    bmap::DeviceId dev = bmapRowDevice(mLastKeyDownFd);   // the pad that pressed Game Options' row
+    const int tag = bmapPadTag(&dev, mLastKeyDownFd);
     ui->editing = false;
-    if (!bmapBuild(ui, ctx, dev, nanoabxy::sourceTag(mLastKeyDownFd), profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
+    if (!bmapBuild(ui, ctx, dev, tag, profiles, places, mWidth, mHeight, themePalette(mNdsTheme, mMinimaTheme),
                    bmapLabelStore(esdeStoreMode(), esdeStoreMode() && esdeStoreReady(), esdeDataDir()))
         || !bmapLayout(ui, mWidth, mHeight)) {
         showXmbMessage(trDyn("Button Labels"), trDyn("Nothing to map here"), 200);
@@ -911,7 +942,7 @@ static void bmapEditScene(NanoBmapUi* ui) {
     s.hint = ui->editHint;
     s.hotkeys.clear();   // only the controls have labels
     s.footer.clear();
-    const bmap::NavConfig nc = bmap::navConfigFor(ui->pad);
+    const bmap::NavConfig nc = bmap::navNamesFor(ui->pad);
     if (nc.ok != bmap::Phys::kCount) s.footer.push_back(ui->pad.labelOf(nc.ok) + " Edit");
     if (nc.edit != bmap::Phys::kCount) s.footer.push_back(ui->pad.labelOf(nc.edit) + " Reset");
     if (ui->pad.has(bmap::Phys::Select)) s.footer.push_back(ui->pad.labelOf(bmap::Phys::Select) + " Reset all");
@@ -1223,7 +1254,8 @@ bool isTouchCode(int type, int code) {
 }
 
 // A device whose ABS_X / ABS_Y is a stick: a touchscreen or touchpad also sends them, as the
-// finger's position on its own scale, which read as a stick would scroll on and on.
+// finger's position on its own scale, which read as a stick would scroll on and on. So do a pad's motion
+// sensors: gravity on a pad held on its side.
 bool isStickDevice(int fd) {
     constexpr size_t kBits = 8 * sizeof(unsigned long);
     unsigned long keys[(KEY_MAX + kBits) / kBits] = {};
@@ -1232,7 +1264,7 @@ bool isStickDevice(int fd) {
     unsigned long props[(INPUT_PROP_CNT + kBits - 1) / kBits] = {};
     if (ioctl(fd, EVIOCGPROP(sizeof(props)), props) >= 0) {
         auto has = [&](int b) { return ((props[b / kBits] >> (b % kBits)) & 1UL) != 0; };
-        if (has(INPUT_PROP_DIRECT) || has(INPUT_PROP_POINTER)) return false;
+        if (has(INPUT_PROP_DIRECT) || has(INPUT_PROP_POINTER) || has(INPUT_PROP_ACCELEROMETER)) return false;
     }
     return true;
 }
@@ -1266,8 +1298,9 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
     // A touch-only menu over a game in Dual Screen (the map opened from Nano's menus there, as Game
     // Options > Button Labels): the pad is the game's, so the map and its editor leave it to the pad gate
     // after this, as a pop-up does; touch drives them. The map raised over the game alone keeps the pad,
-    // and a press with the Anbernic button held is still a chord.
-    if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(type, code)) {
+    // and a press with the Anbernic button held is still a chord (player 1's: fdHotkeys).
+    if (mDualTouchOnly && !ui->overApp && !mKeyReplayTouch && overlaypause::isPadEvent(type, code)
+        && !(mAnbernicHeld && fdHotkeys(fd))) {
         // A direction taken with the Anbernic button held, which was let go first, ends here: its release
         // is the game's, so nothing else would stop it repeating (review54).
         ui->input = bmap::NavInput(bmap::NavConfig());
@@ -1282,7 +1315,7 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
         // Menu under the map and the keyboard. Its chords too (Anbernic + Start / Select / the Button Map
         // Button): the chord closes the keyboard and the map, as it closes the map; the rest do nothing.
         if (type == EV_KEY && (code == KEY_F10 || code == BTN_MODE)) return true;
-        if (type == EV_KEY && value != 0 && mAnbernicHeld && anbernicPhysicallyDown()) {
+        if (type == EV_KEY && value != 0 && mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {
             if (value != 1) return true;
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
             if (setting != "NONE" && padModelCode(fd, code) == chordCode(setting, deviceOfFd(fd), ui->gp))
@@ -1370,7 +1403,7 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
             }
         }
         // The chord again closes, as B and Start do, when its button is let go (bmapChordRun).
-        if (down && mAnbernicHeld && anbernicPhysicallyDown()) {
+        if (down && mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {
             const std::string setting = android::base::GetProperty(kButtonMapProp, "FACE_SOUTH");
             if (padModelCode(fd, code) == chordCode(setting, deviceOfFd(fd), ui->gp)) {
                 mChordWaits.add({code, fd, hkcombo::kButtonMap, -1});
@@ -1402,7 +1435,7 @@ bool NanoMenu::bmapKey(int fd, int type, int code, int value) {
             return true;
         }
         // North: edit the labels (wiibmap53); with the function button held it is a chord, not this.
-        if (down && p == nc.edit && !(mAnbernicHeld && anbernicPhysicallyDown())) {
+        if (down && p == nc.edit && !(mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown())) {
             bmapEditBegin();
             return true;
         }

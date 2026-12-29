@@ -307,6 +307,65 @@ fn resumes_a_partial_download_with_range() {
     assert_eq!(asked(&seen), ["bytes=200000-"]);
 }
 
+/// The app goes away at the first piece of a download.
+struct AppGoneWhileDownloading;
+impl crate::events::Sink for AppGoneWhileDownloading {
+    fn emit(&self, event: &crate::events::Event) {
+        if matches!(event, crate::events::Event::Progress { .. }) {
+            crate::tools::test::PARENT_GONE.with(|g| g.set(true));
+        }
+    }
+}
+
+#[test]
+fn a_download_whose_app_is_gone_stops_and_the_next_goes_on() {
+    // More than one read's worth (1 MiB).
+    let data = pattern(3_000_000, 15);
+    let (url, _, seen) = serve_versions(vec![data.clone()], Mode::Ranges);
+    let ws = tempfile::tempdir().unwrap();
+    let dir = ws.path().join("c");
+    let cache = quick_cache(&dir);
+    let a = art(&data, &url);
+    let gone = Reporter::new(Arc::new(AppGoneWhileDownloading));
+    let err = cache.get(&a, &gone).unwrap_err();
+    // Nor does one start, or try again, for nobody.
+    let again = cache.get(&a, &gone).unwrap_err();
+    crate::tools::test::PARENT_GONE.with(|g| g.set(false));
+    // As it is, not as a download that failed.
+    for err in [err, again] {
+        assert_eq!(crate::error::code_of(&err).0, Code::Cancelled, "{err:#}");
+    }
+    let have = std::fs::metadata(dir.join("x.bin.partial")).unwrap().len();
+    assert!(have > 0 && have < a.size, "{have}");
+    assert_eq!(std::fs::read(cache.get(&a, &rep()).unwrap()).unwrap(), data);
+    assert_eq!(asked(&seen), [String::new(), format!("bytes={have}-")]);
+}
+
+/// The connection is lost first, then the app: no more tries, which would
+/// take minutes.
+#[test]
+fn a_download_that_waits_for_the_connection_stops_when_its_app_is_gone() {
+    struct AppGoneAtWarning;
+    impl crate::events::Sink for AppGoneAtWarning {
+        fn emit(&self, event: &crate::events::Event) {
+            if matches!(event, crate::events::Event::Log { level, .. } if level == "warn") {
+                crate::tools::test::PARENT_GONE.with(|g| g.set(true));
+            }
+        }
+    }
+    let data = pattern(300_000, 16);
+    let (url, hits, _) = serve_versions(vec![data.clone()], Mode::CutAfter(100_000));
+    let ws = tempfile::tempdir().unwrap();
+    let cache = quick_cache(&ws.path().join("c"));
+    let gone = Reporter::new(Arc::new(AppGoneAtWarning));
+    let r = cache.get(&art(&data, &url), &gone);
+    crate::tools::test::PARENT_GONE.with(|g| g.set(false));
+    let err = r.unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::Cancelled, "{err:#}");
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert!(ws.path().join("c/x.bin.partial").exists());
+}
+
 #[test]
 fn restarts_when_the_server_ignores_range() {
     let data = pattern(100_000, 3);

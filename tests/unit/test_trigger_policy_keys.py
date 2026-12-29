@@ -131,7 +131,7 @@ class PolicySide(util.TestCase):
         self.assertIn("sendBtnSelectUp(", release)
 
     def test_held_trigger_blocks_the_combo(self):
-        body = method(self.pm, "private boolean nanoOtherPadButtonHeld(int[] combo)")
+        body = method(self.pm, "private boolean nanoOtherPadButtonHeld(int[] combo, int deviceId)")
         self.assertIn("ThimsyDeviceKeys.comboOtherButtons(combo)", body)
         # padmerge56 section 11: player 1's devices only (a player 2's held button does not spoil
         # player 1's combo), and a trigger held on the Trigger Keys device still does.

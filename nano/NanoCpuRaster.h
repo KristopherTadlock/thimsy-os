@@ -88,6 +88,8 @@ void frame(Canvas& c, const Rect& r, int t, Pixel color);
 struct AlphaImage {
     int w = 0, h = 0;
     std::vector<uint8_t> a;   // w * h, row-major
+    int above = 0;            // of h: rows over the line's own height, for raised Thai marks (0: none)
+    int left = 0;             // of w: columns before the line's start, for a Thai mark moved there (0: none)
     bool empty() const { return w <= 0 || h <= 0; }
     uint8_t at(int x, int y) const { return a[(size_t)y * w + x]; }
 };
@@ -106,6 +108,8 @@ public:
     virtual ~TextRasterizer() = default;
     virtual AlphaImage render(const std::string& utf8, int pxHeight) = 0;
     virtual int measure(const std::string& utf8, int pxHeight) = 0;
+    // Whether every character of the text can be drawn: with false, some are boxes or '?'.
+    virtual bool covers(const std::string& utf8) = 0;
 };
 
 // The 8x16 Latin-1 font (NanoBitmapFont.h) scaled by an integer: pxHeight / 16, at least 1. Other
@@ -114,6 +118,7 @@ class BitmapText : public TextRasterizer {
 public:
     AlphaImage render(const std::string& utf8, int pxHeight) override;
     int measure(const std::string& utf8, int pxHeight) override;
+    bool covers(const std::string& utf8) override;
     // Up to 512 pixels tall, as the FreeType text.
     static int scaleFor(int pxHeight) { return pxHeight < 16 ? 1 : pxHeight < 512 ? pxHeight / 16 : 32; }
 };

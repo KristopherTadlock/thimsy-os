@@ -24,7 +24,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - `NanoScummvmList.cpp` / `.h` — the one system not scanned from ROM folders: while ScummVM's
   player is the ScummVM app, its games are ScummVM's own game list (see ARCHITECTURE.md).
 - `NanoMenuShaders.cpp` / `.h` — GLES2 program sources + compilation.
-- `NanoMenuEffects.cpp` — procedural/particle wallpaper effects.
+- `NanoMenuEffects.cpp` — procedural/particle wallpaper effects; `NanoEffectSteps.h`: how far the particles move in a frame.
 - `NanoMenuOverlay.cpp` — in-game overlay lifecycle (blur capture, Z-order, translucency).
 - `NanoMenuUtils.h` — path/storage inline helpers.
 
@@ -57,7 +57,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Media library + playback
 
 - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
-- `NanoMediaKeys.h` — what a Bluetooth remote is told of the player, and how its buttons are taken (used by `NanoMenuMedia.cpp` and `NanoMenuInput.cpp`).
+- `NanoMediaKeys.h` — what a Bluetooth remote is told of the player, and how its buttons are taken (used by `NanoMenuMedia.cpp`, `NanoMenuInput.cpp` and `NanoMenuMusic.cpp`).
 - `NanoM3u.h`, `NanoM3uFile.h` — a music playlist that is the player's `.m3u` file, read and changed.
 - `NanoMenuMusicCanyon.cpp` / `.h`, `NanoMenuMusicGlobe.cpp` / `.h`,
   `NanoMenuMusicGlobeScenes.h` — music visualizers.

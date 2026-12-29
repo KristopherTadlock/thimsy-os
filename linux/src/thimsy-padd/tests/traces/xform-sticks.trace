@@ -53,7 +53,7 @@ set persist.gammaos.gamepad.invert_left=1
 800 event1 EV_SYN SYN_REPORT 0
 810 set persist.gammaos.gamepad.global_sensitivity=
 # Axis to Button
-850 set persist.gammaos.gamepad.axis_btn=4:311:50:40
+850 set persist.gammaos.gamepad.axis_btn=4:311:50:40:h
 900 event1 EV_ABS ABS_RY 916
 900 event1 EV_SYN SYN_REPORT 0
 950 event1 EV_ABS ABS_RY 0

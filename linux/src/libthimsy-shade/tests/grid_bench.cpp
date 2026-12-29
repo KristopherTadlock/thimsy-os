@@ -73,12 +73,18 @@ void runContent(const Content& c, int frames) {
     for (int i = 0; i < frames; i++) profiles.push_back(profilesOf(c.frame(i)));
     pg_tracker_init(t, nullptr);
     double total = 0.0, worst = 0.0;
-    bool asked = true, askedBefore = true;
+    int asked = 1, askedBefore = 1;
+#ifdef PG_ASKED_ALL
+    asked = askedBefore = PG_ASKED_ALL;
+#endif
     int withLines = 0;
     for (int i = 0; i < frames; i++) {
-        toC(profiles[i].x, px, askedBefore);
-        toC(profiles[i].y, py, askedBefore);
-        withLines += askedBefore;
+        toC(profiles[i].x, px, askedBefore != 0);
+        toC(profiles[i].y, py, askedBefore != 0);
+#ifdef PG_ASKED_ALL
+        px->asked = py->asked = askedBefore;
+#endif
+        withLines += askedBefore != 0;
         const auto start = std::chrono::steady_clock::now();
         pg_tracker_push(t, px, py, static_cast<int64_t>(i) * kFrameNs);
         const auto end = std::chrono::steady_clock::now();
@@ -87,9 +93,9 @@ void runContent(const Content& c, int frames) {
         worst = std::max(worst, ms);
         askedBefore = asked;
 #ifdef PG_EXACT_LINES
-        asked = pg_tracker_wants_lines(t) != 0;
+        asked = pg_tracker_wants_lines(t);
 #else
-        asked = false;
+        asked = 0;
 #endif
     }
     std::printf("%-34s %8.3f ms mean %8.3f ms worst  x=%s y=%s  (raw lines on %d of %d frames)\n", c.name,

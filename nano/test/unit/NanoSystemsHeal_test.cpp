@@ -277,6 +277,14 @@ TEST(NanoSystemsHeal, NumberedCatalogSystemMatchesByItsFolder) {
     EXPECT_EQ(std::count(ids.begin(), ids.end(), "colecovision"), 0);
 }
 
+// A second PlayStation the player added (its own folder, its own games) is not the first: a heal never takes
+// one for the other.
+TEST(NanoSystemsHeal, ASecondSystemOfAPlatformIsItsOwn) {
+    const SysCore second = catalogMade("psx_2", "Sony PlayS", "PSX Hacks");
+    EXPECT_FALSE(sameSystem(second, core("psx", "pcsx_rearmed_libretro_android.so")));
+    EXPECT_FALSE(sameSystem(second, catalogMade("psx_3", "Sony PlayS", "PSX Translations")));
+}
+
 // A handheld card's short folder name: only ES-DE's names say that FC is the NES.
 TEST(NanoSystemsHeal, AShortFolderNameIsItsConsole) {
     EXPECT_TRUE(sameSystem(catalogMade("fc", "FC", "FC"), core("nes", "mesen_libretro_android.so")));
@@ -450,6 +458,14 @@ TEST(NanoSystemsHeal, CatalogExtsLeaveOutThePlatforms) {
     EXPECT_EQ(catalogExts("", ""), "");
 }
 
+// Infocom's ZORK1.DAT is a game; a .dat beside arcade games is not, though their emulators open one.
+TEST(NanoSystemsHeal, DatFilesAreGamesForInfocomOnly) {
+    EXPECT_TRUE(datFilesAreGames({".dat", ".z1", ".z3"}));
+    EXPECT_FALSE(datFilesAreGames({".bin", ".chd", ".dat", ".lst", ".zip"}));   // Atomiswave, NAOMI
+    EXPECT_FALSE(datFilesAreGames({".z1", ".z3"}));                             // the player took .dat out
+    EXPECT_FALSE(datFilesAreGames({}));
+}
+
 namespace {
 
 SeededLaunch coreLaunch(const std::string& so) {
@@ -469,6 +485,97 @@ SeededLaunch appLaunch(const std::string& package, const std::string& intent) {
 }  // namespace
 
 // A system's extra arguments stay when its emulator is picked again, and go with another one.
+// ---- the user's own emulators in the emulator catalog ----
+
+namespace {
+
+std::vector<CatalogEntry> smallCatalog() {
+    const std::string any = R"(^(?!(?:\._|\.).*).*$)";
+    return {
+        {"Nintendo DS", "nds", "RetroArch 64 - melondsds",
+         "-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture -e LIBRETRO melondsds",
+         "^(.*)\\.(?:nds|dsi)$", any},
+        {"Nintendo DS", "nds", "melonDS", "-n me.magnum.melonds/.ui.emulator.EmulatorActivity -a LAUNCH --es uri {file.uri}",
+         "^(.*)\\.(?:nds|zip)$", any},
+        {"Nintendo DS", "nds", "melonDS (nightly)", "-n me.magnum.melonds/.Nightly", "^(.*)\\.(?:nds)$", any},
+        {"Sega Genesis", "genesis", "RetroArch 64 - picodrive", "-n com.retroarch.aarch64/x -e LIBRETRO picodrive",
+         "^(.*)\\.(?:md|bin)$", any},
+        {"Sony PlayStation", "psx", "DuckStation", "-n com.github.stenzek.duckstation/.EmulationActivity",
+         "^(.*)\\.(?:bin|cue|chd)$", R"(^(?!(?:\._|\.).*).*(?<!bin)$)"},
+    };
+}
+
+std::vector<std::string> rowsOf(const std::vector<CatalogEntry>& catalog, const std::string& platformId) {
+    std::vector<std::string> out;
+    for (const CatalogEntry& e : catalog)
+        if (e.platformId == platformId) out.push_back(e.player);
+    return out;
+}
+
+}  // namespace
+
+// The owner, 2026-12-27: an emulator the user added is listed under its own name.
+TEST(OwnEmulator, HasARowOfItsOwn) {
+    std::vector<CatalogEntry> c = smallCatalog();
+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "nds", ".nds,.srl");
+    EXPECT_EQ(rowsOf(c, "nds"),
+              (std::vector<std::string>{"RetroArch 64 - melondsds", "melonDS", "melonDS (nightly)", "My DS"}));
+    EXPECT_EQ(c.back().amArgs, "-n emu:myds");   // what systems and games keep of the choice
+    EXPECT_EQ(c.back().platform, "Nintendo DS");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".nds,.srl");
+    // The same system by another folder name is not a second row.
+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "ds", ".nds,.srl");
+    EXPECT_EQ(rowsOf(c, "nds").size(), 4u);
+    EXPECT_EQ(c.size(), smallCatalog().size() + 1);
+}
+
+// One that stands for an app of the list takes that app's row and name; the launch text stays, so what had
+// it picked still has.
+TEST(OwnEmulator, TakesTheRowOfAnAppItStandsFor) {
+    std::vector<CatalogEntry> c = smallCatalog();
+    addOwnEmulator(&c, "My DS", "emu:myds", {"org.example.myds", "me.magnum.melonds"}, "nds", ".nds");
+    EXPECT_EQ(rowsOf(c, "nds"), (std::vector<std::string>{"RetroArch 64 - melondsds", "My DS"}));
+    EXPECT_EQ(c[1].amArgs, smallCatalog()[1].amArgs);
+    EXPECT_EQ(catalogExts(c[1].playerRegex, c[1].platformRegex), ".nds");
+    // Only for the systems it plays.
+    c = smallCatalog();
+    addOwnEmulator(&c, "My DS", "emu:myds", {"com.github.stenzek.duckstation"}, "nds", ".nds");
+    EXPECT_EQ(rowsOf(c, "psx"), (std::vector<std::string>{"DuckStation"}));
+}
+
+// ES-DE's folder name for a console the catalog calls something else, and a handheld card's.
+TEST(OwnEmulator, GoesToTheConsoleItsFolderNames) {
+    for (const char* folder : {"genesis", "megadrive", "md", "megadrivejp"}) {
+        std::vector<CatalogEntry> c = smallCatalog();
+        addOwnEmulator(&c, "My MD", "emu:mymd", {}, folder, ".md");
+        EXPECT_EQ(rowsOf(c, "genesis"), (std::vector<std::string>{"RetroArch 64 - picodrive", "My MD"})) << folder;
+    }
+}
+
+TEST(OwnEmulator, OpensThePlatformsFilesWhenItDoesNotSayWhich) {
+    std::vector<CatalogEntry> c = smallCatalog();
+    addOwnEmulator(&c, "My DS", "emu:myds", {}, "nds", "");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".nds,.dsi,.zip");
+    addOwnEmulator(&c, "melonDS mine", "emu:mymelon", {"me.magnum.melonds"}, "nds", "");
+    EXPECT_EQ(catalogExts(c[1].playerRegex, c[1].platformRegex), ".nds,.zip");   // that app's
+    // A disc's .bin tracks stay out of the list, as with every emulator of the platform.
+    addOwnEmulator(&c, "My PS", "emu:myps", {}, "psx", ".bin,.cue");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".cue");
+}
+
+// A system the catalog has no emulator for: a platform of its own, named as ES-DE names it.
+TEST(OwnEmulator, MakesAPlatformTheCatalogDoesNotKnow) {
+    std::vector<CatalogEntry> c = smallCatalog();
+    addOwnEmulator(&c, "My 3DO", "emu:my3do", {}, "3do", ".iso");
+    EXPECT_EQ(c.back().platformId, "3do");
+    EXPECT_EQ(c.back().platform, "3DO Interactive Multiplayer");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), ".iso");
+    addOwnEmulator(&c, "Mine", "emu:mine", {}, "mysystem", "");
+    EXPECT_EQ(c.back().platform, "mysystem");
+    EXPECT_EQ(catalogExts(c.back().playerRegex, c.back().platformRegex), "");
+    EXPECT_EQ(c.size(), smallCatalog().size() + 2);
+}
+
 TEST(NanoSystemsHeal, SameEmulatorIsTheSameCoreOrApp) {
     const SeededLaunch duck = appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.uri}");
     EXPECT_TRUE(sameEmulator(duck, appLaunch("com.github.stenzek.duckstation", "-e bootPath {file.path}")));
@@ -860,6 +967,34 @@ TEST(NanoSystemsSplitHeal, BareVendorMountPointIsNoDrive) {
     EXPECT_TRUE(drivesServed(rw.path(), spaced + "/dev/fuse /storage/my\\040disk fuse rw 0 0\n"));
 }
 
+// The songs, photos and videos of a card that was out come back by themselves: what makes a library scan.
+TEST(NanoStorageRoots, WhatIsMountedAndWhatHasCome) {
+    using Roots = std::set<std::string>;
+    const std::string internal = "tmpfs /storage tmpfs rw 0 0\n/dev/fuse /storage/emulated fuse rw,lazytime 0 0\n";
+    const std::string card = "/dev/fuse /storage/1234-ABCD fuse rw 0 0\n";
+    const std::string nas = "//nas/media /mnt/shares/nas cifs rw 0 0\n//nas/media /storage/nas cifs rw 0 0\n";
+    // Only what is right under the two folders; a share once; a folder nothing is mounted on is not there.
+    EXPECT_EQ((Roots{"/storage/emulated"}), storageRoots(internal));
+    EXPECT_EQ((Roots{"/storage/1234-ABCD", "/storage/emulated"}),
+              storageRoots(internal + card + "/dev/x /storage/1234-ABCD/sub ext4 rw 0 0\n/dev/y /mnt/media_rw/1234-ABCD vfat rw 0 0"));
+    EXPECT_EQ((Roots{"/mnt/shares/nas", "/storage/emulated"}), storageRoots(internal + nas));
+    EXPECT_EQ((Roots{"/storage/my disk"}), storageRoots("/dev/sda1 /storage/my\\040disk vfat rw 0 0\n"));
+    EXPECT_TRUE(storageRoots("").empty());
+
+    const Roots without = storageRoots(internal), with = storageRoots(internal + card);
+    EXPECT_FALSE(storageCame(without, without, {}));
+    EXPECT_TRUE(storageCame(without, with, {}));        // its Music folder counts, chosen or not
+    EXPECT_FALSE(storageCame(with, with, {}));          // told once
+    EXPECT_FALSE(storageCame(with, without, {}));       // taken out: the lists stay as they are
+    EXPECT_TRUE(storageCame(without, with, {}));        // and put in again
+    EXPECT_TRUE(storageCame({}, without, {}));          // internal storage that mounts late in the boot
+    // A share is only read for a library with a folder on it.
+    const Roots share = storageRoots(internal + nas);
+    EXPECT_FALSE(storageCame(without, share, {"/storage/emulated/0/Music", "/mnt/shares/nas2/Music"}));
+    EXPECT_TRUE(storageCame(without, share, {"/mnt/shares/nas/Music"}));
+    EXPECT_TRUE(storageCame(without, share, {"/mnt/shares/nas"}));
+}
+
 // OA-46: a system the card has keeps the card's launch fields as read; the rest is this device's.
 TEST(NanoSystemsCard, KeepsTheCardsLaunchFields) {
     android::njson::Value mine, card;
@@ -1244,6 +1379,22 @@ TEST(FindImageDefault, RomDirThenIdThenNone) {
     EXPECT_TRUE(findImageDefault(defaults, "saturn", "saturn") == defaults.end());
     const std::map<std::string, ImageDefault> none;
     EXPECT_TRUE(findImageDefault(none, "gba", "gba") == none.end());
+}
+
+TEST(FindImageDefault, ASecondSystemHasItsPlatforms) {
+    std::map<std::string, ImageDefault> defaults = {
+        {"psx", {"pcsx_rearmed_libretro_android.so", "", ""}}, {"wonderswan", {"mednafen_wswan_libretro_android.so", "", ""}}};
+    auto it = findImageDefault(defaults, "psx_2", "psx_2");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "psx");
+    it = findImageDefault(defaults, "ws_2", "ws_2");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "wonderswan");
+    EXPECT_TRUE(findImageDefault(defaults, "new_system_2", "new_system_2") == defaults.end());
+    defaults["psx_2"] = {"swanstation_libretro_android.so", "", ""};   // one of its own comes first
+    it = findImageDefault(defaults, "psx_2", "psx_2");
+    ASSERT_TRUE(it != defaults.end());
+    EXPECT_EQ(it->first, "psx_2");
 }
 
 TEST(FindImageDefault, AnEmulatorCatalogsNameForTheSystem) {

@@ -18,6 +18,8 @@
 
 TAG=D40time
 PIDFILE=$R/run/ntpd.pid
+# Nano waits a little longer than this for the answer (kSyncWaitMs in
+# nano/platform/seams/Clock.h, 22 s): raise both together.
 : "${THIMSY_NTP_SYNC_S:=20}"
 
 peers=

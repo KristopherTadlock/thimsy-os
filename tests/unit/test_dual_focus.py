@@ -292,9 +292,10 @@ class DualFocusReview49(dual.Sections):
         self.assertIn("((mPromptStandalone || mPromptRaise) && !mPromptToSecond)", game)
         prompt = self.left(PROMPT)
         self.assertLess(prompt.index("mPromptToSecond = promptToSecond(req);"), prompt.index("mPromptRaise = true;"))
-        # The pad under a touch-only pop-up is the game's: it never answers the pop-up.
-        self.assertIn("!(mDualTouchOnly && !mKeyReplayTouch && !mAnbernicHeld && overlaypause::isPadEvent(ev.type, ev.code))",
-                      self.left(INPUT))
+        # The pad under a touch-only pop-up is the game's: it never answers the pop-up. Nor another player's
+        # while player 1 holds the function button.
+        self.assertIn("!(mDualTouchOnly && !mKeyReplayTouch && overlaypause::isPadEvent(ev.type, ev.code)\n"
+                      "                  && !(mAnbernicHeld && fdHotkeys(fd)))", self.left(INPUT))
         # Pop-ups wait for a touch-only menu as for the Quick Menu.
         self.assertIn('if (mOverlayMode && mOverlayShown && mDualTouchOnly && !mPromptUp) return "touch-only menu";', prompt)
 
@@ -421,6 +422,12 @@ class OverThePhotoPicker(util.TestCase):
         # The hold asks what may be suspended, never what is shown.
         for body in (show, raised):
             self.assertIn("mOverlayWallpaper, kind, mRaiseFocus.kind))", body)
+
+    def test_no_touchscreen_is_touch_input_off(self):
+        """A handheld without a touchscreen (the RG ARC-S): all three places that ask for Touch Input."""
+        for signature in ("bool NanoMenu::dualGameOnMain() const {", "void NanoMenu::overlayTouchOnlyReconcile() {",
+                          "bool NanoMenu::promptToSecond(const nanoprompt::Request& req) const {"):
+            self.assertIn("touchscreenPresent()", self.body("NanoMenuOverlay.cpp", signature))
 
     def test_home_held_over_it_goes_home(self):
         behind = self.body("NanoMenuPS3Menu.cpp", "bool NanoMenu::quickAppBehind() const {")

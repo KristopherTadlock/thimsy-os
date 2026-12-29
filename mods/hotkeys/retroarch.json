@@ -91,9 +91,8 @@
     {
       "file": "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
       "format": "retroarch_cfg",
-      "mode": "onceIfDefault",
+      "mode": "once",
       "always": true,
-      "defaults": {"builtin_imageviewer_enable": ["true"]},
       "values": {"builtin_imageviewer_enable": "false"}
     },
     {
