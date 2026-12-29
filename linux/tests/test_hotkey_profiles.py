@@ -251,7 +251,7 @@ class ShippedProfiles(unittest.TestCase):
         # SYNC56 (owner54-6): shaders on once in retroarch.cfg (after the hotkey rule that makes the
         # file), and the global GLSL preset made once in RetroArch's config folder, naming Thimsy's
         # preset the retroarch package installs. No .slangp: Linux RetroArch runs the gl driver.
-        add, _menu, once, glslp, _players = self.profiles["retroarch.json"]["provision"]
+        add, _menu, _viewer, once, glslp, _players = self.profiles["retroarch.json"]["provision"]
         self.assertEqual(add["mode"], "add")
         self.assertEqual(once["file"], "/storage/.config/retroarch/retroarch.cfg")
         self.assertEqual((once["format"], once["mode"]), ("retroarch_cfg", "once"))

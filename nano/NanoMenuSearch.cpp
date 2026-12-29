@@ -12,6 +12,7 @@
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoDiscs.h"       // nanodiscs::pickerRowPitch: rows a fingertip tall
 #include "NanoSearchMatch.h" // which names match, the best of them, a row's place in a list made again
+#include "platform/seams/OverlayLayer.h"  // appBehind: whether the return place is another home's
 
 #include <algorithm>
 #include <string.h>
@@ -1228,7 +1229,9 @@ void NanoMenu::returnPlaceReadProp() {
     char v[PROPERTY_VALUE_MAX] = {0};
     property_get("sys.gammaos.nano.return_game", v, "");
     if (!v[0]) return;
-    property_set("sys.gammaos.nano.return_game", "");
+    if (nanoreturnplace::takesProperty(
+                mOverlayMode, nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked))
+        property_set("sys.gammaos.nano.return_game", "");
     if (mEsdeTheme || mNdsTheme) return;
     mReturnWant = v;
     mReturnWantMs = (int64_t)uptimeMillis();

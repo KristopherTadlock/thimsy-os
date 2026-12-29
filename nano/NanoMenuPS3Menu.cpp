@@ -2125,11 +2125,7 @@ void NanoMenu::buildPs3Cats() {
         // First build (a fresh boot/restart): honour the user's Startup Menu choice (a category, or
         // drill straight into a game system), else land on Game by default. On the DSi theme an
         // app-exit return path (ndsRestoreReturnPath, called from initPs3Menu) still overrides this.
-        if (!applyBootToTarget()) {
-            mPs3CatIdx = (gameCatRuntimeIdx >= 0) ? gameCatRuntimeIdx : 0;
-            mPs3ItemIdx = 0;
-        }
-        if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3CatItemSel.size()) mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
+        ps3HomeLanding();
     } else {
         int n = (int)mPs3Cats[mPs3CatIdx].items.size();
         if (mPs3ItemIdx >= n) mPs3ItemIdx = n > 0 ? n - 1 : 0;
@@ -2146,6 +2142,15 @@ void NanoMenu::buildPs3Cats() {
     mNdsCatCardsBuilt = false;
     mNdsCatCards.clear();
     iconTexFreeOld();
+}
+
+void NanoMenu::ps3HomeLanding() {
+    if (!applyBootToTarget()) {
+        mPs3CatIdx = 0;
+        for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { mPs3CatIdx = (int)i; break; }
+        mPs3ItemIdx = 0;
+    }
+    if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3CatItemSel.size()) mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
 }
 
 // Rebuild the category tree in place (a background rescan changed some

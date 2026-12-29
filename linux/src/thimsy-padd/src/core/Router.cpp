@@ -1109,7 +1109,7 @@ void Router::tick(int64_t nowNs) {
         // A quit's exit is due. The session takes the old game's pid away before the stage says it is done
         // closing: the pid read last, a switch's old game is seen as closing or gone, though the loop may
         // not have come to the change yet.
-        hot_.setClosing(host_->get(kGameClosingKey) == "1");
+        hot_.setClosing(host_->get(pp::kGameClosingKey) == "1");
         followGamePid(host_->get(pp::kGamePidKey));
     }
     hot_.tick(nowNs, &hotOut_);
@@ -1317,7 +1317,7 @@ void Router::runHotkey(const std::string& action) {
         // emulator's own quit key either. A launch whose first game is still to come is not that.
         const bool between = !profilesGame_.empty() && host_->get(pp::kGamePidKey).empty() &&
                              hot_.launch() == "stage " + host_->get(pp::kStagePidKey);
-        hot_.setClosing(between || host_->get(kGameClosingKey) == "1");
+        hot_.setClosing(between || host_->get(pp::kGameClosingKey) == "1");
     }
     hot_.run(action, now_, &hotOut_);
 }

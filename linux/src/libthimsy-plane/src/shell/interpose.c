@@ -802,6 +802,11 @@ TP_EXPORT drmModeCrtcPtr drmModeGetCrtc(int fd, uint32_t crtc_id) {
     }
     c = tp_real.drmModeGetCrtc(fd, tp_retarget_crtc(crtc_id));
     if (c != NULL) c->crtc_id = crtc_id; /* a game on another screen asks for its own */
+    if (c != NULL && !tp_g.forked && c->buffer_id != 0) {
+        pthread_mutex_lock(&tp_g.lock);
+        tp_menu_found_fb_locked(c->buffer_id);
+        pthread_mutex_unlock(&tp_g.lock);
+    }
     if (c != NULL && !tp_g.forked && tp_turn_any()) {
         pthread_mutex_lock(&tp_g.lock);
         tp_turn_view_crtc_locked(fd, c);
@@ -1829,6 +1834,18 @@ static void put_back_setcrtc(const kept_setcrtc* k) {
     tp_g.menu.frame_period_ns = k->menu_period_ns;
 }
 
+/* With tp_g.lock held: the game takes its picture off or puts back what it found, under the launcher's own
+ * picture, which stays (tp_menu_keeps_crtc_locked). The call is not made; what the hook knew of the game's
+ * frames ends as it does with one that is, and its descriptor's close takes the frames themselves away. */
+static void game_leaves_locked(int fd) {
+    if (tp_turn_any()) {
+        tp_turn_select_locked(fd);
+        if (tp_turn_owns_locked(fd)) tp_turn_plain_locked();
+    }
+    tp_g.last_game_fb = tp_g.last_shown_fb = 0;
+    if (tp_bfi_on_fast()) tp_bfi_passed_locked(1);
+}
+
 static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t x, uint32_t y, uint32_t* connectors,
                          int count, drmModeModeInfoPtr mode) {
     uint32_t out_fb = 0;
@@ -1850,6 +1867,11 @@ static int set_crtc_once(int fd, uint32_t crtc_id, uint32_t buffer_id, uint32_t 
     if (buffer_id != 0) tp_menu_gate_wait(); /* a game that shows its frames by set-CRTC */
     pthread_mutex_lock(&tp_g.lock);
     tp_g.drm_fd = fd;
+    if (tp_g.mk.keep && tp_menu_foreign_fb_locked(buffer_id) && tp_menu_keeps_crtc_locked(crtc_id)) {
+        game_leaves_locked(fd);
+        pthread_mutex_unlock(&tp_g.lock);
+        return 0;
+    }
     if (buffer_id != 0 || tp_g.crtc_id == 0) tp_g.crtc_id = crtc_id; /* another CRTC turned off is not the game's */
     if (tp_turn_any()) {
         tp_turn_select_locked(fd);
@@ -1971,6 +1993,7 @@ enum {
     PROP_CRTC_ID,
     PROP_FENCE, /* a plane's IN_FENCE_FD: Black Frame Insertion never holds such a commit */
     PROP_OUT_FENCE, /* a CRTC's OUT_FENCE_PTR: nor one with this */
+    PROP_ACTIVE, /* a CRTC's */
     PROP_BLOB,  /* any other property that names a blob (CTM, GAMMA_LUT): nor one that sets it */
     PROP_RECT0  /* + 0..7: SRC_X ... CRTC_H */
 };
@@ -2007,6 +2030,7 @@ static int prop_kind(int fd, uint32_t prop_id) {
         else if (strcmp(p->name, "MODE_ID") == 0) kind = PROP_MODE_ID;
         else if (strcmp(p->name, "IN_FENCE_FD") == 0) kind = PROP_FENCE;
         else if (strcmp(p->name, "OUT_FENCE_PTR") == 0) kind = PROP_OUT_FENCE;
+        else if (strcmp(p->name, "ACTIVE") == 0) kind = PROP_ACTIVE;
         else {
             int k;
             for (k = 0; k < 8; k++)
@@ -2098,7 +2122,7 @@ TP_EXPORT int drmModeAtomicAddProperty(drmModeAtomicReqPtr req, uint32_t object_
         /* The rectangle of any plane but a cursor: the game's frame may be on an overlay plane (Thimsy's
          * SDL's rotating one). plane_type is cached per plane, so this is no ioctl per frame. */
         if (kind == PROP_FB_ID || kind == PROP_CRTC_ID || kind == PROP_ROTATION || kind == PROP_MODE_ID ||
-            kind == PROP_FENCE || kind == PROP_OUT_FENCE || (kind == PROP_BLOB && value != 0) ||
+            kind == PROP_FENCE || kind == PROP_OUT_FENCE || kind == PROP_ACTIVE || (kind == PROP_BLOB && value != 0) ||
             (kind >= PROP_RECT0 && plane_can_show(tp_g.drm_fd, object_id))) {
             int i, slot = -1;
             for (i = 0; i < TP_REQ_MAX; i++) {
@@ -2521,6 +2545,28 @@ static void turn_scan_locked(int fd, drmModeAtomicReqPtr req, tp_turn_req* v) {
     }
 }
 
+/* With tp_g.lock held, and only while the launcher's picture is kept: the request shows no frame of the
+ * game's own. It turns the CRTC or planes off, or puts back what was there (game_leaves_locked). One that
+ * waits for an event is made as asked. */
+static int request_leaves_locked(int fd, drmModeAtomicReqPtr req, uint32_t flags) {
+    int i, says = 0;
+    if ((flags & DRM_MODE_PAGE_FLIP_EVENT) || !tp_menu_keeps_crtc_locked(tp_g.crtc_id)) return 0;
+    for (i = 0; i < TP_REQ_MAX; i++) {
+        const tp_req_prop* e = &tp_g.req_props[i];
+        int kind;
+        if (e->req != req) continue;
+        kind = prop_kind(fd, e->property_id);
+        if (kind == PROP_MODE_ID || kind == PROP_ACTIVE) {
+            if (!tp_menu_keeps_crtc_locked(e->object_id)) return 0; /* another screen's */
+            says = 1;
+        } else if (kind == PROP_FB_ID) {
+            if (e->value != 0 && tp_fbtable_find(&tp_g.fbs, (uint32_t)e->value) != NULL) return 0;
+            says = 1;
+        }
+    }
+    return says;
+}
+
 static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, void* user_data) {
     int r;
     tp_atomic_scan sc;
@@ -2551,6 +2597,11 @@ static int atomic_commit_once(int fd, drmModeAtomicReqPtr req, uint32_t flags, v
     tp_menu_gate_wait(); /* the pause gate, for an atomic game's next commit (2A.5) */
     pthread_mutex_lock(&tp_g.lock);
     tp_g.drm_fd = fd;
+    if (tp_g.mk.keep && request_leaves_locked(fd, req, flags)) {
+        game_leaves_locked(fd);
+        pthread_mutex_unlock(&tp_g.lock);
+        return 0;
+    }
     if (tp_turn_any()) {
         tp_turn_select_locked(fd);
         if (tp_turn_owns_locked(fd)) {
