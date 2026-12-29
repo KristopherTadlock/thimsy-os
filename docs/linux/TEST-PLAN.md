@@ -918,3 +918,17 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] `echo c > /proc/sysrq-trigger`: the panic is on the serial port, the device restarts after 5 s, and the next start has it in `/storage/.bootlog/<n>/crash`.
 - [ ] `cat /sys/class/block/mmcblk*/force_ro`: 1 for the eMMC, 0 for the card.
 - [ ] After setup, the home says "Scanning for games..." and then shows the first system by itself, without a button press (CU-FIRST-BOOT-19).
+
+### Room on the data partition (CU-DATA-ROOM-1 to -8): host-tested, no image built, device checks owed
+
+- [x] `test_rcs` (`TestD60DataRoom`: growth, both library places, each power cut), `test_layout`, `test_gpt_check`, `test_card_image`, `test_post_image`, `test_cog_start`; `storage_room_test`, `gpu_env_test`, `launch_test`; `NanoPrompt_test`, `properties_test`; the engine's `sdcard` tests. The real `genimage`, `sfdisk`, `mkfs.ext4`, `resize2fs` and `e2fsck` on image files.
+- [ ] QEMU: the first boot of an image on a sparse disk of 16 GB: `/storage` is 3 GB and more, games is behind it, `e2fsck -fn` on the partition afterwards is clean. The same with the machine killed while `resize2fs` runs, twice.
+- [ ] 1. RG ARC-D, a blank card of 32 GB or more, the image written with Etcher: it starts (the loader and the kernel take a table whose entry 5 lies before entry 4), `df -h /storage` says about 4 GB after the setup, and the games drive is there. How long "Preparing internal storage." stays.
+- [ ] 2. The same card written with the installer instead.
+- [ ] 3. Power cut during the first boot, at the setup page, several times: the next start finishes, and settings made before are kept.
+- [ ] 4. A card with a library from an earlier image, written again without blanking: the library is there, whole, and `/storage` is still 256 MB.
+- [ ] 5. The card of check 1 with games on it, written again: the library is there and `/storage` is about 4 GB.
+- [ ] 6. A card in use, updated with System Update: `sfdisk --dump` is the same before and after, and games and settings are there.
+- [ ] 7. Fill `/storage` as a game's user (`dd`): on return to Nano the notice comes once, a setting is still saved and is there after a restart (a new card). On a card in use: "Internal storage is full." comes, and the old settings are whole.
+- [ ] 8. The browser on a card in use: with more than 48 MiB of kept pages the next start is as quick as before, and a sign-in is kept.
+- [ ] 9. `du -sh /storage/.cache/*/mesa* /storage/.cache/mesa*` after some hours of games: 16 MB at most each on a card in use, 64 MB on a new one; no new stutter in PPSSPP and Dolphin.

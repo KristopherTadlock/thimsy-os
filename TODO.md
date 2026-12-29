@@ -3489,3 +3489,14 @@ Linux:
 - [ ] H700: the same question for its display and Panfrost (`linux.d` comment "To settle before its first device").
 - [ ] `boot.cmd`: a sign for each way it gives up (LED colour or vibration), so a dark screen can be told apart from a card that was never read.
 - [ ] CU-UPDATER-10 says a panic waits for the power key; `PANIC_TIMEOUT` is 1. Check that the trial boot's count still holds.
+
+## Room on the data partition (2026-12-28, docs/linux/DECISIONS.md CU-DATA-ROOM): host-tested, on no device
+
+Device checks: docs/linux/TEST-PLAN.md, "Room on the data partition".
+
+- [ ] QEMU test: a first boot on a sparse disk of 16 GB, killed during `resize2fs`, then `e2fsck` (`linux/tests/qemu/test_qemu_boot.py`).
+- [ ] Joey64: when the fork's next release has the class archives in its package, pin it in `linux/package/joey64/joey64.mk` and `.hash`, and delete the archives an older one left on `/storage`.
+- [ ] WebKit, at its next rebuild: a patch to `CacheModel.cpp`, at most 32 MB of kept pages when the file system is under 1 GiB; then `cog-start`'s line for it can go.
+- [ ] A reserve for cards in use (`tune2fs -m 3` at a boot): the owner's decision.
+- [ ] Android: Nano shows `storage_low` and `storage_full`, but nothing sends them there; ThimsyPromptService could, from Android's own low-storage broadcast.
+- [ ] Release notes: a card with the new layout must not be written with an older image (CU-DATA-ROOM-8).
