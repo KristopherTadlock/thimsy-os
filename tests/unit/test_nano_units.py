@@ -3111,7 +3111,9 @@ class LaunchHangWiring(util.TestCase):
                         poll.index("overlayLaunchFailed(mOverlayLaunchTarget);"))
         # Not dismissed onto nothing at 12 s, and the 12 s / the give-up count from the start command,
         # not from the hand-off (an ESC wait of 10 s before it must not use them up).
-        self.assertIn("const int64_t ceiling = (watching && !drawn) ? 90000 : 12000;", poll)
+        # The limit is the platform's: Android's is the guard's own 30 s (and the 90 s backstop).
+        self.assertIn("const int64_t ceiling = (watching && !drawn) ? nanolaunchguard::undrawnCeilingMs(limit) : 12000;", poll)
+        self.assertIn("startLimit() { return nanolaunchguard::StartLimit(); }", self.seam)
         self.assertIn("const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;", poll)
         self.assertIn("if (startedAt > 0 && nanolaunchguard::startFailed(", poll)
         at = o.index("void NanoMenu::overlayLaunchFailed(")

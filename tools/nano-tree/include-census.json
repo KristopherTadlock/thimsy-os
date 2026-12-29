@@ -4148,6 +4148,7 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/seams/LaunchWatch.h",
     "nano:platform/seams/OverlayLaunch.h",
     "shim:compat/include/android-base/properties.h",
@@ -5273,6 +5274,7 @@
     "missing:Launcher.h",
     "missing:ShellGate.h",
     "missing:compat_test_util.h",
+    "missing:display/DisplayOverlayPlane.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h",
     "nano:platform/seams/OverlayLaunch.h",
@@ -5653,6 +5655,11 @@
    "includes": [
     "android:media/YuvLayout.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/seams/OverlayLaunch.h": {
+   "includes": [
+    "nano:NanoLaunchGuard.h"
    ]
   },
   "platform/seams/RgbFollow.h": {

@@ -35,7 +35,9 @@
 //     the launch_failed notice. No package is ever drawn or in front on Linux, so the start watch
 //     reads the stage's keys: drawn when sys.thimsy.game.drawn names the running definition with a
 //     game pid set (the stage clears drawn between games), in front when a game pid is set for the
-//     definition the switch started.
+//     definition the switch started. How long it may take is the new launch.json's first_frame_timeout_s,
+//     30 s at least, and a port is never given up (startLimit): its first start may unpack for long with
+//     no picture, and one the plane hook does not reach draws unseen (overlay.md 4.5).
 //     A kept app (GamePause::parks, its package on Keep Running's list) is not closed at all, as
 //     Android leaves it running: start with parkOld hands the next launch to the session first
 //     (`next:park`), then has the stage park the old app; the session starts the next one instead
@@ -52,10 +54,13 @@
 // Threads: closeForSwitch and start on the launch worker (close blocks up to 8 s, on Linux longer for a
 // program whose definition asks a longer close grace; start up to ~5 s);
 // giveUp on the poll thread and does not block; startedDrawn and startedInFront read a few
-// properties and never block (the poll thread while a start is watched, and the worker).
+// properties and never block (the poll thread while a start is watched, and the worker). startLimit
+// (the poll thread) reads nothing: start has it ready when it answers.
 #pragma once
 
 #include <string>
+
+#include "NanoLaunchGuard.h"  // StartLimit
 
 namespace nanoseam {
 namespace overlaylaunch {
@@ -88,6 +93,9 @@ int cleanCloseMs(const std::string& pkg);
 // it is the one in front. resolvedForeground is the shared overlayResolveForegroundPkg().
 bool startedDrawn(const std::string& pkg);
 bool startedInFront(const std::string& pkg, const std::string& resolvedForeground);
+// How long the app or game started last may go without a first frame, and whether it is then left
+// running. Android and the host: 30 s, given up.
+nanolaunchguard::StartLimit startLimit();
 
 }  // namespace overlaylaunch
 }  // namespace nanoseam
