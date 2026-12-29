@@ -691,6 +691,7 @@ void NanoMenu::handleDown() {
         // rows). A leaf card is NOT confirmed/launched on DOWN (launch is touch-only anyway),
         // so a drifting stick / temperamental d-pad diagonal cannot activate a selection.
         if (mNdsTheme && mPs3Xmb && !ndsInModal()) {
+            ndsSettleGlide();   // the card in front, not the one the glide left
             if (ndsCurLevelIsList()) ndsNavHoriz(+1);
             else if (mNdsAtRoot || ps3FocusOpensSubmenu()) ndsNavSelect(false);
         }
@@ -891,6 +892,8 @@ void NanoMenu::ndsBumperSkip(int dir) {
     // alpha-sorted (settings screens, the recency-ordered Recently Played) fall back to the fixed
     // page skip so the bumper still advances a screenful.
     if (minimaAppGridActive()) { minimaAppGridPage(dir); return; }   // Minima Applications grid: a page of rows
+    xmbCancelTouchScroll();   // the press takes over from a fling
+    ndsSettleGlide();
     std::vector<Ps3Item>* items = nullptr; int* selPtr = nullptr;
     if (!mPs3Stack.empty())                                          { items = &mPs3Stack.back().items; selPtr = &mPs3Stack.back().sel; }
     else if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size())   { items = &mPs3Cats[mPs3CatIdx].items; selPtr = &mPs3ItemIdx; }
