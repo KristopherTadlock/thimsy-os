@@ -77,7 +77,8 @@ class CacheMods(ModCase):
         self.assertEqual(util.slurp(product, text=True), "ro.product.product.name=cube\n")
         apps = self.apps()
         self.assertNotIn("drastic", apps)
-        self.assertIn("Aurora Store|com.aurora.store|/system/etc/AuroraStore_4.8.4.apk||post_aurora", apps)
+        self.assertIn("Aurora Store|com.aurora.store|/system/etc/AuroraStore_4.8.4.apk||\n", apps)   # its own first start, with no data of GammaOS's
+        self.assertFalse(os.path.exists(f"{self.system}/etc/aurorastore.tar.zst"))
         self.assertIn("Brave|com.brave.browser|/system/etc/Brave_1.99.55_arm64.apk|minmem:1300000|", apps)
         self.assertIn("Fulguris|net.slions.fulguris.full.fdroid|/system/etc/Fulguris_2.1.2.apk|maxmem:1300000|", apps)
         self.assertNotIn("firefox", apps)

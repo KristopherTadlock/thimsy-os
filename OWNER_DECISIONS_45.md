@@ -2445,3 +2445,9 @@ Owner: "The idea is to break our dependency on gamma os but still retain all of 
 - To check on a device: a fresh install, Soul Calibur at full speed with fog and shadows on, PPSSPP's controls and sound, one game each.
 - Open: Linux's Flycast uses its default, a set of memory cards per game (`PerGameVmu`), so on a shared card it does not see Android's.
 - To change: the files in `mods/emulator-settings/`.
+
+### lineage-2: Aurora Store starts as its makers ship it
+- Found: GammaOS's `aurorastore.tar.zst` put the same signed-in anonymous session on every console, long expired, and made Aurora Store say it runs on another maker's phone.
+- Chosen: the archive and its setup hook are gone (`mods/15-update-apps.sh`, 1.4.4 base). The first start asks for its permissions and how to sign in; Anonymous needs no account. An install that has Aurora Store set up keeps it.
+- Consequence: Google Play now sees the console's own name, so it may list fewer apps as fitting. Aurora Store's Spoof manager sets another device. If the check on a device shows apps missing, seed only that choice.
+- To check on a device: Aurora Store opens after a fresh install, signs in as Anonymous and installs one app.
