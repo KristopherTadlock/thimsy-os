@@ -44,6 +44,8 @@ ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-s
 LIBS := -pthread
 
 LIB_NAMES := atomic_file config json uevent watch kms
+# libthimsy's code, which is Rust; its src/ is only the headers' C++ over it.
+include $(LIBTHIMSY)/../rust/libthimsy.mk
 # The modules, by name (src/modules/*.cpp without ModuleList.cpp), sorted.
 MODULE_NAMES := $(sort $(basename $(notdir $(filter-out %/ModuleList.cpp,$(wildcard $(SRC)/src/modules/*.cpp)))))
 CORE_NAMES := core/InputCodes core/KeyMachine core/SleepPlan core/VolumePolicy core/Supervisor core/Requests \
@@ -74,9 +76,9 @@ CORE_NAMES += core/SwapCover
 # CU-MEMORY: thimsy-swap, a program of its own (src/swap/main.cpp); the tests take its parts.
 SWAP_NAMES := swap/SwapStack swap/RealSwapSys
 
-REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
-ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)
-SWAP_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(O)/rel/core/SwapCover.o $(SWAP_NAMES:%=$(O)/rel/%.o) $(O)/rel/swap/main.o
+REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o) $(THIMSY_RUST)
+ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o) $(THIMSY_RUST)
+SWAP_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(O)/rel/core/SwapCover.o $(SWAP_NAMES:%=$(O)/rel/%.o) $(O)/rel/swap/main.o $(THIMSY_RUST)
 SWAP_TEST_OBJS := $(SWAP_NAMES:%=$(O)/asan/%.o)
 ASAN_APP_OBJS := $(APP_NAMES:%=$(O)/asan/%.o)
 TEST_BINS := $(TESTS:%=$(O)/test/%)
@@ -137,7 +139,7 @@ $(O)/rel/thimsy-swap: $(SWAP_OBJS)
 	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
 
 # For linux/tests/qemu/swap_guest.py, with CXX and O for aarch64: thimsy-swap and the test's own program.
-$(O)/rel/swap-guest: $(SRC)/../../tests/qemu/swap/guest.cpp $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o)
+$(O)/rel/swap-guest: $(SRC)/../../tests/qemu/swap/guest.cpp $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(THIMSY_RUST)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) $^ $(LIBS) -o $@
 
 $(O)/asan/thimsy-session: $(ASAN_LIB_OBJS) $(ASAN_APP_OBJS)

@@ -1,0 +1,322 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Thimsy OS contributors
+
+//! The C library's calls that Rust's standard library does not have, each behind a function that is safe to
+//! call. Declared here and not taken from the `libc` crate: rust/ has no outside crates (rust/README.md), and
+//! these are few. For 64-bit Linux only, the image's and the tests'.
+
+use std::ffi::{CStr, CString, c_char, c_int, c_uint, c_ulong, c_void};
+use std::io;
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+
+#[cfg(not(all(target_os = "linux", target_pointer_width = "64", target_env = "gnu")))]
+compile_error!("thimsy-base: its C declarations are for 64-bit Linux with glibc");
+
+pub const ENOENT: i32 = 2;
+pub const EINTR: i32 = 4;
+pub const EIO: i32 = 5;
+pub const ESRCH: i32 = 3;
+pub const EAGAIN: i32 = 11;
+pub const EEXIST: i32 = 17;
+pub const EINVAL: i32 = 22;
+pub const EFBIG: i32 = 27;
+pub const ELOOP: i32 = 40;
+pub const EUCLEAN: i32 = 117;
+
+pub const O_RDONLY: c_int = 0;
+pub const O_NOCTTY: c_int = 0o400;
+pub const O_NONBLOCK: c_int = 0o4000;
+pub const O_CLOEXEC: c_int = 0o2000000;
+/// The two that differ between the PC and the devices (asm/fcntl.h).
+#[cfg(target_arch = "aarch64")]
+pub const O_NOFOLLOW: c_int = 0o100000;
+#[cfg(target_arch = "aarch64")]
+pub const O_DIRECTORY: c_int = 0o40000;
+#[cfg(target_arch = "x86_64")]
+pub const O_NOFOLLOW: c_int = 0o400000;
+#[cfg(target_arch = "x86_64")]
+pub const O_DIRECTORY: c_int = 0o200000;
+
+/// Names a file without opening it: for what kind of file it is.
+pub const O_PATH: c_int = 0o10000000;
+/// openat's folder for a path that is not in one.
+pub const AT_FDCWD: RawFd = -100;
+
+pub const POLLIN: i16 = 1;
+
+pub const SIGPIPE: c_int = 13;
+
+const EFD_CLOEXEC: c_int = O_CLOEXEC;
+const EFD_NONBLOCK: c_int = O_NONBLOCK;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct PollFd {
+    pub fd: c_int,
+    pub events: i16,
+    pub revents: i16,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct IoVec {
+    base: *mut c_void,
+    length: usize,
+}
+
+/// glibc's struct dirent on 64-bit Linux. The kernel's record may be shorter than `name`.
+#[repr(C)]
+struct Dirent {
+    inode: u64,
+    offset: i64,
+    length: u16,
+    kind: u8,
+    name: [c_char; 256],
+}
+
+unsafe extern "C" {
+    fn access(path: *const c_char, mode: c_int) -> c_int;
+    fn clock_gettime(clock: c_int, out: *mut [i64; 2]) -> c_int;
+    fn close(fd: c_int) -> c_int;
+    fn closedir(dir: *mut c_void) -> c_int;
+    fn fdopendir(fd: c_int) -> *mut c_void;
+    fn openat(dir: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
+    fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
+    fn preadv(fd: c_int, parts: *const IoVec, count: c_int, offset: i64) -> isize;
+    fn readdir(dir: *mut c_void) -> *const Dirent;
+    fn geteuid() -> c_uint;
+    fn getegid() -> c_uint;
+    fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
+    fn eventfd(initval: c_uint, flags: c_int) -> c_int;
+    fn inotify_init1(flags: c_int) -> c_int;
+    fn inotify_add_watch(fd: c_int, path: *const c_char, mask: u32) -> c_int;
+    fn ioctl(fd: c_int, request: c_ulong, ...) -> c_int;
+    fn signal(number: c_int, handler: usize) -> usize;
+    fn uname(out: *mut Utsname) -> c_int;
+}
+
+pub(crate) fn check(result: c_int) -> io::Result<c_int> {
+    if result < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(result)
+    }
+}
+
+/// `errno` after a C call that failed.
+pub fn errno() -> i32 {
+    io::Error::last_os_error().raw_os_error().unwrap_or(0)
+}
+
+/// The number of an error from the system; `EIO` for one that has none.
+pub fn code(error: &io::Error) -> i32 {
+    error.raw_os_error().unwrap_or(EIO)
+}
+
+/// C's strerror: "No such file or directory".
+pub fn strerror(code: i32) -> String {
+    let text = io::Error::from_raw_os_error(code).to_string();
+    match text.strip_suffix(&format!(" (os error {code})")) {
+        Some(plain) => plain.to_owned(),
+        None => text,
+    }
+}
+
+/// Closes `fd` and says whether that worked, which dropping it does not: a network share or a full disk can
+/// report a failed write there first.
+pub fn close_checked(fd: OwnedFd) -> io::Result<()> {
+    // SAFETY: into_raw_fd gives up the descriptor, so nothing closes or uses it after this.
+    check(unsafe { close(fd.into_raw_fd()) }).map(drop)
+}
+
+pub fn effective_ids() -> (u32, u32) {
+    // SAFETY: neither can fail or touches memory.
+    unsafe { (geteuid(), getegid()) }
+}
+
+/// C's poll, tried again after a signal. `timeout_ms` below 0 waits forever.
+pub fn poll_fds(fds: &mut [PollFd], timeout_ms: i32) -> io::Result<usize> {
+    loop {
+        // SAFETY: the pointer and the count are the slice's, which the kernel writes `revents` of.
+        match check(unsafe { poll(fds.as_mut_ptr(), fds.len() as c_ulong, timeout_ms) }) {
+            Ok(n) => return Ok(n as usize),
+            Err(e) if e.raw_os_error() == Some(EINTR) => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// A non-blocking eventfd at 0.
+pub fn event_fd() -> io::Result<OwnedFd> {
+    // SAFETY: no memory is passed.
+    let fd = check(unsafe { eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK) })?;
+    // SAFETY: a new descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// A non-blocking inotify descriptor.
+pub fn inotify() -> io::Result<OwnedFd> {
+    // SAFETY: no memory is passed.
+    let fd = check(unsafe { inotify_init1(O_CLOEXEC | O_NONBLOCK) })?;
+    // SAFETY: a new descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+pub fn inotify_add(fd: RawFd, path: &[u8], mask: u32) -> io::Result<i32> {
+    let path = c_string(path)?;
+    // SAFETY: `path` is a string with its NUL that lives through the call.
+    check(unsafe { inotify_add_watch(fd, path.as_ptr(), mask) })
+}
+
+/// A string for C. Bytes with a NUL in them are no name of a file: `EINVAL`.
+pub fn c_string(bytes: &[u8]) -> io::Result<CString> {
+    CString::new(bytes).map_err(|_| io::Error::from_raw_os_error(EINVAL))
+}
+
+/// One ioctl, as C's function returns it, with `errno` set on -1. Tried again after a signal and while the
+/// driver says EAGAIN, as libdrm's drmIoctl does.
+///
+/// # Safety
+///
+/// `arg` is what the driver behind `fd` takes for `request`: null, or a pointer to that request's struct,
+/// whose own pointers and counts name memory the driver may read and write.
+pub unsafe fn ioctl_retry(fd: RawFd, request: c_ulong, arg: *mut c_void) -> c_int {
+    loop {
+        // SAFETY: the caller's.
+        let r = unsafe { ioctl(fd, request, arg) };
+        if r != -1 || !matches!(errno(), EINTR | EAGAIN) {
+            return r;
+        }
+    }
+}
+
+/// Undoes what Rust's start does to SIGPIPE: a program whose reader went away ends quietly, as one in C
+/// does, and what it starts inherits that. The first call of each program's main.
+pub fn default_sigpipe() {
+    // SAFETY: SIG_DFL (0) is no function, and no other thread is there yet to race with.
+    unsafe { signal(SIGPIPE, 0) };
+}
+
+const UTSNAME_FIELD: usize = 65;
+
+#[repr(C)]
+struct Utsname {
+    sysname: [c_char; UTSNAME_FIELD],
+    nodename: [c_char; UTSNAME_FIELD],
+    release: [c_char; UTSNAME_FIELD],
+    version: [c_char; UTSNAME_FIELD],
+    machine: [c_char; UTSNAME_FIELD],
+    domainname: [c_char; UTSNAME_FIELD],
+}
+
+/// uname's release: the kernel's version.
+pub fn kernel_release() -> Option<Vec<u8>> {
+    // SAFETY: the struct is only bytes, for which zero is a value.
+    let mut u: Utsname = unsafe { std::mem::zeroed() };
+    // SAFETY: the kernel writes one struct utsname, six fields of 65 bytes.
+    if unsafe { uname(&mut u) } != 0 {
+        return None;
+    }
+    // SAFETY: the kernel ends each field with a NUL, and the struct began as zeros.
+    Some(
+        unsafe { CStr::from_ptr(u.release.as_ptr()) }
+            .to_bytes()
+            .to_vec(),
+    )
+}
+
+/// Seconds since the kernel's start, the time asleep counted (CLOCK_BOOTTIME).
+pub fn seconds_up() -> f64 {
+    const CLOCK_BOOTTIME: c_int = 7;
+    let mut t = [0; 2];
+    // SAFETY: a struct timespec is two 64-bit numbers here, which the call writes.
+    unsafe { clock_gettime(CLOCK_BOOTTIME, &mut t) };
+    t[0] as f64 + t[1] as f64 / 1e9
+}
+
+/// Whether something is there under `path`, which this program may reach.
+pub fn exists(path: &CStr) -> bool {
+    // SAFETY: a string with its NUL; F_OK is 0.
+    unsafe { access(path.as_ptr(), 0) == 0 }
+}
+
+/// openat, for a file that is there already: `path` in the folder `dir`, or in [`AT_FDCWD`].
+pub fn open_at(dir: RawFd, path: &CStr, flags: c_int) -> io::Result<OwnedFd> {
+    // SAFETY: a string with its NUL; no mode is needed as nothing is made.
+    let fd = check(unsafe { openat(dir, path.as_ptr(), flags | O_CLOEXEC) })?;
+    // SAFETY: a new descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Tells the kernel that reads of `fd` follow no order, so it reads what is asked for and nothing beyond it.
+pub fn advise_random(fd: RawFd) {
+    const POSIX_FADV_RANDOM: c_int = 1;
+    // SAFETY: no memory is passed.
+    unsafe { posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM) };
+}
+
+/// The most parts of one [`read_and_drop`].
+pub const MOST_PARTS: usize = 16;
+
+/// Reads `length` bytes at `offset` as one request, every part of it into the same `buffer`: for the kernel's cache
+/// alone. `MOST_PARTS` buffers' worth at most; returns the bytes read.
+pub fn read_and_drop(
+    fd: RawFd,
+    buffer: &mut [u8],
+    offset: u64,
+    length: usize,
+) -> io::Result<usize> {
+    let mut parts = [IoVec {
+        base: buffer.as_mut_ptr().cast(),
+        length: buffer.len(),
+    }; MOST_PARTS];
+    let whole = (length / buffer.len()).min(MOST_PARTS);
+    let mut count = whole;
+    if whole < MOST_PARTS && !length.is_multiple_of(buffer.len()) {
+        parts[whole].length = length % buffer.len();
+        count += 1;
+    }
+    let offset = i64::try_from(offset).map_err(|_| io::Error::from_raw_os_error(EINVAL))?;
+    // SAFETY: each of the `count` parts is within `buffer`, which the kernel may write in any order.
+    let n = unsafe { preadv(fd, parts.as_ptr(), count as c_int, offset) };
+    usize::try_from(n).map_err(|_| io::Error::last_os_error())
+}
+
+/// The names in an open folder, in the kernel's order, "." and ".." among them. std's read_dir takes only a path.
+pub struct Names(std::ptr::NonNull<c_void>);
+
+impl Names {
+    pub fn new(folder: OwnedFd) -> io::Result<Self> {
+        // SAFETY: an open descriptor, which the DIR owns from here on when the call works.
+        match std::ptr::NonNull::new(unsafe { fdopendir(folder.as_raw_fd()) }) {
+            Some(dir) => {
+                let _ = folder.into_raw_fd();
+                Ok(Self(dir))
+            }
+            None => Err(io::Error::last_os_error()),
+        }
+    }
+}
+
+impl Iterator for Names {
+    type Item = CString;
+
+    fn next(&mut self) -> Option<CString> {
+        // SAFETY: the DIR is open until the drop, and nothing else uses it.
+        let entry = unsafe { readdir(self.0.as_ptr()) };
+        if entry.is_null() {
+            return None;
+        }
+        // SAFETY: the entry is there until the next readdir, and its name ends with a NUL. The pointer is made without
+        // a reference to the whole struct, whose end the kernel's record may not have.
+        let name = unsafe { CStr::from_ptr((&raw const (*entry).name).cast()) };
+        Some(name.to_owned())
+    }
+}
+
+impl Drop for Names {
+    fn drop(&mut self) {
+        // SAFETY: open until here, and closed once.
+        unsafe { closedir(self.0.as_ptr()) };
+    }
+}

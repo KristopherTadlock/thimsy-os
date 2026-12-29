@@ -245,7 +245,7 @@ boot_language() {
 
 # read_ahead: the files this start needs up to the menu are read from the card
 # before they are asked for, at the lowest priorities, by the card's own list
-# (libthimsy/tools/thimsy-readahead.cpp; BOOT-1500). Nothing waits for it, and
+# (rust/crates/thimsy-tools; BOOT-1500). Nothing waits for it, and
 # without the program or the list the start goes on as it did before.
 read_ahead() {
 	[ -r "$R/usr/share/thimsy/readahead.list" ] || return 0

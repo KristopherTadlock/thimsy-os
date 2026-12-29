@@ -15,9 +15,11 @@ LIBTHIMSY_SITE_METHOD = file
 LIBTHIMSY_SOURCE = libthimsy-$(LIBTHIMSY_VERSION).tar.gz
 LIBTHIMSY_LICENSE = MIT
 LIBTHIMSY_LICENSE_FILES = LICENSE
-# The static library and headers for thimsy-nano, thimsy-session and
-# thimsy-padd; thimsy-prop, thimsy-readfile and thimsy-readahead in the target (staging keeps a copy, unused).
+# The headers and their C++ for thimsy-nano, thimsy-session, thimsy-padd and the
+# others, in staging; the code under them is Rust (thimsy-rust).
+LIBTHIMSY_DEPENDENCIES = thimsy-rust
 LIBTHIMSY_INSTALL_STAGING = YES
+LIBTHIMSY_INSTALL_TARGET = NO
 LIBTHIMSY_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF
 
 define LIBTHIMSY_CHECK_SOURCE

@@ -32,11 +32,13 @@ ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-s
 LIBS := -pthread
 
 LIB_NAMES := atomic_file config json uevent watch
+# libthimsy's code, which is Rust; its src/ is only the headers' C++ over it.
+include $(LIBTHIMSY)/../rust/libthimsy.mk
 CORE_NAMES := Hash Disk Gpt Record UpdateFile Updater
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 
-REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(O)/rel/main.o
-ASAN_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)
+REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(O)/rel/main.o $(THIMSY_RUST)
+ASAN_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o) $(THIMSY_RUST)
 TEST_BINS := $(TESTS:%=$(O)/test/%)
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run

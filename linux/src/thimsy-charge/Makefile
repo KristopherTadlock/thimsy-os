@@ -40,12 +40,14 @@ DRM_CFLAGS = $(shell $(PKG_CONFIG) --cflags libdrm)
 DRM_LIBS = $(shell $(PKG_CONFIG) --libs libdrm)
 
 LIB_NAMES := uevent
+# libthimsy's code, which is Rust; its src/ is only the headers' C++ over it.
+include $(LIBTHIMSY)/../rust/libthimsy.mk
 CORE_NAMES := core/Args core/Charge core/Picture core/Supply
 APP_NAMES := io/Display io/Keys io/Power io/Uevents main
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 
-REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
-ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)
+REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o) $(THIMSY_RUST)
+ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o) $(THIMSY_RUST)
 TEST_BINS := $(TESTS:%=$(O)/test/%)
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run

@@ -16,7 +16,7 @@
 
 // Nano's Rust, as its C++ sees it: one function here for each that rust/crates/nano-ffi exports, all in one
 // static library (libnano_ffi). Android: built before Android's own build and put beside Android.bp
-// (scripts/aosp/system.sh). Linux: linux/package/thimsy-nano-ffi. The two sides are held together by
+// (scripts/aosp/system.sh). Linux: linux/package/thimsy-rust. The two sides are held together by
 // rust/crates/nano-ffi/tests/abi.cpp (tests/run.sh rust), which calls everything declared here.
 #pragma once
 

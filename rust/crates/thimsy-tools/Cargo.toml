@@ -1,0 +1,21 @@
+[package]
+name = "thimsy-tools"
+description = "The Linux image's small tools: thimsy-prop, thimsy-readfile and thimsy-readahead"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+thimsy-base = { path = "../thimsy-base" }
+
+[lints]
+workspace = true
+
+# C's main, not Rust's, so it has no test program; libthimsy/tests/thimsy_readahead_test.cpp runs it.
+[[bin]]
+name = "thimsy-readahead"
+path = "src/bin/thimsy-readahead.rs"
+test = false

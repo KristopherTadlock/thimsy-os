@@ -16,7 +16,7 @@
 #   font PATTERN    a font's tables, without the glyphs themselves (a CJK font has 19 MB of them)
 #   libs PROGRAM    every library it needs, all the way down: of one not listed yet, what the dynamic
 #                   linker reads to load it, not its code
-#   as-is LINE      LINE, for the program itself (libthimsy/tools/thimsy-readahead.cpp)
+#   as-is LINE      LINE, for the program itself (rust/crates/thimsy-tools)
 
 # rcS up to the session: the properties, the pads, the GPU's driver.
 early usr/bin/thimsy-prop

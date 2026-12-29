@@ -35,6 +35,9 @@ ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-s
 LIBS := -pthread
 
 LIBTHIMSY_NAMES := atomic_file config json uevent watch
+# libthimsy's code, which is Rust; its src/ is only the headers' C++ over it.
+include $(LIBTHIMSY)/../rust/libthimsy.mk
+LIBS := $(THIMSY_RUST) $(LIBS)
 # Found by wildcard (CU-REG-BUILD): a package adds src/core/<Name>.cpp, src/io/<Name>.cpp or
 # tests/<name>_test.cpp and edits no list here (CMakeLists.txt globs the same).
 CORE_NAMES := $(patsubst $(SRC)/src/%.cpp,%,$(sort $(wildcard $(SRC)/src/core/*.cpp)))
@@ -84,11 +87,11 @@ $(O)/asan/%.o: $(SRC)/src/%.cpp | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) -MMD -MP -c $< -o $@
 
-$(O)/rel/libpadd.a: $(call padd_objs,rel) $(call lib_objs,rel)
-	$(AR) rcs $@.new $^ && mv -f $@.new $@
+$(O)/rel/libpadd.a: $(call padd_objs,rel) $(call lib_objs,rel) $(THIMSY_RUST)
+	$(AR) rcs $@.new $(filter %.o,$^) && mv -f $@.new $@
 
-$(O)/asan/libpadd.a: $(call padd_objs,asan) $(call lib_objs,asan)
-	$(AR) rcs $@.new $^ && mv -f $@.new $@
+$(O)/asan/libpadd.a: $(call padd_objs,asan) $(call lib_objs,asan) $(THIMSY_RUST)
+	$(AR) rcs $@.new $(filter %.o,$^) && mv -f $@.new $@
 
 $(O)/rel/thimsy-padd: $(O)/rel/main.o $(O)/rel/libpadd.a | guard
 	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@

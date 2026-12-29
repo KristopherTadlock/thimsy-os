@@ -48,10 +48,12 @@ GOLDEN := $(SRC)/tests/golden/gammaeq-48k.txt
 TEST_DEFS := -DTHIMSY_EQ_GOLDEN='"$(GOLDEN)"'
 
 LIB_NAMES := atomic_file config json watch
+# libthimsy's code, which is Rust; its src/ is only the headers' C++ over it.
+include $(LIBTHIMSY)/../rust/libthimsy.mk
 CORE_NAMES := EqProps EqGate EqChain EqWatch
 
-REL_CORE := $(CORE_NAMES:%=$(O)/rel/%.o) $(LIB_NAMES:%=$(O)/rel/lib/%.o)
-ASAN_CORE := $(CORE_NAMES:%=$(O)/asan/%.o) $(LIB_NAMES:%=$(O)/asan/lib/%.o)
+REL_CORE := $(CORE_NAMES:%=$(O)/rel/%.o) $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(THIMSY_RUST)
+ASAN_CORE := $(CORE_NAMES:%=$(O)/asan/%.o) $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(THIMSY_RUST)
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
@@ -92,14 +94,16 @@ $(O)/asan/%.o: $(SRC)/src/%.cpp | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(ASAN_FLAGS) $(INC) $(ALSA_CFLAGS) -MMD -MP -c $< -o $@
 
-# Exports only _snd_pcm_thimsyeq_open and alsa-lib's version symbol. -z nodelete: alsa-lib may
+# Exports only _snd_pcm_thimsyeq_open and alsa-lib's version symbol: nothing of libthimsy's Rust, whose names a
+# program that loads the plugin may have too. -z nodelete: alsa-lib may
 # unload a plugin once its last PCM closes; the store watcher's thread has stopped by then
 # (src/EqWatch.h), and nodelete makes sure no late callback lands in unmapped code.
+HIDE_RUST := -Wl,--exclude-libs,$(notdir $(THIMSY_RUST))
 $(O)/rel/$(PLUGIN): $(REL_CORE) $(O)/rel/pcm_thimsyeq.o | guard
-	$(CC_RUN) $(CXX) -shared -Wl,-soname,$(PLUGIN) -Wl,-z,defs -Wl,-z,nodelete $^ $(ALSA_LIBS) -pthread -o $@
+	$(CC_RUN) $(CXX) -shared -Wl,-soname,$(PLUGIN) -Wl,-z,defs -Wl,-z,nodelete $(HIDE_RUST) $^ $(ALSA_LIBS) -pthread -o $@
 
 $(O)/asan/$(PLUGIN): $(ASAN_CORE) $(O)/asan/pcm_thimsyeq.o | guard
-	$(CC_RUN) $(CXX) -shared $(ASAN_FLAGS) -Wl,-soname,$(PLUGIN) -Wl,-z,nodelete $^ $(ALSA_LIBS) -pthread -o $@
+	$(CC_RUN) $(CXX) -shared $(ASAN_FLAGS) -Wl,-soname,$(PLUGIN) -Wl,-z,nodelete $(HIDE_RUST) $^ $(ALSA_LIBS) -pthread -o $@
 
 $(O)/test/eq_test: $(SRC)/tests/eq_test.cpp $(ASAN_CORE) | guard
 	@mkdir -p $(@D)

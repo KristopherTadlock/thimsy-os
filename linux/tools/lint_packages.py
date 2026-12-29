@@ -82,7 +82,7 @@ SHARED_VARS = {"TARGET_FINALIZE_HOOKS", "ROOTFS_PRE_CMD_HOOKS", "LIBRETRO_CORE_N
 OTHER_PACKAGE_VARS = {"ldacbt": {"BLUEZ_ALSA_DEPENDENCIES", "BLUEZ_ALSA_CONF_OPTS"}}
 HASH_LENGTHS = {"md5": 32, "sha1": 40, "sha224": 56, "sha256": 64, "sha384": 96, "sha512": 128}
 # Packages built from the repository's own folders (E.1): package -> folder.
-REPO_TARBALLS = {"libthimsy": "libthimsy", "thimsy-nano": "nano", "thimsy-nano-ffi": "rust"}
+REPO_TARBALLS = {"libthimsy": "libthimsy", "thimsy-nano": "nano", "thimsy-rust": "rust"}
 
 HEADER_SEP = "#" * 80
 ASSIGN_RE = re.compile(r"^([A-Za-z0-9_.-]+)\s*(\+=|\?=|:=|=)\s*(.*)$")

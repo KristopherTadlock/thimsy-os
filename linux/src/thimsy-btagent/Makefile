@@ -39,12 +39,14 @@ DBUS_CFLAGS = $(shell $(PKG_CONFIG) --cflags dbus-1)
 DBUS_LIBS = $(shell $(PKG_CONFIG) --libs dbus-1)
 
 LIB_NAMES := atomic_file config json uevent watch
+# libthimsy's code, which is Rust; its src/ is only the headers' C++ over it.
+include $(LIBTHIMSY)/../rust/libthimsy.mk
 CORE_NAMES := core/Protocol core/Agent core/MediaBridge
 APP_NAMES := io/DbusBus main
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 
-REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o)
-ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o)
+REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o) $(THIMSY_RUST)
+ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o) $(THIMSY_RUST)
 TEST_BINS := $(TESTS:%=$(O)/test/%)
 
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
@@ -96,7 +98,7 @@ $(O)/rel/thimsy-btagent: $(REL_OBJS)
 $(O)/rel/bus_test: $(SRC)/tests/bus/bus_test.cpp $(filter-out $(O)/rel/main.o,$(REL_OBJS)) | guard
 	@mkdir -p $(@D)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) -I$(LIBTHIMSY)/testing $(DBUS_CFLAGS) -MMD -MP \
-		$(filter %.cpp %.o,$^) $(DBUS_LIBS) $(LIBS) -o $@
+		$(filter %.cpp %.o %.a,$^) $(DBUS_LIBS) $(LIBS) -o $@
 
 $(O)/test/%: $(SRC)/tests/%.cpp $(ASAN_LIB_OBJS) | guard
 	@mkdir -p $(@D)

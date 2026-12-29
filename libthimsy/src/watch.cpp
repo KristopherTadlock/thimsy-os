@@ -1,96 +1,38 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
+//
+// Watcher::createInotify over rust/crates/thimsy-base/src/watch.rs, and the fake that C++'s tests push events into.
 #include "thimsy/watch.h"
 
-#include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
-#include <sys/eventfd.h>
-#include <sys/inotify.h>
-#include <unistd.h>
-
 #include <chrono>
-#include <map>
+
+#include "ffi.h"
 
 namespace thimsy {
 namespace {
 
+void takeEvent(void* context, ThimsyText dir, ThimsyText name, uint32_t what) {
+    static_cast<std::vector<Watcher::Event>*>(context)->push_back(
+        Watcher::Event{std::string(ffi::view(dir)), std::string(ffi::view(name)), what});
+}
+
 class InotifyWatcher : public Watcher {
  public:
-    InotifyWatcher(int ifd, int efd) : ifd_(ifd), efd_(efd) {}
-    ~InotifyWatcher() override {
-        ::close(ifd_);
-        ::close(efd_);
-    }
-
-    bool addDir(const std::string& dir) override {
-        const int wd = inotify_add_watch(ifd_, dir.c_str(),
-                                         IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE | IN_DELETE |
-                                             IN_MOVED_FROM | IN_ONLYDIR);
-        if (wd < 0) return false;
-        std::lock_guard<std::mutex> lock(mu_);
-        dirs_[wd] = dir;
-        return true;
-    }
-
-    bool wait(std::vector<Event>* out, int timeoutMs) override {
-        struct pollfd fds[2] = {{ifd_, POLLIN, 0}, {efd_, POLLIN, 0}};
-        int n;
-        do {
-            n = ::poll(fds, 2, timeoutMs);
-        } while (n < 0 && errno == EINTR);
-        if (n < 0) return false;
-        if (fds[1].revents & POLLIN) {
-            uint64_t v;
-            (void)!::read(efd_, &v, sizeof v);
-        }
-        if (!(fds[0].revents & POLLIN)) return true;
-        alignas(struct inotify_event) char buf[16384];
-        const ssize_t len = ::read(ifd_, buf, sizeof buf);
-        if (len < 0) return errno == EAGAIN || errno == EINTR;
-        std::lock_guard<std::mutex> lock(mu_);
-        for (ssize_t off = 0; off + static_cast<ssize_t>(sizeof(inotify_event)) <= len;) {
-            const auto* ev = reinterpret_cast<const inotify_event*>(buf + off);
-            off += static_cast<ssize_t>(sizeof(inotify_event) + ev->len);
-            if (ev->mask & IN_Q_OVERFLOW) {
-                out->push_back(Event{"", "", kOverflow});
-                continue;
-            }
-            auto it = dirs_.find(ev->wd);
-            if (it == dirs_.end() || ev->len == 0) continue;
-            Event e;
-            e.dir = it->second;
-            e.name = ev->name;  // NUL-padded by the kernel
-            if (ev->mask & (IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE)) e.what |= kWritten;
-            if (ev->mask & (IN_DELETE | IN_MOVED_FROM)) e.what |= kRemoved;
-            if (e.what) out->push_back(std::move(e));
-        }
-        return true;
-    }
-
-    void wake() override {
-        const uint64_t one = 1;
-        (void)!::write(efd_, &one, sizeof one);
-    }
+    explicit InotifyWatcher(ThimsyInotify* w) : w_(w) {}
+    ~InotifyWatcher() override { thimsy_inotify_free(w_); }
+    bool addDir(const std::string& dir) override { return thimsy_inotify_add_dir(w_, ffi::text(dir)); }
+    bool wait(std::vector<Event>* out, int timeoutMs) override { return thimsy_inotify_wait(w_, timeoutMs, takeEvent, out); }
+    void wake() override { thimsy_inotify_wake(w_); }
 
  private:
-    int ifd_;
-    int efd_;
-    std::mutex mu_;
-    std::map<int, std::string> dirs_;
+    ThimsyInotify* w_;
 };
 
 }  // namespace
 
 std::unique_ptr<Watcher> Watcher::createInotify() {
-    const int ifd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-    if (ifd < 0) return nullptr;
-    const int efd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (efd < 0) {
-        ::close(ifd);
-        return nullptr;
-    }
-    return std::unique_ptr<Watcher>(new InotifyWatcher(ifd, efd));
+    ThimsyInotify* w = thimsy_inotify_new();
+    return w ? std::unique_ptr<Watcher>(new InotifyWatcher(w)) : nullptr;
 }
 
 bool FakeWatcher::addDir(const std::string& dir) {

@@ -468,8 +468,8 @@ if [ -n "$DEVICES" ]; then
 else
 archive libthimsy libthimsy libthimsy
 archive thimsy-nano nano nano
-# Nano's Rust, which package thimsy-nano-ffi builds (rust/README.md).
-archive thimsy-nano-ffi rust rust
+# Thimsy's Rust, which package thimsy-rust builds (rust/README.md).
+archive thimsy-rust rust rust
 # The shipped emulator definitions (CU-EMU-DEFS), package thimsy-emulators.
 archive thimsy-emulators emulators mods/emulators
 # The universal hotkey profiles, package thimsy-hotkeys (CU-W40-D2-1).

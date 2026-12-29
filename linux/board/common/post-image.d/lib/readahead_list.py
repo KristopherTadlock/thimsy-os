@@ -6,7 +6,7 @@
 Usage: readahead_list.py ROOT [SOURCE [RECORDING]]
 
 10-erofs.sh runs it on each card's assembled root, just before mkfs.erofs, so the list and the files are of one
-image. It writes ROOT/usr/share/thimsy/readahead.list for thimsy-readahead (libthimsy/tools/thimsy-readahead.cpp,
+image. It writes ROOT/usr/share/thimsy/readahead.list for thimsy-readahead (rust/crates/thimsy-tools,
 which has the list's format) from readahead.src beside this file, which has the order and says what each of its
 words means.
 

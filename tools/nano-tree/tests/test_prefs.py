@@ -254,9 +254,9 @@ class Prefs(unittest.TestCase):
                 self.assertTrue(r.get("es_de"), r["match"])
 
     def store_words(self):
-        """The parts of a key's name for which Linux's settings store hides the value (isSecretKey)."""
-        with open(os.path.join(ROOT, "libthimsy", "src", "config.cpp"), encoding="utf-8") as f:
-            words = re.findall(r'"([^"]+)"', f.read().split("kWords[] = {", 1)[1].split("};", 1)[0])
+        """The parts of a key's name for which Linux's settings store hides the value (is_secret_key)."""
+        with open(os.path.join(ROOT, "rust", "crates", "thimsy-base", "src", "config.rs"), encoding="utf-8") as f:
+            words = re.findall(r'"([^"]+)"', f.read().split("const SECRET_WORDS", 1)[1].split("];", 1)[0])
         self.assertIn("pass", words)
         return words
 
@@ -281,8 +281,8 @@ class Prefs(unittest.TestCase):
         for key in sorted(masked | urls):
             self.assertIn(key, self.found)
             self.assertEqual(self.cls_of(key), "S", key)
-            self.assertTrue(any(w in key.lower() for w in words), "%s: add it to isSecretKey "
-                            "(libthimsy/src/config.cpp)" % key)
+            self.assertTrue(any(w in key.lower() for w in words), "%s: add it to SECRET_WORDS "
+                            "(rust/crates/thimsy-base/src/config.rs)" % key)
 
 
 class Unit(unittest.TestCase):
