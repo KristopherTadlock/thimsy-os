@@ -15,7 +15,8 @@
 //     (Nano's question "Install without a way back?" was answered with yes; read and cleared here)
 //     it runs "apply --without-backup <path>". thimsy-update writes sys.thimsy.update.state and
 //     sys.thimsy.update.progress as it goes; one apply at a time. While
-//     it runs, a sleep becomes a doze (the screen goes off, the card keeps being written).
+//     it runs, and until the restart that follows (kRestartWaitMs at most), a sleep becomes a doze
+//     (the screen goes off, the card keeps being written).
 //   - The menu's first frame on the screen (sys.thimsy.nano.menu_shown=1, which Nano's display raises
 //     once its first flip has landed), once per session: on a boot that is no trial "thimsy-update
 //     settle" ends an update that is over (its files on the games drive, the spare boot entry) and says
@@ -70,6 +71,7 @@ constexpr int kFilesLeft = 3;   // the exit status of a settle or commit that di
 constexpr Ms kQuietMs = 10000;
 constexpr Ms kMarksPollMs = 1000;
 constexpr Ms kCommitWaitMs = 10000;
+constexpr Ms kRestartWaitMs = 60000;   // for the restart Nano asks for once the state is "ready"
 constexpr const char* kTool = "/usr/libexec/thimsy/thimsy-update";
 constexpr const char* kLog = "/run/thimsy/log/update.log";
 // The suffix of an update file (tools/mkupdate.py, Nano's Linux Updater's scan).

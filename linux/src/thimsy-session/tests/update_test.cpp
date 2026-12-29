@@ -240,8 +240,31 @@ TEST_F(UpdateModuleTest, TheVerbRunsOneApplyAndDozesWhileItWrites) {
     services.store().set(update::kStateKey, "ready");
     services.finish(700, 0);
     EXPECT_EQ("ready", services.store().get(update::kStateKey));
-    EXPECT_EQ("", host->dozeReason());
     EXPECT_GE(services.dozeChanges, 2);
+}
+
+// Power was pressed while the update was prepared: the doze must not end in a suspend in the moment before
+// Nano asks for the restart. A Nano that never asks does not keep the device up for good.
+TEST_F(UpdateModuleTest, AWrittenUpdateHoldsTheDozeUntilTheRestart) {
+    startHost();
+    EXPECT_EQ("ok", request("5:update:" + file));
+    services.store().set(update::kStateKey, "ready");
+    services.finish(700, 0);
+    EXPECT_EQ("Update: a system update waits for the restart", host->dozeReason());
+    advance(update::kRestartWaitMs - 1000);
+    EXPECT_EQ("Update: a system update waits for the restart", host->dozeReason());
+    const int before = services.dozeChanges;
+    advance(1000);
+    EXPECT_EQ("", host->dozeReason());
+    EXPECT_EQ(before + 1, services.dozeChanges);
+}
+
+TEST_F(UpdateModuleTest, AFailedUpdateHoldsNoDoze) {
+    startHost();
+    EXPECT_EQ("ok", request("5:update:" + file));
+    services.store().set(update::kStateKey, "failed:io");
+    services.finish(700, 1);
+    EXPECT_EQ("", host->dozeReason());
 }
 
 TEST_F(UpdateModuleTest, TheBareVerbTakesNanosPackageKey) {

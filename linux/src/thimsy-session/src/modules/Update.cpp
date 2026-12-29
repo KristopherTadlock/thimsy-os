@@ -102,6 +102,10 @@ class UpdateModule : public Module {
 
     void onTimer(Context& ctx, int id) override {
         if (id == kQuietTimer) commit(ctx);
+        if (id == kRestartTimer) {
+            restartDue_ = false;
+            ctx.dozeReasonChanged();
+        }
         if (id != kMarksTimer) return;
         if (!servicesDone(ctx)) {
             if (++looks_ == 60) ctx.log("this boot is an update's trial and its services have not finished yet: it is not kept");
@@ -160,6 +164,9 @@ class UpdateModule : public Module {
             c.dozeReasonChanged();
             const std::string state = c.store().get(update::kStateKey);
             if (code == 0 && state == "ready") {
+                // Nano asks for the restart next. A doze that ended here would suspend before it can.
+                restartDue_ = true;
+                c.setTimerIn(kRestartTimer, update::kRestartWaitMs);
                 c.log("update written; it is installed at the next start");
                 return;
             }
@@ -171,6 +178,8 @@ class UpdateModule : public Module {
             return "error:could not start thimsy-update";
         }
         applyPid_ = pid;
+        restartDue_ = false;
+        ctx.cancelTimer(kRestartTimer);
         ctx.dozeReasonChanged();
         ctx.log("writing the update " + path);
         return "ok";
@@ -178,12 +187,14 @@ class UpdateModule : public Module {
 
     std::string dozeReason(Context&) override {
         if (applyPid_ > 0) return "a system update is being written";
+        if (restartDue_) return "a system update waits for the restart";
         return bootPid_ > 0 ? "a system update is being settled" : "";
     }
 
  private:
     static constexpr int kMarksTimer = 1;
     static constexpr int kQuietTimer = 2;
+    static constexpr int kRestartTimer = 3;
     using Done = std::function<void(Context&, int code)>;
 
     pid_t run(Context& ctx, std::vector<std::string> args, Done done) {
@@ -272,6 +283,7 @@ class UpdateModule : public Module {
     bool trialOpen_ = false;   // a trial boot whose menu has shown and whose commit has not begun
     bool filesLeft_ = false;       // the update's files are still on the games drive
     bool drivesChanged_ = false;   // since the last step began
+    bool restartDue_ = false;      // an update is written and Nano has not restarted the device yet
     pid_t applyPid_ = 0;
     pid_t bootPid_ = 0;
 };
