@@ -1244,7 +1244,8 @@ std::vector<Row> makeRows(const std::vector<EmuBind>& binds, const Drawing* dr, 
 // The pad with the codes a game gets from it, behind Linux's thimsy-padd. PadModel's evdev codes are the
 // ones Nano reads, which undoes ABXY Swap for its own menus; Linux's emulators read what padd sends: the
 // button after ABXY Swap (its Android keycode already is) and then Button Remap, whose codes are
-// gammapad's (XInput's: 307 the left button, 308 the top one).
+// gammapad's (XInput's: 307 the left button, 308 the top one). givenByPrint: the four face buttons first give
+// each other's (Merger::setPrinted).
 PadModel asGamesSee(const PadModel& pad, const std::string& remap) {
     PadModel m = pad;
     m.sends.clear();
@@ -1259,11 +1260,12 @@ PadModel asGamesSee(const PadModel& pad, const std::string& remap) {
             addSend(&m, s.first, s.second);
             continue;
         }
+        const Phys p = pad.givenByPrint ? swappedPhys(s.second) : s.second;
         const int rule = evdevOf(PadCodes::XInput, button->phys);
         const int to = toStandard(PadCodes::XInput, remapCode(remap, rule));
-        addSend(&m, Input::evKey(to), s.second);
+        addSend(&m, Input::evKey(to), p);
         for (const StandardButton& b : kStandardButtons)
-            if (b.evdev == to) addSend(&m, Input::key(b.keycode), s.second);
+            if (b.evdev == to) addSend(&m, Input::key(b.keycode), p);
     }
     return m;
 }
@@ -1410,6 +1412,10 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
 
 }  // namespace
 
+bool givenByPrint(const ReaderPaths& paths, const Context& ctx, const PadModel& pad) {
+    return paths.facesByPrint && pad.readByPrint && ctx.emulator != "retroarch";
+}
+
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat) {
     MapResult r;
     r.ctx = ctx;
@@ -1427,7 +1433,9 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
         // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
         // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
         const bool byPosition = env.paths.browserPadAlways;
-        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap;
+        // givenByPrint has the four change places once already: ABXY Swap over it puts them back.
+        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap !=
+                                                pad.givenByPrint;
         auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {
             static const std::pair<const char*, int> kEv[] = {
                 {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},

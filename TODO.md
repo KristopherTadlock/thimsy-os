@@ -3506,6 +3506,13 @@ Linux:
 - [ ] 1. `stage.sock` (`Stage::onListen`), `overlay.sock` (`PlaneLayer::acceptLocked`) and `rescue.sock` (`SockBackend::accept`): take a launched program only when the `launch-<n>` in `/proc/<SO_PEERCRED pid>/cgroup` is the server's own; refuse it before the current connection is touched. One shared helper; no cgroup on either side (host tests) accepts as today.
 - [ ] 2. On a device: app X parked, app B resumed once and on screen, start X's app with other content from the Quick Menu over B. B's picture and menu stay whole while the old X closes.
 
+## Linux: the RG ARC's buttons by their print (2026-12-28; CU-ARCD-LABELS-1 to 4): host-tested, not tried on the device
+
+- [ ] The checks in docs/linux/TEST-PLAN.md, "The RG ARC's buttons by their print".
+- [ ] SeedlessDS: its menus' confirm was being moved to the right button for the ARC (SDL's `b`). With this change that would make printed B confirm: leave it on `a` before the next SeedlessDS goes into an image.
+- [ ] Joey64's Linux build (its own repository): a key layout for Thimsy's devices, 5448:0001 (308 to BUTTON_X, 307 to BUTTON_Y). By `Generic.kl` an external controller's X and Y are crossed in it, and N64 B is its top button. With that build in the image, remove padd's `xyCrossed` in the same change.
+- [ ] Owner: CU-ARCD-LABELS-4 (Cross in PPSSPP and in PS1 games; Mega Drive and Saturn in RetroArch).
+
 ## Linux: after the ARC-D's first start (CU-FIRST-BOOT-16 to -18)
 
 - [ ] Choose the DRM card by its screens, not as `card0`, in one helper for Nano, the session, the calibration and the lease (`NanoMenuDrm.cpp`, `DisplayKms.cpp`, `NanoScreenCal.cpp`, `kms.h`, `lease.h`).

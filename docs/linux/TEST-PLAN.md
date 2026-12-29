@@ -965,3 +965,14 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] The first system's games are there as soon as before, also after a start with Wi-Fi off.
 - [ ] First start of a new card, a factory reset, an update and its trial, a start by the charger, and a start after the power was cut during a game: each as before.
 - [ ] The icons and the emulator picker look as before, in portrait and on a monitor too.
+### The RG ARC's buttons by their print (CU-ARCD-LABELS): host-tested, device checks owed (ARC-D, ARC-S)
+
+- [ ] PortMaster's own screen and one port: printed A confirms, B goes back, X and Y as the port names them. In PortMaster's options no "swap" of the button pictures is on.
+- [ ] PPSSPP (its menu; in a game A is Cross, B Circle, X Square, Y Triangle), Flycast, Joey64, Mupen64Plus, YabaSanshiro 2, ScummVM and SeedlessDS: A is A, B is B, X is X, Y is Y, in the game and in the menu.
+- [ ] Joey64: in a game printed A is the N64's A and printed X its B; in its library a hint with "X" or "Y" is done by that printed button.
+- [ ] RetroArch as before: a Super Nintendo game's A, B, X and Y are the printed ones, and in RetroArch's menu A confirms and B goes back.
+- [ ] The browser: A is Enter, B goes back, X refreshes; Select + A, then A clicks. Mouse Mode over a RetroArch game and over PPSSPP: A clicks, Y right-clicks, B is Back, X held is faster.
+- [ ] Nano's home, the Quick Menu over PPSSPP and over RetroArch: A confirms and B goes back, as before. A held while the menu opens or closes, and while a game starts or ends, presses nothing on the other side.
+- [ ] An Xbox controller merged with player 1, and one as player 2, in PPSSPP and a port: its A is still A.
+- [ ] ABXY Swap on, in PPSSPP: A and B change places, and X and Y. A hotkey, a chord and a Custom Button Action on A or B are still on the same button.
+- [ ] The Button Map over PPSSPP, over a RetroArch game, in the browser and at the home: each line points at the button that does it.

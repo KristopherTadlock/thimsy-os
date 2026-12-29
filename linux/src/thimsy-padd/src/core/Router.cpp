@@ -92,6 +92,11 @@ void Router::updateMouse() {
     const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty() &&
                     !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
     if (on != mouse_.active()) {
+        if (merger_) {
+            std::vector<OutEvent> changed;
+            setPrinted(on, &changed);
+            if (!changed.empty()) emitPad(changed);
+        }
         // A button action's tap ends on the side it began on (tapPad): the other would not know who has it down.
         releasePadTaps(/*all=*/true);
         std::vector<OutEvent> out;
@@ -1048,6 +1053,8 @@ void Router::applySettings(int64_t nowNs) {
     mouse_.setConfig(mouseConfigFrom(get));
     browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
     browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
+    gameKind_ = host_->get(pp::kGameKindKey);
+    gameDefinition_ = host_->get(pp::kGameDefinitionKey);
     mouseWanted_ = mouseWanted(host_->get(pp::kMouseActiveKey));
     if (bindings_ && !chords_.config().bindings && mouseWanted_) {
         mouseWanted_ = false;
@@ -1057,7 +1064,7 @@ void Router::applySettings(int64_t nowNs) {
     startSelect_.setEnabled(StartSelect::enabledValue(host_->get(pp::kStartSelectLedKey)));
     // Custom Button Actions: the global rules and the running definition's (CU-W40-D5-2); never the
     // function button.
-    buttons_.readRules(get, host_->get(pp::kGameDefinitionKey));
+    buttons_.readRules(get, gameDefinition_);
     // A rule is for the button the pad sends its code for: after ABXY Swap and Button Remap.
     buttons_.setSeen(swap, xform.remapButtons);
     {
@@ -1070,6 +1077,7 @@ void Router::applySettings(int64_t nowNs) {
     if (merger_) {
         std::vector<OutEvent> out;
         merger_->setIntercept(on, &out);
+        setPrinted(mouse_.active(), &out);
         merger_->setSwap(swap, &out);
         merger_->setCalibrating(calibrating, &out);
         merger_->setXform(builtInXform(padMode()), &out);

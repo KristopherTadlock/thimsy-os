@@ -160,6 +160,23 @@ TEST(PadClass, FaceTags) {
     EXPECT_EQ(faceTagForExternal(n), kTagXbox);
 }
 
+// Which programs get the built-in A, B, X and Y by their print (CU-ARCD-LABELS-1).
+TEST(PadClass, FacesByPrint) {
+    PadSpec arc;
+    arc.faceLayout = "saturn";
+    for (const char* kind : {"standalone", "app", "port"}) EXPECT_TRUE(facesByPrint(arc, kind, false)) << kind;
+    EXPECT_FALSE(facesByPrint(arc, "retroarch", false));  // RetroPad has them by the ARC's print already
+    EXPECT_FALSE(facesByPrint(arc, "", false));           // not known
+    EXPECT_TRUE(facesByPrint(arc, "retroarch", true));    // Mouse Mode's own buttons, over any program
+    PadSpec other;
+    for (const char* layout : {"", "xbox", "nintendo"}) {
+        other.faceLayout = layout;
+        EXPECT_FALSE(facesByPrint(other, "standalone", true)) << layout;
+    }
+    EXPECT_TRUE(xyCrossed("joey64"));
+    for (const char* id : {"", "ppsspp", "mupen64plus", "retroarch"}) EXPECT_FALSE(xyCrossed(id)) << id;
+}
+
 TEST(PadClass, PlayerPhys) {
     EXPECT_EQ(playerPhys(1), "thimsy-padd/p1");
     EXPECT_EQ(playerPhys(16), "thimsy-padd/p16");
