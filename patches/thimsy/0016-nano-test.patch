@@ -24923,10 +24923,10 @@ index 00000000000..cd2818a2d29
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..4dfe071252f
+index 00000000000..b7f32d6c6ce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,831 @@
+@@ -0,0 +1,843 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -25589,6 +25589,18 @@ index 00000000000..4dfe071252f
 +    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
 +    EXPECT_FALSE(shownAtStart(b, false, "3"));     // shown by the last start
 +    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++}
++
++// Internal storage that runs out may be found before the first home, or as a game ends.
++TEST(Prompt, TheStorageRoomNoticesAreShownAtTheHomesFirstLook) {
++    for (const char* key : {kStorageLowKey, kStorageFullKey}) {
++        Banner b;
++        ASSERT_EQ(parseToast(std::string("{\"v\":1,\"gen\":4,\"kind\":\"notice\",\"key\":\"") + key +
++                             "\",\"arg\":\"\",\"duration_ms\":10000}", 4, &b), ParseResult::Ok);
++        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "3"));
++        EXPECT_FALSE(shownAtStart(b, false, "4"));   // shown by the last start
++        EXPECT_FALSE(shownAtStart(b, true, ""));     // the overlay is not the home
++    }
 +}
 +
 +// A pop-up whose first frame never comes (the presentation stalled) still ends, as a deny: its time
