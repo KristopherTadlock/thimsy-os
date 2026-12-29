@@ -132,6 +132,7 @@
 #include "core/HotkeyRouter.h"
 #include "core/Merger.h"
 #include "core/MouseMode.h"
+#include "core/PadClass.h"
 #include "NanoPadMerge.h"
 #include "core/PadSlots.h"
 #include "core/PadSpec.h"
@@ -429,6 +430,10 @@ class Router {
     bool mouseComboAllowed() const;
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
     void updateMouse();
+    // facesByPrint for the launch in front (core/PadClass.h).
+    bool printed(bool mouseMode) const {
+        return !hot_.launch().empty() && facesByPrint(spec_, gameKind_, mouseMode);
+    }
     void tellMouse();   // its banner, when what the user last heard no longer holds
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
@@ -598,6 +603,7 @@ class Router {
     MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)
     BrowserMode browser_;      // the pad drives the browser (CU-BROWSER)
     bool browserInFront_ = false;  // sys.thimsy.game.browser as last read
+    std::string gameKind_;         // sys.thimsy.game.kind as last read
     bool browserLowMemory_ = false;  // MemTotal at/below the cutoff: no tab outputs
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
     bool mouseTold_ = false;   // Mouse Mode as the session's banner last said it (tellMouse)

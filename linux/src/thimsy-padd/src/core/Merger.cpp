@@ -384,16 +384,18 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
         auto it = slotIndex_.find({type, code});
         if (it != slotIndex_.end()) v[it->second] = value;
     };
+    const bool byPrint = printed_ && !intercept_;  // Nano's menus read the tap by its tag
     for (const Input& in : held_) {
         if (suppressed_.count(in)) continue;
         for (const Target& t : routesOf(in)) {
             if (t.kind == TargetKind::Hat) continue;  // noteDpads
             if (!(t.kind == TargetKind::PadKey && withheld_.count(t.code))) {
-                set(EV_KEY, t.code, 1);
+                const uint16_t code = byPrint && in.first < specSources() ? swappedFace(t.code) : t.code;
+                set(EV_KEY, code, 1);
                 // The face button's tag: a member's own, unless a built-in source holds the same button
                 // too (held_ is ordered by source, and the members' indexes come last).
-                if (tags && t.kind == TargetKind::PadKey && isFaceButton(t.code)) {
-                    auto it = slotIndex_.find({EV_KEY, t.code});
+                if (tags && t.kind == TargetKind::PadKey && isFaceButton(code)) {
+                    auto it = slotIndex_.find({EV_KEY, code});
                     if (it != slotIndex_.end() && (*tags)[it->second] == 0) {
                         const Member* m = memberAt(in.first);
                         (*tags)[it->second] = m ? m->tag : faceTag_;
@@ -824,6 +826,19 @@ void Merger::releaseHeld(std::vector<OutEvent>* out) {
 void Merger::setSwap(bool on, std::vector<OutEvent>* out) {
     if (on == swap_) return;
     swap_ = on;
+    flush(out);
+}
+
+void Merger::setPrinted(bool on, std::vector<OutEvent>* out) {
+    if (on == printed_) return;
+    printed_ = on;
+    if (intercept_) return;  // the tap has them as before; the switch back suppresses what is held
+    for (const Input& in : held_) {
+        if (in.first >= specSources()) continue;
+        for (const Target& t : routesOf(in)) {
+            if (t.kind == TargetKind::PadKey && isFaceButton(t.code)) suppressed_.insert(in);
+        }
+    }
     flush(out);
 }
 

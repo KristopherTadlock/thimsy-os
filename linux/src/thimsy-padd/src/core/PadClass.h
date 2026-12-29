@@ -84,6 +84,11 @@ int faceTagFor(const PadSpec& spec);
 // C-5); if so, the tag comes from Nano's pad model (standardPadSpec's print for the vendor), and
 // gammapad changes with it, so both builds take it from one table.
 int faceTagForExternal(const NodeInfo& node);
+// Whether the built-in pad gives a launch its A, B, X and Y as an Xbox pad's of those names (Merger::setPrinted;
+// CU-ARCD-LABELS-1): on the RG ARC (face_layout "saturn"), under a program of any known kind
+// (sys.thimsy.game.kind) but RetroArch, whose RetroPad already has them by the ARC's print, and in Mouse Mode
+// over any program. Every other pad gives them by position.
+bool facesByPrint(const PadSpec& spec, const std::string& kind, bool mouseMode);
 
 // Which codes a pad sends for its positions (OA-76 Q10): nano/NanoPadStandard.h's padCodesFor on what
 // its node reports (bus, ids, driver, phys). xpad, the Xbox Bluetooth pads and most pads hid-generic

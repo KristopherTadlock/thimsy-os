@@ -231,6 +231,12 @@ class Merger {
     // old code and pressed on its new one, so nothing is ever released on the wrong code.
     void setSwap(bool on, std::vector<OutEvent>* out);
     bool swap() const { return swap_; }
+    // The built-in pad's A, B, X and Y as an Xbox pad's (the RG ARC under a program that names the buttons so;
+    // CU-ARCD-LABELS-1): they give each other's codes in the same pairs as ABXY Swap, before the members join
+    // and before the swap, so a member's and the hotkey layer's stay as they were. Never on the tap. One of them
+    // held as this changes is let go and stays so until it is pressed again.
+    void setPrinted(bool on, std::vector<OutEvent>* out);
+    bool printed() const { return printed_; }
     // A hotkey chord that takes the triggers started or ended (core/Chords.h's triggerChord,
     // through the Router): an ABS_Z/ABS_RZ output it takes goes to rest, or comes back, in
     // one batch (core/TriggerGate.h). With no trigger axes in the layout (both ARCs, where an
@@ -377,6 +383,7 @@ class Merger {
     std::vector<int> pressTagTap_;
 
     bool swap_ = false;
+    bool printed_ = false;
     int faceTag_ = 0;
     KeyHook hook_;
     std::set<uint16_t> physical_;  // pad key targets held, suppressed or not (the hook's view)

@@ -120,6 +120,9 @@ constexpr const char* kKeyStagePid = "sys.thimsy.stage.pid";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.
 constexpr const char* kKeyGameDefinition = "sys.thimsy.game.definition";
+// Its kind ("retroarch", "standalone", "port" or "app"), for padd: whether the program names the face buttons
+// as RetroPad or as an Xbox pad does (CU-ARCD-LABELS-1).
+constexpr const char* kKeyGameKind = "sys.thimsy.game.kind";
 // "1" while the launch is a browser (CU-BROWSER), from the definition's "browser": true.
 constexpr const char* kKeyGameBrowser = "sys.thimsy.game.browser";
 constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";

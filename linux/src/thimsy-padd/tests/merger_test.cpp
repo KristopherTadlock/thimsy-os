@@ -1108,3 +1108,142 @@ TEST(MergeRoom, AResyncIsNoPressOfATriggerHeldAsItsPadJoined) {
     EXPECT_EQ(feed(m, x, {{EV_ABS, ABS_RZ, 255}}), (Strings{"pad BTN_TR2 1", "pad SYN_REPORT 0"}));
     EXPECT_EQ(seen, (std::vector<KeyEdge>{{BTN_TR2, true}}));
 }
+
+// ---- the RG ARC's A, B, X and Y as an Xbox pad's (setPrinted; DECISIONS.md CU-ARCD-LABELS-1) ----
+
+namespace {
+
+// The ARC-D's own pad with room for controllers. Its first source has the buttons, by gamepad.rst's codes: SOUTH
+// is printed B, EAST A, NORTH X and WEST Y.
+Merger arc() {
+    PadSpec s;
+    std::string err;
+    EXPECT_TRUE(loadPadSpec(padd_test::linuxDir() + "/board/rk3566/devices/anbernic-rg-arc-d.json", &s, &err)) << err;
+    return Merger(s, std::vector<std::optional<SourceCaps>>(s.sources.size()), true);
+}
+Strings printedOn(Merger& m, bool on = true) {
+    std::vector<OutEvent> out;
+    m.setPrinted(on, &out);
+    return padd_test::fmt(out);
+}
+Strings one(const std::string& key, int value) {
+    return {"pad " + key + " " + std::to_string(value), "pad SYN_REPORT 0"};
+}
+
+}  // namespace
+
+TEST(Printed, EachOfTheFourButtonsIsTheXboxPadsOfThatName) {
+    Merger m = arc();
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), one("BTN_EAST", 1));  // off: by position
+    feed(m, 0, {{EV_KEY, BTN_EAST, 0}});
+    EXPECT_EQ(printedOn(m), Strings{});
+    const struct { uint16_t raw; const char* gives; } buttons[] = {
+        {BTN_EAST, "BTN_SOUTH"},   // A
+        {BTN_SOUTH, "BTN_EAST"},   // B
+        {BTN_NORTH, "BTN_WEST"},   // X
+        {BTN_WEST, "BTN_NORTH"},   // Y
+        {BTN_C, "BTN_THUMBR"},     // C and Z, the shoulders and the rest stay
+        {BTN_Z, "BTN_THUMBL"},
+        {BTN_TL, "BTN_TL"},
+        {BTN_START, "BTN_START"},
+    };
+    for (const auto& b : buttons) {
+        EXPECT_EQ(feed(m, 0, {{EV_KEY, b.raw, 1}}), one(b.gives, 1)) << b.gives;
+        EXPECT_EQ(feed(m, 0, {{EV_KEY, b.raw, 0}}), one(b.gives, 0)) << b.gives;
+    }
+}
+
+TEST(Printed, AMergedXboxPadsButtonsStay) {
+    Merger m = arc();
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(xpadCaps(), 2, android::bmap::PadCodes::XInput);
+    ASSERT_EQ(x, 3);
+    printedOn(m);
+    const struct { uint16_t raw; const char* gives; } buttons[] = {
+        {304, "BTN_SOUTH"}, {305, "BTN_EAST"}, {307, "BTN_WEST"}, {308, "BTN_NORTH"}};  // xpad's A, B, X, Y
+    for (const auto& b : buttons) {
+        EXPECT_EQ(feed(m, x, {{EV_KEY, b.raw, 1}}), one(b.gives, 1)) << b.gives;
+        EXPECT_EQ(feed(m, x, {{EV_KEY, b.raw, 0}}), one(b.gives, 0)) << b.gives;
+    }
+    // The ARC's B held with the pad's A: two buttons. The ARC's A held with the pad's A: one, till both let go.
+    EXPECT_EQ(feed(m, x, {{EV_KEY, 304, 1}}), one("BTN_SOUTH", 1));
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_SOUTH, 1}}), one("BTN_EAST", 1));
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_SOUTH, 0}}), one("BTN_EAST", 0));
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), Strings{});
+    EXPECT_EQ(feed(m, x, {{EV_KEY, 304, 0}}), Strings{});
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 0}}), one("BTN_SOUTH", 0));
+}
+
+TEST(Printed, EachPadsTagGoesWithItsButton) {
+    Merger m = arc();
+    m.setFaceTag(1);
+    const int x = m.attachMember(xpadCaps(), 2);
+    printedOn(m);
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), (Strings{"pad MSC_SERIAL 1", "pad BTN_SOUTH 1", "pad SYN_REPORT 0"}));
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_EAST, 1}}), (Strings{"pad MSC_SERIAL 2", "pad BTN_EAST 1", "pad SYN_REPORT 0"}));
+}
+
+TEST(Printed, AbxySwapTurnsTheNewLayoutRound) {
+    Merger m = arc();
+    std::vector<OutEvent> out;
+    const int x = m.attachMember(xpadCaps(), 2);
+    printedOn(m);
+    m.setSwap(true, &out);
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), one("BTN_EAST", 1));
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_NORTH, 1}}), one("BTN_NORTH", 1));
+    EXPECT_EQ(feed(m, x, {{EV_KEY, BTN_SOUTH, 1}}), Strings{});  // the pad's A is b as the swap has it: down already
+}
+
+// Button Remap is for the button the game gets: "A (South)" is printed A here.
+TEST(Printed, ButtonRemapIsForTheButtonTheGameGets) {
+    Merger m = arc();
+    std::vector<OutEvent> out;
+    printedOn(m);
+    android::padxform::Config c;
+    c.remapButtons = {{304, 310}};
+    m.setXform(c, &out);
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), one("BTN_TL", 1));
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_SOUTH, 1}}), one("BTN_EAST", 1));
+}
+
+TEST(Printed, TheHotkeyLayerHasTheButtonsAsBefore) {
+    Merger m = arc();
+    std::vector<KeyEdge> seen;
+    m.setKeyHook([&](const std::vector<KeyEdge>& edges) {
+        seen.insert(seen.end(), edges.begin(), edges.end());
+        return std::set<uint16_t>{BTN_EAST};  // printed A, taken for a hotkey
+    });
+    printedOn(m);
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), Strings{});
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_SOUTH, 1}}), one("BTN_EAST", 1));  // B is not
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 0}}), Strings{});
+    EXPECT_TRUE(seen == (std::vector<KeyEdge>{{BTN_EAST, true}, {BTN_SOUTH, true}, {BTN_EAST, false}}));
+}
+
+TEST(Printed, NanosMenusGetTheButtonsAsBefore) {
+    Merger m = arc();
+    std::vector<OutEvent> out;
+    printedOn(m);
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), one("BTN_SOUTH", 1));
+    m.setIntercept(true, &out);
+    EXPECT_EQ(padd_test::fmt(out), one("BTN_SOUTH", 0));
+    feed(m, 0, {{EV_KEY, BTN_EAST, 0}});
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), (Strings{"tap BTN_EAST 1", "tap SYN_REPORT 0"}));
+    // A program that ends or starts under the menu moves nothing in it.
+    EXPECT_EQ(printedOn(m, false), Strings{});
+    EXPECT_EQ(printedOn(m), Strings{});
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 0}}), (Strings{"tap BTN_EAST 0", "tap SYN_REPORT 0"}));
+}
+
+TEST(Printed, AButtonHeldAcrossTheChangeIsNoPress) {
+    Merger m = arc();
+    const int x = m.attachMember(xpadCaps(), 2);
+    feed(m, 0, {{EV_KEY, BTN_EAST, 1}, {EV_KEY, BTN_TL, 1}});
+    feed(m, x, {{EV_KEY, BTN_NORTH, 1}});
+    EXPECT_EQ(printedOn(m), one("BTN_EAST", 0));  // let go; L, and the other pad's, stay held
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 0}}), Strings{});
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), one("BTN_SOUTH", 1));
+    EXPECT_EQ(printedOn(m, false), one("BTN_SOUTH", 0));
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 0}}), Strings{});
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_EAST, 1}}), one("BTN_EAST", 1));
+}

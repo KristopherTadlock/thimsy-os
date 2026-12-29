@@ -553,12 +553,11 @@ TEST(RouterMouseMode, OnlyWithALaunchInFront) {
     EXPECT_TRUE(a.router->mouse().active());
     EXPECT_TRUE(a.host.has("mouse made"));
     a.host.calls.clear();
-    // The ARC's bottom button (printed B, BTN_SOUTH on its driver) is Thimsy Gamepad's BTN_SOUTH by
-    // position: the left button.
-    a.key(BTN_SOUTH, 1, 10);
+    // The ARC's printed A is an Xbox pad's here: the left button.
+    a.key(BTN_EAST, 1, 10);
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     EXPECT_FALSE(a.host.has("pad BTN_SOUTH 1"));
-    a.key(BTN_NORTH, 1, 20);
+    a.key(BTN_WEST, 1, 20);
     EXPECT_TRUE(a.host.has("mouse BTN_RIGHT 1"));
     EXPECT_FALSE(a.host.has("pad BTN_NORTH 1"));
     // Its d-pad keys move the pointer.
@@ -903,13 +902,13 @@ TEST(RouterMouseMode, AControllerThatGoesLetsTheMouseGo) {
 }
 
 // The RG ARC on its own: no sticks, six face buttons. The d-pad points, and as on Android nothing scrolls.
-TEST(RouterMouseMode, TheArcsButtonsByPosition) {
+TEST(RouterMouseMode, TheArcsButtonsAsPrinted) {
     Arc a;
     a.mouseOn();
     const struct { uint16_t raw; const char* does; } buttons[] = {
-        {BTN_SOUTH, "mouse BTN_LEFT "},    // labelled B, the bottom one
-        {BTN_EAST, "keys KEY_BACK "},      // A, the right one
-        {BTN_NORTH, "mouse BTN_RIGHT "},  // X, the top one
+        {BTN_EAST, "mouse BTN_LEFT "},    // A, the right one
+        {BTN_SOUTH, "keys KEY_BACK "},    // B, the bottom one
+        {BTN_WEST, "mouse BTN_RIGHT "},   // Y, the left one
     };
     int64_t ms = 10;
     for (const auto& b : buttons) {
@@ -918,13 +917,13 @@ TEST(RouterMouseMode, TheArcsButtonsByPosition) {
         a.key(b.raw, 0, ms++);
         EXPECT_TRUE(a.host.has(std::string(b.does) + "0")) << b.does;
     }
-    // Y, the left one: Boost.
-    a.key(BTN_WEST, 1, 100);
+    // X, the top one: Boost.
+    a.key(BTN_NORTH, 1, 100);
     a.key(BTN_DPAD_DOWN, 1, 100);
     a.router->tick(100 * kMs);
     EXPECT_TRUE(a.host.has("mouse REL_Y 12"));
     a.key(BTN_DPAD_DOWN, 0, 101);
-    a.key(BTN_WEST, 0, 101);
+    a.key(BTN_NORTH, 0, 101);
     EXPECT_FALSE(a.host.gameGotAnything());
 }
 
@@ -959,17 +958,66 @@ TEST(RouterMouseMode, TheArcsDpadPointsEveryWayAndNothingScrolls) {
     EXPECT_FALSE(a.host.gameGotAnything());
 }
 
+// Over RetroArch Mouse Mode's buttons are the same as over any program, and RetroArch has its own again after it
+// (CU-ARCD-LABELS-2). One held across the switch clicks and presses nothing.
+TEST(RouterMouseMode, TheArcsButtonsAreTheSameOverRetroArch) {
+    Arc a;
+    a.set(pp::kGameKindKey, "retroarch", 1);
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.key(BTN_EAST, 1, 5);
+    EXPECT_TRUE(a.host.has("pad BTN_EAST 1"));
+    a.host.calls.clear();
+    a.set(pp::kMouseActiveKey, "1", 10);
+    EXPECT_TRUE(a.host.has("pad BTN_EAST 0"));
+    a.key(BTN_EAST, 0, 11);
+    EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
+    a.key(BTN_EAST, 1, 12);  // A
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+    a.set(pp::kMouseActiveKey, "0", 20);
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
+    a.host.calls.clear();
+    a.key(BTN_EAST, 0, 21);
+    EXPECT_FALSE(a.host.gameGotAnything());
+    a.key(BTN_EAST, 1, 22);
+    EXPECT_TRUE(a.host.has("pad BTN_EAST 1"));
+}
+
+// The browser on the ARC: A is Enter and with Select the cursor mode, B is Back, X refreshes.
+TEST(RouterMouseMode, TheArcsButtonsInTheBrowserAreAsPrinted) {
+    Arc a;
+    a.set(pp::kGameBrowserKey, "1", 1);
+    a.set(pp::kGameKindKey, "app", 1);
+    a.set(pp::kStagePidKey, "4242", 1);
+    ASSERT_TRUE(a.router->browser().active());
+    a.host.calls.clear();
+    a.key(BTN_EAST, 1, 10);
+    EXPECT_TRUE(a.host.has("keys KEY_ENTER 1"));
+    a.key(BTN_EAST, 0, 11);
+    a.key(BTN_SOUTH, 1, 12);
+    EXPECT_TRUE(a.host.has("keys KEY_BACK 1"));
+    a.key(BTN_SOUTH, 0, 13);
+    a.key(BTN_WEST, 1, 14);  // Y: nothing in Cog
+    a.key(BTN_WEST, 0, 15);
+    EXPECT_FALSE(a.host.has("keys KEY_R 1"));
+    a.key(BTN_NORTH, 1, 16);
+    EXPECT_TRUE(a.host.has("keys KEY_R 1"));
+    a.key(BTN_NORTH, 0, 17);
+    a.key(BTN_SELECT, 1, 20);
+    a.key(BTN_EAST, 1, 21);
+    EXPECT_TRUE(a.router->browser().cursorMode());
+}
+
 // ABXY Swap trades the buttons of each pair, as on Android.
 TEST(RouterMouseMode, AbxySwapMovesTheControls) {
     Arc a;
     a.set(pp::kSwapKey, "1", 1);
     a.mouseOn();
-    a.key(BTN_SOUTH, 1, 10);  // the bottom one
+    a.key(BTN_EAST, 1, 10);  // A
     EXPECT_TRUE(a.host.has("keys KEY_BACK 1"));
     EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
-    a.key(BTN_EAST, 1, 11);  // the right one
+    a.key(BTN_SOUTH, 1, 11);  // B
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
-    a.key(BTN_WEST, 1, 12);  // the left one
+    a.key(BTN_NORTH, 1, 12);  // X
     EXPECT_TRUE(a.host.has("mouse BTN_RIGHT 1"));
 }
 
@@ -1070,28 +1118,28 @@ TEST(RouterMouseMode, ADevicesOwnBackButtonStillGoesBackAndHome) {
 TEST(RouterMouseMode, TheQuickMenuHasThePadToItself) {
     Arc a;
     a.mouseOn();
-    a.key(BTN_SOUTH, 1, 10);
+    a.key(BTN_EAST, 1, 10);
     ASSERT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     a.key(BTN_DPAD_RIGHT, 1, 11);
     ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 20 * kMs));
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
     a.router->tick(27 * kMs);
     EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
-    a.key(BTN_SOUTH, 0, 30);
+    a.key(BTN_EAST, 0, 30);
     a.key(BTN_DPAD_RIGHT, 0, 31);
     a.host.calls.clear();
-    a.key(BTN_SOUTH, 1, 40);
+    a.key(BTN_EAST, 1, 40);
     a.key(BTN_DPAD_DOWN, 1, 41);
-    EXPECT_TRUE(a.host.has("tap BTN_SOUTH 1"));
+    EXPECT_TRUE(a.host.has("tap BTN_EAST 1"));
     EXPECT_TRUE(a.host.has("tap ABS_HAT0Y 1"));
     EXPECT_EQ(a.router->mouse().nextDeadlineNs(), -1);
     a.key(BTN_DPAD_DOWN, 0, 42);
     ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 50 * kMs));
     ASSERT_TRUE(a.router->mouse().active());
-    a.key(BTN_SOUTH, 0, 60);
+    a.key(BTN_EAST, 0, 60);
     EXPECT_FALSE(a.host.has("mouse BTN_LEFT 1"));
     EXPECT_FALSE(a.host.gameGotAnything());
-    a.key(BTN_SOUTH, 1, 70);
+    a.key(BTN_EAST, 1, 70);
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
 }
 
@@ -1159,18 +1207,18 @@ TEST(RouterMouseMode, ATappedFaceButtonIsNoClickBackOrBoost) {
     }
 }
 
-// The bottom button held as a click while an action taps it: the tap's release goes out (the player's never will),
+// A held as a click while an action taps it: the tap's release goes out (the player's never will),
 // and the click is held on.
 TEST(RouterMouseMode, ATapOfAButtonHeldAsAClickEnds) {
     Arc a;
     l1Taps(&a, "304");
     a.mouseOn();
-    a.key(BTN_SOUTH, 1, 50);  // the bottom one
+    a.key(BTN_EAST, 1, 50);  // printed A
     a.key(BTN_TL, 1, 100);
     a.router->tick(200 * kMs);
     EXPECT_EQ(onPad(a.host), (std::vector<std::string>{"pad BTN_SOUTH 1", "pad BTN_SOUTH 0"}));
     EXPECT_FALSE(a.host.has("mouse BTN_LEFT 0"));
-    a.key(BTN_SOUTH, 0, 300);
+    a.key(BTN_EAST, 0, 300);
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 0"));
 }
 
@@ -1179,13 +1227,13 @@ TEST(RouterMouseMode, ATapEndsAsTheModeSwitches) {
     Arc a;
     l1Taps(&a, "304");
     a.mouseOn();
-    a.key(BTN_SOUTH, 1, 50);  // held across the switch: its release is not the game's
+    a.key(BTN_EAST, 1, 50);  // printed A, held across the switch: its release is not the game's
     a.key(BTN_TL, 1, 100);
     a.set(pp::kMouseActiveKey, "0", 150);
     ASSERT_FALSE(a.router->mouse().active());
     const std::vector<std::string> tap = {"pad BTN_SOUTH 1", "pad BTN_SOUTH 0"};
     EXPECT_EQ(onPad(a.host), tap);
-    a.key(BTN_SOUTH, 0, 160);
+    a.key(BTN_EAST, 0, 160);
     a.key(BTN_TL, 0, 160);
     a.router->tick(300 * kMs);
     EXPECT_EQ(onPad(a.host), tap);
@@ -1386,11 +1434,11 @@ TEST(RouterMouseMode, WhatWasLetGoInTheBrowserIsNotHeldAfterIt) {
     a.set(pp::kStagePidKey, "4242", 1);
     a.set(pp::kMouseActiveKey, "1", 2);
     send(&a, EV_ABS, ABS_X, kStickMax, 10);
-    a.key(BTN_SOUTH, 1, 11);   // the ARC's bottom button: a click
+    a.key(BTN_EAST, 1, 11);   // the ARC's A: a click
     ASSERT_TRUE(a.host.has("mouse BTN_LEFT 1"));
     a.set(pp::kGameBrowserKey, "1", 20);
     send(&a, EV_ABS, ABS_X, 0, 30);
-    a.key(BTN_SOUTH, 0, 31);
+    a.key(BTN_EAST, 0, 31);
     // The Quick Menu over the browser: Browser Mode steps aside, and no old push moves the pointer.
     ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 40 * kMs));
     ASSERT_FALSE(a.router->browser().active());
@@ -1400,7 +1448,7 @@ TEST(RouterMouseMode, WhatWasLetGoInTheBrowserIsNotHeldAfterIt) {
     a.set(pp::kGameBrowserKey, "0", 60);
     ASSERT_TRUE(a.router->mouse().active());
     a.host.calls.clear();
-    a.key(BTN_SOUTH, 1, 70);   // the first press after it clicks
+    a.key(BTN_EAST, 1, 70);   // the first press after it clicks
     EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
 }
 

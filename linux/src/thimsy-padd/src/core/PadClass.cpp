@@ -116,6 +116,10 @@ int faceTagFor(const PadSpec& spec) {
 
 int faceTagForExternal(const NodeInfo&) { return kTagXbox; }
 
+bool facesByPrint(const PadSpec& spec, const std::string& kind, bool mouseMode) {
+    return spec.faceLayout == "saturn" && (mouseMode || (!kind.empty() && kind != "retroarch"));
+}
+
 PadCodes padCodesOf(const NodeInfo& node) {
     return android::bmap::padCodesFor(node.bus, node.vendor, node.product, node.driver, node.phys);
 }

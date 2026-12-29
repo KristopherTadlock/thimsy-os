@@ -1020,6 +1020,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     const pid_t game = services.spawnedPids[0];
     EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game));
     EXPECT_EQ(key("sys.thimsy.game.definition"), "retroarch");
+    EXPECT_EQ(key("sys.thimsy.game.kind"), "retroarch");
     EXPECT_EQ(key("sys.thimsy.stage.pid"), "");
     EXPECT_TRUE(isDir(cg("/launch-1/game")));
     EXPECT_TRUE(isDir(cg("/launch-1/stage")));
@@ -1040,6 +1041,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_FALSE(isDir(cg("/launch-1")));
     EXPECT_EQ(key("sys.thimsy.game.pid"), "");
     EXPECT_EQ(key("sys.thimsy.game.definition"), "");
+    EXPECT_EQ(key("sys.thimsy.game.kind"), "");
     EXPECT_EQ(services.ended, 1);   // Nano comes back
 
     // The next launch is launch-2, and starts at once when Nano had already gone.
@@ -1640,11 +1642,13 @@ TEST_F(LaunchTest, LeftoversAtStartAndTheSessionStopping) {
     ASSERT_TRUE(t.makeLaunch(7, false, 0, 0, &err)) << err;
     services.store().set("sys.thimsy.stage.pid", "999999");
     services.store().set("sys.thimsy.game.definition", "old");
+    services.store().set("sys.thimsy.game.kind", "standalone");
     startHost();
     EXPECT_FALSE(isDir(cg("/launch-7")));
     EXPECT_TRUE(services.logged("launch-7 left by an earlier session: killed and removed"));
     EXPECT_EQ(key("sys.thimsy.stage.pid"), "");
     EXPECT_EQ(key("sys.thimsy.game.definition"), "");
+    EXPECT_EQ(key("sys.thimsy.game.kind"), "");
 
     send("1:launch");
     host->launchReady();
@@ -1694,6 +1698,7 @@ TEST_F(LaunchTest, NextStartsTheNewGameInTheSameLaunch) {
             R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL", "/r/a.iso"]})");
     EXPECT_EQ(send("2:next"), "");
     EXPECT_EQ(stageRecv(), "next");
+    EXPECT_EQ(key("sys.thimsy.game.kind"), "standalone");   // before the game is there to read the pad
     ASSERT_TRUE(stageSend("spawn"));
     host->fdReady(chan);
     ASSERT_EQ(services.spawned.size(), 3u);

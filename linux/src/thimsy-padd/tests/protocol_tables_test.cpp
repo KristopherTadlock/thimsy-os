@@ -68,6 +68,8 @@ TEST(ProtocolTables, TheCompileTimeChecksAgreeWithTheRuntimeOnes) {
 TEST(ProtocolTables, TheRoutersNames) {
     EXPECT_TRUE(tp::isWatched(tp::kGameDefinitionKey));
     EXPECT_TRUE(tp::isWatched(tp::kPowerStateKey));
+    EXPECT_TRUE(tp::isWatched(tp::kGameKindKey));
+    EXPECT_STREQ(tp::kGameKindKey, "sys.thimsy.game.kind");  // the session's Launch module's
     EXPECT_FALSE(tp::isWatched(tp::kSafeModeKey));
     EXPECT_FALSE(tp::isPaddSetting(tp::kGameDefinitionKey));
     EXPECT_STREQ(tp::kGameDefinitionKey, "sys.thimsy.game.definition");  // the session's Launch module's

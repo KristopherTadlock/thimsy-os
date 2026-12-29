@@ -58,3 +58,9 @@ THIMSY_PADD_KEY(kTapKeyRequest, "key ")
 THIMSY_PADD_KEY(kGameBrowserKey, "sys.thimsy.game.browser")
 THIMSY_PADD_WATCH(kGameBrowserKey)
 THIMSY_PADD_KEY(kTapActionRequest, "action ")
+
+// The kind of the launch in front (the session's Launch module, from its definition; written before the pids).
+// "retroarch" names the face buttons as RetroPad does; every other kind as an Xbox pad does, and gets the RG
+// ARC's own A, B, X and Y by their print (docs/linux/DECISIONS.md CU-ARCD-LABELS-1).
+THIMSY_PADD_KEY(kGameKindKey, "sys.thimsy.game.kind")
+THIMSY_PADD_WATCH(kGameKindKey)
