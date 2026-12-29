@@ -238,7 +238,7 @@ class Prefs(unittest.TestCase):
             # LIBRARY-FORMAT.md 4.26 lists the same keys.
             with open(LIBRARY_FORMAT, encoding="utf-8") as f:
                 text = f.read()
-            part = text[text.index("- **The theme keys (31)**"):text.index("- **Never in it, kept local:**")]
+            part = text[text.index("- **The theme keys (30)**"):text.index("- **Never in it, kept local:**")]
             listed = sorted(set(re.findall(r"`([a-z0-9_]+(?:\.[a-z0-9_]+)+)`", part)))
             self.assertEqual(theme, listed)
 
