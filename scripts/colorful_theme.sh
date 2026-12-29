@@ -109,7 +109,7 @@ colorful_theme_build() {
   done
   cp "$cache/fonts/BarlowSemiCondensed-Bold.ttf" "$cache/fonts/Urbanist-OFL.txt" "$cache/fonts/Barlow-OFL.txt" "$fonts/"
   "$python" -I - "$src" <<'PYEOF'
-import glob, os, sys
+import glob, os, re, sys
 src = sys.argv[1]
 path = os.path.join(src, "theme.xml")
 s = open(path, encoding="utf-8").read()
@@ -120,9 +120,18 @@ for old, new in [("Gilroy-Light", "Urbanist-Light"), ("Gilroy-Regular", "Urbanis
     assert s.count(old) == 1, f"theme.xml: {old} not found once"
     s = s.replace(old, new)
 open(path, "w", encoding="utf-8").write(s)
+# The 4:3 layout alone draws an arrow at each side of the system view. They are only pictures: nothing
+# answers a touch on them.
+path = os.path.join(src, "aspect-ratio-4-3.xml")
+s = open(path, encoding="utf-8").read()
+for side in ("left", "right"):
+    s, n = re.subn(rf'\n *<image name="\s*icon-arrow-{side}\s*">.*?</image>', "", s, flags=re.S)
+    assert n == 1, f"aspect-ratio-4-3.xml: icon-arrow-{side} not found once"
+    os.remove(os.path.join(src, "_inc", "images", f"icon-arrow-{side}.svg"))
+open(path, "w", encoding="utf-8").write(s)
 for xml in glob.glob(os.path.join(src, "**", "*.xml"), recursive=True):
     t = open(xml, encoding="utf-8").read()
-    assert "Gilroy" not in t and "Akrobat" not in t and "quake.webp" not in t, f"{xml} still names a removed file"
+    assert not re.search("Gilroy|Akrobat|quake\\.webp|icon-arrow-", t), f"{xml} still names a removed file"
 PYEOF
   # This project's console pictures and their metadata, for systems the theme
   # has none for; none of them may replace a file of the theme's.
@@ -168,6 +177,9 @@ with these changes, under the same CC BY-NC-SA 2.0 license:
   2017 The Barlow Project Authors, SIL Open Font License 1.1
   (`_inc/fonts/Barlow-OFL.txt`).
 - `theme.xml` names the new font files.
+- The arrows at the sides of the system view, which only the 4:3 layout had, are
+  removed (`aspect-ratio-4-3.xml`, `_inc/images/icon-arrow-left.svg` and
+  `icon-arrow-right.svg`): they were pictures that did nothing.
 - `_inc/systems/images/quake.webp`, a Quake Champions render (id Software),
   is replaced by a Thimsy OS picture.
 - `_inc/systems/images/ports.webp`, an IBM PC, is replaced by a drawing by the
