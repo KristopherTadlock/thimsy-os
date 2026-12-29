@@ -28,6 +28,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <vector>
 
 using namespace nanoesde;
 
@@ -190,6 +191,18 @@ static void runAbnAssertions(const char* dir) {
     }
 }
 
+// The parser goes on with the first one a theme declares when it lacks the one asked for. Said here, or the
+// values below would be taken for the ones of the name in the first line.
+static void reportReplaced(const char* what, const std::string& wanted, const std::vector<Capability>& declared) {
+    if (declared.empty()) return;   // the name is kept as given
+    for (const Capability& c : declared)
+        if (c.name == wanted) return;
+    printf("NOTE: the theme has no %s \"%s\". Loaded instead: \"%s\". It has:", what, wanted.c_str(),
+           declared.front().name.c_str());
+    for (const Capability& c : declared) printf(" %s", c.name.c_str());
+    printf("\n");
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         printf("usage: %s <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]\n",
@@ -216,6 +229,9 @@ int main(int argc, char** argv) {
     const Capabilities& c = t.capabilities();
     printf("capabilities: %zu variants, %zu colorSchemes, %zu aspectRatios, %zu fontSizes\n",
            c.variants.size(), c.colorSchemes.size(), c.aspectRatios.size(), c.fontSizes.size());
+    reportReplaced("variant", variant, c.variants);
+    reportReplaced("colorScheme", scheme, c.colorSchemes);
+    printf("aspect ratio used: %s\n", t.selectedAspect().c_str());
     dumpElement("gamelist grid", firstOfType(t, "gamelist", "grid"));
     dumpElement("gamelist textlist", firstOfType(t, "gamelist", "textlist"));
     dumpElement("system carousel", firstOfType(t, "system", "carousel"));

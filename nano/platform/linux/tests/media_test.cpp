@@ -550,6 +550,61 @@ TEST_F(MediaTest, NanoAc3TakesATvStreamInPieces) {
     }
 }
 
+TEST_F(MediaTest, NanoAc3SaysWhatGaveNoSound) {
+    // An .avi film's sound stays with the picture by it: each frame of a damaged stretch is sound (what FFmpeg
+    // conceals) or a gap.
+    const std::string path = dir_ / "hole.ac3";
+    if (!writeTone(path, {"ac3"}, 48000, 2)) GTEST_SKIP();
+    std::vector<uint8_t> data = readAll(path);
+    nanolinux::media::Ac3Header h;
+    ASSERT_TRUE(nanolinux::media::parseAc3Header(data.data(), (int)data.size(), &h));
+    const size_t frame = (size_t)h.frameBytes;
+    ASSERT_GT(data.size(), 12 * frame);
+    const auto bytesOf = [&](size_t* gapBytes) {
+        android::NanoAc3 ac3;
+        EXPECT_TRUE(ac3.init());
+        std::vector<int16_t> pcm;
+        int rate = 0;
+        EXPECT_GT(ac3.decode(data.data(), (int)data.size(), pcm, rate), 0);
+        EXPECT_EQ(ac3.frameBytes(), h.frameBytes);
+        *gapBytes = 0;
+        for (const android::NanoAc3::Gap& g : ac3.gaps()) *gapBytes += (size_t)g.bytes;
+        return pcm.size() / 2 / 1536 * frame + *gapBytes;
+    };
+    size_t gapBytes = 0;
+    EXPECT_EQ(bytesOf(&gapBytes), data.size());
+    EXPECT_EQ(gapBytes, 0u);
+    std::fill_n(data.begin() + (std::ptrdiff_t)(3 * frame + frame / 2), 4 * frame, (uint8_t)0);
+    EXPECT_EQ(bytesOf(&gapBytes), data.size());
+    EXPECT_GE(gapBytes, 4 * frame);                               // these have no header left
+}
+
+TEST_F(MediaTest, NanoAc3TakesNoLengthFromAChanceFrame) {
+    // One frame of another length in the middle of damaged bytes sounds, but says nothing about the film's.
+    const std::string filmPath = dir_ / "film.ac3", otherPath = dir_ / "other.ac3";
+    if (!writeTone(filmPath, {"ac3"}, 48000, 6) || !writeTone(otherPath, {"ac3"}, 48000, 2)) GTEST_SKIP();
+    std::vector<uint8_t> film = readAll(filmPath);
+    const std::vector<uint8_t> other = readAll(otherPath);
+    nanolinux::media::Ac3Header h, o;
+    ASSERT_TRUE(nanolinux::media::parseAc3Header(film.data(), (int)film.size(), &h));
+    ASSERT_TRUE(nanolinux::media::parseAc3Header(other.data(), (int)other.size(), &o));
+    ASSERT_LT(o.frameBytes, h.frameBytes);                         // 128 and 384 kbit/s
+    const size_t frame = (size_t)h.frameBytes, hole = 4 * frame, end = 12 * frame;
+    ASSERT_GE(film.size(), end);
+    std::fill(film.begin() + (std::ptrdiff_t)hole, film.begin() + (std::ptrdiff_t)end, (uint8_t)0x55);
+    std::copy_n(other.begin(), o.frameBytes, film.begin() + (std::ptrdiff_t)(hole + frame));
+    // From the film's beginning, and from the hole's (Resume).
+    for (size_t from : {(size_t)0, hole}) {
+        android::NanoAc3 ac3;
+        ASSERT_TRUE(ac3.init());
+        std::vector<int16_t> pcm;
+        int rate = 0;
+        ac3.decode(film.data() + from, (int)(end - from), pcm, rate);
+        EXPECT_FALSE(pcm.empty()) << from;
+        EXPECT_EQ(ac3.frameBytes(), from == 0 ? h.frameBytes : 0) << from;
+    }
+}
+
 TEST_F(MediaTest, NanoAc3KeepsEac3GroupsWhole) {
     // An E-AC-3 independent frame and the dependent substreams after it (7.1) are one group: a
     // buffer that cuts the group short decodes nothing and is left whole for the next call.
