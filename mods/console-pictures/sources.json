@@ -11,6 +11,11 @@
       }
     ]
   },
+  "androidapps": {
+    "licence": "CC BY-NC 4.0",
+    "photos": [],
+    "drawn": "drawings/androidapps.html"
+  },
   "apf": {
     "licence": "CC BY-NC 4.0",
     "photos": [

@@ -1200,6 +1200,7 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
     if (minimaAppGridActive() && !minimaAppGridOnTile()) { minimaAppGridOpenSearch(); return; }
     if (mNdsAtRoot) {
         if (mPs3CatIdx < 0 || mPs3CatIdx >= (int)mPs3Cats.size()) return;
+        if (mEsdeRootMenu && mPs3Cats[mPs3CatIdx].name == "Game") { esdeCloseRootMenu(); return; }
         mNdsAtRoot = false; mPs3ItemIdx = 0;
         mNdsCamera = 0.0f; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
         mDisplayDirty = true;
