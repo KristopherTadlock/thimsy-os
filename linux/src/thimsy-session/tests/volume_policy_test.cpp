@@ -824,6 +824,45 @@ TEST(VolumeManager, AnNtfsDriveInUseIsNotCalledUnclean) {
     EXPECT_EQ(respawnedReadOnly.byId(kNtfsId)->readOnlyWhy, ReadOnlyWhy::Hibernated);
 }
 
+TEST(VolumeManager, AnNtfsMountTakesItsTimeAndIsKnownByItsJob) {
+    VolumeManager m;
+    BlockDev d = usbPart("sda1", "ntfs", kNtfsId);
+    std::vector<VolAction> a = m.onDevice(d, bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    const int first = a[0].job;
+    EXPECT_GT(first, 0);
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Checking);
+    EXPECT_TRUE(m.mountAwaited("sda1", first));
+    EXPECT_FALSE(m.mountAwaited("sda1", first + 1));
+    EXPECT_FALSE(m.mountAwaited("sdb1", first));
+    // The driver marks the volume while the mount is under way: it is not unclean for that.
+    d.fs.dirty = true;
+    EXPECT_TRUE(m.onDevice(d, bootCard()).empty());
+    EXPECT_FALSE(m.byId(kNtfsId)->readOnly);
+
+    // Pulled and put in again: the first mount's end is not the second one's.
+    m.onRemoved("sda1");
+    EXPECT_FALSE(m.mountAwaited("sda1", first));
+    d.fs.dirty = false;
+    a = m.onDevice(d, bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    EXPECT_NE(a[0].job, first);
+    EXPECT_FALSE(m.mountAwaited("sda1", first));
+    EXPECT_TRUE(m.mountAwaited("sda1", a[0].job));
+    m.onMountDone("sda1", true, "");
+    EXPECT_FALSE(m.mountAwaited("sda1", a[0].job));
+    EXPECT_EQ(stateOf(m, "sda1"), VolState::Mounted);
+}
+
+TEST(VolumeManager, OnlyAnNtfsMountHasAJob) {
+    VolumeManager m;
+    std::vector<VolAction> a = m.onDevice(usbPart("sda1", "exfat", "9602-C755"), bootCard());
+    ASSERT_EQ(a.size(), 1u);
+    if (a[0].kind == VolActKind::Fsck) a = m.onFsckDone(a[0].job, 0);
+    ASSERT_EQ(count(a, VolActKind::Mount), 1);
+    EXPECT_EQ(a.back().job, 0);
+}
+
 TEST(VolumeManager, AnNtfsDriveIsEjectedAsAnyOther) {
     VolumeManager m;
     m.onDevice(usbPart("sda1", "ntfs", kNtfsId), bootCard());

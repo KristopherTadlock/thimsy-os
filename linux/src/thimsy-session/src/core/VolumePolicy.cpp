@@ -385,6 +385,7 @@ std::vector<VolAction> VolumeManager::start(Volume* v) {
         return out;
     }
     out.push_back(mountAction(*v));
+    if (v->fs == "ntfs") out.back().job = v->mountJob = nextJob_++;
     return out;
 }
 
@@ -398,6 +399,7 @@ std::vector<VolAction> VolumeManager::release(Volume* v, bool lazy) {
         out.push_back(a);
         v->fsckJob = 0;
     }
+    v->mountJob = 0;
     if (x.mounted) {
         VolAction a(VolActKind::Unmount);
         a.dev = v->dev;
@@ -505,8 +507,9 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
         Volume& old = it->second;
         if (!nv.id.empty() && old.id == nv.id && old.fs == nv.fs) {
             // A USB stick can turn itself read-only while it is in. One mounted read-only stays so.
-            // An NTFS volume that is mounted looks unclean while it is in use: its mount says how it was.
-            const bool mounted = extra_[dev.name].mounted;
+            // An NTFS volume that is mounted, or is being, looks unclean while it is in use: its mount says
+            // how it was.
+            const bool mounted = extra_[dev.name].mounted || old.mountJob != 0;
             const bool readOnly = mounted ? dev.readOnly || old.readOnly : nv.readOnly;
             const ReadOnlyWhy why = mounted ? old.readOnlyWhy : nv.readOnlyWhy;
             if (old.label != nv.label || old.sizeBytes != nv.sizeBytes || old.readOnly != readOnly ||
@@ -594,6 +597,7 @@ std::vector<VolAction> VolumeManager::onMountDone(const std::string& dev, bool o
     if (it == vols_.end()) return {};
     Volume& v = it->second;
     if (v.state != VolState::Checking) return {};
+    v.mountJob = 0;
     if (ok) {
         extra_[dev].mounted = true;
         v.state = VolState::Mounted;
@@ -612,6 +616,11 @@ std::vector<VolAction> VolumeManager::onMountDone(const std::string& dev, bool o
     changed_ = true;
     if (!ok) return resolveDuplicates();  // a clone that waits is used instead
     return {};
+}
+
+bool VolumeManager::mountAwaited(const std::string& dev, int job) const {
+    const auto it = vols_.find(dev);
+    return job > 0 && it != vols_.end() && it->second.state == VolState::Checking && it->second.mountJob == job;
 }
 
 std::vector<VolAction> VolumeManager::onUnmountDone(const std::string& dev, bool ok, const std::string& err) {

@@ -968,6 +968,56 @@ class NtfsDrives(SessionCase):
         self.assertFalse([c for c in self.ran("mount ") if "mmcblk3p4" in c])
 
 
+class NtfsMountThatTakesLong(SessionCase):
+    """The driver empties a drive's journal before the mount returns, and a bad drive can keep it at that: the
+    session goes on meanwhile, and a mount that ends after its drive was pulled is undone (CU-DRIVERS-4)."""
+
+    SLOT3 = "platform/fe000000.mmc/mmc_host/mmc3/mmc3:abab"
+    SLOW, OTHER = "01D7A5B2C3E4F506", "02D7A5B2C3E4F506"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("modprobe")
+        # The first partition's mount ends when the test says so ("go"), 120 s at most.
+        r.tool("mount", TOOL + 'case "$*" in *mmcblk3p1*) i=0; while [ ! -e "$THIMSY_ROOT/go" ] && [ $i -lt 1200 ]; '
+                               'do i=$((i + 1)); sleep 0.1; done; rm -f "$THIMSY_ROOT/go";; esac\n')
+        r.disk(cls.SLOT3, "mmcblk3", "SD", [])
+        r.write("/dev/mmcblk3", gpt_image([(n, BASIC_DATA, "") for n in (1, 2)]))
+        r.write("/dev/mmcblk3p1", ntfs_image(int(cls.SLOW, 16), "SLOW"))
+        r.write("/dev/mmcblk3p2", ntfs_image(int(cls.OTHER, 16), "OTHER"))
+
+    def put(self, n: int) -> None:
+        self.r.partition(self.SLOT3, "mmcblk3", n, "")
+        self.uevent("add", "mmcblk3p%d" % n, "partition", "PARTN=%d\nPARTNAME=\n" % n)
+
+    def slow_mounts(self) -> list:
+        return [c for c in self.ran("mount ") if "mmcblk3p1" in c]
+
+    def test_the_session_goes_on_and_a_late_mount_is_undone(self):
+        at = self.r.p("/storage/" + self.SLOW)
+        self.put(1)
+        wait_for(lambda: len(self.slow_mounts()) == 1, what="the slow mount begun")
+        self.assertEqual(self.volume(self.SLOW)["state"], "checking")
+        # Another drive is mounted meanwhile.
+        self.put(2)
+        wait_for(lambda: (self.volume(self.OTHER) or {}).get("state") == "mounted", what="the other drive mounted")
+        self.assertEqual(self.volume(self.SLOW)["state"], "checking")
+        # Pulled and put in again: the second mount waits until the first one has ended and is undone.
+        self.uevent("remove", "mmcblk3p1", "partition")
+        wait_for(lambda: self.volume(self.SLOW) is None, what="the slow drive forgotten")
+        self.uevent("add", "mmcblk3p1", "partition", "PARTN=1\nPARTNAME=\n")
+        wait_for(lambda: (self.volume(self.SLOW) or {}).get("state") == "checking", what="the slow drive back")
+        self.assertEqual(len(self.slow_mounts()), 1)
+        self.r.write("/go", "")
+        wait_for(lambda: len(self.slow_mounts()) == 2, what="the second mount")
+        order = [c.split()[0] for c in self.commands() if c.endswith(at)]
+        self.assertEqual(order, ["mount", "umount", "mount"])
+        self.assertEqual(self.volume(self.SLOW)["state"], "checking")
+        self.r.write("/go", "")
+        wait_for(lambda: self.volume(self.SLOW)["state"] == "mounted", what="the slow drive mounted")
+        self.assertEqual(os.readlink(self.r.p("/run/thimsy/media_rw/" + self.SLOW)), "/storage/" + self.SLOW)
+
+
 class NtfsWithoutItsDriver(SessionCase):
     """The NTFS driver does not load: nothing is mounted, and volumes.json says so (CU-DRIVERS-4)."""
 

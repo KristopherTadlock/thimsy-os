@@ -68,7 +68,7 @@ with no breadcrumbs folder it does not wait, and it stops waiting 300 s after `d
 | `version` | `1`. A reader refuses a larger version it does not know. |
 | `volumes` | One entry per partition (or partitionless disk) that is a drive by the policy below, sorted by kernel name. Partitions that are not drives (the eMMC, the boot card's system partitions, a half-made games partition) never appear. |
 | `id` | The drive's id, `<VOLID>` of plan 7.3: the FAT or exFAT serial as `XXXX-XXXX`, the NTFS serial as 16 hex digits (both upper case, as vold and blkid print them), or an ext4 UUID (lower case, dashed). Empty when the state is `unsupported` or `no_id`. |
-| `state` | `checking` (the filesystem check runs), `mounted`, `ejected` (unmounted by an `eject` request; it stays listed until the card is removed), `check_failed`, `mount_failed`, `unsupported` (no FAT, exFAT, NTFS or ext4 filesystem, or one locked with BitLocker: `error` says so), `no_id` (an all-zero or missing serial: plan 7.3 forbids using it), `duplicate` (a clone: another drive has the same id and is the one used, so this one is ignored until that one goes, or its check or mount fails; OA-64 A54, replacing decision 17's refusal of both. The one used is the one attached first; at start, when the drives arrive in name order, the lower slot). Only `mounted` drives may be used. |
+| `state` | `checking` (the filesystem check runs, or an NTFS drive's mount), `mounted`, `ejected` (unmounted by an `eject` request; it stays listed until the card is removed), `check_failed`, `mount_failed`, `unsupported` (no FAT, exFAT, NTFS or ext4 filesystem, or one locked with BitLocker: `error` says so), `no_id` (an all-zero or missing serial: plan 7.3 forbids using it), `duplicate` (a clone: another drive has the same id and is the one used, so this one is ignored until that one goes, or its check or mount fails; OA-64 A54, replacing decision 17's refusal of both. The one used is the one attached first; at start, when the drives arrive in name order, the lower slot). Only `mounted` drives may be used. |
 | `path` | The mount point, `/storage/<id>`. It is a permanent directory on the data partition, made immutable (`chattr +i`) so nothing can be created in it while the drive is out: check `state`, and before writing compare the `st_dev` of `path` with `/storage`'s (plan 7.3). |
 | `media_rw` | The root-side alias, `/mnt/media_rw/<id>`, a symbolic link to `path` while mounted (B.5). |
 | `dev`, `disk`, `partition` | The block device, its disk, and its partition table entry (0 for a partitionless disk). |
@@ -1153,7 +1153,15 @@ Nothing on the card changes, so Android sees the same card.
 NTFS (CU-DRIVERS-4) is treated as exFAT is, with the same owner. The kernel's driver is a module; the
 session runs `modprobe ntfs` for the first such drive. The probe (`io/Blkid.cpp`) reads the volume's flags
 and its journal, and calls a volume unclean unless both say it is not: the driver itself does not look
-whether the journal is open, and empties it. Nothing is ever forced. The boot card's games drive is exFAT.
+whether the journal is open, and empties it. A journal over 256 MB (Windows makes 64 at most) counts as
+unclean too. Nothing is ever forced. The boot card's games drive is exFAT.
+
+The driver writes the whole journal before `mount(2)` returns, and a slow or damaged drive makes that long.
+So a child mounts an NTFS drive (`startNtfsMount`): the drive is `checking` until the child ends, and the
+session goes on with everything else. A mount that ends after its drive was pulled is undone; the same drive
+put in again waits for that. What exFAT has and this driver has not: `dirsync` does nothing, and the mark
+that the volume is in use reaches the drive with the ordinary writeback, up to about 30 s after the first
+write. A drive pulled before that looks clean the next time, and there is no check for it here.
 
 `nosymfollow`: Nano, File Transfer, Syncthing and root follow no symbolic link on a card, so none leads
 them off it (ROOT-ORDERS-2). A launched game or app does follow them, in its own view.

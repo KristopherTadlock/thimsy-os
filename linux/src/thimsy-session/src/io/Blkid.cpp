@@ -235,6 +235,8 @@ NtfsLog ntfsRestartPage(const std::vector<uint8_t>& log, size_t at, uint32_t pag
     return nobody || saysClean ? NtfsLog::Clean : NtfsLog::Open;
 }
 
+constexpr uint64_t kNtfsLogMax = 256ull << 20;
+
 // Whether the journal has nothing left to do. The newer of the two pages counts. One that is unknown may be
 // the newer.
 bool ntfsLogClean(const Reader& r, const Ntfs& v) {
@@ -242,6 +244,11 @@ bool ntfsLogClean(const Reader& r, const Ntfs& v) {
     if (!ntfsRecord(r, v, 2, &rec) || ntfsAttr(rec, 0x20).p) return false;   // 0x20: its attributes are elsewhere
     const NtfsAttr data = ntfsAttr(rec, 0x80);
     if (!ntfsReadHead(r, v, data, 8192, &log)) return false;
+    // A mount for writing fills all of it. Windows makes it 64 MB at most; one far larger was made by hand or
+    // is damaged, and would keep the mount busy for minutes.
+    for (size_t size : {40, 48, 56}) {   // the room it has, its size, what was written
+        if (le64(data.p + size) > kNtfsLogMax) return false;
+    }
     uint32_t pageSize = 4096;
     if (le32(&log[0]) != 0xFFFFFFFFu) {
         pageSize = le32(&log[16]);

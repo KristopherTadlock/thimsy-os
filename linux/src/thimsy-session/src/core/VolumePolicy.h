@@ -50,7 +50,9 @@
 // There is no repair program for NTFS here, so none is run. A volume Windows left unclean is mounted
 // read-only, as is one the driver itself mounts so (Windows is hibernated on it), and volumes.json says
 // which it is (ReadOnlyWhy). Never by force. The boot card's games drive is never NTFS: Thimsy makes it
-// exFAT, and D60firstboot looks for no other of its own.
+// exFAT, and D60firstboot looks for no other of its own. Its mount reads and writes far more than the
+// others' (the driver loads, and a journal of 64 MB is emptied after each use in Windows), so the session
+// lets a child do it: the drive stays "checking" until the child says how it went (Mount's job).
 #pragma once
 
 #include <cstdint>
@@ -219,6 +221,7 @@ struct Volume {
     VolState state = VolState::Checking;
     std::string error;
     int fsckJob = 0;  // the running check, while Checking
+    int mountJob = 0; // the mount under way, while Checking (ntfs)
     Ownership ownership = Ownership::None;  // while Mounted
     ReadOnlyWhy readOnlyWhy = ReadOnlyWhy::None;   // with readOnly, when that is not the device's own doing
 };
@@ -232,7 +235,7 @@ struct VolAction {
     std::string id;
     std::string mountPoint;  // <storageDir>/<id>
     std::string options;
-    int job = 0;             // Fsck, KillFsck
+    int job = 0;             // Fsck, KillFsck; Mount of an ntfs one
     bool lazy = false;       // Unmount: the device is gone, detach
     bool forNano = false;    // Mount: through the owner check (mountsForNano); TakeOwnership: true
 };
@@ -250,6 +253,8 @@ class VolumeManager {
     // read-only, and for what the session found on it.
     std::vector<VolAction> onMountDone(const std::string& dev, bool ok, const std::string& err,
                                        Ownership own = Ownership::None, ReadOnlyWhy why = ReadOnlyWhy::None);
+    // Whether the end of that Mount job is still waited for: not when its drive went away or came anew.
+    bool mountAwaited(const std::string& dev, int job) const;
     std::vector<VolAction> onUnmountDone(const std::string& dev, bool ok, const std::string& err);
     // Unmounts a mounted drive by id. False (with *err) if there is no such mounted drive.
     bool eject(const std::string& id, std::vector<VolAction>* out, std::string* err);
