@@ -189,7 +189,7 @@ listed under System modules.
 | `sys.thimsy.hud.volume.n`, `sys.thimsy.hud.brightness.n` | session | Each kind's step count, written just after its level at every step (parity-08). A step at a limit (Volume Up at 100) rewrites the same level, which the store does not count as a change in another process; the count does, so Nano's bar shows on every press, as Android's does. It goes on from the key's value when the session starts again in the same boot. |
 | `sys.thimsy.key.power_long` | session | A counter, bumped on each 0.5 s power-key hold while Nano or a game is in front: at the home Nano shows Quick Menu > Power; over a game the overlay toggles the Quick Menu. |
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
-| `sys.thimsy.power.deep_failed` | session; the `SleepNotice` module | `1` at the start after a deep sleep that did not wake, `told` once the notice for it is written (Sleep, below). |
+| `sys.thimsy.power.deep_failed` | session; the `SleepNotice` module | `1` at the start after a deep sleep that did not wake, `told` once Nano has shown the notice for it (Sleep, below). |
 | `sys.thimsy.game.woken` | session | `1` once a wake has lit the screen and let the game run, `0` again just before `sleeping`. thimsy-padd drops a button press over a game while the device sleeps, until this is `1`; `sys.thimsy.power.state` says `awake` later, after Wi-Fi and the shares. A wake kept dark (`PlugWake`) leaves it `0`. |
 | `sys.thimsy.power.held` | session | `1` while the device sleeps without a suspend (`device.json`'s `power.mem_sleep` `none`; Sleep, below), `0` once it wakes. Nano reads it: it takes no input and draws nothing meanwhile. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
@@ -637,8 +637,10 @@ sleep is older than that.
 **A refused suspend (CU-ARCD-SLEEP-17), every device.** The kernel gives a suspend up when a driver is
 busy or a wake source fires. Until now the screen then came back on and stayed on. The session tries
 again instead, the screen still dark: five tries, 1 s apart, the last of a `deep` sleep in `s2idle`, and
-none after 10 s (`core/SleepPlan.h`'s `afterRefusal`). A press of Power, Nano's wake or a change of the
-outside power ends it. After the last one the wake runs, and session.log names the device that refused.
+none after 10 s (`core/SleepPlan.h`'s `afterRefusal`). A press of Power, the lid opened, Nano's wake or a
+change of the outside power ends it. After the last one the screen stays dark: the device goes on as in a
+sleep without a suspend (below, with `sys.thimsy.power.held`), until Power, the lid or a charger wakes it.
+Lit, it would stay so over a game until the battery is empty. session.log names the device that refused.
 
 **Deep or `s2idle` (CU-ARCD-SLEEP-15).** The ARC-D's `device.json` says `"mem_sleep": "deep"` (the
 RK3566's BL31 turns the rails off); the ARC-S's says `s2idle` until an ARC-D has woken from deep. The
@@ -650,10 +652,14 @@ device, and one that hangs there is switched off by hand. So before each deep su
 fsynced; `io/DeepSleepGuard.h`) and takes it away after the wake's last step. A session that finds a note
 from an earlier boot sleeps in `s2idle` from then on, whatever `device.json` or the test key says, until
 another image is installed or the file is removed and the device restarted; session.log says so. When
-the battery may have run out in that sleep, it is tried once more first. When the note cannot be written,
+the battery may have run out in that sleep, it is tried once more first, but only on a device that this
+image has woken from deep before: the first such wake leaves the image's name in `deep-sleep-woke` beside
+the note. When the note cannot be written,
 that sleep is an `s2idle`. The start that turns deep off tells the player, once: the session sets
 `sys.thimsy.power.deep_failed` to `1`, and the `SleepNotice` module writes the notice
-`deep_sleep_failed` for the home's first look, for 10 s, and sets the key to `told` (CU-ARCD-SLEEP-18).
+`deep_sleep_failed` for the home's first look, for 10 s. When another notice took its place before the home
+was up, it is written again, every 12 s at most, and once Nano has shown it the key is `told`
+(CU-ARCD-SLEEP-18).
 
 **A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
 seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but

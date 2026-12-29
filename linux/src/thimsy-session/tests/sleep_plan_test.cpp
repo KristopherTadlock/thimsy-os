@@ -97,7 +97,8 @@ TEST(SleepPlan, ChoosesTheModes) {
     EXPECT_EQ(chooseState(""), "");
 }
 
-// A device.json that says s2idle (the ARC-S; the way back from deep). The family hook asks for deep, so the session's own write comes after it and right before the suspend.
+// A device.json that says s2idle (the ARC-S; the way back from deep). The family hook asks for deep, so the
+// session's own write comes after it and right before the suspend.
 TEST(SleepPlan, S2idleFromDeviceJsonIsTheLastWordOnMemSleep) {
     SleepContext c = full();
     c.preferredMemSleep = "s2idle";

@@ -7,8 +7,10 @@
 //
 // The session sets sys.thimsy.power.deep_failed to "1" at the start that turns deep off, before the
 // modules start; the banner is written then, before the boot's first Nano, and waits for the home's
-// first look (nanoprompt::startNotice). "told" keeps a session started again from repeating it. A later
-// start says nothing: the note on the card says "off" by then.
+// first look (nanoprompt::startNotice). There is room for one banner only, and after a hang the battery is
+// often low: another module's notice may take its place before the home is up. So it is written again until
+// Nano says that it has shown it (kShownKey). "told" then keeps a session started again from repeating it.
+// A later start says nothing: the note on the card says "off" by then.
 #pragma once
 
 #include <memory>
@@ -21,7 +23,9 @@ namespace sleepnotice {
 
 constexpr const char* kDeepFailedKey = "sys.thimsy.power.deep_failed";
 constexpr const char* kNotice = "deep_sleep_failed";   // Nano's kDeepSleepFailedKey (nano/NanoPrompt.h)
+constexpr const char* kShownKey = "sys.gammaos.prompt.toast_start";   // the last such notice Nano showed
 constexpr Ms kShownMs = 10000;   // the longest Nano shows a banner
+constexpr Ms kAgainMs = kShownMs + 2000;   // the notice in its place has been up that long
 
 }  // namespace sleepnotice
 

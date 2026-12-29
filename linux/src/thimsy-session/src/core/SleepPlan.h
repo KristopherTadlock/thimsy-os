@@ -160,7 +160,8 @@ std::string withoutDeep(const std::string& offered, const std::string& preferred
 // A suspend the kernel refused: a driver was busy for a moment (the GPU with a frozen game's last job,
 // a battery reading). Tried again with the screen dark, else one busy driver lights it again, maybe in
 // a bag. The last try is in s2idle, which asks less of the firmware than deep. Never after a sleep
-// that happened, and not once somebody wants the device up (Session::wantedUp).
+// that happened, and not once somebody wants the device up (Session::wantedUp). Given up, the screen stays
+// off all the same (Session::stayDark).
 constexpr int kSuspendTries = 5;
 constexpr Ms kSuspendRetryMs = 1000;       // between two tries
 constexpr Ms kSuspendGiveUpMs = 10000;     // a try that took this long (tasks that do not freeze: 20 s) is the last

@@ -2122,6 +2122,8 @@ class DeepSleepNote(SessionCase):
         self.assertEqual(self.r.read("/sys/power/mem_sleep"), "deep")
         self.assertEqual(self.r.read("/note-in-deep"), "asleep -1 2000 0 boot-2 %s\n" % self.IMAGE)
         wait_for(lambda: not os.path.lexists(self.r.p(self.NOTE)), what="the note taken away")
+        wait_for(lambda: os.path.exists(self.r.p(self.NOTE + "-woke")), what="the proof that deep wakes")
+        self.assertEqual(self.r.read(self.NOTE + "-woke"), self.IMAGE + "\n")
 
     def test_02_no_note_no_deep(self):
         os.mkdir(self.r.p(self.NOTE + ".new"))   # the card takes no note
@@ -2135,7 +2137,7 @@ class DeepSleepNote(SessionCase):
 
 class ARefusedSuspend(DeepSleepNote):
     """The kernel refuses the suspend (here: /sys/power/state takes no write; on a device a busy driver):
-    tried again in the dark, in s2idle at last, and ended by a press of Power."""
+    tried again in the dark, in s2idle at last, and ended by a press of Power or the lid."""
 
     REFUSED = "sleep: refused; trying again"
 
@@ -2170,13 +2172,31 @@ class ARefusedSuspend(DeepSleepNote):
         wait_for(lambda: not os.path.lexists(self.r.p(self.NOTE)), what="the note taken away")
 
     def test_02_no_note_no_deep(self):
-        self.ask()   # refused to the end: the last try is an s2idle, and the screen comes back
-        self.wait_awake()
-        self.assertEqual(self.since().count(self.REFUSED), 4)
-        self.assertEqual(self.since().count(self.REFUSED + " in s2idle"), 1)
-        self.assertIn("refused 5 time(s), given up; the device stays up", self.since())
-        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
-        wait_for(lambda: not os.path.lexists(self.r.p(self.NOTE)), what="the note taken away")
+        # Refused to the end: the last try is an s2idle, and the screen stays dark until a tap.
+        game = subprocess.Popen(["sleep", "60"], start_new_session=True)
+        try:
+            self.set_prop("sys.thimsy.game.pid", str(game.pid))
+            self.ask()
+            wait_for(lambda: self.prop("sys.thimsy.power.held") == "1", what="the sleep without a suspend")
+            self.sync()
+            self.assertEqual(self.since().count(self.REFUSED), 4)
+            self.assertEqual(self.since().count(self.REFUSED + " in s2idle"), 1)
+            self.assertIn("refused 5 time(s), given up; the device stays up", self.since())
+            self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+            wait_for(lambda: not os.path.lexists(self.r.p(self.NOTE)), what="the note taken away")
+            self.assertEqual(self.r.read("/sys/class/backlight/backlight/brightness").strip(), "0")
+            self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+            with open("/proc/%d/stat" % game.pid) as f:
+                self.assertEqual(f.read().split(") ")[1][0], "T")
+            self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+            self.wait_awake()
+            self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+            with open("/proc/%d/stat" % game.pid) as f:
+                self.assertNotEqual(f.read().split(") ")[1][0], "T")
+            self.set_prop("sys.thimsy.game.pid", "")
+        finally:
+            game.kill()
+            game.wait()
 
     def test_03_a_press_of_power_ends_it(self):
         self.ask()
@@ -2185,6 +2205,15 @@ class ARefusedSuspend(DeepSleepNote):
         self.assertIn("Power was pressed; the device stays up", self.since())
         self.assertLess(self.since().count(self.REFUSED), 4)
         self.assertEqual(self.r.read("/sys/power/state"), "freeze mem\n")
+
+    def test_04_the_lid_opened_ends_it(self):
+        self.ask()
+        self.keys("event2", "SW_LID 1\nSW_LID 0\n")
+        self.wait_awake()
+        self.assertIn("the lid was opened; the device stays up", self.since())
+        self.assertLess(self.since().count(self.REFUSED), 4)
+        self.assertEqual(self.since().count("sleep: backlight off"), 1)   # the closing is no new sleep
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "awake")
 
 
 class PowerWhileTheDeviceFallsAsleep(SessionCase):
@@ -2229,7 +2258,9 @@ class TheStartAfterADeepSleepThatDidNotWake(DeepSleepNote):
         # And the player is told, once, before the home's first look.
         toast = json.loads(self.r.read("/storage/.config/thimsy/data/system/nano_prompt/toast.json"))
         self.assertEqual((toast["key"], toast["duration_ms"]), ("deep_sleep_failed", 10000))
-        self.assertEqual(self.prop("sys.thimsy.power.deep_failed"), "told")
+        self.assertEqual(self.prop("sys.thimsy.power.deep_failed"), "1")
+        self.set_prop("sys.gammaos.prompt.toast_start", self.prop("sys.gammaos.prompt.toast"))   # Nano shows it
+        wait_for(lambda: self.prop("sys.thimsy.power.deep_failed") == "told", what="told")
 
     def test_02_no_note_no_deep(self):
         # The development images' test key does not get past it either.

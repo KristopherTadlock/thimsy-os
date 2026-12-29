@@ -14,7 +14,9 @@
 // A battery that ran out during a sleep that was fine leaves the same note. When the battery was low
 // before the sleep or is low at the start, or the hardware clock went back or on by more than a day, the
 // first such note is only a doubt: deep is tried again, and a second one in a row counts whatever the
-// battery says. A deep sleep that wakes clears the doubt.
+// battery says. A deep sleep that wakes clears the doubt. Only a device that has woken from deep with this
+// image gets the doubt (kDeepSleepProof, written once, at the first such wake): one that never wakes hangs
+// until its battery is empty, and would go dark a second time.
 //
 // The note is one line in root's own folder, written by a child the session waits for only so long. One
 // small write and one removal for each deep sleep, none for an s2idle.
@@ -31,6 +33,7 @@ namespace thimsy {
 namespace session {
 
 constexpr const char* kDeepSleepNote = "/storage/.config/thimsy/root/deep-sleep";
+constexpr const char* kDeepSleepProof = "/storage/.config/thimsy/root/deep-sleep-woke";   // the image's name
 constexpr int kNoteWaitMs = 3000;
 
 struct DeepNote {
@@ -54,8 +57,9 @@ struct DeepNote {
 std::string deepNoteText(const DeepNote& note);
 DeepNote parseDeepNote(const std::string& text);
 
-// What a start makes of the note it finds. now: this start's image, boot id, battery and clock.
-DeepNote judgeDeepNote(const DeepNote& found, const DeepNote& now);
+// What a start makes of the note it finds. now: this start's image, boot id, battery and clock. proven:
+// this image has woken the device from deep before.
+DeepNote judgeDeepNote(const DeepNote& found, const DeepNote& now, bool proven);
 
 class DeepSleepGuard {
  public:
@@ -79,13 +83,15 @@ class DeepSleepGuard {
 
  private:
     DeepNote here() const;   // this image and boot, the battery and the clock as they read now
-    pid_t store(const DeepNote& note);   // the child that writes it, or removes the file for None
+    // The child that writes it, or removes the file for None. proof: and writes kDeepSleepProof.
+    pid_t store(const DeepNote& note, bool proof = false);
 
     Sysfs sysfs_;
     std::string image_;
     int waitMs_ = kNoteWaitMs;
     bool kept_ = false;    // /storage outlives a restart
     bool turnedOff_ = false;
+    bool proven_ = false;  // this image has woken from deep
     bool open_ = false;    // the card may have an Asleep note
     bool armed_ = false;   // and it was written for sure
     DeepNote rest_;        // what the card says while no deep sleep is under way

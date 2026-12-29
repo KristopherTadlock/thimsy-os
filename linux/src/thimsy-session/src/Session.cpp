@@ -371,6 +371,7 @@ class Session : public Services {
     void runSleep(const SleepPlan& plan);
     void suspend(const Step& s);
     std::string wantedUp();
+    void stayDark(const SleepPlan& plan);
     bool powerSinceSleep(bool* known);
     void wakeFromDoze();
     void finishDoze();
@@ -505,6 +506,7 @@ class Session : public Services {
     bool powerSeen_ = false;            // powerSinceSleep found a press since the last runSleep began
     bool deepNow_ = false;              // this sleep's mem_sleep is deep
     bool sleptDeep_ = false;            // and the kernel did not refuse it
+    bool gaveUp_ = false;               // it refused every try, and nobody wants the device up
     bool powerAtSleep_ = false;         // outside power as this sleep began
     bool quit_ = false;
     bool sleeping_ = false;
@@ -756,9 +758,9 @@ bool Session::powerPressed() {
 // A press of Power since the sleep turned the screen off. known: a device could tell.
 bool Session::powerSinceSleep(bool* known) {
     if (powerSeen_) return true;
-    for (int fd : evdev_.fds()) {
-        if (!evdev_.hasPower(fd)) continue;
-        if (evdev_.read(fd, monoNow(), &heldKeys_)) *known = true;   // else it went away: the loop closes it
+    for (int fd : evdev_.fds()) {   // the lid's too (wantedUp)
+        // One that went away: the loop closes it.
+        if (evdev_.read(fd, monoNow(), &heldKeys_) && evdev_.hasPower(fd)) *known = true;
     }
     for (const KeyEvent& ev : heldKeys_) {
         if (ev.type != EV_KEY || ev.code != KEY_POWER || ev.value != 1 || ev.time < sleepAt_) continue;
@@ -1887,7 +1889,14 @@ void Session::onKeyEvents(const std::vector<KeyEvent>& events) {
         heldKeys_.insert(heldKeys_.end(), events.begin(), events.end());
         return;
     }
+    // Of the lid only where it ended counts: closed and opened behind a dark screen and read after the wake,
+    // the closing would put the device to sleep with the lid open.
+    const KeyEvent* lid = nullptr;
     for (const KeyEvent& ev : events) {
+        if (ev.type == EV_SW && ev.code == SW_LID) lid = &ev;
+    }
+    for (const KeyEvent& ev : events) {
+        if (ev.type == EV_SW && ev.code == SW_LID && &ev != lid) continue;
         KeyContext ctx;
         ctx.nanoRunning = sup_.nanoRunning();
         ctx.gameRunning = gamePgid() > 0;
@@ -2351,6 +2360,7 @@ void Session::suspend(const Step& s) {
         if (!up.empty() || next == AfterRefusal::GiveUp) {
             log("sleep: refused " + std::to_string(refused) + " time(s), " + (up.empty() ? "given up" : up) +
                 "; the device stays up");
+            gaveUp_ = up.empty();
             return;
         }
         if (next == AfterRefusal::TryS2idle) {
@@ -2372,7 +2382,12 @@ std::string Session::wantedUp() {
     // counts as one.
     if (screenDark_) return powerPressed() ? "Power was pressed while the screen was kept dark" : "";
     bool known = false;
-    return powerSinceSleep(&known) ? "Power was pressed" : "";
+    if (powerSinceSleep(&known)) return "Power was pressed";
+    bool opened = false;   // and not closed again
+    for (const KeyEvent& ev : heldKeys_) {
+        if (ev.type == EV_SW && ev.code == SW_LID && ev.time >= sleepAt_) opened = ev.value == 0;
+    }
+    return opened ? "the lid was opened" : "";
 }
 
 SleepContext Session::sleepContext() {
@@ -2514,7 +2529,7 @@ void Session::runSleep(const SleepPlan& plan) {
     sleeping_ = true;
     sleepAgain_ = false;   // this is that sleep, whoever asked for it
     powerSeen_ = false;
-    deepNow_ = sleptDeep_ = false;
+    deepNow_ = sleptDeep_ = gaveUp_ = false;
     powerAtSleep_ = readSupplies(sysfs_).externalPower;
     if (!screenDark_) sleepAt_ = monoNow();   // sleeping again after a dark wake is the same sleep
     bool suspends = false;
@@ -2532,6 +2547,10 @@ void Session::runSleep(const SleepPlan& plan) {
         execStep(s);
         if (s.kind == StepKind::Suspend) suspends = true;
     }
+    if (gaveUp_) {
+        stayDark(plan);
+        return;
+    }
     if (!suspends) log("sleep: the kernel offers no sleep state; waking at once");
     keys_.noteResumed(monoNow());
     powerWatch_.noteResumed(monoNow());
@@ -2548,6 +2567,26 @@ void Session::runSleep(const SleepPlan& plan) {
         keepDark_ = false;
         sleepAgain_ = true;
     }
+}
+
+// Every try was refused and nobody has asked for the device: lit, it would stay so over a game until the
+// battery is empty, maybe in a bag. All but the suspend is done, so it goes on as a sleep without one
+// (holdScreenOff), which Power, the lid and a charger end.
+void Session::stayDark(const SleepPlan& plan) {
+    deepSleep_.woke(false);
+    if (!opts_.fakeHw) munlockall();
+    const Ms now = monoNow();
+    dozeAt_ = now;
+    dozeWake_ = plan.wake;
+    keys_.noteScreenOff(sleepAt_);     // a press since then wakes it
+    powerWatch_.noteResumed(now);      // the tap's release is not read yet: no 7 s hold
+    store_->set(kKeyPowerHeld, "1");
+    log("sleep: the screen stays off, the kernel up");
+    kmsg("sleep without a suspend");
+    if (sleepContext().hookSavesPower) execStep(Step(StepKind::Hook, "", "perf-powersave"));
+    sleeping_ = false;
+    dozing_ = true;
+    holding_ = true;
 }
 
 void Session::handleRequest(const Request& req, bool wantsAnswer) {

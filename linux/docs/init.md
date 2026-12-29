@@ -476,7 +476,7 @@ and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
   ssh/ (0700)           dropbear's host key; root.hash, the SSH password's hash (below)
   root/ (0700)          root's own names made beside Nano: swapfile, swapfile.mb,
                         asound.state, firmware-check.tmp/.key (CU-REVIEW-48),
-                        deep-sleep (thimsy-session, session.md, "Sleep")
+                        deep-sleep, deep-sleep-woke (thimsy-session, session.md, "Sleep")
   home/root/.ssh/       root's home: bind-mounted on /root by S00base (below)
   localtime -> /usr/share/zoneinfo/Etc/UTC   (/etc/localtime links here; Nano rewrites it)
 /storage/.config/retroarch/

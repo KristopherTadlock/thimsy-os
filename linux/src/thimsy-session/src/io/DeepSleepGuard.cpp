@@ -42,6 +42,14 @@ std::string oneLine(std::string s) {
     return s;
 }
 
+// In store()'s child, so system calls only: text in tmp, on the card, then under its name.
+bool putFile(const char* tmp, const char* file, const std::string& text) {
+    unlink(tmp);
+    const int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    return fd >= 0 && write(fd, text.data(), text.size()) == static_cast<ssize_t>(text.size()) && fsync(fd) == 0 &&
+           rename(tmp, file) == 0;
+}
+
 }  // namespace
 
 std::string deepNoteText(const DeepNote& n) {
@@ -87,7 +95,7 @@ DeepNote parseDeepNote(const std::string& text) {
     return n;
 }
 
-DeepNote judgeDeepNote(const DeepNote& found, const DeepNote& now) {
+DeepNote judgeDeepNote(const DeepNote& found, const DeepNote& now, bool proven) {
     using Kind = DeepNote::Kind;
     DeepNote out;
     out.image = now.image;
@@ -102,7 +110,7 @@ DeepNote judgeDeepNote(const DeepNote& found, const DeepNote& now) {
             // The device woke, and the session ended before it took the note away.
             out.kind = found.doubted ? Kind::Doubt : Kind::None;
         } else {
-            out.kind = !found.doubted && mayHaveRunOut(found, now) ? Kind::Doubt : Kind::Off;
+            out.kind = proven && !found.doubted && mayHaveRunOut(found, now) ? Kind::Doubt : Kind::Off;
         }
         return out;
     }
@@ -124,7 +132,7 @@ std::string DeepSleepGuard::start(const Sysfs& sysfs, const std::string& image, 
     sysfs_ = sysfs;
     image_ = image;
     waitMs_ = waitMs;
-    open_ = armed_ = turnedOff_ = false;
+    open_ = armed_ = turnedOff_ = proven_ = false;
     rest_ = DeepNote();
     std::string mounts;
     readFile(sysfs_.path("/proc/mounts"), &mounts);
@@ -132,6 +140,8 @@ std::string DeepSleepGuard::start(const Sysfs& sysfs, const std::string& image, 
     if (!kept_) return "deep sleep: not on this start, whose /storage is not kept: s2idle";
 
     std::string text;
+    proven_ = readRegularFile(sysfs_.path(kDeepSleepProof), &text, kNoteMax) && text == oneLine(image_) + "\n";
+    text.clear();
     DeepNote found;
     if (readRegularFile(sysfs_.path(kDeepSleepNote), &text, kNoteMax)) {
         found = parseDeepNote(text);
@@ -140,7 +150,7 @@ std::string DeepSleepGuard::start(const Sysfs& sysfs, const std::string& image, 
         found.kind = DeepNote::Kind::Damaged;
     }
     if (found.kind == DeepNote::Kind::None) return "";   // as nearly every start: nothing more is read
-    rest_ = judgeDeepNote(found, here());
+    rest_ = judgeDeepNote(found, here(), proven_);
     if (deepNoteText(rest_) != text || found.kind == DeepNote::Kind::Damaged) {
         const pid_t pid = store(rest_);
         int st = 0;
@@ -191,17 +201,21 @@ bool DeepSleepGuard::arm(std::string* why) {
 
 void DeepSleepGuard::woke(bool slept) {
     if (!open_) return;
-    if (armed_ && slept) rest_ = DeepNote();   // a deep sleep that came back
+    const bool back = armed_ && slept;
+    if (back) rest_ = DeepNote();   // a deep sleep that came back
     open_ = armed_ = false;
-    const pid_t pid = store(rest_);
-    if (pid > 0) child_ = pid;
+    const pid_t pid = store(rest_, back && !proven_);
+    if (pid <= 0) return;
+    child_ = pid;
+    if (back) proven_ = true;
 }
 
-pid_t DeepSleepGuard::store(const DeepNote& note) {
+pid_t DeepSleepGuard::store(const DeepNote& note, bool proof) {
     const std::string text = deepNoteText(note);
     const std::string file = sysfs_.path(kDeepSleepNote);
     const std::string dir = file.substr(0, file.rfind('/'));
     const std::string tmp = file + ".new";
+    const std::string proofText = oneLine(image_) + "\n", proofFile = sysfs_.path(kDeepSleepProof);
     const pid_t pid = fork();
     if (pid != 0) return pid;
     // System calls only from here. The folder is root's own (S00base), where nano can make no name.
@@ -211,13 +225,10 @@ pid_t DeepSleepGuard::store(const DeepNote& note) {
     if (d < 0 || fstat(d, &st) != 0 || st.st_uid != geteuid() || (st.st_mode & 022) != 0) _exit(1);
     if (text.empty()) {
         if (unlink(file.c_str()) != 0 && errno != ENOENT) _exit(1);
-    } else {
-        unlink(tmp.c_str());
-        const int fd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
-        if (fd < 0 || write(fd, text.data(), text.size()) != static_cast<ssize_t>(text.size()) || fsync(fd) != 0 ||
-            rename(tmp.c_str(), file.c_str()) != 0)
-            _exit(1);
+    } else if (!putFile(tmp.c_str(), file.c_str(), text)) {
+        _exit(1);
     }
+    if (proof && !putFile(tmp.c_str(), proofFile.c_str(), proofText)) _exit(1);
     _exit(fsync(d) == 0 ? 0 : 1);
 }
 
