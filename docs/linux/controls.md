@@ -474,7 +474,7 @@ A write to an event node is a press for every reader. Group `input` reads every 
 ### 5.2 By position with Swap off
 
 - **Built-in pad:** `device.json` gives positions.
-- **The RG ARC's built-in pad (CU-ARCD-LABELS-1):** under every program but RetroArch, and in Mouse Mode over any, padd exchanges its A with B and its X with Y first, so printed A is Xbox A (`a`), B is B, X is X and Y is Y. The rule is `padd::facesByPrint`: `face_layout` `saturn` and `sys.thimsy.game.kind`. It comes before a merged controller's buttons, ABXY Swap and Button Remap, and after the hotkey layer; the tap has none of it.
+- **The RG ARC's built-in pad (CU-ARCD-LABELS-1):** under every program but RetroArch, and in Mouse Mode over any, padd exchanges its A with B and its X with Y first, so printed A is Xbox A (`a`), B is B, X is X and Y is Y. The rule is `padd::facesByPrint`: `face_layout` `saturn` and `sys.thimsy.game.kind`. For Joey64 only A and B are exchanged: it has the ARC's X and Y by their print already (`padd::xyCrossed`). It comes before a merged controller's buttons, ABXY Swap and Button Remap, and after the hotkey layer; the tap has none of it.
 - **External pads:** the game's mapping gives positions.
 - **Nintendo-print pads, such as the Switch Pro:** what a game gets depends on the kernel driver and SDL.
   - `SDL_GAMECONTROLLER_USE_BUTTON_LABELS=0` makes SDL report the bottom button as `a` *(check C-9)*.

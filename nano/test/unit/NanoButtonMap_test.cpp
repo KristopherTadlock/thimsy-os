@@ -1956,6 +1956,12 @@ TEST(ButtonMapSetting, TheArcsButtonsAreAsPrintedOutsideRetroArch) {
         EXPECT_EQ("B", m["Back"]) << tag;
         EXPECT_EQ("X", m["Refresh"]) << tag;
     }
+    // Joey64 reads the top button as X by itself, and padd leaves X and Y to it (padd's xyCrossed): N64 B, its X.
+    Context n64 = psp;
+    n64.emulator = "joey64";
+    n64.systemId = "n64";
+    EXPECT_EQ("A", keys(1, n64)["btn-a"]);
+    EXPECT_EQ("X", keys(1, n64)["btn-b"]);
     EXPECT_TRUE(pad(1, psp).givenByPrint);
     EXPECT_FALSE(pad(2, psp).givenByPrint);
     EXPECT_FALSE(pad(1, retro).givenByPrint);

@@ -982,6 +982,25 @@ TEST(RouterMouseMode, TheArcsButtonsAreTheSameOverRetroArch) {
     EXPECT_TRUE(a.host.has("pad BTN_EAST 1"));
 }
 
+// Joey64 has the ARC's X and Y as they come (xyCrossed); Mouse Mode over it has its own four all the same.
+TEST(RouterMouseMode, TheArcsButtonsAreTheSameOverJoey64) {
+    Arc a;
+    a.set(pp::kGameDefinitionKey, "joey64", 1);
+    a.set(pp::kGameKindKey, "standalone", 1);
+    a.set(pp::kStagePidKey, "4242", 1);
+    a.key(BTN_NORTH, 1, 5);  // X
+    EXPECT_TRUE(a.host.has("pad BTN_NORTH 1"));
+    a.key(BTN_NORTH, 0, 6);
+    a.set(pp::kMouseActiveKey, "1", 10);
+    a.key(BTN_WEST, 1, 11);  // Y
+    EXPECT_TRUE(a.host.has("mouse BTN_RIGHT 1"));
+    a.key(BTN_WEST, 0, 12);
+    a.set(pp::kMouseActiveKey, "0", 20);
+    a.host.calls.clear();
+    a.key(BTN_NORTH, 1, 21);
+    EXPECT_TRUE(a.host.has("pad BTN_NORTH 1"));
+}
+
 // The browser on the ARC: A is Enter and with Select the cursor mode, B is Back, X refreshes.
 TEST(RouterMouseMode, TheArcsButtonsInTheBrowserAreAsPrinted) {
     Arc a;

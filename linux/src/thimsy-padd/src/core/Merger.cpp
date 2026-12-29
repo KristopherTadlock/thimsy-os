@@ -390,7 +390,9 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
         for (const Target& t : routesOf(in)) {
             if (t.kind == TargetKind::Hat) continue;  // noteDpads
             if (!(t.kind == TargetKind::PadKey && withheld_.count(t.code))) {
-                const uint16_t code = byPrint && in.first < specSources() ? swappedFace(t.code) : t.code;
+                const bool exchange = byPrint && in.first < specSources() &&
+                                      (printedXy_ || t.code == BTN_SOUTH || t.code == BTN_EAST);
+                const uint16_t code = exchange ? swappedFace(t.code) : t.code;
                 set(EV_KEY, code, 1);
                 // The face button's tag: a member's own, unless a built-in source holds the same button
                 // too (held_ is ordered by source, and the members' indexes come last).
@@ -829,9 +831,11 @@ void Merger::setSwap(bool on, std::vector<OutEvent>* out) {
     flush(out);
 }
 
-void Merger::setPrinted(bool on, std::vector<OutEvent>* out) {
-    if (on == printed_) return;
+void Merger::setPrinted(bool on, bool xy, std::vector<OutEvent>* out) {
+    xy = xy && on;
+    if (on == printed_ && xy == printedXy_) return;
     printed_ = on;
+    printedXy_ = xy;
     if (intercept_) return;  // the tap has them as before; the switch back suppresses what is held
     for (const Input& in : held_) {
         if (in.first >= specSources()) continue;

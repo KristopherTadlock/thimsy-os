@@ -1346,19 +1346,21 @@ TEST(RouterStart, APadThereBeforeThimsyGamepadJoinsItWithoutAPress) {
 
 namespace {
 
-// What printed A (BTN_EAST) gives the game now.
-std::string printedA(Arc* a, int64_t ms) {
+// What a button gives the game now; printed A is BTN_EAST and X BTN_NORTH.
+std::string gives(Arc* a, uint16_t code, int64_t ms) {
     a->host.padBatches.clear();
-    a->key(a->buttons, BTN_EAST, 1, ms);
+    a->key(a->buttons, code, 1, ms);
     std::string got;
     for (const auto& batch : a->host.padBatches) {
         for (const OutEvent& e : batch) {
             if (e.dev == Dev::Pad && e.type == EV_KEY && e.value == 1) got += eventCodeName(e.type, e.code);
         }
     }
-    a->key(a->buttons, BTN_EAST, 0, ms + 1);
+    a->key(a->buttons, code, 0, ms + 1);
     return got;
 }
+std::string printedA(Arc* a, int64_t ms) { return gives(a, BTN_EAST, ms); }
+std::string printedX(Arc* a, int64_t ms) { return gives(a, BTN_NORTH, ms); }
 // As the session writes a launch's keys: the kind before the pids.
 void launch(Arc* a, const std::string& definition, const std::string& kind, const std::string& pid, int64_t ms) {
     a->set(pp::kGameDefinitionKey, definition, ms);
@@ -1390,6 +1392,18 @@ TEST(RouterPrinted, TheProgramInFrontDecides) {
     a.set(pp::kStagePidKey, "", 50);
     a.set(pp::kGamePidKey, "", 51);
     EXPECT_EQ(printedA(&a, 52), "BTN_EAST");
+}
+
+// Joey64 has 307 (BTN_NORTH) as X by itself: only A and B are exchanged for it.
+TEST(RouterPrinted, Joey64sXAndYAreByPrintAsTheyCome) {
+    Arc a;
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    EXPECT_EQ(printedX(&a, 2), "BTN_WEST");
+    launch(&a, "joey64", "standalone", "201", 10);
+    EXPECT_EQ(printedA(&a, 11), "BTN_SOUTH");
+    EXPECT_EQ(printedX(&a, 13), "BTN_NORTH");
+    launch(&a, "flycast", "standalone", "202", 40);
+    EXPECT_EQ(printedX(&a, 41), "BTN_WEST");
 }
 
 TEST(RouterPrinted, AButtonHeldAsAProgramEndsIsNoPressForTheHome) {

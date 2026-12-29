@@ -173,6 +173,8 @@ TEST(PadClass, FacesByPrint) {
         other.faceLayout = layout;
         EXPECT_FALSE(facesByPrint(other, "standalone", true)) << layout;
     }
+    EXPECT_TRUE(xyCrossed("joey64"));
+    for (const char* id : {"", "ppsspp", "mupen64plus", "retroarch"}) EXPECT_FALSE(xyCrossed(id)) << id;
 }
 
 TEST(PadClass, PlayerPhys) {

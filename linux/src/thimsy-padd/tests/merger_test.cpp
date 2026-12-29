@@ -1121,9 +1121,9 @@ Merger arc() {
     EXPECT_TRUE(loadPadSpec(padd_test::linuxDir() + "/board/rk3566/devices/anbernic-rg-arc-d.json", &s, &err)) << err;
     return Merger(s, std::vector<std::optional<SourceCaps>>(s.sources.size()), true);
 }
-Strings printedOn(Merger& m, bool on = true) {
+Strings printedOn(Merger& m, bool on = true, bool xy = true) {
     std::vector<OutEvent> out;
-    m.setPrinted(on, &out);
+    m.setPrinted(on, xy, &out);
     return padd_test::fmt(out);
 }
 Strings one(const std::string& key, int value) {
@@ -1151,6 +1151,29 @@ TEST(Printed, EachOfTheFourButtonsIsTheXboxPadsOfThatName) {
         EXPECT_EQ(feed(m, 0, {{EV_KEY, b.raw, 1}}), one(b.gives, 1)) << b.gives;
         EXPECT_EQ(feed(m, 0, {{EV_KEY, b.raw, 0}}), one(b.gives, 0)) << b.gives;
     }
+}
+
+// Joey64 (xyCrossed): A and B alone.
+TEST(Printed, XAndYStayWhereTheProgramCrossesThemItself) {
+    Merger m = arc();
+    printedOn(m, true, false);
+    const struct { uint16_t raw; const char* gives; } buttons[] = {
+        {BTN_EAST, "BTN_SOUTH"}, {BTN_SOUTH, "BTN_EAST"}, {BTN_NORTH, "BTN_NORTH"}, {BTN_WEST, "BTN_WEST"}};
+    for (const auto& b : buttons) {
+        EXPECT_EQ(feed(m, 0, {{EV_KEY, b.raw, 1}}), one(b.gives, 1)) << b.gives;
+        EXPECT_EQ(feed(m, 0, {{EV_KEY, b.raw, 0}}), one(b.gives, 0)) << b.gives;
+    }
+    // Off: which two it is for is no change, so a held button stays.
+    printedOn(m, false);
+    feed(m, 0, {{EV_KEY, BTN_NORTH, 1}});
+    EXPECT_EQ(printedOn(m, false, true), Strings{});
+    feed(m, 0, {{EV_KEY, BTN_NORTH, 0}});
+    printedOn(m, true, false);
+    // X held as Mouse Mode, which has all four, comes on over it: let go, and no press.
+    feed(m, 0, {{EV_KEY, BTN_NORTH, 1}});
+    EXPECT_EQ(printedOn(m), one("BTN_NORTH", 0));
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_NORTH, 0}}), Strings{});
+    EXPECT_EQ(feed(m, 0, {{EV_KEY, BTN_NORTH, 1}}), one("BTN_WEST", 1));
 }
 
 TEST(Printed, AMergedXboxPadsButtonsStay) {

@@ -89,6 +89,10 @@ int faceTagForExternal(const NodeInfo& node);
 // (sys.thimsy.game.kind) but RetroArch, whose RetroPad already has them by the ARC's print, and in Mouse Mode
 // over any program. Every other pad gives them by position.
 bool facesByPrint(const PadSpec& spec, const std::string& kind, bool mouseMode);
+// A program (its definition's id) that reads Thimsy Gamepad's top button as X and its left one as Y: Joey64, which
+// takes /dev/input's codes by Android's Generic.kl (BTN_NORTH, 307, is BUTTON_X). The ARC's X and Y are by their
+// print there as they come, so only A and B are exchanged. To go when Joey64 has a layout for 5448:0001.
+bool xyCrossed(const std::string& definition);
 
 // Which codes a pad sends for its positions (OA-76 Q10): nano/NanoPadStandard.h's padCodesFor on what
 // its node reports (bus, ids, driver, phys). xpad, the Xbox Bluetooth pads and most pads hid-generic

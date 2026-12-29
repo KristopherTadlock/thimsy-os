@@ -923,6 +923,7 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 
 - [ ] PortMaster's own screen and one port: printed A confirms, B goes back, X and Y as the port names them. In PortMaster's options no "swap" of the button pictures is on.
 - [ ] PPSSPP (its menu; in a game A is Cross, B Circle, X Square, Y Triangle), Flycast, Joey64, Mupen64Plus, YabaSanshiro 2, ScummVM and SeedlessDS: A is A, B is B, X is X, Y is Y, in the game and in the menu.
+- [ ] Joey64: in a game printed A is the N64's A and printed X its B; in its library a hint with "X" or "Y" is done by that printed button.
 - [ ] RetroArch as before: a Super Nintendo game's A, B, X and Y are the printed ones, and in RetroArch's menu A confirms and B goes back.
 - [ ] The browser: A is Enter, B goes back, X refreshes; Select + A, then A clicks. Mouse Mode over a RetroArch game and over PPSSPP: A clicks, Y right-clicks, B is Back, X held is faster.
 - [ ] Nano's home, the Quick Menu over PPSSPP and over RetroArch: A confirms and B goes back, as before. A held while the menu opens or closes, and while a game starts or ends, presses nothing on the other side.

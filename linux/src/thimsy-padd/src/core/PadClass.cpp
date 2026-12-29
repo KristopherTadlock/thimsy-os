@@ -120,6 +120,8 @@ bool facesByPrint(const PadSpec& spec, const std::string& kind, bool mouseMode) 
     return spec.faceLayout == "saturn" && (mouseMode || (!kind.empty() && kind != "retroarch"));
 }
 
+bool xyCrossed(const std::string& definition) { return definition == "joey64"; }
+
 PadCodes padCodesOf(const NodeInfo& node) {
     return android::bmap::padCodesFor(node.bus, node.vendor, node.product, node.driver, node.phys);
 }

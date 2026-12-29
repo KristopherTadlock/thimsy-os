@@ -3487,6 +3487,7 @@ Linux:
 
 - [ ] The checks in docs/linux/TEST-PLAN.md, "The RG ARC's buttons by their print".
 - [ ] SeedlessDS: its menus' confirm was being moved to the right button for the ARC (SDL's `b`). With this change that would make printed B confirm: leave it on `a` before the next SeedlessDS goes into an image.
+- [ ] Joey64's Linux build (its own repository): a key layout for Thimsy's devices, 5448:0001 (308 to BUTTON_X, 307 to BUTTON_Y). By `Generic.kl` an external controller's X and Y are crossed in it, and N64 B is its top button. With that build in the image, remove padd's `xyCrossed` in the same change.
 - [ ] Owner: CU-ARCD-LABELS-4 (Cross in PPSSPP and in PS1 games; Mega Drive and Saturn in RetroArch).
 
 ## Linux: after the ARC-D's first start (CU-FIRST-BOOT-16 to -18)
