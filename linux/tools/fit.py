@@ -86,9 +86,13 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         # (BOOT-1500). The kernel waits for it before /init, so the touchscreen is there as before; only
         # its event number and those of other input devices may differ, and nothing reads them. Only a driver whose device takes no
         # number a file of ours names may be added here: a sound card, a display or a card slot may not.
+        # init_on_free=0: ROCKNIX's kernel clears memory as it is freed, and so all of it at every start, as
+        # it is first handed to the allocator (BOOT-1S 1.1; the owner, 2026-12-28: "Yes, allow it"). Now it
+        # is cleared as it is given out, before a program or the kernel gets it (init_on_alloc, on in the
+        # kernel's config).
         "bootargs": "init=/init rootfstype=erofs ro rootwait=15 gpt quiet loglevel=3 "
                     "vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4 "
-                    "driver_async_probe=Goodix-TS",
+                    "driver_async_probe=Goodix-TS init_on_free=0",
         "magic": b"THIMSFIT",
     },
 }

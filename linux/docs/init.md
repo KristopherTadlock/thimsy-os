@@ -208,6 +208,8 @@ What runs beside Nano's way to its menu, so that neither the cores nor the card 
 - **The kernel** probes the touchscreen beside the other drivers (`driver_async_probe`, `tools/fit.py`) and
   sets up most of the memory's page records on up to four cores at once
   (`linux.d/boot-parallel.fragment`), waiting for that before its drivers start. Both are done before `/init`.
+  It no longer clears all of the memory at the start (`init_on_free=0`, `tools/fit.py`): each piece is
+  cleared as it is given out (`init_on_alloc`, on).
 - On a test card `S00devlog` puts the kernel's log on the card at once (about 100 KB) and copies the rest
   once the menu shows, or after 5 s.
 

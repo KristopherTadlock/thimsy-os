@@ -238,6 +238,14 @@ class GoldenTest(unittest.TestCase):
         with open(frag, encoding="utf-8") as f:
             self.assertIn("\nCONFIG_PANIC_TIMEOUT=1\n", f.read())
 
+    def test_memory_is_cleared_when_given_out_and_not_when_freed(self):
+        """BOOT-1S 1.1: init_on_free=0, and nothing turns init_on_alloc off, which the kernel's config has on."""
+        words = fit.FAMILIES["rk3566"]["bootargs"].split()
+        self.assertEqual([w for w in words if w.startswith("init_on_")], ["init_on_free=0"])
+        base = os.path.join(HERE, os.pardir, "gpl", "generated", "rk3566", "linux", "config")
+        with open(base, encoding="utf-8") as f:
+            self.assertIn("\nCONFIG_INIT_ON_ALLOC_DEFAULT_ON=y\n", f.read())
+
     def test_only_the_touchscreen_probes_beside_the_others(self):
         """BOOT-1500: the drivers whose numbers our files name (card0, mmcblk1, sound cards) keep their
         order, so the list holds the touchscreen's driver alone, once."""
