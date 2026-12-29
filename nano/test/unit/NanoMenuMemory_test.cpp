@@ -227,6 +227,27 @@ TEST(MenuKeeper, ARefusalLocksNothing) {
     }
 }
 
+TEST(MenuKeeper, RefusedInPartNothingStaysLocked) {
+    // ENOMEM on every range, each with pages locked before the refusal: the kernel keeps those until told.
+    Kernel k;
+    k.lockErr = ENOMEM;
+    Keeper keeper(k.calls());
+    std::atomic<bool> stop{false};
+    const int before = k.unlockAlls;
+    EXPECT_FALSE(keeper.prepare(stop));
+    EXPECT_EQ(k.order.back(), "lock");
+    EXPECT_EQ(k.unlockAlls, before + 2);   // before the paging out, and after the refusal
+}
+
+TEST(MenuKeeper, NothingToLockSaysWhy) {
+    Kernel k;
+    k.maps = "";
+    Keeper keeper(k.calls());
+    std::atomic<bool> stop{false};
+    EXPECT_FALSE(keeper.prepare(stop));
+    EXPECT_NE(keeper.why(), 0);
+}
+
 TEST(MenuKeeper, AMenuAskedForMeanwhileStopsIt) {
     Kernel k;
     std::atomic<bool> stop{false};
@@ -253,9 +274,42 @@ TEST(MenuKeepSteps, OnceThroughAndAgainAfterARaise) {
     EXPECT_EQ(s.next(true), Do::Nothing);
     s.parked();                              // a raise was here: what it touched is locked too
     EXPECT_EQ(s.next(true), Do::Check);
-    s.checked(false);
+    s.checked(true);
+    EXPECT_EQ(s.at(), KeepSteps::At::Kept);
+}
+
+TEST(MenuKeepSteps, TooMuchAfterALongLookAroundBeginsAgain) {
+    // A long browse in Settings or the home touches more than the cap: the next prepare locks the picture alone.
+    using Do = KeepSteps::Do;
+    KeepSteps s;
+    EXPECT_EQ(s.next(true), Do::Prepare);
+    s.prepared(true, false);
+    EXPECT_EQ(s.next(true), Do::Draw);
+    EXPECT_EQ(s.next(true), Do::Check);
+    s.checked(true);
     s.parked();
-    EXPECT_EQ(s.next(true), Do::Nothing);    // off for good
+    EXPECT_EQ(s.next(true), Do::Check);
+    s.checked(false);
+    EXPECT_EQ(s.next(true), Do::Prepare);
+    s.prepared(true, false);
+    EXPECT_EQ(s.next(true), Do::Draw);
+    EXPECT_EQ(s.next(true), Do::Check);
+    s.checked(true);
+    EXPECT_EQ(s.at(), KeepSteps::At::Kept);
+}
+
+TEST(MenuKeepSteps, ThePictureAloneTooBigIsOffForGood) {
+    using Do = KeepSteps::Do;
+    KeepSteps s;
+    s.parked();                              // a menu before the preparing does not count
+    EXPECT_EQ(s.next(true), Do::Prepare);
+    s.prepared(true, false);
+    EXPECT_EQ(s.next(true), Do::Draw);
+    EXPECT_EQ(s.next(true), Do::Check);
+    s.checked(false);
+    EXPECT_EQ(s.at(), KeepSteps::At::Off);
+    s.parked();
+    EXPECT_EQ(s.next(true), Do::Nothing);
 }
 
 TEST(MenuKeepSteps, StoppedByARaiseItBeginsAgain) {

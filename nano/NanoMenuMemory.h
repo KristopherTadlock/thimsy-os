@@ -208,8 +208,10 @@ class Keeper {
             letGo();
             return false;
         }
-        if (!any_ && !ranges_.empty()) why_ = ENOMEM;
-        return any_;
+        if (any_) return true;
+        why_ = ENOMEM;
+        letGo();                              // a refused range can be locked in part
+        return false;
     }
 
     // After the picture was drawn: what is locked now, in MB, or -1 when it was still over capMb without the
@@ -252,13 +254,14 @@ class KeepSteps {
 
     // A park. What was locked stays so, and what a raise has touched since came to it: looked at again.
     void parked() {
+        raised_ = true;
         if (at_ == At::Kept) at_ = At::Draw;
         drawn_ = at_ == At::Draw;
     }
     // ready: parked, the app settled, the menu's small set built and drawn. The answer is given once.
     Do next(bool ready) {
         if (!ready) return Do::Nothing;
-        if (at_ == At::Idle) { at_ = At::Preparing; return Do::Prepare; }
+        if (at_ == At::Idle) { at_ = At::Preparing; raised_ = false; return Do::Prepare; }
         if (at_ == At::Draw && !drawn_) { drawn_ = true; return Do::Draw; }
         if (at_ == At::Draw) { at_ = At::Checking; return Do::Check; }
         return Do::Nothing;
@@ -269,12 +272,15 @@ class KeepSteps {
         if (at_ == At::Preparing) at_ = !ok ? At::Off : stopped ? At::Idle : At::Draw;
         drawn_ = false;
     }
-    void checked(bool ok) { if (at_ == At::Checking) at_ = ok ? At::Kept : At::Off; }
+    // ok: it fits. Too much of it with a menu opened since the preparing is what was looked at in that menu
+    // (Settings, a long list, the home): once more from the start. Without one the picture itself is too big.
+    void checked(bool ok) { if (at_ == At::Checking) at_ = ok ? At::Kept : raised_ ? At::Idle : At::Off; }
     At at() const { return at_; }
 
  private:
     At at_ = At::Idle;
     bool drawn_ = false;
+    bool raised_ = false;   // a menu was up since the preparing began
 };
 
 // ---- Press ----
