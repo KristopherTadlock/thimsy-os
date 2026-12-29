@@ -153,7 +153,9 @@ TEST_F(ReadAheadTool, TheWeightIsSetOnceProcIsMounted) {
     thimsy_test::spit(dir / "list", "wait /boot/go\n");
     const std::vector<std::string> script = {"/bin/sh", "-c",
         "\"$1\" --root \"$2\" --limit 20 \"$2/list\" & sleep 0.2; mkdir -p \"$2/proc/self\"; "
-        "echo 0 > \"$2/new\"; mv \"$2/new\" \"$2/proc/self/autogroup\"; sleep 0.3; : > \"$2/boot/go\"; wait $!",
+        "echo 0 > \"$2/new\"; mv \"$2/new\" \"$2/proc/self/autogroup\"; i=0; "
+        "until grep -q 19 \"$2/proc/self/autogroup\" || [ $i -ge 100 ]; do i=$((i+1)); sleep 0.1; done; "
+        ": > \"$2/boot/go\"; wait $!",
         "x", tool, dir.path()};
     EXPECT_TRUE(thimsy_test::exitedWith(thimsy_test::runTool(script).status, 0));
     EXPECT_EQ(thimsy_test::slurp(dir / "proc/self/autogroup").substr(0, 2), "19");
