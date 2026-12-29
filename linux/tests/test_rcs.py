@@ -5420,6 +5420,14 @@ class TestD60DataRoom(D60Case):
         self.w.run(self.D60, "start")
         self.assert_layout(self.target())
 
+    def test_a_card_whose_size_is_not_known(self) -> None:
+        """Nothing is made: a library behind the grown data could not be found."""
+        (self.w.root / "sys/class/block/mmcblk1/size").unlink()
+        r = self.w.run(self.D60, "start", check=False)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.steps(), [])
+        self.assertIn("the size of mmcblk1 is not known", self.w.read("dev/kmsg"))
+
     def test_an_sfdisk_that_fails_to_grow_data(self) -> None:
         """No games entry then: the next boot has the choice again."""
         r = self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "sfdisk-grow"}, check=False)

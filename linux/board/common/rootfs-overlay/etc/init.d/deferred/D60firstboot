@@ -560,13 +560,19 @@ is_data() {
 
 # Step G, the entry. Only on a card without a games entry (firstboot), whose
 # data is as the image has it: DATA_MIB long, the last entry, with info before
-# it. Returns 1 when the place of an old library could not be read or the
-# table was not written: the games entry must not be made then, as it would
+# it. Returns 1 when the card's size is not known, the place of an old library
+# could not be read or the table was not written: the games entry must not be made then, as it would
 # fix data's size for good.
 grow_data_entry() {
 	is_data && [ "$DE_SIZE" -eq $((DATA_MIB * align)) ] || return 0
 	[ $((DE_START % align)) -eq 0 ] && [ $((DE_START + DE_SIZE)) -eq "$MAX_END" ] &&
 		[ -n "$IE_START" ] && [ "$IE_START" -lt "$DE_START" ] || return 0
+	# Without the card's size there is no telling where a library behind grown
+	# data is, and games made at the first place would stand in for it.
+	if [ "$total" -eq 0 ]; then
+		thimsy_warn $TAG "the size of $BOOT_DISK is not known: nothing done, trying again at the next boot"
+		return 1
+	fi
 	data_target $((DE_START / align)) $((total / align))
 	[ "$DATA_TARGET" -gt "$DATA_MIB" ] || return 0
 	start=$((MAX_END + GAP_MIB * align))

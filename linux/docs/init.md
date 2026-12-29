@@ -822,7 +822,8 @@ G. on a new card gives `data` its size (CU-DATA-ROOM-2, -3): a quarter of the
    `resize2fs` while `/storage` is mounted; the setup page says "Preparing
    internal storage.". An ext4 smaller than its entry, after a power cut or
    on a card the installer wrote, is grown the same way. A step that fails
-   is logged and tried again at the next boot;
+   is logged and tried again at the next boot. When the kernel does not give the
+   card's size, nothing is done at that boot;
 1. if there is no entry 6: creates it with `sfdisk --force -N 6`, starting
    2 MiB (`GAP_MIB`) after the first 1 MiB boundary after the end of the last
    entry (so a spare area between entries is never used; on RK3566 2218 MiB
