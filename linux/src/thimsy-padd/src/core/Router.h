@@ -104,7 +104,7 @@
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
 // and a launch is in front (or at the home, unless Nano's own sleep loop reads the buttons), each
 // pad's event is asked of the dock wake before a merger sees it; a button asks the
-// session's "wake" (sys.thimsy.session.request), at most once per 2 s, and the game (or Nano's
+// session's "wake" (askSession), at most once per 2 s, and the game (or Nano's
 // menu) does not get it.
 //
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every player whose device came or
@@ -488,6 +488,8 @@ class Router {
     // The router's output to the host: keys on Thimsy Keys, stage verbs (quit-game when no stage
     // takes a close), the session's quit-game, notes.
     void flushHotkeys();
+    // Asks the session for a verb, behind what it has not read yet (kPaddRequestKey).
+    void askSession(const std::string& verb);
     // The button actions that fired (and came due), carried out: taps, store writes, notes.
     void runButtonActions();
     // A button action's tap of a gamepad button (ActionStep::Kind::PadTap) on Thimsy

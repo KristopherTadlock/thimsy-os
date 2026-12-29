@@ -392,7 +392,7 @@ TEST(RouterLease, HoldToQuitClosesThroughTheStage) {
     a.fn(1, 1000);
     a.router->tick(4000 * kMs);
     EXPECT_TRUE(a.host.called("stage close"));  // the fallback profile's exit
-    EXPECT_FALSE(a.host.called("set sys.thimsy.session.request=quit-game"));
+    EXPECT_EQ(a.host.store.count(pp::kPaddRequestKey), 0u);
 }
 
 TEST(RouterLease, AStageThatDoesNotAnswerFallsBackToTheSession) {
@@ -401,15 +401,37 @@ TEST(RouterLease, AStageThatDoesNotAnswerFallsBackToTheSession) {
     a.fn(1, 1000);
     a.router->tick(4000 * kMs);
     EXPECT_TRUE(a.host.called("stage close"));
-    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "quit-game");
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "1:quit-game");
 }
 
 TEST(RouterLease, WithoutAStageTheSessionQuits) {
     Arc a({{pp::kGamePidKey, "4242"}});
     a.fn(1, 1000);
     a.router->tick(4000 * kMs);
-    EXPECT_EQ(a.host.store[pp::kSessionRequestKey], "quit-game");
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "1:quit-game");
     EXPECT_FALSE(a.host.called("stage close"));
+}
+
+// The session is still in its wake steps: what padd and Nano ask meanwhile waits in the store.
+TEST(RouterLease, WhatWaitsForTheSessionIsKept) {
+    Arc a({{pp::kGamePidKey, "4242"},
+           {"persist.gammaos.gamepad.act_count", "2"},
+           {"persist.gammaos.gamepad.act0_code", "310"},   // L1
+           {"persist.gammaos.gamepad.act0_s", "sh=uptime"},
+           {"persist.gammaos.gamepad.act1_code", "311"},   // R1
+           {"persist.gammaos.gamepad.act1_s", "sh=date"},
+           {"sys.thimsy.session.request", "14:wake\n15:perf:stock"}});
+    a.key(a.buttons, BTN_TL, 1, 100);
+    a.key(a.buttons, BTN_TL, 0, 150);
+    a.key(a.buttons, BTN_TR, 1, 300);
+    a.key(a.buttons, BTN_TR, 0, 350);
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "1:pad-shell\n2:pad-shell");
+    EXPECT_EQ(a.host.store[pp::padShellKey(1)], "uptime");
+    EXPECT_EQ(a.host.store[pp::padShellKey(2)], "date");
+    a.fn(1, 1000);
+    a.router->tick(4000 * kMs);
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "1:pad-shell\n2:pad-shell\n3:quit-game");
+    EXPECT_EQ(a.host.store["sys.thimsy.session.request"], "14:wake\n15:perf:stock");
 }
 
 TEST(RouterLease, TheProfilesAreReadOncePerLaunch) {
