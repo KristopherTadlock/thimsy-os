@@ -48,4 +48,39 @@ constexpr StatusText kStatusTexts[] = {
     {kStatusFailed, "Thimsy could not start. Hold Power to switch off.", true},
 };
 
+// What the start system says (linux/docs/update.md, "The start system"): it writes an update between two
+// starts, or asks for help when a card cannot start. The pack of its own (nano-bootpack --start) holds
+// these. Under the logo are kStartRows rows of text: a step has its name, the bar with its percent and
+// from the third row the hint; the others are a text alone, and the name of a file stands in the last row.
+struct StartText {
+    const char* key;
+    const char* english;
+    int row;       // the first row it is written in
+    int rows;      // it has room in as many
+};
+
+constexpr int kStartRows = 4;
+constexpr const char kStartHint[] = "hint";
+
+constexpr StartText kStartTexts[] = {
+    {"check", "Checking the update", 0, 1},
+    {"install", "Installing the update", 0, 1},
+    {"verify", "Checking the system", 0, 1},
+    {"back", "Putting the old version back", 0, 1},
+    {kStartHint, "Do not switch off. If power is lost, it carries on at the next start.", 2, 2},
+    {"battery", "Battery low. Connect the charger to go on.", 0, 3},
+    {"card", "The card cannot be written. It may be failing. Hold Power to switch off.", 0, 3},
+    {"other", "Remove the other card and switch on again.", 0, 3},
+    {"file", "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. "
+             "Your games and saves are still there.", 0, 3},
+};
+
+// The characters of a file's name and of the percent, one strip each, drawn in the bar's row: keys "c.",
+// "c0", "ca" and so on, in "en".
+constexpr const char kStartChars[] = "0123456789%abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-_+";
+constexpr int kStartCharsRow = 1;
+
+// From one row's baseline to the next, for a w x h screen: 1.4 times the text's size (NanoBootArt.cpp).
+inline int startRowHeight(int w, int h) { return (int)((w < h ? w : h) * 0.036f * 1.4f + 0.5f); }
+
 }  // namespace nanoboot

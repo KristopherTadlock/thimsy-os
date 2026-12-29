@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "התחבר דרך SSH עם הסיסמה או המפתח שהגדרת, דרך Wi-Fi ברשת שאתה מאשר.",
  "%s Menu": "תפריט %s",
  "Connecting...\nIf the device is off, switch it on now.": "מתחבר...\nאם ההתקן כבוי, הפעל אותו עכשיו.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "ההתקן לא התחבר.\nהפעל אותו בלחצן שלו ובחר שוב התחבר.\nאם הוא הועבר מאז למצב צימוד, מחק אותו כאן וצמד אותו מחדש."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "ההתקן לא התחבר.\nהפעל אותו בלחצן שלו ובחר שוב התחבר.\nאם הוא הועבר מאז למצב צימוד, מחק אותו כאן וצמד אותו מחדש.",
+ "Checking the update": "בודק את העדכון",
+ "Installing the update": "מתקין את העדכון",
+ "Checking the system": "בודק את המערכת",
+ "Putting the old version back": "מחזיר את הגרסה הישנה",
+ "Do not switch off. If power is lost, it carries on at the next start.": "אין לכבות. אם החשמל ייפסק, הפעולה תמשיך בהפעלה הבאה.",
+ "Battery low. Connect the charger to go on.": "הסוללה חלשה. חברו את המטען כדי להמשיך.",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "לא ניתן לכתוב לכרטיס. ייתכן שהוא מתקלקל. לחצו לחיצה ארוכה על לחצן ההפעלה כדי לכבות.",
+ "Remove the other card and switch on again.": "הסירו את הכרטיס השני והפעילו שוב.",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy לא יכול לעלות. במחשב, העתיקו את הקובץ הזה לכונן THIMSY של הכרטיס והפעילו שוב. המשחקים והשמירות שלכם עדיין שם.",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "העדכון דורש %1$s MB של שטח פנוי בכונן המשחקים של הכרטיס. חסרים עוד %2$s MB. מחקו או העבירו משהו ונסו שוב.",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "העדכון הזה מתחיל מ-Thimsy %s, שאינו במכשיר הזה. השתמשו בקובץ העדכון המלא.",
+ "Charge the battery to 30 % or connect the charger.": "טענו את הסוללה ל-30 % או חברו את המטען.",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "אין מקום לשמור את הגרסה הישנה. אם החדשה לא תעלה, תצטרכו את קובץ העדכון המלא ממחשב. להתקין בלי דרך חזרה?",
+ "The update to Thimsy %s did not start. Your old version is back.": "העדכון ל-Thimsy %s לא עלה. הגרסה הישנה שלכם חזרה.",
+ "The update was not installed because its files were changed. Nothing else was changed.": "העדכון לא הותקן כי הקבצים שלו השתנו. שום דבר אחר לא השתנה.",
+ "The card's games drive cannot be used now. Restart the system and try again.": "לא ניתן להשתמש כעת בכונן המשחקים של הכרטיס. הפעילו מחדש את המערכת ונסו שוב."
 }

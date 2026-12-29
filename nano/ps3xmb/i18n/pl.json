@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci.",
  "%s Menu": "Menu %s",
  "Connecting...\nIf the device is off, switch it on now.": "Łączenie...\nJeśli urządzenie jest wyłączone, włącz je teraz.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie.",
+ "Checking the update": "Sprawdzanie aktualizacji",
+ "Installing the update": "Instalowanie aktualizacji",
+ "Checking the system": "Sprawdzanie systemu",
+ "Putting the old version back": "Przywracanie starej wersji",
+ "Do not switch off. If power is lost, it carries on at the next start.": "Nie wyłączaj. Jeśli zabraknie zasilania, praca będzie kontynuowana przy następnym uruchomieniu.",
+ "Battery low. Connect the charger to go on.": "Słaba bateria. Podłącz ładowarkę, aby kontynuować.",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "Nie można zapisać na karcie. Może być uszkodzona. Przytrzymaj przycisk zasilania, aby wyłączyć.",
+ "Remove the other card and switch on again.": "Wyjmij drugą kartę i włącz ponownie.",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy nie może się uruchomić. Na komputerze skopiuj ten plik na dysk THIMSY karty, a potem włącz ponownie. Twoje gry i zapisy nadal tam są.",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "Aktualizacja wymaga %1$s MB wolnego miejsca na dysku gier karty. Brakuje %2$s MB. Usuń lub przenieś coś i spróbuj ponownie.",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "Ta aktualizacja wymaga Thimsy %s, którego nie ma na tym urządzeniu. Użyj pełnego pliku aktualizacji.",
+ "Charge the battery to 30 % or connect the charger.": "Naładuj baterię do 30 % lub podłącz ładowarkę.",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Brakuje miejsca, aby zachować starą wersję. Jeśli nowa się nie uruchomi, potrzebny będzie pełny plik aktualizacji z komputera. Zainstalować bez możliwości powrotu?",
+ "The update to Thimsy %s did not start. Your old version is back.": "Aktualizacja do Thimsy %s nie uruchomiła się. Przywrócono starą wersję.",
+ "The update was not installed because its files were changed. Nothing else was changed.": "Aktualizacja nie została zainstalowana, ponieważ jej pliki uległy zmianie. Nic innego nie zostało zmienione.",
+ "The card's games drive cannot be used now. Restart the system and try again.": "Dysku gier karty nie można teraz używać. Uruchom ponownie system i spróbuj jeszcze raz."
 }

@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต",
  "%s Menu": "เมนู %s",
  "Connecting...\nIf the device is off, switch it on now.": "กำลังเชื่อมต่อ...\nหากอุปกรณ์ปิดอยู่ ให้เปิดตอนนี้",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "อุปกรณ์ไม่ได้เชื่อมต่อ\nเปิดอุปกรณ์ด้วยปุ่มของอุปกรณ์เอง แล้วเลือก เชื่อมต่อ อีกครั้ง\nหากอุปกรณ์ถูกตั้งเป็นโหมดจับคู่หลังจากนั้น ให้ลบที่นี่แล้วจับคู่ใหม่"
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "อุปกรณ์ไม่ได้เชื่อมต่อ\nเปิดอุปกรณ์ด้วยปุ่มของอุปกรณ์เอง แล้วเลือก เชื่อมต่อ อีกครั้ง\nหากอุปกรณ์ถูกตั้งเป็นโหมดจับคู่หลังจากนั้น ให้ลบที่นี่แล้วจับคู่ใหม่",
+ "Checking the update": "กำลังตรวจสอบการอัปเดต",
+ "Installing the update": "กำลังติดตั้งการอัปเดต",
+ "Checking the system": "กำลังตรวจสอบระบบ",
+ "Putting the old version back": "กำลังนำเวอร์ชันเก่ากลับมา",
+ "Do not switch off. If power is lost, it carries on at the next start.": "อย่าปิดเครื่อง หากไฟดับ ระบบจะทำต่อเมื่อเปิดเครื่องครั้งถัดไป",
+ "Battery low. Connect the charger to go on.": "แบตเตอรี่ต่ำ เสียบที่ชาร์จเพื่อทำต่อ",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "เขียนข้อมูลลงการ์ดไม่ได้ การ์ดอาจเสีย กดปุ่มเปิดปิดค้างไว้เพื่อปิดเครื่อง",
+ "Remove the other card and switch on again.": "ถอดการ์ดอีกใบออกแล้วเปิดเครื่องอีกครั้ง",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy เริ่มทำงานไม่ได้ ใช้คอมพิวเตอร์คัดลอกไฟล์นี้ ไปยังไดรฟ์ THIMSY ของการ์ด แล้วเปิดเครื่องอีกครั้ง เกมและเซฟของคุณยังอยู่",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "การอัปเดตต้องใช้พื้นที่ว่าง %1$s MB บนไดรฟ์เกมของการ์ด ยังขาดอีก %2$s MB ลบหรือย้ายบางอย่างแล้วลองอีกครั้ง",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "การอัปเดตนี้เริ่มจาก Thimsy %s ซึ่งไม่มีอยู่ในอุปกรณ์นี้ ใช้ไฟล์อัปเดตฉบับเต็ม",
+ "Charge the battery to 30 % or connect the charger.": "ชาร์จแบตเตอรี่ให้ถึง 30 % หรือเสียบที่ชาร์จ",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "ไม่มีพื้นที่พอสำหรับเก็บเวอร์ชันเก่า หากเวอร์ชันใหม่ไม่เริ่มทำงาน คุณจะต้องใช้ไฟล์อัปเดตฉบับเต็มจากคอมพิวเตอร์ ติดตั้งโดยย้อนกลับไม่ได้หรือไม่",
+ "The update to Thimsy %s did not start. Your old version is back.": "การอัปเดตเป็น Thimsy %s ไม่เริ่มทำงาน เวอร์ชันเก่าของคุณกลับมาแล้ว",
+ "The update was not installed because its files were changed. Nothing else was changed.": "ไม่ได้ติดตั้งการอัปเดตเพราะไฟล์ถูกเปลี่ยนแปลง ไม่มีอะไรอื่นเปลี่ยนแปลง",
+ "The card's games drive cannot be used now. Restart the system and try again.": "ใช้ไดรฟ์เกมของการ์ดไม่ได้ในขณะนี้ รีสตาร์ทระบบแล้วลองอีกครั้ง"
 }

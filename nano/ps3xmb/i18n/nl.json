@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via wifi op een netwerk dat je toestaat.",
  "%s Menu": "%s-menu",
  "Connecting...\nIf the device is off, switch it on now.": "Verbinding maken...\nAls het apparaat uit staat, zet het dan nu aan.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw.",
+ "Checking the update": "Update controleren",
+ "Installing the update": "Update installeren",
+ "Checking the system": "Systeem controleren",
+ "Putting the old version back": "Oude versie terugzetten",
+ "Do not switch off. If power is lost, it carries on at the next start.": "Schakel niet uit. Als de stroom uitvalt, gaat het bij de volgende start verder.",
+ "Battery low. Connect the charger to go on.": "Batterij bijna leeg. Sluit de oplader aan om door te gaan.",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "Er kan niet naar de kaart worden geschreven. Misschien is hij defect. Houd de aan/uit-knop ingedrukt om uit te schakelen.",
+ "Remove the other card and switch on again.": "Verwijder de andere kaart en schakel weer in.",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy kan niet starten. Kopieer dit bestand op een computer naar het THIMSY-station van de kaart en schakel weer in. Je games en opgeslagen spellen zijn er nog.",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "De update heeft %1$s MB vrije ruimte nodig op het gamestation van de kaart. Er is nog %2$s MB nodig. Verwijder of verplaats iets en probeer het opnieuw.",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "Deze update gaat uit van Thimsy %s, dat niet op dit apparaat staat. Gebruik het volledige updatebestand.",
+ "Charge the battery to 30 % or connect the charger.": "Laad de batterij op tot 30 % of sluit de oplader aan.",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Er is geen ruimte om de oude versie te bewaren. Als de nieuwe niet start, heb je het volledige updatebestand van een computer nodig. Installeren zonder weg terug?",
+ "The update to Thimsy %s did not start. Your old version is back.": "De update naar Thimsy %s is niet gestart. Je oude versie is terug.",
+ "The update was not installed because its files were changed. Nothing else was changed.": "De update is niet geïnstalleerd omdat de bestanden zijn gewijzigd. Verder is er niets gewijzigd.",
+ "The card's games drive cannot be used now. Restart the system and try again.": "Het gamestation van de kaart kan nu niet worden gebruikt. Start het systeem opnieuw en probeer het nogmaals."
 }

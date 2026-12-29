@@ -4,10 +4,12 @@
 // The power is cut everywhere. Each scenario installs an update on a fake device (fake_card.h) with the
 // real apply, start system, commit and settle and boot.cmd's rule between them; the cut comes at every
 // write and every flush of it in turn, in the loader's writes too. What was written and not flushed is
-// then partly there and partly not, sector by sector, and one sector of it is neither. The device is
+// then partly there and partly not, sector by sector, and one sector of each write is neither. The device is
 // switched on again until it stands still, and every start on the way is judged from the card's bytes: a
 // system that is started is whole and has its own kernel, and at the end one of the two versions runs with
-// nothing of the update left. A second part cuts the power again and again at random.
+// nothing of the update left. A second part cuts it twice, at every place and then soon after the next
+// start began, which is where a copy that is written in the wrong order would be the last good one; a
+// third cuts it again and again at random.
 #include <algorithm>
 #include <map>
 #include <random>
@@ -103,10 +105,11 @@ class Cutter : public IoWatch {
                 if (pwrite(fd, &u.old[at], n, (off_t)(u.offset + at)) != (ssize_t)n) FAIL();
             }
         }
-        const Undo& u = undos[rnd() % undos.size()];
-        const Bytes junk = pattern(512, rnd());
-        const uint64_t at = u.offset + rnd() % ((u.len + 511) / 512) * 512;
-        if (rnd() % 4 && pwrite(fd, junk.data(), 512, (off_t)at) != 512) FAIL();
+        for (const Undo& u : undos) {
+            const Bytes junk = pattern(512, rnd());
+            const uint64_t at = u.offset + rnd() % ((u.len + 511) / 512) * 512;
+            if (rnd() % 4 && pwrite(fd, junk.data(), 512, (off_t)at) != 512) FAIL();
+        }
         close(fd);
     }
 
@@ -133,15 +136,16 @@ class PowerCuts : public testing::Test {
  protected:
     PowerCuts() : old_(makeVersion("0.1.0", 1, 40)), new_(makeVersion("0.2.0", 2, 44)) {}
 
-    // Switches the device on until a normal start has settled. Cuts at rnd events when again > 0.
+    // Switches the device on until a normal start has settled. Cuts at rnd events when again > 0; when
+    // again < 0 at event -again % 100 of the first start, and at -again / 100 of the one after that.
     // Returns the version that runs then; -1 with a failure.
     int runToTheEnd(Device& d, Cutter& cut, const Scenario& s, int again) {
         for (int start = 0; start < 60; start++) {
             if (again > 0 && cut.rnd() % 3) {
                 again--;
-                cut.cutAt = cut.events + 1 + (int)(cut.rnd() % 60);
+                cut.cutAt = cut.events + 1 + (int)(cut.rnd() % (cut.rnd() % 2 ? 14 : 60));
             } else {
-                cut.cutAt = 0;
+                cut.cutAt = again >= 0 || start > 1 ? 0 : start == 0 ? -again % 100 : -again / 100;
             }
             try {
                 const Boot kind = d.loader();
@@ -260,9 +264,38 @@ TEST_F(PowerCuts, AtEveryWriteAndEveryFlush) {
     }
 }
 
+TEST_F(PowerCuts, TwiceInARow) {
+    for (const Scenario& s : {kScenarios[0], kScenarios[1]}) {
+        SCOPED_TRACE(s.name);
+        for (int at = 1; at <= 84; at++) {
+            for (int then = 1; then <= 12; then++) {
+                SCOPED_TRACE("event " + std::to_string(at) + ", then " + std::to_string(then));
+                once(s, at, (uint32_t)(at * 100 + then), -then, nullptr);
+                if (HasFailure()) return;
+            }
+        }
+    }
+}
+
+// The one way to lose both copies of the record while the system is half written, were they written in a
+// fixed order: a cut in the system, one in the record's second copy, and one in its first.
+TEST_F(PowerCuts, ThreeInARowWhileTheRecordIsSaved) {
+    for (const Scenario& s : {kScenarios[0], kScenarios[1]}) {
+        SCOPED_TRACE(s.name);
+        for (int at = 1; at <= 84; at += 2) {
+            for (int save = 1; save <= 16; save++) {
+                const int second = 1 + (save - 1) / 4, third = 1 + (save - 1) % 4;
+                SCOPED_TRACE("event " + std::to_string(at) + ", then " + std::to_string(second) + ", then " + std::to_string(third));
+                once(s, at, (uint32_t)(at * 100 + save), -(third * 100 + second), nullptr);
+                if (HasFailure()) return;
+            }
+        }
+    }
+}
+
 TEST_F(PowerCuts, AgainAndAgainAtRandom) {
     std::mt19937 rnd(2026);
-    for (int i = 0; i < 400; i++) {
+    for (int i = 0; i < 1000; i++) {
         const Scenario& s = kScenarios[(size_t)i % (sizeof kScenarios / sizeof *kScenarios)];
         SCOPED_TRACE(std::string(s.name) + ", run " + std::to_string(i));
         once(s, 1 + (int)(rnd() % 90), rnd(), 6, nullptr);

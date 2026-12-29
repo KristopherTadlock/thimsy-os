@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。",
  "%s Menu": "%sメニュー",
  "Connecting...\nIf the device is off, switch it on now.": "接続中...\nデバイスの電源が切れている場合は、今すぐ電源を入れてください。",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。",
+ "Checking the update": "更新を確認しています",
+ "Installing the update": "更新をインストールしています",
+ "Checking the system": "システムを確認しています",
+ "Putting the old version back": "以前のバージョンに戻しています",
+ "Do not switch off. If power is lost, it carries on at the next start.": "電源を切らないでください。電源が切れても、次の起動時に続きから再開します。",
+ "Battery low. Connect the charger to go on.": "バッテリー残量が少なくなっています。続けるには充電器を接続してください。",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "カードに書き込めません。故障している可能性があります。電源ボタンを長押しして電源を切ってください。",
+ "Remove the other card and switch on again.": "もう一枚のカードを取り外して、もう一度電源を入れてください。",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy を起動できません。パソコンでこのファイルをカードの THIMSY ドライブにコピーし、もう一度電源を入れてください。ゲームとセーブデータは残っています。",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "更新には、カードのゲームドライブに %1$s MB の空き容量が必要です。あと %2$s MB 足りません。何かを削除または移動して、もう一度お試しください。",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "この更新は Thimsy %s からのものですが、このデバイスにはありません。完全な更新ファイルを使用してください。",
+ "Charge the battery to 30 % or connect the charger.": "バッテリーを 30 % まで充電するか、充電器を接続してください。",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "以前のバージョンを残す空き容量がありません。新しいバージョンが起動しない場合、パソコンから完全な更新ファイルをコピーする必要があります。元に戻せない状態でインストールしますか？",
+ "The update to Thimsy %s did not start. Your old version is back.": "Thimsy %s への更新は起動しませんでした。以前のバージョンに戻りました。",
+ "The update was not installed because its files were changed. Nothing else was changed.": "更新ファイルが変更されたため、更新はインストールされませんでした。ほかには何も変更されていません。",
+ "The card's games drive cannot be used now. Restart the system and try again.": "カードのゲームドライブは現在使用できません。システムを再起動して、もう一度お試しください。"
 }

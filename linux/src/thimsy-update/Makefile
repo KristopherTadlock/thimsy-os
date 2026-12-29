@@ -4,7 +4,7 @@
 # thimsy-update's host build (g++ and make only; CMakeLists.txt is for the image build), in the
 # pattern of thimsy-session's Makefile, compiling libthimsy's sources alongside its own.
 #
-#   make            thimsy-update (-O2)
+#   make            thimsy-update and thimsy-start (-O2)
 #   make check      also the unit tests (AddressSanitizer and UBSan; one runs tools/mkupdate.py) and
 #                   tools/mkupdate.py's tests
 #   make clean
@@ -49,7 +49,7 @@ TEST_ENV = TMPDIR=$$([ -w /dev/shm ] && echo /dev/shm || echo /tmp) THIMSY_UPDAT
 .SUFFIXES:
 .SECONDARY:
 
-all: guard $(O)/rel/thimsy-update
+all: guard $(O)/rel/thimsy-update $(O)/rel/thimsy-start
 
 guard:
 	@avail=$$(awk '/^MemAvailable:/ {print $$2}' /proc/meminfo 2>/dev/null); \
@@ -79,6 +79,12 @@ $(O)/asan/%.o: $(SRC)/src/%.cpp | guard
 
 $(O)/rel/thimsy-update: $(REL_OBJS)
 	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
+
+# The start system's program (start_main.cpp), static, with Nano's boot screen code.
+NANO ?= $(abspath $(SRC)/../../../nano)
+$(O)/rel/thimsy-start: $(SRC)/src/start_main.cpp $(NANO)/platform/linux/splash/NanoBootPack.cpp \
+		$(NANO)/platform/linux/splash/StartScreen.cpp $(CORE_NAMES:%=$(O)/rel/%.o) | guard
+	$(CC_RUN) $(CXX) $(STD) -Wall -Wextra $(REL_FLAGS) $(INC) -I$(NANO) -I$(NANO)/platform/linux $^ -static $(LIBS) -o $@
 
 $(O)/test/%: $(SRC)/tests/%.cpp $(ASAN_OBJS) | guard
 	@mkdir -p $(@D)

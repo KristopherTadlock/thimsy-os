@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater.",
  "%s Menu": "%s-meny",
  "Connecting...\nIf the device is off, switch it on now.": "Kobler til...\nHvis enheten er av, slår du den på nå.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt.",
+ "Checking the update": "Kontrollerer oppdateringen",
+ "Installing the update": "Installerer oppdateringen",
+ "Checking the system": "Kontrollerer systemet",
+ "Putting the old version back": "Legger tilbake den gamle versjonen",
+ "Do not switch off. If power is lost, it carries on at the next start.": "Ikke slå av. Hvis strømmen går, fortsetter det ved neste oppstart.",
+ "Battery low. Connect the charger to go on.": "Lavt batteri. Koble til laderen for å fortsette.",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "Kortet kan ikke skrives til. Det kan være i ferd med å svikte. Hold inne av/på-knappen for å slå av.",
+ "Remove the other card and switch on again.": "Ta ut det andre kortet og slå på igjen.",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy kan ikke starte. Kopier denne filen fra en datamaskin til kortets THIMSY-stasjon, og slå på igjen. Spillene og lagringene dine er der fortsatt.",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "Oppdateringen trenger %1$s MB ledig plass på kortets spillstasjon. Det mangler %2$s MB. Slett eller flytt noe og prøv igjen.",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "Denne oppdateringen bygger på Thimsy %s, som ikke er på denne enheten. Bruk den fullstendige oppdateringsfilen.",
+ "Charge the battery to 30 % or connect the charger.": "Lad batteriet til 30 %, eller koble til laderen.",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Det er ikke plass til å beholde den gamle versjonen. Hvis den nye ikke starter, trenger du den fullstendige oppdateringsfilen fra en datamaskin. Vil du installere uten en vei tilbake?",
+ "The update to Thimsy %s did not start. Your old version is back.": "Oppdateringen til Thimsy %s startet ikke. Den gamle versjonen din er tilbake.",
+ "The update was not installed because its files were changed. Nothing else was changed.": "Oppdateringen ble ikke installert fordi filene ble endret. Ingenting annet ble endret.",
+ "The card's games drive cannot be used now. Restart the system and try again.": "Kortets spillstasjon kan ikke brukes nå. Start systemet på nytt og prøv igjen."
 }

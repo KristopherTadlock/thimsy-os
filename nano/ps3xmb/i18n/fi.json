@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella Wi-Fin kautta sallimassasi verkossa.",
  "%s Menu": "%s-valikko",
  "Connecting...\nIf the device is off, switch it on now.": "Yhdistetään...\nJos laite on pois päältä, kytke se päälle nyt.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen.",
+ "Checking the update": "Tarkistetaan päivitystä",
+ "Installing the update": "Asennetaan päivitystä",
+ "Checking the system": "Tarkistetaan järjestelmää",
+ "Putting the old version back": "Palautetaan vanhaa versiota",
+ "Do not switch off. If power is lost, it carries on at the next start.": "Älä sammuta. Jos virta katkeaa, työ jatkuu seuraavassa käynnistyksessä.",
+ "Battery low. Connect the charger to go on.": "Akku on vähissä. Jatka kytkemällä laturi.",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "Kortille ei voi kirjoittaa. Se voi olla vioittumassa. Sammuta pitämällä virtapainiketta painettuna.",
+ "Remove the other card and switch on again.": "Poista toinen kortti ja käynnistä uudelleen.",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy ei voi käynnistyä. Kopioi tämä tiedosto tietokoneella kortin THIMSY-asemaan ja käynnistä uudelleen. Pelisi ja tallennuksesi ovat tallessa.",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "Päivitys tarvitsee %1$s Mt vapaata tilaa kortin peliasemalla. Tilaa puuttuu %2$s Mt. Poista tai siirrä jotain ja yritä uudelleen.",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "Tämän päivityksen lähtöversio on Thimsy %s, jota ei ole tässä laitteessa. Käytä täyttä päivitystiedostoa.",
+ "Charge the battery to 30 % or connect the charger.": "Lataa akku 30 %:iin tai kytke laturi.",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Vanhan version säilyttämiseen ei ole tilaa. Jos uusi ei käynnisty, tarvitset täyden päivitystiedoston tietokoneelta. Asennetaanko ilman paluumahdollisuutta?",
+ "The update to Thimsy %s did not start. Your old version is back.": "Päivitys versioon Thimsy %s ei käynnistynyt. Vanha versiosi on palautettu.",
+ "The update was not installed because its files were changed. Nothing else was changed.": "Päivitystä ei asennettu, koska sen tiedostot olivat muuttuneet. Mitään muuta ei muutettu.",
+ "The card's games drive cannot be used now. Restart the system and try again.": "Kortin peliasemaa ei voi käyttää nyt. Käynnistä järjestelmä uudelleen ja yritä uudelleen."
 }

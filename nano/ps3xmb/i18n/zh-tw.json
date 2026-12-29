@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。",
  "%s Menu": "%s 選單",
  "Connecting...\nIf the device is off, switch it on now.": "正在連線...\n如果裝置已關閉，請立即開啟。",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "裝置未連線。\n請用裝置本身的按鈕將其開啟，然後再次選取「連線」。\n如果裝置之後進入過配對模式，請在此處將其刪除並重新配對。"
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "裝置未連線。\n請用裝置本身的按鈕將其開啟，然後再次選取「連線」。\n如果裝置之後進入過配對模式，請在此處將其刪除並重新配對。",
+ "Checking the update": "正在檢查更新",
+ "Installing the update": "正在安裝更新",
+ "Checking the system": "正在檢查系統",
+ "Putting the old version back": "正在還原舊版本",
+ "Do not switch off. If power is lost, it carries on at the next start.": "請勿關機。如果斷電，下次啟動時會繼續。",
+ "Battery low. Connect the charger to go on.": "電量不足。請連接充電器以繼續。",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "無法寫入記憶卡，卡片可能已損壞。請長按電源鍵關機。",
+ "Remove the other card and switch on again.": "請取出另一張記憶卡，然後重新開機。",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy 無法啟動。請在電腦上將此檔案複製到記憶卡的 THIMSY 磁碟機，然後重新開機。您的遊戲和存檔仍然保留。",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "更新需要記憶卡的遊戲磁碟機上有 %1$s MB 可用空間，還差 %2$s MB。請刪除或移動一些內容，然後再試一次。",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "此更新以 Thimsy %s 為基礎，但本裝置上沒有該版本。請使用完整的更新檔案。",
+ "Charge the battery to 30 % or connect the charger.": "請將電池充電至 30 % 或連接充電器。",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "沒有空間保留舊版本。如果新版本無法啟動，您需要從電腦複製完整的更新檔案。要在無法還原的情況下安裝嗎？",
+ "The update to Thimsy %s did not start. Your old version is back.": "更新到 Thimsy %s 後無法啟動。已還原您的舊版本。",
+ "The update was not installed because its files were changed. Nothing else was changed.": "更新檔案已被變更，因此未安裝更新。其他內容均未變更。",
+ "The card's games drive cannot be used now. Restart the system and try again.": "記憶卡的遊戲磁碟機目前無法使用。請重新啟動系統，然後再試一次。"
 }

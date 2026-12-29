@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Belirlediğiniz parola veya anahtarla izin verdiğiniz bir ağda Wi-Fi üzerinden SSH ile oturum açın.",
  "%s Menu": "%s Menüsü",
  "Connecting...\nIf the device is off, switch it on now.": "Bağlanıyor...\nCihaz kapalıysa şimdi açın.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin.",
+ "Checking the update": "Güncelleme denetleniyor",
+ "Installing the update": "Güncelleme yükleniyor",
+ "Checking the system": "Sistem denetleniyor",
+ "Putting the old version back": "Eski sürüm geri yükleniyor",
+ "Do not switch off. If power is lost, it carries on at the next start.": "Kapatmayın. Güç kesilirse bir sonraki açılışta devam eder.",
+ "Battery low. Connect the charger to go on.": "Pil zayıf. Devam etmek için şarj cihazını takın.",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "Karta yazılamıyor. Kart arızalanıyor olabilir. Kapatmak için güç düğmesini basılı tutun.",
+ "Remove the other card and switch on again.": "Diğer kartı çıkarın ve yeniden açın.",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Thimsy başlatılamıyor. Bu dosyayı bir bilgisayarda kartın THIMSY sürücüsüne kopyalayın, sonra yeniden açın. Oyunlarınız ve kayıtlarınız duruyor.",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "Güncelleme için kartın oyun sürücüsünde %1$s MB boş alan gerekiyor. %2$s MB daha gerekli. Bir şeyler silin veya taşıyın ve yeniden deneyin.",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "Bu güncelleme, bu cihazda olmayan Thimsy %s sürümünden başlıyor. Tam güncelleme dosyasını kullanın.",
+ "Charge the battery to 30 % or connect the charger.": "Pili 30 % düzeyine kadar şarj edin veya şarj cihazını takın.",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Eski sürümü saklamak için yer yok. Yenisi başlamazsa bir bilgisayardan tam güncelleme dosyası gerekir. Geri dönüş olmadan yüklensin mi?",
+ "The update to Thimsy %s did not start. Your old version is back.": "Thimsy %s güncellemesi başlamadı. Eski sürümünüz geri geldi.",
+ "The update was not installed because its files were changed. Nothing else was changed.": "Dosyaları değiştiği için güncelleme yüklenmedi. Başka hiçbir şey değiştirilmedi.",
+ "The card's games drive cannot be used now. Restart the system and try again.": "Kartın oyun sürücüsü şu anda kullanılamıyor. Sistemi yeniden başlatın ve yeniden deneyin."
 }

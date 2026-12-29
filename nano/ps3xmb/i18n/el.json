@@ -3888,5 +3888,21 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε.",
  "%s Menu": "Μενού %s",
  "Connecting...\nIf the device is off, switch it on now.": "Σύνδεση...\nΑν η συσκευή είναι απενεργοποιημένη, ενεργοποιήστε την τώρα.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη.",
+ "Checking the update": "Έλεγχος της ενημέρωσης",
+ "Installing the update": "Εγκατάσταση της ενημέρωσης",
+ "Checking the system": "Έλεγχος του συστήματος",
+ "Putting the old version back": "Επαναφορά της παλιάς έκδοσης",
+ "Do not switch off. If power is lost, it carries on at the next start.": "Μην απενεργοποιήσετε. Αν διακοπεί το ρεύμα, θα συνεχίσει στην επόμενη εκκίνηση.",
+ "Battery low. Connect the charger to go on.": "Χαμηλή μπαταρία. Συνδέστε τον φορτιστή για να συνεχίσει.",
+ "The card cannot be written. It may be failing. Hold Power to switch off.": "Δεν είναι δυνατή η εγγραφή στην κάρτα. Ίσως χαλάει. Κρατήστε πατημένο το κουμπί λειτουργίας για απενεργοποίηση.",
+ "Remove the other card and switch on again.": "Αφαιρέστε την άλλη κάρτα και ενεργοποιήστε ξανά.",
+ "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. Your games and saves are still there.": "Το Thimsy δεν μπορεί να ξεκινήσει. Σε υπολογιστή, αντιγράψτε αυτό το αρχείο στη μονάδα THIMSY της κάρτας και ενεργοποιήστε ξανά. Τα παιχνίδια και οι αποθηκεύσεις σας υπάρχουν ακόμα.",
+ "The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. Delete or move something and try again.": "Η ενημέρωση χρειάζεται %1$s MB ελεύθερου χώρου στη μονάδα παιχνιδιών της κάρτας. Χρειάζονται ακόμα %2$s MB. Διαγράψτε ή μετακινήστε κάτι και δοκιμάστε ξανά.",
+ "This update starts from Thimsy %s, which is not on this device. Use the full update file.": "Αυτή η ενημέρωση ξεκινά από το Thimsy %s, που δεν υπάρχει σε αυτή τη συσκευή. Χρησιμοποιήστε το πλήρες αρχείο ενημέρωσης.",
+ "Charge the battery to 30 % or connect the charger.": "Φορτίστε την μπαταρία στο 30 % ή συνδέστε τον φορτιστή.",
+ "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Δεν υπάρχει χώρος για να κρατηθεί η παλιά έκδοση. Αν η νέα δεν ξεκινήσει, θα χρειαστείτε το πλήρες αρχείο ενημέρωσης από υπολογιστή. Εγκατάσταση χωρίς δυνατότητα επιστροφής;",
+ "The update to Thimsy %s did not start. Your old version is back.": "Η ενημέρωση σε Thimsy %s δεν ξεκίνησε. Η παλιά σας έκδοση επανήλθε.",
+ "The update was not installed because its files were changed. Nothing else was changed.": "Η ενημέρωση δεν εγκαταστάθηκε επειδή τα αρχεία της άλλαξαν. Τίποτα άλλο δεν άλλαξε.",
+ "The card's games drive cannot be used now. Restart the system and try again.": "Η μονάδα παιχνιδιών της κάρτας δεν μπορεί να χρησιμοποιηθεί τώρα. Επανεκκινήστε το σύστημα και δοκιμάστε ξανά."
 }
