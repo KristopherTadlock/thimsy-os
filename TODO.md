@@ -252,6 +252,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] ARC-D: nano.log has `13 libraries left out of the start are loaded in ... ms, 0 missing` about 1 s after the menu and no `cannot be loaded`; no stutter at that moment with a direction held; the time from `launch-nano` to Nano's first line against the image before (CU-BOOT-1S-NANO-7).
 - [ ] ARC-D, each once within the first second after the menu shows and once later: the scraper, the online themes, an update check, internet radio, a .cbr and a .cbz manual, a 7z, a video preview, music, box art in JPEG, WebP, GIF and AVIF, the BIOS check. `VmLck` of Nano against the image before.
 - [ ] On a test card with `/usr/lib/libcurl.so.4` moved away, then `/usr/lib/libavcodec.so.63`: the home starts, the scraper and a video say that they failed, nano.log names the library once.
+- [ ] The browser with ICU out of libxml2 and libpsl (CU-BOOT-1S-NANO-8): a Japanese and an Arabic page, a site with a name that is not ASCII, a sign-in that keeps its cookie.
 
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 

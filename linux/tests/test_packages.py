@@ -1047,6 +1047,17 @@ class CommittedRecipes(unittest.TestCase):
             self.assertIn("-DSDL_LIBUDEV=$(if $(BR2_PACKAGE_HAS_LIBUDEV),ON,OFF)", mk)
         self.assertIn("libudev", lp.Recipe(LINUX / "package/retroarch/retroarch.mk").vars["RETROARCH_DEPENDENCIES"].split())
 
+    def test_only_the_browser_brings_icu_into_a_program(self):
+        # Buildroot gives ICU to libxml2 (libarchive) and libpsl (libcurl) because the browser selects it;
+        # external.mk takes it out of both, after Buildroot's recipes and with the option that wins, the last.
+        text = re.sub(r"(?m)^[ \t]*#.*$", "", (LINUX / "external.mk").read_text(encoding="utf-8"))
+        self.assertRegex(text, r"(?m)^LIBXML2_CONF_OPTS \+= --without-icu$")
+        self.assertRegex(text, r"(?m)^LIBPSL_CONF_OPTS \+= -Druntime=no$")
+        # Their dependencies stay Buildroot's, and the browser names ICU itself.
+        self.assertNotRegex(text, r"(LIBXML2|LIBPSL)_DEPENDENCIES")
+        wpe = (LINUX / "gpl/package/thimsy-wpewebkit/thimsy-wpewebkit.mk").read_text(encoding="utf-8")
+        self.assertRegex(wpe, r"\bicu\b")
+
     def test_the_libraries_nano_loads_later_are_checked_in_the_image(self):
         mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
         self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_CHECK_LAZY_LIBS", mk)
