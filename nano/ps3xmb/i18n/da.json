@@ -3895,5 +3895,7 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log ind via SSH med den adgangskode eller nøgle, du har angivet, over Wi-Fi på et netværk, du tillader.",
  "%s Menu": "%s-menu",
  "Connecting...\nIf the device is off, switch it on now.": "Opretter forbindelse...\nHvis enheden er slukket, skal du tænde den nu.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen.",
+ "Shutting down...": "Slukker...",
+ "Restarting...": "Genstarter..."
 }

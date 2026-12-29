@@ -4733,6 +4733,7 @@ void NanoMenu::overlayPoll() {
     // later (overlayAction below, and the early-return branches take and drop it).
     nanoplat::Power& power = *nanoplat::get().power;
     const bool shuttingDown = power.shutdownStarted();
+    if (shuttingDown) sayPowerGoes(false);
     if (shuttingDown && mOverlayShown && !mOverlayWallpaper) {
         ALOGI("overlay: shutdown started, letting the game go so it can save");
         overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
