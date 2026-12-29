@@ -34,7 +34,8 @@ class NoWifiRows(util.TestCase):
     def test_a_stick_plugged_in_rebuilds_the_quick_menu(self):
         """At the home's root the columns are built again; a Quick Menu opened from elsewhere is too."""
         changed = "if (mQuickWifiShown != %s) " % HAS
-        self.assertIn(changed + "mPs3CatsStale = true;", read("NanoMenu.cpp"))
+        # Columns that were never built have nothing out of date (CU-ARCD-23 builds them ahead).
+        self.assertIn("if (mPs3MenuBuilt && mQuickWifiShown != %s) mPs3CatsStale = true;" % HAS, read("NanoMenu.cpp"))
         toggle = dual.function(self.menu, "void NanoMenu::toggleQuickMenu() {")
         self.assertIn(changed + "quickMenuRefresh();", toggle)
         self.assertLess(toggle.index(changed), toggle.index("quickMenuLandingRow()"))
