@@ -1,0 +1,13 @@
+# The Quick Menu's button before anything is built ahead (home_menu_ahead.jsonl), as right after the start or a
+# game: it opens at once all the same, and the rest is built after it. home_ahead_hold 0 keeps the build from
+# beginning before the press. Settings Theme Minima, the default, never shows the wave: it is not loaded.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.esde.settingstheme": "minima", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1", "sys.gammaos.nano.home_ahead_hold": "0"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"press": "MODE"}
+{"expect_prop": {"key": "sys.gammaos.nano.home_menu_found", "equals": "not built"}, "within_ms": 30000}
+{"set_prop": {"sys.gammaos.nano.home_ahead_hold": "-2"}}
+{"expect_prop": {"key": "sys.gammaos.nano.home_menu", "equals": "built"}, "within_ms": 120000, "note": "with the menu open, and without the wave"}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "MODE"}
+{"wait_ms": 500}

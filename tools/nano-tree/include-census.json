@@ -645,6 +645,11 @@
     "nano:NanoTextDirection.h"
    ]
   },
+  "NanoIconLater.h": {
+   "includes": [
+    "nano:NanoThreadPriority.h"
+   ]
+  },
   "NanoIcyDemux.cpp": {
    "includes": [
     "nano:NanoAudio.h",
@@ -855,6 +860,7 @@
     "nano:NanoHelpRow.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoHudPark.h",
+    "nano:NanoIconLater.h",
     "nano:NanoJson.h",
     "nano:NanoKeyboardText.h",
     "nano:NanoLaunchGuard.h",
@@ -1292,6 +1298,7 @@
     "nano:NanoMenu.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
+    "nano:NanoMenuPS3Particles.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoMoveApp.h",
     "nano:NanoOrientToken.h",
@@ -1306,6 +1313,7 @@
     "nano:NanoScreenChoice.h",
     "nano:NanoSdMove.h",
     "nano:NanoTriggerKeys.h",
+    "nano:NanoWaveRules.h",
     "nano:platform/seams/Apps.h",
     "nano:platform/seams/Keyboards.h",
     "nano:platform/seams/LaunchWatch.h",
@@ -1334,6 +1342,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuPS3Particles.h",
+    "nano:NanoThreadPriority.h",
     "nano:NanoWaveRules.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/utils/Log.h"
@@ -1467,6 +1476,7 @@
     "nano:stb_image.h",
     "nano:xmb_icons.h",
     "shim:compat/include/utils/Log.h",
+    "shim:compat/include/utils/SystemClock.h",
     "shim:compat/include/utils/Timers.h"
    ]
   },
@@ -1655,6 +1665,7 @@
     "nano:NanoRowFit.h",
     "nano:NanoTextDirection.h",
     "nano:NanoThaiMarks.h",
+    "nano:NanoWaveRules.h",
     "nano:platform/seams/Hud.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/Panels.h",
@@ -6894,6 +6905,12 @@
     "nano:NanoIconGrid.h"
    ]
   },
+  "test/unit/NanoIconLater_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoIconLater.h"
+   ]
+  },
   "test/unit/NanoIdlePolicy_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11249,6 +11266,12 @@
    "needs": {}
   },
   "test/unit/NanoIconGrid_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoIconLater_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

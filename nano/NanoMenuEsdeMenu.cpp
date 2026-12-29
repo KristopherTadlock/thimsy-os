@@ -486,7 +486,7 @@ void NanoMenu::esdeMenuReopen() {
 // pops the chooser and returns to the ES-DE home automatically (handleBack).
 void NanoMenu::esdeOpenNanoSettings() {
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
-    if (!mPs3MenuBuilt) initPs3Menu();
+    ps3MenuNow();
     // Clean, top-level XMB state behind the pushed chooser (mirrors openQuickPowerMenu).
     mPs3Stack.clear();
     mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
