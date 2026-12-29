@@ -940,6 +940,7 @@ void NanoMenu::tickAutoScroll() {
     if (mPs3AutoScrollTarget < 0) return;
     if (!applicationsViewOpen()) { mPs3AutoScrollTarget = -1; return; }
     if (mNavHeldDir != NavDir::None) { mPs3AutoScrollTarget = -1; return; }   // user takes over
+    if (mLaunchPending) { mPs3AutoScrollTarget = -1; return; }   // a launch that waits is for the app the highlight is on
     int n = (int)mPs3Stack.back().items.size();
     if (n <= 0) { mPs3AutoScrollTarget = -1; return; }
     if (mPs3AutoScrollTarget > n - 1) mPs3AutoScrollTarget = n - 1;           // list shrank
