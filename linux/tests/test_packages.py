@@ -2478,7 +2478,7 @@ def bt_packed(pkg):
 
 OTHER = ("etc/init.d/deferred/D35bluetooth", "etc/init.d/deferred/D30net", "var/lib/bluetooth",
          "etc/alsa/conf.d/25-bluealsa.conf", "etc/alsa/conf.d/10-thimsy-default.conf",
-         "usr/share/thimsy/features/bluetooth-audio", "usr/share/thimsy/features/swap",
+         "usr/share/thimsy/features/bluetooth-audio", "usr/share/thimsy/features/factory-reset",
          "etc/dbus-1/system.d/thimsy-nano.conf")
 # EXTRA's files in the fixture: the overlay's and the link (OTHER), thimsy-btaudio (BT_TREE).
 BT_EXTRA = ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "etc/alsa/conf.d/25-bluealsa.conf",
@@ -2853,7 +2853,7 @@ class BtPack(unittest.TestCase):
             self.assertTrue((self.target / d).is_dir(), d)
         for rel in ("usr/lib/libglib-2.0.so.0", "usr/bin/thimsy-nano", "etc/init.d/deferred/D30net",
                     "usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so",
-                    "etc/alsa/conf.d/10-thimsy-default.conf", "usr/share/thimsy/features/swap"):
+                    "etc/alsa/conf.d/10-thimsy-default.conf", "usr/share/thimsy/features/factory-reset"):
             self.assertTrue((self.target / rel).is_file(), rel)
         self.assertEqual(m["left_in_root"], list(BT_KEPT))
         self.assertEqual(m["boot_scripts_dropped"], list(BT_BOOT))

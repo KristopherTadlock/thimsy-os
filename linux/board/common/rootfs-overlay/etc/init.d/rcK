@@ -6,7 +6,10 @@
 # 1. the game's process group (TERM, 3 s, KILL);
 # 2. the deferred services, in reverse order (rcD stop: sound state saved);
 # 3. every other process (TERM, at most 5 s, KILL), so /storage is not busy;
-# 4. sync; unmount the drives under /storage (and the new games drive where
+# 4. the swap area (thimsy-swap off): what is still in it is read back, the
+#    file on the games drive deleted; at most 20 s, so a card that does not
+#    answer cannot hold the power-off;
+# 5. sync; unmount the drives under /storage (and the new games drive where
 #    D60firstboot fills it, when it is still there) and every other mount of
 #    the data partition (/root is one: S00base binds it), then /storage
 #    itself; a mount that will not go is remounted read-only.
@@ -75,7 +78,26 @@ if [ -z "$R" ]; then
 	kill -KILL -1 2>/dev/null
 fi
 
-# 4. Disks.
+# 4. The swap area, now that nothing needs the memory. A file that cannot go is
+# deleted at the next start; nobody can read it, its key goes with the memory.
+# thimsy-swap may wait for the card in the kernel, where no signal reaches it,
+# so it is waited for from here.
+if [ -x "$R/usr/libexec/thimsy/swap" ] && [ -d "$R/run/thimsy-swap" ]; then
+	rm -f "$R/run/thimsy-swap/ended"
+	(
+		"$R/usr/libexec/thimsy/swap" off > "$R/run/thimsy-swap/off" 2>&1 ||
+			thimsy_kmsg "rcK: thimsy-swap off: $(cat "$R/run/thimsy-swap/off")"
+		: > "$R/run/thimsy-swap/ended"
+	) &
+	i=0
+	while [ ! -e "$R/run/thimsy-swap/ended" ] && [ "$i" -lt "${THIMSY_SWAP_OFF_TENTHS:-200}" ]; do
+		sleep 0.1 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+	[ -e "$R/run/thimsy-swap/ended" ] || thimsy_kmsg "rcK: the swap area does not end"
+fi
+
+# 5. Disks.
 "$SYNC"
 mounts=
 data=
