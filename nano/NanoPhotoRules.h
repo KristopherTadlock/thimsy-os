@@ -159,10 +159,10 @@ inline std::vector<std::string> coverFiles(const std::string& track, bool trackF
 }
 
 // How large the thumbnail cache may be on a partition of that size (0: not known): 96 MB, and at most a
-// quarter, as the Linux system's data partition has 128 MB in all and settings are on it too.
+// tenth, as the Linux system's data partition has 128 MB in all, for the settings and every other cache too.
 constexpr int64_t thumbCacheLimit(uint64_t partitionBytes) {
     constexpr uint64_t kMost = 96ull * 1024 * 1024;
-    return (int64_t)(partitionBytes != 0 && partitionBytes / 4 < kMost ? partitionBytes / 4 : kMost);
+    return (int64_t)(partitionBytes != 0 && partitionBytes / 10 < kMost ? partitionBytes / 10 : kMost);
 }
 
 // The thumbnail cache's files to delete, those not used for the longest first, until the rest is at most

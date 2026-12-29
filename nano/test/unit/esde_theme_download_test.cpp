@@ -432,6 +432,17 @@ TEST(EsdeThemeDownload, AnOldSetThatCannotBeRemovedGetsNoSetInsideIt) {
     for (const std::string& c : f.calls) EXPECT_EQ(c.find("moveTo"), std::string::npos) << c;
 }
 
+// On Linux's data partition a theme's zip and files leave no room for the settings.
+TEST(EsdeThemeDownload, ASmallDataPartitionPutsSetsInTheEsdeFolderOnTheDrive) {
+    const uint64_t mb = 1024 * 1024;
+    const std::string drive = "/storage/games-external/ES-DE/themes";
+    EXPECT_EQ(installRoot(114 * mb, drive), drive);
+    EXPECT_EQ(installRoot(114 * mb, ""), kThemeRoot);   // no ES-DE folder, or its card is out
+    EXPECT_EQ(installRoot(114 * mb, "/storage/emulated/0/ES-DE/themes"), kThemeRoot);   // the same partition
+    EXPECT_EQ(installRoot(100000 * mb, drive), kThemeRoot);   // Android
+    EXPECT_EQ(installRoot(0, drive), kThemeRoot);
+}
+
 // The home and the overlay never run at once: what one left when a game started (or ended) under its
 // install is the other's to remove, with the list even when there is no Wi-Fi.
 TEST(EsdeThemeDownload, WhatAnInterruptedInstallLeftGoesWithTheListFetch) {

@@ -56,6 +56,18 @@ namespace nanoesdedl {
 // Device-local on both builds; the card's ES-DE/themes (OA-51, G14) is per_device_config_plan's
 // phase 4, built on neither.
 constexpr const char* kThemeRoot = "/data/system/nano_esde_themes";
+
+// Where a set is installed: kThemeRoot, or the ES-DE folder's own themes (storeThemes; "" when that folder
+// cannot be used now) when /data is small and that folder is on a drive. The Linux system's data partition
+// has 128 MiB (CU-ONE-COPY) and is for what users must not reach (CU-DATA-ROOM-9): one theme's zip and its
+// files could fill it, and no setting would be saved. No Android device's /data (dataBytes; 0 when not
+// known) is under 1 GiB, so nothing changes there.
+inline std::string installRoot(uint64_t dataBytes, const std::string& storeThemes) {
+    const bool small = dataBytes != 0 && dataBytes < (1ull << 30);
+    const bool drive = storeThemes.compare(0, 9, "/storage/") == 0 &&
+                       storeThemes.compare(0, 18, "/storage/emulated/") != 0;
+    return small && drive ? storeThemes : kThemeRoot;
+}
 // The bundled sets (read only; Linux: /usr/share/thimsy/system/etc through the /system/etc link).
 constexpr const char* kSystemThemeRoot = "/system/etc/nano_esde_themes";
 // The list's address (no row writes it; prefs.json class P).

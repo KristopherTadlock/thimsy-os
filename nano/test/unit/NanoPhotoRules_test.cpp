@@ -207,8 +207,8 @@ TEST(NanoPhotoRules, TheCacheLetsGoOfOldThumbnailsNeverOfAPosterInUse) {
 TEST(NanoPhotoRules, TheThumbnailsLeaveRoomOnASmallPartition) {
     constexpr int64_t mb = 1024 * 1024;
     EXPECT_EQ(nanophoto::thumbCacheLimit(100000ull * mb), 96 * mb);   // Android's /data
-    EXPECT_EQ(nanophoto::thumbCacheLimit(384ull * mb), 96 * mb);
-    EXPECT_EQ(nanophoto::thumbCacheLimit(128ull * mb), 32 * mb);
+    EXPECT_EQ(nanophoto::thumbCacheLimit(960ull * mb), 96 * mb);
+    EXPECT_EQ(nanophoto::thumbCacheLimit(120ull * mb), 12 * mb);
     EXPECT_EQ(nanophoto::thumbCacheLimit(0), 96 * mb);
 }
 

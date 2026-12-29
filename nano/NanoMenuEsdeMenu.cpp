@@ -37,6 +37,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 
 #include <GLES2/gl2.h>
@@ -1043,13 +1044,24 @@ void NanoMenu::esdeDlStop() {
     if (mEsdeDlThread.joinable()) mEsdeDlThread.detach();
 }
 
+// nanoesdedl::installRoot for this device. storeThemes: the ES-DE folder's themes, "" when it is not there.
+static std::string esdeDlRoot(const std::string& storeThemes) {
+    struct statvfs data;
+    const bool known = statvfs("/data", &data) == 0;
+    return nanoesdedl::installRoot(known ? (uint64_t)data.f_blocks * data.f_frsize : 0, storeThemes);
+}
+
 void NanoMenu::esdeDlStartFetch() {
     if (mEsdeDl->fetching.exchange(true)) return;
     { std::lock_guard<std::mutex> lk(mEsdeDl->mu); mEsdeDl->error.clear(); }
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
     mEsdeDl->done.store(false);   // the last worker's: esdeDlTick would join this one, and wait for it
     sEsdeDlRun.cancel = false;
-    mEsdeDlThread = std::thread([dl = mEsdeDl] {
+    const std::string storeThemes = esdeStoreReady() ? esdeDataDir() + "/themes" : std::string();
+    mEsdeDlThread = std::thread([dl = mEsdeDl, storeThemes] {
+        // As fetchList does in kThemeRoot, for an install that ended with Nano.
+        const std::string root = esdeDlRoot(storeThemes);
+        if (root != nanoesdedl::kThemeRoot) esdeDlOps(nullptr).removeTree(nanoesdedl::stagingDir(root));
         char urlbuf[PROPERTY_VALUE_MAX] = {0};
         property_get(nanoesdedl::kListUrlProp, urlbuf, nanoesdedl::kDefaultListUrl);
         const nanoesdedl::ListFetch got = nanoesdedl::fetchList(urlbuf, nanoesdedl::kThemeRoot, esdeDlOps(nullptr));
@@ -1083,9 +1095,15 @@ void NanoMenu::esdeDlStartFetch() {
 }
 
 // The install worker's body: "" or an error for the menu.
-static std::string esdeDlDoInstall(const std::string& reponame, const std::string& url, std::atomic<int>* progress) {
-    switch (nanoesdedl::install(reponame, url, nanoesdedl::kThemeRoot, esdeDlOps(progress))) {
-        case nanoesdedl::Failure::None:     return "";
+static std::string esdeDlDoInstall(const std::string& reponame, const std::string& url, const std::string& storeThemes,
+                                   std::atomic<int>* progress) {
+    const std::string root = esdeDlRoot(storeThemes);
+    const nanoesdedl::Ops ops = esdeDlOps(progress);
+    switch (nanoesdedl::install(reponame, url, root, ops)) {
+        case nanoesdedl::Failure::None:
+            // One from before in kThemeRoot would be used instead of the new one.
+            if (root != nanoesdedl::kThemeRoot) ops.removeTree(std::string(nanoesdedl::kThemeRoot) + "/" + reponame);
+            return "";
         case nanoesdedl::Failure::BadName:
         case nanoesdedl::Failure::Download: return trDyn("download failed");
         case nanoesdedl::Failure::Extract:  return trDyn("unzip failed");
@@ -1103,8 +1121,9 @@ void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
     mEsdeDl->done.store(false);   // as esdeDlStartFetch
     sEsdeDlRun.cancel = false;
-    mEsdeDlThread = std::thread([dl = mEsdeDl, reponame = e.reponame, url = e.url] {
-        const std::string err = esdeDlDoInstall(reponame, url, &dl->progress);
+    const std::string storeThemes = esdeStoreReady() ? esdeDataDir() + "/themes" : std::string();
+    mEsdeDlThread = std::thread([dl = mEsdeDl, reponame = e.reponame, url = e.url, storeThemes] {
+        const std::string err = esdeDlDoInstall(reponame, url, storeThemes, &dl->progress);
         { std::lock_guard<std::mutex> lk(dl->mu); dl->error = err; }
         dl->installing.store(false);
         dl->done.store(true); FrameFlag::wake();
