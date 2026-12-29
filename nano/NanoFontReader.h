@@ -116,6 +116,14 @@ inline bool sameFile(const std::string& a, const std::string& b) {
     return stat(a.c_str(), &x) == 0 && stat(b.c_str(), &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
 }
 
+// The emoji font to use for the one at `path`. Android has two: the one with the usual name describes its pictures
+// in a way FreeType does not draw (COLR version 1), so each would be an empty space at the cost of the whole file;
+// NotoColorEmojiLegacy.ttf beside it holds pictures, as Linux's only one does.
+inline std::string emojiFile(const std::string& path) {
+    const std::string legacy = path.substr(0, path.rfind('.')) + "Legacy.ttf";
+    return access(legacy.c_str(), R_OK) == 0 ? legacy : path;
+}
+
 // The index beside the pack in `dir`, or nullptr: without one the fonts are read by themselves.
 inline std::shared_ptr<const FontIndex> readIndex(FontReader& reader, const std::string& dir, std::string* why = nullptr) {
     std::vector<uint8_t> bytes;

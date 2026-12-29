@@ -189,6 +189,16 @@ class Pack(util.TestCase):
         # Nothing of a font but its ranges: far less than the font.
         self.assertLess(len(pack), len(data))
 
+    def test_the_emoji_font_with_pictures(self):
+        """Android has two; the one with the usual name holds none that FreeType draws (nanofont::emojiFile)."""
+        two = self.work + "/two"
+        shutil.copytree(self.fonts, two)
+        for name in ("NotoColorEmoji.ttf", "NotoColorEmojiLegacy.ttf"):
+            shutil.copyfile(two + "/NotoSansThai-Regular.ttf", two + "/" + name)
+            self.assertOk(self.make("h", fonts=two))
+            index, _ = self.read("h")
+            self.assertEqual([f for f in index.fonts if "Emoji" in f], [name])
+
     def test_a_character_only_a_translation_has(self):
         """A rare character in a translation comes into the language's part by itself."""
         rare = "龘"

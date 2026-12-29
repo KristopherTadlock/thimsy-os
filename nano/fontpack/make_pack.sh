@@ -24,6 +24,8 @@ done
 for f in "$fonts/NotoSansCJK-Regular.ttc" "$fonts/NotoNaskhArabic-Regular.ttf" "$fonts/NotoSansThai-Regular.ttf" \
   "$fonts/NotoSansHebrew-Regular.ttf" "$fonts/NotoColorEmoji.ttf" "$xmb/fonts/fontawesome-webfont.ttf" \
   "$xmb/nds/dsvecnum.ttf" "$xmb/fonts/akrobat-semibold.ttf"; do
+  # The one of Android's two emoji fonts that Nano draws with (nanofont::emojiFile).
+  case $f in */NotoColorEmoji.ttf) if [ -r "${f%.ttf}Legacy.ttf" ]; then f=${f%.ttf}Legacy.ttf; fi ;; esac
   if [ -r "$f" ]; then set -- "$@" --font "$f"; else echo "make_pack.sh: no $f in this image" >&2; fi
 done
 mkdir -p "$out"

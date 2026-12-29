@@ -182,18 +182,21 @@ TEST(NanoThemeFonts, EndingDoesNotWaitForAnothersRead) {
     one.join();
 }
 
-// Android's DroidSans.ttf is a link to Roboto.
+// Android's DroidSans.ttf is a link to Roboto, and of its two emoji fonts only one has pictures.
 TEST(NanoFontReader, NamesOfAFontsFile) {
     char dir[] = "/tmp/nanofonts-XXXXXX";
     ASSERT_TRUE(mkdtemp(dir) != nullptr);
     const std::string d = dir, roboto = d + "/Roboto-Regular.ttf", droid = d + "/DroidSans.ttf";
-    const std::string emoji = d + "/NotoColorEmoji.ttf";
+    const std::string emoji = d + "/NotoColorEmoji.ttf", legacy = d + "/NotoColorEmojiLegacy.ttf";
     std::ofstream(roboto) << "x";
     std::ofstream(emoji) << "x";
     ASSERT_EQ(symlink("Roboto-Regular.ttf", droid.c_str()), 0);
     EXPECT_TRUE(sameFile(roboto, droid));
     EXPECT_FALSE(sameFile(roboto, emoji));
     EXPECT_FALSE(sameFile(roboto, d + "/none.ttf"));
-    for (const std::string& f : {roboto, droid, emoji}) unlink(f.c_str());
+    EXPECT_EQ(emojiFile(emoji), emoji);
+    std::ofstream(legacy) << "x";
+    EXPECT_EQ(emojiFile(emoji), legacy);
+    for (const std::string& f : {roboto, droid, emoji, legacy}) unlink(f.c_str());
     rmdir(dir);
 }

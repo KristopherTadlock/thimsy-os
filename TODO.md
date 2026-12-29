@@ -274,7 +274,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
 - [ ] A restart after a sleep took about 111 s once instead of about 4 s. Time one.
 
-## The fonts, read when a text needs them (CU-FONTS, docs/linux/DECISIONS.md FONTS-1 to 16; branch fonts-when-needed): host-tested, on no device
+## The fonts, read when a text needs them (CU-FONTS, docs/linux/DECISIONS.md FONTS-1 to 17; branch fonts-when-needed): host-tested, on no device
 
 - [ ] ARC-D and an Android device, the menu in English, before and after: `VmLck`, `RssAnon` and `RssFile` of Nano in `/proc/<pid>/status`, and of the overlay (Android) and of the CPU Quick Menu. Expected for Nano about 35 MB less in English and 31 with a list of Japanese names on the screen on Linux, 27 and 23 on Android; `VmLck` most of all.
 - [ ] Time from the start to the menu's first picture against the image before, in English and in Japanese (at most 0.25 s of waiting, nano.log).
@@ -284,7 +284,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] The home standing still after all letters came: no pictures drawn (its idle power as before).
 - [ ] Latin letters, icons and the DSi and ES-DE homes' texts look as in the image before, compared on screenshots.
 - [ ] The Button Map in Japanese, the boot screen's status line in Japanese, the CPU Quick Menu in Japanese and Chinese with a game whose name has a rare character.
-- [ ] Android: a cold start in Japanese shows the boot screen's status line within a second and moves on as fast as in English.
+- [ ] Android: an emoji in a game's name shows its picture (it was an empty space), in the home and in the overlay; a cold start in Japanese shows the boot screen's status line within a second and moves on as fast as in English.
 - [ ] ES-DE, a theme with fonts of its own on the card: right from the first picture, at a cold start and after another theme is chosen.
 - [ ] An Android build whose export has no `nano-fontpack`: the same menu, its letters out of the fonts themselves.
 

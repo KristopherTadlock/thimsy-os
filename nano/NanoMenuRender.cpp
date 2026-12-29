@@ -4857,7 +4857,7 @@ static void openFontFaces(MenuFonts* fonts, size_t maxFaces) {
     };
     for (const auto& f : fontPaths) {
         if (f.script != Script::Other) {
-            const int slot = addLater(f.path, f.script,
+            const int slot = addLater(f.script == Script::Emoji ? nanofont::emojiFile(f.path) : f.path, f.script,
                                       f.script == Script::Cjk ? nanocjk::menuFaceFor(language) : 0);
             if (f.script == Script::Cjk) fonts->cjk = slot;
         } else if (!nanofont::sameFile(f.path, fontPaths[0].path) || f.path == fontPaths[0].path) {   // DroidSans is a link to Roboto
