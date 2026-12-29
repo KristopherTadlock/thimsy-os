@@ -25,6 +25,13 @@ pub const SECTOR: u64 = 512;
 const MIB: u64 = 1 << 20;
 /// Smallest games drive D60firstboot will make (its 64 MiB floor).
 pub const MIN_GAMES_BYTES: u64 = 64 * MIB;
+/// What an image whose programs are files on the games drive has there, in
+/// the first 64 KiB of the place (linux/docs/programs.md 2): a sector of
+/// text that says where the programs lie behind the partitions, and this
+/// line over and over.
+const GUARD_BYTES: u64 = 64 << 10;
+const GUARD_MAGIC: &[u8] = b"THIMSYCARD1\n";
+const GUARD_LINE: &[u8] = b"THIMSY NEW CARD\n";
 /// GPT partition type: Linux reserved (what D60firstboot formats):
 /// 8da63339-0007-60c0-c436-083ac8230908, D60firstboot's RESERVED. Not
 /// 0fc63daf-8483-4772-8e79-3d69d8477de4 ("Linux filesystem data"): a
@@ -261,24 +268,7 @@ pub fn games_span(gpt: &Gpt, card_bytes: u64) -> Result<(u64, u64)> {
         .into());
     }
     let last_usable = total_sectors - 34;
-    // Entries 1-5 only: an image that already carries a reserved games
-    // entry (a card this installer finished, re-imaged) must not push
-    // the new games drive past the old one's end.
-    let image_end = gpt.entries[..5.min(gpt.entries.len())]
-        .iter()
-        .filter(|e| !e.is_empty())
-        .map(|e| e.last_lba)
-        .max()
-        .context("the image's GPT has no entries")?;
-    // First 1 MiB boundary after the image, plus D60firstboot's 2 MiB gap.
-    let mib_sectors = MIB / SECTOR;
-    let boundary = image_end
-        .checked_add(1)
-        .and_then(|e| e.div_ceil(mib_sectors).checked_mul(mib_sectors))
-        .context("the image's entries run past any card")?;
-    let first = boundary
-        .checked_add(2 * mib_sectors)
-        .context("the image's entries run past any card")?;
+    let first = games_start(gpt)?;
     if first > last_usable
         || (last_usable - first + 1)
             .checked_mul(SECTOR)
@@ -294,6 +284,48 @@ pub fn games_span(gpt: &Gpt, card_bytes: u64) -> Result<(u64, u64)> {
         .into());
     }
     Ok((first, last_usable))
+}
+
+/// The first sector of entry 6 (games), whatever the card.
+fn games_start(gpt: &Gpt) -> Result<u64> {
+    // Entries 1-5 only: an image that already carries a reserved games
+    // entry (a card this installer finished, re-imaged) must not push
+    // the new games drive past the old one's end.
+    let image_end = gpt.entries[..5.min(gpt.entries.len())]
+        .iter()
+        .filter(|e| !e.is_empty())
+        .map(|e| e.last_lba)
+        .max()
+        .context("the image's GPT has no entries")?;
+    // First 1 MiB boundary after the image, plus D60firstboot's 2 MiB gap.
+    let mib_sectors = MIB / SECTOR;
+    let boundary = image_end
+        .checked_add(1)
+        .and_then(|e| e.div_ceil(mib_sectors).checked_mul(mib_sectors))
+        .context("the image's entries run past any card")?;
+    boundary
+        .checked_add(2 * mib_sectors)
+        .context("the image's entries run past any card")
+}
+
+/// Whether the image brings its programs behind its partitions: the guard
+/// is whole at the place where the games drive goes.
+pub fn has_guard(image: &mut (impl Read + Seek), gpt: &Gpt) -> Result<bool> {
+    let Some(at) = games_start(gpt).ok().and_then(|s| s.checked_mul(SECTOR)) else {
+        return Ok(false); // preflight says what is wrong with it
+    };
+    let read = |e: std::io::Error| {
+        EngineError::new(Code::BadInput, format!("reading the Linux image: {e}"))
+    };
+    if at.saturating_add(GUARD_BYTES) > image.seek(SeekFrom::End(0)).map_err(read)? {
+        return Ok(false);
+    }
+    let mut guard = vec![0u8; GUARD_BYTES as usize];
+    image.seek(SeekFrom::Start(at)).map_err(read)?;
+    image.read_exact(&mut guard).map_err(read)?;
+    let (text, lines) = guard.split_at(SECTOR as usize);
+    let filled = lines.chunks(GUARD_LINE.len()).all(|l| l == GUARD_LINE);
+    Ok(filled && text.starts_with(GUARD_MAGIC))
 }
 
 /// Checks the image is a Thimsy Linux boot image: entries 1-5 as named, no
@@ -645,14 +677,23 @@ pub struct CardWritten {
     /// An old library (exFAT, FAT or ext2/3/4) was re-adopted as the
     /// games drive.
     pub games_adopted: bool,
+    /// [`programs_missing`].
+    pub programs: Option<&'static str>,
+}
+
+/// "missing" when the image's programs do not come onto the card: they lie
+/// where the library is that is kept. The player gets them from the update
+/// file (linux/docs/programs.md 7.5).
+pub fn programs_missing(guard: bool, adopted: bool) -> Option<&'static str> {
+    (guard && adopted).then_some("missing")
 }
 
 /// Every check that can fail before a byte is written, shared by the
-/// write and the CLI's dry run so the two cannot disagree. Returns the
-/// games span.
+/// write and the CLI's dry run so the two cannot disagree. `guard` is
+/// [`has_guard`]'s answer for the image. Returns the games span.
 /// A file that is not a Thimsy Linux image is `bad_package`; a card too
 /// small for it is `drive_too_small`.
-pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u64)> {
+pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64, guard: bool) -> Result<(u64, u64)> {
     check_linux_image(gpt).map_err(|e| or_code(e, Code::BadPackage))?;
     let span = games_span(gpt, card_bytes).map_err(|e| or_code(e, Code::BadPackage))?;
     if image_bytes == 0 || !image_bytes.is_multiple_of(SECTOR) {
@@ -664,7 +705,9 @@ pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u
     }
     // Every image entry must lie inside the image, and the image must
     // end before the games drive starts: writing past it would erase
-    // the start of an old library the finalize step would re-adopt.
+    // the start of an old library the finalize step would re-adopt. One
+    // with the guard goes on there, and write_linux_card stops before it
+    // on a card with a library.
     if gpt.entries[..5]
         .iter()
         .any(|e| e.last_lba >= image_bytes / SECTOR)
@@ -675,14 +718,20 @@ pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u
         )
         .into());
     }
-    if image_bytes > span.0 * SECTOR {
+    if !guard && image_bytes > span.0 * SECTOR {
         return Err(EngineError::new(
             Code::BadPackage,
             "not a Thimsy Linux image: the image runs into where the games drive goes",
         )
         .into());
     }
-    if image_bytes > card_bytes {
+    // The card's backup GPT comes behind the image's programs.
+    let tables = if guard {
+        BACKUP_GPT_SECTORS * SECTOR
+    } else {
+        0
+    };
+    if image_bytes > card_bytes - tables {
         return Err(EngineError::new(
             Code::DriveTooSmall,
             "the card is smaller than the Linux image",
@@ -817,7 +866,8 @@ fn invalidate_card_cache(disk: &File) -> Result<()> {
     Ok(())
 }
 
-/// Streams `image` onto `disk`, finalizes the GPT for a card of
+/// Streams `image` onto `disk` (its programs not, when the card's library is
+/// kept), finalizes the GPT for a card of
 /// `card_bytes`, and reads the image region back to verify it. The caller
 /// has already passed [`check_target`]; `disk` is opened read/write.
 /// When `expected_sha256` is set (the catalog's published hash, or the
@@ -836,7 +886,8 @@ pub fn write_linux_card(
     let image_bytes = image.metadata()?.len();
     // Validate the image before touching the card.
     let gpt = read_image_gpt(image)?;
-    let (games_first, games_last) = preflight(&gpt, image_bytes, card_bytes)?;
+    let guard = has_guard(image, &gpt)?;
+    let (games_first, games_last) = preflight(&gpt, image_bytes, card_bytes, guard)?;
     let expected = match expected_sha256 {
         Some(expected) => Some(check_image_sha256(image, expected, rep)?),
         None => None,
@@ -854,7 +905,14 @@ pub fn write_linux_card(
         return Err(changed(size, card_bytes));
     }
     // finalize_linux_card reads this too, but only once the card is erased.
-    kept_library(disk, games_first, games_last)?;
+    let kept = kept_library(disk, games_first, games_last)?.is_some();
+    // Over a library go neither the guard nor the programs: the image is
+    // written to the end of its table's 1 MiB tail.
+    let written = if guard && kept {
+        games_first * SECTOR - MIB
+    } else {
+        image_bytes
+    };
 
     // From the first byte erased to the last one read back.
     let _awake = Awake::hold("Writing the card", rep);
@@ -865,7 +923,7 @@ pub fn write_linux_card(
     let image_sha256 = stream_image(
         image,
         disk,
-        image_bytes,
+        (written, image_bytes),
         card_bytes,
         expected.as_deref(),
         rep,
@@ -880,7 +938,7 @@ pub fn write_linux_card(
 
     rep.stage("verify_card", "Checking the card");
     let span = (first, last, adopted);
-    verify_linux_card(image, disk, image_bytes, card_bytes, span, rep)?;
+    verify_linux_card(image, disk, written, card_bytes, span, rep)?;
     Ok(CardWritten {
         image_bytes,
         image_sha256,
@@ -888,6 +946,7 @@ pub fn write_linux_card(
         games_last_lba: last,
         games_bytes: (last - first + 1) * SECTOR,
         games_adopted: adopted,
+        programs: programs_missing(guard, adopted),
     })
 }
 
@@ -904,6 +963,8 @@ const BACKUP_GPT_SECTORS: u64 = 33;
 /// MiB -- the image's MBR and primary GPT -- is written last, after the
 /// rest is flushed. The old backup GPT's 33 sectors are outside every
 /// partition, so an old library the finalize step re-adopts is untouched.
+/// Of the image's bytes (the second of `bytes`) only the first number is
+/// written; the rest is read for the hash.
 /// Returns the image's sha256. When that is not `expected`, the image file
 /// changed since it was checked: the first MiB is not written, so the mix
 /// on the card never starts. Any failure here is `write_failed`: the
@@ -911,11 +972,12 @@ const BACKUP_GPT_SECTORS: u64 = 33;
 fn stream_image(
     image: &mut (impl Read + Seek),
     disk: &mut File,
-    image_bytes: u64,
+    bytes: (u64, u64),
     card_bytes: u64,
     expected: Option<&str>,
     rep: &Reporter,
 ) -> Result<String> {
+    let (written, image_bytes) = bytes;
     let failed = |what: &str, e: std::io::Error| -> anyhow::Error {
         EngineError::new(Code::WriteFailed, format!("{what}: {e}")).into()
     };
@@ -930,7 +992,7 @@ fn stream_image(
     disk.sync_all()
         .map_err(|e| failed("flushing the card", e))?;
 
-    let hold = image_bytes.min(MIB);
+    let hold = written.min(MIB);
     let mut head = vec![0u8; hold as usize];
     image
         .seek(SeekFrom::Start(0))
@@ -945,13 +1007,16 @@ fn stream_image(
     let mut done = hold;
     let mut buf = vec![0u8; MIB as usize];
     while done < image_bytes {
-        let want = ((image_bytes - done).min(MIB)) as usize;
+        let end = if done < written { written } else { image_bytes };
+        let want = ((end - done).min(MIB)) as usize;
         image
             .read_exact(&mut buf[..want])
             .map_err(|e| failed("reading the image", e))?;
         hasher.update(&buf[..want]);
-        disk.write_all(&buf[..want])
-            .map_err(|e| failed("writing the card", e))?;
+        if done < written {
+            disk.write_all(&buf[..want])
+                .map_err(|e| failed("writing the card", e))?;
+        }
         done += want as u64;
         rep.progress("Writing the card", done - hold, image_bytes);
     }
@@ -980,10 +1045,11 @@ fn stream_image(
 }
 
 /// Reads the written card back: the finished GPT (entry 6 as finalized,
-/// the backup agreeing with the primary) and the image region byte for
-/// byte, except what finalize rewrote by design. `span` is finalize's
-/// (first, last, adopted). Every failure, a read error included, is
-/// `verify_failed`: the card did not read back as written.
+/// the backup agreeing with the primary) and the image's first
+/// `image_bytes` (all that was written) byte for byte, except what finalize
+/// rewrote by design. `span` is finalize's (first, last, adopted). Every
+/// failure, a read error included, is `verify_failed`: the card did not
+/// read back as written.
 fn verify_linux_card(
     image: &mut (impl Read + Seek),
     disk: &mut (impl Read + Seek),
@@ -2048,7 +2114,14 @@ pub(crate) mod tests {
         assert!(read_gpt(&mut disk).is_ok());
         // An image that ends 4 MiB early (cut off while it was read).
         let mut image = Cursor::new(img[..8 * MIB as usize].to_vec());
-        let r = stream_image(&mut image, &mut disk, 12 * MIB, 128 * MIB, None, &rep());
+        let r = stream_image(
+            &mut image,
+            &mut disk,
+            (12 * MIB, 12 * MIB),
+            128 * MIB,
+            None,
+            &rep(),
+        );
         let err = r.unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::WriteFailed, "{err:#}");
         // No primary GPT, no protective MBR, no backup GPT at the end.
@@ -2240,6 +2313,92 @@ pub(crate) mod tests {
         assert_eq!(&boot[3..11], b"EXFAT   ");
     }
 
+    /// The 12 MiB image with the guard at 13 MiB, where the games drive
+    /// goes, and its programs from 20 MiB to its end at 22 MiB.
+    pub(crate) fn linux_image_with_programs() -> Vec<u8> {
+        let mut img = linux_image_sized(12, [1, 2, 4, 2, 1]);
+        img.resize(22 * MIB as usize, 0);
+        let at = 13 * MIB as usize;
+        let text = b"THIMSYCARD1\nbundle.start=40960\nbundle.size=2097152\nbundle.id=00\n";
+        img[at..at + text.len()].copy_from_slice(text);
+        for line in img[at + 512..at + GUARD_BYTES as usize].chunks_mut(16) {
+            line.copy_from_slice(b"THIMSY NEW CARD\n");
+        }
+        img[20 * MIB as usize..].fill(0xb7);
+        img
+    }
+
+    #[test]
+    fn the_guard_is_there_whole_or_not_at_all() {
+        let img = linux_image_with_programs();
+        let gpt = read_gpt(&mut Cursor::new(&img)).unwrap();
+        assert!(has_guard(&mut Cursor::new(&img), &gpt).unwrap());
+        let at = 13 * MIB as usize;
+        for (what, byte) in [
+            ("the magic", at),
+            ("the first line", at + 512),
+            ("the last line", at + GUARD_BYTES as usize - 1),
+        ] {
+            let mut bad = img.clone();
+            bad[byte] ^= 1;
+            assert!(!has_guard(&mut Cursor::new(&bad), &gpt).unwrap(), "{what}");
+        }
+        for end in [12 * MIB, 13 * MIB + GUARD_BYTES - 1] {
+            let short = &img[..end as usize];
+            assert!(!has_guard(&mut Cursor::new(short), &gpt).unwrap(), "{end}");
+        }
+    }
+
+    /// A new card gets the image with its programs; one with a library only
+    /// the partitions, up to the end of the table's 1 MiB tail.
+    #[test]
+    fn the_programs_come_onto_a_new_card_and_not_over_a_library() {
+        for library in [false, true] {
+            let d = tempfile::Builder::new()
+                .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+                .unwrap();
+            let img = linux_image_with_programs();
+            let path = d.path().join("image.img");
+            std::fs::write(&path, &img).unwrap();
+            let used = vec![0xa5; 24 * MIB as usize];
+            let mut disk = card_with(d.path(), &used, 128 * MIB);
+            if library {
+                old_library(&mut disk, 13 * MIB, 64 * MIB);
+            }
+            let mut before = vec![0u8; 12 * MIB as usize];
+            disk.seek(SeekFrom::Start(12 * MIB)).unwrap();
+            disk.read_exact(&mut before).unwrap();
+            let sha = crate::util::sha256_hex(&img);
+            for expected in [None, Some(sha.as_str())] {
+                if !library && expected.is_some() {
+                    // The first round's guard is no library.
+                    assert_eq!(probe_library(&mut disk, 26624, 200_000).unwrap(), None);
+                }
+                let r = write_linux_card(
+                    &mut File::open(&path).unwrap(),
+                    &mut disk,
+                    128 * MIB,
+                    expected,
+                    &|| Ok(()),
+                    &rep(),
+                )
+                .unwrap();
+                assert_eq!(r.games_adopted, library);
+                assert_eq!(r.programs, library.then_some("missing"));
+                assert_eq!((r.image_bytes, r.image_sha256), (22 * MIB, sha.clone()));
+                let mut after = vec![0u8; 12 * MIB as usize];
+                disk.seek(SeekFrom::Start(12 * MIB)).unwrap();
+                disk.read_exact(&mut after).unwrap();
+                if library {
+                    assert!(after == before);
+                } else {
+                    assert!(after[..10 * MIB as usize] == img[12 * MIB as usize..]);
+                    assert!(after[10 * MIB as usize..] == before[10 * MIB as usize..]);
+                }
+            }
+        }
+    }
+
     /// So does one the player formatted on a PC: every byte of it stays, up
     /// to the last usable sector, and the card reads back as written.
     #[test]
@@ -2332,7 +2491,7 @@ pub(crate) mod tests {
         let err = stream_image(
             &mut Cursor::new(now),
             &mut disk,
-            12 * MIB,
+            (12 * MIB, 12 * MIB),
             128 * MIB,
             Some(&checked),
             &rep(),
@@ -2350,25 +2509,38 @@ pub(crate) mod tests {
         let code = |r: Result<(u64, u64)>| crate::error::code_of(&r.unwrap_err()).0;
         let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
         let gpt = read_gpt(&mut Cursor::new(img.clone())).unwrap();
-        preflight(&gpt, 12 * MIB, 128 * MIB).unwrap();
+        preflight(&gpt, 12 * MIB, 128 * MIB, false).unwrap();
         // Not a whole number of sectors, or empty.
         assert_eq!(
-            code(preflight(&gpt, 12 * MIB + 1, 128 * MIB)),
+            code(preflight(&gpt, 12 * MIB + 1, 128 * MIB, false)),
             Code::BadInput
         );
-        assert_eq!(code(preflight(&gpt, 0, 128 * MIB)), Code::BadInput);
+        assert_eq!(code(preflight(&gpt, 0, 128 * MIB, false)), Code::BadInput);
         // An entry past the image's end (the file is cut short).
-        assert_eq!(code(preflight(&gpt, 4 * MIB, 128 * MIB)), Code::BadPackage);
+        assert_eq!(
+            code(preflight(&gpt, 4 * MIB, 128 * MIB, true)),
+            Code::BadPackage
+        );
         // The image runs into where the games drive goes (entries end at
-        // 11 MiB; the games drive starts 2 MiB later, at 13 MiB).
-        assert_eq!(code(preflight(&gpt, 15 * MIB, 128 * MIB)), Code::BadPackage);
+        // 11 MiB; the games drive starts 2 MiB later, at 13 MiB), which only
+        // one with programs behind its partitions may.
+        assert_eq!(
+            code(preflight(&gpt, 15 * MIB, 128 * MIB, false)),
+            Code::BadPackage
+        );
+        preflight(&gpt, 15 * MIB, 128 * MIB, true).unwrap();
+        // They end before the card's own backup GPT.
+        assert_eq!(
+            code(preflight(&gpt, 128 * MIB, 128 * MIB, true)),
+            Code::DriveTooSmall
+        );
         // A card smaller than the image, and one with no room for games.
         assert_eq!(
-            code(preflight(&gpt, 12 * MIB, 8 * MIB)),
+            code(preflight(&gpt, 12 * MIB, 8 * MIB, false)),
             Code::DriveTooSmall
         );
         assert_eq!(
-            code(preflight(&gpt, 12 * MIB, 64 * MIB)),
+            code(preflight(&gpt, 12 * MIB, 64 * MIB, false)),
             Code::DriveTooSmall
         );
         // A foreign GPT image, and a file that is no GPT image at all.
@@ -2380,7 +2552,10 @@ pub(crate) mod tests {
         let hcrc = crc32(&foreign[512..512 + 92]);
         foreign[512 + 16..512 + 20].copy_from_slice(&hcrc.to_le_bytes());
         let gpt = read_image_gpt(&mut Cursor::new(foreign)).unwrap();
-        assert_eq!(code(preflight(&gpt, 12 * MIB, 128 * MIB)), Code::BadPackage);
+        assert_eq!(
+            code(preflight(&gpt, 12 * MIB, 128 * MIB, false)),
+            Code::BadPackage
+        );
         let err = read_image_gpt(&mut Cursor::new(vec![0u8; MIB as usize])).unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::BadPackage);
         let mut bad_crc = img;
