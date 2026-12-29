@@ -17,7 +17,7 @@
 O ?= $(HOME)/.cache/thimsy/thimsy-update
 MEM_FLOOR_KB ?= 6000000
 LIMIT_AS ?= 3221225472
-TEST_TIMEOUT ?= 900
+TEST_TIMEOUT ?= 1800
 PYTHON ?= python3
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -32,7 +32,7 @@ ASAN_FLAGS := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-s
 LIBS := -pthread
 
 LIB_NAMES := atomic_file config json uevent watch
-CORE_NAMES := Hash Disk Gpt Record BlockMap UpdateFile Text Power Folder Card Starter Updater
+CORE_NAMES := Hash Disk Gpt Record BlockMap UpdateFile Text Power Folder Programs Card Starter Updater
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(O)/rel/main.o
@@ -83,7 +83,7 @@ $(O)/rel/thimsy-update: $(REL_OBJS)
 # The start system's program (start_main.cpp), static, with Nano's boot screen code.
 NANO ?= $(abspath $(SRC)/../../../nano)
 $(O)/rel/thimsy-start: $(SRC)/src/start_main.cpp $(NANO)/platform/linux/splash/NanoBootPack.cpp \
-		$(NANO)/platform/linux/splash/StartScreen.cpp $(CORE_NAMES:%=$(O)/rel/%.o) | guard
+		$(NANO)/platform/linux/splash/StartScreen.cpp $(patsubst %,$(O)/rel/%.o,$(filter-out Programs Updater,$(CORE_NAMES))) | guard
 	$(CC_RUN) $(CXX) $(STD) -Wall -Wextra $(REL_FLAGS) $(INC) -I$(NANO) -I$(NANO)/platform/linux $^ -static $(LIBS) -o $@
 
 $(O)/test/%: $(SRC)/tests/%.cpp $(ASAN_OBJS) | guard

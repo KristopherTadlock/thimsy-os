@@ -10,7 +10,8 @@
 // nothing of the update left. A second part cuts it twice, at every place and then soon after the next
 // start began, which is where a copy that is written in the wrong order would be the last good one; a
 // third cuts it again and again at random. The last ones cut the second of two updates, one that is chosen again
-// after a cut, and one whose files a person changes between the starts.
+// after a cut, and one whose files a person changes between the starts. Where the versions have programs on
+// the games drive, every system that is started finds its own there, and at the end no others are left.
 //
 // Whatever is cut, no write may leave the update's own places on the card: the two sectors of the record, the
 // two partition tables, the pair of boot halves and the system. The settings and the games are not among them.
@@ -55,16 +56,25 @@ class Cutter : public IoWatch {
         event();
         for (auto it = open_.begin(); it != open_.end();) it = under(it->first, path) ? open_.erase(it) : std::next(it);
         for (auto it = removed_.begin(); it != removed_.end();) it = under(it->first, path) ? removed_.erase(it) : std::next(it);
+        for (auto it = renamed_.begin(); it != renamed_.end();) it = under(it->first, path) && it->first != path ? renamed_.erase(it) : std::next(it);
     }
     void beforeRemove(const std::string& path) override {
         event();
         removed_[path] = readFile(path);
         open_.erase(path);
     }
+    void beforeRename(const std::string& from, const std::string& to) override {
+        event();
+        if (open_.count(from)) ADD_FAILURE() << from << " gets its name before it is on the card";
+        renamed_[to] = from;
+    }
 
     // The power is gone: called after everything that had files open has let go of them.
     void loseUnflushed(const std::string& card) {
         gIoWatch = nullptr;
+        for (const auto& r : renamed_) {
+            if (rnd() % 2 && access(r.first.c_str(), F_OK) == 0 && rename(r.first.c_str(), r.second.c_str()) != 0) FAIL();
+        }
         for (const auto& r : removed_) {
             if (rnd() % 2 && access(r.first.c_str(), F_OK) != 0) writeFile(r.first, r.second.data(), r.second.size());
         }
@@ -81,6 +91,7 @@ class Cutter : public IoWatch {
         }
         open_.clear();
         removed_.clear();
+        renamed_.clear();
         events = 0;
         cutAt = 0;
         gIoWatch = this;
@@ -125,6 +136,7 @@ class Cutter : public IoWatch {
 
     std::map<std::string, std::vector<Undo>> open_;
     std::map<std::string, Bytes> removed_;
+    std::map<std::string, std::string> renamed_;   // the new name, and the old one
 };
 
 struct Scenario {
@@ -132,14 +144,18 @@ struct Scenario {
     bool step;         // a step file, else a whole one
     bool backup;
     bool newWorks;     // the new system reaches the menu
+    bool programs;     // both have programs on the games drive
 };
 
 const Scenario kScenarios[] = {
-    {"a step that works", true, true, true},
-    {"a step that does not start", true, true, false},
-    {"a whole file that works", false, true, true},
-    {"a whole file that does not start", false, true, false},
-    {"a whole file without a way back", false, false, true},
+    {"a step that works", true, true, true, false},
+    {"a step that does not start", true, true, false, false},
+    {"a whole file that works", false, true, true, false},
+    {"a whole file that does not start", false, true, false, false},
+    {"a whole file without a way back", false, false, true, false},
+    {"a step with programs that works", true, true, true, true},
+    {"a step with programs that does not start", true, true, false, true},
+    {"a whole file with programs without a way back", false, false, true, true},
 };
 
 class PowerCuts : public testing::Test {
@@ -175,6 +191,8 @@ class PowerCuts : public testing::Test {
                     ADD_FAILURE() << (kind == Boot::Trial ? "a trial" : "a normal") << " start with no whole system";
                     return -1;
                 }
+                d.runningList(v ? new_ : old_);
+                hasItsPrograms(d, v);
                 if (kind == Boot::Trial) {
                     if (v != 1) ADD_FAILURE() << "a trial of the old system";
                     if (s.newWorks && !commit(d.opt).ok) ADD_FAILURE() << "commit";
@@ -205,7 +223,7 @@ class PowerCuts : public testing::Test {
                     if (!again.ok) ADD_FAILURE() << "apply again: " << again.reason << " " << again.detail;
                     continue;
                 }
-                if (!d.clean()) {
+                if (!d.clean() || d.programFiles() != programsOf(v)) {
                     ADD_FAILURE() << "something of the update is left";
                     return -1;
                 }
@@ -216,6 +234,20 @@ class PowerCuts : public testing::Test {
         }
         ADD_FAILURE() << "it never stands still";
         return -1;
+    }
+
+    // The files a version has on the drive: the player had removed "gone" before the update.
+    std::set<std::string> programsOf(int v) const {
+        std::set<std::string> out;
+        for (const Prog& p : (v ? new_ : old_).programs) {
+            if (p.id != "gone") out.insert(p.path());
+        }
+        return out;
+    }
+    void hasItsPrograms(const Device& d, int v) {
+        for (const Prog& p : (v ? new_ : old_).programs) {
+            if (d.hasProgram(p) != (p.id != "gone")) ADD_FAILURE() << (v ? "the new" : "the old") << " system and " << p.id;
+        }
     }
 
     // What a person or a game does to the two files; both versions' whole files lie on the drive.
@@ -233,7 +265,12 @@ class PowerCuts : public testing::Test {
 
     // One update with the power cut at event `at` (0: not at all). The events there were.
     int once(const Scenario& s, int at, uint32_t seed, int again, std::set<std::string>* ends) {
+        old_.programs = s.programs ? oldPrograms_ : std::vector<Prog>();
+        new_.programs = s.programs ? newPrograms_ : std::vector<Prog>();
         Device d(before_ ? *before_ : old_);
+        for (const Prog& p : old_.programs) {
+            if (p.id == "gone") unlink(d.program(p).c_str());
+        }
         if (before_) {   // an update that nothing cuts, so that this one goes back into the first half
             updated(d);
         }
@@ -261,8 +298,10 @@ class PowerCuts : public testing::Test {
                 if (kind == Boot::Start) {
                     EXPECT_TRUE(startSystem(d.startOptions()).what == StartEnd::Restart);
                 } else if (kind == Boot::Trial) {
+                    d.runningList(new_);
                     EXPECT_TRUE(!s.newWorks || commit(d.opt).ok);
                 } else {
+                    d.runningList(d.runs(kind, {&old_, &new_}) == 1 ? new_ : old_);
                     EXPECT_TRUE(settle(d.opt).ok);
                     break;
                 }
@@ -293,6 +332,11 @@ class PowerCuts : public testing::Test {
     }
 
     Version old_, new_;
+    // One that stays, one that changes, one removed by the player, and one that only one of them has.
+    const std::vector<Prog> oldPrograms_ = {{"stays", "stays", pattern(5000, 50), ""}, {"core-one", "retroarch/cores", pattern(9000, 51), "retroarch"},
+                                            {"gone", "gone", pattern(700, 52), ""}, {"dropped", "dropped", pattern(3000, 53), ""}};
+    const std::vector<Prog> newPrograms_ = {{"stays", "stays", pattern(5000, 50), ""}, {"core-one", "retroarch/cores", pattern(8000, 61), "retroarch"},
+                                            {"gone", "gone", pattern(800, 62), ""}, {"added", "added", pattern(2000, 63), ""}};
     std::string result_, file_;
     const Version* before_ = nullptr;   // installed first; old_ is the update of it
     int applies_ = 0;                   // how often the update is chosen again after a cut
@@ -370,7 +414,7 @@ TEST_F(PowerCuts, AgainAndAgainAtRandom) {
     for (int i = 0; i < (everything() ? 1000 : 250); i++) {
         const Scenario& s = kScenarios[(size_t)i % (sizeof kScenarios / sizeof *kScenarios)];
         SCOPED_TRACE(std::string(s.name) + ", run " + std::to_string(i));
-        once(s, 1 + (int)(rnd() % 90), rnd(), 6, nullptr);
+        once(s, 1 + (int)(rnd() % (s.programs ? 130 : 90)), rnd(), 6, nullptr);
         if (HasFailure()) return;
     }
 }
@@ -397,7 +441,7 @@ TEST_F(PowerCuts, WhenItIsChosenAgainAfterACut) {
         const Scenario& s = kScenarios[(size_t)i % (sizeof kScenarios / sizeof *kScenarios)];
         SCOPED_TRACE(std::string(s.name) + ", run " + std::to_string(i));
         applies_ = 3;
-        once(s, 1 + (int)(rnd() % 90), rnd(), 3, nullptr);
+        once(s, 1 + (int)(rnd() % (s.programs ? 130 : 90)), rnd(), 3, nullptr);
         if (HasFailure()) return;
     }
 }
@@ -410,7 +454,7 @@ TEST_F(PowerCuts, WhileThePlayerChangesTheFiles) {
         const Scenario& s = kScenarios[(size_t)i % (sizeof kScenarios / sizeof *kScenarios)];
         SCOPED_TRACE(std::string(s.name) + ", run " + std::to_string(i));
         changes_ = 1 + (int)(rnd() % 3);
-        once(s, 30 + (int)(rnd() % 60), rnd(), 4, nullptr);
+        once(s, 30 + (int)(rnd() % (s.programs ? 100 : 60)), rnd(), 4, nullptr);
         if (HasFailure()) return;
     }
 }

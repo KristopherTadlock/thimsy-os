@@ -7,6 +7,7 @@
 //   thimsy-update apply FILE     prepare it on the games drive: the next start installs it
 //   thimsy-update commit         on a start on trial that has proved itself: keep the new system
 //   thimsy-update settle         at Nano's first frame on any other start: say how an update ended, tidy up
+//   thimsy-update programs FILE GROUP   get the programs of a group ("*": all) back from an update file
 //   thimsy-update status         the card's halves and the record, as key=value lines
 //   thimsy-update blank CARD     put a record that says "no update" twice on a card image (the image build)
 //   thimsy-update rebuild FILE OLD OUT   write the system the file gives, over the system in OLD, to OUT
@@ -22,7 +23,8 @@
 // The keys it writes (linux/docs/session.md, "Shared runtime keys"): sys.thimsy.update.state
 // ("checking", "writing", "verifying", "ready", "committing", "failed:<reason>"),
 // sys.thimsy.update.progress (0 to 100, written when the percentage changes) and, after commit or
-// settle, sys.thimsy.update.result ("installed:", "rolled-back:" or "not-installed:<version>"). The session's
+// settle, sys.thimsy.update.result ("installed:", "rolled-back:" or "not-installed:<version>"). "programs" writes
+// sys.thimsy.programs.state alone ("copying:<percent>", "done", "failed:<reason>"). The session's
 // Update module starts it (thimsy-session's src/modules/Update.cpp); a person can run it too.
 //
 // Exit status: 0 done (or nothing to do), 1 the step failed (the reason is in the state key and on
@@ -52,12 +54,13 @@ namespace {
 constexpr const char* kStateKey = "sys.thimsy.update.state";
 constexpr const char* kProgressKey = "sys.thimsy.update.progress";
 constexpr const char* kResultKey = "sys.thimsy.update.result";
+constexpr const char* kProgramsKey = "sys.thimsy.programs.state";
 constexpr int kFilesLeft = 3;   // an exit status; the session's Update module has it too
 
 int usage() {
     fprintf(stderr,
             "usage: thimsy-update {check FILE | apply FILE | commit | settle | status | blank CARD |\n"
-            "       rebuild FILE OLD OUT}\n"
+            "       programs FILE GROUP | rebuild FILE OLD OUT}\n"
             "       [--without-backup] [--disk PATH] [--games DIR] [--root DIR] [--device ID] [--family NAME]\n"
             "       [--version V] [--no-store]\n");
     return 2;
@@ -102,12 +105,17 @@ int main(int argc, char** argv) {
     if (argc < 2) return usage();
     const std::string cmd = argv[1];
     if (cmd == "rebuild") return argc == 5 ? rebuild(argv[2], argv[3], argv[4]) : usage();
-    std::string file;
+    std::string file, group;
     int i = 2;
     if (cmd == "check" || cmd == "apply" || cmd == "blank") {
         if (argc < 3 || argv[2][0] == '-') return usage();
         file = argv[2];
         i = 3;
+    } else if (cmd == "programs") {
+        if (argc < 4 || argv[2][0] == '-') return usage();
+        file = argv[2];
+        group = argv[3];
+        i = 4;
     } else if (cmd != "commit" && cmd != "settle" && cmd != "status") {
         return usage();
     }
@@ -171,8 +179,13 @@ int main(int argc, char** argv) {
     }
     o.log = [](const std::string& line) { fprintf(stderr, "thimsy-update: %s\n", line.c_str()); };
     ConfigStore* st = store.get();
-    o.progress = [st](const std::string& state, int pct) {
+    const bool programs = cmd == "programs";
+    o.progress = [st, programs](const std::string& state, int pct) {
         if (!st) return;
+        if (programs) {
+            st->set(kProgramsKey, state + ":" + std::to_string(pct));
+            return;
+        }
         st->set(kStateKey, state);
         st->set(kProgressKey, std::to_string(pct));
     };
@@ -186,6 +199,9 @@ int main(int argc, char** argv) {
         out = check(o, file, true);
     } else if (cmd == "apply") {
         out = thimsy::update::apply(o, file);
+    } else if (programs) {
+        out = getPrograms(o, file, group);
+        if (st) st->set(kProgramsKey, fit(out.ok ? "done" : "failed:" + out.reason));
     } else if (cmd == "commit") {
         out = commit(o);
     } else {

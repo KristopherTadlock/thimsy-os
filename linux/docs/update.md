@@ -7,6 +7,10 @@ drive and restarts; a small **start system** in the boot image then writes the n
 one, and the device starts it. The old system waits as one compressed file on the games drive until the
 new one has shown the menu and has kept running. If it does not, the start system puts the old one back.
 
+The emulators and the other large programs are files in `Linux/opt` on the games drive
+([programs.md](programs.md)). An update puts the changed ones beside the old ones before the restart, and
+what is not in use any more goes once the update is kept or was taken back ("The programs").
+
 An update of the earlier form (two whole systems on the card) has been installed on the RG ARC-D. This
 form has run on image files and in QEMU ("Tests"), on no device yet.
 
@@ -19,7 +23,7 @@ The online check stays off, as on Android (OA-16; Nano's `kOnlineOtaEnabled` is 
 | Nano's System Update | `nano/NanoMenuOta.cpp` (shared), the Updater seam `nano/platform/seams/Updater.h`, Linux's half `nano/platform/linux/Updater.cpp` | Browse, confirm, the Preparing screen, the question when there is no room for the old system, the restart, the notice afterwards. |
 | Control key | `nano/platform/linux/controlkeys.d/ota.inc` | `sys.gammaos.ota.prestage=1`, Android's flasher trigger, becomes thimsy-session's `update` request. |
 | The session's Update module | `linux/src/thimsy-session/src/modules/Update.{h,cpp}` | Runs `thimsy-update apply`, dozes instead of sleeping meanwhile, and at the menu `settle` or, on a trial, `commit` (`linux/docs/session.md`, "Update"). |
-| `thimsy-update` (MIT) | `linux/src/thimsy-update/`, `/usr/libexec/thimsy/thimsy-update` | Checks the file, saves the old system, prepares the new one, writes the new boot half, the GPT entry and the record. |
+| `thimsy-update` (MIT) | `linux/src/thimsy-update/`, `/usr/libexec/thimsy/thimsy-update` | Checks the file, saves the old system, prepares the new one, copies the new programs, writes the new boot half, the GPT entry and the record. Gets removed programs back (`programs`). |
 | `thimsy-start` (MIT) | the same source, `src/start_main.cpp` and `src/Starter.cpp`; `/init` of the start system | Writes the new system, or puts the old one back. |
 | The boot script | `linux/board/rk3566/uboot/boot.cmd` | Reads the record, counts the tries, starts what is due. |
 | The update files | `linux/src/thimsy-update/tools/mkupdate.py`, run by `post-image.d/50-update-file.sh`; `linux/tools/release_update.py` | One whole file per device from the build; the step file from the release before. |
@@ -39,7 +43,8 @@ The online check stays off, as on Android (OA-16; Nano's `kOnlineOtaEnabled` is 
 - The **record** (below), two sectors in front of `uboot`.
 - On the games drive, while an update is on its way: `Linux/var/update/system.new` (what the new system
   is made of) and `system.bak` (the old system, whole; it is compressed as it is on the card). Both are
-  gone once the update is over. The folder is an ordinary one: a user may delete it, and the steps below
+  gone once the update is over. With programs there is `programs.folders` too, which says where the files
+  of both versions lie. The folder is an ordinary one: a user may delete it, and the steps below
   say what happens then.
 
 A card says which layout it has in `/usr/share/thimsy/card-layout` (`layout=rk3566-1`) of its system, and
@@ -63,12 +68,13 @@ release layout). A target that is published cannot use it: `10-erofs.sh` stops t
      the one release it starts from. When it starts from a later one, other step files beside it that lead
      there are used too, as is a whole file;
    - needs a battery of 30 % or a charger, a games drive it can write, and room there: for `system.new`,
-     `system.bak` and 16 MiB. When there is room for the new system alone and the file is a whole one, it
+     `system.bak`, the programs it will copy and 16 MiB. When there is room for all but `system.bak` and the file is a whole one, it
      stops with `nobackup`; Nano says that there will be no way back and asks. Yes runs it again with
      `--without-backup`;
    - copies the running system from the card to `system.bak` and hashes it on the way, so what is saved is
      what the manifest calls the old system;
    - writes `system.new`: the block map and the blocks the old system does not have;
+   - copies the new programs beside the old ones ("The programs");
    - puts the new boot image into the free boot half and reads all three back from the card;
    - names that half in entry 8 (both GPT copies) and writes the record: `ready`.
    `sys.thimsy.update.state` says `checking`, `writing`, `verifying`, then `ready`; `.progress` is one
@@ -84,10 +90,10 @@ release layout). A target that is published cannot use it: `10-erofs.sh` stops t
    late drivers have finished, and 10 more seconds have passed in which Nano has not crashed. A crash of
    Nano (a fatal signal, with no game running) starts the wait again; the third one restarts the device,
    which costs a try. A power-off from the menu once the services are ready counts as well. `thimsy-update
-   commit` makes the new boot half the card's (entry 2 moves onto it, entry 8 goes), clears the record and
-   deletes the two files, and `sys.thimsy.update.result=installed:<version>`.
-8. **Settle.** At the menu of any other start `thimsy-update settle` ends what is over: the files, entry
-   8, the record, a second record or table that differs. After a roll-back the result is
+   commit` makes the new boot half the card's (entry 2 moves onto it, entry 8 goes), clears the record,
+   deletes the update's files and the programs that only the old system had, and `sys.thimsy.update.result=installed:<version>`.
+8. **Settle.** At the menu of any other start `thimsy-update settle` ends what is over: the files, the
+   programs the running system's list does not name, entry 8, the record, a second record or table that differs. After a roll-back the result is
    `rolled-back:<version>`; when the start system found the files changed before it had written anything,
    `not-installed:<version>`; when its three starts went by before it wrote anything (it never came up, or
    the power went each time), `not-installed:` with no version. The update can be started again then.
@@ -103,6 +109,30 @@ release layout). A target that is published cannot use it: `10-erofs.sh` stops t
 
 **An update leaves the settings alone.** The data partition is not touched, so an old system that comes
 back finds what the new one may have changed there.
+
+## The programs
+
+A release's system has a list of its programs, and its update files carry the same list and programs
+([programs.md](programs.md), 6). For each program of the new list `apply` looks at the games drive:
+
+1. The new file is there with its size: nothing to do. Most programs do not change between two releases.
+2. The running system has this program too and its file is not there: the player removed it. It stays away.
+3. Otherwise it is copied from the update file, or from whichever of the steps used has it. When none has
+   it, it is left out, and Settings > Programs shows it as not installed. That stops no update.
+
+A copy is written as `<file>.part`, compared with the list, flushed, read back and then renamed. The old
+version's file stays, so both systems start their own programs until the update is over; then `commit` or
+`settle` deletes what the running system's list does not name. Only files with a program's name in the
+folders the lists use are ever deleted. A failure while preparing deletes the new ones again. The start
+system does nothing with programs, and the last way out brings none.
+
+**Getting programs back.** `thimsy-update programs <file> <group|*>` copies the running system's programs
+that are missing, or whose bytes are not the list's, from an update file for this device. It needs no restart
+and tells `sys.thimsy.programs.state` how it goes. A whole file has every program of its release; a step only
+those that changed.
+
+A system without a list, as in `rk3566-test1g`, has its programs in itself. Nothing of this happens then,
+and no file of the games drive's `Linux/opt` is touched.
 
 ## The start system
 
@@ -140,7 +170,7 @@ Every write that something depends on is flushed and read back before the next s
 
 | The power goes while | At the next start |
 |---|---|
-| the update is prepared | the old system starts; settle deletes the rest |
+| the update is prepared, programs included | the old system starts with its own programs; settle deletes the rest |
 | the start system checks the files | it begins again |
 | it writes the new system | it writes it again from the beginning: from `system.new` and `system.bak`, never from the half-written entry |
 | the new system is on trial | a try is used up |
@@ -180,13 +210,15 @@ with an older loader then refuse it. An update never replaces U-Boot: nothing co
 
 ## The update file
 
-A POSIX ustar archive (`tools/mkupdate.py`): `manifest`, `root.map`, `boot.img`, `root.blocks`. The times
+A POSIX ustar archive (`tools/mkupdate.py`): `manifest`, `programs.json`, `root.map`, `boot.img`,
+`root.blocks`, `programs/<folder>/<file>`; those of the programs only when the system has a list. The times
 are `SOURCE_DATE_EPOCH`, so a rebuild gives the same bytes. There are two kinds:
 
 - **a step**, `thimsy-linux-<from>-to-<to>-<device>.update.tar`: the 4 KiB blocks of the new system that
-  are nowhere in the old one, and `boot.img` only when it changed;
-- **a whole file**, `thimsy-linux-<version>-full-<device>.update.tar`: every block, so it installs from any
-  version of the layout.
+  are nowhere in the old one, `boot.img` only when it changed, and the programs the old release's list does
+  not have;
+- **a whole file**, `thimsy-linux-<version>-full-<device>.update.tar`: every block and every program, so it
+  installs from any version of the layout.
 
 `root.map` lists runs of blocks, each from the old system or from `root.blocks` (`src/BlockMap.h`).
 
@@ -197,7 +229,8 @@ are `SOURCE_DATE_EPOCH`, so a rebuild gives the same bytes. There are two kinds:
 | `layout` | the card layout it is for |
 | `device`, `family`, `version` | as `ro.thimsy.*` |
 | `release`, `commit` | optional, what System Information shows once it is installed |
-| `needs` | words for what the updater must know to install it. None is known yet, so any word is refused. `programs` is kept for the programs' own files (CU-ONE-COPY-9) |
+| `needs` | words for what the updater must know to install it. `programs` is known; any other is refused |
+| `programs.size`, `programs.sha256` | with `needs=programs`: the member `programs.json`, byte for byte the new system's `/usr/share/thimsy/programs.json` |
 | `loader` | optional: the lowest `thimsy.loader` it runs with |
 | `signature` | `none`. The slot the security audit fills (TODO.md, "signed updates"); any other value is refused. Until then the hashes prove that the file is whole, not who made it: only the user can start an update (ROOT-ORDERS-1), but a game may have changed a file on the games drive |
 | `from.version`, `from.root.size`, `from.root.sha256` | a step's: the system it starts from |
@@ -219,7 +252,12 @@ linux/tools/release_update.py record <this one's>      # once it is published; c
 
 `make` checks the old file against `linux/releases/<device>.json`, writes the step, puts the new system
 together from the old one and the step and compares the two. When more than half of the system changed it
-makes none, and the release has the whole file alone.
+makes none, and the release has the whole file alone. It prints the programs the step carries, with their
+sizes. When every program changed it stops, since that is what a build does whose date or commit gets into
+the programs; `--all-programs-changed` says that it is meant.
+
+The build makes the whole file from `cards/.programs/` (`50-update-file.sh`, `mkupdate.py whole --programs`).
+`mkupdate.py read <file> --root <the new system's files>` checks that the list in the file is the system's.
 
 How the system is packed decides what a step costs. Measured on development images without their
 programs, two versions some weeks apart, on a PC; an RK3566 was not timed:
@@ -242,13 +280,13 @@ layout only), so that updates have room to grow.
 | Reason | When |
 |---|---|
 | `nofile`, `format` | the file cannot be opened, or is no update file; the Update module also refuses with `nofile` a path that is not an update file under `/storage` |
-| `damaged` | the archive is cut short, or a part does not match its SHA-256 |
+| `damaged` | the archive is cut short, or a part or a program does not match its SHA-256 |
 | `device`, `family` | it is for another device |
 | `signature`, `needs` | it asks for something this updater does not know |
 | `layout` | the file or the card has another layout, or the system would not fit |
 | `loader` | the card's U-Boot is older than the update needs |
 | `start:<version>` | a step that starts from another version than the one running, with no way there |
-| `space:<MB>:<MB>` | the games drive is too full: what is needed, and how much is missing |
+| `space:<MB>:<MB>` | the games drive is too full: what is needed, programs included, and how much is missing |
 | `nobackup` | room for the new system and not for the old one: a question, not a refusal |
 | `nodrive` | the games drive is not there, not writable, or `Linux/var/update` cannot be made |
 | `battery` | under 30 % and no charger |
@@ -280,12 +318,13 @@ Each is a guess marked in the code or a number nobody has measured (TODO.md has 
 ## Tests
 
 - `linux/src/thimsy-update/tests/powercut_test.cpp`: the real `thimsy-update` and start system on an image
-  file that forgets what was not flushed. It cuts the power at every write and every flush of five updates:
-  a step that works, one whose system does not start, the same with a whole file, and one without a way
-  back; then twice and three times in a row, and at random; in the second of two updates, with the update
+  file that forgets what was not flushed. It cuts the power at every write, every flush and every rename of
+  eight updates: a step that works, one whose system does not start, the same with a whole file, one without
+  a way back, and three with programs, of which one stays, one changes, one was removed by the player, one
+  left the list and one is new; then twice and three times in a row, and at random; in the second of two updates, with the update
   chosen again after a cut, and with its files changed between the starts. The games drive is there at the
-  menu, a moment later or not in that start. Every run has to end with a system that starts and nothing left
-  over, and no write may fall outside the update's own places on the card. `make check` does about a third of the combinations;
+  menu, a moment later or not in that start. Every run has to end with a system that starts, exactly its
+  programs and nothing left over, and no write may fall outside the update's own places on the card. `make check` does about a third of the combinations;
   `THIMSY_POWERCUT_ALL=1` does all (run it after a change to `src/`).
 - `linux/tests/test_update_model.py`: a small model of the record, the table and the system, searched
   completely: no order of cuts ends in a card that does not start. It fails for the orders of writing
@@ -297,10 +336,12 @@ Each is a guess marked in the code or a number nobody has measured (TODO.md has 
   and a broken partition table. It starts the same and writes the same bytes as the line above assumes. Not
   part of a normal test run, as that U-Boot has to be built first; it passed with 2026.10 on 2026-12-29.
 - `linux/src/thimsy-update/tests/updater_test.cpp`: each refusal, each way through, the files the real
-  `mkupdate.py` wrote; `test_mkupdate.py`: the archive. `make -C linux/src/thimsy-update check`.
+  `mkupdate.py` wrote; with programs, each case of "The programs", several steps at once, a drive that is too
+  full or fills up meanwhile, and getting them back. `test_mkupdate.py`: the archive. `make -C linux/src/thimsy-update check`.
 - `linux/tests/qemu/test_qemu_update.py` (`THIMSY_QEMU_UPDATE=1`): the real programs under a real kernel
   on a small card with `boot.cmd` between the starts: a step and a whole file, a system that panics at
-  each start and the way back, the last way out, and the power cut at random moments.
+  each start and the way back, the last way out, and the power cut at random moments. The systems have
+  programs on a real exFAT, and after every update exactly the running system's have to be there.
 - `linux/src/thimsy-session/tests/update_test.cpp` and the E2E's `SystemUpdate` case: the module.
 - `nano/platform/linux/tests/updater_test.cpp`: Nano's Linux half; `bootpack_test.cpp`: the start
   screen; `linux/tests/test_boot_screen.py`: its texts in every language.

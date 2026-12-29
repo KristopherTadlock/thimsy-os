@@ -5,14 +5,18 @@
 
   mkupdate.py whole --device ID --family NAME --layout NAME --version V [--release TEXT] [--commit SHA]
               [--loader N] --boot boot.img --root rootfs.erofs [--max-boot BYTES] [--max-root BYTES]
-              -o OUT.update.tar
+              [--programs DIR] -o OUT.update.tar
   mkupdate.py step --from OLD-full.update.tar --to NEW-full.update.tar -o OUT.update.tar
-  mkupdate.py read FILE        print the manifest of an update file and check all of it
+  mkupdate.py read FILE [--root TREE]
+                               print the manifest of an update file and check all of it; with the new
+                               system's files in TREE, also that its list of programs is the file's
   mkupdate.py name FILE        the name the file should have
 
 A POSIX ustar archive: "manifest" (key=value lines), root.map, boot.img and root.blocks. A whole file
 holds the whole system; a step the 4 KiB blocks of the new system that are nowhere in the old one, and
-boot.img only when it changed. Deterministic: the members' times are SOURCE_DATE_EPOCH (else 0), owner
+boot.img only when it changed. With --programs (program_pack.py's folder: programs.json and opt/) it has
+the list of the system's programs and their files as well (linux/docs/programs.md, 6.1), a step only those
+that the old release's list does not have. Deterministic: the members' times are SOURCE_DATE_EPOCH (else 0), owner
 0, mode 0644, so a rebuild gives the same bytes. Each image is checked against its entry's size (--max-*,
 from genimage.cfg) so a file that would not fit is never published. thimsy-update (src/UpdateFile.cpp)
 reads the same format.
@@ -24,19 +28,25 @@ from __future__ import annotations
 import argparse
 import hashlib
 import io
+import json
 import os
 import re
 import struct
 import sys
 import tarfile
-from typing import BinaryIO, Dict, List, Optional, Tuple
+from typing import Any, BinaryIO, Callable, Dict, List, Optional, Tuple
 
 FORMAT = 2
 BLOCK = 4096
 OWN = 0x80000000
 CHUNK = 1 << 20
 MEMBERS = ("manifest", "root.map", "boot.img", "root.blocks")
+LIST = "programs.json"
+PROGRAMS = "programs/"
+SYSTEM_LIST = "usr/share/thimsy/programs.json"
 ID_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+PROGRAM_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,47}$")
+FOLDER_RE = re.compile(r"^[a-z0-9_-]{1,48}(/[a-z0-9_-]{1,48})?$")
 Run = Tuple[int, int, bool]      # first block, how many, the update's own
 
 
@@ -65,6 +75,27 @@ def parse_manifest(text: str) -> Dict[str, str]:
             raise ValueError("manifest key %s twice" % k)
         kv[k] = v.strip()
     return kv
+
+
+def parse_list(data: bytes) -> Dict[str, Dict[str, Any]]:
+    """The programs of a system's list, by their path below Linux/opt. What it refuses, thimsy-update does."""
+    try:
+        v = json.loads(data.decode("utf-8"))
+    except ValueError as e:
+        raise ValueError("the list of programs: %s" % e)
+    if not isinstance(v, dict) or v.get("format") != 1 or not isinstance(v.get("programs"), list):
+        raise ValueError("the list of programs has another format")
+    out: Dict[str, Dict[str, Any]] = {}
+    ids = set()
+    for p in v["programs"]:
+        pid, sha, size = str(p.get("id")), str(p.get("sha256")), p.get("size")
+        if not PROGRAM_ID_RE.match(pid) or not PROGRAM_ID_RE.match(str(p.get("group"))) or pid in ids or \
+                not FOLDER_RE.match(str(p.get("folder"))) or not re.match("^[0-9a-f]{64}$", sha) or \
+                type(size) is not int or size <= 0 or p.get("file") != "%s-%s.img" % (pid, sha[:12]):
+            raise ValueError("the list of programs: entry %s" % pid)
+        ids.add(pid)
+        out["%s/%s" % (p["folder"], p["file"])] = p
+    return out
 
 
 def encode_map(runs: List[Run]) -> bytes:
@@ -152,8 +183,11 @@ class Blocks(io.RawIOBase):
         return len(got)
 
 
+Files = List[Tuple[str, int, Callable[[], BinaryIO]]]     # name below Linux/opt, size, how to open it
+
+
 def write(out: str, fields: List[Tuple[str, object]], runs: List[Run], boot: Optional[BinaryIO],
-          boot_size: int, blocks: BinaryIO, blocks_count: int) -> str:
+          boot_size: int, blocks: BinaryIO, blocks_count: int, listed: bytes = b"", programs: Files = []) -> str:
     packed = encode_map(runs)
     blocks.seek(0) if blocks.seekable() else None
     tmp = out + ".tmp"
@@ -162,6 +196,9 @@ def write(out: str, fields: List[Tuple[str, object]], runs: List[Run], boot: Opt
     if size != blocks_count * BLOCK:
         raise ValueError("the blocks have %d bytes, not %d" % (size, blocks_count * BLOCK))
     fields = fields + [("root.map.sha256", hashlib.sha256(packed).hexdigest()), ("root.blocks.sha256", digest)]
+    if listed:
+        fields += [("needs", "programs"), ("programs.size", len(listed)),
+                   ("programs.sha256", hashlib.sha256(listed).hexdigest())]
     lines = ["# Thimsy Linux update file (linux/docs/update.md)", "format=%d" % FORMAT]
     lines += ["%s=%s" % (k, v) for k, v in fields if v not in ("", None)]
     for line in lines:
@@ -171,12 +208,17 @@ def write(out: str, fields: List[Tuple[str, object]], runs: List[Run], boot: Opt
     try:
         with tarfile.open(tmp, "w", format=tarfile.USTAR_FORMAT) as tar:
             tar.addfile(_info("manifest", len(text)), io.BytesIO(text))
+            if listed:
+                tar.addfile(_info(LIST, len(listed)), io.BytesIO(listed))
             tar.addfile(_info("root.map", len(packed)), io.BytesIO(packed))
             if boot is not None:
                 boot.seek(0)
                 tar.addfile(_info("boot.img", boot_size), boot)
             blocks.seek(0)
             tar.addfile(_info("root.blocks", size), blocks)
+            for name, length, opened in programs:
+                with opened() as f:
+                    tar.addfile(_info(PROGRAMS + name, length), f)
         os.replace(tmp, out)
     finally:
         if os.path.exists(tmp):
@@ -202,13 +244,28 @@ class _Own(io.BufferedReader):
         return 0
 
 
+def packed_programs(folder: str) -> Tuple[bytes, Files]:
+    """The list and the files program_pack.py left in a folder, each held against the list."""
+    with open(os.path.join(folder, LIST), "rb") as f:
+        listed = f.read()
+    files: Files = []
+    for name, p in parse_list(listed).items():
+        path = os.path.join(folder, "opt", *name.split("/"))
+        with open(path, "rb") as f:
+            if sha256_stream(f) != (p["sha256"], p["size"]):
+                raise ValueError("%s is not what the list of programs names" % path)
+        files.append((name, p["size"], lambda path=path: open(path, "rb")))   # type: ignore[misc]
+    return listed, files
+
+
 def write_whole(out: str, fields: Dict[str, object], boot: str, root: str, max_boot: Optional[int] = None,
-                max_root: Optional[int] = None) -> str:
+                max_root: Optional[int] = None, programs: Optional[str] = None) -> str:
     for key in ("device", "family", "layout"):
         if not ID_RE.match(str(fields.get(key) or "")):
             raise ValueError("--%s %r is not an id" % (key, fields.get(key)))
     if not fields.get("version"):
         raise ValueError("--version is required")
+    listed, files = packed_programs(programs) if programs else (b"", [])
     with open(boot, "rb") as b, open(root, "rb") as r:
         boot_sha, boot_size = sha256_stream(b)
         root_sha, root_size = sha256_stream(r)
@@ -225,7 +282,7 @@ def write_whole(out: str, fields: Dict[str, object], boot: str, root: str, max_b
         lines += [("signature", "none"), ("root.size", root_size), ("root.sha256", root_sha),
                   ("boot.size", boot_size), ("boot.sha256", boot_sha)]
         r.seek(0)
-        return write(out, lines, [(0, n, True)], b, boot_size, r, n)
+        return write(out, lines, [(0, n, True)], b, boot_size, r, n, listed, files)
 
 
 def _open(path: str, want_whole: bool) -> Tuple[tarfile.TarFile, Dict[str, str], Dict[str, tarfile.TarInfo]]:
@@ -239,6 +296,21 @@ def _open(path: str, want_whole: bool) -> Tuple[tarfile.TarFile, Dict[str, str],
     if kv.get("format") != str(FORMAT) or (want_whole and kv.get("kind") != "whole"):
         raise ValueError("%s is not a whole update file of format %d" % (path, FORMAT))
     return tar, kv, {m.name: m for m in members}
+
+
+def list_of(tar: tarfile.TarFile, members: Dict[str, tarfile.TarInfo]) -> bytes:
+    """An update file's list of programs, b"" when its system has none."""
+    if LIST not in members:
+        return b""
+    f = tar.extractfile(members[LIST])
+    assert f is not None
+    return f.read()
+
+
+def new_programs(old: bytes, new: bytes) -> List[str]:
+    """The files a step carries: those the old release's list does not have."""
+    had = parse_list(old) if old else {}
+    return [name for name in (parse_list(new) if new else {}) if name not in had]
 
 
 def write_step(out: str, old: str, new: str) -> Tuple[str, int, int]:
@@ -261,7 +333,10 @@ def write_step(out: str, old: str, new: str) -> Tuple[str, int, int]:
         lines += [(k, bkv[k]) for k in ("root.size", "root.sha256", "boot.size", "boot.sha256")]
         boot = None if same_boot else b.extractfile(bm["boot.img"])
         blocks = _Own(broot, own)
-        text = write(out, lines, runs, boot, int(bkv["boot.size"]), blocks, len(own))
+        listed = list_of(b, bm)
+        files: Files = [(name, bm[PROGRAMS + name].size, lambda name=name: b.extractfile(bm[PROGRAMS + name]))   # type: ignore[misc]
+                        for name in new_programs(list_of(a, am), listed)]
+        text = write(out, lines, runs, boot, int(bkv["boot.size"]), blocks, len(own), listed, files)
         return text, len(own), int(bkv["root.size"]) // BLOCK
 
 
@@ -299,7 +374,39 @@ def file_name(kv: Dict[str, str]) -> str:
     return "thimsy-linux-%s-to-%s-%s.update.tar" % (kv["from.version"], kv["version"], kv["device"])
 
 
-def read(path: str) -> Tuple[Dict[str, str], List[str]]:
+def _program_problems(tar: tarfile.TarFile, kv: Dict[str, str], members: Dict[str, tarfile.TarInfo],
+                      tree: Optional[str]) -> List[str]:
+    listed = list_of(tar, members)
+    if ("programs" in kv.get("needs", "").split()) != bool(listed):
+        return ["the manifest and the file do not agree on whether there are programs"]
+    problems: List[str] = []
+    if tree is not None:
+        path = os.path.join(tree, *SYSTEM_LIST.split("/"))
+        with_system = b""
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                with_system = f.read()
+        if with_system != listed:
+            problems.append("the list of programs is not the new system's")
+    if (kv.get("programs.sha256", ""), kv.get("programs.size", "0")) != \
+            ((hashlib.sha256(listed).hexdigest(), str(len(listed))) if listed else ("", "0")):
+        problems.append("%s does not match its SHA-256" % LIST)
+    try:
+        want = parse_list(listed) if listed else {}
+    except ValueError as e:
+        return problems + [str(e)]
+    have = {n[len(PROGRAMS):]: m for n, m in members.items() if n.startswith(PROGRAMS)}
+    for name, m in have.items():
+        f = tar.extractfile(m)
+        assert f is not None
+        if name not in want or sha256_stream(f) != (want[name]["sha256"], want[name]["size"]):
+            problems.append("%s is not what the list of programs names" % (PROGRAMS + name))
+    if kv.get("kind") == "whole":
+        problems += ["no member %s" % (PROGRAMS + name) for name in want if name not in have]
+    return problems
+
+
+def read(path: str, tree: Optional[str] = None) -> Tuple[Dict[str, str], List[str]]:
     """The manifest and the problems found (an empty list: the file is whole)."""
     problems: List[str] = []
     try:
@@ -330,6 +437,7 @@ def read(path: str) -> Tuple[Dict[str, str], List[str]]:
                 problems.append("the block map does not cover the system once")
             if any(first + n > (own if is_own else old) for first, n, is_own in runs):
                 problems.append("a run of the block map lies outside")
+        problems += _program_problems(tar, kv, members, tree)
     return kv, problems
 
 
@@ -343,24 +451,27 @@ def main(argv: Optional[List[str]] = None) -> int:
         w.add_argument("--" + name, default="")
     w.add_argument("--max-boot", type=int)
     w.add_argument("--max-root", type=int)
+    w.add_argument("--programs", help="the folder with programs.json and opt/")
     w.add_argument("-o", "--out", required=True)
     s = sub.add_parser("step")
     s.add_argument("--from", dest="old", required=True)
     s.add_argument("--to", dest="new", required=True)
     s.add_argument("-o", "--out", required=True)
     for name in ("read", "name"):
-        sub.add_parser(name).add_argument("file")
+        r = sub.add_parser(name)
+        r.add_argument("file")
+        r.add_argument("--root", help="the new system's files")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "whole":
             fields = {k: getattr(a, k) for k in ("device", "family", "layout", "version", "release", "commit", "loader")}
-            write_whole(a.out, fields, a.boot, a.root, a.max_boot, a.max_root)
+            write_whole(a.out, fields, a.boot, a.root, a.max_boot, a.max_root, a.programs)
             return 0
         if a.cmd == "step":
             _text, own, blocks = write_step(a.out, a.old, a.new)
             print("%d of %d blocks (%d %%) are new" % (own, blocks, 100 * own // max(blocks, 1)))
             return 0
-        kv, problems = read(a.file)
+        kv, problems = read(a.file, a.root)
         if a.cmd == "name" and not problems:
             print(file_name(kv))
             return 0

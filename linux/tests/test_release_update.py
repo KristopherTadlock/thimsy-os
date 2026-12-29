@@ -5,6 +5,7 @@ Run with: python3 -m unittest tests.test_release_update (from linux/)."""
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -14,7 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "tools"))
@@ -35,18 +36,33 @@ class ReleaseUpdateTest(unittest.TestCase):
         self.blocks = [bytes(rnd.choices(range(256), k=4096)) for _ in range(40)]
         self.old = self.whole("1.0.0", self.blocks)
 
-    def whole(self, version: str, blocks: List[bytes], device: str = DEV, boot: bytes = b"b" * 700) -> str:
+    def programs(self, programs: Dict[str, bytes]) -> str:
+        out = self.tmp / "programs"
+        shutil.rmtree(str(out), True)
+        entries = []
+        for pid, data in programs.items():
+            sha = hashlib.sha256(data).hexdigest()
+            name = "%s-%s.img" % (pid, sha[:12])
+            (out / "opt" / pid).mkdir(parents=True)
+            (out / "opt" / pid / name).write_bytes(data)
+            entries.append({"id": pid, "group": pid, "folder": pid, "file": name, "size": len(data), "sha256": sha,
+                            "version": "1.2"})
+        (out / "programs.json").write_text(json.dumps({"format": 1, "programs": entries}), encoding="utf-8")
+        return str(out)
+
+    def whole(self, version: str, blocks: List[bytes], device: str = DEV, boot: bytes = b"b" * 700,
+              programs: Optional[Dict[str, bytes]] = None) -> str:
         root, img = self.tmp / "root", self.tmp / "boot"
         root.write_bytes(b"".join(blocks))
         img.write_bytes(boot)
         out = str(self.tmp / ("%s-%s-full.update.tar" % (version, device)))
         mkupdate.write_whole(out, {"device": device, "family": "rk3566", "layout": "rk3566-1", "version": version},
-                             str(img), str(root))
+                             str(img), str(root), programs=self.programs(programs) if programs else None)
         return out
 
-    def make(self, new: str, old: Optional[str], updater: Optional[str] = None) -> Optional[str]:
+    def make(self, new: str, old: Optional[str], updater: Optional[str] = None, **more: bool) -> Optional[str]:
         with contextlib.redirect_stdout(io.StringIO()) as self.said:
-            return ru.make(new, old, str(self.tmp / "out"), updater, str(self.releases))
+            return ru.make(new, old, str(self.tmp / "out"), updater, str(self.releases), **more)
 
     def newer(self, changed: int = 3, version: str = "1.1.0") -> str:
         return self.whole(version, [os.urandom(4096) if i < changed else b for i, b in enumerate(self.blocks)])
@@ -69,6 +85,35 @@ class ReleaseUpdateTest(unittest.TestCase):
         self.assertEqual((problems, kv["kind"], kv["from.version"]), ([], "step", "1.0.0"))
         self.assertLess(os.path.getsize(step), os.path.getsize(self.old) / 3)
         self.assertEqual(os.listdir(str(self.tmp / "out")), [os.path.basename(step)])   # nothing of the check
+
+    def test_the_programs_a_step_carries(self) -> None:
+        old = self.whole("1.0.0", self.blocks, programs={"ppsspp": b"p" * 5000, "scummvm": b"s" * 900})
+        ru.record(old, str(self.releases))
+        blocks = [b"x" * 4096] + self.blocks[1:]
+        step = self.make(self.whole("1.1.0", blocks, programs={"ppsspp": b"p" * 5000, "scummvm": b"t" * 900, "joey64": b"j" * 90}), old)
+        assert step is not None
+        self.assertIn("2 of 3 programs are in it", self.said.getvalue())
+        self.assertRegex(self.said.getvalue(), "scummvm +0.0 MB +1.2\n")
+        self.assertNotIn("ppsspp", self.said.getvalue())
+        self.assertEqual(mkupdate.read(step)[1], [])
+        # The system alone changed.
+        self.make(self.whole("1.1.1", blocks, programs={"ppsspp": b"p" * 5000, "scummvm": b"s" * 900}), old)
+        self.assertIn("0 of 2 programs are in it", self.said.getvalue())
+
+    def test_a_build_that_changed_every_program(self) -> None:
+        old = self.whole("1.0.0", self.blocks, programs={"ppsspp": b"p" * 5000, "scummvm": b"s" * 900})
+        ru.record(old, str(self.releases))
+        new = self.whole("1.1.0", [b"x" * 4096] + self.blocks[1:],
+                         programs={"ppsspp": b"q" * 5000, "scummvm": b"t" * 900, "joey64": b"j" * 90})
+        with self.assertRaisesRegex(ValueError, "all 2 programs changed .*--all-programs-changed"):
+            self.make(new, old)
+        self.assertIsNotNone(self.make(new, old, all_programs=True))
+
+    def test_the_first_release_with_programs_on_the_games_drive(self) -> None:
+        ru.record(self.old, str(self.releases))
+        new = self.whole("1.1.0", [b"x" * 4096] + self.blocks[1:], programs={"ppsspp": b"p" * 5000})
+        self.assertIsNotNone(self.make(new, self.old))
+        self.assertIn("1 of 1 programs are in it", self.said.getvalue())
 
     def test_the_old_file_must_be_the_published_one(self) -> None:
         ru.record(self.old, str(self.releases))

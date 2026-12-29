@@ -40,7 +40,8 @@ their version with every commit, and an unchanged program must keep its name.
 
 `Linux/opt` is the system's. An update deletes there, and only there, files that match
 `^[a-z0-9][a-z0-9_-]*-[0-9a-f]{12}\.img(\.part)?$` directly in a `folder` its list has and that no list in
-use names (6.4). Anything else a user puts there is left alone.
+use names (6.4). A `folder` counts too when the other list of an update on its way had it, and one that no
+list has any more goes when that leaves it empty. Anything else a user puts there is left alone.
 
 ### 1.2 A program's file
 
@@ -420,24 +421,28 @@ A program that cannot be had never stops an update; a full drive does, as for th
 
 After "check" and before `system.bak`: `space` counts the programs of case 3, each rounded up to the drive's
 cluster, plus the system's two files and 16 MiB. After `system.new` and before the new boot half: each is
-written as `<file>.part` beside its place, flushed, its SHA-256 compared (`damaged`), renamed, the folder
-flushed. The old files stay. The record comes last, as now. `progress` counts these bytes too. A failure
-deletes the new files. The start system does not touch programs and skips members it does not know; it reads the
-manifest with the same code, so it knows the word `programs` as well.
+written as `<file>.part` beside its place, flushed, its SHA-256 compared (`damaged`), read back
+(`readback`), renamed, the folder flushed. The old files stay. Before the first of them
+`Linux/var/update/programs.folders` gets the folders of both lists, one a line: after a program left the list,
+or a new one was rolled back, the running system's list no longer says where its file lies. The record comes
+last, as now. `progress` counts these bytes too. A failure deletes the new files. The start system does not
+touch programs and skips members it does not know; it reads the manifest with the same code, so it knows the
+word `programs` as well.
 
 ### 6.4 `commit` and `settle`
 
 Both end with deleting what the **running** system's list does not name, by the rule of 1.1, `.part` files
-included. So after a kept update the old programs go, and after a roll-back the new ones. `settle` does so
-only when the record is idle or when it ends an update. Without the games drive the mark in the record stays
-and settle runs again (exit code 3), as for the two system files. Until then both versions are there and
-both systems start their own.
+included, and then `programs.folders`. (When somebody deleted that file meanwhile, the file of a program that
+left the list, in a folder of its own, stays.) So after a kept update the old programs go, and after a
+roll-back the new ones. `settle` does so only when the record is idle or when it ends an update. Without the
+games drive the mark in the record stays and settle runs again (exit code 3), as for the two system files.
+Until then both versions are there and both systems start their own.
 
 ### 6.5 `thimsy-update programs <file> <group|*>`
 
 Gets programs back: copies, as in 6.3, each file of the group that the running system's list names and the
-drive does not have, from any update file for this device that holds a member of that name. No restart, no
-record. It writes `sys.thimsy.programs.state`: `copying:<percent>`, `done`, or `failed:<reason>` with
+drive does not have, or whose SHA-256 is not the list's (it reads the files that are there), from any update
+file for this device that holds a member of that name. No restart, no record. It writes `sys.thimsy.programs.state`: `copying:<percent>`, `done`, or `failed:<reason>` with
 `nofile`, `format`, `device`, `version` (the file has none of them), `damaged`, `space:<MB>:<MB>`, `nodrive`,
 `busy`, `io`. A damaged or other-version file of the same id is deleted once the new one is in place.
 

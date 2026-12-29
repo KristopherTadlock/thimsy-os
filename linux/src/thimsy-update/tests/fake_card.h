@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <cstdio>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -25,6 +26,7 @@
 #include "Folder.h"
 #include "Gpt.h"
 #include "Hash.h"
+#include "Programs.h"
 #include "Record.h"
 #include "Starter.h"
 #include "UpdateFile.h"
@@ -133,10 +135,32 @@ inline std::string shaOf(const Bytes& b) { return sha256Hex(b.data(), b.size());
 
 // One version of Thimsy: a system of whole blocks with an EROFS superblock that says how many, and the
 // boot half that goes with it. Versions one behind the other share most blocks.
+struct Prog {   // one of its programs on the games drive
+    std::string id, folder;
+    Bytes data;
+    std::string group;
+    std::string path() const { return folder + "/" + id + "-" + shaOf(data).substr(0, 12) + ".img"; }
+};
+
 struct Version {
     std::string name;
     Bytes boot, root;
+    std::vector<Prog> programs;   // none: a system without the list
 };
+
+// The list as the build writes it (linux/docs/programs.md, 1.3).
+inline std::string listOf(const std::vector<Prog>& programs) {
+    std::string s = "{\n  \"format\": 1,\n  \"programs\": [";
+    for (size_t i = 0; i < programs.size(); i++) {
+        const Prog& p = programs[i];
+        const std::string path = p.path();
+        s += std::string(i ? "," : "") + "\n    {\"id\": \"" + p.id + "\", \"kind\": \"program\", \"group\": \"" +
+             (p.group.empty() ? p.id : p.group) + "\", \"folder\": \"" + p.folder + "\", \"file\": \"" +
+             path.substr(path.rfind('/') + 1) + "\", \"size\": " + std::to_string(p.data.size()) + ", \"sha256\": \"" +
+             shaOf(p.data) + "\"}";
+    }
+    return s + "\n  ]\n}\n";
+}
 
 inline Version makeVersion(const std::string& name, uint32_t seed, uint32_t blocks, bool ownBoot = true) {
     Version v;
@@ -159,6 +183,8 @@ struct FileOf {   // what an update file is made of; a test changes a part of it
     std::string kind = "whole", layout = "rk3566-1", device = "anbernic-rg-arc-d", extra;
     Bytes map, blocks, boot;
     bool withBoot = true;
+    std::string list;                                  // programs.json
+    std::vector<std::pair<std::string, Bytes>> programs;   // its files, by their path below Linux/opt
 };
 
 inline FileOf wholeOf(const Version& v) {
@@ -166,6 +192,8 @@ inline FileOf wholeOf(const Version& v) {
     f.map = encodeMap(BlockMap{Run{0, blocksOf(v.root.size()), true}});
     f.blocks = v.root;
     f.boot = v.boot;
+    if (!v.programs.empty()) f.list = listOf(v.programs);
+    for (const Prog& p : v.programs) f.programs.push_back({p.path(), p.data});
     return f;
 }
 
@@ -185,18 +213,29 @@ inline FileOf stepOf(const Version& from, const Version& to) {
     f.map = encodeMap(m);
     f.extra = "from.version=" + from.name + "\nfrom.root.size=" + std::to_string(from.root.size()) +
               "\nfrom.root.sha256=" + shaOf(from.root) + "\n";
+    if (!to.programs.empty()) f.list = listOf(to.programs);
+    for (const Prog& p : to.programs) {
+        bool had = false;
+        for (const Prog& q : from.programs) had = had || q.path() == p.path();
+        if (!had) f.programs.push_back({p.path(), p.data});
+    }
     return f;
 }
 
 inline Bytes updateBytes(const FileOf& f, const Version& to) {
+    const Bytes list(f.list.begin(), f.list.end());
     std::string m = "# test\nformat=2\nkind=" + f.kind + "\nlayout=" + f.layout + "\ndevice=" + f.device +
                     "\nfamily=rk3566\nversion=" + to.name + "\nsignature=none\n" + f.extra +
                     "root.size=" + std::to_string(to.root.size()) + "\nroot.sha256=" + shaOf(to.root) +
                     "\nroot.map.sha256=" + shaOf(f.map) + "\nroot.blocks.sha256=" + shaOf(f.blocks) +
                     "\nboot.size=" + std::to_string(f.boot.size()) + "\nboot.sha256=" + shaOf(f.boot) + "\n";
-    std::vector<std::pair<std::string, Bytes>> members = {{"manifest", Bytes(m.begin(), m.end())}, {"root.map", f.map}};
+    if (!list.empty()) m += "needs=programs\nprograms.size=" + std::to_string(list.size()) + "\nprograms.sha256=" + shaOf(list) + "\n";
+    std::vector<std::pair<std::string, Bytes>> members = {{"manifest", Bytes(m.begin(), m.end())}};
+    if (!list.empty()) members.push_back({"programs.json", list});
+    members.push_back({"root.map", f.map});
     if (f.withBoot) members.push_back({"boot.img", f.boot});
     members.push_back({"root.blocks", f.blocks});
+    for (const auto& p : f.programs) members.push_back({"programs/" + p.first, p.second});
     return tarOf(members);
 }
 
@@ -225,6 +264,8 @@ class Device {
         opt.version = installed.name;
         opt.language = "de-DE";
         makeCard(installed);
+        runningList(installed);
+        for (const Prog& p : installed.programs) writeFile(program(p), p.data.data(), p.data.size());
         booted(Boot::Normal);
     }
     ~Device() { removeTree(root); }
@@ -283,6 +324,35 @@ class Device {
         const std::string path = games + "/" + name + ".update.tar";
         writeFile(path, b.data(), b.size());
         return path;
+    }
+
+    // The list of the system that runs, in its /usr.
+    void runningList(const Version& v) {
+        const std::string path = root + kProgramList;
+        if (v.programs.empty()) unlink(path.c_str());
+        else writeText(path, listOf(v.programs));
+    }
+    std::string program(const Prog& p) const { return games + "/" + kProgramsFolder + "/" + p.path(); }
+    bool hasProgram(const Prog& p) const { return readFile(program(p)) == p.data; }
+    // Every file below Linux/opt.
+    std::set<std::string> programFiles() const {
+        std::set<std::string> out;
+        const std::string opt = games + "/" + kProgramsFolder;
+        filesBelow(opt, "", &out);
+        return out;
+    }
+    static void filesBelow(const std::string& top, const std::string& sub, std::set<std::string>* out) {
+        DIR* d = opendir((top + "/" + sub).c_str());
+        if (!d) return;
+        while (const struct dirent* e = readdir(d)) {
+            const std::string n = e->d_name;
+            if (n == "." || n == "..") continue;
+            const std::string path = sub.empty() ? n : sub + "/" + n;
+            struct stat st;
+            if (lstat((top + "/" + path).c_str(), &st) == 0 && S_ISDIR(st.st_mode)) filesBelow(top, path, out);
+            else out->insert(path);
+        }
+        closedir(d);
     }
 
     // The files a running system of this start has: its command line and a boot id of its own.
@@ -360,7 +430,8 @@ class Device {
         const Gpt g = table();
         Disk d;
         return p.same && p.value.encode() == Record().encode() && !hasBootNext(g) && !g.fromBackup() &&
-               d.open(disk, false, nullptr) && g.otherCopySame(d) && !there(kBackupName) && !there(kNewName);
+               d.open(disk, false, nullptr) && g.otherCopySame(d) && !there(kBackupName) && !there(kNewName) &&
+               !there(kFoldersName);
     }
 
     std::string root, disk, games;

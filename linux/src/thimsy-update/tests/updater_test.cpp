@@ -5,6 +5,10 @@
 // files that lead over several versions; what is on the games drive changed, gone or swapped between the
 // two starts; the last way out; two cards; and the record and table as others read them. Power cuts are
 // powercut_test.cpp's, the loader's own script is linux/tests/test_update_trial.py's.
+#include <signal.h>
+#include <sys/resource.h>
+#include <sys/statvfs.h>
+
 #include <algorithm>
 #include <fstream>
 #include <functional>
@@ -33,6 +37,11 @@ struct Hook : IoWatch {
     }
     void flushed(const std::string&) override {}
     void beforeRemove(const std::string&) override {}
+    void beforeRename(const std::string&, const std::string&) override {}
+    void freeBytes(uint64_t* bytes) override {
+        if (most) *bytes = std::min(*bytes, most);
+    }
+    uint64_t most = 0;   // what is free on the drive; 0: as it is
 };
 
 class UpdaterTest : public testing::Test {
@@ -227,7 +236,9 @@ TEST(ManifestTest, Refusals) {
     EXPECT_EQ("ok", parse(nullptr, nullptr));
     EXPECT_EQ("layout", parse("format", "1"));
     EXPECT_EQ("format", parse("format", "3"));
-    EXPECT_EQ("needs", parse("needs", "programs"));
+    EXPECT_EQ("needs", parse("needs", "wings"));
+    EXPECT_EQ("needs", parse("needs", "programs wings"));
+    EXPECT_EQ("format", parse("needs", "programs"));   // and no list
     EXPECT_EQ("format", parse("kind", "both"));
     EXPECT_EQ("format", parse("loader", "x"));
     EXPECT_EQ("ok", parse("loader", "2"));
@@ -306,7 +317,7 @@ TEST_F(UpdaterTest, RefusalsWriteNothing) {
     f.extra += "loader=2\n";
     refused(d.put(f, v2, "loader"), "loader");
     f = stepOf(v1, v2);
-    f.extra += "needs=programs\n";
+    f.extra += "needs=wings\n";
     refused(d.put(f, v2, "needs"), "needs");
 
     // A byte of the system's blocks, of the boot half and of the map, and a file cut short.
@@ -861,27 +872,414 @@ TEST_F(UpdaterTest, Status) {
     }
 }
 
+namespace {
+
+Prog prog(const std::string& id, uint32_t seed, const std::string& folder = "", const std::string& group = "") {
+    return Prog{id, folder.empty() ? id : folder, pattern(3000 + 100 * seed, 400 + seed), group};
+}
+
+// Three versions with programs: "ppsspp" never changes, the core changes in the second, "scummvm" in each,
+// "old" is in the first alone, "new" comes with the second.
+class ProgramsTest : public UpdaterTest {
+ protected:
+    ProgramsTest() {
+        v1.programs = {prog("ppsspp", 1), prog("core-mgba", 2, "retroarch/cores", "retroarch"), prog("retroarch", 3), prog("scummvm", 4), prog("old", 5)};
+        v2.programs = {v1.programs[0], prog("core-mgba", 12, "retroarch/cores", "retroarch"), v1.programs[2], prog("scummvm", 14), prog("new", 16)};
+        v3.programs = {v1.programs[0], v2.programs[1], v1.programs[2], prog("scummvm", 24), v2.programs[4]};
+        install(v1);
+    }
+    // The device as this version's card leaves it, with its programs.
+    void install(const Version& v) {
+        d.runningList(v);
+        for (const Prog& p : v.programs) writeFile(d.program(p), p.data.data(), p.data.size());
+    }
+    void take(const Prog& p) { ASSERT_EQ(0, unlink(d.program(p).c_str())) << p.id; }
+    static std::set<std::string> files(const std::vector<Prog>& programs, const std::string& but = "") {
+        std::set<std::string> out;
+        for (const Prog& p : programs) {
+            if (p.id != but) out.insert(p.path());
+        }
+        return out;
+    }
+    void has(const std::vector<Prog>& programs) {
+        for (const Prog& p : programs) EXPECT_TRUE(d.hasProgram(p)) << p.path();
+    }
+    // The prepared update is installed, starts and is kept.
+    void kept(const Version& v) {
+        ASSERT_TRUE(UpdaterTest::install().what == StartEnd::Restart);
+        trial(v);
+        d.runningList(v);
+        ASSERT_TRUE(commit(d.opt).ok);
+        d.opt.version = v.name;
+        EXPECT_TRUE(d.clean());
+    }
+    void rolledBack(const Version& to) {
+        ASSERT_TRUE(UpdaterTest::install().what == StartEnd::Restart);
+        for (int i = 0; i < 3; i++) ASSERT_TRUE(d.loader() == Boot::Trial);
+        ASSERT_TRUE(UpdaterTest::install().what == StartEnd::Restart);
+        normal(to, "rolled-back");
+    }
+    std::string get(const std::string& file, const std::string& group = "*") {
+        const Outcome o = getPrograms(d.opt, file, group);
+        EXPECT_EQ(o.ok, o.reason == "done") << o.detail;
+        return o.reason;
+    }
+};
+
+}  // namespace
+
+TEST_F(ProgramsTest, NewFilesBesideTheOldUntilItIsKept) {
+    const FileOf f = stepOf(v1, v2);
+    ASSERT_EQ(3u, f.programs.size());
+    prepare(f, v2);
+    has(v1.programs);
+    has(v2.programs);
+    kept(v2);
+    EXPECT_TRUE(d.programFiles() == files(v2.programs));
+    has(v2.programs);
+    EXPECT_NE(0, access((d.games + "/Linux/opt/old").c_str(), F_OK));   // the folder of a program that is no more
+    // And from a whole file.
+    prepare(wholeOf(v3), v3);
+    kept(v3);
+    EXPECT_TRUE(d.programFiles() == files(v3.programs));
+}
+
+TEST_F(ProgramsTest, TheNewOnesGoAfterATrialThatFailed) {
+    prepare(stepOf(v1, v2), v2);
+    rolledBack(v1);
+    EXPECT_TRUE(d.programFiles() == files(v1.programs));   // "new" too, whose folder the old list does not have
+    has(v1.programs);
+}
+
+TEST_F(ProgramsTest, ARemovedProgramStaysAway) {
+    take(v1.programs[0]);   // does not change
+    take(v1.programs[3]);   // changes
+    prepare(wholeOf(v2), v2);
+    kept(v2);
+    std::set<std::string> want = files(v2.programs, "scummvm");
+    want.erase(v1.programs[0].path());
+    EXPECT_TRUE(d.programFiles() == want);
+}
+
+TEST_F(ProgramsTest, AnEmptyDriveGetsOnlyWhatIsNew) {
+    for (const Prog& p : v1.programs) take(p);
+    prepare(wholeOf(v2), v2);
+    EXPECT_TRUE(d.programFiles() == std::set<std::string>{v2.programs[4].path()});
+    kept(v2);
+}
+
+TEST_F(ProgramsTest, ADamagedProgramIsRepairedByAWholeFileAndDoesNotStopAStep) {
+    const std::string path = d.program(v1.programs[0]);
+    writeText(path, "short");
+    prepare(stepOf(v1, v2), v2);   // the step does not have it
+    EXPECT_EQ(5u, readFile(path).size());
+    has({v2.programs.begin() + 1, v2.programs.end()});
+    prepare(wholeOf(v2), v2);
+    has(v2.programs);
+    kept(v2);
+}
+
+TEST_F(ProgramsTest, SeveralReleasesAtOnce) {
+    d.put(stepOf(v1, v2), v2, "a");
+    const std::string last = d.put(stepOf(v2, v3), v3, "b");
+    ASSERT_EQ(1u, stepOf(v2, v3).programs.size());   // the core and "new" are in the first step alone
+    const Outcome o = thimsy::update::apply(d.opt, last);
+    ASSERT_TRUE(o.ok) << o.detail;
+    EXPECT_FALSE(d.hasProgram(v2.programs[3]));   // one that was replaced on the way is not copied
+    kept(v3);
+    EXPECT_TRUE(d.programFiles() == files(v3.programs));
+    has(v3.programs);
+}
+
+TEST_F(ProgramsTest, WhatIsThereIsNotCopiedAgain) {
+    const std::string file = d.put(stepOf(v1, v2), v2);
+    ASSERT_TRUE(thimsy::update::apply(d.opt, file).ok);
+    int parts = 0;
+    Hook h;
+    h.write = [&](const std::string& path, uint64_t, size_t) { parts += path.find("Linux/opt") != std::string::npos; };
+    ASSERT_TRUE(thimsy::update::apply(d.opt, file).ok);
+    EXPECT_EQ(0, parts);
+    // Another update instead of the one that waits: the files only that one has go.
+    ASSERT_TRUE(thimsy::update::apply(d.opt, d.put(wholeOf(v3), v3)).ok);
+    EXPECT_FALSE(d.hasProgram(v2.programs[3]));
+    has(v3.programs);
+    has(v1.programs);
+}
+
+TEST_F(ProgramsTest, AProgramThatIsNotWhatTheListNames) {
+    FileOf f = stepOf(v1, v2);
+    f.programs[1].second[2000] ^= 1;
+    const std::string file = d.put(f, v2);
+    EXPECT_EQ("damaged", check(d.opt, file, true).reason);
+    const Outcome o = thimsy::update::apply(d.opt, file);
+    EXPECT_EQ("damaged", o.reason) << o.detail;
+    EXPECT_FALSE(hasBootNext(d.table()));
+    EXPECT_TRUE(d.programFiles() == files(v1.programs));   // the ones before it went again
+    normal(v1, "none");
+
+    f = wholeOf(v2);
+    f.programs.pop_back();
+    EXPECT_EQ("damaged", check(d.opt, d.put(f, v2), true).reason);
+    f = stepOf(v1, v2);
+    f.list.replace(f.list.find("\"format\": 1"), 11, "\"format\": 2");
+    EXPECT_EQ("format", thimsy::update::apply(d.opt, d.put(f, v2)).reason);
+    Bytes tar = updateBytes(stepOf(v1, v2), v2);
+    const std::string list = listOf(v2.programs);
+    *(std::search(tar.begin(), tar.end(), list.begin(), list.end()) + 40) ^= 1;
+    writeFile(file, tar.data(), tar.size());
+    refused(file, "damaged");
+}
+
+TEST_F(ProgramsTest, AFullDrive) {
+    const std::string whole = d.put(wholeOf(v2), v2);
+    const Outcome o = [&] {
+        Hook h;
+        h.most = kDriveSpare + 100;
+        return thimsy::update::apply(d.opt, whole);
+    }();
+    EXPECT_EQ(0u, o.reason.find("space:18:")) << o.reason;
+    EXPECT_TRUE(d.programFiles() == files(v1.programs));
+    EXPECT_TRUE(readFile(d.left(kNewName)).empty());
+    // What the programs take decides too, in whole clusters: room for the system's two files alone is not enough.
+    struct statvfs fs;
+    ASSERT_EQ(0, statvfs(d.games.c_str(), &fs));
+    uint64_t programs = 0;
+    for (const Prog& p : {v2.programs[1], v2.programs[3], v2.programs[4]}) programs += (p.data.size() + fs.f_frsize - 1) / fs.f_frsize * fs.f_frsize;
+    const uint64_t system = 4096 + v2.root.size() + kDriveSpare, backup = v1.root.size();
+    const auto with = [&](uint64_t most) {
+        Hook h;
+        h.most = most;
+        return thimsy::update::apply(d.opt, whole).reason;
+    };
+    EXPECT_EQ(0u, with(system + programs - 1).find("space:"));
+    EXPECT_EQ("nobackup", with(system + programs));
+    EXPECT_EQ("nobackup", with(system + programs + backup - 1));
+    EXPECT_EQ("ready", with(system + programs + backup));
+}
+
+// Something else fills the drive while the programs are copied.
+TEST_F(ProgramsTest, TheDriveFillsUpMeanwhile) {
+    signal(SIGXFSZ, SIG_IGN);
+    struct rlimit before;
+    ASSERT_EQ(0, getrlimit(RLIMIT_FSIZE, &before));
+    Outcome o;
+    {
+        Hook h;
+        h.write = [&](const std::string& path, uint64_t, size_t) {
+            if (path.find("/scummvm-") == std::string::npos) return;
+            struct rlimit none = before;
+            none.rlim_cur = 100;
+            setrlimit(RLIMIT_FSIZE, &none);
+        };
+        o = thimsy::update::apply(d.opt, d.put(stepOf(v1, v2), v2));
+        setrlimit(RLIMIT_FSIZE, &before);
+    }
+    EXPECT_EQ("io", o.reason) << o.detail;
+    EXPECT_TRUE(d.programFiles() == files(v1.programs));
+    has(v1.programs);
+    normal(v1, "none");
+}
+
+TEST_F(ProgramsTest, WhatThePlayerPutThereIsLeftAlone) {
+    const std::string opt = d.games + "/Linux/opt/";
+    const std::vector<std::string> mine = {"notes.txt", "ppsspp/ppsspp.img", "ppsspp/ppsspp-0123456789ab.img.bak", "ppsspp/ppsspp-0123456789AB.img",
+                                           "ppsspp/ppsspp-0123456789a.img", "mine/ppsspp-0123456789ab.img", "ppsspp-0123456789ab.img", "ppsspp/.nomedia"};
+    for (const std::string& name : mine) writeText(opt + name, "mine");
+    const std::vector<std::string> old = {"ppsspp/ppsspp-0123456789ab.img", "ppsspp/ppsspp-0123456789ab.img.part",
+                                          "retroarch/cores/core-other-0123456789ab.img", v1.programs[0].path() + ".part"};
+    for (const std::string& name : old) writeText(opt + name, "left over");
+    EXPECT_EQ("none", settle(d.opt).reason);
+    std::set<std::string> want = files(v1.programs);
+    want.insert(mine.begin(), mine.end());
+    EXPECT_TRUE(d.programFiles() == want);
+}
+
+TEST_F(ProgramsTest, WithoutAListNothingIsTouched) {
+    const std::set<std::string> before = d.programFiles();
+    Version none = v1;
+    none.programs.clear();
+    d.runningList(none);
+    EXPECT_EQ("none", settle(d.opt).reason);
+    writeText(d.root + kProgramList, "{\"format\": 2, \"programs\": []}");
+    EXPECT_EQ("none", settle(d.opt).reason);
+    EXPECT_TRUE(d.programFiles() == before);
+}
+
+TEST_F(ProgramsTest, AFolderThatIsALink) {
+    mkdirs(d.root + "/elsewhere");
+    const std::string folder = d.games + "/Linux/opt/scummvm", victim = "/scummvm-0123456789ab.img";
+    writeText(d.root + "/elsewhere" + victim, "x");
+    removeTree(folder);
+    ASSERT_EQ(0, symlink((d.root + "/elsewhere").c_str(), folder.c_str()));
+    EXPECT_EQ("none", settle(d.opt).reason);
+    EXPECT_EQ("version", get(d.put(stepOf(v2, v3), v3)));
+    EXPECT_EQ("io", get(d.put(wholeOf(v1), v1)));
+    EXPECT_EQ(1u, readFile(d.root + "/elsewhere" + victim).size());
+    EXPECT_NE(0, access((d.root + "/elsewhere/" + v1.programs[3].path().substr(8)).c_str(), F_OK));
+}
+
+TEST_F(ProgramsTest, TheDriveIsNotThereWhenTheUpdateIsKept) {
+    prepare(stepOf(v1, v2), v2);
+    ASSERT_TRUE(UpdaterTest::install().what == StartEnd::Restart);
+    trial(v2);
+    d.runningList(v2);
+    d.mountGames(false);
+    EXPECT_TRUE(commit(d.opt).filesLeft);
+    d.mountGames(true);
+    has(v1.programs);
+    EXPECT_FALSE(settle(d.opt).filesLeft);
+    EXPECT_TRUE(d.programFiles() == files(v2.programs));
+}
+
+// The start system's last way out takes a whole file that has programs in it.
+TEST_F(ProgramsTest, TheLastWayOutReadsPastThem) {
+    prepare(stepOf(v1, v2), v2);
+    ASSERT_TRUE(UpdaterTest::install().what == StartEnd::Restart);
+    unlink(d.left(kBackupName).c_str());
+    for (int i = 0; i < 3; i++) trial(v2);
+    ASSERT_TRUE(UpdaterTest::install().what == StartEnd::Restart);
+    for (int i = 0; i < 3; i++) trial(v2);
+    d.put(wholeOf(v1), v1, "whole");
+    ASSERT_TRUE(UpdaterTest::install().what == StartEnd::Restart);
+    normal(v1, "rolled-back");
+    EXPECT_TRUE(d.programFiles() == files(v1.programs));
+}
+
+TEST_F(ProgramsTest, GetBack) {
+    const std::string whole = d.put(wholeOf(v1), v1);
+    EXPECT_EQ("done", get(whole));   // nothing is missing
+    for (const Prog& p : v1.programs) take(p);
+    std::vector<std::string> said;
+    d.opt.progress = [&](const std::string& state, int pct) { said.push_back(state + ":" + std::to_string(pct)); };
+    EXPECT_EQ("done", get(whole, "retroarch"));
+    d.opt.progress = nullptr;
+    EXPECT_EQ("copying:0", said[0]);
+    EXPECT_LT(2u, said.size());
+    EXPECT_TRUE(d.programFiles() == (std::set<std::string>{v1.programs[1].path(), v1.programs[2].path()}));
+    EXPECT_EQ("version", get(d.put(wholeOf(v3), v3, "v3"), "scummvm"));
+    EXPECT_EQ("done", get(d.put(wholeOf(v3), v3, "v3"), "ppsspp"));   // the same file in another version's update
+    EXPECT_EQ("done", get(whole));
+    has(v1.programs);
+    EXPECT_TRUE(d.clean());
+
+    // A damaged one, and another version's beside it.
+    writeText(d.program(v1.programs[3]), "short");
+    writeFile(d.program(v2.programs[3]), v2.programs[3].data.data(), v2.programs[3].data.size());
+    EXPECT_EQ("done", get(whole, "scummvm"));
+    EXPECT_TRUE(d.programFiles() == files(v1.programs));
+    has(v1.programs);
+
+    // One of the right size in which a launch found a bad block.
+    Bytes bad = v1.programs[0].data;
+    bad[2500] ^= 1;
+    writeFile(d.program(v1.programs[0]), bad.data(), bad.size());
+    EXPECT_EQ("done", get(whole));
+    has(v1.programs);
+}
+
+TEST_F(ProgramsTest, GetBackWhileAnUpdateWaits) {
+    prepare(stepOf(v1, v2), v2);
+    take(v1.programs[3]);
+    EXPECT_EQ("done", get(d.put(wholeOf(v1), v1, "whole"), "scummvm"));
+    has(v1.programs);
+    has(v2.programs);   // the other version's are the waiting update's
+}
+
+TEST_F(ProgramsTest, WhatGetBackRefuses) {
+    const std::string whole = d.put(wholeOf(v1), v1);
+    take(v1.programs[3]);
+    const std::set<std::string> before = d.programFiles();
+    EXPECT_EQ("nofile", get(d.games + "/none.update.tar"));
+    writeText(d.games + "/text.update.tar", "hello");
+    EXPECT_EQ("damaged", get(d.games + "/text.update.tar"));
+    FileOf f = wholeOf(v1);
+    f.device = "anbernic-rg353v";
+    EXPECT_EQ("device", get(d.put(f, v1, "device")));
+    f = wholeOf(v1);
+    f.kind = "both";
+    EXPECT_EQ("format", get(d.put(f, v1, "kind")));
+    f = wholeOf(v1);
+    f.programs[3].second[7] ^= 1;
+    EXPECT_EQ("damaged", get(d.put(f, v1, "changed")));
+    EXPECT_EQ("version", get(d.put(wholeOf(v2), v2, "v2"), "scummvm"));
+    {
+        Hook h;
+        h.most = 1000;
+        EXPECT_EQ(0u, get(whole).find("space:17:17"));
+    }
+    d.mountGames(false);
+    EXPECT_EQ("nodrive", get(whole));
+    d.mountGames(true);
+    {
+        Disk other;
+        ASSERT_TRUE(other.open(d.disk, true, nullptr) && other.lock());
+        EXPECT_EQ("busy", get(whole));
+    }
+    mkdirs(d.root + "/run/thimsy/boot/firstboot.lock");
+    EXPECT_EQ("busy", get(whole));
+    ASSERT_EQ(0, rmdir((d.root + "/run/thimsy/boot/firstboot.lock").c_str()));
+    EXPECT_TRUE(d.programFiles() == before);
+    EXPECT_EQ("done", get(whole));
+}
+
+TEST(ProgramListTest, Refusals) {
+    const Prog p = prog("ppsspp", 1);
+    const std::string good = listOf({p, prog("core-mgba", 2, "retroarch/cores", "retroarch")});
+    ProgramList list;
+    std::string err;
+    ASSERT_TRUE(parseProgramList(good, &list, &err)) << err;
+    ASSERT_EQ(2u, list.programs.size());
+    EXPECT_EQ(p.path(), list.programs[0].path());
+    EXPECT_EQ("retroarch", list.programs[1].group);
+    const auto with = [&](const std::string& from, const std::string& to) {
+        std::string s = good;
+        const size_t at = s.find(from);
+        EXPECT_NE(std::string::npos, at) << from;
+        return parseProgramList(s.replace(at, from.size(), to), &list, &err);
+    };
+    EXPECT_TRUE(with("\"format\": 1,", "\"format\": 1, \"later\": {},"));
+    EXPECT_FALSE(with("\"format\": 1", "\"format\": 2"));
+    EXPECT_FALSE(with("retroarch/cores", "../../roms"));
+    EXPECT_FALSE(with("retroarch/cores", "/etc"));
+    EXPECT_FALSE(with("retroarch/cores", "a/b/c"));
+    EXPECT_FALSE(with("\"folder\": \"ppsspp\"", "\"folder\": \"\""));
+    EXPECT_FALSE(with("\"file\": \"ppsspp-", "\"file\": \"../x-"));
+    EXPECT_FALSE(with("\"id\": \"ppsspp\"", "\"id\": \"core-mgba\""));
+    EXPECT_FALSE(with("\"size\": 3100", "\"size\": -1"));
+    EXPECT_FALSE(with("\"sha256\": \"", "\"sha256\": \"Z"));
+    EXPECT_FALSE(parseProgramList("[]", &list, &err));
+    EXPECT_FALSE(parseProgramList("", &list, &err));
+}
+
 // The files tools/mkupdate.py writes, a step and a whole one, install.
 TEST_F(UpdaterTest, FilesOfTheReleaseTool) {
     const char* python = getenv("THIMSY_PYTHON");
     if (!python || !*python) GTEST_SKIP() << "no THIMSY_PYTHON";
     const std::string dir = d.root + "/made";
+    v1.programs = {prog("ppsspp", 1), prog("core-mgba", 2, "retroarch/cores", "retroarch")};
+    v2.programs = {v1.programs[0], prog("core-mgba", 12, "retroarch/cores", "retroarch")};
     for (const Version* v : {&v1, &v2}) {
+        writeText(dir + "/" + v->name + ".programs/programs.json", listOf(v->programs));
+        for (const Prog& p : v->programs) writeFile(dir + "/" + v->name + ".programs/opt/" + p.path(), p.data.data(), p.data.size());
         writeFile(dir + "/" + v->name + ".boot", v->boot.data(), v->boot.size());
         writeFile(dir + "/" + v->name + ".root", v->root.data(), v->root.size());
         const std::string cmd = std::string(python) + " -B " + getenv("THIMSY_UPDATE_SRC") + "/tools/mkupdate.py whole --layout rk3566-1 --device " +
                                 d.opt.device + " --family rk3566 --version " + v->name + " --boot " + dir + "/" + v->name + ".boot --root " +
-                                dir + "/" + v->name + ".root --out " + dir + "/" + v->name + ".update.tar >/dev/null";
+                                dir + "/" + v->name + ".root --programs " + dir + "/" + v->name + ".programs --out " + dir + "/" + v->name + ".update.tar >/dev/null";
         ASSERT_EQ(0, system(cmd.c_str())) << cmd;
     }
     const std::string cmd = std::string(python) + " -B " + getenv("THIMSY_UPDATE_SRC") + "/tools/mkupdate.py step --from " + dir +
                             "/0.1.0.update.tar --to " + dir + "/0.2.0.update.tar --out " + dir + "/step.update.tar >/dev/null";
     ASSERT_EQ(0, system(cmd.c_str())) << cmd;
     Device e(v1);
+    d.runningList(v1);
+    for (const Prog& p : v1.programs) writeFile(d.program(p), p.data.data(), p.data.size());
     EXPECT_TRUE(check(d.opt, dir + "/0.2.0.update.tar", true).ok);
+    EXPECT_TRUE(check(d.opt, dir + "/step.update.tar", true).ok);
     ASSERT_TRUE(thimsy::update::apply(e.opt, dir + "/0.2.0.update.tar").ok);
     const Outcome o = thimsy::update::apply(d.opt, dir + "/step.update.tar");
     ASSERT_TRUE(o.ok) << o.detail;
+    for (const Device* x : {&d, &e}) EXPECT_TRUE(x->hasProgram(v2.programs[0]) && x->hasProgram(v2.programs[1]));
     install();
     trial(v2);
 }

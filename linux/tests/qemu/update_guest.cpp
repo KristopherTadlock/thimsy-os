@@ -7,7 +7,7 @@
 // has no /works. test.do=<what> on the command line, which only the test gives:
 //   apply:<file>[:nobackup]   prepare the update /games/<file>, then restart
 //   put:<file>:<bytes>        write /dev/vdc's first bytes as /games/<file> (from another disk's system)
-//   wipe                      remove the update's folder from the games drive (the same)
+//   wipe                      remove Linux/ from the games drive, the update's files and the programs (the same)
 // Each line for the test begins with "GUEST " and goes through the kernel's log, which mixes no two lines.
 #include <dirent.h>
 #include <errno.h>
@@ -22,6 +22,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -96,7 +97,20 @@ void removeAll(const std::string& path) {
     remove(path.c_str());
 }
 
+// The programs' files on the games drive, below Linux/opt.
+void programs(const std::string& folder, std::set<std::string>* out) {
+    DIR* d = opendir(("/games/Linux/opt" + folder).c_str());
+    while (const struct dirent* e = d ? readdir(d) : nullptr) {
+        if (e->d_name[0] == '.') continue;
+        const std::string name = folder + "/" + e->d_name;
+        if (e->d_type == DT_DIR) programs(name, out);
+        else out->insert(name.substr(1));
+    }
+    if (d) closedir(d);
+}
+
 bool put(const std::string& name, long long left) {
+    for (size_t at = name.find('/'); at != std::string::npos; at = name.find('/', at + 1)) mkdir(("/games/" + name.substr(0, at)).c_str(), 0755);
     const int in = open("/dev/vdc", O_RDONLY | O_CLOEXEC);
     const int out = open(("/games/" + name).c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
     static char buf[1 << 20];
@@ -159,6 +173,9 @@ int main() {
         const bool left = access("/games/Linux/var/update/system.new", F_OK) == 0 ||
                           access("/games/Linux/var/update/system.bak", F_OK) == 0;
         say("GUEST left %s", left ? "something" : "nothing");
+        std::set<std::string> files;
+        programs("", &files);
+        for (const std::string& f : files) say("GUEST program %s", f.c_str());
         leave(RB_POWER_OFF);
     }
     leave(rc == 0 ? RB_AUTOBOOT : RB_POWER_OFF);
