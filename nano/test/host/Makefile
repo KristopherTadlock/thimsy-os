@@ -568,7 +568,7 @@ HL_FIRMWARE_BOOT_OBJS := $(HL_O)/obj/platform/firmware/Boot.o $(HL_O)/obj/compat
 $(HL_FIRMWARE_BOOT_OBJS): HL_CPPFLAGS += -I$(NANO)/compat/stubs/include -idirafter $(HL_DRM_UAPI)
 define HL_RULE
 $(call hl_bin,$(1)): $(HL_O)/obj/test/host/headless/tests/$(1).o $(or $(hl_objs_$(1)),$(HL_PLATFORM_OBJS)) $(hl_extra_$(1)) \
-		$(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | host-guard compat-guard
+		$(HL_O)/obj/test/host/UnusedWraps.o $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) | host-guard compat-guard
 	@mkdir -p $$(@D)
 	$$(COMPAT_CC_RUN) $$(CXX) $$(UNIT_FLAGS) $$(HEADLESS_WRAP) $$(filter %.o,$$^) $$(NANOCOMPAT_ASAN_LIBS) -o $$@
 endef
