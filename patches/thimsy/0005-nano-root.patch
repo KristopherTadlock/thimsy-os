@@ -29552,10 +29552,12 @@ index 00000000000..93865a0d90b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
 new file mode 100644
-index 00000000000..c625e74a079
+index 00000000000..0c08fb28306
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.cpp
-@@ -0,0 +1,1472 @@
+@@ -0,0 +1,1474 @@
++#define LOG_TAG "GammaOSNano"   // before the first include: log.h else sets none
++
 +#include "NanoProvisionFile.h"
 +
 +#include <ctype.h>
@@ -40536,12 +40538,15 @@ index 00000000000..176316a872a
 +    return 0;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-index f80b74c26f9..1072ded6622 100644
+index f80b74c26f9..a84f93b3ccf 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoScraper.cpp
-@@ -13,22 +13,37 @@
+@@ -12,33 +12,54 @@
+  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
   */
  
++#define LOG_TAG "gammaos-scraper"   // before the first include: log.h else sets none
++
  #include "NanoScraper.h"
 +#include "NanoScrapeFetch.h"
 +#include "NanoScrapeMatch.h"
@@ -40572,12 +40577,15 @@ index f80b74c26f9..1072ded6622 100644
  #include <zlib.h>
  #include <map>
 +#include <mutex>
-+
+ 
+-#include <log/log.h>
 +#include <curl/curl.h>
  
- #include <log/log.h>
+-#ifndef LOG_TAG
+-#define LOG_TAG "gammaos-scraper"
+-#endif
++#include <log/log.h>
  
-@@ -39,6 +54,14 @@
  namespace android {
  namespace nanoscraper {
  
@@ -40592,7 +40600,7 @@ index f80b74c26f9..1072ded6622 100644
  // ---------------------------------------------------------------------------
  // Small utilities
  // ---------------------------------------------------------------------------
-@@ -52,17 +75,6 @@ std::string cacheKey(const std::string& romPath) {
+@@ -52,17 +73,6 @@ std::string cacheKey(const std::string& romPath) {
      return std::string(buf);
  }
  
@@ -40610,7 +40618,7 @@ index f80b74c26f9..1072ded6622 100644
  
  static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr) {
      struct stat st;
-@@ -71,78 +83,352 @@ static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr
+@@ -71,78 +81,352 @@ static bool fileExistsNonEmpty(const std::string& path, off_t* sizeOut = nullptr
      return true;
  }
  
@@ -40672,9 +40680,15 @@ index f80b74c26f9..1072ded6622 100644
 +    if (b[4] == 'f' && b[5] == 't' && b[6] == 'y' && b[7] == 'p')               return true;   // MP4 / MOV
 +    if (b[0] == 0x1A && b[1] == 0x45 && b[2] == 0xDF && b[3] == 0xA3)           return true;   // MKV / WebM
 +    if (!memcmp(b, "RIFF", 4) && !memcmp(b + 8, "AVI ", 4))                     return true;   // AVI
-+    return false;
-+}
-+
+     return false;
+ }
+ 
+-// curl GET into outPath. getParams are URL-encoded via --data-urlencode. Returns
+-// true if a non-empty file was written (HTTP-level success is checked by the
+-// caller, which inspects the body for API error markers / image magic).
+-static bool curlToFile(const char* curl, const std::string& url,
+-                       const std::vector<std::pair<std::string, std::string>>& getParams,
+-                       const std::string& outPath, int timeoutSec) {
 +static void mkdirsFor(const std::string& filePath) {
 +    for (size_t p = filePath.find('/', 1); p != std::string::npos; p = filePath.find('/', p + 1))
 +        if (!isVolumeRoot(filePath.substr(0, p))) mkdir(filePath.substr(0, p).c_str(), 0775);
@@ -40792,15 +40806,9 @@ index f80b74c26f9..1072ded6622 100644
 +        const char* v = getenv(name);
 +        if (v && *v) return true;
 +    }
-     return false;
- }
- 
--// curl GET into outPath. getParams are URL-encoded via --data-urlencode. Returns
--// true if a non-empty file was written (HTTP-level success is checked by the
--// caller, which inspects the body for API error markers / image magic).
--static bool curlToFile(const char* curl, const std::string& url,
--                       const std::vector<std::pair<std::string, std::string>>& getParams,
--                       const std::string& outPath, int timeoutSec) {
++    return false;
++}
++
 +static_assert(kCurlNoProxyHost == CURLE_COULDNT_RESOLVE_PROXY && kCurlNoHost == CURLE_COULDNT_RESOLVE_HOST &&
 +              kCurlNoConnect == CURLE_COULDNT_CONNECT && kCurlTimedOut == CURLE_OPERATION_TIMEDOUT,
 +              "NanoScrapePlan.h's codes are curl's");
@@ -40841,23 +40849,7 @@ index f80b74c26f9..1072ded6622 100644
 +                      const std::vector<std::pair<std::string, std::string>>& getParams,
 +                      const std::string& outPath, int timeoutSec, bool largeMedia,
 +                      const std::function<bool()>& cancelled, curl_off_t maxBytes) {
-     unlink(outPath.c_str());
--    std::string cmd = shellQuote(curl);
--    cmd += " -s -L --max-time " + std::to_string(timeoutSec);
--    cmd += " -A 'gammaos-nano-scraper'";
--    cmd += " -o " + shellQuote(outPath);
--    if (!getParams.empty()) cmd += " -G";
--    for (const auto& p : getParams)
--        cmd += " --data-urlencode " + shellQuote(p.first + "=" + p.second);
--    cmd += " " + shellQuote(url);
--    cmd += " 2>/dev/null";
--
--    FILE* f = popen(cmd.c_str(), "r");
--    if (!f) return false;
--    char drain[256];
--    while (fread(drain, 1, sizeof(drain), f) > 0) { /* curl writes to -o; drain stdout */ }
--    pclose(f);
--    return fileExistsNonEmpty(outPath);
++    unlink(outPath.c_str());
 +    tNoConnection = false;
 +    const bool api = !getParams.empty();
 +    // Media URLs come from the scraping service's answer: never file://, ftp:// or the like.
@@ -40933,7 +40925,23 @@ index f80b74c26f9..1072ded6622 100644
 +    bool saved = rc != CURLE_OK || api || fsync(fd) == 0;
 +    if (close(fd) != 0) saved = false;
 +    if (rc == CURLE_OK && saved && fileExistsNonEmpty(outPath)) return Got::Yes;
-+    unlink(outPath.c_str());
+     unlink(outPath.c_str());
+-    std::string cmd = shellQuote(curl);
+-    cmd += " -s -L --max-time " + std::to_string(timeoutSec);
+-    cmd += " -A 'gammaos-nano-scraper'";
+-    cmd += " -o " + shellQuote(outPath);
+-    if (!getParams.empty()) cmd += " -G";
+-    for (const auto& p : getParams)
+-        cmd += " --data-urlencode " + shellQuote(p.first + "=" + p.second);
+-    cmd += " " + shellQuote(url);
+-    cmd += " 2>/dev/null";
+-
+-    FILE* f = popen(cmd.c_str(), "r");
+-    if (!f) return false;
+-    char drain[256];
+-    while (fread(drain, 1, sizeof(drain), f) > 0) { /* curl writes to -o; drain stdout */ }
+-    pclose(f);
+-    return fileExistsNonEmpty(outPath);
 +    if (rc == CURLE_HTTP_RETURNED_ERROR && (status == 404 || status == 410)) return Got::Gone;
 +    if (rc == CURLE_OK && saved) return api ? Got::No : Got::Gone;   // an empty file
 +    return rc == CURLE_OK || rc == CURLE_WRITE_ERROR || rc == CURLE_FILESIZE_EXCEEDED ? Got::Unsaved : Got::No;
@@ -41011,7 +41019,7 @@ index f80b74c26f9..1072ded6622 100644
      char hex[9];
      snprintf(hex, sizeof(hex), "%08lx", (unsigned long)crc);
      return std::string(hex);
-@@ -158,30 +444,6 @@ static std::string stripExt(const std::string& name) {
+@@ -158,30 +442,6 @@ static std::string stripExt(const std::string& name) {
      return (d == std::string::npos) ? name : name.substr(0, d);
  }
  
@@ -41042,7 +41050,7 @@ index f80b74c26f9..1072ded6622 100644
  // Decode the handful of HTML entities the APIs return in metadata text (es-de does
  // the same). In-place, conservative; leaves unknown entities untouched.
  static void htmlUnescape(std::string& s) {
-@@ -212,8 +474,7 @@ Engine engineFromName(const std::string& name) {
+@@ -212,8 +472,7 @@ Engine engineFromName(const std::string& name) {
  // platform id). Keyed by lowercased folder/short name with common aliases.
  // Covers the systems GammaOS ships plus the usual retro set; extend as needed.
  // ---------------------------------------------------------------------------
@@ -41052,7 +41060,7 @@ index f80b74c26f9..1072ded6622 100644
      // Nintendo
      {"nes",3,7}, {"famicom",3,7}, {"fds",106,4936}, {"famicomdisksystem",106,4936},
      {"snes",4,6}, {"sfc",4,6}, {"superfamicom",4,6}, {"satellaview",107,6},
-@@ -282,9 +543,17 @@ static const PlatRow kPlatforms[] = {
+@@ -282,9 +541,17 @@ static const PlatRow kPlatforms[] = {
      {"odyssey2",104,4927}, {"o2em",104,4927},
      {"channelf",80,-1},   // es-de has no TheGamesDB platform id for Channel F
      {"pico8",234,-1}, {"openbor",214,-1},   // game engines: ScreenScraper only
@@ -41071,7 +41079,7 @@ index f80b74c26f9..1072ded6622 100644
  };
  
  PlatformIds platformForSystem(const std::string& romDir,
-@@ -292,29 +561,81 @@ PlatformIds platformForSystem(const std::string& romDir,
+@@ -292,29 +559,81 @@ PlatformIds platformForSystem(const std::string& romDir,
                                const std::string& name,
                                const std::string& manualSsId) {
      PlatformIds out;
@@ -41172,7 +41180,7 @@ index f80b74c26f9..1072ded6622 100644
  // ---------------------------------------------------------------------------
  // Region preference + media selection
  // ---------------------------------------------------------------------------
-@@ -338,6 +659,37 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
+@@ -338,6 +657,37 @@ static const off_t kHashMaxBytes = 128LL * 1024 * 1024;
  // ---------------------------------------------------------------------------
  // ScreenScraper.fr
  // ---------------------------------------------------------------------------
@@ -41210,7 +41218,7 @@ index f80b74c26f9..1072ded6622 100644
  static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& romPath,
                                           const std::string& displayName,
-@@ -346,7 +698,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -346,7 +696,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
                                           const std::string& cacheDir,
                                           const std::string& tmpTag,
                                           const std::string& queryName,
@@ -41221,7 +41229,7 @@ index f80b74c26f9..1072ded6622 100644
      ScrapeOutcome r;
      if (cred.ssDevId.empty() || cred.ssDevPw.empty()) {
          r.credMissing = true;
-@@ -354,44 +708,86 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -354,44 +706,86 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -41329,7 +41337,7 @@ index f80b74c26f9..1072ded6622 100644
  
      std::vector<std::string> regs = regionOrder(cred.region);
  
-@@ -463,13 +859,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -463,13 +857,9 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      if (const njson::Value* nt = jeu->find("note")) { std::string v = nt->getString("text"); if (!v.empty()) r.rating = v + "/20"; }
      if (const njson::Value* ds = jeu->find("dates")) {
          if (ds->isArray() && !ds->arr.empty()) {
@@ -41346,7 +41354,7 @@ index f80b74c26f9..1072ded6622 100644
          }
      }
      if (const njson::Value* dv = jeu->find("developpeur")) r.developer = dv->getString("text");
-@@ -477,110 +869,107 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
+@@ -477,110 +867,107 @@ static ScrapeOutcome scrapeScreenScraper(const Credentials& cred,
      htmlUnescape(r.synopsis); htmlUnescape(r.genre); htmlUnescape(r.players);
      htmlUnescape(r.developer); htmlUnescape(r.publisher); htmlUnescape(r.releaseDate);
  
@@ -41523,7 +41531,7 @@ index f80b74c26f9..1072ded6622 100644
      }
      return "";
  }
-@@ -589,10 +978,9 @@ std::string firstResName(const njson::Value* game, const char* field,
+@@ -589,10 +976,9 @@ std::string firstResName(const njson::Value* game, const char* field,
  // Free the cached TheGamesDB resource maps (called by the scrape worker on finish so
  // nothing lingers at idle). Idempotent.
  void freeTgdbResources() {
@@ -41537,7 +41545,7 @@ index f80b74c26f9..1072ded6622 100644
  }
  
  // ---------------------------------------------------------------------------
-@@ -606,7 +994,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -606,7 +992,9 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
                                        const std::string& cacheDir,
                                        const std::string& tmpTag,
                                        const std::string& queryName,
@@ -41548,7 +41556,7 @@ index f80b74c26f9..1072ded6622 100644
      ScrapeOutcome r;
      if (cred.tgdbKey.empty()) {
          r.credMissing = true;
-@@ -614,42 +1004,56 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -614,42 +1002,56 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          return r;
      }
      const std::string key   = cacheKey(romPath);
@@ -41623,7 +41631,7 @@ index f80b74c26f9..1072ded6622 100644
      gameId = gsel->getInt("id", -1);
      r.title = gsel->getString("game_title");
      if (gameId < 0) { r.error = "No match"; return r; }
-@@ -662,12 +1066,13 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -662,12 +1064,13 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      r.rating = gsel->getString("rating");
      r.releaseDate = gsel->getString("release_date");
      if (r.releaseDate.size() > 10) r.releaseDate = r.releaseDate.substr(0, 10);
@@ -41641,7 +41649,7 @@ index f80b74c26f9..1072ded6622 100644
  
      // 2) Images -> boxart + fanart filenames. es-de fetches all image types and
      // filters client-side (no filter[type]) so screenshot/titlescreen remain as
-@@ -675,13 +1080,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -675,13 +1078,12 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
      std::vector<std::pair<std::string, std::string>> q2 = {
          {"apikey", cred.tgdbKey}, {"games_id", std::to_string(gameId)},
      };
@@ -41659,7 +41667,7 @@ index f80b74c26f9..1072ded6622 100644
      const njson::Value* d2 = root2.find("data");
      if (!d2) { r.error = "No media"; return r; }
      std::string base;
-@@ -698,56 +1102,94 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
+@@ -698,56 +1100,94 @@ static ScrapeOutcome scrapeTheGamesDb(const Credentials& cred,
          if (byId && byId->isArray()) arr = byId;
          else if (!images->obj.empty() && images->obj[0].second.isArray()) arr = &images->obj[0].second;
      }

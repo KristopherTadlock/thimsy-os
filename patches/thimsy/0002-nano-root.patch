@@ -56879,7 +56879,7 @@ index 00000000000..c346f90ddc7
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h
 new file mode 100644
-index 00000000000..ffc49894e61
+index 00000000000..1961d71f0f0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoCpuRaster.h
 @@ -0,0 +1,197 @@
@@ -57051,7 +57051,7 @@ index 00000000000..ffc49894e61
 +    Pixel background = rgb(0x0E, 0x10, 0x14);
 +    Pixel panel = rgb(0x1C, 0x20, 0x28);
 +    Pixel panelEdge = rgb(0x3A, 0x42, 0x52);
-+    Pixel selected = rgb(0x2F, 0x6F, 0xDB);
++    Pixel selected = rgb(0xCA, 0x1B, 0x22);   // the other menus' red (menuaccent::kOriginal)
 +    Pixel text = rgb(0xFF, 0xFF, 0xFF);
 +    Pixel dimText = rgb(0xB8, 0xC0, 0xCC);
 +    Pixel dialog = rgb(0x24, 0x29, 0x33);

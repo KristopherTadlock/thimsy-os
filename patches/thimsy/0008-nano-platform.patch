@@ -1476,10 +1476,10 @@ index 00000000000..eb94aeb3f0c
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
 new file mode 100644
-index 00000000000..7dabc975740
+index 00000000000..58d0d70ac98
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/EmulatorPaths.cpp
-@@ -0,0 +1,413 @@
+@@ -0,0 +1,415 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -1499,6 +1499,8 @@ index 00000000000..7dabc975740
 +// The firmware's EmulatorPaths (nano/platform/seams/EmulatorPaths.h, CU-EMU-DEFS): the Android
 +// constants and checks the shared code used before, moved here verbatim. Nothing here changes what
 +// Android does.
++
++#define LOG_TAG "GammaOSNano"   // before the first include: log.h else sets none
 +
 +#include "platform/seams/EmulatorPaths.h"
 +

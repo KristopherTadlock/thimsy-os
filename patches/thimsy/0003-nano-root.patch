@@ -22481,10 +22481,12 @@ index 00000000000..0efabd52fe6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..7a815c627cc
+index 00000000000..bc165259093
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1085 @@
+@@ -0,0 +1,1087 @@
++#define LOG_TAG "GammaOSNano"   // before the first include: log.h else sets none
++
 +#include "NanoHotkeys.h"
 +#include "NanoAbxy.h"
 +#include "NanoArcadeRemap.h"
