@@ -2367,7 +2367,21 @@ void NanoMenu::overlayAheadTick() {
     const bool small = aheadSmall();
     const auto due = mAhead.next(uptimeMillis(), app == nanoseam::overlaylayer::AppBehind::Up,
                                  mAheadPhase >= 0, overlayRaiseRamMb, small);
-    if (due == overlayraise::Ahead::Do::Nothing) return;
+    if (due == overlayraise::Ahead::Do::Nothing) {
+        // All built, and the size or the turn has changed behind the app (it set another video mode, a monitor
+        // came): the picture once more. Looked at with the free RAM's rhythm.
+        const int64_t now = uptimeMillis();
+        if (mAheadPhase >= 0 || now < mLookCheckMs) return;
+        mLookCheckMs = now + overlayraise::Ahead::kRamCheckKeptMs;
+        if (app == nanoseam::overlaylayer::AppBehind::Up && overlayMayRehearse() &&
+            overlayraise::rehearseAgain(mPs3MenuBuilt, true, mLookSeen, overlayLook())) {
+            mAheadThen = -1;
+            mAheadPhase = kAheadRehearse;
+            mAheadAt = mAheadParts = 0;
+            mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
+        }
+        return;
+    }
     if (due == overlayraise::Ahead::Do::Drop && mSmallSet) {
         ALOGW("overlay: under %ld MB of RAM free behind the app: the menu gives back all but its small set",
               overlayraise::Ahead::kDropMb);
@@ -2853,6 +2867,7 @@ void NanoMenu::overlayGpuDropRest() {
         mAheadAt = mAheadParts = 0;
         mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
     }
+    mAheadThen = kAheadIcons;   // also after a picture being drawn again just now
     property_set("sys.gammaos.nano.raise_rest", "given back");
 }
 
@@ -2973,7 +2988,8 @@ void NanoMenu::overlayGpuUnpark() {
     }
     const int64_t menuMs = uptimeMillis();
     // Not where the look covers it: a screen that needs it after all loads it then (render's scrim branch).
-    const bool noWave = !mOverlayWallpaper && overlaySmallSetOn() && overlayNoWave();
+    // Nor on the second screen, where the menu has the wallpaper behind it (render's ovWallpaper).
+    const bool noWave = !mOverlayWallpaper && !mUiOnPanel && !mDualTouchOnly && overlaySmallSetOn() && overlayNoWave();
     if (mOverlayMode && !noWave && !ps3bg::ready()) {
         nanorescue::BuildScope build(mHb, overlayNowNs);
         ps3bg::init();

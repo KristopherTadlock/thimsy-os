@@ -1345,6 +1345,7 @@ private:
     void overlayListsNow(const char* why);   // what is left of them, at once
     // The Quick Menu drawn once behind the app before it is asked for (NanoOverlayRaise.h's Rehearsal).
     overlayraise::Rehearsal mRehearsal;
+    int64_t mLookCheckMs = 0;         // when it is next compared behind the app
     std::string mLookSeen;            // the look it was drawn in in full, here or by a raise (overlayLook)
     std::string overlayLook() const;
     bool overlayRehearse(int part);   // part of it; true: something is left
