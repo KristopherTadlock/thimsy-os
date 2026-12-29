@@ -44310,10 +44310,10 @@ index 0fe8f2e31e5..9d67b5db6c7 100644
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
 new file mode 100644
-index 00000000000..1be8941700e
+index 00000000000..79d8d442df4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPrompt.cpp
-@@ -0,0 +1,903 @@
+@@ -0,0 +1,905 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45164,6 +45164,8 @@ index 00000000000..1be8941700e
 +    // The first is Android's own low-storage notification, title and text.
 +    if (b.key == nanoprompt::kStorageLowKey) return trDyn("Storage space running out. Some system functions may not work.");
 +    if (b.key == nanoprompt::kStorageFullKey) return trDyn("Internal storage is full. Changes to settings may be lost.");
++    if (b.key == nanoprompt::kDeepSleepFailedKey)
++        return trDyn("The device did not wake up. It now uses a lighter sleep, which needs more battery.");
 +    if (b.key == nanoprompt::kWrongTableKey)
 +        return trDyn("Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.");
 +    if (b.key == "battery_low") {
