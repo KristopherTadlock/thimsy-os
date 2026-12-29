@@ -207,6 +207,8 @@ struct PadModel {
     // Linux: thimsy-padd's device with the handheld's own Nintendo print in hand (padModelForPadd). The
     // codes here are the ones apps get, while Nano reads its bottom and right buttons by their print.
     bool readByPrint = false;
+    // The emulator of the map gets these four buttons by that print, as an Xbox pad's (givenByPrint).
+    bool givenByPrint = false;
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
     std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button
@@ -549,6 +551,9 @@ struct ReaderPaths {
     // Browser Mode is thimsy-padd's: it runs whenever Controller Bindings is on (there is no Controller
     // Enable), and it reads the buttons by position after ABXY Swap. false: gammapad's.
     bool browserPadAlways = false;
+    // The handheld whose own A, B, X and Y thimsy-padd gives by their print to every program but RetroArch
+    // (the RG ARC on Linux, CU-ARCD-LABELS-1; core/PadClass.h's facesByPrint). false: by position.
+    bool facesByPrint = false;
     // The system whose games are PortMaster ports, each a launch script with its .gptk ("": none).
     std::string portsSystem;
 };
@@ -587,6 +592,9 @@ struct ReaderEnv {
     std::string wiiDataDir;
     std::string prop_(const std::string& k) const { return prop ? prop(k) : std::string(); }
 };
+// Whether the emulator of ctx, or the browser, gets the pad in hand's A, B, X and Y by their print:
+// PadModel::givenByPrint, for build and chordRows.
+bool givenByPrint(const ReaderPaths& paths, const Context& ctx, const PadModel& pad);
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
 
 // The universal and fixed chords for the hotkeys section, then a row for each Button Combo Map combo (its

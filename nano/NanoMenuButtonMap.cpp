@@ -361,6 +361,7 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     probeVirtualTriggerKeys(&ui->gp);   // the map only: the key paths need no key bits (buttonMapEvdev)
     env.players = bmap::playersFrom(connectedGamepads(), ui->gp);
     ui->pad = padFor(dev, ui->gp, devTag);
+    ui->pad.givenByPrint = bmap::givenByPrint(env.paths, ctx, ui->pad);
     ui->result = bmap::build(env, ctx, ui->pad, ui->cat);
     if (ctx.kind == bmap::Context::kBrowser) {
         const bmap::BrowserState bs = bmap::browserState(ui->gp.running, prop("sys.gammaos.bindings.enabled") != "0",
