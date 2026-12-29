@@ -1216,7 +1216,7 @@ plain folder on the data partition, as before.
 |---|---|
 | Boot | Nothing before Nano's first frame. Then, in a child at low priority: the image a drive has is checked and mounted. None is made, and a drive without one costs one look for the file |
 | PortMaster starts | No image: it is made, and what the plain folder has moves in. Nearly full: it grows. The launch waits meanwhile (`Module::launchFilesReady`), with Nano's start picture on the screen |
-| A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive the port is in the plain folder, and starts there |
+| A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive one is made, as at PortMaster's start, so a port's saves are on the card from its first game on (CU-CARD-FILES-15). With no drive, no room or a step that fails the port starts in the plain folder, without a notice, and no other port tries again while the card stays in |
 | A port or PortMaster has ended | What the image still has in memory is written to the card (`syncfs`, in a child) |
 | "Safely remove" | The image is unmounted first. While a port, PortMaster or a job uses it, the eject is refused with the reason |
 | The card is pulled | The image is detached at once; ports that run lose their files, as games on that card do |

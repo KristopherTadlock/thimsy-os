@@ -784,6 +784,76 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), ["pwd=%s arg0=%s" % (self.storage / "ports", script), "control"])
 
+    def port_home(self, path: str = "") -> str:
+        """A port's $HOME, with the old one in the scratch storage."""
+        script = self.storage / "ports" / "Home.sh"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("echo \"$HOME\"\n")
+        env = dict(self.env(), HOME=str(self.storage))
+        if path:
+            env["PATH"] = path + os.pathsep + env.get("PATH", "")
+        r = subprocess.run([BASH, str(self.share / "run-port"), str(script)], env=env, capture_output=True, text=True,
+                           timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout.strip()
+
+    def test_a_ports_home_is_beside_the_ports(self) -> None:
+        """CU-CARD-FILES-16: its saves are in the image on the card. What it had in /storage is copied once and
+        left there; the emulators' folders and the browser's are no port's."""
+        old = self.storage / ".local/share"
+        (old / "love/game").mkdir(parents=True)
+        (old / "love/game/save.txt").write_text("save")
+        for other in ("joey64", "cog", "PortMaster"):
+            (old / other).mkdir()
+        os.symlink(str(self.root / "card"), str(old / "flycast"))
+        home = self.storage / "ports/.home"
+        self.assertEqual(self.port_home(), str(home))
+        self.assertEqual((home / ".local/share/love/game/save.txt").read_text(), "save")
+        self.assertEqual((old / "love/game/save.txt").read_text(), "save")
+        self.assertEqual(sorted(p.name for p in (home / ".local/share").iterdir()), ["love"])
+        self.assertTrue((home / ".config").is_dir())
+        # Once: a later start does not bring back what is there, nor write through a sync.
+        (home / ".local/share/love/game/save.txt").write_text("newer")
+        (old / "later").mkdir()
+        before = self.syncs()
+        self.assertEqual(self.port_home(), str(home))
+        self.assertEqual((home / ".local/share/love/game/save.txt").read_text(), "newer")
+        self.assertFalse((home / ".local/share/later").exists())
+        self.assertEqual(self.syncs(), before)
+
+    def test_a_home_that_cannot_be_filled_is_not_used(self) -> None:
+        """No room, or a copy that was cut: the port has its old HOME with its saves, and the next start copies."""
+        old = self.storage / ".local/share"
+        (old / "love").mkdir(parents=True)
+        (old / "love/save.txt").write_text("save")
+        home = self.storage / "ports/.home"
+        self.port_home()   # prepare's own copy is done
+        shutil.rmtree(str(home))
+        tools = self.root / "full"
+        tools.mkdir()
+        (tools / "cp").write_text("#!/bin/sh\nmkdir -p \"$3\"; exit 1\n")
+        os.chmod(tools / "cp", 0o755)
+        self.assertEqual(self.port_home(path=str(tools)), str(self.storage))
+        self.assertEqual(list((home / ".local/share").iterdir()), [])
+        self.assertFalse((home / ".thimsy-part").exists())
+        (home / ".thimsy-part").mkdir()   # a power cut left half a copy
+        self.assertEqual(self.port_home(), str(home))
+        self.assertEqual((home / ".local/share/love/save.txt").read_text(), "save")
+
+    def test_no_emulators_folder_is_taken_for_a_ports(self) -> None:
+        text = (PKG / "run-port").read_text(encoding="utf-8")
+        names = set(re.search(r"\n\t\t\t(cog [^)]*)\)", text).group(1).split(" | "))
+        want = {"cog"}
+        for f in sorted((PKG.parents[2] / "mods/emulators").glob("*.json")):
+            d = json.loads(f.read_text(encoding="utf-8"))
+            home = d.get("config", {}).get("home", "")
+            for part in (".config/", ".local/share/"):
+                if home.startswith("/storage/" + part):
+                    want.add(home[len("/storage/" + part):].split("/")[0])
+            if "card_folder" in d.get("storage", {}):
+                want.add(d["storage"]["card_folder"])
+        self.assertEqual(want - names, set())
+
     def test_run_port_refuses_anything_but_one_file(self) -> None:
         for args in ((), (str(self.root / "missing.sh"),), ("a.sh", "b.sh")):
             r = self.run_script("run-port", *args)

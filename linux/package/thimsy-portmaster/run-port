@@ -10,7 +10,36 @@ if [ $# -ne 1 ] || [ ! -f "$1" ]; then
 	echo "usage: run-port <port script>" >&2
 	exit 2
 fi
+# ports_home: HOME is a folder beside the ports, so what a port saves there is in
+# the image on the card with it (CU-CARD-FILES-16). In /storage, the HOME until
+# now, a port could make nothing but in .local and .cache; what it made there is
+# copied once, under a temporary name first, and stays where it was too.
+# Emulators and the browser have their folders in the same place: not a port's.
+# When it cannot be done the port starts with the HOME it had, and its saves.
+ports_home() {
+	local home old="${HOME:-/storage}/.local/share" part f name
+	home="$(readlink -f "$PM_PORTS")/.home"
+	mkdir -p "$home/.config" "$home/.cache" "$home/.local/share" || return 1
+	if [ ! -e "$home/.thimsy-copied" ]; then
+		part="$home/.thimsy-part"
+		for f in "$old"/*; do
+			name="${f##*/}"
+			case "$name" in
+			cog | flycast | joey64 | mupen64plus | ppsspp | retroarch | scummvm | seedlessds | yabasanshiro2) continue ;;
+			PortMaster) continue ;;   # ports take that one for the control folder
+			esac
+			[ -e "$f" ] && [ ! -L "$f" ] || continue
+			[ -e "$home/.local/share/$name" ] && continue   # whole: a copy gets its name last
+			pm_log "copying $f to $home"
+			rm -rf "$part" && cp -a "$f" "$part" && "$PM_SYNC" && mv "$part" "$home/.local/share/$name" ||
+				{ rm -rf "$part"; return 1; }
+		done
+		"$PM_SYNC" && : > "$home/.thimsy-copied" || return 1
+	fi
+	export HOME="$home"
+}
 # Not PortMaster.sh: a port never runs it.
 prepare control.txt || exit 1
+ports_home || pm_log "no home folder beside the ports: HOME stays $HOME"
 cd "$(dirname "$1")" || exit 1
 exec /bin/bash "$1"
