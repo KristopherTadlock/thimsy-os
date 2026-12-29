@@ -149,7 +149,7 @@ define YABASANSHIRO2_APPLY_THIMSY_FORK
 	mkdir -p $(@D)/thimsy-tools
 	tar -xzf $(YABASANSHIRO2_DL_DIR)/yabasanshiro2-$(THIMSY_GIT_SHA).tar.gz \
 		-C $(@D)/thimsy-tools --strip-components=1
-	while read -r file _rest; do \
+	while read -r file _rest || [ -n "$$file" ]; do \
 		case "$$file" in ''|'#'*) continue ;; esac; \
 		case "$$file" in \
 			[0-9][0-9][0-9][0-9]-[a-z0-9]*.sh) ;; \
