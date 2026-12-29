@@ -37,6 +37,19 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] 6. Sharp bilinear (owner54-6): after the update, go to the home once, then `adb shell ls /sdcard/GammaShader/thimsy` lists the two presets and `shaders/`. YabaSanshiro 2: Settings shows Filter Custom shader with sharp-bilinear-simple.glslp, and a game is sharp (log: `adb logcat -s yabause | grep "Thimsy: custom shader"`). RetroArch: a game shows the shader (Quick Menu > Shaders lists the global preset); turn shaders off and back at the home: they stay off. Dolphin: Graphics > Enhancements > Output Resampling is Sharp Bilinear. PPSSPP: the post-processing shader is Sharp Bilinear Upscaler. Joey64: Video > Shader is Sharp pixels. WatermelonDS: the picture uses Thimsy's sharp-bilinear (frame rate as before: the no-performance-regression check of dslayout53-5). Change one in an app, go home and back: it stays.
 - [ ] 7. YabaSanshiro 2 build 7 after an Update (owner54-7): from a Cube with build 6, Update, go to the home and wait a minute. Pass: `adb logcat -d -s NanoMenu | grep "apps:"` says it was brought to the image's build; `adb shell dumpsys package org.devmiyax.yabasanshioro2 | grep -E "versionName|lastUpdateTime"` shows a new lastUpdateTime; its saves and settings are kept; its list plays every game.
 
+## BOOT-1S, the kernel (2026-12-28; docs/linux/DECISIONS.md CU-BOOT-1S-KERNEL-1 to 6): host-tested and compiled, not started on a device
+
+- [ ] CU-BOOT-1S-KERNEL-1, once per model: pair a Bluetooth controller, join a WPA3 network, open an encrypted share, `modprobe btrfs` and `mount -t btrfs` a drive by hand, start a PortMaster game and Syncthing.
+- [ ] CU-BOOT-1S-KERNEL-2, a start's `dmesg`: "Waited N ms for the pads' voltage" once at most, one "Successfully tuned phase" for the boot slot, no "All phases bad" and no "The quick sweep failed". Compare the phase and the time of `/init` with the start before.
+- [ ] CU-BOOT-1S-KERNEL-2: measure how long a good card takes to answer a tuning command (step 0(c)) and set `thimsy,quick-sweep-ms` from it (patch 0123).
+- [ ] CU-BOOT-1S-KERNEL-2, at least four makes of card: 10 cold starts, 20 sleeps and 10 restarts each, with the card's full read speed and no mmc error; one series with a cold device. On an RG ARC-D, an RG ARC-S and an RG353.
+- [ ] CU-BOOT-1S-KERNEL-4: cards with `dw_mmc_rockchip.fail_sweeps=1` and `=2` start all the same; with 2 the log says "50 MHz without tuning".
+- [ ] CU-BOOT-1S-KERNEL-3, per model, before any card gets it: with `i2c_rk3x.bus_hz=400000`, 20 cold starts and 20 sleeps with no bus error, and the same RK817 and CPU regulator registers and voltages as without it.
+- [ ] CU-BOOT-1S-KERNEL-5, filmed, on an RG ARC-D and an RG ARC-S, also with a cold unit: a card with `panel_sitronix_st7701.rg_arc_short_waits=1` (25-boot-img.sh), 30 cold starts, 30 wake-ups from sleep and 10 forced crashes, each with a right picture. `dmesg` says "short waits: 20, 10 and 120 ms" at each wake-up; if it does not, the supply was on.
+- [ ] CU-BOOT-1S-KERNEL-5: write 0 to `/sys/module/panel_sitronix_st7701/parameters/rg_arc_short_waits` while the system runs; the next sleep and wake-up has no such line.
+- [ ] CU-BOOT-1S-KERNEL-6, on an RG ARC-D with a development image of this branch: `thimsy-record-start`, restart, `thimsy-record-start print > readahead.rec`. It names Nano, the GPU's library and the fonts, about 9 MB in all (the emulator's count), and `/run/thimsy/log/record-start.log` is empty. Three recordings of the same image have nearly the same files. Put one into the repository as `linux/board/rk3566/readahead.rec`.
+- [ ] CU-BOOT-1S-KERNEL-6: how often and how long Nano waits for the card before the menu (`boot_times.py`), five starts each: the image before this branch, this branch without a recording, and with one. The first two tell what the 1 MiB requests do: a large one of the read-ahead can hold up a small one of Nano's. Again on a device with 1 GB.
+
 ## RG ARC-D, after its second run (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-7 to 14)
 
 - [ ] The CPU Quick Menu (thimsy-rescue) can meet the race CU-ARCD-20 closed for the overlay: a summon's record read after the show keys counts as a second press. Give it the number in `sys.thimsy.padd.summon_seq` too.
@@ -261,6 +274,22 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] A doze while the scraper runs leaves Nano live behind the dark screen when Power was tapped at the home (every Linux device; `sys.thimsy.power.held` is not set in a doze).
 - [ ] A restart after a sleep took about 111 s once instead of about 4 s. Time one.
 
+## Nano's own work before its first picture (CU-BOOT-1S-NANO, branch boot-r1-nano): written and host-tested, on no device
+
+- [ ] ARC-D: five cold starts against five of the image before (`linux/tools/boot_times.py`). In nano.log: the time from `NanoMenu: DRM boot path` to `entering main loop`; `the games' folders took ... their gamelists ...` (expected a few ms and, with the read-ahead, well under 0.1 s); `esde: adopted set theme ... render thread waited 0 ms` still 0.
+- [ ] ARC-D: `startup: the programs and icons the first picture did not need are made` comes within about a second of `the menu's first frame is on the screen`; no stutter in between, also with a direction held from the first picture on.
+- [ ] Right after the menu shows, open Settings, the Quick Menu's glass panels, the on-screen keyboard and the PSP clock: nothing missing, black or turned the wrong way. The same with the XMB, DSi and Minima homes, and with a Background Effect (particles, a full-screen one, the ribbon) set before the restart.
+- [ ] The same on a device with a turned panel, and on one with two screens (RG DS): the effects and glass upright on both.
+- [ ] Text edges without dots or lines around letters and emoji, small and large, after a start and after a language change: one Mali and one Adreno device, on Linux and on Android, in the home and in the overlay.
+- [ ] Favourites, hidden games and titles are right at the first picture and after the first scan; with the games' card out at the start and put in later; with the card swapped for another; with folders named `Roms` and `SNES`.
+- [ ] Android: a boot through SurfaceFlinger and one with the display driven by Nano: the home's icons and glass as before.
+- [ ] ARC-D: nano.log has `13 libraries left out of the start are loaded in ... ms, 0 missing` about 1 s after the menu and no `cannot be loaded`; no stutter at that moment with a direction held; the time from `launch-nano` to Nano's first line against the image before (CU-BOOT-1S-NANO-7).
+- [ ] ARC-D, each once within the first second after the menu shows and once later: the scraper, the online themes, an update check, internet radio, a .cbr and a .cbz manual, a 7z, a video preview, music, box art in JPEG, WebP, GIF and AVIF, the BIOS check. `VmLck` of Nano against the image before.
+- [ ] On a test card with `/usr/lib/libcurl.so.4` moved away, then `/usr/lib/libavcodec.so.63`: the home starts, the scraper and a video say that they failed, nano.log names the library once.
+- [ ] ARC-D, filmed at 240 frames a second from the key press: the menu's first picture against the image before (CU-BOOT-1S-NANO-9; expected some 40 ms earlier, which nano.log's `first frame is on the screen` does not show). In nano.log `the first picture is with the screen, before the ring's other buffers`, then `XMB ring ENABLED`. No flash, tear or upside-down picture in the first ten frames, with a direction held too; frame times over 60 s not worse than before.
+- [ ] The same on the RG DS (two screens, one turned) and on a device with a monitor in at the start; sleep right after the first picture; a Quick Resume start; the home back after a game.
+- [ ] The browser with ICU out of libxml2 and libpsl (CU-BOOT-1S-NANO-8): a Japanese and an Arabic page, a site with a name that is not ASCII, a sign-in that keeps its cookie.
+
 ## RG ARC-D, the first real start of Thimsy OS Linux (2026-12-26; docs/linux/DECISIONS.md CU-ARCD-1 to 6): fixed in the code, host-tested only, not tried on the device
 
 Checks on the corrected card:
@@ -285,6 +314,32 @@ For the owner:
 - [ ] Should Close Game let a game save first, as holding F does?
 - [ ] Should Wi-Fi be on from the first start?
 - [ ] Should Mega Drive and Saturn games follow the ARC's print (A B C, X Y Z)?
+
+## BOOT-1S, the system's part of round 1 (2026-12-28; docs/linux/DECISIONS.md CU-BOOT-1S-SYSTEM): host-tested only, on no device
+
+An update's trial, on a test card (`linux/docs/update.md`):
+- [ ] A normal update: `update.log` and the session's log show the commit 10 s after "the services have started"; the next start is no trial. The same with a game started at once from the menu.
+- [ ] An update whose late driver crashes on purpose (a module that calls `panic()` in `device.json`'s `modules`): three starts, then the old system and System Update's "rolled back".
+- [ ] An update whose kernel never finds the card (`root=` of an entry that is not there): three restarts of about 20 s each, then the old system.
+- [ ] Switched off from the menu 5 s after it showed: the next start is no trial. Switched off in the first second: the next start is the second try.
+
+The late drivers, on the ARC-D (`linux/docs/init.md`, "Modules"):
+- [ ] `lsmod` after the start: `goodix_ts`, `pwrseq_simple`, `rtw88_8821cs`, `hci_uart`; `modules.log` empty; `boot.log` without "no Wi-Fi chip". `mmc0` to `mmc3` name the same slots as before (`ls -l /sys/class/mmc_host`).
+- [ ] Touch in the home a second after the menu, also when nothing else moves on the screen; two-finger tap over a game started at once; touch after a sleep.
+- [ ] Wi-Fi and Bluetooth left on come up; switched on from the menu in its first second they stay on; Bluetooth 20 starts in a row (the chip's clock must be there first).
+- [ ] A start with no menu (Nano held back): the drivers are there after 30 s.
+- [ ] A first start whose setup waits a minute on its first page: the setup's Wi-Fi page and the Wi-Fi rows are there, and `sys.thimsy.net.wifi` was never `0`.
+- [ ] An RG ARC-S: no touch, no radio, no warning in `boot.log`.
+
+The scripts, on the ARC-D (`linux/docs/init.md`, "BusyBox's sh" and "Modules"):
+- [ ] `/run/thimsy/log/session.log` says nothing of the GPU's driver, or "waited N ms" with a small N; Nano draws with the GPU (`nano.log`'s renderer) in 20 starts out of 20; the GPU's governor is `performance` before the menu.
+- [ ] The pad works in the menu's first moment; players 2 and 3 on USB get the same numbers as before at a cold start.
+- [ ] PortMaster opens, installs and starts a port, and one port with a `#!/bin/sh` script; SSH, Wi-Fi, Virtual Memory on and off, first start, Restore Default Settings, repair and a power-off, each once on the new BusyBox.
+- [ ] Headphones in before the start: the EQ with Speaker Only leaves them alone from the first sound.
+- [ ] The first image build: `36-busybox-applets.sh` passes, and `busybox | head -1` still says 1.38.
+
+Times, five cold starts each with `linux/tools/boot_times.py` on the hardware counter:
+- [ ] `init_on_free=0`: `dmesg` says "heap alloc:on, heap free:off"; the time from the boot loader's end to `/init` with and without the word (one word in `boot.img`'s command line).
 
 ## 3DS Button Map "Not mapped in Azahar" over a bound Azahar (owner's Cube, test 56; branch bmapsize56): fixed in the code, host-tested only, not built or tried on the Cube
 Cause: Azahar keeps its game list in its SharedPreferences (`<set name="Games">`, 1,066,080 bytes for about 110 games on the owner's Cube). The Button Map's reader took at most 1 MB, so it read nothing, never found the user folder (CITRA_DIRECTORY) and its `config/config.ini`, and fell back to "Not mapped in Azahar". The app settings files that the Button Map's readers, hotkey provisioning, the arcade remap, the card walk (`emulator_config`) and the disc chooser (retroarch.cfg's save and state folders, 4 MB before) read whole now take `appdef::kMaxSettingsFile` (16 MB, NanoAppFiles.h), the same 16 MB the DS layouts, trigger pins and RetroArch config edits already had; the SD move's and BIOS installer's own reads (`sdReadFile`, `appFileRead`, `appPrefsRead`) keep their 64 MB. Hotkey provisioning reads Azahar's SharedPreferences (for `${azahar}` and the trigger pins) with `readSettingsFile`: bounded and through no link, where it had no bound and followed links. Per-game and per-pad files keep their small limits. A settings file that is there but can't be read (past the limit, unreadable, its app folder a link) logs `buttonmap: <path> could not be read (<n> bytes)` and the map says "<emulator>'s settings file could not be read" (translated), never its defaults, a first-run table or "not mapped" as the player's.
@@ -1804,7 +1859,7 @@ The task list `linux-next-unfinished-tasks.md`, done one task at a time, each in
   - [ ] The installer's storage job, owed after its engine half (CU-INST-LINUX-2): format, probe and eject of a blank card's games drive; BIOS recognition by hash (BIOS files are copied into `bios/` as they are today); a per-system ROM extension source, as a `mods/` data list that Nano's list and `installer/tools/gen_systems.py` both read, never a copy of Nano's Apache code (today only n64's `.n64`/`.v64`/`.z64`/`.ndd` place a ROM by extension); merging ES-DE gamelists into a card that already has an `ES-DE/` tree.
   - [ ] The install.json preseed reaches a fresh card (CU-INST-LINUX-3; DEVICE-CATALOG.md open question 5, recommended there, not in the first flow), three parts with a unit test for each case (preseed present, absent, a profile the device does not offer):
     - [ ] The engine writes `install.json` (`preseed::install_json`'s text) into the written card's info FAT, found through `sdcard.rs`'s partition table (a small FAT12/16 file writer, or `sdcard-write --profile` in the same job).
-    - [ ] `S00base`, after `mount_info`, copies the info FAT's `install.json` to `/storage/thimsy/install.json` once when that is absent, refusing links and capping the size, so `S01props`' thimsy-prop sees it.
+    - [ ] `S00base`, after `mount_info`, copies the info FAT's `install.json` to `/storage/thimsy/install.json` once when that is absent, refusing links and capping the size, so `S02props`' thimsy-prop sees it.
     - [ ] The shared `NanoMenuSetupWizard` reads `ro.thimsy.install.profile` through the props seam and preselects that profile, asking as now when it is absent or not offered. The same change puts back the present tense where the preseed is described as not read yet: `installer/docs/engine-protocol.md`, `preseed.rs`, `engine.dart` and the app's `linuxPreseedDone` in every language.
 - [x] D12 (W40, 2026-12-12): Follow Screen at the home on Linux (CU-W40-D12-1, PA-226): nano-144's sampler moved into the shared `NanoRgbFollow.h` behind the `RgbFollow` seam, its pipeline `GammaRgbProcess.h` copied into `nano/` (kept equal by `test_gammargb_copy.py`), Linux's GBM targets mapped for reading, the colour sent to `sys.thimsy.leds.follow`, on by default, and `thimsy-nano` installing `led-follow`. Built and tested in the cloud. *Since the stack review (CU-REVIEW-22): on by default only on a device with LEDs (`ro.thimsy.device.leds`).*
 - [x] D12b (W40, 2026-12-12): Follow Screen over a game (CU-W40-D12b-1, PA-226): `nano --overlay` asks the plane hook for samples (`sample`, the shared `readGameRequest`), the hook draws the game's frame (Pre-FX Sampling: before the shader or as shown) into n x n pixels in a sealed memfd at Sampling FPS, and the overlay runs the shared sampler on them into `sys.thimsy.leds.follow`. Built and tested in the cloud with fakes.

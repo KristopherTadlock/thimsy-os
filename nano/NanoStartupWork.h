@@ -17,9 +17,16 @@
 // Startup work that Nano's worker does before the render thread asks for it (NanoMenuRender.cpp's
 // StartupPreload): the menu icons shrunk to the panel, and files parsed by whichever thread is free. The
 // results are the ones the render thread would make itself, by the same code; only the thread differs.
+// And work the first picture does not need, made when it is first used or a little after each frame
+// (FirstUse).
 // No Android or NanoMenu dependencies, so host tests can use it.
 #pragma once
 
+#include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
@@ -144,6 +151,74 @@ private:
     std::vector<Result> results_;
     std::atomic<size_t> next_{0};
     size_t done_ = 0;
+};
+
+// Reads the files so that they are in memory for the thread that parses them, at most `most` bytes in all;
+// one that is not there is passed over. How much it read.
+inline size_t readAhead(const std::vector<std::string>& files, size_t most) {
+    std::vector<char> buf(64 * 1024);
+    size_t total = 0;
+    for (const std::string& f : files) {
+        if (total >= most) break;
+        const int fd = open(f.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);   // never waits for a pipe's other end
+        if (fd < 0) continue;
+        ssize_t n;
+        while (total < most && (n = read(fd, buf.data(), std::min(buf.size(), most - total))) > 0) total += (size_t)n;
+        close(fd);
+    }
+    return total;
+}
+
+// The gamelists of an ES-DE folder (gamelists/<system>/gamelist.xml); a system without one is in it too.
+inline std::vector<std::string> gamelistFiles(const std::string& esdeDir) {
+    std::vector<std::string> out;
+    const std::string lists = esdeDir + "/gamelists/";
+    if (DIR* d = opendir(lists.c_str())) {
+        while (struct dirent* e = readdir(d))
+            if (e->d_name[0] != '.') out.push_back(lists + e->d_name + "/gamelist.xml");
+        closedir(d);
+    }
+    return out;
+}
+
+// A numbered set of things each made once: when one is first needed, or by step(), one at a time. What
+// the first picture needs is then all that is made before it (BOOT-1S). One that fails is not tried
+// again. For one thread (the render thread's GL objects).
+class FirstUse {
+public:
+    void start(size_t count, std::function<void(size_t)> make) {
+        make_ = std::move(make);
+        made_.assign(count, false);
+        left_ = count;
+    }
+    void need(size_t i) {
+        if (left_ == 0 || i >= made_.size() || made_[i]) return;
+        made_[i] = true;   // first: making it may need it
+        left_--;
+        make_(i);
+    }
+    bool pending() const { return left_ != 0; }
+    void step() {
+        for (size_t i = 0; left_ != 0 && i < made_.size(); i++)
+            if (!made_[i]) { need(i); return; }
+    }
+    void all() { while (pending()) step(); }
+
+private:
+    std::function<void(size_t)> make_;
+    std::vector<bool> made_;
+    size_t left_ = 0;
+};
+
+// Handles read by their number like a plain array's, each made by `late` when it is first read.
+template <class Handle, size_t N>
+struct LateHandles {
+    FirstUse late;
+    Handle made[N] = {};
+    Handle operator[](size_t i) {
+        late.need(i);
+        return made[i];
+    }
 };
 
 }  // namespace startupwork

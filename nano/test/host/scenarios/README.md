@@ -102,8 +102,9 @@ Nano process whose fields equal the given ones, e.g. `{"ev": "grab", "on": true}
 - `devices`: the fake input devices, default one pad: `{"node": "event0", "name": "Thimsy Gamepad",
   "bus": 6, "vendor": 21576, "product": 1, "version": 1, "keys": [names or codes], "abs": [{"code":
   "HAT0X", "min": -1, "max": 1}, ...]}`. FakeEvdev answers Nano's `EVIOCG*` ioctls from it.
-- `display`: `{"width", "height", "refresh_hz", "count", "rotation", "pace"}` (default 1280x720 at
-  60 Hz, one display).
+- `display`: `{"width", "height", "refresh_hz", "count", "rotation", "pace", "late_ring"}` (default 1280x720 at
+  60 Hz, one display; `late_ring`: the first picture is shown before the ring's other buffers are made, as
+  on Linux).
 - `shell`: `{"rules": [{"match": prefix, "exact": bool, "status": 0..255, "stdout": text}],
   "default_status": 127, "unexpected": "fail"|"allow"}`. A command matches the first rule whose
   `match` begins it (equals it, when `exact`). After a scenario's rules come the runner's own
@@ -184,7 +185,8 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 - `events.jsonl`: one JSON object per line, `{"ev": kind, "t_ms": monotonic ms, ...}`. Kinds:
   `start` (pid, config), `splash` (displays, w, h, rotation), `present` (n, slot, w, h, draws),
   `capture` (n, path, ok, w, h), `prop` (key, value: every property write Nano makes), `shell`
-  (fn, cmd, rule, status), `grab` (path, on), `drm_stop`, `drm_release`, `pong`, `quit_requested`,
+  (fn, cmd, rule, status), `grab` (path, on), `drm_stop`, `drm_release`, `ring` (op `first` or
+  `rest`, ok: with `late_ring`), `pong`, `quit_requested`,
   `control_error`, `exit` (code), `display` (op, ...: the fake display), `launch` (kind, package,
   core, rom, system, intent, trigger: the fake launcher), `launch_quit`, `setting` (op `put` or
   `refused`, source, key, value: the fake settings dispatcher, `nano/platform/host/FakeSettings.h`),

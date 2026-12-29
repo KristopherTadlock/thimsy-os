@@ -5,7 +5,7 @@
 ################################################################################
 
 # thimsy-padd (IMPLEMENTATION.md F.2): one virtual gamepad, "Thimsy Gamepad",
-# through uinput (decision I13). S02padd starts /usr/bin/thimsy-padd (G3a).
+# through uinput (decision I13). S01padd starts /usr/bin/thimsy-padd (G3a).
 #
 # Its source is in this external tree (linux/src/thimsy-padd/, MIT), which a
 # public release publishes with the rest of linux/ at the tag, so a local site

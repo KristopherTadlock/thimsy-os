@@ -12,9 +12,9 @@
 # (SEEDLESS_PLATFORM=linux): core
 # 61444507bfbdeccc0cb986027e78332fd2196fa8 (CU-SEEDLESS-LINUX-2).
 # thimsy-os keeps no SeedlessDS source: this recipe only builds the pinned
-# fork commit (branch linux/controller-menus: the frontend with the app's menus, settings,
+# fork commit (branch linux/arcd-menus: the frontend with the app's menus, settings,
 # touch controls and RetroAchievements, CU-SEEDLESS-PIN-6).
-SEEDLESSDS_VERSION = 7607c9a782a88fc3cfc109c1b7af1dd7f624cc00
+SEEDLESSDS_VERSION = 83d878731ec9fcfff59a2d800065799ca88760b4
 SEEDLESSDS_SITE = https://github.com/KristopherTadlock/SeedlessDS.git
 SEEDLESSDS_SITE_METHOD = git
 # The submodules come with the app: the core (with its own, Lua 5.3.0), Dear

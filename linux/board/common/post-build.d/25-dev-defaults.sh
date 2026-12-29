@@ -2,7 +2,7 @@
 # 25-dev-defaults.sh TARGET_DIR: first-start settings of development images.
 # SPDX-License-Identifier: MIT
 #
-# Added to thimsy-data's persist-defaults.props, which S01props seeds into
+# Added to thimsy-data's persist-defaults.props, which S02props seeds into
 # persist.props where the user has chosen nothing (CU-FIRST-BOOT-17): USB
 # Debugging on, so a computer on the cable reaches SSH when the screen or the
 # controls do not work. Screen Timeout is Nano's own default, one minute, as on

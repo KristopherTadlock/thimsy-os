@@ -432,7 +432,7 @@ _PATTERN_CMD = re.compile(r"(?:^|[\s;&|(`!])(?:grep|egrep|fgrep|sed|awk)(?=\s|\Z
 _PATTERN_KEY = re.compile(r"(?<![A-Za-z0-9_./\\\-])persist\\{0,2}\.[A-Za-z0-9_.\\\-]*")
 STORE_FILE = "persist.props"
 # The image's default settings (from the repository root): KEY=VALUE files whose persist.* keys
-# thimsy-prop boot --defaults stores in persist.props at boot when they have no value there (S01props
+# thimsy-prop boot --defaults stores in persist.props at boot when they have no value there (S02props
 # passes thimsy-data's copy of mods/nano-theme.props, OA-35). The scan reads them with linux_root.
 KEY_FILES = ("mods/nano-theme.props",)
 KEY_FILES_WRITER = "thimsy-prop boot --defaults"

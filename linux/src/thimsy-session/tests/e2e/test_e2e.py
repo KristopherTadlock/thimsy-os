@@ -28,6 +28,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zlib
@@ -3254,6 +3255,43 @@ class JackSense(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class GpuDriverLoads(SessionCase):
+    """BOOT-1S 1.5: S03modules loads the GPU's driver beside the session's start. Nano starts once the mark
+    says that it is there."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/boot/gpudriver", "1.40\n")
+        cls.marked = 0.0
+
+        def loaded() -> None:   # a moment after the session has come to wait
+            wait_for(lambda: " modules: " in r.read("/run/thimsy/log/session.log"), what="the modules")
+            time.sleep(0.5)
+            cls.marked = time.time()
+            r.write("/run/thimsy/boot/gpudriver-done", "1.60\n")
+
+        t = threading.Thread(target=loaded)
+        t.start()
+        cls.addClassCleanup(t.join)
+
+    def test_nano_waits_for_it(self):
+        wait_for(lambda: "nano started" in self.r.read("/dev/kmsg"), what="Nano")
+        self.assertRegex(self.log(), r"waited \d+ ms for the GPU's driver")
+        self.assertGreater(os.stat(self.r.p("/run/thimsy/nano.pid")).st_mtime, self.marked - 0.05)
+
+
+class GpuDriverHangs(SessionCase):
+    """A driver whose load never ends holds Nano for 3 s, not for good."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/boot/gpudriver", "1.40\n")
+
+    def test_nano_starts_all_the_same(self):
+        wait_for(lambda: "nano started" in self.r.read("/dev/kmsg"), what="Nano")
+        self.assertIn("the GPU's driver is still loading after 3000 ms: going on", self.log())
+
+
 class InputDevicesTold(SessionCase):
     """CU-ARCD-PAD-MENUS-4: a mouse that joins or leaves is told to the running programs (the udev
     group; on fake hardware a file), once its node may be opened, with what it can do."""
@@ -3832,6 +3870,26 @@ class SystemUpdate(SessionCase):
             self.assertEqual(self.prop("sys.thimsy.update.state"), "failed:nofile")
         self.assertEqual(self.log().count("writing the update "), 1)
         self.assertEqual(len(self.ran("thimsy-update settle")), 1)
+
+
+class UpdateTrialSwitchOff(SessionCase):
+    """BOOT-1S 1.8: a trial boot switched off once its services have started, before the ten seconds
+    are over: the power-off waits until thimsy-update has kept the update."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n")
+        r.write("/run/thimsy/boot/deferred-done", "3.00\n")
+        r.tool("thimsy-update", TOOL + 'sleep 1\necho "thimsy-update over" >> "$THIMSY_ROOT/commands.log"\n')
+
+    def test_the_power_off_waits_for_the_commit(self):
+        self.set_prop("sys.thimsy.nano.menu_shown", "1")
+        self.logs("the services have started, it is kept in 10 s")
+        self.assertEqual(self.ran("thimsy-update"), [])
+        self.set_prop("sys.thimsy.session.request", "1:poweroff")
+        wait_for(lambda: self.ran("poweroff"), what="poweroff")
+        order = [c.strip() for c in self.commands() if c.startswith(("thimsy-update", "poweroff"))]
+        self.assertEqual(order, ["thimsy-update commit", "thimsy-update over", "poweroff"])
 
 
 # CHARGE-SCREEN: a stand-in for thimsy-charge that logs its arguments and exits with the code a test

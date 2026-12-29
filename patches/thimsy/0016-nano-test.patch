@@ -6436,10 +6436,10 @@ index 00000000000..72d6a784a6d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp
 new file mode 100644
-index 00000000000..4107fb58370
+index 00000000000..5e29a491a8c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,159 @@
 +// The text glyph atlas arithmetic (NanoGlyphPack.h, OWNER_DECISIONS_45 text-1..text-5): the ring
 +// around every glyph, the UVs of the bitmap inside it, the raster size and magnification of text,
 +// and whole-pixel snapping.
@@ -6499,6 +6499,27 @@ index 00000000000..4107fb58370
 +    EXPECT_LE(r.u1 * 1024.0f + 1.0f, (float)(s.blockX + s.blockW));
 +    EXPECT_GE(r.v0 * 2048.0f - 1.0f, (float)s.blockY);
 +    EXPECT_LE(r.v1 * 2048.0f + 1.0f, (float)(s.blockY + s.blockH));
++}
++
++// The atlas is not cleared at the start (BOOT-1S): what GL_LINEAR reads anywhere in a glyph's UVs, their very
++// edges included, must be texels the glyph wrote itself.
++TEST(GlyphPack, LinearSamplingReadsOnlyTheGlyphsOwnBlock) {
++    int curX = 0, curY = 0, rowH = 0;
++    for (int size : {1, 2, 7, 64, 128}) {
++        const Slot s = pack(curX, curY, rowH, size, size, 1024, 2048);
++        ASSERT_TRUE(s.fits);
++        const Uv r = uv(s, size, size, 1024, 2048);
++        for (float u : {r.u0, r.u1}) {
++            const int first = (int)std::floor(u * 1024 - 0.5f);   // of the two texels it lies between
++            EXPECT_GE(first, s.blockX);
++            EXPECT_LT(first + 1, s.blockX + s.blockW);
++        }
++        for (float v : {r.v0, r.v1}) {
++            const int first = (int)std::floor(v * 2048 - 0.5f);
++            EXPECT_GE(first, s.blockY);
++            EXPECT_LT(first + 1, s.blockY + s.blockH);
++        }
++    }
 +}
 +
 +TEST(GlyphPack, NoTwoGlyphsShareATexelEvenAcrossRowsAndASingleTexelGlyph) {
@@ -30538,6 +30559,145 @@ index 00000000000..d715db85ba6
 +    EXPECT_EQ(got[3].kind, Kind::None);
 +    EXPECT_EQ(got[4].kind, Kind::None);
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomFolders_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomFolders_test.cpp
+new file mode 100644
+index 00000000000..0d794127fcf
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomFolders_test.cpp
+@@ -0,0 +1,133 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The search for the systems' folders (NanoRomFolders.h, BOOT-1S): each folder is read once, and the answers
++// are the ones readdir and stat give, on a made drive.
++
++#include <gtest/gtest.h>
++
++#include <dirent.h>
++#include <stdlib.h>
++#include <sys/stat.h>
++#include <unistd.h>
++
++#include <cstdio>
++#include <string>
++#include <vector>
++
++#include "NanoRomFolders.h"
++
++using android::RomFolders;
++
++namespace {
++bool statDir(const std::string& p) {
++    struct stat st;
++    return stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
++}
++
++// The search as it was: the folder read again for each name.
++std::string findByReading(const std::string& parent, const std::string& target) {
++    DIR* d = opendir(parent.c_str());
++    if (!d) return "";
++    std::string out;
++    while (struct dirent* e = readdir(d))
++        if (strcasecmp(e->d_name, target.c_str()) == 0) { out = parent + "/" + e->d_name; break; }
++    closedir(d);
++    return out;
++}
++
++class RomFoldersTest : public ::testing::Test {
++protected:
++    void SetUp() override {
++        char t[] = "/tmp/nano_romfolders_XXXXXX";
++        ASSERT_NE(mkdtemp(t), nullptr);
++        top = t;
++        for (const char* d : {"/card", "/card/Roms", "/card/Roms/SNES", "/card/Roms/psx", "/card/Roms/Pok\xc3\xa9mon",
++                              "/card/gba", "/usb", "/usb/ROMs", "/usb/ROMs/GameBoy", "/empty"})
++            ASSERT_EQ(mkdir((top + d).c_str(), 0755), 0) << d;
++        FILE* f = fopen((top + "/card/Roms/nes").c_str(), "w");   // a file with a system's name
++        ASSERT_NE(f, nullptr);
++        fclose(f);
++        ASSERT_EQ(symlink("psx", (top + "/card/Roms/ps1").c_str()), 0);
++        ASSERT_EQ(symlink("nowhere", (top + "/card/Roms/gone").c_str()), 0);
++    }
++    void TearDown() override {
++        chmod((top + "/usb").c_str(), 0755);
++        if (!top.empty()) EXPECT_EQ(system(("rm -rf '" + top + "'").c_str()), 0);
++    }
++    std::string top;
++};
++}  // namespace
++
++TEST_F(RomFoldersTest, TheSameAnswersAsReadingAndAskingEachTime) {
++    RomFolders look;
++    for (const char* parent : {"", "/card", "/card/Roms", "/usb", "/usb/ROMs", "/empty", "/missing", "/card/Roms/nes"})
++        for (const char* name : {"ROMs", "roms", "Roms", "snes", "SNES", "psx", "PSX", "ps1", "gone", "nes", "NES", "gba",
++                                 "gameboy", "Pok\xc3\xa9mon", "POK\xc3\x89MON", ".", "..", "x.", "PSX~1"}) {
++            const std::string p = top + parent;
++            EXPECT_EQ(look.find(p, name), findByReading(p, name)) << p << " " << name;
++            EXPECT_EQ(look.isDir(p + "/" + name), statDir(p + "/" + name)) << p << " " << name;
++        }
++}
++
++TEST_F(RomFoldersTest, OddPathsAreAskedFor) {
++    RomFolders look;
++    for (const std::string& p : {std::string(), std::string("/"), std::string("/tmp"), std::string("tmp"), top + "/card/",
++                                 top + "/card//Roms", top + "/card/./Roms", top + "/usb/../card"})
++        EXPECT_EQ(look.isDir(p), statDir(p)) << p;
++}
++
++TEST_F(RomFoldersTest, AFolderIsReadOnce) {
++    RomFolders look;
++    for (int system = 0; system < 40; system++) {
++        look.find(top + "/card", "ROMs");
++        look.find(top + "/card/Roms", "system" + std::to_string(system));
++        look.isDir(top + "/card/Roms/system" + std::to_string(system));
++        look.isDir(top + "/missing/system" + std::to_string(system));
++    }
++    EXPECT_EQ(look.foldersRead(), 3);
++}
++
++// A card swapped, a folder made or deleted: the next look, a new RomFolders, sees the drives as they are.
++TEST_F(RomFoldersTest, TheNextLookSeesTheChange) {
++    RomFolders before;
++    EXPECT_TRUE(before.isDir(top + "/card/Roms/SNES"));
++    EXPECT_FALSE(before.isDir(top + "/card/Roms/n64"));
++    ASSERT_EQ(rmdir((top + "/card/Roms/SNES").c_str()), 0);
++    ASSERT_EQ(mkdir((top + "/card/Roms/N64").c_str(), 0755), 0);
++    RomFolders after;
++    EXPECT_FALSE(after.isDir(top + "/card/Roms/SNES"));
++    EXPECT_EQ(after.find(top + "/card/Roms", "snes"), "");
++    EXPECT_EQ(after.find(top + "/card/Roms", "n64"), top + "/card/Roms/N64");
++}
++
++TEST_F(RomFoldersTest, AFolderThatCannotBeListedIsStillAsked) {
++    if (geteuid() == 0) GTEST_SKIP() << "root lists every folder";
++    ASSERT_EQ(chmod((top + "/usb").c_str(), 0111), 0);
++    RomFolders look;
++    EXPECT_TRUE(look.isDir(top + "/usb/ROMs"));
++    EXPECT_FALSE(look.isDir(top + "/usb/none"));
++    EXPECT_EQ(look.find(top + "/usb", "roms"), "");
++}
++
++TEST_F(RomFoldersTest, TheSharesAreReadOnce) {
++    RomFolders look;
++    int reads = 0;
++    const auto read = [&] { reads++; return std::vector<std::string>{"nas"}; };
++    EXPECT_EQ(look.shares(read), (std::vector<std::string>{"nas"}));
++    EXPECT_EQ(look.shares(read), (std::vector<std::string>{"nas"}));
++    EXPECT_EQ(reads, 1);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoRomSeed_test.cpp
 new file mode 100644
 index 00000000000..3beeee6eed3
@@ -37470,10 +37630,10 @@ index 00000000000..ca3c1f96655
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStartupWork_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStartupWork_test.cpp
 new file mode 100644
-index 00000000000..5f51b96cc5d
+index 00000000000..27898f13f2d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStartupWork_test.cpp
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,294 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37491,12 +37651,18 @@ index 00000000000..5f51b96cc5d
 + */
 +
 +// The startup worker's work (NanoStartupWork.h, BOOT-1500): the icons it shrinks are the ones the render
-+// thread would make, and files shared by two threads are each parsed once and come back in order.
++// thread would make, and files shared by two threads are each parsed once and come back in order. What the
++// first picture does not need (BOOT-1S) is made once, when it is first used or a step at a time.
 +
 +#include <gtest/gtest.h>
 +
++#include <stdlib.h>
++#include <sys/stat.h>
++
++#include <algorithm>
 +#include <atomic>
 +#include <chrono>
++#include <cstdio>
 +#include <map>
 +#include <mutex>
 +#include <string>
@@ -37641,6 +37807,126 @@ index 00000000000..5f51b96cc5d
 +        EXPECT_EQ(times.size(), 40u);
 +        for (const auto& t : times) EXPECT_EQ(t.second, 1) << t.first;
 +    }
++}
++
++TEST(FirstUseTest, OnlyWhatIsUsedIsMade) {
++    std::vector<size_t> made;
++    FirstUse late;
++    late.start(4, [&](size_t i) { made.push_back(i); });
++    EXPECT_TRUE(late.pending());
++    EXPECT_TRUE(made.empty());
++    late.need(2);
++    late.need(2);
++    EXPECT_EQ(made, (std::vector<size_t>{2}));
++}
++
++TEST(FirstUseTest, AStepMakesOneThatIsLeft) {
++    std::vector<size_t> made;
++    FirstUse late;
++    late.start(3, [&](size_t i) { made.push_back(i); });
++    late.need(1);
++    late.step();
++    EXPECT_EQ(made, (std::vector<size_t>{1, 0}));
++    EXPECT_TRUE(late.pending());
++    late.step();
++    EXPECT_FALSE(late.pending());
++    late.step();
++    late.need(0);
++    EXPECT_EQ(made, (std::vector<size_t>{1, 0, 2}));
++}
++
++TEST(FirstUseTest, AllAtOnceInOrder) {   // Nano through SurfaceFlinger, and the overlay
++    std::vector<size_t> made;
++    FirstUse late;
++    late.start(3, [&](size_t i) { made.push_back(i); });
++    late.all();
++    EXPECT_EQ(made, (std::vector<size_t>{0, 1, 2}));
++    EXPECT_FALSE(late.pending());
++}
++
++TEST(FirstUseTest, BeforeItsStartAndPastItsEndThereIsNothingToMake) {
++    FirstUse late;
++    late.need(0);
++    late.step();
++    late.all();
++    EXPECT_FALSE(late.pending());
++    int made = 0;
++    late.start(1, [&](size_t) { made++; });
++    late.need(1);
++    EXPECT_EQ(made, 0);
++}
++
++TEST(FirstUseTest, OneThatNeedsItselfIsNotMadeTwice) {
++    int made = 0;
++    FirstUse late;
++    late.start(1, [&](size_t i) { made++; late.need(i); });
++    late.need(0);
++    EXPECT_EQ(made, 1);
++}
++
++TEST(LateHandlesTest, AreReadLikeAnArray) {
++    LateHandles<unsigned, 3> icons;
++    EXPECT_EQ(icons[1], 0u);   // before the start's setup: none, as in an empty array
++    int made = 0;
++    icons.late.start(3, [&](size_t i) {
++        made++;
++        icons.made[i] = i == 2 ? 0 : (unsigned)(100 + i);   // the last one's file cannot be read
++    });
++    EXPECT_EQ(icons[1], 101u);
++    EXPECT_EQ(icons[1], 101u);
++    EXPECT_EQ(icons[2], 0u);
++    EXPECT_EQ(icons[2], 0u);   // and is not tried again
++    EXPECT_EQ(made, 2);
++    icons.late.all();
++    EXPECT_EQ(icons[0], 100u);
++    EXPECT_EQ(made, 3);
++}
++
++class ReadAheadTest : public ::testing::Test {
++protected:
++    void SetUp() override {
++        char t[] = "/tmp/nano_readahead_XXXXXX";
++        ASSERT_NE(mkdtemp(t), nullptr);
++        top = t;
++        for (const char* d : {"/gamelists", "/gamelists/nes", "/gamelists/snes", "/gamelists/.old"})
++            ASSERT_EQ(mkdir((top + d).c_str(), 0755), 0) << d;
++        write("/gamelists/nes/gamelist.xml", 100 * 1000);
++        write("/gamelists/.old/gamelist.xml", 5);
++    }
++    void TearDown() override {
++        if (!top.empty()) EXPECT_EQ(system(("rm -rf '" + top + "'").c_str()), 0);
++    }
++    void write(const std::string& name, size_t size) {
++        FILE* f = fopen((top + name).c_str(), "w");
++        ASSERT_NE(f, nullptr);
++        const std::string text(size, 'x');
++        EXPECT_EQ(fwrite(text.data(), 1, size, f), size);
++        fclose(f);
++    }
++    std::string top;
++};
++
++TEST_F(ReadAheadTest, EachSystemsGamelist) {
++    std::vector<std::string> files = gamelistFiles(top);
++    std::sort(files.begin(), files.end());
++    EXPECT_EQ(files, (std::vector<std::string>{top + "/gamelists/nes/gamelist.xml", top + "/gamelists/snes/gamelist.xml"}));
++    EXPECT_EQ(readAhead(files, SIZE_MAX), 100000u);   // snes has none: passed over
++}
++
++TEST_F(ReadAheadTest, ACardThatIsNotInHasNone) {
++    EXPECT_TRUE(gamelistFiles(top + "/other").empty());
++    EXPECT_EQ(readAhead({}, SIZE_MAX), 0u);
++}
++
++TEST_F(ReadAheadTest, AVeryLargeLibraryStopsAtTheLimit) {
++    write("/gamelists/snes/gamelist.xml", 100 * 1000);
++    EXPECT_EQ(readAhead(gamelistFiles(top), 130 * 1000), 130000u);
++    EXPECT_EQ(readAhead(gamelistFiles(top), 100 * 1000), 100000u);
++}
++
++TEST_F(ReadAheadTest, AFolderInAFilesPlaceIsPassedOver) {
++    ASSERT_EQ(mkdir((top + "/gamelists/snes/gamelist.xml").c_str(), 0755), 0);
++    EXPECT_EQ(readAhead(gamelistFiles(top), SIZE_MAX), 100000u);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoStorageUse_test.cpp
 new file mode 100644

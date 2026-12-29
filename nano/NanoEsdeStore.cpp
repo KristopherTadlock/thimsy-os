@@ -295,10 +295,14 @@ const std::vector<std::string>& NanoMenu::esdeSystemRoots(int sysIdx) {
     c.second.clear();
     std::vector<std::string> from = s.activePaths;
     if (guess) {
-        for (const auto& p : buildScanCandidates(s)) {
-            struct stat st;
-            if (stat(p.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) from.push_back(p);
+        // All systems are asked for in one go, at the start and then each minute: the drives' folders are read
+        // once for them (RomFolders), and again for a system asked for later than that.
+        if (!mEsdeRootsLook || now - mEsdeRootsLookMs > 250) {
+            mEsdeRootsLook = std::make_unique<RomFolders>();
+            mEsdeRootsLookMs = now;
         }
+        for (const auto& p : buildScanCandidates(s, true, mEsdeRootsLook.get()))
+            if (mEsdeRootsLook->isDir(p)) from.push_back(p);
     }
     for (std::string r : from) {
         while (r.size() > 1 && r.back() == '/') r.pop_back();
@@ -1514,6 +1518,7 @@ void NanoMenu::esdeStoreReload(bool rescan) {
     mEsdeFlagsCache.clear();
     mEsdeCollCache.clear();
     mEsdeRootsCache.clear();
+    mEsdeRootsLook.reset();
     mEsdeGamelistStamp.clear();
     mEsdeMediaPath.clear();
     mEsdeSweep.clear();

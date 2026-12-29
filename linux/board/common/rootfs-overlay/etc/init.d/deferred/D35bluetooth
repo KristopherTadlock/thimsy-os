@@ -72,8 +72,8 @@
 #
 # Exit status: 0 when nothing was asked for or bluetoothd runs; 3 when it was
 # asked for and this device has no Bluetooth: device.json says none, the
-# kernel has none (no /sys/class/bluetooth: S03modules has loaded every
-# module by now, and nothing loads one later), or no controller appeared
+# kernel has none (no /sys/class/bluetooth once D12drivers has loaded the late
+# modules, which start waits for; nothing loads one later), or no controller appeared
 # (Nano then turns its switch back off, so later boots skip the wait); 1 when
 # the bus or bluetoothd could not start, or bluetoothd ended at once: what was
 # started is ended again, and On in Nano tries again. What the two say is in
@@ -359,6 +359,8 @@ case ${1:-start} in
 start)
 	thimsy_persist persist.thimsy.bluetooth.enabled 0
 	[ "$PERSIST_OUT" = 1 ] || exit 0
+	# Before the lock, so that a stop meanwhile does not wait for the drivers.
+	thimsy_late_modules_wait $TAG
 	take_lock
 	# A stop may have run (and the switch gone off) while this waited.
 	thimsy_persist persist.thimsy.bluetooth.enabled 0

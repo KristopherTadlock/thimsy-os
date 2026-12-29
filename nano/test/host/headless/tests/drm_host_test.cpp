@@ -64,6 +64,13 @@ class DrmHost : public ::testing::Test {
         android::sDrmRotMat[2] = 0.0f;
         android::sDrmRotMat[3] = 1.0f;
     }
+    // The stub has no current context, so drmStop() leaves the slots it would free.
+    static void noSlots() {
+        for (int i = 0; i < android::AHB_RING_DEPTH; i++) {
+            android::sAhbRingPrimary[i] = {};
+            android::sAhbRingSecondary[i] = {};
+        }
+    }
     static void expectMatrix(float a, float b, float c, float d) {
         EXPECT_FLOAT_EQ(android::sDrmRotMat[0], a);
         EXPECT_FLOAT_EQ(android::sDrmRotMat[1], b);
@@ -182,4 +189,55 @@ TEST_F(DrmHost, AFlipWithoutARingIsNoPresent) {
     android::drmStop();
     android::drmFlipAll();
     EXPECT_EQ(nanohost::presentCount(), before + 1);
+}
+
+TEST_F(DrmHost, TheFirstSetupMayLeaveTheRingsOtherSlotsForAfterThePicture) {
+    nanohost::DisplayConfig two;
+    two.count = 2;
+    two.pace = false;
+    nanohost::setDisplayConfig(two);
+    noSlots();
+    android::drmEarlySplash();
+    ASSERT_FALSE(android::sDrmPlatformLateRing);   // the firmware's way unless the platform asks
+    android::sDrmPlatformLateRing = true;
+    android::drmSetupZeroCopy(EGL_NO_DISPLAY);
+    ASSERT_TRUE(android::sDrmZeroCopy);
+    EXPECT_TRUE(android::sDrmRingPending);
+    EXPECT_FALSE(android::sDrmPlatformLateRing);
+    EXPECT_NE(android::sAhbRingSecondary[0].glFbo, 0u);
+    for (int i = 1; i < android::AHB_RING_DEPTH; i++) {
+        EXPECT_EQ(android::sAhbRingPrimary[i].glFbo, 0u) << i;
+        EXPECT_EQ(android::sAhbRingSecondary[i].glFbo, 0u) << i;
+    }
+    const uint64_t before = nanohost::presentCount();
+    android::drmFlipRingSlot(1);   // not there yet
+    EXPECT_EQ(nanohost::presentCount(), before);
+    android::drmFlipAll();
+    EXPECT_EQ(nanohost::presentCount(), before + 1);
+    EXPECT_TRUE(android::drmFinishRing(EGL_NO_DISPLAY));
+    EXPECT_FALSE(android::sDrmRingPending);
+    for (int i = 1; i < android::AHB_RING_DEPTH; i++) {
+        EXPECT_NE(android::sAhbRingPrimary[i].glFbo, 0u) << i;
+        EXPECT_NE(android::sAhbRingSecondary[i].glFbo, 0u) << i;
+    }
+    // Stopped before its first picture (a game started at once): nothing is made for a card that is gone,
+    // and the home that comes back has the whole ring at once, as ever.
+    android::drmStop();
+    noSlots();
+    android::drmEarlySplash();
+    android::sDrmPlatformLateRing = true;
+    android::drmSetupZeroCopy(EGL_NO_DISPLAY);
+    ASSERT_TRUE(android::sDrmRingPending);
+    android::drmStop();
+    noSlots();
+    EXPECT_FALSE(android::sDrmRingPending);
+    EXPECT_FALSE(android::drmFinishRing(EGL_NO_DISPLAY));
+    EXPECT_EQ(android::sAhbRingPrimary[1].glFbo, 0u);
+    android::drmEarlySplash();
+    android::drmSetupZeroCopy(EGL_NO_DISPLAY);
+    EXPECT_FALSE(android::sDrmRingPending);
+    EXPECT_NE(android::sAhbRingPrimary[4].glFbo, 0u);
+    android::drmStop();
+    noSlots();
+    nanohost::setDisplayConfig({});
 }
