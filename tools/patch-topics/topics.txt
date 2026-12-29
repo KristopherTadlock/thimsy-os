@@ -1,0 +1,178 @@
+# Which topic each change of the Thimsy patch outside Nano's folder belongs to. patch_topics.py explains the
+# format; docs/lineage-base.md lists the topics with what they carry and how each is tested.
+
+topic no-drastic    DraStic, its GammaOS front end and their start-up are out
+topic product       what the image holds: app lists, start-up scripts, default settings, packages left out
+topic names         Thimsy's name instead of GammaOS's in texts and pictures people see
+topic mtp           copying files over USB: speed, dates, and a connection that lasts
+topic files         apps' access to files: folder grants, card folders of the emulators, downloads
+topic power-boot    power button and shutdown, waking on a plug, the charging screen, boot order, the log
+topic monitor       a monitor on the dock: its mode, mirroring, native resolution, unplugging; the square panel
+topic two-screens   dual screen mode: which screen has the controller, moving apps, touch and keyboard
+topic shaders       screen shaders, the pixel grid, borders and scaling in the display service
+topic audio         the equalizer, sound to a monitor, silence for a frozen app
+topic pads          gammapad: controllers, player slots, triggers, rumble, browser and mouse modes
+topic pad-order     Android's own controller handling: slot numbers and key layouts
+topic pad-pages     the controller pages in Settings and in the TV settings
+topic bluetooth     Bluetooth controllers: a faster link, pairing without Android's screens
+topic keys          power, home, back and volume keys, hotkeys, hold to quit, two-finger tap
+topic apps          Nano as the home, and games behind its menu: starting, freezing, closing with their saves
+topic prompts       Android's questions and notices drawn by Nano
+topic keyboard      Nano's on-screen keyboard for apps
+topic network       network shares and Wi-Fi commands for Nano
+topic access        the access rules (SELinux) the topics above need
+
+# --- DraStic is gone ---------------------------------------------------------------------------------------
+no-drastic   frameworks/base/cmds/drastic-nano/*
+no-drastic   packages/apps/DrasticSf/*
+no-drastic   system/sepolicy/prebuilts/api/*
+no-drastic   system/sepolicy/private/property_contexts  has ctl.drastic-nano
+no-drastic   system/core/rootdir/init.rc  has populate_drastic
+no-drastic   device/phh/treble/base.mk  has DrasticSf
+no-drastic   device/phh/treble/base.mk  has libdrastic
+
+# --- What the image holds ----------------------------------------------------------------------------------
+product      build/make/*
+product      device/gammaos/*
+product      device/phh/treble/*
+product      external/gammaos-syncthing/*
+product      gammaos/*
+
+# --- Names -------------------------------------------------------------------------------------------------
+names        frameworks/base/cmds/gammaos-ota/*
+names        packages/apps/DualStackControl/*
+names        packages/apps/LaunchGuardControl/*
+names        packages/apps/SecondaryDisplayControl/*
+names        packages/apps/SetupWizard/*
+names        packages/apps/Updater/*
+names        packages/apps/ShaderControl/res/values-*
+names        packages/apps/Settings/res/values-*
+names        packages/apps/Settings/res/values/strings.xml
+names        packages/apps/Settings/res/drawable/ic_gammaos_toolbox.xml
+names        packages/apps/TvSettings/Settings/res/values/strings.xml
+names        packages/apps/LineageParts/res/values-*
+
+# --- USB file transfer -------------------------------------------------------------------------------------
+mtp          frameworks/av/media/mtp/*
+mtp          frameworks/base/media/java/android/mtp/*
+mtp          frameworks/base/media/tests/MtpTests/*
+mtp          frameworks/base/services/usb/java/com/android/server/usb/MtpHostKeep.java
+mtp          frameworks/base/services/usb/java/com/android/server/usb/UsbDeviceManager.java
+mtp          packages/services/Mtp/*
+
+# --- Files -------------------------------------------------------------------------------------------------
+files        frameworks/base/core/java/android/content/ContentProvider.java
+files        frameworks/base/packages/ExternalStorageProvider/*
+files        frameworks/base/services/core/java/com/android/server/am/ContentProviderHelper.java
+files        frameworks/base/services/core/java/com/android/server/am/ProcessList.java  has emulator_config
+files        frameworks/base/services/core/java/com/android/server/gammaos/NanoCardGroups.java
+files        frameworks/base/services/core/java/com/android/server/gammaos/NanoUriGrant.java
+files        frameworks/base/services/core/java/com/android/server/StorageManagerService.java
+files        frameworks/base/services/core/java/com/android/server/uri/*
+files        packages/providers/*
+files        system/vold/*
+
+# --- Power and boot ----------------------------------------------------------------------------------------
+power-boot   frameworks/base/services/core/java/com/android/server/power/*
+power-boot   system/core/healthd/*
+power-boot   system/core/init/*
+power-boot   system/core/rootdir/init.rc
+power-boot   system/logging/*
+
+# --- Keys: before the screens' rules for the files they share ----------------------------------------------
+two-screens  frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java  has edge glow
+two-screens  frameworks/base/services/core/java/com/android/server/policy/WindowManagerPolicy.java
+prompts      frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java  has FLAG_SHOW_UI
+keys         frameworks/base/services/core/java/com/android/server/policy/*
+
+# --- Apps behind the menu ----------------------------------------------------------------------------------
+prompts      frameworks/base/services/core/java/com/android/server/am/ProcessErrorStateRecord.java
+apps         frameworks/base/services/core/java/com/android/server/am/*
+apps         frameworks/base/services/core/java/com/android/server/gammaos/NanoAppSuspendPolicy.java
+apps         frameworks/base/services/core/java/com/android/server/gammaos/NanoProcessGuard.java
+apps         frameworks/base/services/core/java/com/android/server/gammaos/ThimsyCleanClose.java
+apps         frameworks/base/services/core/java/com/android/server/gammaos/NanoPermGrantBridge.java
+apps         frameworks/base/apex/jobscheduler/*
+apps         frameworks/base/services/core/java/com/android/server/pm/ComputerEngine.java
+apps         frameworks/base/services/core/java/com/android/server/wm/ActivityStarter.java
+apps         frameworks/base/services/core/java/com/android/server/wm/ActivityTaskSupervisor.java
+apps         frameworks/base/services/core/java/com/android/server/wm/ActivityClientController.java
+apps         frameworks/base/services/core/java/com/android/server/wm/ActivityMetricsLogger.java
+apps         frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java  has ThimsyCleanClose
+apps         frameworks/base/services/core/java/com/android/server/wm/NanoRetroArchConfig.java
+two-screens  frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java  has dual screen mode
+two-screens  frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java  has gammaosImeGain
+two-screens  frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java  has topFocusedDisplayId == INVALID_DISPLAY
+monitor      frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java  has force-mirror
+monitor      frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java  has gammaosIsPhysicalExternalDisplay
+apps         frameworks/base/services/core/java/com/android/server/wm/RootWindowContainer.java
+prompts      frameworks/base/services/java/com/android/server/SystemServer.java  has ThimsyPrompt
+apps         frameworks/base/services/java/com/android/server/SystemServer.java
+
+# --- Questions and notices ---------------------------------------------------------------------------------
+prompts      frameworks/base/services/core/java/com/android/server/adb/*
+prompts      frameworks/base/services/core/java/com/android/server/gammaos/ThimsyPrompt*
+prompts      frameworks/base/services/core/java/com/android/server/logcat/*
+prompts      frameworks/base/services/core/java/com/android/server/notification/*
+prompts      frameworks/base/services/usb/java/com/android/server/usb/UsbProfileGroupSettingsManager.java
+prompts      frameworks/base/services/usb/java/com/android/server/usb/UsbUserPermissionManager.java
+
+# --- The monitor -------------------------------------------------------------------------------------------
+two-screens  frameworks/base/services/core/java/com/android/server/display/GammaosScreenArrangement.java
+monitor      frameworks/base/services/core/java/com/android/server/display/*
+monitor      frameworks/base/packages/SettingsLib/*
+monitor      frameworks/base/packages/SystemUI/*
+monitor      frameworks/base/services/core/java/com/android/server/wm/ActivityRecord.java
+two-screens  frameworks/base/services/core/java/com/android/server/wm/DisplayWindowSettings.java  has mDontMoveToTop
+monitor      frameworks/base/services/core/java/com/android/server/wm/DisplayWindowSettings.java
+monitor      frameworks/base/services/core/java/com/android/server/wm/ActivityTaskManagerService.java
+shaders      frameworks/native/services/surfaceflinger/*  has urfaceFilter
+shaders      frameworks/native/services/surfaceflinger/*  has gammaCompositionShaderOn
+shaders      frameworks/native/services/surfaceflinger/SurfaceFlinger.cpp  has Backdrops
+monitor      frameworks/native/services/surfaceflinger/*
+
+# --- Two screens -------------------------------------------------------------------------------------------
+monitor      frameworks/base/services/core/java/com/android/server/wm/DisplayAreaPolicy.java
+monitor      frameworks/base/services/core/java/com/android/server/wm/DisplayRotation.java
+monitor      frameworks/base/services/core/java/com/android/server/wm/*  has quareIsLandscape
+two-screens  frameworks/base/services/core/java/com/android/server/wm/*
+two-screens  frameworks/base/services/core/java/com/android/server/input/*
+two-screens  frameworks/base/services/core/java/com/android/server/inputmethod/*
+two-screens  frameworks/base/services/core/jni/com_android_server_input_InputManagerService.cpp
+two-screens  frameworks/native/services/inputflinger/PointerChoreographer.cpp
+two-screens  frameworks/native/services/inputflinger/dispatcher/*
+two-screens  frameworks/native/services/inputflinger/tests/GammaosInputMode_test.cpp
+two-screens  frameworks/native/services/inputflinger/tests/InputDispatcher_test.cpp
+two-screens  frameworks/native/services/inputflinger/tests/PointerChoreographer_test.cpp
+two-screens  frameworks/native/services/inputflinger/tests/GammaosDroppedActivity_test.cpp
+
+# --- Shaders -----------------------------------------------------------------------------------------------
+shaders      frameworks/native/libs/renderengine/*
+shaders      packages/apps/ShaderControl/java/com/gammaos/shadercontrol/MainActivity.java
+shaders      packages/apps/ShaderControl/res/layout/*
+keyboard     packages/apps/ShaderControl/*
+
+# --- Sound -------------------------------------------------------------------------------------------------
+audio        frameworks/av/services/audioflinger/*
+audio        frameworks/base/media/java/android/media/*
+prompts      frameworks/base/services/core/java/com/android/server/audio/AudioService.java  has volume panel
+audio        frameworks/base/services/core/java/com/android/server/audio/*
+
+# --- Controllers -------------------------------------------------------------------------------------------
+pads         frameworks/native/services/gammapad/*
+pads         frameworks/base/services/core/java/com/android/server/gamepad/*
+pad-order    frameworks/native/services/inputflinger/reader/*
+pad-order    frameworks/native/services/inputflinger/tests/ThimsySlot_test.cpp
+pad-order    frameworks/native/services/inputflinger/tests/Android.bp
+pad-order    frameworks/base/data/keyboards/*
+pad-pages    packages/apps/LineageParts/*
+monitor      packages/apps/*/gammaos_toolbox.xml  has persist.gammaos.ext.primary
+pad-pages    packages/apps/TvSettings/*
+pad-pages    packages/apps/Settings/*
+bluetooth    packages/modules/Bluetooth/*
+
+# --- Network, then the access rules ------------------------------------------------------------------------
+bluetooth    frameworks/base/cmds/gammaos-net/*
+network      frameworks/base/cmds/gammaos-sharefs/*
+network      frameworks/base/services/core/java/com/android/server/gammaos/NanoNetBridge.java
+access       system/sepolicy/*

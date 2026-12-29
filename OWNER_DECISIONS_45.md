@@ -2462,3 +2462,9 @@ Owner: "The idea is to break our dependency on gamma os but still retain all of 
 - Syncthing comes from its maker's 2.1.5 release (`mods/17-syncthing.sh`), the same file GammaOS's tree has. Android and Linux ship one version; a test compares them.
 - `xz` stays: GammaOS's updater needs it. The menu's Settings > System Update calls that updater, so it goes only when the owner says what the row should do.
 - To check on a device: RetroArch starts a game after a fresh install and lists it in its history; Syncthing syncs one folder.
+
+### lineage-5: the patch by topic, beside the stored series
+- Which LineageOS we move to is open: `docs/lineage-base.md` section 1 recommends 21.0 first, then 23.2. What is here serves every version.
+- Chosen: `tools/patch-topics/topics.txt` gives every change of the patch outside Nano one of 20 topics, and `patch_topics.py` writes a patch for each. The stored series stays as it is, so the image does not change and other branches still merge. A test fails when a new change has no topic, or when all topics together don't give the whole patch.
+- `tools/patch-topics/fit.py lineage-21.0` tries the patch on LineageOS's files, without a compile and without its whole source, and says which pieces no longer fit. It needs the network, so no test run depends on it.
+- To change: the topics become the stored form at the move; until then, one line in `topics.txt`.
