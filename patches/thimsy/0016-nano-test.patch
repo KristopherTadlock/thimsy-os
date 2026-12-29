@@ -24923,10 +24923,10 @@ index 00000000000..cd2818a2d29
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
 new file mode 100644
-index 00000000000..b7f32d6c6ce
+index 00000000000..0354cf55f00
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoPrompt_test.cpp
-@@ -0,0 +1,843 @@
+@@ -0,0 +1,854 @@
 +// Nano mode's pop-ups (NanoPrompt): the request and its checks, the replies, the press rule and the
 +// 640x480 layout (nano_systemui_plan.md 5.2.4, 5.2.5).
 +#include <gtest/gtest.h>
@@ -25588,6 +25588,17 @@ index 00000000000..b7f32d6c6ce
 +    EXPECT_EQ(b.key, kWrongTableKey);
 +    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
 +    EXPECT_FALSE(shownAtStart(b, false, "3"));     // shown by the last start
++    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
++}
++
++// The start after a deep sleep that did not wake: written before the boot's first home looks.
++TEST(Prompt, TheDeepSleepNoticeWaitsForTheHomesFirstLook) {
++    Banner b;
++    ASSERT_EQ(parseToast("{\"v\":1,\"gen\":1,\"kind\":\"notice\",\"key\":\"deep_sleep_failed\",\"arg\":\"\","
++                         "\"duration_ms\":10000}", 1, &b), ParseResult::Ok);
++    EXPECT_EQ(b.key, kDeepSleepFailedKey);
++    EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, ""));
++    EXPECT_FALSE(shownAtStart(b, false, "1"));     // shown by the last start
 +    EXPECT_FALSE(shownAtStart(b, true, ""));       // the overlay is not the home
 +}
 +
