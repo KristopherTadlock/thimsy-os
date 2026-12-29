@@ -11054,7 +11054,7 @@ index 971fea80a7a..5d7d84d6093 100644
  
  #endif // GAMMAOS_NANO_MENU_UTILS_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
-index 0fa4e98c671..59f88b2541b 100644
+index 0fa4e98c671..f8b658cd8d1 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuVideo.cpp
 @@ -4,20 +4,34 @@
@@ -12862,12 +12862,14 @@ index 0fa4e98c671..59f88b2541b 100644
          vidSpawnOpenWorker();
      } else {
          VLOGI("vidBeginOpen: defer worker (prev codec not freed) stream=%d", (int)mVidIsStream);
-@@ -2728,8 +2904,6 @@ void NanoMenu::vidSpawnOpenWorker() {
+@@ -2727,9 +2903,7 @@ void NanoMenu::vidSpawnOpenWorker() {
+ // captured at vidBeginOpen, then clears the open latch so playback + input resume.
  void NanoMenu::vidAdoptOpen() {
      mVidAudioStarted = false;
-     mVidPlaying = true;
+-    mVidPlaying = true;
 -    mVidSubLoadBusy.store(false, std::memory_order_release);   // clear any abandoned lazy sub-cue load
 -    mVidSubLoadReady.store(false, std::memory_order_release);
++    mVidStopped = false; mVidPlaying = true;   // together, or the picture runs without its sound
      double startPos = 0.0;
      bool prompting = false;
      if (!mVidIsStream) {
@@ -12952,6 +12954,15 @@ index 0fa4e98c671..59f88b2541b 100644
          mVidHintUntil = mEffectTime + 1.5f;
      } else {                                        // Play from beginning
          if (mVidIdx >= 0 && mVidIdx < (int)mVidList.size()) {
+@@ -2945,7 +3123,7 @@ void NanoMenu::vidResumeConfirm() {
+             }
+         }
+     }
+-    mVidPlaying = true;
++    mVidStopped = false; mVidPlaying = true;
+     // Now that the start position is chosen, pre-cache the chapter previews (bounded) before playback.
+     vidChapterPrecacheBegin(mVidResumeSel == 0 ? mVidResumeAskSec : 0.0);
+ }
 @@ -2958,6 +3136,7 @@ void NanoMenu::closeVideoPlayer() {
      // Capture the Resume position before the leave fade (the decoder is still alive here;
      // it is freed later in videoTick once the fade completes).
