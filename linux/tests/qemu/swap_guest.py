@@ -10,8 +10,9 @@ It changes nothing outside --work and asks for no rights: the machine is an ordi
 
     python3 swap_guest.py --kernel Image --rootfs rootfs.tar --swap thimsy-swap --guest guest --work DIR
 
---kernel needs the options of board/common/linux.d/swap.fragment, exFAT, virtio-blk and an initramfs,
-all built in; --rootfs is an image's root (BusyBox, the C++ library, the exFAT tools are taken from it);
+--kernel needs the options of board/common/linux.d/swap.fragment, exFAT, virtio-blk and an initramfs.
+What of them are modules goes in with --modules (what modules_install made); D15swap's own lines load
+them, so a kernel with STATIC_USERMODEHELPER, as ROCKNIX's, shows whether that is all of them. --rootfs is an image's root (BusyBox, the C++ library, the exFAT tools are taken from it);
 --swap is src/thimsy-session's thimsy-swap and --guest is swap/guest.cpp with io/LaunchViews, both for
 aarch64. Exit 0 when every check of every start passed.
 """
@@ -28,15 +29,16 @@ import sys
 import tarfile
 import time
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
+D15SWAP = HERE.parent.parent / "board/common/rootfs-overlay/etc/init.d/deferred/D15swap"
 KNOWN = b"THIMSY-KNOWN-TEXT-"
 CONTROL = b"THIMSY-CONTROL"   # in an ordinary file, so the search is known to find what is there
 WANTED = re.compile(r"^(usr/)?(bin/(busybox|sh)|sbin/(mkfs|fsck)\.exfat|"
                     r"lib/(ld-linux-aarch64\.so\.1|lib(c|m|resolv|crypt|gcc_s|stdc\+\+)\.so[.0-9]*))$")
 APPLETS = ("mount umount mkdir cat ls grep awk sed sleep df du dmesg touch find rm dd sync poweroff head wc test sh "
-           "id mknod ln").split()
+           "id mknod ln modprobe").split()
 
 
 class Cpio:
@@ -63,8 +65,18 @@ class Cpio:
         return bytes(self.out)
 
 
-def initramfs(rootfs: Path, files: Dict[str, Path]) -> bytes:
+def load_script() -> bytes:
+    """D15swap's lines that load the modules, as they are."""
+    text = D15SWAP.read_text(encoding="utf-8")
+    return ("R= MODPROBE=modprobe\n" + text[text.index("\t_mods="):text.index("\tdone\n") + 6]).encode()
+
+
+def initramfs(rootfs: Path, files: Dict[str, Path], modules: Optional[Path] = None) -> bytes:
     c = Cpio()
+    c.add("load", stat.S_IFREG | 0o644, load_script())
+    for f in sorted(modules.rglob("*")) if modules else []:
+        if f.is_file() and not f.is_symlink():
+            c.add("usr/" + f.relative_to(modules).as_posix(), stat.S_IFREG | 0o644, f.read_bytes())
     for link in ("bin", "sbin", "lib"):
         c.add(link, stat.S_IFLNK | 0o777, ("usr/" + link).encode())
     c.add("lib64", stat.S_IFLNK | 0o777, b"usr/lib")
@@ -123,6 +135,7 @@ def main(argv: List[str]) -> int:
     p = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     for name in ("kernel", "rootfs", "swap", "guest", "work"):
         p.add_argument("--" + name, type=Path, required=True)
+    p.add_argument("--modules", type=Path, help="INSTALL_MOD_PATH of the kernel's modules (lib/modules below it)")
     p.add_argument("--qemu", default="qemu-system-aarch64")
     p.add_argument("--memory", type=int, default=512, help="MB (512)")
     p.add_argument("--drive", type=int, default=2600, help="MB (2600)")
@@ -133,7 +146,7 @@ def main(argv: List[str]) -> int:
     a.work.mkdir(parents=True, exist_ok=True)
     initrd = a.work / "initrd.gz"
     initrd.write_bytes(gzip.compress(initramfs(a.rootfs, {
-        "init": HERE / "swap" / "init.sh", "usr/bin/guest": a.guest, "usr/libexec/thimsy/swap": a.swap}), 1))
+        "init": HERE / "swap" / "init.sh", "usr/bin/guest": a.guest, "usr/libexec/thimsy/swap": a.swap}, a.modules), 1))
     failed: List[str] = []
     disk = a.work / "drive.img"
 

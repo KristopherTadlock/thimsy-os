@@ -81,6 +81,7 @@ finish() {
 	poweroff -f
 }
 trap 'echo "FAIL init: it ended early"; finish' EXIT
+. /load   # D15swap's modules, where they are modules
 
 grep -E "MemTotal|MemAvailable" /proc/meminfo
 [ $phase = after ] || yes "a new exFAT drive" mkfs.exfat -L GAMES /dev/vda
@@ -260,6 +261,7 @@ yes "clean again" fsck.exfat -n /dev/vda
 sed 's/ aes / /' /proc/cpuinfo > /run/cpuinfo && mount --bind /run/cpuinfo /proc/cpuinfo
 yes "this processor has them" sh -c "umount /proc/cpuinfo; grep -q ' aes ' /proc/cpuinfo; r=\$?; mount --bind /run/cpuinfo /proc/cpuinfo; exit \$r"
 mount -t exfat -o $O /dev/vda $D
+. /load
 swap start
 is "Adiantum instead" "$(field backing)" 1
 swap place $D
