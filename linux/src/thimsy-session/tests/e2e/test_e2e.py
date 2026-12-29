@@ -981,6 +981,7 @@ class NtfsWithoutItsDriver(SessionCase):
         r.write("/dev/mmcblk3p1", ntfs_image(0x01D7A5B2C3E4F506, "GAMES"))
 
     def test_the_drive_is_listed_as_not_mounted(self):
+        self.uevent("add", "mmcblk3p1", "partition")
         wait_for(lambda: (self.volume("01D7A5B2C3E4F506") or {}).get("state") == "mount_failed", what="the failed mount")
         self.assertIn("NTFS driver", self.volume("01D7A5B2C3E4F506")["error"])
         self.assertFalse([c for c in self.ran("mount ") if "ntfs" in c])

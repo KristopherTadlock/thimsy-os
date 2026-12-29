@@ -1639,6 +1639,7 @@ bool Session::loadNtfs(std::string* err) {
     if (readFile(P("/proc/filesystems"), &known) && known.find("\tntfs\n") != std::string::npos) return true;
     SpawnSpec s;
     s.argv = {tool("modprobe"), "ntfs"};
+    s.env = childEnv();
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
     std::string why;
     const int rc = runWait(s, 10000, &why);
