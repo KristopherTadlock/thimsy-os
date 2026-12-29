@@ -7,8 +7,9 @@
 # 2. the deferred services, in reverse order (rcD stop: sound state saved);
 # 3. every other process (TERM, at most 5 s, KILL), so /storage is not busy;
 # 4. sync; unmount the drives under /storage (and the new games drive where
-#    D60firstboot fills it, when it is still there), then /storage itself; a
-#    mount that will not go is remounted read-only.
+#    D60firstboot fills it, when it is still there) and every other mount of
+#    the data partition (/root is one: S00base binds it), then /storage
+#    itself; a mount that will not go is remounted read-only.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 thimsy_log rcK "shutdown"
@@ -77,11 +78,16 @@ fi
 # 4. Disks.
 "$SYNC"
 mounts=
+data=
 if [ -r "$R/proc/mounts" ]; then
 	while read -r _dev mnt _rest; do
 		case $mnt in
+		/storage) data=$_dev ;;
 		# The last: a new image for the ports, which thimsy-session was filling.
 		/storage/* | /run/thimsy/boot/firstboot.seed | /run/thimsy-ports/image) mounts="$mnt $mounts" ;;
+		# The same file system elsewhere: while one mount of it is left it is not closed, and the next
+		# start has to replay its journal.
+		*) [ -n "$data" ] && [ "$_dev" = "$data" ] && mounts="$mnt $mounts" ;;
 		esac
 	done < "$R/proc/mounts"
 fi
