@@ -245,6 +245,40 @@ TEST(RescueInput, MenuKeyFeedsEveryEventAndPassesOnlyTheMenusKeys) {
     EXPECT_FALSE(menuKey(d, 3, kEvKey, kBtnA, 0, 4200, 4200, true, opened).has_value());
 }
 
+TEST(RescueInput, APressMadeWhileTheMenuOpenedDoesNotCloseIt) {
+    // Core::open waits for the game's suspend: a second press made in that wait (2950) is read only after
+    // the menu opened (3000). Its release is not Resume; the next full press is.
+    Decoder d = decoder();
+    const int64_t opened = 3000;
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 3050, 2950, true, opened).has_value());
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3300, 3300, true, opened).has_value());
+    EXPECT_EQ(d.releasedPressMs(), 2950);
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 3500, 3500, true, opened).has_value());
+    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 3600, 3600, true, opened), Key::Function));
+}
+
+TEST(RescueInput, AHoldReadLateIsTimedFromItsPress) {
+    // The loop was busy for 300 ms: the button has been down since 1000, so its 2 s are over at 3000.
+    Decoder d = decoder();
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 1300, 1000, false, -1).has_value());
+    EXPECT_EQ(d.functionHeldMs(1300), 300);
+    EXPECT_EQ(d.functionHeldMs(3000), 2000);
+    // The menu it opened stays when the button is let go.
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 0, 3400, 3350, true, 3000).has_value());
+    EXPECT_FALSE(d.functionHeld());
+}
+
+TEST(RescueInput, APressStampedAfterTheLoopsClockIsHeldForNoTime) {
+    // It came between the loop's look at the clock (4000) and the read: a hold is never negative, and the
+    // press is still one made in the menu.
+    Decoder d = decoder();
+    const int64_t opened = 4000;
+    EXPECT_FALSE(menuKey(d, 3, kEvKey, kFn, 1, 4000, 4002, true, opened).has_value());
+    EXPECT_TRUE(d.functionHeld());
+    EXPECT_EQ(d.functionHeldMs(4000), 0);
+    EXPECT_TRUE(is(menuKey(d, 3, kEvKey, kFn, 0, 4100, 4101, true, opened), Key::Function));
+}
+
 TEST(RescueInput, ForgettingTheDeviceEndsAHoldAndADirectionItsReaderMissed) {
     // A reader that stops reading (Linux's tap between leases) misses releases: forget(fd) at the
     // next start drops the stale press and direction, so the next ones count afresh.
