@@ -529,6 +529,38 @@ bool uprightPlanes(int fd, const IoctlFn& io, std::vector<uint32_t>* planes, std
     return ok;
 }
 
+bool overlayPlanesOff(int fd, const IoctlFn& io, std::vector<uint32_t>* planes, std::string* err) {
+    if (planes) planes->clear();
+    std::vector<uint32_t> ids;
+    if (!planeIds(fd, io, &ids, err)) return false;
+    bool ok = true;
+    for (uint32_t id : ids) {
+        struct drm_mode_get_plane p;
+        memset(&p, 0, sizeof(p));
+        p.plane_id = id;
+        PlaneType type = PlaneType::Overlay;
+        if (io(fd, DRM_IOCTL_MODE_GETPLANE, &p) != 0) {
+            ok = fail(err, "GETPLANE " + std::to_string(id));
+            continue;
+        }
+        if (p.crtc_id == 0 || p.fb_id == 0) continue;
+        if (!readPlaneType(fd, io, id, &type, err)) {
+            ok = false;
+            continue;
+        }
+        if (type != PlaneType::Overlay) continue;
+        struct drm_mode_set_plane off;
+        memset(&off, 0, sizeof(off));
+        off.plane_id = id;
+        if (io(fd, DRM_IOCTL_MODE_SETPLANE, &off) != 0) {
+            ok = fail(err, "SETPLANE " + std::to_string(id) + " off");
+            continue;
+        }
+        if (planes) planes->push_back(id);
+    }
+    return ok;
+}
+
 bool setMaster(int fd, const IoctlFn& io, std::string* err) {
     if (io(fd, DRM_IOCTL_SET_MASTER, nullptr) != 0) return fail(err, "SET_MASTER");
     return true;

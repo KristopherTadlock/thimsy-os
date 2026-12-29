@@ -26918,10 +26918,10 @@ index 00000000000..adb79aecb5b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h b/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h
 new file mode 100644
-index 00000000000..a7824e1c6c3
+index 00000000000..7be3e115d2e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPowerHold.h
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,101 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -26978,8 +26978,10 @@ index 00000000000..a7824e1c6c3
 +// button). powerRaise: raised by a power hold (overlaypause::RaiseKind::PowerHold), which has no code.
 +// The XMB only needs its first category selected for that; in an ES-DE theme, Minima or the DSi theme
 +// the Quick Menu is a level of its own, and a power hold over a game showed the game list instead.
-+inline bool raiseOpensQuickMenu(int summon, bool powerRaise, bool wallpaper) {
-+    return !wallpaper && (summon == 1 || (summon == 0 && powerRaise));
++// goingHome: raised by the way home (sys.gammaos.nano.go_home), which has no code either: the home comes
++// up, not the Quick Menu for one frame first (CU-ARCD-17).
++inline bool raiseOpensQuickMenu(int summon, bool powerRaise, bool wallpaper, bool goingHome) {
++    return !wallpaper && !goingHome && (summon == 1 || (summon == 0 && powerRaise));
 +}
 +
 +// Whether the home opens Quick Menu > Power on a taken hold. overlayMode: this Nano is the overlay
@@ -34134,10 +34136,10 @@ index 00000000000..f7bd1e4716a
 +}  // namespace thimsyra
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h b/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h
 new file mode 100644
-index 00000000000..1a93d9522f6
+index 00000000000..333b93beb1a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoReturnPlace.h
-@@ -0,0 +1,134 @@
+@@ -0,0 +1,138 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34251,6 +34253,10 @@ index 00000000000..1a93d9522f6
 +inline bool usesProperty(bool persist, bool esdeTheme, bool esdeSettingsMinima, bool ndsTheme) {
 +    return persist && !esdeHome(esdeTheme, esdeSettingsMinima) && !ndsTheme;
 +}
++
++// Whether a menu that reads the place also takes it. An overlay that ends with its game (Linux) only stands
++// there until the new home takes over: the place is that home's.
++inline bool takesProperty(bool overlay, bool endsWithItsGame) { return !overlay || !endsWithItsGame; }
 +
 +// "<system id>|<rom key>", as the one-shot property that carries the place across a restart of Nano.
 +// The id never holds a '|'; the key may (only the first '|' splits). False for anything malformed.

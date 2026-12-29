@@ -105,7 +105,8 @@ typedef struct {
 } ublob_t;
 
 typedef struct {
-    int live;
+    int live;   /* listed on the descriptor that added it */
+    int closed; /* given up (drmModeCloseFB): there for as long as a plane shows it */
     uint32_t w, h, format, handle, pitch;
     uint64_t mod;
 } fb_t;
@@ -166,6 +167,7 @@ static int s_refuse_vblank; /* fk_refuse_vblank */
 static uint32_t s_refuse_hz; /* fk_refuse_refresh */
 static int s_dumb_after, s_dumb_fail; /* fk_refuse_dumb */
 static int s_refuse_mods; /* fk_refuse_modifiers */
+static int s_refuse_closefb; /* fk_refuse_closefb */
 
 /* ---- The log and the violations --------------------------------------------------------------- */
 
@@ -402,8 +404,40 @@ static plane_t* primary_of(uint32_t crtc) {
     return any;
 }
 
+/* With s_lock held: a plane still shows fb. */
+static int fb_shown(uint32_t fb) {
+    int i;
+    for (i = 0; i < s_nplanes; i++)
+        if (s_planes[i].val[P_FB_ID] == fb) return 1;
+    return 0;
+}
+
 static int fb_live(uint32_t fb) {
-    return fb >= FB_BASE && fb < FB_BASE + MAX_FBS && s_fbs[fb - FB_BASE].live;
+    if (fb < FB_BASE || fb >= FB_BASE + MAX_FBS) return 0;
+    return s_fbs[fb - FB_BASE].live || (s_fbs[fb - FB_BASE].closed && fb_shown(fb));
+}
+
+void fk_refuse_closefb(int on) {
+    pthread_mutex_lock(&s_lock);
+    s_refuse_closefb = on;
+    pthread_mutex_unlock(&s_lock);
+}
+
+void fk_close_card(void) {
+    int i, j;
+    pthread_mutex_lock(&s_lock);
+    for (i = 0; i < MAX_FBS; i++) {
+        if (!s_fbs[i].live) continue;
+        s_fbs[i].live = 0;
+        for (j = 0; j < s_nplanes; j++) {
+            if (s_planes[j].val[P_FB_ID] != FB_BASE + (uint32_t)i) continue;
+            s_planes[j].val[P_FB_ID] = 0;
+            s_planes[j].val[P_CRTC_ID] = 0;
+        }
+    }
+    memset(s_handles, 0, sizeof(s_handles));
+    pthread_mutex_unlock(&s_lock);
+    fk_logf("close-card");
 }
 
 void fk_refuse_plane(uint32_t plane_id, int refuse) {
@@ -1729,14 +1763,6 @@ int drmModeObjectSetProperty(int fd, uint32_t object_id, uint32_t object_type, u
 
 /* ---- Framebuffers ----------------------------------------------------------------------------- */
 
-/* With s_lock held: a plane still shows fb. */
-static int fb_shown(uint32_t fb) {
-    int i;
-    for (i = 0; i < s_nplanes; i++)
-        if (s_planes[i].val[P_FB_ID] == fb) return 1;
-    return 0;
-}
-
 static int add_fb(uint32_t w, uint32_t h, uint32_t format, uint32_t handle, uint32_t pitch, uint64_t mod,
                   uint32_t* id) {
     int i;
@@ -1749,6 +1775,7 @@ static int add_fb(uint32_t w, uint32_t h, uint32_t format, uint32_t handle, uint
     for (i = 0; i < MAX_FBS; i++) {
         if (s_fbs[i].live || fb_shown(FB_BASE + (uint32_t)i)) continue; /* a closed one lives on while shown */
         s_fbs[i].live = 1;
+        s_fbs[i].closed = 0;
         s_fbs[i].w = w;
         s_fbs[i].h = h;
         s_fbs[i].format = format;
@@ -1797,12 +1824,13 @@ int drmModeAddFB2WithModifiers(int fd, uint32_t width, uint32_t height, uint32_t
 static int rm_fb(uint32_t id, const char* op, int off_planes) {
     int i;
     pthread_mutex_lock(&s_lock);
-    if (!fb_live(id)) {
+    if (id < FB_BASE || id >= FB_BASE + MAX_FBS || !s_fbs[id - FB_BASE].live) { /* nor one given up: ENOENT too */
         pthread_mutex_unlock(&s_lock);
         fk_violation("%s of framebuffer %u, which does not exist", op, id);
         return -ENOENT;
     }
     s_fbs[id - FB_BASE].live = 0;
+    s_fbs[id - FB_BASE].closed = !off_planes;
     for (i = 0; i < s_nplanes && off_planes; i++) {
         if (s_planes[i].val[P_FB_ID] == id) { /* removing a shown framebuffer disables its plane */
             s_planes[i].val[P_FB_ID] = 0;
@@ -1820,7 +1848,15 @@ int drmModeRmFB(int fd, uint32_t buffer_id) {
 }
 
 int drmModeCloseFB(int fd, uint32_t buffer_id) {
+    int refused;
     (void)fd;
+    pthread_mutex_lock(&s_lock);
+    refused = s_refuse_closefb;
+    pthread_mutex_unlock(&s_lock);
+    if (refused) {
+        fk_logf("no-closefb fb=%u", buffer_id);
+        return -EINVAL;
+    }
     return rm_fb(buffer_id, "closefb", 0); /* the planes keep what they show (drm_mode_closefb_ioctl) */
 }
 

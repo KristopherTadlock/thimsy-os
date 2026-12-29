@@ -69,6 +69,7 @@
 #include <string>
 
 #include "NanoPlatform.h"
+#include "thimsy/padd_protocol.h"
 
 namespace nanolinux {
 namespace gamepause {
@@ -78,7 +79,7 @@ constexpr const char* kStageEnv = "THIMSY_STAGE_SOCK";
 // thimsy-stage's: "1" once the game was asked to end, "" from the next launch or the stage's exit
 // (linux/src/thimsy-stage/src/core/StageCore.h kKeyGameClosing; stage_core_test pins the name). A menu
 // raised meanwhile does not hold the game.
-constexpr const char* kClosingKey = "sys.thimsy.game.closing";
+constexpr const char* kClosingKey = thimsy::padd::kGameClosingKey;
 
 // The stage's socket: Options::stagePath when set, else $THIMSY_STAGE_SOCK, else kDefaultStagePath.
 std::string stagePath(const std::string& configured = std::string());
@@ -108,6 +109,12 @@ constexpr int kParkAnswerMs = 600;
 // for the kill; 8 s when the line says none or less (CU-JOEY64-LINUX-13). Answers that show the close at
 // work are waited on for as long as they come (OverlayLaunch.cpp).
 int closeKeepWaitMs(const std::string& status);
+
+// Whether the launcher's last picture is to stay on the screen once the game has gone (the plane hook's
+// `keep`, CU-ARCD-19). The overlay layer gives the way to say it, nullptr for none; a switch says no, as
+// the next game comes and not the home. Any thread.
+void setKeepPicture(void (*tell)(bool keep));
+void keepPicture(bool keep);
 
 // Sends `pause on` (true) or `pause off` (false) to the hook in the game; false when it could not.
 // Called with the class's lock held, so it must not wait and must not call back into the class.

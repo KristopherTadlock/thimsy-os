@@ -136,6 +136,7 @@ What stays from the Stage design: the session's launch path and per-launch cgrou
 | overlay → hook | `show`, `hide` | Enable or disable the plane |
 | hook → overlay | `shown`, `hidden` | The commit that enabled or disabled the plane has completed |
 | overlay → hook | `pause on`, `pause off` | The pause gate, under the Quick Menu and the button map alike (2A.5) |
+| overlay → hook | `keep on`, `keep off` | On: what the menu shows from here on stays on its plane when the game ends (the overlay as the launcher; CU-ARCD-19). Off at connect and with `hide` |
 | overlay → hook | `heartbeat` | Every 500 ms while shown or while `pause on` holds; any line counts as one (section 8, guard 2) |
 | hook → overlay | `path <a\|b\|c\|d\|none> <reason>` | Which way the menu reaches the screen (2A.4); the overlay mirrors it in `sys.thimsy.overlay.path` |
 | hook → overlay | `shader <status> <reason>` | The global shader's state (2A.7); the overlay mirrors it in `sys.gammaos.shader.status` and `sys.thimsy.shader.reason` (`global-shaders.md` 6) |
