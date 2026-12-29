@@ -51,6 +51,7 @@ constexpr const char* kNoticeDamaged = "ports_damaged";
 constexpr Ms kJobLimitMs = 15 * 60 * 1000;   // a card that hangs
 constexpr Ms kCloseWaitMs = 15000;           // a power-off waits so long for a job
 constexpr Ms kAttachAgainMs = 3000;          // after an eject that did not happen
+constexpr Ms kWaitedAgainMs = 200;           // PortsSystem::waitedFor, while a launch waits
 constexpr int kEjectWaitMs = 800;            // the session's thread waits: under a second
 
 // What the module does to the system; the tests have their own.
@@ -66,6 +67,7 @@ class PortsSystem {
     // Starts a job in a child; done runs on the loop once it has ended. -1 when it could not start.
     virtual pid_t startJob(const Job& job, std::function<void(Result)> done) = 0;
     // A launch waits for a job that was started to give way: it gets the usual share of the processor.
+    // Asked again until the job ends: one that has just started lowers itself after the first time.
     virtual void waitedFor(pid_t pid) = 0;
     virtual void cancelJob(pid_t pid) = 0;
     virtual int unmount(int waitMs) = 0;   // 0 or an errno value

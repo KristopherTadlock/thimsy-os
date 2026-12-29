@@ -27,7 +27,7 @@ struct SpawnSpec {
     // For a newSession this is also the session's own nice value, unless sessionNice names another: the
     // kernel shares a core between sessions first, so nice alone gives way to nothing outside its own
     // (thimsy/session_weight.h; CU-KERNEL-CLEAN-3). A program that makes a session of its own later
-    // leaves both behind. Written while the child still is root, before preExec.
+    // has the usual share there. Written while the child still is root, before preExec.
     int nice = 0;
     int sessionNice = 0;
     std::string procRoot;            // before /proc, for the session's nice value (the tests')

@@ -999,6 +999,7 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] With Syncthing on, `cat /proc/$(pidof syncthing)/autogroup` ends in `nice 10`, and the game's in `nice 0`. A shader that compiles during a game: `nice 19`, and `nice 10` after the game was left.
 - [ ] The heaviest game while Syncthing scans a large folder, this image against the one before: frame times, and each program's processor time in `top`. By hand on the old image: `echo 10 > /proc/$(pidof syncthing)/autogroup`.
 - [ ] A port started right after a card with a ports image was put in starts as quickly as before.
+- [ ] A large custom shader picked in the Quick Menu during the heaviest game is ready in under 60 s (`shaderc` lines in the session's log); if it says "timed out", the 19 in `ShaderCompile` is too low.
 
 ### The RG ARC's buttons by their print (CU-ARCD-LABELS): host-tested, device checks owed (ARC-D, ARC-S)
 

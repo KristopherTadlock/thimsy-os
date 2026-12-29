@@ -1953,7 +1953,7 @@ to spare it runs as fast as before.
 | Program | Its session |
 |---|---|
 | Syncthing, the scraper, a button action's command (`pad-shell`) | 10 |
-| the mount of a drive's ports image after it came | 10, and 0 once a launch waits for it |
+| the mount of a drive's ports image after it came | 10, and 0 once a launch waits for it (written every 200 ms until the mount ends) |
 | `thimsy-shaderc` | 10, and 19 while a game runs |
 
 A program that calls `setsid` itself starts a session at 0 again; none of these does, but a button action's

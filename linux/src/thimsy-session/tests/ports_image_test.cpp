@@ -787,6 +787,41 @@ TEST(PortsImageModule, APortStartedWhileTheImageIsMountedWaitsForThat) {
     EXPECT_EQ(dirty.launch.files, "ok");
 }
 
+// A mount that has only just started lowers itself after the first time it is raised.
+TEST(PortsImageModule, TheMountALaunchWaitsForIsRaisedUntilItEnds) {
+    PortsRig r;
+    r.sys.images = {"A"};
+    r.drives({"A"});
+    r.start();
+    const auto pass = [&r](Ms ms) {
+        r.svc.clock += ms;
+        r.host->tick();
+        return r.sys.waitedFor.size();
+    };
+    EXPECT_EQ(pass(kWaitedAgainMs), 0u);   // nothing waits for it
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_EQ(r.sys.waitedFor.size(), 1u);
+    EXPECT_EQ(pass(kWaitedAgainMs - 1), 1u);
+    EXPECT_EQ(pass(1), 2u);
+    EXPECT_EQ(pass(kWaitedAgainMs), 3u);
+    EXPECT_EQ(r.sys.waitedFor.back(), 40);
+    // The launch's own job after it is not lowered, so nothing raises it.
+    r.sys.end(Result::NeedsRepair, "");
+    EXPECT_EQ(r.sys.jobs, (Lines{"attach A", "port A"}));
+    EXPECT_EQ(pass(kWaitedAgainMs), 3u);
+    r.sys.end(Result::Mounted, kImageA);
+    // A launch that was called off waits for nothing.
+    PortsRig off;
+    off.sys.images = {"A"};
+    off.drives({"A"});
+    off.start();
+    EXPECT_FALSE(off.start(kPort));
+    off.launch.ctx->launchEnded();
+    off.svc.clock += kWaitedAgainMs;
+    off.host->tick();
+    EXPECT_EQ(off.sys.waitedFor.size(), 1u);
+}
+
 TEST(PortsImageModule, GrowsBeforePortMaster) {
     PortsRig r;
     r.sys.images = {"A"};
