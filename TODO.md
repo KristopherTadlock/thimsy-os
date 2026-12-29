@@ -3489,3 +3489,13 @@ Linux:
 - [ ] H700: the same question for its display and Panfrost (`linux.d` comment "To settle before its first device").
 - [ ] `boot.cmd`: a sign for each way it gives up (LED colour or vibration), so a dark screen can be told apart from a card that was never read.
 - [ ] CU-UPDATER-10 says a panic waits for the power key; `PANIC_TIMEOUT` is 1. Check that the trial boot's count still holds.
+
+## Linux: the browser's speed (CU-BROWSER-SPEED, 2026-12-28): written, host-tested, on no device
+
+- [ ] The device checks 1 to 11 under TEST-PLAN.md's "Web browser", check 3 first: it says whether a phone's pages and the ad filter are enough.
+- [ ] The owner's answers: a phone's pages and the ad filter on by default; two loaded tabs instead of three on 2 GB devices, only if check 8 still fails; whether Back may load a page again (`--enable-page-cache=false`), only then too.
+- [ ] Nano's overlay used 26 to 30 % of a core at times over the browser (the keyboard or the menu over the page): what it draws while nothing changes.
+- [ ] The text cookie file is read and written whole for each changed cookie: its size after a week of use, and the sqlite jar with the old one taken over if it is large.
+- [ ] Finer scroll steps from thimsy-padd (parts of a step) for a slow stick, on Android and Linux together.
+- [ ] Only if check 9 shows that painting on the CPU matters: Skia built with Clang, in one WebKit build with any other option.
+- [ ] `patches/thimsy` and the Nano block are not regenerated for the Button Map's two rows.
