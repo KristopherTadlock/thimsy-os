@@ -94,6 +94,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "NanoPlatform.h"  // nanoplat::get().boot: startupPreloadStart's settings check
 #include "NanoMenuStrings.h"  // NanoLocale / LocaleInfo / nanoGetLocaleInfo (DSi language picker)
 #include "NanoMenuDrm.h"
+#include "NanoDrmRing.h"   // where the ring starts after the first picture (host-tested)
 #include "NanoDisplayTargetSf.h"
 #include "NanoMenuShaders.h"
 #include "NanoOverlayRaise.h"
@@ -8088,27 +8089,37 @@ void NanoMenu::render() {
             // once per process since the prop + slot availability don't change
             // at runtime.
             static int sXmbRingEnabled = -1;
+            bool shown = false;   // this picture is on the screen already (the first one, NanoDrmRing.h)
             if (sXmbRingEnabled < 0) {
                 char prop[PROPERTY_VALUE_MAX] = {};
                 property_get("persist.gammaos.nano.triple_buffer", prop, "1");
                 const bool flagOn = (prop[0] == '1');
                 bool slotsOk = (sEglCreateSyncKHR != nullptr) &&
                                (sRingEglDpy != EGL_NO_DISPLAY);
+                if (sDrmRingPending) {
+                    drmFrameEnd(mDisplay, mSurface);   // slot 0, as without a ring
+                    shown = true;
+                    slotsOk = flagOn && slotsOk && drmFinishRing(sRingEglDpy);
+                    ALOGI("the first picture is with the screen, before the ring's other buffers");
+                }
                 for (int i = 0; i < AHB_RING_DEPTH && slotsOk; i++) {
                     if (sAhbRingPrimary[i].glFbo == 0) slotsOk = false;
                 }
                 sXmbRingEnabled = (flagOn && slotsOk) ? 1 : 0;
                 if (sXmbRingEnabled) {
-                    sRingRenderIdx = 0;
-                    sRingPresentIdx = 0;
-                    sRingPrimedCount = 0;
+                    const drmring::Start at = drmring::start(shown);
+                    sRingRenderIdx = at.render;
+                    sRingPresentIdx = at.present;
+                    sRingPrimedCount = at.primed;
                 }
                 ALOGW("NanoMenu XMB ring %s (flag=%d slotsOk=%d)",
                       sXmbRingEnabled ? "ENABLED" : "disabled",
                       flagOn ? 1 : 0, slotsOk ? 1 : 0);
             }
 
-            if (sXmbRingEnabled) {
+            if (shown) {
+                // nothing left to do for it
+            } else if (sXmbRingEnabled) {
                 const int renderIdxNow = sRingRenderIdx;
                 // Unbind the AHB FBO and insert a native fence. This implicit
                 // flush kicks the GPU without waiting -- the fence will signal

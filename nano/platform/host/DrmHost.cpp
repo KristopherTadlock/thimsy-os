@@ -22,7 +22,7 @@
 // (HostControl::present).
 //
 // It defines what the shared code uses of that header. Left out are the platform's output and hooks
-// (sDrmPlatform*, sDrmOutput*, sDrmPanel*Pick, sDrmPanel*Hook, sDrmDisplaysChangedHook), which only
+// (sDrmPlatform* but sDrmPlatformLateRing, sDrmOutput*, sDrmPanel*Pick, sDrmPanel*Hook, sDrmDisplaysChangedHook), which only
 // Linux's display sets and only NanoMenuDrm.cpp reads (sDrmPlatformLeavePictureHook, which NanoMenu.cpp
 // reads, is defined by the header itself), and blitAhbToDrmBuffer, which only
 // NanoMenuDrm.cpp calls. Shared code that starts to use one fails nano-headless' link, by name.
@@ -37,7 +37,9 @@
 //     the render loops' ring path runs as on the device instead of its no-fence fallback;
 //   - the property writes the real code makes (sys.gammaos.nano.drm_active) and the persist props
 //     it reads (drm_flip_h, drm_flip_v) are the same, and drm_active=1 completes the boot as on Linux
-//     (sys.boot_completed).
+//     (sys.boot_completed);
+//   - with the host config's display.late_ring the first setup makes slot 0 alone, as on Linux
+//     (NanoDrmRing.h); without it the whole ring at once, as on the firmware.
 // The AHardwareBuffer handles are dummies nothing dereferences: the only callers of the
 // AHardwareBuffer functions are firmware files the host does not link.
 //
@@ -60,6 +62,7 @@
 
 #include "HostControl.h"
 #include "NanoCanvasTurn.h"
+#include "NanoDrmRing.h"
 #include "NanoMenuDrm.h"
 
 // The GL stub's draw counter (nano/test/host/glstub), when the stub is what is linked.
@@ -111,6 +114,8 @@ EGLSyncKHR sAhbRingSyncPrimary[AHB_RING_DEPTH] = {};
 int sRingRenderIdx = 0;
 int sRingPresentIdx = 0;
 int sRingPrimedCount = 0;
+bool sDrmPlatformLateRing = false;
+bool sDrmRingPending = false;
 
 int sDrmPrimaryIdx = 0;
 int64_t sDrmRescanDeadlineNs = 0;
@@ -281,6 +286,7 @@ void drmEarlySplash(int existingFd) {
     }
     sDrmPrimaryIdx = 0;
     sDrmRotationDeg = cfg.rotationDeg;
+    sDrmPlatformLateRing = cfg.lateRing;
     drmReadFlipProps();
     sDrmFd = -1;
     sDrmActive = !sDrmDisplays.empty();
@@ -350,8 +356,11 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
     sEglClientWaitSyncKHR = hostClientWaitSync;
     sEglDupNativeFenceFDANDROID = hostDupNativeFence;
 
+    const int depth = sDrmPlatformLateRing ? 1 : AHB_RING_DEPTH;   // as NanoMenuDrm.cpp (NanoDrmRing.h)
+    sDrmPlatformLateRing = false;
+    sDrmRingPending = false;
     const DrmDisplay& prim = sDrmDisplays[(size_t)sDrmPrimaryIdx];
-    for (int i = 0; i < AHB_RING_DEPTH; i++) {
+    for (int i = 0; i < depth; i++) {
         char label[32];
         snprintf(label, sizeof(label), "primary[%d]", i);
         if (!drmAllocAhbTarget(eglDpy, prim.w, prim.h, &sAhbRingPrimary[i], label)) {
@@ -360,9 +369,11 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
         }
     }
     sDrmZeroCopy = true;
+    sDrmRingPending = depth < AHB_RING_DEPTH;
+    if (sDrmRingPending) nanohost::event("ring", "\"op\":\"first\"");
     if (sDrmDisplays.size() > 1) {
         const DrmDisplay& sec = sDrmDisplays[sDrmPrimaryIdx == 0 ? 1 : 0];
-        for (int i = 0; i < AHB_RING_DEPTH; i++) {
+        for (int i = 0; i < depth; i++) {
             char label[48];
             snprintf(label, sizeof(label), "secondary-wallpaper[%d]", i);
             if (!drmAllocAhbTarget(eglDpy, sec.w, sec.h, &sAhbRingSecondary[i], label)) {
@@ -377,6 +388,21 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
         sDrmGlRotation = true;
         sDrmYFlipForPrime = true;
     }
+}
+
+bool drmFinishRing(EGLDisplay eglDpy) {
+    if (!sDrmRingPending) return sDrmZeroCopy;
+    sDrmRingPending = false;
+    if (!sDrmActive || !sDrmZeroCopy) return false;
+    const bool ok = drmring::allocRest(
+            sAhbRingPrimary, sAhbRingSecondary[0].ahb ? sAhbRingSecondary : nullptr, 1, AHB_RING_DEPTH,
+            [&](AhbRenderTarget* t, bool primary, int) {
+                const AhbRenderTarget& like = primary ? sAhbRingPrimary[0] : sAhbRingSecondary[0];
+                return drmAllocAhbTarget(eglDpy, like.w, like.h, t, primary ? "primary" : "secondary-wallpaper");
+            },
+            [](AhbRenderTarget& t) { freeTarget(&t); });
+    nanohost::event("ring", std::string("\"op\":\"rest\",\"ok\":") + (ok ? "true" : "false"));
+    return ok;
 }
 
 void drmBindNextFbo() {
@@ -417,6 +443,7 @@ void drmStop() {
     sDrmActive = false;
     property_set("sys.gammaos.nano.drm_active", "0");
     sDrmZeroCopy = false;
+    sDrmRingPending = false;
     sDrmPrimaryTurned = sDrmSecondaryTurned = false;
     sDrmGlRotation = false;
     sDrmRotMat[0] = 1.0f; sDrmRotMat[1] = 0.0f;

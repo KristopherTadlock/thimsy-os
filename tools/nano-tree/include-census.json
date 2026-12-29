@@ -965,6 +965,7 @@
     "lib:libdrm:drm_fourcc.h",
     "lib:libdrm:drm_mode.h",
     "nano:NanoCanvasTurn.h",
+    "nano:NanoDrmRing.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
@@ -1637,6 +1638,7 @@
     "lib:libpng:png.h",
     "nano:NanoCjkFace.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDrmRing.h",
     "nano:NanoEffectSteps.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
@@ -3272,6 +3274,7 @@
   "platform/host/DrmHost.cpp": {
    "includes": [
     "nano:NanoCanvasTurn.h",
+    "nano:NanoDrmRing.h",
     "nano:NanoMenuDrm.h",
     "nano:platform/host/HostControl.h",
     "shim:compat/include/cutils/properties.h",
@@ -6764,6 +6767,12 @@
     "nano:NanoOwnedFiles.h",
     "nano:NanoTriggerPins.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoDrmRing_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDrmRing.h"
    ]
   },
   "test/unit/NanoDsLayout_test.cpp": {
@@ -11120,6 +11129,12 @@
    "needs": {}
   },
   "test/unit/NanoDolphinWii_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoDrmRing_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

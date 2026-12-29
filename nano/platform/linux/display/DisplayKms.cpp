@@ -184,6 +184,7 @@ class DrmKms : public Kms {
         android::sDrmDisplaysChangedHook = publishPanelMainNow;
         android::sDrmPlatformSplashPaint = paintSplash;
         android::sDrmPlatformLeavePictureHook = leavePictureHook;
+        android::sDrmPlatformLateRing = true;   // the first picture before the ring's other buffers
     }
 
     void earlySplash(int fd) override {
