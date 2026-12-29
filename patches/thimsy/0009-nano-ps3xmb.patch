@@ -26511,7 +26511,7 @@ index 00000000000..fa2f7563665
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..8c2b3f68b1e 100644
+index 807f860d69d..e20a1db80c9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27098,7 +27098,7 @@ index 807f860d69d..8c2b3f68b1e 100644
 + "Internal storage is full. Changes to settings may be lost.": "Interner Speicher voll. Geänderte Einstellungen gehen eventuell verloren.",
 + "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Das Gerät ist nicht aufgewacht. Es nutzt jetzt einen leichteren Schlaf, der mehr Akku braucht.",
 + "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Karte/Laufwerk nicht nutzbar: falsche Partitionstabelle. Dateien auf Computer kopieren, dann neu partitionieren.",
-+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Laufwerk ist schreibgeschützt: zuletzt nicht sicher entfernt. An einem Windows-Computer prüfen und dort auswerfen.",
++ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Laufwerk schreibgeschützt: nicht sicher entfernt. An einem Windows-PC prüfen und dort auswerfen.",
 + "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Laufwerk ist schreibgeschützt: Windows darauf schläft nur. Dieses Windows starten und ganz herunterfahren.",
   "Internet Browser": "Internetbrowser",
   "Internet Browser Start Control": "Internetbrowser-Startsteuerung",
@@ -29853,7 +29853,7 @@ index 807f860d69d..8c2b3f68b1e 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..e8866c024f5
+index 00000000000..74b9afa728c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 @@ -0,0 +1,3898 @@
@@ -31001,7 +31001,7 @@ index 00000000000..e8866c024f5
 + "Internal storage is full. Changes to settings may be lost.": "Ο εσωτερικός χώρος είναι πλήρης. Οι αλλαγές ρυθμίσεων ίσως χαθούν.",
 + "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Η συσκευή δεν ξύπνησε. Χρησιμοποιεί πλέον ελαφρύτερη αναστολή, που ξοδεύει περισσότερη μπαταρία.",
 + "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Κάρτα ή δίσκος με λάθος πίνακα διαμερισμάτων. Αντιγράψτε τα αρχεία σε υπολογιστή και κάντε νέα διαμέριση.",
-+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Δίσκος μόνο για ανάγνωση: δεν αφαιρέθηκε με ασφάλεια. Ελέγξτε τον σε υπολογιστή Windows και κάντε εξαγωγή εκεί.",
++ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Δίσκος μόνο για ανάγνωση: δεν αφαιρέθηκε με ασφάλεια. Ελέγξτε τον σε Windows και κάντε εξαγωγή εκεί.",
 + "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Ο δίσκος είναι μόνο για ανάγνωση: τα Windows του είναι σε αναστολή. Ξεκινήστε τα και τερματίστε τα πλήρως.",
 + "Internet Browser": "Πρόγραμμα περιήγησης",
 + "Internet Connection": "Σύνδεση στο Διαδίκτυο",
@@ -37129,7 +37129,7 @@ index 8735fdbe40f..bb1cd3aed01 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..ff2aaf534c8
+index 00000000000..073a1aa475d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 @@ -0,0 +1,3898 @@
@@ -38278,7 +38278,7 @@ index 00000000000..ff2aaf534c8
 + "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Laite ei herännyt. Se käyttää nyt kevyempää lepotilaa, joka kuluttaa enemmän akkua.",
 + "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Korttia tai asemaa ei voi käyttää: väärä osiotaulu. Kopioi tiedostot tietokoneelle ja osioi se sitten uudelleen.",
 + "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Asema on vain luku -tilassa: sitä ei poistettu turvallisesti. Tarkista ja poista se Windows-tietokoneessa.",
-+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Asema on vain luku -tilassa: sen Windows on vain lepotilassa. Käynnistä se Windows ja sammuta se kokonaan.",
++ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Asema on vain luku -tilassa: sen Windows on lepotilassa. Käynnistä se ja sammuta kokonaan.",
 + "Internet Browser": "Internet-selain",
 + "Internet Connection": "Internet-yhteys",
 + "Internet Connection Settings": "Internet-yhteyden asetukset",

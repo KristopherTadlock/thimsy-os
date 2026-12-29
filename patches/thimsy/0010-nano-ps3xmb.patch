@@ -17287,7 +17287,7 @@ index 4b29a41811b..8ec6bc194c4 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..3b1893abd18 100644
+index 15afaff1086..72fe2d38ed5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -17874,7 +17874,7 @@ index 15afaff1086..3b1893abd18 100644
 + "Internal storage is full. Changes to settings may be lost.": "Pamięć wewnętrzna jest pełna. Zmiany ustawień mogą przepaść.",
 + "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Urządzenie się nie wybudziło. Teraz używa lżejszego uśpienia, które zużywa więcej baterii.",
 + "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Nie można użyć karty lub dysku: błędna tablica partycji. Skopiuj pliki na komputer, potem utwórz nowe partycje.",
-+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Dysk tylko do odczytu: ostatnio nie usunięto go bezpiecznie. Sprawdź go na komputerze z Windows i tam go wysuń.",
++ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Dysk tylko do odczytu: nie usunięto go bezpiecznie. Sprawdź go w Windows i tam go wysuń.",
 + "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Dysk tylko do odczytu: jego Windows jest tylko uśpiony. Uruchom ten Windows i wyłącz go całkowicie.",
   "Internet Browser": "Przeglądarka internetowa",
   "Internet Browser Start Control": "Sterowanie startem przeglądarki internetowej",
@@ -23970,7 +23970,7 @@ index 319c4a507b1..06f930e4216 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..410819f2e4d 100644
+index 82805fed7da..b5eb72bcd72 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -24558,7 +24558,7 @@ index 82805fed7da..410819f2e4d 100644
 + "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Устройство не проснулось. Теперь оно использует лёгкий сон, который расходует больше заряда.",
 + "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Карта или диск с неверной таблицей разделов. Скопируйте файлы на ПК и создайте разделы заново.",
 + "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Диск только для чтения: его извлекли небезопасно. Проверьте его на ПК с Windows и извлеките там.",
-+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Диск только для чтения: Windows на нём лишь спит. Запустите эту Windows и полностью завершите её работу.",
++ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Диск только для чтения: Windows на нём спит. Запустите её и полностью завершите работу.",
   "Internet Browser": "Интернет-браузер",
   "Internet Browser Start Control": "Управление запуском интернет-браузера",
   "Internet Connection": "Подключение к Интернету",
