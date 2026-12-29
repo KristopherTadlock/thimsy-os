@@ -1693,6 +1693,12 @@ class PinHashes(unittest.TestCase):
         self.write("linux/package/%s/%s.mk" % (name, name), self.MK.format(name=name, P=P))
         return self.write("linux/package/%s/%s%s.hash" % (name, folder, name), hash_text)
 
+    def unversioned(self, name):
+        """The package's recipe with a version only make can tell (thimsy-firmware's)."""
+        mk = self.linux / "package" / name / (name + ".mk")
+        mk.write_text(mk.read_text(encoding="utf-8").replace("_VERSION = 1.0", "_VERSION = $(SOME_PIN)"),
+                      encoding="utf-8")
+
     def run_tool(self, *extra):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -1747,6 +1753,8 @@ class PinHashes(unittest.TestCase):
         h = self.package("thimsy-foo", "# TODO(G10): wait.\n# sha256  <hash>  COPYING\n")
         other = self.package("thimsy-foo-assets", "# sha256  <hash>  COPYING\n")
         self.write("build/thimsy-foo-1.0/COPYING", "foo's")
+        self.unversioned("thimsy-foo")
+        self.unversioned("thimsy-foo-assets")
         self.write("build/thimsy-foo-assets-1.2/COPYING", "the assets'")
         self.write("build/thimsy-foo-assets-extra-3/COPYING", "no package of this tree")
         rc, out = self.run_tool()
@@ -1759,11 +1767,40 @@ class PinHashes(unittest.TestCase):
 
     def test_two_build_folders_of_one_package_stay_ambiguous(self):
         h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n")
+        self.unversioned("thimsy-foo")
         self.package("thimsy-foo-assets", "# sha256  <hash>  NOTHING\n")
         self.write("build/thimsy-foo-1.0/COPYING", "one")
         self.write("build/thimsy-foo-2.0/COPYING", "two")
-        self.assertEqual(self.run_tool()[0], 0)
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0)
         self.assertEqual(h.read_text(encoding="utf-8"), "# sha256  <hash>  COPYING\n")
+        # Nothing was pinned, and the run still says what waits, why, and what helps.
+        self.assertIn("thimsy-foo.hash: still waiting: COPYING (several build folders, thimsy-foo-1.0, "
+                      "thimsy-foo-2.0: linux/build.sh --fetch --clean leaves one)", out)
+        self.assertIn("thimsy-foo-assets.hash: still waiting: NOTHING\n", out)
+
+    def test_a_raised_version_takes_its_own_folder_beside_the_old_one(self):
+        # `make source` leaves build/<package>-<version> for every enabled package, so after a version
+        # change a second --fetch found two folders and the licence line stayed a placeholder.
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n")
+        self.write("build/thimsy-foo-0.9/COPYING", "the old one")
+        self.write("build/thimsy-foo-1.0/COPYING", "the recipe's")
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8").strip(),
+                         "sha256  %s  COPYING" % self.digest("the recipe's"))
+        self.assertEqual(self.run_tool("--check")[0], 0)
+
+    def test_only_the_old_versions_folder_is_neither_pinned_nor_a_mismatch(self):
+        # This target no longer enables the package, and an earlier fetch extracted its old version.
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\nsha256  %s  LICENSE\n" % self.digest("new"))
+        before = h.read_text(encoding="utf-8")
+        self.write("build/thimsy-foo-0.9/COPYING", "old")
+        self.write("build/thimsy-foo-0.9/LICENSE", "old")
+        rc, out = self.run_tool("--check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("not checked, no file here: LICENSE\n", out)
+        self.assertIn("still waiting: COPYING\n", out)
+        self.assertEqual(h.read_text(encoding="utf-8"), before)
 
     def placeholders(self, *extra):
         out = io.StringIO()
