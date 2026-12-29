@@ -454,6 +454,12 @@ else `speaker` (`core/AudioRoute.h`, `volumeOutputFor`).
   output, `persist.thimsy.audio.volume`, as before.
 - Multi-Volume on: each output keeps its own, `persist.thimsy.audio.volume.<output>`; one with none
   starts from the shared level. EQ's `Jack` module follows the jack while it is on.
+- Turning Multi-Volume on or off changes nothing that is heard: the level that plays stays, and the
+  key it is kept in from then on (the shared one, or the output's own) takes it, in place of an older
+  level (`level kept in <key>` in the log). So the next volume key steps from what is heard, and only
+  a volume key makes the sound louder. The session looks when the persist file is replaced, once the
+  `Jack` module has read the jack for the switch: headphones put in while nothing read the jack count
+  as having played all along.
 - At each change of output (the card or the jack key changes) the old output keeps a level not yet
   saved, the new output's level is taken, and it is set on the new output's mixer when the mixer or
   the level differs (`volume: output <a> -> <b>` in the log). So a Bluetooth sink never plays at
