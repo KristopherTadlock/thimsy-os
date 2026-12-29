@@ -141,6 +141,10 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] 26. With the library open: which threads use the CPU (the --warm helper, the scan, Skia or the JIT), before and after R1.
 - [ ] 27. A switch from one running game to the next still shows a dark screen; decide whether it needs "Starting..." too.
 - [ ] CU-ARCD-APPS-PM-1: on the RG ARC-D, open PortMaster (first and second start, with and without Wi-Fi), install one port, play it and quit it. Not yet run on a device.
+- [ ] CU-PM-READY: docs/linux/TEST-PLAN.md PM-READY-1 to -6: PortMaster ready at its first start, and Mr. Rescue. Nothing of it was built or run on a device.
+- [ ] CU-PM-READY-5, owner: should PortMaster load newer lists and the pictures by itself in the background? Now only when asked to in its Options.
+- [ ] CU-PM-READY-3, owner: Mr. Rescue's `TSerial.lua` names its author and no licence (the game's licence says it is not covered). Keep, ask the author, or take another game.
+- [ ] At each PortMaster or list update in `thimsy-portmaster`: pin newer `ports.json` files too. `seed.py` replaces older lists on devices.
 - [ ] CU-ARCD-APPS-PM-2: on a device, check that a program that fails at its start gives "The app did not start" or "The game did not start", and that session.log has its last lines.
 - [ ] PortMaster, minor: `funcs.txt` unpacks NotoSans.tar.xz with a plain `tar -xf`, which gave "tar: invalid tar magic" in the PC test with Ubuntu's BusyBox. PortMaster's program unpacks the file itself, so nothing is missing. If a port is found that needs it, consider `CONFIG_FEATURE_SEAMLESS_XZ` and tar's autodetection in the BusyBox fragment.
 - [ ] PortMaster, minor: individual ports may call other commands the image lacks (`stat`, `timeout`, `find -delete`). PortMaster itself does not use them; check when a port fails, its last lines are now in the log.

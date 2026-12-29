@@ -189,6 +189,16 @@ Atari 7800
   License: GPL-2.0 or later.
   Source: https://robotfindskitten.org/download/Atari7800/
 
+PortMaster (the Linux image only)
+  Mr. Rescue, by Tangram Games; PortMaster port by Kompaan and Wark91
+  An arcade firefighting game: put out fires and carry people out.
+  License: code Zlib; art, music and text CC BY-SA 3.0. The license files
+  are in the game's folder, mrrescue/licenses. mrrescue.love holds the
+  game's Lua source.
+  Source: https://github.com/SimonLarsen/mrrescue
+  Note: the port's files are PortMaster's, except mrrescue.gptk (the
+  buttons) and the "status" added to port.json.
+
 
 BOX ART AND DETAILS
 -------------------

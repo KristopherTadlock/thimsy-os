@@ -30,6 +30,7 @@ linux/board/common/rootfs-overlay/
   etc/init.d/deferred/D40time      BusyBox ntpd; "sync" for Date & Time's Sync Now
   etc/init.d/deferred/D50ssh       SSH: tcpsvd and dropbear (dev images; release: opt-in)
   etc/init.d/deferred/D60firstboot the games partition on the boot disk
+  etc/init.d/deferred/D61ports     PortMaster's game, once
   etc/init.d/deferred/D62fwcheck   checks the firmware pack's files once per pack
   etc/init.d/rcK                   shutdown
   etc/thimsy/init.conf             tunables (shell assignments)
@@ -63,7 +64,7 @@ kernel (mounts devtmpfs) -> /init, a link to busybox init
                ... Nano sets sys.thimsy.nano.first_frame=1 (its splash is on the panel) ...
                session runs "rcD start" in the background:
                D05family, D10cards, D20sound, D30net, D35bluetooth, D40time, D50ssh,
-               D60firstboot, D62fwcheck
+               D60firstboot, D61ports, D62fwcheck
                ... Nano sets sys.thimsy.nano.menu_shown=1 (its menu is on the panel) ...
                the boot screen ends; the session ends the full CPU clock and commits an update
   ::shutdown:  rcK
@@ -697,6 +698,7 @@ from `device.json`'s `family` and `modules` (the latter space-separated;
 | `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up); not a second one while the one it started runs. `sync`: one exchange in the foreground, `ntpd -n -q`, at most `THIMSY_NTP_SYNC_S` (20) seconds; exit 0 when the clock was set, 1 when no server answered (the session's `sync-time`, which then writes the RTC). The session's Clock module runs `start` and `stop` when the switch changes | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
+| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json`, then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at nice 19: to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
 | `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
 
 ## SSH (decision OA-3)

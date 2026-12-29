@@ -89,6 +89,7 @@ the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 | Game Boy | Big2Small, by Matthew D. Steele | GPL-3.0; art and music from CC0 and public-domain sources | https://github.com/mdsteele/big2small |
 | Game Boy Color | Tobu Tobu Girl Deluxe, by Tangram Games (music by potato-tan) | code MIT; art, text, sound and music CC BY 4.0 | https://github.com/SimonLarsen/tobutobugirl-dx |
 | Game Boy Advance | The Hat Chooses the Wizard, by Corwin Kuiper and Gwilym Inzani | MPL-2.0; music "Sylvan Waltz" by Otto Halmén, CC BY 3.0 | https://github.com/agbrs/agb |
+| PortMaster (the Linux image only) | Mr. Rescue, by Tangram Games; port by Kompaan and Wark91 | code Zlib; art, music and text CC BY-SA 3.0 | https://github.com/SimonLarsen/mrrescue, https://github.com/PortsMaster/PortMaster-New |
 | Nintendo DS | Blimp Chicken DS, by TJ M | CC0 1.0 | https://github.com/My-name-is-TJ/blimp-chicken-ds |
 | GameCube | Vacpyre, by Martin Holtkamp (Solarscape Games) | MIT | https://github.com/mholtkamp/vacpyre |
 | Wii | chro.mono, by Thomas Perl (Wii port by Alberto Mardegan) | GPL-2.0 or later; music CC0, sound effects CC BY 3.0 / CC0, font SIL OFL, all credited in the game | https://github.com/mardy/chromono |
@@ -154,7 +155,8 @@ files of every package are kept with the build (`legal-info`).
 | Joey64 | `joey64` | https://github.com/KristopherTadlock/Joey64 | Rubik and Noto Sans CJK: SIL Open Font License 1.1; Tabler icons: MIT; Joey64: GPL-3.0 or later |
 | SeedlessDS | `seedlessds` | https://github.com/KristopherTadlock/SeedlessDS | Manrope and Space Grotesk: SIL Open Font License 1.1; Dear ImGui's built-in fonts: MIT; SeedlessDS: GPL-3.0 or later |
 | YabaSanshiro 2 | `yabasanshiro2` | https://www.yabasanshiro.com/download | Roboto: Apache-2.0; YabaSanshiro 2: GPL-2.0 or later |
-| PortMaster | `thimsy-portmaster` | https://github.com/PortsMaster/PortMaster-GUI | its fonts: SIL Open Font License 1.1; PortMaster: MIT |
+| PortMaster | `thimsy-portmaster` | https://github.com/PortsMaster/PortMaster-GUI | its fonts: SIL Open Font License 1.1; PortMaster: MIT (its text and PortMaster's disclaimer: `/usr/share/thimsy/portmaster/licenses/`) |
+| PortMaster's lists of ports | `thimsy-portmaster` | https://github.com/PortsMaster/PortMaster-New, https://github.com/PortsMaster-MV/PortMaster-MV-New | MIT |
 
 ## GammaOS Nano
 
