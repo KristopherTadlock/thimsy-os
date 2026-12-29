@@ -2113,7 +2113,7 @@ private:
                   int* disc);          // true: the chooser is up (or a DSi button press), the caller returns
     void discChosen(int sel);
     bool raCoreTakesM3u(const std::string& coreSo, int sysIdx, bool ownEmulator, const std::string& m3u);
-    std::string discLdciPath(const std::string& m3u, const std::string& coreSo);
+    std::string discLdciPath(const std::string& m3u, const std::string& coreSo, nanodiscs::SaveDir* how = nullptr);
     bool discLaunchFile(const std::string& m3u, int disc, bool raM3u, const std::string& coreSo,
                         std::string* file,    // false (said on screen) when the disc's file is missing
                         DiscIndexWrite* again = nullptr);   // the disc index file to write after the app closes
@@ -2121,7 +2121,8 @@ private:
     // overlay's launch worker, which writes it again once the game under it is closed.
     static constexpr int kDiscLockWaitMs = 1500, kDiscLockWaitWorkerMs = 10000;
     static int discWriteIndex(const DiscIndexWrite& w, int lockWaitMs = kDiscLockWaitMs);   // 0, or the errno
-    std::string discStatePath(const std::string& m3u, const std::string& coreSo);   // the playlist's auto save state
+    std::string discStatePath(const std::string& m3u, const std::string& coreSo,
+                              nanodiscs::SaveDir* how);   // the playlist's auto save state
     // The disc index file and the resume point for a picker launch (afterClose: the overlay's, once
     // the game under it is closed); 0, or the errno of the disc index file.
     int discSettle(const DiscIndexWrite& w, bool afterClose);
