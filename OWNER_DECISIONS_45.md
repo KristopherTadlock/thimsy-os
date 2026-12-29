@@ -2456,3 +2456,9 @@ Owner: "The idea is to break our dependency on gamma os but still retain all of 
 - The Android image leaves out 24 month backgrounds, `noise.png`, the music folder picture and the PlayStation logo of the XMB icons. The Linux image leaves out these too, and what Android no longer had: the old boot intros' pictures and sounds, the 5.5 MB boot wave, two Rodin fonts, Mirsany (`dsvec.ttf`) and two notes about the waves.
 - Nothing on screen changes. `linux/tests/test_packages.py` keeps the two images alike and fails if Nano's code names one of them.
 - To change: `nano/Android.bp`; `UNUSED` in `linux/tools/assets_allowlist.py`.
+
+### lineage-4: leftovers and helper programs of GammaOS's
+- The RetroArch pack no longer carries its maker's play times, empty histories, another device's runtime cache and an index of other core info (`mods/10-update-emulators.sh`). `dtc` and `inotifywait`, which nothing in the image runs, are out (`mods/15-update-apps.sh`). A user's own script that calls one of them would miss it.
+- Syncthing comes from its maker's 2.1.5 release (`mods/17-syncthing.sh`), the same file GammaOS's tree has. Android and Linux ship one version; a test compares them.
+- `xz` stays: GammaOS's updater needs it. The menu's Settings > System Update calls that updater, so it goes only when the owner says what the row should do.
+- To check on a device: RetroArch starts a game after a fresh install and lists it in its history; Syncthing syncs one folder.

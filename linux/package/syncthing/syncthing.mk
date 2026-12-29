@@ -7,11 +7,8 @@
 # Syncthing for Nano's client (FEATURE-GAPS N-7; docs/linux/DECISIONS.md
 # CU-SYNCTHING). Buildroot 2026.08.2 has no syncthing package of its own.
 #
-# TODO(SYNCTHING): the version. Android ships external/gammaos-syncthing,
-# whose version is not recorded in this repository; NanoSyncthing.cpp's
-# comments name 2.x ("v2.1.5" as the example the Status row shows). Pin the
-# same tag as Android's at the build window so both clients talk to the same
-# REST API; until then the tag named there.
+# The same version as Android's (mods/17-syncthing.sh), so both clients talk to
+# the same REST API: raise both together.
 SYNCTHING_VERSION = 2.1.5
 SYNCTHING_SITE = $(call github,syncthing,syncthing,v$(SYNCTHING_VERSION))
 SYNCTHING_LICENSE = MPL-2.0

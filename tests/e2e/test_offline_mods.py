@@ -14,8 +14,8 @@ from tests.e2e.modrun import ModCase
 from tests.fixtures import setup_sandbox, systree
 
 # These need the build's downloads (test_cache_mods.py). Every other mod runs in test_all_in_build_order.
-DOWNLOADS = {"10-update-emulators.sh", "15-update-apps.sh", "30-bundled-roms.sh", "40-added-apps.sh", "48-panvk.sh",
-             "50-nano.sh", "57-boot-sound.sh"}
+DOWNLOADS = {"10-update-emulators.sh", "15-update-apps.sh", "17-syncthing.sh", "30-bundled-roms.sh",
+             "40-added-apps.sh", "48-panvk.sh", "50-nano.sh", "57-boot-sound.sh"}
 
 
 class OfflineMods(ModCase):

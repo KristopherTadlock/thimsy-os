@@ -46,9 +46,10 @@ LOW_MEM_KB=1300000
 REMOVED=(daijisho412.apk.xz daijisho.tar.xz daijisho daijisho.tar.zst MiXplorer_v6.64.3-API29_B23090720.apk
          drastic_r2.6.0.4a.apk drastic.tar.gz drastic.tar.zst drastic-nano)
 [[ ! -f "$ETC/gammaos/apps.list" ]] || REMOVED+=(aurorastore.tar.zst)
-# drastic-nano and DraStic's library, in a 1.4.4 image built without the source patch.
+# drastic-nano and DraStic's library, in a 1.4.4 image built without the source patch; and two of
+# GammaOS's helper programs that nothing in the image runs.
 REMOVED_SYSTEM=(bin/drastic-nano etc/init/drastic-nano.rc lib64/libdrastic_arm64.so lib64/libdrastic_cpu.so
-                app/DrasticSf)
+                app/DrasticSf bin/dtc bin/inotifywait)
 
 mkdir -p "$CACHE"
 sudo cat "$SETUP" >"$CACHE/setup.sh"
