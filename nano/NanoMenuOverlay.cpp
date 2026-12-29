@@ -4072,7 +4072,7 @@ void NanoMenu::overlayPoll() {
         // key is the only word of the chord. Read as the feed's record is (menuSummon): the overlay's own chord
         // closes it, another's opens nothing, a pop-up yields. Android has no feed: Nano reads the button itself.
         property_set("sys.gammaos.nano.qs_summon", "0");
-        menuSummon(summon);
+        menuSummon(summon, 0);   // no record, so never the raise's own
     } else if (summon != 0 && mMenuFeedFd >= 0) {
         // Shown with the game's pad silenced: the summon came on the menu feed too, where pollInput
         // reads it as the function button's chord (menuSummon, CU-W40-D3-2). Only the request is dropped.
