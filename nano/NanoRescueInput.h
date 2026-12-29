@@ -32,6 +32,7 @@
 
 #include <stdint.h>
 
+#include <algorithm>
 #include <functional>
 #include <map>
 #include <optional>
@@ -208,10 +209,13 @@ inline bool forMenu(nanoconfirm::Key key, int64_t evMs, int64_t pressMs, int64_t
 // One event from fd, read at nowMs and stamped evMs, through the decoder and forMenu: the key for the
 // menu (shown, opened at openedMs), if any. The one composition both rescues' loops use (Android's
 // nano_rescue over evdev, Linux's thimsy-rescue over padd's tap); the decoder sees every event, a key
-// or not, so its hold and stick state follow the device whether or not the menu is up.
+// or not, so its hold and stick state follow the device whether or not the menu is up. A press is timed
+// by its stamp, not its read: one made while the menu was opening (Core::open waits for the game's
+// suspend) is read after it, and its release must not close the menu. Never later than nowMs, for an
+// event that came between the loop's look at the clock and the read.
 inline std::optional<nanoconfirm::Key> menuKey(Decoder& d, int fd, int type, int code, int value,
                                                int64_t nowMs, int64_t evMs, bool shown, int64_t openedMs) {
-    const std::optional<nanoconfirm::Key> key = d.feed(fd, type, code, value, nowMs);
+    const std::optional<nanoconfirm::Key> key = d.feed(fd, type, code, value, std::min(nowMs, evMs));
     if (!key || !shown) return std::nullopt;
     const int64_t pressMs = *key == nanoconfirm::Key::Function ? d.releasedPressMs() : -1;
     if (!forMenu(*key, evMs, pressMs, openedMs)) return std::nullopt;
