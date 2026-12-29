@@ -25,6 +25,6 @@ folders, Buildroot's own `sdl2` and `sdl3` packages never read them. `bluez5_uti
 one BlueZ fix (LGPL-2.1+): `bluetoothctl` prints its answer when it is run
 with a command, which is how Nano asks it.
 
-Mesa's patches are not here: Buildroot's own, for the version
+Mesa's patches are not here: Buildroot's own and two for the Mali-G52 (CU-GPU-LINUX-8), for the version
 `linux/buildroot-overrides.mk` sets, are in `package/mesa3d/<version>/`
 (CU-GPU-LINUX-1).

@@ -1,0 +1,138 @@
+From 8b3fe64bcbcee61a1c50cc0fbce5840a459be0b6 Mon Sep 17 00:00:00 2001
+From: Yang Siyuan <hsyysy@163.com>
+Date: Thu, 26 Nov 2026 18:23:08 +0800
+Subject: [PATCH] pan/bi: don't encode two writes in the last tuple
+
+On Bifrost, the destination registers of the last tuple in a clause are
+encoded in the first instruction's register word. That word can only
+encode a single destination. We currently allow two writes in the last
+tuple as long as only one of them is live, because bi_write_count() uses
+liveness for write elision. But liveness changes across scheduling:
+expanded instructions can read registers that were not live before, and
+post-scheduling DCE keeps the writes that feed those reads.
+
+For example, ATOM_RETURN.i32.aor counts only r0 as a staging input before
+scheduling. After the scheduler expands it to ATOM_CX, the read mask
+covers r0:r1; post-scheduling DCE then keeps r1, and both writes end up
+in the packer. The packer does not elide either write, and the GPU
+raises INSTR_INVALID_ENC (0x51).
+
+This was hit by paraLLEl-RDP's tile_binning_combined shader on a Mali-G52
+(v7), which generated a last tuple with an FMA write to r1.h0 and an ADD
+write to r0.h0. The dead r0 write was still encoded, and the clause
+faulted deterministically every frame.
+
+Count the destinations that are actually encoded in the register word,
+regardless of liveness, and reject a second one. Staging writes are not
+encoded there, but ATEST still gets a regular write slot from the packer,
+and SEG_ADD.i64 is lowered to two instructions writing two different
+registers; account for both.
+
+The "must not be last" predicate used when inserting an empty tuple also
+has to use this count. It only looked at nr_dests >= 2, so a lone
+SEG_ADD.i64 was rejected by bi_can_schedule() but could still be dropped:
+release builds silently lost the instruction, debug builds failed to
+schedule it.
+
+Drop the dEQP-VK.robustness.image_robustness Crash entries from the G52
+fail list: those tests hit the same invalid encoding and now pass.
+
+Tested with gopher64 + paraLLEl-RDP on Mali-G52 r1: PARALLEL_RDP_SUBGROUP=0
+now renders with zero js faults (previously INSTR_INVALID_ENC every
+frame).
+
+Reviewed-by: Eric R. Smith <eric.smith@collabora.com>
+Reviewed-by: Christoph Pillmayer <christoph.pillmayer@arm.com>
+Signed-off-by: Yang Siyuan <hsyysy@163.com>
+Part-of: <https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/46780>
+Upstream: https://gitlab.freedesktop.org/mesa/mesa/-/commit/8b3fe64bcbcee61a1c50cc0fbce5840a459be0b6 (after 26.3.3; the
+change to the list of failing tests is left out)
+---
+
+diff --git a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+index 070179d8617c..6593d10a3fe4 100644
+--- a/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
++++ b/src/panfrost/compiler/bifrost/bifrost/bi_schedule.c
+@@ -604,20 +604,50 @@ bi_can_add(bi_instr *ins)
+    return bi_get_opcode_props(ins)->add;
+ }
+ 
++/* Number of normal register-file writes an instruction encodes in the first
++ * instruction's register word. Staging writes use the message mechanism
++ * instead and are not encoded there, with two exceptions:
++ *
++ * - ATEST is a staging write, but the packer also assigns it a regular
++ *   register write slot because it may not generate a message.
++ *
++ * - SEG_ADD.i64 is one MIR instruction with one destination, but the
++ *   scheduler lowers it to *SEG_ADD and +SEG_ADD, writing two registers.
++ */
++static unsigned
++bi_encoded_write_count(bi_instr *instr)
++{
++   if (!instr || !instr->nr_dests || bi_is_null(instr->dest[0]))
++      return 0;
++
++   if (instr->op == BI_OPCODE_SEG_ADD_I64)
++      return 2;
++
++   if (instr->op == BI_OPCODE_ATEST)
++      return 1;
++
++   return bi_get_opcode_props(instr)->sr_write ? 0 : 1;
++}
++
+ /* Architecturally, no single instruction has a "not last" constraint. However,
+  * pseudoinstructions writing multiple destinations (expanding to multiple
+  * paired instructions) can run afoul of the "no two writes on the last clause"
+- * constraint, so we check for that here.
++ * constraint, so we check for that here.  This must stay in sync with the
++ * count used by bi_can_schedule(): if an instruction cannot be scheduled in the
++ * last tuple, we need to insert an empty tuple so it is not dropped.
+  *
+- * Exception to the exception: TEXC_DUAL, which writes to multiple sets of
+- * staging registers. Staging registers bypass the usual register write
+- * mechanism so this restriction does not apply.
++ * Exception: TEXC_DUAL writes to multiple sets of staging registers. Staging
++ * registers bypass the usual register write mechanism so this restriction
++ * does not apply.
+  */
+ 
+ static bool
+ bi_must_not_last(bi_instr *ins)
+ {
+-   return (ins->nr_dests >= 2) && (ins->op != BI_OPCODE_TEXC_DUAL);
++   if (ins->op == BI_OPCODE_TEXC_DUAL)
++      return false;
++
++   return ins->nr_dests >= 2 || bi_encoded_write_count(ins) > 1;
+ }
+ 
+ /* Check for a message-passing instruction. +DISCARD.f32 is special-cased; we
+@@ -1172,9 +1202,20 @@ bi_instr_schedulable(bi_context *ctx, bi_instr *instr,
+    unsigned total_writes = tuple->reg.nr_writes;
+    total_writes += bi_write_count(instr, live_after_temp);
+ 
+-   /* Last tuple in a clause can only write a single value */
+-   if (tuple->last && total_writes > 1)
+-      return false;
++   /* Last tuple in a clause can only write a single value. The writes of the
++    * last tuple are encoded in the first instruction's register word, which
++    * cannot encode two different destinations. Liveness-based write elision
++    * (bi_write_count) is not applied by the packer, so also count encoded
++    * destinations here: a write that is dead after the clause is still
++    * encoded and still trips INSTR_INVALID_ENC on Bifrost.
++    */
++   if (tuple->last) {
++      unsigned encoded_writes = bi_encoded_write_count(tuple->add);
++      encoded_writes += bi_encoded_write_count(instr);
++
++      if (encoded_writes > 1 || total_writes > 1)
++         return false;
++   }
+ 
+    /* Register file reads are limited, so count unique */
+ 
+-- 
+GitLab
+
