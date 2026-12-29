@@ -541,7 +541,7 @@ class Session : public Services {
     // Session modules (core/Module.h; src/modules/). Declared last: built after evdev_, destroyed
     // first.
     json::Value device_;                    // device.json, for the modules
-    int persistWd_ = -1;                    // the persist file's directory, watched only for modules
+    int persistWd_ = -1;                    // the persist file's directory, watched while a module needs it
     std::map<pid_t, ExitFn> moduleExits_;   // the modules' children
     ModuleHost modules_;
 };
@@ -2185,7 +2185,9 @@ VolumeOutput Session::volumeOutputNow() const {
 // AUDIO-BT: the output changed (the card, the jack, or Multi-Volume). The old output keeps a level not
 // yet persisted; with Multi-Volume on the new one's own level comes back; and with apply the level is
 // set at once when the new output has another mixer (a Bluetooth sink would otherwise play at
-// bluealsa's starting volume) or another level. Nothing happens while the output and its key stay
+// bluealsa's starting volume) or another level. When only Multi-Volume was turned on or off, the level
+// that plays stays and its new key takes it (volumeLevelStays): the next key steps from what is heard,
+// and no older level comes back. Nothing happens while the output and its key stay
 // the same, and no amixer runs while both the mixer and the level do (the speaker, the headphones
 // and HDMI share the built-in card's control).
 void Session::followVolumeOutput(bool apply) {
@@ -2199,15 +2201,21 @@ void Session::followVolumeOutput(bool apply) {
     const std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
     const VolumeMixer mixerWas = volumeMixerFor(volumeOutput_, audioCards_, control);
     const VolumeMixer mixerNow = volumeMixerFor(out, audioCards_, control);
+    const bool otherMixer = mixerWas.device != mixerNow.device || mixerWas.control != mixerNow.control;
     const int before = volumeLevel_;
     const bool newKey = key != volumeKey_;
+    const bool stays = volumeLevelStays(volumeKey_, key, otherMixer);
     log(std::string("volume: output ") + volumeOutputName(volumeOutput_) + " -> " + volumeOutputName(out) +
-        (newKey ? ", level from " + key : std::string()));
+        (newKey ? (stays ? ", level kept in " : ", level from ") + key : std::string()));
     volumeOutput_ = out;
     volumeKey_ = key;
-    if (newKey) volumeLevel_ = volumeLevelFrom(store_->get(key), store_->get(kKeySharedVolume), volumeLevel_);
+    if (stays) {
+        const std::string level = std::to_string(volumeLevel_);
+        if (store_->get(key) != level) store_->set(key, level);
+    } else if (newKey) {
+        volumeLevel_ = volumeLevelFrom(store_->get(key), store_->get(kKeySharedVolume), volumeLevel_);
+    }
     writeVolumeMirror();
-    const bool otherMixer = mixerWas.device != mixerNow.device || mixerWas.control != mixerNow.control;
     if (apply && (otherMixer || volumeLevel_ != before)) applyVolume();
 }
 
@@ -2981,7 +2989,7 @@ void Session::setDeferredDone() {
 void Session::drainStore() {
     alignas(struct inotify_event) char buf[4096];
     std::set<std::string> keys;
-    bool persist = false;   // the persist file was replaced (watched for modules only)
+    bool persist = false;   // the persist file was replaced
     bool inputList = false;   // padd's list of its devices was
     ssize_t len;
     while ((len = read(inofd_, buf, sizeof buf)) > 0) {
@@ -3003,7 +3011,11 @@ void Session::drainStore() {
     // By name, so padd's requests before Nano's: a game's quit before what Nano starts next, a wake before
     // its next sleep.
     for (const std::string& k : keys) onPropChanged(k);
-    if (persist) modules_.persistChanged();
+    if (persist) {
+        modules_.persistChanged();
+        // Multi-Volume may have been turned on or off. After the modules: Jack has then read the jack.
+        followVolumeOutput(true);
+    }
 }
 
 void Session::reap() {

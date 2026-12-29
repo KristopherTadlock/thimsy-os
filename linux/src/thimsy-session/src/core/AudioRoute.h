@@ -176,8 +176,9 @@ constexpr const char kBtCardId[] = "ThimsyBt";
 // (persist.gammaos.audio.multivolume, Android's key, off by default) it is one level for every
 // output, kept in persist.thimsy.audio.volume, as before. With it on, each output keeps its own,
 // persist.thimsy.audio.volume.<output>, and a change of output brings that output's level back (one
-// not set yet starts from the shared level). Either way the level is set on the mixer of the output
-// that plays now, at each step and at each change of output:
+// not set yet starts from the shared level). Turning the switch on or off changes nothing that is
+// heard (volumeLevelStays). Either way the level is set on the mixer of the output that plays now, at
+// each step and at each change of output:
 //   - speaker and headphones: the built-in card's control (ro.thimsy.audio.volume_control, Master);
 //   - HDMI: also the built-in card's (W38-audio-3: an HDMI card has no volume control);
 //   - Bluetooth: bluez-alsa's control of the sink connected last, "A2DP" on the control device
@@ -213,6 +214,13 @@ VolumeOutput volumeOutputFor(std::string_view card, const AudioCards& cards, std
 bool androidBool(std::string_view value, bool def);
 // The key a level is kept in: the shared one, or the output's own while Multi-Volume is on.
 std::string volumeKeyFor(VolumeOutput out, bool multiVolume);
+// Whether the level that plays stays, and is kept in the new key, when its key changes from keyWas to
+// keyNow: Multi-Volume was turned on or off (one of the two is the shared key) and the sound stays on
+// the same mixer. The new key may hold an older, much louder level, and only a volume key makes the
+// sound louder. The speaker and the headphones share a mixer, so it holds too when the jack is first
+// read as the switch goes on (modules/Jack.h): the plug was in before. Another output while the switch
+// stays, or another mixer, brings the new key's own level.
+bool volumeLevelStays(std::string_view keyWas, std::string_view keyNow, bool otherMixer);
 // A level from the output's key, else the shared key, else fallback: 0 to 100, digits only.
 int volumeLevelFrom(std::string_view own, std::string_view shared, int fallback);
 
