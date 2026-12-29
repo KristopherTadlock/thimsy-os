@@ -40,8 +40,8 @@
 //   main panel's the top one as for the backlights; "" when the device names none.
 // - A screenshot of the panel the app or game is on: the firmware's `screencap` of the content
 //   display into /sdcard/Pictures/Screenshots. Linux's is the plane hook's picture of the game's
-//   panel, written into Pictures/Screenshots of the internal storage by platform/linux/Screenshot.cpp
-//   (CU-SHOT-1).
+//   panel, written into Pictures/Screenshots on the card, or of the internal storage with none, by
+//   platform/linux/Screenshot.cpp (CU-SHOT-1, CU-CARD-FILES-17).
 //
 // readVolume, readPanelVolumes, setVolume, setPanelVolumes and screenshot may fork a shell and wait
 // on a binder call on the firmware: a worker thread, or debounced (the Control Center sends a

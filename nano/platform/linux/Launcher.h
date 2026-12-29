@@ -92,6 +92,7 @@
 #include <utility>
 #include <vector>
 
+#include "CardFiles.h"
 #include "ControlKeys.h"
 #include "NanoAutoState.h"
 #include "NanoEmuDefs.h"
@@ -184,8 +185,13 @@ struct Options {
     std::string definitionsRoot;
     // The device, for OA-22's visibility; unset: Emulators.h deviceFacts().
     std::optional<android::nanoemudefs::DeviceFacts> facts;
-    // The card in use, for {card}; empty: the installed platform's Volumes::cardRoot().
+    // The card in use, for {card} and the emulators' files; empty: the installed platform's
+    // Volumes::emulatorCard().
     std::function<std::string()> cardRoot;
+    // The saves on the card (CardFiles.h): settled before each start whose files nobody has open. `card` and
+    // `notice` are the launcher's own unless set.
+    cardfiles::Options cardFiles;
+    std::string toastFile = "/data/system/nano_prompt/toast.json";   // a notice of it (NanoPrompt.h kToastFile)
     // Sends a thimsy-session request; empty: controlkeys::sessionRequest (the one sequence every
     // request of Nano's shares).
     std::function<void(const std::string& verb)> sessionRequest;
@@ -410,6 +416,10 @@ bool planFor(const nanoplat::LaunchRequest& request, const std::vector<android::
 // The argv planFor gives with options' definitions (Options::definitions, else the process's).
 bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std::vector<std::string>* argv,
              std::string* error);
+
+// What CardFiles.h moves and links for a definition: its storage.card_folder and files.shared, with /storage
+// at storageDir.
+cardfiles::Emulator cardFilesOf(const android::nanoemudefs::Definition& def, const std::string& storageDir = "/storage");
 
 // Whether the definition opens `path`'s file type (C-7d/launch): RetroArch's for `core` from its
 // core info file (under root), any other's from its entry's list, else its own. True when the list is

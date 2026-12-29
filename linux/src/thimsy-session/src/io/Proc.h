@@ -24,7 +24,13 @@ struct SpawnSpec {
     // root must never make a file of its own there (a name removed between the two stays gone).
     bool logMustExist = false;
     bool newSession = true;          // setsid(): its own process group (pgid == pid)
+    // For a newSession this is also the session's own nice value, unless sessionNice names another: the
+    // kernel shares a core between sessions first, so nice alone gives way to nothing outside its own
+    // (thimsy/session_weight.h; CU-KERNEL-CLEAN-3). A program that makes a session of its own later
+    // has the usual share there. Written while the child still is root, before preExec.
     int nice = 0;
+    int sessionNice = 0;
+    std::string procRoot;            // before /proc, for the session's nice value (the tests')
     int oomScoreAdj = 0;             // written when non-zero
     bool ioprioIdle = false;         // best-effort class, lowest level (gammaos-nano.rc's ioprio be 7)
     // Runs in the child before exec; false (with *err) makes the child exit 126 without exec.
@@ -52,6 +58,10 @@ int runWait(const SpawnSpec& spec, int timeoutMs, std::string* err = nullptr);
 // For a child that never execs (a preExec that does the work and ends with _exit): closes the
 // session's descriptors, which O_CLOEXEC does not do there. 0 to 2 stay.
 void closeInherited();
+
+// The nice value of the session a spawned process leads, against the other sessions (SpawnSpec::nice); 0
+// is the usual share. False when it leads none (yet), or this kernel has no such value.
+bool setSessionNice(pid_t pid, int nice, const std::string& procRoot = "");
 
 // An exit status from waitpid as one number: the exit code, or -1 for a death by signal.
 int exitCodeOf(int waitStatus);

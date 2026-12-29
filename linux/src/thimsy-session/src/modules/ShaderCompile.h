@@ -28,8 +28,8 @@
 //     on a device with 1.5 GiB of RAM or less) and memory.swap.max 0; without the memory
 //     controller, its RSS is looked at every second instead and it is killed past the same limit
 //     (shaderc's own --max-mem, RLIMIT_DATA, is there in both cases). Killed after 60 s. nice 10,
-//     idle I/O, oom_score_adj 500, and SCHED_IDLE whenever a game runs (looked at on start and every
-//     second).
+//     idle I/O, oom_score_adj 500, and whenever a game runs SCHED_IDLE and the least share for its
+//     session (sessionNice; looked at on start and every second).
 //   - It runs as Nano's user, as Syncthing does (io/Privileges.h): uid 0 without any capability
 //     until OA-27's switch, then nano. /run/thimsy/shaderc is given to nano then.
 //   - How it ended: exited with its code; killed at 60 s: timed_out; a memory.events oom_kill, or
@@ -73,6 +73,9 @@ constexpr int kOomScoreAdj = 500;
 // oom_kill count went up while it ran.
 shade::CompileEnd endOf(int waitStatus, shade::Ended killedFor, bool oomKill);
 
+// The nice value of shaderc's session (io/Proc.h): the least there is while a game runs, else the job's.
+int sessionNice(bool idle, int jobNice);
+
 // VmRSS in KiB from /proc/<pid>/status text; -1 when it has none.
 long rssKbOf(const std::string& statusText);
 
@@ -95,7 +98,7 @@ class ShaderCompileIo {
     // no cgroup could be made (the compile then runs without one, under the RSS watch).
     virtual bool makeCgroup(unsigned long long memoryMax, bool* limited, std::string* err) = 0;
     // Starts shaderc for job (argv: binary, then shadercArgs), in the cgroup when one was made,
-    // SCHED_IDLE from the start when idle. Its pid, or -1.
+    // at the lowest priority from the start when idle. Its pid, or -1.
     virtual pid_t start(const shade::CompileJob& job, bool idle, Services::ExitFn onExit) = 0;
     // SIGKILL to all of it: the cgroup's processes and its process group.
     virtual void kill(pid_t pid) = 0;
@@ -103,6 +106,7 @@ class ShaderCompileIo {
     virtual long oomKills() = 0;
     // Its RSS in KiB; -1 when it has gone.
     virtual long rssKb(pid_t pid) = 0;
+    // The lowest priority, or the job's again.
     virtual void setIdle(pid_t pid, bool idle) = 0;
     // Removes the cgroup once its processes have gone.
     virtual void removeCgroup() = 0;

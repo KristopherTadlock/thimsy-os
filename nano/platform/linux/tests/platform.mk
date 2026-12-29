@@ -122,6 +122,8 @@ $(foreach t,$(PLAT_TESTS),$(if $(filter $(PLAT_STORAGE_NAMES_USERS),$(PLAT_NANO_
 $(foreach t,$(PLAT_TESTS),$(if $(filter Launcher.cpp,$(PLAT_SRCS_$(t))),\
     $(eval PLAT_NANO_SRCS_$(t) += $(filter-out $(PLAT_NANO_SRCS_$(t)),NanoDiscs.cpp))\
     $(eval PLAT_LDLIBS_$(t) := -lz)))
+# ... and puts the emulators' saves on the card with CardFiles.cpp (CU-CARD-FILES): the same way.
+$(foreach t,$(PLAT_TESTS),$(if $(filter Launcher.cpp,$(PLAT_SRCS_$(t))),$(eval PLAT_SRCS_$(t) += CardFiles.cpp)))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/; emulators_test finds the repository from it.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'

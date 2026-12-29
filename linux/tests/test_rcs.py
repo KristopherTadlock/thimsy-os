@@ -1140,6 +1140,7 @@ class TestS00Base(WorldCase):
         self.w.mounted_root("179:19")
         for f in ("protected_regular", "protected_fifos", "protected_symlinks", "protected_hardlinks"):
             self.w.write("proc/sys/fs/" + f, "0\n")
+        self.w.write("proc/sys/kernel/io_uring_disabled", "0\n")
         self.w.run(INITD + "/S00base", "start")
         chown = [c["args"] for c in self.w.calls() if c["tool"] == "chown"]
         self.assertIn(["0:1000", "/run/thimsy", "/run/thimsy/props"], chown)
@@ -1160,6 +1161,14 @@ class TestS00Base(WorldCase):
         # The kernel leaves these two off; nothing else in the image turns them on.
         for f in ("protected_symlinks", "protected_hardlinks"):
             self.assertEqual(self.w.read("proc/sys/fs/" + f), "1")
+        # CU-KERNEL-CLEAN-2: only for programs with CAP_SYS_ADMIN; 2 would take it from root's too.
+        self.assertEqual(self.w.read("proc/sys/kernel/io_uring_disabled"), "1")
+
+    def test_a_kernel_without_io_uring_is_no_message(self) -> None:
+        self.w.mounted_root("179:19")
+        r = self.w.run(INITD + "/S00base", "start")
+        self.assertNotIn(b"io_uring", r.stdout + r.stderr + self.w.boot_log().encode())
+        self.assertFalse((self.w.root / "proc/sys/kernel/io_uring_disabled").exists())
 
     # Review C1: what a game writes as nano with HOME=/storage, in nano_owner's order. /storage
     # and /storage/.config are root's, so these are made by first_boot_tree and given to nano.
@@ -2444,6 +2453,19 @@ echo "$*" >> "$THIMSY_ROOT/python.log"
         self.assertTrue((self.w.root / self.STAMP).is_file())
         self.start()
         self.assertEqual(len(self.calls()), 1)
+
+    def test_the_copy_gives_way_to_a_game(self) -> None:
+        # CU-KERNEL-CLEAN-3: through thimsy-readahead, which gives it a session of its own; the tests
+        # around this one have no such program.
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho "$1 $2 ${3##*/}" >> "$THIMSY_ROOT/low.log"\n'
+                                                  'shift 2\nexec "$@"\n')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+        self.start(THIMSY_FAKE_NO_ROOM="1")
+        self.assertEqual(self.w.read("low.log"), "--run - python3\n")
+        self.assertIn("not installed", self.w.boot_log())       # its exit status comes through
+        self.start()
+        self.assertEqual(len(self.calls()), 2)
+        self.assertTrue((self.w.root / self.STAMP).is_file())
 
     def test_not_again_when_the_folder_moved_into_an_image_that_is_out(self) -> None:
         self.start()

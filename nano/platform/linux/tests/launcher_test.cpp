@@ -66,6 +66,7 @@
 #include "NanoKeepRule.h"
 #include "NanoLaunchCommit.h"
 #include "NanoPlatform.h"
+#include "NanoPrompt.h"
 #include "compat_test_util.h"
 
 using android::LaunchTuple;
@@ -1363,7 +1364,8 @@ TEST(LauncherPlan, AConfigRotationWritesTheEmulatorsOwnSetting) {
 TEST(LauncherPlan, ScummvmIsTurnedBySdlAloneAndItsOwnTurnIsTakenOut) {
     compat_test::ScratchDir d;
     ASSERT_FALSE(d.path().empty());
-    const std::string home = d / "scummvm";
+    const std::string home = d / ".config/scummvm";
+    ASSERT_EQ(0, mkdir((d / ".config").c_str(), 0755));
     ASSERT_EQ(0, mkdir(home.c_str(), 0755));
     std::string def = compat_test::readFile(THIMSY_EMULATORS_DIR "/scummvm.json");
     ASSERT_FALSE(def.empty());
@@ -2531,6 +2533,7 @@ class LauncherParkedTest : public LauncherTest {
     }
 
     std::vector<std::string> provisioned;
+    std::vector<emudefs::Definition> moreDefs;   // beside handOffFrom's own
     std::thread ending;
     std::function<void()> listed;   // run once parked.json is written, before the hand-off
     std::function<void()> settled;  // set: settleParked() goes first, as main_linux.cpp has it, then this
@@ -2571,6 +2574,7 @@ class LauncherParkedTest : public LauncherTest {
     void handOffFrom(const std::string& def, const std::string& program, const LaunchRequest& request,
                      const std::string& parked) {
         defs = {parseDef(def)};
+        defs.insert(defs.end(), moreDefs.begin(), moreDefs.end());
         options.definitionsRoot = dir_.path();
         for (size_t i = 1, j; (j = program.find('/', i)) != std::string::npos; i = j + 1)
             mkdir((dir_.path() + program.substr(0, j)).c_str(), 0755);
@@ -2754,6 +2758,106 @@ TEST_F(LauncherParkedTest, AnEmulatorsOwnFolderIsThereForItsFirstGame) {
     struct stat st;
     ASSERT_EQ(stat((dir_ / "config/exampleds").c_str(), &st), 0);
     EXPECT_TRUE(S_ISDIR(st.st_mode));
+}
+
+// CU-CARD-FILES: before an emulator starts, its saves are moved to the card and its folder links there; the
+// program is told the card's folder. While a copy of it is still open nothing is touched.
+class LauncherCardFilesTest : public LauncherParkedTest {
+ protected:
+    void SetUp() override {
+        LauncherParkedTest::SetUp();
+        card = dir_ / "storage/1234-ABCD";
+        local = dir_ / "storage/.config/exampleds/saves";
+        mkdirs(card);
+        mkdirs(local);
+        putFile(local + "/game.sav", "save");
+        options.cardRoot = [this] { return card; };
+        options.cardFiles.storageDir = dir_ / "storage";
+        options.cardFiles.recordFile = dir_ / "storage/.config/thimsy/card_files.json";
+        options.toastFile = dir_ / "prompt/toast.json";
+        mkdirs(dir_ / "prompt");
+        mkdirs(dir_ / "storage/.config/thimsy");
+        unsetenv(nanolinux::cardfiles::kFolderVar);
+    }
+    static void mkdirs(const std::string& path) {
+        for (size_t i = 1; i <= path.size(); i++)
+            if (i == path.size() || path[i] == '/') mkdir(path.substr(0, i).c_str(), 0755);
+    }
+    void start(const std::string& parked = "[]") {
+        handOffFrom(R"({"schema": 1, "id": "exampleds", "name": "Example DS", "kind": "standalone", "systems": ["nds"],
+  "config": {"home": "/storage/.config/exampleds"}, "storage": {"card_folder": "exampleds"},
+  "files": {"shared": [{"base": "config", "rel": "saves", "class": "saves"}]},
+  "launch": {"linux": [{"id": "exampleds", "argv": ["/usr/bin/exampleds", "{file.path}"]}]}})",
+                    "/usr/bin/exampleds", packageRequest("emu:exampleds", rom, "nds"), parked);
+    }
+    bool linked() const {
+        struct stat st;
+        return lstat(local.c_str(), &st) == 0 && S_ISLNK(st.st_mode);
+    }
+    // THIMSY_CARD_FILES in launch.json, "" for none.
+    std::string told() const {
+        android::njson::Value v;
+        if (!android::njson::parse(compat_test::readFile(options.runDir + "/launch.json"), &v)) return "(no launch.json)";
+        const android::njson::Value* env = v.find("env");
+        return env ? env->getString("THIMSY_CARD_FILES") : std::string();
+    }
+    std::string card, local;
+};
+
+TEST_F(LauncherCardFilesTest, TheSavesAreOnTheCardBeforeTheGameStarts) {
+    start();
+    EXPECT_EQ(compat_test::readFile(card + "/emulator_config/exampleds/saves/game.sav"), "save");
+    EXPECT_TRUE(linked());
+    EXPECT_EQ(told(), card + "/emulator_config/exampleds");
+    EXPECT_NE(access(options.toastFile.c_str(), F_OK), 0);   // nothing to tell
+    EXPECT_NE(compat_test::readFile(options.cardFiles.recordFile).find("exampleds"), std::string::npos);
+}
+
+// A core with a definition of its own (gpSP) is still the one RetroArch: its saves are RetroArch's.
+TEST_F(LauncherCardFilesTest, ACoresOwnDefinitionTakesRetroarchsFolders) {
+    const std::string saves = dir_ / "storage/.config/retroarch/saves";
+    mkdirs(saves);
+    putFile(saves + "/game.srm", "sram");
+    moreDefs = {parseDef(compat_test::readFile(THIMSY_EMULATORS_DIR "/retroarch.json"))};
+    mkdirs(dir_ / "usr/lib/libretro");
+    putFile(dir_ / "usr/lib/libretro/gpsp_libretro.so", "core");
+    handOffFrom(compat_test::readFile(THIMSY_EMULATORS_DIR "/gpsp.json"), "/usr/bin/retroarch",
+                packageRequest("emu:gpsp", rom, "gba"), "[]");
+    struct stat st;
+    ASSERT_EQ(0, lstat(saves.c_str(), &st));
+    EXPECT_TRUE(S_ISLNK(st.st_mode));
+    EXPECT_EQ(compat_test::readFile(card + "/emulator_config/retroarch/saves/game.srm"), "sram");
+}
+
+TEST_F(LauncherCardFilesTest, WithNoCardTheyStay) {
+    card.clear();
+    start();
+    EXPECT_FALSE(linked());
+    EXPECT_EQ(compat_test::readFile(local + "/game.sav"), "save");
+    EXPECT_EQ(told(), "");
+}
+
+// The user is told in the home's notice, with the emulator's name, and the home sees it is a new one.
+TEST_F(LauncherCardFilesTest, TwoDifferentSavesAreBothKeptAndSaid) {
+    mkdirs(card + "/emulator_config/exampleds/saves");
+    putFile(card + "/emulator_config/exampleds/saves/game.sav", "another");
+    property_set(android::nanoprompt::kToastProp, "6|hide");
+    start();
+    android::njson::Value b;   // as NanoPrompt.cpp parseToast reads it
+    ASSERT_TRUE(android::njson::parse(compat_test::readFile(options.toastFile), &b));
+    EXPECT_EQ(b.getString("kind"), "notice");
+    EXPECT_EQ(b.getString("key"), android::nanoprompt::kFilesTwoCopiesKey);
+    EXPECT_EQ(b.getString("arg"), "Example DS");
+    EXPECT_NE(compat_test::readFile(options.toastFile).find("\"gen\": 7"), std::string::npos);
+    EXPECT_EQ(get(android::nanoprompt::kToastProp), "7");
+}
+
+TEST_F(LauncherCardFilesTest, NothingIsTouchedWhileACopyIsStillOpen) {
+    options.parkedCloseWaitMs = 100;   // it does not end
+    start(R"([{"n": 5, "definition": "exampleds", "package": "emu:exampleds", "rom": "/other.nds"}])");
+    EXPECT_FALSE(linked());
+    EXPECT_EQ(compat_test::readFile(local + "/game.sav"), "save");
+    EXPECT_EQ(told(), "");
 }
 
 // The overlay's switch takes the same way, between two games and over a kept app.

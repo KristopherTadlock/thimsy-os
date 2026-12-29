@@ -205,16 +205,15 @@ class BuildSettingsTest(unittest.TestCase):
         self.assertIn("echo deep >", sleep_pre)
         self.assertIn("/sys/power/mem_sleep", sleep_pre)
 
-    def test_the_arcs_sleep_in_s2idle_until_deep_is_seen_to_wake_them(self):
-        # Deep is this one word in the device file, and here, once TEST-PLAN.md's rounds (DEEPSLEEP) have
-        # passed on that device (CU-ARCD-SLEEP-14); back is the word s2idle.
-        # The first ARC-D wakes from s2idle with kernel patch 0107 (CU-ARCD-SLEEP-1 and 2). "none", for a
-        # device that no suspend wakes (sleep_plan_test.cpp, NoneTurnsEverythingOffWithoutASuspend), caps
-        # the clocks with the hook's profile, which has to be there.
+    def test_the_arc_d_sleeps_in_deep_and_the_arc_s_waits_for_it(self):
+        # Deep is this one word in the ARC-D's device file, and s2idle the way back for a build, which this
+        # test lets through (CU-ARCD-SLEEP-15). The ARC-S stays on s2idle until an ARC-D has woken from deep.
+        # "none", for a device that no suspend wakes (sleep_plan_test.cpp, NoneTurnsEverythingOffWithout-
+        # ASuspend), caps the clocks with the hook's profile, which has to be there.
         self.assertIn("perf-powersave", HOOK.read_text(encoding="utf-8").split("# thimsy-hook-actions:")[1].split("\n")[0])
-        for dev in ("anbernic-rg-arc-d", "anbernic-rg-arc-s"):
+        for dev, modes in (("anbernic-rg-arc-d", ("deep", "s2idle")), ("anbernic-rg-arc-s", ("s2idle",))):
             doc = json.loads((LINUX / "board/rk3566/devices" / (dev + ".json")).read_text(encoding="utf-8"))
-            self.assertEqual(doc["power"].get("mem_sleep"), "s2idle", dev)
+            self.assertIn(doc["power"].get("mem_sleep"), modes, dev)
 
 
 if __name__ == "__main__":

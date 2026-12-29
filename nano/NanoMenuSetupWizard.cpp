@@ -781,7 +781,7 @@ void NanoMenu::updateSetupTransition() {
             if (esde && !mSetupSdHasEsde) mSetupSdEsde = true;
             mSetupSdHasEsde = esde;
             // A card with emulator files (a reinstall, another Thimsy's card): they are the ones to use.
-            const bool emu = !sd.empty() && stat((sd + "/emulator_config").c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+            const bool emu = nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove) && !sd.empty() && stat((sd + "/emulator_config").c_str(), &st) == 0 && S_ISDIR(st.st_mode);
             if (emu && !mSetupSdHasEmu) mSetupSdEmu = true;
             mSetupSdHasEmu = emu;
         } else if (mSetupStep == SETUP_SDMOVE) {
@@ -955,7 +955,7 @@ void NanoMenu::handleSetupDown() {
         break;
     }
     case SETUP_SDCARD:
-        if (mSetupSdSel < 1) mSetupSdSel++;
+        if (mSetupSdSel < 1 && nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove)) mSetupSdSel++;
         break;
     case SETUP_BIOS:
         biosDlgNav(1);
