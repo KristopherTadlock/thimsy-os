@@ -336,6 +336,22 @@ TEST(NanoFontSet, ASymbolInAnEnglishMenuReadsNoLanguage) {
     EXPECT_EQ(j.card->readCount(), reads);
 }
 
+// From Japanese to English before the Japanese letters could be read: a star no longer brings them.
+TEST(NanoFontSet, ASymbolAfterTheLanguageWasLeft) {
+    Rig r;
+    r.card->breakIt(true);
+    r.start("ja");
+    r.untilIdle();
+    r.card->breakIt(false);
+    r.set->setLanguage("en", *r.now);
+    *r.now += 60000;
+    EXPECT_FALSE(r.draw(r.cjk, kSymbol));
+    r.untilIdle();
+    EXPECT_TRUE(r.draw(r.cjk, kSymbol));
+    EXPECT_TRUE(r.set->here(r.cjk, kSymbol + 1));
+    EXPECT_FALSE(r.set->here(r.cjk, kCommon));
+}
+
 TEST(NanoFontSet, WithoutAPackTheLettersComeOutOfTheFont) {
     Rig r(false);
     r.start();

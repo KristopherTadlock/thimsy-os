@@ -143,6 +143,17 @@ TEST(NanoFontQueue, WhatNobodyWaitsForWakesNothing) {
     EXPECT_EQ(q.nextTry(20), 5000);
 }
 
+// A name in a list asked for it ahead of time, and is on the screen before the card has answered.
+TEST(NanoFontQueue, WantedOnTheScreenWhileItIsRead) {
+    FontQueue q;
+    q.ask(at(1), Want::Ahead, 0);
+    q.take();
+    EXPECT_TRUE(q.ask(at(1), Want::Screen, 10) == Answer::Already);
+    EXPECT_TRUE(q.ask(at(1), Want::Ahead, 20) == Answer::Already);
+    q.done(at(1), Outcome::Failed, 30);
+    EXPECT_EQ(q.nextTry(30), 5030);   // else its text would keep its gap until something else woke the menu
+}
+
 TEST(NanoFontQueue, WhatNeverComesIsNotReadAgain) {
     FontQueue q;
     q.ask(Ask::part(0, 2), Want::Screen, 0);

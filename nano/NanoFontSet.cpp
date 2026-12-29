@@ -200,6 +200,7 @@ void FontSet::setLanguage(const std::string& code, int64_t nowMs) {
     const Script script = code == "ar" ? Script::Arabic : code == "th" ? Script::Thai : code == "he" ? Script::Hebrew
                         : code == "ja" || code == "ko" || code == "zh-cn" || code == "zh-tw" ? Script::Cjk : Script::Other;
     mLanguageFont = -1;
+    mLanguagePart = PartKind::Symbols;
     for (size_t i = 0; i < mFonts.size(); i++) {
         Font& f = mFonts[i];
         if (script != Script::Other && f.script == script && mLanguageFont < 0) mLanguageFont = (int)i;
@@ -221,7 +222,7 @@ void FontSet::setLanguage(const std::string& code, int64_t nowMs) {
         else f.font = std::move(f.before);   // back again before the other one came
     }
     if (mLanguageFont >= 0) {
-        mLanguagePart = script == Script::Cjk ? partOfFace(nanocjk::faceFor(code)) : PartKind::Symbols;
+        if (script == Script::Cjk) mLanguagePart = partOfFace(nanocjk::faceFor(code));
         readAhead(mLanguageFont, mLanguagePart, Want::Language);
     }
     plan();

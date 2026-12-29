@@ -78,7 +78,10 @@ class FontQueue {
     enum class Outcome { Ok, Failed, Gone };
 
     Answer ask(const Ask& a, Want want, int64_t nowMs) {
-        if (mRunning.count(a)) return Answer::Already;
+        if (auto r = mRunning.find(a); r != mRunning.end()) {
+            r->second = std::min(r->second, want);   // should it fail, it is tried again for whoever wants it now
+            return Answer::Already;
+        }
         if (mGone.count(a)) return Answer::Gone;
         auto q = mWaiting.find(a);
         if (q != mWaiting.end()) {
