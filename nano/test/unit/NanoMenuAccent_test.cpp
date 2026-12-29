@@ -30,10 +30,11 @@ constexpr int kPresets = 21;
 
 float linear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
 
-// WCAG's contrast of the colour with white.
-float againstWhite(const Rgb& c) {
-    return 1.05f / (0.2126f * linear(c.r) + 0.7152f * linear(c.g) + 0.0722f * linear(c.b) + 0.05f);
-}
+float luminance(const Rgb& c) { return 0.2126f * linear(c.r) + 0.7152f * linear(c.g) + 0.0722f * linear(c.b); }
+
+// WCAG's contrast of the colour with white, and with the prompt's near-black.
+float againstWhite(const Rgb& c) { return 1.05f / (luminance(c) + 0.05f); }
+float againstDark(const Rgb& c) { return (luminance(c) + 0.05f) / (luminance({0.05f, 0.05f, 0.05f}) + 0.05f); }
 
 }  // namespace
 
@@ -62,5 +63,28 @@ TEST(NanoMenuAccent, CustomNeedsAColourThatCanBeRead) {
 TEST(NanoMenuAccent, TextOnTheRedIsWhiteAndReads) {
     EXPECT_FALSE(darkTextOn(kOriginal.r, kOriginal.g, kOriginal.b));
     EXPECT_GE(againstWhite(kOriginal), 4.5f);
-    EXPECT_TRUE(darkTextOn(1.0f, 0.957f, 0.0f));   // the Yellow preset
+}
+
+// The presets as kPs3ColorOpts has them (NanoMenuPS3Menu.cpp), the ones near the change-over and both ends.
+TEST(NanoMenuAccent, TextOnAPresetIsTheOneThatReadsBetter) {
+    const struct { const char* name; Rgb c; bool dark; } kCases[] = {
+        {"Black", {0.039f, 0.039f, 0.047f}, false},
+        {"Blue", {0.000f, 0.231f, 1.000f}, false},
+        {"Brown", {0.545f, 0.235f, 0.000f}, false},
+        {"Violet", {0.541f, 0.169f, 0.886f}, false},
+        {"Crimson", {0.863f, 0.078f, 0.235f}, false},
+        {"Light Purple", {0.667f, 0.290f, 1.000f}, true},
+        {"Red", {1.000f, 0.180f, 0.180f}, true},
+        {"Dark Green", {0.000f, 0.600f, 0.000f}, true},
+        {"Magenta", {1.000f, 0.000f, 1.000f}, true},
+        {"Pink", {1.000f, 0.235f, 0.553f}, true},
+        {"Gray", {0.549f, 0.561f, 0.620f}, true},
+        {"Teal", {0.000f, 0.760f, 0.690f}, true},
+        {"Cyan", {0.000f, 0.737f, 0.831f}, true},
+        {"Yellow", {1.000f, 0.957f, 0.000f}, true},
+    };
+    for (const auto& t : kCases) {
+        EXPECT_EQ(darkTextOn(t.c.r, t.c.g, t.c.b), t.dark) << t.name;
+        EXPECT_EQ(againstDark(t.c) > againstWhite(t.c), t.dark) << t.name;
+    }
 }

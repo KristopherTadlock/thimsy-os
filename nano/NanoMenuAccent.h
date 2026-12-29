@@ -36,8 +36,11 @@ constexpr Source source(int idx, int presets, bool customRead) {
     return idx > 0 && idx < presets ? Source::Preset : Source::Original;
 }
 
-// Whether text on this accent is dark; on any other it is white.
-constexpr bool darkTextOn(float r, float g, float b) { return 0.299f * r + 0.587f * g + 0.114f * b > 0.62f; }
+// Whether near-black text reads better than white on this accent (the permission prompt's focused button).
+// Squares stand in for the sRGB curve: near enough to choose the better one on every preset.
+constexpr bool darkTextOn(float r, float g, float b) {
+    return 0.2126f * r * r + 0.7152f * g * g + 0.0722f * b * b > 0.2f;
+}
 
 }  // namespace menuaccent
 }  // namespace android
