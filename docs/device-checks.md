@@ -744,6 +744,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   a 640x480 screen; a tap on the left or right half of PAGE pages. The same in Recently Played; in the platforms list they do nothing.
 - [ ] **A grid beside a monitor (CU-ESDE-PAGE-4).** Dual Screen, a theme with a grid of games on the panel: Up in the first row and Down
   in the last one change platform, also from Applications; Down held through the list stops at its last row.
+  The help row shows no SYSTEM.
 - [ ] **Applications (CU-ESDE-PLATFORMS).** A opens the grid, Back returns to the platforms list on Applications. An app started there and
   left again: the home comes back.
 - [ ] **Their switches (CU-ESDE-PLATFORMS).** Start on each, then its settings row: Game Systems opens on its row. A and X turn it off; it leaves the

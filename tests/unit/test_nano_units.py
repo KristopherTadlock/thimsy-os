@@ -3506,6 +3506,9 @@ class EsdePlatformsWiring(util.TestCase):
         text = self.side("NanoMenuInput.cpp")
         self.assertEqual((text.count("esdePage(-1)"), text.count("esdePage(+1)")), (1, 1))
         self.assertIn('esdePage(!strcmp(navbuf, "l1") ? -1 : +1)', text)
+        # The hook, as the buttons: what lies over the list has them first.
+        self.assertLess(text.index('esdeOverlayKey(!strcmp(navbuf, "l1") ? BTN_TL : BTN_TR)'),
+                        text.index('esdePage(!strcmp(navbuf, "l1") ? -1 : +1)'))
         engine = self.side("NanoThemeEngine.cpp")
         self.assertEqual(engine.count("if (gamelist) mEsdeShown = {"), 3)
         self.assertEqual(engine.count("mEsdeShown = "), 3)
@@ -3514,6 +3517,8 @@ class EsdePlatformsWiring(util.TestCase):
         prompts = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeViewPrompts(")
         self.assertIn('prompts.push_back({"lr", "page"});', prompts)
         self.assertNotIn('sysIcon = "lr"', prompts)
+        # None for a grid, beside a monitor either: up/down only change platform past its first and last row.
+        self.assertIn('if (primary->type == "grid") sysIcon.clear();', prompts)
 
     def test_the_games_stand_still_under_a_launch(self):
         # The return place is saved at the end of the fade, from the rows the game was started from.

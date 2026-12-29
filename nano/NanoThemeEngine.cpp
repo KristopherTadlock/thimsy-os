@@ -5976,12 +5976,12 @@ void NanoMenu::esdeViewPrompts(bool gamelist, const nanoesde::Element* primary, 
     if (gamelist) {
         // The buttons that change platform are the directions the list does not use itself (esdeNav):
         // left/right over a vertical carousel or a textlist, up/down over a horizontal carousel. A grid
-        // uses all four and is left with Back; on the panel beside a monitor, where Back does not lead to
-        // the platforms, up/down go past its first and last row. The shoulders page (esdePage), where
-        // ES-DE's own prompt is its QuickSystemSelect.
+        // uses all four and has no such prompt: Back leads to the platforms, and on the panel beside a
+        // monitor up/down change platform only past the first and last row. The shoulders page (esdePage),
+        // where ES-DE's own prompt is its QuickSystemSelect.
         std::string sysIcon = "left/right";
         if (primary) {
-            if (primary->type == "grid") sysIcon = esdeSplit() ? "up/down" : "";
+            if (primary->type == "grid") sysIcon.clear();
             else if (primary->type == "carousel") {
                 std::string ct = primary->getS("type", std::string("horizontal"));
                 if (ct != "vertical" && ct != "verticalWheel") sysIcon = "up/down";

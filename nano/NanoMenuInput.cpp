@@ -3744,7 +3744,10 @@ void NanoMenu::pollInput() {
             // x toggles its enabled state (the physical L1/R1/X buttons do the
             // same; the nav hook only injects dpad/A/B so these widen it).
             else if (!strcmp(navbuf, "l1") || !strcmp(navbuf, "r1") || !strcmp(navbuf, "x")) {
-                if (mPs3Xmb && ps3TopScreenKind() == GS_LIST && !mPs3Stack.empty()) {
+                // The media viewer, Game Information and a manual take l1/r1 first, as they do the buttons.
+                if (strcmp(navbuf, "x") && esdeOverlayKey(!strcmp(navbuf, "l1") ? BTN_TL : BTN_TR)) {
+                    // theirs
+                } else if (mPs3Xmb && ps3TopScreenKind() == GS_LIST && !mPs3Stack.empty()) {
                     auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                     if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW) {
                         if (!strcmp(navbuf, "l1"))      gsReorderSystem(its[sel].a, -1);

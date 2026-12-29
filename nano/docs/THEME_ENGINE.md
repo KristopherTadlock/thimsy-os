@@ -193,7 +193,7 @@ it is captured with `DisplayClock` on to keep it live.)
   `HelpComponent::updateGrid` does. The **choose** icon tracks the system primary (vertical
   carousel/textlist -> up/down, horizontal -> left/right, grid -> all four); the **system**
   icon is the direction that changes platform (vertical/textlist gamelist -> `left/right`,
-  horizontal carousel -> `up/down`, grid -> no prompt, or `up/down` on the panel beside a monitor).
+  horizontal carousel -> `up/down`, grid -> no prompt).
   The shoulders (`lr`) are **page**, not ES-DE's quick system select: `esdePage` goes on by what the
   primary noted in `mEsdeShown` as it was drawn (`NanoEsdePage.h`, CU-ESDE-PAGE). Prompts are
   deduped by icon and sorted by ES-DE's fixed priority (as `Window::setHelpPrompts` does),
