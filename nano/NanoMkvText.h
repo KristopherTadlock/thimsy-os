@@ -179,4 +179,9 @@ inline std::string vttText(const std::string& s) {
     return out;
 }
 
+// Whether an element ends a cluster written without a size, as a muxer that cannot seek back does: such a
+// cluster goes on to the next element of the level above. Those all have four-byte ids, a cluster's own
+// elements never.
+inline bool endsCluster(int64_t id) { return id >= 0x10000000 && id <= 0x1FFFFFFF; }
+
 }  // namespace mkvtext

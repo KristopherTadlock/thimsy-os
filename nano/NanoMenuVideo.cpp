@@ -1788,8 +1788,9 @@ static bool mkvReadSubTracks(int fd, int64_t fsize, int64_t& tcScale, int64_t& s
 // (multi-MB) video/audio block payloads: for each SimpleBlock/Block we read just the ~3-byte header to check
 // the track number and, only on a match, read the tiny subtitle text. This is the difference between
 // reading ~all of a multi-GB file (buffering whole clusters) and reading only headers + sub payloads.
-static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tcScale,
-                                const MkvSubTrk& want, bool isAss, std::vector<MkvRawCue>& raw, size_t& held) {
+// Returns where the cluster ends: cEnd, or for one without a size (`noSize`) the element that ends it.
+static int64_t mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, bool noSize, int64_t tcScale,
+                                   const MkvSubTrk& want, bool isAss, std::vector<MkvRawCue>& raw, size_t& held) {
     int64_t clusterTC = 0;
     auto full = [&]() { return raw.size() >= vidbox::kMaxCues || held >= vidbox::kMaxCueBytes; };
     auto emitBlock = [&](int64_t bStart, int64_t bEnd, int64_t durTicks) {
@@ -1819,7 +1820,9 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
     };
     int64_t pos = cStart;
     while (pos < cEnd && !full()) {
+        const int64_t at = pos;
         int64_t id = ebmlVint(fd, pos, cEnd, true); if (id < 0) break;
+        if (noSize && mkvtext::endsCluster(id)) return at;
         bool unk = false; int64_t sz = ebmlVint(fd, pos, cEnd, false, &unk); if (sz < 0) break;
         int64_t dStart = pos, dEnd = unk ? cEnd : pos + sz; if (dEnd > cEnd || dEnd < dStart) dEnd = cEnd;
         if (id == 0xE7) {                                // Timecode (cluster base, ticks)
@@ -1841,6 +1844,7 @@ static void mkvParseClusterFast(int fd, int64_t cStart, int64_t cEnd, int64_t tc
         }
         pos = dEnd;
     }
+    return cEnd;
 }
 
 // Walk the Clusters collecting one subtitle track's cues; fills missing durations from the next cue
@@ -1855,7 +1859,7 @@ static void mkvReadSubCues(int fd, int64_t segStart, int64_t segEnd, int64_t tcS
         bool unk = false; int64_t size = ebmlVint(fd, pos, segEnd, false, &unk); if (size < 0) break;
         int64_t dStart = pos, dEnd = unk ? segEnd : pos + size; if (dEnd > segEnd || dEnd < dStart) dEnd = segEnd;
         if (id == 0x1F43B675)                            // Cluster: pread-walk, skip non-sub payloads
-            mkvParseClusterFast(fd, dStart, dEnd, tcScale, track, isAss, raw, held);
+            dEnd = mkvParseClusterFast(fd, dStart, dEnd, unk, tcScale, track, isAss, raw, held);
         pos = dEnd;
         if (raw.size() >= vidbox::kMaxCues || held >= vidbox::kMaxCueBytes) break;
     }

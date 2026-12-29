@@ -144,3 +144,11 @@ TEST(NanoMkvText, WebVttReferencesAreRead) {
     EXPECT_EQ("&lt;", vttText("&amp;lt;"));                   // read once
     EXPECT_EQ("R&B & &copy; &am", vttText("R&B & &copy; &am"));
 }
+
+// A recording written as a stream: its clusters have no size, and only the first one's subtitles showed.
+TEST(NanoMkvText, AClusterWithoutASizeEndsAtTheNextElementAbove) {
+    for (int64_t id : {0x1F43B675, 0x1C53BB6B, 0x1254C367, 0x114D9B74, 0x1549A966, 0x1654AE6B, 0x1043A770, 0x1941A469})
+        EXPECT_TRUE(endsCluster(id)) << std::hex << id;       // Cluster, Cues, Tags and the others
+    for (int64_t id : {0xE7, 0xA3, 0xA0, 0xA7, 0xAB, 0xAF, 0x5854, 0xEC, 0xBF})
+        EXPECT_FALSE(endsCluster(id)) << std::hex << id;      // its time, its blocks, Void, CRC-32
+}
