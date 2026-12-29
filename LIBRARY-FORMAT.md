@@ -82,7 +82,7 @@ Schemas of Thimsy's new files (`card.json`, a set's `device.json`, `picks.json`,
 
 ### 1.1 The card
 
-- **One `games` volume, exFAT recommended, FAT32 accepted.** NTFS, ext4, f2fs and btrfs are not supported for interop (D8, `linux_handheld_plan.md` §7.8).
+- **One `games` volume, exFAT recommended, FAT32 accepted.** NTFS, ext4, f2fs and btrfs are not supported for interop (D8, `linux_handheld_plan.md` §7.8); an NTFS drive with games on it opens all the same (CU-DRIVERS-4).
 - **Regular files and folders only.** No symbolic links, device nodes or permission bits. A link an emulator needs lives on the device's internal storage and points at the card (`linux_handheld_plan.md` §7.4). Linux's PortMaster image (4.20) is one regular file to every reader; only Linux mounts it.
 - **Names** are UTF-8 and avoid `: * ? " < > |` and trailing dots. No two names differ only by case.
 - **The volume id must be usable.** Linux refuses an all-zero serial (`0000-0000`), as stock Android does.

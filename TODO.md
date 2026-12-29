@@ -3605,3 +3605,13 @@ Device checks: docs/linux/TEST-PLAN.md, "Room on the data partition".
 - [ ] The text cookie file is read and written whole for each changed cookie: its size after a week of use, and the sqlite jar with the old one taken over if it is large.
 - [ ] Finer scroll steps from thimsy-padd (parts of a step) for a slow stick, on Android and Linux together.
 - [ ] Only if check 9 shows that painting on the CPU matters: Skia built with Clang, in one WebKit build with any other option.
+
+## Drivers (CU-DRIVERS, 2026-12-28): written, host-tested, in no build
+
+- [ ] The device checks in docs/linux/TEST-PLAN.md, "Drivers and NTFS".
+- [ ] Drives with NTFS on Android (PA-332): vold says why a drive is read-only or not mounted, and Nano shows the two sentences it has already; an open journal mounts read-only instead of being emptied.
+- [ ] Wi-Fi sticks that first show up as a CD drive (Realtek's 0bda:1a2b, most Wi-Fi 6 ones): they need one SCSI eject command. `usb_modeswitch` does it (GPL-2, a small program), or a few lines in thimsy-session for a fixed list of ids. Without it many of the rtw89 sticks stay a CD drive.
+- [ ] *Proposal:* MediaTek's Wi-Fi 6 and 7 sticks, the best supported ones on Linux and with no CD drive. MT7921U: `CONFIG_MT7921U`, firmware `mediatek/WIFI_RAM_CODE_MT7961_1.bin` and `WIFI_MT7961_patch_mcu_1_2_hdr.bin` (Bluetooth: `BT_RAM_CODE_MT7961_1_2_hdr.bin`). MT7925U: `CONFIG_MT7925U`, `mediatek/mt7925/WIFI_RAM_CODE_MT7925_1_1.bin` and `WIFI_MT7925_PATCH_MCU_1_1_hdr.bin` (Bluetooth: `BT_RAM_CODE_MT7925_1_1_hdr.bin`). Each needs the kernel option, the files in `extra` firmware and in the `usb-adapters` pack, and `mt7921u` or `mt7925u` in `core/UsbWifi.cpp`. The files' sizes were not looked up; expect one to two MB for each chip.
+- [ ] The `usb-adapters` pack: rtw89's USB files (8851b, 8852a, 8852b, 8852c, 8922a), before cards carry only their own device's firmware (OA-62), or those sticks lose theirs.
+- [ ] A repair program for NTFS (`ntfsfix`, or `ntfsck` if it is good enough by then): none now. `ntfsfix` only clears the marks, so it would not be a repair.
+- [ ] TUN and WireGuard are in the kernel and nothing of ours uses them: keep them for a VPN later, or drop them. Also not used by any RK3566 handheld and not named to the owner: the TPS6586X and ACT8865 power chips, the RTL8723BS and rtw88's 8822BS, 8822CS and 8723CS on SDIO.

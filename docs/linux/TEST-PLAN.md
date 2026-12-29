@@ -1000,3 +1000,14 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] An Xbox controller merged with player 1, and one as player 2, in PPSSPP and a port: its A is still A.
 - [ ] ABXY Swap on, in PPSSPP: A and B change places, and X and Y. A hotkey, a chord and a Custom Button Action on A or B are still on the same button.
 - [ ] The Button Map over PPSSPP, over a RetroArch game, in the browser and at the home: each line points at the button that does it.
+
+### Drivers and NTFS (CU-DRIVERS): host-tested, device checks owed
+
+- [ ] 1. RG ARC-D and ARC-S start; sound from the speaker, the headphones and over HDMI; Wi-Fi, Bluetooth and the battery level as before. `dmesg` names no missing driver that the last build had.
+- [ ] 2. A phone's USB tethering, a USB network adapter, a USB headset, a keyboard: each works.
+- [ ] 3. A USB Wi-Fi stick of the new ones (AR9271, MT7610U, MT7612U, RTL8192CU, RTL8832BU or RTL8852BU): the Wi-Fi rows come and it connects. `lsusb` first: one that shows up as a CD drive (0bda:1a2b) does nothing yet.
+- [ ] 4. A USB drive formatted NTFS on Windows and ejected there, with a label in odd letters and a `ROMs` folder: it is in the lists as an exFAT one, a game on it starts and its save is there after a restart. Safely remove it: Windows opens it with no question. The time to write 1 GB beside exFAT's.
+- [ ] 5. The same drive pulled out of Windows while it copies: Nano says it was not removed safely, games start, nothing can be written. After Windows checked and ejected it, it can be written again.
+- [ ] 6. The drive a Windows runs from, shut down with Fast Startup on: Nano says Windows is only asleep. The files on it are as they were.
+- [ ] 7. A BitLocker drive: not listed, nothing on it changes.
+- [ ] 8. `lsmod` has `ntfs` only after such a drive was in.
