@@ -546,6 +546,7 @@ test/unit/NanoSearchMatch_test.cpp
 test/unit/NanoSettingRows_test.cpp
 test/unit/NanoSharedFiles_test.cpp
 test/unit/NanoSoc_test.cpp
+test/unit/NanoStartupWork_test.cpp
 test/unit/NanoStorageUse_test.cpp
 test/unit/NanoSysInfo_test.cpp
 test/unit/NanoSystemsHeal_test.cpp

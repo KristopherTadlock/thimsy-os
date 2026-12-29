@@ -19,16 +19,19 @@
 // themselves read these places in nano/test/unit/NanoButtonMapReaders_test.cpp (the Linux fixtures).
 
 #include "ButtonMapPaths.h"
+#include "Launcher.h"
 
 #include <linux/input.h>
 
 #include <algorithm>
+#include <memory>
 #include <set>
 #include <string>
 
 #include <cutils/properties.h>
 
 #include "NanoPadStandard.h"
+#include "NanoPlatform.h"
 #include "compat_test_util.h"
 #include "platform/seams/ButtonMapPaths.h"
 
@@ -236,6 +239,22 @@ TEST(ButtonMapPaths, PrintedNamesOfTheHandheldsButtons) {
     for (const android::bmap::StandardButton& b : android::bmap::kStandardButtons) keys.insert(bm::buttonLabelKey(b.evdev));
     EXPECT_EQ(13u, keys.size());
     EXPECT_EQ(0u, keys.count(""));
+}
+
+// The RG ARC's own A, B, X and Y reach every program but RetroArch by their print; no other handheld's do.
+TEST(ButtonMapPaths, OnlyTheRgArcsButtonsAreGivenByPrint) {
+    std::unique_ptr<nanoplat::Platform> platform(new nanoplat::Platform());   // the function asks its launcher
+    platform->launcher = nanolinux::launcher::create(nullptr, nanolinux::launcher::Options());
+    nanoplat::install(std::move(platform));
+    for (const char* layout : {"nintendo", "xbox", "saturn"}) {
+        compat_test::ScratchDir store;
+        std::string err;
+        ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(store, false), &err)) << err;
+        ASSERT_EQ(0, property_set("ro.thimsy.device.face_layout", layout)) << layout;
+        android::bmap::ReaderPaths p;
+        nanoseam::buttonMapPaths(&p);
+        EXPECT_EQ(std::string(layout) == "saturn", p.facesByPrint) << layout;
+    }
 }
 
 // No trigger axes in the usual layout: the shipped devices have none (merge room).

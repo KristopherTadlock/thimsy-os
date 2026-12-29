@@ -2,9 +2,15 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/PadSpec.h"
 #include "core/Chords.h"
+#include "core/InputCodes.h"
+#include "core/Merger.h"
 
 #include <glob.h>
 #include <linux/input.h>
+
+#include <fstream>
+#include <map>
+#include <sstream>
 
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
@@ -86,6 +92,29 @@ TEST(PadSpec, ArcSAndQemuAndTheGeneratedH700) {
     EXPECT_TRUE(h.passThrough);
     EXPECT_EQ(h.axes.size(), 4u);
     EXPECT_TRUE(h.sources[0].required);  // the schema's default
+}
+
+// Under a program with an Xbox pad's names each RG ARC's A, B, X and Y are that pad's (Merger::setPrinted): the
+// pairs it exchanges take each printed letter to its Xbox place.
+TEST(PadSpec, TheArcsPrintedLettersReachTheirXboxPlaces) {
+    const std::map<std::string, uint16_t> xbox = {{"A", BTN_SOUTH}, {"B", BTN_EAST}, {"X", BTN_WEST}, {"Y", BTN_NORTH}};
+    for (const char* file : {"anbernic-rg-arc-d", "anbernic-rg-arc-s"}) {
+        const std::string path = padd_test::linuxDir() + "/board/rk3566/devices/" + file + ".json";
+        std::ifstream in(path);
+        std::stringstream text;
+        text << in.rdbuf();
+        thimsy::json::Value doc;
+        std::string err;
+        ASSERT_TRUE(thimsy::json::parse(text.str(), &doc, &err)) << err;
+        int found = 0;
+        for (const auto& l : doc["pad"]["labels"].members()) {
+            auto x = xbox.find(l.value.asString());
+            if (x == xbox.end()) continue;
+            EXPECT_EQ(swappedFace(static_cast<uint16_t>(keyCodeByName(l.key))), x->second) << file << " " << l.key;
+            ++found;
+        }
+        EXPECT_EQ(found, 4) << file;
+    }
 }
 
 // The owner's rule: with a single function button and no Back button a long press of it is the way Home.

@@ -1420,3 +1420,103 @@ TEST(RouterStart, APadThereBeforeThimsyGamepadJoinsItWithoutAPress) {
     l1(1, 40);
     EXPECT_EQ(l1Calls(host), kL1Down);
 }
+
+// ---- the ARC's A, B, X and Y by their print (CU-ARCD-LABELS-1) ----
+
+namespace {
+
+// What a button gives the game now; printed A is BTN_EAST and X BTN_NORTH.
+std::string gives(Arc* a, uint16_t code, int64_t ms) {
+    a->host.padBatches.clear();
+    a->key(a->buttons, code, 1, ms);
+    std::string got;
+    for (const auto& batch : a->host.padBatches) {
+        for (const OutEvent& e : batch) {
+            if (e.dev == Dev::Pad && e.type == EV_KEY && e.value == 1) got += eventCodeName(e.type, e.code);
+        }
+    }
+    a->key(a->buttons, code, 0, ms + 1);
+    return got;
+}
+std::string printedA(Arc* a, int64_t ms) { return gives(a, BTN_EAST, ms); }
+std::string printedX(Arc* a, int64_t ms) { return gives(a, BTN_NORTH, ms); }
+// As the session writes a launch's keys: the kind before the pids.
+void launch(Arc* a, const std::string& definition, const std::string& kind, const std::string& pid, int64_t ms) {
+    a->set(pp::kGameDefinitionKey, definition, ms);
+    a->set(pp::kGameKindKey, kind, ms);
+    a->set(pp::kStagePidKey, "100", ms);
+    a->set(pp::kGamePidKey, pid, ms);
+}
+
+}  // namespace
+
+TEST(RouterPrinted, TheProgramInFrontDecides) {
+    Arc a;
+    EXPECT_EQ(printedA(&a, 1), "BTN_EAST");  // Nano's home
+    a.set(pp::kGameKindKey, "standalone", 3);
+    EXPECT_EQ(printedA(&a, 4), "BTN_EAST");  // nothing runs yet
+    launch(&a, "retroarch", "retroarch", "200", 10);
+    EXPECT_EQ(printedA(&a, 11), "BTN_EAST");
+    // A switch of game under the same stage.
+    a.set(pp::kGamePidKey, "", 20);
+    a.set(pp::kGameDefinitionKey, "ppsspp", 21);
+    a.set(pp::kGameKindKey, "standalone", 21);
+    a.set(pp::kGamePidKey, "201", 22);
+    EXPECT_EQ(printedA(&a, 23), "BTN_SOUTH");
+    launch(&a, "cog", "app", "202", 30);
+    EXPECT_EQ(printedA(&a, 31), "BTN_SOUTH");
+    launch(&a, "portmaster", "port", "203", 40);
+    EXPECT_EQ(printedA(&a, 41), "BTN_SOUTH");
+    // Its end, as the session clears its keys: the pids first.
+    a.set(pp::kStagePidKey, "", 50);
+    a.set(pp::kGamePidKey, "", 51);
+    EXPECT_EQ(printedA(&a, 52), "BTN_EAST");
+}
+
+// Joey64 has 307 (BTN_NORTH) as X by itself: only A and B are exchanged for it.
+TEST(RouterPrinted, Joey64sXAndYAreByPrintAsTheyCome) {
+    Arc a;
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    EXPECT_EQ(printedX(&a, 2), "BTN_WEST");
+    launch(&a, "joey64", "standalone", "201", 10);
+    EXPECT_EQ(printedA(&a, 11), "BTN_SOUTH");
+    EXPECT_EQ(printedX(&a, 13), "BTN_NORTH");
+    launch(&a, "flycast", "standalone", "202", 40);
+    EXPECT_EQ(printedX(&a, 41), "BTN_WEST");
+}
+
+TEST(RouterPrinted, AButtonHeldAsAProgramEndsIsNoPressForTheHome) {
+    Arc a;
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    a.key(a.buttons, BTN_EAST, 1, 10);
+    EXPECT_TRUE(a.host.called("pad BTN_SOUTH 1"));
+    a.host.calls.clear();
+    a.set(pp::kStagePidKey, "", 20);
+    a.set(pp::kGamePidKey, "", 21);
+    EXPECT_TRUE(a.host.called("pad BTN_SOUTH 0"));
+    a.key(a.buttons, BTN_EAST, 0, 30);
+    EXPECT_FALSE(a.host.called("pad BTN_EAST 1"));
+}
+
+TEST(RouterPrinted, AParkedProgramThatComesBackHasItsOwn) {
+    Arc a({{pp::kKeepRunningKey, "1"}});
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    a.set(pp::kStagePidKey, "", 10);
+    a.set(pp::kGamePidKey, "", 10);
+    a.set(pp::kGameKindKey, "", 10);
+    EXPECT_EQ(printedA(&a, 11), "BTN_EAST");
+    launch(&a, "ppsspp", "standalone", "200", 20);
+    EXPECT_EQ(printedA(&a, 21), "BTN_SOUTH");
+}
+
+TEST(RouterPrinted, TheMenuOverAProgramReadsTheButtonsAsBefore) {
+    Arc a;
+    launch(&a, "ppsspp", "standalone", "200", 1);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 5 * kMs));
+    a.host.calls.clear();
+    a.key(a.buttons, BTN_EAST, 1, 10);
+    EXPECT_TRUE(a.host.called("tap BTN_EAST 1"));
+    a.key(a.buttons, BTN_EAST, 0, 11);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOff, 20 * kMs));
+    EXPECT_EQ(printedA(&a, 30), "BTN_SOUTH");
+}

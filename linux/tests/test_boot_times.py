@@ -153,6 +153,41 @@ class BootTimesTest(unittest.TestCase):
         for said in ('say("the boot screen is up (', 'say("the panel is on")'):
             self.assertIn(said, src)
 
+    def test_the_steps_between_init_and_the_menu(self) -> None:
+        # BOOT-1500: a gain is read from one start, so each step has its row. The lines are the RG ARC-D's.
+        with (self.logs / "1/dmesg.txt").open("a", encoding="utf-8", newline="\n") as f:
+            f.write("[    0.093000] node 0 deferred pages initialised in 40ms\n"
+                    "[    0.563697] input: Goodix Capacitive TouchScreen as /devices/platform/fe5b0000.i2c/i2c-2/"
+                    "2-0014/input/input2\n"
+                    "[    1.446860] [drm] Initialized panfrost 1.6.0 for fde60000.gpu on minor 1\n")
+        (self.logs / "1/log/nano/nano.log").write_text(
+            "1990 I GammaOSNano: main: the program is loaded\n"
+            "2017 I GammaOSNano: GammaOS Nano starting... (earlyDrmFd=-1)\n"
+            "2229 I GammaOSNano: startup preload: worker done in 187 ms (fonts opened, 11 faces; icons decoded)\n"
+            "2299 D GammaOSNano: NanoMenu: DRM boot path 640x480 (headless EGL, no SF)\n"
+            "2988 D GammaOSNano: Watching /dev/input for hotplug\n"
+            "3185 I ThimsyDisplay: the menu's first frame is on the screen\n"
+            "3635 I GammaOSNano: NanoMenu: launching background scan thread\n", encoding="utf-8")
+        with (self.logs / "1/log/session.log").open("a", encoding="utf-8", newline="\n") as f:
+            f.write("3.190 the menu is on the screen; Nano waited for the card 345 times\n")
+        rows = self.table(str(self.logs / "1"), str(self.logs / "2"))
+        for label, at in (("kernel: the rest of the memory is set up", "0.093"),
+                          ("kernel: touchscreen ready", "0.564"), ("kernel: GPU ready (panfrost)", "1.447"),
+                          ("Nano: main() runs", "1.990"), ("Nano: boot sequence", "2.017"),
+                          ("Nano: fonts and icons ready (worker)", "2.229"), ("Nano: GL starts", "2.299"),
+                          ("Nano: pads opened", "2.988"), ("Nano: menu on the screen", "3.185"),
+                          ("Nano: games scan starts", "3.635")):
+            self.assertEqual(rows[label][0], at, label)
+        self.assertEqual(rows["Nano waited for the card before the menu (times)"], ["345", "-"])
+        # Thimsy's own lines are the programs'.
+        for path, said in (("nano/platform/linux/main_linux.cpp", "main: the program is loaded"),
+                           ("nano/NanoBootSequence.cpp", "GammaOS Nano starting..."),
+                           ("nano/NanoMenuRender.cpp", "startup preload: worker done"),
+                           ("nano/NanoMenuInput.cpp", "Watching /dev/input for hotplug"),
+                           ("nano/platform/linux/display/Display.cpp", "the menu's first frame is on the screen"),
+                           ("linux/src/thimsy-session/src/modules/BootEnd.cpp", "; Nano waited for the card ")):
+            self.assertIn(said, (LINUX.parent / path).read_text(encoding="utf-8"), path)
+
     def test_a_folder_without_logs_is_refused(self) -> None:
         (self.tmp / "empty").mkdir()
         for folder in ("empty", "missing"):

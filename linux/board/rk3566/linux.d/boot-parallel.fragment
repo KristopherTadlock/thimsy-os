@@ -1,0 +1,13 @@
+# A faster start (BOOT-1500; DECISIONS.md CU-BOOT-1500-1).
+# SPDX-License-Identifier: MIT
+#
+# DEFERRED_STRUCT_PAGE_INIT: one core sets up the page records of the first part
+# of the memory, and up to four cores at once those of the rest, when all of them
+# run. The kernel waits for that before it starts its drivers, so the gain is the
+# four cores, not work done beside other work. With init_on_free (on here) the
+# rest's first clearing moves there too; it is cleared all the same. The work
+# moves from before the kernel's clock starts to after it: compare starts on the
+# hardware counter, never on the kernel's clock. dmesg says "node 0 deferred
+# pages initialised in", which tools/boot_times.py prints. What it depends on
+# (SPARSEMEM, 64BIT, no KMSAN) is in ROCKNIX's config.
+CONFIG_DEFERRED_STRUCT_PAGE_INIT=y

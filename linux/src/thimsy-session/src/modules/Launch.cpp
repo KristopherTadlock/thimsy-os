@@ -999,6 +999,7 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
     ConfigStore& s = ctx.store();
     if (!s.get(kKeyStagePid).empty()) s.set(kKeyStagePid, "");
     if (!s.get(kKeyGameDefinition).empty()) s.set(kKeyGameDefinition, "");
+    if (!s.get(kKeyGameKind).empty()) s.set(kKeyGameKind, "");
     if (!s.get(kKeyGameBrowser).empty()) s.set(kKeyGameBrowser, "");
     if (!s.get(kKeyGamePackage).empty()) s.set(kKeyGamePackage, "");
     if (!s.get(kKeyLeftPicture).empty()) s.set(kKeyLeftPicture, "");   // its file of the card went with it
@@ -1210,6 +1211,7 @@ std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
     a_.nextSpec = spec;
     phase_ = Phase::StartingNext;
     ctx.store().set(kKeyGameDefinition, spec.definition);
+    if (ctx.store().get(kKeyGameKind) != spec.kind) ctx.store().set(kKeyGameKind, spec.kind);
     if (a_.channel < 0 || !sendPacket(a_.channel, "next")) {
         refuseNext(ctx, "the stage channel is closed");
         return "";
@@ -2357,6 +2359,7 @@ void LaunchModule::clearKeys(Context& ctx) {
     if (a_.stagePid == 0 && !s.get(kKeyStagePid).empty()) s.set(kKeyStagePid, "");
     if (a_.gamePid > 0 && s.get(kKeyGamePid) == std::to_string(a_.gamePid)) s.set(kKeyGamePid, "");
     if (!s.get(kKeyGameDefinition).empty()) s.set(kKeyGameDefinition, "");
+    if (!s.get(kKeyGameKind).empty()) s.set(kKeyGameKind, "");
     if (!s.get(kKeyGameBrowser).empty()) s.set(kKeyGameBrowser, "");
     if (!s.get(kKeyGamePackage).empty()) s.set(kKeyGamePackage, "");
     // Its stage clears it, but not one that crashed or was killed: a kept game that comes back next would
@@ -2369,6 +2372,7 @@ void LaunchModule::clearKeys(Context& ctx) {
 void LaunchModule::setGameKeys(Context& ctx) {
     ConfigStore& s = ctx.store();
     s.set(kKeyGameDefinition, a_.spec.definition);
+    if (s.get(kKeyGameKind) != a_.spec.kind) s.set(kKeyGameKind, a_.spec.kind);
     const std::string browser = a_.spec.browser ? "1" : "";
     if (s.get(kKeyGameBrowser) != browser) s.set(kKeyGameBrowser, browser);
     const auto pkg = a_.spec.extra.find("package");
