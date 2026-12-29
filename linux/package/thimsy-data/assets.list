@@ -157,6 +157,7 @@ keep	nano_xmb/controllers/LICENSE	data: the controller drawings' licence
 keep	nano_xmb/controllers/controllers.json	data: controller drawings' layout (CC BY-NC 4.0, ATTRIBUTION.md)
 keep	nano_xmb/controllers/svg/*.svg	data: controller drawings (CC BY-NC 4.0, ATTRIBUTION.md)
 keep	nano_xmb/daijishou/*.json	data: Daijishou's platform definitions (MIT, ATTRIBUTION.md)
+keep	nano_xmb/fontpack/	ASSETS.md:188 KEEP
 deny	nano_xmb/fonts/akrobat-*.ttf	ASSETS.md, Changes since the audit: replaced by Barlow Semi Condensed under the same names (REPLACEMENTS)
 deny	nano_xmb/fonts/akrobat-regular.ttf	ASSETS.md:89 REPLACE, replaced by Barlow Semi Condensed under the same names (REPLACEMENTS)
 deny	nano_xmb/fonts/akrobat-semibold.ttf	ASSETS.md:89 REPLACE, replaced by Barlow Semi Condensed under the same names (REPLACEMENTS)
@@ -449,7 +450,7 @@ keep	nano_xmb/wave/wave_seq2.bin	ASSETS.md:98 REPLACE, shipped until replaced (O
 #   /system/fonts/* (ASSETS.md:187 KEEP)
 #   /system/product/fonts/Lato-* (ASSETS.md:187 KEEP)
 #   /system/product/fonts/Rubik-* (ASSETS.md:187 KEEP)
-#   /system/product/media/audio/** (ASSETS.md:188 KEEP)
+#   /system/product/media/audio/** (ASSETS.md:189 KEEP)
 #   MAGISK_ES-DE_fix.zip (ASSETS.md:164 KEEP)
 #   external/roboto-fonts/Roboto-Regular.ttf (ASSETS.md:171 KEEP)
 #   gammaos/utils/battery_*.png (ASSETS.md:186 KEEP)

@@ -258,7 +258,10 @@ cc_binary {
     ],
 
     init_rc: ["gammaos-nano.rc"],
-    host_required: ["nano-bootlogo"],   // the bootloader's picture of the boot screen (scripts/bootlogo.py)
+    host_required: [
+        "nano-bootlogo",   // the bootloader's picture of the boot screen (scripts/bootlogo.py)
+        "nano-fontpack",   // the fonts' pack (mods/50-nano.sh)
+    ],
     required: [
         "gammaos-nano-scrape",
         "nano_bootscreen",
@@ -338,6 +341,19 @@ cc_binary_host {
     ],
     cflags: ["-Wall", "-Werror"],
     static_libs: ["libnanosvg_nano", "libft2.nodep"],
+}
+
+// The fonts' pack (fontpack/nano_fontpack_tool.cpp): mods/50-nano.sh in thimsy-os runs it on the system image's
+// own fonts, so that the menu reads the letters it needs instead of whole files.
+cc_binary_host {
+    name: "nano-fontpack",
+    srcs: [
+        "NanoFontIndex.cpp",
+        "NanoFontStream.cpp",
+        "fontpack/nano_fontpack_tool.cpp",
+    ],
+    cflags: ["-Wall", "-Werror"],
+    static_libs: ["libft2.nodep"],
 }
 
 // The boot screen's logo (NanoBootScreen.cpp; the bootloader picture is drawn from it too).
