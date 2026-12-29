@@ -1896,7 +1896,7 @@
  "Server": "Διακομιστής",
  "Server address (name or IP, e.g. 192.168.1.10)": "Διεύθυνση διακομιστή (όνομα ή IP, π.χ. 192.168.1.10)",
  "Server not reachable": "Ο διακομιστής δεν είναι προσβάσιμος",
- "Set": "Ορισμός",
+ "Set": "Ορίστηκε",
  "Set %s": "Ορισμός %s",
  "Set Boxart": "Ορισμός εξωφύλλου",
  "Set Manually": "Χειροκίνητος ορισμός",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Συνδεθείτε μέσω SSH με τον κωδικό ή το κλειδί που ορίσατε, μέσω Wi-Fi σε δίκτυο που επιτρέπετε.",
  "%s Menu": "Μενού %s",
  "Connecting...\nIf the device is off, switch it on now.": "Σύνδεση...\nΑν η συσκευή είναι απενεργοποιημένη, ενεργοποιήστε την τώρα.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη.",
+ "Debugging Password": "Κωδικός εντοπισμού σφαλμάτων",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Ορίστε τον κωδικό για σύνδεση μέσω SSH ως root. Ο παλιός κωδικός δεν χρειάζεται.",
+ "Choose another password": "Επιλέξτε άλλον κωδικό",
+ "Everybody knows this one: it is the public default.": "Αυτόν τον ξέρουν όλοι: είναι ο δημόσιος προεπιλεγμένος.",
+ "The password was set": "Ο κωδικός ορίστηκε",
+ "The password was not set": "Ο κωδικός δεν ορίστηκε"
 }

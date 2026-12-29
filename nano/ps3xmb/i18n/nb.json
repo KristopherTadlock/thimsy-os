@@ -1896,7 +1896,7 @@
  "Server": "Server",
  "Server address (name or IP, e.g. 192.168.1.10)": "Serveradresse (navn eller IP, f.eks. 192.168.1.10)",
  "Server not reachable": "Serveren er ikke tilgjengelig",
- "Set": "Angi",
+ "Set": "Angitt",
  "Set %s": "Angi %s",
  "Set Boxart": "Angi omslag",
  "Set Manually": "Angi manuelt",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logg inn via SSH med passordet eller nøkkelen du har angitt, over Wi-Fi på et nettverk du tillater.",
  "%s Menu": "%s-meny",
  "Connecting...\nIf the device is off, switch it on now.": "Kobler til...\nHvis enheten er av, slår du den på nå.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt.",
+ "Debugging Password": "Passord for feilsøking",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Angi passordet for å logge på over SSH som root. Det gamle passordet trengs ikke.",
+ "Choose another password": "Velg et annet passord",
+ "Everybody knows this one: it is the public default.": "Alle kjenner dette: Det er det offentlige standardpassordet.",
+ "The password was set": "Passordet ble angitt",
+ "The password was not set": "Passordet ble ikke angitt"
 }

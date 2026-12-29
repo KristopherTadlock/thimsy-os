@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "ネットワークデバイスの動作モードを選択してください。",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "ネットワークデバイスの動作モードを選択してください。\nほとんどの場合、自動検出を選択してください。",
  "Select...": "選択...",
- "Set": "設定",
+ "Set": "設定済み",
  "Set Manually": "手動で設定",
  "Set how far the stick must move to register as a D-Pad press.": "十字キー押下として認識されるまでスティックを動かす距離を設定します。",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "PSP® リマスターのアドホック モード チャンネルを設定します。",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "設定したパスワードまたは鍵で、許可したネットワーク上の Wi-Fi 経由で SSH にログインします。",
  "%s Menu": "%sメニュー",
  "Connecting...\nIf the device is off, switch it on now.": "接続中...\nデバイスの電源が切れている場合は、今すぐ電源を入れてください。",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。",
+ "Debugging Password": "デバッグ用パスワード",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "SSH で root としてログインするためのパスワードを設定します。以前のパスワードは必要ありません。",
+ "Choose another password": "別のパスワードを選んでください",
+ "Everybody knows this one: it is the public default.": "これは公開されている初期パスワードで、誰でも知っています。",
+ "The password was set": "パスワードを設定しました",
+ "The password was not set": "パスワードは設定されませんでした"
 }

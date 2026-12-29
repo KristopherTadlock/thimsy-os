@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "네트워크 장치의 작동 모드를 선택하세요.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "네트워크 장치의 작동 모드를 선택하세요.\n대부분의 경우 자동 감지를 선택하세요.",
  "Select...": "선택...",
- "Set": "설정",
+ "Set": "설정됨",
  "Set Manually": "수동으로 설정",
  "Set how far the stick must move to register as a D-Pad press.": "D-Pad 누름으로 감지되도록 스틱이 움직여야 할 거리를 설정합니다.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "PSP® 리마스터를 위한 Ad Hoc 모드 채널을 설정하세요.",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "설정한 비밀번호나 키로 허용한 네트워크의 Wi-Fi를 통해 SSH에 로그인합니다.",
  "%s Menu": "%s 메뉴",
  "Connecting...\nIf the device is off, switch it on now.": "연결 중...\n장치가 꺼져 있으면 지금 켜십시오.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "장치가 연결되지 않았습니다.\n장치의 버튼으로 전원을 켜고 연결을(를) 다시 선택하십시오.\n그 후 페어링 모드로 전환했다면 여기에서 삭제하고 다시 페어링하십시오."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "장치가 연결되지 않았습니다.\n장치의 버튼으로 전원을 켜고 연결을(를) 다시 선택하십시오.\n그 후 페어링 모드로 전환했다면 여기에서 삭제하고 다시 페어링하십시오.",
+ "Debugging Password": "디버깅 비밀번호",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "SSH에서 root로 로그인할 비밀번호를 설정합니다. 이전 비밀번호는 필요하지 않습니다.",
+ "Choose another password": "다른 비밀번호를 선택하세요",
+ "Everybody knows this one: it is the public default.": "이 비밀번호는 공개된 기본값이라 누구나 알고 있습니다.",
+ "The password was set": "비밀번호가 설정되었습니다",
+ "The password was not set": "비밀번호가 설정되지 않았습니다"
 }

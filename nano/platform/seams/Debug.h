@@ -24,6 +24,8 @@
 //     thimsy-ssh-passwd (Nano runs as nano and cannot write root's hash): a new 0600 file in
 //     Nano's own folder, then debug:set-password:<nonce>, waited on. Only the hash is kept; the
 //     text never reaches the store or a command line. Blocks: a worker thread only.
+//     SetResult says why it was refused; Public is the published default password, which a
+//     release image never takes.
 //   - helpText() is the row's own description where it differs from Android's adb text, else
 //     nullptr.
 #pragma once
@@ -33,8 +35,14 @@
 namespace nanoseam {
 namespace debug {
 
+enum class SetResult {
+    Ok,
+    Public,   // the published default password, which everybody knows; nothing changed
+    Failed,   // not set, for any other reason (the log says which)
+};
+
 bool passwordSet();
-bool setPassword(const std::string& text);
+SetResult setPassword(const std::string& text);
 const char* helpText(const char* label);   // "USB Debugging" / "Wireless Debugging", or nullptr
 void setPasswordSetForTest(bool on);       // the host's switch; a no-op elsewhere
 

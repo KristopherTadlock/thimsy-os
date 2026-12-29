@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Ağ cihazının işletim modunu seçin.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Ağ cihazının işletim modunu seçin.\nÇoğu durumda Otomatik Algıla seçeneğini belirtin.",
  "Select...": "Seç...",
- "Set": "Ayarla",
+ "Set": "Ayarlandı",
  "Set Manually": "Elle Ayarla",
  "Set how far the stick must move to register as a D-Pad press.": "Çubuğun D-Tuş basması olarak kaydedilmesi için ne kadar hareket etmesi gerektiğini ayarla.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "PSP® Yeniden Basımları için Ad Hoc Modu kanalını ayarla.",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Belirlediğiniz parola veya anahtarla izin verdiğiniz bir ağda Wi-Fi üzerinden SSH ile oturum açın.",
  "%s Menu": "%s Menüsü",
  "Connecting...\nIf the device is off, switch it on now.": "Bağlanıyor...\nCihaz kapalıysa şimdi açın.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin.",
+ "Debugging Password": "Hata Ayıklama Parolası",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "SSH üzerinden root olarak oturum açma parolasını belirleyin. Eski parola gerekmez.",
+ "Choose another password": "Başka bir parola seçin",
+ "Everybody knows this one: it is the public default.": "Bunu herkes biliyor: herkese açık varsayılan parola.",
+ "The password was set": "Parola belirlendi",
+ "The password was not set": "Parola belirlenmedi"
 }

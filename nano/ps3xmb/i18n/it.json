@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Seleziona la modalita' operativa del dispositivo di rete.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Seleziona la modalita' operativa del dispositivo di rete.\nNella maggior parte dei casi, seleziona Rilevamento automatico.",
  "Select...": "Seleziona...",
- "Set": "Imposta",
+ "Set": "Impostata",
  "Set Manually": "Imposta manualmente",
  "Set how far the stick must move to register as a D-Pad press.": "Imposta quanto il joystick deve muoversi per registrarsi come pressione del D-Pad.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Imposta il canale della Modalità Ad Hoc per i Remaster PSP®.",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Accedi tramite SSH con la password o la chiave che hai impostato, via Wi-Fi su una rete che consenti.",
  "%s Menu": "Menu di %s",
  "Connecting...\nIf the device is off, switch it on now.": "Connessione in corso...\nSe il dispositivo è spento, accendilo ora.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo.",
+ "Debugging Password": "Password di debug",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Imposta la password per accedere via SSH come root. La vecchia password non serve.",
+ "Choose another password": "Scegli un'altra password",
+ "Everybody knows this one: it is the public default.": "Questa la conoscono tutti: è quella predefinita pubblica.",
+ "The password was set": "La password è stata impostata",
+ "The password was not set": "La password non è stata impostata"
 }

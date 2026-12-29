@@ -106,6 +106,25 @@ TEST_F(UsbSettingsTest, WirelessHidesWithoutWifi) {
     EXPECT_EQ(prop("adb_wifi_enabled"), "<unset>");
 }
 
+// Debugging Password: shown with SSH's marker alone, read from the session and never written.
+TEST_F(UsbSettingsTest, DebuggingPasswordShowsTheSessionsAnswer) {
+    const char key[] = "sys.thimsy.ssh.password";
+    std::unique_ptr<nanoplat::Settings> without = nanolinux::settings::create(nullptr);
+    ASSERT_TRUE(without != nullptr);
+    EXPECT_FALSE(without->supports(SettingSource::kProp, key));
+    EXPECT_FALSE(nanolinux::caps::create()->has(nanoplat::Cap::DebugPassword));
+    ASSERT_TRUE(touch(features + "/usb-debugging"));
+    EXPECT_TRUE(nanolinux::caps::create()->has(nanoplat::Cap::DebugPassword));
+    std::unique_ptr<nanoplat::Settings> s = nanolinux::settings::create(nullptr);
+    ASSERT_TRUE(s != nullptr);
+    EXPECT_TRUE(s->supports(SettingSource::kProp, key));
+    EXPECT_EQ(s->read(SettingSource::kProp, key, "0"), "0");   // no session yet: Not Set
+    property_set(key, "1");
+    EXPECT_EQ(s->read(SettingSource::kProp, key, "0"), "1");
+    EXPECT_FALSE(s->write(SettingSource::kProp, key, "0"));
+    EXPECT_EQ(prop(key), "1");
+}
+
 // SSH is on in a dev image until it is turned off (D50ssh): there the unset row says On.
 TEST_F(UsbSettingsTest, WirelessUnsetIsOffOutsideADevImage) {
     ASSERT_TRUE(touch(features + "/usb-debugging"));

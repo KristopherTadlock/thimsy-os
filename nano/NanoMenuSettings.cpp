@@ -1042,20 +1042,49 @@ bool NanoMenu::debugCredentialGate(const char* key, const std::string& oldVal, c
     // No confirm on toggling (as Android): only the credential is asked for. Setting it blocks
     // (Linux's session runs thimsy-ssh-passwd), so a worker does it and debugGateTick applies.
     openOskForPassword(trDyn("Set an SSH password for root"), [this](const std::string& pw) {
-        if (!mDebugGate.submit(
-                pw, [](std::function<void()> job) { std::thread(std::move(job)).detach(); },
-                [](const std::string& p) { return nanoseam::debug::setPassword(p); },
-                [this] { mDisplayDirty = true; }))
+        if (!debugPasswordSubmit(pw))
             showXmbMessage(trDyn("The password was not set; debugging stays off"), std::string(), 240);
         mDisplayDirty = true;
     });
     return true;
 }
 
+bool NanoMenu::debugPasswordSubmit(const std::string& password) {
+    return mDebugGate.submit(
+            password, [](std::function<void()> job) { std::thread(std::move(job)).detach(); },
+            [](const std::string& p) { return nanoseam::debug::setPassword(p); },
+            [this] { mDisplayDirty = true; });
+}
+
+void NanoMenu::debugPasswordAsk() {
+    if (!mDebugGate.ask()) {
+        showXmbMessage(trDyn("Setting the password..."), std::string(), 120);
+        return;
+    }
+    openOskForPassword(trDyn("Set an SSH password for root"), [this](const std::string& pw) {
+        if (debugPasswordSubmit(pw)) showXmbMessage(trDyn("Setting the password..."), std::string(), 120);
+    });
+}
+
 void NanoMenu::debugGateTick() {
-    switch (mDebugGate.tick()) {
+    const nanodebug::Gate::Tick t = mDebugGate.tick();
+    switch (t) {
+        case nanodebug::Gate::Tick::Changed:
+            showXmbMessage(trDyn("The password was set"), std::string(), 240);
+            [[fallthrough]];
         case nanodebug::Gate::Tick::Applied:
+            // Debugging Password's value, in whichever menu shows it.
+            mPs3BindCache.erase("Debugging Password");
+            refreshBoundValuesInStack();
+            if (mMenuState == MENU_SETTINGS) startSettingsValueRefresh();
             mDisplayDirty = true;
+            break;
+        case nanodebug::Gate::Tick::Public:
+            showXmbMessage(trDyn("Choose another password"),
+                           trDyn("Everybody knows this one: it is the public default."), 360);
+            break;
+        case nanodebug::Gate::Tick::ChangeFailed:
+            showXmbMessage(trDyn("The password was not set"), std::string(), 240);
             break;
         case nanodebug::Gate::Tick::Failed:
             showXmbMessage(trDyn("The password was not set; debugging stays off"), std::string(), 240);

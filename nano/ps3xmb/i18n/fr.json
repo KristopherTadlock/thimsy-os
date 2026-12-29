@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Sélectionnez le mode de fonctionnement de l'appareil réseau.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Sélectionnez le mode de fonctionnement de l'appareil réseau.\nDans la plupart des cas, sélectionnez Détection automatique.",
  "Select...": "Sélectionner...",
- "Set": "Définir",
+ "Set": "Défini",
  "Set Manually": "Définir manuellement",
  "Set how far the stick must move to register as a D-Pad press.": "Définit la distance que le stick doit parcourir pour être enregistré comme une pression D-Pad.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Définir le canal du mode Ad Hoc pour les Remasters PSP®.",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Connectez-vous en SSH avec le mot de passe ou la clé que vous avez définis, en Wi-Fi sur un réseau que vous autorisez.",
  "%s Menu": "Menu %s",
  "Connecting...\nIf the device is off, switch it on now.": "Connexion en cours...\nSi l'appareil est éteint, allumez-le maintenant.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "L'appareil ne s'est pas connecté.\nAllumez-le avec son propre bouton et sélectionnez à nouveau Connecter.\nS'il a été mis en mode d'appairage entre-temps, supprimez-le ici et appairez-le à nouveau."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "L'appareil ne s'est pas connecté.\nAllumez-le avec son propre bouton et sélectionnez à nouveau Connecter.\nS'il a été mis en mode d'appairage entre-temps, supprimez-le ici et appairez-le à nouveau.",
+ "Debugging Password": "Mot de passe de débogage",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Définissez le mot de passe pour se connecter en SSH en tant que root. L'ancien mot de passe n'est pas nécessaire.",
+ "Choose another password": "Choisissez un autre mot de passe",
+ "Everybody knows this one: it is the public default.": "Tout le monde connaît celui-ci : c'est celui par défaut, public.",
+ "The password was set": "Le mot de passe a été défini",
+ "The password was not set": "Le mot de passe n'a pas été défini"
 }

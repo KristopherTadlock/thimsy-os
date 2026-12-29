@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Selecteer de bedrijfsmodus van het netwerkapparaat.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Selecteer de bedrijfsmodus van het netwerkapparaat.\nSelecteer in de meeste gevallen Automatisch detecteren.",
  "Select...": "Selecteren...",
- "Set": "Instellen",
+ "Set": "Ingesteld",
  "Set Manually": "Handmatig instellen",
  "Set how far the stick must move to register as a D-Pad press.": "Stel in hoe ver de stick moet bewegen om als D-Pad druk te worden geregistreerd.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Stel het Ad Hoc-modekanaal voor PSP® Remasters in.",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Log in via SSH met het wachtwoord of de sleutel die je hebt ingesteld, via wifi op een netwerk dat je toestaat.",
  "%s Menu": "%s-menu",
  "Connecting...\nIf the device is off, switch it on now.": "Verbinding maken...\nAls het apparaat uit staat, zet het dan nu aan.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw.",
+ "Debugging Password": "Wachtwoord voor foutopsporing",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Stel het wachtwoord in om via SSH als root in te loggen. Het oude wachtwoord is niet nodig.",
+ "Choose another password": "Kies een ander wachtwoord",
+ "Everybody knows this one: it is the public default.": "Dit kent iedereen: het is het openbare standaardwachtwoord.",
+ "The password was set": "Het wachtwoord is ingesteld",
+ "The password was not set": "Het wachtwoord is niet ingesteld"
 }

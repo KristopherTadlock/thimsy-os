@@ -1896,7 +1896,7 @@
  "Server": "Server",
  "Server address (name or IP, e.g. 192.168.1.10)": "Serveradress (namn eller IP, t.ex. 192.168.1.10)",
  "Server not reachable": "Servern kan inte nås",
- "Set": "Ställ in",
+ "Set": "Inställt",
  "Set %s": "Ställ in %s",
  "Set Boxart": "Ställ in boxart",
  "Set Manually": "Ställ in manuellt",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Logga in via SSH med lösenordet eller nyckeln du angav, via Wi-Fi på ett nätverk du tillåter.",
  "%s Menu": "%s-meny",
  "Connecting...\nIf the device is off, switch it on now.": "Ansluter...\nOm enheten är avstängd slår du på den nu.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten anslöt inte.\nSlå på den med dess egen knapp och välj Anslut igen.\nOm den har satts i parkopplingsläge sedan dess tar du bort den här och parkopplar den på nytt."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten anslöt inte.\nSlå på den med dess egen knapp och välj Anslut igen.\nOm den har satts i parkopplingsläge sedan dess tar du bort den här och parkopplar den på nytt.",
+ "Debugging Password": "Lösenord för felsökning",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Ange lösenordet för att logga in över SSH som root. Det gamla lösenordet behövs inte.",
+ "Choose another password": "Välj ett annat lösenord",
+ "Everybody knows this one: it is the public default.": "Alla känner till detta: det är det offentliga standardlösenordet.",
+ "The password was set": "Lösenordet angavs",
+ "The password was not set": "Lösenordet angavs inte"
 }

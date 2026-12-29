@@ -11112,6 +11112,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"USB Debugging", SettingSource::kGlobal, "adb_enabled", "0", "0:Off,1:On"},
     // Wi-Fi adb (pairing and the "Allow wireless debugging on this network?" pop-up are Android's and Nano's own).
     {"Wireless Debugging", SettingSource::kGlobal, "adb_wifi_enabled", "0", "0:Off,1:On"},
+    // Linux only: read from the session; A asks for a new password (openBoundChooser, CU-DEBUG-PASSWORD-1).
+    {"Debugging Password", SettingSource::kProp, nanodebug::kPasswordKey, "0", "0:Not Set,1:Set"},
     {"Stay Awake While Charging", SettingSource::kGlobal, "stay_on_while_plugged_in", "0", "0:Off,7:On"},
     {"Show Touches", SettingSource::kSystem, "show_touches", "0", "0:Off,1:On"},
     {"Pointer Location", SettingSource::kSystem, "pointer_location", "0", "0:Off,1:On"},
@@ -11696,6 +11698,7 @@ std::string NanoMenu::ps3BoundValue(const Ps3SettingBinding* b) {
 // Open the side-panel chooser for a settings-bound leaf, preselecting the option
 // that matches the current value. Commit/cancel run through closePs3Dialog.
 void NanoMenu::openBoundChooser(const Ps3SettingBinding* b) {
+    if (!strcmp(b->key, nanodebug::kPasswordKey)) { debugPasswordAsk(); return; }   // no choices: the keyboard
     // Slide Behaviour trigger rows are pushed pickers, not side-panel choosers. They
     // are normally intercepted by the label dispatch before this is reached; guard
     // here too so any future route (e.g. a Square-press chooser) still drills in

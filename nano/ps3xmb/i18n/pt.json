@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Selecione o modo de operação do dispositivo de rede.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Selecione o modo de operação do dispositivo de rede.\nNa maioria dos casos, selecione Detecção Automática.",
  "Select...": "Selecionar...",
- "Set": "Definir",
+ "Set": "Definida",
  "Set Manually": "Definir Manualmente",
  "Set how far the stick must move to register as a D-Pad press.": "Define a distância que o direcional deve se mover para ser registrado como um toque de D-Pad.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Defina o canal do Modo Ad Hoc para Remasterizações de PSP®.",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Entre por SSH com a senha ou chave que você definiu, por Wi-Fi em uma rede que você permite.",
  "%s Menu": "Menu do %s",
  "Connecting...\nIf the device is off, switch it on now.": "Conectando...\nSe o dispositivo estiver desligado, ligue-o agora.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente.",
+ "Debugging Password": "Senha de depuração",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Defina a senha para entrar por SSH como root. A senha antiga não é necessária.",
+ "Choose another password": "Escolha outra senha",
+ "Everybody knows this one: it is the public default.": "Esta todos conhecem: é a senha padrão pública.",
+ "The password was set": "A senha foi definida",
+ "The password was not set": "A senha não foi definida"
 }

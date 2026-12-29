@@ -1896,7 +1896,7 @@
  "Server": "Palvelin",
  "Server address (name or IP, e.g. 192.168.1.10)": "Palvelimen osoite (nimi tai IP, esim. 192.168.1.10)",
  "Server not reachable": "Palvelin ei ole tavoitettavissa",
- "Set": "Aseta",
+ "Set": "Asetettu",
  "Set %s": "Aseta %s",
  "Set Boxart": "Aseta kansikuva",
  "Set Manually": "Aseta käsin",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Kirjaudu SSH:lla asettamallasi salasanalla tai avaimella Wi-Fin kautta sallimassasi verkossa.",
  "%s Menu": "%s-valikko",
  "Connecting...\nIf the device is off, switch it on now.": "Yhdistetään...\nJos laite on pois päältä, kytke se päälle nyt.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen.",
+ "Debugging Password": "Virheenkorjauksen salasana",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Aseta salasana, jolla kirjaudutaan SSH:lla root-käyttäjänä. Vanhaa salasanaa ei tarvita.",
+ "Choose another password": "Valitse toinen salasana",
+ "Everybody knows this one: it is the public default.": "Kaikki tietävät tämän: se on julkinen oletussalasana.",
+ "The password was set": "Salasana asetettiin",
+ "The password was not set": "Salasanaa ei asetettu"
 }

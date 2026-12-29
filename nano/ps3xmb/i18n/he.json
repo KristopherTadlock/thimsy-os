@@ -1896,7 +1896,7 @@
  "Server": "שרת",
  "Server address (name or IP, e.g. 192.168.1.10)": "כתובת שרת (שם או IP, למשל 192.168.1.10)",
  "Server not reachable": "השרת אינו נגיש",
- "Set": "הגדר",
+ "Set": "הוגדר",
  "Set %s": "הגדר %s",
  "Set Boxart": "הגדר עטיפה",
  "Set Manually": "הגדרה ידנית",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "התחבר דרך SSH עם הסיסמה או המפתח שהגדרת, דרך Wi-Fi ברשת שאתה מאשר.",
  "%s Menu": "תפריט %s",
  "Connecting...\nIf the device is off, switch it on now.": "מתחבר...\nאם ההתקן כבוי, הפעל אותו עכשיו.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "ההתקן לא התחבר.\nהפעל אותו בלחצן שלו ובחר שוב התחבר.\nאם הוא הועבר מאז למצב צימוד, מחק אותו כאן וצמד אותו מחדש."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "ההתקן לא התחבר.\nהפעל אותו בלחצן שלו ובחר שוב התחבר.\nאם הוא הועבר מאז למצב צימוד, מחק אותו כאן וצמד אותו מחדש.",
+ "Debugging Password": "סיסמת ניפוי באגים",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "הגדרת הסיסמה לכניסה דרך SSH בתור root. אין צורך בסיסמה הישנה.",
+ "Choose another password": "יש לבחור סיסמה אחרת",
+ "Everybody knows this one: it is the public default.": "את זו כולם מכירים: היא ברירת המחדל הציבורית.",
+ "The password was set": "הסיסמה הוגדרה",
+ "The password was not set": "הסיסמה לא הוגדרה"
 }

@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Wybierz tryb pracy urzadzenia sieciowego.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Wybierz tryb pracy urzadzenia sieciowego.\nW wiekszości przypadkow wybierz Auto-Wykrywanie.",
  "Select...": "Wybierz...",
- "Set": "Ustaw",
+ "Set": "Ustawiono",
  "Set Manually": "Ustaw Recznie",
  "Set how far the stick must move to register as a D-Pad press.": "Ustal, jak daleko musi się przesunąć joystyk, aby został zarejestrowany jako naciśnięcie D-Pad.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Ustaw kanał trybu Ad Hoc dla remastów PSP®.",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Zaloguj się przez SSH hasłem lub kluczem, które ustawiono, przez Wi-Fi w dozwolonej sieci.",
  "%s Menu": "Menu %s",
  "Connecting...\nIf the device is off, switch it on now.": "Łączenie...\nJeśli urządzenie jest wyłączone, włącz je teraz.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie.",
+ "Debugging Password": "Hasło debugowania",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Ustaw hasło do logowania przez SSH jako root. Stare hasło nie jest potrzebne.",
+ "Choose another password": "Wybierz inne hasło",
+ "Everybody knows this one: it is the public default.": "To zna każdy: jest publicznym hasłem domyślnym.",
+ "The password was set": "Hasło zostało ustawione",
+ "The password was not set": "Hasło nie zostało ustawione"
 }

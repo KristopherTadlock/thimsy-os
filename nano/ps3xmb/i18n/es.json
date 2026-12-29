@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Seleccione el modo de funcionamiento del dispositivo de red.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Seleccione el modo de funcionamiento del dispositivo de red.\nEn la mayoría de los casos, seleccione Detección automática.",
  "Select...": "Seleccionar...",
- "Set": "Establecer",
+ "Set": "Establecida",
  "Set Manually": "Establecer manualmente",
  "Set how far the stick must move to register as a D-Pad press.": "Establece hasta dónde debe moverse el stick para registrarse como una pulsación de cruceta.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Establece el canal del modo Ad Hoc para remasterizaciones PSP®.",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "Inicia sesión por SSH con la contraseña o clave que estableciste, por Wi-Fi en una red que permitas.",
  "%s Menu": "Menú de %s",
  "Connecting...\nIf the device is off, switch it on now.": "Conectando...\nSi el dispositivo está apagado, enciéndelo ahora.",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "El dispositivo no se ha conectado.\nEnciéndelo con su propio botón y vuelve a seleccionar Conectar.\nSi desde entonces se ha puesto en modo de emparejamiento, elimínalo aquí y emparéjalo de nuevo."
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "El dispositivo no se ha conectado.\nEnciéndelo con su propio botón y vuelve a seleccionar Conectar.\nSi desde entonces se ha puesto en modo de emparejamiento, elimínalo aquí y emparéjalo de nuevo.",
+ "Debugging Password": "Contraseña de depuración",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Establece la contraseña para iniciar sesión por SSH como root. No se necesita la contraseña anterior.",
+ "Choose another password": "Elige otra contraseña",
+ "Everybody knows this one: it is the public default.": "Esta la conoce todo el mundo: es la predeterminada pública.",
+ "The password was set": "Se estableció la contraseña",
+ "The password was not set": "No se estableció la contraseña"
 }

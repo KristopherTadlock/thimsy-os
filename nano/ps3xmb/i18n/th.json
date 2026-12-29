@@ -1896,7 +1896,7 @@
  "Server": "เซิร์ฟเวอร์",
  "Server address (name or IP, e.g. 192.168.1.10)": "ที่อยู่เซิร์ฟเวอร์ (ชื่อหรือ IP เช่น 192.168.1.10)",
  "Server not reachable": "เข้าถึงเซิร์ฟเวอร์ไม่ได้",
- "Set": "ตั้งค่า",
+ "Set": "ตั้งค่าแล้ว",
  "Set %s": "ตั้ง %s",
  "Set Boxart": "ตั้งภาพกล่อง",
  "Set Manually": "ตั้งเอง",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "เข้าสู่ระบบผ่าน SSH ด้วยรหัสผ่านหรือคีย์ที่คุณตั้งไว้ ผ่าน Wi-Fi บนเครือข่ายที่คุณอนุญาต",
  "%s Menu": "เมนู %s",
  "Connecting...\nIf the device is off, switch it on now.": "กำลังเชื่อมต่อ...\nหากอุปกรณ์ปิดอยู่ ให้เปิดตอนนี้",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "อุปกรณ์ไม่ได้เชื่อมต่อ\nเปิดอุปกรณ์ด้วยปุ่มของอุปกรณ์เอง แล้วเลือก เชื่อมต่อ อีกครั้ง\nหากอุปกรณ์ถูกตั้งเป็นโหมดจับคู่หลังจากนั้น ให้ลบที่นี่แล้วจับคู่ใหม่"
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "อุปกรณ์ไม่ได้เชื่อมต่อ\nเปิดอุปกรณ์ด้วยปุ่มของอุปกรณ์เอง แล้วเลือก เชื่อมต่อ อีกครั้ง\nหากอุปกรณ์ถูกตั้งเป็นโหมดจับคู่หลังจากนั้น ให้ลบที่นี่แล้วจับคู่ใหม่",
+ "Debugging Password": "รหัสผ่านการดีบัก",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "ตั้งรหัสผ่านสำหรับเข้าสู่ระบบผ่าน SSH ในชื่อ root ไม่ต้องใช้รหัสผ่านเดิม",
+ "Choose another password": "เลือกรหัสผ่านอื่น",
+ "Everybody knows this one: it is the public default.": "ทุกคนรู้รหัสนี้ เพราะเป็นค่าเริ่มต้นสาธารณะ",
+ "The password was set": "ตั้งรหัสผ่านแล้ว",
+ "The password was not set": "ไม่ได้ตั้งรหัสผ่าน"
 }

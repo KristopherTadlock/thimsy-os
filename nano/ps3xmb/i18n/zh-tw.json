@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "選擇網路裝置的操作模式。",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "選擇網路裝置的操作模式。\n在大多數情況下，選擇「自動偵測」。",
  "Select...": "選擇...",
- "Set": "設定",
+ "Set": "已設定",
  "Set Manually": "手動設定",
  "Set how far the stick must move to register as a D-Pad press.": "設定搖桿必須移動多遠才能登錄為方向鍵按下。",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "為 PSP® 重製版設定 Ad Hoc 模式頻道。",
@@ -3895,5 +3895,11 @@
  "Log in over SSH with the password or key you set, over Wi-Fi on a network you allow.": "使用您設定的密碼或金鑰，在您允許的網路上透過 Wi-Fi 以 SSH 登入。",
  "%s Menu": "%s 選單",
  "Connecting...\nIf the device is off, switch it on now.": "正在連線...\n如果裝置已關閉，請立即開啟。",
- "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "裝置未連線。\n請用裝置本身的按鈕將其開啟，然後再次選取「連線」。\n如果裝置之後進入過配對模式，請在此處將其刪除並重新配對。"
+ "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "裝置未連線。\n請用裝置本身的按鈕將其開啟，然後再次選取「連線」。\n如果裝置之後進入過配對模式，請在此處將其刪除並重新配對。",
+ "Debugging Password": "偵錯密碼",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "設定透過 SSH 以 root 身分登入的密碼。不需要舊密碼。",
+ "Choose another password": "請選擇其他密碼",
+ "Everybody knows this one: it is the public default.": "這個密碼人人都知道：它是公開的預設密碼。",
+ "The password was set": "密碼已設定",
+ "The password was not set": "未設定密碼"
 }
