@@ -96,6 +96,7 @@ Schemas of Thimsy's new files (`card.json`, a set's `device.json`, `picks.json`,
 - **Readers ignore temporary files.** A reader may remove a stale one only after the final file has parsed (`portable_settings_plan.md` §4.5).
 - **An unreadable file is never overwritten.** A writer that cannot parse the current file leaves it as it is and logs why. Nano's writers already do this for gamelists, `emulators.json`, `names.json`, `index.json` and the music library; `picks.json` and `theme.json` follow the same rule (plan §5.3). A `names.json` or `index.json` that was read whole and is damaged is renamed beside itself (4.12), and a new one is started.
 - **One device at a time.** Nothing writes the card from two devices at once. Unclean removal is the failure the format is designed for.
+- **Linux moving an emulator's files to the card** (4.15) writes them in `emulator_config/<emu>/.thimsy-move/`, one move at a time, and renames each into place. The folder is gone at the end; one left by a power cut is not a save, and Linux clears it at the emulator's next start.
 
 ### 1.3 Unknown data is kept
 
@@ -343,9 +344,26 @@ Every file an emulator keeps is one of the kinds below, and the emulator's defin
 
 **The shared root.** A definition's shared paths are under the emulator's shared root: while a card is in use, `emulator_config/<card folder>/` on it. With no card in use it is the device's own: on Android the emulator's internal folder that Move Emulator Files would move (RetroArch's `/storage/emulated/0/RetroArch`, ScummVM's `/data/data/org.scummvm.scummvm/files`), the only root while `emu_sd` is off. Keys point there and no card is needed; a `link` entry's local folder is a real folder there, renamed aside while a card is in use and put back after. Shared storage reaches the card only through Move Emulator Files, which moves the whole root so the paths under it stay the same. A key the user pointed at another folder is left as it is while no card is in use (OA-55 Q19, OA-56, plan §2.7).
 
-**Where settings and storage share a folder**, the settings stay per device and the emulator is pointed at the shared storage on the card (OA-52), by a method its definition names (4.27): its folder is on the card and its settings files there are written from this device's set before each launch (Android); a link on internal storage to the card folder; a key in the emulator's settings, written before each launch from where the shared root is now and kept between launches; RetroArch's per-launch append config (Linux); or a bind mount for an emulator that refuses a link (Linux). The order is a key, then a link, then a bind mount (OA-55 Q23, plan §2.7). A real local folder where a link belongs, found while a card is in use, joins the device's own copy, never the card's: data stays on the side it was written (OA-56); nothing is dropped. A key that names a folder the user chose inside an emulator is left as it is, and nothing copies that folder on its own: its files reach the card only through the menus (Move Emulator Files moves from it, overwriting nothing, so the card wins) (OA-64 A9, plan §2.7).
+**Where settings and storage share a folder**, the settings stay per device and the emulator is pointed at the shared storage on the card (OA-52), by a method its definition names (4.27): its folder is on the card and its settings files there are written from this device's set before each launch (Android); a link on internal storage to the card folder; a key in the emulator's settings, written before each launch from where the shared root is now and kept between launches; RetroArch's per-launch append config (Linux); or a bind mount for an emulator that refuses a link (Linux). The order is a key, then a link, then a bind mount (OA-55 Q23, plan §2.7). A real local folder where a link belongs, found while a card is in use, joins the device's own copy, never the card's: data stays on the side it was written (OA-56); nothing is dropped. *(Not on Linux since 2026-12-28: what the device has joins the card's copy, below.)* A key that names a folder the user chose inside an emulator is left as it is, and nothing copies that folder on its own: its files reach the card only through the menus (Move Emulator Files moves from it, overwriting nothing, so the card wins) (OA-64 A9, plan §2.7).
 
-**No clash copies** (OA-56, replacing OA-55 Q11 and the coordinator's rule for shared files): nothing on a device is ever overwritten from a card and the two sides are never merged, so there is no `emulator_config/conflicts/` folder. No build wrote one.
+**No clash copies** (OA-56, replacing OA-55 Q11 and the coordinator's rule for shared files): nothing on a device is ever overwritten from a card and the two sides are never merged, so there is no `emulator_config/conflicts/` folder. No build wrote one. *(Linux since 2026-12-28 merges, below, and keeps both of two different saves.)*
+
+**The card has the emulators' files, on Linux from the first start** (the owner, 2026-12-28: "emulator settings should follow the move to sd card format/schema. A card from a linux install can be moved to an andriod thimsy install and all the playlists and saves follow with it."; `docs/linux/DECISIONS.md` CU-CARD-FILES). The layout is the one Android's Move Emulator Files makes, so a card made by Linux and one made by Android are the same:
+
+| Emulator | On the card, under `emulator_config/` | Linux's own path to it |
+|---|---|---|
+| PPSSPP | `ppsspp/PSP/SAVEDATA`, `PPSSPP_STATE`, `GAME`, `Cheats`, `TEXTURES`, `flash0/font` | links in `/storage/.config/ppsspp/PSP/` |
+| Flycast | `flycast/data/` (memory cards, console memory, states, BIOS files) | `/storage/.local/share/flycast` is a link to it: Linux's Flycast has no `data/` folder of its own |
+| ScummVM | `scummvm/saves/`, `scummvm/extra/` | links in `/storage/.local/share/scummvm/` |
+| YabaSanshiro 2 | `yabasanshiro2/` (`*.ram`, `states/`, `bios/`) | none: the launch names the folder in `THIMSY_CARD_FILES` |
+| Mupen64Plus | `mupen64plus/save/` | a link at `/storage/.local/share/mupen64plus/save` |
+| Joey64 | `joey64/` | its own data folder setting; its start script takes the card from `THIMSY_CARD_FILES` |
+
+- **Which card:** the boot disk's games drive; with none, the first card that can be written to.
+- **What an older image left on `/storage`** is moved at the emulator's next start: copied under a temporary name, flushed, read back, compared, renamed, and only then removed. A PSP save folder is one save and never a mix of two.
+- **Two different saves of one name are both kept.** The newer is used. The other is in `emulator_config/<emu>/older-saves/<YYYY-MM-DD>/`, under the path it had, and the user is told. When the device's clock cannot be believed the card's is used. `older-saves/` is no emulator's folder: every program leaves it alone, and the user may delete it.
+- **With no card, a full one or one that cannot be written to,** the emulator has real folders on `/storage` and the user is told once. What it saves there is moved at the next start with a card, by the same rules.
+- Settings files do not move by this.
 
 **Rules for Linux in `emulator_config/`:**
 
@@ -414,14 +432,14 @@ Each device's PPSSPP settings are in its set, `devices/<id>/ppsspp/PSP/SYSTEM/<s
 **At a Linux launch:**
 
 1. Linux's live settings hold its set in use (4.24): the card set's files while the card is in use, else the local set's. They are its local memory stick's `PSP/SYSTEM` files, under `/storage/.config/ppsspp/` **(verify the path PPSSPP uses on Linux)**.
-2. PPSSPP runs with that internal memory stick, whose shared folders are symbolic links on `/storage` to the shared root in use (4.15). The settings sit inside the memory stick, so the stick cannot be pointed at the card whole. Bind mounts only if PPSSPP refuses the links (OA-55 Q23) **(verify)**.
+2. PPSSPP runs with that internal memory stick, whose shared folders are symbolic links on `/storage` to the card's (4.15, CU-CARD-FILES). The settings sit inside the memory stick, so the stick cannot be pointed at the card whole. Bind mounts only if PPSSPP refuses the links (OA-55 Q23) **(verify)**.
 3. After the game, changed settings files go to the set in use only (OA-56).
 
 The same emulator on both platforms shares one `SAVEDATA` and one `PPSSPP_STATE`; `card.json`'s `emulators` versions warn when the other side's build was newer (4.16). W7-INTEROP-11's override layer (`ppsspp/linux/PSP/SYSTEM/`) and Linux's `ppsspp/linux/PSP/PPSSPP_STATE/` are withdrawn (OA-46, OA-53; never built).
 
 ### 4.19 ScummVM
 
-- `emulator_config/scummvm/saves/` is shared storage (OA-53), if both sides derive the same game target ids (to test). Each device points ScummVM at it through `savepath` in its own `scummvm.ini`, written before each launch from where the card is now (plan §2.7).
+- `emulator_config/scummvm/saves/` is shared storage (OA-53), if both sides derive the same game target ids (to test). Android points ScummVM at it through `savepath` in its own `scummvm.ini`, written before each launch from where the card is now (plan §2.7). Linux writes no `savepath`: ScummVM's default folder is a link to the card's (CU-CARD-FILES), and a `savepath` the user set is used as it is.
 - **Settings are per device** (OA-46): Linux's `/storage/.config/scummvm/scummvm.ini` is in its set as `devices/<id>/scummvm/scummvm.ini`; Android's app file is in its set as `devices/<id>/scummvm/app/files/scummvm.ini`. The legacy shared mirror `scummvm/app/files/scummvm.ini` is read once, at Android's migration. There is no shared `scummvm/scummvm.ini` and no `scummvm/linux/scummvm.ini`: W7-INTEROP-12 and OA-39 are withdrawn.
 - Game targets whose `path` is a `/saf/` or `content://` path are Android-only. Linux resolves a target's game files from `ROMs/scummvm/`.
 
@@ -683,7 +701,7 @@ From INTEROP-AUDIT.md and its reports, and from `per_device_config_plan.md` §8.
 | G12: foreign-id writes land on ext4 | MED | shared and Linux | shared `makeDirs`/`sdMkdirs` refuse a foreign id (`Volumes::isForeignId`); thimsy-session keeps `/storage` from gaining unknown names |
 | G14, OA-51: the theme is local properties only; downloaded themes stay on the device | MED | shared, Android-surface | `NanoThemeCard` (new): `theme.json`, the device's own values, the lock, the ES-DE mirror (4.1, 4.26); `NanoMenuEsdeMenu.cpp` `esdeMenuApplyOption` and `NanoMenuPS3Menu.cpp`'s bound rows through it; theme downloads to `<theme card>/ES-DE/themes` (plan §8.2) |
 | G13: videos static on Linux | MED | Linux | the OA-24 media interface replacing `nano/compat/stubs/src/ndk_media.cpp` |
-| G15: PPSSPP and ScummVM data not wired on Linux | MED | Linux | `Launcher.cpp` package launches: the card's PPSSPP shared folders linked into the local memory stick (4.18), ScummVM's shared saves (4.19), and the set's before and after syncs (4.24) |
+| G15: PPSSPP and ScummVM data not wired on Linux | MED | Linux | the saves: done, `CardFiles.cpp` before a package launch (4.15, 4.18, 4.19; CU-CARD-FILES). Open: the set's before and after syncs (4.24) |
 | G16: kernel does not pin the FAT and NLS options | MED | Linux | `linux/tools/thimsy-import/kernel-critical.conf`: `CONFIG_EXFAT_DEFAULT_IOCHARSET="utf8"`, `CONFIG_VFAT_FS`, `CONFIG_NLS_UTF8`, `CONFIG_NLS_CODEPAGE_437` |
 | G17: two-slot Linux prefers the boot card | MED | Linux | `nano/platform/linux/Volumes.cpp` `cardRoot` (103-116): OA-56's prompt and one storage device at a time (replacing OA-25's ask-and-remember), with the boot card always in use and never prompted (OA-58) and slot 2 the prompted device (OA-55 Q10, 4.24); a new drive that holds settings asked about while one is in use, and the list of drives attached at start (OA-60 Q33) |
 | OA-48: user playlists only on the device | MED | shared, Android-surface | `NanoMenuMusic.cpp` `loadMusicConfig`/`saveMusicConfig` (103-241): playlists read from and written to `Thimsy/playlists/*.m3u8` on the library's volume (4.22), `nano_music.json` as the scan cache |

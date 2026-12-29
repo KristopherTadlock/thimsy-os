@@ -22,7 +22,9 @@
  *
  * Usage: yabasanshiro2 <game file>
  * Settings, saves and states live under $XDG_CONFIG_HOME/yabasanshiro2
- * (Nano launches with HOME=/storage, so /storage/.config/yabasanshiro2):
+ * (Nano launches with HOME=/storage, so /storage/.config/yabasanshiro2);
+ * bios/, the .ram files and states/ in the folder THIMSY_CARD_FILES names
+ * instead, when Nano keeps them on the card:
  *   yabasanshiro2.ini   settings (written with the app's defaults)
  *   bios/               a BIOS file the settings name, else built-in
  *   memory.ram          backup RAM (memory_filebios.ram with a file BIOS)
@@ -98,6 +100,7 @@ OSD_struct* OSDCoreList[] = {&OSDNnovg, NULL};
 namespace {
 
 std::string g_home;    /* the settings folder */
+std::string g_data;    /* saves, states and BIOS files: the card's folder, else g_home */
 YabaLinuxConfig g_cfg;
 SDL_Window* g_window = nullptr;
 SDL_GLContext g_ctx = nullptr;
@@ -326,7 +329,7 @@ std::string gameCode() {
 }
 
 std::string statesDir(const std::string& code) {
-  return joinPath(joinPath(g_home, "states"), code);
+  return joinPath(joinPath(g_data, "states"), code);
 }
 
 std::vector<YabaStateFile> listFiles(const std::string& dir) {
@@ -498,8 +501,9 @@ int main(int argc, char** argv) {
 
   g_home = configHome();
   makeDirs(g_home);
-  makeDirs(joinPath(g_home, "bios"));
-  makeDirs(joinPath(g_home, "states"));
+  g_data = yabaDataHome(getenv("THIMSY_CARD_FILES"), g_home);
+  makeDirs(joinPath(g_data, "bios"));
+  makeDirs(joinPath(g_data, "states"));
   std::string ini = joinPath(g_home, "yabasanshiro2.ini");
   std::string text;
   bool replace = true;
@@ -523,7 +527,10 @@ int main(int argc, char** argv) {
    * player none of their saves. */
   std::string bios_path;
   if (!g_cfg.bios.empty() && g_cfg.bios != "builtin") {
-    bios_path = joinPath(joinPath(g_home, "bios"), g_cfg.bios);
+    bios_path = joinPath(joinPath(g_data, "bios"), g_cfg.bios);
+    /* Without the card its BIOS may still be here, from before there was one. */
+    const std::string own = joinPath(joinPath(g_home, "bios"), g_cfg.bios);
+    if (access(bios_path.c_str(), R_OK) != 0 && access(own.c_str(), R_OK) == 0) bios_path = own;
     if (access(bios_path.c_str(), R_OK) != 0) {
       fprintf(stderr, "yabasanshiro2: the BIOS %s, which bios= in %s names: %s\n", bios_path.c_str(),
               ini.c_str(), strerror(errno));
@@ -562,8 +569,8 @@ int main(int argc, char** argv) {
   SDL_GL_SetSwapInterval(1);
 
   /* The app's defaults (readPreferences), folded into the init struct. */
-  std::string bup = joinPath(g_home, bios_path.empty() ? "memory.ram" : "memory_filebios.ram");
-  std::string cart = joinPath(g_home, yabaCartFile(g_cfg.cart));
+  std::string bup = joinPath(g_data, bios_path.empty() ? "memory.ram" : "memory_filebios.ram");
+  std::string cart = joinPath(g_data, yabaCartFile(g_cfg.cart));
 
   yabauseinit_struct init;
   memset(&init, 0, sizeof init);

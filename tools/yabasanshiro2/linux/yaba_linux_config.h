@@ -93,6 +93,12 @@ inline std::string yabaCartFile(int cart) {
   return cart == 7 ? "dram32.ram" : "cart" + std::to_string(cart) + ".ram";
 }
 
+/* Where the saves, states and BIOS files are: the folder on the card the launch
+ * names (Nano has moved them there), else beside the settings. */
+inline std::string yabaDataHome(const char* card_files, const std::string& home) {
+  return card_files && card_files[0] == '/' ? card_files : home;
+}
+
 /* The settings file the frontend writes when there is none: every key at its
  * default, so the owner can edit it in place. */
 inline std::string yabaDefaultConfigText() {

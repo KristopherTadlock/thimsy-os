@@ -1630,6 +1630,31 @@ TEST_F(BiosE2e, ScummVmsFolderOnLinuxIsFoundAgain) {
   EXPECT_FALSE(hasLine(p, "has no folder set up yet")) << allLines(p);
 }
 
+// Linux, once ScummVM's folder is on the card (CU-CARD-FILES): the files go through the link, and the setting
+// has the folder's fixed name, not that card's. With the card out nothing is made in its place.
+TEST_F(BiosE2e, ScummVmsFolderOnTheCardIsFilledThroughItsLink) {
+  const std::string extra = "/storage/.local/share/scummvm/extra";
+  const std::string card = "/storage/1234-ABCD", there = card + "/emulator_config/scummvm/extra";
+  mkdirs(root + "/storage/.config/thimsy");
+  mkdirs(root + "/storage/.local/share/scummvm");
+  ASSERT_EQ(0, symlink(there.c_str(), (root + extra).c_str()));
+  env.layout.packagesList = "";
+  env.layout.installed = [](const std::string& pkg) { return pkg == "org.scummvm.scummvm"; };
+  env.layout.allowedRoots = {"/storage"};
+  env.layout.manifestDir = "/storage/.config/thimsy/nano_bios";
+  env.layout.scummvmIni = "/storage/.config/scummvm/scummvm.ini";
+  env.layout.scummvmExtraDefault = extra;
+  InstallProgress p = install();
+  EXPECT_FALSE(exists(root + card)) << allLines(p);
+  EXPECT_FALSE(exists(root + "/storage/.config/scummvm/scummvm.ini")) << allLines(p);
+  mkdirs(root + there);
+  mkdirs(root + "/mnt/media_rw");   // the session's alias of a mounted card
+  ASSERT_EQ(0, symlink((root + card).c_str(), (root + "/mnt/media_rw/1234-ABCD").c_str()));
+  p = install();
+  EXPECT_TRUE(exists(root + there + "/MT32_CONTROL.ROM")) << allLines(p);
+  EXPECT_EQ("[scummvm]\nextrapath=" + extra + "\n", get(root + "/storage/.config/scummvm/scummvm.ini")) << allLines(p);
+}
+
 // Setup installs before any emulator was started: no retroarch.cfg, no app settings, no folders of theirs.
 TEST_F(BiosE2e, EmulatorsNeverStartedGetTheirFilesAndSettings) {
   unlink(raCfg.c_str());

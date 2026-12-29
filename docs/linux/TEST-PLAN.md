@@ -578,8 +578,8 @@ Round 2 (2026-12-14):
 - [ ] Phase 0, defaults (CU-CORES-3): mgba on an RK3326 (a few heavy games, 5 minutes each); if it is short of full speed, add `{"system": "gba", "core": "gpsp", "devices": {"families": ["rk3326"]}}` to `retroarch.json`'s defaults (OA-67). N64 and Dreamcast measured both ways (core against standalone) on each family (OA-67): where the standalone plays well, add a default with that family in `mupen64plus.json` or `flycast.json` (`{"system": "n64", "devices": {"families": [...]}}`).
 - [ ] Phase 0, visibility (CU-CORES-6): bsnes on an RK3566, Beetle PSX HW (software renderer) on an RK3399 or RK3576, Beetle Saturn on an RK3588; SwanStation on an H700. Fix the definitions' `devices` blocks, not code.
 - [ ] Phase 0, Beetle PSX HW on Panfrost (CU-CORES-4): whether its GLES 3 renderer draws right on Mali (Panfrost GLES 3.1) or the software renderer stays (the definition's `core_options`); on an Adreno family, that the hardware renderer runs.
-- [ ] Phase 0, Flycast: its XDG folders under `HOME=/storage` (`/storage/.config/flycast/emu.cfg`; the BIOS in `/storage/.local/share/flycast/data/`, the definition's `flycast` BIOS slot); a SIGTERM stops it with the VMU written; fullscreen on KMSDRM without a setting.
-- [ ] Phase 0, Mupen64Plus: `--configdir`, `--datadir` and `--plugindir` as in the definition; saves in `/storage/.local/share/mupen64plus/save`; a SIGTERM writes the cartridge save (else `close.step` becomes `key` with `KEY_ESC`); GLideN64 and Rice both draw on Panfrost.
+- [ ] Phase 0, Flycast: its XDG folders under `HOME=/storage` (`/storage/.config/flycast/emu.cfg`; the BIOS in `/storage/.local/share/flycast/`, which is the card's `emulator_config/flycast/data`: CU-CARD-FILES-8); a SIGTERM stops it with the VMU written; fullscreen on KMSDRM without a setting.
+- [ ] Phase 0, Mupen64Plus: `--configdir`, `--datadir` and `--plugindir` as in the definition; saves in `/storage/.local/share/mupen64plus/save`, a link to the card (CU-CARD-FILES); a SIGTERM writes the cartridge save (else `close.step` becomes `key` with `KEY_ESC`); GLideN64 and Rice both draw on Panfrost.
 - [ ] Build check (CU-CORES-12, -13): Flycast and Mupen64Plus build against thimsy-sdl2 (Thimsy's SDL2, which `features/sdl.fragment` selects in every tier; their own SDL2 lines were dropped at the wave 3 merge, CU-WAVE3-5) and open a window on KMSDRM; the image has `/usr/lib/libretro/doublecherrygb_libretro.so` and `/usr/share/libretro/info/doublecherrygb_libretro.info` as links to the files with the capitals.
 
 ### YABA2-LINUX: YabaSanshiro 2 on Linux, the Saturn default (CU-YABA2-LINUX-1): written, host-tested, built by Buildroot (2026-12-22); no device yet
@@ -971,6 +971,20 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] The first system's games are there as soon as before, also after a start with Wi-Fi off.
 - [ ] First start of a new card, a factory reset, an update and its trial, a start by the charger, and a start after the power was cut during a game: each as before.
 - [ ] The icons and the emulator picker look as before, in portrait and on a monitor too.
+### Saves on the card (CU-CARD-FILES): host-tested, device checks owed
+
+- [ ] A device with an older image and saves in PPSSPP, Flycast, ScummVM, Mupen64Plus and YabaSanshiro 2: after the update, start one game of each. The save is there, `<card>/emulator_config/<emulator>/` has it, and the folder on `/storage` is a link (for YabaSanshiro 2 its `.ram` files are gone from `/storage/.config/yabasanshiro2`).
+- [ ] Each of the five on exFAT: save, load, save state, load state, close, start again.
+- [ ] PPSSPP follows the links: an installed game in `GAME` shows, a cheat file is read, the fonts from the BIOS setup are used.
+- [ ] Flycast finds `dc_boot.bin` that the BIOS setup installed (System page), and an old one from `/storage/.local/share/flycast/data`.
+- [ ] A PSP save folder with a name in capitals and one changed on the PC: PPSSPP lists both.
+- [ ] The time between choosing a game and its start is as before with nothing to move (the check is a few milliseconds; `session.log`).
+- [ ] The card into a Cube with Thimsy on Android, after Move Emulator Files: PPSSPP, Flycast and YabaSanshiro 2 there have the saves. And back.
+- [ ] Two different saves of one game (device and card): the home says so, the newer is used, the other is in `older-saves`.
+- [ ] An install on the internal storage with a card in the slot: the saves go to that card. The card out: the notice comes once, the game starts with the device's own folder. The card back in: what was saved meanwhile is on it.
+- [ ] A card with its write protection on, and a full card: the notice, and the game starts.
+- [ ] Power off in the middle of the first move (a few GB in `PSP/GAME`): at the next start nothing is missing.
+
 ### The RG ARC's buttons by their print (CU-ARCD-LABELS): host-tested, device checks owed (ARC-D, ARC-S)
 
 - [ ] PortMaster's own screen and one port: printed A confirms, B goes back, X and Y as the port names them. In PortMaster's options no "swap" of the button pictures is on.

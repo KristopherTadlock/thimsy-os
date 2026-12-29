@@ -29,9 +29,17 @@
   "bios": [
     {
       "slot": "flycast",
-      "dir": "/storage/.local/share/flycast/data"
+      "dir": "{card}/emulator_config/flycast/data",
+      "no_card_dir": "/storage/.local/share/flycast"
     }
   ],
+  "storage": {"card_folder": "flycast"},
+  "files": {
+    "shared": [
+      {"base": "share", "rel": "data", "card": "data", "class": "bios", "point": "none"},
+      {"base": "share", "rel": "", "card": "data", "class": "saves"}
+    ]
+  },
   "launch": {
     "linux": [
       {
@@ -84,7 +92,8 @@
   "notes": [
     "Flycast's SDL2 standalone (linux/package/flycast, 2.7 as the Android app), GLES 3 on Panfrost (CU-CORES-7). This is the dreamcast, naomi and atomiswave default (parity-03, the owner's 2026-12-20 decision): the flycast core is not shipped, so retroarch.json's core defaults are skipped as not installed and this standalone is the effective default.",
     "It stands for Android's Flycast app (com.flycast.emulator), so the BIOS installer's flycast slot and systems.json's launchPkg find it. Shown on every device: OA-67 puts Dreamcast in the light package.",
-    "With HOME=/storage Flycast's XDG folders are /storage/.config/flycast (emu.cfg, mappings/) and /storage/.local/share/flycast (data/ with dc_boot.bin and dc_flash.bin, the VMUs). The data/ folder is Flycast's on Android; on Linux it is a guess, checked at the first run (TODO.md CORES).",
+    "With HOME=/storage Flycast's XDG folders are /storage/.config/flycast (emu.cfg, mappings/) and /storage/.local/share/flycast: its memory cards, console memory, states and BIOS files, with no data/ folder in it (Flycast 2.7's core/linux-dist/main.cpp). Android's Flycast has the same files in data/ in its home folder. So the whole folder is a link to the card's emulator_config/flycast/data, which both read (CU-CARD-FILES).",
+    "The first files.shared entry brings along the BIOS files that images before CU-CARD-FILES put in /storage/.local/share/flycast/data, where Flycast never looked.",
     "No .m3u: Flycast opens a disc image, so the multi-disc rule hands it the chosen disc (C-7d).",
     "SIGTERM: SDL's handler turns it into SDL_QUIT, on which Flycast stops and writes its VMUs (guess, checked at the first run). The universal hotkeys reach it through the image's keyboard mapping, /etc/flycast/mappings/SDL_Keyboard.cfg (linux/package/flycast; Flycast's defaults with F2, F4 and F6 bound), and Nano adds the same binds to a mapping the user saves (mods/hotkeys/linux/flycast.json; CU-W40-D2-5). Its rotation is the SDL patch's (rotation.mode sdl).",
     "The \"app\" entry starts Flycast with no disc, its own game browser, for its Applications entry (parity item 19, Q6)."

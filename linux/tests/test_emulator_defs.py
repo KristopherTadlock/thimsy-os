@@ -210,6 +210,26 @@ class RulesTest(unittest.TestCase):
                     for m in PLACEHOLDER.finditer(p):
                         self.assertIn(m.group(1), PLACEHOLDERS)
 
+    def test_saves_go_with_the_card(self):
+        """CU-CARD-FILES: which emulators keep files on the card, and that a BIOS slot on the card is a folder
+        its emulator reads: the program follows a link, or is told the folder in THIMSY_CARD_FILES."""
+        folders = {n: d["storage"]["card_folder"] for n, d in self.defs.items() if "storage" in d}
+        self.assertEqual({n: f for n, f in folders.items() if n != f}, {})
+        self.assertLessEqual({"flycast", "joey64", "mupen64plus", "ppsspp", "scummvm", "yabasanshiro2"}, set(folders))
+        for name, d in self.defs.items():
+            shared = d.get("files", {}).get("shared", [])
+            if shared:
+                self.assertIn(name, folders)
+            for b in d.get("bios", []):
+                if not b["dir"].startswith("{card}/") or name in ("retroarch", "joey64"):
+                    continue
+                with self.subTest(definition=name):
+                    card = b["dir"][len("{card}/emulator_config/%s/" % folders[name]):]
+                    self.assertIn(card, [f.get("card", f["rel"]) for f in shared])
+                    self.assertIn("no_card_dir", b)
+        yaba = (REPO / "tools" / "yabasanshiro2" / "linux" / "main.cpp").read_text(encoding="utf-8")
+        self.assertIn('getenv("THIMSY_CARD_FILES")', yaba)
+
     def test_what_linux_runs_opens_something(self):
         for name, d in self.defs.items():
             if d.get("launch", {}).get("linux") and d["kind"] != "app":
