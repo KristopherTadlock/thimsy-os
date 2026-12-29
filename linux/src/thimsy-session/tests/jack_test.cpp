@@ -139,6 +139,10 @@ Uevent event(const std::string& action, const std::string& subsystem) {
 class JackTest : public testing::Test {
  protected:
     void start() {
+        startOnly();
+        host->tick();   // the loop's first round
+    }
+    void startOnly() {
         std::vector<std::unique_ptr<Module>> mods;
         mods.push_back(makeJackModule());
         host.reset(new ModuleHost(std::move(mods)));
@@ -241,6 +245,23 @@ TEST_F(JackTest, ExtconFollowsItsUevents) {
     host->uevent(event("change", "extcon"));
     EXPECT_EQ(headphones(), "0");
     EXPECT_TRUE(services.logged("headphones out, after an extcon uevent"));
+}
+
+TEST_F(JackTest, TheFirstLookWaitsForTheLoop) {
+    // BOOT-1S 1.5: the modules start before Nano, which must not wait for it.
+    extcon("HEADPHONE=1\nMICROPHONE=0\n");
+    startOnly();
+    EXPECT_EQ(headphones(), "");
+    EXPECT_FALSE(services.logged("headphone jack from"));
+    EXPECT_LE(host->nextDeadline(), services.clock);   // due at once
+    host->uevent(event("add", "input"));               // the pad's, which the first look sees anyway
+    EXPECT_EQ(headphones(), "");
+    persist(jack::kKeyEqEnable, "1");                  // nor does a reader's switch
+    EXPECT_EQ(headphones(), "");
+    host->tick();
+    EXPECT_EQ(headphones(), "1");
+    EXPECT_TRUE(services.logged("headphones in (extcon extcon0), after the session started"));
+    EXPECT_EQ(host->nextDeadline(), kNever);           // once
 }
 
 TEST_F(JackTest, SwitchIsPolledOnlyWhileNeeded) {

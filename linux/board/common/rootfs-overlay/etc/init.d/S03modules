@@ -11,8 +11,10 @@
 #
 # The touchscreen's, Wi-Fi's and Bluetooth's (lib.sh's thimsy_module_kind) are
 # left to D12drivers, after Nano's menu, which needs none of them (BOOT-1S 1.3);
-# the mark boot/late-modules says that they come. Any other module is loaded
-# before this returns: the GPU's, or one S04board or the pad needs.
+# the mark boot/late-modules says that they come. The GPU's loads beside S04board
+# and thimsy-session's start (BOOT-1S 1.5): the session waits for the mark
+# boot/gpudriver-done, when there is a boot/gpudriver, before it starts Nano.
+# Any other module is loaded before this returns: one S04board or the pad needs.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=S03modules
@@ -29,13 +31,26 @@ start)
 	if [ -r "$R/run/thimsy/props/ro/ro.thimsy.modules" ]; then
 		read -r mods < "$R/run/thimsy/props/ro/ro.thimsy.modules" || :
 	fi
-	now= late=
+	now= gpu= late=
 	for m in $mods; do
 		thimsy_module_kind "$m"
-		if [ "$KIND_OUT" = now ]; then now="$now $m"; else late=1; fi
+		case $KIND_OUT in
+		now) now="$now $m" ;;
+		gpu) gpu="$gpu $m" ;;
+		*) late=1 ;;
+		esac
 	done
-	load_modules $now
 	[ -z "$late" ] || thimsy_mark late-modules
+	if [ -n "$gpu" ]; then
+		thimsy_mark gpudriver
+		{
+			load_modules $gpu
+			# Again: the GPU's own clock is there only now.
+			thimsy_family_hook boot
+			thimsy_mark gpudriver-done
+		} < /dev/null >> "$R/run/thimsy/log/modules.log" 2>&1 &
+	fi
+	load_modules $now
 	thimsy_family_hook boot
 	thimsy_mark s03-done
 	;;

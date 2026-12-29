@@ -14,9 +14,9 @@ linux/board/common/rootfs-overlay/
   etc/init.d/rcS                   sysinit: runs S[0-9][0-9]* in order
   etc/init.d/S00base               mounts, a charger's power-on, the boot disk, /storage, the
                                    firmware pack, a pending factory reset, the first-boot tree
-  etc/init.d/S01props              thimsy-prop boot, then the device family
-  etc/init.d/S02padd               thimsy-padd in the background
-  etc/init.d/S03modules            the modules the start needs (the GPU's), the boot hook
+  etc/init.d/S01padd               thimsy-padd in the background
+  etc/init.d/S02props              thimsy-prop boot, then the device family
+  etc/init.d/S03modules            the modules the start needs (the GPU's in the background), the boot hook
   etc/init.d/S04board              the board check: the card starts only on its own device
   etc/init.d/rcD                   the deferred runner: D[0-9][0-9]* start, or stop in reverse
   etc/init.d/deferred/D05family    the family's hook, first of the deferred scripts
@@ -51,6 +51,7 @@ linux/board/common/post-image.sh   runner: post-image.d/* likewise (parts are G8
 linux/board/common/post-build.d/20-build-props.sh  /usr/share/thimsy/build.props, /etc/os-release
 linux/board/common/post-build.d/30-permissions.sh  /init, modes, mount points, links, dev getty
 linux/board/common/post-build.d/35-no-build-files.sh  fails when files of the build are in the root
+linux/board/common/post-build.d/36-busybox-applets.sh  fails when BusyBox has a tool of another package
 linux/tools/check_rcs.py           static checks
 linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py: the fakes)
 ```
@@ -59,7 +60,7 @@ linux/tests/test_rcs.py            static and fake-root tests (rcs_fake_tool.py:
 
 ```
 kernel (mounts devtmpfs) -> /init, a link to busybox init
-  ::sysinit:   rcS -> S00base, S01props, S02padd, S03modules, S04board  (synchronous)
+  ::sysinit:   rcS -> S00base, S01padd, S02props, S03modules, S04board  (synchronous)
   ::respawn:   /usr/libexec/thimsy/session  (thimsy-session: starts Nano at once, or first the
                charge screen when a charger switched the device on)
                ... Nano sets sys.thimsy.nano.first_frame=1 (its splash is on the panel) ...
@@ -130,7 +131,8 @@ nano removed in between gives `/dev/null` (`session.md`, step 3).
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 (`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,
 `deferred-start`, `menu-wait-done`, `deferred-done`) holding `/proc/uptime` at that moment,
-read with shell builtins (no fork). `late-modules`, `late-modules-wanted`, `late-modules-done` and
+read with shell builtins (no fork). `gpudriver` and `gpudriver-done` are there only when the
+GPU's driver is a module; `late-modules`, `late-modules-wanted`, `late-modules-done` and
 `late-modules-given-up` are there only when the device has modules that load after the menu ("Modules" below).
 The log is `/run/thimsy/log/boot.log`;
 warnings also go to `/dev/kmsg`. The two `deferred-*` ones are read too: D30net and
@@ -153,7 +155,8 @@ folder is missing, and it stops 300 s after `deferred-start` while
 - the forks are: one process per S script, the mounts (`/run`, `/tmp`,
   `/dev/shm`, `/dev/pts`, `/storage`, and `/run/thimsy/info` read-only with
   one `mkdir -p` for it), one `mkdir -p`, `thimsy-splash &`, `thimsy-prop boot`,
-  `thimsy-padd &`; the first boot adds a few `mkdir`, `ln` and `chmod`;
+  `thimsy-padd &`; the first boot adds a few `mkdir`, `ln` and `chmod`. BusyBox runs its own small
+  tools without starting a program for each (BusyBox's sh, below);
 - `check_rcs.py` refuses, on the synchronous path (rcS, S*, lib.sh, family
   hooks), every program in its `FORBIDDEN_SYNC` list: network and time
   daemons, SSH, D-Bus, Bluetooth, `alsactl`, `sleep`, `mdev`/`udevadm`,
@@ -166,13 +169,31 @@ folder is missing, and it stops 300 s after `deferred-start` while
   an error, so a new helper goes into its `HELPERS`; so is an overlay file that
   replaces `lib.sh`, `init.conf` or `inittab`.
 
+### BusyBox's sh
+
+BusyBox's sh runs BusyBox's own tools itself (`CONFIG_FEATURE_SH_STANDALONE` and `_NOFORK`,
+`board/common/busybox.fragment`; BOOT-1S 1.5): `mkdir`, `touch` and `readlink` in the shell's own process,
+`chmod`, `chown`, `ln`, `rm` and `cp` in a copy of the shell (a patch in `gpl/patches/busybox` gives BusyBox
+1.38 this back for simple commands), the others from `/proc/self/exe`. What to know when writing a script:
+
+- **The name alone is BusyBox's tool, whatever is first in `PATH`.** A full path runs that file. A tool the
+  image takes from another package (util-linux's `flock`, e2fsprogs' `chattr`) is switched off in BusyBox, and
+  the build stops when one is not (`36-busybox-applets.sh`).
+- `/proc/<pid>/cmdline` of a tool run in a copy of the shell is the shell's; `/proc/<pid>/comm` is the tool's.
+- bash, and so PortMaster's ports, are as before.
+
 ### Modules
 
 `device.json`'s `modules` (`ro.thimsy.modules`) are loaded in two parts; nothing
 loads modules on hotplug. `lib.sh`'s `thimsy_module_kind` knows by name what
 can wait for the menu: the touchscreen, the power sequence of the Wi-Fi
 chip's slot, Wi-Fi and Bluetooth. Any other is loaded by `S03modules` before it
-returns: the GPU's, and one it does not know. For those that wait it leaves the
+returns, but for the GPU's (`panfrost`), which loads in the background beside
+`S04board` and the session's start (BOOT-1S 1.5). Its marks are `gpudriver` and,
+when it is loaded or has failed, `gpudriver-done`: `thimsy-session` waits between
+the two, 3 seconds at most, before it gives the GPU's node its group and starts
+Nano. The boot hook runs at once, for the CPU's clock, and again after the GPU's
+module, for the GPU's. For those that wait for the menu `S03modules` leaves the
 mark `late-modules`, and `D12drivers` loads them in the background once the
 menu shows (BOOT-1S 1.3), in one order whatever the list's:
 
@@ -212,7 +233,7 @@ What runs beside Nano's way to its menu, so that neither the cores nor the card 
 | The way to the menu: rcS, the session, then Nano's render thread | | the menu |
 | The files it will need are read from the card before it asks (`thimsy-readahead`, idle CPU and card priority; the kernel unpacks them at high priority) | `S00base`, first of all; the list is `/usr/share/thimsy/readahead.list` | the list's end, or the menu |
 | The boot screen (`thimsy-splash`); then Nano's worker: fonts, icons, the players' catalogue | `S00base`; `nano/NanoMenuRender.cpp` | the menu's first frames |
-| One of: thimsy-padd's start, Nano's theme worker | `S02padd`, Nano | |
+| One of: thimsy-padd's start, the GPU's module (from about where padd is ready), Nano's theme worker | `S01padd`, `S03modules`, Nano | |
 
 - **The read-ahead's list** is made with the image, for each device (`board/common/post-image.d/lib/readahead_list.py`)
   from `readahead.src`, which names Nano, the session, padd, the GPU's libraries, the fonts and the
@@ -481,7 +502,7 @@ stamps are removed.
 `/storage/.factory-reset`, which `thimsy-session`'s FactoryReset module wrote
 before its reboot (a file, or a link when the partition is full): it erases everything on the data partition but the card's
 `thimsy/` folder and `lost+found` (`/storage/.config`, `/storage/emulated`,
-`/storage/self`), so the tree and S01props' default settings are made again,
+`/storage/self`), so the tree and S02props' default settings are made again,
 and removes the flag last (a power cut erases again). The session's mount
 points are immutable, so each name's flag is cleared first; a name that stays
 is logged and the rest is erased. The order is good for one full pass: it is
@@ -562,12 +583,12 @@ link itself is given with `chown -h`, since Nano replaces it by a rename in the 
 boot `/storage/.config/thimsy` itself is root:nano 1770: the persist file is
 replaced by a rename in it, and the sticky bit keeps nano from renaming
 root's `ssh/` and `home/`. libthimsy writes the persist file keeping its owner
-(`keepOwner`), so root's writes (S01props, the session) leave it nano's.
+(`keepOwner`), so root's writes (S02props, the session) leave it nano's.
 
 **The store's two files** are made right at every boot (`persist_files`, round
-2 M1 and P1), before S01props and every other reader:
+2 M1 and P1), before S02props and every other reader:
 
-- `persist.lock` is removed and made new, root:nano 0660. Both root (S01props,
+- `persist.lock` is removed and made new, root:nano 0660. Both root (S02props,
   the session, thimsy-prop) and nano (Nano) lock it, and the folder is sticky
   and group-writable: with `fs.protected_regular=2` (set by this script) the
   kernel refuses an `O_CREAT` open of a file there that is neither the
@@ -654,7 +675,7 @@ refuses keys that others can write, and the card can be edited on a PC.
 
 ## Properties and the family
 
-`S01props` runs `thimsy-prop boot`, which writes `/run/thimsy/props/ro/<key>`
+`S02props` runs `thimsy-prop boot`, which writes `/run/thimsy/props/ro/<key>`
 from `/usr/share/thimsy/device.json`, `/storage/thimsy/install.json` and
 `/usr/share/thimsy/build.props` (B.3; the CLI is libthimsy's, G1a). An
 `install.json` that is not a regular file, is over 64 KiB or does not parse is
@@ -670,7 +691,7 @@ starts with Android's defaults, stored as a choice made in Settings is
 and once every key is there nothing is written. The seeding runs whenever
 the store opens, also when `ro.*` can't be sealed or was already sealed this
 boot (W8-DEFAULTS-10). A malformed line or a missing defaults file is a
-warning: exit 2, which S01props logs as "sealed with warnings"; any other
+warning: exit 2, which S02props logs as "sealed with warnings"; any other
 non-zero exit it logs as "failed" with the code. The seeding is C++
 (libthimsy's `ConfigStore::trySetDefaults`, B.3), not a loop in the script
 (OA-36).
@@ -713,7 +734,7 @@ point the tests elsewhere.
 
 | Action | Caller | RK3566 |
 |---|---|---|
-| `boot` | `S03modules` (sourced) | CPU and devfreq governors `performance` |
+| `boot` | `S03modules` (sourced), and again once the GPU's module is loaded | CPU and devfreq governors `performance` |
 | `deferred` | `D05family` (sourced) | nothing: the menu is not up yet, and `thimsy-session`'s Perf module ends the boot's clocks when it is (`linux/docs/session.md`) |
 | `sound-defaults` | `D20sound`, first boot only | `Playback Mux` = `HP`, `Master` 60% (`-M`), on `$CARD` |
 | `sleep-pre`, `sleep-post` | `thimsy-session` (run) | `deep` into `mem_sleep` |

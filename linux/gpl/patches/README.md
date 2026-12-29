@@ -14,6 +14,8 @@ without OpenMP's library (CU-FIRST-IMAGE-2). The PicoDrive core's (its own MAME-
 (LGPL-2.0-or-later) is in `thimsy-gst1-libav/`: FFmpeg 9.0's codec names. ScummVM's (GPL-3.0-or-later) is in
 `scummvm/`: the D-pad moves its pointer on a handheld without sticks (CU-ARCD-PAD-MENUS-1). PPSSPP's
 (GPL-2.0-or-later) is in `ppsspp/`: its default L and R are the buttons SDL sends (CU-ARCD-PAD-MENUS-3).
+BusyBox's (GPL-2.0-only) is in `busybox/`: its sh runs the small tools without starting a program for each
+(CU-BOOT-1S-SYSTEM-5).
 Planned: DRM fixes for PPSSPP.
 
 Thimsy's SDL series (zlib, SDL-PATCH: docs/linux/DECISIONS.md CU-SDL-PATCH) are

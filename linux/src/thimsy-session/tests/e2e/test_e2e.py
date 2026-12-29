@@ -28,6 +28,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import zlib
@@ -3164,6 +3165,43 @@ class JackSense(SessionCase):
         self.headphones_become("0", "headphones out by the poll")
         wait_for(lambda: "Jack: headphones out, after the poll" in self.log(), what="the poll's log line")
         self.assertIsNone(self.proc.poll())
+
+
+class GpuDriverLoads(SessionCase):
+    """BOOT-1S 1.5: S03modules loads the GPU's driver beside the session's start. Nano starts once the mark
+    says that it is there."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/boot/gpudriver", "1.40\n")
+        cls.marked = 0.0
+
+        def loaded() -> None:   # a moment after the session has come to wait
+            wait_for(lambda: " modules: " in r.read("/run/thimsy/log/session.log"), what="the modules")
+            time.sleep(0.5)
+            cls.marked = time.time()
+            r.write("/run/thimsy/boot/gpudriver-done", "1.60\n")
+
+        t = threading.Thread(target=loaded)
+        t.start()
+        cls.addClassCleanup(t.join)
+
+    def test_nano_waits_for_it(self):
+        wait_for(lambda: "nano started" in self.r.read("/dev/kmsg"), what="Nano")
+        self.assertRegex(self.log(), r"waited \d+ ms for the GPU's driver")
+        self.assertGreater(os.stat(self.r.p("/run/thimsy/nano.pid")).st_mtime, self.marked - 0.05)
+
+
+class GpuDriverHangs(SessionCase):
+    """A driver whose load never ends holds Nano for 3 s, not for good."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/boot/gpudriver", "1.40\n")
+
+    def test_nano_starts_all_the_same(self):
+        wait_for(lambda: "nano started" in self.r.read("/dev/kmsg"), what="Nano")
+        self.assertIn("the GPU's driver is still loading after 3000 ms: going on", self.log())
 
 
 class InputDevicesTold(SessionCase):

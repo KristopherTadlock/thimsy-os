@@ -97,6 +97,10 @@ constexpr const char* kDeviceJson = "/usr/share/thimsy/device.json";
 // padd's list of its devices is a line for each (thimsy/input_devices.h).
 constexpr size_t kInputListMax = 16 * 1024;
 constexpr const char* kGpuJson = "/usr/share/thimsy/gpu.json";
+// S03modules' marks: the GPU's driver loads beside this session's start, and it has (or could not).
+constexpr const char* kGpuModule = "/run/thimsy/boot/gpudriver";
+constexpr const char* kGpuModuleDone = "/run/thimsy/boot/gpudriver-done";
+constexpr Ms kGpuModuleWaitMs = 3000;
 constexpr const char* kDeferredMarker = "/run/thimsy/session/deferred-started";
 
 constexpr const char* kKeyFirstFrame = "sys.thimsy.nano.first_frame";
@@ -306,6 +310,7 @@ class Session : public Services {
 
     void loadDeviceFacts();
     void loadGpuEnv();
+    void waitForGpu();
     std::string chooseAudioCard();
     void loadBootDisk();
     std::vector<std::string> jailPlan() const;
@@ -785,7 +790,7 @@ void Session::loadDeviceFacts() {
     devImage_ = store_->get("ro.thimsy.build.type") == "dev";
     sleepLog_.start(sysfs_, devImage_);
     audioCards_ = audioCardsFromDevice(dj);
-    // The family: S01props' file, else ro.thimsy.family, else the only family on the root.
+    // The family: S02props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
     if (sysfs_.readLine("/run/thimsy/family", &f) && !f.empty()) {
         family_ = f;
@@ -843,6 +848,23 @@ void Session::loadGpuEnv() {
     std::string all;
     for (const std::string& kv : gpuEnv_) all += " " + kv;
     log("GPU environment for Nano:" + (all.empty() ? std::string(" none") : all));
+}
+
+// Nano needs the GPU's node, with its group set, when it starts. The driver is usually there by now; one that
+// hangs must not keep the home away for good, so the wait ends and Nano says what it finds.
+void Session::waitForGpu() {
+    struct stat st;
+    if (stat(P(kGpuModule).c_str(), &st) != 0) return;   // none is loading: built in, or no such module
+    const Ms from = monoNow();
+    while (stat(P(kGpuModuleDone).c_str(), &st) != 0) {
+        if (monoNow() - from >= kGpuModuleWaitMs) {
+            log("the GPU's driver is still loading after " + std::to_string(kGpuModuleWaitMs) + " ms: going on");
+            return;
+        }
+        usleep(2000);
+    }
+    const Ms waited = monoNow() - from;
+    if (waited > 0) log("waited " + std::to_string(waited) + " ms for the GPU's driver");
 }
 
 void Session::loadBootDisk() {
@@ -1289,6 +1311,7 @@ bool Session::init() {
     });
 
     // Nano first: everything else can wait for it. Its nodes' groups before it opens them.
+    waitForGpu();
     applyNodePolicy();
     // A launch an earlier session left runs until its module ends it (Launch.cpp's start): a device
     // it may have made is not Nano's until then.
@@ -1307,7 +1330,7 @@ bool Session::init() {
         store_->set(kKeyDrivesScanned, "0");
     }
     pid_t padd = readPidFile(P("/run/thimsy/padd.pid"));
-    // Only when the pid is still padd's ("S02padd" too: its child before the exec). A pid file left
+    // Only when the pid is still padd's ("S01padd" too: its child before the exec). A pid file left
     // by one that died can name another process, and taking that for padd leaves the pad dead.
     bool paddAlive = padd > 1 && alive(padd) && cmdline(padd).find("padd") != std::string::npos;
     if (paddAlive) paddPid_ = padd;
@@ -2920,7 +2943,7 @@ int Session::loop() {
                     close(paddPidfd_);
                     paddPidfd_ = -1;
                     paddPid_ = 0;
-                    log("thimsy-padd (started by S02padd) exited");
+                    log("thimsy-padd (started by S01padd) exited");
                     runSup(sup_.paddExited(monoNow()));
                     break;
                 case kTagGamePidfd:

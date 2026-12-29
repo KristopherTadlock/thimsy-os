@@ -280,6 +280,13 @@ The late drivers, on the ARC-D (`linux/docs/init.md`, "Modules"):
 - [ ] A start with no menu (Nano held back): the drivers are there after 30 s.
 - [ ] An RG ARC-S: no touch, no radio, no warning in `boot.log`.
 
+The scripts, on the ARC-D (`linux/docs/init.md`, "BusyBox's sh" and "Modules"):
+- [ ] `/run/thimsy/log/session.log` says nothing of the GPU's driver, or "waited N ms" with a small N; Nano draws with the GPU (`nano.log`'s renderer) in 20 starts out of 20; the GPU's governor is `performance` before the menu.
+- [ ] The pad works in the menu's first moment; players 2 and 3 on USB get the same numbers as before at a cold start.
+- [ ] PortMaster opens, installs and starts a port, and one port with a `#!/bin/sh` script; SSH, Wi-Fi, Virtual Memory on and off, first start, Restore Default Settings, repair and a power-off, each once on the new BusyBox.
+- [ ] Headphones in before the start: the EQ with Speaker Only leaves them alone from the first sound.
+- [ ] The first image build: `36-busybox-applets.sh` passes, and `busybox | head -1` still says 1.38.
+
 Times, five cold starts each with `linux/tools/boot_times.py` on the hardware counter:
 - [ ] `init_on_free=0`: `dmesg` says "heap alloc:on, heap free:off"; the time from the boot loader's end to `/init` with and without the word (one word in `boot.img`'s command line).
 
@@ -1795,7 +1802,7 @@ The task list `linux-next-unfinished-tasks.md`, done one task at a time, each in
   - [ ] The installer's storage job, owed after its engine half (CU-INST-LINUX-2): format, probe and eject of a blank card's games drive; BIOS recognition by hash (BIOS files are copied into `bios/` as they are today); a per-system ROM extension source, as a `mods/` data list that Nano's list and `installer/tools/gen_systems.py` both read, never a copy of Nano's Apache code (today only n64's `.n64`/`.v64`/`.z64`/`.ndd` place a ROM by extension); merging ES-DE gamelists into a card that already has an `ES-DE/` tree.
   - [ ] The install.json preseed reaches a fresh card (CU-INST-LINUX-3; DEVICE-CATALOG.md open question 5, recommended there, not in the first flow), three parts with a unit test for each case (preseed present, absent, a profile the device does not offer):
     - [ ] The engine writes `install.json` (`preseed::install_json`'s text) into the written card's info FAT, found through `sdcard.rs`'s partition table (a small FAT12/16 file writer, or `sdcard-write --profile` in the same job).
-    - [ ] `S00base`, after `mount_info`, copies the info FAT's `install.json` to `/storage/thimsy/install.json` once when that is absent, refusing links and capping the size, so `S01props`' thimsy-prop sees it.
+    - [ ] `S00base`, after `mount_info`, copies the info FAT's `install.json` to `/storage/thimsy/install.json` once when that is absent, refusing links and capping the size, so `S02props`' thimsy-prop sees it.
     - [ ] The shared `NanoMenuSetupWizard` reads `ro.thimsy.install.profile` through the props seam and preselects that profile, asking as now when it is absent or not offered. The same change puts back the present tense where the preseed is described as not read yet: `installer/docs/engine-protocol.md`, `preseed.rs`, `engine.dart` and the app's `linuxPreseedDone` in every language.
 - [x] D12 (W40, 2026-12-12): Follow Screen at the home on Linux (CU-W40-D12-1, PA-226): nano-144's sampler moved into the shared `NanoRgbFollow.h` behind the `RgbFollow` seam, its pipeline `GammaRgbProcess.h` copied into `nano/` (kept equal by `test_gammargb_copy.py`), Linux's GBM targets mapped for reading, the colour sent to `sys.thimsy.leds.follow`, on by default, and `thimsy-nano` installing `led-follow`. Built and tested in the cloud. *Since the stack review (CU-REVIEW-22): on by default only on a device with LEDs (`ro.thimsy.device.leds`).*
 - [x] D12b (W40, 2026-12-12): Follow Screen over a game (CU-W40-D12b-1, PA-226): `nano --overlay` asks the plane hook for samples (`sample`, the shared `readGameRequest`), the hook draws the game's frame (Pre-FX Sampling: before the shader or as shown) into n x n pixels in a sealed memfd at Sampling FPS, and the overlay runs the shared sampler on them into `sys.thimsy.leds.follow`. Built and tested in the cloud with fakes.

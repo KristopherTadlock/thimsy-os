@@ -1,13 +1,15 @@
 #!/bin/sh
-# S02padd: the pad daemon, in the background.
+# S01padd: the pad daemon, in the background.
 # SPDX-License-Identifier: MIT
 #
 # thimsy-padd merges the device's input nodes into one "Thimsy Gamepad"
 # (IMPLEMENTATION F.2). Nano opens the pad when it appears, so nothing waits
-# for it here.
+# for it here. It starts as soon as S00base has mounted /storage, beside
+# S02props (BOOT-1S 1.5): it reads persist.* and device.json itself, no ro.*
+# property, and none of the default settings S02props stores.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
-TAG=S02padd
+TAG=S01padd
 
 case ${1:-start} in
 start)

@@ -15,7 +15,7 @@ rcs_fake_tool.py), unprivileged:
   * S00base mounts the boot disk's info FAT and points the firmware loader at
     its firmware pack; S04board checks the board; D62fwcheck checks the pack
     once (docs/linux/DEVICE-CATALOG.md 6.2, 7);
-  * S01props, S03modules and D05family (the family hook), D10cards;
+  * S02props, S03modules and D05family (the family hook), D10cards;
   * D50ssh, ssh-gate and thimsy-ssh-passwd (decision OA-3);
   * the post-build runner and its two parts.
 
@@ -649,7 +649,7 @@ class TestCheckRcsFaults(unittest.TestCase):
                      "/usr/sbin/wpa_supplicant -B\n", "mkfs.ext4 /dev/x\n", "fsck -p /dev/x\n",
                      "thimsy_persist persist.x 0\n", '"$READFILE" /x\n'):
             with self.subTest(text=text):
-                p = self.initd / "S02padd"
+                p = self.initd / "S01padd"
                 orig = p.read_text(encoding="utf-8")
                 self.append(p, text)
                 probs = self.check()
@@ -658,13 +658,13 @@ class TestCheckRcsFaults(unittest.TestCase):
 
     def test_forbidden_allowed_off_sync_path_and_by_comment(self) -> None:
         self.append(self.initd / "deferred" / "D40time", "sleep 1\n")
-        self.append(self.initd / "S02padd", "sleep 1 # rcs-allow: sleep\n")
+        self.append(self.initd / "S01padd", "sleep 1 # rcs-allow: sleep\n")
         self.assertEqual(self.check(), [])
 
     def test_builtin_persist_reader_only_on_the_rcs_path(self) -> None:
         """CU-REVIEW-47: thimsy_persist_rcs reads nano's persist.props with shell tests, safe only
         before nano's session runs; a deferred script uses thimsy_persist."""
-        self.append(self.initd / "S02padd", "thimsy_persist_rcs persist.x 0\n")
+        self.append(self.initd / "S01padd", "thimsy_persist_rcs persist.x 0\n")
         self.assertEqual(self.check(), [])
         self.append(self.initd / "deferred" / "D40time", "thimsy_persist_rcs persist.x 0\n")
         self.assertTrue(any("thimsy_persist_rcs off the rcS path" in m for m in self.check()))
@@ -684,9 +684,9 @@ class TestCheckRcsFaults(unittest.TestCase):
         self.assertTrue(any("D scripts" in m for m in self.check()))
 
     def test_crlf_shebang_lib_byname(self) -> None:
-        p = self.initd / "S01props"
+        p = self.initd / "S02props"
         p.write_bytes(p.read_bytes().replace(b"\n", b"\r\n"))
-        self.edit(check_rcs.INITD + "/S02padd", "#!/bin/sh\n", "#!/bin/bash\n")
+        self.edit(check_rcs.INITD + "/S01padd", "#!/bin/sh\n", "#!/bin/bash\n")
         self.edit(check_rcs.INITD + "/S03modules", '. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"',
                   ": lib")
         self.append(self.initd / "rcK", "ls /dev/block/by-name\n")
@@ -2551,7 +2551,7 @@ class TestD62(WorldCase):
         self.assertIn("no firmware pack to check", self.w.boot_log())
 
 
-# --- S01props, S03modules, D05family, D10cards, rcS ------------------------------
+# --- S02props, S03modules, D05family, D10cards, rcS ------------------------------
 
 @needs_sh
 class TestPropsAndFamily(WorldCase):
@@ -2564,7 +2564,7 @@ class TestPropsAndFamily(WorldCase):
         self.w.write("sys/class/devfreq/fde60000.gpu/governor", "simple_ondemand\n")
 
     def test_family_from_prop(self) -> None:
-        self.w.run(INITD + "/S01props", "start", env={"THIMSY_FAKE_FAMILY": "rk3566"})
+        self.w.run(INITD + "/S02props", "start", env={"THIMSY_FAKE_FAMILY": "rk3566"})
         self.assertEqual(self.w.read("run/thimsy/family"), "rk3566\n")
         calls = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
         self.assertEqual(len(calls), 1)
@@ -2581,7 +2581,7 @@ class TestPropsAndFamily(WorldCase):
         self.assertTrue(opts["--defaults"].endswith("/usr/share/thimsy/persist-defaults.props"))
 
     def test_install_json_path_matches_thimsy_prop(self) -> None:
-        # thimsy-prop's own default (for a shell user) is the path S01props passes.
+        # thimsy-prop's own default (for a shell user) is the path S02props passes.
         path = LINUX.parent / "libthimsy" / "tools" / "thimsy-prop.cpp"
         if not path.is_file():
             self.skipTest("no libthimsy/ beside linux/")
@@ -2594,53 +2594,53 @@ class TestPropsAndFamily(WorldCase):
         """OA-35, OA-36: Android's theme settings (persist-defaults.props, from mods/nano-theme.props)
         are stored by thimsy-prop boot --defaults (libthimsy's C++, tested in thimsy_prop_test.cpp),
         not by a loop in the script: with a defaults file and a persist.props that lacks its keys,
-        S01props makes one call, boot, and writes no setting itself."""
+        S02props makes one call, boot, and writes no setting itself."""
         self.w.write("usr/share/thimsy/persist-defaults.props",
                      "persist.gammaos.nano.ndstheme=3\npersist.gammaos.nano.nav_sounds=0\n")
         self.w.write("storage/.config/thimsy/persist.props", "persist.thimsy.wifi.enabled=1\n")
-        self.w.run(INITD + "/S01props", "start")
+        self.w.run(INITD + "/S02props", "start")
         calls = [c["args"] for c in self.w.calls() if c["tool"] == "thimsy-prop"]
         self.assertEqual([a[0] for a in calls], ["boot"])
         self.assertIn("--defaults", calls[0])
         self.assertEqual(self.w.read("storage/.config/thimsy/persist.props"), "persist.thimsy.wifi.enabled=1\n")
-        src = (OVERLAYS[0] / INITD / "S01props").read_text(encoding="utf-8")
+        src = (OVERLAYS[0] / INITD / "S02props").read_text(encoding="utf-8")
         for gone in ("persist_defaults", "thimsy_persist", '"$PROP" set', "prefs: keys from"):
             self.assertNotIn(gone, src)
 
     def test_thimsy_prop_boot_warnings(self) -> None:
         # W8-DEFAULTS-11: a defaults line thimsy-prop refuses makes it exit 2 (sealed, with
-        # warnings): S01props says so, not "failed", and goes on to the family.
-        self.w.run(INITD + "/S01props", "start", env={"THIMSY_FAKE_FAIL": "thimsy-prop"})
+        # warnings): S02props says so, not "failed", and goes on to the family.
+        self.w.run(INITD + "/S02props", "start", env={"THIMSY_FAKE_FAIL": "thimsy-prop"})
         log = self.w.boot_log()
         self.assertIn("thimsy-prop boot: sealed with warnings", log)
         self.assertNotIn("boot failed", log)
         self.assertEqual(self.w.read("run/thimsy/family"), "rk3566\n")
 
     def test_thimsy_prop_boot_failure_is_a_warning(self) -> None:
-        # Any other non-zero exit (here 1) is a failure: S01props warns with the code and goes on
+        # Any other non-zero exit (here 1) is a failure: S02props warns with the code and goes on
         # to the family.
-        self.w.run(INITD + "/S01props", "start", env={"THIMSY_FAKE_FAIL": "thimsy-prop-io"})
+        self.w.run(INITD + "/S02props", "start", env={"THIMSY_FAKE_FAIL": "thimsy-prop-io"})
         log = self.w.boot_log()
         self.assertIn("thimsy-prop boot failed (1)", log)
         self.assertNotIn("sealed with warnings", log)
         self.assertEqual(self.w.read("run/thimsy/family"), "rk3566\n")
 
     def test_no_warning_when_thimsy_prop_boot_succeeds(self) -> None:
-        self.w.run(INITD + "/S01props", "start")
+        self.w.run(INITD + "/S02props", "start")
         self.assertNotIn("thimsy-prop boot", self.w.boot_log())
 
     def test_family_from_the_only_family_dir(self) -> None:
-        self.w.run(INITD + "/S01props", "start")
+        self.w.run(INITD + "/S02props", "start")
         self.assertEqual(self.w.read("run/thimsy/family"), "rk3566\n")
 
     def test_unknown_family_with_two_dirs(self) -> None:
         (self.w.root / "usr/share/thimsy/family/h700").mkdir(parents=True)
-        self.w.run(INITD + "/S01props", "start")
+        self.w.run(INITD + "/S02props", "start")
         self.assertEqual(self.w.read("run/thimsy/family"), "")
         self.assertIn("family unknown", self.w.boot_log())
 
     def test_modules_and_governors(self) -> None:
-        self.w.run(INITD + "/S01props", "start",
+        self.w.run(INITD + "/S02props", "start",
                    env={"THIMSY_FAKE_FAMILY": "rk3566", "THIMSY_FAKE_MODULES": "joypad rumble"})
         self.w.run(INITD + "/S03modules", "start")
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "modprobe"],
@@ -2672,16 +2672,51 @@ class TestPropsAndFamily(WorldCase):
     D12 = INITD + "/deferred/D12drivers"
 
     def with_modules(self, names: str) -> None:
-        self.w.run(INITD + "/S01props", "start", env={"THIMSY_FAKE_MODULES": names})
+        self.w.run(INITD + "/S02props", "start", env={"THIMSY_FAKE_MODULES": names})
 
     def test_late_drivers_are_left_for_after_the_menu(self) -> None:
         # BOOT-1S 1.3: S03modules loads the GPU's and says that the others come.
         self.with_modules(self.ARC_D)
         self.w.run(INITD + "/S03modules", "start")
+        self.wait_for(self.BOOT + "gpudriver-done")
         self.assertEqual(self.modprobes(), ["panfrost"])
         self.assertTrue((self.w.root / self.BOOT / "s03-done").exists())
         self.assertTrue((self.w.root / self.BOOT / "late-modules").exists())
         self.assertFalse((self.w.root / self.BOOT / "late-modules-done").exists())
+
+    def test_the_gpus_driver_loads_beside_the_scripts(self) -> None:
+        # BOOT-1S 1.5: S03modules is done while it loads; the session waits for the mark. The family's hook runs
+        # at once for the CPU, and again when the GPU has a clock to set.
+        gov = "sys/class/devfreq/fde60000.gpu/governor"
+        cpu = "sys/devices/system/cpu/cpufreq/policy0/scaling_governor"
+        self.w.write(cpu, "schedutil\n")
+        self.w.write(".hold-panfrost", "")
+        self.with_modules("panfrost joydev")
+        self.w.write("run/thimsy/family", "rk3566\n")
+        hook = LINUX / "board/rk3566/common/rootfs-overlay/usr/share/thimsy/family/rk3566/hook"
+        self.w.write("usr/share/thimsy/family/rk3566/hook", hook.read_text(encoding="utf-8"))
+        self.w.run(INITD + "/S03modules", "start")
+        self.assertTrue((self.w.root / self.BOOT / "s03-done").exists())
+        self.assertTrue((self.w.root / self.BOOT / "gpudriver").exists())
+        self.assertFalse((self.w.root / self.BOOT / "gpudriver-done").exists())
+        self.assertIn("joydev", self.modprobes())   # one that is not known is waited for
+        self.assertEqual(self.w.read(cpu), "performance\n")
+        self.w.write(gov, "simple_ondemand\n")
+        (self.w.root / ".hold-panfrost").unlink()
+        self.wait_for(self.BOOT + "gpudriver-done")
+        self.assertEqual(self.w.read(gov), "performance\n")
+
+    def test_a_gpu_driver_that_does_not_load_is_said_and_marked(self) -> None:
+        self.with_modules("panfrost")
+        self.w.run(INITD + "/S03modules", "start", env={"THIMSY_FAKE_FAIL": "panfrost"})
+        self.wait_for(self.BOOT + "gpudriver-done")
+        self.assertIn("modprobe panfrost failed", self.w.boot_log())
+
+    def test_no_gpu_module_leaves_no_mark(self) -> None:
+        # Built in (QEMU's), and the way back: the session waits for nothing.
+        self.with_modules("")
+        self.w.run(INITD + "/S03modules", "start")
+        self.assertFalse((self.w.root / self.BOOT / "gpudriver").exists())
 
     def test_late_drivers_load_in_one_order(self) -> None:
         # Whatever the list's order: the touchscreen, the Wi-Fi slot's power, then the radios.
@@ -2766,7 +2801,8 @@ class TestPropsAndFamily(WorldCase):
         self.with_modules("panfrost btrfs")
         self.w.run(INITD + "/S03modules", "start")
         self.w.run(self.D12, "start")
-        self.assertEqual(self.modprobes(), ["panfrost", "btrfs"])
+        self.wait_for(self.BOOT + "gpudriver-done")
+        self.assertEqual(sorted(self.modprobes()), ["btrfs", "panfrost"])
         self.assertFalse((self.w.root / self.BOOT / "late-modules").exists())
         self.assertFalse((self.w.root / self.BOOT / "late-modules-done").exists())
 
@@ -2906,7 +2942,7 @@ class TestPropsAndFamily(WorldCase):
                 try:
                     self.w.write("proc/%d/comm" % proc.pid, comm + "\n")
                     self.w.write("run/thimsy/padd.pid", "%d\n" % proc.pid)
-                    self.w.run(INITD + "/S02padd", "stop")
+                    self.w.run(INITD + "/S01padd", "stop")
                     if killed:
                         self.assertEqual(proc.wait(timeout=10), -15)
                         self.assertIn("stopped thimsy-padd", self.w.boot_log())
@@ -2920,7 +2956,7 @@ class TestPropsAndFamily(WorldCase):
                         proc.kill()
                         proc.wait()
         # No pid file at all: nothing to do, and no error.
-        self.w.run(INITD + "/S02padd", "stop")
+        self.w.run(INITD + "/S01padd", "stop")
 
     def test_fixedperf_actions(self) -> None:
         # Run as Nano's control keys run it: sh hook fixedperf-on|off (G9-13).
@@ -3038,9 +3074,12 @@ class TestSshStatic(unittest.TestCase):
         bb = (LINUX / "board/common/busybox.fragment").read_text(encoding="utf-8")
         for opt in ("CONFIG_TCPSVD=y", "CONFIG_FEATURE_IPV6=y", "CONFIG_CRYPTPW=y",
                     "CONFIG_USE_BB_CRYPT=y", "CONFIG_USE_BB_CRYPT_SHA=y", "CONFIG_STTY=y",
-                    "CONFIG_MV=y", "CONFIG_FLOCK=y", "CONFIG_CP=y", "CONFIG_CHATTR=y", "CONFIG_FSYNC=y",
+                    "CONFIG_MV=y", "CONFIG_CP=y", "CONFIG_FSYNC=y",
                     "CONFIG_READLINK=y", "CONFIG_TAIL=y"):
             self.assertIn(opt, bb.splitlines())
+        # Other packages' programs: sh would run BusyBox's in their place (FEATURE_SH_STANDALONE).
+        for opt in ("FLOCK", "CHATTR", "MKSWAP", "SWAPON", "SWAPOFF", "SETSID", "DMESG", "FSCK"):
+            self.assertIn("# CONFIG_%s is not set" % opt, bb.splitlines())
 
     def test_helpers_checked(self) -> None:
         # The network's helpers (NET-WIFI, CU-FIRST-BOOT-9) too. test_permissions_and_getty makes them executable.
@@ -4752,10 +4791,10 @@ class TestInitGlue(WorldCase):
         return out
 
     def test_rcs_order_and_a_failing_script(self) -> None:
-        self.stand_in(self.w.root / INITD / "S01props", rc=1)
+        self.stand_in(self.w.root / INITD / "S02props", rc=1)
         self.w.run(INITD + "/rcS")
         self.assertEqual(self.ran(), [n + " start" for n in check_rcs.S_ORDER])
-        self.assertIn("S01props failed (1)", self.w.boot_log())
+        self.assertIn("S02props failed (1)", self.w.boot_log())
         self.assertTrue((self.w.root / "run/thimsy/boot/rcs-done").exists())
 
     def test_rcd_starts_in_order_and_stops_in_reverse(self) -> None:
@@ -6291,6 +6330,33 @@ class TestPostBuild(unittest.TestCase):
                 (target / f).parent.rmdir()
         r = self.sh(script, posix(target))
         self.assertEqual(r.returncode, 0, r.stderr)
+
+    @needs_links
+    def test_no_other_packages_tool_is_busyboxs_too(self) -> None:
+        """BOOT-1S 1.5: sh runs BusyBox's own tools before any program of that name."""
+        script = posix(LINUX / "board/common/post-build.d/36-busybox-applets.sh")
+        target, build = self.tmp / "target", self.tmp / "build"
+        self.busybox_root(target)
+        os.symlink("busybox", str(target / "usr/bin/mkdir"))
+        write_lf(target / "usr/bin/lsblk", "util-linux's\n")
+
+        def run(options: str, links: str, version: str = "1.38.0") -> "subprocess.CompletedProcess[bytes]":
+            d = build / ("busybox-" + version)
+            d.mkdir(parents=True, exist_ok=True)
+            write_lf(d / ".config", options)
+            write_lf(d / "busybox.links", links)
+            return self.sh(script, posix(target), env={"BUILD_DIR": posix(build)})
+
+        self.assertEqual(self.sh(script, posix(target), env={"BUILD_DIR": posix(build)}).returncode, 0)
+        on = "CONFIG_FEATURE_SH_STANDALONE=y\n"
+        # /sbin/init and /bin/mkdir are BusyBox's; sum is in no folder.
+        r = run(on, "/sbin/init\n/bin/mkdir\n/usr/bin/sum\n")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        r = run(on, "/sbin/init\n/bin/mkdir\n/usr/bin/lsblk\n")
+        self.assertEqual(r.returncode, 1)
+        self.assertTrue(r.stderr.rstrip().endswith(b"build busybox again: lsblk"), r.stderr)
+        # The hardware pack's BusyBox has a plain sh: nothing to check.
+        self.assertEqual(run("# CONFIG_FEATURE_SH_STANDALONE is not set\n", "/usr/bin/lsblk\n").returncode, 0)
 
     @needs_links
     def test_permissions_and_getty(self) -> None:

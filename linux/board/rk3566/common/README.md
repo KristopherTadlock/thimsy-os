@@ -16,7 +16,7 @@ together (`board/common/post-image.d/lib/card.sh`, G8), each device's root
 is the tier root, then the family's GPU pack unpacked over it (G8-2, gfix-8),
 then the hardware pack's modules, firmware and this overlay, then the
 device's `device.json`. Each family's files sit under `family/<family>/`, so
-a root could carry several families without collisions; `S01props` picks
+a root could carry several families without collisions; `S02props` picks
 one at boot (`ro.thimsy.family`, which `thimsy-prop boot` writes from
 `device.json`'s `family`, or the only family present) and writes it to
 `/run/thimsy/family`.

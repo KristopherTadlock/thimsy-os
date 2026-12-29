@@ -267,10 +267,11 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
-   (`thimsy-session: nano started` in the kernel log). Nano's output goes to
+   (`thimsy-session: nano started` in the kernel log). Before that it waits for the GPU's driver while
+   `S03modules` still loads it, 3 s at most (`init.md`, "Modules"). Nano's output goes to
    `/run/thimsy/log/nano/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
    step 2, and Nano starts when the charge screen ends (Charge screen, below).
-4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
+4. Starts `thimsy-padd` if `S01padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
 5. Listens for uevents (only `block`, `input`, the node policy's subsystems and the subsystems its
    modules declared; the rest are dropped as they are read), applies the node policy once more (a

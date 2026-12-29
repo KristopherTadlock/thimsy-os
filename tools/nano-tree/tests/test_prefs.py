@@ -120,7 +120,7 @@ class Prefs(unittest.TestCase):
         self.assertFalse([x for u in f.values() for x in u.files if "/tests/" in x])  # tests are left out
 
     def test_image_defaults(self):
-        # The image's default settings: thimsy-prop boot --defaults stores them (S01props passes
+        # The image's default settings: thimsy-prop boot --defaults stores them (S02props passes
         # thimsy-data's copy of mods/nano-theme.props, OA-35), and the scan reads KEY_FILES for them.
         self.assertEqual(KEY_FILES, ("mods/nano-theme.props",))
         u = self.found["persist.gammaos.nano.minima.bg"]
@@ -128,7 +128,7 @@ class Prefs(unittest.TestCase):
         self.assertIn("set", u.ops)
         self.assertIn("1a1a2e", u.defaults)
         self.assertIn("colorful-simplified-es-de", self.found["persist.gammaos.nano.esde.themeset"].defaults)
-        s01 = os.path.join(ROOT, "linux", "board", "common", "rootfs-overlay", "etc", "init.d", "S01props")
+        s01 = os.path.join(ROOT, "linux", "board", "common", "rootfs-overlay", "etc", "init.d", "S02props")
         with open(s01, encoding="utf-8") as f:
             self.assertIn('--defaults "$R/usr/share/thimsy/persist-defaults.props"', f.read())
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# S01props: the read-only properties and the default settings, then the
+# S02props: the read-only properties and the default settings, then the
 # device family.
 # SPDX-License-Identifier: MIT
 #
@@ -23,7 +23,7 @@
 # failure.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
-TAG=S01props
+TAG=S02props
 
 case ${1:-start} in
 start)
@@ -49,7 +49,7 @@ start)
 	else
 		thimsy_warn $TAG "device family unknown: no family hooks"
 	fi
-	thimsy_mark s01-done
+	thimsy_mark s01-done   # its name from when this was S01props: starts are compared by it
 	;;
 stop) ;;
 *)

@@ -129,12 +129,13 @@ thimsy_mark() {
 }
 
 # thimsy_module_kind NAME: KIND_OUT is what a module of device.json's "modules"
-# is for: "touch" (the touchscreen), "power" (the power sequence of the slot the
+# is for: "gpu", which loads beside the other scripts (S03modules); "touch" (the touchscreen), "power" (the power sequence of the slot the
 # built-in Wi-Fi sits on), "wifi" and "bluetooth", which wait for Nano's menu
-# (D12drivers), or "now" (S03modules). btrfs only looks like a radio's.
+# (D12drivers), or "now", which S03modules waits for. btrfs only looks like a radio's.
 thimsy_module_kind() {
 	case $1 in
 	btrfs) KIND_OUT=now ;;
+	panfrost | panthor | lima) KIND_OUT=gpu ;;
 	goodix_ts | hynitron_cstxxx) KIND_OUT=touch ;;
 	pwrseq_*) KIND_OUT=power ;;
 	ath* | brcm* | iwl* | mt7* | rtl8* | rtw8*) KIND_OUT=wifi ;;
@@ -302,7 +303,7 @@ thimsy_persist_rcs() {
 	done < "$THIMSY_CONFIG/persist.props"
 }
 
-# thimsy_ro KEY DEFAULT: RO_OUT is the read-only property KEY, as S01props'
+# thimsy_ro KEY DEFAULT: RO_OUT is the read-only property KEY, as S02props'
 # "thimsy-prop boot" wrote it (/run/thimsy/props/ro/KEY: device.json's
 # scalars as ro.thimsy.device.*), else DEFAULT.
 thimsy_ro() {
@@ -507,7 +508,7 @@ thimsy_load_bootdisk() {
 
 # --- the device family -----------------------------------------------------
 
-# thimsy_family: FAMILY from /run/thimsy/family (S01props writes it), else
+# thimsy_family: FAMILY from /run/thimsy/family (S02props writes it), else
 # from ro.thimsy.family, else the only family the root carries.
 thimsy_family() {
 	FAMILY=

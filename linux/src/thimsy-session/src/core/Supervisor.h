@@ -23,7 +23,7 @@
 //             deferredFallbackMs after Nano was first started if no first frame came, so a broken
 //             Nano still gets SSH and the drives. Never twice: a respawned session that finds the
 //             marker of an earlier run starts with it done.
-//   padd      S02padd starts thimsy-padd once; if it is not running when the session starts, or
+//   padd      S01padd starts thimsy-padd once; if it is not running when the session starts, or
 //             when it dies, the session starts it, with the same back-off rule.
 //   scrape    thimsy-nano-scrape on request (sys.gammaos.nano.scrape_run, or "scrape"), as
 //             gammaos-nano.rc's oneshot service: a request while it runs does nothing (it reads the
