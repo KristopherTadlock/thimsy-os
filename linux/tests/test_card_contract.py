@@ -705,12 +705,12 @@ class Vectors(unittest.TestCase):
         self.assertEqual({r["ini"] for r in rows if r.get("card") == "theme"}, set(THEME_KEYS))
 
     def test_theme_json_holds_only_theme_keys(self):
-        """What this build writes to theme.json is the 31 theme keys and, for an image on the library card,
+        """What this build writes to theme.json is the 30 theme keys and, for an image on the library card,
         the four wallpaper keys as card-relative paths; never aspect ratio (4.26)."""
         theme = card_json(LINUXW, "Thimsy/theme.json")["theme"]
         self.assertTrue(theme)
         self.assertLessEqual(set(theme), THEME_KEYS | WALLPAPER_KEYS)
-        self.assertEqual(len(THEME_KEYS), 31)
+        self.assertEqual(len(THEME_KEYS), 30)
         for key in sorted(WALLPAPER_KEYS & set(theme)):
             with self.subTest(key=key):
                 self.assertNotRegex(theme[key], r"^(/|[A-Za-z]:|\\|%)|(^|/)\.\.(/|$)", "relative to the card")

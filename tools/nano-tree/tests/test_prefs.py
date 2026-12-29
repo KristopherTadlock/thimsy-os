@@ -229,7 +229,7 @@ class Prefs(unittest.TestCase):
     def test_theme_keys_are_the_only_card_keys(self):
         """OA-47 and OA-51: only the theme switches and each theme's settings are on the card, in theme.json."""
         theme = sorted(r["ini"] for r in self.rows if r.get("card") == "theme")
-        self.assertEqual(len(theme), 31)
+        self.assertEqual(len(theme), 30)
         self.assertEqual([r["match"] for r in self.rows if r.get("card") not in (None, "theme")], [])
         for r in self.rows:
             if r.get("card"):
