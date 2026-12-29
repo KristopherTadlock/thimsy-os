@@ -733,6 +733,7 @@ void NanoMenu::toggleWifiRadio(bool on, bool scan) {
 }
 
 void NanoMenu::handleWifiScreenUp() {
+    mTouch.stopFling();   // a button press takes over from a fling
     std::lock_guard<std::mutex> lk(mWifiListMutex);
     if (mWifiEntries.empty()) return;
     if (mWifiEntrySelected > 0) mWifiEntrySelected = mWifiEntrySelected - 1;
@@ -740,6 +741,7 @@ void NanoMenu::handleWifiScreenUp() {
 }
 
 void NanoMenu::handleWifiScreenDown() {
+    mTouch.stopFling();
     std::lock_guard<std::mutex> lk(mWifiListMutex);
     if (mWifiEntries.empty()) return;
     if (mWifiEntrySelected + 1 < (int)mWifiEntries.size()) mWifiEntrySelected = mWifiEntrySelected + 1;

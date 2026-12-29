@@ -72,6 +72,7 @@ void NanoAc3::free() {
 }
 
 int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int& outRate) {
+    mGaps.clear();
     if (!mState || !data || len < 7) return 0;
     // A frame carries nothing over to the next but the samples its first block overlaps with.
     const auto dropOverlap = [this] { std::fill_n(a52_samples(mState), kA52Samples, (sample_t)0); };
@@ -89,6 +90,7 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
         if (flen <= 0 || flen > kA52FrameMax) {
             // Not a frame boundary: advance one byte to resync. (Extractor access
             // units are normally frame-aligned, so this rarely triggers.)
+            if (consumed >= silentTo) addGap(out.size(), 1);
             consumed++;
             continue;
         }
@@ -124,6 +126,7 @@ int NanoAc3::decode(const uint8_t* data, int len, std::vector<int16_t>& out, int
         memcpy(frame, buf, (size_t)flen);
         if (flen < mFrameBytes) memset(frame + flen, 0, (size_t)(mFrameBytes - flen));
         mFrameBytes = flen;
+        addFrame(flen);
         consumed += flen;
 
         // Downmix to stereo, normalize level, no bias.

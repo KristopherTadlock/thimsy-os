@@ -6278,6 +6278,7 @@ void NanoMenu::panelAppTick() {
 
 void NanoMenu::releaseSecondarySurfaces() {
     mPanelZonesLive = false;   // its touch zones go with its surfaces
+    mTouchPanel.cancel();      // and a fling cut short: the next panel's list must not run on by itself
     if (mSecondaryEglSurfaces.empty() && mSecondaryWallpaperControls.empty()) return;
     eglMakeCurrent(mDisplay, mSurface, mSurface, mContext);
     for (EGLSurface es : mSecondaryEglSurfaces) eglDestroySurface(mDisplay, es);

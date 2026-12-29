@@ -1,0 +1,48 @@
+# review 766: a game list of the ES-DE home and the finger, in a theme of its own whose list is a vertical carousel
+# over the whole 1280x720 screen, 240 px an entry. A flick and then L2 (the first game) before it has run out: the
+# list stays on the first game, so A starts it. After the game, R2 (the last game), a pull past the end and back down
+# by less than an entry, let go slowly: one game up, not out of the list to the platforms, so A starts the last but one.
+# On a machine too slow for the flick the first half shows nothing; it never fails for that.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.esde.themeset": "touch-list-es-de", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "devices": [{"node": "event0", "name": "Thimsy Gamepad", "keys": ["DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "A", "B", "X", "Y", "L", "R", "L2", "R2", "SELECT", "START", "MODE"], "abs": [{"code": "HAT0X", "min": -1, "max": 1}, {"code": "HAT0Y", "min": -1, "max": 1}]}, {"node": "event1", "name": "Thimsy Touchscreen", "bus": 24, "keys": ["BTN_TOUCH"], "props": [1], "abs": [{"code": "MT_SLOT", "min": 0, "max": 9}, {"code": "MT_POSITION_X", "min": 0, "max": 1279}, {"code": "MT_POSITION_Y", "min": 0, "max": 719}, {"code": "MT_TRACKING_ID", "min": 0, "max": 65535}]}], "files": {"/data/system/nano_esde_themes/touch-list-es-de/capabilities.xml": "<?xml version=\"1.0\"?>\n<themeCapabilities>\n <themeName>Touch list</themeName>\n</themeCapabilities>\n", "/data/system/nano_esde_themes/touch-list-es-de/theme.xml": "<theme>\n <view name=\"system\">\n  <carousel name=\"systems\"><type>vertical</type><pos>0 0</pos><size>1 1</size><maxItemCount>3</maxItemCount><itemSize>0.3 0.2</itemSize></carousel>\n </view>\n <view name=\"gamelist\">\n  <carousel name=\"games\"><type>vertical</type><pos>0 0</pos><size>1 1</size><maxItemCount>3</maxItemCount><itemSize>0.3 0.2</itemSize></carousel>\n </view>\n</theme>\n", "/storage/1234-ABCD/ROMs/snes/Game 01.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 02.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 03.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 04.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 05.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 06.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 07.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 08.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 09.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 10.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 11.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 12.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 13.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 14.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 15.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 16.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 17.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 18.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 19.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 20.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 21.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 22.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 23.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 24.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 25.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 26.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 27.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 28.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 29.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 30.sfc": "not a real ROM\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "A", "note": "the first platform's games"}
+{"wait_ms": 1500}
+{"events": [["ABS", "MT_SLOT", 0], ["ABS", "MT_TRACKING_ID", 1], ["ABS", "MT_POSITION_X", 640], ["ABS", "MT_POSITION_Y", 640], ["KEY", "BTN_TOUCH", 1], ["SYN", "REPORT", 0]], "device": "event1", "note": "a flick up the list"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 480], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 320], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 20}
+{"events": [["ABS", "MT_POSITION_Y", 160], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 10}
+{"events": [["ABS", "MT_TRACKING_ID", -1], ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0]], "device": "event1", "note": "let go: the list runs on"}
+{"wait_ms": 100}
+{"press": "L2", "note": "the first game, and the list stays there"}
+{"press": "L2", "note": "again: a slow machine can read the first one before the lift"}
+{"wait_ms": 1500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Game 01.sfc"}, "within_ms": 15000}
+{"child_exit": {"status": 0, "after_ms": 500}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "R2", "note": "back in the list: its last game"}
+{"wait_ms": 500}
+{"events": [["ABS", "MT_SLOT", 0], ["ABS", "MT_TRACKING_ID", 2], ["ABS", "MT_POSITION_X", 640], ["ABS", "MT_POSITION_Y", 400], ["KEY", "BTN_TOUCH", 1], ["SYN", "REPORT", 0]], "device": "event1", "note": "on the last game"}
+{"wait_ms": 60}
+{"events": [["ABS", "MT_POSITION_Y", 340], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 60}
+{"events": [["ABS", "MT_POSITION_Y", 240], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 60}
+{"events": [["ABS", "MT_POSITION_Y", 120], ["SYN", "REPORT", 0]], "device": "event1", "note": "past the end: nothing moves"}
+{"wait_ms": 60}
+{"events": [["ABS", "MT_POSITION_Y", 260], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 60}
+{"events": [["ABS", "MT_POSITION_Y", 400], ["SYN", "REPORT", 0]], "device": "event1"}
+{"wait_ms": 60}
+{"events": [["ABS", "MT_POSITION_Y", 500], ["SYN", "REPORT", 0]], "device": "event1", "note": "back down, less than an entry below the start"}
+{"wait_ms": 400, "note": "held still: no flick"}
+{"events": [["ABS", "MT_TRACKING_ID", -1], ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0]], "device": "event1", "note": "one game up"}
+{"wait_ms": 1000}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Game 29.sfc"}, "within_ms": 15000}

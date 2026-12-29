@@ -45,6 +45,7 @@ android  tests/e2e/test_nano_patch.py                     # the patch series on 
 android  tests/e2e/test_packing.py                        # super and .pac
 android  tests/e2e/test_setup_sandbox.py                  # setup.sh
 android  tests/unit/test_brave_first_run.py               # mods/brave-first-run.hook
+android  tests/unit/test_aosp_system.py                   # scripts/aosp/system.sh
 android  tests/unit/test_build_sh.py                      # scripts/build.sh
 android  tests/unit/test_check_charger_binary.py          # Android's charger
 android  tests/unit/test_check_charger_rc.py              # init.rc

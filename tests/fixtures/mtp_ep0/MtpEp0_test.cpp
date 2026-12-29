@@ -278,7 +278,7 @@ TEST(MtpEp0, AControlEndpointThatClosesEndsTheSession) {
     EXPECT_FALSE(e.ep0.state().shutdown.load());
     close(e.pair.host);
     e.pair.host = -1;
-    for (int i = 0; i < 400 && !e.ep0.state().shutdown.load(); i++) std::this_thread::sleep_for(milliseconds(5));
+    for (int i = 0; i < 400 && !e.notified.load(); i++) std::this_thread::sleep_for(milliseconds(5));   // told last
     EXPECT_TRUE(e.ep0.state().shutdown.load());
     EXPECT_EQ(e.notified.load(), 1);
     e.ep0.stop();

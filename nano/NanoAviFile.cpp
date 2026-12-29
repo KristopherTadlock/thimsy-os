@@ -507,6 +507,46 @@ NanoAviFile::SoundStart NanoAviFile::soundStart(int track, double sec, int from)
     return s;
 }
 
+double NanoAviFile::soundSec(int i) const {
+    const Sample& s = mSamples[i];
+    for (size_t n = (size_t)i + 1; n < mSamples.size(); n++)
+        if (mSamples[n].track == s.track) return std::max(0.0, mSamples[n].ptsSec - s.ptsSec);
+    return 0.0;
+}
+
+int64_t NanoAviSoundGaps::silenceFor(int64_t bytes, int frameBytes, double guess) {
+    constexpr double kFrame = 1536.0;              // what an AC-3 frame decodes to
+    constexpr int kLongestFrame = 3840;            // in bytes
+    mWaiting += bytes;
+    if (!mInGap && mWaiting < (frameBytes > 0 ? frameBytes : kLongestFrame)) return 0;
+    const double perByte = frameBytes > 0 ? kFrame / frameBytes : guess;
+    const int64_t frames = (int64_t)llround((double)mWaiting * perByte);
+    mInGap = true;
+    mWaiting = 0;
+    return frames;
+}
+
+std::vector<NanoAviSoundGaps::Part> NanoAviSoundGaps::place(const std::vector<android::NanoAc3::Gap>& gaps,
+                                                            size_t samples, int frameBytes, double guess) {
+    std::vector<Part> parts;
+    size_t done = 0;
+    int64_t silence = 0;
+    const auto soundUpTo = [&](size_t to) {
+        if (to <= done) return;
+        parts.push_back({silence, done, to});
+        silence = 0;
+        done = to;
+        begin();
+    };
+    for (const android::NanoAc3::Gap& g : gaps) {
+        soundUpTo(std::min(g.at, samples));
+        silence += silenceFor(g.bytes, frameBytes, guess);
+    }
+    soundUpTo(samples);
+    if (silence > 0) parts.push_back({silence, done, done});
+    return parts;
+}
+
 NanoAviFile::Place NanoAviFile::seekPlace(double sec, int track, const std::atomic<bool>* cancel) {
     Place at;
     int before = -1;                                                   // the last picture that comes too early

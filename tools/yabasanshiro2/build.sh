@@ -64,7 +64,7 @@ mkdir -p "$WORK" "$OUT"
 name="YabaSanshiro2-$YABA_VERSION-thimsy$THIMSY_BUILD"
 
 patches=()
-while read -r file _; do
+while read -r file _ || [[ -n "$file" ]]; do
   [[ -z "$file" || "$file" == \#* ]] && continue
   # A series entry names a patch or script in this folder, never a path out
   # of it (a .sh entry is run, so a traversal would run another file).

@@ -86,7 +86,7 @@ void TouchZones::down(float x, float y, int64_t ms) {
     mFling = false;
     mFired = false;
     mDown = true; mMoved = false; mHeld = false; mDownMs = ms; mAxis = 0; mScrolling = false; mSteps = 0;
-    mRefused = false;
+    mRefused = 0;
     mX0 = mX = x; mY0 = mY = y;
     mLastPos = 0.0f; mVel = 0.0f; mLastMs = ms;
     mHasPress = mHasSwipe = false;
@@ -136,7 +136,7 @@ void TouchZones::stepTo(const Zone& z, float pos) {
     if (z.single) want = std::max(-1, std::min(1, want));
     while (mSteps != want) {
         const int dir = want > mSteps ? 1 : -1;
-        if (!z.step(dir)) { mRefused = true; return; }
+        if (!z.step(dir)) { mRefused = dir; return; }
         mSteps += dir;
     }
 }
@@ -189,9 +189,9 @@ void TouchZones::up(int64_t ms) {
         // Shorter than one entry: a list that can move that way takes one step; content that cannot
         // (a list pulled past its first entry, say) makes the drag a swipe.
         const float dist = fabsf(pos);
-        if (!mRefused) {
+        const int dir = pos > 0.0f ? -1 : 1;
+        if (mRefused != dir) {   // not refused yet, or refused the other way before the finger came back
             if (dist < mSwipeMin) return;
-            const int dir = pos > 0.0f ? -1 : 1;
             if (z.step && z.step(dir)) return;
         }
     }

@@ -58,7 +58,7 @@ JOEY64_ROMS=n64
 # Gives Joey64 a folder ("primary" or a card's id, then the path in it) as if picked in Android's folder
 # picker: NanoNetBridge's uri_grant, sent as Nano's sdUriGrant sends it (as hakux_uri_grant does).
 joey64_uri_grant() {
-    local i n arg cmdarg token file=
+    local i n next arg cmdarg token file=
     arg="$JOEY64_PKG|$1|$2"
     cmdarg=$arg
     for i in $(seq 1 30); do
@@ -67,7 +67,7 @@ joey64_uri_grant() {
     done
     setprop sys.gammaos.nano.uri_grant ""
     for n in 1 2; do   # a Wi-Fi command Nano sends meanwhile replaces it unread
-        # The command property holds 91 characters and "<sequence>|uri_grant|" takes 25 of them. A card named by
+        # The command property holds 91 characters and "<sequence>|uri_grant|" takes up to 25 of them. A card named by
         # a 36-character UUID (the Cube's) makes the argument longer: it goes in a file system_server reads
         # (NanoUriGrant.argFile) and the command names it, "<package>|@<digits>", as Nano's sdUriCommand does.
         if [ $((${#arg} + 25)) -ge 92 ]; then
@@ -76,7 +76,11 @@ joey64_uri_grant() {
             printf '%s' "$arg" >"$file" && chmod 644 "$file" || break
             cmdarg="$JOEY64_PKG|@$token"
         fi
-        setprop sys.gammaos.nano.net_cmd "$(date +%s)$$$n|uri_grant|$cmdarg"
+        # The number after the last command's: the bridge drops what is not above it, and Nano, which counts
+        # in milliseconds since the boot, comes next. expr, since the shell's own sums may have 32 bits.
+        next=$(getprop sys.gammaos.nano.net_cmd)
+        next=$(expr "${next%%|*}" + 1 2>/dev/null) || next=1
+        setprop sys.gammaos.nano.net_cmd "$next|uri_grant|$cmdarg"
         for i in $(seq 1 50); do
             case "$(getprop sys.gammaos.nano.uri_grant)" in
                 "ok|$JOEY64_PKG") [ -n "$file" ] && rm -f "$file"; return 0 ;;
