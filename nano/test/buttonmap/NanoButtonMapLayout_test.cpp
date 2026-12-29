@@ -1574,3 +1574,28 @@ TEST(ButtonMapLayout, TextsWaitForTheFontsNanoReads) {
     EXPECT_TRUE(lent.fonts->take(1000).redraw);
     EXPECT_TRUE(picture(s, lent) == whole);
 }
+
+// Files that are in memory are not read again: the panel is the same with paths that lead nowhere.
+TEST(ButtonMapLayout, FontsThatAreInMemory) {
+    ASSERT_FALSE(assets().fallbackFonts.empty()) << "no Hebrew font";
+    Assets held = assets();
+    nanofont::FileReader reader;
+    const auto move = [&](std::string* path, const char* to) {
+        auto bytes = std::make_shared<std::vector<uint8_t>>();
+        ASSERT_TRUE(nanofont::readAll(reader, *path, 32 * 1024 * 1024, bytes.get()));
+        *path = to;
+        held.held.emplace_back(*path, std::move(bytes));
+    };
+    move(&held.fontPath, "/nowhere/latin.ttf");
+    move(&held.fallbackFonts[0], "/nowhere/hebrew.ttf");
+    Scene s = scenes().at(0).second;
+    s.subtitle = "Zelda \xD7\xA9\xD7\x9C\xD7\x95\xD7\x9D";
+    const auto picture = [&](const Assets& a) {
+        Layout L;
+        std::vector<uint8_t> rgba;
+        EXPECT_TRUE(layout(s, a, 720, 720, &L));
+        EXPECT_TRUE(render(s, a, L, 0.0f, &rgba));
+        return rgba;
+    };
+    EXPECT_TRUE(picture(held) == picture(assets()));
+}

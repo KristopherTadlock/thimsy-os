@@ -25,6 +25,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "NanoButtonMap.h"
@@ -130,6 +131,8 @@ struct Assets {
     // Nano's own fonts, those of them that are read in the background, and the time for them; may be null.
     std::shared_ptr<nanofont::FontSet> fonts;
     int64_t nowMs = 0;
+    // Font files that are in memory already, by their path: those need not be read again.
+    std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>> held;
     std::string artDir;                // controllers.json and svg/
     const bmap::Catalog* catalog = nullptr;
 };

@@ -13,8 +13,8 @@
 
 #include "NanoMenu.h"
 #include "NanoEsdeTheme.h"
-#include "NanoFontReader.h"
 #include "NanoFontScripts.h"
+#include "NanoThemeFonts.h"
 #include "NanoEsdeFiles.h"     // folderHolds, FolderNames
 #include "NanoEsdeThemeFallback.h"   // OA-37: a chosen set that is not installed
 #include "NanoEsdeSystemName.h"
@@ -386,10 +386,8 @@ struct NanoMenu::EsdeThemeBuilder {
     uint64_t floor = 1;
     bool stop = false;
     std::vector<std::thread> threads;
-    // The font files the themes write with, by their path, for esdeFontFace on the render thread. nullptr: being
-    // read, not read, or taken.
-    using FontBytes = std::shared_ptr<const std::vector<uint8_t>>;
-    std::map<std::string, FontBytes> fonts;
+    nanofont::ThemeFonts fonts;   // the files the themes write with, for esdeFontFace on the render thread
+    std::atomic<bool> readDefaultFont{false};   // ES-DE's own typeface too: the menu came up in another home
 
     ~EsdeThemeBuilder() {
         {
@@ -398,6 +396,7 @@ struct NanoMenu::EsdeThemeBuilder {
             queue.clear();
             for (auto& j : running) j.cancel->store(true, std::memory_order_relaxed);
         }
+        fonts.stop();
         cv.notify_all();
         for (auto& t : threads) if (t.joinable()) t.join();
     }
@@ -432,34 +431,16 @@ struct NanoMenu::EsdeThemeBuilder {
         done.clear();
         for (auto& j : running) j.cancel->store(true, std::memory_order_relaxed);
     }
-    // With the theme, so that the render thread finds them in memory: each file once until forgetFonts.
+    // With the theme, so that the render thread finds them in memory.
     void readFonts(const nanoesde::Theme& doc) {
-        std::set<std::string> paths = {NanoMenu::esdeDefaultFontPath()};
+        std::set<std::string> paths;
+        if (readDefaultFont.load(std::memory_order_relaxed)) paths.insert(NanoMenu::esdeDefaultFontPath());
         for (const char* v : {"system", "gamelist"})
             if (const nanoesde::View* view = doc.view(v))
                 for (const auto& [name, e] : view->elements)
                     if (!e.getPath("fontPath").empty()) paths.insert(e.getPath("fontPath"));
         nanofont::FileReader reader;
-        for (const std::string& path : paths) {
-            {
-                std::lock_guard<std::mutex> lk(mu);
-                if (stop || !fonts.emplace(path, nullptr).second) continue;
-            }
-            auto bytes = std::make_shared<std::vector<uint8_t>>();
-            if (!nanofont::readAll(reader, path, 32 * 1024 * 1024, bytes.get())) continue;
-            std::lock_guard<std::mutex> lk(mu);
-            const auto it = fonts.find(path);
-            if (it != fonts.end()) it->second = std::move(bytes);
-        }
-    }
-    FontBytes takeFont(const std::string& path) {
-        std::lock_guard<std::mutex> lk(mu);
-        const auto it = fonts.find(path);
-        return it == fonts.end() ? nullptr : std::move(it->second);
-    }
-    void forgetFonts() {
-        std::lock_guard<std::mutex> lk(mu);
-        fonts.clear();
+        fonts.read(reader, paths);
     }
     // The build of k: one already finished or under way (prebuilt), else a new one. Waits for it.
     std::unique_ptr<nanoesde::Theme> obtain(const EsdeBuildKey& k, bool* prebuilt, int64_t* buildMs) {
@@ -553,11 +534,11 @@ struct NanoMenu::EsdeThemeBuilder {
     }
 };
 
-std::shared_ptr<const std::vector<uint8_t>> NanoMenu::esdeTakeFont(const std::string& path) {
-    return mEsdeBuilder ? mEsdeBuilder->takeFont(path) : nullptr;
+bool NanoMenu::esdeTakeFont(const std::string& path, FontBytes* bytes) {
+    return mEsdeBuilder && mEsdeBuilder->fonts.take(path, bytes);
 }
 void NanoMenu::esdeForgetFonts() {
-    if (mEsdeBuilder) mEsdeBuilder->forgetFonts();
+    if (mEsdeBuilder) mEsdeBuilder->fonts.forget();
 }
 
 // Startup (readyToRun, before EGL): start the builds the last boot used, if the persisted theme
@@ -633,6 +614,7 @@ void NanoMenu::esdePrebuildStart() {
 bool NanoMenu::esdeBuildTheme(const EsdeBuildKey& k, const char* why) {
     if (!mEsdeBuilder) mEsdeBuilder = std::make_shared<EsdeThemeBuilder>();
     if (!mEsdePrebuildOpen) mEsdeBuilder->invalidate();   // nothing built before this request is used
+    mEsdeBuilder->readDefaultFont = mEsdeDefaultFace >= 0 && !mFtFaces[mEsdeDefaultFace];
     const int64_t t0 = (int64_t)uptimeMillis();
     bool prebuilt = false;
     int64_t buildMs = 0;

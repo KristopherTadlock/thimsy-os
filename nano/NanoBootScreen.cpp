@@ -23,6 +23,7 @@
 
 #include "NanoMenu.h"
 #include "NanoCjkFace.h"
+#include "NanoFontSet.h"
 #include "NanoI18n.h"
 #include "NanoMenuStrings.h"
 #include "NanoOsk.h"
@@ -40,6 +41,31 @@ namespace android {
 static const char* const kBootLogo = "nano_xmb/boot/logo.svg";
 static const char* const kBootFont = "/system/fonts/Roboto-Regular.ttf";
 static constexpr int kBootScreenSettleFrames = 8;   // frames the ES-DE home draws under it before it goes
+
+// Nano's fonts for the status line. A Japanese one would else map the whole CJK file, 19 MB, into memory that is
+// locked: on this thread, and once for each line.
+struct NanoMenu::BootLender : nanoboot::FontLender {
+    using Set = nanofont::FontSet;
+    static constexpr uint64_t kAwaited = 1ull << 62;   // FontSet's keys for these letters, apart from the menu's
+    explicit BootLender(Set* s) : set(s), now((int64_t)uptimeMillis()) {}
+    Set* const set;
+    const int64_t now;
+
+    Lent wait(int font, uint32_t cp) {
+        if (!set->wait(font, kAwaited | cp, cp, now)) return Lent::No;
+        return set->held(kAwaited | cp, now) ? Lent::Waits : Lent::Gap;
+    }
+    Lent borrow(const std::string& path, uint32_t cp, FT_FaceRec_** face) override {
+        const int font = set->find(path);
+        if (font < 0 || set->has(font, cp) == Set::Has::No) return Lent::No;
+        *face = set->face(font);
+        if (!*face) return wait(font, cp);
+        set->use(font, now);
+        return Lent::Here;
+    }
+    Lent missing(const std::string& path, uint32_t cp) override { return wait(set->find(path), cp); }
+    void drawn(uint32_t cp) override { set->drawn(kAwaited | cp); }
+};
 
 static nanoboot::Art bootArt() {
     nanoboot::Art art;
@@ -135,7 +161,9 @@ void NanoMenu::renderBootScreen() {
     if (!mBootScreenActive) return;
     if (mBootScreenFrames == 0) {
         std::vector<uint8_t> px;
-        if (!nanoboot::renderBase(bootArt(), mWidth, mHeight, &px)) {
+        nanoboot::Art art = bootArt();
+        art.fontBytes = fontFileInMemory(art.fontPath);
+        if (!nanoboot::renderBase(art, mWidth, mHeight, &px)) {
             ALOGW("bootscreen: the logo or font could not be read");
             bootScreenClose();
             return;
@@ -163,11 +191,18 @@ void NanoMenu::renderBootScreen() {
     }
 
     const std::string status = bootScreenStatus();
-    if (status != mBootScreenStatus) {
+    if (status != mBootScreenStatus || (mBootScreenUnfinished && mBootScreenFontNews != mFontNews)) {
         if (mBootScreenStatusTex) glDeleteTextures(1, &mBootScreenStatusTex);
         mBootScreenStatusTex = 0;
         mBootScreenStatus = status;
-        const nanoboot::Line line = nanoboot::renderStatus(bootArt(), mWidth, mHeight, nanoBidiVisual(status));
+        nanoboot::Art art = bootArt();
+        art.fontBytes = fontFileInMemory(art.fontPath);
+        std::unique_ptr<BootLender> lender;
+        if (mFonts) lender = std::make_unique<BootLender>(mFonts.get());
+        art.lender = lender.get();
+        const nanoboot::Line line = nanoboot::renderStatus(art, mWidth, mHeight, nanoBidiVisual(status));
+        mBootScreenUnfinished = line.unfinished;
+        mBootScreenFontNews = mFontNews;
         if (!line.rgba.empty()) {
             mBootScreenStatusTex = bootUpload(line.rgba.data(), line.w, line.h);
             mBootScreenStatusRect[0] = line.x; mBootScreenStatusRect[1] = line.y;

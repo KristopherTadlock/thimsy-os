@@ -57,6 +57,7 @@
 #include "NanoCjkFace.h"
 #include "NanoDeviceKeys.h"
 #include "NanoDolphinWii.h"
+#include "NanoFontReader.h"
 #include "NanoHotkeys.h"
 #include "NanoI18n.h"
 #include "NanoMenuStrings.h"
@@ -488,7 +489,9 @@ static void bmapLoadAssets(NanoBmapUi* ui) {
     for (const char* f : {"/system/fonts/Roboto-Regular.ttf", "/system/fonts/DroidSans.ttf", "/system/fonts/NotoSansCJK-Regular.ttc",
                           "/system/fonts/NotoNaskhArabic-Regular.ttf", "/system/fonts/NotoSansThai-Regular.ttf",
                           "/system/fonts/NotoSansHebrew-Regular.ttf"}) {
-        if (ui->assets.fontPath != f && access(f, R_OK) == 0) ui->assets.fallbackFonts.push_back(f);
+        if (ui->assets.fontPath == f || access(f, R_OK) != 0) continue;
+        std::vector<std::string>& more = ui->assets.fallbackFonts;
+        if (more.empty() || !nanofont::sameFile(more[0], f)) more.push_back(f);   // DroidSans is a link to Roboto
     }
     ui->catLoaded = true;
 }
@@ -574,6 +577,7 @@ void NanoMenu::bmapOpenOverApp(const bmap::DeviceId* rowDev) {
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
     ui->assets.fonts = mFonts;
+    ui->assets.held = mFontFiles;
     const auto profiles = nanohotkeys::loadProfiles();
     const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in = overAppInputs(mOverlayPausedPkg, places, &NanoMenu::rawStoragePath);
@@ -749,6 +753,7 @@ bool NanoMenu::bmapOpenHere(int fd, const bmap::DeviceId& dev, bool notAnbernic,
     if (overGame && overlayGate(nanogate::Chord::ButtonMap) != nanogate::Verdict::Open) return true;
     bmapLoadAssets(ui);
     ui->assets.fonts = mFonts;
+    ui->assets.held = mFontFiles;
     const auto profiles = nanohotkeys::loadProfiles();
     const BmapPlaces places = bmapPlaces(&NanoMenu::retroarchConfigFile);
     bmap::ContextInputs in;
@@ -846,6 +851,7 @@ void NanoMenu::bmapOpenGameLabels(int sysIdx, const std::string& romPath) {
     NanoBmapUi* ui = mBmap.get();
     bmapLoadAssets(ui);
     ui->assets.fonts = mFonts;
+    ui->assets.held = mFontFiles;
     bmap::MenuFocus f;
     const XmbSystem& sys = mXmbSystems[sysIdx];
     f.item = bmap::MenuFocus::kGame;

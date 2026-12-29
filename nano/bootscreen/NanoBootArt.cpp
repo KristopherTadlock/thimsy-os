@@ -81,10 +81,16 @@ struct Font {
         bool tried;
     };
     std::vector<Fallback> fallbacks;
-    explicit Font(const std::string& path, const std::vector<std::string>& more = {}, int cjkFace = 0) {
+    FontLender* lender = nullptr;
+    // status: with the fonts for the status line's languages.
+    Font(const Art& art, bool status) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
-        if (FT_New_Face(lib, path.c_str(), 0, &face) != 0) face = nullptr;
-        for (const auto& m : more) fallbacks.push_back({m, android::nanocjk::faceIn(m, cjkFace), nullptr, false});
+        if ((art.fontBytes ? FT_New_Memory_Face(lib, art.fontBytes->data(), (FT_Long)art.fontBytes->size(), 0, &face)
+                           : FT_New_Face(lib, art.fontPath.c_str(), 0, &face)) != 0)
+            face = nullptr;
+        if (!status) return;
+        lender = art.lender;
+        for (const auto& m : art.fallbackFonts) fallbacks.push_back({m, android::nanocjk::faceIn(m, art.cjkFace), nullptr, false});
     }
     // nullptr: it does not open.
     FT_Face open(Fallback& f, float px) {
@@ -121,6 +127,7 @@ struct Glyphs {
     struct G { int x, y, w, h; std::vector<uint8_t> a; };   // left/top offsets from the pen at the baseline
     std::vector<G> g;
     int left = 0, right = 0, top = 0, bottom = 0;   // the line's ink, relative to its origin
+    bool waits = false, gaps = false;               // letters that are being read: to be waited for, or not
 };
 
 Glyphs shape(Font& font, const std::string& text, float px) {
@@ -142,7 +149,24 @@ Glyphs shape(Font& font, const std::string& text, float px) {
         i += n;
         FT_Face face = font.face;
         FT_UInt gi = FT_Get_Char_Index(face, cp);
-        for (size_t f = 0; !gi && f < font.fallbacks.size(); f++) {
+        const std::string* lentBy = nullptr;
+        FontLender::Lent lent = FontLender::Lent::No;
+        for (size_t f = 0; font.lender && !gi && lent == FontLender::Lent::No && f < font.fallbacks.size(); f++) {
+            FT_Face other = nullptr;
+            lent = font.lender->borrow(font.fallbacks[f].path, cp, &other);
+            if (lent != FontLender::Lent::Here) continue;
+            lentBy = &font.fallbacks[f].path;
+            face = other;
+            gi = FT_Get_Char_Index(face, cp);
+            FT_Set_Char_Size(face, 0, (FT_F26Dot6)lroundf(px * 64.0f), 72, 72);
+        }
+        const auto space = [&] {   // its place, as wide as such letters are
+            (lent == FontLender::Lent::Waits ? out.waits : out.gaps) = true;
+            pen += lroundf(px * (cp >= 0x1100 ? 64.0f : 32.0f));
+            prev = 0;
+        };
+        if (lent == FontLender::Lent::Waits || lent == FontLender::Lent::Gap) { space(); continue; }
+        for (size_t f = 0; !font.lender && !gi && f < font.fallbacks.size(); f++) {
             const FT_Face other = font.open(font.fallbacks[f], px);
             const FT_UInt g2 = other ? FT_Get_Char_Index(other, cp) : 0;
             if (g2) { face = other; gi = g2; }
@@ -158,7 +182,11 @@ Glyphs shape(Font& font, const std::string& text, float px) {
         const bool drawn = FT_Load_Glyph(face, gi, FT_LOAD_DEFAULT | FT_LOAD_NO_HINTING) == 0
                            && FT_Render_Glyph(face->glyph, FT_RENDER_MODE_NORMAL) == 0;
         FT_Set_Transform(face, nullptr, nullptr);
-        if (!drawn) continue;
+        if (!drawn) {
+            if (lentBy && (lent = font.lender->missing(*lentBy, cp)) != FontLender::Lent::No) space();
+            continue;
+        }
+        if (lentBy) font.lender->drawn(cp);
         const FT_GlyphSlot s = face->glyph;
         // One byte a pixel, or nothing: a font of bitmaps has rows of another size.
         if (s->bitmap.pixel_mode != FT_PIXEL_MODE_GRAY || s->bitmap.pitch < (int)s->bitmap.width) continue;
@@ -250,7 +278,7 @@ bool renderBase(const Art& art, int w, int h, std::vector<uint8_t>* rgba) {
         for (int k = 0; k < 3; k++) (*rgba)[i + k] = (uint8_t)((logo[i + k] * a + (*rgba)[i + k] * (255 - a) + 127) / 255);
     }
 
-    Font font(art.fontPath);
+    Font font(art, false);
     if (!font.face) return false;
     font.weight(kTitleWeight);
     blit(shape(font, art.title, L.titlePx), w / 2, L.titleBase, w, h, rgba);
@@ -261,10 +289,12 @@ Line renderStatus(const Art& art, int w, int h, const std::string& text) {
     Line out;
     Layout L;
     if (text.empty() || !layout(art, w, h, &L)) return out;
-    Font font(art.fontPath, art.fallbackFonts, art.cjkFace);
+    Font font(art, true);
     if (!font.face) return out;
     font.weight(400.0f);
     const Glyphs t = shape(font, text, L.statusPx);
+    out.unfinished = t.waits || t.gaps;
+    if (t.waits) return out;
     if (t.right <= t.left || t.bottom <= t.top) return out;
     out.w = t.right - t.left;
     out.h = t.bottom - t.top;

@@ -110,6 +110,12 @@ inline bool readAll(FontReader& reader, const std::string& path, uint32_t atMost
     return reader.read(path, 0, out->data(), (uint32_t)n);
 }
 
+// Two names of one file, as /system/fonts/DroidSans.ttf is one of Roboto's.
+inline bool sameFile(const std::string& a, const std::string& b) {
+    struct stat x = {}, y = {};
+    return stat(a.c_str(), &x) == 0 && stat(b.c_str(), &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+}
+
 // The index beside the pack in `dir`, or nullptr: without one the fonts are read by themselves.
 inline std::shared_ptr<const FontIndex> readIndex(FontReader& reader, const std::string& dir, std::string* why = nullptr) {
     std::vector<uint8_t> bytes;

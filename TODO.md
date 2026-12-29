@@ -276,7 +276,7 @@ This list holds features to build. The Linux branch's device checks, build check
 
 ## The fonts, read when a text needs them (CU-FONTS, docs/linux/DECISIONS.md FONTS-1 to 16; branch fonts-when-needed): host-tested, on no device
 
-- [ ] ARC-D and an Android device, the menu in English, before and after: `VmLck`, `RssAnon` and `RssFile` of Nano in `/proc/<pid>/status`, and of the overlay (Android) and of the CPU Quick Menu. Expected about 35 MB less in English and 31 with a list of Japanese names on the screen, for Nano; `VmLck` most of all.
+- [ ] ARC-D and an Android device, the menu in English, before and after: `VmLck`, `RssAnon` and `RssFile` of Nano in `/proc/<pid>/status`, and of the overlay (Android) and of the CPU Quick Menu. Expected for Nano about 35 MB less in English and 31 with a list of Japanese names on the screen on Linux, 27 and 23 on Android; `VmLck` most of all.
 - [ ] Time from the start to the menu's first picture against the image before, in English and in Japanese (at most 0.25 s of waiting, nano.log).
 - [ ] English menu, a system with Japanese names: the names come whole, never letter by letter; the list does not move when they come; scrolling fast through a long one stays smooth and buttons answer at once. The same with Korean, Chinese, Arabic, Thai, Hebrew and emoji names, in each home.
 - [ ] ARC-D with a slow card (an old one, or during a big copy to it): the names are missing at first, the rest of the menu works, nothing crashes; no name stays empty.
@@ -284,6 +284,8 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] The home standing still after all letters came: no pictures drawn (its idle power as before).
 - [ ] Latin letters, icons and the DSi and ES-DE homes' texts look as in the image before, compared on screenshots.
 - [ ] The Button Map in Japanese, the boot screen's status line in Japanese, the CPU Quick Menu in Japanese and Chinese with a game whose name has a rare character.
+- [ ] Android: a cold start in Japanese shows the boot screen's status line within a second and moves on as fast as in English.
+- [ ] ES-DE, a theme with fonts of its own on the card: right from the first picture, at a cold start and after another theme is chosen.
 - [ ] An Android build whose export has no `nano-fontpack`: the same menu, its letters out of the fonts themselves.
 
 ## Nano's own work before its first picture (CU-BOOT-1S-NANO, branch boot-r1-nano): written and host-tested, on no device

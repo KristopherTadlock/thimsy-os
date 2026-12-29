@@ -268,6 +268,7 @@ struct Font {
     struct One {
         std::string path;
         int number = 0;        // the face in a collection
+        const std::vector<uint8_t>* held = nullptr;   // the file, where the caller has it (Assets::held)
         int inSet = -1;        // lent: its number in the set
         FT_Face face = nullptr;
         bool tried = false;
@@ -282,8 +283,15 @@ struct Font {
 
     explicit Font(const Assets& as) : set(as.fonts.get()), nowMs(as.nowMs) {
         if (FT_Init_FreeType(&lib) != 0) { lib = nullptr; return; }
-        fonts.push_back({as.fontPath});
-        for (const auto& m : as.fallbackFonts) fonts.push_back({m, nanocjk::faceIn(m, as.cjkFace), set ? set->find(m) : -1});
+        const auto add = [&](const std::string& path, int number, int inSet) {
+            One o{path, number};
+            o.inSet = inSet;
+            for (const auto& [name, bytes] : as.held)
+                if (name == path) o.held = bytes.get();
+            fonts.push_back(std::move(o));
+        };
+        add(as.fontPath, 0, -1);
+        for (const auto& m : as.fallbackFonts) add(m, nanocjk::faceIn(m, as.cjkFace), set ? set->find(m) : -1);
         for (One& o : fonts)
             if (o.inSet < 0 && open(&o)) { base = &o; break; }   // a theme's font that does not read leaves the others
     }
@@ -305,7 +313,10 @@ struct Font {
             if (o->face) set->use(o->inSet, nowMs);
         } else if (!o->tried) {
             o->tried = true;
-            if (!nanocjk::openFace(o->number, [&](int i) { return FT_New_Face(lib, o->path.c_str(), i, &o->face) == 0; }))
+            if (!nanocjk::openFace(o->number, [&](int i) {
+                    return (o->held ? FT_New_Memory_Face(lib, o->held->data(), (FT_Long)o->held->size(), i, &o->face)
+                                    : FT_New_Face(lib, o->path.c_str(), i, &o->face)) == 0;
+                }))
                 o->face = nullptr;
             else if (!FT_IS_SCALABLE(o->face)) {
                 FT_Done_Face(o->face);

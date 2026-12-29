@@ -517,6 +517,7 @@ struct MenuFonts {
     std::vector<std::shared_ptr<const std::vector<uint8_t>>> bytes;   // the files of those that are open
     std::vector<int> inSet;                                        // the font's number in the set, or -1
     std::vector<char> pictures;                                    // an emoji font
+    std::vector<std::pair<std::string, std::shared_ptr<const std::vector<uint8_t>>>> files;   // bytes, by their path
     std::shared_ptr<nanofont::FontSet> set;
     int cjk = -1, nds = -1, esdeDefault = -1;
 };
@@ -4772,11 +4773,6 @@ static std::shared_ptr<const std::vector<uint8_t>> openFontFile(FT_Library lib, 
     return bytes;
 }
 
-static bool sameFile(const char* a, const char* b) {
-    struct stat x = {}, y = {};
-    return stat(a, &x) == 0 && stat(b, &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
-}
-
 // Nano's fonts in their fixed order: a letter comes from the first one that has it, and the renderer addresses
 // some of them by their place. Open here, whole in Nano's memory, are only those that nearly every text of this
 // home needs: the Latin ones, and the theme's own. The others are the FontSet's, which reads what a text needs of
@@ -4799,6 +4795,7 @@ static void openFontFaces(MenuFonts* fonts, size_t maxFaces) {
         auto bytes = openFontFile(fonts->lib, path, &face);
         if (!bytes || fonts->faces.size() >= maxFaces) return -1;
         ALOGD("NanoMenu: loaded font: %s", path);
+        fonts->files.emplace_back(path, bytes);
         return put(face, std::move(bytes), -1, !FT_IS_SCALABLE(face));
     };
     // Theme override: a theme can replace the primary (Latin/UI) typeface by
@@ -4831,11 +4828,11 @@ static void openFontFaces(MenuFonts* fonts, size_t maxFaces) {
     setup.wake = [] { FrameFlag::wake(); };
     setup.nowMs = [] { return (int64_t)uptimeMillis(); };
     fonts->set = std::make_shared<nanofont::FontSet>(std::move(setup));
-    const auto addLater = [&](const char* path, Script script, int face = 0) {
+    const auto addLater = [&](const std::string& path, Script script, int face = 0) {
         if (fonts->faces.size() >= maxFaces) return -1;
         const int inSet = fonts->set->add(path, script, face);
         if (inSet < 0) {
-            ALOGW("NanoMenu: no font: %s", path);
+            ALOGW("NanoMenu: no font: %s", path.c_str());
             return -1;
         }
         return put(nullptr, nullptr, inSet, script == Script::Emoji);
@@ -4860,9 +4857,10 @@ static void openFontFaces(MenuFonts* fonts, size_t maxFaces) {
     };
     for (const auto& f : fontPaths) {
         if (f.script != Script::Other) {
-            const int slot = addLater(f.path, f.script, f.script == Script::Cjk ? nanocjk::menuFaceFor(language) : 0);
+            const int slot = addLater(f.path, f.script,
+                                      f.script == Script::Cjk ? nanocjk::menuFaceFor(language) : 0);
             if (f.script == Script::Cjk) fonts->cjk = slot;
-        } else if (!sameFile(f.path, fontPaths[0].path) || f.path == fontPaths[0].path) {   // DroidSans is a link to Roboto
+        } else if (!nanofont::sameFile(f.path, fontPaths[0].path) || f.path == fontPaths[0].path) {   // DroidSans is a link to Roboto
             if (openNow(f.path) < 0) ALOGW("NanoMenu: failed to load font: %s", f.path);
         }
     }
@@ -4929,6 +4927,7 @@ void NanoMenu::initFonts() {
         mFtFont[i] = fonts.inSet[i];
         mFtPictures[i] = fonts.pictures[i] != 0;
     }
+    mFontFiles = std::move(fonts.files);
     mFonts = std::move(fonts.set);
     mNdsFontIdx = mNdsNumIdx = fonts.nds;
     mEsdeDefaultFace = fonts.esdeDefault;
@@ -5071,6 +5070,12 @@ void NanoMenu::fontsTick() {
     mPspBottomCacheValid = false;
 }
 
+NanoMenu::FontBytes NanoMenu::fontFileInMemory(const std::string& path) const {
+    for (const auto& [name, bytes] : mFontFiles)
+        if (name == path) return bytes;
+    return nullptr;
+}
+
 void NanoMenu::foreseeText(uint32_t scripts) {
     if (mFonts) mFonts->foresee(scripts);
 }
@@ -5097,9 +5102,9 @@ int NanoMenu::esdeFontFace(const std::string& path) {
     if (mFtLib && idx < MAX_FT_FACES) {
         const std::string file = path.empty() ? esdeDefaultFontPath() : path;
         FT_Face face = nullptr;
-        FontBytes bytes = esdeTakeFont(file);
-        if (!bytes || FT_New_Memory_Face(mFtLib, bytes->data(), (FT_Long)bytes->size(), 0, &face) != 0)
-            bytes = openFontFile(mFtLib, file, &face);
+        FontBytes bytes;
+        if (!esdeTakeFont(file, &bytes)) bytes = openFontFile(mFtLib, file, &face);
+        else if (bytes && FT_New_Memory_Face(mFtLib, bytes->data(), (FT_Long)bytes->size(), 0, &face) != 0) bytes.reset();
         if (bytes) {
             mFtFaces[idx] = face;
             mFtBytes[idx] = std::move(bytes);
@@ -5118,6 +5123,7 @@ int NanoMenu::esdeFontFace(const std::string& path) {
 // next theme's faces get the same numbers. Render thread, between two themes (ensureEsdeTheme).
 void NanoMenu::esdeFreeFonts() {
     mEsdeFontFaces.clear();   // the paths that failed too
+    if (mEsdeDocSerial != 0) esdeForgetFonts();   // before the first theme: they have been read ahead for it
     if (mFtNumFaces <= mFtOwnFaces) return;
     while (mFtNumFaces > mFtOwnFaces) {
         mFtNumFaces--;
@@ -5125,7 +5131,6 @@ void NanoMenu::esdeFreeFonts() {
         mFtFaces[mFtNumFaces] = nullptr;
         mFtBytes[mFtNumFaces].reset();
     }
-    esdeForgetFonts();
     resetGlyphAtlas();
 }
 

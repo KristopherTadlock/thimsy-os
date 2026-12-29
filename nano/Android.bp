@@ -861,6 +861,8 @@ cc_test_host {
         "NanoFontSet.cpp",
         "NanoFontStream.cpp",
         "NanoFontWorker.cpp",
+        "bootscreen/NanoBootArt.cpp",
+        "test/unit/nano_test_svgimpl.cpp",
         "NanoSdAdopt.cpp",
         "NanoPrompt.cpp",
         "NanoCpuRaster.cpp",    // the CPU Quick Menu's drawing (NanoCpuRaster_test)
@@ -886,7 +888,7 @@ cc_test_host {
     ],
     static_libs: [
         "libtinyxml2",
-        "libft2.nodep",   // NanoRescueText.cpp, NanoFontStream.cpp
+        "libft2.nodep",   // NanoRescueText.cpp, NanoFontStream.cpp, NanoBootArt.cpp
     ],
     shared_libs: [
         "libbase",

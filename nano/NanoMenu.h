@@ -3272,8 +3272,9 @@ private:
     std::map<std::string, int> mEsdeFontFaces;   // absolute .ttf path -> mFtFaces index (or -1)
     int esdeFontFace(const std::string& path);   // load-on-demand, returns the face index or -1
     void esdeFreeFonts();                        // a theme is (re)loaded: the last one's faces go
-    // A theme's font file, read by the thread that built the theme; nullptr: it did not, or it was taken.
-    std::shared_ptr<const std::vector<uint8_t>> esdeTakeFont(const std::string& path);
+    // A theme's font file, read by the thread that built the theme. false: it did not know of it. *bytes nullptr:
+    // it could not read it (NanoThemeFonts.h).
+    bool esdeTakeFont(const std::string& path, std::shared_ptr<const std::vector<uint8_t>>* bytes);
     void esdeForgetFonts();                      // the files may be others by the next theme
     // DSi "4x" SVG-rasterised sprites (the real firmware assets, redrawn as vectors):
     // cell_00 selection frame (transparent centre) + the white pillow tile. Loaded lazily.
@@ -3375,6 +3376,9 @@ private:
     GLuint  mBootScreenBaseTex = 0, mBootScreenStatusTex = 0;
     int     mBootScreenStatusRect[4] = {0, 0, 0, 0};
     std::string mBootScreenStatus;
+    struct BootLender;
+    bool    mBootScreenUnfinished = false;   // a letter of the status is not here yet
+    uint32_t mBootScreenFontNews = 0;      // mFontNews when it was last drawn
     bool    mBootScreenHolding = false;   // this frame it only waits for the startup sound: no home under it
     void bootScreenArm();
     void bootScreenFrameStart();
@@ -7865,6 +7869,9 @@ private:
     FT_Library mFtLib;
     FT_Face mFtFaces[MAX_FT_FACES];       // nullptr: mFonts'
     FontBytes mFtBytes[MAX_FT_FACES];     // the file, for as long as its face is open
+    std::vector<std::pair<std::string, FontBytes>> mFontFiles;   // those open since the start, by their path: for the
+                                                                 // Button Map and the boot screen, with faces of their own
+    FontBytes fontFileInMemory(const std::string& path) const;   // nullptr: not one of them
     int mFtFont[MAX_FT_FACES];            // the font's number in mFonts, -1: it has its face here
     bool mFtPictures[MAX_FT_FACES] = {};  // an emoji font
     std::shared_ptr<nanofont::FontSet> mFonts;

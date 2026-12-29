@@ -237,6 +237,7 @@
   "NanoBootScreen.cpp": {
    "includes": [
     "nano:NanoCjkFace.h",
+    "nano:NanoFontSet.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuStrings.h",
@@ -1016,6 +1017,7 @@
     "nano:NanoCjkFace.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoDolphinWii.h",
+    "nano:NanoFontReader.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -2506,7 +2508,6 @@
     "nano:NanoEsdeSystemName.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeFallback.h",
-    "nano:NanoFontReader.h",
     "nano:NanoFontScripts.h",
     "nano:NanoI18n.h",
     "nano:NanoImageCap.h",
@@ -2517,6 +2518,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoScraper.h",
     "nano:NanoThaiMarks.h",
+    "nano:NanoThemeFonts.h",
     "nano:NanoUtf8Case.h",
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h",
@@ -2528,6 +2530,11 @@
     "shim:compat/include/log/log.h",
     "shim:compat/include/sys/system_properties.h",
     "shim:compat/include/utils/SystemClock.h"
+   ]
+  },
+  "NanoThemeFonts.h": {
+   "includes": [
+    "nano:NanoFontReader.h"
    ]
   },
   "NanoTouch.cpp": {
@@ -6713,6 +6720,15 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoBootArt_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "lib:freetype:ft2build.h",
+    "nano:bootscreen/NanoBootArt.h",
+    "nano:test/unit/nano_test_font.h",
+    "nano:test/unit/nano_test_svgimpl.h"
+   ]
+  },
   "test/unit/NanoBtRows_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7821,6 +7837,12 @@
     "nano:NanoThaiMarks.h"
    ]
   },
+  "test/unit/NanoThemeFonts_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoThemeFonts.h"
+   ]
+  },
   "test/unit/NanoTouchMount_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -8055,6 +8077,17 @@
    ]
   },
   "test/unit/nano_test_svg.h": {
+   "includes": [
+    "nano:nanosvg/nanosvg.h",
+    "nano:nanosvg/nanosvgrast.h"
+   ]
+  },
+  "test/unit/nano_test_svgimpl.cpp": {
+   "includes": [
+    "nano:test/unit/nano_test_svg.h"
+   ]
+  },
+  "test/unit/nano_test_svgimpl.h": {
    "includes": [
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h"
@@ -10508,6 +10541,7 @@
   "bootscreen/NanoBootArt.cpp": {
    "modules": [
     "gammaos-nano",
+    "gammaos_nano_unit_tests",
     "nano-bootlogo"
    ],
    "needs": {
@@ -11245,6 +11279,16 @@
     "gammaos_nano_unit_tests"
    ],
    "needs": {}
+  },
+  "test/unit/NanoBootArt_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {
+    "lib:freetype": [
+     "ft2build.h"
+    ]
+   }
   },
   "test/unit/NanoBtRows_test.cpp": {
    "modules": [
@@ -12275,6 +12319,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoThemeFonts_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoTouchMount_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -12432,6 +12482,12 @@
    "needs": {}
   },
   "test/unit/menu_rows_caps_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/nano_test_svgimpl.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],
