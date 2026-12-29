@@ -339,8 +339,7 @@ class Rk3566CardTest(unittest.TestCase):
         for c, dev in zip(mk, ARC):
             a = c["argv"]
             u = str(uuid.uuid5(uuid.NAMESPACE_URL, "thimsy:%s:data:%s" % (dev, EPOCH)))
-            self.assertEqual(a[:-3], ["-F", "-q", "-L", "thimsy-data", "-U", u,
-                                      "-b", "4096", "-I", "256", "-i", "16384", "-J", "size=16", "-m", "3",
+            self.assertEqual(a[:-3], ["-F", "-q", "-L", "thimsy-data", "-U", u, "-m", "3",
                                       "-E", "root_owner=0:0", "-d"])
             self.assertTrue(same(a[-3], self.rig.bin / "cards" / dev / "data-stage"))
             self.assertTrue(same(a[-2], self.rig.bin / "cards" / dev / "data.ext4"))
@@ -597,20 +596,6 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         self.assertIn("emulators_check: missing: /usr/bin/ppsspp (ppsspp.json's program)", r.stdout)
         self.assertIn("the root lacks emulators its definitions start", r.stdout)
         self.assertNotIn("mkfs.erofs", [c["tool"] for c in self.rig.calls()])
-
-    def test_a_first_boot_tool_that_is_not_there_stops_before_any_root(self) -> None:
-        # CU-DATA-ROOM-3: a kept e2fsprogs from before resize2fs was switched on.
-        tools = {"usr/sbin/" + t: "program\n" for t in ("sfdisk", "partx", "mkfs.exfat")}
-        files = {VULKAN_LOADER: "loader\n", "etc/init.d/deferred/D60firstboot": "#!/bin/sh\n", **tools}
-        fake_erofs(self.rig.tier / "images" / "rootfs.erofs", files)
-        r = self.run1("hw", "--family=rk3566")
-        self.assertNotEqual(r.returncode, 0, r.stdout)
-        self.assertIn("the root has no /usr/sbin/resize2fs", r.stdout)
-        self.assertNotIn("mkfs.erofs", [c["tool"] for c in self.rig.calls()])
-        files["usr/sbin/resize2fs"] = "program\n"
-        fake_erofs(self.rig.tier / "images" / "rootfs.erofs", files)
-        r = self.run1("hw", "--family=rk3566")
-        self.assertNotIn("which D60firstboot needs", r.stdout)
 
     def test_syncthing_pack_on_the_data_partition(self) -> None:
         # OQ-SYNCTHING (OA-83, CU-SYNCTHING): a tier that built the Syncthing pack puts it on each

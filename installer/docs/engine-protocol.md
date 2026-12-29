@@ -900,12 +900,11 @@ Writes a Thimsy Linux boot card (devices with a `linux:` catalog block):
 streams the disk image onto the whole drive -- the card's old partition
 tables are zeroed first and the image's first MiB (its MBR and GPT) is
 written last, so a write cut short leaves a card with no partition table --
-gives GPT entry 4 (`data`, the internal storage) its size on this card,
 creates GPT entry 6 (the
-games drive, Linux reserved, named `games`) over the rest of it with the
+games drive, Linux reserved, named `games`) at full card size with the
 backup GPT at the card's end, and reads the image region back. The first
-boot (`D60firstboot`) grows data's file system to its entry's size, formats
-the games drive exFAT and copies the pack-ins, as on a card written by any other tool. `--confirm-size` is the
+boot (`D60firstboot`) formats the games drive exFAT and copies the
+pack-ins, as on a card written by any other tool. `--confirm-size` is the
 drive size the user approved; any other size is `drive_changed`. The dry
 run's result carries `drive_serial` (the card's CID, the drive's serial
 or WWID, or `null` where the host reports none); the write repeats it as
@@ -933,19 +932,12 @@ An old library where the games drive goes is re-adopted as basic data and
 never formatted, by D60firstboot's own tests: a complete exFAT at its own
 extent, a FAT or ext2/3/4 (the player formatted the drive on a PC) up to
 the card's last usable sector. NTFS is not one: Thimsy cannot mount it.
-data is a quarter of the card's room, from the image's 256 MiB to 4 GiB
-(CU-DATA-ROOM-2 in docs/linux/DECISIONS.md; the rule is frozen, and
-D60firstboot has the same one). An old library is looked for in two places,
-behind data as the image has it and behind the grown data. One in the first
-place keeps data at 256 MiB: only a card that was blanked there gets the
-larger data. An image with `info` behind `data` (before CU-DATA-ROOM-1) is
-written as it always was.
 When the catalog sets `linux.image_sha256`, or the caller passes
 `--expect-sha256` (the two must agree), the image must hash to it before
 the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
-Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","data_bytes":N,"games_bytes":N,"games_adopted":false,"drive_serial":"…"}`
+Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false,"drive_serial":"…"}`
 (`--dry-run` runs every pre-write check, the hash included, and reports
-`data_bytes`, `games_bytes` and the checked image's `image_sha256` (always: the hash
+`games_bytes` and the checked image's `image_sha256` (always: the hash
 of the image it checked, whether or not one was pinned) with
 `"dry_run":true`, plus `drive_serial`, `drive_seq`, `games_adopted`
 and `bl31_swap_required`, so the app can warn about all three before

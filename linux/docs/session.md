@@ -1210,7 +1210,7 @@ was pulled while no session ran). Filesystem serials and labels are read from th
 ### The ports' image file
 
 PortMaster and its ports need links and execute bits, which exFAT and FAT do not keep, and more room than the
-data partition has (256 MB on the cards made before CU-DATA-ROOM-2, 4 GB at most since). So `/storage/ports` is an ext4 image file on the drive with the games,
+256 MB data partition has. So `/storage/ports` is an ext4 image file on the drive with the games,
 `<drive>/Thimsy/PortMaster.img` (OA-55 Q22, DECISIONS.md CU-PORTS-IMAGE; `core/PortsImage.h` has the rules and
 the steps, `io/PortsImageIo.h` the device's side, `modules/PortsImage.h` when they run). Without one it is the
 plain folder on the data partition, as before.

@@ -18,11 +18,8 @@ What it checks in an image:
     boot ROM needs;
   - the Thimsy layout (E.6): entries 1 to 5 named uboot, boot, root, data,
     info with their types, uboot to root tiled from LBA 16384 with a spare as
-    large as each region, and right behind root's spare, with no gap, info
-    and then data (CU-DATA-ROOM-1), or data and then info on an image from
-    before that; on a card that has booted, games is entry 6;
-  - data's size on a card (CU-DATA-ROOM-2): as the image has it, or what
-    data_target_mib() gives for a card of that size;
+    large as each region, data right behind root's spare and info right
+    behind data; on a card that has booted, games is entry 6;
   - info's size (DEVICE-CATALOG.md 6.1, 6.5): with --info-mib (the board's
     card.conf CARD_INFO_MIB), exactly that; without it, a size the rule
     allows: a multiple of 32 MiB up to 256 MiB (OA-61, OA-63), or QEMU's
@@ -113,14 +110,6 @@ INFO_NO_PACK_MIB = 1
 INFO_RETIRED_TYPE = GUID_LINUX_RESERVED
 THIMSY_GAMES = ("games", GUID_BASIC_DATA)
 GAMES_INDEX = 6
-# CU-DATA-ROOM-2: data on a new card is a quarter of the card's room, in whole
-# steps, never below the image's own size. The rule is frozen: D60firstboot and the
-# installer (sdcard.rs) have the same one, held to linux/tests/fixtures/data-room.json,
-# and a card written again finds its games library only where it puts it.
-DATA_NAME = "data"
-DATA_MIB = 256
-DATA_STEP_MIB = 128
-DATA_MAX_MIB = 4096
 assert THIMSY_LAYOUT[INFO_INDEX - 1] == THIMSY_INFO and GAMES_INDEX == len(THIMSY_LAYOUT) + 1
 
 # OA-9: a written image's GPT GUIDs, pinned per release and device. Name-based
@@ -153,24 +142,6 @@ assert [r for _, _, r, _ in THIMSY_NEXT] == list(TILED_REGIONS)
 def info_mib_allowed(mib: int) -> bool:
     """An info size in MiB the layout rule allows (DEVICE-CATALOG.md 6.5)."""
     return mib == INFO_NO_PACK_MIB or (0 < mib <= INFO_MAX_MIB and mib % INFO_STEP_MIB == 0)
-
-
-def data_target_mib(start_mib: int, card_mib: int) -> int:
-    """data's size in MiB when it starts start_mib into a new card of card_mib."""
-    room = card_mib - 1 - start_mib - GAMES_GAP_MIB
-    size = max(room, 0) // 4 // DATA_STEP_MIB * DATA_STEP_MIB
-    return min(max(size, DATA_MIB), DATA_MAX_MIB)
-
-
-def disk_order(parts: "List[Part]") -> "List[Part]":
-    """The entries in the order they must have on the disk: the table's, but for info,
-    which lies before data since CU-DATA-ROOM-1 (data grows, so it is the last one)."""
-    out = list(parts)
-    at = {p.name: i for i, p in enumerate(out)}
-    d, i = at.get(DATA_NAME), at.get(THIMSY_INFO[0])
-    if d is not None and i is not None and i == d + 1 and out[i].first_lba < out[d].first_lba:
-        out[d], out[i] = out[i], out[d]
-    return out
 
 
 INFO_RULE = ("1 MiB (no firmware pack, QEMU) or a multiple of %d MiB up to %d MiB (OA-61)"
@@ -325,9 +296,9 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
         else:
             seen[p.name] = p.index or 0
 
-    # Order and overlaps: one of the layout's orders (E.6), nothing overlaps.
+    # Order and overlaps: table order is disk order (E.6), nothing overlaps.
     prev: Optional[Part] = None
-    for p in disk_order(parts) if thimsy else parts:
+    for p in parts:
         if p.last_lba < p.first_lba:
             rep.error("%s ends before it starts" % p.label())
         if prev is not None and p.first_lba <= prev.last_lba:
@@ -405,13 +376,6 @@ def check_tail(parts: List[Part], ss: int, rep: Report, *, mode: str,
                   "%d sectors, so its backup GPT ends 1 MiB before games (LBA %d) and a "
                   "re-written image leaves the old library's boot region intact "
                   "(device-safety-2)" % (image_sectors, IMAGE_TAIL_MIB, end + tail, games_start))
-    if mode == "card" and image_sectors is not None:
-        for p in parts:
-            mib = p.sectors * ss // MIB
-            want = data_target_mib(p.first_lba * ss // MIB, image_sectors * ss // MIB)
-            if p.name == DATA_NAME and mib > DATA_MIB and mib != want:
-                rep.error("data is %d MiB; on a card of %d MiB it is %d or %d MiB "
-                          "(CU-DATA-ROOM-2)" % (mib, image_sectors * ss // MIB, DATA_MIB, want))
     if mode == "card":
         for p in parts:
             if p.name == THIMSY_GAMES[0] and p.first_lba < games_start:
@@ -444,7 +408,7 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
                       % (p.label(), p.type_guid, type_name(p.type_guid),
                          " or ".join("%s (%s)" % (g, type_name(g)) for g in ok)))
     # Tiling: uboot's pair at LBA 16384, each updatable region a pair of equal
-    # halves, info and data right behind root's pair (FlipBase's gptslot rule). A written
+    # halves, data right behind root's pair (FlipBase's gptslot rule). A written
     # image names each pair's first half; an updated card may name either.
     by = {p.name: p for p in parts}
     pairs = region_pairs(by, ss)
@@ -467,23 +431,20 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
                       "LBA %d%s" % (name, p.first_lba, prev, pair,
                                     "" if mode == "image" else " (or %d, the pair's second "
                                     "half, on an updated card)" % (pair + size)))
-    # info (OA-2) and data follow one another behind root's pair with no gap, in either
-    # order (disk_order), so the tail rules count from the second one's end. info's size is
-    # the layout's (--info-mib) or one the rule allows (DEVICE-CATALOG 6.5).
-    info = by.get(THIMSY_INFO[0])
-    behind = [p for p in disk_order(parts) if p.name in (DATA_NAME, THIMSY_INFO[0])]
-    if behind and "root" in pairs:
+    if pairs and "root" in pairs and "data" in by:
         pair, size = pairs["root"]
         want_start = pair + 2 * size
-        if behind[0].first_lba != want_start:
-            rep.error("%s starts at LBA %d; behind root and its equal spare it must "
-                      "start at LBA %d" % (behind[0].name, behind[0].first_lba, want_start))
-    if len(behind) == 2:
-        want_start = behind[0].last_lba + 1
-        if behind[1].first_lba != want_start:
-            rep.error("%s starts at LBA %d; it must start right behind %s, at LBA %d "
-                      "(OA-2, CU-DATA-ROOM-1)" % (behind[1].name, behind[1].first_lba,
-                                                  behind[0].name, want_start))
+        if by["data"].first_lba != want_start:
+            rep.error("data starts at LBA %d; behind root and its equal spare it must "
+                      "start at LBA %d" % (by["data"].first_lba, want_start))
+    # info (OA-2): right behind data, so the tail rules count from its end; its
+    # size the layout's (--info-mib) or one the rule allows (DEVICE-CATALOG 6.5).
+    info = by.get(THIMSY_INFO[0])
+    if info is not None and "data" in by:
+        want_start = by["data"].last_lba + 1
+        if info.first_lba != want_start:
+            rep.error("info starts at LBA %d; it must start right behind data, at LBA %d "
+                      "(OA-2)" % (info.first_lba, want_start))
     if info is not None:
         size = info.sectors * ss
         if info_mib is not None and not info_mib_allowed(info_mib):

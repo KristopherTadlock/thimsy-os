@@ -154,7 +154,7 @@ def mkfs_ext4(args: List[str]) -> int:
     src = None
     pos: List[str] = []
     i = 0
-    with_value = {"-L", "-U", "-m", "-E", "-d", "-T", "-O", "-N", "-b", "-I", "-i", "-J"}
+    with_value = {"-L", "-U", "-m", "-E", "-d", "-T", "-O", "-N", "-b"}
     while i < len(args):
         a = args[i]
         if a in with_value:

@@ -846,7 +846,6 @@ void Session::loadGpuEnv() {
         log(err + ": Nano gets no GPU environment of a pack");
         gpuEnv_.clear();
     }
-    // The size at this boot: data's first growth (D60firstboot) counts from the next one.
     struct statvfs st;
     const bool known = statvfs(P(kStorageDir).c_str(), &st) == 0;
     addMesaCacheLimit(known ? static_cast<uint64_t>(st.f_blocks) * st.f_frsize : 0, &gpuEnv_);

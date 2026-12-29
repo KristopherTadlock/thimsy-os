@@ -29,7 +29,7 @@ linux/board/common/rootfs-overlay/
                                    (only in the roots of devices with Bluetooth, decision OA-15)
   etc/init.d/deferred/D40time      BusyBox ntpd; "sync" for Date & Time's Sync Now
   etc/init.d/deferred/D50ssh       SSH: tcpsvd and dropbear (dev images; release: opt-in)
-  etc/init.d/deferred/D60firstboot data's size and the games partition on the boot disk
+  etc/init.d/deferred/D60firstboot the games partition on the boot disk
   etc/init.d/deferred/D61ports     PortMaster's game, once
   etc/init.d/deferred/D62fwcheck   checks the firmware pack's files once per pack
   etc/init.d/rcK                   shutdown
@@ -384,7 +384,7 @@ pack (`CONFIG_EXTRA_FIRMWARE` is for that). The kernel options are in
 `kernel-critical.conf`'s `[all]`: `FAT_FS`, `VFAT_FS`, `NLS`,
 `NLS_CODEPAGE_437`, `NLS_ISO8859_1`, `NLS_UTF8`, `FW_LOADER`, and the
 conformance check holds the NLS of whatever `FAT_DEFAULT_IOCHARSET` a family
-sets. RK3566's info is a 64 MiB FAT16 (2152 to 2216 MiB; sized per family in
+sets. RK3566's info is a 64 MiB FAT16 (2408 to 2472 MiB; sized per family in
 32 MiB steps with 32 MiB of padding, docs/linux/firmware-sizes.md, OA-63),
 made by docs/linux/info-fat.md's spec. A card written from the image (Etcher,
 `dd`) has `README.TXT` and an empty `firmware/` only, so it boots without a
@@ -736,7 +736,7 @@ A new script that the menu needs goes into `rcD`'s `menu_needs`.
 | `D15swap` | Virtual Memory: the swap file `/storage/.config/thimsy/root/swapfile` (ext4, `fallocate`, `mkswap`, `swapon`; in `root/`, where nano can make no name, made 0600, and a kept file used again only while it and `swapfile.mb` are root's own regular files; a file an earlier image left in the config folder is not adopted (a hard link nano planted to root:nano `persist.lock` would pass `thimsy_own_file`); it is left unused and made again in `root/` (S00base's `old_names` removes the old names before Nano); `root/`'s names are removed only while `root/` is root's own folder; run keys published by `thimsy-prop`; CU-REVIEW-48), at the key's size or what the data partition can spare (a quarter of it, at least 64 MiB, stays free; steps of 64 MiB); `0` turns it off and deletes it. Publishes `sys.thimsy.swap.size_mb` and `.state`. Stop (rcK): `swapoff`, so `/storage` can be unmounted. One run at a time (`flock` on `/run/thimsy/swap.lock`); the session's Swap module runs it again when the key changes | `persist.gammaos.swap.size_mb` (0, off, by default) |
 | `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up); not a second one while the one it started runs. `sync`: one exchange in the foreground, `ntpd -n -q`, at most `THIMSY_NTP_SYNC_S` (20) seconds; exit 0 when the clock was set, 1 when no server answered (the session's `sync-time`, which then writes the RTC). The session's Clock module runs `start` and `stop` when the switch changes | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
-| `D60firstboot` | the size of the data partition and the games partition, below | |
+| `D60firstboot` | the games partition, below | |
 | `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json`, then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at nice 19: to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
 | `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
 
@@ -837,9 +837,8 @@ default password, anyone on the same local network can log in as root.
 
 The written image has GPT entries 1 to 5 (`uboot`, `boot`, `root`, `data`,
 `info`) and leaves the rest of the card unallocated. `info` is a FAT with a
-README and the firmware pack (64 MiB on RK3566, 2152 to 2216 MiB; 1 MiB on
-QEMU); it lies before `data` on the disk, so that `data`, the last one, can
-grow (CU-DATA-ROOM-1). It is the one entry Android's vold mounts on a fresh card (E.6, OA-2,
+README and the firmware pack (64 MiB on RK3566, 2408 to 2472 MiB; 1 MiB on
+QEMU), the one entry Android's vold mounts on a fresh card (E.6, OA-2,
 DEVICE-CATALOG.md 6.1). `D60firstboot`, on the boot disk only and never on an
 eMMC:
 
@@ -853,22 +852,10 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    boot, and the other steps still run;
 0. if the backup GPT sits at the image's end rather than the card's (more
    than 1 MiB short), `sfdisk --relocate gpt-bak-std`;
-G. on a new card gives `data` its size (CU-DATA-ROOM-2, -3): a quarter of the
-   card's room, in steps of 128 MiB, from the image's 256 MiB to 4 GiB. Only
-   when there is no entry 6, `data` is still exactly 256 MiB and the last
-   entry, `info` is in front of it, and there is no old library behind it
-   (2474 MiB on RK3566: that library is kept, and `data` stays). One `sfdisk
-   --force -N 4` with only the new size, then `partx --update --nr 4`, then
-   `resize2fs` while `/storage` is mounted; the setup page says "Preparing
-   internal storage.". An ext4 smaller than its entry, after a power cut or
-   on a card the installer wrote, is grown the same way. A step that fails
-   is logged and tried again at the next boot. When the kernel does not give the
-   card's size, nothing is done at that boot;
 1. if there is no entry 6: creates it with `sfdisk --force -N 6`, starting
    2 MiB (`GAP_MIB`) after the first 1 MiB boundary after the end of the last
-   entry (so a spare area between entries is never used; on RK3566 2218 MiB
-   and `data`'s size, 6314 MiB on a card of 32 GB or more; 2474 MiB where
-   `data` did not grow), and running to the end of the
+   entry (so a spare area between entries is never used; 2474 MiB on
+   RK3566's cards, 2411 MiB on QEMU's disk), and running to the end of the
    card, typed **Linux reserved**,
    named `games`; not if less than 64 MiB is free. Unless the old library is
    there (re-adoption, below);

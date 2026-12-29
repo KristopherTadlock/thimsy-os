@@ -1,8 +1,8 @@
 //! Writing a Thimsy Linux boot card (universal_installer.md 4.2 `sdcard:`,
 //! linux_handheld_plan.md 8.5): stream the disk image onto the card, then
 //! finish the GPT the image could not finish for itself -- the backup GPT
-//! moves to the card's end, entry 4, data, gets a new card's size
-//! ([`data_target_mib`]) and entry 6, the games drive, the rest of the card, typed Linux reserved and named `games`, exactly the state
+//! moves to the card's end and entry 6, the games drive, is created at full
+//! card size, typed Linux reserved and named `games`, exactly the state
 //! `D60firstboot` expects to format on first boot (A65: as much as possible
 //! happens in the installer; the exFAT format and pack-in copy stay with
 //! D60firstboot until the engine writes exFAT itself).
@@ -25,13 +25,6 @@ pub const SECTOR: u64 = 512;
 const MIB: u64 = 1 << 20;
 /// Smallest games drive D60firstboot will make (its 64 MiB floor).
 pub const MIN_GAMES_BYTES: u64 = 64 * MIB;
-/// data's size on a card, in MiB: as the image has it, in steps, and at most
-/// ([`data_target_mib`]; D60firstboot's DATA_MIB, DATA_STEP_MIB, DATA_MAX_MIB).
-const DATA_MIB: u64 = 256;
-const DATA_STEP_MIB: u64 = 128;
-const DATA_MAX_MIB: u64 = 4096;
-/// The gap between the last entry and the games drive (D60firstboot's GAP_MIB).
-const GAMES_GAP_MIB: u64 = 2;
 /// GPT partition type: Linux reserved (what D60firstboot formats):
 /// 8da63339-0007-60c0-c436-083ac8230908, D60firstboot's RESERVED. Not
 /// 0fc63daf-8483-4772-8e79-3d69d8477de4 ("Linux filesystem data"): a
@@ -254,87 +247,8 @@ const IMAGE_TYPES: [[u8; 16]; 5] = [
     TYPE_BASIC_DATA,
 ];
 
-/// data's size in MiB when it starts `start_mib` into a new card of
-/// `card_mib`: a quarter of the room behind its start (less the card's last
-/// MiB and the gap before games), in whole steps (CU-DATA-ROOM-2). FROZEN: a
-/// card written again finds its library only where this puts it, and
-/// D60firstboot has the same rule (its data_target);
-/// linux/tests/fixtures/data-room.json holds both to it.
-pub fn data_target_mib(start_mib: u64, card_mib: u64) -> u64 {
-    let room = card_mib.saturating_sub(1 + start_mib + GAMES_GAP_MIB);
-    (room / 4 / DATA_STEP_MIB * DATA_STEP_MIB).clamp(DATA_MIB, DATA_MAX_MIB)
-}
-
-/// The sectors data can have on a card of `card_bytes`, when that is more than
-/// the image gives it. `None` when it stays as it is: a small card, or an
-/// image from before CU-DATA-ROOM-1, where info lies behind data.
-fn grown_data(gpt: &Gpt, card_bytes: u64) -> Option<u64> {
-    let mib = MIB / SECTOR;
-    let (data, info) = (gpt.entries.get(3)?, gpt.entries.get(4)?);
-    let end = gpt.entries[..5].iter().map(|e| e.last_lba).max()?;
-    if data.last_lba != end
-        || info.first_lba >= data.first_lba
-        || data.first_lba % mib != 0
-        || data.last_lba + 1 - data.first_lba != DATA_MIB * mib
-    {
-        return None;
-    }
-    let target = data_target_mib(data.first_lba / mib, card_bytes / MIB);
-    (target > DATA_MIB).then_some(target * mib)
-}
-
-/// What a card gets: data's size, and the games drive.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CardPlan {
-    pub data_sectors: u64,
-    pub games_first: u64,
-    pub games_last: u64,
-    /// An old library is there: it is kept, and never formatted.
-    pub adopted: bool,
-}
-
-impl CardPlan {
-    pub fn games_bytes(&self) -> u64 {
-        (self.games_last - self.games_first + 1) * SECTOR
-    }
-}
-
-/// The plan for a card, with a look at what is on it, in D60firstboot's order
-/// (its grow_data_entry): first behind the image's own data, where the games
-/// drive of every card was before data grew. A library there is kept, and data
-/// stays as the image has it. With nothing there data grows, and the games
-/// drive, or the library an earlier writing of this kind of card left, is
-/// behind that. A read error is an error, never "no library".
-fn plan_card(disk: &mut (impl Read + Seek), gpt: &Gpt, card_bytes: u64) -> Result<CardPlan> {
-    let (first, last) = games_span(gpt, card_bytes)?;
-    let data = gpt
-        .entries
-        .get(3)
-        .context("the image's GPT has no data entry")?;
-    let data_sectors = data.last_lba + 1 - data.first_lba;
-    let grown =
-        grown_data(gpt, card_bytes).map(|sectors| (sectors, first + sectors - data_sectors));
-    for (data_sectors, first) in [Some((data_sectors, first)), grown].into_iter().flatten() {
-        if let Some(sectors) = probe_library(disk, first, last)?.filter(|&s| s > 0) {
-            return Ok(CardPlan {
-                data_sectors,
-                games_first: first,
-                games_last: first + sectors - 1,
-                adopted: true,
-            });
-        }
-    }
-    let (data_sectors, first) = grown.unwrap_or((data_sectors, first));
-    Ok(CardPlan {
-        data_sectors,
-        games_first: first,
-        games_last: last,
-        adopted: false,
-    })
-}
-
-/// Where entry 6 (games) goes on a card of `card_bytes` whose data stays as
-/// the image has it, given the image's GPT: 2 MiB after the first 1 MiB boundary past the last image entry
+/// Where entry 6 (games) goes on a card of `card_bytes`, given the image's
+/// GPT: 2 MiB after the first 1 MiB boundary past the last image entry
 /// (D60firstboot's rule), to the last usable sector. Refuses a card too
 /// small for a 64 MiB games drive.
 pub fn games_span(gpt: &Gpt, card_bytes: u64) -> Result<(u64, u64)> {
@@ -363,7 +277,7 @@ pub fn games_span(gpt: &Gpt, card_bytes: u64) -> Result<(u64, u64)> {
         .and_then(|e| e.div_ceil(mib_sectors).checked_mul(mib_sectors))
         .context("the image's entries run past any card")?;
     let first = boundary
-        .checked_add(GAMES_GAP_MIB * mib_sectors)
+        .checked_add(2 * mib_sectors)
         .context("the image's entries run past any card")?;
     if first > last_usable
         || (last_usable - first + 1)
@@ -646,15 +560,14 @@ fn exfat_library(
     Ok(Some(sectors.min(last_usable + 1 - first)))
 }
 
-/// [`plan_card`] before anything is erased, for the check and the write, once
-/// [`preflight`] has passed: a drive that cannot be read where the games
-/// drive goes is refused while it is whole.
-pub(crate) fn checked_plan(
+/// [`probe_library`] before anything is erased, for the check and the
+/// write: a drive that cannot be read there is refused while it is whole.
+pub(crate) fn kept_library(
     disk: &mut (impl Read + Seek),
-    gpt: &Gpt,
-    card_bytes: u64,
-) -> Result<CardPlan> {
-    plan_card(disk, gpt, card_bytes).map_err(|e| {
+    first: u64,
+    last_usable: u64,
+) -> Result<Option<u64>> {
+    probe_library(disk, first, last_usable).map_err(|e| {
         EngineError::new(
             Code::DriveProtected,
             format!("reading the drive where the games drive goes: {e:#}"),
@@ -665,18 +578,17 @@ pub(crate) fn checked_plan(
 
 /// Finishes a freshly written card: the image's pinned GUIDs made
 /// random (OA-9; D60firstboot expects an installer-written card to
-/// arrive that way), entry 4 at its size on this card (D60firstboot grows
-/// the ext4 in it), entry 6 (games, the rest of the card, Linux reserved for
-/// D60firstboot to format -- or Microsoft basic data over an old
+/// arrive that way), entry 6 (games at full card size, Linux reserved
+/// for D60firstboot to format -- or Microsoft basic data over an old
 /// library (`probe_library`), re-adopted and never formatted), and the
-/// backup GPT at the card's end.
+/// backup GPT at the card's end. Returns (first, last, adopted).
 pub fn finalize_linux_card(
     disk: &mut (impl Read + Write + Seek),
     card_bytes: u64,
-) -> Result<CardPlan> {
+) -> Result<(u64, u64, bool)> {
     let mut gpt = read_gpt(disk)?;
     check_linux_image(&gpt)?;
-    let plan = plan_card(disk, &gpt, card_bytes)?;
+    let (first, last) = games_span(&gpt, card_bytes)?;
     if gpt.entries.len() < 6 {
         bail!("the image's GPT has no room for the games entry");
     }
@@ -688,17 +600,17 @@ pub fn finalize_linux_card(
             e.unique_guid = random_guid();
         }
     }
+    let adopted = probe_library(disk, first, last)?;
+    let (type_guid, last) = match adopted {
+        Some(sectors) if sectors > 0 => (TYPE_BASIC_DATA, first + sectors - 1),
+        _ => (TYPE_LINUX_RESERVED, last),
+    };
     gpt.last_usable = card_bytes / SECTOR - 34;
-    gpt.entries[3].last_lba = gpt.entries[3].first_lba + plan.data_sectors - 1;
     gpt.entries[5] = GptEntry {
-        type_guid: if plan.adopted {
-            TYPE_BASIC_DATA
-        } else {
-            TYPE_LINUX_RESERVED
-        },
+        type_guid,
         unique_guid: random_guid(),
-        first_lba: plan.games_first,
-        last_lba: plan.games_last,
+        first_lba: first,
+        last_lba: last,
         attrs: 0,
         name: "games".into(),
     };
@@ -719,7 +631,7 @@ pub fn finalize_linux_card(
     disk.seek(SeekFrom::Start(0))?;
     disk.write_all(&mbr)?;
     disk.flush()?;
-    Ok(plan)
+    Ok((first, last, adopted.is_some()))
 }
 
 /// What writing a card did.
@@ -727,8 +639,6 @@ pub fn finalize_linux_card(
 pub struct CardWritten {
     pub image_bytes: u64,
     pub image_sha256: String,
-    /// The data partition (Thimsy's settings, apps and saves).
-    pub data_bytes: u64,
     pub games_first_lba: u64,
     pub games_last_lba: u64,
     pub games_bytes: u64,
@@ -739,8 +649,7 @@ pub struct CardWritten {
 
 /// Every check that can fail before a byte is written, shared by the
 /// write and the CLI's dry run so the two cannot disagree. Returns the
-/// games span of a card whose data stays as the image has it; what a card
-/// really gets is [`checked_plan`]'s.
+/// games span.
 /// A file that is not a Thimsy Linux image is `bad_package`; a card too
 /// small for it is `drive_too_small`.
 pub fn preflight(gpt: &Gpt, image_bytes: u64, card_bytes: u64) -> Result<(u64, u64)> {
@@ -927,7 +836,7 @@ pub fn write_linux_card(
     let image_bytes = image.metadata()?.len();
     // Validate the image before touching the card.
     let gpt = read_image_gpt(image)?;
-    preflight(&gpt, image_bytes, card_bytes)?;
+    let (games_first, games_last) = preflight(&gpt, image_bytes, card_bytes)?;
     let expected = match expected_sha256 {
         Some(expected) => Some(check_image_sha256(image, expected, rep)?),
         None => None,
@@ -945,7 +854,7 @@ pub fn write_linux_card(
         return Err(changed(size, card_bytes));
     }
     // finalize_linux_card reads this too, but only once the card is erased.
-    checked_plan(disk, &gpt, card_bytes)?;
+    kept_library(disk, games_first, games_last)?;
 
     // From the first byte erased to the last one read back.
     let _awake = Awake::hold("Writing the card", rep);
@@ -962,22 +871,23 @@ pub fn write_linux_card(
         rep,
     )?;
 
-    let plan = finalize_linux_card(disk, card_bytes).map_err(|e| or_code(e, Code::WriteFailed))?;
+    let (first, last, adopted) =
+        finalize_linux_card(disk, card_bytes).map_err(|e| or_code(e, Code::WriteFailed))?;
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
     // Read the card back, not the page cache the writes just filled.
     invalidate_card_cache(disk)?;
 
     rep.stage("verify_card", "Checking the card");
-    verify_linux_card(image, disk, image_bytes, card_bytes, &plan, rep)?;
+    let span = (first, last, adopted);
+    verify_linux_card(image, disk, image_bytes, card_bytes, span, rep)?;
     Ok(CardWritten {
         image_bytes,
         image_sha256,
-        data_bytes: plan.data_sectors * SECTOR,
-        games_first_lba: plan.games_first,
-        games_last_lba: plan.games_last,
-        games_bytes: plan.games_bytes(),
-        games_adopted: plan.adopted,
+        games_first_lba: first,
+        games_last_lba: last,
+        games_bytes: (last - first + 1) * SECTOR,
+        games_adopted: adopted,
     })
 }
 
@@ -1069,19 +979,20 @@ fn stream_image(
     Ok(image_sha256)
 }
 
-/// Reads the written card back: the finished GPT (entries 4 and 6 as finalized,
+/// Reads the written card back: the finished GPT (entry 6 as finalized,
 /// the backup agreeing with the primary) and the image region byte for
-/// byte, except what finalize rewrote by design. `plan` is finalize's.
-/// Every failure, a read error included, is
+/// byte, except what finalize rewrote by design. `span` is finalize's
+/// (first, last, adopted). Every failure, a read error included, is
 /// `verify_failed`: the card did not read back as written.
 fn verify_linux_card(
     image: &mut (impl Read + Seek),
     disk: &mut (impl Read + Seek),
     image_bytes: u64,
     card_bytes: u64,
-    plan: &CardPlan,
+    span: (u64, u64, bool),
     rep: &Reporter,
 ) -> Result<()> {
+    let (first, last, adopted) = span;
     let failed =
         |message: String| -> anyhow::Error { EngineError::new(Code::VerifyFailed, message).into() };
     let gpt =
@@ -1092,17 +1003,13 @@ fn verify_linux_card(
         .entries
         .get(5)
         .ok_or_else(|| failed("the card's GPT has no games entry".into()))?;
-    let want_type = if plan.adopted {
+    let want_type = if adopted {
         TYPE_BASIC_DATA
     } else {
         TYPE_LINUX_RESERVED
     };
-    let data = &gpt.entries[3];
-    if data.last_lba + 1 != data.first_lba + plan.data_sectors {
-        return Err(failed("the data entry did not read back as written".into()));
-    }
-    if e6.first_lba != plan.games_first
-        || e6.last_lba != plan.games_last
+    if e6.first_lba != first
+        || e6.last_lba != last
         || e6.type_guid != want_type
         || e6.name != "games"
     {
@@ -1591,12 +1498,6 @@ pub(crate) mod tests {
     /// does (the 1 GiB fixture's entries end at 913 MiB, so a whole
     /// 1 GiB file would run into the games span and preflight refuses).
     pub(crate) fn linux_image_sized(mib: u64, sizes: [u64; 5]) -> Vec<u8> {
-        linux_image_with(mib, sizes, false)
-    }
-
-    /// As `linux_image_sized`; `info_first`: info lies before data on the
-    /// disk (CU-DATA-ROOM-1), the entry numbers as ever.
-    pub(crate) fn linux_image_with(mib: u64, sizes: [u64; 5], info_first: bool) -> Vec<u8> {
         let total = mib * MIB / SECTOR;
         let names = ["uboot", "boot", "root", "data", "info"];
         let mut entries = Vec::new();
@@ -1612,13 +1513,6 @@ pub(crate) mod tests {
                 name: name.to_string(),
             });
             at += size;
-        }
-        if info_first {
-            let (data, info) = (sizes[3] * MIB / SECTOR, sizes[4] * MIB / SECTOR);
-            entries[4].first_lba -= data;
-            entries[4].last_lba -= data;
-            entries[3].first_lba += info;
-            entries[3].last_lba += info;
         }
         while entries.len() < 128 {
             entries.push(GptEntry {
@@ -1683,101 +1577,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn data_follows_the_frozen_size_rule() {
-        // The table D60firstboot (linux/tests/test_rcs.py) and gpt_check.py are
-        // held to as well: rules that differ would format a library.
-        let doc: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../../linux/tests/fixtures/data-room.json"
-        ))
-        .unwrap();
-        let cards = doc["cards"].as_array().unwrap();
-        assert!(cards.len() > 20);
-        for c in cards {
-            let n = |key: &str| c[key].as_u64().unwrap();
-            let start = n("data_start_mib");
-            let data = data_target_mib(start, n("card_sectors") / 2048);
-            assert_eq!(data, n("data_mib"), "{c}");
-            assert_eq!(start + data + GAMES_GAP_MIB, n("games_start_mib"), "{c}");
-        }
-    }
-
-    /// The image since CU-DATA-ROOM-1: info before data, data at 9 MiB. A card
-    /// of 4 GiB has room for 896 MiB of data.
-    fn new_image() -> Vec<u8> {
-        linux_image_with(266, [1, 2, 4, 256, 1], true)
-    }
-    const NEW_DATA: u64 = 9;
-    const NEW_CARD: u64 = 4096;
-    /// Behind the image's own data, and behind the grown data.
-    const FIRST_PLACE: u64 = NEW_DATA + 256 + 2;
-    const SECOND_PLACE: u64 = NEW_DATA + 896 + 2;
-
-    /// A card written with the new image, and what finalize made of it.
-    fn finalized(card_mib: u64, prepare: impl Fn(&mut File)) -> (CardPlan, Gpt) {
-        let d = tempfile::Builder::new()
-            .tempdir_in(env!("CARGO_MANIFEST_DIR"))
-            .unwrap();
-        let mut f = card_with(d.path(), &new_image(), card_mib * MIB);
-        prepare(&mut f);
-        let plan = finalize_linux_card(&mut f, card_mib * MIB).unwrap();
-        (plan, read_gpt(&mut f).unwrap())
-    }
-
-    #[test]
-    fn a_new_card_gets_a_larger_data_partition() {
-        let (plan, gpt) = finalized(NEW_CARD, |_| ());
-        assert_eq!(plan.data_sectors, 896 * MIB / SECTOR);
-        assert_eq!(plan.games_first, SECOND_PLACE * MIB / SECTOR);
-        assert_eq!(plan.games_last, NEW_CARD * MIB / SECTOR - 34);
-        assert!(!plan.adopted);
-        let (data, info, games) = (&gpt.entries[3], &gpt.entries[4], &gpt.entries[5]);
-        assert_eq!(data.name, "data");
-        assert_eq!(data.first_lba, NEW_DATA * MIB / SECTOR);
-        assert_eq!(data.last_lba + 1, (NEW_DATA + 896) * MIB / SECTOR);
-        assert_eq!(info.last_lba + 1, data.first_lba);
-        assert_eq!(games.first_lba, plan.games_first);
-        assert_eq!(games.type_guid, TYPE_LINUX_RESERVED);
-    }
-
-    #[test]
-    fn a_small_card_and_an_older_image_keep_the_images_data() {
-        let (plan, _) = finalized(1024, |_| ());
-        assert_eq!(plan.data_sectors, 256 * MIB / SECTOR);
-        assert_eq!(plan.games_first, FIRST_PLACE * MIB / SECTOR);
-        // data before info: it cannot grow.
-        let gpt = read_gpt(&mut Cursor::new(linux_image(1024))).unwrap();
-        assert_eq!(grown_data(&gpt, 64 * 1024 * MIB), None);
-    }
-
-    #[test]
-    fn a_library_behind_the_images_data_keeps_data_small() {
-        for both in [false, true] {
-            let (plan, gpt) = finalized(NEW_CARD, |f| {
-                old_library(f, FIRST_PLACE * MIB, 512 * MIB);
-                if both {
-                    old_library(f, SECOND_PLACE * MIB, 1024 * MIB);
-                }
-            });
-            assert!(plan.adopted);
-            assert_eq!(plan.data_sectors, 256 * MIB / SECTOR);
-            assert_eq!(plan.games_first, FIRST_PLACE * MIB / SECTOR);
-            assert_eq!(plan.games_bytes(), 512 * MIB);
-            assert_eq!(gpt.entries[5].type_guid, TYPE_BASIC_DATA);
-            assert_eq!(gpt.entries[3].last_lba + 1, (NEW_DATA + 256) * MIB / SECTOR);
-        }
-    }
-
-    #[test]
-    fn a_card_written_again_finds_the_library_behind_the_grown_data() {
-        let (plan, gpt) = finalized(NEW_CARD, |f| old_library(f, SECOND_PLACE * MIB, 1024 * MIB));
-        assert!(plan.adopted);
-        assert_eq!(plan.data_sectors, 896 * MIB / SECTOR);
-        assert_eq!(plan.games_first, SECOND_PLACE * MIB / SECTOR);
-        assert_eq!(plan.games_bytes(), 1024 * MIB);
-        assert_eq!(gpt.entries[5].type_guid, TYPE_BASIC_DATA);
-    }
-
-    #[test]
     fn games_span_follows_d60firstboot() {
         let img = linux_image(1024);
         let mut cur = Cursor::new(img);
@@ -1807,9 +1606,8 @@ pub(crate) mod tests {
             .write(true)
             .open(&card)
             .unwrap();
-        let plan = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
-        let (first, last) = (plan.games_first, plan.games_last);
-        assert!(!plan.adopted);
+        let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
+        assert!(!adopted);
         let gpt = read_gpt(&mut f).unwrap();
         let e6 = &gpt.entries[5];
         assert_eq!(e6.name, "games");
@@ -1876,9 +1674,8 @@ pub(crate) mod tests {
         // A complete exFAT where games will go (915 MiB).
         let games = 915 * MIB;
         old_library(&mut f, games, 1024 * MIB);
-        let plan = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
-        let (first, last) = (plan.games_first, plan.games_last);
-        assert!(plan.adopted);
+        let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
+        assert!(adopted);
         assert_eq!(first, games / SECTOR);
         assert_eq!(last, first + 1024 * MIB / SECTOR - 1);
         let gpt = read_gpt(&mut f).unwrap();
@@ -2020,10 +1817,8 @@ pub(crate) mod tests {
     /// never taken for one without a library.
     #[test]
     fn an_unreadable_start_is_refused_not_taken_for_empty() {
-        let gpt = read_gpt(&mut Cursor::new(linux_image_sized(12, [1, 2, 4, 2, 1]))).unwrap();
-        // The card's bytes end inside the first sectors of its games drive.
-        let mut disk = Cursor::new(vec![0u8; 13 * MIB as usize + 2 * 512]);
-        let err = checked_plan(&mut disk, &gpt, 128 * MIB).unwrap_err();
+        let mut disk = Cursor::new(vec![0u8; 10 * 512]);
+        let err = kept_library(&mut disk, 8, 2000).unwrap_err();
         assert_eq!(
             crate::error::code_of(&err).0,
             Code::DriveProtected,
@@ -2221,20 +2016,20 @@ pub(crate) mod tests {
             .unwrap();
         let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
         let mut disk = card_with(d.path(), &img, 128 * MIB);
-        let plan = finalize_linux_card(&mut disk, 128 * MIB).unwrap();
+        let span = finalize_linux_card(&mut disk, 128 * MIB).unwrap();
         let mut image = Cursor::new(img);
-        verify_linux_card(&mut image, &mut disk, 12 * MIB, 128 * MIB, &plan, &rep()).unwrap();
+        verify_linux_card(&mut image, &mut disk, 12 * MIB, 128 * MIB, span, &rep()).unwrap();
         // A card that ends early (a read error) is verify_failed too.
         let mut head = vec![0u8; 6 * MIB as usize];
         disk.seek(SeekFrom::Start(0)).unwrap();
         disk.read_exact(&mut head).unwrap();
         let mut short = Cursor::new(head);
-        let err = verify_linux_card(&mut image, &mut short, 12 * MIB, 128 * MIB, &plan, &rep())
+        let err = verify_linux_card(&mut image, &mut short, 12 * MIB, 128 * MIB, span, &rep())
             .unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::VerifyFailed, "{err:#}");
         disk.seek(SeekFrom::Start(128 * MIB - SECTOR)).unwrap();
         disk.write_all(&[0u8; SECTOR as usize]).unwrap();
-        let err = verify_linux_card(&mut image, &mut disk, 12 * MIB, 128 * MIB, &plan, &rep())
+        let err = verify_linux_card(&mut image, &mut disk, 12 * MIB, 128 * MIB, span, &rep())
             .unwrap_err();
         assert_eq!(crate::error::code_of(&err).0, Code::VerifyFailed, "{err:#}");
     }

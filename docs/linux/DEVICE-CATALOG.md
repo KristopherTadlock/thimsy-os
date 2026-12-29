@@ -86,10 +86,8 @@ library), OA-56.
   `idbloader` at 32 KiB, `uboot`, `boot`, `root` (EROFS, read-only), `data`
   (ext4, `/storage`), `info` (64 MiB FAT16 `THIMSY-INFO` with `README.TXT`
   and an empty `firmware/`, made byte by byte by `tools/card_image.py info`
-  by [info-fat.md](info-fat.md); in front of `data` on the disk), image end
-  at 2473 MiB, then `games` (exFAT) made by `D60firstboot` behind `data`,
-  which on a new card first grows to at most 4 GiB (DECISIONS.md
-  CU-DATA-ROOM-1, -2; at 2474 MiB on every card made before). Until 2026-11-30 info was a
+  by [info-fat.md](info-fat.md)), image end at 2473 MiB, then `games`
+  (exFAT) made by `D60firstboot` at 2474 MiB. Until 2026-11-30 info was a
   1 MiB FAT12 with `README.TXT` only, the image ended at 2410 MiB and games
   started at 2411 MiB (QEMU's disk keeps that layout). `gpt_check.py`
   checks every cfg and image. GUIDs are pinned per release and device
@@ -842,9 +840,6 @@ least 16 MiB free".
   device-safety-2). It stays right behind `data`, the image still ends 1 MiB
   after it, and games still starts 2 MiB after that boundary: on RK3566 info
   is 2408 to 2472 MiB, the image ends at 2473 MiB, games starts at 2474 MiB.
-  Since 2026-12-28 info is at 2152 MiB, in front of `data`, and a new card's
-  games starts behind the grown `data`; a library at 2474 MiB is still looked
-  for first (CU-DATA-ROOM-1, -2).
   This moves the games start once, from 2411 MiB, before any Linux card has
   shipped (W7-CARD-10's reason holds). D60firstboot already computes the
   games start from the last entry, so only its comments and the docs
@@ -1223,7 +1218,7 @@ and one `Link:`.
 
 `tests/test_layout.py` and `tests/test_gpt_check.py`:
 `test_info_size_from_card_conf`, `test_image_ends_a_mib_after_a_64_mib_info`,
-`test_games_start_2474_mib_on_rk3566` (CU-DATA-ROOM-2's rows since 2026-12-28), `test_refuses_info_over_256_mib`.
+`test_games_start_2474_mib_on_rk3566`, `test_refuses_info_over_256_mib`.
 
 `tests/test_defconfig.py`: `test_kernel_critical_has_vfat_nls_options`
 (`[all]` holds `FAT_FS`, `VFAT_FS`, `NLS`, `NLS_CODEPAGE_437`, `NLS_ISO8859_1`,
@@ -1375,8 +1370,7 @@ SM8750's `gen80000_aqe.fw`; the RK3588 CM5 boards keep the AX210's Intel
 files only). OA-63's sizes are set in
 `families.json` (6.1). The info layout change and its FAT spec (6.1, 6.1.1,
 6.5; 2026-11-30): RK3566's info is 64 MiB FAT16 at 2408 MiB, the image ends
-at 2473 MiB and games starts at 2474 MiB (moved on 2026-12-28,
-CU-DATA-ROOM-1, -2); [info-fat.md](info-fat.md) is the
+at 2473 MiB and games starts at 2474 MiB; [info-fat.md](info-fat.md) is the
 spec, `card_image.py` its Python writer, and `linux/tests/fixtures/fwpack/`
 the golden fixture (the installer's copy and test are still to come). The
 other families have no layout yet. Not yet: `fwpack` and complete images

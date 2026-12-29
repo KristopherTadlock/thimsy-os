@@ -17,8 +17,7 @@ newest upstream linux-firmware tag (20261124) with any pack that is on by
 default for that device, **plus 32 MiB of padding** (section 1). That gives
 **64 MiB** for H700, RK3326, RK3399, RK3566, RK3576, RK3588, S922X, SDM845,
 SM4450 and SM6115, and **96 MiB** for SM8250, SM8550, SM8650 and SM8750.
-RK3566 keeps 64 MiB, so its games start stays at 2474 MiB (since 2026-12-28 a
-new card's is behind the grown `data`, CU-DATA-ROOM-2). Every family has
+RK3566 keeps 64 MiB, so its games start stays at 2474 MiB. Every family has
 37.1 MiB (SM6115) to 63.5 MiB (RK3399) free at its size.
 
 **Earlier rules, replaced.** OA-61 sized each family from its full list
@@ -267,9 +266,7 @@ Notes on the rows:
   could still move, but it does not: info is 2408 to 2472 MiB, the image ends
   at 2473 MiB, games starts at 2474 MiB. `board/rk3566/genimage.cfg` has it
   since 2026-11-30 (a FAT16 with 2 KiB clusters, info-fat.md;
-  DEVICE-CATALOG.md 6.5). On 2026-12-28 info moved in front of `data`, 2152 to
-  2216 MiB, and a new card's games start behind the grown `data`; the size and
-  the image's end did not change (CU-DATA-ROOM-1, -2).
+  DEVICE-CATALOG.md 6.5).
 - **Where this differs from OA-61.** H700 goes from 32 to 64 MiB (its list is
   0.19 MiB; the padding makes it 64). SM8250, SM8650 and SM8750 go from 64
   to 96 MiB: each card's list is smaller than the family's, but over 32 MiB.

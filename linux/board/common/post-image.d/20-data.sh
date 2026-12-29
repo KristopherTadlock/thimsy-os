@@ -13,14 +13,8 @@
 # on first boot. Timestamps
 # come from SOURCE_DATE_EPOCH (E2FSPROGS_FAKE_TIME) and the UUID is
 # name-based, so a rebuild gives the same bytes.
-#
-# The first boot of a new card grows this ext4 to as much as 4 GiB, mounted
-# (D60firstboot, CU-DATA-ROOM-2). -i 16384: an inode for 16 KiB, as mke2fs
-# itself takes for a filesystem of that size; for one of the image's size it
-# would take four times as many, and the grown one would lose 256 MiB to
-# their tables. -m 3: 3 % is kept for root and Nano (init.conf's resuid), so
-# settings can still be saved when games and apps have filled the rest
-# (CU-DATA-ROOM-4); the kernel keeps the share when the ext4 grows.
+# -m 3: 3 % is kept for root and Nano (init.conf's resuid), so settings can
+# still be saved when games and apps have filled the rest (CU-DATA-ROOM-4).
 set -eu
 CARD_PART=20-data
 . "$(dirname "$0")/lib/card.sh"
@@ -50,8 +44,8 @@ for id in $DEVICES; do
 	rm -f "$out/data.ext4"
 	uuid=$(card_uuid "$id:data:$epoch")
 	card_say "$id: mkfs.ext4 (${kib} KiB)"
-	E2FSPROGS_FAKE_TIME=$epoch mkfs.ext4 -F -q -L thimsy-data -U "$uuid" \
-		-b 4096 -I 256 -i 16384 -J size=16 -m 3 -E root_owner=0:0 -d "$stage" "$out/data.ext4" "${kib}k" ||
+	E2FSPROGS_FAKE_TIME=$epoch mkfs.ext4 -F -q -L thimsy-data -U "$uuid" -m 3 \
+		-E root_owner=0:0 -d "$stage" "$out/data.ext4" "${kib}k" ||
 		card_die "$id: mkfs.ext4 failed"
 	[ "$(card_size "$out/data.ext4")" -le "$size" ] ||
 		card_die "$id: data.ext4 is larger than the data partition ($size bytes)"
