@@ -29,7 +29,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from nanotree import androidbp  # noqa: E402
-from nanotree.compose import compose, tracked_entries  # noqa: E402
+from nanotree.compose import compose, refuse_unfinished, tracked_entries  # noqa: E402
 from nanotree.config import Layout, NanoTreeError, Upstream, find_root  # noqa: E402
 from nanotree.gitcache import Cache, Fork, git_version, init_cache, posix  # noqa: E402
 from nanotree.importer import (check_files, import_base, import_patch, import_tree,  # noqa: E402
@@ -267,6 +267,7 @@ def cmd_export_assets(args) -> int:
         tmp = tempfile.mkdtemp(prefix="nano-compose-")
         src = os.path.join(tmp, "nano")
         compose(layout, cfg, fork, cache, src, with_siblings=False)
+    refuse_unfinished(src)
     try:
         files = []
         for dirpath, _dirs, names in os.walk(src):

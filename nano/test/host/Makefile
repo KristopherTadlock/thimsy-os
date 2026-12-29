@@ -223,7 +223,9 @@ ASSET_DIRS := ps3xmb nano_esde_themes nano_esde_assets
 # copied (android::base::ReadFileToString refuses a symbolic link, as on Android); the base's asset
 # files, tens of MB, are linked (no test reads them that way today).
 define UNIT_DATA_SETUP
-rm -rf $(UNIT_DATA) && mkdir -p $(UNIT_DATA)/test && cp -R $(NANO)/test/fixtures $(UNIT_DATA)/test/ && \
+if [ -n "$(NANO_DATA_ABS)" ] && [ -e "$(NANO_DATA_ABS)/.nano-compose-unfinished" ]; then \
+		echo "$(NANO_DATA_ABS) is only half written: run nano_tree.py compose again" >&2; exit 1; fi; \
+	rm -rf $(UNIT_DATA) && mkdir -p $(UNIT_DATA)/test && cp -R $(NANO)/test/fixtures $(UNIT_DATA)/test/ && \
 	for d in $(ASSET_DIRS); do \
 		if [ -n "$(NANO_DATA_ABS)" ] && [ -d "$(NANO_DATA_ABS)/$$d" ]; then cp -Rs "$(NANO_DATA_ABS)/$$d" $(UNIT_DATA)/ || exit 1; fi; \
 		if [ -d $(NANO)/$$d ]; then mkdir -p $(UNIT_DATA)/$$d && cp -R --remove-destination $(NANO)/$$d/. $(UNIT_DATA)/$$d/ || exit 1; fi; \
