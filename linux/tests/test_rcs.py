@@ -2400,6 +2400,12 @@ echo "$*" >> "$THIMSY_ROOT/python.log"
         self.start()
         self.assertEqual(len(self.calls()), 1)
 
+    def test_a_power_cut_between_the_two_marks_is_made_good(self) -> None:
+        self.w.write(self.PORTS + "/.thimsy-game", "")
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.assertTrue((self.w.root / self.STAMP).is_file())
+
     def test_a_mounted_image_gets_it_and_the_plain_folder_stays_unmarked(self) -> None:
         self.image()
         self.mounted()

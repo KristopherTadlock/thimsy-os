@@ -68,6 +68,13 @@ settled() {
 	done
 }
 
+# mark_plain: root's mark, when the plain folder is the one in use.
+mark_plain() {
+	if [ -n "$plain" ] && thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
+		: > "$DONE"
+	fi
+}
+
 install_game() {
 	if ! settled; then
 		thimsy_log $TAG "the drives or the ports' image are not ready: the game waits for the next boot"
@@ -79,16 +86,17 @@ install_game() {
 	elif thimsy_own_file "$DONE"; then
 		return 0
 	fi
-	[ ! -e "$PORTS/.thimsy-game" ] || return 0
+	if [ -e "$PORTS/.thimsy-game" ]; then
+		mark_plain   # a power cut came between the two marks
+		return 0
+	fi
 	# Where Nano looks for its cover. A new games drive has it from D60firstboot.
 	thimsy_persist persist.gammaos.nano.esde.dir ""
 	if ! "$PYTHON3" -I "$SHARE/seed.py" game "$SHARE/seed/ports" "$PORTS" "$PERSIST_OUT"; then
 		thimsy_log $TAG "the game was not installed (no room?): again at the next boot"
 		return 0
 	fi
-	if [ -n "$plain" ] && thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
-		: > "$DONE"
-	fi
+	mark_plain
 	thimsy_log $TAG "PortMaster's game is installed"
 }
 
