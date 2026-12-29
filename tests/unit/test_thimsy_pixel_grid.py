@@ -25,6 +25,7 @@ import concurrent.futures
 import os
 import re
 import shutil
+import struct
 import tempfile
 
 from tests import util
@@ -63,6 +64,49 @@ def write_new_files(case, work, rels):
         dest = os.path.join(work, os.path.basename(rel))
         with open(dest, "w", encoding="utf-8") as f:
             f.write(text)
+
+
+# A grid recording (ThimsyGridRecord.h): 16 bytes, then records of a tag, a length and a body. A
+# profiles' record ends with its two locks.
+LOCKS = 2 * 32
+
+
+def read_records(path):
+    data = util.slurp(path)
+    records, at = [], 16
+    while at < len(data):
+        n = struct.unpack_from("<I", data, at + 4)[0]
+        records.append((data[at:at + 4], data[at + 8:at + 8 + n]))
+        at += 8 + n
+    return records
+
+
+def write_records(path, records):
+    """Writes RECORDS over those of the recording PATH, or as a new one."""
+    with open(path, "wb") as f:
+        f.write(struct.pack("<4sIiI", b"TGR1", 1, 1, 0))
+        for tag, body in records:
+            f.write(tag + struct.pack("<I", len(body)) + body)
+
+
+def lines_of(records):
+    return [r for r in records if r[0] == b"BRD1"]
+
+
+def frames_of(records):
+    return [r for r in records if r[0] == b"FRM1"]
+
+
+def reset_of(frame):
+    """Whether a profiles' record says that the tracker was started over before it."""
+    return struct.unpack_from("<H", frame[1], 30)[0] & 1
+
+
+def locks_of(frame):
+    """A profiles' record's horizontal and vertical lock."""
+    names = ("locked", "bob", "type", "smooth", "n", "s", "origin", "ramp")
+    return [dict(zip(names, struct.unpack_from("<4Biddd", frame[1], len(frame[1]) - LOCKS + at)))
+            for at in (0, LOCKS // 2)]
 
 
 class HostTests(util.TestCase):
@@ -146,27 +190,168 @@ class HostTests(util.TestCase):
         self.assertGreaterEqual(int(m.group(1)), 37)
         self.assertNotIn("FAILED", proc.stdout)
 
-    def test_grid_replay_builds(self):
-        """The recordings' replay tool builds against this tree's grid code, and replays what it
-        synthesises without a difference."""
+    def build_replay(self):
+        """grid_replay built against the patch's grid code, in a folder of its own: its path."""
         work = tempfile.mkdtemp(prefix="thimsy-grid-replay-", dir=self.tmp)
-        write_new_files(self, work, GRID[:2] + BORDER[:2] + JOINED[:2] + JOINED[3:])
+        write_new_files(self, work, GRID[:2] + BORDER[:2] + JOINED)
         exe = os.path.join(work, "grid_replay")
         self.assertOk(util.run([self.gxx, "-std=c++17", "-O2", "-ffp-contract=off", "-Wall", "-Werror",
                                 "-iquote", work, "-I", work, REPLAY,
                                 os.path.join(work, "ThimsyPixelGrid.cpp"),
                                 os.path.join(work, "ThimsyBorderGrid.cpp"),
                                 os.path.join(work, "ThimsyGridBorder.c"), "-o", exe], timeout=600))
+        return exe
+
+    def replay(self, exe, tgr, *args, code=0):
+        """What grid_replay says of the recording TGR; fails unless it exits with CODE."""
+        proc = util.run([exe, tgr, *args], timeout=300)
+        self.assertEqual(proc.returncode, code, proc.stdout + proc.stderr)
+        return proc.stdout
+
+    def test_grid_replay_builds(self):
+        """The recordings' replay tool builds against this tree's grid code, and replays what it
+        synthesises without a difference, as it does a recording from before the line pass."""
+        exe = self.build_replay()
+        work = os.path.dirname(exe)
         frame, tgr = os.path.join(work, "frame.rgba"), os.path.join(work, "synth.tgr")
         with open(frame, "wb") as f:  # stripes: something for the estimator to look at
             f.write(b"".join(bytes([(x // 3 * 37 + y // 3 * 91) % 256] * 3 + [255])
                              for y in range(720) for x in range(720)))
         self.assertOk(util.run([exe, "synth", tgr, "12", frame], timeout=300))
-        proc = self.assertOk(util.run([exe, tgr], timeout=300))
-        self.assertIn("12 frames", proc.stdout)
-        self.assertIn("frames whose replayed locks differ: 0", proc.stdout)
-        proc = self.assertOk(util.run([exe, tgr, "--border"], timeout=300))
-        self.assertIn("0 line readbacks", proc.stdout)
+        out = self.replay(exe, tgr)
+        self.assertIn("12 frames", out)
+        self.assertIn("frames whose replayed locks differ: 0", out)
+        self.assertNotIn("not compared", out)
+        records = read_records(tgr)
+        self.assertRegex(self.replay(exe, tgr, "--border"),
+                         rf" {len(lines_of(records))} line readbacks, .* 0 border changes; "
+                         rf"{len(lines_of(records))} compared, 0 differ\n$")
+        write_records(tgr, frames_of(records))
+        out = self.replay(exe, tgr)
+        self.assertIn("12 frames", out)
+        self.assertIn("frames whose replayed locks differ: 0", out)
+        self.assertNotIn("not compared", out)
+        self.assertIn(" 0 line readbacks", self.replay(exe, tgr, "--border"))
+
+    def test_grid_replay_with_a_ring(self):
+        """Recordings of games that draw the border ring replay without a difference, as the device's
+        worker takes the ring out of the profiles and starts the tracker over by itself."""
+        exe = self.build_replay()
+        work = os.path.dirname(exe)
+        with open(os.path.join(work, "ThimsyBorderGrid_test.cpp"), encoding="utf-8") as f:
+            body = f.read()
+        # Keep the generator, not the tests.
+        body = re.sub(r"\bTEST\(ThimsyBorderGrid, (\w+)\)", r"[[maybe_unused]] static void unused\1()", body)
+        with open(os.path.join(work, "border_grid_body.cpp"), "w", encoding="utf-8") as f:
+            f.write(body)
+        frames = os.path.join(work, "ring_frames")
+        self.assertOk(util.run([self.gxx, "-std=c++17", "-O2", "-I", GTEST, "-I", work,
+                                os.path.join(FIXTURES, "ring_frames.cpp"),
+                                os.path.join(work, "ThimsyPixelGrid.cpp"),
+                                os.path.join(work, "ThimsyBorderGrid.cpp"),
+                                os.path.join(work, "ThimsyGridBorder.c"), "-o", frames], timeout=600))
+        self.assertOk(util.run([frames], cwd=work, timeout=300))
+
+        def shots(name):
+            return [os.path.join(work, f"{name}{i}.rgba") for i in range(4)]
+
+        def record(name, count, files, *args):
+            tgr = os.path.join(work, name + ".tgr")
+            self.assertOk(util.run([exe, "synth", tgr, str(count), *args, *files], timeout=300))
+            return tgr, read_records(tgr)
+
+        def no_difference(tgr):
+            out = self.replay(exe, tgr)
+            self.assertIn("frames whose replayed locks differ: 0", out)
+            self.assertNotIn("not compared", out)
+            lines = len(lines_of(read_records(tgr)))
+            self.assertRegex(self.replay(exe, tgr, "--border"),
+                             rf" {lines} line readbacks, .* [1-9]\d* border changes; "
+                             rf"{lines} compared, 0 differ\n$")
+
+        with self.subTest("border=same-size, a layer that shows part of its buffer"):
+            tgr, records = record("same", 60, shots("same"), "--region", "20,100,700,620")
+            last = locks_of(frames_of(records)[-1])
+            self.assertEqual([(l["locked"], l["n"]) for l in last], [(1, 480), (1, 270)])
+            no_difference(tgr)
+        with self.subTest("another origin alone: the two states can be told apart"):
+            tag, body = frames_of(records)[-1]
+            at = len(body) - LOCKS + 16  # the horizontal lock's origin
+            moved = struct.pack("<d", struct.unpack_from("<d", body, at)[0] + 0.25)
+            other = os.path.join(work, "other.tgr")
+            write_records(other, [(tag, body[:at] + moved + body[at + 8:]) if r == (tag, body) else r
+                                  for r in records])
+            out = self.replay(exe, other, code=1)
+            self.assertIn("frames whose replayed locks differ: 1\n", out)
+            m = re.search(r": recorded (x=480/.*), replayed (x=480/.*)\n", out)
+            self.assertIsNotNone(m, out)
+            self.assertNotEqual(m.group(1), m.group(2))
+        with self.subTest("the profiles of the first frame before its lines"):
+            self.assertEqual([tag for tag, _ in records[:2]], [b"BRD1", b"FRM1"])
+            swapped = os.path.join(work, "swapped.tgr")
+            write_records(swapped, [records[1], records[0]] + records[2:])
+            no_difference(swapped)
+        with self.subTest("switched on while the layer was analysed"):
+            late = os.path.join(work, "late.tgr")
+            write_records(late, records[records.index(lines_of(records)[3]):])
+            out = self.replay(exe, late)
+            self.assertIn("frames whose replayed locks differ: 0", out)
+            self.assertIn("(nothing compared)", out)
+        with self.subTest("border=detail"):
+            tgr, records = record("detail", 60, shots("detail"))
+            self.assertEqual([l["locked"] for l in locks_of(frames_of(records)[-1])], [1, 1])
+            no_difference(tgr)
+        gone = shots("held") * 10 + shots("bare") * 10
+        with self.subTest("border=held, then no ring: the tracker starts over inside the generation"):
+            tgr, records = record("gone", len(gone), gone)
+            self.assertEqual(sum(reset_of(r) for r in frames_of(records)), 2)
+            no_difference(tgr)
+        with self.subTest("the same, switched on while the ring was held"):
+            held = [r for r in lines_of(records) if struct.unpack_from("<I", r[1], 40)[0] == 20]
+            self.assertEqual(len(held), 1)
+            write_records(tgr, records[records.index(held[0]):])
+            out = self.replay(exe, tgr)
+            self.assertIn("frames whose replayed locks differ: 0", out)
+            self.assertNotIn("not compared", out)
+
+    def test_grid_replay_names_what_differs(self):
+        """A lock whose grid only moved is listed as a change, and a differing frame's two states can
+        be told apart."""
+        exe = self.build_replay()
+        work = os.path.dirname(exe)
+        frame, tgr = os.path.join(work, "frame.rgba"), os.path.join(work, "synth.tgr")
+        with open(frame, "wb") as f:
+            f.write(bytes(720 * 720 * 4))
+        self.assertOk(util.run([exe, "synth", tgr, "12", frame], timeout=300))
+        records = read_records(tgr)
+        at = [i for i, (tag, _) in enumerate(records) if tag == b"FRM1"]
+        self.assertEqual(len(at), 12)
+
+        def lock(origin):
+            return struct.pack("<4Biddd", 1, 0, 0, 0, 320, 2.25, origin, 0.0)
+
+        # Frames 8 to 11 as another build would have recorded them: locked, and on the last two half a
+        # texel further on.
+        for i, origin in zip(at[8:], (0.0, 0.0, 0.5, 0.5)):
+            tag, body = records[i]
+            records[i] = (tag, body[:-LOCKS] + lock(origin) + body[-LOCKS // 2:])
+        write_records(tgr, records)
+        out = self.replay(exe, tgr, "--states", code=1)
+        self.assertIn("lock changes: 3 recorded, 1 replayed; frames whose replayed locks differ: 4\n", out)
+        self.assertRegex(out, r"frame 9 \(.*\): recorded x=320/2\.2500000@0\.0000000/bilinear y=unlocked, "
+                              r"replayed x=unlocked y=unlocked\n")
+        self.assertRegex(out, r"frame 10 \(.*\): recorded x=320/2\.2500000@0\.5000000/bilinear y=unlocked, "
+                              r"replayed x=unlocked y=unlocked\n")
+        # The flag alone.
+        tag, body = records[at[3]]
+        self.assertEqual(body[29], 1)
+        records = [(t, b if i != at[3] else body[:29] + b"\0" + body[30:])
+                   for i, (t, b) in enumerate(records) if i <= at[7]]
+        write_records(tgr, records)
+        out = self.replay(exe, tgr, code=1)
+        self.assertRegex(out, r"frame 3 \(.*\): recorded x=unlocked y=unlocked \(not unpacked\), "
+                              r"replayed x=unlocked y=unlocked\n")
+        self.assertIn("frames whose replayed locks differ: 1\n", out)
 
     def test_grid_border_encoder_is_the_shaders(self):
         """tgb_encode_digit, which the reader predicts rings with, against the shaders' encoder."""
