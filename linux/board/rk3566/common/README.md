@@ -16,7 +16,7 @@ together (`board/common/post-image.d/lib/card.sh`, G8), each device's root
 is the tier root, then the family's GPU pack unpacked over it (G8-2, gfix-8),
 then the hardware pack's modules, firmware and this overlay, then the
 device's `device.json`. Each family's files sit under `family/<family>/`, so
-a root could carry several families without collisions; `S01props` picks
+a root could carry several families without collisions; `S02props` picks
 one at boot (`ro.thimsy.family`, which `thimsy-prop boot` writes from
 `device.json`'s `family`, or the only family present) and writes it to
 `/run/thimsy/family`.
@@ -249,8 +249,10 @@ TODO items). Nothing on the device reads or writes a BL31.
   `CONFIG_BT_HCIUART_RTL=y`, `CONFIG_BT_RTL=m`, `CONFIG_BT_HIDP=m` and
   `CONFIG_UHID=y` (HoG pads need uhid). The image has no uevent-driven module
   loading (no mdev or udev), so a module-built driver is loaded only if
-  `device.json`'s `modules` names it: the ARC-D's names `rtw88_8821cs` (Wi-Fi)
-  and `hci_uart` (Bluetooth) (DECISIONS.md BUILD-14).
+  `device.json`'s `modules` names it: the ARC-D's names `goodix_ts` (the
+  touchscreen), `pwrseq_simple` (the power sequence of the Wi-Fi chip's slot),
+  `rtw88_8821cs` (Wi-Fi) and `hci_uart` (Bluetooth) (DECISIONS.md BUILD-14 and
+  CU-BOOT-1S-SYSTEM-4). `D12drivers` loads them after Nano's menu.
   `bluetooth` and `btrtl` come with `hci_uart` (module dependencies), and
   `hidp` is loaded on demand by the kernel's socket module request.
 - The chip (BUILD-14): one RTL8821CS, Wi-Fi on SDIO (`sdmmc2`) and Bluetooth

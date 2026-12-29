@@ -1,0 +1,31 @@
+SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+Thimsy-Provenance: written for Thimsy (step CU-BOOT-1S-KERNEL, boot plan step 1.4, 2026-12-28) against linux-7.3.5
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] arm64: dts: rockchip: rgxx3: the boot slot in one pass
+
+The boot slot waits for its pads before the first tuning (patch 0120), sweeps
+36 phases with a timeout of 4 ms first (patch 0121), and its two waits after
+switching the card's power on are 2 ms in place of 10: vcc_3v3 is always on,
+so the card has had its power since long before Linux. 4 ms is the
+specification's share for one of 40 tuning commands (150 ms / 40), rounded up;
+to be set from measurements on several cards.
+
+Without the kernel patches the two "thimsy," properties mean nothing.
+
+---
+diff --git a/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi b/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi
+--- a/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi
++++ b/arch/arm64/boot/dts/rockchip/rk3566-anbernic-rgxx3.dtsi
+@@ -601,7 +601,12 @@
+ 	disable-wp;
+ 	pinctrl-0 = <&sdmmc0_bus4 &sdmmc0_clk &sdmmc0_cmd &sdmmc0_det>;
+ 	pinctrl-names = "default";
++	/* The card's power is on long before Linux: vcc_3v3 is never cut */
++	post-power-on-delay-ms = <2>;
+ 	sd-uhs-sdr104;
++	/* The slot the system starts from */
++	thimsy,io-domains = <&pmu_io_domains>;
++	thimsy,quick-sweep-ms = <4>;
+ 	vmmc-supply = <&vcc_3v3>;
+ 	vqmmc-supply = <&vccio_sd>;
+ 	status = "okay";

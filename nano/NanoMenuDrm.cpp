@@ -47,6 +47,7 @@
 #include "NanoMenuDrm.h"
 #include "NanoPlatform.h"   // nanoplat::get().power: countsGivenUpSuspends
 #include "NanoCanvasTurn.h"
+#include "NanoDrmRing.h"    // the first picture before the ring's other buffers (host-tested)
 
 #if GAMMAOS_NANO_HAVE_NEON
 #include <arm_neon.h>
@@ -255,6 +256,8 @@ EGLSyncKHR sAhbRingSyncPrimary[AHB_RING_DEPTH] = {};
 int sRingRenderIdx = 0;
 int sRingPresentIdx = 0;
 int sRingPrimedCount = 0;
+bool sDrmPlatformLateRing = false;
+bool sDrmRingPending = false;
 
 int sDrmPrimaryIdx = 0;
 int64_t sDrmRescanDeadlineNs = 0;
@@ -1387,12 +1390,17 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
     const uint32_t primaryW = sDrmDisplays[sDrmPrimaryIdx].w;
     const uint32_t primaryH = sDrmDisplays[sDrmPrimaryIdx].h;
 
+    // The first setup of a platform that asked for it makes slot 0 alone (NanoDrmRing.h).
+    const int depth = sDrmPlatformLateRing ? 1 : AHB_RING_DEPTH;
+    sDrmPlatformLateRing = false;
+    sDrmRingPending = false;
+
     // Allocate all AHB_RING_DEPTH primary slots. Slot 0 is the "classic"
     // single-buffered target used by XMB and the default QR path;
     // slots 1..2 only get used when the QR loop opts into the triple-
     // buffer ring path (Step 4). We pay the +30 MB up-front so the ring
     // can be enabled/disabled at runtime via a prop without reallocating.
-    for (int i = 0; i < AHB_RING_DEPTH; i++) {
+    for (int i = 0; i < depth; i++) {
         char label[32];
         snprintf(label, sizeof(label), "primary[%d]", i);
         if (!drmAllocAhbTarget(eglDpy, primaryW, primaryH,
@@ -1407,6 +1415,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
     }
 
     sDrmZeroCopy = true;
+    sDrmRingPending = depth < AHB_RING_DEPTH;
 
     // Allocate a secondary AHB for wallpaper-only rendering when more than
     // one display is active. Use the first non-primary display's dimensions;
@@ -1421,7 +1430,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
             break;
         }
         if (secW > 0 && secH > 0) {
-            for (int i = 0; i < AHB_RING_DEPTH; i++) {
+            for (int i = 0; i < depth; i++) {
                 char label[48];
                 snprintf(label, sizeof(label), "secondary-wallpaper[%d]", i);
                 if (!drmAllocAhbTarget(eglDpy, secW, secH,
@@ -1443,7 +1452,7 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
     // nothing: with one target the card refused, every frame is copied. (Linux's back end gives
     // every target a framebuffer or fails.)
     bool allScanout = true;
-    for (int i = 0; i < AHB_RING_DEPTH; i++) {
+    for (int i = 0; i < depth; i++) {
         if (sAhbRingPrimary[i].drmFbId == 0 || (sAhbRingSecondary[i].ahb && sAhbRingSecondary[i].drmFbId == 0))
             allScanout = false;
     }
@@ -1477,6 +1486,37 @@ void drmSetupZeroCopy(EGLDisplay eglDpy) {
               "(rotMat=[%g %g %g %g], glRotation forced ON)",
               sDrmRotMat[0], sDrmRotMat[1], sDrmRotMat[2], sDrmRotMat[3]);
     }
+}
+
+bool drmFinishRing(EGLDisplay eglDpy) {
+    if (!sDrmRingPending) return sDrmZeroCopy;
+    sDrmRingPending = false;
+    if (!sDrmActive || !sDrmZeroCopy) return false;
+    // In the middle of the render loop, unlike the setup: what it had bound stays bound.
+    GLint prevTex = 0, prevFbo = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    const AhbRenderTarget& prim0 = sAhbRingPrimary[0];
+    const AhbRenderTarget& sec0 = sAhbRingSecondary[0];
+    const bool ok = drmring::allocRest(
+            sAhbRingPrimary, sec0.ahb ? sAhbRingSecondary : nullptr, 1, AHB_RING_DEPTH,
+            [&](AhbRenderTarget* t, bool primary, int i) {
+                const AhbRenderTarget& like = primary ? prim0 : sec0;
+                char label[48];
+                snprintf(label, sizeof(label), primary ? "primary[%d]" : "secondary-wallpaper[%d]", i);
+                if (!drmAllocAhbTarget(eglDpy, like.w, like.h, t, label)) return false;
+                if (like.drmFbId == 0) drmDropScanoutFb(*t);   // every frame is copied (drmSetupZeroCopy)
+                return true;
+            },
+            [&](AhbRenderTarget& t) { drmReleaseTarget(eglDpy, t); });
+    for (int i = 1; ok && i < AHB_RING_DEPTH; i++) {
+        if (sDrmPrimaryTurned)   drmTurnAttach(&sAhbRingPrimary[i],   &sTurnPrimary,   "primary");
+        if (sDrmSecondaryTurned) drmTurnAttach(&sAhbRingSecondary[i], &sTurnSecondary, "secondary");
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)prevTex);
+    if (!ok) ALOGE("NanoMenu DRM: the ring's other buffers could not be made; the home goes on with one");
+    return ok;
 }
 
 // Reproduce the logical->panel "install" matrix that NanoMenu::initShaders()
@@ -2500,6 +2540,7 @@ void drmStop() {
     // owns the display again. Mirrors the set at drmEarlySplash().
     property_set("sys.gammaos.nano.drm_active", "0");
     sDrmZeroCopy = false;
+    sDrmRingPending = false;
     // Reset GL rotation to identity for the SF EGL path. SurfaceFlinger applies the
     // port 1 panel's physical orientation itself, so drop the DRM-only fold too.
     sDrmPrimaryTurned = sDrmSecondaryTurned = false;

@@ -59,6 +59,27 @@ TEST(GlyphPack, UvsCoverTheBitmapNotTheRing) {
     EXPECT_LE(r.v1 * 2048.0f + 1.0f, (float)(s.blockY + s.blockH));
 }
 
+// The atlas is not cleared at the start (BOOT-1S): what GL_LINEAR reads anywhere in a glyph's UVs, their very
+// edges included, must be texels the glyph wrote itself.
+TEST(GlyphPack, LinearSamplingReadsOnlyTheGlyphsOwnBlock) {
+    int curX = 0, curY = 0, rowH = 0;
+    for (int size : {1, 2, 7, 64, 128}) {
+        const Slot s = pack(curX, curY, rowH, size, size, 1024, 2048);
+        ASSERT_TRUE(s.fits);
+        const Uv r = uv(s, size, size, 1024, 2048);
+        for (float u : {r.u0, r.u1}) {
+            const int first = (int)std::floor(u * 1024 - 0.5f);   // of the two texels it lies between
+            EXPECT_GE(first, s.blockX);
+            EXPECT_LT(first + 1, s.blockX + s.blockW);
+        }
+        for (float v : {r.v0, r.v1}) {
+            const int first = (int)std::floor(v * 2048 - 0.5f);
+            EXPECT_GE(first, s.blockY);
+            EXPECT_LT(first + 1, s.blockY + s.blockH);
+        }
+    }
+}
+
 TEST(GlyphPack, NoTwoGlyphsShareATexelEvenAcrossRowsAndASingleTexelGlyph) {
     Atlas a(128, 128);
     int id = 1;

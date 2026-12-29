@@ -360,6 +360,12 @@ platform/linux/Volumes.cpp
 platform/linux/display/DrmBuffersGbm.cpp
 platform/linux/display/EglWraps.cpp
 platform/linux/display/PanelOrientation.cpp
+platform/linux/lazy/LazyArchive.cpp
+platform/linux/lazy/LazyCrypto.cpp
+platform/linux/lazy/LazyCurl.cpp
+platform/linux/lazy/LazyImages.cpp
+platform/linux/lazy/LazyLib.cpp
+platform/linux/lazy/LazyMedia.cpp
 platform/linux/media/HwDecode.cpp
 platform/linux/media/HwDecodeFfmpeg.cpp
 platform/linux/media/PrimeFrame.cpp
@@ -532,6 +538,7 @@ test/unit/NanoRescueShm_test.cpp
 test/unit/NanoRescueText_test.cpp
 test/unit/NanoRetroArchCmd_test.cpp
 test/unit/NanoReturnPlace_test.cpp
+test/unit/NanoRomFolders_test.cpp
 test/unit/NanoRomSeed_test.cpp
 test/unit/NanoRumbleRoute_test.cpp
 test/unit/NanoScrapeFetch_test.cpp

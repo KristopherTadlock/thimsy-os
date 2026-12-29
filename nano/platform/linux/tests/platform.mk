@@ -81,9 +81,9 @@ PLAT_SRCS_network_test := actions/Network.cpp actions/SystemActions.cpp actions/
 PLAT_SRCS_linuxplatform_test += actions/Network.cpp
 # W6-boot: the boot answers (Nano always owns the screen; nothing waits).
 PLAT_TESTS += boot_test
-PLAT_SRCS_boot_test := Boot.cpp
+PLAT_SRCS_boot_test := Boot.cpp lazy/LazyLib.cpp
 PLAT_NANO_SRCS_boot_test := NanoPlatform.cpp   # parity-07: quickResumeReady asks get().volumes
-PLAT_SRCS_linuxplatform_test += Boot.cpp
+PLAT_SRCS_linuxplatform_test += Boot.cpp lazy/LazyLib.cpp
 # W6-caps: the settings table (Nano's preferences; unknown keys fail closed) and the capabilities.
 PLAT_TESTS += settings_test
 PLAT_SRCS_settings_test := Settings.cpp Capabilities.cpp
@@ -122,6 +122,8 @@ $(foreach t,$(PLAT_TESTS),$(if $(filter $(PLAT_STORAGE_NAMES_USERS),$(PLAT_NANO_
 $(foreach t,$(PLAT_TESTS),$(if $(filter Launcher.cpp,$(PLAT_SRCS_$(t))),\
     $(eval PLAT_NANO_SRCS_$(t) += $(filter-out $(PLAT_NANO_SRCS_$(t)),NanoDiscs.cpp))\
     $(eval PLAT_LDLIBS_$(t) := -lz)))
+# ... and puts the emulators' saves on the card with CardFiles.cpp (CU-CARD-FILES): the same way.
+$(foreach t,$(PLAT_TESTS),$(if $(filter Launcher.cpp,$(PLAT_SRCS_$(t))),$(eval PLAT_SRCS_$(t) += CardFiles.cpp)))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/; emulators_test finds the repository from it.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'

@@ -353,7 +353,9 @@ start)
 	fi
 	thimsy_persist persist.thimsy.wifi.enabled 0
 	[ "$PERSIST_OUT" = 1 ] || exit 0
-	# A driver may still be loading: 5 s at most.
+	# Nano's switch may have come before D12drivers was done; rcD's start has
+	# waited already. Then a driver that is slow to probe: 5 s at most.
+	thimsy_late_modules_wait $TAG
 	w=0
 	while ! pick_iface && [ "$w" -lt 5 ]; do
 		sleep 1

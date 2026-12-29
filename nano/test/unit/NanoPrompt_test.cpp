@@ -639,6 +639,29 @@ TEST(Prompt, TheLaunchFailedNoticeSaysWhatIsWrongWithPortMastersFiles) {
     EXPECT_EQ(portsFilesText(b), nullptr);
 }
 
+// The three notices of the saves on the card (CU-CARD-FILES): shown at the home's start, each with room for the
+// emulator's name; no other notice has their words.
+TEST(Prompt, TheNoticesAboutSavesOnTheCard) {
+    for (const char* key : {kFilesOnDeviceKey, kFilesCardFullKey, kFilesTwoCopiesKey}) {
+        Banner b;
+        b.gen = 7;
+        b.notice = true;
+        b.key = key;
+        b.arg = "PPSSPP";
+        const char* text = cardFilesText(b);
+        ASSERT_TRUE(text != nullptr) << key;
+        const std::string s = text;
+        EXPECT_NE(s.find("%s"), std::string::npos) << key;
+        EXPECT_EQ(s.find('%'), s.rfind('%')) << key;   // the one value it is given
+        EXPECT_TRUE(shownAtStart(b, /*overlay=*/false, "")) << key;
+        EXPECT_FALSE(shownAtStart(b, true, "")) << key;
+    }
+    Banner b;
+    b.notice = true;
+    b.key = "saved";
+    EXPECT_EQ(cardFilesText(b), nullptr);
+}
+
 // Internal storage did not mount: said before the boot's first Nano starts, so that however long the home
 // takes to its first look, and if it ends before it, the home that looks first says it, once.
 TEST(Prompt, TheStorageNoticeWaitsForTheHomesFirstLook) {

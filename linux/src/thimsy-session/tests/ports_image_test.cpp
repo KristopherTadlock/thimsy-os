@@ -353,12 +353,46 @@ TEST(PortsImageSteps, MadeAtPortMastersFirstStart) {
     EXPECT_EQ(io.files.size(), 1u);   // no work file left
 }
 
-TEST(PortsImageSteps, APortOrADriveMakesNone) {
-    for (Goal g : {Goal::Port, Goal::Attach}) {
+TEST(PortsImageSteps, ADriveMakesNone) {
+    FakeIo io;
+    EXPECT_EQ(job(io, Goal::Attach), Result::Folder);
+    EXPECT_TRUE(io.steps.empty());
+}
+
+// The game that comes with the image is in the plain folder: it and its saves move in at its first start.
+TEST(PortsImageSteps, MadeAtAPortsFirstStart) {
+    FakeIo io;
+    io.plain = {"game"};
+    EXPECT_EQ(job(io, Goal::Port), Result::Mounted);
+    EXPECT_EQ(io.files[kImg].inside, std::vector<std::string>{"game"});
+    EXPECT_EQ(io.mounts[kPortsDir], kImg);
+}
+
+// Whatever fails, the port starts where it is; only once it has moved in there is nothing else to start.
+TEST(PortsImageSteps, APortStartsInTheFolderWhereNoImageCanBeMade) {
+    FakeIo full;
+    full.cardFree = 300 * kMiB;
+    full.dataFree = 0;   // which PortMaster would refuse
+    full.plain = {"game"};
+    EXPECT_EQ(job(full, Goal::Port), Result::Folder);
+    for (const char* bad : {"allocate", "mke2fs", "write", "mount", "copy", "sync", "unmount", "rename", "set aside"}) {
         FakeIo io;
-        EXPECT_EQ(job(io, g), Result::Folder);
-        EXPECT_TRUE(io.steps.empty());
+        io.plain = {"game"};
+        io.dataFree = 0;
+        io.fails[bad] = strcmp(bad, "mke2fs") == 0 ? 1 : EIO;
+        const Result r = job(io, Goal::Port);
+        if (strcmp(bad, "set aside") == 0) {   // both have it, and the image is the ports' now
+            EXPECT_EQ(r, Result::Mounted);
+        } else {
+            EXPECT_EQ(r, Result::Folder) << bad;
+            EXPECT_EQ(io.plain, std::vector<std::string>{"game"}) << bad;
+        }
     }
+    // Empty, so nothing is mounted for a copy: the mount that fails is the last step.
+    FakeIo last;
+    last.fails["mount"] = EIO;
+    EXPECT_EQ(job(last, Goal::Port), Result::Failed);
+    EXPECT_EQ(last.files.count(kImg), 1u);
 }
 
 // The owner's card: PortMaster and its ports are in the plain folder.
@@ -722,7 +756,6 @@ TEST(PortsImageModule, NoImageNoJobAtBoot) {
     r.drives({"A"});
     r.start();
     EXPECT_TRUE(r.sys.jobs.empty());
-    EXPECT_TRUE(r.start(kPort));   // it can only be in the plain folder
     EXPECT_TRUE(r.start(PortsRig::game("retroarch", "retroarch")));
     EXPECT_TRUE(r.start(PortsRig::game("app", "cog")));
 }
@@ -745,6 +778,50 @@ TEST(PortsImageModule, PortMastersFirstStartWaitsForTheImage) {
     folder.sys.end(Result::Folder, "");
     EXPECT_EQ(folder.launch.files, "ok");
     EXPECT_EQ(folder.mounted(), "");
+}
+
+TEST(PortsImageModule, APortsFirstStartMakesTheImage) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_EQ(r.sys.jobs, (Lines{"port A"}));
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.launch.files, "ok");
+    EXPECT_EQ(r.mounted(), "A");
+    EXPECT_TRUE(r.start(kPort));
+    // No drive: no job.
+    PortsRig none;
+    none.sys.folder = false;
+    none.start();
+    EXPECT_TRUE(none.start(kPort));
+    EXPECT_TRUE(none.sys.jobs.empty());
+}
+
+TEST(PortsImageModule, APortWithNoImageDoesNotTryAgainWhileTheCardStays) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    EXPECT_FALSE(r.start(kPort));
+    r.sys.end(Result::Folder, "");
+    EXPECT_EQ(r.launch.files, "ok");   // it starts, and nothing is said
+    EXPECT_EQ(r.notice(), "");
+    EXPECT_TRUE(r.start(kPort));
+    EXPECT_EQ(r.sys.jobs.size(), 1u);
+    r.drives({});
+    r.drives({"A"});
+    EXPECT_FALSE(r.start(kPort));
+    r.sys.end(Result::Folder, "");
+    // A port parked in the plain folder was in the way: tried again at the next start.
+    PortsRig parked;
+    parked.drives({"A"});
+    parked.start();
+    parked.svc.write("/run/thimsy/parked.json", R"([{"n":2,"definition":"portmaster"}])");
+    EXPECT_FALSE(parked.start(kPort));
+    parked.sys.end(Result::Folder, "");
+    parked.svc.write("/run/thimsy/parked.json", "[]");
+    EXPECT_FALSE(parked.start(kPort));
+    EXPECT_EQ(parked.sys.jobs, (Lines{"port A parked", "port A"}));
 }
 
 TEST(PortsImageModule, AParkedPortIsTold) {

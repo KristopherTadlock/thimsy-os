@@ -127,8 +127,13 @@ class FirstRunRoot(unittest.TestCase):
         with open(self.root / "proc/mounts", "a", encoding="utf-8", newline="\n") as f:
             f.write("/dev/%s %s exfat %s 0 0\n" % (part, drive, opts))
 
+    card_files = None   # what the launch says in THIMSY_CARD_FILES
+
     def env(self):
         env = dict(os.environ, THIMSY_ROOT=str(self.root), JOEY64_HOME=HOME)
+        env.pop("THIMSY_CARD_FILES", None)
+        if self.card_files is not None:
+            env["THIMSY_CARD_FILES"] = self.card_files
         if os.name == "nt":   # the shell's own tools (sort, head) before Windows' namesakes
             env["PATH"] = str(Path(SH[0]).parent.parent / "usr" / "bin") + os.pathsep + env.get("PATH", "")
         return env
@@ -281,6 +286,28 @@ class FirstRun(FirstRunRoot):
         self.boot_card(drive="/storage/1111-2222", part="mmcblk1p8")
         self.assertEqual(self.run_seed().returncode, 0)
         self.assertEqual(self.settings()["data_folder"], "/storage/1111-2222/emulator_config/joey64")
+
+    def test_the_launchs_card_is_the_card(self):
+        # CU-CARD-FILES: an install on the internal storage with a card in the slot. The launch names the card.
+        (self.root / "storage/AAAA-0002").mkdir()
+        self.card_files = "/storage/AAAA-0002/emulator_config/joey64"
+        self.assertEqual(self.run_seed().returncode, 0)
+        self.assertEqual(self.settings()["rom_folders"], {"/storage/AAAA-0002/ROMs/n64"})
+        self.assertEqual(self.settings()["data_folder"], "/storage/AAAA-0002/emulator_config/joey64")
+
+    def test_a_card_that_is_not_there_is_not_taken(self):
+        # What names no card that is in, or no card at all: the games drive, as without the variable.
+        for value in ("/storage/FFFF-0009/emulator_config/joey64", "/storage/../etc/emulator_config/joey64",
+                      "/storage//emulator_config/joey64", "/storage/a/b/emulator_config/joey64",
+                      "/storage/emulated/emulator_config/other", "relative/emulator_config/joey64", ""):
+            with self.subTest(value=value):
+                shutil.rmtree(str(self.home), True)
+                (self.root / "proc/mounts").write_text("", encoding="utf-8", newline="\n")
+                self.boot_card()
+                (self.root / "etc").mkdir(exist_ok=True)
+                self.card_files = value
+                self.assertEqual(self.run_seed().returncode, 0)
+                self.assertEqual(self.settings()["data_folder"], DRIVE + "/emulator_config/joey64")
 
     def test_a_run_cut_short_leaves_the_profile_unused(self):
         """The settings say the data folder is answered, so they must not be there without it."""

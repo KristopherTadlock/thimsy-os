@@ -18,6 +18,8 @@
 #                            it and once the screen is back. The next start takes
 #                            it into its own folder (last-sleep.txt), so a device
 #                            that did not wake says where it stopped.
+#   /storage/.bootlog/<n>/boot/start-pages.txt  after thimsy-record-start: the pages
+#                            of files this start used, in order (record_start).
 #   /storage/.bootlog/sleep-test.txt  thimsy-sleep-test's steps; the next start
 #                            has a copy in its folder (last-sleep-test.txt).
 #   thimsy-boot-log.tar.gz   this start's folder where Windows can read it: on
@@ -48,6 +50,7 @@ MENU_WAIT_S=5
 BASE=$R/storage/.bootlog
 PSTORE=$R/sys/fs/pstore
 thimsy_tool BOOT_CLOCK boot-clock
+thimsy_tool RECORD_START thimsy-record-start
 
 # storage_kept: /storage is the data partition, not S00base's tmpfs.
 storage_kept() {
@@ -291,6 +294,55 @@ menu_wait() {
 	done
 }
 
+# record_end: the kernel as it was before record_start.
+record_end() {
+	echo "$_around" > "$_d/fault_around_bytes"
+	echo 0 > "$_t/events/enable"
+	echo 1 > "$_t/buffer_size_kb"
+	"$UMOUNT" "$_t"
+	"$UMOUNT" "$_d"
+}
+
+# record_start: for the one start after "thimsy-record-start", the kernel notes
+# each page of a file that a program reads or touches, until the menu shows, and
+# the program then makes the list of it. Here because the order is on /storage:
+# what S00base used itself is not in the list. fault_around_bytes: without it
+# one touch maps 16 pages, and which of them are used is not seen. The read-ahead's
+# own reads are left out by its name, which the kernel cuts to 15 letters.
+record_start() {
+	storage_kept && [ -e "$R/storage/.record-start" ] || return 0
+	# For one start only, whatever comes of it.
+	rm -f "$R/storage/.record-start"
+	[ ! -e "$R/storage/.record-start" ] || return 0
+	_t=$R/sys/kernel/tracing _d=$R/sys/kernel/debug _around=65536
+	_e=$_t/events/filemap/mm_filemap
+	if ! {
+		"$MOUNT" -t tracefs tracefs "$_t" && "$MOUNT" -t debugfs debugfs "$_d" &&
+			read -r _around < "$_d/fault_around_bytes" &&
+			echo 4096 > "$_d/fault_around_bytes" &&
+			echo 8192 > "$_t/buffer_size_kb" &&
+			echo 'comm != "thimsy-readahea"' > "${_e}_get_pages/filter" &&
+			echo 'order > 0' > "${_e}_add_to_page_cache/filter" &&
+			echo 1 > "${_e}_add_to_page_cache/enable" &&
+			echo 1 > "${_e}_get_pages/enable" &&
+			echo 1 > "${_e}_fault/enable"
+	} 2>/dev/null; then
+		thimsy_warn $TAG "this start is not recorded: the kernel cannot (linux-dev.fragment, FTRACE)"
+		record_end 2>/dev/null
+		return 0
+	fi
+	{
+		i=0
+		while ! thimsy_menu_shown && [ "$i" -lt 600 ]; do
+			sleep 0.05
+			i=$((i + 1))
+		done
+		echo 0 > "$_t/tracing_on"
+		"$RECORD_START" read || thimsy_warn $TAG "this start's pages were not recorded"
+		record_end
+	} < /dev/null >> "$R/run/thimsy/log/record-start.log" 2>&1 &
+}
+
 run() {
 	crash_lines
 	storage_kept && new_folder || {
@@ -340,6 +392,7 @@ run() {
 
 case ${1:-start} in
 start)
+	record_start
 	nano_core
 	run "$1" < /dev/null > /dev/null 2>&1 & ;;
 once)

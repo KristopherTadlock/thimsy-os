@@ -836,6 +836,11 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (b.key == "sensor_blocked") return trDyn("The microphone or camera is blocked. Unblock it in Android mode.");
     if (b.key == "log_access") return trDyn("An app can't read the system log in Nano mode");
     if (const char* ports = nanoprompt::portsFilesText(b)) return trDyn(ports);
+    if (const char* files = nanoprompt::cardFilesText(b)) {
+        char buf[512];
+        snprintf(buf, sizeof(buf), trDyn(files), b.arg.c_str());
+        return buf;
+    }
     if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
     // Mouse Mode turned on or off over an app (thimsy-padd, once the menu is closed): "Mouse Mode: On".
     if (b.key == "mouse_mode") return std::string(trDyn("Mouse Mode")) + ": " + trDyn(b.arg == "on" ? "On" : "Off");

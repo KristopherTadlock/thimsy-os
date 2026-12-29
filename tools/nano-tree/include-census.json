@@ -195,6 +195,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoMenuStrings.h",
+    "nano:NanoPlatform.h",
     "nano:NanoSetupRules.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -894,6 +895,7 @@
     "nano:NanoRelaxed.h",
     "nano:NanoRescueShm.h",
     "nano:NanoReturnPlace.h",
+    "nano:NanoRomFolders.h",
     "nano:NanoScrapePlan.h",
     "nano:NanoScrapeQueue.h",
     "nano:NanoScraper.h",
@@ -901,6 +903,7 @@
     "nano:NanoScreenRoles.h",
     "nano:NanoSearchHome.h",
     "nano:NanoSlots.h",
+    "nano:NanoStartupWork.h",
     "nano:NanoStreamList.h",
     "nano:NanoSyncthing.h",
     "nano:NanoSyncthingWorker.h",
@@ -979,6 +982,7 @@
     "lib:libdrm:drm_fourcc.h",
     "lib:libdrm:drm_mode.h",
     "nano:NanoCanvasTurn.h",
+    "nano:NanoDrmRing.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
@@ -1218,6 +1222,7 @@
     "nano:NanoMenuPS3Bg.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoPhotoRules.h",
+    "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1659,6 +1664,7 @@
     "lib:libpng:png.h",
     "nano:NanoCjkFace.h",
     "nano:NanoDisplayTargetSf.h",
+    "nano:NanoDrmRing.h",
     "nano:NanoEffectSteps.h",
     "nano:NanoGlyphPack.h",
     "nano:NanoI18n.h",
@@ -3299,6 +3305,7 @@
   "platform/host/DrmHost.cpp": {
    "includes": [
     "nano:NanoCanvasTurn.h",
+    "nano:NanoDrmRing.h",
     "nano:NanoMenuDrm.h",
     "nano:platform/host/HostControl.h",
     "shim:compat/include/cutils/properties.h",
@@ -3797,6 +3804,7 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/Boot.h",
     "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/lazy/LazyLib.h",
     "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -3847,6 +3855,19 @@
    ]
   },
   "platform/linux/Capabilities.h": {
+   "includes": [
+    "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/CardFiles.cpp": {
+   "includes": [
+    "nano:NanoJson.h",
+    "nano:NanoPrompt.h",
+    "nano:platform/linux/CardFiles.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/CardFiles.h": {
    "includes": [
     "nano:NanoPlatform.h"
    ]
@@ -4094,6 +4115,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoOrientToken.h",
     "nano:NanoPkgList.h",
+    "nano:NanoPrompt.h",
     "nano:NanoProvisionFile.h",
     "nano:NanoRaConfig.h",
     "nano:NanoSearchEngines.h",
@@ -4116,6 +4138,7 @@
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
     "nano:NanoPlatform.h",
+    "nano:platform/linux/CardFiles.h",
     "nano:platform/linux/ControlKeys.h"
    ]
   },
@@ -4277,6 +4300,7 @@
   "platform/linux/Screenshot.cpp": {
    "includes": [
     "lib:libpng:png.h",
+    "nano:NanoPlatform.h",
     "nano:platform/linux/Screenshot.h",
     "shim:compat/include/log/log.h"
    ]
@@ -4714,6 +4738,76 @@
     "libthimsy:thimsy/kms.h"
    ]
   },
+  "platform/linux/lazy/LazyArchive.cpp": {
+   "includes": [
+    "nano:platform/linux/lazy/LazyLib.h"
+   ],
+   "conditional": [
+    "unknown:archive.h",
+    "unknown:archive_entry.h"
+   ]
+  },
+  "platform/linux/lazy/LazyCrypto.cpp": {
+   "includes": [
+    "nano:platform/linux/lazy/LazyLib.h"
+   ],
+   "conditional": [
+    "lib:openssl:openssl/evp.h",
+    "lib:openssl:openssl/sha.h"
+   ]
+  },
+  "platform/linux/lazy/LazyCurl.cpp": {
+   "includes": [
+    "nano:platform/linux/lazy/LazyLib.h"
+   ],
+   "conditional": [
+    "lib:libcurl:curl/curl.h"
+   ]
+  },
+  "platform/linux/lazy/LazyImages.cpp": {
+   "includes": [
+    "nano:platform/linux/lazy/LazyLib.h"
+   ],
+   "conditional": [
+    "lib:giflib:gif_lib.h",
+    "lib:libjpeg:jpeglib.h",
+    "lib:libwebp:webp/decode.h",
+    "lib:libwebp:webp/demux.h",
+    "unknown:avif/avif.h"
+   ]
+  },
+  "platform/linux/lazy/LazyLib.cpp": {
+   "includes": [
+    "nano:platform/linux/lazy/LazyLib.h",
+    "shim:compat/include/log/log.h"
+   ]
+  },
+  "platform/linux/lazy/LazyLib.h": {
+   "conditional": [
+    "optional:NanoLazySonames.gen.h"
+   ]
+  },
+  "platform/linux/lazy/LazyMedia.cpp": {
+   "includes": [
+    "nano:platform/linux/lazy/LazyLib.h"
+   ],
+   "conditional": [
+    "unknown:libavcodec/avcodec.h",
+    "unknown:libavcodec/bsf.h",
+    "unknown:libavformat/avformat.h",
+    "unknown:libavutil/channel_layout.h",
+    "unknown:libavutil/dict.h",
+    "unknown:libavutil/frame.h",
+    "unknown:libavutil/hwcontext.h",
+    "unknown:libavutil/log.h",
+    "unknown:libavutil/mathematics.h",
+    "unknown:libavutil/mem.h",
+    "unknown:libavutil/opt.h",
+    "unknown:libavutil/pixdesc.h",
+    "unknown:libswresample/swresample.h",
+    "unknown:libswscale/swscale.h"
+   ]
+  },
   "platform/linux/main_linux.cpp": {
    "includes": [
     "nano:NanoBootSequence.h",
@@ -5006,6 +5100,7 @@
    "includes": [
     "missing:Boot.h",
     "missing:compat_test_util.h",
+    "missing:lazy/LazyLib.h",
     "nano:NanoPlatform.h",
     "shim:compat/include/cutils/properties.h"
    ]
@@ -5043,6 +5138,12 @@
     "missing:Settings.h",
     "missing:compat_test_util.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/cardfiles_test.cpp": {
+   "includes": [
+    "missing:CardFiles.h",
+    "missing:compat_test_util.h"
    ]
   },
   "platform/linux/tests/controlcenter_test.cpp": {
@@ -5225,6 +5326,7 @@
     "nano:NanoKeepRule.h",
     "nano:NanoLaunchCommit.h",
     "nano:NanoPlatform.h",
+    "nano:NanoPrompt.h",
     "shim:compat/include/cutils/properties.h"
    ]
   },
@@ -5235,6 +5337,21 @@
     "nano:NanoLaunchGuard.h",
     "nano:platform/seams/LaunchWatch.h",
     "shim:compat/include/cutils/properties.h"
+   ]
+  },
+  "platform/linux/tests/lazylibs_test.cpp": {
+   "includes": [
+    "lib:libcurl:curl/curl.h",
+    "lib:openssl:openssl/sha.h",
+    "missing:compat_test_util.h",
+    "missing:lazy/LazyLib.h",
+    "nano:NanoAc3.h",
+    "nano:NanoArchive.h",
+    "nano:NanoDigest.h",
+    "nano:platform/seams/Http.h",
+    "shim:compat/include/android/imagedecoder.h",
+    "stub:compat/stubs/include/media/NdkMediaCodec.h",
+    "stub:compat/stubs/include/media/NdkMediaExtractor.h"
    ]
   },
   "platform/linux/tests/linuxplatform_test.cpp": {
@@ -6730,6 +6847,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoDrmRing_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDrmRing.h"
+   ]
+  },
   "test/unit/NanoDsLayout_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7403,6 +7526,12 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoReturnPlace.h"
+   ]
+  },
+  "test/unit/NanoRomFolders_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoRomFolders.h"
    ]
   },
   "test/unit/NanoRomSeed_test.cpp": {
@@ -11121,6 +11250,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoDrmRing_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoDsLayout_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11744,6 +11879,12 @@
    "needs": {}
   },
   "test/unit/NanoReturnPlace_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoRomFolders_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

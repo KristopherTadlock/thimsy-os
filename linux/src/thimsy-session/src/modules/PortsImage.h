@@ -6,8 +6,9 @@
 //
 //   - After Nano's first frame, and when a drive comes: the image a drive has is mounted at /storage/ports,
 //     so Nano's home lists the ports. Nothing is made then, and nothing that takes long is repaired.
-//   - Before PortMaster starts: the image is made (what the plain folder has moves in) or grown. Before a
-//     port starts: it is mounted, if it is not yet. The launch waits, with Nano's "Starting..." picture on
+//   - Before PortMaster or a port starts: the image is made, if no drive has one (what the plain folder has
+//     moves in), and mounted, if it is not yet; for PortMaster it also grows. Where it cannot be made, a port
+//     starts in the plain folder, and the next port does not try again. The launch waits, with Nano's "Starting..." picture on
 //     the screen (Module::launchFilesReady). A launch that cannot start says why on Nano's home.
 //   - Before a drive is ejected: it is unmounted, or the eject is refused while something uses it. A drive
 //     that is pulled out takes it away at once.

@@ -169,11 +169,11 @@ listed under System modules.
 | `sys.gammaos.ota.package` | Nano | The update file System Update chose (empty when its path is longer than a key holds; the `update` request then reads `/run/thimsy/update/source`). |
 | `sys.thimsy.update.state` | Nano (`queued`), then `thimsy-update` and the Update module | `queued`, `checking`, `writing`, `verifying`, `ready` (the next boot tries the update), `committing`, or `failed:<reason>` (`linux/docs/update.md` lists the reasons; `crashed` when `thimsy-update` died without writing one). Nano's Preparing screen reads it. |
 | `sys.thimsy.update.progress` | `thimsy-update` | `0` to `100` over writing and reading back, written when the percentage changes. |
-| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot reached Nano's first frame, `rolled-back:<version>` after one that never did; unset otherwise. |
+| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` after one that never was; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
-| `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start, and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
+| `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start and the drivers that load after the menu are in (`late-modules-done`), and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
 | `sys.thimsy.boot.cards_sent` | D10cards | `1` once it has had the kernel announce every drive that was in at boot. |
 | `sys.thimsy.boot.drives_scanned` | session | `1` once the drives that were in are in `/run/thimsy/volumes.json`: after `cards_sent` when the boot card has its games drive, else with `deferred_done` (above). `0` from the session's start until then. |
@@ -283,10 +283,11 @@ Nano's own Reboot and Power Off (the last step of its shutdown, `Power::powerAct
    Makes `/` a shared mount (so drives mounted later reach Nano's namespace), stops a Nano left over
    by an earlier session (`/run/thimsy/nano.pid`), makes the private staging point for ext2/3/4
    drives (Drives, below; only once Nano runs as `nano`), and **starts Nano at once**
-   (`thimsy-session: nano started` in the kernel log). Nano's output goes to
+   (`thimsy-session: nano started` in the kernel log). Before that it waits for the GPU's driver while
+   `S03modules` still loads it, 3 s at most (`init.md`, "Modules"). Nano's output goes to
    `/run/thimsy/log/nano/nano.log`. Not on a boot a charger started: the `Charge` module held Nano in
    step 2, and Nano starts when the charge screen ends (Charge screen, below).
-4. Starts `thimsy-padd` if `S02padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
+4. Starts `thimsy-padd` if `S01padd`'s one (`/run/thimsy/padd.pid`) is not running; watches it either
    way (a pidfd) and starts it again if it dies.
 5. Listens for uevents (only `block`, `input`, the node policy's subsystems and the subsystems its
    modules declared; the rest are dropped as they are read), applies the node policy once more (a
@@ -1238,7 +1239,7 @@ plain folder on the data partition, as before.
 |---|---|
 | Boot | Nothing before Nano's first frame. Then, in a child at low priority: the image a drive has is checked and mounted. None is made, and a drive without one costs one look for the file |
 | PortMaster starts | No image: it is made, and what the plain folder has moves in. Nearly full: it grows. The launch waits meanwhile (`Module::launchFilesReady`), with Nano's start picture on the screen |
-| A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive the port is in the plain folder, and starts there |
+| A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive one is made, as at PortMaster's start, so a port's saves are on the card from its first game on (CU-CARD-FILES-15). With no drive, no room or a step that fails the port starts in the plain folder, without a notice, and no other port tries again while the card stays in |
 | A port or PortMaster has ended | What the image still has in memory is written to the card (`syncfs`, in a child) |
 | "Safely remove" | The image is unmounted first. While a port, PortMaster or a job uses it, the eject is refused with the reason |
 | The card is pulled | The image is detached at once; ports that run lose their files, as games on that card do |
@@ -1754,13 +1755,18 @@ uncompiled (OA-36).
   `sys.thimsy.update.state=checking`; `thimsy-update` writes the rest. A child that exits without
   `ready` or a `failed:` state of its own leaves `failed:crashed`.
 - **A doze while it writes:** its doze reason is "a system update is being written", so a sleep
-  turns the screen off and keeps writing.
+  turns the screen off and keeps writing. The settle or commit below holds a sleep the same way
+  ("a system update is being settled").
 - **Once the menu shows** (`sys.thimsy.nano.menu_shown`), once per session (also when the session
-  starts again after it), and never without it: on a trial
-  boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) `thimsy-update commit`
-  makes the new system the card's; on any other boot `thimsy-update settle` clears a trial that
-  failed or never started and writes `sys.thimsy.update.result`. While either runs, `update` is
-  refused with `failed:busy`.
+  starts again after it), and never without it: on a boot that is no trial `thimsy-update settle`
+  clears a trial that failed or never started and writes `sys.thimsy.update.result`. On a trial
+  boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) the module looks once a
+  second for the marks of rcD (`deferred-done`) and of the late drivers (`late-modules-done`, when there
+  is a `late-modules`), lets 10 s more pass, and only then `thimsy-update commit` makes the new
+  system the card's. While either runs, `update` is refused with `failed:busy`.
+- **A power-off or reboot** that begins after those marks commits at once and waits for it (at most
+  10 s; `Module::beforeShutdown` and `holdsShutdown`, which `Session::power` asks). Before the marks
+  the trial stays one, and so does it at the 12 s hold's forced power-off.
 - **Refusals write a reason.** A path that is not an update file under `/storage`, or a missing
   file, writes `failed:nofile`, so Nano's Preparing screen says so at once instead of waiting out
   its 20 s `queued` timeout. Only a request while an apply runs leaves the state alone.

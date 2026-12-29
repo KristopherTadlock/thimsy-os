@@ -451,6 +451,7 @@ void NanoMenu::drawIconTexFx(GLuint tex, float x, float y, float w, float h,
                              const float* gradEnd, bool gradHoriz, bool flipH, bool flipV) {
     if (tex == 0) return;
     if (mIconLater.any()) iconTexNow(tex);
+    needProgram(kEsdeFxProgram);
     if (mEsdeFxProgram == 0) {
         drawIconTex(tex, x, y, w, h, r, g, b, a, rot, flipV, 0.0f, 0.0f, 1.0f, 1.0f, flipH);
         return;
@@ -1060,6 +1061,8 @@ static bool ps3FeatureRowAvailable(const char* name) {
     if (!strcmp(name, "Dual Screen Mode")) return platform.has(nanoplat::Cap::DualScreen);
     if (!strcmp(name, "Mirror Mode")) return platform.has(nanoplat::Cap::MirrorMode);
     if (!strcmp(name, "Network Shares")) return platform.has(nanoplat::Cap::NetworkShares);
+    // Where emulator files are on the card by themselves, there is nothing to move (Linux; CU-CARD-FILES).
+    if (!strcmp(name, "Move Emulator Files to microSD")) return platform.has(nanoplat::Cap::EmulatorFilesMove);
     // System Update installs through the platform's updater (CU-UPDATER; Linux: thimsy-update's
     // ota-update marker).
     if (!strcmp(name, "System Update")) return platform.has(nanoplat::Cap::OtaUpdate);

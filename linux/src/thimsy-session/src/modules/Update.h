@@ -13,12 +13,17 @@
 //     sys.thimsy.update.state and sys.thimsy.update.progress as it goes; one apply at a time. While
 //     it runs, a sleep becomes a doze (the screen goes off, the card keeps being written).
 //   - The menu's first frame on the screen (sys.thimsy.nano.menu_shown=1, which Nano's display raises
-//     once its first flip has landed), once per session: on a trial boot (thimsy.slot=next on the
-//     command line, which boot.cmd adds) "thimsy-update commit" makes the new system the card's; on
-//     any other boot "thimsy-update settle" clears a trial that failed and says so in
-//     sys.thimsy.update.result. Without that frame a trial is never committed. Not
+//     once its first flip has landed), once per session: on a boot that is no trial "thimsy-update
+//     settle" clears a trial that failed and says so in sys.thimsy.update.result.
+//   - On a trial boot (thimsy.slot=next on the command line, which boot.cmd adds) "thimsy-update
+//     commit" makes the new system the card's, but not at the menu: drivers and services start after
+//     it (rcD), and one that brings the system down there must leave a trial that falls back. The
+//     commit comes once the menu has shown, rcD and the late drivers have finished (their marks in
+//     /run/thimsy/boot) and kQuietMs more have passed; or at a power-off or reboot after both, which
+//     waits for it. Without the menu, or without those marks, a trial is never committed. Not
 //     sys.thimsy.nano.first_frame, which only says that Nano has lit the screen: a system whose menu
-//     never comes would have been kept.
+//     never comes would have been kept. The commit runs while the system is in use, so a sleep asked
+//     for meanwhile becomes a doze too: a card whose slots are being changed is not suspended.
 //
 // A child that dies without writing its state (a crash, a signal) leaves "failed:crashed", so
 // Nano's progress screen never waits for ever.
@@ -42,6 +47,11 @@ constexpr size_t kPreparedSourceMax = 8192;   // a path, and a line Nano keeps f
 constexpr const char* kStateKey = "sys.thimsy.update.state";
 constexpr const char* kProgressKey = "sys.thimsy.update.progress";
 constexpr const char* kMenuShownKey = "sys.thimsy.nano.menu_shown";
+// How long the system runs on after the last of them before a trial is kept, how often their marks are
+// looked for until then (on a trial boot only), and how long a shutdown waits for a commit.
+constexpr Ms kQuietMs = 10000;
+constexpr Ms kMarksPollMs = 1000;
+constexpr Ms kCommitWaitMs = 10000;
 constexpr const char* kTool = "/usr/libexec/thimsy/thimsy-update";
 constexpr const char* kLog = "/run/thimsy/log/update.log";
 // The suffix of an update file (tools/mkupdate.py, Nano's Linux Updater's scan).

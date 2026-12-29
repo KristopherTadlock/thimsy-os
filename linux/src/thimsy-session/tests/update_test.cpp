@@ -4,8 +4,8 @@
 // The Update module (src/modules/Update.h) through a real ModuleHost with a fake Services over a
 // temporary root: the update verb (with a path, and without one from sys.gammaos.ota.package), the
 // paths it refuses, one apply at a time, the doze while it writes, a child that dies without its
-// state, and the boot step at Nano's first frame (commit on a trial boot, settle otherwise, once per
-// session). thimsy-update's own work on images and a GPT is linux/src/thimsy-update's
+// state, and the boot step once the menu shows (settle, or on a trial boot the commit after the late
+// drivers, rcD and ten more seconds, or at a switch-off after them; once per session). thimsy-update's own work on images and a GPT is linux/src/thimsy-update's
 // tests/updater_test.cpp; here the children are recorded, not run.
 #include <dirent.h>
 #include <stdlib.h>
@@ -25,6 +25,7 @@
 #include "gtest/gtest.h"
 #include "io/Sysfs.h"
 #include "modules/Update.h"
+#include "thimsy/boot_marks.h"
 #include "thimsy/config.h"
 #include "thimsy/json.h"
 
@@ -84,7 +85,7 @@ class FakeServices : public Services {
     }
 
     ConfigStore& store() override { return *store_; }
-    Ms now() const override { return 1000; }
+    Ms now() const override { return clock; }
     const Sysfs& sysfs() const override { return sysfs_; }
     bool fakeHw() const override { return true; }
     const json::Value& device() const override { return device_; }
@@ -116,6 +117,7 @@ class FakeServices : public Services {
 
     std::string root() const { return root_; }
 
+    Ms clock = 1000;
     pid_t nextPid = 700;
     std::vector<SpawnSpec> spawned;
     std::map<pid_t, ExitFn> exits;
@@ -159,6 +161,29 @@ class UpdateModuleTest : public testing::Test {
     void menuShown() {
         services.store().set(update::kMenuShownKey, "1");
         host->keyChanged(update::kMenuShownKey);
+    }
+
+    // Moves the clock on in the session's own steps and runs the timers that came due.
+    void advance(Ms ms) {
+        for (Ms left = ms; left > 0; left -= 500) {
+            services.clock += left < 500 ? left : 500;
+            host->tick();
+        }
+    }
+    void mark(const char* name) {
+        writeFile(services.root() + bootmarks::kDir + "/" + name, "3.00\n");
+    }
+    // A trial boot with its menu on the panel.
+    void trialAtTheMenu() {
+        writeFile(services.root() + "/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n");
+        startHost();
+        menuShown();
+        host->tick();
+    }
+    std::vector<std::string> steps() const {
+        std::vector<std::string> out;
+        for (const SpawnSpec& s : services.spawned) out.push_back(s.argv[1]);
+        return out;
     }
 
     FakeServices services;
@@ -314,12 +339,121 @@ TEST_F(UpdateModuleTest, TheMenuShownSettlesOnAPlainBootOncePerSession) {
     EXPECT_EQ("ok", request("14:update:" + file));
 }
 
-TEST_F(UpdateModuleTest, TheMenuShownCommitsATrialBoot) {
-    writeFile(services.root() + "/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n");
+using Steps = std::vector<std::string>;
+
+// BOOT-1S 1.8: drivers and services start after the menu, so the menu alone keeps nothing.
+TEST_F(UpdateModuleTest, ATrialIsKeptTenSecondsAfterTheLateDriversAndServices) {
+    mark("late-modules");
+    trialAtTheMenu();
+    advance(20000);
+    EXPECT_EQ(Steps(), steps());
+    mark(bootmarks::kDeferredDone);   // the services: a driver still loads
+    advance(20000);
+    EXPECT_EQ(Steps(), steps());
+    mark("late-modules-done");
+    advance(update::kMarksPollMs);    // seen at the next look at the latest
+    advance(update::kQuietMs - 1000);
+    EXPECT_EQ(Steps(), steps());
+    advance(1000);
+    EXPECT_EQ(Steps{"commit"}, steps());
+    advance(60000);
+    EXPECT_EQ(Steps{"commit"}, steps());   // once
+}
+
+TEST_F(UpdateModuleTest, WithNoLateDriversTheServicesAreEnough) {
+    trialAtTheMenu();
+    mark(bootmarks::kDeferredDone);
+    advance(update::kMarksPollMs + update::kQuietMs);
+    EXPECT_EQ(Steps{"commit"}, steps());
+}
+
+// The session's key is also set when rcD could not start or did not end: it keeps no trial.
+TEST_F(UpdateModuleTest, ServicesThatNeverFinishKeepNoTrial) {
+    trialAtTheMenu();
+    services.store().set(bootmarks::kDeferredDoneKey, "1");
+    host->keyChanged(bootmarks::kDeferredDoneKey);
+    advance(400000);
+    EXPECT_EQ(Steps(), steps());
+    size_t said = 0;
+    for (const std::string& l : services.logs) said += l.find("it is not kept") != std::string::npos;
+    EXPECT_EQ(1u, said);
+    EXPECT_EQ(0, host->beforeShutdown());
+    EXPECT_EQ(Steps(), steps());
+}
+
+// A user who switches off soon after the start: nothing before the services have finished, the commit
+// (which the shutdown waits for) after them.
+TEST_F(UpdateModuleTest, ASwitchOffKeepsATrialOnlyAfterTheServices) {
+    trialAtTheMenu();
+    EXPECT_EQ(0, host->beforeShutdown());
+    EXPECT_FALSE(host->holdsShutdown());
+    EXPECT_EQ(Steps(), steps());
+    mark(bootmarks::kDeferredDone);
+    EXPECT_EQ(update::kCommitWaitMs, host->beforeShutdown());
+    EXPECT_EQ(Steps{"commit"}, steps());
+    EXPECT_TRUE(host->holdsShutdown());
+    services.finish(700, 0);
+    EXPECT_FALSE(host->holdsShutdown());
+    advance(60000);
+    EXPECT_EQ(Steps{"commit"}, steps());
+}
+
+TEST_F(UpdateModuleTest, ASwitchOffDuringTheTenSecondsCommitsOnce) {
+    mark(bootmarks::kDeferredDone);
+    trialAtTheMenu();
+    advance(3000);
+    EXPECT_EQ(Steps(), steps());
+    EXPECT_EQ(update::kCommitWaitMs, host->beforeShutdown());
+    advance(update::kQuietMs);
+    EXPECT_EQ(Steps{"commit"}, steps());
+}
+
+// The commit comes while the system is in use: a sleep asked for just then waits for it as a doze.
+TEST_F(UpdateModuleTest, ASleepWaitsForTheCommit) {
+    mark(bootmarks::kDeferredDone);
+    trialAtTheMenu();
+    advance(update::kQuietMs - 1000);
+    EXPECT_EQ("", host->dozeReason());
+    const int before = services.dozeChanges;
+    advance(1000);
+    ASSERT_EQ(Steps{"commit"}, steps());
+    EXPECT_EQ("Update: a system update is being settled", host->dozeReason());
+    services.finish(700, 0);
+    EXPECT_EQ("", host->dozeReason());
+    EXPECT_EQ(before + 2, services.dozeChanges);   // the session looks again: the doze ends in the suspend
+}
+
+// A switch-off without the menu, on a trial whose services ran all the same (rcD's fallback).
+TEST_F(UpdateModuleTest, ASwitchOffWithoutTheMenuKeepsNoTrial) {
+    writeFile(services.root() + "/proc/cmdline", "root=PARTUUID=abc thimsy.slot=next\n");
+    mark(bootmarks::kDeferredDone);
+    startHost();
+    EXPECT_EQ(0, host->beforeShutdown());
+    EXPECT_EQ(Steps(), steps());
+}
+
+// A shutdown lets a settle that runs finish as well, and waits for nothing on a plain boot after it.
+TEST_F(UpdateModuleTest, AShutdownWaitsForTheStepThatRuns) {
     startHost();
     menuShown();
-    ASSERT_EQ(1u, services.spawned.size());
-    EXPECT_EQ("commit", services.spawned[0].argv[1]);
+    EXPECT_EQ(update::kCommitWaitMs, host->beforeShutdown());
+    services.finish(700, 0);
+    EXPECT_EQ(0, host->beforeShutdown());
+    EXPECT_EQ(Steps{"settle"}, steps());
+}
+
+// The session crashed and init started it again: the marks say where the boot stands, and the ten
+// seconds are counted afresh.
+TEST_F(UpdateModuleTest, ASessionStartedAgainOnATrialCountsAgain) {
+    writeFile(services.root() + "/proc/cmdline", "root=PARTUUID=abc thimsy.slot=next\n");
+    services.store().set(update::kMenuShownKey, "1");
+    mark(bootmarks::kDeferredDone);
+    startHost();
+    host->tick();
+    advance(update::kQuietMs - 500);
+    EXPECT_EQ(Steps(), steps());
+    advance(1000);
+    EXPECT_EQ(Steps{"commit"}, steps());
 }
 
 TEST_F(UpdateModuleTest, NanoLightingTheScreenKeepsNoTrial) {
