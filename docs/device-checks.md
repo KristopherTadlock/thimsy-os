@@ -648,6 +648,16 @@ device tests we need and we can do them later"). New ones are added here as the 
   without a question. Wake it and sleep it again within about 10 s, four times: still on. Wi-Fi off: SSH over Wi-Fi is
   refused within 5 s, and the switch is off after about 30 s.
 - [ ] **The SSH password set during a large copy to a card (R-175).** No failure message.
+- [ ] **Debugging Password (CU-DEBUG-PASSWORD, RG ARC-D, a release image).** With the controller alone, in the default theme, the
+  XMB and the DSi theme: Settings > Developer Options > Debugging Password says Not Set.
+  1. USB Debugging on, type `thimsy`: "Choose another password" with its reason, and the switch stays off;
+  2. Debugging Password, type one of your own: "The password was set", the row says Set, and both switches turn on without a question;
+  3. logged in over SSH, set another password on the device: the open session stays, a new login takes the new password and refuses the
+     old one;
+  4. open the keyboard and press Back, then confirm it empty: the last password still works;
+  5. `thimsy` in the row: refused with its reason, and the last password still works;
+  6. in German, "Festgelegt" and "Nicht festgelegt" fit the row. `grep -r` for the typed passwords in `/run/thimsy` and
+     `/storage/.config/thimsy` finds nothing.
 - [ ] **A network share whose server goes away (R-176).** SMB, no file open: pull the server's plug and press power: the device
   sleeps within a few seconds and wakes normally. Router off: the Quick Menu, the power button and a game start keep working,
   and the share reads "Server not reachable". The same for a PC whose firewall drops port 445. NFS to a server that is off:
