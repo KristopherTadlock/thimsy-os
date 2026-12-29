@@ -152,6 +152,7 @@ TEST(EsdeSystemName, ATrs80StoredWithAnUnderscoreIsTheTrs80) {
     EXPECT_EQ("trs-80", esdePlayedSystemName("trs_80", "Tandy TRS-"));
     EXPECT_EQ("Tandy TRS-80", esdeSystemFullName(esdeThemeSystemName("trs_80", "Tandy TRS-")));
     EXPECT_EQ("trs-80", esdeArtSystemName("trs_80_2", "Tandy TRS-"));
+    EXPECT_EQ("trs-80", esdeArtSystemName("trs-80_2", "Tandy TRS-"));
     EXPECT_EQ("trs_80", esdeCanonSystemName("trs_80", "Tandy TRS-"));
     EXPECT_EQ("trs_80_2", esdeCanonSystemName("trs_80_2", "Tandy TRS-"));
 }

@@ -388,6 +388,13 @@ std::string lowerAscii(const std::string& in) {
     return o;
 }
 
+// Whether two ids are one, the '-' of a catalog's written '_' as Nano once stored it ("trs-80", "trs_80").
+bool sameId(std::string a, std::string b) {
+    std::replace(a.begin(), a.end(), '-', '_');
+    std::replace(b.begin(), b.end(), '-', '_');
+    return a == b;
+}
+
 std::string trimSlashes(std::string p) {
     while (p.size() > 1 && p.back() == '/') p.pop_back();
     return p;
@@ -451,17 +458,29 @@ int systemOfFolder(const std::vector<SysCore>& systems, const std::string& path)
 
 int autoAddExisting(const std::vector<SysCore>& systems, const std::string& path, const std::string& platformId) {
     const std::string name = lowerAscii(baseName(path)), platform = lowerAscii(platformId);
-    const bool grouped = platformForFolder(name, {platform}) >= 0;
-    const int own = systemOfFolder(systems, path);
-    if (!grouped && own >= 0) return own;
+    if (platformForFolder(name, {platform}) < 0) {
+        const int own = systemOfFolder(systems, path);
+        if (own >= 0) return own;
+    }
+    auto plays = [&](const std::string& romDir) {
+        for (const auto& a : romFolderAliases(romDir)) {
+            const std::string alias = lowerAscii(a);
+            if (alias == name || sameId(alias, platform)) return true;
+        }
+        return false;
+    };
     for (size_t i = 0; i < systems.size(); i++)   // the platform's own before one with its alias
         if (lowerAscii(systems[i].id) == platform) return (int)i;
     for (size_t i = 0; i < systems.size(); i++)
-        for (const auto& a : romFolderAliases(systems[i].romDir)) {
-            const std::string alias = lowerAscii(a);
-            if (alias == name || alias == platform) return (int)i;
-        }
-    return own;
+        if (plays(systems[i].romDir)) return (int)i;
+    const std::string want = lowerAscii(trimSlashes(path));
+    for (size_t i = 0; i < systems.size(); i++) {
+        const std::string first = esdesys::secondSystemOf(systems[i].romDir);
+        if (first.empty() || !plays(first)) continue;
+        for (const auto& f : systems[i].folders)
+            if (lowerAscii(trimSlashes(f)) == want) return (int)i;
+    }
+    return -1;
 }
 
 std::string catalogSystemId(const std::string& platformId) {
@@ -472,6 +491,13 @@ std::string catalogSystemId(const std::string& platformId) {
     }
     while (!id.empty() && id.back() == '_') id.pop_back();
     return id.empty() ? std::string("system") : id;
+}
+
+std::string uniqueSystemId(const std::string& id, const std::vector<std::string>& taken) {
+    std::string out = id;
+    for (int k = 2; std::any_of(taken.begin(), taken.end(), [&out](const std::string& t) { return sameId(t, out); }); k++)
+        out = id + "_" + std::to_string(k);
+    return out;
 }
 
 std::vector<SplitAdd> splitFolderAdds(const std::vector<SysCore>& systems, const std::vector<FoundFolder>& found,
