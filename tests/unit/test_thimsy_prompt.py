@@ -62,6 +62,8 @@ NOTICES = ("Screen capture isn't available in Nano mode", "Not available in Nano
            "Internal storage is full. Changes to settings may be lost.",
            "The device did not wake up. It now uses a lighter sleep, which needs more battery.",
            "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.",
+           "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.",
+           "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.",
            "The app did not start", "The game did not start",
            "All 16 players are taken. This controller waits for a free player.")
 # "Mouse Mode: On" over a game or app (CU-ARCD-PAD-MENUS-5), of words the menus have already.

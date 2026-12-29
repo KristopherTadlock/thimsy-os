@@ -2370,7 +2370,7 @@ index bc837715d76..e1ca132a888 100644
  }
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
-index 6a4a89c92ff..83997010fc1 100644
+index 6a4a89c92ff..11d23e6d782 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSearch.cpp
 @@ -6,12 +6,17 @@
@@ -2392,7 +2392,7 @@ index 6a4a89c92ff..83997010fc1 100644
  
  #include <cutils/properties.h>
  #include <utils/SystemClock.h>   // uptimeMillis (touch-launch fade stamp)
-@@ -19,291 +24,568 @@
+@@ -19,291 +24,569 @@
  namespace android {
  
  namespace {
@@ -2454,6 +2454,7 @@ index 6a4a89c92ff..83997010fc1 100644
 -    openOskForPassword("Search", [this](const std::string& v) { gsearchBuild(v); });
 +    if (minimaAppGridActive() && !ndsInModal()) { minimaAppGridOpenSearch(); return; }   // Minima Applications: its own search bar
 +    if (mLaunchPending) cancelPendingLaunch();   // a launch that waits would press A in the search
++    overlayListsNow("the search");   // its home shows the favourites
 +    mGSearchQuery.clear();
 +    mGSearchBuiltQuery.clear();
 +    mGSearchOnBar = true;
@@ -3129,7 +3130,7 @@ index 6a4a89c92ff..83997010fc1 100644
              std::vector<Ps3Item> list;
              Ps3Item it; it.kind = PS3_RADIO_STATION; it.label = r.label; it.payloadStr = r.payload;
              list.push_back(it);
-@@ -314,10 +596,34 @@ void NanoMenu::gsearchActivate() {
+@@ -314,10 +597,34 @@ void NanoMenu::gsearchActivate() {
      }
  }
  
@@ -3167,7 +3168,7 @@ index 6a4a89c92ff..83997010fc1 100644
      int W = mWidth, H = mHeight;
      float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
      mGSearchAnim += (1.0f - mGSearchAnim) * (1.0f - expf(-13.0f * dt));
-@@ -325,64 +631,126 @@ void NanoMenu::renderGlobalSearch() {
+@@ -325,64 +632,126 @@ void NanoMenu::renderGlobalSearch() {
      float a = mGSearchAnim;
      float slide = (1.0f - a) * 24.0f;
      float ts = fmaxf(1.0f, (float)H / 768.0f);
@@ -3320,7 +3321,7 @@ index 6a4a89c92ff..83997010fc1 100644
      // result is a glossy button (label left, section/subtitle right); section names are thin blue
      // dividers between them. Whole-row scroll via mGSearchScrollRow; tap handling is gsearchTouch.
      if (mNdsTheme) {
-@@ -390,78 +758,103 @@ void NanoMenu::renderGlobalSearch() {
+@@ -390,78 +759,103 @@ void NanoMenu::renderGlobalSearch() {
          const float kFontH = 16.0f;                                   // DS glyph cell height (FONT_CHAR_H)
          const bool ndsPrevFont = mNdsFontPref; mNdsFontPref = true;
          const int  ndsPrevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // DSi text is flat
@@ -3458,7 +3459,7 @@ index 6a4a89c92ff..83997010fc1 100644
              }
              // right-edge scrollbar when the list overflows (DSi track + thumb)
              if (totalRows > fitRows) {
-@@ -473,15 +866,20 @@ void NanoMenu::renderGlobalSearch() {
+@@ -473,15 +867,20 @@ void NanoMenu::renderGlobalSearch() {
              }
          }
  
@@ -3482,7 +3483,7 @@ index 6a4a89c92ff..83997010fc1 100644
  
          mTextOutlineMode = ndsPrevOutline;
          mNdsFontPref = ndsPrevFont;
-@@ -489,120 +887,215 @@ void NanoMenu::renderGlobalSearch() {
+@@ -489,120 +888,215 @@ void NanoMenu::renderGlobalSearch() {
          return;
      }
  
@@ -3752,7 +3753,7 @@ index 6a4a89c92ff..83997010fc1 100644
                      mGSearchSel = ridx;
                      gsearchActivate();   // select + launch/open (clears the search state itself)
                      // A touch tap has no select-key release, so stamp the launch fade here (as
-@@ -611,11 +1104,166 @@ void NanoMenu::gsearchTouch() {
+@@ -611,11 +1105,166 @@ void NanoMenu::gsearchTouch() {
                          mLaunchFadeStart = uptimeMillis();
                  }
              }
@@ -3884,7 +3885,7 @@ index 6a4a89c92ff..83997010fc1 100644
 +    property_get("sys.gammaos.nano.return_game", v, "");
 +    if (!v[0]) return;
 +    if (nanoreturnplace::takesProperty(
-+                mOverlayMode, nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked))
++                mOverlayMode, nanoseam::overlaylayer::endsWithApp()))
 +        property_set("sys.gammaos.nano.return_game", "");
 +    if (mEsdeTheme || mNdsTheme) return;
 +    mReturnWant = v;
@@ -31428,10 +31429,10 @@ index 00000000000..2bb00cb31be
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
 new file mode 100644
-index 00000000000..d0655d3a462
+index 00000000000..8a00ba132c6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
-@@ -0,0 +1,176 @@
+@@ -0,0 +1,345 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31454,6 +31455,7 @@ index 00000000000..d0655d3a462
 +#pragma once
 +
 +#include <initializer_list>
++#include <string>
 +
 +namespace android {
 +namespace overlayraise {
@@ -31476,6 +31478,132 @@ index 00000000000..d0655d3a462
 +// the parked GPU working set: drawing it would reload it, unfrozen, on the map's first frame.
 +inline bool scrimWave(bool waveOn, bool musicWaves, bool mapAloneUp) { return (waveOn || musicWaves) && !mapAloneUp; }
 +
++// How long the menu's fade-in is. Over an app the menu is wanted at once (the owner, 2026-12-28: "Keep the
++// fade in short"); as the home, with the wallpaper behind it, it keeps its slow entrance. setMs:
++// persist.gammaos.nano.overlay.fade_ms, for over an app (kFadeHomeMs gives the look before that back, 0 none).
++constexpr int kFadeOverAppMs = 150;
++constexpr int kFadeHomeMs = 520;
++constexpr int kFadeMostMs = 2000;
++inline int fadeMs(bool overApp, int setMs) {
++    return !overApp ? kFadeHomeMs : setMs < 0 ? kFadeOverAppMs : setMs > kFadeMostMs ? kFadeMostMs : setMs;
++}
++
++// What a raise over an app reads after its picture is up (NanoMenu::overlayListsStep): the lists of games.
++// The Quick Menu shows none of them, and looking the game folders up again took 58 to 94 ms before the first
++// frame of each raise that came over a minute after the last look (RG ARC-D, 2026-12-28). One step in each
++// pass of the loop, once the fade-in is over; all of the rest at once where the lists are about to be used.
++// Recently Played and the app in front are read before the picture, as they were: Close Game needs them.
++class LateLists {
++ public:
++    enum class Step { Edits, Folders, Store, ThemeSet, Collections, Flags, Done };
++    enum class Do { Nothing, Step, All };
++
++    void arm() { step_ = Step::Edits; }   // a raise; also one after a menu closed before they were read
++    bool pending() const { return step_ != Step::Done; }
++    Step step() const { return step_; }
++    // The step ran. more: it has another part.
++    void ran(bool more) {
++        if (pending() && !more) step_ = static_cast<Step>(static_cast<int>(step_) + 1);
++    }
++
++    // What this pass does. framesUp: frames of this raise that are out. fading: the fade-in runs.
++    // needed: something other than the Quick Menu itself shows, or is about to.
++    Do now(bool shown, int framesUp, bool fading, bool needed) const {
++        if (!pending() || !shown) return Do::Nothing;
++        if (needed) return Do::All;
++        return framesUp > 0 && !fading ? Do::Step : Do::Nothing;
++    }
++
++ private:
++    Step step_ = Step::Done;
++};
++
++// The Quick Menu drawn once where nobody sees it, behind the app (NanoMenu::overlayRehearse): its first
++// picture took 28 to 63 ms, a later one about 5. Drawn in parts, for the app's sake and so that a summon
++// never waits for a whole picture: every part goes through the same drawing code, and draws only its share
++// of what is drawn: each text, text measured, icon and rounded ring is a Share. What was drawn or measured
++// in the parts before is in a cache by then, so a part goes the same way up to where the last one stopped.
++class Rehearsal {
++ public:
++    using Clock = long long (*)();           // milliseconds
++    static constexpr int kMostParts = 200;   // a menu whose drawing never ends the same way twice
++
++    bool on() const { return on_; }
++
++    // Part `part`, from 0. budgetMs: new things are begun until it is used up, from this part's first one on
++    // (getting there costs a layout each time, which must not eat the whole part).
++    void begin(int part, Clock clock, int budgetMs) {
++        if (part == 0) next_ = 0;
++        part_ = part;
++        at_ = inside_ = 0;
++        first_ = next_;
++        clock_ = clock;
++        budgetMs_ = budgetMs;
++        full_ = false;
++        on_ = true;
++    }
++
++    // One thing to draw, for as long as it is being drawn; false: not in this part. Outside a rehearsal
++    // always true. What it draws itself with other Shares counts as it.
++    class Share {
++     public:
++        explicit Share(Rehearsal& r) : r_(r), counted_(r.on_), mine_(!r.on_ || r.inside_ > 0 || r.take()) {
++            if (counted_ && mine_) r_.inside_++;
++        }
++        ~Share() {
++            if (counted_ && mine_) r_.inside_--;
++        }
++        Share(const Share&) = delete;
++        Share& operator=(const Share&) = delete;
++        explicit operator bool() const { return mine_; }
++
++     private:
++        Rehearsal& r_;
++        const bool counted_;
++        const bool mine_;
++    };
++
++    // The part is over; true: something is left for another.
++    bool end() {
++        on_ = false;
++        return full_ && part_ + 1 < kMostParts;
++    }
++
++    int drawn() const { return next_; }
++
++ private:
++    // Whether this part draws the next thing: at least one, so every part gets further.
++    bool take() {
++        const int i = at_++;
++        if (i < next_ || full_) return false;
++        if (i == first_) {
++            endMs_ = clock_() + budgetMs_;
++        } else if (clock_() >= endMs_) {
++            full_ = true;
++            return false;
++        }
++        next_ = i + 1;
++        return true;
++    }
++
++    bool on_ = false;
++    bool full_ = false;
++    int part_ = 0;
++    int at_ = 0;           // the thing asked about next, in this part
++    int next_ = 0;         // the first one not drawn yet
++    int first_ = 0;        // next_ when the part began
++    int inside_ = 0;       // Shares being drawn
++    Clock clock_ = nullptr;
++    int budgetMs_ = 0;
++    long long endMs_ = 0;
++};
++
++// A park with the menu built and kept: whether it is rehearsed again. lookSeen: the look it was last drawn in
++// in full ("" never), lookNow: the one the next raise draws (theme, language, size, turn).
++inline bool rehearseAgain(bool built, bool kept, const std::string& lookSeen, const std::string& lookNow) {
++    return built && kept && lookSeen != lookNow;
++}
++
 +// The Quick Menu built ahead, behind a running app, where the platform asks for it (the overlay layer
 +// seam's appBehind; Linux). There the overlay is a new process at every launch, so every game's first
 +// raise was the one that builds the menu: 1.6 to 1.9 s on the RG ARC-D, then 0.4 to 0.7 s until the GPU
@@ -31484,6 +31612,10 @@ index 00000000000..d0655d3a462
 +// long, at a low priority; the raise then finds it built, and a raise that comes early builds only what
 +// is left. Kept while the app runs as long as the device has the memory (free RAM, not the device's
 +// size: the set is about 60 to 100 MB), and given back when it runs short.
++//
++// The small set comes first and always stays (persist.gammaos.nano.raise.small_set; CU-QUICK-RAISE-4): what the
++// Quick Menu's own first picture needs, a few MB beside the wave. It is built with less RAM free than the rest
++// (the other rows' icons, the wave's keyframes, the submenus' text), and only the rest is given back.
 +//
 +// Nano's home on an ES-DE theme builds the same menu the same way (kHomePace): it draws none of it, and
 +// on Linux it is a new process after every game, so its first Quick Menu took over a second (RG ARC-D,
@@ -31499,6 +31631,7 @@ index 00000000000..d0655d3a462
 +    static constexpr long kBuildMb = 300;        // free RAM to start building
 +    static constexpr long kKeepMb = 200;         // free RAM at a park to keep what is built
 +    static constexpr long kDropMb = 120;         // below this the set is given back
++    static constexpr long kSmallMb = 150;        // free RAM to start the small set, which is finished then
 +
 +    // What differs at the home. It has settled already when it may build (homeReadyMs).
 +    struct Pace {
@@ -31530,16 +31663,24 @@ index 00000000000..d0655d3a462
 +    }
 +
 +    // What the parked loop does now. appUp: the app's picture is up. left: something is still to be
-+    // built. freeMb() is asked only when a look is due.
++    // built. freeMb() is asked only when a look is due. small: what is to be built next is of the small set;
++    // a Drop is then never meant for it (the caller keeps it).
 +    template <typename FreeMb>
-+    Do next(long long nowMs, bool appUp, bool left, FreeMb freeMb) {
-+        if (gone_) return Do::Nothing;
++    Do next(long long nowMs, bool appUp, bool left, FreeMb freeMb, bool small = false) {
++        if (gone_ && !small) return Do::Nothing;
 +        if (!appUp) {
 +            readyMs_ = -1;
 +            return Do::Nothing;
 +        }
 +        if (readyMs_ < 0) readyMs_ = nowMs + pace_.settleMs;
 +        if (nowMs < readyMs_) return Do::Nothing;
++        if (small) {
++            if (!smallBegun_ && nowMs >= ramMs_) {
++                smallBegun_ = freeMb() >= kSmallMb;
++                ramMs_ = smallBegun_ ? 0 : nowMs + kRamCheckKeptMs;   // 0: the rest looks for itself
++            }
++            return smallBegun_ && nowMs >= partMs_ ? Do::Part : Do::Nothing;
++        }
 +        if (nowMs >= ramMs_) {
 +            const long mb = freeMb();
 +            ramMs_ = nowMs + (left && begun_ ? kRamCheckMs : kRamCheckKeptMs);
@@ -31566,12 +31707,16 @@ index 00000000000..d0655d3a462
 +
 +    int sliceMs() const { return pace_.sliceMs; }
 +
++    // Something is being built, or is about to be: the RAM was not looked at for the rest yet (small: what is
++    // next is of the small set).
++    bool busy(bool left, bool small) const { return left && (small || (!gone_ && (begun_ || ramMs_ == 0))); }
++
 +    // How long the parked loop may sleep (idleMs: what it sleeps by itself).
-+    long long waitMs(long long nowMs, bool left, long long idleMs) const {
++    long long waitMs(long long nowMs, bool left, long long idleMs, bool small = false) const {
 +        // No picture (the hook went): next() has nothing until it is back, so no waking up for it.
-+        if (gone_ || !left || readyMs_ < 0) return idleMs;
++        if ((gone_ && !small) || !left || readyMs_ < 0) return idleMs;
 +        // Not begun: up in time for the end of the settling, but not again and again while RAM is short.
-+        if (!begun_ && nowMs >= readyMs_) return idleMs;
++        if (!(small ? smallBegun_ : begun_) && nowMs >= readyMs_) return idleMs;
 +        const long long w = (partMs_ > readyMs_ ? partMs_ : readyMs_) - nowMs;
 +        return w < 1 ? 1 : w < idleMs ? w : idleMs;
 +    }
@@ -31583,7 +31728,32 @@ index 00000000000..d0655d3a462
 +    long long partMs_ = 0;     // the next slice
 +    bool begun_ = false;       // there was RAM to build
 +    bool gone_ = false;        // given back: nothing more until the next park
++    bool smallBegun_ = false;  // there was RAM for the small set
 +};
++
++// Whether the app behind a parked overlay has its picture up, where no one tells (Android): it has had focus,
++// the same app all along, for kPictureMs. Focus comes before the first picture, by 1 to 3 s in a big game; the
++// build ahead settles for another kSettleMs after this.
++class FocusedFor {
++ public:
++    static constexpr int kPictureMs = 4000;
++    // app: the package with focus, "" none.
++    bool up(long long nowMs, const std::string& app) {
++        if (app != app_) {
++            app_ = app;
++            sinceMs_ = nowMs;
++        }
++        return !app_.empty() && nowMs - sinceMs_ >= kPictureMs;
++    }
++
++ private:
++    std::string app_;
++    long long sinceMs_ = 0;
++};
++
++// The look draws the Quick Menu over an app without the wave: Minima leaves the picture under it alone and has
++// no glass (an ES-DE home lends its Quick Menu to Minima). The DSi look is not asked about: it stays as it was.
++inline bool lookHasNoWave(bool minima, bool esde, bool lent, bool dsi) { return (minima || esde || lent) && !dsi; }
 +
 +// When an ES-DE home has stood still long enough to build the menu: a second after its first frame, and
 +// 400 ms after the last key or touch, or 3 s where the theme moves by itself (pictures that slide in, a
@@ -37859,10 +38029,10 @@ index 00000000000..44886e05f25
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPrompt.h b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
 new file mode 100644
-index 00000000000..5416abd0d14
+index 00000000000..02480e4f1d4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPrompt.h
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,295 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37952,13 +38122,17 @@ index 00000000000..5416abd0d14
 +// thimsy-session writes launch_failed as it starts the home again after a switch whose next game never
 +// started, storage_volatile before the boot's first Nano, when internal storage did not mount, and
 +// wrong_table when a card or drive shows nothing because of its partition table: one that is in at boot is
-+// found about when the home first looks. storage_low and storage_full (internal storage has little or no
++// found about when the home first looks. drive_unclean and drive_hibernated, about an NTFS drive that
++// is read-only, are the same. storage_low and storage_full (internal storage has little or no
 +// room left) may be found before the boot's first Nano, or as a game has just ended. deep_sleep_failed is
 +// written before the boot's first Nano when the last start ended in a deep sleep that did not wake (Linux).
 +// kToastStartProp holds the generation of the last one shown, so a later start does not say it again.
 +constexpr const char* kLaunchFailedKey = "launch_failed";
 +constexpr const char* kStorageVolatileKey = "storage_volatile";
 +constexpr const char* kWrongTableKey = "wrong_table";
++// Linux only (CU-DRIVERS-4; thimsy-session's CardNotice).
++constexpr const char* kDriveUncleanKey = "drive_unclean";
++constexpr const char* kDriveHibernatedKey = "drive_hibernated";
 +// Linux's launcher writes these as it starts an emulator whose saves belong on the memory card
 +// (platform/linux/CardFiles.h; CU-CARD-FILES), so the home says it when it is back.
 +constexpr const char* kFilesOnDeviceKey = "files_on_device";
@@ -37978,6 +38152,7 @@ index 00000000000..5416abd0d14
 +}
 +inline bool startNotice(const Banner& b) {
 +    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey ||
++                        b.key == kDriveUncleanKey || b.key == kDriveHibernatedKey ||
 +                        b.key == kStorageLowKey || b.key == kStorageFullKey || b.key == kDeepSleepFailedKey ||
 +                        cardFilesText(b));
 +}
@@ -60502,520 +60677,3 @@ index 00000000000..3f3ed3325a9
 +}
 +
 +}  // namespace nanostorage
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoStreamList.h b/frameworks/base/cmds/gammaos-nano/NanoStreamList.h
-new file mode 100644
-index 00000000000..176c0c9d764
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoStreamList.h
-@@ -0,0 +1,511 @@
-+// SPDX-License-Identifier: Apache-2.0
-+// Copyright (C) 2026 The Thimsy OS Project
-+//
-+// The list behind Internet Radio and behind IPTV (NanoMenuRadio.cpp, NanoMenuIptv.cpp): an .m3u playlist
-+// from the Internet (the radio's may be a .pls), kept on the device and fetched again once a day. What the
-+// two share: which address is asked, how the playlist is read and grouped, and when a new one takes the
-+// saved one's place: only when it has something to play, so a Wi-Fi login page or an error page never costs
-+// the player their stations. And where the player's own address is kept when it is too long for its setting.
-+// Header only and plain C++, for the unit tests (test/unit/NanoStreamList_test.cpp).
-+#pragma once
-+
-+#include <fcntl.h>
-+#include <stdio.h>
-+#include <sys/stat.h>
-+#include <sys/types.h>
-+#include <time.h>
-+#include <unistd.h>
-+
-+#include <algorithm>
-+#include <cctype>
-+#include <cstddef>
-+#include <cstdint>
-+#include <map>
-+#include <string>
-+#include <utility>
-+#include <vector>
-+
-+#include "NanoAtomicFile.h"
-+#include "NanoHttpAddress.h"
-+
-+namespace android {
-+namespace streamlist {
-+
-+constexpr int64_t kMaxAgeSec = 24 * 60 * 60;              // a list this old is fetched again
-+constexpr int64_t kMaxFileBytes = 64LL * 1024 * 1024;     // a bigger file is not read
-+
-+struct Entry { std::string name, url, group; };           // a station, a channel
-+struct Bucket { std::string name; std::vector<int> entries; };   // part of a group: places in List::entries
-+struct Group { std::string title; std::vector<Bucket> buckets; int total = 0; };
-+struct List { std::vector<Entry> entries; std::vector<Group> groups; };
-+
-+struct Rules {
-+    bool bareUrls;          // an address without a name counts too, named by its host
-+    const char* noGroup;    // the group of the entries that name none
-+    size_t maxEntries;
-+    size_t flatMax;         // a group up to this size is one list ...
-+    size_t chunk;           // ... a larger one is cut into parts of this many
-+    bool (*skip)(const std::string& url);   // links this device cannot play (may be null)
-+};
-+
-+// The saved list, the name a new one arrives under, and the address the saved one came from.
-+struct Files { std::string list, tmp, marker; };
-+
-+// The three beside each other: "<base><ext>", that with ".tmp", and "<base>.url".
-+inline Files filesAt(const std::string& base, const std::string& ext) {
-+    return {base + ext, base + ext + ".tmp", base + ".url"};
-+}
-+
-+inline std::string trimmed(const std::string& s) {
-+    const char* blank = " \t\r\n";
-+    const size_t a = s.find_first_not_of(blank);
-+    return a == std::string::npos ? std::string() : s.substr(a, s.find_last_not_of(blank) - a + 1);
-+}
-+
-+// TEXT in at most LIMIT bytes: a longer one's beginning, and "...".
-+inline std::string shortened(const std::string& text, size_t limit) {
-+    if (text.size() <= limit) return text;
-+    size_t end = limit - 3;
-+    while (end > 0 && ((unsigned char)text[end] & 0xC0) == 0x80) end--;   // never inside a character
-+    return text.substr(0, end) + "...";
-+}
-+
-+// The address to ask: the player's own from the settings, else STANDARD. One typed without "http://" gets
-+// it, "HTTP://" is as good, and a blank or a quote in it is escaped. Anything else is asked as typed (and
-+// refused), never quietly replaced.
-+inline std::string address(const std::string& typed, const char* standard) {
-+    std::string u = trimmed(typed);
-+    if (u.empty()) return standard;
-+    const size_t scheme = u.find("://");
-+    if (scheme == std::string::npos || u.find_first_of("/?#.") < scheme) u.insert(0, "http://");
-+    httpaddress::repair(&u);
-+    return u;
-+}
-+
-+// Whether URL is on SITE ("twitch.tv") or a part of it ("www.twitch.tv"): its server, in any capitals, not
-+// the rest of the address, where a player's own relay has the page it plays
-+// ("http://192.168.1.5:8088/https://www.youtube.com/...").
-+inline bool onSite(const std::string& url, const std::string& site) {
-+    const size_t scheme = url.find("://");
-+    if (scheme == std::string::npos) return false;
-+    const size_t from = scheme + 3, to = std::min(url.find_first_of("/?#", from), url.size());
-+    std::string host = url.substr(from, to - from);
-+    const size_t login = host.rfind('@');
-+    if (login != std::string::npos) host.erase(0, login + 1);
-+    host.erase(std::min(host.find(':'), host.size()));
-+    for (char& c : host) c = (char)tolower((unsigned char)c);
-+    if (host.size() < site.size() || host.compare(host.size() - site.size(), site.size(), site) != 0) return false;
-+    return host.size() == site.size() || host[host.size() - site.size() - 1] == '.';
-+}
-+
-+// A page of YouTube or Twitch, which is no stream the video player can open.
-+inline bool videoPage(const std::string& url) {
-+    return onSite(url, "youtube.com") || onSite(url, "youtu.be") || onSite(url, "twitch.tv");
-+}
-+
-+// Whether a list saved at MTIME is due. One from the future (the clock was wrong then, or is now) is:
-+// its age would say "fresh" until the clock gets there.
-+inline bool due(time_t mtime, time_t now) {
-+    const int64_t age = (int64_t)now - (int64_t)mtime;
-+    return age < 0 || age >= kMaxAgeSec;
-+}
-+
-+inline bool lessNoCase(const std::string& a, const std::string& b) {
-+    const size_t n = std::min(a.size(), b.size());
-+    for (size_t i = 0; i < n; i++) {
-+        const int ca = tolower((unsigned char)a[i]), cb = tolower((unsigned char)b[i]);
-+        if (ca != cb) return ca < cb;
-+    }
-+    return a.size() < b.size();
-+}
-+
-+inline std::string attribute(const std::string& line, const std::string& name) {
-+    const std::string key = name + "=\"";
-+    const size_t p = line.find(key);
-+    if (p == std::string::npos) return std::string();
-+    const size_t s = p + key.size(), e = line.find('"', s);
-+    return e == std::string::npos ? std::string() : line.substr(s, e - s);
-+}
-+
-+// The name on an #EXTINF line: what follows the first comma after the last attribute (key="value"), so
-+// both a value and the name may have commas, and the name may have quotes. Without the blanks and the
-+// "- " some lists put before it, and without quotes around the whole.
-+inline std::string nameOf(const std::string& line) {
-+    size_t from = 0;
-+    for (;;) {
-+        const size_t q = line.find("=\"", from);
-+        const size_t e = q == std::string::npos ? q : line.find('"', q + 2);
-+        if (e == std::string::npos) break;
-+        from = e + 1;
-+    }
-+    const size_t comma = line.find(',', from);
-+    if (comma == std::string::npos) return std::string();
-+    std::string s = trimmed(line.substr(comma + 1));
-+    while (s.compare(0, 2, "- ") == 0) s = trimmed(s.substr(2));
-+    if (s.size() >= 2 && s.front() == '"' && s.back() == '"') s = s.substr(1, s.size() - 2);
-+    return s;
-+}
-+
-+// The first N characters (UTF-8) of a name, the first one a capital; "#" for no name.
-+inline std::string lead(const std::string& name, size_t n) {
-+    if (name.empty()) return "#";
-+    size_t end = 0;
-+    for (size_t i = 0; i < n && end < name.size(); i++) {
-+        const unsigned char c = (unsigned char)name[end];
-+        end += c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : c >= 0xC0 ? 2 : 1;
-+    }
-+    std::string s = name.substr(0, end);
-+    while (s.size() > 1 && s.back() == ' ') s.pop_back();
-+    if ((unsigned char)s[0] < 0x80) s[0] = (char)toupper((unsigned char)s[0]);
-+    return s;
-+}
-+
-+// The parts of a large group's sorted entries, each named by its first and last one's first letter.
-+// Neighbours that would be named the same ("R", "R", "R": most stations are called "Radio ...") get as
-+// many letters as tell them apart.
-+inline std::vector<Bucket> cut(const std::vector<Entry>& entries, const std::vector<int>& sorted, size_t chunk) {
-+    std::vector<Bucket> out;
-+    for (size_t i = 0; i < sorted.size(); i += chunk) {
-+        Bucket b;
-+        b.entries.assign(sorted.begin() + (std::ptrdiff_t)i,
-+                         sorted.begin() + (std::ptrdiff_t)std::min(sorted.size(), i + chunk));
-+        out.push_back(std::move(b));
-+    }
-+    const auto label = [&entries](const Bucket& b, size_t letters) {
-+        const std::string first = lead(entries[(size_t)b.entries.front()].name, letters);
-+        const std::string last = lead(entries[(size_t)b.entries.back()].name, letters);
-+        return first == last ? first : first + " - " + last;
-+    };
-+    for (Bucket& b : out) b.name = label(b, 1);
-+    for (size_t k = 0, end; k < out.size(); k = end) {
-+        end = k + 1;
-+        while (end < out.size() && out[end].name == out[k].name) end++;
-+        bool apart = end == k + 1;
-+        for (size_t letters = 2; !apart && letters <= 24; letters++) {
-+            apart = true;
-+            for (size_t i = k; i < end; i++) {
-+                out[i].name = label(out[i], letters);
-+                if (i > k && out[i].name == out[i - 1].name) apart = false;
-+            }
-+        }
-+    }
-+    return out;
-+}
-+
-+// Where a list's first line begins: after the mark a Windows editor puts there.
-+inline size_t listStart(const std::string& text) { return text.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; }
-+
-+// The name of an address that has none: its host.
-+inline std::string bareName(const std::string& url) {
-+    const size_t host = url.find("://") + 3;
-+    const std::string name = url.substr(host, url.find('/', host) - host);
-+    return name.empty() ? url : name;
-+}
-+
-+// A .pls line "<key><number>=<value>": KEY (in small letters here) in any capitals, blanks around the "=".
-+// The number stays text, so none is too large.
-+inline bool plsLine(const std::string& line, const char* key, std::string* number, std::string* value) {
-+    size_t n = 0;
-+    while (key[n] != '\0' && n < line.size() && tolower((unsigned char)line[n]) == key[n]) n++;
-+    if (key[n] != '\0') return false;
-+    const size_t end = line.find_first_not_of("0123456789", n);
-+    if (end == std::string::npos || end == n) return false;
-+    const size_t eq = line.find_first_not_of(" \t", end);
-+    if (eq == std::string::npos || line[eq] != '=') return false;
-+    *number = line.substr(n, end - n);
-+    *value = trimmed(line.substr(eq + 1));
-+    return true;
-+}
-+
-+constexpr size_t kMaxPlsName = 200;   // bytes: strangers write these files, and a menu row draws the name
-+
-+// The entries of a .pls: each File<n>= that is an http(s) address, named by the Title<n>= before or after it,
-+// else as a bare address is. In several lists put together the numbers begin again: a number that has its
-+// file and its title, or gets a second file, begins anew. No more than rules.maxEntries numbers are kept.
-+inline std::vector<Entry> plsEntries(const std::string& text, const Rules& rules) {
-+    struct Number {
-+        bool file = false, titled = false;
-+        int entry = -1;      // its file's place in the result, -1: none that can be played
-+        std::string title;   // waits for its file
-+    };
-+    std::vector<Entry> out;
-+    std::map<std::string, Number> numbers;
-+    std::string number, value;
-+    size_t pos = listStart(text);
-+    while (pos < text.size()) {
-+        const size_t eol = std::min(text.find('\n', pos), text.size());
-+        const std::string line = trimmed(text.substr(pos, eol - pos));
-+        pos = eol + 1;
-+        if (!line.empty() && line[0] == '[') numbers.clear();   // [playlist]
-+        const bool file = plsLine(line, "file", &number, &value);
-+        if (!file && !plsLine(line, "title", &number, &value)) continue;
-+        if (numbers.size() >= rules.maxEntries && numbers.count(number) == 0) continue;
-+        Number& at = numbers[number];
-+        if (at.file && (file || at.titled)) at = Number();
-+        if (!file) {
-+            at.titled = true;
-+            value = shortened(value, kMaxPlsName);
-+            if (at.entry >= 0) out[(size_t)at.entry].name = value;
-+            else at.title = value;
-+            continue;
-+        }
-+        at.file = true;
-+        if (out.size() >= rules.maxEntries || !httpaddress::repair(&value)) continue;
-+        if (rules.skip && rules.skip(value)) continue;
-+        at.entry = (int)out.size();
-+        out.push_back({at.title, value, rules.noGroup});
-+    }
-+    for (Entry& e : out) {
-+        if (e.name.empty()) e.name = bareName(e.url);
-+    }
-+    return out;
-+}
-+
-+inline List parse(const std::string& text, const Rules& rules) {
-+    List out;
-+    std::map<std::string, std::vector<int>> byGroup;
-+    std::string name, group;
-+    bool named = false;   // an #EXTINF line waits for its address
-+    size_t pos = listStart(text);
-+    while (pos < text.size() && out.entries.size() < rules.maxEntries) {
-+        const size_t eol = std::min(text.find('\n', pos), text.size());
-+        std::string line = trimmed(text.substr(pos, eol - pos));
-+        pos = eol + 1;
-+        if (line.empty()) continue;
-+        if (line[0] == '#') {
-+            if (line.compare(0, 8, "#EXTINF:") == 0) {
-+                name = nameOf(line);
-+                group = trimmed(attribute(line, "group-title"));   // "News " is no second "News"
-+                named = true;
-+            }
-+            continue;
-+        }
-+        Entry e;
-+        if (named) {
-+            e.name = name;
-+            e.group = group;
-+        }
-+        const bool known = named;
-+        named = false;   // the line after an #EXTINF is its own, also one that cannot be played
-+        if (!httpaddress::repair(&line)) continue;
-+        if (rules.skip && rules.skip(line)) continue;
-+        if (!rules.bareUrls && (!known || e.name.empty())) continue;
-+        if (e.name.empty()) e.name = bareName(line);
-+        if (e.group.empty()) e.group = rules.noGroup;
-+        e.url = std::move(line);
-+        byGroup[e.group].push_back((int)out.entries.size());
-+        out.entries.push_back(std::move(e));
-+    }
-+    if (rules.bareUrls && out.entries.empty()) {   // no .m3u: only then is it read as a .pls
-+        out.entries = plsEntries(text, rules);
-+        for (size_t i = 0; i < out.entries.size(); i++) byGroup[rules.noGroup].push_back((int)i);
-+    }
-+    for (auto& g : byGroup) {
-+        std::vector<int>& in = g.second;
-+        std::sort(in.begin(), in.end(), [&out](int x, int y) {
-+            return lessNoCase(out.entries[(size_t)x].name, out.entries[(size_t)y].name);
-+        });
-+        Group made;
-+        made.title = g.first;
-+        made.total = (int)in.size();
-+        if (in.size() <= rules.flatMax) {
-+            made.buckets.resize(1);
-+            made.buckets[0].entries = std::move(in);
-+        } else {
-+            made.buckets = cut(out.entries, in, rules.chunk);
-+        }
-+        out.groups.push_back(std::move(made));
-+    }
-+    std::sort(out.groups.begin(), out.groups.end(),
-+              [](const Group& a, const Group& b) { return lessNoCase(a.title, b.title); });
-+    return out;
-+}
-+
-+// The list in the file at PATH. False when there is none, or nothing to play in it.
-+inline bool readList(const std::string& path, const Rules& rules, List* out) {
-+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-+    if (fd < 0) return false;
-+    struct stat st;
-+    std::string text;
-+    if (fstat(fd, &st) == 0 && st.st_size > 0 && (int64_t)st.st_size <= kMaxFileBytes) {
-+        text.resize((size_t)st.st_size);
-+        const ssize_t n = read(fd, &text[0], text.size());
-+        text.resize(n > 0 ? (size_t)n : 0);
-+    }
-+    close(fd);
-+    *out = parse(text, rules);
-+    return !out->entries.empty();
-+}
-+
-+// The text of a file that holds one address.
-+inline std::string readSmall(const std::string& path) {
-+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
-+    if (fd < 0) return std::string();
-+    char buf[4096];
-+    const ssize_t n = read(fd, buf, sizeof(buf));
-+    close(fd);
-+    return std::string(buf, n > 0 ? (size_t)n : 0);
-+}
-+
-+inline std::string readMarker(const std::string& path) {
-+    const std::string s = readSmall(path);
-+    const size_t e = s.find_last_not_of(" \t\r\n");
-+    return e == std::string::npos ? std::string() : s.substr(0, e + 1);
-+}
-+
-+// A provider's address holds the player's name and password, and so do the addresses in its list: both
-+// files are for Nano alone.
-+constexpr mode_t kPrivate = 0600;
-+
-+// One that could not be written only means another download.
-+inline void writeMarker(const std::string& path, const std::string& url) {
-+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, kPrivate);
-+    if (fd < 0) return;
-+    (void)!write(fd, url.c_str(), url.size());
-+    close(fd);
-+}
-+
-+// ---- The player's own address ----
-+//
-+// Its setting is a property, which holds 91 bytes, and a provider's address with a login is often longer. A
-+// longer one is the one line of a file that only Nano reads, and the setting holds that file's path. Any
-+// other value is the address itself, as every value stored before this was.
-+
-+constexpr size_t kPropertyBytes = 91;   // PROPERTY_VALUE_MAX less its NUL
-+constexpr size_t kMaxAddress = 2000;    // the Http seam takes less than 4000, the keyboard 4096
-+
-+struct AddressSetting { const char* key; const char* file; };
-+inline constexpr AddressSetting kIptvAddress = {"persist.gammaos.nano.iptv.url", "/data/system/nano_iptv.address"};
-+inline constexpr AddressSetting kRadioAddress = {"persist.gammaos.nano.radio.url", "/data/system/nano_radio.address"};
-+
-+// The address setting stored under KEY, or null for any other setting.
-+inline const AddressSetting* addressSetting(const std::string& key) {
-+    if (key == kIptvAddress.key) return &kIptvAddress;
-+    if (key == kRadioAddress.key) return &kRadioAddress;
-+    return nullptr;
-+}
-+
-+// The longest text the setting KEY takes.
-+inline size_t textLimit(const std::string& key) { return addressSetting(key) ? kMaxAddress : kPropertyBytes; }
-+
-+// The address a stored VALUE stands for. Empty when it names the file and that is gone or cut short.
-+inline std::string addressOf(const AddressSetting& s, const std::string& value) {
-+    if (value != s.file) return value;
-+    std::string text = readSmall(s.file);
-+    if (text.empty() || text.back() != '\n') return std::string();
-+    text.pop_back();
-+    return text;
-+}
-+
-+// The address to ask for a stored VALUE: address()'s rules. Without its file the player's address is lost;
-+// the value itself, which is no address, is then asked and refused, so that the player is told and does
-+// not get the standard list without a word.
-+inline std::string addressToAsk(const AddressSetting& s, const std::string& value, const char* standard) {
-+    const std::string typed = addressOf(s, value);
-+    return typed.empty() && value == s.file ? value : address(typed, standard);
-+}
-+
-+// Saves the address the player typed (empty: the standard list). OLD is the stored value, STORE(value) puts
-+// one in the setting and is false when it could not. The file is written before the setting names it, and
-+// goes once the setting no longer does: it holds a login. False: the address in use stays as it is.
-+template <class Store>
-+bool saveAddress(const AddressSetting& s, const std::string& old, const std::string& typed, Store store) {
-+    if (typed.size() <= kPropertyBytes) {
-+        if (!store(typed)) return false;
-+        unlink(s.file);
-+        return true;
-+    }
-+    if (typed.size() > kMaxAddress || typed.find('\n') != std::string::npos) return false;
-+    if (!atomicfile::writeFile(s.file, typed + "\n", kPrivate, atomicfile::Sync::Folder)) return false;
-+    if (old == s.file || store(std::string(s.file))) return true;
-+    unlink(s.file);
-+    return false;
-+}
-+
-+// An address on its settings row: a long one's beginning, so the row is never longer than it could be before.
-+inline std::string rowText(const std::string& address) {
-+    return shortened(address, kPropertyBytes);
-+}
-+
-+struct Result {
-+    bool changed = false;     // the address is another one than the saved list came from
-+    bool shown = false;       // there is a list on the screen
-+    bool refreshed = false;   // a new list came
-+    bool failed = false;      // one was asked for and did not come ...
-+    bool answered = false;    // ... though something answered, or the address itself is no good
-+};
-+
-+// A look at the list, on a worker thread. ON: the address of the list that is on the screen already, empty
-+// for none; it is kept up to date.
-+//   fetch(url, file, &answered)   downloads; true: a file is there
-+//   show(list)                    puts a list on the screen, and may take it
-+//   quit()                        the menu is going: nothing of it may be used any more
-+// The saved list is shown first (the network can be slow, or away), then a new one is fetched if it is due,
-+// or came from another address, or has nothing to play in it. The home and the menu over a game are two
-+// programs with one saved list: one that still shows the list of an address the player has changed since
-+// takes the saved one.
-+template <class Fetch, class Show, class Quit>
-+Result refresh(const Files& f, const Rules& rules, const std::string& url, time_t now, std::string* on,
-+               Fetch fetch, Show show, Quit quit) {
-+    Result r;
-+    const bool current = *on == url;
-+    r.shown = !on->empty();
-+    for (const std::string* file : {&f.list, &f.marker}) (void)!chmod(file->c_str(), kPrivate);   // 0644 before
-+    const std::string saved = readMarker(f.marker);
-+    r.changed = saved != url;
-+    struct stat st;
-+    bool ask = r.changed || stat(f.list.c_str(), &st) != 0 || due(st.st_mtime, now);
-+    List list;
-+    const auto put = [&](const std::string& from) {
-+        if (quit()) return;
-+        show(list);
-+        *on = from;
-+        r.shown = true;
-+    };
-+    if (!r.changed && !current) {
-+        if (readList(f.list, rules, &list)) put(url);
-+        else ask = true;
-+    }
-+    if (!ask || quit()) return r;
-+
-+    const bool came = fetch(url, f.tmp, &r.answered);
-+    if (came && !quit() && readList(f.tmp, rules, &list)) {
-+        (void)!chmod(f.tmp.c_str(), kPrivate);
-+        if (rename(f.tmp.c_str(), f.list.c_str()) == 0) {
-+            (void)!chown(f.list.c_str(), 0, 0);
-+            writeMarker(f.marker, url);   // the address asked, not the setting's now: it may have changed since
-+        } else {
-+            unlink(f.tmp.c_str());
-+        }
-+        r.refreshed = true;
-+        put(url);
-+        return r;
-+    }
-+    unlink(f.tmp.c_str());   // the saved list stays
-+    r.failed = true;
-+    r.answered = r.answered || came;
-+    if (!r.shown && r.changed && readList(f.list, rules, &list)) put(saved);
-+    return r;
-+}
-+
-+// Where a row of an open menu points now: a new list may have come since the menu was made. GROUP is -1
-+// when its group is gone. A part is the one at its old place when that has its name (cut() can give
-+// several one name), else the first with its name, else again the one at its old place.
-+struct Place { int group = -1, bucket = -1; };
-+inline Place placeOf(const std::vector<Group>& groups, const std::string& title, const std::string& part, int was) {
-+    Place p;
-+    for (size_t g = 0; g < groups.size() && p.group < 0; g++) {
-+        if (groups[g].title == title) p.group = (int)g;
-+    }
-+    if (p.group < 0) return p;
-+    const std::vector<Bucket>& in = groups[(size_t)p.group].buckets;
-+    if (was >= 0 && was < (int)in.size() && in[(size_t)was].name == part) p.bucket = was;
-+    for (size_t k = 0; k < in.size() && p.bucket < 0; k++) {
-+        if (in[k].name == part) p.bucket = (int)k;
-+    }
-+    if (p.bucket < 0) p.bucket = std::max(0, std::min(was, (int)in.size() - 1));
-+    return p;
-+}
-+
-+}  // namespace streamlist
-+}  // namespace android

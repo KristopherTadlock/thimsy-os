@@ -61,6 +61,7 @@
 #include "NanoPlatform.h"
 #include "display/Display.h"
 #include "display/DisplayOverlayPlane.h"
+#include "thimsy/padd_protocol.h"   // the function button's keys
 
 namespace nanoseam {
 namespace overlaylayer {
@@ -156,6 +157,10 @@ AppBehind appBehind() {
     plane::PlaneLayer* p = planeIfAny();
     return p != nullptr && p->connected() && p->bufferSize().w > 0 ? AppBehind::Up : AppBehind::Starting;
 }
+
+bool endsWithApp() { return true; }   // thimsy-stage ends it with the game
+
+PressKeys pressKeys() { return {thimsy::padd::kFnKey, thimsy::padd::kFnHoldKey}; }   // thimsy-padd's
 
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;

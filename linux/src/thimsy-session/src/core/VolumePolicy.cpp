@@ -62,6 +62,10 @@ bool isHex4Dash4(const std::string& s) {
     return true;
 }
 
+bool isHex16(const std::string& s) {
+    return s.size() == 16 && s.find_first_not_of("0123456789ABCDEF") == std::string::npos;
+}
+
 bool allZeroHex(const std::string& s) {
     bool any = false;
     for (char c : s) {
@@ -147,6 +151,7 @@ std::string volumeIdFor(const FsInfo& fs) {
         if (!isHex4Dash4(fs.serial) || fs.serial == "0000-0000") return "";
         return fs.serial;
     }
+    if (fs.type == "ntfs") return isHex16(fs.serial) && !allZeroHex(fs.serial) ? fs.serial : "";
     if (fs.type == "ext4") {
         if (fs.serial.size() != 36 || allZeroHex(fs.serial)) return "";
         return fs.serial;
@@ -164,6 +169,9 @@ std::string mountOptions(const std::string& fsType, bool readOnly) {
         o = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush," + fatOwnerOptions();
     } else if (fsType == "exfat") {
         o = "dirsync,noatime,nodev,nosuid,noexec," + fatOwnerOptions();
+    } else if (fsType == "ntfs") {
+        o = "errors=remount-ro,windows_names,nocase,iocharset=utf8,dirsync,noatime,nodev,nosuid,noexec,nosymfollow," +
+            fatOwnerOptions();
     } else {
         // nosymfollow: a link a game or another computer left on the card leads none of Nano's or
         // root's programs off it. A launch's own view follows them again (io/LaunchViews.h).
@@ -175,10 +183,19 @@ std::string mountOptions(const std::string& fsType, bool readOnly) {
 bool fsckNeeded(const FsInfo& fs, bool readOnly) {
     if (readOnly) return false;
     if (fs.type == "vfat" || fs.type == "exfat") return fs.dirty;
-    return fs.type == "ext4";   // e2fsck looks at the state itself, and returns at once on a clean one
+    return fs.type == "ext4";   // e2fsck looks at the state itself, and returns at once on a clean one. No tool for ntfs.
 }
 
 bool mountsForNano(const std::string& fsType, bool readOnly) { return fsType == "ext4" && !readOnly; }
+
+const char* toString(ReadOnlyWhy w) {
+    switch (w) {
+        case ReadOnlyWhy::None: return "";
+        case ReadOnlyWhy::Unclean: return "unclean";
+        case ReadOnlyWhy::Hibernated: return "hibernated";
+    }
+    return "?";
+}
 
 const char* toString(VolState s) {
     switch (s) {
@@ -368,6 +385,7 @@ std::vector<VolAction> VolumeManager::start(Volume* v) {
         return out;
     }
     out.push_back(mountAction(*v));
+    if (v->fs == "ntfs") out.back().job = v->mountJob = nextJob_++;
     return out;
 }
 
@@ -381,6 +399,7 @@ std::vector<VolAction> VolumeManager::release(Volume* v, bool lazy) {
         out.push_back(a);
         v->fsckJob = 0;
     }
+    v->mountJob = 0;
     if (x.mounted) {
         VolAction a(VolActKind::Unmount);
         a.dev = v->dev;
@@ -466,9 +485,19 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
     nv.bootDisk = !boot.disk.empty() && dev.disk == boot.disk;
     nv.readOnly = dev.readOnly;
     nv.id = volumeIdFor(dev.fs);
+    if (dev.fs.type == "ntfs" && dev.fs.dirty && !dev.readOnly) {
+        nv.readOnly = true;
+        nv.readOnlyWhy = ReadOnlyWhy::Unclean;
+    }
     if (dev.fs.type.empty()) {
         nv.state = VolState::Unsupported;
-        nv.error = "no FAT, exFAT or ext4 filesystem";
+        nv.error = "no FAT, exFAT, NTFS or ext4 filesystem";
+    } else if (dev.fs.type == "bitlocker") {
+        nv.state = VolState::Unsupported;
+        nv.error = "locked with BitLocker; turn BitLocker off for this drive on its Windows computer";
+    } else if (nv.bootDisk && dev.fs.type == "ntfs") {
+        nv.state = VolState::Unsupported;
+        nv.error = "the card's games drive must be exFAT, not NTFS";
     } else if (nv.id.empty()) {
         nv.state = VolState::NoId;
         nv.error = "the filesystem has no usable serial";
@@ -478,11 +507,17 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
         Volume& old = it->second;
         if (!nv.id.empty() && old.id == nv.id && old.fs == nv.fs) {
             // A USB stick can turn itself read-only while it is in. One mounted read-only stays so.
-            const bool readOnly = nv.readOnly || (old.readOnly && extra_[dev.name].mounted);
-            if (old.label != nv.label || old.sizeBytes != nv.sizeBytes || old.readOnly != readOnly) {
+            // An NTFS volume that is mounted, or is being, looks unclean while it is in use: its mount says
+            // how it was.
+            const bool mounted = extra_[dev.name].mounted || old.mountJob != 0;
+            const bool readOnly = mounted ? dev.readOnly || old.readOnly : nv.readOnly;
+            const ReadOnlyWhy why = mounted ? old.readOnlyWhy : nv.readOnlyWhy;
+            if (old.label != nv.label || old.sizeBytes != nv.sizeBytes || old.readOnly != readOnly ||
+                old.readOnlyWhy != why) {
                 old.label = nv.label;
                 old.sizeBytes = nv.sizeBytes;
                 old.readOnly = readOnly;
+                old.readOnlyWhy = why;
                 changed_ = true;
             }
             return out;  // the same drive again (D10cards' coldplug, a change event)
@@ -500,6 +535,10 @@ std::vector<VolAction> VolumeManager::onDevice(const BlockDev& dev, const BootDi
     if (ad != adopted_.end()) {
         if (ad->second.id == nv.id) {
             x.mounted = true;
+            if (nv.fs == "ntfs") {
+                nv.readOnlyWhy = dev.readOnly ? ReadOnlyWhy::None : ad->second.why;
+                nv.readOnly = dev.readOnly || nv.readOnlyWhy != ReadOnlyWhy::None;
+            }
             // A read-only device's drive is never mounted for Nano, so its "ro" decides nothing.
             nv.ownership = cfg_.nanoRunsAsNano && mountsForNano(nv.fs, nv.readOnly)
                                ? decided(nv.id, ad->second.ownership)
@@ -553,16 +592,22 @@ std::vector<VolAction> VolumeManager::onFsckDone(int job, int exitCode) {
 }
 
 std::vector<VolAction> VolumeManager::onMountDone(const std::string& dev, bool ok, const std::string& err,
-                                                  Ownership own) {
+                                                  Ownership own, ReadOnlyWhy why) {
     auto it = vols_.find(dev);
     if (it == vols_.end()) return {};
     Volume& v = it->second;
     if (v.state != VolState::Checking) return {};
+    v.mountJob = 0;
     if (ok) {
         extra_[dev].mounted = true;
         v.state = VolState::Mounted;
         v.ownership = decided(v.id, own);
         v.error = own == Ownership::FsError ? kFsErrorText : "";
+        // Not of a stick with its own write protection: that is what the player has to know about it.
+        if (why != ReadOnlyWhy::None && (!v.readOnly || v.readOnlyWhy != ReadOnlyWhy::None)) {
+            v.readOnly = true;
+            v.readOnlyWhy = why;
+        }
     } else {
         v.state = VolState::MountFailed;
         v.ownership = Ownership::None;
@@ -571,6 +616,11 @@ std::vector<VolAction> VolumeManager::onMountDone(const std::string& dev, bool o
     changed_ = true;
     if (!ok) return resolveDuplicates();  // a clone that waits is used instead
     return {};
+}
+
+bool VolumeManager::mountAwaited(const std::string& dev, int job) const {
+    const auto it = vols_.find(dev);
+    return job > 0 && it != vols_.end() && it->second.state == VolState::Checking && it->second.mountJob == job;
 }
 
 std::vector<VolAction> VolumeManager::onUnmountDone(const std::string& dev, bool ok, const std::string& err) {
@@ -678,10 +728,11 @@ bool VolumeManager::keepReadOnly(const std::string& id, std::string* err) {
 
 void VolumeManager::setKeptReadOnly(std::set<std::string> ids) { keptReadOnly_ = std::move(ids); }
 
-void VolumeManager::adoptMounted(const std::string& dev, const std::string& id, Ownership own) {
+void VolumeManager::adoptMounted(const std::string& dev, const std::string& id, Ownership own, ReadOnlyWhy why) {
     Adopted a;
     a.id = id;
     a.ownership = own;
+    a.why = why;
     adopted_[dev] = a;
 }
 
@@ -704,6 +755,7 @@ json::Value VolumeManager::toJson() const {
         o.set("kind", v.kind);
         o.set("boot_disk", v.bootDisk);
         o.set("read_only", v.readOnly);
+        if (v.readOnlyWhy != ReadOnlyWhy::None) o.set("read_only_why", toString(v.readOnlyWhy));
         o.set("size_bytes", static_cast<int64_t>(v.sizeBytes));
         if (v.ownership != Ownership::None) o.set("ownership", toString(v.ownership));
         if (!v.error.empty()) o.set("error", v.error);

@@ -79,6 +79,11 @@ namespace storepaths {
 // A volume id as vold and thimsy-session name volumes: a FAT or exFAT serial "XXXX-XXXX", or a dashed
 // UUID (an ext4 UUID, or the Cube's mount-order index), hex digits in either case.
 inline bool volumeIdShape(const std::string& id) {
+    if (id.size() == 16) {   // NTFS (CU-DRIVERS-4)
+        for (char c : id)
+            if (!isxdigit((unsigned char)c)) return false;
+        return true;
+    }
     if (id.size() == 9) {
         for (size_t i = 0; i < 9; ++i)
             if (i == 4 ? id[i] != '-' : !isxdigit((unsigned char)id[i])) return false;

@@ -1142,6 +1142,8 @@
  "Internal storage is full. Changes to settings may be lost.": "Internminnet är fullt. Ändrade inställningar kan gå förlorade.",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Enheten vaknade inte. Den använder nu ett lättare viloläge, som drar mer batteri.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kortet eller enheten kan inte användas: fel partitionstabell. Kopiera filerna till en dator och partitionera om.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Enheten är skrivskyddad: den togs inte bort säkert. Låt en Windows-dator kontrollera den och mata ut den där.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Enheten är skrivskyddad: Windows på den är bara i viloläge. Starta det Windows och stäng av det helt.",
  "Internet Browser": "Webbläsare",
  "Internet Connection": "Internetanslutning",
  "Internet Connection Settings": "Inställningar för internetanslutning",

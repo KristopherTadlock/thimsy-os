@@ -1,0 +1,165 @@
+# Drivers no RK3566 handheld uses, out; USB Wi-Fi's missing drivers, in
+# (DECISIONS.md CU-DRIVERS-1 to 5).
+# SPDX-License-Identifier: MIT
+#
+# The owner, 2026-12-28: USB Wi-Fi and NTFS stay; "the serial adapter, mobile
+# modems, and server networking features can go". A chip's driver left only
+# after a look at the compatible strings of all 16 device trees the family
+# builds; linux/tests/test_kernel_drivers.py holds the list. Kconfig's own
+# answer to each line was checked with the kernel's "conf" (CU-DRIVERS-1).
+
+# --- USB serial adapters -----------------------------------------------------
+# No program here opens /dev/ttyUSB or /dev/ttyACM.
+# CONFIG_USB_SERIAL is not set
+# CONFIG_USB_ACM is not set
+
+# --- Mobile modems -----------------------------------------------------------
+# A phone's USB tethering stays: RNDIS, CDC Ethernet and NCM (below).
+# CONFIG_USB_NET_QMI_WWAN is not set
+# CONFIG_USB_NET_CDC_MBIM is not set
+# CONFIG_USB_WDM is not set
+CONFIG_USB_USBNET=y
+CONFIG_USB_NET_CDCETHER=y
+CONFIG_USB_NET_CDC_NCM=y
+CONFIG_USB_NET_RNDIS_HOST=y
+
+# --- Networking for servers, routers and container hosts ---------------------
+# The firewall and all that hangs on it: iptables, nftables, connection
+# tracking, NAT, ipset, IPVS, the bridge's ebtables. The SSH port's "home
+# network only" check is a program's (W7-SSH-1), not the firewall's.
+# CONFIG_NETFILTER is not set
+# CONFIG_BRIDGE is not set
+# CONFIG_VLAN_8021Q is not set
+# CONFIG_VETH is not set
+# CONFIG_OPENVSWITCH is not set
+# CONFIG_MPLS is not set
+# CONFIG_NET_NSH is not set
+# CONFIG_NET_IPIP is not set
+# CONFIG_NET_IPGRE_DEMUX is not set
+# CONFIG_IP_MROUTE is not set
+# CONFIG_IPV6_MROUTE is not set
+# CONFIG_TCP_MD5SIG is not set
+# CONFIG_CGROUP_NET_PRIO is not set
+# CONFIG_CGROUP_NET_CLASSID is not set
+# Traffic shaping. The queue every interface has, fq_codel, stays.
+# CONFIG_NET_SCH_HTB is not set
+# CONFIG_NET_CLS_U32 is not set
+# The NFS server. The client (shares.fragment) stays.
+# CONFIG_NFSD is not set
+# Other ways to pace TCP, which nothing chooses. BBR, the default, and CUBIC
+# stay.
+CONFIG_TCP_CONG_ADVANCED=y
+# needs: CONFIG_TCP_CONG_ADVANCED
+CONFIG_TCP_CONG_BBR=y
+# CONFIG_TCP_CONG_BIC is not set
+# CONFIG_TCP_CONG_WESTWOOD is not set
+# CONFIG_TCP_CONG_HTCP is not set
+# CONFIG_TCP_CONG_HSTCP is not set
+# CONFIG_TCP_CONG_HYBLA is not set
+# CONFIG_TCP_CONG_VEGAS is not set
+# CONFIG_TCP_CONG_SCALABLE is not set
+# CONFIG_TCP_CONG_LP is not set
+# CONFIG_TCP_CONG_VENO is not set
+# CONFIG_TCP_CONG_YEAH is not set
+# CONFIG_TCP_CONG_ILLINOIS is not set
+# CONFIG_TCP_CONG_DCTCP is not set
+# CONFIG_TCP_CONG_CDG is not set
+
+# --- Chips no RK3566 handheld has --------------------------------------------
+# Flash chips. The trees describe the SoC's flash controller (rockchip,sfc) and
+# leave it switched off on every handheld; no tree has a flash chip.
+# CONFIG_MTD is not set
+# CONFIG_SPI_ROCKCHIP_SFC is not set
+# Laptop chargers. The battery gauge CW2015 and the RK817's charger stay.
+# CONFIG_CHARGER_BQ24735 is not set
+# CONFIG_CHARGER_GPIO is not set
+# Light sensors.
+# CONFIG_SENSORS_ISL29018 is not set
+# CONFIG_SENSORS_TSL2563 is not set
+# CONFIG_TSL2583 is not set
+# Sound chips, and two samples for people who write sound drivers. The RK3288
+# boards' sound card switched on the HDMI sound of the RK3566 too, so that one
+# is asked for by name.
+# CONFIG_SND_SOC_RK3288_HDMI_ANALOG is not set
+CONFIG_DRM_DW_HDMI_I2S_AUDIO=y
+# CONFIG_SND_SOC_ES8316 is not set
+# CONFIG_SND_SOC_ES8328_I2C is not set
+# CONFIG_SND_SOC_ES8328_SPI is not set
+# CONFIG_SND_SOC_MAX98090 is not set
+# CONFIG_SND_SOC_TS3A227E is not set
+# CONFIG_SND_SOC_SPDIF is not set
+# CONFIG_SND_AUDIO_GRAPH_CARD2_CUSTOM_SAMPLE is not set
+# CONFIG_SND_TEST_COMPONENT is not set
+
+# --- File systems ------------------------------------------------------------
+# No drive is mounted as XFS (thimsy-session's VolumePolicy.cpp).
+# CONFIG_XFS_FS is not set
+# NTFS (CU-DRIVERS-4): one driver, "ntfs", a module thimsy-session loads when
+# such a drive is there. ntfs3 does not notice that Windows is hibernated.
+CONFIG_NTFS_FS=m
+# CONFIG_NTFS3_FS is not set
+CONFIG_NLS_UTF8=y
+
+# --- USB Wi-Fi ---------------------------------------------------------------
+# Every driver thimsy-session may load for a stick (core/UsbWifi.cpp). The
+# first group was not built, though its firmware is in the image.
+CONFIG_WLAN=y
+CONFIG_CFG80211=y
+CONFIG_MAC80211=y
+CONFIG_WLAN_VENDOR_ATH=y
+CONFIG_ATH9K_HTC=m
+CONFIG_CARL9170=m
+CONFIG_WLAN_VENDOR_MEDIATEK=y
+CONFIG_MT76x0U=m
+CONFIG_MT76x2U=m
+CONFIG_WLAN_VENDOR_REALTEK=y
+CONFIG_RTL_CARDS=m
+# needs: CONFIG_RTL_CARDS
+CONFIG_RTL8192CU=m
+# needs: CONFIG_RTL_CARDS
+CONFIG_RTL8192DU=m
+# CONFIG_RTLWIFI_DEBUG is not set
+CONFIG_WLAN_VENDOR_BROADCOM=y
+# needs: CONFIG_WLAN_VENDOR_BROADCOM
+CONFIG_BRCMFMAC=m
+# needs: CONFIG_BRCMFMAC
+CONFIG_BRCMFMAC_USB=y
+# needs: CONFIG_BRCMFMAC
+# CONFIG_BRCMFMAC_SDIO is not set
+# Wi-Fi 6 and 7 (Realtek).
+CONFIG_RTW89=m
+CONFIG_RTW89_8851BU=m
+CONFIG_RTW89_8852AU=m
+CONFIG_RTW89_8852BU=m
+CONFIG_RTW89_8852CU=m
+CONFIG_RTW89_8922AU=m
+# This group was built before; stated so that none is lost.
+CONFIG_AR5523=m
+CONFIG_MT7601U=m
+CONFIG_WLAN_VENDOR_RALINK=y
+CONFIG_RT2X00=m
+CONFIG_RT2500USB=m
+CONFIG_RT73USB=m
+CONFIG_RT2800USB=m
+CONFIG_RTL8187=m
+CONFIG_RTL8XXXU=m
+CONFIG_RTW88=m
+CONFIG_RTW88_8723DU=m
+CONFIG_RTW88_8812AU=m
+CONFIG_RTW88_8814AU=m
+CONFIG_RTW88_8821AU=m
+CONFIG_RTW88_8821CU=m
+CONFIG_RTW88_8822BU=m
+CONFIG_RTW88_8822CU=m
+# On no list, no firmware here, and no RK3566 handheld has the chip: Atheros's
+# PCI cards, phones' chips and AR6004 sticks, Atmel's AT76C50x and ZyDAS's
+# ZD1211.
+# CONFIG_ATH9K is not set
+# CONFIG_ATH6KL is not set
+# CONFIG_ATH10K is not set
+# CONFIG_WCN36XX is not set
+# CONFIG_WLAN_VENDOR_ADMTEK is not set
+# CONFIG_WLAN_VENDOR_ATMEL is not set
+# CONFIG_WLAN_VENDOR_MORSEMICRO is not set
+# CONFIG_WLAN_VENDOR_NXP is not set
+# CONFIG_WLAN_VENDOR_ZYDAS is not set

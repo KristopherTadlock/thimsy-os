@@ -786,6 +786,8 @@
  "Internal storage is full. Changes to settings may be lost.": "Armazenamento interno cheio. As alterações às definições podem perder-se.",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "O dispositivo não acordou. Agora usa uma suspensão mais leve, que gasta mais bateria.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Cartão ou unidade inutilizável: tabela de partições errada. Copie os arquivos para um computador e reparticione.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Unidade somente leitura: não foi removida com segurança. Verifique-a em um PC com Windows e ejete-a lá.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Unidade somente leitura: o Windows nela está só suspenso. Inicie esse Windows e desligue-o por completo.",
  "Internet Browser": "Navegador da Internet",
  "Internet Browser Start Control": "Controle de Início do Navegador da Internet",
  "Internet Connection": "Conexão com a Internet",

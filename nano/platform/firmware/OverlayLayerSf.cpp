@@ -30,7 +30,10 @@
 
 #include "platform/seams/OverlayLayer.h"
 
+#include "NanoOverlayRaise.h"   // FocusedFor
+
 #include <EGL/egl.h>
+#include <cutils/properties.h>
 #include <android/native_window.h>   // ANATIVEWINDOW_FRAME_RATE_* for setFrameRate
 #include <gui/LayerState.h>
 #include <gui/Surface.h>
@@ -41,6 +44,7 @@
 #include <ui/Rect.h>
 #include <utils/Log.h>
 #include <utils/String8.h>
+#include <utils/SystemClock.h>
 #include <utils/StrongPointer.h>
 
 namespace nanoseam {
@@ -67,7 +71,19 @@ bool available() { return true; }
 
 bool needsComposer() { return true; }
 
-AppBehind appBehind() { return AppBehind::NotAsked; }   // the overlay lives across launches
+// SurfaceFlinger would have to be asked for the app's layers to know its picture: focus is told for nothing.
+// Render thread only, as every call here.
+AppBehind appBehind() {
+    if (!property_get_bool("persist.gammaos.nano.raise.small_set", true)) return AppBehind::NotAsked;
+    static android::overlayraise::FocusedFor focus;
+    char app[PROPERTY_VALUE_MAX] = {};
+    if (property_get_bool("sys.gammaos.nano.app_launched", false)) property_get("sys.gammaos.gamepad.fg_pkg", app, "");
+    return focus.up(android::uptimeMillis(), app) ? AppBehind::Up : AppBehind::Starting;
+}
+
+bool endsWithApp() { return false; }
+
+PressKeys pressKeys() { return {}; }   // PhoneWindowManager does not tell yet (TODO.md, CU-QUICK-RAISE-6)
 
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;

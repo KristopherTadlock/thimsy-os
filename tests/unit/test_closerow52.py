@@ -68,7 +68,7 @@ class CloseRow(dual.Sections):
     def test_close_app_rebuilds_the_rows_after_it_becomes_the_launcher(self):
         ov = self.left(REL_OVERLAY)
         close = dual.function(ov, "void NanoMenu::overlayCloseFocusedApp() {")
-        home = close[close.index("    if (overlayHome) {\n        mOverlayWallpaper = true;"):]
+        home = close[close.index("    if (overlayHome) {\n"):]
         home = home[:home.index("\n    }\n")]
         # After the focus is cleared (above) and the overlay is in wallpaper mode, before it returns up.
         self.assertLess(close.index("mRaiseFocus = nanofocus::Focus();"), close.index("if (overlayHome) {"))

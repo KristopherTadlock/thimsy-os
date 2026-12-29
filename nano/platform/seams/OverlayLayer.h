@@ -107,12 +107,25 @@ bool needsComposer();
 // The app the parked layer waits behind, for the menu built ahead of its first raise
 // (NanoOverlayRaise.h's Ahead). Render thread, at each pass of the parked loop: it never waits.
 //   - NotAsked: this platform does not build ahead; the overlay warms at its start and keeps or drops
-//     the menu by the device's RAM alone (Android, whose overlay lives across launches; the host).
+//     the menu by the device's RAM alone (the host; Android with persist.gammaos.nano.raise.small_set 0).
 //   - Starting: it does, but the app has no picture yet, so it is still loading.
 //   - Up: the app's picture is on the screen (Linux: the hook in the game has sent its buffers, which
-//     it makes once the game has set its video mode).
+//     it makes once the game has set its video mode; Android: it has had focus for a while, FocusedFor).
 enum class AppBehind { NotAsked, Starting, Up };
 AppBehind appBehind();
+
+// Whether this overlay ends with its app, and a new home takes over then (Linux). Android's lives across
+// launches and becomes the home itself.
+bool endsWithApp();
+
+// The function button as the platform tells it at the press, before the release that opens the menu
+// (NanoMenuMemory.h's Press). Names of properties, each null where nobody tells (Android, until
+// PhoneWindowManager does; TODO.md).
+struct PressKeys {
+    const char* down = nullptr;    // "1" while the button is down
+    const char* clean = nullptr;   // above 0 while it is held on its own; back to 0 at another hotkey
+};
+PressKeys pressKeys();
 
 // Makes the layer, hidden and translucent. false (and *out cleared) when the platform has no layer,
 // when it could not be made, or when this process already has one.

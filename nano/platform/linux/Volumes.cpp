@@ -332,6 +332,11 @@ bool memberBool(const Value& o, const char* key, const std::string& where, bool*
 }  // namespace
 
 bool looksLikeVolumeId(const std::string& id) {
+    if (id.size() == 16) {   // NTFS (CU-DRIVERS-4)
+        for (char c : id)
+            if (!isHex(c)) return false;
+        return true;
+    }
     if (id.size() == 9) {
         for (size_t i = 0; i < 9; ++i)
             if (i == 4 ? id[i] != '-' : !isHex(id[i])) return false;

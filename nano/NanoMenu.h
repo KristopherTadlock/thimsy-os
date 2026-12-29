@@ -85,6 +85,7 @@
 #include "NanoWifiResult.h"  // how a Wi-Fi connect attempt ended (wrong password, not found, timeout)
 #include "NanoMonitorMode.h" // a monitor's output modes (External Display > Output Resolution)
 #include "NanoOverlayPause.h" // the game's pause under the overlays (OA-69 Q4, OA-71)
+#include "NanoMenuMemory.h"
 #include "NanoOverlayRaise.h" // the menu built ahead behind a running app or the home (overlayraise::Ahead)
 #include "NanoIconLater.h"   // icon textures whose pixels a worker makes
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
@@ -1250,7 +1251,9 @@ private:
     static bool overlayRoomy();       // 3 GB or more: the park keeps the XMB GPU working set
     void overlayGpuPark();            // drop the XMB GPU working set while an app is in front
     void overlayGpuDrop();            // its drop, also when RAM runs short behind a kept set
-    void menuIconsFree();             // the menu's icon caches, but for what an open level shows
+    void overlayGpuFree(bool keepSmall);
+    void overlayGpuDropRest();        // the same, but for the small set (Ahead)
+    void menuIconsFree(bool keepSmall = false);   // the menu's icon caches, but for what an open level shows
     // The menu built behind the running app, ahead of its first raise, where the platform asks for it
     // (NanoOverlayRaise.h's Ahead; OverlayLayer.h's appBehind). Render thread, the parked loop only.
     void overlayAheadTick();
@@ -1259,6 +1262,22 @@ private:
     int64_t overlayAheadWaitMs(int64_t idleMs) const;
     overlayraise::Ahead mAhead;
     int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
+    static constexpr int kAheadRehearse = 5;   // the Quick Menu's first picture, drawn unseen
+    static constexpr int kAheadIcons = 6;      // with the small set: the icons it left out
+    static constexpr int kAheadText = 7;       // the text pre-warm, which no raise waits for
+    bool mSmallSet = false;           // persist.gammaos.nano.raise.small_set, as the last park found it
+    bool mRestGone = false;           // what is not of the small set was given back: the rows hold freed names
+    bool aheadSmall() const { return mSmallSet && mAheadPhase >= 0 && mAheadPhase <= kAheadRehearse; }
+    int mAheadThen = kAheadIcons;     // what follows the unseen picture: the icons, or what it was drawn again in the middle of
+    // What the Quick Menu draws from, kept in RAM (NanoMenuMemory.h's Keeper), and read in at the press (Press).
+    void overlayMemoryTick(bool up);  // each pass of the parked loop: a few compares
+    void overlayPressWatch();         // once: the thread that waits for the function button
+    static int overlayLockCapMb();    // persist.gammaos.nano.raise.lock_mb, in MB; 0: no lock
+    struct OverlayKeep;
+    std::shared_ptr<OverlayKeep> mKeep;
+    menumemory::KeepSteps mKeepSteps;
+    int mLockCapMb = 0;
+    bool overlayNoWave() const;       // the look draws the Quick Menu over an app without the wave
     int mAheadAt = 0;                 // and which one of them
     int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
     int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
@@ -1297,6 +1316,40 @@ private:
     int64_t mRaiseReadMs = 0, mRaiseMenuMs = 0, mRaiseWaveMs = 0, mRaiseRowsMs = 0;
     OverlayFaults mRaiseFaults;       // before it, to tell a raise slowed by pages that went
     const char* mRaiseFound = "";     // what the raise found: built ahead, kept, partly built, nothing
+    // What decides what a raise still waits for, noted as it goes: a log line after the first frame, and one
+    // once nothing of the raise is left to do.
+    struct RaiseNotes {
+        std::string parts;            // the lists read before the picture, each with its time
+        int frames = 0;               // frames of this raise that are out
+        int64_t drawFromNs = 0;       // this frame's start
+        int64_t longestNs = 0;        // the longest frame after the first
+        int cpu = -1, mhz = 0;        // this thread's, and its clock, as the raise began
+        int looks = 0;                // mFolderLooks and mFolderLookNs then
+        int64_t lookNs = 0;
+        bool drawnBefore = false;     // its first picture is one drawn before (mLookSeen)
+        int lateSteps = 0;            // the lists read after the picture
+        int64_t lateNs = 0, lateLongestNs = 0;
+        const char* lateLongest = "";
+        bool over = true;
+    } mRaiseNotes;
+    int mFolderLooks = 0;             // times esdeSystemRoots looked for a system's folders on the drives
+    int64_t mFolderLookNs = 0;
+    void overlayBeforeFrame();        // around each frame of the raised overlay
+    void overlayAfterFrame();
+    static void overlayMemoryNote(const char* when);   // what this process holds, on a development image
+    // The lists of games, read after the picture of a raise over an app (NanoOverlayRaise.h's LateLists).
+    overlayraise::LateLists mLateLists;
+    int mLateAt = 0;                  // the system whose folders are looked for next
+    bool overlayListsPart(bool all);  // the step mLateLists is at; true: it has another part
+    void overlayListsStep(bool all);  // it, timed and noted
+    void overlayListsNow(const char* why);   // what is left of them, at once
+    // The Quick Menu drawn once behind the app before it is asked for (NanoOverlayRaise.h's Rehearsal).
+    overlayraise::Rehearsal mRehearsal;
+    int64_t mLookCheckMs = 0;         // when it is next compared behind the app
+    std::string mLookSeen;            // the look it was drawn in in full, here or by a raise (overlayLook)
+    std::string overlayLook() const;
+    bool overlayRehearse(int part);   // part of it; true: something is left
+    bool overlayMayRehearse() const;
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
     // that work took most of a second before the map's first frame. overlayPrepareXmb catches up
@@ -1735,6 +1788,7 @@ private:
                                       // first render), >=0 = actively animating,
                                       // -1 = done/settled. Drives the cold-boot-style
                                       // fade/float-in of the XMB chrome (<0 = settled)
+    float mOverlayFadeSec = 0.0f;     // this entrance's length (overlayraise::fadeMs)
     float mOverlayEnterElapsed = 0.0f;// accumulated CLAMPED seconds into the entrance,
                                       // so a slow first frame (lazy load) cannot skip
                                       // the animation (it advances per rendered frame)
@@ -4146,7 +4200,8 @@ private:
     void ps3MenuNow();                       // initPs3Menu for a press: on an ES-DE home only what it shows
     void initPs3Menu(bool warmText = true);   // warmText false: the glyphs come as drawn, or by ps3MenuWarmText
     bool ps3MenuWarmText(int part);           // one part of that pre-warm; false: there is no such part
-    bool ps3MenuIconAhead(int at);            // one icon of the menu's columns, for overlayAheadPart; false: past the last
+    bool ps3MenuIconAhead(int at, bool rowsOnly = false);   // one icon of the menu's columns, for overlayAheadPart; false: past the last
+    void ps3SmallSetTextures(std::set<GLuint>* out) const;
     void buildPs3Cats();
     // Rebuild the cats after a background rescan changed ROM lists, re-finding
     // each category's selected item by label (no selection yank). Driven by
@@ -4232,6 +4287,7 @@ private:
     void openQuickPowerMenu();   // power-hold (menu visible) -> Quick Menu Power submenu, all themes
     void toggleQuickMenu();   // the Anbernic button -> Quick Menu, all themes
     bool quickMenuBackResumes() const;
+    void quickMenuLand(int quickIdx);
     bool quickMenuOpen() const;   // the Quick Menu, or a screen opened from it, is showing
     // Where the Anbernic button opened the Quick Menu from, restored when it closes it again.
     struct QsReturn {

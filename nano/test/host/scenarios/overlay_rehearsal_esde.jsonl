@@ -1,0 +1,13 @@
+# CU-QUICK-RAISE-3 with the ES-DE look, whose Quick Menu is a level of its own drawn by Minima: the rehearsal
+# opens it, draws it and leaves the ES-DE home as it was. The Quick Menu then opens, and one Back closes it.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.ndstheme": "3", "sys.thimsy.host.overlay_app_up": "1"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready", "value": "drawn"}, "none": {"ev": "overlay", "op": "frame"}}, "within_ms": 120000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "input", "op": "silence", "on": true}}, "within_ms": 5000}
+{"wait_ms": 1500}
+{"feed": [{"press": "B"}]}
+{"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "overlay", "op": "hide", "applied": true}], "within_ms": 10000}
+{"expect": {"event": {"ev": "pause", "op": "resume_target", "package": "com.retroarch.aarch64"}}, "within_ms": 5000}
+{"quit": true}

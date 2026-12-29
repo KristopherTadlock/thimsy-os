@@ -44,6 +44,8 @@ LINUX_ROOT_ARM64 = "B921B045-1DF0-41C3-AF44-4C6F280D3FAE"
 FAT_OWNER = "uid=1000,gid=1003,fmask=0002,dmask=0002"
 VFAT_OPTS = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush," + FAT_OWNER
 EXFAT_OPTS = "dirsync,noatime,nodev,nosuid,noexec," + FAT_OWNER
+NTFS_OPTS = ("errors=remount-ro,windows_names,nocase,iocharset=utf8,dirsync,noatime,nodev,nosuid,noexec,nosymfollow," +
+             FAT_OWNER)
 
 
 # --- images ---------------------------------------------------------------------------------------
@@ -112,6 +114,42 @@ def fat32_image(serial: int, label: str) -> bytes:
     img[82:90] = b"FAT32   "
     img[510:512] = b"\x55\xaa"
     struct.pack_into("<II", img, 32 * 512, 0x0FFFFFF8, 0x0FFFFFFF)  # FAT[1]: cleanly unmounted
+    return bytes(img)
+
+
+def ntfs_image(serial: int, label: str, dirty: bool = False) -> bytes:
+    """512-byte sectors, 4 KiB clusters, 1 KiB records; an emptied journal (blkid_test has the others)."""
+    img = bytearray(24 * 4096)
+    img[0] = 0xEB
+    img[3:11] = b"NTFS    "
+    struct.pack_into("<HB", img, 11, 512, 8)
+    struct.pack_into("<QQQ", img, 40, 24 * 8, 4, 12)
+    img[64] = 0xF6
+    img[68] = 1
+    struct.pack_into("<Q", img, 72, serial)
+    img[510:512] = b"\x55\xaa"
+
+    def record(number: int, attrs: bytes) -> None:
+        rec = bytearray(1024)
+        rec[0:4] = b"FILE"
+        struct.pack_into("<HH", rec, 4, 48, 3)
+        struct.pack_into("<HHII", rec, 20, 56, 1, 56 + len(attrs) + 8, 1024)
+        rec[56:56 + len(attrs)] = attrs
+        struct.pack_into("<I", rec, 56 + len(attrs), 0xFFFFFFFF)
+        rec[48:50] = rec[510:512] = rec[1022:1024] = b"\x07\x00"   # the block-end marks
+        at = 4 * 4096 + number * 1024
+        img[at:at + 1024] = rec
+
+    def value(kind: int, data: bytes) -> bytes:
+        length = (24 + len(data) + 7) // 8 * 8
+        head = struct.pack("<IIBBHHHIHH", kind, length, 0, 0, 0, 0, 0, len(data), 24, 0)
+        return (head + data).ljust(length, b"\0")
+
+    record(3, value(0x60, label.encode("utf-16-le")) +
+           value(0x70, struct.pack("<QBBH", 0, 3, 1, 0x0001 if dirty else 0)))
+    log = struct.pack("<IIBBHHHQQHHIQQQ", 0x80, 72, 1, 0, 0, 0, 0, 0, 3, 64, 0, 0, 16384, 16384, 16384)
+    record(2, log + b"\x11\x04\x10".ljust(8, b"\0"))
+    img[16 * 4096:20 * 4096] = b"\xff" * (4 * 4096)
     return bytes(img)
 
 
@@ -863,6 +901,143 @@ class CardWithAnOldTable(SessionCase):
         wait_for(lambda: "wrong_table" not in self.volumes(), what="the card forgotten")
         # No Nano has shown it (the fake one does not): the next home must not.
         wait_for(lambda: self.prop("sys.gammaos.prompt.toast") == "1|hide", what="the notice taken back")
+
+
+class NtfsDrives(SessionCase):
+    """Cards and drives from a Windows computer (CU-DRIVERS-4): the driver is loaded for the first one, a clean one
+    can be written, and of one that cannot Nano's banner says why, once. BitLocker's are left alone."""
+
+    SLOT3 = "platform/fe000000.mmc/mmc_host/mmc3/mmc3:eeee"
+    CLEAN, DIRTY, ASLEEP = "01D7A5B2C3E4F506", "02D7A5B2C3E4F506", "03D7A5B2C3E4F506"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("modprobe", TOOL + 'mkdir -p "$THIMSY_ROOT/proc"; '
+                                  'printf "nodev\\tsysfs\\n\\tntfs\\n" > "$THIMSY_ROOT/proc/filesystems"\n')
+        r.disk(cls.SLOT3, "mmcblk3", "SD", [])
+        r.write("/dev/mmcblk3", gpt_image([(n, BASIC_DATA, "") for n in (1, 2, 3, 4)]))
+        r.write("/dev/mmcblk3p1", ntfs_image(int(cls.CLEAN, 16), "GAMES"))
+        r.write("/dev/mmcblk3p2", ntfs_image(int(cls.DIRTY, 16), "OLD PC", dirty=True))
+        r.write("/dev/mmcblk3p3", ntfs_image(int(cls.ASLEEP, 16), "WINDOWS"))
+        locked = bytearray(ntfs_image(int(cls.CLEAN, 16), "LOCKED"))
+        locked[3:11] = b"-FVE-FS-"
+        r.write("/dev/mmcblk3p4", bytes(locked))
+
+    def put(self, n: int) -> None:
+        self.r.partition(self.SLOT3, "mmcblk3", n, "")
+        self.uevent("add", "mmcblk3p%d" % n, "partition", "PARTN=%d\nPARTNAME=\n" % n)
+
+    def mounted(self, volume: str) -> dict:
+        wait_for(lambda: (self.volume(volume) or {}).get("state") == "mounted", what=volume + " mounted")
+        return self.volume(volume)
+
+    def toast(self, gen: str) -> str:
+        wait_for(lambda: self.prop("sys.gammaos.prompt.toast") == gen, what="notice " + gen)
+        return json.loads(self.r.read("/storage/.config/thimsy/data/system/nano_prompt/toast.json"))["key"]
+
+    def test_1_a_clean_drive_can_be_written(self):
+        self.assertEqual(self.ran("modprobe"), [])   # not before there is such a drive
+        self.put(1)
+        v = self.mounted(self.CLEAN)
+        self.assertEqual((v["fs"], v["label"], v["read_only"]), ("ntfs", "GAMES", False))
+        self.assertNotIn("read_only_why", v)
+        self.assertEqual(self.ran("modprobe"), ["modprobe ntfs"])
+        self.assertIn("mount -t ntfs -o %s %s %s" % (NTFS_OPTS, self.r.p("/dev/mmcblk3p1"), self.r.p("/storage/" + self.CLEAN)),
+                      self.commands())
+
+    def test_2_a_dirty_drive_is_read_only_and_says_so(self):
+        # What the kernel lists for a mount asked for as read-only.
+        at = "/storage/" + self.DIRTY
+        self.r.write("/proc/self/mountinfo", "40 22 8:2 / %s ro,nosuid,nodev - ntfs /dev/mmcblk3p2 ro\n" % at)
+        self.put(2)
+        v = self.mounted(self.DIRTY)
+        self.assertEqual((v["read_only"], v["read_only_why"]), (True, "unclean"))
+        self.assertIn("mount -t ntfs -o ro,%s %s %s" % (NTFS_OPTS, self.r.p("/dev/mmcblk3p2"), self.r.p(at)), self.commands())
+        self.assertEqual(self.toast("1"), "drive_unclean")
+
+    def test_3_a_hibernated_windows_is_read_only_and_says_so(self):
+        at = "/storage/" + self.ASLEEP
+        self.r.write(at + "/hiberfil.sys", "HIBR" + "\0" * 8192)
+        self.r.write("/proc/self/mountinfo", "41 22 8:3 / %s rw,nosuid,nodev - ntfs /dev/mmcblk3p3 ro\n" % at)
+        self.put(3)
+        v = self.mounted(self.ASLEEP)
+        self.assertEqual((v["read_only"], v["read_only_why"]), (True, "hibernated"))
+        self.assertEqual(self.toast("2"), "drive_hibernated")
+        self.assertEqual(self.ran("modprobe"), ["modprobe ntfs"])   # once is enough
+
+    def test_4_a_bitlocker_drive_is_not_mounted(self):
+        self.put(4)
+        wait_for(lambda: [v for v in self.volumes()["volumes"] if v["state"] == "unsupported"], what="mmcblk3p4 listed")
+        self.assertFalse([c for c in self.ran("mount ") if "mmcblk3p4" in c])
+
+
+class NtfsMountThatTakesLong(SessionCase):
+    """The driver empties a drive's journal before the mount returns, and a bad drive can keep it at that: the
+    session goes on meanwhile, and a mount that ends after its drive was pulled is undone (CU-DRIVERS-4)."""
+
+    SLOT3 = "platform/fe000000.mmc/mmc_host/mmc3/mmc3:abab"
+    SLOW, OTHER = "01D7A5B2C3E4F506", "02D7A5B2C3E4F506"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("modprobe")
+        # The first partition's mount ends when the test says so ("go"), 120 s at most.
+        r.tool("mount", TOOL + 'case "$*" in *mmcblk3p1*) i=0; while [ ! -e "$THIMSY_ROOT/go" ] && [ $i -lt 1200 ]; '
+                               'do i=$((i + 1)); sleep 0.1; done; rm -f "$THIMSY_ROOT/go";; esac\n')
+        r.disk(cls.SLOT3, "mmcblk3", "SD", [])
+        r.write("/dev/mmcblk3", gpt_image([(n, BASIC_DATA, "") for n in (1, 2)]))
+        r.write("/dev/mmcblk3p1", ntfs_image(int(cls.SLOW, 16), "SLOW"))
+        r.write("/dev/mmcblk3p2", ntfs_image(int(cls.OTHER, 16), "OTHER"))
+
+    def put(self, n: int) -> None:
+        self.r.partition(self.SLOT3, "mmcblk3", n, "")
+        self.uevent("add", "mmcblk3p%d" % n, "partition", "PARTN=%d\nPARTNAME=\n" % n)
+
+    def slow_mounts(self) -> list:
+        return [c for c in self.ran("mount ") if "mmcblk3p1" in c]
+
+    def test_the_session_goes_on_and_a_late_mount_is_undone(self):
+        at = self.r.p("/storage/" + self.SLOW)
+        self.put(1)
+        wait_for(lambda: len(self.slow_mounts()) == 1, what="the slow mount begun")
+        self.assertEqual(self.volume(self.SLOW)["state"], "checking")
+        # Another drive is mounted meanwhile.
+        self.put(2)
+        wait_for(lambda: (self.volume(self.OTHER) or {}).get("state") == "mounted", what="the other drive mounted")
+        self.assertEqual(self.volume(self.SLOW)["state"], "checking")
+        # Pulled and put in again: the second mount waits until the first one has ended and is undone.
+        self.uevent("remove", "mmcblk3p1", "partition")
+        wait_for(lambda: self.volume(self.SLOW) is None, what="the slow drive forgotten")
+        self.uevent("add", "mmcblk3p1", "partition", "PARTN=1\nPARTNAME=\n")
+        wait_for(lambda: (self.volume(self.SLOW) or {}).get("state") == "checking", what="the slow drive back")
+        self.assertEqual(len(self.slow_mounts()), 1)
+        self.r.write("/go", "")
+        wait_for(lambda: len(self.slow_mounts()) == 2, what="the second mount")
+        order = [c.split()[0] for c in self.commands() if c.endswith(at)]
+        self.assertEqual(order, ["mount", "umount", "mount"])
+        self.assertEqual(self.volume(self.SLOW)["state"], "checking")
+        self.r.write("/go", "")
+        wait_for(lambda: self.volume(self.SLOW)["state"] == "mounted", what="the slow drive mounted")
+        self.assertEqual(os.readlink(self.r.p("/run/thimsy/media_rw/" + self.SLOW)), "/storage/" + self.SLOW)
+
+
+class NtfsWithoutItsDriver(SessionCase):
+    """The NTFS driver does not load: nothing is mounted, and volumes.json says so (CU-DRIVERS-4)."""
+
+    SLOT3 = "platform/fe000000.mmc/mmc_host/mmc3/mmc3:ffff"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("modprobe", TOOL + "exit 1\n")
+        r.disk(cls.SLOT3, "mmcblk3", "SD", [(1, "")])
+        r.write("/dev/mmcblk3", gpt_image([(1, BASIC_DATA, "")]))
+        r.write("/dev/mmcblk3p1", ntfs_image(0x01D7A5B2C3E4F506, "GAMES"))
+
+    def test_the_drive_is_listed_as_not_mounted(self):
+        self.uevent("add", "mmcblk3p1", "partition")
+        wait_for(lambda: (self.volume("01D7A5B2C3E4F506") or {}).get("state") == "mount_failed", what="the failed mount")
+        self.assertIn("NTFS driver", self.volume("01D7A5B2C3E4F506")["error"])
+        self.assertFalse([c for c in self.ran("mount ") if "ntfs" in c])
 
 
 class TwoClones(SessionCase):

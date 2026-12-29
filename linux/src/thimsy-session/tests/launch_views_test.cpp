@@ -580,7 +580,7 @@ TEST(LaunchViewPrepare, NoTimeZoneLinkIsUtc) {
 // ---- Each kind of drive ------------------------------------------------------------------------
 
 TEST(LaunchViewDrive, FatAndExfatAreMappedAsNanosFiles) {
-    for (const char* fs : {"vfat", "exfat"}) {
+    for (const char* fs : {"vfat", "exfat", "ntfs"}) {
         Bench b;
         b.info.push_back(mountOf(kDrive, "rw", fs, "/dev/sda1"));
         auto v = b.prepare(Bench::plan("port"));

@@ -787,6 +787,8 @@
  "Internal storage is full. Changes to settings may be lost.": "التخزين الداخلي ممتلئ. قد تُفقد تغييرات الإعدادات.",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "لم يستيقظ الجهاز. يستخدم الآن سكونًا أخف يستهلك البطارية أكثر.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "تعذّر استخدام البطاقة أو محرك الأقراص: جدول الأقسام خاطئ. انسخ الملفات إلى كمبيوتر، ثم أعد التقسيم.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "محرك الأقراص هذا للقراءة فقط: لم تتم إزالته بأمان آخر مرة. افحصه على كمبيوتر Windows ثم أخرجه من هناك.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "محرك الأقراص هذا للقراءة فقط: نظام Windows عليه في وضع السكون. شغّل Windows ذاك ثم أوقف تشغيله بالكامل.",
  "Internet Browser": "متصفح الإنترنت",
  "Internet Browser Start Control": "التحكم في بدء تشغيل متصفح الإنترنت",
  "Internet Connection": "الاتصال بالإنترنت",

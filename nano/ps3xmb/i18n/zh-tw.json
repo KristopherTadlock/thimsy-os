@@ -786,6 +786,8 @@
  "Internal storage is full. Changes to settings may be lost.": "內部儲存空間已滿。設定的變更可能會遺失。",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "裝置未能喚醒。現在改用較淺的睡眠，耗電會更多。",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "無法使用此記憶卡或磁碟機：分割表有誤。請先將檔案複製到電腦，然後重新分割。",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "此磁碟機為唯讀：上次未安全移除。請在 Windows 電腦上檢查，然後在那裡退出。",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "此磁碟機為唯讀：其中的 Windows 只是在休眠。請啟動該 Windows，然後將它完全關機。",
  "Internet Browser": "網際網路瀏覽器",
  "Internet Browser Start Control": "網際網路瀏覽器啟動控制",
  "Internet Connection": "網際網路連線",

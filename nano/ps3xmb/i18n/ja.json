@@ -786,6 +786,8 @@
  "Internal storage is full. Changes to settings may be lost.": "内部ストレージがいっぱいです。設定の変更が失われる可能性があります。",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "本体が復帰しませんでした。今後は浅いスリープを使います。電池の消費は増えます。",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "カードかドライブを使えません：パーティション表が不正です。ファイルをPCに保存し、パーティションを再作成してください。",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "このドライブは読み取り専用です：前回、安全に取り外されていません。Windows PCで検査し、そこで取り出してください。",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "このドライブは読み取り専用です：中のWindowsが休止中です。そのWindowsを起動し、完全にシャットダウンしてください。",
  "Internet Browser": "インターネット ブラウザ",
  "Internet Browser Start Control": "インターネット ブラウザ起動制限",
  "Internet Connection": "インターネット接続",

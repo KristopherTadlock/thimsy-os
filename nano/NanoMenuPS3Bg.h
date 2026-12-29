@@ -56,6 +56,11 @@ void dropPreparedSeq();
 // Free all GL objects and CPU keyframe buffers.
 void shutdown();
 
+// Called with true before the render thread loads the wave's files (21 MB: a third of a second, more from a
+// slow card) and with false after it, wherever the load comes: init(), or render() once freeWaveSeq gave the
+// keyframes back. The overlay's heartbeat is told with it (NanoMenuOverlay.cpp).
+void setLoadWatch(void (*watch)(bool loading));
+
 // True once init() has fully succeeded and render() will draw the real wave.
 bool ready();
 

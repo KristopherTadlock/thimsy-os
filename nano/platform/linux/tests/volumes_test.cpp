@@ -265,6 +265,9 @@ TEST(VolumesJson, VolumeIds) {
     EXPECT_FALSE(nanolinux::looksLikeVolumeId("thimsy"));
     EXPECT_FALSE(nanolinux::looksLikeVolumeId("12345-678"));
     EXPECT_FALSE(nanolinux::looksLikeVolumeId("9602-C75G"));
+    EXPECT_TRUE(nanolinux::looksLikeVolumeId("01D7A5B2C3E4F506"));   // NTFS
+    EXPECT_FALSE(nanolinux::looksLikeVolumeId("01D7A5B2C3E4F50G"));
+    EXPECT_FALSE(nanolinux::looksLikeVolumeId("01D7A5B2C3E4F5061"));
     EXPECT_FALSE(nanolinux::looksLikeVolumeId(""));
 }
 
@@ -923,6 +926,8 @@ TEST(StorePathsRules, VolumeIdsOfPaths) {
     EXPECT_TRUE(sameVolumeId("1234-abcd", "1234-ABCD"));
     EXPECT_FALSE(sameVolumeId("1234-ABCD", "1234-ABCE"));
     EXPECT_TRUE(volumeIdShape("1234-abcd"));
+    EXPECT_TRUE(volumeIdShape("01D7A5B2C3E4F506"));   // NTFS
+    EXPECT_FALSE(volumeIdShape("01D7A5B2C3E4F50/"));
     EXPECT_FALSE(volumeIdShape("emulated"));
 }
 

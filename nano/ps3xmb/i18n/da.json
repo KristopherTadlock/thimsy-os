@@ -1142,6 +1142,8 @@
  "Internal storage is full. Changes to settings may be lost.": "Det interne lager er fuldt. Ændrede indstillinger kan gå tabt.",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Enheden vågnede ikke. Den bruger nu en lettere dvale, som kræver mere batteri.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kort eller drev kan ikke bruges: forkert partitionstabel. Kopiér filerne til en computer, og partitionér så igen.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Drevet er skrivebeskyttet: det blev ikke fjernet sikkert. Tjek det på en Windows-computer, og skub det ud der.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Drevet er skrivebeskyttet: Windows på det sover kun. Start det Windows, og luk det helt ned.",
  "Internet Browser": "Internetbrowser",
  "Internet Connection": "Internetforbindelse",
  "Internet Connection Settings": "Indstillinger for internetforbindelse",

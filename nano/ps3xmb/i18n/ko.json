@@ -786,6 +786,8 @@
  "Internal storage is full. Changes to settings may be lost.": "내부 저장소가 가득 찼습니다. 설정 변경 내용이 사라질 수 있습니다.",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "기기가 깨어나지 않았습니다. 이제 배터리를 더 쓰는 얕은 절전 모드를 사용합니다.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "카드나 드라이브를 쓸 수 없습니다: 파티션 테이블 오류. 파일을 컴퓨터에 복사한 뒤 파티션을 다시 만드세요.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "이 드라이브는 읽기 전용입니다: 지난번에 안전하게 제거되지 않았습니다. Windows 컴퓨터에서 검사한 뒤 꺼내세요.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "이 드라이브는 읽기 전용입니다: 안에 있는 Windows가 절전 상태입니다. 그 Windows를 켜서 완전히 종료하세요.",
  "Internet Browser": "인터넷 브라우저",
  "Internet Browser Start Control": "인터넷 브라우저 시작 제어",
  "Internet Connection": "인터넷 연결",

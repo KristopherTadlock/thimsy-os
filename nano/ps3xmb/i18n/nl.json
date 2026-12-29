@@ -786,6 +786,8 @@
  "Internal storage is full. Changes to settings may be lost.": "Interne opslag vol. Gewijzigde instellingen gaan mogelijk verloren.",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Het apparaat werd niet wakker. Het gebruikt nu een lichtere slaapstand, die meer accu kost.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Kaart of schijf niet bruikbaar: foute partitietabel. Kopieer de bestanden naar een pc en partitioneer opnieuw.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Schijf is alleen-lezen: de vorige keer niet veilig verwijderd. Laat een Windows-pc hem controleren en uitwerpen.",
+ "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Deze schijf is alleen-lezen: Windows erop slaapt alleen. Start die Windows en sluit hem helemaal af.",
  "Internet Browser": "Internetbrowser",
  "Internet Browser Start Control": "Controle voor starten internetbrowser",
  "Internet Connection": "Internetverbinding",

@@ -304,7 +304,7 @@ class Session : public Services {
     bool powerPressed() override;
 
  private:
-    enum class Role { Nano, Padd, Scrape, Fsck, Deferred, Tool, Module };
+    enum class Role { Nano, Padd, Scrape, Fsck, NtfsMount, Deferred, Tool, Module };
     struct Child {
         Role role;
         int job;
@@ -343,6 +343,13 @@ class Session : public Services {
 
     void runSup(const std::vector<SupAction>& acts);
     void runVol(const std::vector<VolAction>& acts);
+    bool loadNtfs(std::string* err);
+    ReadOnlyWhy whyReadOnly(const std::string& mountPoint) const;
+    bool startNtfsMount(const VolAction& a, std::string* err);
+    int ntfsMountChild(const VolAction& a);
+    bool ntfsMountUnderWay(const std::string& mountPoint) const;
+    void ntfsMountEnded(int job, int status);
+    void mountDone(const VolAction& a, bool ok, std::string err, Ownership own, ReadOnlyWhy why);
     bool deviceHeld(const std::string& dev);
     void publishVolumes();
     void onKeyEvents(const std::vector<KeyEvent>& events);
@@ -452,6 +459,12 @@ class Session : public Services {
     std::map<int, pid_t> fsckPids_;
     std::map<int, std::string> fsckPidFiles_;   // job -> its file under kFsckDir
     std::map<std::string, pid_t> stuckChecks_;  // by device: a check that did not end when stopped
+    struct NtfsMount {
+        VolAction action;
+        int answer = -1;   // the reading end of the pipe the child says on how it went
+    };
+    std::map<int, NtfsMount> ntfsMounts_;       // by job: the children that mount an NTFS drive
+    std::vector<VolAction> ntfsWaiting_;         // mounts that wait for a late one at the same place to end
     std::vector<std::string> nanoJail_;          // the eMMC nodes masked in the running Nano's namespace
     bool rootShared_ = false;                    // "/" was made shared: Nano's namespace sees later mounts
     bool jailRestartPending_ = false;            // checkNanoJail asked for a restart that has not spawned yet
@@ -1226,7 +1239,9 @@ void Session::adoptMounts() {
                 (err.empty() ? "" : "; detaching it failed: " + err));
             continue;
         }
-        vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions));
+        vols_.adoptMounted(baseName(m.source), id, ownershipOfMount(m.fsType, m.mountOptions, m.superOptions),
+                           m.fsType == "ntfs" && superblockTakesNoWrites(m.superOptions) ? whyReadOnly(m.mountPoint)
+                                                                                         : ReadOnlyWhy::None);
         log("found " + m.source + " mounted at " + m.mountPoint);
     }
 }
@@ -1642,6 +1657,136 @@ bool Session::deviceHeld(const std::string& dev) {
     return true;
 }
 
+// The kernel's NTFS driver is a module and is loaded for the first such drive: the kernel cannot load one
+// itself here (STATIC_USERMODEHELPER). Only this one name, whatever a drive holds. In the mount's child.
+bool Session::loadNtfs(std::string* err) {
+    std::string known;
+    if (readFile(P("/proc/filesystems"), &known) && known.find("\tntfs\n") != std::string::npos) return true;
+    SpawnSpec s;
+    s.argv = {tool("modprobe"), "ntfs"};
+    s.env = childEnv();
+    s.logFile = P(std::string(kLogDir) + "/session-tools.log");
+    std::string why;
+    const int rc = runWait(s, 10000, &why);
+    if (rc == 0) return true;
+    *err = "the NTFS driver did not load (" + (why.empty() ? "modprobe " + std::to_string(rc) : why) + ")";
+    return false;
+}
+
+// Why an NTFS volume mounted there takes no writes. The driver says it in the kernel's log only.
+ReadOnlyWhy Session::whyReadOnly(const std::string& mountPoint) const {
+    return windowsHibernated(P(mountPoint)) ? ReadOnlyWhy::Hibernated : ReadOnlyWhy::Unclean;
+}
+
+// An NTFS drive is mounted by a child. The driver reads and fills the volume's whole journal (64 MB, more on
+// some) before mount(2) returns, whenever Windows had the drive last, and nobody can stop it meanwhile: in
+// the session itself a slow or damaged drive would hold up the Power key and every hotkey for as long.
+bool Session::startNtfsMount(const VolAction& a, std::string* err) {
+    int ends[2];
+    if (pipe2(ends, O_CLOEXEC) != 0) {
+        *err = std::string("pipe: ") + strerror(errno);
+        return false;
+    }
+    SpawnSpec s;
+    s.argv = {"thimsy-ntfs-mount"};   // never executed: preExec does the work and ends the child
+    s.logFile = P(std::string(kLogDir) + "/session-tools.log");
+    const int out = ends[1];
+    s.preExec = [this, a, out](std::string*) -> bool {
+        dup2(out, 1);
+        closeInherited();
+        _exit(ntfsMountChild(a));
+    };
+    const pid_t pid = spawnChild(s, Role::NtfsMount, a.job);
+    close(ends[1]);
+    if (pid <= 0) {
+        close(ends[0]);
+        *err = "the mount could not be started";
+        return false;
+    }
+    ntfsMounts_.emplace(a.job, NtfsMount{a, ends[0]});
+    return true;
+}
+
+// The child: 0 when the drive is mounted. What it writes is why the drive is read-only, or why it is not
+// mounted. The session's log and descriptors are closed here.
+int Session::ntfsMountChild(const VolAction& a) {
+    const std::string mp = P(a.mountPoint);
+    std::string say, mountinfo;
+    const bool ok = loadNtfs(&say) && mounter_->mount(P("/dev/" + a.dev), mp, a.fs, a.options, &say);
+    if (ok) {
+        say.clear();
+        if (readFile(P("/proc/self/mountinfo"), &mountinfo) &&
+            superblockReadOnlyAt(parseMountInfo(mountinfo), a.mountPoint)) {
+            say = toString(whyReadOnly(a.mountPoint));
+        }
+        // The driver counts the free space after the mount, and whoever asks for it waits until it has: not
+        // Nano's menu.
+        struct statvfs room;
+        const int r = statvfs(mp.c_str(), &room);
+        (void)r;
+    }
+    const ssize_t n = write(1, say.data(), std::min<size_t>(say.size(), 1000));
+    (void)n;
+    return ok ? 0 : 1;
+}
+
+// Whether a child still mounts at this place: the drive was pulled and is back, or a clone of it is in.
+bool Session::ntfsMountUnderWay(const std::string& mountPoint) const {
+    for (const auto& m : ntfsMounts_) {
+        if (m.second.action.mountPoint == mountPoint) return true;
+    }
+    return false;
+}
+
+void Session::ntfsMountEnded(int job, int status) {
+    const auto it = ntfsMounts_.find(job);
+    if (it == ntfsMounts_.end()) return;
+    const VolAction a = it->second.action;
+    char buf[1024];
+    const ssize_t n = read(it->second.answer, buf, sizeof buf);
+    std::string say(buf, n > 0 ? static_cast<size_t>(n) : 0);
+    close(it->second.answer);
+    ntfsMounts_.erase(it);
+    const bool ok = exitCodeOf(status) == 0;
+    std::string err;
+    if (!WIFEXITED(status)) {   // killed (no memory left): perhaps with the mount already made
+        mounter_->unmount(P(a.mountPoint), /*lazy=*/true, &err);
+        err.clear();
+    }
+    if (!vols_.mountAwaited(a.dev, job)) {
+        // Pulled meanwhile, or changed for another card.
+        if (ok) mounter_->unmount(P(a.mountPoint), /*lazy=*/true, &err);
+        log("the mount of " + a.dev + " at " + a.mountPoint + " came too late: " +
+            (!ok ? "it failed anyway" : err.empty() ? "undone" : "undoing it failed: " + err));
+        std::vector<VolAction> next;
+        next.swap(ntfsWaiting_);
+        for (const VolAction& w : next) {
+            if (vols_.mountAwaited(w.dev, w.job)) runVol({w});
+        }
+        return;
+    }
+    ReadOnlyWhy why = ReadOnlyWhy::None;
+    for (ReadOnlyWhy w : {ReadOnlyWhy::Unclean, ReadOnlyWhy::Hibernated}) {
+        if (ok && say == toString(w)) why = w;
+    }
+    if (why != ReadOnlyWhy::None) log(a.dev + " is read-only: " + say);
+    if (!ok) err = say.empty() ? "the mount ended without a word" : say;
+    mountDone(a, ok, err, Ownership::None, why);
+}
+
+void Session::mountDone(const VolAction& a, bool ok, std::string err, Ownership own, ReadOnlyWhy why) {
+    if (ok) {
+        std::string link = P(std::string(kMediaRwDir) + "/" + a.id);
+        unlink(link.c_str());
+        if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
+        log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
+    } else {
+        if (err.empty()) err = "cannot make " + a.mountPoint;
+        log("mounting " + a.dev + " failed: " + err);
+    }
+    runVol(vols_.onMountDone(a.dev, ok, err, own, why));
+}
+
 void Session::runVol(const std::vector<VolAction>& acts) {
     for (const VolAction& a : acts) {
         switch (a.kind) {
@@ -1688,6 +1833,11 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                 break;
             }
             case VolActKind::Mount: {
+                if (a.fs == "ntfs" && ntfsMountUnderWay(a.mountPoint)) {
+                    log("mounting " + a.dev + " waits for an earlier mount at " + a.mountPoint);
+                    ntfsWaiting_.push_back(a);
+                    break;
+                }
                 std::string mp = P(a.mountPoint);
                 std::string err;
                 const bool held = deviceHeld(a.dev);
@@ -1704,19 +1854,14 @@ void Session::runVol(const std::vector<VolAction>& acts) {
                             std::to_string(res.ownerGid) + ", mounted for nano " + toString(res.access) +
                             (res.idmapError.empty() ? "" : " (no idmapped mount: " + res.idmapError + ")"));
                     }
+                } else if (ok && a.fs == "ntfs") {
+                    if (startNtfsMount(a, &err)) break;   // ntfsMountEnded goes on with it
+                    ok = false;
                 } else {
                     ok = ok && mounter_->mount(P("/dev/" + a.dev), mp, a.fs, a.options, &err);
                 }
-                if (ok) {
-                    std::string link = P(std::string(kMediaRwDir) + "/" + a.id);
-                    unlink(link.c_str());
-                    if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
-                    log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
-                } else {
-                    if (err.empty()) err = held ? std::string(kStillHeldText) : "cannot make " + a.mountPoint;
-                    log("mounting " + a.dev + " failed: " + err);
-                }
-                runVol(vols_.onMountDone(a.dev, ok, err, own));
+                if (held) err = kStillHeldText;
+                mountDone(a, ok, err, own, ReadOnlyWhy::None);
                 break;
             }
             case VolActKind::TakeOwnership: {
@@ -2917,6 +3062,9 @@ void Session::reap() {
                 runVol(vols_.onFsckDone(c.job, exitCodeOf(st)));
                 break;
             }
+            case Role::NtfsMount:
+                ntfsMountEnded(c.job, st);
+                break;
             case Role::Deferred:
                 log("deferred services: rcD finished (" + how + ")");
                 // The events rcD's scripts sent (D60firstboot's games drive above all) were
@@ -3105,7 +3253,8 @@ int Session::loop() {
     sup_.shutdown();
     pid_t nano = sup_.nanoPid();
     for (const auto& kv : children_) {
-        if (kv.second.role == Role::Nano || kv.second.role == Role::Scrape || kv.second.role == Role::Fsck) {
+        if (kv.second.role == Role::Nano || kv.second.role == Role::Scrape || kv.second.role == Role::Fsck ||
+            kv.second.role == Role::NtfsMount) {
             kill(-kv.first, SIGTERM);
         }
     }
