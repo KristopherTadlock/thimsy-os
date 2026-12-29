@@ -10,9 +10,10 @@
 # licenses, and theme.xml names the new files. Its Quake picture, a Quake
 # Champions render (id Software), is replaced by one of this project's console
 # pictures (mods/console-pictures, made from freely licensed photos; its
-# LICENSE credits each), which also cover the catalog platforms the theme has
-# no picture for, with the theme's colours for those systems matched to the
-# new pictures (theme-colours.json). The README records the changes.
+# LICENSE credits each). Its picture for Ports, an IBM PC, is replaced by a
+# drawing of this project's. The pictures also cover the catalog platforms the
+# theme has no picture for, with the theme's colours for those systems matched
+# to the new pictures (theme-colours.json). The README records the changes.
 #
 # Usage: colorful_theme.sh fetch CACHE_DIR
 #          downloads the theme and the fonts into CACHE_DIR (kept between runs:
@@ -102,7 +103,7 @@ colorful_theme_build() {
   rm -f "$src/.gitignore"
 
   fonts="$src/_inc/fonts"
-  rm "$fonts"/Gilroy-{Light,Regular,SemiBold,Bold}.ttf "$fonts/Akrobat-Bold.ttf" "$src/_inc/systems/images/quake.webp"
+  rm "$fonts"/Gilroy-{Light,Regular,SemiBold,Bold}.ttf "$fonts/Akrobat-Bold.ttf" "$src/_inc/systems/images"/{quake,ports}.webp
   for weight in Light Regular SemiBold Bold; do
     unzip -q -j "$cache/fonts/Urbanist-fonts-1.330.zip" "Urbanist-fonts/fonts/ttf/Urbanist-$weight.ttf" -d "$fonts"
   done
@@ -169,6 +170,8 @@ with these changes, under the same CC BY-NC-SA 2.0 license:
 - `theme.xml` names the new font files.
 - `_inc/systems/images/quake.webp`, a Quake Champions render (id Software),
   is replaced by a Thimsy OS picture.
+- `_inc/systems/images/ports.webp`, an IBM PC, is replaced by a drawing by the
+  Thimsy OS project (CC BY-NC 4.0).
 - Pictures, with their `metadata-global` and `metadata-custom` entries, are
   added for the systems the theme had no picture for (the Quake picture is
   one of them). They are not under this theme's license: they are made by the
@@ -176,7 +179,7 @@ with these changes, under the same CC BY-NC-SA 2.0 license:
   `_inc/systems/THIMSY-PICTURES-LICENSE.txt` gives, for each picture, its
   source photos with their authors and licenses, and its own license (CC
   BY-SA where a source photo is CC BY-SA, otherwise CC BY-NC 4.0).
-- The colours in `_inc/systems/metadata-global/moonlight.xml` and
+- The colours in `_inc/systems/metadata-global/moonlight.xml`, `ports.xml` and
   `quake.xml` are changed to match those systems' new pictures.
 EOF
 }

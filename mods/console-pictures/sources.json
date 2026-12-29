@@ -194,6 +194,11 @@
       }
     ]
   },
+  "ports": {
+    "licence": "CC BY-NC 4.0",
+    "photos": [],
+    "drawn": "drawings/ports.html"
+  },
   "quake": {
     "licence": "CC BY-SA 4.0",
     "photos": [
