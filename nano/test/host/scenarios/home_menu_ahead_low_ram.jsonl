@@ -1,6 +1,6 @@
 # The build ahead (home_menu_ahead.jsonl) with little RAM free (home_ahead_ram, in MB, for the device's own).
 # With 150 MB nothing is built before the press, and what the press began is finished.
-{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.esde.settingstheme": "minima", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1", "sys.gammaos.nano.home_ahead_ram": "150"}, "shell": {"unexpected": "allow"}}}
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1", "sys.gammaos.nano.home_ahead_ram": "150"}, "shell": {"unexpected": "allow"}}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}
 {"wait_ms": 4000}
 {"press": "MODE"}

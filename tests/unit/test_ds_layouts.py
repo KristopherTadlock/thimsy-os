@@ -261,11 +261,11 @@ class Engine(util.TestCase):
                      "Provision.AzaharL3R3OffWhenTheUserLaterUsesTheButton",
                      # merged with hkfirst53 (dslayout53-9): a key in a user's chord is in use too
                      "Provision.WatermelonDsL3R3ChordCountsAsInUse",
-                     # CU-BORDER-DEFAULT: the border shader, set once
                      # CU-ARCD-21: SeedlessDS too
                      "Provision.SeedlessDsL3R3NeverOverTheUsersBinds", "Provision.SeedlessDsL3R3FollowTheCombo",
                      # CU-DS-SIDE-DEFAULT: not over Nano's moved screens
                      "Provision.SeedlessDsL3R3OnlyInItsOwnLayouts",
+                     # CU-BORDER-DEFAULT: the border shader, set once
                      "Provision.YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick",
                      "Provision.PpssppSharpBilinearUpscalerOnceAndOffStaysOff",
                      "Provision.DolphinSharpBilinearResamplingOnce", "Provision.Joey64SharpPixelsOnceInItsVideoFile",

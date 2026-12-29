@@ -1001,8 +1001,8 @@ It also changes Nano:
   process that serves it from being frozen for as long as the computer has it
   set up.
 - **ES-DE theme:**
-  - **Settings Theme** (Theme Settings) gives the settings screens the Minima
-    theme's look while the game menus keep ES-DE's.
+  - The settings screens, the Quick Menu and Applications have the Minima
+    theme's look; the game menus keep ES-DE's.
   - **ES-DE Media Folder** (Theme Settings) is ES-DE's game media directory, so
     covers, screenshots and manuals can live on the SD card. Nano's own scraped
     art already can (Boxart Scraper → Boxart Folder).
@@ -1266,14 +1266,14 @@ It also changes Nano:
   aligns the route; the cause of the failure is not yet confirmed and none of it
   has been tried on the Cube (TODO.md "Flycast app").
 - **Minima Applications grid:** in the Minima theme, and in the ES-DE theme
-  when its Settings Theme is Minima (the ES-DE menu's Applications, Kiosk
-  Mode's Start and Anbernic + Start), Applications is a launcher grid: five
+  (the ES-DE menu's Applications, Kiosk Mode's Start and Anbernic + Start),
+  Applications is a launcher grid: five
   columns of app icons with their names under a search bar that filters as
   you type (Up from the first row, a tap or Select opens the keyboard; Y
   clears it). The d-pad or stick moves around the grid, L1 / R1 turn a page,
   A or a tap starts the app, X or holding a tile opens its options, Y pins
-  it, and a drag scrolls, flinging when let go. The XMB and DSi themes, and
-  ES-DE with the XMB Settings Theme, keep their lists.
+  it, and a drag scrolls, flinging when let go. The XMB and DSi themes keep
+  their lists.
 - **Back held 3 s always returns to Nano's menu:** from any state: over a game
   or app, with a dialog or keyboard open, in Dual Screen, with Nano's own pop-up,
   keyboard or Quick Menu up. Nano comes to the front and what was over it closes.
@@ -1305,7 +1305,7 @@ It also changes Nano:
 - **Search from a game list:** the search looks the same whether it was opened from the
   platform list or from a game list (in ES-DE, from the game's options, Search Games), with
   the keyboard open too; the game launched from it is the one the menu returns to, also in the
-  ES-DE home with the Minima Settings Theme.
+  ES-DE home.
 - **Browser controls:** with Brave, or [Fulguris](https://github.com/Slion/Fulguris)
   if it is installed, in front, gammapad turns the controller into a mouse and
   the browser's keyboard shortcuts, and the browser's own controller support
@@ -1775,8 +1775,8 @@ its own launcher, Trebuchet), and **Boot Nano** back. `mods/50-nano.sh` sets it 
   (`mods/console-pictures`; [ATTRIBUTION.md](ATTRIBUTION.md) credits each
   photo). These changes are noted in the theme's README;
 - the settings screens (Nano Settings and the Quick Menu) have the Minima
-  theme's look on a Midnight background (**Theme Settings → Settings Theme**
-  sets it back to the XMB's, **Background Colour** changes the colour);
+  theme's look on a Midnight background (**Theme Settings → Background
+  Colour** changes the colour);
 - the menu sounds are off (**Theme Settings → Navigation Sounds** turns them
   on);
 - the stick LEDs are on and follow the screen's colour (RGB);

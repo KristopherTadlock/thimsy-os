@@ -4138,7 +4138,6 @@ bool NanoMenu::threadLoop() {
                         std::vector<std::string> prevPkgs;
                         prevPkgs.reserve(mAppEntries.size());
                         for (auto& a : mAppEntries) prevPkgs.push_back(a.packageName);
-                        const std::string esdeApp = esdeMenuAppPkg(mEsdeMenuSel);
                         // Re-read packages.list + the label cache (sets mAppsLoaded=true).
                         loadInstalledApps();
                         // First package present now but not before = the new install (if any).
@@ -4187,9 +4186,6 @@ bool NanoMenu::threadLoop() {
                                    mPs3Stack.back().sel = keep; }
                             if (minimaAppGridActive()) minimaAppGridSync();   // input before the next draw
                         }
-                        // The ES-DE menu's Applications page: its highlight follows its app, or A
-                        // would start the one that took the place.
-                        if (mEsdeMenuPage == ESDE_PG_APPS) esdeMenuSortApps(esdeApp);
                         // Legacy (non-ps3xmb) Applications list: same jump-to-new-app, else clamp.
                         if (mMenuState == MENU_APPS) {
                             int target = -1;

@@ -150,12 +150,10 @@ TEST(WaveRules, GlitterNobodyDrawsStandsStill) {
 
 // The shipped look of an ES-DE home's settings, Minima on a Background Colour, never shows the wave.
 TEST(WaveRules, TheHomesQuickMenuShowsTheWaveOnlyWhereItCanBeSeen) {
-    EXPECT_FALSE(homeMenuShowsWave(true, false, true));          // as shipped
-    EXPECT_FALSE(homeMenuShowsWave(true, false, false));         // black
-    EXPECT_FALSE(homeMenuShowsWave(true, true, true));           // the colour goes before a chosen wave
-    EXPECT_TRUE(homeMenuShowsWave(true, true, false));
-    EXPECT_TRUE(homeMenuShowsWave(false, false, false));         // the XMB's look
-    EXPECT_TRUE(homeMenuShowsWave(false, false, true));          // which has no Background Colour
+    EXPECT_FALSE(homeMenuShowsWave(false, true));          // as shipped
+    EXPECT_FALSE(homeMenuShowsWave(false, false));         // black
+    EXPECT_FALSE(homeMenuShowsWave(true, true));           // the colour goes before a chosen wave
+    EXPECT_TRUE(homeMenuShowsWave(true, false));
 }
 
 TEST(WaveRules, NothingIsDrawnUnderMinimasOwnPage) {

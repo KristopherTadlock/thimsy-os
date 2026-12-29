@@ -2024,12 +2024,9 @@ static long homeFreeRamMb() {
 // The Quick Menu opened here shows the wave (waverules::homeMenuShowsWave). From the settings
 // themselves: the members are read with the menu.
 bool NanoMenu::homeMenuWave() const {
-    char look[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.esde.settingstheme", look, "xmb");
-    if (strcmp(look, "minima") != 0) return true;
     const bool chosen = property_get_bool("persist.gammaos.nano.ps3xmb.wave_explicit", false)
                      && property_get_bool("persist.gammaos.nano.ps3xmb.wave", true);
-    return waverules::homeMenuShowsWave(true, chosen, minimaSolidBg(nullptr, nullptr, nullptr));
+    return waverules::homeMenuShowsWave(chosen, minimaSolidBg(nullptr, nullptr, nullptr));
 }
 
 bool NanoMenu::homeAheadLeft() const { return mAheadPhase >= 0 || mIconLater.any(); }

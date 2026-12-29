@@ -290,10 +290,6 @@ int NanoMenu::esdeMenuPageRows() {
         std::lock_guard<std::mutex> lk(mEsdeDl->mu);
         return (int)mEsdeDl->list.size();
     }
-    if (mEsdeMenuPage == ESDE_PG_APPS) {
-        if (mEsdeAppOrder.at.size() != mAppEntries.size()) esdeMenuSortApps(std::string());   // the list was read again
-        return (int)mEsdeAppOrder.at.size();
-    }
     return (int)mEsdeMenuPickOpts.size();
 }
 
@@ -338,21 +334,12 @@ void NanoMenu::esdeMenuSelect() {
             esdeOpenGameSettings(mEsdeMenuSel == kEsdeRowPlatform ? 0 : mEsdeMenuSel == kEsdeRowSystems ? 1 : 2);
             if (!mEsdeMenuActive) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = mEsdeMenuSel; }
             return;
-        } else if (mEsdeMenuSel == esdeRowApps()) {   // APPLICATIONS: open the app launcher list
-            // With the Minima settings theme it is the Minima Applications grid, lent like the settings
-            // screens; Back returns to this row.
-            char stv[PROPERTY_VALUE_MAX] = {};
-            property_get("persist.gammaos.nano.esde.settingstheme", stv, "xmb");
-            if (!strcmp(stv, "minima")) {
-                const int row = mEsdeMenuSel;
-                openApplicationsView();
-                if (applicationsViewOpen()) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = row; }
-                return;
-            }
-            if (mAppEntries.empty()) loadInstalledApps();
-            mEsdeMenuPage = ESDE_PG_APPS;
-            mEsdeMenuSel = 0; mEsdeMenuScroll = 0;
-            esdeMenuSortApps(std::string());   // read here: a pin may have been made over a game, by the overlay
+        } else if (mEsdeMenuSel == esdeRowApps()) {   // APPLICATIONS
+            // The Minima Applications grid, lent like the settings screens; Back returns to this row.
+            const int row = mEsdeMenuSel;
+            openApplicationsView();
+            if (applicationsViewOpen()) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = row; }
+            return;
         } else if (mEsdeMenuSel == esdeRowNanoSettings()) {   // NANO SETTINGS: hand off to the XMB menus
             esdeOpenNanoSettings();
             return;
@@ -381,16 +368,6 @@ void NanoMenu::esdeMenuSelect() {
         }
         if (empty) esdeDlStartFetch();               // no list (yet, or the last fetch failed): fetch it
         else if (ok && !e.installed) esdeDlStartInstall(e);
-    } else if (mEsdeMenuPage == ESDE_PG_APPS) {      // app launcher: start the selected app
-        const std::string pkg = esdeMenuAppPkg(mEsdeMenuSel);
-        if (!pkg.empty()) {
-            // Still booting: keep the menu up so the deferred retry selects this row again.
-            if ((!mOverlayMode && !isLaunchReady()) || biosWorkerBusy()) { showLaunchBusyToast(); return; }
-            esdeMenuClose();                         // dismiss the overlay before launching
-            if (panelLaunch(pkg)) return;            // dual screen: on the Cube's screen
-            launchInstalledApp(pkg, false);          // the cold-boot home must hand off, not just start it
-        }
-        return;
     } else {                                         // picker: commit the choice
         int i = mEsdeMenuSel;
         if (i >= 0 && i < (int)mEsdeMenuPickOpts.size()) {
@@ -410,9 +387,6 @@ void NanoMenu::esdeMenuBack() {
     if (mEsdeMenuPage == ESDE_PG_DOWNLOADER) {
         mEsdeMenuPage = ESDE_PG_ROOT; mEsdeMenuSel = 0; mEsdeMenuScroll = 0;
         mDisplayDirty = true;
-    } else if (mEsdeMenuPage == ESDE_PG_APPS) {
-        mEsdeMenuPage = ESDE_PG_ROOT; mEsdeMenuSel = std::max(esdeRowApps(), 0); mEsdeMenuScroll = 0;
-        mDisplayDirty = true;
     } else if (mEsdeMenuPage != ESDE_PG_ROOT) {
         mEsdeMenuSel = ((int)mEsdeMenuPage - (int)ESDE_PG_THEME) + 1;
         mEsdeMenuPage = ESDE_PG_ROOT;
@@ -421,41 +395,6 @@ void NanoMenu::esdeMenuBack() {
     } else {
         esdeMenuClose();
     }
-}
-
-// Y in Applications: the XMB's Add to / Remove from Android Games option, which ES-DE's menu has no
-// option menu to hold. Only where the XMB has it (Android's apps).
-void NanoMenu::esdeMenuToggleAndroidGame() {
-    if (!nanoplat::get().has(nanoplat::Cap::SystemSettingsApp)) return;
-    const AppEntry* app = mEsdeMenuPage == ESDE_PG_APPS ? esdeMenuApp(mEsdeMenuSel) : nullptr;
-    if (!app || app->packageName == "org.thimsy.androidgames") return;
-    androidGameToggle(app->packageName, app->label);
-    mDisplayDirty = true;
-}
-
-// The left button (ES-DE's X) in Applications: Pin or Unpin, the button of the Minima grid's Pin.
-void NanoMenu::esdeMenuTogglePin() {
-    if (mEsdeMenuPage != ESDE_PG_APPS) return;
-    toggleAppPin(esdeMenuAppPkg(mEsdeMenuSel));   // sorts this page again
-}
-
-// The app on a row of the menu's Applications page; null when there is none.
-const NanoMenu::AppEntry* NanoMenu::esdeMenuApp(int row) const {
-    if (row < 0 || row >= (int)mEsdeAppOrder.at.size()) return nullptr;
-    const int i = mEsdeAppOrder.at[row];
-    return i < (int)mAppEntries.size() ? &mAppEntries[i] : nullptr;
-}
-std::string NanoMenu::esdeMenuAppPkg(int row) const {
-    const AppEntry* app = esdeMenuApp(row);
-    return app ? app->packageName : std::string();
-}
-
-// The page's rows, pinned apps first. The highlight goes to the app KEEP, or stays on its row.
-void NanoMenu::esdeMenuSortApps(const std::string& keep) {
-    mEsdeAppOrder = esdeAppOrder();
-    mEsdeMenuSel = listmove::highlightedRow(
-            mEsdeAppOrder.at, [this](int i) { return mAppEntries[i].packageName; }, keep, mEsdeMenuSel);
-    mDisplayDirty = true;
 }
 
 // Start, the Anbernic button or Home in the menu or a screen opened from it: back to the game list.
@@ -533,16 +472,14 @@ std::string NanoMenu::esdeMenuPlatformLabel() {
     return buf;
 }
 
-// Settings Theme (persist.gammaos.nano.esde.settingstheme): with "minima", the ES-DE home lends its
-// settings screens (the mPs3Stack levels) to the Minima theme. Like a live Home Theme switch this
+// The ES-DE home has no settings screens of its own: it lends them (the mPs3Stack levels: Nano Settings,
+// the Quick Menu, Applications) to the Minima theme, always (CU-ONE-THEME). Like a live Home Theme switch this
 // flips the theme flags in memory only; esdeSettingsThemeTick flips them back once the settings close.
 void NanoMenu::esdeApplySettingsTheme() {
     if (!mEsdeTheme && !mEsdeSettingsMinima) return;
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.esde.settingstheme", v, "xmb");
     // The search view is never lent to Minima: it draws the same from the platform list and from Game
     // Options (item searchui52), so the ES-DE home keeps its own theme while the search is open.
-    const bool want = !strcmp(v, "minima") && !mPs3Stack.empty() && !mGSearchActive;
+    const bool want = !mPs3Stack.empty() && !mGSearchActive;
     if (want == mEsdeSettingsMinima) return;
     mEsdeSettingsMinima = want;
     mEsdeTheme = !want;
@@ -583,7 +520,7 @@ void NanoMenu::esdeReturnHome() {
     mAppsReturn = QsReturn(); mAppsSummoned = false;
     mEsdeMenuReturn = false;
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
-    esdeApplySettingsTheme();   // back from the Minima settings theme to the ES-DE home
+    esdeApplySettingsTheme();   // back from the Minima screens to the ES-DE home
     mDisplayDirty = true;
 }
 
@@ -669,7 +606,6 @@ void NanoMenu::renderEsdeMenu() {
     esdeDrawMenuBackdrop(a);
 
     const bool dl = (mEsdeMenuPage == ESDE_PG_DOWNLOADER);
-    const bool apps = (mEsdeMenuPage == ESDE_PG_APPS);
 
     // Panel geometry (ES-DE MenuComponent, in screen fractions so it scales to any panel).
     float menuW = std::min(H * 1.05f, W * (vertical ? 0.94f : 0.90f));
@@ -692,7 +628,7 @@ void NanoMenu::renderEsdeMenu() {
     const esdeink::Ink barInk = esdeink::onBar(mc.sel, mc.frame);
     const float* cFrame = mc.frame;
     const float cTitle = mc.title, cPrim = mc.prim, cSec = mc.sec;
-    // List rows (downloader, apps, pickers): bright when selected, on a dark or a light frame.
+    // List rows (downloader, pickers): bright when selected, on a dark or a light frame.
     auto rowShade = [&](bool cur) {
         if (cur && mc.accentBar) return barInk.text;
         return cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f);
@@ -704,7 +640,7 @@ void NanoMenu::renderEsdeMenu() {
     // Title.
     std::string title = (mEsdeMenuPage == ESDE_PG_ROOT) ? std::string(trDyn("UI SETTINGS"))
                       : dl ? std::string(trDyn("THEME DOWNLOADER"))
-                      : apps ? std::string(trDyn("APPLICATIONS")) : std::string(trDyn(mEsdeMenuPickTitle.c_str()));
+                      : std::string(trDyn(mEsdeMenuPickTitle.c_str()));
     float titleSc = (unit * 0.045f) / (float)FONT_CHAR_H;
     float tw = measureText(title.c_str(), titleSc);
     drawText(title.c_str(), menuX + (menuW - tw) * 0.5f,
@@ -817,24 +753,6 @@ void NanoMenu::renderEsdeMenu() {
                      e.author.c_str(), e.variants, e.colorSchemes, e.aspectRatios);
             const float sc = onAccent ? barInk.note : 0.45f;
             drawText(sub, menuX + padX, ry + rowH * 0.58f, subSc, sc, sc, sc, a);
-        } else if (apps) {                             // app launcher row
-            const AppEntry* app = esdeMenuApp(i);
-            if (!app) continue;
-            const char* lbl = app->label.c_str();
-            float lc = rowShade(cur);
-            float lblX = menuX + padX;
-            if (mAppIconSource.listed) {               // a platform's own list names its icons (Linux; CU-APP-ICONS)
-                const float isz = rowH * 0.78f, iy = ry + (rowH - isz) * 0.5f;
-                if (const GLuint tex = appIconTex(app->packageName, /*everyFrame=*/true))
-                    drawIconTex(tex, lblX, iy, isz, isz, 1.0f, 1.0f, 1.0f, a);
-                else
-                    drawIconTex(mIconTextures[16], lblX, iy, isz, isz, lc, lc, lc, a);
-                lblX += isz + rowH * 0.3f;
-            }
-            drawText(lbl, lblX, ry + (rowH - glyphH) * 0.5f, rowSc, lc, lc, lc, a);
-            if (i < mEsdeAppOrder.pinned && mIconTextures[20])   // the push-pin of a pinned app
-                drawIconTex(mIconTextures[20], menuX + menuW - padX - glyphH, ry + (rowH - glyphH) * 0.5f,
-                            glyphH, glyphH, lc, lc, lc, a);
         } else {                                       // option picker row
             const char* lbl = mEsdeMenuPickOpts[i].second.c_str();
             float lc = rowShade(cur);
@@ -852,13 +770,6 @@ void NanoMenu::renderEsdeMenu() {
         float sepH = std::max(1.0f, unit * 0.0014f);   // one pixel at 720 lines, scaled
         for (int r = 0; r <= nVis; r++)
             drawQuad(menuX, listY + (float)r * rowH, menuW, sepH, mc.sep[0], mc.sep[1], mc.sep[2], a);
-    }
-
-    // Empty app list (e.g. packages.list not yet readable): say so rather than show a blank panel.
-    if (apps && mAppEntries.empty()) {
-        const char* msg = trDyn("No apps installed");
-        float mw = measureText(msg, rowSc);
-        drawText(msg, menuX + (menuW - mw) * 0.5f, listY + rowH * 0.5f, rowSc, cSec, cSec, cSec, a);
     }
 
     // Scroll indicators.
@@ -1028,14 +939,6 @@ void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::
         out.push_back({"start", "close menu"});
     } else if (mEsdeMenuPage == ESDE_PG_DOWNLOADER) {
         out.push_back({"a", "install"});
-        out.push_back({"up/down", "choose"});
-        out.push_back({"b", "back"});
-    } else if (mEsdeMenuPage == ESDE_PG_APPS) {
-        out.push_back({"a", "launch"});
-        const AppEntry* app = esdeMenuApp(mEsdeMenuSel);
-        if (app && nanoplat::get().has(nanoplat::Cap::SystemSettingsApp) && app->packageName != "org.thimsy.androidgames")
-            out.push_back({"y", "android games"});   // adds or removes; the message says which
-        if (app) out.push_back({"x", mEsdeMenuSel < mEsdeAppOrder.pinned ? "Unpin" : "Pin"});
         out.push_back({"up/down", "choose"});
         out.push_back({"b", "back"});
     } else {

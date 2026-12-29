@@ -226,7 +226,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   then hide it: the grid is back within about ten frames and stays when the icon returns. Open and close the Quick Menu
   quickly several times, then leave it open for a minute and close it: the grid returns at once or within half a second.
   Do the same in a game with a flat status panel at one side. The frame rate stays what it was.
-- [ ] **Pinned apps in the ES-DE home (CU-LOOK-1, Android and Linux).** Applications, pin an app far down: it moves to the top with a push-pin, still highlighted, and A starts it; unpin it: back in its place, still highlighted. Pin one at home, then open Applications over a game: the same order. With Settings Theme XMB, the ES-DE menu's Applications: the left button pins, and on Android Y still does Android Games. Install an app with Applications open (Android): the right app is highlighted and starts. In the XMB, DSi and Minima homes: the order and "Pin to Home" as before.
+- [ ] **Pinned apps in the ES-DE home (CU-LOOK-1, Android and Linux).** Applications, pin an app far down: it moves to the top with a push-pin, still highlighted, and A starts it; unpin it: back in its place, still highlighted. Pin one at home, then open Applications over a game: the same order. Install an app with Applications open (Android): the right app is highlighted and starts. In the XMB, DSi and Minima homes: the order and "Pin to Home" as before.
 - [ ] **The ES-DE menu's colour (CU-LOOK-2).** Beside the Quick Menu: the same red. Colour on Yellow, White and Black: the selected row's text is readable, and Black shows a small mark at the row's left edge.
 - [ ] **The red (CU-LOOK-3, Android and Linux).** Colour on Original: Minima's status and hint pills, the Quick Menu, a confirm dialog and the ES-DE menu are the same dark red with white text. Date set to June, home restarted: still red, and the XMB wave has June's colour. Choose Green, Custom, then Original: the menus follow each, then are red again. A permission prompt in the Minima look: red button, white text. An information page with several pages: is the small red page count readable?
 - [ ] **PortMaster's pictures (CU-LOOK-4, Linux).** The PortMaster list in the ES-DE, XMB, Minima and DSi themes: each port has its cover or an uncropped screenshot, others PortMaster's icon. Install a port, return to Nano, wait 30 s: its picture appears. Set Boxart on a port, then Reset Boxart: your picture, then the port's own, and Reset Boxart leaves the menu. Boxart Folder on `/roms/ports`, delete a port with its media: the picture in the port's folder is still there. Scrape PortMaster with Overwrite off: ports with a picture are skipped. PICO-8 and other cover grids still fill in by themselves (Android too).
@@ -678,8 +678,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   DSi theme, at the home and in the Quick Menu. Turned on and off over a game: the bottom panel, its brightness and the game's
   buttons and touches come back, also with an app open on the bottom screen. An app opened there, the game quit, the switch
   turned off: the app closes. A game then started in that same app stays open.
-- [ ] **An ES-DE home whose Settings Theme is not Minima (R-164, Android).** ES-DE menu > Applications, highlight an app, install
-  one over adb that sorts above it: the highlight stays on the app, and A starts it.
+- [ ] **An ES-DE home's menus (CU-ONE-THEME, Android and Linux).** Theme Settings has Home Theme and no Settings Theme. Nano
+  Settings, the Quick Menu (at the home and over a game) and Applications look like Minima's, also on an install that had
+  Settings Theme on Thimsy XMB. Applications, highlight an app, install one that sorts above it: the highlight stays on it.
 - [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
 - [ ] **A Qualcomm handheld:** a cold boot (R-53).
 

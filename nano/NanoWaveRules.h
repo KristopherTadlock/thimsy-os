@@ -83,12 +83,11 @@ inline bool sceneCurrent(const Scene& built, const Scene& now, bool fading, floa
            !fading && musicAt == musicTo;
 }
 
-// ---- the settings of an ES-DE home in the Minima look (its default) ----
+// ---- the settings of an ES-DE home, always in the Minima look ----
 // Whether the Quick Menu opened there shows the wave: Minima paints a background of its own over the
-// whole screen, but for a wave the user chose and no Background Colour hides. The other look, the XMB,
-// always shows it.
-inline bool homeMenuShowsWave(bool minimaLook, bool waveChosen, bool solidBackground) {
-    return !minimaLook || (waveChosen && !solidBackground);
+// whole screen, but for a wave the user chose and no Background Colour hides.
+inline bool homeMenuShowsWave(bool waveChosen, bool solidBackground) {
+    return waveChosen && !solidBackground;
 }
 
 // This frame is Minima's alone, so nothing under it is drawn (a chosen wave it draws itself). Not with a
