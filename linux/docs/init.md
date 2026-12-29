@@ -501,8 +501,8 @@ with `HOME=/storage` (`mods/emulators/*.json`), and `/storage` and
 what a definition, a wrapper script or XDG puts there is made here and given
 to nano below, and the game, whose own these folders are in its view
 (ROOT-ORDERS-2), makes the rest inside. A program that writes
-another name straight into `$HOME` or `$HOME/.config` (some ports do) still
-cannot; a new emulator's folder is added here, to `nano_owner` and to the
+another name straight into `$HOME` or `$HOME/.config` still cannot (a port
+can: its `$HOME` is `.home` beside the ports, CU-CARD-FILES-16); a new emulator's folder is added here, to `nano_owner` and to the
 session's `core/LaunchViews.cpp`
 (`test_rcs.py` checks every path the definitions name).
 
