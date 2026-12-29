@@ -554,6 +554,143 @@ bool parseBios(const njson::Value& v, Origin origin, std::vector<BiosTarget>* ou
     return true;
 }
 
+bool validCardFolder(const std::string& s) {
+    if (s.empty() || s.size() > 32) return false;
+    for (char c : s)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_')) return false;
+    return true;
+}
+
+// "PSP/SAVEDATA": a path under another folder that cannot leave it.
+bool validRelative(const std::string& p) {
+    return !p.empty() && p[0] != '/' && p.back() != '/' && p.find_first_of("{}\\") == std::string::npos && validPath("/" + p, false);
+}
+
+// storage.card_folder and files.shared (CU-CARD-FILES). Nano moves the files these name and deletes the old
+// ones, so they are the image's to say: a user's definition that has them is told they are not read.
+bool parseSharedFiles(const njson::Value& root, Origin origin, Definition* out, std::string* why) {
+    const njson::Value* storage = root.find("storage");
+    const njson::Value* files = root.find("files");
+    if (origin == Origin::User) {
+        if (storage) out->notes.push_back("\"storage\" is read from the image's definitions only");
+        if (files) out->notes.push_back("\"files\" is read from the image's definitions only");
+        return true;
+    }
+    if (storage) {
+        if (!storage->isObject() || !onlyKeys(*storage, {"card_folder"}, "storage", why)) {
+            if (why->empty()) *why = "storage is not an object";
+            return false;
+        }
+        if (!readString(*storage, "card_folder", &out->cardFolder, why, true)) return false;
+        if (!validCardFolder(out->cardFolder)) {
+            *why = "storage.card_folder \"" + out->cardFolder + "\" is not [a-z0-9_-]{1,32}";
+            return false;
+        }
+    }
+    if (!files) return true;
+    if (!files->isObject() || !onlyKeys(*files, {"shared"}, "files", why)) {
+        if (why->empty()) *why = "files is not an object";
+        return false;
+    }
+    const njson::Value* list = files->find("shared");
+    if (!list || !list->isArray() || list->arr.empty() || list->arr.size() > kMaxSharedFiles) {
+        *why = "files.shared is not a list of 1 to " + std::to_string(kMaxSharedFiles) + " entries";
+        return false;
+    }
+    if (out->cardFolder.empty()) {
+        *why = "files.shared needs storage.card_folder";
+        return false;
+    }
+    // Both bases are the program's own XDG folders beside each other, never a folder of the user's: what is here
+    // is moved, and the old copy deleted.
+    std::string home = out->configHome;
+    while (home.size() > 1 && home.back() == '/') home.pop_back();
+    const std::string kConfig = "/.config/";
+    const size_t at = home.find(kConfig);
+    if (at == std::string::npos || at == 0) {
+        *why = "files.shared needs a config.home in a .config folder";
+        return false;
+    }
+    const std::string share = home.substr(0, at) + "/.local/share/" + out->cardFolder;
+    static const std::set<std::string> kClasses = {"drive", "saves", "states", "bios", "content"};
+    std::set<std::string> seen;
+    for (const njson::Value& e : list->arr) {
+        if (!e.isObject() || !onlyKeys(e, {"base", "rel", "card", "class", "unit", "point"}, "files.shared", why)) {
+            if (why->empty()) *why = "a files.shared entry is not an object";
+            return false;
+        }
+        std::string base, rel, cls, unit = "file", point = "link";
+        SharedFiles f;
+        if (!readString(e, "base", &base, why, true) || !readString(e, "rel", &rel, why) ||
+            !readString(e, "class", &cls, why, true) || !readString(e, "unit", &unit, why) ||
+            !readString(e, "point", &point, why))
+            return false;
+        const std::string what = "files.shared \"" + rel + "\": ";
+        if (!kClasses.count(cls)) {
+            *why = what + "class \"" + cls + "\" is not drive, saves, states, bios or content";
+            return false;
+        }
+        if (unit != "file" && unit != "folder") {
+            *why = what + "unit \"" + unit + "\" is not file or folder";
+            return false;
+        }
+        if (point != "link" && point != "none") {
+            *why = what + "point \"" + point + "\" is not link or none";
+            return false;
+        }
+        if (base != "config" && base != "share") {
+            *why = what + "base \"" + base + "\" is not config or share";
+            return false;
+        }
+        f.local = base == "config" ? home : share;
+        f.link = point == "link";
+        f.whole = unit == "folder";
+        if (f.whole && !f.link) {   // deleted file by file where they are: a power cut would leave half a save
+            *why = what + "unit folder needs point link";
+            return false;
+        }
+        std::string folder = rel;
+        const size_t star = rel.find('*');
+        if (star != std::string::npos) {
+            const size_t slash = rel.find_last_of('/');
+            f.pattern = slash == std::string::npos ? rel : rel.substr(slash + 1);
+            folder = slash == std::string::npos ? std::string() : rel.substr(0, slash);
+            if (f.link || f.whole || folder.find('*') != std::string::npos || f.pattern.find('*') != f.pattern.rfind('*')) {
+                *why = what + "one '*', in the last name, and only with point none and unit file";
+                return false;
+            }
+        }
+        if ((!folder.empty() && !validRelative(folder)) || (!f.pattern.empty() && !validRelative(f.pattern))) {
+            *why = what + "is not a path inside its base";
+            return false;
+        }
+        // The program's own settings folder stays: the session gives it a view of its own (LaunchViews.cpp).
+        if (folder.empty() && f.link && base == "config") {
+            *why = what + "the config folder itself cannot be a link";
+            return false;
+        }
+        f.card = folder;
+        if (e.find("card")) {
+            if (!readString(e, "card", &f.card, why)) return false;
+            if (!f.card.empty() && (!validRelative(f.card) || f.card.find('*') != std::string::npos)) {
+                *why = what + "card \"" + f.card + "\" is not a path inside the emulator's folder";
+                return false;
+            }
+        }
+        if (!folder.empty()) f.local += "/" + folder;
+        if (f.link && f.card.empty()) {
+            *why = what + "a link names a folder inside the card's folder";
+            return false;
+        }
+        if (!seen.insert(f.local + "\n" + f.pattern).second) {
+            *why = what + "is there twice";
+            return false;
+        }
+        out->shared.push_back(std::move(f));
+    }
+    return true;
+}
+
 // The picture Applications shows (CU-APP-ICONS): a PNG in the image, or for a user's definition in its
 // own folder too. One that breaks the rule refuses a definition of the image's; a user's keeps working
 // without its picture.
@@ -699,6 +836,7 @@ bool parse(const std::string& text, Origin origin, Definition* out, std::string*
     }
     if (const njson::Value* b = root.find("bios"))
         if (!parseBios(*b, origin, &out->bios, &out->notes, &why)) return fail(why);
+    if (!parseSharedFiles(root, origin, out, &why)) return fail(why);
     if (const njson::Value* d = root.find("devices")) {
         if (!d->isObject() || !onlyKeys(*d, {"families", "not_families", "min_ram_mb"}, "devices", &why))
             return fail(why.empty() ? "devices is not an object" : why);
@@ -832,6 +970,11 @@ LoadResult load(const LoadOptions& options) {
                 for (const std::string& p : old->packages)
                     if (std::find(def.packages.begin(), def.packages.end(), p) == def.packages.end())
                         def.packages.push_back(p);
+                // The same emulator, built by the user, with the same folders: its saves stay on the card.
+                if (def.configHome == old->configHome) {
+                    def.cardFolder = old->cardFolder;
+                    def.shared = old->shared;
+                }
                 *old = std::move(def);
                 continue;
             }

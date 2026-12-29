@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://thimsy.invalid/linux/schema/emulator-def.schema.json",
   "title": "Thimsy emulator definition (schema 1)",
-  "description": "One emulator's definition (user_emulators_plan.md 1 and 1a, per_device_config_plan.md phase 0b, LIBRARY-FORMAT.md 4.27; docs/linux/DECISIONS.md CU-EMU-DEFS). The shipped ones are mods/emulators/*.json, installed in /usr/share/thimsy/emulators/; a user's are imported into /storage/.config/thimsy/emulators/. nano/NanoEmuDefs.cpp reads them and applies the rules a schema cannot say: absolute paths with no '.' or '..' part, the placeholders a template may use ({file.path}, {file.dir}, {file.name}, {file.stem}, {file.content}, {core.path}, {home}, {config}, {append}, {card}), argv[0] with no placeholder, a user definition's program in the image (/usr, /opt) or under its own folder and never LD_PRELOAD, LD_LIBRARY_PATH or LD_AUDIT, one libretro frontend and only in an image definition, and that a definition Linux runs names the systems it opens. Top-level keys this schema does not list are left for the other plans' fields (files, storage, actions, provision, players, launch.android) and ignored by Linux's reader. Only the draft-07 keywords devicejson.py validates are used.",
+  "description": "One emulator's definition (user_emulators_plan.md 1 and 1a, per_device_config_plan.md phase 0b, LIBRARY-FORMAT.md 4.27; docs/linux/DECISIONS.md CU-EMU-DEFS). The shipped ones are mods/emulators/*.json, installed in /usr/share/thimsy/emulators/; a user's are imported into /storage/.config/thimsy/emulators/. nano/NanoEmuDefs.cpp reads them and applies the rules a schema cannot say: absolute paths with no '.' or '..' part, the placeholders a template may use ({file.path}, {file.dir}, {file.name}, {file.stem}, {file.content}, {core.path}, {home}, {config}, {append}, {card}), argv[0] with no placeholder, a user definition's program in the image (/usr, /opt) or under its own folder and never LD_PRELOAD, LD_LIBRARY_PATH or LD_AUDIT, one libretro frontend and only in an image definition, and that a definition Linux runs names the systems it opens. Top-level keys this schema does not list are left for the other plans' fields (actions, provision, players, launch.android) and ignored by Linux's reader. Only the draft-07 keywords devicejson.py validates are used.",
   "type": "object",
   "required": ["schema", "id", "name", "kind"],
   "properties": {
@@ -53,6 +53,42 @@
         }
       },
       "description": "The BIOS installer's targets on Linux (S-29)."
+    },
+    "storage": {
+      "type": "object",
+      "required": ["card_folder"],
+      "additionalProperties": false,
+      "properties": {
+        "card_folder": {"type": "string", "pattern": "^[a-z0-9_-]{1,32}$", "description": "The emulator's folder in the card's emulator_config/, the one Android's build uses. A launch with a card has it whole in THIMSY_CARD_FILES. The card is the boot card's games drive, else the first one that can be written to."}
+      },
+      "description": "Image definitions only (CU-CARD-FILES)."
+    },
+    "files": {
+      "type": "object",
+      "required": ["shared"],
+      "additionalProperties": false,
+      "properties": {
+        "shared": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "type": "object",
+            "required": ["base", "rel", "class"],
+            "additionalProperties": false,
+            "properties": {
+              "base": {"enum": ["config", "share"], "description": "config: config.home; share: /storage/.local/share/<card_folder>."},
+              "rel": {"type": "string", "pattern": "^[^/\\u0000-\\u001f{}][^\\u0000-\\u001f{}]*$|^$", "description": "The folder in the base (\"\" for the base itself, share only). With one '*' in its last name: the plain files so named, point none only."},
+              "card": {"type": "string", "pattern": "^[^/\\u0000-\\u001f{}*][^\\u0000-\\u001f{}*]*$|^$", "description": "Its folder in the card's folder, where Android's build reads it (rel when absent)."},
+              "class": {"enum": ["drive", "saves", "states", "bios", "content"], "description": "What it is (LIBRARY-FORMAT.md 4.15)."},
+              "unit": {"enum": ["file", "folder"], "description": "What is one save when the device and the card differ: each file, or each thing at the top of the folder with all in it (a PSP save). Default file."},
+              "point": {"enum": ["link", "none"], "description": "link: the folder on /storage becomes a link to the card's (default). none: its files are only moved; the program reads THIMSY_CARD_FILES, or another entry's link leads there."}
+            }
+          },
+          "description": "What the emulator keeps on the card, so it goes with the card to another device and to Android. Nano moves it there before a launch, once and checked, and makes the links (nano/platform/linux/CardFiles.h); with no card the emulator has real folders on /storage. In order: an entry inside a later one's folder is moved out first. Settings never belong here."
+        }
+      },
+      "description": "Image definitions only (CU-CARD-FILES)."
     },
     "devices": {
       "type": "object",

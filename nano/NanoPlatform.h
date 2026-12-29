@@ -251,6 +251,19 @@ class Volumes {
     // The microSD card: the first removable volume Nano can write to (/storage/<id>), the slot's
     // before a USB drive's; "" when there is none (NanoMenu::sdCardRoot).
     virtual std::string cardRoot() = 0;
+    // The card the emulators keep their files on (CU-CARD-FILES): one rule for the launcher, the BIOS
+    // installer and Joey64's start script.
+    struct EmulatorCard {
+        std::string path;        // "" for none
+        bool onItsWay = false;   // no card yet, and a drive may still come in: worth a short wait
+        bool readOnly = false;   // no card, though one is in that nothing can be written to
+    };
+    // The card in use, unless the platform knows better (Linux: the boot card's games drive first).
+    virtual EmulatorCard emulatorCard() {
+        EmulatorCard c;
+        c.path = cardRoot();
+        return c;
+    }
     // The volume at storagePath (/storage/<id>) is the microSD slot's (an MMC disk), not a USB
     // drive's (NanoSdMove.cpp's sdIsSlot).
     virtual bool isSlot(const std::string& storagePath) = 0;

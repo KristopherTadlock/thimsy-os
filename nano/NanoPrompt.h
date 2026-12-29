@@ -92,9 +92,22 @@ struct Banner {
 constexpr const char* kLaunchFailedKey = "launch_failed";
 constexpr const char* kStorageVolatileKey = "storage_volatile";
 constexpr const char* kWrongTableKey = "wrong_table";
+// Linux's launcher writes these as it starts an emulator whose saves belong on the memory card
+// (platform/linux/CardFiles.h; CU-CARD-FILES), so the home says it when it is back.
+constexpr const char* kFilesOnDeviceKey = "files_on_device";
+constexpr const char* kFilesCardFullKey = "files_card_full";
+constexpr const char* kFilesTwoCopiesKey = "files_two_copies";
 constexpr const char* kToastStartProp = "sys.gammaos.prompt.toast_start";
+// What they say, with a %s for the emulator's name (the notice's argument); nullptr for any other notice. In
+// ps3xmb/i18n as these literals.
+inline const char* cardFilesText(const Banner& b) {
+    if (b.key == kFilesOnDeviceKey) return "The memory card can't be used. %s keeps new saves on this device until it can.";
+    if (b.key == kFilesCardFullKey) return "The memory card is full. %s keeps its saves on this device until there is room.";
+    if (b.key == kFilesTwoCopiesKey) return "%s: two different saves were found. The one not in use is in the card's older-saves folder.";
+    return nullptr;
+}
 inline bool startNotice(const Banner& b) {
-    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey);
+    return b.notice && (b.key == kLaunchFailedKey || b.key == kStorageVolatileKey || b.key == kWrongTableKey || cardFilesText(b));
 }
 // Whether a banner found at the first look is shown: only those notices, by the home, once. Anything else
 // there is from before.

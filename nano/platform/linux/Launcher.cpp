@@ -59,6 +59,7 @@
 #include "NanoMenuUtils.h"    // setLaunchRomPath, setLaunchGame
 #include "NanoOrientToken.h"  // orienttoken::resolve (parity item 20)
 #include "NanoPkgList.h"      // Dual-Stack Display's packages (CU-DUAL-PANEL-8)
+#include "NanoPrompt.h"       // the notices' key and file (CU-CARD-FILES)
 #include "NanoProvisionFile.h"  // a config rotation's settings (W40-D2e)
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
 #include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
@@ -809,12 +810,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     PlanContext contextNow() const {
         PlanContext c;
         c.appendPath = options_.runDir + "/" + kAppendFile;
-        if (options_.cardRoot) {
-            c.cardRoot = options_.cardRoot();
-        } else {
-            nanoplat::Platform& platform = nanoplat::get();
-            if (platform.volumes) c.cardRoot = platform.volumes->cardRoot();
-        }
+        c.cardRoot = emulatorCard().path;
         c.facts = options_.facts ? *options_.facts : deviceFacts();
         if (!options_.intentFile.empty()) c.intentFile = options_.intentFile;
         // Quick Resume (parity-07): the toggle and the Cap, as NanoMenu's mQuickResumeEnabled;
@@ -830,6 +826,47 @@ class LinuxLauncherImpl : public LinuxLauncher {
         property_set(kQrClosedKey, "");
         c.searchEngine = getProp("persist.gammaos.nano.search_engine");
         return c;
+    }
+
+    nanoplat::Volumes::EmulatorCard emulatorCard() const {
+        nanoplat::Volumes::EmulatorCard card;
+        if (options_.cardRoot) {
+            card.path = options_.cardRoot();
+            return card;
+        }
+        nanoplat::Platform& platform = nanoplat::get();
+        return platform.volumes ? platform.volumes->emulatorCard() : card;
+    }
+
+    // The emulator's saves on the card and its folders linked there (CU-CARD-FILES), told to the program in
+    // THIMSY_CARD_FILES. A few file system calls when nothing is to do. With filesFree false nothing is moved.
+    void settleCardFiles(LaunchPlan* plan, bool filesFree) const {
+        const emudefs::Definition* def = emudefs::byId(definitionsOf(options_), plan->definition);
+        if (!def || def->cardFolder.empty()) return;
+        cardfiles::Options o = options_.cardFiles;
+        if (!o.card) o.card = [this] { return emulatorCard(); };
+        if (!o.notice) o.notice = [this](const std::string& key, const std::string& arg) { showNotice(key, arg); };
+        const cardfiles::Emulator e = cardFilesOf(*def, o.storageDir);
+        const std::string folder = filesFree ? cardfiles::settle(e, o) : cardfiles::current(e, o);
+        if (!folder.empty()) plan->env.emplace_back(cardfiles::kFolderVar, folder);
+    }
+
+    // A notice of Nano's own prompt codec (NanoPrompt.h), which the home shows when it comes back: written here
+    // and not by the session, whose one request key the launch itself is about to take.
+    void showNotice(const std::string& key, const std::string& arg) const {
+        const long long gen = atoll(getProp(android::nanoprompt::kToastProp).c_str()) + 1;   // "<gen>" or "<gen>|hide"
+        njson::Value v = njson::Value::makeObject();
+        v.set("v") = njson::Value::makeNumber(1);
+        v.set("gen") = njson::Value::makeNumber((double)gen);
+        v.set("kind") = njson::Value::makeString("notice");
+        v.set("key") = njson::Value::makeString(key);
+        v.set("arg") = njson::Value::makeString(arg);
+        v.set("duration_ms") = njson::Value::makeNumber(10000);
+        std::string why;
+        if (!writeFileAtomic(options_.toastFile, njson::serialize(v, true) + "\n", &why))
+            ALOGW("the notice %s: %s", key.c_str(), why.c_str());
+        else
+            property_set(android::nanoprompt::kToastProp, std::to_string(gen).c_str());
     }
 
     std::string sdlMappingPath() const { return options_.inputDir + "/" + thimsy::padd::kSdlMappingFile; }
@@ -884,6 +921,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
             if (!makeDirs(q.plan.cwd, &why))
                 ALOGW("%s's settings folder, which it starts in: %s", q.plan.definition.c_str(), why.c_str());
         }
+        settleCardFiles(&q.plan, filesFree);
         if (!q.plan.retroarch) return true;
         std::string cfg;
         facts->userAutoState = keepUserAutoState(q.plan, &cfg);
@@ -1633,6 +1671,25 @@ bool argvFor(const nanoplat::LaunchRequest& request, const Options& options, std
     if (!planFor(request, definitionsOf(options), context, &plan, error)) return false;
     *argv = plan.argv;
     return true;
+}
+
+cardfiles::Emulator cardFilesOf(const emudefs::Definition& def, const std::string& storageDir) {
+    cardfiles::Emulator e;
+    e.id = def.id;
+    e.name = def.name;
+    e.folder = def.cardFolder;
+    const std::string storage = "/storage/";
+    for (const emudefs::SharedFiles& f : def.shared) {
+        cardfiles::Item item;
+        item.local = f.local.compare(0, storage.size(), storage) == 0 ? storageDir + f.local.substr(storage.size() - 1)
+                                                                      : f.local;
+        item.card = f.card;
+        item.pattern = f.pattern;
+        item.link = f.link;
+        item.whole = f.whole;
+        e.items.push_back(item);
+    }
+    return e;
 }
 
 bool acceptsContent(const emudefs::Definition& def, const emudefs::LinuxLaunch& entry, const std::string& core,
