@@ -69,9 +69,12 @@ void Router::emitPad(std::vector<OutEvent> evs) {
     if (!evs.empty()) host_->padEvents(evs);
     // gammapad's toast; padd writes none, so the session shows it (its Launch module).
     if (browser_.takeCursorToggle()) {
-        host_->set(pp::kSessionRequestKey,
-                   std::string(pp::kBrowserCursorVerb) + (browser_.cursorMode() ? ":on" : ":off"));
+        askSession(std::string(pp::kBrowserCursorVerb) + (browser_.cursorMode() ? ":on" : ":off"));
     }
+}
+
+void Router::askSession(const std::string& verb) {
+    host_->set(pp::kPaddRequestKey, pp::paddRequestValue(host_->get(pp::kPaddRequestKey), verb));
 }
 
 bool Router::mouseComboAllowed() const {
@@ -92,6 +95,11 @@ void Router::updateMouse() {
     const bool on = padReady_ && mouseWanted_ && chords_.config().bindings && !hot_.launch().empty() &&
                     !browser_.active();   // CU-BROWSER: Mouse Mode is off over the browser
     if (on != mouse_.active()) {
+        if (merger_) {
+            std::vector<OutEvent> changed;
+            setPrinted(on, &changed);
+            if (!changed.empty()) emitPad(changed);
+        }
         // A button action's tap ends on the side it began on (tapPad): the other would not know who has it down.
         releasePadTaps(/*all=*/true);
         std::vector<OutEvent> out;
@@ -257,7 +265,7 @@ bool Router::dockWakeTakes(int pad, const SourceEvent& e) {
     const DockWake::Verdict v = dockWake_.event(pad, e.type, e.code, e.value, now_ / HotkeyRouter::kMs);
     if (v == DockWake::Verdict::Wake) {
         host_->route("docked and asleep: a controller's button wakes the device");
-        host_->set(pp::kSessionRequestKey, pp::kDockWakeVerb);
+        askSession(pp::kDockWakeVerb);
     }
     if (v != DockWake::Verdict::Pass) return true;
     // A press while the screen is off and a game is frozen (a sleep without a suspend, a doze) would
@@ -1048,6 +1056,8 @@ void Router::applySettings(int64_t nowNs) {
     mouse_.setConfig(mouseConfigFrom(get));
     browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
     browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
+    gameKind_ = host_->get(pp::kGameKindKey);
+    gameDefinition_ = host_->get(pp::kGameDefinitionKey);
     mouseWanted_ = mouseWanted(host_->get(pp::kMouseActiveKey));
     if (bindings_ && !chords_.config().bindings && mouseWanted_) {
         mouseWanted_ = false;
@@ -1057,7 +1067,7 @@ void Router::applySettings(int64_t nowNs) {
     startSelect_.setEnabled(StartSelect::enabledValue(host_->get(pp::kStartSelectLedKey)));
     // Custom Button Actions: the global rules and the running definition's (CU-W40-D5-2); never the
     // function button.
-    buttons_.readRules(get, host_->get(pp::kGameDefinitionKey));
+    buttons_.readRules(get, gameDefinition_);
     // A rule is for the button the pad sends its code for: after ABXY Swap and Button Remap.
     buttons_.setSeen(swap, xform.remapButtons);
     {
@@ -1070,6 +1080,7 @@ void Router::applySettings(int64_t nowNs) {
     if (merger_) {
         std::vector<OutEvent> out;
         merger_->setIntercept(on, &out);
+        setPrinted(mouse_.active(), &out);
         merger_->setSwap(swap, &out);
         merger_->setCalibrating(calibrating, &out);
         merger_->setXform(builtInXform(padMode()), &out);
@@ -1109,7 +1120,7 @@ void Router::tick(int64_t nowNs) {
         // A quit's exit is due. The session takes the old game's pid away before the stage says it is done
         // closing: the pid read last, a switch's old game is seen as closing or gone, though the loop may
         // not have come to the change yet.
-        hot_.setClosing(host_->get(kGameClosingKey) == "1");
+        hot_.setClosing(host_->get(pp::kGameClosingKey) == "1");
         followGamePid(host_->get(pp::kGamePidKey));
     }
     hot_.tick(nowNs, &hotOut_);
@@ -1317,7 +1328,7 @@ void Router::runHotkey(const std::string& action) {
         // emulator's own quit key either. A launch whose first game is still to come is not that.
         const bool between = !profilesGame_.empty() && host_->get(pp::kGamePidKey).empty() &&
                              hot_.launch() == "stage " + host_->get(pp::kStagePidKey);
-        hot_.setClosing(between || host_->get(kGameClosingKey) == "1");
+        hot_.setClosing(between || host_->get(pp::kGameClosingKey) == "1");
     }
     hot_.run(action, now_, &hotOut_);
 }
@@ -1413,14 +1424,14 @@ void Router::flushHotkeys() {
                     // The stage's pid is set but its socket took nothing: the session still closes
                     // the game (controls.md 6.3).
                     host_->route(o.text + ": the stage did not answer, the session's quit-game instead");
-                    host_->set(pp::kSessionRequestKey, "quit-game");
+                    askSession("quit-game");
                 } else {
                     host_->route(o.text + ": the stage did not answer, not sent");
                 }
                 break;
             case HotkeyOut::Kind::SessionQuit:
                 // No stage (a game the session started itself, C-7a): its quit-game.
-                host_->set(pp::kSessionRequestKey, "quit-game");
+                askSession("quit-game");
                 break;
             case HotkeyOut::Kind::Note:
                 host_->route(o.text);
@@ -1471,9 +1482,10 @@ void Router::runActions() {
                     if (!leases_.empty()) setIntercept(true);
                     // Android's keys, so the overlay's overlayPoll reads them unchanged (overlay.md 4.2).
                     if (a.summon == 3) host_->set(pp::kButtonMapDeviceKey, padIdentity(lastPressed_ >= 0).substr(0, 91));
+                    host_->set(pp::kSummonSeqKey, std::to_string(++summonSeq_));
                     host_->set(pp::kSummonKey, std::to_string(a.summon));
                     host_->set(pp::kShowOverlayKey, "1");
-                    host_->summonTap(player, a.summon, ++summonSeq_);
+                    host_->summonTap(player, a.summon, summonSeq_);
                     break;
                 case ChordAction::Kind::Hotkey:
                     // The profile's action for the game that runs (overlay.md 5.2).
@@ -1611,8 +1623,8 @@ void Router::runButtonActions() {
                     break;
                 case ActionStep::Kind::Shell:
                     // The session runs it as an ordinary user under the shell gate (CU-W40-D5-10).
-                    host_->set(pp::kPadShellKey, s.value);
-                    host_->set(pp::kSessionRequestKey, pp::kPadShellVerb);
+                    host_->set(pp::padShellKey(pp::nextPaddRequest(host_->get(pp::kPaddRequestKey))), s.value);
+                    askSession(pp::kPadShellVerb);
                     break;
                 case ActionStep::Kind::Note:
                     host_->route("button action: " + s.value);

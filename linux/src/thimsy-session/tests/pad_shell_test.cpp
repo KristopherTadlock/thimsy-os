@@ -36,11 +36,13 @@ struct ShellRig : Rig {
         mod = m.get();
         start(std::move(m));
     }
-    // As padd does: the command in its key, then the request.
+    // As padd does: the command in its request's key, then the request.
     std::string press(const std::string& command) {
-        svc.store().set(pp::kPadShellKey, command);
-        return ask(pp::kPadShellVerb);
+        svc.store().set(pp::padShellKey(++number), command);
+        return askNumber(number);
     }
+    std::string askNumber(unsigned long long n) { return ask(std::to_string(n) + ":" + pp::kPadShellVerb); }
+    unsigned long long number = 0;
 };
 
 int signalled(int sig) { return sig & 0x7f; }
@@ -76,7 +78,7 @@ TEST(PadShell, RunsTheCommandAndClearsTheKey) {
     r.begin();
     ASSERT_TRUE(r.running("PadShell"));
     EXPECT_EQ(r.press("date +%s; ls /storage"), "ok");
-    EXPECT_EQ(r.svc.store().get(pp::kPadShellKey), "");
+    EXPECT_EQ(r.svc.store().get(pp::padShellKey(1)), "");
     ASSERT_EQ(r.svc.spawned.size(), 1u);
     const SpawnSpec& s = r.svc.spawned[0];
     EXPECT_EQ(s.argv[0], "/tools/thimsy-pad-shell");   // fake hardware: the tool directory's
@@ -93,13 +95,34 @@ TEST(PadShell, RunsTheCommandAndClearsTheKey) {
     EXPECT_TRUE(r.killed.empty());
 }
 
-TEST(PadShell, AKeyALostPressEmptiedRunsNothing) {
+// Two presses while the session was away (a wake): the second does not take the first one's command.
+TEST(PadShell, TwoPressesThatWaitedRunTheirOwnCommands) {
+    ShellRig r;
+    r.begin();
+    r.svc.store().set(pp::padShellKey(8), "uptime");
+    r.svc.store().set(pp::padShellKey(9), "date");
+    EXPECT_EQ(r.askNumber(8), "ok");
+    EXPECT_EQ(r.askNumber(9), "ok");
+    r.svc.finish(0, 0);
+    ASSERT_EQ(r.svc.spawned.size(), 2u);
+    EXPECT_EQ(r.svc.spawned[0].argv[1], "uptime");
+    EXPECT_EQ(r.svc.spawned[1].argv[1], "date");
+}
+
+TEST(PadShell, ACommandFromBeforeTheSessionIsForgotten) {
+    ShellRig r;
+    r.svc.store().set(pp::padShellKey(7), "uptime");
+    r.begin();
+    EXPECT_EQ(r.askNumber(7), "error:no command");
+    EXPECT_TRUE(r.svc.spawned.empty());
+}
+
+TEST(PadShell, AnEmptyKeyRunsNothing) {
     ShellRig r;
     r.begin();
     EXPECT_EQ(r.ask(pp::kPadShellVerb), "error:no command");
     EXPECT_EQ(r.press("uptime"), "ok");
-    // A second request for the same key (padd's quicker press overwrote it): nothing twice.
-    EXPECT_EQ(r.ask(pp::kPadShellVerb), "error:no command");
+    EXPECT_EQ(r.askNumber(r.number), "error:no command");   // nothing twice
     EXPECT_EQ(r.svc.spawned.size(), 1u);
     EXPECT_EQ(r.ask(std::string(pp::kPadShellVerb) + ":x"), "error:pad-shell takes no argument");
 }

@@ -229,8 +229,10 @@ void Core::open(Verdict why, const Inputs& in) {
     mOverlayPid = in.overlayAlive ? mEnv.heartbeat().pid : 0;
     if (!in.overlayAlive && mSuspended) mSuspendAgainMs = mOpenedMs + kOverlayGoneMs;
     layoutAndTexts();
-    mSurface.show(true);
+    // The frame first: the layer comes up with the last one it was given, which is the menu before this
+    // one (often its Close dialog, for another game). Shown even when nothing could be painted.
     paint(true, -1);
+    mSurface.show(true);
 }
 
 // Freezes the app the menu is for. One that froze nothing is asked again while the menu is up, on the

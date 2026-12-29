@@ -14,6 +14,8 @@ pixel scene of its own.
   International licence (CC BY-NC 4.0), with the photo credits kept: credit
   "Console picture by the Thimsy OS project", plus the photo's credit.
 - Public-domain and CC0 photos are credited as a courtesy.
+- androidapps.webp and ports.webp are drawn by the Thimsy OS project, with no
+  photo in them.
 - elektor.webp is a stand-in: no freely licensed photo of the Elektor TV
   Games Computer was found, so it shows a home-built microcomputer from an
   Elektor design of 1977 (an SC/MP system, per the photo's file name).
@@ -37,6 +39,10 @@ advision.webp: CC BY-SA 4.0, the licence of its source photo
   Author:  Rik1138
   Licence: CC BY-SA 4.0
   Source:  https://commons.wikimedia.org/wiki/File:Entex-AdventureVision.jpg
+
+androidapps.webp: CC BY-NC 4.0, the Thimsy OS project
+  An original drawing with no photo; its source is
+  mods/console-pictures/drawings/androidapps.html in the Thimsy OS repository.
 
 apf.webp: CC BY-NC 4.0, the Thimsy OS project, with the photo credits
   Photo:   APF-M1000-FL.jpg
@@ -129,6 +135,10 @@ pico.webp: CC BY-SA 4.0, the licence of its source photo
   Author:  Tagg the Wolf
   Licence: CC BY-SA 4.0
   Source:  https://commons.wikimedia.org/wiki/File:SEGA_Pico_folded.png
+
+ports.webp: CC BY-NC 4.0, the Thimsy OS project
+  An original drawing with no photo; its source is
+  mods/console-pictures/drawings/ports.html in the Thimsy OS repository.
 
 quake.webp: CC BY-SA 4.0, the licence of its source photo
   Photo:   Gateway 2000.jpg

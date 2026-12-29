@@ -9,7 +9,7 @@
 // Nano starts that emulator with no game; padd closes a running game first. Not a setting.
 THIMSY_PADD_KEY(kPadOpenKey, "sys.thimsy.padd.open")
 // Run Shell Command (CU-W40-D5-10): the command, read by the session's PadShell module on its
-// request "pad-shell". Not a setting.
+// request "pad-shell", in one of a few keys that start so (padShellKey below). Not a setting.
 THIMSY_PADD_KEY(kPadShellKey, "sys.thimsy.padd.shell")
 
 // Dock wake (CU-W40-D7-4, nano-144's DockWake): "1" while the session's Doze module holds a docked

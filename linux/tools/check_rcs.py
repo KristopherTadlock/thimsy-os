@@ -63,7 +63,7 @@ TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
 # docs/linux/DEVICE-CATALOG.md 6.2 and 7).
 S_ORDER = ["S00base", "S01padd", "S02props", "S03modules", "S04board"]
 D_ORDER = ["D05family", "D10cards", "D12drivers", "D15swap", "D20sound", "D30net",
-           "D35bluetooth", "D40time", "D50ssh", "D60firstboot", "D62fwcheck"]
+           "D35bluetooth", "D40time", "D50ssh", "D60firstboot", "D61ports", "D62fwcheck"]
 RC_SCRIPTS = ["rcS", "rcD", "rcK"]
 INITTAB_ENTRIES = ["::sysinit:/etc/init.d/rcS", "::respawn:/usr/libexec/thimsy/session",
                    "::shutdown:/etc/init.d/rcK", "::ctrlaltdel:/sbin/reboot"]

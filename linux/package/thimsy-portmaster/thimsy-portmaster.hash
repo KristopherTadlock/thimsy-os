@@ -9,3 +9,16 @@ sha256  7cd6f3bf0c83f2c3ce8438aab20a4827a5de934fb87dd7966f6f3f2651685127  PortMa
 sha256  6cf63d87586c7c25c3ab8e62eef5c75bbaa982b0a6f9c00c59e2720255aac9ec  PortMaster/licenses/LICENSE-xdelta3.txt
 sha256  2d4d3101822c68c87c2a8397e1ac7c186a04aed967343cec17389146c4a42a58  PortMaster/licenses/LICENSE-love.txt
 sha256  5b79fb4754728487cf43d55b213bb68369912484f2dd7ab68380435e994bce39  PortMaster/licenses/LICENSE-luajit.txt
+# The lists of ports and the game (CU-PM-READY-1, -3): GitHub's own digests of
+# the release files, read 2026-12-28, not downloaded here.
+sha256  22ee8347c8272a2c62bbc3b00bf7a5d6a87bc1b0817b324b5dd21554e75fa864  portmaster-ports-2026-12-19.json
+sha256  b147f9c2df95fc39d10b0b860996c338685bc11d2bc6a194435324e00c0ffaed  portmaster-multiverse-2026-12-14.json
+sha256  a62874edf1247b6d14e26cab22f9bc3dea6c1448607cbda6f62512bf165f4423  mrrescue.zip
+# Licence files: PortMaster's from its repositories, the game's from the port's
+# (the same size and CRC as in its zip).
+sha256  ad472b77840ebffc06dae38a37ae6f65aea14401920cc9e168782bfd11d4f62b  licenses/LICENSE-PortMaster-GUI.txt
+sha256  9592421b21541ded44fba7fc5c63fb7786b1883cea08d132c26f1abac93b5535  licenses/LICENSE-PortMaster-New.txt
+sha256  fc904a5450374af804e70dd2336a6f0e1685b014efb250dc4b33cfc18c3ee4da  mrrescue/licenses/LICENSE.mrrescue.txt
+sha256  781f3b7254c9a5b721b88c2ff2f61bdb0de5868117f9eb74a394f28ae04caab9  mrrescue/licenses/LICENSE.love2d.txt
+sha256  89ce280bcfcec3f2fc97993dd78c7ee4b274784e630e561c9ddc88ddc1ca75b3  mrrescue/licenses/LICENSE.libogg.txt
+sha256  dd80d2d8e7a8dc71385912556135de6ff9c6f0988b939aa0d31bae1e6f975765  mrrescue/licenses/LICENSE.libtheora.txt

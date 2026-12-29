@@ -174,7 +174,15 @@ typedef struct {
     uint32_t gen;       /* bumped each time the slot is made: path (c)'s textures follow it */
     EGLImageKHR image;  /* path (c)'s import on image_dpy; EGL_NO_IMAGE_KHR for none */
     EGLDisplay image_dpy;
+    int given;          /* TP_FB_*: what became of fb_id while the menu's picture is kept */
 } tp_menu_buf;
+
+/* tp_menu_buf.given. fb_id keeps its number, so 0 still means no buffer. */
+enum {
+    TP_FB_OWN = 0, /* the hook's, which goes with the game's descriptor */
+    TP_FB_KEPT,    /* given up (CLOSEFB) and on the plane: the plane's alone, its id still good there */
+    TP_FB_GONE     /* given up and replaced on the plane: the id may be anyone's, the next use makes another */
+};
 
 /* A plane's property ids (0 where the plane lacks one, or before the atomic cap shows them). */
 typedef struct {
@@ -223,6 +231,13 @@ typedef struct {
     int rescue_hang_up;    /* rescue.sock reconnects (a new hello): 1 at once, the mode changed or the
                             * display went; 2 a little later, its buffers could not be made */
     uint32_t rescue_w, rescue_h; /* the mode told in rescue.sock's `hello` */
+    /* The launcher's picture stays when the game ends (`keep on`, CU-ARCD-19). */
+    int keep;              /* asked for */
+    int keep_failed;       /* the kernel gave no framebuffer up: as without it, for this game */
+    uint32_t left_plane, left_crtc, left_fb; /* the picture a teardown left on its plane; left_fb 0 for none */
+    uint32_t found_fb;     /* what the game read on a CRTC that was not its own (its later restore names it) */
+    int64_t keep_retry_ns; /* a picture not taken back yet after `keep off` is not tried again before this */
+    int keep_tries;        /* and not for ever: a revoked lease refuses every one */
 } tp_menu_kms;
 
 /* An FB_ID (or rotation) a game set in an atomic request, waiting for its commit. */
@@ -873,6 +888,13 @@ void tp_menu_plane_moved_locked(void);
 /* Adds the menu's own state to a request that names plane, which the menu is on: the turned program's
  * plane, which its every commit fills (turn_kms.c). 0, or -1 when it could not. */
 int tp_menu_keep_plane_locked(drmModeAtomicReqPtr req, uint32_t plane);
+/* 1 while the launcher's picture on this CRTC is to outlive the game (`keep on`): the game's own way out, the
+ * CRTC off or what it found there put back, would only take it down and is not made (CU-ARCD-19). */
+int tp_menu_keeps_crtc_locked(uint32_t crtc_id);
+/* The game read a CRTC that shows fb. */
+void tp_menu_found_fb_locked(uint32_t fb);
+/* 1 for a framebuffer the game did not make: what it found on the CRTC, or 0. */
+int tp_menu_foreign_fb_locked(uint32_t fb);
 /* fb is one of the menu's own framebuffers (tp_g.lock held): never the game's frame. */
 int tp_menu_is_ours_locked(uint32_t fb);
 /* The game set a new mode (set-CRTC, or a new MODE_ID), the menu up or not: rescue.sock, if

@@ -1187,6 +1187,24 @@ TEST(RaConfig, NothingIsWrittenInNanosOwnPlaces) {
   EXPECT_EQ(0, raMakeDirLike(root + "/ra/Core"));
 }
 
+// The folder RetroArch sorts saves into, made before it runs: RetroArch must be able to save in it. Android's
+// shared storage has the set-group-ID bit on every folder.
+TEST(RaConfig, ANewFolderIsAsItsParent) {
+  TempDir t("racfg");
+  const std::string roms = t / "psx", core = roms + "/SwanStation";
+  ASSERT_EQ(0, mkdir(roms.c_str(), 0700));
+  ASSERT_EQ(0, chmod(roms.c_str(), 02770));
+  Umask nanos(077);
+  struct stat st;
+  EXPECT_EQ(0, raMakeDirLike(core));
+  ASSERT_EQ(0, stat(core.c_str(), &st));
+  EXPECT_EQ(02770u, st.st_mode & 07777);
+  EXPECT_EQ(0, raMakeDirLike(core));   // there already
+  // The folder above is gone (a card that is out): nothing is made in its place.
+  EXPECT_EQ(ENOENT, raMakeDirLike(t / "card/SwanStation"));
+  EXPECT_NE(0, access((t / "card").c_str(), F_OK));
+}
+
 // The same through a provisioning run, with the store's file as RetroArch's one core options file.
 TEST(RaConfig, CoreOptionsNeverGoIntoNanosOwnPlaces) {
   LinuxHost l;

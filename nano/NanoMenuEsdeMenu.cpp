@@ -11,6 +11,7 @@
 
 #include "NanoMenu.h"
 #include "NanoEsdeTheme.h"
+#include "NanoEsdeMenuInk.h"   // the text on the selected row
 #include "NanoI18n.h"
 #include "NanoUtf8Case.h"
 #include "NanoMenuShaders.h"   // FONT_CHAR_H
@@ -71,7 +72,7 @@ static const int kEsdeMenuRowCount = (int)(sizeof(kEsdeMenuRows) / sizeof(kEsdeM
 
 // Below the theme-option rows the root page carries nano action rows (A only): the focused
 // platform's settings, GAME SYSTEMS and BOXART SCRAPER (each opens that settings screen over the
-// ES-DE home), APPLICATIONS (an app launcher) and NANO SETTINGS (hands off to the XMB menu stack).
+// ES-DE home), APPLICATIONS (an app launcher) and THIMSY SETTINGS (the root menu).
 // Row 0 is the theme downloader. Naming the indices keeps the renderer and the input handlers in
 // agreement instead of scattering raw +1/+2 offsets (which broke every time a row was inserted).
 static const int kEsdeRowPlatform     = kEsdeMenuRowCount + 1;
@@ -81,18 +82,22 @@ static const int kEsdeRowScraper      = kEsdeMenuRowCount + 3;
 // CU-REG-NANO: Linux's once APPS lists its ports and apps). Hidden, the rows after it move up one.
 static bool esdeAppsRowShown() { return nanoplat::get().has(nanoplat::Cap::Applications); }
 static int esdeRowApps() { return esdeAppsRowShown() ? kEsdeMenuRowCount + 4 : -1; }
-static int esdeRowNanoSettings() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 5 : 4); }
+static int esdeRowThimsySettings() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 5 : 4); }
 static int esdeRootRows() { return kEsdeMenuRowCount + (esdeAppsRowShown() ? 6 : 5); }
 
 // ES-DE menu colors are a GLOBAL scheme (dark/darkred/light in ViewController::setMenuColors),
 // NOT theme-driven, so the panel looks the same across every theme. Mirror all three with their
 // exact constants, selected by persist.gammaos.nano.esde.menucolorscheme (default dark, matching
-// ES-DE's own default). The selected row is a solid bar in the selector colour (black / dark red /
-// white) with the text kept at its normal shade - ES-DE never brightens the selected row.
-// A Background Colour (persist.gammaos.nano.minima.bg) replaces the frame, with a darker shade
-// of it for the selector and text dark or light to read on it.
-struct EsdeMenuCol { float frame[3], title, prim, sec, sel[3], sep[3]; };
-static EsdeMenuCol esdeMenuColors() {
+// ES-DE's own default). The selected row is a solid bar in the accent of Minima and the Quick Menu
+// (ACCENT: NanoMenu::minimaAccent, Theme Settings > Colour), with text that reads on it (barInk). The
+// light and darkred schemes keep ES-DE's own selector and never brighten the row.
+// A Background Colour (persist.gammaos.nano.minima.bg) replaces the frame, with text dark or light to
+// read on it.
+struct EsdeMenuCol {
+    float frame[3], title, prim, sec, sel[3], sep[3];
+    bool accentBar;   // sel is the accent
+};
+static EsdeMenuCol esdeMenuColors(const float (&accent)[3]) {
     char bg[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.minima.bg", bg, "none");
     unsigned int br = 0, bgg = 0, bb = 0;
@@ -102,21 +107,21 @@ static EsdeMenuCol esdeMenuColors() {
         auto shade = [](float c, float k) { return std::max(0.0f, std::min(1.0f, c * k)); };
         auto lift = [](float c, float d) { return std::max(0.0f, std::min(1.0f, c + d)); };
         if (light)
-            return {{r, g, b}, 0.33f, 0.40f, 0.47f, {shade(r, 0.82f), shade(g, 0.82f), shade(b, 0.82f)},
-                    {shade(r, 0.88f), shade(g, 0.88f), shade(b, 0.88f)}};
-        return {{r, g, b}, 0.56f, 0.62f, 0.68f, {shade(r, 0.55f), shade(g, 0.55f), shade(b, 0.55f)},
-                {lift(r, 0.09f), lift(g, 0.09f), lift(b, 0.09f)}};
+            return {{r, g, b}, 0.33f, 0.40f, 0.47f, {accent[0], accent[1], accent[2]},
+                    {shade(r, 0.88f), shade(g, 0.88f), shade(b, 0.88f)}, true};
+        return {{r, g, b}, 0.56f, 0.62f, 0.68f, {accent[0], accent[1], accent[2]},
+                {lift(r, 0.09f), lift(g, 0.09f), lift(b, 0.09f)}, true};
     }
     char msch[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.esde.menucolorscheme", msch, "dark");
     auto hx = [](int v) { return v / 255.0f; };
     // ES-DE ViewController::setMenuColors: separators are 0xC6C7C6 (light) / 0x303030 (dark, darkred).
     if (!strcmp(msch, "light"))                   // 0xEFEFEF / 0x555555 / 0x777777 / 0x888888 / 0xFFFFFF
-        return {{hx(0xEF), hx(0xEF), hx(0xEF)}, hx(0x55), hx(0x77), hx(0x88), {1.0f, 1.0f, 1.0f}, {hx(0xC6), hx(0xC7), hx(0xC6)}};
+        return {{hx(0xEF), hx(0xEF), hx(0xEF)}, hx(0x55), hx(0x77), hx(0x88), {1.0f, 1.0f, 1.0f}, {hx(0xC6), hx(0xC7), hx(0xC6)}, false};
     if (!strcmp(msch, "darkred"))                 // dark frame/text, 0x461816 selector
-        return {{hx(0x19), hx(0x19), hx(0x19)}, hx(0x90), hx(0x80), hx(0x93), {hx(0x46), hx(0x18), hx(0x16)}, {hx(0x30), hx(0x30), hx(0x30)}};
-    // dark (default): 0x191919 / 0x909090 / 0x808080 / 0x939393 / 0x000000
-    return {{hx(0x19), hx(0x19), hx(0x19)}, hx(0x90), hx(0x80), hx(0x93), {0.0f, 0.0f, 0.0f}, {hx(0x30), hx(0x30), hx(0x30)}};
+        return {{hx(0x19), hx(0x19), hx(0x19)}, hx(0x90), hx(0x80), hx(0x93), {hx(0x46), hx(0x18), hx(0x16)}, {hx(0x30), hx(0x30), hx(0x30)}, false};
+    // dark (default): 0x191919 / 0x909090 / 0x808080 / 0x939393, and the accent for ES-DE's 0x000000
+    return {{hx(0x19), hx(0x19), hx(0x19)}, hx(0x90), hx(0x80), hx(0x93), {accent[0], accent[1], accent[2]}, {hx(0x30), hx(0x30), hx(0x30)}, true};
 }
 
 // ES-DE displays an aspect ratio the same as its key except that a "<ratio>_vertical" key is
@@ -277,7 +282,7 @@ void NanoMenu::esdeMenuApplyOption(const char* prop, const std::string& value) {
 }
 
 // Number of rows on the current page. The root page is the downloader row (0), the five option
-// rows, then the Nano Settings row (last); the downloader page lists the fetched themes; a picker
+// rows, then the action rows, THIMSY SETTINGS last; the downloader page lists the fetched themes; a picker
 // lists its options.
 int NanoMenu::esdeMenuPageRows() {
     if (mEsdeMenuPage == ESDE_PG_ROOT) return esdeRootRows();
@@ -285,7 +290,6 @@ int NanoMenu::esdeMenuPageRows() {
         std::lock_guard<std::mutex> lk(mEsdeDl->mu);
         return (int)mEsdeDl->list.size();
     }
-    if (mEsdeMenuPage == ESDE_PG_APPS) return (int)mAppEntries.size();
     return (int)mEsdeMenuPickOpts.size();
 }
 
@@ -330,22 +334,14 @@ void NanoMenu::esdeMenuSelect() {
             esdeOpenGameSettings(mEsdeMenuSel == kEsdeRowPlatform ? 0 : mEsdeMenuSel == kEsdeRowSystems ? 1 : 2);
             if (!mEsdeMenuActive) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = mEsdeMenuSel; }
             return;
-        } else if (mEsdeMenuSel == esdeRowApps()) {   // APPLICATIONS: open the app launcher list
-            // With the Minima settings theme it is the Minima Applications grid, lent like the settings
-            // screens; Back returns to this row.
-            char stv[PROPERTY_VALUE_MAX] = {};
-            property_get("persist.gammaos.nano.esde.settingstheme", stv, "xmb");
-            if (!strcmp(stv, "minima")) {
-                const int row = mEsdeMenuSel;
-                openApplicationsView();
-                if (applicationsViewOpen()) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = row; }
-                return;
-            }
-            if (mAppEntries.empty()) loadInstalledApps();
-            mEsdeMenuPage = ESDE_PG_APPS;
-            mEsdeMenuSel = 0; mEsdeMenuScroll = 0;
-        } else if (mEsdeMenuSel == esdeRowNanoSettings()) {   // NANO SETTINGS: hand off to the XMB menus
-            esdeOpenNanoSettings();
+        } else if (mEsdeMenuSel == esdeRowApps()) {   // APPLICATIONS
+            // The Minima Applications grid, lent like the settings screens; Back returns to this row.
+            const int row = mEsdeMenuSel;
+            openApplicationsView();
+            if (applicationsViewOpen()) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = row; }
+            return;
+        } else if (mEsdeMenuSel == esdeRowThimsySettings()) {   // THIMSY SETTINGS: the root menu
+            esdeOpenRootMenu(2);
             return;
         } else {                                     // open an option picker
             int optRow = mEsdeMenuSel - 1;
@@ -372,16 +368,6 @@ void NanoMenu::esdeMenuSelect() {
         }
         if (empty) esdeDlStartFetch();               // no list (yet, or the last fetch failed): fetch it
         else if (ok && !e.installed) esdeDlStartInstall(e);
-    } else if (mEsdeMenuPage == ESDE_PG_APPS) {      // app launcher: start the selected app
-        if (mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mAppEntries.size()) {
-            std::string pkg = mAppEntries[mEsdeMenuSel].packageName;
-            // Still booting: keep the menu up so the deferred retry selects this row again.
-            if ((!mOverlayMode && !isLaunchReady()) || biosWorkerBusy()) { showLaunchBusyToast(); return; }
-            esdeMenuClose();                         // dismiss the overlay before launching
-            if (panelLaunch(pkg)) return;            // dual screen: on the Cube's screen
-            launchInstalledApp(pkg, false);          // the cold-boot home must hand off, not just start it
-        }
-        return;
     } else {                                         // picker: commit the choice
         int i = mEsdeMenuSel;
         if (i >= 0 && i < (int)mEsdeMenuPickOpts.size()) {
@@ -401,9 +387,6 @@ void NanoMenu::esdeMenuBack() {
     if (mEsdeMenuPage == ESDE_PG_DOWNLOADER) {
         mEsdeMenuPage = ESDE_PG_ROOT; mEsdeMenuSel = 0; mEsdeMenuScroll = 0;
         mDisplayDirty = true;
-    } else if (mEsdeMenuPage == ESDE_PG_APPS) {
-        mEsdeMenuPage = ESDE_PG_ROOT; mEsdeMenuSel = std::max(esdeRowApps(), 0); mEsdeMenuScroll = 0;
-        mDisplayDirty = true;
     } else if (mEsdeMenuPage != ESDE_PG_ROOT) {
         mEsdeMenuSel = ((int)mEsdeMenuPage - (int)ESDE_PG_THEME) + 1;
         mEsdeMenuPage = ESDE_PG_ROOT;
@@ -414,22 +397,11 @@ void NanoMenu::esdeMenuBack() {
     }
 }
 
-// Y in Applications: the XMB's Add to / Remove from Android Games option, which ES-DE's menu has no
-// option menu to hold. Only where the XMB has it (Android's apps).
-void NanoMenu::esdeMenuToggleAndroidGame() {
-    if (!nanoplat::get().has(nanoplat::Cap::SystemSettingsApp)) return;
-    if (mEsdeMenuPage != ESDE_PG_APPS || mEsdeMenuSel < 0 || mEsdeMenuSel >= (int)mAppEntries.size())
-        return;
-    const AppEntry& app = mAppEntries[mEsdeMenuSel];
-    if (app.packageName == "org.thimsy.androidgames") return;
-    androidGameToggle(app.packageName, app.label);
-    mDisplayDirty = true;
-}
-
-// Start, the Anbernic button or Home in the menu or a screen opened from it: back to the game list.
+// Start, the Anbernic button or Home in the menu, a screen opened from it or the root menu: back to the game list.
 void NanoMenu::esdeMenuExitAll() {
     mAppsReturn = QsReturn(); mAppsSummoned = false;
     mEsdeMenuReturn = false;
+    mEsdeRootMenu = false;
     if (mPs3OptActive) closeXmbOpt();
     if (mPs3DlgActive) closePs3Dialog(false);
     mPs3Stack.clear();
@@ -447,43 +419,34 @@ void NanoMenu::esdeMenuReopen() {
     if (sel >= 0 && sel < esdeMenuPageRows()) mEsdeMenuSel = sel;
 }
 
-// "Nano Settings" row: leave the ES-DE options overlay and hand off to the shared XMB menu stack,
-// which the ES-DE home already renders (renderPs3Xmb) and navigates (mPs3Stack) when non-empty -
-// the same path the power-hold Quick Menu uses. Push a small chooser with the two menus the built-in
-// homes reach from their carousel: the Quick Menu (global actions) and the full Settings tree. Back
-// pops the chooser and returns to the ES-DE home automatically (handleBack).
-void NanoMenu::esdeOpenNanoSettings() {
+// The root menu: Minima's own categories list over the ES-DE home, from Back at the platforms list or the
+// THIMSY SETTINGS row. SFX: the ES-DE sound it opens with (the home's sounds are silent once Minima is lent).
+void NanoMenu::esdeOpenRootMenu(int sfx) {
+    if (kioskMode()) return;   // the ES-DE home's menus stay closed
+    esdeSfx(sfx);
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
-    if (!mPs3MenuBuilt) initPs3Menu();
-    // Clean, top-level XMB state behind the pushed chooser (mirrors openQuickPowerMenu).
+    mEsdeMenuReturn = false;
+    ps3MenuNow();
     mPs3Stack.clear();
+    mQsReturn = QsReturn();   // an earlier Quick Menu's way back is not this menu's
     mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
     mMenuState = MENU_MAIN;
-    int landIdx = (mPs3QuickCatIdx >= 0) ? mPs3QuickCatIdx
-                : (mPs3SettingsCatIdx >= 0) ? mPs3SettingsCatIdx : 0;
-    if (landIdx >= 0 && landIdx < (int)mPs3Cats.size()) {
-        mPs3CatIdx = landIdx;
-        mPs3CatItemSel[mPs3CatIdx] = 0;
-    }
+    mPs3CatIdx = 0;
+    for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { mPs3CatIdx = (int)i; break; }
     mPs3ItemIdx = 0;
-    mNdsAtRoot = false;
-    Ps3Level lvl; lvl.title = "Nano Settings"; lvl.sel = 0;
-    auto add = [&](const char* label, int catIdx, int icon) {
-        if (catIdx < 0 || catIdx >= (int)mPs3Cats.size()) return;
-        Ps3Item it; it.label = label; it.kind = PS3_CAT_SUBMENU; it.a = catIdx;
-        it.iconTex = iconTexForIcon(icon); it.nmapTex = nmapForIcon(icon);
-        it.iconR = it.iconG = it.iconB = 1.0f;
-        lvl.items.push_back(it);
-    };
-    add("Quick Menu",    mPs3QuickCatIdx,    54);   // power glyph
-    add("Full Settings", mPs3SettingsCatIdx, 44);   // settings glyph
-    if (lvl.items.empty()) { mDisplayDirty = true; return; }   // no categories built -> stay on ES-DE
-    mPs3Stack.push_back(lvl);
-    mEsdeMenuReturn = true; mEsdeMenuReturnSel = mEsdeMenuSel;
-    mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
+    mNdsAtRoot = true;
+    mNdsCamera = (float)mPs3CatIdx; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
+    mEsdeRootMenu = true;
     esdeApplySettingsTheme();
-    ps3Sfx(PS3_SFX_OK);
     mDisplayDirty = true;
+}
+
+// Game in the root menu is the ES-DE platforms list, on the system it was left on.
+void NanoMenu::esdeCloseRootMenu() {
+    mEsdeRootMenu = false;
+    if (mEsdeInGamelist && !esdeSplit()) { mEsdeXsActive = false; esdeApplyViewSwap(false); }
+    esdeApplySettingsTheme();
+    esdeSfx(2);
 }
 
 // The platform row names the focused system ("N64 SETTINGS"), from its short name like ES-DE's own
@@ -491,9 +454,10 @@ void NanoMenu::esdeOpenNanoSettings() {
 std::string NanoMenu::esdeMenuPlatformLabel() {
     esdeRebuildSysList();
     std::string name = trDyn("PLATFORM");
-    if (mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size()) {
-        const XmbSystem& sys = mXmbSystems[mEsdeSysList[mEsdeSysSel]];
-        name = sys.shortname.empty() ? sys.name : sys.shortname;
+    if (const int id = esdeFocused(); id >= 0) {
+        const XmbSystem& sys = esdeSys(id);
+        name = nanoesdeplatforms::isExtra(id) ? trDyn(sys.name.c_str())
+               : sys.shortname.empty() ? sys.name : sys.shortname;
     }
     name = nanoUtf8Upper(name);
     char buf[160];
@@ -501,21 +465,20 @@ std::string NanoMenu::esdeMenuPlatformLabel() {
     return buf;
 }
 
-// Settings Theme (persist.gammaos.nano.esde.settingstheme): with "minima", the ES-DE home lends its
-// settings screens (the mPs3Stack levels) to the Minima theme. Like a live Home Theme switch this
-// flips the theme flags in memory only; esdeSettingsThemeTick flips them back once the settings close.
+// The ES-DE home has no settings screens of its own: it lends them (the mPs3Stack levels: settings, the Quick
+// Menu, Applications; and the root menu, which has no level) to the Minima theme, always (CU-ONE-THEME). Like a
+// live Home Theme switch this flips the theme flags in memory only; esdeSettingsThemeTick flips them back once
+// the settings close.
 void NanoMenu::esdeApplySettingsTheme() {
     if (!mEsdeTheme && !mEsdeSettingsMinima) return;
-    char v[PROPERTY_VALUE_MAX] = {};
-    property_get("persist.gammaos.nano.esde.settingstheme", v, "xmb");
     // The search view is never lent to Minima: it draws the same from the platform list and from Game
     // Options (item searchui52), so the ES-DE home keeps its own theme while the search is open.
-    const bool want = !strcmp(v, "minima") && !mPs3Stack.empty() && !mGSearchActive;
+    const bool want = (mEsdeRootMenu || !mPs3Stack.empty()) && !mGSearchActive;
     if (want == mEsdeSettingsMinima) return;
     mEsdeSettingsMinima = want;
     mEsdeTheme = !want;
     mMinimaTheme = want;
-    if (want) mNdsAtRoot = false;   // Minima draws the pushed level, not its categories root
+    if (want && !mPs3Stack.empty()) mNdsAtRoot = false;   // Minima draws the pushed level, not its categories root
     mMinimaScroll = 0.0f; mMinimaSelAnim = 0.0f; mMinimaPrevDepth = -1;
     mMinimaSfxDepth = -1; mMinimaSfxSel = -1; mMinimaTransStart = 0;
     mDisplayDirty = true;
@@ -550,8 +513,9 @@ void NanoMenu::esdeReturnHome() {
     mQsReturn = QsReturn();
     mAppsReturn = QsReturn(); mAppsSummoned = false;
     mEsdeMenuReturn = false;
+    mEsdeRootMenu = false;
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
-    esdeApplySettingsTheme();   // back from the Minima settings theme to the ES-DE home
+    esdeApplySettingsTheme();   // back from the Minima screens to the ES-DE home
     mDisplayDirty = true;
 }
 
@@ -637,7 +601,6 @@ void NanoMenu::renderEsdeMenu() {
     esdeDrawMenuBackdrop(a);
 
     const bool dl = (mEsdeMenuPage == ESDE_PG_DOWNLOADER);
-    const bool apps = (mEsdeMenuPage == ESDE_PG_APPS);
 
     // Panel geometry (ES-DE MenuComponent, in screen fractions so it scales to any panel).
     float menuW = std::min(H * 1.05f, W * (vertical ? 0.94f : 0.90f));
@@ -655,11 +618,16 @@ void NanoMenu::renderEsdeMenu() {
     float menuY = H * 0.13f;
     menuY += (1.0f - a) * unit * 0.03f;                // slide up + fade in
 
-    const EsdeMenuCol mc = esdeMenuColors();
+    float accent[3]; minimaAccent(accent[0], accent[1], accent[2]);
+    const EsdeMenuCol mc = esdeMenuColors(accent);
+    const esdeink::Ink barInk = esdeink::onBar(mc.sel, mc.frame);
     const float* cFrame = mc.frame;
     const float cTitle = mc.title, cPrim = mc.prim, cSec = mc.sec;
-    // List rows (downloader, apps, pickers): bright when selected, on a dark or a light frame.
-    auto rowShade = [&](bool cur) { return cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f); };
+    // List rows (downloader, pickers): bright when selected, on a dark or a light frame.
+    auto rowShade = [&](bool cur) {
+        if (cur && mc.accentBar) return barInk.text;
+        return cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f);
+    };
     float rad = unit * 0.028f;   // corner radius as a fraction of the screen
     drawRoundedRect(menuX, menuY, menuW, menuH, rad, cFrame[0], cFrame[1], cFrame[2], a);
     drawRoundedRect(menuX, menuY, menuW, titleH, rad, cFrame[0], cFrame[1], cFrame[2], a);
@@ -667,7 +635,7 @@ void NanoMenu::renderEsdeMenu() {
     // Title.
     std::string title = (mEsdeMenuPage == ESDE_PG_ROOT) ? std::string(trDyn("UI SETTINGS"))
                       : dl ? std::string(trDyn("THEME DOWNLOADER"))
-                      : apps ? std::string(trDyn("APPLICATIONS")) : std::string(trDyn(mEsdeMenuPickTitle.c_str()));
+                      : std::string(trDyn(mEsdeMenuPickTitle.c_str()));
     float titleSc = (unit * 0.045f) / (float)FONT_CHAR_H;
     float tw = measureText(title.c_str(), titleSc);
     drawText(title.c_str(), menuX + (menuW - tw) * 0.5f,
@@ -717,36 +685,39 @@ void NanoMenu::renderEsdeMenu() {
         int i = mEsdeMenuScroll + r;
         float ry = listY + r * rowH;
         bool cur = (i == mEsdeMenuSel);
-        // ES-DE ComponentList selector: the selected row is a solid bar in mMenuColorSelector
-        // (black / dark red / white per scheme), drawn behind the row; the text stays its normal
-        // colour (ES-DE does not brighten the selected row), so selection reads as a bar, not a tint.
+        // ES-DE ComponentList selector: the selected row is a solid bar behind the row, here in the
+        // accent (esdeMenuColors).
+        const bool onAccent = cur && mc.accentBar;
         if (cur) drawQuad(menuX, ry, menuW, rowH, mc.sel[0], mc.sel[1], mc.sel[2], a);
+        if (onAccent && barInk.edge)
+            drawQuad(menuX, ry, unit * 0.008f, rowH, barInk.text, barInk.text, barInk.text, a);
+        const float cRow = onAccent ? barInk.text : cPrim, cVal = onAccent ? barInk.text : cSec;
 
         if (mEsdeMenuPage == ESDE_PG_ROOT) {
             if (i == 0) {                              // THEME DOWNLOADER submenu row
                 drawText(trDyn("THEME DOWNLOADER"), menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc,
-                         cPrim, cPrim, cPrim, a);
+                         cRow, cRow, cRow, a);
                 drawText(">", menuX + menuW - padX, ry + (rowH - glyphH) * 0.5f, rowSc,
-                         cPrim, cPrim, cPrim, a);
+                         cRow, cRow, cRow, a);
                 continue;
             }
             if (i >= kEsdeRowPlatform) {               // an action row (opens a submenu or screen)
                 std::string lbl = i == kEsdeRowSystems ? trDyn("GAME SYSTEMS")
                                 : i == kEsdeRowScraper ? trDyn("BOXART SCRAPER")
                                 : i == esdeRowApps()    ? trDyn("APPLICATIONS")
-                                : i == esdeRowNanoSettings() ? trDyn("NANO SETTINGS") : esdeMenuPlatformLabel();
+                                : i == esdeRowThimsySettings() ? trDyn("THIMSY SETTINGS") : esdeMenuPlatformLabel();
                 drawText(lbl.c_str(), menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc,
-                         cPrim, cPrim, cPrim, a);
+                         cRow, cRow, cRow, a);
                 drawText(">", menuX + menuW - padX, ry + (rowH - glyphH) * 0.5f, rowSc,
-                         cPrim, cPrim, cPrim, a);
+                         cRow, cRow, cRow, a);
                 continue;
             }
             std::string lbl, prop; std::vector<std::pair<std::string, std::string>> opts;
             int ci = esdeMenuOptionCtx(i - 1, lbl, prop, opts);
             lbl = std::string(trDyn(lbl.c_str()));
             std::string val = (ci >= 0 && ci < (int)opts.size()) ? opts[ci].second : std::string();
-            float br = opts.empty() ? 0.314f : 1.0f;   // disabled rows dimmed (ES-DE grays these)
-            float lc = cPrim * br;
+            // Disabled rows are dimmed (ES-DE grays these).
+            float lc = !opts.empty() ? cRow : onAccent ? barInk.off : cPrim * 0.314f;
             float labelW = measureText(lbl.c_str(), rowSc);
             drawText(lbl.c_str(), menuX + padX, ry + (rowH - glyphH) * 0.5f, rowSc, lc, lc, lc, a);
             if (!val.empty()) {
@@ -759,7 +730,7 @@ void NanoMenu::renderEsdeMenu() {
                 if (avail > 0.0f && vw > avail) { valSc *= avail / vw; vw = avail; }
                 float vGlyphH = glyphH * (valSc / rowSc);
                 drawText(shown.c_str(), menuX + menuW - padX - vw, ry + (rowH - vGlyphH) * 0.5f,
-                         valSc, cSec, cSec, cSec, a);
+                         valSc, cVal, cVal, cVal, a);
             }
         } else if (dl) {                               // downloader theme entry
             if (i >= (int)dlSnap.size()) continue;
@@ -769,26 +740,14 @@ void NanoMenu::renderEsdeMenu() {
             if (e.installed) {
                 const char* tag = trDyn("INSTALLED");
                 float vw = measureText(tag, subSc);
-                drawText(tag, menuX + menuW - padX - vw, ry + rowH * 0.18f, subSc, 0.5f, 0.75f, 0.5f, a);
+                const float tr = onAccent ? lc : 0.5f, tg = onAccent ? lc : 0.75f;   // green is lost on most accents
+                drawText(tag, menuX + menuW - padX - vw, ry + rowH * 0.18f, subSc, tr, tg, tr, a);
             }
             char sub[160];
             snprintf(sub, sizeof(sub), trDyn("%s   %d variants  %d colours  %d aspects"),
                      e.author.c_str(), e.variants, e.colorSchemes, e.aspectRatios);
-            drawText(sub, menuX + padX, ry + rowH * 0.58f, subSc, 0.45f, 0.45f, 0.45f, a);
-        } else if (apps) {                             // app launcher row
-            if (i >= (int)mAppEntries.size()) continue;
-            const char* lbl = mAppEntries[i].label.c_str();
-            float lc = rowShade(cur);
-            float lblX = menuX + padX;
-            if (mAppIconSource.listed) {               // a platform's own list names its icons (Linux; CU-APP-ICONS)
-                const float isz = rowH * 0.78f, iy = ry + (rowH - isz) * 0.5f;
-                if (const GLuint tex = appIconTex(mAppEntries[i].packageName, /*everyFrame=*/true))
-                    drawIconTex(tex, lblX, iy, isz, isz, 1.0f, 1.0f, 1.0f, a);
-                else
-                    drawIconTex(mIconTextures[16], lblX, iy, isz, isz, lc, lc, lc, a);
-                lblX += isz + rowH * 0.3f;
-            }
-            drawText(lbl, lblX, ry + (rowH - glyphH) * 0.5f, rowSc, lc, lc, lc, a);
+            const float sc = onAccent ? barInk.note : 0.45f;
+            drawText(sub, menuX + padX, ry + rowH * 0.58f, subSc, sc, sc, sc, a);
         } else {                                       // option picker row
             const char* lbl = mEsdeMenuPickOpts[i].second.c_str();
             float lc = rowShade(cur);
@@ -808,20 +767,18 @@ void NanoMenu::renderEsdeMenu() {
             drawQuad(menuX, listY + (float)r * rowH, menuW, sepH, mc.sep[0], mc.sep[1], mc.sep[2], a);
     }
 
-    // Empty app list (e.g. packages.list not yet readable): say so rather than show a blank panel.
-    if (apps && mAppEntries.empty()) {
-        const char* msg = trDyn("No apps installed");
-        float mw = measureText(msg, rowSc);
-        drawText(msg, menuX + (menuW - mw) * 0.5f, listY + rowH * 0.5f, rowSc, cSec, cSec, cSec, a);
-    }
-
     // Scroll indicators.
     if (rows > maxFit) {
         float ix = menuX + menuW - padX * 0.5f;
-        if (mEsdeMenuScroll > 0)
-            drawText("^", ix, listY + rowH * 0.1f, rowSc, 0.7f, 0.7f, 0.7f, a);
-        if (mEsdeMenuScroll + maxFit < rows)
-            drawText("v", ix, listY + (maxFit - 1) * rowH + rowH * 0.1f, rowSc, 0.7f, 0.7f, 0.7f, a);
+        auto markShade = [&](int i) { return mc.accentBar && i == mEsdeMenuSel ? barInk.text : 0.7f; };
+        if (mEsdeMenuScroll > 0) {
+            const float c = markShade(mEsdeMenuScroll);
+            drawText("^", ix, listY + rowH * 0.1f, rowSc, c, c, c, a);
+        }
+        if (mEsdeMenuScroll + maxFit < rows) {
+            const float c = markShade(mEsdeMenuScroll + maxFit - 1);
+            drawText("v", ix, listY + (maxFit - 1) * rowH + rowH * 0.1f, rowSc, c, c, c, a);
+        }
     }
 
     float footY = menuY + menuH - footerH;
@@ -898,7 +855,9 @@ void NanoMenu::renderEsdeDiscList() {
     const float menuH = titleH + (float)shown * rowH + footerH;
     const float menuX = (W - menuW) * 0.5f;
     const float menuY = std::max(0.0f, (H - menuH) * 0.5f) + (1.0f - a) * unit * 0.03f;
-    const EsdeMenuCol mc = esdeMenuColors();
+    float accent[3]; minimaAccent(accent[0], accent[1], accent[2]);
+    const EsdeMenuCol mc = esdeMenuColors(accent);
+    const esdeink::Ink barInk = esdeink::onBar(mc.sel, mc.frame);
     const float cPrim = mc.prim;
     const float rad = unit * 0.028f;
     drawRoundedRect(menuX, menuY, menuW, menuH, rad, mc.frame[0], mc.frame[1], mc.frame[2], a);
@@ -932,8 +891,10 @@ void NanoMenu::renderEsdeDiscList() {
         const int i = first + r;
         const float ry = listY + (float)r * rowH;
         const bool cur = (i == sel);
-        if (cur) drawQuad(menuX, ry, menuW, rowH, mc.sel[0], mc.sel[1], mc.sel[2], a);   // ES-DE's selector bar
-        const float lc = cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f);
+        if (cur) drawQuad(menuX, ry, menuW, rowH, mc.sel[0], mc.sel[1], mc.sel[2], a);   // the menu's selector bar
+        if (cur && mc.accentBar && barInk.edge)
+            drawQuad(menuX, ry, unit * 0.008f, rowH, barInk.text, barInk.text, barInk.text, a);
+        const float lc = cur && mc.accentBar ? barInk.text : cPrim < 0.45f ? (cur ? 0.10f : cPrim) : (cur ? 0.95f : 0.55f);
         const char* lbl = mPs3DlgOptions[i].c_str();
         float rowSc = rowSc0, w = measureText(lbl, rowSc);
         const float room = menuW - 2.0f * padX;
@@ -945,8 +906,10 @@ void NanoMenu::renderEsdeDiscList() {
     for (int r = 0; r <= shown; r++) drawQuad(menuX, listY + (float)r * rowH, menuW, sepH, mc.sep[0], mc.sep[1], mc.sep[2], a);
     if (n > shown) {   // more discs than rows: where the list goes on
         const float ix = menuX + menuW - padX * 0.5f;
-        if (first > 0) drawText("^", ix, listY + rowH * 0.1f, rowSc0, 0.7f, 0.7f, 0.7f, a);
-        if (first + shown < n) drawText("v", ix, listY + (float)(shown - 1) * rowH + rowH * 0.1f, rowSc0, 0.7f, 0.7f, 0.7f, a);
+        auto markShade = [&](int i) { return mc.accentBar && i == sel ? barInk.text : 0.7f; };
+        const float up = markShade(first), down = markShade(first + shown - 1);
+        if (first > 0) drawText("^", ix, listY + rowH * 0.1f, rowSc0, up, up, up, a);
+        if (first + shown < n) drawText("v", ix, listY + (float)(shown - 1) * rowH + rowH * 0.1f, rowSc0, down, down, down, a);
     }
 }
 
@@ -971,13 +934,6 @@ void NanoMenu::esdeMenuBuildHelpPrompts(std::vector<std::pair<std::string, std::
         out.push_back({"start", "close menu"});
     } else if (mEsdeMenuPage == ESDE_PG_DOWNLOADER) {
         out.push_back({"a", "install"});
-        out.push_back({"up/down", "choose"});
-        out.push_back({"b", "back"});
-    } else if (mEsdeMenuPage == ESDE_PG_APPS) {
-        out.push_back({"a", "launch"});
-        if (nanoplat::get().has(nanoplat::Cap::SystemSettingsApp) && mEsdeMenuSel >= 0 && mEsdeMenuSel < (int)mAppEntries.size()
-            && mAppEntries[mEsdeMenuSel].packageName != "org.thimsy.androidgames")
-            out.push_back({"y", "android games"});   // adds or removes; the message says which
         out.push_back({"up/down", "choose"});
         out.push_back({"b", "back"});
     } else {
@@ -1420,7 +1376,8 @@ void NanoMenu::drawEsdeInfoPanel(float a, bool inViewer) {
     const float W = (float)mWidth, H = (float)mHeight, unit = std::min(W, H);
     const bool vertical = H > W;
     esdeDrawMenuBackdrop(a);
-    const EsdeMenuCol mc = esdeMenuColors();
+    float accent[3]; minimaAccent(accent[0], accent[1], accent[2]);
+    const EsdeMenuCol mc = esdeMenuColors(accent);
 
     const ScrapeEntry* se = esdeMetaFor(mEsdeInfoRom);
     std::string title;

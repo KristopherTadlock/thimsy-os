@@ -882,7 +882,8 @@ Cube (1:1) toasts are in the black bars, on most other screens they're over the 
 worker analyses (Pass A's readback as received, time, generation, orientation) and the locks it published,
 to `/data/misc/wmtrace/thimsy_grid_*.tgr`; `tools/pixel_grid/grid_pull.sh` pulls them and
 `tools/pixel_grid/grid_replay.cpp` replays them through any copy of the grid code, so a fix can be judged on
-the frames the Cube really saw. Not compiled for Android yet.
+the frames the Cube really saw. With the border ring (section 19) both kinds of readback go through one
+`LayerGrids`, in the order the worker had them. Not compiled for Android yet.
 
 ## 19. The border ring (2026-12-24)
 
@@ -891,8 +892,9 @@ and the position in it into the outermost pixels of its picture: near-black code
 of 53 pixels, each with a checksum. SurfaceFlinger now reads that ring and takes the grid from it. The frame
 and the viewport are read, not guessed, so nothing drifts, a dark scene or a toast can't move them, and Pass A,
 the estimator and the tracker stop. One thing the ring doesn't say is measured: whether the frame only repeats
-a smaller picture ("Multiples", below). Without a ring everything is as in build 58. The emulators and the ring's format are not
-changed. `persist.gammaos.shader.crop.border` turns it `off` (default on; it matters only with Sharpen
+a smaller picture ("Multiples", below). Without a ring everything is as in build 58. The ring's format is not
+changed. Since 2026-12-28 the shader is in the repository (`mods/shaders`) and the default in the emulators that
+take one (docs/linux/DECISIONS.md CU-BORDER-DEFAULT). `persist.gammaos.shader.crop.border` turns it `off` (default on; it matters only with Sharpen
 Pixels on or a custom preset on the game).
 
 **Parts**

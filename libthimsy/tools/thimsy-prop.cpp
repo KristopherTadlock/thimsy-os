@@ -334,6 +334,10 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
     for (const auto& l : d["pad"]["labels"].members())
         if (l.value.isString())
             addUnique(&src, "ro.thimsy.device.button_label." + sanitizeKeyPart(l.key), l.value.asString());
+    // How its four letters lie ("nintendo", "xbox", "saturn": the RG ARC's six): the button map shows the RG ARC's
+    // as games get them (nano/platform/linux/ButtonMapPaths.cpp, CU-ARCD-LABELS-3).
+    const json::Value& faces = d["pad"]["face_layout"];
+    if (faces.isString()) addUnique(&src, "ro.thimsy.device.face_layout", faces.asString());
     // How many analog sticks the handheld has, "0" too: a launch tells the program (THIMSY_PAD_STICKS,
     // nano/platform/linux/Launcher.h), so ScummVM's D-pad moves its pointer where there is none. A pad
     // block that does not say (pad.sticks left out) writes nothing: not known.

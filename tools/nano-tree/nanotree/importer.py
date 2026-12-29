@@ -10,7 +10,7 @@ import time
 from typing import Dict, List, Optional, Tuple
 
 from .compose import (MARKER, Entries, composed_entries, dirty_nano, files_problems,
-                      tracked_entries, worktree_entries, write_file)
+                      refuse_unfinished, tracked_entries, worktree_entries, write_file)
 from .config import PATCH_REL, Layout, NanoTreeError, Upstream, base_from_fetch_script
 from .gitcache import ZERO, Cache, Fork, posix
 from .patchfile import Patch, merge_outside, sha256
@@ -271,6 +271,7 @@ def import_tree(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, src: st
     if not os.path.isfile(os.path.join(src, "Android.bp")):
         # Any other folder would be copied into nano/ whole, and nano/'s own files removed.
         raise NanoTreeError("%s is not an applied Nano folder (it has no Android.bp)" % src)
+    refuse_unfinished(src)   # the files it lacks would be removed from nano/
     if not cache.has_commit(cfg.base):
         raise NanoTreeError("the cache lacks the base commit %s: run nano_tree.py fetch" % cfg.base)
     cache.alternates = [fork.objects_dir()]

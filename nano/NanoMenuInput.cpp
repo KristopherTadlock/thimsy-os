@@ -364,12 +364,14 @@ void NanoMenu::handleBack() {
         if ((mNdsTheme || mMinimaTheme) && mPs3Xmb && !ndsInModal()) ndsNavBack();
         else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuBack();
         else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) {
-            // ES-DE Back walks up one level: gamelist -> system view inside esdeBack(). At the
-            // system root esdeBack() returns false ("nothing left to go back to"); in overlay mode
-            // that must dismiss the overlay and resume the running app, exactly like the XMB
-            // (ps3XmbBack -> overlayResume) and DSi/Minima top-level Back. Without this, Back was a
-            // dead key over a running app in the ES-DE theme and the overlay could not be closed.
-            if (!esdeBack() && mOverlayMode) overlayResume();
+            // ES-DE Back walks up one level: gamelist -> system view inside esdeBack(), which returns
+            // false at the platforms list. Over a running app that closes the overlay and resumes the
+            // app, as the other themes' top-level Back does; at the home (the overlay as the launcher
+            // is one too) it opens the root menu.
+            if (!esdeBack()) {
+                if (mOverlayMode && !mOverlayWallpaper) overlayResume();
+                else esdeOpenRootMenu(3);
+            }
         }
         else ps3XmbBack();   // native XMB submenu drilled in (mPs3Stack): pop it, e.g. the power-hold Quick Menu
         if (esdeReturn && mPs3Stack.empty()) esdeMenuReopen();
@@ -940,6 +942,7 @@ void NanoMenu::tickAutoScroll() {
     if (mPs3AutoScrollTarget < 0) return;
     if (!applicationsViewOpen()) { mPs3AutoScrollTarget = -1; return; }
     if (mNavHeldDir != NavDir::None) { mPs3AutoScrollTarget = -1; return; }   // user takes over
+    if (mLaunchPending) { mPs3AutoScrollTarget = -1; return; }   // a launch that waits is for the app the highlight is on
     int n = (int)mPs3Stack.back().items.size();
     if (n <= 0) { mPs3AutoScrollTarget = -1; return; }
     if (mPs3AutoScrollTarget > n - 1) mPs3AutoScrollTarget = n - 1;           // list shrank
@@ -1950,7 +1953,14 @@ void NanoMenu::menuFeedPoll(bool parked) {
     }
 }
 
-void NanoMenu::menuSummon(int which) {
+void NanoMenu::menuSummon(int which, int seq) {
+    if (seq != 0 && seq == mRaiseSummonSeq) {
+        // The press this raise answered, its record later than the show key (RG ARC-D, 2026-12-28: the
+        // Quick Menu closed 40 ms after it opened).
+        mRaiseSummonSeq = 0;
+        ALOGI("NanoMenu: summon %d on the menu feed is the raise's own", which);
+        return;
+    }
     ALOGI("NanoMenu: summon %d on the menu feed", which);
     if (which == overlayraise::kSummonQuickMenu) {
         // The function button let go on its own: its press and release, through everything that reads
@@ -2512,7 +2522,9 @@ void NanoMenu::quickMenuButtonReleased() {
         if (mPs3DlgActive) closePs3Dialog(false);
         if (mPs3DlgActive || mPs3OptActive) return;   // a dialog that must stay up
     }
-    if (!ndsInModal()) toggleQuickMenu();
+    if (ndsInModal()) return;
+    if (!quickMenuOpen()) homePressNote(lastEventMs(), "the key's release");
+    toggleQuickMenu();
 }
 
 // The HOME function key held on its own for the hold (devkeys::functionHold): Home.
@@ -2526,6 +2538,25 @@ void NanoMenu::functionHomeTick() {
     mAnbernicHomeDownMs = 0;
     if (!anbernicPhysicallyDown()) return;   // its release was read elsewhere
     functionHomeHeld();
+}
+
+// On the way home: the players close (music plays on, minimised), and what leaving the open levels with Back
+// frees goes. The caller empties the menu stack.
+void NanoMenu::homeCloseScreens() {
+    if (mVidActive) closeVideoPlayer();
+    if (mMpActive) { if (mpIsOpening()) closeMusicPlayer(); else minimizeMusicPlayer(); }
+    if (mPvActive) closePhotoViewer();
+    if (mPhotoMultiActive) photoMultiClose();
+    if (mPdfActive) pdfClose();
+    if (mBiosDlgActive) biosDialogClose();
+    if (mWifiManageActive) wifiManageClose();
+    for (const auto* st : gameStacks())
+        for (const auto& lvl : *st) {
+            if (lvl.screenKind == PHOTO_GRID) closePhotoGrid();
+            else if (lvl.screenKind == GS_ICONGRID) closeIconGridPicker();
+        }
+    if (mEqGammaEqDepth >= 0) { stopEqPreview(); freeEqPcm(); mEqGammaEqDepth = -1; }
+    mNotifs.clear();
 }
 
 // Home, from the HOME function key's hold. Over a running app the app closes to the home, as Close
@@ -2544,21 +2575,8 @@ void NanoMenu::functionHomeHeld() {
     // An update being downloaded or prepared keeps its dialog, and Home does nothing, as Back does.
     for (int i = 0; i < 2 && mPs3DlgActive; i++) closePs3Dialog(false);
     if (mPs3DlgActive && otaInProgress()) return;
-    if (mVidActive) closeVideoPlayer();
-    if (mMpActive) { if (mpIsOpening()) closeMusicPlayer(); else minimizeMusicPlayer(); }
-    if (mPvActive) closePhotoViewer();
-    if (mPhotoMultiActive) photoMultiClose();
-    if (mPdfActive) pdfClose();
     cancelFullScreenPickers();
-    if (mBiosDlgActive) biosDialogClose();
-    if (mWifiManageActive) wifiManageClose();
-    // What leaving these levels with Back frees.
-    for (const auto& lvl : mPs3Stack) {
-        if (lvl.screenKind == PHOTO_GRID) closePhotoGrid();
-        else if (lvl.screenKind == GS_ICONGRID) closeIconGridPicker();
-    }
-    if (mEqGammaEqDepth >= 0) { stopEqPreview(); freeEqPcm(); mEqGammaEqDepth = -1; }
-    mNotifs.clear();
+    homeCloseScreens();
     if (mEsdeTheme || mEsdeSettingsMinima) {
         esdeReturnHome();
         return;
@@ -3729,6 +3747,9 @@ void NanoMenu::pollInput() {
                         if (!strcmp(navbuf, "l1"))      gsReorderSystem(its[sel].a, -1);
                         else if (!strcmp(navbuf, "r1")) gsReorderSystem(its[sel].a, +1);
                         else                            gsToggleSystem(its[sel].a);
+                    } else if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_ESDE_ROW
+                               && !strcmp(navbuf, "x")) {
+                        gsToggleEsdePlatform(its[sel].a);
                     }
                 }
                 // Home Categories editor: same interaction as the Game Systems list
@@ -3885,8 +3906,10 @@ void NanoMenu::pollInput() {
             }
             launchStartNote();   // before this event can change mLastInputTouch
             mCurrentInputFd = fd;   // which device this event came from (Control Center touch routing)
+            if (!mKeyReplaying)     // a replayed key goes by the event that made it
+                mLastEventStampMs = (int64_t)ev.input_event_sec * 1000 + ev.input_event_usec / 1000;
             if (!mKeyReplaying && fd == mMenuFeedFd && ev.type == nanoseam::kMenuSummonEvent) {
-                menuSummon(ev.code);
+                menuSummon(ev.code, ev.value);
                 continue;
             }
             // The kernel dropped this device's queue: the rest of the packet is incomplete, so it is
@@ -4604,7 +4627,7 @@ void NanoMenu::pollInput() {
                     if (!mPvPaused) mPvSlideNext = mEffectTime * 1000.0f + mPvSlideMs;
                 }
                 // Video player: START toggles play/pause (web START shortcut).
-                else if (ev.value == 1 && mVidActive) { if (!mVidOpenInProgress.load(std::memory_order_relaxed)) vidTogglePlay(); }
+                else if (ev.value == 1 && mVidActive) vidMediaButton("playpause");
                 mStartHeld = (ev.value != 0);
             }
             // Power button handling
@@ -4824,6 +4847,9 @@ void NanoMenu::pollInput() {
                     }
                     // The ES-DE media viewer and game information take every key while up.
                     if (esdeOverlayKey(ev.code)) continue;
+                    // A player opened over a screen of the ES-DE menu (by the search): Back is its own, and
+                    // Start leaves the screens behind it alone.
+                    const bool playerUp = mVidActive || mMpActive || mPvActive;
                     // Only handle menu nav on initial press, not repeat.
                     // For directional keys we route through navPress() so the
                     // hold-to-repeat tick can drive continuous scrolling while
@@ -4858,17 +4884,19 @@ void NanoMenu::pollInput() {
                         // Start closes the Applications view, as Anbernic + Start does.
                         else if (mPs3Xmb && applicationsViewOpen() && !ndsInModal()
                                  && !(mPspClockOn || mPspClockReveal > 0.0f)) closeApplicationsView();
-                        // ES-DE home: Start toggles the ES-DE options menu, and leaves a screen opened from it.
-                        else if (mEsdeMenuReturn && !mPs3Stack.empty()) esdeMenuExitAll();
+                        // ES-DE home: Start toggles the ES-DE options menu, and leaves a screen opened from it
+                        // and the root menu.
+                        else if (mEsdeRootMenu && !ndsInModal() && !playerUp) esdeMenuExitAll();
+                        else if (mEsdeMenuReturn && !mPs3Stack.empty() && !playerUp) esdeMenuExitAll();
                         else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuClose();
                         else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeMenuOpen();
                         break;
                     case KEY_HOMEPAGE:
-                        // Home leaves the ES-DE menu, and the screens opened from it, for the game list.
-                        if (!mSetupWizardActive && esdeMenuInContext()) esdeMenuExitAll();
+                        // Home leaves the ES-DE menu, the screens opened from it and the root menu, for the game list.
+                        if (!mSetupWizardActive && (mEsdeRootMenu || esdeMenuInContext())) esdeMenuExitAll();
                         break;
                     case KEY_BACK:
-                        if (!mSetupWizardActive && esdeMenuInContext()) { esdeMenuExitAll(); break; }
+                        if (!mSetupWizardActive && !playerUp && esdeMenuInContext()) { esdeMenuExitAll(); break; }
                         [[fallthrough]];
                     case BTN_EAST: case KEY_ESC:
                         if (mSetupWizardActive) handleSetupBack();
@@ -5024,6 +5052,8 @@ void NanoMenu::pollInput() {
                             auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                             if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW)
                                 gsToggleSystem(its[sel].a);
+                            else if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_ESDE_ROW)
+                                gsToggleEsdePlatform(its[sel].a);
                             break;
                         }
                         // Home Categories editor: X toggles the selected category Shown/Hidden.
@@ -5041,12 +5071,8 @@ void NanoMenu::pollInput() {
                             break;
                         }
                         // ES-DE home: the top button is ES-DE's Y (FAVORITES). It must not open the
-                        // hidden XMB column's option menu below. In the menu's Applications it adds
-                        // the app to, or removes it from, Android Games.
-                        if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) {
-                            if (mEsdeMenuActive) esdeMenuToggleAndroidGame();
-                            break;
-                        }
+                        // hidden XMB column's option menu below.
+                        if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) break;
                         if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdeToggleFavorite(); break; }
                         // Triangle on the focused Internet Search item picks the engine
                         // (before the generic option menu).

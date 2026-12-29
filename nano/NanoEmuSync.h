@@ -150,6 +150,48 @@ bool recordCounts(const State& s, int64_t card);
 // Cube names its card: 00000000-0000-0000-0000-000000000001).
 bool isVolumeId(const std::string& s);
 
+// Which card is in. The RG Cube's vold names a card by its place in the mount order: every Cube's first
+// card is ...0001, so the id alone takes another card for the one adopted, whose files then went over
+// the emulators' and whose missing files were deleted there (review 729). So a card is known by its id
+// and its own serial (nanoplat::Volumes::serial).
+//
+// The serial in the first bytes of a volume (2 KB hold all of them): exFAT's, FAT's, NTFS's, or the UUID
+// of ext4 and f2fs. "" when there is none, it is 0, or the filesystem is another one.
+std::string volumeSerial(const std::string& head);
+// A card as the properties hold it (the card adopted, left alone, failed, taking this device's files):
+// "<id>#<serial>", or the id alone when the serial is not known, as builds before wrote it.
+std::string cardKey(const std::string& id, const std::string& serial);
+std::string cardKeyId(const std::string& key);   // its id
+// The same card: the same id, and the same serial where both are known. One that is not known (a
+// property from a build before, a serial that cannot be read) leaves it to the id, as before. "" is no card.
+bool sameCard(const std::string& a, const std::string& b);
+
+// What the home does with the card that came in (card: its key), from the properties' cards.
+enum class CardStep {
+    Keep,    // adopted before: kept in step
+    Leave,   // left alone this boot (Not Now), or its adoption failed
+    New,     // adopted, or asked about first (cardSeen)
+};
+CardStep cardStep(const std::string& card, const std::string& adopted, const std::string& skipped, const std::string& failed);
+
+// The records of the last sync are kept by the card's id, with a mark of whose they are: its serial.
+void markCard(Base* b, const std::string& card);   // no serial known: nothing
+bool cardMarked(const Base& b, const std::string& card);   // the records of its id name a card
+// The records of card's id are another card's (their mark names another serial).
+bool recordsOfOther(const Base& b, const std::string& card);
+// The records of card's id count no more, and what they brought into the apps is told as another card's from
+// now on: card is as one never synced, so nothing counts as deleted on either side. The files' records are
+// blanked (recordCounts), so the player's files stay known and go to the new card too.
+void forgetCard(Base* b, const std::string& card);
+// Whom the records know: this card, only others, or none.
+enum class Seen { This, Others, None };
+Seen cardSeen(const Base& b, const std::string& card);
+// What a sync with card does about the records. Refuse: they are another card's and nobody chose this one,
+// so nothing is synced and the card is to be asked about. Forget: they are another card's, and this one
+// is being adopted (adopt), or was by name and serial (a move from the menu).
+enum class CardSync { Go, Forget, Refuse };
+CardSync cardSync(const Base& b, const std::string& card, const std::string& adopted, bool adopt);
+
 // text with the emulator_config folder of a card that is out (absent(id)) named on the card with id
 // instead: as a path (/storage/<id>/..., /mnt/media_rw/<id>/...) or in a content:// folder grant
 // (<id>%3Aemulator_config, also encoded twice). A copy of the card with another id, or settings from

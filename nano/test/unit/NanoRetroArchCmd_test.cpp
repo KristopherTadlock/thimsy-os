@@ -44,3 +44,21 @@ TEST(RetroArchCmd, APlayerPausedRetroArchStaysPaused) {
     EXPECT_FALSE(raToggleAtResume(true, RaStatus::kPlaying)); // already running: a toggle would pause it
     EXPECT_FALSE(raToggleAtResume(true, RaStatus::kNoAnswer));
 }
+
+// RG ARC-D, 2026-12-28: a RetroArch that stood still under the menu answers PLAYING at the close and
+// acts on the toggle right after, and the game stayed paused.
+TEST(RetroArchCmd, TheQuestionAtTheCloseIsAskedAgainWhileTheAnswerIsPlaying) {
+    std::vector<RaStatus> answers;
+    std::size_t asked = 0;
+    auto now = [&] { return asked < answers.size() ? answers[asked++] : RaStatus::kNoAnswer; };
+    auto back = [&](bool ours, std::vector<RaStatus> a) { answers = std::move(a); asked = 0; return raToggleBack(ours, now); };
+    EXPECT_TRUE(back(true, {RaStatus::kPaused}));
+    EXPECT_EQ(asked, 1u);
+    EXPECT_TRUE(back(true, {RaStatus::kPlaying, RaStatus::kPaused}));
+    EXPECT_FALSE(back(true, {RaStatus::kPlaying, RaStatus::kPlaying, RaStatus::kPlaying, RaStatus::kPaused}));
+    EXPECT_EQ(asked, static_cast<std::size_t>(kRaPlayingAnswers));   // the player unpaused it
+    EXPECT_FALSE(back(true, {RaStatus::kPlaying, RaStatus::kNoAnswer}));
+    EXPECT_FALSE(back(true, {RaStatus::kContentless}));
+    EXPECT_FALSE(back(false, {RaStatus::kPaused}));                  // the player's own pause
+    EXPECT_EQ(asked, 0u);
+}

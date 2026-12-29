@@ -22,6 +22,7 @@
 #include "NanoRowFit.h"     // rowfit::shrink: a hint line no wider than the screen
 #include "NanoTextWrap.h"   // textwrap::clusterBreak for wrapTextToWidth
 #include "NanoVidContainer.h"   // the bounds of the MP4 and Matroska reading below
+#include "NanoHttpAddress.h"   // a saved channel's address, as the lists read it
 #include "NanoLogUrl.h"   // a stream in the log without its login
 #include "NanoPhotoRules.h"   // file times in JSON, list windows, text cut by characters
 #include "NanoMenuUtils.h"   // readSelfMounts
@@ -224,6 +225,7 @@ bool NanoMenu::loadVideoConfig() {
                     if (!s.isObject()) continue;
                     VidStreamRef ref; ref.url = s.getString("url");
                     if (ref.url.empty()) continue;
+                    httpaddress::repair(&ref.url);   // older builds saved it as the list had it
                     ref.name = s.getString("n"); ref.group = s.getString("g");
                     pl.streams.push_back(std::move(ref));
                 }
@@ -2901,7 +2903,7 @@ void NanoMenu::vidSpawnOpenWorker() {
 // captured at vidBeginOpen, then clears the open latch so playback + input resume.
 void NanoMenu::vidAdoptOpen() {
     mVidAudioStarted = false;
-    mVidPlaying = true;
+    mVidStopped = false; mVidPlaying = true;   // together, or the picture runs without its sound
     double startPos = 0.0;
     bool prompting = false;
     if (!mVidIsStream) {
@@ -3121,7 +3123,7 @@ void NanoMenu::vidResumeConfirm() {
             }
         }
     }
-    mVidPlaying = true;
+    mVidStopped = false; mVidPlaying = true;
     // Now that the start position is chosen, pre-cache the chapter previews (bounded) before playback.
     vidChapterPrecacheBegin(mVidResumeSel == 0 ? mVidResumeAskSec : 0.0);
 }
@@ -4633,6 +4635,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
         if (step && g.vis < g.n)
             mTouch.scroll({x, rowsTop, g.w, g.rowH * (float)g.vis}, TouchZones::kUpDown, g.rowH, step);
     }
+    float ar, ag, ab; minimaAccent(ar, ag, ab);   // the highlight, in the menus' own red or the chosen Colour
     for (int vi = 0; vi < g.vis; vi++) {
         int i = g.first + vi;
         float ry = rowsTop + (float)vi * g.rowH;         // row top
@@ -4640,7 +4643,7 @@ void NanoMenu::drawMediaOptDialog(const char* title,
         bool s = (i == sel);
         if (pick) mTouch.tap({x, ry, g.w, g.rowH}, [pick, i]() { pick(i); });
         if (s) drawRoundedRect(x + g.pad * 0.45f, ry + g.rowH * 0.12f, g.w - g.pad * 0.9f,
-                               g.rowH * 0.76f, rad * 0.45f, 0.20f, 0.46f, 0.86f, 0.60f * A);   // XMB-blue
+                               g.rowH * 0.76f, rad * 0.45f, ar, ag, ab, 0.90f * A);
         float ow = measureText(opts[i].c_str(), g.rowFs);
         float c = s ? 1.0f : 0.82f;
         float texty = ps3::baselineToTopY(rmid + emp * 0.35f, g.rowFs);

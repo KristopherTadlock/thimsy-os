@@ -10,9 +10,12 @@
 # licenses, and theme.xml names the new files. Its Quake picture, a Quake
 # Champions render (id Software), is replaced by one of this project's console
 # pictures (mods/console-pictures, made from freely licensed photos; its
-# LICENSE credits each), which also cover the catalog platforms the theme has
-# no picture for, with the theme's colours for those systems matched to the
-# new pictures (theme-colours.json). The README records the changes.
+# LICENSE credits each). Its pictures for Ports, an IBM PC, and for the
+# Applications platform, two phones, are replaced by drawings of this
+# project's. The pictures also cover the catalog platforms the
+# theme has no picture for, with the theme's colours for those systems matched
+# to the new pictures (theme-colours.json). The titles of Recently Played and
+# Applications are Nano's, in its language. The README records the changes.
 #
 # Usage: colorful_theme.sh fetch CACHE_DIR
 #          downloads the theme and the fonts into CACHE_DIR (kept between runs:
@@ -102,13 +105,14 @@ colorful_theme_build() {
   rm -f "$src/.gitignore"
 
   fonts="$src/_inc/fonts"
-  rm "$fonts"/Gilroy-{Light,Regular,SemiBold,Bold}.ttf "$fonts/Akrobat-Bold.ttf" "$src/_inc/systems/images/quake.webp"
+  rm "$fonts"/Gilroy-{Light,Regular,SemiBold,Bold}.ttf "$fonts/Akrobat-Bold.ttf" "$src/_inc/systems/images"/{quake,ports,androidapps}.webp
+  rm "$src/_inc/systems/metadata-global/androidapps.xml"
   for weight in Light Regular SemiBold Bold; do
     unzip -q -j "$cache/fonts/Urbanist-fonts-1.330.zip" "Urbanist-fonts/fonts/ttf/Urbanist-$weight.ttf" -d "$fonts"
   done
   cp "$cache/fonts/BarlowSemiCondensed-Bold.ttf" "$cache/fonts/Urbanist-OFL.txt" "$cache/fonts/Barlow-OFL.txt" "$fonts/"
   "$python" -I - "$src" <<'PYEOF'
-import glob, os, sys
+import glob, os, re, sys
 src = sys.argv[1]
 path = os.path.join(src, "theme.xml")
 s = open(path, encoding="utf-8").read()
@@ -119,9 +123,24 @@ for old, new in [("Gilroy-Light", "Urbanist-Light"), ("Gilroy-Regular", "Urbanis
     assert s.count(old) == 1, f"theme.xml: {old} not found once"
     s = s.replace(old, new)
 open(path, "w", encoding="utf-8").write(s)
+# The title of the ES-DE home's Recently Played is Nano's own, in Nano's language.
+path = os.path.join(src, "_inc", "systems", "metadata-global", "auto-lastplayed.xml")
+s = open(path, encoding="utf-8").read()
+title = "<systemName>Last Played</systemName>"
+assert s.count(title) == 1, "auto-lastplayed.xml: its title not found once"
+open(path, "w", encoding="utf-8").write(s.replace(title, "<systemName>${system.fullName}</systemName>"))
+# The 4:3 layout alone draws an arrow at each side of the system view. They are only pictures: nothing
+# answers a touch on them.
+path = os.path.join(src, "aspect-ratio-4-3.xml")
+s = open(path, encoding="utf-8").read()
+for side in ("left", "right"):
+    s, n = re.subn(rf'\n *<image name="\s*icon-arrow-{side}\s*">.*?</image>', "", s, flags=re.S)
+    assert n == 1, f"aspect-ratio-4-3.xml: icon-arrow-{side} not found once"
+    os.remove(os.path.join(src, "_inc", "images", f"icon-arrow-{side}.svg"))
+open(path, "w", encoding="utf-8").write(s)
 for xml in glob.glob(os.path.join(src, "**", "*.xml"), recursive=True):
     t = open(xml, encoding="utf-8").read()
-    assert "Gilroy" not in t and "Akrobat" not in t and "quake.webp" not in t, f"{xml} still names a removed file"
+    assert not re.search("Gilroy|Akrobat|quake\\.webp|icon-arrow-", t), f"{xml} still names a removed file"
 PYEOF
   # This project's console pictures and their metadata, for systems the theme
   # has none for; none of them may replace a file of the theme's.
@@ -167,8 +186,19 @@ with these changes, under the same CC BY-NC-SA 2.0 license:
   2017 The Barlow Project Authors, SIL Open Font License 1.1
   (`_inc/fonts/Barlow-OFL.txt`).
 - `theme.xml` names the new font files.
+- The arrows at the sides of the system view, which only the 4:3 layout had, are
+  removed (`aspect-ratio-4-3.xml`, `_inc/images/icon-arrow-left.svg` and
+  `icon-arrow-right.svg`): they were pictures that did nothing.
 - `_inc/systems/images/quake.webp`, a Quake Champions render (id Software),
   is replaced by a Thimsy OS picture.
+- `_inc/systems/images/ports.webp`, an IBM PC, is replaced by a drawing by the
+  Thimsy OS project (CC BY-NC 4.0).
+- `_inc/systems/images/androidapps.webp`, a photo of two phones, is replaced by
+  a drawing by the Thimsy OS project, and `_inc/systems/metadata-global/androidapps.xml`,
+  a text about Google Android, by one about the apps on the device (both CC
+  BY-NC 4.0): it is the platforms list's Applications entry.
+- `_inc/systems/metadata-global/auto-lastplayed.xml` takes its title from the
+  system, Recently Played in the interface's language, instead of Last Played.
 - Pictures, with their `metadata-global` and `metadata-custom` entries, are
   added for the systems the theme had no picture for (the Quake picture is
   one of them). They are not under this theme's license: they are made by the
@@ -176,7 +206,7 @@ with these changes, under the same CC BY-NC-SA 2.0 license:
   `_inc/systems/THIMSY-PICTURES-LICENSE.txt` gives, for each picture, its
   source photos with their authors and licenses, and its own license (CC
   BY-SA where a source photo is CC BY-SA, otherwise CC BY-NC 4.0).
-- The colours in `_inc/systems/metadata-global/moonlight.xml` and
+- The colours in `_inc/systems/metadata-global/moonlight.xml`, `ports.xml` and
   `quake.xml` are changed to match those systems' new pictures.
 EOF
 }

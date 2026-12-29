@@ -1020,6 +1020,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     const pid_t game = services.spawnedPids[0];
     EXPECT_EQ(key("sys.thimsy.game.pid"), std::to_string(game));
     EXPECT_EQ(key("sys.thimsy.game.definition"), "retroarch");
+    EXPECT_EQ(key("sys.thimsy.game.kind"), "retroarch");
     EXPECT_EQ(key("sys.thimsy.stage.pid"), "");
     EXPECT_TRUE(isDir(cg("/launch-1/game")));
     EXPECT_TRUE(isDir(cg("/launch-1/stage")));
@@ -1040,6 +1041,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_FALSE(isDir(cg("/launch-1")));
     EXPECT_EQ(key("sys.thimsy.game.pid"), "");
     EXPECT_EQ(key("sys.thimsy.game.definition"), "");
+    EXPECT_EQ(key("sys.thimsy.game.kind"), "");
     EXPECT_EQ(services.ended, 1);   // Nano comes back
 
     // The next launch is launch-2, and starts at once when Nano had already gone.
@@ -1640,11 +1642,13 @@ TEST_F(LaunchTest, LeftoversAtStartAndTheSessionStopping) {
     ASSERT_TRUE(t.makeLaunch(7, false, 0, 0, &err)) << err;
     services.store().set("sys.thimsy.stage.pid", "999999");
     services.store().set("sys.thimsy.game.definition", "old");
+    services.store().set("sys.thimsy.game.kind", "standalone");
     startHost();
     EXPECT_FALSE(isDir(cg("/launch-7")));
     EXPECT_TRUE(services.logged("launch-7 left by an earlier session: killed and removed"));
     EXPECT_EQ(key("sys.thimsy.stage.pid"), "");
     EXPECT_EQ(key("sys.thimsy.game.definition"), "");
+    EXPECT_EQ(key("sys.thimsy.game.kind"), "");
 
     send("1:launch");
     host->launchReady();
@@ -1694,6 +1698,7 @@ TEST_F(LaunchTest, NextStartsTheNewGameInTheSameLaunch) {
             R"({"definition": "ppsspp", "kind": "standalone", "argv": ["/usr/bin/PPSSPPSDL", "/r/a.iso"]})");
     EXPECT_EQ(send("2:next"), "");
     EXPECT_EQ(stageRecv(), "next");
+    EXPECT_EQ(key("sys.thimsy.game.kind"), "standalone");   // before the game is there to read the pad
     ASSERT_TRUE(stageSend("spawn"));
     host->fdReady(chan);
     ASSERT_EQ(services.spawned.size(), 3u);
@@ -2723,7 +2728,9 @@ TEST_F(KeepRunningTest, TheCardStaysOpenFromNanoToTheProgram) {
     EXPECT_FALSE(isOpen());
 }
 
-TEST_F(KeepRunningTest, TheCardIsLetGoWhenTheLaunchIsOver) {
+// CU-ARCD-19: the launcher's last picture stays on the screen until Nano goes on from it, which takes a file
+// of the card that is open all the way home.
+TEST_F(KeepRunningTest, TheCardStaysOpenFromTheProgramToNano) {
     std::vector<int> opened;
     LaunchIo io;
     io.open = [&](const std::string&) {
@@ -2740,27 +2747,91 @@ TEST_F(KeepRunningTest, TheCardIsLetGoWhenTheLaunchIsOver) {
     ASSERT_EQ(opened.size(), 1u);
     const Run a = run("1");
     ASSERT_GT(a.game, 0);
+    const size_t before = opened.size();   // the launch's own lease opened the card as well
+    EXPECT_EQ(services.store().get(launch::kKeyLeftPicture), "");
     parkIt(a);   // Nano comes back
     EXPECT_EQ(services.ended, 1);
-    EXPECT_EQ(fcntl(opened[0], F_GETFD), -1);
+    const auto isOpen = [&] { return fcntl(opened[0], F_GETFD) != -1; };
+    EXPECT_TRUE(isOpen());
+    EXPECT_EQ(services.store().get(launch::kKeyLeftPicture), "1");
 
-    // That Nano ends without a launch and comes back: still one file, not one more each time.
+    // Nano takes the picture; it ends without a launch and comes back: still the one file.
     const auto onCard = [&](const char* v) {
         services.store().set("sys.gammaos.nano.drm_active", v);
         host->keyChanged("sys.gammaos.nano.drm_active");
     };
-    const size_t before = opened.size();   // the launch's own lease opened the card as well
-    for (const char* v : {"0", "1", "0", "1"}) onCard(v);
-    ASSERT_EQ(opened.size(), before + 1);
-    const int held = opened.back();
-    EXPECT_NE(fcntl(held, F_GETFD), -1);
-    // It went for a launch that cannot start: the card is let go here too.
+    services.store().set(launch::kKeyLeftPicture, "");
+    for (const char* v : {"1", "0", "1"}) onCard(v);
+    EXPECT_EQ(opened.size(), before);
+    services.clock += launch::kLeftPictureMs;
+    host->tick();
+    EXPECT_TRUE(isOpen());
+    // It went for a launch that cannot start: its "Starting..." is there for the next Nano.
     writeAt(services.root() + "/run/thimsy/launch.json", R"({"definition": "retroarch", "argv": ["/a"]})");
     EXPECT_EQ(send("2:launch"), "");
     launch::setChannelPairForTest([](int*) { return false; });   // no stage
     host->launchReady();
     EXPECT_EQ(services.ended, 2);
-    EXPECT_EQ(fcntl(held, F_GETFD), -1);
+    EXPECT_TRUE(isOpen());
+    EXPECT_EQ(services.store().get(launch::kKeyLeftPicture), "1");
+
+    // That Nano never comes: a picture that answers nothing does not stay. The parked game still has the
+    // card open, so closing the file alone would leave it.
+    kms.planeCrtc = {{57, 85}, {64, 85}};
+    kms.crtcState[85].fb = 1;
+    kms.kmsCalls.clear();
+    services.clock += launch::kLeftPictureMs - 1;
+    host->tick();
+    EXPECT_TRUE(isOpen());
+    EXPECT_TRUE(kms.kmsCalls.empty());
+    services.clock += 1;
+    host->tick();
+    EXPECT_FALSE(isOpen());
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"plane 64 off", "off 85"}));
+    EXPECT_FALSE(kms.master);
+    EXPECT_EQ(services.store().get(launch::kKeyLeftPicture), "");
+    onCard("0");
+    onCard("1");   // and one that does after all has its file again
+    EXPECT_NE(fcntl(opened.back(), F_GETFD), -1);
+}
+
+// Without a file of the card the kernel's console is there by now: no picture for Nano to go on from.
+TEST_F(KeepRunningTest, NoPictureIsLeftWithoutTheCard) {
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    parkIt(a);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_EQ(services.store().get(launch::kKeyLeftPicture), "");
+}
+
+// CU-ARCD-19: a switch's next program is not to come up under the launcher's last picture.
+TEST_F(KeepRunningTest, ALauncherLeftOnAPlaneIsOffBetweenGames) {
+    kms.planeCrtc = {{57, 85}, {64, 85}};
+    services.store().set("persist.gammaos.nano.background_pkgs", "");
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    EXPECT_TRUE(kms.kmsCalls.empty());
+    ASSERT_TRUE(stageSendOn(a.end, "between"));
+    host->fdReady(a.chan);
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"plane 64 off"}));   // the primary: the next mode set
+    EXPECT_FALSE(kms.master);
+}
+
+TEST_F(KeepRunningTest, ALauncherLeftOnAPlaneIsOffBeforeTheLaunchThatFollows) {
+    startKeep();
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    writeAt(services.root() + "/run/thimsy/launch.json", kRetroarchLaunch);
+    EXPECT_EQ(send("2:next:park"), "ok");
+    kms.planeCrtc = {{64, 85}};
+    kms.kmsCalls.clear();
+    parkIt(a);
+    EXPECT_EQ(services.ended, 0);
+    EXPECT_EQ(kms.kmsCalls, std::vector<std::string>({"plane 64 off"}));
+    EXPECT_FALSE(kms.master);
+    EXPECT_EQ(services.store().get(launch::kKeyLeftPicture), "");
 }
 
 // ROOT-ORDERS-1: the stage runs as nano and a game as another user, so it asks the session, which is

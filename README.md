@@ -614,12 +614,12 @@ The layouts:
 
 | Layout | What you get |
 |---|---|
-| Auto (the default) | Big + little, arranged to suit the screen: stacked on square and 4:3 screens, side by side on wide screens (DS: 16:9, 3:2; 3DS, whose top screen is wider: 16:10 and wider, while 3:2 stacks). The top screen is the big one. |
+| Auto (the default) | Big + little, arranged to suit the screen, for the DS and the 3DS alike: side by side on 4:3 and wider screens, stacked on square screens like the Cube's and taller ones. The top screen is the big one. |
 | Single Screen | One screen, as big as it fits. Swap shows the touch screen instead. |
 | Stacked | The two screens one above the other, at the same scale. |
 | Stacked Big + Little | A big screen with a little one under it, centred. |
 | Side by Side | The two screens next to each other, at the same scale. |
-| Side by Side Big + Little | A big screen with a little one to its right, centred. |
+| Side by Side Big + Little | A big screen with a little one to its right, centred (SeedlessDS: in the bottom right corner). |
 | Emulator's Own | Nano writes nothing: the emulator keeps its own layout. |
 
 **Swap Top and Bottom** puts the touch screen first (the big, upper or left
@@ -627,7 +627,8 @@ one). The little screen is never smaller than a third of the big one. There is
 no gap between the screens and no integer scaling: the screens keep their shape
 and use the whole screen. On the Cube, Auto gives a 720x540 top screen with a
 240x180 touch screen under it; at 1080p, a 1440x1080 top screen with a 480x360
-touch screen beside it.
+touch screen beside it. SeedlessDS uses its own side by side layouts, whose big
++ little screens are about 4% smaller (1382x1037 and 461x346 at 1080p).
 
 **During a game: L3 swaps the screens, R3 goes to the next layout** (owner
 decision 2026-12-16), in WatermelonDS and Azahar. R3 goes through Single
@@ -653,9 +654,14 @@ leave behind:
   Custom) still makes Nano stand back, as below. After L3, R3's big + little
   stop keeps the unswapped proportion until the next start (the little screen
   may be a little smaller than Nano's).
-- **SeedlessDS**: L3 and R3 do nothing. Its own swap and layout buttons put
-  the screens in the wrong place with Nano's layouts; use Swap Top and Bottom
-  and Screen Layout in Nano.
+- **SeedlessDS**: L3 swaps the screens and R3 changes between Side by Side and
+  Side by Side Big + Little (with Single Screen, R3 does nothing). It keeps
+  both, and Nano leaves its layout alone until you pick one in Nano or go back
+  with the same button. With Stacked and Stacked Big + Little, so on the
+  Cube's own screen by default, the two buttons do nothing: SeedlessDS has no
+  such layouts, Nano moves its screens there, and it cannot swap moved screens.
+  Use Swap Top and Bottom and Screen Layout in Nano. The same goes when you
+  moved the screens yourself in its Edit controls.
 - **Dual Screen**: L3 swaps which screen is on the monitor; R3 does nothing
   (one screen on each display whatever the layout).
 - **With the hotkey combo on L3 + R3** (Settings → Gamepad Settings →
@@ -671,7 +677,8 @@ leave behind:
 A change in Nano's menu applies **the next time the game starts**. Docking or undocking
 during a game: WatermelonDS switches to the right size by itself (on Auto, also
 between stacked and side by side), Azahar refits the same layout, and
-SeedlessDS keeps the old screen's layout until you restart the game.
+SeedlessDS refits its own side by side layouts and keeps the old screen's
+stacked ones until you restart the game.
 
 **Your own layout always wins.** If you change the layout inside the emulator
 (WatermelonDS's layout editor or picking another layout, SeedlessDS's Edit
@@ -706,11 +713,13 @@ shader, which needs OpenGL (`persist.gammaos.ds.azahar_sharp=1`, off: Azahar
 starts on Vulkan with MaliSX2).
 
 **Sharp bilinear in the other emulators** (owner's choice, 2026-12-18). Nano
-copies RetroArch's sharp-bilinear-simple shader (public domain) into
+copies Thimsy's border shader (sharp bilinear with a thin near-black edge that tells
+Sharpen Pixels where the picture is; since 2026-12-28, before it RetroArch's
+sharp-bilinear-simple, which is still there to pick) into
 `/storage/emulated/0/GammaShader/thimsy` and sets it, once, where an emulator
 takes it: YabaSanshiro 2 (Filter: Custom shader, the `.glslp`) and RetroArch
 (global presets in `RetroArch/config`, shaders on). Dolphin (Output Resampling:
-Sharp Bilinear), PPSSPP (Sharp Bilinear Upscaler) and Joey64 (Shader: Sharp
+Sharp Bilinear), PPSSPP (Sharp Bilinear Upscaler; the border shader on Linux) and Joey64 (Shader: Sharp
 pixels) get their own built-in sharp bilinear, as they don't load RetroArch
 shaders. Each is set once: a choice you make in the emulator afterwards stays.
 Not set: Azahar (OpenGL only, see above), ARMSX2 (pick Bilinear (Sharp) in its
@@ -718,8 +727,9 @@ settings), ScummVM, and the emulators without such a filter (Flycast, M64Plus
 FZ, hakuX, Vita3K). With Nano's Global Shaders on as well, the picture is
 filtered twice; use one or the other (OWNER_DECISIONS_45.md owner54-6).
 
-Limits: SeedlessDS's in-game "Swap screens" and layout buttons misplace the
-screens with these layouts (use Swap Top and Bottom in Nano instead). WatermelonDS layouts
+Limits: On Android SeedlessDS's in-game "Swap screens" and layout buttons, L3
+and R3 too, misplace the screens with these layouts (use Swap Top and Bottom in
+Nano instead). WatermelonDS layouts
 are made for every screen size Thimsy can run at (the device's screen and the
 four monitor sizes); at another size WatermelonDS uses its own default layout.
 Nano writes WatermelonDS's layouts only for its version 0.8.0.rc3 and
@@ -991,8 +1001,17 @@ It also changes Nano:
   process that serves it from being frozen for as long as the computer has it
   set up.
 - **ES-DE theme:**
-  - **Settings Theme** (Theme Settings) gives the settings screens the Minima
-    theme's look while the game menus keep ES-DE's.
+  - The settings screens, the Quick Menu and Applications have the Minima
+    theme's look; the game menus keep ES-DE's.
+  - Back (or a swipe down) at the platforms list opens the root menu of the
+    Minima theme: Quick Menu, Settings, the media categories and Game, which
+    leads back to the platforms list. **Thimsy Settings**, the last row of the
+    Start menu, opens it too. Over a running game Back at the platforms list
+    returns to the game.
+  - **Applications** and **Recently Played** are platforms after the game
+    systems. Applications opens the grid of installed apps; Recently Played
+    lists the games played last, which start with their own system's emulator.
+    Each has a switch in Game Systems, after the systems (A or X).
   - **ES-DE Media Folder** (Theme Settings) is ES-DE's game media directory, so
     covers, screenshots and manuals can live on the SD card. Nano's own scraped
     art already can (Boxart Scraper → Boxart Folder).
@@ -1256,14 +1275,14 @@ It also changes Nano:
   aligns the route; the cause of the failure is not yet confirmed and none of it
   has been tried on the Cube (TODO.md "Flycast app").
 - **Minima Applications grid:** in the Minima theme, and in the ES-DE theme
-  when its Settings Theme is Minima (the ES-DE menu's Applications, Kiosk
-  Mode's Start and Anbernic + Start), Applications is a launcher grid: five
+  (the ES-DE menu's Applications, Kiosk Mode's Start and Anbernic + Start),
+  Applications is a launcher grid: five
   columns of app icons with their names under a search bar that filters as
   you type (Up from the first row, a tap or Select opens the keyboard; Y
   clears it). The d-pad or stick moves around the grid, L1 / R1 turn a page,
   A or a tap starts the app, X or holding a tile opens its options, Y pins
-  it, and a drag scrolls, flinging when let go. The XMB and DSi themes, and
-  ES-DE with the XMB Settings Theme, keep their lists.
+  it, and a drag scrolls, flinging when let go. The XMB and DSi themes keep
+  their lists.
 - **Back held 3 s always returns to Nano's menu:** from any state: over a game
   or app, with a dialog or keyboard open, in Dual Screen, with Nano's own pop-up,
   keyboard or Quick Menu up. Nano comes to the front and what was over it closes.
@@ -1295,7 +1314,7 @@ It also changes Nano:
 - **Search from a game list:** the search looks the same whether it was opened from the
   platform list or from a game list (in ES-DE, from the game's options, Search Games), with
   the keyboard open too; the game launched from it is the one the menu returns to, also in the
-  ES-DE home with the Minima Settings Theme.
+  ES-DE home.
 - **Browser controls:** with Brave, or [Fulguris](https://github.com/Slion/Fulguris)
   if it is installed, in front, gammapad turns the controller into a mouse and
   the browser's keyboard shortcuts, and the browser's own controller support
@@ -1530,7 +1549,12 @@ It also changes Nano:
   gets this device's files. A card with emulator files that this device never
   synced, while it keeps its own with another card or its emulators already
   have settings, asks first: use the card's, keep this device's and copy them
-  to the card (a move as from the menu), or not now. A game started while a
+  to the card (a move as from the menu), or not now. The RG Cube gives every
+  card the same name, so a card is also known by its own serial number: with
+  another card in the slot than the one adopted, and emulator files on it,
+  nothing is synced until you have answered. When the first card comes back after another one was adopted,
+  it asks again. A copy of a card made whole on a PC has the same serial and
+  counts as the same card. A game started while a
   sync runs has its emulator's settings synced first.
   Settings that name the folders of a card that is out (a copy of the card
   with another volume id, or the card this one replaced) are pointed at this
@@ -1715,7 +1739,8 @@ It also changes Nano:
 - **Kiosk Mode:** Start opens and closes Applications instead of the ES-DE
   menu. The Quick Menu stays the way out: turning Toolbox → *Anbernic Button
   Opens Quick Menu* off turns Kiosk Mode off, turning Kiosk Mode on turns that
-  switch back on, and Kiosk Mode counts as off while the switch is off.
+  switch back on, and Kiosk Mode counts as off while the switch is off. Back
+  at the ES-DE platforms list opens no root menu.
 - **A Home button as the function button** (the KT Pocket KT-R1, ZPG A1
   Unicorn, AYANEO Pocket Micro and unknown devices): a tap opens the Quick
   Menu and a 3 s hold goes Home, over a game, in Nano's menus and in the DS
@@ -1760,13 +1785,14 @@ its own launcher, Trebuchet), and **Boot Nano** back. `mods/50-nano.sh` sets it 
   in Nano, by [Barlow](https://github.com/jpt/barlow) Semi Condensed, both
   under the SIL Open Font License and downloaded at build time with their
   licenses. Its Quake picture, a Quake Champions render, is replaced by a
-  Thimsy OS console picture, and console pictures are added for the catalog
+  Thimsy OS console picture, its pictures for Ports and Applications by
+  drawings, and console pictures are added for the catalog
   systems the theme has no art for, all made from freely licensed photos
   (`mods/console-pictures`; [ATTRIBUTION.md](ATTRIBUTION.md) credits each
   photo). These changes are noted in the theme's README;
-- the settings screens (Nano Settings and the Quick Menu) have the Minima
-  theme's look on a Midnight background (**Theme Settings → Settings Theme**
-  sets it back to the XMB's, **Background Colour** changes the colour);
+- the settings screens (Thimsy Settings and the Quick Menu) have the Minima
+  theme's look on a Midnight background (**Theme Settings → Background
+  Colour** changes the colour);
 - the menu sounds are off (**Theme Settings → Navigation Sounds** turns them
   on);
 - the stick LEDs are on and follow the screen's colour (RGB);

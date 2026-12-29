@@ -112,6 +112,10 @@ inline bool usesProperty(bool persist, bool esdeTheme, bool esdeSettingsMinima, 
     return persist && !esdeHome(esdeTheme, esdeSettingsMinima) && !ndsTheme;
 }
 
+// Whether a menu that reads the place also takes it. An overlay that ends with its game (Linux) only stands
+// there until the new home takes over: the place is that home's.
+inline bool takesProperty(bool overlay, bool endsWithItsGame) { return !overlay || !endsWithItsGame; }
+
 // "<system id>|<rom key>", as the one-shot property that carries the place across a restart of Nano.
 // The id never holds a '|'; the key may (only the first '|' splits). False for anything malformed.
 inline std::string encode(const std::string& sysId, const std::string& romKey) {

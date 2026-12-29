@@ -12,6 +12,8 @@
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
  */
 
+#define LOG_TAG "gammaos-scraper"   // before the first include: log.h else sets none
+
 #include "NanoScraper.h"
 #include "NanoScrapeFetch.h"
 #include "NanoScrapeMatch.h"
@@ -46,10 +48,6 @@
 #include <curl/curl.h>
 
 #include <log/log.h>
-
-#ifndef LOG_TAG
-#define LOG_TAG "gammaos-scraper"
-#endif
 
 namespace android {
 namespace nanoscraper {

@@ -6,6 +6,7 @@
 // the lookups padd and Nano use must not depend on it; the header's static_asserts already hold the
 // tables free of duplicates and every setting heard.
 #include <cstring>
+#include <set>
 #include <string>
 
 #include "gtest/gtest.h"
@@ -41,6 +42,37 @@ TEST(ProtocolTables, WatchedKeysAndPrefixes) {
     EXPECT_FALSE(tp::isWatched(tp::kMergedKey));
 }
 
+TEST(PaddRequest, EachIsAskedBehindTheOthers) {
+    EXPECT_EQ(tp::paddRequestValue("", "quit-game"), "1:quit-game");
+    // A padd started again goes on from the number in the key.
+    EXPECT_EQ(tp::paddRequestValue("9:wake", "browser-cursor:on"), "9:wake\n10:browser-cursor:on");
+    // Not one of padd's own: the numbers begin.
+    EXPECT_EQ(tp::paddRequestValue("quit-game", "wake"), "1:wake");
+}
+
+TEST(PaddRequest, TheOldestGoWhenTheStoreHasNoRoom) {
+    std::string v;
+    for (int i = 0; i < 120; ++i) v = tp::paddRequestValue(v, tp::kPadShellVerb);
+    EXPECT_EQ(v, "115:pad-shell\n116:pad-shell\n117:pad-shell\n118:pad-shell\n119:pad-shell\n120:pad-shell");
+    v = tp::paddRequestValue(v, "quit-game");
+    EXPECT_LE(v.size(), 91u);
+    EXPECT_EQ(v.substr(v.rfind('\n') + 1), "121:quit-game");
+}
+
+TEST(PaddRequest, CommandsThatWaitTogetherHaveKeysOfTheirOwn) {
+    EXPECT_EQ(tp::padShellKey(1), "sys.thimsy.padd.shell.1");
+    EXPECT_EQ(tp::padShellKey(9), tp::padShellKey(1));   // long read by then
+    std::string v;
+    std::set<std::string> keys;
+    size_t lines = 0;
+    for (unsigned long long n = 1; v.size() + 12 <= 91; ++n) {   // as many as fit at their shortest
+        v = tp::paddRequestValue(v, tp::kPadShellVerb);
+        keys.insert(tp::padShellKey(n));
+        ++lines;
+    }
+    EXPECT_EQ(keys.size(), lines);
+}
+
 TEST(ProtocolTables, TheCompileTimeChecksAgreeWithTheRuntimeOnes) {
     static_assert(tp::detail::heardThrough("persist.gammaos.gamepad.x", "persist.gammaos.gamepad."), "");
     static_assert(!tp::detail::heardThrough("persist.gammaos.gamepad", "persist.gammaos.gamepad."), "");
@@ -68,6 +100,8 @@ TEST(ProtocolTables, TheCompileTimeChecksAgreeWithTheRuntimeOnes) {
 TEST(ProtocolTables, TheRoutersNames) {
     EXPECT_TRUE(tp::isWatched(tp::kGameDefinitionKey));
     EXPECT_TRUE(tp::isWatched(tp::kPowerStateKey));
+    EXPECT_TRUE(tp::isWatched(tp::kGameKindKey));
+    EXPECT_STREQ(tp::kGameKindKey, "sys.thimsy.game.kind");  // the session's Launch module's
     EXPECT_FALSE(tp::isWatched(tp::kSafeModeKey));
     EXPECT_FALSE(tp::isPaddSetting(tp::kGameDefinitionKey));
     EXPECT_STREQ(tp::kGameDefinitionKey, "sys.thimsy.game.definition");  // the session's Launch module's
@@ -78,6 +112,13 @@ TEST(ProtocolTables, TheRoutersNames) {
     EXPECT_STREQ(tp::kTapActionRequest, "action ");  // then the action's name ("menu")
     EXPECT_FALSE(tp::isWatched(tp::kTapActionRequest));
     EXPECT_FALSE(tp::isWatched(tp::kTapLeaseOn));
+}
+
+// The summon's number (CU-ARCD-20): padd writes it, the overlay reads it; no setting, not watched.
+TEST(ProtocolTables, TheSummonNumbersKey) {
+    EXPECT_STREQ(tp::kSummonSeqKey, "sys.thimsy.padd.summon_seq");
+    EXPECT_FALSE(tp::isPaddSetting(tp::kSummonSeqKey));
+    EXPECT_FALSE(tp::isWatched(tp::kSummonSeqKey));
 }
 
 // The clean hold's key and value (CU-W40-D13-4): padd writes it, thimsy-rescue reads it; it is no

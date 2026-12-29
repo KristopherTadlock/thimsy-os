@@ -275,6 +275,24 @@ TEST(Kms, PutsPlanesUpright) {
     EXPECT_TRUE(k.kmsCalls.empty());
 }
 
+// The launcher's last picture stays on a plane after its game (CU-ARCD-19): off before another program.
+TEST(Kms, TurnsOverlayPlanesOff) {
+    FakeKms k = FakeKms::handheld();
+    k.planeCrtc = {{57, 85}, {64, 85}, {80, 68}};   // a primary, an overlay, a cursor
+    std::string err;
+    std::vector<uint32_t> planes;
+    k.universal = true;   // each kind is listed
+    EXPECT_FALSE(thimsy::kms::overlayPlanesOff(3, k.fn(), &planes, &err));   // not the card's master
+    EXPECT_NE(err.find("64"), std::string::npos) << err;
+    ASSERT_TRUE(thimsy::kms::setMaster(3, k.fn(), &err)) << err;
+    ASSERT_TRUE(thimsy::kms::overlayPlanesOff(3, k.fn(), &planes, &err)) << err;
+    EXPECT_EQ(planes, std::vector<uint32_t>({64}));
+    EXPECT_EQ(k.kmsCalls, std::vector<std::string>({"plane 64 off"}));
+    EXPECT_EQ(k.planeCrtc, (std::map<uint32_t, uint32_t>{{57, 85}, {80, 68}}));
+    ASSERT_TRUE(thimsy::kms::overlayPlanesOff(3, k.fn(), &planes, &err)) << err;
+    EXPECT_TRUE(planes.empty());
+}
+
 TEST(Kms, TurnsTheCrtcOffWhereTheDriverKeepsItsPrimary) {
     FakeKms k = FakeKms::handheld();
     k.keepsPrimary = true;

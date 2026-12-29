@@ -56,11 +56,11 @@ CONTROLS_PREFIXES = ("persist.gammaos.hotkeys.", "persist.gammaos.gamepad.", "sy
 # gives the function button to games; PhoneWindowManager reads it on Android, padd's hotkey layer on
 # Linux (PADD-CHORDS, S-9, padd_settings.d/chords.inc).
 CONTROLS_KEYS = {"persist.gammaos.nano.mode_quick_settings": "the function button's Toolbox switch (S-9)"}
-# The keys padd writes for Nano's overlay and the session are Android's (and the session's) own names,
+# The keys padd writes for Nano's overlay are Android's own names,
 # which Nano's control-key table (platform/linux/ControlKeys.cpp, from tools/nano-tree/control-keys.json)
 # lists as data: they are not copies of padd's contract.
 # kGamePidKey (padd_settings.d/chords.inc) is the session's own key, which Nano's Launcher writes.
-NANOS_OWN = {"kSummonKey", "kShowOverlayKey", "kButtonMapDeviceKey", "kSessionRequestKey", "kGamePidKey"}
+NANOS_OWN = {"kSummonKey", "kShowOverlayKey", "kButtonMapDeviceKey", "kGamePidKey"}
 
 
 def read(path):

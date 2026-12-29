@@ -414,19 +414,27 @@ bool NanoMenu::isPico8Cart(const std::string& path) {
 
 // The cover of a PICO-8 cart is the cart itself (a .p8.png is the cartridge picture with the game
 // data stored in it), which ScreenScraper rarely has and sometimes matches to the wrong game. A cover
-// the user set by hand (scraper "manual") still wins; any scraped metadata and fanart are kept. Called
+// the user set by hand (scraper "manual") still wins; any scraped metadata and fanart are kept. A
+// PortMaster port brings its picture too (mPlatformArt): it is the cover while Nano has none, picked or
+// scraped, and again after Reset Boxart; a port without one shows PortMaster's icon. Called
 // per visible ROM per frame, so the synthesized entry is cached and rebuilt only when its manifest
 // entry changes.
 const NanoMenu::ScrapeEntry* NanoMenu::scrapeEntryFor(const std::string& romPath) {
     const ScrapeEntry* e = scrapeIndexLookup(romPath);
-    if (!isPico8Cart(romPath)) return e;
-    if (e && e->scraper == "manual" && !e->box.empty()) return e;
+    const bool cart = isPico8Cart(romPath);
+    if (e && !e->box.empty() && (!cart || e->scraper == "manual")) return e;
+    const std::string* own = cart ? &romPath : nullptr;
+    if (!cart)
+        if (const PlatformArt* art = platformArtOf(romPath)) own = art->own.cover.empty() ? &art->icon : &art->own.cover;
+    if (!own || own->empty()) return e;
     CartArt& c = mCartArt[romPath];
-    const bool stale = !c.valid || c.src != e ||
+    const bool stale = !c.valid || c.src != e || c.entry.box != *own ||
         (e && (c.srcWhen != e->when || c.srcScraper != e->scraper || c.srcBox != e->box));
     if (stale) {
         c.entry = e ? *e : ScrapeEntry{};
-        c.entry.box = romPath;
+        c.entry.box = *own;
+        // Set Boxart's mark outlives Reset Boxart where the entry has other data: this is no pick.
+        if (!cart && c.entry.scraper == "manual") c.entry.scraper.clear();
         c.src = e;
         c.srcWhen = e ? e->when : 0;
         c.srcScraper = e ? e->scraper : std::string();
@@ -440,6 +448,17 @@ bool NanoMenu::romUsesCartArt(const std::string& romPath) {
     if (!isPico8Cart(romPath)) return false;
     const ScrapeEntry* e = scrapeIndexLookup(romPath);
     return !(e && e->scraper == "manual" && !e->box.empty());
+}
+
+bool NanoMenu::romBoxartResettable(const std::string& romPath) {
+    const ScrapeEntry* e = scrapeIndexLookup(romPath);
+    return e && !e->box.empty() && !romUsesCartArt(romPath);
+}
+
+const NanoMenu::PlatformArt* NanoMenu::platformArtOf(const std::string& romPath) const {
+    if (mPlatformArt.empty()) return nullptr;
+    const auto it = mPlatformArt.find(romPath);
+    return it == mPlatformArt.end() ? nullptr : &it->second;
 }
 
 float NanoMenu::cartPixelSize(float target, float maxSide) {
@@ -925,6 +944,48 @@ void NanoMenu::saRequestArt(const std::string& path, int maxDim, int target, con
     mSaDecCv.notify_one();
 }
 
+bool NanoMenu::saArtPending(int target, const std::string& path) {
+    std::lock_guard<std::mutex> lk(mSaDecMutex);
+    return mSaDecInFlight.count(saTagKey(target, path)) != 0 ||
+           std::any_of(mSaDecDone.begin(), mSaDecDone.end(),
+                       [&](const SaDecRes& r) { return r.target == target && r.path == path; });
+}
+
+// What a ROM scan found (render thread). A game whose pictures are new, changed or gone (PortMaster
+// installed, updated or removed it) drops what was cached of the old ones; the next draw asks again.
+void NanoMenu::platformArtAdopt(int sysIdx, PlatformArtMap found) {
+    bool changed = false;
+    for (auto& kv : found) {
+        const auto [it, fresh] = mPlatformArt.try_emplace(kv.first);
+        if (!fresh && it->second == kv.second) continue;
+        changed = true;
+        for (const std::string& f : {it->second.own.cover, it->second.own.screenshot}) {
+            if (f.empty()) continue;
+            {   // half written at the last look, say: read again at once, not in half a minute
+                std::lock_guard<std::mutex> lk(mSaDecMutex);
+                mSaDecFailed.erase(saTagKey(SA_BOX, f));
+            }
+            auto t = mEsdeTexCache.find(f);
+            if (t != mEsdeTexCache.end()) {
+                if (t->second) glDeleteTextures(1, &t->second);
+                mEsdeTexCache.erase(t);
+            }
+            mEsdePngDims.erase(f);
+            esdeArtForget(f);
+        }
+        it->second = std::move(kv.second);
+        const auto box = mRomBoxartCache.find(kv.first);
+        if (box != mRomBoxartCache.end()) {
+            if (box->second.tex) glDeleteTextures(1, &box->second.tex);
+            mRomBoxartCache.erase(box);
+        }
+        esdeForgetGameMedia(kv.first);
+    }
+    if (!changed) return;
+    if (mEsdeLoadedSysIdx == sysIdx) mEsdeLoadedSysIdx = -1;   // the system's first pictures: its layout with pictures
+    mDisplayDirty = true;
+}
+
 // Render thread: upload any finished CPU decodes to GL and route each to its target.
 void NanoMenu::saDrainArt() {
     std::vector<SaDecRes> done;
@@ -985,7 +1046,7 @@ void NanoMenu::saDrainArt() {
     // empty placeholder goes, so the next draw asks for it.
     if (landed.empty()) return;
     for (auto it = mRomBoxartCache.begin(); it != mRomBoxartCache.end();) {
-        const ScrapeEntry* e = it->second.tex ? nullptr : scrapeIndexLookup(it->first);
+        const ScrapeEntry* e = it->second.tex ? nullptr : scrapeEntryFor(it->first);   // ports share a picture too
         it = e && landed.count(e->box) ? mRomBoxartCache.erase(it) : std::next(it);
     }
 }
@@ -1468,6 +1529,10 @@ void NanoMenu::scrapeSystemsAsync(const std::vector<int>& sysIdxs) {
             // waits 24 hours (Overwrite and Scrape This Game ask again).
             const std::string* ov = romNameOverrideFor(rom);
             auto it = mScrapeIndex.find(rom);
+            // A PortMaster port with its own picture has its art. No service knows ports as a system, so a
+            // lookup could only find another game of that name (Overwrite and Scrape This Game still ask).
+            const PlatformArt* own = overwrite ? nullptr : platformArtOf(rom);
+            if (own && !own->own.cover.empty() && (it == mScrapeIndex.end() || it->second.box.empty())) continue;
             // The search name: what the game was found under, else the title the user typed, so a
             // corrected one can match, else the file name (searchName).
             std::string query = ov ? *ov : std::string();

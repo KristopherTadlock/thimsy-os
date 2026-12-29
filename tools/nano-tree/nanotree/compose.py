@@ -14,6 +14,10 @@ from .patchfile import Patch, Section
 
 Entries = Dict[str, Tuple[str, str]]  # path relative to nano/ -> (mode, blob id)
 MARKER = ".nano-compose.json"
+# In the folder from before its first file goes or comes until all are there: a compose that was stopped (Ctrl+C, a
+# full disk) left it, so the next one may take the folder up again, and what reads the folder refuses it.
+# nano/test/host/Makefile and nano/cmake/unit_data.cmake look for it by this name.
+UNFINISHED = ".nano-compose-unfinished"
 
 
 def _decode(b: bytes) -> str:
@@ -119,12 +123,25 @@ def write_file(path: str, data: bytes, mode: str) -> None:
 
 
 def prepare_out(out: str) -> None:
-    """Empty OUT for a new composition; refuse a non-empty directory not made by compose."""
+    """Empty OUT for a new composition and mark it UNFINISHED; refuse a non-empty directory not made by compose."""
     if os.path.isdir(out) and os.listdir(out):
-        if not os.path.isfile(os.path.join(out, MARKER)):
+        if not any(os.path.isfile(os.path.join(out, m)) for m in (MARKER, UNFINISHED)):
             raise NanoTreeError("%s exists and was not written by compose; remove it first" % out)
-        shutil.rmtree(out)
     os.makedirs(out, exist_ok=True)
+    with open(os.path.join(out, UNFINISHED), "wb"):
+        pass
+    for name in os.listdir(out):
+        path = os.path.join(out, name)
+        if os.path.isdir(path) and not os.path.islink(path):
+            shutil.rmtree(path)
+        elif name != UNFINISHED:
+            os.remove(path)
+
+
+def refuse_unfinished(folder: str) -> None:
+    if os.path.lexists(os.path.join(folder, UNFINISHED)):
+        raise NanoTreeError("%s is only half written: its compose was stopped; run nano_tree.py compose %s again"
+                            % (folder, folder))
 
 
 def compose(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, out: str,
@@ -152,6 +169,7 @@ def compose(layout: Layout, cfg: Upstream, fork: Fork, cache: Cache, out: str,
     with open(os.path.join(out, MARKER), "w", encoding="utf-8", newline="\n") as f:
         json.dump({"base": cfg.base, "files": len(want), "siblings_missing": missing}, f, indent=2)
         f.write("\n")
+    os.remove(os.path.join(out, UNFINISHED))
     return want
 
 

@@ -11,6 +11,11 @@
       }
     ]
   },
+  "androidapps": {
+    "licence": "CC BY-NC 4.0",
+    "photos": [],
+    "drawn": "drawings/androidapps.html"
+  },
   "apf": {
     "licence": "CC BY-NC 4.0",
     "photos": [
@@ -193,6 +198,11 @@
         "licence_url": "https://creativecommons.org/licenses/by-sa/4.0/"
       }
     ]
+  },
+  "ports": {
+    "licence": "CC BY-NC 4.0",
+    "photos": [],
+    "drawn": "drawings/ports.html"
   },
   "quake": {
     "licence": "CC BY-SA 4.0",

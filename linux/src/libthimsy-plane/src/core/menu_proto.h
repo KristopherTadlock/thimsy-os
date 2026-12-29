@@ -24,6 +24,10 @@
  *                        has signalled
  *   show | hide          enable or disable the menu
  *   pause on | pause off the pause gate (2A.5)
+ *   keep on | keep off   on: what the menu shows from here on stays on its plane when the game ends,
+ *                        until another program puts its own there (CU-ARCD-19). Sent while the overlay
+ *                        is the launcher over a game that is being closed; off again at connect and
+ *                        with `hide`
  *   heartbeat            every 500 ms while the menu is shown or `pause on` holds (section 8,
  *                        guard 2); any other line counts as one too
  *   shot <n>             the Control Center's Screenshot tile (parity-09): one picture of what the
@@ -140,6 +144,8 @@ typedef enum {
     TP_MSG_HIDE,
     TP_MSG_PAUSE_ON,
     TP_MSG_PAUSE_OFF,
+    TP_MSG_KEEP_ON,
+    TP_MSG_KEEP_OFF,
     TP_MSG_HEARTBEAT,
     TP_MSG_SAMPLE,
     TP_MSG_SHOT, /* overlay -> hook: `shot <n>` */

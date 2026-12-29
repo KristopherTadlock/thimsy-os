@@ -133,6 +133,7 @@ DozePlan planDoze(const SleepContext& ctx);
 // doze saved comes back.
 SleepPlan planSleepAfterDoze(const SleepContext& ctx);
 
+constexpr const char* kMemSleepFile = "/sys/power/mem_sleep";
 // device.json's power.mem_sleep for a board that must not suspend.
 constexpr const char* kNoSuspend = "none";
 // Whether this sleep is the one without a suspend.
@@ -150,6 +151,9 @@ std::string chooseMemSleep(const std::string& offered, const std::string& prefer
 // never reads the key: a mode the device does not wake from must not be one setting away.
 constexpr const char* kTestMemSleepKey = "persist.thimsy.power.mem_sleep";
 std::string preferredMemSleep(const std::string& device, const std::string& test, bool devImage);
+// The preferred mode once a deep sleep did not wake (io/DeepSleepGuard.h): "s2idle" where it would have
+// been deep, else the mode as it is.
+std::string withoutDeep(const std::string& offered, const std::string& preferred);
 // "mem" if /sys/power/state offers it, else "freeze", else empty (the device can't sleep).
 std::string chooseState(const std::string& offered);
 

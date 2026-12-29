@@ -373,6 +373,8 @@ Status: done in the code (Nano patch and mods), host-tested only. Not built in a
 
 ### What was built
 
+**Changed 2026-12-28 (docs/linux/DECISIONS.md CU-DS-SIDE-DEFAULT):** Auto is Side by Side Big + Little from 5:4 on and Stacked Big + Little on anything narrower, for the DS and the 3DS alike. SeedlessDS shows Single and the two side by side profiles by its own layouts 0 and 1 and its own swap, with no nudges; only the stacked ones still have them. L3 and R3 are bound there (`s_4`, `s_5`) while its screens are not moved. What follows is as build 53 had it.
+
 - **One shared model** (`NanoDsLayout.h/.cpp`, pure C++, no Android code, shared with Linux through nanoplat): five arrangements (Single, Stacked, Stacked Big + Little, Side by Side, Side by Side Big + Little), Swap Top and Bottom, Auto and Emulator's Own. The geometry is maths on the window size and the console's screen sizes (DS 256x192 twice; 3DS 400x240 over 320x240): everything centred, no gap, no integer scaling, the shape kept, the little screen between 1/3 and 1x of the big one's scale. Auto takes the big + little arrangement whose big screen is larger (a tie stacks): square, 4:3, 10:9 and 8:7 windows stack. DS: 16:9, 3:2 and 5:3 go side by side. 3DS (its top screen is wider): 16:10 and wider go side by side, 3:2 stacks (the turn is at 1.58:1). It runs once per launch; nothing per frame.
 - **The choice**: per system (Game Systems > the DS or 3DS system > Screen Layout, Swap Top and Bottom) and per game (Game Options, "System Default" first), in `/data/system/nano_screen_layouts.json`. Game > system > Auto.
 - **The launch step** (`NanoDsLayoutApply.cpp`, `nanodsl::beforeLaunch`): in `NanoMenu::emuSettingsSyncLaunch`, which every launch passes after the emulator under the overlay is closed and after NanoEmuSync's copy from the card, so the next sync carries Nano's result to the card. It takes provisioning's config lock (waits up to a second, as the other launch steps: the first multitap run holds it for longer than 200 ms at a time), never writes while the app has a process, reads the displays from SurfaceFlinger (Handheld, Docked, Dual Screen with the monitor or the panel as the main screen, and a device with two built-in screens, which counts as Dual Screen; Mirror counts as Handheld), and logs `ds layouts: <pkg> <result>, <mode> <size>, <profile>, N ms`.
@@ -409,9 +411,9 @@ What Nano does: provisioning binds L3/R3 in WatermelonDS and Azahar ("stickClick
 | Window | Auto | Big screen | Little screen |
 |---|---|---|---|
 | 720x720 (Cube, RG Rotate, ZPG A1) | stacked | 720x540 | 240x180 |
-| 640x480, 960x720, 1024x768, 1280x960 (4:3) | stacked | 3/4 of the width | 1/4 |
+| 640x480, 960x720, 1024x768, 1280x960 (4:3) | side by side (stacked before CU-DS-SIDE-DEFAULT) | 3/4 of the width | 1/4 |
 | 1280x720 ... 3840x2160 (16:9) | side by side | 1440x1080 at 1080p | 480x360 |
-| 960x640, 1620x1080 (3:2) | side by side (3DS: stacked) | 720x540 at 960x640 | 240x180 |
+| 960x640, 1620x1080 (3:2) | side by side (3DS too since CU-DS-SIDE-DEFAULT) | 720x540 at 960x640 | 240x180 |
 | 1600x1440 (GKD 350H) | stacked | 1440x1080 | 480x360 |
 | 1240x1080 (RP Classic) | stacked | 1080x810 | 360x270 |
 | 800x480 | side by side | 600x450 | 200x150 |

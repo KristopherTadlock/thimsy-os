@@ -104,7 +104,7 @@
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
 // and a launch is in front (or at the home, unless Nano's own sleep loop reads the buttons), each
 // pad's event is asked of the dock wake before a merger sees it; a button asks the
-// session's "wake" (sys.thimsy.session.request), at most once per 2 s, and the game (or Nano's
+// session's "wake" (askSession), at most once per 2 s, and the game (or Nano's
 // menu) does not get it.
 //
 // sys.thimsy.padd.player.<N> (core/Players.h's playerValue) is written for every player whose device came or
@@ -132,6 +132,7 @@
 #include "core/HotkeyRouter.h"
 #include "core/Merger.h"
 #include "core/MouseMode.h"
+#include "core/PadClass.h"
 #include "NanoPadMerge.h"
 #include "core/PadSlots.h"
 #include "core/PadSpec.h"
@@ -141,10 +142,6 @@
 #include "core/StartSelect.h"
 
 namespace padd {
-
-// thimsy-stage's (StageCore.h kKeyGameClosing): "1" from when the game is asked to end until it is gone.
-// Read when a quit runs or its "then" is due, never watched.
-constexpr const char* kGameClosingKey = "sys.thimsy.game.closing";
 
 // What the router asks of the daemon (or the replay).
 class RouterHost {
@@ -429,6 +426,11 @@ class Router {
     bool mouseComboAllowed() const;
     // Mouse Mode follows its switch, Controller Bindings, the game and the pad; the combo's toggle.
     void updateMouse();
+    // facesByPrint for the launch in front (core/PadClass.h), given to the merger.
+    void setPrinted(bool mouseMode, std::vector<OutEvent>* out) {
+        merger_->setPrinted(!hot_.launch().empty() && facesByPrint(spec_, gameKind_, mouseMode),
+                            mouseMode || !xyCrossed(gameDefinition_), out);
+    }
     void tellMouse();   // its banner, when what the user last heard no longer holds
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
@@ -486,6 +488,8 @@ class Router {
     // The router's output to the host: keys on Thimsy Keys, stage verbs (quit-game when no stage
     // takes a close), the session's quit-game, notes.
     void flushHotkeys();
+    // Asks the session for a verb, behind what it has not read yet (kPaddRequestKey).
+    void askSession(const std::string& verb);
     // The button actions that fired (and came due), carried out: taps, store writes, notes.
     void runButtonActions();
     // A button action's tap of a gamepad button (ActionStep::Kind::PadTap) on Thimsy
@@ -598,6 +602,8 @@ class Router {
     MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)
     BrowserMode browser_;      // the pad drives the browser (CU-BROWSER)
     bool browserInFront_ = false;  // sys.thimsy.game.browser as last read
+    std::string gameKind_;         // sys.thimsy.game.kind as last read
+    std::string gameDefinition_;   // sys.thimsy.game.definition as last read
     bool browserLowMemory_ = false;  // MemTotal at/below the cutoff: no tab outputs
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
     bool mouseTold_ = false;   // Mouse Mode as the session's banner last said it (tellMouse)

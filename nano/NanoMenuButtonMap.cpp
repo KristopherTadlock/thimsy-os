@@ -200,9 +200,13 @@ int bmapPadTag(bmap::DeviceId* dev, int fd) {
 }
 
 // The code a chord's setting (FACE_SOUTH ...) has on dev, to compare with padModelCode: by the built-in pad's
-// model for a slot device, whichever member pressed, because that is how modelCode names the buttons.
+// model for a slot device, whichever member pressed, because that is how modelCode names the buttons (bottom
+// 305, right 304). thimsy-padd's device (Linux) sends codes of its own, bottom 304 and right 305, after Button
+// Remap.
 int chordCode(const std::string& setting, const bmap::DeviceId& dev, const bmap::GamepadState& gp) {
-    return bmap::buttonMapEvdev(setting, bmap::padModelFor(dev, padSpecs(), gp));
+    const bmap::PadModel m = bmap::padModelFor(dev, padSpecs(), gp);
+    if (bmap::paddPlayerOf(dev) == 0) return bmap::buttonMapEvdev(setting, m);
+    return nanoabxy::swappedAB(bmap::paddButtonEvdev(setting, m, gp));
 }
 
 const char* trUi(const char* s) { return trDyn(s); }
@@ -361,6 +365,7 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     probeVirtualTriggerKeys(&ui->gp);   // the map only: the key paths need no key bits (buttonMapEvdev)
     env.players = bmap::playersFrom(connectedGamepads(), ui->gp);
     ui->pad = padFor(dev, ui->gp, devTag);
+    ui->pad.givenByPrint = bmap::givenByPrint(env.paths, ctx, ui->pad);
     ui->result = bmap::build(env, ctx, ui->pad, ui->cat);
     if (ctx.kind == bmap::Context::kBrowser) {
         const bmap::BrowserState bs = bmap::browserState(ui->gp.running, prop("sys.gammaos.bindings.enabled") != "0",
@@ -636,14 +641,14 @@ bmap::MenuFocus NanoMenu::bmapMenuFocus() {
     };
     // The ES-DE home draws its own system and game views while no Nano level is pushed.
     if (mEsdeTheme && mPs3Stack.empty()) {
-        if (mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return f;
-        const int sysIdx = mEsdeSysList[mEsdeSysSel];
-        if (!mEsdeInGamelist) { fromSystem(sysIdx, bmap::MenuFocus::kSystem); return f; }
-        if (!fromSystem(sysIdx, bmap::MenuFocus::kGame)) return f;
-        const auto& roms = mXmbSystems[sysIdx].roms;
-        if (mEsdeGameSel < 0 || mEsdeGameSel >= (int)roms.size()) { f.item = bmap::MenuFocus::kNoItem; return f; }
-        f.romPath = roms[mEsdeGameSel];
-        gameEmu(sysIdx, f.romPath);
+        const int id = esdeFocused();
+        if (id < 0) return f;
+        // Applications and Recently Played themselves have no emulator to map: no item.
+        if (!mEsdeInGamelist) { fromSystem(id, bmap::MenuFocus::kSystem); return f; }
+        int s = -1, g = -1;
+        if (!esdeRowGame(mEsdeGameSel, &s, &g) || !fromSystem(s, bmap::MenuFocus::kGame)) return f;
+        f.romPath = mXmbSystems[s].roms[g];
+        gameEmu(s, f.romPath);
         return f;
     }
     if ((mNdsTheme || mMinimaTheme) && mNdsAtRoot && mPs3Stack.empty()) { f.atCategories = true; return f; }

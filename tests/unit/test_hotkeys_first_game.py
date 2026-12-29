@@ -132,16 +132,18 @@ class SeedlessDs(util.TestCase):
         """SeedlessDS 1.0.1 KeyMap: PREFS "keymap", SCHEMA_VER 2; migrate() (a missing or older
         _KeyMapVer) erases only the k_ button keys, never the s_ shortcuts. The file it writes at its
         first game holds just _KeyMapVer 2, which the template is."""
-        (r,) = rules_for("seedlessds", SEEDLESS_KEYMAP)
-        self.assertEqual(r["template"], "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
-                                        "    <int name=\"_KeyMapVer\" value=\"2\" />\n</map>\n")
-        self.assertIs(r["mkdir"], True)
-        self.assertEqual((r["format"], r["type"], r["mode"]), ("xml_prefs", "int", "add"))
+        rules = rules_for("seedlessds", SEEDLESS_KEYMAP)
+        self.assertEqual(len(rules), 2)   # the hotkeys, and L3 and R3 (test_ds_layouts)
+        for r in rules:
+            self.assertEqual(r["template"], "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n<map>\n"
+                                            "    <int name=\"_KeyMapVer\" value=\"2\" />\n</map>\n")
+            self.assertIs(r["mkdir"], True)
+            self.assertEqual((r["format"], r["type"], r["mode"]), ("xml_prefs", "int", "add"))
 
     def test_shortcuts_are_still_s1_s2_s3(self):
         """specials: fn 1 Fast Forward, 2 Quick Save, 3 Quick Load; the first key map profile's key is
         "s_<fn>" (sKey). Its key is free only when no other shortcut or button of that profile has it."""
-        (r,) = rules_for("seedlessds", SEEDLESS_KEYMAP)
+        (r,) = [r for r in rules_for("seedlessds", SEEDLESS_KEYMAP) if not r.get("stickClicks")]
         a = profile("seedlessds")["actions"]
         self.assertEqual(r["values"], {"s_1": str(F_KEYS[a["fast_forward"]["key"]]),
                                        "s_2": str(F_KEYS[a["save_state"]["key"]]),
@@ -385,7 +387,8 @@ class Engine(util.TestCase):
                      "LaunchProvisionsOnlyTheLaunchedApp", "LaunchOfAnAppWithoutRulesDoesNothing",
                      "WatermelonDsKeyOnAnAlternateOrChordStays", "NeverTheAppsOwnFolder", "LaunchRunsTheAppsRules",
                      "LaunchWaitsForABusyLockThenRuns", "LaunchLockStaysBusy", "LaunchOfARunningAppTouchesNothing",
-                     "LaunchOfAKeptAppTouchesNothing", "LaunchWithHotkeysOffRunsOnlyAlwaysRules",
+                     "LaunchOfAKeptAppTouchesNothing", "LaunchOfSeedlessDsFollowsItsLayout",
+                     "LaunchWithHotkeysOffRunsOnlyAlwaysRules",
                      "M64PlayersHaveTheirProfileWithHotkeysOff", "M64DeletedProfileComesBackWithHotkeysOff",
                      "LaunchOfAnAppWithoutPrivateRulesDoesNothing", "LaunchMarkCovers"):
             self.assertIn("[       OK ] FirstGame." + name + "\n", proc.stdout)

@@ -1,3 +1,5 @@
+#define LOG_TAG "GammaOSNano"   // before the first include: log.h else sets none
+
 #include "NanoProvisionFile.h"
 
 #include <ctype.h>
@@ -497,7 +499,7 @@ bool validRule(const njson::Value& rule) {
                                         "section", "type", "template", "mkdir", "always",
                                         "onceFile", "requires", "binds", "separator", "assign",
                                         "freeKey", "stickClicks", "unique", "players", "slots",
-                                        "onlyDefaults"};
+                                        "onlyDefaults", "while"};
     for (const auto& kv : rule.obj) {
         bool known = false;
         for (const char* k : kKeys) known = known || kv.first == k;
@@ -600,6 +602,15 @@ bool validRule(const njson::Value& rule) {
         // Never met: the rule would wait for good and nothing would say so.
         if (r->getString("file").empty() || (trim(r->getString("line")).empty() && r->getString("contains").empty()))
             return false;
+    }
+    if (const njson::Value* w = rule.find("while")) {
+        const njson::Value* values = w->isObject() ? w->find("values") : nullptr;
+        const std::string name = w->isObject() ? w->getString("file") : std::string();
+        if (!rule.getBool("stickClicks") || name.empty() || name.find('/') != std::string::npos || !values ||
+            !values->isObject() || values->obj.empty())
+            return false;
+        for (const auto& kv : values->obj)
+            if (!kv.second.isNumber()) return false;
     }
     // The type is the entry's tag: with one Android does not know, the app loses every setting in the file.
     if (format == "xml_prefs" && !oneOf(rule.getString("type", "string"), {"string", "int", "long", "boolean", "set"}))
@@ -869,6 +880,9 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
     const njson::Value* values = rule.find("values");
     const njson::Value* unique = rule.find("unique");
     if (!values || !values->isObject()) return false;
+    const bool sticks = rule.getBool("stickClicks");
+    std::map<std::string, std::string> owned = sticks ? stickOwned(st, t.path) : std::map<std::string, std::string>();
+    const std::map<std::string, std::string> ownedBefore = owned;
     std::vector<std::string> lines = toLines(text);
     for (auto& l : lines)
         if (trim(l) == "<map />" || trim(l) == "<map/>") {   // how Android writes a file with no settings
@@ -888,6 +902,19 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
             return false;
         }
         const bool present = found == XmlFind::kFound;
+        if (sticks) {
+            auto o = owned.find(kv.first);
+            if (o != owned.end() && !(present && cur == o->second)) owned.erase(o);   // changed since: the user's
+            if (st.comboOnSticks) {
+                // Nano's own bind, still as Nano made it: its entry goes, which is how these apps unbind.
+                if (present && owned.count(kv.first) && cur == want) {
+                    lines.erase(lines.begin() + at, lines.begin() + last + 1);
+                    owned.erase(kv.first);
+                    changed = true;
+                }
+                continue;
+            }
+        }
         // An int keycode of 0 (KEYCODE_UNKNOWN) is unbound. A string set is only ever added.
         if (present && type == "int" && cur == "0") cur.clear();
         std::string v;
@@ -920,11 +947,13 @@ static bool applyXmlPrefs(Target& t, const njson::Value& rule, const RuleState& 
             if (end == lines.size()) return false;
             lines.insert(lines.begin() + end, line);
         }
+        if (sticks) owned[kv.first] = v;
         changed = true;
     }
     if (once && !newly.empty() && !onceRecordAll(st, t.path, done, newly)) return false;
     const bool ok = !changed || writeLines(t, lines);
     if (once && !newly.empty() && !ok) onceRestore(st, t.path, done);
+    if (sticks && ok && owned != ownedBefore) stickRecord(st, t.path, owned);
     return ok;
 }
 
@@ -1356,7 +1385,28 @@ bool requirementMet(const njson::Value& rule, const RuleState& st) {
     return false;
 }
 
-bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& st) {
+// Whether every value of the rule's "while" stands in its file (NanoProvisionFile.h).
+static bool whileMet(const std::string& path, const njson::Value& rule) {
+    const njson::Value* w = rule.find("while");
+    const njson::Value* values = w ? w->find("values") : nullptr;
+    if (!values) return true;
+    Target t;
+    std::string text;
+    if (!openTarget(path.substr(0, path.rfind('/') + 1) + w->getString("file"), &t) || !readTarget(t, &text)) return true;
+    const std::vector<std::string> lines = toLines(text);
+    for (const auto& kv : values->obj) {
+        size_t first = 0, last = 0;
+        std::string cur;
+        if (findXmlEntry(lines, "name=\"" + xmlEscape(kv.first) + "\"", &first, &last, &cur) == XmlFind::kFound
+            && std::fabs(strtod(cur.c_str(), nullptr) - kv.second.num) > 1e-4)
+            return false;
+    }
+    return true;
+}
+
+bool provisionFile(const std::string& path, const njson::Value& rule, const RuleState& given) {
+    RuleState st = given;
+    if (!whileMet(path, rule)) st.comboOnSticks = true;
     // No slot devices with Controller Enable off: a player rule neither writes nor records, so it
     // provisions when the setting goes on.
     if (!st.controllerEnable && playerRule(rule)) return true;

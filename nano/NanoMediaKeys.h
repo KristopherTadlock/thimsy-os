@@ -72,6 +72,26 @@ inline bool playOpensAgain(bool radio, bool opening, bool opened, bool playing, 
     return over || (radio && !opening && !(opened && playing));
 }
 
+// What the player on the screen does with a film or a channel at a remote's button, and at START, which is
+// "playpause" (NanoMenuMedia.cpp vidMediaButton).
+//   Opening: nothing, as with every button but Back, which cancels. The worker still sets the player up, and
+//     a Stop left the mark of a stopped film on one that then ran: a picture without sound.
+//   Asking, the "Resume Playback" question: Play answers it with the choice that is lit, as A does. Pause
+//     and Stop have nothing to pause, and the place the question is about stays kept.
+//   Open: each does what it says.
+enum class Film { Opening, Asking, Open };
+enum class FilmAct { None, Toggle, Answer, Stop, Next, Prev };
+
+inline FilmAct filmButton(Film film, bool playing, const std::string& cmd) {
+    if (film == Film::Opening) return FilmAct::None;
+    if (cmd == "next") return FilmAct::Next;
+    if (cmd == "prev") return FilmAct::Prev;
+    const bool play = cmd == "play", both = cmd == "playpause";
+    if (film == Film::Asking) return play || both ? FilmAct::Answer : FilmAct::None;
+    if (both || (play && !playing) || (cmd == "pause" && playing)) return FilmAct::Toggle;
+    return cmd == "stop" ? FilmAct::Stop : FilmAct::None;
+}
+
 // Puts a command in the music worker's queue (NanoMenuMusic.cpp). An open is for another song or station,
 // or for this one anew: nothing asked before it counts any more, and an open among that would only be
 // waited for. Of seeks in a row the last counts.

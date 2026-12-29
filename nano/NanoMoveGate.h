@@ -142,6 +142,7 @@ public:
         return false;
     }
     bool timedOut() const { return timedOut_; }
+    bool waiting() const { return startMs_ >= 0 && !over_; }   // a launch waits, or did until it was dropped
 
 private:
     bool over_ = false, timedOut_ = false;

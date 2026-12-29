@@ -910,6 +910,8 @@ int tp_turn_begin_locked(int fd, drmModeAtomicReqPtr base, const tp_turn_req* v,
             m->req = NULL;
         }
         if (m->req != NULL && old != NULL) add(m->req, old->t.id, old->p.rotation, TP_TP_ROTATE_0);
+        if (m->req != NULL && tp_menu_keeps_crtc_locked(tp_g.crtc_id)) /* not the launcher's, on the same plane */
+            tp_menu_keep_plane_locked(m->req, prog->t.id);
         return m->req != NULL ? 0 : -ENOMEM;
     }
     if (T.mode_w == 0) read_mode(fd, v, now.crtc);

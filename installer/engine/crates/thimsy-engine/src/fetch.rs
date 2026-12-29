@@ -1163,7 +1163,7 @@ fn content_range_start(v: &str) -> Option<(u64, Option<u64>)> {
 }
 
 /// Whether `e` came from a drive (or the user's share of it) being full.
-fn drive_full(e: &anyhow::Error) -> bool {
+pub(crate) fn drive_full(e: &anyhow::Error) -> bool {
     use std::io::ErrorKind::{QuotaExceeded, StorageFull};
     e.chain()
         .filter_map(|c| c.downcast_ref::<std::io::Error>())

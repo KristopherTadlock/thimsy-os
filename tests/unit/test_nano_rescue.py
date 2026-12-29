@@ -247,6 +247,14 @@ class Programs(util.TestCase):
                            "RescueE2E.NoBufferAtAllStillGoesBlind",
                            "RescueE2E.ASurfaceFlingerStuckAsTheRescueStartsStillTakesTheClose")
 
+    def test_a_menu_opened_again_shows_its_own_picture(self):
+        """The first frame goes before the show, or the layer comes up with the last menu's Close dialog; a
+        slow or refused buffer never costs the show."""
+        self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.AMenuOpenedAgainComesUpWithItsOwnPicture",
+                           "RescueE2E.TheCorePaintsBeforeItShowsAtEveryOpen",
+                           "RescueE2E.AMenuWithNoBufferToPaintIntoIsStillShown",
+                           "RescueE2E.AShowAskedForWhileTheBufferIsSlowGoesBeforeTheLook")
+
     def test_suspend_timeouts_and_refusals(self):
         """A suspend with no answer is still resumed; a refused close kills nothing."""
         self.expect_passed(self.run_program("rescue_e2e"), "RescueE2E.ASuspendWithNoAnswerIsStillResumed",
@@ -512,6 +520,24 @@ class Wiring(util.TestCase):
         alive = alive[:alive.index("\n    }\n")]
         self.assertEqual(re.findall(r"mAlive = (.*);", alive),
                          ["nanoprocs::countsAsRunning(mPackages.uidOf(f.pkg), !pidsOfPackage(mPackages, f.pkg).empty())"])
+
+    def test_the_cpu_menus_highlight_is_the_other_menus_red(self):
+        """The rows and the No/Yes buttons take Theme::selected; the Quick Menu drawn by the GPU, kOriginal."""
+        raster, accent = (util.slurp(os.path.join(util.ROOT, "nano", n), text=True)
+                          for n in ("NanoCpuRaster.h", "NanoMenuAccent.h"))
+        mine = re.search(r"Pixel selected = rgb\(0x(\w\w), 0x(\w\w), 0x(\w\w)\);", raster).groups()
+        theirs = re.search(r"kOriginal = \{(\d+)\.0f / 255\.0f, (\d+)\.0f / 255\.0f, (\d+)\.0f / 255\.0f\}", accent).groups()
+        self.assertEqual([int(v, 16) for v in mine], [int(v) for v in theirs])
+
+    def test_no_picker_keeps_the_old_blue_highlight(self):
+        """The Settings page and its Factory Reset question, the icon picker, the playlist picker, the delete
+        question and the media option lists: the menus' accent (NanoMenu::minimaAccent)."""
+        for name, times in (("NanoMenuSettingsRender.cpp", 2), ("NanoMenuPS3IconGrid.cpp", 1), ("NanoMenuMusic.cpp", 2),
+                            ("NanoMenuVideo.cpp", 1)):
+            src = util.slurp(os.path.join(util.ROOT, "nano", name), text=True)
+            self.assertEqual(src.count("minimaAccent(ar, ag, ab);"), times, name)
+            for blue in ("0.15f, 0.30f, 0.65f", "0.20f, 0.45f, 0.85f", "0.30f, 0.52f, 0.96f", "0.20f, 0.46f, 0.86f"):
+                self.assertNotIn(blue, src, name)
 
     def test_the_unit_tests_build_the_rescue_sources(self):
         bp = self.shipped(BP)

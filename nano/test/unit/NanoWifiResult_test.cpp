@@ -238,10 +238,31 @@ TEST(WifiResult, WpaSupplicantEventsMapToTheSameCauses) {
     EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-SSID-TEMP-DISABLED id=0 reason=CONN_FAILED"), Fail::Unknown);
     EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-NETWORK-NOT-FOUND"), Fail::NotFound);
     EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-ASSOC-REJECT bssid=aa:bb status_code=17"), Fail::AssocRejected);
-    EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-AUTH-REJECT aa:bb auth_type=0 auth_transaction=2 status_code=1"),
-              Fail::WrongPassword);
     EXPECT_EQ(failFromWpaEvent("CTRL-EVENT-CONNECTED - Connection to aa:bb completed"), Fail::None);
     EXPECT_EQ(failFromWpaEvent(""), Fail::None);
+}
+
+// PR 160: an access point with an address filter, or a full one, was called a wrong password, and the
+// new network was forgotten.
+TEST(WifiResult, AnAuthRejectIsAWrongPasswordOnlyWhenItProvesTheKey) {
+    auto reject = [](const std::string& rest) { return failFromWpaEvent("CTRL-EVENT-AUTH-REJECT aa:bb" + rest); };
+    // Open System (open, WPA2 and OWE networks): no key was used.
+    EXPECT_EQ(reject(" auth_type=0 auth_transaction=2 status_code=1"), Fail::AssocRejected);    // address filter
+    EXPECT_EQ(reject(" auth_type=0 auth_transaction=2 status_code=17"), Fail::AssocRejected);   // full
+    // WPA3: the first step carries no proof of the key, the second does.
+    EXPECT_EQ(reject(" auth_type=3 auth_transaction=1 status_code=1"), Fail::AssocRejected);
+    EXPECT_EQ(reject(" auth_type=3 auth_transaction=1 status_code=17"), Fail::AssocRejected);
+    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=15"), Fail::WrongPassword);
+    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=1"), Fail::WrongPassword);
+    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2 status_code=17"), Fail::AssocRejected);
+    // WEP's shared key: only the failed challenge.
+    EXPECT_EQ(reject(" auth_type=1 auth_transaction=4 status_code=15"), Fail::WrongPassword);
+    EXPECT_EQ(reject(" auth_type=1 auth_transaction=2 status_code=1"), Fail::AssocRejected);
+    // A line that leaves a number out proves nothing.
+    EXPECT_EQ(reject(""), Fail::AssocRejected);
+    EXPECT_EQ(reject(" status_code=15"), Fail::AssocRejected);
+    EXPECT_EQ(reject(" auth_type=3 status_code=15"), Fail::AssocRejected);
+    EXPECT_EQ(reject(" auth_type=3 auth_transaction=2"), Fail::AssocRejected);
 }
 
 TEST(WifiResult, WirelessDebuggingNeedsANetworkToTurnOn) {

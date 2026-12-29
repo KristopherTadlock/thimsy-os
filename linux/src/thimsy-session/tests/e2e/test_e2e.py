@@ -317,6 +317,7 @@ def build_root(base: str) -> Root:
     r.write("/run/thimsy/family", "rk3566\n")
     os.makedirs(r.p("/run/thimsy/props/ro"), exist_ok=True)
     os.makedirs(r.p("/storage/.config/thimsy"), exist_ok=True)
+    os.makedirs(r.p("/storage/.config/thimsy/root"), mode=0o700, exist_ok=True)   # root's own (S00base)
     # The Wi-Fi network's proxy (NET-WIFI writes it): the scraper is started with it (CU-W40-D15-1).
     r.write("/storage/.config/thimsy/persist.props", "persist.thimsy.net.proxy=proxy.lan:3128\n", 0o600)
     r.write("/usr/share/thimsy/device.json", json.dumps(DEVICE_JSON))
@@ -960,6 +961,7 @@ class RespawnedSession(SessionCase):
         r.write("/run/thimsy/session/fsck/mmcblk3p1.pid", "%d\n" % cls.orphan_fsck.pid)
         r.write("/run/thimsy/session/deferred-started", "1\n")
         r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+        r.write("/run/thimsy/props/sys.thimsy.padd.request", "7:wake\n8:quit-game")
         r.write("/proc/mounts", "/dev/mmcblk1p3 / erofs ro 0 0\n/dev/mmcblk1p4 /storage ext4 rw 0 0\n"
                                 "/dev/mmcblk2p1 /storage/1234-ABCD vfat rw 0 0\n")
         # The session adopts drives from mountinfo (its superblock options, W8-IDMAP-16).
@@ -984,6 +986,11 @@ class RespawnedSession(SessionCase):
         if cls.padd:
             cls.padd.wait()
         super().tearDownClass()
+
+    def test_a_quit_from_before_this_session_is_not_run(self):
+        self.set_prop("sys.thimsy.padd.request", "7:wake\n8:quit-game\n9:wake")
+        self.logs("request: wake (#9)")
+        self.assertNotIn("request: quit-game", self.log())
 
     def test_respawn(self):
         self.assertEqual(self.orphan.wait(timeout=30), -signal.SIGKILL)  # stopped by the new session
@@ -2082,6 +2089,71 @@ class S2idleOnATestCard(SessionCase):
         self.assertEqual(self.marks()[-1], "screen: backlight at " + level)
 
 
+class DeepSleepNote(SessionCase):
+    """The way back from a deep sleep that does not wake (io/DeepSleepGuard.h, CU-ARCD-SLEEP-12): the note
+    is on the card while the device is in deep and gone after the wake, and without it there is no deep."""
+
+    NOTE = "/storage/.config/thimsy/root/deep-sleep"
+    IMAGE = "v0.3-12-gabc 1700000000"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/run/thimsy/props/ro/ro.thimsy.build.version", cls.IMAGE.split()[0])
+        r.write("/run/thimsy/props/ro/ro.thimsy.build.date.utc", cls.IMAGE.split()[1])
+        r.write("/proc/sys/kernel/random/boot_id", "boot-2\n")
+        r.write("/sys/class/rtc/rtc0/since_epoch", "2000\n")
+        # The first step after the suspend that a test can see: what the card says then.
+        r.write("/usr/share/thimsy/family/rk3566/hook",
+                '[ "$1" = sleep-pre ] && echo deep > "$THIMSY_ROOT/sys/power/mem_sleep"\n'
+                '[ "$1" = sleep-post ] && cp "$THIMSY_ROOT%s" "$THIMSY_ROOT/note-in-deep"\n:\n' % cls.NOTE, 0o755)
+
+    def sleep_once(self) -> None:
+        before = self.log().count("wake: set sys.thimsy.power.state=awake")
+        self.r.write("/note-in-deep", "none")
+        self.r.write("/sys/power/mem_sleep", "[s2idle] deep\n")
+        self.set_prop("sys.thimsy.session.request", "%d:sleep" % (90 + before))
+        wait_for(lambda: self.log().count("wake: set sys.thimsy.power.state=awake") > before, what="the wake")
+        self.sync()
+
+    def test_01_the_note_is_there_in_deep_and_gone_after_the_wake(self):
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "deep")
+        self.assertEqual(self.r.read("/note-in-deep"), "asleep -1 2000 0 boot-2 %s\n" % self.IMAGE)
+        wait_for(lambda: not os.path.lexists(self.r.p(self.NOTE)), what="the note taken away")
+
+    def test_02_no_note_no_deep(self):
+        os.mkdir(self.r.p(self.NOTE + ".new"))   # the card takes no note
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+        self.logs("no note for the next start (the card does not take it): s2idle, not deep")
+        os.rmdir(self.r.p(self.NOTE + ".new"))
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "deep")
+
+
+class TheStartAfterADeepSleepThatDidNotWake(DeepSleepNote):
+    """device.json says deep, and so does the hook; the note is still there from the last start."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        super().prepare(r)
+        r.write("/run/thimsy/props/ro/ro.thimsy.build.type", "dev")
+        r.write(cls.NOTE, "asleep 80 1000 0 boot-1 %s\n" % cls.IMAGE, 0o600)
+
+    def test_01_the_note_is_there_in_deep_and_gone_after_the_wake(self):
+        self.logs("deep sleep: the last one did not end in a wake: s2idle until another image is installed")
+        for _ in range(2):
+            self.sleep_once()
+            self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+            self.assertEqual(self.r.read(self.NOTE), "off %s\n" % self.IMAGE)
+
+    def test_02_no_note_no_deep(self):
+        # The development images' test key does not get past it either.
+        self.r.persist_edit({"persist.thimsy.power.mem_sleep": "deep"})
+        self.sleep_once()
+        self.assertEqual(self.r.read("/sys/power/mem_sleep"), "s2idle")
+
+
 class SessionBackWithTheScreenOff(SessionCase):
     """The session was started again while the device slept without a suspend: the levels to give back
     went with the old one, and the panel would stay dark."""
@@ -2801,21 +2873,37 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
                                      "D35bluetooth stop", "D30net stop"])
 
     def test_02_a_button_actions_command(self):
-        key = "sys.thimsy.padd.shell"
+        key = lambda number: "sys.thimsy.padd.shell.%d" % (number % 8)
         self.assertEqual(self.ask(20, "pad-shell"), "error:no command")
         self.assertEqual(self.ask(21, "pad-shell:reboot"), "error:pad-shell takes no argument")
-        self.set_prop(key, "x" * 92)
+        self.set_prop(key(22), "x" * 92)
         self.assertEqual(self.ask(22, "pad-shell"), "error:bad command")
-        self.set_prop(key, "echo one; echo 'two  three'")
+        self.set_prop(key(23), "echo one; echo 'two  three'")
         self.assertEqual(self.ask(23, "pad-shell"), "ok")
-        self.assertEqual(self.prop(key), "")   # taken: the next press does not run it again
+        self.assertEqual(self.prop(key(23)), "")   # taken: the next press does not run it again
         self.logs("button action's command ended: exit 0")
-        self.set_prop(key, "refuse this")
+        self.set_prop(key(24), "refuse this")
         self.assertEqual(self.ask(24, "pad-shell"), "ok")
         self.logs("button action's command ended: refused by the shell gate or not found (127)")
         # Handed over whole, as one argument, and never written to the log.
         self.assertEqual(self.ran("pad-shell"), ["pad-shell 1 [echo one; echo 'two  three']", "pad-shell 1 [refuse this]"])
         self.assertNotIn("echo one", self.log())
+
+        # As padd asks: in its own key, here two presses the session was away for, behind a request of
+        # Nano's. All three are carried out, and Nano's answer stays.
+        self.set_prop("sys.thimsy.session.request", "25:dance")
+        self.set_prop(key(1), "echo first")
+        self.set_prop(key(2), "echo second")
+        self.set_prop("sys.thimsy.padd.request", "1:pad-shell\n2:pad-shell")
+        wait_for(lambda: len(self.ran("pad-shell")) == 4, what="both commands")
+        self.assertEqual(self.ran("pad-shell")[2:], ["pad-shell 1 [echo first]", "pad-shell 1 [echo second]"])
+        wait_for(lambda: self.prop("sys.thimsy.session.done").startswith("25:error:unknown"), what="Nano's answer")
+        # Those it has read stay in the key, and do not run again.
+        self.set_prop("sys.thimsy.padd.request", "1:pad-shell\n2:pad-shell\n3:quit-game")
+        self.logs("request: quit-game (#3)")
+        self.logs("not done: error:no game")
+        self.assertEqual(self.log().count("request: pad-shell (#1)"), 1)
+        self.assertTrue(self.prop("sys.thimsy.session.done").startswith("25:error:unknown"))
 
     def test_03_ssh_only_with_a_password_of_the_users_own(self):
         wait_for(lambda: self.ran("D50ssh"), what="SSH stopped at the start")

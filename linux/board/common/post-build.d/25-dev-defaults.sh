@@ -3,11 +3,11 @@
 # SPDX-License-Identifier: MIT
 #
 # Added to thimsy-data's persist-defaults.props, which S02props seeds into
-# persist.props where the user has chosen nothing (CU-FIRST-BOOT-17):
-# - USB Debugging on, so a computer on the cable reaches SSH when the screen
-#   or the controls do not work;
-# - Screen Off Timeout Never, so a test does not end in a deep sleep that no
-#   unit has tried yet (docs/linux/TEST-PLAN.md, DEEPSLEEP).
+# persist.props where the user has chosen nothing (CU-FIRST-BOOT-17): USB
+# Debugging on, so a computer on the cable reaches SSH when the screen or the
+# controls do not work. Screen Timeout is Nano's own default, one minute, as on
+# Android and on release images (CU-ARCD-SLEEP-11); a card started by an image
+# before that may still have Never (-1).
 # Release images are left as they are. Repeatable: the target is built again
 # and again.
 set -eu
@@ -19,6 +19,5 @@ tmp=$props.tmp
 grep -v -e '^persist\.thimsy\.usb\.debug=' -e '^persist\.thimsy\.system\.screen_off_timeout=' "$props" > "$tmp" || :
 {
 	echo "persist.thimsy.usb.debug=1"
-	echo "persist.thimsy.system.screen_off_timeout=-1"
 } >> "$tmp"
 mv "$tmp" "$props"

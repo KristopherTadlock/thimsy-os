@@ -631,4 +631,13 @@ TEST(ProvisionFile, AMistypedRuleIsRefused) {
     EXPECT_TRUE(valid(R"("requires": {"file": "/a", "contains": "x"}, )"));
     EXPECT_FALSE(valid(R"("requires": {"file": "/a"}, )"));
     EXPECT_FALSE(valid(R"("requires": {"line": "x"}, )"));
+    // "while" (CU-DS-SIDE-DEFAULT): a file beside the rule's own, with numbers, for the stick clicks' rule.
+    EXPECT_TRUE(valid(R"("stickClicks": true, "while": {"file": "a.xml", "values": {"n": 1, "m": 0}}, )"));
+    EXPECT_FALSE(valid(R"("while": {"file": "a.xml", "values": {"n": 1}}, )"));
+    EXPECT_FALSE(valid(R"("stickClicks": true, "while": {"file": "/a.xml", "values": {"n": 1}}, )"));
+    EXPECT_FALSE(valid(R"("stickClicks": true, "while": {"file": "../a.xml", "values": {"n": 1}}, )"));
+    EXPECT_FALSE(valid(R"("stickClicks": true, "while": {"values": {"n": 1}}, )"));
+    EXPECT_FALSE(valid(R"("stickClicks": true, "while": {"file": "a.xml", "values": {}}, )"));
+    EXPECT_FALSE(valid(R"("stickClicks": true, "while": {"file": "a.xml", "values": {"n": "1"}}, )"));
+    EXPECT_FALSE(valid(R"("stickClicks": true, "while": "a.xml", )"));
 }

@@ -47,6 +47,7 @@
 #include "core/VolumePolicy.h"
 #include "io/Blkid.h"
 #include "io/Cgroup.h"
+#include "io/DeepSleepGuard.h"
 #include "io/Evdev.h"
 #include "io/Idmap.h"
 #include "io/Mounter.h"
@@ -123,6 +124,7 @@ const std::string kDeferredStartMark = std::string(bootmarks::kDir) + "/" + boot
 constexpr const char* kKeyRequest = "sys.thimsy.session.request";
 constexpr const char* kKeyDone = "sys.thimsy.session.done";
 constexpr const char* kKeyTaken = "sys.thimsy.session.taken";
+constexpr const char* kKeyPaddRequest = padd::kPaddRequestKey;
 constexpr const char* kKeyPowerctl = "sys.powerctl";
 constexpr const char* kKeyScrapeRun = "sys.gammaos.nano.scrape_run";
 // Android init's state of the scrape service, which Nano reads (nanoscraper::kServiceProp) to tell a
@@ -350,6 +352,7 @@ class Session : public Services {
     void handleBlock(const std::string& name, const Uevent* ev);
     void onPropChanged(const std::string& key);
     void takeRequest(const std::string& v);
+    void takePaddRequests();
     void handleRequest(const Request& r, bool wantsAnswer);
     void reap();
     void onSignal();
@@ -405,6 +408,7 @@ class Session : public Services {
     VolumeManager vols_;
     RequestFilter reqFilter_;
     std::string lastRequest_;   // the last line of the request key as it was read (newRequests)
+    std::string lastPaddRequest_;   // the same of padd's
     Evdev evdev_;
     std::unique_ptr<UeventSource> uevents_;
     std::unique_ptr<UeventSink> udevSink_;   // null when it could not be opened
@@ -485,6 +489,8 @@ class Session : public Services {
     // The marks of each sleep on the card, on a development image (io/SleepLog.h).
     bool devImage_ = false;
     SleepLog sleepLog_;
+    // The note that sends a device whose deep sleep did not wake back to s2idle (every image).
+    DeepSleepGuard deepSleep_;
     // Function + Volume (C-9b): the brightness step (device.json power.brightness_steps).
     int brightnessStep_ = kAndroidBrightnessStep;
     // A wake kept dark (PlugWake, Services::keepScreenOff): keepDark_ while the wake runs,
@@ -789,6 +795,10 @@ void Session::loadDeviceFacts() {
     memSleepPref_ = dj["power"]["mem_sleep"].asString("");
     devImage_ = store_->get("ro.thimsy.build.type") == "dev";
     sleepLog_.start(sysfs_, devImage_);
+    const std::string deep =
+        deepSleep_.start(sysfs_, store_->get("ro.thimsy.build.version") + " " + store_->get("ro.thimsy.build.date.utc"),
+                         opts_.fakeHw ? 60000 : kNoteWaitMs);
+    if (!deep.empty()) log(deep);
     audioCards_ = audioCardsFromDevice(dj);
     // The family: S02props' file, else ro.thimsy.family, else the only family on the root.
     std::string f;
@@ -1276,6 +1286,9 @@ bool Session::init() {
         return false;
     }
     addFd(inofd_, kTagInotify);
+    // padd's too: a quit or a command from before this session is not to run now. Read once the key is
+    // watched: one written before that would run late, with padd's next one.
+    lastPaddRequest_ = lastRequest(store_->get(kKeyPaddRequest));
     wakeAfterACrash();
     startModules();
 
@@ -2308,7 +2321,12 @@ void Session::execStep(const Step& s) {
         case StepKind::Module: modules_.runSleepStep(s.hook); break;
         case StepKind::WriteSysfs: {
             std::string err;
-            if (!sysfs_.write(s.target, s.value, &err)) log("  " + s.target + ": " + err);
+            std::string value = s.value;
+            if (s.target == kMemSleepFile && value == "deep" && !deepSleep_.arm(&err)) {
+                log("  no note for the next start (" + err + "): s2idle, not deep");
+                value = "s2idle";
+            }
+            if (!sysfs_.write(s.target, value, &err)) log("  " + s.target + ": " + err);
             break;
         }
         case StepKind::Suspend: {
@@ -2340,10 +2358,11 @@ SleepContext Session::sleepContext() {
     if (ctx.hasFamilyHook && sysfs_.readAll("/usr/share/thimsy/family/" + family_ + "/hook", &hook))
         ctx.hookSavesPower = perf::hookActions(hook).count("perf-powersave") > 0;
     ctx.hasBacklight = !sysfs_.backlight().empty();
-    sysfs_.readLine("/sys/power/mem_sleep", &ctx.memSleepOffered);
+    sysfs_.readLine(kMemSleepFile, &ctx.memSleepOffered);
     sysfs_.readLine("/sys/power/state", &ctx.stateOffered);
     ctx.preferredMemSleep =
         preferredMemSleep(memSleepPref_, devImage_ ? store_->get(kTestMemSleepKey) : std::string(), devImage_);
+    if (!deepSleep_.allowed()) ctx.preferredMemSleep = withoutDeep(ctx.memSleepOffered, ctx.preferredMemSleep);
     ctx.moduleSteps = modules_.sleepSteps();
     return ctx;
 }
@@ -2496,6 +2515,7 @@ void Session::runSleep(const SleepPlan& plan) {
         log("wake: " + describe(s));
         execStep(s);
     }
+    deepSleep_.woke();
     sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it
     if (suspends && !opts_.fakeHw) munlockall();
     kmsg("awake");
@@ -2604,7 +2624,30 @@ void Session::handleRequest(const Request& req, bool wantsAnswer) {
             break;
         }
     }
-    if (answer) store_->set(kKeyDone, doneValue(r, result));
+    if (answer) {
+        store_->set(kKeyDone, doneValue(r, result));
+    } else if (result != "ok") {
+        log("not done: " + result);
+    }
+}
+
+// padd's own key (thimsy/padd_protocol.h's kPaddRequestKey). Its numbers are not Nano's, so RequestFilter
+// never sees them, and nobody waits for an answer: the done key is left to Nano's.
+void Session::takePaddRequests() {
+    const std::string v = store_->get(kKeyPaddRequest);
+    const std::string last = lastRequest(v);
+    if (last == lastPaddRequest_) return;   // the same write seen twice
+    const std::vector<std::string> asked = newRequests(v, lastPaddRequest_);
+    lastPaddRequest_ = last;
+    for (const std::string& one : asked) {
+        Request r;
+        std::string err;
+        if (parseRequest(one, &r, &err, &modules_.verbs())) {
+            handleRequest(r, false);
+        } else {
+            log("padd's bad request '" + one + "': " + err);
+        }
+    }
 }
 
 // One request of the key's.
@@ -2643,6 +2686,8 @@ void Session::onPropChanged(const std::string& key) {
         if (store_->get(kKeyTaken) != taken) store_->set(kKeyTaken, taken);
         if (v.empty()) reqFilter_.forget();
         for (const std::string& one : asked) takeRequest(one);
+    } else if (key == kKeyPaddRequest) {
+        takePaddRequests();
     } else if (key == kKeyPowerctl) {
         Request r;
         if (parsePowerctl(store_->get(key), &r)) handleRequest(r, false);
@@ -2713,6 +2758,8 @@ void Session::drainStore() {
     // First: padd writes its list before Nano goes on, so the players' devices a launch waited for are
     // the games' to open before the request of that launch is taken (CU-BATCH-NEXT3-1).
     if (inputList) updateInputNodes(false);
+    // By name, so padd's requests before Nano's: a game's quit before what Nano starts next, a wake before
+    // its next sleep.
     for (const std::string& k : keys) onPropChanged(k);
     if (persist) modules_.persistChanged();
 }
@@ -2731,7 +2778,10 @@ void Session::reap() {
         const pid_t pid = waitpid(si.si_pid, &st, WNOHANG);
         if (pid <= 0) continue;   // collected meanwhile
         auto it = children_.find(pid);
-        if (it == children_.end()) continue;
+        if (it == children_.end()) {
+            deepSleep_.reaped(pid);
+            continue;
+        }
         Child c = it->second;
         children_.erase(it);
         Ms now = monoNow();

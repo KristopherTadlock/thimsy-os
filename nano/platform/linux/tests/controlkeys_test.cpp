@@ -278,7 +278,7 @@ TEST(ControlKeysRequest, WhatWasReadIsNotAskedAgain) {
     EXPECT_EQ(requestValue("4:launch\n5:perf:max", "4", "volume:40"), "5:perf:max\n6:volume:40");
     // The one read last is no longer in the key: a newer volume replaced it.
     EXPECT_EQ(requestValue("4:launch\n6:volume:40", "5", "perf:max"), "6:volume:40\n7:perf:max");
-    // padd's request has no number: it is not repeated, and the numbers begin again after it.
+    // A request written by hand has no number: it is not repeated, and the numbers begin again after it.
     EXPECT_EQ(requestValue("pad-shell", "12", "launch"), "1:launch");
     EXPECT_EQ(requestValue("1:perf:max", "12", "launch"), "1:perf:max\n2:launch");
     // A session that does not say what it read gets one request, as before.

@@ -103,6 +103,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "platform/seams/Panels.h"   // how many built-in panels, where the platform knows (CU-DUAL-PANEL-2)
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "NanoMenuPS3.h"
+#include "NanoWaveRules.h"   // whether Minima covers the wave
 #include "NanoMenuPS3Bg.h"
 #include "NanoMenuSbIcons.h"   // embedded status-bar glyph PNGs (framework SystemUI vectors)
 #include "xmb_icons.h"
@@ -1083,6 +1084,14 @@ bool NanoMenu::ndsInModal() const {
         || ps3TopScreenKind() == PHOTO_GRID;
 }
 
+// Minima: a modal it has no look of its own for (renderMinima's branch in render() says which), so
+// renderPs3Xmb draws the screen.
+bool NanoMenu::minimaXmbModal(bool oskOnSecondary) const {
+    return ndsInModal() && !mPs3OptActive && !mPs3OptClosing && !mPs3DlgActive && !mPs3DlgClosing
+        && !mGSearchActive && (!mOskActive || (mPs3WizActive && !oskOnSecondary))
+        && !mPs3BrightSlider && !mScrapeProgActive && !mBiosDlgActive;
+}
+
 // A media player is on screen (user: "show the XMB ones when we're actually playing"). While
 // one is up the DSi home hands the whole render to renderPs3Xmb() so the existing full-screen
 // video / music / photo player UI shows instead of the DSi carousel.
@@ -1191,6 +1200,7 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
     if (minimaAppGridActive() && !minimaAppGridOnTile()) { minimaAppGridOpenSearch(); return; }
     if (mNdsAtRoot) {
         if (mPs3CatIdx < 0 || mPs3CatIdx >= (int)mPs3Cats.size()) return;
+        if (mEsdeRootMenu && mPs3Cats[mPs3CatIdx].name == "Game") { esdeCloseRootMenu(); return; }
         mNdsAtRoot = false; mPs3ItemIdx = 0;
         mNdsCamera = 0.0f; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
         mDisplayDirty = true;
@@ -7480,7 +7490,14 @@ void NanoMenu::render() {
                                   && mPs3Stack.empty()
                                   && (mEsdeMenuActive || mEsdeMenuClosing
                                       || (!ndsInModal() && !mOskActive));
-        if (!esdePureHome && !setupBlankDual)
+        // Settings lent to Minima (an ES-DE home's default): Minima paints its own opaque background over
+        // all of it, so an early Quick Menu does not wait for the wave (CU-ARCD-23).
+        const bool minimaCovers = waverules::minimaCovers(
+                mEsdeSettingsMinima, ndsPlayerActive(), mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f,
+                minimaXmbModal(/*oskOnSecondary=*/false),
+                mGpTestActive || mGpCalibActive || mGpCaptureActive || mCpActive);
+        if (minimaCovers) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
+        else if (!esdePureHome && !setupBlankDual)
             renderEffect();
         // Decouple the glass icons from the wave WALLPAPER. The glass-icon shader
         // refracts the PS3 wave's offscreen work-texture (ps3bg::workTex), but
@@ -7507,7 +7524,7 @@ void NanoMenu::render() {
         // screen over the rendered wallpaper; otherwise keep the wave OFFSCREEN only
         // (it just feeds glass-icon refraction).
         bool mpWavesVis = (mMpActive && mMpVis == 0);
-        if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual) {
+        if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual && !minimaCovers) {
             ps3::layoutComputeNative(mWidth, mHeight);
             ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
                           nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
@@ -7681,10 +7698,7 @@ void NanoMenu::render() {
             // false). Excluding mOskActive outright dropped the wizard for renderMinima(), so the OSK
             // floated over the settings list instead of the password field. On a dual-panel device the
             // OSK is on the bottom (oskOnSecondary true) so the top keeps the old behaviour.
-            const bool minOtherModal = ndsInModal() && !minSidePanel && !minInfoPage && !minDialog
-                                       && !minSearch && (!mOskActive || (mPs3WizActive && !oskOnSecondary))
-                                       && !mPs3BrightSlider && !mScrapeProgActive && !mBiosDlgActive;
-            if (minOtherModal) {
+            if (minimaXmbModal(oskOnSecondary)) {
                 renderPs3Xmb();
             } else {
                 scraperArtTick();
@@ -8299,11 +8313,13 @@ if (sRingPrimedCount >= 2) {
                   mGameHold.holds(overlaypause::kReasonMenu) ? 1 : 0);
             // Where that time went. What comes after it is the layer's: on Linux its "shown" line says how
             // long the frame's GPU work and the game's hook took.
+            const OverlayFaults faults = overlayThreadFaults();
             ALOGI("overlay: raise: menu %s; lists %lld ms, menu %lld ms, wave %lld ms, rows %lld ms, the rest and "
-                  "the first frame %lld ms",
+                  "the first frame %lld ms; page faults: %ld brought back, %ld others",
                   mRaiseFound, (long long)mRaiseReadMs, (long long)mRaiseMenuMs, (long long)mRaiseWaveMs,
                   (long long)mRaiseRowsMs,
-                  (long long)(uptimeMillis() - mRaiseStartMs - mRaiseReadMs - mRaiseMenuMs - mRaiseWaveMs - mRaiseRowsMs));
+                  (long long)(uptimeMillis() - mRaiseStartMs - mRaiseReadMs - mRaiseMenuMs - mRaiseWaveMs - mRaiseRowsMs),
+                  faults.major - mRaiseFaults.major, faults.minor - mRaiseFaults.minor);
         }
         // A2: deferred overlay show. overlayShow() does NOT t.show() the layer;
         // it sets mOverlayPendingShow so the FIRST composited frame is already the

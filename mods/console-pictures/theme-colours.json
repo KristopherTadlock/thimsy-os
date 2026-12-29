@@ -7,6 +7,14 @@
     "systemColorPalette3": "171A21",
     "systemColorPalette4": "FFFFFF"
   },
+  "ports": {
+    "why": "the containers of the new picture (blue, orange, yellow) and the handheld's white; the theme's greys were the IBM PC's",
+    "systemColor": "3161BC",
+    "systemColorPalette1": "2F63C4",
+    "systemColorPalette2": "E65A14",
+    "systemColorPalette3": "F4B92F",
+    "systemColorPalette4": "FBFAF5"
+  },
   "quake": {
     "why": "Quake's brown, from the theme's own Quake palette; red sat poorly with the beige PC",
     "systemColor": "905630",

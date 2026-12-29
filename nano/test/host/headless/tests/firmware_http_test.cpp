@@ -123,6 +123,22 @@ TEST(FirmwareHttp, TheProgramsExitDecides) {
     EXPECT_EQ(r.transportCode, 22);
 }
 
+// A list's address that is an endless stream ends with curl's --max-time: that bytes had come tells it from a
+// network that is away (NanoMediaFetch.h's fetchList).
+TEST(FirmwareHttp, ADownloadThatRanOutOfTimeSaysWhatHadCome) {
+    TmpDir dir;
+    const std::string path = dir / "list.tmp";
+    ASSERT_TRUE(useScript(dir, "while [ \"$1\" != -o ]; do shift; done\nprintf 12345 > \"$2\"\nexit 28\n"));
+    Response r = nanoseam::http::download(requestFor("http://h/live"), path);
+    EXPECT_TRUE(r.status == Status::Timeout);
+    EXPECT_EQ(r.bytes, 5);
+    unlink(path.c_str());
+    ASSERT_TRUE(useScript(dir, "exit 28\n"));
+    r = nanoseam::http::download(requestFor("http://h/live"), path);
+    EXPECT_TRUE(r.status == Status::Timeout);
+    EXPECT_EQ(r.bytes, 0);
+}
+
 // The theme downloader's worker starts from the render thread and has its real-time priority. A test
 // cannot have that one without root: SCHED_BATCH stands for it.
 TEST(FirmwareHttp, TheProgramRunsAtTheNormalPriorityInItsOwnGroup) {

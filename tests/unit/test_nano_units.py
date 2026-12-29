@@ -22,6 +22,7 @@ USB controller's mode file in debugfs.
 """
 import atexit
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -151,6 +152,8 @@ BROWSER_MODE = "frameworks/native/services/gammapad/BrowserMode.cpp"
 PLAIN = {
     # The Quick Menu Bluetooth list's rows (NanoBtRows, test 57: a disconnected controller's row was gone).
     "btrows": (("NanoBtRows.h",), (), "test/unit/NanoBtRows_test.cpp"),
+    # Applications and Recently Played in the ES-DE platforms list (CU-ESDE-PLATFORMS).
+    "esdeplatforms": (("NanoEsdePlatforms.h", "NanoReturnPlace.h"), (), "test/unit/NanoEsdePlatforms_test.cpp"),
     # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
     # dock removed while the device sleeps in Dual Screen is a single screen at the first look after.
     "dockstate": (("NanoDisplayTarget.h", "NanoDockState.h"), ("NanoDisplayTarget.cpp",),
@@ -1063,7 +1066,18 @@ class HostTests(util.TestCase):
                      "Discs.RecordKeepsTheStateDiscAcrossDiscWrites", "Discs.PickerRowsAreAFingertipTall",
                      "Discs.PickerWindowFollowsTheSelection", "Discs.AMovedGamesDiscIndexFileNamesItsNewPlace",
                      "Discs.AReplacedStatesThumbnailGoesWithIt", "Discs.ADiscInAFolderBelowKeepsItsPath",
-                     "Discs.ALineWithALabelIsForTheCore", "Discs.AHashInADiscsNameIsNotAnArchivesMember"):
+                     "Discs.ALineWithALabelIsForTheCore", "Discs.AHashInADiscsNameIsNotAnArchivesMember",
+                     "Discs.AWindowsPlaylistsDiscsAreNamedByPathsThatExist", "Discs.AsShippedTheStateIsInThePlaylistsEntry",
+                     "Discs.SortedByCoreEachCoreResumesItsOwnDisc",
+                     "Discs.WithSavesSortedAloneAnotherCoresStateIsKeptAside",
+                     "Discs.WithStatesSortedAloneTheOtherCoresSessionTellsNothing",
+                     "Discs.WithStatesSortedAloneTwoCoresInTurnEachResume",
+                     "Discs.AStateSavedAsTheGameClosesIsNotOnTheDiscOfTheOneBefore",
+                     "Discs.ASortedStatesDiscByWhenItWasSaved",
+                     "Discs.AnOlderEntrySaysNothingAboutASortedState",
+                     "Discs.AnOlderEntryHoldsInRetroArchsOwnFolders",
+                     "Discs.SortingTriedOnceKeepsTheStateSetAsideBefore",
+                     "Discs.SortingSwitchedOffAndOnAgainForgetsTheStatesDisc"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_app_settings_files_have_one_limit(self):
@@ -1720,7 +1734,7 @@ class HostTests(util.TestCase):
                      "MoveGate.ABigQuietMoveIsOffered", "MoveGate.SmallGroupsMoveWhileTheTotalFits",
                      "MoveGate.AStalledMoveIsSlowOnlyWhileALaunchWaits", "MoveGate.ALongQuietMoveIsSlowEvenWhileItMoves",
                      "MoveGate.ALaunchWaitsForTheCardToMount", "MoveGate.TheCardWaitEndsAfter15Seconds",
-                     "MoveGate.NoCardExpectedNoWait"):
+                     "MoveGate.AWaitThatBeganIsKnownUntilItEnds", "MoveGate.NoCardExpectedNoWait"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_wifi_result(self):
@@ -1741,7 +1755,8 @@ class HostTests(util.TestCase):
                      "ANetworkThatConnectedBeforeGetsTheLongerWait", "ThePageNeverWaitsForever",
                      "OnlyANewNetworkWithAWrongKeyIsForgotten", "OnlyAKeyProblemAsksForThePasswordAgain",
                      "EveryFailureHasItsOwnWords", "APasswordAndroidWouldRefuseIsCaughtBeforeTheTry",
-                     "WpaSupplicantEventsMapToTheSameCauses", "WirelessDebuggingNeedsANetworkToTurnOn"):
+                     "WpaSupplicantEventsMapToTheSameCauses",
+                     "AnAuthRejectIsAWrongPasswordOnlyWhenItProvesTheKey", "WirelessDebuggingNeedsANetworkToTurnOn"):
             self.assertIn("[       OK ] WifiResult." + name + "\n", proc.stdout)
 
     def test_wifi_radio(self):
@@ -1790,6 +1805,16 @@ class HostTests(util.TestCase):
         for name in ("ADisconnectedPadKeepsItsRow", "ConnectedFirstInTheOrderGiven",
                      "TwoPadsOfOneModelShowTheirAddressEnd", "AnUnnamedDeviceShowsItsAddressAndNoDeviceNoRow"):
             self.assertIn("[       OK ] NanoBtRows." + name + "\n", proc.stdout)
+
+    def test_esde_platforms(self):
+        """Applications and Recently Played in the ES-DE platforms list (CU-ESDE-PLATFORMS): their place, the step
+        from one game list to the next, and the games of Recently Played in the library."""
+        proc = self.build_and_run_plain("esdeplatforms")
+        for name in ("ApplicationsThenRecentlyPlayedAfterTheSystems", "NeverWithoutASystemOfTheLibrary",
+                     "AnOpenGameListPassesOverApplicationsBothWays", "RecentGamesNewestFirstEachInItsOwnSystem",
+                     "AFileInTwoSystemsIsTheOneItWasPlayedIn", "ARowIsNeverAnotherGame", "NothingChangedNothingRead",
+                     "AListSortedAgainOrAMovedSystemIsRead"):
+            self.assertIn("[       OK ] EsdePlatforms." + name + "\n", proc.stdout)
 
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
@@ -1966,7 +1991,9 @@ class EmuSyncLocalKeys(util.TestCase):
         and one with other contents goes back (NanoEmuSync_test), and either only when the card's is gone for
         sure. A side emptied whole, or a folder gone from the card, loses its records before the first file is
         filled again: a sync cut off there would else have the rest deleted by the next one. They are blanked, not
-        erased: for RetroArch's profiles the key alone says which are the player's."""
+        erased: for RetroArch's profiles the key alone says which are the player's. And whatever is done to a file,
+        the card is still the one the sync began with, asked after its copy was read: another card put in
+        meanwhile has the same path on the RG Cube, and its settings would go into the emulator unasked."""
         move, = nano_sources(["NanoSdMove.cpp"], util.thimsy_patch(text=True))
         loop = move[move.index("struct File {"):move.index("// An app folder made again counts as this card's")]
         look = loop.index("emusync::appContents(&b->second, f.sa, emusync::dropLocalKeys(it.pkg, rel, ta));")
@@ -1976,6 +2003,9 @@ class EmuSyncLocalKeys(util.TestCase):
         gate = loop.index("if (act == emusync::Act::DeleteApp || (act == emusync::Act::ToCard && goneThere)) {")
         self.assertIn("if (!missing(f.c) || !cardThere()", loop[gate:gate + 300])
         self.assertLess(gate, loop.index("switch (act) {"))
+        there = loop.index("if (act != emusync::Act::None && !cardThere()) {")
+        self.assertLess(loop.index("emusync::settingsBroken(rel, cardText)) {"), there)
+        self.assertLess(there, loop.index("nanoseam::apps::forceStopWithin(it.pkg, 15000);"))
         self.assertIn("st.hash = emusync::hash(emusync::dropLocalKeys(it.pkg, rel, cardText));", loop)
         forget = loop.index("if (!forget.empty() && cardThere()) {")
         blank = loop.index("base[k] = emusync::State{};", forget)
@@ -2570,20 +2600,22 @@ class ArcadeRemapWiring(util.TestCase):
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
         self.assertLess(settle.index("discWriteIndex(w, afterClose ?"), settle.index("nanodiscs::swapState("))
         # The states are read first: what a state's own content names beats the record and the file times.
-        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs)", settle)
+        self.assertIn("nanodiscs::swapState(w.statePath, stateDisc, w.disc, &w.discs, w.keepUnknown)", settle)
         self.assertIn("state says disc %d, record said disc %d", settle)
         self.assertIn("stateDisc = s.stateUsed;", settle)
         self.assertIn("t > w.writtenTime", settle)
         launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
-        self.assertIn("nanodiscs::stateDiscOf(", launch)
+        self.assertIn("nanodiscs::stateDiscNow(", launch)
         # No guess from the state's age: the call takes no state time, and the overlay path (which records
         # the disc before the game closes) reads the state's own content.
         self.assertNotIn("stateTime", launch)
         self.assertIn("nanodiscs::stateFileDisc(w.statePath, asCore)", launch)
+        # Not where RetroArch sorts: the game that closes can save another state over the one read here.
+        self.assertIn("if (again && !w.sorted) {", launch)
         self.assertLess(launch.index("nanodiscs::stateFileDisc("), launch.index("discWriteIndex(w)"))
         # Read before the disc index file is rewritten, which would make its index the launch's.
-        self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discSettle(w, false)"))
-        self.assertLess(launch.index("nanodiscs::stateDiscOf("), launch.index("discWriteIndex(w)"))
+        self.assertLess(launch.index("nanodiscs::stateDiscNow("), launch.index("discSettle(w, false)"))
+        self.assertLess(launch.index("nanodiscs::stateDiscNow("), launch.index("discWriteIndex(w)"))
         overlay = nano_side(patch, "NanoMenuOverlay.cpp")
         worker = overlay[overlay.index("    std::thread([this, old, oldFromProps, held, startsApp, pkg, amCmd, game, dualMonitor, arcadeCore, arcadeRom, discIndex,"):]
         self.assertLess(worker.index("overlayCloseRunningApp(old, pkg, oldFromProps, held);"), worker.index("discSettle(discIndex, true)"))
@@ -2615,9 +2647,11 @@ class ArcadeRemapWiring(util.TestCase):
         launch = SdAdoptWiring.body(xmb, "bool NanoMenu::discLaunchFile(")
         early = launch[launch.index("                err = discWriteIndex(w);"):launch.index("*again = std::move(w);")]
         self.assertIn("w.writtenNs = discMtimeNs(w.path);", early)
-        self.assertIn("nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.stateDisc,", early)
+        self.assertIn("nanodiscs::writeRecord(kDiscRecordFile, m3u, disc, -1, w.sorted ? -1 : w.stateDisc,", early)
         settle = SdAdoptWiring.body(xmb, "int NanoMenu::discSettle(const DiscIndexWrite& w, bool afterClose)")
-        self.assertIn("if (idx >= 0 && (idx != w.disc || rewritten)) stateDisc = idx;", settle)
+        self.assertIn("if (idx >= 0 && (idx != w.disc || rewritten)) { stateDisc = left.ldciIndex = idx; left.ldciTime = t; }", settle)
+        # Judged by the file times before Nano writes the disc index file again and moves the state.
+        self.assertLess(settle.index("nanodiscs::settledStateDisc("), settle.index("discWriteIndex(w, afterClose ?"))
         self.assertIn("discMtimeNs(w.path) != w.writtenNs", settle)
         self.assertIn("result = swapErr ? swapErr : EIO;", settle)
         self.assertIn("return result;", settle)
@@ -2708,6 +2742,24 @@ class MoveGateWiring(util.TestCase):
         settings = settings[:settings.index("if (!isLaunchReady())")]
         self.assertNotIn("emuSdAdopting", settings)
         self.assertNotIn("emuMoveRunning", settings)
+
+    def test_a_move_records_the_card_by_its_serial(self):
+        """The RG Cube gives every card the same id. A move from the menu with Keep Emulator Files on microSD
+        off, or setup's after a sync that stopped at once, adopted the card by the id alone, as nothing had
+        read its serial: the home then took it for the card synced before and asked about it. Both workers
+        read it first, and a card it is not known of is left to the home."""
+        folder, move = nano_sources(["NanoMenuPS3Folder.cpp", "NanoSdMove.cpp"], util.thimsy_patch(text=True))
+        job = SdAdoptWiring.body(folder, "void NanoMenu::fileCopyThreadFunc(")
+        self.assertLess(job.index("    if (mFileJobKind == 4) sdCardSerialRead(mSdMoveRoot);"),
+                        job.index("nanofilejob::run(std::move(pairs), h);"))
+        sync = SdAdoptWiring.body(move, "void NanoMenu::emuSettingsSyncAsync(")
+        self.assertLess(sync.index("sdCardSerialRead(card);"), sync.index("emuSettingsSync(card, "))
+        self.assertIn("    if (!sdCardKey(sd, false, &mEmuSdAdoptingId)) { mEmuSdAdoptingId.clear(); return false; }\n",
+                      SdAdoptWiring.body(move, "bool NanoMenu::emuMoveAuto()"))
+        finish = SdAdoptWiring.body(move, "void NanoMenu::sdMoveFinish(")
+        known = finish.index("if (sdCardKey(mSdMoveRoot, false, &mEmuSdAdoptingId)) {")
+        self.assertLess(known, finish.index("property_set(kEmuSdAppWinsProp, mEmuSdAdoptingId.c_str());"))
+        self.assertLess(finish.index("mEmuSdAdoptingId.clear();", known), finish.index("emuSdAdoptDone("))
 
     def test_an_adoption_that_waits_for_the_home_holds_no_launch(self):
         """A new card's adoption goes on only at the home (emuSdTick), so under a browser opened meanwhile
@@ -2805,6 +2857,10 @@ class MoveGateWiring(util.TestCase):
         self.assertIn('ready = raw && (isDir("/storage/" + card + "/emulator_config")', card)
         self.assertIn("        if (!ready) expected = raw || sdSlotVolumeThere();", card)
         self.assertIn("    const bool waits = mEmuCardWait.waits(expected, ready, (int64_t)uptimeMillis());\n", card)
+        # No card adopted, while the emulators still point at one: an adoption that did not finish took the
+        # other card's name away (emuSdAdoptBegin), and every start until one did ran on broken links.
+        self.assertIn("    } else if (mode[0] == '1' && card.empty()) {\n", card)
+        self.assertIn("        expected = ready || sdSlotVolumeThere() || mEmuCardWait.waiting();\n", card)
         self.assertTrue(card.endswith("\n    return waits;"), card[-200:])
         # review44 round 1: the card counts only once its own mount point is a mount (vold prepares
         # the empty directory before its check), and only a microSD card's volume is waited for (a USB
@@ -3083,7 +3139,9 @@ class LaunchHangWiring(util.TestCase):
                         poll.index("overlayLaunchFailed(mOverlayLaunchTarget);"))
         # Not dismissed onto nothing at 12 s, and the 12 s / the give-up count from the start command,
         # not from the hand-off (an ESC wait of 10 s before it must not use them up).
-        self.assertIn("const int64_t ceiling = (watching && !drawn) ? 90000 : 12000;", poll)
+        # The limit is the platform's: Android's is the guard's own 30 s (and the 90 s backstop).
+        self.assertIn("const int64_t ceiling = (watching && !drawn) ? nanolaunchguard::undrawnCeilingMs(limit) : 12000;", poll)
+        self.assertIn("startLimit() { return nanolaunchguard::StartLimit(); }", self.seam)
         self.assertIn("const int64_t sinceStart = startedAt > 0 ? now - startedAt : 0;", poll)
         self.assertIn("if (startedAt > 0 && nanolaunchguard::startFailed(", poll)
         at = o.index("void NanoMenu::overlayLaunchFailed(")
@@ -3278,22 +3336,172 @@ class SearchEntryWiring(util.TestCase):
         self.assertIn("returnPlaceApply(false);", self.side("NanoMenuOverlay.cpp"))
 
     def test_the_search_view_is_never_lent_to_the_minima_settings_theme(self):
-        # Settings Theme "minima" lends the ES-DE home to Minima while a menu level is open: with the search
+        # The ES-DE home is lent to Minima while a menu level is open: with the search
         # open over Game Options that drew the Minima list instead of the platform list's view.
         esde = self.side("NanoMenuEsdeMenu.cpp")
         body = SdAdoptWiring.body(esde, "void NanoMenu::esdeApplySettingsTheme()")
-        self.assertIn("!mPs3Stack.empty() && !mGSearchActive", body)
+        self.assertIn("(mEsdeRootMenu || !mPs3Stack.empty()) && !mGSearchActive", body)
         search = self.side("NanoMenuSearch.cpp")
         opened = SdAdoptWiring.body(search, "void NanoMenu::gsearchOpen()")
         self.assertLess(opened.index("mGSearchActive = true;"), opened.index("esdeApplySettingsTheme();"))
         closed = SdAdoptWiring.body(search, "void NanoMenu::gsearchClose()")
         self.assertLess(closed.index("mGSearchActive = false;"), closed.index("esdeApplySettingsTheme();"))
 
+    def test_a_search_opened_at_the_root_menu_closes_back_to_it(self):
+        # Only a pushed level takes Minima off its categories list, so the lend that returns after the search
+        # leaves the root menu where it was.
+        body = SdAdoptWiring.body(self.side("NanoMenuEsdeMenu.cpp"), "void NanoMenu::esdeApplySettingsTheme()")
+        self.assertIn("if (want && !mPs3Stack.empty()) mNdsAtRoot = false;", body)
+        self.assertEqual(body.count("mNdsAtRoot = "), 1)
+
     def test_the_shared_rules_are_pure_headers(self):
         for rel in ("NanoReturnPlace.h", "NanoSearchHome.h"):
             header = arrangement.shipped_text(self.patch, f"{NANO}/{rel}")
             for banned in ("property_", "android/", "utils/", "cutils/", "ALOG"):
                 self.assertNotIn(banned, header, rel)
+
+
+class EsdeRootMenuWiring(util.TestCase):
+    """CU-ESDE-ROOT: Back at the ES-DE platforms list and THIMSY SETTINGS open Minima's own categories list; it
+    never opens in Kiosk Mode, and every way back to the home closes it (source pins; the scenarios esde_root_menu*,
+    esde_thimsy_settings and overlay_esde_back play it)."""
+
+    def setUp(self):
+        self.patch = util.thimsy_patch(text=True)
+
+    def body(self, rel, signature):
+        return SdAdoptWiring.body(nano_side(self.patch, rel), signature)
+
+    def test_kiosk_mode_is_asked_before_anything_else(self):
+        opened = self.body("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeOpenRootMenu(int sfx)")
+        self.assertRegex(opened.split("{", 1)[1].strip(), r"^if \(kioskMode\(\)\) return;")
+        # Turned on from inside it: backing out ends at the ES-DE home.
+        self.assertIn("if (kioskMode()) mEsdeRootMenu = false;", nano_side(self.patch, "NanoMenuPS3Menu.cpp"))
+
+    def test_back_resumes_a_running_game_and_opens_the_menu_at_the_home(self):
+        # The resident overlay is Android's home after the first game: there Back opens the menu too.
+        back = self.body("NanoMenuInput.cpp", "void NanoMenu::handleBack()")
+        self.assertRegex(back, r"if \(!esdeBack\(\)\) \{\s+if \(mOverlayMode && !mOverlayWallpaper\) overlayResume\(\);"
+                               r"\s+else esdeOpenRootMenu\(3\);")
+
+    def test_a_swipe_down_does_what_back_does_without_a_platform_too(self):
+        swipe = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeTouchSwipe(int axis, int dir)")
+        self.assertLess(swipe.index("handleBack(); return;"), swipe.index("if (mEsdeSysList.empty()) return;"))
+
+    def test_every_way_home_closes_it(self):
+        for rel, signature in (("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeReturnHome()"),
+                               ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeMenuExitAll()"),
+                               ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeCloseRootMenu()")):
+            body = self.body(rel, signature)
+            self.assertLess(body.index("mEsdeRootMenu = false;"), body.index("esdeApplySettingsTheme();"), signature)
+        # The menu raised over a game starts clean, before the Quick Menu opens on it.
+        raised = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayPrepareXmb(int summon)")
+        self.assertLess(raised.index("mEsdeRootMenu = false;"), raised.index("toggleQuickMenu();"))
+        # Back held 3 s, where the overlay was the launcher already.
+        held = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayGoToLauncher()")
+        self.assertLess(held.index("closeApplicationsView();"), held.index("esdeReturnHome();"))
+        self.assertLess(held.index("esdeReturnHome();"), held.index("ps3HomeLanding();"))
+
+    def test_back_held_keeps_a_running_update_and_frees_what_was_open(self):
+        # esdeReturnHome hides any dialog, and an update without its dialog ends (otaFlowTick).
+        held = self.body("NanoMenuOverlay.cpp", "void NanoMenu::overlayGoToLauncher()")
+        self.assertIn("&& !(mPs3DlgActive && otaInProgress());", held)
+        self.assertIn("if (esdeHome) esdeReturnHome();", held)
+        # The levels are read before the menu stack is emptied.
+        self.assertLess(held.index("if (esdeHome) homeCloseScreens();"), held.index("overlayStayAsLauncher("))
+        home = self.body("NanoMenuInput.cpp", "void NanoMenu::functionHomeHeld()")
+        self.assertLess(home.index("otaInProgress()"), home.index("homeCloseScreens();"))
+        self.assertLess(home.index("homeCloseScreens();"), home.index("esdeReturnHome();"))
+
+    def test_applications_closes_to_the_root_without_its_way_back(self):
+        # A Quick Menu opened over the grid drops mAppsReturn; Minima's own Game list never shows on this home.
+        closed = self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::closeApplicationsView()")
+        self.assertIn("if (mEsdeRootMenu && mPs3Stack.empty()) { mNdsAtRoot = true;", closed)
+
+    def test_game_is_the_platforms_list_and_cannot_be_hidden(self):
+        select = self.body("NanoMenuRender.cpp", "void NanoMenu::ndsNavSelect(bool allowLaunch)")
+        self.assertIn('if (mEsdeRootMenu && mPs3Cats[mPs3CatIdx].name == "Game") { esdeCloseRootMenu(); return; }',
+                      select)
+        menu = nano_side(self.patch, "NanoMenuPS3Menu.cpp")
+        self.assertIn('return id == "settings" || (id == "game" && (mEsdeTheme || mEsdeSettingsMinima));', menu)
+        for signature in ("void NanoMenu::buildPs3Cats()", "void NanoMenu::catOrderToggle(int idx)",
+                          "void NanoMenu::buildCatOrderList(Ps3Level& out)"):
+            self.assertIn("catAlwaysShown(", SdAdoptWiring.body(menu, signature), signature)
+
+    def test_the_startup_menu_pushes_no_list_over_the_es_de_home(self):
+        landing = self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::ps3HomeLanding()")
+        self.assertIn("if (mEsdeTheme || mEsdeSettingsMinima || !applyBootToTarget()) {", landing)
+        # The home opens that system's games itself, at a fresh start only: no place to return to, no button pressed.
+        listed = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeRebuildSysList()")
+        self.assertIn("if (mEsdeReturn.empty() && !mOverlayMode && mLastPressMs == 0) {", listed)
+
+    def test_the_nano_settings_chooser_is_gone(self):
+        for rel in ("NanoMenu.h", "NanoMenuEsdeMenu.cpp", "NanoMenuPS3Menu.cpp"):
+            text = nano_side(self.patch, rel)
+            for gone in ("PS3_CAT_SUBMENU", "Nano Settings", "NANO SETTINGS", "Full Settings"):
+                self.assertNotIn(gone, text, rel)
+        self.assertIn('trDyn("THIMSY SETTINGS")', nano_side(self.patch, "NanoMenuEsdeMenu.cpp"))
+        folder = os.path.join(NANO_FILES, "ps3xmb", "i18n")
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                words = json.load(f)
+            self.assertIn("THIMSY", words["THIMSY SETTINGS"], name)
+            for gone in ("NANO SETTINGS", "Nano Settings", "Full Settings"):
+                self.assertNotIn(gone, words, name)
+
+
+class EsdePlatformsWiring(util.TestCase):
+    """CU-ESDE-PLATFORMS: Applications and Recently Played in the ES-DE platforms list (source pins; the scenarios
+    esde_recent_platform, esde_apps_platform, esde_platform_switches and esde_recent_empty play it)."""
+
+    def setUp(self):
+        self.patch = util.thimsy_patch(text=True)
+
+    def side(self, rel):
+        return nano_side(self.patch, rel)
+
+    def body(self, rel, signature):
+        return SdAdoptWiring.body(self.side(rel), signature)
+
+    def test_an_entry_of_the_platforms_list_is_never_a_raw_place_in_the_library(self):
+        # Applications' and Recently Played's ids are far past the end of mXmbSystems: a read there crashes.
+        raw = re.compile(r"mXmbSystems\[\s*(?:mEsdeSysList|esdeFocused\(\)|esdeFocSys|focSys|cellSys)\b")
+        for rel in ("NanoThemeEngine.cpp", "NanoMenuEsdeMenu.cpp", "NanoMenuButtonMap.cpp", "NanoMenuSystem.cpp",
+                    "NanoMenuPS3Menu.cpp", "NanoMenuSearch.cpp", "NanoEsdeStore.cpp", "NanoMenuInput.cpp", "NanoMenu.h"):
+            self.assertIsNone(raw.search(self.side(rel)), rel)
+
+    def test_a_game_is_launched_by_its_place_in_the_library(self):
+        # As from its own system: its emulator, settings, saves and Quick Resume. -1 is the XMB's Recently Played.
+        select = self.body("NanoThemeEngine.cpp", "bool NanoMenu::esdeSelect()")
+        self.assertIn("if (esdeRowGame(mEsdeGameSel, &s, &g)) {", select)
+        self.assertLess(select.index("mXmbSystemIndex = s;"), select.index("launchXmbGame();"))
+
+    def test_applications_opens_the_grid_before_any_game_list(self):
+        # Dual Screen's panel is always in the game list view: asked first, A opens the grid there too.
+        select = self.body("NanoThemeEngine.cpp", "bool NanoMenu::esdeSelect()")
+        self.assertLess(select.index("openApplicationsView();"), select.index("if (!mEsdeInGamelist) {"))
+
+    def test_every_change_of_game_list_takes_the_same_step(self):
+        engine = self.side("NanoThemeEngine.cpp")
+        for signature, calls in (("void NanoMenu::esdeNav(int dx, int dy)", 2),
+                                 ("void NanoMenu::esdeTouchSwipe(int axis, int dir)", 1),
+                                 ("void NanoMenu::esdeQuickSystemSelect(int dir)", 1)):
+            self.assertEqual(SdAdoptWiring.body(engine, signature).count("esdeStepSystem("), calls, signature)
+
+    def test_the_games_stand_still_under_a_launch(self):
+        # The return place is saved at the end of the fade, from the rows the game was started from.
+        refresh = self.body("NanoThemeEngine.cpp", "void NanoMenu::esdeRefreshRecent(bool open)")
+        first = refresh.split("{", 1)[1].strip()
+        self.assertRegex(first, r"^if \(mWaitForRelease \|\| mLaunchFadeStart != 0 \|\| "
+                                r"\(mOverlayMode && mOverlayLaunchPending\)\) return;")
+
+    def test_the_switches_are_only_in_the_es_de_homes_game_systems(self):
+        built = self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::buildGameSystemsList(Ps3Level& out)")
+        self.assertLess(built.index("PS3_GS_SYSTEM_ROW"), built.index("if (mEsdeTheme || mEsdeSettingsMinima)"))
+        self.assertLess(built.index("PS3_GS_ESDE_ROW"), built.index("PS3_GS_ADD;"))
+        # A and X; Y, L1 and R1 ask for a system's row.
+        self.assertIn("case PS3_GS_ESDE_ROW:  { gsToggleEsdePlatform(it.a); return; }", self.side("NanoMenuPS3Menu.cpp"))
+        self.assertEqual(self.side("NanoMenuInput.cpp").count("gsToggleEsdePlatform("), 2)
 
 
 class SearchHomeWiring(util.TestCase):

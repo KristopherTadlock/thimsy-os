@@ -21,6 +21,7 @@ set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 800 set sys.thimsy.padd.fn="1"
 800 set sys.thimsy.padd.fn_hold="800"
 900 chord summon 1 player 1
+900 set sys.thimsy.padd.summon_seq="1"
 900 set sys.gammaos.nano.qs_summon="1"
 900 set sys.gammaos.nano.show_overlay="1"
 900 tap summon 1 player 1 seq 1

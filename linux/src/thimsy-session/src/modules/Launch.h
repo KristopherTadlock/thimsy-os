@@ -116,10 +116,18 @@ constexpr const char* kGameLog = "/run/thimsy/log/nano/game.log";
 
 // "1" while Nano's home draws on the card (nano/NanoMenuDrm.cpp, drmEarlySplash and drmStop).
 constexpr const char* kKeyNanoOnCard = "sys.gammaos.nano.drm_active";
+// "1" once a launch is over: the picture on the screen (the launcher's last, CU-ARCD-19) is for the Nano that
+// comes, which goes on from it and clears the key (nano/platform/linux/display/Display.h kLeftPictureKey).
+constexpr const char* kKeyLeftPicture = "sys.thimsy.launch.picture";
+// How long the picture waits for that Nano.
+constexpr Ms kLeftPictureMs = 10000;
 constexpr const char* kKeyStagePid = "sys.thimsy.stage.pid";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // The running definition's id, for padd's per-emulator action sets (PADD-ACTIONS) and the overlay.
 constexpr const char* kKeyGameDefinition = "sys.thimsy.game.definition";
+// Its kind ("retroarch", "standalone", "port" or "app"), for padd: whether the program names the face buttons
+// as RetroPad or as an Xbox pad does (CU-ARCD-LABELS-1).
+constexpr const char* kKeyGameKind = "sys.thimsy.game.kind";
 // "1" while the launch is a browser (CU-BROWSER), from the definition's "browser": true.
 constexpr const char* kKeyGameBrowser = "sys.thimsy.game.browser";
 constexpr const char* kKeySafeMode = "sys.thimsy.safe_mode";

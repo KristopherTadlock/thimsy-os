@@ -529,7 +529,7 @@ class FirmwareGamePause : public nanoplat::GamePause, private overlaypause::Driv
             startPauseActivity(true);
             break;
         case Driver::kRetroArchCmd:
-            if (toggled_ && overlaypause::raToggleAtResume(true, retroArchStatus())) retroArchSend("PAUSE_TOGGLE");
+            if (overlaypause::raToggleBack(toggled_, [] { return retroArchStatus(); })) retroArchSend("PAUSE_TOGGLE");
             break;
         case Driver::kSigStop:
             for (int pid : stopped_) kill(pid, SIGCONT);

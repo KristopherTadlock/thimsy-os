@@ -462,7 +462,8 @@ exec "%s" -I -S "%s" "$@"
             return []
         root = posix(self.root)
         out = []
-        for line in self.log.read_text(encoding="utf-8").split("\n"):
+        # A line without its end yet is one a background script is still writing: not a call so far.
+        for line in self.log.read_text(encoding="utf-8").split("\n")[:-1]:
             if not line:
                 continue
             f = line.split("\t")
@@ -2388,6 +2389,127 @@ class TestS04Board(WorldCase):
         self.assertTrue(self.result().startswith("wrong: this device has an eMMC"))
 
 
+# --- D61ports: PortMaster's game (CU-PM-READY-3) ---------------------------------------------
+
+class TestD61(WorldCase):
+    D61 = INITD + "/deferred/D61ports"
+    PORTS = "storage/ports"
+    STAMP = "storage/.config/thimsy/root/ports-game"
+
+    def setUp(self) -> None:
+        super().setUp()
+        for d in ("run/thimsy/log", "run/thimsy/props", "storage/.config/thimsy/root", self.PORTS,
+                  "usr/share/thimsy/portmaster/seed/ports"):
+            (self.w.root / d).mkdir(parents=True, exist_ok=True)
+        # In python3's place: logs its call, and does what seed.py leaves behind.
+        write_lf(self.w.bin / "python3", """#!/bin/sh
+echo "$*" >> "$THIMSY_ROOT/python.log"
+[ -z "${THIMSY_FAKE_NO_ROOM:-}" ] || exit 3
+: > "$5/.thimsy-game"
+""")
+        os.chmod(str(self.w.bin / "python3"), 0o755)
+        self.drives("mounted")
+
+    def drives(self, state: str, done: str = "1") -> None:
+        self.w.write("run/thimsy/props/sys.thimsy.boot.deferred_done", done)
+        self.w.write("run/thimsy/volumes.json",
+                     '{"version": 1, "volumes": [{"id": "AAAA-BBBB", "state": "%s"}]}\n' % state)
+
+    def image(self) -> None:
+        self.w.write("storage/AAAA-BBBB/Thimsy/PortMaster.img", "x")
+
+    def mounted(self) -> None:
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/loop0 /storage/ports ext4 rw 0 0\n")
+
+    def start(self, wait: str = "0", **env: str) -> None:
+        """start, and its work in the background to the end (it keeps no pipe of start's)."""
+        text = '. "$1" start; wait'
+        assert SH is not None
+        subprocess.run(SH + ["-c", text, "sh", posix(self.w.root / self.D61)],
+                       env=self.w._env(dict({"THIMSY_PORTS_WAIT_S": wait}, **env)), check=True, timeout=60)
+
+    def calls(self) -> List[str]:
+        p = self.w.root / "python.log"
+        return p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+
+    def test_installed_once_in_the_plain_folder(self) -> None:
+        self.w.write("storage/.config/thimsy/persist.props", "persist.gammaos.nano.esde.dir=/storage/AAAA-BBBB/ES-DE\n")
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+        call = self.calls()[0].replace(posix(self.w.root), "")
+        self.assertEqual(call, "-I /usr/share/thimsy/portmaster/seed.py game /usr/share/thimsy/portmaster/seed/ports "
+                               "/storage/ports /storage/AAAA-BBBB/ES-DE")
+        self.assertTrue((self.w.root / self.STAMP).is_file())
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_not_again_when_the_folder_moved_into_an_image_that_is_out(self) -> None:
+        self.start()
+        shutil.rmtree(self.w.root / self.PORTS)
+        (self.w.root / self.PORTS).mkdir()
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_power_cut_between_the_two_marks_is_made_good(self) -> None:
+        self.w.write(self.PORTS + "/.thimsy-game", "")
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.assertTrue((self.w.root / self.STAMP).is_file())
+
+    def test_a_mounted_image_gets_it_and_the_plain_folder_stays_unmarked(self) -> None:
+        self.image()
+        self.mounted()
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+        self.assertFalse((self.w.root / self.STAMP).exists())
+
+    def test_an_image_from_another_device_gets_it_too(self) -> None:
+        self.w.write(self.STAMP, "")
+        self.image()
+        self.mounted()
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_an_image_that_does_not_mount_leaves_it_for_the_next_boot(self) -> None:
+        self.image()
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.assertIn("next boot", self.w.boot_log())
+
+    def test_drives_not_known_yet_leave_it_for_the_next_boot(self) -> None:
+        for state, done in (("mounted", "0"), ("checking", "1")):
+            with self.subTest(state=state, done=done):
+                self.drives(state, done)
+                self.start()
+                self.assertEqual(self.calls(), [])
+
+    def test_no_room_is_tried_again(self) -> None:
+        self.start(THIMSY_FAKE_NO_ROOM="1")
+        self.assertFalse((self.w.root / self.STAMP).exists())
+        self.start()
+        self.assertTrue((self.w.root / self.STAMP).is_file())
+
+    def test_an_image_without_portmaster_does_nothing(self) -> None:
+        shutil.rmtree(self.w.root / "usr/share/thimsy/portmaster")
+        self.w.run(self.D61, "start")
+        self.w.run(self.D61, "stop")
+        self.assertEqual(self.calls(), [])
+
+    def test_start_does_not_wait_for_the_copy(self) -> None:
+        # rcD, and with it the session's boot, goes on while the drives are awaited.
+        self.drives("checking")
+        t = time.monotonic()
+        self.w.run(self.D61, "start", env={"THIMSY_PORTS_WAIT_S": "8"})
+        self.assertLess(time.monotonic() - t, 6)
+        self.drives("mounted")      # let it end before the folder goes
+        for _ in range(100):
+            if self.calls():
+                break
+            time.sleep(0.1)
+        self.assertEqual(len(self.calls()), 1)
+        time.sleep(1)
+
+
 # --- D62fwcheck -------------------------------------------------------------------------------
 
 @needs_sh
@@ -3841,6 +3963,16 @@ class RcKMountsTest(WorldCase):
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
                          [["/storage/1234-ABCD"], [seed], ["/storage"]])
 
+    def test_roots_home_goes_before_the_data_partition(self) -> None:
+        # CU-ARCD-24: S00base binds /root to a folder of /storage. While that mount was left, the file
+        # system was never closed, and every start replayed its journal.
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\ntmpfs /run tmpfs rw 0 0\n"
+                     "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p4 /root ext4 rw 0 0\n"
+                     "/dev/mmcblk1p6 /storage/1234-ABCD exfat rw 0 0\ntmpfs /tmp tmpfs rw 0 0\n")
+        self.w.run("etc/init.d/rcK")
+        self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
+                         [["/storage/1234-ABCD"], ["/root"], ["/storage"]])
+
     def test_the_ports_image_goes_before_its_drive(self) -> None:
         # CU-PORTS-IMAGE: mounted, and a new one that thimsy-session was filling when it was killed.
         fill = "/run/thimsy-ports/image"
@@ -4135,14 +4267,28 @@ class DevLogTest(WorldCase):
         props = "usr/share/thimsy/persist-defaults.props"
         theme = "persist.gammaos.nano.nav_sounds=0\n"
         for kind, want in (("release", theme),
-                           ("dev", theme + "persist.thimsy.usb.debug=1\n"
-                                           "persist.thimsy.system.screen_off_timeout=-1\n")):
+                           ("dev", theme + "persist.thimsy.usb.debug=1\n")):
             self.w.write("usr/share/thimsy/build.props", "ro.thimsy.build.type=%s\n" % kind)
-            self.w.write(props, theme)
+            # A target an earlier build had left: its Never goes.
+            self.w.write(props, theme + ("persist.thimsy.system.screen_off_timeout=-1\n" if kind == "dev" else ""))
             for _ in range(2):   # the target is built again and again
                 assert SH is not None
                 subprocess.run(SH + [posix(self.DEFAULTS), posix(self.w.root)], check=True)
             self.assertEqual(self.w.read(props), want, kind)
+
+    def test_an_idle_home_sleeps_after_a_minute_as_on_android(self) -> None:
+        # CU-ARCD-SLEEP-11: no image's defaults name a Screen Timeout, so Nano's own holds: 60000 ms, in
+        # the timer and in the row that shows it, in the code both builds share.
+        key = "persist.thimsy.system.screen_off_timeout"
+        named = [p for d in ("board", "package", "configs") for p in (LINUX / d).rglob("*")
+                 if p.is_file() and p.suffix in (".props", ".sh", ".json", ".mk", ".in", "")
+                 and re.search(rb"(?m)^\s*(echo \"?)?" + key.encode() + rb"=", p.read_bytes())]
+        self.assertEqual(named, [])
+        nano = LINUX.parent / "nano"
+        self.assertIn('readSettingValue(SettingSource::kSystem, "screen_off_timeout", "60000")',
+                      (nano / "NanoMenuInput.cpp").read_text(encoding="utf-8"))
+        for name in ("NanoMenuSettingsTree.cpp", "NanoMenuPS3Menu.cpp"):
+            self.assertRegex((nano / name).read_text(encoding="utf-8"), r'"screen_off_timeout", "60000"', name)
 
 
 @needs_sh

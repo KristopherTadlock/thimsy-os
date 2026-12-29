@@ -611,6 +611,70 @@ fn a_download_damaged_after_its_check_is_replaced() {
     assert_eq!(rec.sha256, fx.expected_sha);
 }
 
+/// The drive fills up while the picked firmware is copied into the workspace:
+/// told as that. The user's files and what was copied before stay, and with
+/// room again the build goes on.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_drive_that_fills_up_during_a_build_is_said_to_be_full() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let imp = fx.dir.path().join("picked");
+    std::fs::create_dir_all(&imp).unwrap();
+    let parts = ["fw.7z.001", "fw.7z.002", "fw.7z.003"];
+    for f in parts {
+        std::fs::copy(fx.dir.path().join(f), imp.join(f)).unwrap();
+    }
+    let cache = ws.join("cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    let copy = cache.join("fw.7z.002.import");
+    std::os::unix::fs::symlink("/dev/full", &copy).unwrap();
+    let mut o = opts(&ws, true);
+    o.imports = vec![imp.clone()];
+    let (rep, _) = quiet();
+    let err = job::build(&fx.catalog, &o, &rep).unwrap_err();
+    assert_eq!(
+        crate::error::code_of(&err).0,
+        Code::NotEnoughSpace,
+        "{err:#}"
+    );
+    for f in parts {
+        let same =
+            std::fs::read(imp.join(f)).unwrap() == std::fs::read(fx.dir.path().join(f)).unwrap();
+        assert!(same, "{f}");
+    }
+    assert!(cache.join("fw.7z.001").exists());
+    assert!(cache.join("fw.7z.001.ok").exists());
+    std::fs::remove_file(&copy).unwrap();
+    let rec = job::build(&fx.catalog, &o, &rep).unwrap();
+    assert_eq!(rec.sha256, fx.expected_sha);
+}
+
+/// The same while a finished build is made ready to install. The unfinished
+/// file goes, as the next try needs its room.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_drive_that_fills_up_before_an_install_is_said_to_be_full() {
+    let fx = good_fixture();
+    let ws = fx.dir.path().join("ws");
+    let (rep, _) = quiet();
+    let rec = job::build(&fx.catalog, &opts(&ws, false), &rep).unwrap();
+    let dir = job::job_dir(&ws, "testdev", "heavy");
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+    std::fs::remove_file(dir.join("flash").join("super.img")).unwrap();
+    let part = dir.join("flash").join("super.img.part");
+    std::os::unix::fs::symlink("/dev/full", &part).unwrap();
+    let err = flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap_err();
+    assert_eq!(
+        crate::error::code_of(&err).0,
+        Code::NotEnoughSpace,
+        "{err:#}"
+    );
+    assert!(std::fs::symlink_metadata(&part).is_err());
+    assert!(rec.image.exists());
+    flash::prepare(&fx.catalog, &dir, flash::Mode::Full, &rep).unwrap();
+}
+
 /// A workspace moved to another folder or drive keeps its finished build.
 #[test]
 fn a_finished_build_moves_with_its_workspace() {
@@ -1646,6 +1710,8 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
 
     // The device never answers in download mode: device_not_found, and no
     // "flashing stopped" wording (nothing was written).
+    let usb_rule = |there| crate::drivers::test::RULE.with(|r| r.set(there));
+    usb_rule(Some(true));
     fake_env(&[("FAKE_SPD_NO_DEVICE", "1")]);
     let (rep, _) = quiet();
     let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
@@ -1653,6 +1719,16 @@ fn flash_checks_the_base_the_connection_and_each_partition() {
     assert_eq!(code, Code::DeviceNotFound, "{err:#}");
     assert!(hint.unwrap().contains("Repeat the download-mode steps"));
     assert!(!format!("{err:#}").contains("stopped partway"), "{err:#}");
+    // The same on Linux without a USB rule: what the driver step found
+    // reaches the hint, beside the steps.
+    usb_rule(Some(false));
+    let (rep, _) = quiet();
+    let err = flash::flash(&fx.catalog, &o(flash::Mode::Full), &rep).unwrap_err();
+    assert_eq!(crate::error::code_of(&err).0, Code::DeviceNotFound);
+    let shown = crate::error::shown_hint(&err).unwrap();
+    assert!(shown.contains("Set up USB access"), "{shown}");
+    assert!(shown.contains("Repeat the download-mode steps"), "{shown}");
+    usb_rule(None);
     // On Linux, with the device connected but not openable: USB access.
     crate::detect::test::DEVICES.with(|d| *d.borrow_mut() = Some(vec![(0x1782, 0x4d00, None)]));
     let (rep, _) = quiet();

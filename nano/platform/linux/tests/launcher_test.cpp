@@ -2119,6 +2119,24 @@ TEST_F(QuickResumesState, IsNotedByWhateverLaunchComesNextAndLoadsOnce) {
     EXPECT_TRUE(there(dir_ / "a.nano-resume.state.auto"));
 }
 
+// States beside the game and sorted by its folder's name: RetroArch keeps them one folder below, so that is the
+// state that loads once.
+TEST_F(QuickResumesState, IsFoundWhereRetroArchSortsByTheGamesFolder) {
+    start("savestate_auto_load = \"true\"\nsort_savestates_by_content_enable = \"true\"\n");
+    const std::string folder = dir_.path().substr(dir_.path().find_last_of('/') + 1);
+    ASSERT_EQ(mkdir((dir_ / folder).c_str(), 0755), 0);
+    const std::string state = dir_ / (folder + "/a.state.auto"), beside = dir_ / "a.state.auto";
+    ASSERT_TRUE(writeExecutable(beside, "the user's, from before the sorting", 0644));
+    launchOnce("a.sfc");
+    powerOff(state, "made by Quick Resume");
+    launchOnce("a.sfc", true);
+    EXPECT_TRUE(there(state));
+    launchOnce("a.sfc");
+    EXPECT_FALSE(there(state));
+    EXPECT_TRUE(there(dir_ / (folder + "/a.nano-resume.state.auto")));
+    EXPECT_TRUE(there(beside));
+}
+
 // The power off's state went elsewhere (an override of the state folder): the user's own file at the usual
 // place is not taken for Quick Resume's.
 TEST_F(QuickResumesState, AFileThePowerOffDidNotWriteStaysTheUsers) {

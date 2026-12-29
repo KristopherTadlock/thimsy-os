@@ -129,6 +129,29 @@ TEST(LaunchGuard, AStuckLaunchIsGivenUpAfterTwelveSeconds) {
     EXPECT_FALSE(startFailed(true, false, true, 60000));                 // the old app is still closing
 }
 
+// Linux: an emulator whose definition asks for 60 s, started over a running game.
+TEST(LaunchGuard, AStartMayTakeAsLongAsThePlatformSays) {
+    StartLimit limit;
+    EXPECT_EQ(limit.ms, 30000);                      // Android's, unchanged
+    EXPECT_EQ(undrawnCeilingMs(limit), 90000);
+    limit.ms = 60000;
+    EXPECT_FALSE(startFailed(true, false, false, 31000, limit));
+    EXPECT_TRUE(startFailed(true, false, false, 61000, limit));
+    limit.ms = 300000;                               // the most a definition may ask for
+    EXPECT_GT(undrawnCeilingMs(limit), limit.ms);    // the backstop never comes before the give-up
+}
+
+// Linux: a port that unpacks without a picture, or draws where the hook does not see it. The overlay goes
+// at the limit and the port runs on.
+TEST(LaunchGuard, AStartThatIsLeftRunningIsNeverGivenUp) {
+    StartLimit limit;
+    limit.ms = 60000;
+    limit.leaveRunning = true;
+    EXPECT_FALSE(startFailed(true, false, false, 61000, limit));
+    EXPECT_FALSE(startFailed(true, false, false, 600000, limit));
+    EXPECT_EQ(undrawnCeilingMs(limit), 60000);
+}
+
 TEST(LaunchGuard, TheOverlayDropsOnlyOnAnAppThatDrew) {
     EXPECT_TRUE(launchReady(true, true, true));
     EXPECT_FALSE(launchReady(true, false, true));    // the hung record is the resumed activity too

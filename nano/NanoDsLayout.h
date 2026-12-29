@@ -17,14 +17,15 @@
 // DS and 3DS screen profiles (dslayout53, ds_layouts_plan.md "Build 53: screen profiles"). One shared
 // description of the layouts for WatermelonDS, SeedlessDS and Azahar:
 //  - five arrangements (Single, Stacked, Stacked Big + Little, Side by Side, Side by Side Big +
-//    Little), a separate Swap Top and Bottom, "Auto" (the big + little arrangement that suits the
+//    Little), a separate Swap Top and Bottom, "Auto" (the big + little arrangement for the
 //    screen's shape) and "Emulator's own" (Nano writes nothing);
 //  - the geometry: pure maths on the window's width and height and the console's screen sizes (DS
 //    256x192 + 256x192, 3DS 400x240 + 320x240), done once per launch, never per frame;
 //  - the choice per system and per game (/data/system/nano_screen_layouts.json);
 //  - each app's settings text for a profile (WatermelonDS layouts.json entries, one exact-pixel
-//    variant per size Thimsy can run at; SeedlessDS's six screen nudges; Azahar's own presets with
-//    one proportion, or a Custom layout where its presets cannot fill the screen);
+//    variant per size Thimsy can run at; SeedlessDS's own layouts, or its six screen nudges for the
+//    stacked ones it does not have; Azahar's own presets with one proportion, or a Custom layout where
+//    its presets cannot fill the screen);
 //  - the launch step (run), which writes them only while the app holds what Nano last wrote, records
 //    every write in the ownership sidecar (NanoOwnedFiles.h, owner "ds-layouts") and stands down
 //    when the user changed the layout inside the app, until the user picks again in Nano.
@@ -109,11 +110,13 @@ struct Geometry {
     double scale = 0;                     // the first screen's pixels per console pixel
     double k = 1;                         // the second screen's scale over the first's
 };
-// The big + little arrangement for the window's shape: stacked or side by side, whichever gives the
-// bigger first screen (a tie: stacked). Square, 4:3, 10:9 and 8:7 windows stack.
-Profile autoProfile(Console c, bool swap, int w, int h);
-// For the DS: 16:9, 3:2 and 5:3 side by side. For the 3DS (a wider top screen): 16:10 and wider side
-// by side, 3:2 stacked (the turn is at 1.58:1).
+// The big + little arrangement for the window's shape, the same for the DS and the 3DS (owner 2026-12-28,
+// CU-DS-SIDE-DEFAULT): side by side from 5:4 on (4:3, 3:2, 16:10, 16:9), stacked on a narrower window (the
+// square, 10:9, 8:7, portrait).
+Profile autoProfile(int w, int h);
+// The rule before that one: whichever gave the bigger first screen, so 4:3 stacked, and 3:2 for the 3DS.
+// Only to know the files Nano wrote with it.
+Profile autoProfileBefore(Console c, bool swap, int w, int h);
 // The layout of a profile (Auto resolved first; Emulator's own is treated as Single) in a w x h window:
 // everything centred in the space left over, no gap, no integer scaling, the screens' shape kept.
 Geometry layout(Console c, Profile p, bool swap, int w, int h);
@@ -269,13 +272,23 @@ struct SeedlessNudges {
 // SeedlessDS's own maths (DsGlView.kt fitAspect, xform, rawRects with _DefaultLayout 0).
 RectF seedlessBase(bool right, int w, int h);
 RectF seedlessXform(const RectF& r, int w, int h, const Nudge& n);
+// Whether a profile needs Nano's nudges: Stacked and Stacked Big + Little, which SeedlessDS does not have.
+// The others are its own layouts with its own _ScreenSwap and no nudge (CU-DS-SIDE-DEFAULT): Side by Side is
+// _DefaultLayout 0 exactly, Side by Side Big + Little is 1 (its big screen 72% of the width, the little one
+// in the bottom right corner), Single is _SingleScreen. Its L3 (swap) and R3 (swap layouts 1 and 2) then do
+// what they say; over nudges they push the screens off the display, so mods/hotkeys/seedlessds.json binds
+// them only while ctrl_layout.xml holds none ("while").
+bool seedlessMoved(Profile p);
 // The nudges that move the two base rects of layout 0 onto the geometry's rects (the top screen in
-// the left one: _ScreenSwap stays false, swap is done by the targets). Single: identity.
-SeedlessNudges seedlessNudges(const Geometry& g, int w, int h);
+// the left one: _ScreenSwap stays false, swap is done by the targets). A profile that is not
+// seedlessMoved: identity. before: as Nano wrote it until CU-DS-SIDE-DEFAULT, every profile but Single
+// nudged over layout 0 (only to know those files).
+SeedlessNudges seedlessNudges(const Geometry& g, int w, int h, bool before = false);
 // seedless_config keys for a geometry and mode; ctrl_layout keys for nudges.
-// rotation: _RotationMode (Places::seedlessRotation).
-std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation = 1);
+// rotation: _RotationMode (Places::seedlessRotation). before: as for seedlessNudges.
+std::vector<Pref> seedlessConfig(const Geometry& g, Mode mode, bool swap, int rotation = 1, bool before = false);
 std::vector<Pref> seedlessCtrl(const SeedlessNudges& n);
+inline std::string seedlessCtrlFile(const std::string& seedlessData) { return seedlessData + "/shared_prefs/ctrl_layout.xml"; }
 // Java's String.hashCode of a UTF-8 string (over its UTF-16 units).
 int32_t javaHash(const std::string& utf8);
 // The global settings file SeedlessDS reads: seedless_config.xml, or seedless_config__<hash>.xml
@@ -286,7 +299,10 @@ std::string seedlessPerGameName(const std::string& profilesXml, const std::strin
 // Whether a per-game file (_HasPerGame) sets the layout itself: then it is the user's, kept.
 bool seedlessPerGameLayout(const std::string& pgXml);
 // Whether the global settings hold a layout the user set in SeedlessDS before Nano ever wrote
-// (Q13): Screen layout not 0 or build 43's 1, single screen, swap, or a Dual screen preset.
+// (Q13): Screen layout not 0 or 1, single screen, swap, or a Dual screen preset. Files that Nano's formula
+// explains (brought by a card from another device) are asked about first. What cannot be told: a 1 (Side by
+// Side Big + Little) the user set, from build 43's; it is taken over. Nor whose an exact copy of what Nano
+// would write is, which changes nothing.
 bool seedlessOwnLayout(const std::string& configXml);
 
 // ---- Azahar (config/config.ini [Layout] [Renderer]; SwapScreens in its preferences) ----
@@ -325,6 +341,8 @@ std::vector<IniKey> azaharShaderKeys(bool on);
 // a game with its own layout. As setValue gives a set.
 inline constexpr const char* kMelonNoCycleId = "7468696d-7379-4473-9000-000000000099";
 std::string melonCycleValue(bool swap, Mode mode);
+// SeedlessDS: Swap Screens (s_4) and swap layouts 1 and 2 (s_5), only while one of its own layouts is in use
+// (seedlessMoved). It saves what they did; Nano then leaves its layout alone until a pick in Nano.
 // Azahar: the stops of its Cycle Layout (layouts_to_cycle, in its order) for this window, in Thimsy's
 // order: Single (1), Stacked (0), the big + little one (2: the big + little profile chosen, else Auto's
 // arrangement here, whose position and proportion azaharPlan writes beside), Side by Side (3). A stop

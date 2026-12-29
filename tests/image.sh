@@ -24,6 +24,8 @@ if [ "$(uname -s)" != Linux ] && [ "${2:-}" != --list ]; then
 fi
 cd "$ROOT"
 export THIMSY_IMAGE="$image"
+# Left set in the caller's shell to repeat one of GitHub's jobs or one scenario, these would leave tests out unseen.
+unset THIMSY_CXX_PART THIMSY_TEST_PART THIMSY_SCENARIO
 list=""
 [ "${2:-}" != --list ] || list=1
 failed=""

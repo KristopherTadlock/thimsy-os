@@ -1,0 +1,107 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] 0007 wheel: a step moves the page along its own axis only
+
+Cog sent both axes in each event of a wheel. WebKit takes the sign of each
+axis of such an event and knows no zero, so every step down also moved the
+page a step (40 pixels) back to the left. Now each whole step is an event of
+the axis that moved, and a wheel of fine steps moves the page by whole ones.
+A step to the right moves the page to its right: to WebKit that is minus, as
+down is, and Cog sent plus.
+Thimsy's docs/linux/DECISIONS.md CU-BROWSER-SPEED-4.
+
+SPDX-License-Identifier: MIT
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ core/cog-browser.c              | 11 +++++++++++
+ core/cog-browser.h              |  4 ++++
+ platform/drm/cog-platform-drm.c | 44 ++++++++++++++++++++++++++++----------------
+ 3 files changed, 43 insertions(+), 16 deletions(-)
+
+diff --git a/core/cog-browser.c b/core/cog-browser.c
+--- a/core/cog-browser.c
++++ b/core/cog-browser.c
+@@ -269,3 +269,14 @@ cog_browser_pointer_listen(CogBrowserPointerChanged changed, void *data)
+     s_pointer_changed = changed;
+     s_pointer_data = data;
+ }
++
++int
++cog_browser_wheel_steps(double *rest, double v120)
++{
++    if (*rest * v120 < 0) /* the other way: what was left is no part of it */
++        *rest = 0;
++    *rest += v120;
++    int steps = (int) (*rest / 120);
++    *rest -= steps * 120.0;
++    return CLAMP(steps, -10, 10);
++}
+diff --git a/core/cog-browser.h b/core/cog-browser.h
+--- a/core/cog-browser.h
++++ b/core/cog-browser.h
+@@ -74,4 +74,8 @@ gboolean cog_browser_pointer_get(gint64 now_us, double *x, double *y); /* TRUE w
+ typedef void (*CogBrowserPointerChanged)(void *data);
+ void cog_browser_pointer_listen(CogBrowserPointerChanged changed, void *data);
+ 
++/* The whole steps in a wheel's movement of v120 (libinput's unit, 120 to a step)
++ * on one axis, what is left over kept in rest for the next (patch 0007). */
++int cog_browser_wheel_steps(double *rest, double v120);
++
+ G_END_DECLS
+diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
+--- a/platform/drm/cog-platform-drm.c
++++ b/platform/drm/cog-platform-drm.c
+@@ -986,26 +986,38 @@ input_handle_pointer_button_event (struct libinput_event_pointer *pointer_event)
+ }
+ 
+ #if LIBINPUT_CHECK_VERSION(1, 19, 0)
++/* One event for each whole step, of the axis that moved only (patch 0007). In an
++ * event of both axes WebKit takes the sign of each and no zero, so a wheel's step
++ * down moved the page one step back to the left as well. */
+ static void
+-input_handle_pointer_discrete_scroll_event(struct libinput_event_pointer *pointer_event)
++input_dispatch_wheel_steps(struct libinput_event_pointer *pointer_event, enum libinput_pointer_axis axis)
+ {
+-    struct wpe_input_axis_2d_event event = {
+-        .base.type = wpe_input_axis_event_type_mask_2d | wpe_input_axis_event_type_motion,
+-        .base.time = libinput_event_pointer_get_time(pointer_event),
+-        .base.x = cursor.x,
+-        .base.y = cursor.y,
+-        .x_axis = 0.0,
+-        .y_axis = 0.0,
+-    };
++    static double rest[2];
++    const gboolean vertical = axis == LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL;
+ 
+-    if (libinput_event_pointer_has_axis(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL))
+-        event.y_axis = -drm_data.device_scale * libinput_event_pointer_get_scroll_value_v120(
+-                                                    pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
+-    if (libinput_event_pointer_has_axis(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL))
+-        event.x_axis = drm_data.device_scale * libinput_event_pointer_get_scroll_value_v120(
+-                                                   pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
++    if (!libinput_event_pointer_has_axis(pointer_event, axis))
++        return;
+ 
+-    wpe_view_backend_dispatch_axis_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event.base);
++    int steps = cog_browser_wheel_steps(&rest[vertical ? 0 : 1],
++                                        libinput_event_pointer_get_scroll_value_v120(pointer_event, axis));
++    for (int i = 0; i < ABS(steps); i++) {
++        struct wpe_input_axis_event event = {
++            .type = wpe_input_axis_event_type_motion,
++            .time = libinput_event_pointer_get_time(pointer_event),
++            .x = cursor.x,
++            .y = cursor.y,
++            .axis = vertical ? 0 : 1,
++            .value = steps > 0 ? -1 : 1, /* down and right are WebKit's minus */
++        };
++        wpe_view_backend_dispatch_axis_event(cog_browser_active_backend() ?: wpe_view_data.backend, &event);
++    }
++}
++
++static void
++input_handle_pointer_discrete_scroll_event(struct libinput_event_pointer *pointer_event)
++{
++    input_dispatch_wheel_steps(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_VERTICAL);
++    input_dispatch_wheel_steps(pointer_event, LIBINPUT_POINTER_AXIS_SCROLL_HORIZONTAL);
+ }
+ 
+ static void

@@ -21,6 +21,7 @@ Files still to be replaced are not listed here; they are not covered by any lice
 | The Wii drawings of the button map (`wii_remote`, `wii_sideways`, `wii_classic`: `ps3xmb/controllers/svg/` and their `controllers.json` entries, drawn by `tools/controller-art/wii_drawings.py`, wiictl53) | Nano's button map over a Wii game (`/system/etc/nano_xmb/controllers/`) | the Thimsy OS project | CC BY-NC 4.0, as the other controller drawings; the generator script is MIT, as `ps3xmb/controllers/LICENSE` says of the generator scripts |
 | Thimsy's Wii Remote profiles and per-game table for Dolphin (`mods/dolphin-wii/`, written by `tools/dolphin-wii/wii_layouts.py`, wiictl53) | Dolphin's `Config/Profiles/Wiimote/Thimsy *.ini` and `GameSettings/<id>.ini` (Nano writes them from `/system/etc/nano_dolphin_wii/`) | the Thimsy OS project | Apache 2.0, as the repository |
 | Thimsy's sharp-bilinear shaders for the DS and 3DS screen profiles (`mods/ds-layouts/`: `watermelonds/thimsy/sharp-bilinear.slang` and `.slangp`, `azahar/thimsy-sharp-bilinear.glsl`, dslayout53), written for Thimsy after the public "sharp bilinear" technique by TheMaister and rsn8887 (libretro's `sharp-bilinear` shaders, which their authors released into the public domain); no code is copied from them | WatermelonDS's `files/retroarch-shaders/installed/thimsy/` and Azahar's `shaders/` (Nano copies them from `/system/etc/nano_ds_layouts/` while their options are on, `mods/59-ds-layouts.sh`) | The Thimsy OS project | Apache 2.0, as the repository |
+| Thimsy's border shader (`mods/shaders/`: `gen_shaders.py` and the `thimsy-border` and `thimsy_border` files it writes), written for Thimsy; its sharp bilinear step follows sharp-bilinear-simple, the next row | As the next row, `/system/etc/nano_emu_shaders/ppsspp/`, and on Linux in RetroArch's and PPSSPP's shader folders | Thimsy; rsn8887 and TheMaister for the technique | Apache-2.0 |
 | RetroArch's sharp-bilinear-simple shader (`mods/shaders/thimsy/`: `sharp-bilinear-simple.glslp` and `shaders/sharp-bilinear-simple.glsl` from libretro glsl-shaders `interpolation/` at 69d34290, `sharp-bilinear-simple.slangp` and `shaders/sharp-bilinear-simple.slang` from libretro slang-shaders `pixel-art-scaling/` at 3f4b8a35, unchanged; owner54-6) | `/system/etc/nano_shaders/`, copied by Nano into `/storage/emulated/0/GammaShader/thimsy/` (`mods/54-shaders.sh`) | rsn8887, based on TheMaister's | Public domain, as each file says |
 | The metadata of every console picture (`mods/console-pictures/metadata-global`, `metadata-custom`) | the Colorful theme's system view (`/system/etc/nano_esde_themes/colorful-simplified-es-de/_inc/systems/`, `mods/50-nano.sh`) | the Thimsy OS project | CC BY-NC 4.0, credited as "Console pictures by the Thimsy OS project" |
 | Box art and title marquees of the pack-in games (`mods/pack-in-art`, drawn by `tools/pack-in-art/make_boxes.py` around each game's own pictures), and the screenshots and title screens captured from the games (`tools/pack-in-art/capture.py`) | `/sdcard/ES-DE` after setup | Thimsy OS, from each game's pictures | each game's license (below) |
@@ -41,7 +42,9 @@ scenes. A picture with a CC BY-SA source photo is under that CC BY-SA license;
 the others are CC BY-NC 4.0, by the Thimsy OS project, with the photo credits
 below. No freely licensed photo of the Elektor TV Games Computer was found, so
 elektor shows a home-built microcomputer from an Elektor design of 1977 (an
-SC/MP system, per the photo's file name). `mods/console-pictures/LICENSE`
+SC/MP system, per the photo's file name). The pictures for Ports and Applications
+(androidapps) have no photo: they are drawn by the Thimsy OS project
+(`mods/console-pictures/drawings`), CC BY-NC 4.0. `mods/console-pictures/LICENSE`
 (shipped as `_inc/systems/THIMSY-PICTURES-LICENSE.txt`) and
 `mods/console-pictures/sources.json` hold the same data.
 
@@ -89,6 +92,7 @@ the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 | Game Boy | Big2Small, by Matthew D. Steele | GPL-3.0; art and music from CC0 and public-domain sources | https://github.com/mdsteele/big2small |
 | Game Boy Color | Tobu Tobu Girl Deluxe, by Tangram Games (music by potato-tan) | code MIT; art, text, sound and music CC BY 4.0 | https://github.com/SimonLarsen/tobutobugirl-dx |
 | Game Boy Advance | The Hat Chooses the Wizard, by Corwin Kuiper and Gwilym Inzani | MPL-2.0; music "Sylvan Waltz" by Otto Halmén, CC BY 3.0 | https://github.com/agbrs/agb |
+| PortMaster (the Linux image only) | Mr. Rescue, by Tangram Games; port by Kompaan and Wark91 | code Zlib; art, music and text CC BY-SA 3.0 | https://github.com/SimonLarsen/mrrescue, https://github.com/PortsMaster/PortMaster-New |
 | Nintendo DS | Blimp Chicken DS, by TJ M | CC0 1.0 | https://github.com/My-name-is-TJ/blimp-chicken-ds |
 | GameCube | Vacpyre, by Martin Holtkamp (Solarscape Games) | MIT | https://github.com/mholtkamp/vacpyre |
 | Wii | chro.mono, by Thomas Perl (Wii port by Alberto Mardegan) | GPL-2.0 or later; music CC0, sound effects CC BY 3.0 / CC0, font SIL OFL, all credited in the game | https://github.com/mardy/chromono |
@@ -154,7 +158,8 @@ files of every package are kept with the build (`legal-info`).
 | Joey64 | `joey64` | https://github.com/KristopherTadlock/Joey64 | Rubik and Noto Sans CJK: SIL Open Font License 1.1; Tabler icons: MIT; Joey64: GPL-3.0 or later |
 | SeedlessDS | `seedlessds` | https://github.com/KristopherTadlock/SeedlessDS | Manrope and Space Grotesk: SIL Open Font License 1.1; Dear ImGui's built-in fonts: MIT; SeedlessDS: GPL-3.0 or later |
 | YabaSanshiro 2 | `yabasanshiro2` | https://www.yabasanshiro.com/download | Roboto: Apache-2.0; YabaSanshiro 2: GPL-2.0 or later |
-| PortMaster | `thimsy-portmaster` | https://github.com/PortsMaster/PortMaster-GUI | its fonts: SIL Open Font License 1.1; PortMaster: MIT |
+| PortMaster | `thimsy-portmaster` | https://github.com/PortsMaster/PortMaster-GUI | its fonts: SIL Open Font License 1.1; PortMaster: MIT (its text and PortMaster's disclaimer: `/usr/share/thimsy/portmaster/licenses/`) |
+| PortMaster's lists of ports | `thimsy-portmaster` | https://github.com/PortsMaster/PortMaster-New, https://github.com/PortsMaster-MV/PortMaster-MV-New | MIT |
 
 ## GammaOS Nano
 
@@ -233,6 +238,8 @@ Changes in Thimsy OS's copy (also noted at the end of its README):
 - `quake.webp`, a Quake Champions render credited to noorkabir (imgbin.com), is removed: its
   rights are id Software's. The Quake system shows a Thimsy OS console picture instead (see
   "Console pictures"), as do the catalog systems the theme has no art for.
+- `ports.webp`, an IBM PC, and `androidapps.webp`, two phones, are replaced by
+  drawings by the Thimsy OS project.
 
 ## Android and the GammaOS base
 

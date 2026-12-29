@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <functional>
 #include <sstream>
 
 #include "NanoAutoState.h"
@@ -476,7 +477,7 @@ bool softwareGpu(const Context& ctx) {
     return std::find(gpu.begin(), gpu.end(), "LIBGL_ALWAYS_SOFTWARE=1") != gpu.end();
 }
 
-enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen, kTimerStage };
+enum TimerId { kTimerNanoExit = 1, kTimerSpawnWait, kTimerReap, kTimerReplace, kTimerParkedReap, kTimerMemPoll, kTimerThen, kTimerStage, kTimerPicture };
 enum FdId { kFdChannel = 1, kFdParkedChannel, kFdPressure };
 
 // What a launched child does between fork and exec, as root (io/Proc.h's preExec). Everything is
@@ -821,7 +822,8 @@ class LaunchModule : public Module {
     void resumeLaunch(Context& ctx);
     // The launch could not start: answered, Nano comes back and says so, unless a module did (say false).
     void failStart(Context& ctx, const std::string& why, bool say = true);
-    // The launch is over and Nano comes back (Context::launchEnded): the card is let go first.
+    // The launch is over and Nano comes back (Context::launchEnded). The card stays open: its last close
+    // would take the picture off that Nano goes on from.
     void nanoBack(Context& ctx);
     // What a launch that did not start was for: Nano's word, else the launch's own kind.
     std::string failedKind(Context& ctx, const std::string& kind) const;
@@ -869,6 +871,12 @@ class LaunchModule : public Module {
     // The planes a program left turned put upright, for whoever draws next (kms.h). With the card this
     // module holds, else one opened for it.
     void uprightPlanes(Context& ctx);
+    // The launcher's picture, where another program comes and not Nano.
+    void overlayPlanesOff(Context& ctx);
+    // Everything off that is on a screen, where no program is left to draw.
+    void screensOff(Context& ctx);
+    // Runs fn with card_ open and its master. Not while Dual Screen's module holds the card.
+    void asMaster(Context& ctx, const std::function<void()>& fn);
     // The active launch's stage froze it for the home.
     void park(Context& ctx);
     void saveOom(Context& ctx, Active* a);
@@ -931,11 +939,12 @@ bool LaunchModule::start(Context& ctx) {
     return true;
 }
 
-// Nano has the card. The session opens it too, until the next launch is over. Nano leaves its last
+// Nano has the card. The session opens it too, and keeps it open. Nano leaves its last
 // picture ("Starting...") on the screen when it goes for a launch, and the kernel takes that off and
 // puts its console there as the card's last file closes (drm_lastclose); Joey64 is then seconds from
 // its first frame. This file is not the master and must not become it, or no program could light the
-// screen: with Nano there it is not, and it is dropped in case Nano has just gone.
+// screen: with Nano there it is not, and it is dropped in case Nano has just gone. It keeps the
+// launcher's last picture up on the way home as well (nanoBack).
 void LaunchModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
     if (key == padd::kMouseSaidKey) {
         // padd's Mouse Mode over a game or app; a notice, so it is in Nano's language.
@@ -951,7 +960,10 @@ void LaunchModule::onKeyChanged(Context& ctx, const std::string& key, const std:
 }
 
 void LaunchModule::nanoBack(Context& ctx) {
-    closeFd(&held_);
+    if (held_ >= 0) {   // without it the kernel's console is on the screen by now
+        ctx.store().set(kKeyLeftPicture, "1");
+        ctx.setTimerIn(kTimerPicture, kLeftPictureMs);
+    }
     ctx.launchEnded();
 }
 
@@ -987,8 +999,10 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
     ConfigStore& s = ctx.store();
     if (!s.get(kKeyStagePid).empty()) s.set(kKeyStagePid, "");
     if (!s.get(kKeyGameDefinition).empty()) s.set(kKeyGameDefinition, "");
+    if (!s.get(kKeyGameKind).empty()) s.set(kKeyGameKind, "");
     if (!s.get(kKeyGameBrowser).empty()) s.set(kKeyGameBrowser, "");
     if (!s.get(kKeyGamePackage).empty()) s.set(kKeyGamePackage, "");
+    if (!s.get(kKeyLeftPicture).empty()) s.set(kKeyLeftPicture, "");   // its file of the card went with it
     // Parked launches went with the earlier session's (killed above): none is listed.
     publishParked(ctx);
     int64_t pid = 0;
@@ -1000,6 +1014,8 @@ void LaunchModule::cleanLeftovers(Context& ctx) {
 
 void LaunchModule::stop(Context& ctx) {
     then_ = Then();
+    ctx.cancelTimer(kTimerPicture);
+    if (!ctx.store().get(kKeyLeftPicture).empty()) ctx.store().set(kKeyLeftPicture, "");
     closeFd(&held_);
     // Parked launches end with the session too (a respawned session finds and kills leftovers anyway), one
     // that was about to come back among them.
@@ -1195,6 +1211,7 @@ std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
     a_.nextSpec = spec;
     phase_ = Phase::StartingNext;
     ctx.store().set(kKeyGameDefinition, spec.definition);
+    if (ctx.store().get(kKeyGameKind) != spec.kind) ctx.store().set(kKeyGameKind, spec.kind);
     if (a_.channel < 0 || !sendPacket(a_.channel, "next")) {
         refuseNext(ctx, "the stage channel is closed");
         return "";
@@ -1271,6 +1288,7 @@ void LaunchModule::waitForClosing(Context& ctx, size_t i) {
 void LaunchModule::startThen(Context& ctx, const Then& then) {
     ctx.cancelTimer(kTimerThen);
     ctx.launchFollows();
+    overlayPlanesOff(ctx);
     // The overlay that switched ended with its stage: its guard is not left up for the next one.
     if (!ctx.store().get(kKeyKilling).empty()) ctx.store().set(kKeyKilling, "0");
     const ParkedChoice choice = choiceFor(then.spec);
@@ -1870,6 +1888,7 @@ void LaunchModule::handlePacket(Context& ctx, const std::string& text, std::vect
                 if (!ctx.store().get(kKeyGamePid).empty()) ctx.store().set(kKeyGamePid, "");
                 ctx.setTimerIn(kTimerStage, kStageBetweenMs);
                 ctx.log("the stage is between games (a switch)");
+                overlayPlanesOff(ctx);
             }
             return;
         case ChanKind::NextFailed:
@@ -2340,6 +2359,7 @@ void LaunchModule::clearKeys(Context& ctx) {
     if (a_.stagePid == 0 && !s.get(kKeyStagePid).empty()) s.set(kKeyStagePid, "");
     if (a_.gamePid > 0 && s.get(kKeyGamePid) == std::to_string(a_.gamePid)) s.set(kKeyGamePid, "");
     if (!s.get(kKeyGameDefinition).empty()) s.set(kKeyGameDefinition, "");
+    if (!s.get(kKeyGameKind).empty()) s.set(kKeyGameKind, "");
     if (!s.get(kKeyGameBrowser).empty()) s.set(kKeyGameBrowser, "");
     if (!s.get(kKeyGamePackage).empty()) s.set(kKeyGamePackage, "");
     // Its stage clears it, but not one that crashed or was killed: a kept game that comes back next would
@@ -2352,6 +2372,7 @@ void LaunchModule::clearKeys(Context& ctx) {
 void LaunchModule::setGameKeys(Context& ctx) {
     ConfigStore& s = ctx.store();
     s.set(kKeyGameDefinition, a_.spec.definition);
+    if (s.get(kKeyGameKind) != a_.spec.kind) s.set(kKeyGameKind, a_.spec.kind);
     const std::string browser = a_.spec.browser ? "1" : "";
     if (s.get(kKeyGameBrowser) != browser) s.set(kKeyGameBrowser, browser);
     const auto pkg = a_.spec.extra.find("package");
@@ -2459,7 +2480,7 @@ void LaunchModule::releaseLease(Context& ctx, Active* a) {
     dropCard(ctx);
 }
 
-void LaunchModule::uprightPlanes(Context& ctx) {
+void LaunchModule::asMaster(Context& ctx, const std::function<void()>& fn) {
     // Dual Screen's leases: its module holds the card, and does this as it gives them back.
     if (!io_.open || !io_.ioctl || a_.spec.display != "kms" || (a_.gameFd >= 0 && a_.gameFd != a_.leaseFd)) return;
     std::string err;
@@ -2474,10 +2495,44 @@ void LaunchModule::uprightPlanes(Context& ctx) {
             return;
         }
     }
-    std::vector<uint32_t> planes;
-    if (!kms::uprightPlanes(card_, io_.ioctl, &planes, &err)) ctx.log(err);
-    for (uint32_t id : planes) ctx.log("plane " + std::to_string(id) + " was left turned: off and upright again");
+    fn();
     if (mine) dropCard(ctx);
+}
+
+void LaunchModule::uprightPlanes(Context& ctx) {
+    asMaster(ctx, [&] {
+        std::string err;
+        std::vector<uint32_t> planes;
+        if (!kms::uprightPlanes(card_, io_.ioctl, &planes, &err)) ctx.log(err);
+        for (uint32_t id : planes) ctx.log("plane " + std::to_string(id) + " was left turned: off and upright again");
+    });
+}
+
+void LaunchModule::overlayPlanesOff(Context& ctx) {
+    asMaster(ctx, [&] {
+        std::string err;
+        std::vector<uint32_t> planes;
+        if (!kms::overlayPlanesOff(card_, io_.ioctl, &planes, &err)) ctx.log(err);
+        for (uint32_t id : planes) ctx.log("plane " + std::to_string(id) + " still showed the launcher: off");
+    });
+}
+
+void LaunchModule::screensOff(Context& ctx) {
+    asMaster(ctx, [&] {
+        overlayPlanesOff(ctx);   // first: a driver may refuse to turn a CRTC off under one
+        std::string err;
+        kms::Card card;
+        if (!kms::readCard(card_, io_.ioctl, &card, &err)) {
+            ctx.log(err);
+            return;
+        }
+        for (uint32_t id : card.crtcs) {
+            bool lit = false;
+            if (!kms::crtcLit(card_, io_.ioctl, id, &lit, &err) ||
+                (lit && !kms::crtcOff(card_, io_.ioctl, id, &err)))
+                ctx.log(err);
+        }
+    });
 }
 
 void LaunchModule::dropCard(Context& ctx) {
@@ -2782,6 +2837,16 @@ void LaunchModule::onTimer(Context& ctx, int id) {
             endLaunch(ctx, "the stage hangs");
             return;
         case kTimerReap: checkEnded(ctx); return;
+        case kTimerPicture:
+            if (ctx.store().get(kKeyLeftPicture) != "1") return;   // Nano has it
+            // No Nano came, and a dark screen is better than a launcher that answers nothing. The kernel's
+            // console comes as the card's last file closes: this one, unless a parked game has its own.
+            ctx.store().set(kKeyLeftPicture, "");
+            if (phase_ != Phase::Idle) return;
+            ctx.kmsg("Nano did not come for the launcher's last picture: it is taken off the screen");
+            screensOff(ctx);
+            closeFd(&held_);
+            return;
         default: return;
     }
 }

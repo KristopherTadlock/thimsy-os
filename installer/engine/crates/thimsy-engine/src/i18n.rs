@@ -160,6 +160,7 @@ const SCANNED: &[(&str, usize, bool)] = &[
     (".stage(", 1, true),
     (".prompt(", 1, true),
     (".hint(", 0, false),
+    (".and_hint(", 0, false),
     (".progress(", 0, true),
     (".progress_for(", 0, true),
     ("unwrap_or(", 0, false),
@@ -273,7 +274,7 @@ mod tests {
         for f in files {
             let text = std::fs::read_to_string(&f).unwrap();
             let text = text.split("#[cfg(test)]").next().unwrap();
-            for prefix in [".hint(", ".progress(", ".progress_for("] {
+            for prefix in [".hint(", ".and_hint(", ".progress(", ".progress_for("] {
                 let mut rest = text;
                 while let Some(i) = rest.find(prefix) {
                     rest = &rest[i + prefix.len()..];

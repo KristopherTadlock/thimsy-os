@@ -99,7 +99,7 @@ key (it watches the file, so writing the same text twice is two requests), excep
 request that repeats the last one handled (the same `<seq>`, verb and argument) is ignored: that is
 one write seen twice. Nano takes its next `<seq>` from the key's value (that number plus one, or 1
 when the value has none), so the last request is remembered only while the key has held nothing
-else: an unnumbered request (padd's `pad-shell`, `quit-game`, `dock-wake` and `browser-cursor`), a value that is no
+else: an unnumbered request (one written by hand), a value that is no
 request, or an empty key forgets it, and the `1:` that Nano then writes is acted on. Without a
 `<seq>` the answer starts with the verb instead (`quit-game:error:no game`). Values follow the
 store's limit of 91 bytes.
@@ -109,9 +109,19 @@ the key holds one value. So Nano keeps the numbered requests that `taken` does n
 of its next one, one a line, oldest first (`14:wake`, `15:perf:stock`, `16:launch`), without those the
 new one replaces (an older volume or performance mode, a sleep before a wake) and, over 91 bytes,
 without the oldest. The session carries the lines out in order, and none twice. A request written
-without a number (padd's) still replaces what waits. A session that starts takes what the key holds
+by hand without a number replaces what waits. A session that starts takes what the key holds
 as read. A `wake` that waits when the steps of a sleep reach the suspend cancels the suspend: Nano's
 home woke on a second Power press meanwhile.
+
+**padd's requests** are in a key of their own, `sys.thimsy.padd.request`, so that neither program erases
+what the other asked while the session was away: `quit-game`, `wake` (the dock wake),
+`browser-cursor:<on|off>` and `pad-shell`, as lines `<n>:<verb>[:<arg>]`, oldest first. `<n>` is padd's own
+count, which it takes from the key, so a padd started again goes on from it. padd adds its next line behind
+those there and drops the oldest over 91 bytes; the session carries out the lines above the last number it
+read, and a session that starts takes what the key holds as read, so an old quit or command never runs
+late. They get no answer (`done` is Nano's); a refusal is in the session's log (`not done: error:<why>`).
+When both keys hold something, padd's lines go first: a quit before what Nano starts next, a wake before its
+next sleep.
 
 | Verb | Does | Answer |
 |---|---|---|
@@ -120,7 +130,7 @@ home woke on a second Power press meanwhile.
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s (20 s with the software GPU driver). Nano has exited by then; the answer is for the log and for other requesters. A refused file or definition also leaves the `launch_failed` notice for the home that starts next. `launch:failed` only leaves that notice (`ok`): Nano's Launcher asks it for a launch it could not hand over |
 | `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
-| `browser-cursor:<on\|off>` | Shows Nano's banner "Cursor mode on" or "Cursor mode off" over the browser, as gammapad does on Android; thimsy-padd asks for it, unnumbered, when Select + A changes the mode (CU-GROUP-PARITY-B-5). Nothing is done to the launch. | `ok`; `error:no browser runs` when the running launch is not a browser; `error:browser-cursor takes on or off` |
+| `browser-cursor:<on\|off>` | Shows Nano's banner "Cursor mode on" or "Cursor mode off" over the browser, as gammapad does on Android; thimsy-padd asks for it when Select + A changes the mode (CU-GROUP-PARITY-B-5). Nothing is done to the launch. | `ok`; `error:no browser runs` when the running launch is not a browser; `error:browser-cursor takes on or off` |
 | `eject:<id>` | Unmounts a mounted drive fully (`umount`, never a remount: plan 7.3); `state` becomes `ejected`. | `error:...` when there is no such mounted drive or it is busy |
 | `scrape` | Starts `thimsy-nano-scrape` unless it runs (as `sys.gammaos.nano.scrape_run` does). | `ok` |
 | `restart-nano` | Stops Nano and starts it again at once, with SIGKILL 5 s after the SIGTERM if it is still there. A launch Nano has asked for by then still starts, and Nano comes back after it. (Nano's own ask when Display > Screen Orientation changes the home's turn on the panel, ORIENT CU-W40-D4-2.) | `ok` |
@@ -185,6 +195,7 @@ listed under System modules.
 | `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
 | `persist.gammaos.nano.volume`, `persist.gammaos.nano.volmax` | session | The index and range Nano's volume bar reads (Android's PhoneWindowManager publishes them): the level / 5, out of 20. Written at start and 1 s after the volume keys rest, when they change (Y-2b). |
 | `persist.gammaos.nano.brightness` | Nano; the session | Nano's brightness level (1-255). The session steps it on function + Volume over a game and sets the backlight from it (Keys); the record is written 1 s after the keys rest. |
+| `sys.thimsy.padd.summon_seq` | thimsy-padd (CU-ARCD-20) | The number of the summon whose show keys were just written; the summon's record on the tap carries the same one. The overlay drops the record of the raise it is already in, which would else count as a second press. |
 | `sys.thimsy.padd.fn` | thimsy-padd (PADD-CHORDS) | `1` while the function button is held. Read only for a volume key: function + Volume is brightness (Keys). |
 | `sys.thimsy.padd.fn_hold` | thimsy-padd (CU-W40-D13-4) | The CLOCK_MONOTONIC ms a clean function-button hold over a game began, `0` when it ends or a chord ends it. thimsy-rescue times it for PLAN D5's 2 s no-summon take-over (`overlay.md` 8.1); the session does not read it. |
 | `sys.thimsy.padd.fn_used` | thimsy-session | A running count, one more at each Volume press used as brightness: padd counts the function button as used in a chord (no Quick Menu on release, no hold to quit; CU-PADD-CHORDS-4). |
@@ -193,6 +204,7 @@ listed under System modules.
 | `persist.thimsy.qr.closed` | session (Launch) | `saved` when RetroArch wrote its state at a power off or restart (the stage's `closed <step> saved`, for a launch whose `sys.thimsy.launch.autosave` is `1` while Quick Resume is on), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4, CU-AUTOSAVE-OFF-2). An older image's `graceful` resumes nothing. Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
 | `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
 | `sys.thimsy.launch.next_kind` | Nano (Launcher) | `game` or `app`: what a switch from the Quick Menu is about to start, written before its `next`, or what the home could not hand over, before its `launch:failed`. The Launch module reads it for the `launch_failed` notice's words and clears it at the launch's end. |
+| `sys.thimsy.launch.picture` | session (Launch), cleared by Nano's Linux Display | `1` once a launch is over: what is on the screen (the launcher's last picture, or "Starting..." of a launch that failed) is for the Nano that comes, which goes on from it. Unset, Nano starts from a black screen and turns off what an earlier program left on a plane over its own (CU-ARCD-19). |
 | `sys.thimsy.launch.autosave` | Nano (Launcher) | `1` when a power off saves the launch starting now (a RetroArch launch with Quick Resume on and `Cap::QuickResume`), else `0`: with `1` the power off closes it with `close save` instead of `close`. Read and cleared by the Launch module at the launch's end for `persist.thimsy.qr.closed` (parity-07). RetroArch's own Auto Save State is not involved (CU-AUTOSAVE-OFF-1). |
 | `sys.thimsy.launch.resume` | Nano (the boot resume) | `1` just before the boot resume's hand-off; the Launcher reads and clears it, and that launch alone gets `savestate_auto_load` (parity-07, CU-QUICK-RESUME-6). |
 | `sys.gammaos.prompt.toast` | session (Battery, VolatileStorage, CardNotice and Launch modules) | The banner generation Nano's shared banner code reads, with `toast.json` in `/storage/.config/thimsy/data/system/nano_prompt/` (Android's `/data/system/nano_prompt`): `{"v":1,"gen":N,"kind":"notice","key":"battery_low","arg":"<percent>","duration_ms":4000}`. VolatileStorage's key is `storage_volatile` and CardNotice's `wrong_table`, with no `arg` and 10000 ms. `<gen>\|hide` takes a banner back: CardNotice sets it when the card is out and `sys.gammaos.prompt.toast_start` (Nano: the last such notice it showed) does not have the generation. |
@@ -617,6 +629,15 @@ more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 wakes from it (kernel patch 0107, CU-ARCD-SLEEP-2), and `deep` (the RK3566's BL31 turning the rails off)
 has not been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces.
 
+**The way back from deep (CU-ARCD-SLEEP-12), every device and image.** In `deep` the firmware has the
+device, and one that hangs there is switched off by hand. So before each deep suspend, as it writes
+`mem_sleep`, the session puts a one-line note on the card (`/storage/.config/thimsy/root/deep-sleep`,
+fsynced; `io/DeepSleepGuard.h`) and takes it away after the wake's last step. A session that finds a note
+from an earlier boot sleeps in `s2idle` from then on, whatever `device.json` or the test key says, until
+another image is installed or the file is removed and the device restarted; session.log says so. When
+the battery may have run out in that sleep, it is tried once more first. When the note cannot be written,
+that sleep is an `s2idle`.
+
 **A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
 seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
 in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
@@ -654,7 +675,7 @@ back. The backlight waits for none of them, and before the suspend the session l
 memory (`mlockall`), so a dead card cannot keep the screen dark. On these images
 `persist.thimsy.power.mem_sleep` (`deep`, `s2idle`, `shallow` or `none`) replaces `device.json`'s mode at
 the next sleep, so a suspend can be tried without a new image; a release image does not read it.
-`thimsy-sleep-test` (these images only) tries the suspend a part at a time, over SSH or from the game
+`thimsy-sleep-test` (these images only) tries the suspend a part at a time, `deep` too, over SSH or from the game
 menu's shell, with an alarm that ends each round (`linux/board/rk3566/common/README.md`, "Sleep").
 
 The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel
@@ -752,11 +773,16 @@ with the launch cgroups (`src/io/Cgroup.h`) and the supervisor's hold of Nano (`
 3. Once Nano has gone (its card is closed, so master is free), the session makes
    `/sys/fs/cgroup/thimsy/launch-<n>/` with `stage/` and `game/` below it (cgroup v2, mounted by the
    session when init has not; `<n>` counts up from 1) and writes `sys.thimsy.game.definition`.
-   From Nano's first frame until the launch is over the session has the card open too, without being
-   its master: Nano's last picture is "Starting...", left on the screen when Nano goes
+   From Nano's first frame on the session has the card open too, without being its master: Nano's last picture is "Starting...", left on the screen when Nano goes
    (`DRM_IOCTL_MODE_CLOSEFB`), and the kernel would put its console there as the card's last file
    closed. The program's first mode set or flip replaces it. A switch from one game to the next, and
    the other panel of Dual Screen, are dark until the next frame, as before (CU-ARCD-JOEY64-3).
+   The file stays open when the launch is over, for the launcher's last picture on the way home:
+   `sys.thimsy.launch.picture` tells Nano to go on from it. When no Nano has taken it after 10 s the
+   session turns the planes and the CRTCs off and closes the file: the kernel's console replaces the
+   picture, unless a parked game has the card open too (the screen is dark then). Between two games, and
+   before a launch that follows another, the session turns the overlay planes off that still show
+   something (CU-ARCD-19).
 4. With `thimsy-stage` installed (the marker `/usr/share/thimsy/features/stage` and the program
    `/usr/bin/thimsy-stage`), it starts `thimsy-stage --display <kms|wayland> --def <id>
    [--output <connector>] --rotation <deg> --cgroup <launch-<n>/game> --launch
@@ -1326,6 +1352,7 @@ so they agree. Each is written by one module only.
 | `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
 | `sys.thimsy.game.package` | SESSION-LAUNCH's `Launch` module | padd's Back hold (is this app on Keep Running's list); the shader hook in the game (`4x3.exclude`, `4x3.window.<package>`) | The running launch's package, from launch.json; empty with none, and while it is parked. |
 | `sys.thimsy.game.browser` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`BrowserMode`) | `1` while the running launch's definition is a web browser (CU-BROWSER), so the pad drives the page; empty otherwise. |
+| `sys.thimsy.game.kind` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`facesByPrint`) | The kind of the running launch's definition (`retroarch`, `standalone`, `app` or `port`), written before the pids: outside RetroArch the RG ARC's A, B, X and Y go by their print (CU-ARCD-LABELS-1); empty with none. |
 | `sys.thimsy.launch.parked` | SESSION-LAUNCH's `Launch` module | thimsy-padd, which keeps a parked app's players' devices (Nano reads `parked.json`) | The parked launches that stay, the newest that fit (Parked launches, above). |
 | `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
 | `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
@@ -2111,13 +2138,14 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
 
 Custom Button Actions' Run Shell Command (W40-D5c; DECISIONS.md CU-W40-D5-10; `controls.md` 11.11).
-padd runs as root, so it never runs the command: it writes it to `sys.thimsy.padd.shell` and sends
-`pad-shell` (no argument). The module reads the key and clears it at the request, so a press whose
-key a quicker press overwrote runs nothing (`error:no command`) rather than the other command twice.
+padd runs as root, so it never runs the command: it writes it to `sys.thimsy.padd.shell.<k>`, `<k>` being
+its request's number modulo 8, and asks for `pad-shell` (no argument; "padd's requests", above). The module
+reads that key and clears it at the request. More keys than lines fit in the request key, so two presses
+that wait together each keep their command.
 
 | Verb | Does | Answer |
 |---|---|---|
-| `pad-shell` | Queues the command in `sys.thimsy.padd.shell` and runs it, one at a time in the order the presses came | `ok`; `error:no command` for an empty key; `error:busy` with one running and four waiting |
+| `pad-shell` | Queues the command in its number's key and runs it, one at a time in the order the presses came | `ok`; `error:no command` for an empty key; `error:busy` with one running and four waiting |
 
 Each command runs as `/usr/bin/thimsy-pad-shell <command>` (Nano's program, Apache, which calls
 `system()` through Nano's shell gate: a `setprop`, `getprop` or `powerctl` is routed, the gate's

@@ -59,7 +59,7 @@
       "mode": "once",
       "always": true,
       "requires": {
-        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.slangp",
+        "file": "${sdcard}/GammaShader/thimsy/thimsy-border.slangp",
         "contains": "shader0"
       },
       "values": {
@@ -72,10 +72,10 @@
       "onceFile": true,
       "always": true,
       "requires": {
-        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.slangp",
+        "file": "${sdcard}/GammaShader/thimsy/thimsy-border.slangp",
         "contains": "shader0"
       },
-      "template": "#reference \"/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.slangp\"\n"
+      "template": "#reference \"/storage/emulated/0/GammaShader/thimsy/thimsy-border.slangp\"\n"
     },
     {
       "file": "${sdcard}/RetroArch/config/global.glslp",
@@ -83,10 +83,17 @@
       "onceFile": true,
       "always": true,
       "requires": {
-        "file": "${sdcard}/GammaShader/thimsy/sharp-bilinear-simple.glslp",
+        "file": "${sdcard}/GammaShader/thimsy/thimsy-border.glslp",
         "contains": "shader0"
       },
-      "template": "#reference \"/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.glslp\"\n"
+      "template": "#reference \"/storage/emulated/0/GammaShader/thimsy/thimsy-border.glslp\"\n"
+    },
+    {
+      "file": "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",
+      "format": "retroarch_cfg",
+      "mode": "once",
+      "always": true,
+      "values": {"builtin_imageviewer_enable": "false"}
     },
     {
       "file": "${sdcard}/Android/data/com.retroarch.aarch64/files/retroarch.cfg",

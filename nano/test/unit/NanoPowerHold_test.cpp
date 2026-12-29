@@ -63,16 +63,22 @@ TEST(PowerHoldHome, NoMenuDropsTheHold) {
 
 // The RG ARC-D with an ES-DE theme (2026-12-27): Power held over a game showed the game list.
 TEST(PowerHoldRaise, OverAnAppThePowerHoldOpensTheQuickMenu) {
-    EXPECT_TRUE(raiseOpensQuickMenu(0, true, false));
-    EXPECT_TRUE(raiseOpensQuickMenu(1, false, false));   // the function button, as before
+    EXPECT_TRUE(raiseOpensQuickMenu(0, true, false, false));
+    EXPECT_TRUE(raiseOpensQuickMenu(1, false, false, false));   // the function button, as before
 }
 
 TEST(PowerHoldRaise, NothingElseWithoutACodeOpensIt) {
-    EXPECT_FALSE(raiseOpensQuickMenu(0, false, false));  // the keyboard, a pop-up, the PSP clock
-    EXPECT_FALSE(raiseOpensQuickMenu(2, false, false));  // Applications
-    EXPECT_FALSE(raiseOpensQuickMenu(3, false, false));  // the button map
-    EXPECT_FALSE(raiseOpensQuickMenu(0, true, true));    // raised as the home
-    EXPECT_FALSE(raiseOpensQuickMenu(1, false, true));
+    EXPECT_FALSE(raiseOpensQuickMenu(0, false, false, false));  // the keyboard, a pop-up, the PSP clock
+    EXPECT_FALSE(raiseOpensQuickMenu(2, false, false, false));  // Applications
+    EXPECT_FALSE(raiseOpensQuickMenu(3, false, false, false));  // the button map
+    EXPECT_FALSE(raiseOpensQuickMenu(0, true, true, false));    // raised as the home
+    EXPECT_FALSE(raiseOpensQuickMenu(1, false, true, false));
+}
+
+// The way home from a game showed the Quick Menu for a moment (the RG ARC-D, 2026-12-28).
+TEST(PowerHoldRaise, TheWayHomeNeverOpensIt) {
+    for (int summon : {0, 1, 2, 3})
+        for (bool power : {false, true}) EXPECT_FALSE(raiseOpensQuickMenu(summon, power, false, true));
 }
 
 // Quick Menu > Power over a running RetroArch game.
