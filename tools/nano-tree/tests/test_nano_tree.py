@@ -22,7 +22,7 @@ sys.path.insert(0, TOOL_DIR)
 
 import nano_tree  # noqa: E402
 from nanotree import androidbp, importer  # noqa: E402
-from nanotree.compose import files_problems, write_file  # noqa: E402
+from nanotree.compose import UNFINISHED, files_problems, write_file  # noqa: E402
 from nanotree.config import NanoTreeError, Upstream, glob_regex  # noqa: E402
 from nanotree.patchfile import (Patch, first_difference, header_path, merge_outside,  # noqa: E402
                                 sha256, splice)
@@ -673,11 +673,65 @@ class Regen(Base):
         other = os.path.join(self.top, "notcompose%d" % self.n)
         write(os.path.join(other, "keep.txt"), b"x")
         self.assertEqual(self.tool("compose", other)[0], 1)
+        self.assertEqual(os.listdir(other), ["keep.txt"])
         assets = os.path.join(self.top, "assets%d" % self.n)
         rc, _o, err = self.tool("export-assets", assets, "--from", out)
         self.assertEqual(rc, 0, err)
         self.assertEqual(read(os.path.join(assets, "nano_xmb", "icons", "y.png")), b"\x89PNG\0y-base" * 50)
         self.assertTrue(os.path.isfile(os.path.join(assets, "bin", "r.sh")))
+
+    def test_compose_again_after_one_that_was_stopped(self):
+        """Ctrl+C or a full disk halfway: the folder is not taken for a whole one, and the next compose finishes it."""
+        self.make_fork()
+
+        def files(top):
+            return {os.path.relpath(os.path.join(d, n), top): read(os.path.join(d, n))
+                    for d, _dirs, names in os.walk(top) for n in names}
+
+        whole = os.path.join(self.top, "whole%d" % self.n)
+        self.assertEqual(self.tool("compose", whole)[0], 0)
+        self.assertNotIn(UNFINISHED, os.listdir(whole))
+        nano = files(os.path.join(self.f, "nano"))
+        calls = []
+
+        def third_file(path, data, mode):
+            calls.append(path)
+            if len(calls) == 3:
+                write(path, data[:1])
+                raise OSError(28, "No space left on device")
+            write_file(path, data, mode)
+
+        for case, name, stop, earlier in (
+                ("the first compose, while writing", "write_file", third_file, False),
+                ("while the old folder is cleared", "shutil.rmtree", KeyboardInterrupt, True),
+                ("while writing over an old folder", "write_file", third_file, True),
+                ("at the last file", "json.dump", KeyboardInterrupt, True)):
+            with self.subTest(case):
+                out = os.path.join(self.top, "stopped%d-%d" % (self.n, len(case)))
+                if earlier:
+                    self.assertEqual(self.tool("compose", out)[0], 0)
+                    write(os.path.join(out, "ps3xmb", "of-another-commit.png"), b"old")
+                del calls[:]
+                with mock.patch("nanotree.compose." + name, side_effect=stop):
+                    with self.assertRaises((OSError, KeyboardInterrupt)):
+                        self.tool("compose", out)
+                self.assertIn(UNFINISHED, os.listdir(out))
+                write(os.path.join(out, "Android.bp"), ANDROID_BP.encode())
+                for args in (("import-tree", out), ("export-assets", out + "-assets", "--from", out)):
+                    rc, _o, err = self.tool(*args)
+                    self.assertEqual(rc, 1, args)
+                    self.assertIn("only half written", err)
+                self.assertEqual(files(os.path.join(self.f, "nano")), nano)
+                rc, _o, err = self.tool("compose", out)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(files(out), files(whole))
+
+    def test_the_unit_tests_know_the_mark(self):
+        """The Makefile and the CMake script that lay out the unit tests' data stop at a half-written folder."""
+        for rel, folder in (("nano/test/host/Makefile", "$(NANO_DATA_ABS)"),
+                            ("nano/cmake/unit_data.cmake", "${NANO_DATA}")):
+            text = read(os.path.join(TOOL_DIR, "..", "..", *rel.split("/"))).decode("utf-8")
+            self.assertIn('"%s/%s"' % (folder, UNFINISHED), text, rel)
 
     def test_status(self):
         self.make_fork()
