@@ -460,14 +460,26 @@ English literals in all languages, as every other. `%1$s` is the program's `name
 | Getting back | `Copying %1$s` with the percent; then `%1$s is installed.` |
 | `failed:version` | `This update file does not have the programs of the version you are using.` |
 | other failures | the sentences System Update has for the same reasons |
+| `error:busy` to Get Back | `Programs or an update are being copied. Try again when that is done.` |
+| `error:busy` to Remove | as Safely Remove |
+| Remove refused for another reason | `%1$s could not be removed.` |
+| Get Back without an answer, or a reason not known | `The programs could not be copied. Restart the system and try again.` |
+| Get All Back, nothing missing or after it | `All programs are installed.` |
+
+The launcher itself refuses `missing`, `other` and `damaged` before it asks the session. `nodrive` and
+`preparing` it leaves to the session: they may have passed by the time it is asked. That the notice of state
+`none` was shown is noted in `/run/thimsy/update/programs-noticed`, so a Nano that starts again does not
+repeat it.
 
 ### 7.3 Settings > Programs
 
 Shown when the list is there. One row per `group`: name, version, and its size, or `Not installed`,
-`Damaged`, `Other version`. On it: Remove, or Get Back. The last row is Get All Back. The file is looked for
-where System Update looks (`update.md`, Browse), newest first, and its path, size and time go to
-`/run/thimsy/update/programs-source` in the form of `source` there. All of it can be reached with the
-D-pad, and only player 1 uses it.
+`Damaged`, `Other version`, or `Not complete` when only some files of the group are there. On it: Remove, or
+Get Back. The last row is Get All Back. The file is looked for where System Update looks (`update.md`,
+Browse), and only one for this device with `needs=programs` counts: the whole file of the running version if
+there is one, else the newest. Its path, size and time go to `/run/thimsy/update/programs-source` in the
+form of `source` there. Copying shows as a percentage on the row; the menu can be left meanwhile. All of it
+can be reached with the D-pad, and only player 1 uses it.
 
 ### 7.4 Scans
 

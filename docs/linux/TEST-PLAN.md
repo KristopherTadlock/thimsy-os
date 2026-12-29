@@ -1065,3 +1065,23 @@ RetroArch's settings on a new image: Auto Save State and Auto Load State off, Qu
 - [ ] 6. The drive a Windows runs from, shut down with Fast Startup on: Nano says Windows is only asleep. The files on it are as they were.
 - [ ] 7. A BitLocker drive: not listed, nothing on it changes.
 - [ ] 8. `lsmod` has `ntfs` only after such a drive was in.
+
+### The programs on the games drive, in the menus (CU-PROGRAMS): host-tested, device checks owed
+
+The checks of the card itself, of the starts and of updates are in TODO.md, "The programs on the games drive".
+
+- [ ] 1. The first start of a new card: the setup page shows "Copying the programs and games" with the percent at each tenth, in English and in one other language. Before it is done the home comes, and the emulators and cores are in the lists.
+- [ ] 2. A game chosen during that copying: "The games drive is still being prepared. Try again in a few minutes.", and Nano is still there. After it, the same game starts.
+- [ ] 3. Settings > Programs, with the D-pad alone and once by touch: every row has a name, a version and a size; the last row is Get All Back, which says "All programs are installed."
+- [ ] 4. Remove PPSSPP: the question comes with Cancel chosen; after it the row says "Not installed", PPSSPP is gone from Applications and from the emulator choice of a PSP game, and a PSP game set to it says it is not on this card. Its settings, saves and save states are still there. After a restart nothing changed.
+- [ ] 5. Get Back with no update file on the card: the sentence names the file, `thimsy-linux-<version>-full-<device>.update.tar`. With it on the games drive, then on a USB stick: the percentage runs on the row, the menu can be left, "PPSSPP is installed." comes, and a PSP game starts with the old settings.
+- [ ] 6. Get Back with the file of another version, and with one cut short: a sentence that says so; nothing on the card has changed.
+- [ ] 7. The file of a core removed on a computer: the emulator choice of its systems no longer offers it, a game set to it says why, and the default emulator set for the system is still set after Get Back.
+- [ ] 8. A game running, then Settings > Programs from the Quick Menu and Remove for its emulator: refused, "A program on this card is running. Close it and try again.", and the game goes on. A second controller does nothing there.
+- [ ] 9. A used card whose games the installer kept: one notice at the home that names the file to copy, once in a start and not over the setup; then Get All Back.
+- [ ] 10. The card taken out while Nano runs, and a start without a games drive (a card without one, or a damaged one): the home, Settings and Wi-Fi work, chosen emulators and defaults are unchanged once the drive is back.
+- [ ] 11. A custom shader preset of RetroArch's as the global shader: still the chosen one after a restart, drawn a few seconds after the menu; after removing RetroArch's group, the setting is still there and the built-in shaders work.
+- [ ] 12. Photos, Music, Videos and the game folders with files put by hand into `Linux/opt/`, `Linux/etc/`, `Linux/var/` and `Linux/usr/` of the drive: none is listed. The same files in `Linux/home/` and in a folder `My Linux/opt/` are. File Explorer shows all of them. **On Android too**, on internal storage and on the card: this is all that changes there.
+- [ ] 13. An image of the layout with the programs inside: no Programs row, every emulator there as before.
+- [ ] 14. PC installer, a Linux PC and a spare card: a check of a card with games and without programs shows how to get the emulators, as do the end of the writing and Done; the note about other programs erasing the games is on the page on Windows and macOS.
+- [ ] 15. Android build window: Soong compiles `NanoMenuPrograms.cpp` and `platform/firmware/Programs.cpp`; on the Cube there is no Programs row and launches are as before.
