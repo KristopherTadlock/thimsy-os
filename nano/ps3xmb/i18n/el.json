@@ -1142,7 +1142,7 @@
  "Internal storage is full. Changes to settings may be lost.": "Ο εσωτερικός χώρος είναι πλήρης. Οι αλλαγές ρυθμίσεων ίσως χαθούν.",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Η συσκευή δεν ξύπνησε. Χρησιμοποιεί πλέον ελαφρύτερη αναστολή, που ξοδεύει περισσότερη μπαταρία.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Κάρτα ή δίσκος με λάθος πίνακα διαμερισμάτων. Αντιγράψτε τα αρχεία σε υπολογιστή και κάντε νέα διαμέριση.",
- "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Δίσκος μόνο για ανάγνωση: δεν αφαιρέθηκε με ασφάλεια. Ελέγξτε τον σε υπολογιστή Windows και κάντε εξαγωγή εκεί.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Δίσκος μόνο για ανάγνωση: δεν αφαιρέθηκε με ασφάλεια. Ελέγξτε τον σε Windows και κάντε εξαγωγή εκεί.",
  "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Ο δίσκος είναι μόνο για ανάγνωση: τα Windows του είναι σε αναστολή. Ξεκινήστε τα και τερματίστε τα πλήρως.",
  "Internet Browser": "Πρόγραμμα περιήγησης",
  "Internet Connection": "Σύνδεση στο Διαδίκτυο",

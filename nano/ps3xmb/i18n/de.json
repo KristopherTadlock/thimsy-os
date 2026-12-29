@@ -786,7 +786,7 @@
  "Internal storage is full. Changes to settings may be lost.": "Interner Speicher voll. Geänderte Einstellungen gehen eventuell verloren.",
  "The device did not wake up. It now uses a lighter sleep, which needs more battery.": "Das Gerät ist nicht aufgewacht. Es nutzt jetzt einen leichteren Schlaf, der mehr Akku braucht.",
  "Can't use this card or drive: wrong partition table. Copy its files to a computer, then repartition it.": "Karte/Laufwerk nicht nutzbar: falsche Partitionstabelle. Dateien auf Computer kopieren, dann neu partitionieren.",
- "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Laufwerk ist schreibgeschützt: zuletzt nicht sicher entfernt. An einem Windows-Computer prüfen und dort auswerfen.",
+ "This drive is read-only: it was not removed safely last time. Let a Windows computer check it, then eject it there.": "Laufwerk schreibgeschützt: nicht sicher entfernt. An einem Windows-PC prüfen und dort auswerfen.",
  "This drive is read-only: Windows on it is only asleep. Start that Windows and shut it down fully.": "Laufwerk ist schreibgeschützt: Windows darauf schläft nur. Dieses Windows starten und ganz herunterfahren.",
  "Internet Browser": "Internetbrowser",
  "Internet Browser Start Control": "Internetbrowser-Startsteuerung",

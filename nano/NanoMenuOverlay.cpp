@@ -2339,6 +2339,7 @@ bool NanoMenu::aheadSlice() {
     }
     const int64_t startMs = uptimeMillis();
     int64_t partMs = startMs;
+    const bool small = aheadSmall();   // the slice ends with the small set: the rest looks at the free RAM first
     bool left = true;
     do {
         left = overlayAheadPart();
@@ -2347,7 +2348,8 @@ bool NanoMenu::aheadSlice() {
         mAheadLongestMs = std::max(mAheadLongestMs, t - partMs);
         partMs = t;
         // A part of the rehearsal fills a slice of its own.
-    } while (left && partMs - startMs < mAhead.sliceMs() && mAheadPhase != mAheadHold && mAheadPhase != kAheadRehearse);
+    } while (left && partMs - startMs < mAhead.sliceMs() && mAheadPhase != mAheadHold && mAheadPhase != kAheadRehearse
+             && aheadSmall() == small);
     // The GPU's share of it (uploads, mipmaps, the glyphs' blits) done before the next slice, so it never
     // queues up in front of the game's frames or of the raise's first one.
     glFinish();
