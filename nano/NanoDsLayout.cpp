@@ -1911,11 +1911,16 @@ Result run(const Places& p) {
     // A file whose layout keys all hold what the formula gives for some size and mode: Nano's.
     auto explained = [&](size_t i, const std::string& text) {
         // SeedlessDS's settings only together with the moves of the same layout: what L3 or R3 saved there
-        // can read like Nano's settings for another one (layout 0, not swapped, goes with every move).
-        std::string moves;
-        const bool both = p.pkg == kSeedlessPkg && i == 0 && p.io.read(edits[1].path, &moves);
-        for (size_t n = 0; n < cands[i].size(); n++)
-            if (holds(i, text, cands[i][n]) && (!both || holds(1, moves, cands[1][n]))) return true;
+        // can read like Nano's settings for another one (layout 0, not swapped, goes with every move). Its
+        // moves alone, unless there are none: that is also what its Edit controls save after a reset.
+        std::string other;
+        const bool pair = p.pkg == kSeedlessPkg && p.io.read(edits[1 - i].path, &other);
+        std::map<std::string, std::string> none;
+        for (const Pref& pr : seedlessCtrl(SeedlessNudges())) none[recKey(pr)] = pr.value;
+        for (size_t n = 0; n < cands[i].size(); n++) {
+            const bool both = pair && (i == 0 || holds(1, text, none));
+            if (holds(i, text, cands[i][n]) && (!both || holds(1 - i, other, cands[1 - i][n]))) return true;
+        }
         return false;
     };
 

@@ -2197,6 +2197,39 @@ TEST(DsLayoutRun, SeedlessDsL3AndR3StayUntilAPick) {
                 }
 }
 
+// The user resets the moved screens in SeedlessDS's Edit controls and saves: no moves, as beside Nano's own
+// layouts for another screen, but its settings are still the moved layout's. Theirs until a pick in Nano.
+// (Reset alone clears the file.) With a card's settings of the same layout the same file is Nano's.
+TEST(DsLayoutRun, SeedlessDsMovesResetInTheAppStay) {
+    for (Profile pr : {Profile::kAuto, Profile::kStacked, Profile::kStackedBL})
+        for (bool swap : {false, true})
+            for (bool saved : {false, true}) {
+                SCOPED_TRACE(std::string(profileId(pr)) + (swap ? " swap" : "") + (saved ? " saved" : ""));
+                Seedless w({720, 720});
+                w.choose(pr, swap);
+                ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+                std::string t = emptyPrefs();
+                if (saved) prefSet(&t, seedlessCtrl(SeedlessNudges()));
+                spit(w.ctrl, t);
+                EXPECT_EQ(run(w.p).ran, Ran::kKept);
+                EXPECT_EQ(slurp(w.ctrl), t);
+            }
+    // The RG ARC-D's two files on the Cube: Nano's, and stacked again.
+    for (bool swap : {false, true}) {
+        Seedless w({720, 720});
+        w.choose(Profile::kAuto, swap);
+        ASSERT_EQ(run(w.p).ran, Ran::kWritten);
+        const Geometry g = layout(Console::kDs, Profile::kAuto, swap, 640, 480);
+        std::string t = slurp(w.cfg), c = slurp(w.ctrl);
+        prefSet(&t, seedlessConfig(g, Mode::kHandheld, swap));
+        prefSet(&c, seedlessCtrl(SeedlessNudges()));
+        spit(w.cfg, t);
+        spit(w.ctrl, c);
+        EXPECT_EQ(run(w.p).ran, Ran::kWritten);
+        w.expectNow(Profile::kAuto, swap);
+    }
+}
+
 // From one of the app's own layouts to a stacked one and back, as docking the Cube does: the moves come and
 // go with it, and the app's own swap is never left on beside them.
 TEST(DsLayoutRun, SeedlessDsBetweenItsOwnAndTheMovedLayouts) {
