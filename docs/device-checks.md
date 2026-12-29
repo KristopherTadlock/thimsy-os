@@ -704,9 +704,37 @@ device tests we need and we can do them later"). New ones are added here as the 
   DSi theme, at the home and in the Quick Menu. Turned on and off over a game: the bottom panel, its brightness and the game's
   buttons and touches come back, also with an app open on the bottom screen. An app opened there, the game quit, the switch
   turned off: the app closes. A game then started in that same app stays open.
-- [ ] **An ES-DE home's menus (CU-ONE-THEME, Android and Linux).** Theme Settings has Home Theme and no Settings Theme. Nano
+- [ ] **An ES-DE home's menus (CU-ONE-THEME, Android and Linux).** Theme Settings has Home Theme and no Settings Theme.
   Settings, the Quick Menu (at the home and over a game) and Applications look like Minima's, also on an install that had
   Settings Theme on Thimsy XMB. Applications, highlight an app, install one that sorts above it: the highlight stays on it.
+- [ ] **The ES-DE home's root menu (CU-ESDE-ROOT, Android and Linux).** After a cold start, Back at the platforms list: count how
+  long the first press takes (RG ARC-D and Cube). The menu is Minima's with every category, the cursor on Game. A on Game, a tap
+  on it, and Start: the platforms list, on the same platform. Settings, back up, Back again: nothing happens. The function button
+  opens and closes the Quick Menu over it, Select the search, and both come back to it. A swipe down at the platforms list opens
+  it, and its Back pill works. The same after a game has run (on Android the menu is another process then).
+- [ ] **The root menu, Back held 3 s and one function button held 2 s (CU-ESDE-ROOT).** In the root menu, in a setting three levels
+  down and in Applications: the ES-DE home shows, not the root menu. The same in a photo folder and in a playing video. While a
+  system update downloads (on Android also after a game has run), Back held leaves the update and its screen alone.
+- [ ] **Startup Menu on the ES-DE home (CU-ESDE-ROOT-7, Android and Linux).** Set it to a game system and restart: the home comes up in
+  that system's game list, and Back is the platforms list. After a game from another system the home is where that was started.
+- [ ] **The root menu over a game (CU-ESDE-ROOT).** Start > Thimsy Settings opens it over the paused game; Back there resumes the
+  game; Game, then Back at the platforms list, resumes it too.
+- [ ] **The root menu with Dual Screen beside a monitor (CU-ESDE-ROOT).** Back in the panel's game list opens it on the monitor, and
+  resumes the game over a game. Game shows the platforms list and the game list again. The same on an RG DS's second screen.
+- [ ] **The root menu in Kiosk Mode (CU-ESDE-ROOT).** Back and a swipe down at the platforms list do nothing. Kiosk Mode turned on from
+  inside the root menu: backing out ends at the platforms list.
+- [ ] **Applications and Recently Played as platforms (CU-ESDE-PLATFORMS, Android and Linux).** In the default theme: after the last
+  system come Applications (this project's drawing of a handheld) and Recently Played, with their names in the chosen language, also
+  after the language is changed. By the D-pad, the shoulder buttons and touch. The time from power-on to the platforms list is as before.
+- [ ] **Recently Played (CU-ESDE-PLATFORMS).** The games of the XMB's Recently Played, newest first. One starts in its own emulator; after
+  it the home is on Recently Played with that game first. Its options (Select) are those of its own system. In a game list, L1 and R1
+  go from the last system to Recently Played, past Applications.
+- [ ] **Applications (CU-ESDE-PLATFORMS).** A opens the grid, Back returns to the platforms list on Applications. An app started there and
+  left again: the home comes back.
+- [ ] **Their switches (CU-ESDE-PLATFORMS).** Start on each, then its settings row: Game Systems opens on its row. A and X turn it off; it leaves the
+  platforms list, and is still off after a restart. On again, it comes back.
+- [ ] **Applications and Recently Played with Dual Screen (CU-ESDE-PLATFORMS).** Beside a monitor and on an RG DS: the panel lists the recent
+  games, and says Applications for that platform; A there opens the grid.
 - [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
 - [ ] **A Qualcomm handheld:** a cold boot (R-53).
 

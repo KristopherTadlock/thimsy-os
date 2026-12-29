@@ -42,9 +42,9 @@ scenes. A picture with a CC BY-SA source photo is under that CC BY-SA license;
 the others are CC BY-NC 4.0, by the Thimsy OS project, with the photo credits
 below. No freely licensed photo of the Elektor TV Games Computer was found, so
 elektor shows a home-built microcomputer from an Elektor design of 1977 (an
-SC/MP system, per the photo's file name). The picture for Ports has no photo: it is
-drawn by the Thimsy OS project (`mods/console-pictures/drawings/ports.html`),
-CC BY-NC 4.0. `mods/console-pictures/LICENSE`
+SC/MP system, per the photo's file name). The pictures for Ports and Applications
+(androidapps) have no photo: they are drawn by the Thimsy OS project
+(`mods/console-pictures/drawings`), CC BY-NC 4.0. `mods/console-pictures/LICENSE`
 (shipped as `_inc/systems/THIMSY-PICTURES-LICENSE.txt`) and
 `mods/console-pictures/sources.json` hold the same data.
 
@@ -238,7 +238,8 @@ Changes in Thimsy OS's copy (also noted at the end of its README):
 - `quake.webp`, a Quake Champions render credited to noorkabir (imgbin.com), is removed: its
   rights are id Software's. The Quake system shows a Thimsy OS console picture instead (see
   "Console pictures"), as do the catalog systems the theme has no art for.
-- `ports.webp`, an IBM PC, is replaced by a drawing by the Thimsy OS project.
+- `ports.webp`, an IBM PC, and `androidapps.webp`, two phones, are replaced by
+  drawings by the Thimsy OS project.
 
 ## Android and the GammaOS base
 

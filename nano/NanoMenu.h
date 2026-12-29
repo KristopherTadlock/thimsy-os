@@ -105,6 +105,7 @@
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
+#include "NanoEsdePlatforms.h" // Applications and Recently Played in the ES-DE platforms list
 #include "NanoFirstPad.h"   // whose hotkeys Nano takes with Controller Enable off
 #include "NanoExtPads.h"  // External Controllers: the rows, the picker, the lights (player_slots_plan.md 10)
 #include "NanoSlots.h"   // padmerge56: Controller Enable/Merge readers (sections 13, 14)
@@ -629,6 +630,7 @@ private:
     int64_t catOrderConfigStamp() const;
     void loadCatOrder();
     void saveCatOrder();
+    bool catAlwaysShown(const std::string& id) const;   // Settings; Game on the ES-DE home
     void catOrderToggle(int idx);               // X: flip shown/hidden (anti-lockout guarded)
     void catOrderReorder(int idx, int dir);     // L1/R1: move a category up (-1) / down (+1)
     void catOrderRebuildCats();                 // rebuild home cats, keep focus on the same column by name
@@ -2221,13 +2223,11 @@ private:
         PS3_DATA_SUBMENU, // a static DATA item with children -> submenu (data*)
         PS3_DATA_LEAF,    // a static DATA leaf (dialog / value / info, no action)
         PS3_QUICK,        // Quick Menu action; a = action code (QA_* in NanoMenuPS3Menu.cpp)
-        PS3_CAT_SUBMENU,  // open a home category's item list as a pushed submenu (a = mPs3Cats index).
-                          // Used by the ES-DE home's Nano Settings chooser to reach the Quick Menu and
-                          // the Settings category the XMB/DSi/Minima carousels expose directly.
         PS3_GS_ROOT,      // "Game Systems" entry -> open the systems-list editor screen
         PS3_CATORDER_ROOT,// "Home Categories" entry -> open the category order/visibility editor
         PS3_CATORDER_ROW, // a category row in the Home Categories editor (a = mCatOrder index)
         PS3_GS_SYSTEM_ROW,// a system row in the Game Systems list (a = mXmbSystems index)
+        PS3_GS_ESDE_ROW,  // Applications or Recently Played in that list (a = its id, NanoEsdePlatforms.h)
         PS3_GS_FIELD,     // a field row in the per-system editor (a = field id)
         PS3_GS_ADD,       // "Add New System" row in the Game Systems list
         PS3_GS_AUTOADD,   // "Auto-add Systems from Folder..." row (ES-DE style bulk import)
@@ -2685,6 +2685,7 @@ private:
     int64_t mAnbernicHomeDownMs = 0;
     void functionHomeTick();
     void functionHomeHeld();
+    void homeCloseScreens();
     // Start and Select, and the hotkey combo's buttons, act when they are let go, so a pair pressed
     // together can open the Quick Menu: Start + Select always, and the hotkey combo too when it is
     // another pair (hotkey_combo_plan.md 6.3). Buttons by hkcombo::kButtons index.
@@ -2799,6 +2800,11 @@ private:
     void         esdeApplySettingsTheme();
     void         esdeSettingsThemeTick();
     void         esdeReturnHome();                // an app exited: the plain ES-DE home, no Nano menu left open
+    // The ES-DE home shows Minima's root menu (its categories, or a level under them): Minima is lent with no
+    // level pushed too. Set for the whole visit (CU-ESDE-ROOT).
+    bool         mEsdeRootMenu = false;
+    void         esdeOpenRootMenu(int sfx);       // Back at the platforms list, THIMSY SETTINGS; not in Kiosk Mode
+    void         esdeCloseRootMenu();             // its Game entry: the ES-DE platforms list
     bool         mEsdeMenuClosing = false;        // fade-out in progress
     float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
     EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
@@ -2818,10 +2824,6 @@ private:
     void esdeMenuSelect();
     void esdeMenuBack();
     void esdeMenuApplyOption(const char* prop, const std::string& value);
-    // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
-    // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose
-    // directly), so the ES-DE home has settings parity with the built-in themes.
-    void esdeOpenNanoSettings();
     void renderEsdeMenu();
     // ES-DE menu help prompts (icon id, label) for the focused row - rendered as glyphs by
     // esdeDrawMenuHelp at the bottom help bar when the menu is open, matching the control's help bar.
@@ -2847,7 +2849,37 @@ private:
     void esdeDlStop();                                   // ~NanoMenu: the worker told to end, not waited for
     void esdeDlStartInstall(const EsdeDlEntry& e);
     void esdeDlTick();
-    std::vector<int> mEsdeSysList;                // enabled + non-empty system indices (reused)
+    // The ES-DE home's platforms: places in mXmbSystems, enabled and with games, then the two of its own
+    // (NanoEsdePlatforms.h, CU-ESDE-PLATFORMS). Only through esdeSys and esdeRowGame: an entry need not be
+    // a place in mXmbSystems.
+    std::vector<int> mEsdeSysList;
+    static XmbSystem esdeExtraSystem(const char* id, const char* themeName, const char* name) {
+        XmbSystem s;
+        s.id = id; s.romDir = themeName; s.name = name;
+        return s;
+    }
+    XmbSystem mEsdeExtra[2] = {esdeExtraSystem("*apps", "androidapps", "Applications"),
+                               esdeExtraSystem("*recent", "auto-lastplayed", "Recently Played")};
+    nanoesdeplatforms::RecentGames mEsdeRecent;   // where the games of Recently Played are in mXmbSystems
+    bool esdeHasSys(int id) const {
+        return nanoesdeplatforms::isExtra(id) || (id >= 0 && id < (int)mXmbSystems.size());
+    }
+    const XmbSystem& esdeSys(int id) const {
+        return nanoesdeplatforms::isExtra(id) ? mEsdeExtra[id - nanoesdeplatforms::kApps] : mXmbSystems[id];
+    }
+    // The focused platform's id, -1 with none.
+    int esdeFocused() const {
+        return mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size() ? mEsdeSysList[mEsdeSysSel] : -1;
+    }
+    static const char* esdePlatformSwitch(int id);   // the property of its switch
+    bool esdePlatformShown(int id) const;
+    void esdeRefreshRecent(bool open);
+    // The game of row ROW of the focused platform: its place in mXmbSystems. False when the row has none.
+    bool esdeRowGame(int row, int* sysIdx, int* gameIdx) const;
+    // The library system in focus: the selected game's in Recently Played, -1 for Applications.
+    int esdeFocusedLibrarySystem() const;
+    // Another platform while a game list is open, on its first game.
+    void esdeStepSystem(int dir);
     std::map<std::string, GLuint> mEsdeTexCache;  // theme image path -> GL texture
     // ES-DE SVG logo rasterization (nanosvg): rasterized textures keyed by "path@WxH",
     // aspect-fit into the requested box. Freed with mEsdeTexCache on theme-set reload.
@@ -2975,7 +3007,8 @@ private:
     bool mEsdeTouchStepping = false;               // esdeNav from a drag or fling, not a button
     bool esdeSelect();
     bool esdeBack();
-    bool esdeFocusedSystem(int& sysIdx);
+    bool esdeGamelistFront();
+    bool esdeFocusedGame(int& sysIdx, int& gameIdx);
     void esdeToggleFavorite();
     void esdeOpenGameInfo();
     void esdeQuickSystemSelect(int dir);
@@ -4685,6 +4718,7 @@ private:
     void buildCatItemVisibilityList(const std::string& catId, Ps3Level& out);   // one category's static submenu rows, each Shown/Hidden (ITEM_HIDE screen)
     void buildGameSystemsList(Ps3Level& out);
     void gsToggleSystem(int sysIdx);            // flip enabled, persist, rebuild
+    void gsToggleEsdePlatform(int id);          // the switch of Applications or Recently Played
     void gsReorderSystem(int sysIdx, int dir);  // move a system up (-1) / down (+1)
     void loadRomCacheForSystem(XmbSystem& sys); // reload a system's cached ROM list (DE)
     // Per-system editor: name/exts/tint/launch type+core+package+args.

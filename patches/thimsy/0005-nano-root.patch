@@ -10108,7 +10108,7 @@ index 00000000000..59e5520fccf
 +}  // namespace menusys
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
-index 2a527c2ab64..05d57a61429 100644
+index 2a527c2ab64..a0e7e5efa19 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSystem.cpp
 @@ -25,37 +25,31 @@
@@ -10306,7 +10306,7 @@ index 2a527c2ab64..05d57a61429 100644
          renderThemedSliderHud(true, pct, slot);
          return;
      }
-@@ -407,15 +367,100 @@ bool NanoMenu::isLaunchReady() const {
+@@ -407,15 +367,98 @@ bool NanoMenu::isLaunchReady() const {
      // could otherwise block launches indefinitely. Returns true the instant FUSE is
      // up, so the launch fires as soon as it is genuinely safe.
      struct stat st;
@@ -10336,10 +10336,8 @@ index 2a527c2ab64..05d57a61429 100644
 +std::string NanoMenu::launchFocus() {
 +    if (!mPs3Xmb) return std::string();
 +    if (mEsdeTheme && mPs3Stack.empty()) {
-+        if (!mEsdeInGamelist || mEsdeSysSel < 0 || mEsdeSysSel >= (int)mEsdeSysList.size()) return std::string();
-+        const int s = mEsdeSysList[mEsdeSysSel];
-+        if (s < 0 || s >= (int)mXmbSystems.size()) return std::string();
-+        const auto& roms = mXmbSystems[s].roms;
++        if (!mEsdeInGamelist || !esdeHasSys(esdeFocused())) return std::string();
++        const auto& roms = esdeSys(esdeFocused()).roms;
 +        return mEsdeGameSel >= 0 && mEsdeGameSel < (int)roms.size() ? roms[mEsdeGameSel] : std::string();
 +    }
 +    if ((mNdsTheme || mMinimaTheme) && mPs3Stack.empty() && mNdsAtRoot) return std::string();
@@ -10408,7 +10406,7 @@ index 2a527c2ab64..05d57a61429 100644
      mLaunchPending = true;
  }
  
-@@ -433,7 +478,12 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
+@@ -433,7 +476,12 @@ void NanoMenu::showXmbMessage(const std::string& line1, const std::string& line2
  }
  
  void NanoMenu::cancelPendingLaunch() {
@@ -10421,7 +10419,7 @@ index 2a527c2ab64..05d57a61429 100644
      mShowLaunchBusy = false;
      mLaunchBusyTimer = 0;
  }
-@@ -456,147 +506,46 @@ void NanoMenu::renderLaunchBusyToast() {
+@@ -456,147 +504,46 @@ void NanoMenu::renderLaunchBusyToast() {
      float sf = fminf((float)mWidth / 1080.0f, (float)mHeight / 720.0f);
      if (sf < 0.5f) sf = 0.5f;
  
@@ -10591,7 +10589,7 @@ index 2a527c2ab64..05d57a61429 100644
  // Read battery percentage and charging state. IHealth HAL is the primary
  // source (matches what BatteryService exposes to the rest of the system);
  // sysfs is the fallback if the HAL is not reachable (e.g. during early
-@@ -607,25 +556,7 @@ void NanoMenu::pollBattery() {
+@@ -607,25 +554,7 @@ void NanoMenu::pollBattery() {
      if (--mBatteryPollTicks > 0) return;
      mBatteryPollTicks = 60; // ~1s at 60fps
  
@@ -10618,7 +10616,7 @@ index 2a527c2ab64..05d57a61429 100644
  }
  
  // Keep the DSi status-bar volume icon current with the REAL system volume. mVolume is only
-@@ -645,9 +576,9 @@ void NanoMenu::pollVolume() {
+@@ -645,9 +574,9 @@ void NanoMenu::pollVolume() {
      if (v[0]) { int vv = atoi(v); if (vv < 0) vv = 0; if (vv > mMaxVolume) vv = mMaxVolume; mVolume = vv; }
  }
  
@@ -10631,7 +10629,7 @@ index 2a527c2ab64..05d57a61429 100644
  // so the status bar reflects reality without hammering the filesystem every frame.
  static bool readFirstLine(const char* path, char* out, size_t n) {
      FILE* f = fopen(path, "r");
-@@ -665,39 +596,19 @@ void NanoMenu::pollNdsStatus() {
+@@ -665,39 +594,19 @@ void NanoMenu::pollNdsStatus() {
      if (--mNdsStatusPollTicks > 0) return;
      mNdsStatusPollTicks = 30; // ~0.5s at 60fps
  
@@ -10678,7 +10676,7 @@ index 2a527c2ab64..05d57a61429 100644
      for (int card = 0; card < 3 && !audio; card++) {
          for (int dev = 0; dev < 4 && !audio; dev++) {
              snprintf(path, sizeof(path),
-@@ -801,12 +712,12 @@ bool NanoMenu::isRetroArchRunning() {
+@@ -801,12 +710,12 @@ bool NanoMenu::isRetroArchRunning() {
          if (*end != '\0' || pid <= 0) continue;
          char cmdPath[64];
          snprintf(cmdPath, sizeof(cmdPath), "/proc/%ld/cmdline", pid);
@@ -10694,7 +10692,7 @@ index 2a527c2ab64..05d57a61429 100644
              closedir(dir);
              return true;
          }
-@@ -815,32 +726,8 @@ bool NanoMenu::isRetroArchRunning() {
+@@ -815,32 +724,8 @@ bool NanoMenu::isRetroArchRunning() {
      return false;
  }
  
@@ -10728,7 +10726,7 @@ index 2a527c2ab64..05d57a61429 100644
      // When invoked from the resident in-game overlay, DISMISS the overlay FIRST.
      // It sits over the running game as a non-focusable, input-GRABBING SF layer
      // (overlayShow set drop_input=1), so an injected ESC is never delivered to the
-@@ -849,11 +736,22 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -849,11 +734,22 @@ void NanoMenu::prepareShutdown(const char* action) {
      // the app) gives the game focus so the graceful-exit ESC below actually lands.
      // Only after that do we send the exit commands, wait for the save+quit, and
      // finally fire the power action.
@@ -10752,7 +10750,7 @@ index 2a527c2ab64..05d57a61429 100644
      }
  
      // Close RetroArch gracefully so it auto-saves state before the power action.
-@@ -869,83 +767,39 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -869,83 +765,39 @@ void NanoMenu::prepareShutdown(const char* action) {
      //  3. Set shutting_down=1: RootWindowContainer clears qr_prepared when the
      //     foreground app exits unless this is set, which would wipe the Quick
      //     Resume prime the game's launch armed.
@@ -10857,7 +10855,7 @@ index 2a527c2ab64..05d57a61429 100644
  
      // Quick Resume is primed at game launch time (handleSelect) and by
      // ShutdownThread when the user reboots from within RetroArch via legacy
-@@ -953,8 +807,7 @@ void NanoMenu::prepareShutdown(const char* action) {
+@@ -953,8 +805,7 @@ void NanoMenu::prepareShutdown(const char* action) {
      // the user has exited RetroArch, so priming here would cause a stale
      // game to auto-launch on the next boot.
  
