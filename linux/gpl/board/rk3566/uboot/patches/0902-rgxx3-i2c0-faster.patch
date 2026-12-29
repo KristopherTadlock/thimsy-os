@@ -1,5 +1,5 @@
 SPDX-License-Identifier: GPL-2.0+
-Thimsy-Provenance: written for Thimsy (step CU-BOOT-1500, boot plan step 11, 2026-12-28) against U-Boot 2026.10; switched by CONFIG_DEVICE_TREE_INCLUDES in linux/board/rk3566/uboot/uboot.fragment (without it the bus runs at 100 kHz, as in mainline)
+Thimsy-Provenance: written for Thimsy (step CU-BOOT-1500, boot plan step 11, 2026-12-28) against U-Boot 2026.10; switched by CONFIG_DEVICE_TREE_INCLUDES, off: linux/board/rk3566/uboot/uboot-dev.fragment has the line for a test card (without it the bus runs at 100 kHz, as in mainline)
 From: Thimsy <thimsy@users.noreply.github.com>
 Subject: [PATCH] rockchip: rgxx3: the power chip's bus at 375 kHz
 
@@ -14,8 +14,12 @@ CONFIG_DEVICE_TREE_INCLUDES. Only U-Boot's own control trees get it:
 the SPL's tree has no i2c0, and Linux takes its tree from the boot FIT.
 
 If a transfer fails above 100 kHz, the driver sets the bus to 100 kHz,
-where it stays, and does the whole transfer again: a bus that cannot run
-faster works as before. A chip that is not there costs one more try.
+where it stays, and does the whole transfer again. That covers what the
+driver sees: a refused byte (NAK) and a timeout. A bit that is read or
+written wrong on a bus with slow edges is acknowledged all the same, and
+nothing notices it. The CPU's regulator is on this bus, so a board gets
+this only after its registers were compared at both speeds. A chip that
+is not there costs one more try.
 
 ---
 diff --git a/arch/arm/dts/rk3566-anbernic-rgxx3-i2c0.dtsi b/arch/arm/dts/rk3566-anbernic-rgxx3-i2c0.dtsi

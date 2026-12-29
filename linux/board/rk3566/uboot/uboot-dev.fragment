@@ -9,7 +9,15 @@
 # written again (card.conf, CARD_UPDATE_LOADER).
 #: # CONFIG_RGXX3_BUZZ_IN_BACKGROUND is not set
 #: # CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE is not set
-#: CONFIG_DEVICE_TREE_INCLUDES=""
+#
+# The other way round, a step no card has yet: the power chip's bus at 375 instead of
+# 100 kHz (CU-BOOT-1500-LOADER-3). Only on a card made to check it, with the serial port
+# connected: the RK817's and the CPU regulator's registers read many times at both speeds
+# must be the same, and so must the voltages U-Boot has set. The i2c command is for that
+# ("i2c speed" changes the speed at the prompt); try it first, without the second line.
+# The two lines together have not been compiled.
+#+ CONFIG_CMD_I2C=y
+#+ CONFIG_DEVICE_TREE_INCLUDES="rk3566-anbernic-rgxx3-i2c0.dtsi"
 
 # A test card's U-Boot prints on the serial port. As on a release card: take these out.
 # CONFIG_SILENT_CONSOLE is not set

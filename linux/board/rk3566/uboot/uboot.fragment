@@ -72,9 +72,9 @@ CONFIG_RGXX3_BUZZ_IN_BACKGROUND=y
 # binding the drivers from the device tree without it takes about half a second.
 CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE=y
 
-# The power chip's bus at 375 instead of 100 kHz, in U-Boot only (CU-BOOT-1500; patch
-# 0902 has the file and the way back to 100 kHz when a transfer fails).
-CONFIG_DEVICE_TREE_INCLUDES="rk3566-anbernic-rgxx3-i2c0.dtsi"
+# The power chip's bus stays at 100 kHz (CU-BOOT-1500-LOADER-3): patch 0902 can run it at
+# 375, but a wrong bit there goes unnoticed and could be a wrong voltage. Not on a release
+# card before each board was checked; uboot-dev.fragment has the line for a test card.
 
 # No text on the serial port from a release card (CU-BOOT-1500; patch 0903 sets the
 # variable "silent"). U_BOOT_ONLY: Linux keeps its console. The SPL stays as it is.

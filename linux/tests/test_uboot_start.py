@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Thimsy OS contributors
-"""The RK3566 card's faster U-Boot (docs/linux/DECISIONS.md, CU-BOOT-1500): each step is on, has its
-switch in uboot-dev.fragment, and leaves the SPL as it is. The buzz patch's own C is compiled and run
+"""The RK3566 card's faster U-Boot (docs/linux/DECISIONS.md, CU-BOOT-1500): each step is on (but the
+power chip's bus, which waits for a check of each board), has its switch in uboot-dev.fragment, and
+leaves the SPL as it is. The buzz patch's own C is compiled and run
 where there is a compiler. That the patches apply is test_kernel_patches.py's."""
 
 from __future__ import annotations
@@ -47,8 +48,7 @@ DEV = (UBOOT / "uboot-dev.fragment").read_text(encoding="utf-8")
 class SwitchesTest(unittest.TestCase):
     # Each step's option, and its value with the step off.
     STEPS = {"CONFIG_RGXX3_BUZZ_IN_BACKGROUND": "n",
-             "CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE": "n",
-             "CONFIG_DEVICE_TREE_INCLUDES": '""'}
+             "CONFIG_ROCKCHIP_RK3568_EARLY_DCACHE": "n"}
 
     def test_every_step_is_on_and_can_be_taken_off_a_test_card(self) -> None:
         off = options("\n".join(line[3:] for line in DEV.splitlines() if line.startswith("#: ")))
@@ -72,9 +72,16 @@ class CacheTest(unittest.TestCase):
 
 class PowerChipBusTest(unittest.TestCase):
     PATCH = "0902-rgxx3-i2c0-faster.patch"
+    ON = options("\n".join(line[3:] for line in DEV.splitlines() if line.startswith("#+ ")))
+
+    def test_no_card_has_it_yet(self) -> None:
+        # A wrong bit on this bus is acknowledged like a right one, and the CPU's regulator is on it.
+        for have in (RELEASE, options(DEV)):
+            self.assertNotIn("CONFIG_DEVICE_TREE_INCLUDES", have)
+        self.assertEqual(set(self.ON), {"CONFIG_CMD_I2C", "CONFIG_DEVICE_TREE_INCLUDES"})
 
     def test_the_named_file_keeps_to_fast_mode(self) -> None:
-        name = RELEASE["CONFIG_DEVICE_TREE_INCLUDES"].strip('"')
+        name = self.ON["CONFIG_DEVICE_TREE_INCLUDES"].strip('"')
         dtsi = added(self.PATCH, "arch/arm/dts/" + name)
         hz = [int(v) for v in re.findall(r"clock-frequency = <(\d+)>;", dtsi)]
         self.assertEqual(hz, [375000])
