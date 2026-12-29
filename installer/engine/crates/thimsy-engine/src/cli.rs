@@ -585,7 +585,7 @@ fn dispatch(
             }
             if dry_run {
                 let gpt = sdcard::read_image_gpt(&mut img)?;
-                let (first, last) = sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
+                sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
                 // The dry run approves this exact image, hash included:
                 // it always hashes the image it checked and reports
                 // the hash, pinned or not, so the write repeats it as
@@ -602,17 +602,14 @@ fn dispatch(
                 // re-adopted (an exFAT at its own extent, a FAT or ext2/3/4
                 // up to the last usable sector), and the BL31 swap.
                 let mut disk = sdcard::open_drive(&drive, &target, false)?;
-                let adopted = sdcard::kept_library(&mut disk, first, last)?;
-                let (games_last, games_adopted) = match adopted {
-                    Some(sectors) if sectors > 0 => (first + sectors - 1, true),
-                    _ => (last, false),
-                };
+                let plan = sdcard::checked_plan(&mut disk, &gpt, target.size)?;
                 out(json!({"type": "result", "ok": true, "dry_run": true,
                     "image_sha256": image_sha256,
                     "drive_serial": target.serial,
                     "drive_seq": target.seq,
-                    "games_bytes": (games_last - first + 1) * sdcard::SECTOR,
-                    "games_adopted": games_adopted,
+                    "data_bytes": plan.data_sectors * sdcard::SECTOR,
+                    "games_bytes": plan.games_bytes(),
+                    "games_adopted": plan.adopted,
                     "bl31_swap_required": linux.bl31_swap}));
             } else {
                 let mut disk = sdcard::open_drive(&drive, &target, true)?;
@@ -649,7 +646,7 @@ fn dispatch(
                 )?;
                 out(
                     json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
-                    "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
+                    "image_sha256": r.image_sha256, "data_bytes": r.data_bytes, "games_bytes": r.games_bytes,
                     "games_adopted": r.games_adopted, "drive_serial": target.serial,
                     "bl31_swap_required": linux.bl31_swap}),
                 );

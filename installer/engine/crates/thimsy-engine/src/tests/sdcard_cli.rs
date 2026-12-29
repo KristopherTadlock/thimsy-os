@@ -188,6 +188,27 @@ mod with_card_files {
         assert_eq!(l.last().unwrap()["image_sha256"], sha.as_str());
     }
 
+    /// The image since CU-DATA-ROOM-1 on a card with room: the check says what
+    /// the write then does.
+    #[test]
+    fn the_check_and_the_write_report_the_grown_data() {
+        let d = tempfile::tempdir().unwrap();
+        let img = d.path().join("image.img");
+        let bytes = crate::sdcard::tests::linux_image_with(266, [1, 2, 4, 256, 1], true);
+        std::fs::write(&img, bytes).unwrap();
+        let drive = card(d.path(), 4 * GIB);
+        // data starts at 9 MiB and gets 896 MiB; games 2 MiB behind it.
+        let games = (4 * GIB / 512 - 34 - (9 + 896 + 2) * MIB / 512 + 1) * 512;
+        for dry in [true, false] {
+            let (code, l) = run(&global(None), write_cmd(&img, &drive, 4 * GIB, None, dry));
+            assert_eq!(code, 0, "{l:#?}");
+            let r = l.last().unwrap();
+            assert_eq!(r["data_bytes"], 896 * MIB, "{r}");
+            assert_eq!(r["games_bytes"], games, "{r}");
+            assert_eq!(r["games_adopted"], false, "{r}");
+        }
+    }
+
     /// A games drive the player formatted as FAT32 is said to be kept, by
     /// the check before anything is erased and by the write.
     #[test]
