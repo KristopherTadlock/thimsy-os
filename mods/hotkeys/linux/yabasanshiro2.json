@@ -11,11 +11,11 @@
       "assign": "=",
       "mode": "once",
       "always": true,
-      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp", "contains": "shader0"},
-      "template": "# Thimsy: sharp bilinear once (owner54-6)\n",
+      "requires": {"file": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/thimsy-border.glslp", "contains": "shader0"},
+      "template": "# Thimsy: its border shader once (CU-BORDER-DEFAULT)\n",
       "values": {
         "filter": "7",
-        "custom_shader": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/sharp-bilinear-simple.glslp"
+        "custom_shader": "/usr/share/retroarch/shaders/shaders_glsl/thimsy/thimsy-border.glslp"
       }
     }
   ]

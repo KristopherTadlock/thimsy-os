@@ -244,7 +244,7 @@ class Engine(util.TestCase):
                      "Provision.AzaharL3R3OffWhenTheUserLaterUsesTheButton",
                      # merged with hkfirst53 (dslayout53-9): a key in a user's chord is in use too
                      "Provision.WatermelonDsL3R3ChordCountsAsInUse",
-                     # owner54-6: sharp-bilinear-simple, set once
+                     # CU-BORDER-DEFAULT: the border shader, set once
                      "Provision.YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick",
                      "Provision.PpssppSharpBilinearUpscalerOnceAndOffStaysOff",
                      "Provision.DolphinSharpBilinearResamplingOnce", "Provision.Joey64SharpPixelsOnceInItsVideoFile",

@@ -706,11 +706,13 @@ shader, which needs OpenGL (`persist.gammaos.ds.azahar_sharp=1`, off: Azahar
 starts on Vulkan with MaliSX2).
 
 **Sharp bilinear in the other emulators** (owner's choice, 2026-12-18). Nano
-copies RetroArch's sharp-bilinear-simple shader (public domain) into
+copies Thimsy's border shader (sharp bilinear with a thin near-black edge that tells
+Sharpen Pixels where the picture is; since 2026-12-28, before it RetroArch's
+sharp-bilinear-simple, which is still there to pick) into
 `/storage/emulated/0/GammaShader/thimsy` and sets it, once, where an emulator
 takes it: YabaSanshiro 2 (Filter: Custom shader, the `.glslp`) and RetroArch
 (global presets in `RetroArch/config`, shaders on). Dolphin (Output Resampling:
-Sharp Bilinear), PPSSPP (Sharp Bilinear Upscaler) and Joey64 (Shader: Sharp
+Sharp Bilinear), PPSSPP (Sharp Bilinear Upscaler; the border shader on Linux) and Joey64 (Shader: Sharp
 pixels) get their own built-in sharp bilinear, as they don't load RetroArch
 shaders. Each is set once: a choice you make in the emulator afterwards stays.
 Not set: Azahar (OpenGL only, see above), ARMSX2 (pick Bilinear (Sharp) in its

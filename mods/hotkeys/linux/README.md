@@ -51,8 +51,8 @@ Every definition has `menu_row` or a line in `no_menu` or `menu_elsewhere`, whic
 
 A Linux rule may carry `"always"` (applied with Universal Hotkeys off too) or
 `"requires"` only when it is set once (`"mode": "once"` or `"onceIfDefault"`,
-or `"onceFile": true`): the sharp bilinear defaults (owner54-6,
-docs/linux/DECISIONS.md CU-SYNC56-7), PPSSPP's own update check turned off
+or `"onceFile": true`): the border shader as the default (owner54-6,
+docs/linux/DECISIONS.md CU-SYNC56-7 and CU-BORDER-DEFAULT), PPSSPP's own update check turned off
 (CU-IMAGE-APPS-4), PPSSPP's shoulder buttons (CU-ARCD-PAD-MENUS-3) and the
 players' bindings (OA-86).
 Its `requires` names a file the image installs under `/usr/share/`, Thimsy's

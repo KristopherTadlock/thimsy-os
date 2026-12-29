@@ -3502,3 +3502,9 @@ Linux:
 - [ ] H700: the same question for its display and Panfrost (`linux.d` comment "To settle before its first device").
 - [ ] `boot.cmd`: a sign for each way it gives up (LED colour or vibration), so a dark screen can be told apart from a card that was never read.
 - [ ] CU-UPDATER-10 says a panic waits for the power key; `PANIC_TIMEOUT` is 1. Check that the trial boot's count still holds.
+
+## The border shader is the emulators' default (2026-12-28; docs/linux/DECISIONS.md CU-BORDER-DEFAULT)
+
+- [ ] 1. RG ARC-D on a fresh card: RetroArch (Shaders lists the global preset), YabaSanshiro 2 and PPSSPP (post-processing: Thimsy Sharp Bilinear) are sharp, with a thin dark edge. Pick another shader in each, go home and back: it stays.
+- [ ] 2. Joey64 on Linux: put `thimsy-border.slangp` and its `shaders/` in `files/video/slang/thimsy/`, pick it in Video > Shader. If the game draws and keeps its speed, install the files with the package and set `slang:thimsy/thimsy-border.slangp` in `mods/hotkeys/linux/joey64.json`.
+- [ ] 3. ScummVM on Linux: `gfx_mode=opengl` and `shader=/usr/share/retroarch/shaders/shaders_glsl/thimsy/thimsy-border.glslp` in `scummvm.ini`. The picture stands upright on the turned panel, touch and the pointer are right: then add both as a `once` rule.

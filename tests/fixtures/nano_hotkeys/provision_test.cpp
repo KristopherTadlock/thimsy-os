@@ -567,12 +567,12 @@ TEST(Provision, AzaharL3R3OffWhenTheUserLaterUsesTheButton) {
     EXPECT_EQ(iniValue(slurp(file), "hotkey_swap"), "engine:gamepad,code:106");
 }
 
-// ---- owner54-6: sharp-bilinear-simple set once in the emulators that have shaders ("once" rules).
+// ---- owner54-6, CU-BORDER-DEFAULT: the border shader set once in the emulators that have shaders ("once" rules).
 
 namespace {
 
 const char kYaba[] = "/data/data/org.devmiyax.yabasanshioro2/shared_prefs/org.devmiyax.yabasanshioro2_preferences.xml";
-const char kYabaShader[] = "/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.glslp";
+const char kYabaShader[] = "/storage/emulated/0/GammaShader/thimsy/thimsy-border.glslp";
 
 // The value of <string name="key"> in a SharedPreferences file, "" when not there.
 std::string prefString(const std::string& t, const std::string& key) {
@@ -585,7 +585,7 @@ std::string prefString(const std::string& t, const std::string& key) {
 
 // The shader the "requires" of the shader rules looks for, beside `local`.
 void shaderBeside(const std::string& app, const char* name) {
-    spit(app + "/" + name, "shaders = 1\n\nshader0 = shaders/sharp-bilinear-simple.glsl\nfilter_linear0 = true\n");
+    spit(app + "/" + name, "shaders = 1\n\nshader0 = shaders/thimsy-border.glsl\nfilter_linear0 = true\n");
 }
 
 }  // namespace
@@ -599,7 +599,7 @@ TEST(Provision, YabaSanshiroGetsSharpBilinearOnceAndKeepsTheUsersPick) {
     // No shader in GammaShader yet: nothing is set (and nothing recorded).
     provision("yabasanshiro2", kYaba, file, state(sc, false));
     EXPECT_EQ(prefString(slurp(file), "pref_filter"), "0");
-    shaderBeside(app, "sharp-bilinear-simple.glslp");
+    shaderBeside(app, "thimsy-border.glslp");
     // The shader rule, and (padmerge56 15.9) the two player rules: player 1's descriptor once and
     // player 2's where it is still the default. Three rules write into this file.
     EXPECT_EQ(provision("yabasanshiro2", kYaba, file, state(sc, false)), 3);
@@ -761,12 +761,12 @@ TEST(Provision, RetroArchGlobalPresetsMadeOnceAndShadersOn) {
     const std::string app = appFolder();
     ASSERT_TRUE(!app.empty());
     const std::string sc = app + "/owned";
-    shaderBeside(app, "sharp-bilinear-simple.slangp");
-    shaderBeside(app, "sharp-bilinear-simple.glslp");
+    shaderBeside(app, "thimsy-border.slangp");
+    shaderBeside(app, "thimsy-border.glslp");
     const std::string slangp = app + "/global.slangp";
     provision("retroarch", "${sdcard}/RetroArch/config/global.slangp", slangp, state(sc, false));
     EXPECT_EQ(slurp(slangp),
-              "#reference \"/storage/emulated/0/GammaShader/thimsy/sharp-bilinear-simple.slangp\"\n");
+              "#reference \"/storage/emulated/0/GammaShader/thimsy/thimsy-border.slangp\"\n");
     // Removed in RetroArch (it deletes the file): not made again.
     unlink(slangp.c_str());
     provision("retroarch", "${sdcard}/RetroArch/config/global.slangp", slangp, state(sc, false));
