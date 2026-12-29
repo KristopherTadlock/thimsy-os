@@ -458,6 +458,9 @@ the network, after the images are built:
    `card` gets the release's pinned GUIDs (OA-9; used only by the parity
    check below and `card-assemble --pinned-guids`, never written to a user's
    card) and the info volume's name-based serial.
+   A card written from its parts must also get the update record, blank, or
+   zeros, at sectors 12287 and 16383 (`linux/docs/update.md`, "The record"):
+   on a used card an old record would otherwise stay in force.
 5. **Parity check.** For each device, the parts placed by the layout, with
    the pinned GUIDs and an info FAT without firmware, must give genimage's
    image byte for byte. Until the engine's assembler exists, `catalog.py`
