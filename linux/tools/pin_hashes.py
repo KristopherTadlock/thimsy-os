@@ -28,12 +28,14 @@ about their hashes. -n prints what would change and writes nothing.
 
 --placeholders prints every placeholder as "<package> <kind> <file>", kind
 "download" for a file name with an archive's suffix and no "/" (a file
-Buildroot downloads), "file" for the rest (a licence file, found after the
-package's extract step). With --config (a Buildroot .config) only packages
-whose BR2_PACKAGE_<NAME> or BR2_PACKAGE_HOST_<NAME> is y. linux/build.sh
---fetch reads it (BUILD-4): the downloads go into BR_NO_CHECK_HASH_FOR, so the
-fetch run takes them while their hashes wait, and the packages with a "file"
-are extracted, so this tool finds their licence files.
+Buildroot downloads), "file" for a path inside the source (a licence file,
+found after the package's extract step), "either" for any other name: a
+download that is no archive (a .json, .bin, .ttf or .patch) or a licence file
+at the source's top. With --config (a Buildroot .config) only packages whose
+BR2_PACKAGE_<NAME> or BR2_PACKAGE_HOST_<NAME> is y. linux/build.sh --fetch
+reads it (BUILD-4): all but a "file" go into BR_NO_CHECK_HASH_FOR, so the
+fetch run takes them while their hashes wait, and the packages with anything
+but a "download" are extracted, so this tool finds their licence files.
 
 Exit status: 0 done, 1 a mismatch (--check), 2 usage.
 Standard library only; Python 3.8 and later.
@@ -161,8 +163,8 @@ def enabled_packages(config: Path) -> set:
 
 
 def placeholders(linux: Path, config: Optional[Path] = None) -> List[Tuple[str, str, str]]:
-    """(package, kind, file) for every placeholder line, sorted; kind "download" or "file".
-    With CONFIG, only the packages it enables (as target or host packages)."""
+    """(package, kind, file) for every placeholder line, sorted; kind "download", "file" or
+    "either" (the name does not tell a download from a licence file). With CONFIG, only the packages it enables (as target or host packages)."""
     enabled = enabled_packages(config) if config is not None else None
     out = set()
     for d in lp.package_dirs(linux):
@@ -173,7 +175,7 @@ def placeholders(linux: Path, config: Optional[Path] = None) -> List[Tuple[str, 
                 continue
         for path in lp.hash_files(d, name):
             for fname in lp.PLACEHOLDER_RE.findall(path.read_text(encoding="utf-8")):
-                kind = "download" if "/" not in fname and ARCHIVE_RE.search(fname) else "file"
+                kind = "file" if "/" in fname else "download" if ARCHIVE_RE.search(fname) else "either"
                 out.add((name, kind, fname))
     return sorted(out)
 
@@ -182,7 +184,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--dl", type=Path, help="Buildroot's download folder (DL_DIR)")
     ap.add_argument("--placeholders", action="store_true",
-                    help="print the placeholders (package, download or file, name) and stop")
+                    help="print the placeholders (package, kind, name) and stop")
     ap.add_argument("--config", type=Path, help="with --placeholders: only packages this .config enables")
     ap.add_argument("--build", type=Path, help="Buildroot's output/build, for licence files")
     ap.add_argument("--package", action="append", default=[], help="only this package (repeatable)")
