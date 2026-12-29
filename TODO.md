@@ -98,7 +98,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-HELP-ROW: Android build of the shared files.
 - [ ] CU-HELP-ROW, ES-DWEE theme on the Cube: the help row still shows text and glow as in the last build, in the game list and the system view.
 
-- [ ] RG ARC-D, the new loader: at least four different SD cards, 10 cold starts, 5 restarts and 3 charger starts each, and the new `u-boot.itb` behind an older card's SPL. Then `CARD_UPDATE_LOADER=1` in `linux/board/rk3566/card.conf`. Until then update files carry no U-Boot, so an updated card does not get the faster loader. If cards fail to start, take out patch 0004 first.
+- [ ] RG ARC-D, the new loader: at least four different SD cards, 10 cold starts, 5 restarts and 3 charger starts each, and the new `u-boot.itb` behind an older card's SPL. Update files never carry a U-Boot (CU-ONE-COPY-11), so only a newly written card gets the faster loader. If cards fail to start, take out patch 0004 first.
 - [ ] RG ARC-D, the start: five cold starts with nothing on USB, `boot_times.py` on the `.bootlog` folder, and one film from the LED to the menu (the time before the counter runs, about 0.3 to 0.5 s).
 - [ ] RG ARC-D: no kernel text at the start or between Nano and a game; a card built with `THIMSY_PANEL_CONSOLE=1` shows it and the serial login still works; a forced panic leaves its record in `.bootlog/<n>/crash`.
 - [ ] How often "tuning execution failed" appears in ten starts (once in arcd-run1's two starts); patch 0046 only shortens each failed step.
@@ -2269,6 +2269,8 @@ On the RG ARC-D, with a development image (test layout) and a second one some ve
 - [ ] h. A games drive with less free space than needed: the number of MB in the text is right. With a whole file and room for the new system alone, the question comes.
 - [ ] i. An update file of the earlier form (format 1), and a new one on a card of the earlier form: both are refused with a sentence, and nothing was written.
 - [ ] j. Two cards in the ARC's two slots, one of them a copy of the other made during an update: "Remove the other card".
+- [ ] k. After the way back in e, and after a power-off while "Preparing" ran: `Linux/var/update` on the drive is empty a minute after the menu shows.
+- [ ] l. The first start of a newly written card, twice: `sfdisk --dump` afterwards shows the games entry as basic data and random GUIDs, the second start formats nothing, and `update.log` has no error.
 
 Then:
 

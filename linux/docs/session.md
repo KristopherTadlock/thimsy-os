@@ -1232,7 +1232,7 @@ was pulled while no session ran). Filesystem serials and labels are read from th
 ### The ports' image file
 
 PortMaster and its ports need links and execute bits, which exFAT and FAT do not keep, and more room than the
-256 MB data partition has. So `/storage/ports` is an ext4 image file on the drive with the games,
+128 MiB data partition has. So `/storage/ports` is an ext4 image file on the drive with the games,
 `<drive>/Thimsy/PortMaster.img` (OA-55 Q22, DECISIONS.md CU-PORTS-IMAGE; `core/PortsImage.h` has the rules and
 the steps, `io/PortsImageIo.h` the device's side, `modules/PortsImage.h` when they run). Without one it is the
 plain folder on the data partition, as before.
@@ -1762,7 +1762,9 @@ fuse.thimsy-sharefs` with the options for descriptor 3.
   ("a system update is being settled").
 - **Once the menu shows** (`sys.thimsy.nano.menu_shown`), once per session (also when the session
   starts again after it), and never without it: on a boot that is no trial `thimsy-update settle`
-  ends an update that is over and writes `sys.thimsy.update.result`. On a trial
+  ends an update that is over and writes `sys.thimsy.update.result`. When it exits with 3, the update's
+  files are still on a games drive that is not mounted yet, and it runs again at each change of the drives
+  (`sys.thimsy.volumes.serial`) until they are gone. On a trial
   boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) the module looks once a
   second for the marks of rcD (`deferred-done`) and of the late drivers (`late-modules-done`, when there
   is a `late-modules`), lets 10 s more pass, and only then `thimsy-update commit` makes the new

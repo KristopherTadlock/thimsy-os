@@ -91,6 +91,14 @@ release layout). A target that is published cannot use it: `10-erofs.sh` stops t
    `rolled-back:<version>`; when the start system found the files changed before it had written anything,
    `not-installed:<version>`; when its three starts went by before it wrote anything (it never came up, or
    the power went each time), `not-installed:` with no version. The update can be started again then.
+   Three things it leaves alone. The files, while the games drive is not mounted, which is often so when
+   the menu shows: the record keeps a mark, `thimsy-update` exits with 3, and the Update module runs
+   settle again when the drives change, in this start or a later one. The table, until `D60firstboot` has
+   nothing left to write into it: that script makes a new card's games entry beside Nano, and an older
+   table put back over its last step would have the next start format the drive. And everything, when the
+   record says that the start system has work to do: a normal start then only means that U-Boot could not
+   read the record. For the same reasons `apply` is refused with `busy` while `D60firstboot` runs and
+   while the start system has work.
 9. **The notice.** Nano shows the result once per start, when the home has no dialog up.
 
 **An update leaves the settings alone.** The data partition is not touched, so an old system that comes
@@ -122,7 +130,9 @@ changed file *and* a card that is half written, it looks for a whole update file
 version at the top of the games drive, in `Download` and in `Linux/var/update`, and installs from it.
 Without one it shows that file's exact name and asks to copy it onto the THIMSY drive with a computer.
 Games and saves are still there. It switches off after five minutes, and each later start looks again.
-This is why every release publishes a whole file for each device.
+This is why every release publishes a whole file for each device. After a new system that did not start it
+looks for the old version's file first. The new version's, which usually still lies where it was installed
+from, is written once more at most; then the old one's is asked for.
 
 ## What a power cut does
 
@@ -137,7 +147,7 @@ Every write that something depends on is flushed and read back before the next s
 | it puts the old system back | it does so again |
 | the update is being kept | the new system starts; settle ends the rest |
 | the record is written | one of its two copies is good |
-| the GPT is written | one of its two copies is good; settle repairs the other |
+| the GPT is written | one of its two copies is good; settle repairs the other (not before a new card's first start is done, see step 8) |
 
 Two things are not covered. A new system with no way back (`--without-backup`) that does not start gets
 three more starts, and then only the last way out is left. And a card that no longer takes writes ends with "The card cannot be written. It
@@ -159,7 +169,8 @@ byte orders, since U-Boot's `crc32` command uses one or the other by its configu
 | `trial` | `boot_next` with the card's system | 3 | the start system |
 | `restoring` | the start system | 3, written again by it at each start | the start system |
 
-A normal start reads one sector for this and writes none. A card written from its parts instead of the
+An idle record may still have the last result for the notice, or the mark that the two files may be on the
+games drive. A normal start reads one sector for this and writes none. A card written from its parts instead of the
 image has no record; that means `idle`. A tool that writes a card over a used one must also write these
 two sectors (blank, `tools/card_image.py blank`, or zeros), or an old record stays in force.
 
@@ -243,7 +254,7 @@ layout only), so that updates have room to grow.
 | `battery` | under 30 % and no charger |
 | `reset` | a factory reset waits for the next start |
 | `nodisk`, `emmc` | no boot disk in `/run/thimsy/bootdisk`, or the system runs from eMMC |
-| `busy` | an update is on trial or being written, or another `thimsy-update` has the card; the Update module's while the start's commit or settle runs; Nano's while another file is being prepared |
+| `busy` | an update is on trial or being written, another `thimsy-update` has the card, or a new card's first start is not finished; the Update module's while the start's commit or settle runs; Nano's while another file is being prepared |
 | `io`, `readback` | a write failed, or something reads back different |
 | `crashed` | the Update module's: `thimsy-update` ended without a state of its own |
 | `changed` | Nano's: another file is at the path than the one confirmed |
@@ -270,8 +281,10 @@ Each is a guess marked in the code or a number nobody has measured (TODO.md has 
 - `linux/src/thimsy-update/tests/powercut_test.cpp`: the real `thimsy-update` and start system on an image
   file that forgets what was not flushed. It cuts the power at every write and every flush of five updates:
   a step that works, one whose system does not start, the same with a whole file, and one without a way
-  back; then twice and three times in a row, and at random. Every run has to end with a
-  system that starts and nothing left over. `make check` does about a third of the combinations;
+  back; then twice and three times in a row, and at random; in the second of two updates, with the update
+  chosen again after a cut, and with its files changed between the starts. The games drive is there at the
+  menu, a moment later or not in that start. Every run has to end with a system that starts and nothing left
+  over, and no write may fall outside the update's own places on the card. `make check` does about a third of the combinations;
   `THIMSY_POWERCUT_ALL=1` does all (run it after a change to `src/`).
 - `linux/tests/test_update_model.py`: a small model of the record, the table and the system, searched
   completely: no order of cuts ends in a card that does not start. It fails for the orders of writing
