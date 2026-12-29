@@ -104,6 +104,11 @@ run_dirs() {
 	for _f in protected_regular protected_fifos; do
 		[ -e "$R/proc/sys/fs/$_f" ] && printf '%s' 2 > "$R/proc/sys/fs/$_f"
 	done
+	# io_uring only for programs with CAP_SYS_ADMIN (io_uring_group stays
+	# unset): much of the kernel that a game could attack, and nothing
+	# here uses it (CU-KERNEL-CLEAN-2).
+	_f=$R/proc/sys/kernel/io_uring_disabled
+	[ -e "$_f" ] && printf '%s' 1 > "$_f"
 	"$CHOWN" "0:$NANO_ID" "$R/run/thimsy" "$R/run/thimsy/props" || return 1
 	chmod 1775 "$R/run/thimsy" && chmod 2770 "$R/run/thimsy/props" || return 1
 	# props/ro is root's (0755), but props is group-writable without the
