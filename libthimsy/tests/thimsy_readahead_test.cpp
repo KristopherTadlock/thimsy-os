@@ -151,10 +151,11 @@ TEST_F(ReadAheadTool, ItsSessionHasTheLeastWeight) {
 
 TEST_F(ReadAheadTool, TheWeightIsSetOnceProcIsMounted) {
     // S00base starts this before it mounts /proc. The list waits for a file that comes after it.
+    // A mount brings the folder and its files at once: one without the file is a kernel without groups.
     thimsy_test::spit(dir / "list", "wait /boot/go\n");
     const std::vector<std::string> script = {"/bin/sh", "-c",
-        "\"$1\" --root \"$2\" --limit 20 \"$2/list\" & sleep 0.2; mkdir -p \"$2/proc/self\"; "
-        "echo 0 > \"$2/new\"; mv \"$2/new\" \"$2/proc/self/autogroup\"; i=0; "
+        "\"$1\" --root \"$2\" --limit 20 \"$2/list\" & sleep 0.2; mkdir -p \"$2/new/self\"; "
+        "echo 0 > \"$2/new/self/autogroup\"; mv \"$2/new\" \"$2/proc\"; i=0; "
         "until grep -q 19 \"$2/proc/self/autogroup\" || [ $i -ge 100 ]; do i=$((i+1)); sleep 0.1; done; "
         ": > \"$2/boot/go\"; wait $!",
         "x", tool, dir.path()};
