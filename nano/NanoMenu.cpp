@@ -112,6 +112,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoPageLock.h"   // threadLoop's mlockall, on a thread of its own on Linux
 #include "NanoPlatform.h"   // nanoplat::get().display: readyToRun's splash
 #include "NanoLaunch.h"         // nanolaunch::resumableCore
+#include "NanoShareConfig.h"    // nanoshare::pathShare: a Quick Resume game on a network share
 #include "NanoEqUpdate.h"       // olderImageStateClear: the EQ settings of older builds
 #include "NanoLaunchCommit.h"   // commitLaunch: threadLoop's launch handshake writes
 #include "platform/seams/EmulatorPaths.h"   // romFoldersReady: the drives of this start are in
@@ -1739,7 +1740,10 @@ bool NanoMenu::threadLoop() {
     if (mQuickResumeEnabled && !mOverlayMode && mBoardStopModel.empty()) {
         std::string qrPrepared = android::base::GetProperty(
                 "persist.gammaos.nano.qr_prepared", "0");
-        if (qrPrepared == "1") {
+        // A resume whose network share did not come was tried in this boot, and stays armed for the next
+        // one: a Nano that starts again meanwhile (a turned screen) shows the home, not the splash or the game.
+        static constexpr const char* kShareMissing = "sys.gammaos.nano.qr_share_missing";
+        if (qrPrepared == "1" && !android::base::GetBoolProperty(kShareMissing, false)) {
             std::string qrRom = getQrRomPath();
             std::string qrCore = android::base::GetProperty(
                     "persist.gammaos.nano.qr_core", "");
@@ -1771,6 +1775,16 @@ bool NanoMenu::threadLoop() {
                     qrRom.clear();
                     qrCore.clear();
                 }
+            }
+
+            // The game lies on a network share that is not there: it could not be opened, and the launch
+            // would use up the saved point. The home shows instead, at once for a share that is switched
+            // off or deleted, after the waits below for one that does not come.
+            bool qrShareMissing = false;
+            if (!qrRom.empty() && nanoshare::pathShare(qrRom) == nanoshare::PathShare::kOff) {
+                qrShareMissing = true;
+                qrRom.clear();
+                qrCore.clear();
             }
 
             if (!qrRom.empty() && !qrCore.empty()) {
@@ -2055,6 +2069,11 @@ bool NanoMenu::threadLoop() {
                             int hotplugCounter = 0;
                             bool handoffPaused = false;
                             uint32_t inputGen = mInputGen;   // quickResumeReadInput when it moves
+                            // What was played in the preview, as the core has it now.
+                            const auto savePlayed = [&]() {
+                                runner.saveState(cacheDir + "/states/" + romBase + ".state.auto");
+                                runner.saveSRAM(cacheDir + "/saves/" + romBase + ".srm");
+                            };
 
                             while (!exitPending() && !qrCancelled) {
                                 // Check for new/swapped input devices every
@@ -2127,6 +2146,10 @@ bool NanoMenu::threadLoop() {
                                                             - backPressStartMs;
                                                     if (held < kBackHoldMs) {
                                                         handoffPaused = !handoffPaused;
+                                                        // The wait for a share starts anew: the time played
+                                                        // while paused does not end the game at once.
+                                                        if (nanoshare::pathShare(qrRom) != nanoshare::PathShare::kReady)
+                                                            handoffStorageWaitMs = 0;
                                                         ALOGI("Quick Resume: handoff %s",
                                                               handoffPaused ? "paused" : "unpaused");
                                                         if (handoffPaused) {
@@ -2238,7 +2261,10 @@ bool NanoMenu::threadLoop() {
                                     if (!handoffFired) {
                                         if (handoffStorageWaitMs == 0)
                                             handoffStorageWaitMs = elapsedRealtime();
-                                        bool handoffStorageOk = isQrRomStorageReady() && isRaConfigVolumeReady();
+                                        const bool shareOk =
+                                                nanoshare::pathShare(qrRom) == nanoshare::PathShare::kReady;
+                                        bool handoffStorageOk = isQrRomStorageReady() && isRaConfigVolumeReady()
+                                                && shareOk;
                                         // Bounded: after 30s of storage never
                                         // reporting ready, hand off anyway. The
                                         // relaunch monitor in SystemServer holds
@@ -2249,6 +2275,10 @@ bool NanoMenu::threadLoop() {
                                         if (!handoffStorageOk &&
                                             elapsedRealtime() - handoffStorageWaitMs
                                                     > 30000) {
+                                            if (!shareOk) {
+                                                qrShareMissing = true;
+                                                break;
+                                            }
                                             ALOGW("Quick Resume: storage not "
                                                   "ready after 30s -- handing "
                                                   "off anyway");
@@ -2304,8 +2334,7 @@ bool NanoMenu::threadLoop() {
                                             // Snapshot state + SRAM NOW so RetroArch resumes from
                                             // the correct auto-state; the in-process core keeps
                                             // running (not shut down) so the preview stays live.
-                                            runner.saveState(cacheDir + "/states/" + romBase + ".state.auto");
-                                            runner.saveSRAM(cacheDir + "/saves/" + romBase + ".srm");
+                                            savePlayed();
                                             handoffFired = true;
                                             handoffFiredAtMs = elapsedRealtime();
                                             unlink(previewMark.c_str());   // RetroArch is starting: no loop from here
@@ -2411,6 +2440,9 @@ bool NanoMenu::threadLoop() {
                                 runner.shutdown();
                                 property_set("persist.gammaos.nano.qr_prepared", "0");
                                 // Don't set mExitRequested — fall through to NanoMenu
+                            } else if (qrShareMissing) {
+                                savePlayed();        // the player did not ask for the end: as at a handoff
+                                runner.shutdown();   // to the home, as above
                             }
                         } else {
                             ALOGW("Quick Resume: native libretro init failed, "
@@ -2498,7 +2530,8 @@ bool NanoMenu::threadLoop() {
                                     // conditions already true at entry) does not present
                                     // an undefined (black) SF window buffer.
                                     if (frame > 0 && bc[0] == '1'
-                                            && nanoplat::get().boot->quickResumeReady(qrRom))
+                                            && nanoplat::get().boot->quickResumeReady(qrRom)
+                                            && nanoshare::pathShare(qrRom) == nanoshare::PathShare::kReady)
                                         break;
                                 }
                                 // Drain input; the splash takes only Back held for 3 s,
@@ -2568,9 +2601,11 @@ bool NanoMenu::threadLoop() {
                             ALOGI("Quick Resume: cancelled by BACK hold, "
                                   "returning to menu");
                             property_set("persist.gammaos.nano.qr_prepared", "0");
+                        } else {
+                            qrShareMissing = nanoshare::pathShare(qrRom) != nanoshare::PathShare::kReady;
                         }
                     }
-                    if (!nativeLaunch && !qrCancelled) {
+                    if (!nativeLaunch && !qrCancelled && !qrShareMissing) {
 
                         // parity-07: the launch fired below loads the saved state. Not
                         // handoff_fired, which stays set for the whole boot.
@@ -2596,9 +2631,16 @@ bool NanoMenu::threadLoop() {
                         runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));   // NR-4
                         mExitRequested = true;
                     }
-            } else {
+            } else if (!qrShareMissing) {
                 // ROM or core path empty/invalid — stale data
                 property_set("persist.gammaos.nano.qr_prepared", "0");
+            }
+            if (qrShareMissing) {
+                const bool keep = nanoplat::get().boot->quickResumeStaysArmed();
+                ALOGW("Quick Resume: the game's network share is not there, to the home; the prime %s",
+                      keep ? "stays armed" : "is cleared");
+                if (keep) property_set(kShareMissing, "1");
+                else property_set("persist.gammaos.nano.qr_prepared", "0");
             }
         }
     }

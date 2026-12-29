@@ -1,0 +1,11 @@
+# Quick Resume of a game on a network share that is switched off: it could not be opened, so the home shows
+# at once, nothing is launched, and the saved close and its prime stay for a start with the share on.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.qr_prepared": "1", "persist.gammaos.nano.qr_rom": "/mnt/shares/NAS/ROMs/snes/Test Game.sfc", "persist.gammaos.nano.qr_core": "/data/data/com.retroarch.aarch64/cores/snes9x_libretro_android.so", "persist.thimsy.qr.closed": "saved", "sys.boot_completed": "1", "persist.gammaos.share.1.name": "NAS", "persist.gammaos.share.1.type": "smb", "persist.gammaos.share.1.host": "192.0.2.1", "persist.gammaos.share.1.path": "media", "persist.gammaos.share.1.enabled": "0"}, "files": {"/data/system/nano_qr_rom.txt": "/mnt/shares/NAS/ROMs/snes/Test Game.sfc"}, "shell": {"rules": [{"match": "am start", "status": 0}]}, "emulators": {"cores": ["snes9x_libretro_android.so"]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 2000}
+{"expect_no_launch": true}
+{"expect_persist": {"key": "persist.gammaos.nano.qr_prepared", "equals": "1"}, "note": "the next start tries again"}
+{"expect_persist": {"key": "persist.thimsy.qr.closed", "equals": "saved"}}
+{"expect_prop": {"key": "sys.gammaos.nano.qr_share_missing", "equals": "1"}, "note": "not again in this boot: quick_resume_share_tried.jsonl"}
+{"expect_prop": {"key": "sys.thimsy.launch.resume", "nonempty": false}}
+{"expect_prop": {"key": "sys.gammaos.nano.handoff_fired", "nonempty": false}}

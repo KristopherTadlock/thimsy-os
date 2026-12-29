@@ -788,6 +788,7 @@
     "nano:NanoPreviewRules.h",
     "nano:NanoScreenCal.h",
     "nano:NanoScreenChoice.h",
+    "nano:NanoShareConfig.h",
     "nano:NanoSlots.h",
     "nano:NanoSoc.h",
     "nano:NanoTriggerKeys.h",
