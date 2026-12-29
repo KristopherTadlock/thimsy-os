@@ -190,13 +190,14 @@ class HostTests(util.TestCase):
         self.assertGreaterEqual(int(m.group(1)), 37)
         self.assertNotIn("FAILED", proc.stdout)
 
-    def build_replay(self):
-        """grid_replay built against the patch's grid code, in a folder of its own: its path."""
+    def build_replay(self, source=REPLAY):
+        """grid_replay (or the test of it in SOURCE) built against the patch's grid code, in a folder of
+        its own: its path."""
         work = tempfile.mkdtemp(prefix="thimsy-grid-replay-", dir=self.tmp)
         write_new_files(self, work, GRID[:2] + BORDER[:2] + JOINED)
         exe = os.path.join(work, "grid_replay")
         self.assertOk(util.run([self.gxx, "-std=c++17", "-O2", "-ffp-contract=off", "-Wall", "-Werror",
-                                "-iquote", work, "-I", work, REPLAY,
+                                "-iquote", work, "-I", work, "-I", GTEST, source,
                                 os.path.join(work, "ThimsyPixelGrid.cpp"),
                                 os.path.join(work, "ThimsyBorderGrid.cpp"),
                                 os.path.join(work, "ThimsyGridBorder.c"), "-o", exe], timeout=600))
@@ -313,6 +314,27 @@ class HostTests(util.TestCase):
             out = self.replay(exe, tgr)
             self.assertIn("frames whose replayed locks differ: 0", out)
             self.assertNotIn("not compared", out)
+        with self.subTest("switched on while a multiple was held: its end hands the tracker a grid that "
+                          "the replay never had"):
+            tgr, records = record("multiple", 52, shots("doubled") * 10 + shots("full") * 3)
+            lines = {struct.unpack_from("<I", r[1], 40)[0]: r for r in lines_of(records)}
+
+            def factors(r):  # the recorded border's multiples end the record: decided, factor, phase
+                return struct.unpack_from("<6i", r[1], len(r[1]) - 24)[1::3]
+
+            self.assertEqual([factors(lines[n]) for n in (35, 40, 41)], [(2, 2), (2, 2), (1, 1)])
+            no_difference(tgr)
+            write_records(tgr, records[records.index(lines[35]):])
+            self.assertEqual(reset_of(frames_of(read_records(tgr))[0]), 1)
+            out = self.replay(exe, tgr)
+            self.assertIn("frames whose replayed locks differ: 0", out)
+            self.assertIn("(nothing compared)", out)
+
+    def test_grid_replay_numbers_the_frames(self):
+        """The frame a profiles' record belongs to, which it doesn't hold, from the lines around it."""
+        exe = self.build_replay(os.path.join(FIXTURES, "replay_frames.cpp"))
+        proc = self.assertOk(util.run([exe], cwd=os.path.dirname(exe), timeout=300))
+        self.assertRegex(proc.stdout, r"(^|\n)4 tests, 0 failed\n$")
 
     def test_grid_replay_names_what_differs(self):
         """A lock whose grid only moved is listed as a change, and a differing frame's two states can

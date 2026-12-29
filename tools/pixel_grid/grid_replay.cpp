@@ -9,7 +9,8 @@
 //       count/scale@origin/type: a grid that only moved is a change too.
 //       A recording switched on while the layer was already analysed starts with a tracker (and a
 //       border's reader) that has history: its frames are replayed (to warm up) but not compared,
-//       until the tracker starts over with the border the recording has.
+//       until the tracker starts over with the border the recording has, and from nothing or a grid
+//       both had.
 //       Built against another copy of the grid code (a prototype), it shows what that code would have
 //       locked on the same frames; the "differ" count is then the change in behaviour.
 //   grid_replay FILE.tgr --border [--states] [--quiet]
@@ -174,7 +175,7 @@ public:
             if (kind != record::Reader::Kind::Lines) continue;
             Generation& g = mGenerations[l.buffer.generation];
             if (g.reads.empty()) g.buffer = l.buffer;
-            g.reads.push_back({l.timeNs, l.frame});
+            g.reads.push_back({l.timeNs, l.frame, l.plan.still != 0});
         }
         std::rewind(mFile);
         mReader.readHeader(&layer, &version);
@@ -202,7 +203,8 @@ public:
     LayerGrids grids;
     record::Frame f;                // the last Step::Profiles' record,
     bool unpacked = false;          // whether its profiles could be unpacked,
-    LayerGrids::Analysed analysed;  // and what the grid code did with them
+    LayerGrids::Analysed analysed;  // what the grid code did with them,
+    uint32_t number = 0;            // and their frame in the generation, as frameNumber() has it
 #ifdef HAVE_BORDER
     record::Lines l;  // the last Step::Lines' record
 #endif
@@ -215,7 +217,7 @@ private:
     void begin(uint32_t generation) {
         if (generations > 0 && generation == mGeneration) return;
         mGeneration = generation;
-        mFrame = 0;
+        number = 0;
         newGeneration = true;
         generations++;
         whole = true;
@@ -261,15 +263,17 @@ private:
 #ifndef HAVE_BORDER
         if (f.reset) grids.restart();
 #endif
-        analysed = grids.pushProfiles(buffer, frameNumber(), x, y, f.timeNs);
+        analysed = grids.pushProfiles(buffer, number = frameNumber(), x, y, f.timeNs);
         return true;
     }
 
     // A number for f among its generation's frames. LayerGrids only asks which of two frames came
     // first, so any that keeps the order among the profiles and with the lines' frames will do: that
-    // of the lines read in the same composition, or one more than the last before it.
-    uint32_t frameNumber() {
-        uint32_t last = mFrame;
+    // of the lines read in the same composition, or one more than the last before it, but no more than
+    // the next lines allow: a composition reads its lines first, so profiles from before those of a new
+    // frame are an older frame's.
+    uint32_t frameNumber() const {
+        uint32_t n = number + 1;
 #ifdef HAVE_BORDER
         const auto g = mGenerations.find(f.generation);
         if (g != mGenerations.end()) {
@@ -278,18 +282,19 @@ private:
                                                [](int64_t t, const Read& r) { return t < r.timeNs; });
             if (next != reads.begin()) {
                 const Read& read = *std::prev(next);
-                if (read.frame > last && f.timeNs - read.timeNs < kSameFrameNs) return mFrame = read.frame;
-                last = std::max(last, read.frame);
+                if (n <= read.frame) n = read.frame + (f.timeNs - read.timeNs < kSameFrameNs ? 0 : 1);
             }
+            if (next != reads.end()) n = std::min(n, next->still ? next->frame : next->frame - 1);
         }
 #endif
-        return mFrame = last + 1;
+        return n;
     }
 
 #ifdef HAVE_BORDER
     struct Read {
         int64_t timeNs;
         uint32_t frame;
+        bool still;  // on a composition without a new frame (planFrame clears it on one with)
     };
     struct Generation {
         LayerBuffer buffer;
@@ -301,13 +306,16 @@ private:
     std::FILE* mFile = nullptr;
     record::Reader mReader;
     uint32_t mGeneration = 0;
-    uint32_t mFrame = 0;  // the last profiles' number in their generation
     long mProfiles = 0;
 };
 
 #ifdef HAVE_BORDER
 std::string borderText(const tgb_border& b) {
     return b.valid ? formatBorder(b) : std::string("none");
+}
+
+bool holdsMultiple(const tgb_border& b) {
+    return b.valid && (b.mx.factor > 1 || b.my.factor > 1);
 }
 
 // The line pass's readback of `plan` from a 720x720 RGBA capture: its lines one after the other.
@@ -449,6 +457,9 @@ int replay(const char* path, bool states, bool quiet) {
     long frames = 0, withLines = 0, notUnpacked = 0, differ = 0, uncompared = 0;
     bool compared = false;
     bool sameRing = false;  // after the last lines the replay had the border the device had
+    // A tracker that starts over does so from nothing, or from the grid of a multiple the border held
+    // until then: whether that is the same for both.
+    bool sameStart = false;
     long changesRecorded = 0, changesReplayed = 0;
     int64_t t0 = 0, tLast = 0;
     Listed lastRecorded, lastReplayed;
@@ -457,7 +468,13 @@ int replay(const char* path, bool states, bool quiet) {
         if (s.newGeneration && s.generations > 1) compared = true;
 #ifdef HAVE_BORDER
         if (step == Session::Step::Lines) {
-            sameRing = borderText(s.l.border) == borderText(s.grids.view().border);
+            const GridView& view = s.grids.view();
+            sameRing = borderText(s.l.border) == borderText(view.border);
+            if (sameRing && !view.plan.detector) {
+                sameStart = true;  // the border gives the grid: nothing older is left in either
+            } else if (!sameRing && (holdsMultiple(s.l.border) || holdsMultiple(view.border))) {
+                sameStart = false;
+            }
             if (!s.whole && !sameRing) compared = false;
             continue;
         }
@@ -470,9 +487,9 @@ int replay(const char* path, bool states, bool quiet) {
         if (s.whole) {
             if (f.reset) compared = true;
         } else if (f.reset || s.analysed.reset) {
-            // A ring that gave the grid is gone: both trackers start from nothing here, if the replay
-            // had that ring too.
-            compared = f.reset && s.analysed.reset && sameRing;
+            // The border no longer gives the grid: both trackers start alike here, if the replay had
+            // that border too.
+            compared = f.reset && s.analysed.reset && sameRing && sameStart;
         }
         const AxisLock rx = s.grids.tracker().horizontal(), ry = s.grids.tracker().vertical();
         if (lastRecorded.changed(f.x, f.y)) changesRecorded++;

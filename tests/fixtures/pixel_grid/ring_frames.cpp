@@ -38,6 +38,15 @@ TEST(RingFrames, Write) {
     bare.ring = false;
     write("held", shotsOf(256, 224, {0, 90, 720, 540}, 90));
     write("bare", shotsOf(320, 240, bare, 95));
+    // A doubled picture in a frame of the viewport's size, border=held (720x544 in
+    // AMessageAtOneScreenPixelAPixelKeepsTheGrid), then one of the frame's own detail.
+    const Placed bars{0, 88, 720, 544};
+    std::vector<Image> doubled;
+    for (uint32_t i = 0; i < 4; i++) {
+        doubled.push_back(shot(enlarged(art(360, 272, 450 + i), 720, 544, 2, 0, 2, 0), bars));
+    }
+    write("doubled", doubled);
+    write("full", shotsOf(720, 544, bars, 470));
 }
 
 }  // namespace
