@@ -62,7 +62,7 @@ bool PadShellModule::start(Context& ctx) {
             if (pid > 1 && !fake) ::kill(-pid, SIGKILL);
         };
     }
-    ctx.store().set(pp::kPadShellKey, "");
+    for (unsigned long long n = 0; n < pp::kPadShellKeys; ++n) ctx.store().set(pp::padShellKey(n), "");
     return true;
 }
 
@@ -74,8 +74,9 @@ void PadShellModule::stop(Context& ctx) {
 
 std::string PadShellModule::onRequest(Context& ctx, const Request& r) {
     if (!r.arg.empty()) return "error:pad-shell takes no argument";
-    const std::string command = ctx.store().get(pp::kPadShellKey);
-    ctx.store().set(pp::kPadShellKey, "");
+    const std::string key = pp::padShellKey(pp::paddRequestNumber(r.seq + ":"));
+    const std::string command = ctx.store().get(key);
+    ctx.store().set(key, "");
     if (command.empty()) return "error:no command";
     if (command.size() > padshell::kCommandMax || command.find('\0') != std::string::npos) {
         ctx.log("refused a button action's command: too long or not text");
