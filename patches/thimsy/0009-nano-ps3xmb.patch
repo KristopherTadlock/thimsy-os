@@ -408,19 +408,19 @@ index 00000000000..b1988e470e2
 +Wheel
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json
 new file mode 100644
-index 00000000000..83b2eb3c3b0
+index 00000000000..b3c2a5a1db5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/buttonmap/browser.json
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,28 @@
 +{
 +  "version": 1,
-+  "note": "The browser controls of gammapad's BrowserMode (frameworks/native/services/gammapad/BrowserMode.cpp), by the gammapad code each control is (after the key layout, ABXY Swap and remap_btn). gammaos_nano_unit_tests checks every 'case BTN_*' of BrowserMode::onButton has a row here. HOTKEY_COMBO is the hotkey combo's two buttons (persist.gammaos.hotkeys.combo, Start + Select by default); no row when it is off.",
++  "note": "The browser controls of gammapad's BrowserMode (frameworks/native/services/gammapad/BrowserMode.cpp), by the gammapad code each control is (after the key layout, ABXY Swap and remap_btn). gammaos_nano_unit_tests checks every 'case BTN_*' of BrowserMode::onButton has a row here. HOTKEY_COMBO is the hotkey combo's two buttons (persist.gammaos.hotkeys.combo, Start + Select by default); no row when it is off. noBookmarks is the row's action in a browser without bookmarks (Linux's Cog, thimsy-padd's BrowserMode); a row with it alone is that browser's only.",
 +  "bookmarkCtrlB": "net.slions.fulguris.",
 +  "rows": [
 +    {"control": "BTN_A", "action": "Enter", "cursor": "Left click (hold to drag)"},
 +    {"control": "BTN_B", "action": "Back"},
 +    {"control": "BTN_X", "action": "Refresh", "cursor": "Right click"},
-+    {"control": "BTN_Y", "action": "Bookmark this page"},
++    {"control": "BTN_Y", "action": "Bookmark this page", "noBookmarks": "Block ads on/off"},
 +    {"control": "BTN_TL", "action": "Previous tab"},
 +    {"control": "BTN_TR", "action": "Next tab"},
 +    {"control": "BTN_TR2", "action": "Left click (hold to drag)"},
@@ -434,6 +434,7 @@ index 00000000000..83b2eb3c3b0
 +    {"control": "BTN_SELECT", "action": "Bookmarks"},
 +    {"control": "BTN_SELECT+BTN_TL", "action": "Close tab"},
 +    {"control": "BTN_SELECT+BTN_TR", "action": "New tab"},
++    {"control": "BTN_SELECT+BTN_Y", "noBookmarks": "Mobile or desktop pages"},
 +    {"control": "BTN_SELECT+DPAD", "action": "Scroll"},
 +    {"control": "BTN_SELECT+BTN_A", "action": "Cursor mode on/off"},
 +    {"control": "HOTKEY_COMBO", "action": "Passes through to the system (hotkeys, hold to quit)"}
@@ -19267,7 +19268,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..46345bb5ddf 100644
+index 41460c4134e..9b3e25fd3bb 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20387,7 +20388,7 @@ index 41460c4134e..46345bb5ddf 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1744,2147 @@
+@@ -1822,82 +1744,2149 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -22023,6 +22024,8 @@ index 41460c4134e..46345bb5ddf 100644
 + "Address bar": "شريط العنوان",
 + "Bookmarks": "الإشارات المرجعية",
 + "Cursor mode on/off": "تشغيل/إيقاف وضع المؤشر",
++ "Block ads on/off": "تشغيل/إيقاف حظر الإعلانات",
++ "Mobile or desktop pages": "صفحات الجوال أو سطح المكتب",
 + "Passes through to the system (hotkeys, hold to quit)": "يُمرَّر إلى النظام (مفاتيح الاختصار، اضغط مطولا للخروج)",
 + "Save state": "حفظ الحالة",
 + "Load state": "تحميل الحالة",
@@ -22599,10 +22602,10 @@ index 41460c4134e..46345bb5ddf 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..c9655b227ef
+index 00000000000..71b237e8998
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -25917,6 +25920,8 @@ index 00000000000..c9655b227ef
 + "Address bar": "Adresselinje",
 + "Bookmarks": "Bogmærker",
 + "Cursor mode on/off": "Markørtilstand til/fra",
++ "Block ads on/off": "Annonceblokering til/fra",
++ "Mobile or desktop pages": "Mobil- eller computersider",
 + "Passes through to the system (hotkeys, hold to quit)": "Sendes videre til systemet (genvejstaster, hold for at afslutte)",
 + "Save state": "Gem tilstand",
 + "Load state": "Indlæs tilstand",
@@ -26494,7 +26499,7 @@ index 00000000000..c9655b227ef
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheden oprettede ikke forbindelse.\nTænd den med dens egen knap, og vælg Forbind igen.\nHvis den siden har været i parringstilstand, skal du slette den her og parre den igen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..6167844335d 100644
+index 807f860d69d..2b1349d521e 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27614,7 +27619,7 @@ index 807f860d69d..6167844335d 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -29252,6 +29257,8 @@ index 807f860d69d..6167844335d 100644
 + "Address bar": "Adressleiste",
 + "Bookmarks": "Lesezeichen",
 + "Cursor mode on/off": "Cursormodus ein/aus",
++ "Block ads on/off": "Werbung blockieren ein/aus",
++ "Mobile or desktop pages": "Mobile oder Desktop-Seiten",
 + "Passes through to the system (hotkeys, hold to quit)": "Wird an das System weitergegeben (Tastenkürzel, halten zum Beenden)",
 + "Save state": "Spielstand speichern",
 + "Load state": "Spielstand laden",
@@ -29828,10 +29835,10 @@ index 807f860d69d..6167844335d 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..0dfed2cc74b
+index 00000000000..43bf8051e1c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -33146,6 +33153,8 @@ index 00000000000..0dfed2cc74b
 + "Address bar": "Γραμμή διευθύνσεων",
 + "Bookmarks": "Σελιδοδείκτες",
 + "Cursor mode on/off": "Λειτουργία δρομέα ενεργή/ανενεργή",
++ "Block ads on/off": "Αποκλεισμός διαφημίσεων ενεργός/ανενεργός",
++ "Mobile or desktop pages": "Σελίδες για κινητά ή υπολογιστές",
 + "Passes through to the system (hotkeys, hold to quit)": "Μεταβιβάζεται στο σύστημα (συντομεύσεις, κρατήστε για έξοδο)",
 + "Save state": "Αποθήκευση κατάστασης",
 + "Load state": "Φόρτωση κατάστασης",
@@ -33723,7 +33732,7 @@ index 00000000000..0dfed2cc74b
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Η συσκευή δεν συνδέθηκε.\nΕνεργοποιήστε την με το δικό της κουμπί και επιλέξτε ξανά Σύνδεση.\nΑν στο μεταξύ μπήκε σε λειτουργία σύζευξης, διαγράψτε την εδώ και κάντε ξανά σύζευξη."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..3193c81d224 100644
+index 8735fdbe40f..cd4945e49f5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -34874,7 +34883,7 @@ index 8735fdbe40f..3193c81d224 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1742,2149 @@
+@@ -1834,82 +1742,2151 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -36512,6 +36521,8 @@ index 8735fdbe40f..3193c81d224 100644
 + "Address bar": "Barra de direcciones",
 + "Bookmarks": "Marcadores",
 + "Cursor mode on/off": "Activar/desactivar modo cursor",
++ "Block ads on/off": "Activar/desactivar bloqueo de anuncios",
++ "Mobile or desktop pages": "Páginas móviles o de escritorio",
 + "Passes through to the system (hotkeys, hold to quit)": "Pasa al sistema (atajos, mantén para salir)",
 + "Save state": "Guardar estado",
 + "Load state": "Cargar estado",
@@ -37088,10 +37099,10 @@ index 8735fdbe40f..3193c81d224 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..9e2d40eb3a6
+index 00000000000..d388aa60351
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -40406,6 +40417,8 @@ index 00000000000..9e2d40eb3a6
 + "Address bar": "Osoiterivi",
 + "Bookmarks": "Kirjanmerkit",
 + "Cursor mode on/off": "Kohdistintila päälle/pois",
++ "Block ads on/off": "Mainosten esto päälle/pois",
++ "Mobile or desktop pages": "Mobiili- tai työpöytäsivut",
 + "Passes through to the system (hotkeys, hold to quit)": "Välitetään järjestelmälle (pikanäppäimet, poistu pitämällä painettuna)",
 + "Save state": "Tallenna tila",
 + "Load state": "Lataa tila",
@@ -40983,7 +40996,7 @@ index 00000000000..9e2d40eb3a6
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Laite ei muodostanut yhteyttä.\nKytke se päälle sen omalla painikkeella ja valitse uudelleen Yhdistä.\nJos se on sen jälkeen ollut pariliitostilassa, poista se täältä ja muodosta pariliitos uudelleen."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..2808dab09bf 100644
+index 0ced4d0cba7..e13495ffc5a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -42104,7 +42117,7 @@ index 0ced4d0cba7..2808dab09bf 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -43742,6 +43755,8 @@ index 0ced4d0cba7..2808dab09bf 100644
 + "Address bar": "Barre d'adresse",
 + "Bookmarks": "Favoris",
 + "Cursor mode on/off": "Mode curseur activé/désactivé",
++ "Block ads on/off": "Blocage des publicités activé/désactivé",
++ "Mobile or desktop pages": "Pages mobiles ou de bureau",
 + "Passes through to the system (hotkeys, hold to quit)": "Transmis au système (raccourcis, maintenir pour quitter)",
 + "Save state": "Sauvegarder l'état",
 + "Load state": "Charger l'état",
@@ -44318,10 +44333,10 @@ index 0ced4d0cba7..2808dab09bf 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..a1c9bd7bdf4
+index 00000000000..715a9efb1b8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -47636,6 +47651,8 @@ index 00000000000..a1c9bd7bdf4
 + "Address bar": "שורת הכתובת",
 + "Bookmarks": "סימניות",
 + "Cursor mode on/off": "הפעלה/כיבוי של מצב סמן",
++ "Block ads on/off": "הפעלה/כיבוי של חסימת פרסומות",
++ "Mobile or desktop pages": "דפים לנייד או למחשב",
 + "Passes through to the system (hotkeys, hold to quit)": "מועבר למערכת (מקשי קיצור, החזק ליציאה)",
 + "Save state": "שמור מצב",
 + "Load state": "טען מצב",

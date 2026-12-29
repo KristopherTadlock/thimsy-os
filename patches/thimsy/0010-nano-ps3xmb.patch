@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..78e2dce722a 100644
+index fabc43cd0d8..980ed2a1560 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1139,7 +1139,7 @@ index fabc43cd0d8..78e2dce722a 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1742,2149 @@
+@@ -1827,82 +1742,2151 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -2777,6 +2777,8 @@ index fabc43cd0d8..78e2dce722a 100644
 + "Address bar": "Barra degli indirizzi",
 + "Bookmarks": "Segnalibri",
 + "Cursor mode on/off": "Attiva/disattiva modalità cursore",
++ "Block ads on/off": "Attiva/disattiva blocco pubblicità",
++ "Mobile or desktop pages": "Pagine mobili o desktop",
 + "Passes through to the system (hotkeys, hold to quit)": "Passa al sistema (scorciatoie, tieni premuto per uscire)",
 + "Save state": "Salva stato",
 + "Load state": "Carica stato",
@@ -3352,7 +3354,7 @@ index fabc43cd0d8..78e2dce722a 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Il dispositivo non si è connesso.\nAccendilo con il suo pulsante e seleziona di nuovo Connetti.\nSe nel frattempo è stato messo in modalità di associazione, eliminalo qui e associalo di nuovo."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..26169e689ba 100644
+index 727476b8ab2..e341a6f2d90 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4472,7 +4474,7 @@ index 727476b8ab2..26169e689ba 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -6110,6 +6112,8 @@ index 727476b8ab2..26169e689ba 100644
 + "Address bar": "アドレスバー",
 + "Bookmarks": "ブックマーク",
 + "Cursor mode on/off": "カーソルモード オン/オフ",
++ "Block ads on/off": "広告ブロック オン/オフ",
++ "Mobile or desktop pages": "モバイル版またはPC版のページ",
 + "Passes through to the system (hotkeys, hold to quit)": "システムに渡されます（ホットキー、長押しで終了）",
 + "Save state": "ステートセーブ",
 + "Load state": "ステートロード",
@@ -6685,7 +6689,7 @@ index 727476b8ab2..26169e689ba 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "デバイスは接続されませんでした。\nデバイス本体のボタンで電源を入れて、もう一度「接続」を選択してください。\nその後ペアリングモードにした場合は、ここで削除してからもう一度ペアリングしてください。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..47f68903168 100644
+index 88e9a1716f1..2ffe1794aa5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7805,7 +7809,7 @@ index 88e9a1716f1..47f68903168 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -9443,6 +9447,8 @@ index 88e9a1716f1..47f68903168 100644
 + "Address bar": "주소 표시줄",
 + "Bookmarks": "북마크",
 + "Cursor mode on/off": "커서 모드 켜기/끄기",
++ "Block ads on/off": "광고 차단 켜기/끄기",
++ "Mobile or desktop pages": "모바일 또는 데스크톱 페이지",
 + "Passes through to the system (hotkeys, hold to quit)": "시스템으로 전달됨 (단축키, 길게 눌러 종료)",
 + "Save state": "상태 저장",
 + "Load state": "상태 불러오기",
@@ -10019,10 +10025,10 @@ index 88e9a1716f1..47f68903168 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..c005e85e429
+index 00000000000..115f5a78c6a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -13337,6 +13343,8 @@ index 00000000000..c005e85e429
 + "Address bar": "Adressefelt",
 + "Bookmarks": "Bokmerker",
 + "Cursor mode on/off": "Markørmodus av/på",
++ "Block ads on/off": "Annonseblokkering av/på",
++ "Mobile or desktop pages": "Mobil- eller datamaskinsider",
 + "Passes through to the system (hotkeys, hold to quit)": "Sendes videre til systemet (hurtigtaster, hold for å avslutte)",
 + "Save state": "Lagre tilstand",
 + "Load state": "Last inn tilstand",
@@ -13914,7 +13922,7 @@ index 00000000000..c005e85e429
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Enheten koblet seg ikke til.\nSlå den på med dens egen knapp, og velg Koble til på nytt.\nHvis den har vært i paringsmodus siden, sletter du den her og parer den på nytt."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..563c2711956 100644
+index 4b29a41811b..b9f645c9a0f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -15034,7 +15042,7 @@ index 4b29a41811b..563c2711956 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -16672,6 +16680,8 @@ index 4b29a41811b..563c2711956 100644
 + "Address bar": "Adresbalk",
 + "Bookmarks": "Bladwijzers",
 + "Cursor mode on/off": "Cursormodus aan/uit",
++ "Block ads on/off": "Advertenties blokkeren aan/uit",
++ "Mobile or desktop pages": "Mobiele of desktoppagina's",
 + "Passes through to the system (hotkeys, hold to quit)": "Gaat door naar het systeem (sneltoetsen, ingedrukt houden om te stoppen)",
 + "Save state": "Savestate opslaan",
 + "Load state": "Savestate laden",
@@ -17247,7 +17257,7 @@ index 4b29a41811b..563c2711956 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Het apparaat heeft geen verbinding gemaakt.\nZet het aan met de eigen knop en selecteer opnieuw Verbinden.\nAls het intussen in de koppelingsmodus is gezet, verwijder het dan hier en koppel het opnieuw."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..4c11701fc1e 100644
+index 15afaff1086..ad24c362df7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -18368,7 +18378,7 @@ index 15afaff1086..4c11701fc1e 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -20006,6 +20016,8 @@ index 15afaff1086..4c11701fc1e 100644
 + "Address bar": "Pasek adresu",
 + "Bookmarks": "Zakładki",
 + "Cursor mode on/off": "Tryb kursora wł./wył.",
++ "Block ads on/off": "Blokowanie reklam wł./wył.",
++ "Mobile or desktop pages": "Strony mobilne lub na komputer",
 + "Passes through to the system (hotkeys, hold to quit)": "Przekazywane do systemu (skróty, przytrzymaj, aby wyjść)",
 + "Save state": "Zapisz stan",
 + "Load state": "Wczytaj stan",
@@ -20581,7 +20593,7 @@ index 15afaff1086..4c11701fc1e 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Urządzenie nie połączyło się.\nWłącz je jego własnym przyciskiem i ponownie wybierz Połącz.\nJeśli od tego czasu było w trybie parowania, usuń je tutaj i sparuj ponownie."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..0f3b943e241 100644
+index 319c4a507b1..10b00144669 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -21701,7 +21713,7 @@ index 319c4a507b1..0f3b943e241 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -23339,6 +23351,8 @@ index 319c4a507b1..0f3b943e241 100644
 + "Address bar": "Barra de endereço",
 + "Bookmarks": "Favoritos",
 + "Cursor mode on/off": "Ligar/desligar modo cursor",
++ "Block ads on/off": "Ligar/desligar bloqueio de anúncios",
++ "Mobile or desktop pages": "Páginas para celular ou computador",
 + "Passes through to the system (hotkeys, hold to quit)": "Repassado ao sistema (atalhos, segure para sair)",
 + "Save state": "Salvar estado",
 + "Load state": "Carregar estado",
@@ -23914,7 +23928,7 @@ index 319c4a507b1..0f3b943e241 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "O dispositivo não se conectou.\nLigue-o com o próprio botão e selecione Conectar novamente.\nSe ele foi colocado em modo de pareamento desde então, exclua-o aqui e pareie-o novamente."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..20eb2e94fe1 100644
+index 82805fed7da..313f3661cc7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -25034,7 +25048,7 @@ index 82805fed7da..20eb2e94fe1 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -26672,6 +26686,8 @@ index 82805fed7da..20eb2e94fe1 100644
 + "Address bar": "Адресная строка",
 + "Bookmarks": "Закладки",
 + "Cursor mode on/off": "Режим курсора вкл./выкл.",
++ "Block ads on/off": "Блокировка рекламы вкл./выкл.",
++ "Mobile or desktop pages": "Мобильные страницы или для компьютера",
 + "Passes through to the system (hotkeys, hold to quit)": "Передаётся системе (горячие клавиши, удержание — выход)",
 + "Save state": "Сохранить состояние",
 + "Load state": "Загрузить состояние",
@@ -27248,10 +27264,10 @@ index 82805fed7da..20eb2e94fe1 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..2467332f9cc
+index 00000000000..fb6d7a239ee
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -30566,6 +30582,8 @@ index 00000000000..2467332f9cc
 + "Address bar": "Adressfält",
 + "Bookmarks": "Bokmärken",
 + "Cursor mode on/off": "Markörläge på/av",
++ "Block ads on/off": "Annonsblockering på/av",
++ "Mobile or desktop pages": "Mobil- eller datorsidor",
 + "Passes through to the system (hotkeys, hold to quit)": "Skickas vidare till systemet (snabbtangenter, håll för att avsluta)",
 + "Save state": "Spara läge",
 + "Load state": "Ladda läge",
@@ -31144,10 +31162,10 @@ index 00000000000..2467332f9cc
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..f8bb3b5c22c
+index 00000000000..4fc6117808c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3890 @@
+@@ -0,0 +1,3892 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -34462,6 +34480,8 @@ index 00000000000..f8bb3b5c22c
 + "Address bar": "แถบที่อยู่",
 + "Bookmarks": "บุ๊กมาร์ก",
 + "Cursor mode on/off": "เปิด/ปิดโหมดเคอร์เซอร์",
++ "Block ads on/off": "เปิด/ปิดการบล็อกโฆษณา",
++ "Mobile or desktop pages": "หน้าเว็บสำหรับมือถือหรือเดสก์ท็อป",
 + "Passes through to the system (hotkeys, hold to quit)": "ส่งต่อให้ระบบ (ปุ่มลัด, กดค้างเพื่อออก)",
 + "Save state": "บันทึกเซฟสเตต",
 + "Load state": "โหลดเซฟสเตต",

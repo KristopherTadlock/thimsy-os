@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..1af870c3de7 100644
+index 858e735ad3e..b7cb64b4a82 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1119,7 +1119,7 @@ index 858e735ad3e..1af870c3de7 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1742,2149 @@
+@@ -1820,82 +1742,2151 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -2757,6 +2757,8 @@ index 858e735ad3e..1af870c3de7 100644
 + "Address bar": "Adres çubuğu",
 + "Bookmarks": "Yer imleri",
 + "Cursor mode on/off": "İmleç modu açık/kapalı",
++ "Block ads on/off": "Reklam engelleme açık/kapalı",
++ "Mobile or desktop pages": "Mobil veya masaüstü sayfaları",
 + "Passes through to the system (hotkeys, hold to quit)": "Sisteme iletilir (kısayollar, çıkmak için basılı tutun)",
 + "Save state": "Durumu kaydet",
 + "Load state": "Durumu yükle",
@@ -3332,7 +3334,7 @@ index 858e735ad3e..1af870c3de7 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "Cihaz bağlanmadı.\nCihazı kendi düğmesiyle açın ve yeniden Bağlan öğesini seçin.\nO zamandan beri eşleştirme moduna alındıysa buradan silip yeniden eşleştirin."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..674f69fe6d4 100644
+index cfdda019e0b..13f0df1a079 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4485,7 +4487,7 @@ index cfdda019e0b..674f69fe6d4 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1742,2149 @@
+@@ -1836,82 +1742,2151 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -6123,6 +6125,8 @@ index cfdda019e0b..674f69fe6d4 100644
 + "Address bar": "地址栏",
 + "Bookmarks": "书签",
 + "Cursor mode on/off": "开关光标模式",
++ "Block ads on/off": "开关广告拦截",
++ "Mobile or desktop pages": "移动版或桌面版页面",
 + "Passes through to the system (hotkeys, hold to quit)": "交由系统处理（快捷键、长按退出）",
 + "Save state": "保存即时存档",
 + "Load state": "读取即时存档",
@@ -6698,7 +6702,7 @@ index cfdda019e0b..674f69fe6d4 100644
 + "The device did not connect.\nSwitch it on with its own button and select Connect again.\nIf it was put in pairing mode since, delete it here and pair it again.": "设备未连接。\n请用设备自身的按钮将其打开，然后再次选择“连接”。\n如果设备此后进入过配对模式，请在此处将其删除并重新配对。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..dd12ad1a806 100644
+index dfca5685285..9ecff878b78 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -7851,7 +7855,7 @@ index dfca5685285..dd12ad1a806 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1742,2149 @@
+@@ -1836,82 +1742,2151 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -9489,6 +9493,8 @@ index dfca5685285..dd12ad1a806 100644
 + "Address bar": "網址列",
 + "Bookmarks": "書籤",
 + "Cursor mode on/off": "開關游標模式",
++ "Block ads on/off": "開關廣告封鎖",
++ "Mobile or desktop pages": "行動版或電腦版頁面",
 + "Passes through to the system (hotkeys, hold to quit)": "交由系統處理（快速鍵、長按退出）",
 + "Save state": "儲存即時存檔",
 + "Load state": "讀取即時存檔",

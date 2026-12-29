@@ -42809,10 +42809,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..20d7c773a28
+index 00000000000..778e6ee7d4d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2342 @@
+@@ -0,0 +1,2345 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43515,7 +43515,8 @@ index 00000000000..20d7c773a28
 +                row.control = r.getString("control");
 +                row.action = r.getString("action");
 +                row.cursorAction = r.getString("cursor");
-+                if (!row.control.empty() && !row.action.empty()) cat.browser.push_back(row);
++                row.noBookmarks = r.getString("noBookmarks");
++                if (!row.control.empty() && !(row.action.empty() && row.noBookmarks.empty())) cat.browser.push_back(row);
 +            }
 +        }
 +    }
@@ -44272,7 +44273,9 @@ index 00000000000..20d7c773a28
 +        };
 +        for (const auto& b : cat.browser) {
 +            Row row;
-+            row.consoleName = b.action;
++            const bool own = ctx.browserNoBookmarks && !b.noBookmarks.empty();
++            if (!own && b.action.empty()) continue;   // another browser's
++            row.consoleName = own ? b.noBookmarks : b.action;
 +            if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
 +            // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
 +            // on any Linux device. Greyed, with the reason, rather than hidden or lying.
@@ -44282,7 +44285,7 @@ index 00000000000..20d7c773a28
 +            const bool bookmarkRow = b.control == "BTN_Y" || b.control == "BTN_SELECT";
 +            const char* whyNot = nullptr;
 +            if (tabRow && !ctx.browserTabs) whyNot = "Not on this device";
-+            if (bookmarkRow && ctx.browserNoBookmarks) whyNot = "Not in this browser";
++            if (bookmarkRow && ctx.browserNoBookmarks && !own) whyNot = "Not in this browser";
 +            // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
 +            std::string rest = b.control;
 +            if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
@@ -45045,7 +45048,7 @@ index 00000000000..20d7c773a28
 +        "Controller Bindings is off (Quick Menu)",
 +        "Enter", "Left click (hold to drag)", "Back", "Refresh", "Right click", "Bookmark this page", "Previous tab",
 +        "Next tab", "Right click (hold to drag)", "Close tab", "New tab", "Scroll", "Mouse cursor", "Arrow keys",
-+        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off",
++        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off", "Block ads on/off", "Mobile or desktop pages",
 +        "Passes through to the system (hotkeys, hold to quit)",
 +        // hotkeys
 +        "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
@@ -45157,10 +45160,10 @@ index 00000000000..20d7c773a28
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..5c7062f1695
+index 00000000000..5a9194b22b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,745 @@
+@@ -0,0 +1,747 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45478,6 +45481,8 @@ index 00000000000..5c7062f1695
 +    std::string control;      // "BTN_A", "BTN_TL", "LSTICK", "DPAD", "START", "SELECT+BTN_TL" ...
 +    std::string action;       // English
 +    std::string cursorAction; // in cursor mode, "" = same
++    std::string noBookmarks;  // the action in a browser without bookmarks (Linux's Cog), "" = same; a row
++                              // with this one only is that browser's alone
 +};
 +struct Catalog {
 +    std::map<std::string, Drawing> drawings;
@@ -45525,7 +45530,7 @@ index 00000000000..5c7062f1695
 +    std::string defaultBrowserPkgs;
 +    std::map<std::string, std::string> browserLabels;   // package -> the name the platform lists
 +    bool browserTabs = true;         // Cap::BrowserTabs: false greys the tab rows (CU-BROWSER)
-+    bool browserNoBookmarks = false; // Linux's Cog: Y and Select greyed "Not in this browser"
++    bool browserNoBookmarks = false; // Linux's Cog: Select greyed "Not in this browser", Y its own action
 +    std::vector<ProfileRef> profiles;
 +    // The system whose games are PortMaster ports (ReaderPaths::portsSystem): a game of it with no
 +    // profile is emulator "portmaster". "" (Android): none is.
