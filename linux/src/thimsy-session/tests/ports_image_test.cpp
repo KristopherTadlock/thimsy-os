@@ -591,6 +591,7 @@ struct FakeSystem : PortsSystem {
         Lines jobs;                    // "browser A", "browser A mounted"
         std::function<void(Result)> done;
         std::vector<pid_t> cancelled;
+        std::vector<pid_t> waitedFor;
         int detached = 0, synced = 0;
         pid_t nextPid = 40;
 
@@ -615,6 +616,7 @@ struct FakeSystem : PortsSystem {
         s_->done = std::move(done);
         return s_->nextPid++;
     }
+    void waitedFor(pid_t pid) override { s_->waitedFor.push_back(pid); }
     void cancelJob(pid_t pid) override { s_->cancelled.push_back(pid); }
     int unmount(int) override {
         if (s_->unmountError == 0) s_->mounted.clear();
@@ -766,8 +768,10 @@ TEST(PortsImageModule, APortStartedWhileTheImageIsMountedWaitsForThat) {
     r.sys.images = {"A"};
     r.drives({"A"});
     r.start();
+    EXPECT_TRUE(r.sys.waitedFor.empty());
     EXPECT_FALSE(r.start(kPort));
     EXPECT_EQ(r.sys.jobs, (Lines{"attach A"}));   // one job
+    EXPECT_EQ(r.sys.waitedFor, (std::vector<pid_t>{40}));   // which no longer gives way
     r.sys.end(Result::Mounted, kImageA);
     EXPECT_EQ(r.launch.files, "ok");
     // The quick check was not enough: the launch has it repaired.

@@ -100,7 +100,7 @@ class DeviceSystem : public PortsSystem {
         SpawnSpec s;
         s.argv = {"thimsy-ports-image"};   // never executed: preExec does the job and ends the child
         s.logFile = kLogFile;
-        if (job.goal == Goal::Attach) {    // nobody waits for it
+        if (job.goal == Goal::Attach) {    // nobody waits for it, until waitedFor
             s.nice = 10;
             s.ioprioIdle = true;
         }
@@ -116,6 +116,7 @@ class DeviceSystem : public PortsSystem {
         });
     }
 
+    void waitedFor(pid_t pid) override { setSessionNice(pid, 0); }
     void cancelJob(pid_t pid) override { kill(-pid, SIGKILL); }
     int unmount(int waitMs) override { return unmountImage(kPortsDir, waitMs); }
     int detach() override { return detachImage(kPortsDir); }
@@ -229,7 +230,11 @@ class PortsImageModule : public Module {
         }
         waiting_ = true;
         goal_ = goal;
-        if (job_ <= 0) prepare(ctx);   // else the mount after the drive came is under way: its end goes on here
+        if (job_ <= 0) {
+            prepare(ctx);
+        } else {   // the mount after the drive came is under way: its end goes on here
+            sys_->waitedFor(job_);
+        }
     }
 
     void onLaunchEnded(Context&) override {

@@ -65,6 +65,8 @@ class PortsSystem {
     virtual bool folderServes() = 0;
     // Starts a job in a child; done runs on the loop once it has ended. -1 when it could not start.
     virtual pid_t startJob(const Job& job, std::function<void(Result)> done) = 0;
+    // A launch waits for a job that was started to give way: it gets the usual share of the processor.
+    virtual void waitedFor(pid_t pid) = 0;
     virtual void cancelJob(pid_t pid) = 0;
     virtual int unmount(int waitMs) = 0;   // 0 or an errno value
     virtual int detach() = 0;
