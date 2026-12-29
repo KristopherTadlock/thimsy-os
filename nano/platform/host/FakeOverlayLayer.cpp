@@ -81,7 +81,11 @@ bool available() { return nanohost::gOverlayLayerAvailable; }
 
 bool needsComposer() { return false; }   // as Linux
 
-AppBehind appBehind() { return AppBehind::NotAsked; }   // as Android: the scenarios' raises build as before
+// As Android: the scenarios' raises build as before. sys.thimsy.host.overlay_app_up 1: a platform that has the
+// menu built behind the app, whose picture is up.
+AppBehind appBehind() {
+    return property_get_bool("sys.thimsy.host.overlay_app_up", false) ? AppBehind::Up : AppBehind::NotAsked;
+}
 
 bool create(const Spec& spec, Created* out) {
     if (out == nullptr) return false;

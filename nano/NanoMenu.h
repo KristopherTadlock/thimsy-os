@@ -1259,6 +1259,8 @@ private:
     int64_t overlayAheadWaitMs(int64_t idleMs) const;
     overlayraise::Ahead mAhead;
     int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
+    static constexpr int kAheadRehearse = 5;   // the Quick Menu's first picture, drawn unseen
+    static constexpr int kAheadText = 6;       // the text pre-warm, which no raise waits for
     int mAheadAt = 0;                 // and which one of them
     int mAheadParts = 0;              // for the log line at the end: parts run, their time, the GPU's
     int64_t mAheadCpuMs = 0, mAheadGpuMs = 0, mAheadLongestMs = 0, mAheadStartMs = 0;
@@ -1307,6 +1309,7 @@ private:
         int cpu = -1, mhz = 0;        // this thread's, and its clock, as the raise began
         int looks = 0;                // mFolderLooks and mFolderLookNs then
         int64_t lookNs = 0;
+        bool drawnBefore = false;     // its first picture is one drawn before (mLookSeen)
         int lateSteps = 0;            // the lists read after the picture
         int64_t lateNs = 0, lateLongestNs = 0;
         const char* lateLongest = "";
@@ -1323,6 +1326,12 @@ private:
     bool overlayListsPart(bool all);  // the step mLateLists is at; true: it has another part
     void overlayListsStep(bool all);  // it, timed and noted
     void overlayListsNow(const char* why);   // what is left of them, at once
+    // The Quick Menu drawn once behind the app before it is asked for (NanoOverlayRaise.h's Rehearsal).
+    overlayraise::Rehearsal mRehearsal;
+    std::string mLookSeen;            // the look it was drawn in in full, here or by a raise (overlayLook)
+    std::string overlayLook() const;
+    bool overlayRehearse(int part);   // part of it; true: something is left
+    bool overlayMayRehearse() const;
     void overlayGpuUnpark();          // rebuild it (lazily where possible) before the overlay draws
     // A raise for the button map alone (qs_summon=3) leaves the XMB unread and unbuilt: on the T820
     // that work took most of a second before the map's first frame. overlayPrepareXmb catches up
@@ -4259,6 +4268,7 @@ private:
     void openQuickPowerMenu();   // power-hold (menu visible) -> Quick Menu Power submenu, all themes
     void toggleQuickMenu();   // the Anbernic button -> Quick Menu, all themes
     bool quickMenuBackResumes() const;
+    void quickMenuLand(int quickIdx);
     bool quickMenuOpen() const;   // the Quick Menu, or a screen opened from it, is showing
     // Where the Anbernic button opened the Quick Menu from, restored when it closes it again.
     struct QsReturn {

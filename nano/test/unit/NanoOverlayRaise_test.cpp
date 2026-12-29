@@ -284,3 +284,96 @@ TEST(LateLists, AMenuClosedEarlyStartsAgainAtTheNextRaise) {
     l.arm();
     EXPECT_EQ(l.step(), LateLists::Step::Edits);
 }
+
+namespace {
+long long gNow = 0;
+long long testClock() { return gNow; }
+
+// A picture of n things, each taking `cost` ms the first time it is drawn; what was drawn, part by part.
+std::vector<std::vector<int>> rehearse(Rehearsal& r, int n, int budgetMs, int cost) {
+    std::vector<std::vector<int>> parts;
+    bool more = true;
+    for (int part = 0; more && part < 1000; part++) {
+        r.begin(part, testClock, budgetMs);
+        parts.emplace_back();
+        for (int i = 0; i < n; i++) {
+            const Rehearsal::Share share(r);
+            if (!share) continue;
+            gNow += cost;
+            parts.back().push_back(i);
+        }
+        more = r.end();
+    }
+    return parts;
+}
+}  // namespace
+
+// The Quick Menu's first picture (28 to 63 ms on the RG ARC-D) is drawn once behind the game, in parts.
+TEST(Rehearsal, EachThingIsDrawnOnceAndNoPartGoesOnPastItsTime) {
+    Rehearsal r;
+    using P = std::vector<std::vector<int>>;
+    EXPECT_EQ(rehearse(r, 7, 8, 3), (P{{0, 1, 2}, {3, 4, 5}, {6}}));         // 0, 3 and 6 ms: begun within 8
+    EXPECT_EQ(r.drawn(), 7);
+    EXPECT_FALSE(r.on());
+    EXPECT_EQ(rehearse(r, 3, 8, 0), (P{{0, 1, 2}}));                         // again, from the start
+    EXPECT_EQ(rehearse(r, 0, 8, 3), (P{{}}));                                // an empty menu
+}
+
+TEST(Rehearsal, AThingLongerThanAPartStillGetsDone) {
+    Rehearsal r;
+    using P = std::vector<std::vector<int>>;
+    EXPECT_EQ(rehearse(r, 3, 8, 40), (P{{0}, {1}, {2}}));
+}
+
+TEST(Rehearsal, TheTimeRunsFromThePartsOwnFirstThing) {
+    Rehearsal r;
+    r.begin(0, testClock, 8);
+    gNow += 100;   // the layout before it
+    { const Rehearsal::Share s(r); EXPECT_TRUE((bool)s); }
+    { const Rehearsal::Share s(r); EXPECT_TRUE((bool)s); }
+    gNow += 8;
+    { const Rehearsal::Share s(r); EXPECT_FALSE((bool)s); }
+    gNow -= 8;
+    { const Rehearsal::Share s(r); EXPECT_FALSE((bool)s); }                  // and nothing after the first left out
+    EXPECT_TRUE(r.end());
+}
+
+// A glowing label draws its text itself: one thing, or the parts would count differently.
+TEST(Rehearsal, WhatAThingDrawsItselfCountsAsIt) {
+    Rehearsal r;
+    for (int part = 0; part < 2; part++) {
+        r.begin(part, testClock, 8);
+        for (int i = 0; i < 2; i++) {
+            const Rehearsal::Share label(r);
+            EXPECT_EQ((bool)label, i == part) << part << i;
+            if (!label) continue;
+            gNow += 9;
+            const Rehearsal::Share text(r);
+            EXPECT_TRUE((bool)text);
+        }
+        EXPECT_EQ(r.end(), part == 0);
+    }
+    EXPECT_EQ(r.drawn(), 2);
+}
+
+TEST(Rehearsal, OutsideItEverythingIsDrawn) {
+    Rehearsal r;
+    for (int i = 0; i < 3; i++) {
+        const Rehearsal::Share s(r);
+        EXPECT_TRUE((bool)s);
+    }
+    EXPECT_EQ(r.drawn(), 0);
+}
+
+TEST(Rehearsal, APictureThatNeverEndsTheSameWayIsLeft) {
+    Rehearsal r;
+    EXPECT_EQ((int)rehearse(r, 5000, 8, 20).size(), Rehearsal::kMostParts);
+}
+
+TEST(Rehearsal, AgainOnlyForAnotherLook) {
+    EXPECT_FALSE(rehearseAgain(true, true, "xmb en", "xmb en"));
+    EXPECT_TRUE(rehearseAgain(true, true, "xmb en", "xmb de"));              // the language changed
+    EXPECT_TRUE(rehearseAgain(true, true, "", "xmb en"));                    // built, and never drawn
+    EXPECT_FALSE(rehearseAgain(false, true, "", "xmb en"));                  // the build comes first, and ends with it
+    EXPECT_FALSE(rehearseAgain(true, false, "", "xmb en"));                  // given back: the next raise loads it
+}

@@ -827,6 +827,8 @@ void NanoMenu::drawRoundedRect(float x, float y, float w, float h, float radius,
 // painted once, so a translucent frame composites exactly (nested filled rects would stack).
 void NanoMenu::drawRoundedRing(float x, float y, float w, float h, float radius, float thick,
                                float r, float g, float b, float a) {
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     flushSolidBatch();   // submit any pending batched solids first so this SDF rect keeps painter order
     float x0 = (x / mWidth) * 2.0f - 1.0f;
     float y0 = 1.0f - ((y + h) / mHeight) * 2.0f;
@@ -5310,6 +5312,7 @@ const char* NanoMenu::textForDisplay(const char* str) {
 
 float NanoMenu::measureText(const char* str, float scale, int preferFace) {
     if (!str || !*str) return 0.0f;
+    const overlayraise::Rehearsal::Share share(mRehearsal);
     if (preferFace < 0 || preferFace >= mFtNumFaces) preferFace = -1;
     str = textForDisplay(str);   // Arabic shaping / bidi (width = visual form's width)
     scale *= ps3::gFontScale;   // user Font Size (kept in lockstep with drawText so widths track)
@@ -5339,6 +5342,7 @@ float NanoMenu::measureText(const char* str, float scale, int preferFace) {
     key += str;
     auto cached = mTextWidthCache.find(key);
     if (cached != mTextWidthCache.end()) return cached->second.first * monoRes + cached->second.second * colorRes;
+    if (!share) return 0.5f * displayEm * (float)strlen(str);   // a rehearsal's next part measures it: about right, and not kept
     float unit = 0.0f, colorUnit = 0.0f;
     bool missing = false;
     for (const char* p = str; *p; ) {
@@ -5425,6 +5429,8 @@ void NanoMenu::panelTextBlend() {
 void NanoMenu::drawText(const char* str, float px, float py, float scale,
                         float r, float g, float b, float a, int preferFace) {
     if (!str || !*str || mFtNumFaces == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     str = textForDisplay(str);   // Arabic shaping / bidi reordering
     scale *= ps3::gFontScale;   // user Font Size (matches measureText so layout widths track)
     flushSolidBatch();   // submit any pending batched solids first so this glyph pass keeps painter order
@@ -5607,6 +5613,8 @@ void NanoMenu::drawText(const char* str, float px, float py, float scale,
 void NanoMenu::drawTextGlow(const char* str, float px, float py, float scale,
                             float oR, float iR, float outerA, float innerA, float mainA) {
     if (!str || !*str || mFtNumFaces == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     str = textForDisplay(str);   // Arabic shaping / bidi reordering
     scale *= ps3::gFontScale;   // user Font Size (keep the glowing active label in step with inactive ones)
     float displayEm = (float)FONT_CHAR_H * scale;

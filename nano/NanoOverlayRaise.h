@@ -20,6 +20,7 @@
 #pragma once
 
 #include <initializer_list>
+#include <string>
 
 namespace android {
 namespace overlayraise {
@@ -81,6 +82,92 @@ class LateLists {
  private:
     Step step_ = Step::Done;
 };
+
+// The Quick Menu drawn once where nobody sees it, behind the app (NanoMenu::overlayRehearse): its first
+// picture took 28 to 63 ms, a later one about 5. Drawn in parts, for the app's sake and so that a summon
+// never waits for a whole picture: every part goes through the same drawing code, and draws only its share
+// of what is drawn: each text, text measured, icon and rounded ring is a Share. What was drawn or measured
+// in the parts before is in a cache by then, so a part goes the same way up to where the last one stopped.
+class Rehearsal {
+ public:
+    using Clock = long long (*)();           // milliseconds
+    static constexpr int kMostParts = 200;   // a menu whose drawing never ends the same way twice
+
+    bool on() const { return on_; }
+
+    // Part `part`, from 0. budgetMs: new things are begun until it is used up, from this part's first one on
+    // (getting there costs a layout each time, which must not eat the whole part).
+    void begin(int part, Clock clock, int budgetMs) {
+        if (part == 0) next_ = 0;
+        part_ = part;
+        at_ = inside_ = 0;
+        first_ = next_;
+        clock_ = clock;
+        budgetMs_ = budgetMs;
+        full_ = false;
+        on_ = true;
+    }
+
+    // One thing to draw, for as long as it is being drawn; false: not in this part. Outside a rehearsal
+    // always true. What it draws itself with other Shares counts as it.
+    class Share {
+     public:
+        explicit Share(Rehearsal& r) : r_(r), counted_(r.on_), mine_(!r.on_ || r.inside_ > 0 || r.take()) {
+            if (counted_ && mine_) r_.inside_++;
+        }
+        ~Share() {
+            if (counted_ && mine_) r_.inside_--;
+        }
+        Share(const Share&) = delete;
+        Share& operator=(const Share&) = delete;
+        explicit operator bool() const { return mine_; }
+
+     private:
+        Rehearsal& r_;
+        const bool counted_;
+        const bool mine_;
+    };
+
+    // The part is over; true: something is left for another.
+    bool end() {
+        on_ = false;
+        return full_ && part_ + 1 < kMostParts;
+    }
+
+    int drawn() const { return next_; }
+
+ private:
+    // Whether this part draws the next thing: at least one, so every part gets further.
+    bool take() {
+        const int i = at_++;
+        if (i < next_ || full_) return false;
+        if (i == first_) {
+            endMs_ = clock_() + budgetMs_;
+        } else if (clock_() >= endMs_) {
+            full_ = true;
+            return false;
+        }
+        next_ = i + 1;
+        return true;
+    }
+
+    bool on_ = false;
+    bool full_ = false;
+    int part_ = 0;
+    int at_ = 0;           // the thing asked about next, in this part
+    int next_ = 0;         // the first one not drawn yet
+    int first_ = 0;        // next_ when the part began
+    int inside_ = 0;       // Shares being drawn
+    Clock clock_ = nullptr;
+    int budgetMs_ = 0;
+    long long endMs_ = 0;
+};
+
+// A park with the menu built and kept: whether it is rehearsed again. lookSeen: the look it was last drawn in
+// in full ("" never), lookNow: the one the next raise draws (theme, language, size, turn).
+inline bool rehearseAgain(bool built, bool kept, const std::string& lookSeen, const std::string& lookNow) {
+    return built && kept && lookSeen != lookNow;
+}
 
 // The Quick Menu built ahead, behind a running app, where the platform asks for it (the overlay layer
 // seam's appBehind; Linux). There the overlay is a new process at every launch, so every game's first

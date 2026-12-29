@@ -254,6 +254,8 @@ void NanoMenu::drawIconStroke(unsigned int tex, float x, float y, float w, float
     // A 5% dark silhouette under a fading icon is invisible against the wave;
     // skipping it culls four textured quads per icon during reveals/edge fades.
     if (a <= 0.05f || tex == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     if (mIconLater.any()) iconTexNow(tex);
     float r = ps3::devS(2.0f);
     // Batch the 4 offset shadow copies into ONE draw (same texture + colour)
@@ -382,6 +384,8 @@ void NanoMenu::drawIconTex(GLuint tex, float x, float y, float w, float h,
                            float r, float g, float b, float a, float rot, bool flipV,
                            float sharpUpW, float sharpUpH, float uMaxU, float uMaxV, bool flipH) {
     if (tex == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     if (mIconLater.any()) iconTexNow(tex);
     GLfloat verts[12];
     if (rot == 0.0f) {
@@ -450,6 +454,8 @@ void NanoMenu::drawIconTexFx(GLuint tex, float x, float y, float w, float h,
                              float saturation, float brightness, float cornerRadius,
                              const float* gradEnd, bool gradHoriz, bool flipH, bool flipV) {
     if (tex == 0) return;
+    const overlayraise::Rehearsal::Share share(mRehearsal);   // drawn unseen, in parts (overlayRehearse)
+    if (!share) return;
     if (mIconLater.any()) iconTexNow(tex);
     needProgram(kEsdeFxProgram);
     if (mEsdeFxProgram == 0) {
@@ -3026,6 +3032,26 @@ bool NanoMenu::quickMenuBackResumes() const {
     return (mEsdeTheme || mEsdeSettingsMinima) && !mEsdeRootMenu ? mPs3Stack.size() == 1 : mPs3Stack.empty();
 }
 
+// The menu set to the Quick Menu's own level, its cursor where it opens: the category itself, or on the ES-DE
+// home a pushed copy of it.
+void NanoMenu::quickMenuLand(int quickIdx) {
+    mPs3Stack.clear();
+    mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
+    mMenuState = MENU_MAIN;
+    mPs3CatIdx  = quickIdx;
+    mPs3ItemIdx = quickMenuLandingRow();   // after Close Game / Close App (D11)
+    mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
+    mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
+    mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
+    mNdsAtRoot = false;
+    if ((mEsdeTheme || mEsdeSettingsMinima) && !mEsdeRootMenu) {
+        Ps3Level lvl; lvl.title = mPs3Cats[quickIdx].name; lvl.items = mPs3Cats[quickIdx].items;
+        mPs3Stack.push_back(lvl);
+    }
+    mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
+    esdeApplySettingsTheme();
+}
+
 // The Anbernic button: open the Quick Menu, or close it again when it, or a screen opened from it,
 // is open - over a running app, by resuming the app.
 void NanoMenu::toggleQuickMenu() {
@@ -3078,21 +3104,7 @@ void NanoMenu::toggleQuickMenu() {
     mQsReturn.stack = mPs3Stack;
     mQsReturn.cat = mPs3CatIdx; mQsReturn.item = mPs3ItemIdx;
     mQsReturn.atRoot = mNdsAtRoot; mQsReturn.camera = mNdsCamera;
-    mPs3Stack.clear();
-    mPs3DlgActive = false; mPs3OptActive = false; mPs3BrightSlider = false;
-    mMenuState = MENU_MAIN;
-    mPs3CatIdx  = quickIdx;
-    mPs3ItemIdx = quickMenuLandingRow();   // after Close Game / Close App (D11)
-    mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
-    mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
-    mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
-    mNdsAtRoot = false;
-    if ((mEsdeTheme || mEsdeSettingsMinima) && !mEsdeRootMenu) {
-        Ps3Level lvl; lvl.title = mPs3Cats[quickIdx].name; lvl.items = mPs3Cats[quickIdx].items;
-        mPs3Stack.push_back(lvl);
-    }
-    mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
-    esdeApplySettingsTheme();
+    quickMenuLand(quickIdx);
     ps3Sfx(PS3_SFX_OK);
     mDisplayDirty = true;
 }
@@ -8649,18 +8661,20 @@ void NanoMenu::ps3XmbBack() {
 // ---------------------------------------------------------------------------
 void NanoMenu::renderPs3Xmb() {
     if (!mPs3MenuBuilt) initPs3Menu();
-    eqPreviewTick();   // retry the GammaEQ preview open if the audio HAL was not ready
-    musicTick();       // music player: auto-advance to the next track at end-of-stream
-    fbTick();          // folder browser: adopt a directory listing the worker finished
-    gsAutoAddTick();   // ES-DE bulk auto-add: apply the matched folders once the worker finishes
-    photoTick();       // photo viewer: enter-fade easing + slideshow timers
-    feTick();          // File Explorer: reap a finished copy/move/delete worker, refresh + report
-    nsTick();          // Network Shares: follow a mount coming up or going away while the screen is open
-    stTick();          // Syncthing: run the refresh worker while a Syncthing screen is open
-    appInfoTick();     // App Information: async-refresh the level from the framework
-    extPadsTick();     // External Controllers: the list again while it is shown
-    shaderMetaTick();  // GammaShader: pick up custom shader params once SF publishes them
-    vidReapDying();    // free any async-released video decoders every frame (also after the player closes)
+    if (!mRehearsal.on()) {   // these are a frame's, not a drawing's
+        eqPreviewTick();   // retry the GammaEQ preview open if the audio HAL was not ready
+        musicTick();       // music player: auto-advance to the next track at end-of-stream
+        fbTick();          // folder browser: adopt a directory listing the worker finished
+        gsAutoAddTick();   // ES-DE bulk auto-add: apply the matched folders once the worker finishes
+        photoTick();       // photo viewer: enter-fade easing + slideshow timers
+        feTick();          // File Explorer: reap a finished copy/move/delete worker, refresh + report
+        nsTick();          // Network Shares: follow a mount coming up or going away while the screen is open
+        stTick();          // Syncthing: run the refresh worker while a Syncthing screen is open
+        appInfoTick();     // App Information: async-refresh the level from the framework
+        extPadsTick();     // External Controllers: the list again while it is shown
+        shaderMetaTick();  // GammaShader: pick up custom shader params once SF publishes them
+        vidReapDying();    // free any async-released video decoders every frame (also after the player closes)
+    }
     if (renderVideoPlayer()) return;   // full-screen video player owns the screen while up/fading
     // Arm the once-per-frame glass-icon uniform upload (drawGlassIcon sends the
     // frame-invariant uniforms on the first icon, skips them on the rest).
@@ -8842,7 +8856,7 @@ void NanoMenu::renderPs3Xmb() {
 
     // Boxart cache toggle + free-on-leave-Game + async art upload. Shared with the DSi
     // theme (which never calls renderPs3Xmb) so its card/top-screen previews decode too.
-    scraperArtTick();
+    if (!mRehearsal.on()) scraperArtTick();
 
     // Content-info hover background is drawn further down, AFTER the submenu frost
     // backdrop, so a scraped ROM's fanart in a submenu is not hidden by the frost.
