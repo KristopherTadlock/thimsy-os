@@ -13,6 +13,7 @@
 #include <sys/mount.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -822,18 +823,18 @@ std::string Session::chooseAudioCard() {
 
 // The GPU pack's environment (core/GpuEnv.h): read once, as the root is read-only.
 void Session::loadGpuEnv() {
-    std::string text;
-    if (!readFile(P(kGpuJson), &text)) {
-        log("no gpu.json: Nano gets no GPU environment");
-        return;
-    }
-    std::string err;
+    std::string text, err;
     std::vector<std::string> skipped;
-    if (!gpuEnvFromJson(text, &gpuEnv_, &err, &skipped)) {
-        log(err + ": Nano gets no GPU environment");
+    if (!readFile(P(kGpuJson), &text)) {
+        log("no gpu.json: Nano gets no GPU environment of a pack");
+    } else if (!gpuEnvFromJson(text, &gpuEnv_, &err, &skipped)) {
+        log(err + ": Nano gets no GPU environment of a pack");
         gpuEnv_.clear();
-        return;
     }
+    // The size at this boot: data's first growth (D60firstboot) counts from the next one.
+    struct statvfs st;
+    const bool known = statvfs(P(kStorageDir).c_str(), &st) == 0;
+    addMesaCacheLimit(known ? static_cast<uint64_t>(st.f_blocks) * st.f_frsize : 0, &gpuEnv_);
     for (const std::string& k : skipped) log("gpu.json: env \"" + k + "\" left out (bad name or value)");
     std::string all;
     for (const std::string& kv : gpuEnv_) all += " " + kv;

@@ -22,6 +22,8 @@ export WEBKIT_A11Y_BUS_ADDRESS=
 export XDG_DATA_HOME="${XDG_DATA_HOME:-/storage/.local/share}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-/storage/.cache}"
 mkdir -p "$XDG_DATA_HOME/cog" "$XDG_CACHE_HOME/cog"
+# Under 1 GiB of storage, kept pages over 48 MiB go before the start (CU-DATA-ROOM-5); never cookies or a site's data.
+[ "$(df -Pk "$XDG_CACHE_HOME" | awk 'END { print $2 }')" -ge 1048576 ] || [ "$(du -sk "$XDG_CACHE_HOME/cog/WebKitCache" 2>/dev/null | awk '{ print $1 }')0" -le 491520 ] || rm -rf "$XDG_CACHE_HOME/cog/WebKitCache"
 rotation=$(( ${THIMSY_PANEL_ROTATION:-0} / 90 ))
 set -- cog --platform=drm \
 	--platform-params="renderer=gles,rotation=$rotation" \

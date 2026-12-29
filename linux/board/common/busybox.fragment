@@ -83,6 +83,9 @@ CONFIG_DESKTOP=y
 # D15swap (Toolbox > Virtual Memory, SESSION-SYS): the swap file ("df -P -k",
 # "fallocate -l", "mkswap", "swapon", "swapoff"; rm, chmod and mv as above).
 CONFIG_DF=y
+# and the browser's kept pages (cog-start: "du -sk"; CU-DATA-ROOM-5).
+CONFIG_DU=y
+CONFIG_AWK=y
 CONFIG_FALLOCATE=y
 CONFIG_MKSWAP=y
 CONFIG_SWAPON=y

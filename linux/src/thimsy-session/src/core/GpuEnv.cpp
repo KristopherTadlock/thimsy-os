@@ -59,5 +59,13 @@ bool gpuEnvFromJson(std::string_view text, std::vector<std::string>* env, std::s
     return true;
 }
 
+void addMesaCacheLimit(uint64_t storageBytes, std::vector<std::string>* env) {
+    const std::string name = std::string(kMesaCacheLimitKey) + "=";
+    for (const std::string& kv : *env) {
+        if (kv.compare(0, name.size(), name) == 0) return;
+    }
+    env->push_back(name + (storageBytes < kSmallStorage ? "16M" : "64M"));
+}
+
 }  // namespace session
 }  // namespace thimsy
