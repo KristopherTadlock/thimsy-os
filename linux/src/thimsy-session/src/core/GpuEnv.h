@@ -23,7 +23,7 @@ bool gpuEnvFromJson(std::string_view text, std::vector<std::string>* env, std::s
                     std::vector<std::string>* skipped = nullptr);
 
 // The most a shader cache of Mesa's may take (CU-DATA-ROOM-5): its own limit is 1 GB for each cache
-// folder, and /storage may have 256 MiB in all. 64 MB, or 16 MB when /storage (storageBytes, the whole
+// folder, and /storage may have 128 MiB in all. 64 MB, or 16 MB when /storage (storageBytes, the whole
 // file system; 0 when unknown) is under 1 GiB. An entry that is there already, the pack's, stays; a
 // definition's own value wins too (launch::mergeGameEnvironment).
 constexpr const char* kMesaCacheLimitKey = "MESA_SHADER_CACHE_MAX_SIZE";

@@ -204,6 +204,14 @@ TEST(NanoPhotoRules, TheCacheLetsGoOfOldThumbnailsNeverOfAPosterInUse) {
     EXPECT_EQ(nanophoto::picsToDrop({}, {}, 0), List{});
 }
 
+TEST(NanoPhotoRules, TheThumbnailsLeaveRoomOnASmallPartition) {
+    constexpr int64_t mb = 1024 * 1024;
+    EXPECT_EQ(nanophoto::thumbCacheLimit(100000ull * mb), 96 * mb);   // Android's /data
+    EXPECT_EQ(nanophoto::thumbCacheLimit(384ull * mb), 96 * mb);
+    EXPECT_EQ(nanophoto::thumbCacheLimit(128ull * mb), 32 * mb);
+    EXPECT_EQ(nanophoto::thumbCacheLimit(0), 96 * mb);
+}
+
 TEST(NanoPhotoRules, TextIsCutAtWholeCharacters) {
     const std::string s = "\xC3\xA9" "a\xE6\x97\xA5";   // é a 日
     EXPECT_EQ(nanophoto::rotateChars(s, 0), s);

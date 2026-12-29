@@ -7,7 +7,8 @@
 //   <drive>/Thimsy/PortMaster.img    mounted at /storage/ports
 //
 // because exFAT and FAT keep neither the links nor the execute bits ports need, and the data partition,
-// where /storage/ports is a plain folder otherwise, has 256 MB.
+// where /storage/ports is a plain folder otherwise, has 128 MiB. That is less than kFolderNeeds, so without a
+// card to put the image on PortMaster does not start (NoRoom), and the folder serves only what is in it already.
 //
 // How the image is laid out. exFAT allocates gigabytes at once (fallocate marks clusters, it writes
 // nothing), but it keeps one "valid length" for a file: the first write past it writes zeros over the

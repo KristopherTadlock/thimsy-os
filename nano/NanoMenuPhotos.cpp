@@ -51,6 +51,7 @@
 #include <utils/SystemClock.h>   // android::uptimeMillis() for touch-gesture timing
 #include <linux/input.h>          // BTN_* codes for the touch button hints
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <string.h>
 #include <strings.h>
 #include <algorithm>
@@ -369,7 +370,7 @@ static bool postersInUse(const std::string& videoLibrary, std::set<std::string>*
     return true;
 }
 
-// LRU-bound the cache dir to ~96 MB (oldest-mtime first). Runs on the scan thread. The posters of the video
+// LRU-bound the cache dir (nanophoto::thumbCacheLimit, oldest-mtime first). Runs on the scan thread. The posters of the video
 // library are neither counted nor deleted: only the rows drawn touch theirs, and the picture a player chose
 // with Change Icon is nowhere else.
 static void photoThumbCacheGc(const std::string& videoLibrary) {
@@ -385,7 +386,10 @@ static void photoThumbCacheGc(const std::string& videoLibrary) {
         pics.push_back({p, (int64_t)st.st_size, (int64_t)st.st_mtime});
     }
     closedir(d);
-    for (const auto& p : nanophoto::picsToDrop(std::move(pics), posters, 96LL * 1024 * 1024)) unlink(p.c_str());
+    struct statvfs fs;
+    const int64_t limit = nanophoto::thumbCacheLimit(
+            statvfs(kThumbCacheDir, &fs) == 0 ? (uint64_t)fs.f_blocks * fs.f_frsize : 0);
+    for (const auto& p : nanophoto::picsToDrop(std::move(pics), posters, limit)) unlink(p.c_str());
 }
 
 GLuint NanoMenu::photoDecodeTex(const std::string& path, int maxDim, int* outW, int* outH) {

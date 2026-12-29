@@ -67,8 +67,14 @@ struct FsOptions {
     int64_t spaceTtlMs = 30000;
     // The tests' own; unset, the client sleeps and asks the spool's partition.
     std::function<void(int64_t ms)> pause;
-    std::function<uint64_t()> spoolFree;   // bytes
+    std::function<uint64_t(uint64_t* total)> spoolFree;   // bytes, and the partition's size
 };
+
+// What the spool leaves free on the data partition, where settings and saves are, by its size: a
+// quarter, 128 MiB at most. The partition has 128 MiB (CU-ONE-COPY), so about 90 are the spool's.
+constexpr uint64_t spoolKeeps(uint64_t total) {
+    return total / 4 < (128ull << 20) ? total / 4 : 128ull << 20;
+}
 
 // Linux's renameat2 flags (FUSE passes them through).
 constexpr unsigned kRenameNoReplace = 1;
