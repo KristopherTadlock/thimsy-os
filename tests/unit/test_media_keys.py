@@ -80,6 +80,10 @@ class AFilmIsUp(unittest.TestCase):
         for start in ("void NanoMenu::vidAdoptOpen() {", "void NanoMenu::vidResumeConfirm() {"):
             self.assertIn("mVidStopped = false; mVidPlaying = true;", between(video, start, "\n}\n"))
 
+    def test_back_reaches_a_player_over_a_screen_of_the_esde_menu(self):
+        back = between(code("NanoMenuInput.cpp"), "if (!mSetupWizardActive && !playerUp && esdeMenuInContext())", "break; }")
+        self.assertIn("esdeMenuExitAll();", back)
+
 
 class AStationIsOpening(unittest.TestCase):
     """Play opens a stopped station again unless it is still opening (NanoMediaKeys.h playOpensAgain), so
