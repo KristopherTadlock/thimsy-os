@@ -122,6 +122,26 @@ TEST(TouchZones, ListOfOneEntrySwipesTheWayTheDragEnds) {
   z.down(400, 400, 0); z.move(400, 300, 100); z.move(400, 150, 200); z.move(400, 500, 400); z.up(900);
   EXPECT_EQ(swipes, 1); EXPECT_EQ(dir, 1);
 }
+// A button press during a fling (the menus call stopFling or cancel): not one more entry, and the next
+// touch is a tap again, not the touch that stops a fling.
+TEST(TouchZones, ButtonPressEndsTheFling) {
+  for (bool cancel : {false, true}) {
+    TouchZones z; int steps = 0, taps = 0;
+    z.beginFrame();
+    z.scroll({0, 0, 100, 400}, TouchZones::kUpDown, 50, [&](int d) { steps += d; return true; });
+    z.tap({0, 0, 100, 400}, [&] { taps++; });
+    z.endFrame();
+    z.down(50, 300, 0); z.move(50, 260, 10); z.move(50, 200, 20); z.up(30);
+    ASSERT_TRUE(z.flinging());
+    z.tick(16, 46);
+    const int atPress = steps;
+    if (cancel) z.cancel(); else z.stopFling();
+    for (int64_t t = 62; t < 1500; t += 16) EXPECT_FALSE(z.tick(16, t));
+    EXPECT_EQ(steps, atPress);
+    z.down(50, 100, 1600); z.up(1650);
+    EXPECT_EQ(taps, 1);
+  }
+}
 TEST(TouchRect, ClipAndGrow) {
   TouchRect r{10, 10, 10, 10};
   TouchRect c = r.clippedTo({15, 0, 100, 100}); EXPECT_FLOAT_EQ(c.x, 15); EXPECT_FLOAT_EQ(c.w, 5);

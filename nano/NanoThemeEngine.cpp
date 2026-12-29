@@ -6481,10 +6481,18 @@ void NanoMenu::esdeStepSystem(int dir) {
     mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f; mEsdeGridAnimDur = 0.0f; mEsdeGridTransFactor = 1.0f;
 }
 
+// A button press takes over from a fling: the monitor's zones and, beside it, the panel's own list. A
+// step a drag or fling takes itself (mEsdeTouchStepping) leaves its own fling alone.
+void NanoMenu::esdeStopFlings() {
+    if (mEsdeTouchStepping) return;
+    mTouch.stopFling();
+    mTouchPanel.stopFling();
+}
+
 // dx: system change (system view) / unused in gamelist; dy: row move. Kept simple and
 // self-contained; launching reuses the shared launchXmbGame() path.
 void NanoMenu::esdeNav(int dx, int dy) {
-    if (!mEsdeTouchStepping) mTouch.stopFling();   // a button press takes over from a fling
+    esdeStopFlings();
     if (mEsdeXsActive) return;                 // ignore navigation while a view transition plays
     esdeRebuildSysList();
     if (mEsdeSysList.empty()) return;
@@ -6545,6 +6553,7 @@ void NanoMenu::esdeNav(int dx, int dy) {
 }
 
 bool NanoMenu::esdeSelect() {
+    esdeStopFlings();                          // the list must not run on behind what this opens
     if (mEsdeXsActive) return true;            // ignore input while a view transition plays
     esdeRebuildSysList();
     if (mEsdeSysList.empty()) return true;
@@ -6573,6 +6582,7 @@ bool NanoMenu::esdeSelect() {
 }
 
 bool NanoMenu::esdeBack() {
+    esdeStopFlings();
     if (mEsdeXsActive) return true;            // ignore input while a view transition plays
     if (esdeSplit()) return false;             // dual screen: the platforms list is on the monitor all the while
     if (mEsdeInGamelist) { esdeBeginTransition(false); esdeSfx(3); return true; }
@@ -6679,6 +6689,7 @@ bool NanoMenu::esdeFocusedGame(int& sysIdx, int& gameIdx) {
 // star, favourite badge and favourite counts read. Switching off a favourite imported from ES-DE's
 // metadata is remembered in mEsdeUnfavorites.
 void NanoMenu::esdeToggleFavorite() {
+    esdeStopFlings();
     int s, g;
     if (!esdeFocusedGame(s, g)) return;
     esdeToggleFavoriteRom(std::string(mXmbSystems[s].roms[g]), s);   // a copy: the toggle re-sorts the list
@@ -6712,6 +6723,7 @@ void NanoMenu::esdeToggleFavoriteRom(const std::string& rom, int sysIdx) {
 
 // The gamelist's X VIEW MEDIA help prompt: the focused game's media viewer.
 void NanoMenu::esdeOpenGameInfo() {
+    esdeStopFlings();
     int s, g;
     if (esdeFocusedGame(s, g)) esdeViewerOpen(s, g);
 }
@@ -6719,6 +6731,7 @@ void NanoMenu::esdeOpenGameInfo() {
 // The gamelist's BACK OPTIONS help prompt (Select): the focused game's Game Options - its own
 // emulator, title, box art and scraping, as ES-DE's gamelist options menu edits them.
 bool NanoMenu::esdeOpenGameOptions() {
+    esdeStopFlings();
     int s, g;
     if (!esdeFocusedGame(s, g)) return false;
     openGameOptions(s, g);
@@ -6728,6 +6741,7 @@ bool NanoMenu::esdeOpenGameOptions() {
 // The gamelist's L/R SYSTEM help prompt (QuickSystemSelect=leftrightshoulders): the shoulders
 // switch to the previous or next system and stay in the gamelist, whatever its primary.
 void NanoMenu::esdeQuickSystemSelect(int dir) {
+    esdeStopFlings();
     if (!esdeGamelistFront()) return;
     esdeStepSystem(dir);
     esdeSfx(1);                                // quicksysselect
@@ -6736,6 +6750,7 @@ void NanoMenu::esdeQuickSystemSelect(int dir) {
 
 // The triggers jump to the first or last game, as in ES-DE's gamelists.
 void NanoMenu::esdeJumpToEdge(int dir) {
+    esdeStopFlings();
     if (!esdeGamelistFront()) return;
     const int n = (int)esdeSys(esdeFocused()).roms.size();
     if (n <= 0) return;
@@ -6746,6 +6761,7 @@ void NanoMenu::esdeJumpToEdge(int dir) {
 
 // The gamelist's thumbstick-click RANDOM help prompt: focus a random game, without launching it.
 void NanoMenu::esdeRandomGame() {
+    esdeStopFlings();
     if (!esdeGamelistFront()) return;
     const int n = (int)esdeSys(esdeFocused()).roms.size();
     if (n < 2) return;
