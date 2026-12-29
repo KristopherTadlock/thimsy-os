@@ -64,6 +64,9 @@ warns, and only 21.0 has no such check. One version for all devices is therefore
   at June 2025.
 - It is the same Android, so the best chance that people keep their games' data and settings. A
   console never goes back to an older Android without being erased.
+- The device support is there and fits. GammaOS's tree is LineageOS 21 plus a public set of 260 patches (186 of
+  them TrebleDroid's, collected by Andy Yan) plus GammaOS's own work. All but one, which is for an app we don't
+  ship, also apply to today's LineageOS 21.0 without a change (text only, not compiled).
 - It changes one thing at a time. If something breaks, it is the move and not a new Android.
 - Everything the move needs (sections 3 to 5) is the same for 23.2, which is the newest version that
   lets the Cube's kernel through. That becomes the second step once 21.0 runs.
@@ -82,7 +85,7 @@ hold a stand-in for a large file. Real changes are in 116 projects, and the grea
 TrebleDroid's, Andy Yan's, or simply an older LineageOS.
 
 The complete list, one row per feature with its files, how it is carried over, today's test and the test
-to add, is in five parts:
+to add, is in six parts:
 
 | Part | What is in it | Carried over: as is / reworked / ours / from its maker / LineageOS has it / dropped |
 |---|---|---|
@@ -91,7 +94,8 @@ to add, is in five parts:
 | [controllers-sound](lineage-base/controllers-sound.md) | gammapad, controller order, rumble, stick lights, equalizer, Bluetooth | 28 / 10 / 23 / 5 / 2 / 4 |
 | [storage-network](lineage-base/storage-network.md) | cards, file access, USB copying, shares, network bridge, access rules | 31 / 11 / 21 / 2 / 16 / 1 |
 | [image](lineage-base/image.md) | what the image holds: apps, emulators, start-up scripts, default settings | 29 / 6 / 32 / 9 / 3 / 8 |
-| Together | 429 features | 171 / 74 / 115 / 17 / 27 / 25 |
+| [plumbing](lineage-base/plumbing.md) | what lets one image start on many devices; the parts of the system no other list has | 22 / 4 / 0 / 0 / 17 / 3 |
+| Together | 475 rows (a few features are in two parts) | 193 / 78 / 115 / 17 / 44 / 28 |
 
 *As is* keeps GammaOS's Apache-2.0 code with credit. The sound equalizer, gammapad (the controller service),
 the app for shaders, the stick lights, the two-screen apps, network shares and Quick Resume's fast copies
@@ -129,7 +133,10 @@ GammaBrowser, its root scripts, unused helper programs, and most of `names`.
 8. Many tests read the text of our patch. They have to be pointed at the new form in the same step.
 9. Three things have to match in several places at once: the freezing of games (four places in Android), the
    group of the card's files (five), and the order in which the small Android starts its services.
-10. The Cube's text size (192 dpi) is set only by a script of the maker's part that GammaOS's
+10. Some device support is GammaOS's alone and in no public set: Bluetooth controllers on some chips
+   (`le_impl.h`), the dark screen while charging, vendor start-up triggers, the fixed name of the card, the
+   early picture and the shorter start. Without it everything compiles, and some devices fail.
+11. The Cube's text size (192 dpi) is set only by a script of the maker's part that GammaOS's
    `customization.sh` starts. Without it a fresh install looks different, and an update test does not show it.
 
 ## 3. Our patch by topic
@@ -184,9 +191,12 @@ Four layers, each pinned, none taken from GammaOS:
 |---|---|---|
 | LineageOS | `repo` with LineageOS's manifest, branch of the chosen version, only the newest commit of each project | `base/lineage.xml`: LineageOS's list with every project at a full commit id (`repo manifest -r`) |
 | Device support | TrebleDroid's `device_phh_treble`, `vendor_interfaces`, `treble_app`, `vendor_hardware_overlay` | `base/local.xml`, full commit ids |
-| Changes to Android for many devices | TrebleDroid's patch set in Andy Yan's `lineage_patches_unified` | copied into `base/patches/<maker>/<project>/`, authors and licence kept, with the commit they came from. Copied because they are finished work that may disappear |
+| Changes to Android for many devices | the 260 patches of Andy Yan's `lineage_patches_unified`, branch `lineage-21-td`, commit `b0d95291662e6707af8bcc24458d98f6a6aa33da` | copied into `base/patches/<maker>/<project>/`, authors and licence kept, with the commit they came from. Copied because they are finished work that may disappear |
 | Ours | `patches/thimsy/` | this repository |
 
+- The order is: LineageOS, the public patches, GammaOS's own changes that we keep, ours. GammaOS made its
+  changes on top of the public ones. Only four pieces of our patch touch a line of the public set.
+- The public list of sources can't be used as it is: it names branches, and two of them no longer exist.
 - `base/local.xml` also leaves out what we never build: Google's apps, Mac tools, other makers'
   device files. GammaOS's one repository needs about 120 GB on disk and 150 GB for the build; expect
   the same order of size.
@@ -293,6 +303,7 @@ to consoles that are erased for it; an update over a real installation comes in 
 | Our changes to windows, screens and start-up don't fit | moved last, one topic at a time; GammaOS's files stay readable next to LineageOS's |
 | People lose data at the update | tried on a copy of a real installation first; saves copied off by the installer |
 | LineageOS stops 21.0 | the topics and the monthly check are what a move to 23.2 needs as well |
+| GammaOS's own device support is overlooked, because it breaks only some chips | listed one by one in [plumbing](lineage-base/plumbing.md); each is a patch of its own with GammaOS's credit |
 | TrebleDroid's Android 14 work is finished and unmaintained | copied into our repository and kept by us; it changes files LineageOS 21 rarely touches |
 | The public test keys | known and unchanged by the move. Anyone can sign an app as part of the system with them; changing keys is a task of its own |
 | Time | the last full compile took 5 hours 44 minutes; C is large, and each group needs one or two of them |
