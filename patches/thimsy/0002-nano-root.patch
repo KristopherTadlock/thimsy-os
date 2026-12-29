@@ -31608,7 +31608,7 @@ index 00000000000..f5d6805b892
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..807ede34b6e
+index 00000000000..44ecb36a034
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 @@ -0,0 +1,1329 @@
@@ -32537,10 +32537,10 @@ index 00000000000..807ede34b6e
 +        case SLOT_AZAHAR: return "Azahar's folder (only when one has been chosen in Azahar)";
 +        case SLOT_HAKUX: return "hakuX's app folder, files/console";
 +        case SLOT_VITA3K: return "installed by Vita3K itself into its memory card folder (pref-path)";
-+        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system)";
++        case SLOT_SEEDLESSDS: return "SeedlessDS's system folder (Android: its app folder, files/SeedlessDS/system; Linux: emulator_config/seedlessds/system on the card, with no card /storage/.config/seedlessds/system)";
 +        case SLOT_MAME4DROID: return "Internal storage/Android/data/com.seleuco.mame4d2024/files/roms";
 +        case SLOT_HAKUX_C: return "hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive)";
-+        case SLOT_YABA2: return "YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: /storage/.config/yabasanshiro2/bios) and its BIOS setting";
++        case SLOT_YABA2: return "YabaSanshiro 2's BIOS folder (Android: its app folder, files/bios; Linux: emulator_config/yabasanshiro2/bios on the card, with no card /storage/.config/yabasanshiro2/bios) and its BIOS setting";
 +        case SLOT_JOEY64: return "Joey64's data folder, bios (Linux: emulator_config/joey64/bios on the card; on Android Joey64 asks for its 64DD IPL itself)";
 +        default: return "";
 +    }
@@ -33430,10 +33430,10 @@ index 00000000000..aeb9fabec1c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
 new file mode 100644
-index 00000000000..0ed71a6b011
+index 00000000000..0490bd8e8c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosUi.cpp
-@@ -0,0 +1,1354 @@
+@@ -0,0 +1,1357 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33473,6 +33473,7 @@ index 00000000000..0ed71a6b011
 +#include "NanoMenuPS3.h"
 +#include "NanoMenuShaders.h"
 +#include "NanoMenuStrings.h"
++#include "NanoPlatform.h"
 +#include "NanoSetupRules.h"   // when the moves can be cancelled
 +
 +#include <cutils/properties.h>
@@ -34548,7 +34549,9 @@ index 00000000000..0ed71a6b011
 +    const float hlX = fr.XC(180.0f), hlW = fr.XC(VW - 180.0f) - hlX;
 +    const bool touch = mRenderingPanel == 0 && !mSetupTransitioning;
 +    y += step * 0.4f;
-+    for (int i = 0; i < 2; i++) {
++    // Linux has the emulators' files on the card by themselves (CU-CARD-FILES): ES-DE's row alone.
++    const int rows = nanoplat::get().has(nanoplat::Cap::EmulatorFilesMove) ? 2 : 1;
++    for (int i = 0; i < rows; i++) {
 +        const float cy = y + step * 0.5f;   // the row's middle
 +        const bool sel = i == mSetupSdSel;
 +        const TouchRect rr{hlX, y, hlW, step};
@@ -35618,10 +35621,10 @@ index 00000000000..b8c271e0088
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..520194d82bf
+index 00000000000..b5375b6a538
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1608 @@
+@@ -0,0 +1,1610 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36883,7 +36886,9 @@ index 00000000000..520194d82bf
 +        forceStop("org.scummvm.scummvm");
 +        std::string ini;
 +        if (settingsForEdit(R + L.scummvmIni, false, &ini, R) && iniMainGet(ini, "extrapath").empty()
-+            && !appFileWrite(R + L.scummvmIni, iniMainSet(ini, "extrapath", shown(scummExtra)), env.run, R))
++            // Linux: the folder by its fixed name, a link when it is on the card: another card has another path.
++            && !appFileWrite(R + L.scummvmIni, iniMainSet(ini, "extrapath", L.packagesList.empty() ? L.scummvmExtraDefault : shown(scummExtra)),
++                             env.run, R))
 +            ALOGW("bios: ScummVM's extra path could not be written");
 +    }
 +
