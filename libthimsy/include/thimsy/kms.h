@@ -157,6 +157,12 @@ bool dropMaster(int fd, const IoctlFn& io, std::string* err);
 // no rotation to set: true with none. False with *err when a plane stays turned.
 bool uprightPlanes(int fd, const IoctlFn& io, std::vector<uint32_t>* planes, std::string* err);
 
+// Every overlay plane that still shows something is turned off. A framebuffer that was given up
+// (DRM_IOCTL_MODE_CLOSEFB) stays on its plane when its program ends, and would lie over the next one's
+// picture (CU-ARCD-19); a primary's goes at the next mode set. The caller is the card's master and nothing
+// draws. *planes: the ids turned off. False with *err when one stays on.
+bool overlayPlanesOff(int fd, const IoctlFn& io, std::vector<uint32_t>* planes, std::string* err);
+
 // DRM_IOCTL_MODE_CREATE_LEASE: a new descriptor (close-on-exec, read-write) holding objects, and the
 // lessee's id in *lessee. -1 with *err when refused (not master, an object already leased, a set
 // the kernel will not take).

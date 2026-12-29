@@ -5,9 +5,13 @@
 The file sits with the ports in ROCKNIX's place (docs/linux/research/
 portmaster.md section 4) for Nano's ports playlist, which reads it before
 ES-DE's gamelists/ports/gamelist.xml (PlatformSystem::gamelist; ES-DE's
-entry wins for a game both list). Nano does not show its covers yet: they
-come from its own scrape store. Paths stay relative (./<Name>.sh, covers relative to the ports
-folder) so the list follows the card. Existing entries keep unknown tags
+entry wins for a game both list). Nano shows each port's own picture, found
+by its <image> here (nano/NanoPlatformArt.h): the cover in the folder it is
+in, else the picture itself, else the screenshot. So a port whose
+gameinfo.xml names no picture, or one that is not there, gets the cover or
+the screenshot its folder has. No picture is copied or changed. Paths stay
+relative (./<Name>.sh, covers relative to the ports folder) so the list
+follows the card. Existing entries keep unknown tags
 and the user's edits (favourites, play counts): only the fields
 gameinfo.xml owns are refreshed, and a field it gives empty is cleared.
 Entries whose script is gone are kept, as the user's own. A malformed
@@ -210,6 +214,26 @@ def _inside(candidate: Path, ports: Path) -> bool:
     return True
 
 
+def picture_there(image, ports: Path) -> bool:
+    """Whether a list's image is a file in the ports folder."""
+    path = ports / (image or "")
+    return bool(image) and os.path.isfile(path) and _inside(path, ports)
+
+
+def folder_picture(info: Path, ports: Path):
+    """The cover, else the screenshot, in a gameinfo.xml's own folder, as the
+    list spells it, or None. Not for one beside its script: the ports folder
+    is no port's own."""
+    if info.parent == ports:
+        return None
+    for name in ("cover", "screenshot"):
+        for ext in (".png", ".jpg", ".jpeg"):
+            image = f"./{info.parent.name}/{name}{ext}"
+            if picture_there(image, ports) and not NOT_XML.search(image):
+                return image
+    return None
+
+
 def fields_from(info: Path, script: Path, ports: Path):
     """The fields gameinfo.xml owns: a value, or None for one it gives
     empty (cleared). A field it does not mention is not in the dict, so
@@ -341,6 +365,18 @@ def merge(ports: Path) -> int:
             if path.text != rel:
                 path.text = rel
                 changed = True
+        # No picture, or one that is not there: the port's own, if it has one.
+        # The one the list has already, where gameinfo.xml names none, is the
+        # player's: it stays while its file is there, in the ports folder or not.
+        if info is not None:
+            old = child(game, "image")
+            listed = (old.text or "").strip() if old is not None else ""
+            there = picture_there(fields["image"], ports) \
+                if "image" in fields \
+                else bool(listed) and os.path.isfile(ports / listed)
+            own = None if there else folder_picture(info, ports)
+            if own:
+                fields["image"] = own
         # A field gameinfo.xml owns once, however many times an old entry
         # repeats it: the first stays, the rest are stale copies.
         for field in FIELDS:

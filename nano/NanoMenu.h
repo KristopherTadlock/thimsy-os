@@ -86,6 +86,8 @@
 #include "NanoOverlayRaise.h" // the menu built ahead behind a running app (overlayraise::Ahead)
 #include "NanoConfirm.h"     // the No / Yes behind Close Game / Close App
 #include "NanoAppIcons.h"    // which file an app's icon is (CU-APP-ICONS)
+#include "NanoAppOrder.h"    // pinned apps first in the ES-DE home's Applications
+#include "NanoPlatformArt.h" // the pictures PortMaster's ports bring with them
 #include "NanoHelpRow.h"     // which prompts a row of button hints shows, and how it fits (CU-HELP-ROW)
 #include "NanoDebugGate.h"   // USB / Wireless Debugging's credential gate and copy notice (parity-14)
 #include "NanoFocus.h"       // who has focus when the overlay is raised
@@ -551,10 +553,26 @@ private:
     std::set<std::string> mPlatformSystemsAdded;
     // W40-D10: each platform system's own gamelist.xml (PlatformSystem::gamelist), by its folder name
     // in lower case, read before ES-DE's, whose entries win, for the system of that folder
-    // (esdeEnsureGamelistLoaded).
+    // (esdeEnsureGamelistLoaded), and the picture of its games that have none (PlatformSystem::icon).
     // Empty on Android: the firmware has no platform systems.
-    std::unordered_map<std::string, std::string> mPlatformGamelists;
-    std::string platformGamelistFor(int sysIdx) const;
+    struct PlatformGames { std::string gamelist, icon; };
+    std::unordered_map<std::string, PlatformGames> mPlatformGames;
+    PlatformGames platformGamesFor(int sysIdx) const;   // empty for any other system
+    std::string platformGamelistFor(int sysIdx) const { return platformGamesFor(sysIdx).gamelist; }
+    // The pictures the platform's games bring with them, in their own folders (PortMaster's ports), by the
+    // game's path: found by the ROM scan, on its thread, and taken over with its results. scrapeEntryFor
+    // hands the cover out where Nano has none of its own. Nano reads these files and never writes, moves or
+    // deletes one: they are in no entry of mScrapeIndex. Empty on Android.
+    struct PlatformArt {
+        platformart::Art own;
+        std::string icon;   // shown for a game without a picture
+        bool operator==(const PlatformArt& o) const { return own == o.own && icon == o.icon; }
+    };
+    using PlatformArtMap = std::unordered_map<std::string, PlatformArt>;
+    PlatformArtMap mPlatformArt;
+    static PlatformArtMap platformArtFind(const PlatformGames& from, const std::vector<std::string>& roms);   // the scan's thread
+    void platformArtAdopt(int sysIdx, PlatformArtMap found);
+    const PlatformArt* platformArtOf(const std::string& romPath) const;   // null for a game of any other system
     void systemsWithoutEmuOff();   // OA-55 Q15: seeded systems with no image default here, disabled here
     void seededSystemsTakeImageDefaults();   // parity-02: seeded systems take the image defaults' launch fields
     bool saveSystemsConfig(bool quiet = false);   // false: not saved; quiet: without saying so
@@ -1287,8 +1305,11 @@ private:
     // Pinned apps: a Game-home shortcut list of user-chosen apps. Package-keyed, stored in the
     // same ~91-char-safe indexed sysprop list infra as primary_pkgs (persist.gammaos.nano.pinned_pkgs).
     bool isAppPinned(const std::string& pkg);         // package is in persist.gammaos.nano.pinned_pkgs
-    void toggleAppPin(const std::string& pkg);        // add/remove the package, then rebuild the home cats
+    void toggleAppPin(const std::string& pkg);        // add/remove the package, then rebuild the lists that show it
     void toggleAppPinFocused();                       // Y shortcut: pin/unpin the focused PS3_APP row (all themes)
+    bool onEsdeHome() const { return mEsdeTheme || mEsdeSettingsMinima; }   // its settings screens may be Minima's
+    // The ES-DE home has no Pinned Apps list: its Applications lists show the pinned apps first.
+    apporder::Order esdeAppOrder() const;             // of mAppEntries; reads the pinned list, so never per frame
     // Dual-SCREEN detect prompt: system_server publishes sys.gammaos.nano.dualscreen_detected when
     // an app is seen spanning both physical panels. On the home we offer to enable "Run on primary
     // screen" for it; "Don't ask again" adds it to persist.gammaos.nano.dualscreen_dismissed.
@@ -1645,6 +1666,8 @@ private:
     std::string mSwitchRefusedOld;   // the app under the overlay; written before mSwitchRefused, read after
     bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
     bool mGoHomePending = false;         // a go_home request is not answered yet
+    bool mGoHomeAckDue = false;          // done, and answered at the next poll (overlayGoHomeStep)
+    bool mRaiseGoingHome = false;        // this raise is the way home: no Quick Menu on it (CU-ARCD-17)
     std::string mGoHomeSeq;              // its number, which home_ack answers
     std::atomic<uint32_t> mLaunchGen{0};     // review50: overlayLaunchCommand's launches; only the newest one's worker clears shared signals
     std::atomic<uint32_t> mGoHomeCount{0};   // go_home requests seen (review50: a launch worker started before one starts nothing)
@@ -2247,6 +2270,7 @@ private:
         bool  flatOwnTint = false;
         int kind = 0;
         int a = 0, b = 0;
+        bool pinned = false;    // a pinned app in the ES-DE home's Applications: its row has a push-pin
         // Multi-select / toggle rows (Slide Up/Down actions, Passthrough Blacklist,
         // Devices to Capture, App permissions) draw a real checkbox glyph at the left
         // of the row instead of a "[Selected]"/"[Blocked]" text suffix or a right-side
@@ -2749,6 +2773,12 @@ private:
     void esdeMenuSelect();
     void esdeMenuBack();
     void esdeMenuToggleAndroidGame();   // Y in Applications
+    void esdeMenuTogglePin();           // X in Applications (the left button)
+    // The menu's Applications page: its rows are mEsdeAppOrder's, not mAppEntries'.
+    apporder::Order mEsdeAppOrder;
+    const AppEntry* esdeMenuApp(int row) const;
+    std::string esdeMenuAppPkg(int row) const;
+    void esdeMenuSortApps(const std::string& keep);
     void esdeMenuApplyOption(const char* prop, const std::string& value);
     // From the ES-DE start menu's "Nano Settings" row: close the ES-DE menu and open a chooser that
     // reaches the Quick Menu and the full Settings tree (the menus the XMB/DSi/Minima carousels expose
@@ -4367,6 +4397,7 @@ private:
     void buildSlideEventSubmenu(Ps3Level& out);           // Slide Behaviour: trigger event/code single-select
     void buildDefaultBrowserSubmenu(Ps3Level& out);       // "Default Browser" single-select picker
     void buildBootToSubmenu(Ps3Level& out);               // "Startup Menu" picker: Default / a category / a game system
+    void ps3HomeLanding();                                // a fresh home's place: the startup target, else Game's first row
     bool applyBootToTarget();                             // navigate to the saved startup target on a fresh build; true if it did
     void buildBlacklistSubmenu(Ps3Level& out);            // passthrough-blacklist button multi-select
     void buildSlideActionSubmenu(Ps3Level& out, bool up); // Slide Behaviour: multi-select of slide-down/up actions
@@ -5254,11 +5285,14 @@ private:
     const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
     const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
     // PICO-8 carts (*.p8.png) are their own cover: the cartridge image is the artwork. scrapeEntryFor
-    // hands out a copy of the manifest entry with the cart as the cover unless the user picked one.
+    // hands out a copy of the manifest entry with the cart as the cover unless the user picked one. A
+    // platform's game (mPlatformArt) has its own picture the same way, while the manifest has no cover.
     static bool isPico8Cart(const std::string& path);
     // The cart's own label is its cover (shown even with Boxart off, like the DS banner icon),
     // unless the user picked a cover by hand.
     bool romUsesCartArt(const std::string& romPath);
+    // Reset Boxart has a cover to take away: one scraped or picked in Nano, not the game's own picture.
+    bool romBoxartResettable(const std::string& romPath);
     static constexpr int kCartLabelPx = 128;     // a cart's label is 128x128 PICO-8 pixels
     // Side of a cart label drawn to stand in for something `target` device px wide, kept to an
     // integer multiple (or an integer fraction) of the label and no larger than maxSide.
@@ -5772,6 +5806,7 @@ private:
     void saStopArtWorker();
     void saArtThreadFunc();
     void saRequestArt(const std::string& path, int maxDim, int target, const std::string& key);
+    bool saArtPending(int target, const std::string& path);   // asked for and not uploaded yet
     void saDrainArt();                           // render thread: upload + route results
     // persistence + lazy load
     bool loadMusicConfig();
@@ -7307,6 +7342,7 @@ private:
         uint32_t scanInputsGen = 0;  // the system's scanInputsGen when the scan read it
         std::string id;              // the system scanned (a delete or reorder moves systems)
         bool wholeList = false;      // the games are ScummVM's own list, read whole (syncScummvmList)
+        PlatformArtMap platformArt;  // the pictures of a platform system's games (platformArtFind)
     };
     std::mutex mBgScanMutex;
     std::vector<BgScanResult> mBgScanResults; // one per system, guarded by mutex
@@ -7315,7 +7351,9 @@ private:
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
     LibraryRead mLibraryRead;                 // whether "no games" can be said yet (NanoLibraryRead.h)
     int64_t mBgScanLastMs = 0;                // when the last scan's results were taken (elapsedRealtime), 0 = none yet
-    void bgScanThreadFunc(std::vector<XmbSystem> systems, const std::function<bool()>& quit);   // the thread entry point, on copies of the systems
+    // The thread entry point, on copies of the systems and of each one's platformGamesFor.
+    void bgScanThreadFunc(std::vector<XmbSystem> systems, const std::vector<PlatformGames>& platform,
+                          const std::function<bool()>& quit);
 
     // Settings column. Pinned as the leftmost XMB column at sentinel index -2.
     // Order: -2 Settings | -1 Recently Played | 0..N-1 Systems.

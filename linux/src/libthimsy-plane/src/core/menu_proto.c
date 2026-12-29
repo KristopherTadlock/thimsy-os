@@ -129,6 +129,8 @@ int tp_proto_parse(const char* line, size_t len, tp_msg* m) {
         m->kind = TP_MSG_HIDE;
     } else if (word_is(&ws, 0, "pause") && ws.count == 2 && (word_is(&ws, 1, "on") || word_is(&ws, 1, "off"))) {
         m->kind = word_is(&ws, 1, "on") ? TP_MSG_PAUSE_ON : TP_MSG_PAUSE_OFF;
+    } else if (word_is(&ws, 0, "keep") && ws.count == 2 && (word_is(&ws, 1, "on") || word_is(&ws, 1, "off"))) {
+        m->kind = word_is(&ws, 1, "on") ? TP_MSG_KEEP_ON : TP_MSG_KEEP_OFF;
     } else if (word_is(&ws, 0, "heartbeat") && ws.count == 1) {
         m->kind = TP_MSG_HEARTBEAT;
     } else if (word_is(&ws, 0, "sample")) {

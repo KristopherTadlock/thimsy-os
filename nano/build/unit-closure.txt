@@ -128,6 +128,8 @@ NanoEqUpdate_test	-	-
 NanoEsdeArt_test	-	-
 NanoMenuBackdrop_test	-	-
 NanoEsdeFiles_test	-	-
+NanoAppOrder_test	-	-
+NanoEsdeMenuInk_test	-	-
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoFileExplorerRules_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
@@ -147,6 +149,7 @@ NanoPosterCache_test	-	-
 menu_a_clock_test	-	-
 menu_a_remap_test	-	-
 menu_a_sys_test	-	-
+NanoMenuAccent_test	-	-
 NanoMenuSounds_test	-	-
 NanoRelaxed_test	-	-
 NanoSvg_test	-	-
@@ -159,6 +162,7 @@ NanoOskText_test	-	-
 OverlayLayer_test	-	-
 NanoPadTransform_test	NanoJson.cpp	-
 NanoPhotoRules_test	NanoJson.cpp	-
+NanoPlatformArt_test	-	-
 NanoPreviewRules_test	-	-
 menu_rows_caps_test	-	-
 NanoSetupTzLookup_test	-	-

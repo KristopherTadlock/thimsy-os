@@ -836,6 +836,7 @@
     "lib:freetype:ft2build.h",
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAppIcons.h",
+    "nano:NanoAppOrder.h",
     "nano:NanoArchive.h",
     "nano:NanoAudio.h",
     "nano:NanoAviDemux.h",
@@ -875,6 +876,7 @@
     "nano:NanoOverlayGate.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPlatformArt.h",
     "nano:NanoPosterCache.h",
     "nano:NanoPrompt.h",
     "nano:NanoRelaxed.h",
@@ -1026,6 +1028,7 @@
    "includes": [
     "lib:gles:GLES2/gl2.h",
     "nano:NanoArchive.h",
+    "nano:NanoEsdeMenuInk.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoEsdeThemeDownload.h",
     "nano:NanoI18n.h",
@@ -1496,6 +1499,7 @@
     "nano:NanoLaunchCommit.h",
     "nano:NanoListMove.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuAccent.h",
     "nano:NanoMenuDrm.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuPS3Bg.h",
@@ -1601,6 +1605,7 @@
     "nano:NanoAbxy.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
+    "nano:NanoMenuAccent.h",
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuShaders.h",
     "nano:NanoOverlayPause.h",
@@ -1736,6 +1741,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoMenuUtils.h",
     "nano:NanoSearchMatch.h",
+    "nano:platform/seams/OverlayLayer.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/SystemClock.h"
    ]
@@ -3987,6 +3993,7 @@
   },
   "platform/linux/GamePause.h": {
    "includes": [
+    "libthimsy:thimsy/padd_protocol.h",
     "nano:NanoPlatform.h"
    ]
   },
@@ -4544,6 +4551,7 @@
   "platform/linux/display/Display.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
+    "lib:libdrm:drm_fourcc.h",
     "lib:libdrm:drm_mode.h",
     "libthimsy:thimsy/atomic_file.h",
     "libthimsy:thimsy/json.h",
@@ -5047,6 +5055,7 @@
   "platform/linux/tests/display_test.cpp": {
    "includes": [
     "lib:libdrm:drm.h",
+    "lib:libdrm:drm_fourcc.h",
     "lib:libdrm:drm_mode.h",
     "missing:compat_test_util.h",
     "missing:display/Display.h",
@@ -5272,6 +5281,7 @@
   "platform/linux/tests/overlay_launch_test.cpp": {
    "includes": [
     "missing:ControlKeys.h",
+    "missing:GamePause.h",
     "missing:Launcher.h",
     "missing:ShellGate.h",
     "missing:compat_test_util.h",
@@ -6425,6 +6435,13 @@
     "nano:NanoLaunch.h"
    ]
   },
+  "test/unit/NanoAppOrder_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAppOrder.h",
+    "nano:NanoListMove.h"
+   ]
+  },
   "test/unit/NanoAppRefresh_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -6751,6 +6768,12 @@
     "nano:test/unit/nano_test_util.h"
    ]
   },
+  "test/unit/NanoEsdeMenuInk_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoEsdeMenuInk.h"
+   ]
+  },
   "test/unit/NanoEsdeSystemArt_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7018,6 +7041,12 @@
     "nano:NanoMediaKeys.h"
    ]
   },
+  "test/unit/NanoMenuAccent_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoMenuAccent.h"
+   ]
+  },
   "test/unit/NanoMenuBackdrop_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7211,6 +7240,14 @@
    "includes": [
     "gtest:gtest/gtest.h",
     "nano:NanoPhotoRules.h"
+   ]
+  },
+  "test/unit/NanoPlatformArt_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoAtomicFile.h",
+    "nano:NanoPlatformArt.h",
+    "nano:test/unit/nano_test_util.h"
    ]
   },
   "test/unit/NanoPosterCache_test.cpp": {
@@ -10800,6 +10837,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoAppOrder_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoAppRefresh_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11089,6 +11132,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoEsdeMenuInk_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoEsdeSystemArt_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11347,6 +11396,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoMenuAccent_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoMenuBackdrop_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11526,6 +11581,12 @@
    "needs": {}
   },
   "test/unit/NanoPhotoRules_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoPlatformArt_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

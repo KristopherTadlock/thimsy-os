@@ -178,7 +178,9 @@ notes):
   folders like any other. The ini is ScummVM's: Nano reads it and never writes it.
 - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata
   for a ROM, resolved by path with storage-alias normalization. Art decode is async and
-  the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices.
+  the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices. A PortMaster
+  port (Linux) with no scraped or picked cover has the picture from its own folder here
+  (`mPlatformArt`, found by the ROM scan with `NanoPlatformArt.h`; read, never written).
 
 The activate/drill verbs (`ps3XmbSelect/Back/Left/Right/Up/Down`) are the single source
 of truth for mutating this model. Themes never reimplement them; DSi/Minima nav wrappers

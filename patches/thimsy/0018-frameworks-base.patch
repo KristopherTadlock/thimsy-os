@@ -15467,9 +15467,6 @@ index 0d7e69d0a6b..081294be8ae 100644
 +
 +    // Raises Nano as the launcher and asks it to close what it has open (a new go_home number).
 +    private long nanoBackHoldRaise() {
-+        if (!nanoRaiseOverlayHome()) {
-+            android.os.SystemProperties.set("sys.gammaos.nano.restart", "1");
-+        }
 +        // Above every number the properties still hold: they outlive a system_server restart, which
 +        // resets the counter, and a stale home_ack must never answer a new request.
 +        long top = mNanoBackHoldSeq;
@@ -15480,7 +15477,10 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        }
 +        final long seq = top + 1;
 +        mNanoBackHoldSeq = seq;
-+        android.os.SystemProperties.set("sys.gammaos.nano.go_home", Long.toString(seq));
++        android.os.SystemProperties.set("sys.gammaos.nano.go_home", Long.toString(seq));   // before the raise reads it
++        if (!nanoRaiseOverlayHome()) {
++            android.os.SystemProperties.set("sys.gammaos.nano.restart", "1");
++        }
 +        return seq;
 +    }
 +

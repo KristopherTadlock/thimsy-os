@@ -79,13 +79,16 @@ Closed closeForSwitch(std::string* why) {
     const std::string path = nanolinux::gamepause::stagePath("");
     std::string reply;
     bool late = false;   // sent, and not answered in time: the stage still reads it when it gets to it
+    nanolinux::gamepause::keepPicture(false);
     if (!nanolinux::gamepause::requestStageVerb(path, "close keep", kStageAnswerMs, &reply, &late) && !late) {
         if (why) *why = "no stage";
         ALOGW("overlay launch: close keep not sent to %s", path.c_str());
+        nanolinux::gamepause::keepPicture(true);
         return Closed::Refused;   // nothing was sent to the game: it stays held (the gate closed)
     }
     if (reply.compare(0, 5, "error") == 0) {
         if (why) *why = reply.size() > 6 ? reply.substr(6) : reply;
+        nanolinux::gamepause::keepPicture(true);
         return Closed::Refused;
     }
     // The stage took it and has written QUIT (RetroArch) or sent SIGTERM: a game held for the menu is
@@ -111,6 +114,7 @@ Closed closeForSwitch(std::string* why) {
                 if (status.find("state=running") != std::string::npos &&
                     status.find(" ladder=idle") != std::string::npos) {
                     if (why) *why = "the stage did not take the close";
+                    nanolinux::gamepause::keepPicture(true);
                     return Closed::Refused;   // no close is under way: the game stays held
                 }
                 late = false;
@@ -143,6 +147,7 @@ bool start(const std::string& /*pkg*/, const std::string& /*amCmd*/, std::string
         // stage cannot freeze it; either way the session starts the next one, and the stage ends this
         // process, so the switch's guard is let go here and not by the caller's wait.
         property_set("sys.gammaos.nano.killing", "0");
+        nanolinux::gamepause::keepPicture(false);
         if (!nanoplat::get().pause->park()) {
             ALOGW("overlay launch: the kept app could not be parked: it is closed");
             nanolinux::gamepause::sendStageVerb(nanolinux::gamepause::stagePath(""), "close");

@@ -38,6 +38,7 @@
 #include <cutils/properties.h>
 
 #include "ControlKeys.h"
+#include "GamePause.h"
 #include "Launcher.h"
 #include "NanoLaunchCommit.h"
 #include "NanoPlatform.h"
@@ -260,10 +261,12 @@ class OverlayLaunchTest : public compat_test::StoreTest {
         }
         gLauncher->switchOk = true;
         gLauncher->nextDefinition = "ppsspp";
+        nanolinux::gamepause::setKeepPicture([](bool keep) { note(keep ? "keep on" : "keep off"); });
         path_ = dir_ / "stage.sock";
         setenv("THIMSY_STAGE_SOCK", path_.c_str(), 1);
     }
     void TearDown() override {
+        nanolinux::gamepause::setKeepPicture(nullptr);
         unsetenv("THIMSY_STAGE_SOCK");
         compat_test::StoreTest::TearDown();
     }
@@ -303,6 +306,8 @@ TEST_F(OverlayLaunchTest, CloseKeepThenTheGateOpensThenGoneOnBetween) {
     ASSERT_GE(keep, 0);
     ASSERT_GE(stopping, 0);
     ASSERT_GE(status, 0);
+    EXPECT_EQ(log.front(), "keep off");   // the next game comes, not the home
+    EXPECT_EQ(indexIn(log, "keep on"), -1);
     EXPECT_LT(keep, stopping);
     EXPECT_LT(stopping, status);
     EXPECT_EQ(indexIn(log, "resume"), -1);
@@ -317,6 +322,7 @@ TEST_F(OverlayLaunchTest, CloseKeepRefusedOnErrorLeavesTheGameHeld) {
     EXPECT_EQ(why, "no game");
     // Nothing was sent to the game: the gate stays closed, the menu takes its hold again.
     EXPECT_EQ(indexIn(logged(), "stopping"), -1);
+    EXPECT_EQ(logged().back(), "keep on");   // the way home is as before
     EXPECT_EQ(stage.verbs(), (std::vector<std::string>{"close keep"}));
 }
 
@@ -324,6 +330,7 @@ TEST_F(OverlayLaunchTest, CloseKeepRefusedWithNoStage) {
     std::string why;
     EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Refused);
     EXPECT_EQ(why, "no stage");
+    EXPECT_EQ(logged().back(), "keep on");
     EXPECT_EQ(indexIn(logged(), "stopping"), -1);
 }
 
@@ -368,6 +375,7 @@ TEST_F(OverlayLaunchTest, ACloseKeepRefusedLateLeavesTheGameHeld) {
     std::string why;
     EXPECT_EQ(nanoseam::overlaylaunch::closeForSwitch(&why), Closed::Refused);
     EXPECT_EQ(why, "the stage did not take the close");
+    EXPECT_EQ(logged().back(), "keep on");
     EXPECT_EQ(indexIn(logged(), "stopping"), -1);
     EXPECT_EQ(indexIn(logged(), "stage close"), -1);
 }
@@ -413,7 +421,7 @@ TEST_F(OverlayLaunchTest, AKeptAppIsParkedOnceTheSessionHasTheNextLaunch) {
     property_set("sys.gammaos.nano.killing", "1");
     std::string why;
     ASSERT_TRUE(nanoseam::overlaylaunch::start("com.retroarch.aarch64", "am start", &why, true)) << why;
-    EXPECT_EQ(logged(), (std::vector<std::string>{"switch over a park", "park"}));
+    EXPECT_EQ(logged(), (std::vector<std::string>{"switch over a park", "keep off", "park"}));
     EXPECT_FALSE(property_get_bool("sys.gammaos.nano.killing", 0));
     EXPECT_FALSE(nanoseam::overlaylaunch::startedInFront("com.retroarch.aarch64", ""));
 

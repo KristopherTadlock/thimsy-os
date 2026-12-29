@@ -985,6 +985,61 @@ TEST_F(PlaneTest, ANewConnectionIsToldTheGateAndTheMenu) {
     EXPECT_FALSE(p->present());
 }
 
+// CU-ARCD-19: the launcher's picture stays when the game ends; a menu over the game never does.
+TEST_F(PlaneTest, OnlyTheLaunchersPictureIsKept) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook hook(sock);
+    ASSERT_TRUE(hook.ok());
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected(); }));
+    ASSERT_TRUE(p->sendVerb("show"));
+    EXPECT_EQ(hook.next(), "show\n");
+    p->setOpaque(true);                       // the Quick Menu became the launcher
+    EXPECT_EQ(hook.next(), "keep on\n");
+    p->setOpaque(true);
+    p->setOpaque(false);
+    EXPECT_EQ(hook.next(), "keep off\n");    // said once, and taken back
+    ASSERT_TRUE(p->sendVerb("hide"));
+    EXPECT_EQ(hook.next(), "hide\n");
+    p->setOpaque(true);                       // before the raise: with its show
+    EXPECT_EQ(hook.next(150), "");
+    ASSERT_TRUE(p->sendVerb("show"));
+    p->setActivity(true, false);
+    EXPECT_EQ(hook.next(), "show\n");
+    EXPECT_EQ(hook.next(), "keep on\n");
+    ASSERT_TRUE(p->sendVerb("hide"));         // the hook forgets it, so the next raise says it again
+    EXPECT_EQ(hook.next(), "hide\n");
+    ASSERT_TRUE(p->sendVerb("show"));
+    EXPECT_EQ(hook.next(), "show\n");
+    EXPECT_EQ(hook.next(), "keep on\n");
+}
+
+TEST_F(PlaneTest, ASwitchKeepsNoPicture) {
+    std::unique_ptr<PlaneLayer> p = started();
+    FakeHook first(sock);
+    ASSERT_TRUE(first.ok());
+    ASSERT_TRUE(compat_test::eventually([&] { return p->connected(); }));
+    p->setOpaque(true);
+    ASSERT_TRUE(p->sendVerb("show"));
+    EXPECT_EQ(first.next(), "show\n");
+    EXPECT_EQ(first.next(), "keep on\n");
+    FakeHook again(sock);                     // the game's process that attached last
+    ASSERT_TRUE(again.ok());
+    EXPECT_EQ(again.next(), "show\n");
+    EXPECT_EQ(again.next(), "keep on\n");
+    p->keepPicture(false);
+    EXPECT_EQ(again.next(), "keep off\n");
+    FakeHook next(sock);                      // the next game's, with the launcher still up
+    ASSERT_TRUE(next.ok());
+    EXPECT_EQ(next.next(), "show\n");
+    EXPECT_EQ(next.next(150), "");
+    p->keepPicture(true);                     // the switch was refused
+    EXPECT_EQ(next.next(), "keep on\n");
+    ASSERT_TRUE(p->sendVerb("hide"));
+    EXPECT_EQ(next.next(), "hide\n");
+    p->keepPicture(true);
+    EXPECT_EQ(next.next(150), "");            // nothing is up
+}
+
 TEST_F(PlaneTest, ADifferentSizeLaysOutAgainOnlyWhileHidden) {
     std::unique_ptr<PlaneLayer> p = started();
     EXPECT_EQ(p->carriedSize().w, 0);

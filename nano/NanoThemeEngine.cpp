@@ -2220,6 +2220,14 @@ std::string NanoMenu::esdeGameMediaPath(const std::string& romPath, const std::s
                 if (!found.empty()) break;
             }
             if (found.empty()) found = unopenable;
+            // A PortMaster port's own screenshot, unless the list has a type before it that the port's
+            // cover or Nano's fan art stands in for (both come through scrapeEntryFor: esdeGameMediaTex).
+            if (found.empty() && tok == "screenshot")
+                if (const PlatformArt* art = platformArtOf(romPath)) {
+                    const ScrapeEntry* have = scrapeEntryFor(romPath);
+                    if (!nanoscraper::standsInBefore(tok, imageType, have && !have->box.empty(), have && !have->fan.empty()))
+                        found = art->own.screenshot;
+                }
         }
         if (comma == std::string::npos) break;
         start = comma + 1;
@@ -2608,14 +2616,47 @@ NanoMenu::EsdeGamelistInput NanoMenu::esdeGamelistInput(int sysIdx, const std::s
     return in;
 }
 
-// The platform's own gamelist.xml for the system's folder (W40-D10, NanoMenu::platformSystemsAdd),
-// or "" (always on Android).
-std::string NanoMenu::platformGamelistFor(int sysIdx) const {
-    if (mPlatformGamelists.empty() || sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return std::string();
+// What the platform has for the system's folder (W40-D10, NanoMenu::platformSystemsAdd): its own
+// gamelist.xml and its games' picture, both "" for a system it has nothing for (always on Android).
+NanoMenu::PlatformGames NanoMenu::platformGamesFor(int sysIdx) const {
+    if (mPlatformGames.empty() || sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return {};
     std::string key = mXmbSystems[sysIdx].romDir;
     for (char& c : key) c = (char)tolower((unsigned char)c);
-    auto it = mPlatformGamelists.find(key);
-    return it == mPlatformGamelists.end() ? std::string() : it->second;
+    auto it = mPlatformGames.find(key);
+    return it == mPlatformGames.end() ? PlatformGames{} : it->second;
+}
+
+// The picture of each game that is below the gamelist's folder (NanoPlatformArt.h), on the ROM scan's
+// thread. Every such game has an entry, so one whose picture went is known too. A gamelist that is
+// missing or damaged names no pictures: they are looked for in the games' own folders.
+NanoMenu::PlatformArtMap NanoMenu::platformArtFind(const PlatformGames& from, const std::vector<std::string>& roms) {
+    PlatformArtMap out;
+    if (roms.empty()) return out;
+    std::unordered_map<std::string, std::string> images;   // a game's <path> below the folder -> its <image>
+    std::string text;
+    tinyxml2::XMLDocument doc;
+    if (esdefiles::readFile(from.gamelist, &text) && doc.Parse(text.c_str(), text.size()) == tinyxml2::XML_SUCCESS) {
+        const tinyxml2::XMLElement* root = doc.FirstChildElement("gameList");
+        for (const tinyxml2::XMLElement* g = root ? root->FirstChildElement("game") : nullptr; g;
+             g = g->NextSiblingElement("game")) {
+            const tinyxml2::XMLElement* p = g->FirstChildElement("path");
+            const tinyxml2::XMLElement* i = g->FirstChildElement("image");
+            if (!p || !p->GetText() || !i || !i->GetText()) continue;
+            std::string rel = p->GetText();
+            while (rel.compare(0, 2, "./") == 0) rel.erase(0, 2);
+            images.emplace(std::move(rel), i->GetText());
+        }
+    }
+    platformart::Finder finder(from.gamelist);
+    for (const auto& rom : roms) {
+        const std::string rel = esdesys::gamelistRelPath(from.gamelist, rom);
+        if (rel.empty()) continue;
+        const auto it = images.find(rel);
+        PlatformArt& art = out[rom];
+        art.own = finder.find(rom, it == images.end() ? std::string() : it->second);
+        art.icon = from.icon;
+    }
+    return out;
 }
 
 // Finished gamelists into the metadata cache (render thread, once a frame and when waited for).
@@ -4118,12 +4159,13 @@ void NanoMenu::renderEsde() {
                     // than disabling scissoring, or later cells this frame bleed past the grid.
                     if (clip) scissorLogicalRect(x, y, w, dimY);
                 } else {
-                    // Repaint only while a real decode is in flight (the rom has a box path),
-                    // never for an unscraped game (which returns 0 forever) - else the grid would
-                    // spin the dirty flag at full rate whenever a visible game has no cover.
+                    // Repaint only while the cover's decode is in flight (esdeArtTex sees to the
+                    // other media itself), never for a game without one or whose picture did not
+                    // decode, nor for an imageType that shows no cover (none, marquee) - else the
+                    // grid would spin the dirty flag at full rate for as long as it is open.
                     if (!rom.empty()) {
                         const ScrapeEntry* se = scrapeEntryFor(rom);
-                        if (se && !se->box.empty()) anyPending = true;
+                        if (se && saArtPending(romUsesCartArt(rom) ? SA_CART_BOX : SA_BOX, se->box)) anyPending = true;
                     }
                     EsdeSvg d{};
                     if (!defTmpl.empty()) d = esdeArtTex(esdeResolveSystemPath(defTmpl, focSys), (int)cellW, (int)cellH,

@@ -1074,14 +1074,15 @@ void NanoMenu::systemsWithoutEmuOff() {
 // whose entries win.
 void NanoMenu::platformSystemsAdd() {
     const std::vector<nanoplat::PlatformSystem> wanted = nanoplat::get().emulators->platformSystems();
-    mPlatformGamelists.clear();
+    mPlatformGames.clear();
     if (wanted.empty()) return;
     auto lowerOf = [](std::string v) {
         for (char& c : v) c = (char)tolower((unsigned char)c);
         return v;
     };
     for (const nanoplat::PlatformSystem& p : wanted)
-        if (!p.romDir.empty() && !p.gamelist.empty()) mPlatformGamelists.emplace(lowerOf(p.romDir), p.gamelist);
+        if (!p.romDir.empty() && !p.gamelist.empty())
+            mPlatformGames.emplace(lowerOf(p.romDir), PlatformGames{p.gamelist, p.icon});
     bool remember = false;
     for (const nanoplat::PlatformSystem& p : wanted) {
         if (p.romDir.empty() || p.package.empty() || mPlatformSystemsAdded.count(p.romDir)) continue;
@@ -2658,7 +2659,9 @@ void NanoMenu::forceRescanAllSystems() {
     // the menu meanwhile would otherwise be read half changed, or from freed memory (CU-NANO-HEAP).
     // The game lists stay behind (a library is thousands of paths).
     std::vector<XmbSystem> systems(mXmbSystems.size());
+    std::vector<PlatformGames> platform(systems.size());
     for (size_t i = 0; i < systems.size(); i++) {
+        platform[i] = platformGamesFor((int)i);
         const XmbSystem& from = mXmbSystems[i];
         XmbSystem& to = systems[i];
         to.id = from.id;
@@ -2671,8 +2674,9 @@ void NanoMenu::forceRescanAllSystems() {
         to.deviceSources = from.deviceSources;
         to.disabledDefaultFolders = from.disabledDefaultFolders;
     }
-    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), systems = std::move(systems)]() mutable {
-        bgScanThreadFunc(std::move(systems), quit);
+    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), systems = std::move(systems),
+                 platform = std::move(platform)]() mutable {
+        bgScanThreadFunc(std::move(systems), platform, quit);
     }).detach();
 }
 
@@ -2693,7 +2697,8 @@ void NanoMenu::romRescanFromSettings() {
 // forceRescanAllSystems's copy of what a scan needs, and writes to mBgScanResults behind a mutex.
 // quit is true once ~NanoMenu runs (a launch while a scan is on): the scan ends without its results,
 // since what it would write them to is going (CU-NANO-HEAP).
-void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems, const std::function<bool()>& quit) {
+void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems, const std::vector<PlatformGames>& platform,
+                                const std::function<bool()>& quit) {
     int numSys = (int)systems.size();
     std::vector<BgScanResult> results(numSys);
 
@@ -2754,6 +2759,7 @@ void NanoMenu::bgScanThreadFunc(std::vector<XmbSystem> systems, const std::funct
         // Sort by display name
         buildRomDisplayNames(res.roms, res.displayNames);
         sortRomEntriesByDisplayName(res.roms, res.displayNames);
+        if (!platform[si].gamelist.empty()) res.platformArt = platformArtFind(platform[si], res.roms);
     }
 
     // Publish results for the render thread
@@ -3373,9 +3379,10 @@ void NanoMenu::gameDelete(bool withMedia) {
     scraperEnsureLoaded();
     if (withMedia) {
         media = esdeDeleteGameMedia(rom, sysIdx, files);
-        // Nano's own cache copies (the cover in the ES-DE folder went above, unless another game has it).
+        // Nano's own cache copies (the cover in the ES-DE folder went above, unless another game has it):
+        // what the index holds, never a picture the game brought (scrapeEntryFor's), wherever the folder is.
         for (const auto& f : files) {
-            const ScrapeEntry* se = scrapeEntryFor(f);
+            const ScrapeEntry* se = scrapeIndexLookup(f);
             if (se)
                 for (const std::string* p : {&se->box, &se->fan})
                     if (!p->empty() && p->compare(0, mScrapeCacheDir.size() + 1, mScrapeCacheDir + "/") == 0

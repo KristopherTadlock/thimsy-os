@@ -23,8 +23,8 @@ def colorful_zip():
 
 
 def shipped_colorful(zip_path):
-    """Colorful's files as 50-nano.sh ships them: without quake.webp, with this project's pictures."""
-    files = csa.theme_files(zip_path) - {"_inc/systems/images/quake.webp"}
+    """Colorful's files as 50-nano.sh ships them: without quake.webp and ports.webp, with this project's pictures."""
+    files = csa.theme_files(zip_path) - {"_inc/systems/images/quake.webp", "_inc/systems/images/ports.webp"}
     for kind in ("images", "metadata-global", "metadata-custom"):
         files |= {f"_inc/systems/{kind}/{f}" for f in os.listdir(os.path.join(PICTURES, kind))}
     return files

@@ -35,6 +35,7 @@
 #include "NanoScreenCal.h"   // RG DS / RG DS Plus Screen Calibration (Display settings)
 #include "NanoTextWrap.h"   // textwrap: line breaks of the item descriptions (drawDesc)
 #include "NanoThaiMarks.h"  // the room a tone mark needs above its line
+#include "NanoMenuAccent.h" // menuaccent: which colour the Minima look has
 #include "NanoRowFit.h"    // rowfit::shrink: a hint line no wider than the screen
 #include "NanoWizText.h"    // wiztext: where the texts of the network and Bluetooth wizard go
 #include "NanoOskText.h"    // nanoosk::visibleText: the end of a long value in the wizard's text field
@@ -1322,7 +1323,7 @@ void NanoMenu::openHelpPage() {
         "Menu and Minima. Applying restarts the home screen.\n\n"
         "Accent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy "
         "XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. "
-        "Minima also has its own solid Background Colour.\n\n"
+        "Minima also has its own solid Background Colour. The ES-DE menu has the same colour as Minima.\n\n"
         "Collections. On any game press the Options button and choose Add to Collection to group games "
         "across systems (for example a Favourites list). Collections appear under Game.\n\n"
         "Hide game systems. Open Settings, Game Settings, Game Systems. Every system shows On or Off. "
@@ -1459,8 +1460,12 @@ void NanoMenu::buildAppSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Applications";
     if (!mAppsLoaded) loadInstalledApps();
     GLuint bevel = bevelForIconIdx(16);
-    for (size_t i = 0; i < mAppEntries.size(); i++) {
+    apporder::Order order;   // empty: the rows are mAppEntries'
+    if (onEsdeHome()) order = esdeAppOrder();
+    for (size_t row = 0; row < mAppEntries.size(); row++) {
+        const size_t i = order.at.empty() ? row : (size_t)order.at[row];
         Ps3Item it;
+        it.pinned = (int)row < order.pinned;
         it.label = mAppEntries[i].label;
         it.kind = PS3_APP; it.a = (int)i; it.payloadStr = mAppEntries[i].packageName;
         it.iconR = it.iconG = it.iconB = 1.0f;
@@ -1478,6 +1483,11 @@ void NanoMenu::buildAppSubmenu(Ps3Level& out) {
         }
         out.items.push_back(it);
     }
+}
+
+apporder::Order NanoMenu::esdeAppOrder() const {
+    return apporder::pinnedFirst(mAppEntries, [](const AppEntry& a) -> const std::string& { return a.packageName; },
+                                 nanoPkgListRead(kPinnedAppsProp));
 }
 
 // The pinned-apps list: one PS3_APP row per package in persist.gammaos.nano.pinned_pkgs that is
@@ -2125,11 +2135,7 @@ void NanoMenu::buildPs3Cats() {
         // First build (a fresh boot/restart): honour the user's Startup Menu choice (a category, or
         // drill straight into a game system), else land on Game by default. On the DSi theme an
         // app-exit return path (ndsRestoreReturnPath, called from initPs3Menu) still overrides this.
-        if (!applyBootToTarget()) {
-            mPs3CatIdx = (gameCatRuntimeIdx >= 0) ? gameCatRuntimeIdx : 0;
-            mPs3ItemIdx = 0;
-        }
-        if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3CatItemSel.size()) mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
+        ps3HomeLanding();
     } else {
         int n = (int)mPs3Cats[mPs3CatIdx].items.size();
         if (mPs3ItemIdx >= n) mPs3ItemIdx = n > 0 ? n - 1 : 0;
@@ -2146,6 +2152,15 @@ void NanoMenu::buildPs3Cats() {
     mNdsCatCardsBuilt = false;
     mNdsCatCards.clear();
     iconTexFreeOld();
+}
+
+void NanoMenu::ps3HomeLanding() {
+    if (!applyBootToTarget()) {
+        mPs3CatIdx = 0;
+        for (size_t i = 0; i < mPs3Cats.size(); i++) if (mPs3Cats[i].name == "Game") { mPs3CatIdx = (int)i; break; }
+        mPs3ItemIdx = 0;
+    }
+    if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3CatItemSel.size()) mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
 }
 
 // Rebuild the category tree in place (a background rescan changed some
@@ -3423,8 +3438,7 @@ void NanoMenu::buildGameOptions(Ps3Level& out) {
     if (rom.rfind("content://", 0) != 0 && !(rom.size() > 4 && rom.compare(rom.size() - 4, 4, ".app") == 0))
         add("Delete Game", "romdelete", 25, "", "Delete this game's file, and its media if you choose.");
     add("Set Boxart", "setboxart", 62, "", "Pick any image as this game's cover.");
-    const ScrapeEntry* be = scrapeEntryFor(rom);
-    if (be && !be->box.empty() && be->box != rom) add("Reset Boxart", "resetboxart", 62, "", "Remove this game's cover.");
+    if (romBoxartResettable(rom)) add("Reset Boxart", "resetboxart", 62, "", "Remove this game's cover.");
     add("Scrape This Game", "romscrape", 8, "", "Download box art and information for this game again.");
     add("Scrape with Custom Name...", "romscrapecustom", 8, "", "Search for this game's box art under a name you type.");
     // In the ES-DE home a favourite can also come from ES-DE's own game lists, as for its Y button.
@@ -9311,8 +9325,10 @@ void NanoMenu::renderPs3Xmb() {
             // before. The box is deferred to just after the label is drawn (it shares
             // the row alpha and the same solid-geometry path as the now-playing glow).
             bool  isCheckRow = (it.checkState >= 0);
+            // A pinned app in the ES-DE home's Applications has a push-pin there instead.
+            const bool isPinRow = it.pinned && !isCheckRow && mIconTextures[20];
             float ckBox = 0.0f, ckGap = 0.0f, ckX = 0.0f, ckY = 0.0f;
-            if (isCheckRow) {
+            if (isCheckRow || isPinRow) {
                 ckBox = ps3::devS(24.0f);          // box side (virtual 24px)
                 ckGap = ps3::devS(14.0f);          // gap before the label
                 ckX   = tx;                        // box sits where the label used to start
@@ -9473,6 +9489,8 @@ void NanoMenu::renderPs3Xmb() {
                     drawText(lineText[li], lx, lineTop[li], ts, 0.92f, 0.92f, 0.92f, alpha);
             }
             if (scissorOn) glDisable(GL_SCISSOR_TEST);
+            if (isPinRow && alpha > 0.01f)
+                drawIconTex(mIconTextures[20], ckX, ckY, ckBox, ckBox, 0.92f, 0.92f, 0.92f, alpha);
             // Real checkbox glyph at the left gutter (see the tx-shift above). Drawn
             // with the same solid-geometry primitives (drawQuad borders + ps3ThickLine
             // tick) and the row's text alpha, so it fades / crossfades with the row
@@ -10446,16 +10464,16 @@ bool NanoMenu::ps3SwatchColor(int ci, float& r, float& g, float& b) const {
     return true;
 }
 
-// Minima accent colour: follows the shared "Colour" theme setting (mPs3ColorIdx) exactly like the
-// XMB, but defaults to NextUI's signature berry #9B2257 when the setting is left at "Original"
-// (index 0) or unset, so Minima reads as NextUI out of the box. Uses the saturated (sr,sg,sb) set
-// for a bold NextUI-style accent. Defined here because kPs3ColorOpts is file-static.
+// Minima accent colour: follows the shared "Colour" theme setting (mPs3ColorIdx), with one fixed red
+// (menuaccent::kOriginal) at "Original" (index 0) or unset. Uses the saturated (sr,sg,sb) set for a
+// bold NextUI-style accent. Defined here because kPs3ColorOpts is file-static.
 void NanoMenu::minimaAccent(float& r, float& g, float& b) const {
-    int idx = mPs3ColorIdx;
-    if (idx == kPs3ColorCount && customAccentRGB(r, g, b)) return;   // "Custom..." accent (user hex)
-    if (idx <= 0 || idx >= kPs3ColorCount) {   // "Original" -> the XMB's auto per-month hue (as a vivid accent)
-        float c[3]; ps3bg::accentColor(c);
-        r = c[0]; g = c[1]; b = c[2];
+    const int idx = mPs3ColorIdx;
+    const bool custom = idx == kPs3ColorCount && customAccentRGB(r, g, b);   // "Custom..." accent (user hex)
+    const menuaccent::Source from = menuaccent::source(idx, kPs3ColorCount, custom);
+    if (from == menuaccent::Source::Custom) return;
+    if (from == menuaccent::Source::Original) {
+        r = menuaccent::kOriginal.r; g = menuaccent::kOriginal.g; b = menuaccent::kOriginal.b;
         return;
     }
     r = kPs3ColorOpts[idx].sr; g = kPs3ColorOpts[idx].sg; b = kPs3ColorOpts[idx].sb;  // manual preset (saturated)
@@ -14689,7 +14707,28 @@ void NanoMenu::backgroundSet(const std::string& pkg, bool enable) { nanoPkgListS
 bool NanoMenu::isAppPinned(const std::string& pkg) { return nanoPkgListHas(kPinnedAppsProp, pkg); }
 void NanoMenu::toggleAppPin(const std::string& pkg) {
     if (pkg.empty()) return;
-    nanoPkgListSet(kPinnedAppsProp, pkg, !isAppPinned(pkg));
+    const bool wasPinned = isAppPinned(pkg);
+    nanoPkgListSet(kPinnedAppsProp, pkg, !wasPinned);
+    // If we just unpinned an app while viewing the Pinned Apps list itself, rebuild it in place so
+    // the row disappears immediately (title is set only by buildPinnedAppsSubmenu).
+    if (wasPinned && !mPs3Stack.empty() && mPs3Stack.back().title == "Pinned Apps") {
+        int keep = mPs3Stack.back().sel;
+        buildPinnedAppsSubmenu(mPs3Stack.back());
+        int n = (int)mPs3Stack.back().items.size();
+        mPs3Stack.back().sel = (keep < n) ? keep : (n > 0 ? n - 1 : 0);
+    }
+    // The ES-DE home's Applications are sorted by the pins: again at once, the highlight on the same app.
+    if (onEsdeHome() && applicationsViewOpen()) {
+        Ps3Level& lvl = mPs3Stack.back();
+        const int was = lvl.sel;
+        const std::string on = was >= 0 && was < (int)lvl.items.size() ? lvl.items[was].payloadStr : std::string();
+        buildAppSubmenu(lvl);
+        lvl.sel = listmove::highlightedRow(lvl.items, [](const Ps3Item& it) { return it.payloadStr; }, on, was);
+        mPs3AnimItem = (float)lvl.sel; mPs3ItemAnimStart = -1.0f;   // no glide through the whole list
+        mPs3AutoScrollTarget = -1;   // a glide to a new app was to a place in the old order
+        if (minimaAppGridActive()) minimaAppGridSync();
+    }
+    if (mEsdeMenuPage == ESDE_PG_APPS) esdeMenuSortApps(esdeMenuAppPkg(mEsdeMenuSel));
     // The "Pinned Apps" home row appears with the first pin and vanishes with the last, so the home
     // categories must rebuild. buildPs3Cats also invalidates the DSi card cache (all themes update).
     buildPs3Cats();
@@ -14707,20 +14746,11 @@ void NanoMenu::toggleAppPinFocused() {
     if (sel < 0 || sel >= (int)items.size()) return;
     const Ps3Item& it = items[sel];
     if (it.kind != PS3_APP || it.payloadStr.empty()) return;
-    std::string pkg = it.payloadStr;
-    bool wasPinned = isAppPinned(pkg);
-    nanoPkgListSet(kPinnedAppsProp, pkg, !wasPinned);
-    // If we just unpinned an app while viewing the Pinned Apps list itself, rebuild it in place so
-    // the row disappears immediately (title is set only by buildPinnedAppsSubmenu).
-    if (wasPinned && !mPs3Stack.empty() && mPs3Stack.back().title == "Pinned Apps") {
-        int keep = mPs3Stack.back().sel;
-        buildPinnedAppsSubmenu(mPs3Stack.back());
-        int n = (int)mPs3Stack.back().items.size();
-        mPs3Stack.back().sel = (keep < n) ? keep : (n > 0 ? n - 1 : 0);
-    }
-    buildPs3Cats();   // the Pinned Apps home entry appears with the first pin / vanishes with the last
-    photoShowBanner(wasPinned ? trDyn("Removed from Home") : trDyn("Pinned to Home"));
-    mDisplayDirty = true;
+    const std::string pkg = it.payloadStr;   // a copy: the list is built again
+    const bool wasPinned = isAppPinned(pkg);
+    toggleAppPin(pkg);
+    if (onEsdeHome()) photoShowBanner(wasPinned ? trDyn("Unpinned") : trDyn("Pinned"));
+    else photoShowBanner(wasPinned ? trDyn("Removed from Home") : trDyn("Pinned to Home"));
 }
 
 // Resolve the currently focused home item's ROM path (a game in a system submenu = PS3_ROM, or a
@@ -14952,8 +14982,7 @@ void NanoMenu::openXmbOpt() {
                 boxRom = mXmbRecent[it.a].romPath;
             if (!boxRom.empty()) {
                 add("Set Boxart", "setboxart", false);
-                const ScrapeEntry* be = scrapeEntryFor(boxRom);
-                if (be && !be->box.empty() && be->box != boxRom) add("Reset Boxart", "resetboxart", false);   // a PICO-8 cart's own image is not resettable
+                if (romBoxartResettable(boxRom)) add("Reset Boxart", "resetboxart", false);   // not a PICO-8 cart's or a port's own picture
             }
             // Favourites: one-button toggle on any game (label reflects the current state).
             if (!boxRom.empty())
@@ -14980,9 +15009,13 @@ void NanoMenu::openXmbOpt() {
                 add("Open on Monitor", "open_monitor", false);
                 add("Open on Built-in Screen", "open_panel", false);
             }
-            // Pin to / Remove from the Game-home "Pinned Apps" shortcut list (label reflects state).
-            if (!p.empty())
-                add(isAppPinned(p) ? "Remove from Home" : "Pin to Home", "togpin", false);
+            // Pin to / Remove from the Game-home "Pinned Apps" shortcut list (label reflects state). The
+            // ES-DE home has no such list: a pinned app is at the top of Applications there.
+            if (!p.empty()) {
+                const bool pinned = isAppPinned(p);
+                if (onEsdeHome()) add(pinned ? "Unpin" : "Pin", "togpin", false);
+                else add(pinned ? "Remove from Home" : "Pin to Home", "togpin", false);
+            }
             if (managed && !p.empty() && p != "org.thimsy.androidgames") {
                 bool hidden = false;
                 const bool listed = !androidGameFile(p, &hidden).empty() && !hidden;
@@ -15840,19 +15873,7 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         // Toggle the focused app in the Pinned Apps list. The package was captured in the option
         // context (mPs3OptCtxPayload) when the menu opened. Guard on the app kind + a non-empty pkg.
         if (mPs3OptCtxKind != PS3_APP || mPs3OptCtxPayload.empty()) return;
-        std::string pkg = mPs3OptCtxPayload;
-        bool wasPinned = isAppPinned(pkg);
-        nanoPkgListSet(kPinnedAppsProp, pkg, !wasPinned);
-        // If we unpinned while viewing the Pinned Apps list itself, rebuild it in place so the row
-        // disappears immediately (title is set only by buildPinnedAppsSubmenu).
-        if (wasPinned && !mPs3Stack.empty() && mPs3Stack.back().title == "Pinned Apps") {
-            int keep = mPs3Stack.back().sel;
-            buildPinnedAppsSubmenu(mPs3Stack.back());
-            int n = (int)mPs3Stack.back().items.size();
-            mPs3Stack.back().sel = (keep < n) ? keep : (n > 0 ? n - 1 : 0);
-        }
-        buildPs3Cats();   // the Pinned Apps home entry appears with the first pin / vanishes with the last
-        mDisplayDirty = true;
+        toggleAppPin(mPs3OptCtxPayload);
         return;
     }
     if (act == "togandroidgame") {

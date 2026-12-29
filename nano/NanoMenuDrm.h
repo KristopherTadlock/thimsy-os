@@ -259,8 +259,10 @@ extern int (*sDrmPanelMountTurnHook)(int port);
 extern void (*sDrmDisplaysChangedHook)();
 // The platform's splash picture (never set by the firmware): paints the first buffer of a display
 // drmTryAddDisplay is about to light, w x h XRGB8888, in place of its plain dark fill (Linux: the boot
-// screen's picture at a start, display/BootPicture.h). sDrmDisplays does not hold the display yet.
-extern void (*sDrmPlatformSplashPaint)(int fd, uint32_t connId, const DrmBuffer& buffer, uint32_t w, uint32_t h);
+// screen's picture at a start, display/BootPicture.h; the launcher's as a game ends, Display.h
+// copyPicture). crtcId still shows what it did before. sDrmDisplays does not hold the display yet.
+extern void (*sDrmPlatformSplashPaint)(int fd, uint32_t crtcId, uint32_t connId, const DrmBuffer& buffer, uint32_t w,
+                                       uint32_t h);
 
 // ---------------------------------------------------------------------------
 // DRM function declarations
