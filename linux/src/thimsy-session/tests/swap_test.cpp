@@ -260,6 +260,111 @@ TEST(Swap, ALaunchEndsAReadBack) {
     EXPECT_EQ(r.signals, (std::vector<int>{SIGTERM}));
 }
 
+// Ended for a launch, it did what it was told: no error is shown, and the game that comes up can have
+// memory freed for it at once.
+TEST(Swap, AReadBackALaunchEndedIsNoFailure) {
+    SwapRig r;
+    r.withFile();
+    r.after(60000);
+    r.done(SwapRig::line(256 * kM, 40 * kM, 300 * kM, 0));
+    for (int i = 0; i < 4 && r.last() != "fold"; ++i) r.after(30000);
+    ASSERT_EQ(r.last(), "fold");
+    r.host->launchScreen("");
+    r.open = true;
+    r.done("error state=card backing=1 size=2147483648 file=268435456 used=1 stored=1 mem=1 wrote=0"
+           " why=swapoff: Interrupted system call\n", 1);
+    EXPECT_EQ(r.svc.store().get(kStateKey), "card");
+    r.memory(100);
+    r.after(5000);
+    r.after(5000);
+    EXPECT_EQ(r.last().substr(0, 6), "write ");
+}
+
+// swapoff worked and what comes after it did not: without this there would be no swap area until the
+// next start of the device.
+TEST(Swap, CompressedMemoryThatWentIsStartedAgain) {
+    SwapRig r;
+    r.withFile();
+    r.after(60000);
+    r.done("error state=off backing=0 size=0 file=0 used=0 stored=0 mem=0 wrote=0 why=resetting zram: busy\n", 1);
+    r.after(30000);
+    ASSERT_EQ(r.last(), "start");
+    r.done("error state=off backing=0 size=0 file=0 used=0 stored=0 mem=0 wrote=0 why=resetting zram: busy\n", 1);
+    const size_t n = r.jobs();
+    for (int i = 0; i < 8; ++i) r.after(30000);
+    EXPECT_EQ(r.jobs(), n);   // not at every look
+    for (int i = 0; i < 4 && r.jobs() == n; ++i) r.after(30000);
+    ASSERT_EQ(r.last(), "start");
+    r.done(SwapRig::line(0, 0, 0, 0));
+    EXPECT_EQ(r.svc.store().get(kStateKey), "memory");
+}
+
+TEST(Swap, AJobThatWasKilledIsAskedAbout) {
+    SwapRig r;
+    r.withFile();
+    r.after(60000);
+    ASSERT_EQ(r.last(), "trim");
+    r.done("", 1);
+    r.after(30000);
+    ASSERT_EQ(r.last(), "status");
+    r.done("ok state=off backing=0 size=0 file=0 used=0 stored=0 mem=0 wrote=0\n");
+    r.after(0);
+    EXPECT_EQ(r.last(), "start");
+}
+
+TEST(Swap, AFirstQuestionWithoutAnAnswerIsAskedAgain) {
+    SwapRig r;
+    r.start();
+    ASSERT_EQ(r.last(), "status");
+    r.done("", 1);
+    for (int i = 0; i < 12 && r.jobs() == 1; ++i) r.after(30000);
+    EXPECT_EQ(r.jobs(), 2u);
+    EXPECT_EQ(r.last(), "status");
+}
+
+// The file of a power cut goes also when the card is not used any more, and is looked for once.
+TEST(Swap, AFileAPowerCutLeftGoesAlsoWithTheSettingOff) {
+    SwapRig r;
+    r.svc.store().set(android::swapplan::kSettingKey, "0");
+    r.svc.write("/storage/games-external/.thimsy-swap/pages", "x");
+    r.start();
+    r.done(SwapRig::line(0, 0, 0, 0));
+    r.after(0);
+    ASSERT_EQ(r.last(), "place /storage/games-external");
+    r.done(SwapRig::line(0, 0, 0, 0));
+    r.after(0);
+    ASSERT_EQ(r.last(), "release");
+    r.done(SwapRig::line(0, 0, 0, 0));
+    for (int i = 0; i < 20; ++i) r.after(30000);
+    EXPECT_EQ(r.jobs(), 3u);
+}
+
+// A session that comes back finds a file that is in use and takes it over.
+TEST(Swap, ASessionThatComesBackTakesTheFileOver) {
+    SwapRig r;
+    r.svc.store().set(kReadyKey, "1");
+    r.start(false);
+    r.done(SwapRig::line(256 * kM, 200 * kM, 600 * kM, 0));
+    r.after(0);
+    EXPECT_EQ(r.last(), "place /storage/games-external");
+}
+
+// An error of the file system makes the drive read-only while the file is in use.
+TEST(Swap, ADriveThatWentReadOnlyWithTheFileIsNotLetGoUnasked) {
+    SwapRig r;
+    r.withFile();
+    std::string text = r.svc.read(usb::kVolumesJson);
+    const std::string was = "\"read_only\":false";
+    text.replace(text.find(was), was.size(), "\"read_only\":true");
+    r.svc.write(usb::kVolumesJson, text);
+    r.set(usb::kVolumesSerialKey, "2");
+    r.memory(20);
+    for (int i = 0; i < 40; ++i) r.after(1000);
+    EXPECT_EQ(r.jobs(), 3u);   // nothing more is written
+    r.open = true;
+    EXPECT_EQ(r.host->releaseDrive("g1"), kEjectRefused);
+}
+
 TEST(Swap, OffLeavesCompressedMemoryAndNoFile) {
     SwapRig r;
     r.withFile();

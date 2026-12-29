@@ -120,7 +120,7 @@ class SwapModule : public Module {
 
     // A game starts or comes back: reading everything back can wait.
     void onLaunchScreen(Context& ctx, const std::string&) override {
-        if (job_ == "fold") endJob();
+        if (job_ == "fold" || job_ == "release") endJob();
         if (ready_ && !asleep_) ctx.setTimerIn(kLook, 0);
     }
     void onLaunchEnded(Context& ctx) override {
@@ -148,7 +148,8 @@ class SwapModule : public Module {
 
     std::string releaseDrive(Context& ctx, const std::string& id) override {
         const std::string path = pathOf(ctx, id);
-        if (!ready_ || path.empty() || path != drive_) return "";
+        // Also the drive that has the file and can no longer take one (it went read-only).
+        if (!ready_ || path.empty() || (path != drive_ && !(file_ > 0 && path == placed_))) return "";
         // Also without a file: a cover that stays would keep the USB slot, and so the drive, in use.
         // What a game has there cannot be read back in a hurry, and it may need all the memory there is.
         if (file_ > 0 && ctx.launchOpen()) return kEjectRefused;
@@ -162,8 +163,10 @@ class SwapModule : public Module {
         const int code = hooks_.run(s, kReleaseWaitMs);
         Result r;
         const bool said = lastResult(ctx, &r);
+        unsure_ = !said;
         if (code != 0 || !said || !r.ok) {
             ctx.log("the drive cannot be let go: " + (said ? r.why : "exit " + std::to_string(code)));
+            if (said) take(ctx, r);
             return kEjectRefused;
         }
         placed_.clear();
@@ -179,6 +182,7 @@ class SwapModule : public Module {
         homeSince_ = ctx.now();
         readDrive(ctx);
         run(ctx, "status", {});
+        ctx.setTimerIn(kLook, 1000);   // also when that says nothing
     }
 
     std::string volumes(Context& ctx) const {
@@ -189,7 +193,8 @@ class SwapModule : public Module {
 
     void readDrive(Context& ctx) {
         drive_ = swapDriveOf(volumes(ctx));
-        if (drive_ != placed_) placed_.clear();   // it has gone, or another is there now
+        if (drive_ != placed_ && file_ <= 0) placed_.clear();   // it has gone, or another is there now
+        if (drive_ != tidied_) tidied_.clear();
     }
 
     std::string pathOf(Context& ctx, const std::string& id) const {
@@ -225,13 +230,25 @@ class SwapModule : public Module {
     }
 
     void decide(Context& ctx, int64_t avail, int64_t area, bool open) {
-        if (!backing_ || size_ <= 0) return;   // compressed memory alone, or not even that
-        if (!cardAllowed(ctx)) {
-            // Off: the file goes as soon as what is in it fits, which is when no game needs the memory.
-            if ((!placed_.empty() || file_ > 0) && ctx.now() >= waitUntil_ && !(file_ > 0 && open)) run(ctx, "release", {});
+        if (unsure_ || down_) {
+            // A job ended half way: how do things stand, and compressed memory comes back if it went.
+            if (ctx.now() >= waitUntil_) run(ctx, unsure_ ? "status" : "start", {});
             return;
         }
-        if (drive_.empty() || (drive_ == letGo_ && ctx.now() < letGoUntil_)) return;
+        const bool letGo = drive_ == letGo_ && ctx.now() < letGoUntil_;
+        if (!backing_ || size_ <= 0 || !cardAllowed(ctx)) {
+            // Off: the file goes as soon as what is in it fits, which is when no game needs the memory.
+            if (ctx.now() < waitUntil_ || (file_ > 0 && open)) return;
+            if (!placed_.empty() || file_ > 0) {
+                run(ctx, "release", {});
+            } else if (!drive_.empty() && !letGo && tidied_ != drive_) {
+                // A power cut may have left a file from when the card was used: "place" deletes it.
+                tidied_ = drive_;
+                if (ctx.sysfs().exists(swapFolderOf(drive_))) run(ctx, "place", {drive_});
+            }
+            return;
+        }
+        if (drive_.empty() || letGo || (!placed_.empty() && placed_ != drive_)) return;
         if (placed_.empty()) {
             if (ctx.now() >= waitUntil_) run(ctx, "place", {drive_});
             return;
@@ -299,6 +316,7 @@ class SwapModule : public Module {
         std::vector<std::string> all{verb};
         all.insert(all.end(), args.begin(), args.end());
         job_ = verb;
+        ended_ = false;
         wanted_ = verb == "place" ? args[0] : "";
         pid_ = ctx.spawn(specFor(ctx, all), [this, &ctx](pid_t, int status) { jobEnded(ctx, status); });
         if (pid_ <= 0) {
@@ -309,7 +327,9 @@ class SwapModule : public Module {
     }
 
     void endJob() {
-        if (pid_ > 0) hooks_.signal(pid_, SIGTERM);
+        if (pid_ <= 0) return;
+        ended_ = true;
+        hooks_.signal(pid_, SIGTERM);
     }
 
     bool lastResult(Context& ctx, Result* r) const {
@@ -324,16 +344,23 @@ class SwapModule : public Module {
         Result r;
         if (exitCodeOf(status) < 0 || !lastResult(ctx, &r)) {
             ctx.log("thimsy-swap " + verb + " ended without a result (" + std::to_string(exitCodeOf(status)) + ")");
-            waitUntil_ = ctx.now() + kAfterErrorMs;
+            unsure_ = true;
+            waitUntil_ = verb == "status" ? ctx.now() + kAfterErrorMs : 0;
             return;
         }
+        unsure_ = false;
         budget_.add(ctx.now() / 1000, r.wrote);
+        if (!r.ok && ended_) {   // as it was told to; no failure, and the next job need not wait
+            waitUntil_ = 0;
+            take(ctx, r);
+            return;
+        }
         if (!r.ok) {
             // Said once for each reason: compressed memory goes on, and it is tried again later.
             if (r.why != lastWhy_) ctx.log("thimsy-swap " + verb + ": " + r.why);
             lastWhy_ = r.why;
-            waitUntil_ = ctx.now() + kAfterErrorMs;
             take(ctx, r);
+            waitUntil_ = down_ && verb != "start" ? 0 : ctx.now() + kAfterErrorMs;
             put(ctx, kStateKey, "error:" + r.why);
             return;
         }
@@ -350,6 +377,7 @@ class SwapModule : public Module {
     }
 
     void take(Context& ctx, const Result& r) {
+        down_ = r.state == "off";
         backing_ = r.backing;
         size_ = r.size;
         if (r.file != file_) {
@@ -370,10 +398,14 @@ class SwapModule : public Module {
     const SwapHooks hooks_;
     bool ready_ = false, asleep_ = false;
     bool backing_ = false;
+    bool down_ = false;       // the swap area is not in use, though it was
+    bool unsure_ = false;     // a job ended without a word
+    bool ended_ = false;      // the running job was told to end
     int64_t size_ = 0, file_ = 0, used_ = 0, stored_ = 0;
     std::string drive_;       // the one that may hold the file; "" for none
     std::string placed_;      // the one that has the folder
     std::string letGo_;       // being ejected, until letGoUntil_
+    std::string tidied_;      // looked at for a left file, with the card not in use
     std::string wanted_;      // the running "place" job's
     pid_t pid_ = 0;
     std::string job_;

@@ -1639,6 +1639,11 @@ process's working folder, root and open files; one way to the folder without the
 memory for what is on the card; with a program open and a file there the answer is an error, and the drive
 stays.
 
+*When a job goes wrong.* Its reason is in `sys.thimsy.swap.state` and it is tried again after 5 minutes. A job
+that ended without a line is followed by `status`, and an area that is not in use any more (`state=off`: the
+read-back worked and the new start did not) by `start`, at the next look. A job that a launch or a sleep
+ended is no failure.
+
 *Sleep.* The step `swap-rest` (rank 460) ends a run and waits 3 s for it. Nothing is read back.
 
 *The marker.* The card is used where `/usr/share/thimsy/features/swap` exists or
