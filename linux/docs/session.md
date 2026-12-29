@@ -612,6 +612,15 @@ more (`io/Proc.h`'s `waitChild`), so it cannot keep the screen dark.
 wakes from it (kernel patch 0107, CU-ARCD-SLEEP-2), and `deep` (the RK3566's BL31 turning the rails off)
 has not been seen to wake one. The session writes the mode after the hook, whose `deep` it replaces.
 
+**The way back from deep (CU-ARCD-SLEEP-12), every device and image.** In `deep` the firmware has the
+device, and one that hangs there is switched off by hand. So before each deep suspend, as it writes
+`mem_sleep`, the session puts a one-line note on the card (`/storage/.config/thimsy/root/deep-sleep`,
+fsynced; `io/DeepSleepGuard.h`) and takes it away after the wake's last step. A session that finds a note
+from an earlier boot sleeps in `s2idle` from then on, whatever `device.json` or the test key says, until
+another image is installed or the file is removed and the device restarted; session.log says so. When
+the battery may have run out in that sleep, it is tried once more first. When the note cannot be written,
+that sleep is an `s2idle`.
+
 **A sleep without a suspend: `"mem_sleep": "none"` (CU-ARCD-SLEEP-1).** For a device that no suspend is
 seen to wake; none uses it now. Its sleep runs all the steps above and the modules' (the game frozen, shares, Bluetooth, Wi-Fi and USB down, the screen and LEDs off, `sync`), but
 in place of `sleep-pre`, `mem_sleep` and `state` it runs the hook's `perf-powersave` where the hook
@@ -649,7 +658,7 @@ back. The backlight waits for none of them, and before the suspend the session l
 memory (`mlockall`), so a dead card cannot keep the screen dark. On these images
 `persist.thimsy.power.mem_sleep` (`deep`, `s2idle`, `shallow` or `none`) replaces `device.json`'s mode at
 the next sleep, so a suspend can be tried without a new image; a release image does not read it.
-`thimsy-sleep-test` (these images only) tries the suspend a part at a time, over SSH or from the game
+`thimsy-sleep-test` (these images only) tries the suspend a part at a time, `deep` too, over SSH or from the game
 menu's shell, with an alarm that ends each round (`linux/board/rk3566/common/README.md`, "Sleep").
 
 The backlights are every device under `/sys/class/backlight` (`Sysfs::backlights`): a two-panel

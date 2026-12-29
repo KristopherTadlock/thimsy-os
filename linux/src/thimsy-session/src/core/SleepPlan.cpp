@@ -76,6 +76,10 @@ std::string preferredMemSleep(const std::string& device, const std::string& test
     return device;
 }
 
+std::string withoutDeep(const std::string& offered, const std::string& preferred) {
+    return chooseMemSleep(offered, preferred) == "deep" ? "s2idle" : preferred;
+}
+
 std::string chooseState(const std::string& offered) {
     if (offers(offered, "mem")) return "mem";
     if (offers(offered, "freeze")) return "freeze";
@@ -100,7 +104,7 @@ SleepPlan planSleep(const SleepContext& ctx) {
     add(&sleep, kSync, Step(StepKind::Sync));
     if (ctx.hasFamilyHook) add(&sleep, kFamilyHook, Step(StepKind::Hook, "", "sleep-pre"));
     std::string mode = chooseMemSleep(ctx.memSleepOffered, ctx.preferredMemSleep);
-    if (!mode.empty()) add(&sleep, kMemSleep, Step(StepKind::WriteSysfs, "/sys/power/mem_sleep", mode));
+    if (!mode.empty()) add(&sleep, kMemSleep, Step(StepKind::WriteSysfs, kMemSleepFile, mode));
     std::string state = chooseState(ctx.stateOffered);
     if (!state.empty()) add(&sleep, kSuspend, Step(StepKind::Suspend, "/sys/power/state", state));
 
@@ -168,7 +172,7 @@ SleepPlan planScreenOff(const SleepContext& ctx) {
     SleepPlan p = planSleep(ctx);
     std::vector<Step> held;
     for (Step& s : p.sleep) {
-        if (s.kind == StepKind::Suspend || (s.kind == StepKind::WriteSysfs && s.target == "/sys/power/mem_sleep"))
+        if (s.kind == StepKind::Suspend || (s.kind == StepKind::WriteSysfs && s.target == kMemSleepFile))
             continue;
         if (s.kind == StepKind::Hook) {   // sleep-pre only readies the suspend
             if (!ctx.hookSavesPower) continue;
