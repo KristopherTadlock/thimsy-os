@@ -337,7 +337,8 @@ class Rk3566CardTest(unittest.TestCase):
         for c, dev in zip(mk, ARC):
             a = c["argv"]
             u = str(uuid.uuid5(uuid.NAMESPACE_URL, "thimsy:%s:data:%s" % (dev, EPOCH)))
-            self.assertEqual(a[:-3], ["-F", "-q", "-L", "thimsy-data", "-U", u, "-m", "0",
+            self.assertEqual(a[:-3], ["-F", "-q", "-L", "thimsy-data", "-U", u,
+                                      "-b", "4096", "-I", "256", "-i", "16384", "-J", "size=16", "-m", "3",
                                       "-E", "root_owner=0:0", "-d"])
             self.assertTrue(same(a[-3], self.rig.bin / "cards" / dev / "data-stage"))
             self.assertTrue(same(a[-2], self.rig.bin / "cards" / dev / "data.ext4"))
