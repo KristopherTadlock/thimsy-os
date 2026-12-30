@@ -20,7 +20,7 @@
 {"wait_ms": 1000, "note": "PPSSPP, ScummVM, Get All Back"}
 {"press": "A", "note": "PPSSPP: the question"}
 {"wait_ms": 1000}
-{"press": "DPAD_RIGHT", "note": "from Cancel to Remove"}
+{"press": "DPAD_DOWN", "note": "from Cancel to Remove"}
 {"wait_ms": 300}
 {"press": "A"}
 {"expect_prop": {"key": "sys.thimsy.host.programs_asked", "equals": "remove:ppsspp"}}

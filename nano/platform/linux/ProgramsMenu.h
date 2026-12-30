@@ -15,7 +15,7 @@
  */
 
 // Linux's Programs seam (platform/seams/Programs.h): the pieces its test drives without a device
-// (tests/programs_menu_test.cpp).
+// (tests/programs_test.cpp).
 #pragma once
 
 #include <map>
