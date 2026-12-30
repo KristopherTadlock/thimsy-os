@@ -666,6 +666,26 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 - [ ] 11. Speed on the Cube and an H700 device against M64Plus FZ on a few games (no-performance-regression rule).
 - [ ] 12. (The Nano button map reads Joey64 since joeyfix52-2.) the Nano C++ changes (`NanoEmuSync`, `NanoMenuXmb`, `NanoButtonMap`) compile and the host tests pass when a Nano build is next made.
 
+## hakuX on Linux (docs/linux/DECISIONS.md CU-HAKUX-LINUX): host-tested, not tried on a device
+
+- [x] 0a. The tarball is pinned: the fork's release `linux-v1.3.0`. A new version: `HAKUX_VERSION` and the hashes its release job prints.
+- [ ] 0b. The first image build with it: `elf_deps.py` passes, and the system still fits. By our estimate the RG ARC-D's system has about 4 MB left in its 1 GiB slot. Write the real `rootfs.erofs` size in CU-HAKUX-LINUX-1.
+- [ ] 0c. Before a public release: the sources of the parts linked into the release (`share/hakux/SOURCE.txt`: the FEX fork, SDL3, glslang, libslirp and others) in the source offer, best as one archive the fork's release job attaches.
+
+Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Applications):
+- [ ] 1. Speed first: two or three games, a light one among them, the frame rate and the processor's temperature noted, with `mesa-parallel-rdp`'s compiler fixes in the image. It decides whether RK3566 keeps hakuX (OA-22; `not_families` in `mods/emulators/hakux.json`).
+- [ ] 2. A game started from Nano shows a picture the right way round. If not, the screen or `nano.log` has the reason (exit 3: the Vulkan driver lacks something). The log also says whether the memory is shared with the GPU without a copy (`/dev/dma_heap/system`).
+- [ ] 3. Sound on speaker, headphones and HDMI; printed A, B, X and Y are the Xbox's; two pads, one unplugged and back; rumble.
+- [ ] 4. The Quick Menu opens over the game and pauses it; hakuX Menu and the guide button open hakuX's own menu, usable with the pad alone; save state, load state, restart and a cheat work. Sleep and wake in a game.
+- [ ] 5. Applications > hakuX opens its library with the card's `ROMs/xbox` listed and no folder question; pads, text entry and rotation are right.
+- [ ] 6. A game started in hakuX's library returns to the library after; one started from Nano returns to Nano. Close Game and the quit chord end both within 12 s.
+- [ ] 7. The hard disk, savestates and cache are in `emulator_config/hakux` on the games drive, a save in a game survives a restart, and `/storage` does not grow.
+- [ ] 8. The card in an Android device with hakuX: the savestates load, and the disk is taken over where hakuX has none.
+- [ ] 9. Xbox is listed in Nano and in ES-DE only as other systems are: with games in `ROMs/xbox`. A broken `.iso` gives a message and no black screen.
+- [ ] 10. Install Your Own BIOS Files puts the console files and a dashboard in hakuX's folders.
+- [ ] 11. Button Map in a game shows hakuX's mapping, also after a button is changed in hakuX.
+- [ ] 12. Another emulator still sees no Vulkan device on RK3566 (hakuX and Joey64 only).
+
 ## Joey64 on Linux (design PR #143, docs/linux/DECISIONS.md CU-JOEY64-LINUX): host-tested, not tried on a device
 
 The fork's Linux build packaged (T1), Nano's shared reader path and 64DD slot (T2), PanVK for Joey64 on RK3566 (T3). Pinned to the fork's v0.2.18-linux1 on 2026-12-22 (CU-JOEY64-LINUX-11):

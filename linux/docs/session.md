@@ -351,6 +351,7 @@ never a mount inside it (`pts`, `shm`).
 | | `dri/renderD*` | `render` |
 | | `input/event*`, to read only (0640); padd's gamepads 0660, a port's own devices `uinput` 0660 ("Input devices" below) | `input` |
 | | `snd/*` | `audio` |
+| | `dma_heap/system` (shared memory for the GPU: hakuX, CU-HAKUX-LINUX-7) | `video` |
 | | `uinput` | `uinput` (a port's game only, OA-45) |
 | `video.conf` | `video*`, `media*` (the V4L2 decoders) | `video` |
 

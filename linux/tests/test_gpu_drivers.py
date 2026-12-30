@@ -144,7 +144,7 @@ class OptInTest(unittest.TestCase):
     def test_never_for_every_program(self) -> None:
         self.assertEqual(gpu_pack.DRIVER_ENV["panfrost"], {})
         # generated/ holds ROCKNIX's facts, which nothing on a device reads. A file that sets it for
-        # one program is that program's own (Joey64's joey64-run, PR #143).
+        # one program is that program's own (joey64-run, and hakuX's hakux-run, CU-HAKUX-LINUX-5).
         found = []
         for top in (LINUX / "board", LINUX / "configs", LINUX / "package", LINUX / "src", LINUX / "gpl",
                     REPO / "mods", REPO / "nano"):
@@ -155,7 +155,7 @@ class OptInTest(unittest.TestCase):
                         continue
                     if OPT_IN.encode() in p.read_bytes():
                         found.append(p.relative_to(REPO).as_posix())
-        self.assertEqual([p for p in found if "joey64" not in p.rsplit("/", 1)[1]], [])
+        self.assertEqual([p for p in found if not re.search("joey64|hakux", p.rsplit("/", 1)[1])], [])
 
 
 class GpuCheckTest(unittest.TestCase):

@@ -549,6 +549,9 @@ struct ReaderPaths {
     // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
     // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
     std::string joey64Files;
+    // hakuX's files folder, which holds controllers.json; "": the Android app's. Its Linux build names
+    // SDL's buttons and axes there, where Android's names key codes (CU-HAKUX-LINUX-3).
+    std::string hakuxFiles;
     // ---- the browser ----
     // Browser Mode is thimsy-padd's: it runs whenever Controller Bindings is on (there is no Controller
     // Enable), and it reads the buttons by position after ABXY Swap. false: gammapad's.

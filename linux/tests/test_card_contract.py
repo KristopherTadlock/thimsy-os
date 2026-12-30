@@ -103,7 +103,7 @@ SET_ID = r"[a-z0-9._-]+"
 # Where the BIOS installer puts files on the card on Linux (4.14): the {card} folders of the "bios"
 # blocks in mods/emulators/*.json.
 BIOS_DIRS = (r"emulator_config/(?:retroarch/system|joey64/bios|ppsspp/PSP/flash0/font|flycast/data"
-             r"|yabasanshiro2/bios|seedlessds/system)")
+             r"|yabasanshiro2/bios|seedlessds/system|hakux/native/hdd/Partition2)")
 
 # What a Linux visit may add to a card (LIBRARY-FORMAT.md 3, 4.1 to 4.26).
 LINUX_MAY_ADD = re.compile(
@@ -118,6 +118,7 @@ LINUX_MAY_ADD = re.compile(
     r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE|GAME|Cheats|TEXTURES)/"
     r"|emulator_config/scummvm/(?:saves|extra)/"
     r"|emulator_config/mupen64plus/save/"
+    r"|emulator_config/hakux/(?:native|cache)/"
     r"|emulator_config/yabasanshiro2/(?:states/|[^/]+\.ram$)"
     r"|emulator_config/seedlessds/[^/]+\.(?:sav|dsv|ds[0-9])(?:\.old|\.from)?$"
     # The older of two saves, and a move's own folder (4.15, CU-CARD-FILES).

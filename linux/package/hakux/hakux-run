@@ -1,0 +1,89 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Starts hakuX for Thimsy (CU-HAKUX-LINUX-2; mods/emulators/hakux.json's argv[0]).
+#
+# Run by the launch as the game's user. It
+#   1. gives hakuX the games folders of this start in HAKUX_GAMES: ROMs/xbox of internal storage and of every
+#      mounted drive, the ones there. Nothing is written in hakuX's settings: a drive taken out is no folder,
+#      and the folders added in hakuX stay as they are;
+#   2. keeps hakuX's cache (the Java class archives, tens of MB, made again when they are missing) on the card
+#      that has its files, by a link (CU-HAKUX-LINUX-6): /storage is small, and only for what users must not
+#      reach (CU-DATA-ROOM-9). THIMSY_CARD_FILES names the card's folder; without it the cache is a folder
+#      here. The hard disk and the save states are Nano's to place (the definition's files.shared);
+#   3. names the card that has the display (HAKUX_DRM_CARD) when it is not card0: the GPU has a card node too,
+#      and which of the two comes first is the kernel's probe order;
+#   4. on RK3566, turns Mesa's PanVK on for hakuX (CU-HAKUX-LINUX-5, as joey64-run does, CU-JOEY64-LINUX-9);
+#   5. execs /usr/bin/hakux with the game, so its exit code and the stage's SIGTERM are hakuX's own.
+#
+# Test seam (linux/tests/test_hakux_run.py): THIMSY_ROOT prefixes /run, /proc, /sys and /storage; a device sets
+# none.
+set -u
+
+ROOT=${THIMSY_ROOT:-}
+HAKUX_HOME=${HAKUX_HOME:-/storage/.local/share/hakux}
+export HAKUX_HOME
+
+log() {
+	echo "hakux-run: $*" >&2
+}
+
+# The mount point of each drive, /storage/<id>, by path. /storage/ports is a view of the launch, not a drive.
+drives() {
+	local dev mnt rest
+	[ -r "$ROOT/proc/mounts" ] || return 0
+	while read -r dev mnt rest; do
+		case $mnt in
+		/storage/*/* | /storage/.* | /storage/emulated | /storage/self | /storage/ports) ;;
+		/storage/?*) echo "$mnt" ;;
+		esac
+	done <"$ROOT/proc/mounts" | sort -u
+}
+
+games=
+for d in /storage/emulated/0 $(drives); do
+	[ -d "$ROOT$d/ROMs/xbox" ] && games=${games:+$games:}$d/ROMs/xbox
+done
+HAKUX_GAMES=$games
+export HAKUX_GAMES
+
+cache=$ROOT$HAKUX_HOME/cache
+case ${THIMSY_CARD_FILES:-} in
+/storage/*/emulator_config/hakux)
+	card=$THIMSY_CARD_FILES/cache
+	if [ "$(readlink "$cache" 2>/dev/null)" != "$card" ]; then
+		if mkdir -p "$ROOT$HAKUX_HOME" "$ROOT$card"; then
+			# Changes a game's menu left there for the next start are another device's.
+			rm -f "$ROOT$card/run/changes" "$ROOT$card/run/changes.game"
+			# This device's own are taken along.
+			[ -L "$cache" ] || for f in changes changes.game; do
+				[ ! -f "$cache/run/$f" ] || { mkdir -p "$ROOT$card/run" && cp "$cache/run/$f" "$ROOT$card/run/$f"; }
+			done
+			rm -rf "$cache"
+			ln -s "$card" "$cache" || log "the cache stays on internal storage"
+		else
+			log "the cache's folder on the card can't be made"
+		fi
+	elif [ ! -d "$ROOT$card" ]; then
+		mkdir -p "$ROOT$card" || rm -f "$cache"	# hakuX makes its own
+	fi
+	;;
+*)
+	[ ! -L "$cache" ] || rm -f "$cache"		# no card now: hakuX makes its own
+	;;
+esac
+
+for c in "$ROOT"/sys/class/drm/card[0-9]*-*; do
+	[ -e "$c" ] || continue
+	c=${c##*/}
+	c=${c%%-*}
+	[ "$c" = card0 ] || { HAKUX_DRM_CARD=/dev/dri/$c && export HAKUX_DRM_CARD; }
+	break
+done
+
+family=
+[ -r "$ROOT/run/thimsy/family" ] && read -r family <"$ROOT/run/thimsy/family"
+case $family in
+rk3566) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1 && export PAN_I_WANT_A_BROKEN_VULKAN_DRIVER ;;
+esac
+
+exec "${HAKUX_BIN:-/usr/bin/hakux}" "$@"

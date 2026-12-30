@@ -79,7 +79,7 @@ class SchemaTest(unittest.TestCase):
 
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
-            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "joey64", "mednafen-psx-hw",
+            "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "hakux", "joey64", "mednafen-psx-hw",
             "mednafen-saturn", "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm",
             "seedlessds",
             "swanstation",
@@ -196,7 +196,7 @@ class RulesTest(unittest.TestCase):
                     first = d["launch"]["linux"][0]
                     self.assertNotEqual(first["id"], "app")   # the content entry stays the first
                     self.assertEqual(e["argv"][0], first["argv"][0])
-        self.assertEqual(with_app, {"ppsspp", "flycast", "joey64", "scummvm"})   # Mupen64Plus has no screen of its own
+        self.assertEqual(with_app, {"ppsspp", "flycast", "hakux", "joey64", "scummvm"})   # Mupen64Plus has no screen of its own
         self.assertIn("--config={config}", self.defs["scummvm"]["launch"]["linux"][1]["argv"])
 
     def test_paths(self):
@@ -215,7 +215,7 @@ class RulesTest(unittest.TestCase):
         its emulator reads: the program follows a link, or is told the folder in THIMSY_CARD_FILES."""
         folders = {n: d["storage"]["card_folder"] for n, d in self.defs.items() if "storage" in d}
         self.assertEqual({n: f for n, f in folders.items() if n != f}, {})
-        self.assertLessEqual({"flycast", "joey64", "mupen64plus", "ppsspp", "scummvm", "yabasanshiro2"}, set(folders))
+        self.assertLessEqual({"flycast", "hakux", "joey64", "mupen64plus", "ppsspp", "scummvm", "yabasanshiro2"}, set(folders))
         for name, d in self.defs.items():
             shared = d.get("files", {}).get("shared", [])
             if shared:
@@ -225,7 +225,11 @@ class RulesTest(unittest.TestCase):
                     continue
                 with self.subTest(definition=name):
                     card = b["dir"][len("{card}/emulator_config/%s/" % folders[name]):]
-                    self.assertIn(card, [f.get("card", f["rel"]) for f in shared])
+                    moved = [f.get("card", f["rel"]) for f in shared]
+                    if b["slot"] == "hakux_c":   # the C: drive, a folder of the hard disk that is moved whole
+                        self.assertTrue(card.startswith("native/hdd/") and "native" in moved)
+                    else:
+                        self.assertIn(card, moved)
                     self.assertIn("no_card_dir", b)
         yaba = (REPO / "tools" / "yabasanshiro2" / "linux" / "main.cpp").read_text(encoding="utf-8")
         self.assertIn('getenv("THIMSY_CARD_FILES")', yaba)
@@ -371,7 +375,11 @@ class DefaultsTest(unittest.TestCase):
     def test_every_family_gets_the_light_defaults(self):
         for family, ram in list(FAMILIES.items()) + [("", 0)]:
             with self.subTest(family=family or "unknown"):
-                self.assertEqual(image_defaults(self.defs, family, ram), self.LIGHT)
+                want = dict(self.LIGHT)
+                for system, d in SHIPPED["defaults_not_on"].items():   # Xbox, where Vulkan is (CU-HAKUX-LINUX-2)
+                    if family not in d["families"]:
+                        want[system] = d["emulator"]
+                self.assertEqual(image_defaults(self.defs, family, ram), want)
 
     def test_beetle_saturn_is_a_pick_never_the_default(self):
         """Beetle Saturn shows only on the strong families and no default names it."""
@@ -700,9 +708,9 @@ class Joey64Test(unittest.TestCase):
         self.assertIn("JOEY64_HOME=${JOEY64_HOME:-%s}" % home, run)
         self.assertIn("home=${JOEY64_HOME:-%s}" % home, first)
 
-    def test_only_joey64_opts_into_vulkan(self):
-        # D11's amendment (CU-JOEY64-LINUX-9): PanVK's opt-in is joey64-run's, on RK3566; no definition,
-        # RetroArch preset or other launch names Vulkan.
+    def test_only_the_wrappers_opt_into_vulkan(self):
+        # D11's amendment (CU-JOEY64-LINUX-9, CU-HAKUX-LINUX-5): PanVK's opt-in is joey64-run's and hakux-run's,
+        # on RK3566; no definition, RetroArch preset or other launch names Vulkan.
         for name, d in self.defs.items():
             text = json.dumps(d)
             with self.subTest(definition=name):
@@ -716,6 +724,54 @@ class Joey64Test(unittest.TestCase):
                 txt = p.read_text(encoding="utf-8", errors="replace")
                 self.assertNotIn("PAN_I_WANT", txt, p)
                 self.assertNotRegex(txt, r'video_driver\s*=\s*"vulkan"', p)
+
+
+class HakuxTest(unittest.TestCase):
+    """hakuX (CU-HAKUX-LINUX-2): Xbox where a device can run it, and its library in Applications."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.defs = definitions()
+
+    def test_the_definition(self):
+        d = self.defs["hakux"]
+        self.assertEqual(d["kind"], "standalone")
+        self.assertEqual((d["packages"], d["systems"]), (["com.rfandango.haku_x"], ["xbox"]))
+        home = d["config"]["home"]
+        g, e = d["launch"]["linux"]
+        self.assertEqual((g["id"], e["id"]), ("hakux", "app"))
+        self.assertEqual(g["argv"], ["/usr/share/thimsy/hakux/hakux-run", "{file.path}"])
+        self.assertEqual(e["argv"], g["argv"][:1])
+        self.assertEqual(g["env"], {"HOME": "/storage", "HAKUX_HOME": home})
+        self.assertEqual((g["hook"], g["display"], g["rotation"]), ("preload", "kms", {"mode": "none"}))
+        for key in ("env", "hook", "display", "sdl", "rotation", "close", "first_frame_timeout_s", "exit_key"):
+            self.assertEqual(e[key], g[key], key)
+        self.assertGreater(g["close"]["grace_ms"], 10000)   # hakux kills its program after 10 s
+        run = (LINUX / "package" / "hakux" / "hakux-run").read_text(encoding="utf-8")
+        self.assertIn("HAKUX_HOME=${HAKUX_HOME:-%s}" % home, run)
+
+    def test_the_disk_and_the_states_are_on_the_card(self):
+        """CU-HAKUX-LINUX-6: the whole native folder, in the place Android's move gives it, the dashboard's C: too."""
+        d = self.defs["hakux"]
+        self.assertEqual(d["storage"]["card_folder"], "hakux")
+        rows = {r["class"]: r for r in d["files"]["shared"]}
+        self.assertEqual((rows["drive"]["rel"], rows["drive"]["card"], rows["drive"].get("point", "link")),
+                         ("files/native", "native", "link"))
+        self.assertEqual((rows["states"]["rel"], rows["states"]["card"], rows["states"]["point"]),
+                         ("files/native/states", "native/states", "none"))
+        self.assertEqual(d["files"]["shared"][0], rows["states"])   # moved one by one before the folder is
+        bios = {b["slot"]: b for b in d["bios"]}
+        self.assertEqual(bios["hakux"]["dir"], "{home}/files/console")
+        self.assertEqual(bios["hakux_c"], {
+            "slot": "hakux_c", "dir": "{card}/emulator_config/hakux/native/hdd/Partition2",
+            "no_card_dir": "{home}/files/native/hdd/Partition2"})
+
+    def test_shown_with_vulkan_and_two_gigabytes(self):
+        devices = self.defs["hakux"]["devices"]
+        self.assertTrue(visible(devices, "rk3566", 1980))     # the ARC-D
+        self.assertFalse(visible(devices, "rk3566", 990))     # the ARC-S
+        self.assertFalse(visible(devices, "h700", 990))
+        self.assertTrue(visible(devices, "rk3588", 8192))
 
 
 class PackagingTest(unittest.TestCase):
