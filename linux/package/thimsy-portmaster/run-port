@@ -30,7 +30,7 @@ ports_home() {
 		for f in "$old"/*; do
 			name="${f##*/}"
 			case "$name" in
-			cog | flycast | joey64 | mupen64plus | ppsspp | retroarch | scummvm | seedlessds | yabasanshiro2) continue ;;
+			cog | flycast | hakux | joey64 | mupen64plus | ppsspp | retroarch | scummvm | seedlessds | yabasanshiro2) continue ;;
 			PortMaster) continue ;;   # ports take that one for the control folder
 			esac
 			[ -e "$f" ] && [ ! -L "$f" ] || continue

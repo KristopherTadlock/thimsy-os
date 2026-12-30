@@ -42,6 +42,13 @@ constexpr const char kTrustedFile[] = "/storage/.config/thimsy/ssh/wifi_trusted"
 constexpr const char kTrustedNowKey[] = "sys.thimsy.ssh.wifi_trusted_now";
 // "1" while root has a password or key of the user's own, "0" otherwise (Nano's Debug seam).
 constexpr const char kCredentialKey[] = "sys.thimsy.ssh.credential";
+// "1" while root has a password of the user's own, whatever keys there are, "0" otherwise: Nano's
+// Debugging Password row (CU-DEBUG-PASSWORD-1).
+constexpr const char kPasswordKey[] = "sys.thimsy.ssh.password";
+// thimsy-ssh-passwd's exit status for the published default password on a release image, and the
+// answer Nano knows it by (its platform/linux/Debug.cpp).
+constexpr int kPublicStatus = 3;
+constexpr const char kPublicAnswer[] = "error:public password";
 // NanoPrompt's keys (nano/NanoPrompt.h kReqProp, kReplyProp).
 constexpr const char kReqKey[] = "sys.gammaos.prompt.req";
 constexpr const char kReplyKey[] = "sys.gammaos.prompt.reply";
@@ -64,6 +71,9 @@ constexpr int kLeftLooks = 6;
 // A crypt(3) hash D50ssh takes (its valid_hash): "$<id>$..." with nothing that could end a
 // shadow field or line.
 bool validHash(const std::string& text);
+// Root has a password of the user's own: hashText's first line is a valid hash that is not the public
+// default.
+bool passwordOwn(const std::string& hashText);
 // The credential rule: the user's own password (a valid hash that is not the public default) or
 // an authorized key (a line that is neither blank nor a comment). Empty hash text reads as the
 // default.

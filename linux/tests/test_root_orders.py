@@ -21,7 +21,7 @@ S00BASE = (OVERLAY / "etc/init.d/S00base").read_text(encoding="utf-8")
 SESSION = LINUX / "src/thimsy-session/src"
 
 # The programs that run as root and stay so. (thimsy-stage, thimsy-sharefs and thimsy-shaders run as nano.)
-ROOT_PROGRAMS = ("thimsy-session", "thimsy-padd", "thimsy-update", "thimsy-charge", "thimsy-btagent")
+ROOT_PROGRAMS = ("thimsy-session", "thimsy-padd", "thimsy-update", "thimsy-start", "thimsy-charge", "thimsy-btagent")
 
 # Every place one of them listens or watches, and why no game or app gets an order in there.
 DOORS = {
@@ -54,7 +54,7 @@ def sources(program: str):
     """(name, text) of a program's sources: its own folder's, in C++, or its crate's, in Rust."""
     for top, kinds in ((LINUX / "src", (".cpp", ".h", ".c", ".inc")), (REPO / "rust/crates", (".rs",))):
         for p in sorted((top / program / "src").rglob("*")):
-            if p.suffix in kinds:
+            if p.suffix in kinds and "tests" not in p.parts:   # a crate's own tests
                 yield p.relative_to(top).as_posix(), p.read_text(encoding="utf-8")
 
 

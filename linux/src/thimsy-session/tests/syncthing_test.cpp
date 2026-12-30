@@ -47,8 +47,12 @@ class FakeSyncthingIo : public SyncthingIo {
     void recordPid(pid_t pid) override { pidFile = pid; }
     void clearPid() override { pidFile = 0; }
     void trimLog() override { trims++; }
+    void coverDrive(pid_t pid, const std::string& drive, bool on) override {
+        covers.push_back(std::to_string(pid) + (on ? " on " : " off ") + drive);
+    }
     bool newDrive() override { return driveWithoutView; }
 
+    std::vector<std::string> covers;
     bool pack = true;
     bool prepareOk = true;
     std::string prepareError = "read-only file system";
@@ -368,6 +372,20 @@ TEST(Syncthing, ANewDriveRestartsItOnceTheDrivesAreAllIn) {
     EXPECT_EQ(rig.svc.spawned.size(), 2u);
     EXPECT_EQ(rig.state(), "running");
     EXPECT_EQ(rig.mod->failures(), 0);
+}
+
+TEST(Syncthing, TheCoversOfADriveGoBeforeItDoes) {
+    StRig rig;
+    rig.startModule();
+    rig.host->coverDrive("/storage/1234-ABCD", false);
+    EXPECT_TRUE(rig.io->covers.empty());   // no daemon runs
+    rig.setKey(st::kEnabledKey, "1");
+    ASSERT_EQ(rig.svc.pids.size(), 1u);
+    rig.host->coverDrive("/storage/1234-ABCD", false);
+    rig.host->coverDrive("/storage/1234-ABCD", true);
+    const std::string pid = std::to_string(rig.svc.pids[0]);
+    EXPECT_EQ(rig.io->covers,
+              (std::vector<std::string>{pid + " off /storage/1234-ABCD", pid + " on /storage/1234-ABCD"}));
 }
 
 TEST(Syncthing, ADriveThatWentAgainRestartsNothing) {

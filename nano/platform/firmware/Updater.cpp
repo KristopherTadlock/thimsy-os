@@ -78,7 +78,7 @@ bool updateDownload(const nano::OtaUpdateInfo& info, const std::function<void(in
 
 const char* updateDownloadedPackage() { return "/data/gammaos_ota/package"; }
 
-void updateStage(const char* theme, const char* package) {
+void updateStage(const char* theme, const char* package, bool /*withoutWayBack*/) {
     property_set("sys.gammaos.ota.theme", theme);
     property_set("sys.gammaos.ota.package", package ? package : "");
     property_set("sys.gammaos.ota.autoinstall", "1");

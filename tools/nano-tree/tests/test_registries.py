@@ -298,6 +298,7 @@ class Capabilities(unittest.TestCase):
                           ("AppButtonMappings", "never()"),
                           ("BatterySaver", "never()"),
                           ("EmulatorFilesMove", "never()"),
+                          ("DebugPassword", 'marker("usb-debugging")'),
                           ("PadActions", 'marker("pad-actions")'),
                           ("PadActionActivity", "never()"),
                           ("PadActionLaunch", 'marker("pad-actions")'),

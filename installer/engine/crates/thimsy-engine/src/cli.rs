@@ -585,7 +585,9 @@ fn dispatch(
             }
             if dry_run {
                 let gpt = sdcard::read_image_gpt(&mut img)?;
-                let (first, last) = sdcard::preflight(&gpt, img.metadata()?.len(), target.size)?;
+                let guard = sdcard::has_guard(&mut img, &gpt)?;
+                let (first, last) =
+                    sdcard::preflight(&gpt, img.metadata()?.len(), target.size, guard)?;
                 // The dry run approves this exact image, hash included:
                 // it always hashes the image it checked and reports
                 // the hash, pinned or not, so the write repeats it as
@@ -600,7 +602,8 @@ fn dispatch(
                 // What a real write would keep and still owe, so the app
                 // can say both before anything is erased: an old library
                 // re-adopted (an exFAT at its own extent, a FAT or ext2/3/4
-                // up to the last usable sector), and the BL31 swap.
+                // up to the last usable sector), the programs that do not
+                // come onto such a card, and the BL31 swap.
                 let mut disk = sdcard::open_drive(&drive, &target, false)?;
                 let adopted = sdcard::kept_library(&mut disk, first, last)?;
                 let (games_last, games_adopted) = match adopted {
@@ -613,6 +616,7 @@ fn dispatch(
                     "drive_seq": target.seq,
                     "games_bytes": (games_last - first + 1) * sdcard::SECTOR,
                     "games_adopted": games_adopted,
+                    "programs": sdcard::programs_missing(guard, games_adopted),
                     "bl31_swap_required": linux.bl31_swap}));
             } else {
                 let mut disk = sdcard::open_drive(&drive, &target, true)?;
@@ -650,7 +654,8 @@ fn dispatch(
                 out(
                     json!({"type": "result", "ok": true, "image_bytes": r.image_bytes,
                     "image_sha256": r.image_sha256, "games_bytes": r.games_bytes,
-                    "games_adopted": r.games_adopted, "drive_serial": target.serial,
+                    "games_adopted": r.games_adopted, "programs": r.programs,
+                    "drive_serial": target.serial,
                     "bl31_swap_required": linux.bl31_swap}),
                 );
             }

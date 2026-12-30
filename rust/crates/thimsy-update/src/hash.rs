@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 
-//! The two checksums the updater needs: SHA-256 (FIPS 180-4) for the update file's images, and the CRC-32 of GPT
-//! headers and entry arrays (IEEE 802.3, reflected, as zlib's crc32()). No library: the updater must not depend on
-//! anything that an update could change under it.
+//! The two checksums an update needs: SHA-256 (FIPS 180-4) for what an update file has, and the CRC-32 of the update
+//! record and of GPT headers and entry arrays (IEEE 802.3, reflected, as zlib's crc32()). No library: the updater must
+//! not depend on anything that an update could change under it.
 
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
@@ -26,6 +26,7 @@ pub struct Sha256 {
 }
 
 impl Sha256 {
+    #[expect(clippy::new_without_default)]
     pub fn new() -> Self {
         Self {
             state: [
@@ -102,6 +103,12 @@ impl Sha256 {
         self.update(&end);
         self.state.iter().map(|v| format!("{v:08x}")).collect()
     }
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    let mut sha = Sha256::new();
+    sha.update(data);
+    sha.hex()
 }
 
 /// True for 64 lower-case hex digits.

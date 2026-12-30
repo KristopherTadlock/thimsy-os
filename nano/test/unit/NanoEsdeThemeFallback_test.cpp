@@ -57,6 +57,16 @@ TEST(EsdeThemeFallback, NothingIsGoneWhileTheChosenSetIsThereOrNotTheOneShown) {
     EXPECT_FALSE(loadedSetGone(true, "", "", kDef, false));
 }
 
+TEST(EsdeThemeFallback, OnlyAChosenSetOnADriveStillComingIsWaitedForAndBriefly) {
+    EXPECT_FALSE(waitForStore(kDef, true, kDef, true, 0));            // the default: no wait at all
+    EXPECT_FALSE(waitForStore(kDef, false, kDef, true, 0));
+    EXPECT_FALSE(waitForStore("slate-es-de", true, kDef, true, 0));   // a set that is there
+    EXPECT_TRUE(waitForStore("slate-es-de", false, kDef, true, 0));
+    EXPECT_TRUE(waitForStore("slate-es-de", false, kDef, true, kStorageWaitMs - 1));
+    EXPECT_FALSE(waitForStore("slate-es-de", false, kDef, true, kStorageWaitMs));
+    EXPECT_FALSE(waitForStore("slate-es-de", false, kDef, false, 0));   // the drive is in, or none is coming
+}
+
 TEST(EsdeThemeFallback, TheFirstLoadWaitsForStorageOnlyUnderTheBootScreenAndBriefly) {
     EXPECT_TRUE(waitForStorage(true, false, 20000, 0));                    // the boot sound is not ready
     EXPECT_TRUE(waitForStorage(true, false, 20000 + kStorageWaitMs - 1, 20000));

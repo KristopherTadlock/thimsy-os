@@ -22,7 +22,8 @@
 {"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "1"}, "within_ms": 5000}
 {"set_prop": {"sys.thimsy.shutdown_started": "1"}}
 {"expect": {"event": {"ev": "pause", "op": "abandon", "exit_key": true}, "after": {"ev": "pause", "op": "pause"}}, "within_ms": 10000, "note": "the game is let go so it can save on its close"}
-{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "overlay", "op": "show"}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "overlay", "op": "hide", "applied": true}, "after": {"ev": "pause", "op": "abandon"}}, "within_ms": 10000, "note": "the menu goes"}
+{"expect": {"event": {"ev": "overlay", "op": "crop", "applied": true}, "after": {"ev": "pause", "op": "abandon"}}, "within_ms": 10000, "note": "then only the notice's box shows (CU-SHUTDOWN-4)"}
 {"expect_prop": {"key": "sys.gammaos.nano.show_overlay", "equals": "0"}, "within_ms": 5000}
 {"expect": {"exited": false}, "note": "the overlay starts no shutdown of its own"}
 {"quit": true}

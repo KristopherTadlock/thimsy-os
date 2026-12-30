@@ -295,6 +295,8 @@
   "linuxStorageFailed": "No copiados (la tarjeta puede estar llena o defectuosa, o no se pudo leer el archivo):",
   "linuxListMore": "…y {count} más",
   "linuxAdoptedNote": "Se encontró una biblioteca de juegos de Thimsy existente donde va la unidad de juegos. Se conserva, no se borra, y el primer arranque no la formateará ni copiará juegos incluidos en ella.",
+  "linuxProgramsMissing": "Los emuladores aún no están en esta tarjeta. Copia el archivo de actualización completo de Thimsy (su nombre contiene «full» y termina en .update.tar) a la tarjeta y elige Configuración > Programas > Recuperar todo en el dispositivo.",
+  "linuxRawImageNote": "Escribir la imagen con otro programa borra los juegos de la tarjeta. Solo este instalador los conserva.",
   "linuxMinCard": "Este dispositivo necesita una tarjeta de al menos {size}.",
   "linuxPackinsHelp": "Déjalo vacío para omitirlo. Una carpeta con la forma del árbol de juegos incluidos (ROMs/ y ES-DE/); el primer arranque del dispositivo también copia sus propios juegos incluidos, así que esto puede duplicarlos.",
   "linuxStoragePreviewReport": "Crearía carpetas: {folders} · copiaría: {copied} · ya estaban: {kept} · tus archivos modificados conservados: {changed} · sin colocar: {unplaced}",

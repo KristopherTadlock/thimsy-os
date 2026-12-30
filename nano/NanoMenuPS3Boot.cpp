@@ -201,11 +201,11 @@ void NanoMenu::minimaSfx(int which) {
 }
 
 // ---- ES-DE theme navigation SFX -----------------------------------------------------------------
-// The active ES-DE theme's own <sound name=...> wavs (systembrowse/quicksysselect/select/back/
+// The active ES-DE theme's own <sound name=...> wavs (systembrowse/select/back/
 // scroll/favorite/launch), parsed into the system view as type "sound" with an absolute path.
 // Same low-latency file-static player model as gPs3Sfx: one player per slot, reloaded when the
 // theme changes the path. No-op when the theme omits a given sound (path empty).
-static NanoSfxPlayer     gEsdeSfx[7];
+static NanoSfxPlayer     gEsdeSfx[6];
 
 // The ES-DE home's startup sound (mods/57-boot-sound.sh installs it): its first two seconds as the
 // system view appears after a cold boot. The audio service answers only some seconds after the home
@@ -270,11 +270,11 @@ void NanoMenu::bootSoundPlay() {
 void NanoMenu::bootSoundDrop() {
     if (gBootSfxState.exchange(2) == 1) gBootSfx.release();
 }
-static menusounds::ThemeClip gEsdeClip[7];
+static menusounds::ThemeClip gEsdeClip[6];
 
 void NanoMenu::esdeSfx(int which) {
     if (!mEsdeTheme || !navSoundsOn()) return;
-    if (which < 0 || which >= 7) return;
+    if (which < 0 || which >= 6) return;
     const std::string path = mEsdeSoundPath[which];   // cached at load; no live-doc race
     const menusounds::ThemeClip::Do what = gEsdeClip[which].press(path);
     if (what == menusounds::ThemeClip::Do::Play) gEsdeSfx[which].trigger();
@@ -286,18 +286,18 @@ void NanoMenu::esdeSfx(int which) {
     }).detach();
 }
 
-// Snapshot the 7 ES-DE navigation-sound wav paths from the just-loaded theme (called by
+// Snapshot the 6 ES-DE navigation-sound wav paths from the just-loaded theme (called by
 // ensureEsdeTheme). The <sound> elements are theme-global (view name="all"), so they are the same
 // for every system; caching them here keeps esdeSfx off the live doc, which the render thread
 // reloads per focused system.
 void NanoMenu::esdeCacheSounds() {
-    static const char* kNames[7] = {
-        "systembrowse", "quicksysselect", "select", "back", "scroll", "favorite", "launch" };
-    for (int i = 0; i < 7; i++) { mEsdeSoundPath[i].clear(); gEsdeClip[i].forget(); }
+    static const char* kNames[6] = {
+        "systembrowse", "select", "back", "scroll", "favorite", "launch" };
+    for (int i = 0; i < 6; i++) { mEsdeSoundPath[i].clear(); gEsdeClip[i].forget(); }
     if (!mEsdeDoc.valid()) return;
     const nanoesde::View* v = mEsdeDoc.view("system");
     if (!v) return;
-    for (int i = 0; i < 7; i++) {
+    for (int i = 0; i < 6; i++) {
         auto it = v->elements.find(std::string("sound\x1f") + kNames[i]);
         if (it != v->elements.end()) mEsdeSoundPath[i] = it->second.getPath("path");
     }

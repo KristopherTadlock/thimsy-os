@@ -24,6 +24,8 @@ O ?= $(HOME)/.cache/thimsy/thimsy-session
 MEM_FLOOR_KB ?= 6000000
 LIMIT_AS ?= 3221225472
 TEST_TIMEOUT ?= 300
+# For each script of e2e: test_e2e.py alone takes about 7 minutes on a busy PC.
+E2E_TIMEOUT ?= 900
 PYTHON ?= python3
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -73,12 +75,19 @@ CORE_NAMES += core/InputRepeater
 CORE_NAMES += core/UsbWifi
 # CU-MEMORY: the swap file's folder and its cover (core/SwapCover.h).
 CORE_NAMES += core/SwapCover
+# Device mapper's calls, for the swap file and the programs (io/DeviceMapper.h).
+CORE_NAMES += io/DeviceMapper
+# CU-PROGRAMS: programs as files on the games drive (core/Programs.h, io/ProgramFiles.h, io/ProgramMounts.h)
+# and the covers over what of the system's is there (io/DriveCovers.h).
+CORE_NAMES += core/Programs io/ProgramFiles io/ProgramMounts io/DriveCovers
 # CU-MEMORY: thimsy-swap, a program of its own (src/swap/main.cpp); the tests take its parts.
 SWAP_NAMES := swap/SwapStack swap/RealSwapSys
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(APP_NAMES:%=$(O)/rel/%.o) $(THIMSY_RUST)
 ASAN_LIB_OBJS := $(LIB_NAMES:%=$(O)/asan/lib/%.o) $(CORE_NAMES:%=$(O)/asan/%.o) $(THIMSY_RUST)
-SWAP_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(O)/rel/core/SwapCover.o $(SWAP_NAMES:%=$(O)/rel/%.o) $(O)/rel/swap/main.o $(THIMSY_RUST)
+SWAP_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(O)/rel/core/SwapCover.o $(O)/rel/io/DeviceMapper.o $(SWAP_NAMES:%=$(O)/rel/%.o) $(O)/rel/swap/main.o $(THIMSY_RUST)
+# CU-PROGRAMS: the tool that runs one command with a program in place (src/program/main.cpp).
+PROGRAM_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(O)/rel/program/main.o $(THIMSY_RUST)
 SWAP_TEST_OBJS := $(SWAP_NAMES:%=$(O)/asan/%.o)
 ASAN_APP_OBJS := $(APP_NAMES:%=$(O)/asan/%.o)
 TEST_BINS := $(TESTS:%=$(O)/test/%)
@@ -88,13 +97,14 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 # GCC 9's ASan hangs at random on WSL2's kernel unless address space randomisation is off
 # (libthimsy/Makefile has the numbers), so test programs and the E2E run under setarch -R.
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
+E2E_RUN = $(RUN) setarch $$(uname -m) -R timeout $(E2E_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 .PHONY: check-programs all check unit e2e clean guard FORCE
 .SUFFIXES:
 .SECONDARY:
 
-all: guard $(O)/rel/thimsy-session $(O)/rel/thimsy-swap
+all: guard $(O)/rel/thimsy-session $(O)/rel/thimsy-swap $(O)/rel/thimsy-program
 
 guard:
 	@avail=$$(awk '/^MemAvailable:/ {print $$2}' /proc/meminfo 2>/dev/null); \
@@ -138,8 +148,15 @@ $(O)/rel/thimsy-session: $(REL_OBJS)
 $(O)/rel/thimsy-swap: $(SWAP_OBJS)
 	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
 
+$(O)/rel/thimsy-program: $(PROGRAM_OBJS)
+	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
+
 # For linux/tests/qemu/swap_guest.py, with CXX and O for aarch64: thimsy-swap and the test's own program.
 $(O)/rel/swap-guest: $(SRC)/../../tests/qemu/swap/guest.cpp $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(THIMSY_RUST)
+	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) $^ $(LIBS) -o $@
+
+# For linux/tests/qemu/programs_guest.py, statically linked (LIBS="-pthread -static", for this and thimsy-program).
+$(O)/rel/programs-guest: $(SRC)/../../tests/qemu/programs/guest.cpp $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(THIMSY_RUST)
 	$(CC_RUN) $(CXX) $(STD) $(WARN) $(REL_FLAGS) $(INC) $^ $(LIBS) -o $@
 
 $(O)/asan/thimsy-session: $(ASAN_LIB_OBJS) $(ASAN_APP_OBJS)
@@ -175,7 +192,9 @@ E2E_SCRIPTS := $(SRC)/tests/e2e/test_e2e.py $(sort $(wildcard $(SRC)/tests/e2e/l
 e2e: guard $(O)/asan/thimsy-session
 	@for t in $(E2E_SCRIPTS); do \
 		echo "== $$(basename $$t)"; \
-		$(TEST_ENV) THIMSY_SESSION_BIN=$(O)/asan/thimsy-session $(TEST_RUN) $(PYTHON) -B $$t || exit 1; \
+		$(TEST_ENV) THIMSY_SESSION_BIN=$(O)/asan/thimsy-session $(E2E_RUN) $(PYTHON) -B $$t || { \
+			if [ $$? = 124 ]; then late=" (timed out after $(E2E_TIMEOUT) s)"; else late=; fi; \
+			echo "thimsy-session: FAILED: $$(basename $$t)$$late" >&2; exit 1; }; \
 	done
 
 # Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once

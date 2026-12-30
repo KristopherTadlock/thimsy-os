@@ -1,117 +1,67 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 
-//! System Update on the card (linux/docs/update.md; DECISIONS.md CU-UPDATER): the A/B update of
-//! linux_handheld_plan.md 5.2, written anew (FlipBase's gptslot and mkupdate.py are BaseOS's files).
+//! System Update on the running device (linux/docs/update.md; DECISIONS.md CU-ONE-COPY). The card has one copy of the
+//! system, which is running and so cannot be written; its boot half (the kernel and the start system) is there twice.
 //!
-//! The card's uboot, boot and root entries each sit in a pair of equal halves tiled from 8 MiB (IMPLEMENTATION.md E.6,
-//! gpt_check's tiling rule): the entry names one half, the other is spare.
+//! - [`apply`] checks the update file against this device, copies the system to system.bak on the games drive and puts what
+//!   makes the new one into system.new beside it, reads both back, fills the boot half that is not in use, and writes the
+//!   record: the next start is the start system's.
+//! - (start) The start system writes the new system and gives it three starts (starter.rs).
+//! - [`commit`], on a start on trial that has proved itself: the new boot half becomes the card's, the record is cleared
+//!   and the two files go.
+//! - [`get_programs`] copies programs the user wants back from an update file (linux/docs/programs.md, 6.5).
+//! - [`settle`], at the menu of any other start: says how an update ended, and makes the two records, the two partition
+//!   tables and the drive's folder what they are with no update. Before D60firstboot has finished a new card's table it
+//!   leaves the table alone.
 //!
-//! - [`apply`] checks the update file against this unit, writes each image into its spare half while hashing it, reads
-//!   every half back and compares, then names the new halves in entries 7 to 9 (uboot_next, boot_next, root_next) and
-//!   writes the record: a trial of three boots. Entries 1 to 3 are not touched, so the card still boots the system it
-//!   has.
-//! - At the boot, boot.cmd finds the trial in the record, takes one of its boots and boots boot_next with root=PARTUUID
-//!   of root_next and thimsy.slot=next; after three it marks the record failed and boots entries 1 to 3 as before.
-//! - [`commit`], once a trial boot has proved itself (the session's Update module): entries 2 and 3 (and 1, see below)
-//!   take the new halves' ranges, entries 7 to 9 go, the record is cleared. From then on the new system is the card's.
-//! - [`settle`], at Nano's first frame on any other boot: a failed or abandoned trial is cleared, and
-//!   sys.thimsy.update.result says the update was rolled back.
-//!
-//! U-Boot itself: the SPL may load u-boot.itb from the entry named uboot or from a fixed sector. Until Phase 0 says
-//! which ([`SPL_FOLLOWS_UBOOT_ENTRY`], check U1), a new U-Boot is written to the uboot spare and copied over the running
-//! one at commit, after the new kernel and root proved they boot; an unchanged U-Boot is not written at all.
-//!
-//! Everything it touches is in [`Options`], so the tests run every step on an image file with a fake GPT under a
-//! temporary root.
+//! Everything it touches is in [`Options`], so the tests run every step on an image file and cut the power between any two
+//! writes.
 
-use std::collections::BTreeMap;
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::{self, Read};
-use std::os::unix::fs::FileExt;
+use std::io::Read;
 
-use thimsy_base::{number, path, show, sys};
+use thimsy_base::{number, path, show};
 
+use crate::block_map::{self, BLOCK, Run, SystemReader};
+use crate::bytes::get32;
+use crate::card::{
+    BOOT_ENTRY, BOOT_NEXT_ENTRY, BOOT_NEXT_NAME, CHUNK, GAMES_ENTRY, QUIET, Shape,
+    boot_image_bytes, boot_next, clear_boot_next, copy_to_card, first_start_done, hash_range, part,
+    reread_table,
+};
 use crate::disk::Disk;
+use crate::folder::{self, BACKUP, FOLDERS, Folder, NEW, new_file_head};
 use crate::gpt::{Entry, Gpt, Guid};
 use crate::hash::Sha256;
-use crate::record::{self, FLAG_BOOT, FLAG_ROOT, FLAG_UBOOT, Record, State};
-use crate::update_file::{Image, Manifest, Region};
+use crate::power::Power;
+use crate::programs::{self, Program, ProgramList};
+use crate::record::{
+    Ended, FLAG_BACKUP, FLAG_FILES_LEFT, FLAG_WHOLE, Pair, Record, Step, Sum, TRIAL_BOOTS,
+};
+use crate::text::{first_line, read_small, value_of, word_of, words};
+use crate::update_file::{Failed, UpdateFile, files_in};
 
-/// The layout (IMPLEMENTATION.md E.6): the slotted regions are tiled from 8 MiB.
-const LAYOUT_BASE: u64 = 8 << 20;
-/// The record's sector: the last sector before the first slotted region, inside the idbloader's reserved area, which
-/// the idbloader never fills (22-uboot.sh caps it at 16320 sectors from sector 64, and the RK3566 idbloader is far
-/// smaller). boot.cmd reads and writes the same sector (3fff); linux/src/thimsy-update/tests/fixtures/trial.txt holds
-/// both to it.
-// TODO(Phase 0, check U2 in linux/docs/update.md): the bootrom, the SPL and U-Boot never read or write sector 16383, and
-// boot.cmd's "mmc write" there works on the SD slot.
-pub const RECORD_OFFSET: u64 = LAYOUT_BASE - record::BYTES as u64;
-/// Boots the new system gets before U-Boot falls back (linux_handheld_plan.md 5.2: "rollback after three failed boots").
-pub const TRIAL_BOOTS: u32 = 3;
-/// Whether the SPL follows the uboot entry (true) or loads u-boot.itb from sector 16384 whatever the entry says (false).
-// TODO(Phase 0, check U1 in linux/docs/update.md): read the rk3566 SPL's
-// CONFIG_SYS_MMCSD_RAW_MODE_U_BOOT_USE_PARTITION(_NAME) and try a flipped uboot entry on the ARC.
-const SPL_FOLLOWS_UBOOT_ENTRY: bool = false;
-
-/// The last of the entries that name the running system; the new one's follow the card's other three.
-const LAST_ACTIVE_ENTRY: usize = 3;
-
-/// The entries an apply fills, in the regions' order: boot.cmd takes the new root by its number, and gpt_check.py checks
-/// them (test_gpt_check.py holds the three together).
-const NEXT_ENTRIES: [usize; 3] = [7, 8, 9];
-const NEXT_NAMES: [&str; 3] = ["uboot_next", "boot_next", "root_next"];
-
-impl Region {
-    pub const fn next_entry(self) -> usize {
-        NEXT_ENTRIES[self as usize]
-    }
-
-    fn next_name(self) -> &'static str {
-        NEXT_NAMES[self as usize]
-    }
-
-    fn flag(self) -> u32 {
-        [FLAG_UBOOT, FLAG_BOOT, FLAG_ROOT][self as usize]
-    }
-}
-
-const LAST_NEXT_ENTRY: usize = Region::Root.next_entry();
-
-/// A step that failed.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Failed {
-    /// Short; linux/docs/update.md lists them, and Nano's Linux Updater turns each into a sentence: nofile, format,
-    /// damaged, device, family, signature, nodisk, emmc, layout, busy, space, io, readback.
-    pub reason: &'static str,
-    /// For the log.
-    pub detail: String,
-}
-
-impl Failed {
-    pub fn new(reason: &'static str, detail: impl Into<String>) -> Self {
-        Self {
-            reason,
-            detail: detail.into(),
-        }
-    }
-}
-
-fn io_error(detail: String) -> Failed {
-    Failed::new("io", detail)
-}
-
-fn layout(detail: String) -> Failed {
-    Failed::new("layout", detail)
-}
+/// Starts of the new system that show the menu before the update is kept.
+const GOOD_STARTS: u32 = 1;
+/// The least battery to install with, in percent.
+const APPLY_BATTERY: i32 = 30;
+/// How much of the games drive an update leaves free.
+pub const DRIVE_SPARE: u64 = 16 << 20;
 
 /// A step that is done, or had nothing to do.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Done {
-    /// "ok" (a checked file), "ready", "none" (nothing to do), "installed" or "rolled-back".
+    /// "ok" (a checked file), "none" (nothing to do), "ready", "installed", "rolled-back", "not-installed", or "done" for
+    /// [`get_programs`].
     pub what: &'static str,
     /// The update's, when known.
     pub version: Vec<u8>,
+    /// commit and settle: done but for the update's files, as the games drive is not mounted yet. A settle once it is
+    /// deletes them.
+    pub files_left: bool,
 }
 
 impl Done {
@@ -119,6 +69,7 @@ impl Done {
         Self {
             what,
             version: version.to_vec(),
+            files_left: false,
         }
     }
 
@@ -129,23 +80,50 @@ impl Done {
 
 pub type Outcome = Result<Done, Failed>;
 
-/// Told a state ("checking", "writing", "verifying", "ready", "committing") and 0 to 100.
+fn failed(reason: impl Into<Vec<u8>>) -> impl FnOnce(String) -> Failed {
+    move |why| Failed::new(reason, why)
+}
+
+fn io(why: String) -> Failed {
+    Failed::new("io", why)
+}
+
+fn layout(why: impl Into<String>) -> Failed {
+    Failed::new("layout", why)
+}
+
+fn busy(why: &str) -> Failed {
+    Failed::new("busy", why)
+}
+
+/// The update starts from another system than the one that runs.
+fn start(version: &[u8], why: &str) -> Failed {
+    Failed::new([b"start:", version].concat(), why)
+}
+
+/// Told a state ("checking", "writing", "verifying", "ready", "committing", "installed"; [`get_programs`]' "copying") and
+/// 0 to 100.
 pub type Progress<'a> = Box<dyn Fn(&str, u32) + 'a>;
 /// Told a line for the log.
 pub type Log<'a> = Box<dyn Fn(&str) + 'a>;
 
 pub struct Options<'a> {
-    /// A prefix for /run, /sys, /proc and /dev ("" on a unit; the tests' folder).
+    /// A prefix for /run, /sys, /proc, /storage, /usr and /dev ("" on a unit; the tests' folder).
     pub root: Vec<u8>,
     /// The boot card's whole-disk node; empty reads /run/thimsy/bootdisk.
     pub disk: Vec<u8>,
+    /// The games drive's folder; empty looks it up in /proc/self/mountinfo.
+    pub games: Vec<u8>,
     /// ro.thimsy.device.id
     pub device: Vec<u8>,
     /// ro.thimsy.family
     pub family: Vec<u8>,
-    pub spl_follows_uboot_entry: bool,
-    /// Bytes per read and write.
-    pub chunk: usize,
+    /// ro.thimsy.version, the running one's.
+    pub version: Vec<u8>,
+    /// The screen's language, for the start system.
+    pub language: Vec<u8>,
+    /// The user agreed to have no way back.
+    pub without_backup: bool,
     pub progress: Progress<'a>,
     pub log: Log<'a>,
 }
@@ -155,22 +133,16 @@ impl Default for Options<'_> {
         Self {
             root: vec![],
             disk: vec![],
+            games: vec![],
             device: vec![],
             family: vec![],
-            spl_follows_uboot_entry: SPL_FOLLOWS_UBOOT_ENTRY,
-            chunk: 1 << 20,
+            version: vec![],
+            language: vec![],
+            without_backup: false,
             progress: Box::new(|_, _| {}),
             log: Box::new(|_| {}),
         }
     }
-}
-
-fn first_line(text: &[u8]) -> &[u8] {
-    let mut line = text.split(|c| *c == b'\n').next().unwrap_or_default();
-    while let [rest @ .., b'\r' | b' '] = line {
-        line = rest;
-    }
-    line
 }
 
 /// A name of a block device, as this family's kernels give them.
@@ -178,25 +150,46 @@ fn safe_name(name: &[u8]) -> bool {
     (1..=32).contains(&name.len()) && name.iter().all(|c| matches!(c, b'a'..=b'z' | b'0'..=b'9'))
 }
 
-impl Options<'_> {
-    /// A small file under the root; what cannot be read is empty.
-    fn read(&self, name: &str) -> Vec<u8> {
-        let mut text = vec![];
-        if let Ok(file) = File::open(path(&[&self.root, name.as_bytes()].concat())) {
-            let _ = file.take(64 << 10).read_to_end(&mut text);
+/// A folder of /proc/self/mountinfo, whose spaces and such are \040.
+fn unescaped(text: &[u8]) -> Vec<u8> {
+    let mut out = vec![];
+    let mut rest = text;
+    while let [c, after @ ..] = rest {
+        rest = after;
+        match after.split_at_checked(3) {
+            Some((digits, after)) if *c == b'\\' => {
+                let digits = digits.iter().take_while(|c| matches!(c, b'0'..=b'7'));
+                let value = digits.fold(0u32, |v, c| v << 3 | u32::from(c - b'0'));
+                out.push(value as u8);
+                rest = after;
+            }
+            _ => out.push(*c),
         }
-        text
+    }
+    out
+}
+
+impl Options<'_> {
+    fn under_root(&self, name: &str) -> Vec<u8> {
+        [&self.root, name.as_bytes()].concat()
     }
 
-    /// /run/thimsy/bootdisk (S00base, lib.sh's thimsy_save_bootdisk): KEY=VALUE lines.
-    fn boot_disk(&self) -> BTreeMap<Vec<u8>, Vec<u8>> {
-        let text = self.read("/run/thimsy/bootdisk");
-        text.split(|c| *c == b'\n')
-            .filter_map(|line| {
-                let eq = line.iter().position(|c| *c == b'=')?;
-                Some((line[..eq].to_vec(), first_line(&line[eq + 1..]).to_vec()))
-            })
-            .collect()
+    fn read(&self, name: &str) -> Vec<u8> {
+        read_small(&self.under_root(name))
+    }
+
+    /// The first line of a file under the root.
+    fn line(&self, name: &str) -> Vec<u8> {
+        first_line(&self.read(name)).to_vec()
+    }
+
+    fn is_there(&self, name: &str) -> bool {
+        std::fs::symlink_metadata(path(&self.under_root(name))).is_ok()
+    }
+
+    /// A value of /run/thimsy/bootdisk (S00base, lib.sh's thimsy_save_bootdisk): KEY=VALUE lines.
+    fn boot_disk(&self, key: &str) -> Vec<u8> {
+        value_of(&self.read("/run/thimsy/bootdisk"), key).to_vec()
     }
 
     /// The whole-disk node, refusing an eMMC boot (the SD-only principle: Thimsy never writes internal storage) and a
@@ -205,650 +198,986 @@ impl Options<'_> {
         if !self.disk.is_empty() {
             return Ok(self.disk.clone());
         }
-        let about = self.boot_disk();
-        let value = |key: &str| about.get(key.as_bytes()).map_or(&b""[..], |v| v);
-        if value("BOOT_EMMC") == b"1" {
+        if self.boot_disk("BOOT_EMMC") == b"1" {
             let why = "this system runs from internal storage, which Thimsy never writes";
             return Err(Failed::new("emmc", why));
         }
-        let name = value("BOOT_DISK");
-        if !safe_name(name) {
-            return Err(Failed::new(
-                "nodisk",
-                "no boot disk in /run/thimsy/bootdisk",
-            ));
+        let disk = self.boot_disk("BOOT_DISK");
+        if !safe_name(&disk) {
+            let why = "no boot disk in /run/thimsy/bootdisk";
+            return Err(Failed::new("nodisk", why));
         }
-        Ok([&self.root, &b"/dev/"[..], name].concat())
+        Ok([&self.root, &b"/dev/"[..], &disk].concat())
     }
 
-    /// Where the running root starts, in 512-byte sectors (sysfs's unit).
-    fn running_root(&self) -> Option<u64> {
-        let part = self.boot_disk().remove(&b"ROOT_PART"[..])?;
-        if !safe_name(&part) {
-            return None;
-        }
-        let text = self.read(&format!("/sys/class/block/{}/start", show(&part)));
-        let line = first_line(&text);
-        match number::unsigned_long(line)? {
-            (start, []) if !line.is_empty() => Some(start),
-            _ => None,
-        }
+    /// Whether the running system is the card's system entry (sysfs counts in 512-byte sectors).
+    fn running_root_is(&self, shape: &Shape) -> bool {
+        let part = self.boot_disk("ROOT_PART");
+        let start = shape
+            .root
+            .saturating_mul(u64::from(shape.sector_size / 512));
+        safe_name(&part)
+            && self.line(&format!("/sys/class/block/{}/start", show(&part)))
+                == start.to_string().as_bytes()
     }
 
     fn boot_id(&self) -> Vec<u8> {
-        first_line(&self.read("/proc/sys/kernel/random/boot_id")).to_vec()
+        self.line("/proc/sys/kernel/random/boot_id")
+    }
+
+    fn command_line(&self) -> Vec<u8> {
+        self.line("/proc/cmdline")
     }
 
     fn on_trial(&self) -> bool {
-        booted_trial(&self.read("/proc/cmdline"))
+        booted_trial(&self.command_line())
+    }
+
+    /// The boot card's games drive: where its partition is mounted, writable and with a filesystem the start system can
+    /// read. Several mounts of it (the launch views): the first of the whole drive.
+    fn games_folder(&self) -> Option<Vec<u8>> {
+        if !self.games.is_empty() {
+            return Some(self.games.clone());
+        }
+        let disk = self.boot_disk("BOOT_DISK");
+        if !safe_name(&disk) {
+            return None;
+        }
+        let p = if disk.last().is_some_and(u8::is_ascii_digit) {
+            "p"
+        } else {
+            ""
+        };
+        let node = format!("/sys/class/block/{}{p}{GAMES_ENTRY}/dev", show(&disk));
+        let device = self.line(&node);
+        if device.is_empty() {
+            return None;
+        }
+        self.read("/proc/self/mountinfo")
+            .split(|c| *c == b'\n')
+            .find_map(|line| {
+                let mut fields = words(line);
+                let (mounted, from) = (fields.nth(2)?, fields.next()?);
+                let (at, options) = (fields.next()?, fields.next()?);
+                let kind = fields.skip_while(|word| *word != b"-").nth(1)?;
+                let writable = options.split(|c| *c == b',').any(|word| word == b"rw");
+                (mounted == device
+                    && from == b"/"
+                    && matches!(kind, b"exfat" | b"vfat" | b"ext4")
+                    && writable)
+                    .then(|| [&self.root[..], &unescaped(at)].concat())
+            })
+    }
+
+    /// D60firstboot is at work on the card's table (its lock).
+    fn first_start_at_work(&self) -> Result<(), Failed> {
+        if self.is_there("/run/thimsy/boot/firstboot.lock") {
+            return Err(busy("the card's first start is still being finished"));
+        }
+        Ok(())
+    }
+
+    /// The running system's list of its programs. None when it has none, or none that can be read: nothing is deleted
+    /// then.
+    fn running_programs(&self) -> Option<ProgramList> {
+        let file = Disk::open(&self.under_root(programs::LIST), false).ok()?;
+        let mut text = vec![0; file.size().min(programs::MAX_LIST) as usize];
+        file.read(0, &mut text)
+            .and_then(|()| ProgramList::parse(&text))
+            .inspect_err(|why| self.say(why))
+            .ok()
     }
 
     fn say(&self, line: &str) {
         (self.log)(line);
     }
+
+    fn report(&self, state: &str, percent: u32) {
+        (self.progress)(state, percent);
+    }
 }
 
 /// "thimsy.slot=next" is on the kernel's command line.
 pub fn booted_trial(command_line: &[u8]) -> bool {
-    command_line
-        .split(|c| c.is_ascii_whitespace())
-        .any(|word| word == b"thimsy.slot=next")
+    word_of(command_line, "thimsy.slot") == b"next"
 }
 
-fn read_record(disk: &Disk) -> Result<Record, Failed> {
-    let mut sector = [0; record::BYTES];
-    disk.read(RECORD_OFFSET, &mut sector).map_err(io_error)?;
-    Ok(Record::decode(&sector).unwrap_or_default())
+/// The boot card, open and locked, with its table. An apply whose session ended goes on writing, and the new session knows
+/// nothing of it: the lock says so.
+struct OpenCard {
+    disk: Disk,
+    gpt: Gpt,
+    shape: Shape,
 }
 
-fn write_record(disk: &Disk, record: &Record) -> Result<(), Failed> {
-    disk.write(RECORD_OFFSET, &record.encode())
-        .and_then(|()| disk.flush())
-        .map_err(io_error)
+impl OpenCard {
+    fn open(o: &Options) -> Result<Self, Failed> {
+        let disk = Disk::open(&o.disk_path()?, true).map_err(io)?;
+        if !disk.lock() {
+            return Err(busy("another thimsy-update is writing the card"));
+        }
+        let gpt = Gpt::load(&disk).map_err(layout)?;
+        let shape = Shape::read(&gpt).map_err(layout)?;
+        Ok(Self { disk, gpt, shape })
+    }
 }
 
-/// No update pending; the version stays, for the messages.
-fn clear_record(disk: &Disk, version: &[u8]) -> Result<(), Failed> {
-    let none = Record {
-        version: version.to_vec(),
+/// The table is read again, changed and written, both copies.
+fn change_table(disk: &Disk, gpt: &mut Gpt, change: impl FnOnce(&mut Gpt)) -> Result<(), Failed> {
+    reread_table(disk, gpt).map_err(layout)?;
+    change(gpt);
+    gpt.save(disk).map_err(io)
+}
+
+/// Never 0, which is what an idle record has.
+fn random_word() -> u32 {
+    let mut word = [0; 4];
+    let read = File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut word));
+    match u32::from_ne_bytes(word) {
+        v @ 1.. if read.is_ok() => v,
+        _ => 1,
+    }
+}
+
+/// A random (version 4) GUID for boot_next.
+fn random_guid() -> Guid {
+    let mut b = [0; 16];
+    for word in b.as_chunks_mut().0 {
+        *word = random_word().to_ne_bytes();
+    }
+    b[7] = b[7] & 0x0f | 0x40; // the version is in the third field, low byte first
+    b[8] = b[8] & 0x3f | 0x80;
+    Guid(b)
+}
+
+/// The start system has work to do, by the record: a normal start then only came about because the loader could not read
+/// the record. Everything the way on needs stays as it is.
+fn start_systems_turn(record: &Record, gpt: &Gpt) -> bool {
+    match record.step {
+        Step::Writing | Step::Restoring => true,
+        Step::Trial => boot_next(gpt).is_some(),
+        Step::Idle | Step::Ready => false,
+    }
+}
+
+/// The folders of Linux/opt that an update wrote down (folder.rs): with them the files of a program that only one of the
+/// two systems knows are found as well.
+fn folders_of(folder: &Folder) -> BTreeSet<Vec<u8>> {
+    let text = folder.read(FOLDERS).ok().and_then(|file| {
+        let mut text = vec![0; Some(file.size()).filter(|n| *n <= 65536)? as usize];
+        file.read(0, &mut text).ok().map(|()| text)
+    });
+    let text = text.unwrap_or_default();
+    text.split(|c| *c == b'\n').map(<[u8]>::to_vec).collect()
+}
+
+/// Clears what an update leaves: the record, boot_next, two tables that differ, and the drive's files, among them the
+/// programs that neither the running system nor `next` names. The record says that there may be files until they are
+/// deleted, as the games drive is often not mounted yet when the menu shows. True when they are still there for that
+/// reason.
+fn tidy(
+    o: &Options,
+    (disk, gpt): (&Disk, &mut Gpt),
+    have: &Pair,
+    next: Option<&ProgramList>,
+) -> Result<bool, Failed> {
+    let blank = Record::default().encode();
+    let update = have.value.encode() != blank;
+    let rest = Record {
+        flags: if update { FLAG_FILES_LEFT } else { 0 },
         ..Default::default()
     };
-    write_record(disk, &none)
-}
-
-/// A random (version 4) GUID for a new entry.
-fn random_guid() -> Result<Guid, Failed> {
-    let mut b = [0; 16];
-    File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .map_err(|e| {
-            io_error(format!(
-                "no random numbers: {}",
-                sys::strerror(sys::code(&e))
-            ))
-        })?;
-    b[6] = b[6] & 0x0f | 0x40;
-    b[8] = b[8] & 0x3f | 0x80;
-    Ok(Guid::from_text_order(b))
-}
-
-/// The SHA-256 of `length` bytes of the disk from `offset`.
-fn hash_disk(
-    disk: &Disk,
-    offset: u64,
-    length: u64,
-    chunk: usize,
-    mut step: impl FnMut(u64),
-) -> Result<String, Failed> {
-    let mut sha = Sha256::new();
-    let mut buffer = vec![0; chunk];
-    let mut done = 0;
-    while done < length {
-        let part = &mut buffer[..chunk.min((length - done).try_into().unwrap_or(chunk))];
-        disk.read(offset + done, part).map_err(io_error)?;
-        sha.update(part);
-        done += part.len() as u64;
-        step(part.len() as u64);
+    if !have.same || have.value.encode() != rest.encode() {
+        rest.write(disk).map_err(io)?;
     }
-    Ok(sha.hex())
-}
-
-/// An image's bytes out of the update file, chunk by chunk, checked against its SHA-256 at the end.
-fn read_image(
-    file: &File,
-    image: &Image,
-    chunk: usize,
-    mut each: impl FnMut(u64, &[u8]) -> Result<(), Failed>,
-) -> Result<(), Failed> {
-    let mut sha = Sha256::new();
-    let mut buffer = vec![0; chunk];
-    let mut done = 0;
-    while done < image.size {
-        let want = chunk.min((image.size - done).try_into().unwrap_or(chunk));
-        let part = match file.read_at(&mut buffer[..want], image.offset + done) {
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Ok(n) if n > 0 => &buffer[..n],
-            _ => {
-                return Err(Failed::new(
-                    "damaged",
-                    format!("cannot read {}", show(&image.member)),
-                ));
-            }
-        };
-        sha.update(part);
-        each(done, part)?;
-        done += part.len() as u64;
+    let torn = gpt.from_backup() || !gpt.other_copy_same(disk);
+    if boot_next(gpt).is_some() || (torn && first_start_done(gpt)) {
+        change_table(disk, gpt, clear_boot_next)?;
     }
-    if sha.hex().as_bytes() != image.sha256 {
-        let why = format!("{} does not match its SHA-256", show(&image.member));
-        return Err(Failed::new("damaged", why));
-    }
-    Ok(())
-}
-
-fn open_file(name: &[u8]) -> Result<File, Failed> {
-    File::open(path(name)).map_err(|e| {
-        let why = sys::strerror(sys::code(&e));
-        Failed::new("nofile", format!("cannot open the file: {why}"))
-    })
-}
-
-/// The entry that an apply made for a region, if it is there.
-fn next_entry(gpt: &Gpt, region: Region) -> Option<&Entry> {
-    if gpt.count() < region.next_entry() {
-        return None;
-    }
-    let entry = gpt.entry(region.next_entry());
-    (entry.used() && entry.name == region.next_name()).then_some(entry)
-}
-
-fn any_next_entry(gpt: &Gpt) -> bool {
-    gpt.count() >= LAST_NEXT_ENTRY && Region::ALL.iter().any(|r| next_entry(gpt, *r).is_some())
-}
-
-/// Entries 7 to 9 may be used only by an earlier apply.
-fn check_next_entries(gpt: &Gpt) -> Result<(), Failed> {
-    if gpt.count() < LAST_NEXT_ENTRY {
-        return Err(layout("layout: the GPT has fewer than 9 entries".into()));
-    }
-    for region in Region::ALL {
-        let (n, entry) = (region.next_entry(), gpt.entry(region.next_entry()));
-        if entry.used() && next_entry(gpt, region).is_none() {
-            return Err(layout(format!(
-                "layout: entry {n} is in use ({})",
-                entry.name
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn clear_next_entries(gpt: &mut Gpt) {
-    for region in Region::ALL {
-        if next_entry(gpt, region).is_some() {
-            *gpt.entry_mut(region.next_entry()) = Entry::default();
-        }
-    }
-}
-
-/// The table as it is now, read again just before it is changed and written back whole. D60firstboot writes it too (the
-/// games entry made, then typed basic data once it has its filesystem): an older copy written over that would undo it,
-/// and D60firstboot formats a games entry that is not typed basic data. An error when an entry the update rests on (1 to
-/// 3, 7 to 9) is no longer what `gpt` says.
-fn reread_table(disk: &Disk, gpt: &mut Gpt) -> Result<(), Failed> {
-    let now = Gpt::load(disk).map_err(layout)?;
-    let ours = |n: &usize| *n <= LAST_ACTIVE_ENTRY || *n >= Region::Uboot.next_entry();
-    let same = now.count() == gpt.count()
-        && (1..=LAST_NEXT_ENTRY.min(now.count()))
-            .filter(ours)
-            .all(|n| {
-                let (a, b) = (gpt.entry(n), now.entry(n));
-                let what = |e: &Entry| (e.kind, e.first, e.last, e.name.clone());
-                (!a.used() && !b.used()) || what(a) == what(b)
-            });
-    if !same {
-        return Err(layout(
-            "layout: the system's entries changed meanwhile".into(),
-        ));
-    }
-    *gpt = now;
-    Ok(())
-}
-
-/// Copies the new U-Boot over the running one. A copy left unfinished is a card that does not start, so the source is
-/// read whole before the first write, only what differs is written (nothing, when a power cut came after an earlier
-/// copy), and what does not read back right from the card is written again, three times at most.
-fn copy_uboot(disk: &Disk, from: u64, to: u64, length: u64, chunk: usize) -> Result<(), Failed> {
-    const PASSES: usize = 3;
-    let mut last_error = None;
-    let mut keep = |result: Result<(), String>| result.map_err(|e| last_error = Some(e)).is_ok();
-    let mut want = vec![0; length as usize];
-    // False: what is read may be the kernel's copy of a write the card never got, here at first one of an earlier
-    // commit in this boot that was cut short.
-    let mut flushed = keep(disk.flush());
-    disk.read(from, &mut want).map_err(io_error)?;
-    let mut have = vec![0; chunk];
-    for pass in 0..=PASSES {
-        let mut same = true;
-        for (i, part) in want.chunks(chunk).enumerate() {
-            let at = to + (i * chunk) as u64;
-            let have = &mut have[..part.len()];
-            if flushed && keep(disk.read(at, have)) && have == part {
-                continue;
-            }
-            same = false;
-            if pass < PASSES {
-                keep(disk.write(at, part));
-            }
-        }
-        if same {
-            return Ok(());
-        }
-        if pass < PASSES {
-            flushed = keep(disk.flush());
-        }
-    }
-    Err(match last_error {
-        Some(why) => io_error(why),
-        None => Failed::new("readback", "the copied U-Boot reads back different"),
-    })
-}
-
-/// One slotted region of the card: which half is in use, and which is spare.
-#[derive(Debug)]
-pub struct Slot {
-    pub region: Region,
-    /// The entry that names the active half (1 to 3).
-    pub entry: usize,
-    /// Where its pair starts.
-    pub pair: u64,
-    /// Of one half.
-    pub sectors: u64,
-    pub active: u64,
-    pub spare: u64,
-}
-
-/// The three slots from the table. An error ("layout: ...") when the card does not have the A/B layout: a missing entry,
-/// an entry that is in neither half of its pair, or data inside a pair.
-pub fn slots(gpt: &Gpt) -> Result<[Slot; 3], String> {
-    let start = LAYOUT_BASE / u64::from(gpt.sector_size());
-    let mut pair = start;
-    let mut slot = |region: Region| {
-        let name = region.name();
-        let entry = gpt
-            .find(name)
-            .filter(|n| *n <= LAST_ACTIVE_ENTRY)
-            .ok_or_else(|| format!("layout: no entry {name} among entries 1 to 3"))?;
-        let (sectors, active) = (gpt.entry(entry).sectors(), gpt.entry(entry).first);
-        // Where both halves end, on a disk whose bytes can be counted.
-        let end = sectors
-            .checked_mul(2)
-            .and_then(|both| both.checked_add(pair))
-            .filter(|end| end.checked_mul(gpt.sector_size().into()).is_some());
-        let spare = match end {
-            Some(_) if sectors > 0 && active == pair => pair + sectors,
-            Some(_) if sectors > 0 && active == pair + sectors => pair,
-            _ => {
-                return Err(format!(
-                    "layout: {name} is in neither half of its pair at LBA {pair}"
-                ));
-            }
-        };
-        let slot = Slot {
-            region,
-            entry,
-            pair,
-            sectors,
-            active,
-            spare,
-        };
-        pair += 2 * sectors;
-        Ok(slot)
+    let Some(games) = o.games_folder() else {
+        return Ok(update);
     };
-    let slots = [
-        slot(Region::Uboot)?,
-        slot(Region::Boot)?,
-        slot(Region::Root)?,
-    ];
-    // Nothing else may sit in a pair (data starts right behind root's).
-    for n in LAST_ACTIVE_ENTRY + 1..=gpt.count() {
-        let entry = gpt.entry(n);
-        let ours = Region::ALL
-            .iter()
-            .any(|r| r.next_entry() == n && next_entry(gpt, *r).is_some());
-        if entry.used() && !ours && entry.first < pair && entry.last >= start {
-            return Err(format!(
-                "layout: entry {n} ({}) lies inside the A/B halves",
-                entry.name
-            ));
+    let folder = Folder::open(&games, folder::UPDATE, false).ok();
+    if let Some(running) = o.running_programs() {
+        let in_use: Vec<_> = [Some(&running), next].into_iter().flatten().collect();
+        let folders = folder.as_ref().map(folders_of).unwrap_or_default();
+        programs::clean(&games, &in_use, folders);
+    }
+    if let Some(folder) = folder {
+        for name in [BACKUP, NEW, FOLDERS] {
+            folder.remove(name.as_bytes());
+        }
+        if update {
+            folder.sync().map_err(io)?;
         }
     }
-    Ok(slots)
+    if update {
+        Record::default().write(disk).map_err(io)?;
+    }
+    Ok(false)
 }
 
-/// Reads the update file's manifest and checks it against the unit (device, family, signature).
-fn check_manifest(o: &Options, file: &[u8]) -> Result<Manifest, Failed> {
-    let manifest = Manifest::open(file)?;
-    if o.device.is_empty() || manifest.device != o.device {
+/// The files that lead from the running system to `last`, the first one first: last itself when it is whole or starts from
+/// the running system, else the steps in between that lie beside it.
+fn chain_to(running: &str, o: &Options, last: UpdateFile) -> Option<Vec<UpdateFile>> {
+    let folder_end = last
+        .path
+        .iter()
+        .rposition(|c| *c == b'/')
+        .map_or(0, |i| i + 1);
+    let folder = last.path[..folder_end].to_vec();
+    let mut chain = vec![last]; // the last one first, until the end
+    let mut beside: Option<Vec<UpdateFile>> = None;
+    while let Some(from) = &chain.last()?.manifest.from
+        && from.root.sha != running
+    {
+        let beside = beside.get_or_insert_with(|| {
+            let fits = |file: &UpdateFile| {
+                !file.manifest.is_whole()
+                    && file.manifest.device == o.device
+                    && file.manifest.layout == chain[0].manifest.layout
+            };
+            files_in(&folder)
+                .iter()
+                .filter_map(|name| UpdateFile::open(&[&folder[..], name].concat()).ok())
+                .filter(fits)
+                .collect()
+        });
+        let i = beside.iter().position(|u| u.manifest.root == from.root)?;
+        chain.push(beside.remove(i)); // each at most once, so this ends
+    }
+    chain.reverse();
+    Some(chain)
+}
+
+/// Whether the new system's program is to be put on the drive: not when it is there, and not when the user removed it,
+/// which is when the running system knows it and its file is not there.
+fn wants_program(games: &[u8], running: &ProgramList, program: &Program) -> bool {
+    !program.is_there(games)
+        && running
+            .find(&program.id)
+            .is_none_or(|old| old.size_there(games).is_some())
+}
+
+/// A program's file to copy, and where it is.
+struct Copy<'a> {
+    program: &'a Program,
+    from: (&'a Disk, u64),
+}
+
+impl Copy<'_> {
+    /// What it takes of a drive whose files take whole clusters.
+    fn room(&self, cluster: u64) -> u64 {
+        let size = self.program.size;
+        size.checked_next_multiple_of(cluster).unwrap_or(u64::MAX)
+    }
+}
+
+/// "space" with what is needed and what is missing, in MB.
+fn no_space(need: u64, room: u64) -> Failed {
+    let megabytes = |bytes: u64| bytes.div_ceil(1_000_000);
+    let (need, missing) = (megabytes(need), megabytes(need - room));
+    Failed::new(
+        format!("space:{need}:{missing}"),
+        "the games drive is too full",
+    )
+}
+
+/// Reads the update file's manifest and shape and checks them against the unit.
+fn check_shape(o: &Options, file: &[u8]) -> Result<UpdateFile, Failed> {
+    let update = UpdateFile::open(file)?;
+    let m = &update.manifest;
+    if o.device.is_empty() || m.device != o.device {
         let unit = if o.device.is_empty() {
             "unknown".into()
         } else {
             show(&o.device)
         };
-        let why = format!(
-            "the file is for {}, this unit is {unit}",
-            show(&manifest.device)
-        );
+        let why = format!("the file is for {}, this unit is {unit}", show(&m.device));
         return Err(Failed::new("device", why));
     }
-    if manifest.family != o.family {
-        let why = format!("the file is for family {}", show(&manifest.family));
+    if m.family != o.family {
+        let why = format!("the file is for family {}", show(&m.family));
         return Err(Failed::new("family", why));
     }
     // The security audit's slot (TODO.md, "signed updates"): no scheme is known yet.
-    if manifest.signature != b"none" {
-        let why = format!(
-            "signature scheme {} is not known here",
-            show(&manifest.signature)
-        );
+    if m.signature != b"none" {
+        let why = format!("signature scheme {} is not known here", show(&m.signature));
         return Err(Failed::new("signature", why));
     }
-    Ok(manifest)
+    let known = |what: &[u8]| {
+        if what.is_empty() {
+            "an unknown one".into()
+        } else {
+            show(what).into_owned()
+        }
+    };
+    let text = o.read("/usr/share/thimsy/card-layout");
+    let card = value_of(&text, "layout");
+    if card.is_empty() || m.layout != card {
+        return Err(layout(format!(
+            "the file is for the card layout {}, this card has {}",
+            show(&m.layout),
+            known(card)
+        )));
+    }
+    let line = o.command_line();
+    let loader = word_of(&line, "thimsy.loader");
+    if m.loader > 0 && (number::int(loader) as u32) < m.loader {
+        let why = format!(
+            "the update needs loader {}, this card has {}",
+            m.loader,
+            known(loader)
+        );
+        return Err(Failed::new("loader", why));
+    }
+    Ok(update)
 }
 
-/// The same, and reads every image and compares its SHA-256.
-pub fn check(o: &Options, file: &[u8]) -> Result<Manifest, Failed> {
-    let manifest = check_manifest(o, file)?;
-    let file = open_file(file)?;
-    for image in &manifest.images {
-        read_image(&file, image, o.chunk, |_, _| Ok(()))?;
+fn check_blocks(update: &UpdateFile) -> bool {
+    hash_range(&update.file, update.blocks_at, update.blocks_size, QUIET)
+        .is_ok_and(|sha| sha == update.manifest.blocks_sha)
+}
+
+/// thimsy-update check: the file is for this unit, and its blocks, its boot image and its programs are what their SHA-256
+/// says.
+pub fn check(o: &Options, file: &[u8]) -> Outcome {
+    let update = check_shape(o, file)?;
+    let m = &update.manifest;
+    let damaged = |why: String| Err(Failed::new("damaged", why));
+    if !check_blocks(&update) {
+        return damaged("the blocks do not match their SHA-256".into());
     }
-    Ok(manifest)
+    let is = |at: u64, size: u64, want: &str| {
+        hash_range(&update.file, at, size, QUIET).is_ok_and(|sha| sha == want)
+    };
+    if let Some(at) = update.boot_at
+        && !is(at, m.boot.size, &m.boot.sha)
+    {
+        return damaged("boot.img does not match its SHA-256".into());
+    }
+    let list = parse_list(&update)?.unwrap_or_default();
+    for program in &list.programs {
+        let good = match update.program(&program.path(), program.size) {
+            Some(at) => is(at, program.size, &program.sha),
+            None => !m.is_whole(), // a step has only what changed
+        };
+        if !good {
+            return damaged(format!("{} is not what the list names", program.path()));
+        }
+    }
+    Ok(Done::new("ok", &m.version))
+}
+
+/// The new system's list of programs, when it has one.
+fn parse_list(update: &UpdateFile) -> Result<Option<ProgramList>, Failed> {
+    if update.program_list.is_empty() {
+        return Ok(None);
+    }
+    ProgramList::parse(&update.program_list)
+        .map(Some)
+        .map_err(failed("format"))
+}
+
+/// One scale from 0 to 99 over all of the work.
+struct Meter<'a> {
+    o: &'a Options<'a>,
+    total: Cell<u64>,
+    moved: Cell<u64>,
+    last: Cell<Option<u32>>,
+}
+
+impl Meter<'_> {
+    fn state(&self, state: &'static str) -> impl Fn(u64) + '_ {
+        move |bytes| {
+            self.moved.set(self.moved.get() + bytes);
+            let percent = (self.moved.get() * 100)
+                .checked_div(self.total.get())
+                .map_or(99, |percent| percent.min(99) as u32);
+            if self.last.replace(Some(percent)) != Some(percent) {
+                self.o.report(state, percent);
+            }
+        }
+    }
+}
+
+/// The running system's length: the EROFS's own (the card's record of it).
+fn running_size(card: &OpenCard) -> Result<u64, Failed> {
+    let mut superblock = [0; 128];
+    let at = card.shape.root_at().saturating_add(1024);
+    card.disk.read(at, &mut superblock).map_err(io)?;
+    if get32(&superblock, 0) != 0xe0f5_e1e2 || superblock[12] != 12 {
+        let why = "the system entry holds no EROFS with 4 KiB blocks";
+        return Err(layout(why));
+    }
+    let size = u64::from(get32(&superblock, 36)) * BLOCK;
+    if size == 0 || size > card.shape.root_bytes() {
+        return Err(layout("the system's length"));
+    }
+    Ok(size)
+}
+
+/// apply. `copying` is set while there are new programs on the drive that no system waits for yet.
+fn prepare(o: &Options, file: &[u8], copying: &mut bool) -> Outcome {
+    o.report("checking", 0);
+    let last = check_shape(o, file)?;
+    let mut card = OpenCard::open(o)?;
+    let shape = card.shape;
+    if !o.running_root_is(&shape) {
+        let why = "the running system is not the card's system entry";
+        return Err(layout(why));
+    }
+    let running = o.running_programs();
+    let next = parse_list(&last)?;
+    if last.manifest.root.size > shape.root_bytes() || last.manifest.boot.size > shape.half_bytes()
+    {
+        return Err(layout("the update is larger than the card's entries"));
+    }
+
+    // An update that is still open, by the card's own word: this start may well not be its trial.
+    let records = Pair::read(&card.disk).map_err(io)?;
+    if records.value.step == Step::Trial && o.on_trial() {
+        return Err(busy("this start is the trial of an update"));
+    }
+    if start_systems_turn(&records.value, &card.gpt) {
+        return Err(busy("an update is being written"));
+    }
+    o.first_start_at_work()?;
+    if o.is_there("/storage/.factory-reset") {
+        return Err(Failed::new("reset", "a reset waits for the next start"));
+    }
+    if Power::read(&o.root).too_low(APPLY_BATTERY) {
+        let why = "the battery is under 30 % and no charger is there";
+        return Err(Failed::new("battery", why));
+    }
+    let no_drive = || Failed::new("nodrive", "the card's games drive is not there to write to");
+    let games = o.games_folder().ok_or_else(no_drive)?;
+
+    // What the files say of themselves before anything is made: the bar's length needs it. The sizes of the programs are
+    // the list's word alone here, so the sum may go round, and comes back when those that no file has are taken out.
+    let root_at = shape.root_at();
+    let old_size = running_size(&card)?;
+    let meter = Meter {
+        o,
+        total: Cell::new(3 * old_size + 2 * last.manifest.root.size + 2 * last.manifest.boot.size),
+        moved: Cell::new(0),
+        last: Cell::new(None),
+    };
+    let twice = |program: &Program| program.size.wrapping_mul(2);
+    let none = ProgramList::default();
+    let known = running.as_ref().unwrap_or(&none);
+    let wanted: Vec<&Program> = next
+        .iter()
+        .flat_map(|list| &list.programs)
+        .filter(|program| wants_program(&games, known, program))
+        .inspect(|program| {
+            let total = meter.total.get().wrapping_add(twice(program));
+            meter.total.set(total);
+        })
+        .collect();
+
+    // The running system's SHA-256, and the files that lead from it to the update.
+    let old_sha =
+        hash_range(&card.disk, root_at, old_size, &meter.state("checking")).map_err(io)?;
+    let newest = last.manifest.from.as_ref().map(|from| from.version.clone());
+    let newest = newest.unwrap_or_default();
+    let chain = chain_to(&old_sha, o, last).ok_or_else(|| {
+        let why = format!("no way from the running system ({old_sha}) to the update");
+        start(&newest, &why)
+    })?;
+    let to = &chain[chain.len() - 1].manifest;
+    let from = chain[0].manifest.from.as_ref();
+    if from.is_some_and(|from| from.root.size != old_size) {
+        return Err(start(&newest, "the running system has another length"));
+    }
+    if to.root.sha == old_sha {
+        o.say("the update is the running version: its files are written again");
+    }
+    if let Some(bad) = chain.iter().find(|update| !check_blocks(update)) {
+        let why = "the blocks do not match their SHA-256";
+        let why = format!("{}: {why}", show(&bad.path));
+        return Err(Failed::new("damaged", why));
+    }
+
+    // Each program from the newest file that has it. One that none has is left out: the player can get it back.
+    let find = |program| {
+        let found = chain.iter().rev().find_map(|update| {
+            let at = update.program(&Program::path(program), program.size)?;
+            Some((&update.file, at))
+        });
+        if found.is_none() {
+            let path = program.path();
+            o.say(&format!("the update has no {path}: it is left out"));
+            let total = meter.total.get().wrapping_sub(twice(program));
+            meter.total.set(total);
+        }
+        found.map(|from| Copy { program, from })
+    };
+    let copies: Vec<Copy> = wanted.into_iter().filter_map(find).collect();
+
+    // The boot half: the newest file that has one, else the running one, which then must be the one meant.
+    let boot = chain.iter().rev().find_map(|u| Some((&u.file, u.boot_at?)));
+    let not_the_one = || {
+        let why = "the running boot half is not the one the update starts from";
+        start(&newest, why)
+    };
+    let half = shape.running_half;
+    if boot.is_none() && boot_image_bytes(&card.disk, &shape, half) != Some(to.boot.size) {
+        return Err(not_the_one());
+    }
+    let boot_from = boot.unwrap_or((&card.disk, shape.bytes(half)));
+    let boot_sha = hash_range(boot_from.0, boot_from.1, to.boot.size, QUIET);
+    if !boot_sha.is_ok_and(|sha| sha == to.boot.sha) {
+        return Err(match boot {
+            Some(_) => Failed::new("damaged", "boot.img does not match its SHA-256"),
+            None => not_the_one(),
+        });
+    }
+
+    // The new system's map over the old one and the blocks of every file, renumbered.
+    let origins = block_map::merge(chain.iter().map(|update| &update.map));
+    let mut map: Vec<Run> = vec![];
+    let mut own = 0;
+    for origin in &origins {
+        let is_own = origin.file.is_some();
+        let block = if is_own { own } else { origin.block };
+        own += u32::from(is_own);
+        match map.last_mut() {
+            Some(run) if run.own == is_own && run.first + run.count == block => run.count += 1,
+            _ => map.push(Run {
+                first: block,
+                count: 1,
+                own: is_own,
+            }),
+        }
+    }
+    let head = new_file_head(&map, own, to.root.size);
+    let new_size = head.len() as u64 + u64::from(own) * BLOCK;
+    let (backup, whole) = (!o.without_backup, from.is_none());
+    if !backup && !whole {
+        let why = "without a backup only a whole update can be installed";
+        return Err(start(&newest, why));
+    }
+
+    // From here on the card is written. What an earlier update left goes first, so a power cut leaves a card that starts
+    // its system, with nothing waiting.
+    tidy(o, (&card.disk, &mut card.gpt), &records, next.as_ref())?;
+    let folder = Folder::open(&games, folder::UPDATE, true).map_err(failed("nodrive"))?;
+    let (room, cluster) = folder.room().map_err(|_| no_drive())?;
+    let programs = copies.iter().map(|copy| copy.room(cluster));
+    let least = programs.fold(new_size + DRIVE_SPARE, u64::saturating_add);
+    let need = least.saturating_add(if backup { old_size } else { 0 });
+    if room < need {
+        // Room for the update alone: the user may do without the way back.
+        if whole && backup && room >= least {
+            let why = "room for the update and not for the old system";
+            return Err(Failed::new("nobackup", why));
+        }
+        return Err(no_space(need, room));
+    }
+
+    // With the files begun and no more, a later settle has to delete them.
+    let begun = Record {
+        flags: FLAG_FILES_LEFT,
+        ..Default::default()
+    };
+    begun.write(&card.disk).map_err(io)?;
+    let mut buffer = vec![0; CHUNK];
+    let writing = meter.state("writing");
+    if backup {
+        let file = folder.make(BACKUP, 0o600).map_err(io)?;
+        let mut at = 0;
+        while at < old_size {
+            let part = part(&mut buffer, old_size - at);
+            card.disk.read(root_at + at, part).map_err(io)?;
+            file.write(at, part).map_err(io)?;
+            at += part.len() as u64;
+            writing(part.len() as u64);
+        }
+        file.flush().map_err(io)?;
+    }
+    let made = folder.make(NEW, 0o600).map_err(io)?;
+    made.write(0, &head).map_err(io)?;
+    let mut new_sha = Sha256::new();
+    new_sha.update(&head);
+    let mut at = head.len() as u64;
+    let most = CHUNK / BLOCK as usize;
+    let mut left = &origins[..];
+    while let [first, ..] = left {
+        let Some(number) = first.file else {
+            left = &left[1..];
+            continue;
+        };
+        // The blocks that lie one behind the other in one file, up to a chunk.
+        let follows = |(n, origin): (u32, &block_map::Origin)| {
+            origin.file == first.file && origin.block == first.block + n
+        };
+        let blocks = (0..)
+            .zip(left)
+            .take(most)
+            .take_while(|o| follows(*o))
+            .count();
+        let part = &mut buffer[..blocks * BLOCK as usize];
+        let update = &chain[number];
+        let from = update.blocks_at + u64::from(first.block) * BLOCK;
+        update.file.read(from, part).map_err(failed("damaged"))?;
+        made.write(at, part).map_err(io)?;
+        new_sha.update(part);
+        at += part.len() as u64;
+        left = &left[blocks..];
+        writing(part.len() as u64);
+    }
+    made.flush().map_err(io)?;
+    folder.sync().map_err(io)?;
+
+    // Read both back from the card, and build the new system once without writing it.
+    let verifying = meter.state("verifying");
+    let read_back = |what: &str| Failed::new("readback", format!("{what} reads back different"));
+    let mut backup_file = None;
+    if backup {
+        let file = folder.read(BACKUP).map_err(io)?;
+        if hash_range(&file, 0, old_size, &verifying).map_err(io)? != old_sha {
+            return Err(read_back(BACKUP));
+        }
+        backup_file = Some(file);
+    }
+    let new_file = folder.read(NEW).map_err(io)?;
+    let new_sha = new_sha.hex();
+    if hash_range(&new_file, 0, new_size, QUIET).map_err(io)? != new_sha {
+        return Err(read_back(NEW));
+    }
+    let blocks_at = head.len() as u64;
+    let built = SystemReader::new(
+        map,
+        backup_file.as_ref(),
+        &new_file,
+        blocks_at,
+        to.root.size,
+    );
+    let mut all = Sha256::new();
+    let mut at = 0;
+    while at < to.root.size {
+        let part = part(&mut buffer, to.root.size - at);
+        built.read(at, part).map_err(io)?;
+        all.update(part);
+        at += part.len() as u64;
+        verifying(part.len() as u64);
+    }
+    if all.hex() != to.root.sha {
+        let why = "the new system is not the manifest's";
+        return Err(Failed::new("damaged", why));
+    }
+
+    // The programs, beside the running system's. Where the two systems have them is written down first.
+    if running.is_some() || next.is_some() {
+        let lists = [&running, &next].into_iter().flatten();
+        let folders: BTreeSet<String> = lists.flat_map(ProgramList::folders).collect();
+        let text: String = folders.iter().map(|f| format!("{f}\n")).collect();
+        let file = folder.make(FOLDERS, 0o600).map_err(io)?;
+        file.write(0, text.as_bytes())
+            .and_then(|()| file.flush())
+            .and_then(|()| folder.sync())
+            .map_err(io)?;
+        *copying = true;
+        for copy in &copies {
+            copy.program.copy(&games, copy.from, &writing, &verifying)?;
+        }
+        folder.sync().map_err(io)?;
+    }
+
+    // The boot half that is not in use, and its name in the table as it is after these minutes.
+    let half = shape.bytes(shape.other_half);
+    copy_to_card(
+        &card.disk,
+        half,
+        boot_from,
+        to.boot.size,
+        &to.boot.sha,
+        &verifying,
+    )
+    .map_err(failed("readback"))?;
+    o.first_start_at_work()?;
+    change_table(&card.disk, &mut card.gpt, |gpt| {
+        *gpt.entry_mut(BOOT_NEXT_ENTRY) = Entry {
+            kind: gpt.entry(BOOT_ENTRY).kind,
+            unique: random_guid(),
+            first: shape.other_half,
+            last: shape.other_half + shape.half_sectors - 1,
+            name: BOOT_NEXT_NAME.into(),
+            ..Default::default()
+        };
+    })?;
+
+    let mut record = Record {
+        nonce: random_word(),
+        flags: if backup { FLAG_BACKUP } else { 0 } | if whole { FLAG_WHOLE } else { 0 },
+        old_half: shape.running_half as u32,
+        new_half: shape.other_half as u32,
+        backup: Sum {
+            size: old_size,
+            sha: old_sha,
+        },
+        new_file: Sum {
+            size: new_size,
+            sha: new_sha,
+        },
+        root: to.root.clone(),
+        boot: to.boot.clone(),
+        from_version: o.version.clone(),
+        version: to.version.clone(),
+        language: o.language.clone(),
+        boot_id: o.boot_id(),
+        ..Default::default()
+    };
+    record.enter(Step::Ready);
+    *copying = false; // a record that is written half may be the one the next start reads
+    record.write(&card.disk).map_err(io)?;
+    let version = show(&to.version);
+    o.say(&format!(
+        "update {version} is prepared: the next start installs it"
+    ));
+    o.report("ready", 100);
+    Ok(Done::new("ready", &to.version))
 }
 
 pub fn apply(o: &Options, file: &[u8]) -> Outcome {
-    (o.progress)("checking", 0);
-    let manifest = check_manifest(o, file)?;
-    let version = &manifest.version;
-    if o.on_trial() {
-        let why = "this boot is the trial of an update that is not yet the card's";
-        return Err(Failed::new("busy", why));
-    }
-    let disk = Disk::open(&o.disk_path()?, true).map_err(io_error)?;
-    // An apply whose session ended goes on writing, and the new session knows nothing of it.
+    let mut copying = false;
+    prepare(o, file, &mut copying).inspect_err(|_| {
+        // They take up the drive until the next start's settle otherwise.
+        if copying
+            && let Some(running) = o.running_programs()
+            && let Some(games) = o.games_folder()
+            && let Ok(folder) = Folder::open(&games, folder::UPDATE, false)
+        {
+            programs::clean(&games, &[&running], folders_of(&folder));
+        }
+    })
+}
+
+/// Copies each program of the group ("*": of all) that the running system's list names and the games drive does not have,
+/// from any update file for this device that has it. "version" when the file has none of them.
+pub fn get_programs(o: &Options, file: &[u8], group: &[u8]) -> Outcome {
+    o.report("copying", 0);
+    let no_card = |why: &str| Failed::new("nodrive", format!("no boot card: {why}"));
+    let disk = o.disk_path().map_err(|_| no_card(""))?;
+    let disk = Disk::open(&disk, false).map_err(|why| no_card(&why))?;
     if !disk.lock() {
-        return Err(Failed::new(
-            "busy",
-            "another thimsy-update is writing the card",
-        ));
+        return Err(busy("another thimsy-update has the card"));
     }
-    let mut gpt = Gpt::load(&disk).map_err(layout)?;
-    let slots = slots(&gpt).map_err(layout)?;
-    check_next_entries(&gpt)?;
-
-    // Never write the halves the running root is in.
-    let running = o
-        .running_root()
-        .ok_or_else(|| layout("cannot tell where the running root starts".into()))?;
-    let per_sector = u64::from(gpt.sector_size() / 512);
-    for slot in &slots {
-        if (slot.spare * per_sector..(slot.spare + slot.sectors) * per_sector).contains(&running) {
-            let why = format!("the running root is in {}'s spare half", slot.region.name());
-            return Err(Failed::new("busy", why));
-        }
+    o.first_start_at_work()?;
+    let running = o.running_programs().ok_or_else(|| {
+        let why = "this system has its programs in itself";
+        Failed::new("version", why)
+    })?;
+    let update = UpdateFile::open(file).map_err(|failed| Failed {
+        reason: match &failed.reason[..] {
+            b"nofile" | b"damaged" => failed.reason,
+            // An update for the layout before this one has no programs.
+            b"layout" => b"version".into(),
+            // No update file this one can read.
+            _ => b"format".into(),
+        },
+        ..failed
+    })?;
+    if update.manifest.device != o.device {
+        let why = format!("the file is for {}", show(&update.manifest.device));
+        return Err(Failed::new("device", why));
     }
+    let games = o
+        .games_folder()
+        .ok_or_else(|| Failed::new("nodrive", "the card's games drive is not there to write to"))?;
 
-    // What to write: each image into its region's spare; U-Boot only when it changed.
-    let mut jobs = vec![];
-    for slot in &slots {
-        let Some(image) = manifest.image(slot.region) else {
+    let mut copies = vec![];
+    let mut absent = 0; // missing on the card and not in the file
+    let mut total: u64 = 0;
+    for program in &running.programs {
+        if (group != b"*" && program.group.as_bytes() != group) || program.is_whole(&games) {
             continue;
-        };
-        if image.size > disk.at(slot.sectors) {
-            let why = format!(
-                "{} is larger than the {} entry",
-                show(&image.member),
-                slot.region.name()
-            );
-            return Err(Failed::new("space", why));
         }
-        if slot.region == Region::Uboot {
-            let have = hash_disk(&disk, disk.at(slot.active), image.size, o.chunk, |_| {})?;
-            if have.as_bytes() == image.sha256 {
-                o.say("U-Boot is unchanged; not written");
-                continue;
+        match update.program(&program.path(), program.size) {
+            Some(at) => {
+                copies.push(Copy {
+                    program,
+                    from: (&update.file, at),
+                });
+                total += 2 * program.size;
+            }
+            None => {
+                absent += 1;
+                o.say(&format!("the file has no {}", program.path()));
             }
         }
-        jobs.push((image, slot));
     }
-    let total: u64 = jobs.iter().map(|(image, _)| 2 * image.size).sum();
-
-    // Before the first write: a file that went away with its drive costs no waiting trial.
-    let file = open_file(file)?;
-
-    // An earlier trial that never booted goes first, so a power cut from here on leaves a card that boots its current
-    // system: the record, then the entries.
-    let old = read_record(&disk)?;
-    if old.state != State::None || any_next_entry(&gpt) {
-        clear_record(&disk, &old.version)?;
-        reread_table(&disk, &mut gpt)?;
-        clear_next_entries(&mut gpt);
-        gpt.save(&disk).map_err(io_error)?;
-        o.say("an earlier update that had not been started was dropped");
+    if absent > 0 && copies.is_empty() {
+        let why = "the file has none of the programs that are missing";
+        return Err(Failed::new("version", why));
     }
-
-    let (mut progressed, mut shown) = (0, None);
-    let mut step = |state: &str, bytes: u64| {
-        progressed += bytes;
-        let percent = (u128::from(progressed) * 100 / u128::from(total.max(1))).min(99) as u32;
-        if shown.replace(percent) != Some(percent) {
-            (o.progress)(state, percent);
-        }
+    let folder = Folder::open(&games, programs::FOLDER, true).map_err(failed("nodrive"))?;
+    let (room, cluster) = folder.room().map_err(|_| Failed::new("nodrive", ""))?;
+    let rooms = copies.iter().map(|copy| copy.room(cluster));
+    let need = rooms.fold(DRIVE_SPARE, u64::saturating_add);
+    if !copies.is_empty() && room < need {
+        return Err(no_space(need, room));
+    }
+    let meter = Meter {
+        o,
+        total: Cell::new(total),
+        moved: Cell::new(0),
+        last: Cell::new(Some(0)),
     };
-    for (image, slot) in &jobs {
-        let (member, region) = (show(&image.member), slot.region.name());
-        o.say(&format!(
-            "writing {member} into {region}'s spare half at LBA {}",
-            slot.spare
-        ));
-        read_image(&file, image, o.chunk, |done, part| {
-            disk.write(disk.at(slot.spare) + done, part)
-                .map_err(io_error)?;
-            step("writing", part.len() as u64);
-            Ok(())
-        })?;
+    let step = meter.state("copying");
+    for copy in &copies {
+        copy.program
+            .copy(&games, copy.from, &step, &step)
+            .map_err(|failed| Failed {
+                reason: match &failed.reason[..] {
+                    b"damaged" => failed.reason,
+                    _ => b"io".into(),
+                },
+                ..failed
+            })?;
     }
-    disk.flush().map_err(io_error)?;
-    for (image, slot) in &jobs {
-        let back = hash_disk(&disk, disk.at(slot.spare), image.size, o.chunk, |n| {
-            step("verifying", n)
-        })?;
-        if back.as_bytes() != image.sha256 {
-            let why = format!("{}'s spare half reads back different", slot.region.name());
-            return Err(Failed::new("readback", why));
-        }
+    if !copies.is_empty() {
+        folder.sync().map_err(io)?;
     }
-
-    // Name the new halves in the table as it is after these minutes, then start the trial.
-    reread_table(&disk, &mut gpt)?;
-    let mut flags = 0;
-    for (_, slot) in &jobs {
-        *gpt.entry_mut(slot.region.next_entry()) = Entry {
-            kind: gpt.entry(slot.entry).kind,
-            unique: random_guid()?,
-            first: slot.spare,
-            last: slot.spare + slot.sectors - 1,
-            attributes: 0,
-            name: slot.region.next_name().into(),
-        };
-        flags |= slot.region.flag();
+    // Other versions' files of these programs go, unless they are those of an update that is not over.
+    if Pair::read(&disk).is_ok_and(|records| records.value.step == Step::Idle) {
+        programs::clean(&games, &[&running], BTreeSet::new());
     }
-    gpt.save(&disk).map_err(io_error)?;
-    let trial = Record {
-        state: State::Trial,
-        tries: TRIAL_BOOTS,
-        flags,
-        version: version.clone(),
-        boot_id: o.boot_id(),
-    };
-    write_record(&disk, &trial)?;
-    o.say(&format!(
-        "update {} is ready: the next boot tries it",
-        show(version)
-    ));
-    (o.progress)("ready", 100);
-    Ok(Done::new("ready", version))
+    if absent > 0 {
+        let why = format!(
+            "{} copied, the file has not the other {absent}",
+            copies.len()
+        );
+        return Err(Failed::new("version", why));
+    }
+    Ok(Done::new("done", b""))
 }
 
 pub fn commit(o: &Options) -> Outcome {
     if !o.on_trial() {
         return Ok(Done::none());
     }
-    let disk = Disk::open(&o.disk_path()?, true).map_err(io_error)?;
-    // Another updater is at work.
-    if !disk.lock() {
-        return Ok(Done::none());
+    let mut card = OpenCard::open(o)?;
+    let records = Pair::read(&card.disk).map_err(io)?;
+    let mut record = records.value.clone();
+    if record.step != Step::Trial {
+        return Ok(Done::none()); // already kept
     }
-    let mut gpt = Gpt::load(&disk).map_err(layout)?;
-    let slots = slots(&gpt).map_err(layout)?;
-    let next = |region| next_entry(&gpt, region).map(|e| (e.first, e.last));
-    let (uboot_next, Some(boot_next), Some(root_next)) =
-        (next(Region::Uboot), next(Region::Boot), next(Region::Root))
-    else {
-        // Committed already.
-        return Ok(Done::none());
-    };
-    let per_sector = u64::from(gpt.sector_size() / 512);
-    if o.running_root()
-        .is_none_or(|start| root_next.0.checked_mul(per_sector) != Some(start))
-    {
-        return Err(Failed::new("busy", "the running root is not root_next"));
+    if !o.running_root_is(&card.shape) {
+        return Err(busy("the running system is not the card's"));
     }
-    let version = read_record(&disk)?.version;
-    (o.progress)("committing", 0);
-
-    // U-Boot's entry moves only where the SPL follows it (linux/docs/update.md, check U1). Otherwise a changed U-Boot is
-    // copied over the running one first, before the table changes, the one step with no way back: a copy that fails
-    // leaves the trial and uboot_next in place, so the next trial boot's first frame tries it again; a power cut after
-    // the copy and before the table is saved gives another trial boot, whose commit finds nothing left to copy.
-    let [uboot, boot, root] = &slots;
-    let mut moved = vec![(boot, boot_next), (root, root_next)];
-    if let Some(next) = uboot_next {
-        if o.spl_follows_uboot_entry {
-            moved.push((uboot, next));
-        } else {
-            o.say("copying the new U-Boot over the running one");
-            let [from, to, length] = [next.0, uboot.active, uboot.sectors].map(|lba| disk.at(lba));
-            copy_uboot(&disk, from, to, length, o.chunk)?;
-        }
+    o.report("committing", 0);
+    record.good = record.good.wrapping_add(1);
+    if record.good < GOOD_STARTS {
+        record.tries = TRIAL_BOOTS;
+        record.write(&card.disk).map_err(io)?;
+        return Ok(Done::new("none", &record.version));
     }
-
-    // Then the table: from now on the card boots the new system by its plain names.
-    reread_table(&disk, &mut gpt)?;
-    for (slot, (first, last)) in moved {
-        let active = gpt.entry_mut(slot.entry);
-        (active.first, active.last) = (first, last);
+    // The table first: with boot_next gone the loader starts the card's system whatever the record says.
+    if boot_next(&card.gpt).is_some() {
+        change_table(&card.disk, &mut card.gpt, |gpt| {
+            let next = gpt.entry(BOOT_NEXT_ENTRY);
+            let (first, last) = (next.first, next.last);
+            let boot = gpt.entry_mut(BOOT_ENTRY);
+            (boot.first, boot.last) = (first, last);
+            clear_boot_next(gpt);
+        })?;
     }
-    clear_next_entries(&mut gpt);
-    gpt.save(&disk).map_err(io_error)?;
-    clear_record(&disk, &version)?;
-    o.say(&format!(
-        "update {} is now the card's system",
-        show(&version)
-    ));
-    (o.progress)("installed", 100);
-    Ok(Done::new("installed", &version))
+    let files_left = tidy(o, (&card.disk, &mut card.gpt), &records, None)?;
+    let version = show(&record.version);
+    o.say(&format!("update {version} is now the card's system"));
+    o.report("installed", 100);
+    Ok(Done {
+        files_left,
+        ..Done::new("installed", &record.version)
+    })
 }
 
 pub fn settle(o: &Options) -> Outcome {
-    // A trial boot is commit's work.
-    if o.on_trial() {
-        return Ok(Done::none());
-    }
-    let disk = Disk::open(&o.disk_path()?, true).map_err(io_error)?;
-    if !disk.lock() {
-        return Ok(Done::none());
-    }
-    let record = read_record(&disk)?;
-    let mut gpt = Gpt::load(&disk).map_err(layout)?;
-    let entries = any_next_entry(&gpt);
-    let tried = match record.state {
-        State::None if !entries => return Ok(Done::none()),
-        // Written in this boot: it waits for the reboot that starts it.
-        State::Trial if !record.boot_id.is_empty() && record.boot_id == o.boot_id() => {
-            return Ok(Done::none());
-        }
-        State::None => false,
-        State::Trial => entries,
-        State::Failed => true,
+    let mut card = match OpenCard::open(o) {
+        Err(failed) if failed.reason == b"busy" => return Ok(Done::none()),
+        card => card?,
     };
-    let version = &record.version;
-    if record.state != State::None {
-        clear_record(&disk, version)?;
+    let records = Pair::read(&card.disk).map_err(io)?;
+    let record = &records.value;
+    if record.step != Step::Idle && o.on_trial() {
+        return Ok(Done::none()); // commit's work
     }
-    if entries {
-        reread_table(&disk, &mut gpt)?;
-        clear_next_entries(&mut gpt);
-        gpt.save(&disk).map_err(io_error)?;
-    }
-    if !tried {
-        // What an earlier card or a cut left.
+    let version = &record.version[..];
+    // The start system goes on at the next start.
+    let goes_on = start_systems_turn(record, &card.gpt);
+    // An update prepared in this start waits for the restart that installs it.
+    let this_start = !record.boot_id.is_empty() && record.boot_id == o.boot_id();
+    if goes_on || (record.step == Step::Ready && this_start) {
         return Ok(Done::new("none", version));
     }
-    o.say(&format!(
-        "update {} did not start; the card keeps its system",
-        show(version)
-    ));
-    Ok(Done::new("rolled-back", version))
+    let (what, version) = match (record.step, record.ended) {
+        // Its three starts went by before the start system wrote anything. No version: Nano then says that it could not
+        // start, not that its files were changed.
+        (Step::Ready, _) => ("not-installed", &b""[..]),
+        // Kept, and cut before the record.
+        (Step::Trial, _) | (_, Ended::Installed) => ("installed", version),
+        (_, Ended::RolledBack) => ("rolled-back", version),
+        (_, Ended::NotInstalled) => ("not-installed", version),
+        (_, Ended::None) => ("none", version),
+    };
+    let mut done = Done::new(what, version);
+    done.files_left = tidy(o, (&card.disk, &mut card.gpt), &records, None)?;
+    Ok(done)
 }
 
-/// Key=value lines about the card: the slots, the next entries, the record.
+/// Key=value lines about the card: the halves, the system, the record's two copies.
 pub fn status(o: &Options) -> Vec<u8> {
+    let error = |why: &[u8]| [b"error=", why, b"\n"].concat();
     let name = match o.disk_path() {
         Ok(name) => name,
-        Err(e) => return format!("error={}\n", e.reason).into(),
+        Err(failed) => return error(&failed.reason),
     };
-    let (disk, gpt) = match Disk::open(&name, false).and_then(|d| Gpt::load(&d).map(|g| (d, g))) {
-        Ok(both) => both,
-        Err(why) => return format!("error={why}\n").into(),
+    let loaded = Disk::open(&name, false).and_then(|disk| Ok((Gpt::load(&disk)?, disk)));
+    let (gpt, disk) = match loaded {
+        Ok(loaded) => loaded,
+        Err(why) => return error(why.as_bytes()),
     };
-    let mut out = [&b"disk="[..], &name, b"\n"].concat();
-    let mut line =
-        |key: &str, value: &[u8]| out.extend([key.as_bytes(), b"=", value, b"\n"].concat());
-    match slots(&gpt) {
-        Ok(slots) => {
-            for slot in slots {
-                let name = slot.region.name();
-                line(
-                    &format!("{name}.half"),
-                    if slot.active == slot.pair { b"a" } else { b"b" },
-                );
-                line(
-                    &format!("{name}.active_lba"),
-                    slot.active.to_string().as_bytes(),
-                );
-                line(
-                    &format!("{name}.spare_lba"),
-                    slot.spare.to_string().as_bytes(),
-                );
-            }
+    let mut lines = vec![];
+    match Shape::read(&gpt) {
+        Ok(shape) => {
+            let half = if shape.running_half < shape.other_half {
+                "a"
+            } else {
+                "b"
+            };
+            lines.push(format!("boot.half={half}"));
+            lines.push(format!("boot.lba={}", shape.running_half));
+            lines.push(format!("root.lba={}", shape.root));
+            lines.push(format!("root.mib={}", shape.root_bytes() >> 20));
         }
-        Err(why) => line("layout", why.as_bytes()),
+        Err(why) => lines.push(format!("layout={why}")),
     }
-    for region in Region::ALL {
-        if let Some(entry) = next_entry(&gpt, region) {
-            line(
-                &format!("{}_lba", region.next_name()),
-                entry.first.to_string().as_bytes(),
-            );
-        }
+    let next = u32::from(boot_next(&gpt).is_some());
+    lines.push(format!("boot_next={next}"));
+    let same = gpt.other_copy_same(&disk);
+    let tables = if same { "same" } else { "differ" };
+    lines.push(format!("tables={tables}"));
+    let mut out = [b"disk=", &name[..], b"\n"].concat();
+    if let Ok(records) = Pair::read(&disk) {
+        let copies = match (records.same, records.good_a, records.good_b) {
+            (true, ..) => "same",
+            (_, true, true) => "differ",
+            (_, false, false) => "none",
+            _ => "one",
+        };
+        let record = &records.value;
+        lines.push(format!("record.copies={copies}"));
+        lines.push(format!("record.step={}", record.step.name()));
+        lines.push(format!("record.go={}", record.go));
+        lines.push(format!("record.tries={}", record.tries));
+        lines.push(format!("record.version={}", show(&record.version)));
     }
-    if let Ok(record) = read_record(&disk) {
-        let state = ["none", "trial", "failed"][record.state as usize];
-        line("record.state", state.as_bytes());
-        line("record.tries", record.tries.to_string().as_bytes());
-        line("record.version", &record.version);
+    lines.push(format!("trial_boot={}", u32::from(o.on_trial())));
+    for line in lines {
+        out.extend(line.as_bytes());
+        out.push(b'\n');
     }
-    line("trial_boot", if o.on_trial() { b"1" } else { b"0" });
     out
 }

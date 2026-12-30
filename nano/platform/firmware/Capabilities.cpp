@@ -119,6 +119,7 @@ class FirmwareCapabilities : public nanoplat::Capabilities {
         case Cap::EmulatorFilesMove:   // NanoSdMove.cpp's move and the emu_sd setting
             return true;
         case Cap::SwapAutomatic:   // gammaos-swap.sh makes a file of the size chosen
+        case Cap::DebugPassword:   // adbd asks per computer and per network; there is no password
         case Cap::Count:
             return false;
         }

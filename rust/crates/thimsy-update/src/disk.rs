@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 
-//! The boot card as the updater sees it: the whole-disk node (/dev/mmcblk1), or in the tests a plain image file.
+//! The boot card as an update sees it: the whole-disk node (/dev/mmcblk1), or in the tests a plain image file. Update
+//! files and what an update has on the games drive are read and written with it too.
 
+use std::cell::Cell;
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io;
-use std::os::unix::fs::{FileExt, FileTypeExt};
+use std::os::unix::fs::{FileExt, FileTypeExt, OpenOptionsExt};
 
 use thimsy_base::{path, show, sys};
 
-use crate::block;
+use crate::kernel;
 
 /// Reads and writes by byte offset, every one whole (a short read or write is an error). [`Disk::flush`] makes what was
 /// written durable and drops the kernel's cached copy, so that a read afterwards comes from the card: the read-back
@@ -25,10 +27,12 @@ pub struct Disk {
     name: String,
     block: bool,
     sector_size: u32,
-    size: u64,
+    size: Cell<u64>,
+    /// A write may go on past the end: a new file.
+    growing: bool,
 }
 
-fn why(error: &io::Error) -> String {
+pub(crate) fn why(error: &io::Error) -> String {
     sys::strerror(sys::code(error))
 }
 
@@ -38,15 +42,21 @@ impl Disk {
         let file = OpenOptions::new()
             .read(true)
             .write(writable)
+            .custom_flags(sys::O_NONBLOCK) // a FIFO is not waited on
             .open(path(name))
             .map_err(|e| format!("cannot open {shown}: {}", why(&e)))?;
+        Self::adopt(file, shown, false)
+    }
+
+    /// The same for a file that is open already. `growing`: [`Disk::write`] may go on past its end.
+    pub fn adopt(file: File, shown: String, growing: bool) -> Result<Self, String> {
         let about = file
             .metadata()
             .map_err(|e| format!("cannot stat {shown}: {}", why(&e)))?;
         let block = about.file_type().is_block_device();
         let (mut sector_size, mut size) = (512, about.len());
         if block {
-            if let Some(given) = block::sector_size(&file)
+            if let Some(given) = kernel::sector_size(&file)
                 .ok()
                 .and_then(|s| u32::try_from(s).ok())
                 && given.is_power_of_two()
@@ -54,7 +64,7 @@ impl Disk {
             {
                 sector_size = given;
             }
-            size = block::size(&file).map_err(|e| format!("cannot size {shown}: {}", why(&e)))?;
+            size = kernel::size(&file).map_err(|e| format!("cannot size {shown}: {}", why(&e)))?;
         } else if !about.is_file() {
             return Err(format!("{shown} is neither a block device nor a file"));
         }
@@ -63,7 +73,8 @@ impl Disk {
             name: shown,
             block,
             sector_size,
-            size,
+            size: Cell::new(size),
+            growing,
         })
     }
 
@@ -76,13 +87,17 @@ impl Disk {
         &self.name
     }
 
+    pub fn size(&self) -> u64 {
+        self.size.get()
+    }
+
     /// The logical sector size; 512 for a file.
     pub fn sector_size(&self) -> u32 {
         self.sector_size
     }
 
     pub fn sectors(&self) -> u64 {
-        self.size / u64::from(self.sector_size)
+        self.size.get() / u64::from(self.sector_size)
     }
 
     /// Where a sector starts. One that no disk has is past every disk's end.
@@ -92,6 +107,7 @@ impl Disk {
 
     fn holds(&self, offset: u64, length: usize) -> bool {
         self.size
+            .get()
             .checked_sub(offset)
             .is_some_and(|left| length as u64 <= left)
     }
@@ -109,11 +125,13 @@ impl Disk {
     }
 
     pub fn write(&self, offset: u64, data: &[u8]) -> Result<(), String> {
-        if !self.holds(offset, data.len()) {
+        if !self.growing && !self.holds(offset, data.len()) {
             return Err(format!("a write past the end of {}", self.name));
         }
         #[cfg(test)]
-        crate::tests::power::write(&self.file, offset, data)?;
+        crate::tests::watch::before_write(&self.name, &self.file, offset, data)?;
+        let end = offset.saturating_add(data.len() as u64);
+        self.size.set(self.size.get().max(end));
         self.file
             .write_all_at(data, offset)
             .map_err(|e| match e.kind() {
@@ -127,11 +145,13 @@ impl Disk {
             .sync_all()
             .map_err(|e| format!("fsync {}: {}", self.name, why(&e)))?;
         if self.block {
-            block::drop_buffers(&self.file)
+            kernel::drop_buffers(&self.file)
                 .map_err(|e| format!("BLKFLSBUF {}: {}", self.name, why(&e)))?;
         } else {
-            block::drop_cache(&self.file);
+            kernel::drop_cache(&self.file);
         }
+        #[cfg(test)]
+        crate::tests::watch::flushed(&self.name);
         Ok(())
     }
 }

@@ -5,6 +5,10 @@
 #include <gtest/gtest.h>
 
 #include "NanoHudPark.h"
+#include "NanoSliderHud.h"
+
+#include <algorithm>
+#include <vector>
 
 using namespace android::hudpark;
 
@@ -39,6 +43,69 @@ TEST(HudPark, OnePressIsOneStepWhicheverComesFirst) {
 TEST(HudPark, TheParkedOverlayReadsNoKeyOfItsOwn) {
     EXPECT_FALSE(stepsOwnBar(true, false, true));   // parked: hudParkedTick has the steps, no key is read
     EXPECT_FALSE(stepsOwnBar(false, true, true));
+}
+
+// Volume Up held at the home: the bar goes with the level the platform steps (it stopped at the first step).
+TEST(HudPark, AHeldKeyMovesTheHomesBarWithTheLevel) {
+    const auto held = [](bool platformSteps) {
+        int index = 12;   // 60 of 100, a new card's level
+        for (int value : {1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 0})
+            if (keyStepsBar(value, platformSteps)) index = std::min(20, index + 1);
+        return index;
+    };
+    EXPECT_EQ(held(true), 20);    // thimsy-session: the press and seven repeats reach 100
+    EXPECT_EQ(held(false), 13);   // the firmware's bar: the press alone, as before
+}
+
+namespace {
+
+// The middle row of the parked bar's picture: nano_slider::draw on a cleared canvas with the overlay's
+// blending (NanoMenu::setUiBlend) or none, then the game's plane under it, premultiplied and limited to
+// white as the display does it. Grey is enough: the bar has no colour.
+struct RowCanvas {
+    float vw, vh;
+    bool blend;
+    std::vector<float> c, a;
+    RowCanvas(float w, float h, bool b) : vw(w), vh(h), blend(b), c((size_t)w, 0.0f), a((size_t)w, 0.0f) {}
+    void rect(float x, float y, float w, float h, float r, float, float, float al) {
+        const float s = nano_slider::scaleFor(vw, vh);
+        const float row = nano_slider::Spec::kTopMargin * s + nano_slider::panelHeight(vw, vh) * 0.5f;
+        if (row < y || row >= y + h) return;
+        for (size_t i = 0; i < c.size(); i++) {
+            if ((float)i + 0.5f < x || (float)i + 0.5f >= x + w) continue;
+            c[i] = blend ? r * al + c[i] * (1.0f - al) : r;
+            a[i] = blend ? al + a[i] * (1.0f - al) : al;
+        }
+    }
+    void text(const char*, float, float, float, float, float, float, float) {}
+    float measure(const char*, float) { return 40.0f; }
+    float shown(size_t i, float game) const { return std::min(1.0f, c[i] + game * (1.0f - a[i])); }
+};
+
+// How much of the bar looks white over a game of this grey, in percent.
+int whitePercent(int pct, bool blend, float game) {
+    RowCanvas row(640.0f, 480.0f, blend);
+    float r[8];
+    nano_slider::draw(row, 640.0f, 480.0f, nano_slider::kVolume, pct, 0, r);
+    int white = 0, all = 0;
+    for (size_t i = (size_t)ceilf(r[4]); (float)i + 1.0f <= r[4] + r[6]; i++) {
+        all++;
+        if (row.shown(i, game) > 0.95f) white++;
+    }
+    return (white * 100 + all / 2) / all;
+}
+
+}  // namespace
+
+// Volume over a game on a 640x480 panel looked full at every level: the parked frame was drawn without
+// blending, and the track's 25% white then shows as white. NanoMenu::drawParkedHudBars sets the UI's blending.
+TEST(HudPark, TheBarOverAGameShowsItsLevel) {
+    for (float game : {0.0f, 0.5f, 1.0f}) {
+        for (int pct = 0; pct <= 100; pct += 5) {
+            EXPECT_LE(abs(whitePercent(pct, true, game) - pct), 1) << pct << " over " << game;
+            EXPECT_EQ(whitePercent(pct, false, game), 100) << "what was seen, at " << pct;
+        }
+    }
 }
 
 TEST(HudPark, NothingWithoutAStep) {

@@ -57,6 +57,18 @@ pub fn long(text: &[u8]) -> Option<i64> {
     n.rest.is_empty().then_some(value)
 }
 
+/// atoi: the number a text starts with, and 0 without one.
+pub fn int(text: &[u8]) -> i32 {
+    let n = scan(crate::until_nul(text));
+    match n.value.and_then(|v| i64::try_from(v).ok()) {
+        Some(v) if n.negative => -v as i32,
+        Some(v) => v as i32,
+        // The end of a long, cut to an int, as glibc has it.
+        None if n.negative => i64::MIN as i32,
+        None => i64::MAX as i32,
+    }
+}
+
 /// strtoll, base 10, of a whole text, up to a NUL: None too when there is no number, or when it is out of range.
 pub fn exact(text: &[u8]) -> Option<i64> {
     let text = crate::until_nul(text);
@@ -106,6 +118,21 @@ mod tests {
             ("-99999999999999999999999", Some(i64::MIN)),
         ] {
             assert_eq!(long(text.as_bytes()), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn int_reads_as_atoi_does() {
+        for (text, want) in [
+            ("", 0),
+            ("x1", 0),
+            (" 29%", 29),
+            ("-3\n", -3),
+            ("4294967298", 2),
+            ("99999999999999999999", -1),
+            ("-99999999999999999999", 0),
+        ] {
+            assert_eq!(int(text.as_bytes()), want, "{text:?}");
         }
     }
 

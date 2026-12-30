@@ -2,7 +2,9 @@
 """Write a family's boot FIT: the .its, the FIT (through mkimage), the header.
 
 Design: E.6 of docs/linux/IMPLEMENTATION.md and plan 8.2. The `boot`
-partition holds a 512-byte header followed by a FIT of the zstd kernel and
+partition holds a 512-byte header, the start system (an EROFS, whose first
+1024 bytes are not used, so the header lies in front of it in the same
+sectors; linux/docs/update.md) and from 4 MiB a FIT of the zstd kernel and
 the device's DTB, with no hash nodes (a hash over the kernel is the work this
 path exists to delete; bootm treats hashes as optional). U-Boot's boot script
 finds `boot` by GPT name, reads the header, checks the magic, reads exactly
@@ -12,7 +14,8 @@ works", and board/my355/uboot.env).
 Subcommands:
   its    write the .its for one device of a family (golden-tested)
   build  compress the kernel if needed, write the .its, run mkimage when it
-         is on PATH, read the FIT back, and write boot.img (header + FIT)
+         is on PATH, read the FIT back, and write boot.img (header, start
+         system, FIT)
   wrap   check a FIT made elsewhere and put the header in front of it
   check  read a boot.img (or a bare FIT) back and check it
 
@@ -46,6 +49,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 SECTOR = 512
 MIB = 1024 * 1024
+START_ROOM = 4 * MIB        # the start system's part of the boot half; the FIT is behind it
+EROFS_SUPER = 1024          # where an EROFS has its superblock
+EROFS_MAGIC = 0xE0F5E1E2
 ZSTD_MAGIC = bytes((0x28, 0xB5, 0x2F, 0xFD))
 FDT_MAGIC = 0xD00DFEED
 ARM64_IMAGE_MAGIC = 0x644D5241  # "ARM\x64" at offset 56 of an arm64 Image
@@ -113,31 +119,31 @@ class ToolMissing(Exception):
 # The 512-byte header
 
 
-def make_header(fit_len: int, magic: bytes) -> bytes:
-    """The sector in front of the FIT.
+def make_header(fit_len: int, magic: bytes, fit_sector: int = 1, start_len: int = 0) -> bytes:
+    """The boot half's first sector.
 
-    boot.cmd reads the partition's first sector, compares the u32 words at +0
-    and +4 with the magic, and reads `*(u32 *)(hdr + 8)` sectors of FIT from
-    the next sector. The rest is zero. The layout is FlipBase's (tools/mkfit.py,
-    `boot`), which also puts the length in bytes at +12 and a version at +16;
-    no boot script reads those, and Thimsy's magic is its own.
+    boot.cmd reads it, compares the u32 words at +0 and +4 with the magic, and reads
+    `*(u32 *)(hdr + 8)` sectors of FIT from sector `*(u32 *)(hdr + 12)` of the half. +16 is the start
+    system's length in bytes (0: there is none). The rest is zero.
     """
     if len(magic) != 8:
         raise FitError("the header magic must be 8 bytes")
     sectors = (fit_len + SECTOR - 1) // SECTOR
     if sectors > 0xFFFFFFFF:
         raise FitError("FIT too large for the header")
-    return (magic + struct.pack("<I", sectors)).ljust(SECTOR, b"\0")
+    return (magic + struct.pack("<III", sectors, fit_sector, start_len)).ljust(SECTOR, b"\0")
 
 
-def parse_header(blob: bytes) -> Tuple[bytes, int]:
+def parse_header(blob: bytes) -> Tuple[bytes, int, int, int]:
+    """The magic, the FIT's sectors, its first sector in the half, the start system's bytes."""
     if len(blob) < SECTOR:
         raise FitError("shorter than the 512-byte header")
-    magic = blob[:8]
-    (sectors,) = struct.unpack_from("<I", blob, 8)
-    if any(blob[12:SECTOR]):
-        raise FitError("header bytes 12-511 are not zero")
-    return magic, sectors
+    sectors, first, start_len = struct.unpack_from("<III", blob, 8)
+    if any(blob[20:SECTOR]):
+        raise FitError("header bytes 20-511 are not zero")
+    if first == 0 or start_len > first * SECTOR:
+        raise FitError("the FIT lies over the header or the start system")
+    return blob[:8], sectors, first, start_len
 
 
 def magic_words(magic: bytes) -> List[str]:
@@ -537,7 +543,7 @@ def arm64_image_size(data: bytes) -> Optional[int]:
 
 
 def check_map(cfg: Dict[str, Any], *, fit_len: int,
-              kernel_size: Optional[int]) -> List[str]:
+              kernel_size: Optional[int], fit_sector: int = START_ROOM // SECTOR) -> List[str]:
     problems = []
     if cfg["kernel_load"] % (2 * MIB):
         problems.append("kernel load address is not 2 MiB-aligned")
@@ -546,7 +552,7 @@ def check_map(cfg: Dict[str, Any], *, fit_len: int,
         problems.append("FIT is %d bytes; it is read to 0x%x and must end before the "
                         "header at 0x%x (%d bytes)" % (fit_len, cfg["fit_load"],
                                                        cfg["header_load"], fit_room))
-    img_len = SECTOR + ((fit_len + SECTOR - 1) // SECTOR) * SECTOR
+    img_len = fit_sector * SECTOR + ((fit_len + SECTOR - 1) // SECTOR) * SECTOR
     if img_len > cfg["boot_slot"]:
         problems.append("boot.img is %d bytes; the boot partition holds %d"
                         % (img_len, cfg["boot_slot"]))
@@ -585,9 +591,22 @@ def prepare_kernel(kernel: str, out: str, zstd: Optional[str]) -> None:
     subprocess.run([zstd] + ZSTD_ARGS + ["-q", "-f", "-o", out, kernel], check=True)
 
 
-def wrap(fit: bytes, magic: bytes) -> bytes:
+def start_problems(start: bytes) -> List[str]:
+    """The start system is an EROFS that leaves its first 1024 bytes and the FIT's part free."""
+    if len(start) < 2 * EROFS_SUPER or struct.unpack_from("<I", start, EROFS_SUPER)[0] != EROFS_MAGIC:
+        return ["the start system is no EROFS"]
+    if any(start[:EROFS_SUPER]):
+        return ["the start system uses its first %d bytes, where the header goes" % EROFS_SUPER]
+    if len(start) > START_ROOM:
+        return ["the start system has %d bytes; there is room for %d" % (len(start), START_ROOM)]
+    return []
+
+
+def wrap(fit: bytes, magic: bytes, start: bytes = b"") -> bytes:
     pad = (-len(fit)) % SECTOR
-    return make_header(len(fit), magic) + fit + b"\0" * pad
+    first = START_ROOM // SECTOR if start else 1
+    head = make_header(len(fit), magic, first, len(start)) + start[SECTOR:]
+    return head.ljust(first * SECTOR, b"\0") + fit + b"\0" * pad
 
 
 def with_board(cfg: Dict[str, Any], board_id: Optional[str]) -> Dict[str, Any]:
@@ -627,6 +646,10 @@ def cmd_build(args: argparse.Namespace) -> int:
             print("wrote %s (mkimage not used)" % its)
             return 0
         raise ToolMissing("mkimage is not on PATH; wrote %s only" % its)
+    if not args.start:
+        raise FitError("--start is needed: the start system of the boot half")
+    with open(args.start, "rb") as f:
+        start = f.read()
     zstd = need_zstd(args.zstd)
     itb = os.path.join(out, "boot.itb")
     env = dict(os.environ, SOURCE_DATE_EPOCH="0")   # reproducible: FIT timestamp 0
@@ -639,8 +662,8 @@ def cmd_build(args: argparse.Namespace) -> int:
     with open(dtb_out, "rb") as f:
         ddata = f.read()
     res = verify_fit(fit, cfg, zstd, expect_kernel=kdata, expect_dtb=ddata)
-    problems = res["problems"] + check_map(cfg, fit_len=len(fit),
-                                           kernel_size=res["kernel"]["image_size"])
+    problems = res["problems"] + start_problems(start) + check_map(
+        cfg, fit_len=len(fit), kernel_size=res["kernel"]["image_size"])
     if res.get("bootargs") != cfg["bootargs"]:
         problems.append("bootargs read back differ from those written")
     if res.get("board") != cfg.get("board"):
@@ -650,7 +673,7 @@ def cmd_build(args: argparse.Namespace) -> int:
             print("FAIL: %s" % p)
         return 1
     with open(os.path.join(out, "boot.img"), "wb") as f:
-        f.write(wrap(fit, cfg["magic"]))
+        f.write(wrap(fit, cfg["magic"], start))
     print("wrote %s (%d-byte FIT)" % (os.path.join(out, "boot.img"), len(fit)))
     return 0
 
@@ -660,8 +683,8 @@ def cmd_wrap(args: argparse.Namespace) -> int:
     with open(args.fit, "rb") as f:
         fit = f.read()
     res = verify_fit(fit, fam, need_zstd())
-    problems = res["problems"] + check_map(fam, fit_len=len(fit),
-                                           kernel_size=res["kernel"]["image_size"])
+    problems = res["problems"] + check_map(fam, fit_len=len(fit), kernel_size=res["kernel"]["image_size"],
+                                           fit_sector=1)
     if problems:
         for p in problems:
             print("FAIL: %s" % p)
@@ -675,16 +698,20 @@ def check_boot_img(blob: bytes, family: str, zstd: str) -> Dict[str, Any]:
     fam = FAMILIES[family]
     res: Dict[str, Any] = {"family": family}
     problems: List[str] = []
+    first = START_ROOM // SECTOR
     if blob[:4] == struct.pack(">I", FDT_MAGIC):
         fit = blob
         res["header"] = None
     else:
-        magic, sectors = parse_header(blob)
+        magic, sectors, first, start_len = parse_header(blob)
         res["header"] = {"magic": magic.decode("latin-1"), "sectors": sectors,
+                         "first": first, "start": start_len,
                          "magic_words": magic_words(magic)}
         if magic != fam["magic"]:
             problems.append("header magic %r, expected %r" % (magic, fam["magic"]))
-        fit = blob[SECTOR:SECTOR + sectors * SECTOR]
+        if start_len:
+            problems += start_problems(bytes(SECTOR) + blob[SECTOR:start_len])
+        fit = blob[first * SECTOR:(first + sectors) * SECTOR]
         if len(fit) < sectors * SECTOR:
             problems.append("header says %d sectors; the file has fewer" % sectors)
     v = verify_fit(fit, fam, zstd)
@@ -693,7 +720,7 @@ def check_boot_img(blob: bytes, family: str, zstd: str) -> Dict[str, Any]:
     if res["header"] is not None and \
             (v["fdt_size"] + SECTOR - 1) // SECTOR > res["header"]["sectors"]:
         problems.append("the FIT is longer than the header's sector count")
-    problems += check_map(fam, fit_len=len(fit), kernel_size=v["kernel"]["image_size"])
+    problems += check_map(fam, fit_len=len(fit), kernel_size=v["kernel"]["image_size"], fit_sector=first)
     res["problems"] = problems
     res["ok"] = not problems
     return res
@@ -735,6 +762,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     device_args(p)
     p.add_argument("--kernel", required=True, help="arm64 Image, or Image.zst")
     p.add_argument("--dtb-file", required=True, help="the compiled DTB")
+    p.add_argument("--start", help="the start system, an EROFS (linux/docs/update.md)")
     p.add_argument("--out-dir", required=True)
     p.add_argument("--its-only", action="store_true",
                    help="succeed after writing the .its when mkimage is missing")

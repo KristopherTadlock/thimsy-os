@@ -127,7 +127,7 @@ next sleep.
 | Verb | Does | Answer |
 |---|---|---|
 | `sleep` | Sleep now (below), or doze while the scraper runs. | `ok`, written before the device sleeps |
-| `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM once launch.json's `close_grace_ms` is over, 3 s without it, `cgroup.kill` 3 s after that), waited for at most that grace and 4 s, so 7 s by default and 19 s for Joey64; the longest of the active and parked launches' (STAGE-2, W40-D1, CU-JOEY64-LINUX-13); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. The wait is for the launches' ends, parked ones included, also when none is in front. Then it syncs, then runs BusyBox `poweroff` or `reboot` (init then runs `rcK`); if that program fails, the session says so in the kernel log and sends init its signal itself. From the first step on every other request is answered `error:shutting down`, and no sleep starts. | `ok`, written first |
+| `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM once launch.json's `close_grace_ms` is over, 3 s without it, `cgroup.kill` 3 s after that), waited for at most that grace and 4 s, so 7 s by default and 19 s for Joey64; the longest of the active and parked launches' (STAGE-2, W40-D1, CU-JOEY64-LINUX-13); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. The wait is for the launches' ends, parked ones included, also when none is in front. Then it syncs, then writes `/run/thimsy/boot/shutdown` (which of the two, when it was asked for, when nothing was open any more) and runs BusyBox `poweroff` or `reboot` (init then runs `rcK`, which ends the device itself, CU-SHUTDOWN); if that program fails, the session says so in the kernel log and sends init its signal itself. From the first step on every other request is answered `error:shutting down`, and no sleep starts. | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s (20 s with the software GPU driver). Nano has exited by then; the answer is for the log and for other requesters. A refused file or definition also leaves the `launch_failed` notice for the home that starts next. `launch:failed` only leaves that notice (`ok`): Nano's Launcher asks it for a launch it could not hand over |
 | `next` | Starts the next game `/run/thimsy/launch.json` names in the running launch, only while its stage is `Between` (a switch from the Quick Menu over a game: Launches, "A switch"; the Launch module's verb). `next:park` instead starts it once the running, kept launch has parked ("Parked launches"). | `ok` once the stage has the new game's pid (`spawned`); `error:not between games` when the launch is not between games (nothing is sent to the stage), or `error:<why>` when the file or its definition is refused or the spawn fails in `Between`, and the session then sends the stage `close`, which ends the launch (status 4, the home with the `launch_failed` notice) |
@@ -139,7 +139,10 @@ next sleep.
 | `volume:<0-100>` | Sets the volume of the output that plays now to that level, as the volume keys step it (amixer on the output's mixer), without Nano's volume bar (DUAL-PANEL-b2, CU-DUAL-PANEL-6: the Control Center's slider). The level is persisted, and Nano's mirror (`persist.gammaos.nano.volume` out of `volmax`) written, 1 s after the last request, as the keys' are. | `ok` |
 | `take-ownership:<id>` | For a mounted drive whose `ownership` is `needs_decision` or `declined`, once the user agreed (OA-29): chowns the drive's top folder (only that folder) to `nano` and mounts the drive again writable; `ownership` becomes `nano`, and a kept `keep-read-only` for the drive is dropped. | `error:...` when there is no such mounted drive, it has no decision pending, its filesystem is read-only after an error (`fs_error`), or the change failed (the drive then stays read-only, shows `fs_error` if its filesystem turned out read-only, or shows `mount_failed` if it lost its mount) |
 | `keep-read-only:<id>` | For a mounted drive whose `ownership` is `needs_decision` (or already `declined`), once the user declined (OA-29): the drive stays read-only and its `ownership` becomes `declined`, now and at every later mount of that id (saved in `/storage/.config/thimsy/keep-read-only`, Files). | `error:...` when there is no such mounted drive or it has no decision pending; `error:the choice could not be saved` when that file could not be written (the drive is still `declined` until the session restarts) |
-| `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`, read only when that name is a regular file of at most 8 KiB, never through a link, and never repeated in the answer), which writes the spare halves and starts a trial boot (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for an update already being written (the state is left to it), a path that is not an update file under `/storage` or a missing file (state `failed:nofile`), or an update still being settled (state `failed:busy`) |
+| `update`, `update:<path>` | The Update module (Modules, below; CU-UPDATER): runs `thimsy-update apply` on an update file under `/storage` (`<path>`, else `sys.gammaos.ota.package`, else the first line of `/run/thimsy/update/source`, read only when that name is a regular file of at most 8 KiB, never through a link, and never repeated in the answer), which prepares it on the games drive for the next start (`linux/docs/update.md`). Nano asks for it with `sys.gammaos.ota.prestage=1` (its control keys' row). Progress is in `sys.thimsy.update.state` and `.progress` (Other keys). | `ok` once started; `error:...` for an update already being written (the state is left to it), a path that is not an update file under `/storage` or a missing file (state `failed:nofile`), or an update still being settled (state `failed:busy`) |
+
+The Programs module's verbs are `programs:look`, `programs:remove:<group>` and `programs:get:<group>` or
+`programs:get:*` (`linux/docs/programs.md` 4.3).
 
 A malformed numbered request is answered `<seq>:error:<why>`; a malformed unnumbered one only logged.
 
@@ -155,7 +158,7 @@ listed under System modules.
 | Key | Who writes it | Meaning |
 |---|---|---|
 | `sys.thimsy.nano.first_frame` | Nano | `1` once its first frame is on screen: the session starts the deferred services (once per boot) and notes when that Nano was first on screen (the launch-loop hold-back). The session sets it to `0` before each Nano start. |
-| `sys.thimsy.nano.menu_shown` | Nano | `1` once the first frame of its menu is on the panel, a second or more after `first_frame` (whose frame is Nano's splash); also as Nano gives the display up after a single frame, as a Quick Resume start may. Written once per boot and never cleared, so a Nano back from a game does not write it. The boot screen ends (`linux/docs/init.md`), Perf ends the boot's clocks and Update commits or settles. |
+| `sys.thimsy.nano.menu_shown` | Nano | `1` once the first frame of its menu is on the panel, a second or more after `first_frame` (whose frame is Nano's splash); also as Nano gives the display up after a single frame, as a Quick Resume start may. Written once per boot and never cleared, so a Nano back from a game does not write it. The boot screen ends (`linux/docs/init.md`), Perf ends the boot's clocks, and Update settles or, on an update's trial, begins to wait for the commit (Update, below). |
 | `sys.boot_completed` | Nano | `1` at the same moment as `first_frame` (its control keys, G9-11): Nano gates sleep and its idle work on it. The session never writes it. |
 | `sys.thimsy.game.pid` | the session (Launches); Nano only through LAUNCH-NANO's test switch, for images whose launcher still forks | The pid of the running game (its process group leader), written when the game starts and cleared when it ends. The session stops, continues and quits that group; when Nano has exited and left a game of its own running, the session clears the key once that game ends. |
 | `sys.thimsy.stage.pid` | the session (Launches) | The pid of the launch's `thimsy-stage` while it runs; empty otherwise, and on a launch with no stage. padd's hotkey layer acts while it is set (`controls.md` 6). |
@@ -168,9 +171,13 @@ listed under System modules.
 | `sys.powerctl` | Nano (Android's key) | `shutdown[,reason]` or `reboot[,reason]`: as the `poweroff` and `reboot` requests. |
 | `sys.gammaos.nano.scrape_run` | Nano | Any new value starts the scraper (decision I25), as `gammaos-nano.rc`'s trigger does. |
 | `sys.gammaos.ota.package` | Nano | The update file System Update chose (empty when its path is longer than a key holds; the `update` request then reads `/run/thimsy/update/source`). |
-| `sys.thimsy.update.state` | Nano (`queued`), then `thimsy-update` and the Update module | `queued`, `checking`, `writing`, `verifying`, `ready` (the next boot tries the update), `committing`, or `failed:<reason>` (`linux/docs/update.md` lists the reasons; `crashed` when `thimsy-update` died without writing one). Nano's Preparing screen reads it. |
-| `sys.thimsy.update.progress` | `thimsy-update` | `0` to `100` over writing and reading back, written when the percentage changes. |
-| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` after one that never was; unset otherwise. |
+| `sys.thimsy.update.state` | Nano (`queued`), then `thimsy-update` and the Update module | `queued`, `checking`, `writing`, `verifying`, `ready` (the next start installs it), `committing`, or `failed:<reason>` (`linux/docs/update.md` lists the reasons; `crashed` when `thimsy-update` died without writing one). Nano's Preparing screen reads it. |
+| `sys.thimsy.update.progress` | `thimsy-update` | `0` to `100` over checking, saving and writing, written when the percentage changes. |
+| `sys.thimsy.update.nobackup` | Nano | `1` with an `update` request when the player agreed to have no way back; the Update module reads and clears it. |
+| `sys.thimsy.nano.crashes` | thimsy-session | How often Nano ended by a fatal signal since the start with no game running. |
+| `sys.thimsy.programs.rev` | Programs | Raised after each change of `/run/thimsy/programs.json`. |
+| `sys.thimsy.programs.state` | Programs, then `thimsy-update programs` | `copying:<percent>`, `done` or `failed:<reason>` while programs are got back (`linux/docs/programs.md` 6.5). |
+| `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` when the old system was put back, `not-installed:<version>` when nothing was changed because the prepared files were, or the start system did not come up; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
@@ -203,6 +210,7 @@ listed under System modules.
 | `sys.thimsy.padd.fn_used` | thimsy-session | A running count, one more at each Volume press used as brightness: padd counts the function button as used in a chord (no Quick Menu on release, no hold to quit; CU-PADD-CHORDS-4). |
 | `sys.thimsy.padd.mouse_mode` | thimsy-padd | `on` or `off` when the pointer turned on or off over a game or app, once the menu it was changed in has closed; empty when a change needs no word (the game's end, Controller Bindings off) and when padd starts. The Launch module shows Nano's notice "Mouse Mode: On" or "Mouse Mode: Off" for it (CU-ARCD-PAD-MENUS-5). |
 | `sys.thimsy.shutdown_started` | session | `1` from the first step of every power-off or reboot the session runs (OA-17); cleared as a session starts. With Nano's `sys.gammaos.shutdown_started` it tells the Power hold's watch a shutdown is under way. |
+| `sys.thimsy.shutdown_restart` | session | Which end that is: `1` a restart, `0` a power-off. Written before `sys.thimsy.shutdown_started`, so Nano's notice has the right words, also for an end Nano did not ask for by name (`factory-reset`, the 7 s hold; CU-SHUTDOWN-4). |
 | `persist.thimsy.qr.closed` | session (Launch) | `saved` when RetroArch wrote its state at a power off or restart (the stage's `closed <step> saved`, for a launch whose `sys.thimsy.launch.autosave` is `1` while Quick Resume is on), so the next boot may Quick Resume it (parity-07, DECISIONS.md CU-QUICK-RESUME-4, CU-AUTOSAVE-OFF-2). An older image's `graceful` resumes nothing. Written at the launch's end, before Nano returns; a power-off or reboot that closed the game through the stage waits for that end (at most 7 s) before it flushes and syncs. Nano's Launcher clears it at every launch; a normal or non-saving close instead writes `persist.gammaos.nano.qr_prepared=0`. |
 | `persist.thimsy.retroarch.autostate` | Nano (Launcher) | The user's own Auto Save State and Auto Load State in RetroArch, what the last launch appended over them, and the config file's stamp then (DECISIONS.md CU-GROUP-PARITY-A-2). The session does not read it. |
 | `sys.thimsy.storage.write_failed` | Nano (nanocompat's `setProperty`) | `1` when a `persist.*` key could not be written. The StorageRoom module gives the `storage_full` notice and clears it (CU-DATA-ROOM-6). |
@@ -351,6 +359,7 @@ never a mount inside it (`pts`, `shm`).
 | | `dri/renderD*` | `render` |
 | | `input/event*`, to read only (0640); padd's gamepads 0660, a port's own devices `uinput` 0660 ("Input devices" below) | `input` |
 | | `snd/*` | `audio` |
+| | `dma_heap/system` (shared memory for the GPU: hakuX, CU-HAKUX-LINUX-7) | `video` |
 | | `uinput` | `uinput` (a port's game only, OA-45) |
 | `video.conf` | `video*`, `media*` (the V4L2 decoders) | `video` |
 
@@ -933,6 +942,7 @@ reads, writes, renames and deletes everything there, and what it makes is `nano`
 | `/storage/.cache/thimsy-sharefs` | hidden | hidden |
 | The browser's `/storage/.local/share/cog` and `/storage/.cache/cog` | hidden | read and write |
 | `/storage/.config/thimsy` | covered: only `localtime`, `data/media/0` and, for a definition of the user's own, its folder in `emulators/` | the same |
+| `Linux/` and `Thimsy/PortMaster.img` on each drive, in a system whose programs are on the games drive | covered: an empty read-only folder, an empty read-only file | the same |
 | `/tmp` | the user's own (`/run/thimsy-tmp/<uid>`) | the same |
 | Anything else | as its owner and mode say | the same |
 
@@ -944,6 +954,17 @@ whose group is not in the map. A drive that cannot be mapped keeps its plain mou
 and a line in the log; any other failure refuses the launch. An ejected drive goes from a running
 launch too. A folder of the table that is a mount of its own (`/storage/ports` with the ports' image) is
 detached in the launch's namespace before its view is attached, so an unmount in the session's reaches it.
+
+**A program from the games drive (CU-PROGRAMS; Programs, below).** In a system with
+`/usr/share/thimsy/programs.json` the launch's emulator, its core, the browser or PortMaster can be a file on
+the games drive. The check before Nano goes also asks the Programs module, whose answer
+`error:program:<why>:<id>` leaves Nano up to say it. After Nano has gone the session mounts what the command
+needs, and the game's child puts it under `/opt/<id>` and over `/usr` in its own namespace, after its views.
+A mount that fails ends the launch (`spawn-failed program:<why>:<id>` to a stage); so does a `next` whose
+program is not there. The notice `launch_failed` then has the argument `program:<why>:<id>`, also when a
+program read a damaged block, which the session asks the kernel for once the launch is over (not at a
+power-off, nor when another launch follows at once). The mounts go with the game: at its end, at a `next`, at a
+parked launch's end.
 
 **What a launch reads of the settings (ROOT-ORDERS-3, the GameStore module).** The plane hook, the
 equalizer and the ALSA plugin read a few keys inside the game. The session copies those, and no
@@ -1259,7 +1280,7 @@ was pulled while no session ran). Filesystem serials and labels are read from th
 ### The ports' image file
 
 PortMaster and its ports need links and execute bits, which exFAT and FAT do not keep, and more room than the
-256 MB data partition has. So `/storage/ports` is an ext4 image file on the drive with the games,
+128 MiB data partition has. So `/storage/ports` is an ext4 image file on the drive with the games,
 `<drive>/Thimsy/PortMaster.img` (OA-55 Q22, DECISIONS.md CU-PORTS-IMAGE; `core/PortsImage.h` has the rules and
 the steps, `io/PortsImageIo.h` the device's side, `modules/PortsImage.h` when they run). Without one it is the
 plain folder on the data partition, as before.
@@ -1379,6 +1400,9 @@ module holds Nano at a time; the Launch module is the one that does.
   above). It tells the session when the reason ends, so a doze nobody holds any more becomes the
   sleep. The session looks who holds it from its loop, once every module has heard the event, never
   inside the module's call.
+- say what is wrong with a launch's programs, mount them and hear when they are done with (`programTrouble`,
+  `mountPrograms`, `programsDone`; the `Programs` module answers), and take its covers off a drive before an
+  unmount (`coverDrive(drive, on)`; `Launch` and `Syncthing` have them), CU-PROGRAMS;
 - hold back an eject (`releaseDrive(id)`, W40-D8d): the session asks every module before it
   unmounts a mounted drive, and a module that still uses the drive lets go of it first or answers
   why it can't, which becomes the eject's `error:` answer. The `Usb` module is the one that does.
@@ -1705,6 +1729,9 @@ that ended without a line is followed by `status`, and an area that is not in us
 read-back worked and the new start did not) by `start`, at the next look. A job that a launch or a sleep
 ended is no failure.
 
+*An update.* While thimsy-update writes (`sys.thimsy.update.state` is `checking`, `writing` or `verifying`),
+the drive's room is its: a file goes with `release` as soon as no game is open, and none is made or grows.
+
 *Sleep.* The step `swap-rest` (rank 460) ends a run and waits 3 s for it. Nothing is read back.
 
 *The marker.* The card is used where `/usr/share/thimsy/features/swap` exists or
@@ -1840,25 +1867,73 @@ needs a `thimsy-sharefs` in the tool directory (a script standing in for it, giv
 `/dev/fuse` and started as the session's own user); its mount is the tool directory's `mount -t
 fuse.thimsy-sharefs` with the options for descriptor 3.
 
-### Update (CU-UPDATER)
+### Programs on the games drive (`Programs`, CU-PROGRAMS)
 
-`src/modules/Update.{h,cpp}`, the session's side of System Update (`linux/docs/update.md`). Written,
-uncompiled (OA-36).
+`src/modules/Programs.{h,cpp}`; the design, the list's and the files' formats and the words are in
+`linux/docs/programs.md` (4). Without `/usr/share/thimsy/programs.json` the module does nothing and every
+program is in the system.
+
+| Part | What |
+|---|---|
+| `core/Programs.h` | the list, what a command needs, the look's result; no system calls |
+| `io/ProgramFiles.h` | what is on the drive, by name and size; removing a group; the folder tree |
+| `io/ProgramMounts.h` | the mounts, the session's half and the child's; also in the tool |
+| `io/DriveCovers.h` | the covers, and taking them off in other namespaces |
+| `/usr/libexec/thimsy/program run <id> -- COMMAND...` | `src/program/main.cpp`: a command with a program in place, for `D61ports` |
+
+- **It looks** once the menu shows, when the drives or `sys.thimsy.boot.deferred_done` change, after its own
+  requests, after `thimsy-update settle` or `commit` (the Update module asks it `programs:look`), and after a
+  launch that found something wrong. A timer runs only while `D60firstboot` is at work (every 5 s: a first start
+  that copies can take longer than the session waits for the services) and once, 3 s after an eject. The look is
+  written to `/run/thimsy/programs.json`, and only a change raises `sys.thimsy.programs.rev`.
+- **A launch** is held against the last look. When that says something is wrong, or there is none yet, the
+  module looks again first, so a file copied back over USB counts at once.
+- **The mounts of a dead session** need no tidying: the devices go with the last program that has them. Only
+  devices nobody has mounted, from a session that died between two calls, are removed at the menu.
+- **Doze.** While `D60firstboot` or `thimsy-update programs` copies, a sleep is a doze ("programs are being
+  copied to the card").
+- **An eject.** While a launch has a program of the drive mounted the answer is "A program on this card is
+  running. Close it and try again."; else the shaders' mount goes first, and the module waits, 2 s at most, for the
+  loop devices of ended launches.
+- **The covers and an unmount.** A cover is a mount of its own on the drive's copy in a launch's namespace. The
+  kernel does not take such a copy along when the session unmounts the drive, and reports success all the
+  same: the drive would be in use after "Safely remove". So before each unmount of a drive the session
+  takes the covers off in the running launches', the parked ones' and Syncthing's namespaces
+  (`Module::coverDrive(drive, false)`, a forked helper that enters each), and puts them back when the drive stays.
+  A drive that is mounted while they run reaches them without covers, so it gets them right after its mount.
+
+Tests: `tests/programs_test.cpp` (each call that fails leaves nothing), `tests/programs_module_test.cpp`,
+`launch_test.cpp`, and `linux/tests/qemu/programs_guest.py`, which runs the same code on a real kernel in a
+user-mode Linux machine: loop, dm-verity, EROFS, the overlay, a session that dies, an eject, damaged files.
+
+### Update (CU-UPDATER, CU-ONE-COPY)
+
+`src/modules/Update.{h,cpp}`, the session's side of System Update (`linux/docs/update.md`).
 
 - **The `update` verb** runs `/usr/libexec/thimsy/thimsy-update apply <file>` (its output in
   `/run/thimsy/log/update.log`), one at a time. Before it starts, the module writes
   `sys.thimsy.update.state=checking`; `thimsy-update` writes the rest. A child that exits without
-  `ready` or a `failed:` state of its own leaves `failed:crashed`.
-- **A doze while it writes:** its doze reason is "a system update is being written", so a sleep
+  `ready` or a `failed:` state of its own leaves `failed:crashed`. With
+  `sys.thimsy.update.nobackup=1` (Nano's question "Install without a way back?" was answered with yes)
+  it runs `apply --without-backup`, and clears the key.
+- **A doze while it works:** its doze reason is "a system update is being written", so a sleep
   turns the screen off and keeps writing. The settle or commit below holds a sleep the same way
-  ("a system update is being settled").
+  ("a system update is being settled"). After `ready` it holds the doze for at most a minute more ("a
+  system update waits for the restart"): a doze that ended with the writing would suspend the device
+  before Nano has asked for the restart.
 - **Once the menu shows** (`sys.thimsy.nano.menu_shown`), once per session (also when the session
   starts again after it), and never without it: on a boot that is no trial `thimsy-update settle`
-  clears a trial that failed or never started and writes `sys.thimsy.update.result`. On a trial
+  ends an update that is over and writes `sys.thimsy.update.result`. When it exits with 3, the update's
+  files are still on a games drive that is not mounted yet, and it runs again at each change of the drives
+  (`sys.thimsy.volumes.serial`) until they are gone. On a trial
   boot (`thimsy.slot=next` on the kernel command line, which boot.cmd adds) the module looks once a
   second for the marks of rcD (`deferred-done`) and of the late drivers (`late-modules-done`, when there
   is a `late-modules`), lets 10 s more pass, and only then `thimsy-update commit` makes the new
   system the card's. While either runs, `update` is refused with `failed:busy`.
+- **A Nano that crashes on a trial** (`sys.thimsy.nano.crashes`: the session counts each end of Nano by a
+  fatal signal while no game runs) starts the wait again, and a power-off then keeps nothing by itself.
+  The third crash restarts the device, which uses up a try; after three such starts the old system comes
+  back. Crashes before the menu count too.
 - **A power-off or reboot** that begins after those marks commits at once and waits for it (at most
   10 s; `Module::beforeShutdown` and `holdsShutdown`, which `Session::power` asks). Before the marks
   the trial stays one, and so does it at the 12 s hold's forced power-off.
@@ -2250,6 +2325,13 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
   only a key it locks the password (init.md, SSH; CU-FIRST-IMAGE-8).
   Dev images keep D50ssh's default: an unset `persist.thimsy.ssh.enabled` is on there, trusted on
   any network, asks nothing, and the credential rule is not enforced.
+- **The password.** `sys.thimsy.ssh.password` is `1` while `root.hash` holds a password of the
+  user's own, whatever keys there are, and `0` otherwise; it is published with the credential. It is
+  the value of Nano's Developer Options > Debugging Password (Set, Not Set), which sets another at
+  any time with the verb below, without asking for the old one (DECISIONS.md CU-DEBUG-PASSWORD). It is
+  published before the verb's answer, whichever that is: Nano reads it again after a failure too.
+  With SSH running the new password counts from the next login; SSH is not restarted and open
+  sessions stay.
 - **Wireless Debugging's per-network question.** While Wireless Debugging is on, the module reads
   the joined network from `wpa_supplicant`'s control socket (`STATUS`, every 5 s, on a
   non-blocking datagram socket bound to an abstract name; nothing is polled while it is off). A
@@ -2277,7 +2359,7 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
 | Verb | Does | Answer |
 |---|---|---|
 | `debug:password-set` | Looks again whether root has a credential (and publishes it). | `ok`; `error:no` |
-| `debug:set-password:<nonce>` | Takes Nano's file `/run/thimsy/nano/sshpw.<nonce>` (16 lower-case hex digits): a regular file of Nano's (or root's), of one name, at most 256 bytes, opened without following a link or waiting on a FIFO; the name is removed whatever it was. Its first line goes to `thimsy-ssh-passwd --stdin`, as root, on a pipe (never on a command line or in the store); that tool keeps only the hash and puts it into a running SSH. One at a time. | when the tool ends: `ok`; `error:thimsy-ssh-passwd exited <n>`; at once: `error:bad nonce`, `error:no password file`, `error:the password file is not one Nano made`, `error:empty password`, `error:a password is being set` |
+| `debug:set-password:<nonce>` | Takes Nano's file `/run/thimsy/nano/sshpw.<nonce>` (16 lower-case hex digits): a regular file of Nano's (or root's), of one name, at most 256 bytes, opened without following a link or waiting on a FIFO; the name is removed whatever it was. Its first line goes to `thimsy-ssh-passwd --stdin`, as root, on a pipe (never on a command line or in the store); that tool keeps only the hash and puts it into a running SSH. One at a time. | when the tool ends: `ok`; `error:public password` (its status 3: the published default, which a release image refuses; Nano then says to choose another); `error:thimsy-ssh-passwd exited <n>`; at once: `error:bad nonce`, `error:no password file`, `error:the password file is not one Nano made`, `error:empty password`, `error:a password is being set` |
 
 ## Button actions' shell commands (`PadShell`, PADD-ACTIONS)
 
@@ -2310,7 +2392,7 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | Path | What |
 |---|---|
 | `/run/thimsy/volumes.json` | the drives (above) |
-| `/storage/.nano-core/core.<program>` | development images: the memory of the Nano that crashed last, at most 512 MiB. Their `S00devlog` makes the folder (nano's, 0700) and sets `/proc/sys/kernel/core_pattern` to it; the session reads that when it starts Nano, and only then allows it a core (`nanoCoreBytes`, `core/Accounts.h`). The name has the program's path (`!` for `/`), since a helper Nano starts itself inherits the limit. A release image's Nano, the scraper, and the games and apps the session starts have none (CU-NANO-HEAP). Passwords can be in it: it is in no log copy |
+| `/storage/.nano-core/core.<program>` | development images: the memory of the Nano that crashed last, at most 512 MiB and at most half of what `/storage` can give without its last 32 MiB (a cut one still has the heaps; none when that is under 16 MiB). Their `S00devlog` makes the folder (nano's, 0700) and sets `/proc/sys/kernel/core_pattern` to it; the session reads that when it starts Nano, and only then allows it a core (`nanoCoreBytes`, `core/Accounts.h`). The name has the program's path (`!` for `/`), since a helper Nano starts itself inherits the limit: half, so that one's file fits beside Nano's, and at Nano's next start every file but Nano's own is deleted (CU-ONE-COPY-14). A release image's Nano, the scraper, and the games and apps the session starts have none (CU-NANO-HEAP). Passwords can be in it: it is in no log copy |
 | `/usr/share/thimsy/gpu.json` | read: the GPU pack's environment for Nano (At start) |
 | `/run/thimsy/nano.pid`, `/run/thimsy/padd.pid` | the processes it supervises |
 | `/run/thimsy/media_rw/<id>` | links to the mount points; the root's `/mnt/media_rw` must link here (G9's `10-android-links.sh`), since the root is read-only |
@@ -2320,6 +2402,9 @@ Nothing per frame: a timer runs only while a command runs. Fake hardware runs th
 | `/run/thimsy/syncthing/pack`, `/run/thimsy/syncthing/syncthing.pid` | the pack's mount point (empty outside the daemon's namespace) and the daemon's pid; `/run/thimsy/log/syncthing.log` its output |
 | `/mnt/shares/<name>` | network shares (Network shares, above): a tmpfs over the root's empty `/mnt/shares`, made by the Shares module before its first share; `/run/thimsy/log/shares.log` has each mount attempt and thimsy-sharefs's lines |
 | `/storage/.cache/thimsy-sharefs/<n>` | a WebDAV or FTP share's spool (CU-WEBDAV-6): nano's, 0700, made before its client starts; the files being written to the share, unlinked as soon as they are made |
+| `/usr/share/thimsy/programs.json` | read: the programs that are files on the games drive (Programs) |
+| `/run/thimsy/programs.json` | what of them is there, for Nano; `/run/thimsy/update/programs-source` is read: the update file to get them back from |
+| `<games drive>/Linux/` | the programs in `opt/`, and the folders of `linux/docs/programs.md` 1.1, made when the README is not there |
 | `/run/thimsy/session/deferred-started` | written when it starts `rcD`: a respawned session does not start it again (the Perf module applies the profile at its start when it is there) |
 | `/run/thimsy/session/wrong-table-told` | the disks CardNotice has told of, a line each: a respawned session does not tell again |
 | `/run/thimsy/session/emergency` | fake hardware only: written where a device would power off from the kernel 60 s into a stalled shutdown (Keys) |

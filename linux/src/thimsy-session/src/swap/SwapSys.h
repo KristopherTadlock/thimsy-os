@@ -12,26 +12,13 @@
 #include <string>
 #include <vector>
 
+#include "io/DeviceMapper.h"
+
 namespace thimsy {
 namespace swap {
 
-// One line of a device-mapper table, in sectors of 512 bytes.
-struct DmTarget {
-    uint64_t start = 0;
-    uint64_t length = 0;
-    std::string type;
-    std::string params;
-    bool operator==(const DmTarget& o) const {
-        return start == o.start && length == o.length && type == o.type && params == o.params;
-    }
-};
-
-struct DmInfo {
-    unsigned major = 0;
-    unsigned minor = 0;
-    std::vector<DmTarget> table;   // the live one
-    bool loaded = false;           // another waits to take its place
-};
+using session::DmInfo;
+using session::DmTarget;
 
 struct Space {
     int64_t total = 0;

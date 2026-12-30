@@ -803,7 +803,7 @@ class PortMasterScripts(unittest.TestCase):
         old = self.storage / ".local/share"
         (old / "love/game").mkdir(parents=True)
         (old / "love/game/save.txt").write_text("save")
-        for other in ("joey64", "cog", "PortMaster"):
+        for other in ("joey64", "hakux", "cog", "PortMaster"):
             (old / other).mkdir()
         os.symlink(str(self.root / "card"), str(old / "flycast"))
         home = self.storage / "ports/.home"

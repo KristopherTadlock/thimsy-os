@@ -1248,3 +1248,46 @@ TEST_F(VolumesTest, TheSeamsLinuxFile) {
     publish({entry("AAAA-0002", "mounted", slot2, "sd")});
     EXPECT_EQ(nanoseam::defaultStoreDir(), "");   // the boot card's drive is out: no default
 }
+
+// CU-ONE-COPY-8: on the data partition a theme's zip and files leave no room for the settings.
+TEST(StorePathsRules, ASmallDataPartitionPutsThemeSetsOnTheDrive) {
+    const uint64_t mb = 1024 * 1024;
+    const std::string drive = "/storage/9602-C755/ES-DE/themes";
+    EXPECT_TRUE(nanolinux::storecard::setsGoToDrive(114 * mb, drive));
+    EXPECT_FALSE(nanolinux::storecard::setsGoToDrive(114 * mb, ""));   // no ES-DE folder, or its card is out
+    EXPECT_FALSE(nanolinux::storecard::setsGoToDrive(114 * mb, "/storage/emulated/0/ES-DE/themes"));   // the same partition
+    EXPECT_FALSE(nanolinux::storecard::setsGoToDrive(100000 * mb, drive));
+    EXPECT_FALSE(nanolinux::storecard::setsGoToDrive(0, drive));
+}
+
+// CU-ONE-COPY-14: the first theme load may wait for the store's drive, only while it can still come and the
+// boot picture is up.
+TEST_F(VolumesTest, TheStoreIsOnItsWayUntilItsDriveIsInOrNoneIsComing) {
+    nanoplat::Platform& platform = seamPlatform();
+    SeamVolumesReset resetAtEnd;
+    platform.volumes.reset();
+    struct Keys {
+        static void set(const char* dir, const char* shown) {
+            property_set("persist.gammaos.nano.esde.dir", dir);
+            property_set("sys.thimsy.nano.menu_shown", shown);
+        }
+        ~Keys() { set("", ""); }
+    } keys;
+    keys.set("/storage/BBBB-0003/ES-DE", "");
+    EXPECT_FALSE(nanoseam::storeOnItsWay());   // no drives to ask
+    const std::string boot = drive("BBBB-0003"), usb = drive("0000-0001");
+    platform.volumes = make();
+    publish({entry("BBBB-0003", "checking", boot, "sd", true)});
+    EXPECT_TRUE(nanoseam::storeOnItsWay());
+    keys.set("/storage/BBBB-0003/ES-DE", "1");
+    EXPECT_FALSE(nanoseam::storeOnItsWay());   // the menu shows
+    keys.set("", "");
+    EXPECT_FALSE(nanoseam::storeOnItsWay());   // no store on a drive
+    keys.set("/storage/emulated/0/ES-DE", "");
+    EXPECT_FALSE(nanoseam::storeOnItsWay());
+    keys.set("/storage/BBBB-0003/ES-DE", "");
+    publish({entry("BBBB-0003", "mounted", boot, "sd", true), entry("0000-0001", "checking", usb, "usb")});
+    EXPECT_FALSE(nanoseam::storeOnItsWay());   // it is in; another drive is not waited for
+    publish({entry("0000-0001", "mounted", usb, "usb")});
+    EXPECT_FALSE(nanoseam::storeOnItsWay());   // out, and nothing is coming
+}

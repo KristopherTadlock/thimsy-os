@@ -163,10 +163,12 @@ class SharedSequence(util.TestCase):
                     w.index("case nanoseam::overlaylaunch::Closed::Ended:")]
         self.assertIn("overlaySwitchRefused(game, held, old);", refused)
         self.assertIn("return;", refused)
-        post = body(self.overlay, "void NanoMenu::overlaySwitchRefused(bool game, bool held, const std::string& old) {")
+        post = body(self.overlay, "void NanoMenu::overlaySwitchRefused(bool game, bool held, const std::string& old, "
+                                  "const std::string& why) {")
         # The flag goes last: the poll that sees it sees the rest.
         self.assertLess(post.index("mSwitchRefusedHeld = held;"), post.index("mSwitchRefused = true;"))
         self.assertLess(post.index("mSwitchRefusedOld = old;"), post.index("mSwitchRefused = true;"))
+        self.assertLess(post.index("mSwitchRefusedWhy = why;"), post.index("mSwitchRefused = true;"))
         poll = self.overlay[self.overlay.index("    if (mSwitchRefused.exchange(false)) {"):]
         poll = poll[:poll.index("\n    }\n")]
         # The app under the overlay and the menu's hold again, so Close Game and the menu's close work.
@@ -246,7 +248,9 @@ class LinuxServices(util.TestCase):
         s = read("linux", "src", "thimsy-session", "src", "modules", "Launch.cpp")
         self.assertIn('d.verb("next");', s)
         notice = body(s, "void LaunchModule::launchFailedNotice(Context& ctx, const std::string& kind) {")
-        self.assertIn('writeNanoNotice(ctx, "launch_failed", kind == "app" ? "app" : "")', notice)
+        # A program that is not on the card, or damaged, is said by name (programs::isTrouble); a game is "".
+        self.assertIn('writeNanoNotice(ctx, "launch_failed", kind == "app" || programs::isTrouble(kind) ? kind : "")',
+                      notice)
         # The notice says which of the two did not start. After a failed switch that is the kind the Launcher
         # wrote (NanoLaunchGuard.h), or with none written (Nano went before it could) the launch's own; a
         # program that ended by itself is the launch's own kind, whatever the key says.
