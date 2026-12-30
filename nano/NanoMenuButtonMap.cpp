@@ -183,6 +183,13 @@ bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, i
     const auto& f = devkeys::current().function;
     if (m.has(bmap::Phys::Home) && !padSpecs().empty() && m.id == padSpecs().front().id && !f.empty() && !f[0].label.empty())
         m.label[(int)bmap::Phys::Home] = f[0].label;
+    // D-pad Direction is the built-in pad's alone (CU-DPAD-AXIS), and the pad service's: player 1's device, with no
+    // external pad in hand.
+    const int player = bmap::isSlotDevice(dev) ? bmap::slotFromDeviceName(dev.name) : bmap::paddPlayerOf(dev);
+    if (player == 1 && tag != 2) {
+        m.sticks = devkeys::current().sticks;
+        if (dpadaxis::offered(m.sticks)) dpadaxis::parse(prop(dpadaxis::kModeKey), &m.dpadAxis);
+    }
     return m;
 }
 

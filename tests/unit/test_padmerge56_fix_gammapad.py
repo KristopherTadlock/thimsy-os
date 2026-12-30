@@ -234,8 +234,10 @@ class Wiring(dual.Sections):
         cpp = self.text(f"{GP}/InputTransformer.cpp")
         self.assertRegex(cpp, r"int InputTransformer::applyCalibration\(int axis, int value\) \{\n"
                               r"    if \(!mBuiltInSource\) return value;")
-        # It once landed in loadConfig (a void function returning a value): that line is the only use.
-        self.assertEqual(1, cpp.count("mBuiltInSource"))
+        # It once landed in loadConfig (a void function returning a value): that line and the comparison of rules
+        # (D-pad Direction, rulesChanged) are the only uses.
+        self.assertEqual(1, cpp.count("(mBuiltInSource && mSlot == 1 && mDpadAxis != src.mDpadAxis)"))
+        self.assertEqual(2, cpp.count("mBuiltInSource"))
 
     def test_nm_the_rules_come_from_the_tested_helpers(self):
         """Nm7: the transformer applies the same ABXY and View rules PadSlots.h tests, and the daemon applies the
@@ -487,7 +489,7 @@ class Wiring(dual.Sections):
         poll = self.body(prompt, "void NanoMenu::waitingPadsPoll(int64_t now) {")
         self.seq(poll, "propEdge(mWaitingEdge)", "nanoplat::get().pads->read(&pads)", "mWaitingAnnouncer.update(pads)",
                  'trDyn("All 16 players are taken. This controller waits for a free player.")', "mBanner.offer(b, now)")
-        self.assertIn("    bannerPoll(now);\n    waitingPadsPoll(now);\n}", prompt)
+        self.assertIn("    bannerPoll(now);\n    waitingPadsPoll(now);\n    dpadAxisPoll(now);\n}", prompt)
         header = self.text(f"{NANO}/NanoExtPads.h")
         self.assertEqual(1, header.count('"All 16 players are taken. This controller waits for a free player.",'))
 

@@ -92,6 +92,12 @@
 //   a game with no menu, and padd sends nothing.
 //   With the combo on L3 + R3, or off, the same four buttons still open the menu (menuCombo_), as they do
 //   in RetroArch, and Start + Select does nothing else then.
+//   The function button or the combo + a direction of the built-in d-pad, on a device that lacks a stick
+//   (setDpadAxis; nano/NanoDpadAxis.h, CU-DPAD-AXIS): what the d-pad is to games, chosen as the direction is let
+//   go (a DpadAxis action). Every direction pressed then is kept from the game; the first one counts, until all
+//   of them are let go, so a thumb that rolls chooses once. It ends the hold to quit, as any other button does. A
+//   direction held on its own is no key here: it neither stops the combo from arming nor the function button's
+//   hold, as before.
 // Toolbox's "%s Button Opens Quick Menu" off (persist.gammaos.nano.mode_quick_settings, S-9): over a
 //   game the function button is the game's. It reaches the game and arms nothing (no tap, no hold, no
 //   hotkeys, no summons); function + Select still turns the shader, and the hotkey combo still works.
@@ -150,6 +156,7 @@
 #include <vector>
 
 #include "NanoDeviceKeysRules.h"
+#include "NanoDpadAxis.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoPadStandard.h"
 #include "core/Merger.h"
@@ -247,12 +254,13 @@ struct ChordAction {
     // it began, for thimsy-rescue). Menu: ask for the game's own menu (no Nano menu over it).
     // GoHome: Back held 3 s (quitSent: this hold's long press already quit the game), or the function
     // button with holdHome. The menu of L1 + R1 + Start + Select is a Hotkey, "menu".
-    enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, FunctionHold, Menu, GoHome };
+    // DpadAxis: D-pad Direction chosen by its hotkey (key: a dpadaxis::Mode).
+    enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, FunctionHold, Menu, GoHome, DpadAxis };
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
     int controller = 0;   // the controller that made the chord (Chords::kBuiltIn or a player)
     std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind, disc_next, menu
-    int key = -1;         // Back: the code to send on the controller's pad
+    int key = -1;         // Back: the code to send on the controller's pad; DpadAxis: the mode
     bool down = false;    // Function, FunctionHold: held now
     bool quitSent = false;  // GoHome: the long press of the same hold already sent Quit
     int64_t holdSinceMs = 0;  // FunctionHold down: the CLOCK_MONOTONIC ms the hold began
@@ -295,6 +303,13 @@ class Chords {
         ownMenu_ = on;
         ownMenuButton_ = button;
     }
+    // The D-pad Direction hotkeys act now: the device lacks a stick, and neither the browser nor Mouse Mode has the
+    // pad. Off, a direction that waits runs nothing, and the next ones are the game's.
+    void setDpadAxis(bool on) { dpadAxis_ = on; }
+    // The hook hears the built-in d-pad (Merger::setDpadKeys), whose directions are then no other button to the
+    // combo or the function button, as on every pad whose d-pad is an axis. Off, a direction is a button like any
+    // other, as PhoneWindowManager takes a d-pad that sends keys (combo_other_buttons in the shared cases).
+    void setDpadKeys(bool on) { dpadKeys_ = on; }
     // The menu is shown (intercept on). A change cancels the holds that quit, not the 10 s emergency
     // nor plain Back's 3 s guarantee.
     void setMenuShown(bool shown);
@@ -405,6 +420,9 @@ class Chords {
     void publishFunction(std::vector<ChordAction>* out);
     // Sends the clean hold's start or end when it changed (thimsy-rescue's D5 take-over).
     void publishHold(int64_t nowNs, std::vector<ChordAction>* out);
+    // A direction of the built-in d-pad (BTN_DPAD_*). True: kept from the game.
+    bool dpadPress(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
+    void dpadRelease(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     bool press(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     void release(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
 
@@ -419,6 +437,9 @@ class Chords {
     bool game_ = false;   // a game runs (the stage's, or one without a stage)
     bool shown_ = false;
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held
+    bool dpadAxis_ = false;         // setDpadAxis
+    bool dpadKeys_ = false;         // setDpadKeys
+    std::set<uint16_t> dpadKept_;   // the directions kept from the game, still held (never in held_)
 
     bool armed_ = false;      // the function button went down while a game ran or the menu was shown
     // A function button of this hold went down over a game with the menu hidden. False: the hold is the

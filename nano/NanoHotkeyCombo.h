@@ -146,6 +146,11 @@ enum Hotkey : int {
     kShader = 9,          // function + Select
     kSwitchScreen = 10,   // function + the Switch Screen Button (Dual Screen, Android only)
     kMenu = 11,           // L1 + R1 on Start + Select: the running emulator's own menu (step's menu)
+    // + a direction of the built-in D-pad, on a device that lacks a stick (NanoDpadAxis.h)
+    kDpadAxisLeft = 12,
+    kDpadAxisDown = 13,
+    kDpadAxisRight = 14,
+    kDpadAxisUp = 15,
 };
 
 // The keys whose hotkey waits for their release (the owner, 2026-12-27: "hotkeys are always on key

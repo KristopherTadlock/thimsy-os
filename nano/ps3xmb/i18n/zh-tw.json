@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "正在將附贈的遊戲加入清單。",
  "Preparing the games drive.": "正在準備遊戲磁碟機。",
  "The games drive is ready.": "遊戲磁碟機已就緒。",
- "The games drive will be ready after a restart.": "遊戲磁碟機將在重新啟動後就緒。"
+ "The games drive will be ready after a restart.": "遊戲磁碟機將在重新啟動後就緒。",
+ "D-pad Direction": "方向鍵功能",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "內建方向鍵在遊戲中的作用。已連接控制器的方向鍵不變。",
+ "Reset D-pad": "重設方向鍵",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "開：遊戲或應用程式開始或結束時恢復為方向鍵。關：保留您的選擇。",
+ "Left Stick, Buttons: Right Stick": "左搖桿, 按鍵: 右搖桿",
+ "D-pad: Normal": "方向鍵: 正常",
+ "D-pad: Left Stick": "方向鍵: 左搖桿",
+ "D-pad: Right Stick": "方向鍵: 右搖桿",
+ "D-pad: Left Stick, Buttons: Right Stick": "方向鍵: 左搖桿, 按鍵: 右搖桿",
+ "D-pad: Left Stick (D-Pad to Analog)": "方向鍵: 左搖桿 (方向鍵至類比搖桿)"
 }

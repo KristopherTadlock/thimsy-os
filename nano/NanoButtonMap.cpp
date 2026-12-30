@@ -1298,6 +1298,29 @@ int gammapadOwnAxis(int code) {
     return code == padxform::kAbsRX ? padxform::kAbsZ : code == padxform::kAbsRY ? padxform::kAbsRZ : -1;
 }
 
+// Where D-pad Direction pushes a stick while p alone is held (NanoDpadAxis.h): by position, as the pad services do.
+padxform::Oriented orientedBy(Phys p, dpadaxis::Mode mode) {
+    padxform::Oriented o;
+    int x = 0, y = 0;
+    switch (p) {
+        case Phys::DLeft: case Phys::West: x = -1; break;
+        case Phys::DRight: case Phys::East: x = 1; break;
+        case Phys::DUp: case Phys::North: y = -1; break;
+        case Phys::DDown: case Phys::South: y = 1; break;
+        default: return o;
+    }
+    const bool face = p == Phys::South || p == Phys::East || p == Phys::North || p == Phys::West;
+    if (mode == dpadaxis::Mode::Dpad || (face && mode != dpadaxis::Mode::Both)) return o;
+    if (face || mode == dpadaxis::Mode::Right) {
+        o.rx = x;
+        o.ry = y;
+    } else {
+        o.x = x;
+        o.y = y;
+    }
+    return o;
+}
+
 // The pad as games get it through the pad settings that make one control give another: Analog to D-Pad,
 // D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
 // Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
@@ -1326,7 +1349,9 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
         }
         c.axisButtons = buttons;
     }
-    if (c.identity()) return pad;
+    // D-pad Direction (CU-DPAD-AXIS) takes the built-in pad's d-pad, and with Both its face buttons, before these.
+    const dpadaxis::Mode dpad = pad.dpadAxis;
+    if (c.identity() && dpad == dpadaxis::Mode::Dpad) return pad;
     // gammapad's Axis to Button reads the pad's own axes only, never what Button to Trigger Axis sets: a trigger
     // and a button can change places (btn_axis 304:10 with axis_btn 10:304). thimsy-padd's reads both.
     padxform::Config forButtons = c;
@@ -1367,13 +1392,18 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
             for (const RuleAxis& a : kRuleAxes)
                 if (caps.axes.count(a.code) && (p == a.neg || p == a.pos))
                     in.axes[a.code] = p == a.neg ? padxform::kNormMin : padxform::kNormMax;
-        if (in.keys.empty() && in.axes.empty()) {   // nothing the rules name
+        const padxform::Oriented stick = orientedBy(p, dpad);
+        if (stick.any()) {
+            in = padxform::State();
+        }
+        if (in.keys.empty() && in.axes.empty() && !stick.any()) {   // nothing the rules name
             for (const auto& s : pad.sends)
                 if (s.second == p) addSend(&m, s.first, p);
             continue;
         }
         padxform::Pipeline rules;
-        rules.setConfig(in.axes.empty() ? forButtons : c);
+        rules.setConfig(in.axes.empty() && !stick.any() ? forButtons : c);
+        rules.setOriented(stick);
         const padxform::State out = rules.apply(in, 0, caps);
         for (int code : out.keys) {
             const bool own = in.keys.count(code) || in.keys.count(-code);
@@ -1400,9 +1430,9 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
                 addSend(q == p ? &m : &more, s.first, p);
                 sent = true;
             }
-            // gammapad's virtual pad has both sticks and triggers, whatever the handheld has.
+            // gammapad's virtual pad has both sticks and triggers, whatever the handheld has; so has thimsy-padd's.
             int evdev = -1, android = -1;
-            if (!sent && pad.viaGammapad && virtualAxis(q, &evdev, &android))
+            if (!sent && (pad.viaGammapad || stick.any()) && virtualAxis(q, &evdev, &android))
                 addAxisSends(&more, android, evdev, v->second < 0 ? -1 : 1, p);
         }
     }
@@ -1519,6 +1549,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
     // needed them), and whether they can be changed here.
     r.gameKey = !rr.gameKey.empty() ? rr.gameKey : labels::gameKey(env, ctx, &cat);
     labels::LabelMap user;
+    if (sent.dpadAxis != dpadaxis::Mode::Dpad) r.headerNotes.push_back(dpadaxis::sentence(sent.dpadAxis, false));
     if (rr.userLabelsRead) user = rr.userLabels;
     else if (!r.gameKey.empty() && env.labelsFor) user = env.labelsFor(r.gameKey);
     r.labelsEditable = !r.gameKey.empty() && env.labelsWritable;
@@ -1694,6 +1725,16 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
             char buf[160];
             snprintf(buf, sizeof(buf), "Hold %s for 3 s", fn.c_str());
             rows.push_back({buf, "Quit game"});
+            any = true;
+        }
+        // D-pad Direction, on a device that lacks a stick (the built-in pad's sticks are known only then).
+        if (dpadaxis::offered(pad.sticks)) {
+            static const struct { Phys p; dpadaxis::Mode mode; } kDirections[] = {
+                {Phys::DLeft, dpadaxis::Mode::Left}, {Phys::DRight, dpadaxis::Mode::Right},
+                {Phys::DUp, dpadaxis::Mode::Both}, {Phys::DDown, dpadaxis::Mode::Dpad}};
+            for (const auto& d : kDirections)
+                if (dpadaxis::allowed(d.mode, pad.sticks))
+                    rows.push_back({fn + " + " + pad.labelOf(d.p), dpadaxis::sentence(d.mode, false)});
             any = true;
         }
         // The hotkey combo, named from the pad in hand. No row when it is off, the pad lacks one of

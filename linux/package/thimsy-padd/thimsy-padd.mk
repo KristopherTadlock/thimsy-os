@@ -29,7 +29,7 @@ THIMSY_PADD_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-sh
 # reaches the image. nano/LICENSE comes with them, for legal-info.
 # NanoPadTransform.h and NanoPadRemap.h (the pad settings, PADD-XFORM), NanoTriggerGate.h and NanoKeepRule.h
 # are dual-licensed Apache-2.0 OR MIT (decision I5).
-THIMSY_PADD_NANO_HEADERS = NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h \
+THIMSY_PADD_NANO_HEADERS = NanoHotkeyCombo.h NanoDpadAxis.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h \
 	NanoPadMerge.h NanoRumbleRoute.h NanoPadLights.h NanoPadTransform.h NanoPadRemap.h NanoBackHold.h \
 	NanoTwoFingerTap.h NanoPadActions.h NanoDockWake.h NanoLowMem.h NanoSlots.h \
 	NanoTriggerGate.h NanoKeepRule.h

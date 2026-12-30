@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "Lägger till de medföljande spelen i listan.",
  "Preparing the games drive.": "Förbereder spelenheten.",
  "The games drive is ready.": "Spelenheten är redo.",
- "The games drive will be ready after a restart.": "Spelenheten är redo efter en omstart."
+ "The games drive will be ready after a restart.": "Spelenheten är redo efter en omstart.",
+ "D-pad Direction": "D-Pad-funktion",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Vad den inbyggda D-Paden är i spel. D-Paden på en ansluten handkontroll ändras inte.",
+ "Reset D-pad": "Återställ D-Pad",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "På: D-Paden är en D-Pad igen när ett spel eller en app startar eller avslutas. Av: ditt val behålls.",
+ "Left Stick, Buttons: Right Stick": "Vänster spak, Knappar: Höger spak",
+ "D-pad: Normal": "D-Pad: Normal",
+ "D-pad: Left Stick": "D-Pad: Vänster spak",
+ "D-pad: Right Stick": "D-Pad: Höger spak",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Vänster spak, Knappar: Höger spak",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Vänster spak (D-Pad till analog)"
 }

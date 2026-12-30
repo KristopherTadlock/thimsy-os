@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "NanoDeviceKeysRules.h"
+#include "NanoDpadAxis.h"
 #include "NanoHotkeyCombo.h"
 
 namespace android {
@@ -35,6 +36,10 @@ struct Map {
     // The built-in controller has L3 and R3 (stick clicks): "stick_clicks": false says it has not,
     // and the L3 + R3 hotkey combo is then not offered.
     bool stickClicks = true;
+    // The built-in controller's sticks: "sticks": a list of "left" and "right" ([] for none). A table entry that
+    // does not say counts as both, and D-pad Direction is then not offered (NanoDpadAxis.h). On Linux from
+    // device.json, by thimsy-prop.
+    dpadaxis::Sticks sticks;
 
     bool isFunction(int linuxCode) const;
     bool isBack(int linuxCode) const;

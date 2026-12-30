@@ -1627,6 +1627,7 @@ enum {
     QA_BUTTON_MAP,       // over a game: closes the Quick Menu and opens the Button Map over the game alone (wiibmap53, single53)
     QA_EMU_MENU,         // over a game whose profile says menu_row: closes the Quick Menu and runs its menu action (parity item 21)
     QA_EXT_PADS_MERGE,   // the Merge Controllers row in External Controllers: toggle it
+    QA_DPAD_AXIS,        // Quick Menu > Controller: D-pad Direction (NanoDpadAxis.h, CU-DPAD-AXIS)
     QA_MOUSE_MODE,       // Quick Menu > Controller over an app: Mouse Mode On/Off (CU-ARCD-PAD-MENUS-5)
 };
 
@@ -2447,6 +2448,18 @@ static const char* const kControllerEnableDesc =
 static const char* const kMouseModeDesc =
     "The D-pad or a stick moves a mouse pointer, for programs that need one. Select + R1 held for 2 seconds turns it on or off too.";
 
+// D-pad Direction and Reset D-pad (NanoDpadAxis.h), on a device that lacks a stick.
+static const char* const kDpadAxisDesc =
+    "What the built-in D-pad is in games. A connected controller's D-pad is not changed.";
+static const char* const kDpadResetDesc =
+    "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.";
+static dpadaxis::Mode dpadAxisMode() {
+    char v[PROPERTY_VALUE_MAX] = {};
+    property_get(dpadaxis::kModeKey, v, "");
+    dpadaxis::Mode m = dpadaxis::Mode::Dpad;
+    return dpadaxis::parse(v, &m) ? m : dpadaxis::Mode::Dpad;
+}
+
 // Quick Menu > Controller.
 void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Controller";
@@ -2466,6 +2479,20 @@ void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
         mm.value = property_get_int32("sys.gammaos.gamepad.mouse_active", 0) != 0 ? "On" : "Off";
         out.items.push_back(mm);
     }
+    // D-pad Direction (CU-DPAD-AXIS): the modes this device has, as the hotkeys choose them. Reset D-pad is its
+    // switch, on every device that has the row, wherever the menu is open.
+    char reset[PROPERTY_VALUE_MAX] = {};
+    property_get(dpadaxis::kResetKey, reset, "");
+    const bool dpadOffered = dpadaxis::offered(devkeys::current().sticks) && extPadsEnableOn();
+    const bool dpadInForce = property_get_int32("sys.gammaos.gamepad.mouse_active", 0) == 0 &&
+                             (nanoseam::mouseModeRowOffered() || nanoplat::get().pads->needsControllerEnable());
+    if (menurows::dpadAxisRowShown(dpadOffered, quickAppBehind(), dpadInForce, dpadaxis::resets(reset))) {
+        Ps3Item da = quickActionItem("D-pad Direction", QA_DPAD_AXIS, 5);
+        da.desc = kDpadAxisDesc;
+        da.value = dpadaxis::label(dpadAxisMode());
+        out.items.push_back(da);
+    }
+    if (dpadOffered) quickLeafItem(out.items, "Reset D-pad", nullptr, 5, "dpadreset", kDpadResetDesc);
     quickLeafItem(out.items, "ABXY Swap",          nullptr, 5, "abxy", kAbxySwapDesc);
     // External Controllers (player_slots_plan.md section 10): Merge
     // Controllers, the built-in row, and each controller's player.
@@ -3868,6 +3895,7 @@ void NanoMenu::buildGpSticks(Ps3Level& out) {
     gpLeaf(out, "Analog to D-Pad", nullptr, 5);
     gpLeaf(out, "D-Pad to Analog", nullptr, 5);
     gpLeaf(out, "DPAD/Analog Swap", nullptr, 5);
+    if (gpLeaf(out, "Reset D-pad", nullptr, 5)) out.items.back().desc = kDpadResetDesc;
     gpLeaf(out, "D-Pad Threshold", nullptr, 5);
     gpLeaf(out, "Global Sensitivity", nullptr, 5);
 }
@@ -8555,6 +8583,9 @@ void NanoMenu::ps3XmbSelect() {
                 case QA_MOUSE_MODE:   // applyThemeSetting case 37 commits it
                     openOnOffChooser("Mouse Mode", 53, property_get_int32("sys.gammaos.gamepad.mouse_active", 0) != 0, 37);
                     return;
+                case QA_DPAD_AXIS:    // applyThemeSetting case 38 commits it
+                    openDpadAxisChooser();
+                    return;
                 case QA_SECONDARY_DISPLAY:
                     // On/Off chooser (consistent with the other Quick Settings tiles, which are
                     // choosers). applyThemeSetting case 34 runs enable/disable-display 2.
@@ -11282,6 +11313,8 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Invert Right Stick", SettingSource::kProp, "persist.gammaos.gamepad.invert_right", "0", "0:Off,1:On"},
     {"Analog to D-Pad", SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0", "0:Off,1:On"},
     {"D-Pad to Analog", SettingSource::kProp, "persist.gammaos.gamepad.dpad_to_analog", "0", "0:Off,1:On"},
+    // D-pad Direction goes back to the D-pad as a game or app starts or ends (NanoDpadAxis.h, CU-DPAD-AXIS).
+    {"Reset D-pad", SettingSource::kProp, dpadaxis::kResetKey, "1", "0:Off,1:On"},
     // Combined swap (the GammaOS QS "DPAD/Analog Swap" tile): writes BOTH transform
     // props to the same value. The mirror write to dpad_to_analog is in closePs3Dialog
     // (keyed on this label so the standalone rows above stay independent).
@@ -12032,7 +12065,7 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
     // External Controllers' rows carry their value (a player number, a controller's name): a pad's
     // name never matches a row below by chance.
     if (it.kind == PS3_QUICK && (it.a == QA_EXT_PAD || it.a == QA_EXT_PAD_SET)) return it.value;
-    if (it.kind == PS3_QUICK && it.a == QA_MOUSE_MODE) return it.value;   // read as the row was built
+    if (it.kind == PS3_QUICK && (it.a == QA_MOUSE_MODE || it.a == QA_DPAD_AXIS)) return it.value;   // read as the row was built
     const std::string& n = it.label;
     // Folder rows: show the current override (its folder name) or "Default" when unset. Read live
     // (no binding/cache) so it reflects a just-picked folder immediately.
@@ -12914,6 +12947,19 @@ void NanoMenu::openOnOffChooser(const char* title, int iconIdx, bool currentOn, 
     mPs3DlgIconR = mPs3DlgIconG = mPs3DlgIconB = 1.0f;
     mPs3DlgOrigSel = mPs3DlgSel;
     mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgBlurValid = false;
+}
+
+// D-pad Direction: the modes this device has (NanoDpadAxis.h); applyThemeSetting case 38 commits it.
+void NanoMenu::openDpadAxisChooser() {
+    openOnOffChooser("D-pad Direction", 5, true, 38);
+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
+    const dpadaxis::Mode now = dpadAxisMode();
+    mPs3DlgSel = 0;
+    for (dpadaxis::Mode m : dpadaxis::choices(devkeys::current().sticks)) {
+        if (m == now) mPs3DlgSel = (int)mPs3DlgOptions.size();
+        mPs3DlgOptions.push_back(dpadaxis::label(m)); mPs3DlgSwatch.push_back(-1);
+    }
+    mPs3DlgOrigSel = mPs3DlgSel;
 }
 
 // ---------------------------------------------------------------------------
@@ -14140,6 +14186,16 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             for (auto& lvl : mPs3Stack)
                 for (auto& r : lvl.items)
                     if (r.kind == PS3_QUICK && r.a == QA_MOUSE_MODE) r.value = on ? "On" : "Off";
+            mDisplayDirty = true;
+            break;
+        }
+        case 38: {  // D-pad Direction (sel = index into this device's modes)
+            const std::vector<dpadaxis::Mode> modes = dpadaxis::choices(devkeys::current().sticks);
+            if (sel < 0 || sel >= (int)modes.size()) break;
+            property_set(dpadaxis::kModeKey, dpadaxis::name(modes[sel]));
+            for (auto& lvl : mPs3Stack)
+                for (auto& r : lvl.items)
+                    if (r.kind == PS3_QUICK && r.a == QA_DPAD_AXIS) r.value = dpadaxis::label(modes[sel]);
             mDisplayDirty = true;
             break;
         }

@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "Opretter listen over de medfølgende spil.",
  "Preparing the games drive.": "Klargør spildrevet.",
  "The games drive is ready.": "Spildrevet er klar.",
- "The games drive will be ready after a restart.": "Spildrevet er klar efter en genstart."
+ "The games drive will be ready after a restart.": "Spildrevet er klar efter en genstart.",
+ "D-pad Direction": "D-Pad-retning",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Hvad det indbyggede D-Pad er i spil. D-Pad på en tilsluttet controller ændres ikke.",
+ "Reset D-pad": "Nulstil D-Pad",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Til: D-Pad er igen et D-Pad, når et spil eller en app starter eller slutter. Fra: dit valg bevares.",
+ "Left Stick, Buttons: Right Stick": "Venstre stick, Knapper: Højre stick",
+ "D-pad: Normal": "D-Pad: Normal",
+ "D-pad: Left Stick": "D-Pad: Venstre stick",
+ "D-pad: Right Stick": "D-Pad: Højre stick",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Venstre stick, Knapper: Højre stick",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Venstre stick (D-Pad til analog)"
 }

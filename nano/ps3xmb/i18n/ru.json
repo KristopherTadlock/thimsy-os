@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "Добавление игр из комплекта в список.",
  "Preparing the games drive.": "Подготовка диска игр.",
  "The games drive is ready.": "Диск игр готов.",
- "The games drive will be ready after a restart.": "Диск игр будет готов после перезапуска."
+ "The games drive will be ready after a restart.": "Диск игр будет готов после перезапуска.",
+ "D-pad Direction": "Функция D-Pad",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Чем служит встроенный D-Pad в играх. D-Pad подключённого контроллера не меняется.",
+ "Reset D-pad": "Сброс D-Pad",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Вкл.: D-Pad снова становится D-Pad при запуске или завершении игры или приложения. Выкл.: ваш выбор сохраняется.",
+ "Left Stick, Buttons: Right Stick": "Левый стик, Кнопки: Правый стик",
+ "D-pad: Normal": "D-Pad: Нормальный",
+ "D-pad: Left Stick": "D-Pad: Левый стик",
+ "D-pad: Right Stick": "D-Pad: Правый стик",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Левый стик, Кнопки: Правый стик",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Левый стик (D-Pad в аналог)"
 }

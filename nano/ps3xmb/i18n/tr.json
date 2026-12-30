@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "Birlikte gelen oyunlar listeleniyor.",
  "Preparing the games drive.": "Oyun sürücüsü hazırlanıyor.",
  "The games drive is ready.": "Oyun sürücüsü hazır.",
- "The games drive will be ready after a restart.": "Oyun sürücüsü yeniden başlatmanın ardından hazır olacak."
+ "The games drive will be ready after a restart.": "Oyun sürücüsü yeniden başlatmanın ardından hazır olacak.",
+ "D-pad Direction": "D-Tuş işlevi",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Yerleşik D-Tuş'un oyunlardaki görevi. Bağlı bir kontrolcünün D-Tuş'u değişmez.",
+ "Reset D-pad": "D-Tuş'u sıfırla",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Açık: Bir oyun veya uygulama başlayınca ya da bitince D-Tuş yeniden D-Tuş olur. Kapalı: Seçiminiz kalır.",
+ "Left Stick, Buttons: Right Stick": "Sol Çubuk, Düğmeler: Sağ çubuk",
+ "D-pad: Normal": "D-Tuş: Normal",
+ "D-pad: Left Stick": "D-Tuş: Sol Çubuk",
+ "D-pad: Right Stick": "D-Tuş: Sağ çubuk",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Tuş: Sol Çubuk, Düğmeler: Sağ çubuk",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Tuş: Sol Çubuk (D-Tuş'tan Analog'a)"
 }

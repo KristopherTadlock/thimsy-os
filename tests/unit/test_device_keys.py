@@ -31,7 +31,8 @@ FN_HOLD_CASES = os.path.join(util.TESTS, "fixtures/device_keys/fn_hold.json")
 PWM_REL = "frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java"
 # What an entry, one of its keys and its match may name (HOTKEYS.md, How a device's buttons are found): the
 # readers drop a name they don't know without a word, so a slip would lose the device its buttons.
-ENTRY_FIELDS = {"id", "name", "soc", "match", "function", "back", "fallback", "stick_clicks", "built_in_pad", "verified"}
+ENTRY_FIELDS = {"id", "name", "soc", "match", "function", "back", "fallback", "stick_clicks", "sticks",
+                "built_in_pad", "verified"}
 KEY_FIELDS = {"label", "prompt", "linux", "android", "gamepad_only"}
 MATCH_PROP = r"^ro\.(gammaos\.device|board\.platform|product\.(vendor|odm|odm_dlkm)\.(model|manufacturer))$"
 FIELDS = ("id", "function_linux", "function_android", "gamepad_only", "back_linux", "shared_back")
@@ -131,6 +132,7 @@ class Table(util.TestCase):
                     check_key(self, key, f"{where} {field}")
             self.assertIn(entry.get("fallback", "none"), ("none", "back"), where)
             self.assertIn(entry.get("stick_clicks", True), (True, False), where)   # L3 and R3: the combo
+            self.assertIn(entry.get("sticks", []), ([], ["left"], ["right"], ["left", "right"]), where)   # D-pad Direction
             if entry.get("fallback") == "back":
                 self.assertNotEqual(entry.get("back", doc["default"]["back"]), [], where)
 
@@ -282,7 +284,8 @@ class JavaResolver(util.TestCase):
         got = self.resolve(cases_path)
         self.assertEqual(len(got), len(cases))
         for case, result in zip(cases, got):
-            for field in FIELDS + tuple(f for f in ("back_android", "home_function", "function_prompt", "stick_clicks")
+            for field in FIELDS + tuple(f for f in ("back_android", "home_function", "function_prompt", "stick_clicks",
+                                                      "sticks")
                                         if f in case):
                 self.assertEqual(result[field], case[field], f"{case['name']}: {field}")
 

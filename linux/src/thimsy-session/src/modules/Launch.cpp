@@ -20,6 +20,7 @@
 #include <sstream>
 
 #include "NanoAutoState.h"
+#include "NanoDpadAxis.h"
 #include "NanoKeepRule.h"
 #include "NanoLowMem.h"
 #include "core/GpuEnv.h"
@@ -703,6 +704,7 @@ class LaunchModule : public Module {
         d.verb(padd::kBrowserCursorVerb);
         d.watch(kKeyNanoOnCard);
         d.watch(padd::kMouseSaidKey);
+        d.watch(padd::kDpadAxisSaidKey);
         d.sleepStep(SleepPhase::PreSuspend, kFreezeRank, "freeze");
         d.sleepStep(SleepPhase::PostWake, kThawRank, "thaw");
     }
@@ -966,6 +968,13 @@ void LaunchModule::onKeyChanged(Context& ctx, const std::string& key, const std:
         // padd's Mouse Mode over a game or app; a notice, so it is in Nano's language.
         if (phase_ == Phase::Running && (value == "on" || value == "off"))
             writeNanoNotice(ctx, "mouse_mode", value, kToastMs);
+        return;
+    }
+    if (key == padd::kDpadAxisSaidKey) {
+        // The player changed what the built-in D-pad is (CU-DPAD-AXIS): "<n>;<mode>".
+        android::dpadaxis::Mode mode;
+        if (phase_ == Phase::Running && android::dpadaxis::parseSaid(value, &mode))
+            writeNanoNotice(ctx, android::dpadaxis::kNotice, android::dpadaxis::name(mode), kToastMs);
         return;
     }
     if (key != kKeyNanoOnCard || value != "1" || held_ >= 0 || !io_.open || !io_.ioctl) return;

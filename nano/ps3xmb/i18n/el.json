@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "Καταχώριση των παιχνιδιών που περιλαμβάνονται.",
  "Preparing the games drive.": "Προετοιμασία της μονάδας παιχνιδιών.",
  "The games drive is ready.": "Η μονάδα παιχνιδιών είναι έτοιμη.",
- "The games drive will be ready after a restart.": "Η μονάδα παιχνιδιών θα είναι έτοιμη μετά από επανεκκίνηση."
+ "The games drive will be ready after a restart.": "Η μονάδα παιχνιδιών θα είναι έτοιμη μετά από επανεκκίνηση.",
+ "D-pad Direction": "Λειτουργία D-Pad",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Τι είναι το ενσωματωμένο D-Pad στα παιχνίδια. Το D-Pad ενός συνδεδεμένου χειριστηρίου δεν αλλάζει.",
+ "Reset D-pad": "Επαναφορά D-Pad",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Ναι: το D-Pad γίνεται ξανά D-Pad όταν ξεκινά ή τελειώνει ένα παιχνίδι ή μια εφαρμογή. Όχι: η επιλογή σας μένει.",
+ "Left Stick, Buttons: Right Stick": "Αριστερός μοχλός, Κουμπιά: Δεξιός μοχλός",
+ "D-pad: Normal": "D-Pad: Κανονικό",
+ "D-pad: Left Stick": "D-Pad: Αριστερός μοχλός",
+ "D-pad: Right Stick": "D-Pad: Δεξιός μοχλός",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Αριστερός μοχλός, Κουμπιά: Δεξιός μοχλός",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Αριστερός μοχλός (D-Pad σε αναλογικό)"
 }

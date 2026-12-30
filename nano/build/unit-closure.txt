@@ -128,6 +128,7 @@ NanoSearchEngines_test	-	-
 NanoCanyonGround_test	-	-
 NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
+NanoDpadAxis_test	-	-
 NanoDrmRing_test	-	-
 NanoEarlyAudio_test	-	-
 NanoEffectSteps_test	-	-

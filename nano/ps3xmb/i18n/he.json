@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "מוסיף את המשחקים המצורפים לרשימה.",
  "Preparing the games drive.": "מכין את כונן המשחקים.",
  "The games drive is ready.": "כונן המשחקים מוכן.",
- "The games drive will be ready after a restart.": "כונן המשחקים יהיה מוכן לאחר הפעלה מחדש."
+ "The games drive will be ready after a restart.": "כונן המשחקים יהיה מוכן לאחר הפעלה מחדש.",
+ "D-pad Direction": "תפקיד ה-D-Pad",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "מה ה-D-Pad המובנה עושה במשחקים. ה-D-Pad של בקר מחובר לא משתנה.",
+ "Reset D-pad": "איפוס D-Pad",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "פועל: ה-D-Pad חוזר להיות D-Pad כשמשחק או אפליקציה מתחילים או מסתיימים. כבוי: הבחירה שלך נשמרת.",
+ "Left Stick, Buttons: Right Stick": "מקל שמאלי, לחצנים: מקל ימני",
+ "D-pad: Normal": "D-Pad: רגיל",
+ "D-pad: Left Stick": "D-Pad: מקל שמאלי",
+ "D-pad: Right Stick": "D-Pad: מקל ימני",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: מקל שמאלי, לחצנים: מקל ימני",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: מקל שמאלי (D-Pad לאנלוגי)"
 }

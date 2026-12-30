@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "Die mitgelieferten Spiele werden aufgelistet.",
  "Preparing the games drive.": "Das Spielelaufwerk wird vorbereitet.",
  "The games drive is ready.": "Das Spielelaufwerk ist bereit.",
- "The games drive will be ready after a restart.": "Das Spielelaufwerk ist nach einem Neustart bereit."
+ "The games drive will be ready after a restart.": "Das Spielelaufwerk ist nach einem Neustart bereit.",
+ "D-pad Direction": "D-Pad-Funktion",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Was das eingebaute D-Pad in Spielen ist. Das D-Pad eines verbundenen Controllers bleibt unverändert.",
+ "Reset D-pad": "D-Pad zurücksetzen",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Ein: Das D-Pad ist wieder ein D-Pad, wenn ein Spiel oder eine App startet oder endet. Aus: Deine Wahl bleibt.",
+ "Left Stick, Buttons: Right Stick": "Linker Stick, Tasten: Rechter Stick",
+ "D-pad: Normal": "D-Pad: Normal",
+ "D-pad: Left Stick": "D-Pad: Linker Stick",
+ "D-pad: Right Stick": "D-Pad: Rechter Stick",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Linker Stick, Tasten: Rechter Stick",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Linker Stick (D-Pad zu Analog)"
 }

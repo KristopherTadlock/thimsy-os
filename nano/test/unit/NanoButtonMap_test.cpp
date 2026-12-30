@@ -2112,11 +2112,13 @@ namespace {
 struct PspMap {
     std::map<std::string, std::vector<Phys>> phys;   // by the PSP's control
     std::map<std::string, std::string> hotkeys;      // by action
+    std::vector<std::string> notes;
 };
 
 // PPSSPP's built-in controls on a pad behind gammapad (Android) or thimsy-padd (Linux), with the settings
 // RULES (their keys without "persist.gammaos.gamepad.").
-PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules) {
+PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules,
+               dpadaxis::Mode axis = dpadaxis::Mode::Dpad) {
     nanotest::TempDir t("bmappadrules");
     const std::string prefix = "persist.gammaos.gamepad.";
     ReaderEnv env;
@@ -2139,7 +2141,11 @@ PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::
     ctx.emulator = "ppsspp";
     ctx.systemId = "psp";
     PspMap out;
-    const MapResult r = build(env, ctx, padModel(spec, gp), catalog());
+    PadModel pad = padModel(spec, gp);
+    pad.sticks = {false, false};
+    pad.dpadAxis = axis;
+    const MapResult r = build(env, ctx, pad, catalog());
+    out.notes = r.headerNotes;
     for (const Row& row : r.rows) out.phys[row.consoleId] = row.phys;
     for (const HotkeyRow& h : r.hotkeys) out.hotkeys[h.action] = h.keys;
     return out;
@@ -2188,6 +2194,52 @@ TEST(ButtonMapPadRules, DpadToAnalogWithoutAStick) {
     EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
     EXPECT_EQ(1u, m.phys.count("dpad-up"));
     EXPECT_TRUE(m.phys["dpad-up"].empty());
+}
+
+// D-pad Direction (CU-DPAD-AXIS): the map shows what the d-pad and, with Both, the face buttons are to the game,
+// and says so in its line.
+TEST(ButtonMapPadRules, DpadDirection) {
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PadSpec s = specBehind(padd);
+        s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
+                                    [](const PadSpec::Axis& a) { return physIsLStick(a.pos) || physIsRStick(a.pos); }),
+                     s.axes.end());
+        EXPECT_TRUE(pspWith(padd, s, {}).notes.empty());
+        PspMap m = pspWith(padd, s, {}, dpadaxis::Mode::Left);
+        EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
+        EXPECT_TRUE(m.phys["dpad-up"].empty());
+        EXPECT_FALSE(m.phys["btn-cross"].empty());
+        ASSERT_EQ(1u, m.notes.size());
+        EXPECT_EQ("D-pad: Left Stick", m.notes[0]);
+        m = pspWith(padd, s, {}, dpadaxis::Mode::Both);
+        EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
+        EXPECT_TRUE(m.phys["btn-cross"].empty());
+        EXPECT_TRUE(m.phys["btn-triangle"].empty());
+        m = pspWith(padd, s, {}, dpadaxis::Mode::Right);
+        EXPECT_TRUE(m.phys["dpad-up"].empty());
+        EXPECT_FALSE(m.phys["btn-cross"].empty());
+    }
+}
+
+// Its hotkeys: the directions the device has, none with both sticks.
+TEST(ButtonMapHotkeys, DpadDirectionsOnADeviceThatLacksAStick) {
+    ReaderEnv env;
+    const auto find = [&](const PadModel& pad) {
+        std::map<std::string, std::string> keys;
+        for (const auto& r : chordRows({}, env, pad, "F")) keys[r.action] = r.keys;
+        return keys;
+    };
+    PadModel pad = cube(true);
+    EXPECT_EQ(0u, find(pad).count("D-pad: Left Stick"));
+    pad.sticks = {false, false};
+    EXPECT_EQ("F + " + pad.labelOf(Phys::DLeft), find(pad)["D-pad: Left Stick"]);
+    EXPECT_EQ("F + " + pad.labelOf(Phys::DRight), find(pad)["D-pad: Right Stick"]);
+    EXPECT_EQ("F + " + pad.labelOf(Phys::DUp), find(pad)["D-pad: Left Stick, Buttons: Right Stick"]);
+    EXPECT_EQ("F + " + pad.labelOf(Phys::DDown), find(pad)["D-pad: Normal"]);
+    pad.sticks = {true, false};
+    EXPECT_EQ(0u, find(pad).count("D-pad: Left Stick"));
+    EXPECT_EQ(1u, find(pad).count("D-pad: Right Stick"));
 }
 
 // The left trigger presses R1. gammapad's rules name its virtual pad's axes (10 the left trigger, 2 the

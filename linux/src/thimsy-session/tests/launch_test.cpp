@@ -3659,6 +3659,35 @@ TEST_F(KeepRunningTest, TheBrowsersCursorModeIsSaidInABanner) {
     services.endChild(a.stage, SIGTERM);
 }
 
+// D-pad Direction chosen over a game or app (CU-DPAD-AXIS): a notice each time, the same mode twice too.
+TEST_F(KeepRunningTest, DpadDirectionIsSaidInANotice) {
+    writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);
+    startKeep();
+    const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    const auto say = [&](const char* v) {
+        services.store().set("sys.gammaos.gamepad.dpad_axis_said", v);
+        host->keyChanged("sys.gammaos.gamepad.dpad_axis_said");
+    };
+    say("1;left");   // nothing runs
+    EXPECT_EQ(readAt(toast), "");
+    const Run a = run("1");
+    say("2;both");
+    json::Value v;
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["kind"].asString(), "notice");
+    EXPECT_EQ(v["key"].asString(), "dpad_axis");
+    EXPECT_EQ(v["arg"].asString(), "both");
+    say("3;dpad");
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["arg"].asString(), "dpad");
+    say("4;nonsense");
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["arg"].asString(), "dpad");
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
+}
+
 // Mouse Mode turned on or off over any game or app: a notice, which Nano words in the user's language.
 TEST_F(KeepRunningTest, MouseModeIsSaidInANotice) {
     writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);

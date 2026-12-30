@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "กำลังเพิ่มเกมที่แถมมาลงในรายการ",
  "Preparing the games drive.": "กำลังเตรียมไดรฟ์เกม",
  "The games drive is ready.": "ไดรฟ์เกมพร้อมแล้ว",
- "The games drive will be ready after a restart.": "ไดรฟ์เกมจะพร้อมหลังจากรีสตาร์ท"
+ "The games drive will be ready after a restart.": "ไดรฟ์เกมจะพร้อมหลังจากรีสตาร์ท",
+ "D-pad Direction": "หน้าที่ของ D-Pad",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "D-Pad ในตัวทำหน้าที่อะไรในเกม D-Pad ของคอนโทรลเลอร์ที่เชื่อมต่อจะไม่เปลี่ยน",
+ "Reset D-pad": "รีเซ็ต D-Pad",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "เปิด: D-Pad กลับเป็น D-Pad เมื่อเกมหรือแอปเริ่มหรือจบ ปิด: คงตัวเลือกของคุณไว้",
+ "Left Stick, Buttons: Right Stick": "ก้านซ้าย, ปุ่ม: ก้านขวา",
+ "D-pad: Normal": "D-Pad: ปกติ",
+ "D-pad: Left Stick": "D-Pad: ก้านซ้าย",
+ "D-pad: Right Stick": "D-Pad: ก้านขวา",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: ก้านซ้าย, ปุ่ม: ก้านขวา",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: ก้านซ้าย (D-Pad เป็นอนาล็อก)"
 }

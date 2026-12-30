@@ -19198,6 +19198,105 @@ index 00000000000..c749bac3978
 +};
 +
 +}  // namespace gammapad
+diff --git a/frameworks/native/services/gammapad/DpadAxis.h b/frameworks/native/services/gammapad/DpadAxis.h
+new file mode 100644
+index 0000000..62e74d8
+--- /dev/null
++++ b/frameworks/native/services/gammapad/DpadAxis.h
+@@ -0,0 +1,93 @@
++#pragma once
++
++// D-pad Direction (docs/linux/DECISIONS.md CU-DPAD-AXIS): the built-in D-pad of a device that lacks an analog
++// stick as the left stick, the right one, or, with the four buttons, as both. The modes, what a device may
++// choose and the hotkeys are Nano's NanoDpadAxis.h, which thimsy-padd on Linux compiles too. This is the part of
++// a member's InputTransformer: what is held of the D-pad and the buttons, and whose each press is.
++//
++// While a hotkey chord is held (the function button or the hotkey combo over a game, TriggerGate.h) a direction
++// pressed is the chord's: the game's D-pad or stick reads 0 on that axis until it is let go, also when the chord
++// ends first, as every hotkey's button is kept from the game. A direction held from before stays the game's.
++// A button of the four pressed in a chord goes out as a button, so the function button with it (Button Map,
++// Disc Swap, Switch Screen) works in every mode.
++
++#include <linux/input.h>
++
++#include <vector>
++
++#include "NanoDpadAxis.h"
++
++namespace gammapad {
++
++class DpadAxis {
++public:
++    struct Edge {
++        int direction;   // BTN_DPAD_UP, DOWN, LEFT or RIGHT
++        bool down;
++    };
++
++    void setChord(bool chord) { chord_ = chord; }
++
++    // The D-pad's axis (vertical, or across) now reads v. What of it is the game's: -1, 0 or 1.
++    int hat(bool vertical, int v) {
++        const int i = vertical ? 1 : 0;
++        v = v > 0 ? 1 : v < 0 ? -1 : 0;
++        if (kept_[i] != 0 && v != kept_[i]) {
++            edges_.push_back({direction(vertical, kept_[i]), false});
++            kept_[i] = 0;
++        }
++        if (chord_ && v != 0 && v != held_[i]) {
++            kept_[i] = v;
++            edges_.push_back({direction(vertical, v), true});
++        }
++        held_[i] = v;
++        return kept_[i] != 0 ? 0 : v;
++    }
++
++    // A press or release of a face button, by its position in gammapad's codes (BTN_A bottom, BTN_B right, BTN_X left,
++    // BTN_Y top), while the four are the right stick (stick), or while one may still be held as it. True: it is the
++    // stick's, which now reads *value (-1, 0 or 1) on that axis; false: a button.
++    bool face(int position, bool down, bool stick, bool* vertical, int* value) {
++        const int bit = bitOf(position);
++        if (bit < 0) return false;
++        if (down) {
++            if (!stick || chord_) return false;
++            faces_ |= 1 << bit;
++        } else {
++            if ((faces_ & (1 << bit)) == 0) return false;
++            faces_ &= ~(1 << bit);
++        }
++        *vertical = bit == 0 || bit == 3;
++        *value = *vertical ? on(0) - on(3) : on(1) - on(2);
++        return true;
++    }
++
++    // The button at this position is held as the stick.
++    bool faceHeld(int position) const { return bitOf(position) >= 0 && on(bitOf(position)) != 0; }
++
++    // A direction that is a hotkey's is held.
++    bool kept() const { return kept_[0] != 0 || kept_[1] != 0; }
++    std::vector<Edge> takeEdges() {
++        std::vector<Edge> out;
++        out.swap(edges_);
++        return out;
++    }
++    void reset() { *this = DpadAxis{}; }
++
++private:
++    static int direction(bool vertical, int v) {
++        return vertical ? (v < 0 ? BTN_DPAD_UP : BTN_DPAD_DOWN) : (v < 0 ? BTN_DPAD_LEFT : BTN_DPAD_RIGHT);
++    }
++    static int bitOf(int position) {
++        return position == BTN_A ? 0 : position == BTN_B ? 1 : position == BTN_X ? 2 : position == BTN_Y ? 3 : -1;
++    }
++    int on(int bit) const { return (faces_ >> bit) & 1; }
++
++    bool chord_ = false;
++    int held_[2] = {0, 0};   // across, down: what the D-pad reads
++    int kept_[2] = {0, 0};   // the direction of each that is a hotkey's, until it is let go
++    int faces_ = 0;          // the face buttons held that went out as the stick
++    std::vector<Edge> edges_;
++};
++
++}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/ForceFeedback.cpp b/frameworks/native/services/gammapad/ForceFeedback.cpp
 index ee13a10..70d3364 100644
 --- a/frameworks/native/services/gammapad/ForceFeedback.cpp
@@ -19832,7 +19931,7 @@ index 22c715c..cbac107 100644
      std::unordered_map<int, VirtualEffect> mEffects;
  };
 diff --git a/frameworks/native/services/gammapad/GamepadManager.cpp b/frameworks/native/services/gammapad/GamepadManager.cpp
-index 77d0b8b9aa0..09557cfc776 100644
+index 77d0b8b9aa0..6390f18ba2a 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.cpp
 +++ b/frameworks/native/services/gammapad/GamepadManager.cpp
 @@ -1,6 +1,9 @@
@@ -20099,7 +20198,7 @@ index 77d0b8b9aa0..09557cfc776 100644
              if (at >= 0 && at < timeout) timeout = at;
          }
          int nfds = epoll_wait(mEpollFd, events, MAX_EPOLL_EVENTS, timeout);
-@@ -309,6 +422,27 @@ void GamepadManager::run() {
+@@ -309,15 +422,37 @@ void GamepadManager::run() {
                  if (mMouseMode) mMouseMode->tick();
              } else if (tag == TAG_SCREENMAP_TIMER) {
                  if (mScreenMapMode) mScreenMapMode->tick();
@@ -20126,8 +20225,10 @@ index 77d0b8b9aa0..09557cfc776 100644
              } else {
                  // Physical device input — tag holds the fd
 +                followCalibrating();
++                followDpadAxis();
                  handleInputEvent(static_cast<int>(tag));
-@@ -317,7 +451,7 @@ void GamepadManager::run() {
+             }
+         }
  
          // Fire any long-press actions whose hold threshold has elapsed (covers
          // both the timeout-expiry and event-arrival paths).
@@ -20136,7 +20237,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
          // Re-grab devices that were released due to ENODEV (firmware re-enumeration).
          // A replacement device at the same path may already exist but its inotify
-@@ -332,6 +466,7 @@ void GamepadManager::run() {
+@@ -332,6 +467,7 @@ void GamepadManager::run() {
                  }
                  if (!alreadyGrabbed) {
                      usleep(HOTPLUG_SETTLE_MS * 1000);
@@ -20144,7 +20245,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                      if (grabDevice(path)) {
                          rescanGrabbed = true;
                      }
-@@ -351,6 +486,9 @@ void GamepadManager::run() {
+@@ -351,6 +487,9 @@ void GamepadManager::run() {
          if (elapsed >= CONFIG_CHECK_INTERVAL_MS) {
              checkConfigChange();
              checkForegroundApp();
@@ -20154,10 +20255,11 @@ index 77d0b8b9aa0..09557cfc776 100644
              // Check for external mouse mode toggle (QS tile) and combo timeout
              if (mMouseMode) {
                  if (mMouseMode->checkExternalToggle()) {
-@@ -364,8 +502,11 @@ void GamepadManager::run() {
+@@ -364,8 +503,12 @@ void GamepadManager::run() {
              }
              lastConfigCheck = now;
          }
++        followDpadAxis();   // a direction let go above has chosen, or a watched property changed
 +        followModes();
      }
  
@@ -20166,7 +20268,7 @@ index 77d0b8b9aa0..09557cfc776 100644
      releaseAllDevices();
  }
  
-@@ -393,15 +534,17 @@ void GamepadManager::scanDevices() {
+@@ -393,15 +536,17 @@ void GamepadManager::scanDevices() {
          return;
      }
  
@@ -20188,7 +20290,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  }
  
  bool GamepadManager::shouldGrabDevice(const std::string& name) {
-@@ -435,7 +578,7 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -435,7 +580,7 @@ bool GamepadManager::grabDevice(const std::string& path) {
      // Skip our own virtual devices by checking phys identifier prefix
      char phys[256] = {};
      if (ioctl(fd, EVIOCGPHYS(sizeof(phys) - 1), phys) >= 0) {
@@ -20197,7 +20299,7 @@ index 77d0b8b9aa0..09557cfc776 100644
              LOG(INFO) << "Skipping own virtual device: " << path
                        << " (phys=" << phys << ")";
              close(fd);
-@@ -503,10 +646,11 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -503,10 +648,11 @@ bool GamepadManager::grabDevice(const std::string& path) {
  
      // Get vendor/product ID
      struct input_id devId = {};
@@ -20210,7 +20312,7 @@ index 77d0b8b9aa0..09557cfc776 100644
          LOG(INFO) << "Device ID: vendor=0x" << std::hex << vendor
                    << " product=0x" << product << std::dec;
      }
-@@ -526,6 +670,20 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -526,6 +672,20 @@ bool GamepadManager::grabDevice(const std::string& path) {
          return false;
      }
  
@@ -20231,7 +20333,7 @@ index 77d0b8b9aa0..09557cfc776 100644
      // Add to epoll — use fd as the tag
      struct epoll_event ev = {};
      ev.events = EPOLLIN;
-@@ -543,12 +701,39 @@ bool GamepadManager::grabDevice(const std::string& path) {
+@@ -543,12 +703,39 @@ bool GamepadManager::grabDevice(const std::string& path) {
      dev.name = nameStr;
      dev.vendor = vendor;
      dev.product = product;
@@ -20271,7 +20373,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // Hide the physical device node so games can't see it
      if (mHideSourceNodes) {
-@@ -579,6 +764,7 @@ void GamepadManager::discoverDeviceCapabilities(int fd, PhysicalDevice& dev) {
+@@ -579,6 +766,7 @@ void GamepadManager::discoverDeviceCapabilities(int fd, PhysicalDevice& dev) {
                  ai.max = info.maximum;
                  ai.fuzz = info.fuzz;
                  ai.flat = info.flat;
@@ -20279,7 +20381,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                  dev.absInfo[code] = ai;
                  LOG(INFO) << "  Axis sc=" << code << " min=" << ai.min
                            << " max=" << ai.max << " fuzz=" << ai.fuzz
-@@ -609,8 +795,8 @@ void GamepadManager::rebuildGlobalMaps() {
+@@ -609,8 +797,8 @@ void GamepadManager::rebuildGlobalMaps() {
      mDiscoveredAxes.clear();
      mDiscoveredKeys.clear();
  
@@ -20290,7 +20392,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // Build per-device maps: parse .kl individually for each device so
      // controllers with different axis layouts get correct mappings.
-@@ -622,32 +808,43 @@ void GamepadManager::rebuildGlobalMaps() {
+@@ -622,32 +810,43 @@ void GamepadManager::rebuildGlobalMaps() {
          for (int code : dev.discoveredKeys) dev.keyMap[code] = code;
  
          // Parse .kl for this device's VID/PID
@@ -20349,7 +20451,7 @@ index 77d0b8b9aa0..09557cfc776 100644
              if (mAbsMap.find(sc) == mAbsMap.end()) mAbsMap[sc] = fc;
          }
          for (const auto& [sc, fc] : dev.keyMap) {
-@@ -663,27 +860,13 @@ void GamepadManager::rebuildGlobalMaps() {
+@@ -663,27 +862,13 @@ void GamepadManager::rebuildGlobalMaps() {
      // Apply user-configured role overrides to global maps
      applyRoleMappings();
  
@@ -20381,7 +20483,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      LOG(INFO) << "Global maps rebuilt: "
                << mDiscoveredAxes.size() << " axes, "
-@@ -745,12 +928,8 @@ void GamepadManager::applyRoleMappings() {
+@@ -745,12 +930,8 @@ void GamepadManager::applyRoleMappings() {
  }
  
  void GamepadManager::createVirtualGamepadFromDiscovery() {
@@ -20396,7 +20498,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // Detect if ABS_Z/ABS_RZ are right stick axes rather than triggers.
      // Pattern: device has Z/RZ + GAS/BRAKE (dedicated triggers) but no RX/RY.
-@@ -779,213 +958,305 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -779,213 +960,313 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
          LOG(INFO) << "DPAD keys will be converted to HAT axis events";
      }
  
@@ -20422,18 +20524,17 @@ index 77d0b8b9aa0..09557cfc776 100644
 +        refreshSlotCaps();
 +        return;
 +    }
- 
--        // Skip HAT1X/HAT1Y — these are non-standard axes from some source
--        // controllers that real Xbox controllers don't have.
--        // Forwarding them confuses games that enumerate all axes.
--        if (finalCode == ABS_HAT1X || finalCode == ABS_HAT1Y) continue;
++
 +    // Remove old uinput fd from epoll
 +    if (mVirtualGamepad->isValid()) {
 +        epoll_ctl(mEpollFd, EPOLL_CTL_DEL, mVirtualGamepad->fd(), nullptr);
 +        mVirtualGamepad->destroy();
 +    }
  
--        finalAxes.insert(finalCode);
+-        // Skip HAT1X/HAT1Y — these are non-standard axes from some source
+-        // controllers that real Xbox controllers don't have.
+-        // Forwarding them confuses games that enumerate all axes.
+-        if (finalCode == ABS_HAT1X || finalCode == ABS_HAT1Y) continue;
 +    // The fixed identity (name "Thimsy Player 1", 045e:0b13) and the fixed capabilities.
 +    if (mVirtualGamepad->create(buttons, axes)) {
 +        mSlot1Caps = caps;
@@ -20442,8 +20543,7 @@ index 77d0b8b9aa0..09557cfc776 100644
 +        mSlot1Caps.clear();
 +    }
  
--        VirtualGamepad::AxisSetup setup;
--        setup.code = finalCode;
+-        finalAxes.insert(finalCode);
 +    // Re-add to epoll
 +    struct epoll_event ev = {};
 +    ev.events = EPOLLIN;
@@ -20451,6 +20551,13 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    if (epoll_ctl(mEpollFd, EPOLL_CTL_ADD, mVirtualGamepad->fd(), &ev) < 0) {
 +        LOG(ERROR) << "Failed to re-add uinput to epoll: " << strerror(errno);
 +    }
+ 
+-        VirtualGamepad::AxisSetup setup;
+-        setup.code = finalCode;
++    LOG(INFO) << "Virtual gamepad created from discovery: "
++              << buttons.size() << " buttons, " << axes.size() << " axes, "
++              << "name=\"" << android::padslots::slotName(1) << "\" "
++              << "vid=0x" << std::hex << kIdentityVid << " pid=0x" << kIdentityPid << std::dec;
  
 -        // Use standardized ranges for the virtual device since the daemon
 -        // normalizes all raw values to signed 16-bit range before processing.
@@ -20524,22 +20631,13 @@ index 77d0b8b9aa0..09557cfc776 100644
 -                }
 -            }
 -        }
-+    LOG(INFO) << "Virtual gamepad created from discovery: "
-+              << buttons.size() << " buttons, " << axes.size() << " axes, "
-+              << "name=\"" << android::padslots::slotName(1) << "\" "
-+              << "vid=0x" << std::hex << kIdentityVid << " pid=0x" << kIdentityPid << std::dec;
- 
--        axisSetups.push_back(setup);
--    }
 +    // A new device has nothing down: what slot 1 had sent is sent again.
 +    resendHeld(1);
 +    applyTriggerMode();
 +}
  
--    // Ensure default axes are present even if not discovered
--    for (int code : kDefaultAxes) {
--        if (finalAxes.count(code)) continue;
--        finalAxes.insert(code);
+-        axisSetups.push_back(setup);
+-    }
 +void GamepadManager::readTriggerMode() {
 +    using android::base::GetIntProperty;
 +    // The hidden switch: 1 is the old behaviour (BTN_TL2/BTN_TR2 next to the axes, no Trigger Keys
@@ -20563,18 +20661,10 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    mTriggerAxesOnly = axesOnly;
 +}
  
--        VirtualGamepad::AxisSetup setup;
--        setup.code = code;
--        if (code == ABS_HAT0X || code == ABS_HAT0Y) {
--            setup.min = -1; setup.max = 1;
--            setup.fuzz = 0; setup.flat = 0;
--        } else if (code == ABS_GAS || code == ABS_BRAKE) {
--            setup.min = 0; setup.max = 32767;
--            setup.fuzz = 0; setup.flat = 0;
--        } else {
--            // Stick axes (X, Y, Z, RZ)
--            setup.min = -32768; setup.max = 32767;
--            setup.fuzz = 16; setup.flat = 128;
+-    // Ensure default axes are present even if not discovered
+-    for (int code : kDefaultAxes) {
+-        if (finalAxes.count(code)) continue;
+-        finalAxes.insert(code);
 +void GamepadManager::applyTriggerMode() {
 +    const auto& buttons = mVirtualGamepad->getButtons();
 +    TriggerGate::Config c;
@@ -20597,11 +20687,28 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    // axes left on the manager's); the slots' capabilities follow the trigger mode (§7.9).
 +    syncSources();
 +    refreshSlotCaps();
-+    // The Trigger Keys device: keyboard-only (KEY_MACRO1/2, no EV_REP), made only when the
-+    // digital_triggers switch is 0 and a side sends policy keys.
-+    if (c.keyL || c.keyR) {
++    mTriggerPolicyKeys = c.keyL || c.keyR;
++    ensureTriggerKeys();
++}
+ 
+-        VirtualGamepad::AxisSetup setup;
+-        setup.code = code;
+-        if (code == ABS_HAT0X || code == ABS_HAT0Y) {
+-            setup.min = -1; setup.max = 1;
+-            setup.fuzz = 0; setup.flat = 0;
+-        } else if (code == ABS_GAS || code == ABS_BRAKE) {
+-            setup.min = 0; setup.max = 32767;
+-            setup.fuzz = 0; setup.flat = 0;
+-        } else {
+-            // Stick axes (X, Y, Z, RZ)
+-            setup.min = -32768; setup.max = 32767;
+-            setup.fuzz = 16; setup.flat = 128;
++// The Trigger Keys device: keyboard-only (KEY_MACRO1/2/3, no EV_REP), made only when the digital_triggers
++// switch is 0 and a side sends policy keys, or the D-pad's direction hotkeys are there (kDirectionKey).
++void GamepadManager::ensureTriggerKeys() {
++    if (mTriggerPolicyKeys || android::dpadaxis::offered(mSticks)) {
 +        if (!mTriggerKeys->isValid() &&
-+                !mTriggerKeys->create({kTriggerKeyL, kTriggerKeyR}, kTriggerKeysName, kTriggerKeysProduct,
++                !mTriggerKeys->create({kTriggerKeyL, kTriggerKeyR, kDirectionKey}, kTriggerKeysName, kTriggerKeysProduct,
 +                                      kTriggerKeysPhys)) {
 +            LOG(WARNING) << "Trigger Keys device unavailable; L2/R2 hotkeys off";
          }
@@ -20740,11 +20847,11 @@ index 77d0b8b9aa0..09557cfc776 100644
 +        }
 +        LOG(INFO) << "slots56: the Xbox 360 identity (device_pid 0x02fd) is retired";
 +        ok = SetProperty("persist.gammaos.gamepad.device_pid", "") && ok;
-     }
--    buttons.insert(mPerAppActionKeyCodes.begin(), mPerAppActionKeyCodes.end());
++    }
 +    if (!ok || !SetProperty(kMarker, "1")) {
 +        LOG(WARNING) << "slots56 migration could not be stored; trying again next start";
-+    }
+     }
+-    buttons.insert(mPerAppActionKeyCodes.begin(), mPerAppActionKeyCodes.end());
 +}
  
 -    // Remove blacklisted buttons from virtual pad
@@ -20796,25 +20903,14 @@ index 77d0b8b9aa0..09557cfc776 100644
 -        epoll_ctl(mEpollFd, EPOLL_CTL_DEL, mVirtualGamepad->fd(), nullptr);
 -        mVirtualGamepad->destroy();
 -    }
-+void GamepadManager::triggerChordAllowed(int code, bool* fnAllowed, bool* comboAllowed) {
-+    // Read only at a chord key's press. As PhoneWindowManager's nanoOverApp: Nano's overlay over an
-+    // app (nanoAppHasFocus: one Nano launched, or one in front that came up some other way while
-+    // the overlay runs hidden), nothing of Nano's in front, input not dropped. Then gammapad never
-+    // holds the triggers back while Nano or the overlay reads the virtual pad.
++bool GamepadManager::overApp() {
 +    auto is1 = [](android::base::CachedProperty& p) { return strcmp(p.Get(), "1") == 0; };
 +    auto running = [](android::base::CachedProperty& p) { return strcmp(p.Get(), "running") == 0; };
-+    const bool overApp = propBool(mMinimalBootProp.Get(), false) && propBool(mNanoOverlayProp.Get(), false)
++    return propBool(mMinimalBootProp.Get(), false) && propBool(mNanoOverlayProp.Get(), false)
 +            && !is1(mShowOverlayProp)
 +            && !is1(mRescueProp) && !is1(mKillingProp) && !is1(mDropInputProp) && !is1(mTouchOnlyProp)
 +            && (is1(mAppLaunchedProp)
 +                || appHasFocus(false, mFgPkgProp.Get(), running(mOverlaySvcProp), running(mNanoSvcProp)));
-+    const bool hotkeys = overApp && propBool(mHotkeysEnableProp.Get(), true);
-+    // Toolbox can give the Anbernic button to apps (mode_quick_settings off); a HOME function key
-+    // stays the system's (ThimsyDeviceKeys.functionToSystem).
-+    *fnAllowed = hotkeys && functionToSystem(code, propBool(mQuickSettingsProp.Get(), true));
-+    // The combo's hotkeys go with the Quick Menu's Controller Bindings. (The combo itself is read
-+    // again once a second, refreshHotkeyCombo.)
-+    *comboAllowed = hotkeys && strcmp(mBindingsProp.Get(), "0") != 0;
 +}
  
 -    // Create with discovered capabilities and custom identity
@@ -20825,8 +20921,22 @@ index 77d0b8b9aa0..09557cfc776 100644
 -        // Fallback to basic create
 -        auto [reqButtons, reqAxes] = computeRequiredCodes();
 -        mVirtualGamepad->create(reqButtons, reqAxes);
++void GamepadManager::triggerChordAllowed(int code, bool* fnAllowed, bool* comboAllowed) {
++    // Read only at a chord key's press. As PhoneWindowManager's nanoOverApp: Nano's overlay over an
++    // app (nanoAppHasFocus: one Nano launched, or one in front that came up some other way while
++    // the overlay runs hidden), nothing of Nano's in front, input not dropped. Then gammapad never
++    // holds the triggers back while Nano or the overlay reads the virtual pad.
++    const bool hotkeys = overApp() && propBool(mHotkeysEnableProp.Get(), true);
++    // Toolbox can give the Anbernic button to apps (mode_quick_settings off); a HOME function key
++    // stays the system's (ThimsyDeviceKeys.functionToSystem).
++    *fnAllowed = hotkeys && functionToSystem(code, propBool(mQuickSettingsProp.Get(), true));
++    // The combo's hotkeys go with the Quick Menu's Controller Bindings. (The combo itself is read
++    // again once a second, refreshHotkeyCombo.)
++    *comboAllowed = hotkeys && strcmp(mBindingsProp.Get(), "0") != 0;
++}
++
 +bool GamepadManager::gateEvent(struct input_event& ev) {
-+    if (!mTriggerGate.enabled()) return true;
++    if (!mTriggerGate.tracks()) return true;
 +    if (ev.type == EV_ABS) {
 +        if (!mTriggerGate.handlesAxis(ev.code)) return true;
 +        bool drop = false;
@@ -20877,7 +20987,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // Restore hidden device node before closing
      restoreDeviceNode(it->second);
-@@ -996,7 +1267,40 @@ void GamepadManager::releaseDevice(int fd) {
+@@ -996,7 +1277,41 @@ void GamepadManager::releaseDevice(int fd) {
  
      LOG(INFO) << "Released device: " << it->second.path
                << " (" << it->second.name << ")";
@@ -20914,11 +21024,12 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    // key stays down for a pad that is gone (review53). Only a pad that can drive a trigger may have left
 +    // one down; another node going away leaves the built-in pad's held trigger alone.
 +    if (droveTrigger) mTriggerGate.releasePolicyKeys(&mPendingTriggerKeys);
++    mDpadWait = 0;
 +    resetTriggerGate();
  }
  
  void GamepadManager::releaseAllDevices() {
-@@ -1009,27 +1313,204 @@ void GamepadManager::releaseAllDevices() {
+@@ -1009,27 +1324,204 @@ void GamepadManager::releaseAllDevices() {
      }
  }
  
@@ -21131,7 +21242,7 @@ index 77d0b8b9aa0..09557cfc776 100644
          if (n < 0) {
              if (errno == EAGAIN || errno == EWOULDBLOCK) break;
              if (errno == ENODEV) {
-@@ -1037,8 +1518,8 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1037,8 +1529,8 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Save path for deferred rescan — a replacement device may
                  // already exist but its inotify IN_CREATE was discarded
                  // because this fd was still in mDevices at the time.
@@ -21142,7 +21253,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                  releaseDevice(fd);
                  mPendingRescanPaths.push_back(std::move(path));
                  return;
-@@ -1047,63 +1528,254 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,63 +1539,260 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
@@ -21203,7 +21314,13 @@ index 77d0b8b9aa0..09557cfc776 100644
 +        // The trigger gate (TriggerGate.h) runs before any routing, so BrowserMode, the screen
 +        // mapper, mouse mode and the game all see a trigger held back during a hotkey chord. It is
 +        // slot 1's: only slot 1's chords arm (§7.6), so a player 2 trigger is never held back.
-+        if (source.transform(ev, deviceAbsInfo) && (slot != 1 || gateEvent(ev))) {
++        const bool directions = slot == 1 && member.builtIn && android::dpadaxis::offered(mSticks);
++        if (directions) {
++            source.setDpadChord(mTriggerGate.directionChord() && !mouseActive && !screenMapActive && !browserActive);
++        }
++        const bool sent = source.transform(ev, deviceAbsInfo);
++        if (directions) dpadHotkeys(source);
++        if (sent && (slot != 1 || gateEvent(ev))) {
 +            if (browserActive) {
 +                // A release the profile consumed still goes to slotWrite: with merged pads another
 +                // member's release may have used up the code (SlotOutput knows who holds what).
@@ -21213,20 +21330,20 @@ index 77d0b8b9aa0..09557cfc776 100644
 +                drainBrowserPadEvents();
              // Screen map mode takes priority (only consumes mapped buttons/axes)
 -            if (screenMapActive && mScreenMapMode->processEvent(ev)) {
-+            } else if (screenMapActive && !hotkeyPress(ev) && mScreenMapMode->processEvent(ev)) {
 -                // Event consumed by screen map mode
+-            } else if (mMouseMode && mMouseMode->processEvent(ev)) {
++            } else if (screenMapActive && !hotkeyPress(ev) && mScreenMapMode->processEvent(ev)) {
 +                // Consumed by screen map mode, but for the release of what went out before (as above)
 +                if (ev.type == EV_KEY && ev.value == 0) mappedRelease(memberId, ev, nintendo);
--            } else if (mMouseMode && mMouseMode->processEvent(ev)) {
 +            } else if (slot == 1 && mouseEvent(memberId, ev, nintendo)) {
                  // Event consumed by mouse mode
                  drainMouseFlushEvents();
                  // Update mouseActive flag in case mode just toggled
 -                mouseActive = mMouseMode->isActive();
 -                screenMapActive = mScreenMapMode && mScreenMapMode->isActive();
+-                mTransformer->setMouseMode(mouseActive || screenMapActive);
 +                mouseActive = mouseModeOn();
 +                screenMapActive = screenMapOn();
--                mTransformer->setMouseMode(mouseActive || screenMapActive);
 +                source.setMouseMode(mouseActive || screenMapActive || browserActive);
              } else {
 -                mVirtualGamepad->writeEvent(ev);
@@ -21237,7 +21354,8 @@ index 77d0b8b9aa0..09557cfc776 100644
  
          // Write any extra events generated by axis-to-button
 -        const auto& extras = mTransformer->getExtraEvents();
--        for (const auto& extra : extras) {
++        const auto& extras = source.getExtraEvents();
+         for (const auto& extra : extras) {
 -            if (screenMapActive && mScreenMapMode->processEvent(extra)) {
 -                // consumed by screen map
 -            } else if (mMouseMode && mMouseMode->isActive()) {
@@ -21245,8 +21363,6 @@ index 77d0b8b9aa0..09557cfc776 100644
 -            } else {
 -                mVirtualGamepad->writeEvent(extra);
 -            }
-+        const auto& extras = source.getExtraEvents();
-+        for (const auto& extra : extras) {
 +            if (!modeChanged || extra.type != EV_KEY) sendOutput(extra);
 +        }
 +        source.clearExtraEvents();
@@ -21279,8 +21395,8 @@ index 77d0b8b9aa0..09557cfc776 100644
 +        writeSlot1Direct(fe);
      }
      mMouseMode->clearFlushEvents();
-+}
-+
+ }
+ 
 +bool GamepadManager::mouseModeOn() const {
 +    return mMouseMode && mMouseMode->isActive() && !mMenuHasPad;
 +}
@@ -21385,8 +21501,8 @@ index 77d0b8b9aa0..09557cfc776 100644
 +        if (out.type == EV_ABS || mSlotOut[1].isSent(out.code)) writeSlot1Direct(out);
 +    }
 +    if (!outputs.empty()) mVirtualGamepad->writeSyn();
- }
- 
++}
++
 +void GamepadManager::updateBrowserMode() {
 +    bool bindings = strcmp(mBindingsProp.Get(), "0") != 0;
 +    if (mBrowserMode->update(bindings)) drainBrowserPadEvents();
@@ -21421,7 +21537,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1128,11 +1800,18 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1128,11 +1817,18 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -21441,7 +21557,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                      }
                  } else if (trackedHidden) {
                      // We hid this path (unlinked the source node) yet a fresh
-@@ -1154,8 +1833,10 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1154,8 +1850,10 @@ void GamepadManager::handleInotifyEvent() {
                  // ignore.
              } else if (event->mask & IN_DELETE) {
                  // Find and release by path, but skip if we intentionally hid this node
@@ -21452,7 +21568,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                          if (!dev.nodeHidden) {
                              releaseDevice(fd);
                              needRebuild = true;
-@@ -1163,6 +1844,8 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1163,6 +1861,8 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -21461,7 +21577,7 @@ index 77d0b8b9aa0..09557cfc776 100644
              }
          }
  
-@@ -1189,6 +1872,9 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1189,6 +1889,9 @@ void GamepadManager::handleInotifyEvent() {
  void GamepadManager::handleUinputEvent() {
      struct input_event ev;
  
@@ -21471,7 +21587,7 @@ index 77d0b8b9aa0..09557cfc776 100644
      while (true) {
          ssize_t n = read(mVirtualGamepad->fd(), &ev, sizeof(ev));
          if (n < 0) {
-@@ -1199,14 +1885,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1902,14 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
@@ -21488,7 +21604,7 @@ index 77d0b8b9aa0..09557cfc776 100644
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1230,9 +1916,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1230,9 +1933,22 @@ void GamepadManager::checkConfigChange() {
  
          if (needFullReload) {
              LOG(INFO) << "Full config reload (devices + virtual pad)";
@@ -21511,7 +21627,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
              if (!mDevices.empty()) {
                  rebuildGlobalMaps();
-@@ -1244,13 +1943,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1244,13 +1960,22 @@ void GamepadManager::checkConfigChange() {
                      LOG(INFO) << "Code change detected, recreating virtual device";
                      recreateVirtualGamepad(reqButtons, reqAxes);
                  }
@@ -21534,7 +21650,7 @@ index 77d0b8b9aa0..09557cfc776 100644
          }
  
          // Add/recreate/tear-down the companion keyboard to match the (possibly
-@@ -1277,6 +1985,7 @@ void GamepadManager::checkForegroundApp() {
+@@ -1277,6 +2002,7 @@ void GamepadManager::checkForegroundApp() {
      // profile for the new foreground package on top of the global config.
      loadPerAppProfiles();
      applyPerAppProfile(fgPkg);
@@ -21542,7 +21658,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // A per-app key-emit action target may need advertising on the keyboard.
      refreshVirtualKeyboard();
-@@ -1284,6 +1993,8 @@
+@@ -1284,6 +2010,8 @@ void GamepadManager::checkForegroundApp() {
      // Notify screen map mode about foreground app change
      if (mScreenMapMode) {
          mScreenMapMode->checkForegroundApp(fgPkg);
@@ -21551,7 +21667,7 @@ index 77d0b8b9aa0..09557cfc776 100644
      }
  }
  
-@@ -1295,6 +2006,7 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1295,6 +2023,7 @@ void GamepadManager::loadPerAppProfiles() {
      mPerAppComboCodes.clear();
      mPerAppActionKeyCodes.clear();
      mPerAppActionKbCodes.clear();
@@ -21559,7 +21675,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      int paCount = GetIntProperty("persist.gammaos.gamepad.pa_count", 0);
      for (int i = 0; i < paCount && i < 20; i++) {
-@@ -1334,6 +2046,20 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1334,6 +2063,20 @@ void GamepadManager::loadPerAppProfiles() {
  
          mPerAppProfiles[pkg] = profile;
  
@@ -21580,7 +21696,7 @@ index 77d0b8b9aa0..09557cfc776 100644
          // Collect combo emit codes for virtual device creation
          if (!profile.comboMap.empty()) {
              std::istringstream ss(profile.comboMap);
-@@ -1428,11 +2154,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
+@@ -1428,11 +2171,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
              if (code <= 0) return;
              if (isGamepadButton(code)) {
                  if (mVirtualGamepad && mVirtualGamepad->isValid()) {
@@ -21599,7 +21715,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                  }
              } else if (mVirtualKeyboard && mVirtualKeyboard->isValid()) {
                  mVirtualKeyboard->tapKey(code);
-@@ -1522,45 +2250,26 @@ void GamepadManager::refreshVirtualKeyboard() {
+@@ -1522,45 +2267,26 @@ void GamepadManager::refreshVirtualKeyboard() {
      }
  }
  
@@ -21629,16 +21745,16 @@ index 77d0b8b9aa0..09557cfc776 100644
 -
 -    // Add per-app combo emit buttons so the virtual device supports them
 -    buttons.insert(mPerAppComboCodes.begin(), mPerAppComboCodes.end());
-+    return {slot1ButtonSet(), identityAxes(kIdentityPid)};
-+}
- 
+-
 -    // Add action key-emit targets that are gamepad buttons (keyboard targets
 -    // are emitted through the companion keyboard, not this device)
 -    for (int c : mTransformer->getActionKeyCodes()) {
 -        if (isGamepadButton(c)) buttons.insert(c);
 -    }
 -    buttons.insert(mPerAppActionKeyCodes.begin(), mPerAppActionKeyCodes.end());
--
++    return {slot1ButtonSet(), identityAxes(kIdentityPid)};
++}
+ 
 -    // Add discovered axis final codes
 -    for (const auto& [sc, finalCode] : mAbsMap) {
 -        if (finalCode >= 0 && finalCode <= ABS_MAX) {
@@ -21661,7 +21777,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  }
  
  bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
-@@ -1572,10 +2281,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1572,10 +2298,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
      mVirtualGamepad->destroy();
  
      // Create new virtual device with updated codes
@@ -21675,7 +21791,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // Re-add to epoll
      struct epoll_event ev = {};
-@@ -1588,6 +2300,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1588,6 +2317,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
  
      LOG(INFO) << "Virtual gamepad recreated with " << buttons.size()
                << " buttons and " << axes.size() << " axes";
@@ -21683,7 +21799,7 @@ index 77d0b8b9aa0..09557cfc776 100644
      return true;
  }
  
-@@ -1715,4 +2428,1335 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2445,1438 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -21720,6 +21836,9 @@ index 77d0b8b9aa0..09557cfc776 100644
 +        "sys.gammaos.nano.rescue_active",
 +        "sys.gammaos.nano.touch_only",
 +        "sys.gammaos.nano.app_launched",
++        android::dpadaxis::kModeKey,
++        android::dpadaxis::kResetKey,
++        android::dpadaxis::kBuiltinSticksKey,
 +};
 +constexpr size_t kWatchedCount = sizeof(kWatchedProps) / sizeof(kWatchedProps[0]);
 +
@@ -22421,6 +22540,13 @@ index 77d0b8b9aa0..09557cfc776 100644
 +                               isRunning(mOverlaySvcProp), isRunning(mNanoSvcProp));
 +    in.overlayTakesPad = menuTakesPad();
 +    mGate = android::padslots::decideGate(mPlayers, in);
++    if (android::dpadaxis::offered(mSticks)) {
++        android::padslots::GateInputs under = in;
++        under.overlayTakesPad = false;
++        // Only with Nano, whose menu has the rows: in normal Android nothing could change it back.
++        mGameHasPad = propBool(mMinimalBootProp.Get(), false) &&
++                      !android::padslots::decideGate(mPlayers, under).menuContext;
++    }
 +    const android::padslots::GateContext ctx{mGate.menuContext, mGate.appLimit};
 +    for (int slot = 2; slot <= android::padslots::kMaxPlayers; ++slot) {
 +        setSlotGated(slot, !android::padslots::slotPassesGate(slot, ctx));
@@ -22471,6 +22597,7 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    if (!mSessionPkg.empty()) endSlotSession();
 +    mSessionPkg = pkg;
 +    mSessionFromFg = fromFg;
++    resetDpadAxis();
 +    const int standby = android::padslots::limitFor(mPlayers, pkg).standby;
 +    mLifecycle.startSession(pkg, standby);
 +    reconcileSlotDevices();
@@ -22484,6 +22611,7 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    LOG(INFO) << "Player session ended: " << mSessionPkg;
 +    mSessionPkg.clear();
 +    mSessionFromFg = false;
++    resetDpadAxis();
 +    mLifecycle.endSession();
 +    reconcileSlotDevices();
 +    updateGate();
@@ -22975,6 +23103,97 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    syncSources();
 +}
 +
++void GamepadManager::followDpadAxis() {
++    namespace da = android::dpadaxis;
++    bool sticksChanged = false;
++    const da::Sticks sticks = da::parseSticks(mBuiltinSticksProp.Get(&sticksChanged));
++    if (sticksChanged && !(sticks == mSticks)) {
++        mSticks = sticks;
++        mTriggerGate.setTrack(da::offered(mSticks));
++        ensureTriggerKeys();
++        updateGate();
++    }
++    if (!da::offered(mSticks)) return;
++    const char* stored = mDpadAxisProp.Get();
++    const bool reset = da::resets(mDpadResetProp.Get());
++    if (!mDpadRead) {
++        mDpadRead = true;
++        mDpadMode = da::atStart(stored, reset, android::base::GetProperty(da::kKeptKey, ""), mSticks);
++        storeDpadAxis();
++    } else if (mDpadSeen != stored || reset != mDpadReset) {
++        da::Mode mode;
++        if (da::parse(stored, &mode) && da::allowed(mode, mSticks) && mode != mDpadMode) {
++            mDpadMode = mode;
++            mDpadSay = true;
++            LOG(INFO) << "D-pad direction: " << da::name(mode) << " (the menu's)";
++        }
++        storeDpadAxis();
++    }
++    // Nano reads the pad: what waits for a release is forgotten, as PhoneWindowManager's hotkeys are.
++    const bool menu = menuTakesPadFromModes();
++    if (menu) mDpadWait = 0;
++    const da::Mode now = mGameHasPad && !menu ? mDpadMode : da::Mode::Dpad;
++    if (now != mTransformer->dpadAxis()) {
++        mTransformer->setDpadAxis(now);
++        syncSources();
++    }
++    tellDpadAxis();
++}
++
++void GamepadManager::dpadHotkeys(InputTransformer& source) {
++    for (const DpadAxis::Edge& edge : source.takeDirections()) {
++        if (edge.down) {
++            if (!mDpadKeyDown && mDpadWait == 0) mDpadWait = edge.direction;   // a second one runs nothing
++        } else if (edge.direction == mDpadWait) {
++            mDpadWait = 0;
++            android::dpadaxis::Mode mode;
++            if (overApp() && android::dpadaxis::modeOfHotkey(
++                                     android::dpadaxis::hotkeyOfDirection(edge.direction), &mode)) {
++                chooseDpadAxis(mode);
++            }
++        }
++    }
++    const bool kept = source.directionKept();
++    if (!kept) mDpadWait = 0;
++    if (kept == mDpadKeyDown) return;
++    mDpadKeyDown = kept;
++    mPendingTriggerKeys.push_back({kDirectionKey, kept});
++}
++
++void GamepadManager::chooseDpadAxis(android::dpadaxis::Mode mode) {
++    if (!android::dpadaxis::allowed(mode, mSticks)) return;   // the device has that stick
++    mDpadMode = mode;
++    mDpadSay = true;
++    storeDpadAxis();
++    LOG(INFO) << "D-pad direction: " << android::dpadaxis::name(mode);
++}
++
++void GamepadManager::resetDpadAxis() {
++    if (!mDpadRead || !android::dpadaxis::resets(mDpadResetProp.Get())) return;
++    mDpadSay = false;
++    mDpadMode = android::dpadaxis::Mode::Dpad;
++    storeDpadAxis();
++}
++
++void GamepadManager::storeDpadAxis() {
++    namespace da = android::dpadaxis;
++    const std::string mode = da::name(mDpadMode);
++    if (mode != mDpadAxisProp.Get()) android::base::SetProperty(da::kModeKey, mode);
++    const std::string kept = da::resets(mDpadResetProp.Get()) ? std::string() : mode;
++    if (android::base::GetProperty(da::kKeptKey, "") != kept) android::base::SetProperty(da::kKeptKey, kept);
++    mDpadSeen = mDpadAxisProp.Get();
++    mDpadReset = kept.empty();
++}
++
++void GamepadManager::tellDpadAxis() {
++    if (!mDpadSay || menuTakesPad()) return;
++    mDpadSay = false;
++    if (!mGameHasPad) return;   // at the home the row itself shows it
++    const long n = std::strtol(android::base::GetProperty(android::dpadaxis::kSaidKey, "").c_str(), nullptr, 10);
++    android::base::SetProperty(android::dpadaxis::kSaidKey,
++                               android::dpadaxis::said(n < 0 || n >= 1000000 ? 1 : n + 1, mDpadMode));
++}
++
 +// The long-press timers of every member's transformer (only slot 1's can have one).
 +int GamepadManager::nextActionTimeoutMs() {
 +    int best = -1;
@@ -23020,7 +23239,7 @@ index 77d0b8b9aa0..09557cfc776 100644
 +
  } // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/GamepadManager.h b/frameworks/native/services/gammapad/GamepadManager.h
-index 2e09a0836ee..f12dd8927e5 100644
+index 2e09a0836ee..124001d5d03 100644
 --- a/frameworks/native/services/gammapad/GamepadManager.h
 +++ b/frameworks/native/services/gammapad/GamepadManager.h
 @@ -1,12 +1,27 @@
@@ -23159,7 +23378,7 @@ index 2e09a0836ee..f12dd8927e5 100644
  
      // Config
      bool mMerge;
-@@ -153,14 +236,225 @@ private:
+@@ -153,14 +236,255 @@ private:
      std::set<int> mPerAppActionKeyCodes;
      // All ACT_KEY keyboard-range (non-gamepad) targets across all per-app profiles
      std::set<int> mPerAppActionKbCodes;
@@ -23225,6 +23444,7 @@ index 2e09a0836ee..f12dd8927e5 100644
 +    int mTriggerLt = ABS_BRAKE, mTriggerRt = ABS_GAS;
 +    TriggerGate mTriggerGate;
 +    std::unique_ptr<VirtualKeyboard> mTriggerKeys;
++    bool mTriggerPolicyKeys = false;   // a side sends policy keys (applyTriggerMode)
 +    std::vector<KeyEdge> mPendingTriggerKeys;
 +    std::vector<struct input_event> mGateSynth;
 +    android::base::CachedProperty mComboProp{"persist.gammaos.hotkeys.combo"};
@@ -23377,6 +23597,35 @@ index 2e09a0836ee..f12dd8927e5 100644
 +    // profile, the virtual pad's identity changed). What a member holds that goes out as something
 +    // else now is let go of; the rest stays held.
 +    void syncSources();
++
++    // ---- D-pad Direction (DpadAxis.h, NanoDpadAxis.h; docs/linux/DECISIONS.md CU-DPAD-AXIS) ----
++    // The mode in use (sys.gammaos.gamepad.dpad_axis), the setting and the device's sticks, followed once per turn of
++    // the run loop and before player 1's input; the transformers get the mode while a game or app has the pad, and
++    // the D-pad itself in Nano's home, menus and keyboard.
++    void followDpadAxis();
++    // The directions the built-in pad's transformer kept for a hotkey: the first one chooses the mode as it is let go.
++    void dpadHotkeys(InputTransformer& source);
++    void chooseDpadAxis(android::dpadaxis::Mode mode);
++    // Reset D-pad: a game or app starts or ends.
++    void resetDpadAxis();
++    void storeDpadAxis();
++    // A choice of the player's over a game, for Nano's notice; one made in the menu once that is closed.
++    void tellDpadAxis();
++    // Nano's overlay over an app, nothing of Nano's in front, input not dropped (PhoneWindowManager's nanoOverApp).
++    bool overApp();
++    void ensureTriggerKeys();
++    android::base::CachedProperty mDpadAxisProp{android::dpadaxis::kModeKey};
++    android::base::CachedProperty mDpadResetProp{android::dpadaxis::kResetKey};
++    android::base::CachedProperty mBuiltinSticksProp{android::dpadaxis::kBuiltinSticksKey};
++    android::dpadaxis::Sticks mSticks;   // both until PhoneWindowManager has read device_keys.json: nothing offered
++    android::dpadaxis::Mode mDpadMode = android::dpadaxis::Mode::Dpad;
++    bool mDpadRead = false;      // the first mode is read: a start of this daemon in a game resets nothing
++    bool mDpadSay = false;
++    bool mDpadReset = true;      // Reset D-pad, and the mode's property, as last followed
++    std::string mDpadSeen;
++    bool mDpadKeyDown = false;   // kDirectionKey
++    int mDpadWait = 0;           // the direction whose release chooses (BTN_DPAD_*)
++    bool mGameHasPad = false;    // a game or app has player 1's pad, whatever menu is over it (updateGate)
 +    // Nano's Calibrate Analog Sticks opened or closed: the members' axis remaps pause or act again.
 +    void followCalibrating();
 +    int nextActionTimeoutMs();
@@ -23386,7 +23635,7 @@ index 2e09a0836ee..f12dd8927e5 100644
      void discoverDeviceKeys(int fd, std::set<int>& keys);
  
 diff --git a/frameworks/native/services/gammapad/InputTransformer.cpp b/frameworks/native/services/gammapad/InputTransformer.cpp
-index a387677..94d81d5 100644
+index a387677..681c106 100644
 --- a/frameworks/native/services/gammapad/InputTransformer.cpp
 +++ b/frameworks/native/services/gammapad/InputTransformer.cpp
 @@ -2,6 +2,10 @@
@@ -23400,17 +23649,28 @@ index a387677..94d81d5 100644
  #include <android-base/logging.h>
  #include <android-base/properties.h>
  #include <chrono>
-@@ -12,6 +16,9 @@
+@@ -12,6 +16,20 @@
  
  namespace gammapad {
  
 +// The virtual pad's identity (GamepadManager::kIdentityPid): it says which axes the user's rules name.
 +static constexpr int kPadPid = 0x0b13;
 +
++// A face button's code swapped with its neighbour's: A with B, X with Y (the Nintendo layout).
++static int swappedFace(int code) {
++    switch (code) {
++        case BTN_A: return BTN_B;
++        case BTN_B: return BTN_A;
++        case BTN_X: return BTN_Y;
++        case BTN_Y: return BTN_X;
++        default: return code;
++    }
++}
++
  InputTransformer::InputTransformer()
      : mAnalogToDpad(false),
        mDpadToAnalog(false),
-@@ -32,6 +39,8 @@ void InputTransformer::loadConfig() {
+@@ -32,6 +50,8 @@ void InputTransformer::loadConfig() {
      using android::base::GetProperty;
      using android::base::GetIntProperty;
  
@@ -23419,7 +23679,7 @@ index a387677..94d81d5 100644
      mButtonRemap.clear();
      mAxisRemap.clear();
      mButtonToAxis.clear();
-@@ -47,6 +56,9 @@ void InputTransformer::loadConfig() {
+@@ -47,6 +67,9 @@ void InputTransformer::loadConfig() {
      mPhysicalHeld.clear();
      mDpadUpHeld = mDpadDownHeld = mDpadLeftHeld = mDpadRightHeld = false;
      mVirtualHeld.clear();
@@ -23429,7 +23689,7 @@ index a387677..94d81d5 100644
  
      // Parse button remaps: "from1:to1,from2:to2,..."
      std::string btnRemap = GetProperty("persist.gammaos.gamepad.remap_btn", "");
-@@ -65,19 +77,36 @@ void InputTransformer::loadConfig() {
+@@ -65,19 +88,36 @@ void InputTransformer::loadConfig() {
          }
      }
  
@@ -23470,7 +23730,7 @@ index a387677..94d81d5 100644
      }
  
      // Parse button-to-axis rules: "btn:axis[:value[:keep]],..." (e.g. "312:10,313:9").
-@@ -94,7 +123,7 @@ void InputTransformer::loadConfig() {
+@@ -94,7 +134,7 @@ void InputTransformer::loadConfig() {
              int btn = 0, axis = -1, value = 32767, keep = 0;
              int n = sscanf(rule.c_str(), "%d:%d:%d:%d", &btn, &axis, &value, &keep);
              if (n >= 2 && btn > 0 && axis >= 0) {
@@ -23479,7 +23739,7 @@ index a387677..94d81d5 100644
              }
          }
      }
-@@ -169,6 +198,16 @@ void InputTransformer::loadConfig() {
+@@ -169,6 +209,16 @@ void InputTransformer::loadConfig() {
          }
      }
  
@@ -23496,7 +23756,7 @@ index a387677..94d81d5 100644
      // Parse button combo mappings: "btn1+btn2=emit,btn1+btn2=emit,..."
      std::string comboStr = GetProperty("persist.gammaos.gamepad.combo_map", "");
      parseCombos(comboStr);
-@@ -209,6 +248,8 @@ void InputTransformer::loadConfig() {
+@@ -209,6 +259,8 @@ void InputTransformer::loadConfig() {
  
  void InputTransformer::setDeviceMaps(const std::unordered_map<int, int>& absMap,
                                        const std::unordered_map<int, int>& keyMap) {
@@ -23505,7 +23765,7 @@ index a387677..94d81d5 100644
      mDeviceAbsMap = absMap;
      mDeviceKeyMap = keyMap;
  
-@@ -216,6 +257,154 @@ void InputTransformer::setDeviceMaps(const std::unordered_map<int, int>& absMap,
+@@ -216,6 +268,157 @@ void InputTransformer::setDeviceMaps(const std::unordered_map<int, int>& absMap,
                << mDeviceKeyMap.size() << " key";
  }
  
@@ -23536,6 +23796,7 @@ index a387677..94d81d5 100644
 +            mAnalogToDpad != src.mAnalogToDpad || mDpadToAnalog != src.mDpadToAnalog ||
 +            mDpadKeysToHat != src.mDpadKeysToHat || mAnalogTriggers != src.mAnalogTriggers ||
 +            mTriggerLt != src.mTriggerLt || mTriggerRt != src.mTriggerRt ||
++            (mBuiltInSource && mSlot == 1 && mDpadAxis != src.mDpadAxis) ||
 +            (mSlot == 1 && (!sameCombos(src) || mAbxySwap != src.mAbxySwap || mButtonActions != src.mButtonActions));
 +}
 +
@@ -23579,6 +23840,7 @@ index a387677..94d81d5 100644
 +    mGlobalSensitivity = src.mGlobalSensitivity;
 +    mForceStickAxes = src.mForceStickAxes;
 +    mDpadKeysToHat = src.mDpadKeysToHat;
++    mDpadAxis = src.mDpadAxis;
 +    mAnalogTriggers = src.mAnalogTriggers;
 +    mTriggerLt = src.mTriggerLt;
 +    mTriggerRt = src.mTriggerRt;
@@ -23647,6 +23909,7 @@ index a387677..94d81d5 100644
 +    mPhysicalHeld.clear();
 +    mVirtualHeld.clear();
 +    mDpadUpHeld = mDpadDownHeld = mDpadLeftHeld = mDpadRightHeld = false;
++    mDpadOut.reset();
 +    for (auto& combo : mCombos) combo.active = false;
 +    for (auto& trigger : mAxisButtons) trigger.pressed = false;
 +    mRemapOut.clear();
@@ -23660,29 +23923,38 @@ index a387677..94d81d5 100644
  std::set<int> InputTransformer::getAxisButtonCodes() const {
      std::set<int> codes;
      for (const auto& trigger : mAxisButtons) {
-@@ -261,12 +450,18 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -261,36 +464,69 @@ bool InputTransformer::transform(struct input_event& ev,
                      ev.code = ABS_HAT0X;
                      ev.value = (mDpadRightHeld ? 1 : 0) - (mDpadLeftHeld ? 1 : 0);
                  }
 -                return true;
++                if (orientHat(ev, ev.value)) return sendAxis(ev);
 +                return holdAxis(ev);
              }
          }
  
 -        // 1b. ABXY swap (before user button remap so swaps stack correctly)
 -        if (mAbxySwap) {
+-            if (ev.code == BTN_A) ev.code = BTN_B;
+-            else if (ev.code == BTN_B) ev.code = BTN_A;
+-            else if (ev.code == BTN_X) ev.code = BTN_Y;
+-            else if (ev.code == BTN_Y) ev.code = BTN_X;
 +        // 1a'. View as KEY_BACK (padmerge56 §7.5): outside slot 1 (and waiting) it is Select, so
 +        // player 2 keeps the arcade coin; slot 1 keeps KEY_BACK as today.
 +        ev.code = android::padslots::sourceKeyForSlot(ev.code, mSlot);
++
++        // 1a''. D-pad Direction "both": the four buttons are the right stick by position, before ABXY Swap
++        // and the button rules, which have the remaining buttons (thimsy-padd does the same).
++        if (orientFace(ev, android::padslots::abxySwapped(mSourceNintendo, false, mSlot) ? swappedFace(ev.code)
++                                                                                         : ev.code)) {
++            return ev.type == EV_ABS && sendAxis(ev);
++        }
 +
 +        // 1b. The face buttons by position (bottom is A, as on an Xbox pad): a Nintendo-layout pad's are
 +        // swapped. ABXY Swap then swaps player 1's pads only (padmerge56 §7.3). Before the user button
 +        // remap so swaps stack correctly.
 +        if (android::padslots::abxySwapped(mSourceNintendo, mAbxySwap, mSlot)) {
-             if (ev.code == BTN_A) ev.code = BTN_B;
-             else if (ev.code == BTN_B) ev.code = BTN_A;
-             else if (ev.code == BTN_X) ev.code = BTN_Y;
-@@ -274,23 +469,45 @@ bool InputTransformer::transform(struct input_event& ev,
++            ev.code = static_cast<uint16_t>(swappedFace(ev.code));
          }
  
          // 2. Apply user button remap
@@ -23732,7 +24004,7 @@ index a387677..94d81d5 100644
                      struct input_event btnEv = ev;   // EV_KEY, mapped code, press/release
                      mExtraEvents.push_back(btnEv);
                      struct input_event synEv{};
-@@ -299,9 +516,17 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -299,9 +535,17 @@ bool InputTransformer::transform(struct input_event& ev,
                      synEv.value = 0;
                      mExtraEvents.push_back(synEv);
                  }
@@ -23751,7 +24023,7 @@ index a387677..94d81d5 100644
                  return true;
              }
          }
-@@ -313,12 +538,15 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -313,12 +557,15 @@ bool InputTransformer::transform(struct input_event& ev,
          if (!mButtonActions.empty()) {
              auto ait = mButtonActions.find(ev.code);
              if (ait != mButtonActions.end()) {
@@ -23769,7 +24041,7 @@ index a387677..94d81d5 100644
              return false; // consumed by combo logic
          }
  
-@@ -326,17 +554,22 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -326,17 +573,22 @@ bool InputTransformer::transform(struct input_event& ev,
          if (mBlacklistPass.count(ev.code)) {
              return false;
          }
@@ -23793,7 +24065,7 @@ index a387677..94d81d5 100644
              ev.code = klIt->second;
          }
          int code = ev.code;
-@@ -383,6 +616,58 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -383,6 +635,58 @@ bool InputTransformer::transform(struct input_event& ev,
                  // Standard axis: rescale full range to signed 16-bit
                  value = (int)((int64_t)(value - pMin) * 65535 / pRange) - 32768;
              }
@@ -23852,7 +24124,7 @@ index a387677..94d81d5 100644
          }
  
          // 3. Process axis-to-button triggers (after normalization, before calibration)
-@@ -390,7 +675,13 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -390,7 +694,13 @@ bool InputTransformer::transform(struct input_event& ev,
          // Skip in mouse mode — MouseMode handles all output directly.
          bool suppressAxis = false;
          if (!mMouseModeActive) {
@@ -23867,7 +24139,7 @@ index a387677..94d81d5 100644
          }
  
          // If a hijack-mode axis-to-button rule matched, suppress the ABS event
-@@ -409,7 +700,7 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -409,7 +719,7 @@ bool InputTransformer::transform(struct input_event& ev,
          // of each axis. Radially scale so the circle maps to the full square.
          {
              int partner = getStickPartner(code);
@@ -23876,7 +24148,7 @@ index a387677..94d81d5 100644
                  mLastOutput[code] = value;
                  auto partnerIt = mLastOutput.find(partner);
                  if (partnerIt != mLastOutput.end()) {
-@@ -441,7 +732,7 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -441,7 +751,7 @@ bool InputTransformer::transform(struct input_event& ev,
          // Skip in mouse mode — MouseMode needs raw stick and DPAD values separately.
          if (mMouseModeActive) {
              ev.value = value;
@@ -23885,7 +24157,7 @@ index a387677..94d81d5 100644
          }
  
          if (mAnalogToDpad) {
-@@ -452,14 +743,14 @@ bool InputTransformer::transform(struct input_event& ev,
+@@ -452,60 +762,192 @@ bool InputTransformer::transform(struct input_event& ev,
                  if (value > mDpadThreshold) ev.value = 1;
                  else if (value < -mDpadThreshold) ev.value = -1;
                  else ev.value = 0;
@@ -23902,7 +24174,12 @@ index a387677..94d81d5 100644
              }
          }
  
-@@ -468,44 +759,130 @@ bool InputTransformer::transform(struct input_event& ev,
++        // D-pad Direction: the mode the player chose goes before D-Pad to Analog, which has the D-pad while
++        // the mode is the D-pad itself.
++        if ((code == ABS_HAT0X || code == ABS_HAT0Y) && orientHat(ev, value)) return sendAxis(ev);
++
+         if (mDpadToAnalog) {
+             // Convert DPAD to left stick
              if (code == ABS_HAT0X) {
                  ev.code = ABS_X;
                  ev.value = value * 32767;
@@ -23925,6 +24202,48 @@ index a387677..94d81d5 100644
      return true;
  }
  
++// The virtual pad's stick axis. Its right stick is on the two axes its triggers leave free (triggerAxesFor).
++int InputTransformer::stickAxis(bool right, bool vertical) const {
++    if (!right) return vertical ? ABS_Y : ABS_X;
++    if (mTriggerLt == ABS_Z) return vertical ? ABS_RY : ABS_RX;
++    return vertical ? ABS_RZ : ABS_Z;
++}
++
++bool InputTransformer::orientHat(struct input_event& ev, int value) {
++    using android::dpadaxis::Mode;
++    if (!dpadAxisApplies()) return false;
++    const bool vertical = ev.code == ABS_HAT0Y;
++    // A D-pad axis of a large range was scaled to a stick's: pushed from half travel (as sendAxis reads it).
++    if (std::abs(value) > 1) value = value >= 16384 ? 1 : value <= -16384 ? -1 : 0;
++    const int read = value;
++    value = mDpadOut.hat(vertical, value);
++    if (mDpadAxis == Mode::Dpad) {
++        if (value == read) return false;   // as ever: D-Pad to Analog may have it
++        ev.value = 0;
++        if (mDpadToAnalog && !mDpadKeysToHat) ev.code = static_cast<uint16_t>(stickAxis(false, vertical));
++        return true;
++    }
++    ev.code = static_cast<uint16_t>(stickAxis(mDpadAxis == Mode::Right, vertical));
++    ev.value = value * 32767;
++    return true;
++}
++
++bool InputTransformer::orientFace(struct input_event& ev, int position) {
++    if (!dpadAxisApplies()) return false;
++    const bool stick = mDpadAxis == android::dpadaxis::Mode::Both;
++    if (ev.value == 2) {
++        // A repeat of a button that is the stick: nothing (type EV_KEY, which the caller drops).
++        return stick && mDpadOut.faceHeld(position);
++    }
++    bool vertical = false;
++    int value = 0;
++    if (!mDpadOut.face(position, ev.value != 0, stick, &vertical, &value)) return false;
++    ev.type = EV_ABS;
++    ev.code = static_cast<uint16_t>(stickAxis(true, vertical));
++    ev.value = value * 32767;
++    return true;
++}
++
 +void InputTransformer::remapAxis(AxisInputs& inputs, int& code, int& value) const {
 +    const auto rule = mAxisRemap.find(code);
 +    const int target = rule == mAxisRemap.end() ? code : rule->second;
@@ -24049,7 +24368,7 @@ index a387677..94d81d5 100644
              LOG(INFO) << "Axis-to-button init: axis=" << axisCode
                        << " range=[" << trigger.axisMin << "," << trigger.axisMax << "]"
                        << " threshOn=" << trigger.thresholdOn
-@@ -514,9 +891,10 @@ bool InputTransformer::processAxisButton(int axisCode, int value) {
+@@ -514,9 +956,10 @@ bool InputTransformer::processAxisButton(int axisCode, int value) {
          }
  
          bool wantDown = trigger.pressed;
@@ -24062,7 +24381,7 @@ index a387677..94d81d5 100644
              wantDown = false;
          }
  
-@@ -560,6 +938,7 @@ int InputTransformer::getStickPartner(int axis) {
+@@ -560,6 +1003,7 @@ int InputTransformer::getStickPartner(int axis) {
  }
  
  int InputTransformer::applyCalibration(int axis, int value) {
@@ -24070,7 +24389,7 @@ index a387677..94d81d5 100644
      auto it = mCalibration.find(axis);
      if (it == mCalibration.end()) return value;
  
-@@ -582,7 +961,7 @@ int InputTransformer::applyCalibration(int axis, int value) {
+@@ -582,7 +1026,7 @@ int InputTransformer::applyCalibration(int axis, int value) {
  
      // Apply deadzone: circular for paired stick axes, per-axis for triggers
      int partner = getStickPartner(axis);
@@ -24079,7 +24398,7 @@ index a387677..94d81d5 100644
          // Circular deadzone: use magnitude of both axes
          int partnerVal = 0;
          auto partnerIt = mLastNormalized.find(partner);
-@@ -786,6 +1165,7 @@ std::set<int> InputTransformer::getComboEmitCodes() const {
+@@ -786,6 +1230,7 @@ std::set<int> InputTransformer::getComboEmitCodes() const {
  
  void InputTransformer::applyPerAppOverrides(const std::string& btnRemapStr,
                                               const std::string& comboMapStr) {
@@ -24087,7 +24406,7 @@ index a387677..94d81d5 100644
      // Merge per-app button remaps (per-app wins on conflict with global)
      if (!btnRemapStr.empty()) {
          std::istringstream ss(btnRemapStr);
-@@ -838,6 +1218,7 @@ void InputTransformer::setButtonAction(int code, int holdMs,
+@@ -838,6 +1283,7 @@ void InputTransformer::setButtonAction(int code, int holdMs,
                                         const std::string& shortStr,
                                         const std::string& longStr) {
      if (code <= 0) return;
@@ -24096,12 +24415,13 @@ index a387677..94d81d5 100644
      a.shortType = parseActionSpec(shortStr, a.shortArg);
      a.longType = parseActionSpec(longStr, a.longArg);
 diff --git a/frameworks/native/services/gammapad/InputTransformer.h b/frameworks/native/services/gammapad/InputTransformer.h
-index 06d4733..d7c78a2 100644
+index 06d4733..da598f2 100644
 --- a/frameworks/native/services/gammapad/InputTransformer.h
 +++ b/frameworks/native/services/gammapad/InputTransformer.h
-@@ -1,14 +1,17 @@
+@@ -1,14 +1,18 @@
  #pragma once
  
++#include "DpadAxis.h"
  #include "KeyLayoutParser.h"
 +#include "PadAxes.h"
  
@@ -24117,7 +24437,7 @@ index 06d4733..d7c78a2 100644
  #include <vector>
  
  namespace gammapad {
-@@ -32,6 +35,7 @@ struct ButtonAction {
+@@ -32,6 +36,7 @@ struct ButtonAction {
      ActionType longType = ACT_NONE;
      std::string longArg;
      int holdMs = 0;    // long-press threshold; forced > 0 when longType is set
@@ -24125,7 +24445,7 @@ index 06d4733..d7c78a2 100644
  };
  
  // Runtime per-button hold state for the action model.
-@@ -57,10 +61,10 @@ struct CalibrationData {
+@@ -57,10 +62,10 @@ struct CalibrationData {
  struct AxisButtonTrigger {
      int axisCode;       // mapped axis code (matches virtual pad output)
      int buttonCode;     // BTN to emit
@@ -24140,7 +24460,7 @@ index 06d4733..d7c78a2 100644
      bool pressed;       // current state
      bool hijack;        // true = suppress ABS event, false = emit both
  };
-@@ -69,8 +73,9 @@ struct AxisButtonTrigger {
+@@ -69,8 +74,9 @@ struct AxisButtonTrigger {
  // is set, the original digital button event is forwarded as well.
  struct ButtonAxisRule {
      int axis;           // target axis code (e.g. ABS_BRAKE / ABS_GAS)
@@ -24151,7 +24471,7 @@ index 06d4733..d7c78a2 100644
  };
  
  struct ComboMapping {
-@@ -91,6 +96,51 @@ public:
+@@ -91,6 +97,66 @@ public:
      bool transform(struct input_event& ev,
                     const std::unordered_map<int, AxisInfo>& deviceAbsInfo);
  
@@ -24168,6 +24488,21 @@ index 06d4733..d7c78a2 100644
 +    // Calibration is the built-in pad's only: GamepadManager gives every external member's
 +    // transformer false. The default is true (a lone transformer calibrates, as before).
 +    void setBuiltInSource(bool builtIn) { mBuiltInSource = builtIn; }
++    bool builtInSource() const { return mBuiltInSource; }
++
++    // D-pad Direction (DpadAxis.h): what the built-in D-pad, and in "both" the four buttons, are to the game now
++    // (the D-pad while a menu has the pad). Slot 1's built-in member only. Set on the manager's own instance and
++    // adopted as a change of the rules, so that what is held goes out by the new ones and stays down nowhere.
++    void setDpadAxis(android::dpadaxis::Mode mode) {
++        if (mode == mDpadAxis) return;
++        mDpadAxis = mode;
++        ++mConfigGen;
++    }
++    android::dpadaxis::Mode dpadAxis() const { return mDpadAxis; }
++    // A hotkey chord is held: a direction pressed now is a hotkey, told by takeDirections. Set per event.
++    void setDpadChord(bool chord) { mDpadOut.setChord(chord); }
++    std::vector<DpadAxis::Edge> takeDirections() { return mDpadOut.takeEdges(); }
++    bool directionKept() const { return mDpadOut.kept(); }
 +    int slot() const { return mSlot; }
 +
 +    // One transformer per member (padmerge56 §7.3): the configuration is read once, by the
@@ -24203,7 +24538,7 @@ index 06d4733..d7c78a2 100644
      // Set .kl-based device maps (called by GamepadManager after discovery)
      void setDeviceMaps(const std::unordered_map<int, int>& absMap,
                         const std::unordered_map<int, int>& keyMap);
-@@ -98,7 +148,6 @@ public:
+@@ -98,7 +164,6 @@ public:
      // Public getters for remap maps (used by GamepadManager for
      // detecting remap-induced code changes that require virtual device recreation)
      const std::unordered_map<int, int>& getButtonRemaps() const { return mButtonRemap; }
@@ -24211,7 +24546,7 @@ index 06d4733..d7c78a2 100644
  
      // Get extra events generated by axis-to-button triggers
      const std::vector<struct input_event>& getExtraEvents() const { return mExtraEvents; }
-@@ -127,7 +176,7 @@ public:
+@@ -127,7 +192,7 @@ public:
      // GamepadManager for per-app overrides).  shortStr/longStr are "type=arg".
      void setButtonAction(int code, int holdMs,
                           const std::string& shortStr, const std::string& longStr);
@@ -24220,7 +24555,7 @@ index 06d4733..d7c78a2 100644
  
      // Fire any long-press actions whose hold threshold has elapsed.  Call
      // periodically from the run loop.
-@@ -145,20 +194,81 @@ public:
+@@ -145,20 +210,82 @@ public:
  
      // When mouse mode is active, skip analog/DPAD conversions, axis-to-button
      // triggers, and global sensitivity so MouseMode gets clean values.
@@ -24236,6 +24571,7 @@ index 06d4733..d7c78a2 100644
 +            mAxisOwn.clear();
 +            mAxisHeld.clear();
 +            mKeyPulls.clear();
++            mDpadOut.reset();
 +        }
 +        mMouseModeActive = active;
 +    }
@@ -24305,7 +24641,7 @@ index 06d4733..d7c78a2 100644
      int applyDeadzone(int value, int deadzone);
      int applySensitivity(int value, float sensitivity);
  
-@@ -168,6 +278,21 @@ private:
+@@ -168,6 +295,28 @@ private:
      // Returns true if the axis should be suppressed (hijack mode matched)
      bool processAxisButton(int axisCode, int value);
  
@@ -24324,10 +24660,17 @@ index 06d4733..d7c78a2 100644
 +    // an L2/R2 key that pulls it, whichever is further from rest.
 +    int axisNow(int axis) const;
 +
++    // D-pad Direction: an event of the D-pad as an axis (ABS_HAT0X/Y, value of any size), or of a face button by its
++    // position (code), becomes what the game gets. False: it is none of its business, and EV is as it was.
++    bool dpadAxisApplies() const { return mBuiltInSource && mSlot == 1 && !mMouseModeActive; }
++    bool orientHat(struct input_event& ev, int value);
++    bool orientFace(struct input_event& ev, int position);
++    int stickAxis(bool right, bool vertical) const;
++
      // Process button combo logic. Returns true if the event was consumed
      // (don't forward to virtual pad). May generate extra events.
      bool processCombo(struct input_event& ev);
-@@ -189,13 +314,22 @@ private:
+@@ -189,13 +338,22 @@ private:
  
      // Button remap: from key code -> to key code
      std::unordered_map<int, int> mButtonRemap;
@@ -24353,7 +24696,7 @@ index 06d4733..d7c78a2 100644
      // Per-axis calibration
      std::unordered_map<int, CalibrationData> mCalibration;
  
-@@ -203,6 +337,21 @@ private:
+@@ -203,6 +361,21 @@ private:
      std::unordered_map<int, int> mLastNormalized;
      // Last post-calibration output per axis (for circle-to-square partner lookup)
      std::unordered_map<int, int> mLastOutput;
@@ -24375,7 +24718,7 @@ index 06d4733..d7c78a2 100644
  
      bool mAnalogToDpad;
      bool mDpadToAnalog;
-@@ -213,12 +362,17 @@ private:
+@@ -213,12 +386,17 @@ private:
  
      // Global quick-access toggles (set from QS tiles / Settings)
      bool mAbxySwap;
@@ -24393,7 +24736,7 @@ index 06d4733..d7c78a2 100644
      // Extra events generated by axis-to-button / combos (key press/release + SYN)
      std::vector<struct input_event> mExtraEvents;
  
-@@ -234,6 +388,11 @@ private:
+@@ -234,15 +412,29 @@ private:
      // Buttons currently pressed on the virtual gamepad (forwarded to apps)
      std::set<int> mVirtualHeld;
  
@@ -24405,7 +24748,13 @@ index 06d4733..d7c78a2 100644
      // Mouse mode flag: skip conversions, axis-to-button, global sensitivity
      bool mMouseModeActive;
  
-@@ -243,6 +402,11 @@ private:
+     // Axes forced to stick normalization (bipolar, centered at 0)
+     std::set<int> mForceStickAxes;
+ 
++    // D-pad Direction (setDpadAxis), and what is held of it.
++    android::dpadaxis::Mode mDpadAxis = android::dpadaxis::Mode::Dpad;
++    DpadAxis mDpadOut;
++
      // DPAD key → HAT axis conversion
      bool mDpadKeysToHat;
      bool mDpadUpHeld, mDpadDownHeld, mDpadLeftHeld, mDpadRightHeld;
@@ -26621,7 +26970,7 @@ index 00000000000..53e1c43438d
 +
 +}  // namespace android::padslots
 diff --git a/frameworks/native/services/gammapad/README.md b/frameworks/native/services/gammapad/README.md
-index fff4b1f0569..1e15564e51f 100644
+index fff4b1f0569..d18fb60e739 100644
 --- a/frameworks/native/services/gammapad/README.md
 +++ b/frameworks/native/services/gammapad/README.md
 @@ -1,6 +1,37 @@
@@ -26833,11 +27182,11 @@ index fff4b1f0569..1e15564e51f 100644
 -| `device_name` | string | `Xbox Wireless Controller` | Name reported by the virtual uinput device. |
 -| `device_vid` | hex int | `0x045e` | USB Vendor ID for the virtual device. |
 -| `device_pid` | hex int | `0x0b13` | USB Product ID for the virtual device. |
+-
+-These control how the virtual gamepad appears to Android and apps. Preset values for common controllers (Xbox 360, Xbox One, PS4, PS5, Switch Pro) are available in the Settings UI.
 +| `digital_triggers` | int | `0` | Hidden switch, not shown in Settings. `1` brings back the old behaviour: BTN_TL2/BTN_TR2 next to the axes, no Trigger Keys device, no policy keys and no chord block. It is read when the virtual pad is made, so set it and then reboot (or do a full reload). |
 +| `triggers_v2` | int | _(unset)_ | Marks that the one-time rewrite of L2/R2 rules has run (see below). |
  
--These control how the virtual gamepad appears to Android and apps. Preset values for common controllers (Xbox 360, Xbox One, PS4, PS5, Switch Pro) are available in the Settings UI.
--
 -The PID determines the virtual device's axis layout:
 -- **PID 0x0b13** (default, Xbox Wireless Controller BT): native layout — right stick on Z/RZ, triggers on GAS/BRAKE. Heuristic remapping is skipped.
 -- **PID 0x02fd** (Xbox Wireless Controller): standard layout — right stick on RX/RY, triggers on Z/RZ. Heuristic remapping is applied to convert non-standard physical controllers to this layout.
@@ -26901,7 +27250,7 @@ index fff4b1f0569..1e15564e51f 100644
  
  Fields:
  - **center**: Center offset to subtract from raw values
-@@ -174,6 +259,8 @@ Fields:
+@@ -174,14 +259,19 @@ Fields:
  - **sensitivity**: Multiplier (float, default 1.0)
  - **invert**: `1` to invert axis, `0` normal
  
@@ -26910,7 +27259,18 @@ index fff4b1f0569..1e15564e51f 100644
  ### DPAD / Analog Conversion
  
  | Property | Type | Default | Description |
-@@ -191,11 +278,11 @@ Fields:
+ |----------|------|---------|-------------|
+ | `analog_to_dpad` | int | `0` | Convert left stick to DPAD (HAT0X/HAT0Y). |
+ | `dpad_to_analog` | int | `0` | Convert DPAD to left stick (ABS_X/ABS_Y). |
++| `dpad_axis_reset` | int | `1` | "Reset D-pad": the D-pad Direction below goes back to the D-pad whenever a game or app starts or ends. `0` keeps it, in `dpad_axis_kept`, over a restart too. |
+ | `dpad_threshold` | int | `50` | Threshold percentage (0–100) for analog-to-DPAD conversion. Converted to absolute 0–32767 range internally. |
+ 
++**D-pad Direction** (`DpadAxis.h`, with Nano's `NanoDpadAxis.h`; docs/linux/DECISIONS.md CU-DPAD-AXIS), only where `device_keys.json` says the device lacks a stick (`sys.gammaos.gamepad.builtin_sticks`, from PhoneWindowManager), and only for the built-in pad as player 1: `sys.gammaos.gamepad.dpad_axis` is `dpad`, `left`, `right` or `both` (the D-pad is the left stick and the four face buttons, by position, the right one). It acts while a game or app has the pad, before ABXY Swap and D-Pad to Analog, and never under Nano's menus, in mouse mode or in the browser. A direction pressed with the function button or the hotkey combo held is kept from the game and chooses the mode as it is let go; `KEY_MACRO3` is held on "Thimsy Trigger Keys" meanwhile, so that PhoneWindowManager counts the chord as used.
++
+ ### Axis-to-Button Triggers
+ 
+ | Property | Type | Default | Description |
+@@ -191,11 +281,11 @@ Fields:
  Rule format:
  - **axis**: Linux ABS code of the source axis (mapped code, not physical scancode)
  - **btn**: Linux BTN code to emit
@@ -26925,7 +27285,7 @@ index fff4b1f0569..1e15564e51f 100644
  
  ### Button Blacklists
  
-@@ -208,8 +295,9 @@ Example: `2:312:80:60:h` — when ABS_Z reaches 80%, emit BTN_TL2 press; release
+@@ -208,8 +298,9 @@ Example: `2:312:80:60:h` — when ABS_Z reaches 80%, emit BTN_TL2 press; release
  
  | Property | Type | Default | Description |
  |----------|------|---------|-------------|
@@ -26936,7 +27296,7 @@ index fff4b1f0569..1e15564e51f 100644
  
  ## Event Processing Pipeline
  
-@@ -219,13 +307,21 @@ For each raw `input_event` from a physical device:
+@@ -219,13 +310,21 @@ For each raw `input_event` from a physical device:
  2. **EV_KEY processing:**
     - Apply `.kl` key mapping (physical scancode → mapped code)
     - Apply user button remap (`remap_btn`)
@@ -26959,7 +27319,7 @@ index fff4b1f0569..1e15564e51f 100644
  
  ## Key Layout (.kl) File Support
  
-@@ -236,29 +332,44 @@ The parser handles:
+@@ -236,29 +335,44 @@ The parser handles:
  - `key` directives: maps physical scan codes to Android key constants
  - `split` axes: e.g., `axis 0x02 split 0x0a 0x09` splits a bipolar axis into two unipolar triggers
  
@@ -27209,10 +27569,10 @@ index 5bd4a55..0786fb3 100644
  
 diff --git a/frameworks/native/services/gammapad/TriggerGate.h b/frameworks/native/services/gammapad/TriggerGate.h
 new file mode 100644
-index 0000000..185818a
+index 0000000..b5145f6
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/TriggerGate.h
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,449 @@
 +#pragma once
 +
 +// The triggers once the virtual pad has only trigger axes (persist.gammaos.gamepad.digital_triggers=0,
@@ -27253,6 +27613,11 @@ index 0000000..185818a
 +// (key 656 MACRO_1, key 657 MACRO_2); tests/unit/test_trigger_policy_keys.py holds them together.
 +constexpr int kTriggerKeyL = 0x290;   // KEY_MACRO1 -> KEYCODE_MACRO_1 (313), stands for BUTTON_L2
 +constexpr int kTriggerKeyR = 0x291;   // KEY_MACRO2 -> KEYCODE_MACRO_2 (314), stands for BUTTON_R2
++// A direction pressed in a hotkey chord on a device whose D-pad can stand in for a stick (DpadAxis.h): KEY_MACRO3 ->
++// KEYCODE_MACRO_3 (315), down as long as one is. gammapad runs the hotkey itself, as only it sees the D-pad's axis; the
++// key tells PhoneWindowManager that the chord is used, so the function button's release opens no Quick Menu and
++// its hold does not quit the game.
++constexpr int kDirectionKey = 0x292;
 +constexpr uint16_t kTriggerKeysVendor = 0x045e;
 +constexpr uint16_t kTriggerKeysProduct = 0x0f02;   // next to the Virtual Mouse's 0x0f01
 +constexpr const char* kTriggerKeysName = "Thimsy Trigger Keys";
@@ -27404,6 +27769,17 @@ index 0000000..185818a
 +    }
 +
 +    bool enabled() const { return cfg_.enabled; }
++    // Follow the chords also where the triggers have their keys and nothing is held back (enabled off), for the
++    // D-pad Direction hotkeys.
++    void setTrack(bool on) {
++        if (on == track_) return;
++        track_ = on;
++        if (!cfg_.enabled) reset();
++    }
++    bool tracks() const { return cfg_.enabled || track_; }
++    // A direction pressed now is a hotkey: a chord is held, and not L1 + R1 + Start + Select, which is the
++    // emulator's own menu and runs no hotkey until the chord ends.
++    bool directionChord() const { return chordActive() && !four_; }
 +    int ltCode() const { return cfg_.ltCode; }
 +    int rtCode() const { return cfg_.rtCode; }
 +    bool chordActive() const { return fnChord_ || comboChord_; }
@@ -27475,7 +27851,7 @@ index 0000000..185818a
 +    // nowMs: a monotonic time of the event, for the combo's window (kComboWindowMs).
 +    void onKey(int code, int value, bool fnAllowed, bool comboAllowed, std::vector<input_event>* synth,
 +               int64_t nowMs = 0) {
-+        if (!cfg_.enabled || value == 2) return;
++        if (!tracks() || value == 2) return;
 +        const bool before = chordActive();
 +        const bool down = value != 0;
 +        if (const int bit = fnBit(code)) {
@@ -27507,6 +27883,7 @@ index 0000000..185818a
 +            if (bit != 0) otherHeld_ = down ? (otherHeld_ | bit) : (otherHeld_ & ~bit);
 +        }
 +        const bool after = chordActive();
++        four_ = comboChord_ && (four_ || allFour());
 +        if (!before && after) {
 +            for (int t = 0; t < 2; t++) {
 +                // A trigger the game has held (not one held back from an earlier chord) stays its.
@@ -27550,7 +27927,7 @@ index 0000000..185818a
 +        comboDown_[0] = comboDown_[1] = false;
 +        fnHeld_ = 0;
 +        otherHeld_ = 0;
-+        fnChord_ = comboChord_ = false;
++        fnChord_ = comboChord_ = four_ = false;
 +    }
 +
 +    // ThimsyDeviceKeys.COMBO_WINDOW_MS.
@@ -27610,6 +27987,11 @@ index 0000000..185818a
 +        if (comboB_ != 0 && code == comboB_) return comboDown_[1];
 +        return (otherHeld_ & otherBit(code)) != 0;
 +    }
++    bool allFour() const {
++        for (int button : kMenuButtons)
++            if (!buttonHeld(button)) return false;
++        return true;
++    }
 +    // The combo has a stick click: its second press must come within kComboWindowMs.
 +    bool comboWindow() const {
 +        return comboA_ == BTN_THUMBL || comboA_ == BTN_THUMBR || comboB_ == BTN_THUMBL || comboB_ == BTN_THUMBR;
@@ -27635,6 +28017,8 @@ index 0000000..185818a
 +    int fnHeld_ = 0;          // the function keys held (fnBit)
 +    uint32_t otherHeld_ = 0;
 +    bool fnChord_ = false, comboChord_ = false;
++    bool four_ = false;       // L1, R1, Start and Select were all down in this combo's chord
++    bool track_ = false;
 +};
 +
 +}  // namespace gammapad
@@ -28278,10 +28662,10 @@ index 00000000000..13bc550bd8e
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/InputTransformer_test.cpp b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
 new file mode 100644
-index 00000000000..cbab186bfbf
+index 00000000000..a714252ce48
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/InputTransformer_test.cpp
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,748 @@
 +// The face buttons through gammapad's virtual pad: every pad by position (the bottom button is A, as
 +// on an Xbox pad), and ABXY Swap swapping every pad's A/B and X/Y (the test 37 rule).
 +#include <gtest/gtest.h>
@@ -28863,6 +29247,172 @@ index 00000000000..cbab186bfbf
 +}
 +
 +}  // namespace
++// ---- D-pad Direction (DpadAxis.h, docs/linux/DECISIONS.md CU-DPAD-AXIS) ----
++
++using android::dpadaxis::Mode;
++
++// The built-in pad of a handheld that lacks a stick: Nintendo layout, so BTN_B here is the bottom button. keys: its
++// D-pad is four keys (setDpadKeysToHat), else the hat.
++struct Stickless {
++    InputTransformer t;
++    std::unordered_map<int, AxisInfo> absInfo;
++    bool keys;
++    explicit Stickless(Mode mode, bool dpadKeys = false, bool builtIn = true, int slot = 1) : keys(dpadKeys) {
++        t.loadConfig();
++        t.setDeviceMaps({}, {});
++        t.setSourceNintendo(true);
++        t.setBuiltInSource(builtIn);
++        t.setSlot(slot);
++        t.setDpadKeysToHat(dpadKeys);
++        t.setDpadAxis(mode);
++        AxisInfo hat;
++        hat.min = -1;
++        hat.max = 1;
++        absInfo[ABS_HAT0X] = absInfo[ABS_HAT0Y] = hat;
++    }
++    std::vector<Out> send(int type, int code, int value) {
++        struct input_event ev = {};
++        ev.type = static_cast<uint16_t>(type);
++        ev.code = static_cast<uint16_t>(code);
++        ev.value = value;
++        std::vector<Out> out;
++        if (t.transform(ev, absInfo)) out.push_back({ev.type, ev.code, ev.value});
++        t.clearExtraEvents();
++        return out;
++    }
++    std::vector<Out> hat(int code, int value) {
++        if (!keys) return send(EV_ABS, code, value);
++        const bool y = code == ABS_HAT0Y;
++        if (value == 0) {
++            last[y] = last[y] ? last[y] : KEY_RIGHT;
++            return send(EV_KEY, last[y], 0);
++        }
++        last[y] = y ? (value < 0 ? KEY_UP : KEY_DOWN) : (value < 0 ? KEY_LEFT : KEY_RIGHT);
++        return send(EV_KEY, last[y], 1);
++    }
++    std::vector<Out> key(int code, int value) { return send(EV_KEY, code, value); }
++    int last[2] = {0, 0};
++};
++
++TEST(InputTransformerDpadAxis, TheDpadIsTheStickOfTheMode) {
++    for (bool keys : {false, true}) {
++        Stickless dpad(Mode::Dpad, keys), left(Mode::Left, keys), right(Mode::Right, keys), both(Mode::Both, keys);
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_HAT0X, -1}}), dpad.hat(ABS_HAT0X, -1));
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_X, -32767}}), left.hat(ABS_HAT0X, -1));
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Y, 32767}}), left.hat(ABS_HAT0Y, 1));   // a diagonal: both full
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_X, 0}}), left.hat(ABS_HAT0X, 0));
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_RZ, -32767}}), right.hat(ABS_HAT0Y, -1));
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Z, 32767}}), right.hat(ABS_HAT0X, 1));
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Y, -32767}}), both.hat(ABS_HAT0Y, -1));
++    }
++}
++
++TEST(InputTransformerDpadAxis, TheXbox360LayoutHasItsRightStickOnRxRy) {
++    Stickless p(Mode::Right);
++    p.t.setAnalogTriggers(true, ABS_Z, ABS_RZ);
++    EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_RX, 32767}}), p.hat(ABS_HAT0X, 1));
++}
++
++// By position, whatever is printed and whatever ABXY Swap says; no button press goes out.
++TEST(InputTransformerDpadAxis, TheFourButtonsAreTheRightStick) {
++    for (const char* swap : {"0", "1"}) {
++        android::base::SetProperty("persist.gammaos.gamepad.abxy_swap", swap);
++        Stickless p(Mode::Both);
++        android::base::SetProperty("persist.gammaos.gamepad.abxy_swap", "");
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_RZ, 32767}}), p.key(BTN_B, 1));   // the bottom button's print
++        EXPECT_EQ(std::vector<Out>{}, p.key(BTN_B, 2));
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Z, 32767}}), p.key(BTN_A, 1));    // the right one
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_RZ, 0}}), p.key(BTN_X, 1));       // top against bottom
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_RZ, -32767}}), p.key(BTN_B, 0));
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Z, 0}}), p.key(BTN_Y, 1));        // left against right
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Z, -32767}}), p.key(BTN_A, 0));
++        EXPECT_EQ((std::vector<Out>{{EV_KEY, BTN_TL, 1}}), p.key(BTN_TL, 1));
++    }
++    Stickless left(Mode::Left);
++    EXPECT_EQ((std::vector<Out>{{EV_KEY, BTN_A, 1}}), left.key(BTN_B, 1));
++}
++
++TEST(InputTransformerDpadAxis, OnlyTheBuiltInPadOfPlayerOne) {
++    Stickless external(Mode::Both, false, false), second(Mode::Both, false, true, 2);
++    for (Stickless* p : {&external, &second}) {
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_HAT0X, 1}}), p->hat(ABS_HAT0X, 1));
++        EXPECT_EQ((std::vector<Out>{{EV_KEY, BTN_A, 1}}), p->key(BTN_B, 1));
++    }
++}
++
++TEST(InputTransformerDpadAxis, NotInMouseMode) {
++    Stickless p(Mode::Left);
++    p.t.setMouseMode(true);
++    EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_HAT0X, 1}}), p.hat(ABS_HAT0X, 1));
++}
++
++// A direction pressed in a chord is the hotkey's until it is let go, the chord over or not; one held before is not.
++TEST(InputTransformerDpadAxis, ADirectionInAChordIsKept) {
++    for (bool keys : {false, true}) {
++        Stickless p(Mode::Left, keys);
++        p.hat(ABS_HAT0Y, 1);
++        p.t.setDpadChord(true);
++        EXPECT_TRUE(p.t.takeDirections().empty());
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_X, 0}}), p.hat(ABS_HAT0X, 1));
++        EXPECT_TRUE(p.t.directionKept());
++        auto edges = p.t.takeDirections();
++        ASSERT_EQ(1u, edges.size());
++        EXPECT_EQ(BTN_DPAD_RIGHT, edges[0].direction);
++        EXPECT_TRUE(edges[0].down);
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Y, 0}}), p.hat(ABS_HAT0Y, 0));   // the game's own lets go
++        p.t.setDpadChord(false);
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_X, 0}}), p.hat(ABS_HAT0X, 0));
++        edges = p.t.takeDirections();
++        ASSERT_EQ(1u, edges.size());
++        EXPECT_FALSE(edges[0].down);
++        EXPECT_FALSE(p.t.directionKept());
++        EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_X, 32767}}), p.hat(ABS_HAT0X, 1));
++    }
++    Stickless dpad(Mode::Dpad);   // and with the D-pad as itself
++    dpad.t.setDpadChord(true);
++    EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_HAT0Y, 0}}), dpad.hat(ABS_HAT0Y, -1));
++}
++
++// The function button with a face button stays a hotkey in "both": the press goes out as a button.
++TEST(InputTransformerDpadAxis, AFaceButtonInAChordIsAButton) {
++    Stickless p(Mode::Both);
++    p.key(BTN_A, 1);   // the stick's, from before
++    p.t.setDpadChord(true);
++    EXPECT_EQ((std::vector<Out>{{EV_KEY, BTN_A, 1}}), p.key(BTN_B, 1));
++    p.t.setDpadChord(false);
++    EXPECT_EQ((std::vector<Out>{{EV_KEY, BTN_A, 0}}), p.key(BTN_B, 0));
++    EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Z, 0}}), p.key(BTN_A, 0));
++}
++
++// A changed mode is a change of the rules, for the built-in pad only: what is held is let go of by the old ones
++// (GamepadManager::syncSources).
++TEST(InputTransformerDpadAxis, AChangedModeLetsGoOfWhatIsHeld) {
++    InputTransformer manager;
++    manager.loadConfig();
++    Stickless p(Mode::Dpad), external(Mode::Dpad, false, false);
++    p.t.adoptConfig(manager);
++    external.t.adoptConfig(manager);
++    manager.setDpadAxis(Mode::Both);
++    EXPECT_TRUE(p.t.rulesChanged(manager));
++    EXPECT_FALSE(external.t.rulesChanged(manager));
++    InputTransformer next(p.t);
++    next.adoptConfig(manager);
++    EXPECT_FALSE(p.t.keepsKey(BTN_B, next, p.absInfo));
++    EXPECT_TRUE(p.t.keepsKey(BTN_TL, next, p.absInfo));
++}
++
++// D-Pad to Analog has the D-pad while the mode is the D-pad itself; a chosen mode goes before it.
++TEST(InputTransformerDpadAxis, BeforeDpadToAnalog) {
++    android::base::SetProperty("persist.gammaos.gamepad.dpad_to_analog", "1");
++    Stickless dpad(Mode::Dpad), right(Mode::Right);
++    android::base::SetProperty("persist.gammaos.gamepad.dpad_to_analog", "");
++    EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_X, 32767}}), dpad.hat(ABS_HAT0X, 1));
++    EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_Z, 32767}}), right.hat(ABS_HAT0X, 1));
++    dpad.hat(ABS_HAT0X, 0);
++    dpad.t.setDpadChord(true);
++    EXPECT_EQ((std::vector<Out>{{EV_ABS, ABS_X, 0}}), dpad.hat(ABS_HAT0X, 1));
++}
++
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/InstanceLock_test.cpp b/frameworks/native/services/gammapad/test/InstanceLock_test.cpp
 new file mode 100644
@@ -31281,10 +31831,10 @@ index 0000000..eaea8ab
 +}  // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/test/TriggerGate_test.cpp b/frameworks/native/services/gammapad/test/TriggerGate_test.cpp
 new file mode 100644
-index 00000000000..403497256fb
+index 00000000000..bf4c1249354
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/TriggerGate_test.cpp
-@@ -0,0 +1,701 @@
+@@ -0,0 +1,737 @@
 +// The triggers once the virtual pad has only trigger axes (TriggerGate.h): the shared threshold, the
 +// policy keys (KEY_MACRO1/2 on "Thimsy Trigger Keys") and the block while a hotkey chord is held.
 +#include <gtest/gtest.h>
@@ -31982,6 +32532,42 @@ index 00000000000..403497256fb
 +        EXPECT_FALSE(functionToSystem(code, false)) << code;
 +        EXPECT_TRUE(functionToSystem(code, true)) << code;
 +    }
++}
++
++// D-pad Direction's hotkeys (DpadAxis.h): a chord counts where the triggers have keys too, once followed (setTrack),
++// and L1 + R1 + Start + Select has no direction until its chord ends.
++TEST(TriggerGate, TheDirectionHotkeysChord) {
++    EXPECT_EQ(658, kDirectionKey);
++    Gate g(config(false, false, false));
++    g.key(BTN_START, 1);
++    g.key(BTN_SELECT, 1);
++    EXPECT_FALSE(g.gate.directionChord());
++    g.key(BTN_START, 0);
++    g.key(BTN_SELECT, 0);
++    g.gate.setTrack(true);
++    g.key(BTN_START, 1);
++    EXPECT_FALSE(g.gate.directionChord());
++    g.key(BTN_SELECT, 1);
++    EXPECT_TRUE(g.gate.directionChord());
++    EXPECT_TRUE(g.synth.empty());
++    EXPECT_EQ(20000, g.axis(ABS_GAS, 20000));   // digital triggers: nothing is held back
++    EXPECT_TRUE(g.keys.empty());
++    g.key(BTN_TL, 1);
++    g.key(BTN_TR, 1);
++    EXPECT_FALSE(g.gate.directionChord());
++    g.key(BTN_TL, 0);
++    EXPECT_FALSE(g.gate.directionChord());
++    g.key(BTN_TR, 0);
++    g.key(BTN_SELECT, 0);
++    g.key(BTN_SELECT, 1);
++    EXPECT_TRUE(g.gate.directionChord());
++    g.key(BTN_SELECT, 0);
++    g.key(BTN_START, 0);
++    g.key(KEY_F10, 1);
++    EXPECT_TRUE(g.gate.directionChord());
++    g.key(KEY_F10, 0);
++    g.key(KEY_F10, 1, false);   // Nano is in front
++    EXPECT_FALSE(g.gate.directionChord());
 +}
 +
 +}  // namespace

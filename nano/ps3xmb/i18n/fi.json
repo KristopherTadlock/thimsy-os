@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "Luetteloidaan mukana tulevat pelit.",
  "Preparing the games drive.": "Valmistellaan peliasemaa.",
  "The games drive is ready.": "Peliasema on valmis.",
- "The games drive will be ready after a restart.": "Peliasema on valmis uudelleenkäynnistyksen jälkeen."
+ "The games drive will be ready after a restart.": "Peliasema on valmis uudelleenkäynnistyksen jälkeen.",
+ "D-pad Direction": "D-Padin toiminto",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Mikä sisäänrakennettu D-Pad on peleissä. Yhdistetyn ohjaimen D-Pad ei muutu.",
+ "Reset D-pad": "Palauta D-Pad",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Päällä: D-Pad on taas D-Pad, kun peli tai sovellus alkaa tai päättyy. Pois: valintasi säilyy.",
+ "Left Stick, Buttons: Right Stick": "Vasen sauva, Painikkeet: Oikea sauva",
+ "D-pad: Normal": "D-Pad: Normaali",
+ "D-pad: Left Stick": "D-Pad: Vasen sauva",
+ "D-pad: Right Stick": "D-Pad: Oikea sauva",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Vasen sauva, Painikkeet: Oikea sauva",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Vasen sauva (D-Pad analogiksi)"
 }

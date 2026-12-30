@@ -1,0 +1,3 @@
+# D-pad Direction, header-only (NanoDpadAxis.h).
+[test-unit]
+test/unit/NanoDpadAxis_test.cpp

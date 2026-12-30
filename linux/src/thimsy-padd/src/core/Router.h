@@ -101,6 +101,14 @@
 // it on, write it "0", as gammapad does. Each change over a game or app is said in a banner the session
 // writes (for kMouseSaidKey), after the menu it was made in has closed: Nano draws none over its menus.
 //
+// D-pad Direction (nano/NanoDpadAxis.h; DECISIONS.md CU-DPAD-AXIS): on a device that lacks a stick the built-in
+// d-pad can be one to games. The mode is this Router's: its hotkeys and Nano's row (sys.gammaos.gamepad.dpad_axis)
+// choose it, a value the device has not is put right in the store, and with Reset D-pad on it goes back to the
+// d-pad whenever the launch changes (a start, an end, a park, a resume) or the game in it goes (a switch, a
+// crash). Off, it is kept over all of them and over a restart. It is in force only over a game or app, not over
+// the browser nor in Mouse Mode, which have the d-pad themselves. A choice is said once the menu it was made in
+// has closed (kDpadAxisSaidKey); a reset is not said.
+//
 // Dock wake (core/DockWake.h; DECISIONS.md CU-W40-D7-4): while the session's sys.thimsy.dock.idle is "1"
 // and a launch is in front (or at the home, unless Nano's own sleep loop reads the buttons), each
 // pad's event is asked of the dock wake before a merger sees it; a button asks the
@@ -431,6 +439,18 @@ class Router {
         merger_->setPrinted(!hot_.launch().empty() && facesByPrint(spec_, gameKind_, mouseMode),
                             mouseMode || !xyCrossed(gameDefinition_), out);
     }
+    // ---- D-pad Direction ----
+    // The store's mode and the reset (applySettings), after followGame, which resets.
+    void followDpadAxis();
+    // The player's choice. A mode the device has not does nothing.
+    void chooseDpadAxis(android::dpadaxis::Mode mode);
+    void resetDpadAxis();
+    // The store as the mode is: the mode in use, and the kept one with the reset off.
+    void storeDpadAxis();
+    // The mode in force now, to the merger and the hotkey layer.
+    void orientDpad(bool mouseMode, std::vector<OutEvent>* out);
+    void tellDpadAxis();
+
     void tellMouse();   // its banner, when what the user last heard no longer holds
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
@@ -606,6 +626,9 @@ class Router {
     std::string gameDefinition_;   // sys.thimsy.game.definition as last read
     bool browserLowMemory_ = false;  // MemTotal at/below the cutoff: no tab outputs
     bool mouseWanted_ = false; // sys.gammaos.gamepad.mouse_active as last read or written
+    android::dpadaxis::Mode dpadAxis_ = android::dpadaxis::Mode::Dpad;  // D-pad Direction as chosen
+    bool dpadAxisRead_ = false;  // the store's mode was taken as this padd started
+    bool dpadAxisSay_ = false;   // a choice the player has not been told of
     bool mouseTold_ = false;   // Mouse Mode as the session's banner last said it (tellMouse)
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
     // Asks dockWake_ about one event: true when the event goes no further, as a press while the device

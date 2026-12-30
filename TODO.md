@@ -234,6 +234,18 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
 - [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
 
+### D-pad Direction (CU-DPAD-AXIS, 2026-12-30): written and host-tested, on no device
+- [ ] RG ARC-D, in a RetroArch game with a core that shows its analog input: Start + Select + D-pad left, right, up and down, each let go. The notice names the mode each time, the game sees that stick and no D-pad, and with up the four buttons move the right stick (top is up) and press nothing. Diagonals reach both ends.
+- [ ] RG ARC-D: the same with the function button instead of the combo. No Quick Menu opens as it is let go, and holding it on does not quit the game.
+- [ ] RG ARC-D: in each mode the Quick Menu, its keyboard, the Button Map and RetroArch's own menu (L1 + R1 + Start + Select) open; Nano's work with the D-pad and buttons, RetroArch's by the stick in "both" until combo + down. The Button Map names the mode.
+- [ ] RG ARC-D: hold a direction and a button while changing the mode, opening the menu and putting the device to sleep: nothing stays tilted or pressed.
+- [ ] RG ARC-D: Quick Menu > Controller > D-pad Direction changes the running game and says so once the menu is closed. After closing the game, starting another, and a PortMaster port: the D-pad again. With Reset D-pad off it stays, over a restart too.
+- [ ] RG ARC-D with a Bluetooth pad merged into player 1: its D-pad stays a D-pad in every mode. With Merge Controllers off the same for player 2.
+- [ ] RG ARC-D: PortMaster ports and standalone emulators that read the sticks at their start take the mode; note any whose own hotkeys use Select + a direction.
+- [ ] RG Cube (two sticks): no D-pad Direction and no Reset D-pad anywhere, and combo + a direction reaches the game as before.
+- [ ] **Owner decision (Android):** which handhelds get `"sticks"` in `mods/device-keys.json`. By their published descriptions the TrimUI Brick and the Retroid Pocket Classic have no stick; neither was checked, and the Brick shares its entry with handhelds that have sticks, so it needs one of its own.
+- [ ] Android, on such a device: the first five checks, also with Digital Triggers on (Gamepad Settings), and that no Quick Menu opens after function button + a direction.
+
 ### RetroArch's own menu and hotkeys on release (CU-ARCD-RA-MENU): written and host-tested, on no device
 - [x] ~~**Owner decision (Android):** L1 + R1 + Start + Select as RetroArch's menu combo there too?~~ Yes (2026-12-27, "yes, make android match linux"). Written, not compiled, on no device (CU-ARCD-RA-MENU-3). Both faults of the first draft are closed: the `ra_combo_moved` marker stays while RetroArch's folder is on a card that is out, and the once-only mark is in the config itself, so a config moved to a card keeps the user's pick.
 - [ ] Android, new install: L1 + R1 + Start + Select, pressed in any order, opens and closes RetroArch's menu, also with a slow last button. Select with R1, L2, R2 or any other button does nothing of RetroArch's; Start + Select + L1, R1, L2 and R2 still run the hotkeys they are set to.

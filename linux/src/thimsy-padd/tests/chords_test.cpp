@@ -39,6 +39,7 @@ std::string fmt(const ChordAction& a) {
         case ChordAction::Kind::Function: return "";
         case ChordAction::Kind::FunctionHold: return "";
         case ChordAction::Kind::Menu: return "menu " + std::to_string(a.controller);
+        case ChordAction::Kind::DpadAxis: return "d-pad " + std::to_string(a.key);
         case ChordAction::Kind::GoHome: return std::string("go-home") + (a.quitSent ? " quit-sent" : "");
     }
     return "?";

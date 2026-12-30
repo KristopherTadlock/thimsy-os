@@ -214,6 +214,9 @@ TEST_F(PropTool, BootStickCount) {
         thimsy_test::runTool({tool, "boot"}, env2);
         EXPECT_EQ(thimsy_test::runTool({tool, "get", "ro.thimsy.device.sticks"}, env2).out,
                   std::string(c.sticks) + "\n") << n;
+        // And which (D-pad Direction, CU-DPAD-AXIS).
+        const std::string names = !*c.sticks ? "" : *c.sticks == '0' ? "none" : *c.sticks == '1' ? "left" : "left,right";
+        EXPECT_EQ(thimsy_test::runTool({tool, "get", "ro.thimsy.device.stick_names"}, env2).out, names + "\n") << n;
         ++n;
     }
 }

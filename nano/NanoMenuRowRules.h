@@ -110,6 +110,13 @@ inline bool mouseModeRowShown(bool appBehind, bool offered, const RowCaps& caps)
     return appBehind && offered && caps.mouseMode;
 }
 
+// Quick Menu > Controller's D-pad Direction row (CU-DPAD-AXIS): on a device that lacks a stick, with the pad
+// service at work (offered). Over a game or app where the mode is in force (inForce: not the browser, not in
+// Mouse Mode); at the home only where the choice outlives a game's start (Reset D-pad off).
+inline bool dpadAxisRowShown(bool offered, bool appBehind, bool inForce, bool resets) {
+    return offered && (appBehind ? inForce : !resets);
+}
+
 // Settings' Slide Behaviour submenu: the build does not say the device has no slide
 // (ro.gammaos.nano.no_slide) and the platform has a slide switch to act on (Cap::SlideSwitch).
 inline bool slideBehaviourShown(bool noSlideProp, const RowCaps& caps) {

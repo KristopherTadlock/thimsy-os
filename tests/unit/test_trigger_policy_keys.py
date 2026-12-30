@@ -85,16 +85,19 @@ class PolicySide(util.TestCase):
 
     def test_trigger_key_gate(self):
         body = method(self.pm, "private int nanoTriggerPadButton(KeyEvent event, int policyFlags)")
-        self.assertRegex(body, r"keyCode != KeyEvent\.KEYCODE_MACRO_1 && keyCode != KeyEvent\.KEYCODE_MACRO_2\) return 0;")
+        self.assertRegex(body, r"keyCode != KeyEvent\.KEYCODE_MACRO_1 && keyCode != KeyEvent\.KEYCODE_MACRO_2\s*"
+                               r"&& keyCode != KeyEvent\.KEYCODE_MACRO_3\) \{\s*return 0;")
         self.assertIn("ThimsyDeviceKeys.triggerPadButton(keyCode, dev.getVendorId(), dev.getProductId(),", body)
         self.assertIn("(policyFlags & WindowManagerPolicy.FLAG_INJECTED) != 0", body)
         # The cheap keycode test comes before the device lookup.
-        self.assertLess(body.index("KEYCODE_MACRO_2) return 0;"), body.index("getInputDevice("))
+        self.assertLess(body.index("KEYCODE_MACRO_3) {"), body.index("getInputDevice("))
 
     def test_impl_stops_before_the_stock_tail(self):
         self.assertIn("private int interceptKeyBeforeQueueingImpl(KeyEvent event, int policyFlags, boolean nanoTrigger)",
                       self.pm)
-        self.assertRegex(self.pm, r"if \(nanoTrigger\) \{\n\s*gammaTriggerBackSelect\(event\);\n\s*return 0;\n\s*\}\n"
+        self.assertRegex(self.pm, r"if \(nanoTrigger\) \{\n(\s*//.*\n)*"
+                                  r"\s*if \(keyCode != KeyEvent\.KEYCODE_DPAD_CENTER\) gammaTriggerBackSelect\(event\);\n"
+                                  r"\s*return 0;\n\s*\}\n"
                                   r"\s*boolean isWakeKey = \(policyFlags & WindowManagerPolicy\.FLAG_WAKE\) != 0")
         self.assertEqual(self.pm.count("if (nanoTrigger) {"), 1)
         # Every earlier way out of the Thimsy chord section returns 0, so the wrapper's 0 changes nothing
@@ -193,6 +196,7 @@ class Consistency(util.TestCase):
             self.skipTest("the patch does not create gammapad's TriggerGate.h yet")
         self.assertEqual(int_const(gate, "kTriggerKeyL"), 0x290)
         self.assertEqual(int_const(gate, "kTriggerKeyR"), 0x291)
+        self.assertEqual(int_const(gate, "kDirectionKey"), 0x292)
         self.assertEqual(int_const(gate, "kTriggerKeysVendor"), int_const(self.keys, "TRIGGER_KEYS_VENDOR"))
         self.assertEqual(int_const(gate, "kTriggerKeysProduct"), int_const(self.keys, "TRIGGER_KEYS_PRODUCT"))
         # The thresholds live in the shared TriggerThreshold.h, which TriggerGate.h includes.
@@ -210,6 +214,7 @@ class Consistency(util.TestCase):
             self.skipTest("neither the patch nor the AOSP tree ships Generic.kl")
         self.assertRegex(kl, r"(?m)^key\s+656\s+MACRO_1\s*$")
         self.assertRegex(kl, r"(?m)^key\s+657\s+MACRO_2\s*$")
+        self.assertRegex(kl, r"(?m)^key\s+658\s+MACRO_3\s*$")
 
     def test_android_keycodes(self):
         ke = arrangement.shipped_text(self.patch, KEYEVENT_REL)
@@ -217,5 +222,7 @@ class Consistency(util.TestCase):
             self.skipTest("neither the patch nor the AOSP tree ships KeyEvent.java")
         self.assertEqual(int_const(ke, "KEYCODE_MACRO_1"), int_const(self.keys, "KEYCODE_MACRO_1"))
         self.assertEqual(int_const(ke, "KEYCODE_MACRO_2"), int_const(self.keys, "KEYCODE_MACRO_2"))
+        self.assertEqual(int_const(ke, "KEYCODE_MACRO_3"), int_const(self.keys, "KEYCODE_MACRO_3"))
+        self.assertEqual(int_const(ke, "KEYCODE_DPAD_CENTER"), int_const(self.keys, "KEYCODE_DPAD_CENTER"))
         self.assertEqual(int_const(ke, "KEYCODE_BUTTON_L2"), 104)
         self.assertEqual(int_const(ke, "KEYCODE_BUTTON_R2"), 105)

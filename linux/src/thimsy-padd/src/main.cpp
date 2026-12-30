@@ -558,6 +558,8 @@ void Daemon::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Menu:
             say("hotkey tap (player %d): no Nano menu over this game, the profile's menu action", player);
             break;
+        case ChordAction::Kind::DpadAxis:
+            break;  // the router's "d-pad direction" line says it
         case ChordAction::Kind::GoHome:
             say("Back (3 s) or a lone function button (2 s) held: Nano's menu in front%s", a.quitSent ? " (the long press already quit the game)" : "");
             break;

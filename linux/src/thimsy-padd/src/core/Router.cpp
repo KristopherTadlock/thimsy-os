@@ -25,6 +25,7 @@ namespace padd {
 namespace pp = thimsy::padd;
 namespace pm = android::padmerge;
 namespace ps = android::padslots;
+namespace da = android::dpadaxis;
 
 // The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
 // (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h, nano/NanoKeepRule.h).
@@ -35,6 +36,10 @@ static_assert(std::string_view(pp::kVibrationDeviceKey) == android::rumbleroute:
               "the Vibration Device");
 static_assert(std::string_view(pp::kKeepRunningPkgsKey) == android::keeprule::kBackgroundPkgsKey,
               "Keep Running in Background");
+static_assert(std::string_view(pp::kDpadAxisKey) == android::dpadaxis::kModeKey &&
+              std::string_view(pp::kDpadAxisResetKey) == android::dpadaxis::kResetKey &&
+              std::string_view(pp::kDpadAxisKeptKey) == android::dpadaxis::kKeptKey &&
+              std::string_view(pp::kDpadAxisSaidKey) == android::dpadaxis::kSaidKey, "D-pad Direction");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
 
 namespace {
@@ -98,6 +103,7 @@ void Router::updateMouse() {
         if (merger_) {
             std::vector<OutEvent> changed;
             setPrinted(on, &changed);
+            orientDpad(on, &changed);
             if (!changed.empty()) emitPad(changed);
         }
         // A button action's tap ends on the side it began on (tapPad): the other would not know who has it down.
@@ -119,6 +125,67 @@ void Router::updateMouse() {
         host_->route(on ? "mouse mode on" : "mouse mode off");
     }
     tellMouse();
+}
+
+void Router::followDpadAxis() {
+    if (!da::offered(spec_.sticks)) return;
+    const std::string stored = host_->get(pp::kDpadAxisKey);
+    if (!dpadAxisRead_) {
+        dpadAxisRead_ = true;
+        dpadAxis_ = da::atStart(stored, da::resets(host_->get(pp::kDpadAxisResetKey)), host_->get(pp::kDpadAxisKeptKey),
+                                spec_.sticks);
+    } else {
+        da::Mode mode;
+        if (da::parse(stored, &mode) && da::allowed(mode, spec_.sticks) && mode != dpadAxis_) {
+            dpadAxis_ = mode;
+            dpadAxisSay_ = true;
+            host_->route(std::string("d-pad direction: ") + da::name(mode) + " (the menu's)");
+        }
+    }
+    storeDpadAxis();
+}
+
+void Router::chooseDpadAxis(da::Mode mode) {
+    if (!da::offered(spec_.sticks) || !da::allowed(mode, spec_.sticks)) {
+        host_->route(std::string("d-pad direction: this device has no ") + da::name(mode));
+        return;
+    }
+    dpadAxis_ = mode;
+    dpadAxisSay_ = true;
+    storeDpadAxis();
+    host_->route(std::string("d-pad direction: ") + da::name(mode));
+    if (!merger_) return;
+    std::vector<OutEvent> out;
+    orientDpad(mouse_.active(), &out);
+    if (!out.empty()) emitPad(out);
+}
+
+void Router::resetDpadAxis() {
+    if (!dpadAxisRead_ || !da::offered(spec_.sticks) || !da::resets(host_->get(pp::kDpadAxisResetKey))) return;
+    dpadAxisSay_ = false;
+    dpadAxis_ = da::Mode::Dpad;
+    storeDpadAxis();
+}
+
+void Router::storeDpadAxis() {
+    const std::string mode = da::name(dpadAxis_);
+    if (host_->get(pp::kDpadAxisKey) != mode) host_->set(pp::kDpadAxisKey, mode);
+    const std::string kept = da::resets(host_->get(pp::kDpadAxisResetKey)) ? std::string() : mode;
+    if (host_->get(pp::kDpadAxisKeptKey) != kept) host_->set(pp::kDpadAxisKeptKey, kept);
+}
+
+void Router::orientDpad(bool mouseMode, std::vector<OutEvent>* out) {
+    const bool on = da::offered(spec_.sticks) && !hot_.launch().empty() && !browserInFront_ && !mouseMode;
+    chords_.setDpadAxis(on);
+    if (merger_) merger_->setDpadAxis(on ? dpadAxis_ : da::Mode::Dpad, out);
+}
+
+void Router::tellDpadAxis() {
+    if (!dpadAxisSay_ || intercept_) return;
+    dpadAxisSay_ = false;
+    if (hot_.launch().empty()) return;  // at the home the row itself shows it
+    const long n = std::strtol(host_->get(pp::kDpadAxisSaidKey).c_str(), nullptr, 10);
+    host_->set(pp::kDpadAxisSaidKey, da::said(n < 0 || n >= 1000000 ? 1 : n + 1, dpadAxis_));
 }
 
 void Router::tellMouse() {
@@ -199,11 +266,15 @@ KeyHook Router::builtInHook() {
     return [this](const std::vector<KeyEdge>& edges) {
         // Mouse Mode's combo (Select + R1 held 2 s), before anything takes the keys.
         mouse_.comboKeys(edges, mouseComboAllowed(), now_);
+        // The d-pad's directions (a device that lacks a stick) are the hotkey layer's alone.
+        std::vector<KeyEdge> buttons, dpad;
+        for (const KeyEdge& e : edges) (da::isBtnDpad(e.code) ? dpad : buttons).push_back(e);
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
         std::vector<KeyEdge> rest;
-        std::set<uint16_t> keep = buttons_.keys(Chords::kBuiltIn, edges, now_, &fired_, &rest);
+        std::set<uint16_t> keep = buttons_.keys(Chords::kBuiltIn, buttons, now_, &fired_, &rest);
         startSelect_.keys(Chords::kBuiltIn, rest);  // published after the call (runActions)
+        rest.insert(rest.end(), dpad.begin(), dpad.end());
         const std::set<uint16_t> chordKeep = chords_.keys(Chords::kBuiltIn, rest, now_, &actions_);
         keep.insert(chordKeep.begin(), chordKeep.end());
         const std::set<uint16_t> given = chords_.takeGiven(Chords::kBuiltIn);
@@ -232,6 +303,8 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     merger_.reset(new Merger(spec_, caps, /*mergeRoom=*/true));
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(builtInHook());
+    merger_->setDpadKeys(da::offered(spec_.sticks));
+    chords_.setDpadKeys(da::offered(spec_.sticks));
     { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
     // Browser Mode's sticks: right the pointer and left the wheel, as on Android, but where the device's one
     // stick is the left. A device with none (the ARC) has a controller's, which has both. device.json says
@@ -1077,9 +1150,11 @@ void Router::applySettings(int64_t nowNs) {
     }
     buttons_.setIntercept(on);
     followGame();
+    followDpadAxis();
     if (merger_) {
         std::vector<OutEvent> out;
         merger_->setIntercept(on, &out);
+        orientDpad(mouse_.active(), &out);
         setPrinted(mouse_.active(), &out);
         merger_->setSwap(swap, &out);
         merger_->setCalibrating(calibrating, &out);
@@ -1337,7 +1412,10 @@ void Router::runHotkey(const std::string& action) {
 
 void Router::followGamePid(const std::string& gamePid) {
     // The first pid of a launch, or of one that came back, takes nothing away: there was none before it.
-    if (!hotGame_.empty() && gamePid != hotGame_) hot_.gameGone(&hotOut_);
+    if (!hotGame_.empty() && gamePid != hotGame_) {
+        hot_.gameGone(&hotOut_);
+        resetDpadAxis();
+    }
     hotGame_ = gamePid;
 }
 
@@ -1348,6 +1426,7 @@ void Router::followGame() {
     const std::string launch = !stagePid.empty() ? "stage " + stagePid : !gamePid.empty() ? "game " + gamePid : "";
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
     if (launch != hot_.launch()) {
+        resetDpadAxis();
         // Keep Running (parity item 19): a launch that goes away where the image keeps apps may be
         // parked behind the home or another launch; the same launch back (its stage's pid again) was resumed, and the
         // game gets every held key let go, the press that resumed it among them.
@@ -1539,6 +1618,9 @@ void Router::runActions() {
                     // MENU_TOGGLE, a standalone's menu key; overlay.md 4.5), run here, not left as a request.
                     hot_.run("menu", now_, &hotOut_);
                     break;
+                case ChordAction::Kind::DpadAxis:
+                    chooseDpadAxis(static_cast<da::Mode>(a.key));
+                    break;
                 case ChordAction::Kind::GoHome:
                     goHome(a.quitSent);
                     break;
@@ -1553,6 +1635,7 @@ void Router::runActions() {
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
     updateBrowser();
     updateMouse();
+    tellDpadAxis();
     host_->deadline(nextDeadlineNs());
 }
 

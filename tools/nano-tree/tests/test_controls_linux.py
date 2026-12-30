@@ -49,8 +49,10 @@ SETTINGS_CPP = os.path.join(NANO_LINUX, "Settings.cpp")
 ABXY_H = os.path.join(NANO, "NanoAbxy.h")
 
 # The controls keys padd's sources may name that Nano's Settings rows are not to write on Linux,
-# each with why. None today: every controls key padd reads is a setting Linux supports.
-DELIBERATELY_UNSUPPORTED: dict = {}
+# each with why.
+DELIBERATELY_UNSUPPORTED: dict = {
+    "persist.gammaos.gamepad.dpad_axis_kept": "padd's own copy of the D-pad's direction, while Reset D-pad is off (CU-DPAD-AXIS-4)",
+}
 CONTROLS_PREFIXES = ("persist.gammaos.hotkeys.", "persist.gammaos.gamepad.", "sys.gammaos.bindings.")
 # Settings padd reads outside those prefixes, each with why: Toolbox's "%s Button Opens Quick Menu"
 # gives the function button to games; PhoneWindowManager reads it on Android, padd's hotkey layer on

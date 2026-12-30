@@ -145,12 +145,13 @@ class PerEventCost(util.TestCase):
         gxx = shutil.which("g++")
         if not gxx:
             self.skipTest("g++ isn't on PATH")
-        sources = ("KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h",
+        sources = ("DpadAxis.h", "KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h",
                    "InputTransformer.h", "InputTransformer.cpp")
         texts = gp.texts_or_skip(self, list(sources))
         work = tempfile.mkdtemp(prefix="thimsy-perf-")
         try:
             gp.write_all(work, list(sources), texts)
+            gp.write_shared(work)
             main = os.path.join(work, "bench.cpp")
             with open(main, "w", encoding="utf-8") as f:
                 f.write(HARNESS)

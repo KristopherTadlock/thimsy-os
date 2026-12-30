@@ -3950,5 +3950,15 @@
  "Listing the pack-in games.": "جارٍ إدراج الألعاب المرفقة في القائمة.",
  "Preparing the games drive.": "جارٍ تجهيز محرك الألعاب.",
  "The games drive is ready.": "محرك الألعاب جاهز.",
- "The games drive will be ready after a restart.": "سيكون محرك الألعاب جاهزًا بعد إعادة التشغيل."
+ "The games drive will be ready after a restart.": "سيكون محرك الألعاب جاهزًا بعد إعادة التشغيل.",
+ "D-pad Direction": "اتجاه D-Pad",
+ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "وظيفة D-Pad المدمج في الألعاب. لا يتغير D-Pad في وحدة التحكم المتصلة.",
+ "Reset D-pad": "إعادة ضبط D-Pad",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "تشغيل: يعود D-Pad إلى وضعه العادي عند بدء لعبة أو تطبيق أو إنهائه. إيقاف: يبقى اختيارك.",
+ "Left Stick, Buttons: Right Stick": "العصا اليسرى, الأزرار: العصا اليمنى",
+ "D-pad: Normal": "D-Pad: عادي",
+ "D-pad: Left Stick": "D-Pad: العصا اليسرى",
+ "D-pad: Right Stick": "D-Pad: العصا اليمنى",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: العصا اليسرى, الأزرار: العصا اليمنى",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: العصا اليسرى (D-Pad إلى تناظري)"
 }

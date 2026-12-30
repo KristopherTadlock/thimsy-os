@@ -27,7 +27,7 @@ CUT = ("static bool keysDownOn(", "static struct input_event sourceEvent(", "boo
        "bool GamepadManager::menuTakesPad() {", "bool GamepadManager::menuTakesPadFromModes() {",
        "void GamepadManager::handToPad(int code) {", "void GamepadManager::mappedRelease(")
 RECOVER_FILES = ("GamepadManager.cpp", "InputTransformer.cpp", "InputTransformer.h", "KeyLayoutParser.h", "PadAxes.h",
-                 "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h")
+                 "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h", "DpadAxis.h")
 
 RECOVER = r'''
 #include <android-base/logging.h>
@@ -216,6 +216,7 @@ class GamepadManager {
 public:
     struct SlotMember {
         int id = 0, slot = 0, mapsFd = -1, mapsGen = -1;
+        bool builtIn = false;
         std::vector<int> nodeFds;
         std::unique_ptr<InputTransformer> source;
     };
@@ -241,6 +242,7 @@ public:
     android::base::CachedProperty mDropInputProp{"sys.gammaos.nano.drop_input"};
     android::base::CachedProperty mRescueProp{"sys.gammaos.nano.rescue_active"};
     VirtualGamepad* mVirtualGamepad = &mPads[1];
+    android::dpadaxis::Sticks mSticks;   // the device has both
     android::base::CachedProperty mCalibratingProp{"sys.gammaos.gamepad.calibrating"};
     bool mIdentifyActive = false, mF9Function = false;
     int mMapsGen = 1;
@@ -262,6 +264,7 @@ public:
     void drainMouseFlushEvents() {}
     void dockWakeOnPress() {}
     void identifyReport(SlotMember&, const struct input_event&, PhysicalDevice&) {}
+    void dpadHotkeys(InputTransformer&) {}
     void triggerChordAllowed(int, bool* fn, bool* combo) { *fn = *combo = true; }
     static bool isGamepadButton(int code) { return code >= 0x100; }
     VirtualGamepad* slotPad(int slot) { return slot >= 1 && slot <= 16 ? &mPads[slot] : nullptr; }
