@@ -73,6 +73,9 @@ constexpr uint64_t kShare = 4;
 // PortMaster (60 MB), its pictures (95 MB) and a few small ports.
 constexpr uint64_t kMinImage = 512 * kMiB;
 constexpr uint64_t kLeaveOnCard = 256 * kMiB;
+// The image made after a start, before anybody asked for ports (Goal::Ahead): small, for the many who never
+// use them (CU-PROGRAMS-12). PortMaster's first start grows it.
+constexpr uint64_t kAheadImage = 640 * kMiB;
 constexpr uint64_t kStep = 64 * kMiB;       // sizes are multiples of it
 constexpr uint64_t kMinGrow = 256 * kMiB;   // growing by less is not worth the check it needs
 // What the plain folder needs for PortMaster to start there.
@@ -91,10 +94,15 @@ struct Drive {
 std::vector<Drive> parseDrives(const std::string& volumesJson);
 const Drive* driveById(const std::vector<Drive>& drives, const std::string& id);
 // The drive whose image is used, or gets one: of those that have an image the one for the emulators'
-// files (emuCard, its id), else the boot card's, else the first; without an image anywhere the same choice
-// among all of them. nullptr when no writable drive is there.
+// files (emuCard, its id, with "#" and its serial where Nano knows that), else the boot card's, else the
+// first; without an image anywhere the same choice among all of them. nullptr when no writable drive is there.
 const Drive* chooseDrive(const std::vector<Drive>& drives, const std::string& emuCard,
                          const std::function<bool(const Drive&)>& hasImage, bool* has);
+// The drive that gets an image ahead of time: only the one meant for it, the emulators' files' card, or the
+// boot card without one. A stick that happens to be in, or the boot card while the other is out, waits for the
+// user's own start. nullptr also when a drive has an image already.
+const Drive* aheadDrive(const std::vector<Drive>& drives, const std::string& emuCard,
+                        const std::function<bool(const Drive&)>& hasImage);
 std::string imageOn(const Drive& d);
 // The drive's path of an image file's path ("" when it is not one).
 std::string driveOfImage(const std::string& imagePath);
@@ -103,6 +111,9 @@ std::string driveOfImage(const std::string& imagePath);
 
 // A new image's size on a drive with cardFree bytes free; 0: no room for one.
 uint64_t newImageSize(const std::string& fs, uint64_t cardFree);
+// The same for one made ahead of time: kAheadImage, or 0 on FAT, which writes zeros over all of it, and where
+// a start would not give it that much either (under 2.5 GB free).
+uint64_t aheadImageSize(const std::string& fs, uint64_t cardFree);
 // What an image of `size` bytes with imageFree free should grow to; 0: it stays as it is.
 uint64_t grownImageSize(const std::string& fs, uint64_t size, uint64_t imageFree, uint64_t cardFree);
 
@@ -130,10 +141,17 @@ std::string mountData(bool optimizeScan);
 // What a job has to reach.
 enum class Goal {
     Attach,    // a drive came: its image is mounted when that is quick; nothing is made or repaired
+    Ahead,     // after a start, D61ports asked: made too, small, while nobody waits; nothing is repaired
+    // PortMaster's control folder and the ports' home as a port's start leaves them. run-port does it, in what a
+    // launched port sees (modules/PortsImage.cpp), not runJob.
+    Files,
     Port,      // a port starts: also made; where it cannot be, the port starts in the plain folder
     Browser,   // PortMaster starts: also made, and grown when it is nearly full
 };
 const char* toString(Goal g);
+// Nobody asked for it on the screen: it gives way to everything, a power-off and an eject do not wait for it,
+// and when it fails, the start that needs it tries again.
+inline bool isQuiet(Goal g) { return g == Goal::Ahead || g == Goal::Files; }
 
 // How a job ended; also its child's exit status.
 enum class Result {
@@ -141,7 +159,7 @@ enum class Result {
     Folder = 10,       // no image, and the plain folder serves
     NoRoom = 11,       // neither has room
     Damaged = 12,      // the image cannot be repaired, or is no image of ours: left as it is
-    NeedsRepair = 13,  // Attach: left to the next start
+    NeedsRepair = 13,  // Attach, Ahead: left to the next start
     Failed = 14,       // the image could not be made or mounted
 };
 const char* toString(Result r);

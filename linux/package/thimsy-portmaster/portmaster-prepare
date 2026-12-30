@@ -3,7 +3,7 @@
 #
 # PortMaster's control folder on Thimsy (W40-D10, docs/linux/DECISIONS.md
 # CU-W40-D10-3, -4). Sourced by start and run-port; `prepare` makes the folder
-# ready:
+# ready, and seed_config puts PortMaster's settings and lists in it. prepare:
 # - /roms/ports/PortMaster (the image links /roms/ports to /storage/ports) gets
 #   the image's PortMaster, copied over it when the image's release is not the
 #   one copied there last (.thimsy-pin), so the files the ports and PortMaster
@@ -16,7 +16,12 @@
 # - gptokeyb, gptokeyb2, libinterpose and 7-Zip there are links to the image's
 #   own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2, 7zip), made again
 #   at every start: the copies in PortMaster.zip are not in the image, and a
-#   PortMaster the user updated from its own menu brings them back;
+#   PortMaster the user updated from its own menu brings them back. start takes
+#   them away again before PortMaster itself (drop_tools);
+# - PortMaster's Python code (pylibs/, exlibs/) that is gone, or that a cut
+#   update left in a pylibs.zip nothing can read, means the whole copy again
+#   (code_broken): PortMaster cannot start, and a part of one release beside a
+#   part of another might;
 # - mod_Thimsy.txt, Thimsy's platform file, which a port sources after
 #   control.txt because CFW_NAME is Thimsy (/etc/os-release's NAME; research
 #   note 3.3), is put back from the image at any start that finds another there:
@@ -98,6 +103,54 @@ mend() {
 	done
 }
 
+# seed_config WHAT: PortMaster's lists of ports from the image (WHAT is lists),
+# or its settings too (config), so PortMaster opens in its menu at once
+# (CU-PM-READY-1). What is there already costs a look. Without them PortMaster
+# starts as it always did, so a failure is only said.
+seed_config() {
+	[ -d "$PM_SHARE/seed/config" ] || return 0
+	python3 -I -S "$PM_SHARE/seed.py" "$1" "$PM_SHARE/seed/config" "$PM_CONTROL" ||
+		pm_log "PortMaster's settings or lists could not all be prepared"
+	return 0
+}
+
+# drop_tools: the four links go. PortMaster's own update writes each file of the
+# new release under its name, through a link too: into the read-only system,
+# which fails and leaves the folder half updated (CU-W40-D10-10). PortMaster uses
+# none of the four itself, and a port's start makes the links again.
+drop_tools() {
+	rm -f "$PM_CONTROL/gptokeyb" "$PM_CONTROL/gptokeyb2" \
+		"$PM_CONTROL/libinterpose.aarch64.so" "$PM_CONTROL/7zzs.aarch64"
+}
+
+# code_broken FILE...: whether PortMaster's Python code in the control folder
+# must come from the image again. FILEs as for prepare.
+code_broken() {
+	local d f
+	[ -d "$PM_SHARE/PortMaster/pylibs" ] || return 1
+	if [ -e "$PM_CONTROL/pylibs.zip" ]; then
+		# An update's, not unpacked yet: PortMaster removes the old code before it
+		# reads this. Read whole, as PortMaster would; only for PortMaster, as a port
+		# may run without it, and then a full card must not keep it from starting.
+		case " $* " in *" PortMaster.sh "*) ;; *) return 1 ;; esac
+		python3 -I -S -c 'import sys, zipfile
+sys.exit(zipfile.ZipFile(sys.argv[1]).testzip() is not None)' "$PM_CONTROL/pylibs.zip" 2>/dev/null && return 1
+		pm_log "$PM_CONTROL/pylibs.zip is cut: PortMaster's own update did not end"
+		return 0
+	fi
+	for d in pylibs exlibs; do
+		# One entry that is there (not a link to nowhere) is enough.
+		for f in "$PM_CONTROL/$d"/*; do
+			[ -e "$f" ] && continue 2
+		done
+		# A later PortMaster, updated from its own menu, may have no such folder.
+		[ -s "$PM_CONTROL/pugwash" ] && ! grep -q "$d" "$PM_CONTROL/pugwash" && continue
+		pm_log "$PM_CONTROL/$d has nothing in it"
+		return 0
+	done
+	return 1
+}
+
 # prepare FILE...: the FILEs are those of the control folder that the caller
 # cannot do without.
 prepare() {
@@ -114,6 +167,8 @@ prepare() {
 	if [ -e "$PM_CONTROL/.thimsy-copying" ]; then
 		pm_log "the last copy to $PM_CONTROL did not end"
 		have=
+	elif [ "$have" = "$want" ] && code_broken "$@"; then
+		have=
 	fi
 	if [ "$have" != "$want" ]; then
 		pm_log "copying PortMaster $want to $PM_CONTROL (was: ${have:-none})"
@@ -124,8 +179,10 @@ prepare() {
 		# through one; they are made again below. tar, not cp: BusyBox's cp
 		# has no way to merge into a folder. Both ends of the pipe must
 		# succeed: a reader that failed may leave a writer that saw no error.
-		rm -f "$PM_CONTROL/gptokeyb" "$PM_CONTROL/gptokeyb2" \
-			"$PM_CONTROL/libinterpose.aarch64.so" "$PM_CONTROL/7zzs.aarch64"
+		drop_tools
+		# PortMaster's Python code too: links to the image's (unpack-code.py), or files where it
+		# unpacked or updated itself, and never some of each. tar puts no link over a folder.
+		rm -rf "$PM_CONTROL/pylibs" "$PM_CONTROL/exlibs" "$PM_CONTROL/pylibs.zip" "$PM_CONTROL/pylibs.zip.md5"
 		(cd "$src" && tar cf - .) | (cd "$PM_CONTROL" && tar xf -)
 		case "${PIPESTATUS[*]}" in
 		"0 0") ;;

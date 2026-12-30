@@ -88,6 +88,7 @@ class Steps {
             return Result::Folder;
         }
         const Result made = make();
+        if (job_.goal == Goal::Ahead) return made;
         // A port starts where it is, in the plain folder, unless that has moved in already.
         if (made != Result::Mounted && job_.goal == Goal::Port)
             return io_.kind(image_) == Kind::None ? Result::Folder : made;
@@ -96,6 +97,8 @@ class Steps {
     }
 
  private:
+    bool nobodyAsked() const { return job_.goal == Goal::Attach || job_.goal == Goal::Ahead; }
+
     Result withoutImage() const {
         if (job_.goal != Goal::Browser || folderServes(io_)) return Result::Folder;
         return Result::NoRoom;
@@ -111,15 +114,15 @@ class Steps {
             return mountIt(s.uuid);
         }
         const bool known = isKnown(s.uuid);
-        if (!check(!known)) return job_.goal == Goal::Attach ? Result::NeedsRepair : Result::Damaged;
+        if (!check(!known)) return nobodyAsked() ? Result::NeedsRepair : Result::Damaged;
         if (!known) remember(s.uuid);
         // The check has replayed the journal: the free count is right only now.
         if (job_.goal == Goal::Browser && readSuper(&s, &size)) grow(s, size);
         return mountIt(s.uuid);
     }
 
-    // The mounted image has little room left. It grows only while nothing has it open: a program parked
-    // behind the home, or the sync of the ports' saves, keeps the size it has.
+    // The mounted image has little room left. It grows only while no file in it is open: the unmount takes the
+    // views of parked games along, but not one whose files are open there. Syncthing has ended (the module).
     Result growMounted() {
         const int e = io_.unmount(kPortsDir);
         if (e != 0) {
@@ -158,7 +161,7 @@ class Steps {
         const int status = io_.run(argv);
         if (checkedWell(status)) return true;
         io_.log("e2fsck -p gave " + std::to_string(status));
-        if (job_.goal == Goal::Attach) return false;   // minutes maybe, and nobody asked for the ports
+        if (nobodyAsked()) return false;   // minutes maybe, and nobody asked for the ports
         // Nobody can answer its questions on a handheld, and unrepaired it is lost all the same.
         int repaired = io_.run({"e2fsck", "-f", "-y", image_});
         if (repaired > 0 && repaired < kNotItsOwn && (repaired & kNotOpened) != 0 && putSuperBack()) {
@@ -224,7 +227,8 @@ class Steps {
         io_.removeFile(part);   // one that was cut short
         uint64_t cardFree = 0;
         if (!io_.freeBytes(job_.drive.path, &cardFree)) return failed("the drive's free room cannot be read", 0);
-        const uint64_t size = newImageSize(job_.drive.fs, cardFree);
+        const uint64_t size = job_.goal == Goal::Ahead ? aheadImageSize(job_.drive.fs, cardFree)
+                                                       : newImageSize(job_.drive.fs, cardFree);
         if (size == 0) {
             io_.log("no room for an image: " + std::to_string(cardFree / kMiB) + " MB free on " + job_.drive.path);
             return Result::NoRoom;
@@ -360,12 +364,13 @@ const Drive* driveById(const std::vector<Drive>& drives, const std::string& id) 
 
 const Drive* chooseDrive(const std::vector<Drive>& drives, const std::string& emuCard,
                          const std::function<bool(const Drive&)>& hasImage, bool* has) {
+    const std::string emuId = emuCard.substr(0, emuCard.find('#'));
     const auto best = [&](bool withImage) -> const Drive* {
         const Drive* pick = nullptr;
         int score = -1;
         for (const Drive& d : drives) {
             if (!d.writable || (withImage && !hasImage(d))) continue;
-            const int s = !emuCard.empty() && d.id == emuCard ? 2 : d.bootDisk ? 1 : 0;
+            const int s = !emuId.empty() && d.id == emuId ? 2 : d.bootDisk ? 1 : 0;
             if (s > score) {
                 pick = &d;
                 score = s;
@@ -376,6 +381,14 @@ const Drive* chooseDrive(const std::vector<Drive>& drives, const std::string& em
     const Drive* d = best(true);
     *has = d != nullptr;
     return d ? d : best(false);
+}
+
+const Drive* aheadDrive(const std::vector<Drive>& drives, const std::string& emuCard,
+                        const std::function<bool(const Drive&)>& hasImage) {
+    bool has = false;
+    const Drive* d = chooseDrive(drives, emuCard, hasImage, &has);
+    if (!d || has) return nullptr;
+    return (emuCard.empty() ? d->bootDisk : d->id == emuCard.substr(0, emuCard.find('#'))) ? d : nullptr;
 }
 
 std::string imageOn(const Drive& d) { return d.path + "/" + kImageName; }
@@ -391,6 +404,10 @@ std::string driveOfImage(const std::string& imagePath) {
 uint64_t newImageSize(const std::string& fs, uint64_t cardFree) {
     if (cardFree < kMinImage + kLeaveOnCard) return 0;
     return std::max(kMinImage, roundDown(wantFree(fs, cardFree)));
+}
+
+uint64_t aheadImageSize(const std::string& fs, uint64_t cardFree) {
+    return isFat(fs) || newImageSize(fs, cardFree) < kAheadImage ? 0 : kAheadImage;
 }
 
 uint64_t grownImageSize(const std::string& fs, uint64_t size, uint64_t imageFree, uint64_t cardFree) {
@@ -456,6 +473,8 @@ std::string mountData(bool optimizeScan) {
 const char* toString(Goal g) {
     switch (g) {
         case Goal::Attach: return "attach";
+        case Goal::Ahead: return "ahead";
+        case Goal::Files: return "files";
         case Goal::Port: return "port";
         case Goal::Browser: return "browser";
     }

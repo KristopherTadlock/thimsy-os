@@ -12,12 +12,11 @@ here="$(dirname "$(readlink -f "$0")")"
 . "$here/portmaster-prepare" || exit 1
 prepare PortMaster.sh control.txt || exit 1
 [ "$1" = "--prepare" ] && exit 0
-# Settings and lists of ports from the image, so PortMaster opens in its menu
-# at once (CU-PM-READY-1). Without them it starts as it always did.
-if [ -d "$here/seed/config" ]; then
-	python3 -I "$here/seed.py" config "$here/seed/config" "$PM_CONTROL" ||
-		echo "start: PortMaster's settings or lists could not all be prepared" >&2
-fi
+# Settings and lists of ports from the image (seed_config, CU-PM-READY-1). Beside
+# the merge below, which touches none of these files, and waited for after it
+# (CU-W40-D10-11).
+seed_config config &
+seed=$!
 export HM_TOOLS_DIR="$PM_PORTS"
 export HM_PORTS_DIR="$PM_PORTS"
 export HM_SCRIPTS_DIR="$PM_PORTS"
@@ -55,7 +54,7 @@ merge_gamelist() {
 		# kills this shell with the GUI, so the after-GUI merge never
 		# runs; the next start's before-GUI merge lists those ports.
 		trap '' TERM INT HUP
-		python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
+		python3 -I -S "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
 		arm_close_traps
 	else
 		# The before-GUI merge does not ignore them: a close during
@@ -66,11 +65,16 @@ merge_gamelist() {
 		# merges again); a TERM to this shell alone is noted once
 		# python finishes. Either way pending_close is set and the
 		# GUI below is not started.
-		python3 "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
+		python3 -I -S "$here/gamelist-merge.py" "$PM_PORTS" || echo "start: gamelist merge failed" >&2
 	fi
 }
 arm_close_traps
 merge_gamelist before
+if [ -n "$seed" ]; then
+	# A close cuts this wait short, and the GUI is not started then.
+	wait "$seed" || [ -n "$pending_close" ] ||
+		echo "start: PortMaster's settings or lists could not all be prepared" >&2
+fi
 if [ -n "$pending_close" ]; then
 	# Closed before the GUI ever started: die by the signal that
 	# closed us, as an untrapped shell would have.
@@ -78,6 +82,8 @@ if [ -n "$pending_close" ]; then
 	kill -"$pending_close" $$
 	exit 1
 fi
+# PortMaster's own update must find no links to the image's tools (portmaster-prepare).
+drop_tools
 # The GUI runs in the background under the trap, not in the foreground with
 # this shell waiting on it untrapped: closing the app sends SIGTERM to the
 # whole process group (thimsy-stage), and an untrapped non-interactive

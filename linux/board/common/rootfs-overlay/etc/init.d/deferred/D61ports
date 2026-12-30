@@ -1,8 +1,21 @@
 #!/bin/sh
-# D61ports: installs the game that comes with PortMaster (thimsy-portmaster's
-# seed/ports, CU-PM-READY-3), once, so the PortMaster playlist has one before
-# PortMaster was ever opened.
+# D61ports: PortMaster ready before it is asked for: the ports' image, the game
+# that comes with it (thimsy-portmaster's seed/ports, CU-PM-READY-3), once, so the
+# PortMaster playlist has one before PortMaster was ever opened, and what a
+# port's first start would copy.
 # SPDX-License-Identifier: MIT
+#
+# Three steps, each only when it is not done yet (CU-PM-READY-8):
+# 1. the image. thimsy-session's PortsImage makes it, small, when this asks for
+#    it, and answers whether one is mounted. Once for a card: root's ports-image
+#    lists the cards that had one, an id a line, so one the user deletes on a
+#    computer is not made again before a port or PortMaster starts, and another
+#    card gets its own;
+# 2. the game, below;
+# 3. PortMaster's control folder and the ports' home, in the image, by run-port
+#    itself: PortsImage runs it as a launched port, since a game can write
+#    there. Its mark, ports-files, says for which PortMaster that was.
+# A launch, an eject or a power-off meanwhile is PortsImage's to sort out.
 #
 # In the background, the copy at the lowest priority and in a session of its own
 # (thimsy-readahead --run -), so that it gives way to a game, once the session has
@@ -22,12 +35,17 @@ TAG=D61ports
 SHARE=$R/usr/share/thimsy/portmaster
 PORTS=$R/storage/ports
 DONE=$THIMSY_CONFIG_ROOT/ports-game
+IMAGE_DONE=$THIMSY_CONFIG_ROOT/ports-image
+FILES_DONE=$THIMSY_CONFIG_ROOT/ports-files
 # PortMaster is a file on the games drive (docs/programs.md 4.4) in a system with this list, and the tool
 # runs a command with it in place; 125 when it is not there.
 PROGRAMS=$R/usr/share/thimsy/programs.json
 PROGRAM=$R/usr/libexec/thimsy/program
 thimsy_tool PYTHON3 python3
 : "${THIMSY_PORTS_WAIT_S:=60}"
+# For an answer: the work gives way to everything, so beside a game it may take
+# long. PortsImage gives up after 15 minutes itself.
+: "${THIMSY_PORTS_ASK_S:=960}"
 
 # image_mounted: whether /storage/ports is a drive's image, not the plain folder.
 image_mounted() {
@@ -80,6 +98,121 @@ settled() {
 	done
 }
 
+# portmaster_here: PortMaster is in the system, or whole on the games drive.
+portmaster_here() {
+	[ -f "$PROGRAMS" ] || return 0
+	case $("$READFILE" --max 1048576 "$R/run/thimsy/programs.json" 2>/dev/null) in
+	*'"portmaster":"ok"'*) return 0 ;;
+	esac
+	return 1
+}
+
+# ask WHAT: "image" or "files" of thimsy-session (modules/PortsImage.h). True
+# with ANSWER "yes" or "none"; false without an answer in THIMSY_PORTS_ASK_S.
+ask() {
+	"$PROP" set sys.thimsy.ports.prepare "$1" > /dev/null 2>&1 || return 1
+	_i=0
+	while :; do
+		ANSWER=$("$READFILE" --max 16 "$R/run/thimsy/props/sys.thimsy.ports.prepared" 2>/dev/null)
+		case $ANSWER in
+		"$1:yes" | "$1:none")
+			ANSWER=${ANSWER#*:}
+			return 0
+			;;
+		esac
+		[ "$_i" -lt "$THIMSY_PORTS_ASK_S" ] || return 1
+		_s=1
+		[ "$_i" -lt 30 ] || _s=5   # a game runs, most likely
+		sleep "$_s"
+		_i=$((_i + _s))
+	done
+}
+
+# chosen_card: the id of the drive an image would go on: the emulator files'
+# card where one is set, else the boot disk's games drive (core/PortsImage.h,
+# aheadDrive, which has the last word). "" when it is not known.
+chosen_card() {
+	thimsy_persist persist.gammaos.nano.emu_sd_card ""
+	CARD=${PERSIST_OUT%%#*}
+	[ -z "$CARD" ] || return 0
+	_v=$("$READFILE" --max 1048576 "$R/run/thimsy/volumes.json" 2>/dev/null)
+	while :; do
+		case $_v in
+		*'"id"'*) _v=${_v#*\"id\"} ;;
+		*) return 0 ;;
+		esac
+		_one=${_v%%\"id\"*}      # one volume, from its id on
+		case $_one in
+		*'"boot_disk":true'* | *'"boot_disk": true'*)
+			_one=${_one#*\"}
+			CARD=${_one%%\"*}
+			[ -z "$CARD" ] || return 0   # another partition of the disk may have none
+			;;
+		esac
+	done
+}
+
+# had_image ID: whether that card had an image before.
+had_image() {
+	thimsy_own_file "$IMAGE_DONE" || return 1
+	while read -r _id; do
+		[ "$_id" = "$1" ] && return 0
+	done < "$IMAGE_DONE"
+	return 1
+}
+
+# image_ahead: false when it is not known where the ports will be.
+image_ahead() {
+	if ! image_mounted; then
+		chosen_card
+		[ -n "$CARD" ] && had_image "$CARD" && return 0
+		portmaster_here || return 0
+		ask image || return 1
+		[ "$ANSWER" = yes ] && image_mounted || return 0
+		thimsy_log $TAG "the ports' image is made"
+	fi
+	CARD=$("$READFILE" --max 64 "$R/run/thimsy/props/sys.thimsy.ports.image" 2>/dev/null)
+	if [ -n "$CARD" ] && ! had_image "$CARD" && thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
+		thimsy_own_file "$IMAGE_DONE" || rm -f "$IMAGE_DONE"
+		printf '%s\n' "$CARD" >> "$IMAGE_DONE"
+	fi
+}
+
+# release: RELEASE is what changes when an update brings another PortMaster:
+# the list of the programs, or the system's own copy's mark.
+release() {
+	RELEASE=
+	if [ -f "$PROGRAMS" ]; then
+		RELEASE=$("$SHA256SUM" "$PROGRAMS" 2>/dev/null) || return 1
+		RELEASE=${RELEASE%% *}
+	elif [ -r "$SHARE/PortMaster/.thimsy-pin" ]; then
+		read -r RELEASE < "$SHARE/PortMaster/.thimsy-pin" || :
+	fi
+	[ -n "$RELEASE" ]
+}
+
+# files_there: the last release prepared is this one, and it is all in this image.
+files_there() {
+	_was=
+	thimsy_own_file "$FILES_DONE" && read -r _was < "$FILES_DONE"
+	[ "$_was" = "$RELEASE" ] && [ -e "$PORTS/PortMaster/.thimsy-pin" ] &&
+		[ ! -e "$PORTS/PortMaster/.thimsy-copying" ] && [ -e "$PORTS/.home/.thimsy-copied" ]
+}
+
+files_ahead() {
+	image_mounted && portmaster_here && release || return 0
+	files_there && return 0
+	if ask files && [ "$ANSWER" = yes ]; then
+		if thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
+			rm -f "$FILES_DONE"
+			printf '%s\n' "$RELEASE" > "$FILES_DONE"
+		fi
+		thimsy_log $TAG "PortMaster's files are ready"
+	else
+		thimsy_log $TAG "PortMaster's files are not ready: a port's start or the next boot does it"
+	fi
+}
+
 # mark_plain: root's mark, when the plain folder is the one in use.
 mark_plain() {
 	if [ -n "$plain" ] && thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
@@ -87,11 +220,16 @@ mark_plain() {
 	fi
 }
 
-install_game() {
-	if ! settled; then
+ready_ahead() {
+	if ! settled || ! image_ahead; then
 		thimsy_log $TAG "the drives or the ports' image are not ready: the game waits for the next boot"
 		return 0
 	fi
+	install_game
+	files_ahead
+}
+
+install_game() {
 	plain=1
 	if image_mounted; then
 		plain=
@@ -128,7 +266,7 @@ start)
 		# of rcD's descriptors.
 		(
 			exec < /dev/null > /dev/null 2>&1
-			install_game
+			ready_ahead
 		) &
 	fi
 	;;

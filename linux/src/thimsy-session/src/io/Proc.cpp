@@ -133,9 +133,9 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
         }
     }
 #ifdef SYS_ioprio_set
-    if (spec.ioprioIdle) {
-        // IOPRIO_WHO_PROCESS, this process, best-effort class (2) level 7.
-        syscall(SYS_ioprio_set, 1, 0, (2 << 13) | 7);
+    if (spec.ioprioIdle || spec.ioprioLast) {
+        // IOPRIO_WHO_PROCESS, this process: the idle class (3), or best-effort (2) level 7.
+        syscall(SYS_ioprio_set, 1, 0, spec.ioprioLast ? 3 << 13 : (2 << 13) | 7);
     }
 #endif
     if (spec.preExec) {

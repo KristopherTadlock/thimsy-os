@@ -44,6 +44,10 @@
 //   - Resets sys.gammaos.syncthing.restart to 0 after acting on it, so the next 1 is a change.
 //   - A daemon left by a session before (its pid file names a live syncthing) is stopped first
 //     (SIGTERM, then SIGKILL after 10 s): a second one would find the database locked.
+//   - While the PortsImage module moves the ports' folder into an image, or grows the image (kHoldKey), no
+//     daemon runs: it is stopped, kHeldKey says that none is there, and it starts again afterwards. A save it
+//     received in the old folder during the move would be lost, and with the folder gone for a moment it
+//     could take its files for deleted and tell the other devices.
 //   - Its output goes to /run/thimsy/log/syncthing.log, cut back to nothing when it passes 1 MiB
 //     (looked at before each start and every 10 minutes while it runs); Nano's Logs screen reads
 //     the daemon's own buffer.
@@ -89,6 +93,10 @@ constexpr const char kLogFile[] = "/run/thimsy/log/syncthing.log";
 constexpr const char kDrivesKey[] = "sys.thimsy.volumes.serial";
 // The PortsImage module's: it moves when the ports' image is mounted or goes.
 constexpr const char kPortsKey[] = "sys.thimsy.ports.image";
+// The PortsImage module's: "1" while the daemon must leave the ports' folder alone.
+constexpr const char kHoldKey[] = "sys.thimsy.ports.hold";
+// The answer: "1" once no daemon runs, until kHoldKey goes.
+constexpr const char kHeldKey[] = "sys.thimsy.syncthing.held";
 
 // The daemon's user: its own ids and group library (network shares, a drive with no view).
 UserCreds daemonCreds();
@@ -215,7 +223,7 @@ class SyncthingModule : public Module {
  private:
     enum Timer { kStartTimer = 1, kKillTimer = 2, kLeftoverTimer = 3, kLogTimer = 4, kDriveTimer = 5 };
 
-    // Starts or stops the daemon to match the switch, unless a step is under way.
+    // Starts or stops the daemon to match the switch and kHoldKey, unless a step is under way.
     void evaluate(Context& ctx);
     void startDaemon(Context& ctx);
     void stopDaemon(Context& ctx, const std::string& why);
@@ -226,6 +234,7 @@ class SyncthingModule : public Module {
 
     std::unique_ptr<SyncthingIo> io_;
     bool wanted_ = false;          // the switch
+    bool held_ = false;            // kHoldKey
     pid_t pid_ = -1;               // the daemon this session started
     Ms startedAt_ = 0;
     bool stopping_ = false;        // SIGTERM sent, waiting for its end

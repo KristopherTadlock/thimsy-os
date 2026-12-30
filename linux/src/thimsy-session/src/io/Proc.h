@@ -33,6 +33,9 @@ struct SpawnSpec {
     std::string procRoot;            // before /proc, for the session's nice value (the tests')
     int oomScoreAdj = 0;             // written when non-zero
     bool ioprioIdle = false;         // best-effort class, lowest level (gammaos-nano.rc's ioprio be 7)
+    // The idle class: its reads and writes come after everybody else's. mq-deadline tells only the classes
+    // apart, so there the level above gives way to nothing.
+    bool ioprioLast = false;
     // Runs in the child before exec; false (with *err) makes the child exit 126 without exec.
     std::function<bool(std::string* err)> preExec;
 };
