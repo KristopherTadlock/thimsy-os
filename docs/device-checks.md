@@ -783,7 +783,9 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **ScummVM's game (CU-SCUMMVM-SKY-1, -2; Linux, the RG ARC-D with its kept games drive).** Within a minute of the home: ScummVM is in the
   platforms list with Beneath a Steel Sky, its cover and text, and it starts. Remove it in ScummVM and restart: it stays away, and
   the platform with it.
-- [ ] **The pack-in games of a kept drive (CU-PACKINS-KEPT-1 to -3; the same start).** Miniplanets REMIX (Mega Drive) and Tobu Tobu Girl
+- [ ] **The pack-in games of a kept drive on a release card (CU-PACKINS-KEPT-4; layout `rk3566-1`).** The missing ones do not come, and nothing
+  else does: no empty folder in `ROMs`, no message, no line for them in `ES-DE/nano/pack-ins.txt`; the ones that are there have their text and are `art`.
+- [ ] **The pack-in games of a kept drive (CU-PACKINS-KEPT-1 to -3; the same start; a card of the layout `*-test1g` only).** Miniplanets REMIX (Mega Drive) and Tobu Tobu Girl
   Deluxe (Game Boy Color) appear by themselves, with art and text; a pack-in game deleted earlier does not. Delete one and restart: it
   stays away. On another start begin a game at once while they are copied: it starts as fast as before, and the copying goes on after it.
   `ES-DE/nano/pack-ins.txt` on the drive has every game as `ok` at the end. On one start copy a large file to the card from a

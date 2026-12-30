@@ -381,10 +381,11 @@ With a list in the system, `format_and_retype` replaces `seed_packins` by `seed_
 
 A power cut before 7 leaves the entry reserved, and the next start does all of it again: the bundle lies
 behind the copies and was only read. `mkfs.exfat` discards nothing and writes only up to the root folder's
-cluster (exfatprogs 1.2.9). `rcK` ends the copy: `D60firstboot stop` makes `/run/thimsy/boot/firstboot.stop`,
+cluster (exfatprogs 1.2.9). `rcK` ends the copy (CU-SHUTDOWN-7): `D60firstboot stop` makes `/run/thimsy/boot/firstboot.stop`,
 which the copy looks for before each 8 MiB; everything keeps ignoring TERM, so an `sfdisk` write is never cut.
 **An adopted library** (exFAT, FAT or ext4) is never formatted and nothing is copied: the drive is used at
-once, the module says `none`, and Nano offers "Get back". `thimsy-update`'s `firstStartDone` does not change.
+once, the module says `none`, and Nano offers "Get back". The free games it lacks do not come: they are in the
+bundle only, and Nano, which has their index, leaves them out (CU-PACKINS-KEPT-4). `thimsy-update`'s `firstStartDone` does not change.
 
 `D61ports`, `D60firstboot` and `lib.sh` read the switch as `[ -f "$R/usr/share/thimsy/programs.json" ]`.
 

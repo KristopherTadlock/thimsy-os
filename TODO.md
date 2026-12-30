@@ -2305,6 +2305,7 @@ Not in this step:
 - [ ] The programs' settings and saves in `Linux/home`, one program at a time; then Restore Default Settings clears the settings there (PF-11).
 - [ ] The user's own programs in `Linux/usr/local` (PF-12). Until then: a user's own emulator that is not in the image finds no library that left the system with a program (OpenAL, Vorbis, xkbcommon, Wayland).
 - [ ] The PC installer copies the programs onto a kept library (part of PF-9).
+- [ ] **A kept library gets the pack-in games it never had (CU-PACKINS-KEPT-4; the owner's report of 2026-12-29 on ScummVM's game).** They are in the image's bundle only. In mind: the whole update file carries `ROMs/` and `ES-DE/` with their sums as well (about 100 MB more); Get All Back unpacks them, checked, into a folder under `Linux/var` on the games drive; Nano takes them from there by its own rules (`Options::source`, the index still the system's) and the folder goes when no game is `new`, `list` or `art`. Or the PC installer copies them. Owner: whether, and which.
 - [ ] `thimsy-record-start` without Python, so that a start can be recorded on a development card whose programs are on the games drive.
 - [ ] Syncthing as a program, off the settings partition.
 - [ ] libpsl and libxml2 without ICU, about 32 MiB unpacked less in the system. Needs a clean build of what depends on them.
@@ -2335,7 +2336,7 @@ On the RG ARC-D, with a development image (test layout) and a second one some ve
 
 Then:
 
-- [ ] **`thimsy_rk3566_hw` cannot be built until the programs are on the games drive** (CU-ONE-COPY-9): with them the system is about 981 MB.
+- [x] *Done by CU-PROGRAMS (the layout is `rk3566-1` now):* **`thimsy_rk3566_hw` cannot be built until the programs are on the games drive** (CU-ONE-COPY-9): with them the system is about 981 MB.
 - [ ] The download of updates by Nano itself. Today the player copies the file onto the drive.
 - [ ] Signed updates before the first public release (the item below).
 - [ ] Virtual Memory (CU-MEMORY), before the `swap` marker is added: on a device with `persist.thimsy.swap.card=1` and a swap file, start an update from the home: `sys.thimsy.swap.size_mb` is 0 before "Preparing" is through, and the update finds its room. With a game kept running the file stays, and a drive too full for the update says so without a word on closing games.
