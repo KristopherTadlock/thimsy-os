@@ -37,6 +37,8 @@ class BusCheckTool(unittest.TestCase):
         self.write(self.root / "sys/class/regulator/regulator.1/name", "vcc_3v3\n")
         self.write(self.root / "sys/class/regulator/regulator.9/name", "vdd_cpu\n")
         self.write(self.root / "sys/class/regulator/regulator.9/microvolts", "850000\n")
+        self.write(self.root / "sys/kernel/debug/regulator/vdd_cpu/cpu0-cpu/min_uV", "850000\n")
+        self.write(self.root / "sys/kernel/debug/regulator/vdd_cpu/other/min_uV", "0\n")
 
     def write(self, path: Path, text: str) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -59,7 +61,7 @@ class BusCheckTool(unittest.TestCase):
         rc, out = self.check()
         self.assertEqual(rc, 0, out)
         self.assertIn("bus at 100000 Hz: 2 rounds, 0 reads failed", out)
-        self.assertIn("850000=0x5a", out)
+        self.assertIn("850000=850000", out)
         rc, out = self.check("400000")
         self.assertEqual(rc, 0, out)
         self.assertIn("bus at 400000 Hz", out)
@@ -85,9 +87,20 @@ class BusCheckTool(unittest.TestCase):
         self.assertIn("2 reads failed", out)
 
     def test_a_cpu_voltage_written_wrong(self) -> None:
-        rc, out = self.check("400000", "0x40:0x00 2 0x7a\n")
-        self.assertEqual(rc, 1)
-        self.assertIn("CPU voltage 850000 uV is 0x7a", out)
+        # The regulator's own file reads the chip, so it says the wrong voltage too: only what was asked tells.
+        volts = self.root / "sys/class/regulator/regulator.9/microvolts"
+        for chip, right in ((837500, False), (850000, True), (862500, True), (875000, False), (1050000, False)):
+            with self.subTest(chip):
+                self.write(volts, "%d\n" % chip)
+                rc, out = self.check("400000", rounds="1")
+                self.assertEqual(rc, 0 if right else 1, out)
+                self.assertEqual("850000 uV was asked for, the chip has %d uV" % chip in out, not right, out)
+
+    def test_nobody_says_what_was_asked_for(self) -> None:
+        shutil.rmtree(str(self.root / "sys/kernel/debug/regulator/vdd_cpu"))
+        rc, out = self.check()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("no CPU voltage was checked", out)
 
     def test_no_cpu_regulator_is_said(self) -> None:
         shutil.rmtree(str(self.root / "sys/class/regulator/regulator.9"))

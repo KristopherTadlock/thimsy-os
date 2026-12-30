@@ -8,8 +8,10 @@
 # Run it at the home, with nothing plugged in, once on a start without
 # i2c_rk3x.bus_hz=400000 and once on a start with it. It only reads. Each run reads
 # the RK817's supply registers (0xb1-0xde, 0xf1-0xf4) and three of the CPU
-# regulator's from the chips ROUNDS times, and also checks that one CPU voltage is
-# always the same byte in the chip: another byte is a voltage that was written wrong.
+# regulator's from the chips ROUNDS times. It also checks that the CPU's voltage in
+# its chip is the one cpufreq asked for (debugfs): another is one that was written
+# wrong. The regulator's "microvolts" alone cannot tell: its driver keeps no copy and
+# reads the chip each time.
 # The registers go to /storage/.bootlog/bus-SPEED.txt, and the second run compares:
 # a register that differs there was read, or written at the start, wrong.
 # Exit status: 0 nothing wrong found, 1 something is, 2 it could not run.
@@ -33,8 +35,22 @@ for d in "$R"/sys/class/regulator/*; do
 done
 
 mkdir -p "$DIR" || exit 2
+dbg=$R/sys/kernel/debug mounted=
+[ -d "$dbg/regulator" ] || { mount -t debugfs debugfs "$dbg" 2>/dev/null && mounted=1; }
 new=$DIR/bus-$hz.txt
 bad=0 errors=0 round=0 volts=" "
+# asked: ASKED is the lowest voltage the CPU regulator's users want, in uV; 0 when nobody says.
+asked() {
+	ASKED=0
+	for f in "$dbg"/regulator/*vdd_cpu/*/min_uV; do
+		n=
+		read -r n 2>/dev/null < "$f"
+		case $n in '' | *[!0-9]*) continue ;; esac
+		[ "$n" -le "$ASKED" ] || ASKED=$n
+	done
+}
+# cpu_right: the chip has what was asked for, or up to one step (12.5 mV) more.
+cpu_right() { [ "$u" -ge "$ASKED" ] && [ "$u" -lt $((ASKED + 13000)) ]; }
 get() { i2cget -f -y 0 "$1" "$2" b 2>/dev/null; }
 
 regs=
@@ -60,26 +76,37 @@ while [ $round -lt "$ROUNDS" ]; do
 		diff "$new" "$new.now" | grep '^[<>]'
 		bad=1
 	fi
-	# The CPU's voltage: the kernel's number, the chip's byte, the kernel's number again.
+	# The CPU's voltage. It may be changing just now, so a wrong one is looked at again:
+	# one that was written wrong stays until the next change.
 	if [ -n "$cpu" ]; then
-		u1= u2=
-		read -r u1 2>/dev/null < "$cpu"
-		v=$(get 0x40 0x00)
-		read -r u2 2>/dev/null < "$cpu"
-		if [ -n "$v" ] && [ -n "$u1" ] && [ "$u1" = "$u2" ]; then
-			case $volts in
-			*" $u1=$v "*) ;;
-			*" $u1="*) echo "CPU voltage $u1 uV is $v in the chip now, and was another byte before"; bad=1 ;;
-			*) volts="$volts$u1=$v " ;;
-			esac
-		fi
+		look=0
+		while [ $look -lt 5 ]; do
+			look=$((look + 1))
+			u=
+			asked
+			first=$ASKED
+			read -r u 2>/dev/null < "$cpu"
+			asked
+			case $u in '' | *[!0-9]*) u= ;; esac
+			[ -n "$u" ] && [ "$ASKED" -gt 0 ] || break
+			if [ "$ASKED" = "$first" ] && cpu_right; then
+				case $volts in *" $ASKED=$u "*) ;; *) volts="$volts$ASKED=$u " ;; esac
+				break
+			fi
+			if [ $look -eq 5 ]; then
+				echo "CPU voltage: $ASKED uV was asked for, the chip has $u uV"
+				bad=1
+			fi
+			sleep 0.02
+		done
 	fi
 	round=$((round + 1))
 done
 rm -f "$new.now"
+[ -z "$mounted" ] || umount "$dbg" 2>/dev/null
 
 echo "bus at $hz Hz: $ROUNDS rounds, $errors reads failed"
-echo "CPU voltages seen:$volts"
+echo "CPU voltages seen (asked=chip):$volts"
 [ "$volts" != " " ] || echo "no CPU voltage was checked"
 [ "$errors" -eq 0 ] || bad=1
 for old in "$DIR"/bus-*.txt; do
