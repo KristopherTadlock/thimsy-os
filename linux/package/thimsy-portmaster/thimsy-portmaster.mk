@@ -91,7 +91,7 @@ endef
 
 # Counted up when the image's copy of the same release changes: .thimsy-pin has
 # it, so a control folder with the old copy gets the new one.
-THIMSY_PORTMASTER_CHANGES = -thimsy3
+THIMSY_PORTMASTER_CHANGES = -thimsy4
 
 # What the image leaves out of the zip (see above); the find names are globs.
 THIMSY_PORTMASTER_LEAVE_OUT = \
@@ -183,6 +183,14 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 			echo "thimsy-portmaster: the image has no $$l, which a PortMaster runtime needs"; exit 1; }; \
 	done
 endef
+
+# Search by name in PortMaster's lists (CU-PM-SEARCH): port-search.py adds pugsearch.py to the unpacked
+# release's pylibs.zip and calls it from the lists. Before the build step, so that whatever is made of
+# pylibs.zip afterwards has it. THIMSY_PORTMASTER_CHANGES goes up when either file changes.
+define THIMSY_PORTMASTER_ADD_SEARCH
+	$(HOST_DIR)/bin/python3 -B -I $(THIMSY_PORTMASTER_PKGDIR)/port-search.py $(@D)/PortMaster/pylibs.zip
+endef
+THIMSY_PORTMASTER_PRE_BUILD_HOOKS += THIMSY_PORTMASTER_ADD_SEARCH
 
 # PortMaster's own app icon for Nano's Applications list
 # (mods/emulators/portmaster-gui.json's icon; CU-APP-ICONS).
