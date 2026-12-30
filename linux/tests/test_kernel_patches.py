@@ -58,6 +58,7 @@ class SeriesTest(unittest.TestCase):
                                  "0122-i2c-rk3x-a-bus-speed-from-the-command-line.patch",
                                  "0123-arm64-dts-rockchip-rgxx3-boot-slot-in-one-pass.patch",
                                  "0124-drm-panel-st7701-rg-arc-short-waits.patch",
+                                 "0125-drm-panel-st7701-rg-arc-short-switch-off-at-a-restart.patch",
                                  "0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch"])
 
     def test_uboot_series(self):

@@ -3308,11 +3308,13 @@ class TestSshStatic(unittest.TestCase):
                          sorted(["board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net]
                                 + ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]))
         # The programs run by hand need no init library, and are checked as scripts all the same.
-        self.assertEqual(check_rcs.TOOLS, ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"])
+        self.assertEqual(check_rcs.TOOLS, ["board/common/rootfs-overlay-dev/usr/bin/thimsy-bus-check",
+                                           "board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"])
         roles = check_rcs.scripts(LINUX)
-        self.assertEqual(roles["tool"], [LINUX / check_rcs.TOOLS[0]])
-        self.assertIn(LINUX / check_rcs.TOOLS[0], check_rcs.executables(LINUX, roles))
-        self.assertIn(LINUX / check_rcs.TOOLS[0], check_rcs.all_scripts(LINUX, roles))
+        self.assertEqual(roles["tool"], [LINUX / t for t in check_rcs.TOOLS])
+        for t in check_rcs.TOOLS:
+            self.assertIn(LINUX / t, check_rcs.executables(LINUX, roles))
+            self.assertIn(LINUX / t, check_rcs.all_scripts(LINUX, roles))
         self.assertIn("tcpsvd", check_rcs.FORBIDDEN_SYNC)
         self.assertIn("TCPSVD", check_rcs.FORBIDDEN_SYNC_VARS)
 

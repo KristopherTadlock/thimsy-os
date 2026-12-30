@@ -18,6 +18,8 @@ Subcommands:
          system, FIT)
   wrap   check a FIT made elsewhere and put the header in front of it
   check  read a boot.img (or a bare FIT) back and check it
+  words  add words to the kernel's command line of a finished boot.img, for a
+         test card: nothing is built again
 
 build, wrap and check make the same checks (verify_fit): the nodes, addresses
 and bootargs are the family's, the DTB parses, and the kernel unpacks whole
@@ -159,6 +161,7 @@ class Node:
     def __init__(self, name: str) -> None:
         self.name = name
         self.props: Dict[str, bytes] = {}
+        self.at: Dict[str, int] = {}     # where each value is in the blob
         self.children: Dict[str, "Node"] = {}
 
     def walk(self, path: str = ""):
@@ -227,6 +230,7 @@ def read_fdt(blob: bytes) -> Tuple[Node, int]:
             if not stack:
                 raise FitError("FDT: property outside a node")
             stack[-1].props[name_at(nameoff)] = blob[pos:pos + length]
+            stack[-1].at[name_at(nameoff)] = pos
             pos = (pos + length + 3) & ~3
         elif tok == 4:  # FDT_NOP
             continue
@@ -726,6 +730,51 @@ def check_boot_img(blob: bytes, family: str, zstd: str) -> Dict[str, Any]:
     return res
 
 
+def add_words(fit: bytes, words: List[str]) -> bytes:
+    """The FIT with WORDS at the end of its default configuration's bootargs. The kernel takes the
+    last of two words for one parameter, so a word that is there already is overruled."""
+    for w in words:
+        if not re.fullmatch(r"[!-~]+", w):
+            raise FitError("%r is not one word of a command line" % w)
+    root, total = read_fdt(fit)
+    confs = root.children.get("configurations")
+    conf = confs.children.get(confs.str("default") or "") if confs else None
+    if conf is None or not conf.str("bootargs"):
+        raise FitError("not a boot FIT: no bootargs")
+    if any("data-size" in n.props for _path, n in root.walk()):
+        raise FitError("a FIT with its data outside is not changed")
+    head = list(struct.unpack_from(">10I", fit))
+    pos = conf.at["bootargs"]
+    old = (len(conf.props["bootargs"]) + 3) & ~3
+    if head[3] < head[2] + head[9]:
+        raise FitError("the FIT's strings are not behind its nodes")
+    value = " ".join([conf.str("bootargs") or ""] + words).encode("ascii") + b"\0"
+    data = value + b"\0" * (-len(value) % 4)
+    more = len(data) - old
+    head[1] += more     # the whole, the strings' place, the nodes' size
+    head[3] += more
+    head[9] += more
+    return struct.pack(">10I", *head) + fit[40:pos - 8] + struct.pack(">I", len(value)) + \
+        fit[pos - 4:pos] + data + fit[pos + old:total]
+
+
+def cmd_words(args: argparse.Namespace) -> int:
+    with open(args.image, "rb") as f:
+        blob = f.read()
+    magic, sectors, first, start_len = parse_header(blob)
+    start = bytes(SECTOR) + blob[SECTOR:start_len] if start_len else b""
+    new = wrap(add_words(blob[first * SECTOR:(first + sectors) * SECTOR], args.word), magic, start)
+    res = check_boot_img(new, args.family, need_zstd())
+    if not res["ok"]:
+        for p in res["problems"]:
+            print("FAIL: %s" % p)
+        return 1
+    with open(args.output, "wb") as f:
+        f.write(new)
+    print("%s: %s" % (args.output, res["bootargs"]))
+    return 0
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     with open(args.image, "rb") as f:
         blob = f.read()
@@ -781,6 +830,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--json", action="store_true")
     p.add_argument("image")
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser("words", help="add words to a boot.img's kernel command line, for a test card")
+    p.add_argument("--family", required=True, choices=sorted(FAMILIES))
+    p.add_argument("image")
+    p.add_argument("output")
+    p.add_argument("word", nargs="+")
+    p.set_defaults(func=cmd_words)
 
     args = ap.parse_args(argv)
     try:
