@@ -125,14 +125,14 @@ it is there: only a development system has it) and `folders` (empty mount points
 | `joey64` | `usr/bin/joey64`, `usr/lib/joey64`, `usr/share/thimsy/joey64` | 128.5 |
 | `hakux` | `usr/bin/hakux`, `usr/lib/hakux`, `usr/share/thimsy/hakux` | 79.7 |
 | `browser` (cog) | `usr/bin/{cog,cogctl,bwrap,xdg-dbus-proxy,gst-*}`, `usr/lib/cog`, `usr/lib/libcogcore*`, `usr/lib/{libWPE*,libwpe*,wpe-webkit-2.0}`, `usr/libexec/{wpe-webkit-2.0,gstreamer-1.0,thimsy/cog-start}`, `usr/share/{wpe-webkit-2.0,gstreamer-1.0}`, `usr/lib/{libgst*,gstreamer-1.0,gio/modules}` | 63.0 |
-| `portmaster` | `usr/share/thimsy/portmaster`, `usr/lib/thimsy/portmaster`, Python (`usr/bin/python*`, `usr/lib/python3*`, `usr/lib/libpython3*`), its table entry's `libraries` | 44.0 |
+| `portmaster` | `usr/share/thimsy/portmaster`, `usr/lib/thimsy/portmaster`, Python (`usr/bin/python*`, `usr/lib/python3*`, `usr/lib/libpython3*`), its table entry's `libraries` | 44.0; about 17 more since CU-W40-D10-9 (its fonts and code unpacked), to be measured at the next build (PM-START-1) |
 | `ppsspp` | `usr/bin/ppsspp`, `usr/share/ppsspp` | 22.9 |
 | `flycast` | `usr/bin/flycast` | 6.4 |
 | `seedlessds` | `usr/bin/seedlessds`, `usr/share/seedlessds` but `prefs-version` | 2.4 |
 | `mupen64plus` | `usr/bin/mupen64plus`, `usr/lib/mupen64plus`, `usr/lib/libmupen64plus*` | 1.5 |
 | `yabasanshiro2` | `usr/bin/yabasanshiro2` | 1.2 |
 
-Together 565 MiB in 40 files, before hakuX, which adds one of about 80; the system without them, with the RK3566 card's modules, firmware and Bluetooth
+Together 565 MiB in 40 files (PortMaster's growth not in it), before hakuX, which adds one of about 80; the system without them, with the RK3566 card's modules, firmware and Bluetooth
 pack, is 273 MiB, 53 % of its 512. (The release tier of 2026-12-29, split by the script itself.) The build's own
 checks (3.2) say what a glob misses.
 

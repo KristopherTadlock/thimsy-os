@@ -195,8 +195,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] PortMaster, minor: `stat`, `timeout`, `split`, `find -delete` and `zip` are in the image since 2026-12-29 (CU-W40-D10-7), `taskset` is not. Individual ports may call other commands the image lacks; check when a port fails, its last lines are now in the log.
 - [ ] At the next PortMaster release: check that read-timeout.py's changes and unpack-code.py's layout still apply (the build stops otherwise), or drop those upstream has made itself: a caught read timeout in fetch(), force_load in load_info(), one log line for missing pictures.
 - [ ] CU-W40-D10-8 to -11 on the RG ARC-D: docs/linux/TEST-PLAN.md PM-START-1 to -4. Nothing of it was built or run on a device.
-- [ ] PortMaster, after its own update: the newer release's code writes through Thimsy's links to `gptokeyb`, `gptokeyb2`, `libinterpose` and 7-Zip at its next update, and fails (CU-W40-D10-10). Copy the tools instead of linking them, or offer the change upstream.
-- [ ] PortMaster, owner: before its menu it asks its server for a newer version, up to 40 seconds on a bad network. Ask later, or wait 3 seconds at most? (CU-W40-D10-11)
+- [ ] PortMaster, owner: before its menu it asks its server for a newer version, 40 seconds or more on a bad network (none without a network). Ask later, or wait 3 seconds at most? (CU-W40-D10-11)
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Start the DS game (Blimp Chicken DS). The intro text appears, then the title. It must not stay white.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: Press F, choose SeedlessDS Menu, then Touch pointer. The game goes on, an arrow appears on the DS's lower screen, with a hint for 5 seconds. The same again: it goes.
 - [ ] CU-SEEDLESS-PEN on the ARC-D: With the arrow on, tap the D-pad: small steps. Hold it: it gets faster and stops at the edges. B touches. The intro is skipped by a touch.
