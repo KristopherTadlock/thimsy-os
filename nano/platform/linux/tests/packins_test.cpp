@@ -93,6 +93,13 @@ void walk(const std::string& dir, const std::string& rel, std::map<std::string, 
     closedir(d);
 }
 
+void dropTemps(const std::string& dir) {
+    std::map<std::string, std::string> files;
+    walk(dir, "", &files);
+    for (const auto& f : files)
+        if (f.first.find(".tmp") != std::string::npos) unlink((dir + "/" + f.first).c_str());
+}
+
 std::string item(const std::string& rom, const std::string& media, const std::string& title) {
     std::string s = "{\"rom\": \"" + rom + "\", \"scraper\": \"pack-in\", \"when\": 0, \"box\": \"@GAMES@/ES-DE/downloaded_media/" +
                     media + "\", \"title\": \"" + title + "\", \"desc\": \"About " + title + "\", \"date\": \"1994\"}";
@@ -143,8 +150,11 @@ class PackInsTest : public ::testing::Test {
         o.marker = marker;
         o.lockPath = data + "/lock";
         o.room = [this](const std::string&) { return room; };
-        o.before = [this](const char*, const std::string&) {
+        o.before = [this](const char* step, const std::string& path) {
             if (cutAt >= 0 && cutAt-- == 0) throw PowerCut();
+            // An error of the drive: the file's temporary one is gone when it is to be renamed.
+            if (!failing.empty() && std::string(step) == "rename" && path.find(failing) != std::string::npos)
+                dropTemps(path.substr(0, path.find_last_of('/')));
         };
         return o;
     }
@@ -171,6 +181,7 @@ class PackInsTest : public ::testing::Test {
                       ini = config + "/scummvm/scummvm.ini", marker = data + "/pack-in-sky";
     uint64_t room = (uint64_t)10 << 30;
     int cutAt = -1;
+    std::string failing;   // a file whose path has this cannot be written
 };
 
 // A drive the first start has just filled: nothing is copied, every game gets its row once.
@@ -256,6 +267,67 @@ TEST_F(PackInsTest, NoRoomTriesAgainLater) {
     EXPECT_TRUE(there(drive + "/ROMs/gb/Big2Small.gb"));
 }
 
+// A kept library's game, with too little room for its pictures: it is listed without them, and they come,
+// and are listed, when there is room.
+TEST_F(PackInsTest, NoRoomForPicturesTriesAgainLater) {
+    put(drive + "/ROMs/gbc/Tobu Tobu Girl Deluxe.gbc", "tobu");
+    room = (uint64_t)256 << 20;
+    Work w = pk::bringGames(options());
+    ASSERT_EQ(1u, w.rows.size());
+    EXPECT_EQ("", w.rows[0].box);
+    pk::rowsListed(options());
+    EXPECT_NE(std::string::npos, record().find("art gbc/Tobu Tobu Girl Deluxe.gbc\n"));
+    EXPECT_TRUE(start().empty());   // still no room: its row is not given at every start
+    room = (uint64_t)10 << 30;
+    w = pk::bringGames(options());
+    ASSERT_EQ(4u, w.rows.size());
+    EXPECT_EQ(drive + "/ES-DE/downloaded_media/gbc/covers/Tobu Tobu Girl Deluxe.png", w.rows[1].box);
+    EXPECT_EQ("tobu shot", readFile(drive + "/ES-DE/downloaded_media/gbc/screenshots/Tobu Tobu Girl Deluxe.png"));
+    pk::rowsListed(options());
+    EXPECT_NE(std::string::npos, record().find("ok gbc/Tobu Tobu Girl Deluxe.gbc\n"));
+    EXPECT_TRUE(start().empty());
+}
+
+// One picture that fails takes neither the others nor, for a new game, the game with it.
+TEST_F(PackInsTest, FailedPictureTriesAgainLater) {
+    put(drive + "/ROMs/gbc/Tobu Tobu Girl Deluxe.gbc", "tobu");
+    failing = "/covers/";
+    EXPECT_EQ(4u, start().size());
+    EXPECT_EQ(tree(source, "ROMs/gb"), tree(drive, "ROMs/gb"));
+    EXPECT_TRUE(there(drive + "/ES-DE/downloaded_media/gbc/screenshots/Tobu Tobu Girl Deluxe.png"));
+    EXPECT_EQ(std::string::npos, record().find("\nok "));
+    EXPECT_TRUE(start().empty());
+    failing.clear();
+    EXPECT_EQ(4u, start().size());
+    EXPECT_EQ(tree(source, "ES-DE/downloaded_media"), tree(drive, "ES-DE/downloaded_media"));
+    EXPECT_TRUE(start().empty());
+    EXPECT_EQ(std::string::npos, record().find("\nart "));
+}
+
+// The player scraped the picture meanwhile, or deleted the game: nothing is copied over that.
+TEST_F(PackInsTest, OwedPicturesFollowThePlayer) {
+    failing = "/covers/";
+    EXPECT_EQ(4u, start().size());
+    failing.clear();
+    put(drive + "/ES-DE/downloaded_media/gb/covers/Big2Small.jpg", "a scraped cover");
+    ASSERT_EQ(0, unlink((drive + "/ROMs/psp/KleleAtoms/EBOOT.PBP").c_str()));
+    EXPECT_EQ(3u, start().size());
+    EXPECT_FALSE(there(drive + "/ES-DE/downloaded_media/gb/covers/Big2Small.png"));
+    EXPECT_FALSE(there(drive + "/ES-DE/downloaded_media/psp/covers/KleleAtoms.png"));
+    EXPECT_NE(std::string::npos, record().find("ok psp/KleleAtoms/EBOOT.PBP\n"));
+    EXPECT_TRUE(start().empty());
+}
+
+// A file of the game that fails keeps the game's own file back: a scan never lists half a game.
+TEST_F(PackInsTest, FailedGameFileHoldsTheGameBack) {
+    failing = "resources.pak";
+    EXPECT_EQ(3u, start().size());
+    EXPECT_FALSE(there(drive + "/ROMs/psp/KleleAtoms/EBOOT.PBP"));
+    failing.clear();
+    EXPECT_EQ((std::vector<std::string>{drive + "/ROMs/psp/KleleAtoms/EBOOT.PBP"}), start());
+    EXPECT_EQ(tree(source, "ROMs"), tree(drive, "ROMs"));
+}
+
 // The power goes at each step in turn: every file is whole or missing, and the next start ends the job.
 TEST_F(PackInsTest, PowerCutAtEveryStep) {
     // A game of its own files and one in a folder: each step syncs, which a busy disk takes its time for.
@@ -289,6 +361,45 @@ TEST_F(PackInsTest, PowerCutAtEveryStep) {
         if (!cut) break;
     }
     EXPECT_GT(cuts, 15);
+}
+
+// The same for a library that has the games and lacks their pictures.
+TEST_F(PackInsTest, PowerCutAtEveryStepOfTheKeptGamesPictures) {
+    int cuts = 0;
+    for (;; cuts++) {
+        ASSERT_LT(cuts, 200);
+        removeAll(drive);
+        makeDirs(drive + "/ES-DE");
+        for (const auto& f : tree(source, "ROMs")) put(drive + "/" + f.first, f.second);
+        cutAt = cuts;
+        bool cut = false;
+        try {
+            (void)start();
+        } catch (const PowerCut&) {
+            cut = true;
+        }
+        cutAt = -1;
+        (void)start();
+        EXPECT_EQ(tree(source, "ES-DE/downloaded_media"), tree(drive, "ES-DE/downloaded_media")) << cuts;
+        EXPECT_TRUE(start().empty()) << cuts;
+        if (!cut) break;
+    }
+    EXPECT_GT(cuts, 10);
+}
+
+// What a cut left of a copy fills the drive: it goes before the room is asked for, and so does the record's.
+TEST_F(PackInsTest, LeftoversGoWithoutRoom) {
+    put(drive + "/ROMs/gb/.Big2Small.gb.123-4.tmp", "half");
+    put(drive + "/ROMs/gb/.other.gb.123-4.tmp", "not ours");
+    put(drive + "/ES-DE/nano/pack-ins.txt", "new gb/Big2Small.gb\n");
+    put(drive + "/ES-DE/nano/.pack-ins.txt.123-5.tmp", "half");
+    room = (uint64_t)256 << 20;
+    EXPECT_TRUE(start().empty());
+    EXPECT_FALSE(there(drive + "/ROMs/gb/.Big2Small.gb.123-4.tmp"));
+    EXPECT_TRUE(there(drive + "/ROMs/gb/.other.gb.123-4.tmp"));
+    room = (uint64_t)10 << 30;
+    EXPECT_EQ(4u, start().size());
+    EXPECT_FALSE(there(drive + "/ES-DE/nano/.pack-ins.txt.123-5.tmp"));
 }
 
 // A game starts, so the home ends: the piece under way is dropped, and the next start goes on.
@@ -331,6 +442,34 @@ TEST_F(PackInsTest, NewSettingsPartitionGetsTheGame) {
     EXPECT_TRUE(android::nanoscummvm::iniComplete(readFile(ini)));
     EXPECT_EQ("Beneath a Steel Sky.scummvm", android::nanoscummvm::fileNames(games)[0]);
     EXPECT_FALSE(pk::listSky(options()));
+}
+
+// The lists' ES-DE folder is on another card (Move ES-DE to microSD): the game's files are on the drive all
+// the same, so ScummVM lists it, while no game is copied and no row given.
+TEST_F(PackInsTest, EsdeFolderOnAnotherCard) {
+    for (const auto& f : tree(source, "ROMs/scummvm")) put(drive + "/" + f.first, f.second);
+    const auto before = tree(drive, "");
+    const Work w = pk::bring(options(), dir.path() + "/storage/1234-ABCD/ES-DE", nullptr);
+    EXPECT_TRUE(w.rescan);
+    EXPECT_TRUE(w.rows.empty());
+    EXPECT_EQ(before, tree(drive, ""));
+    EXPECT_NE(std::string::npos, readFile(ini).find("path = " + drive + "/" + kSky + "\n"));
+}
+
+// The seam's whole work on the drive's own library: the games first, so the list has the one just copied.
+TEST_F(PackInsTest, BringDoesBoth) {
+    const std::string store = drive + "/ES-DE";
+    EXPECT_EQ(4u, pk::bring(options(), store, [] { return true; }).rows.size());
+    EXPECT_FALSE(there(ini));   // ScummVM runs
+    pk::Options o = options();
+    o.stop = [] { return true; };
+    (void)pk::bring(o, store, nullptr);
+    EXPECT_FALSE(there(ini));
+    EXPECT_TRUE(pk::bring(options(), store, [] { return false; }).rescan);
+    EXPECT_TRUE(there(ini));
+    o = options();
+    o.drive.clear();   // the drive is not in
+    EXPECT_TRUE(pk::bring(o, "/ES-DE", nullptr).rows.empty());
 }
 
 TEST_F(PackInsTest, KeepsWhatThePlayerHas) {

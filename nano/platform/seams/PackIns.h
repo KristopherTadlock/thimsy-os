@@ -24,7 +24,7 @@
 //     made (D60firstboot) and leaves a library it finds as it is. So here, for a kept library: each game this
 //     image brings and the drive never had is copied once, with its art. Then Beneath a Steel Sky goes into
 //     ScummVM's own list, once.
-//   The host (platform/host/PackIns.cpp): nothing.
+//   The host (platform/host/PackIns.cpp): nothing, but for a scenario that asks for a game.
 #pragma once
 
 #include <functional>
@@ -51,7 +51,7 @@ bool any();
 
 // Does it, for the ES-DE folder `storeDir`. Blocks for as long as copying takes (a hundred megabytes at
 // most), so it runs on a thread of its own, at low priority. `stop` is asked between two pieces of a file:
-// what is left is done at a later start, by the record kept beside the library.
+// what is left is done by a later call, by the record kept beside the library.
 Work bring(const std::string& storeDir, const std::function<bool()>& stop);
 
 // The rows bring() gave are in the lists and on the disk: they are not given again. Writes a file.

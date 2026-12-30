@@ -27,11 +27,14 @@
 // be new while the drive is kept (the owner's ARC-D, 2026-12-29), and a drive can go into another device.
 //   new   being copied: files are missing, and are not the player's deletions
 //   list  its files are there; pictures may be missing, and its row is owed to the lists
+//   art   its row is in the lists; pictures are still missing, for want of room or after an error. Each start
+//         tries them again, and with one that came it is "list" once more, so the lists learn of it
 //   ok    done. Whatever happens to its files after that is the player's: it never comes back
 // A game without a line:
 //   its file is on the drive      -> list: only pictures the drive lacks are copied
 //   something of it is            -> ok: the player deleted it (Nano's Delete Game leaves its license file)
 //   nothing of it is              -> new, when there is room; else no line, and a later start tries again
+// A "list" or "art" game whose file is gone was deleted by the player: ok.
 // A game deleted on a computer with every trace of it, before there was a record, so comes back once.
 //
 // Nothing on the drive is ever written over. Each file is written under a temporary name, synced and renamed,
@@ -68,9 +71,14 @@ struct Options {
     std::function<void(const char* step, const std::string& path)> before;   // the tests' power cut
 };
 
+// The seam's bring(). The games go only into the library on the drive itself (`storeDir` its ES-DE folder):
+// an ES-DE folder on another card is that card's own. ScummVM's list needs the drive alone. scummvmRuns: it
+// writes its settings when it ends, so its list is left alone then, until a later start.
+nanoseam::packins::Work bring(const Options& o, const std::string& storeDir, const std::function<bool()>& scummvmRuns);
+
 // Copies what the drive never had and gives the rows owed to the lists.
 nanoseam::packins::Work bringGames(const Options& o);
-// Every "list" of the record is "ok".
+// Every "list" of the record is "ok", or "art" while the drive lacks one of its pictures.
 void rowsListed(const Options& o);
 
 // Beneath a Steel Sky's folder on the drive.

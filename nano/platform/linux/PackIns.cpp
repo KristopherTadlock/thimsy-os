@@ -40,14 +40,13 @@ namespace {
 
 const char kScummvm[] = "org.scummvm.scummvm";
 
-nanolinux::packins::Options optionsFor(const std::string& storeDir) {
+// The drive is the boot card's games drive, which is where the first start would have put the games; "" while
+// it is not in.
+nanolinux::packins::Options options() {
     nanolinux::packins::Options o;
-    // The library on the boot card's games drive, which is where the first start would have put the games. A
-    // store the user moved to another card is that card's own.
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
-    const std::string drive = volumes ? nanolinux::bootGamesDrive(*volumes) : std::string();
-    if (drive.empty() || storeDir != drive + "/ES-DE") return o;
-    o.drive = drive;
+    if (volumes) o.drive = nanolinux::bootGamesDrive(*volumes);
+    if (o.drive.empty()) return o;
     o.lockPath = android::nanora::kRaConfigLock;
     if (scummvmListsGames(kScummvm) && !scummvmGone(kScummvm)) {
         o.scummvmIni = scummvmIniPath(kScummvm);
@@ -63,20 +62,17 @@ bool any() { return true; }
 
 Work bring(const std::string& storeDir, const std::function<bool()>& stop) {
     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 15);
-    nanolinux::packins::Options o = optionsFor(storeDir);
-    if (o.drive.empty()) return Work();
+    nanolinux::packins::Options o = options();
     o.stop = stop;
-    Work work = nanolinux::packins::bringGames(o);
-    // Its settings are ScummVM's while it runs, parked behind the home too: a later start adds the game then.
-    nanoplat::Launcher* launcher = nanoplat::get().launcher.get();
-    if (!(stop && stop()) && !(launcher && launcher->runningEmulators().count(kScummvm)))
-        work.rescan = nanolinux::packins::listSky(o) || work.rescan;
-    return work;
+    return nanolinux::packins::bring(o, storeDir, [] {   // parked behind the home it runs too
+        nanoplat::Launcher* launcher = nanoplat::get().launcher.get();
+        return launcher && launcher->runningEmulators().count(kScummvm) != 0;
+    });
 }
 
 void rowsListed(const std::string& storeDir) {
-    const nanolinux::packins::Options o = optionsFor(storeDir);
-    if (!o.drive.empty()) nanolinux::packins::rowsListed(o);
+    const nanolinux::packins::Options o = options();
+    if (!o.drive.empty() && storeDir == o.drive + "/ES-DE") nanolinux::packins::rowsListed(o);
 }
 
 }  // namespace packins

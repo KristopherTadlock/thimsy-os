@@ -231,10 +231,19 @@ bool readRecord(const Options& o, Record* out) {
         at = end + 1;
         const size_t sp = line.find(' ');
         const std::string state = line.substr(0, sp);
-        if (sp != std::string::npos && (state == "new" || state == "list" || state == "ok"))
+        if (sp != std::string::npos && (state == "new" || state == "list" || state == "art" || state == "ok"))
             (*out)[line.substr(sp + 1)] = state;
     }
     return true;
+}
+
+// The temporary files a cut or a stop left of an earlier writing of name (atomicfile::openTemp's names).
+void dropLeftovers(const std::string& dir, const std::string& name) {
+    const std::string head = "." + name + ".";
+    for (const std::string& n : namesIn(dir))
+        if (n.size() > head.size() + 4 && n.compare(0, head.size(), head) == 0 &&
+            n.compare(n.size() - 4, 4, ".tmp") == 0)
+            unlink((dir + "/" + n).c_str());
 }
 
 bool writeRecord(const Options& o, const Record& record) {
@@ -242,6 +251,7 @@ bool writeRecord(const Options& o, const Record& record) {
     for (const auto& r : record) all += r.second + " " + r.first + "\n";
     if (o.before) o.before("record", recordPath(o));
     const std::string dir = parentOf(recordPath(o));
+    dropLeftovers(dir, nameOf(recordPath(o)));
     if ((mkdir(dir.c_str(), 0775) != 0 && errno != EEXIST) ||
         !android::atomicfile::writeFile(recordPath(o), all, 0644, android::atomicfile::Sync::Folder)) {
         ALOGW("%s cannot be written: %s", recordPath(o).c_str(), strerror(errno));
@@ -260,16 +270,7 @@ bool makeParents(const std::string& drive, const std::string& rel) {
     return true;
 }
 
-// The temporary files a cut or a stop left of an earlier copy of name (atomicfile::openTemp's names).
-void dropLeftovers(const std::string& dir, const std::string& name) {
-    const std::string head = "." + name + ".";
-    for (const std::string& n : namesIn(dir))
-        if (n.size() > head.size() + 4 && n.compare(0, head.size(), head) == 0 &&
-            n.compare(n.size() - 4, 4, ".tmp") == 0)
-            unlink((dir + "/" + n).c_str());
-}
-
-Copied copyOne(const Options& o, const std::string& rel, bool again) {
+Copied copyOne(const Options& o, const std::string& rel) {
     const std::string to = o.drive + "/" + rel;
     if (there(to)) return Copied::Yes;
     auto failed = [&](const char* what) {
@@ -277,7 +278,6 @@ Copied copyOne(const Options& o, const std::string& rel, bool again) {
         return Copied::Failed;
     };
     if (!makeParents(o.drive, rel)) return failed("its folder cannot be made");
-    if (again) dropLeftovers(parentOf(to), nameOf(to));
     const int in = open((o.source + "/" + rel).c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
     if (in < 0) return failed("the image's copy cannot be read");
     std::string tmp;
@@ -364,14 +364,23 @@ Work bringGames(const Options& o) {
     if (!readRecord(o, &record)) return work;
     const Record had = record;
 
-    // What each game the record has no line for is to this library.
+    // What a cut left of a copy under way, before the room is asked for: it may be what fills the drive.
+    for (const Game& g : games) {
+        const auto r = had.find(g.file);
+        if (r == had.end() || r->second == "ok") continue;
+        const Place p = placeOf(g);
+        for (const auto& files : {mediaFiles(o.source, p), romFiles(o.source, p)})
+            for (const std::string& rel : files) dropLeftovers(o.drive + "/" + parentOf(rel), nameOf(rel));
+    }
+
+    // What each game that is not done is to this library.
     std::map<std::string, std::vector<std::string>> copies;   // file -> what is missing
     uint64_t room = roomOn(o), noRoomFor = 0;
     auto fits = [&](const Game& g, bool all) {
         std::vector<std::string> files = missing(o, g, all);
         uint64_t size = 0;
         for (const std::string& rel : files) size += sizeOf(o.source + "/" + rel);
-        if (size + o.reserve > room) return false;
+        if (size != 0 && size + o.reserve > room) return false;
         room -= size;
         copies[g.file] = std::move(files);
         return true;
@@ -380,13 +389,13 @@ Work bringGames(const Options& o) {
         const auto r = record.find(g.file);
         const std::string state = r == record.end() ? std::string() : r->second;
         if (state == "ok") continue;
-        if (state == "list") {
-            (void)fits(g, false);   // a cut or a stop came before its last picture
-        } else if (state == "new") {
+        if (state == "new") {
             if (!fits(g, true)) noRoomFor++;
         } else if (there(g.row.rom)) {
-            (void)fits(g, false);   // without room for its pictures it is listed without them
-            record[g.file] = "list";
+            if (!fits(g, false)) noRoomFor++;   // it is listed without its pictures, which come later
+            if (state.empty()) record[g.file] = "list";
+        } else if (!state.empty()) {   // "list" or "art": it was whole, so the player deleted it since
+            record[g.file] = "ok";
         } else if (!romFiles(o.drive, placeOf(g)).empty() || !mediaFiles(o.drive, placeOf(g)).empty()) {
             record[g.file] = "ok";
             ALOGI("%s was here and was deleted: it stays away", g.file.c_str());
@@ -396,7 +405,7 @@ Work bringGames(const Options& o) {
             noRoomFor++;
         }
     }
-    if (noRoomFor != 0) ALOGW("no room on %s for %d pack-in games", o.drive.c_str(), (int)noRoomFor);
+    if (noRoomFor != 0) ALOGW("no room on %s for %d pack-in games or their pictures", o.drive.c_str(), (int)noRoomFor);
     // Before the first file: a cut then finds "new" and goes on, instead of taking half a game for a deleted one.
     if (record != had && !writeRecord(o, record)) return work;
 
@@ -404,19 +413,22 @@ Work bringGames(const Options& o) {
     for (const Game& g : games) {
         const auto files = copies.find(g.file);
         if (files == copies.end() || stopped) continue;
-        const auto was = had.find(g.file);
-        const bool again = was != had.end() && was->second == "new";
-        bool whole = true;
+        const std::string state = record[g.file];
+        bool playable = true, changed = files->second.empty();   // empty: the player gave it its last picture
         for (const std::string& rel : files->second) {
-            const Copied c = copyOne(o, rel, again);
-            whole = whole && c == Copied::Yes;
+            const Copied c = copyOne(o, rel);
+            changed = changed || c == Copied::Yes;
             stopped = c == Copied::Stopped;
-            if (stopped) break;
+            // Its own file comes last, and only after all the game needs. A picture may fail: it comes later.
+            playable = !stopped && (c == Copied::Yes || rel.compare(0, 5, "ROMs/") != 0);
+            if (!playable) break;
         }
-        if (!whole || record[g.file] != "new") continue;
-        record[g.file] = "list";
-        work.rescan = true;
-        ALOGI("%s: the drive never had it, and has it now", g.file.c_str());
+        if (state == "new" ? !playable : state != "art" || !changed) continue;
+        record[g.file] = "list";   // an "art" one again, for the pictures it has now
+        if (state == "new") {
+            work.rescan = true;
+            ALOGI("%s: the drive never had it, and has it now", g.file.c_str());
+        }
         if (!writeRecord(o, record)) break;
     }
     for (const Game& g : games) {
@@ -434,13 +446,25 @@ Work bringGames(const Options& o) {
 void rowsListed(const Options& o) {
     Record record;
     if (!readRecord(o, &record)) return;
+    std::map<std::string, Game> games;
+    for (Game& g : gamesOf(o)) games.emplace(g.file, g);
     bool changed = false;
     for (auto& r : record) {
         if (r.second != "list") continue;
-        r.second = "ok";
+        const auto g = games.find(r.first);
+        const bool owed = g != games.end() && there(g->second.row.rom) && !missing(o, g->second, false).empty();
+        r.second = owed ? "art" : "ok";   // no room for a picture, or it failed: a later start tries again
         changed = true;
     }
     if (changed) (void)writeRecord(o, record);
+}
+
+Work bring(const Options& o, const std::string& storeDir, const std::function<bool()>& scummvmRuns) {
+    Work work;
+    if (o.drive.empty()) return work;
+    if (storeDir == o.drive + "/ES-DE") work = bringGames(o);
+    if (!stopping(o) && !(scummvmRuns && scummvmRuns())) work.rescan = listSky(o) || work.rescan;
+    return work;
 }
 
 // ---- ScummVM ----
