@@ -107,10 +107,21 @@ class MesaVersionTest(unittest.TestCase):
         # gpl/patches is a global patch folder: a mesa3d folder there would be applied as well.
         self.assertFalse((LINUX / "gpl" / "patches" / "mesa3d").exists())
 
+    def test_the_compiler_fixes_parallel_rdp_needs(self) -> None:
+        """Without either one the Mali-G52 stops at an invalid instruction and Joey64 shows garbage (CU-GPU-LINUX-8)."""
+        fixes = {"0004-": ("bi_schedule.c", "two writes in the last tuple"),
+                 "0005-": ("bi_opt_copy_prop.c", "swizzle pairs")}
+        for start, (source, subject) in fixes.items():
+            found = list((self.PKG / MESA).glob(start + "*.patch"))
+            self.assertEqual(len(found), 1, start)
+            text = read(found[0])
+            self.assertIn(subject, text.split("\ndiff --git", 1)[0])
+            self.assertIn(source, text.split("\ndiff --git", 1)[1])
+
     def test_the_option_the_recipe_always_passes(self) -> None:
         # Buildroot's recipe gives Mesa -Dgallium-vc4-neon, which only its own patch defines.
         patches = sorted((self.PKG / MESA).glob("*.patch"))
-        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003"])
+        self.assertEqual([p.name[:4] for p in patches], ["0001", "0002", "0003", "0004", "0005"])
         self.assertIn("+  'gallium-vc4-neon',", read(patches[0]))
 
     def test_wayland_protocols_new_enough_for_mesa(self) -> None:
