@@ -1,0 +1,52 @@
+# CU-LOOK-8: the ES-DE look never loads the XMB wave: not for the search, the Quick Menu, a settings list, System
+# Language or the Wi-Fi wizard. sys.gammaos.nano.wave is written at each load (NanoMenuPS3Bg.cpp).
+{"boot": {"props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1", "persist.sys.locale": "en-US"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
+{"press": "SELECT", "note": "the search"}
+{"wait_ms": 1000}
+{"press": "SELECT", "note": "closed"}
+{"wait_ms": 1000}
+{"press": "MODE", "note": "the Quick Menu"}
+{"wait_ms": 1000}
+{"press": "MODE", "note": "closed"}
+{"wait_ms": 1000}
+{"press": "START", "note": "the ES-DE menu, on its first row"}
+{"wait_ms": 500}
+{"press": "DPAD_UP", "note": "wraps to Thimsy Settings, the last row"}
+{"wait_ms": 300}
+{"press": "A", "note": "the root menu, on Game"}
+{"wait_ms": 500}
+{"press": "DPAD_UP"}
+{"wait_ms": 300}
+{"press": "DPAD_UP"}
+{"wait_ms": 300}
+{"press": "DPAD_UP"}
+{"wait_ms": 300}
+{"press": "DPAD_UP", "note": "past Video, Music and Photo: Settings"}
+{"wait_ms": 300}
+{"press": "A", "note": "into it, on User Guide"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "past System Update, Game, Video and Music Settings: System Settings"}
+{"wait_ms": 300}
+{"press": "A", "note": "on System Name"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "System Language"}
+{"wait_ms": 300}
+{"press": "A", "note": "the list, on the language in use"}
+{"wait_ms": 1500}
+{"press": "A"}
+{"expect": {"event": {"ev": "sys", "call": "language en-US"}}, "within_ms": 10000, "note": "the list was open"}
+{"wait_ms": 500}
+{"set_prop": {"sys.gammaos.nano.nav": "wizard"}, "note": "the Wi-Fi wizard"}
+{"expect_prop": {"key": "sys.gammaos.nano.nav", "equals": ""}, "within_ms": 10000}
+{"wait_ms": 1500}
+{"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.wave"}, "note": "not loaded for any of them"}

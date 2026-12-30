@@ -372,7 +372,8 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
   NanoMenuRender.cpp: when mMpActive && mMpVis==0 the scrim branch composites the wave to
   the screen (compositeToScreen=mpWavesVis), bringing Waves in line with Canyon/Globe so
   the default visualizer is the morph over the app. Normal overlay (no player) is
-  unchanged (wave stays offscreen, app shows scrimmed).
+  unchanged (wave stays offscreen, app shows scrimmed). Since CU-LOOK-8 this is so in the XMB
+  look; in the others the player opens on the dimmed app, until XMB Waves is picked.
 
 ## Metadata, file order, scan robustness (2026-06-15)
 
@@ -412,6 +413,9 @@ mMpActive branches BEFORE the mPs3TzActive checks in each handler. mpFmtTime HH:
   screen, even when the home wallpaper is a non-wave effect. The home render path now
   composites ps3bg to the screen when mMpActive && mMpVis==0 (NanoMenuRender.cpp), so a
   Plasma/Fire/etc. home wallpaper no longer replaces the wave morph in the player.
+- Only in the XMB look (CU-LOOK-8, mpWavesShown): in ES-DE, Minima and the DSi look the player
+  opens on the look's own background, and the wave is loaded once Square has come round to
+  XMB Waves (mMpWavesChosen).
 - Square cycles MORE visualizers: XMB Waves, Canyon, Globe, then the full-screen
   procedural wallpaper effects (Plasma, Fire, Aurora, Ripple, Checkerboard, Spiral, the
   XMB ribbon). mMpVis 0..2 are the dedicated visualizers; mMpVis 3.. map to kMpExtraVis[]
