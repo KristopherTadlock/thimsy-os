@@ -6495,6 +6495,7 @@ void NanoMenu::buildCatItemVisibilityList(const std::string& catId, Ps3Level& ou
             for (int i = 0; i < n; i++) {
                 const Ps3DataItem& d = items[i];
                 if (!d.name) continue;
+                if (!ps3DataRowAvailable(d.name)) continue;   // no row here, nothing to hide (CU-DEBUG-PASSWORD-6)
                 const std::string id  = path + d.name;
                 Ps3Item it;
                 it.label = labelPfx + ps3RowName(d.name);

@@ -34,8 +34,9 @@ namespace {
 
 constexpr const char kCredentialKey[] = "sys.thimsy.ssh.credential";
 constexpr const char kNanoDir[] = "/run/thimsy/nano";
-// The session reads at most 256 bytes: the text and its newline.
-constexpr size_t kMaxPassword = 255;
+// dropbear refuses every login with a longer one (DROPBEAR_MAX_PASSWORD_LEN, its src/sysoptions.h, in
+// 2026.94 as Buildroot 2026.08.2 has it); thimsy-ssh-passwd has the same limit. In bytes.
+constexpr size_t kMaxPassword = 100;
 // thimsy-ssh-passwd hashes, syncs and puts the hash into a running SSH (D50ssh password, which
 // may wait for a D50ssh start's host key): generous, on a worker thread.
 constexpr int kSetTimeoutMs = 30000;
@@ -85,8 +86,8 @@ bool passwordSet() {
 
 SetResult setPassword(const std::string& text) {
     // One line, as thimsy-ssh-passwd --stdin reads it (a CR would be cut off at its end).
-    if (text.empty() || text.size() > kMaxPassword || text.find_first_of(std::string("\n\r\0", 3)) != std::string::npos)
-        return SetResult::Failed;
+    if (text.empty() || text.find_first_of(std::string("\n\r\0", 3)) != std::string::npos) return SetResult::Failed;
+    if (text.size() > kMaxPassword) return SetResult::TooLong;
     std::string nonce;
     if (!freshNonce(&nonce)) {
         ALOGW("debug: no random nonce; the password was not set");

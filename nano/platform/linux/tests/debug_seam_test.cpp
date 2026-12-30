@@ -174,10 +174,10 @@ TEST_F(LinuxDebugSeam, ABadPasswordIsRefusedWithoutAsking) {
     EXPECT_TRUE(nanoseam::debug::setPassword("two\nlines") == SetResult::Failed);
     EXPECT_TRUE(nanoseam::debug::setPassword("carriage\r") == SetResult::Failed);
     EXPECT_TRUE(nanoseam::debug::setPassword(std::string("nul\0x", 5)) == SetResult::Failed);
-    EXPECT_TRUE(nanoseam::debug::setPassword(std::string(256, 'x')) == SetResult::Failed);
+    EXPECT_TRUE(nanoseam::debug::setPassword(std::string(101, 'x')) == SetResult::TooLong);   // dropbear's limit
     EXPECT_TRUE(written.empty());
     EXPECT_TRUE(entries(run).empty());
-    EXPECT_TRUE(nanoseam::debug::setPassword(std::string(255, 'x')) == SetResult::Ok);
+    EXPECT_TRUE(nanoseam::debug::setPassword(std::string(100, 'x')) == SetResult::Ok);
 }
 
 TEST_F(LinuxDebugSeam, HelpTextIsSshs) {

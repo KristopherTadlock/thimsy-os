@@ -25,7 +25,8 @@
 //   confirm otherwise: Android's Nano asks none either.
 // - The Debugging Password row (Linux; CU-DEBUG-PASSWORD): the same keyboard and worker set another
 //   password with no write held. Whoever holds the device may: the old one is not asked for.
-// - A refusal says why (nanoseam::debug::SetResult): the published default password, or a failure.
+// - A refusal says why (nanoseam::debug::SetResult): the published default password, one too
+//   long for SSH, or a failure (noticeFor).
 // - A copy over MTP stops when USB Debugging changes: the port's functions change (adb beside MTP
 //   on Android, NCM beside MTP on Linux), so the computer sees the device leave and come back.
 //   Nano says so first when files are moving (nanoplat::Power::fileTransferActive).
@@ -74,6 +75,7 @@ class Gate {
         Applied,        // the password is set and the held write ran
         Changed,        // the password asked for with ask() is set
         Public,         // refused, whichever asked: the published default password; nothing written
+        TooLong,        // refused, whichever asked: longer than SSH takes; nothing written
         Failed,         // not set: the held write is dropped, the switch stays off
         ChangeFailed,   // not set, asked for with ask()
     };
@@ -112,14 +114,17 @@ class Gate {
         spawn([this, password = std::string(password), set = std::move(set), done = std::move(done)]() mutable {
             const SetResult r = set ? set(password) : SetResult::Failed;
             for (char& c : password) c = '\0';
-            state_.store(r == SetResult::Ok ? kOk : r == SetResult::Public ? kPublic : kFailed);
+            state_.store(r == SetResult::Ok        ? kOk
+                         : r == SetResult::Public  ? kPublic
+                         : r == SetResult::TooLong ? kTooLong
+                                                   : kFailed);
             if (done) done();
         });
         return true;
     }
 
     // Each frame: one atomic load while nothing runs. Applied: the held write ran (the gate lets
-    // it through, as a replay). Public, Failed: the password was not set, and the write is dropped.
+    // it through, as a replay). Public, TooLong, Failed: the password was not set, and the write is dropped.
     Tick tick() {
         const int s = state_.load();
         if (s == kIdle) return Tick::Idle;
@@ -130,6 +135,7 @@ class Gate {
         const bool change = changing_;
         changing_ = false;
         if (s == kPublic) return Tick::Public;
+        if (s == kTooLong) return Tick::TooLong;
         if (s == kFailed) return change ? Tick::ChangeFailed : Tick::Failed;
         if (change) return Tick::Changed;
         replaying_ = true;
@@ -142,12 +148,45 @@ class Gate {
     bool running() const { return state_.load() == kRunning; }
 
  private:
-    static constexpr int kIdle = 0, kRunning = 1, kOk = 2, kFailed = 3, kPublic = 4;
+    static constexpr int kIdle = 0, kRunning = 1, kOk = 2, kFailed = 3, kPublic = 4, kTooLong = 5;
     std::atomic<int> state_{kIdle};   // written by the worker once, read by the menu thread
     std::function<void()> held_;      // the menu thread's only, as the two below
     bool changing_ = false;           // ask()'s password, with no write held
     bool replaying_ = false;
 };
+
+// What the menu says and does for a tick (NanoMenu::debugGateTick). The texts are ps3xmb/i18n keys.
+struct Notice {
+    const char* title = "";   // empty: nothing to say
+    const char* text = "";
+    int frames = 0;
+    // Debugging Password's value is read again. After a failure too: the password may be stored although
+    // SSH did not take it (thimsy-ssh-passwd's apply).
+    bool refresh = false;
+};
+// PASSWORDOWN: kPasswordKey now. A dev image takes its published default by dropping the user's own
+// password, so a password that was "set" can leave none: the notice then says what the row does.
+inline Notice noticeFor(Gate::Tick t, bool passwordOwn) {
+    switch (t) {
+        case Gate::Tick::Idle:
+        case Gate::Tick::Running:
+            break;
+        case Gate::Tick::Applied:
+            return {"", "", 0, true};
+        case Gate::Tick::Changed:
+            if (!passwordOwn) return {"Debugging Password", "Not Set", 240, true};
+            return {"The password was set", "", 240, true};
+        case Gate::Tick::Public:
+            return {"Choose another password", "Everybody knows this one: it is the public default.", 360, true};
+        case Gate::Tick::TooLong:
+            return {"Choose another password", "The password is too long.", 360, true};
+        case Gate::Tick::Failed:
+            return {"The password was not set; debugging stays off", "", 240, true};
+        case Gate::Tick::ChangeFailed:
+            return {"The password was not set", "", 240, true};
+    }
+    return {};
+}
 
 }  // namespace nanodebug
 }  // namespace android

@@ -1068,31 +1068,16 @@ void NanoMenu::debugPasswordAsk() {
 
 void NanoMenu::debugGateTick() {
     const nanodebug::Gate::Tick t = mDebugGate.tick();
-    switch (t) {
-        case nanodebug::Gate::Tick::Changed:
-            showXmbMessage(trDyn("The password was set"), std::string(), 240);
-            [[fallthrough]];
-        case nanodebug::Gate::Tick::Applied:
-            // Debugging Password's value, in whichever menu shows it.
-            mPs3BindCache.erase("Debugging Password");
-            refreshBoundValuesInStack();
-            if (mMenuState == MENU_SETTINGS) startSettingsValueRefresh();
-            mDisplayDirty = true;
-            break;
-        case nanodebug::Gate::Tick::Public:
-            showXmbMessage(trDyn("Choose another password"),
-                           trDyn("Everybody knows this one: it is the public default."), 360);
-            break;
-        case nanodebug::Gate::Tick::ChangeFailed:
-            showXmbMessage(trDyn("The password was not set"), std::string(), 240);
-            break;
-        case nanodebug::Gate::Tick::Failed:
-            showXmbMessage(trDyn("The password was not set; debugging stays off"), std::string(), 240);
-            break;
-        case nanodebug::Gate::Tick::Idle:
-        case nanodebug::Gate::Tick::Running:
-            break;
+    if (t == nanodebug::Gate::Tick::Idle || t == nanodebug::Gate::Tick::Running) return;
+    const nanodebug::Notice n =
+            nanodebug::noticeFor(t, readSettingValue(SettingSource::kProp, nanodebug::kPasswordKey, "0") == "1");
+    if (n.refresh) {   // Debugging Password's value, in whichever menu shows it
+        mPs3BindCache.erase("Debugging Password");
+        refreshBoundValuesInStack();
+        if (mMenuState == MENU_SETTINGS) startSettingsValueRefresh();
+        mDisplayDirty = true;
     }
+    if (*n.title) showXmbMessage(trDyn(n.title), *n.text ? trDyn(n.text) : "", n.frames);
 }
 
 void NanoMenu::debugTransferNotice(const std::string& key, const std::string& oldVal,

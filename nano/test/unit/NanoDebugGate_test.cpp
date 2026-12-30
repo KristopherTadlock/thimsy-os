@@ -134,6 +134,48 @@ TEST(DebugGate, ThePublicPasswordIsRefusedByName) {
     EXPECT_TRUE(g.tick() == Gate::Tick::Public);
 }
 
+// One SSH would refuse at every login: said by its reason, from a switch and from the row.
+TEST(DebugGate, ATooLongPasswordIsRefusedByName) {
+    Gate g;
+    Jobs jobs;
+    int writes = 0;
+    const auto tooLong = [](const std::string&) { return SetResult::TooLong; };
+    ASSERT_TRUE(g.commit(kUsbKey, "1", false, [&writes] { ++writes; }) == Gate::Commit::AskPassword);
+    ASSERT_TRUE(g.submit("pw", jobs.spawn(), tooLong));
+    jobs.runAll();
+    EXPECT_TRUE(g.tick() == Gate::Tick::TooLong);
+    EXPECT_EQ(writes, 0);
+    ASSERT_TRUE(g.ask());
+    ASSERT_TRUE(g.submit("pw", jobs.spawn(), tooLong));
+    jobs.runAll();
+    EXPECT_TRUE(g.tick() == Gate::Tick::TooLong);
+}
+
+// What the menu says for each end, and that the row's value is read again after every one.
+TEST(DebugGate, EveryEndHasItsNotice) {
+    using T = Gate::Tick;
+    const auto title = [](T t, bool own = true) { return std::string(noticeFor(t, own).title); };
+    const auto text = [](T t, bool own = true) { return std::string(noticeFor(t, own).text); };
+    for (T t : {T::Idle, T::Running}) {
+        EXPECT_EQ(title(t), "");
+        EXPECT_FALSE(noticeFor(t, true).refresh);
+    }
+    for (T t : {T::Applied, T::Changed, T::Public, T::TooLong, T::Failed, T::ChangeFailed}) {
+        EXPECT_TRUE(noticeFor(t, true).refresh);
+        EXPECT_TRUE(noticeFor(t, false).refresh);
+    }
+    EXPECT_EQ(title(T::Applied), "");   // the switch itself shows it
+    EXPECT_EQ(title(T::Changed), "The password was set");
+    EXPECT_EQ(title(T::Changed, false), "Debugging Password");   // a dev image's own default
+    EXPECT_EQ(text(T::Changed, false), "Not Set");
+    EXPECT_EQ(title(T::Public), "Choose another password");
+    EXPECT_EQ(text(T::Public), "Everybody knows this one: it is the public default.");
+    EXPECT_EQ(title(T::TooLong), "Choose another password");
+    EXPECT_EQ(text(T::TooLong), "The password is too long.");
+    EXPECT_EQ(title(T::Failed), "The password was not set; debugging stays off");
+    EXPECT_EQ(title(T::ChangeFailed), "The password was not set");
+}
+
 // Developer Options > Debugging Password: a password of its own, whatever is set already.
 TEST(DebugGate, TheRowSetsAPasswordAndWritesNothing) {
     Gate g;

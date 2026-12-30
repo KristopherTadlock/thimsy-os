@@ -25,7 +25,7 @@
 //     Nano's own folder, then debug:set-password:<nonce>, waited on. Only the hash is kept; the
 //     text never reaches the store or a command line. Blocks: a worker thread only.
 //     SetResult says why it was refused; Public is the published default password, which a
-//     release image never takes.
+//     release image never takes, and TooLong one SSH would refuse at every login.
 //   - helpText() is the row's own description where it differs from Android's adb text, else
 //     nullptr.
 #pragma once
@@ -38,6 +38,7 @@ namespace debug {
 enum class SetResult {
     Ok,
     Public,   // the published default password, which everybody knows; nothing changed
+    TooLong,  // longer than SSH takes; nothing changed
     Failed,   // not set, for any other reason (the log says which)
 };
 
