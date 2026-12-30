@@ -10,9 +10,11 @@ use std::fs::{File, OpenOptions, Permissions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, chown};
 
+use crate::bytes;
+use crate::bytes::{find, find_from};
 use crate::files::{Sync, write_file};
 use crate::http_address::{repair, without_login};
-use crate::scan::{self, find, find_any, find_from, lines, until};
+use crate::scan::{self, find_any, lines, until};
 
 /// A list this old is fetched again.
 const MOST_AGE_SECONDS: i64 = 24 * 60 * 60;
@@ -81,7 +83,7 @@ crate::wire_struct!(Rules {
 });
 
 pub fn trimmed(text: &[u8]) -> &[u8] {
-    scan::trim(text, BLANK)
+    bytes::trim(text, BLANK)
 }
 
 /// `text` in at most `most` bytes: a longer one's beginning, and "...".
@@ -191,7 +193,7 @@ pub fn lead(name: &[u8], characters: usize) -> Vec<u8> {
     };
     [
         &[first.to_ascii_uppercase()][..],
-        scan::trim_end(rest, b" "),
+        bytes::trim_end(rest, b" "),
     ]
     .concat()
 }
@@ -415,7 +417,7 @@ fn read_small(path: &[u8]) -> Vec<u8> {
 
 /// The address that the saved list came from.
 pub fn read_marker(path: &[u8]) -> Vec<u8> {
-    scan::trim_end(&read_small(path), BLANK).to_vec()
+    bytes::trim_end(&read_small(path), BLANK).to_vec()
 }
 
 /// One that could not be written only means another download.

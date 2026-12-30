@@ -7,8 +7,10 @@
 use std::fs::File;
 use std::io::Read;
 
+use crate::bytes;
+use crate::bytes::{find, find_from};
 use crate::http_address::{repair, scheme_length};
-use crate::scan::{self, find, find_any, find_from, lines, until};
+use crate::scan::{self, find_any, lines, until};
 
 // ---- addresses ----
 
@@ -67,7 +69,7 @@ pub fn ending(url: &[u8]) -> Vec<u8> {
 
 /// The lines without the blanks around them, and without the NULs that some servers pad a list with.
 fn text_lines(text: &[u8]) -> impl Iterator<Item = &[u8]> {
-    lines(text).map(|line| scan::trim_end(scan::trim_start(line, b" \t\r"), b" \t\r\0"))
+    lines(text).map(|line| bytes::trim_end(scan::trim_start(line, b" \t\r"), b" \t\r\0"))
 }
 
 /// A list's text behind a byte order mark (a Windows editor's) and blank lines.

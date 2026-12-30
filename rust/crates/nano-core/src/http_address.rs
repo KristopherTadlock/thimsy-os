@@ -4,7 +4,8 @@
 //! A stream's address as people and programs write it into a list, made one that can be asked (nano/NanoHttpAddress.h),
 //! and what of an address may stand in a log (nano/NanoLogUrl.h).
 
-use crate::scan::{find, until};
+use crate::bytes::find;
+use crate::scan::until;
 
 /// The length of the "http" or "https", in any capitals, that the text begins with before "://"; 0 for anything else.
 pub fn scheme_length(text: &[u8]) -> usize {

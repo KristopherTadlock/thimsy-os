@@ -6,7 +6,9 @@
 //! not show (a file that is missing, a stream), the way paths are written, line ends and the byte order mark stay. No
 //! file is opened here ([`crate::m3u_file`] does that).
 
-use crate::scan::{self, find};
+use crate::bytes;
+use crate::bytes::find;
+use crate::scan;
 
 const BYTE_ORDER_MARK: &[u8] = b"\xef\xbb\xbf";
 /// The folder of the playlists made in Nano, on a card. Everything in it is a playlist, also one whose songs are all on
@@ -112,7 +114,7 @@ struct Line {
 }
 
 fn trimmed(line: &[u8]) -> &[u8] {
-    scan::trim(line, b" \t\r")
+    bytes::trim(line, b" \t\r")
 }
 
 fn is_stream(entry: &[u8]) -> bool {
@@ -508,7 +510,7 @@ pub fn file_name_for(name: &[u8], most: usize) -> Vec<u8> {
     if let Some(first @ b'.') = out.first_mut() {
         *first = b'_';
     }
-    let out = scan::trim_end(scan::cut(&out, most), b" .");
+    let out = bytes::trim_end(scan::cut(&out, most), b" .");
     if out.is_empty() {
         b"Playlist".to_vec()
     } else {

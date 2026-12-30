@@ -1,27 +1,10 @@
 // Copyright (C) 2026 The Thimsy OS Project
 // SPDX-License-Identifier: Apache-2.0
 
-//! Looking for things in text that is bytes, and numbers at the beginning of a text as C reads them.
+//! What the readers of lists and addresses do with text that is bytes, beside `bytes`, and numbers at the beginning of a
+//! text as C reads them.
 
-/// Where `what` is first. Every text has "" at 0.
-pub fn find(text: &[u8], what: &[u8]) -> Option<usize> {
-    let Some((&first, rest)) = what.split_first() else {
-        return Some(0);
-    };
-    let mut from = 0;
-    loop {
-        let at = from + text.get(from..)?.iter().position(|&c| c == first)?;
-        if text[at + 1..].starts_with(rest) {
-            return Some(at);
-        }
-        from = at + 1;
-    }
-}
-
-/// The same from `from` on, counted from the text's beginning.
-pub fn find_from(text: &[u8], what: &[u8], from: usize) -> Option<usize> {
-    find(text.get(from..)?, what).map(|at| from + at)
-}
+use crate::number;
 
 /// Where one of `these` is first, from `from` on.
 pub fn find_any(text: &[u8], these: &[u8], from: usize) -> Option<usize> {
@@ -40,16 +23,6 @@ pub fn until<'a>(text: &'a [u8], these: &[u8]) -> &'a [u8] {
 pub fn trim_start<'a>(text: &'a [u8], these: &[u8]) -> &'a [u8] {
     let from = text.iter().position(|c| !these.contains(c));
     &text[from.unwrap_or(text.len())..]
-}
-
-/// `text` without those of `these` that it ends with.
-pub fn trim_end<'a>(text: &'a [u8], these: &[u8]) -> &'a [u8] {
-    let to = text.iter().rposition(|c| !these.contains(c));
-    &text[..to.map_or(0, |last| last + 1)]
-}
-
-pub fn trim<'a>(text: &'a [u8], these: &[u8]) -> &'a [u8] {
-    trim_end(trim_start(text, these), these)
 }
 
 /// `text` in at most `most` bytes, cut at a whole character of UTF-8.
@@ -95,21 +68,7 @@ fn digits(text: &[u8]) -> usize {
 /// strtoll(text, &end, 10): the number at the beginning, held within its range, 0 for none; and what follows it, which is
 /// all of the text where there is none.
 pub fn whole_number(text: &[u8]) -> (i64, &[u8]) {
-    let (minus, rest) = sign(trim_start(text, SPACE));
-    let count = digits(rest);
-    if count == 0 {
-        return (0, text);
-    }
-    // Counted below zero, which reaches one further.
-    let below = rest[..count].iter().fold(0i64, |n, c| {
-        n.saturating_mul(10).saturating_sub(i64::from(c - b'0'))
-    });
-    let number = if minus {
-        below
-    } else {
-        below.checked_neg().unwrap_or(i64::MAX)
-    };
-    (number, &rest[count..])
+    number::long(text).map_or((0, text), |(number, end)| (number, &text[end..]))
 }
 
 /// strtod(text, nullptr): the number at the beginning, 0 for none. Also "inf", "nan" and hexadecimal ones.
@@ -195,16 +154,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_text_is_found_and_trimmed() {
-        assert_eq!(find(b"aabaab", b"aab"), Some(0));
-        assert_eq!(find_from(b"aabaab", b"aab", 1), Some(3));
-        assert_eq!(find(b"aaab", b"aab"), Some(1));
-        assert_eq!(find(b"ab", b"abc"), None);
-        assert_eq!(find_from(b"ab", b"", 3), None);
+    fn a_text_is_cut_where_it_should_be() {
         assert_eq!(find_any(b"a/b?c", b"?#/", 2), Some(3));
         assert_eq!(until(b"a/b?c", b"?#"), b"a/b");
-        assert_eq!(trim(b" \ta b ", b" \t"), b"a b");
-        assert_eq!(trim(b"  ", b" "), b"");
         assert_eq!(cut("a\u{e9}\u{e9}".as_bytes(), 4), "a\u{e9}".as_bytes());
         assert_eq!(cut(b"\x80\x80\x80", 2), b"");
         assert_eq!(

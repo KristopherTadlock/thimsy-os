@@ -7,7 +7,7 @@
 
 use nano_sys::zlib::{Format, Inflate, State};
 
-use crate::scan::find;
+use crate::bytes::find;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
