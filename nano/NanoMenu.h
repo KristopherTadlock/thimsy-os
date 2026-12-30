@@ -1285,6 +1285,8 @@ private:
     bool overlayAheadPart();          // the next part; false once all is built
     bool aheadSlice();                // parts for one slice, timed; false once all is built
     int64_t overlayAheadWaitMs(int64_t idleMs) const;
+    void overlayRestTick();           // the open menu's loop: what is left of it while it stands still
+    void aheadLogBuilt(const char* where) const;
     overlayraise::Ahead mAhead;
     int mAheadPhase = 0;              // which kind of part is next (overlayAheadPart); -1: all built
     static constexpr int kAheadRehearse = 5;   // the Quick Menu's first picture, drawn unseen
@@ -1293,6 +1295,12 @@ private:
     bool mSmallSet = false;           // persist.gammaos.nano.raise.small_set, as the last park found it
     bool mRestGone = false;           // what is not of the small set was given back: the rows hold freed names
     bool aheadSmall() const { return mSmallSet && mAheadPhase >= 0 && mAheadPhase <= kAheadRehearse; }
+    bool aheadEarly() const;          // what is next may be built while the app loads
+    bool mRestBehind = false;         // persist.gammaos.nano.raise.rest_behind, as the last park found it
+    bool mRestOpen = false;           // the open menu builds what is left (overlayRestTick)
+    bool aheadLeft() const {
+        return overlayraise::aheadLeft(mAheadPhase, kAheadIcons, mOverlayMode && mOverlayGpuParked, mRestBehind);
+    }
     int mAheadThen = kAheadIcons;     // what follows the unseen picture: the icons, or what it was drawn again in the middle of
     // What the Quick Menu draws from, kept in RAM (NanoMenuMemory.h's Keeper), and read in at the press (Press).
     void overlayMemoryTick(bool up);  // each pass of the parked loop: a few compares

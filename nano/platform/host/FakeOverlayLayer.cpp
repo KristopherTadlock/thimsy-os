@@ -82,9 +82,13 @@ bool available() { return nanohost::gOverlayLayerAvailable; }
 bool needsComposer() { return false; }   // as Linux
 
 // As Android: the scenarios' raises build as before. sys.thimsy.host.overlay_app_up 1: a platform that has the
-// menu built behind the app, whose picture is up.
+// menu built behind the app, whose picture is up; 2: the app still loads.
 AppBehind appBehind() {
-    return property_get_bool("sys.thimsy.host.overlay_app_up", false) ? AppBehind::Up : AppBehind::NotAsked;
+    switch (property_get_int32("sys.thimsy.host.overlay_app_up", 0)) {
+    case 0: return AppBehind::NotAsked;
+    case 2: return AppBehind::Starting;
+    default: return AppBehind::Up;
+    }
 }
 
 // With that, as Linux; sys.thimsy.host.overlay_stays 1: as Android, whose overlay lives across launches.
