@@ -2868,20 +2868,26 @@ class TestD62(WorldCase):
     def manifest(self, n: int, files: Optional[Dict[str, bytes]] = None) -> None:
         self.w.write("run/thimsy/info/firmware.json", fw_json("anbernic-rg-arc-d", files or self.FILES, n))
 
+    def start(self) -> None:
+        """start, and its work in the background to the end (it keeps no pipe of start's)."""
+        assert SH is not None
+        subprocess.run(SH + ["-c", '. "$1" start; wait', "sh", posix(self.w.root / self.D62)],
+                       env=self.w._env(None), check=True, timeout=60)
+
     def hashes(self) -> int:
         return sum(1 for c in self.w.calls() if c["tool"] == "sha256sum")
 
     def test_check_once_per_pack(self) -> None:
-        self.w.run(self.D62, "start")
+        self.start()
         cfg = self.w.root / "storage/.config/thimsy"
         self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
         self.assertEqual((cfg / "root/firmware-check.key").read_text(encoding="utf-8"), "0.1.0-alpha1 3\n")
         self.assertEqual(self.hashes(), 3)
         self.assertIn("firmware pack 0.1.0-alpha1 3: 3 files, all match", self.w.boot_log())
-        self.w.run(self.D62, "start")
+        self.start()
         self.assertEqual(self.hashes(), 3)            # the same pack: not checked again
         self.manifest(4)
-        self.w.run(self.D62, "start")
+        self.start()
         self.assertEqual(self.hashes(), 6)
         self.assertEqual((cfg / "root/firmware-check.key").read_text(encoding="utf-8"), "0.1.0-alpha1 4\n")
 
@@ -2890,7 +2896,7 @@ class TestD62(WorldCase):
         files["brcm/missing.bin"] = b"never written\n"
         files["rtl_bt/rtl8821cs_fw.bin"] = b"what the installer meant\n"
         self.manifest(5, files)
-        self.w.run(self.D62, "start")
+        self.start()
         got = (self.w.root / "storage/.config/thimsy/firmware-check").read_text(encoding="utf-8")
         self.assertEqual(sorted(got.splitlines()), ["differs rtl_bt/rtl8821cs_fw.bin", "missing brcm/missing.bin"])
         self.assertIn("2 of 4 files missing or changed", self.w.boot_log())
@@ -2908,7 +2914,7 @@ class TestD62(WorldCase):
             with self.subTest(text=text[:60]):
                 (self.w.root / "storage/.config/thimsy/root/firmware-check.key").unlink(missing_ok=True)
                 self.w.write("run/thimsy/info/firmware.json", text)
-                self.w.run(self.D62, "start")
+                self.start()
                 self.assertEqual(out.read_text(encoding="utf-8").splitlines(), [last])
 
     def test_manifest_with_packs_is_keyed_and_checked(self) -> None:
@@ -2916,7 +2922,7 @@ class TestD62(WorldCase):
         the top-level release and manifest_version, and every file is still checked."""
         self.w.write("run/thimsy/info/firmware.json",
                      fw_json("anbernic-rg-arc-d", self.FILES, 7, packs=["usb-wifi"]))
-        self.w.run(self.D62, "start")
+        self.start()
         cfg = self.w.root / "storage/.config/thimsy"
         self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
         self.assertEqual((cfg / "root/firmware-check.key").read_text(encoding="utf-8"), "0.1.0-alpha1 7\n")
@@ -2944,7 +2950,7 @@ class TestD62(WorldCase):
         os.symlink(str(victim), str(cfg / "root/firmware-check.tmp"))
         os.symlink(str(key_victim), str(cfg / "root/firmware-check.key"))
         (cfg / "firmware-check" / "inside").mkdir(parents=True)
-        self.w.run(self.D62, "start")
+        self.start()
         self.assertEqual(self.hashes(), 3)            # the linked key did not skip the check
         self.assertEqual(victim.read_text(encoding="utf-8"), "keep\n")
         self.assertEqual(key_victim.read_text(encoding="utf-8"), "0.1.0-alpha1 3\n")
@@ -2959,7 +2965,7 @@ class TestD62(WorldCase):
         # S00base removes the planted folder before Nano at the next boot;
         # the check then publishes and writes its key.
         shutil.rmtree(str(cfg / "firmware-check"))
-        self.w.run(self.D62, "start")
+        self.start()
         self.assertEqual(self.hashes(), 6)            # checked again: no key was written
         self.assertTrue((cfg / "firmware-check").is_file()
                         and not (cfg / "firmware-check").is_symlink())
@@ -2977,7 +2983,7 @@ class TestD62(WorldCase):
         (cfg / "firmware-check").unlink()
         os.symlink(str(elsewhere), str(cfg / "firmware-check"))
         self.manifest(4)
-        self.w.run(self.D62, "start")
+        self.start()
         self.assertEqual(list(elsewhere.iterdir()), [])
         self.assertFalse((cfg / "firmware-check").is_symlink())
         self.assertEqual((cfg / "firmware-check").read_text(encoding="utf-8"), "ok\n")
@@ -2993,7 +2999,7 @@ class TestD62(WorldCase):
         os.link(str(cfg / "persist.lock"), str(cfg / "firmware-check.key"))
         (cfg / "root/firmware-check.key").unlink()
         self.manifest(5)
-        self.w.run(self.D62, "start")
+        self.start()
         self.assertEqual(self.hashes(), 12)           # pack 5 was checked again
         self.assertEqual((cfg / "firmware-check.key").read_text(encoding="utf-8"),
                          "0.1.0-alpha1 5\n")
@@ -3003,9 +3009,31 @@ class TestD62(WorldCase):
 
     def test_no_pack_is_quiet(self) -> None:
         (self.w.root / "run/thimsy/info/firmware.json").unlink()
-        self.w.run(self.D62, "start")
+        self.start()
         self.assertFalse((self.w.root / "storage/.config/thimsy/firmware-check").exists())
         self.assertIn("no firmware pack to check", self.w.boot_log())
+
+    def test_start_does_not_wait_for_the_sums(self) -> None:
+        """CU-SETUP-WORK-3: rcD, and with it the wizard's page and D61ports, goes on meanwhile."""
+        os.rename(str(self.w.bin / "sha256sum"), str(self.w.bin / "sha256sum.was"))
+        write_lf(self.w.bin / "sha256sum", '#!/bin/sh\nwhile [ ! -e "$THIMSY_ROOT/go" ]; do sleep 0.05; done\nexec sha256sum "$@"\n')
+        os.chmod(str(self.w.bin / "sha256sum"), 0o755)
+        key = self.w.root / "storage/.config/thimsy/root/firmware-check.key"
+        self.w.run(self.D62, "start")
+        self.assertFalse(key.exists())
+        self.w.write("go", "")
+        until = time.monotonic() + 30
+        while "3 files, all match" not in self.w.boot_log() and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertEqual(key.read_text(encoding="utf-8"), "0.1.0-alpha1 3\n")
+
+    def test_the_sums_give_way_to_everything(self) -> None:
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho "$1 $2 ${3##*/}" >> "$THIMSY_ROOT/low.log"\n'
+                                                  'shift 2\nexec "$@"\n')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+        self.start()
+        self.assertEqual(self.w.read("low.log"), "--run - sha256sum\n" * 3)
+        self.assertEqual(self.w.read("storage/.config/thimsy/firmware-check"), "ok\n")
 
 
 # --- S02props, S03modules, D05family, D10cards, rcS ------------------------------
@@ -6863,6 +6891,34 @@ class TestD60Bundle(D60Case):
         self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
         for left in ("firstboot.read", "firstboot.stop", "firstboot.lock", "firstboot.probe"):
             self.assertFalse((self.w.root / "run/thimsy/boot" / left).exists(), left)
+
+    def low(self, setup: str, menu: str) -> bool:
+        """Whether a first start copies through thimsy-readahead, which lowers it, with these of Nano's keys."""
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho "$1 $2 ${3##*/}" >> "$THIMSY_ROOT/low.log"\n'
+                                                  # The image's tar (BusyBox) reads the archive's padding too, the host's
+                                                  # may not, and then the copy is not whole.
+                                                  'shift 2\n"$@"\nrc=$?\ncat > /dev/null\nexit "$rc"\n')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+        self.w.write("run/thimsy/props/sys.gammaos.nano.setup_active", setup)
+        self.w.write("run/thimsy/props/sys.thimsy.nano.menu_shown", menu)
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assert_copied()
+        log = self.w.root / "low.log"
+        if not log.exists():
+            return False
+        self.assertEqual(log.read_text(encoding="utf-8"), "--run - tar\n")
+        return True
+
+    def test_the_copy_gives_way_to_nothing_during_setup(self) -> None:
+        """CU-SETUP-WORK-2: the wizard waits for it."""
+        self.assertFalse(self.low("1", "1"))
+
+    def test_the_copy_gives_way_before_the_menu_shows(self) -> None:
+        self.assertTrue(self.low("1", "0"))
+
+    def test_the_copy_gives_way_without_the_wizard(self) -> None:
+        self.assertTrue(self.low("0", "1"))
 
     def test_the_second_start_copies_nothing(self) -> None:
         self.w.run(self.D60, "start")

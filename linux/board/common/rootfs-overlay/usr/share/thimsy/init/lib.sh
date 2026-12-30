@@ -178,6 +178,15 @@ thimsy_menu_shown() {
 	[ "$_shown" = 1 ]
 }
 
+# thimsy_in_setup: true while Nano's setup wizard is up (sys.gammaos.nano.setup_active).
+thimsy_in_setup() {
+	_setup=
+	if [ -r "$R/run/thimsy/props/sys.gammaos.nano.setup_active" ]; then
+		read -r _setup < "$R/run/thimsy/props/sys.gammaos.nano.setup_active" || :
+	fi
+	[ "$_setup" = 1 ]
+}
+
 # thimsy_status KEY: the boot screen's line, a key of
 # nano/bootscreen/NanoBootStatus.h, which thimsy-splash and Nano read in
 # /run/thimsy/boot (docs/init.md, "The boot screen").

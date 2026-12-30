@@ -97,7 +97,7 @@ settled() {
 	_none=0
 	until drives_known; do
 		[ "$_i" -lt "$THIMSY_PORTS_WAIT_S" ] || return 1
-		if [ -n "$NO_DRIVE" ] && in_setup; then
+		if [ -n "$NO_DRIVE" ] && thimsy_in_setup; then
 			[ "$_none" -lt 5 ] || return 1
 			_none=$((_none + 1))
 		else
@@ -122,11 +122,6 @@ portmaster_here() {
 	*'"portmaster":"ok"'*) return 0 ;;
 	esac
 	return 1
-}
-
-# in_setup: Nano's setup wizard is up.
-in_setup() {
-	[ "$("$READFILE" --max 16 "$R/run/thimsy/props/sys.gammaos.nano.setup_active" 2>/dev/null)" = 1 ]
 }
 
 # setup_step TEXT: a line of the wizard's page, as D60firstboot's; Nano knows
@@ -274,7 +269,7 @@ install_game() {
 	thimsy_persist persist.gammaos.nano.esde.dir ""
 	set -- "$READAHEAD" --run -
 	command -v "$READAHEAD" > /dev/null 2>&1 || set --
-	if in_setup; then
+	if thimsy_in_setup; then
 		set --
 		export THIMSY_PORTS_SETUP=1   # seed.py's own nice
 	fi

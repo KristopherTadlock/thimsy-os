@@ -713,9 +713,13 @@ copy_bundle() {
 		return 1
 	}
 	rm -f "$COPY_READ"
-	# At the lowest priority: Nano runs, and the user is in the setup.
+	# At the lowest priority beside Nano, but not when the setup wizard waits for
+	# it (CU-SETUP-WORK-2). Before the menu's first frame it always gives way.
 	_slow=
 	command -v "$READAHEAD" > /dev/null 2>&1 && _slow=1
+	if thimsy_in_setup && thimsy_menu_shown; then
+		_slow=
+	fi
 	_ok=1
 	read_bundle | ${_slow:+"$READAHEAD"} ${_slow:+--run} ${_slow:+-} "$TAR" -x -o -f - -C "$SEED" >> "$LOG" 2>&1 || _ok=
 	[ -e "$COPY_READ" ] || _ok=

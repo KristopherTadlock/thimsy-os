@@ -430,7 +430,8 @@ mount, a missing folder or a kernel without the parameter is a warning, and
 the device boots without the pack: Wi-Fi and Bluetooth may not work then
 (a card written from an image without firmware; Nano says so, C++, later).
 The log line is `firmware pack: <device> <release> (manifest N) on <part>`;
-the files are counted and hashed later by `D62fwcheck`, which writes `ok`, or
+the files are counted and hashed later by `D62fwcheck`, in the background and
+at the lowest priority (nothing waits for it, CU-SETUP-WORK-3), which writes `ok`, or
 one `missing <path>` or `differs <path>` line per file (`differs
 firmware.json` for a list that is cut short or names no file), to
 `/storage/.config/thimsy/firmware-check`, once per pack (keyed by
@@ -798,7 +799,7 @@ At a shutdown `rcK` runs `D20sound stop` (and `D60firstboot stop` while that hol
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
 | `D61ports` | PortMaster ready before the first port (CU-PM-READY-8), in three steps: the ports' image, the game, PortMaster's files. A new card's setup wizard waits for the end (CU-PM-READY-14): the breadcrumb `ports-done`, written however it went and also when there is nothing to do; before its first question to the session the script adds "Preparing PortMaster." to `boot/setup.log`, whose texts Nano translates. While the wizard is up (`sys.gammaos.nano.setup_active`) the copy of the game does not give way. **Image and files** are `thimsy-session`'s work (session.md, "The ports' image file"): the script writes `image`, later `files`, to `sys.thimsy.ports.prepare` and waits for the answer in `sys.thimsy.ports.prepared` (at most `THIMSY_PORTS_ASK_S`, 16 minutes, as the work gives way to a game; without an answer the rest waits for the next boot). The image is asked for when PortMaster is there, none is mounted and root's `ports-image` (in `/storage/.config/thimsy/root`, an id a line) does not have the card it would go on, so each card gets one once and one the user deleted is not made ahead again. The files are asked for when an image is mounted and root's `ports-files` names another release (the SHA-256 of `programs.json`, or `.thimsy-pin`), or the copy in the image is missing or was cut; when all is ready that costs a checksum and four looks. **The game** that comes with PortMaster, Mr. Rescue, goes into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json` (with programs on the games drive also for `ready` or `none` in `programs.json`), then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot; while the wizard is up only 5 s for `nodrive` in `programs.json`, no games drive). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. In a system whose programs are on the games drive the seed is PortMaster's own file's, so it runs through `/usr/libexec/thimsy/program run portmaster --`; when PortMaster is not on the card there is no game, and the next boot asks again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
-| `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
+| `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack, in the background: `deferred-done` does not wait for it (The firmware pack, above) | |
 
 ## SSH (decision OA-3)
 
@@ -1038,7 +1039,9 @@ and rcK waits up to 10 s for the lock before it signals everyone, so a
 shutdown never cuts the write (review finding device-safety-1). The pack-in
 copy runs under the lock too and can take longer than 10 s; a shutdown that
 cuts it leaves entry 6 Linux reserved, so the next boot formats and copies
-again. The bundle's copy takes minutes, so `D60firstboot stop` (from
+again. The bundle's copy runs at the lowest priority, but at the usual one
+when the setup wizard is on the screen and waits for it (CU-SETUP-WORK-2).
+It takes minutes, so `D60firstboot stop` (from
 `rcK`, before it waits for the lock and at each look) ends it: it makes `/run/thimsy/boot/firstboot.stop`, which the copy
 looks for before each piece and each check, and entry 6 stays reserved.
 
