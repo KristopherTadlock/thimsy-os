@@ -21,9 +21,17 @@
 #include "LazyLib.h"
 
 #include <dlfcn.h>
+#include <elf.h>
+#include <fcntl.h>
+#include <link.h>
+#include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <mutex>
+#include <set>
+#include <string>
+#include <vector>
 
 #include <log/log.h>
 
@@ -98,6 +106,43 @@ void* open(Entry& e) {
     return e.handle;
 }
 
+// The libraries an ELF file of this machine's kind names as needed (DT_NEEDED); none for any other file.
+std::vector<std::string> neededBy(int fd, off_t size) {
+    std::vector<std::string> out;
+    const auto read = [&](void* to, size_t n, uint64_t at) {
+        return at <= (uint64_t)size && n <= (uint64_t)size - at && pread(fd, to, n, (off_t)at) == (ssize_t)n;
+    };
+    ElfW(Ehdr) eh;
+    if (!read(&eh, sizeof eh, 0) || memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
+        eh.e_ident[EI_CLASS] != (sizeof(void*) == 8 ? ELFCLASS64 : ELFCLASS32) || eh.e_phentsize != sizeof(ElfW(Phdr)))
+        return out;
+    std::vector<ElfW(Phdr)> ph(eh.e_phnum);
+    if (!read(ph.data(), ph.size() * sizeof ph[0], eh.e_phoff)) return out;
+    std::vector<ElfW(Dyn)> dyn;
+    for (const auto& p : ph) {
+        if (p.p_type != PT_DYNAMIC || p.p_filesz > (uint64_t)size) continue;
+        dyn.resize(p.p_filesz / sizeof dyn[0]);
+        if (!read(dyn.data(), dyn.size() * sizeof dyn[0], p.p_offset)) return out;
+    }
+    uint64_t names = 0, bytes = 0;   // the table of names: an address, made an offset in the file below
+    for (const auto& d : dyn) {
+        if (d.d_tag == DT_STRTAB) names = d.d_un.d_ptr;
+        if (d.d_tag == DT_STRSZ) bytes = d.d_un.d_val;
+    }
+    if (names == 0 || bytes == 0 || bytes > (uint64_t)size) return out;
+    for (const auto& p : ph) {
+        if (p.p_type != PT_LOAD || names < p.p_vaddr || names - p.p_vaddr >= p.p_filesz) continue;
+        std::string table(bytes, '\0');
+        if (!read(&table[0], bytes, names - p.p_vaddr + p.p_offset)) return out;
+        for (const auto& d : dyn) {
+            if (d.d_tag == DT_NULL) break;
+            if (d.d_tag == DT_NEEDED && d.d_un.d_val < bytes) out.push_back(table.c_str() + d.d_un.d_val);
+        }
+        break;
+    }
+    return out;
+}
+
 }  // namespace
 
 void* find(Lib lib, const char* name) {
@@ -131,6 +176,29 @@ int loadAll() {
         ALOGI("%d libraries left out of the start are loaded in %ld ms, %d missing", loaded,
               (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000), missing);
     return missing;
+}
+
+int readAheadAll(const char* dir) {
+    int found = 0;
+    std::vector<std::string> names;
+    for (Entry& e : gLibs) {
+        if (e.soname == nullptr) break;
+        names.push_back(e.soname);
+    }
+    std::set<std::string> seen(names.begin(), names.end());
+    for (size_t i = 0; i < names.size(); i++) {   // grows by what each one needs
+        const int fd = ::open((std::string(dir) + "/" + names[i]).c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        found++;
+        // In pieces: the kernel cuts one call to its read-ahead size.
+        constexpr off_t kPiece = 128 * 1024;
+        const off_t size = lseek(fd, 0, SEEK_END);
+        for (off_t at = 0; at < size; at += kPiece) posix_fadvise(fd, at, kPiece, POSIX_FADV_WILLNEED);
+        for (std::string& n : neededBy(fd, size))
+            if (seen.insert(n).second) names.push_back(std::move(n));
+        close(fd);
+    }
+    return found;
 }
 
 }  // namespace lazy

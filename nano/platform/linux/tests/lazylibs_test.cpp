@@ -25,6 +25,7 @@
 #include "lazy/LazyLib.h"
 
 #include <dlfcn.h>
+#include <link.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -400,6 +401,23 @@ TEST(LazyLibs, LoadAllLoadsEveryOne) {
     EXPECT_TRUE(o.ended) << o.log;
     EXPECT_EQ(o.said, "1 refused ok");
     EXPECT_EQ(count(o.log, "cannot be loaded"), 1) << o.log;
+}
+
+// CU-MENU-MEMORY-1: read ahead with what they need themselves, and still not loaded.
+TEST(LazyLibs, ReadAheadFindsWhatTheyNeedToo) {
+    const Outcome o = inChild({}, [] {
+        std::string dir;   // of this machine's libraries: where libc is
+        dl_iterate_phdr([](dl_phdr_info* i, size_t, void* to) {
+            const std::string name = i->dlpi_name;
+            if (name.find("/libc.so") != std::string::npos) *static_cast<std::string*>(to) = name.substr(0, name.rfind('/'));
+            return 0;
+        }, &dir);
+        const int found = nanolinux::lazy::readAheadAll(dir.c_str());
+        return std::string(found > (int)allNames().size() ? "more" : "only them") + " " + loaded();
+    });
+    EXPECT_TRUE(o.ended) << o.log;
+    EXPECT_EQ(o.said, "more ");
+    EXPECT_EQ(nanolinux::lazy::readAheadAll("/nonexistent"), 0);
 }
 
 TEST(LazyLibs, AFunctionTheLibraryLacksIsNullAndSaidOnce) {

@@ -135,6 +135,83 @@ TEST(MenuMemory, LinuxsRanges) {
     for (const Range& r : got) EXPECT_LT(r.from, 0x7f37000000u);               // FFmpeg, ICU, curl, [stack], [vdso]
 }
 
+// Android's home (CU-MENU-MEMORY-1): bionic names the heap and the stacks, and neither is locked.
+TEST(MenuMemory, AndroidsHomeLocksItsProgramAndDriverAlone) {
+    Kernel k;
+    std::vector<uintptr_t> lockedAt;
+    Calls c = k.calls();
+    c.lock = [&](uintptr_t at, size_t) { lockedAt.push_back(at); return 0; };
+    c.ahead = [](uintptr_t, size_t) { return 0; };
+    EXPECT_EQ(lockProgram(c), 0);
+    EXPECT_EQ(lockedAt, Starts({0x5c00000000, 0x5c00510000, 0x7106000000, 0x7109000000}));
+}
+
+TEST(MenuMemory, PowerVrsDriverIsMoreThanItsThinGlesLibrary) {
+    for (const char* lib : {"/vendor/lib64/egl/libGLESv2_POWERVR_ROGUE.so", "/vendor/lib64/libIMGegl.so",
+                            "/vendor/lib64/libsrv_um.so"})
+        EXPECT_EQ(kindOf("r-xp", 7, lib, false), Kind::Driver) << lib;
+}
+
+// The home's lock (CU-MENU-MEMORY-1): the image's program has this name, and its tables count too.
+TEST(MenuMemory, TheHomesLockTakesTheProgramAndTheDriverAlone) {
+    Kernel k;
+    k.maps = kLinuxMaps;
+    k.maps.replace(k.maps.find("/usr/bin/nano"), 13, "/usr/bin/thimsy-nano");
+    std::vector<uintptr_t> lockedAt;
+    size_t aheadMost = 0, ahead = 0;
+    Calls c = k.calls();
+    c.lock = [&](uintptr_t at, size_t) { lockedAt.push_back(at); return 0; };
+    c.ahead = [&](uintptr_t, size_t n) { aheadMost = std::max(aheadMost, n); ahead += n; return 0; };
+    EXPECT_EQ(lockProgram(c), 0);
+    // Text and constants of both, the fonts; no heap, no stack, no FFmpeg.
+    EXPECT_EQ(lockedAt, Starts({0x5581e000, 0x55c2d000, 0x7f30000000, 0x7f36000000}));
+    EXPECT_EQ(aheadMost, (size_t)128 * 1024);   // the kernel cuts a longer one
+    EXPECT_EQ(ahead, (size_t)(0x400000 + 0x20000 + 0x2100000 + 0x60000));
+    EXPECT_EQ(k.unlockAlls, 0);
+}
+
+TEST(MenuMemory, ARefusedLockOfTheHomeIsSaidAndItsFilesAreStillReadAhead) {
+    Kernel k;
+    int ahead = 0;
+    Calls c = k.calls();
+    c.lock = [](uintptr_t, size_t) { return EPERM; };
+    c.ahead = [&](uintptr_t, size_t) { ahead++; return 0; };
+    EXPECT_EQ(lockProgram(c), EPERM);
+    EXPECT_GT(ahead, 0);
+    int n = 0;
+    c.lock = [&](uintptr_t, size_t) { return n++ == 0 ? 0 : ENOMEM; };   // the limit: what fits stays
+    EXPECT_EQ(lockProgram(c), 0);
+}
+
+TEST(MenuMemory, TheGpusShareIsReadFromItsFile) {
+    unsigned long client = 0;
+    EXPECT_EQ(gpuResidentKb("pos:\t0\nflags:\t02\ndrm-driver:\tpanfrost\ndrm-client-id:\t7\n"
+                            "drm-total-memory:\t239 MiB\ndrm-resident-memory:\t57344 KiB\n", &client), 57344);
+    EXPECT_EQ(client, 7u);
+    EXPECT_EQ(gpuResidentKb("drm-client-id: 8\ndrm-resident-memory: 57 MiB\n", &client), 57 * 1024);
+    EXPECT_EQ(gpuResidentKb("drm-client-id: 8\ndrm-resident-memory: 0\n", &client), 0);
+    EXPECT_EQ(gpuResidentKb("pos:\t0\nflags:\t02\n", &client), -1);   // another file
+    EXPECT_EQ(gpuResidentKb("drm-driver: x\ndrm-client-id: 9\n", &client), -1);   // a driver that does not tell
+}
+
+#if defined(__GLIBC__)
+extern "C" void* __libc_malloc(size_t size);
+extern "C" void __libc_free(void* p);
+
+// This process: the call returns what was freed, and the heap works on. The C library's own heap is asked,
+// under the names a sanitizer leaves alone: its stand-in for malloc keeps what is freed.
+TEST(MenuMemory, FreedHeapGoesBack) {
+    std::vector<char*> some;
+    for (int i = 0; i < 20000; i++) some.push_back(static_cast<char*>(memset(__libc_malloc(1000), 1, 1000)));
+    char* const last = static_cast<char*>(__libc_malloc(1000));   // the heap's end stays in use
+    const long before = kbOf(readAll("/proc/self/smaps_rollup"), "Anonymous");
+    for (char* p : some) __libc_free(p);
+    giveBackFreed();
+    EXPECT_LT(kbOf(readAll("/proc/self/smaps_rollup"), "Anonymous"), before - 10000);
+    __libc_free(last);
+}
+#endif
+
 TEST(MenuMemory, AndroidsRanges) {
     const auto got = choose(kAndroidMaps);
     EXPECT_EQ(starts(got, Kind::Code), Starts({0x5c00000000}));

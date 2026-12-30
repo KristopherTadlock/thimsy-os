@@ -118,6 +118,51 @@ device tests we need and we can do them later"). New ones are added here as the 
   the save takes a few seconds at most. A copy to a healthy card is as fast as in the last build.
 - [ ] **Quick Resume's preview at boot (R-449).** Move a stick and tap A and the D-pad while pads connect: nothing stays held.
   A short Back tap does not cancel to the menu; Back held 3 s does.
+- [ ] **The menus' memory on Android, before and after (CU-MENU-MEMORY-1 to -8).** "Before" is the build the device has, "after" the next one;
+  the same device, theme, language and games, and each state three times. On a Cube (8 GB) and, more important, an RG DS (1 GB). It needs a root
+  shell: `adb root`, or `adb shell su -c "..."` where the build has su. On the PC, save this as `nanomem.sh`, with LF line ends:
+
+  ```
+  echo "== $1 $(date)"
+  grep -E "MemTotal|MemAvailable|SwapTotal|SwapFree|Mlocked" /proc/meminfo
+  for p in $(pidof gammaos-nano) $(pidof nano-rescue); do
+    echo "-- $p $(tr '\0' ' ' < /proc/$p/cmdline)"
+    grep -E "VmLck|VmRSS|RssAnon|RssFile|VmSwap|Threads" /proc/$p/status
+    cat /proc/$p/smaps_rollup
+    dumpsys meminfo $p
+    showmap $p
+  done
+  dumpsys gpu --gpumem
+  dumpsys SurfaceFlinger | grep -i -A3 GammaOSNano
+  ```
+
+  Then for each state A to F (Git Bash: put `MSYS_NO_PATHCONV=1` before `adb`):
+
+  ```
+  adb root
+  adb push nanomem.sh /data/local/tmp/nanomem.sh
+  adb shell sh /data/local/tmp/nanomem.sh A > before-A.txt
+  adb logcat -d -s GammaOSNano > before-A.log
+  ```
+
+  A: the home 60 s after a cold start. B: 60 s into the first RetroArch game, menu never opened. C: the Quick Menu opened and closed once,
+  10 s later. D: the game closed, the home scrolled through ten systems. E and F: 5 s and 60 s after starting another RetroArch game from D.
+  Compare the overlay's "TOTAL PSS" and its "GL mtrack" and "EGL mtrack" (graphics memory; `dumpsys gpu` may be empty on older kernels).
+  After: lower in B, C, E and F, with the overlay's `VmLck` 0. In A the home's `VmLck` is tens of MB, not hundreds. `showmap`:
+  `stack_and_tls` is well under 1 MB a thread, except in nano-rescue, which still locks everything.
+- [ ] **The log of the same runs (CU-MENU-MEMORY).** The home says `the program's page lock done`, not `failed`; the overlay `no page lock in the overlay`.
+  E: under 3 GB `overlay: parked, ... : its small set`, on the Cube `overlay: the theme's pictures: ... of ... MB kept behind the app` where more than 32 MB
+  were loaded (ES-DE theme). Behind the game `overlay: memory at rest behind the app`, once a start, or in each game after
+  `adb shell setprop persist.gammaos.nano.dev 1` and a restart (`""` afterwards). `font atlas ... now` tells when it grew.
+- [ ] **Speed of the same runs (CU-MENU-MEMORY).** 20 raises in a game are no slower (`overlay: raise:` in the log), nor the first one after a start, nor
+  one with memory full. RetroArch's start on the RG DS, from a home with a full theme, is no slower. On the way home from a game the last screen is
+  whole at once; pictures further away may come as at a first visit. The first 25 s after a cold start have no new stutter. No wrong or missing
+  letter in English, Japanese and Chinese, on both screens of an RG DS too, with the Control Center up during a game.
+- [ ] **Which change does it, if something is worse (CU-MENU-MEMORY).** One at a time, with a restart after each, and `""` instead of the number
+  to put it back: `adb shell setprop persist.gammaos.nano.lock_all 1`, `... persist.gammaos.nano.glyph_grow 0`, `... persist.gammaos.nano.art_mb 128`,
+  `... persist.gammaos.nano.raise.keep_at_launch 1`. `persist.gammaos.nano.mlockall 0` takes away the new lock and the read-ahead too.
+- [ ] **The driver's name on each GPU (CU-MENU-MEMORY-1, -8).** `adb shell pidof -s gammaos-nano`, then with that number `adb shell grep xp /proc/<number>/maps`: the
+  largest `/vendor` libraries are the GL driver. One that `kindOf` in `nano/NanoMenuMemory.h` does not name (PowerVR, Adreno), or code shown as `--xp`, is not locked: note it.
 
 ## 4. Linux, RG ARC-D and RG ARC-S
 

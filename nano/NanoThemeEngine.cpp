@@ -1687,7 +1687,14 @@ static const std::string kAnimUse = "\x1f" "frames";
 
 // The pictures not drawn for the longest go once all take more than the limit (NanoEsdeArt.h).
 void NanoMenu::esdeArtTrim() {
-    for (const std::string& key : mEsdeArtUse.over()) {
+    static const long kMemKb = menumemory::kbOf(menumemory::readAll("/proc/meminfo"), "MemTotal");
+    static const int kSetMb = property_get_int32("persist.gammaos.nano.art_mb", 0);
+    mEsdeArtUse.limit(kSetMb > 0 ? (size_t)kSetMb << 20 : esdeart::Use::limitFor(kMemKb, mWidth, mHeight));
+    esdeArtDelete(mEsdeArtUse.over());
+}
+
+void NanoMenu::esdeArtDelete(const std::vector<std::string>& keys) {
+    for (const std::string& key : keys) {
         const size_t n = kAnimUse.size();
         if (key.size() > n && key.compare(key.size() - n, n, kAnimUse) == 0) {
             auto a = mEsdeAnimCache.find(key.substr(0, key.size() - n));
@@ -3016,6 +3023,7 @@ void NanoMenu::esdeSwapViewAnim() {
 
 void NanoMenu::renderEsde() {
     ensureEsdeTheme();
+    mEsdeArtUse.theme();
     esdeDocForAspect();
     {   // storage or the ES-DE folder came or went: the focused system's variant is chosen again
         const int mediaSig = (mStorageReady ? 1 : 0) | (mEsdeStoreWasOk ? 2 : 0);
