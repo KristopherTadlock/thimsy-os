@@ -14,13 +14,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use thimsy_base::sys::{
     EACCES, EBADF, EBUSY, EEXIST, EHOSTUNREACH, EINVAL, EIO, EISDIR, ENOENT, ENOSPC, ENOTDIR,
-    ENOTEMPTY, EROFS,
+    ENOTEMPTY, EROFS, Room,
 };
 
 use super::name;
 use crate::core::backend::{Backend, Space, Unreached, Upload};
 use crate::core::fs_core::{
-    FsCore, FsOptions, Host, RENAME_EXCHANGE, RENAME_NOREPLACE, S_IFDIR, S_IFREG,
+    FsCore, FsOptions, Host, RENAME_EXCHANGE, RENAME_NOREPLACE, S_IFDIR, S_IFREG, spool_keeps,
 };
 use crate::core::types::{Entry, Result};
 use crate::core::url::{base_name, parent_path};
@@ -242,6 +242,7 @@ struct FakeHost {
     server: Rc<RefCell<Fake>>,
     clock: Rc<Cell<i64>>,
     spool_free: Rc<Cell<u64>>,
+    spool_total: Rc<Cell<u64>>,
     pauses: Rc<Cell<u32>>,
     /// after so many pauses the server takes uploads again
     back_after: Rc<Cell<Option<u32>>>,
@@ -259,8 +260,11 @@ impl Host for FakeHost {
         }
     }
 
-    fn spool_free(&self, _: &File) -> Option<u64> {
-        Some(self.spool_free.get())
+    fn spool_partition(&self, _: &File) -> Option<Room> {
+        Some(Room {
+            free: self.spool_free.get(),
+            total: self.spool_total.get(),
+        })
     }
 }
 
@@ -327,6 +331,7 @@ impl Rig {
             server: Rc::clone(&server),
             clock,
             spool_free: Rc::new(Cell::new(1 << 40)),
+            spool_total: Rc::new(Cell::new(1 << 40)),
             pauses: Rc::default(),
             back_after: Rc::default(),
         };
@@ -837,6 +842,21 @@ fn an_old_file_is_kept_until_the_new_one_is_there_but_a_link_is_written_through(
         r.fs.release(fh).unwrap();
         assert!(!r.server().last.keep_old);
     }
+}
+
+/// The data partition has 128 MiB: a quarter stays free, not the 128 MiB of a large one, which no write could ever
+/// leave.
+#[test]
+fn a_small_data_partition_keeps_a_quarter_free() {
+    let mut r = Rig::new();
+    r.put("/big.bin", &vec![b'b'; 17 * MIB]);
+    r.host.spool_total.set(128 << 20);
+    r.host.spool_free.set(48 << 20); // 32 are kept
+    assert_eq!(r.open_to_change("/big.bin"), Err(ENOSPC));
+    r.host.spool_free.set(50 << 20);
+    let fh = r.open_to_change("/big.bin").unwrap();
+    r.fs.release(fh).unwrap();
+    assert_eq!(spool_keeps(1 << 40), 128 << 20);
 }
 
 #[test]

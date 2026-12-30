@@ -200,5 +200,5 @@ fn use_it(at: &Path) {
     assert_eq!(error(File::open(at.join("gone"))), Some(ENOENT));
 
     let settings = File::open(at.join("es_settings.xml")).unwrap();
-    assert_eq!(sys::free_bytes(&settings).unwrap(), 3 << 30);
+    assert_eq!(sys::partition_room(&settings).unwrap().free, 3 << 30);
 }

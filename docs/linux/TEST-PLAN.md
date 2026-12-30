@@ -1103,7 +1103,7 @@ The numbers are the baseline that the later stages of the port are held to. Take
 
 ### The network share client in Rust, stage 3 (RUST-26 to RUST-31): host-tested and mounted on a PC, no image built, never on a device
 
-- [x] Its 125 tests, ported one for one (44 of them against Apache, ProFTPD and scripted servers), one more, and a new one on a real mount; the C++ and the Rust program side by side on the same mounts, servers and faults.
+- [x] Its 126 tests, ported one for one (44 of them against Apache, ProFTPD and scripted servers), one more, and a new one on a real mount; the C++ and the Rust program side by side on the same mounts, servers and faults.
 - [ ] Linux image: the build's `rust/abi.sh thimsy-sharefs` passes against its libcurl and libfuse3; `usr/libexec/thimsy/thimsy-sharefs` and `usr/share/thimsy/features/network-shares-fuse` are there, `usr/bin/thimsy-sharefs` is not, and `find / -perm -4000` finds no `fusermount3`.
 - [ ] ARC-D: a WebDAV and an FTP share each connect, list, start a game and take a save. Everything else is the client's own list above (Catch-up WEBDAV, Phase 0), which no version of the program has been through.
 

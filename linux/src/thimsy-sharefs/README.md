@@ -113,8 +113,8 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   middle of each try. Once a WebDAV upload is out whole, the server has a second more for each 16 MiB
   to answer (4 GiB: 286 s), as a proxy may hand the file on only then, or the server move it to
   another disk. A server switched off in that time is noticed after about a minute, by TCP's own
-  probes, if the last bytes had arrived. Past 16 MiB a spool file leaves 128 MiB of the partition
-  free: what does not fit is refused (ENOSPC), before it is fetched. A file one of whose writes was refused is not sent, and
+  probes, if the last bytes had arrived. Past 16 MiB a spool file leaves a quarter of the
+  partition free, 128 MiB at most: what does not fit is refused (ENOSPC), before it is fetched. A file one of whose writes was refused is not sent, and
   close gives the error again: the server keeps the old one. A new file is visible in the mount from its
   creation; opening a file that another handle is still writing first sends what that handle has. A
   temporary file renamed over the old one (how ES-DE and Nano save) replaces it; what was still open

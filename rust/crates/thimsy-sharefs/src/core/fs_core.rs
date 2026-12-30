@@ -33,7 +33,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use thimsy_base::sys::{
     self, EACCES, EBADF, EBUSY, EEXIST, EHOSTUNREACH, EINVAL, EIO, EISDIR, ENOENT, ENOSPC, ENOTDIR,
-    ENOTEMPTY, EROFS, ETIMEDOUT,
+    ENOTEMPTY, EROFS, ETIMEDOUT, Room,
 };
 
 use crate::core::attr_cache::{self, AttrCache, Lookup};
@@ -48,9 +48,7 @@ const UNKNOWN_SPACE: Space = Space {
 };
 /// A file opened for writing is filled from the server in pieces of this size.
 const DOWNLOAD_CHUNK: u64 = 1024 * 1024;
-/// What the spool leaves free on the data partition, where settings and saves are (as Nano's scraper does).
-const SPOOL_KEEP_FREE: u64 = 128 << 20;
-/// How far it may grow between two looks at that.
+/// How far the spool may grow between two looks at the room there is.
 const SPOOL_STEP: u64 = 16 << 20;
 /// A save is never refused for the room other programs are to have: only what is bigger asks.
 const SMALL_SPOOL: u64 = 16 << 20;
@@ -79,13 +77,20 @@ pub struct FsOptions {
     pub gid: u32,
 }
 
+/// What the spool leaves free on the data partition, where settings and saves are, by its size: a quarter, 128 MiB at
+/// most. The partition has 128 MiB (CU-ONE-COPY), of which about 91 are free on a new card, so about 62 are the spool's.
+pub const fn spool_keeps(total: u64) -> u64 {
+    const MOST: u64 = 128 << 20;
+    if total / 4 < MOST { total / 4 } else { MOST }
+}
+
 /// The time, a pause and the room for the spool: the tests have their own.
 pub trait Host {
     /// a monotonic clock in milliseconds
     fn now(&self) -> i64;
     fn pause(&self, ms: u64);
-    /// the free bytes of the partition that `spool` is on; None: not known
-    fn spool_free(&self, spool: &File) -> Option<u64>;
+    /// the room on the partition that `spool` is on; None: not known
+    fn spool_partition(&self, spool: &File) -> Option<Room>;
 }
 
 pub struct System;
@@ -97,8 +102,8 @@ impl Host for System {
     fn pause(&self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
     }
-    fn spool_free(&self, spool: &File) -> Option<u64> {
-        sys::free_bytes(spool).ok()
+    fn spool_partition(&self, spool: &File) -> Option<Room> {
+        sys::partition_room(spool).ok()
     }
 }
 
@@ -137,10 +142,13 @@ impl Spool {
         if end <= have {
             return Ok(());
         }
-        let Some(free) = host.spool_free(&self.file) else {
+        let Some(partition) = host.spool_partition(&self.file) else {
             return Ok(()); // the write itself says when it is full
         };
-        let room = free.checked_sub(SPOOL_KEEP_FREE).ok_or(ENOSPC)?;
+        let room = partition
+            .free
+            .checked_sub(spool_keeps(partition.total))
+            .ok_or(ENOSPC)?;
         if end - have > room {
             return Err(ENOSPC);
         }
