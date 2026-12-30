@@ -73,7 +73,7 @@ class Rust(util.TestCase):
             return " ".join(re.findall(r"(?m)^THIMSY_RUST_%s \+?= (.*)$" % name, recipe)).split()
 
         packages = listed("PACKAGES")
-        named = listed("PROGRAMS") + listed("HELPERS") + listed("STATIC")
+        named = listed("PROGRAMS") + listed("HELPERS") + listed("ROOT_PROGRAMS") + listed("STATIC")
         static = listed("STATIC")
         programs = []
         for crate in crates():

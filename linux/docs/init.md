@@ -37,8 +37,6 @@ linux/board/common/rootfs-overlay/
   etc/init.d/rcK                   shutdown
   etc/thimsy/init.conf             tunables (shell assignments)
   usr/share/thimsy/init/lib.sh     the library every script sources
-  usr/libexec/thimsy/ssh-gate      D50ssh's local-network check, per connection
-  usr/sbin/thimsy-ssh-passwd       sets root's SSH password (its hash)
   usr/share/thimsy/net/wpa-action  wpa_cli's action script: a network's settings at each connection
   usr/share/thimsy/net/wired-action  thimsy-session's: a USB Ethernet adapter's link and DHCP
   usr/share/thimsy/net/udhcpc.script  udhcpc's script: address, route, DNS (manual DNS kept), MTU
@@ -47,6 +45,9 @@ linux/board/common/rootfs-overlay/
 linux/board/rk3566/common/
   rootfs-overlay/usr/share/thimsy/family/rk3566/hook
   README.md                        governors, sleep, ALSA notes
+rust/crates/thimsy-init/           the scripts' programs in Rust, and what lib.sh does for them (package thimsy-rust):
+  /usr/libexec/thimsy/ssh-gate     D50ssh's local-network check, per connection
+  /usr/sbin/thimsy-ssh-passwd      sets root's SSH password (its hash)
 linux/board/common/post-build.sh   runner: post-build.d/* by name (common and --family=)
 linux/board/common/post-image.sh   runner: post-image.d/* likewise (parts are G8's)
 linux/board/common/post-build.d/20-build-props.sh  /usr/share/thimsy/build.props, /etc/os-release
@@ -849,13 +850,15 @@ thimsy-ssh-passwd --default  removes root.hash: back to thimsy in dev images, no
 ```
 
 It hashes with BusyBox `cryptpw -m sha512` (the password on a pipe), writes
-`root.hash.new` 0600, syncs that file, renames it over `root.hash` and syncs
+a temporary file beside `root.hash`, 0600, syncs it, renames it over `root.hash` and syncs
 the folder (not every drive, which a copy to a slow card would hold up), then runs
 `D50ssh password`, which rewrites the bound shadow in place if SSH runs. A
 release image left with neither a password nor a key keeps listening with the
 password locked, so nobody can log in until another is set, which works at
-once; SSH does not start again without one. An empty password, two different
-answers, or a `cryptpw` failure change nothing. `thimsy` is refused in a
+once; SSH does not start again without one. An empty password, one over 1,024
+bytes or with a carriage return or a NUL in it (`cryptpw` would take only what
+is before that), two different answers, a `cryptpw` failure, or an `ssh/` that
+is not root's own folder change nothing. `thimsy` is refused in a
 release image, and in a dev image it is the same as `--default`: a hash of it
 kept there would count as the user's own after an update to a release image.
 It exits with 3 for that refusal, 2 for a wrong call and 1 for any other
@@ -874,7 +877,8 @@ the ranges (`THIMSY_SSH_REACH=any`).
 The device itself is always refused (ROOT-ORDERS-7): loopback, and every
 address the kernel lists as the device's own (`/proc/net/fib_trie` and
 `/proc/net/if_inet6`), so a game or an app cannot reach root's login from the
-inside. A list that cannot be read refuses the connection. This
+inside. A list that cannot be read, or has no address in it, refuses the
+connection, as does any text that is not exactly an address. This
 needs no netfilter in the kernel or `nft`/`iptables` in the image, and fails
 closed. A peer on the same network that reaches the device's global IPv6
 address comes from a global address too, and is refused unless any network

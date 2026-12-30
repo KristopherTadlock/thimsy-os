@@ -14,6 +14,8 @@
 
 pub mod disk;
 pub mod root;
+pub mod ssh_gate;
+pub mod ssh_passwd;
 #[cfg(test)]
 mod tests;
 pub mod values;

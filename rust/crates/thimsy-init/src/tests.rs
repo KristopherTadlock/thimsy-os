@@ -5,9 +5,11 @@
 
 mod library;
 mod shell;
+mod ssh_gate;
+mod ssh_passwd;
 
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::Root;
@@ -67,9 +69,18 @@ impl Drop for World {
     }
 }
 
+/// Written by another process: a test beside this one that forks meanwhile would hold a file of this one's open for
+/// writing, and the kernel does not run such a file (ETXTBSY).
 pub fn make_script(path: &Path, script: &str) {
-    std::fs::write(path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let made = Command::new("sh")
+        .args([
+            "-c",
+            r#"printf '#!/bin/sh\n%s\n' "$2" > "$1" && chmod 755 "$1""#,
+            "sh",
+        ])
+        .args([path.as_os_str(), script.as_ref()])
+        .status();
+    assert!(made.unwrap().success());
 }
 
 /// Numbers that are the same on every run (xorshift64*).

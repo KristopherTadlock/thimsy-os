@@ -43,12 +43,11 @@ CONFIG_TCPSVD=y
 CONFIG_FEATURE_IPV6=y
 
 # thimsy-ssh-passwd: "cryptpw -m sha512" with BusyBox's own crypt (no
-# libcrypt), "stty -echo" for the prompt, "mv -f" for the rename.
+# libcrypt), "stty -echo" for the prompt.
 CONFIG_CRYPTPW=y
 CONFIG_USE_BB_CRYPT=y
 CONFIG_USE_BB_CRYPT_SHA=y
 CONFIG_STTY=y
-CONFIG_MV=y
 
 # rcK waits in steps of "sleep 0.05".
 CONFIG_SLEEP=y
@@ -65,6 +64,7 @@ CONFIG_MODPROBE=y
 CONFIG_CHOWN=y
 CONFIG_CHMOD=y
 CONFIG_CP=y
+CONFIG_MV=y
 # S00base: RetroArch's first settings file is on the disk before it has its name.
 CONFIG_FSYNC=y
 # S00base: Restore Default Settings clears the mount points' immutable flag:
