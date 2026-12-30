@@ -5127,7 +5127,7 @@ class TestTornGpt(unittest.TestCase):
         code = "\n".join(check_rcs.split_comment(line)[0] for line in rck.splitlines())
         self.assertLess(code.index('while [ -d "$R/run/thimsy/boot/firstboot.lock" ]'),
                         code.index('[ -n "$R" ] || end_programs'))
-        for signal in ("\tsignal_wpa_cli KILL", "\tkill -TERM -1", "\tkill -KILL -1"):   # nowhere but in end_programs
+        for signal in ("\tpkill -KILL -x wpa_cli", "\tkill -TERM -1", "\tkill -KILL -1"):   # nowhere but in end_programs
             self.assertEqual(code.count(signal), 1)
             self.assertLess(code.index("end_programs() {"), code.index(signal))
             self.assertLess(code.index(signal), code.index("VERB= asked= closed="))
@@ -5137,7 +5137,7 @@ class TestTornGpt(unittest.TestCase):
         from a test root."""
         rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
         code = "\n".join(check_rcs.split_comment(line)[0].rstrip() for line in rck.splitlines())
-        ask = '\n[ -n "$R" ] || signal_wpa_cli TERM\n'
+        ask = '\n[ -n "$R" ] || ask_wpa_cli\n'
         self.assertEqual(code.count(ask), 1)
         main = code[code.index("VERB= asked= closed="):]
         for later in ('kill_group "$game"', "\nstop_copy\n", "D20sound", '|| end_programs'):
