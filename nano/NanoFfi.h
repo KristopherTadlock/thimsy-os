@@ -296,6 +296,78 @@ NANO_FFI_CALL(nano_ffi_esde_download_staging);
 NANO_FFI_CALL(nano_ffi_esde_download_list_file);
 NANO_FFI_CALL(nano_ffi_esde_download_fetch);
 NANO_FFI_CALL(nano_ffi_esde_download_install);
+// NanoHttpAddress.h
+NANO_FFI_CALL(nano_ffi_http_scheme_length);
+NANO_FFI_CALL(nano_ffi_http_repair);
+
+// NanoLogUrl.h
+NANO_FFI_CALL(nano_ffi_log_url);
+
+// NanoM3u.h
+NANO_FFI_CALL(nano_ffi_m3u_clean_path);
+NANO_FFI_CALL(nano_ffi_m3u_storage_of);
+NANO_FFI_NEW(nano_ffi_m3u_new);
+NANO_FFI_DROP(nano_ffi_m3u_free);
+NANO_FFI_CALL(nano_ffi_m3u_entries);
+NANO_FFI_CALL(nano_ffi_m3u_apply);
+NANO_FFI_CALL(nano_ffi_m3u_apply_all);
+NANO_FFI_CALL(nano_ffi_m3u_text);
+NANO_FFI_CALL(nano_ffi_m3u_lay_over);
+NANO_FFI_CALL(nano_ffi_m3u_merge_scan);
+NANO_FFI_CALL(nano_ffi_m3u_in_card_folder);
+NANO_FFI_CALL(nano_ffi_m3u_file_name_for);
+NANO_FFI_CALL(nano_ffi_m3u_same_file_name);
+NANO_FFI_CALL(nano_ffi_m3u_names_in_folder);
+
+// NanoM3uFile.h
+NANO_FFI_CALL(nano_ffi_m3u_read_file);
+NANO_FFI_CALL(nano_ffi_m3u_mode_without);
+NANO_FFI_CALL(nano_ffi_m3u_is_mounted);
+NANO_FFI_CALL(nano_ffi_m3u_write_edits);
+NANO_FFI_CALL(nano_ffi_m3u_remove_file);
+
+// NanoStreamList.h
+NANO_FFI_CALL(nano_ffi_streams_trimmed);
+NANO_FFI_CALL(nano_ffi_streams_shortened);
+NANO_FFI_CALL(nano_ffi_streams_address);
+NANO_FFI_CALL(nano_ffi_streams_on_site);
+NANO_FFI_CALL(nano_ffi_streams_is_video_page);
+NANO_FFI_CALL(nano_ffi_streams_is_due);
+NANO_FFI_CALL(nano_ffi_streams_attribute);
+NANO_FFI_CALL(nano_ffi_streams_name_of);
+NANO_FFI_CALL(nano_ffi_streams_lead);
+NANO_FFI_CALL(nano_ffi_streams_parse);
+NANO_FFI_CALL(nano_ffi_streams_read_list);
+NANO_FFI_CALL(nano_ffi_streams_read_marker);
+NANO_FFI_CALL(nano_ffi_streams_address_of);
+NANO_FFI_CALL(nano_ffi_streams_address_to_ask);
+NANO_FFI_CALL(nano_ffi_streams_save_address);
+NANO_FFI_CALL(nano_ffi_streams_row_text);
+NANO_FFI_CALL(nano_ffi_streams_refresh);
+NANO_FFI_CALL(nano_ffi_streams_place_of);
+
+// NanoMediaFetch.h
+NANO_FFI_CALL(nano_ffi_fetch_resolve);
+NANO_FFI_CALL(nano_ffi_fetch_ending);
+NANO_FFI_CALL(nano_ffi_fetch_beginning);
+NANO_FFI_CALL(nano_ffi_fetch_is_hls);
+NANO_FFI_CALL(nano_ffi_fetch_is_master);
+NANO_FFI_CALL(nano_ffi_fetch_is_text);
+NANO_FFI_CALL(nano_ffi_fetch_icy_refuses);
+NANO_FFI_CALL(nano_ffi_fetch_station_pointers);
+NANO_FFI_CALL(nano_ffi_fetch_attribute);
+NANO_FFI_CALL(nano_ffi_fetch_lowest_variant);
+NANO_FFI_CALL(nano_ffi_fetch_audio_rendition);
+NANO_FFI_CALL(nano_ffi_fetch_byte_range);
+NANO_FFI_CALL(nano_ffi_fetch_media_playlist);
+NANO_FFI_CALL(nano_ffi_fetch_first_segment);
+NANO_FFI_CALL(nano_ffi_fetch_resync);
+NANO_FFI_CALL(nano_ffi_fetch_takes_over);
+NANO_FFI_CALL(nano_ffi_fetch_index_behind_film);
+NANO_FFI_CALL(nano_ffi_fetch_sniff);
+NANO_FFI_CALL(nano_ffi_fetch_ask_station);
+NANO_FFI_CALL(nano_ffi_fetch_is_list_head);
+NANO_FFI_CALL(nano_ffi_fetch_is_list_file);
 
 }  // extern "C"
 

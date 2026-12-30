@@ -24,8 +24,10 @@ pub mod files;
 pub mod json;
 pub mod library;
 pub mod manual;
+pub mod media_fetch;
 pub mod nds_banner;
 pub mod owned_files;
+pub mod playlists;
 
 use std::ffi::c_char;
 

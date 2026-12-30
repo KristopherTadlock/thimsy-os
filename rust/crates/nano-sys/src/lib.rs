@@ -31,4 +31,5 @@ pub mod dir;
 pub mod errno;
 pub mod label;
 pub mod space;
+pub mod user;
 pub mod zlib;

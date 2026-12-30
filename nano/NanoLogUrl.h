@@ -16,18 +16,14 @@
 
 // NanoLogUrl: how a stream's address is written to the log. IPTV and radio addresses carry logins and
 // tokens (user:password@, /live/<user>/<password>/, ?token=), so only the scheme and the host are
-// kept. A local file's path, which the same players open, is kept whole.
+// kept. A local file's path, which the same players open, is kept whole. The code is Rust:
+// rust/crates/nano-core/src/http_address.rs.
 #pragma once
 
 #include <string>
 
+#include "NanoFfiCall.h"
+
 inline std::string logUrl(const std::string& url) {
-    if (!url.empty() && url[0] == '/') return url;
-    const size_t s = url.find("://");
-    if (s == std::string::npos || s > 16) return "(address without a scheme)";
-    const size_t host = s + 3;
-    std::string authority = url.substr(host, url.find_first_of("/?#\\", host) - host);
-    const size_t at = authority.rfind('@');
-    if (at != std::string::npos) authority.erase(0, at + 1);
-    return url.substr(0, host) + authority.substr(0, 128);
+    return android::nanoffi::call<std::string>(nano_ffi_log_url, url);
 }

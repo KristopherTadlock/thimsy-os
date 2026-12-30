@@ -747,6 +747,11 @@
     "nano:platform/seams/HotkeyPaths.h"
    ]
   },
+  "NanoHttpAddress.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
+   ]
+  },
   "NanoI18n.cpp": {
    "includes": [
     "nano:NanoI18n.h",
@@ -815,8 +820,14 @@
     "nano:NanoFfiCall.h"
    ]
   },
+  "NanoLogUrl.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
+   ]
+  },
   "NanoM3u.h": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:platform/seams/StorageNames.h"
    ]
   },
@@ -866,6 +877,7 @@
   },
   "NanoMediaFetch.h": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoHttpAddress.h",
     "nano:platform/seams/Http.h"
    ]
@@ -2562,6 +2574,7 @@
   "NanoStreamList.h": {
    "includes": [
     "nano:NanoAtomicFile.h",
+    "nano:NanoFfiCall.h",
     "nano:NanoHttpAddress.h"
    ]
   },

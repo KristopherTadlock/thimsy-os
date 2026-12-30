@@ -17,7 +17,8 @@
 // The text of an .m3u or .m3u8 playlist: what it lists, and the player's changes to it. The file is the
 // player's, and other programs may read it, so a change touches only the entry it is about: comments,
 // entries Nano does not show (a file that is missing, a stream), the way paths are written, line ends and
-// the byte order mark stay. No file is opened here (NanoM3uFile.h does that).
+// the byte order mark stay. No file is opened here (NanoM3uFile.h does that). The code is Rust:
+// rust/crates/nano-core/src/m3u.rs; what moves Nano's own playlists about is here.
 #pragma once
 
 #include <stddef.h>
@@ -26,10 +27,13 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
+#include "NanoFfiCall.h"
 #include "platform/seams/StorageNames.h"
 
 namespace android {
@@ -45,24 +49,24 @@ struct Edit {
     int dir = 0;         // Move: -1, file comes before other; 1, after it
     uint64_t seq = 0;    // the caller's count of its changes
 };
+template <class W>
+void wire(W& w, Edit& e) { w(e.kind, e.file, e.other, e.dir, e.seq); }
+
+// The platform's names of the storage that a path can be on, for Rust.
+struct StorageNames {
+    std::vector<std::string> internal;
+    std::string volumes, volumesRaw;
+};
+template <class W>
+void wire(W& w, StorageNames& n) { w(n.internal, n.volumes, n.volumesRaw); }
+inline StorageNames storageNames() {
+    const nanoseam::storage::Names& n = nanoseam::storage::names();
+    return {{n.internalWithSelf.begin(), n.internalWithSelf.end()}, n.volumes, n.volumesRaw};
+}
 
 // A path without "//", "/./" and "/../", as the library names its files.
 inline std::string cleanPath(const std::string& p) {
-    std::vector<std::string> parts;
-    for (size_t at = 0; at <= p.size();) {
-        size_t end = p.find('/', at);
-        if (end == std::string::npos) end = p.size();
-        const std::string part = p.substr(at, end - at);
-        if (part == "..") {
-            if (!parts.empty()) parts.pop_back();
-        } else if (!part.empty() && part != ".") {
-            parts.push_back(part);
-        }
-        at = end + 1;
-    }
-    std::string out;
-    for (const auto& part : parts) out += "/" + part;
-    return out.empty() ? "/" : out;
+    return nanoffi::call<std::string>(nano_ffi_m3u_clean_path, p);
 }
 
 // The folder of a full path, with its last slash.
@@ -70,214 +74,40 @@ inline std::string folderOf(const std::string& path) { return path.substr(0, pat
 
 // The card, drive, share or internal storage a full path is on: paths within one may be relative.
 inline std::string storageOf(const std::string& path) {
-    const nanoseam::storage::Names& n = nanoseam::storage::names();
-    const auto in = [&path](const std::string& dir) { return path.compare(0, dir.size(), dir) == 0; };
-    for (const char* dir : n.internalWithSelf) if (in(dir)) return dir;
-    // A card is <volumes><id>. What is mounted raw, cards and shares, is a folder in one of the folders
-    // of the first one's parent. Anywhere else the first folder counts.
-    const std::string raw = n.volumesRaw;
-    int parts = in(raw.substr(0, raw.find('/', 1) + 1)) ? 3 : in(n.volumes) ? 2 : 1;
-    size_t end = 0;
-    for (; parts > 0 && end != std::string::npos; parts--) end = path.find('/', end + 1);
-    return path.substr(0, end);
+    return nanoffi::call<std::string>(nano_ffi_m3u_storage_of, storageNames(), path);
 }
 
 class Playlist {
 public:
     // path: the playlist's own full path; its entries are relative to its folder.
-    Playlist(const std::string& text, const std::string& path) : mDir(folderOf(path)) {
-        size_t at = 0;
-        if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) {
-            mBom = true;
-            at = 3;
-        }
-        while (at < text.size()) {
-            size_t nl = text.find('\n', at);
-            if (nl == std::string::npos) {
-                mLines.push_back({text.substr(at), std::string()});
-                mLastHasEol = false;
-                break;
-            }
-            const size_t end = nl > at && text[nl - 1] == '\r' ? nl - 1 : nl;
-            mLines.push_back({text.substr(at, end - at), text.substr(end, nl + 1 - end)});
-            if (mLines.size() == 1) mEol = mLines[0].eol;
-            at = nl + 1;
-        }
-    }
+    Playlist(const std::string& text, const std::string& path)
+        : mRust(nano_ffi_m3u_new, nano_ffi_m3u_free, nullptr, text, path, storageNames()) {}
 
     // The full path of each entry in the file's order, whether there is such a file or not.
     std::vector<std::string> entries() const {
-        std::vector<std::string> out;
-        for (const auto& l : mLines) if (isEntry(l.text)) out.push_back(entryPath(l.text));
-        return out;
+        return mRust.call<std::vector<std::string>>(nano_ffi_m3u_entries);
     }
 
     // Makes the change. false: a name this format cannot hold (one with a line break). An entry to remove
     // or move that is not there any more is no failure.
-    bool apply(const Edit& e) {
-        if (e.kind == Edit::Kind::Make) return true;
-        const size_t at = find(e.file, 0, 1);
-        if (e.kind == Edit::Kind::Add) return at != kNone || add(e.file);
-        if (at == kNone) return true;
-        if (e.kind == Edit::Kind::Remove) {
-            for (size_t i = at; i != kNone; i = find(e.file, 0, 1)) remove(i);
-            return true;
-        }
-        // On the right side already: nothing to do.
-        const size_t with = e.dir < 0 ? find(e.other, at, -1) : find(e.other, at, 1);
-        if (with != kNone && with != at) swap(at < with ? at : with, at < with ? with : at);
-        return true;
-    }
+    bool apply(const Edit& e) { return mRust.call<bool>(nano_ffi_m3u_apply, e); }
 
     // Makes the changes one after another and gives the ones the file cannot hold: a song whose name it
     // cannot, and the moves that name such a song. They are over when that song is removed again.
     std::vector<Edit> applyAll(const std::vector<Edit>& edits) {
-        std::vector<Edit> left;
-        for (const Edit& e : edits) {
-            const bool held = apply(e);
-            if (e.kind == Edit::Kind::Remove)
-                left.erase(std::remove_if(left.begin(), left.end(), [&e](const Edit& l) {
-                    return l.file == e.file || (l.kind == Edit::Kind::Move && l.other == e.file);
-                }), left.end());
-            else if (!held || (e.kind == Edit::Kind::Move && (isAdded(left, e.file) || isAdded(left, e.other))))
-                left.push_back(e);
-        }
-        return left;
+        return mRust.call<std::vector<Edit>>(nano_ffi_m3u_apply_all, edits);
     }
 
-    // Whether these changes add the song.
-    static bool isAdded(const std::vector<Edit>& edits, const std::string& file) {
-        return std::any_of(edits.begin(), edits.end(),
-                           [&file](const Edit& e) { return e.kind == Edit::Kind::Add && e.file == file; });
-    }
-
-    std::string text() const {
-        std::string out = mBom ? "\xEF\xBB\xBF" : "";
-        // Without a line it would be an empty file, which no scan takes for a playlist.
-        if (mLines.empty()) return out + "#EXTM3U" + mEol;
-        for (size_t i = 0; i < mLines.size(); i++) {
-            const bool last = i + 1 == mLines.size();
-            out += mLines[i].text;
-            if (last && !mLastHasEol) break;
-            out += mLines[i].eol.empty() ? mEol : mLines[i].eol;
-        }
-        return out;
-    }
+    std::string text() const { return mRust.call<std::string>(nano_ffi_m3u_text); }
 
 private:
-    struct Line { std::string text, eol; };
-    static constexpr size_t kNone = (size_t)-1;
-
-    static std::string trimmed(const std::string& s) {
-        const size_t b = s.find_first_not_of(" \t\r");
-        return b == std::string::npos ? std::string() : s.substr(b, s.find_last_not_of(" \t\r") + 1 - b);
-    }
-    static bool isEntry(const std::string& line) {
-        const std::string s = trimmed(line);
-        return !s.empty() && s[0] != '#';
-    }
-    // A line that says something about the next entry, and goes where that goes.
-    static bool isAbout(const std::string& line) {
-        const std::string s = trimmed(line);
-        return s.compare(0, 7, "#EXTINF") == 0 || s.compare(0, 10, "#EXTVLCOPT") == 0;
-    }
-    std::string entryPath(const std::string& line) const {
-        std::string s = trimmed(line);
-        if (s.find("://") != std::string::npos) return s;   // a stream
-        for (auto& c : s) if (c == '\\') c = '/';           // written on Windows
-        return cleanPath(s[0] == '/' ? s : mDir + s);
-    }
-
-    // The nearest entry of this file from line `from` on, that one included, downwards or upwards.
-    size_t find(const std::string& file, size_t from, int dir) const {
-        for (size_t i = from; i < mLines.size(); i += (size_t)dir)   // past 0 it wraps, and ends
-            if (isEntry(mLines[i].text) && entryPath(mLines[i].text) == file) return i;
-        return kNone;
-    }
-
-    // The entry's line and the ones about it, which stand between the entry before and it.
-    std::vector<bool> block(size_t entry) const {
-        std::vector<bool> in(mLines.size(), false);
-        in[entry] = true;
-        for (size_t i = entry; i > 0 && !isEntry(mLines[i - 1].text); i--)
-            if (isAbout(mLines[i - 1].text)) in[i - 1] = true;
-        return in;
-    }
-    std::vector<Line> pick(const std::vector<bool>& in) const {
-        std::vector<Line> out;
-        for (size_t i = 0; i < mLines.size(); i++) if (in[i]) out.push_back(mLines[i]);
-        return out;
-    }
-
-    void remove(size_t entry) {
-        std::vector<bool> in = block(entry);
-        in.flip();
-        mLines = pick(in);
-    }
-    void swap(size_t a, size_t b) {
-        const std::vector<bool> inA = block(a), inB = block(b);
-        const std::vector<Line> linesA = pick(inA), linesB = pick(inB);
-        std::vector<Line> out;
-        for (size_t i = 0; i < mLines.size(); i++) {
-            if (i == a) out.insert(out.end(), linesB.begin(), linesB.end());
-            else if (i == b) out.insert(out.end(), linesA.begin(), linesA.end());
-            else if (!inA[i] && !inB[i]) out.push_back(mLines[i]);
-        }
-        mLines.swap(out);
-    }
-
-    // At the end, written as the file writes its other entries: from its own folder, unless they are all
-    // full paths or the file is on another storage, and with their slashes.
-    bool add(const std::string& file) {
-        bool full = false, relative = false, slash = false, back = false;
-        for (const auto& l : mLines) {
-            const std::string s = trimmed(l.text);
-            if (!isEntry(s) || s.find("://") != std::string::npos) continue;
-            (s[0] == '/' ? full : relative) = true;
-            slash = slash || s.find('/') != std::string::npos;
-            back = back || s.find('\\') != std::string::npos;
-        }
-        std::string s = file;
-        if ((relative || !full) && storageOf(file) == storageOf(mDir)) {
-            size_t same = 0;   // the folders both have
-            for (size_t i = 0; i < mDir.size() && i < file.size() && mDir[i] == file[i]; i++)
-                if (mDir[i] == '/') same = i + 1;
-            s.clear();
-            for (size_t i = same; i < mDir.size(); i++) if (mDir[i] == '/') s += "../";
-            s += file.substr(same);
-            if (s[0] == '#' || s[0] == ' ' || s[0] == '\t') s = "./" + s;
-            if (back && !slash) for (auto& c : s) if (c == '/') c = '\\';
-        }
-        if (s.find_first_of("\r\n") != std::string::npos || !isEntry(s) || entryPath(s) != file) return false;
-        mLines.push_back({s, std::string()});
-        return true;
-    }
-
-    std::string mDir;
-    std::vector<Line> mLines;
-    std::string mEol = "\n";     // the first line's
-    bool mBom = false;
-    bool mLastHasEol = true;
+    nanoffi::Object mRust;
 };
 
 // Shows the changes a file cannot hold (applyAll) over the list of its entries. The songs it does not have
 // go to their places; the file's own keep their order.
 inline void layOver(std::vector<std::string>* files, const std::vector<Edit>& left) {
-    for (const Edit& e : left) {
-        const auto at = std::find(files->begin(), files->end(), e.file);
-        if (e.kind == Edit::Kind::Add) {
-            if (at == files->end()) files->push_back(e.file);
-            continue;
-        }
-        const auto with = std::find(files->begin(), files->end(), e.other);
-        if (at == files->end() || with == files->end() || at == with || (e.dir < 0) == (at < with)) continue;
-        // On the wrong side: the one the file does not have moves past the other.
-        const bool own = Playlist::isAdded(left, e.file);
-        const std::string song = own ? e.file : e.other, past = own ? e.other : e.file;
-        const bool before = own == (e.dir < 0);
-        files->erase(own ? at : with);
-        files->insert(std::find(files->begin(), files->end(), past) + (before ? 0 : 1), song);
-    }
+    if (!left.empty()) *files = nanoffi::call<std::vector<std::string>>(nano_ffi_m3u_lay_over, *files, left);
 }
 
 // How far one playlist's file has the changes made to it.
@@ -322,34 +152,27 @@ bool settle(P* p, const Written& w) {
 template <typename P>
 bool mergeScan(std::vector<P>* now, std::vector<P> found, uint64_t scanSeq,
                const std::map<std::string, uint64_t>& deleted) {
-    std::vector<P> merged, before;
-    for (auto& p : *now) (p.m3uPath.empty() ? merged : before).push_back(std::move(p));
-    bool differs = false;
-    for (auto& p : found) {
-        const auto gone = deleted.find(p.m3uPath);
-        if (gone != deleted.end() && gone->second > scanSeq) {
-            differs = true;
+    std::vector<std::tuple<std::string, bool, uint64_t>> known;
+    for (const P& p : *now) known.emplace_back(p.m3uPath, !p.unsaved.empty(), p.editSeq);
+    std::vector<std::string> paths;
+    for (const P& p : found) paths.push_back(p.m3uPath);
+    const std::vector<std::pair<std::string, uint64_t>> gone(deleted.begin(), deleted.end());
+    // Each playlist's place in *now or in found, and of one in found the place in *now of what it replaces.
+    using Merged = std::vector<std::tuple<int, int, int>>;
+    const auto [places, differs] =
+            nanoffi::call<std::pair<Merged, bool>>(nano_ffi_m3u_merge_scan, known, paths, scanSeq, gone);
+    std::vector<P> merged;
+    for (const auto& [kept, isFound, was] : places) {
+        if (kept >= 0) {
+            merged.push_back(std::move((*now)[(size_t)kept]));
             continue;
         }
-        const auto was = std::find_if(before.begin(), before.end(),
-                                      [&p](const P& b) { return b.m3uPath == p.m3uPath; });
-        if (was != before.end()) {
-            if (was->editSeq > scanSeq) {
-                p = std::move(*was);
-                differs = true;
-            } else {
-                p.unsaved = std::move(was->unsaved);
-                p.saveFailed = was->saveFailed;
-                p.saveTold = was->saveTold;
-            }
-            before.erase(was);
-        }
-        merged.push_back(std::move(p));
-    }
-    for (auto& p : before) {
-        if (p.unsaved.empty() && p.editSeq <= scanSeq) continue;
-        merged.push_back(std::move(p));
-        differs = true;
+        merged.push_back(std::move(found[(size_t)isFound]));
+        if (was < 0) continue;
+        P& before = (*now)[(size_t)was];
+        merged.back().unsaved = std::move(before.unsaved);
+        merged.back().saveFailed = before.saveFailed;
+        merged.back().saveTold = before.saveTold;
     }
     *now = std::move(merged);
     return differs;
@@ -361,32 +184,18 @@ bool mergeScan(std::vector<P>* now, std::vector<P> found, uint64_t scanSeq,
 constexpr const char* kCardFolder = "Thimsy/playlists/";
 
 inline bool inCardFolder(const std::string& path) {
-    const std::string dir = folderOf(path), tail = std::string("/") + kCardFolder;
-    return dir.size() > tail.size() && dir.compare(dir.size() - tail.size(), tail.size(), tail) == 0;
+    return nanoffi::call<bool>(nano_ffi_m3u_in_card_folder, path);
 }
 
 // The name as a file on any card can have it: exFAT and FAT forbid some characters and a dot or space at the
 // end, and no scan reads a name that begins with a dot. Cut to maxBytes between two characters.
 inline std::string fileNameFor(const std::string& name, size_t maxBytes = 120) {
-    std::string s;
-    for (const char c : name)
-        s += (unsigned char)c < 0x20 || c == 0x7f || strchr("\"*/:<>?\\|", c) != nullptr ? '_' : c;
-    s.erase(0, s.find_first_not_of(' '));
-    if (!s.empty() && s[0] == '.') s[0] = '_';
-    if (s.size() > maxBytes) {
-        size_t end = maxBytes;
-        while (end > 0 && ((unsigned char)s[end] & 0xC0) == 0x80) end--;
-        s.resize(end);
-    }
-    while (!s.empty() && (s.back() == ' ' || s.back() == '.')) s.pop_back();
-    return s.empty() ? "Playlist" : s;
+    return nanoffi::call<std::string>(nano_ffi_m3u_file_name_for, name, maxBytes);
 }
 
 // Names on a card that differ only in case are one file.
 inline bool sameFileName(const std::string& a, const std::string& b) {
-    const auto low = [](char c) { return c >= 'A' && c <= 'Z' ? (char)(c + 32) : c; };
-    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(),
-                                              [&low](char x, char y) { return low(x) == low(y); });
+    return nanoffi::call<bool>(nano_ffi_m3u_same_file_name, a, b);
 }
 
 // Gives the playlist made in Nano the file folder/name.m3u8, which its unsaved changes make with its songs.
@@ -412,37 +221,25 @@ void giveFile(P* p, const std::string& folder, const std::string& name, uint64_t
 // is there already, from a move that a power cut kept Nano from noting. True when anything changed.
 template <typename P>
 bool moveToFolder(std::vector<P>* lists, const std::string& folder, const std::string& device, uint64_t* seq) {
-    const auto holder = [lists, &folder](const std::string& name) -> const P* {
-        for (const P& p : *lists)
-            if (sameFileName(p.m3uPath, folder + name + ".m3u8") || sameFileName(p.m3uPath, folder + name + ".m3u"))
-                return &p;
-        return nullptr;
-    };
-    bool changed = false;
-    for (size_t i = 0; i < lists->size();) {
-        P& p = (*lists)[i];
-        if (!p.m3uPath.empty()) {
-            i++;
-            continue;
+    const auto onDevice = [](const P& p) { return p.m3uPath.empty(); };
+    if (std::none_of(lists->begin(), lists->end(), onDevice)) return false;
+    std::vector<std::tuple<std::string, std::string, std::vector<std::string>>> known;
+    for (const P& p : *lists) known.emplace_back(p.m3uPath, p.name, p.files);
+    // One for each that is on the device: its name in the folder, or none when it goes.
+    const auto names = nanoffi::call<std::vector<std::optional<std::string>>>(nano_ffi_m3u_names_in_folder, known,
+                                                                              folder, device);
+    std::vector<P> left;
+    size_t at = 0;
+    for (P& p : *lists) {
+        if (onDevice(p)) {
+            const std::optional<std::string>& name = names[at++];
+            if (!name) continue;
+            giveFile(&p, folder, *name, seq);
         }
-        changed = true;
-        std::string name = fileNameFor(p.name);
-        if (const P* there = holder(name)) {
-            const std::vector<std::string>& has = there->files;
-            if (std::all_of(p.files.begin(), p.files.end(), [&has](const std::string& f) {
-                    return std::find(has.begin(), has.end(), f) != has.end();
-                })) {
-                lists->erase(lists->begin() + (ptrdiff_t)i);
-                continue;
-            }
-            const std::string base = device.empty() ? name : name + " (" + fileNameFor(device, 60) + ")";
-            name = base;
-            for (int n = 2; holder(name) != nullptr; n++) name = base + " " + std::to_string(n);
-        }
-        giveFile(&p, folder, name, seq);
-        i++;
+        left.push_back(std::move(p));
     }
-    return changed;
+    *lists = std::move(left);
+    return true;
 }
 
 }  // namespace nanom3u

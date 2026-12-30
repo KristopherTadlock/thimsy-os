@@ -43,6 +43,9 @@
 namespace android {
 namespace nanoffi {
 
+// Bytes that a pointer leads to, as an argument.
+inline std::string_view bytes(const void* data, size_t size) { return {static_cast<const char*>(data), size}; }
+
 enum Kind : uint8_t { kBool = 1, kInt, kFloat, kBytes, kList, kNothing, kSomething };
 
 class Out {
@@ -70,7 +73,10 @@ private:
         if (!v.empty()) mBytes.append(reinterpret_cast<const char*>(v.data()), v.size());
     }
     // Bytes that are in no std::string yet.
-    void put(std::string_view v) { word(kBytes, v.size()); mBytes.append(v.data(), v.size()); }
+    void put(std::string_view v) {
+        word(kBytes, v.size());
+        if (!v.empty()) mBytes.append(v.data(), v.size());
+    }
     // No char*: it would become a bool.
     void put(const char* v) { put(std::string(v)); }
     template <class T>
