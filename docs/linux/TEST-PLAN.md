@@ -1161,3 +1161,9 @@ The numbers are the baseline that the later stages of the port are held to. Take
 - [x] `test_net_scripts.py` on the program as it ran on the scripts; old and new on 69,000 runs and in a network namespace.
 - [ ] Linux image: `usr/libexec/thimsy/thimsy-net` and its three links in `usr/share/thimsy/net` are there.
 - [ ] ARC-D: Wi-Fi with DHCP and with a static address, off and on, after a sleep; a USB Ethernet adapter in and out.
+
+### The swap in Rust, stage 4 (RUST-47 to RUST-49): host-tested, no image built, never on a real swap file
+
+- [x] Its 51 tests, ported one for one, and new ones; the C++ and the Rust program on 2,237 runs with the same calls; Nano's rules against its headers.
+- [ ] `linux/tests/qemu`'s swap test, which has not run with the Rust program.
+- [ ] ARC-D: the swap file on the games drive is on after a start, survives a sleep, and is gone from the drive when it is switched off.
