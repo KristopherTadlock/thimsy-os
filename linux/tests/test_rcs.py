@@ -5127,7 +5127,7 @@ class TestTornGpt(unittest.TestCase):
         code = "\n".join(check_rcs.split_comment(line)[0] for line in rck.splitlines())
         self.assertLess(code.index('while [ -d "$R/run/thimsy/boot/firstboot.lock" ]'),
                         code.index('[ -n "$R" ] || end_programs'))
-        for signal in ("kill -TERM -1", "kill -KILL -1"):   # nowhere but in end_programs
+        for signal in ("pkill -KILL -x wpa_cli", "\tkill -TERM -1", "\tkill -KILL -1"):   # nowhere but in end_programs
             self.assertEqual(code.count(signal), 1)
             self.assertLess(code.index("end_programs() {"), code.index(signal))
             self.assertLess(code.index(signal), code.index("VERB= asked= closed="))
@@ -5318,12 +5318,15 @@ kill() {
 	echo "$*" >> "$R/signals"
 	if [ "$1" = "%s" ]; then goes=%d; gone; fi
 }
+pkill() { echo "pkill $*" >> "$R/signals"; }
 sleep() {
 	now=$((now + %d))
 	tick
 	if [ -n "$goes" ]; then goes=$((goes - 1)); gone; fi
 }
 kill -0 stand-in 2>/dev/null || exit 3
+pkill stand-in 2>/dev/null; grep -q "^pkill stand-in$" "$R/signals" || exit 4
+: > "$R/signals"
 tick
 end_programs
 echo "$((now - 10000)) $ENDED" > "$R/end.out"
@@ -5338,19 +5341,19 @@ echo "$((now - 10000)) $ENDED" > "$R/end.out"
         return self.w.read("signals").splitlines(), name, int(took)
 
     def test_a_program_that_ends_by_itself_is_waited_for_no_longer(self) -> None:
-        both = ["-TERM -1", "-KILL -1"]   # the KILL is for what may have started behind the last look
+        both = ["pkill -KILL -x wpa_cli", "-TERM -1", "-KILL -1"]   # the KILL is for what may have started behind the last look
         self.assertEqual(self.end_programs(9, "-TERM", 0), (both, "programs", 0))
         self.assertEqual(self.end_programs(9, "-TERM", 3), (both, "programs (last stuck)", 27))
 
     def test_a_program_that_stays_is_killed_after_five_seconds(self) -> None:
         # 0.09 s a look, as on the RG ARC-D: a count of 100 looks would be 9 s. One look more at most.
-        both = ["-TERM -1", "-KILL -1"]
+        both = ["pkill -KILL -x wpa_cli", "-TERM -1", "-KILL -1"]
         self.assertEqual(self.end_programs(9, "-KILL", 0), (both, "programs (stuck killed)", 504))
         # Its end is waited for before the drives are closed.
         self.assertEqual(self.end_programs(9, "-KILL", 2), (both, "programs (stuck killed)", 522))
 
     def test_a_program_no_signal_ends_holds_the_shutdown_six_seconds(self) -> None:
-        both = ["-TERM -1", "-KILL -1"]
+        both = ["pkill -KILL -x wpa_cli", "-TERM -1", "-KILL -1"]
         self.assertEqual(self.end_programs(9), (both, "programs (stuck killed)", 504 + 108))
         # A slow look (a busy card) and a clock that stands still end it as well.
         self.assertEqual(self.end_programs(200), (both, "programs (stuck killed)", 600 + 200))
