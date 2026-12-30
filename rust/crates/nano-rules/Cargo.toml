@@ -1,0 +1,13 @@
+[package]
+name = "nano-rules"
+description = "The rules that Nano's C++ and the Linux image's Rust share, held equal to nano/'s headers by a test"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# As the headers say: thimsy-session and thimsy-swap, which are MIT, use them (DECISIONS.md I5).
+license = "Apache-2.0 OR MIT"
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

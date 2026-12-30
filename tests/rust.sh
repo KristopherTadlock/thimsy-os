@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # tests/run.sh rust: everything about rust/ (rust/README.md), with the compiler of rust/toolchain.sh.
-#   its format and clippy's findings, which are errors, for the PC and for 64-bit Arm; its own tests;
+#   its format and clippy's findings, which are errors, for the PC and for 64-bit Arm; its own tests, one of which
+#   compiles nano/'s rule headers with g++ and asks them what it asks their copies in Rust (crates/nano-rules);
 #   nano/NanoFfi.h against the library: a C++ program that calls every function the header declares, and the
 #   library exports those and no other of its own; libthimsy/src/ffi.h's names likewise (libthimsy's own suite,
 #   tests/run.sh cxx, calls them);

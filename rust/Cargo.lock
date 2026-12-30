@@ -15,6 +15,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "nano-rules"
+version = "0.1.0"
+
+[[package]]
 name = "thimsy-base"
 version = "0.1.0"
 

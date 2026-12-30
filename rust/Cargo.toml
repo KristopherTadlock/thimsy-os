@@ -5,6 +5,7 @@ resolver = "2"
 members = [
     "crates/nano-ffi",
     "crates/nano-ffi-linux",
+    "crates/nano-rules",
     "crates/thimsy-base",
     "crates/thimsy-btagent",
     "crates/thimsy-charge",
