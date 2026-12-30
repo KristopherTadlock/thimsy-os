@@ -375,12 +375,23 @@ pub fn open_at(dir: RawFd, path: &CStr, flags: c_int) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// The bytes a user other than root may still write to the partition that `file` is on.
-pub fn free_bytes(file: &File) -> io::Result<u64> {
+/// How full a partition is, in bytes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Room {
+    /// what a user other than root may still write
+    pub free: u64,
+    pub total: u64,
+}
+
+/// How full the partition is that `file` is on.
+pub fn partition_room(file: &File) -> io::Result<Room> {
     let mut s = StatVfs::default();
     // SAFETY: an open descriptor, and one struct statvfs, which the call writes.
     check(unsafe { fstatvfs(file.as_raw_fd(), &mut s) })?;
-    Ok(s.bavail.saturating_mul(s.frsize))
+    Ok(Room {
+        free: s.bavail.saturating_mul(s.frsize),
+        total: s.blocks.saturating_mul(s.frsize),
+    })
 }
 
 /// A new file in the folder `dir`, open for reading and writing, whose name (`prefix` and six characters) is already
