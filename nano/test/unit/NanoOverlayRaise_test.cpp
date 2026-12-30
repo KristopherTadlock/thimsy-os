@@ -180,6 +180,35 @@ TEST(OverlayAhead, ALoadingAppShortOfRamIsLeftAlone) {
     EXPECT_EQ(a.next(100 + Ahead::kRamCheckKeptMs, false, true, ram, true, true), Ahead::Do::Part);
 }
 
+// The game takes its memory while it loads: the build stops, and begins again only after another look.
+TEST(OverlayAhead, AGameThatTakesTheRamWhileItLoadsStopsTheBuild) {
+    Ahead a;
+    long mb = 900;
+    const auto ram = [&] { return mb; };
+    EXPECT_EQ(a.next(100, false, true, ram, true, true), Ahead::Do::Part);
+    a.ran(100, 101);
+    mb = 60;
+    EXPECT_EQ(a.next(100 + Ahead::kRamCheckMs, false, true, ram, true, true), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(1200, true, 250, true, true), 250);
+    mb = 900;
+    EXPECT_EQ(a.next(1200, false, true, ram, true, true), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(100 + Ahead::kRamCheckMs + Ahead::kRamCheckKeptMs, false, true, ram, true, true), Ahead::Do::Part);
+}
+
+// And what it has left is asked once more behind its picture.
+TEST(OverlayAhead, TheRamIsAskedAgainBehindTheGamesPicture) {
+    Ahead a;
+    long mb = 900;
+    const auto ram = [&] { return mb; };
+    EXPECT_EQ(a.next(100, false, true, ram, true, true), Ahead::Do::Part);
+    a.ran(100, 101);
+    mb = 60;
+    EXPECT_EQ(a.next(200, true, true, ram, true), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(200 + Ahead::kSettleMs, true, true, ram, true), Ahead::Do::Nothing);
+    mb = 900;
+    EXPECT_EQ(a.next(200 + Ahead::kSettleMs + Ahead::kRamCheckKeptMs, true, true, ram, true), Ahead::Do::Part);
+}
+
 // What no first picture needs (6 here) waits for the menu to be open.
 TEST(OverlayAhead, ARunningGamePaysOnlyForTheFirstPicture) {
     using android::overlayraise::aheadLeft;

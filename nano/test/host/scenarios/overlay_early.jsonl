@@ -1,0 +1,9 @@
+# CU-QUICK-RAISE-8: while the game still loads (overlay_app_up 2) the Quick Menu's small set is begun, but its picture
+# is drawn only behind the game's own (1).
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_app_up": "2", "sys.gammaos.nano.raise_ram": "900"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
+{"wait_ms": 6000}
+{"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready"}}
+{"set_prop": {"sys.thimsy.host.overlay_app_up": "1"}}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready", "value": "drawn"}, "none": {"ev": "overlay", "op": "frame"}}, "within_ms": 120000}
+{"quit": true}

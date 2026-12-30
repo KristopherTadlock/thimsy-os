@@ -12,4 +12,5 @@
 {"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "overlay", "op": "hide", "applied": true}], "within_ms": 10000}
 {"wait_ms": 4000}
 {"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready"}}
+{"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.raise_rest", "value": "given back"}, "note": "counts from the show above"}
 {"quit": true}

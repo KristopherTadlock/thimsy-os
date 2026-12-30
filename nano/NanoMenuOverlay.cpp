@@ -2353,7 +2353,10 @@ bool NanoMenu::aheadSlice() {
              && aheadSmall() == small && aheadLeft());
     // The GPU's share of it (uploads, mipmaps, the glyphs' blits) done before the next slice, so it never
     // queues up in front of the game's frames or of the raise's first one.
+    // While the menu is open a GPU that hangs here is told to nano-rescue, as one that hangs in render().
+    nanorescue::GpuSub shown(mOverlayMode && mOverlayShown ? mHb : nullptr, overlayNowNs());
     glFinish();
+    shown.end(overlayNowNs());
     const int64_t endMs = uptimeMillis();
     mAheadCpuMs += partMs - startMs;
     mAheadGpuMs += endMs - partMs;
@@ -2449,13 +2452,23 @@ void NanoMenu::aheadLogBuilt(const char* where) const {
           (long long)mAheadLongestMs, (long long)mAheadGpuMs, mAheadFreeMb, overlayFreeRamMb());
 }
 
+// Only where the overlay is new for each app (Linux). One that stays builds it once, and leaves a small device
+// to its loading app.
+bool NanoMenu::aheadEarly() const {
+    return aheadSmall() && mAheadPhase < kAheadRehearse && nanoseam::overlaylayer::endsWithApp();
+}
+
 // The open menu's own loop: the text of its submenus (CU-QUICK-RAISE-8). Behind the running game it took a
-// fifth of the GPU for ten seconds and more; here the game is paused or covered. Only once the raise is over
-// (its picture, its lists, the icons, which a worker makes) and nothing moves; the next press comes first. A
-// submenu opened before it is done draws its text as it comes.
+// fifth of the GPU for ten seconds and more; here the game is paused. One that runs on under the menu (Dual
+// Screen, or the pause switched off) is left alone here too. Only once the raise is over (its picture, its
+// lists, the icons, which a worker makes) and nothing moves; the next press comes first. A submenu opened
+// before it is done draws its text as it comes.
 void NanoMenu::overlayRestTick() {
     if (!mOverlayMode || !mOverlayShown || mOverlayGpuParked || mAheadPhase < kAheadIcons || !mPs3MenuBuilt) return;
     if (!mRaiseNotes.over || mOverlayEnterStart >= 0.0f || mLateLists.pending() || mIconLater.any()) return;
+    const bool gameRuns = !mOverlayWallpaper && mRaiseFocus.kind != nanofocus::FocusKind::None
+        && (!mGameHold.holds(overlaypause::kReasonMenu) || mGameLetRun);
+    if (gameRuns) return;
     if (!mRestOpen) {
         mRestOpen = true;
         mAhead = overlayraise::Ahead(overlayraise::Ahead::kHomePace);   // the next park sets the game's again
@@ -2467,7 +2480,8 @@ void NanoMenu::overlayRestTick() {
     const int64_t now = uptimeMillis();
     const bool still = now >= std::max<int64_t>(mLastInputMs, mLastPointerMs) + overlayraise::kHomeStillMs
         && mNavHeldDir == NavDir::None && !mTouchDown && !mTouch.flinging() && !mTouch.tracking()
-        && !mOverlayLaunchPending && !mOskOverApp && !mPromptUp && !ndsInModal() && !ndsPlayerActive();
+        && !mOverlayLaunchPending && !mOskOverApp && !mPromptUp && !ndsInModal() && !ndsPlayerActive()
+        && !(mNdsTheme && mNdsIntroStart > 0 && now - mNdsIntroStart <= 3000);   // the DSi look's entrance
     if (mAhead.next(now, still, /*left=*/true, overlayRaiseRamMb) != overlayraise::Ahead::Do::Part) return;
     if (!aheadSlice()) aheadLogBuilt("while it was open");
 }

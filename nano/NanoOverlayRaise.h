@@ -240,9 +240,22 @@ class Ahead {
         if (gone_ && !small) return Do::Nothing;
         if (!appUp) {
             readyMs_ = -1;
-            return small && early ? smallPart(nowMs, freeMb) : Do::Nothing;
+            if (!small || !early) return Do::Nothing;
+            early_ = true;
+            // The app is still taking its memory: another look every second, and a stop when it runs short.
+            if (smallBegun_ && nowMs >= ramMs_) {
+                smallBegun_ = freeMb() >= kSmallMb;
+                ramMs_ = nowMs + (smallBegun_ ? kRamCheckMs : kRamCheckKeptMs);
+            }
+            return smallPart(nowMs, freeMb);
         }
-        if (readyMs_ < 0) readyMs_ = nowMs + pace_.settleMs;
+        if (readyMs_ < 0) {
+            readyMs_ = nowMs + pace_.settleMs;
+            if (early_) {   // what the app left free is known now
+                early_ = smallBegun_ = false;
+                ramMs_ = 0;
+            }
+        }
         if (nowMs < readyMs_) return Do::Nothing;
         if (small) return smallPart(nowMs, freeMb);
         if (nowMs >= ramMs_) {
@@ -291,7 +304,7 @@ class Ahead {
     Do smallPart(long long nowMs, FreeMb freeMb) {
         if (!smallBegun_ && nowMs >= ramMs_) {
             smallBegun_ = freeMb() >= kSmallMb;
-            ramMs_ = smallBegun_ ? 0 : nowMs + kRamCheckKeptMs;   // 0: the rest looks for itself
+            ramMs_ = !smallBegun_ ? nowMs + kRamCheckKeptMs : early_ ? nowMs + kRamCheckMs : 0;   // 0: the rest looks for itself
         }
         return smallBegun_ && nowMs >= partMs_ ? Do::Part : Do::Nothing;
     }
@@ -303,6 +316,7 @@ class Ahead {
     bool begun_ = false;       // there was RAM to build
     bool gone_ = false;        // given back: nothing more until the next park
     bool smallBegun_ = false;  // there was RAM for the small set
+    bool early_ = false;        // the small set is being built while the app loads
 };
 
 // Whether the app behind a parked overlay has its picture up, where no one tells (Android): it has had focus,

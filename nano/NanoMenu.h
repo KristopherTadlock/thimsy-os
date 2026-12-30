@@ -1295,7 +1295,7 @@ private:
     bool mSmallSet = false;           // persist.gammaos.nano.raise.small_set, as the last park found it
     bool mRestGone = false;           // what is not of the small set was given back: the rows hold freed names
     bool aheadSmall() const { return mSmallSet && mAheadPhase >= 0 && mAheadPhase <= kAheadRehearse; }
-    bool aheadEarly() const { return aheadSmall() && mAheadPhase < kAheadRehearse; }   // may be built while the app loads
+    bool aheadEarly() const;          // what is next may be built while the app loads
     bool mRestBehind = false;         // persist.gammaos.nano.raise.rest_behind, as the last park found it
     bool mRestOpen = false;           // the open menu builds what is left (overlayRestTick)
     bool aheadLeft() const {
