@@ -280,15 +280,14 @@ class LayoutTest(unittest.TestCase):
         """device-safety-2: the image's backup GPT (its last 33 sectors) ends 1 MiB before
         the games start D60firstboot computes, so a re-written image leaves the old
         library's boot region (its first 24 sectors) intact."""
-        d60 = (LINUX / "board/common/rootfs-overlay/etc/init.d/deferred/D60firstboot"
-               ).read_text(encoding="utf-8")
-        m = re.search(r"^GAP_MIB=(\d+)$", d60, re.M)
-        self.assertIsNotNone(m, "D60firstboot has no GAP_MIB")
+        d60 = (LINUX.parent / "rust/crates/thimsy-init/src/first_boot.rs").read_text(encoding="utf-8")
+        m = re.search(r"^const GAP_MIB: i64 = (\d+);$", d60, re.M)
+        self.assertIsNotNone(m, "first-boot has no GAP_MIB")
         gap = int(m.group(1))
         self.assertEqual(gap, gpt_check.GAMES_GAP_MIB)
-        for name, want in (("INFO_N", gpt_check.INFO_INDEX), ("GAMES_N", gpt_check.GAMES_INDEX)):
-            m = re.search(r"^%s=(\d+)$" % name, d60, re.M)
-            self.assertIsNotNone(m, "D60firstboot has no %s" % name)
+        for name, want in (("INFO_ENTRY", gpt_check.INFO_INDEX), ("GAMES_ENTRY", gpt_check.GAMES_INDEX)):
+            m = re.search(r"^const %s: u32 = (\d+);$" % name, d60, re.M)
+            self.assertIsNotNone(m, "first-boot has no %s" % name)
             self.assertEqual(int(m.group(1)), want, name)
         for fam in BOARDS:
             with self.subTest(family=fam):

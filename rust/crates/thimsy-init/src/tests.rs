@@ -3,6 +3,8 @@
 
 //! The tests, and a root folder of their own for each.
 
+mod card;
+mod first_boot;
 mod library;
 mod shell;
 mod ssh_gate;

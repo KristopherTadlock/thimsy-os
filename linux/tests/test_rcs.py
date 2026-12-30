@@ -592,11 +592,12 @@ class TestCheckRcsFaults(unittest.TestCase):
         self.assertEqual(self.check(), [])
 
     def test_every_line_outside_a_heredoc_is_looked_at(self) -> None:
-        """A shift is no here-document: one in D60firstboot, the script that formats a partition,
-        kept the rest of it (570 lines) from the checks."""
+        """A shift is no here-document: one in D60firstboot, when that script did the work itself, kept
+        the rest of it (570 lines) from the checks."""
         d60 = self.initd / "deferred" / "D60firstboot"
-        text = d60.read_text(encoding="utf-8")
-        self.assertIn("(_b << _sh)", text)
+        text = d60.read_text(encoding="utf-8") + "LE_OUT=$((LE_OUT + (_b << _sh)))\n"
+        write_lf(d60, text)
+        self.assertEqual(self.check(), [])
         write_lf(d60, text + "ls /dev/block/by-name\n")
         self.assertTrue(any("D60firstboot" in m and "by-name" in m for m in self.check()))
         write_lf(d60, text)
@@ -5481,6 +5482,7 @@ echo "$((now - 10000)) $ENDED" > "$R/end.out"
 
 
 @needs_sh
+@rust_programs.needed
 class D60Case(WorldCase):
     """D60firstboot's world: the standard disks, booted from mmcblk1."""
 
@@ -5556,6 +5558,7 @@ class D60Case(WorldCase):
         self.assert_others_untouched()
 
 
+@rust_programs.needed
 @needs_sh
 class TestD60FirstBoot(D60Case):
     def test_first_boot(self) -> None:
@@ -5648,10 +5651,9 @@ class TestD60FirstBoot(D60Case):
         self.assertEqual(list(elsewhere.iterdir()), [])
         for name in ("firstboot.lock", "firstboot.probe", "firstboot.seed"):
             self.assertFalse((run / "boot" / name).exists(), name)
-        d60 = (LINUX / "board/common/rootfs-overlay" / INITD / "deferred/D60firstboot").read_text(
-            encoding="utf-8")
-        for var in ("LOCK", "PROBE", "SEED"):
-            self.assertIn("%s=$R/run/thimsy/boot/firstboot." % var, d60, var)
+        for var, source in (("LOCK", "first_boot.rs"), ("PROBE", "first_boot.rs"), ("SEED", "first_boot/packins.rs")):
+            self.assertIn('const %s: &str = "/run/thimsy/boot/firstboot.%s";' % (var, var.lower()),
+                          (INIT_CRATE / source).read_text(encoding="utf-8"))
 
     def test_a_term_while_the_table_is_written_is_ignored(self) -> None:
         """device-safety-1: rcK's TERM reaches D60 while its sfdisk writes. Each sfdisk here sends it to
@@ -5664,6 +5666,28 @@ class TestD60FirstBoot(D60Case):
         self.w.run(self.D60, "start")
         self.assertGreater(len((self.w.tmp / "sent").read_text().split()), 3)
         self.assert_done()
+
+    def test_the_script_hands_on_init_confs_tunables(self) -> None:
+        """The program has no values of its own: without one of them it does nothing."""
+        r = self.w.run(rust_programs.PLACES["first-boot"], check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.w.calls(), [])
+        self.assertIn("THIMSY_GAMES_NAME is missing or no value for it: nothing done", self.w.read("dev/kmsg"))
+        self.w.write("etc/thimsy/init.conf", "THIMSY_GAMES_NAME=roms\nTHIMSY_GAMES_LABEL=ROMS\n"
+                                             "THIMSY_GAMES_MIN_MIB=100000\n")
+        self.w.run(self.D60, "start")
+        self.assertIn("no games partition", self.w.boot_log())
+        self.w.write("etc/thimsy/init.conf", "THIMSY_GAMES_NAME=roms\nTHIMSY_GAMES_LABEL=ROMS\n")
+        self.w.run(self.D60)   # start is what it does without a word
+        p6 = self.w.disk("mmcblk1")["parts"]["6"]
+        self.assertEqual((p6["name"], p6["fs"]["label"], p6["type"]), ("roms", "ROMS", BASICDATA))
+
+    def test_only_start_starts_it(self) -> None:
+        self.w.run(self.D60, "stop")
+        r = self.w.run(self.D60, "restart", check=False)
+        self.assertEqual((r.returncode, r.stderr.split()[-1]), (2, b"start|stop"))
+        self.assertEqual(self.w.calls(), [])
+        self.assertFalse((self.w.root / "run/thimsy/boot").exists())
 
     def test_second_run_changes_nothing(self) -> None:
         self.w.run(self.D60, "start")
@@ -5793,6 +5817,7 @@ class TestD60FirstBoot(D60Case):
         self.assertIn(["-L", "THIMSY", "/dev/sda6"], self.writes())
 
 
+@rust_programs.needed
 @needs_sh
 class TestD60Readopt(D60Case):
     """device-safety-2: the image written again over a used Thimsy card. The card's bytes are a
@@ -6116,6 +6141,7 @@ class TestD60Readopt(D60Case):
         self.assert_invariant()
 
 
+@rust_programs.needed
 @needs_sh
 @needs_links
 class TestD60PackIns(D60Case):
@@ -6514,6 +6540,7 @@ class TestD60PackIns(D60Case):
         self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
 
 
+@rust_programs.needed
 @needs_sh
 @needs_links
 class TestD60Bundle(D60Case):
