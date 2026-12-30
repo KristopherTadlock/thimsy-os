@@ -67,10 +67,14 @@ class Rust(util.TestCase):
     def test_the_image_has_every_program(self):
         """linux/package/thimsy-rust names what Cargo makes: a crate or a program left out would be missing in the image."""
         recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk").replace("\\\n", "")
-        packages = re.search(r"(?m)^THIMSY_RUST_PACKAGES = (.*)$", recipe).group(1).split()
-        named = [name for where in ("PROGRAMS", "HELPERS", "STATIC")
-                 for name in re.search(r"(?m)^THIMSY_RUST_%s = (.*)$" % where, recipe).group(1).split()]
-        static = re.search(r"(?m)^THIMSY_RUST_STATIC = (.*)$", recipe).group(1).split()
+
+        def listed(name):
+            """With what the options add (+=)."""
+            return " ".join(re.findall(r"(?m)^THIMSY_RUST_%s \+?= (.*)$" % name, recipe)).split()
+
+        packages = listed("PACKAGES")
+        named = listed("PROGRAMS") + listed("HELPERS") + listed("STATIC")
+        static = listed("STATIC")
         programs = []
         for crate in crates():
             folder = os.path.join(RUST, "crates", crate, "src")
@@ -83,6 +87,27 @@ class Rust(util.TestCase):
                 self.assertIn(crate, packages)
         self.assertEqual(sorted(named), sorted(programs))
         self.assertEqual([p for p in packages if p not in crates()], [])
+        self.assertEqual([p for p in listed("HELPER_LINKS") if p not in listed("HELPERS")], [])
+
+    def test_a_crate_that_links_a_c_library_is_checked_against_it(self):
+        """What it declares by hand: rust/abi.sh knows the crate, and the image's build and tests/rust.sh run it for it. The
+        image has the program only where an option says that the library is there."""
+        recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk").replace("\\\n", "")
+        options = text("linux", "package", "thimsy-rust", "Config.in")
+        linking = [crate for crate in crates() if any(
+            "#[link(name" in text(os.path.join(folder, name))
+            for folder, _, names in os.walk(os.path.join(RUST, "crates", crate, "src")) for name in names)]
+        self.assertTrue(linking)
+        for crate in linking:
+            with self.subTest(crate):
+                self.assertRegex(text("rust", "abi.sh"), r"(?m)^    %s\)$" % crate)
+                self.assertRegex(text("tests", "rust.sh"), r"(?m)^ +links %s [a-z]" % crate)
+                option = "BR2_PACKAGE_THIMSY_RUST_" + crate.removeprefix("thimsy-").upper()
+                self.assertIn("\nconfig %s\n" % option, options)
+                part = recipe.split("\nifeq ($(%s),y)\n" % option)[1].split("\nendif\n")[0]
+                for name in ("PACKAGES", "C_USERS"):
+                    self.assertIn("\nTHIMSY_RUST_%s += %s\n" % (name, crate), part)
+                self.assertIn("\nTHIMSY_RUST_DEPENDENCIES += ", "\n" + part)
 
     def test_what_rust_has_a_copy_of(self):
         """Rules and numbers that a program in C++ has too, where one side changed alone would break the other: what

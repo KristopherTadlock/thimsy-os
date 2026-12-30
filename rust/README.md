@@ -12,11 +12,13 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | `crates/thimsy-tools` | `thimsy-prop`, `thimsy-readfile` and `thimsy-readahead` |
 | `crates/thimsy-update` | System Update from a file on storage media (`linux/docs/update.md`), a library and its program |
 | `crates/thimsy-start` | `/init` of the small system that writes an update between two starts; static |
+| `crates/thimsy-sharefs` | WebDAV and FTP network shares as a file system, over libcurl and libfuse3 (`linux/src/thimsy-sharefs/README.md`) |
 | `crates/thimsy-charge` | the charge screen of a device that is off (`linux/src/thimsy-charge/README.md`) |
 | `crates/thimsy-stage` | the supervisor of a running game (`linux/src/thimsy-stage/README.md`) |
 | `toolchain.sh` | downloads the one compiler version, by hash, and prints where it is |
 | `build.sh` | builds libraries and programs for a target |
 | `nano-ffi.sh` | `build.sh` for `libnano_ffi.a` alone |
+| `abi.sh` | holds what a crate declares itself of a C library (numbers, structs) against the library's headers |
 | `libthimsy.mk` | `libthimsy_ffi.a` for the host Makefiles of the programs in C++ |
 
 ## How it reaches the images
@@ -43,6 +45,9 @@ the package stops the build when the two differ.
 - **A panic ends the program.** It must never unwind into C++ (`panic = "abort"`).
 - **No outside crates yet.** Buildroot builds without a network. The first one needs its source packed for Buildroot and
   its licence checked; `tests/unit/test_rust.py` fails until then.
+- **A C library's calls are declared in one file of the crate that makes them**, by hand, and `abi.sh` holds its numbers and
+  structs against the library's headers, the PC's and the image's. Such a program is in the image only where the
+  library is: it has an option of its own under `BR2_PACKAGE_THIMSY_RUST`.
 - **A crate that `nano-ffi` uses** goes into `THIMSY_RUST_ANDROID` in `tools/nano-tree/patch_series.sh`, so that a change to
   it makes Android's image build again. One that only the Linux image has does not.
 
@@ -52,7 +57,9 @@ the package stops the build when the two differ.
 `thimsy-base` and the tools are tested from C++, by libthimsy's suite (`tests/run.sh cxx`), which calls them through its
 headers and runs the tools; AddressSanitizer sees the C++ side alone.
 A program with a crate of its own has its tests in the crate, and what runs the whole program stays in its folder under
-`linux/src` (`tests/run.sh cxx`). `tests/run.sh rust` is part of `image-android`, `image-linux` and `image-both`, so a failure stops an image build, and GitHub runs it on every pull
+`linux/src` (`tests/run.sh cxx`). A crate that links a C library is tested where its development files are installed
+(`scripts/ci_host_libraries.sh`). `tests/run.sh rust` is part of `image-android`, `image-linux` and `image-both`, so a failure stops an image build, and GitHub runs it on every pull
 request. The compiler is downloaded the first time (about 210 MB, 925 MB on disk, in `~/.cache/thimsy/rust`).
 
-With a Rust of your own: `cd rust && cargo test`.
+With a Rust of your own: `cd rust && cargo test`, with `--exclude thimsy-sharefs --workspace` where libcurl's or libfuse3's
+development files are missing.

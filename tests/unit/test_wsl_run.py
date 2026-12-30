@@ -72,7 +72,7 @@ class FromWindows(util.TestCase):
         script = text("tests/run.sh")
         body = script[script.index("\n  cxx | scenarios)\n"):script.index("\n# Tests that read an AOSP tree")]
         read = set(re.findall(r"\$\{(THIMSY_\w+)", body)) - {"THIMSY_WSL_DISTRO"} | {"THIMSY_IMAGE"} | set(self.settings)
-        self.assertIn("THIMSY_NEED_SHARE_SERVERS", read)
+        self.assertIn("THIMSY_NEED_FFMPEG", read)
         self.assertIn("THIMSY_CXX_PART", read)
         names = {name.partition("/")[0] for name in forwarded("tests/run.sh")}
         self.assertEqual(read - names, set(), "add to WSLENV in tests/run.sh")
