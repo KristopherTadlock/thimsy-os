@@ -289,7 +289,8 @@ jobs:
           set -o pipefail
           tests=
           for p in $(ls -t "$HOME"/.cache/thimsy/rust-*/target/debug/deps/thimsy_session-* | grep -v '\.d$'); do
-            if "$p" --list | grep -q '^io::tests::privileges::'; then
+            # Not grep -q: it leaves at the first line, and the program then ends with an error for its closed pipe.
+            if "$p" --list | grep '^io::tests::privileges::' >/dev/null; then
               tests=$p
               break
             fi
