@@ -31,6 +31,7 @@
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
 #include "modules/Battery.h"
+#include "modules/DualScreen.h"  // makeLease
 #include "io/Cgroup.h"
 #include "io/DriveCovers.h"
 #include "io/LaunchViews.h"
@@ -2527,7 +2528,8 @@ bool LaunchModule::takeLease(Context& ctx, Active* a, const std::string& asked, 
     }
     ok = ok && kms::planLeases(card, {output}, &sets, err);
     if (ok) {
-        a->leaseFd = kms::createLease(card_, io_.ioctl, sets[0].objects(), &a->lessee, err);
+        a->leaseFd = makeLease(ctx, card_, io_.ioctl, sets[0].objects(), /*oneScreen=*/true, sets[0].connector,
+                               &a->lessee, err);
         ok = a->leaseFd >= 0;
     }
     if (!ok) {

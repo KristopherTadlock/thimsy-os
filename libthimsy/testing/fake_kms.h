@@ -68,6 +68,7 @@ class FakeKms {
 
     bool masterHeldElsewhere = false;   // another file (Nano) is master: SET_MASTER fails EBUSY
     bool refuseLeases = false;          // a kernel without leases: CREATE_LEASE fails EINVAL
+    int leaseError = 0;                 // CREATE_LEASE fails with this errno, whatever is asked
     bool master = false;
     bool universal = false;
     int probes = 0;
@@ -309,6 +310,7 @@ class FakeKms {
             case DRM_IOCTL_MODE_CREATE_LEASE: {
                 auto* cl = static_cast<struct drm_mode_create_lease*>(arg);
                 if (refuseLeases) return err(EINVAL);
+                if (leaseError != 0) return err(leaseError);
                 if (!master) return err(EACCES);
                 if (cl->flags & ~static_cast<uint32_t>(O_CLOEXEC | O_NONBLOCK)) return err(EINVAL);
                 const uint32_t* ids = reinterpret_cast<const uint32_t*>(static_cast<uintptr_t>(cl->object_ids));

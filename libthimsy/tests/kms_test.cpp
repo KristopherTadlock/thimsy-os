@@ -139,6 +139,9 @@ TEST(Kms, LeasesNeedMaster) {
     uint32_t lessee = 0;
     EXPECT_EQ(thimsy::kms::createLease(3, k.fn(), sets[0].objects(), &lessee, &err), -1);
     EXPECT_NE(err.find("CREATE_LEASE"), std::string::npos);
+    int error = 0;
+    EXPECT_EQ(thimsy::kms::createLease(3, k.fn(), sets[0].objects(), &lessee, &err, &error), -1);
+    EXPECT_EQ(error, EACCES);
 
     k.masterHeldElsewhere = true;
     EXPECT_FALSE(thimsy::kms::setMaster(3, k.fn(), &err));
@@ -146,8 +149,9 @@ TEST(Kms, LeasesNeedMaster) {
     ASSERT_TRUE(thimsy::kms::setMaster(3, k.fn(), &err)) << err;
 
     uint32_t a = 0, b = 0;
-    const int fa = thimsy::kms::createLease(3, k.fn(), sets[0].objects(), &a, &err);
+    const int fa = thimsy::kms::createLease(3, k.fn(), sets[0].objects(), &a, &err, &error);
     ASSERT_GE(fa, 0) << err;
+    EXPECT_EQ(error, 0);
     const int fb = thimsy::kms::createLease(3, k.fn(), sets[1].objects(), &b, &err);
     ASSERT_GE(fb, 0) << err;
     EXPECT_NE(a, b);

@@ -92,6 +92,18 @@ TEST(DualRule, LeasesAreExpectedUntilRefused) {
     EXPECT_TRUE(leasesTried("0"));
 }
 
+TEST(DualRule, WhichLeaseErrorsAreARefusal) {
+    for (int e : {EOPNOTSUPP, ENOTTY}) {
+        EXPECT_TRUE(leaseErrorIsRefusal(e, true)) << e;
+        EXPECT_TRUE(leaseErrorIsRefusal(e, false)) << e;
+    }
+    EXPECT_TRUE(leaseErrorIsRefusal(EINVAL, true));
+    EXPECT_FALSE(leaseErrorIsRefusal(EINVAL, false));   // perhaps only this set of both panels
+    for (int e : {ENOMEM, EMFILE, ENFILE, EBUSY, EINTR, EACCES, ENOENT, ENOSPC}) {
+        EXPECT_FALSE(leaseErrorIsRefusal(e, true)) << e;
+    }
+}
+
 TEST(DualRule, BothScreensMustReadConnected) {
     DualFacts f = facts();
     f.connected["HDMI-A-1"] = false;
@@ -479,6 +491,43 @@ TEST_F(DualModuleTest, AKernelWithoutLeases) {
     const size_t tried = opened.size();
     launch();
     EXPECT_EQ(opened.size(), tried);
+}
+
+// A first lease that fails for a passing reason is no refusal: Dual Screen stays, the next launch tries.
+TEST_F(DualModuleTest, APassingErrorIsNoRefusal) {
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    kms.leaseError = ENOMEM;
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_FALSE(kms.master);
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    EXPECT_TRUE(svc.logged("dual: no leases for this launch: HDMI-A-1: CREATE_LEASE"));
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    kms.leaseError = 0;
+    launch();
+    EXPECT_EQ(key(kKeyDisplayLeases), "1");
+    EXPECT_EQ(holder->fds.size(), 2u);
+}
+
+// The Launch module's own lease (Keep Running) was the first, and refused: the screens stay as they are
+// under that game too, and go at its end.
+TEST_F(DualModuleTest, ARefusalMetByAKeptAppCountsFromItsEnd) {
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    holder->game.hook = "none";   // no leases from this module
+    launch();
+    set(kKeyDisplayLeases, "0");
+    svc.gamePgidValue = 4242;
+    set("sys.thimsy.game.pid", "4242");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    svc.gamePgidValue = 0;
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    EXPECT_EQ(key(kKeyDisplayDual), "0");
 }
 
 // The same with the built-in screen as the main one: a game without the hook is still told its panel.
@@ -1042,6 +1091,25 @@ TEST_F(PanelModuleTest, ARefusalEndsTheSplit) {
     holder->end(*holder->ctx_);
     EXPECT_EQ(key(kKeyDisplayPanelsSplit), "0");
     EXPECT_EQ(key(kKeyDisplayPanelSecond), "");
+}
+
+// A set of both panels the kernel will not take (EINVAL) says nothing of leases: the split stays, and an
+// ordinary game's lease tells. A kernel that does not know the call (ENOTTY) has refused.
+TEST_F(PanelModuleTest, ADualStackSetNotTakenIsNoRefusal) {
+    start();
+    set(kKeyDisplayPanelMain, "DSI-2");
+    holder->game.extra[kLaunchDualStack] = "1";
+    kms.leaseError = EINVAL;
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "1");
+    kms.leaseError = ENOTTY;
+    launch();
+    EXPECT_EQ(key(kKeyDisplayLeases), "0");
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "0");
 }
 
 // A Dual-Stack game on one screen (or one panel left) is an ordinary game.

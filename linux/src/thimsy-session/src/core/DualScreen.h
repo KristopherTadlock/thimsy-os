@@ -33,6 +33,8 @@
 // launch's until then (heldDualArrangement): a monitor that comes meanwhile waits for the game's end.
 #pragma once
 
+#include <errno.h>
+
 #include <map>
 #include <string>
 #include <string_view>
@@ -46,12 +48,20 @@ namespace session {
 // Nano's Cap::DualScreen (nano/platform/linux/Capabilities.cpp).
 constexpr const char kKeyDisplayDual[] = "sys.thimsy.display.dual";
 // What this boot's first display lease told: "1" leases work on this card, "0" the kernel refused it,
-// "" none was needed yet (CU-RESTART-6). Read it with leasesExpected.
+// "" none was needed yet, or the first ones failed for a passing reason (CU-RESTART-6). Read it with
+// leasesExpected; modules/DualScreen.h's makeLease writes it.
 constexpr const char kKeyDisplayLeases[] = "sys.thimsy.display.leases";
 inline bool leasesTried(std::string_view answer) { return answer == "1" || answer == "0"; }
 // Whether to count on leases: yes until the kernel has refused one. Whoever then asks for a lease must
 // take a refusal, as it must a card that cannot serve its screens.
 inline bool leasesExpected(std::string_view answer) { return answer != "0"; }
+// Whether a CREATE_LEASE that failed with this errno says that the kernel makes no leases: it does not
+// know the call, or the driver has none. EINVAL is also the kernel's word for a set of objects it will
+// not take, so it counts only for one screen's plain set (oneScreen), not for both panels in one lease.
+// Any other (ENOMEM, EMFILE, EBUSY, EACCES...) is about this moment.
+inline bool leaseErrorIsRefusal(int error, bool oneScreen) {
+    return error == EOPNOTSUPP || error == ENOTTY || (error == EINVAL && oneScreen);
+}
 // "<main> <second>" (connector names) while a launch holds the two leases, else "".
 constexpr const char kKeyDisplayLeased[] = "sys.thimsy.display.leased";
 // nano-144's keys (dual_screen_43_plan.md section 5).

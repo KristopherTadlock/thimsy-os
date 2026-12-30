@@ -3507,7 +3507,8 @@ rule, 2026-12-20). PARITY PA-290; FEATURE-GAPS E-21.
   keep branches: the host scenarios `overlay_keep_running.jsonl`, `_failed` and `_retroarch`
   (CU-GROUP-PARITY-B-7).
 - **KEEPRUN-3, the display hand-over by lease (section 4).** A kept launch (listed package, Cap rule,
-  KMS with the plane hook under the stage, no Dual Screen lease, `sys.thimsy.display.leases` = 1) gets
+  KMS with the plane hook under the stage, no Dual Screen lease, `sys.thimsy.display.leases` = 1;
+  *changed by CU-RESTART-6: not `0`, so an empty key is tried*) gets
   the Launch module's own lease of its output (`kms::planLeases` with one screen), as descriptor 9 for
   the hook's `open()`, and `THIMSY_STAGE_SOCK`. At `parked` the module revokes it, drops master and
   closes the card before Nano starts, so Nano is master. At a resume (KEEPRUN-4, Nano gone) it takes
@@ -5395,7 +5396,8 @@ Step 3 of the plan for a shutdown plus restart in under 3 s. Unit-tested on the 
   - *Nothing extra at a launch.* An ordinary launch (one screen, not kept) does not open the card at all. A launch on two screens, on a two-panel device or of a kept app makes its leases as it always did, and the first of them is the answer. No launch does more than before; the old test's lease is simply gone.
   - *"Not known yet" counts as working* (`leasesExpected`): `sys.thimsy.display.leases` is empty until the first lease, then `1` or `0`. So the Dual Screen choice shows before any game was started, a monitor connected at the start is arranged before Nano's first picture, and two built-in panels are split. The home on two screens needs no lease. Leases are part of the kernel's display core and need no option, so a refusal is not expected on our kernels.
   - *A refusal:* that game runs without leases, on the screen it was launched for, as when a card cannot serve both screens; its sound stays with it. When it ends, before Nano starts, the arrangement and the Dual Screen choice go until the next start of the handheld. A kept app then runs as an ordinary one: going home ends it.
-  - *No answer* is a card that another program holds, that cannot be opened, or that has no CRTC and plane for these screens: the next launch tries again.
+  - *No answer* is a card that another program holds, that cannot be opened, or that has no CRTC and plane for these screens, and a lease that fails for a passing reason (no memory, no free descriptor, an object still out): the key stays empty and the next launch tries again. Only `EOPNOTSUPP`, `ENOTTY` and, for a lease of one screen, `EINVAL` are a refusal (`leaseErrorIsRefusal`): the kernel also says `EINVAL` to a set it will not take, so a Dual-Stack lease of both panels does not settle it.
+  - *One place writes the answer* (`makeLease` in `modules/DualScreen.h`), for Dual Screen's leases and for a kept app's own.
   - *What it saves:* 197 ms of the session's own time. The gain to the first picture is smaller, since Nano needs the same lock for its splash: 100 to 200 ms with today's panel waits, about 30 ms once the panel wakes with the short waits [calculated in the plan].
 - **CU-RESTART-7, Nano still starts after all modules (the plan's S2, left out).** It was to be done only with a proof that every value Nano reads before its first picture is written before Nano starts. That proof does not hold:
   - 25 of the 40 modules write properties and share property names with Nano's sources, or give Nano its environment (`AudioCard`, `DisplayRoute`, `Jack`, `Sounds`) [a search for names in both sources, so a rough count: some of these names both only read].

@@ -545,8 +545,9 @@ code in libthimsy's `thimsy/kms.h`):
   work (`leasesExpected`). It does not touch the card at its start, which Nano waits for, nor at a
   launch that needs no lease. If the kernel refuses, that game runs without leases on the screens as
   arranged; at its end, before Nano starts, the arrangement and `Cap::DualScreen` go. A card another
-  program holds (`EBUSY`), that cannot be opened or that cannot serve the screens is no answer: the
-  next launch tries again.
+  program holds (`EBUSY`), that cannot be opened or that cannot serve the screens is no answer, nor is
+  a lease that fails for a passing reason such as `ENOMEM` (`leaseErrorIsRefusal`): the next launch
+  tries again. A kept app's own lease (Keep Running) answers in the same way (`makeLease`).
 - **Publishes** `sys.thimsy.display.dual` (`Cap::DualScreen`: External Display's Dual Screen choice)
   unless leases were refused, while `device.json` lists an output, and Nano can draw its home on two screens
   (DUAL-1b2 and DUAL-1b3, CU-DUAL-13). While
