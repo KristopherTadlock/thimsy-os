@@ -124,9 +124,11 @@ wait_programs() {
 
 # end_programs: TERM to every program, KILL to what is left after 5 s, and 1 s
 # more for that to go, so that it holds no file of the drives. ENDED is what
-# the step is called.
+# the step is called. wpa_cli catches TERM and then stays: it held a restart for
+# all of the 5 s (measured). It only starts wpa-action and has nothing to save.
 end_programs() {
 	LAST_LEFT= killed=
+	pkill -KILL -x wpa_cli 2>/dev/null
 	kill -TERM -1 2>/dev/null
 	wait_programs 5 || killed=$LEFT
 	ENDED="programs${LAST_LEFT:+ (last $LAST_LEFT)}"

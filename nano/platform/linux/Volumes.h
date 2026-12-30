@@ -125,6 +125,12 @@ bool requestKeepReadOnly(const std::string& id,
 std::string bootGamesDriveIn(const std::vector<VolumeEntry>& list,
                              const std::function<bool(const std::string& path)>& inUse);
 
+// What the folder browser opens on (Volumes::browseRoots, CU-FOLDERS-1): the boot card's games drive, then
+// every other mounted drive by path, read-only ones too. Without a games drive that Nano can write to,
+// internal storage comes first in its place.
+std::vector<std::string> browseRootsIn(const std::vector<VolumeEntry>& list,
+                                       const std::function<bool(const std::string& path)>& inUse);
+
 // The boot card's games drive in `volumes` (Linux's, made by makeVolumes): its path when Nano can
 // write to it, else "" (no such drive, being checked, pulled, read-only, or `volumes` is another
 // platform's).
