@@ -12,7 +12,9 @@
 //   - Toolbox > Virtual Memory is Automatic (persist.gammaos.swap.size_mb, unset included);
 //   - the image says it may: the marker "swap", which shows that setting, or persist.thimsy.swap.card=1
 //     for a test before the marker ships;
-//   - the boot card's games drive is mounted, exFAT and writable.
+//   - the boot card's games drive is mounted, exFAT and writable;
+//   - no update is being written there (sys.thimsy.update.state): it needs the room, so a file goes as
+//     soon as no game is open, and none is made or grows.
 //
 // Published: sys.thimsy.swap.state (off, memory, card, error:<why>) and sys.thimsy.swap.size_mb (the
 // file's size now).

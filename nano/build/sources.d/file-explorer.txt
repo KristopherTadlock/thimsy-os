@@ -2,3 +2,5 @@
 # (NanoFileExplorerRules.h).
 [test-unit]
 test/unit/NanoFileExplorerRules_test.cpp
+# The folders of a drive the media and game scans pass by, header-only (NanoScanRules.h; PF-13).
+test/unit/NanoScanRules_test.cpp

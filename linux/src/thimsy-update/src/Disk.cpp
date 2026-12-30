@@ -19,15 +19,23 @@ std::string errnoText(const std::string& what, int e) { return what + ": " + str
 
 }  // namespace
 
+IoWatch* gIoWatch = nullptr;
+
 Disk::~Disk() { close(); }
 
 bool Disk::open(const std::string& path, bool writable, std::string* err) {
     close();
-    const int fd = ::open(path.c_str(), (writable ? O_RDWR : O_RDONLY) | O_CLOEXEC);
+    const int fd = ::open(path.c_str(), (writable ? O_RDWR : O_RDONLY) | O_CLOEXEC | O_NONBLOCK);   // a FIFO is not waited on
     if (fd < 0) {
         if (err) *err = errnoText("cannot open " + path, errno);
         return false;
     }
+    return adopt(fd, path, false, err);
+}
+
+bool Disk::adopt(int fd, const std::string& path, bool growing, std::string* err) {
+    close();
+    growing_ = growing;
     struct stat st;
     if (fstat(fd, &st) != 0) {
         const int e = errno;
@@ -103,10 +111,12 @@ bool Disk::write(uint64_t offset, const void* buf, size_t len, std::string* err)
         if (err) *err = "the disk is not open";
         return false;
     }
-    if (offset > size_ || len > size_ - offset) {
+    if (!growing_ && (offset > size_ || len > size_ - offset)) {
         if (err) *err = "a write past the end of " + path_;
         return false;
     }
+    if (gIoWatch) gIoWatch->beforeWrite(path_, fd_, offset, buf, len);
+    if (growing_ && offset + len > size_) size_ = offset + len;
     const char* p = static_cast<const char*>(buf);
     while (len > 0) {
         const ssize_t n = pwrite(fd_, p, len, (off_t)offset);
@@ -140,9 +150,10 @@ bool Disk::flush(std::string* err) {
             if (err) *err = errnoText("BLKFLSBUF " + path_, errno);
             return false;
         }
-    } else {
+    } else if (!gIoWatch) {   // the power-cut test's files are in memory, where this only takes long
         (void)posix_fadvise(fd_, 0, 0, POSIX_FADV_DONTNEED);
     }
+    if (gIoWatch) gIoWatch->flushed(path_);
     return true;
 }
 

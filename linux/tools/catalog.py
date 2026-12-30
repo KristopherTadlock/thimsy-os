@@ -1354,7 +1354,9 @@ def read_modinfo(path: Optional[Path]) -> Dict[str, List[str]]:
 def parity(img_path: Path, layout: dict, part_files: Dict[str, Path], info_file: Optional[Path],
            release: str, device: str) -> List[str]:
     """The parts placed by the layout give genimage's image: each region's bytes, and the
-    GPT's entries as gpt_check.py reads them (names, types, offsets, sizes, pinned GUIDs)."""
+    GPT's entries as gpt_check.py reads them (names, types, offsets, sizes, pinned GUIDs). The
+    image alone has the blank update record in its two places (linux/docs/update.md): a card
+    without one has no update either."""
     probs: List[str] = []
     data_of = dict(part_files)
     if info_file is not None:
@@ -1374,6 +1376,9 @@ def parity(img_path: Path, layout: dict, part_files: Dict[str, Path], info_file:
                 probs.append("%s: part is %d bytes, its region %d" % (p["name"], len(part), p["size"]))
                 continue
             got = img.read_at(p["offset"], p["size"])
+            for at in (o - p["offset"] for o in gpt_check.RECORD_OFFSETS):
+                if len(part) <= at < p["size"] and got[at:at + 512] == gpt_check.make_record():
+                    got = got[:at] + bytes(512) + got[at + 512:]
             if got[:len(part)] != part:
                 probs.append("%s: the image's bytes differ from the part" % p["name"])
             elif any(got[len(part):]):

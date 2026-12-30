@@ -143,7 +143,8 @@ abstract class Engine {
   /// [dryRun] every pre-write check runs and nothing is written. The
   /// result carries `drive_serial` (the checked drive's identity, or
   /// null where the host reports none), `games_bytes`,
-  /// `games_adopted` and `bl31_swap_required` (dry run too, so both
+  /// `games_adopted`, `programs` (`missing` when a kept library has no
+  /// emulators) and `bl31_swap_required` (dry run too, so all three
   /// can be warned about before anything is erased). The write
   /// repeats the check's serial as [confirmSerial] (empty when the
   /// check reported none; null only when not binding, i.e. the check

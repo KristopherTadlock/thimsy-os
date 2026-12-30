@@ -26,6 +26,7 @@
 #include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/FileOps.h"  // the installer's folders (CU-HTTP-SEAM)
 #include "platform/seams/Http.h"     // the list and zip downloads (CU-HTTP-SEAM)
+#include "platform/seams/StorePaths.h"  // themesOnStore
 
 #include <cutils/properties.h>
 #include <utils/SystemClock.h>
@@ -341,7 +342,7 @@ void NanoMenu::esdeMenuSelect() {
             if (applicationsViewOpen()) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = row; }
             return;
         } else if (mEsdeMenuSel == esdeRowThimsySettings()) {   // THIMSY SETTINGS: the root menu
-            esdeOpenRootMenu(2);
+            esdeOpenRootMenu(1);
             return;
         } else {                                     // open an option picker
             int optRow = mEsdeMenuSel - 1;
@@ -423,6 +424,7 @@ void NanoMenu::esdeMenuReopen() {
 // THIMSY SETTINGS row. SFX: the ES-DE sound it opens with (the home's sounds are silent once Minima is lent).
 void NanoMenu::esdeOpenRootMenu(int sfx) {
     if (kioskMode()) return;   // the ES-DE home's menus stay closed
+    if (mKeyReplayHeld) return;   // Back held as long as the way home takes: this is the home (CU-BACK-GAMES-8)
     esdeSfx(sfx);
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
     mEsdeMenuReturn = false;
@@ -441,12 +443,12 @@ void NanoMenu::esdeOpenRootMenu(int sfx) {
     mDisplayDirty = true;
 }
 
-// Game in the root menu is the ES-DE platforms list, on the system it was left on.
-void NanoMenu::esdeCloseRootMenu() {
+// Game in the root menu, and Back at its top, is the ES-DE platforms list, on the system it was left on.
+void NanoMenu::esdeCloseRootMenu(bool back) {
     mEsdeRootMenu = false;
     if (mEsdeInGamelist && !esdeSplit()) { mEsdeXsActive = false; esdeApplyViewSwap(false); }
     esdeApplySettingsTheme();
-    esdeSfx(2);
+    esdeSfx(back ? 2 : 1);
 }
 
 // The platform row names the focused system ("N64 SETTINGS"), from its short name like ES-DE's own
@@ -1043,13 +1045,22 @@ void NanoMenu::esdeDlStop() {
     if (mEsdeDlThread.joinable()) mEsdeDlThread.detach();
 }
 
+// Where a set is installed. storeThemes: the ES-DE folder's themes, "" when it is not there.
+static std::string esdeDlRoot(const std::string& storeThemes) {
+    return nanoseam::themesOnStore(storeThemes) ? storeThemes : nanoesdedl::kThemeRoot;
+}
+
 void NanoMenu::esdeDlStartFetch() {
     if (mEsdeDl->fetching.exchange(true)) return;
     { std::lock_guard<std::mutex> lk(mEsdeDl->mu); mEsdeDl->error.clear(); }
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
     mEsdeDl->done.store(false);   // the last worker's: esdeDlTick would join this one, and wait for it
     sEsdeDlRun.cancel = false;
-    mEsdeDlThread = std::thread([dl = mEsdeDl] {
+    const std::string storeThemes = esdeStoreReady() ? esdeDataDir() + "/themes" : std::string();
+    mEsdeDlThread = std::thread([dl = mEsdeDl, storeThemes] {
+        // As fetchList does in kThemeRoot, for an install that ended with Nano.
+        const std::string root = esdeDlRoot(storeThemes);
+        if (root != nanoesdedl::kThemeRoot) esdeDlOps(nullptr).removeTree(nanoesdedl::stagingDir(root));
         char urlbuf[PROPERTY_VALUE_MAX] = {0};
         property_get(nanoesdedl::kListUrlProp, urlbuf, nanoesdedl::kDefaultListUrl);
         const nanoesdedl::ListFetch got = nanoesdedl::fetchList(urlbuf, nanoesdedl::kThemeRoot, esdeDlOps(nullptr));
@@ -1083,9 +1094,15 @@ void NanoMenu::esdeDlStartFetch() {
 }
 
 // The install worker's body: "" or an error for the menu.
-static std::string esdeDlDoInstall(const std::string& reponame, const std::string& url, std::atomic<int>* progress) {
-    switch (nanoesdedl::install(reponame, url, nanoesdedl::kThemeRoot, esdeDlOps(progress))) {
-        case nanoesdedl::Failure::None:     return "";
+static std::string esdeDlDoInstall(const std::string& reponame, const std::string& url, const std::string& storeThemes,
+                                   std::atomic<int>* progress) {
+    const std::string root = esdeDlRoot(storeThemes);
+    const nanoesdedl::Ops ops = esdeDlOps(progress);
+    switch (nanoesdedl::install(reponame, url, root, ops)) {
+        case nanoesdedl::Failure::None:
+            // One from before in kThemeRoot would be used instead of the new one.
+            if (root != nanoesdedl::kThemeRoot) ops.removeTree(std::string(nanoesdedl::kThemeRoot) + "/" + reponame);
+            return "";
         case nanoesdedl::Failure::BadName:
         case nanoesdedl::Failure::Download: return trDyn("download failed");
         case nanoesdedl::Failure::Extract:  return trDyn("unzip failed");
@@ -1103,8 +1120,9 @@ void NanoMenu::esdeDlStartInstall(const EsdeDlEntry& e) {
     if (mEsdeDlThread.joinable()) mEsdeDlThread.join();
     mEsdeDl->done.store(false);   // as esdeDlStartFetch
     sEsdeDlRun.cancel = false;
-    mEsdeDlThread = std::thread([dl = mEsdeDl, reponame = e.reponame, url = e.url] {
-        const std::string err = esdeDlDoInstall(reponame, url, &dl->progress);
+    const std::string storeThemes = esdeStoreReady() ? esdeDataDir() + "/themes" : std::string();
+    mEsdeDlThread = std::thread([dl = mEsdeDl, reponame = e.reponame, url = e.url, storeThemes] {
+        const std::string err = esdeDlDoInstall(reponame, url, storeThemes, &dl->progress);
         { std::lock_guard<std::mutex> lk(dl->mu); dl->error = err; }
         dl->installing.store(false);
         dl->done.store(true); FrameFlag::wake();
@@ -1563,7 +1581,7 @@ bool NanoMenu::esdeOverlayNav(NavDir dir) {
         const int n = (int)mEsdeViewerFiles.size() + 1;   // the information page, then each image
         if (n > 1 && (dir == NavDir::Left || dir == NavDir::Right)) {
             mEsdeViewerIdx = (mEsdeViewerIdx + (dir == NavDir::Right ? 1 : n - 1)) % n;
-            esdeSfx(4);
+            esdeSfx(3);
             mDisplayDirty = true;
             return true;
         }

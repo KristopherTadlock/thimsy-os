@@ -154,13 +154,56 @@ TEST(NanoCreds, AMissingGroupIsLeftOutAndNamed) {
 }
 
 TEST(NanoCreds, ACrashIsKeptOnlyWhereTheImageHasAPlaceForIt) {
-    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core.%E\n"), kNanoCoreBytes);   // a development image's S00devlog
-    EXPECT_EQ(nanoCoreBytes("core\n"), -1);                                   // the kernel's own: a release image
-    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core\n"), -1);   // one name for all: a helper's would replace Nano's
-    EXPECT_EQ(nanoCoreBytes("|/sbin/usermode-helper"), -1);
-    EXPECT_EQ(nanoCoreBytes(""), -1);
+    const long long room = 1LL << 30;
+    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core.%E\n", 2 * room), kNanoCoreBytes);   // a development image's S00devlog
+    EXPECT_EQ(nanoCoreBytes("core\n", room), -1);                                   // the kernel's own: a release image
+    EXPECT_EQ(nanoCoreBytes("/storage/.nano-core/core\n", room), -1);   // one name for all: a helper's would replace Nano's
+    EXPECT_EQ(nanoCoreBytes("|/sbin/usermode-helper", room), -1);
+    EXPECT_EQ(nanoCoreBytes("", room), -1);
     EXPECT_EQ(kNanoLimits.coreBytes, -1);
     EXPECT_EQ(launch::stageLimits().coreBytes, -1);   // never a launch's: a game's memory is the game's
+}
+
+// A new card's /storage has about 91 MiB free of 128: a core must not take what settings and logs need.
+TEST(NanoCreds, ACrashLeavesRoomForTheSettings) {
+    const long long mib = 1LL << 20;
+    // Each program has a file of its own: Nano's and a helper's together leave the 32 MiB.
+    EXPECT_EQ(nanoCoreBytes(kNanoCorePattern, 92 * mib), 30 * mib);
+    EXPECT_EQ(nanoCoreBytes(kNanoCorePattern, 64 * mib), 16 * mib);
+    EXPECT_EQ(nanoCoreBytes(kNanoCorePattern, 63 * mib), -1);
+    EXPECT_EQ(nanoCoreBytes(kNanoCorePattern, 0), -1);
+    // The one there is gives its room to the next.
+    EXPECT_EQ(nanoCoreFile("/usr/bin/thimsy-nano"), "/storage/.nano-core/core.!usr!bin!thimsy-nano");
+}
+
+TEST(NanoCreds, AHelpersCoreGoesAtNanosNextStart) {
+    char base[] = "/tmp/nanocoresXXXXXX";
+    ASSERT_NE(mkdtemp(base), nullptr);
+    const std::string root = base, dir = root + "/cores", other = root + "/other";
+    ASSERT_EQ(mkdir(dir.c_str(), 0700), 0);
+    ASSERT_EQ(mkdir(other.c_str(), 0700), 0);
+    const auto make = [](const std::string& p) { if (FILE* f = fopen(p.c_str(), "w")) fclose(f); };
+    const auto there = [](const std::string& p) { return access(p.c_str(), F_OK) == 0; };
+    const std::string keep = "core.!usr!bin!thimsy-nano", helper = "core.!usr!libexec!thimsy-pdf";
+    make(dir + "/" + keep);
+    make(dir + "/" + helper);
+    make(dir + "/notes");
+    make(other + "/" + helper);
+    ASSERT_EQ(symlink((other + "/" + helper).c_str(), (dir + "/core.link").c_str()), 0);
+    ASSERT_EQ(symlink(other.c_str(), (root + "/link").c_str()), 0);
+    dropOtherCores(dir, keep);
+    dropOtherCores(root + "/link", keep);   // nano put a link in the folder's place
+    dropOtherCores(root + "/none", keep);
+    EXPECT_TRUE(there(dir + "/" + keep));
+    EXPECT_FALSE(there(dir + "/" + helper));
+    EXPECT_TRUE(there(dir + "/notes"));
+    struct stat st;
+    EXPECT_NE(lstat((dir + "/core.link").c_str(), &st), 0);
+    EXPECT_TRUE(there(other + "/" + helper));
+    for (const std::string& p : {dir + "/" + keep, dir + "/notes", other + "/" + helper, root + "/link"}) unlink(p.c_str());
+    rmdir(dir.c_str());
+    rmdir(other.c_str());
+    rmdir(base);
 }
 
 namespace {

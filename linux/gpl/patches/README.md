@@ -10,7 +10,8 @@ on an `SPDX-License-Identifier:` line at its top, and says where it came from
 when it was not written for Thimsy. RetroArch's are in `retroarch/` (GPL-3.0, its README lists them; DECISIONS.md
 CU-RA-PATCH). The bsnes core's (GPL-3.0) is in `libretro-bsnes/`: its link line
 without OpenMP's library (CU-FIRST-IMAGE-2). The PicoDrive core's (its own MAME-style licence) is in
-`libretro-picodrive/`: its MP3 decoder's file type (CU-FIRST-IMAGE-9). gst-libav's
+`libretro-picodrive/`: its MP3 decoder's file type (CU-FIRST-IMAGE-9). fake08's (MIT) is in `libretro-fake08/`:
+PICO-8's save states hold the whole game (CU-PICO8-STATES). gst-libav's
 (LGPL-2.0-or-later) is in `thimsy-gst1-libav/`: FFmpeg 9.0's codec names. ScummVM's (GPL-3.0-or-later) is in
 `scummvm/`: the D-pad moves its pointer on a handheld without sticks (CU-ARCD-PAD-MENUS-1). PPSSPP's
 (GPL-2.0-or-later) is in `ppsspp/`: its default L and R are the buttons SDL sends (CU-ARCD-PAD-MENUS-3).
@@ -25,6 +26,6 @@ folders, Buildroot's own `sdl2` and `sdl3` packages never read them. `bluez5_uti
 one BlueZ fix (LGPL-2.1+): `bluetoothctl` prints its answer when it is run
 with a command, which is how Nano asks it.
 
-Mesa's patches are not here: Buildroot's own, for the version
+Mesa's patches are not here: Buildroot's own and two for the Mali-G52 (CU-GPU-LINUX-8), for the version
 `linux/buildroot-overrides.mk` sets, are in `package/mesa3d/<version>/`
 (CU-GPU-LINUX-1).

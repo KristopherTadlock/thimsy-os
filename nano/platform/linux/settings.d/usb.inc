@@ -11,3 +11,6 @@
 // rows do (Cap::Wifi).
 THIMSY_SETTING_IF(UsbDebugging, Global, "adb_enabled", "persist.thimsy.usb.debug", AsIs)
 THIMSY_SETTING_IF(WirelessDebugging, Global, "adb_wifi_enabled", "persist.thimsy.ssh.enabled", AsIs)
+// Debugging Password shows whether root has a password of the user's own, which the session publishes;
+// a new one goes through platform/seams/Debug.h, never through a setting (CU-DEBUG-PASSWORD-1).
+THIMSY_SETTING_IF(DebugPassword, PropReadOnly, "sys.thimsy.ssh.password", "", AsIs)

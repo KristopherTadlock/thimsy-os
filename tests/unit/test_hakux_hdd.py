@@ -190,7 +190,10 @@ class HakuxHdd(util.TestCase):
     def test_the_dashboard_c_drive_is_on_internal_storage(self):
         self.assertIn('case SLOT_HAKUX_C: return "unchanged";', self.added(CATALOG))
         self.assertIn("(the hard disk stays on internal storage)", doc("BIOS.md"))
-        self.assertNotIn("emulator_config/hakux/native/hdd/Partition2", doc("BIOS.md"))
+        # The card's path is Linux's alone (CU-HAKUX-LINUX-6): named once, and as Linux's.
+        parts = doc("BIOS.md").split("emulator_config/hakux/native/hdd/Partition2")
+        self.assertEqual(2, len(parts))
+        self.assertTrue(parts[0].endswith("Linux: `"), parts[0][-60:])
 
     def test_the_first_boot_mod_writes_no_disk_path(self):
         mod = util.slurp(os.path.join(util.MODS, "47-hakux-folder.sh"), text=True)

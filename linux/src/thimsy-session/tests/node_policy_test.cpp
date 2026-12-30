@@ -173,7 +173,8 @@ TEST(NodePolicy, TheShippedRules) {
     const std::map<std::string, gid_t> want = {
         {"dri/card0", 44},   {"dri/card1", 44},     {"dri/renderD128", 105}, {"input/event0", 104},
         {"input/event12", 104}, {"snd/controlC0", 29}, {"snd/pcmC0D0p", 29},  {"snd/timer", 29},
-        {"uinput", 990},     {"video0", 44},        {"media0", 44}};
+        {"uinput", 990},     {"video0", 44},        {"media0", 44},
+        {"dma_heap/system", 44}};   // hakuX's guest memory (CU-HAKUX-LINUX-7)
     for (const auto& [name, gid] : want) {
         std::string why;
         auto p = planNode(r, name, a, &why);
@@ -185,7 +186,8 @@ TEST(NodePolicy, TheShippedRules) {
     }
     // Never a block device's name, and nothing else in /dev.
     for (const char* name : {"mmcblk0", "mmcblk0p1", "mmcblk1", "sda1", "loop0", "input/mice", "input/js0",
-                             "tty0", "fb0", "mem", "kmsg", "rtc0", "watchdog", "i2c-0", "dri/by-path"}) {
+                             "tty0", "fb0", "mem", "kmsg", "rtc0", "watchdog", "i2c-0", "dri/by-path",
+                             "dma_heap/reserved"}) {
         std::string why;
         EXPECT_FALSE(planNode(r, name, a, &why).has_value()) << name;
     }

@@ -162,14 +162,16 @@ ifeq ($(BR2_PACKAGE_THIMSY_FONTS),y)
 THIMSY_NANO_BOOT_SIZES = 640x480
 THIMSY_NANO_BOOT_DEFAULT = 640x480
 THIMSY_NANO_BOOT_FONTS = $(STAGING_DIR)/usr/share/fonts/thimsy
+# The start system's packs (its own texts: linux/docs/update.md) are drawn by the same program and go to
+# images/start/, not into the image: 25-boot-img.sh puts them into each card's boot image.
 
 define THIMSY_NANO_BUILD_BOOTPACK
 	$(MAKE) -f $(@D)/bootscreen/pack.mk O=$(@D)/bootpack-host \
 		CC="$(HOSTCC)" CXX="$(HOSTCXX)" CFLAGS="$(HOST_CFLAGS)" CXXFLAGS="$(HOST_CXXFLAGS)" \
 		LDFLAGS="$(HOST_LDFLAGS)" \
 		FREETYPE_CFLAGS="-I$(HOST_DIR)/include/freetype2" FREETYPE_LIBS="-lfreetype"
-	$(foreach s,$(THIMSY_NANO_BOOT_SIZES), \
-		$(@D)/bootpack-host/nano-bootpack --size $(s) \
+	$(foreach s,$(THIMSY_NANO_BOOT_SIZES),$(foreach k,boot start, \
+		$(@D)/bootpack-host/nano-bootpack --size $(s) $(if $(filter start,$(k)),--start) \
 			--svg $(@D)/bootscreen/thimsy.svg --i18n $(@D)/ps3xmb/i18n \
 			--title-font $(THIMSY_NANO_BOOT_FONTS)/Roboto-Bold.ttf \
 			--font $(THIMSY_NANO_BOOT_FONTS)/Roboto-Regular.ttf \
@@ -177,14 +179,16 @@ define THIMSY_NANO_BUILD_BOOTPACK
 			--fallback $(THIMSY_NANO_BOOT_FONTS)/NotoNaskhArabic-Regular.ttf \
 			--fallback $(THIMSY_NANO_BOOT_FONTS)/NotoSansThai-Regular.ttf \
 			--fallback $(THIMSY_NANO_BOOT_FONTS)/NotoSansHebrew-Regular.ttf \
-			$(@D)/bootpack-host/$(s).pack$(sep))
+			$(@D)/bootpack-host/$(k)-$(s).pack$(sep)))
 endef
 THIMSY_NANO_POST_BUILD_HOOKS += THIMSY_NANO_BUILD_BOOTPACK
 
 define THIMSY_NANO_INSTALL_BOOTPACK
 	$(foreach s,$(THIMSY_NANO_BOOT_SIZES), \
-		$(INSTALL) -D -m 0644 $(@D)/bootpack-host/$(s).pack \
-			$(TARGET_DIR)/usr/share/thimsy/boot/$(s).pack$(sep))
+		$(INSTALL) -D -m 0644 $(@D)/bootpack-host/boot-$(s).pack \
+			$(TARGET_DIR)/usr/share/thimsy/boot/$(s).pack$(sep) \
+		$(INSTALL) -D -m 0644 $(@D)/bootpack-host/start-$(s).pack \
+			$(BINARIES_DIR)/start/$(s).pack$(sep))
 	ln -sf $(THIMSY_NANO_BOOT_DEFAULT).pack $(TARGET_DIR)/usr/share/thimsy/boot/default.pack
 endef
 THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_INSTALL_BOOTPACK

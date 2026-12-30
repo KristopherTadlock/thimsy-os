@@ -30,6 +30,7 @@
 #include "NanoMediaKeys.h"    // playOpensAgain: Play with nothing left to play; the worker's queue
 #include "NanoPlatform.h"     // the card the playlists are on
 #include "NanoPhotoRules.h"   // file times in JSON, ages on mEffectTime
+#include "NanoScanRules.h"    // the folders a scan passes by
 #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
 #include "NanoMenuPS3.h"
 #include "NanoMenuPS3Bg.h"
@@ -426,7 +427,7 @@ static void scanDirRecursive(const std::string& dir,
         std::string child = dir + "/" + e->d_name;
         struct stat st;
         if (stat(child.c_str(), &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) { subdirs.push_back(child); continue; }
+        if (S_ISDIR(st.st_mode)) { if (!nanoscan::passedBy(child)) subdirs.push_back(child); continue; }
         if (!S_ISREG(st.st_mode) || st.st_size == 0) continue;
         std::string lower = e->d_name;
         for (auto& c : lower) if (c >= 'A' && c <= 'Z') c += 32;

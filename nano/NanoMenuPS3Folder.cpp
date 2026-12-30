@@ -21,8 +21,10 @@
 #include "NanoLaunch.h"    // shellQuote
 #include "NanoPowerHold.h" // isRetroArchProcess
 #include "NanoRaConfig.h"
+#include "NanoScanRules.h" // isLinuxFolder
 #include "platform/seams/Apps.h"            // the RetroArch stop and grant (CU-W40-C1)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
+#include "platform/seams/Programs.h"        // listed
 #include "NanoSdMove.h"       // sdStopIfRunning
 #include "NanoSystemsHeal.h"   // iconFileUsed (OA-56)
 
@@ -738,8 +740,12 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
     };
     GLuint pngNmap = nmapForIcon(25);   // document/page glyph for a file row
     if (mFbCacheValid && mFbCachePath == path) {
-        for (const auto& e : mFbCacheEntries)
-            if (e.isDir) addDir(e.name, path + "/" + e.name);
+        for (const auto& e : mFbCacheEntries) {
+            if (!e.isDir) continue;
+            // The system's own programs and files are not for Syncthing (linux/docs/programs.md 7.4).
+            if (mFolderPickTarget == 6 && nanoseam::programs::listed() && nanoscan::isLinuxFolder(path + "/" + e.name)) continue;
+            addDir(e.name, path + "/" + e.name);
+        }
         if (iconPick) {
             for (const auto& e : mFbCacheEntries) {
                 if (e.isDir || !isImageName(e.name)) continue;

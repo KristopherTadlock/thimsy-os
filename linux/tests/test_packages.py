@@ -474,6 +474,34 @@ class CommittedRecipes(unittest.TestCase):
         for h in v["THIMSY_PADD_NANO_HEADERS"].split():
             self.assertTrue((REPO / "nano" / h).is_file(), h)
 
+    def test_start_system_takes_nanos_files_from_the_tarball(self):
+        """thimsy-start is compiled with Nano's boot screen code. build.sh mounts a copy of linux/ alone in the
+        container, so the files come from the nano tarball, with all of Nano's headers they include."""
+        mk = LINUX / "package/thimsy-update/thimsy-update.mk"
+        v = lp.Recipe(mk).vars
+        self.assertIn("Apache-2.0", v["THIMSY_UPDATE_LICENSE"])
+        self.assertEqual(v["THIMSY_UPDATE_LICENSE_FILES"].split(), ["LICENSE", "nano-shared/LICENSE"])
+        self.assertIn("-DTHIMSY_NANO_SOURCE_DIR=$(@D)/nano-shared", v["THIMSY_UPDATE_CONF_OPTS"])
+        self.assertIn("$(THIMSY_UPDATE_NANO_FILES) LICENSE)", mk.read_text(encoding="utf-8"))
+        files = v["THIMSY_UPDATE_NANO_FILES"].split()
+        cmake = (LINUX / "src/thimsy-update/CMakeLists.txt").read_text(encoding="utf-8")
+        for f in re.findall(r"\$\{THIMSY_NANO_SOURCE_DIR\}/([\w/]+\.cpp)", cmake):
+            self.assertIn(f, files)
+        sources = [REPO / "nano" / f for f in files] + [LINUX / "src/thimsy-update/src/start_main.cpp"]
+        for src in sources:
+            for inc in re.findall(r'(?m)^#include "([^"]+)"', src.read_text(encoding="utf-8")):
+                if (src.parent / inc).is_file() and src.name == "start_main.cpp":
+                    continue   # thimsy-update's own
+                for root in ("", "platform/linux/"):   # CMakeLists.txt's include folders
+                    if (REPO / "nano" / (root + inc)).is_file():
+                        self.assertIn(root + inc, files, src.name)
+
+    def test_no_recipe_leaves_the_external_tree(self):
+        """In the container the external tree is /thimsy, with nothing of the repository beside it."""
+        found = [p.relative_to(LINUX).as_posix() for g in ("package/*/*.mk", "gpl/package/*/*.mk", "external.mk")
+                 for p in LINUX.glob(g) if "$(BR2_EXTERNAL_THIMSY_PATH)/.." in p.read_text(encoding="utf-8")]
+        self.assertEqual(found, [])
+
     def test_padd_gets_androids_players_table(self):
         """How many players each emulator gets is one file for both builds (OA-85): build.sh packs mods/gammapad
         and the recipe installs its players.txt with Linux's own rows after it, where padd reads it."""
@@ -515,6 +543,7 @@ class CommittedRecipes(unittest.TestCase):
                 table[r[0]] = (int(r[1]), r[2:])
         want = {"retroarch": (16, []), "flycast": (4, ["standby=4"]), "mupen64plus": (4, []),
                 "joey64": (4, ["standby=4"]), "yabasanshiro2": (2, []),
+                "hakux": (4, []),   # reads each pad's player number from its phys, so none has to stand by
                 "ppsspp": (1, []), "scummvm": (1, []), "seedlessds": (1, []), "cog": (1, ["menu"]),
                 "portmaster-gui": (1, ["menu"]),
                 # RetroArch's cores with a definition of their own, and PortMaster's games: no row, 16.
@@ -2913,6 +2942,67 @@ class Joey64Package(unittest.TestCase):
                              capture_output=True, text=True)
         if (REPO / ".git").exists():   # not in an archive of the tree
             self.assertEqual((out.returncode, out.stdout[:6]), (0, "100755"), out.stderr)
+
+
+class HakuxPackage(unittest.TestCase):
+    """linux/package/hakux (CU-HAKUX-LINUX-1); its ELF check is Joey64Package's elf_deps.py."""
+
+    def test_recipe(self):
+        pkg = LINUX / "package/hakux"
+        mk = (pkg / "hakux.mk").read_text(encoding="utf-8")
+        self.assertRegex(mk, r"(?m)^HAKUX_VERSION = [0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertIn("HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/", mk)
+        self.assertIn("tools/elf_deps.py", mk)
+        self.assertIn("ln -sfn ../lib/hakux/bin/hakux $(TARGET_DIR)/usr/bin/hakux", mk)
+        self.assertRegex(mk, r"(?m)^HAKUX_DEPENDENCIES = .*\bvulkan-loader\b")
+        self.assertNotRegex(mk, r"(?m)^HAKUX_DEPENDENCIES = .*openjdk")
+        # Buildroot's own notes in the build directory stay out of the image, and so does the icon's source.
+        self.assertIn(".stamp_* .files-list* .applied_patches_list thimsy-icon.png)", mk)
+        # The runtime's source (GPL-2.0) beside the fork's, which has the icon (CU-APP-ICONS).
+        extra = mk.split("HAKUX_EXTRA_DOWNLOADS = \\\n", 1)[1].split("\nHAKUX_", 1)[0].replace("\\\n", " ").split()
+        self.assertEqual(extra, [
+            "https://github.com/adoptium/temurin21-binaries/releases/download/"
+            "jdk-$(HAKUX_JDK_VERSION)%2B$(HAKUX_JDK_BUILD)/"
+            "OpenJDK21U-jdk-sources_$(HAKUX_JDK_VERSION)_$(HAKUX_JDK_BUILD).tar.gz",
+            "$(HAKUX_ACTUAL_SOURCE_SITE)/$(HAKUX_ACTUAL_SOURCE_TARBALL)"])
+        self.assertNotIn("'", mk.split("HAKUX_LICENSE = ", 1)[1].split("\nHAKUX_", 1)[0])   # legal-info echoes it in quotes
+        cfg = (pkg / "Config.in").read_text(encoding="utf-8")
+        for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_PACKAGE_THIMSY_SDL2", "BR2_PACKAGE_VULKAN_LOADER"):
+            self.assertIn("depends on " + dep, cfg)
+
+    def test_every_file_is_pinned(self):
+        # hakux.hash holds the tarball, both source archives and exactly the licence files the recipe names.
+        mk = (LINUX / "package/hakux/hakux.mk").read_text(encoding="utf-8")
+        version, jdk, build = (re.search(r"(?m)^HAKUX_%s = (\S+)$" % v, mk).group(1)
+                               for v in ("VERSION", "JDK_VERSION", "JDK_BUILD"))
+        listed = mk.split("HAKUX_LICENSE_FILES = \\\n", 1)[1].split("\nHAKUX_", 1)[0].replace("\\\n", " ").split()
+        pinned = {}
+        for line in (LINUX / "package/hakux/hakux.hash").read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                continue
+            m = re.fullmatch(r"sha256  ([0-9a-f]{64})  (\S+)", line)
+            self.assertIsNotNone(m, line)
+            self.assertNotIn(m.group(2), pinned)
+            pinned[m.group(2)] = m.group(1)
+        jdk = "OpenJDK21U-jdk-sources_%s_%s.tar.gz" % (jdk, build)
+        self.assertEqual(sorted(pinned), sorted(["hakux-%s-linux-aarch64.tar.gz" % version,
+                                                 "hakux-%s-source.tar.gz" % version, jdk] + listed))
+        self.assertIn("share/hakux/SOURCE.txt", listed)
+        # libslirp's licence text is ours to add (the 1.3.0 tarball lacks it), byte for byte upstream's.
+        self.assertRegex(mk, r"(?m)^HAKUX_POST_EXTRACT_HOOKS \+= HAKUX_ADD_LIBSLIRP_LICENSE$")
+        text = (LINUX / "package/hakux/libslirp.txt").read_bytes()
+        self.assertEqual(hashlib.sha256(text).hexdigest(), pinned["share/hakux/licenses/libslirp.txt"])
+        joey = (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8")
+        if jdk in joey:   # the same archive while both runtimes are of one Temurin build
+            self.assertIn("sha256  %s  %s\n" % (pinned[jdk], jdk), joey)
+
+    def test_the_wrapper(self):
+        run = (LINUX / "package/hakux/hakux-run").read_text(encoding="utf-8")
+        self.assertRegex(run, r"rk3566\) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
+        out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "linux/package/hakux/hakux-run"],
+                             capture_output=True, text=True)
+        if out.returncode == 0 and out.stdout:
+            self.assertTrue(out.stdout.startswith("100755"), out.stdout)
 
 
 class BtPack(unittest.TestCase):

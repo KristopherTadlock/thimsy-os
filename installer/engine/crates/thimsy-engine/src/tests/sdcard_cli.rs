@@ -212,6 +212,35 @@ mod with_card_files {
         }
     }
 
+    /// An image with its programs behind the partitions, over a library: the
+    /// check says before anything is erased that they do not come onto it.
+    #[test]
+    fn programs_that_do_not_come_onto_the_card_are_reported() {
+        use std::io::{Seek, SeekFrom, Write};
+        let d = tempfile::tempdir().unwrap();
+        let img = d.path().join("image.img");
+        std::fs::write(&img, crate::sdcard::tests::linux_image_with_programs()).unwrap();
+        for library in [false, true] {
+            let drive = card(d.path(), 4 * GIB);
+            if library {
+                let mut f = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&drive)
+                    .unwrap();
+                f.seek(SeekFrom::Start(13 * MIB)).unwrap();
+                f.write_all(&crate::sdcard::tests::fat32_boot()).unwrap();
+            }
+            for dry in [true, false] {
+                let (code, l) = run(&global(None), write_cmd(&img, &drive, 4 * GIB, None, dry));
+                assert_eq!(code, 0, "{l:#?}");
+                let r = l.last().unwrap();
+                assert_eq!(r["games_adopted"], library, "{r}");
+                let want = library.then_some("missing");
+                assert_eq!(r["programs"].as_str(), want, "{r}");
+            }
+        }
+    }
+
     /// A drive the write may not open is drive_protected, as on the dry
     /// run, not an internal error; nothing on it changes.
     #[test]
