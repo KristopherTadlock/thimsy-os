@@ -58,7 +58,8 @@ Every function has one form: its arguments are written one after another into by
 (`nano/NanoFfiWire.h`, `crates/nano-core/src/wire.rs`), each with its kind in front, so that two sides that differ stop at
 once. A struct names its fields on both sides in one order (`wire`, `wire_struct!`). Where the code asks something of
 its caller (a setting, a download, how far it is) or can be told to stop, the call takes a `Host`. What lives longer than
-a call is an `Object`, whose memory is Rust's.
+a call is an `Object`, whose memory is Rust's. What is large and wanted often (a piece of a film) goes straight into
+memory of the caller's with a `fill` function (`NANO_FFI_FILL`), and several threads may be in those of one object at once.
 
 A program with such a file links the library, with `--gc-sections`: Android's have `libnano_ffi_defaults`, CMake's
 `nano::ffi`, the host tests' Makefiles get it with libthimsy (`libthimsy.mk`), and a Python test that calls g++ itself adds

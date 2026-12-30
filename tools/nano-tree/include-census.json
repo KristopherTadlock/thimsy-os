@@ -704,7 +704,6 @@
   "NanoHls.cpp": {
    "includes": [
     "nano:NanoHls.h",
-    "nano:NanoLogUrl.h",
     "nano:NanoMediaFetch.h",
     "nano:platform/seams/Http.h",
     "shim:compat/include/android/log.h"
@@ -712,6 +711,7 @@
   },
   "NanoHls.h": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "stub:compat/stubs/include/media/NdkMediaDataSource.h"
    ]
   },

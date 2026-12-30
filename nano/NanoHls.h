@@ -23,7 +23,9 @@
 // playlist rules) and concatenates the
 // raw transport-stream bytes into a temp file, while an AMediaDataSource (custom source)
 // serves those bytes to AMediaExtractor with blocking reads (so the system MPEG2TS
-// extractor + HW codecs decode the stream exactly as for a local .ts).
+// extractor + HW codecs decode the stream exactly as for a local .ts). What is fetched when, and
+// the file, are Rust (rust/crates/nano-core/src/hls.rs, hls/ring.rs); here are the thread, the
+// connections and the data source.
 //
 // It transparently handles:
 //   - HLS master playlists (#EXT-X-STREAM-INF -> pick a variant)
@@ -46,11 +48,9 @@
 
 #include <media/NdkMediaDataSource.h>
 
-namespace nanoseam { namespace http { struct Request; } }
+#include "NanoFfiCall.h"
 
 namespace android {
-
-namespace mediafetch { struct ByteRange; struct Text; }
 
 class NanoHls {
 public:
@@ -84,12 +84,12 @@ public:
 
     // Bytes fetched so far (lets the caller pre-buffer before opening the extractor, so a
     // raw-codec container probe has the full setup headers and is not racing the first byte).
-    int64_t produced() const { return mProduced.load(); }
+    int64_t produced() const;
     // Nothing more will come: the end, or a dead address.
-    bool finished() const { return mDone.load(); }
+    bool finished() const { return state() & 1; }
     // A live channel went on without the reader: the fetcher waited for it (a long pause) until the next
     // segment had left the server's list. What comes after the bytes at hand is from later on.
-    bool missed() const { return mMissed.load(); }
+    bool missed() const { return state() & 2; }
 
     // The folder of the temp files (default /data/system). For the host tests; set it before start().
     static void setTempDir(const std::string& dir);
@@ -102,60 +102,19 @@ public:
     ssize_t getSize() { return -1; }   // unknown / streaming
 
 private:
-    void fetchThread();
-    // Stream a non-playlist URL straight to the temp file (direct progressive source, one
-    // connection, as long as it lasts). IPTV's direct channels and films. head: its first bytes.
-    void streamDirect(const std::string& url, const std::string& head);
-    // Stream a continuous progressive source (Internet Radio): one long connection,
-    // reconnecting on an unexpected drop, for two minutes while the network is away (a clean EOF, our
-    // long cap or an address that refuses from the start ends it). Disk stays bounded by
-    // maybePunch(); the logical offset keeps growing.
-    void streamContinuous(const std::string& url);
-    // Fetch one segment (or a part of its file), appending its bytes to the temp file. kCame: all of it, or
-    // what came before the connection broke off (the reader may have that already, so it is never asked for
-    // again). kNothing: refused, empty, or an address that cannot be asked. kLost: no byte came because the
-    // network failed or the time was up, so another try may bring it.
-    enum class Fetched { kCame, kNothing, kLost };
-    Fetched fetchSegment(const std::string& url, const mediafetch::ByteRange& range);
-    // Stream `req` into the temp file (Http's stream, stopped by mStop). Returns the curl exit code
-    // the fetch amounts to (0 = clean end, 22 = refused, 28 = its time limit reached, other =
-    // transfer error/drop; mediafetch::exitCodeOf), or -1 for a URL the seam refuses. paced: hold
-    // the connection while the reader is far behind (waitForReader).
-    int appendBytes(const nanoseam::http::Request& req, bool paced);
-    // A playlist or station pointer as text (empty on failure), stopped by mStop.
-    mediafetch::Text fetchText(const std::string& url, bool playlistOnly);
-    // Fetch-thread only: wait while there is plenty the reader has not come to yet (a film, a paused
-    // channel), so that the file never holds more than a stretch of the stream. goneAt: when the server
-    // will have dropped what is fetched next (missed()).
-    void waitForReader(std::chrono::steady_clock::time_point goneAt = std::chrono::steady_clock::time_point::max());
-    // Fetch-thread only: the pause after `failed` failed tries in a row, ended by mStop.
-    void pauseBeforeTry(int failed);
-    int64_t freeBytes() const;   // on the temp file's drive
-    bool full() const { return mNoRoom || mProduced.load() > mCapBytes; }   // the stream ends (fetch-thread only)
-    // Punch out consumed bytes behind the read frontier so a long radio session does not grow
-    // the temp file on disk without bound (no-op unless directHint; fetch-thread only).
-    void maybePunch();
-    void setDone() { mDone.store(true); }
+    // What Rust asks while it fetches: an address as text, one streamed into the file, a line for the log.
+    void answer(uint32_t which, nanoffi::In& in, nanoffi::Out& out);
+    int state() const;
 
     std::string mUrl;
-    int mWriteFd = -1;                  // append writer (fetcher thread)
-    int mReadFd = -1;                   // pread reader (data-source callback)
     AMediaDataSource* mSource = nullptr;
     bool mDirectHint = false;           // audio radio: continuous stream + bounded disk
     bool mSound = false;                // the consumer plays only the sound
     bool mIsList = false;               // takeAsList()
-    bool mNoRoom = false;               // the drive is full: the stream ends (fetch-thread only)
-    int64_t mCapBytes = 0;              // stop a session at this many bytes (large for radio)
-
-    std::atomic<int64_t> mProduced{0};    // bytes written + visible to readAt
-    std::atomic<int64_t> mReadFrontier{0};// highest offset+len served by readAt (for hole-punch)
-    std::atomic<int64_t> mWanted{0};      // highest offset+len asked for (waitForReader)
-    std::atomic<int64_t> mPunchedTo{0};   // bytes already hole-punched (written by the fetch thread)
-    std::atomic<bool> mMissed{false};     // missed()
-    std::atomic<bool> mDone{false};     // no more bytes (VOD end / fatal / cap reached)
     std::atomic<bool> mStop{false};     // teardown requested
+    nanoffi::Host mHost;                // answer(), stopped by mStop
+    nanoffi::Object mStream;            // from start() on; the fetch thread and the readers are in it at once
     std::thread mThread;
-    bool mStarted = false;
 };
 
 } // namespace android

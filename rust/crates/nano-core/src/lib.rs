@@ -24,6 +24,7 @@ pub mod esde_system;
 pub mod esde_theme;
 pub mod esde_theme_download;
 pub mod files;
+pub mod hls;
 pub mod http_address;
 pub mod json;
 pub mod library_file;

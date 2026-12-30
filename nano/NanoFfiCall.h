@@ -25,6 +25,10 @@
 //     nanoffi::call<bool>(nano_ffi_job_run, host, from, to);
 //
 // An object: nanoffi::Object keeps what a _new function made and gives it to its _free.
+//
+// What is large and wanted often goes into memory of the caller's (a vector resized before), without a copy between:
+//
+//     const int64_t got = nanoffi::fill(nano_ffi_read_at, buf.data(), buf.size(), fd, at);
 #pragma once
 
 #include <errno.h>
@@ -107,6 +111,13 @@ R call(NanoFfiFunction function, const Host& host, const T&... argument) {
     return callOn<R>(function, nullptr, host.c(), argument...);
 }
 
+template <class... T>
+int64_t fill(NanoFfiFill function, void* to, size_t room, const T&... argument) {
+    Out out;
+    out(argument...);
+    return function(nullptr, out.data(), out.size(), static_cast<uint8_t*>(to), room);
+}
+
 // The answer of a call that gives C's error number, 0 for none: whether it worked, with errno set where it did not.
 inline bool done(int error) {
     if (error != 0) errno = error;
@@ -118,7 +129,7 @@ inline int opened(int answer) {
     return answer < 0 ? -1 : answer;
 }
 
-// An object of the Rust's. Two threads do not use it at once.
+// An object of the Rust's. Two threads do not use it at once, but for fill(): any number may, while none calls it.
 class Object {
 public:
     Object() = default;
@@ -142,6 +153,12 @@ public:
     template <class R, class... T>
     R call(NanoFfiFunction function, const Host& host, const T&... argument) const {
         return callOn<R>(function, mSelf, host.c(), argument...);
+    }
+    template <class... T>
+    int64_t fill(NanoFfiFill function, void* to, size_t room, const T&... argument) const {
+        Out out;
+        out(argument...);
+        return function(mSelf, out.data(), out.size(), static_cast<uint8_t*>(to), room);
     }
 
 private:

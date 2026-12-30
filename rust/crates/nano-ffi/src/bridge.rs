@@ -12,7 +12,9 @@
 //!   `_free` returns. Its `ask` does not throw, and may be called from the thread that made the call; from others only
 //!   where the C++ that gives it says that it can be;
 //! - an object is one that its `_new` returned and its `_free` has not taken, of the type the function is for. Two threads
-//!   do not use it at once.
+//!   do not use it at once, but for a function that fills a buffer: any number of threads may be in those;
+//! - a buffer to be filled is that much memory of the caller's own, which was written before (a vector's is), and which
+//!   nobody else uses during the call.
 
 use std::ffi::c_void;
 use std::os::fd::{IntoRawFd, OwnedFd};
@@ -172,6 +174,29 @@ pub unsafe fn borrow<'a>(data: *const u8, size: usize) -> &'a [u8] {
     unsafe { std::slice::from_raw_parts(data, size) }
 }
 
+/// The caller's buffer.
+///
+/// # Safety
+///
+/// `to` and `room` as the module says, for as long as `'a` is used.
+pub unsafe fn borrow_mut<'a>(to: *mut u8, room: usize) -> &'a mut [u8] {
+    if room == 0 {
+        return &mut [];
+    }
+    // SAFETY: the caller's; it is not null when the room is not 0.
+    unsafe { std::slice::from_raw_parts_mut(to, room) }
+}
+
+/// An object that several threads may use at once.
+///
+/// # Safety
+///
+/// `this` as the module says, for as long as `'a` is used.
+pub unsafe fn shared<'a, T: Sync>(this: *const c_void) -> &'a T {
+    // SAFETY: the caller's.
+    unsafe { &*this.cast::<T>() }
+}
+
 /// # Safety
 ///
 /// As for [`borrow`].
@@ -220,10 +245,14 @@ pub fn new_descriptor(result: std::io::Result<impl Into<OwnedFd>>) -> i32 {
 ///     new nano_ffi_book_new(host; name: &[u8]) -> Book { Book::new(name) }
 ///     on nano_ffi_book_look(book: Book, host; row: i32) -> bool { book.look(row) }
 ///     drop nano_ffi_book_free(Book);
+///     // NANO_FFI_FILL: into a buffer of the C++ side's, without a copy between (large reads, pictures, sound). The
+///     // answer is a number, such as how many bytes it wrote. Several threads may ask an object at once.
+///     fill nano_ffi_book_read(book: Book, to; page: i64) -> i64 { book.read(page, to) }
+///     fill nano_ffi_file_read(to; fd: i32, at: i64) -> i64 { ... }
 /// }
 /// ```
 ///
-/// `host;` may be left out of each.
+/// `host;` may be left out of each; `fill` has none.
 #[macro_export]
 macro_rules! ffi {
     () => {};
@@ -306,6 +335,55 @@ macro_rules! ffi {
     ($(#[$doc:meta])* on $name:ident($this:ident: $of:ty; $($arg:ident: $t:ty),* $(,)?) -> $r:ty $body:block $($rest:tt)*) => {
         $crate::ffi!($(#[$doc])* on $name($this: $of, _host; $($arg: $t),*) -> $r $body $($rest)*);
     };
+    ($(#[$doc:meta])* fill $name:ident($this:ident: $of:ty, $to:ident; $($arg:ident: $t:ty),* $(,)?) -> i64
+        $body:block $($rest:tt)*) => {
+        $(#[$doc])*
+        /// # Safety
+        ///
+        /// See [`crate::bridge`].
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            this: *const std::ffi::c_void,
+            data: *const u8,
+            size: usize,
+            to: *mut u8,
+            room: usize,
+        ) -> i64 {
+            // SAFETY: the C++ side keeps to what crate::bridge says: the object is $of's, and the buffer the caller's.
+            #[allow(unused_variables)]
+            let ($this, $to, ($($arg,)*)) = unsafe {
+                (
+                    $crate::bridge::shared::<$of>(this),
+                    $crate::bridge::borrow_mut(to, room),
+                    $crate::bridge::arguments::<($($t,)*)>(data, size),
+                )
+            };
+            $body
+        }
+        $crate::ffi!($($rest)*);
+    };
+    ($(#[$doc:meta])* fill $name:ident($to:ident; $($arg:ident: $t:ty),* $(,)?) -> i64 $body:block $($rest:tt)*) => {
+        $(#[$doc])*
+        /// # Safety
+        ///
+        /// See [`crate::bridge`].
+        #[unsafe(no_mangle)]
+        pub unsafe extern "C" fn $name(
+            _this: *const std::ffi::c_void,
+            data: *const u8,
+            size: usize,
+            to: *mut u8,
+            room: usize,
+        ) -> i64 {
+            // SAFETY: the C++ side keeps to what crate::bridge says: the buffer is the caller's.
+            #[allow(unused_variables)]
+            let ($to, ($($arg,)*)) = unsafe {
+                ($crate::bridge::borrow_mut(to, room), $crate::bridge::arguments::<($($t,)*)>(data, size))
+            };
+            $body
+        }
+        $crate::ffi!($($rest)*);
+    };
     (drop $name:ident($of:ty); $($rest:tt)*) => {
         /// # Safety
         ///
@@ -366,6 +444,14 @@ mod tests {
             counter.count + host.ask::<i64>(1, (more, "y"))
         }
         drop test_counter_free(Counter);
+        fill test_counter_fill(counter: Counter, to; from: u8) -> i64 {
+            to.iter_mut().zip(from..).for_each(|(byte, value)| *byte = value);
+            counter.count
+        }
+        fill test_fill(to; with: u8) -> i64 {
+            to.fill(with);
+            to.len() as i64
+        }
     }
 
     type Function = unsafe extern "C" fn(*mut c_void, *const Host, *const u8, usize) -> Answer;
@@ -387,6 +473,16 @@ mod tests {
             nano_ffi_free(answer);
             value
         }
+    }
+
+    type Fill = unsafe extern "C" fn(*const c_void, *const u8, usize, *mut u8, usize) -> i64;
+
+    fn fill(function: Fill, this: *mut c_void, to: &mut [u8], arguments: impl Put) -> i64 {
+        let mut out = Out::new();
+        out.put(arguments);
+        let out = out.into_bytes();
+        // SAFETY: everything outlives the call, and each test gives the object that the function is for.
+        unsafe { function(this, out.as_ptr(), out.len(), to.as_mut_ptr(), to.len()) }
     }
 
     fn arguments_of<R: for<'a> Get<'a>>(answer: &Answer) -> R {
@@ -488,8 +584,29 @@ mod tests {
         assert_eq!(call::<i64>(test_counter_add, this, None, 1i64), 41);
         assert_eq!(call::<i64>(test_counter_add, this, None, 1i64), 42);
         assert_eq!(call::<i64>(test_counter_ask, this, Some(&kept), 4i32), 50);
+        let mut room = [0; 4];
+        assert_eq!(fill(test_counter_fill, this, &mut room[..3], 7u8), 42);
+        assert_eq!(room, [7, 8, 9, 0]);
         // SAFETY: as above.
         unsafe { test_counter_free(this) };
         assert_eq!(heard, ["4y", "gone"]);
+    }
+
+    #[test]
+    fn a_buffer_of_the_callers_is_filled() {
+        let mut room = [0; 4];
+        assert_eq!(fill(test_fill, null_mut(), &mut room[1..3], 5u8), 2);
+        assert_eq!(room, [0, 5, 5, 0]);
+        // SAFETY: no room, as an empty vector of C++'s has it: a null pointer.
+        let none = unsafe {
+            test_fill(
+                null_mut(),
+                [2, 0, 0, 0, 0, 0, 0, 0, 0].as_ptr(),
+                9,
+                null_mut(),
+                0,
+            )
+        };
+        assert_eq!(none, 0);
     }
 }

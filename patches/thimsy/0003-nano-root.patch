@@ -15147,10 +15147,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..cc199aec50a
+index 00000000000..6a910c58a81
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,400 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15213,9 +15213,12 @@ index 00000000000..cc199aec50a
 +typedef NanoFfiAnswer (*NanoFfiFunction)(void* self, const NanoFfiHost* host, const uint8_t* data, size_t size);
 +typedef void* (*NanoFfiNew)(const NanoFfiHost* host, const uint8_t* data, size_t size);
 +typedef void (*NanoFfiDrop)(void* self);
++// One that writes into the caller's own memory, `room` bytes at `to`, and answers with a number.
++typedef int64_t (*NanoFfiFill)(const void* self, const uint8_t* data, size_t size, uint8_t* to, size_t room);
 +#define NANO_FFI_CALL(name) NanoFfiAnswer name(void* self, const NanoFfiHost* host, const uint8_t* data, size_t size)
 +#define NANO_FFI_NEW(name) void* name(const NanoFfiHost* host, const uint8_t* data, size_t size)
 +#define NANO_FFI_DROP(name) void name(void* self)
++#define NANO_FFI_FILL(name) int64_t name(const void* self, const uint8_t* data, size_t size, uint8_t* to, size_t room)
 +
 +// NanoJson.cpp
 +NANO_FFI_CALL(nano_ffi_json_parse);
@@ -15522,6 +15525,16 @@ index 00000000000..cc199aec50a
 +NANO_FFI_CALL(nano_ffi_fetch_is_list_head);
 +NANO_FFI_CALL(nano_ffi_fetch_is_list_file);
 +
++// NanoHls.cpp
++NANO_FFI_NEW(nano_ffi_hls_new);
++NANO_FFI_DROP(nano_ffi_hls_free);
++NANO_FFI_CALL(nano_ffi_hls_start);
++NANO_FFI_FILL(nano_ffi_hls_fetch);
++NANO_FFI_FILL(nano_ffi_hls_write);
++NANO_FFI_FILL(nano_ffi_hls_read);
++NANO_FFI_FILL(nano_ffi_hls_produced);
++NANO_FFI_FILL(nano_ffi_hls_state);
++
 +}  // extern "C"
 +
 +static_assert(sizeof(std::atomic<bool>) == 1, "Rust has it as an AtomicBool");
@@ -15540,10 +15553,10 @@ index 00000000000..cc199aec50a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h b/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h
 new file mode 100644
-index 00000000000..71b11c0fe05
+index 00000000000..ef980cebfe8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,170 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15571,6 +15584,10 @@ index 00000000000..71b11c0fe05
 +//     nanoffi::call<bool>(nano_ffi_job_run, host, from, to);
 +//
 +// An object: nanoffi::Object keeps what a _new function made and gives it to its _free.
++//
++// What is large and wanted often goes into memory of the caller's (a vector resized before), without a copy between:
++//
++//     const int64_t got = nanoffi::fill(nano_ffi_read_at, buf.data(), buf.size(), fd, at);
 +#pragma once
 +
 +#include <errno.h>
@@ -15653,6 +15670,13 @@ index 00000000000..71b11c0fe05
 +    return callOn<R>(function, nullptr, host.c(), argument...);
 +}
 +
++template <class... T>
++int64_t fill(NanoFfiFill function, void* to, size_t room, const T&... argument) {
++    Out out;
++    out(argument...);
++    return function(nullptr, out.data(), out.size(), static_cast<uint8_t*>(to), room);
++}
++
 +// The answer of a call that gives C's error number, 0 for none: whether it worked, with errno set where it did not.
 +inline bool done(int error) {
 +    if (error != 0) errno = error;
@@ -15664,7 +15688,7 @@ index 00000000000..71b11c0fe05
 +    return answer < 0 ? -1 : answer;
 +}
 +
-+// An object of the Rust's. Two threads do not use it at once.
++// An object of the Rust's. Two threads do not use it at once, but for fill(): any number may, while none calls it.
 +class Object {
 +public:
 +    Object() = default;
@@ -15688,6 +15712,12 @@ index 00000000000..71b11c0fe05
 +    template <class R, class... T>
 +    R call(NanoFfiFunction function, const Host& host, const T&... argument) const {
 +        return callOn<R>(function, mSelf, host.c(), argument...);
++    }
++    template <class... T>
++    int64_t fill(NanoFfiFill function, void* to, size_t room, const T&... argument) const {
++        Out out;
++        out(argument...);
++        return function(mSelf, out.data(), out.size(), static_cast<uint8_t*>(to), room);
 +    }
 +
 +private:
@@ -23360,59 +23390,52 @@ index 00000000000..c5fb9b34309
 +}  // namespace nanohelprow
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHls.cpp b/frameworks/base/cmds/gammaos-nano/NanoHls.cpp
-index b98dee73eef..86444d819a7 100644
+index b98dee73eef..0eb66ca6873 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoHls.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHls.cpp
-@@ -16,17 +16,23 @@
+@@ -14,142 +14,33 @@
+  * limitations under the License.
+  */
  
++// The thread, the connections and the data source of NanoHls.h. What is fetched when, and the file that the
++// reader has it from, are Rust: rust/crates/nano-core/src/hls.rs and hls/ring.rs.
  #include "NanoHls.h"
  
 -#include <algorithm>
 -#include <cctype>
-+#include <dirent.h>
-+#include <errno.h>
- #include <fcntl.h>
- #include <linux/falloc.h>
- #include <stdio.h>
- #include <string.h>
- #include <sys/stat.h>
+-#include <fcntl.h>
+-#include <linux/falloc.h>
+-#include <stdio.h>
+-#include <string.h>
+-#include <sys/stat.h>
 -#include <sys/wait.h>
-+#include <sys/statvfs.h>
- #include <unistd.h>
-+#include <algorithm>
-+#include <mutex>
- #include <vector>
- 
-+#include "NanoLogUrl.h"
+-#include <unistd.h>
+-#include <vector>
 +#include "NanoMediaFetch.h"   // the requests and the HLS text rules (CU-MEDIA-APPS)
 +#include "platform/seams/Http.h"
-+
- #include <android/log.h>
- #define HLOGI(...) __android_log_print(ANDROID_LOG_INFO, "GammaOSNano", __VA_ARGS__)
- #define HLOGW(...) __android_log_print(ANDROID_LOG_WARN, "GammaOSNano", __VA_ARGS__)
-@@ -36,7 +42,6 @@ namespace android {
- static std::atomic<int> sHlsCounter{0};
- static const int64_t kHlsCapBytes = 48LL * 1024 * 1024 * 1024;   // ~unlimited; /data bounded by hole-punch (~hours of live)
- static const int64_t kRadioCapBytes = 64LL * 1024 * 1024 * 1024;  // ~effectively unlimited (disk bounded by hole-punch)
--static const int kSegTimeoutSec = 20;
- static const int kDirectMaxTimeSec = 6 * 60 * 60;          // one continuous radio connection (6 h)
- static const int kFirstByteDeadlineMs = 25000;             // open fails if no bytes in 25 s
- // Hole-punch geometry for continuous radio: never punch the first KEEP_HEAD bytes (header sniff
-@@ -48,108 +53,44 @@ static const int64_t kPunchMargin   = 4LL * 1024 * 1024;
- // forward reader - 64 MB on /data is trivial and removes any risk of reading into a freed hole.
- static const int64_t kPunchMarginIptv = 64LL * 1024 * 1024;
- static const int64_t kPunchStep     = 8LL * 1024 * 1024;
-+// A film whose index stands farther behind than this cannot be played as it comes in: its beginning would
-+// have to stay on the drive until the index is there, twice (picture and sound).
-+static const int64_t kIndexFarthest = kPunchMarginIptv;
-+// How far the fetcher runs ahead of the reader: a film comes far faster than it plays, a paused channel
-+// goes on, and all of it would land on the drive that holds the settings (256 MiB on Linux).
-+static const int64_t kAheadMost  = 32LL * 1024 * 1024;
-+static const int64_t kAheadLeast = 4LL * 1024 * 1024;     // ... and on a drive that is short of room
-+static const int64_t kRoomShort  = 64LL * 1024 * 1024;    // less free than this is short of room
-+static const int64_t kRoomFloor  = 16LL * 1024 * 1024;    // never taken: the settings are saved there too
-+static const int kStationTries = 6;   // for a station that never sent anything, or that refuses
  
+ #include <android/log.h>
+-#define HLOGI(...) __android_log_print(ANDROID_LOG_INFO, "GammaOSNano", __VA_ARGS__)
+ #define HLOGW(...) __android_log_print(ANDROID_LOG_WARN, "GammaOSNano", __VA_ARGS__)
+ 
+ namespace android {
+ 
+-static std::atomic<int> sHlsCounter{0};
+-static const int64_t kHlsCapBytes = 48LL * 1024 * 1024 * 1024;   // ~unlimited; /data bounded by hole-punch (~hours of live)
+-static const int64_t kRadioCapBytes = 64LL * 1024 * 1024 * 1024;  // ~effectively unlimited (disk bounded by hole-punch)
+-static const int kSegTimeoutSec = 20;
+-static const int kDirectMaxTimeSec = 6 * 60 * 60;          // one continuous radio connection (6 h)
+-static const int kFirstByteDeadlineMs = 25000;             // open fails if no bytes in 25 s
+-// Hole-punch geometry for continuous radio: never punch the first KEEP_HEAD bytes (header sniff
+-// zone), keep MARGIN bytes behind the reader, and punch in STEP-sized chunks to limit syscalls.
+-static const int64_t kPunchKeepHead = 1LL * 1024 * 1024;
+-static const int64_t kPunchMargin   = 4LL * 1024 * 1024;
+-// IPTV reads through the system MPEG2TSExtractor (or NanoTsDemux), which can look back a little
+-// for PES/PTS reassembly, so keep a much larger margin behind the read frontier than radio's raw
+-// forward reader - 64 MB on /data is trivial and removes any risk of reading into a freed hole.
+-static const int64_t kPunchMarginIptv = 64LL * 1024 * 1024;
+-static const int64_t kPunchStep     = 8LL * 1024 * 1024;
+-
 -// ---- URL helpers ----------------------------------------------------------
 -static std::string urlSchemeHost(const std::string& url) {
 -    size_t s = url.find("://");
@@ -23439,17 +23462,7 @@ index b98dee73eef..86444d819a7 100644
 -}
 -static bool looksLikePlaylist(const std::string& s) {
 -    return s.find("#EXTM3U") != std::string::npos;
-+// How long a stream that played is asked for again while the network is away, and the first pause between
-+// two tries (it grows to five of them). A live channel whose list comes while a segment does not looks for
-+// a later one after half the time, before the channel itself would end (emptyPolls, about 80 s).
-+struct RetryTimes {
-+    std::chrono::milliseconds limit{120000};
-+    std::chrono::milliseconds pause{1000};
-+};
-+static RetryTimes& retryTimes() {
-+    static RetryTimes times;
-+    return times;
- }
+-}
 -static bool urlSafe(const std::string& u) {
 -    // Reject URLs containing a single quote (would break the shell-quoted curl command).
 -    return !u.empty() && u.find('\'') == std::string::npos && u.size() < 4000;
@@ -23510,11 +23523,15 @@ index b98dee73eef..86444d819a7 100644
 -        if (line.compare(0, 4, "http") == 0) return urlResolve(baseUrl, line);
 -    }
 -    return std::string();
-+
-+// Where the stream's bytes are kept while they play (setTempDir; /data/system by default, as before).
-+static std::string& tempDir() {
-+    static std::string dir = "/data/system";
-+    return dir;
++// How long a stream that played is asked for again while the network is away, and the first pause between
++// two tries (hls.rs, RetryTimes).
++struct RetryTimes {
++    std::chrono::milliseconds limit{120000};
++    std::chrono::milliseconds pause{1000};
++};
++static RetryTimes& retryTimes() {
++    static RetryTimes times;
++    return times;
  }
  
 -// curl a URL's body into a string (text: playlists). Empty on failure.
@@ -23529,24 +23546,20 @@ index b98dee73eef..86444d819a7 100644
 -    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
 -    pclose(f);
 -    return out;
-+// Removes what a run that ended while a stream played (a crash, the power) left there: its file had a name
-+// then (start() takes it away at once now).
-+static void removeLeftovers(const std::string& dir) {
-+    DIR* d = opendir(dir.c_str());
-+    if (!d) return;
-+    while (const struct dirent* e = readdir(d)) {
-+        if (strncmp(e->d_name, "nano_hls_", 9) == 0) unlink((dir + "/" + e->d_name).c_str());
-+    }
-+    closedir(d);
++// Where the stream's bytes are kept while they play (setTempDir; /data/system by default, as before).
++static std::string& tempDir() {
++    static std::string dir = "/data/system";
++    return dir;
  }
  
  // ---- data-source trampolines ----------------------------------------------
-@@ -160,8 +101,15 @@ static ssize_t hlsGetSize(void* u) { return static_cast<NanoHls*>(u)->getSize();
+@@ -160,26 +51,29 @@ static ssize_t hlsGetSize(void* u) { return static_cast<NanoHls*>(u)->getSize();
  static void    hlsClose(void* /*u*/) {}   // fds/source freed in ~NanoHls after the extractor is gone
  
  // ---------------------------------------------------------------------------
 -NanoHls::NanoHls(const std::string& url, bool directHint)
 -    : mUrl(url), mDirectHint(directHint),
+-      mCapBytes(directHint ? kRadioCapBytes : kHlsCapBytes) {}
 +void NanoHls::setTempDir(const std::string& dir) { tempDir() = dir; }
 +
 +void NanoHls::setRetryTimes(std::chrono::milliseconds limit, std::chrono::milliseconds pause) {
@@ -23556,88 +23569,88 @@ index b98dee73eef..86444d819a7 100644
 +
 +NanoHls::NanoHls(const std::string& url, bool directHint, bool sound)
 +    : mUrl(url), mDirectHint(directHint), mSound(sound),
-       mCapBytes(directHint ? kRadioCapBytes : kHlsCapBytes) {}
++      mHost([this](uint32_t which, nanoffi::In& in, nanoffi::Out& out) { answer(which, in, out); }, &mStop) {}
  
  NanoHls::~NanoHls() {
-@@ -170,16 +118,20 @@ NanoHls::~NanoHls() {
+     mStop.store(true);
+     if (mThread.joinable()) mThread.join();
      if (mSource) { AMediaDataSource_delete(mSource); mSource = nullptr; }
-     if (mReadFd >= 0) { close(mReadFd); mReadFd = -1; }
-     if (mWriteFd >= 0) { close(mWriteFd); mWriteFd = -1; }
+-    if (mReadFd >= 0) { close(mReadFd); mReadFd = -1; }
+-    if (mWriteFd >= 0) { close(mWriteFd); mWriteFd = -1; }
 -    if (!mTmpPath.empty()) unlink(mTmpPath.c_str());
  }
  
  bool NanoHls::start() {
-     int id = sHlsCounter.fetch_add(1);
+-    int id = sHlsCounter.fetch_add(1);
 -    mTmpPath = "/data/system/nano_hls_" + std::to_string((long)getpid()) + "_" + std::to_string(id) + ".ts";
 -    mWriteFd = open(mTmpPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
 -    if (mWriteFd < 0) { HLOGW("NanoHls: cannot create %s", mTmpPath.c_str()); return false; }
 -    mReadFd = open(mTmpPath.c_str(), O_RDONLY);
 -    if (mReadFd < 0) { close(mWriteFd); mWriteFd = -1; unlink(mTmpPath.c_str()); return false; }
-+    static std::once_flag swept;   // before any stream of this run has a file there
-+    std::call_once(swept, [] { removeLeftovers(tempDir()); });
-+    const std::string tmp = tempDir() + "/nano_hls_" + std::to_string((long)getpid()) + "_" + std::to_string(id) + ".ts";
-+    mWriteFd = open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-+    if (mWriteFd < 0) { HLOGW("NanoHls: cannot create %s", tmp.c_str()); return false; }
-+    mReadFd = open(tmp.c_str(), O_RDONLY | O_CLOEXEC);
-+    // Without its name from here on: the two descriptors keep the file, and it goes with them however
-+    // this process ends.
-+    unlink(tmp.c_str());
-+    if (mReadFd < 0) { close(mWriteFd); mWriteFd = -1; return false; }
++    nanoffi::Object stream(nano_ffi_hls_new, nano_ffi_hls_free, &mHost, mUrl, mDirectHint, mSound, mIsList,
++                           retryTimes().limit.count(), retryTimes().pause.count());
++    const std::string failed = stream.call<std::string>(nano_ffi_hls_start, tempDir());
++    if (!failed.empty()) { HLOGW("NanoHls: cannot create %s", failed.c_str()); return false; }
++    mStream = std::move(stream);
  
      mSource = AMediaDataSource_new();
      AMediaDataSource_setUserdata(mSource, this);
-@@ -194,6 +146,9 @@ bool NanoHls::start() {
+@@ -187,246 +81,47 @@ bool NanoHls::start() {
+     AMediaDataSource_setGetSize(mSource, hlsGetSize);
+     AMediaDataSource_setClose(mSource, hlsClose);
+ 
+-    mStarted = true;
+-    mThread = std::thread(&NanoHls::fetchThread, this);
++    mThread = std::thread([this] { mStream.fill(nano_ffi_hls_fetch, nullptr, 0); });
+     return true;
+ }
  
  ssize_t NanoHls::readAt(off64_t offset, void* buffer, size_t size) {
-     if (size == 0) return 0;
-+    const int64_t wanted = offset + (int64_t)size;
-+    int64_t before = mWanted.load();
-+    while (wanted > before && !mWanted.compare_exchange_weak(before, wanted)) { /* retry */ }
-     int waitedMs = 0;
-     for (;;) {
-         if (mStop.load()) return -1;
-@@ -214,6 +169,10 @@ ssize_t NanoHls::readAt(off64_t offset, void* buffer, size_t size) {
-     size_t avail = (size_t)(prod - offset);
-     size_t n = avail < size ? avail : size;
-     ssize_t got = pread(mReadFd, buffer, n, (off_t)offset);
-+    if (got > 0 && offset < mPunchedTo.load() && offset + got > kPunchKeepHead) {
-+        if (offset >= kPunchKeepHead) return -1;   // given back to the drive: the end, not zeros
-+        got = (ssize_t)(kPunchKeepHead - offset);
-+    }
-     if (got > 0) {
-         int64_t end = offset + got;
-         int64_t cur = mReadFrontier.load();
-@@ -228,68 +187,129 @@ ssize_t NanoHls::readAt(off64_t offset, void* buffer, size_t size) {
- void NanoHls::maybePunch() {
-     // Both IPTV and radio free the consumed prefix so /data stays bounded (KEEP_SIZE preserves the
-     // logical offsets so reads remain valid). Radio uses a tight margin (raw forward reader); IPTV
+-    if (size == 0) return 0;
+-    int waitedMs = 0;
+-    for (;;) {
+-        if (mStop.load()) return -1;
+-        int64_t prod = mProduced.load();
+-        // For a continuous radio stream, wait for the WHOLE requested chunk before returning so
+-        // the raw-codec container sniffers/parsers (Ogg/FLAC/ADTS-AAC) get complete reads - a
+-        // partial read makes them bail and the open fails. For other sources (e.g. the MPEG-TS
+-        // IPTV path, which resyncs on partial data) one available byte is enough. A short bound
+-        // keeps live-frontier playback reads from ever stalling on a too-large request.
+-        bool ready = mDirectHint ? (prod >= offset + (int64_t)size) : (offset < prod);
+-        if (ready) break;
+-        if (mDone.load()) { if (offset < prod) break; return -1; }   // EOF: serve the remainder
+-        if (mDirectHint && offset < prod && waitedMs >= 1500) break; // have some data, don't stall
+-        usleep(5000); waitedMs += 5;
+-        if (prod == 0 && waitedMs >= kFirstByteDeadlineMs) return -1;  // never connected
+-    }
+-    int64_t prod = mProduced.load();
+-    size_t avail = (size_t)(prod - offset);
+-    size_t n = avail < size ? avail : size;
+-    ssize_t got = pread(mReadFd, buffer, n, (off_t)offset);
+-    if (got > 0) {
+-        int64_t end = offset + got;
+-        int64_t cur = mReadFrontier.load();
+-        while (end > cur && !mReadFrontier.compare_exchange_weak(cur, end)) { /* retry */ }
+-    }
+-    return got > 0 ? got : (mDone.load() ? -1 : 0);
+-}
+-
+-// Punch out the consumed prefix of the temp file so a multi-hour radio session does not grow it
+-// without bound on /data. Keeps the first kPunchKeepHead bytes (header sniff zone) and a margin
+-// behind the reader; the logical file size is preserved (KEEP_SIZE) so read offsets stay valid.
+-void NanoHls::maybePunch() {
+-    // Both IPTV and radio free the consumed prefix so /data stays bounded (KEEP_SIZE preserves the
+-    // logical offsets so reads remain valid). Radio uses a tight margin (raw forward reader); IPTV
 -    // keeps a larger margin behind the read frontier for the TS extractor's look-back.
 -    int64_t margin = mDirectHint ? kPunchMargin : kPunchMarginIptv;
 -    int64_t target = mReadFrontier.load() - margin;
 -    int64_t start = (mPunchedTo < kPunchKeepHead) ? kPunchKeepHead : mPunchedTo;
-+    // keeps a larger margin behind the read frontier for the TS extractor's look-back, while there is room.
-+    const int64_t before = mPunchedTo.load();
-+    int64_t start = (before < kPunchKeepHead) ? kPunchKeepHead : before;
-+    int64_t target = mReadFrontier.load() - kPunchMargin;
-     if (target - start < kPunchStep) return;            // punch in steps to limit syscalls
-+    if (!mDirectHint && freeBytes() >= kRoomShort) {
-+        target += kPunchMargin - kPunchMarginIptv;
-+        if (target - start < kPunchStep) return;
-+    }
-     int64_t len = target - start;
+-    if (target - start < kPunchStep) return;            // punch in steps to limit syscalls
+-    int64_t len = target - start;
 -    if (fallocate(mWriteFd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, start, len) == 0)
 -        mPunchedTo = target;
-+    mPunchedTo.store(target);   // first: readAt looks here after its read
-+    if (fallocate(mWriteFd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, start, len) != 0)
-+        mPunchedTo.store(before);
-+}
-+
-+int64_t NanoHls::freeBytes() const {
-+    struct statvfs v;
-+    if (fstatvfs(mWriteFd, &v) != 0) return INT64_MAX;   // not known: the write says when it is full
-+    return (int64_t)v.f_bavail * (int64_t)v.f_frsize;
- }
- 
+-}
+-
 -int NanoHls::appendBytesFromCurl(const std::string& url, int maxTimeSec, bool icyAudio) {
 -    if (!urlSafe(url)) return -1;
 -    // For a direct icecast/shoutcast radio stream: allow non-HTTP "ICY 200 OK" status lines
@@ -23650,88 +23663,35 @@ index b98dee73eef..86444d819a7 100644
 -    char buf[65536];
 -    size_t n;
 -    while (!mStop.load() && (n = fread(buf, 1, sizeof(buf), f)) > 0) {
-+void NanoHls::waitForReader(std::chrono::steady_clock::time_point goneAt) {
-+    while (!mStop.load()) {
-+        const int64_t ahead = mProduced.load() - mWanted.load();
-+        if (ahead <= kAheadLeast || (ahead <= kAheadMost && freeBytes() >= kRoomShort)) return;
-+        if (std::chrono::steady_clock::now() > goneAt) mMissed.store(true);
-+        usleep(20000);
-+        maybePunch();   // the reader goes on: what it leaves behind makes room
-+    }
-+}
-+
-+void NanoHls::pauseBeforeTry(int failed) {
-+    using Clock = std::chrono::steady_clock;
-+    const Clock::time_point until = Clock::now() + retryTimes().pause * std::min(std::max(failed, 1), 5);
-+    while (!mStop.load() && Clock::now() < until) usleep(20000);
-+}
-+
-+// A playlist or station pointer as text, stopped by a teardown (mStop).
-+mediafetch::Text NanoHls::fetchText(const std::string& url, bool playlistOnly) {
-+    return mediafetch::fetchText(url, [this]() { return mStop.load(); }, playlistOnly);
-+}
-+
-+int NanoHls::appendBytes(const nanoseam::http::Request& req, bool paced) {
-+    if (!nanoseam::http::urlAllowed(req.url)) return -1;
-+    const nanoseam::http::ChunkFn onChunk = [this, paced](const char* data, size_t n) {
-+        if (paced) waitForReader();
-+        if (freeBytes() < kRoomFloor) mNoRoom = true;
-         size_t off = 0;
+-        size_t off = 0;
 -        while (off < n) {
 -            ssize_t w = write(mWriteFd, buf + off, n - off);
 -            if (w <= 0) break;
 -            off += (size_t)w;
-+        while (off < n && !mNoRoom) {
-+            const ssize_t w = write(mWriteFd, data + off, n - off);
-+            if (w < 0 && errno == EINTR) continue;
-+            if (w <= 0) mNoRoom = true;
-+            else off += (size_t)w;
-         }
-+        if (mNoRoom) HLOGW("NanoHls: no room for the stream, it ends here");
-         mProduced.fetch_add((int64_t)off);
-         maybePunch();
+-        }
+-        mProduced.fetch_add((int64_t)off);
+-        maybePunch();
 -        if (mProduced.load() > mCapBytes) break;   // closing the pipe (pclose) sends curl SIGPIPE
 -    }
 -    int st = pclose(f);                            // closes the read end -> curl exits on EPIPE
 -    return (st == -1 || !WIFEXITED(st)) ? -1 : WEXITSTATUS(st);
-+        return !mNoRoom && mProduced.load() <= mCapBytes;   // past the cap: stop the transfer
-+    };
-+    const nanoseam::http::Response r =
-+        nanoseam::http::stream(req, onChunk, -1, [this]() { return mStop.load(); });
-+    return mediafetch::exitCodeOf(r);
- }
- 
+-}
+-
 -bool NanoHls::fetchSegment(const std::string& url) {
-+NanoHls::Fetched NanoHls::fetchSegment(const std::string& url, const mediafetch::ByteRange& range) {
-     int64_t before = mProduced.load();
+-    int64_t before = mProduced.load();
 -    appendBytesFromCurl(url, kSegTimeoutSec, false);
 -    return mProduced.load() > before;
-+    nanoseam::http::Request req =
-+        mediafetch::request(url, mediafetch::kIptvUserAgent, mediafetch::kSegmentTimeoutSec);
-+    req.rangeFirst = range.first;
-+    req.rangeLast = range.last;
-+    const int rc = appendBytes(req, /*paced=*/false);   // its time limit goes on while it waits: the loop waits between two
-+    if (mProduced.load() > before) return Fetched::kCame;
-+    return !mStop.load() && mediafetch::connectionLost(rc) ? Fetched::kLost : Fetched::kNothing;
- }
- 
+-}
+-
 -void NanoHls::streamDirect(const std::string& url) {
 -    // A non-playlist URL: stream the raw media straight through (progressive .ts/.mp4), one pass.
 -    appendBytesFromCurl(url, kSegTimeoutSec, false);
-+void NanoHls::streamDirect(const std::string& url, const std::string& head) {
-+    // A non-playlist URL: stream the raw media straight through (a channel's .ts, a film's .mp4) on one
-+    // connection. When it ends the player says so.
-+    if (mediafetch::indexBehindFilm(head) > kIndexFarthest) {
-+        HLOGW("NanoHls: the film's index is at its end, not playable as a stream: %s", logUrl(url).c_str());
-+        setDone();
-+        return;
-+    }
-+    appendBytes(mediafetch::request(url, mediafetch::kIptvUserAgent, kDirectMaxTimeSec), /*paced=*/true);
-     setDone();
+-    setDone();
++    return (ssize_t)mStream.fill(nano_ffi_hls_read, buffer, size, (int64_t)offset);
  }
  
- void NanoHls::streamContinuous(const std::string& url) {
-     // Continuous progressive source (icecast/shoutcast radio). One long connection; reconnect on
+-void NanoHls::streamContinuous(const std::string& url) {
+-    // Continuous progressive source (icecast/shoutcast radio). One long connection; reconnect on
 -    // an unexpected drop so a brief blip does not end playback. A clean EOF (curl rc 0 = finite
 -    // resource / server close) or our 6 h cap (rc 28) ends it; repeated quick failures give up.
 -    int fails = 0;
@@ -23741,85 +23701,46 @@ index b98dee73eef..86444d819a7 100644
 -        if (mStop.load()) break;
 -        if (rc == 0 || rc == 28) break;                 // clean end / long-cap reached -> done
 -        int64_t got = mProduced.load() - before;
-+    // an unexpected drop so a blip does not end playback. A clean end (exit 0 = finite
-+    // resource / server close) or our 6 h cap (exit 28) ends it; so does a station that keeps refusing,
-+    // or a network that stays away.
-+    using Clock = std::chrono::steady_clock;
-+    nanoseam::http::Request req = mediafetch::request(url, mediafetch::kIptvUserAgent, kDirectMaxTimeSec);
-+    // An "ICY 200 OK" status line is read as body (--http0.9), and no ICY metadata is interleaved
-+    // with the audio (Icy-MetaData: 0).
-+    mediafetch::askPlainIcy(&req);
-+    int fails = 0;   // tries that brought little or nothing
-+    int away = 0;    // tries in a row that did not reach the station that played
-+    Clock::time_point lostAt = Clock::now();   // when the last connection that brought something ended
-+    while (!mStop.load() && !full()) {
-+        const int64_t before = mProduced.load();
-+        const Clock::time_point askedAt = Clock::now();
-+        const int rc = appendBytes(req, /*paced=*/true);
-+        if (mStop.load() || full()) break;
-+        const Clock::time_point now = Clock::now();
-+        if (rc == mediafetch::kExitOk) break;           // clean end
-+        // The long cap. A connection that never came about ends with the same code, after minutes.
-+        if (rc == mediafetch::kExitTimeout && now - askedAt >= std::chrono::seconds(kDirectMaxTimeSec - 60)) break;
-+        // The station is gone (404) or full (503): the player is told now, not after six tries.
-+        if (rc == mediafetch::kExitHttpError && mProduced.load() == 0) break;
-+        const int64_t got = mProduced.load() - before;
-+        if (got > 0) { lostAt = now; away = 0; }
-+        if (got == 0 && mProduced.load() > 0 && mediafetch::connectionLost(rc)) {
-+            // Without a network every try fails at once (Android ends the connection too): by time, not by
-+            // count. Counted from the drop, which Linux notices only about two minutes after the last sound.
-+            if (now - lostAt >= retryTimes().limit) break;
-+            pauseBeforeTry(++away);
-+            continue;
-+        }
-         if (got >= 64 * 1024) fails = 0;                // delivered audio then dropped -> reconnect
+-        if (got >= 64 * 1024) fails = 0;                // delivered audio then dropped -> reconnect
 -        else if (++fails >= 6) break;                   // repeated quick failures -> give up
 -        for (int s = 0; s < 2 && !mStop.load(); s++) usleep(500000);   // ~1 s backoff
-+        else if (++fails >= kStationTries) break;       // repeated quick failures -> give up
-+        pauseBeforeTry(1);
-     }
-     setDone();
- }
-@@ -297,136 +317,151 @@ void NanoHls::streamContinuous(const std::string& url) {
- void NanoHls::fetchThread() {
-     // Internet Radio (directHint): resolve a station pointer, stream a direct icecast URL
-     // continuously without the wasteful text probe, and let .m3u8 fall through to HLS below.
+-    }
+-    setDone();
+-}
+-
+-void NanoHls::fetchThread() {
+-    // Internet Radio (directHint): resolve a station pointer, stream a direct icecast URL
+-    // continuously without the wasteful text probe, and let .m3u8 fall through to HLS below.
 -    if (mDirectHint) {
-+    if (mDirectHint && !mIsList) {
-         std::string target = mUrl;
+-        std::string target = mUrl;
 -        std::string ext = urlPathExt(target);
-+        std::string ext = mediafetch::urlPathExt(target);
-         if (ext == "pls" || ext == "asx" || ext == "m3u") {
+-        if (ext == "pls" || ext == "asx" || ext == "m3u") {
 -            std::string body = curlText(target);
 -            std::string r = body.empty() ? std::string() : resolveStationPointer(body, target);
 -            if (!r.empty()) { target = r; ext = urlPathExt(target); }
 -            else if (looksLikePlaylist(body)) { /* an EXTM3U HLS .m3u: fall through to HLS */ ext = "m3u8"; }
-+            const mediafetch::Text pointer = fetchText(target, /*playlistOnly=*/false);
-+            if (mediafetch::isHls(pointer.body)) {
-+                ext = "m3u8";   // an HLS .m3u: fall through to HLS
-+            } else {
-+                const std::vector<std::string> to = mediafetch::stationPointers(pointer.body, pointer.url);
-+                if (!to.empty()) { target = to.front(); ext = mediafetch::urlPathExt(target); }
-+            }
-         }
-         if (ext != "m3u8") { streamContinuous(target); return; }
-         mUrl = target;   // HLS station: continue into the HLS handler below using the resolved URL
-     }
+-        }
+-        if (ext != "m3u8") { streamContinuous(target); return; }
+-        mUrl = target;   // HLS station: continue into the HLS handler below using the resolved URL
+-    }
++int64_t NanoHls::produced() const { return mStream ? mStream.fill(nano_ffi_hls_produced, nullptr, 0) : 0; }
  
-     std::string playlistUrl = mUrl;
+-    std::string playlistUrl = mUrl;
 -    std::string text = curlText(playlistUrl);
 -    if (text.empty()) { HLOGW("NanoHls: empty fetch for %s", mUrl.c_str()); setDone(); return; }
-+    mediafetch::Text list = fetchText(playlistUrl, /*playlistOnly=*/true);
-+    if (list.body.empty()) { HLOGW("NanoHls: empty fetch for %s", logUrl(mUrl).c_str()); setDone(); return; }
++int NanoHls::state() const { return mStream ? (int)mStream.fill(nano_ffi_hls_state, nullptr, 0) : 0; }
  
 -    if (!looksLikePlaylist(text)) {
 -        if (mDirectHint) streamContinuous(mUrl); else streamDirect(mUrl);   // direct media stream
-+    if (!mediafetch::looksLikePlaylist(list.body)) {
-+        if (mDirectHint) streamContinuous(mUrl); else streamDirect(mUrl, list.body);   // direct media stream
++// On the fetch thread only.
++void NanoHls::answer(uint32_t which, nanoffi::In& in, nanoffi::Out& out) {
++    const auto stopped = [this]() { return mStop.load(); };
++    if (which == 4) {
++        HLOGW("NanoHls: %s", in.take<std::string>().c_str());
          return;
      }
- 
-     // Master playlist: pick the lowest-bandwidth variant (most reliable on this device).
+-
+-    // Master playlist: pick the lowest-bandwidth variant (most reliable on this device).
 -    if (text.find("#EXT-X-STREAM-INF") != std::string::npos) {
 -        std::string bestUrl; long bestBw = -1;
 -        size_t pos = 0;
@@ -23845,30 +23766,16 @@ index b98dee73eef..86444d819a7 100644
 -            }
 -            if (vurl.empty()) continue;
 -            if (bestBw < 0 || (bw > 0 && bw < bestBw)) { bestBw = bw > 0 ? bw : 1; bestUrl = vurl; }
-+    if (mediafetch::isMasterPlaylist(list.body)) {
-+        const mediafetch::Variant variant = mediafetch::pickLowestVariant(list.body, /*picture=*/!mDirectHint);
-+        std::string uri = variant.uri;
-+        if (mDirectHint || mSound) {
-+            const std::string sound = mediafetch::audioRendition(list.body, variant.audioGroup);
-+            if (!sound.empty()) uri = sound;
-         }
+-        }
 -        if (bestUrl.empty()) { HLOGW("NanoHls: no variant in master"); setDone(); return; }
 -        playlistUrl = urlResolve(mUrl, bestUrl);
 -        text = curlText(playlistUrl);
 -        if (text.empty() || !looksLikePlaylist(text)) { setDone(); return; }
-+        if (uri.empty()) { HLOGW("NanoHls: no variant in master"); setDone(); return; }
-+        playlistUrl = mediafetch::urlResolve(list.url, uri);
-+        list = fetchText(playlistUrl, /*playlistOnly=*/true);
-+        if (!mediafetch::looksLikePlaylist(list.body)) { setDone(); return; }
-     }
- 
+-    }
+-
 -    // Media playlist loop (VOD: fetch all then done; live: re-poll for new segments).
-+    // Media playlist loop (VOD: fetch all then done; live: re-poll for new segments). Every poll asks
-+    // playlistUrl again, not the address it was sent on to: that one may be good for a short time only.
-+    using Clock = std::chrono::steady_clock;
-+    auto listAt = Clock::now();   // when `list` came
-     int64_t lastSeq = -1;
-     int emptyPolls = 0;
+-    int64_t lastSeq = -1;
+-    int emptyPolls = 0;
 -    for (;;) {
 -        if (mStop.load()) break;
 -        if (mProduced.load() > mCapBytes) { HLOGI("NanoHls: byte cap reached"); break; }
@@ -23897,134 +23804,79 @@ index b98dee73eef..86444d819a7 100644
 -                }
 -                segs.push_back(line);   // a segment URI (paired by position with its #EXTINF)
 -                idx++;
-+    std::string map;   // the #EXT-X-MAP that is in the file
-+    bool encrypted = false;
-+    int64_t lostSeq = -1;         // the segment whose connection was lost before a byte came, and since when
-+    auto lostAt = Clock::now();
-+    // One segment, behind the header it needs. A header that was lost with the connection holds the segment
-+    // back: nothing could decode it.
-+    const auto fetchOne = [&](const mediafetch::Segment& seg) {
-+        if (!seg.mapUri.empty()) {
-+            const std::string need = seg.mapUri + "@" + std::to_string(seg.mapRange.first);
-+            if (need != map) {
-+                const Fetched header = fetchSegment(mediafetch::urlResolve(list.url, seg.mapUri), seg.mapRange);
-+                if (header == Fetched::kLost) return Fetched::kLost;
-+                if (header == Fetched::kCame) map = need;
-+                if (mStop.load() || full()) return Fetched::kNothing;
-             }
-         }
-+        return fetchSegment(mediafetch::urlResolve(list.url, seg.uri), seg.range);
-+    };
-+    for (;;) {
-+        if (mStop.load()) break;
- 
+-            }
+-        }
+-
 -        if (encrypted && lastSeq < 0) { HLOGW("NanoHls: AES-encrypted stream unsupported"); break; }
-+        const mediafetch::MediaPlaylist pl = mediafetch::parseMediaPlaylist(list.body);
- 
-         // Live media-sequence reset (server failover / encoder restart re-numbers from a
-         // lower base): if the WHOLE new window sits below our watermark, none of its
-         // segments would ever be fetched and the stream silently stalls. Adopt the new
-         // frontier so playback continues. (A window that merely slid forward past us keeps
-         // maxSeq >= lastSeq and is handled normally as a gap.)
+-
+-        // Live media-sequence reset (server failover / encoder restart re-numbers from a
+-        // lower base): if the WHOLE new window sits below our watermark, none of its
+-        // segments would ever be fetched and the stream silently stalls. Adopt the new
+-        // frontier so playback continues. (A window that merely slid forward past us keeps
+-        // maxSeq >= lastSeq and is handled normally as a gap.)
 -        if (lastSeq >= 0 && !segs.empty() && (mediaSeq + (int64_t)segs.size() - 1) < lastSeq) {
-+        const int64_t resynced = mediafetch::resyncLastSeq(lastSeq, pl);
-+        if (resynced != lastSeq) {
-             HLOGW("NanoHls: media-sequence reset (%lld < %lld), re-syncing",
+-            HLOGW("NanoHls: media-sequence reset (%lld < %lld), re-syncing",
 -                  (long long)(mediaSeq + (int64_t)segs.size() - 1), (long long)lastSeq);
 -            lastSeq = mediaSeq - 1;
-+                  (long long)(pl.mediaSeq + (int64_t)pl.segments.size() - 1), (long long)lastSeq);
-+            lastSeq = resynced;
-+            lostSeq = -1;   // the numbers begin anew
-         }
-+        if (lastSeq < 0) lastSeq = pl.mediaSeq + (int64_t)mediafetch::firstSegment(pl) - 1;
- 
-         bool fetchedAny = false;
+-        }
+-
+-        bool fetchedAny = false;
 -        for (size_t i = 0; i < segs.size(); i++) {
 -            if (mStop.load()) break;
 -            int64_t seq = mediaSeq + (int64_t)i;
-+        bool lookingOn = false;   // behind lost segments, for one that comes
-+        double upTo = 0.0;   // the list's seconds up to this segment's end: about as long as a server keeps it
-+        for (size_t i = 0; i < pl.segments.size(); i++) {
-+            const mediafetch::Segment& seg = pl.segments[i];
-+            upTo += seg.seconds;
-+            int64_t seq = pl.mediaSeq + (int64_t)i;
-             if (seq <= lastSeq) continue;
+-            if (seq <= lastSeq) continue;
 -            std::string segUrl = urlResolve(playlistUrl, segs[i]);
 -            fetchSegment(segUrl);
 -            lastSeq = seq;
 -            fetchedAny = true;
 -            if (mProduced.load() > mCapBytes) break;
-+            encrypted = seg.encrypted;
-+            if (encrypted) break;
-+            waitForReader(pl.endList ? Clock::time_point::max()
-+                                     : listAt + std::chrono::seconds((int64_t)std::min(std::max(upTo, 0.0), 1e6)));
-+            if (mStop.load()) break;
-+            Fetched got = fetchOne(seg);
-+            if (got == Fetched::kLost && !lookingOn) {
-+                if (seq != lostSeq) { lostSeq = seq; lostAt = Clock::now(); }
-+                // A film's segments stay on the server: the same one again until it comes. When the network
-+                // stays away the film ends here; it does not go on somewhere later in the story.
-+                for (int tries = 1; pl.endList && got == Fetched::kLost &&
-+                                    Clock::now() - lostAt < retryTimes().limit; tries++) {
-+                    pauseBeforeTry(tries);
-+                    if (mStop.load()) break;
-+                    got = fetchOne(seg);
-+                }
-+                if (got == Fetched::kLost && pl.endList) {
-+                    if (mStop.load()) break;
-+                    // The list says which it is: when it does not come either, the network is away.
-+                    if (!mediafetch::looksLikePlaylist(fetchText(playlistUrl, /*playlistOnly=*/true).body)) {
-+                        if (!mStop.load()) HLOGW("NanoHls: the network stays away, the film ends here");
-+                        break;
-+                    }
-+                    got = fetchOne(seg);   // the network may have come back just now
-+                } else if (got == Fetched::kLost && Clock::now() - lostAt < retryTimes().limit / 2) {
-+                    break;   // a live channel's list is asked again first: it says whether the segment is still there
-+                }
-+                // All that time the list came and this segment did not. Its neighbours may be as dead (an ad's
-+                // pieces on a blocked server), so they get no wait each.
-+                lookingOn = got == Fetched::kLost;
-+            }
-+            if (got == Fetched::kCame) { fetchedAny = true; lookingOn = false; }
-+            // Lost ones are given up when one behind them comes. When none does, the next round begins at the
-+            // first of them again, and emptyPolls ends a channel that brings nothing at all.
-+            if (!lookingOn) lastSeq = seq;
-+            if (full()) break;
-         }
- 
+-        }
+-
 -        if (endList) break;            // VOD complete
-+        if (encrypted) { HLOGW("NanoHls: AES-encrypted stream unsupported"); break; }
-+        if (pl.endList || full()) break;   // VOD complete / nowhere to put more
-         if (mStop.load()) break;
-         // Live: re-poll the media playlist for new segments.
-         if (!fetchedAny) { if (++emptyPolls > 40) break; }   // ~2 min with nothing new -> give up
-         else emptyPolls = 0;
-         // pace at ~2s (or one target-duration); short enough for live, light on the server
-         for (int s = 0; s < 4 && !mStop.load(); s++) usleep(500000);
+-        if (mStop.load()) break;
+-        // Live: re-poll the media playlist for new segments.
+-        if (!fetchedAny) { if (++emptyPolls > 40) break; }   // ~2 min with nothing new -> give up
+-        else emptyPolls = 0;
+-        // pace at ~2s (or one target-duration); short enough for live, light on the server
+-        for (int s = 0; s < 4 && !mStop.load(); s++) usleep(500000);
 -        std::string nt = curlText(playlistUrl);
 -        if (!nt.empty() && looksLikePlaylist(nt)) text = nt;
-+        mediafetch::Text next = fetchText(playlistUrl, /*playlistOnly=*/true);
-+        if (mediafetch::takesOver(next, lastSeq)) {
-+            list = std::move(next);
-+            listAt = Clock::now();
-+        } else if (!mediafetch::looksLikePlaylist(next.body)) {
-+            lostAt = Clock::now();   // the list does not come either: that is not the segment's fault
-+        }
++    const std::string url = in.take<std::string>();
++    if (which == 1) {
++        out(mediafetch::fetchText(url, stopped, /*playlistOnly=*/in.take<bool>()));
++        return;
      }
-     setDone();
+-    setDone();
 -    // Unlink the temp file now that no more bytes will be written. The reader fd stays
 -    // valid (the inode lives until ~NanoHls closes the fds), so this never disrupts an
 -    // in-flight teardown read - it just guarantees the file is removed promptly even if the
 -    // decoder's async teardown (which would otherwise call ~NanoHls) is slow on this device.
 -    if (!mTmpPath.empty()) unlink(mTmpPath.c_str());
++    const auto range = in.take<mediafetch::ByteRange>();
++    nanoseam::http::Request req = mediafetch::request(url, mediafetch::kIptvUserAgent, in.take<int>());
++    req.rangeFirst = range.first;
++    req.rangeLast = range.last;
++    // An "ICY 200 OK" status line is read as body (--http0.9), and no ICY metadata is interleaved
++    // with the audio (Icy-MetaData: 0).
++    if (in.take<bool>()) mediafetch::askPlainIcy(&req);
++    const bool paced = in.take<bool>();
++    if (!nanoseam::http::urlAllowed(url)) { out(-1, false); return; }
++    const nanoseam::http::ChunkFn onChunk = [this, paced](const char* data, size_t n) {
++        const std::string_view piece = nanoffi::bytes(data, n);
++        const int64_t goesOn = mStream.fill(nano_ffi_hls_write, nullptr, 0, piece, paced);
++        if (goesOn < 0) HLOGW("NanoHls: no room for the stream, it ends here");
++        return goesOn > 0;
++    };
++    const int code = mediafetch::exitCodeOf(nanoseam::http::stream(req, onChunk, -1, stopped));
++    out(code, mediafetch::connectionLost(code));
  }
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHls.h b/frameworks/base/cmds/gammaos-nano/NanoHls.h
-index 8a9818a4280..9c72a751496 100644
+index 8a9818a4280..c2e4409d77d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoHls.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHls.h
-@@ -18,32 +18,40 @@
+@@ -18,30 +18,38 @@
  //
  // The platform NDK AMediaExtractor cannot open http(s) URLs from a native process
  // (no Java MediaHTTPService -> setDataSource(url) returns UNSUPPORTED). NanoHls works
@@ -24034,7 +23886,10 @@ index 8a9818a4280..9c72a751496 100644
 +// playlist rules) and concatenates the
  // raw transport-stream bytes into a temp file, while an AMediaDataSource (custom source)
  // serves those bytes to AMediaExtractor with blocking reads (so the system MPEG2TS
- // extractor + HW codecs decode the stream exactly as for a local .ts).
+-// extractor + HW codecs decode the stream exactly as for a local .ts).
++// extractor + HW codecs decode the stream exactly as for a local .ts). What is fetched when, and
++// the file, are Rust (rust/crates/nano-core/src/hls.rs, hls/ring.rs); here are the thread, the
++// connections and the data source.
  //
  // It transparently handles:
  //   - HLS master playlists (#EXT-X-STREAM-INF -> pick a variant)
@@ -24060,15 +23915,11 @@ index 8a9818a4280..9c72a751496 100644
  
  #include <media/NdkMediaDataSource.h>
  
-+namespace nanoseam { namespace http { struct Request; } }
++#include "NanoFfiCall.h"
 +
  namespace android {
  
-+namespace mediafetch { struct ByteRange; struct Text; }
-+
  class NanoHls {
- public:
-     // directHint = the consumer is an audio-only continuous stream (Internet Radio): skip the
 @@ -51,7 +59,9 @@ public:
      // stream it continuously with drop-reconnect, raise the byte cap, and keep the temp file's
      // disk footprint bounded by punching holes behind the read frontier (so multi-hour radio
@@ -24091,15 +23942,17 @@ index 8a9818a4280..9c72a751496 100644
      // The custom data source to hand to AMediaExtractor_setDataSourceCustom. Valid until
      // this NanoHls is destroyed; the owning extractor MUST be deleted before this object.
      AMediaDataSource* dataSource() const { return mSource; }
-@@ -71,6 +85,17 @@ public:
+@@ -70,46 +84,37 @@ public:
+ 
      // Bytes fetched so far (lets the caller pre-buffer before opening the extractor, so a
      // raw-codec container probe has the full setup headers and is not racing the first byte).
-     int64_t produced() const { return mProduced.load(); }
+-    int64_t produced() const { return mProduced.load(); }
++    int64_t produced() const;
 +    // Nothing more will come: the end, or a dead address.
-+    bool finished() const { return mDone.load(); }
++    bool finished() const { return state() & 1; }
 +    // A live channel went on without the reader: the fetcher waited for it (a long pause) until the next
 +    // segment had left the server's list. What comes after the bytes at hand is from later on.
-+    bool missed() const { return mMissed.load(); }
++    bool missed() const { return state() & 2; }
 +
 +    // The folder of the temp files (default /data/system). For the host tests; set it before start().
 +    static void setTempDir(const std::string& dir);
@@ -24109,75 +23962,52 @@ index 8a9818a4280..9c72a751496 100644
  
      // Internal (public for the C data-source trampolines). Do not call from app code.
      ssize_t readAt(off64_t offset, void* buffer, size_t size);
-@@ -78,34 +103,55 @@ public:
+     ssize_t getSize() { return -1; }   // unknown / streaming
  
  private:
-     void fetchThread();
+-    void fetchThread();
 -    // Stream a non-playlist URL straight to the temp file (direct progressive source, single
 -    // pass: read until EOF/timeout, then done). Used for IPTV's rare direct sources.
 -    void streamDirect(const std::string& url);
 -    // Stream a continuous progressive source (Internet Radio): one long curl connection,
 -    // reconnecting on an unexpected drop (a clean EOF or our long cap ends it). Disk stays
 -    // bounded by maybePunch(); the logical offset keeps growing.
-+    // Stream a non-playlist URL straight to the temp file (direct progressive source, one
-+    // connection, as long as it lasts). IPTV's direct channels and films. head: its first bytes.
-+    void streamDirect(const std::string& url, const std::string& head);
-+    // Stream a continuous progressive source (Internet Radio): one long connection,
-+    // reconnecting on an unexpected drop, for two minutes while the network is away (a clean EOF, our
-+    // long cap or an address that refuses from the start ends it). Disk stays bounded by
-+    // maybePunch(); the logical offset keeps growing.
-     void streamContinuous(const std::string& url);
+-    void streamContinuous(const std::string& url);
 -    // Fetch one segment URL, appending its bytes to the temp file. Returns false on failure.
 -    bool fetchSegment(const std::string& url);
 -    // popen curl, write its stdout to the temp file. Returns curl's exit code (0 = clean EOF,
 -    // 28 = our --max-time reached, other = transfer error/drop), or -1 if curl could not run.
 -    int appendBytesFromCurl(const std::string& url, int maxTimeSec, bool icyAudio);
-+    // Fetch one segment (or a part of its file), appending its bytes to the temp file. kCame: all of it, or
-+    // what came before the connection broke off (the reader may have that already, so it is never asked for
-+    // again). kNothing: refused, empty, or an address that cannot be asked. kLost: no byte came because the
-+    // network failed or the time was up, so another try may bring it.
-+    enum class Fetched { kCame, kNothing, kLost };
-+    Fetched fetchSegment(const std::string& url, const mediafetch::ByteRange& range);
-+    // Stream `req` into the temp file (Http's stream, stopped by mStop). Returns the curl exit code
-+    // the fetch amounts to (0 = clean end, 22 = refused, 28 = its time limit reached, other =
-+    // transfer error/drop; mediafetch::exitCodeOf), or -1 for a URL the seam refuses. paced: hold
-+    // the connection while the reader is far behind (waitForReader).
-+    int appendBytes(const nanoseam::http::Request& req, bool paced);
-+    // A playlist or station pointer as text (empty on failure), stopped by mStop.
-+    mediafetch::Text fetchText(const std::string& url, bool playlistOnly);
-+    // Fetch-thread only: wait while there is plenty the reader has not come to yet (a film, a paused
-+    // channel), so that the file never holds more than a stretch of the stream. goneAt: when the server
-+    // will have dropped what is fetched next (missed()).
-+    void waitForReader(std::chrono::steady_clock::time_point goneAt = std::chrono::steady_clock::time_point::max());
-+    // Fetch-thread only: the pause after `failed` failed tries in a row, ended by mStop.
-+    void pauseBeforeTry(int failed);
-+    int64_t freeBytes() const;   // on the temp file's drive
-+    bool full() const { return mNoRoom || mProduced.load() > mCapBytes; }   // the stream ends (fetch-thread only)
-     // Punch out consumed bytes behind the read frontier so a long radio session does not grow
-     // the temp file on disk without bound (no-op unless directHint; fetch-thread only).
-     void maybePunch();
-     void setDone() { mDone.store(true); }
+-    // Punch out consumed bytes behind the read frontier so a long radio session does not grow
+-    // the temp file on disk without bound (no-op unless directHint; fetch-thread only).
+-    void maybePunch();
+-    void setDone() { mDone.store(true); }
++    // What Rust asks while it fetches: an address as text, one streamed into the file, a line for the log.
++    void answer(uint32_t which, nanoffi::In& in, nanoffi::Out& out);
++    int state() const;
  
      std::string mUrl;
 -    std::string mTmpPath;
-     int mWriteFd = -1;                  // append writer (fetcher thread)
-     int mReadFd = -1;                   // pread reader (data-source callback)
+-    int mWriteFd = -1;                  // append writer (fetcher thread)
+-    int mReadFd = -1;                   // pread reader (data-source callback)
      AMediaDataSource* mSource = nullptr;
      bool mDirectHint = false;           // audio radio: continuous stream + bounded disk
+-    int64_t mCapBytes = 0;              // stop a session at this many bytes (large for radio)
+-
+-    std::atomic<int64_t> mProduced{0};    // bytes written + visible to readAt
+-    std::atomic<int64_t> mReadFrontier{0};// highest offset+len served by readAt (for hole-punch)
+-    int64_t mPunchedTo = 0;               // bytes already hole-punched (fetch-thread only)
+-    std::atomic<bool> mDone{false};     // no more bytes (VOD end / fatal / cap reached)
 +    bool mSound = false;                // the consumer plays only the sound
 +    bool mIsList = false;               // takeAsList()
-+    bool mNoRoom = false;               // the drive is full: the stream ends (fetch-thread only)
-     int64_t mCapBytes = 0;              // stop a session at this many bytes (large for radio)
- 
-     std::atomic<int64_t> mProduced{0};    // bytes written + visible to readAt
-     std::atomic<int64_t> mReadFrontier{0};// highest offset+len served by readAt (for hole-punch)
--    int64_t mPunchedTo = 0;               // bytes already hole-punched (fetch-thread only)
-+    std::atomic<int64_t> mWanted{0};      // highest offset+len asked for (waitForReader)
-+    std::atomic<int64_t> mPunchedTo{0};   // bytes already hole-punched (written by the fetch thread)
-+    std::atomic<bool> mMissed{false};     // missed()
-     std::atomic<bool> mDone{false};     // no more bytes (VOD end / fatal / cap reached)
      std::atomic<bool> mStop{false};     // teardown requested
++    nanoffi::Host mHost;                // answer(), stopped by mStop
++    nanoffi::Object mStream;            // from start() on; the fetch thread and the readers are in it at once
      std::thread mThread;
+-    bool mStarted = false;
+ };
+ 
+ } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h
 new file mode 100644
 index 00000000000..0efabd52fe6

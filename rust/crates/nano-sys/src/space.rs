@@ -43,6 +43,7 @@ const _: () = assert!(size_of::<StatFs>() == 120);
 same_in_c!(StatFs, statfs, f_type, 0);
 
 const FALLOC_FL_KEEP_SIZE: c_int = 1;
+const FALLOC_FL_PUNCH_HOLE: c_int = 2;
 
 unsafe extern "C" {
     fn statvfs(path: *const c_char, to: *mut StatVfs) -> c_int;
@@ -129,6 +130,17 @@ pub fn kind_of_file(file: BorrowedFd) -> io::Result<i64> {
 /// long.
 pub fn reserve(file: BorrowedFd, offset: i64, length: i64, keep_size: bool) -> io::Result<()> {
     let mode = if keep_size { FALLOC_FL_KEEP_SIZE } else { 0 };
+    // SAFETY: no memory is passed.
+    match unsafe { fallocate(file.as_raw_fd(), mode, offset, length) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+/// Gives the room of `length` bytes at `offset` back. They read as zeros; the file is as long as before. EOPNOTSUPP where
+/// the file system cannot.
+pub fn give_back(file: BorrowedFd, offset: i64, length: i64) -> io::Result<()> {
+    let mode = FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE;
     // SAFETY: no memory is passed.
     match unsafe { fallocate(file.as_raw_fd(), mode, offset, length) } {
         0 => Ok(()),

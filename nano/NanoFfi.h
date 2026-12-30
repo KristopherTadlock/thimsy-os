@@ -60,9 +60,12 @@ bool nano_ffi_piece(void* to, const uint8_t* bytes, size_t size);
 typedef NanoFfiAnswer (*NanoFfiFunction)(void* self, const NanoFfiHost* host, const uint8_t* data, size_t size);
 typedef void* (*NanoFfiNew)(const NanoFfiHost* host, const uint8_t* data, size_t size);
 typedef void (*NanoFfiDrop)(void* self);
+// One that writes into the caller's own memory, `room` bytes at `to`, and answers with a number.
+typedef int64_t (*NanoFfiFill)(const void* self, const uint8_t* data, size_t size, uint8_t* to, size_t room);
 #define NANO_FFI_CALL(name) NanoFfiAnswer name(void* self, const NanoFfiHost* host, const uint8_t* data, size_t size)
 #define NANO_FFI_NEW(name) void* name(const NanoFfiHost* host, const uint8_t* data, size_t size)
 #define NANO_FFI_DROP(name) void name(void* self)
+#define NANO_FFI_FILL(name) int64_t name(const void* self, const uint8_t* data, size_t size, uint8_t* to, size_t room)
 
 // NanoJson.cpp
 NANO_FFI_CALL(nano_ffi_json_parse);
@@ -368,6 +371,16 @@ NANO_FFI_CALL(nano_ffi_fetch_sniff);
 NANO_FFI_CALL(nano_ffi_fetch_ask_station);
 NANO_FFI_CALL(nano_ffi_fetch_is_list_head);
 NANO_FFI_CALL(nano_ffi_fetch_is_list_file);
+
+// NanoHls.cpp
+NANO_FFI_NEW(nano_ffi_hls_new);
+NANO_FFI_DROP(nano_ffi_hls_free);
+NANO_FFI_CALL(nano_ffi_hls_start);
+NANO_FFI_FILL(nano_ffi_hls_fetch);
+NANO_FFI_FILL(nano_ffi_hls_write);
+NANO_FFI_FILL(nano_ffi_hls_read);
+NANO_FFI_FILL(nano_ffi_hls_produced);
+NANO_FFI_FILL(nano_ffi_hls_state);
 
 }  // extern "C"
 
