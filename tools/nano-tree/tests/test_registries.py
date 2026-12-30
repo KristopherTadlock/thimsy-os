@@ -244,10 +244,11 @@ def installed_markers() -> set:
             if name.endswith(".mk"):
                 out.update(re.findall(r"^\t[^#\n]*\$\(TARGET_DIR\)/usr/share/thimsy/features/([\w-]+)$",
                                       _read(os.path.join(folder, name)), re.M))
-                # thimsy-rust's, one for each program that has one: a list it touches.
+                # thimsy-rust's, one for each program that has one: a list it touches, and what is added to it.
                 for names in re.findall(r"^\ttouch \$\(addprefix \$\(TARGET_DIR\)/usr/share/thimsy/features/,"
                                         r"\$\((\w+)\)\)$", _read(os.path.join(folder, name)), re.M):
-                    out.update(re.search(r"^%s = (.*)$" % names, _read(os.path.join(folder, name)), re.M)[1].split())
+                    for more in re.findall(r"^%s \+?= (.*)$" % names, _read(os.path.join(folder, name)), re.M):
+                        out.update(more.split())
     return out
 
 
