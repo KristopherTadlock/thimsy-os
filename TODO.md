@@ -2301,6 +2301,7 @@ Not in this step:
 - [ ] The programs' settings and saves in `Linux/home`, one program at a time; then Restore Default Settings clears the settings there (PF-11).
 - [ ] The user's own programs in `Linux/usr/local` (PF-12). Until then: a user's own emulator that is not in the image finds no library that left the system with a program (OpenAL, Vorbis, xkbcommon, Wayland).
 - [ ] The PC installer copies the programs onto a kept library (part of PF-9).
+- [ ] `thimsy-record-start` without Python, so that a start can be recorded on a development card whose programs are on the games drive.
 - [ ] Syncthing as a program, off the settings partition.
 - [ ] libpsl and libxml2 without ICU, about 32 MiB unpacked less in the system. Needs a clean build of what depends on them.
 - [ ] An update of programs alone, without a restart.

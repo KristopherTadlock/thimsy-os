@@ -112,8 +112,8 @@ The table is `linux/tools/programs.json` (the build's; not to be confused with t
 `id`, `kind`, `group`, `name`, `folder`, `package` (for the version), `paths` (globs, all under `usr/`; `*` stays
 in one folder, a folder means all in it, `!` in front takes files out again), `with`, and `libraries` (globs of
 libraries it opens by name: the ones PortMaster's ports may need). The one entry `core-*` becomes a program for
-each core. Beside `programs` the table has `keep` (below), `drop` (deleted) and `folders` (empty mount points that
-stay). `provides` is not written by hand: the build takes it from the emulator definitions, and a core's is its
+each core. Beside `programs` the table has `keep` (below), `drop` (deleted), `drop_dev` (deleted where
+it is there: only a development system has it) and `folders` (empty mount points that stay). `provides` is not written by hand: the build takes it from the emulator definitions, and a core's is its
 `.so` files.
 
 | Program | Holds | Packed |
@@ -291,7 +291,8 @@ the real folder: it is the user's.
 **Before each unmount of a drive the session takes its covers off again**, in the namespaces of the launches
 that run, the parked ones and Syncthing, and puts them back when the drive stays. A launch's copy of a drive goes
 with the session's unmount only when no other mount is on it: with a cover the unmount succeeds and the
-copy stays, so "Safely Remove" would say yes while the card is still in use.
+copy stays, so "Safely Remove" would say yes while the card is still in use. **Right after each mount** it
+puts them there too: a drive that comes while a game runs reaches the game without covers, for that moment.
 
 ### 4.3 The Programs module, `modules/Programs.{h,cpp}`
 
@@ -445,7 +446,7 @@ Until then both versions are there and both systems start their own.
 Gets programs back: copies, as in 6.3, each file of the group that the running system's list names and the
 drive does not have, or whose SHA-256 is not the list's (it reads the files that are there), from any update
 file for this device that holds a member of that name. No restart, no record. It writes `sys.thimsy.programs.state`: `copying:<percent>`, `done`, or `failed:<reason>` with
-`nofile`, `format`, `device`, `version` (the file has none of them), `damaged`, `space:<MB>:<MB>`, `nodrive`,
+`nofile`, `format`, `device`, `version` (the file has none of them, or not all: those it has are copied), `damaged`, `space:<MB>:<MB>`, `nodrive`,
 `busy`, `io`. A damaged or other-version file of the same id is deleted once the new one is in place.
 
 ## 7. Nano and the installer (NANO)
@@ -504,14 +505,15 @@ can be reached with the D-pad, and only player 1 uses it.
 
 Pictures, music, videos and games: `Linux/opt`, `Linux/usr`, `Linux/etc` and `Linux/var` at the top of a drive
 are passed by, the comparison ignoring case; `Linux/home` is not. One shared rule for Android and Linux, with
-a unit test. Android changes in nothing else. Syncthing does not offer `Linux` as a folder to sync.
-File Explorer shows everything.
+a unit test. Android changes in nothing else. Where the system has a list of programs, Syncthing does not offer
+`Linux` as a folder to sync. File Explorer shows everything.
 
 ### 7.5 The installer
 
 The engine (UPDATE) writes a **new** card whole. On a card whose library it keeps, it writes up to the end of
-the table's 1 MiB tail and neither guard nor bundle, and its result says `"programs": "missing"`. An image
-without the guard's text is written as before. `preflight` allows an image that runs into the games area only
+the table's 1 MiB tail and neither guard nor bundle, and its result says `"programs": "missing"`. A drive whose
+first start was cut (an exFAT under an entry 6 that is still Linux reserved) is no library: such a card is
+written whole. An image without the guard's text is written as before. `preflight` allows an image that runs into the games area only
 when the guard is there. The texts (NANO): with `missing`, that the whole update file has to be copied to the
 card and Settings > Programs > Get All Back chosen; wherever a raw image is offered, `Writing the image with
 another program erases the games on the card. Only this installer keeps them.` Copying the programs with the
