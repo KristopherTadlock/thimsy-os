@@ -56,6 +56,14 @@ void dropPreparedSeq();
 // Free all GL objects and CPU keyframe buffers.
 void shutdown();
 
+// A look without the wave (waverules::lookHasWave): what was loaded is freed, init() refuses and render()
+// does nothing, so neither the wave nor its 21 MB can come from anywhere. workTex() is then a small picture
+// of the look's own background, in display colours (not linear): stillTarget makes it w x h, for the caller
+// to fill through workFbo(); luma is backgroundLuma()'s answer for it. False: no memory for it.
+void setStill(bool on);
+bool still();
+bool stillTarget(int w, int h, float luma);
+
 // Called with true before the render thread loads the wave's files (21 MB: a third of a second, more from a
 // slow card) and with false after it, wherever the load comes: init(), or render() once freeWaveSeq gave the
 // keyframes back. The overlay's heartbeat is told with it (NanoMenuOverlay.cpp).

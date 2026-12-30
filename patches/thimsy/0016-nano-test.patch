@@ -42408,10 +42408,10 @@ index 00000000000..a8815376887
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSearchHome_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSearchHome_test.cpp
 new file mode 100644
-index 00000000000..ffa1d2cb1da
+index 00000000000..20fe47ed067
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSearchHome_test.cpp
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,271 @@
 +#include <gtest/gtest.h>
 +
 +#include <string>
@@ -42669,6 +42669,19 @@ index 00000000000..ffa1d2cb1da
 +    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // the wizard's keyboard shares its panel
 +    r = EsdeRoute(); r.modalOpen = true; r.discList = true;
 +    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // the disc picker's own ES-DE list
++}
++
++// CU-LOOK-8: a message at the bare ES-DE home came with the XMB's menu bar behind it.
++TEST(SearchHome, AWindowOverTheEsdeHomeLeavesTheHomeDrawn) {
++    EsdeRoute r;
++    r.modalOpen = true; r.overHome = true;
++    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // a dialog, the progress or the BIOS window
++    r.modalOpen = false;
++    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // its closing fade
++    r.modalOpen = true; r.searchActive = true;
++    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // the search view keeps its own page
++    r = EsdeRoute(); r.nativeMenuLevel = true;
++    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // a menu level is no window over the home
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoSearchMatch_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoSearchMatch_test.cpp
 new file mode 100644
@@ -55550,10 +55563,10 @@ index 00000000000..c4dc0f0a80a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
 new file mode 100644
-index 00000000000..81112a8eb66
+index 00000000000..72ac61bd1d3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
-@@ -0,0 +1,177 @@
+@@ -0,0 +1,229 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55714,14 +55727,66 @@ index 00000000000..81112a8eb66
 +
 +TEST(WaveRules, NothingIsDrawnUnderMinimasOwnPage) {
 +    EXPECT_TRUE(minimaCovers(true, false, false, false, false));
-+    EXPECT_FALSE(minimaCovers(false, false, false, false, false));   // the ES-DE home, or another theme's
++    EXPECT_FALSE(minimaCovers(false, false, false, false, false));   // the ES-DE home, another theme's, or the setup
 +    EXPECT_FALSE(minimaCovers(true, true, false, false, false));     // a video or the music
 +    EXPECT_FALSE(minimaCovers(true, false, true, false, false));     // the PSP clock over it
 +    EXPECT_FALSE(minimaCovers(true, false, false, true, false));     // the Wi-Fi wizard, in the XMB's look
-+    EXPECT_FALSE(minimaCovers(true, false, false, false, true));     // the controller test's glass buttons
++    EXPECT_FALSE(minimaCovers(true, false, false, false, true));     // the controller test's glass, over a chosen wave
++}
++
++// CU-LOOK-8: the wave was the background of every screen a look had none of its own for.
++TEST(WaveRules, OnlyTheXmbLookHasTheWave) {
++    const auto has = [](bool minima, bool esde, bool nds, int effect, bool chosen, bool music = false) {
++        return lookHasWave(minima, esde, nds, effect, chosen, music);
++    };
++    for (int effect : {0, 5, 21, 22}) {
++        EXPECT_TRUE(has(false, false, false, effect, false)) << effect;    // the XMB, as ever
++        EXPECT_FALSE(has(true, false, false, effect, false)) << effect;    // Minima, or lent to ES-DE
++        EXPECT_FALSE(has(false, true, false, effect, false)) << effect;    // the ES-DE home
++        EXPECT_EQ(effect == 22, has(false, false, true, effect, false)) << effect;   // the DSi look's own choice
++        for (int look = 0; look < 4; look++)                               // the player's XMB Waves
++            EXPECT_TRUE(has(look == 1, look == 2, look == 3, effect, false, true)) << look << " " << effect;
++    }
++    EXPECT_TRUE(has(true, false, false, 22, homeMenuShowsWave(true, false)));    // a wave the user chose
++    EXPECT_TRUE(has(false, true, false, 22, homeMenuShowsWave(true, false)));
++    EXPECT_FALSE(has(true, false, false, 22, homeMenuShowsWave(true, true)));    // hidden by a Background Colour
++    EXPECT_FALSE(has(false, true, false, 22, homeMenuShowsWave(true, true)));
++}
++
++TEST(WaveRules, DsiCoversOnlyWhatItDraws) {
++    EXPECT_TRUE(ndsCovers(true, 0, false, false));
++    EXPECT_FALSE(ndsCovers(true, 22, false, false));   // a Background Effect
++    EXPECT_FALSE(ndsCovers(true, 5, false, false));
++    EXPECT_FALSE(ndsCovers(true, 0, true, false));     // a video or the music
++    EXPECT_FALSE(ndsCovers(true, 0, false, true));     // the PSP clock
++    EXPECT_FALSE(ndsCovers(false, 0, false, false));   // another look
++}
++
++TEST(WaveRules, TheStillPictureIsMadeOnceForWhatItShows) {
++    const auto key = [](float r, float g, float b, uint32_t wallpaper, int w, int h) {
++        StillKey k;
++        k.r = r; k.g = g; k.b = b; k.wallpaper = wallpaper; k.w = w; k.h = h;
++        return k;
++    };
++    const StillKey made = key(0.1f, 0.2f, 0.3f, 0, 64, 64);
++    EXPECT_TRUE(made == key(0.1f, 0.2f, 0.3f, 0, 64, 64));
++    EXPECT_FALSE(made == key(0.9f, 0.2f, 0.3f, 0, 64, 64));
++    EXPECT_FALSE(made == key(0.1f, 0.9f, 0.3f, 0, 64, 64));
++    EXPECT_FALSE(made == key(0.1f, 0.2f, 0.9f, 0, 64, 64));
++    EXPECT_FALSE(made == key(0.1f, 0.2f, 0.3f, 7, 64, 64));
++    EXPECT_FALSE(made == key(0.1f, 0.2f, 0.3f, 0, 90, 64));
++    EXPECT_FALSE(made == key(0.1f, 0.2f, 0.3f, 0, 64, 90));
++    EXPECT_FALSE(StillKey{} == key(0.0f, 0.0f, 0.0f, 0, 64, 64));   // none made yet, and the background is black
 +}
 +
 +// CU-QUICK-RAISE-9: the way home from a game showed the ES-DE home with the wave loaded and drawn under it.
++TEST(WaveRules, TheStillWallpaperIsWholeOnlyForTheClock) {
++    EXPECT_EQ(90, stillSide(720.0f, false));
++    EXPECT_EQ(720, stillSide(720.0f, true));
++    EXPECT_EQ(8, stillSide(40.0f, false));   // never too small to make
++    EXPECT_EQ(8, stillSide(0.0f, true));
++}
++
 +TEST(WaveRules, TheEsdeHomeHasNoWaveUnderIt) {
 +    EXPECT_TRUE(esdeCovers(true, false, false, false, false, false));
 +    EXPECT_TRUE(esdeCovers(true, false, false, true, true, true));      // its start menu, over anything of its own
@@ -67313,74 +67378,3 @@ index 00000000000..c19dde4dc16
 +#   THIMSY_SHADERC_CORPUS=<RetroArch's shaders_slang> THIMSY_SHADERC_CORPUS_WRITE=<this file> <test>
 +# then checked against librashader's preprocess and reflection over the same commit, and committed.
 +# Until then ShadercCorpus fails when a corpus is given, and is skipped without one.
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shade_bundle_fuzzer.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shade_bundle_fuzzer.cpp
-new file mode 100644
-index 00000000000..97570c71cc8
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shade_bundle_fuzzer.cpp
-@@ -0,0 +1,65 @@
-+// SPDX-License-Identifier: Apache-2.0 OR MIT
-+// Copyright (C) 2026 The Thimsy OS Project
-+//
-+// libFuzzer target for the readers of nano/shade/ShadeBundle.h and the shared model's file readers
-+// (docs/linux/slang-global-shaders.md 12.3): the manifest parser (both formats), the deps file, the
-+// file list, the published sys.thimsy.shader.bundle value, .shader_target and .shader_param_meta.
-+// They read files from storage inside games and SurfaceFlinger, so a crash there is the worst
-+// failure. A parse that succeeds must also write back to text that parses to the same result.
-+//
-+// The long run is make fuzz in nano/shaderc, by hand: SL1 is done when it has run for an hour clean.
-+// What runs with every make check is ShadeBundle_test.cpp's ReadersSurviveDamagedText, which calls
-+// this function with a few thousand damaged copies of real files.
-+#include <cstddef>
-+#include <cstdint>
-+#include <cstdlib>
-+#include <cstring>
-+#include <memory>
-+#include <string>
-+#include <vector>
-+
-+#include "shade/ShadeBundle.h"
-+
-+extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
-+    const char* text = reinterpret_cast<const char*>(data);
-+    static std::vector<sb_param> params(SB_MAX_PARAMS);
-+    static std::vector<sb_bind> binds(SB_MAX_BINDS);
-+    static std::unique_ptr<sb_manifest> m(new sb_manifest);
-+    sb_manifest_init(m.get(), params.data(), SB_MAX_PARAMS, binds.data(), SB_MAX_BINDS);
-+    char err[256];
-+    if (sb_manifest_parse(text, size, m.get(), err, sizeof(err)) == SB_PARSE_OK) {
-+        std::vector<char> out(sb_manifest_write(m.get(), nullptr, 0) + 1);
-+        sb_manifest_write(m.get(), out.data(), out.size());
-+        static std::vector<sb_param> p2(SB_MAX_PARAMS);
-+        static std::vector<sb_bind> b2(SB_MAX_BINDS);
-+        static std::unique_ptr<sb_manifest> again(new sb_manifest);
-+        sb_manifest_init(again.get(), p2.data(), SB_MAX_PARAMS, b2.data(), SB_MAX_BINDS);
-+        if (sb_manifest_parse(out.data(), out.size() - 1, again.get(), err, sizeof(err)) != SB_PARSE_OK) abort();
-+        std::vector<char> out2(sb_manifest_write(again.get(), nullptr, 0) + 1);
-+        sb_manifest_write(again.get(), out2.data(), out2.size());
-+        if (out != out2) abort();
-+    }
-+
-+    size_t pos = 0;
-+    int bad = 0;
-+    sb_dep d;
-+    while (sb_dep_next(text, size, &pos, &d, &bad)) {
-+    }
-+    sb_files_ok(text, size, [](void*, const char*, long long) { return 1; }, nullptr);
-+
-+    const std::string s(text, size);  // NUL-terminated copy for the string readers
-+    gs_target_choice t;
-+    char key[SB_KEY_HEX + 1];
-+    sb_published_parse(s.c_str(), &t, key);
-+    gs_target_resolved r;
-+    gs_shader_target_parse(text, size, &r);
-+    size_t lpos = 0;
-+    while (lpos < size) {
-+        size_t e = lpos;
-+        while (e < size && text[e] != '\n') e++;
-+        gs_param_meta meta;
-+        gs_param_meta_parse(text + lpos, e - lpos, &meta);
-+        lpos = e + 1;
-+    }
-+    return 0;
-+}
