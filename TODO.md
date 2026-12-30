@@ -671,6 +671,7 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 - [x] 0a. The tarball is pinned: the fork's release `linux-v1.3.0`. A new version: `HAKUX_VERSION` and the hashes its release job prints.
 - [ ] 0b. The first image build with it: `elf_deps.py` passes, and the system still fits. By our estimate the RG ARC-D's system has about 4 MB left in its 1 GiB slot. Write the real `rootfs.erofs` size in CU-HAKUX-LINUX-1.
 - [ ] 0c. Before a public release: the sources of the parts linked into the release (`share/hakux/SOURCE.txt`: the FEX fork, SDL3, glslang, libslirp and others) in the source offer, best as one archive the fork's release job attaches.
+- [ ] 0d. When `programs-folder` and this are both in: a row for hakuX in `linux/tools/programs.json` (`usr/bin/hakux`, `usr/lib/hakux`, `usr/share/thimsy/hakux`; package `hakux`), and `hakux/` beside `joey64/` in the list of what does not stay in the system (`linux/docs/programs.md` 1.4). With `one-system-copy`'s 512 MiB system hakuX fits only that way.
 
 Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Applications):
 - [ ] 1. Speed first: two or three games, a light one among them, the frame rate and the processor's temperature noted, with `mesa-parallel-rdp`'s compiler fixes in the image. It decides whether RK3566 keeps hakuX (OA-22; `not_families` in `mods/emulators/hakux.json`).
