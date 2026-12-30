@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The per-device parts of a Thimsy card that genimage does not make itself.
 
-    card_image.py cfg CFG --release VERSION --device ID -o OUT
+    card_image.py cfg CFG --release VERSION --device ID [--bundle CONF] -o OUT
     card_image.py info --cfg CFG --release VERSION --device ID [--model TEXT]
                        [--epoch SECONDS] [--readme TEMPLATE] -o OUT
     card_image.py blank CARD
@@ -13,7 +13,10 @@ partition-uuid in every partition that is in the table. The GUIDs are
 gpt_check.pinned_guid()'s, name-based from the release and the device, so a
 rebuild is byte-identical. A board cfg that already sets one is refused: the
 values belong to the release and the device, not to the board. The output
-is read back and checked by gpt_check.check_genimage().
+is read back and checked by gpt_check.check_genimage(). With --bundle (a system
+whose programs are on the games drive; linux/docs/programs.md 2) it also gets the
+guard and the bundle, guard.img and bundle.img, as raw regions behind the table's
+entries, and the image's size grows to 1 MiB behind the bundle.
 
 info (OA-2; post-image.d/28-info.sh): entry 5's filesystem, a FAT as large as
 the cfg's info partition (FAT16 from 16 MiB: RK3566's 64 MiB; FAT12 below:
@@ -52,7 +55,7 @@ import struct
 import sys
 import time
 import uuid
-from typing import List, NamedTuple, Optional, Sequence
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -122,15 +125,38 @@ def pin_cfg(text: str, release: str, device: str) -> str:
     return "\n".join(out)
 
 
+def add_bundle(text: str, bundle: Dict[str, Any]) -> str:
+    images, problems = gpt_check.genimage_layout(text)
+    if problems or len(images) != 1:
+        raise Refused("; ".join(problems) or "a card has one hdimage")
+    mib = gpt_check.MIB
+    ends = [p["offset"] + p["size"] for p in images[0]["partitions"] if p["in_table"]]
+    guard = max(ends) + gpt_check.GAMES_GAP_MIB * mib
+    start, size = bundle["bundle.start"] * 512, bundle["bundle.size"]
+    grown, n = re.subn(r"^(\s*size\s*=\s*)\S+$",
+                       lambda m: "%s%dM" % (m.group(1), (start + size) // mib + gpt_check.IMAGE_TAIL_MIB),
+                       text, count=1, flags=re.M)
+    head, brace, tail = grown.rstrip().rpartition("}")
+    if n != 1 or not brace or tail:
+        raise Refused("the cfg has no size of the image in front, or does not end with it")
+    raw = "".join('\n\tpartition %s {\n\t\tin-partition-table = "false"\n\t\timage = "%s.img"\n'
+                  "\t\toffset = %dK\n\t\tsize = %dK\n\t}\n" % (name, name, at // 1024, length // 1024)
+                  for name, at, length in (("guard", guard, gpt_check.GUARD_SIZE), ("bundle", start, size)))
+    return head + raw + "}\n"
+
+
 def cmd_cfg(args: argparse.Namespace) -> int:
     with open(args.cfg, encoding="utf-8") as f:
         text = f.read()
     pinned = pin_cfg(text, args.release, args.device)
+    bundle = gpt_check.read_bundle_conf(args.bundle) if args.bundle else None
+    if bundle is not None:
+        pinned = add_bundle(pinned, bundle)
     tmp = args.out + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(pinned)
     rep = gpt_check.check_genimage(tmp, family=args.family, release=args.release,
-                                   device=args.device)
+                                   device=args.device, bundle=bundle)
     if not rep.ok:
         os.unlink(tmp)
         raise Refused("the pinned cfg fails gpt_check: " + "; ".join(rep.errors))
@@ -700,6 +726,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     c.add_argument("cfg")
     c.add_argument("--family", required=True, choices=sorted(gpt_check.FAMILIES),
                    help="the SoC family (gpt_check's idbloader rules)")
+    c.add_argument("--bundle", metavar="CONF", help="program_pack.py's bundle.conf: the image gets its bundle")
     i = sub.add_parser("info", help="entry 5's FAT image")
     i.add_argument("--cfg", required=True)
     i.add_argument("--model", default="")

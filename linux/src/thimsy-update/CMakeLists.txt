@@ -45,6 +45,7 @@ set(_core_sources
     src/Gpt.cpp
     src/Hash.cpp
     src/Power.cpp
+    src/Programs.cpp
     src/Record.cpp
     src/Starter.cpp
     src/Text.cpp

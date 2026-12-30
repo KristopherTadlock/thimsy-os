@@ -721,6 +721,9 @@ private:
     bool coreSoExists(const std::string& coreSo);
     bool packageInstalled(const std::string& pkg);
     void showEmuMissingMsg(const std::string& displayName, bool standalone);
+    // The program is on the games drive and cannot start from it now (Linux; platform/seams/Programs.h): says
+    // why, and true. Asked before the two above; coreSo "" for an app and for a standalone emulator.
+    bool programRefused(const std::string& coreSo, const std::string& pkg, bool game);
     void pruneStaleRecentEntries();   // drop Recently Played rows whose ROM is gone
     void gamesRefresh();              // Settings > Game Settings > Rescan Games
     // Centred message on the home menu, reusing the launch toast's panel (which the main render
@@ -1760,7 +1763,7 @@ private:
     // no `close keep`). The worker posts it; overlayPoll says so, makes `old` the app under the overlay
     // again (Close Game's and the pause's target) and takes the menu's hold again when the launch had
     // let it go (held), so the menu's close resumes the game still under it.
-    void overlaySwitchRefused(bool game, bool held, const std::string& old);
+    void overlaySwitchRefused(bool game, bool held, const std::string& old, const std::string& why = std::string());
     // Launch the currently selected XMB game/ROM from the overlay (resolves the
     // emulator package for the selected system/recent entry, then reuses
     // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
@@ -1795,6 +1798,7 @@ private:
     std::atomic<bool> mSwitchRefusedGame{false};
     std::atomic<bool> mSwitchRefusedHeld{false};   // the launch had let go of the menu's hold
     std::string mSwitchRefusedOld;   // the app under the overlay; written before mSwitchRefused, read after
+    std::string mSwitchRefusedWhy;   // the same: a sentence of its own, else ""
     bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
     bool mGoHomePending = false;         // a go_home request is not answered yet
     bool mGoHomeAckDue = false;          // done, and answered at the next poll (overlayGoHomeStep)
@@ -2227,6 +2231,7 @@ private:
     // Multi-disc games (NanoDiscs.h): launching an .m3u of two or more discs asks which disc to start
     // (theme key kDlgDiscChoice), the last one played chosen first; the answer runs the launch again.
     static constexpr int kDlgDiscChoice = 80;
+    static constexpr int kDlgProgram = 82, kDlgProgramRemove = 83;   // Settings > Programs: a row's, and Remove
     // The disc chooser is up (or closing): the one generic dialog every theme draws as a touch list
     // (rows a fingertip tall, nanodiscs::pickerRowPitch; a drag scrolls, a tap picks).
     bool dlgIsDiscList() const { return (mPs3DlgActive || mPs3DlgClosing) && mPs3DlgKind == 0 && mPs3DlgThemeKey == kDlgDiscChoice; }
@@ -2366,6 +2371,7 @@ private:
         PS3_NS_ADD,         // "Add Share" row in the shares list
         PS3_NS_FIELD,       // a field row in the per-share editor (a = NsField)
         PS3_ST_ROW,         // a Syncthing screen row (a = StRow, b = index, payloadStr = id)
+        PS3_PROG_ROW,       // a Settings > Programs row (payloadStr = the program group, "*" Get All Back)
         // ---- Home menu item show/hide (Theme Settings > Home Categories > <cat>) ----
         PS3_ITEMHIDE_ROW,   // a static submenu-item row in the item-visibility editor (payloadStr = compound id, value Shown/Hidden)
         // ---- Pinned Apps (a Game-home shortcut list of user-chosen apps) ----
@@ -2386,7 +2392,8 @@ private:
                         ST_ROOT = 22, ST_FOLDERS = 23, ST_FOLDER = 24, ST_DEVICES = 25, ST_DEVICE = 26,
                         ST_PENDING = 27, ST_OPTIONS = 28, ST_LOG = 29, ST_SHARE = 30, ST_IGNORES = 31,
                         ST_LAST = ST_IGNORES, BOXART_SRC = 32, EXT_DISPLAY = 33,
-                        EXT_PADS = 34, EXT_PAD_PICK = 35 };  // External Controllers list / Player Number picker (player_slots_plan.md 10.4)
+                        EXT_PADS = 34, EXT_PAD_PICK = 35,  // External Controllers list / Player Number picker (player_slots_plan.md 10.4)
+                        PROGRAMS = 36 };                   // Settings > Programs (NanoMenuPrograms.cpp)
     struct Ps3Item {
         std::string label;
         std::string desc;
@@ -5110,10 +5117,11 @@ private:
     void gsOpenRemoveScanSourceConfirm(int srcIdx);  // Cancel / Remove Folder confirm for a scan source
     const char* menuYAction() const;   // the Y button's action on the focused settings row, for its prompt
     // A folder row (Scan Folders, music / photo / video folders): its value ("Default, 12",
-    // "Removed", "Subfolders") shows in the DSi and Minima lists.
+    // "Removed", "Subfolders") shows in the DSi and Minima lists. So does a Programs row's (its size or state).
     static bool ps3FolderRowKind(int kind) {
         return kind == PS3_GS_SCANSRC || kind == PS3_GS_DEFFOLDER || kind == PS3_GS_DEFFOLDER_OFF ||
-               kind == PS3_MUSIC_FOLDER_ROW || kind == PS3_PHOTO_FOLDER_ROW || kind == PS3_VIDEO_FOLDER_ROW;
+               kind == PS3_MUSIC_FOLDER_ROW || kind == PS3_PHOTO_FOLDER_ROW || kind == PS3_VIDEO_FOLDER_ROW ||
+               kind == PS3_PROG_ROW;
     }
     void drawXmbYPrompt();             // the XMB theme's prompt for it
 
@@ -5320,6 +5328,29 @@ private:
     void stOpenText(const std::string& prompt, const std::string& prefill, std::function<void(const std::string&)> onSubmit);
     bool stDialogResult(int key, int sel);      // applyThemeSetting hands keys 50..59 here
     void stSelectRow(const Ps3Item& it);        // ps3XmbSelect on a PS3_ST_ROW
+
+    // ======================= Programs (Settings > Programs) =======================
+    // Linux with its programs on the games drive (platform/seams/Programs.h; CU-PROGRAMS): one row per program,
+    // to remove it or get it back. NanoMenuPrograms.cpp; the dialogs are kDlgProgram and kDlgProgramRemove.
+    void programsOpen();
+    void buildPrograms(Ps3Level& out);
+    void programsSelectRow(const Ps3Item& it);
+    void programsChosen(int sel);               // the row's dialog
+    void programsRemoveConfirm();
+    void programsStart(bool remove);            // on a thread of its own; programsTick has the end of it
+    void programsTick();                        // each frame: the open screen, results, the notice of an empty drive
+    struct ProgramsWork {                       // the thread's, which may outlive this object
+        std::atomic<bool> busy{false}, done{false};
+        std::string group, error;               // written before done, read after it
+        bool remove = false;
+    };
+    std::shared_ptr<ProgramsWork> mProgWork = std::make_shared<ProgramsWork>();
+    std::string mProgGroup, mProgName;          // the row the dialogs are about
+    std::vector<int> mProgActions;              // the row's dialog: what each option does (ProgAction)
+    unsigned mProgSeen = 0, mProgInstallsSeen = 0;
+    bool mProgAskRemove = false;                // Remove was chosen in the row's dialog: ask first
+    unsigned mProgEmptySeen = ~0u;              // changes() at the last look for the notice below
+    bool mProgEmptyDone = false;                // the notice of a drive without programs was shown
 
     // ======================= Music player (PS3 XMB port) =======================
     // Library model (nano_music.json), folder import (reuses the folder picker via

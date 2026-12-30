@@ -63,6 +63,7 @@ NanoMenuShares.cpp
 NanoShareConfig.cpp
 NanoSyncthing.cpp
 NanoMenuSyncthing.cpp
+NanoMenuPrograms.cpp
 NanoMenuPS3Menu.cpp
 NanoShadeCompile.cpp
 NanoMenuMinima.cpp
@@ -266,6 +267,8 @@ platform/firmware/PerfMode.cpp
 platform/firmware/Platform.cpp
 # platform/firmware/Power.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Power.cpp
+# platform/firmware/Programs.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
+platform/firmware/Programs.cpp
 # platform/firmware/Radios.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)
 platform/firmware/Radios.cpp
 # platform/firmware/RgbFollow.cpp: the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)

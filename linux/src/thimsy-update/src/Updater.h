@@ -11,6 +11,7 @@
 //   (start)   the start system writes the new system and gives it three starts (Starter.h)
 //   commit    on a start on trial that has proved itself: the new boot half becomes the card's, the record is
 //             cleared and the two files go
+//   programs  copies programs the user wants back from an update file (docs/programs.md, 6.5)
 //   settle    at the menu of any other start: says how an update ended, and makes the two records, the two
 //             partition tables and the drive's folder what they are with no update. Before D60firstboot has
 //             finished a new card's table it leaves the table alone
@@ -46,7 +47,7 @@ struct Options {
     std::string version;   // ro.thimsy.version, the running one's
     std::string language;  // the screen's language, for the start system
     bool withoutBackup = false;   // the user agreed to have no way back
-    // Progress: a state ("checking", "writing", "verifying", "ready", "committing") and 0 to 100.
+    // Progress: a state ("checking", "writing", "verifying", "ready", "committing"; getPrograms' "copying") and 0 to 100.
     std::function<void(const std::string& state, int percent)> progress;
     std::function<void(const std::string& line)> log;
 };
@@ -56,7 +57,7 @@ struct Outcome {
     // A short reason when not ok (linux/docs/update.md lists them; Nano's Linux Updater turns each into a
     // sentence): nofile, format, needs, signature, damaged, device, family, layout, loader, start:<version>,
     // nodisk, emmc, busy, reset, battery, nodrive, space:<MB needed>:<MB missing>, nobackup, io, readback.
-    // Done steps: "none" (nothing to do), "ready", "installed", "rolled-back", "not-installed".
+    // Done steps: "none" (nothing to do), "ready", "installed", "rolled-back", "not-installed"; getPrograms' "done".
     std::string reason;
     std::string detail;    // for the log
     std::string version;   // the update's version, when known
@@ -66,11 +67,14 @@ struct Outcome {
 };
 
 // Reads the update file's manifest and shape and checks them against the unit. With hashImages, also
-// reads the blocks and the boot image and compares their SHA-256 (thimsy-update check).
+// reads the blocks, the boot image and the programs and compares their SHA-256 (thimsy-update check).
 Outcome check(const Options& o, const std::string& file, bool hashImages, UpdateFile* out = nullptr);
 Outcome apply(const Options& o, const std::string& file);
 Outcome commit(const Options& o);
 Outcome settle(const Options& o);
+// Copies each program of the group ("*": of all) that the running system's list names and the games drive
+// does not have, from any update file for this device that has it. "version" when the file has none of them.
+Outcome getPrograms(const Options& o, const std::string& file, const std::string& group);
 // Key=value lines about the card: the halves, the system, the record's two copies.
 std::string status(const Options& o);
 

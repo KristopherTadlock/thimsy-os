@@ -794,8 +794,13 @@ bool coreCommitDiffers(const ReaderEnv& env, const std::string& core, const std:
     const ReaderPaths& p = env.paths;
     if (p.raCoreDir.empty() || p.raCoreCommitDir.empty()) return false;
     struct stat st;
-    const std::string so = fullPath(env, p.raCoreDir + "/" + core + p.raCoreSuffix);
-    if (so.empty() || lstat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    const std::string so = p.raCoreDir + "/" + core + p.raCoreSuffix;
+    if (p.raCoreThere) {
+        if (!p.raCoreThere(so)) return false;
+    } else {
+        const std::string file = fullPath(env, so);
+        if (file.empty() || lstat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    }
     const size_t sp = upstream.find(' ');
     const std::string want = sp == std::string::npos ? std::string() : trim(upstream.substr(sp + 1));
     std::string text;

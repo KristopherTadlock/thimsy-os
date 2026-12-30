@@ -295,6 +295,8 @@
   "linuxStorageFailed": "Non copiés (la carte est peut-être pleine ou défectueuse, ou le fichier n'a pas pu être lu) :",
   "linuxListMore": "…et {count} de plus",
   "linuxAdoptedNote": "Une bibliothèque de jeux Thimsy existante a été trouvée là où va le lecteur de jeux. Elle est conservée, pas effacée, et le premier démarrage ne la formatera pas et n'y copiera pas les jeux fournis.",
+  "linuxProgramsMissing": "Les émulateurs ne sont pas encore sur cette carte. Copiez le fichier de mise à jour complet de Thimsy (son nom contient « full » et se termine par .update.tar) sur la carte, puis choisissez Paramètres > Programmes > Tout récupérer sur l'appareil.",
+  "linuxRawImageNote": "Écrire l'image avec un autre programme efface les jeux de la carte. Seul ce programme d'installation les conserve.",
   "linuxMinCard": "Cet appareil a besoin d'une carte d'au moins {size}.",
   "linuxPackinsHelp": "Laissez vide pour ignorer. Un dossier ayant la forme de l'arborescence des jeux fournis (ROMs/ et ES-DE/) ; le premier démarrage de l'appareil copie aussi ses propres jeux fournis, donc ceci peut les dupliquer.",
   "linuxStoragePreviewReport": "Créerait des dossiers : {folders} · copierait : {copied} · déjà présents : {kept} · vos fichiers modifiés conservés : {changed} · non placés : {unplaced}",

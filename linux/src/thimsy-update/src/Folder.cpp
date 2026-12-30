@@ -2,8 +2,10 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "Folder.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -36,12 +38,12 @@ Folder::~Folder() {
     if (fd_ >= 0) close(fd_);
 }
 
-bool Folder::open(const std::string& drive, bool create, std::string* err) {
+bool Folder::open(const std::string& drive, const std::string& below, bool create, std::string* err) {
     if (fd_ >= 0) close(fd_);
-    path_ = drive;
+    path_ = drive_ = drive;
     fd_ = ::open(drive.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (fd_ < 0) return failErrno(err, "cannot open " + drive);
-    const std::string names = std::string(kUpdateFolder) + "/";
+    const std::string names = below + "/";
     for (size_t at = 0; at < names.size();) {
         const size_t slash = names.find('/', at);
         const std::string name = names.substr(at, slash - at);
@@ -74,10 +76,10 @@ std::unique_ptr<Disk> Folder::read(const std::string& name, std::string* err) co
     return d;
 }
 
-std::unique_ptr<Disk> Folder::make(const std::string& name, std::string* err) {
+std::unique_ptr<Disk> Folder::make(const std::string& name, std::string* err, unsigned mode) {
     const std::string path = path_ + "/" + name;
     remove(name);
-    const int fd = fd_ < 0 ? -1 : openat(fd_, name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    const int fd = fd_ < 0 ? -1 : openat(fd_, name.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode);
     if (fd < 0) {
         failErrno(err, "cannot make " + path);
         return nullptr;
@@ -95,16 +97,47 @@ bool Folder::remove(const std::string& name) {
     return unlinkat(fd_, name.c_str(), S_ISDIR(st.st_mode) ? AT_REMOVEDIR : 0) == 0;
 }
 
-bool Folder::sync(std::string* err) {
-    if (syncfs(fd_) != 0) return failErrno(err, "cannot sync " + path_);
-    if (gIoWatch) gIoWatch->flushed(path_);
+bool Folder::sizeOf(const std::string& name, uint64_t* size) const {
+    struct stat st;
+    if (fd_ < 0 || fstatat(fd_, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode)) return false;
+    *size = (uint64_t)st.st_size;
     return true;
 }
 
-bool Folder::freeBytes(uint64_t* bytes) const {
+std::vector<std::string> Folder::names() const {
+    std::vector<std::string> out;
+    const int fd = fd_ < 0 ? -1 : openat(fd_, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR* d = fd < 0 ? nullptr : fdopendir(fd);
+    if (!d) {
+        if (fd >= 0) close(fd);
+        return out;
+    }
+    while (const struct dirent* e = readdir(d)) {
+        const std::string n = e->d_name;
+        if (n != "." && n != "..") out.push_back(n);
+    }
+    closedir(d);
+    return out;
+}
+
+bool Folder::rename(const std::string& from, const std::string& to, std::string* err) {
+    if (gIoWatch) gIoWatch->beforeRename(path_ + "/" + from, path_ + "/" + to);
+    if (fd_ >= 0 && renameat(fd_, from.c_str(), fd_, to.c_str()) == 0) return true;
+    return failErrno(err, "cannot rename " + path_ + "/" + from);
+}
+
+bool Folder::sync(std::string* err) {
+    if (syncfs(fd_) != 0) return failErrno(err, "cannot sync " + path_);
+    if (gIoWatch) gIoWatch->flushed(drive_);
+    return true;
+}
+
+bool Folder::freeBytes(uint64_t* bytes, uint64_t* cluster) const {
     struct statvfs v;
     if (fd_ < 0 || fstatvfs(fd_, &v) != 0) return false;
     *bytes = (uint64_t)v.f_bavail * v.f_frsize;
+    if (cluster) *cluster = v.f_frsize ? v.f_frsize : 1;
+    if (gIoWatch) gIoWatch->freeBytes(bytes);
     return true;
 }
 

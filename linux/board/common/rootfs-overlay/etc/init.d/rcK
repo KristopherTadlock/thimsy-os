@@ -168,7 +168,8 @@ if [ -x "$R/etc/init.d/deferred/D20sound" ]; then
 fi
 step sound
 
-# 3. Everyone else, once the first boot's repartition is done: D60firstboot
+# 3. Everyone else, once the first boot's repartition is done (its copy of the
+# programs ends at once with "stop" above): D60firstboot
 # ignores TERM while it holds its lock, so its sfdisk write is not torn, but
 # KILL would still cut it (device-safety-1). Ten seconds at most.
 i=0

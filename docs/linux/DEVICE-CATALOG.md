@@ -837,9 +837,9 @@ least 16 MiB free".
   padding is fine, and a list that no longer fits is an error (move files to
   packs, 4.3). The size is fixed then **so
   the games start does not move in a later release**: the games start must stay
-  where it is, or writing a new release over a used card would no longer
+  where it is, or the installer, writing a new release over a used card, could not
   leave the old library's boot region where D60 looks for it (OA-7,
-  device-safety-2). It stays right behind `data`, the image still ends 1 MiB
+  device-safety-2; other programs erase it, CU-PROGRAMS-7). It stays right behind `data`, the image still ends 1 MiB
   after it, and games still starts 2 MiB after that boundary: on RK3566 info
   is 744 to 808 MiB, the image ends at 809 MiB, games starts at 810 MiB
   (since CU-ONE-COPY; 2474 MiB from 2026-11-30 on, 2411 MiB before). Both

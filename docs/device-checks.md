@@ -436,9 +436,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   check and the write say that the library is kept, and the game is listed after the start. The same with ext4 made on a Linux PC.
 - [ ] **A 768p TV on Linux (R-279).** RG ARC with a 1366x768 TV that also takes 1080p: Auto shows 1366 x 768, sharp and full screen, also after a game. Cut the power within 20 s
   of Nano's start: Auto then gives 1080p, and Output Resolution offers "1366 x 768 at ... Hz (native)"; kept, it stays after a restart. An ultrawide monitor still gets its 16:9 size.
-- [ ] **A games drive on FAT32 or ext4 (R-277).** Linux, with a spare card and nothing on it that matters. Format the games drive as FAT32 on a PC, add a game, write the image again
-  with Etcher, start: the game is still there and `boot.log` says "keeping it as entry 6". The same with ext4. Then write the card with the installer, format the games drive as
-  ext4 on a Linux PC, copy a game on, write the image again with Etcher, start: the games drive is mounted and the game is listed.
+- [ ] **A games drive on FAT32 or ext4 (R-277).** Linux, with a spare card and nothing on it that matters. Format the games drive as FAT32 on a PC, add a game, write the card again
+  with the installer, start: the game is still there and listed, Nano says that there are no programs, and Settings > Programs > Get All Back brings them from the update file.
+  The same with ext4 made on a Linux PC. (Etcher erases the games: the raw image lies over them. With a `test1g` image it keeps them, and `boot.log` says "keeping it as entry 6".)
 - [ ] **Scraping (R-276).** Pull the card in the middle of a scrape: it ends quickly and names the box art folder. Scrape to a card with less than 8 MB free: it says that there is
   not enough space. A wrong ScreenScraper password: it stops after about three games with the login message. Cut the Wi-Fi between a cover and its fan art and scrape again: only
   the missing picture is fetched. A device with 1 GB of RAM, more than 1000 games, videos and manuals on: it finishes. A game without pictures scraped under a wrong title: empty

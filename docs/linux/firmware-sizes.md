@@ -67,7 +67,7 @@ free space; `tools/catalog.py check` holds the rule.
 - **`info_fixed`.** False for every family now: no card has shipped, so the
   size may still change, and `check` refuses an `info_mib` that is not the
   rule's size. Set it to true when the family's first card ships: the games
-  partition starts right after info, and a later release written over a used
+  partition starts right after info, and a later release that the installer writes over a used
   card must leave the old library where D60 finds it (DEVICE-CATALOG.md 6.1).
   From then on the size is kept: a list that grows into the padding is fine,
   and `check` refuses a list that no longer fits the size; files then move to

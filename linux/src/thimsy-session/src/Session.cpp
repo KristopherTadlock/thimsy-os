@@ -1807,6 +1807,7 @@ void Session::mountDone(const VolAction& a, bool ok, std::string err, Ownership 
         unlink(link.c_str());
         if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
         log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
+        modules_.coverDrive(a.mountPoint, true);   // the programs that run have got the drive without covers
     } else {
         if (err.empty()) err = "cannot make " + a.mountPoint;
         log("mounting " + a.dev + " failed: " + err);
@@ -1894,8 +1895,10 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             case VolActKind::TakeOwnership: {
                 std::string err;
                 bool stillMounted = true;
+                modules_.coverDrive(a.mountPoint, false);
                 bool ok = mounter_->takeOwnership(P("/dev/" + a.dev), P(a.mountPoint), a.fs, a.options, &stillMounted,
                                                   &err);
+                if (stillMounted) modules_.coverDrive(a.mountPoint, true);
                 if (!stillMounted) unlink(P(std::string(kMediaRwDir) + "/" + a.id).c_str());
                 // A superblock gone read-only (ext4 errors) refuses the writable mount: an error to
                 // report, not a decision to ask for again.
@@ -1911,7 +1914,10 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             }
             case VolActKind::Unmount: {
                 std::string err;
+                // A cover on the drive keeps it in the programs' namespaces, whatever this unmount says.
+                modules_.coverDrive(a.mountPoint, false);
                 bool ok = mounter_->unmount(P(a.mountPoint), a.lazy, &err);
+                if (!ok) modules_.coverDrive(a.mountPoint, true);
                 if (ok || a.lazy) unlink(P(std::string(kMediaRwDir) + "/" + a.id).c_str());
                 log(std::string(ok ? "unmounted " : "unmounting failed: ") + a.mountPoint + (a.lazy ? " (detached)" : "") +
                     (ok ? "" : ": " + err));

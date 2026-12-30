@@ -27,6 +27,10 @@ struct IoWatch {
     virtual void flushed(const std::string& path) = 0;
     // A file on the drive is about to be removed.
     virtual void beforeRemove(const std::string& path) = 0;
+    // A file on the drive is about to get another name.
+    virtual void beforeRename(const std::string& from, const std::string& to) = 0;
+    // What is free on the drive; a test may say less.
+    virtual void freeBytes(uint64_t*) {}
 };
 extern IoWatch* gIoWatch;
 

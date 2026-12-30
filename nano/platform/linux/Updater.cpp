@@ -317,7 +317,9 @@ nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, c
         if (reason) *reason = "layout";
         return nano::OtaUnpackResult::Invalid;
     }
-    if ((!kv["format"].empty() && kv["format"] != "2") || !kv["needs"].empty() ||
+    // needs=programs: the emulators are files of their own in it (linux/docs/programs.md 6.1), which the
+    // thimsy-update of this system knows.
+    if ((!kv["format"].empty() && kv["format"] != "2") || (!kv["needs"].empty() && kv["needs"] != "programs") ||
         (!kv["signature"].empty() && kv["signature"] != "none")) {
         ALOGW("%s: format %s, signature %s, needs %s: not known here", file.c_str(), kv["format"].c_str(),
               kv["signature"].c_str(), kv["needs"].c_str());

@@ -1305,6 +1305,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoPhotoRules.h",
     "nano:NanoPlatform.h",
+    "nano:NanoScanRules.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -1418,6 +1419,7 @@
     "nano:platform/seams/MenuFeed.h",
     "nano:platform/seams/OverlayLaunch.h",
     "nano:platform/seams/OverlayLayer.h",
+    "nano:platform/seams/Programs.h",
     "nano:platform/seams/SecondScreen.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/sys/system_properties.h",
@@ -1525,6 +1527,7 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoPowerHold.h",
     "nano:NanoRaConfig.h",
+    "nano:NanoScanRules.h",
     "nano:NanoSdMove.h",
     "nano:NanoSystemsHeal.h",
     "nano:platform/seams/Apps.h",
@@ -1648,6 +1651,7 @@
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/PadAxes.h",
     "nano:platform/seams/PadOpen.h",
+    "nano:platform/seams/Programs.h",
     "nano:platform/seams/Radios.h",
     "nano:platform/seams/ShaderCompile.h",
     "nano:platform/seams/WiredNet.h",
@@ -1700,12 +1704,23 @@
     "nano:NanoMenuPS3.h",
     "nano:NanoPhotoRules.h",
     "nano:NanoRowFit.h",
+    "nano:NanoScanRules.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
     "shim:compat/include/android/rect.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/utils/Log.h",
     "shim:compat/include/utils/SystemClock.h"
+   ]
+  },
+  "NanoMenuPrograms.cpp": {
+   "includes": [
+    "nano:NanoFileJob.h",
+    "nano:NanoFrameFlag.h",
+    "nano:NanoI18n.h",
+    "nano:NanoMenu.h",
+    "nano:platform/seams/Programs.h",
+    "shim:compat/include/utils/Log.h"
    ]
   },
   "NanoMenuPrompt.cpp": {
@@ -1721,6 +1736,7 @@
     "nano:NanoPlatform.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/OverlayLayer.h",
+    "nano:platform/seams/Programs.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
@@ -1772,6 +1788,7 @@
     "nano:platform/seams/Hud.h",
     "nano:platform/seams/OverlayLayer.h",
     "nano:platform/seams/Panels.h",
+    "nano:platform/seams/Programs.h",
     "nano:platform/seams/SecondScreen.h",
     "nano:platform/seams/TouchViz.h",
     "nano:xmb_icons.h",
@@ -2029,6 +2046,7 @@
     "nano:NanoMkvText.h",
     "nano:NanoPhotoRules.h",
     "nano:NanoRowFit.h",
+    "nano:NanoScanRules.h",
     "nano:NanoTextWrap.h",
     "nano:NanoTsDescramble.h",
     "nano:NanoVidContainer.h",
@@ -2064,6 +2082,7 @@
     "nano:NanoMenuUtils.h",
     "nano:NanoPlatform.h",
     "nano:NanoRowFit.h",
+    "nano:NanoScanRules.h",
     "nano:NanoScummvmList.h",
     "nano:NanoSdMove.h",
     "nano:NanoSharedFiles.h",
@@ -2334,6 +2353,11 @@
    "includes": [
     "nano:NanoRomSeed.h",
     "nano:platform/seams/StorageNames.h"
+   ]
+  },
+  "NanoScanRules.h": {
+   "includes": [
+    "nano:NanoFileExplorerRules.h"
    ]
   },
   "NanoScrapeMatch.h": {
@@ -3254,6 +3278,11 @@
     "nano:NanoPlatform.h"
    ]
   },
+  "platform/firmware/Programs.cpp": {
+   "includes": [
+    "nano:platform/seams/Programs.h"
+   ]
+  },
   "platform/firmware/Radios.cpp": {
    "includes": [
     "nano:platform/seams/Radios.h"
@@ -3801,6 +3830,13 @@
     "nano:platform/seams/Pdf.h"
    ]
   },
+  "platform/host/Programs.cpp": {
+   "includes": [
+    "nano:NanoFrameFlag.h",
+    "nano:platform/seams/Programs.h",
+    "shim:compat/include/cutils/properties.h"
+   ]
+  },
   "platform/host/RgbFollow.cpp": {
    "includes": [
     "nano:platform/seams/RgbFollow.h",
@@ -3965,6 +4001,7 @@
     "nano:platform/linux/ButtonMapPaths.h",
     "nano:platform/linux/Emulators.h",
     "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/Programs.h",
     "nano:platform/seams/ButtonMapPaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
@@ -4100,6 +4137,7 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/Emulators.h",
     "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/Programs.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h"
    ]
@@ -4255,6 +4293,7 @@
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/PanelTurn.h",
+    "nano:platform/linux/Programs.h",
     "nano:platform/linux/ShellGate.h",
     "nano:platform/linux/SysSeams.h",
     "nano:platform/linux/display/Display.h",
@@ -4440,6 +4479,42 @@
   "platform/linux/Power.h": {
    "includes": [
     "nano:NanoPlatform.h"
+   ]
+  },
+  "platform/linux/Programs.cpp": {
+   "includes": [
+    "nano:NanoFrameFlag.h",
+    "nano:NanoJson.h",
+    "nano:platform/linux/Programs.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/linux/Programs.h": {
+   "includes": [
+    "nano:NanoEmuDefs.h"
+   ]
+  },
+  "platform/linux/ProgramsMenu.cpp": {
+   "includes": [
+    "nano:NanoAtomicFile.h",
+    "nano:NanoFrameFlag.h",
+    "nano:NanoI18n.h",
+    "nano:NanoOtaRules.h",
+    "nano:platform/linux/Emulators.h",
+    "nano:platform/linux/Launcher.h",
+    "nano:platform/linux/ProgramsMenu.h",
+    "nano:platform/linux/SysSeams.h",
+    "nano:platform/linux/UpdaterLinux.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/log/log.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
+   ]
+  },
+  "platform/linux/ProgramsMenu.h": {
+   "includes": [
+    "nano:platform/linux/Programs.h",
+    "nano:platform/seams/Programs.h"
    ]
   },
   "platform/linux/Radios.cpp": {
@@ -4982,6 +5057,7 @@
     "nano:platform/linux/GamePause.h",
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/MonitorModes.h",
+    "nano:platform/linux/Programs.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/linux/display/OverlayRgbFollow.h",
@@ -5496,6 +5572,7 @@
    "includes": [
     "missing:ControlKeys.h",
     "missing:Launcher.h",
+    "missing:Programs.h",
     "missing:compat_test_util.h",
     "nano:NanoEmuDefs.h",
     "nano:NanoJson.h",
@@ -5691,6 +5768,17 @@
    "includes": [
     "android:media/PrimeFrame.h",
     "gtest:gtest/gtest.h"
+   ]
+  },
+  "platform/linux/tests/programs_test.cpp": {
+   "includes": [
+    "missing:ControlKeys.h",
+    "missing:ProgramsMenu.h",
+    "missing:compat_test_util.h",
+    "nano:NanoEmuDefs.h",
+    "nano:NanoI18n.h",
+    "shim:compat/include/cutils/properties.h",
+    "shim:compat/include/nanocompat/nanocompat.h"
    ]
   },
   "platform/linux/tests/rescue_test.cpp": {
@@ -7812,6 +7900,12 @@
     "nano:NanoRumbleRoute.h"
    ]
   },
+  "test/unit/NanoScanRules_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoScanRules.h"
+   ]
+  },
   "test/unit/NanoScrapeFetch_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -9881,6 +9975,27 @@
     ]
    }
   },
+  "NanoMenuPrograms.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {
+    "lib:egl": [
+     "EGL/egl.h"
+    ],
+    "lib:freetype": [
+     "ft2build.h"
+    ],
+    "lib:gles": [
+     "GLES2/gl2.h"
+    ],
+    "stub": [
+     "android/looper.h",
+     "android/sensor.h",
+     "binder/IBinder.h"
+    ]
+   }
+  },
   "NanoMenuPrompt.cpp": {
    "modules": [
     "gammaos-nano"
@@ -11118,6 +11233,12 @@
     ]
    }
   },
+  "platform/firmware/Programs.cpp": {
+   "modules": [
+    "gammaos-nano"
+   ],
+   "needs": {}
+  },
   "platform/firmware/Radios.cpp": {
    "modules": [
     "gammaos-nano"
@@ -12350,6 +12471,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoScanRules_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoScrapeFetch_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -12726,6 +12853,7 @@
    "NanoShareConfig.cpp": "",
    "NanoSyncthing.cpp": "",
    "NanoMenuSyncthing.cpp": "",
+   "NanoMenuPrograms.cpp": "",
    "NanoMenuPS3Menu.cpp": "",
    "NanoShadeCompile.cpp": "",
    "NanoMenuMinima.cpp": "",
@@ -12883,6 +13011,7 @@
    "platform/firmware/PerfMode.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Platform.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Power.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
+   "platform/firmware/Programs.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/Radios.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/RgbFollow.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",
    "platform/firmware/SecondScreen.cpp": "the firmware platform (B.6); Linux and the host link their own (platform/linux, platform/host)",

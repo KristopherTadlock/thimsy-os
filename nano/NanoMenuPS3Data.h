@@ -496,6 +496,7 @@ static const Ps3DataItem kGammaEqCh[] = {
 static const Ps3DataItem kSettingsItems[] = {
   {"User Guide",22,"How the launcher works: themes, accent colour, hiding game systems, box art scraping, multi-disc games and where saves go.",nullptr,1,nullptr,0},
   {"System Update",8,"Update the Thimsy system software.",nullptr,1,nullptr,0},
+  {"Programs",84,"The emulators and other programs on the games drive. Remove those you do not use to make room for games, and get them back from the update file.",nullptr,1,nullptr,0},
   {"Game Settings",5,"Adjusts settings for games.",nullptr,0,PS3CH(kGameSettingsCh)},
   // Boxart Scraper moved under Game Settings (kGameSettingsCh); the top-level entry is retired.
 #if !NANO_XMB_HIDE_LEGACY

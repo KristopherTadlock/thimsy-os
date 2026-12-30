@@ -36,6 +36,16 @@ bool acceptablePath(const std::string& path) {
     return true;
 }
 
+// Nano's user can put anything under that name, and the session reads it as root: a link is not followed and a
+// FIFO not waited on (io/RunPaths.h), so neither another file's text nor a held loop comes of it.
+std::string sourceNamedIn(Context& ctx, const char* file, std::string* why) {
+    const std::string path = ctx.path(file);
+    const size_t slash = path.rfind('/');
+    std::string text;
+    if (!readRegularIn(path.substr(0, slash), path.substr(slash + 1), kPreparedSourceMax, &text, why)) return "";
+    return text.substr(0, text.find('\n'));
+}
+
 bool trialBoot(const std::string& cmdline) {
     std::istringstream in(cmdline);
     std::string word;
@@ -59,20 +69,6 @@ std::string readSmall(const std::string& path) {
     while ((n = fread(buf, 1, sizeof buf, f)) > 0 && out.size() < 65536) out.append(buf, n);
     fclose(f);
     return out;
-}
-
-// The first line of /run/thimsy/update/source, the file Nano's Linux Updater leaves in its own
-// folder. Nano's user can put anything under that name, and the session reads it as root: a link
-// is not followed and a FIFO not waited on (io/RunPaths.h), so neither another file's text nor a
-// held loop comes of it. "" when it cannot be read; *why says so for the log.
-std::string preparedSource(Context& ctx, std::string* why) {
-    const std::string path = ctx.path(update::kPreparedSource);
-    const size_t slash = path.rfind('/');
-    std::string text;
-    if (!readRegularIn(path.substr(0, slash), path.substr(slash + 1), update::kPreparedSourceMax, &text, why)) {
-        return std::string();
-    }
-    return text.substr(0, text.find('\n'));
 }
 
 class UpdateModule : public Module {
@@ -138,7 +134,7 @@ class UpdateModule : public Module {
         if (path.empty()) {
             fromFile = true;
             std::string why;
-            path = preparedSource(ctx, &why);
+            path = update::sourceNamedIn(ctx, update::kPreparedSource, &why);
             if (!why.empty()) ctx.log("update: no prepared source: " + why);
         }
         if (!update::acceptablePath(path)) {
@@ -260,6 +256,7 @@ class UpdateModule : public Module {
         const pid_t pid = run(ctx, {step}, [this, step](Context& c, int code) {
             bootPid_ = 0;
             c.dozeReasonChanged();
+            c.request("programs:look");   // the other version's files may have gone
             if (code == update::kFilesLeft) {
                 filesLeft_ = true;
                 clearFiles(c);

@@ -30,6 +30,7 @@ mode). THIMSY_SH overrides the shell.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import re
@@ -42,7 +43,7 @@ import threading
 import time
 import unittest
 import uuid
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Dict, List, Optional, Tuple
 
 HERE = Path(__file__).resolve().parent
@@ -2462,6 +2463,54 @@ echo "$*" >> "$THIMSY_ROOT/python.log"
         subprocess.run(SH + ["-c", text, "sh", posix(self.w.root / self.D61)],
                        env=self.w._env(dict({"THIMSY_PORTS_WAIT_S": wait}, **env)), check=True, timeout=60)
 
+    def with_list(self, rc: int = 0) -> None:
+        """A system whose PortMaster is a file on the games drive: nothing of it is in the root, and the
+        tool runs the command with it in place (or says 125)."""
+        shutil.rmtree(str(self.w.root / "usr/share/thimsy/portmaster"))
+        self.w.write("usr/share/thimsy/programs.json", "{}\n")
+        self.w.write("usr/libexec/thimsy/program", """#!/bin/sh
+echo "$1 $2 $3" >> "$THIMSY_ROOT/program.log"
+[ %d = 0 ] || exit %d
+shift 3
+exec "$@"
+""" % (rc, rc))
+        os.chmod(str(self.w.root / "usr/libexec/thimsy/program"), 0o755)
+        self.look("ready")
+
+    def look(self, state: str) -> None:
+        self.w.write("run/thimsy/programs.json", '{"format":1,"state":"%s","drive":"","programs":{}}\n' % state)
+
+    def test_the_first_look_at_the_programs_is_waited_for(self) -> None:
+        self.with_list()
+        for state in ("preparing", "nodrive"):
+            self.look(state)
+            self.start()
+            self.assertEqual(self.calls(), [], state)
+            self.assertFalse((self.w.root / self.STAMP).exists(), state)
+        (self.w.root / "run/thimsy/programs.json").unlink()   # the menu has not shown yet
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.look("ready")
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_from_a_program_on_the_games_drive(self) -> None:
+        self.with_list()
+        self.start()
+        self.assertEqual(self.w.read("program.log"), "run portmaster --\n")
+        self.assertEqual(len(self.calls()), 1)
+        self.assertIn("/usr/share/thimsy/portmaster/seed.py game", self.calls()[0])
+        self.assertTrue((self.w.root / self.STAMP).exists())
+        self.start()   # once
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_a_program_that_is_not_there(self) -> None:
+        self.with_list(rc=125)
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.w.root / self.STAMP).exists())   # it may come: asked again
+        self.assertIn("PortMaster is not on this card", self.w.boot_log())
+
     def calls(self) -> List[str]:
         p = self.w.root / "python.log"
         return p.read_text(encoding="utf-8").splitlines() if p.exists() else []
@@ -4095,7 +4144,7 @@ class DevLogTest(WorldCase):
         self.assertIn(["/storage/.bootlog/1/dmesg.txt"],
                       [[a.replace(posix(self.w.root), "") for a in c["args"]] for c in self.w.calls() if c["tool"] == "fsync"])
 
-    def recorded_start(self) -> List[str]:
+    def recorded_start(self, tool: bool = True) -> List[str]:
         """S00devlog's record_start alone, with the menu on the screen; what thimsy-record-start was asked."""
         body, _, tail = self.SCRIPT.read_text(encoding="utf-8").partition('\ncase ${1:-start} in\n')
         self.assertTrue(tail)
@@ -4106,6 +4155,8 @@ class DevLogTest(WorldCase):
                  'read -r fault < "$THIMSY_ROOT/sys/kernel/tracing/events/filemap/mm_filemap_fault/enable"\n'
                  'echo "$* $on $around $fault" >> "$THIMSY_ROOT/recorded"\n')
         os.chmod(str(self.w.bin / "thimsy-record-start"), 0o755)
+        if not tool:
+            (self.w.bin / "thimsy-record-start").unlink()
         self.w.write("run/thimsy/props/sys.thimsy.nano.menu_shown", "1")
         self.w.run("etc/init.d/devlog-test")
         recorded = self.w.root / "recorded"
@@ -4135,6 +4186,15 @@ class DevLogTest(WorldCase):
         self.assertEqual(text("sys/kernel/debug/fault_around_bytes"), "65536")
         self.assertEqual(text("sys/kernel/tracing/events/enable"), "0")
         self.assertEqual(self.recorded_start(), ["read 0 4096 1"])    # and the next one is not
+
+    def test_a_card_without_the_recording_tool_starts_as_ever(self) -> None:
+        # CU-PROGRAMS-17: an order an earlier card left on /storage.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.tracing()
+        self.w.write("storage/.record-start", "")
+        self.assertEqual(self.recorded_start(tool=False), [])
+        self.assertFalse((self.w.root / "storage/.record-start").exists())
+        self.assertEqual((self.w.root / "sys/kernel/debug/fault_around_bytes").read_text(encoding="utf-8").strip(), "65536")
 
     def test_a_kernel_that_cannot_record_starts_as_ever(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")
@@ -6350,6 +6410,277 @@ class TestD60PackIns(D60Case):
         self.assertEqual(self.w.read(self.INDEX), mine)
         self.assertFalse((self.w.root / self.INDEX_PENDING).exists())
         self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
+
+
+@needs_sh
+@needs_links
+class TestD60Bundle(D60Case):
+    """CU-PROGRAMS: the first start of a system whose programs are files on the games drive
+    (docs/programs.md 2 and 5). The bundle, a header and a tar archive, lies in the disk's bytes
+    where card-layout says. As with the pack-ins, the fake mount mounts nothing: the copies land
+    in the mount point. tar, sha256sum and dd are the host's own."""
+
+    SEED = TestD60PackIns.SEED
+    CONFIG = TestD60PackIns.CONFIG
+    INDEX = TestD60PackIns.INDEX
+    SETUP_LOG = TestD60PackIns.SETUP_LOG
+    START = GAMES_START + 400 * MIB
+    GOOD = {"ppsspp/ppsspp-0123456789ab.img": b"P" * 5000000,
+            "retroarch/cores/core-fceumm-0123456789ab.img": b"C" * 70000}
+    GAME = b"NEW"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.prepare(self.w)
+
+    def prepare(self, w: "World", ident: Optional[str] = None, copy: int = 300 * 1024 * 1024) -> None:
+        self.img = fake.image_path(w.root, "mmcblk1")
+        if not fake.make_sparse(self.img, w.disk("mmcblk1")["size_sectors"] * 512):
+            self.skipTest("this filesystem cannot make sparse files")
+        TestD60PackIns.pack_ins(self, w)   # type: ignore[arg-type]
+        shutil.rmtree(str(w.root / "usr/share/thimsy/pack-ins/ROMs"))   # they are in the bundle
+        shutil.rmtree(str(w.root / "usr/share/thimsy/pack-ins/ES-DE"))
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w", format=tarfile.USTAR_FORMAT) as t:
+            files = {"Linux/opt/" + k: v for k, v in self.GOOD.items()}
+            files.update({"ROMs/nes/New.nes": self.GAME, "ES-DE/gamelists/nes/gamelist.xml": b"<gameList/>"})
+            seen = set()
+            for name, data in files.items():
+                for d in reversed([str(x) for x in PurePosixPath(name).parents][:-1]):
+                    if d not in seen:
+                        seen.add(d)
+                        ti = tarfile.TarInfo(d)
+                        ti.type, ti.mode = tarfile.DIRTYPE, 0o755
+                        t.addfile(ti)
+                ti = tarfile.TarInfo(name)
+                ti.size, ti.mode = len(data), 0o644
+                t.addfile(ti, io.BytesIO(data))
+        text = out.getvalue()
+        text += bytes(-len(text) % (1024 * 1024))
+        self.ident = hashlib.sha256(text).hexdigest()
+        self.at = self.START * 512
+        fake.patch_bytes(self.img, self.at, b"THIMSYBUNDLE1\nid=" + self.ident.encode() + b"\n")
+        fake.patch_bytes(self.img, self.at + 1024 * 1024, text)
+        w.write("usr/share/thimsy/programs.json", "{}\n")
+        w.write("usr/share/thimsy/programs.sha256", "".join(
+            "%s  %s\n" % (hashlib.sha256(v).hexdigest(), k) for k, v in self.GOOD.items()))
+        w.write("usr/share/thimsy/card-layout",
+                "layout=rk3566-1\nbundle.start=%d\nbundle.size=%d\nbundle.copy=%d\nbundle.id=%s\n"
+                % (self.START, len(text) + 1024 * 1024, copy, ident or self.ident))
+
+    def order(self) -> List[str]:
+        """mount, umount, mkfs and the GPT writes from the format on."""
+        return TestD60PackIns.order(self)   # type: ignore[arg-type]
+
+    def on_drive(self, rel: str) -> Optional[bytes]:
+        p = self.w.root / self.SEED / rel
+        return p.read_bytes() if p.is_file() else None
+
+    def assert_copied(self) -> None:
+        for name, data in self.GOOD.items():
+            self.assertEqual(self.on_drive("Linux/opt/" + name), data, name)
+        self.assertEqual(self.on_drive("ROMs/nes/New.nes"), self.GAME)
+        self.assertEqual(self.on_drive("ES-DE/gamelists/nes/gamelist.xml"), b"<gameList/>")
+
+    def tool(self, name: str, text: str) -> None:
+        """name replaced: text runs first, then the tool (the fake's, or the host's)."""
+        old = self.w.bin / name
+        if old.exists():
+            os.rename(str(old), str(self.w.bin / (name + ".was")))
+            run = 'exec "%s" "$@"' % posix(self.w.bin / (name + ".was"))
+        else:
+            run = 'exec %s "$@"' % name
+        write_lf(old, '#!/bin/sh\nR=$THIMSY_ROOT\n%s\n%s\n' % (text, run))
+        os.chmod(str(old), 0o755)
+
+    def test_the_first_start_copies_them(self) -> None:
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assert_copied()
+        self.assertEqual(self.steps(), ["relocate", "create", "mkfs", "retype", "retire"])
+        # Mounted twice: what is compared comes from the card. Gone before the retype.
+        self.assertEqual(self.order(), ["write"] * 3 + ["mount", "umount"] * 2 + ["write"] * 2)
+        lines = self.w.read(self.SETUP_LOG).splitlines()
+        self.assertEqual([x for x in lines if not x.endswith(" %")], [
+            "Preparing the games drive.", "Copying the programs and games.",
+            "Listing the pack-in games.", "The games drive is ready."])
+        self.assertEqual([x for x in lines if x.endswith(" %")],
+                         ["%d %%" % n for n in range(10, 100, 10)])
+        self.assertIn("/storage/1234-ABCD/", self.w.read(self.INDEX))
+        for left in ("firstboot.read", "firstboot.stop", "firstboot.lock", "firstboot.probe"):
+            self.assertFalse((self.w.root / "run/thimsy/boot" / left).exists(), left)
+
+    def test_the_second_start_copies_nothing(self) -> None:
+        self.w.run(self.D60, "start")
+        self.w.clear_calls()
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.order(), [])
+
+    def test_a_system_without_the_list_copies_its_own_pack_ins(self) -> None:
+        os.unlink(str(self.w.root / "usr/share/thimsy/programs.json"))
+        self.w.write("usr/share/thimsy/pack-ins/ROMs/nes/New.nes", "OLD WAY")
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertEqual(self.on_drive("ROMs/nes/New.nes"), b"OLD WAY")
+        self.assertFalse((self.w.root / self.SEED / "Linux").exists())
+
+    def test_a_bundle_of_another_system_is_not_touched(self) -> None:
+        self.prepare(self.w, ident="f" * 64)
+        self.w.run(self.D60, "start")
+        self.assert_done()   # the drive is used all the same
+        self.assertNotIn("mount", self.order())
+        self.assertIn("no programs for this system", self.w.read("dev/kmsg"))
+        self.assertEqual(self.w.read(self.SETUP_LOG).splitlines(),
+                         ["Preparing the games drive.", "The games drive is ready."])
+        self.assertFalse((self.w.root / self.INDEX).exists())
+
+    def test_no_bundle_and_no_layout(self) -> None:
+        for layout in (None, "layout=rk3566-1\n", "bundle.start=x\nbundle.size=1\nbundle.copy=1\n",
+                       "bundle.start=2048\nbundle.copy=1\n"):
+            with self.subTest(layout=layout):
+                w = self.w
+                if layout is None:
+                    os.unlink(str(w.root / "usr/share/thimsy/card-layout"))
+                else:
+                    w.write("usr/share/thimsy/card-layout", layout)
+                w.run(self.D60, "start")
+                self.assert_done()
+                self.assertNotIn("mount", self.order())
+                d = w.disk("mmcblk1")   # as a new card again
+                d["parts"].pop("6")
+                d["parts"]["5"]["type"] = BASICDATA
+                fake.save_disk(w.root, d)
+                fake.patch_bytes(self.img, GAMES_START * 512, bytes(4096))
+                w.reboot()
+
+    def test_copies_that_would_reach_the_bundle(self) -> None:
+        # The games start, the new drive's heap and the copies: over the bundle by a little.
+        self.prepare(self.w, copy=400 * 1024 * 1024)
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertNotIn("mount", self.order())
+        self.assertIn("in the way of their copies", self.w.read("dev/kmsg"))
+
+    def test_a_copy_that_is_not_whole_is_made_once_more(self) -> None:
+        # The first time the card gives something else back.
+        self.tool("sha256sum", '[ -e "$R/.once" ] || { : > "$R/.once"; exit 1; }')
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assert_copied()
+        # On a new exFAT: over the old copies the new ones would lie behind them, up to the bundle.
+        self.assertEqual(self.steps(), ["relocate", "create", "mkfs", "mkfs", "retype", "retire"])
+        self.assertEqual(self.w.read(self.SETUP_LOG).count("Copying the programs and games.\n"), 2)
+        # The new format's serial.
+        self.assertIn("/storage/%s/" % fake.exfat_serial_name(1), self.w.read(self.INDEX))
+
+    def test_a_program_that_stays_wrong_is_deleted(self) -> None:
+        bad, good = self.GOOD
+        sums = self.w.read("usr/share/thimsy/programs.sha256").splitlines()
+        self.w.write("usr/share/thimsy/programs.sha256", "0" * 64 + sums[0][64:] + "\n" + sums[1] + "\n")
+        self.w.run(self.D60, "start")
+        self.assert_done()   # Nano says which program is missing; the drive is used
+        self.assertIsNone(self.on_drive("Linux/opt/" + bad))
+        self.assertEqual(self.on_drive("Linux/opt/" + good), self.GOOD[good])
+        self.assertEqual(self.steps(), ["relocate", "create", "mkfs", "mkfs", "retype", "retire"])
+        self.assertIn("is used without all of the programs", self.w.read("dev/kmsg"))
+
+    def test_a_tar_that_fails(self) -> None:
+        self.tool("tar", "cat > /dev/null; exit 1")
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assertEqual(self.steps().count("mkfs"), 2)
+        self.assertFalse((self.w.root / self.INDEX).exists())
+
+    def test_a_mount_that_fails(self) -> None:
+        self.w.run(self.D60, "start", env={"THIMSY_FAKE_FAIL": "mount-exfat"})
+        self.assert_done()
+        self.assertEqual(self.w.read(self.SETUP_LOG).splitlines()[-1], "The games drive is ready.")
+
+    def test_a_power_cut_at_each_step(self) -> None:
+        cut = ': > "$R/.powercut"; exit 1'
+        for where in ("mkfs:before", "mkfs:torn", "mkfs:after", "copy", "sync", "check", "retype:before",
+                      "retype:after"):
+            with self.subTest(where=where), tempfile.TemporaryDirectory() as tmp:
+                self.w = World(Path(tmp))
+                self.w.standard()
+                self.w.cmdline("root=PARTUUID=11111111-0000-4000-8000-000000000003")
+                self.w.mounted_root("179:19")
+                self.others = {n: self.w.disk_bytes(n) for n in ("mmcblk0", "mmcblk2")}
+                self.prepare(self.w)
+                env = {}
+                if where == "copy":
+                    self.tool("tar", "head -c 3000000 > /dev/null; " + cut)
+                elif where == "check":
+                    self.tool("sha256sum", cut)
+                elif where == "sync":
+                    self.tool("sync", '[ ! -d "$R/%s/ROMs" ] || { %s; }' % (self.SEED, cut))
+                else:
+                    env["THIMSY_FAKE_POWERCUT"] = where
+                self.w.run(self.D60, "start", env=env, check=False)
+                self.assertTrue((self.w.root / ".powercut").exists())
+                self.assert_invariant()
+                if where != "retype:after":
+                    self.assertNotEqual(self.w.disk("mmcblk1")["parts"]["6"]["type"], BASICDATA)
+                for name in ("tar", "sha256sum", "sync"):
+                    was = self.w.bin / (name + ".was")
+                    if was.exists():
+                        os.replace(str(was), str(self.w.bin / name))
+                    elif name == "tar" and (self.w.bin / name).exists():
+                        os.unlink(str(self.w.bin / name))
+                if where != "retype:after":
+                    shutil.rmtree(str(self.w.root / self.SEED), ignore_errors=True)
+                self.w.clear_calls()
+                self.w.reboot()
+                self.w.run(self.D60, "start")
+                self.assert_done()
+                self.assertEqual("mount" in self.order(), where != "retype:after")
+                if where != "retype:after":
+                    self.assert_copied()
+                # The bundle was only read.
+                self.assertEqual(fake.read_bytes(self.img, self.at, 13), b"THIMSYBUNDLE1")
+                self.assertIn("/storage/", self.w.read(self.INDEX))
+
+    def test_switched_off_while_it_copies(self) -> None:
+        # rcK calls "stop" and waits for the lock, 10 s at most.
+        self.tool("tar", ': > "$R/.copying"; while [ ! -e "$R/run/thimsy/boot/firstboot.stop" ]; do sleep 0.05; done')
+        p = self.w.popen(self.D60, "start")
+        until = time.monotonic() + 60
+        while not (self.w.root / ".copying").exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        self.w.run(self.D60, "stop")
+        p.communicate(timeout=20)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.w.disk("mmcblk1")["parts"]["6"]["type"], RESERVED)
+        self.assertFalse((self.w.root / "run/thimsy/boot/firstboot.lock").exists())
+        self.assertEqual(self.steps(), ["relocate", "create", "mkfs"])   # not once more
+        self.assertIn("starts again at the next boot", self.w.read("dev/kmsg"))
+        os.unlink(str(self.w.bin / "tar"))
+        self.w.reboot()
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assert_copied()
+
+    def test_stop_with_nothing_running(self) -> None:
+        self.w.run(self.D60, "stop")
+        self.assertFalse((self.w.root / "run/thimsy/boot/firstboot.stop").exists())
+
+    def test_an_old_library_is_kept_and_nothing_copied(self) -> None:
+        size = 9 * 1024 * MIB
+        fake.write_exfat(self.img, GAMES_START * 512, size * 512, "MY GAMES")
+        mark = b"a saved game"
+        fake.patch_bytes(self.img, (GAMES_START + 300 * MIB) * 512, mark)
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.steps(), ["relocate", "create", "retire"])
+        self.assertNotIn("mount", self.order())
+        self.assertEqual(self.w.disk("mmcblk1")["parts"]["6"]["type"], BASICDATA)
+        self.assertEqual(fake.read_bytes(self.img, (GAMES_START + 300 * MIB) * 512, len(mark)), mark)
+
+    def test_a_fat_library_is_kept_and_nothing_copied(self) -> None:
+        fake.write_fat32(self.img, GAMES_START * 512, 9 * 1024 * MIB * 512, "MINE")
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.steps(), ["relocate", "create", "retype", "retire"])
+        self.assertNotIn("mount", self.order())
 
 
 @needs_sh

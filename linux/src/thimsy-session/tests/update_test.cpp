@@ -408,6 +408,7 @@ TEST_F(UpdateModuleTest, TheMenuShownSettlesOnAPlainBootOncePerSession) {
     EXPECT_EQ(0u, request("13:update:" + file).find("error:"));
     EXPECT_EQ("failed:busy", services.store().get(update::kStateKey));
     services.finish(700, 0);
+    EXPECT_EQ(std::vector<std::string>{"programs:look"}, services.requests);   // another version's may have gone
     EXPECT_EQ("ok", request("14:update:" + file));
 }
 

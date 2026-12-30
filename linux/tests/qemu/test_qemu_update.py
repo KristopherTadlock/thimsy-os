@@ -5,7 +5,8 @@
 
 The card has the layout of every card in small, two boot halves with the start system in them and one
 system of 32 MiB. The systems are EROFS images with thimsy-update and update_guest.cpp as /init, which
-does what a real system does about an update. Each start is a QEMU of its own that ends at a restart;
+does what a real system does about an update. Each has three programs, files on the games drive
+(linux/docs/programs.md): one is in all of them, one changes and one is another. Each start is a QEMU of its own that ends at a restart;
 between two of them boot.cmd itself runs, line by line (test_update_trial.UBoot), on the card's file and
 decides what is started, as U-Boot does. What this does not show: U-Boot's own commands, the card's
 driver, and writes that were on their way in the card when the power went (powercut_test.cpp loses
@@ -22,6 +23,7 @@ It runs only when THIMSY_QEMU_UPDATE=1, on Linux, and then needs:
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import random
 import re
@@ -221,7 +223,7 @@ class UpdateTest(unittest.TestCase):
             "start": core + [str(src / "Starter.cpp"), str(src / "start_main.cpp"),
                              str(nano / "platform/linux/splash/NanoBootPack.cpp"),
                              str(nano / "platform/linux/splash/StartScreen.cpp")],
-            "updater": core + [str(src / "Updater.cpp"), str(src / "main.cpp")]
+            "updater": core + [str(src / "Programs.cpp"), str(src / "Updater.cpp"), str(src / "main.cpp")]
             + [str(lib / "src" / (n + ".cpp")) for n in ("atomic_file", "config", "json", "uevent", "watch")],
             "guest": [str(HERE / "update_guest.cpp")],
         }
@@ -239,6 +241,7 @@ class UpdateTest(unittest.TestCase):
         cls.bad_step = str(cls.work / "bad-step.update.tar")
         mkupdate.write_step(cls.bad_step, cls.old["file"], cls.bad["file"])
         cls.blank_card = cls.make_card()
+        cls.filled = False
 
     @classmethod
     def erofs(cls, tree: Path, out: Path) -> bytes:
@@ -261,6 +264,8 @@ class UpdateTest(unittest.TestCase):
             (tree / "works").write_text("")
         for i in range(5):
             (tree / ("filler%d" % i)).write_bytes(cls.filler[5 if i == n and n else i])
+        programs = cls.work / ("programs-" + version)
+        (tree / "usr/share/thimsy/programs.json").write_bytes(cls.make_programs(programs, n))
         root = cls.erofs(tree, cls.work / ("root-" + version))
         for d in ("dev", "proc", "sys", "games", "pictures"):
             (tree / d).mkdir(parents=True)
@@ -274,8 +279,23 @@ class UpdateTest(unittest.TestCase):
         boot_path.write_bytes(boot)
         path = str(cls.work / ("thimsy-linux-%s-full-%s.update.tar" % (version, DEVICE)))
         mkupdate.write_whole(path, {"device": DEVICE, "family": FAMILY, "layout": LAYOUT, "version": version},
-                             str(boot_path), str(cls.work / ("root-" + version)))
-        return {"version": version, "root": root, "boot": boot, "file": path}
+                             str(boot_path), str(cls.work / ("root-" + version)), programs=str(programs))
+        files = {f.relative_to(programs / "opt").as_posix(): f for f in (programs / "opt").rglob("*.img")}
+        return {"version": version, "root": root, "boot": boot, "file": path, "programs": files}
+
+    @classmethod
+    def make_programs(cls, out: Path, n: int) -> bytes:
+        entries = []
+        for pid, folder, at in (("changes", "box/one", n + 1), ("only%d" % n, "only%d" % n, 100), ("same", "same", 0)):
+            data = cls.filler[at % 6][at:at + 300000]
+            digest = sha(data)
+            name = "%s-%s.img" % (pid, digest[:12])
+            (out / "opt" / folder).mkdir(parents=True)
+            (out / "opt" / folder / name).write_bytes(data)
+            entries.append({"id": pid, "group": pid, "folder": folder, "file": name, "size": len(data), "sha256": digest})
+        listed = json.dumps({"format": 1, "programs": entries}).encode()
+        (out / "programs.json").write_bytes(listed)
+        return listed
 
     @classmethod
     def make_card(cls) -> Path:
@@ -295,8 +315,14 @@ class UpdateTest(unittest.TestCase):
     def setUp(self) -> None:
         self.card = self.work / "this-card.img"
         shutil.copyfile(str(self.blank_card), str(self.card))
+        self.wiped = False
         self.lines = [x.strip() for x in BOOT_CMD.read_text(encoding="utf-8").split("\n")
                       if x.strip() and not x.strip().startswith("#")]
+        if not self.filled:     # as a new card's first start leaves it
+            for name, path in self.old["programs"].items():   # type: ignore[attr-defined]
+                self.put(str(path), "Linux/opt/" + name)
+            shutil.copyfile(str(self.card), str(self.blank_card))
+            type(self).filled = True
 
     # -- the steps
 
@@ -336,6 +362,9 @@ class UpdateTest(unittest.TestCase):
                 self.assertIn("GUEST left nothing", lines)
                 version = next(x for x in lines if x.startswith("GUEST version ")).split()
                 self.assertEqual(version[2], version[4])
+                v = next(x for x in (self.old, self.new, self.bad) if x["version"] == version[2])
+                self.assertEqual([x.split()[2] for x in lines if x.startswith("GUEST program ")],
+                                 [] if self.wiped else sorted(v["programs"]))   # type: ignore[call-overload]
                 return kinds, version[2]
         self.fail("it never stands still: %s" % kinds)
 
@@ -405,6 +434,7 @@ class UpdateTest(unittest.TestCase):
         self.assertTrue(run.wait("thimsy-start: install"))
         run.cut()
         self.bench("wipe")
+        self.wiped = True       # and none of them comes back by itself
         kind, run = self.start()
         self.assertEqual(kind, "start")
         self.assertTrue(run.wait("thimsy-start: file/"))

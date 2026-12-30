@@ -46,12 +46,17 @@ void setLoopName(__u8* dst, const std::string& name) {
 int attachLoop(const std::string& file, bool readOnly, std::string* dev, std::string* err) {
     const int backing = open(file.c_str(), (readOnly ? O_RDONLY : O_RDWR | O_NOFOLLOW) | O_CLOEXEC);
     if (backing < 0) return fail(err, "open " + file);
+    const int loop = attachLoop(backing, file, readOnly, /*directIo=*/!readOnly, dev, err);
+    const int e = errno;
+    close(backing);   // the loop device holds the file now
+    errno = e;
+    return loop;
+}
+
+int attachLoop(int backing, const std::string& file, bool readOnly, bool directIo, std::string* dev,
+               std::string* err) {
     const int ctl = open("/dev/loop-control", O_RDWR | O_CLOEXEC);
-    if (ctl < 0) {
-        fail(err, "open /dev/loop-control");
-        close(backing);
-        return -1;
-    }
+    if (ctl < 0) return fail(err, "open /dev/loop-control");
     int loop = -1;
     // Another process may take the free device between the two calls: try a few times.
     for (int attempt = 0; attempt < 4 && loop < 0; attempt++) {
@@ -63,7 +68,7 @@ int attachLoop(const std::string& file, bool readOnly, std::string* dev, std::st
         struct loop_config cfg;
         memset(&cfg, 0, sizeof cfg);
         cfg.fd = static_cast<__u32>(backing);
-        cfg.info.lo_flags = LO_FLAGS_AUTOCLEAR | (readOnly ? LO_FLAGS_READ_ONLY : LO_FLAGS_DIRECT_IO);
+        cfg.info.lo_flags = LO_FLAGS_AUTOCLEAR | (readOnly ? LO_FLAGS_READ_ONLY : 0) | (directIo ? LO_FLAGS_DIRECT_IO : 0);
         setLoopName(cfg.info.lo_file_name, file);
         if (ioctl(fd, LOOP_CONFIGURE, &cfg) == 0) {
             loop = fd;
@@ -77,7 +82,7 @@ int attachLoop(const std::string& file, bool readOnly, std::string* dev, std::st
                 info.lo_flags = LO_FLAGS_AUTOCLEAR;   // read-only already when the backing descriptor is
                 setLoopName(info.lo_file_name, file);
                 if (ioctl(fd, LOOP_SET_STATUS64, &info) == 0) {
-                    if (!readOnly) ioctl(fd, LOOP_SET_DIRECT_IO, 1ul);
+                    if (directIo) ioctl(fd, LOOP_SET_DIRECT_IO, 1ul);
                     loop = fd;
                     break;
                 }
@@ -91,7 +96,6 @@ int attachLoop(const std::string& file, bool readOnly, std::string* dev, std::st
     if (loop < 0) fail(err, "no loop device for " + file);
     const int e = errno;
     close(ctl);
-    close(backing);   // the loop device holds the file now
     errno = e;
     return loop;
 }

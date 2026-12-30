@@ -5,9 +5,11 @@
 #include <string.h>
 
 #include <map>
+#include <sstream>
 #include <utility>
 
 #include "Hash.h"
+#include "Programs.h"
 
 namespace thimsy {
 namespace update {
@@ -115,7 +117,12 @@ bool parseManifest(const std::string& text, Manifest* out, std::string* err) {
     }
     if (kv["format"] == "1") return fail(err, "layout: an update for cards with two copies of the system");
     if (kv["format"] != "2") return fail(err, "format: manifest format " + kv["format"] + " is not 2");
-    if (!kv["needs"].empty()) return fail(err, "needs: the update needs " + kv["needs"] + ", which this updater does not know");
+    std::istringstream needs(kv["needs"]);
+    bool programs = false;
+    for (std::string word; needs >> word;) {
+        if (word != "programs") return fail(err, "needs: the update needs " + word + ", which this updater does not know");
+        programs = true;
+    }
     Manifest m;
     if (kv["kind"] != "step" && kv["kind"] != "whole") return fail(err, "format: a kind that is neither step nor whole");
     m.whole = kv["kind"] == "whole";
@@ -146,12 +153,21 @@ bool parseManifest(const std::string& text, Manifest* out, std::string* err) {
         if (m.fromVersion.empty()) return fail(err, "format: a step that names no version it starts from");
         if (!image("from.root", &m.fromSize, &m.fromSha)) return false;
     }
+    if (programs && !image("programs", &m.programsSize, &m.programsSha)) return false;
+    if (m.programsSize > kMaxProgramList) return fail(err, "format: the programs' list is too large");
     constexpr uint64_t kMostBytes = 1ull << 40;
     if (m.rootSize % kBlockBytes || m.fromSize % kBlockBytes || m.rootSize > kMostBytes || m.fromSize > kMostBytes) {
         return fail(err, "format: a system that is no whole number of blocks");
     }
     *out = m;
     return true;
+}
+
+const TarMember* UpdateFile::program(const std::string& path, uint64_t size) const {
+    for (const TarMember& t : programs) {
+        if (t.name == path && t.size == size) return &t;
+    }
+    return nullptr;
 }
 
 bool openUpdateFile(const std::string& path, UpdateFile* out, std::string* err) {
@@ -175,10 +191,16 @@ bool openUpdateFile(std::unique_ptr<Disk> file, UpdateFile* out, std::string* er
     std::vector<uint8_t> text;
     if (!whole(members[0], &text)) return fail(err, "damaged: cannot read the manifest");
     if (!parseManifest(std::string(text.begin(), text.end()), &u.m, err)) return false;
-    const TarMember *map = nullptr, *blocks = nullptr;
+    const TarMember *map = nullptr, *blocks = nullptr, *list = nullptr;
+    const std::string programs = "programs/";
     for (const TarMember& t : members) {
         if (t.name == "root.map") map = &t;
         if (t.name == "root.blocks") blocks = &t;
+        if (t.name == "programs.json") list = &t;
+        if (t.name.compare(0, programs.size(), programs) == 0) {
+            u.programs.push_back(t);
+            u.programs.back().name = t.name.substr(programs.size());
+        }
         if (t.name == "boot.img") {
             u.hasBoot = true;
             u.bootOffset = t.offset;
@@ -190,6 +212,12 @@ bool openUpdateFile(std::unique_ptr<Disk> file, UpdateFile* out, std::string* er
     std::vector<uint8_t> bytes;
     if (!whole(*map, &bytes) || sha256Hex(bytes.data(), bytes.size()) != u.m.mapSha) {
         return fail(err, "damaged: the block map does not match its SHA-256");
+    }
+    if (u.m.programsSize) {
+        if (!list || list->size != u.m.programsSize || !whole(*list, &text) || sha256Hex(text.data(), text.size()) != u.m.programsSha) {
+            return fail(err, "damaged: the programs' list does not match its SHA-256");
+        }
+        u.programList.assign(text.begin(), text.end());
     }
     u.blocksOffset = blocks->offset;
     u.blocksBytes = blocks->size;

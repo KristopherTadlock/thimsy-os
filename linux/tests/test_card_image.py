@@ -808,6 +808,43 @@ class PinCfgTest(unittest.TestCase):
                                                device=DEVICE)
                 self.assertEqual(rep.errors, [])
 
+    def bundle_conf(self, **change: str) -> str:
+        path = os.path.join(self.tmp, "bundle.conf")
+        conf = {"bundle.start": str(1000 * 2048), "bundle.size": str(5 * MIB), "bundle.copy": str(100 * MIB),
+                "bundle.id": "0a" * 32}
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("".join("%s=%s\n" % kv for kv in dict(conf, **change).items()))
+        return path
+
+    def test_a_cfg_with_a_bundle(self) -> None:
+        """linux/docs/programs.md 2: the guard where games will be and the bundle, raw, and the image's end."""
+        for fam, games in (("rk3566", 810), ("qemu-aarch64-virt", 747)):
+            with self.subTest(family=fam):
+                rc = card_image.main(["cfg", BOARDS[fam], "--family", fam, "--release", RELEASE, "--device", DEVICE,
+                                      "--bundle", self.bundle_conf(), "-o", self.out])
+                self.assertEqual(rc, 0)
+                with open(self.out, encoding="utf-8") as f:
+                    text = f.read()
+                images, problems = gpt_check.genimage_layout(text)
+                self.assertEqual(problems, [])
+                self.assertEqual(images[0]["size"], 1006 * MIB)
+                raw = {p["name"]: (p["offset"], p["size"], p["image"]) for p in images[0]["partitions"]
+                       if not p["in_table"] and p["name"] in ("guard", "bundle")}
+                self.assertEqual(raw, {"guard": (games * MIB, 65536, "guard.img"),
+                                       "bundle": (1000 * MIB, 5 * MIB, "bundle.img")})
+                # The rest is the cfg without one, but for the image's size.
+                plain = card_image.pin_cfg(self.board(fam), RELEASE, DEVICE).split("\n")
+                self.assertEqual([a for a, b in zip(plain, text.split("\n")) if a != b][0].split("=")[0].strip(), "size")
+                self.assertFalse(gpt_check.check_genimage(self.out, family=fam, release=RELEASE, device=DEVICE).ok)
+
+    def test_a_bundle_that_does_not_fit(self) -> None:
+        for change in ({"bundle.start": str(812 * 2048)}, {"bundle.copy": str(191 * MIB)}, {"bundle.id": "x"}):
+            with self.subTest(change=change), redirect_stderr(io.StringIO()):
+                self.assertNotEqual(0, card_image.main(
+                    ["cfg", BOARDS["rk3566"], "--family", "rk3566", "--release", RELEASE, "--device", DEVICE,
+                     "--bundle", self.bundle_conf(**change), "-o", self.out]))
+                self.assertFalse(os.path.exists(self.out))
+
     def test_cli_writes_a_checked_cfg(self) -> None:
         rc = card_image.main(["cfg", BOARDS["rk3566"], "--family", "rk3566", "--release",
                               RELEASE, "--device", DEVICE, "-o", self.out])

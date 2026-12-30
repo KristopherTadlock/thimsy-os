@@ -245,7 +245,8 @@ What runs beside Nano's way to its menu, so that neither the cores nor the card 
   before. `/run/thimsy/boot/readahead.txt` says what was read, and `boot_times.py` when. It ends at the menu, after 30 s, or at
   the first read error. It asks for up to 1 MiB at a time.
 - **The list by a recording (BOOT-1S).** `board/<family>/readahead.rec`, where a family has one, is the pages one
-  start really used, in the order of use; the list then has those pages only. To make it: a development card,
+  start really used, in the order of use; the list then has those pages only. To make it: a development card with
+  its programs in the system (a layout `*-test1g`: the tool is in Python, which leaves the others' system),
   `thimsy-record-start`, a restart, and once the menu shows `thimsy-record-start print > readahead.rec` (it is in
   `/storage/.bootlog/<n>/boot/start-pages.txt` too). A recording fits an image file by file: a file that has changed since
   is listed as without a recording, and a recording of which less than half fits is refused as a whole. The build's
@@ -796,7 +797,7 @@ At a shutdown `rcK` runs `D20sound stop` only and ends the rest with every other
 | `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up); not a second one while the one it started runs. `sync`: one exchange in the foreground, `ntpd -n -q`, at most `THIMSY_NTP_SYNC_S` (20) seconds; exit 0 when the clock was set, 1 when no server answered (the session's `sync-time`, which then writes the RTC). The session's Clock module runs `start` and `stop` when the switch changes | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
-| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json`, then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
+| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json` (with programs on the games drive also for `ready` or `none` in `programs.json`), then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. In a system whose programs are on the games drive the seed is PortMaster's own file's, so it runs through `/usr/libexec/thimsy/program run portmaster --`; when PortMaster is not on the card there is no game, and the next boot asks again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
 | `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
 
 ## SSH (decision OA-3)
@@ -933,7 +934,10 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    thimsy-session mounts it at; read through the partition's own node, which
    `mkfs.exfat` wrote through, since the disk's node has a cache of its own).
    The entry is still Linux reserved, so nothing else mounts or scans it
-   meanwhile. A failed mount or copy is logged and the steps go on;
+   meanwhile. A failed mount or copy is logged and the steps go on. In a
+   system whose programs are files on the games drive (`programs.json`;
+   `linux/docs/programs.md` 2 and 5) this step copies the bundle instead,
+   below;
 3. `sfdisk --part-type <disk> 6 EBD0A0A2-B9E5-4433-87C0-68B6B72699C7` (basic
    data) and `sync`. Then, when the pack-in games were all copied and Nano
    has no box art index or an empty one, Nano's index
@@ -970,6 +974,23 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    reserved** if it is still basic data and named `info`. Its FAT stays as
    it is under the new type. From then on `games` is the card's one entry
    vold mounts, so Android shows one volume, not two.
+
+**The bundle (CU-PROGRAMS).** The programs and the pack-in games come in the
+written image as one tar archive, behind the image's own partitions in the
+space entry 6 gets, and `/usr/share/thimsy/card-layout` says where
+(`bundle.start` and `.copy`, `.size`, `.id`). After `mkfs.exfat`, which leaves
+it as it is, `seed_bundle` compares the archive's `id=` line with the
+system's, makes sure that the copies end before the archive begins (the kernel
+fills a new exFAT from the front), and unpacks it at the lowest priority
+through `tar`, in pieces of 8 MiB, with a line `10 %` to `90 %` in the setup
+log. Then it unmounts and mounts the drive again and compares every program
+with `/usr/share/thimsy/programs.sha256`. A copy that is not whole is made once
+more on a new exFAT; what is wrong after that is deleted, and the drive
+is used without it (Settings > Programs can get it back). An archive that is
+not there, is another system's or would be reached: a warning, and a drive
+without programs. Until the retype the archive is only read, so after a power cut
+the next start does the whole step again. `rcD` waits for this step, some
+minutes; the session waits 300 s for `rcD` and then goes on without it.
 
 **Telling the kernel (CU-FIRST-BOOT-5, -6).** The kernel re-reads a whole
 table (BLKRRPART: sfdisk after each write, BusyBox's `partprobe`) only while
@@ -1017,7 +1038,9 @@ and rcK waits up to 10 s for the lock before it signals everyone, so a
 shutdown never cuts the write (review finding device-safety-1). The pack-in
 copy runs under the lock too and can take longer than 10 s; a shutdown that
 cuts it leaves entry 6 Linux reserved, so the next boot formats and copies
-again.
+again. The bundle's copy takes minutes, so `D60firstboot stop` (from `rcD
+stop`) ends it: it makes `/run/thimsy/boot/firstboot.stop`, which the copy
+looks for before each piece and each check, and entry 6 stays reserved.
 
 ### The GPT GUIDs (OA-9)
 
@@ -1047,16 +1070,19 @@ installer.
 
 ### Re-adoption (review finding device-safety-2)
 
-An entry 6 that is `missing` is also what a card looks like when an image is
-written again over a used Thimsy card (a repair, or a release that asks for it). The written image ends 1 MiB after `info` (genimage.cfg's
-`size = 809M` on RK3566, `746M` on QEMU; its backup GPT is its last 33
-sectors) and games starts
-1 MiB after that, so a re-write leaves the old library's exFAT whole, boot
-region (sectors 0 to 23: main and backup boot regions) and all. The
-re-written image brings back `info` as basic data and the image's pinned
+An entry 6 that is `missing` is also what a card looks like when the PC
+installer has written a used Thimsy card again and kept its library (a repair, or a release that asks for it). The image's partitions end 1 MiB after `info` (genimage.cfg's
+`size = 809M` on RK3566, `746M` on QEMU) and games starts
+1 MiB after that. An image without programs ends there as well, its backup GPT in its last 33
+sectors, so it leaves the old library's exFAT whole, boot
+region (sectors 0 to 23: main and backup boot regions) and all. An image with
+programs behind its partitions (`programs.md` 2) has text over those sectors:
+the installer leaves it and the programs out on a card with a library; any
+other program that writes the image **erases the library** (CU-PROGRAMS-7), and
+D60 then makes a new drive. The re-written image brings back `info` as basic data and the image's pinned
 GUIDs, so steps R and 4 run again too.
 `tools/gpt_check.py` holds both sides: a written image must end exactly
-1 MiB after its last entry, and a booted card's games entry may not start
+1 MiB after its last entry, or after the programs (`--bundle`), and a booted card's games entry may not start
 before 2 MiB after it.
 
 Before step 1, D60 reads the boot sector at the computed start (`dd`, `od`).

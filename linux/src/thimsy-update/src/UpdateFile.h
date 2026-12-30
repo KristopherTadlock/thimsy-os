@@ -10,10 +10,13 @@
 // Its members, in this order:
 //
 //   manifest     key=value lines (below), UTF-8, '#' comments
+//   programs.json   the new system's list of its programs on the games drive, as it is in that system; not
+//                there when it has none (docs/programs.md)
 //   root.map     what the new system is made of (BlockMap.h)
 //   boot.img     the boot half: the start system and the kernel (tools/fit.py). A step whose boot half
 //                did not change leaves it out: the running one is copied
 //   root.blocks  the update's own blocks of the system, 4 KiB each
+//   programs/<folder>/<file>   the programs' files: all of them, or in a step those the old release did not have
 //
 // The manifest:
 //
@@ -21,8 +24,9 @@
 //   kind=step | whole
 //   layout=<name>               the card layout it is for (/usr/share/thimsy/card-layout)
 //   device=, family=, version=  as ro.thimsy.*; release= and commit= optional
-//   needs=<words>               what the updater must know to install it. None is known yet, so any
-//                               word is refused; "programs" is kept for the programs' own files
+//   needs=<words>               what the updater must know to install it; "programs" is the one word known
+//                               here, any other is refused
+//   programs.size=, programs.sha256=    of programs.json
 //   loader=<number>             the lowest U-Boot (thimsy.loader=N) it runs with; optional
 //   signature=none              the slot the security audit fills; any other value is refused
 //   from.version=, from.root.size=, from.root.sha256=     a step's: the system it starts from
@@ -63,6 +67,8 @@ struct Manifest {
     uint64_t fromSize = 0;
     uint64_t rootSize = 0, bootSize = 0;
     std::string rootSha, mapSha, blocksSha, bootSha;
+    uint64_t programsSize = 0;   // 0: the new system has no list of programs
+    std::string programsSha;
 };
 
 // The manifest's text into *out. False with *err, whose first word is the reason (docs/update.md,
@@ -77,6 +83,9 @@ struct UpdateFile {
     uint64_t blocksOffset = 0, blocksBytes = 0;
     bool hasBoot = false;
     uint64_t bootOffset = 0;
+    std::string programList;            // programs.json, "" when there is none
+    std::vector<TarMember> programs;    // named as below Linux/opt, <folder>/<file>
+    const TarMember* program(const std::string& path, uint64_t size) const;   // nullptr: not in this file
 };
 
 // Opens the file and checks its shape: the member list, the manifest, the block map and every size.

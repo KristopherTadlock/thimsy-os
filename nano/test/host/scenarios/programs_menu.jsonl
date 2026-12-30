@@ -1,0 +1,35 @@
+# Settings > Programs (CU-PROGRAMS), on the host's fake Programs (nano/platform/host/Programs.cpp): PPSSPP is
+# there and is removed, after its question; Get All Back then brings it and ScummVM. The row is there only with
+# the scripted key. The path is the home (the Game column) to Settings > Programs, two rows below User Guide.
+{"boot": {"props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "sys.thimsy.host.programs": "1"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 2000}
+{"press": "DPAD_LEFT", "note": "from the Game column to Settings: Video, Music, Photo, Settings"}
+{"wait_ms": 400}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 400}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 400}
+{"press": "DPAD_LEFT"}
+{"wait_ms": 400}
+{"press": "DPAD_DOWN", "note": "System Update"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Programs"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 1000, "note": "PPSSPP, ScummVM, Get All Back"}
+{"press": "A", "note": "PPSSPP: the question"}
+{"wait_ms": 1000}
+{"press": "DPAD_DOWN", "note": "from Cancel to Remove"}
+{"wait_ms": 300}
+{"press": "A"}
+{"expect_prop": {"key": "sys.thimsy.host.programs_asked", "equals": "remove:ppsspp"}}
+{"wait_ms": 1000}
+{"press": "DPAD_DOWN", "note": "ScummVM"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Get All Back"}
+{"wait_ms": 300}
+{"press": "A"}
+{"expect_prop": {"key": "sys.thimsy.host.programs_asked", "equals": "get:*"}}
+{"wait_ms": 500}
+{"quit": true}

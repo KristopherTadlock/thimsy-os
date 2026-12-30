@@ -81,6 +81,10 @@ constexpr const char* kSuffix = ".update.tar";
 // drive), no "." or ".." component, ending in kSuffix.
 bool acceptablePath(const std::string& path);
 
+// The first line of a file in Nano's own folder that names an update file (kPreparedSource, and the
+// Programs module's), "" when it cannot be read; *why says so for the log.
+std::string sourceNamedIn(Context& ctx, const char* file, std::string* why);
+
 // "thimsy.slot=next" is a word of the kernel command line.
 bool trialBoot(const std::string& cmdline);
 

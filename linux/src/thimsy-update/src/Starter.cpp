@@ -115,7 +115,7 @@ class Starter {
     void openFiles() {
         Folder folder;
         std::string err;
-        if (o_.games.empty() || !folder.open(o_.games, false, &err)) {
+        if (o_.games.empty() || !folder.open(o_.games, kUpdateFolder, false, &err)) {
             log("no update folder: " + (o_.games.empty() ? std::string("no games drive") : err));
             return;
         }

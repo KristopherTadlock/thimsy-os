@@ -21,6 +21,7 @@
 #include "Folder.h"
 #include "Hash.h"
 #include "Power.h"
+#include "Programs.h"
 #include "Text.h"
 
 namespace thimsy {
@@ -181,10 +182,36 @@ bool startSystemsTurn(const Record& r, const Gpt& g) {
     return r.step == Step::Writing || r.step == Step::Restoring || (r.step == Step::Trial && hasBootNext(g));
 }
 
-// Clears what an update leaves: the record, boot_next, two tables that differ, and the drive's files. The
-// record says that there may be files until they are deleted, as the games drive is often not mounted yet
-// when the menu shows. Outcome::filesLeft then says so too.
-Outcome tidy(const Options& o, OpenCard* c, const RecordPair& have) {
+// The running system's list of its programs. False when it has none, or none that can be read: nothing is
+// deleted then.
+bool runningPrograms(const Options& o, ProgramList* out) {
+    Disk f;
+    std::string err;
+    if (!f.open(o.root + kProgramList, false, nullptr)) return false;
+    std::string text((size_t)std::min<uint64_t>(f.size(), kMaxProgramList), '\0');
+    if (f.read(0, &text[0], text.size(), &err) && parseProgramList(text, out, &err)) return true;
+    say(o, err);
+    return false;
+}
+
+// The folders of Linux/opt that an update wrote down (Folder.h): with them the files of a program that only
+// one of the two systems knows are found as well.
+std::set<std::string> foldersOf(const Folder& folder) {
+    std::set<std::string> out;
+    const std::unique_ptr<Disk> f = folder.read(kFoldersName, nullptr);
+    if (!f || f->size() == 0 || f->size() > 65536) return out;
+    std::string text((size_t)f->size(), '\0'), line;
+    if (!f->read(0, &text[0], text.size(), nullptr)) return out;
+    std::istringstream in(text);
+    while (std::getline(in, line)) out.insert(line);
+    return out;
+}
+
+// Clears what an update leaves: the record, boot_next, two tables that differ, and the drive's files, among
+// them the programs that neither the running system nor `next` names. The record says that there may be files
+// until they are deleted, as the games drive is often not mounted yet when the menu shows.
+// Outcome::filesLeft then says so too.
+Outcome tidy(const Options& o, OpenCard* c, const RecordPair& have, const ProgramList* next = nullptr) {
     std::string err;
     const std::vector<uint8_t> blank = Record().encode();
     const bool update = have.value.encode() != blank;
@@ -206,9 +233,17 @@ Outcome tidy(const Options& o, OpenCard* c, const RecordPair& have) {
         return out;
     }
     Folder folder;
-    if (folder.open(games, false, nullptr)) {
+    folder.open(games, kUpdateFolder, false, nullptr);
+    ProgramList running;
+    if (runningPrograms(o, &running)) {
+        std::vector<const ProgramList*> inUse = {&running};
+        if (next) inUse.push_back(next);
+        cleanPrograms(games, inUse, foldersOf(folder));
+    }
+    if (folder.isOpen()) {
         folder.remove(kBackupName);
         folder.remove(kNewName);
+        folder.remove(kFoldersName);
         if (update && !folder.sync(&err)) return failed("io", err);
     }
     if (update && !writeRecords(c->disk, Record(), &err)) return failed("io", err);
@@ -252,6 +287,26 @@ bool chainTo(const std::string& runningSha, const Options& o, std::unique_ptr<Up
     return true;
 }
 
+// A program's file to copy, and where it is.
+struct ProgramCopy {
+    const Program* program;
+    const Disk* from;
+    uint64_t at;
+};
+
+// Whether the new system's program is to be put on the drive: not when it is there, and not when the user
+// removed it, which is when the running system knows it and its file is not there.
+bool wantsProgram(const std::string& games, const ProgramList& running, const Program& p) {
+    if (programThere(games, p)) return false;
+    const Program* old = running.find(p.id);
+    uint64_t size = 0;
+    return !old || programSize(games, *old, &size);
+}
+
+std::string megabytes(uint64_t n) { return std::to_string((n + 999999) / 1000000); }
+
+std::string firstWord(const std::string& err) { return err.substr(0, err.find(':')); }
+
 }  // namespace
 
 bool bootedTrial(const std::string& cmdline) { return wordOf(cmdline, "thimsy.slot") == "next"; }
@@ -286,13 +341,25 @@ Outcome check(const Options& o, const std::string& file, bool hashImages, Update
         if (u.hasBoot && (!hashRange(*u.file, u.bootOffset, m.bootSize, &sha, nullptr, &err) || sha != m.bootSha)) {
             return failed("damaged", "boot.img does not match its SHA-256", m.version);
         }
+        ProgramList list;
+        if (!u.programList.empty() && !parseProgramList(u.programList, &list, &err)) return failed("format", err, m.version);
+        for (const Program& p : list.programs) {
+            const TarMember* t = u.program(p.path(), p.size);
+            if (!t && !m.whole) continue;
+            if (!t || !hashRange(*u.file, t->offset, t->size, &sha, nullptr, &err) || sha != p.sha) {
+                return failed("damaged", p.path() + " is not what the list names", m.version);
+            }
+        }
     }
     const std::string version = m.version;
     if (out) *out = std::move(u);
     return done("", "the file is for this unit", version);
 }
 
-Outcome apply(const Options& o, const std::string& file) {
+namespace {
+
+// apply. *copying is set while there are new programs on the drive that no system waits for yet.
+Outcome prepare(const Options& o, const std::string& file, bool* copying) {
     report(o, "checking", 0);
     std::unique_ptr<UpdateFile> last(new UpdateFile);
     const Outcome c = check(o, file, false, last.get());
@@ -304,6 +371,9 @@ Outcome apply(const Options& o, const std::string& file) {
     if (!oc.ok) return failed(oc.reason, oc.detail, v);
     const Shape& s = card.shape;
     if (!runningRootIs(o, s)) return failed("layout", "the running system is not the card's system entry", v);
+    ProgramList running, next;
+    const bool split = runningPrograms(o, &running), nextSplit = !last->programList.empty();
+    if (nextSplit && !parseProgramList(last->programList, &next, &err)) return failed("format", err, v);
     if (last->m.rootSize > s.rootBytes() || last->m.bootSize > s.halfBytes()) return failed("layout", "the update is larger than the card's entries", v);
 
     // An update that is still open, by the card's own word: this start may well not be its trial.
@@ -342,6 +412,12 @@ Outcome apply(const Options& o, const std::string& file) {
     };
     // What the files say of themselves before anything is made: the bar's length needs it.
     total = 3 * oldSize + 2 * last->m.rootSize + 2 * last->m.bootSize;
+    std::vector<ProgramCopy> copies;
+    for (const Program& p : next.programs) {
+        if (!wantsProgram(games, running, p)) continue;
+        copies.push_back(ProgramCopy{&p, nullptr, 0});
+        total += 2 * p.size;
+    }
     std::string oldSha;
     if (!hashRange(disk, rootAt, oldSize, &oldSha, step("checking"), &err)) return failed("io", err, v);
     const std::string newest = last->m.fromVersion;
@@ -360,6 +436,21 @@ Outcome apply(const Options& o, const std::string& file) {
             return failed("damaged", u.path + ": the blocks do not match their SHA-256", v);
         }
     }
+
+    // Each program from the newest file that has it. One that none has is left out: the player can get it back.
+    for (ProgramCopy& c : copies) {
+        for (const auto& u : chain) {
+            const TarMember* t = u->program(c.program->path(), c.program->size);
+            if (!t) continue;
+            c.from = u->file.get();
+            c.at = t->offset;
+        }
+        if (!c.from) {
+            say(o, "the update has no " + c.program->path() + ": it is left out");
+            total -= 2 * c.program->size;
+        }
+    }
+    copies.erase(std::remove_if(copies.begin(), copies.end(), [](const ProgramCopy& c) { return !c.from; }), copies.end());
 
     // The boot half: the newest file that has one, else the running one, which then must be the one meant.
     const UpdateFile* boot = nullptr;
@@ -396,17 +487,18 @@ Outcome apply(const Options& o, const std::string& file) {
 
     // From here on the card is written. What an earlier update left goes first, so a power cut leaves a
     // card that starts its system, with nothing waiting.
-    const Outcome t = tidy(o, &card, records);
+    const Outcome t = tidy(o, &card, records, nextSplit ? &next : nullptr);
     if (!t.ok) return failed(t.reason, t.detail, v);
     Folder folder;
-    uint64_t room = 0;
-    if (!folder.open(games, true, &err) || !folder.freeBytes(&room)) return failed("nodrive", err, v);
-    const uint64_t need = newSize + (backup ? oldSize : 0) + kDriveSpare;
+    uint64_t room = 0, cluster = 1;
+    if (!folder.open(games, kUpdateFolder, true, &err) || !folder.freeBytes(&room, &cluster)) return failed("nodrive", err, v);
+    uint64_t least = newSize + kDriveSpare;
+    for (const ProgramCopy& c : copies) least += (c.program->size + cluster - 1) / cluster * cluster;
+    const uint64_t need = least + (backup ? oldSize : 0);
     if (room < need) {
-        const auto mb = [](uint64_t n) { return std::to_string((n + 999999) / 1000000); };
         // Room for the update alone: the user may do without the way back.
-        if (whole && backup && room >= newSize + kDriveSpare) return failed("nobackup", "room for the update and not for the old system", v);
-        return failed("space:" + mb(need) + ":" + mb(need - room), "the games drive is too full", v);
+        if (whole && backup && room >= least) return failed("nobackup", "room for the update and not for the old system", v);
+        return failed("space:" + megabytes(need) + ":" + megabytes(need - room), "the games drive is too full", v);
     }
 
     // With the files begun and no more, a later settle has to delete them.
@@ -478,19 +570,35 @@ Outcome apply(const Options& o, const std::string& file) {
     }
     if (all.hex() != to.rootSha) return failed("damaged", "the new system is not the manifest's", v);
 
+    // The programs, beside the running system's. Where the two systems have them is written down first.
+    if (split || nextSplit) {
+        std::set<std::string> folders = running.folders();
+        const std::set<std::string> more = next.folders();
+        folders.insert(more.begin(), more.end());
+        std::string text;
+        for (const std::string& f : folders) text += f + "\n";
+        const std::unique_ptr<Disk> f = folder.make(kFoldersName, &err);
+        if (!f || !f->write(0, text.data(), text.size(), &err) || !f->flush(&err) || !folder.sync(&err)) return failed("io", err, v);
+        *copying = true;
+        for (const ProgramCopy& c : copies) {
+            if (!copyProgram(games, *c.program, *c.from, c.at, step("writing"), step("verifying"), &err)) return failed(firstWord(err), err, v);
+        }
+        if (!folder.sync(&err)) return failed("io", err, v);
+    }
+
     // The boot half that is not in use, and its name in the table as it is after these minutes.
     if (!copyToCard(card.disk, s.otherHalf * s.sectorSize, bootFrom, bootAt, to.bootSize, to.bootSha, step("verifying"), &err)) {
         return failed("readback", err, v);
     }
     if (firstStartAtWork(o)) return failed("busy", "the card's first start is still being finished", v);
     if (!rereadTable(card.disk, &card.gpt, &err)) return failed("layout", err, v);
-    GptEntry next;
-    next.type = card.gpt.entry(kBootEntry).type;
-    next.unique = randomGuid();
-    next.firstLba = s.otherHalf;
-    next.lastLba = s.otherHalf + s.halfSectors - 1;
-    next.name = kBootNextName;
-    card.gpt.entry(kBootNextEntry) = next;
+    GptEntry bootNext;
+    bootNext.type = card.gpt.entry(kBootEntry).type;
+    bootNext.unique = randomGuid();
+    bootNext.firstLba = s.otherHalf;
+    bootNext.lastLba = s.otherHalf + s.halfSectors - 1;
+    bootNext.name = kBootNextName;
+    card.gpt.entry(kBootNextEntry) = bootNext;
     if (!card.gpt.save(card.disk, &err)) return failed("io", err, v);
 
     r.enter(Step::Ready);
@@ -510,10 +618,89 @@ Outcome apply(const Options& o, const std::string& file) {
     r.version = v;
     r.language = o.language;
     r.bootId = bootId(o);
+    *copying = false;   // a record that is written half may be the one the next start reads
     if (!writeRecords(card.disk, r, &err)) return failed("io", err, v);
     say(o, "update " + v + " is prepared: the next start installs it");
     report(o, "ready", 100);
     return done("ready", "prepared and read back", v);
+}
+
+}  // namespace
+
+Outcome apply(const Options& o, const std::string& file) {
+    bool copying = false;
+    const Outcome out = prepare(o, file, &copying);
+    ProgramList running;
+    // They take up the drive until the next start's settle otherwise.
+    if (copying && !out.ok && runningPrograms(o, &running)) {
+        const std::string games = gamesFolder(o);
+        Folder folder;
+        if (folder.open(games, kUpdateFolder, false, nullptr)) cleanPrograms(games, {&running}, foldersOf(folder));
+    }
+    return out;
+}
+
+Outcome getPrograms(const Options& o, const std::string& file, const std::string& group) {
+    report(o, "copying", 0);
+    std::string path, err;
+    Disk disk;
+    if (!diskPath(o, &path).ok || !disk.open(path, false, &err)) return failed("nodrive", "no boot card: " + err);
+    if (!disk.lock()) return failed("busy", "another thimsy-update has the card");
+    if (firstStartAtWork(o)) return failed("busy", "the card's first start is still being finished");
+    ProgramList running;
+    if (!runningPrograms(o, &running)) return failed("version", "this system has its programs in itself");
+    UpdateFile u;
+    if (!openUpdateFile(file, &u, &err)) {
+        const std::string why = firstWord(err);
+        // An update for the layout before this one has no programs; the rest is no update file this one can read.
+        return failed(why == "nofile" || why == "damaged" ? why : why == "layout" ? "version" : "format", err);
+    }
+    if (u.m.device != o.device) return failed("device", "the file is for " + u.m.device, u.m.version);
+    const std::string games = gamesFolder(o);
+    if (games.empty()) return failed("nodrive", "the card's games drive is not there to write to");
+
+    std::vector<ProgramCopy> copies;
+    size_t absent = 0;   // missing on the card and not in the file
+    uint64_t total = 0;
+    for (const Program& p : running.programs) {
+        if ((group != "*" && p.group != group) || programWhole(games, p)) continue;
+        if (const TarMember* t = u.program(p.path(), p.size)) {
+            copies.push_back(ProgramCopy{&p, u.file.get(), t->offset});
+            total += 2 * p.size;
+        } else {
+            absent++;
+            say(o, "the file has no " + p.path());
+        }
+    }
+    if (absent && copies.empty()) return failed("version", "the file has none of the programs that are missing", u.m.version);
+    Folder opt;
+    uint64_t room = 0, cluster = 1, need = kDriveSpare;
+    if (!opt.open(games, kProgramsFolder, true, &err) || !opt.freeBytes(&room, &cluster)) return failed("nodrive", err);
+    for (const ProgramCopy& c : copies) need += (c.program->size + cluster - 1) / cluster * cluster;
+    if (!copies.empty() && room < need) {
+        return failed("space:" + megabytes(need) + ":" + megabytes(need - room), "the games drive is too full");
+    }
+    uint64_t moved = 0;
+    int lastPct = 0;
+    const Moved step = [&](uint64_t n) {
+        moved += n;
+        const int pct = (int)std::min<uint64_t>(99, moved * 100 / total);
+        if (pct != lastPct) report(o, "copying", lastPct = pct);
+    };
+    for (const ProgramCopy& c : copies) {
+        if (!copyProgram(games, *c.program, *c.from, c.at, step, step, &err)) {
+            return failed(firstWord(err) == "damaged" ? "damaged" : "io", err);
+        }
+    }
+    if (!copies.empty() && !opt.sync(&err)) return failed("io", err);
+    // Other versions' files of these programs go, unless they are those of an update that is not over.
+    RecordPair records;
+    if (readRecords(disk, &records, nullptr) && records.value.step == Step::Idle) cleanPrograms(games, {&running}, {});
+    if (absent) {
+        return failed("version", std::to_string(copies.size()) + " copied, the file has not the other " + std::to_string(absent),
+                      u.m.version);
+    }
+    return done("done", std::to_string(copies.size()) + " copied");
 }
 
 Outcome commit(const Options& o) {

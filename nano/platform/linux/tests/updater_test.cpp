@@ -329,10 +329,13 @@ TEST_F(UpdaterLinuxTest, AFileForAnotherCardLayoutIsNamedAsSuch) {
               prepare(file("u.update.tar", archive("manifest", kManifest)), pkg, "anbernic-rg-arc-d", "rk3566", "", &why));
     EXPECT_EQ("layout", why) << "a card that does not name its layout";
     EXPECT_EQ("This card's layout cannot take updates. Write the card again with the installer.", reasonText(why));
-    // What this updater does not know (the programs' own files, later).
-    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+    // The programs as files of their own are known (CU-PROGRAMS); anything else a file needs is not.
+    EXPECT_EQ(nano::OtaUnpackResult::Ok,
               prepare(file("p.update.tar", archive("manifest", with("kind=whole", "kind=whole\nneeds=programs"))), pkg,
                       "anbernic-rg-arc-d", "rk3566", "rk3566-1", &why));
+    EXPECT_EQ(nano::OtaUnpackResult::Invalid,
+              prepare(file("q.update.tar", archive("manifest", with("kind=whole", "kind=whole\nneeds=programs later"))),
+                      pkg, "anbernic-rg-arc-d", "rk3566", "rk3566-1", &why));
     EXPECT_EQ("signature", why);
 }
 
