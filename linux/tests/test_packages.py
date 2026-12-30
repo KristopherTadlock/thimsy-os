@@ -2950,7 +2950,7 @@ class HakuxPackage(unittest.TestCase):
     def test_recipe(self):
         pkg = LINUX / "package/hakux"
         mk = (pkg / "hakux.mk").read_text(encoding="utf-8")
-        self.assertRegex(mk, r"(?m)^HAKUX_VERSION = [0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertRegex(mk, r"(?m)^HAKUX_VERSION = [0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$")
         self.assertIn("HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/", mk)
         self.assertIn("tools/elf_deps.py", mk)
         self.assertIn("ln -sfn ../lib/hakux/bin/hakux $(TARGET_DIR)/usr/bin/hakux", mk)
@@ -2988,7 +2988,7 @@ class HakuxPackage(unittest.TestCase):
         self.assertEqual(sorted(pinned), sorted(["hakux-%s-linux-aarch64.tar.gz" % version,
                                                  "hakux-%s-source.tar.gz" % version, jdk] + listed))
         self.assertIn("share/hakux/SOURCE.txt", listed)
-        # libslirp's licence text is ours to add (the 1.3.0 tarball lacks it), byte for byte upstream's.
+        # libslirp's licence text is ours to add (the 1.3.0-2 tarball lacks it), byte for byte upstream's.
         self.assertRegex(mk, r"(?m)^HAKUX_POST_EXTRACT_HOOKS \+= HAKUX_ADD_LIBSLIRP_LICENSE$")
         text = (LINUX / "package/hakux/libslirp.txt").read_bytes()
         self.assertEqual(hashlib.sha256(text).hexdigest(), pinned["share/hakux/licenses/libslirp.txt"])

@@ -9,7 +9,7 @@
 # here: Buildroot has no offline Gradle path, and the tarball is the fork's checked release. It is built for
 # this image: aarch64, armv8-a, against a glibc no newer than the image's; the install's ELF check below
 # refuses one that needs a newer GLIBC_ version or a library the image lacks.
-HAKUX_VERSION = 1.3.0
+HAKUX_VERSION = 1.3.0-2
 HAKUX_SOURCE = hakux-$(HAKUX_VERSION)-linux-aarch64.tar.gz
 HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/linux-v$(HAKUX_VERSION)
 # legal-info keeps the fork's source at the tagged commit, which SOURCE.txt names, and
@@ -62,7 +62,7 @@ HAKUX_LICENSE_FILES = \
 	share/hakux/licenses/xxhash.txt \
 	share/hakux/SOURCE.txt
 HAKUX_STRIP_COMPONENTS = 1
-# libslirp is linked into lib/hakux-game, and the 1.3.0 tarball has no licence text for it. libslirp.txt is
+# libslirp is linked into lib/hakux-game, and the 1.3.0-2 tarball has no licence text for it. libslirp.txt is
 # libslirp's own COPYRIGHT, the file Buildroot's package slirp (4.9.1) pins by the same hash. It goes once the
 # fork's release brings its own.
 define HAKUX_ADD_LIBSLIRP_LICENSE
