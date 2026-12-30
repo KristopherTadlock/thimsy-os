@@ -177,6 +177,10 @@ if grep -qE '^input_descriptor_label_show *= *"?false' "$ra_cfg" 2>/dev/null; th
   exit 1
 fi
 
+# What GammaOS's own console left in the pack: its play times and empty histories, a runtime cache of
+# another device, and an index of other core info than ours. RetroArch and Android make them again.
+rm -rf "$work/tree/$RA_DATA"/{cache,info/core_info.cache} "$work/tree/sdcard/RetroArch/playlists"/{logs,builtin}
+
 core_info="updated RetroArch core info"
 if shipped_copy info.zip "$work/info.tar"; then
   mkdir -p "$work/tree/$RA_DATA/info"

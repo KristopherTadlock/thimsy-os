@@ -121,10 +121,11 @@ def fetch_from_cache(cache: Cache, src: str, base: str) -> None:
         raise NanoTreeError("%s does not hold the base commit %s" % (src, base))
 
 
-def fetch_network(cache: Cache, cfg: Upstream, base: str, offline: bool = False) -> None:
+def fetch_network(cache: Cache, cfg: Upstream, base: str, offline: bool = False, own: str = "") -> None:
     """As fetch_nano.sh did: a blob-filtered, depth-1 fetch of BASE, then only the blobs of Nano's
     folder, the siblings and the test folders. Nothing is downloaded when the cache already has them;
-    OFFLINE (or NANO_TREE_OFFLINE=1) never downloads and only reports what is missing."""
+    OFFLINE (or NANO_TREE_OFFLINE=1) never downloads and only reports what is missing. Files the folder
+    OWN has (own-assets/) are taken from there."""
     init_cache(cache.path)
     g = cache.git
     # The cache is a partial clone only while fetching (the -c settings below). Left in its config,
@@ -143,6 +144,7 @@ def fetch_network(cache: Cache, cfg: Upstream, base: str, offline: bool = False)
             g(*(promisor + ["fetch", "-q", "--depth", "1", "--filter=blob:none", "--no-tags", "origin",
                             base]), network=True)
             _not_partial(cache)
+        _store_own(cache, cfg, base, own)
         _fetch_blobs(cache, cfg, base, offline, promisor)
     finally:
         _not_partial(cache)
@@ -151,6 +153,15 @@ def fetch_network(cache: Cache, cfg: Upstream, base: str, offline: bool = False)
 def _not_partial(cache: Cache) -> None:
     for key in ("remote.origin.promisor", "remote.origin.partialclonefilter", "extensions.partialclone"):
         cache.git_rc("config", "--unset-all", key)
+
+
+def _store_own(cache: Cache, cfg: Upstream, base: str, own: str) -> None:
+    """Puts OWN's files into the cache, those that are the base's to the byte and that it lacks."""
+    tree = {rel: e[1] for rel, e in cache.ls_tree("%s:%s" % (base, cfg.path)).items()
+            if own and os.path.isfile(os.path.join(own, *rel.split("/")))}
+    missing = set(cache.missing_objects(sorted(set(tree.values()))))
+    cache.hash_files([os.path.abspath(os.path.join(own, *rel.split("/")))
+                      for rel, sha in sorted(tree.items()) if sha in missing])
 
 
 def _fetch_blobs(cache: Cache, cfg: Upstream, base: str, offline: bool, promisor: list) -> None:
@@ -183,7 +194,8 @@ def cmd_fetch(args) -> int:
             raise NanoTreeError("%s already exists; pass --force to make it again" % cache.path)
         fetch_from_cache(cache, os.path.abspath(args.from_cache), base)
     else:
-        fetch_network(cache, cfg, base, offline=args.offline or os.environ.get("NANO_TREE_OFFLINE") == "1")
+        fetch_network(cache, cfg, base, offline=args.offline or os.environ.get("NANO_TREE_OFFLINE") == "1",
+                      own=os.path.join(layout.root, "tools", "nano-tree", "own-assets"))
     cache.git("update-ref", "refs/thimsy/base" if base == cfg.base else "refs/thimsy/new-base", base)
     tree = cache.ls_tree("%s:%s" % (base, cfg.path))
     missing = cache.missing_objects(sorted({e[1] for e in tree.values()}))

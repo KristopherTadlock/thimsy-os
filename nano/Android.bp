@@ -277,11 +277,9 @@ cc_binary {
         "joypad_uevent_fixup.sh",
         "nano_xmb_fonts",
         "nano_xmb_wave",
-        "nano_xmb_gradients",
         "nano_xmb_icons",
         "nano_xmb_normalmaps",
         "nano_xmb_glass",
-        "nano_xmb_textures",
         "nano_xmb_globe",
         "nano_xmb_icons_retroarch",
         "nano_xmb_icons_ui",
@@ -503,7 +501,7 @@ sh_binary {
 }
 
 // GammaOS Nano XMB assets. Ported from the PS3 XMB recreation: the captured
-// cloth-wave geometry, per-month gradient textures, normal-map / glass icon
+// cloth-wave geometry, normal-map / glass icon
 // material and Rodin fonts. Installed read-only to
 // /system/etc/nano_xmb/<sub_dir>/; the renderer also checks
 // /data/system/nano_xmb/ first so assets can be pushed during development
@@ -555,14 +553,8 @@ prebuilt_etc {
 }
 
 prebuilt_etc {
-    name: "nano_xmb_gradients",
-    srcs: ["ps3xmb/gradients/*.png"],
-    sub_dir: "nano_xmb/gradients",
-}
-
-prebuilt_etc {
     name: "nano_xmb_icons",
-    srcs: ["ps3xmb/icons/*.png"],
+    srcs: ["ps3xmb/icons/xmb_icon_0*.png"],   // not xmb_icon_psn.png, which nothing opens
     sub_dir: "nano_xmb/icons",
 }
 
@@ -574,14 +566,13 @@ prebuilt_etc {
 
 prebuilt_etc {
     name: "nano_xmb_glass",
-    srcs: ["ps3xmb/assets/*.png"],
+    // Not icon_fw_folder.png, which nothing opens.
+    srcs: [
+        "ps3xmb/assets/icon_amb.png",
+        "ps3xmb/assets/icon_fw_track.png",
+        "ps3xmb/assets/texenv.png",
+    ],
     sub_dir: "nano_xmb/assets",
-}
-
-prebuilt_etc {
-    name: "nano_xmb_textures",
-    srcs: ["ps3xmb/textures/*.png"],
-    sub_dir: "nano_xmb/textures",
 }
 
 // GammaEQ audio preview clip: a short 48kHz/16-bit/stereo PCM WAV looped by the

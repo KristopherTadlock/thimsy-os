@@ -41,11 +41,15 @@ FULGURIS_FILE=Fulguris_2.1.2.apk
 FULGURIS_PKG=net.slions.fulguris.full.fdroid
 LOW_MEM_KB=1300000
 # Daijisho's app and data, MiXplorer, and DraStic's app and data: 1.2's names, then 1.4.4's.
+# GammaOS's Aurora Store data too: one signed-in session and another phone's identity, the same on every console.
+# Aurora Store starts as its makers ship it and asks how to sign in (Anonymous needs no account).
 REMOVED=(daijisho412.apk.xz daijisho.tar.xz daijisho daijisho.tar.zst MiXplorer_v6.64.3-API29_B23090720.apk
          drastic_r2.6.0.4a.apk drastic.tar.gz drastic.tar.zst drastic-nano)
-# drastic-nano and DraStic's library, in a 1.4.4 image built without the source patch.
+[[ ! -f "$ETC/gammaos/apps.list" ]] || REMOVED+=(aurorastore.tar.zst)
+# drastic-nano and DraStic's library, in a 1.4.4 image built without the source patch; and two of
+# GammaOS's helper programs that nothing in the image runs.
 REMOVED_SYSTEM=(bin/drastic-nano etc/init/drastic-nano.rc lib64/libdrastic_arm64.so lib64/libdrastic_cpu.so
-                app/DrasticSf)
+                app/DrasticSf bin/dtc bin/inotifywait)
 
 mkdir -p "$CACHE"
 sudo cat "$SETUP" >"$CACHE/setup.sh"
@@ -69,8 +73,11 @@ for entry in "${APKS[@]}"; do
   write_through "$CACHE/$file" "$ETC/$file"
   if is_nano_base "$SYSTEM"; then
     case "$file" in
+      AuroraStore_*)
+        apps_list "$SYSTEM" source "/system/etc/$old" "/system/etc/$file"
+        apps_list "$SYSTEM" hook com.aurora.store "" ;;
       Brave_*) apps_list "$SYSTEM" replace org.mozilla.firefox_beta Brave com.brave.browser "/system/etc/$file" ;;
-      *) apps_list "$SYSTEM" source "/system/etc/$old" "/system/etc/$file" ;;
+      *) echo "$file has no line in apps.list" >&2; exit 1 ;;
     esac
   else
     sed -i "s#/system/etc/$old#/system/etc/$file#g" "$CACHE/setup.sh"

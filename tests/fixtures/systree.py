@@ -50,6 +50,7 @@ SETUP_NANO = util.slurp(os.path.join(util.TESTS, "fixtures", "setup_nano.sh"), t
 APPS_LIST = """# display name | package | source | condition | post-install hook
 RetroArch|com.retroarch.aarch64|/system/etc/RetroArch_aarch64.apk||post_retroarch
 PPSSPP|org.ppsspp.ppsspp|/system/etc/ppsspp_1.20.3.apk||post_ppsspp
+Flycast|com.flycast.emulator|/system/etc/flycast-release.apk||post_flycast
 Dolphin GameCube and Wii emulator|org.dolphinemu.dolphinemu|/system/etc/dolphin-master-2609-197.apk||
 ARMSX2 PS2 emulator|com.armsx2|/system/etc/ARMSX2-2.9.2.apk||
 """
@@ -146,6 +147,10 @@ ro.product.system.model=RG Cube
               "data/data/org.ppsspp.ppsspp": None}
     payload(f"{system}/etc/ppsspp.tar.zst" if nano else f"{system}/etc/ppsspp.tar.xz", ppsspp)
     if nano:
+        flycast = "sdcard/Android/data/com.flycast.emulator"
+        payload(f"{system}/etc/flycast.tar.zst", {
+            flycast: None, f"{flycast}/files": None, f"{flycast}/files/emu.cfg": b"[config]\nSh4Clock = 100\n",
+            f"{flycast}/files/data/vulkan_pipeline.cache": b"someone's cache"})
         write(f"{system}/bin/setup.sh", setup or SETUP_NANO, 0o755)
         write(f"{system}/etc/gammaos/apps.list", APPS_LIST)
         os.makedirs(f"{system}/etc/nano_xmb/audio")

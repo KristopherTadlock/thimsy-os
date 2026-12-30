@@ -31,6 +31,10 @@ Made on 2026-11-12, after the audit; the tables below still show the state they 
   Barlow Semi Condensed Bold 1.422 (both OFL, with their OFL.txt), and `quake.webp` is removed
   (`mods/50-nano.sh`). Nano's `akrobat-regular.ttf` and `akrobat-semibold.ttf` get Barlow Semi
   Condensed Medium and SemiBold under the same names, because Nano loads those paths.
+- Files nothing opens are out of both images (2026-12-29): `gradients/`, `textures/noise.png`,
+  `assets/icon_fw_folder.png`, `icons/xmb_icon_psn.png`, `wave/wave_boot.bin`, the bold and light Rodin
+  fonts, `nds/dsvec.ttf` and the old boot intros' pictures and sounds. `nano/Android.bp` installs none
+  of them; `UNUSED` in `linux/tools/assets_allowlist.py` keeps them out of the Linux image.
 - Font Awesome 4.7.0 (OFL 1.1, per its README at `v4.7.0`) and Exo 2 (OFL 1.1, per Google
   Fonts' `ofl/exo2`) are confirmed upstream.
 - The boot animation is the Thimsy logo (`mods/58-bootanimation.sh`,

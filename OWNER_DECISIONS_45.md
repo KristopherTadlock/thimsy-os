@@ -2433,3 +2433,49 @@ Three reviewers over everything since test 57 (`9b9f5ade..5f80249f`): the Blueto
 - review58-7 (low): deleting Co-Star's player 1 copy, which no game names, took both Super Mario Galaxy game files for good; a game now counts only the copies it names.
 - Left as they are (low): with `persist.gammaos.nano.overlay_home=0` (not the default), picking Flycast again in the seconds its clean close takes can lose that launch; Flycast's idle check is its CPU time, so a save waiting on a slow card might be cut short after 1.5 s (not seen).
 - The ScreenScraper developer credentials (owner 2026-12-23): the owner's account, checked against ScreenScraper's API, is built into this machine's builds through the gitignored `NanoScraperDevCreds.gen.h` (`gen_ss_creds.py`, obfuscated); nothing is in git or the patch. Scraping with ScreenScraper works without a setting. Anyone with the image can recover them, so the image must not be published.
+
+## lineage: from GammaOS's tree to LineageOS (owner 2026-12-29)
+Owner: "The idea is to break our dependency on gamma os but still retain all of the features. Another way to put it is to move our fork of gamma os onto the the newest version of lineage OS and then be downstream of lineage os." The design is `docs/lineage-base.md`.
+
+### lineage-1: Flycast and PPSSPP start with our own settings
+- Found: GammaOS's `flycast.tar.zst` ran the Dreamcast's processor at 100 MHz, half its speed (`Sh4Clock = 100`; Flycast's default is 200), turned fog and shadows off and kept half a second of sound waiting (`aica.BufferSize = 22579`; the default is 2822). Its `ppsspp.tar.zst` gave every console the same network address, so two of them could not play together, and carried its maker's shader cache, last game and play time.
+- Chosen: `mods/26-emulator-settings.sh` replaces both archives with `mods/emulator-settings/` (its README says what each line is for); everything else is the emulator's default. Kept from GammaOS's: Vulkan, native resolution, leaving out frames when a game can't keep up, no on-screen buttons, one set of Dreamcast memory cards for all games.
+- Existing installs: Nano sets the clock to 200 once, only where the file still says 100 (`mods/hotkeys/flycast.json`). A 100 the user sets later stays from the second time on. Nothing else of theirs changes.
+- Also fixed: first-boot setup runs again after a switch between Nano and Android mode, and its hooks unpacked these archives over the user's settings, and over Flycast's folder after a move to the card. They unpack now only for an app without settings.
+- To check on a device: a fresh install, Soul Calibur at full speed with fog and shadows on, PPSSPP's controls and sound, one game each.
+- Open: Linux's Flycast uses its default, a set of memory cards per game (`PerGameVmu`), so on a shared card it does not see Android's.
+- To change: the files in `mods/emulator-settings/`.
+
+### lineage-2: Aurora Store starts as its makers ship it
+- Found: GammaOS's `aurorastore.tar.zst` put the same signed-in anonymous session on every console, long expired, and made Aurora Store say it runs on another maker's phone.
+- Chosen: the archive and its setup hook are gone (`mods/15-update-apps.sh`, 1.4.4 base). The first start asks for its permissions and how to sign in; Anonymous needs no account. An install that has Aurora Store set up keeps it.
+- Consequence: Google Play now sees the console's own name, so it may list fewer apps as fitting. Aurora Store's Spoof manager sets another device. If the check on a device shows apps missing, seed only that choice.
+- To check on a device: Aurora Store opens after a fresh install, signs in as Anonymous and installs one app.
+
+### lineage-3: files nothing opens are out of both images
+- The Android image leaves out 24 month backgrounds, `noise.png`, the music folder picture and the PlayStation logo of the XMB icons. The Linux image leaves out these too, and what Android no longer had: the old boot intros' pictures and sounds, the 5.5 MB boot wave, two Rodin fonts, Mirsany (`dsvec.ttf`) and two notes about the waves.
+- Nothing on screen changes. `linux/tests/test_packages.py` keeps the two images alike and fails if Nano's code names one of them.
+- To change: `nano/Android.bp`; `UNUSED` in `linux/tools/assets_allowlist.py`.
+
+### lineage-4: leftovers and helper programs of GammaOS's
+- The RetroArch pack no longer carries its maker's play times, empty histories, another device's runtime cache and an index of other core info (`mods/10-update-emulators.sh`). `dtc` and `inotifywait`, which nothing in the image runs, are out (`mods/15-update-apps.sh`). A user's own script that calls one of them would miss it.
+- Syncthing comes from its maker's 2.1.5 release (`mods/17-syncthing.sh`), the same file GammaOS's tree has. Android and Linux ship one version; a test compares them.
+- `xz` stays: GammaOS's updater needs it. The menu's Settings > System Update calls that updater, so it goes only when the owner says what the row should do.
+- To check on a device: RetroArch starts a game after a fresh install and lists it in its history; Syncthing syncs one folder.
+
+### lineage-5: the patch by topic, beside the stored series
+- What is here serves every LineageOS version (lineage-7).
+- Chosen: `tools/patch-topics/topics.txt` gives every change of the patch outside Nano one of 20 topics, and `patch_topics.py` writes a patch for each. The stored series stays as it is, so the image does not change and other branches still merge. A test fails when a new change has no topic, or when all topics together don't give the whole patch.
+- `tools/patch-topics/fit.py lineage-21.0` tries the patch on LineageOS's files, without a compile and without its whole source, and says which pieces no longer fit. It needs the network, so no test run depends on it.
+- To change: the topics become the stored form at the move; until then, one line in `topics.txt`.
+
+### lineage-6: other makers' free pictures are kept here
+- 1,063 files (9.4 MB) that Nano shows and that only passed through GammaOS's repository are in `tools/nano-tree/own-assets/`: RetroArch's, ES-DE's, Font Awesome's, Daijishou's, NASA's, Android's and a font. Its README says from which version; 1,036 were compared with their maker's files and are the same.
+- Chosen over fetching them from six places: two of those are downloads of 219 MB and 1.7 GB for a few MB of pictures. Neither image changes by a byte.
+- 341 files of the base still come from GammaOS's repository, half of their size one sound (`preview.wav`), whose licence does not allow passing it on alone.
+
+### lineage-7: LineageOS 21.0 first, then 23.2 (owner 2026-12-29)
+- Owner, asked which LineageOS to move to first: "21 first, then 23.2".
+- Why: 21.0 is the same Android as today's, still gets the monthly security fixes, and the public device support fits it. 24.0 refuses kernels below 5.10, and the RG Cube has 5.4. Evidence: `docs/lineage-base.md` section 1.
+- Consequence: `lineage-21.0` is the branch to fetch, pin and try the patch on. 23.2 is a move of its own after 21.0 runs on a console.
+- Not decided with it: the trial on a console, the source download and the first compile. Each needs the owner's yes.

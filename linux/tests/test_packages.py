@@ -1966,18 +1966,39 @@ class AssetAllowlist(unittest.TestCase):
 
     def test_assets_not_replaced_yet_ship(self):
         # No licence gate (OA-64 A45): REPLACE and ASK rows with no replacement yet ship as they
-        # are until replaced (TODO.md): the Rodin fonts, the XMB icons with the PSN logo, the wave
-        # captures, the DSi sprites and sounds, the Mirsany font, the boot logo.
-        for path in ("nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/fonts/ps3-rodin-bold.ttf",
-                     "nano_xmb/icons/xmb_icon_psn.png", "nano_xmb/icons/xmb_icon_000.png",
+        # are until replaced (TODO.md): the Rodin font, the XMB icons, the wave
+        # captures, the DSi sprites and sounds, the boot logo.
+        for path in ("nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/icons/xmb_icon_000.png",
                      "nano_xmb/icons/xmb_icon_070.png", "nano_xmb/normalmaps/nmap_069.png",
                      "nano_xmb/wave/wave_geo.bin", "nano_xmb/wave/wave_seq2.bin",
                      "nano_xmb/nds/nds_frame.png", "nano_xmb/nds/nds_ring_35.png",
                      "nano_xmb/nds/dialog_box_blue.png", "nano_xmb/audio/nav_blip.wav",
                      "nano_xmb/audio/menu_ambiance.wav", "nano_xmb/audio/SE02_Cursor.wav",
-                     "nano_xmb/nds/dsvec.ttf", "nano_xmb/assets/icon_amb.png", "nano_xmb/boot/logo.svg"):
+                     "nano_xmb/assets/icon_amb.png", "nano_xmb/boot/logo.svg"):
             ok, why = self.allow.decide(path)
             self.assertTrue(ok, (path, why))
+
+    def test_files_nothing_opens_do_not_ship(self):
+        for path in ("nano_xmb/icons/xmb_icon_psn.png", "nano_xmb/gradients/month_bg_00.png",
+                     "nano_xmb/textures/noise.png", "nano_xmb/assets/icon_fw_folder.png",
+                     "nano_xmb/wave/wave_boot.bin", "nano_xmb/nds/dsvec.ttf",
+                     "nano_xmb/boot/logo_gold.png", "nano_xmb/audio/coldboot_stereo.wav"):
+            ok, why = self.allow.decide(path)
+            self.assertFalse(ok, path)
+            self.assertIn("nothing opens it", why)
+        # Both systems leave them out: no name of an unused file is in Nano's code, and
+        # Android.bp (its comments aside) installs none, by name or by a pattern.
+        bp = re.sub(r"//.*", "", (REPO / "nano/Android.bp").read_text(encoding="utf-8"))
+        src = re.findall(r'"(ps3xmb/[^"]+)"', bp)
+        self.assertGreater(len(src), 20)
+        code = "".join(re.sub(r"//.*", "", p.read_text(encoding="utf-8")) for p in (REPO / "nano").glob("*.*") if p.suffix in (".cpp", ".h"))
+        for pattern in aa.UNUSED:
+            name = pattern[len("nano_xmb/"):]
+            sample = name.replace("*", "logo_gold" if "boot/" in name else "wave_boot" if "wave/" in name else "x")
+            for got in src:
+                self.assertIsNone(aa.glob_regex(got).match("ps3xmb/" + sample), (got, pattern))
+            if "*" not in name:
+                self.assertNotIn(name.rsplit("/", 1)[1], code)
 
     def test_keep_assets_and_data_are_allowed(self):
         for path in ("nano_xmb/fonts/fontawesome-webfont.ttf", "nano_xmb/icons_retroarch/Nintendo_-_SNES.png",
@@ -2011,7 +2032,7 @@ class AssetAllowlist(unittest.TestCase):
         self.addCleanup(shutil.rmtree, str(tmp), True)
         src, dest = tmp / "src", tmp / "dest"
         files = ["nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/fonts/fontawesome-webfont.ttf",
-                 "nano_xmb/fonts/akrobat-semibold.ttf", "nano_xmb/icons/xmb_icon_psn.png",
+                 "nano_xmb/fonts/akrobat-semibold.ttf", "nano_xmb/icons/xmb_icon_070.png",
                  "nano_xmb/wave/wave_geo.bin", "gammaos-nano/i18n/de.json", "nano_xmb/nds/nds_tile.png",
                  "nano_xmb/nds/nds_sb_wifi.png", "nano_xmb/unlisted.bin", ".stamp_extracted",
                  # What Buildroot keeps in a build directory while it installs (the first image had them).
@@ -2027,7 +2048,7 @@ class AssetAllowlist(unittest.TestCase):
         self.assertEqual(code, 0, err)
         got = sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file())
         self.assertEqual(got, ["gammaos-nano/i18n/de.json", "nano_xmb/fonts/fontawesome-webfont.ttf",
-                               "nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/icons/xmb_icon_psn.png",
+                               "nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/icons/xmb_icon_070.png",
                                "nano_xmb/nds/nds_sb_wifi.png", "nano_xmb/nds/nds_tile.png",
                                "nano_xmb/unlisted.bin", "nano_xmb/wave/wave_geo.bin"])
         text = report.read_text(encoding="utf-8")
@@ -2090,14 +2111,14 @@ class AssetAllowlist(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="thimsy-assets-"))
         self.addCleanup(shutil.rmtree, str(tmp), True)
         src = self.fake_export(tmp, ["nano_xmb/fonts/akrobat-semibold.ttf", "nano_xmb/fonts/ps3-rodin-regular.ttf",
-                                     "nano_xmb/fonts/fontawesome-webfont.ttf", "nano_xmb/icons/xmb_icon_psn.png",
+                                     "nano_xmb/fonts/fontawesome-webfont.ttf", "nano_xmb/icons/xmb_icon_070.png",
                                      "nano_xmb/controllers/LICENSE", "nano_xmb/unlisted.bin"])
         filtered = tmp / "filtered"
         code, _, err = quiet(aa.main, ["filter", "--list", str(self.list_path), str(src), str(filtered)])
         self.assertEqual(code, 0, err)
         got = sorted(p.relative_to(filtered).as_posix() for p in filtered.rglob("*") if p.is_file())
         self.assertEqual(got, [aa.LEFT_OUT, "nano_xmb/controllers/LICENSE", "nano_xmb/fonts/fontawesome-webfont.ttf",
-                               "nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/icons/xmb_icon_psn.png",
+                               "nano_xmb/fonts/ps3-rodin-regular.ttf", "nano_xmb/icons/xmb_icon_070.png",
                                "nano_xmb/unlisted.bin"])
         for rel in got:
             if rel != aa.LEFT_OUT:
@@ -2286,7 +2307,7 @@ class AllowlistParsing(unittest.TestCase):
                            {"ps3xmb/fonts": "nano_xmb/fonts", "ps3xmb/i18n": "gammaos-nano/i18n"})
         entries, unmapped = aa.generate(self.TABLE, mapper)
         got = {(e.action, e.pattern) for e in entries}
-        # OA-64 A45: REPLACE and ASK rows ship until replaced; only a path REPLACED names is
+        # OA-64 A45: REPLACE and ASK rows ship until replaced; only a path REPLACED or UNUSED names is
         # denied ("Foo counts as REPLACE" denies nothing: Foo has no recorded replacement).
         for want in (("keep", aa.EVERYTHING[0]),
                      ("keep", "nano_xmb/fonts/rodin-regular.ttf"), ("keep", "nano_xmb/fonts/rodin-bold.ttf"),
@@ -2303,7 +2324,7 @@ class AllowlistParsing(unittest.TestCase):
         theme = "nano_esde_themes/colorful-simplified-es-de/_inc/"
         self.assertEqual({p for action, p in got if action == "deny"},
                          {theme + "fonts/Gilroy-Bold.ttf", theme + "fonts/Gilroy-*.ttf", theme + "fonts/Akrobat-*.ttf",
-                          theme + "systems/images/quake.webp", "nano_xmb/fonts/akrobat-*.ttf"})
+                          theme + "systems/images/quake.webp", "nano_xmb/fonts/akrobat-*.ttf", *aa.UNUSED})
         self.assertFalse(any("logo.img" in p for _, p in got))
         self.assertFalse(any("old/x.png" in p for _, p in got))
         self.assertIn("/system/etc/res/charger.png (ASSETS.md:19 KEEP)", unmapped)

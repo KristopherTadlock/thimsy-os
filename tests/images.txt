@@ -58,6 +58,8 @@ android  tests/unit/test_hakux.py                         # hakuX's Android app
 android  tests/unit/test_lptool.py                        # super
 android  tests/unit/test_mame_opt.py                      # RetroArch's payload on Android
 android  tests/unit/test_nano_patch_consistent.py         # the patch series against nano/
+android  tests/unit/test_patch_fit.py                     # the patch series on LineageOS's files
+android  tests/unit/test_patch_topics.py                  # the patch series by topic
 android  tests/unit/test_pactool.py                       # .pac
 android  tests/unit/test_patch_vendor.py                  # vendor
 android  tests/unit/test_ra_bundle_version.py             # RetroArch's APK

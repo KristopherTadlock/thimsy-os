@@ -46,6 +46,20 @@
     {
       "file": "${flycast}/emu.cfg",
       "format": "ini",
+      "section": "config",
+      "mode": "once",
+      "always": true,
+      "requires": {
+        "file": "${flycast}/emu.cfg",
+        "line": "Sh4Clock = 100"
+      },
+      "values": {
+        "Sh4Clock": "200"
+      }
+    },
+    {
+      "file": "${flycast}/emu.cfg",
+      "format": "ini",
       "section": "input",
       "mode": "onceIfDefault",
       "always": true,

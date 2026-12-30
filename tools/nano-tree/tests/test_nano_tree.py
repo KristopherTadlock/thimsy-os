@@ -742,6 +742,28 @@ class Regen(Base):
         self.assertEqual(self.tool("install-driver")[0], 0)
         self.assertIn(b"merge-patch %O %A %B %P", self.g("config", "merge.nanopatch.driver"))
 
+    def test_fetch_takes_own_assets(self):
+        """A file own-assets/ has is not asked for; one that is not the base's any more is."""
+        self.make_fork()
+        cache = os.path.join(self.f, "work", "nano-base")
+        x, y = ("ps3xmb/icons/x.png", "ps3xmb/icons/y.png")
+        own = os.path.join(self.f, "tools", "nano-tree", "own-assets")
+        ids = {rel: git(self.u.dir, "rev-parse", "%s:%s/%s" % (self.u.base, NANO, rel)).decode().strip() for rel in (x, y)}
+        for data, asked in ((git(self.u.dir, "cat-file", "blob", ids[y]), {x}), (b"another", {x, y})):
+            write(os.path.join(own, *y.split("/")), data)
+            write(os.path.join(own, "ps3xmb", "icons", "not-in-the-base.png"), b"left alone")
+            rmtree(cache)
+            wanted, fetch = set(), nano_tree._fetch_blobs
+
+            def spy(c, *args):
+                wanted.update(c.missing_objects(sorted(ids.values())))
+                fetch(c, *args)
+            with mock.patch.object(nano_tree, "_fetch_blobs", spy):
+                rc, out, err = self.tool("fetch")
+            self.assertEqual(rc, 0, err + out)
+            self.assertEqual(wanted, {ids[rel] for rel in asked})
+            self.assertEqual(self.tool("regen", "--check")[0], 0)
+
     def test_fetch_over_file_url(self):
         self.make_fork()
         cache = os.path.join(self.f, "work", "nano-base")

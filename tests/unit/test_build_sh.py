@@ -191,6 +191,17 @@ class SystemImage(BuildSh):
         proc, _ = self.copy(damaged, "system.img %s\n" % sha)
         self.assertFails(proc, "is not the image", "manifest.txt names")
 
+    def test_a_base_the_mods_do_not_know(self):
+        """Without apps.list Nano's mods would skip and the build would still end well."""
+        step = lines('[[ -z "${SYSTEM_IMG:-}" || -f "$mnt/system/etc/gammaos/apps.list" ]] ||',
+                     '  { echo "$SYSTEM_IMG has no /system/etc/gammaos/apps.list: it is no system the mods know" >&2; exit 1; }')
+        self.assertLess(TEXT.index(step), TEXT.index('for mod in "$ROOT"/mods/*.sh; do\n  echo'))
+        self.write("mnt/system/build.prop", "x\n")
+        self.assertOk(self.bash(step, mnt=self.folder("mnt")))      # the 1.2 release's own system
+        self.assertFails(self.bash(step, mnt=self.folder("mnt"), SYSTEM_IMG="new.img"), "no system the mods know")
+        self.write("mnt/system/etc/gammaos/apps.list", "")
+        self.assertOk(self.bash(step, mnt=self.folder("mnt"), SYSTEM_IMG="new.img"))
+
     def test_compiled_with_another_patch(self):
         """The checkout moved to a newer patch, and SYSTEM_IMG is still the earlier compile."""
         step = lines('  manifest="$(dirname "$SYSTEM_IMG")/manifest.txt"', "  fi")

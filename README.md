@@ -114,6 +114,10 @@ between Android and Linux; Joey64's own library is in Applications; Install Your
 puts the 64DD IPL in its data folder; and on the RK3566 ARC it can use Vulkan (PanVK) for
 parallel-RDP (`docs/linux/DECISIONS.md` CU-JOEY64-LINUX).
 
+Flycast and PPSSPP start with Thimsy's own settings instead of GammaOS's
+(`mods/26-emulator-settings.sh`); an install that has settings keeps them, but
+Flycast's processor speed, which GammaOS had set to half, is put right once.
+
 Aurora Store comes from IzzyOnDroid, which only keeps recent versions, so its
 link in `mods/15-update-apps.sh` will need updating for later builds.
 Magisk stays at 30.6, the version the boot image is patched with, and

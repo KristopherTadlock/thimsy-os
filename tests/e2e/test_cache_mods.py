@@ -63,6 +63,7 @@ class CacheMods(ModCase):
         drastic = ["etc/drastic_r2.6.0.4a.apk", "etc/drastic.tar.zst", "etc/drastic-nano/x", "bin/drastic-nano",
                    "etc/init/drastic-nano.rc", "lib64/libdrastic_arm64.so", "lib64/libdrastic_cpu.so",
                    "app/DrasticSf/DrasticSf.apk"]
+        drastic += ["bin/dtc", "bin/inotifywait"]   # programs nothing runs
         for f in drastic:
             systree.write(f"{self.system}/{f}", "x")
         with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
@@ -77,7 +78,8 @@ class CacheMods(ModCase):
         self.assertEqual(util.slurp(product, text=True), "ro.product.product.name=cube\n")
         apps = self.apps()
         self.assertNotIn("drastic", apps)
-        self.assertIn("Aurora Store|com.aurora.store|/system/etc/AuroraStore_4.8.4.apk||post_aurora", apps)
+        self.assertIn("Aurora Store|com.aurora.store|/system/etc/AuroraStore_4.8.4.apk||\n", apps)   # its own first start, with no data of GammaOS's
+        self.assertFalse(os.path.exists(f"{self.system}/etc/aurorastore.tar.zst"))
         self.assertIn("Brave|com.brave.browser|/system/etc/Brave_1.99.55_arm64.apk|minmem:1300000|", apps)
         self.assertIn("Fulguris|net.slions.fulguris.full.fdroid|/system/etc/Fulguris_2.1.2.apk|maxmem:1300000|", apps)
         self.assertNotIn("firefox", apps)
@@ -90,6 +92,21 @@ class CacheMods(ModCase):
         self.assertOk(self.run_mod("16"))
         self.assertIn("Brave|com.brave.browser|/system/etc/Brave_1.99.55_arm64.apk|minmem:1300000|post_brave", self.apps())
         self.assertIn("brave_first_run() {", self.setup_sh())
+
+    def test_17_syncthing(self):
+        """Syncthing comes out of its maker's archive; the file's mode stays, and a second run changes nothing."""
+        self.seed("syncthing")
+        self.assertFails(self.run_mod("17"), "no Syncthing in")
+        program = f"{self.system}/bin/syncthing"
+        systree.write(program, "GammaOS's", 0o755)
+        self.assertOk(self.run_mod("17"))
+        sha = re.search(r"^PROGRAM_SHA256=(\w+)$", util.slurp(self.mod_path("17"), text=True), re.M).group(1)
+        self.assertEqual(util.sha256_file(program), sha)
+        self.assertEqual(stat.S_IMODE(os.stat(program).st_mode), 0o755)
+        before = util.manifest(self.system)
+        self.assertOk(self.run_mod("17"))
+        self.assertEqual(util.manifest(self.system), before)
+        self.assertEqual(self.shim_calls("curl"), [])
 
     def test_40_45_46_added_apps(self):
         self.seed("apps", "scummvm")
@@ -304,11 +321,14 @@ class CacheMods(ModCase):
                  "sdcard/RetroArch": None, "sdcard/RetroArch/system": None,
                  "sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg":
                      cfg.replace("input_", "input_player1_").encode()}
+        left = [f"{ra}/cache/oat_primary/arm64/base.art", f"{ra}/info/core_info.cache",
+                "sdcard/RetroArch/playlists/logs/mGBA/Game.lrtl",
+                "sdcard/RetroArch/playlists/builtin/content_history.lpl"]
+        files.update({f: b"another console's" for f in left})
+        files["sdcard/RetroArch/playlists/Mine.lpl"] = b"a list"
         systree.payload(f"{self.system}/etc/retroarch.tar.zst", files)
         for name in ("flycast-release.apk", "ppsspp_1.20.3.apk"):
             systree.write(f"{self.system}/etc/{name}", name)
-        with open(f"{self.system}/etc/gammaos/apps.list", "a") as f:
-            f.write("Flycast|com.flycast.emulator|/system/etc/flycast-release.apk||post_flycast\n")
         self.assertOk(self.run_mod("10"))
         out = systree.read_payload(f"{self.system}/etc/retroarch.tar.zst")
         cores = sorted(n.rsplit("/", 1)[1] for n in out if n.startswith(f"{ra}/cores/") and n.endswith(".so"))
@@ -316,6 +336,8 @@ class CacheMods(ModCase):
                   if not row.startswith("#") and row.split()[0].endswith(".so.zip")]
         self.assertEqual(cores, sorted(w for w in wanted if w.endswith(".so")))
         self.assertEqual(out[f"{ra}/cores/fake08_libretro_android.so"], b"bundled fake08")
+        self.assertEqual([f for f in left if f in out], [])
+        self.assertIn("sdcard/RetroArch/playlists/Mine.lpl", out)
         self.assertIn('input_a_btn = "97"', out[f"{ra}/autoconfig/android/retrogame_joypad.cfg"].decode())
         ra_cfg = out["sdcard/Android/data/com.retroarch.aarch64/files/retroarch.cfg"].decode()
         self.assertIn('input_player1_a_btn = "97"', ra_cfg)
