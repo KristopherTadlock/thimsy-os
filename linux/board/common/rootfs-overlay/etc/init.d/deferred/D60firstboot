@@ -58,10 +58,11 @@
 # is no fstab, and S00base has already recorded the boot disk in
 # /run/thimsy/bootdisk.
 #
-# A re-written card (device-safety-2): when the image is written again over a
-# card that already has a Thimsy library, the image ends 1 MiB before games
-# (genimage.cfg's size), so the library's exFAT is still there, boot region
-# and all. Before step 1, if the region at the start holds a complete exFAT
+# A re-written card (device-safety-2): the PC installer leaves a library that
+# is on the card alone, and so does an image without programs, which ends
+# 1 MiB before games (genimage.cfg's size): its exFAT is still there, boot
+# region and all. (One with programs, written by another program, lies over
+# it, docs/programs.md 2.) Before step 1, if the region at the start holds a complete exFAT
 # (whatever its label: the user may have renamed the library), entry 6 is
 # created over its extent, typed basic data at once, and nothing is
 # formatted. That is one sfdisk write, so a power cut leaves either no entry 6

@@ -258,7 +258,8 @@ command with none of them runs as today, with the plain system.
 2. A loop device, read-only, **direct I/O**, `LO_FLAGS_AUTOCLEAR` (`io/Loop.h`; read-only files get direct I/O
    through a new argument).
 3. A device `thimsy-prog-<n>`, read-only, with the table of 1.2; `<n>` is never reused in a session. When the
-   kernel does not know `verity`, `modprobe dm_verity`, once, and again.
+   kernel does not know `verity`, or has no device mapper yet (its module otherwise comes with `D15swap`, after
+   the menu), `modprobe dm_verity`, once, and again.
 4. `fsopen("erofs")` ... `fsmount(MOUNT_ATTR_RDONLY|NOSUID|NODEV)`: a detached mount, attached nowhere in the
    session's namespace.
 5. Remove the device with `DM_DEFERRED_REMOVE`, close the loop's descriptor. The session keeps the device's
@@ -343,7 +344,8 @@ device's status line says `C`) becomes the notice `launch_failed` with the argum
 
 `/usr/libexec/thimsy/program run <id> -- COMMAND...`: root only; the same mounts in a namespace of its own,
 then the command, with its exit code; 125 when the program is not there. `D61ports` runs PortMaster's
-`seed.py` through it. Without a list it runs the command as it is.
+`seed.py` through it, once the look of 4.3 says `ready` or `none`: before that the tool finds no drive and
+answers 125, and the game would wait for the next start. Without a list it runs the command as it is.
 
 ### 4.5 Shaders for Nano
 
@@ -583,6 +585,18 @@ erofs-utils and genimage:
 - the kernel's dm-verity (the same Linux 7.3.5) read every file of all 40 with the table of 1.2;
 - the bundle of 662 MiB in an image genimage wrote (2.24 GiB, with dummies for the parts a build makes):
   `gpt_check.py --bundle` and `sfdisk --verify` pass, and `dd | tar` of the bundle gives files that fit `programs.sha256`.
+
+Then the whole way once, on the same real programs, in that Linux with the release tree's system as its root,
+`D60firstboot`, `thimsy-program` and `thimsy-update` as they are (the last two built for the PC):
+
+- an image of 2.24 GiB on a card of 6 GiB: the first start made the drive and copied; it was killed at 30 %; the next
+  start did it all again, and all 40 files fitted their sums. Partitions retyped, the index of the free games written;
+- the image's first 809 MiB written over that card, as the PC installer does: the drive was taken over
+  whole, with a file that lay on it, and nothing was formatted;
+- its programs deleted: the tool said `missing` with 125. `thimsy-update programs FILE ppsspp`, then `'*'`,
+  from a whole update file on the drive brought all 40 back;
+- `seedlessds`, `retroarch` and mGBA's core, read in place under `/usr` through the mounts: the release tree's own bytes.
+  Outside they were not there, `/usr` was read-only, and nothing was left mounted.
 
 **Not tried:** any handheld; how long a launch takes there; SHA-256 at the RK3566's speed; the browser's
 sandbox and Joey64's Java on the overlay; FAT32 and ext4 drives; copying the bundle from the card onto

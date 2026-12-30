@@ -796,7 +796,7 @@ A new script that the menu needs goes into `rcD`'s `menu_needs`.
 | `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up); not a second one while the one it started runs. `sync`: one exchange in the foreground, `ntpd -n -q`, at most `THIMSY_NTP_SYNC_S` (20) seconds; exit 0 when the clock was set, 1 when no server answered (the session's `sync-time`, which then writes the RTC). The session's Clock module runs `start` and `stop` when the switch changes | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
-| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json`, then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. In a system whose programs are on the games drive the seed is PortMaster's own file's, so it runs through `/usr/libexec/thimsy/program run portmaster --`; when PortMaster is not on the card there is no game, and the next boot asks again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
+| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json` (with programs on the games drive also for `ready` or `none` in `programs.json`), then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. In a system whose programs are on the games drive the seed is PortMaster's own file's, so it runs through `/usr/libexec/thimsy/program run portmaster --`; when PortMaster is not on the card there is no game, and the next boot asks again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
 | `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
 
 ## SSH (decision OA-3)
@@ -1064,16 +1064,19 @@ installer.
 
 ### Re-adoption (review finding device-safety-2)
 
-An entry 6 that is `missing` is also what a card looks like when an image is
-written again over a used Thimsy card (a repair, or a release that asks for it). The written image ends 1 MiB after `info` (genimage.cfg's
-`size = 809M` on RK3566, `746M` on QEMU; its backup GPT is its last 33
-sectors) and games starts
-1 MiB after that, so a re-write leaves the old library's exFAT whole, boot
-region (sectors 0 to 23: main and backup boot regions) and all. The
-re-written image brings back `info` as basic data and the image's pinned
+An entry 6 that is `missing` is also what a card looks like when the PC
+installer has written a used Thimsy card again and kept its library (a repair, or a release that asks for it). The image's partitions end 1 MiB after `info` (genimage.cfg's
+`size = 809M` on RK3566, `746M` on QEMU) and games starts
+1 MiB after that. An image without programs ends there as well, its backup GPT in its last 33
+sectors, so it leaves the old library's exFAT whole, boot
+region (sectors 0 to 23: main and backup boot regions) and all. An image with
+programs behind its partitions (`programs.md` 2) has text over those sectors:
+the installer leaves it and the programs out on a card with a library; any
+other program that writes the image **erases the library** (CU-PROGRAMS-7), and
+D60 then makes a new drive. The re-written image brings back `info` as basic data and the image's pinned
 GUIDs, so steps R and 4 run again too.
 `tools/gpt_check.py` holds both sides: a written image must end exactly
-1 MiB after its last entry, and a booted card's games entry may not start
+1 MiB after its last entry, or after the programs (`--bundle`), and a booted card's games entry may not start
 before 2 MiB after it.
 
 Before step 1, D60 reads the boot sector at the computed start (`dd`, `od`).
