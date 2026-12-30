@@ -4067,7 +4067,9 @@ void NanoMenu::gpDialogBackdrop(float ap) {
     if (mPs3DlgBlurValid && frostHome)
         drawFrostedGlass(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f,
                          1.0f, 1.0f, 1.0f, 1.0f, ap, waveSpace);   // pure blur
-    if (frostHome)
+    // A look's own dark background stays as it is; a light one or a wallpaper is dimmed for the white text.
+    const bool plain = waveSpace && ps3bg::still() && ps3bg::backgroundLuma() < 0.4f;
+    if (frostHome && !plain)
         drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, 0.40f * ap);  // dim
     mTextOutlineRatio = 0.5f;                 // dialog text outline
 }
@@ -4388,8 +4390,18 @@ void NanoMenu::renderColorPicker() {
         float bwd = DS(220.0f), bhd = DS(6.0f);
         float bx = XC(VW * 0.5f) - bwd * 0.5f, by = Y(972.0f);
         drawQuad(bx, by, bwd, bhd, 1.0f, 1.0f, 1.0f, 0.22f * ap);
-        drawQuad(bx, by, bwd * held, bhd, 0.20f, 0.85f, 1.0f, 0.95f * ap);
+        float on[3] = {0.20f, 0.85f, 1.0f};
+        gpAccent(on);
+        drawQuad(bx, by, bwd * held, bhd, on[0], on[1], on[2], 0.95f * ap);
     }
+}
+
+// The controller screens' highlight, on: flat, tint: on glass. The XMB's cyan as given, elsewhere the accent.
+void NanoMenu::gpAccent(float* on, float* tint) const {
+    if (lookIsXmb()) return;
+    if (mNdsTheme) ndsAccentRGB(on[0], on[1], on[2]);
+    else           minimaAccent(on[0], on[1], on[2]);
+    if (tint) std::copy(on, on + 3, tint);
 }
 
 // Live controller diagram, drawn with the System Update dialog chrome (blurred
@@ -4421,7 +4433,7 @@ void NanoMenu::renderGamepadTest() {
     const float VW = ps3::VW;
 
     // cyan accent used for the trigger travel fills + footer progress bar
-    const float on[3]   = {0.20f, 0.85f, 1.00f};
+    float on[3]   = {0.20f, 0.85f, 1.00f};
     auto B = [&](int c){ auto it = mGpBtn.find(c); return it != mGpBtn.end() && it->second; };
     auto axPresent = [&](int c){ return mGpAxis.find(c) != mGpAxis.end(); };
 
@@ -4465,7 +4477,8 @@ void NanoMenu::renderGamepadTest() {
     // idle, cyan-tinted when pressed. Falls back to a flat fill if the glass pipeline
     // is not ready (mIconGlassReady/workTex), so nothing ever vanishes.
     const float silver[3] = {1.0f, 1.0f, 1.0f};
-    const float cyanT[3]  = {0.26f, 0.90f, 1.10f};
+    float cyanT[3]  = {0.26f, 0.90f, 1.10f};
+    gpAccent(on, cyanT);
     auto tint = [&](bool a) -> const float* { return a ? cyanT : silver; };
     auto glassCircle = [&](float ccx, float ccy, float rad, const float* t, float a){
         GLuint nm = gpGlassNmap(true, rad * 2.0f, rad * 2.0f);
@@ -4676,9 +4689,10 @@ void NanoMenu::renderGamepadCalib() {
     ps3DlgText(sub, XC(VW * 0.5f), Y(innerTop + 52.0f), FS(21.0f), 0.65f, 0.75f, 0.85f, ap, 1);
     ps3DlgText(kInstr[st], XC(VW * 0.5f), Y(innerTop + 112.0f), FS(25.0f), 0.92f, 0.94f, 0.97f, ap, 1);
 
-    const float on[3]     = {0.20f, 0.85f, 1.00f};
+    float on[3]     = {0.20f, 0.85f, 1.00f};
     const float silver[3] = {1.0f, 1.0f, 1.0f};
-    const float cyanT[3]  = {0.26f, 0.90f, 1.10f};
+    float cyanT[3]  = {0.26f, 0.90f, 1.10f};
+    gpAccent(on, cyanT);
     // Console-icon GLASS relight for the round indicators + meter tracks (same
     // pipeline as the game-system icons; flat fallback if glass is not ready).
     auto glassCircle = [&](float ccx, float ccy, float rad, const float* t, float a){
@@ -8796,8 +8810,11 @@ void NanoMenu::renderPs3Xmb() {
     if (mPhotoMultiActive) { renderPhotoMulti(); return; }   // multi-select overlays the grid
     if (!mPvActive && mPvEnterRaw <= 0.004f && ps3TopScreenKind() == PHOTO_GRID) {
         renderPhotoGrid();
-        if (mPs3OptActive || mPs3OptClosing) renderXmbOpt();   // option menu over the grid
-        if (mPs3DlgActive || mPs3DlgClosing) renderPs3Dialog(); // Information dialog over the grid
+        if (mMinimaTheme) renderMinimaModals();
+        else {
+            if (mPs3OptActive || mPs3OptClosing) renderXmbOpt();   // option menu over the grid
+            if (mPs3DlgActive || mPs3DlgClosing) renderPs3Dialog(); // Information dialog over the grid
+        }
         if (mPvPlChooserActive || mPvPlChooserAnim > 0.004f) drawPvPlChooser();  // add-to-playlist chooser
         drawPhotoMsg();    // post-confirm Delete/Copy message
         drawPhotoBanner(); // Sort By / Group Content change banner
@@ -8872,12 +8889,13 @@ void NanoMenu::renderPs3Xmb() {
     // and the standalone clock set them), so the chrome cross-fade below scales them in
     // place and MUST restore them at the end of this function - otherwise the chrome
     // would stay hidden after the player closes.
-    bool mpVisible = mMpActive || (mMpEnterT > 0.004f && !mMpQueue.empty());
+    // The other looks draw no chrome here to fade: the player at once, and gone at once.
+    bool mpVisible = mMpActive || (lookIsXmb() && mMpEnterT > 0.004f && !mMpQueue.empty());
     float mpSavedIconReveal = mPs3ChromeIconReveal, mpSavedLabelReveal = mPs3ChromeLabelReveal;
     bool  mpChromeScaled = false;
     bool  mpExitFade = false;
     if (mpVisible) {
-        if (mMpActive && mMpChromeT <= 0.004f) { renderMusicPlayer(); return; }
+        if (mMpActive && (!lookIsXmb() || mMpChromeT <= 0.004f)) { renderMusicPlayer(); return; }
         // entering (chrome fading out) or leaving (chrome fading in): scale the chrome
         // reveal so the whole chrome fades, render it below, then composite the player on
         // top at the end.
@@ -8908,7 +8926,9 @@ void NanoMenu::renderPs3Xmb() {
     // The side-panel chooser (mPs3DlgKind==1, Theme Settings) is partial and
     // deliberately keeps the XMB visible for its live colour preview, so it is NOT
     // caught here (it falls through to draw the chrome plus the side panel).
-    if (mOverlayMode) {
+    // The other looks come here for these screens alone, and the XMB's menu is not theirs (the slide
+    // clock, which is drawn further down, has hidden it by itself).
+    if (mOverlayMode || (!lookIsXmb() && !(mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f))) {
         // Overlay (scrim AND wallpaper): a fullscreen dialog / the net wizard takes
         // over the whole screen with NO XMB chrome - shown over the dimmed live app
         // (scrim) or the user's selected wallpaper (launcher). Side-panel choosers
@@ -9898,6 +9918,24 @@ void NanoMenu::renderPs3Xmb() {
     if (mpChromeScaled) { mPs3ChromeIconReveal = mpSavedIconReveal; mPs3ChromeLabelReveal = mpSavedLabelReveal; }
     if (!mMpActive && !mPvActive) drawPhotoBanner();   // Sort By / Group Content change banner (column level)
 
+    if (lookIsXmb()) drawListPlChoosers();   // the other looks' own, over their list (render)
+
+    // Restore the XMB chrome reveal that the standalone slide clock zeroed at the top of this frame,
+    // so it does not persist to a later XMB home render (see the capture note above). All of this
+    // frame's chrome/clock has already drawn with the suppressed value; this only affects next frame.
+    if (clockChromeSuppressed) { mPs3ChromeIconReveal = 1.0f; mPs3ChromeLabelReveal = 1.0f; }
+}
+
+// "Add to Playlist" opened from a list, over that list.
+void NanoMenu::drawListPlChoosers() {
+    if (!mVidPlChooserActive && !mMpPlChooserActive && mVidPlChooserAnim <= 0.004f && mMpPlChooserAnim <= 0.004f)
+        return;
+    const int outline = mTextOutlineMode;
+    if (!lookIsXmb()) {   // the size and the text's outline they have in the XMB
+        ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight; lp.uiScale = mPs3UiScale;
+        ps3::layoutCompute(lp);
+        mTextOutlineMode = 1; mTextOutlineRatio = 0.5f;
+    }
     // Video "Add to Playlist" chooser over the live Video column (modal; eased fade).
     {
         float ct = mVidPlChooserActive ? 1.0f : 0.0f;
@@ -9910,11 +9948,7 @@ void NanoMenu::renderPs3Xmb() {
     // browse track to a playlist without opening the player. Skipped in Now-Playing (mMpActive draws
     // its own copy), so there is never a double draw.
     if (!mMpActive && (mMpPlChooserActive || mMpPlChooserAnim > 0.004f)) drawMpPlChooser();
-
-    // Restore the XMB chrome reveal that the standalone slide clock zeroed at the top of this frame,
-    // so it does not persist to a later XMB home render (see the capture note above). All of this
-    // frame's chrome/clock has already drawn with the suppressed value; this only affects next frame.
-    if (clockChromeSuppressed) { mPs3ChromeIconReveal = 1.0f; mPs3ChromeLabelReveal = 1.0f; }
+    if (!lookIsXmb()) mTextOutlineMode = outline;
 }
 
 // ---------------------------------------------------------------------------
@@ -10722,6 +10756,7 @@ void NanoMenu::loadPs3ThemeSettings() {
 // the GL thread (loadPs3ThemeSettings / apply). Cheap when nothing changed (path compare, no re-decode).
 void NanoMenu::loadWallpaperTextures() {
     const bool dsi = mNdsTheme;
+    mStillKey = {};   // another picture can get the old one's texture number
     const char* topProp = dsi ? "persist.gammaos.nano.wp.dsi.top"    : "persist.gammaos.nano.wp.xmb.top";
     const char* botProp = dsi ? "persist.gammaos.nano.wp.dsi.bottom" : "persist.gammaos.nano.wp.xmb.bottom";
     auto reload = [&](const char* prop, std::string& curPath, GLuint& tex, int& w, int& h) {
@@ -10940,6 +10975,59 @@ void NanoMenu::fillWorkTexSolid(float r, float g, float b) {
     glClearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3]);
 }
 
+// Once a frame, and before the overlay loads the wave: a look without it never does (ps3bg::setStill).
+void NanoMenu::lookWaveUpdate() {
+    mLookWave = waverules::lookHasWave(mMinimaTheme, mEsdeTheme, mNdsTheme, mCurrentEffect,
+                                       (mMinimaTheme || mEsdeTheme) && homeMenuWave(),
+                                       mpWavesShown());
+    if (ps3bg::still() != mLookWave) return;
+    ps3bg::setStill(!mLookWave);
+    // The blur is one of the other picture, or that texture itself, which is gone.
+    mGlassBlurTex = 0;
+    mPs3GlassValid = mPs3DlgBlurValid = false;
+}
+
+void NanoMenu::lookBgColor(float* r, float* g, float* b) const {
+    *r = *g = *b = 0.0f;                               // Minima's canvas: black
+    if (mNdsTheme) *r = *g = *b = ndsPal().topBg;      // the DSi field (matches renderNdsTop)
+    else           minimaSolidBg(r, g, b);             // Background Colour, for ES-DE too
+}
+
+// A look's own background over the whole screen, in minimaBackdrop's order: its wallpaper, else its colour.
+void NanoMenu::drawLookBackground(int panel) {
+    setUiBlend();
+    if (wallpaperActive(panel)) {
+        if (!(panel == 0 && drawTopVideoWallpaper())) drawWallpaperFill(panel);
+    } else {
+        float r, g, b;
+        lookBgColor(&r, &g, &b);
+        drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, r, g, b, 1.0f);
+    }
+    if (panel == 0) lookStillScene();
+}
+
+// The same in ps3bg's work texture, for the glass, the blurs and the PSP clock. Made once: of a video its
+// first picture (the clock moves it on). A wallpaper is whole while the clock is up, else small.
+void NanoMenu::lookStillScene() {
+    if (!ps3bg::still()) return;
+    waverules::StillKey now;
+    if (wallpaperActive(0)) {
+        now.wallpaper = mWpTopIsVideo ? ~0u : mWpTexTop;
+        const bool clockUp = mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f;
+        now.w = waverules::stillSide(ps3::gFrameW, clockUp);
+        now.h = waverules::stillSide(ps3::gFrameH, clockUp);
+    } else {
+        lookBgColor(&now.r, &now.g, &now.b);
+        now.w = now.h = 64;
+    }
+    if (now == mStillKey && ps3bg::workTex() != 0) return;
+    const float luma = now.wallpaper ? 0.5f : 0.299f * now.r + 0.587f * now.g + 0.114f * now.b;
+    if (!ps3bg::stillTarget(now.w, now.h, luma)) return;
+    if (now.wallpaper) compositeWallpaperIntoWorkTex(0);
+    else               fillWorkTexSolid(now.r, now.g, now.b);
+    mStillKey = now;
+}
+
 // DSi/Minima HOME slide clock: paint the theme's OWN home backdrop (Minima: custom photo/video wallpaper,
 // else a user solid colour, else pure black; DSi: wallpaper/video, else its light field) both to the
 // primary panel (which the clock surround scrim then dims) AND into ps3bg's work texture (which the glass
@@ -10951,27 +11039,16 @@ void NanoMenu::drawPspClockThemeBackdrop() {
     mPspClockThemeBackdrop = false;
     // Over a live app the surround + disc show the captured app; leave that (already-correct) path alone.
     if (mOverlayMode && !mOverlayWallpaper) return;
-    setUiBlend();
-    const float pw = (float)mWidth, ph = (float)mHeight;
+    drawLookBackground(0);
+    // The still picture holds it already. The wave's own texture is drawn anew each frame, and a video moves.
     if (wallpaperActive(0)) {
-        // Custom photo / looping video wallpaper (shared with the theme home): screen + work texture.
-        if (!drawTopVideoWallpaper()) drawWallpaperFill(0);   // video draws the live frame, else the still
-        compositeWallpaperIntoWorkTex(0);                     // same source into workTex (already sRGB)
-        mPspClockThemeBackdrop = true;
-        return;
-    }
-    float r = 0.0f, g = 0.0f, b = 0.0f;
-    if (mMinimaTheme && minimaSolidBg(&r, &g, &b)) {
-        // user-chosen Minima solid colour (r,g,b filled by minimaSolidBg)
-    } else if (mNdsTheme) {
-        NdsPal p = ndsPal();
-        r = g = b = p.topBg;   // DSi canvas: light 0.965 / dark 0.106 per variant (matches renderNdsTop)
+        if (!ps3bg::still() || mWpTopIsVideo) compositeWallpaperIntoWorkTex(0);
     } else {
-        r = g = b = 0.0f;     // Minima default: the pure-black NextUI canvas
+        float r, g, b;
+        lookBgColor(&r, &g, &b);
+        if (!ps3bg::still()) fillWorkTexSolid(r, g, b);
+        mPspClockThemeBackdropLight = (0.299f*r + 0.587f*g + 0.114f*b) > 0.5f;
     }
-    drawQuad(0.0f, 0.0f, pw, ph, r, g, b, 1.0f);
-    fillWorkTexSolid(r, g, b);
-    mPspClockThemeBackdropLight = (0.299f*r + 0.587f*g + 0.114f*b) > 0.5f;
     mPspClockThemeBackdrop = true;
 }
 
@@ -20674,6 +20751,9 @@ void NanoMenu::renderLanguagePicker() {
     if (mPs3DlgBlurValid && frostBg)
         drawFrostedGlass(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f,
                          1.0f, 1.0f, 1.0f, 1.0f, ap, /*waveSpace=*/true);
+    // A look's own light background, or a wallpaper, is dimmed for the white text, as in gpDialogBackdrop.
+    if (frostBg && ps3bg::still() && ps3bg::backgroundLuma() >= 0.4f)
+        drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, 0.40f * ap);
     renderLanguageList("System Language", ap);
 }
 

@@ -1509,8 +1509,12 @@ void NanoMenu::renderPhotoGrid() {
     float slide = (1.0f - a) * 24.0f;
     // dark scrim over the wave background. In the Minima theme the picker must not reveal the
     // PS3 wave underneath (it renders over renderPs3Xmb via the "other modal" fallback), so lay
-    // down an OPAQUE black field - the flat NextUI canvas - instead of a translucent scrim.
-    if (mMinimaTheme) drawQuad(0, 0, (float)W, (float)H, 0.0f, 0.0f, 0.0f, 1.0f);
+    // down an OPAQUE field - its Background Colour, else black - instead of a translucent scrim.
+    if (mMinimaTheme) {
+        float r, g, b;
+        lookBgColor(&r, &g, &b);
+        drawQuad(0, 0, (float)W, (float)H, r, g, b, 1.0f);
+    }
     else              drawQuad(0, 0, (float)W, (float)H, 0.04f, 0.05f, 0.06f, 0.88f * a);
 
     float ts = fmaxf(1.0f, (float)H / 768.0f);
@@ -2738,6 +2742,7 @@ bool NanoMenu::wallpaperApplyPick(const std::string& file) {
     }
     // Any XMB wallpaper (top or bottom) turns the wave off: the wave toggle is global and a wallpaper only
     // shows on its panel while the wave is off, so a bottom-only wallpaper would otherwise stay hidden.
+    mStillKey = {};   // another picture can get the old one's texture number
     if (!dsi) { property_set("persist.gammaos.nano.ps3xmb.wave", "0"); mXmbWave = false;
                 mPs3BindCache.erase("XMB Wave"); }   // this flips the wave outside the chooser: drop the cached row so it re-reads
     // A video file on the TOP panel drives the single video decoder instead of a still.

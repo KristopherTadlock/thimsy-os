@@ -1,0 +1,19 @@
+# CU-LOOK-8: a dialog over the ES-DE home with no menu open stands over that home, without the wave. It has the keys
+# while it is up, and the home has them after it.
+{"boot": {"props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/snes/A Game.sfc": "not a real ROM\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
+{"set_prop": {"sys.gammaos.nano.dualscreen_detected": "com.example.twoscreens"}, "note": "a dialog over the home, no menu open"}
+{"wait_ms": 1500}
+{"press": "DPAD_DOWN"}
+{"wait_ms": 300}
+{"press": "DPAD_DOWN", "note": "Don't Ask Again"}
+{"wait_ms": 300}
+{"press": "A"}
+{"expect_persist": {"key": "persist.gammaos.nano.dualscreen_dismissed", "equals": "com.example.twoscreens"}, "within_ms": 10000, "note": "the dialog had the keys"}
+{"wait_ms": 1000}
+{"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.wave"}, "note": "the home stayed behind it"}
+{"press": "A", "note": "the platform"}
+{"wait_ms": 1500}
+{"press": "A", "note": "its game"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/A Game.sfc"}, "within_ms": 15000}
