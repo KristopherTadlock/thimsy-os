@@ -43,3 +43,5 @@ fsck\.erofs isn't on PATH
 avbtool isn't on PATH
 # The Linux image's build packs the programs with its own, and the other tests of it with a stand-in.
 no erofs-utils on PATH
+# A real Java's class archive in a real file; ClassArchiveTest has each refusal with a stand-in too.
+no Java 21 \(JDK\) and erofs-utils on PATH
