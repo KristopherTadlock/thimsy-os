@@ -6,6 +6,7 @@
 
 pub mod blkid;
 pub mod cgroup;
+pub mod deep_sleep_guard;
 pub mod drive_covers;
 pub mod evdev;
 pub mod idmap;

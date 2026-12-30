@@ -5,6 +5,7 @@
 
 mod blkid;
 mod cgroup;
+mod deep_sleep_guard;
 mod evdev;
 mod idmap;
 mod launch_views;
