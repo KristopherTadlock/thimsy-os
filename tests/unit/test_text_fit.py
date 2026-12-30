@@ -463,7 +463,7 @@ def wrap_driver(case):
             shutil.copy(os.path.join(util.ROOT, "nano", name), work)
         exe = os.path.join(work, "fit")
         case.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", work, DRIVER,
-                                os.path.join(work, "NanoTextWrap.cpp"), "-o", exe], timeout=300))
+                                os.path.join(work, "NanoTextWrap.cpp")] + util.nano_rust(work) + ["-o", exe], timeout=300))
         _DRIVER_EXE.append(exe)
     return _DRIVER_EXE[0]
 

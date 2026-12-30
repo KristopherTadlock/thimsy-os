@@ -29618,10 +29618,10 @@ index 00000000000..352ec43beb3
 +}  // namespace baseparam
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBidi.cpp b/frameworks/base/cmds/gammaos-nano/NanoBidi.cpp
 new file mode 100644
-index 00000000000..805abb93cf0
+index 00000000000..5536ec2fa8a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBidi.cpp
-@@ -0,0 +1,522 @@
+@@ -0,0 +1,46 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -29638,509 +29638,33 @@ index 00000000000..805abb93cf0
 + * limitations under the License.
 + */
 +
-+// Logical-to-visual bidi transform and Arabic contextual shaping shared by
-+// gammaos-nano. Must stay free of NanoMenu dependencies.
++// The functions are Rust: rust/crates/nano-core/src/bidi.rs.
 +
-+#include <algorithm>
-+#include <cstdint>
-+#include <cstring>
 +#include <string>
-+#include <utility>
-+#include <vector>
 +
 +#include "NanoBidi.h"
-+#include "NanoOskArabic.h"        // native Arabic contextual-shaping table
++#include "NanoFfiCall.h"
 +#include "NanoTextDirection.h"
 +
 +namespace android {
 +
-+namespace {
-+
-+// --- UTF-8 ---
-+
-+std::string utf8Encode(uint32_t cp) {
-+    std::string s;
-+    if (cp < 0x80) {
-+        s += (char)cp;
-+    } else if (cp < 0x800) {
-+        s += (char)(0xC0 | (cp >> 6));
-+        s += (char)(0x80 | (cp & 0x3F));
-+    } else if (cp < 0x10000) {
-+        s += (char)(0xE0 | (cp >> 12));
-+        s += (char)(0x80 | ((cp >> 6) & 0x3F));
-+        s += (char)(0x80 | (cp & 0x3F));
-+    } else {
-+        s += (char)(0xF0 | (cp >> 18));
-+        s += (char)(0x80 | ((cp >> 12) & 0x3F));
-+        s += (char)(0x80 | ((cp >> 6) & 0x3F));
-+        s += (char)(0x80 | (cp & 0x3F));
-+    }
-+    return s;
++// Whether anything of this can be in s: the letters that read right-to-left and the characters of no width all begin
++// with a byte from 0xD6 on. Some lines ask every frame, and most are in Latin letters.
++static bool mayMatter(const char* s) {
++    while (*s && (unsigned char)*s < 0xD6) s++;
++    return *s != 0;
 +}
-+
-+// The character at s[pos], pos < n. advance is at least 1.
-+uint32_t utf8DecodeAt(const char* s, int n, int pos, int& advance) {
-+    unsigned char c = (unsigned char)s[pos];
-+    uint32_t cp; int len;
-+    if (c < 0x80) { cp = c; len = 1; }
-+    else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; len = 2; }
-+    else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; len = 3; }
-+    else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; len = 4; }
-+    else { advance = 1; return 0xFFFD; }
-+    // A truncated or broken sequence is one replacement character, so it cannot swallow the
-+    // character after it.
-+    if (pos + len > n) { advance = 1; return 0xFFFD; }
-+    for (int k = 1; k < len; k++) {
-+        const unsigned char b = (unsigned char)s[pos + k];
-+        if ((b & 0xC0) != 0x80) { advance = 1; return 0xFFFD; }
-+        cp = (cp << 6) | (b & 0x3F);
-+    }
-+    // Neither is a character written longer than it is, a surrogate or a value past the last one.
-+    static const uint32_t kFirst[] = {0, 0, 0x80, 0x800, 0x10000};
-+    if (cp < kFirst[len] || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF) { advance = 1; return 0xFFFD; }
-+    advance = len;
-+    return cp;
-+}
-+
-+// --- Native Arabic contextual shaping (replaces ICU u_shapeArabic) ---
-+// Table-driven: each Arabic letter resolves to one of four presentation forms
-+// (isolated/final/initial/medial) based on whether it connects to its logical
-+// neighbours, plus the lam-alef ligature. Data lives in NanoOskArabic.h; the
-+// shaping itself (arShapeVector) lives with the bidi engine below, which the
-+// glyph renderer runs on every drawn string via textForDisplay.
-+
-+const OskArShape* arShapeFor(uint32_t cp) {
-+    int lo = 0, hi = kOskArShapeCount - 1;     // table is sorted by base
-+    while (lo <= hi) {
-+        int m = (lo + hi) / 2;
-+        if (kOskArShape[m].base == cp) return &kOskArShape[m];
-+        if (kOskArShape[m].base < cp) lo = m + 1; else hi = m - 1;
-+    }
-+    return nullptr;
-+}
-+
-+} // anonymous namespace
-+
-+// ---------------------------------------------------------------------------
-+// UBA-lite bidirectional layout for the glyph renderer (see NanoBidi.h).
-+//
-+// drawText/measureText walk the string in order and advance the pen along +x,
-+// so RTL scripts need a logical-to-visual transform up front: Arabic letters
-+// substitute their contextual presentation forms and RTL runs reverse, while
-+// embedded Latin/digit runs keep flowing left-to-right. This is the small
-+// subset of UAX #9 the nano UI needs, without embedding controls:
-+//  - the paragraph's direction comes from bidiParagraphRtl;
-+//  - combining marks take their base letter's direction and travel with it;
-+//  - a number keeps the percent, currency or degree sign that touches it, in
-+//    the order it was written, in Arabic too, and is one number across the dot,
-+//    comma, colon, slash or hyphen between two digits (rule W4);
-+//  - a pair of brackets takes one direction for both of its ends (rule N0);
-+//  - a neutral span between two runs of the same direction joins them and
-+//    otherwise takes the paragraph's direction;
-+//  - brackets mirror inside reversed runs.
-+// Where the full algorithm would tear apart what Nano writes, this keeps it
-+// together on purpose: a number and the Latin unit or name after it ("1.5 GB",
-+// "1920 x 1080", "1 / 3"), the dot or slash a file type or a path starts with
-+// (".m3u"), and the fields of a legend, which '|' or two spaces separate.
-+// ZWJ/ZWNJ are honoured by the shaper and then stripped along with the
-+// other zero-width direction marks: no bundled font has glyphs for them, so
-+// left in the stream they surface as '?' fallback boxes.
-+// ---------------------------------------------------------------------------
-+
-+namespace {
-+
-+enum BidiClass : uint8_t { BC_L = 0, BC_R, BC_NUM, BC_SIGN, BC_NEU, BC_MARK };
-+
-+// Zero-width format codepoints stripped from the visual stream (ZWSP..RLM,
-+// embedding controls, word joiner + invisible operators, isolates, variation
-+// selectors, BOM/ZWNBSP, the Arabic letter mark, and the tag characters that
-+// spell the flags of England, Scotland and Wales).
-+bool bidiIsZeroWidth(uint32_t cp) {
-+    return cp == 0x061C
-+        || (cp >= 0x200B && cp <= 0x200F)
-+        || (cp >= 0x202A && cp <= 0x202E)
-+        || (cp >= 0x2060 && cp <= 0x2064)
-+        || (cp >= 0x2066 && cp <= 0x206F)
-+        || (cp >= 0xFE00 && cp <= 0xFE0F)
-+        || cp == 0xFEFF
-+        || (cp >= 0xE0000 && cp <= 0xE007F);
-+}
-+
-+// Combining marks that overlay the preceding base glyph (zero advance in the
-+// Noto faces): they must stay directly after their base in the visual stream
-+// and are transparent for Arabic join context.
-+bool bidiIsCombining(uint32_t cp) {
-+    return (cp >= 0x0300 && cp <= 0x036F)                                  // Latin/Greek/Cyrillic
-+        || (cp >= 0x0591 && cp <= 0x05C7)                                  // Hebrew points
-+        || (cp >= 0x0610 && cp <= 0x061A)                                  // Arabic honorific signs
-+        || (cp >= 0x064B && cp <= 0x065F) || cp == 0x0670                  // harakat + superscript alef
-+        || (cp >= 0x06D6 && cp <= 0x06DC) || (cp >= 0x06DF && cp <= 0x06E4)
-+        || (cp >= 0x06E7 && cp <= 0x06E8) || (cp >= 0x06EA && cp <= 0x06ED)
-+        || (cp >= 0x08D3 && cp <= 0x08FF);                                 // Arabic Extended-A marks
-+}
-+
-+// Strong right-to-left letters (Hebrew + Arabic blocks and their presentation
-+// forms). Combining marks and digits from these blocks are classified before
-+// this test, so the broad ranges are safe.
-+bool bidiIsRtlLetter(uint32_t cp) {
-+    return (cp >= 0x0590 && cp <= 0x05FF) || (cp >= 0xFB1D && cp <= 0xFB4F)
-+        || (cp >= 0x0600 && cp <= 0x06FF) || (cp >= 0x0750 && cp <= 0x077F)
-+        || (cp >= 0x08A0 && cp <= 0x08D2)
-+        || (cp >= 0xFB50 && cp <= 0xFDFF) || (cp >= 0xFE70 && cp <= 0xFEFE);
-+}
-+
-+bool bidiIsDigit(uint32_t cp) {
-+    return (cp >= '0' && cp <= '9')
-+        || (cp >= 0x0660 && cp <= 0x066C)    // Arabic-Indic digits, percent sign and separators
-+        || (cp >= 0x06F0 && cp <= 0x06F9);   // extended Arabic-Indic digits
-+}
-+
-+// Signs that belong to the number they touch: # $ %, currency, degree, plus-minus, per mille, primes.
-+bool bidiIsNumberSign(uint32_t cp) {
-+    return (cp >= 0x23 && cp <= 0x25) || (cp >= 0x00A2 && cp <= 0x00A5)
-+        || cp == 0x00B0 || cp == 0x00B1
-+        || (cp >= 0x2030 && cp <= 0x2034) || (cp >= 0x20A0 && cp <= 0x20CF);
-+}
-+
-+// Direction-neutral codepoints: spacing, ASCII/Latin-1 punctuation and
-+// symbols, general punctuation, arrows/math/misc symbols, CJK and fullwidth
-+// punctuation. Anything unlisted that is not a digit/mark/RTL letter counts
-+// as strong LTR, which keeps unknown scripts in logical order.
-+bool bidiIsNeutral(uint32_t cp) {
-+    return cp == ' ' || cp == '\t' || cp == '\n'
-+        || (cp >= 0x21 && cp <= 0x2F) || (cp >= 0x3A && cp <= 0x40)
-+        || (cp >= 0x5B && cp <= 0x60) || (cp >= 0x7B && cp <= 0x7E)
-+        || (cp >= 0x00A0 && cp <= 0x00BF) || cp == 0x00D7 || cp == 0x00F7
-+        || (cp >= 0x2000 && cp <= 0x2BFF)
-+        || (cp >= 0x3000 && cp <= 0x3020)
-+        || (cp >= 0xFE30 && cp <= 0xFE6F)
-+        || (cp >= 0xFF01 && cp <= 0xFF0F) || (cp >= 0xFF1A && cp <= 0xFF20)
-+        || (cp >= 0xFF3B && cp <= 0xFF40) || (cp >= 0xFF5B && cp <= 0xFF65);
-+}
-+
-+// Opening and closing halves of the brackets that pair up and mirror inside a reversed run: ASCII,
-+// angle quotes, mathematical angles, and the CJK and fullwidth ones a Japanese title has.
-+struct BidiBracket { uint32_t open, close; };
-+const BidiBracket kBidiBrackets[] = {
-+    {'(', ')'}, {'[', ']'}, {'{', '}'}, {'<', '>'},
-+    {0x00AB, 0x00BB}, {0x2039, 0x203A}, {0x27E8, 0x27E9},
-+    {0x3008, 0x3009}, {0x300A, 0x300B}, {0x300C, 0x300D}, {0x300E, 0x300F}, {0x3010, 0x3011},
-+    {0xFF08, 0xFF09}, {0xFF3B, 0xFF3D}, {0xFF5B, 0xFF5D},
-+};
-+
-+uint32_t bidiMirror(uint32_t cp) {
-+    for (const BidiBracket& b : kBidiBrackets) {
-+        if (cp == b.open) return b.close;
-+        if (cp == b.close) return b.open;
-+    }
-+    return cp;
-+}
-+
-+bool bidiIsOpening(uint32_t cp) {
-+    for (const BidiBracket& b : kBidiBrackets)
-+        if (cp == b.open) return true;
-+    return false;
-+}
-+
-+// Does the nearest non-transparent logical neighbour of cps[i] (step = -1
-+// toward the string start, +1 toward the end) join across the boundary?
-+// Combining marks and zero-width formats (except ZWNJ/ZWJ) are transparent;
-+// ZWJ forces the join, ZWNJ blocks it. A letter neighbour joins when the
-+// facing side of its shape entry connects: the left neighbour must join left
-+// (toward its follower), the right neighbour must join right (toward its
-+// predecessor).
-+bool arNeighbourJoins(const std::vector<uint32_t>& cps, int i, int step) {
-+    for (int j = i + step; j >= 0 && j < (int)cps.size(); j += step) {
-+        uint32_t cp = cps[j];
-+        if (cp == 0x200D) return true;    // zero-width joiner
-+        if (cp == 0x200C) return false;   // zero-width non-joiner
-+        if (bidiIsCombining(cp) || bidiIsZeroWidth(cp)) continue;
-+        const OskArShape* sh = arShapeFor(cp);
-+        if (!sh) return false;
-+        return (step < 0) ? (sh->joinsLeft != 0) : (sh->joinsRight != 0);
-+    }
-+    return false;
-+}
-+
-+// Codepoint-level Arabic contextual shaping: resolves each letter to its
-+// isolated/final/initial/medial presentation form, ligates lam+alef (the marks
-+// written between them follow the ligature), and looks THROUGH combining marks
-+// and zero-width formats for join context so harakat do not break the join
-+// between their neighbours.
-+void arShapeVector(std::vector<uint32_t>& cps) {
-+    const int n = (int)cps.size();
-+    std::vector<uint32_t> out;
-+    out.reserve(n);
-+    for (int i = 0; i < n; i++) {
-+        uint32_t cp = cps[i];
-+        if (cp == 0x0644) {   // lam + alef variant -> ligature
-+            int a = i + 1;
-+            while (a < n && bidiIsCombining(cps[a])) a++;
-+            const OskArLamAlef* lig = nullptr;
-+            for (int k = 0; a < n && k < kOskArLamAlefCount; k++)
-+                if (kOskArLamAlef[k].alef == cps[a]) { lig = &kOskArLamAlef[k]; break; }
-+            if (lig) {
-+                bool joinPrev = arNeighbourJoins(cps, i, -1);
-+                uint32_t g = joinPrev ? lig->fin : lig->iso;
-+                out.push_back(g ? g : cp);
-+                for (int k = i + 1; k < a; k++) out.push_back(cps[k]);
-+                i = a;               // consume the alef
-+                continue;
-+            }
-+        }
-+        const OskArShape* sh = arShapeFor(cp);
-+        if (!sh) { out.push_back(cp); continue; }
-+        bool joinPrev = sh->joinsRight && arNeighbourJoins(cps, i, -1);
-+        bool joinNext = sh->joinsLeft  && arNeighbourJoins(cps, i, +1);
-+        uint32_t g;
-+        if (joinPrev && joinNext) g = sh->med ? sh->med : (sh->fin ? sh->fin : sh->iso);
-+        else if (joinPrev)        g = sh->fin ? sh->fin : sh->iso;
-+        else if (joinNext)        g = sh->ini ? sh->ini : sh->iso;
-+        else                      g = sh->iso;
-+        out.push_back(g ? g : cp);
-+    }
-+    cps.swap(out);
-+}
-+
-+uint8_t bidiClassOf(uint32_t cp) {
-+    if (bidiIsCombining(cp))  return BC_MARK;
-+    if (bidiIsDigit(cp))      return BC_NUM;
-+    if (bidiIsNumberSign(cp)) return BC_SIGN;
-+    if (bidiIsRtlLetter(cp))  return BC_R;
-+    if (bidiIsNeutral(cp))    return BC_NEU;
-+    return BC_L;
-+}
-+
-+const char kLrm[] = "\xe2\x80\x8e";   // U+200E, the left-to-right mark
-+
-+// A path or an address reads from its first letter in every language, folder by folder.
-+bool bidiIsPath(const char* s, int n) {
-+    if (n > 0 && s[0] == '/') return true;
-+    for (int i = 0; i + 2 < n && s[i] != ' '; i++)
-+        if (s[i] == ':' && s[i + 1] == '/' && s[i + 2] == '/') return true;
-+    return false;
-+}
-+
-+// Does the text read right-to-left as a whole? In an Arabic or Hebrew Nano every text with a letter
-+// of these scripts does, also one that starts with a Latin name or a size ("1.5 GB free of 100 GB");
-+// elsewhere, and for a path, the first letter decides. A text that starts with the left-to-right mark
-+// (nanoBidiLtr) never does. Allocates nothing: some lines ask every frame.
-+bool bidiParagraphRtl(const char* s, int n) {
-+    if (n >= 3 && memcmp(s, kLrm, 3) == 0) return false;
-+    const bool any = nanoLanguageIsRtl() && !bidiIsPath(s, n);
-+    for (int i = 0, adv = 0; i < n; i += adv) {
-+        const uint32_t cp = utf8DecodeAt(s, n, i, adv);
-+        if (bidiIsZeroWidth(cp)) continue;
-+        const uint8_t c = bidiClassOf(cp);
-+        if (c == BC_R) return true;
-+        if (c == BC_L && !any) return false;
-+    }
-+    return false;
-+}
-+
-+// A number counts as right-to-left context for the brackets around it (rule N0).
-+uint8_t bidiStrongOf(uint8_t c) { return c == BC_NUM ? (uint8_t)BC_R : c; }
-+
-+// Rule N0: both ends of a bracket pair take one direction, so "(USA)" after a Latin name in a Hebrew
-+// line keeps its closing bracket. Text of the paragraph's direction inside decides; with only the
-+// other direction inside, the text before the pair does.
-+void bidiPairBrackets(const std::vector<uint32_t>& cps, uint8_t para, std::vector<uint8_t>& cls) {
-+    const int n = (int)cps.size();
-+    std::vector<int> open;
-+    std::vector<std::pair<int, int>> pairs;
-+    for (int i = 0; i < n; i++) {
-+        if (cls[i] != BC_NEU) continue;
-+        if (bidiIsOpening(cps[i])) {
-+            if (open.size() >= 63) break;   // the standard's limit
-+            open.push_back(i);
-+            continue;
-+        }
-+        const uint32_t want = bidiMirror(cps[i]);
-+        if (want == cps[i]) continue;       // not a bracket
-+        for (int k = (int)open.size() - 1; k >= 0; k--) {
-+            if (cps[open[k]] != want) continue;
-+            pairs.push_back({open[k], i});
-+            open.resize(k);
-+            break;
-+        }
-+    }
-+    std::sort(pairs.begin(), pairs.end());
-+    for (const auto& p : pairs) {
-+        bool same = false, other = false;
-+        for (int i = p.first + 1; i < p.second; i++) {
-+            if (cls[i] == BC_NEU) continue;
-+            if (bidiStrongOf(cls[i]) == para) same = true; else other = true;
-+        }
-+        if (!same && !other) continue;      // nothing inside: neutral like the rest
-+        uint8_t dir = para;
-+        if (!same) {
-+            int i = p.first - 1;
-+            while (i >= 0 && cls[i] == BC_NEU) i--;
-+            if (i >= 0) dir = bidiStrongOf(cls[i]);
-+        }
-+        cls[p.first] = cls[p.second] = dir;
-+    }
-+}
-+
-+// Resolves every codepoint to BC_L, BC_R or BC_NUM.
-+std::vector<uint8_t> bidiResolve(const std::vector<uint32_t>& cps, uint8_t para) {
-+    const int n = (int)cps.size();
-+    std::vector<uint8_t> cls(n);
-+    for (int i = 0; i < n; i++) {
-+        cls[i] = bidiClassOf(cps[i]);
-+        // Combining marks take their base's class (marks with no base act neutral).
-+        if (cls[i] == BC_MARK) cls[i] = (i > 0) ? cls[i - 1] : (uint8_t)BC_NEU;
-+    }
-+    // Signs touching a digit are part of the number, others are neutral.
-+    for (int i = 0; i < n; ) {
-+        if (cls[i] != BC_SIGN) { i++; continue; }
-+        int j = i;
-+        while (j < n && cls[j] == BC_SIGN) j++;
-+        const bool num = (i > 0 && cls[i - 1] == BC_NUM) || (j < n && cls[j] == BC_NUM);
-+        std::fill(cls.begin() + i, cls.begin() + j, (uint8_t)(num ? BC_NUM : BC_NEU));
-+        i = j;
-+    }
-+    // Field separators ('|', two spaces and more) keep the paragraph's order of the fields.
-+    auto isSpace = [&](int i) { return i >= 0 && i < n && cps[i] == ' '; };
-+    for (int i = 0; i < n; i++) {
-+        if (cps[i] == '|' || cps[i] == '\t' || cps[i] == '\n'
-+                || (isSpace(i) && (isSpace(i - 1) || isSpace(i + 1))))
-+            cls[i] = para;
-+    }
-+    // What a file type, a path or a signed number starts with belongs to it.
-+    auto isLead = [&](int i) {
-+        return cps[i] == '/' || cps[i] == '.' || cps[i] == '*' || cps[i] == '+' || cps[i] == '-'
-+            || cps[i] == 0x2212;
-+    };
-+    for (int i = 0; i < n; ) {
-+        if (!isLead(i)) { i++; continue; }
-+        int j = i;
-+        while (j < n && isLead(j)) j++;
-+        const bool starts = i == 0 || cps[i - 1] == ' ' || cps[i - 1] == '"' || bidiIsOpening(cps[i - 1]);
-+        if (starts && j < n && (cls[j] == BC_L || cls[j] == BC_NUM))
-+            std::fill(cls.begin() + i, cls.begin() + j, cls[j]);
-+        i = j;
-+    }
-+    // "91.8", "10:30": one number, so that the unit after it moves all of it and not its last digits.
-+    auto isSeparator = [&](int i) {
-+        return cps[i] == '.' || cps[i] == ',' || cps[i] == ':' || cps[i] == '/' || cps[i] == '-';
-+    };
-+    for (int i = 1; i + 1 < n; i++)
-+        if (cls[i] == BC_NEU && isSeparator(i) && cls[i - 1] == BC_NUM && cls[i + 1] == BC_NUM) cls[i] = BC_NUM;
-+    // A number after Latin text, or right before it ("1.5 GB"), is part of that text.
-+    uint8_t last = para;
-+    for (int i = 0; i < n; ) {
-+        if (cls[i] == BC_L || cls[i] == BC_R) last = cls[i];
-+        if (cls[i] != BC_NUM) { i++; continue; }
-+        int j = i;
-+        while (j < n && cls[j] == BC_NUM) j++;
-+        const int unit = isSpace(j) ? j + 1 : j;
-+        if (last == BC_L || (unit < n && cls[unit] == BC_L)) {
-+            std::fill(cls.begin() + i, cls.begin() + j, (uint8_t)BC_L);
-+            last = BC_L;
-+        }
-+        i = j;
-+    }
-+    bidiPairBrackets(cps, para, cls);
-+    // Neutral spans join the two sides when these agree. Next to a number, the side that differs from
-+    // the paragraph wins: a number between Latin parts stays with them in a right-to-left line, and
-+    // one after a Hebrew word follows it in a left-to-right line. Otherwise the paragraph decides.
-+    uint8_t prev = para;
-+    for (int i = 0; i < n; ) {
-+        if (cls[i] != BC_NEU) { prev = cls[i]; i++; continue; }
-+        int j = i;
-+        while (j < n && cls[j] == BC_NEU) j++;
-+        const uint8_t next = (j < n) ? cls[j] : para;
-+        uint8_t fill = para;
-+        if (prev == next) fill = prev;
-+        else if (prev == BC_NUM) fill = next;
-+        else if (next == BC_NUM) fill = prev;
-+        std::fill(cls.begin() + i, cls.begin() + j, fill);
-+        i = j;
-+    }
-+    return cls;
-+}
-+
-+} // namespace
 +
 +bool nanoTextIsRtl(const char* s) {
-+    return s && bidiParagraphRtl(s, (int)strlen(s));
++    return s && mayMatter(s) && nanoffi::call<bool>(nano_ffi_bidi_is_rtl, s, nanoLanguageIsRtl());
 +}
 +
-+bool nanoTextHasRtl(const char* s) {
-+    if (!s) return false;
-+    const int n = (int)strlen(s);
-+    for (int i = 0, adv = 0; i < n; i += adv) {
-+        const uint32_t cp = utf8DecodeAt(s, n, i, adv);
-+        if (!bidiIsZeroWidth(cp) && bidiClassOf(cp) == BC_R) return true;
-+    }
-+    return false;
-+}
++bool nanoTextHasRtl(const char* s) { return s && mayMatter(s) && nanoffi::call<bool>(nano_ffi_bidi_has_rtl, s); }
 +
-+std::string nanoBidiLtr(const std::string& s) {
-+    return nanoTextHasRtl(s.c_str()) ? kLrm + s : s;
-+}
++std::string nanoBidiLtr(const std::string& s) { return nanoffi::call<std::string>(nano_ffi_bidi_ltr, s); }
 +
 +std::string nanoBidiVisual(const std::string& s) {
-+    if (s.empty()) return s;
-+    // Decode, noting whether any work is needed at all.
-+    const int len = (int)s.size();
-+    std::vector<uint32_t> cps;
-+    cps.reserve(s.size());
-+    bool hasRtl = false, hasZw = false;
-+    for (int i = 0, adv = 0; i < len; i += adv) {
-+        const uint32_t cp = utf8DecodeAt(s.data(), len, i, adv);
-+        cps.push_back(cp);
-+        if (bidiIsZeroWidth(cp)) hasZw = true;
-+        else if (bidiClassOf(cp) == BC_R) hasRtl = true;
-+    }
-+    if (!hasRtl && !hasZw) return s;
-+
-+    const uint8_t para = bidiParagraphRtl(s.data(), len) ? BC_R : BC_L;
-+    if (hasRtl) arShapeVector(cps);   // ZWJ/ZWNJ still present for join context
-+
-+    if (hasZw) {
-+        std::vector<uint32_t> kept;
-+        kept.reserve(cps.size());
-+        for (uint32_t cp : cps)
-+            if (!bidiIsZeroWidth(cp)) kept.push_back(cp);
-+        cps.swap(kept);
-+    }
-+    if (!hasRtl) {   // only stripped zero-width marks: logical order stands
-+        std::string out;
-+        out.reserve(s.size());
-+        for (uint32_t cp : cps) out += utf8Encode(cp);
-+        return out;
-+    }
-+
-+    // Levels as in rule I1/I2 (odd = right-to-left), one per cluster: a base and its combining marks.
-+    const int n = (int)cps.size();
-+    const std::vector<uint8_t> cls = bidiResolve(cps, para);
-+    struct Cluster { int a, b; uint8_t level; };   // [a, b)
-+    std::vector<Cluster> order;
-+    order.reserve(n);
-+    for (int i = 0; i < n; i++) {
-+        if (i > 0 && bidiIsCombining(cps[i])) { order.back().b = i + 1; continue; }
-+        const uint8_t level = cls[i] == BC_R ? 1 : (para == BC_R || cls[i] == BC_NUM) ? 2 : 0;
-+        order.push_back({i, i + 1, level});
-+    }
-+    // Rule L2: reverse every run of level 2, then every run of level 1 and up.
-+    for (int level = 2; level >= 1; level--) {
-+        auto in = [level](const Cluster& c) { return c.level >= level; };
-+        for (auto from = order.begin(); from != order.end(); ) {
-+            from = std::find_if(from, order.end(), in);
-+            const auto to = std::find_if_not(from, order.end(), in);
-+            std::reverse(from, to);
-+            from = to;
-+        }
-+    }
-+    std::string out;
-+    out.reserve(s.size() + s.size() / 2);   // the Arabic presentation forms are a byte longer
-+    for (const Cluster& c : order) {
-+        out += utf8Encode(c.level == 1 ? bidiMirror(cps[c.a]) : cps[c.a]);
-+        for (int i = c.a + 1; i < c.b; i++) out += utf8Encode(cps[i]);
-+    }
-+    return out;
++    return nanoffi::call<std::string>(nano_ffi_bidi_visual, s, nanoLanguageIsRtl());
 +}
 +
 +} // namespace android
@@ -57986,4 +57510,434 @@ index 00000000000..35d5caf9770
 +}
 +
 +}  // namespace nanodisplay
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h
+new file mode 100644
+index 00000000000..c7609388cf1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h
+@@ -0,0 +1,191 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The display Nano draws on. Docked (the default): while a monitor is plugged in it
++// is Android's display 0 (layer stack 0) and the panel is switched off; unplugged, the panel is
++// display 0 again (LogicalDisplayMapper.gammaosArrangeLocked). So the target is the display showing
++// layer stack 0, except on a device with two panels, where persist.gammaos.nano.primary_display
++// names the panel Nano draws on unless a monitor has display 0. A second screen is another panel:
++// beside a panel target, or, in dual screen mode (persist.gammaos.display.mode=dual, where the panel
++// stays on beside the monitor), beside a monitor target. In mirror mode the panel stays display 0 and
++// the monitor shows layer stack 0 too: the panel is the target and the monitor is never a second
++// screen. Pure, so host tests can use it; NanoDisplayTargetSf.h gathers the displays from
++// SurfaceFlinger.
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace android {
++namespace nanodisplay {
++
++// The layer stack DisplayManager gives a display it blanks or switches off.
++constexpr uint32_t kBlankLayerStack = UINT32_MAX;
++
++struct Display {
++    uint64_t id = 0;            // physical display id
++    int port = 0;
++    bool hasLayerStack = false; // SurfaceFlinger reported its state
++    uint32_t layerStack = 0;
++    bool internal = true;       // a built-in panel, not a monitor
++    // A monitor SurfaceFlinger still lists after it was unplugged: its connector reads disconnected.
++    // Unplugged while the device slept, SurfaceFlinger can hear of it only after the wake. It is
++    // neither a panel nor a monitor in use (isGhostMonitor), and nothing is drawn on it.
++    bool ghost = false;
++};
++
++struct Choice {
++    int target = -1;      // index into the displays; -1 when there are none
++    int second = -1;      // a second panel to draw on, -1 for none
++    int blankSecond = -1; // dual screen mode: the panel beside the monitor while it shows nothing
++    bool monitor = false; // the target is a monitor (the touchscreen belongs to the second, if any)
++    bool shown = false;   // a display shows layer stack 0 (none while the screens are off)
++    // Dual screen mode with the panel as the main screen (display 0, the target): the monitor beside
++    // it, the second screen. Nano draws nothing there (Android's apps do); also for a moment at a
++    // plug-in, before the monitor takes display 0.
++    int secondMonitor = -1;
++    // A monitor that is gone is still listed (Display::ghost). Dual screen is judged by the displays
++    // that are there; with the monitor gone and the panel not yet display 0, the panel is the target.
++    bool ghost = false;
++};
++
++Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMode = false);
++
++// The display Nano's second-screen surfaces go on (swaproles49). Beside a monitor target it is the
++// panel (c.second). With the built-in screen as the main screen (panelIsMain: system_server's
++// sys.gammaos.display.main_now is "panel") it is the monitor beside it (c.secondMonitor): the roles are
++// the same, only the screens are exchanged. index -1: no second screen to draw on; monitor: it is the
++// monitor, which has no touchscreen.
++struct SecondScreen {
++    int index = -1;
++    bool monitor = false;
++};
++SecondScreen secondScreen(const Choice& c, bool panelIsMain);
++
++// Whether Nano's layer moves from the layer stack it is on (applied) to the one its display has now
++// (shown). Not to a blanked one: on a device with two panels (the RG DS) the other panel can show layer
++// stack 0 while Nano's is still blanked, for a moment around sleep. A layer that stays where it is shows
++// as soon as its panel does; one on kBlankLayerStack is on no screen until Nano's next look.
++bool followStack(uint32_t applied, uint32_t shown);
++
++// The second screen's surface is made at the size its display has when it is made (WindowManager's
++// layer stack size). When the screens exchange roles the display's id passes to the other device, and
++// for a moment its size is still the old device's: the monitor beside the built-in screen was given a
++// square surface, drawn in a corner of it (dualcrash52). So the surface follows the display: it is
++// made again once the display shows a size other than the surface's, and shows the same one on two
++// looks in a row (the size settles after a change, and a look in the middle of it would make the
++// surface at a size that is gone again). All sizes are in pixels; a size of 0 or less is not known yet.
++bool secondSurfaceStale(int createdW, int createdH, int shownW, int shownH, int seenW, int seenH);
++
++// A display SurfaceFlinger reports is a monitor, as system_server decides it
++// (GammaosScreenArrangement.externalIsMonitor): one the composer calls external while a DisplayPort
++// or HDMI connector has a monitor, and, on a device with two panels (where the composer calls the
++// second panel external too), only one whose EDID names it.
++bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels);
++
++// A display SurfaceFlinger lists that is a monitor no longer there: external, and not a monitor in use
++// (isMonitor) nor, on a device with two panels, the second panel (an external one without an EDID).
++// Unplugging a monitor while the device sleeps leaves it listed until SurfaceFlinger processes the
++// hotplug after the wake; read as a built-in panel it would be a screen Nano draws on, with the real
++// panel its second screen.
++bool isGhostMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels);
++
++// sys.gammaos.dock.ghost: the physical display system_server removed as a monitor whose dock went while
++// the Cube slept (GammaosDockGhost.GHOST_PROP). SurfaceFlinger still lists it and its connector still
++// reads connected, so isGhostMonitor alone does not see it (review 52).
++constexpr const char* kDockGhostProp = "sys.gammaos.dock.ghost";
++// PROP names display ID (a decimal physical display id).
++bool ghostNamed(const char* prop, uint64_t id);
++
++// Where nano-rescue's layer (the CPU Quick Menu, PLAN.md section 4.4) goes: the target's layer stack
++// (the main screen: the monitor while it has display 0, docked or dual screen; the panel otherwise; in
++// mirror mode the panel's, which the monitor shows too), never a blanked one (kBlankLayerStack), where
++// nothing would show it. While the target shows nothing (asleep, or blanked half way through a
++// switch) the layer stays on the screen it is on; a layer on none yet goes on layer stack 0, which
++// whichever display is the main screen next shows. uiOnPanel: Nano's own UI is up on the panel beside
++// the monitor (dual screen, the overlay says so): the CPU Quick Menu goes there too, over it, so both
++// Quick Menus are on the same screen.
++struct LayerPlace {
++    int display = -1;     // the display whose size the layer takes (-1: none)
++    uint32_t layerStack = 0;
++    bool keep = false;    // leave the layer where it is
++};
++LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bool placed, uint32_t placedStack,
++                       bool uiOnPanel = false);
++// uiOnPanel also covers the swapped arrangement (swaproles49): the panel is the target and Nano's UI is
++// up on the monitor beside it (c.secondMonitor), so the CPU Quick Menu goes there too.
++
++// Dual screen mode: what Nano shows, for where its UI draws.
++struct UiState {
++    bool overGame = false;      // the overlay is up over a running game
++    bool media = false;         // a video, photo, PDF, music or ES-DE media viewer is up
++    bool menu = false;          // the Quick Menu, Applications, the button map or the ES-DE menu
++    bool settingsOpen = false;  // inside Nano's settings (past the Settings category itself)
++    // The UI would be touch-only there: it ignores the pad (NanoMenu::mDualTouchOnly, set when a game
++    // or app on the main screen keeps the controller; NanoOverlayPause.h raiseTreatment).
++    bool touchOnly = false;
++};
++
++// The UI draws on the panel beside the monitor: over a game always (the game keeps the monitor),
++// else for the menus and settings; media and the home stay on the monitor. Owner rule 2026-12-10:
++// the controller never has focus on the second screen, so only a UI that ignores the pad (touchOnly)
++// draws there, with the dock notice excepted. A menu that needs the pad (the home's Quick Menu and
++// settings, with nothing on the main screen; the controller view) draws on the main screen as it
++// does on a single screen.
++bool uiOnPanel(const UiState& s);
++
++// Where a touchscreen's touches go (mainscr, 2026-12-09). With the monitor as the main screen the
++// built-in screen is a touchscreen beside it. Its touches are Nano's when the UI is on it (kPrimary,
++// the usual path), or when Nano's own pass draws touch zones on it while the UI stays on the monitor
++// (kPanel: the ES-DE game list beside the monitor's system view). Otherwise the panel is off or shows
++// another app, which takes the touch itself (kIgnore). panelZonesLive is what the panel pass really
++// registered in its last frame, so the route follows what is drawn and heals itself.
++// secondIsMonitor (swaproles49): the built-in screen is the main screen and the monitor the second. The
++// touchscreen is the main screen's then, so with Nano's UI on the monitor (which has no touchscreen)
++// its touches go to the game on the main screen: kIgnore.
++enum class TouchRoute { kIgnore, kPrimary, kPanel };
++TouchRoute touchRoute(bool targetMonitor, bool uiOnPanel, bool panelZonesLive, bool secondIsMonitor = false);
++
++// The dock notices (build 44, item docknotice2) show on the Cube's own screen. Docked with a monitor
++// as display 0 the panel is off, so Nano asks system_server for it: kPanelNoticeProp "1" makes docked
++// mode arrange the screens as mirror mode does (GammaosScreenArrangement.PANEL_NOTICE_PROP), and the
++// panel is display 0 and Nano's target until Nano clears it. Dual Screen and mirror mode already have
++// the panel on.
++constexpr const char* kPanelNoticeProp = "sys.gammaos.display.panel_notice";
++
++// Whether Nano asks for the panel now: a notice is up, Nano's home is in front (not a game or an app),
++// the mode is docked, and Nano's target is a monitor with the panel off, or Nano asked already (the
++// panel is then its target, so panelsOff is false).
++bool panelForNotice(bool noticeUp, bool homeInFront, bool dockedMode, bool panelsOff, bool asked);
++
++// How system_server has the screens arranged now, as LogicalDisplayMapper last applied it
++// (GammaosScreenArrangement.ARRANGED_PROP): "docked", "dual" or "mirror" while a monitor is in, empty
++// with none. Its mode watch applies kPanelNoticeProp and a mode switch up to a second after they are
++// set (review44 round 1), so a launch right after a notice closes, or one that gives the panel back,
++// would start a game on display 0 while it is still the panel and then move it to the monitor.
++constexpr const char* kArrangedProp = "sys.gammaos.display.arranged";
++
++// The screens are arranged as asked: as mirror mode for docked mode with the panel asked for a notice,
++// else as the mode (persist.gammaos.display.mode: "dual", "mirror", anything else docked). Nothing to
++// wait for with no monitor (arranged empty).
++bool arrangedAsAsked(const char* mode, bool panelAsked, const char* arranged);
++
++// A launch waits for that at most this long (the mode watch polls each second).
++constexpr int64_t kArrangeWaitMs = 3000;
++
++}  // namespace nanodisplay
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTargetSf.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayTargetSf.h
+new file mode 100644
+index 00000000000..f530c0ad6d1
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayTargetSf.h
+@@ -0,0 +1,93 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// NanoDisplayTarget's displays, from SurfaceFlinger: for gammaos-nano.
++#pragma once
++
++#include <cutils/properties.h>
++#include <dirent.h>
++#include <gui/SurfaceComposerClient.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <ui/DisplayState.h>
++#include <ui/StaticDisplayInfo.h>
++
++#include <string>
++#include <vector>
++
++#include "NanoDisplayTarget.h"
++#include "NanoMonitor.h"
++
++namespace android {
++namespace nanodisplay {
++
++// A DisplayPort or HDMI connector reports a monitor connected (NanoMonitor.h).
++inline bool monitorConnected() { return nanomonitor::monitorConnected(); }
++
++// A device with two panels: Nano draws on a chosen port, or the dual-stack screens are on.
++inline bool twoPanels() {
++    return property_get_int32("persist.gammaos.nano.primary_display", 0) > 0 ||
++           property_get_bool("persist.gammaos.dualstack.enabled", false);
++}
++
++// SurfaceFlinger calls every display but the first external when the composer doesn't say, a second
++// panel included: which are monitors is isMonitor's rule.
++inline std::vector<Display> sfDisplays(const std::vector<PhysicalDisplayId>& ids) {
++    std::vector<Display> out;
++    const bool connected = monitorConnected();
++    const bool dual = twoPanels();
++    char ghostProp[PROPERTY_VALUE_MAX] = {};
++    property_get(kDockGhostProp, ghostProp, "");
++    for (const PhysicalDisplayId& id : ids) {
++        Display d;
++        d.id = id.value;
++        d.port = static_cast<int>(id.getPort());
++        ui::StaticDisplayInfo info;
++        const bool known = SurfaceComposerClient::getStaticDisplayInfo(id.value, &info) == NO_ERROR;
++        const bool external = known && info.connectionType != ui::DisplayConnectionType::Internal;
++        const bool hasInfo = known && info.deviceProductInfo.has_value();
++        // A monitor unplugged while the device slept is listed until SurfaceFlinger hears of it after
++        // the wake: its connector already reads disconnected (isGhostMonitor).
++        // One system_server removed (its dock went while the Cube slept) still reads connected: it is
++        // named in kDockGhostProp (review 52).
++        d.ghost = isGhostMonitor(external, connected, hasInfo, dual) || (external && ghostNamed(ghostProp, id.value));
++        d.internal = !(known && isMonitor(external, connected, hasInfo, dual)) && !d.ghost;
++        if (const sp<IBinder> token = SurfaceComposerClient::getPhysicalDisplayToken(id)) {
++            ui::DisplayState state;
++            if (SurfaceComposerClient::getDisplayState(token, &state) == NO_ERROR) {
++                d.hasLayerStack = true;
++                d.layerStack = state.layerStack.id;
++            }
++        }
++        out.push_back(d);
++    }
++    return out;
++}
++
++// choose() with the properties, for displays already gathered (sfDisplays).
++inline Choice sfChoose(const std::vector<Display>& displays) {
++    char port[PROPERTY_VALUE_MAX] = {};
++    property_get("persist.gammaos.nano.primary_display", port, "0");
++    char mode[PROPERTY_VALUE_MAX] = {};
++    property_get("persist.gammaos.display.mode", mode, "docked");
++    return choose(displays, atoi(port), strcmp(mode, "dual") == 0);
++}
++
++inline Choice sfChoose(const std::vector<PhysicalDisplayId>& ids) { return sfChoose(sfDisplays(ids)); }
++
++}  // namespace nanodisplay
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDockState.h b/frameworks/base/cmds/gammaos-nano/NanoDockState.h
+new file mode 100644
+index 00000000000..9e28476fd53
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDockState.h
+@@ -0,0 +1,82 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// What Nano holds about the screens (Dual Screen, which screen is the monitor), worked out afresh from the
++// displays that are there now (dockwake52, owner build 51 finding: a dock removed while the device slept
++// left Nano in Dual Screen with no menu). Nothing here remembers the last answer: followDisplay0 asks it
++// each time it looks, so a display that went while Nano was not looking (asleep, parked behind a game) or
++// whose removal reached SurfaceFlinger late is dealt with at the next look. Pure, so host tests can use it.
++#pragma once
++
++#include "NanoDisplayTarget.h"
++
++namespace android {
++namespace nanodock {
++
++struct Screens {
++    bool targetMonitor = false;   // the target (display 0, where the main screen is) is the monitor
++    bool dual = false;            // a second screen exists: Nano draws its second-screen surfaces on it
++    int secondIndex = -1;         // its display, an index into the displays
++    bool secondIsMonitor = false; // it is the monitor (the built-in screen is the main screen)
++    bool monitorSecond = false;   // the monitor is beside the built-in screen as the main screen
++    bool keepDual = false;        // leave Dual Screen as it is: the panel is blank for a moment around sleep
++    bool monitorGone = false;     // a monitor that is unplugged is still listed (Choice::ghost)
++};
++
++// The screens for a choice (nanodisplay::choose over the live displays). dualOn: Nano holds Dual Screen
++// now. blankIsSecond: the panel blanked beside the monitor is the one Nano's second screen is on; the
++// panel blanks before the monitor around sleep and Dual Screen stays on then (it turns on only once the
++// panel shows something, but turns off only when the monitor or the panel is really gone).
++inline Screens derive(const nanodisplay::Choice& c, bool panelIsMain, bool dualOn, bool blankIsSecond) {
++    Screens s;
++    s.targetMonitor = c.monitor;
++    s.monitorGone = c.ghost;
++    const nanodisplay::SecondScreen sec = nanodisplay::secondScreen(c, panelIsMain);
++    s.secondIndex = sec.index;
++    s.dual = sec.index >= 0;
++    s.secondIsMonitor = s.dual && sec.monitor;
++    s.monitorSecond = c.secondMonitor >= 0;
++    s.keepDual = dualOn && c.monitor && c.second < 0 && c.blankSecond >= 0 && blankIsSecond;
++    return s;
++}
++
++// Dual Screen was on and is over, with nothing keeping it: the surfaces on the second screen go, the UI
++// comes back to the main screen, and what was on the second screen (an app opened there, the menu over a
++// game, a game moved to it) goes or comes back. Not while the second screen is only blank around sleep.
++inline bool secondScreenGone(bool dualOn, const Screens& now) {
++    return dualOn && !now.dual && !now.keepDual;
++}
++
++// The same ghost on a platform whose displays are named by another process (Linux: thimsy-session
++// names the output and the second screen, and supplies the DRM facts; SYNC54 slice 6). The dock
++// removed while the device slept leaves the monitor still named at the wake, before the session's
++// hotplug settle re-reads the connectors: a named monitor whose connector the facts say is not
++// connected is a ghost, and Nano is on the built-in screen alone until the session names a real
++// one. Facts not known (the session has not published them) never make a ghost: the named screen
++// stands, as before.
++struct WakeFacts {
++    bool known = false;             // the platform published its connector facts
++    bool monitorNamed = false;      // a monitor is named as the main or the second screen
++    bool monitorConnected = false;  // its connector reads connected in those facts
++};
++inline bool ghostMonitor(const WakeFacts& f) {
++    return f.known && f.monitorNamed && !f.monitorConnected;
++}
++// On a ghost, Dual Screen is over and the panel is the main screen, whatever was named.
++inline bool singleScreenOnWake(const WakeFacts& f) { return ghostMonitor(f); }
++
++}  // namespace nanodock
++}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDockWake.h b/frameworks/base/cmds/gammaos-nano/NanoDockWake.h
+new file mode 100644
+index 00000000000..5c205a67a92
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDockWake.h
+@@ -0,0 +1,40 @@
++// A docked device asleep wakes on a controller's button (nano-144's DockWake: OWNER_DECISIONS_43
++// fix-nanousb-6 and fix-review3-1; the owner's rule "when docked, any controller input or the power
++// button wakes it"; docs/linux/controls.md Q9; docs/linux/DECISIONS.md CU-W40-D7-4). Header only and
++// plain C++: build 44 gammapad's DockWake.h on its own, so thimsy-padd on Linux asks for the wake as
++// gammapad asks for it on Android, and gammapad can take this header in place of its own (Android
++// TODO.md, after the AOSP job). Held to the same cases (test/unit/NanoDockWake_test.cpp).
++//
++// The press that counts is gammapad's isPadPress (NanoRumbleRoute.h): a key going down or the d-pad
++// hat pushed, never a stick. Nano's own sleep loop, which reads the buttons itself, uses
++// usbguard::dockWakeInput (NanoUsbGuard.h).
++#pragma once
++
++#include <cstdint>
++
++namespace android {
++namespace dockwake {
++
++// At most one wake request this often (gammapad's kDockWakeGapMs).
++inline constexpr int64_t kGapMs = 2000;
++
++// gammapad's DockWake: a press at nowMs, with the wake armed (Nano's sys.gammaos.nano.dockwake on
++// Android; the session's sys.thimsy.dock.idle with a game in front on Linux). True when a wake should
++// be asked for now: armed, and no request in the last kGapMs (a clock that went back counts as a gap).
++class PressGap {
++public:
++    bool press(bool armed, int64_t nowMs) {
++        if (!armed) return false;
++        if (sent_ && nowMs >= lastMs_ && nowMs - lastMs_ < kGapMs) return false;
++        sent_ = true;
++        lastMs_ = nowMs;
++        return true;
++    }
++
++private:
++    bool sent_ = false;
++    int64_t lastMs_ = 0;
++};
++
++}  // namespace dockwake
 +}  // namespace android

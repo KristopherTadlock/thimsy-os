@@ -36,7 +36,7 @@ NANO_REL = os.path.join('frameworks', 'base', 'cmds', 'gammaos-nano')
 
 
 def conversions(s, space_flag):
-    """The printf conversions of s in order, as NanoI18n.cpp conversions() finds them."""
+    """The printf conversions of s in order, as conversions() in rust/crates/nano-core/src/i18n.rs finds them."""
     out = []
     i, n = 0, len(s)
     while i < n:

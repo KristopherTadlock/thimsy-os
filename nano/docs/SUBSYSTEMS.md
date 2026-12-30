@@ -87,7 +87,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 
 - `NanoOsk.cpp` / `.h`, `NanoOskTypes.h`, `NanoOskInput.h`, `NanoOskLayouts.h`,
   `NanoOskLayoutsExtra.h` — engine + layouts.
-- `NanoOskArabic.h`, `NanoOskHangul.h`, `NanoOskKana.h`, `NanoOskKanji.h`,
+- `NanoOskHangul.h`, `NanoOskKana.h`, `NanoOskKanji.h`,
   `NanoOskPinyin.h` — per-script input methods.
 
 ## Game runners
@@ -124,7 +124,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 ## Strings + i18n
 
 - `NanoMenuStrings.cpp` / `.h` — UI string table.
-- `NanoI18n.cpp` / `.h` — runtime translation loader (per-language JSON).
+- `NanoI18n.cpp` / `.h` — runtime translation loader (per-language JSON; the reading is `rust/crates/nano-core/src/i18n.rs`).
 
 ## Hardware audio
 

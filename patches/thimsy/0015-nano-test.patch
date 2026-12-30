@@ -31903,7 +31903,7 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..94a6e3b25a7
+index 00000000000..193702ede55
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 @@ -0,0 +1,799 @@
@@ -31945,7 +31945,7 @@ index 00000000000..94a6e3b25a7
 +
 +
 +def conversions(s, space_flag):
-+    """The printf conversions of s in order, as NanoI18n.cpp conversions() finds them."""
++    """The printf conversions of s in order, as conversions() in rust/crates/nano-core/src/i18n.rs finds them."""
 +    out = []
 +    i, n = 0, len(s)
 +    while i < n:

@@ -41,7 +41,7 @@ NanoGlyphPack_test	-	-
 NanoGpuStall_test	-	-
 NanoHakuxSetup_test	NanoAppFiles.cpp NanoBiosUtil.cpp NanoHakuxSetup.cpp	-
 NanoHotkeyCombo_test	NanoJson.cpp	-
-NanoI18n_test	NanoJson.cpp NanoI18n.cpp	-
+NanoI18n_test	NanoI18n.cpp	-
 NanoIconLater_test	-	-
 NanoIdlePolicy_test	-	-
 NanoJson_test	NanoJson.cpp	-
@@ -81,7 +81,7 @@ NanoRescueInput_test	-	-
 NanoRescueMenu_test	-	-
 NanoRescueProcs_test	-	-
 NanoRescueShm_test	-	-
-NanoRescueText_test	NanoBidi.cpp NanoJson.cpp NanoI18n.cpp NanoTextWrap.cpp NanoCpuRaster.cpp NanoRescueText.cpp NanoFontIndex.cpp NanoFontStream.cpp	ft2build.h
+NanoRescueText_test	NanoBidi.cpp NanoI18n.cpp NanoTextWrap.cpp NanoCpuRaster.cpp NanoRescueText.cpp NanoFontIndex.cpp NanoFontStream.cpp	ft2build.h
 NanoRetroArchCmd_test	-	-
 NanoReturnPlace_test	-	-
 NanoRomFolders_test	-	-

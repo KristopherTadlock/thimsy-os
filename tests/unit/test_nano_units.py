@@ -351,6 +351,11 @@ def object_path(key):
     return os.path.join(_OBJECT_DIR[0], key + ".o")
 
 
+def rust_for(work, texts):
+    """What a program of these files links of Nano's Rust: nothing where none of them calls it."""
+    return util.nano_rust(work) if any('#include "NanoFfiCall.h"' in text for text in texts) else []
+
+
 class HostTests(util.TestCase):
     def build_and_run(self, name):
         if name in _RUNS:
@@ -374,6 +379,7 @@ class HostTests(util.TestCase):
                     f.write(text)
                 if rel in rels:
                     files.append(dest)
+            rust = rust_for(work, [util.slurp(f, text=True) for f in files])
             exe = os.path.join(work, name)
             objs = []
             if len(files) == 3:
@@ -383,7 +389,7 @@ class HostTests(util.TestCase):
                                         "-o", exe + ".o"], timeout=300))
                 objs.append(exe + ".o")
             self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror"] + TEST_WARN + ["-I", GTEST, "-I", work,
-                                    files[-1]] + objs + ["-o", exe], timeout=300))
+                                    files[-1]] + objs + rust + ["-o", exe], timeout=300))
             _RUNS[name] = ran_whole(self, util.run([exe], env=program_env(work), input=""),
                                     util.slurp(files[-1], text=True))
             return _RUNS[name]
@@ -457,7 +463,7 @@ class HostTests(util.TestCase):
                     f.write(browser)
                 env["NANO_TEST_FIXTURES"] = os.path.join(nano, "test", "fixtures")
             env.update(env_extra or {})
-            rust = util.nano_rust(work) if any('#include "NanoFfiCall.h"' in text for text in texts.values()) else []
+            rust = rust_for(work, texts.values())
             objs = []
             for rel in helpers:
                 extra = (["-Wno-deprecated-declarations"]

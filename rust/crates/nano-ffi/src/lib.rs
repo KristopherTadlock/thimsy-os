@@ -12,6 +12,7 @@
 pub mod app_files;
 pub mod archive;
 pub mod avi_file;
+pub mod bidi;
 pub mod bios_util;
 pub mod bridge;
 pub mod digest;
@@ -22,15 +23,19 @@ pub mod esde_system;
 pub mod esde_theme;
 pub mod esde_theme_download;
 pub mod files;
+pub mod i18n;
 pub mod json;
 pub mod library;
+pub mod locale_code;
 pub mod manual;
 pub mod media_fetch;
 pub mod nds_banner;
 pub mod owned_files;
 pub mod playlists;
 pub mod subtitles;
+pub mod text_wrap;
 pub mod ts_read;
+pub mod utf8_case;
 pub mod vid_container;
 
 use std::ffi::c_char;

@@ -176,7 +176,7 @@
   "NanoBidi.cpp": {
    "includes": [
     "nano:NanoBidi.h",
-    "nano:NanoOskArabic.h",
+    "nano:NanoFfiCall.h",
     "nano:NanoTextDirection.h"
    ]
   },
@@ -760,8 +760,8 @@
   },
   "NanoI18n.cpp": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoI18n.h",
-    "nano:NanoJson.h",
     "nano:NanoTextDirection.h"
    ]
   },
@@ -822,6 +822,11 @@
    ]
   },
   "NanoLibraryRead.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
+   ]
+  },
+  "NanoLocaleCode.h": {
    "includes": [
     "nano:NanoFfiCall.h"
    ]
@@ -2613,6 +2618,7 @@
   },
   "NanoTextWrap.cpp": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoTextWrap.h"
    ]
   },
@@ -2720,6 +2726,7 @@
   },
   "NanoUtf8Case.cpp": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoUtf8Case.h"
    ]
   },

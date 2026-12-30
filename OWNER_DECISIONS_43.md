@@ -50,7 +50,7 @@ Where a plan left a decision open, build 43 uses the plan's recommended option. 
 ### ctrlbind-4: line breaks without spaces
 - Plan: TODO.md, "drawDesc breaks only at spaces"; the task asked for per-character breaks for CJK and a Thai fallback, without ICU.
 - Chosen: a line may break between Chinese and Japanese characters (ideographs, kana, CJK punctuation, full-width forms), except before closing punctuation, a small kana or the long vowel mark, and after an opening bracket (full-width and half-width forms). Korean breaks at spaces only, as Korean text has them. Thai keeps a phrase whole when it fits a line, and breaks a longer one between characters, never inside a character cluster or next to a leading or following vowel. With no dictionary it can still split a consonant cluster; no shipped string has a Thai phrase that long. A long word in any script breaks the same way.
-- To change: `cjk`, `noLineStart` and `noLineEnd` in NanoTextWrap.cpp.
+- To change: `is_cjk`, `may_not_start` and `may_not_end` in rust/crates/nano-core/src/text_wrap.rs.
 
 ## refresh: refresh matching phases 1 and 2 (refresh_matching_plan.md)
 

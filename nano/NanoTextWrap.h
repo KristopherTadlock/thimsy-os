@@ -1,6 +1,16 @@
 // Line breaking for Nano's wrapped text: where a line may break, a greedy wrap to a width, the "..."
-// cut of a text longer than its lines, and how many lines an XMB item description may use
-// (NanoTextWrap.cpp has the rules). No Android code: host tested.
+// cut of a text longer than its lines, and how many lines an XMB item description may use.
+//
+// Lines break at spaces. Chinese and Japanese have no spaces between words, so a line may also break
+// between two of their characters, except before closing punctuation, a small kana or the long vowel
+// mark, and after an opening bracket (the basic kinsoku rules). Thai has no spaces between words
+// either, and finding its word breaks needs a dictionary; Thai text puts spaces between phrases, so a
+// phrase is kept whole when it fits a line and is broken between its characters only when it is wider
+// than a line on its own (never inside a character cluster or next to a leading or following vowel:
+// clusterBreak). A long word in any script is broken the same way, so no line runs past its width
+// unless one character is wider than it.
+//
+// The code is Rust (NanoTextWrap.cpp calls it). No Android code: host tested.
 #pragma once
 
 #include <cstdint>

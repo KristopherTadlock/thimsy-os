@@ -463,6 +463,36 @@ NANO_FFI_FILL(nano_ffi_hls_write);
 NANO_FFI_FILL(nano_ffi_hls_read);
 NANO_FFI_FILL(nano_ffi_hls_produced);
 NANO_FFI_FILL(nano_ffi_hls_state);
+// NanoBidi.cpp
+NANO_FFI_CALL(nano_ffi_bidi_is_rtl);
+NANO_FFI_CALL(nano_ffi_bidi_has_rtl);
+NANO_FFI_CALL(nano_ffi_bidi_ltr);
+NANO_FFI_CALL(nano_ffi_bidi_visual);
+
+// NanoTextWrap.cpp
+NANO_FFI_CALL(nano_ffi_wrap_text);
+NANO_FFI_CALL(nano_ffi_wrap_cut);
+NANO_FFI_CALL(nano_ffi_wrap_classes);
+
+// NanoUtf8Case.cpp
+NANO_FFI_CALL(nano_ffi_case_upper);
+NANO_FFI_CALL(nano_ffi_case_lower);
+NANO_FFI_CALL(nano_ffi_case_convert);
+
+// NanoI18n.cpp
+NANO_FFI_CALL(nano_ffi_i18n_is_code);
+NANO_FFI_CALL(nano_ffi_i18n_read_file);
+NANO_FFI_CALL(nano_ffi_i18n_read);
+NANO_FFI_CALL(nano_ffi_i18n_parse);
+NANO_FFI_CALL(nano_ffi_i18n_format_safe);
+
+// NanoLocaleCode.h
+NANO_FFI_CALL(nano_ffi_locale_subtags);
+NANO_FFI_CALL(nano_ffi_locale_region);
+NANO_FFI_CALL(nano_ffi_locale_code);
+NANO_FFI_CALL(nano_ffi_locale_names_choice);
+NANO_FFI_CALL(nano_ffi_locale_list);
+NANO_FFI_CALL(nano_ffi_locale_theme);
 
 }  // extern "C"
 
