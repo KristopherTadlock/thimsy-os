@@ -128,7 +128,6 @@ jobs:
           MAKEFLAGS: -k
           THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
           THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
-          THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
         run: tests/run.sh cxx
 
       # The quick tests that hold what those programs printed to more: they read it, and build again only the
@@ -190,7 +189,6 @@ jobs:
           MAKEFLAGS: -k
           THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
           THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
-          THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
         run: tests/run.sh cxx
 
       # thimsy-padd as a program, on input devices the runner's kernel makes (uinput, uhid): the players'
@@ -250,7 +248,6 @@ jobs:
           MAKEFLAGS: -k
           THIMSY_NEED_USERNS: 1   # the network shares' mount test fails, not skips, without them
           THIMSY_NEED_FFMPEG: 1   # the media tests fail, not skip, without FFmpeg 6.1 or an encoder they need
-          THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
         run: tests/run.sh cxx
 
       # Every built-in shader compiled and drawn, the runner's rules and the pixel grid's passes, on Mesa's
@@ -273,7 +270,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install the build and test libraries
+        if: ${{ inputs.image != 'android' }}
+        run: bash scripts/ci_host_libraries.sh
+
+      - name: Allow the tests' user namespaces
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Format, lint, tests and both images' library
+        env:
+          THIMSY_NEED_FUSE: 1   # thimsy-sharefs's test on a mount fails, not skips, without /dev/fuse
+          THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
         run: tests/run.sh rust
 
   # What CMake builds of the Linux image (tests/cmake.sh).

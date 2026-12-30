@@ -4,11 +4,17 @@
 #   nano/NanoFfi.h against the library: a C++ program that calls every function the header declares, and the
 #   library exports those and no other of its own; libthimsy/src/ffi.h's names likewise (libthimsy's own suite,
 #   tests/run.sh cxx, calls them);
+#   the C libraries' numbers and structs that a crate declares itself, against their headers here (rust/abi.sh);
 #   the libraries for each image, compiled (nothing here can link or run Android's): Android's unless
 #   THIMSY_IMAGE=linux, the Linux image's unless THIMSY_IMAGE=android, which leaves out every crate that only the
 #   Linux image has.
 # Builds under ~/.cache/thimsy/rust-<key>, a folder for each checkout as in tests/run.sh cxx. A step that fails
 # does not hold the next ones back.
+# A crate that links a C library needs its development files here (scripts/ci_host_libraries.sh installs them all):
+# without them its tests are left out, with a line that says so; THIMSY_NEED_ALL=1 (as on GitHub, and before an image's
+# build) makes that a failure. THIMSY_NEED_SHARE_SERVERS=1 does so for thimsy-sharefs's tests against Apache and
+# ProFTPD, which also need a user other than root, and THIMSY_NEED_FUSE=1 (on GitHub alone: the build's container has no
+# /dev/fuse) for its test on a mount.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 image="${THIMSY_IMAGE:-both}"
@@ -25,12 +31,13 @@ if [ "$image" = android ]; then
 fi
 
 failed=""
+fail() { failed="$failed
+  $1"; }
 step() {   # step NAME COMMAND...
   local name="$1"
   shift
   echo "=== $name"
-  "$@" || failed="$failed
-  $name"
+  "$@" || fail "$name"
 }
 cargo_in() { (cd rust && cargo "$@"); }
 
@@ -74,11 +81,36 @@ linux_libraries() {
     exports libthimsy/src/ffi.h thimsy "$out/linux/libthimsy_ffi.a" && for_arm "$out/linux/libthimsy_ffi.a"
 }
 
+tested=("${crates[@]}")
+linked=()
+# links CRATE LIBRARY...: pkg-config's names.
+links() {
+  local crate="$1"
+  shift
+  if pkg-config --exists "$@" 2>/dev/null; then
+    linked+=("$crate")
+    return
+  fi
+  echo "=== $crate: skipped: no development files (pkg-config $*)"
+  tested+=(--exclude "$crate")
+  [ "${THIMSY_NEED_ALL:-}" != 1 ] || fail "$crate's tests, which need the development files of $*"
+}
+if [ "$image" != android ]; then
+  links thimsy-sharefs libcurl fuse3
+  if [ "$(id -u)" = 0 ] || [ ! -x /usr/sbin/apache2 ] || [ ! -x /usr/sbin/proftpd ]; then
+    echo "=== thimsy-sharefs: its tests against real servers are skipped: they need Apache, ProFTPD and a user other than root"
+  fi
+  if [ ! -r /dev/fuse ] || [ ! -w /dev/fuse ] || ! unshare --user --map-root-user --mount true 2>/dev/null; then
+    echo "=== thimsy-sharefs: its mount test is skipped: it needs /dev/fuse and user namespaces"
+  fi
+fi
+
 step "format" cargo_in fmt "${formatted[@]}" --check
 step "clippy" cargo_in clippy --offline --locked "${crates[@]}" --all-targets --quiet -- -D warnings
 [ "$image" = android ] || step "clippy, for Arm" \
   cargo_in clippy --offline --locked --workspace --all-targets --quiet --target aarch64-unknown-linux-gnu -- -D warnings
-step "tests" cargo_in test --offline --locked "${crates[@]}" --quiet
+step "tests" cargo_in test --offline --locked "${tested[@]}" --quiet
+[ ${#linked[@]} -eq 0 ] || step "the C libraries' headers" bash rust/abi.sh "${linked[@]}"
 step "NanoFfi.h, called from C++" abi
 step "NanoFfi.h, the library's functions" exports nano/NanoFfi.h nano_ffi "$out/host/libnano_ffi.a"
 [ "$image" = linux ] || step "Android's library" android_library

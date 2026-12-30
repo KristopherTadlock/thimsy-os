@@ -541,7 +541,7 @@ TEST(ShareCalls, ExitCodes) {
     resultFromExitCode(exitCodeFor(true, Error::None), &ok, &e);
     EXPECT_TRUE(ok);
     EXPECT_EQ(e, Error::None);
-    // The numbers are thimsy-sharefs's too (its sharefs_test.cpp has the same ones).
+    // The numbers are thimsy-sharefs's too (its tests/session.rs has the same ones).
     const std::vector<std::pair<int, Error>> codes = {
         {21, Error::Unreachable}, {22, Error::SignIn}, {23, Error::NotFound}, {24, Error::Denied},
         {25, Error::Certificate}, {26, Error::Tls},    {27, Error::Protocol}, {28, Error::Failed}};

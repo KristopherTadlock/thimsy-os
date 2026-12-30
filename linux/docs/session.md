@@ -1832,7 +1832,7 @@ thimsy-sharefs client gets SIGTERM.
 `/usr/share/thimsy/features/network-shares` (`Cap::NetworkShares`): the rk3566 family's root, whose
 kernel has CIFS, the SMB 3 crypto and NFS 3 and 4.1 built in (`board/rk3566/linux.d/shares.fragment`).
 WebDAV and FTP need `Cap::NetworkSharesFuse` too: the marker `network-shares-fuse`, which the
-thimsy-sharefs package installs (`configs/fragments/features/fuse.fragment`, every tier); the kernel's
+image has with thimsy-sharefs (`configs/fragments/features/fuse.fragment`, every tier); the kernel's
 FUSE is built in on every family (`linux.d/fuse.fragment`, `kernel-critical.d/fuse.conf`). Fake
 hardware (`--fake-hw`): the tool directory's `mount` (the password redacted; its exit status stands
 for the errno) and `umount -l`, and `/mnt/shares` a folder under the root. A WebDAV or FTP share

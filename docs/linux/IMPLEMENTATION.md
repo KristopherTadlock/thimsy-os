@@ -617,7 +617,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `MonitorModes` | marker `monitor-modes` (installed by thimsy-nano, parity-12) | MONITOR-MODES (the rules: `nano/NanoMonitorPolicy.h`, W40-D7a, CU-W40-D7-1; the verbs: `nano/NanoMonitorHolder.h` behind the `MonitorModes` seam, W40-D7b, CU-W40-D7-2; nothing checks the cap: the rows show wherever the held mode is published) |
 | `MirrorMode` | runtime key `sys.thimsy.display.mirror` | MIRROR: not built, so nothing writes the key and the row stays hidden (OQ-MIRROR; FEATURE-GAPS D-2) |
 | `NetworkShares` | marker `network-shares` | SHARES: SMB and NFS mounts |
-| `NetworkSharesFuse` | marker `network-shares-fuse` | WEBDAV: thimsy-sharefs, whose package installs the marker (CU-WEBDAV-8) |
+| `NetworkSharesFuse` | marker `network-shares-fuse` | WEBDAV: thimsy-sharefs, with which the marker is installed (CU-WEBDAV-8) |
 | `Syncthing` | marker `syncthing` | SYNCTHING: the syncthing package, whose daemon is the pack on the data partition (written, uncompiled) |
 | `Swap`, `SwapAutomatic` | marker `swap` | CU-MEMORY: the swap file on the games drive, Automatic or Off |
 | `SpeakerEq` | marker `speaker-eq` | EQ: the ALSA plugin |

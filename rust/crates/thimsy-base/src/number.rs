@@ -57,6 +57,12 @@ pub fn long(text: &[u8]) -> Option<i64> {
     n.rest.is_empty().then_some(value)
 }
 
+/// strtol, base 10: the number a text starts with, whatever follows it; 0 when it starts with none.
+pub fn leading_long(text: &[u8]) -> i64 {
+    let n = scan(text);
+    long(&text[..text.len() - n.rest.len()]).unwrap_or(0)
+}
+
 /// strtoll, base 10, of a whole text, up to a NUL: None too when there is no number, or when it is out of range.
 pub fn exact(text: &[u8]) -> Option<i64> {
     let text = crate::until_nul(text);
@@ -106,6 +112,20 @@ mod tests {
             ("-99999999999999999999999", Some(i64::MIN)),
         ] {
             assert_eq!(long(text.as_bytes()), want, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn leading_long_reads_as_far_as_strtol_does() {
+        for (text, want) in [
+            ("207 Multi-Status", 207),
+            (" -3x", -3),
+            ("99999999999999999999 ", i64::MAX),
+            ("", 0),
+            ("x7", 0),
+            ("- 7", 0),
+        ] {
+            assert_eq!(leading_long(text.as_bytes()), want, "{text:?}");
         }
     }
 

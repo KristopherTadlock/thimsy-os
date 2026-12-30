@@ -1,7 +1,8 @@
 # thimsy-sharefs
 
 WebDAV and FTP network shares as a FUSE file system (FEATURE-GAPS N-1/webdav-ftp; package WEBDAV;
-`docs/linux/DECISIONS.md` CU-WEBDAV). Written, uncompiled (OA-36).
+`docs/linux/DECISIONS.md` CU-WEBDAV). It has run on a PC, on real
+mounts, and not yet on a device.
 
 System Settings > Network Shares stores a share in `persist.gammaos.share.<n>.*`. For an SMB or NFS
 share thimsy-session's Shares module mounts it with the kernel's clients. For a WebDAV or FTP share
@@ -91,7 +92,7 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   marks them without saying what they are, so each costs one request more (a folder) or two (a file)
   when its folder is listed; nothing else does. Left out of the listing: a link to nothing, one the
   server refuses to follow, and one to a folder on the way to it, which would lead round in a circle
-  (`FtpLinks.h`). If the server stops answering while asked, the listing fails: a save's link must not
+  (`ftp_links.rs`). If the server stops answering while asked, the listing fails: a save's link must not
   look like a missing save. Deleting or renaming a link acts on the link, a linked folder's too
   (`rmdir` removes the link, whatever is in the folder); a program that empties a folder before it
   removes it empties the linked one. Writing to a link in place writes the file it points to; a file
@@ -120,7 +121,7 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   under that name no longer reaches the server.
 - **An existing file** is not stored over, as a broken connection would leave a part of the new
   content in place of the old (every FTP server; the WebDAV servers that empty a file before they
-  write to it): it goes to `.<name>.thimsy-part` beside it, which is then renamed (`StoreBeside.h`). It
+  write to it): it goes to `.<name>.thimsy-part` beside it, which is then renamed (`store_beside.rs`). It
   is written to in place only on a server that refuses the other name for good, for an empty file too,
   or that refuses the rename. One that has no room for both keeps the old file, and the save fails with
   "no space" (or an input/output error, where the server does not say why): emptying the old file first
@@ -151,19 +152,37 @@ order (`nano/NanoShareConfig.h` `ShareError`, the names the session writes into
   does not answer later, what it said last.
 - One thread, as Android's daemon: a slow request holds the others.
 
+## Files
+
+In `rust/crates/thimsy-sharefs/src`:
+
+| Path | |
+|---|---|
+| `main.rs` | The start: the password, the probe, the handshake with the session. |
+| `fuse.rs` | The mount, over libfuse3: the only file that calls it. `fuse/tests.rs` makes every call on a real mount. |
+| `net/curl.rs` | A request, over libcurl: the only file that calls it. |
+| `net/dav.rs`, `net/ftp.rs` | The two back ends. `net/tests/` runs them against real servers. |
+| `core/options.rs`, `core/types.rs` | The command line; the errors and exit codes. |
+| `core/url.rs`, `core/dav_xml.rs`, `core/ftp_list.rs`, `core/ftp_links.rs` | URLs and hrefs, PROPFIND's answer, FTP's listings, the links in them. |
+| `core/attr_cache.rs`, `core/fs_core.rs`, `core/store_beside.rs` | The cache, the file system, how new content takes a file's place. |
+| `core/tests/` | Their tests, over a fake server. |
+
 ## Building and tests
 
-`CMakeLists.txt` is the image's (Buildroot's `cmake-package`, `linux/package/thimsy-sharefs`), linking
-libcurl and libfuse3. The `Makefile` is the host's: `make check` builds `tests/sharefs_test.cpp` (the
-command line, error codes, URLs and hrefs, PROPFIND parsing, FTP listings, the attribute cache, how
-new content takes a file's place, and the file system over a fake server) with AddressSanitizer and
-UBSan. Where libcurl's and libfuse3's headers are installed it also builds the program and runs `tests/servers/servers_test.cpp`: the
-requests themselves (`Curl.cpp`, `DavBackend.cpp`, `FtpBackend.cpp`) against Apache's mod_dav and
-ProFTPD, with and without MLSD, which the test starts on 127.0.0.1 and stops (Ubuntu's `apache2-bin`
-and `proftpd-core`; without them it is skipped, on GitHub it fails), and against a small server of its
-own for what those two never answer (a proxy that rewrites paths, a DELETE done in part, a long silence
-after an upload, a Digest sign-in). The redirects between http and https need the `openssl` program too, for a
-certificate. The mount itself
-(`FuseGlue.cpp`, `main.cpp`) needs a device. `tests/run.sh cxx` runs all of it. The session's side is
+In the image it is one of the programs of `linux/package/thimsy-rust` (`BR2_PACKAGE_THIMSY_RUST_SHAREFS`), linking
+libcurl and libfuse3. Where their development files are installed, `rust/build.sh x86_64-unknown-linux-gnu OUT
+thimsy-sharefs` builds it for a PC, and `tests/run.sh rust` runs its tests:
+
+- the core's, over a fake server;
+- the requests themselves against Apache's mod_dav and ProFTPD, with and without MLSD, which the tests start on
+  127.0.0.1 and stop (Ubuntu's `apache2-bin` and `proftpd-core`, and a user other than root; without them they are
+  skipped, on GitHub they fail), and against a small server of their own for what those two never answer (a proxy that
+  rewrites paths, a DELETE done in part, a long silence after an upload, a Digest sign-in). The redirects between http
+  and https need the `openssl` program too, for a certificate;
+- one that makes every call on a real mount of the fake server, in namespaces of its own (`/dev/fuse`);
+- `rust/abi.sh`, which holds the numbers and structs that `net/curl.rs` and `fuse.rs` declare against the libraries'
+  headers.
+
+The session's side is
 tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
 `WebdavShareRefused`, `WebdavShareStillReaching`, `WebdavWithoutTheClient`, with a script standing in for this program).

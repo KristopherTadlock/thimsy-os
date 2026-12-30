@@ -8,6 +8,7 @@ members = [
     "crates/thimsy-base",
     "crates/thimsy-charge",
     "crates/thimsy-ffi",
+    "crates/thimsy-sharefs",
     "crates/thimsy-stage",
     "crates/thimsy-tools",
     "crates/thimsy-update",

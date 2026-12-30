@@ -6,6 +6,7 @@
 //! these are few. For 64-bit Linux only, the image's and the tests'.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_ulong, c_void};
+use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 
@@ -17,13 +18,23 @@ pub const ENOENT: i32 = 2;
 pub const EINTR: i32 = 4;
 pub const EIO: i32 = 5;
 pub const ESRCH: i32 = 3;
+pub const EBADF: i32 = 9;
 pub const EAGAIN: i32 = 11;
+pub const ENOMEM: i32 = 12;
 pub const EACCES: i32 = 13;
+pub const EBUSY: i32 = 16;
 pub const EEXIST: i32 = 17;
+pub const ENOTDIR: i32 = 20;
+pub const EISDIR: i32 = 21;
 pub const EINVAL: i32 = 22;
 pub const EFBIG: i32 = 27;
+pub const ENOSPC: i32 = 28;
+pub const EROFS: i32 = 30;
+pub const ENOTEMPTY: i32 = 39;
 pub const ELOOP: i32 = 40;
 pub const ENOBUFS: i32 = 105;
+pub const ETIMEDOUT: i32 = 110;
+pub const EHOSTUNREACH: i32 = 113;
 pub const EUCLEAN: i32 = 117;
 
 pub const O_RDONLY: c_int = 0;
@@ -80,6 +91,19 @@ struct Dirent {
     name: [c_char; 256],
 }
 
+/// glibc's struct statvfs on 64-bit Linux.
+#[repr(C)]
+#[derive(Default)]
+struct StatVfs {
+    bsize: u64,
+    frsize: u64,
+    blocks: u64,
+    bfree: u64,
+    bavail: u64,
+    rest: [u64; 9],
+}
+const _: () = assert!(size_of::<StatVfs>() == 112);
+
 /// glibc's struct tm.
 #[repr(C)]
 struct Tm {
@@ -103,6 +127,7 @@ unsafe extern "C" {
     fn closedir(dir: *mut c_void) -> c_int;
     fn dup2(from: c_int, to: c_int) -> c_int;
     fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
+    fn fstatvfs(fd: c_int, out: *mut StatVfs) -> c_int;
     fn fdopendir(fd: c_int) -> *mut c_void;
     fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
     fn openat(dir: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
@@ -113,7 +138,10 @@ unsafe extern "C" {
     fn geteuid() -> c_uint;
     fn getuid() -> c_uint;
     fn getegid() -> c_uint;
+    fn getgid() -> c_uint;
+    fn mkostemp(template: *mut c_char, flags: c_int) -> c_int;
     fn poll(fds: *mut PollFd, count: c_ulong, timeout: c_int) -> c_int;
+    fn prctl(option: c_int, ...) -> c_int;
     fn eventfd(initval: c_uint, flags: c_int) -> c_int;
     fn inotify_init1(flags: c_int) -> c_int;
     fn inotify_add_watch(fd: c_int, path: *const c_char, mask: u32) -> c_int;
@@ -122,6 +150,7 @@ unsafe extern "C" {
     fn sysconf(name: c_int) -> c_long;
     fn time(out: *mut i64) -> i64;
     fn uname(out: *mut Utsname) -> c_int;
+    fn unlink(path: *const c_char) -> c_int;
 }
 
 pub fn check(result: c_int) -> io::Result<c_int> {
@@ -210,6 +239,12 @@ pub(crate) unsafe fn copy_to(from: RawFd, to: RawFd) {
 pub fn real_user() -> u32 {
     // SAFETY: no arguments, and it cannot fail.
     unsafe { getuid() }
+}
+
+/// The group this process runs as.
+pub fn real_group() -> u32 {
+    // SAFETY: no arguments, and it cannot fail.
+    unsafe { getgid() }
 }
 
 pub fn effective_ids() -> (u32, u32) {
@@ -308,6 +343,15 @@ pub fn kernel_release() -> Option<Vec<u8>> {
     )
 }
 
+/// A clock in milliseconds that only goes forward, the time asleep left out (CLOCK_MONOTONIC).
+pub fn monotonic_ms() -> i64 {
+    const CLOCK_MONOTONIC: c_int = 1;
+    let mut t = [0; 2];
+    // SAFETY: a struct timespec is two 64-bit numbers here, which the call writes.
+    unsafe { clock_gettime(CLOCK_MONOTONIC, &mut t) };
+    t[0] * 1000 + t[1] / 1_000_000
+}
+
 /// Seconds since the kernel's start, the time asleep counted (CLOCK_BOOTTIME).
 pub fn seconds_up() -> f64 {
     const CLOCK_BOOTTIME: c_int = 7;
@@ -329,6 +373,44 @@ pub fn open_at(dir: RawFd, path: &CStr, flags: c_int) -> io::Result<OwnedFd> {
     let fd = check(unsafe { openat(dir, path.as_ptr(), flags | O_CLOEXEC) })?;
     // SAFETY: a new descriptor that nothing else owns.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// The bytes a user other than root may still write to the partition that `file` is on.
+pub fn free_bytes(file: &File) -> io::Result<u64> {
+    let mut s = StatVfs::default();
+    // SAFETY: an open descriptor, and one struct statvfs, which the call writes.
+    check(unsafe { fstatvfs(file.as_raw_fd(), &mut s) })?;
+    Ok(s.bavail.saturating_mul(s.frsize))
+}
+
+/// A new file in the folder `dir`, open for reading and writing, whose name (`prefix` and six characters) is already
+/// gone: nothing is left of it however this process ends.
+pub fn unlinked_file(dir: &[u8], prefix: &str) -> io::Result<File> {
+    let template = [dir, b"/", prefix.as_bytes(), b"XXXXXX"].concat();
+    let mut path = c_string(&template)?.into_bytes_with_nul();
+    // SAFETY: a string with its NUL that ends in six X, which the call replaces.
+    let fd = check(unsafe { mkostemp(path.as_mut_ptr().cast(), O_CLOEXEC) })?;
+    // SAFETY: a new descriptor that nothing else owns.
+    let file = unsafe { File::from_raw_fd(fd) };
+    // SAFETY: the same string, now the file's path.
+    check(unsafe { unlink(path.as_ptr().cast()) })?;
+    Ok(file)
+}
+
+/// No core file of this process, and no look into its memory by another of the same user: for one that knows a
+/// password.
+pub fn keep_memory_private() {
+    const PR_SET_DUMPABLE: c_int = 4;
+    // SAFETY: numbers only.
+    unsafe {
+        prctl(
+            PR_SET_DUMPABLE,
+            0 as c_ulong,
+            0 as c_ulong,
+            0 as c_ulong,
+            0 as c_ulong,
+        )
+    };
 }
 
 /// Tells the kernel that reads of `fd` follow no order, so it reads what is asked for and nothing beyond it.

@@ -12,7 +12,7 @@
 #           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
 #           thimsy-session, thimsy-eq,
 #           thimsy-btagent (and its program, where pkg-config finds dbus-1; skipped and said so
-#           elsewhere), thimsy-pdf-render, thimsy-sharefs, thimsy-stage,
+#           elsewhere), thimsy-pdf-render, thimsy-stage,
 #           libthimsy-shade (check: the grid, the border ring, the core and the crop; host-tests.yml
 #           runs check-gl), libthimsy-plane
 #           (check, and check-shell, the hook over its fake libdrm, GBM, EGL and GLES, which its
@@ -22,8 +22,8 @@
 #           SDL 2 and the graphics libraries; skipped and said so elsewhere). The stubs, headless and
 #           shaderc suites run under check-unit-0's guard class, the platform one under
 #           check-compat's, thimsy-btagent's, thimsy-pdf-render's, libthimsy-shade's,
-#           libthimsy-plane's and overlay-z's under thimsy-padd's, thimsy-sharefs and
-#           thimsy-stage under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
+#           libthimsy-plane's and overlay-z's under thimsy-padd's, thimsy-stage under
+#           thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
 #           The whole run holds the lock, and every checkout builds under its own
 #           ~/.cache/thimsy/cxx-<key> (<key>: cksum of the checkout's path).
@@ -71,7 +71,7 @@
 # (not in git) where they are missing; without it they are skipped, and the last line names the files.
 # THIMSY_NEED_FFMPEG=1 (as on GitHub) fails cxx where the media tests cannot be built (FFmpeg 6.1's
 # development files) or lack an encoder; without it they are left out or skipped.
-# THIMSY_NEED_SHARE_SERVERS=1 (as on GitHub) fails cxx where thimsy-sharefs's requests cannot be tried
+# THIMSY_NEED_SHARE_SERVERS=1 (as on GitHub) fails rust where thimsy-sharefs's requests cannot be tried
 # against real servers (Ubuntu's apache2-bin and proftpd-core); without it that test is skipped.
 # THIMSY_NEED_USERNS=1 (as on GitHub) fails the tests that need unprivileged user namespaces where there are none
 # (the network shares' mounts in cxx, the mods' in quick); without it those tests are skipped.
@@ -80,7 +80,7 @@
 # THIMSY_NEED_HISTORY=1 (as on GitHub) fails nano where the clone lacks the commits that
 # test_android_surface.py reads (a shallow clone); without it that test is skipped.
 # THIMSY_NEED_ALL=1 (as on GitHub, and in image-*) fails the Python tests where one is skipped for a reason that
-# tests/skips.txt does not have, and cxx where the guard holds check-unit back.
+# tests/skips.txt does not have, cxx where the guard holds check-unit back, and rust where a C library is missing.
 # THIMSY_TEST_JOBS=<n> (as on GitHub) runs n test files at once in quick, slow, all, nano and linux
 # (tests/parallel.py), and fails where they ran another number of tests than one after another would.
 # THIMSY_CXX_JOBS=<n> (as on GitHub) compiles n files at once in cxx, scenarios and nano's check-unit-0; the
@@ -154,7 +154,7 @@ case "$mode" in
       # translates a Windows path): a setting missing here is ignored without a word.
       settings=THIMSY_NANO_ASSETS/p:THIMSY_NANO_FONTS/p:THIMSY_SCENARIO:THIMSY_HEADLESS_TIME_SCALE
       settings=$settings:THIMSY_IMAGE:THIMSY_CXX_PART:THIMSY_CXX_JOBS:THIMSY_TEST_TMP
-      settings=$settings:THIMSY_NEED_ALL:THIMSY_NEED_FFMPEG:THIMSY_NEED_SHARE_SERVERS:THIMSY_NEED_USERNS
+      settings=$settings:THIMSY_NEED_ALL:THIMSY_NEED_FFMPEG:THIMSY_NEED_USERNS
       WSLENV="${WSLENV:+$WSLENV:}$settings" \
         MSYS_NO_PATHCONV=1 exec wsl.exe -d "${THIMSY_WSL_DISTRO:-Ubuntu}" -- bash "$wslroot/tests/run.sh" "$mode" "$@"
     fi
@@ -347,9 +347,6 @@ case "$mode" in
     fi
     # thimsy-pdf-render (CU-PDF): render_test only where poppler-cpp's development files are.
     suite thimsy-pdf-render thimsy-padd -C linux/src/thimsy-pdf-render check O="$out/thimsy-pdf-render"
-    # thimsy-sharefs (CU-WEBDAV), under thimsy-session's guard class: its cores' tests, and where libcurl's and libfuse3's headers
-    # are installed the program, and its requests against servers of the test's own.
-    suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
     # thimsy-stage is Rust, whose unit tests are the rust mode's: this is its Python E2E.
     suite thimsy-stage thimsy-session -C linux/src/thimsy-stage check O="$out/thimsy-stage"
     part screen   # the Linux platform's half of Nano, the shaders' and the plane's libraries, the screen tools
