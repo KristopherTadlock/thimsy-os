@@ -57,6 +57,15 @@ def help_fits(scene):
     return region.bar[0][0].x >= region.area.x and region.bar[-1][0].right <= region.area.right
 
 
+def drop_help(scene, set_buttons, buttons, drop):
+    """Takes these buttons out of the help, one after the other, until the rest fits."""
+    for button in drop:
+        if help_fits(scene):
+            break
+        if buttons.pop(button, None):
+            set_buttons(buttons)
+
+
 class PortSearch:
     """What a list of ports (PortListBaseScene) gets: Y searches, and START clears while a search is on."""
     LABELS = (12, 6, 0)     # letters of the search in the button help: fewer when they do not fit
@@ -64,6 +73,7 @@ class PortSearch:
     search_from = {}        # the ports before the search
     search_places = {}      # {name: searched()} of every port this list had since its first search
     search_found = frozenset()      # the names in it that match
+    search_port = None      # (name, title) of the last port chosen before a search was applied
 
     list_buttons = {}
 
@@ -74,17 +84,26 @@ class PortSearch:
     def set_buttons(self, key_map):
         self.list_buttons = key_map
         buttons = {**key_map, "Y": _("Search")}
-        text = self.search_text
-        if not text:
-            super().set_buttons(buttons)
-            return
+        if not self.port_list:      # A does nothing then, and X only with a filter to take away
+            buttons.pop("A", None)
+            if not self.options["filters"]:
+                buttons.pop("X", None)
 
-        for letters in self.LABELS:
+        text = self.search_text
+        for letters in self.LABELS if text else ():
             short = text if len(text) <= letters else text[:letters].rstrip() + "…"
             buttons["START"] = f"{_('Clear')} “{short}”" if letters else _("Clear")
             super().set_buttons(buttons)
             if help_fits(self):
                 return
+
+        super().set_buttons(buttons)
+        drop_help(self, super().set_buttons, buttons, "ABX")    # the least needed first
+
+    def search_help(self):
+        """The help again, after the list was made anew. The first list is made before there is any help."""
+        if self.list_buttons:
+            self.set_buttons(self.list_buttons)
 
     def search_ports(self, ports):
         self.search_from = ports
@@ -155,7 +174,8 @@ class PortSearch:
             return
 
         port_name = self.selected_port()
-        port_title = self.all_ports[port_name]["attr"]["title"] if port_name else ""
+        if port_name:       # none in an empty list: then the one before it counts
+            self.search_port = port_name, self.all_ports[port_name]["attr"]["title"]
 
         self.options["search"] = text
         if self.options["mode"] == "featured-ports":
@@ -164,10 +184,9 @@ class PortSearch:
             self.update_ports()
 
         self.tags["ports_list"].selected = 0
-        if port_name and not text:
-            self.try_to_select(port_name, port_title)       # cleared: the same port among all the others
+        if self.search_port and not text:
+            self.try_to_select(*self.search_port)       # cleared: the same port among all the others
         self.last_port = self.tags["ports_list"].selected + 1
-        self.set_buttons(self.list_buttons)
         self.gui.updated = True
 
     def search_featured(self):
@@ -182,6 +201,7 @@ class PortSearch:
             self.gui.set_port_info(None, {})
             self.gui.set_data("port_info.title", _("** NO PORTS FOUND **"))
             self.gui.set_data("port_info.description", self.search_none())
+        self.search_help()
 
     def search_none(self):
         """The description of an empty list."""
@@ -201,6 +221,8 @@ class OnScreenKeyboard(BaseScene):
     KEYS = ("1234567890", "qwertyuiop", "asdfghjkl", "zxcvbnm")
     LENGTH = 28
 
+    helped = None       # was there a text when the button help was made?
+
     def __init__(self, gui, text="", title=None, done=None, count=None):
         super().__init__(gui)
         self.scene_title = title or _("Search")
@@ -208,6 +230,7 @@ class OnScreenKeyboard(BaseScene):
         self.count = count
         self.text = text[:self.LENGTH]
         self.typed = []     # what a real keyboard gave since the last update
+        self.held = set()   # its Enter and Escape while they are down
 
         self.rows = [[(key, functools.partial(self.write, key)) for key in row] for row in self.KEYS]
         self.rows.append([(_("Space"), self.space), (_("Delete"), self.delete), (_("Clear"), self.clear)])
@@ -235,16 +258,14 @@ class OnScreenKeyboard(BaseScene):
         self.keyboard.list_select(self.first + self.row)
         self.keyboard.bar_select(self.key_at(self.row))
 
+        self.show()
+
+    def show_help(self):
         buttons = {
-            "A": _("Select"), "B": _("Delete"), "X": _("Clear"), "Y": _("Space"),
+            "A": _("Select"), "B": _("Delete") if self.text else _("Cancel"), "X": _("Clear"), "Y": _("Space"),
             "START": _("Done"), "SELECT": _("Cancel")}
         self.set_buttons(buttons)
-        for button in ("A", "X", "Y"):      # the least needed first: A is plain, the others are keys too
-            if help_fits(self):
-                break
-            del buttons[button]
-            self.set_buttons(buttons)
-        self.show()
+        drop_help(self, self.set_buttons, buttons, "AXY")   # A is plain, the others are keys too
 
     @staticmethod
     def label(label, chosen=False):
@@ -294,6 +315,13 @@ class OnScreenKeyboard(BaseScene):
     def delete(self):
         self.text = self.text[:-1]
 
+    def back(self):
+        """B: deletes, and with nothing left to delete goes back, as everywhere else in PortMaster."""
+        if self.text:
+            self.delete()
+        else:
+            self.cancel()
+
     def clear(self):
         self.text = ""
 
@@ -320,6 +348,9 @@ class OnScreenKeyboard(BaseScene):
         self.gui.set_data("keyboard.hint", hint)
         if self.text_line:
             self.keyboard.list[self.first - 1] = f"{text}   ({hint})" if hint else text
+        if self.helped != bool(self.text):
+            self.helped = bool(self.text)
+            self.show_help()
         self.show_key()
 
     def show_key(self):
@@ -342,8 +373,9 @@ class OnScreenKeyboard(BaseScene):
         self.gui.text.__dict__.pop("MAX_TEXTURES", None)
 
     def take_keys(self):
-        actions = {
-            sdl2.SDLK_BACKSPACE: self.delete,
+        # These close the keyboard, so they act when they are let go: a key still down would repeat into the
+        # list, where Enter clears the search and Escape ends PortMaster.
+        closing = {
             sdl2.SDLK_RETURN: self.finish,
             sdl2.SDLK_KP_ENTER: self.finish,
             sdl2.SDLK_ESCAPE: self.cancel,
@@ -361,11 +393,20 @@ class OnScreenKeyboard(BaseScene):
                 text = event.text.text.decode("utf-8", "ignore")
                 self.typed.append(functools.partial(self.write, text) if text != " " else self.space)
 
-            elif event.type == sdl2.SDL_KEYDOWN and event.key.keysym.sym in actions:
-                self.typed.append(actions[event.key.keysym.sym])
+            elif event.type == sdl2.SDL_KEYDOWN:
+                key = event.key.keysym.sym
+                if key in closing:
+                    self.held.add(key)
+                elif key == sdl2.SDLK_BACKSPACE:
+                    self.typed.append(self.delete)
+                elif key in arrows:
+                    keep.append(event)
 
-            elif event.type == sdl2.SDL_KEYUP or (
-                    event.type == sdl2.SDL_KEYDOWN and event.key.keysym.sym in arrows):
+            elif event.type == sdl2.SDL_KEYUP:
+                key = event.key.keysym.sym
+                if key in self.held:
+                    self.held.remove(key)
+                    self.typed.append(closing[key])
                 keep.append(event)
 
         for event in keep:
@@ -402,7 +443,7 @@ class OnScreenKeyboard(BaseScene):
 
         for button, action in (
                 ("A", self.rows[row][self.keyboard.bar_selected()][1]),
-                ("B", self.delete),
+                ("B", self.back),
                 ("X", self.clear),
                 ("Y", self.space),
                 ("START", self.finish),
@@ -423,9 +464,11 @@ class OnScreenKeyboard(BaseScene):
 
 
 def theme_section(theme_data):
-    """A theme made without PortMaster's keyboard gets one from its menu of options, as pugtheme.py does for
-    the lists that were added to PortMaster after a theme was made."""
-    if theme_data.get("on_screen_keyboard"):
+    """A theme made without PortMaster's keyboard, or with a section for it that has no keys, gets one from
+    its menu of options, as pugtheme.py does for the lists that were added to PortMaster after a theme was
+    made."""
+    if any(name != "#config" and region.get("tag", name) == "keyboard"
+           for name, region in theme_data.get("on_screen_keyboard", {}).items()):
         return
 
     section = {}

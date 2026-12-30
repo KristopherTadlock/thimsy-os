@@ -12,6 +12,7 @@ port-search.py of package thimsy-portmaster.
 """
 from __future__ import annotations
 
+import gettext
 import hashlib
 import importlib.util
 import io
@@ -311,13 +312,37 @@ class InTheRelease(unittest.TestCase):
         self.assertEqual(len(self.shown()), 4)
         self.assertEqual(self.help()[-1], "Clear “a”")
 
+    def help_is_whole(self) -> None:
+        region = self.top.tags["button_bar"]
+        self.assertGreaterEqual(region.bar[0][0].x, region.area.x)
+
     def test_a_long_search_leaves_the_help_whole(self) -> None:
         for size in ((640, 480), (480, 320), (720, 720)):
-            self.open(size=size)
-            self.search("abcdefghijklmnopqrstuvwxyz")
-            region = self.list.tags["button_bar"]
-            self.assertGreaterEqual(region.bar[0][0].x, region.area.x, size)
-            self.assertIn("_START", self.help())
+            with self.subTest(size=size):
+                self.open(size=size)
+                self.search("abcdefghijklmnopqrstuvwxyz")
+                self.help_is_whole()
+                self.assertIn("_START", self.help())
+
+    def test_long_words_of_a_language_leave_the_help_whole(self) -> None:
+        """The release's own translations: in Russian the help of a list with a search is too long."""
+        was = gettext.textdomain(), gettext.bindtextdomain("messages")
+        self.addCleanup(lambda: (gettext.bindtextdomain("messages", was[1]), gettext.textdomain(was[0])))
+        gettext.bindtextdomain("messages", str(self.code / "pylibs" / "locales"))
+        gettext.textdomain("messages")
+        dropped = 0
+        for language in ("de_DE", "es_ES", "ru_RU", "uk_UA"):
+            for size in ((480, 320), (640, 480), (720, 720)):     # the tightest, and the RG ARC-D
+                with self.subTest(language=language, size=size), mock.patch.dict(os.environ, LANGUAGE=language):
+                    self.open(size=size)
+                    self.help_is_whole()
+                    self.search("half")
+                    self.help_is_whole()
+                    self.assertLessEqual({"_B", "_X", "_Y", "_START"}, set(self.help()))
+                    dropped += "_A" not in self.help()
+                    self.press("Y")
+                    self.help_is_whole()
+        self.assertGreater(dropped, 0)      # else this shows nothing
 
     def test_start_clears_and_stays_on_the_port(self) -> None:
         self.open()
@@ -329,6 +354,18 @@ class InTheRelease(unittest.TestCase):
         self.assertEqual(self.list.selected_port(), "darkforces.zip")
         self.assertNotIn("_START", self.help())
         self.assertEqual(self.gui.get_data("ports_list.filters"), "")
+
+    def test_start_after_no_match_goes_back_to_the_port(self) -> None:
+        self.open()
+        self.press("DOWN", "DOWN")
+        chosen = self.list.selected_port()
+        self.assertNotEqual(chosen, self.list.port_list[0])
+        self.search("qqq")
+        self.search("zzz")      # one mistake after the other
+        self.assertEqual(self.shown(), ["NO PORTS"])
+        self.press("START", "")
+        self.assertEqual(self.gui.get_data("port_info.name"), chosen)
+        self.assertEqual(self.list.selected_port(), chosen)
 
     def test_start_does_nothing_without_a_search(self) -> None:
         self.open()
@@ -345,6 +382,24 @@ class InTheRelease(unittest.TestCase):
         self.assertIs(self.top, self.list)
         self.press("START")
         self.assertEqual(len(self.shown()), 4)
+
+    def test_the_help_of_an_empty_list_has_only_what_works(self) -> None:
+        self.open()
+        self.search("qqq")
+        self.assertEqual(self.help(), ["_B", "Back", "_Y", "Search", "_START", "Clear “qqq”"])
+        self.press("START")
+        self.assertEqual(self.help(), ["_A", "Show Info", "_B", "Back", "_X", "Filters", "_Y", "Search"])
+        self.search("valley")
+        self.list.options["filters"] = ["fps"]      # as the filters' screen does it
+        self.list.update_ports()
+        self.assertEqual(self.shown(), ["NO PORTS"])
+        self.assertEqual(self.help()[:4], ["_B", "Back", "_X", "Filters"])
+        self.press("X")
+        self.assertIsInstance(self.top, self.scenes.FiltersScene)
+        self.press("B")
+        self.list.options["filters"] = []
+        self.list.update_ports()
+        self.assertEqual(self.help()[:2], ["_A", "Show Info"])
 
     def test_an_empty_list_of_installed_ports(self) -> None:
         self.PORTS, whole = {}, self.PORTS
@@ -461,8 +516,23 @@ class InTheRelease(unittest.TestCase):
         self.assertEqual(self.top.text, "a b")
         self.press("B", "B")
         self.assertEqual(self.top.text, "a")
-        self.press("X", "B")
+        self.press("X")
         self.assertEqual(self.top.text, "")
+
+    def test_b_goes_back_when_there_is_nothing_to_delete(self) -> None:
+        self.open()
+        self.search("half")
+        self.press("Y")
+        self.assertEqual(self.help()[2:4], ["_B", "Delete"])
+        self.press("X")
+        self.assertEqual(self.help()[2:5], ["_B", "_SELECT", "Cancel"])
+        self.type("a")
+        self.assertEqual(self.help()[2:4], ["_B", "Delete"])
+        self.press("B")
+        self.assertIsInstance(self.top, self.scenes.OnScreenKeyboard)
+        self.press("B")
+        self.assertIs(self.top, self.list)
+        self.assertEqual(self.shown(), ["Half-Life"])       # as cancelled: the search is as it was
 
     def test_the_word_keys(self) -> None:
         self.open()
@@ -526,13 +596,15 @@ class InTheRelease(unittest.TestCase):
         marked = [key for row in board.keyboard.list for key in row if "[" in key]
         self.assertEqual(len(marked), 1)
 
-    def test_a_real_keyboard(self) -> None:
+    def key(self, code, up: bool = False) -> None:
+        """An event of a real keyboard in SDL's queue."""
         sdl2 = self.sdl2
+        sym = types.SimpleNamespace(sym=code)
+        sdl2.queue.append(sdl2.SDL_Event(type=sdl2.SDL_KEYUP if up else sdl2.SDL_KEYDOWN,
+                                         key=types.SimpleNamespace(keysym=sym)))
 
-        def key(code, up: bool = False):
-            sym = types.SimpleNamespace(sym=code)
-            sdl2.queue.append(sdl2.SDL_Event(type=sdl2.SDL_KEYUP if up else sdl2.SDL_KEYDOWN,
-                                             key=types.SimpleNamespace(keysym=sym)))
+    def test_a_real_keyboard(self) -> None:
+        sdl2, key = self.sdl2, self.key
 
         def text(letters: str):
             sdl2.queue.append(sdl2.SDL_Event(type=sdl2.SDL_TEXTINPUT,
@@ -552,10 +624,12 @@ class InTheRelease(unittest.TestCase):
         self.press()
         self.assertEqual((board.text, board.row), ("Ha", 1))
         key(sdl2.SDLK_RETURN)
+        key(sdl2.SDLK_RETURN, up=True)
         self.press()
         self.assertEqual(self.shown(), ["Half-Life"])
         self.press("Y")
         key(sdl2.SDLK_ESCAPE)
+        key(sdl2.SDLK_ESCAPE, up=True)
         self.press()
         self.assertIs(self.top, self.list)
         self.assertTrue(self.gui.events.running)    # Escape closed the keyboard and not PortMaster
@@ -564,6 +638,31 @@ class InTheRelease(unittest.TestCase):
         key(sdl2.SDLK_s)
         self.press()
         self.assertIsNot(self.top, self.list)
+
+    def test_a_real_keyboards_enter_and_escape_held_down(self) -> None:
+        sdl2 = self.sdl2
+        self.open()
+        for code, text in ((sdl2.SDLK_RETURN, "half"), (sdl2.SDLK_KP_ENTER, "half"), (sdl2.SDLK_ESCAPE, "zz")):
+            with self.subTest(text=text):
+                self.press("Y", "X")
+                self.type(text)
+                for _ in range(3):      # the key's repeats
+                    self.key(code)
+                    self.press()
+                self.assertIsInstance(self.top, self.scenes.OnScreenKeyboard)
+                self.key(code, up=True)
+                self.press()
+                self.press()
+                self.assertIs(self.top, self.list)
+                self.assertEqual(self.shown(), ["Half-Life"])       # not cleared at once
+                self.assertTrue(self.gui.events.running)
+
+    def test_a_key_that_was_down_before_does_not_close_it(self) -> None:
+        self.open()
+        self.press("Y")
+        self.key(self.sdl2.SDLK_RETURN, up=True)
+        self.press()
+        self.assertIsInstance(self.top, self.scenes.OnScreenKeyboard)
 
     # Themes.
     def keys_fit(self) -> None:
@@ -610,6 +709,26 @@ class InTheRelease(unittest.TestCase):
         self.keys_fit()
         self.press("START")
         self.assertEqual(self.shown(), ["Half-Life"])
+
+    def test_a_theme_whose_keyboard_section_has_no_keys(self) -> None:
+        for name, tag in (("letters", None), ("keyboard", "letters")):
+            with self.subTest(name=name, tag=tag):
+                theme = json.loads(json.dumps(self.theme))
+                section = theme["on_screen_keyboard"]
+                section[name] = {**section.pop("keyboard"), **({"tag": tag} if tag else {})}
+                self.open(theme=theme)
+                self.search("half")
+                self.assertEqual(self.shown(), ["Half-Life"])
+                self.press("Y")
+                self.keys_fit()
+
+    def test_a_theme_that_gives_its_keys_the_tag(self) -> None:
+        theme = json.loads(json.dumps(self.theme))
+        section = theme["on_screen_keyboard"]
+        section["letters"] = {**section.pop("keyboard"), "tag": "keyboard"}
+        self.open(theme=theme)
+        self.press("Y")
+        self.assertEqual(self.top.tags["keyboard"].name, "letters")
 
     def test_a_theme_without_button_help_and_filter_line(self) -> None:
         theme = json.loads(json.dumps(self.theme))

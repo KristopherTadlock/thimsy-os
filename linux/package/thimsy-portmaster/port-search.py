@@ -31,7 +31,7 @@ CHANGES = {     # member: (the release's text, how often it is there, ours)
          "            reverse=reverse)\n        self.all_ports = self.search_ports(self.all_ports)\n"
          "        self.port_list = list(self.all_ports.keys())\n"),
         ("        self.gui.set_data('ports_list.filters', ', '.join(sorted(self.options['filters'])))\n", 1,
-         "        self.gui.set_data('ports_list.filters', self.search_filters())\n"),
+         "        self.gui.set_data('ports_list.filters', self.search_filters())\n        self.search_help()\n"),
         ("            if len(self.options['filters']) == 0:\n                self.gui.set_data(", 1,
          "            if self.search_text:\n"
          "                self.gui.set_data(\"port_info.description\", self.search_none())\n"
