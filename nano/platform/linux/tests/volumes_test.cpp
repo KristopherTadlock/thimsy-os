@@ -861,6 +861,26 @@ TEST(VolumesJson, TheBootCardsGamesDrive) {
     EXPECT_EQ(nanolinux::bootGamesDriveIn(list, all), "");
 }
 
+// CU-FOLDERS-1: the boot card alone is one row, not the system's folders or the card's second name.
+TEST(VolumesJson, TheFolderBrowserOpensOnTheDrives) {
+    using Paths = std::vector<std::string>;
+    auto all = [](const std::string&) { return true; };
+    const VolumeEntry boot{"BBBB-0004", "mounted", "/storage/BBBB-0004", "", "exfat", "", "sd", true, false, ""};
+    const VolumeEntry slot2{"AAAA-0002", "mounted", "/storage/AAAA-0002", "", "vfat", "", "sd", false, false, ""};
+    VolumeEntry usb{"0000-0001", "mounted", "/storage/0000-0001", "", "vfat", "", "usb", false, false, ""};
+    EXPECT_EQ(nanolinux::browseRootsIn({boot}, all), (Paths{"/storage/BBBB-0004"}));
+    EXPECT_EQ(nanolinux::browseRootsIn({usb, slot2, boot}, all),
+              (Paths{"/storage/BBBB-0004", "/storage/0000-0001", "/storage/AAAA-0002"}));
+    usb.readOnly = true;   // its games can still be read
+    EXPECT_EQ(nanolinux::browseRootsIn({usb, boot}, all), (Paths{"/storage/BBBB-0004", "/storage/0000-0001"}));
+    usb.state = "checking";
+    EXPECT_EQ(nanolinux::browseRootsIn({usb, boot}, all), (Paths{"/storage/BBBB-0004"}));
+    // No games drive: internal storage, so that the list is never empty.
+    EXPECT_EQ(nanolinux::browseRootsIn({}, all), (Paths{"/storage/emulated/0"}));
+    EXPECT_EQ(nanolinux::browseRootsIn({slot2}, all), (Paths{"/storage/emulated/0", "/storage/AAAA-0002"}));
+    EXPECT_EQ(nanolinux::browseRootsIn({boot}, [](const std::string&) { return false; }), (Paths{"/storage/emulated/0"}));
+}
+
 // G1: the boot card's games drive's ES-DE folder is made and named; slot 2's card, a USB drive, a drive
 // being checked or pulled, and a read-only one are not, and nothing is made on the data partition.
 TEST_F(VolumesTest, TheDefaultStoreIsTheBootCardsGamesDrive) {

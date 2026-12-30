@@ -3093,7 +3093,8 @@ class SystemModules(PersistKeys, SessionCase):
         self.set_prop("sys.thimsy.swap.ready", "1")
         wait_for(lambda: self.ran("thimsy-swap status"), what="thimsy-swap")
         wait_for(lambda: self.prop("sys.thimsy.swap.state") == "memory", what="the state")
-        self.assertEqual(self.prop("sys.thimsy.swap.size_mb"), "0")   # nothing on the card
+        # Nothing on the card. Set after the state: a busy machine reads it before it is there.
+        wait_for(lambda: self.prop("sys.thimsy.swap.size_mb") == "0", what="the size")
         self.set_persist("persist.gammaos.swap.size_mb", "0")
         wait_for(lambda: "Swap: Virtual Memory Off" in self.log(), what="the setting")
 
