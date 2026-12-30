@@ -863,7 +863,7 @@ index f8ba370..f139022 100644
  	DBG_LOG("load_partition: %s, target: 0x%llx, written: 0x%llx\n",
  			name, (long long)len, (long long)offset);
  	fclose(fi);
-@@ -1182,13 +1880,159 @@ found:
+@@ -1182,13 +1880,187 @@ found:
  
  #define REOPEN_FREQ 2
  
@@ -955,18 +955,19 @@ index f8ba370..f139022 100644
 +   USB connection as it starts: then the port is opened again, each way
 +   in turn, once the device is back (up to 30 s). Everything is logged
 +   with the time since FDL1 started. */
-+static void win_fdl1_send(spdio_t *io) {
-+	char seen[600], other[200], last[600] = "-";
++/* Close the (possibly stale) port and reopen the device FDL1 came back
++   as: fresh SetupDi enumeration every 100 ms, never the remembered COM
++   name, and only once the enumeration is stable across two scans
++   (~300 ms settle) -- opening mid-re-enumeration is how the host ends
++   up talking to a stale COM port while the device sits unanswered
++   (the Dec 23 / Dec 30 driver-lock pattern). Resends the pending
++   message; exits if the device never comes back (30 s). */
++static void win_fdl1_reopen(spdio_t *io, const char *why) {
++	char seen[600], other[200], last[600] = "-", stable[600] = "";
 +	DWORD err = 0, t, e;
 +	int i, n, tries = 0, c9 = io->kind == 2;
-+	t = GetTickCount();
-+	n = win_ser_write(io, io->enc_buf, io->enc_len);
-+	e = GetLastError();
-+	if (n == io->enc_len) return;
-+	DBG_LOG("FDL1 didn't take the message on %s (%s: wrote %d of %d, error %lu, in %lu ms, %lu ms after FDL1 started); waiting for the device to come back\n",
-+			io->port, win_how[io->kind], n, io->enc_len, (unsigned long)e,
-+			(unsigned long)(GetTickCount() - t),
-+			(unsigned long)(GetTickCount() - win_fdl1_t0));
++	DBG_LOG("reopening after FDL1 (%s, %lu ms after it started); fresh enumeration, settle, then open\n",
++			why, (unsigned long)(GetTickCount() - win_fdl1_t0));
 +	win_ser_close(io);
 +	for (i = 0; i < 300; i++) {
 +		int found = win_scan(seen, sizeof(seen), other, sizeof(other));
@@ -975,9 +976,16 @@ index f8ba370..f139022 100644
 +					seen[0] ? seen : "no Unisoc USB device",
 +					(unsigned long)(GetTickCount() - win_fdl1_t0));
 +			strcpy(last, seen);
++			stable[0] = 0;
 +		}
 +		if (found == 4) {
-+			/* Channel9.dll, then Windows serial I/O, and so on. */
++			if (strcmp(seen, stable)) {
++				/* First sighting: let PnP/driver binding settle, then
++				   confirm the same enumeration before opening. */
++				strcpy(stable, seen);
++				Sleep(300);
++				continue;
++			}
 +			io->kind = c9 && !(tries & 1) ? 2 : 1;
 +			tries++;
 +			if (!win_ser_open(io, other, &err)) {
@@ -1001,10 +1009,30 @@ index f8ba370..f139022 100644
 +						(unsigned long)(GetTickCount() - win_fdl1_t0));
 +			}
 +			win_ser_close(io);
++			stable[0] = 0;
 +		}
 +		Sleep(100);
 +	}
 +	ERR_EXIT("the device didn't come back after FDL1 started\n");
++}
++
++static void win_fdl1_send(spdio_t *io) {
++	DWORD t = GetTickCount(), e;
++	int n = win_ser_write(io, io->enc_buf, io->enc_len);
++	e = GetLastError();
++	if (n == io->enc_len) return;
++	DBG_LOG("FDL1 didn't take the message on %s (%s: wrote %d of %d, error %lu, in %lu ms, %lu ms after FDL1 started)\n",
++			io->port, win_how[io->kind], n, io->enc_len, (unsigned long)e,
++			(unsigned long)(GetTickCount() - t),
++			(unsigned long)(GetTickCount() - win_fdl1_t0));
++	win_fdl1_reopen(io, "write failed");
++}
++
++/* FDL1 took the bytes (or the stale port swallowed them) but never
++   answered: same stale-binding suspicion, same cure. Called from the
++   checkbaud loop after a few unanswered tries. */
++static void win_fdl1_no_answer(spdio_t *io) {
++	win_fdl1_reopen(io, "no answer");
 +}
 +#endif
 +
@@ -1019,12 +1047,12 @@ index f8ba370..f139022 100644
 +#if SPD_WIN
 +	char win_seen[600], win_last[600] = "-", win_other[200], win_said[220] = "";
 +	int usb_err = 0, usb_last_err = 0, win_unset = 0, win_tried = 0;
-+	int win_retry = 0;
++	int win_retry = 0, win_settle = 0;
 +#endif
  	int wait = 300 * REOPEN_FREQ;
  	const char *tty = "/dev/ttyUSB0";
  	int verbose = 0, fdl_loaded = 0;
-@@ -1197,6 +2041,11 @@ int main(int argc, char **argv) {
+@@ -1197,6 +2069,11 @@ int main(int argc, char **argv) {
  	int keep_charge = 0, end_data = 1, blk_size = 0;
  	int secure_boot = 0;
  
@@ -1036,7 +1064,7 @@ index f8ba370..f139022 100644
  #if USE_LIBUSB
  	(void)tty;
  	ret = libusb_init(NULL);
-@@ -1223,7 +2072,94 @@ int main(int argc, char **argv) {
+@@ -1223,7 +2100,99 @@ int main(int argc, char **argv) {
  	}
  
  	for (i = 0; ; i++) {
@@ -1059,6 +1087,7 @@ index f8ba370..f139022 100644
 +				usb_last_err = 0;
 +				win_tried = 0;
 +				win_retry = 0;
++				win_settle = 0;
 +			}
 +			/* Unisoc's driver: once for each connection, one way and
 +			   then the other. A port that couldn't be opened at all
@@ -1067,6 +1096,10 @@ index f8ba370..f139022 100644
 +			   transient, and without this the same seen state was never
 +			   retried for the whole --wait. A port that opened and
 +			   didn't answer waits for the next connection instead. */
++			/* Settle: don't open on the first scan that sees the
++			   device; PnP may still be rebinding the COM port. One
++			   stable rescan (~0.5 s) first. */
++			if (other == 4 && !win_settle) { win_settle = 1; other = 0; }
 +			if (other == 4 && win_retry && !--win_retry) win_tried = 0;
 +			if (other == 4 && !win_tried) {
 +				int open_failed = 0, no_answer = 0, failed;
@@ -1132,7 +1165,7 @@ index f8ba370..f139022 100644
  		device = libusb_open_device_with_vid_pid(NULL, 0x1782, 0x4d00);
  		if (device) break;
  		if (i >= wait)
-@@ -1239,7 +2175,7 @@ int main(int argc, char **argv) {
+@@ -1239,7 +2208,7 @@ int main(int argc, char **argv) {
  	}
  
  #if USE_LIBUSB
@@ -1141,7 +1174,7 @@ index f8ba370..f139022 100644
  #else
  	io = spdio_init(serial, 0);
  #endif
-@@ -1258,18 +2194,25 @@ int main(int argc, char **argv) {
+@@ -1258,18 +2227,25 @@ int main(int argc, char **argv) {
  				// Required for smartphones.
  				// Is there a way to do the same with usb-serial?
  #if USE_LIBUSB
@@ -1167,7 +1200,7 @@ index f8ba370..f139022 100644
  				if (recv_type(io) != BSL_REP_VER)
  					ERR_EXIT("ver expected\n");
  
-@@ -1292,17 +2235,35 @@ int main(int argc, char **argv) {
+@@ -1292,17 +2268,41 @@ int main(int argc, char **argv) {
  					encode_msg(io, BSL_CMD_EXEC_DATA, NULL, 0);
  					send_and_check(io);
  				}
@@ -1200,11 +1233,17 @@ index f8ba370..f139022 100644
 +					if (io->kind)
 +						DBG_LOG("no answer from FDL1 yet (try %d, %lu ms after it started)\n",
 +								i + 1, (unsigned long)(GetTickCount() - win_fdl1_t0));
++#if SPD_WIN
++					/* A write to a stale COM binding succeeds and is
++					   swallowed: don't burn all ten tries on it. */
++					if (io->kind && (i == 2 || i == 5))
++						win_fdl1_no_answer(io);
++#endif
 +#endif
  				}
  				if (recv_type(io) != BSL_REP_VER)
  					ERR_EXIT("ver expected\n");
-@@ -1330,8 +2291,23 @@ int main(int argc, char **argv) {
+@@ -1330,8 +2330,23 @@ int main(int argc, char **argv) {
  				send_and_check(io);
  
  				if (keep_charge) {
@@ -1229,7 +1268,7 @@ index f8ba370..f139022 100644
  				}
  
  			} else {
-@@ -1347,9 +2323,10 @@ int main(int argc, char **argv) {
+@@ -1347,9 +2362,10 @@ int main(int argc, char **argv) {
  				if (!ret) ERR_EXIT("timeout reached\n");
  				ret = recv_type(io);
  				// Is it always bullshit?
@@ -1242,7 +1281,7 @@ index f8ba370..f139022 100644
  					ERR_EXIT("unexpected response (0x%04x)\n", ret);
  			}
  
-@@ -1448,7 +2425,7 @@ int main(int argc, char **argv) {
+@@ -1448,7 +2464,7 @@ int main(int argc, char **argv) {
  			if (offset + size < offset)
  				ERR_EXIT("64-bit limit reached\n");
  			dump_partition(io, name, offset, size, fn,

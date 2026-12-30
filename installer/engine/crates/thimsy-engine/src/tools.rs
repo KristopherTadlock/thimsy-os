@@ -122,6 +122,35 @@ impl Invocation {
     }
 }
 
+/// Best-effort: stop a running adb server before a download-mode stage.
+/// adb holds the device's USB interfaces (and on Windows can hold the
+/// re-enumerating COM port's device node) across the BootROM/FDL1
+/// re-enumeration, which is one way the host ends up talking to a stale
+/// port while FDL1 never answers. Never fails the run: no adb, or adb
+/// refusing, just means nothing to quiesce.
+pub fn quiesce_adb(rep: &Reporter) {
+    let exe = format!("adb{}", Host::current().exe_suffix());
+    let mut dirs = search_dirs("adb", None);
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    let Some(adb) = dirs.iter().map(|d| d.join(&exe)).find(|p| p.is_file()) else {
+        return;
+    };
+    match Command::new(&adb)
+        .arg("kill-server")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+    {
+        Ok(_) => {
+            rep.info("Stopped the adb server so it can't hold the device during download mode")
+        }
+        Err(_) => {}
+    }
+}
+
 /// Runs `inv`, forwarding output as log events and calling `on_line` for
 /// each line (for progress parsing). If `on_line` fails, nothing more is
 /// answered, the tool is killed and that error is returned.

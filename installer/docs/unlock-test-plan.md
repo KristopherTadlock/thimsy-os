@@ -442,3 +442,44 @@ Open questions for the operator:
   proceeding without proven locked-unit reflash recovery, knowing
   the GammaOS PAC cannot recover a still-locked unit and an
   unverified 1.10 flash could itself brick it. Decision: _open_.
+
+## Driver disable/re-enable rehearsal (Michael, 2026-12-30)
+
+Preference: detect conflicts, **disable** conflicting drivers (not
+permanently uninstall), unlock + install, then **re-enable**.
+Windows has no disable-a-driver-package switch and disabling the
+device instance disables the device itself, so the installer
+exports each conflicting WinUSB package (`pnputil /export-driver`)
+to `%ProgramData%\Thimsy Installer\disabled-drivers\` with a state
+file, deletes it from the store, installs/verifies sprdvcom alone,
+and re-adds the exported package (`/add-driver … /install`) after
+the install finishes — or after a failed unlock, or on the next
+run if state is found stale (crash/abandoned install).
+
+Rehearsal protocol — must pass in the **Unisoc-tools-installed
+state** (the state Michael actually has: Unisoc drivers installed,
+WinUSB package(s) for `1782:4d00` present alongside sprdvcom),
+repeated, not once:
+
+1. Baseline: record `pnputil /enum-drivers` (WinUSB + sprdvcom
+   packages for 4D00), device instance bindings, COM port.
+2. Run driver fix with consent (dry-run first): expect export
+   folder + `state.txt`, WinUSB package gone from store, sprdvcom
+   alone, probe (`--probe`) captures on sprdvcom COM port.
+3. Simulate install end / failed unlock: expect re-enable —
+   exported package back in store with same INF content, state
+   folder removed, bindings as baseline.
+4. Repeat steps 2–3 at least **three times** in a row; each cycle
+   must end byte-identical to baseline driver store for 4D00.
+5. Crash drill: kill the installer while drivers are disabled;
+   next run must detect stale state and offer/perform re-enable
+   before doing anything else destructive.
+6. Shared-package case (WinUSB INF also naming non-Unisoc IDs):
+   still refused, nothing exported/deleted.
+7. Only then: real unlock+install in this state, verifying
+   re-enable after install and sprdvcom capture throughout
+   (fresh enumeration + settle after FDL1 re-enumeration; adb
+   server quiesced before download stage).
+
+Pass bar: 3/3 cycles + crash drill, no manual Device Manager
+intervention, no package permanently lost.

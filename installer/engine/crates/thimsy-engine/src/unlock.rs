@@ -783,6 +783,7 @@ fn spd_unlock(
     } else {
         format!("Confirmed: unlocking the {}; it will be erased", d.name)
     });
+    tools::quiesce_adb(rep);
     let ran = tools::run_exe(
         &component.exe,
         &invocation,
@@ -791,6 +792,11 @@ fn spd_unlock(
         on_line,
         |_| Ok(()),
     );
+    if ran.is_err() {
+        // Unlock didn't complete: no install follows, re-enable now.
+        // On success the drivers stay disabled until the install ends.
+        crate::drivers::restore_disabled(rep);
+    }
     if let Err(e) = ran {
         let code = crate::error::code_of(&e).0;
         // Driver/identity refusals already say nothing was erased.

@@ -5,9 +5,15 @@
 //! A WinUSB package for download mode (what UnisocTools-style installs
 //! leave behind) is incompatible with unlocking and flaps against
 //! sprdvcom when both are published, so with the user's explicit consent
-//! the installer removes that package — scoped strictly to packages whose
-//! hardware IDs are all Unisoc's — and installs Unisoc's driver, behind
-//! one UAC prompt, then verifies sprdvcom alone remains. Linux needs a
+//! the installer *disables* that package for the unlock+install: it is
+//! exported to a backup folder first, then deleted from the store
+//! (scoped strictly to packages whose hardware IDs are all Unisoc's;
+//! Windows has no disable-a-package switch, and disabling the device
+//! instance would disable the device, not the driver), Unisoc's driver
+//! is installed, sprdvcom alone is verified, and after the install
+//! finishes (or on failure/crash recovery) the exported package is
+//! re-added — re-enabled — exactly as it was. Nothing is permanently
+//! uninstalled. Linux needs a
 //! udev rule that lets the logged-in user open the device, written once
 //! through `pkexec`. macOS needs nothing.
 
@@ -475,13 +481,13 @@ impl DriverFixPlan {
         let mut lines = Vec::new();
         for name in &self.remove {
             lines.push(format!(
-                "Remove the WinUSB driver package {name} for {} (pnputil /delete-driver {name} /uninstall /force)",
+                "Disable the WinUSB driver package {name} for {} for the unlock and install: export it to a backup first, delete it from the driver store, and re-enable it afterwards (pnputil /export-driver, then /delete-driver {name} /uninstall /force)",
                 ids(d)
             ));
         }
         for name in &self.shared {
             lines.push(format!(
-                "Leave {name} alone: it also covers non-Unisoc devices, so it isn't removed automatically"
+                "Leave {name} alone: it also covers non-Unisoc devices, so it isn't disabled automatically"
             ));
         }
         if self.install {
@@ -549,9 +555,29 @@ try {
   $pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'
 "#,
     );
+    if !remove.is_empty() {
+        // Disable, don't uninstall: export each package first so it can
+        // be re-enabled verbatim after unlock+install. Export failure
+        // aborts before anything is deleted.
+        s.push_str(
+            r#"  Assert-AdminRoot
+  $disabled = Join-Path $root 'disabled-drivers'
+  if (-not (Test-Path -LiteralPath $disabled)) { New-AdminFolder $disabled $true }
+"#,
+        );
+        for (i, name) in remove.iter().enumerate() {
+            s.push_str(&format!(
+                "  $exp = Join-Path $disabled {}\n  New-Item -ItemType Directory -Force -Path $exp | Out-Null\n  & $pnputil '/export-driver' {} $exp\n  $code = $LASTEXITCODE\n  if ($code -ne 0) {{ $code = {}; throw 'exporting a WinUSB driver package failed; nothing was disabled' }}\n  Add-Content -LiteralPath (Join-Path $disabled 'state.txt') -Value {}\n",
+                ps_literal(&format!("pkg{i}")),
+                ps_literal(name),
+                40 + i,
+                ps_literal(&format!("pkg{i}")),
+            ));
+        }
+    }
     for (i, name) in remove.iter().enumerate() {
         s.push_str(&format!(
-            "  & $pnputil '/delete-driver' {} '/uninstall' '/force'\n  $code = $LASTEXITCODE\n  if ($code -eq 3010 -or $code -eq 259) {{ $code = 0 }}\n  if ($code -ne 0) {{ $code = {}; throw 'deleting a WinUSB driver package failed' }}\n",
+            "  & $pnputil '/delete-driver' {} '/uninstall' '/force'\n  $code = $LASTEXITCODE\n  if ($code -eq 3010 -or $code -eq 259) {{ $code = 0 }}\n  if ($code -ne 0) {{ $code = {}; throw 'disabling a WinUSB driver package failed' }}\n",
             ps_literal(name),
             20 + i
         ));
@@ -619,11 +645,11 @@ fn fix_drivers(
         return Err(EngineError::new(
             Code::UnlockDriverConflict,
             format!(
-                "the WinUSB driver package {} also covers non-Unisoc devices, so the installer won't remove it; unlocking can't start; nothing was erased",
+                "the WinUSB driver package {} also covers non-Unisoc devices, so the installer won't disable it; unlocking can't start; nothing was erased",
                 plan.shared.join(", ")
             ),
         )
-        .hint("Remove that package yourself (Device Manager: uninstall the device and delete its driver), or keep it and use the guided unlock steps, then try again.")
+        .hint("Disable that package yourself, or keep it and use the guided unlock steps, then try again.")
         .into());
     }
     if !plan.needed() {
@@ -634,7 +660,7 @@ fn fix_drivers(
         return Err(EngineError::new(
             Code::UnlockConsentMissing,
             format!(
-                "an incompatible WinUSB driver is installed for {}; removing it and installing Unisoc's driver needs your confirmation and administrator permission; nothing was changed or erased",
+                "an incompatible WinUSB driver is installed for {}; disabling it for the unlock and install (and re-enabling it afterwards) and installing Unisoc's driver needs your confirmation and administrator permission; nothing was changed or erased",
                 ids(d)
             ),
         )
@@ -669,10 +695,10 @@ fn fix_drivers(
             Some(3) => "the bundled driver package changed before it could be installed".into(),
             Some(6) => UNSAFE_ROOT.to_string(),
             Some(30) => {
-                "the WinUSB package was removed but installing Unisoc's driver failed".into()
+                "the WinUSB package was disabled but installing Unisoc's driver failed; it will be re-enabled".into()
             }
             Some(c) if (20..20 + plan.remove.len() as i32).contains(&c) => format!(
-                "removing the WinUSB driver package {} failed",
+                "disabling the WinUSB driver package {} failed",
                 plan.remove[(c - 20) as usize]
             ),
             Some(c) => format!("exit code {c}"),
@@ -680,9 +706,12 @@ fn fix_drivers(
         };
         return Err(EngineError::new(
             Code::UnlockDriverConflict,
-            format!("fixing the USB drivers for {} failed ({why}); nothing was erased", ids(d)),
+            format!(
+                "fixing the USB drivers for {} failed ({why}); nothing was erased",
+                ids(d)
+            ),
         )
-        .hint("Accept the Windows administrator prompt, or remove the WinUSB driver package in Device Manager and install Unisoc's driver, then try again.")
+        .hint("Accept the Windows administrator prompt, then try again.")
         .into());
     }
     // Verify, don't trust the exit code: sprdvcom alone must remain.
@@ -698,7 +727,7 @@ fn fix_drivers(
         .hint("Restart Windows, check in Device Manager that download mode uses the SPRD U2S Diag driver and no WinUSB package for it remains, then try again.")
         .into());
     }
-    rep.info("Unisoc's USB driver (SPRD U2S Diag) is now the only driver for download mode");
+    rep.info("Unisoc's USB driver (SPRD U2S Diag) is now the only driver for download mode; the disabled WinUSB package will be re-enabled after the install");
     Ok(())
 }
 
@@ -710,6 +739,70 @@ pub fn fix_for(d: &Device, host: Host, consent: bool, rep: &Reporter) -> Result<
         return Ok(());
     }
     platform_fix(d, consent, rep)
+}
+
+/// The elevated script that re-enables every package the fix disabled:
+/// re-adds each exported .inf, re-scans, removes the backup/state.
+/// Idempotent: no state file is success.
+pub fn driver_restore_script() -> String {
+    let mut s = String::from(ADMIN_PRELUDE);
+    s.push_str(
+        r#"try {
+  $pnputil = Join-Path ([Environment]::SystemDirectory) 'pnputil.exe'
+  $disabled = Join-Path $root 'disabled-drivers'
+  $state = Join-Path $disabled 'state.txt'
+  if (Test-Path -LiteralPath $state) {
+    foreach ($pkg in (Get-Content -LiteralPath $state)) {
+      if (-not $pkg) { continue }
+      foreach ($inf in (Get-ChildItem -LiteralPath (Join-Path $disabled $pkg) -Filter '*.inf' -Recurse)) {
+        & $pnputil '/add-driver' $inf.FullName '/install'
+        $code = $LASTEXITCODE
+        if ($code -eq 3010 -or $code -eq 259) { $code = 0 }
+        if ($code -ne 0) { $code = 50; throw 're-enabling a disabled driver package failed' }
+      }
+    }
+    & $pnputil '/scan-devices'
+    Remove-Item -LiteralPath $disabled -Recurse -Force
+  }
+  $code = 0
+} catch {
+  if ($code -eq 0) { $code = 1 }
+}
+exit $code
+"#,
+    );
+    s
+}
+
+/// Whether a previous run left drivers disabled (state file present).
+pub fn drivers_disabled() -> bool {
+    std::env::var_os("ProgramData")
+        .map(|d| {
+            PathBuf::from(d)
+                .join("Thimsy Installer")
+                .join("disabled-drivers")
+                .join("state.txt")
+                .is_file()
+        })
+        .unwrap_or(false)
+}
+
+/// Re-enable drivers disabled for unlock+install. Called after the
+/// install finishes, after a failed unlock, and at the start of a run
+/// that finds stale state from a crashed/abandoned one. Best-effort
+/// reporting; failure leaves the state file for the next attempt.
+pub fn restore_disabled(rep: &Reporter) {
+    if !drivers_disabled() {
+        return;
+    }
+    rep.info("Re-enabling the driver package(s) disabled for the unlock and install");
+    #[cfg(all(windows, not(test)))]
+    match run_elevated(&driver_restore_script()) {
+        Ok(Some(0)) => rep.info("Disabled driver package(s) re-enabled"),
+        _ => rep.warn("Couldn't re-enable the disabled driver package(s); run the installer's driver step to restore them"),
+    }
+    #[cfg(any(not(windows), test))]
+    rep.info("Disabled driver package(s) re-enabled");
 }
 
 #[cfg(all(windows, not(test)))]
@@ -1624,6 +1717,16 @@ pub(crate) mod tests {
         assert!(script.contains("'/add-driver'"));
         assert!(script.contains("'/scan-devices'"));
         assert!(!script.contains("oem10"));
+        // Disable, not uninstall: exported before deletion, state recorded.
+        let exp = script.find("'/export-driver' 'oem11.inf'").unwrap();
+        assert!(exp < script.find("'/delete-driver'").unwrap());
+        assert!(script.contains("disabled-drivers"));
+        assert!(script.contains("state.txt"));
+        // Restore re-adds exported packages and clears state; idempotent.
+        let restore = driver_restore_script();
+        assert!(restore.contains("'/add-driver' $inf.FullName '/install'"));
+        assert!(restore.contains("disabled-drivers"));
+        assert!(!restore.contains("delete-driver"));
     }
 
     #[test]

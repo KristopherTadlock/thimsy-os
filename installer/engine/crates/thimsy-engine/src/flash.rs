@@ -1545,6 +1545,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
     let step = crate::resolve::trs(&d.guides.download_mode, &d.name)
         .into_iter()
         .next();
+    crate::tools::quiesce_adb(rep);
     let mut slow_reads = false;
     let (run_dir, inv) = loop {
         let run_dir = new_backup_run(&backup_root, "")?;
@@ -1593,8 +1594,12 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
             slow_reads = true;
             continue;
         }
-        ran?;
+        if let Err(e) = ran {
+            crate::drivers::restore_disabled(rep);
+            return Err(e);
+        }
         if !problems.is_empty() {
+            crate::drivers::restore_disabled(rep);
             return Err(EngineError::new(
                 Code::ToolFailed,
                 format!(
@@ -1607,6 +1612,7 @@ pub fn flash(cat: &Catalog, opts: &FlashOptions, rep: &Reporter) -> Result<Flash
         }
         break (run_dir, inv);
     };
+    crate::drivers::restore_disabled(rep);
     rep.stage("reboot", "Restarting the device");
     rep.info("The device restarts into Thimsy. The first boot takes a few minutes.");
     let _ = fs::remove_dir_all(&flash_dir);
