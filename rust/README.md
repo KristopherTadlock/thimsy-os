@@ -13,6 +13,7 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | `crates/thimsy-update` | System Update from a file on storage media (`linux/docs/update.md`), a library and its program |
 | `crates/thimsy-start` | `/init` of the small system that writes an update between two starts; static |
 | `crates/thimsy-init` | the init scripts' programs, `ssh-gate`, `thimsy-ssh-passwd` and `first-boot`, and what they share with the scripts: `lib.sh`'s paths, tools, log, properties and boot disk (`linux/docs/init.md`) |
+| `crates/thimsy-net` | a network's address, routes, name servers and proxy: `wpa-action`, `wired-action` and `udhcpc.script` as one program (`linux/docs/init.md`) |
 | `crates/thimsy-sharefs` | WebDAV and FTP network shares as a file system, over libcurl and libfuse3 (`linux/src/thimsy-sharefs/README.md`) |
 | `crates/thimsy-btagent` | the Bluetooth pairing agent and the media player of a remote's buttons, over libdbus (`linux/src/thimsy-btagent/README.md`) |
 | `crates/thimsy-charge` | the charge screen of a device that is off (`linux/src/thimsy-charge/README.md`) |

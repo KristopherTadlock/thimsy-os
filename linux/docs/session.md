@@ -2168,10 +2168,11 @@ address by itself while its cable is in, as on Android. No verb, no setting.
   5 s, three times, then at the next change: for a `link`, whose adapter shows no cable, a `net` uevent
   or a wake.
 - **Sleep.** A `PostWake` step at Wi-Fi's rank asks for every address anew. Airplane mode does nothing.
-- **Which network is in use** is `net.sh`'s and the route metrics' (100+N before Wi-Fi's 600;
-  the subnet of a cable without a default route 700+N, behind it).
+- **Which network is in use** is `thimsy-net`'s, the program behind `wired-action` and `wpa-action`
+  (`rust/crates/thimsy-net/src/net.rs`), and the route metrics' (100+N before Wi-Fi's 600; the subnet of a cable
+  without a default route 700+N, behind it).
 
-Tests: `tests/wired_test.cpp`, and the scripts' in `linux/tests/test_net_scripts.py`.
+Tests: `tests/wired_test.cpp`, and the programs' in `linux/tests/test_net_scripts.py`.
 
 ## USB file transfer (`Usb`, W40-D8c)
 

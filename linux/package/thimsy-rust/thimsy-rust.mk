@@ -20,14 +20,16 @@ THIMSY_RUST_DEPENDENCIES = host-rustc
 THIMSY_RUST_INSTALL_STAGING = YES
 THIMSY_RUST_INSTALL_IMAGES = YES
 # Cargo's packages, and the programs among what they make, each for /usr/bin.
-THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-init thimsy-stage \
-	thimsy-tools thimsy-update
+THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-init thimsy-net \
+	thimsy-stage thimsy-tools thimsy-update
 THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage \
 	thimsy-charge
 # The programs that the session or an init script starts, in /usr/libexec/thimsy,
 # and those of them with a link in /usr/bin, for a person at a shell.
-THIMSY_RUST_HELPERS = first-boot ssh-gate thimsy-update
+THIMSY_RUST_HELPERS = first-boot ssh-gate thimsy-net thimsy-update
 THIMSY_RUST_HELPER_LINKS = thimsy-update
+# What thimsy-net is by name, each a link to it in /usr/share/thimsy/net.
+THIMSY_RUST_NET_LINKS = wpa-action wired-action udhcpc.script
 # Root's own, in /usr/sbin.
 THIMSY_RUST_ROOT_PROGRAMS = thimsy-ssh-passwd
 # thimsy-start is not in the root: it is /init of the start system that each
@@ -147,6 +149,9 @@ define THIMSY_RUST_INSTALL_TARGET_CMDS
 		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/sbin/$(p)$(sep))
 	$(foreach p,$(THIMSY_RUST_HELPER_LINKS),ln -sf ../libexec/thimsy/$(p) \
 		$(TARGET_DIR)/usr/bin/$(p)$(sep))
+	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/net
+	$(foreach p,$(THIMSY_RUST_NET_LINKS),ln -sf ../../../libexec/thimsy/thimsy-net \
+		$(TARGET_DIR)/usr/share/thimsy/net/$(p)$(sep))
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
 	touch $(addprefix $(TARGET_DIR)/usr/share/thimsy/features/,$(THIMSY_RUST_FEATURES))
 endef

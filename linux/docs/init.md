@@ -37,11 +37,6 @@ linux/board/common/rootfs-overlay/
   etc/init.d/rcK                   shutdown
   etc/thimsy/init.conf             tunables (shell assignments)
   usr/share/thimsy/init/lib.sh     the library every script sources
-  usr/share/thimsy/net/wpa-action  wpa_cli's action script: a network's settings at each connection
-  usr/share/thimsy/net/wired-action  thimsy-session's: a USB Ethernet adapter's link and DHCP
-  usr/share/thimsy/net/udhcpc.script  udhcpc's script: address, route, DNS (manual DNS kept), MTU
-  usr/share/thimsy/net/net.sh      what these three share: addresses and routes, the network in use,
-                                   its DNS and proxy
 linux/board/rk3566/common/
   rootfs-overlay/usr/share/thimsy/family/rk3566/hook
   README.md                        governors, sleep, ALSA notes
@@ -49,6 +44,13 @@ rust/crates/thimsy-init/           the scripts' programs in Rust, and what lib.s
   /usr/libexec/thimsy/first-boot   D60firstboot's work
   /usr/libexec/thimsy/ssh-gate     D50ssh's local-network check, per connection
   /usr/sbin/thimsy-ssh-passwd      sets root's SSH password (its hash)
+rust/crates/thimsy-net/            the network's, one program in Rust: /usr/libexec/thimsy/thimsy-net, which acts by the
+                                   name of the link it is started under (package thimsy-rust):
+  /usr/share/thimsy/net/wpa-action  wpa_cli's action: a network's settings at each connection
+  /usr/share/thimsy/net/wired-action  thimsy-session's: a USB Ethernet adapter's link and DHCP
+  /usr/share/thimsy/net/udhcpc.script  udhcpc's script: address, route, DNS (manual DNS kept), MTU
+  src/net.rs                       what these three share: addresses and routes, the network in use,
+                                   its DNS and proxy
 linux/board/common/post-build.sh   runner: post-build.d/* by name (common and --family=)
 linux/board/common/post-image.sh   runner: post-image.d/* likewise (parts are G8's)
 linux/board/common/post-build.d/20-build-props.sh  /usr/share/thimsy/build.props, /etc/os-release
@@ -107,7 +109,7 @@ wpa-action's lock, `active` and `mtu.<if>`; each network's name servers,
 `publish.lock`), `/run/thimsy/ssh` (0700: D50ssh's
 shadow file, which it binds over `/etc/shadow`), `/tmp/dbus` (D35bluetooth's
 bus), D50ssh's lock file, and the file `/etc/resolv.conf` links
-to (net.sh writes the name servers of the network in use through the link).
+to (thimsy-net writes the name servers of the network in use through the link).
 `/etc/resolv.conf` links to `/run/resolv.conf`, not into `/tmp` as Buildroot has it: a launched game or
 app has a `/tmp` of its own (ROOT-ORDERS-2). `/run/thimsy/game` (0755) is root's, the settings a game
 reads (ROOT-ORDERS-3), and `/run/thimsy/osk` is `nano:library` 2770 (ROOT-ORDERS-4).
@@ -623,12 +625,13 @@ root's `ssh/` and `home/`. libthimsy writes the persist file keeping its owner
   is made empty, nano's, 0600. One that is root's (a backup put back over SSH,
   or a file edited on a PC) is given to nano with what is in it. Root reads
   this file at every boot, never
-  through a test and then an open (CU-REVIEW-47): the deferred scripts and
-  `wpa-action` with `thimsy_persist`, which runs `thimsy-readfile`
+  through a test and then an open (CU-REVIEW-47): the deferred scripts
+  with `thimsy_persist`, which runs `thimsy-readfile`
   (libthimsy's tool: `O_NOFOLLOW`, `O_NONBLOCK`, regular files of at most
-  1 MiB), and libthimsy with `readRegularFile` and the same limit. So a name
-  planted by a nano process neither holds root nor makes it read another file
-  or a huge one. S00base, before any nano process runs, reads with the
+  1 MiB), and libthimsy and the scripts' programs in Rust with
+  `readRegularFile` and the same limit. So a name planted by a nano
+  process neither holds root nor makes it read another file or a huge one.
+  S00base, before any nano process runs, reads with the
   builtin `thimsy_persist_rcs`, which rcS may call and nothing else may
   (`check_rcs.py`; the rcS path starts no program). While such a name is
   there the store's writes fail (the read fails), until the next boot.

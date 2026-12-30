@@ -262,7 +262,7 @@ thimsy_partname() {
 # The file is libthimsy's (key=value lines, B.3); values with escapes are
 # not needed by the init scripts. It is nano's, in a folder nano may write
 # (S00base nano_owner), and this runs as root beside Nano's processes (the
-# deferred scripts, wpa-action): thimsy-readfile opens the name in one step,
+# deferred scripts): thimsy-readfile opens the name in one step,
 # following no link and waiting on no FIFO, and reads a regular file of at
 # most 1 MiB (libthimsy's kMaxPersistFileBytes) or nothing. Anything else
 # reads as no file, so the default. The shell's own test-then-open left a

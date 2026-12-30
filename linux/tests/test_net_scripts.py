@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
-"""NET-WIFI's scripts (docs/linux/DECISIONS.md CU-NET-WIFI): D30net, wpa_cli's action script
-usr/share/thimsy/net/wpa-action and udhcpc's script usr/share/thimsy/net/udhcpc.script, run against
-test_rcs.py's fake root and fake tools:
+"""NET-WIFI's scripts (docs/linux/DECISIONS.md CU-NET-WIFI): D30net, and rust/crates/thimsy-net under its
+three names, wpa_cli's action usr/share/thimsy/net/wpa-action, udhcpc's usr/share/thimsy/net/udhcpc.script and
+wired-action, run against test_rcs.py's fake root and fake tools:
 
   * D30net starts wpa_supplicant and "wpa_cli -a wpa-action", and plain udhcpc when wpa_cli fails;
     stop ends all three;
@@ -17,7 +17,9 @@ test_rcs.py's fake root and fake tools:
     only when the network names none;
   * the wired network (CU-FIRST-BOOT-9 to 11): wired-action's link, up and down, its lease before
     Wi-Fi's (metric, name servers, no proxy) and Wi-Fi's back when the cable goes, or has no default
-    route; a router outside the subnet.
+    route; a router outside the subnet;
+  * what a stranger sends: a lease, an id and a settings file full of a shell's characters, newlines and
+    paths bring no command, no file and no line of their own.
 
 And the wpa_cli fragment.
 
@@ -33,18 +35,19 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
 HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
 sys.path.insert(0, str(HERE))
 
+import rust_programs  # noqa: E402
 from test_rcs import INITD, SH, World, WorldCase, needs_links, needs_sh, posix, write_lf  # noqa: E402
 
 D30 = INITD + "/deferred/D30net"
-ACTION = "usr/share/thimsy/net/wpa-action"
-DHCP_SCRIPT = "usr/share/thimsy/net/udhcpc.script"
-WIRED = "usr/share/thimsy/net/wired-action"
+ACTION = rust_programs.NET["wpa-action"]
+DHCP_SCRIPT = rust_programs.NET["udhcpc.script"]
+WIRED = rust_programs.NET["wired-action"]
 PERSIST = "storage/.config/thimsy/persist.props"
 NET_CONF = "storage/.config/thimsy/net"
 WPA_CONF = "storage/.config/thimsy/wifi/wpa_supplicant.conf"
@@ -78,8 +81,6 @@ class NetCase(WorldCase):
         self.w.write("etc/resolv.conf", "")
         for t in ("wpa_supplicant", "wpa_cli", "udhcpc", "ip", "hostname"):
             fake_tool(self.w, t)
-        for rel in (ACTION, DHCP_SCRIPT, WIRED):
-            os.chmod(str(self.w.root / rel), 0o755)
 
     def props(self, **kv: str) -> None:
         self.w.write(PERSIST, "".join("%s=%s\n" % (k, v) for k, v in kv.items()))
@@ -586,6 +587,7 @@ class TestD30NetAirplane(NetCase):
 # --- wpa-action -------------------------------------------------------------------------------------
 
 @needs_sh
+@rust_programs.needed
 class TestWpaAction(NetCase):
     def setUp(self) -> None:
         super().setUp()
@@ -709,7 +711,7 @@ class TestWpaAction(NetCase):
         self.assertIn("already applied", self.w.boot_log())
 
     def test_a_route_name_servers_or_proxy_that_failed_are_not_applied(self) -> None:
-        # Each fails inside net.sh.
+        # Each fails inside net.rs.
         self.conf(HOME_HEX, ip="static", address="10.0.0.9", prefix="8", gateway="10.0.0.1", dns1="1.1.1.1",
                   proxy="proxy.lan:3128")
 
@@ -834,6 +836,21 @@ class TestWpaAction(NetCase):
         self.assertIn(["addr", "replace", "10.0.0.9/8", "broadcast", "+", "dev", "wlan0", "noprefixroute"],
                       self.ip_calls())
 
+    def test_udhcpc_script_closes_the_lock(self) -> None:
+        # udhcpc lives on after wpa-action: it must not keep the lock's descriptor. As a background job it has
+        # no terminal, and no Ctrl-C at one ends it.
+        fake_tool(self.w, "udhcpc", 'cd "$THIMSY_ROOT"\n(ls -l /proc/$$/fd; grep SigIgn /proc/$$/status) > said.new\n'
+                                    "mv said.new said\nexit 0\n")
+        self.action("wlan0", "CONNECTED")
+        end = time.time() + 10
+        while time.time() < end and not (self.w.root / "said").exists():
+            time.sleep(0.05)
+        said = self.w.read("said")
+        self.assertNotIn("run/thimsy", said)
+        for fd in "012":
+            self.assertIn(" %s -> /dev/null\n" % fd, said)
+        self.assertEqual(int(said.splitlines()[-1].split()[1], 16) & 0b110, 0b110)   # SIGINT and SIGQUIT
+
     def test_disconnected_changes_nothing(self) -> None:
         self.action("wlan0", "DISCONNECTED")
         self.assertEqual(self.ip_calls(), [])
@@ -847,6 +864,7 @@ class TestWpaAction(NetCase):
 # --- udhcpc.script ----------------------------------------------------------------------------------
 
 @needs_sh
+@rust_programs.needed
 class TestUdhcpcScript(NetCase):
     LEASE = {"interface": "wlan0", "ip": "192.168.1.20", "mask": "24", "router": "192.168.1.1 192.168.1.2",
              "dns": "192.168.1.1 9.9.9.9", "domain": "lan", "mtu": "1492"}
@@ -910,6 +928,7 @@ class TestUdhcpcScript(NetCase):
 # --- the wired network ------------------------------------------------------------------------------
 
 @needs_sh
+@rust_programs.needed
 class TestWired(NetCase):
     ETH = {"interface": "eth0", "ip": "10.0.0.20", "mask": "24", "router": "10.0.0.1", "dns": "10.0.0.1",
            "domain": "", "mtu": ""}
@@ -1157,19 +1176,123 @@ class TestWired(NetCase):
         self.assertEqual(self.args_of("udhcpc"), [])
 
 
+# --- what a stranger sends --------------------------------------------------------------------------
+
+@needs_sh
+@rust_programs.needed
+class TestHostile(NetCase):
+    """A DHCP server, a network's id and Nano's settings file are not trusted. BusyBox's udhcpc checks a lease's texts
+    itself (a domain with a space becomes "bad"); these get past it."""
+
+    TEXTS = ("$(touch PWNED)", "`touch PWNED`", "; touch PWNED", "| touch PWNED", "&& touch PWNED", "> PWNED", "'", '"',
+             "\\", "*", "/*", "../../PWNED", "/etc/passwd", "--help", "%s%n", "\nnameserver 6.6.6.6", "lan\nnameserver 6.6.6.6\n",
+             "a\rnameserver 6.6.6.6", "\x1b[2J", "caf\u00e9 \u65e5\u672c", "\udcff\udcfe", "x" * 5000, "6.6.6.6 " * 5000)
+
+    def setUp(self) -> None:
+        super().setUp()
+        for d in ("run/thimsy/net", "run/thimsy/props", NET_CONF):
+            (self.w.root / d).mkdir(parents=True)
+        self.w.write("run/thimsy/props/persist.thimsy.net.proxy", "")   # the fake thimsy-prop's
+
+    def files(self) -> Set[str]:
+        """Every file in the folders that a run may write in."""
+        root = str(self.w.root)
+        return {os.path.join(top, name)[len(root) + 1:] for part in ("etc", "run", "storage", "dev", "tmp")
+                for top, _, names in os.walk(os.path.join(root, part)) for name in names}
+
+    def check(self, before: Set[str]) -> None:
+        allowed = {"run/thimsy/net/" + n for n in ("active", "lock", "publish.lock", "resolv.wifi", "resolv.eth0")}
+        self.assertLessEqual(self.files() - before, allowed | {"run/thimsy/log/boot.log"})
+        self.assertEqual([p for p in (Path("PWNED"), Path("/PWNED"), self.w.root / "PWNED") if p.exists()], [])
+        resolv = (self.w.root / "etc/resolv.conf").read_bytes().split(b"\n")
+        self.assertEqual(resolv.pop(), b"")
+        for n, line in enumerate(resolv):
+            self.assertTrue(line.startswith((b"# ", b"search ", b"nameserver ")), line)
+            self.assertNotIn(b"\r", line.replace(b"nameserver a\r", b""))
+            self.assertEqual(line.startswith(b"# "), n == 0)
+            if line.startswith(b"nameserver "):
+                self.assertEqual(len(line.split(b" ")), 2)
+        self.assertLessEqual(sum(l.startswith(b"search ") for l in resolv), 1)
+        # Each line of the log is one that the program began.
+        for line in (self.w.root / "run/thimsy/log/boot.log").read_bytes().split(b"\n")[:-1]:
+            self.assertRegex(line, rb"^1\.25 (udhcpc|wpa-action): ")
+
+    def test_a_lease_brings_no_command_no_file_and_no_line(self) -> None:
+        keys = ("ip", "mask", "router", "dns", "domain", "mtu", "hostname", "ntpsrv")
+        for text in self.TEXTS:
+            for iface, bad in [("eth0", keys)] + [("wlan0", (key,)) for key in keys]:
+                with self.subTest(iface=iface, bad=bad, text=text[:40]):
+                    before = self.files()
+                    lease = dict(TestUdhcpcScript.LEASE, interface=iface)
+                    lease.update((key, text) for key in bad)
+                    self.w.run(DHCP_SCRIPT, "bound", env=lease)
+                    self.check(before)
+                    if bad == ("domain",) and "\n" in text:
+                        self.assertEqual(self.w.read("run/thimsy/net/resolv.wifi"),
+                                         "# udhcpc on wlan0\nnameserver 192.168.1.1\nnameserver 9.9.9.9\n")
+
+    def test_a_value_is_one_argument(self) -> None:
+        fake_tool(self.w, "ip", 'printf "%s:" $# >> "$THIMSY_ROOT/counts"\nexit 0\n')
+        for text in ("$(touch PWNED)", "1.1.1.1; reboot", "-h --help", "* /*", "a'b\"c"):
+            with self.subTest(text=text):
+                self.w.write("counts", "")
+                self.w.run(DHCP_SCRIPT, "renew", env=dict(TestUdhcpcScript.LEASE, ip=text, router="", mtu=""))
+                self.assertEqual(self.w.read("counts"), "7:")   # addr replace IP/24 broadcast + dev wlan0
+                self.assertEqual(self.args_of("ip")[-1][2], text + "/24")
+
+    def test_an_interface_that_is_none_is_refused(self) -> None:
+        for iface in ("../../PWNED", "a/b", "wlan0\nnameserver 6.6.6.6", "wlan0 up"):
+            with self.subTest(iface=iface):
+                self.w.clear_calls()
+                before = self.files()
+                for event in ("deconfig", "bound", "leasefail"):
+                    r = self.w.run(DHCP_SCRIPT, event, env=dict(TestUdhcpcScript.LEASE, interface=iface), check=False)
+                    self.assertEqual(r.returncode, 1)
+                self.assertEqual(self.w.run(ACTION, iface, "CONNECTED", check=False).returncode, 2)
+                self.assertEqual(self.w.run(WIRED, iface, "up", check=False).returncode, 2)
+                self.assertEqual(self.w.calls(), [])
+                self.assertEqual(self.files(), before)
+
+    def test_an_id_names_no_other_file_and_adds_no_line(self) -> None:
+        self.w.write("storage/.config/thimsy/PWNED.conf", "ip=static\naddress=6.6.6.6\n")
+        for text in self.TEXTS + ("../PWNED", HOME_HEX + "\nproxy=evil:1", HOME_HEX + "\n", HOME_HEX.upper()):
+            with self.subTest(text=text[:40]):
+                self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": text})
+                active = (self.w.root / "run/thimsy/net/active").read_bytes().split(b"\n")
+                self.assertEqual([l.split(b"=")[0] for l in active],
+                                 [b"iface", b"id", b"ip", b"address", b"prefix", b"gateway", b"dns1", b"dns2", b"proxy",
+                                  b"mtu", b""])
+                self.assertEqual(active[2:4] + active[8:9], [b"ip=dhcp", b"address=", b"proxy="])
+
+    def test_a_settings_file_of_strange_bytes(self) -> None:
+        for text in self.TEXTS:
+            for key in ("address", "gateway", "dns1", "proxy", "mtu", "prefix"):
+                with self.subTest(key=key, text=text[:40]):
+                    conf = {"ip": "static", "address": "10.0.0.9", key: text}
+                    (self.w.root / NET_CONF / (HOME_HEX + ".conf")).write_bytes(
+                        "".join("%s=%s\n" % kv for kv in conf.items()).encode("utf-8", "surrogateescape"))
+                    before = self.files()
+                    self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
+                    self.check(before)
+                    self.assertNotIn(b"6.6.6.6", (self.w.root / "etc/resolv.conf").read_bytes())
+
+    @needs_links
+    def test_a_settings_file_that_is_a_link_or_a_fifo_is_not_read(self) -> None:
+        self.w.write("etc/secret", "ip=static\naddress=10.0.0.9\n")
+        conf = self.w.root / NET_CONF / (HOME_HEX + ".conf")
+        for make in (lambda: os.symlink(str(self.w.root / "etc/secret"), str(conf)), lambda: os.mkfifo(str(conf))):
+            make()
+            self.action("wlan0", "CONNECTED", env={"WPA_ID_STR": HOME_HEX})
+            self.assertIn("ip=dhcp\n", self.w.read("run/thimsy/net/active"))
+            conf.unlink()
+
+
 # --- static ------------------------------------------------------------------------------------------
 
 class TestNetStatic(unittest.TestCase):
     def test_wpa_cli_fragment(self) -> None:
         frag = (LINUX / "configs/fragments/features/wpacli.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_WPA_SUPPLICANT_CLI=y", frag.splitlines())
-
-    def test_udhcpc_script_closes_the_lock(self) -> None:
-        # udhcpc lives on after wpa-action: it must not keep the lock's descriptor.
-        text = (LINUX / "board/common/rootfs-overlay" / ACTION).read_text(encoding="utf-8")
-        start = [l for l in text.splitlines() if "-s \"$DHCP_SCRIPT\"" in l]
-        self.assertEqual(len(start), 1)
-        self.assertIn("9>&-", start[0])
 
 
 if __name__ == "__main__":

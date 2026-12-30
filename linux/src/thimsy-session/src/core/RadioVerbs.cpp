@@ -83,7 +83,7 @@ std::vector<std::string> argvFor(const Job& job, const std::string& root) {
         case Job::Kind::WifiOn: return {"/bin/sh", root + kNetScript, "start"};
         case Job::Kind::WifiOff: return {"/bin/sh", root + kNetScript, "stop"};
         case Job::Kind::WifiFollow: return {"/bin/sh", root + kNetScript, "follow"};
-        case Job::Kind::WifiApply: return {"/bin/sh", root + kWpaAction, job.iface, "APPLY", job.id};
+        case Job::Kind::WifiApply: return {root + kWpaAction, job.iface, "APPLY", job.id};
         case Job::Kind::BtOn: return {"/bin/sh", root + kBtScript, "start"};
         case Job::Kind::BtOff: return {"/bin/sh", root + kBtScript, "stop"};
     }

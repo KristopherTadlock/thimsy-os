@@ -224,7 +224,7 @@ class WiredModule : public Module {
 
     void run(Context& ctx, const std::string& name, const char* what) {
         SpawnSpec s;
-        s.argv = {"/bin/sh", ctx.path(wired::kAction), name, what};
+        s.argv = {ctx.path(wired::kAction), name, what};
         s.logFile = ctx.path(kToolsLog);
         name_ = name;
         what_ = what;

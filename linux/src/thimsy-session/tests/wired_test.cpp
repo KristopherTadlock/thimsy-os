@@ -40,7 +40,7 @@ void changed(Rig& rig) {
 // Ends every script as it is started; the runs so far ("eth0 link", ...).
 Runs settle(Rig& rig) {
     for (size_t i = 0; i < rig.svc.spawned.size(); ++i) rig.svc.finish(i, 0);
-    return rig.svc.spawnedArgs(2);
+    return rig.svc.spawnedArgs();
 }
 
 void startUp(Rig& rig) {
@@ -68,7 +68,7 @@ TEST(Wired, ACableAtStartAsksForAnAddressAtNanosFirstFrame) {
     EXPECT_TRUE(rig.svc.spawned.empty());
     rig.setKey(kFrame, "1");   // rcD, which starts now too, is not waited for
     ASSERT_EQ(rig.svc.spawned.size(), 1u);
-    EXPECT_EQ(rig.svc.spawned[0].argv[1], rig.svc.root() + "/usr/share/thimsy/net/wired-action");
+    EXPECT_EQ(rig.svc.spawned[0].argv[0], rig.svc.root() + "/usr/share/thimsy/net/wired-action");
     EXPECT_EQ(settle(rig), (Runs{"eth0 link", "eth0 up"}));
     changed(rig);   // nothing is different
     EXPECT_EQ(settle(rig).size(), 2u);
@@ -131,7 +131,7 @@ TEST(Wired, ACableIsSeenByTheKernelsLinkMessages) {
     rig.host->fdReady(fd);   // a second message does not put the look off
     EXPECT_TRUE(rig.svc.spawned.empty());
     rig.advance(100);
-    EXPECT_EQ(rig.svc.spawnedArgs(2), (Runs{"eth0 link"}));
+    EXPECT_EQ(rig.svc.spawnedArgs(), (Runs{"eth0 link"}));
     rig.host->stop();
     EXPECT_TRUE(rig.svc.watched.empty());
 }
@@ -199,7 +199,7 @@ TEST(Wired, OneScriptAtATimeAndAStuckOneIsEnded) {
     adapter(rig, "eth0", 5, "1", 2);
     startUp(rig);
     changed(rig);
-    EXPECT_EQ(rig.svc.spawnedArgs(2), (Runs{"eth0 link"}));
+    EXPECT_EQ(rig.svc.spawnedArgs(), (Runs{"eth0 link"}));
     rig.advance(wired::kScriptMs);
     EXPECT_TRUE(rig.svc.logged("eth0 link: still running after 30 s; ended"));
     EXPECT_EQ(rig.svc.spawned.size(), 1u);
@@ -237,7 +237,7 @@ TEST(Wired, AfterThreeMoreTriesAFailingScriptWaitsForAChange) {
     adapter(rig, "eth0", 6, "1", 1);   // plugged in again
     changed(rig);
     rig.svc.finish(rig.svc.spawned.size() - 1, 0);
-    EXPECT_EQ(rig.svc.spawnedArgs(2).back(), "eth0 up");
+    EXPECT_EQ(rig.svc.spawnedArgs().back(), "eth0 up");
 }
 
 namespace {
@@ -245,7 +245,7 @@ namespace {
 // eth0's link fails until it is given up.
 void giveUpTheLink(Rig& rig) {
     for (int i = 0; i <= wired::kRetries; ++i) {
-        ASSERT_EQ(rig.svc.spawnedArgs(2).back(), "eth0 link");
+        ASSERT_EQ(rig.svc.spawnedArgs().back(), "eth0 link");
         rig.svc.finish(rig.svc.spawned.size() - 1, 1);
         rig.advance(wired::kRetryMs);
     }
@@ -267,7 +267,7 @@ TEST(Wired, ALinkGivenUpIsTriedAgainAtAWake) {
     adapter(rig, "eth0", 5, "1", 1);   // the same adapter, its link up now
     rig.svc.finish(n, 0);
     rig.svc.finish(n + 1, 0);
-    const Runs runs = rig.svc.spawnedArgs(2);
+    const Runs runs = rig.svc.spawnedArgs();
     EXPECT_EQ(Runs(runs.begin() + n, runs.end()), (Runs{"eth0 link", "eth0 up"}));
     changed(rig);   // it is no longer one that was given up
     EXPECT_EQ(rig.svc.spawned.size(), n + 2);
@@ -285,7 +285,7 @@ TEST(Wired, ALinkGivenUpIsTriedAgainWhenAnInterfaceComesAndMayBeGivenUpAgain) {
         rig.advance(wired::kRetryMs);
     }
     EXPECT_EQ(rig.svc.spawned.size(), 2 * n);
-    EXPECT_EQ(rig.svc.spawnedArgs(2).back(), "eth0 link");
+    EXPECT_EQ(rig.svc.spawnedArgs().back(), "eth0 link");
 }
 
 TEST(Wired, ALinkGivenUpIsNotTriedAtEveryNetlinkMessage) {
@@ -313,7 +313,7 @@ TEST(Wired, ALinkGivenUpAndPluggedInAgainIsAnAdapterLikeAnyOther) {
     rig.svc.finish(n, 0);
     rig.svc.finish(n + 1, 0);
     changed(rig);
-    const Runs runs = rig.svc.spawnedArgs(2);
+    const Runs runs = rig.svc.spawnedArgs();
     EXPECT_EQ(Runs(runs.begin() + n, runs.end()), (Runs{"eth0 link", "eth0 up"}));
 }
 

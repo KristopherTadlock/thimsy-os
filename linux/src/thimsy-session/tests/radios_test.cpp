@@ -76,7 +76,7 @@ TEST(RadioVerbs, ArgvAndResults) {
     EXPECT_EQ(radios::describe(follow), "wifi:follow");
     Job apply{Job::Kind::WifiApply, "wlan0", "6869"};
     EXPECT_EQ(radios::argvFor(apply, ""),
-              (std::vector<std::string>{"/bin/sh", "/usr/share/thimsy/net/wpa-action", "wlan0", "APPLY", "6869"}));
+              (std::vector<std::string>{"/usr/share/thimsy/net/wpa-action", "wlan0", "APPLY", "6869"}));
     Job bt{Job::Kind::BtOff, "", ""};
     EXPECT_EQ(radios::argvFor(bt, ""), (std::vector<std::string>{"/bin/sh", "/etc/init.d/deferred/D35bluetooth", "stop"}));
 
@@ -124,7 +124,7 @@ TEST(Radios, ApplyOnlyOnAWirelessInterface) {
     EXPECT_EQ(rig.ask("4:wifi:apply:lo:6869"), "error:not a wireless interface");
     EXPECT_EQ(rig.ask("5:wifi:apply:wlan0:6869"), "");
     ASSERT_EQ(rig.svc.spawned.size(), 1u);
-    EXPECT_EQ(rig.svc.spawnedArgs(2), (std::vector<std::string>{"wlan0 APPLY 6869"}));
+    EXPECT_EQ(rig.svc.spawnedArgs(), (std::vector<std::string>{"wlan0 APPLY 6869"}));
     ASSERT_TRUE(rig.svc.finish(0, 1));
     EXPECT_EQ(rig.svc.answers, (std::vector<std::string>{"5:error:exit 1"}));
     EXPECT_TRUE(rig.svc.logged("wifi:apply:wlan0:6869: exit 1"));

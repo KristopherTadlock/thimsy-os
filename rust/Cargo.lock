@@ -47,6 +47,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "thimsy-net"
+version = "0.1.0"
+dependencies = [
+ "thimsy-base",
+ "thimsy-init",
+]
+
+[[package]]
 name = "thimsy-sharefs"
 version = "0.1.0"
 dependencies = [

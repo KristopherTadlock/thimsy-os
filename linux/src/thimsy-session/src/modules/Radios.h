@@ -8,7 +8,7 @@
 //
 //   wifi:on | wifi:off           sh D30net start | stop
 //   wifi:follow                  sh D30net follow, asked by the Wlan module (modules/Wlan.h)
-//   wifi:apply:<iface>:<id>      sh wpa-action <iface> APPLY <id>, for a wireless interface only
+//   wifi:apply:<iface>:<id>      wpa-action <iface> APPLY <id>, for a wireless interface only
 //                                (/sys/class/net/<iface>/wireless)
 //   bt:on | bt:off               sh D35bluetooth start | stop; bt:on answers error:none when the
 //                                device has no Bluetooth (the script's status 3, or no script)

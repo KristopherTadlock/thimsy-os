@@ -2183,8 +2183,7 @@ class TestPersistReader(unittest.TestCase):
         body = body[:body.index("\n}\n")]
         self.assertIn('"$READFILE"', body)
         self.assertNotIn("[ -f", body)
-        for path in sorted((LINUX / check_rcs.INITD).rglob("*")) + [
-                LINUX / check_rcs.OVERLAY / "usr/share/thimsy/net" / n for n in ("wpa-action", "net.sh")]:
+        for path in sorted((LINUX / check_rcs.INITD).rglob("*")):
             if not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
@@ -3309,13 +3308,9 @@ class TestSshStatic(unittest.TestCase):
             self.assertIn("# CONFIG_%s is not set" % opt, bb.splitlines())
 
     def test_helpers_checked(self) -> None:
-        # The network's helpers (NET-WIFI, CU-FIRST-BOOT-9) too. test_permissions_and_getty makes them executable.
-        # S00devlog (CU-FIRST-BOOT-17) is the development images' own.
-        net = ("usr/share/thimsy/net/wpa-action", "usr/share/thimsy/net/udhcpc.script",
-               "usr/share/thimsy/net/wired-action")
-        self.assertEqual(sorted(check_rcs.HELPERS),
-                         sorted(["board/common/rootfs-overlay/" + r for r in net]
-                                + ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]))
+        # The init scripts' other helpers are programs (rust_programs.py). S00devlog (CU-FIRST-BOOT-17) is the
+        # development images' own.
+        self.assertEqual(check_rcs.HELPERS, ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"])
         # The programs run by hand need no init library, and are checked as scripts all the same.
         self.assertEqual(check_rcs.TOOLS, ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"])
         roles = check_rcs.scripts(LINUX)
