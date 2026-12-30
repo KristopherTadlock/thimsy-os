@@ -949,8 +949,8 @@ pub fn write_linux_card(
         rep,
     )?;
 
-    let (first, last, adopted) =
-        finalize_linux_card(disk, card_bytes, library).map_err(|e| or_code(e, Code::WriteFailed))?;
+    let (first, last, adopted) = finalize_linux_card(disk, card_bytes, library)
+        .map_err(|e| or_code(e, Code::WriteFailed))?;
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
     // Read the card back, not the page cache the writes just filled.

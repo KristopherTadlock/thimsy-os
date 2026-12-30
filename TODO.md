@@ -673,7 +673,7 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 ## hakuX on Linux (docs/linux/DECISIONS.md CU-HAKUX-LINUX): host-tested, not tried on a device
 
 - [x] 0a. The tarball is pinned: the fork's release `linux-v1.3.0`. A new version: `HAKUX_VERSION` and the hashes its release job prints.
-- [ ] 0b. The first image build with it: `elf_deps.py` passes, and hakuX is one file of about 83 MiB in the games drive's `Linux/opt/hakux`, not in the system (`linux/tools/programs.json`). Write its real size in CU-HAKUX-LINUX-1 and `linux/docs/programs.md` 1.4.
+- [ ] 0b. The first image build with it: `elf_deps.py` passes, and hakuX is one file of about 80 MiB in the games drive's `Linux/opt/hakux`, not in the system (`linux/tools/programs.json`). Write its real size in CU-HAKUX-LINUX-1 and `linux/docs/programs.md` 1.4.
 - [ ] 0c. Before a public release: the sources of the parts linked into the release (`share/hakux/SOURCE.txt`: the FEX fork, SDL3, glslang, libslirp and others) in the source offer, best as one archive the fork's release job attaches. Nothing stops `build.sh --publish` before that. The fork's next release should also bring libslirp's licence text; then `linux/package/hakux/libslirp.txt` goes.
 - [x] 0d. hakuX has its row in `linux/tools/programs.json` (2026-12-29, with `programs-folder`).
 
