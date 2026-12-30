@@ -52,6 +52,12 @@ pub unsafe extern "C" fn nano_ffi_free(answer: Answer) {
     drop(unsafe { Vec::from_raw_parts(answer.data, answer.size, answer.room) });
 }
 
+/// What a host's `ask` gets as its `to`: where the answer goes, and who takes the pieces before it.
+struct Asking<'a> {
+    answer: Vec<u8>,
+    take: &'a mut dyn FnMut(&[u8]) -> bool,
+}
+
 /// The C++ side, for what the Rust asks while it runs.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -83,31 +89,59 @@ unsafe impl Sync for Host {}
 /// `to` is what `ask` got, during that call; the bytes as the module says.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nano_ffi_answer(to: *mut c_void, bytes: *const u8, size: usize) {
-    // SAFETY: ask() below gives this Vec's address, and waits.
-    let to = unsafe { &mut *to.cast::<Vec<u8>>() };
+    // SAFETY: ask_with() below gives an Asking's address, and waits.
+    let to = unsafe { &mut *to.cast::<Asking>() };
     // SAFETY: the caller's.
-    to.extend_from_slice(unsafe { borrow(bytes, size) });
+    to.answer.extend_from_slice(unsafe { borrow(bytes, size) });
+}
+
+/// `bool nano_ffi_piece(void* to, const uint8_t* bytes, size_t size)`, for a host's `ask` that has much to give: one
+/// piece of it, as often as it likes before the answer. Nothing is copied. False: no more is wanted.
+///
+/// # Safety
+///
+/// As for [`nano_ffi_answer`], and not from inside another piece of the same `ask`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nano_ffi_piece(to: *mut c_void, bytes: *const u8, size: usize) -> bool {
+    // SAFETY: as in nano_ffi_answer.
+    let to = unsafe { &mut *to.cast::<Asking>() };
+    // SAFETY: the caller's.
+    (to.take)(unsafe { borrow(bytes, size) })
 }
 
 impl Host {
     /// Asks the C++ side question `which`, whose number and values both sides know.
     pub fn ask<R: for<'a> Get<'a>>(&self, which: u32, about: impl Put) -> R {
+        self.ask_with(which, about, &mut |_| false)
+    }
+
+    /// As [`Host::ask`], for a question whose answer comes in pieces first: `take` gets each, until it answers false.
+    /// It may ask questions itself.
+    pub fn ask_with<R: for<'a> Get<'a>>(
+        &self,
+        which: u32,
+        about: impl Put,
+        take: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> R {
         let ask = self.ask.expect("a host that is asked has an answer");
         let mut asked = Out::new();
         asked.put(about);
         let asked = asked.into_bytes();
-        let mut answer = Vec::<u8>::new();
-        // SAFETY: the module says what `ask` relies on; `answer` outlives the call and nothing else touches it.
+        let mut asking = Asking {
+            answer: Vec::new(),
+            take,
+        };
+        // SAFETY: the module says what `ask` relies on; `asking` outlives the call and nothing else touches it.
         unsafe {
             ask(
                 self.context,
                 which,
                 asked.as_ptr(),
                 asked.len(),
-                (&raw mut answer).cast(),
+                (&raw mut asking).cast(),
             );
         }
-        let mut answer = In::new(&answer);
+        let mut answer = In::new(&asking.answer);
         let value = answer.get();
         answer.end();
         value
@@ -312,6 +346,15 @@ mod tests {
         fn test_asks(host; times: i32) -> (i64, bool) {
             ((0..times).map(|i| host.ask::<i64>(1, (i, "x"))).sum(), host.stopped())
         }
+        /// Each number asked for comes as a piece, and as question 1 asked meanwhile.
+        fn test_pieces(host; upto: i32) -> (Vec<i64>, i32) {
+            let mut taken = Vec::new();
+            let given = host.ask_with::<i32>(2, upto, &mut |piece| {
+                taken.push(host.ask::<i64>(1, (i32::from(piece[0]), "in")));
+                taken.len() < 3
+            });
+            (taken, given)
+        }
         new test_counter_new(host; from: i64) -> Counter {
             Counter { count: from, host, dropped: b"gone".to_vec() }
         }
@@ -351,7 +394,8 @@ mod tests {
         unsafe { arguments(answer.data, answer.size) }
     }
 
-    /// Writes down what it is asked, and answers question 1 with twice the number.
+    /// Writes down what it is asked, and answers question 1 with twice the number, question 2 with so many pieces and
+    /// how many were wanted.
     unsafe extern "C" fn ask(
         context: *mut c_void,
         which: u32,
@@ -367,6 +411,16 @@ mod tests {
             let (number, text) = asked.get::<(i32, Vec<u8>)>();
             heard.push(format!("{number}{}", text.escape_ascii()));
             answer.put(i64::from(number) * 2);
+        } else if which == 2 {
+            let mut given = 0;
+            for number in 0..asked.get::<i32>() {
+                given = number + 1;
+                // SAFETY: `to` is what this call got; the piece is there through the call.
+                if !unsafe { nano_ffi_piece(to, &(number as u8), 1) } {
+                    break;
+                }
+            }
+            answer.put(given);
         } else {
             heard.push(asked.get::<Vec<u8>>().escape_ascii().to_string());
         }
@@ -409,6 +463,17 @@ mod tests {
         assert_eq!(asked(Some(&stop)), (12, true));
         assert_eq!(heard[..4], ["0x", "1x", "2x", "3x"]);
         assert_eq!(heard.len(), 12);
+    }
+
+    #[test]
+    fn an_answer_comes_in_pieces_until_no_more_are_wanted() {
+        let mut heard = Vec::new();
+        let host = host(&mut heard, None);
+        let pieces =
+            |upto: i32| call::<(Vec<i64>, i32)>(test_pieces, null_mut(), Some(&host), upto);
+        assert_eq!(pieces(0), (vec![], 0));
+        assert_eq!(pieces(2), (vec![0, 2], 2));
+        assert_eq!(pieces(9), (vec![0, 2, 4], 3));
     }
 
     #[test]

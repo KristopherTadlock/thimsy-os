@@ -1,876 +1,3 @@
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDiscs.h b/frameworks/base/cmds/gammaos-nano/NanoDiscs.h
-new file mode 100644
-index 00000000000..bd7b2916dec
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDiscs.h
-@@ -0,0 +1,300 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// Multi-disc games: an .m3u playlist's discs, the disc a launch starts on, and where it is kept.
-+// RetroArch keeps the disc it last ran in a disc index file (<save folder>/<content name>.ldci) and
-+// starts on it again; Nano keeps its own record for every other launch. Pure helpers, no Android
-+// dependencies, host-tested (test/unit/NanoDiscs_test.cpp).
-+#pragma once
-+
-+#include <algorithm>
-+#include <cstddef>
-+#include <string>
-+#include <vector>
-+
-+namespace android {
-+namespace nanodiscs {
-+
-+// Whether a game file is a playlist of discs: .m3u or .m3u8, in any case.
-+bool isPlaylist(const std::string& path);
-+
-+// Whether a comma separated extension list (".cue,.m3u", "cue, M3U") has path's extension.
-+bool extsAccept(const std::string& exts, const std::string& path);
-+
-+struct Disc {
-+    // The disc's file: the line resolved against the playlist's folder ("./" and "../" folded),
-+    // with the playlist's own path prefix (/sdcard/..., /storage/<vol>/...); an absolute line as it is.
-+    std::string path;
-+    // The line as RetroArch's cores join it: "<playlist folder>/<line>", or the line when absolute.
-+    // RetroArch's disc index file names a disc by this path.
-+    std::string corePath;
-+    std::string line;    // the playlist's line, '\' as '/'
-+    std::string label;   // its file name without the extension
-+};
-+
-+// The discs of a playlist's text, in order. A UTF-8 byte order mark, CR LF line ends, blank lines,
-+// # lines (comments, #EXTM3U) and spaces around a line are skipped; '\' is read as '/'.
-+std::vector<Disc> parsePlaylist(const std::string& text, const std::string& m3uPath);
-+// The same for the file at m3uPath (none past 256 KB, the first 99 discs), resolved against
-+// resolveAs when given: the playlist as the emulator is handed it (/sdcard/...), read where Nano
-+// reaches it (/data/media/0/...).
-+std::vector<Disc> readPlaylist(const std::string& m3uPath, const std::string& resolveAs = std::string());
-+
-+// A disc's label: its file name without the extension.
-+std::string discLabel(const std::string& path);
-+
-+// Whether a disc's line is a file's name and no more, so that a file that is not there is a missing disc.
-+// Some cores (Amiga, C64) take more in a line, "Game 2.adf|Save disk" or "Game.zip#disk2.adf": whether
-+// those are there only the core can tell. Any other # is part of the name ("Game #2.chd").
-+bool namesAFile(const Disc& disc);
-+
-+// ---- RetroArch's disc index file (.ldci) ----
-+
-+// The folder RetroArch saves a content's files in, which holds its disc index file too
-+// (runloop_path_set_redirect): savefile_directory, the content's folder when that is empty or
-+// savefiles_in_content_dir is on, then, below either, the content folder's name when
-+// sort_savefiles_by_content_enable, then the core's library name when sort_savefiles_enable.
-+struct SaveDir {
-+    std::string savefileDirectory = "default";   // retroarch.cfg's value; "default" = defaultDir
-+    std::string defaultDir;                      // RetroArch's default save folder
-+    bool sortByCore = true;                      // sort_savefiles_enable
-+    bool sortByContent = false;                  // sort_savefiles_by_content_enable
-+    bool inContentDir = false;                   // savefiles_in_content_dir
-+    std::string library;                         // the core's library_name ("Beetle PSX HW")
-+};
-+// Reads those settings from retroarch.cfg's text into *out (a setting it lacks keeps its default).
-+void readSaveSettings(const std::string& cfgText, SaveDir* out);
-+// Whether the save folder is the content's own, before any sorting.
-+bool besideContent(const SaveDir& in);
-+// The save folder for a content; "" when it cannot be known (a folder RetroArch reads relative to
-+// itself, or sorting by core with no library name).
-+std::string saveFolder(const SaveDir& in, const std::string& contentPath);
-+// <saveFolder>/<content file name without its extension>.ldci; "" when saveFolder is "".
-+std::string ldciPath(const std::string& saveFolder, const std::string& contentPath);
-+// The file's text: {"image_index": <0-based>, "image_path": "<the disc's corePath>"}.
-+std::string ldciText(int index, const std::string& imagePath);
-+// The image_path to write for disc `index` of discs (parsed for the path RetroArch is handed): its
-+// corePath, or, when RetroArch's own disc index file (ldciText, from a game it ran) names one of these
-+// discs under another spelling of their folder (/storage/emulated/0/... for /sdcard/...), that
-+// spelling, as RetroArch and the core named it. A file that names another place (the game was moved
-+// with it) changes nothing.
-+std::string ldciImagePath(const std::string& ldciText, const std::vector<Disc>& discs, int index);
-+// The 0-based disc index in a disc index file's text; -1 when it is not one.
-+int ldciIndex(const std::string& text);
-+// A disc index file to write (the launcher writes it under RetroArch's config lock): where root
-+// reaches it ("" = none), the playlist's discs as the core names them (readPlaylist with resolveAs),
-+// and the disc to start on.
-+struct LdciWrite {
-+    std::string path;
-+    std::vector<Disc> discs;
-+    int disc = -1;
-+    // The playlist's auto save state (the resume point), and what the launch needs to settle it
-+    // (NanoMenu::discSettle): the playlist (as the record keys it), the disc that state is believed
-+    // to be on (-1 unknown), and when the disc index file was last written by Nano (to tell a rewrite
-+    // by RetroArch; writtenNs: its modification time in nanoseconds, as a rewrite within the same
-+    // second shows: RetroArch's close can follow Nano's write that closely). statePath "" = no state
-+    // to settle.
-+    std::string m3u;
-+    std::string statePath;
-+    int stateDisc = -1;
-+    long long writtenTime = -1;
-+    long long writtenNs = -1;
-+    int ldciIndex = -1;        // what the disc index file said before Nano wrote it, and its time
-+    long long ldciTime = -1;   // (stateDiscNow; as the game under the overlay left it once that has closed)
-+    // Whether RetroArch sorts saves or states into folders: the record then has an entry for the state file
-+    // itself. savedDisc and savedTime: that entry's disc, and the state's modification time then.
-+    bool sorted = false;
-+    int savedDisc = -1;
-+    long long savedTime = -1;
-+    // A state on no known disc goes to a free place (swapState): when sorted, and after it until a launch without
-+    // sorting has recorded its state again. As shipped there is one place, whose state the next one replaces.
-+    bool keepUnknown = false;
-+    int sortedFolders = 0;     // how many of path's last folders are RetroArch's sorting
-+    // For a sorted state with no entry yet, by the playlist's, which an older Nano made: when that was, and whether
-+    // that Nano looked for the state where it is (it did not look below the game's folder).
-+    long long lastLaunch = -1;
-+    bool olderKnewState = false;
-+    // The record before writeRecord first wrote it for this launch, and as it wrote it then. For a launch over a
-+    // game it writes twice, and only the second time, with that game closed, is it known what that game saved.
-+    std::string record, written;
-+};
-+// ldciIndex of the file at path; -1 when there is none. *time (when given): when the file was last
-+// written, in seconds since the epoch (-1 when there is none).
-+int readLdci(const std::string& path, long long* time = nullptr);
-+
-+// ---- Nano's own record of the disc each playlist last started on ----
-+
-+// A playlist's key in the record: the path with the internal storage's spellings made one
-+// (/sdcard, /storage/emulated/0 -> /data/media/0) and a card's raw mount as apps see it
-+// (/mnt/media_rw/<vol> -> /storage/<vol>).
-+std::string recordKey(const std::string& m3uPath);
-+// A playlist's entry in the record: its disc (-1 when none) and when it was recorded, in seconds
-+// since the epoch (0 when the entry has no time).
-+struct Recorded {
-+    int disc = -1;
-+    long long time = 0;
-+    // The disc the playlist's auto save state is believed to be on (-1: not known), and the disc index
-+    // file's modification time (seconds) Nano measured right after its own last write of it (0: none).
-+    // A later change of that file's time is RetroArch writing it: a disc change or a close.
-+    int stateDisc = -1;
-+    long long ldciTime = 0;
-+    // A sorted state's entry only: the disc index file ldciTime is about (recordKey), the state's time (-1: none).
-+    std::string ldci;
-+    long long stateTime = -1;
-+    // The playlist's entry only ("so"): it says nothing of the state since a launch with sorting on.
-+    bool wasSorted = false;
-+};
-+// Where RetroArch sorts saves or states, each state file has an entry of its own: "m3u" is the state's path,
-+// "disc" the disc it is on, "st" its time, "lp" and "lt" the disc index file Nano last wrote for it and that
-+// file's time. The playlist's entry then has the disc picked only. An older Nano never looks such an entry up,
-+// and keeps it.
-+Recorded recordedEntry(const std::string& recordText, const std::string& m3uPath);
-+// The disc recorded for m3uPath in the record's text; -1 when none.
-+int recordedDisc(const std::string& recordText, const std::string& m3uPath);
-+// The record's text with m3uPath's disc set to index, recorded at `time` (most recent last, at most
-+// kMaxRecords).
-+constexpr size_t kMaxRecords = 500;
-+// stateDisc and ldciTime (kKeep: leave what the entry has) set the state disc and the disc index file's time.
-+constexpr long long kKeep = -2;
-+// w (with a stateDisc and ldciTime): the launch they are about. When it is sorted they go into its state's own
-+// entry (none for a disc that is not known). Another state's entry with this disc index file keeps the disc that
-+// file told before this launch wrote it, and names it no more; it goes when that disc is not known.
-+std::string withDisc(const std::string& recordText, const std::string& m3uPath, int index, long long time = 0,
-+                     int stateDisc = (int)kKeep, long long ldciTime = kKeep, const LdciWrite* w = nullptr);
-+// The same on the file at recordFile: read, and written whole (a temporary file renamed over it).
-+// writeRecord records the time now unless given one. A second call with the same w starts from the record as it
-+// was before the first, unless something else has written it since.
-+Recorded readRecordEntry(const std::string& recordFile, const std::string& m3uPath);
-+int readRecord(const std::string& recordFile, const std::string& m3uPath);
-+bool writeRecord(const std::string& recordFile, const std::string& m3uPath, int index, long long time = -1,
-+                 int stateDisc = (int)kKeep, long long ldciTime = kKeep, LdciWrite* w = nullptr);
-+
-+// The disc the chooser starts on: whichever of RetroArch's disc index file (ldciIndex, written at
-+// ldciTime) and Nano's record entry is newer, RetroArch's on a tie or when the entry has no time;
-+// else the first disc. An index past the playlist counts as none. RetroArch's file changes only in
-+// its own sessions of the playlist, Nano's record on every launch from the chooser (a disc handed to
-+// a standalone emulator too), so neither always has the last disc played.
-+int preselect(int ldciIndex, long long ldciTime, const Recorded& recorded, size_t discs);
-+
-+// ---- The playlist's resume point (RetroArch's auto save state) against the disc chosen ----
-+//
-+// With savestate_auto_load on, RetroArch loads "<content name>.state.auto" after the disc index file
-+// has put the core on the chosen disc, and a state puts back the disc that was in the drive when it
-+// was made: picking disc 2 would start disc 1. So a pick that differs from the disc the state is on
-+// starts that disc fresh: the state file is put aside (renamed, never deleted) as
-+// "<name>.nano-disc<N>.state.auto", and picking that disc again puts it back. One resume point is
-+// kept per disc (an older one for the same disc is replaced). A state whose disc is not known is
-+// put aside as "<name>.nano-prev.state.auto" and never put back (a later one replaces it).
-+
-+// The state folder settings of retroarch.cfg into *out (savestate_directory, sort_savestates_enable,
-+// sort_savestates_by_content_enable, savestates_in_content_dir), for saveFolder. The caller gives
-+// the default folder and, when sorting by core, the library name; sortByCore starts false (RetroArch's default).
-+void readStateSettings(const std::string& cfgText, SaveDir* out);
-+// <folder>/<content name without its extension>.state.auto; "" when folder or name is empty.
-+std::string statePath(const std::string& folder, const std::string& contentPath);
-+// The auto state's place for a disc put aside: disc >= 0 is disc N+1's, -1 the unknown one. "" for an
-+// autoPath that does not end in ".state.auto".
-+std::string stashPath(const std::string& autoPath, int disc);
-+
-+// The disc the auto state is believed to be on, from Nano's record entry and the disc index file as it
-+// is now (index and time, as readLdci). The file's index when RetroArch rewrote it after Nano's write
-+// (the time is later than the one Nano measured: the game it ran ended on that disc); else what Nano
-+// recorded for the state; -1 (unknown) when nothing is recorded. An entry without a recorded state
-+// disc is never guessed from file times: the SwanStation core does not keep RetroArch's disc index
-+// file on the disc it really runs, so a state newer than that file proves nothing (a disc 1 session
-+// was once taken for disc 2's). Unknown is always safe: the state is put aside, never resumed.
-+int stateDiscOf(const Recorded& recorded, int ldciIndex, long long ldciTime);
-+// The disc w's state is believed to be on before a launch, by the playlist's entry; when sorted, by the state's
-+// own, and -1 when that is about another disc index file (another core's). Without one, by the playlist's where the
-+// file times prove it. Fills in w's times, ldciIndex and savedDisc.
-+int stateDiscNow(const std::string& recordFile, LdciWrite* w);
-+// The same once the game has closed, before the state is moved: stateDisc as shipped. When sorted, a state not
-+// saved since its entry was made is on the entry's disc whatever was played since, and a disc index file
-+// written (ldciTime) well after the state says nothing about it: another core or a session that saved none.
-+int settledStateDisc(const LdciWrite& w, int stateDisc, long long ldciTime);
-+
-+// ---- Reading the disc a state was really made on ----
-+//
-+// RetroArch states (RZIP: "#RZIPv", 1, "#", chunk size u32, total size u64 at 8 and 12, then from 20
-+// repeated [u32 compressed length][zlib stream]) hold the core's own memory, and a PS1 core keeps the
-+// path of the disc image it runs in it (the playlist's path near the start,
-+// the disc file's later: both seen within the first 4.4 MB of an 11.5 MB state). So the state says which of the playlist's
-+// discs it was made on, whatever the disc index file or Nano's record say. Cheap and bounded: at most
-+// kStateScanBytes read and inflated and at most kStateScanMillis spent (a cut scan only finds less: unknown), and only when a state exists.
-+constexpr size_t kStateScanBytes = 5u << 20;
-+constexpr long long kStateScanMillis = 400;   // the playlist session's disc path sits ~4.4 MB in; generous for the H700, runs at a picker launch/close only
-+// The first kStateScanBytes of a state file's content: RZIP chunks inflated as far as they are good
-+// (a corrupt or cut chunk ends it), or the file's own first bytes when it is not RZIP.
-+std::string stateContent(const std::string& fileBytes);
-+// The 0-based disc of discs that content names: the one disc whose file name (the last part of a
-+// path-like string, after a '/') appears. -1 (unknown) when none does, when the discs it names differ,
-+// or when two discs share the name. The playlist's own path names no disc and counts for nothing.
-+int stateContentDisc(const std::string& content, const std::vector<Disc>& discs);
-+// The same for the state file at path (reads at most kStateScanBytes of it); -1 when it cannot be read.
-+int stateFileDisc(const std::string& path, const std::vector<Disc>& discs);
-+
-+enum class StateStep { None, Resume, RestoreOwn, StashThenFresh, StashThenRestore };
-+// What to do with the state for a pick: autoExists, the disc it is on (-1 unknown), the chosen disc
-+// and whether that disc has a state put aside.
-+StateStep planState(bool autoExists, int stateDisc, int chosen, bool chosenStashed);
-+// Does it on autoPath (and its ".png" thumbnail when there is one): renames only, but that the thumbnail
-+// of a state that is replaced goes with it. stashedAs: the
-+// disc the old state went to (-1 unknown, -2 nothing put aside). ok false when a rename failed (then
-+// nothing is lost; the state may still be where it was).
-+// With discs given, the states are read first (stateFileDisc): the auto state's real disc replaces
-+// stateDisc (stateUsed tells which was taken; realDisc is -1 when nothing could be read), and a state put
-+// aside for the chosen disc that verifiably holds another disc is not restored: it is relabelled to
-+// that disc's own place, or to the unknown one when that place is taken (relabelledTo: that disc,
-+// -1 the unknown one, -2 none).
-+// keepUnknown (LdciWrite's): a state on no known disc goes to a free "<name>.nano-prev<N>.state.auto",
-+// so it never replaces another one.
-+struct StateSwap {
-+    StateStep step = StateStep::None;
-+    bool ok = true;
-+    bool restored = false;
-+    int stashedAs = -2;
-+    int realDisc = -1;       // the auto state's disc as its content says (-1: not read or not known)
-+    int stateUsed = -1;      // the disc the auto state was taken to be on in the end
-+    int relabelledTo = -2;   // the chosen disc's put aside state, found to hold another disc
-+};
-+StateSwap swapState(const std::string& autoPath, int stateDisc, int chosen,
-+                    const std::vector<Disc>* discs = nullptr, bool keepUnknown = false);
-+
-+// ---- The disc picker as a touch list (every theme) ----
-+
-+// A row of the picker as tall as a fingertip needs, in screen pixels, for a w x h screen: 1/8 of the
-+// shorter side, which is about 9 mm (a comfortable ~48 dp touch target) on the Cube's 720 x 720 panel
-+// (taken as about 3.95 inch; the panel's real density is not read anywhere in Nano), at least 44 px
-+// on a small screen and at most 112 px on a big external one. Every theme draws and hit-tests its
-+// rows at least this tall for the picker, so a finger can pick one and the rows are apart.
-+inline float pickerRowPitch(int w, int h) {
-+    const float unit = (float)std::min(w, h);
-+    return std::max(44.0f, std::min(112.0f, unit * 0.125f));
-+}
-+// The first of `visible` rows shown of n, the selection `sel` in the middle where it can be: what
-+// a list that follows its selection (a key or a drag) draws.
-+inline int pickerFirstRow(int n, int sel, int visible) {
-+    if (visible < 1) visible = 1;
-+    if (n <= visible) return 0;
-+    return std::max(0, std::min(sel - visible / 2, n - visible));
-+}
-+// How many rows of pitch fit in room (pixels), at least min.
-+inline int pickerVisibleRows(float room, float pitch, int min = 1) {
-+    return std::max(min, pitch > 0.0f ? (int)(room / pitch) : min);
-+}
-+
-+}  // namespace nanodiscs
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h
-new file mode 100644
-index 00000000000..794fd059606
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayColour.h
-@@ -0,0 +1,357 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// The screen's colour as Android composes it (DISPLAY-2; FEATURE-GAPS D-3, S-2/nightlight,
-+// S-1/kms-colour, S-25h): Night Light, LiveDisplay's Colour Calibration, Saturation and Reading
-+// Mode, and DC Dimming Emulation's dim, as one colour matrix. Pure: no I/O, no Android or DRM
-+// header, so the Linux display (nano/platform/linux/display/Display.cpp) and the host unit test
-+// (test/unit/NanoDisplayColour_test.cpp) build it alike.
-+//
-+// Android's sources of each part (the numbers are the framework's, so the two builds tint alike):
-+// - Night Light: ColorDisplayService's NightDisplayTintController. A temperature T (kelvin) gives
-+//   each channel the gain a*T^2 + b*T + c, with the framework's
-+//   config_nightDisplayColorTemperatureCoefficients (core/res/res/values/config.xml), and the
-+//   slider's window is config_nightDisplayColorTemperatureMin/Max (2596 to 4082 K), 2850 K the
-+//   default. *(The Cube's framework-res is AOSP's here; TODO.md DISPLAY-2 lists the check.)*
-+// - Saturation: GlobalSaturationTintController (cmd color_display set-saturation): with s the
-+//   level / 100, every output channel is s * its input plus (1 - s) * (0.231 R + 0.715 G + 0.072 B).
-+// - Reading Mode: LiveDisplay's reading enhancement, without a hardware HAL the framework's
-+//   MATRIX_GRAYSCALE (Rec. 709 luma: 0.2126 R + 0.7152 G + 0.0722 B on every channel).
-+// - Colour Calibration: LiveDisplay's "R G B" adjustment, a gain per channel (Nano's rows keep
-+//   each as a percentage, 100 untouched).
-+// - DC Dimming Emulation: below the panel's PWM floor the backlight stays at the floor and the
-+//   rest of the dimming is done in the picture (dcDim below).
-+//
-+// The order is DisplayTransformManager's: its levels multiply in ascending order, so the matrix of
-+// the highest level meets the pixel first. Here: Reading Mode, then Saturation, then the per-channel
-+// gains (Colour Calibration, Night Light, the DC dim). The gains are diagonal, so their own order
-+// does not matter. A KMS CRTC applies its CTM before its GAMMA_LUT, the same order: the
-+// cross-channel part can go in the CTM and the gains in the gamma LUT (plan below).
-+#pragma once
-+
-+#include <math.h>
-+#include <stddef.h>
-+#include <stdint.h>
-+
-+#include <string>
-+#include <vector>
-+
-+namespace android {
-+namespace nanocolour {
-+
-+// --- The settings ---------------------------------------------------------------------------------
-+
-+constexpr int kNightMinK = 2596;      // config_nightDisplayColorTemperatureMin
-+constexpr int kNightMaxK = 4082;      // config_nightDisplayColorTemperatureMax
-+constexpr int kNightDefaultK = 2850;  // config_nightDisplayColorTemperatureDefault (the row's default)
-+
-+// config_nightDisplayColorTemperatureCoefficients: a, b and c for red, then green, then blue.
-+constexpr double kNightCoefficients[9] = {
-+    0.0, 0.0, 1.0,                                       // red: untouched
-+    -0.00000000962353339, 0.000153045476, 0.390782778,   // green
-+    -0.0000000189359041, 0.000302412211, -0.198650895,   // blue
-+};
-+
-+// GlobalSaturationTintController's luminance weights, and MATRIX_GRAYSCALE's.
-+constexpr double kSaturationLuma[3] = {0.231, 0.715, 0.072};
-+constexpr double kGreyscaleLuma[3] = {0.2126, 0.7152, 0.0722};
-+
-+// What the rows hold, read and clamped (Settings), plus the DC dim the platform works out.
-+struct Settings {
-+    bool nightLight = false;          // secure night_display_activated
-+    int nightK = kNightDefaultK;      // secure night_display_color_temperature
-+    int calR = 100, calG = 100, calB = 100;  // persist.gammaos.nano.display.cal_r/g/b, percent
-+    int saturation = 100;             // persist.gammaos.nano.display.saturation, 0 to 100
-+    bool reading = false;             // persist.gammaos.nano.display.reading
-+    double dim = 1.0;                 // DC Dimming Emulation's factor on the picture (dcDim), 0 to 1
-+};
-+
-+// A whole number from a row's text, or `def` when it is not one (empty, letters, trailing text).
-+inline int parseInt(const std::string& text, int def) {
-+    size_t i = 0, n = text.size();
-+    while (i < n && (text[i] == ' ' || text[i] == '\t')) i++;
-+    while (n > i && (text[n - 1] == ' ' || text[n - 1] == '\t' || text[n - 1] == '\n' || text[n - 1] == '\r')) n--;
-+    if (i == n) return def;
-+    bool neg = false;
-+    if (text[i] == '-' || text[i] == '+') {
-+        neg = text[i] == '-';
-+        i++;
-+    }
-+    if (i == n) return def;
-+    long long v = 0;
-+    for (; i < n; i++) {
-+        if (text[i] < '0' || text[i] > '9') return def;
-+        v = v * 10 + (text[i] - '0');
-+        if (v > 1000000000LL) return def;
-+    }
-+    return (int)(neg ? -v : v);
-+}
-+
-+// A switch row's text: "1" or "true" is on, anything else off.
-+inline bool parseOn(const std::string& text) {
-+    std::string t;
-+    for (char c : text)
-+        if (c != ' ' && c != '\t' && c != '\n' && c != '\r') t += c;
-+    return t == "1" || t == "true";
-+}
-+
-+inline int clampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-+
-+// The settings from the rows' stored text ("" when a key is unset: the row's default), clamped to
-+// what the rows offer: the temperature to the Night Light window, the calibration and saturation to
-+// 0-100 (the calibration rows start at 20; a lower stored value is taken as it is).
-+inline Settings settingsFrom(const std::string& night, const std::string& nightK, const std::string& calR,
-+                             const std::string& calG, const std::string& calB, const std::string& saturation,
-+                             const std::string& reading) {
-+    Settings s;
-+    s.nightLight = parseOn(night);
-+    s.nightK = clampInt(parseInt(nightK, kNightDefaultK), kNightMinK, kNightMaxK);
-+    s.calR = clampInt(parseInt(calR, 100), 0, 100);
-+    s.calG = clampInt(parseInt(calG, 100), 0, 100);
-+    s.calB = clampInt(parseInt(calB, 100), 0, 100);
-+    s.saturation = clampInt(parseInt(saturation, 100), 0, 100);
-+    s.reading = parseOn(reading);
-+    return s;
-+}
-+
-+// --- Matrices ----------------------------------------------------------------------------------
-+
-+// Row-major: out[r] = sum over c of m[r][c] * in[c], as KMS's CTM reads its matrix.
-+struct Matrix3 {
-+    double m[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
-+};
-+
-+struct Gains {
-+    double r = 1.0, g = 1.0, b = 1.0;
-+};
-+
-+inline Matrix3 identity() { return Matrix3(); }
-+
-+inline Matrix3 diagonal(const Gains& g) {
-+    Matrix3 m;
-+    m.m[0][0] = g.r;
-+    m.m[1][1] = g.g;
-+    m.m[2][2] = g.b;
-+    return m;
-+}
-+
-+// a * b: b meets the pixel first.
-+inline Matrix3 multiply(const Matrix3& a, const Matrix3& b) {
-+    Matrix3 out;
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++) {
-+            double v = 0;
-+            for (int k = 0; k < 3; k++) v += a.m[r][k] * b.m[k][c];
-+            out.m[r][c] = v;
-+        }
-+    return out;
-+}
-+
-+inline bool isIdentity(const Matrix3& m, double eps = 1e-9) {
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++)
-+            if (fabs(m.m[r][c] - (r == c ? 1.0 : 0.0)) > eps) return false;
-+    return true;
-+}
-+
-+inline bool isIdentity(const Gains& g, double eps = 1e-9) {
-+    return fabs(g.r - 1.0) <= eps && fabs(g.g - 1.0) <= eps && fabs(g.b - 1.0) <= eps;
-+}
-+
-+inline double clamp01(double v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
-+
-+// Night Light's gains at `kelvin` (clamped to the window), each clamped to 0-1.
-+inline Gains nightGains(int kelvin) {
-+    const double t = (double)clampInt(kelvin, kNightMinK, kNightMaxK);
-+    const double t2 = t * t;
-+    const double* k = kNightCoefficients;
-+    Gains g;
-+    g.r = clamp01(k[0] * t2 + k[1] * t + k[2]);
-+    g.g = clamp01(k[3] * t2 + k[4] * t + k[5]);
-+    g.b = clamp01(k[6] * t2 + k[7] * t + k[8]);
-+    return g;
-+}
-+
-+// GlobalSaturationTintController's matrix at `level` (0 to 100; 100 is the identity).
-+inline Matrix3 saturationMatrix(int level) {
-+    level = clampInt(level, 0, 100);
-+    Matrix3 m;
-+    if (level == 100) return m;
-+    const double s = level * 0.01;
-+    const double d = 1.0 - s;
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++) m.m[r][c] = kSaturationLuma[c] * d + (r == c ? s : 0.0);
-+    return m;
-+}
-+
-+// Reading Mode's greyscale: every channel the Rec. 709 luma.
-+inline Matrix3 readingMatrix() {
-+    Matrix3 m;
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++) m.m[r][c] = kGreyscaleLuma[c];
-+    return m;
-+}
-+
-+// The per-channel part: Colour Calibration, Night Light and the DC dim.
-+inline Gains channelGains(const Settings& s) {
-+    Gains g;
-+    g.r = s.calR * 0.01;
-+    g.g = s.calG * 0.01;
-+    g.b = s.calB * 0.01;
-+    if (s.nightLight) {
-+        const Gains n = nightGains(s.nightK);
-+        g.r *= n.r;
-+        g.g *= n.g;
-+        g.b *= n.b;
-+    }
-+    const double dim = clamp01(s.dim);
-+    g.r *= dim;
-+    g.g *= dim;
-+    g.b *= dim;
-+    return g;
-+}
-+
-+// The cross-channel part: Saturation, with Reading Mode first.
-+inline Matrix3 crossMatrix(const Settings& s) {
-+    Matrix3 m = saturationMatrix(s.saturation);
-+    if (s.reading) m = multiply(m, readingMatrix());
-+    return m;
-+}
-+
-+// The whole transform: the gains after the cross-channel part.
-+inline Matrix3 fullMatrix(const Settings& s) { return multiply(diagonal(channelGains(s)), crossMatrix(s)); }
-+
-+// --- DC Dimming Emulation (S-25h) ----------------------------------------------------------------
-+
-+// The gamma the picture's values are encoded with: the dim scales encoded values, so a light
-+// output of level / floor needs (level / floor)^(1 / kPictureGamma).
-+constexpr double kPictureGamma = 2.2;
-+
-+struct DcDim {
-+    double backlight = 0;  // the backlight's level, a fraction of its maximum
-+    double factor = 1.0;   // the picture's dim (Settings::dim)
-+};
-+
-+// `level`: the backlight level asked for, a fraction of its maximum (0 is off). `floor`: the
-+// lowest level at which the panel's PWM does not flicker (0 to 1). At or above the floor, or off,
-+// the backlight is the level and the picture untouched. Below it the backlight stays at the floor
-+// and the picture is dimmed so the light it gives is what the level would give.
-+inline DcDim dcDim(double level, double floor) {
-+    DcDim d;
-+    d.backlight = level;
-+    if (level <= 0 || floor <= 0 || level >= floor) return d;
-+    if (floor > 1) floor = 1;
-+    d.backlight = floor;
-+    d.factor = pow(level / floor, 1.0 / kPictureGamma);
-+    return d;
-+}
-+
-+// --- KMS -----------------------------------------------------------------------------------------
-+
-+// A value in DRM's S31.32 sign-magnitude form (drm_color_ctm: bit 63 the sign, then 31 integer and
-+// 32 fraction bits; not two's complement).
-+inline uint64_t toS3132(double v) {
-+    const bool neg = v < 0;
-+    double a = neg ? -v : v;
-+    const double maxMagnitude = 2147483647.0;  // 31 integer bits
-+    if (a > maxMagnitude) a = maxMagnitude;
-+    uint64_t mag = (uint64_t)llround(a * 4294967296.0);
-+    if (mag > 0x7fffffffffffffffULL) mag = 0x7fffffffffffffffULL;
-+    return neg && mag != 0 ? (mag | 0x8000000000000000ULL) : mag;
-+}
-+
-+inline double fromS3132(uint64_t v) {
-+    const double mag = (double)(v & 0x7fffffffffffffffULL) / 4294967296.0;
-+    return (v & 0x8000000000000000ULL) ? -mag : mag;
-+}
-+
-+// drm_color_ctm's nine values, row-major.
-+inline void toCtm(const Matrix3& m, uint64_t out[9]) {
-+    for (int r = 0; r < 3; r++)
-+        for (int c = 0; c < 3; c++) out[r * 3 + c] = toS3132(m.m[r][c]);
-+}
-+
-+// One entry of a GAMMA_LUT, laid out as drm_color_lut (16 bits per channel, then a reserved word).
-+struct LutEntry {
-+    uint16_t red = 0, green = 0, blue = 0, reserved = 0;
-+};
-+
-+// A GAMMA_LUT of `size` entries that multiplies each channel by its gain: entry i of a channel is
-+// round(i / (size - 1) * gain * 0xffff). A size under 2 gives an empty table.
-+inline std::vector<LutEntry> gainLut(size_t size, const Gains& g) {
-+    std::vector<LutEntry> lut;
-+    if (size < 2) return lut;
-+    lut.resize(size);
-+    const double last = (double)(size - 1);
-+    auto at = [](double x) {
-+        const double v = clamp01(x) * 65535.0;
-+        return (uint16_t)lround(v);
-+    };
-+    for (size_t i = 0; i < size; i++) {
-+        const double x = (double)i / last;
-+        lut[i].red = at(x * g.r);
-+        lut[i].green = at(x * g.g);
-+        lut[i].blue = at(x * g.b);
-+    }
-+    return lut;
-+}
-+
-+// What a CRTC offers: a CTM property, and a GAMMA_LUT of how many entries (0 when it has none).
-+struct CrtcColour {
-+    bool hasCtm = false;
-+    uint32_t lutSize = 0;
-+};
-+
-+// What to set on one CRTC. A part that is the identity is cleared (the property's blob 0), so a
-+// game's or an earlier client's matrix never stays behind.
-+struct Plan {
-+    bool touchCtm = false;      // the CRTC has a CTM: set it (ctm) or clear it (ctmIdentity)
-+    Matrix3 ctm;
-+    bool ctmIdentity = true;
-+    bool touchLut = false;      // the CRTC has a GAMMA_LUT: set it (lutGains) or clear it
-+    Gains lutGains;
-+    bool lutIdentity = true;
-+    bool crossDropped = false;  // a cross-channel part (Saturation, Reading Mode) this CRTC cannot show
-+};
-+
-+// The CRTC's share of `s`. With a CTM and a gamma LUT: the cross-channel part in the CTM and the
-+// gains in the LUT, in the order the CRTC applies them; this keeps the CTM a plain mix of the
-+// channels and gives the gains, the DC dim's deep dims included, the LUT's full 16 bits. With a CTM
-+// alone: everything in the CTM. With a LUT alone: the gains (crossDropped tells what is lost; the
-+// Linux display offers Saturation and Reading Mode only where the CRTC has a CTM, CU-DISPLAY-2-2).
-+// With neither: nothing to set.
-+inline Plan planFor(const Settings& s, const CrtcColour& crtc) {
-+    Plan p;
-+    const Gains gains = channelGains(s);
-+    const Matrix3 cross = crossMatrix(s);
-+    const bool lut = crtc.lutSize >= 2;
-+    if (crtc.hasCtm) {
-+        p.touchCtm = true;
-+        p.ctm = lut ? cross : multiply(diagonal(gains), cross);
-+        p.ctmIdentity = isIdentity(p.ctm);
-+    } else {
-+        p.crossDropped = !isIdentity(cross);
-+    }
-+    if (lut) {
-+        p.touchLut = true;
-+        p.lutGains = gains;
-+        p.lutIdentity = isIdentity(gains);
-+    }
-+    return p;
-+}
-+
-+}  // namespace nanocolour
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
-new file mode 100644
-index 00000000000..35d5caf9770
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.cpp
-@@ -0,0 +1,198 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+#include "NanoDisplayTarget.h"
-+
-+#include <cerrno>
-+#include <cstdlib>
-+#include <cstring>
-+
-+namespace android {
-+namespace nanodisplay {
-+
-+Choice choose(const std::vector<Display>& displays, int primaryPort, bool dualMode) {
-+    Choice c;
-+    if (displays.empty()) return c;
-+    int display0 = -1, atPort = -1, firstLive = -1;
-+    for (size_t i = 0; i < displays.size(); i++) {
-+        const Display& d = displays[i];
-+        if (d.ghost) {   // a monitor that is gone: never the target, never a second screen
-+            c.ghost = true;
-+            continue;
-+        }
-+        if (firstLive < 0) firstLive = (int)i;
-+        // A panel showing layer stack 0 is display 0, even beside a monitor mirroring it.
-+        if (d.hasLayerStack && d.layerStack == 0 &&
-+            (display0 < 0 || (d.internal && !displays[display0].internal)))
-+            display0 = (int)i;
-+        if (atPort < 0 && primaryPort > 0 && d.port == primaryPort && d.internal) atPort = (int)i;
-+    }
-+    // The gone monitor was display 0 and SurfaceFlinger has not yet heard of it: the panel that shows
-+    // something (not blanked) is what the owner sees, so Nano draws there, on its layer stack.
-+    if (display0 < 0 && c.ghost) {
-+        for (size_t i = 0; i < displays.size(); i++) {
-+            const Display& d = displays[i];
-+            if (d.ghost || !d.internal || !d.hasLayerStack || d.layerStack == kBlankLayerStack) continue;
-+            if (display0 < 0 || (int)i == atPort) display0 = (int)i;
-+        }
-+    }
-+    c.shown = display0 >= 0;
-+    if (display0 >= 0 && !displays[display0].internal) {
-+        c.target = display0;
-+        c.monitor = true;
-+        if (!dualMode) return c;
-+        // Only once DisplayManager has switched the panel on beside the monitor: until then it is
-+        // blanked (docked), and the mode property alone says nothing about the screens. The screens
-+        // also blank one after the other around sleep: blankSecond lets dual screen stay on then.
-+        for (size_t i = 0; i < displays.size(); i++) {
-+            const Display& d = displays[i];
-+            if (d.internal && !d.ghost && (atPort < 0 || (int)i == atPort)) {
-+                if (d.hasLayerStack && d.layerStack != kBlankLayerStack) c.second = (int)i;
-+                else c.blankSecond = (int)i;
-+                break;
-+            }
-+        }
-+        return c;
-+    }
-+    if (firstLive < 0) {   // only gone monitors are listed: nothing to draw on
-+        c.target = 0;
-+        return c;
-+    }
-+    c.target = atPort >= 0 ? atPort : (display0 >= 0 ? display0 : firstLive);
-+    c.monitor = !displays[c.target].internal;
-+    if (c.monitor) return c;
-+    if (dualMode) {
-+        for (size_t i = 0; i < displays.size(); i++) {
-+            const Display& d = displays[i];
-+            if (!d.internal && !d.ghost && d.hasLayerStack && d.layerStack != 0 && d.layerStack != kBlankLayerStack) {
-+                c.secondMonitor = (int)i;
-+                break;
-+            }
-+        }
-+    }
-+    for (size_t i = 0; i < displays.size(); i++)
-+        if ((int)i != c.target && displays[i].internal) { c.second = (int)i; break; }
-+    return c;
-+}
-+
-+SecondScreen secondScreen(const Choice& c, bool panelIsMain) {
-+    SecondScreen s;
-+    if (c.monitor) {
-+        s.index = c.second;
-+    } else if (panelIsMain && c.second < 0 && c.secondMonitor >= 0) {
-+        s.index = c.secondMonitor;
-+        s.monitor = true;
-+    }
-+    return s;
-+}
-+
-+LayerPlace rescuePlace(const std::vector<Display>& displays, const Choice& c, bool placed, uint32_t placedStack,
-+                       bool uiOnPanel) {
-+    LayerPlace p;
-+    const bool onScreen = placed && placedStack != kBlankLayerStack;
-+    if (c.target < 0 || c.target >= (int)displays.size()) {
-+        p.keep = onScreen;
-+        return p;
-+    }
-+    // Dual screen with the monitor as the main screen: the panel beside it, while Nano's UI is there
-+    // and the panel shows (choose() gives it as the second only then).
-+    if (uiOnPanel && c.monitor && c.second >= 0 && c.second < (int)displays.size()) {
-+        const Display& s = displays[c.second];
-+        if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
-+            p.display = c.second;
-+            p.layerStack = s.layerStack;
-+            return p;
-+        }
-+    }
-+    // The built-in screen as the main screen: the monitor beside it takes Nano's UI over a game.
-+    if (uiOnPanel && !c.monitor && c.second < 0 && c.secondMonitor >= 0 && c.secondMonitor < (int)displays.size()) {
-+        const Display& s = displays[c.secondMonitor];
-+        if (s.hasLayerStack && s.layerStack != kBlankLayerStack) {
-+            p.display = c.secondMonitor;
-+            p.layerStack = s.layerStack;
-+            return p;
-+        }
-+    }
-+    const Display& t = displays[c.target];
-+    if (t.hasLayerStack && t.layerStack != kBlankLayerStack) {
-+        p.display = c.target;
-+        p.layerStack = t.layerStack;
-+        return p;
-+    }
-+    if (onScreen) {
-+        p.keep = true;
-+        return p;
-+    }
-+    p.display = c.target;
-+    p.layerStack = 0;
-+    return p;
-+}
-+
-+bool followStack(uint32_t applied, uint32_t shown) {
-+    return shown != applied && shown != kBlankLayerStack;
-+}
-+
-+bool secondSurfaceStale(int createdW, int createdH, int shownW, int shownH, int seenW, int seenH) {
-+    if (createdW <= 0 || createdH <= 0 || shownW <= 0 || shownH <= 0) return false;
-+    if (shownW == createdW && shownH == createdH) return false;
-+    return shownW == seenW && shownH == seenH;
-+}
-+
-+bool isMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
-+    return external && connectorConnected && (hasProductInfo || !twoPanels);
-+}
-+
-+bool isGhostMonitor(bool external, bool connectorConnected, bool hasProductInfo, bool twoPanels) {
-+    return external && !isMonitor(external, connectorConnected, hasProductInfo, twoPanels) &&
-+           (!twoPanels || hasProductInfo);
-+}
-+
-+bool ghostNamed(const char* prop, uint64_t id) {
-+    if (prop == nullptr || prop[0] < '0' || prop[0] > '9') return false;
-+    char* end = nullptr;
-+    errno = 0;
-+    const unsigned long long v = strtoull(prop, &end, 10);
-+    return errno == 0 && end != nullptr && *end == '\0' && v == id;
-+}
-+
-+bool uiOnPanel(const UiState& s) {
-+    if (!s.touchOnly) return false;   // the pad never drives a UI on the second screen
-+    if (s.overGame) return true;
-+    if (s.media) return false;
-+    return s.menu || s.settingsOpen;
-+}
-+
-+TouchRoute touchRoute(bool targetMonitor, bool uiOnPanel, bool panelZonesLive, bool secondIsMonitor) {
-+    if (!targetMonitor && secondIsMonitor && uiOnPanel) return TouchRoute::kIgnore;   // the UI is on the monitor
-+    if (!targetMonitor || uiOnPanel) return TouchRoute::kPrimary;   // the screen the UI is on
-+    return panelZonesLive ? TouchRoute::kPanel : TouchRoute::kIgnore;
-+}
-+
-+bool panelForNotice(bool noticeUp, bool homeInFront, bool dockedMode, bool panelsOff, bool asked) {
-+    return noticeUp && homeInFront && dockedMode && (panelsOff || asked);
-+}
-+
-+bool arrangedAsAsked(const char* mode, bool panelAsked, const char* arranged) {
-+    if (arranged == nullptr || arranged[0] == '\0') return true;   // no monitor
-+    const char* want = "docked";
-+    if (mode != nullptr && strcmp(mode, "dual") == 0) want = "dual";
-+    else if (mode != nullptr && strcmp(mode, "mirror") == 0) want = "mirror";
-+    else if (panelAsked) want = "mirror";
-+    return strcmp(arranged, want) == 0;
-+}
-+
-+}  // namespace nanodisplay
-+}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h b/frameworks/base/cmds/gammaos-nano/NanoDisplayTarget.h
 new file mode 100644
 index 00000000000..c7609388cf1
@@ -16596,10 +15723,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..be9c53c9b2c
+index 00000000000..2910a18d1bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,240 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16656,6 +15783,8 @@ index 00000000000..be9c53c9b2c
 +    const std::atomic<bool>* stopped;
 +};
 +void nano_ffi_answer(void* to, const uint8_t* bytes, size_t size);
++// Before that answer, where the Rust takes one in pieces (NanoFfiCall.h's Reply). False: it wants no more.
++bool nano_ffi_piece(void* to, const uint8_t* bytes, size_t size);
 +
 +typedef NanoFfiAnswer (*NanoFfiFunction)(void* self, const NanoFfiHost* host, const uint8_t* data, size_t size);
 +typedef void* (*NanoFfiNew)(const NanoFfiHost* host, const uint8_t* data, size_t size);
@@ -16673,6 +15802,30 @@ index 00000000000..be9c53c9b2c
 +NANO_FFI_CALL(nano_ffi_atomic_write);
 +NANO_FFI_CALL(nano_ffi_atomic_copy);
 +NANO_FFI_CALL(nano_ffi_atomic_open_temp);
++
++// NanoArchive.cpp, NanoArchiveMem.h and NanoZipCheck.h
++NANO_FFI_CALL(nano_ffi_archive_format_of_name);
++NANO_FFI_CALL(nano_ffi_archive_format_of_start);
++NANO_FFI_CALL(nano_ffi_archive_format_of_file);
++NANO_FFI_NEW(nano_ffi_archive_open);
++NANO_FFI_CALL(nano_ffi_archive_list);
++NANO_FFI_CALL(nano_ffi_archive_read);
++NANO_FFI_DROP(nano_ffi_archive_close);
++NANO_FFI_CALL(nano_ffi_archive_extract);
++NANO_FFI_CALL(nano_ffi_archive_compress);
++NANO_FFI_CALL(nano_ffi_archive_solid_block_cap);
++NANO_FFI_CALL(nano_ffi_archive_read_block_cap);
++NANO_FFI_CALL(nano_ffi_zip_list_missing);
++NANO_FFI_CALL(nano_ffi_zip_file_list_missing);
++
++// NanoManual.cpp
++NANO_FFI_CALL(nano_ffi_manual_kind_of);
++NANO_FFI_CALL(nano_ffi_manual_comic_format);
++NANO_FFI_CALL(nano_ffi_manual_is_page_name);
++NANO_FFI_CALL(nano_ffi_manual_natural_less);
++NANO_FFI_CALL(nano_ffi_manual_comic_pages);
++NANO_FFI_CALL(nano_ffi_manual_page_decodable);
++NANO_FFI_CALL(nano_ffi_manual_page_size);
 +
 +// NanoSharedFiles.h
 +NANO_FFI_CALL(nano_ffi_shared_is_private);
@@ -16816,10 +15969,10 @@ index 00000000000..be9c53c9b2c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h b/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h
 new file mode 100644
-index 00000000000..b40a1a4da2a
+index 00000000000..71b11c0fe05
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,153 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -16861,7 +16014,21 @@ index 00000000000..b40a1a4da2a
 +namespace android {
 +namespace nanoffi {
 +
-+using Ask = std::function<void(uint32_t which, In& in, Out& out)>;
++// The answer to a question. One that takes much gets it in pieces first, which are not copied, as often as there are any;
++// false: the Rust wants no more. A piece can lead to another question.
++class Reply : public Out {
++public:
++    explicit Reply(void* to) : mTo(to) {}
++    bool piece(const void* data, size_t size) const {
++        return nano_ffi_piece(mTo, static_cast<const uint8_t*>(data), size);
++    }
++
++private:
++    void* mTo;
++};
++
++// Takes the answer as an Out& or, for its pieces, a Reply&.
++using Ask = std::function<void(uint32_t which, In& in, Reply& out)>;
 +
 +// What a call may ask back, and the flag that ends it early (null: none). It stays where it is for as long as the call, or
 +// the object that got it, lives.
@@ -16878,7 +16045,7 @@ index 00000000000..b40a1a4da2a
 +private:
 +    static void asked(void* context, uint32_t which, const uint8_t* data, size_t size, void* to) {
 +        In in(data, size);
-+        Out out;
++        Reply out(to);
 +        static_cast<Host*>(context)->mAsk(which, in, out);
 +        in.end();
 +        nano_ffi_answer(to, out.data(), out.size());
@@ -16961,10 +16128,10 @@ index 00000000000..b40a1a4da2a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfiWire.h b/frameworks/base/cmds/gammaos-nano/NanoFfiWire.h
 new file mode 100644
-index 00000000000..b8a0895b120
+index 00000000000..9582c9dd3d5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfiWire.h
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,202 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17014,6 +16181,7 @@ index 00000000000..b8a0895b120
 +
 +class Out {
 +public:
++    Out() { mBytes.reserve(240); }   // a short call's values in one piece of memory
 +    template <class... T>
 +    void operator()(const T&... value) { (put(value), ...); }
 +
@@ -34250,10 +33418,10 @@ index 00000000000..f5d03394fee
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoManual.cpp b/frameworks/base/cmds/gammaos-nano/NanoManual.cpp
 new file mode 100644
-index 00000000000..05326eace72
+index 00000000000..f43525fedba
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoManual.cpp
-@@ -0,0 +1,137 @@
+@@ -0,0 +1,59 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -34272,122 +33440,44 @@ index 00000000000..05326eace72
 +
 +#include "NanoManual.h"
 +
-+#include <string.h>
-+#include <strings.h>
++#include <tuple>
++#include <utility>
 +
-+#include <algorithm>
-+#include <cmath>
++#include "NanoFfiCall.h"
 +
++// The rules are Rust, rust/crates/nano-core/src/manual.rs.
 +namespace nanomanual {
-+namespace {
 +
-+bool endsWithNoCase(const std::string& s, const char* suffix) {
-+    const size_t n = strlen(suffix);
-+    return s.size() > n && strcasecmp(s.c_str() + s.size() - n, suffix) == 0;
-+}
-+
-+bool isDigit(char c) { return c >= '0' && c <= '9'; }
-+
-+// A character as natural order compares it: ASCII letters folded to lower case, '/' before all else.
-+int foldChar(char ch) {
-+    const unsigned char c = (unsigned char)ch;
-+    if (c == '/') return -1;
-+    return c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c;
-+}
-+
-+// <0, 0 or >0, ignoring case and leading zeros.
-+int naturalCompare(const std::string& a, const std::string& b) {
-+    size_t i = 0, j = 0;
-+    while (i < a.size() && j < b.size()) {
-+        if (isDigit(a[i]) && isDigit(b[j])) {
-+            size_t ie = i, je = j;
-+            while (ie < a.size() && isDigit(a[ie])) ie++;
-+            while (je < b.size() && isDigit(b[je])) je++;
-+            // Past the leading zeros, keeping the last digit, so "007" and "7" are the same number and
-+            // a number of any length compares without overflow: the longer one is the larger.
-+            size_t is = i, js = j;
-+            while (is + 1 < ie && a[is] == '0') is++;
-+            while (js + 1 < je && b[js] == '0') js++;
-+            const size_t la = ie - is, lb = je - js;
-+            if (la != lb) return la < lb ? -1 : 1;
-+            const int c = a.compare(is, la, b, js, lb);
-+            if (c != 0) return c < 0 ? -1 : 1;
-+            i = ie;
-+            j = je;
-+            continue;
-+        }
-+        const int ca = foldChar(a[i]), cb = foldChar(b[j]);
-+        if (ca != cb) return ca < cb ? -1 : 1;
-+        i++;
-+        j++;
-+    }
-+    if (i < a.size()) return 1;    // b is a prefix of a
-+    if (j < b.size()) return -1;
-+    return 0;
-+}
-+
-+}  // namespace
++namespace nanoffi = android::nanoffi;
 +
 +const char* const kManualExts[] = {".pdf", ".cbz", ".cb7", ".cbr", nullptr};
 +
-+Kind kindOf(const std::string& path) {
-+    if (endsWithNoCase(path, ".pdf")) return Kind::Pdf;
-+    return comicFormat(path) != nanoarc::Format::None ? Kind::Comic : Kind::None;
-+}
++Kind kindOf(const std::string& path) { return nanoffi::call<Kind>(nano_ffi_manual_kind_of, path); }
 +
-+nanoarc::Format comicFormat(const std::string& path) {
-+    if (endsWithNoCase(path, ".cbz")) return nanoarc::Format::Zip;
-+    if (endsWithNoCase(path, ".cb7")) return nanoarc::Format::SevenZip;
-+    if (endsWithNoCase(path, ".cbr")) return nanoarc::Format::Rar;
-+    return nanoarc::Format::None;
-+}
++nanoarc::Format comicFormat(const std::string& path) { return comicFormat(path, nanoarc::Format::None); }
 +
 +nanoarc::Format comicFormat(const std::string& path, nanoarc::Format content) {
-+    const nanoarc::Format byName = comicFormat(path);
-+    if (byName == nanoarc::Format::None) return byName;
-+    return content != nanoarc::Format::None ? content : byName;
++    return nanoffi::call<nanoarc::Format>(nano_ffi_manual_comic_format, path, content);
 +}
 +
 +bool unsupportedFormat(nanoarc::Err err) {
 +    return err == nanoarc::Err::Rar || err == nanoarc::Err::Unsupported;
 +}
 +
-+bool isPageName(const std::string& entryPath) {
-+    const size_t sl = entryPath.find_last_of('/');
-+    const std::string base = sl == std::string::npos ? entryPath : entryPath.substr(sl + 1);
-+    if (base.empty() || base[0] == '.') return false;
-+    if (entryPath.compare(0, 9, "__MACOSX/") == 0 || entryPath.find("/__MACOSX/") != std::string::npos)
-+        return false;
-+    static const char* const kPageExts[] = {".png", ".jpg", ".jpeg", ".webp", ".gif"};
-+    for (const char* ext : kPageExts)
-+        if (endsWithNoCase(base, ext)) return true;
-+    return false;
-+}
++bool isPageName(const std::string& entryPath) { return nanoffi::call<bool>(nano_ffi_manual_is_page_name, entryPath); }
 +
 +bool naturalLess(const std::string& a, const std::string& b) {
-+    const int c = naturalCompare(a, b);
-+    return c != 0 ? c < 0 : a < b;
++    return nanoffi::call<bool>(nano_ffi_manual_natural_less, a, b);
 +}
 +
 +std::vector<std::string> comicPages(const std::vector<nanoarc::Entry>& entries) {
-+    std::vector<std::string> pages;
-+    for (const nanoarc::Entry& e : entries)
-+        if (!e.isDir && !e.isLink && e.size > 0 && isPageName(e.path)) pages.push_back(e.path);
-+    std::sort(pages.begin(), pages.end(), naturalLess);
-+    pages.erase(std::unique(pages.begin(), pages.end()), pages.end());
-+    return pages;
++    return nanoffi::call<std::vector<std::string>>(nano_ffi_manual_comic_pages, entries);
 +}
 +
-+bool pageDecodable(int iw, int ih) {
-+    return iw > 0 && ih > 0 && (int64_t)iw * (int64_t)ih <= kMaxSourcePixels;
-+}
++bool pageDecodable(int iw, int ih) { return nanoffi::call<bool>(nano_ffi_manual_page_decodable, iw, ih); }
 +
 +void pageSize(int iw, int ih, int zoom, int boxW, int boxH, int* w, int* h) {
-+    const float pw = (float)std::max(1, iw), ph = (float)std::max(1, ih);
-+    float sc = zoom == 0 ? std::min(boxW / pw, boxH / ph) : (zoom == 1 ? 1.0f : 2.0f) * boxW / pw;
-+    sc = std::min(sc, std::min(kMaxPageDim / pw, kMaxPageDim / ph));
-+    *w = std::max(1, std::min(kMaxPageDim, (int)std::lround(pw * sc)));
-+    *h = std::max(1, std::min(kMaxPageDim, (int)std::lround(ph * sc)));
++    std::tie(*w, *h) = nanoffi::call<std::pair<int, int>>(nano_ffi_manual_page_size, iw, ih, zoom, boxW, boxH);
 +}
 +
 +}  // namespace nanomanual

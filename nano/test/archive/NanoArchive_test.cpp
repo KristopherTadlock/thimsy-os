@@ -664,6 +664,29 @@ bool writeSolidComic(const std::string& path, const std::string& page, uint32_t 
     return fclose(f) == 0 && ok;
 }
 
+// A 7z need not give its files names. The SDK has no list of them then, and the reader ended Nano there.
+TEST_F(ArchiveTest, SevenZipWithoutNamesHasNothingToShow) {
+    const std::string body = "hello";
+    std::string h("\x01\x04\x06\x00\x01\x09\x05\x00", 8);                 // Header, one stream of 5 bytes at 0
+    h += std::string("\x07\x0b\x01\x00\x01\x01\x00\x0c\x05\x00\x00", 11);   // one block, method Copy
+    h += std::string("\x05\x01\x00\x00", 4);                             // FilesInfo: one file, and nothing about it
+    std::string start;
+    put32(start, (uint32_t)body.size());
+    put32(start, 0);
+    put32(start, (uint32_t)h.size());
+    put32(start, 0);
+    put32(start, (uint32_t)crc32(0, (const Bytef*)h.data(), (uInt)h.size()));
+    std::string file("7z\xBC\xAF\x27\x1C\x00\x04", 8);
+    put32(file, (uint32_t)crc32(0, (const Bytef*)start.data(), (uInt)start.size()));
+    const std::string a = tmp + "/nameless.7z";
+    writeFile(a, file + start + body + h);
+    const Index idx = nanoarc::readIndex(a);
+    EXPECT_EQ(idx.err, Err::None);
+    EXPECT_TRUE(idx.entries.empty());
+    EXPECT_EQ(extractAll(a, tmp + "/out").err, Err::Nothing);
+    EXPECT_FALSE(exists(tmp + "/out"));
+}
+
 // A .cb7 manual whose pages share a 100 MiB block, by the memory free when it is opened.
 TEST_F(ArchiveTest, SolidComicWithLittleMemoryFree) {
     const std::string cb7 = tmp + "/Game.cb7", page = "the first page";

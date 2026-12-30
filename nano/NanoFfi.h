@@ -54,6 +54,8 @@ struct NanoFfiHost {
     const std::atomic<bool>* stopped;
 };
 void nano_ffi_answer(void* to, const uint8_t* bytes, size_t size);
+// Before that answer, where the Rust takes one in pieces (NanoFfiCall.h's Reply). False: it wants no more.
+bool nano_ffi_piece(void* to, const uint8_t* bytes, size_t size);
 
 typedef NanoFfiAnswer (*NanoFfiFunction)(void* self, const NanoFfiHost* host, const uint8_t* data, size_t size);
 typedef void* (*NanoFfiNew)(const NanoFfiHost* host, const uint8_t* data, size_t size);
@@ -71,6 +73,30 @@ NANO_FFI_CALL(nano_ffi_json_utf8_text);
 NANO_FFI_CALL(nano_ffi_atomic_write);
 NANO_FFI_CALL(nano_ffi_atomic_copy);
 NANO_FFI_CALL(nano_ffi_atomic_open_temp);
+
+// NanoArchive.cpp, NanoArchiveMem.h and NanoZipCheck.h
+NANO_FFI_CALL(nano_ffi_archive_format_of_name);
+NANO_FFI_CALL(nano_ffi_archive_format_of_start);
+NANO_FFI_CALL(nano_ffi_archive_format_of_file);
+NANO_FFI_NEW(nano_ffi_archive_open);
+NANO_FFI_CALL(nano_ffi_archive_list);
+NANO_FFI_CALL(nano_ffi_archive_read);
+NANO_FFI_DROP(nano_ffi_archive_close);
+NANO_FFI_CALL(nano_ffi_archive_extract);
+NANO_FFI_CALL(nano_ffi_archive_compress);
+NANO_FFI_CALL(nano_ffi_archive_solid_block_cap);
+NANO_FFI_CALL(nano_ffi_archive_read_block_cap);
+NANO_FFI_CALL(nano_ffi_zip_list_missing);
+NANO_FFI_CALL(nano_ffi_zip_file_list_missing);
+
+// NanoManual.cpp
+NANO_FFI_CALL(nano_ffi_manual_kind_of);
+NANO_FFI_CALL(nano_ffi_manual_comic_format);
+NANO_FFI_CALL(nano_ffi_manual_is_page_name);
+NANO_FFI_CALL(nano_ffi_manual_natural_less);
+NANO_FFI_CALL(nano_ffi_manual_comic_pages);
+NANO_FFI_CALL(nano_ffi_manual_page_decodable);
+NANO_FFI_CALL(nano_ffi_manual_page_size);
 
 // NanoSharedFiles.h
 NANO_FFI_CALL(nano_ffi_shared_is_private);

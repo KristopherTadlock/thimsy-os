@@ -39,7 +39,21 @@
 namespace android {
 namespace nanoffi {
 
-using Ask = std::function<void(uint32_t which, In& in, Out& out)>;
+// The answer to a question. One that takes much gets it in pieces first, which are not copied, as often as there are any;
+// false: the Rust wants no more. A piece can lead to another question.
+class Reply : public Out {
+public:
+    explicit Reply(void* to) : mTo(to) {}
+    bool piece(const void* data, size_t size) const {
+        return nano_ffi_piece(mTo, static_cast<const uint8_t*>(data), size);
+    }
+
+private:
+    void* mTo;
+};
+
+// Takes the answer as an Out& or, for its pieces, a Reply&.
+using Ask = std::function<void(uint32_t which, In& in, Reply& out)>;
 
 // What a call may ask back, and the flag that ends it early (null: none). It stays where it is for as long as the call, or
 // the object that got it, lives.
@@ -56,7 +70,7 @@ public:
 private:
     static void asked(void* context, uint32_t which, const uint8_t* data, size_t size, void* to) {
         In in(data, size);
-        Out out;
+        Reply out(to);
         static_cast<Host*>(context)->mAsk(which, in, out);
         in.end();
         nano_ffi_answer(to, out.data(), out.size());

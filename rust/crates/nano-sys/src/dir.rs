@@ -5,7 +5,7 @@
 //! a name in it. Names are bytes; one with a NUL inside is refused with EINVAL.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::ptr::NonNull;
@@ -257,10 +257,19 @@ impl Drop for Names {
     }
 }
 
+/// What a name is, whatever that is: a link itself and not what it leads to (fstatat with AT_SYMLINK_NOFOLLOW).
+pub fn look_in(dir: BorrowedFd, name: &[u8]) -> io::Result<Metadata> {
+    File::from(open_in(dir, name, O_PATH | O_NOFOLLOW, 0)?).metadata()
+}
+
 /// Calls `each` for every name in the folder but "." and "..", in the order the file system has them, until it answers
 /// false. The folder may be one that was opened with O_PATH.
-pub fn each_name(dir: BorrowedFd, mut each: impl FnMut(&[u8], Kind) -> bool) -> io::Result<()> {
-    let own = open_in(dir, b".", O_NAMES, 0)?;
+pub fn each_name(dir: BorrowedFd, each: impl FnMut(&[u8], Kind) -> bool) -> io::Result<()> {
+    each_name_of(open_in(dir, b".", O_NAMES, 0)?, each)
+}
+
+/// As [`each_name`], through this descriptor itself, which was opened to read.
+pub fn each_name_of(own: OwnedFd, mut each: impl FnMut(&[u8], Kind) -> bool) -> io::Result<()> {
     // SAFETY: a folder's descriptor that is this function's own.
     let names = NonNull::new(unsafe { fdopendir(own.as_raw_fd()) });
     let names = Names(names.ok_or_else(io::Error::last_os_error)?);
@@ -387,6 +396,10 @@ mod tests {
             (b"link".to_vec(), Kind::Link),
         ];
         assert_eq!(names, expected);
+        assert!(look_in(dir, b"link").unwrap().is_symlink());
+        assert!(look_in(dir, b"folder").unwrap().is_dir());
+        assert_eq!(look_in(dir, b"a").unwrap().nlink(), 2);
+        assert_eq!(number(look_in(dir, b"no").map(drop)), errno::ENOENT);
         let mut asked = 0;
         each_name(dir, |_, _| {
             asked += 1;

@@ -14,13 +14,13 @@ who draws a PDF page.
 | Part | Where | Does |
 |---|---|---|
 | The viewer | `nano/NanoMenuPdf.cpp` (shared) | Opens a manual on a worker thread, asks for the current page and its neighbours, uploads them. |
-| Manual rules | `nano/NanoManual.{h,cpp}` (shared) | Which file is a manual, a comic's pages in natural order, page sizes and memory limits. |
+| Manual rules | `nano/NanoManual.h` (shared); the code is `rust/crates/nano-core/src/manual.rs` | Which file is a manual, a comic's pages in natural order, page sizes and memory limits. |
 | The Pdf seam | `nano/platform/seams/Pdf.h` | Open, page count, draw one page at a size. `pdfPageFit` gives that size on every platform. |
 | Android's renderer | `nano/platform/firmware/Pdf.cpp` | PDFium in Nano's process, the calls the viewer made before, moved unchanged. |
 | Linux's renderer | `nano/platform/linux/Pdf.cpp` | Starts `thimsy-pdf-render` per open manual and speaks its protocol. |
 | `thimsy-pdf-render` (MIT source, GPL binary) | `linux/src/thimsy-pdf-render/`, `/usr/libexec/thimsy/thimsy-pdf-render` | Poppler: opens the PDF once, draws pages on request. |
-| Comic pages | `nano/NanoArchive.cpp` (nanoarc), shared | `.cbz` and `.cb7` through libziparchive and the LZMA SDK on both builds (CU-ARCHIVE). |
-| Linux's RAR reader | `nano/platform/linux/ArchiveRar.cpp` | `.cbr` through libarchive (RAR 4 and 5), behind nanoarc's RAR Source. |
+| Comic pages | `nano/NanoArchive.cpp` (nanoarc), shared; its rules are `rust/crates/nano-core/src/archive.rs` | `.cbz` and `.cb7` through libziparchive and the LZMA SDK on both builds (CU-ARCHIVE). |
+| Linux's RAR reader | `nano/platform/linux/ArchiveRar.cpp` | `.cbr` through libarchive (RAR 4 and 5), behind nanoarc's RAR library (`RarLibrary`). |
 | The host's fake | `nano/platform/host/Pdf.cpp` | Numbered white pages, for headless scenarios and tests. |
 
 ## What the user sees
@@ -126,7 +126,7 @@ page. An `error page` or `error render` fails that page only.
   `.cbr` is refused as unsupported, and `comic.cbz` is read through nanoarc and
   `nanomanual::comicPages`. The host's `check-archive-rar` (`nano/test/host/archive/archive.mk`)
   builds it with `NANO_FEATURE_ARCHIVE_RAR` and `ArchiveRar.cpp` on libarchive, as the image's Nano
-  is: `comic.cbr`'s pages are read through nanoarc's RAR Source and `nanomanual::comicPages`, RAR
+  is: `comic.cbr`'s pages are read through nanoarc's RAR library and `nanomanual::comicPages`, RAR
   stubs are read (never refused as unsupported), and `extract()` still refuses RAR.
 - `nano/test/host/headless/tests/fake_pdf_test.cpp`: the host's fake on the helper's fixture.
 

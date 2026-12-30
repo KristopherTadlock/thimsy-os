@@ -1,7 +1,8 @@
 // Archive reading, extraction and zip creation for the File Explorer.
 //
 // Zip goes through libziparchive (read) and ZipWriter (create, deflate); 7z through the LZMA SDK
-// decoder in liblzma. Everything here is self-contained and touches no NanoMenu state, so it can
+// decoder in liblzma: those are asked from NanoArchive.cpp. The rules below are Rust,
+// rust/crates/nano-core/src/archive.rs. Everything here is self-contained and touches no NanoMenu state, so it can
 // run on a detached worker: the caller shares a Progress block with it and nothing else.
 //
 // Archives are untrusted input. Entry names that are absolute or contain ".." are skipped, links
@@ -68,6 +69,8 @@ struct Progress {
 };
 
 struct Entry { std::string path; uint64_t size = 0; bool isDir = false; bool isLink = false; };
+template <class W>
+void wire(W& w, Entry& e) { w(e.path, e.size, e.isDir, e.isLink); }   // NanoFfiWire.h
 struct Index { Err err = Err::None; std::vector<Entry> entries; };
 
 // The archive's entries with cleaned names ("a/b", no trailing slash). Unsafe names are left out.

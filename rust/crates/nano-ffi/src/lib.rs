@@ -10,12 +10,14 @@
 //! form ([`bridge`]).
 
 pub mod app_files;
+pub mod archive;
 pub mod bios_util;
 pub mod bridge;
 pub mod digest;
 pub mod files;
 pub mod json;
 pub mod library;
+pub mod manual;
 pub mod owned_files;
 
 use std::ffi::c_char;

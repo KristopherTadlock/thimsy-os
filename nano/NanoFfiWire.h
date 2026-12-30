@@ -47,6 +47,7 @@ enum Kind : uint8_t { kBool = 1, kInt, kFloat, kBytes, kList, kNothing, kSomethi
 
 class Out {
 public:
+    Out() { mBytes.reserve(240); }   // a short call's values in one piece of memory
     template <class... T>
     void operator()(const T&... value) { (put(value), ...); }
 

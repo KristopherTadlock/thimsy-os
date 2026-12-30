@@ -17,11 +17,14 @@
 // How large a 7z solid block may be, which the decoder unpacks whole into memory (NanoArchive.cpp): by
 // the memory free when the archive is opened (the owner, 2026-12-23), so that a device with little left
 // refuses it in words instead of being killed, and one with much takes more than the 512 MiB of before.
+// The Rust is rust/crates/nano-core/src/archive/memory.rs, with the same numbers as here.
 #pragma once
 
 #include <stdint.h>
 
 #include <atomic>
+
+#include "NanoFfiCall.h"
 
 namespace nanoarc {
 
@@ -38,20 +41,15 @@ constexpr uint64_t k7zMaxBlockCap = 4096 * k7zMiB;
 
 // The largest block taken with this much free (/proc/meminfo's MemAvailable in kB; -1 = not known, which
 // counts as little): 700 MiB give 205, 1 GiB gives 448, 2 GiB give 1216.
-constexpr uint64_t solidBlockCap(long memAvailableKb) {
-    const uint64_t avail = memAvailableKb > 0 ? (uint64_t)memAvailableKb << 10 : 0;
-    const uint64_t others = k7zLeaveFree + avail / 4 + k7zBesideBlock;
-    const uint64_t cap = avail > others ? avail - others : 0;
-    return cap < k7zMinBlockCap ? k7zMinBlockCap : cap > k7zMaxBlockCap ? k7zMaxBlockCap : cap;
+inline uint64_t solidBlockCap(long memAvailableKb) {
+    return android::nanoffi::call<uint64_t>(nano_ffi_archive_solid_block_cap, memAvailableKb);
 }
 
 // The same for one entry that is shown and not extracted (readEntry: a comic book manual's page). Its
 // caller has a limit of its own, made for small devices (nanomanual::kMaxBlockBytes, 128 MiB), so half of
 // what is free will do: such a manual opens from 256 MiB free.
-constexpr uint64_t readBlockCap(long memAvailableKb) {
-    const uint64_t half = memAvailableKb > 0 ? ((uint64_t)memAvailableKb << 10) / 2 : 0;
-    const uint64_t cap = solidBlockCap(memAvailableKb);
-    return half <= cap ? cap : half > k7zMaxBlockCap ? k7zMaxBlockCap : half;
+inline uint64_t readBlockCap(long memAvailableKb) {
+    return android::nanoffi::call<uint64_t>(nano_ffi_archive_read_block_cap, memAvailableKb);
 }
 
 // For the tests: MemAvailable and MemTotal in kB in place of the device's; -1 reads the device's.

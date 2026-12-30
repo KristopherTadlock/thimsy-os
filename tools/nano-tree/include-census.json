@@ -105,11 +105,16 @@
     "lib:lzma-sdk:7zFile.h",
     "nano:NanoArchive.h",
     "nano:NanoArchiveMem.h",
+    "nano:NanoFfiCall.h",
     "nano:NanoLowMem.h",
     "nano:NanoSharedFiles.h",
     "nano:NanoZipCheck.h",
-    "shim:compat/include/android-base/unique_fd.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoArchiveMem.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoAtomicFile.h": {
@@ -838,6 +843,7 @@
   },
   "NanoManual.cpp": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoManual.h"
    ]
   },
@@ -2720,6 +2726,11 @@
   "NanoWriteBuffer.h": {
    "includes": [
     "nano:NanoWriteBufferCap.h"
+   ]
+  },
+  "NanoZipCheck.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
    ]
   },
   "bootscreen/NanoBootArt.cpp": {
