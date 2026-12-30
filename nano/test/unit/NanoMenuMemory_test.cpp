@@ -194,23 +194,24 @@ TEST(MenuMemory, TheGpusShareIsReadFromItsFile) {
     EXPECT_EQ(gpuResidentKb("drm-driver: x\ndrm-client-id: 9\n", &client), -1);   // a driver that does not tell
 }
 
-#if defined(__GLIBC__)
-extern "C" void* __libc_malloc(size_t size);
-extern "C" void __libc_free(void* p);
+// The C library's own heap, under the names a sanitizer leaves alone (its stand-in for malloc keeps what is
+// freed). Weak: a library without them has its malloc asked.
+extern "C" void* __libc_malloc(size_t size) __attribute__((weak));
+extern "C" void __libc_free(void* p) __attribute__((weak));
 
-// This process: the call returns what was freed, and the heap works on. The C library's own heap is asked,
-// under the names a sanitizer leaves alone: its stand-in for malloc keeps what is freed.
+// This process: the call returns what was freed, and the heap works on.
 TEST(MenuMemory, FreedHeapGoesBack) {
+    const auto get = __libc_malloc ? __libc_malloc : malloc;
+    const auto put = __libc_malloc ? __libc_free : free;
     std::vector<char*> some;
-    for (int i = 0; i < 20000; i++) some.push_back(static_cast<char*>(memset(__libc_malloc(1000), 1, 1000)));
-    char* const last = static_cast<char*>(__libc_malloc(1000));   // the heap's end stays in use
+    for (int i = 0; i < 20000; i++) some.push_back(static_cast<char*>(memset(get(1000), 1, 1000)));
+    char* const last = static_cast<char*>(get(1000));   // the heap's end stays in use
     const long before = kbOf(readAll("/proc/self/smaps_rollup"), "Anonymous");
-    for (char* p : some) __libc_free(p);
+    for (char* p : some) put(p);
     giveBackFreed();
     EXPECT_LT(kbOf(readAll("/proc/self/smaps_rollup"), "Anonymous"), before - 10000);
-    __libc_free(last);
+    put(last);
 }
-#endif
 
 TEST(MenuMemory, AndroidsRanges) {
     const auto got = choose(kAndroidMaps);
