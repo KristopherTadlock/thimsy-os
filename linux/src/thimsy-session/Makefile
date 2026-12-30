@@ -24,6 +24,8 @@ O ?= $(HOME)/.cache/thimsy/thimsy-session
 MEM_FLOOR_KB ?= 6000000
 LIMIT_AS ?= 3221225472
 TEST_TIMEOUT ?= 300
+# For each script of e2e: test_e2e.py alone takes about 7 minutes on a busy PC.
+E2E_TIMEOUT ?= 900
 PYTHON ?= python3
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -86,6 +88,7 @@ CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 # GCC 9's ASan hangs at random on WSL2's kernel unless address space randomisation is off
 # (libthimsy/Makefile has the numbers), so test programs and the E2E run under setarch -R.
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
+E2E_RUN = $(RUN) setarch $$(uname -m) -R timeout $(E2E_TIMEOUT)
 TEST_ENV = ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 .PHONY: check-programs all check unit e2e clean guard FORCE
@@ -173,7 +176,9 @@ E2E_SCRIPTS := $(SRC)/tests/e2e/test_e2e.py $(sort $(wildcard $(SRC)/tests/e2e/l
 e2e: guard $(O)/asan/thimsy-session
 	@for t in $(E2E_SCRIPTS); do \
 		echo "== $$(basename $$t)"; \
-		$(TEST_ENV) THIMSY_SESSION_BIN=$(O)/asan/thimsy-session $(TEST_RUN) $(PYTHON) -B $$t || exit 1; \
+		$(TEST_ENV) THIMSY_SESSION_BIN=$(O)/asan/thimsy-session $(E2E_RUN) $(PYTHON) -B $$t || { \
+			if [ $$? = 124 ]; then late=" (timed out after $(E2E_TIMEOUT) s)"; else late=; fi; \
+			echo "thimsy-session: FAILED: $$(basename $$t)$$late" >&2; exit 1; }; \
 	done
 
 # Everything check runs, built and not run: tests/run.sh cxx builds it with several compilers at once
