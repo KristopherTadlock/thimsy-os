@@ -1132,6 +1132,7 @@
     "nano:NanoVideo.h",
     "nano:platform/seams/FileOps.h",
     "nano:platform/seams/Http.h",
+    "nano:platform/seams/StorePaths.h",
     "shim:compat/include/cutils/properties.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/utils/SystemClock.h"
@@ -2545,6 +2546,7 @@
     "nano:nanosvg/nanosvg.h",
     "nano:nanosvg/nanosvgrast.h",
     "nano:platform/seams/Apps.h",
+    "nano:platform/seams/StorePaths.h",
     "nano:stb_image.h",
     "shim:compat/include/android/bitmap.h",
     "shim:compat/include/android/imagedecoder.h",
@@ -4540,7 +4542,9 @@
     "nano:NanoPlatform.h",
     "nano:platform/linux/StorePathsCard.h",
     "nano:platform/linux/Volumes.h",
-    "nano:platform/seams/StorePaths.h"
+    "nano:platform/linux/display/Display.h",
+    "nano:platform/seams/StorePaths.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/linux/StorePathsCard.h": {
