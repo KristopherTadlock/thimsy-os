@@ -147,6 +147,50 @@ TEST(OverlayAhead, TheSmallSetNeedsLessRamThanTheRest) {
     EXPECT_EQ(a.next(60001, true, true, ram, true), Ahead::Do::Part);
 }
 
+// CU-QUICK-RAISE-8: what no picture of the game's waits for is made while the game loads.
+TEST(OverlayAhead, TheSmallSetIsBegunWhileTheAppLoads) {
+    Ahead a;
+    long mb = 900;
+    const auto ram = [&] { return mb; };
+    EXPECT_EQ(a.next(100, false, true, ram), Ahead::Do::Nothing);                 // the rest never is
+    EXPECT_EQ(a.next(100, false, true, ram, true, false), Ahead::Do::Nothing);    // nor its last part, the picture
+    EXPECT_EQ(a.waitMs(100, true, 250, true, false), 250);
+    EXPECT_EQ(a.next(100, false, true, ram, true, true), Ahead::Do::Part);
+    a.ran(100, 130);
+    EXPECT_EQ(a.waitMs(130, true, 250, true, true), 30);                          // the loop is up for the next
+    EXPECT_EQ(a.next(159, false, true, ram, true, true), Ahead::Do::Nothing);     // with the same rests
+    EXPECT_EQ(a.next(160, false, true, ram, true, true), Ahead::Do::Part);
+    a.ran(160, 170);
+    // The picture is up before it is through: the app settles first, as ever.
+    EXPECT_EQ(a.next(200, true, true, ram, true, true), Ahead::Do::Nothing);
+    EXPECT_EQ(a.waitMs(200 + Ahead::kSettleMs - 40, true, 250, true, true), 40);
+    EXPECT_EQ(a.next(200 + Ahead::kSettleMs, true, true, ram, true, true), Ahead::Do::Part);
+}
+
+TEST(OverlayAhead, ALoadingAppShortOfRamIsLeftAlone) {
+    Ahead a;
+    long mb = Ahead::kSmallMb - 1;
+    int asked = 0;
+    const auto ram = [&] { asked++; return mb; };
+    EXPECT_EQ(a.next(100, false, true, ram, true, true), Ahead::Do::Nothing);
+    EXPECT_EQ(a.next(200, false, true, ram, true, true), Ahead::Do::Nothing);
+    EXPECT_EQ(asked, 1);                                                          // looked at every 5 s
+    EXPECT_EQ(a.waitMs(200, true, 250, true, true), 250);                         // and no spinning meanwhile
+    mb = Ahead::kSmallMb;
+    EXPECT_EQ(a.next(100 + Ahead::kRamCheckKeptMs, false, true, ram, true, true), Ahead::Do::Part);
+}
+
+// What no first picture needs (6 here) waits for the menu to be open.
+TEST(OverlayAhead, ARunningGamePaysOnlyForTheFirstPicture) {
+    using android::overlayraise::aheadLeft;
+    for (int phase = 0; phase < 6; phase++) EXPECT_TRUE(aheadLeft(phase, 6, true, false)) << phase;
+    EXPECT_FALSE(aheadLeft(6, 6, true, false));
+    EXPECT_FALSE(aheadLeft(7, 6, true, false));
+    EXPECT_TRUE(aheadLeft(7, 6, false, false));                                   // open, or a home
+    EXPECT_TRUE(aheadLeft(7, 6, true, true));                                     // rest_behind 1
+    for (const bool behind : {false, true}) EXPECT_FALSE(aheadLeft(-1, 6, behind, true));
+}
+
 TEST(OverlayAhead, AnAppHasItsPictureSomeSecondsAfterFocus) {
     android::overlayraise::FocusedFor f;
     const int k = android::overlayraise::FocusedFor::kPictureMs;

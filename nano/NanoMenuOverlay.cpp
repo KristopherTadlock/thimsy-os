@@ -261,7 +261,7 @@ void NanoMenu::overlayInitLayer() {
     if (mOverlayMode && !mPs3MenuBuilt && !warm)
         ALOGI("overlay: app in front, skipping the XMB warm-up (%s)",
               nanoseam::overlaylayer::appBehind() == nanoseam::overlaylayer::AppBehind::NotAsked
-                      ? "built on first raise" : "built behind the app once it has settled");
+                      ? "built on first raise" : "built behind the app");
     if (mOverlayMode && !mPs3MenuBuilt && warm) {
         ALOGI("overlay: warming PS3 XMB (menu + wave)%s for instant first show",
               appInFront ? " behind the app" : " at boot");
@@ -2350,7 +2350,7 @@ bool NanoMenu::aheadSlice() {
         partMs = t;
         // A part of the rehearsal fills a slice of its own.
     } while (left && partMs - startMs < mAhead.sliceMs() && mAheadPhase != mAheadHold && mAheadPhase != kAheadRehearse
-             && aheadSmall() == small);
+             && aheadSmall() == small && aheadLeft());
     // The GPU's share of it (uploads, mipmaps, the glyphs' blits) done before the next slice, so it never
     // queues up in front of the game's frames or of the raise's first one.
     glFinish();
@@ -2358,7 +2358,7 @@ bool NanoMenu::aheadSlice() {
     mAheadCpuMs += partMs - startMs;
     mAheadGpuMs += endMs - partMs;
     mAhead.ran(startMs, endMs, /*extra=*/mAheadPhase >= kAheadText);
-    return left;
+    return left;   // of the whole menu, also where the rest waits for the menu to open
 }
 
 // One pass of the parked loop: a slice of the build when one is due, or the built set given back when
@@ -2387,16 +2387,16 @@ void NanoMenu::overlayAheadTick() {
     }
     const bool small = aheadSmall();
     const auto due = mAhead.next(uptimeMillis(), app == nanoseam::overlaylayer::AppBehind::Up,
-                                 mAheadPhase >= 0, overlayRaiseRamMb, small);
+                                 aheadLeft(), overlayRaiseRamMb, small, aheadEarly());
     if (due == overlayraise::Ahead::Do::Nothing) {
-        // All built, and the size or the turn has changed behind the app (it set another video mode, a monitor
+        // All built that is built here, and the size or the turn has changed behind the app (it set another video mode, a monitor
         // came): the picture once more. Looked at with the free RAM's rhythm.
         const int64_t now = uptimeMillis();
-        if (mAheadPhase >= 0 || now < mLookCheckMs) return;
+        if (aheadLeft() || now < mLookCheckMs) return;
         mLookCheckMs = now + overlayraise::Ahead::kRamCheckKeptMs;
         if (app == nanoseam::overlaylayer::AppBehind::Up && overlayMayRehearse() &&
             overlayraise::rehearseAgain(mPs3MenuBuilt, true, mLookSeen, overlayLook())) {
-            mAheadThen = -1;
+            mAheadThen = mAheadPhase;
             mAheadPhase = kAheadRehearse;
             mAheadAt = mAheadParts = 0;
             mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
@@ -2437,13 +2437,39 @@ void NanoMenu::overlayAheadTick() {
     if (small && !aheadSmall())
         ALOGI("overlay: the menu's small set built behind the app: %d parts in %lld ms, RAM free %ld MB before, "
               "%ld MB now", mAheadParts, (long long)(uptimeMillis() - mAheadStartMs), mAheadFreeMb, overlayFreeRamMb());
-    if (!left && mSmallSet) property_set("sys.gammaos.nano.raise_rest", "built");
-    if (!left)
-        ALOGI("overlay: menu built behind the app: %d parts in %lld ms (work %lld ms, longest part %lld ms, "
-              "waits for the GPU %lld ms), RAM free %ld MB before, %ld MB now",
-              mAheadParts, (long long)(uptimeMillis() - mAheadStartMs), (long long)mAheadCpuMs, (long long)mAheadLongestMs,
-              (long long)mAheadGpuMs, mAheadFreeMb, overlayFreeRamMb());
+    if (!left) aheadLogBuilt("behind the app");
     if (!left) overlayMemoryNote("with the menu built behind the app");
+}
+
+void NanoMenu::aheadLogBuilt(const char* where) const {
+    if (mSmallSet) property_set("sys.gammaos.nano.raise_rest", "built");
+    ALOGI("overlay: menu built %s: %d parts in %lld ms (work %lld ms, longest part %lld ms, "
+          "waits for the GPU %lld ms), RAM free %ld MB before, %ld MB now",
+          where, mAheadParts, (long long)(uptimeMillis() - mAheadStartMs), (long long)mAheadCpuMs,
+          (long long)mAheadLongestMs, (long long)mAheadGpuMs, mAheadFreeMb, overlayFreeRamMb());
+}
+
+// The open menu's own loop: the text of its submenus (CU-QUICK-RAISE-8). Behind the running game it took a
+// fifth of the GPU for ten seconds and more; here the game is paused or covered. Only once the raise is over
+// (its picture, its lists, the icons, which a worker makes) and nothing moves; the next press comes first. A
+// submenu opened before it is done draws its text as it comes.
+void NanoMenu::overlayRestTick() {
+    if (!mOverlayMode || !mOverlayShown || mOverlayGpuParked || mAheadPhase < kAheadIcons || !mPs3MenuBuilt) return;
+    if (!mRaiseNotes.over || mOverlayEnterStart >= 0.0f || mLateLists.pending() || mIconLater.any()) return;
+    if (!mRestOpen) {
+        mRestOpen = true;
+        mAhead = overlayraise::Ahead(overlayraise::Ahead::kHomePace);   // the next park sets the game's again
+        mAhead.opened();
+        if (mAheadPhase == kAheadIcons) mAheadPhase = kAheadText;
+        mAheadAt = mAheadParts = 0;
+        mAheadCpuMs = mAheadGpuMs = mAheadLongestMs = 0;
+    }
+    const int64_t now = uptimeMillis();
+    const bool still = now >= std::max<int64_t>(mLastInputMs, mLastPointerMs) + overlayraise::kHomeStillMs
+        && mNavHeldDir == NavDir::None && !mTouchDown && !mTouch.flinging() && !mTouch.tracking()
+        && !mOverlayLaunchPending && !mOskOverApp && !mPromptUp && !ndsInModal() && !ndsPlayerActive();
+    if (mAhead.next(now, still, /*left=*/true, overlayRaiseRamMb) != overlayraise::Ahead::Do::Part) return;
+    if (!aheadSlice()) aheadLogBuilt("while it was open");
 }
 
 // --- what the menu draws from, in RAM ---------------------------------------------------------------
@@ -2486,7 +2512,7 @@ void NanoMenu::overlayMemoryTick(bool up) {
             break;
     }
     // Once the build rests, so that its text and icons, which no first picture needs, are paged out with the rest.
-    const bool ready = up && mPs3MenuBuilt && !mLookSeen.empty() && !mAhead.busy(mAheadPhase >= 0, aheadSmall());
+    const bool ready = up && mPs3MenuBuilt && !mLookSeen.empty() && !mAhead.busy(aheadLeft(), aheadSmall());
     switch (mKeepSteps.next(ready)) {
         case Do::Nothing: break;
         case Do::Prepare:
@@ -2567,7 +2593,7 @@ void NanoMenu::overlayPressWatch() {
 
 int64_t NanoMenu::overlayAheadWaitMs(int64_t idleMs) const {
     if (!mOverlayGpuParked || !mOverlayGpuKept) return idleMs;
-    return mAhead.waitMs(uptimeMillis(), mAheadPhase >= 0, idleMs, aheadSmall());
+    return mAhead.waitMs(uptimeMillis(), aheadLeft(), idleMs, aheadSmall(), aheadEarly());
 }
 
 // --- the same at an ES-DE home ---------------------------------------------------------------------
@@ -2779,7 +2805,9 @@ void NanoMenu::overlayGpuPark() {
     // at again while the app runs. The RG ARC-D (2 GB) rebuilt everything at every raise: 2.25 s.
     // With the small set on (persist.gammaos.nano.raise.small_set; Android too, under 3 GB as well) a park
     // with little RAM free gives back all but that set, and the rest is built again when there is room.
-    mAhead.parked();
+    mAhead = overlayraise::Ahead();   // the game's pace, and everything asked anew
+    mRestOpen = false;
+    mRestBehind = property_get_bool("persist.gammaos.nano.raise.rest_behind", false);
     mIconLater.letGo();
     const bool ahead = nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::NotAsked;
     mSmallSet = ahead && overlaySmallSetOn();

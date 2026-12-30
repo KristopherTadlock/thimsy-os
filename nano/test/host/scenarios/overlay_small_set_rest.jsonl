@@ -1,6 +1,6 @@
-# CU-QUICK-RAISE-4: with room the rest follows the small set; when the RAM runs short it alone is given back, and the menu
+# CU-QUICK-RAISE-4, with CU-QUICK-RAISE-8 switched back (rest_behind 1): with room the rest follows the small set; when the RAM runs short it alone is given back, and the menu
 # still opens. Applications, whose icons went, open too: they come as they are drawn.
-{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_app_up": "1", "sys.gammaos.nano.raise_ram": "900"}, "shell": {"unexpected": "allow"}}}
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "sys.thimsy.host.overlay_app_up": "1", "sys.gammaos.nano.raise_ram": "900", "persist.gammaos.nano.raise.rest_behind": "1"}, "shell": {"unexpected": "allow"}}}
 {"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
 {"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready", "value": "drawn"}}, "within_ms": 120000}
 {"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_rest", "value": "built"}, "none": {"ev": "overlay", "op": "show", "applied": true}}, "within_ms": 240000}
