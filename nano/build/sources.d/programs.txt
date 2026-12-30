@@ -1,0 +1,8 @@
+# PROGRAMS (CU-PROGRAMS, linux/docs/programs.md 7): what is on the games drive (platform/linux/Programs.h, which
+# the Linux Emulators and Launcher ask) and Settings > Programs' seam (platform/seams/Programs.h). The firmware's
+# twin is compiled by Android.bp's glob.
+[linux]
+platform/linux/Programs.cpp
+platform/linux/ProgramsMenu.cpp
+[host]
+platform/host/Programs.cpp

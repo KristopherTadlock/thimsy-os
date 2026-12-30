@@ -470,6 +470,7 @@ SENTENCES_NOT_SHOWN = (
     ('platform/linux/MonitorModes.cpp', 'Error: '),    # a command's answers
     ('NanoMonitorHolder.cpp', 'Error: '),
     ('platform/linux/actions/Network.cpp', 'Mozilla/5.0'),
+    ('platform/linux/PackInsFiles.cpp', 'Beneath a Steel Sky ('),     # ScummVM's own name for the game
     ('platform/linux/Updater.cpp', 'Online updates are off.'),        # not reached while they are off
     ('platform/linux/display/SecondScreen.cpp', 'GETRESOURCES'),
     ('NanoMenuDrm.cpp', 'Nano shows on the output alone'),

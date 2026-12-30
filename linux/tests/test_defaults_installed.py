@@ -206,10 +206,10 @@ class RootCheckTest(unittest.TestCase):
         p.write_bytes(b"program\n")
         p.chmod(0o755)
 
-    def check(self):
+    def check(self, *args):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):
-            rc = emulators_check.main(["emulators_check.py", str(self.root)])
+            rc = emulators_check.main(["emulators_check.py", str(self.root), *args])
         return rc, [line.replace("emulators_check: ", "", 1) for line in out.getvalue().splitlines()]
 
     def test_the_shipped_set_is_complete(self):
@@ -235,6 +235,28 @@ class RootCheckTest(unittest.TestCase):
         (self.root / "usr/lib/libretro/swanstation_libretro.so").unlink()
         self.assertEqual(self.check(), (1, [
             "missing: /usr/lib/libretro/swanstation_libretro.so (swanstation.json's core)"]))
+
+    def test_programs_on_the_games_drive(self):
+        """linux/docs/programs.md 3.2: a program or core is in the system or in one entry of the list."""
+        away = ["/usr/bin/ppsspp", "/usr/bin/flycast", "/usr/lib/libretro/fceumm_libretro.so",
+                "/usr/lib/libretro/swanstation_libretro.so"]
+        for path in away:
+            (self.root / path.lstrip("/")).unlink()
+        listed = Path(self.tmp.name) / "programs.json"
+
+        def with_list(*provides):
+            listed.write_text(json.dumps({"format": 1, "programs": [
+                {"id": "p%d" % i, "provides": list(p)} for i, p in enumerate(provides)]}), encoding="utf-8")
+            return self.check("--programs", str(listed))
+
+        self.assertEqual(with_list(away[:1], away[1:], []), (0, ["every definition's emulator is there"]))
+        self.assertEqual(with_list(away[1:]), (1, ["missing: /usr/bin/ppsspp (ppsspp.json's program)"]))
+        self.assertEqual(with_list(away[:3]), (1, [
+            "missing: /usr/lib/libretro/swanstation_libretro.so (swanstation.json's core)"]))
+        self.assertEqual(with_list(away, away[:1]), (1, ["missing: /usr/bin/ppsspp (in 2 programs of the list)"]))
+        self.put("/usr/bin/flycast")
+        self.assertEqual(with_list(away), (1, ["missing: /usr/bin/flycast (in the list and in the root)"]))
+        self.assertEqual(self.check("--other", str(listed))[0], 2)
 
     def test_a_root_without_definitions(self):
         shutil.rmtree(self.defs)

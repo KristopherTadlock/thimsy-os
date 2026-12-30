@@ -117,6 +117,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 
 - `NanoMenuFileExplorer.cpp`, `NanoFileExplorerRules.h` — the File Explorer, and its rules for what is never deleted and where a paste goes (host-tested).
 - `NanoMenuSetupWizard.cpp` — first-boot wizard.
+- `NanoMenuPrograms.cpp` — Settings > Programs: the programs that are files on the games drive, to remove or get back (Linux only; `platform/seams/Programs.h`).
+- `NanoScanRules.h` — the folders of a drive that no scan for games, pictures, music or videos enters (host-tested).
 
 ## Strings + i18n
 

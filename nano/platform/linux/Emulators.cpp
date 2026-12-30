@@ -42,6 +42,7 @@
 #include "NanoEmuDefs.h"
 #include "NanoJson.h"
 #include "NanoPlatform.h"
+#include "Programs.h"
 
 namespace nanolinux {
 
@@ -171,9 +172,7 @@ class LinuxEmulators : public nanoplat::Emulators {
         if (coreSo.empty()) return true;
         const std::string name = launcher::coreName(coreSo);
         if (name.empty()) return false;
-        struct stat st;
-        const std::string path = options_.coreDir + "/" + name + "_libretro.so";
-        if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) return false;
+        if (!programs::coreThere(options_.coreDir + "/" + name + "_libretro.so")) return false;
         // OA-22: a core whose definition does not show this device is not there (CU-CORES-5).
         return !coreHiddenOn(defs(), coreSo, facts_);
     }
@@ -193,9 +192,11 @@ class LinuxEmulators : public nanoplat::Emulators {
 
     std::vector<nanoplat::SystemEmulator> imageDefaults() override {
         std::lock_guard<std::mutex> lock(defaultsMu_);
-        if (!defaultsRead_) {
+        const unsigned look = programs::installs();
+        if (!defaultsRead_ || look != defaultsLook_) {   // again after a program was removed or came back
             defaults_ = imageDefaultsFor(defs(), facts_, root_);
             defaultsRead_ = true;
+            defaultsLook_ = look;
             if (defaults_.empty())
                 ALOGE("no image emulator definition names a default emulator: Nano falls back to its built-in defaults");
             else
@@ -237,7 +238,8 @@ class LinuxEmulators : public nanoplat::Emulators {
     emudefs::LoadResult own_;   // the options' own definitions (tests), else the process's
     std::string root_;
     std::mutex defaultsMu_;
-    bool defaultsRead_ = false;   // imageDefaults reads the definitions' files once
+    bool defaultsRead_ = false;   // imageDefaults reads the definitions' files once for each look at the programs
+    unsigned defaultsLook_ = 0;
     std::vector<nanoplat::SystemEmulator> defaults_;
 };
 
@@ -321,11 +323,9 @@ std::vector<nanoplat::SystemEmulator> imageDefaultsFor(const std::vector<emudefs
                 p.emulator.coreSo = d.core + "_libretro_android.so";
                 if (coreHiddenOn(defs, p.emulator.coreSo, facts)) continue;
                 if (def.coreDir.empty()) continue;   // no core folder: nowhere the core could be
-                struct stat st;
-                const std::string so = root + def.coreDir + "/" + d.core + "_libretro.so";
-                if (stat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) continue;
+                if (!programs::coreThere(def.coreDir + "/" + d.core + "_libretro.so", root)) continue;
             } else {
-                if (!emudefs::installed(def, root)) continue;
+                if (!programs::installed(def, root)) continue;
                 p.emulator.package = def.packages.empty() ? "emu:" + def.id : def.packages[0];
             }
             auto it = picks.find(d.system);
@@ -415,9 +415,7 @@ std::vector<nanoplat::CoreOptions> coreOptionsFor(const std::vector<emudefs::Def
         if (options.empty()) continue;
         for (const emudefs::LinuxLaunch& launch : def.launch) {
             if (!goodCore(launch.core)) continue;
-            struct stat st;
-            const std::string so = root + def.coreDir + "/" + launch.core + "_libretro.so";
-            if (stat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;   // not on this image
+            if (!programs::coreThere(def.coreDir + "/" + launch.core + "_libretro.so", root)) continue;   // not here
             auto at = byCore.find(launch.core);
             if (at == byCore.end()) {
                 std::string info, library;
@@ -464,7 +462,7 @@ std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<emudefs::
     for (const emudefs::Definition& def : defs) {
         if (def.kind == emudefs::Kind::RetroArch && def.origin == emudefs::Origin::Image && &def != retroarch)
             continue;   // one core's: its games run as RetroArch's definition
-        if (!emudefs::installed(def, root) || !emudefs::visibleOn(def, facts)) continue;
+        if (!programs::installed(def, root) || !emudefs::visibleOn(def, facts)) continue;
         out.push_back({def.id, def.name.empty() ? def.id : def.name});
         if (def.kind == emudefs::Kind::Port) ports.insert(def.id);
     }
@@ -483,7 +481,7 @@ std::vector<nanoplat::PadActionApp> padActionAppsFor(const std::vector<emudefs::
 
 namespace {
 bool runnableHere(const emudefs::Definition& def, const emudefs::DeviceFacts& facts, const std::string& root) {
-    return emudefs::installed(def, root) && emudefs::visibleOn(def, facts);
+    return programs::installed(def, root) && emudefs::visibleOn(def, facts);
 }
 
 // A standalone listed in Applications (parity item 19, Q6): it has a launch entry "app" that starts
@@ -668,7 +666,7 @@ emudefs::DeviceFacts deviceFacts() {
 const emudefs::Definition* runnableDefinition(const std::vector<emudefs::Definition>& defs, const std::string& package,
                                               const emudefs::DeviceFacts& facts, const std::string& root) {
     const emudefs::Definition* d = emudefs::byPackage(defs, package);
-    if (!d || !emudefs::installed(*d, root) || !emudefs::visibleOn(*d, facts)) return nullptr;
+    if (!d || !programs::installed(*d, root) || !emudefs::visibleOn(*d, facts)) return nullptr;
     return d;
 }
 

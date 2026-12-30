@@ -333,6 +333,7 @@ static const Ps3DataItem kNetworkSettingsCh[] = {
 static const Ps3DataItem kDevOptionsCh[] = {
   {"USB Debugging",22,"Enable debug mode when a USB device is connected.","Off",1,nullptr,0},
   {"Wireless Debugging",22,"Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.","Off",1,nullptr,0},
+  {"Debugging Password",22,"Set the password for logging in over SSH as root. The old password is not needed.","Not Set",1,nullptr,0},   // Linux only (Cap::DebugPassword)
   {"Stay Awake While Charging",22,"The screen will never sleep while charging.","Off",1,nullptr,0},
   {"Show Touches",22,"Show visual feedback for taps on the screen.","Off",1,nullptr,0},
   {"Pointer Location",22,"Show the pointer position and touch data on screen.","Off",1,nullptr,0},
@@ -495,6 +496,7 @@ static const Ps3DataItem kGammaEqCh[] = {
 static const Ps3DataItem kSettingsItems[] = {
   {"User Guide",22,"How the launcher works: themes, accent colour, hiding game systems, box art scraping, multi-disc games and where saves go.",nullptr,1,nullptr,0},
   {"System Update",8,"Update the Thimsy system software.",nullptr,1,nullptr,0},
+  {"Programs",84,"The emulators and other programs on the games drive. Remove those you do not use to make room for games, and get them back from the update file.",nullptr,1,nullptr,0},
   {"Game Settings",5,"Adjusts settings for games.",nullptr,0,PS3CH(kGameSettingsCh)},
   // Boxart Scraper moved under Game Settings (kGameSettingsCh); the top-level entry is retired.
 #if !NANO_XMB_HIDE_LEGACY

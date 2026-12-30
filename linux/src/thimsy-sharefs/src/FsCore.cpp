@@ -40,9 +40,7 @@ namespace {
 constexpr uint64_t kUnknownSpace = 1ULL << 40;
 // A file opened for writing is filled from the server in pieces of this size.
 constexpr size_t kDownloadChunk = 1024 * 1024;
-// What the spool leaves free on the data partition, where settings and saves are (as Nano's
-// scraper does), and how far it may grow between two looks at that.
-constexpr uint64_t kSpoolKeepFree = 128ull << 20;
+// How far the spool may grow between two looks at the room there is.
 constexpr uint64_t kSpoolStep = 16ull << 20;
 // The pauses between the tries of a last send that finds no server: Wi-Fi that comes back. Short,
 // as every other request of the share waits meanwhile; a server that is off takes its own time to
@@ -266,16 +264,18 @@ int FsCore::spoolRoom(int fd, uint64_t end, uint64_t* roomTo) const {
     if (fstat(fd, &st) != 0) return -errno;
     const uint64_t have = static_cast<uint64_t>(st.st_size);
     if (end <= have) return 0;
-    uint64_t avail = 0;
+    uint64_t avail = 0, keep = 0;
     if (o_.spoolFree) {
-        avail = o_.spoolFree();
+        avail = o_.spoolFree(&keep);
+        keep = spoolKeeps(keep);
     } else {
         struct statvfs v;
         if (fstatvfs(fd, &v) != 0) return 0;   // not known: the write itself says when it is full
         avail = static_cast<uint64_t>(v.f_bavail) * v.f_frsize;
+        keep = spoolKeeps(static_cast<uint64_t>(v.f_blocks) * v.f_frsize);
     }
-    if (avail < kSpoolKeepFree || end - have > avail - kSpoolKeepFree) return -ENOSPC;
-    *roomTo = std::max(end, have + std::min(avail - kSpoolKeepFree, kSpoolStep));
+    if (avail < keep || end - have > avail - keep) return -ENOSPC;
+    *roomTo = std::max(end, have + std::min(avail - keep, kSpoolStep));
     return 0;
 }
 

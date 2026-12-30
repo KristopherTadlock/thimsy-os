@@ -89,6 +89,7 @@ TEST(ButtonMapPaths, PlacesBesideTheLaunchConfig) {
     EXPECT_EQ("/storage/.config/seedlessds", p.seedlessData);   // parity-17: SeedlessDS's definition's config.home
     EXPECT_TRUE(p.seedlessBoundTriggerIsNoShoulder);            // CU-SEEDLESS-LINUX-4
     EXPECT_EQ("/storage/.local/share/joey64/files", p.joey64Files);   // joey64.json's JOEY64_HOME + /files
+    EXPECT_EQ("/storage/.local/share/hakux/files", p.hakuxFiles);     // hakux.json's HAKUX_HOME + /files
     EXPECT_EQ("ports", p.portsSystem);
 }
 
@@ -156,6 +157,7 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     def("yabasanshiro2")->configHome = "/home/games/yaba";
     def("seedlessds")->configHome = "/home/games/seedless/";   // a slash at its end is not doubled
     def("joey64")->configHome = "/home/games/joey64/";
+    def("hakux")->configHome = "/home/games/hakux";
     const android::bmap::ReaderPaths p = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro", defs);
     EXPECT_EQ("/home/games/flycast", p.flycastHome);
     EXPECT_EQ("/etc/flycast/mappings", p.flycastSystemMappings);
@@ -166,6 +168,7 @@ TEST(ButtonMapPaths, StandalonePlacesFromTheDefinitions) {
     EXPECT_EQ("/home/games/yaba/keymap_v2.json", p.yabasanshiro2Keymap);
     EXPECT_EQ("/home/games/seedless", p.seedlessData);
     EXPECT_EQ("/home/games/joey64/files", p.joey64Files);
+    EXPECT_EQ("/home/games/hakux/files", p.hakuxFiles);
     const android::bmap::ReaderPaths q = bm::pathsFor(ra, bm::defaultPadCodes(), "/usr/lib/libretro");
     EXPECT_EQ("/storage/.config/flycast", q.flycastHome);
     EXPECT_EQ("/etc/flycast/mappings", q.flycastSystemMappings);

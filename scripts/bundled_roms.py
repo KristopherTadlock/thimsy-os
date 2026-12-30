@@ -56,6 +56,9 @@ NANO_SCRAPE = "data/system/nano_scrape"
 # Where Nano finds the files at run time (it scans /data/media/0 first).
 DEVICE_ROMS = "/data/media/0/ROMs/"
 DEVICE_ESDE = "/data/media/0/ES-DE/"
+# Played by the ScummVM app, a ScummVM game is listed under Nano's own file for it (nano/NanoScummvmList.h
+# mirrorDir), named after its title.
+SCUMMVM_LIST = "/data/system/nano_scummvm/org.scummvm.scummvm/scummvm/"
 MEDIA_DIRS = {"cover": "covers", "screenshot": "screenshots", "titlescreen": "titlescreens", "marquee": "marquees"}
 MEDIA_FIELDS = ("title", "developer", "publisher", "released", "genre", "players", "desc")
 PACK_FILES = re.compile(r"(^|/)(systeminfo\.txt|systems\.txt|\.nomedia)$")
@@ -267,6 +270,8 @@ def media_files(media, cache, art_dir, nano, esde=ESDE, device_roms=DEVICE_ROMS,
             if info.get(key):
                 entry[field] = info[key]
         index.append(entry)
+        if system == "scummvm":
+            index.append({**entry, "rom": f"{SCUMMVM_LIST}{info.get('title') or names[0]}.scummvm"})
     for system, games in lists.items():
         lines = ['<?xml version="1.0"?>', "<gameList>"]
         for rel, info in sorted(games):

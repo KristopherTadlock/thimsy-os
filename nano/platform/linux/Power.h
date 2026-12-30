@@ -52,7 +52,8 @@
 //   PhoneWindowManager's 0.5 s long press (parity plan item 5); each new count is reported once,
 //   and the first call only records the count it finds, so a hold from before this Nano started
 //   opens nothing. shutdownStarted: the session's sys.thimsy.shutdown_started is "1" (its 7 s
-//   hold, before it closes the game), so the overlay can let the game go to save. Both are asked
+//   hold, before it closes the game), so the overlay can let the game go to save. shutdownRestarts:
+//   its sys.thimsy.shutdown_restart is "1", for the notice's words. The first two are asked
 //   every menu frame and read their key only when its serial moves (SessionKeyWatch.h, shared with
 //   the host's fake).
 // - fileTransferActive: Nano's sys.gammaos.nano.mtp_active is "1" (kTransferActiveKey: files

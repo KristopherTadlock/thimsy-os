@@ -217,8 +217,10 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(rule["file"],
                          home + android["file"][len("/data/data/com.joeysretro.joey64"):])
         self.assertEqual(rule["mkdir"], 3)
-        self.assertEqual({k: v for k, v in rule.items() if k not in ("file", "mkdir")},
-                         {k: v for k, v in android.items() if k not in ("file", "mkdir")})
+        # Linux adds the renderer: GLideN64 until parallel-RDP is fast enough (CU-JOEY64-LINUX-DEFAULT-GL).
+        self.assertEqual(rule["values"], {**android["values"], "renderer": "gliden64"})
+        self.assertEqual({k: v for k, v in rule.items() if k not in ("file", "mkdir", "values")},
+                         {k: v for k, v in android.items() if k not in ("file", "mkdir", "values")})
 
     def test_scummvm_quick_slot_9_reaches_linux(self):
         # m64hk53's ScummVM half: Alt+9 saves, Ctrl+9 loads (quick slot 9), with the note.
@@ -427,7 +429,7 @@ class ShippedProfiles(unittest.TestCase):
         for f in OVERLAY.glob("*.json"):
             for key in hp.MENU_REASONS:
                 reasons[key].update(json.loads(f.read_text(encoding="utf-8")).get(key, {}))
-        self.assertEqual(rows, {"ppsspp", "flycast", "scummvm", "joey64", "seedlessds"})
+        self.assertEqual(rows, {"ppsspp", "flycast", "scummvm", "joey64", "seedlessds", "hakux"})
         self.assertEqual(set(reasons["no_menu"]), {"mupen64plus", "yabasanshiro2", "portmaster", "portmaster-gui", "cog"})
         self.assertEqual(set(reasons["menu_elsewhere"]), {"retroarch", "bsnes", "doublecherrygb", "gpsp",
                                                           "mednafen-psx-hw", "mednafen-saturn", "swanstation"})
@@ -465,12 +467,13 @@ class ShippedProfiles(unittest.TestCase):
     def test_the_menu_actions_are_the_emulators_own(self):
         """The key that opens each program's menu, from its pinned source: PPSSPP's
         Escape (VIRTKEY_PAUSE), Flycast's Tab (EMU_BTN_MENU), ScummVM's Ctrl+F5 (the global menu), Joey64's
-        PauseMenu (Android's Back, mods/joey64/seed.sh) and SeedlessDS's Escape."""
+        PauseMenu (Android's Back, mods/joey64/seed.sh), SeedlessDS's Escape and hakuX's."""
         key = lambda k, *mods: dict({"driver": "key", "key": k}, **({"mods": list(mods)} if mods else {}))
         # Flycast's Select opens and closes its menu by itself: L1 + R1 + Start + Select sends the key only where
         # Select stayed from it.
         want = {"ppsspp": key("ESCAPE"), "flycast": dict(key("TAB"), own_button="BUTTON_SELECT"), "scummvm": key("F5", "CTRL"),
-                "joey64": key("BACK"), "seedlessds": key("ESCAPE")}
+                "joey64": key("BACK"), "seedlessds": key("ESCAPE"),
+                "hakux": key("ESCAPE")}   # native/app/linux_keys.h
         self.assertEqual({p["id"]: p["actions"]["menu"] for p in self.profiles.values() if p.get("menu_row")}, want)
         # Each key is one thimsy-padd can press (a name it does not know makes the action do nothing).
         router = (LINUX / "src/thimsy-padd/src/core/HotkeyRouter.cpp").read_text(encoding="utf-8")
@@ -851,6 +854,16 @@ class Standalones(unittest.TestCase):
         # Linux names its pause menu alone (CU-ARCD-PAD-MENUS-2).
         self.assertEqual(sorted(json.loads((OVERLAY / "joey64.json").read_text(encoding="utf-8"))["actions"]), ["menu"])
         self.assertNotIn("Setup", p["note"])   # Linux's first start seeds the keys, not Android's setup
+
+
+    def test_hakux_menu_row_opens_its_own_menu(self):
+        # CU-HAKUX-LINUX-3: hakuX has no state keys; its menu opens with Escape, which hakux-game reads.
+        p = self.profiles["hakux.json"]
+        self.assertEqual(p["definitions"], ["hakux"])
+        self.assertIs(p["menu_row"], True)
+        self.assertEqual(p["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
+        self.assertEqual(p["actions"]["save_state"], {"driver": "none"})
+        self.assertEqual(p["actions"]["quit"], {"driver": "exit"})
 
 
 class Packaging(unittest.TestCase):

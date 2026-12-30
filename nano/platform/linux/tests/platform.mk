@@ -124,6 +124,9 @@ $(foreach t,$(PLAT_TESTS),$(if $(filter Launcher.cpp,$(PLAT_SRCS_$(t))),\
     $(eval PLAT_LDLIBS_$(t) := -lz)))
 # ... and puts the emulators' saves on the card with CardFiles.cpp (CU-CARD-FILES): the same way.
 $(foreach t,$(PLAT_TESTS),$(if $(filter Launcher.cpp,$(PLAT_SRCS_$(t))),$(eval PLAT_SRCS_$(t) += CardFiles.cpp)))
+# ... and Emulators.cpp and Launcher.cpp ask Programs.cpp what is on the games drive (CU-PROGRAMS): the same way.
+$(foreach t,$(PLAT_TESTS),$(if $(filter Emulators.cpp Launcher.cpp,$(PLAT_SRCS_$(t))),\
+    $(eval PLAT_SRCS_$(t) += $(filter-out $(PLAT_SRCS_$(t)),Programs.cpp))))
 PLAT_TEST_BINS := $(PLAT_TESTS:%=$(PLAT_O)/test/%)
 # volumes_test reads thimsy-session's own volumes.json files from data/; emulators_test finds the repository from it.
 PLAT_TEST_DEFS := -DPLAT_TEST_DATA_DIR='"$(PLAT_TEST_DIR)/data"'

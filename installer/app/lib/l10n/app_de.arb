@@ -295,6 +295,8 @@
   "linuxStorageFailed": "Nicht kopiert (die Karte ist vielleicht voll oder defekt, oder die Datei war nicht lesbar):",
   "linuxListMore": "… und {count} weitere",
   "linuxAdoptedNote": "Eine vorhandene Thimsy-Spielebibliothek wurde dort gefunden, wo das Spiele-Laufwerk hinkommt. Sie wird behalten, nicht gelöscht, und der erste Start wird sie nicht formatieren oder mitgelieferte Spiele darauf kopieren.",
+  "linuxProgramsMissing": "Die Emulatoren sind noch nicht auf dieser Karte. Kopieren Sie die vollständige Thimsy-Update-Datei (ihr Name enthält „full“ und endet auf .update.tar) auf die Karte und wählen Sie dann auf dem Gerät Einstellungen > Programme > Alle zurückholen.",
+  "linuxRawImageNote": "Wird das Image mit einem anderen Programm geschrieben, werden die Spiele auf der Karte gelöscht. Nur dieses Installationsprogramm behält sie.",
   "linuxMinCard": "Dieses Gerät braucht eine Karte mit mindestens {size}.",
   "linuxPackinsHelp": "Leer lassen, um zu überspringen. Ein Ordner in Form des Baums der mitgelieferten Spiele (ROMs/ und ES-DE/); der erste Start des Geräts kopiert auch seine eigenen mitgelieferten Spiele, sodass dies sie duplizieren kann.",
   "linuxStoragePreviewReport": "Würde Ordner erstellen: {folders} · würde kopieren: {copied} · bereits vorhanden: {kept} · Ihre geänderten Dateien behalten: {changed} · nicht platziert: {unplaced}",

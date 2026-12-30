@@ -109,19 +109,13 @@ class BootCmd(unittest.TestCase):
         # No "&": hush is not asked to parse one.
         self.assertNotIn("&", line.replace("&&", ""))
 
-    def test_a_charger_power_on_takes_no_try_of_an_update(self) -> None:
-        skip = self.index('"${thimsy_try}${thimsy_chg}" = "11"')
-        self.assertIn("setenv thimsy_try 3", self.lines[skip])
-        self.assertIn("setenv thimsy_slot next", self.lines[skip])
-        self.assertLess(self.index("${pmic_on_source} / 40"), skip)
-        self.assertLess(self.index('"${thimsy_try}${thimsy_tr}" = "10"'), skip)
-        self.assertLess(skip, self.index("setexpr thimsy_tr ${thimsy_tr} - 1"))
+    # That a charger power-on takes no try of an update: test_update_trial.py runs the script for it.
 
     def test_the_command_line_gets_the_reason(self) -> None:
         n = self.index("thimsy.boot_reason=charger")
         self.assertIn('test "${thimsy_chg}" = "1"', self.lines[n])
         self.assertIn('setenv bootargs "${bootargs} thimsy.boot_reason=charger"', self.lines[n])
-        self.assertGreater(n, self.index('setenv bootargs "${thimsy_args} root=PARTUUID=${thimsy_root}"'))
+        self.assertGreater(n, self.index('setenv bootargs "${thimsy_args} root=PARTUUID=${thimsy_root} '))
         self.assertEqual(self.lines[-1], "bootm ${thimsy_fit}")
 
     def test_the_uboot_fragment_lets_a_charger_power_on_through(self) -> None:

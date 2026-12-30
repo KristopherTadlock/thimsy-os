@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// The kernel's side of thimsy-swap (SwapSys.h). Device mapper and the keyring are asked directly: the
-// image has neither dmsetup nor keyctl, and the key must not pass through another program's arguments.
+// The kernel's side of thimsy-swap (SwapSys.h). The keyring is asked directly, as device mapper is
+// (io/DeviceMapper.h): the image has no keyctl, and the key must not pass through another program's arguments.
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <linux/dm-ioctl.h>
 #include <linux/fs.h>
 #include <linux/loop.h>
 #include <signal.h>
@@ -28,6 +27,7 @@
 #include <set>
 
 #include "core/SwapCover.h"
+#include "io/DeviceMapper.h"
 #include "swap/SwapSys.h"
 
 #ifndef LOOP_CONFIGURE   // Linux 5.8; a build host's headers may be older
@@ -41,9 +41,6 @@ struct loop_config {
 #endif
 #ifndef __NR_open_tree
 #define __NR_open_tree 428
-#endif
-#ifndef DM_SECURE_DATA_FLAG
-#define DM_SECURE_DATA_FLAG (1 << 15)
 #endif
 
 namespace thimsy {
@@ -81,7 +78,7 @@ class RealSwapSys : public SwapSys {
     ~RealSwapSys() override {
         dropKey();
         loopLetGo();
-        for (int fd : {file_, folder_, drive_, dm_}) {
+        for (int fd : {file_, folder_, drive_}) {
             if (fd >= 0) close(fd);
         }
     }
@@ -110,74 +107,14 @@ class RealSwapSys : public SwapSys {
 
     // ---- Device mapper ----
 
-    int dmCreate(const std::string& name) override {
-        std::vector<char> b = header(name);
-        return control(DM_DEV_CREATE, &b);
-    }
-
+    int dmCreate(const std::string& name) override { return dm_.create(name); }
     int dmLoad(const std::string& name, const std::vector<DmTarget>& table) override {
-        std::vector<char> b = header(name);
-        for (const DmTarget& t : table) {
-            struct dm_target_spec spec;
-            memset(&spec, 0, sizeof spec);
-            spec.sector_start = t.start;
-            spec.length = t.length;
-            strncpy(spec.target_type, t.type.c_str(), sizeof spec.target_type - 1);
-            const size_t params = (t.params.size() + 1 + 7) / 8 * 8;
-            spec.next = static_cast<__u32>(sizeof spec + params);
-            const char* raw = reinterpret_cast<const char*>(&spec);
-            b.insert(b.end(), raw, raw + sizeof spec);
-            b.insert(b.end(), t.params.begin(), t.params.end());
-            b.resize(b.size() + params - t.params.size(), 0);
-        }
-        head(&b)->target_count = static_cast<__u32>(table.size());
-        head(&b)->flags |= DM_SECURE_DATA_FLAG;
-        return control(DM_TABLE_LOAD, &b);
+        return dm_.load(name, table, /*readOnly=*/false, /*secret=*/true);
     }
-
-    int dmSwitch(const std::string& name) override {
-        std::vector<char> b = header(name);
-        head(&b)->flags |= DM_SKIP_LOCKFS_FLAG;   // no file system on it to be frozen
-        return control(DM_DEV_SUSPEND, &b);
-    }
-
-    int dmClear(const std::string& name) override {
-        std::vector<char> b = header(name);
-        return control(DM_TABLE_CLEAR, &b);
-    }
-
-    int dmRemove(const std::string& name) override {
-        std::vector<char> b = header(name);
-        return control(DM_DEV_REMOVE, &b);
-    }
-
-    int dmInfo(const std::string& name, DmInfo* info) override {
-        std::vector<char> b = header(name);
-        b.resize(16384, 0);
-        head(&b)->flags |= DM_STATUS_TABLE_FLAG;
-        const int e = control(DM_TABLE_STATUS, &b);
-        if (e != 0) return e;
-        const struct dm_ioctl* h = head(&b);
-        const dev_t dev = static_cast<dev_t>(h->dev);
-        info->major = major(dev);
-        info->minor = minor(dev);
-        info->loaded = (h->flags & DM_INACTIVE_PRESENT_FLAG) != 0;
-        info->table.clear();
-        size_t at = h->data_start;
-        for (__u32 i = 0; i < h->target_count && at + sizeof(struct dm_target_spec) < b.size(); ++i) {
-            struct dm_target_spec spec;
-            memcpy(&spec, b.data() + at, sizeof spec);
-            DmTarget t;
-            t.start = spec.sector_start;
-            t.length = spec.length;
-            t.type.assign(spec.target_type, strnlen(spec.target_type, sizeof spec.target_type));
-            const char* p = b.data() + at + sizeof spec;
-            t.params.assign(p, strnlen(p, b.size() - at - sizeof spec));
-            info->table.push_back(t);
-            at = h->data_start + spec.next;
-        }
-        return 0;
-    }
+    int dmSwitch(const std::string& name) override { return dm_.resume(name); }
+    int dmClear(const std::string& name) override { return dm_.clear(name); }
+    int dmRemove(const std::string& name) override { return dm_.remove(name); }
+    int dmInfo(const std::string& name, DmInfo* info) override { return dm_.table(name, info); }
 
     // ---- The key ----
 
@@ -463,24 +400,6 @@ class RealSwapSys : public SwapSys {
     bool stopped() override { return g_stopped != 0; }
 
  private:
-    static struct dm_ioctl* head(std::vector<char>* b) { return reinterpret_cast<struct dm_ioctl*>(b->data()); }
-
-    static std::vector<char> header(const std::string& name) {
-        std::vector<char> b(sizeof(struct dm_ioctl), 0);
-        struct dm_ioctl* h = head(&b);
-        h->version[0] = DM_VERSION_MAJOR;   // the oldest interface: nothing newer is needed
-        h->data_start = sizeof(struct dm_ioctl);
-        strncpy(h->name, name.c_str(), sizeof h->name - 1);
-        return b;
-    }
-
-    int control(unsigned long request, std::vector<char>* b) {
-        if (dm_ < 0) dm_ = open("/dev/mapper/control", O_RDWR | O_CLOEXEC);
-        if (dm_ < 0) return ENXIO;   // no device mapper, so no device either
-        head(b)->data_size = static_cast<__u32>(b->size());
-        return ioctl(dm_, request, b->data()) == 0 ? 0 : errno;
-    }
-
     int configure(int fd) {
         struct loop_config cfg;
         memset(&cfg, 0, sizeof cfg);
@@ -542,7 +461,7 @@ class RealSwapSys : public SwapSys {
         return found;
     }
 
-    int dm_ = -1;
+    session::DeviceMapper dm_;
     int drive_ = -1;
     int folder_ = -1;
     int file_ = -1;

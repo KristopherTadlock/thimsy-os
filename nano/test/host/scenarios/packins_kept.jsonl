@@ -1,0 +1,25 @@
+# CU-PACKINS-KEPT-1, -3: what the home does with a pack-in game a kept library never had (NanoMenu::packInsTick).
+# The host's PackIns seam has one, named by sys.thimsy.host.pack_in, and takes two seconds to bring it.
+# A computer begins to write to the card over MTP meanwhile (mtp_writing): the copying stops, and starts again
+# only when the computer is done. Then the library is scanned again, the game's text goes into the gamelist
+# and its cover into Nano's index, and only once both are written the seam hears that its row is listed.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.grab_input": "1", "persist.gammaos.nano.esde.dir": "/storage/1234-ABCD/ES-DE", "persist.gammaos.scraper.dir": "/storage/1234-ABCD/ES-DE/nano", "sys.thimsy.host.pack_in": "snes/Pack In.sfc"}, "volumes": [{"id": "1234-ABCD", "kind": "sd", "state": "mounted", "boot_disk": true}], "emulators": {"cores": ["snes9x_libretro_android.so"]}}}
+{"expect": {"event": {"ev": "pack_ins", "op": "bring"}}, "within_ms": 40000}
+{"set_prop": {"sys.gammaos.nano.mtp_writing": "1"}}
+{"expect": {"event": {"ev": "pack_ins", "op": "stopped"}}, "within_ms": 5000}
+{"press": "DPAD_DOWN", "note": "a frame after the stop, for expect_order"}
+{"expect_order": [{"ev": "pack_ins", "op": "stopped"}, {"ev": "present"}]}
+{"wait_ms": 4000}
+{"expect_no_event": {"ev": "pack_ins", "op": "bring"}, "note": "nothing starts while the computer writes"}
+{"set_prop": {"sys.gammaos.nano.mtp_writing": "0"}}
+{"expect_order": [{"ev": "pack_ins", "op": "bring"}, {"ev": "pack_ins", "op": "brought"}, {"ev": "pack_ins", "op": "listed"}], "within_ms": 40000}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/index.json", "contains": "/ES-DE/downloaded_media/snes/covers/Pack In.png"}}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/index.json", "contains": "The pack-in text"}}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/gamelists/snes/gamelist.xml", "contains": "<path>./Pack In.sfc</path>"}}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/gamelists/snes/gamelist.xml", "contains": "<name>The Pack-in Title</name>"}}
+{"press": "DPAD_DOWN", "note": "the Game column: Applications, Collections (since the press above), then the system the scan found"}
+{"wait_ms": 300}
+{"press": "A"}
+{"wait_ms": 500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Pack In.sfc"}, "within_ms": 10000}

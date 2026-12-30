@@ -496,6 +496,8 @@
   "linuxListMore": "…and {count} more",
   "@linuxListMore": {"placeholders": {"count": {"type": "String"}}},
   "linuxAdoptedNote": "An existing Thimsy games library was found where the games drive goes. It is kept, not erased, and the first boot will not format it or copy pack-in games onto it.",
+  "linuxProgramsMissing": "The emulators are not on this card yet. Copy the whole Thimsy update file (its name has “full” in it and ends in .update.tar) to the card, then choose Settings > Programs > Get All Back on the device.",
+  "linuxRawImageNote": "Writing the image with another program erases the games on the card. Only this installer keeps them.",
   "linuxMinCard": "This device needs a card of at least {size}.",
   "@linuxMinCard": {"placeholders": {"size": {"type": "String"}}},
   "linuxPackinsHelp": "Leave empty to skip. A folder shaped like the pack-in tree (ROMs/ and ES-DE/); the device's first boot also copies its own pack-ins, so this can duplicate them.",
