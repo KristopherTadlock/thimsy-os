@@ -295,6 +295,8 @@
   "linuxStorageFailed": "Kopyalanmadı (kart dolu veya arızalı olabilir ya da dosya okunamadı):",
   "linuxListMore": "…ve {count} tane daha",
   "linuxAdoptedNote": "Oyun sürücüsünün gideceği yerde mevcut bir Thimsy oyun kitaplığı bulundu. Korunur, silinmez ve ilk açılış onu biçimlendirmeyecek veya ona birlikte gelen oyunları kopyalamayacaktır.",
+  "linuxProgramsMissing": "Emülatörler henüz bu kartta değil. Tam Thimsy güncelleme dosyasını (adında “full” geçer ve .update.tar ile biter) karta kopyalayın, ardından cihazda Ayarlar > Programlar > Tümünü Geri Al seçeneğini seçin.",
+  "linuxRawImageNote": "Görüntüyü başka bir programla yazmak karttaki oyunları siler. Onları yalnızca bu yükleyici korur.",
   "linuxMinCard": "Bu cihaz en az {size} boyutunda bir karta ihtiyaç duyar.",
   "linuxPackinsHelp": "Atlamak için boş bırakın. Birlikte gelen oyun ağacı biçiminde bir klasör (ROMs/ ve ES-DE/); cihazın ilk açılışı kendi birlikte gelen oyunlarını da kopyalar, bu yüzden bu onları çoğaltabilir.",
   "linuxStoragePreviewReport": "Oluşturulacak klasörler: {folders} · kopyalanacak: {copied} · zaten orada: {kept} · korunan değiştirilmiş dosyalarınız: {changed} · yerleştirilemeyen: {unplaced}",

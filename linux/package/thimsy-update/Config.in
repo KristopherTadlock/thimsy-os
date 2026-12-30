@@ -5,10 +5,11 @@ config BR2_PACKAGE_THIMSY_UPDATE
 	depends on BR2_TOOLCHAIN_GCC_AT_LEAST_7 # C++17
 	select BR2_PACKAGE_LIBTHIMSY
 	help
-	  System Update from an update file on storage media: writes
-	  the card's spare uboot, boot and root halves, reads them
-	  back, and starts a trial boot that boot.cmd falls back from
-	  after three failed boots (linux/docs/update.md). Installs
+	  System Update from an update file on storage media: gets the
+	  new system ready on the games drive, and between two starts
+	  a small start system in the boot image writes it over the
+	  old one, which comes back after three failed boots
+	  (linux/docs/update.md). Installs
 	  the ota-update feature marker, which turns on Nano's System
 	  Update row (Cap::OtaUpdate). MIT.
 

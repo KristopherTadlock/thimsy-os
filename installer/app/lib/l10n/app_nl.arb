@@ -295,6 +295,8 @@
   "linuxStorageFailed": "Niet gekopieerd (de kaart is mogelijk vol of defect, of het bestand was niet leesbaar):",
   "linuxListMore": "…en nog {count}",
   "linuxAdoptedNote": "Er is een bestaande Thimsy-gamesbibliotheek gevonden waar de spelschijf komt. Deze wordt behouden, niet gewist, en de eerste keer opstarten zal deze niet formatteren of er meegeleverde games op kopiëren.",
+  "linuxProgramsMissing": "De emulators staan nog niet op deze kaart. Kopieer het volledige Thimsy-updatebestand (de naam bevat ‘full’ en eindigt op .update.tar) naar de kaart en kies dan Instellingen > Programma's > Alles terugzetten op het apparaat.",
+  "linuxRawImageNote": "Als je de image met een ander programma schrijft, worden de games op de kaart gewist. Alleen dit installatieprogramma behoudt ze.",
   "linuxMinCard": "Dit apparaat heeft een kaart van minstens {size} nodig.",
   "linuxPackinsHelp": "Laat leeg om over te slaan. Een map in de vorm van de boom met meegeleverde games (ROMs/ en ES-DE/); de eerste keer opstarten van het apparaat kopieert ook zijn eigen meegeleverde games, dus dit kan ze dupliceren.",
   "linuxStoragePreviewReport": "Zou mappen maken: {folders} · zou kopiëren: {copied} · al aanwezig: {kept} · uw gewijzigde bestanden behouden: {changed} · niet geplaatst: {unplaced}",

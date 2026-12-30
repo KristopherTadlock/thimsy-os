@@ -17,9 +17,12 @@ What it checks in an image:
     and ending before the first partition, with the "RKNS" header the RK3566
     boot ROM needs;
   - the Thimsy layout (E.6): entries 1 to 5 named uboot, boot, root, data,
-    info with their types, uboot to root tiled from LBA 16384 with a spare as
-    large as each region, data right behind root's spare and info right
-    behind data; on a card that has booted, games is entry 6;
+    info with their types, uboot and boot tiled from LBA 16384 with a spare as
+    large as each, then root, data and info right behind one another (there is
+    one system on a card, CU-ONE-COPY); on a card that has booted, games is
+    entry 6; with --card-layout, root has that layout's size;
+  - the update record (linux/docs/update.md): both copies there, whole and the
+    same, and in a written image the blank one;
   - info's size (DEVICE-CATALOG.md 6.1, 6.5): with --info-mib (the board's
     card.conf CARD_INFO_MIB), exactly that; without it, a size the rule
     allows: a multiple of 32 MiB up to 256 MiB (OA-61, OA-63), or QEMU's
@@ -44,10 +47,13 @@ What it checks in an image:
     rebuild is byte-identical); a card that has booted carries none of the
     image's name-based GUIDs any more (D60firstboot makes them random);
   - an updated card (linux/docs/update.md, thimsy-update): with --mode card,
-    uboot, boot and root may each name either half of their pair, and while a
-    trial waits entries 7 to 9 (uboot_next, boot_next, root_next) name the
-    other halves. A written image always names the first halves and has no
-    entries 7 to 9.
+    uboot and boot may each name either half of their pair, and while an update
+    waits entry 8 (boot_next) names boot's other half. A written image always
+    names the first halves and has no entry 8;
+  - a new card's bundle (linux/docs/programs.md 2), with --bundle: the image ends
+    IMAGE_TAIL_MIB after it, the guard is whole at the place where games will
+    start, the bundle lies behind the room for the copies and outside every entry,
+    and its header and content fit its id.
 
 Exit codes: 0 every check passed; 1 a check failed; 2 usage error or the input
 could not be read. --json prints the findings and the parsed table as JSON.
@@ -58,6 +64,7 @@ from __future__ import annotations
 
 import argparse
 import binascii
+import hashlib
 import json
 import os
 import re
@@ -125,18 +132,77 @@ LAYOUT_BASE_LBA = 16384      # the SPL finds uboot by name; FlipBase pins 16384
 IMAGE_TAIL_MIB = 1
 GAMES_GAP_MIB = 2
 assert (GAMES_GAP_MIB - IMAGE_TAIL_MIB) * MIB >= MIB
-TILED_REGIONS = ("uboot", "boot", "root")   # each followed by an equal spare
-# An updated card (linux/docs/update.md, thimsy-update's Updater.h): each region
-# names the half it boots from, the other half is spare, and while a trial waits
-# entries 7 to 9 name the new halves, with the active entries' types. Each is
-# optional (uboot_next only when U-Boot changed); none is a type vold mounts.
+TILED_REGIONS = ("uboot", "boot")   # each followed by an equal spare
+# The layouts of a card by name (its root's /usr/share/thimsy/card-layout, an update file's
+# "layout"): the family and root's size in MiB. "1" is the release's; "test1g" holds a system
+# that still has the programs in it, and no release is made with it (CU-ONE-COPY).
+CARD_LAYOUTS: Dict[str, Tuple[str, int]] = {
+    "rk3566-1": ("rk3566", 512),
+    "rk3566-test1g": ("rk3566", 1024),
+    "qemu-1": ("qemu-aarch64-virt", 512),
+    "qemu-test1g": ("qemu-aarch64-virt", 1024),
+}
+# The update record: 512 bytes that end at 8 MiB and, a second time, at 6 MiB (src/thimsy-update's
+# Record.h). The blank one says that no update is on its way; card_image.py writes it into an image.
+RECORD_OFFSETS = (8 * MIB - 512, 6 * MIB - 512)
+RECORD_MAGIC = b"THIMUPD2"
+# An updated card (linux/docs/update.md, thimsy-update's Card.h): each region
+# names the half it boots from, the other half is spare, and while an update waits
+# entry 8 names the new boot half, with boot's type. Entry 7 is kept free for a
+# later update of the loader. Neither is a type vold mounts.
 THIMSY_NEXT: List[Tuple[int, str, str, str]] = [
-    (7, "uboot_next", "uboot", GUID_LINUX_RESERVED),
     (8, "boot_next", "boot", GUID_LINUX_RESERVED),
-    (9, "root_next", "root", GUID_ROOT_ARM64),
 ]
 NEXT_NAMES = {name: (index, region, guid) for index, name, region, guid in THIMSY_NEXT}
-assert [r for _, _, r, _ in THIMSY_NEXT] == list(TILED_REGIONS)
+
+
+def make_record(body: bytes = b"") -> bytes:
+    """A record's sector: the magic, the body, and the CRC-32 twice, in U-Boot's byte order and ours."""
+    data = (RECORD_MAGIC + body).ljust(504, b"\0")
+    return data + struct.pack(">I", crc32(data)) + struct.pack("<I", crc32(data))
+
+
+def record_good(sector: bytes) -> bool:
+    """As thimsy-update and the boot script see it: the magic, and one good CRC word in either order."""
+    if len(sector) != 512 or sector[:8] != RECORD_MAGIC:
+        return False
+    want = crc32(sector[:504])
+    return any(w in (struct.pack(">I", want), struct.pack("<I", want)) for w in (sector[504:508], sector[508:512]))
+
+
+# A new card's bundle (linux/docs/programs.md 2): the programs and the free games, raw, behind the place where games
+# will be, and in games' first 64 KiB the guard, the text that says where. program_pack.py makes both.
+GUARD_SIZE = 64 << 10
+GUARD_MAGIC = b"THIMSYCARD1\n"
+GUARD_LINE = b"THIMSY NEW CARD\n"
+BUNDLE_MAGIC = b"THIMSYBUNDLE1\n"
+BUNDLE_KEYS = ("bundle.start", "bundle.size", "bundle.copy", "bundle.id")
+
+
+def guard_bytes(conf: Dict[str, Any]) -> bytes:
+    """Never zeros: a program that leaves out empty areas when it writes an image has to overwrite an old library too."""
+    text = GUARD_MAGIC + "".join("%s=%s\n" % (k, conf[k]) for k in ("bundle.start", "bundle.size", "bundle.id")).encode()
+    return text.ljust(512, b"\0") + GUARD_LINE * ((GUARD_SIZE - 512) // len(GUARD_LINE))
+
+
+def bundle_header(ident: str) -> bytes:
+    return (BUNDLE_MAGIC + b"id=%s\n" % ident.encode()).ljust(MIB, b"\0")
+
+
+def read_bundle_conf(path: str) -> Dict[str, Any]:
+    """bundle.conf: start in 512-byte sectors, size and copy in bytes, and the id. ValueError for anything else."""
+    conf: Dict[str, Any] = {}
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            key, eq, value = line.rstrip("\n").partition("=")
+            if not eq or key not in BUNDLE_KEYS or key in conf:
+                raise ValueError("%s: not a bundle's line: %r" % (path, line))
+            conf[key] = value if key == "bundle.id" else int(value)
+    if set(conf) != set(BUNDLE_KEYS) or not re.match(r"[0-9a-f]{64}\Z", conf["bundle.id"]):
+        raise ValueError("%s does not have all of %s" % (path, ", ".join(BUNDLE_KEYS)))
+    if conf["bundle.start"] * 512 % MIB or conf["bundle.size"] % MIB or conf["bundle.size"] <= MIB:
+        raise ValueError("%s: a bundle starts on a whole MiB and is a header of 1 MiB and whole MiB behind it" % path)
+    return conf
 
 
 def info_mib_allowed(mib: int) -> bool:
@@ -273,13 +339,13 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
                  last_usable: Optional[int] = None,
                  entries_end_lba: Optional[int] = None,
                  idbloader: Optional[Part] = None, sniffed: bool = True,
-                 info_mib: Optional[int] = None) -> None:
+                 info_mib: Optional[int] = None, card_layout: Optional[str] = None) -> None:
     """parts: the GPT entries in table order. idbloader: the raw region.
     sniffed: each vold-mounted entry's filesystem was read (an image), not
     unknown (a genimage.cfg). info_mib: the layout's info size in MiB (the
     board's CARD_INFO_MIB), else any size the rule allows."""
-    # An updated card's trial entries (7 to 9) lie in the regions' spare halves,
-    # out of disk order; check_next() checks them. Elsewhere they are ordinary
+    # An updated card's entry 8 lies in boot's spare half, out of disk order;
+    # check_next() checks it. Elsewhere they are ordinary
     # entries, so a written image that has them fails on its entry count.
     nexts: List[Part] = []
     if mode == "card" and thimsy:
@@ -351,10 +417,24 @@ def check_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
                  % (family, idbloader.name))
 
     if thimsy:
-        check_thimsy_layout(parts, ss, rep, mode=mode, info_mib=info_mib)
+        check_thimsy_layout(parts, ss, rep, mode=mode, info_mib=info_mib, card_layout=card_layout)
         if nexts:
             check_next(parts, nexts, ss, rep)
     check_vold(parts + nexts, rep, mode=mode, thimsy=thimsy, sniffed=sniffed)
+
+
+def check_records(copies: List[bytes], rep: Report, *, mode: str) -> None:
+    good = [record_good(c) for c in copies]
+    if mode == "image":
+        for at, c in zip(RECORD_OFFSETS, copies):
+            if c != make_record():
+                rep.error("the update record at byte %d is not the blank one: tools/card_image.py "
+                          "blank writes it after genimage (linux/docs/update.md)" % at)
+    elif not any(good):
+        rep.warn("neither copy of the update record is good: the next start of the system "
+                 "writes them (linux/docs/update.md)")
+    elif not all(good) or copies[0] != copies[1]:
+        rep.warn("the update record's two copies differ: the next start writes them again")
 
 
 def align_up(lba: int, ss: int) -> int:
@@ -363,14 +443,30 @@ def align_up(lba: int, ss: int) -> int:
 
 
 def check_tail(parts: List[Part], ss: int, rep: Report, *, mode: str,
-               image_sectors: Optional[int]) -> None:
-    """device-safety-2: the image's end, and in a card the games entry's start."""
+               image_sectors: Optional[int], bundle: Optional[Dict[str, Any]] = None) -> None:
+    """device-safety-2: the image's end, and in a card the games entry's start. With a bundle
+    the image ends behind that, and the bundle leaves the copies their room."""
     written = [p for p in parts if p.name in dict(THIMSY_LAYOUT)]
     if not written:
         return
     end = align_up(max(p.last_lba for p in written) + 1, ss)
     tail = IMAGE_TAIL_MIB * MIB // ss
     games_start = end + GAMES_GAP_MIB * MIB // ss
+    if bundle is not None:
+        start = bundle["bundle.start"] * 512 // ss
+        stop = start + bundle["bundle.size"] // ss
+        room = games_start + (GUARD_SIZE + bundle["bundle.copy"] + ss - 1) // ss
+        if start < room:
+            rep.error("the bundle starts at LBA %d; the copies of what is in it may reach LBA %d of "
+                      "the games drive made there (LBA %d)" % (start, room, games_start))
+        for p in parts:
+            if p.first_lba < stop and start <= p.last_lba:
+                rep.error("%s (LBA %d-%d) overlaps the bundle (LBA %d-%d)"
+                          % (p.label(), p.first_lba, p.last_lba, start, stop - 1))
+        if image_sectors is not None and image_sectors != stop + tail:
+            rep.error("the image is %d sectors; it must end %d MiB after its bundle, at %d sectors"
+                      % (image_sectors, IMAGE_TAIL_MIB, stop + tail))
+        return
     if mode == "image" and image_sectors is not None and image_sectors != end + tail:
         rep.error("the image is %d sectors; it must end %d MiB after its last entry, at "
                   "%d sectors, so its backup GPT ends 1 MiB before games (LBA %d) and a "
@@ -385,8 +481,32 @@ def check_tail(parts: List[Part], ss: int, rep: Report, *, mode: str,
                           % (p.label(), p.first_lba, games_start, GAMES_GAP_MIB))
 
 
+def games_start_bytes(parts: List[Part], ss: int) -> int:
+    """Where D60firstboot makes games: GAMES_GAP_MIB behind the last entry of a written image."""
+    return align_up(max(p.last_lba for p in parts) + 1, ss) * ss + GAMES_GAP_MIB * MIB
+
+
+def check_bundle(img: "Image", parts: List[Part], rep: Report, bundle: Dict[str, Any]) -> None:
+    """The guard, the header, and the content by its id, where the conf says."""
+    if not parts:
+        return
+    at = games_start_bytes(parts, img.ss)
+    if img.read_at(at, GUARD_SIZE) != guard_bytes(bundle):
+        rep.error("the guard at byte %d is not the bundle's: a card with an old library there "
+                  "would be taken for a used one (linux/docs/programs.md 2)" % at)
+    start = bundle["bundle.start"] * 512
+    if img.read_at(start, MIB) != bundle_header(bundle["bundle.id"]):
+        rep.error("no header of the bundle %s... at byte %d" % (bundle["bundle.id"][:12], start))
+        return
+    digest = hashlib.sha256()
+    for _ in range(bundle["bundle.size"] // MIB - 1):
+        digest.update(img.f.read(MIB))
+    if digest.hexdigest() != bundle["bundle.id"]:
+        rep.error("the bundle's content does not fit its id: a new card would get no programs")
+
+
 def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
-                        info_mib: Optional[int] = None) -> None:
+                        info_mib: Optional[int] = None, card_layout: Optional[str] = None) -> None:
     want = list(THIMSY_LAYOUT)
     if mode == "card" and len(parts) > len(want):
         want.append(THIMSY_GAMES)
@@ -407,9 +527,9 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
             rep.error("%s is typed %s (%s), expected %s"
                       % (p.label(), p.type_guid, type_name(p.type_guid),
                          " or ".join("%s (%s)" % (g, type_name(g)) for g in ok)))
-    # Tiling: uboot's pair at LBA 16384, each updatable region a pair of equal
-    # halves, data right behind root's pair (FlipBase's gptslot rule). A written
-    # image names each pair's first half; an updated card may name either.
+    # Tiling: uboot's pair at LBA 16384 and boot's behind it, each of two equal
+    # halves, then the one root and data. A written image names each pair's first
+    # half; an updated card may name either.
     by = {p.name: p for p in parts}
     pairs = region_pairs(by, ss)
     for name, (pair, size) in pairs.items():
@@ -418,9 +538,8 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
         if p.first_lba in halves:
             if p.first_lba != pair and name == "uboot":
                 rep.warn("uboot names the second half of its pair (LBA %d): the card boots "
-                         "only if the SPL follows the uboot entry (linux/docs/update.md, "
-                         "check U1); thimsy-update never moves it while kSplFollowsUbootEntry "
-                         "is false" % p.first_lba)
+                         "only if the SPL follows the uboot entry, and thimsy-update never "
+                         "moves it" % p.first_lba)
             continue
         if name == "uboot":
             rep.error("uboot starts at LBA %d; the SPL needs LBA %d"
@@ -431,12 +550,20 @@ def check_thimsy_layout(parts: List[Part], ss: int, rep: Report, *, mode: str,
                       "LBA %d%s" % (name, p.first_lba, prev, pair,
                                     "" if mode == "image" else " (or %d, the pair's second "
                                     "half, on an updated card)" % (pair + size)))
-    if pairs and "root" in pairs and "data" in by:
-        pair, size = pairs["root"]
+    if "boot" in pairs and "root" in by:
+        pair, size = pairs["boot"]
         want_start = pair + 2 * size
-        if by["data"].first_lba != want_start:
-            rep.error("data starts at LBA %d; behind root and its equal spare it must "
-                      "start at LBA %d" % (by["data"].first_lba, want_start))
+        if by["root"].first_lba != want_start:
+            rep.error("root starts at LBA %d; behind boot and its equal spare it must "
+                      "start at LBA %d" % (by["root"].first_lba, want_start))
+    if "root" in by and "data" in by and by["data"].first_lba != by["root"].last_lba + 1:
+        rep.error("data starts at LBA %d; it must start right behind root, at LBA %d (one "
+                  "system on a card, CU-ONE-COPY)" % (by["data"].first_lba, by["root"].last_lba + 1))
+    if card_layout is not None and "root" in by:
+        root_mib = CARD_LAYOUTS[card_layout][1]
+        if by["root"].sectors * ss != root_mib * MIB:
+            rep.error("root is %d bytes; the card layout %s has %d MiB"
+                      % (by["root"].sectors * ss, card_layout, root_mib))
     # info (OA-2): right behind data, so the tail rules count from its end; its
     # size the layout's (--info-mib) or one the rule allows (DEVICE-CATALOG 6.5).
     info = by.get(THIMSY_INFO[0])
@@ -474,10 +601,9 @@ def region_pairs(by: Dict[str, Part], ss: int) -> Dict[str, Tuple[int, int]]:
 
 
 def check_next(parts: List[Part], nexts: List[Part], ss: int, rep: Report) -> None:
-    """An updated card's trial (linux/docs/update.md, steps 3 to 7): entries 7 to
-    9 name the spare halves the new U-Boot, boot.img and root were written to.
-    Each sits in its own slot with the active entry's type and exactly covers
-    the half its region does not boot from."""
+    """An update on its way (linux/docs/update.md): entry 8 names the spare half the
+    new boot.img was written to. It sits in its own slot with boot's type and exactly
+    covers the half boot does not name."""
     by = {p.name: p for p in parts}
     pairs = region_pairs(by, ss)
     for p in nexts:
@@ -498,7 +624,7 @@ def check_next(parts: List[Part], nexts: List[Part], ss: int, rep: Report) -> No
         if p.first_lba != spare or p.sectors != size:
             rep.error("%s is LBA %d-%d; it must be %s's spare half, LBA %d-%d"
                       % (p.label(), p.first_lba, p.last_lba, region, spare, spare + size - 1))
-    # The trial's entries overlap nothing, each other included.
+    # It overlaps nothing.
     for i, a in enumerate(nexts):
         for b in parts + nexts[i + 1:]:
             if a.first_lba <= b.last_lba and b.first_lba <= a.last_lba:
@@ -741,13 +867,15 @@ def find_idbloader(img: Image, start_lba: int, limit_lba: int,
 def check_image(path: str, *, mode: str = "image", family: Optional[str] = None,
                 thimsy: bool = True, ss: int = 512,
                 idbloader_size: Optional[int] = None, release: Optional[str] = None,
-                device: Optional[str] = None, info_mib: Optional[int] = None) -> Report:
+                device: Optional[str] = None, info_mib: Optional[int] = None,
+                card_layout: Optional[str] = None,
+                bundle: Optional[Dict[str, Any]] = None) -> Report:
     rep = Report()
     img = Image(path, ss)
     try:
         _check_image(img, rep, mode=mode, family=family, thimsy=thimsy,
                      idbloader_size=idbloader_size, release=release, device=device,
-                     info_mib=info_mib)
+                     info_mib=info_mib, card_layout=card_layout, bundle=bundle)
     finally:
         img.close()
     return rep
@@ -755,7 +883,9 @@ def check_image(path: str, *, mode: str = "image", family: Optional[str] = None,
 
 def _check_image(img: Image, rep: Report, *, mode: str, family: Optional[str],
                  thimsy: bool, idbloader_size: Optional[int], release: Optional[str],
-                 device: Optional[str], info_mib: Optional[int] = None) -> None:
+                 device: Optional[str], info_mib: Optional[int] = None,
+                 card_layout: Optional[str] = None,
+                 bundle: Optional[Dict[str, Any]] = None) -> None:
     ss = img.ss
     if img.size % ss:
         rep.error("image size %d is not a multiple of the %d-byte sector" % (img.size, ss))
@@ -826,9 +956,13 @@ def _check_image(img: Image, rep: Report, *, mode: str, family: Optional[str],
     fam = FAMILIES.get(family or "", {})
     if fam.get("idbloader_lba") is not None:
         start = fam["idbloader_lba"] * 512 // ss
-        # uboot's place bounds it too, so a damaged table never has the whole card read.
-        limit = min([p.first_lba for p in parts] + [n_sectors, LAYOUT_BASE_LBA * 512 // ss])
+        # The update record bounds it too, so a damaged table never has the whole card read.
+        record = min(RECORD_OFFSETS) // ss
+        limit = min([p.first_lba for p in parts] + [n_sectors, record])
         idb = find_idbloader(img, start, limit, idbloader_size)
+        if idb is not None and idb.last_lba >= record:
+            rep.error("the idbloader region (LBA %d-%d) runs into the update record at LBA %d"
+                      % (idb.first_lba, idb.last_lba, record))
         if idb is not None:
             head = img.read(start, 1)
             magic = head[:4]
@@ -843,11 +977,14 @@ def _check_image(img: Image, rep: Report, *, mode: str, family: Optional[str],
     rep.info["entries"] = [p.as_dict(ss) for p in parts]
     check_layout(parts, ss, rep, mode=mode, family=family, thimsy=thimsy,
                  last_usable=prim["last_usable_lba"], entries_end_lba=entries_end,
-                 idbloader=idb, info_mib=info_mib)
+                 idbloader=idb, info_mib=info_mib, card_layout=card_layout)
     check_guids(parts, prim["disk_guid"], rep, mode=mode, thimsy=thimsy, release=release,
                 device=device)
     if thimsy:
-        check_tail(parts, ss, rep, mode=mode, image_sectors=n_sectors)
+        check_tail(parts, ss, rep, mode=mode, image_sectors=n_sectors, bundle=bundle)
+        if bundle is not None:
+            check_bundle(img, parts, rep, bundle)
+        check_records([img.read_at(at, 512) for at in RECORD_OFFSETS], rep, mode=mode)
 
 
 # --------------------------------------------------------------------------
@@ -1011,11 +1148,13 @@ def genimage_layout(text: str) -> Tuple[List[Dict[str, Any]], List[str]]:
 
 def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = True,
                    release: Optional[str] = None, device: Optional[str] = None,
-                   info_mib: Optional[int] = None) -> Report:
+                   info_mib: Optional[int] = None, card_layout: Optional[str] = None,
+                   bundle: Optional[Dict[str, Any]] = None) -> Report:
     """A board's genimage.cfg, or with release and device the cfg
     tools/card_image.py wrote for that device: a board's has no GUIDs (they
     are pinned per device, OA-9), a device's has exactly the pinned ones.
-    info_mib: the board's CARD_INFO_MIB, info's size in MiB."""
+    info_mib: the board's CARD_INFO_MIB, info's size in MiB. bundle: the
+    device's cfg has the guard and this bundle as raw regions."""
     rep = Report()
     ss = 512   # genimage writes no other sector size
     with open(path, "r", encoding="utf-8") as f:
@@ -1068,12 +1207,19 @@ def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = Tr
             want = fam["idbloader_lba"] * 512 // ss
             at = [r for r in raw if r.first_lba == want]
             idb = at[0] if at else (raw[0] if raw else None)
+        behind: Dict[str, Tuple[int, int]] = {}
+        if bundle is not None and parts:
+            behind["guard"] = (games_start_bytes(parts, ss), GUARD_SIZE)
+            behind["bundle"] = (bundle["bundle.start"] * 512, bundle["bundle.size"])
         for r in raw:
-            if r is not idb:
+            if r is not idb and behind.pop(r.name, None) != (r.first_lba * ss, r.sectors * ss):
                 rep.error("image %s: unexpected raw region %r" % (im["name"], r.name))
+        for name in sorted(behind):
+            rep.error("image %s: no raw region %r at its place" % (im["name"], name))
         # The primary GPT of 128 entries ends at LBA 33 (genimage's layout).
         check_layout(parts, ss, rep, mode="image", family=family, thimsy=thimsy,
-                     entries_end_lba=33, idbloader=idb, sniffed=False, info_mib=info_mib)
+                     entries_end_lba=33, idbloader=idb, sniffed=False, info_mib=info_mib,
+                     card_layout=card_layout)
         disk_guid = opts.get("disk-uuid", "").upper()
         if release and device:
             check_guids(parts, disk_guid, rep, mode="image", thimsy=thimsy,
@@ -1093,7 +1239,7 @@ def check_genimage(path: str, *, family: Optional[str] = None, thimsy: bool = Tr
             elif im["size"] % ss:
                 rep.error("image %s: size is not sector-aligned" % im["name"])
             else:
-                check_tail(parts, ss, rep, mode="image", image_sectors=im["size"] // ss)
+                check_tail(parts, ss, rep, mode="image", image_sectors=im["size"] // ss, bundle=bundle)
         rep.info["images"].append({
             "name": im["name"],
             "entries": [p.as_dict(ss) for p in parts],
@@ -1120,7 +1266,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     help="image: a written image, info the only vold-mounted entry "
                          "(default); card: a card that has booted, games instead once "
                          "formatted, and after an update either half of each pair and "
-                         "a waiting trial's entries 7 to 9")
+                         "a waiting update's entry 8")
     ap.add_argument("--family", choices=sorted(FAMILIES) + ["none"],
                     help="the SoC family (idbloader rules); from a board's genimage.cfg path "
                          "if omitted. An image needs it; none leaves the idbloader unchecked")
@@ -1132,6 +1278,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--info-mib", type=int, metavar="MIB",
                     help="info's size in MiB, the board's card.conf CARD_INFO_MIB; otherwise "
                          "any size the layout rule allows (DEVICE-CATALOG.md 6.5)")
+    ap.add_argument("--card-layout", choices=sorted(CARD_LAYOUTS),
+                    help="the card layout's name, card.conf's CARD_LAYOUT: root has its size")
+    ap.add_argument("--bundle", metavar="CONF",
+                    help="the image has the bundle this file names (program_pack.py's bundle.conf)")
     ap.add_argument("--idbloader-size", type=int, metavar="BYTES",
                     help="the idbloader's size; otherwise its last non-zero sector ends it")
     ap.add_argument("--sector-size", type=int, default=512, choices=(512, 4096))
@@ -1141,6 +1291,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         ap.error("--release and --device go together")
     if args.genimage and (args.mode == "card" or args.idbloader_size is not None):
         ap.error("--mode card and --idbloader-size go with an image, not with --genimage")
+    if args.bundle and (args.mode == "card" or args.layout != "thimsy"):
+        ap.error("--bundle goes with a written image in Thimsy's layout: the first start uses the bundle up")
     if args.mode == "card" and args.release:
         ap.error("--release and --device go with a written image: a card's GUIDs are random")
     if args.genimage and args.sector_size != 512:
@@ -1149,6 +1301,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         ap.error("--info-mib %d is not an info size the layout allows: %s"
                  % (args.info_mib, INFO_RULE))
 
+    if args.card_layout and args.family not in (None, CARD_LAYOUTS[args.card_layout][0]):
+        ap.error("--card-layout %s is not one of family %s" % (args.card_layout, args.family))
     family = args.family
     if family is None:
         family = family_from_path(args.path)
@@ -1158,16 +1312,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     if family == "none":
         family = None
     try:
+        bundle = read_bundle_conf(args.bundle) if args.bundle else None
         if args.genimage:
             rep = check_genimage(args.path, family=family, thimsy=args.layout == "thimsy",
                                  release=args.release, device=args.device,
-                                 info_mib=args.info_mib)
+                                 info_mib=args.info_mib, card_layout=args.card_layout, bundle=bundle)
         else:
             rep = check_image(args.path, mode=args.mode, family=family,
                               thimsy=args.layout == "thimsy", ss=args.sector_size,
                               idbloader_size=args.idbloader_size, release=args.release,
-                              device=args.device, info_mib=args.info_mib)
-    except (OSError, UnicodeDecodeError) as exc:
+                              device=args.device, info_mib=args.info_mib,
+                              card_layout=args.card_layout, bundle=bundle)
+    except (OSError, ValueError) as exc:
         print("gpt_check: %s: %s" % (args.path, exc), file=sys.stderr)
         return 2
     rep.info["family"] = family

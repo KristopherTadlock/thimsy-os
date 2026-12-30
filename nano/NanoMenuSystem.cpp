@@ -32,6 +32,7 @@
 
 #include <cutils/properties.h>
 #include <utils/Log.h>
+#include <utils/SystemClock.h>   // uptimeMillis
 #include <sys/stat.h>   // isLaunchReady FUSE-mount probe
 
 #include "NanoBacklight.h"
@@ -724,8 +725,30 @@ bool NanoMenu::isRetroArchRunning() {
     return false;
 }
 
+// The power is about to go: said at once, as closing what runs can take seconds. On the home in the
+// panel in the middle, over a game as a passive banner (it takes no key from a game that saves). The
+// update and the wrong-device notice say it themselves. A minute, which is longer than any of it.
+void NanoMenu::sayPowerGoes(bool restart) {
+    if (mPowerGoesSaid) return;
+    mPowerGoesSaid = true;
+    if (otaInProgress()) return;
+    const char* text = trDyn(restart ? "Restarting..." : "Shutting down...");
+    if (!mOverlayMode) {
+        showXmbMessage(text, "", 3600);
+        return;
+    }
+    nanoprompt::Banner b;
+    b.gen = --mWaitingBannerGen;
+    b.notice = true;
+    b.key = "power_goes";
+    b.text = text;
+    b.durationMs = 60000;
+    if (mBanner.offer(b, android::uptimeMillis())) mDisplayDirty = true;
+}
+
 void NanoMenu::prepareShutdown(const char* action) {
     property_set("sys.gammaos.shutdown_started", "1");   // nano-powerwatch: a shutdown is under way
+    sayPowerGoes(strcmp(action, "shutdown") != 0);
     // When invoked from the resident in-game overlay, DISMISS the overlay FIRST.
     // It sits over the running game as a non-focusable, input-GRABBING SF layer
     // (overlayShow set drop_input=1), so an injected ESC is never delivered to the

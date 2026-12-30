@@ -4,7 +4,7 @@
 # thimsy-update's host build (g++ and make only; CMakeLists.txt is for the image build), in the
 # pattern of thimsy-session's Makefile, compiling libthimsy's sources alongside its own.
 #
-#   make            thimsy-update (-O2)
+#   make            thimsy-update and thimsy-start (-O2)
 #   make check      also the unit tests (AddressSanitizer and UBSan; one runs tools/mkupdate.py) and
 #                   tools/mkupdate.py's tests
 #   make clean
@@ -17,7 +17,7 @@
 O ?= $(HOME)/.cache/thimsy/thimsy-update
 MEM_FLOOR_KB ?= 6000000
 LIMIT_AS ?= 3221225472
-TEST_TIMEOUT ?= 300
+TEST_TIMEOUT ?= 1800
 PYTHON ?= python3
 
 SRC := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
@@ -28,13 +28,13 @@ STD := -std=c++17
 WARN := -Wall -Wextra -Werror
 INC := -I$(SRC)/src -I$(LIBTHIMSY)/include
 REL_FLAGS := -O2 -g
-ASAN_FLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
+ASAN_FLAGS := -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined
 LIBS := -pthread
 
 LIB_NAMES := atomic_file config json uevent watch
 # libthimsy's code, which is Rust; its src/ is only the headers' C++ over it.
 include $(LIBTHIMSY)/../rust/libthimsy.mk
-CORE_NAMES := Hash Disk Gpt Record UpdateFile Updater
+CORE_NAMES := Hash Disk Gpt Record BlockMap UpdateFile Text Power Folder Programs Card Starter Updater
 TESTS := $(sort $(basename $(notdir $(wildcard $(SRC)/tests/*_test.cpp))))
 
 REL_OBJS := $(LIB_NAMES:%=$(O)/rel/lib/%.o) $(CORE_NAMES:%=$(O)/rel/%.o) $(O)/rel/main.o $(THIMSY_RUST)
@@ -44,13 +44,14 @@ TEST_BINS := $(TESTS:%=$(O)/test/%)
 RUN = sh -c 'echo 1000 > /proc/self/oom_score_adj 2>/dev/null; exec "$$@"' run
 CC_RUN = $(RUN) prlimit --as=$(LIMIT_AS) -- nice -n 19
 TEST_RUN = $(RUN) setarch $$(uname -m) -R timeout $(TEST_TIMEOUT)
-TEST_ENV = THIMSY_UPDATE_SRC=$(SRC) THIMSY_PYTHON='$(PYTHON)' ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
+# In memory where there is a place for it: the power-cut test makes thousands of cards and flushes each write.
+TEST_ENV = TMPDIR=$$([ -w /dev/shm ] && echo /dev/shm || echo /tmp) THIMSY_UPDATE_SRC=$(SRC) THIMSY_PYTHON='$(PYTHON)' ASAN_OPTIONS=detect_leaks=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1
 
 .PHONY: check-programs all check unit pytest clean guard
 .SUFFIXES:
 .SECONDARY:
 
-all: guard $(O)/rel/thimsy-update
+all: guard $(O)/rel/thimsy-update $(O)/rel/thimsy-start
 
 guard:
 	@avail=$$(awk '/^MemAvailable:/ {print $$2}' /proc/meminfo 2>/dev/null); \
@@ -80,6 +81,12 @@ $(O)/asan/%.o: $(SRC)/src/%.cpp | guard
 
 $(O)/rel/thimsy-update: $(REL_OBJS)
 	$(CC_RUN) $(CXX) $(REL_FLAGS) $^ $(LIBS) -o $@
+
+# The start system's program (start_main.cpp), static, with Nano's boot screen code.
+NANO ?= $(abspath $(SRC)/../../../nano)
+$(O)/rel/thimsy-start: $(SRC)/src/start_main.cpp $(NANO)/platform/linux/splash/NanoBootPack.cpp \
+		$(NANO)/platform/linux/splash/StartScreen.cpp $(patsubst %,$(O)/rel/%.o,$(filter-out Programs Updater,$(CORE_NAMES))) | guard
+	$(CC_RUN) $(CXX) $(STD) -Wall -Wextra $(REL_FLAGS) $(INC) -I$(NANO) -I$(NANO)/platform/linux $^ -static $(LIBS) -o $@
 
 $(O)/test/%: $(SRC)/tests/%.cpp $(ASAN_OBJS) | guard
 	@mkdir -p $(@D)

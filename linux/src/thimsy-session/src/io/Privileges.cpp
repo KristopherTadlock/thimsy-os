@@ -2,7 +2,9 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "io/Privileges.h"
 
+#include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <grp.h>
 #include <linux/capability.h>
 #include <linux/securebits.h>
@@ -100,6 +102,23 @@ bool dropPrivileges(bool asNano, uid_t uid, gid_t gid, std::string* err) {
     }
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) return fail(err, "no_new_privs");
     return true;
+}
+
+void dropOtherCores(const std::string& folder, const std::string& keep) {
+    const int fd = open(folder.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    DIR* d = fdopendir(fd);
+    if (!d) {
+        close(fd);
+        return;
+    }
+    std::vector<std::string> names;
+    while (const struct dirent* e = readdir(d)) {
+        const std::string name = e->d_name;
+        if (name.rfind("core.", 0) == 0 && name != keep) names.push_back(name);
+    }
+    for (const std::string& name : names) unlinkat(dirfd(d), name.c_str(), 0);
+    closedir(d);
 }
 
 bool givePipes(uid_t uid, std::string* err) {

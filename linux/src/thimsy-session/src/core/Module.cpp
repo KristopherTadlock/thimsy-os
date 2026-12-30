@@ -233,6 +233,13 @@ void Context::launchJail(std::vector<std::string>* mask, std::vector<std::string
 bool Context::giveNanoLog(const std::string& name) { return services().giveNanoLog(name); }
 void Context::portRuns(bool on) { services().portRuns(on); }
 
+std::string Context::programTrouble(const std::vector<std::string>& argv) { return host_->programTrouble(argv); }
+std::string Context::mountPrograms(const std::vector<std::string>& argv, std::shared_ptr<ProgramMounts>* mounts) {
+    return host_->mountPrograms(argv, mounts);
+}
+std::string Context::programsDone(std::shared_ptr<ProgramMounts> mounts) { return host_->programsDone(mounts); }
+void Context::coverDrive(const std::string& drive, bool on) { host_->coverDrive(drive, on); }
+
 void Context::wakeScreen(const std::string& why) { services().wakeScreen(name_ + ": " + why); }
 void Context::keepScreenOff(const std::string& why) { services().keepScreenOff(name_ + ": " + why); }
 bool Context::screenKeptOff() const { return services().screenKeptOff(); }
@@ -534,6 +541,37 @@ std::string ModuleHost::releaseDrive(const std::string& id) {
         if (!why.empty()) return why;
     }
     return "";
+}
+
+std::string ModuleHost::programTrouble(const std::vector<std::string>& argv) {
+    std::string why;
+    for (size_t i = 0; i < entries_.size() && why.empty(); ++i) {
+        call(i, "programs", [&] { why = entries_[i].module->programTrouble(*entries_[i].ctx, argv); });
+    }
+    return why;
+}
+
+std::string ModuleHost::mountPrograms(const std::vector<std::string>& argv, std::shared_ptr<ProgramMounts>* mounts) {
+    std::string why;
+    for (size_t i = 0; i < entries_.size() && why.empty() && !*mounts; ++i) {
+        call(i, "mounting programs",
+             [&] { why = entries_[i].module->mountPrograms(*entries_[i].ctx, argv, mounts); });
+    }
+    return why;
+}
+
+std::string ModuleHost::programsDone(const std::shared_ptr<ProgramMounts>& mounts) {
+    std::string why;
+    for (size_t i = 0; i < entries_.size() && why.empty(); ++i) {
+        call(i, "programs done", [&] { why = entries_[i].module->programsDone(*entries_[i].ctx, mounts); });
+    }
+    return why;
+}
+
+void ModuleHost::coverDrive(const std::string& drive, bool on) {
+    for (size_t i = 0; i < entries_.size(); ++i) {
+        call(i, "covers", [&] { entries_[i].module->coverDrive(*entries_[i].ctx, drive, on); });
+    }
 }
 
 void ModuleHost::launchReady() {

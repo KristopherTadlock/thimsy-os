@@ -101,3 +101,7 @@ CONFIG_NTFS_FS=m
 CONFIG_NLS_UTF8=y
 # the disk driver behind USB storage (kernel-critical.d/drivers-tidy.conf, RK3566; CU-DRIVERS-6)
 CONFIG_BLK_DEV_SD=y
+# the programs' files on the games drive (kernel-critical.d/programs.conf)
+CONFIG_DM_VERITY=m
+CONFIG_CRYPTO_SHA256=y
+CONFIG_OVERLAY_FS=y

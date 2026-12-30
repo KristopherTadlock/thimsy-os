@@ -40,6 +40,8 @@ constexpr const char* kStateKey = "sys.thimsy.update.state";
 constexpr const char* kProgressKey = "sys.thimsy.update.progress";
 constexpr const char* kPackageKey = "sys.gammaos.ota.package";
 constexpr const char* kPrestageKey = "sys.gammaos.ota.prestage";
+constexpr const char* kNoBackupKey = "sys.thimsy.update.nobackup";
+constexpr const char* kCardLayout = "/usr/share/thimsy/card-layout";
 constexpr const char* kResultKey = "sys.thimsy.update.result";
 // In kPackageDir (nano's, on /run, so it goes at the next boot): the result whose notice was shown.
 constexpr const char* kNoticedFile = "noticed";
@@ -59,12 +61,12 @@ bool readManifest(const std::string& file, std::map<std::string, std::string>* k
 // partition per image, with its size.
 std::string confirmJson(const std::map<std::string, std::string>& kv);
 
-// Reads file's manifest, checks it is format 1 for this device and family, and writes dir's
+// Reads file's manifest, checks it is format 2 for this device, family and card layout, and writes dir's
 // manifest.json and its "source" (the file's path, then its size and time). Invalid when it is
 // not, with thimsy-update's reason in *reason ("" when the file cannot be read as an update file);
 // Failed when dir cannot be written.
 nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, const std::string& device,
-                              const std::string& family, std::string* reason = nullptr);
+                              const std::string& family, const std::string& layout, std::string* reason = nullptr);
 
 // The file the prepared folder names ("" when none).
 std::string preparedSource(const std::string& dir);
@@ -80,11 +82,12 @@ bool otherBeingWritten(const std::string& state, const std::string& package, con
 nanoseam::UpdateStageState stageState(const std::string& state, const std::string& progress, long long queuedForMs,
                                       int* percent, std::string* error);
 
-// The sentence for one of thimsy-update's reasons (linux/docs/update.md, "Reasons").
+// The sentence for one of thimsy-update's reasons (linux/docs/update.md, "Reasons"): English, for trDyn,
+// but in the player's language already where it has numbers or a version in it (space, start).
 std::string reasonText(const std::string& reason);
 
-// sys.thimsy.update.result's value as the seam's result: "installed:<version>" or
-// "rolled-back:<version>". A version that is not 1 to 32 printable characters is left out ("").
+// sys.thimsy.update.result's value as the seam's result: "installed:<version>", "rolled-back:<version>" or
+// "not-installed:<version>". A version that is not 1 to 32 printable characters is left out ("").
 nanoseam::UpdateResult parseResult(const std::string& value, std::string* version);
 // Whether dir's noticed file holds value (its notice was shown this boot), and writing it there.
 bool resultNoticed(const std::string& dir, const std::string& value);

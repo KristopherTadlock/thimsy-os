@@ -1233,7 +1233,7 @@ class SharefsFs : public testing::Test {
             ++pauses;
             if (onPause) onPause();
         };
-        o.spoolFree = [this] { return spoolFree; };
+        o.spoolFree = [this](uint64_t* total) { *total = spoolTotal; return spoolFree; };
         return FsCore(server, o, [this] { return clock; });
     }
 
@@ -1241,6 +1241,7 @@ class SharefsFs : public testing::Test {
     std::string spool;
     int64_t clock = 0;
     uint64_t spoolFree = 1ULL << 40;
+    uint64_t spoolTotal = 1ULL << 40;
     int pauses = 0;
     std::function<void()> onPause;
 };
@@ -1698,6 +1699,21 @@ TEST_F(SharefsFs, AnOldFileIsKeptUntilTheNewOneIsThereButALinkIsWrittenThrough) 
         ASSERT_EQ(fs.release(fh), 0);
         EXPECT_FALSE(server.last.keepOld);
     }
+}
+
+// The data partition has 128 MiB: a quarter stays free, not the 128 MiB of a large one, which no write
+// could ever leave.
+TEST_F(SharefsFs, ASmallDataPartitionKeepsAQuarterFree) {
+    FsCore fs = make();
+    uint64_t fh = 0;
+    server.nodes["/big.bin"] = FakeBackend::Node{false, std::string(17 * 1024 * 1024, 'b')};
+    spoolTotal = 128ULL << 20;
+    spoolFree = 48ULL << 20;   // 32 are kept
+    EXPECT_EQ(fs.open("/big.bin", O_RDWR, &fh), -ENOSPC);
+    spoolFree = 50ULL << 20;
+    ASSERT_EQ(fs.open("/big.bin", O_RDWR, &fh), 0);
+    ASSERT_EQ(fs.release(fh), 0);
+    EXPECT_EQ(spoolKeeps(1ULL << 40), 128ULL << 20);
 }
 
 TEST_F(SharefsFs, ADownloadStaysWithinTheServersSizeAndTheFreeSpace) {

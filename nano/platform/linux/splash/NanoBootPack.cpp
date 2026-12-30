@@ -215,6 +215,53 @@ Box BootPack::paintStatus(const Surface& s, int rotation, const std::string& key
     return Box{x0, y0, x1 - x0, y1 - y0};
 }
 
+Box BootPack::boxOf(const std::string& key, const std::string& lang) const {
+    const Strip* s = find(key, lang);
+    return s != nullptr ? s->box : Box();
+}
+
+namespace {
+
+// The buffer's pixel for one of the centred picture's, or nullptr outside the surface.
+uint8_t* pixelAt(const Surface& s, int turn, int packW, int packH, int x, int y) {
+    const bool side = turn == 90 || turn == 270;
+    const int canvasW = side ? s.h : s.w, canvasH = side ? s.w : s.h;
+    const int cx = x + (canvasW - packW) / 2, cy = y + (canvasH - packH) / 2;
+    if (cx < 0 || cy < 0 || cx >= canvasW || cy >= canvasH) return nullptr;
+    int bx = cx, by = cy;
+    if (turn == 90) bx = s.w - 1 - cy, by = cx;
+    else if (turn == 180) bx = s.w - 1 - cx, by = s.h - 1 - cy;
+    else if (turn == 270) bx = cy, by = s.h - 1 - cx;
+    return (uint8_t*)s.pixels + (size_t)by * s.pitch + (size_t)bx * 4;
+}
+
+}  // namespace
+
+void BootPack::overlay(const Surface& s, int rotation, const std::string& key, const std::string& lang, int dx,
+                       int dy) const {
+    const Strip* strip = find(key, lang);
+    if (strip == nullptr || s.pixels == nullptr) return;
+    const uint8_t* cover = data_.data() + strip->offset;
+    for (int y = 0; y < strip->box.h; y++)
+        for (int x = 0; x < strip->box.w; x++) {
+            const int a = cover[(size_t)y * strip->box.w + x];
+            uint8_t* p = a ? pixelAt(s, turnOf(rotation), w_, h_, strip->box.x + dx + x, strip->box.y + dy + y) : nullptr;
+            if (p == nullptr) continue;
+            for (int k = 0; k < 3; k++) p[k] = (uint8_t)((255 * a + p[k] * (255 - a) + 127) / 255);
+        }
+}
+
+void BootPack::fill(const Surface& s, int rotation, const Box& area, const uint8_t rgb[3]) const {
+    if (s.pixels == nullptr) return;
+    for (int y = area.y; y < area.y + area.h; y++)
+        for (int x = area.x; x < area.x + area.w; x++) {
+            uint8_t* p = pixelAt(s, turnOf(rotation), w_, h_, x, y);
+            if (p == nullptr) continue;
+            for (int k = 0; k < 3; k++) p[2 - k] = rgb[k];
+            p[3] = 0xFF;
+        }
+}
+
 BootPackWriter::BootPackWriter(int w, int h, const uint8_t background[3]) : w_(w), h_(h) { memcpy(bg_, background, 3); }
 
 void BootPackWriter::base(const std::vector<uint8_t>& rgba) {

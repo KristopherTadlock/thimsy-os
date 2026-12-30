@@ -163,6 +163,11 @@ class UpdateModuleTest : public testing::Test {
         host->keyChanged(update::kMenuShownKey);
     }
 
+    void nanoCrashed(int count) {
+        services.store().set(update::kNanoCrashesKey, std::to_string(count));
+        host->keyChanged(update::kNanoCrashesKey);
+    }
+
     // Moves the clock on in the session's own steps and runs the timers that came due.
     void advance(Ms ms) {
         for (Ms left = ms; left > 0; left -= 500) {
@@ -180,6 +185,10 @@ class UpdateModuleTest : public testing::Test {
         menuShown();
         host->tick();
     }
+    void drivesChange() {
+        services.store().set(update::kVolumesKey, std::to_string(++serial_));
+        host->keyChanged(update::kVolumesKey);
+    }
     std::vector<std::string> steps() const {
         std::vector<std::string> out;
         for (const SpawnSpec& s : services.spawned) out.push_back(s.argv[1]);
@@ -188,6 +197,7 @@ class UpdateModuleTest : public testing::Test {
 
     FakeServices services;
     std::unique_ptr<ModuleHost> host;
+    int serial_ = 0;
     const std::string file = "/storage/THIMSY/thimsy-linux-0.2.0-anbernic-rg-arc-d.update.tar";
 };
 
@@ -230,8 +240,31 @@ TEST_F(UpdateModuleTest, TheVerbRunsOneApplyAndDozesWhileItWrites) {
     services.store().set(update::kStateKey, "ready");
     services.finish(700, 0);
     EXPECT_EQ("ready", services.store().get(update::kStateKey));
-    EXPECT_EQ("", host->dozeReason());
     EXPECT_GE(services.dozeChanges, 2);
+}
+
+// Power was pressed while the update was prepared: the doze must not end in a suspend in the moment before
+// Nano asks for the restart. A Nano that never asks does not keep the device up for good.
+TEST_F(UpdateModuleTest, AWrittenUpdateHoldsTheDozeUntilTheRestart) {
+    startHost();
+    EXPECT_EQ("ok", request("5:update:" + file));
+    services.store().set(update::kStateKey, "ready");
+    services.finish(700, 0);
+    EXPECT_EQ("Update: a system update waits for the restart", host->dozeReason());
+    advance(update::kRestartWaitMs - 1000);
+    EXPECT_EQ("Update: a system update waits for the restart", host->dozeReason());
+    const int before = services.dozeChanges;
+    advance(1000);
+    EXPECT_EQ("", host->dozeReason());
+    EXPECT_EQ(before + 1, services.dozeChanges);
+}
+
+TEST_F(UpdateModuleTest, AFailedUpdateHoldsNoDoze) {
+    startHost();
+    EXPECT_EQ("ok", request("5:update:" + file));
+    services.store().set(update::kStateKey, "failed:io");
+    services.finish(700, 1);
+    EXPECT_EQ("", host->dozeReason());
 }
 
 TEST_F(UpdateModuleTest, TheBareVerbTakesNanosPackageKey) {
@@ -320,6 +353,45 @@ TEST_F(UpdateModuleTest, AChildThatDiesWithoutItsStateLeavesFailed) {
     EXPECT_EQ("failed:device", services.store().get(update::kStateKey));
 }
 
+// The games drive is mounted at about the menu's first frame: a settle that comes too early for it runs again.
+TEST_F(UpdateModuleTest, FilesLeftAreClearedOnceTheGamesDriveIsThere) {
+    startHost();
+    drivesChange();
+    EXPECT_TRUE(services.spawned.empty());   // the menu first
+    menuShown();
+    services.finish(700, update::kFilesLeft);
+    EXPECT_EQ(1u, services.spawned.size());
+    drivesChange();   // another drive
+    ASSERT_EQ(2u, services.spawned.size());
+    drivesChange();   // the games drive, while that one looks
+    EXPECT_EQ(2u, services.spawned.size());
+    services.finish(701, update::kFilesLeft);
+    ASSERT_EQ(3u, services.spawned.size());
+    services.finish(702, 0);
+    drivesChange();
+    EXPECT_EQ((std::vector<std::string>{"settle", "settle", "settle"}), steps());
+}
+
+TEST_F(UpdateModuleTest, AStartWithNoUpdateBehindItSettlesOnceWhateverTheDrivesDo) {
+    startHost();
+    menuShown();
+    drivesChange();
+    services.finish(700, 0);
+    drivesChange();
+    drivesChange();
+    EXPECT_EQ((std::vector<std::string>{"settle"}), steps());
+}
+
+// An apply clears what an earlier update left by itself, and its own files must stay.
+TEST_F(UpdateModuleTest, FilesLeftWaitWhileAnUpdateIsWritten) {
+    startHost();
+    menuShown();
+    services.finish(700, update::kFilesLeft);
+    ASSERT_EQ("ok", request("31:update:" + file));
+    drivesChange();
+    EXPECT_EQ((std::vector<std::string>{"settle", "apply"}), steps());
+}
+
 TEST_F(UpdateModuleTest, TheMenuShownSettlesOnAPlainBootOncePerSession) {
     startHost();
     EXPECT_TRUE(services.spawned.empty());
@@ -336,6 +408,7 @@ TEST_F(UpdateModuleTest, TheMenuShownSettlesOnAPlainBootOncePerSession) {
     EXPECT_EQ(0u, request("13:update:" + file).find("error:"));
     EXPECT_EQ("failed:busy", services.store().get(update::kStateKey));
     services.finish(700, 0);
+    EXPECT_EQ(std::vector<std::string>{"programs:look"}, services.requests);   // another version's may have gone
     EXPECT_EQ("ok", request("14:update:" + file));
 }
 
@@ -470,4 +543,69 @@ TEST_F(UpdateModuleTest, ASessionStartedAfterTheMenuShowedStillSettles) {
     startHost();
     ASSERT_EQ(1u, services.spawned.size());
     EXPECT_EQ("settle", services.spawned[0].argv[1]);
+}
+
+// ---- A menu that crashes on a trial boot --------------------------------------------------------
+
+TEST_F(UpdateModuleTest, ACrashOfTheMenuStartsTheWaitAgain) {
+    mark(bootmarks::kDeferredDone);
+    trialAtTheMenu();
+    advance(update::kQuietMs - 1000);
+    nanoCrashed(1);
+    advance(update::kQuietMs);
+    EXPECT_EQ(Steps(), steps());
+    EXPECT_EQ(0, host->beforeShutdown());   // no switch-off keeps it before the wait is over
+    EXPECT_EQ(Steps(), steps());
+    advance(update::kMarksPollMs);
+    EXPECT_EQ(Steps{"commit"}, steps());
+    nanoCrashed(2);
+    nanoCrashed(3);                         // the new system is the card's by now
+    EXPECT_TRUE(services.requests.empty());
+}
+
+TEST_F(UpdateModuleTest, TheThirdCrashRestartsTheDeviceWithTheMenuOrWithout) {
+    for (const bool menu : {true, false}) {
+        services.requests.clear();
+        services.store().set(update::kNanoCrashesKey, "");
+        writeFile(services.root() + "/proc/cmdline", "root=PARTUUID=abc thimsy.slot=next\n");
+        startHost();
+        if (menu) menuShown();
+        host->tick();
+        nanoCrashed(1);
+        nanoCrashed(2);
+        EXPECT_TRUE(services.requests.empty());
+        nanoCrashed(3);
+        EXPECT_EQ(std::vector<std::string>{"reboot"}, services.requests);
+        nanoCrashed(4);                     // the shutdown is on its way
+        EXPECT_EQ(1u, services.requests.size());
+        EXPECT_EQ(0, host->beforeShutdown());
+        EXPECT_EQ(Steps(), steps());
+        host->stop();
+        host.reset();
+    }
+}
+
+TEST_F(UpdateModuleTest, CrashesOnAPlainBootChangeNothing) {
+    startHost();
+    menuShown();
+    for (int i = 1; i < 6; i++) nanoCrashed(i);
+    EXPECT_TRUE(services.requests.empty());
+    EXPECT_EQ(Steps{"settle"}, steps());
+}
+
+// ---- "Install without a way back?" --------------------------------------------------------------
+
+TEST_F(UpdateModuleTest, WithoutAWayBackOnlyForTheOneItWasAnsweredFor) {
+    startHost();
+    services.store().set(update::kNoBackupKey, "1");
+    EXPECT_EQ("ok", request("21:update:" + file));
+    ASSERT_EQ(1u, services.spawned.size());
+    const std::vector<std::string> want = {"/tools" + std::string(update::kTool), "apply", "--without-backup",
+                                           services.root() + file};
+    EXPECT_EQ(want, services.spawned[0].argv);
+    EXPECT_EQ("", services.store().get(update::kNoBackupKey));
+    services.finish(700, 1);
+    EXPECT_EQ("ok", request("22:update:" + file));
+    ASSERT_EQ(2u, services.spawned.size());
+    EXPECT_EQ(3u, services.spawned[1].argv.size());
 }

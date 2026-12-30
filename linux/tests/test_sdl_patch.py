@@ -795,7 +795,7 @@ class VulkanTest(unittest.TestCase):
             self.assertIn("KMSDRM_Thimsy_TurnFd(fd, THIMSY_TURN_OFF);", opened[:opened.index("\n}\n")], name)
 
     def test_a_program_that_turns_itself_is_not_turned_twice(self):
-        # hakuX runs with THIMSY_SDL_ROTATE=0 and turns its own picture: nothing is registered for it. The session's
+        # A program with THIMSY_SDL_ROTATE=0 turns its own picture: nothing is registered for it. The session's
         # THIMSY_TURN_COPY says that the hook turns the program all the same.
         for name in SERIES:
             turn = self.body(name, "static int hook_turn(void)")

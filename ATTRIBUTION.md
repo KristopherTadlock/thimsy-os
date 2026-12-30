@@ -126,6 +126,7 @@ it is built from and `linux/tools/app_icon.py` fits it into 256 x 256.
 | Flycast | `shell/linux/flycast.png` | the Flycast project | https://github.com/flyinghead/flycast | GPL-2.0 |
 | ScummVM | `dists/snap/snap/gui/scummvm.png` | the ScummVM Team (logo by Jean Marc Gimenez, SVG by David Jensen: its AUTHORS) | https://github.com/scummvm/scummvm | GPL-3.0 or later |
 | Joey64 | `branding/joey64/out/joey64-icon-512.png` | Joey64; its letters are traced from Rubik (The Rubik Project Authors) | https://github.com/KristopherTadlock/Joey64 | GPL-3.0 or later; Rubik SIL Open Font License 1.1 |
+| hakuX | `android/app/src/main/ic_launcher-playstore.png` | the hakuX project (izzy2lost and Ryan Fandango's repository) | https://github.com/KristopherTadlock/hakuX | GPL-3.0 or later |
 | RetroArch | `media/ico_src/icon256.png` | the libretro project and the RetroArch contributors | https://github.com/libretro/RetroArch | GPL-3.0 or later |
 | PortMaster | `PortMaster/trimui/icon.png` | the PortMaster project | https://github.com/PortsMaster/PortMaster-GUI | MIT |
 | Web Browser | `data/cog.png` | Igalia and the Cog contributors | https://github.com/Igalia/cog | MIT |
@@ -161,6 +162,7 @@ files of every package are kept with the build (`legal-info`).
 | Flycast | `flycast` | https://github.com/flyinghead/flycast | GPL-2.0 |
 | ScummVM, with its themes and its General MIDI sound font | `scummvm` | https://github.com/scummvm/scummvm | GPL-3.0 or later |
 | Mupen64Plus | `mupen64plus` | https://github.com/mupen64plus/mupen64plus-core | GPL-2.0 or later |
+| hakuX | `hakux` | https://github.com/KristopherTadlock/hakuX | Roboto: SIL Open Font License 1.1; hakuX: GPL-3.0 or later |
 | Joey64 | `joey64` | https://github.com/KristopherTadlock/Joey64 | Rubik and Noto Sans CJK: SIL Open Font License 1.1; Tabler icons: MIT; Joey64: GPL-3.0 or later |
 | SeedlessDS | `seedlessds` | https://github.com/KristopherTadlock/SeedlessDS | Manrope and Space Grotesk: SIL Open Font License 1.1; Dear ImGui's built-in fonts: MIT; SeedlessDS: GPL-3.0 or later |
 | YabaSanshiro 2 | `yabasanshiro2` | https://www.yabasanshiro.com/download | Roboto: Apache-2.0; YabaSanshiro 2: GPL-2.0 or later |

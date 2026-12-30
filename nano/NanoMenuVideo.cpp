@@ -26,6 +26,7 @@
 #include "NanoHttpAddress.h"   // a saved channel's address, as the lists read it
 #include "NanoLogUrl.h"   // a stream in the log without its login
 #include "NanoPhotoRules.h"   // file times in JSON, list windows, text cut by characters
+#include "NanoScanRules.h"   // the folders a scan passes by
 #include "NanoMenuUtils.h"   // readSelfMounts
 
 #include <algorithm>
@@ -124,7 +125,7 @@ static void vScanDirRecursive(const std::string& dir, std::vector<std::string>& 
         std::string child = dir + "/" + e->d_name;
         struct stat st;
         if (stat(child.c_str(), &st) != 0) continue;
-        if (S_ISDIR(st.st_mode)) { subdirs.push_back(child); continue; }
+        if (S_ISDIR(st.st_mode)) { if (!nanoscan::passedBy(child)) subdirs.push_back(child); continue; }
         if (!S_ISREG(st.st_mode) || st.st_size == 0) continue;
         std::string lower = e->d_name;
         for (auto& c : lower) if (c >= 'A' && c <= 'Z') c += 32;

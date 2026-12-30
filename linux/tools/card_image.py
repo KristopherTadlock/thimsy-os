@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """The per-device parts of a Thimsy card that genimage does not make itself.
 
-    card_image.py cfg CFG --release VERSION --device ID -o OUT
+    card_image.py cfg CFG --release VERSION --device ID [--bundle CONF] -o OUT
     card_image.py info --cfg CFG --release VERSION --device ID [--model TEXT]
                        [--epoch SECONDS] [--readme TEMPLATE] -o OUT
+    card_image.py blank CARD
+    card_image.py start --pictures DIR --init FILE --device-json FILE --layout NAME -o DIR
 
 cfg (OA-9; post-image.d/30-genimage.sh): the board's genimage.cfg with the
 device's pinned GPT GUIDs added, disk-uuid in the hdimage section and
@@ -11,7 +13,10 @@ partition-uuid in every partition that is in the table. The GUIDs are
 gpt_check.pinned_guid()'s, name-based from the release and the device, so a
 rebuild is byte-identical. A board cfg that already sets one is refused: the
 values belong to the release and the device, not to the board. The output
-is read back and checked by gpt_check.check_genimage().
+is read back and checked by gpt_check.check_genimage(). With --bundle (a system
+whose programs are on the games drive; linux/docs/programs.md 2) it also gets the
+guard and the bundle, guard.img and bundle.img, as raw regions behind the table's
+entries, and the image's size grows to 1 MiB behind the bundle.
 
 info (OA-2; post-image.d/28-info.sh): entry 5's filesystem, a FAT as large as
 the cfg's info partition (FAT16 from 16 MiB: RK3566's 64 MiB; FAT12 below:
@@ -28,6 +33,14 @@ epoch's (SOURCE_DATE_EPOCH, clamped to FAT's 1980 to 2107), so the same
 arguments give the same bytes. make_fat, make_info_fat and firmware_json are
 the spec's writer for other callers (the fixture's test, catalog.py).
 
+blank (post-image.d/30-genimage.sh): writes the update record that says "no
+update" to its two places on a written card image (gpt_check.make_record;
+linux/docs/update.md).
+
+start (rk3566's post-image.d/25-boot-img.sh): the folder a device's start system
+is packed from: /init, the pictures, the folders it mounts on, and start.conf
+with the device's id, the card layout's name and how its panel is turned.
+
 Exit codes: 0 written; 1 refused (the cfg or the README does not fit); 2 usage.
 Python 3.8+, standard library only.
 """
@@ -37,11 +50,12 @@ import argparse
 import json
 import os
 import re
+import shutil
 import struct
 import sys
 import time
 import uuid
-from typing import List, NamedTuple, Optional, Sequence
+from typing import Any, Dict, List, NamedTuple, Optional, Sequence
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -111,15 +125,38 @@ def pin_cfg(text: str, release: str, device: str) -> str:
     return "\n".join(out)
 
 
+def add_bundle(text: str, bundle: Dict[str, Any]) -> str:
+    images, problems = gpt_check.genimage_layout(text)
+    if problems or len(images) != 1:
+        raise Refused("; ".join(problems) or "a card has one hdimage")
+    mib = gpt_check.MIB
+    ends = [p["offset"] + p["size"] for p in images[0]["partitions"] if p["in_table"]]
+    guard = max(ends) + gpt_check.GAMES_GAP_MIB * mib
+    start, size = bundle["bundle.start"] * 512, bundle["bundle.size"]
+    grown, n = re.subn(r"^(\s*size\s*=\s*)\S+$",
+                       lambda m: "%s%dM" % (m.group(1), (start + size) // mib + gpt_check.IMAGE_TAIL_MIB),
+                       text, count=1, flags=re.M)
+    head, brace, tail = grown.rstrip().rpartition("}")
+    if n != 1 or not brace or tail:
+        raise Refused("the cfg has no size of the image in front, or does not end with it")
+    raw = "".join('\n\tpartition %s {\n\t\tin-partition-table = "false"\n\t\timage = "%s.img"\n'
+                  "\t\toffset = %dK\n\t\tsize = %dK\n\t}\n" % (name, name, at // 1024, length // 1024)
+                  for name, at, length in (("guard", guard, gpt_check.GUARD_SIZE), ("bundle", start, size)))
+    return head + raw + "}\n"
+
+
 def cmd_cfg(args: argparse.Namespace) -> int:
     with open(args.cfg, encoding="utf-8") as f:
         text = f.read()
     pinned = pin_cfg(text, args.release, args.device)
+    bundle = gpt_check.read_bundle_conf(args.bundle) if args.bundle else None
+    if bundle is not None:
+        pinned = add_bundle(pinned, bundle)
     tmp = args.out + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write(pinned)
     rep = gpt_check.check_genimage(tmp, family=args.family, release=args.release,
-                                   device=args.device)
+                                   device=args.device, bundle=bundle)
     if not rep.ok:
         os.unlink(tmp)
         raise Refused("the pinned cfg fails gpt_check: " + "; ".join(rep.errors))
@@ -640,6 +677,48 @@ def _release(text: str) -> str:
     return text
 
 
+def cmd_blank(args: argparse.Namespace) -> int:
+    with open(args.card, "r+b") as f:
+        f.seek(0, os.SEEK_END)
+        if f.tell() < max(gpt_check.RECORD_OFFSETS) + SECTOR:
+            raise Refused("%s is too small for a card" % args.card)
+        for at in gpt_check.RECORD_OFFSETS:
+            f.seek(at)
+            f.write(gpt_check.make_record())
+    return 0
+
+
+def start_conf(device: dict, layout: str) -> str:
+    """What thimsy-start reads of the device (src/thimsy-update/src/start_main.cpp)."""
+    if gpt_check.CARD_LAYOUTS[layout][0] != device.get("family"):
+        raise Refused("the layout %s is not one of family %s" % (layout, device.get("family")))
+    rotation = (device.get("panel") or {}).get("rotation", 0)
+    if rotation not in (0, 90, 180, 270):
+        raise Refused("%s: the panel's rotation %r" % (device.get("id"), rotation))
+    return "device=%s\nlayout=%s\nrotation=%d\n" % (device["id"], layout, rotation)
+
+
+def cmd_start(args: argparse.Namespace) -> int:
+    with open(args.device_json, encoding="utf-8") as f:
+        conf = start_conf(json.load(f), args.layout)
+    pictures = sorted(n for n in os.listdir(args.pictures) if n.endswith(".pack"))
+    if not pictures:
+        raise Refused("no picture (*.pack) in %s" % args.pictures)
+    shutil.rmtree(args.out, ignore_errors=True)
+    for name in ("dev", "proc", "sys", "games", "pictures"):
+        os.makedirs(os.path.join(args.out, name))
+    for name in pictures:
+        shutil.copyfile(os.path.join(args.pictures, name), os.path.join(args.out, "pictures", name))
+    shutil.copyfile(args.init, os.path.join(args.out, "init"))
+    os.chmod(os.path.join(args.out, "init"), 0o755)
+    with open(os.path.join(args.out, "start.conf"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(conf)
+    return 0
+
+
+COMMANDS = {"cfg": cmd_cfg, "info": cmd_info, "blank": cmd_blank, "start": cmd_start}
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     ap = argparse.ArgumentParser(description="Per-device card parts (OA-2, OA-9).")
     sub = ap.add_subparsers(dest="cmd")
@@ -647,6 +726,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     c.add_argument("cfg")
     c.add_argument("--family", required=True, choices=sorted(gpt_check.FAMILIES),
                    help="the SoC family (gpt_check's idbloader rules)")
+    c.add_argument("--bundle", metavar="CONF", help="program_pack.py's bundle.conf: the image gets its bundle")
     i = sub.add_parser("info", help="entry 5's FAT image")
     i.add_argument("--cfg", required=True)
     i.add_argument("--model", default="")
@@ -656,12 +736,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         s.add_argument("--release", required=True, type=_release)
         s.add_argument("--device", required=True, type=_device_id)
         s.add_argument("-o", "--out", required=True)
+    b = sub.add_parser("blank", help="put the blank update record on a written card image")
+    b.add_argument("card")
+    t = sub.add_parser("start", help="the folder a device's start system is packed from")
+    t.add_argument("--pictures", required=True)
+    t.add_argument("--init", required=True)
+    t.add_argument("--device-json", required=True)
+    t.add_argument("--layout", required=True, choices=sorted(gpt_check.CARD_LAYOUTS))
+    t.add_argument("-o", "--out", required=True)
     args = ap.parse_args(argv)
     if args.cmd is None:
         ap.print_usage(sys.stderr)
         return 2
     try:
-        return cmd_cfg(args) if args.cmd == "cfg" else cmd_info(args)
+        return COMMANDS[args.cmd](args)
     except Refused as exc:
         print("card_image: %s" % exc, file=sys.stderr)
         return 1
