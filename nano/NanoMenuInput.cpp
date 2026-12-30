@@ -55,6 +55,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include <utils/SystemClock.h>
 #include <utils/Timers.h>       // systemTime()
 
+#include "NanoBackHold.h"   // how long Back is held for the way home
 #include "NanoBacklight.h"
 #include "NanoDeviceKeys.h"
 #include "NanoIdlePolicy.h"
@@ -370,9 +371,10 @@ void NanoMenu::handleBack() {
             // is one too) it opens the root menu.
             if (!esdeBack()) {
                 if (mOverlayMode && !mOverlayWallpaper) overlayResume();
-                else esdeOpenRootMenu(3);
+                else esdeOpenRootMenu(2);
             }
         }
+        else if (!ndsInModal() && backToGames()) {}   // the XMB's bar at the home: Game
         else ps3XmbBack();   // native XMB submenu drilled in (mPs3Stack): pop it, e.g. the power-hold Quick Menu
         if (esdeReturn && mPs3Stack.empty()) esdeMenuReopen();
         return;
@@ -622,7 +624,7 @@ void NanoMenu::handleUp() {
         // DSi stacked carousel: UP walks up to the parent level (the parent carousel is drawn
         // above the focused one). A modal keeps normal vertical list nav.
         // A settings LIST level moves the selection up a row; a carousel level walks up to the parent.
-        if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavHoriz(-1); else ndsNavBack(); }
+        if (mNdsTheme && mPs3Xmb && !ndsInModal()) { if (ndsCurLevelIsList()) ndsNavHoriz(-1); else ndsNavBack(/*key=*/false); }
         else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-1);   // Minima: flat list, UP moves the selection up a row
         else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuMove(-1);  // ES-DE menu row up
         else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(0, -1);       // ES-DE: previous system / game
@@ -1895,6 +1897,7 @@ void NanoMenu::touchButtonZone(uint16_t code, const TouchRect& r, bool onRelease
 bool NanoMenu::nextInputEvent(int fd, struct input_event& ev) {
     mKeyReplaying = !mKeyReplay.empty();
     mKeyReplayTouch = mKeyReplaying && mKeyReplay.front().touch;
+    mKeyReplayHeld = mKeyReplaying && mKeyReplay.front().held;
     mMenuFeedRuleCode = -1;
     if (!mKeyReplaying && fd >= 0 && fd == mMenuFeedFd) {
         if (mMenuFeed.empty()) return false;
@@ -2086,7 +2089,8 @@ bool NanoMenu::pairButtonKey(uint16_t code, int32_t value) {
 // another key pressed meanwhile it does nothing. Pressed while the Anbernic button is held it is a
 // chord, and neither acts. Another player's Back (Controller Enable off, fdHotkeys) is no hotkey and no
 // part of player 1's hold: it goes back as it is pressed, as their other buttons act. A release goes by
-// its press. Returns true when the event is taken.
+// its press. Nano's own home has no go_home (the overlay's, which drops this Back): there a Back let go after
+// the way home's 3 s is marked held, and the home's top level stays. Returns true when the event is taken.
 bool NanoMenu::backKey(int32_t value) {
     if (value == 2) return true;
     if (!fdHotkeys(mCurrentInputFd) && !(value == 0 && mBackHeld && mBackFd == mCurrentInputFd)) return false;
@@ -2101,9 +2105,10 @@ bool NanoMenu::backKey(int32_t value) {
     }
     if (!mBackHeld) return true;   // its press was taken elsewhere, or before nano showed
     mBackHeld = false;
-    switch (devkeys::backRelease(devkeys::current().sharedBack, mBackUsed, (long)(now - mBackDownMs))) {
+    const long heldMs = (long)(now - mBackDownMs);
+    switch (devkeys::backRelease(devkeys::current().sharedBack, mBackUsed, heldMs)) {
     case devkeys::BackRelease::Back:
-        mKeyReplay.push_back({KEY_BACK, 1, false});
+        mKeyReplay.push_back({KEY_BACK, 1, false, heldMs >= backhold::kHoldMs});
         mKeyReplay.push_back({KEY_BACK, 0, false});
         break;
     case devkeys::BackRelease::QuickMenu:
@@ -3556,6 +3561,10 @@ void NanoMenu::pollInput() {
     }
     menuFeedPoll();
     if (!mOverlayMode) promptPoll();   // Nano mode's pop-ups; the overlay polls in overlayPoll
+    // An end that did not start here (Linux: the 7 s Power hold, an empty battery, a factory reset's
+    // restart).
+    if (!mOverlayMode && nanoplat::get().power->shutdownStarted())
+        sayPowerGoes(nanoplat::get().power->shutdownRestarts());
     powerHoldTick();
     functionHomeTick();
     // Overlay launch transition: while a launch is pending (the overlay is held up
@@ -3744,7 +3753,10 @@ void NanoMenu::pollInput() {
             // x toggles its enabled state (the physical L1/R1/X buttons do the
             // same; the nav hook only injects dpad/A/B so these widen it).
             else if (!strcmp(navbuf, "l1") || !strcmp(navbuf, "r1") || !strcmp(navbuf, "x")) {
-                if (mPs3Xmb && ps3TopScreenKind() == GS_LIST && !mPs3Stack.empty()) {
+                // The media viewer, Game Information and a manual take l1/r1 first, as they do the buttons.
+                if (strcmp(navbuf, "x") && esdeOverlayKey(!strcmp(navbuf, "l1") ? BTN_TL : BTN_TR)) {
+                    // theirs
+                } else if (mPs3Xmb && ps3TopScreenKind() == GS_LIST && !mPs3Stack.empty()) {
                     auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
                     if (sel >= 0 && sel < (int)its.size() && its[sel].kind == PS3_GS_SYSTEM_ROW) {
                         if (!strcmp(navbuf, "l1"))      gsReorderSystem(its[sel].a, -1);
@@ -3772,6 +3784,10 @@ void NanoMenu::pollInput() {
                     if (!strcmp(navbuf, "x") && sel >= 0 && sel < (int)its.size()
                         && its[sel].kind == PS3_ITEMHIDE_ROW)
                         itemHideToggle(its[sel].payloadStr);
+                }
+                // ES-DE home: l1/r1 page its game list, as the buttons do (not the hidden XMB's column).
+                else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) {
+                    if (!mEsdeMenuActive && !mEsdeMenuClosing && strcmp(navbuf, "x")) esdePage(!strcmp(navbuf, "l1") ? -1 : +1);
                 }
                 // DSi / Minima drilled game/media list: l1/r1 fast page-skip (bumper scrolling),
                 // mirroring the physical L1/R1. x has no effect here.
@@ -4383,7 +4399,9 @@ void NanoMenu::pollInput() {
                     }
                 } else if (ev.value == 1) {
                     if (ev.code == BTN_RIGHT) {
-                        if (mSetupWizardActive) handleSetupBack(); else handleBack();
+                        // Not to a menu under the slide clock, as the Back key below.
+                        if (mSetupWizardActive) handleSetupBack();
+                        else if (mPspClockRaisedOverlay || !(mPspClockOn || mPspClockReveal > 0.0f)) handleBack();
                     } else if (mPs3Xmb && !mOskActive && !mSetupWizardActive && !mBiosDlgActive
                                && !mEsdeViewerActive && !mEsdeInfoActive && !bmapActive()
                                && !(mPspClockOn || mPspClockReveal > 0.0f)) {
@@ -4778,8 +4796,8 @@ void NanoMenu::pollInput() {
                 if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
                     if (mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {   // a release can have been drained
                         adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
-                    } else if (ev.value == 1 && !hudpark::stepsOwnBar(mOverlayMode, mOverlayShown,
-                                                                      nanoseam::hud::present())) {
+                    } else if (hudpark::keyStepsBar(ev.value, nanoseam::hud::present()) &&
+                               !hudpark::stepsOwnBar(mOverlayMode, mOverlayShown, nanoseam::hud::present())) {
                         // Over a game on Linux the session's step sets the bar (hudShownTick), not the key.
                         adjustVolume(ev.code == KEY_VOLUMEUP ? 1 : -1);
                     }
@@ -5095,9 +5113,9 @@ void NanoMenu::pollInput() {
                         }
                         if (mMpActive) { mpPrev(); break; }   // L1: previous track in Now Playing
                         if (mPvActive) { pvStep(-1); break; }   // L1: previous photo in the viewer
-                        // ES-DE home: L1 is quick system select.
+                        // ES-DE home: L1 is a page up in a game list.
                         if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) break;
-                        if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdeQuickSystemSelect(-1); break; }
+                        if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdePage(-1); break; }
                         // Game Systems list: L1 moves the selected system up.
                         if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                             auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;
@@ -5146,9 +5164,9 @@ void NanoMenu::pollInput() {
                         }
                         if (mMpActive) { mpNext(); break; }   // R1: next track in Now Playing
                         if (mPvActive) { pvStep(+1); break; }   // R1: next photo in the viewer
-                        // ES-DE home: R1 is quick system select.
+                        // ES-DE home: R1 is a page down in a game list.
                         if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) break;
-                        if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdeQuickSystemSelect(+1); break; }
+                        if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) { esdePage(+1); break; }
                         // Game Systems list: R1 moves the selected system down.
                         if (mPs3Xmb && ps3TopScreenKind() == GS_LIST) {
                             auto& its = mPs3Stack.back().items; int sel = mPs3Stack.back().sel;

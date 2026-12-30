@@ -15,6 +15,7 @@
 #include "core/SwapCover.h"
 #include "core/UsbGadget.h"
 #include "io/Proc.h"
+#include "modules/Update.h"
 #include "thimsy/atomic_file.h"
 
 namespace thimsy {
@@ -91,6 +92,7 @@ class SwapModule : public Module {
         d.watch(kSettingKey)
             .watch(kTestKey)
             .watch(kReadyKey)
+            .watch(update::kStateKey)
             .watch(usb::kVolumesSerialKey)
             .sleepStep(SleepPhase::PreSuspend, kSleepRank, kStepRest)
             .sleepStep(SleepPhase::PostWake, sleeprank::kWakePowerState - 1, kStepOn);
@@ -211,6 +213,12 @@ class SwapModule : public Module {
                (ctx.sysfs().exists(kMarker) || ctx.store().get(kTestKey) == "1");
     }
 
+    // thimsy-update is writing the old and the new system on the same drive.
+    static bool updateRuns(Context& ctx) {
+        const std::string s = ctx.store().get(update::kStateKey);
+        return s == "checking" || s == "writing" || s == "verifying";
+    }
+
     // ---- The looks ----
 
     void look(Context& ctx) {
@@ -233,6 +241,11 @@ class SwapModule : public Module {
         if (unsure_ || down_) {
             // A job ended half way: how do things stand, and compressed memory comes back if it went.
             if (ctx.now() >= waitUntil_) run(ctx, unsure_ ? "status" : "start", {});
+            return;
+        }
+        if (updateRuns(ctx)) {
+            // It needs the room, and the restart after it ends the file anyway. What a game has there stays.
+            if (file_ > 0 && !open && ctx.now() >= waitUntil_) run(ctx, "release", {});
             return;
         }
         const bool letGo = drive_ == letGo_ && ctx.now() < letGoUntil_;

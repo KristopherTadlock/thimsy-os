@@ -12,7 +12,7 @@ THIMSY_NANO_HOST=0
 folder permissions stop neither Windows nor root
 root writes in a folder without w
 needs root \(as in the container\)
-THIMSY_QEMU=1 is not set
+THIMSY_QEMU(_UPDATE)?=1 is not set
 
 # GammaOS's source tree, which is not in git and takes hours to fetch: THIMSY_TEST_AOSP=1 and AOSP_GIT (tests/run.sh).
 no AOSP
@@ -41,3 +41,5 @@ no local nano-144 branch
 # The .pac build's own tools, which scripts/build.sh stops without: its container has them, a Linux host need not.
 fsck\.erofs isn't on PATH
 avbtool isn't on PATH
+# The Linux image's build packs the programs with its own, and the other tests of it with a stand-in.
+no erofs-utils on PATH

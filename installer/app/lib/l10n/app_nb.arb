@@ -295,6 +295,8 @@
   "linuxStorageFailed": "Ikke kopiert (kortet kan være fullt eller defekt, eller filen kunne ikke leses):",
   "linuxListMore": "…og {count} til",
   "linuxAdoptedNote": "Et eksisterende Thimsy-spillbibliotek ble funnet der spillstasjonen skal være. Det beholdes, slettes ikke, og første oppstart vil ikke formatere det eller kopiere medfølgende spill til det.",
+  "linuxProgramsMissing": "Emulatorene er ikke på dette kortet ennå. Kopier hele Thimsy-oppdateringsfilen (navnet inneholder «full» og slutter på .update.tar) til kortet, og velg deretter Innstillinger > Programmer > Hent alle tilbake på enheten.",
+  "linuxRawImageNote": "Skrives bildefilen med et annet program, slettes spillene på kortet. Bare dette installasjonsprogrammet beholder dem.",
   "linuxMinCard": "Denne enheten trenger et kort på minst {size}.",
   "linuxPackinsHelp": "La det stå tomt for å hoppe over. En mappe formet som treet med medfølgende spill (ROMs/ og ES-DE/); enhetens første oppstart kopierer også sine egne medfølgende spill, så dette kan duplisere dem.",
   "linuxStoragePreviewReport": "Ville opprette mapper: {folders} · ville kopiere: {copied} · allerede der: {kept} · endrede filer beholdt: {changed} · ikke plassert: {unplaced}",

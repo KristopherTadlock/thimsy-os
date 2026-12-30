@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/Accounts.h"
 
+#include <algorithm>
 #include <fstream>
 #include <sstream>
 
@@ -85,9 +86,16 @@ Accounts readAccounts(const std::string& root) {
     return a;
 }
 
-long long nanoCoreBytes(std::string_view corePattern) {
+long long nanoCoreBytes(std::string_view corePattern, long long room) {
     while (!corePattern.empty() && corePattern.back() == '\n') corePattern.remove_suffix(1);
-    return corePattern == kNanoCorePattern ? kNanoCoreBytes : -1;
+    const long long each = (room - kNanoCoreKeeps) / 2;
+    if (corePattern != kNanoCorePattern || each < kNanoCoreLeast) return -1;
+    return std::min(kNanoCoreBytes, each);
+}
+
+std::string nanoCoreFile(std::string programPath) {
+    std::replace(programPath.begin(), programPath.end(), '/', '!');
+    return std::string(kNanoCoreDir) + "/core." + programPath;
 }
 
 std::vector<std::string> nanoGroupNames() { return {"video", "render", "input", "audio", kLibraryName}; }

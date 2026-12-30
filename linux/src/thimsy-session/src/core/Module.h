@@ -248,6 +248,7 @@ class Services {
 };
 
 class ModuleHost;
+class ProgramMounts;   // io/ProgramMounts.h
 
 // One module's handle on the session. The host makes one per module; it stays valid while the
 // session runs.
@@ -326,6 +327,13 @@ class Context {
     bool giveNanoLog(const std::string& name);
     // Services::portRuns: before a port's first process, and once its last is gone.
     void portRuns(bool on);
+
+    // The programs on the games drive (Module::programTrouble, mountPrograms, programsDone).
+    std::string programTrouble(const std::vector<std::string>& argv);
+    std::string mountPrograms(const std::vector<std::string>& argv, std::shared_ptr<ProgramMounts>* mounts);
+    std::string programsDone(std::shared_ptr<ProgramMounts> mounts);
+    // Module::coverDrive on every running module.
+    void coverDrive(const std::string& drive, bool on);
 
     // The screen after a sleep (Services::wakeScreen, keepScreenOff, screenKeptOff, powerPressed).
     void wakeScreen(const std::string& why);
@@ -421,6 +429,23 @@ class Module {
     // with the drive left as it was. The Usb module detaches the drive's MTP slot here (W40-D8d).
     virtual std::string releaseDrive(Context&, const std::string& /*id*/) { return ""; }
 
+    // ---- Programs that are files on the games drive (linux/docs/programs.md; the Programs module) ----
+    // Why this command's programs cannot run, as programs::trouble writes it; "" when they can, and for a
+    // command that is in the system. Quick: it goes by the last look at the drive.
+    virtual std::string programTrouble(Context&, const std::vector<std::string>& /*argv*/) { return ""; }
+    // Mounts them for a child that is about to start. "" with *mounts, which stays null when there is nothing
+    // to mount; else why not, as above.
+    virtual std::string mountPrograms(Context&, const std::vector<std::string>& /*argv*/,
+                                      std::shared_ptr<ProgramMounts>* /*mounts*/) {
+        return "";
+    }
+    // No process of that launch is left. A program that turned out damaged while it ran is said as above.
+    virtual std::string programsDone(Context&, std::shared_ptr<ProgramMounts>) { return ""; }
+    // The covers over what of the system's is on the drive at this path (io/DriveCovers.h), in the mount
+    // namespaces of the module's own children: on once the drive is mounted, off before the session
+    // unmounts it, on again when it stays.
+    virtual void coverDrive(Context&, const std::string& /*drive*/, bool /*on*/) {}
+
     // Adds to the environment of each Nano the session starts (after the GPU pack's environment;
     // the session's ALSA_CARD is set after the modules, unless a contribution set one).
     virtual void nanoEnvironment(Context&, Env&) {}
@@ -500,6 +525,13 @@ class ModuleHost {
     bool holdsShutdown();
     // Module::releaseDrive on each running module in turn: the first refusal, or "".
     std::string releaseDrive(const std::string& id);
+    // Module::programTrouble, mountPrograms and programsDone on each running module: the first that says more
+    // than "".
+    std::string programTrouble(const std::vector<std::string>& argv);
+    std::string mountPrograms(const std::vector<std::string>& argv, std::shared_ptr<ProgramMounts>* mounts);
+    std::string programsDone(const std::shared_ptr<ProgramMounts>& mounts);
+    // Module::coverDrive on every running module.
+    void coverDrive(const std::string& drive, bool on);
 
     // The running modules' sleep steps (SleepContext::moduleSteps).
     std::vector<ModuleStep> sleepSteps() const;

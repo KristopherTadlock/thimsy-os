@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/Programs.h"
+#include "io/DriveCovers.h"
 #include "io/Idmap.h"
 #include "io/LaunchViews.h"
 #include "io/Loop.h"
@@ -413,7 +415,13 @@ class SystemSyncthingIo : public SyncthingIo {
         }
     }
 
+    void coverDrive(pid_t pid, const std::string& drive, bool on) override {
+        if (!fake_ && listed()) coverDriveOf({pid}, ctx_.path(drive), on);
+    }
+
  private:
+    // Without the list of programs nothing on a drive is the system's but what always was.
+    bool listed() const { return ctx_.sysfs().exists(programs::kListFile); }
     bool runDirIsOurs() const { return fake_ || trustedDir(ctx_.path(kRunDir), false, nullptr); }
 
     bool readMounts(std::vector<MountInfo>* mounts) const {
@@ -434,7 +442,8 @@ class SystemSyncthingIo : public SyncthingIo {
             mountSys_ = makeRealMountSys();
             viewNs_.reset(new ViewNamespaces(*mountSys_));
         }
-        const LaunchViewPlan plan = planSyncthingViews();
+        LaunchViewPlan plan = planSyncthingViews();
+        plan.coverSystem = listed();
         drives_ = driveNames(mounts, plan);
         ViewContext vc{realViewSys(), *mountSys_, *viewNs_, mounts, ctx_.path(kPrivateStageDir),
                        [this](const std::string& line) { ctx_.log(line); }};
@@ -578,6 +587,10 @@ void SyncthingModule::onTimer(Context& ctx, int id) {
     leftover_ = 0;
     io_->clearPid();
     evaluate(ctx);
+}
+
+void SyncthingModule::coverDrive(Context&, const std::string& drive, bool on) {
+    if (pid_ > 0) io_->coverDrive(pid_, drive, on);
 }
 
 void SyncthingModule::evaluate(Context& ctx) {

@@ -330,6 +330,12 @@ bool NanoMenu::saveScrapeIndexSoon() {
     return true;
 }
 
+bool NanoMenu::scrapeIndexSaved() {
+    IndexWriter& w = indexWriter();
+    std::lock_guard<std::mutex> lk(w.mu);
+    return !mScrapeIndexDirty && !w.writing && !w.failed.load();
+}
+
 std::string NanoMenu::scrapeIndexText(const std::unordered_map<std::string, ScrapeEntry>& index) {
     njson::Value root = njson::Value::makeObject();
     root.set("version") = njson::Value::makeNumber(2);

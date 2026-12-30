@@ -43,6 +43,13 @@ String stepLabel(AppLocalizations l, WizardStep s) => switch (s) {
 String needsWindowsText(AppLocalizations l, DeviceInfo? d) =>
     d?.hostMessage ?? l.needsWindowsDefault;
 
+/// What is said of a kept games library, from a card job's result: also how
+/// to get the emulators, when the library has none of them.
+String adoptedText(AppLocalizations l, Map<String, dynamic>? data) => [
+  l.linuxAdoptedNote,
+  if (data?['programs'] == 'missing') l.linuxProgramsMissing,
+].join('\n\n');
+
 /// [onWindows], or "Use another PC" on [host] Windows itself: a PC there
 /// that can't install a device (its processor is ARM) needs another PC.
 String otherPcText(AppLocalizations l, String host, String onWindows) =>

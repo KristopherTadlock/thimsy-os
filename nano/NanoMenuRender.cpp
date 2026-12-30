@@ -103,6 +103,7 @@ extern "C" uint32_t __system_property_area_serial(void);
 #include "platform/seams/OverlayLayer.h"   // the overlay layer: present, show, hide, crop (CU-OVERLAY-SEAM)
 #include "platform/seams/TouchViz.h"   // who draws Show Touches / Pointer Location (parity-13)
 #include "platform/seams/Panels.h"   // how many built-in panels, where the platform knows (CU-DUAL-PANEL-2)
+#include "platform/seams/Programs.h"   // whether programsTick has anything to do
 #include "platform/seams/SecondScreen.h"   // Dual Screen's second screen where the platform lights it (CU-DUAL-9)
 #include "NanoMenuPS3.h"
 #include "NanoWaveRules.h"   // whether Minima covers the wave
@@ -1241,8 +1242,9 @@ void NanoMenu::ndsNavSelect(bool allowLaunch) {
     }
 }
 
-// walk up one level: pop a submenu, else leave the category back to the categories root.
-void NanoMenu::ndsNavBack() {
+// walk up one level: pop a submenu, else leave the category back to the categories root; there, at the home,
+// Back opens Game (not the D-pad's Up, key false).
+void NanoMenu::ndsNavBack(bool key) {
     // Minima Applications grid: back to where it was opened from (resuming the app it was raised over).
     if (minimaAppGridActive() && !ndsInModal()) { closeApplicationsView(); return; }
     if (ndsInModal() || quickMenuBackResumes()) { ps3XmbBack(); return; }
@@ -1254,6 +1256,8 @@ void NanoMenu::ndsNavBack() {
         mNdsAtRoot = true;
         mNdsCamera = (float)mPs3CatIdx; mNdsScrubbing = false; mNdsFlingVel = 0.0f;
         mDisplayDirty = true;
+    } else if (key && backToGames()) {
+        // The home's top level: Game, or the ES-DE platforms list.
     } else if (mOverlayMode) {
         // At the DSi root inside the resume overlay there is nothing more to walk up, so B/Back
         // dismisses the overlay and resumes the running app (ps3XmbBack -> overlayResume). User
@@ -1291,6 +1295,7 @@ bool NanoMenu::ndsCurLevelIsList() const {
             case ST_ROOT: case ST_FOLDERS: case ST_FOLDER: case ST_DEVICES: case ST_DEVICE:
             case ST_PENDING: case ST_OPTIONS: case ST_LOG: case ST_SHARE: case ST_IGNORES:
             case EXT_PADS: case EXT_PAD_PICK:  // External Controllers: lists in DSi/Minima too
+            case PROGRAMS:                     // Settings > Programs: PS3_PROG_ROW rows
                 return true;
             default: break;
         }
@@ -6706,6 +6711,10 @@ void NanoMenu::hudParkedTick() {
 void NanoMenu::drawParkedHudBars() {
     if (mShowVolumeBar) mVolumeBarTimer = 90;
     if (mShowBrightnessBar) mBrightnessBarTimer = 90;
+    // The UI's blending, whatever ran before: a parked overlay's last picture ends with it off, and
+    // the 25% white track then replaces the panel under it instead of tinting it. The game's plane
+    // adds such a pixel as full white, so the bar looked full at every level (CU-VOLUME-BAR-1).
+    setUiBlend();
     mHudParkedDraw = true;
     renderBrightnessBar();   // brightness on top, as at the home (the volume slot stacks below it)
     renderVolumeBar();
@@ -7193,7 +7202,7 @@ void NanoMenu::render() {
     }
     refreshUserFontScale();   // publish the live user Font Size to ps3::gFontScale before any text draws
     esdeSettingsThemeTick();
-    if (mQsReturn.valid && !quickMenuOpen())
+    if ((mQsReturn.valid || mQsReturn.byPower) && !quickMenuOpen())
         mQsReturn = QsReturn();   // left some other way: the Anbernic button's return point is stale
     // Render-thread watchdog heartbeat: bumped every frame so a background thread
     // can detect a hang (e.g. an infinite loop or a stuck GL call inside a render
@@ -7212,6 +7221,7 @@ void NanoMenu::render() {
     if (mOtaFlowActive) otaFlowTick();
     else if (!mBoardStopModel.empty()) boardStopTick();   // a card on the wrong device (Linux): say so, power off
     else otaResultNoticeTick();   // after a restart into an update (Linux): how it went, once
+    if (nanoseam::programs::listed()) programsTick();   // the programs on the games drive (Linux)
     debugGateTick();   // a debugging switch held for its password: write it once set (parity-14)
 
     // Live boxart reload: an external editor (PC Boxart Tool) can rewrite index.json/

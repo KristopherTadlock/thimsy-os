@@ -94,6 +94,10 @@ class PowerWatch {
     Ms lastTick_ = 0;
 };
 
+// What rcK reads to end the device itself and to say how long the shutdown took (CU-SHUTDOWN):
+// "<verb> <asked> <closed>\n", the times (CLOCK_BOOTTIME, ms) as /proc/uptime writes them ("12.34").
+std::string shutdownLine(const std::string& verb, Ms asked, Ms closed);
+
 // ---- On the device -------------------------------------------------------------------------------
 // The calls below act on the kernel; the tests do not run them.
 

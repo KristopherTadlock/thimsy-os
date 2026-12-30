@@ -16,6 +16,9 @@
 
 // The Linux platform's Emulators (docs/linux/IMPLEMENTATION.md B.6, W8-EMU; LIBRARY-FORMAT.md 5).
 //
+// "Installed" and "there" below ask Programs.h first: a program or core that is a file on the games drive
+// counts, unless that drive is ready and has it not (CU-PROGRAMS, linux/docs/programs.md 7.1).
+//
 // - coreInstalled: Nano names a core by its Android file name (<core>_libretro_android.so), as the
 //   launcher reads it (launcher::coreName); the core can run when the image ships it, a non-empty
 //   regular file <coreDir>/<core>_libretro.so, the file the launcher starts RetroArch with, and the

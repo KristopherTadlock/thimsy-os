@@ -92,6 +92,7 @@
 #include "NanoHotkeys.h"
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
+#include "Programs.h"   // setChangeHandler
 #include "display/Display.h"   // setHookLinked
 #include "display/DisplayOverlayPlane.h"
 #include "display/OverlayRgbFollow.h"
@@ -230,6 +231,8 @@ int main(int argc, char** argv) {
     nanoplat::install(std::move(platform));
     // W40-D10: Cap::Applications is the runtime key, so both processes publish what they list.
     nanolinux::publishAppsListed(*nanoplat::get().emulators);
+    // Again when a program was removed or came back (CU-PROGRAMS).
+    nanolinux::programs::setChangeHandler([] { nanolinux::publishAppsListed(*nanoplat::get().emulators); });
     if (overlayMode) return runOverlayInstance();
     nanolinux::controlkeys::setLaunchHandler(nanolinux::launcher::launchFromHandshake);  // G7-launch-b
 

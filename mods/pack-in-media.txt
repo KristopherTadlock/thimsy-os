@@ -19,7 +19,9 @@
 # themselves (tools/pack-in-art): screenshots and title screens captured from
 # the bundled ROMs with capture.py, and box art and marquees drawn by
 # make_boxes.py in the style of each console's boxes, around the game's own
-# title screen, art or screenshot, with no console or publisher logos.
+# title screen, art or screenshot, with no console or publisher logos. Beneath a
+# Steel Sky's four (steelsky.py) are put together from the game's own pictures:
+# its readme allows that when it is said.
 
 [gb/Big2Small.gb]
 title = Big2Small
@@ -289,3 +291,16 @@ cover = file=atari7800/robotfindskitten - box.png  license=https://robotfindskit
 screenshot = url=https://sourceforge.net/p/rfk7800/screenshot/32622.jpg  sha256=400e13fbbd73b9ecbe324e3684018dd309368eeb9ce92af8422725ba966bad6a  license=https://robotfindskitten.org/download/Atari7800/rfk7800-7.502.20050619-src.tar.gz
 titlescreen = url=https://sourceforge.net/p/rfk7800/screenshot/32624.jpg  sha256=86f02fdc61bd4ba4177ef10a592fa145fd7d3cba6f6bedbc1e28b79af66e3a1c  license=https://robotfindskitten.org/download/Atari7800/rfk7800-7.502.20050619-src.tar.gz
 marquee = file=atari7800/robotfindskitten - marquee.png  license=https://robotfindskitten.org/download/Atari7800/rfk7800-7.502.20050619-src.tar.gz
+
+[scummvm/Beneath a Steel Sky.scummvm]
+title = Beneath a Steel Sky
+developer = Revolution Software
+publisher = Virgin Interactive
+released = 1994
+genre = Adventure
+players = 1
+desc = A point-and-click adventure in a city of towers cut off from the wasteland around it. Robert Foster, carried off from the tribe that raised him, has to find his way down through the city's levels and learn why it wants him back, helped by Joey, a robot whose sarcastic mind fits into any machine at hand. The CD version, with speech.
+cover = file=scummvm/Beneath a Steel Sky - box.png  license=https://www.scummvm.org/games/#games-sky
+screenshot = file=scummvm/Beneath a Steel Sky - screenshot.png  license=https://www.scummvm.org/games/#games-sky
+titlescreen = file=scummvm/Beneath a Steel Sky - title.png  license=https://www.scummvm.org/games/#games-sky
+marquee = file=scummvm/Beneath a Steel Sky - marquee.png  license=https://www.scummvm.org/games/#games-sky

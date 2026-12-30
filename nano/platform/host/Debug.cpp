@@ -13,10 +13,11 @@ namespace {
 std::atomic<bool> gSet{true};
 }  // namespace
 bool passwordSet() { return gSet.load(); }
-bool setPassword(const std::string& text) {
-    if (text.empty()) return false;
+SetResult setPassword(const std::string& text) {
+    if (text.empty()) return SetResult::Failed;
+    if (text == "thimsy") return SetResult::Public;   // as a release image
     gSet.store(true);
-    return true;
+    return SetResult::Ok;
 }
 const char* helpText(const char*) { return nullptr; }
 void setPasswordSetForTest(bool on) { gSet.store(on); }
