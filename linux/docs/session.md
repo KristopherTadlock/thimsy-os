@@ -540,13 +540,16 @@ CRTC and planes as a lease, the overlay gets the second screen's, and each is ma
 screen. The module (`src/modules/DualScreen.{h,cpp}`, the rule in `core/DualScreen.h`, the card
 code in libthimsy's `thimsy/kms.h`):
 
-- **Probes** whether the kernel makes leases (`sys.thimsy.display.leases`: `1`, `0`, unset while not
-  tried): at its start when Nano is not running, else at the first launch, once Nano has let go of
-  the card. It takes master of `/dev/dri/card0`, leases the first connected connector, revokes it
-  and drops master. A card another program holds (`EBUSY`), or one that cannot be opened yet (its
-  node not made when the session starts), is no answer: it is tried again at the first launch.
+- **Learns** whether the kernel makes leases (`sys.thimsy.display.leases`: `1`, `0`, unset while none
+  was needed) from the first lease a launch asks for (CU-RESTART-6). Until then they are expected to
+  work (`leasesExpected`). It does not touch the card at its start, which Nano waits for, nor at a
+  launch that needs no lease. If the kernel refuses, that game runs without leases on the screens as
+  arranged; at its end, before Nano starts, the arrangement and `Cap::DualScreen` go. A card another
+  program holds (`EBUSY`), that cannot be opened or that cannot serve the screens is no answer, nor is
+  a lease that fails for a passing reason such as `ENOMEM` (`leaseErrorIsRefusal`): the next launch
+  tries again. A kept app's own lease (Keep Running) answers in the same way (`makeLease`).
 - **Publishes** `sys.thimsy.display.dual` (`Cap::DualScreen`: External Display's Dual Screen choice)
-  when leases work, `device.json` lists an output, and Nano can draw its home on two screens
+  unless leases were refused, while `device.json` lists an output, and Nano can draw its home on two screens
   (DUAL-1b2 and DUAL-1b3, CU-DUAL-13). While
   the mode is `dual`, the first connected output `device.json` lists and a connected panel connector
   (DSI, eDP, LVDS, DPI) are both up, it publishes `sys.gammaos.display.main_now` (`monitor`, or
@@ -1096,7 +1099,8 @@ Design: `docs/linux/design/parity-19-keep-running.md`; DECISIONS KEEPRUN-1 to -8
   (base and `_1`, `_2`, ...; `nano/NanoKeepRule.h`), not RetroArch, on an image with
   `/usr/share/thimsy/features/keep-running` and MemTotal above 1300000 kB (`nano/NanoLowMem.h`; an
   unreadable MemTotal counts as low), run by the stage on KMS with the plane hook, with no Dual
-  Screen lease and `sys.thimsy.display.leases` = 1. The session writes `sys.thimsy.keep_running`
+  Screen lease and `sys.thimsy.display.leases` not `0` (unset: its own lease is the test,
+  CU-RESTART-6). The session writes `sys.thimsy.keep_running`
   (`1` or `0`, the marker and the cutoff) at start, for padd's Back hold.
 - **Its lease.** The Launch module takes master and leases the launch's output to the game
   (descriptor 9, `THIMSY_DRM_LEASE_FD`), and gives it `THIMSY_STAGE_SOCK`. A launch that is not kept

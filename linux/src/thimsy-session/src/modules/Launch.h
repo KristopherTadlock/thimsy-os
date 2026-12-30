@@ -158,8 +158,6 @@ constexpr const char* kParkedJson = "/run/thimsy/parked.json";
 constexpr const char* kKeyKeepRunning = "sys.thimsy.keep_running";
 // thimsy-session's keep-running marker (BR2_PACKAGE_THIMSY_SESSION_KEEPRUN; Cap::KeepRunning's).
 constexpr const char* kKeepRunningMarker = "/usr/share/thimsy/features/keep-running";
-// The DualScreen module's probe: "1" when display leases work on the card.
-constexpr const char* kKeyLeasesWork = "sys.thimsy.display.leases";
 constexpr const char* kMeminfo = "/proc/meminfo";
 constexpr const char* kPressureMemory = "/proc/pressure/memory";
 // The stage's socket, which a kept game's plane hook asks for its new lease after a resume.

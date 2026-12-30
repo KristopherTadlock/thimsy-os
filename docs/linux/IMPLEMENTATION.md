@@ -645,7 +645,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `ScreenSaver` | marker `screen-saver` (not installed) | IDLE: not built, after the Cube check (OQ-IDLE) |
 | `PadTransforms` | marker `pad-transforms` (not installed; no row reads the cap) | PADD-XFORM: the rows are padd's settings (`padd_settings.d/xform.inc`), shown on every device |
 | `PadActions` | marker `pad-actions` | PADD-ACTIONS |
-| `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the session's `DualScreen` module, when display leases work here, `device.json` lists an output and Nano draws on two screens (DUAL-1b2 and the overlay's DUAL-1b3, CU-DUAL-6, -13) |
+| `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the session's `DualScreen` module, unless the kernel refused a display lease (CU-RESTART-6), when `device.json` lists an output and Nano draws on two screens (DUAL-1b2 and the overlay's DUAL-1b3, CU-DUAL-6, -13) |
 | `QuickResume` | marker `quick-resume` | QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7) |
 | `BluetoothAudio` | marker `bluetooth-audio` | AUDIO-BT: bluez-alsa, inside the Bluetooth pack (the marker moves into it with `bt_pack.py`'s `EXTRA`; CU-AUDIO-BT-10) |
 | `KeepRunning` | marker `keep-running` (thimsy-session, `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN`, off until KEEPRUN's device checks 1 and 2 pass) and MemTotal above 1300000 kB (`NanoLowMem.h`) | KEEPRUN: an app kept running behind the home (parity plan item 19) |

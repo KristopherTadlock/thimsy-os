@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // DUAL-1: core/DualScreen.h's rule, and the DualScreen module on libthimsy's fake card
-// (testing/fake_kms.h): the probe, Cap::DualScreen and main_now, and a launch's two leases, given to
+// (testing/fake_kms.h): the first lease as the test, Cap::DualScreen and main_now, and a launch's two leases, given to
 // the launch's children through the module host (Module::launchFds) and taken back at its end.
 #include <fcntl.h>
 #include <string.h>
@@ -80,6 +80,28 @@ TEST(DualRule, TheCapabilityNeedsLeasesAnOutputAndNano) {
     EXPECT_TRUE(chooseDualArrangement(f).cap);
     EXPECT_FALSE(chooseDualArrangement(f).active);
     EXPECT_EQ(chooseDualArrangement(f).mainNow, "");
+}
+
+// The answer read with leasesExpected: only the kernel's refusal takes leases away (CU-RESTART-6).
+TEST(DualRule, LeasesAreExpectedUntilRefused) {
+    EXPECT_TRUE(leasesExpected(""));
+    EXPECT_TRUE(leasesExpected("1"));
+    EXPECT_FALSE(leasesExpected("0"));
+    EXPECT_FALSE(leasesTried(""));
+    EXPECT_TRUE(leasesTried("1"));
+    EXPECT_TRUE(leasesTried("0"));
+}
+
+TEST(DualRule, WhichLeaseErrorsAreARefusal) {
+    for (int e : {EOPNOTSUPP, ENOTTY}) {
+        EXPECT_TRUE(leaseErrorIsRefusal(e, true)) << e;
+        EXPECT_TRUE(leaseErrorIsRefusal(e, false)) << e;
+    }
+    EXPECT_TRUE(leaseErrorIsRefusal(EINVAL, true));
+    EXPECT_FALSE(leaseErrorIsRefusal(EINVAL, false));   // perhaps only this set of both panels
+    for (int e : {ENOMEM, EMFILE, ENFILE, EBUSY, EINTR, EACCES, ENOENT, ENOSPC}) {
+        EXPECT_FALSE(leaseErrorIsRefusal(e, true)) << e;
+    }
 }
 
 TEST(DualRule, BothScreensMustReadConnected) {
@@ -355,48 +377,176 @@ class DualModuleTest : public ::testing::Test {
     bool noCardYet = false;   // the card's node is not there: open() fails
 };
 
-TEST_F(DualModuleTest, ProbesAtStartWhileNanoIsAway) {
+// ---- The first lease is the test (CU-RESTART-6) ----------------------------------------------------
+
+// Nano waits for the modules' start, and the card's lock is the panel's while that lights: hands off.
+TEST_F(DualModuleTest, TheCardIsNotTouchedBeforeNano) {
     start();
-    EXPECT_EQ(key(kKeyDisplayLeases), "1");
-    EXPECT_EQ(kms.calls, std::vector<std::string>({"set_master", "lease 170,68,50,64,80", "revoke 1", "drop_master"}));
-    EXPECT_FALSE(kms.master);
-    ASSERT_EQ(opened.size(), 1u);
-    EXPECT_EQ(opened[0], svc.root() + "/dev/dri/card0");
-    EXPECT_TRUE(svc.logged("display leases work here (DSI-1 leased and revoked)"));
-    // The capability; the mode is not dual, so nothing is arranged.
+    EXPECT_TRUE(opened.empty());
+    EXPECT_TRUE(kms.calls.empty());
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    EXPECT_TRUE(svc.logged("display leases: not tried yet, expected to work"));
+}
+
+// Nor with a monitor in and Dual Screen chosen: the screens are arranged for Nano's first picture.
+TEST_F(DualModuleTest, AMonitorConnectedAtStartIsArrangedWithoutATest) {
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    EXPECT_TRUE(opened.empty());
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(key(kKeyDisplaySecond), "DSI-1");
+    EXPECT_EQ(key(kKeyDisplaySecondId), "1");
+}
+
+// The Dual Screen choice before any game was started: shown, and it works.
+TEST_F(DualModuleTest, TheSettingsWorkBeforeAnyGame) {
+    start();
     EXPECT_EQ(key(kKeyDisplayDual), "1");
     EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    svc.nano = true;
+    set(kKeyDisplayMode, "dual");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_TRUE(opened.empty());   // Nano holds the card
 }
 
-TEST_F(DualModuleTest, NanoHoldsTheCardAtStart) {
+// A session started again beside Nano knows no more and no less.
+TEST_F(DualModuleTest, ASessionStartedAgainBesideNano) {
     svc.nano = true;
     start();
+    EXPECT_TRUE(opened.empty());
     EXPECT_EQ(key(kKeyDisplayLeases), "");
-    EXPECT_TRUE(kms.calls.empty());
-    EXPECT_EQ(key(kKeyDisplayDual), "0");
-    EXPECT_TRUE(svc.logged("tried at the first launch"));
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
 }
 
+// What an earlier session of this boot learned stands.
+TEST_F(DualModuleTest, ARefusalOutlivesTheSession) {
+    svc.store().set(kKeyDisplayLeases, "0");
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    EXPECT_EQ(key(kKeyDisplayDual), "0");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    launch();
+    EXPECT_TRUE(opened.empty());
+    EXPECT_TRUE(holder->fds.empty());
+}
+
+// An ordinary launch pays nothing: no lease, so no test either.
+TEST_F(DualModuleTest, AnOrdinaryLaunchDoesNotTouchTheCard) {
+    start();
+    launch();   // docked mode
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_TRUE(opened.empty());
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+}
+
+// The first launch on two screens: its own leases are the test, with nothing made to be thrown away.
+TEST_F(DualModuleTest, TheFirstLeaseIsTheTest) {
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    launch();
+    ASSERT_EQ(opened.size(), 1u);
+    EXPECT_EQ(opened[0], svc.root() + "/dev/dri/card0");
+    EXPECT_EQ(kms.calls, std::vector<std::string>({"set_master", "lease 172,68,50,64,80", "lease 170,85,57"}));
+    EXPECT_EQ(key(kKeyDisplayLeases), "1");
+    EXPECT_TRUE(svc.logged("display leases work here (HDMI-A-1)"));
+    EXPECT_EQ(holder->fds.size(), 2u);
+}
+
+// A card another program still holds is no answer: one screen for this launch, tried again at the next.
 TEST_F(DualModuleTest, ACardAnotherHoldsIsTriedAgainLater) {
+    svc.store().set(kKeyDisplayMode, "dual");
     kms.masterHeldElsewhere = true;
     start();
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
     EXPECT_EQ(key(kKeyDisplayLeases), "");
-    EXPECT_TRUE(svc.logged("another holds the card"));
+    EXPECT_TRUE(svc.logged("dual: no leases for this launch: SET_MASTER"));
+    holder->end(*holder->ctx_);
+    kms.masterHeldElsewhere = false;
+    launch();
+    EXPECT_EQ(key(kKeyDisplayLeases), "1");
+    EXPECT_EQ(holder->fds.size(), 2u);
 }
 
+// A kernel that refuses: the game runs on the screen it was launched for, which stays the main one until
+// it ends; then the arrangement and the setting go, before Nano starts, and no launch tries again.
 TEST_F(DualModuleTest, AKernelWithoutLeases) {
+    svc.store().set(kKeyDisplayMode, "dual");
     kms.refuseLeases = true;
     start();
-    EXPECT_EQ(key(kKeyDisplayLeases), "0");
-    EXPECT_EQ(key(kKeyDisplayDual), "0");
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
     EXPECT_FALSE(kms.master);
+    EXPECT_EQ(key(kKeyDisplayLeases), "0");
     EXPECT_TRUE(svc.logged("display leases do not work here (CREATE_LEASE"));
+    svc.gamePgidValue = 4242;
+    set("sys.thimsy.game.pid", "4242");   // evaluated again under the game
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    svc.gamePgidValue = 0;
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(svc.mainNowAtEnd, "");
+    EXPECT_EQ(key(kKeyDisplayDual), "0");
+    EXPECT_EQ(key(kKeyDisplaySecond), "");
+    const size_t tried = opened.size();
+    launch();
+    EXPECT_EQ(opened.size(), tried);
+}
+
+// A first lease that fails for a passing reason is no refusal: Dual Screen stays, the next launch tries.
+TEST_F(DualModuleTest, APassingErrorIsNoRefusal) {
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    kms.leaseError = ENOMEM;
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_FALSE(kms.master);
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    EXPECT_TRUE(svc.logged("dual: no leases for this launch: HDMI-A-1: CREATE_LEASE"));
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    kms.leaseError = 0;
+    launch();
+    EXPECT_EQ(key(kKeyDisplayLeases), "1");
+    EXPECT_EQ(holder->fds.size(), 2u);
+}
+
+// The Launch module's own lease (Keep Running) was the first, and refused: the screens stay as they are
+// under that game too, and go at its end.
+TEST_F(DualModuleTest, ARefusalMetByAKeptAppCountsFromItsEnd) {
+    svc.store().set(kKeyDisplayMode, "dual");
+    start();
+    holder->game.hook = "none";   // no leases from this module
+    launch();
+    set(kKeyDisplayLeases, "0");
+    svc.gamePgidValue = 4242;
+    set("sys.thimsy.game.pid", "4242");
+    EXPECT_EQ(key(kKeyDisplayMainNow), "monitor");
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    svc.gamePgidValue = 0;
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayMainNow), "");
+    EXPECT_EQ(key(kKeyDisplayDual), "0");
+}
+
+// The same with the built-in screen as the main one: a game without the hook is still told its panel.
+TEST_F(DualModuleTest, ARefusalLeavesTheGameOnThePanel) {
+    svc.store().set(kKeyDisplayMode, "dual");
+    svc.store().set(kKeyDisplayMain, "panel");
+    kms.refuseLeases = true;
+    start();
+    launch();
+    EXPECT_EQ(key(kKeyDisplayMainNow), "panel");
+    svc.store().set(shaderpreload::kKeySafeMode, "1");
+    Env env;
+    host->gameEnvironment(holder->game, env);
+    EXPECT_EQ(env.entries(), std::vector<std::string>({"THIMSY_OUTPUT=DSI-1"}));
 }
 
 TEST_F(DualModuleTest, NoCapabilityUntilNanoDrawsOnTwoScreens) {
     svc.store().set(kKeyDisplayMode, "dual");
     start(/*nanoTwoScreens=*/false);
-    EXPECT_EQ(key(kKeyDisplayLeases), "1");
     EXPECT_EQ(key(kKeyDisplayDual), "0");
     EXPECT_EQ(key(kKeyDisplayMainNow), "");
     EXPECT_EQ(key(kKeyDisplaySecond), "");
@@ -661,20 +811,20 @@ TEST_F(DualModuleTest, NoLeasesWhenTheGamesAbiHasNoHookCopy) {
     EXPECT_EQ(holder->fds.size(), 2u);
 }
 
-// A card that cannot be opened when the session starts (its node not made yet) is no verdict
-// (review of #75): "0" would stand for the whole boot. It is tried again at the first launch.
-TEST_F(DualModuleTest, ACardNotThereYetIsTriedAgainAtTheFirstLaunch) {
+// A card that cannot be opened is no verdict (review of #75): "0" would stand for the whole boot.
+TEST_F(DualModuleTest, ACardThatCannotBeOpenedIsTriedAgainAtTheNextLaunch) {
     noCardYet = true;
     svc.store().set(kKeyDisplayMode, "dual");
     start();
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
     EXPECT_EQ(key(kKeyDisplayLeases), "");
-    EXPECT_EQ(key(kKeyDisplayDual), "0");
-    EXPECT_TRUE(svc.logged("display leases not tried: cannot open"));
-    EXPECT_FALSE(svc.logged("display leases do not work here ("));   // the probe gave no verdict
+    EXPECT_EQ(key(kKeyDisplayDual), "1");
+    EXPECT_TRUE(svc.logged("dual: no leases for this launch: cannot open"));
+    holder->end(*holder->ctx_);
     noCardYet = false;
     launch();
     EXPECT_EQ(key(kKeyDisplayLeases), "1");
-    EXPECT_EQ(key(kKeyDisplayDual), "1");
     EXPECT_EQ(holder->fds.size(), 2u);
 }
 
@@ -683,18 +833,6 @@ TEST_F(DualModuleTest, NoLeasesOnOneScreen) {
     launch();   // docked mode
     EXPECT_TRUE(holder->fds.empty());
     EXPECT_FALSE(kms.master);
-}
-
-TEST_F(DualModuleTest, ProbedAtTheFirstLaunchWhenNanoHadTheCard) {
-    svc.nano = true;
-    svc.store().set(kKeyDisplayMode, "dual");
-    start();
-    EXPECT_EQ(key(kKeyDisplayLeases), "");
-    svc.nano = false;   // Nano exits for the launch
-    launch();
-    EXPECT_EQ(key(kKeyDisplayLeases), "1");
-    EXPECT_EQ(key(kKeyDisplayDual), "1");
-    EXPECT_EQ(holder->fds.size(), 2u);
 }
 
 TEST_F(DualModuleTest, ACardThatCannotServeBothScreens) {
@@ -707,6 +845,7 @@ TEST_F(DualModuleTest, ACardThatCannotServeBothScreens) {
     EXPECT_FALSE(kms.master);
     EXPECT_TRUE(kms.leases.empty());
     EXPECT_TRUE(svc.logged("dual: no leases for this launch: the card has no CRTC"));
+    EXPECT_EQ(key(kKeyDisplayLeases), "");   // the card's limit, not the kernel's refusal
 }
 
 TEST_F(DualModuleTest, ASecondDescriptorForTheGameIsNotPassedOn) {
@@ -893,6 +1032,7 @@ class PanelModuleTest : public DualModuleTest {
 
 TEST_F(PanelModuleTest, NanosMenuPanelGoesToTheGameTheOtherToTheOverlay) {
     start();
+    EXPECT_TRUE(opened.empty());                  // arranged without a test (CU-RESTART-6)
     EXPECT_EQ(key(kKeyDisplayPanelSecond), "");   // until Nano names its menu's panel
     EXPECT_EQ(key(kKeyDisplayPanelsSplit), "0");
     set(kKeyDisplayPanelMain, "DSI-2");
@@ -936,6 +1076,40 @@ TEST_F(PanelModuleTest, ADualStackGameLeasesBothPanels) {
     Env after;
     host->gameEnvironment(holder->game, after);
     EXPECT_TRUE(after.entries().empty());
+}
+
+// Two panels on a kernel that refuses: split until the first launch has told, one screen after it.
+TEST_F(PanelModuleTest, ARefusalEndsTheSplit) {
+    kms.refuseLeases = true;
+    start();
+    set(kKeyDisplayPanelMain, "DSI-2");
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "1");
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_FALSE(kms.master);
+    EXPECT_EQ(key(kKeyDisplayLeases), "0");
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "0");
+    EXPECT_EQ(key(kKeyDisplayPanelSecond), "");
+}
+
+// A set of both panels the kernel will not take (EINVAL) says nothing of leases: the split stays, and an
+// ordinary game's lease tells. A kernel that does not know the call (ENOTTY) has refused.
+TEST_F(PanelModuleTest, ADualStackSetNotTakenIsNoRefusal) {
+    start();
+    set(kKeyDisplayPanelMain, "DSI-2");
+    holder->game.extra[kLaunchDualStack] = "1";
+    kms.leaseError = EINVAL;
+    launch();
+    EXPECT_TRUE(holder->fds.empty());
+    EXPECT_EQ(key(kKeyDisplayLeases), "");
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "1");
+    kms.leaseError = ENOTTY;
+    launch();
+    EXPECT_EQ(key(kKeyDisplayLeases), "0");
+    holder->end(*holder->ctx_);
+    EXPECT_EQ(key(kKeyDisplayPanelsSplit), "0");
 }
 
 // A Dual-Stack game on one screen (or one panel left) is an ordinary game.
