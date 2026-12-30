@@ -660,19 +660,19 @@ Outcome getPrograms(const Options& o, const std::string& file, const std::string
     if (games.empty()) return failed("nodrive", "the card's games drive is not there to write to");
 
     std::vector<ProgramCopy> copies;
-    bool missing = false;
+    size_t absent = 0;   // missing on the card and not in the file
     uint64_t total = 0;
     for (const Program& p : running.programs) {
         if ((group != "*" && p.group != group) || programWhole(games, p)) continue;
-        missing = true;
         if (const TarMember* t = u.program(p.path(), p.size)) {
             copies.push_back(ProgramCopy{&p, u.file.get(), t->offset});
             total += 2 * p.size;
         } else {
+            absent++;
             say(o, "the file has no " + p.path());
         }
     }
-    if (missing && copies.empty()) return failed("version", "the file has none of the programs that are missing", u.m.version);
+    if (absent && copies.empty()) return failed("version", "the file has none of the programs that are missing", u.m.version);
     Folder opt;
     uint64_t room = 0, cluster = 1, need = kDriveSpare;
     if (!opt.open(games, kProgramsFolder, true, &err) || !opt.freeBytes(&room, &cluster)) return failed("nodrive", err);
@@ -696,6 +696,10 @@ Outcome getPrograms(const Options& o, const std::string& file, const std::string
     // Other versions' files of these programs go, unless they are those of an update that is not over.
     RecordPair records;
     if (readRecords(disk, &records, nullptr) && records.value.step == Step::Idle) cleanPrograms(games, {&running}, {});
+    if (absent) {
+        return failed("version", std::to_string(copies.size()) + " copied, the file has not the other " + std::to_string(absent),
+                      u.m.version);
+    }
     return done("done", std::to_string(copies.size()) + " copied");
 }
 

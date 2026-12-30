@@ -1177,6 +1177,16 @@ TEST_F(ProgramsTest, GetBack) {
     has(v1.programs);
 }
 
+// What the file has is copied, and it is not said that all is there.
+TEST_F(ProgramsTest, GetBackFromAFileThatHasOnlySome) {
+    for (const Prog& p : v1.programs) take(p);
+    EXPECT_EQ("version", get(d.put(wholeOf(v3), v3)));
+    EXPECT_TRUE(d.hasProgram(v1.programs[0]));
+    EXPECT_FALSE(d.hasProgram(v1.programs[3]));
+    EXPECT_EQ("done", get(d.put(wholeOf(v1), v1, "whole")));
+    has(v1.programs);
+}
+
 TEST_F(ProgramsTest, GetBackWhileAnUpdateWaits) {
     prepare(stepOf(v1, v2), v2);
     take(v1.programs[3]);
