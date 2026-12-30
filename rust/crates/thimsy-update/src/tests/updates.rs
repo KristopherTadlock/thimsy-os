@@ -9,6 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::os::unix::fs::symlink;
 use std::rc::Rc;
 
+use super::release::RELEASE;
 use super::watch::Watch;
 use super::*;
 use crate::card::first_start_done;
@@ -36,11 +37,6 @@ impl Watch for Hook {
 
 pub fn shown(path: &Path) -> String {
     path.to_str().unwrap().into()
-}
-
-fn mkfifo(path: &Path) {
-    let done = std::process::Command::new("mkfifo").arg(path).status();
-    assert!(done.unwrap().success());
 }
 
 /// The versions the tests go between, and a device with the first.
@@ -218,7 +214,7 @@ fn refusals_write_nothing() {
     b.refused(&named("text"), "damaged");
     fs::create_dir(named("folder")).unwrap();
     b.refused(&named("folder"), "nofile");
-    mkfifo(&named("pipe"));
+    fifo::make(&named("pipe"));
     b.refused(&named("pipe"), "nofile");
 
     let good_step = step(&b.v1, &b.v2);
@@ -397,7 +393,7 @@ fn the_drive_is_anyones() {
         },
         |path, _, data| put(path, &data[..data.len() - 4096]), // cut short
         |path, _, _| fs::create_dir(path).unwrap(),
-        |path, _, _| mkfifo(path),
+        |path, _, _| fifo::make(path),
         |path, real, data| {
             // a link to the real bytes
             put(real, data);
@@ -866,69 +862,17 @@ fn the_status() {
 /// The files that tools/mkupdate.py writes, a step and a whole one, install.
 #[test]
 fn files_of_the_release_tool() {
-    let mut b = Bench::new();
-    let stays = Prog::new("ppsspp", 3100, 401);
-    let core = |length, seed| Prog::new("core-mgba", length, seed).core();
-    b.v1.programs = vec![stays.clone(), core(3200, 402)];
-    b.v2.programs = vec![stays, core(4200, 412)];
-    let made = b.d.dir.join("made");
-    let python = std::env::var_os("THIMSY_PYTHON").unwrap_or("python3".into());
-    let run = |arguments: &[&str]| {
-        let mut tool = std::process::Command::new(&python);
-        tool.arg("-B").arg(source_dir().join("tools/mkupdate.py"));
-        let ran = tool.args(arguments).current_dir(&made).output().unwrap();
-        let said = String::from_utf8_lossy(&ran.stderr);
-        assert!(ran.status.success(), "{said}");
-    };
-    for v in [&b.v1, &b.v2] {
-        let name = |what: &str| format!("{}.{what}", v.name);
-        let programs = made.join(name("programs"));
-        put(&programs.join("programs.json"), v.list());
-        for p in &v.programs {
-            put(&programs.join("opt").join(p.path()), &p.data);
-        }
-        put(&made.join(name("boot")), &v.boot);
-        put(&made.join(name("root")), &v.root);
-        let (boot, root) = (name("boot"), name("root"));
-        let (programs, out) = (name("programs"), name("update.tar"));
-        run(&[
-            "whole",
-            "--layout",
-            LAYOUT,
-            "--device",
-            DEVICE,
-            "--family",
-            "rk3566",
-            "--version",
-            v.name,
-            "--boot",
-            &boot,
-            "--root",
-            &root,
-            "--programs",
-            &programs,
-            "--out",
-            &out,
-        ]);
-    }
-    let (from, to) = ("0.1.0.update.tar", "0.2.0.update.tar");
-    run(&[
-        "step",
-        "--from",
-        from,
-        "--to",
-        to,
-        "--out",
-        "step.update.tar",
-    ]);
-    for file in [to, "step.update.tar"] {
-        let file = made.join(file);
-        let d = Device::new(&b.v1);
+    let release = RELEASE.as_ref().unwrap_or_else(|why| panic!("{why}"));
+    let (old, new) = (&release.old, &release.new);
+    for data in [&release.whole, &release.step] {
+        let d = Device::new(old);
+        let file = d.games.join("u.update.tar");
+        put(&file, data);
         updater::check(&d.options(), bytes(&file)).unwrap();
         d.apply(&file).unwrap();
-        assert!(b.v2.programs.iter().all(|p| d.has_program(p)));
+        assert!(new.programs.iter().all(|p| d.has_program(p)));
         assert_eq!((d.loader(), d.start()), (Boot::Start, End::Restart));
         assert_eq!(d.loader(), Boot::Trial);
-        assert_eq!(d.runs(Boot::Trial, &[&b.v2]), Some(0));
+        assert_eq!(d.runs(Boot::Trial, &[new]), Some(0));
     }
 }
