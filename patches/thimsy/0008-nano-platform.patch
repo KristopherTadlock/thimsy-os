@@ -7679,10 +7679,10 @@ index 00000000000..731ce36af61
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
 new file mode 100644
-index 00000000000..3a4ea69b167
+index 00000000000..145600f80f1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/OverlayLayerSf.cpp
-@@ -0,0 +1,208 @@
+@@ -0,0 +1,209 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7761,9 +7761,10 @@ index 00000000000..3a4ea69b167
 +AppBehind appBehind() {
 +    if (!property_get_bool("persist.gammaos.nano.raise.small_set", true)) return AppBehind::NotAsked;
 +    static android::overlayraise::FocusedFor focus;
-+    char app[PROPERTY_VALUE_MAX] = {};
++    char app[PROPERTY_VALUE_MAX] = {}, launch[PROPERTY_VALUE_MAX] = {};
 +    if (property_get_bool("sys.gammaos.nano.app_launched", false)) property_get("sys.gammaos.gamepad.fg_pkg", app, "");
-+    return focus.up(android::uptimeMillis(), app) ? AppBehind::Up : AppBehind::Starting;
++    property_get("sys.gammaos.nano.launch_begun", launch, "");   // set at each launch, before the old app closes
++    return focus.up(android::uptimeMillis(), app, launch) ? AppBehind::Up : AppBehind::Starting;
 +}
 +
 +bool endsWithApp() { return false; }
@@ -12442,7 +12443,7 @@ index 00000000000..0b4260d5aa4
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 new file mode 100644
-index 00000000000..946d0584c28
+index 00000000000..cac7b212542
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/OverlayLayer.h
 @@ -0,0 +1,267 @@
@@ -12558,7 +12559,7 @@ index 00000000000..946d0584c28
 +//     the menu by the device's RAM alone (the host; Android with persist.gammaos.nano.raise.small_set 0).
 +//   - Starting: it does, but the app has no picture yet, so it is still loading.
 +//   - Up: the app's picture is on the screen (Linux: the hook in the game has sent its buffers, which
-+//     it makes once the game has set its video mode; Android: it has had focus for a while, FocusedFor).
++//     it makes once the game has set its video mode; Android: it has had focus for a while since its launch, FocusedFor).
 +enum class AppBehind { NotAsked, Starting, Up };
 +AppBehind appBehind();
 +
