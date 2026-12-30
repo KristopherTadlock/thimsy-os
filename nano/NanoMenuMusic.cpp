@@ -1477,7 +1477,7 @@ void NanoMenu::musicTick() {
     // player is open on the Waves visualizer (vis 0). ps3bg ramps the blend internally
     // (~1s) so the leave transition still plays after the player closes; setting it
     // every frame (here, before the !mMpActive early-out) covers enter AND leave.
-    ps3bg::setMusicVisTarget((mMpActive && mMpVis == 0) ? 1.0f : 0.0f);
+    ps3bg::setMusicVisTarget(mpWavesShown() ? 1.0f : 0.0f);
     float dt = mFrameDt;
     if (dt < 0.0f || dt > 0.2f) dt = 0.016f;
     // Player ENTER/LEAVE cross-fade, 1:1 with the web (drawBG mpEnterRaw/mpChromeRaw):
@@ -1628,7 +1628,7 @@ int NanoMenu::mpVisEffectId() const {
 
 void NanoMenu::mpCycleVis() {
     mMpVis = (mMpVis + 1) % mpVisCount();   // 0 Waves, 1 Canyon, 2 Globe, 3.. wallpaper effects
-    if (mMpVis == 0)      mMpBanner = "XMB Waves";
+    if (mMpVis == 0)    { mMpBanner = "XMB Waves"; mMpWavesChosen = true; }
     else if (mMpVis == 1) mMpBanner = "Canyon";
     else if (mMpVis == 2) mMpBanner = "Globe";
     else                  mMpBanner = kEffectNames[mpVisEffectId()];
@@ -1703,8 +1703,10 @@ void NanoMenu::renderMusicPlayer() {
 
     // Scrim: darken a busy custom wallpaper so the Now-Playing art / text / controls read clearly
     // (music players conventionally dim the background). Only over a custom wallpaper - the default
-    // wave keeps the clean 1:1 web look - and faded out as a full-screen visualizer takes over.
-    if (wallpaperActive(mRenderingPanel)) {
+    // wave keeps the clean 1:1 web look - and faded out as a full-screen visualizer takes over. Also over
+    // a look's own light background (the DSi field), which the white text would be lost on.
+    const bool lightLook = ps3bg::still() && mMpVis < 3 && !overAppScrim() && ps3bg::backgroundLuma() >= 0.4f;
+    if (wallpaperActive(mRenderingPanel) || lightLook) {
         float visCov = fmaxf(mMpCanyonAlpha, mMpGlobeAlpha);
         float scrimA = 0.5f * (1.0f - 0.8f * fminf(1.0f, visCov)) * enter;
         if (scrimA > 0.01f) drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, scrimA);

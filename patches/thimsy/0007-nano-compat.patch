@@ -10340,7 +10340,7 @@ index 00000000000..4bcea952e64
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
-index 6ea9728fdc3..a14f8ca0e45 100644
+index 6ea9728fdc3..a332de17f7a 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 @@ -1,7 +1,7 @@
@@ -10352,7 +10352,16 @@ index 6ea9728fdc3..a14f8ca0e45 100644
  the hot path: the launcher talks to DRM/KMS (or SurfaceFlinger as a fallback), EGL,
  FreeType, libpng, and the media NDK directly. This keeps it fast and small enough for
  Allwinner A133 / 1 GB devices.
-@@ -59,7 +59,7 @@ up EGL/DRM; `threadLoop()` is the application.
+@@ -52,14 +52,14 @@ up EGL/DRM; `threadLoop()` is the application.
+ `render()` (NanoMenuRender.cpp) is the per-frame orchestrator:
+ 
+ 1. **Shared per-frame work** — OTA pump, scraper live-reload poll, glyph-atlas reset,
+-   `updateEffect()` (wave/particle time), `ps3bg::newFrame()`, and the video-wallpaper
+-   ticks. This must run once regardless of theme.
++   `updateEffect()` (wave/particle time), `ps3bg::newFrame()`, `lookWaveUpdate()`
++   (whether the look has the wave at all: `ps3bg::setStill`), and the video-wallpaper ticks. This must run once regardless of theme.
+ 2. **Secondary pass** — renders the bottom panel (RG-DS style dual screen) into the
+    secondary DRM AHB or EGL surface. It temporarily remaps `mWidth`/`mHeight` to the
     secondary panel dimensions around each theme helper (those helpers project via
     `mWidth`/`mHeight`); the save/restore must be exact or text mis-projects on rotated
     single-display devices.
