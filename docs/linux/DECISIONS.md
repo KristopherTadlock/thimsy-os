@@ -5555,3 +5555,16 @@ What Nano writes into folders and settings in Rust: `NanoAtomicFile.h` and `Nano
   - The model that the renderer reads in every frame stays C++ maps, filled once from the Rust's answer. `RecentGames` stays too: it reads the menu's own lists where they are, before every frame, and goes with the menu class, as does `keepPlatformTexts`, which works on the menu's entries.
   - ES-DE's tables are Rust source, `esde_system/names.rs` and `emulators.rs`; `nano/tools/gen_esde_emulators.py` writes the second. Nothing in C++ read the `.inc` files but the module itself.
   - Old and new were held together on every variant, color scheme and aspect ratio of Slate, Colorful and Art Book Next (10,800 loads), and on 500,000 small themes, made and damaged at random, with their includes: the same model, draw order, limits, errors and log lines. A load takes two thirds of the time it did.
+
+### Stage 5, video containers, subtitles and playlists (2026-12-30)
+
+What the player and the lists read from strangers' files and servers, in Rust: .avi files, transport streams and their tables, DVB subtitles, CEA-608 captions, a Matroska film's texts, the bounds of an MP4's tables, `.m3u` playlists, station and channel lists, the addresses in them, and HLS. Modules of `rust/crates/nano-core/src`, behind the same headers.
+
+- **RUST-66, what is Rust here, and what stays.**
+  - **C++ keeps what belongs to the system:** the NDK's media types and the player, liba52, the HLS thread with its `Http` requests, the data sources (a thin class over an object of Rust's), and the framing of Ogg and ADTS in `NanoIcyDemux`. Which address is asked next, what is played of a list, where a stream goes on after a drop, and the file that is written and read at once with its room given back, are `hls.rs` and `hls/ring.rs`.
+  - **A second form on the bridge.** A `fill` function writes into memory of the caller's, so a film's bytes are not copied once more, and may run on several threads for one object: the HLS fetcher writes while the player reads.
+  - **What is done for each packet stays inline C++:** `nano/NanoTsPacket.h` reads a packet's header and a time. `nano-core/tests/ts_packet.rs` compiles it and holds it to the Rust on 100,000 packets.
+  - **How old and new were held together:** 5.7 million cases, random and damaged, through both, with the same answers; 40,000 whole HLS sessions and 300,000 stations on a made-up network and clock; 60,000 folders with lists. On files of 311 and 375 MB reads take as long as before and a seek in an .avi a quarter less. Only putting a stream's pieces together costs more: under 0.2 µs of a PC's time a packet, about 70 ms for a minute of television.
+  - **Small differences:** entries whose names are the same but for capitals keep the list's order, where it was left open. An HLS reader that came just as the stream ended could miss the last bytes; it has them now. Numbers that ran over their type are held at its end.
+  - **Kept as it was, to look at one day:** a roll-up caption leaves the row above the kept ones uncleared.
+  - **Licences:** `dvb_sub.rs` and the files in `dvb_sub/` are translated in part from VLC and stay under the LGPL 2.1 or later, inside `libnano_ffi` (`nano/NOTICE`).

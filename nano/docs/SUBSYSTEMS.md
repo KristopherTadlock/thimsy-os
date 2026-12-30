@@ -58,7 +58,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 
 - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
 - `NanoMediaKeys.h` — what a Bluetooth remote is told of the player, and how its buttons are taken (used by `NanoMenuMedia.cpp`, `NanoMenuInput.cpp` and `NanoMenuMusic.cpp`).
-- `NanoM3u.h`, `NanoM3uFile.h` — a music playlist that is the player's `.m3u` file, read and changed.
+- `NanoM3u.h`, `NanoM3uFile.h` — a music playlist that is the player's `.m3u` file, read and changed (Rust: `m3u.rs`, `m3u_file.rs`).
 - `NanoMenuMusicCanyon.cpp` / `.h`, `NanoMenuMusicGlobe.cpp` / `.h`,
   `NanoMenuMusicGlobeScenes.h` — music visualizers.
 - `NanoCanyonGround.h` — how wide Canyon's ground is and how it moves while landscapes fade.
@@ -76,10 +76,11 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 
 ## Demuxers + codecs
 
-- `NanoTsRead.h`, `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking.
-- `NanoAviFile.cpp` / `.h` — RIFF/AVI container parser (host-tested); `NanoAviDemux.cpp` / `.h` — plays from it.
-- `NanoHls.cpp` / `.h`, `NanoIcyDemux.cpp` / `.h` — HLS fetch + raw stream demux.
-- `NanoDvbSub.cpp` / `.h`, `NanoCea608.cpp` / `.h` — subtitle/caption decoders.
+- `NanoTsPacket.h`, `NanoTsRead.h`, `NanoTsDemux.cpp` / `.h`, `NanoTsDescramble.cpp` / `.h` — MPEG-TS demux + CA masking (the reading in Rust: `ts_read.rs`, `ts_read/`).
+- `NanoAviFile.cpp` / `.h` — RIFF/AVI container parser (Rust: `avi_file.rs`; host-tested); `NanoAviDemux.cpp` / `.h` — plays from it.
+- `NanoHls.cpp` / `.h`, `NanoIcyDemux.cpp` / `.h` — HLS fetch (Rust: `hls.rs`, `hls/ring.rs`; the thread and the connections in C++) + raw stream demux.
+- `NanoDvbSub.cpp` / `.h`, `NanoCea608.cpp` / `.h` — subtitle/caption decoders (Rust: `dvb_sub.rs`, `cea608.rs`); `NanoMkvText.h`, `NanoVidContainer.h` — a film's own subtitles and the bounds of its tables (Rust: `mkv_text.rs`, `vid_container.rs`).
+- `NanoMediaFetch.h`, `NanoStreamList.h`, `NanoHttpAddress.h`, `NanoLogUrl.h` — what a stream, a station or a list is asked for, and how its answer is read (Rust: `media_fetch.rs`, `stream_list.rs`, `http_address.rs`).
 - `NanoAc3.cpp` / `.h` (over vendored `liba52`), `NanoAacDec.cpp` / `.h` — audio codecs.
 
 ## On-screen keyboard
