@@ -24,6 +24,7 @@ def colorful_zip():
 
 # Colorful's own files that scripts/colorful_theme.sh removes for this project's.
 REPLACED = {"_inc/systems/images/quake.webp", "_inc/systems/images/ports.webp", "_inc/systems/images/androidapps.webp",
+            "_inc/systems/images/auto-lastplayed.webp",
             "_inc/systems/metadata-global/androidapps.xml"}
 
 

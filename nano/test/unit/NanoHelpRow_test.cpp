@@ -30,15 +30,15 @@ namespace {
 // Label widths in the theme's bold font at 15.6 px, by what the prompts say in English.
 const std::map<std::string, float> kEnglish = {
     {"options", 61}, {"menu", 42}, {"select", 46}, {"view media", 83}, {"Favorites", 72}, {"search", 55},
-    {"system", 57}, {"back", 38}, {"random", 62}, {"choose", 57}, {"change value", 104}, {"close menu", 90}};
+    {"system", 57}, {"page", 39}, {"back", 38}, {"random", 62}, {"choose", 57}, {"change value", 104}, {"close menu", 90}};
 // Greek, one of the longest: 8.3 px a letter, as the English ones have.
 const std::map<std::string, float> kGreek = {
     {"options", 66}, {"menu", 42}, {"select", 58}, {"view media", 141}, {"Favorites", 75}, {"search", 83},
-    {"back", 33}};
+    {"back", 33}, {"system", 66}, {"page", 50}, {"random", 58}};
 
 Prompts listPrompts() {   // NanoMenu::esdeViewPrompts, a game list on a textlist
-    return {{"left/right", "system"}, {"a", "select"}, {"b", "back"}, {"x", "view media"}, {"back", "options"},
-            {"thumbstickclick", "random"}, {"y", "Favorites"}, {"start", "menu"}};
+    return {{"left/right", "system"}, {"lr", "page"}, {"a", "select"}, {"b", "back"}, {"x", "view media"},
+            {"back", "options"}, {"thumbstickclick", "random"}, {"y", "Favorites"}, {"start", "menu"}};
 }
 Prompts systemPrompts() { return {{"up/down", "choose"}, {"a", "select"}, {"back", "search"}, {"start", "menu"}}; }
 const Prompts kListOwn = {{"x", "view media"}, {"y", "Favorites"}};
@@ -231,10 +231,29 @@ TEST(NanoHelpRow, OneElementStaysAsItWas) {
     EXPECT_EQ(ids(rows[0]), "back a x y");
     rows = {themePrompts("", listPrompts())};   // no entries: every one
     addOwn(rows, {true}, kListOwn);
-    EXPECT_EQ(ids(rows[0]), "back start a b left/right thumbstickclick x y");
+    EXPECT_EQ(ids(rows[0]), "back start a b left/right lr thumbstickclick x y");
     rows = {themePrompts("start a LEFT/RIGHT, up/down", systemPrompts())};
     addOwn(rows, {true}, kSystemOwn);
     EXPECT_EQ(ids(rows[0]), "start a up/down back");
+}
+
+// A theme that lists no entries has every prompt in one row, L/R PAGE among them (CU-ESDE-PAGE). On a small
+// screen the directions are the first to go, then the shoulders, whole, never Select, Options or Menu.
+TEST(NanoHelpRow, PageGivesWayOnASmallScreen) {
+    for (const Theme& t : {k43, k11, kUpright})
+        for (const auto* words : {&kEnglish, &kGreek}) {
+            Screen s{t, {themePrompts("", listPrompts())}, {}, {}};
+            addOwn(s.prompts, {true}, kListOwn);
+            s.lay(*words);
+            expectClean(s);
+            const std::string row = " " + s.shown(0) + " ";
+            for (const char* kept : {" a ", " start ", " back "}) EXPECT_NE(row.find(kept), std::string::npos) << row;
+            EXPECT_EQ(row.find(" left/right "), std::string::npos) << row;
+            if (t.W == 480) { EXPECT_EQ(row.find(" lr "), std::string::npos) << row; }
+        }
+    Screen wide{k169, {themePrompts("a,lr", listPrompts())}, {}, {}};
+    wide.lay(kEnglish);
+    EXPECT_EQ(wide.shown(0), "a lr");
 }
 
 // colorful-simplified on the Cube, medium font: 0.0462963 of 720, text 24.3 px, icons 29 px.

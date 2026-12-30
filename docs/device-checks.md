@@ -731,10 +731,18 @@ device tests we need and we can do them later"). New ones are added here as the 
   inside the root menu: backing out ends at the platforms list.
 - [ ] **Applications and Recently Played as platforms (CU-ESDE-PLATFORMS, Android and Linux).** In the default theme: after the last
   system come Applications (this project's drawing of a handheld) and Recently Played, with their names in the chosen language, also
-  after the language is changed. By the D-pad, the shoulder buttons and touch. The time from power-on to the platforms list is as before.
+  after the language is changed. By the D-pad and touch. The time from power-on to the platforms list is as before.
 - [ ] **Recently Played (CU-ESDE-PLATFORMS).** The games of the XMB's Recently Played, newest first. One starts in its own emulator; after
-  it the home is on Recently Played with that game first. Its options (Select) are those of its own system. In a game list, L1 and R1
-  go from the last system to Recently Played, past Applications.
+  it the home is on Recently Played with that game first. Its options (Select) are those of its own system. In a game list, Right
+  goes from the last system to Recently Played, past Applications.
+- [ ] **L1 and R1 page (CU-ESDE-PAGE, Android and Linux).** In a long game list of the default theme, and in one with a grid and one with
+  a horizontal carousel: R1 goes on by the games the list shows, L1 back, with one scroll sound; near an end the first press is on the
+  last or first game and the next does nothing; a grid keeps its column. The platform stays. Left/Right still change platform over a
+  list, Up/Down over a horizontal carousel. The help row says PAGE beside the shoulder icon, SYSTEM only beside a direction, and fits on
+  a 640x480 screen; a tap on the left or right half of PAGE pages. The same in Recently Played; in the platforms list they do nothing.
+- [ ] **A grid beside a monitor (CU-ESDE-PAGE-4).** Dual Screen, a theme with a grid of games on the panel: Up in the first row and Down
+  in the last one change platform, also from Applications; Down held through the list stops at its last row.
+  The help row shows no SYSTEM.
 - [ ] **Applications (CU-ESDE-PLATFORMS).** A opens the grid, Back returns to the platforms list on Applications. An app started there and
   left again: the home comes back.
 - [ ] **Their switches (CU-ESDE-PLATFORMS).** Start on each, then its settings row: Game Systems opens on its row. A and X turn it off; it leaves the

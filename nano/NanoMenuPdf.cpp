@@ -390,7 +390,7 @@ void NanoMenu::pdfTurn(int dir, bool toBottom) {
     mPdfPage = p;
     nanomanual::forgetFailed(&mPdfTex, p);
     mPdfPanY = toBottom ? 1e9f : 0.0f;   // clamped to the page on the next frame
-    esdeSfx(4);
+    esdeSfx(3);
     mDisplayDirty = true;
 }
 

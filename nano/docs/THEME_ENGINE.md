@@ -185,15 +185,17 @@ it is captured with `DisplayClock` on to keep it live.)
 - **Per-system logos** via `${logoSource}/${system.theme}.svg` (nanosvg), `maxSize`-fit.
 - **helpsystem** builds the view's full prompt set the way `SystemView`/`GamelistView::
   getHelpPrompts` (+ `ViewController`'s global `start=menu`) do under the reference settings
-  (QuickSystemSelect=leftrightshoulders, FavoritesAddButton on, RandomEntryButton=games,
+  (FavoritesAddButton on, RandomEntryButton=games,
   ScreensaverControls off): the system view emits choose/select/menu, the gamelist emits
-  system/select/back/view-media/options/random/favorites/menu. The **`<entries>`** allow-list
+  system/page/select/back/view-media/options/random/favorites/menu. The **`<entries>`** allow-list
   on the helpsystem element then filters that set to the icons the theme lists (ABN trims the
   gamelist bar to `back,start,a` = OPTIONS/MENU/SELECT); `all`/absent keeps every prompt, as
   `HelpComponent::updateGrid` does. The **choose** icon tracks the system primary (vertical
   carousel/textlist -> up/down, horizontal -> left/right, grid -> all four); the **system**
-  icon mirrors `mLeftRightAvailable` + `getQuickSystemSelectLeftButton` (vertical/textlist
-  gamelist -> `left/right` dpad, horizontal-carousel/grid -> `lr` shoulders). Prompts are
+  icon is the direction that changes platform (vertical/textlist gamelist -> `left/right`,
+  horizontal carousel -> `up/down`, grid -> no prompt).
+  The shoulders (`lr`) are **page**, not ES-DE's quick system select: `esdePage` goes on by what the
+  primary noted in `mEsdeShown` as it was drawn (`NanoEsdePage.h`, CU-ESDE-PAGE). Prompts are
   deduped by icon and sorted by ES-DE's fixed priority (as `Window::setHelpPrompts` does),
   then laid out icon+label centered on the element with a rounded plate. Icons are ES-DE's
   built-in button graphics tinted by `iconColor`, unless the theme overrides a button with
@@ -550,7 +552,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
   spacing from the box height and slides items along Y (`itemSpacing.y = ((size.y - itemSize.y*
   maxItemCount)/maxItemCount) + itemSize.y`) with the cross axis centred. A gamelist carousel binds
   each entry's scraped box (contain-fit) as the item media, standing in for ES-DE's imageType.
-- **Navigation sounds**: the theme's `<sound name=...>` wavs (systembrowse, quicksysselect, select,
+- **Navigation sounds**: the theme's `<sound name=...>` wavs (systembrowse, select,
   back, scroll, favorite, launch) play through the shared low-latency SFX player on the matching nav
   event, cached at theme load so playback never races the per-system doc reload. The wav loader takes
   16/24/32-bit integer and 32-bit float PCM (down-converted to 16-bit), not just 16-bit. Gated by

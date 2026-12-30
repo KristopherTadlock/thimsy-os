@@ -928,6 +928,7 @@
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
     "nano:NanoEsdeArt.h",
+    "nano:NanoEsdePage.h",
     "nano:NanoEsdePlatforms.h",
     "nano:NanoEsdeTheme.h",
     "nano:NanoExtPads.h",
@@ -7061,6 +7062,12 @@
     "nano:NanoEsdeMenuInk.h"
    ]
   },
+  "test/unit/NanoEsdePage_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoEsdePage.h"
+   ]
+  },
   "test/unit/NanoEsdePlatforms_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11603,6 +11610,12 @@
    "needs": {}
   },
   "test/unit/NanoEsdeMenuInk_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoEsdePage_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

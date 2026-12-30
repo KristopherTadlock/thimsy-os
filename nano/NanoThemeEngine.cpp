@@ -3640,6 +3640,9 @@ void NanoMenu::renderEsde() {
                 int wa = (int)primary->getU("itemsAfterCenter", 8);
                 span = std::min(12, std::max(wb, wa));
             }
+            // A page of games (esdePage): what fits the box; of a wheel, the entries whose middle is in sight.
+            const TouchRect inSight = touchArea.clippedTo({0.0f, 0.0f, (float)mWidth, (float)mHeight});
+            int wheelShown = 0;
             auto wrapIdx = [&](int v) { int n = count; return ((v % n) + n) % n; };
             auto drawItem = [&](int iRaw) {
                 int idx = wrapIdx(iRaw);
@@ -3673,6 +3676,7 @@ void NanoMenu::renderEsde() {
                     float ry = wheelPivotX * saw + wheelPivotY * caw;
                     slotCx = cx + (rx - wheelPivotX);
                     slotCy = cyc + (ry - wheelPivotY);
+                    if (inSight.contains(slotCx, slotCy)) wheelShown++;
                     // itemAxisHorizontal keeps the ARC position but discards the tilt from the item's
                     // own draw transform, so the marquee/text is drawn upright on the curve.
                     if (wheelAxisHoriz) itemAngleRad = 0.0f;
@@ -3921,6 +3925,7 @@ void NanoMenu::renderEsde() {
                 for (int k = span; k >= 1; k--) { drawItem(center - k); drawItem(center + k); }
                 drawItem(center);
             }
+            if (gamelist) mEsdeShown = {isWheel ? wheelShown : nanoesdepage::whole(maxItemCount), 1};
             if (carClip) glDisable(GL_SCISSOR_TEST);
         } else if (isGrid) {
             // ES-DE GridComponent: a multi-column cover grid with row-window scrolling and a
@@ -3987,6 +3992,7 @@ void NanoMenu::renderEsde() {
             if (!fractionalRows) visRows = floorf(visRows);
             if (h <= 0.0f || visRows <= 0.0f) visRows = 1.0f;   // no height: the division has no result
             if (visRows > 1000.0f) visRows = 1000.0f;
+            if (gamelist) mEsdeShown = {nanoesdepage::whole(visRows), columns};   // a page (esdePage)
 
             // Scroll toward the cursor's row (clamped, no wrap = LIST_PAUSE_AT_END).
             int cursorRow = sel / columns;
@@ -4357,6 +4363,7 @@ void NanoMenu::renderEsde() {
             // than a plain floor(h/entrySize) when the remainder is at least half the extra spacing.
             float lineSpacingH = rowH - fontPx(primary, 0.045f) * FONT_CHAR_H;
             int rows = h > 0 ? (int)std::min(1000.0f, (h + lineSpacingH * 0.5f) / rowH) : 8; if (rows < 1) rows = 8;
+            if (gamelist) mEsdeShown = {rows, 1};   // a page (esdePage)
             int first = sel - rows / 2; if (first < 0) first = 0;
             if (first > count - rows) first = count - rows > 0 ? count - rows : 0;
             float primC[4]; colorOf(primary, "primaryColor", 0.85f, 0.85f, 0.85f, 1, primC);
@@ -5974,27 +5981,28 @@ static bool esdeHelpInView(const nanoesde::Element* e, bool gamelist) {
 
 // The view's full ES-DE prompt set (icon id, label), matching SystemView/GamelistView::
 // getHelpPrompts + ViewController's global start=menu, under the reference device settings
-// (QuickSystemSelect=leftrightshoulders -> "lr"/system, FavoritesAddButton on -> y/Favorites,
+// ("lr" pages here where ES-DE has its QuickSystemSelect; FavoritesAddButton on -> y/Favorites,
 // RandomEntryButton=games -> gamelist thumbstickclick/random, ScreensaverControls off). A
 // theme's <entries> list then selects which of these actually show (ABN trims the gamelist
 // bar to back,start,a = OPTIONS MENU SELECT); "all"/absent keeps every prompt.
 void NanoMenu::esdeViewPrompts(bool gamelist, const nanoesde::Element* primary, nanohelprow::Prompts& prompts) {
     const bool kiosk = kioskMode();   // Start opens Applications; Select does nothing in a game list
     if (gamelist) {
-        // QuickSystemSelect (leftrightshoulders): the left/right dpad drives quick system-select
-        // only when the gamelist primary does not itself consume left/right - a vertical carousel
-        // or textlist - in which case the "left/right" dpad icon shows; a horizontal carousel or a
-        // grid uses left/right for its own navigation so the shoulder ("lr") icon shows instead.
-        // Mirrors GamelistView::mLeftRightAvailable + GamelistBase::getQuickSystemSelectLeftButton.
+        // The buttons that change platform are the directions the list does not use itself (esdeNav):
+        // left/right over a vertical carousel or a textlist, up/down over a horizontal carousel. A grid
+        // uses all four and has no such prompt: Back leads to the platforms, and on the panel beside a
+        // monitor up/down change platform only past the first and last row. The shoulders page (esdePage),
+        // where ES-DE's own prompt is its QuickSystemSelect.
         std::string sysIcon = "left/right";
         if (primary) {
-            if (primary->type == "grid") sysIcon = "lr";
+            if (primary->type == "grid") sysIcon.clear();
             else if (primary->type == "carousel") {
                 std::string ct = primary->getS("type", std::string("horizontal"));
-                if (ct != "vertical" && ct != "verticalWheel") sysIcon = "lr";
+                if (ct != "vertical" && ct != "verticalWheel") sysIcon = "up/down";
             }
         }
-        prompts.push_back({sysIcon, "system"});
+        if (!sysIcon.empty()) prompts.push_back({sysIcon, "system"});
+        prompts.push_back({"lr", "page"});
         prompts.push_back({"a", "select"});
         prompts.push_back({"b", "back"});
         prompts.push_back({"x", "view media"});
@@ -6534,7 +6542,7 @@ void NanoMenu::esdeNav(int dx, int dy) {
             // scrolls its games with L/R the same way (it used to flip systems instead, so its games
             // could not be reached at all); there U/D switches systems (below).
             int n = (int)esdeSys(esdeFocused()).roms.size();
-            if (n > 0) { mEsdeGameSel = wrap(mEsdeGameSel + dx, n); esdeSfx(4); }  // scroll
+            if (n > 0) { mEsdeGameSel = wrap(mEsdeGameSel + dx, n); esdeSfx(3); }  // scroll
         } else {
             // A list flips systems while staying in the gamelist (a nano convenience).
             esdeStepSystem(dx);
@@ -6545,6 +6553,14 @@ void NanoMenu::esdeNav(int dx, int dy) {
         // way L/R does over a vertical list.
         esdeStepSystem(dy);
         esdeSfx(0);                             // systembrowse: system flip
+    } else if (dy && esdeSplit() && esdeGamelistIsGrid() && !mEsdeTouchStepping
+               && mNavHeldDir != (dy < 0 ? NavDir::Up : NavDir::Down)   // a press, not its repeat
+               && nanoesdepage::atEdgeRow((int)esdeSys(esdeFocused()).roms.size(), mEsdeGameSel, dy, mEsdeGridColumns)) {
+        // The panel's grid beside a monitor uses all four directions and Back does not lead to the
+        // platforms: Up in its first row and Down in its last one switch system. A held one stops there.
+        esdeStepSystem(dy);
+        esdeSfx(0);                             // systembrowse: system flip
+        mNavRepeatHold = true;
     } else if (dy) {                           // gamelist: U/D scrolls games (grid = whole-row jump)
         int n = (int)esdeSys(esdeFocused()).roms.size();
         if (n > 0) {
@@ -6564,7 +6580,7 @@ void NanoMenu::esdeNav(int dx, int dy) {
             } else {
                 mEsdeGameSel = wrap(mEsdeGameSel + dy, n);
             }
-            if (mEsdeGameSel != prevSel) esdeSfx(4);   // scroll: gamelist cursor moved
+            if (mEsdeGameSel != prevSel) esdeSfx(3);   // scroll: gamelist cursor moved
         }
     }
     mDisplayDirty = true;
@@ -6576,13 +6592,13 @@ bool NanoMenu::esdeSelect() {
     esdeRebuildSysList();
     if (mEsdeSysList.empty()) return true;
     if (esdeFocused() == nanoesdeplatforms::kApps) {
-        esdeSfx(2);
+        esdeSfx(1);
         openApplicationsView();                // Back there returns to this entry
         return true;
     }
     if (!mEsdeInGamelist) {
         esdeBeginTransition(true);             // system -> gamelist (cut / slide / fade per the theme)
-        esdeSfx(2);                            // select: system -> gamelist
+        esdeSfx(1);                            // select: system -> gamelist
         return true;
     }
     int s = -1, g = -1;
@@ -6590,7 +6606,7 @@ bool NanoMenu::esdeSelect() {
         mXmbSystemIndex = s;
         mXmbGameIndex = g;
         mSearchActive = false;                 // as the XMB's launches: a stale search would launch from its results
-        esdeSfx(6);                            // launch
+        esdeSfx(5);                            // launch
         launchXmbGame();
     } else {
         const XmbSystem& sys = esdeSys(esdeFocused());
@@ -6603,7 +6619,7 @@ bool NanoMenu::esdeBack() {
     esdeStopFlings();
     if (mEsdeXsActive) return true;            // ignore input while a view transition plays
     if (esdeSplit()) return false;             // dual screen: the platforms list is on the monitor all the while
-    if (mEsdeInGamelist) { esdeBeginTransition(false); esdeSfx(3); return true; }
+    if (mEsdeInGamelist) { esdeBeginTransition(false); esdeSfx(2); return true; }
     return false;   // at the platforms list: the caller goes up (handleBack)
 }
 
@@ -6646,7 +6662,7 @@ void NanoMenu::esdeTouchEntry(bool games, int idx) {
     } else {
         if (idx < 0 || idx >= (int)esdeSys(esdeFocused()).roms.size()) return;
         mEsdeGameSel = idx;
-        esdeSfx(4);
+        esdeSfx(3);
     }
     mDisplayDirty = true;
 }
@@ -6719,7 +6735,7 @@ void NanoMenu::esdeToggleFavoriteRom(const std::string& rom, int sysIdx) {
         toggleFavorite(rom);
         if (sysIdx >= 0) favoritesResort(sysIdx, rom);
         else favoritesResort(rom);
-        esdeSfx(5);
+        esdeSfx(4);
         mDisplayDirty = true;
         return;
     }
@@ -6735,7 +6751,7 @@ void NanoMenu::esdeToggleFavoriteRom(const std::string& rom, int sysIdx) {
     }
     if (sysIdx >= 0) favoritesResort(sysIdx, rom);
     else favoritesResort(rom);
-    esdeSfx(5);                                // favorite
+    esdeSfx(4);                                // favorite
     mDisplayDirty = true;
 }
 
@@ -6756,13 +6772,15 @@ bool NanoMenu::esdeOpenGameOptions() {
     return true;
 }
 
-// The gamelist's L/R SYSTEM help prompt (QuickSystemSelect=leftrightshoulders): the shoulders
-// switch to the previous or next system and stay in the gamelist, whatever its primary.
-void NanoMenu::esdeQuickSystemSelect(int dir) {
+// The gamelist's L/R PAGE help prompt: the shoulders go a page up or down, as many games as the list
+// shows at once, and stop at the first and the last one (CU-ESDE-PAGE).
+void NanoMenu::esdePage(int dir) {
     esdeStopFlings();
     if (!esdeGamelistFront()) return;
-    esdeStepSystem(dir);
-    esdeSfx(1);                                // quicksysselect
+    const int n = (int)esdeSys(esdeFocused()).roms.size();
+    if (n <= 0) return;
+    const int sel = nanoesdepage::step(n, mEsdeGameSel, dir, mEsdeShown);
+    if (sel != mEsdeGameSel) { mEsdeGameSel = sel; esdeSfx(3); }   // scroll
     mDisplayDirty = true;
 }
 
@@ -6773,7 +6791,7 @@ void NanoMenu::esdeJumpToEdge(int dir) {
     const int n = (int)esdeSys(esdeFocused()).roms.size();
     if (n <= 0) return;
     const int sel = dir < 0 ? 0 : n - 1;
-    if (sel != mEsdeGameSel) { mEsdeGameSel = sel; esdeSfx(4); }   // scroll
+    if (sel != mEsdeGameSel) { mEsdeGameSel = sel; esdeSfx(3); }   // scroll
     mDisplayDirty = true;
 }
 
@@ -6786,7 +6804,7 @@ void NanoMenu::esdeRandomGame() {
     int sel = rand() % (n - 1);
     if (sel >= mEsdeGameSel) sel++;            // never the game already focused
     mEsdeGameSel = sel;
-    esdeSfx(4);                                // scroll
+    esdeSfx(3);                                // scroll
     mDisplayDirty = true;
 }
 
@@ -6900,8 +6918,8 @@ void NanoMenu::esdeDrawRotatedText(const std::string& s, float pivotX, float piv
 // renderEsde() wrapped with the active view transition. No transition -> straight passthrough.
 void NanoMenu::renderEsdeHome() {
     // Dual screen: the monitor shows the system view and the panel the focused system's game list
-    // (the secondary pass), which the controller drives: in the game list Left/Right or L1/R1 change
-    // system, Up/Down move and A starts. While the UI itself is on the panel it draws as usual.
+    // (the secondary pass), which the controller drives as anywhere (esdeNav): Left/Right change system
+    // over a textlist, L1/R1 page, A starts. While the UI itself is on the panel it draws as usual.
     if (esdeSplit()) {
         mEsdeXsActive = false;
         if (!mEsdeInGamelist) esdeApplyViewSwap(true);
