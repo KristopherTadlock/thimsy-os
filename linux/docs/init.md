@@ -782,7 +782,7 @@ menu shows, about a second later, `rcD` starts only `D05family`, `D10cards` and 
 half a second after it, in order, or `THIMSY_MENU_WAIT_S` (30) seconds later when no menu comes. When Nano has
 drawn no first frame (the session's fallback) or the menu is there already, all start in order at once.
 A new script that the menu needs goes into `rcD`'s `menu_needs`.
-At a shutdown `rcK` runs `D20sound stop` only and ends the rest with every other program. Persistent switches are read from
+At a shutdown `rcK` runs `D20sound stop` (and `D60firstboot stop` while that holds its lock) and ends the rest with every other program. Persistent switches are read from
 `/storage/.config/thimsy/persist.props` (libthimsy's file) with `thimsy_persist`:
 
 | Script | Does | Switch |
@@ -1038,8 +1038,8 @@ and rcK waits up to 10 s for the lock before it signals everyone, so a
 shutdown never cuts the write (review finding device-safety-1). The pack-in
 copy runs under the lock too and can take longer than 10 s; a shutdown that
 cuts it leaves entry 6 Linux reserved, so the next boot formats and copies
-again. The bundle's copy takes minutes, so `D60firstboot stop` (from `rcD
-stop`) ends it: it makes `/run/thimsy/boot/firstboot.stop`, which the copy
+again. The bundle's copy takes minutes, so `D60firstboot stop` (from
+`rcK`, before it waits for the lock and at each look) ends it: it makes `/run/thimsy/boot/firstboot.stop`, which the copy
 looks for before each piece and each check, and entry 6 stays reserved.
 
 ### The GPT GUIDs (OA-9)

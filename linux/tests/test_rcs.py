@@ -5152,6 +5152,10 @@ class TestInitGlue(WorldCase):
         write_lf(path, '#!/bin/sh\necho "${0##*/} $1" >> "$THIMSY_ROOT/ran"\nexit %d\n' % rc)
         os.chmod(str(path), 0o755)
 
+    def ran_now(self) -> List[str]:
+        p = self.w.root / "ran"
+        return p.read_text(encoding="utf-8").splitlines() if p.exists() else []
+
     def ran(self) -> List[str]:
         p = self.w.root / "ran"
         out = p.read_text(encoding="utf-8").splitlines() if p.exists() else []
@@ -5368,6 +5372,10 @@ echo "$((now - 10000)) $ENDED" > "$R/end.out"
             self.assertIn("waiting for D60firstboot", self.w.boot_log())
             self.assertIsNone(p.poll())
             self.assertEqual(self.w.calls(), [], "nothing synced or unmounted while D60 writes")
+            # Told at once, before the mixer, and at each look: rcD may have started it only just now.
+            while self.ran_now().count("D60firstboot stop") < 3 and time.monotonic() < end:
+                time.sleep(0.05)
+            self.assertEqual(self.ran_now()[:4], ["D60firstboot stop", "D20sound stop"] + ["D60firstboot stop"] * 2)
             lock.rmdir()
             p.communicate(timeout=60)
         finally:
@@ -6660,6 +6668,26 @@ class TestD60Bundle(D60Case):
         self.w.run(self.D60, "start")
         self.assert_done()
         self.assert_copied()
+
+    def test_a_shutdown_ends_the_copy(self) -> None:
+        """The real rcK beside the real D60: the copy ends on "stop" alone, and rcK is what says it."""
+        self.tool("tar", ': > "$R/.copying"; while [ ! -e "$R/run/thimsy/boot/firstboot.stop" ]; do sleep 0.05; done')
+        p = self.w.popen(self.D60, "start")
+        try:
+            until = time.monotonic() + 60
+            while not (self.w.root / ".copying").exists() and time.monotonic() < until:
+                time.sleep(0.05)
+            self.w.run(INITD + "/rcK")
+            # rcK went on because the copy had ended, not because its ten seconds were over.
+            self.assertFalse((self.w.root / "run/thimsy/boot/firstboot.lock").exists())
+            p.communicate(timeout=20)
+        finally:
+            if p.poll() is None:
+                self.w.run(self.D60, "stop")
+                p.communicate(timeout=60)
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(self.w.disk("mmcblk1")["parts"]["6"]["type"], RESERVED)
+        self.assertIn("starts again at the next boot", self.w.read("dev/kmsg"))
 
     def test_stop_with_nothing_running(self) -> None:
         self.w.run(self.D60, "stop")

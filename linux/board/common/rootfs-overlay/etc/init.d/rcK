@@ -5,7 +5,8 @@
 #
 # 1. the game's process group (TERM, 3 s, KILL). The session has closed the
 #    game by now: only one it could not end, or one without a session, is here;
-# 2. the mixer's state is saved (D20sound stop). The other services have
+# 2. a new card's first copy of the programs is told to end (D60firstboot stop),
+#    and the mixer's state is saved (D20sound stop). The other services have
 #    nothing to save that they do not write on TERM, so they are not stopped one
 #    after the other: step 3 ends them all at once;
 # 3. every process: TERM, 5 s by the clock at most, KILL, 1 s, so /storage is not
@@ -162,19 +163,27 @@ if [ -z "$R" ] && [ -r "$R/run/thimsy/props/sys.thimsy.game.pid" ]; then
 	esac
 fi
 
-# 2. The mixer's state.
+# 2. The first start's copy of the programs takes minutes and ignores TERM: only
+# this ends it. It does nothing without D60firstboot's lock.
+stop_copy() {
+	[ -d "$R/run/thimsy/boot/firstboot.lock" ] && [ -x "$R/etc/init.d/deferred/D60firstboot" ] || return 0
+	"$R/etc/init.d/deferred/D60firstboot" stop || thimsy_log rcK "D60firstboot stop failed ($?)"
+}
+stop_copy
+# The mixer's state.
 if [ -x "$R/etc/init.d/deferred/D20sound" ]; then
 	"$R/etc/init.d/deferred/D20sound" stop || thimsy_log rcK "D20sound stop failed ($?)"
 fi
 step sound
 
-# 3. Everyone else, once the first boot's repartition is done (its copy of the
-# programs ends at once with "stop" above): D60firstboot
+# 3. Everyone else, once the first boot's repartition is done: D60firstboot
 # ignores TERM while it holds its lock, so its sfdisk write is not torn, but
-# KILL would still cut it (device-safety-1). Ten seconds at most.
+# KILL would still cut it (device-safety-1). Ten seconds at most. It is told to
+# stop at each look: rcD may have started it only just now.
 i=0
 while [ -d "$R/run/thimsy/boot/firstboot.lock" ] && [ "$i" -lt 100 ]; do
 	[ "$i" = 0 ] && thimsy_log rcK "waiting for D60firstboot"
+	stop_copy
 	sleep 0.1 2>/dev/null || sleep 1
 	i=$((i + 1))
 done
