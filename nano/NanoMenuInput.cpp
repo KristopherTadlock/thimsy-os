@@ -4785,8 +4785,8 @@ void NanoMenu::pollInput() {
                 if (ev.code == KEY_VOLUMEUP || ev.code == KEY_VOLUMEDOWN) {
                     if (mAnbernicHeld && fdHotkeys(fd) && anbernicPhysicallyDown()) {   // a release can have been drained
                         adjustBrightness(ev.code == KEY_VOLUMEUP ? 1 : -1);
-                    } else if (ev.value == 1 && !hudpark::stepsOwnBar(mOverlayMode, mOverlayShown,
-                                                                      nanoseam::hud::present())) {
+                    } else if (hudpark::keyStepsBar(ev.value, nanoseam::hud::present()) &&
+                               !hudpark::stepsOwnBar(mOverlayMode, mOverlayShown, nanoseam::hud::present())) {
                         // Over a game on Linux the session's step sets the bar (hudShownTick), not the key.
                         adjustVolume(ev.code == KEY_VOLUMEUP ? 1 : -1);
                     }
