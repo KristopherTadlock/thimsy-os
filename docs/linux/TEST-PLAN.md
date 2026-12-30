@@ -1169,3 +1169,14 @@ The numbers are the baseline that the later stages of the port are held to. Take
 - [x] Its 51 tests, ported one for one, and new ones; the C++ and the Rust program on 2,237 runs with the same calls; Nano's rules against its headers.
 - [ ] `linux/tests/qemu`'s swap test, which has not run with the Rust program.
 - [ ] ARC-D: the swap file on the games drive is on after a start, survives a sleep, and is gone from the drive when it is switched off.
+
+### The session manager in Rust, stage 4 (RUST-50 to RUST-57): host-tested, no image built, never on a device. Do these before a release
+
+- [x] Its unit tests, ported one for one; the end-to-end tests as they were; the C++ and the Rust program side by side, core by core, module by module and whole.
+- [ ] Linux image: the build's `rust/abi.sh thimsy-session` passes; `usr/libexec/thimsy/session` and `usr/libexec/thimsy/program` are there, and the image is no bigger than before.
+- [ ] ARC-D: the time from power to Nano, ten starts, within 10% of the image before (`linux/docs/session.md`, the boot's marks).
+- [ ] ARC-D, with a game running from the card: sleep and wake; the quit hotkey; eject the card in Settings; switch off; pull the card out while the game runs. After each, Nano is there and the saves are whole.
+- [ ] ARC-D: Keep Running with two games, and a launch while one is parked; a program from the games drive.
+- [ ] ARC-D: volume, brightness and lid keys; headphones in and out; the fan and the lights; the charger in and out while asleep.
+- [ ] Cube, docked: the picture and the sound go to the TV and back; a game started docked.
+- [ ] ARC-D: a network share, the USB file transfer, Syncthing, and an update from Settings.
