@@ -638,6 +638,15 @@ fn a_timer_set_again_moves_and_the_earliest_is_next() {
     assert_eq!(rig.host.next_deadline(), NEVER);
 }
 
+/// Each module names itself after its file, and the list comes sorted.
+#[test]
+fn the_list_is_sorted_and_named() {
+    let modules = crate::modules::all();
+    let names: Vec<&str> = modules.iter().map(|m| m.name()).collect();
+    assert!(names.iter().all(|name| !name.is_empty()));
+    assert!(names.is_sorted_by(|a, b| a < b), "{names:?}");
+}
+
 // ---- Calls that would come back to the module that makes them ----
 
 /// Holds Nano for a launch as soon as it starts, and tells what it hears, and when it still is in a call.

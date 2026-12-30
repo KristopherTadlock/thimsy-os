@@ -6,6 +6,7 @@
 //!
 //!   core      what is decided, without a clock, a file or a process of its own
 //!   io        what is read and written of the kernel's, and the programs it starts
+//!   modules   the session's features, each a file, which join it through core/module.rs
 //!
 //! Text from files, the kernel, the store and requests is bytes; what this program words itself is text.
 
@@ -13,5 +14,6 @@
 
 pub mod core;
 pub mod io;
+pub mod modules;
 #[cfg(test)]
 pub mod testing;
