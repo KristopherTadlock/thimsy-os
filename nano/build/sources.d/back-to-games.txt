@@ -1,0 +1,4 @@
+# Back at the top level of a home theme (CU-BACK-GAMES): the unit test of NanoBackToGames.h, a header with no
+# production file.
+[test-unit]
+test/unit/NanoBackToGames_test.cpp

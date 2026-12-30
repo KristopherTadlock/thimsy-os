@@ -34,6 +34,7 @@ class FakeCapabilities : public nanoplat::Capabilities {
         for (bool& a : answers_) a = true;
         answers_[static_cast<int>(nanoplat::Cap::ShaderStatusEveryCustomType)] = false;
         answers_[static_cast<int>(nanoplat::Cap::SwapAutomatic)] = false;
+        answers_[static_cast<int>(nanoplat::Cap::DebugPassword)] = false;
         for (const auto& a : answers) {
             const int i = static_cast<int>(a.first);
             if (i >= 0 && i < kCapCount) answers_[i] = a.second;
@@ -133,6 +134,7 @@ const char* capName(nanoplat::Cap cap) {
     case Cap::Wifi: return "Wifi";
     case Cap::Bluetooth: return "Bluetooth";
     case Cap::EmulatorFilesMove: return "EmulatorFilesMove";
+    case Cap::DebugPassword: return "DebugPassword";
     case Cap::Count: return "";
     }
     return "";

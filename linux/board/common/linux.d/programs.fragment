@@ -1,0 +1,12 @@
+# The programs' files on the games drive (linux/docs/programs.md), for every
+# board, as swap.fragment is. kernel-critical.d/programs.conf pins the same.
+# A launch loads dm_verity when it needs it, so it is in no device.json.
+# SPDX-License-Identifier: MIT
+CONFIG_BLK_DEV_LOOP=y
+CONFIG_MD=y
+# needs: CONFIG_MD
+CONFIG_BLK_DEV_DM=m
+# needs: CONFIG_BLK_DEV_DM
+CONFIG_DM_VERITY=m
+CONFIG_CRYPTO_SHA256=y
+CONFIG_OVERLAY_FS=y

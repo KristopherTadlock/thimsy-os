@@ -19,7 +19,7 @@
       "always": true,
       "mkdir": 3,
       "template": "{}\n",
-      "values": {"shader": "sharp"}
+      "values": {"shader": "sharp", "renderer": "gliden64"}
     },
     {
       "file": "/storage/.local/share/joey64/files/controls/all.json",

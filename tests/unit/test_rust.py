@@ -73,7 +73,8 @@ class Rust(util.TestCase):
             return " ".join(re.findall(r"(?m)^THIMSY_RUST_%s \+?= (.*)$" % name, recipe)).split()
 
         packages = listed("PACKAGES")
-        named = listed("PROGRAMS") + listed("HELPERS")
+        named = listed("PROGRAMS") + listed("HELPERS") + listed("STATIC")
+        static = listed("STATIC")
         programs = []
         for crate in crates():
             folder = os.path.join(RUST, "crates", crate, "src")
@@ -82,7 +83,7 @@ class Rust(util.TestCase):
             if os.path.isfile(os.path.join(folder, "main.rs")):
                 found.append(crate)
             programs += found
-            if found:
+            if found and crate not in static:
                 self.assertIn(crate, packages)
         self.assertEqual(sorted(named), sorted(programs))
         self.assertEqual([p for p in packages if p not in crates()], [])

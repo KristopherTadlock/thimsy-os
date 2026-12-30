@@ -35,21 +35,36 @@ class TestPowerHold(unittest.TestCase):
         header = read("nano/NanoPlatform.h")
         self.assertIn("virtual bool takePowerHold() { return false; }", header)
         self.assertIn("virtual bool shutdownStarted() { return false; }", header)
+        self.assertIn("virtual bool shutdownRestarts() { return false; }", header)
         # The firmware does not override them: PhoneWindowManager does this work on Android.
         firmware = read("nano/platform/firmware/Power.cpp")
         self.assertNotIn("takePowerHold", firmware)
         self.assertNotIn("shutdownStarted", firmware)
+        self.assertNotIn("shutdownRestarts", firmware)
 
     def test_linux_and_host_answer_from_the_session_keys(self):
         for path in ("nano/platform/linux/Power.cpp", "nano/platform/host/FakePower.cpp"):
             src = read(path)
             self.assertIn("sys.thimsy.key.power_long", src, path)
             self.assertIn("sys.thimsy.shutdown_started", src, path)
+            self.assertIn("sys.thimsy.shutdown_restart", src, path)
             # One rule for both: Linux's watches, read only when the key's serial moves.
             self.assertIn("sessionkeys::CountWatch", src, path)
             self.assertIn("sessionkeys::FlagWatch", src, path)
             self.assertNotIn("property_get(kPowerLongKey", src, path)
             self.assertNotIn("property_get_bool(kShutdownStartedKey", src, path)
+
+    def test_the_notice_says_which_end_the_session_started(self):
+        # CU-SHUTDOWN-4: a factory reset restarts and must not read "Shutting down...".
+        for path in ("nano/NanoMenuInput.cpp", "nano/NanoMenuOverlay.cpp"):
+            src = read(path)
+            self.assertRegex(src, r"sayPowerGoes\([\w:>()\-.]*shutdownRestarts\(\)\);", path)
+            self.assertNotIn("sayPowerGoes(false)", src, path)
+        session = read("linux/src/thimsy-session/src/Session.cpp")
+        # Written before the flag Nano waits for, in both of the session's ends.
+        self.assertEqual(session.count('store_->set(kKeyShutdownStarted, "1");'), 2)
+        self.assertEqual(len(re.findall(
+            r'set\(kKeyShutdownRestart, [^;]*;\s*store_->set\(kKeyShutdownStarted, "1"\);', session)), 2)
 
     def test_watches_read_only_on_a_serial_change(self):
         src = read("nano/platform/linux/SessionKeyWatch.h")

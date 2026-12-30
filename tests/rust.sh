@@ -7,7 +7,8 @@
 #   the C libraries' numbers and structs that a crate declares itself, against their headers here (rust/abi.sh);
 #   the libraries for each image, compiled (nothing here can link or run Android's): Android's unless
 #   THIMSY_IMAGE=linux, the Linux image's unless THIMSY_IMAGE=android, which leaves out every crate that only the
-#   Linux image has.
+#   Linux image has;
+#   thimsy-start, which has to be static.
 # Builds under ~/.cache/thimsy/rust-<key>, a folder for each checkout as in tests/run.sh cxx. A step that fails
 # does not hold the next ones back.
 # A crate that links a C library needs its development files here (scripts/ci_host_libraries.sh installs them all):
@@ -68,6 +69,12 @@ exports() {
     return 1
   }
 }
+# /init of the start system, where there is no C library: static.
+start_program() {
+  bash rust/build.sh x86_64-unknown-linux-gnu "$out/host" thimsy-start || return 1
+  ! readelf --program-headers --dynamic "$out/host/thimsy-start" | grep -E 'INTERP|NEEDED' ||
+    { echo "thimsy-start is not static" >&2; return 1; }
+}
 for_arm() { [ "$(readelf -h "$1" 2>/dev/null | awk '$1 == "Machine:" { print $2 }' | sort -u)" = AArch64 ]; }
 android_library() {
   bash rust/nano-ffi.sh aarch64-linux-android "$out/android" &&
@@ -115,6 +122,7 @@ step "NanoFfi.h, called from C++" abi
 step "NanoFfi.h, the library's functions" exports nano/NanoFfi.h nano_ffi "$out/host/libnano_ffi.a"
 [ "$image" = linux ] || step "Android's library" android_library
 [ "$image" = android ] || step "the Linux image's libraries" linux_libraries
+[ "$image" = android ] || step "the start system's program" start_program
 
 if [ -n "$failed" ]; then
   echo "tests/run.sh rust: FAILED:$failed" >&2

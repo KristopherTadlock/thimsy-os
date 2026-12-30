@@ -49,6 +49,7 @@ extern const char kM64DataDir[];       // /usr/share/mupen64plus (InputAutoCfg.i
 extern const char kYabasanshiro2Home[];  // /storage/.config/yabasanshiro2 (keymap_v2.json inside)
 extern const char kSeedlessData[];     // /storage/.config/seedlessds (shared_prefs/keymap.xml, seedless_config.xml)
 extern const char kJoey64Home[];       // /storage/.local/share/joey64 (JOEY64_HOME; files/controls/ inside)
+extern const char kHakuxHome[];        // /storage/.local/share/hakux (HAKUX_HOME; files/controllers.json inside)
 // The system Ports shows PortMaster's launch scripts in (OA-22).
 extern const char kPortsSystem[];
 // One file per installed core, named as the core, holding the upstream commit it was built from.

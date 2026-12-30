@@ -152,7 +152,7 @@ const char* slotWhere(int kind);
 const char* slotWhereMoved(int kind);
 // The name a platform layout gives the slot's folder (Layout::slotDirs; an emulator definition's bios
 // "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "scummvm",
-// "flycast", "joey64", "seedlessds", "yabasanshiro2"; "" for a slot no layout fixes.
+// "flycast", "joey64", "seedlessds", "yabasanshiro2", "hakux" (its console files), "hakux_c" (its C: drive); "" for a slot no layout fixes.
 const char* slotLayoutName(int kind);
 
 // ---- matchers ----

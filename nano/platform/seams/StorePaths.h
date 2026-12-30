@@ -29,6 +29,10 @@
 //   The host (platform/host/StorePaths.cpp): Linux's alias rules over the host's scripted drives; no
 //     default store (a scenario sets persist.gammaos.nano.esde.dir in its config).
 //
+// Downloaded theme sets, too (CU-ONE-COPY-8 and -14): Linux's small data partition has no room for them,
+// so they go to the store, which can still be on its way when the home first shows. Android and the host
+// keep them on /data.
+//
 // All three are safe on any thread. hasDefaultStore() is a constant. defaultStoreDir() may make a
 // folder. The others return at once for a path on the file's own card or on no card; for a path
 // under another id they stat the card's root, card.json and es_settings.xml on each lookup, and read
@@ -57,6 +61,19 @@ bool hasDefaultStore();
 // Android: always "". Linux: <boot card's games drive>/ES-DE once that drive is mounted and Nano can
 // write to it; never a second card (G17), never the data partition.
 std::string defaultStoreDir();
+
+// Whether a downloaded theme set is installed into the ES-DE folder's own themes (`storeThemes`; "" when
+// that folder cannot be used now), not on /data. Android and the host: false. Linux: when /data is small and
+// that folder is on a drive (StorePathsCard.h's setsGoToDrive). Asks the file system for /data's size: when
+// a set or the list is fetched, on that worker.
+bool themesOnStore(const std::string& storeThemes);
+
+// Whether the store's drive is still on its way while the platform's own boot picture is on the screen,
+// so that waiting a moment for a file on it shows nothing new. Android (its boot screen is Nano's own,
+// NanoBootScreen.cpp) and the host: false. Linux: until the menu's first frame, while the drive
+// persist.gammaos.nano.esde.dir names is not in and the drives have not settled. Asked by the first theme
+// load alone, and only for a chosen set that is not found.
+bool storeOnItsWay();
 
 // G2. Every other volume id the card mounted at `cardRoot` (/storage/<id>) has been seen under, as
 // written in its files: emulator_config/card.json's aliases, else the

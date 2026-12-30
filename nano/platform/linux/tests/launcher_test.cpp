@@ -32,6 +32,7 @@
 // players' devices in SDL's order, and no port of theirs) and the autoconfig links; the fork stays the test switch's.
 
 #include "Launcher.h"
+#include "Programs.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -3039,6 +3040,40 @@ TEST_F(LauncherTest, ARefusedLaunchIsNotHandedOver) {
     EXPECT_EQ(get(nanolinux::launcher::kLaunchNextKindKey), "app");
     EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NoLaunch);
     EXPECT_EQ(requests, (std::vector<std::string>{"launch:failed"}));
+}
+
+// A program on the games drive (CU-PROGRAMS): one that is not in the system is handed over, for the session to
+// mount; one that is known not to be on the drive is not, and the notice names it. A drive that is only late is
+// the session's to judge.
+TEST_F(LauncherTest, AProgramOnTheGamesDriveIsHandedOverUnlessItIsMissing) {
+    using Leave = LinuxLauncher::Leave;
+    options.start = nanolinux::launcher::Start::HandOff;
+    options.toastFile = dir_ / "prompt/toast.json";
+    options.stageVerb = [](const std::string&) { return true; };
+    unlink(options.retroarch.c_str());
+    const std::string list = dir_ / "programs.json", look = dir_ / "look.json";
+    ASSERT_TRUE(writeExecutable(list, R"({"format": 1, "programs": [{"id": "retroarch", "group": "retroarch", "name":
+        "RetroArch", "size": 1, "provides": [")" + options.retroarch + R"("]}]})", 0644));
+    auto drive = [&](const std::string& state, const std::string& program) {
+        ASSERT_TRUE(writeExecutable(look, "{\"format\": 1, \"state\": \"" + state + "\", \"programs\": {" + program + "}}", 0644));
+        nanolinux::programs::useFilesForTest(list, look);
+    };
+    std::unique_ptr<LinuxLauncher> l = make();
+    std::string err;
+    const auto request = coreRequest("snes9x", "/storage/roms/snes/a.sfc");
+    ASSERT_TRUE(writeExecutable(options.coreDir + "/snes9x_libretro.so", "x", 0644));   // a core in the system
+    drive("ready", "\"retroarch\": \"missing\"");
+    EXPECT_FALSE(l->launch(request, &err));
+    EXPECT_EQ(err, "program:missing:retroarch");
+    EXPECT_EQ(l->startAndLeave(nullptr, &err), Leave::NotStarted);
+    EXPECT_TRUE(requests.empty()) << "the notice is written here";
+    EXPECT_NE(compat_test::readFile(options.toastFile).find("program:missing:retroarch"), std::string::npos);
+    EXPECT_NE(access((options.runDir + "/launch.json").c_str(), F_OK), 0);
+    for (const char* state : {"nodrive", "preparing", "ready"}) {
+        drive(state, "");
+        EXPECT_TRUE(make()->launch(request, &err)) << state << ": " << err;
+    }
+    nanolinux::programs::useFilesForTest("", "");
 }
 
 // A launch survives a crash of Nano on its way out (CU-NANO-HEAP-2): noted as it is queued, handed over by

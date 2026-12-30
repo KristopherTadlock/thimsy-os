@@ -1,0 +1,22 @@
+# CU-ESDE-PAGE: R1 and L1 in a grid of games, three across and three whole rows high, go nine games on and keep the
+# column. Of the 14 games the last row has two: a page that would end past them ends on the last game.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.esde.themeset": "page-grid-es-de", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/data/system/nano_esde_themes/page-grid-es-de/capabilities.xml": "<?xml version=\"1.0\"?>\n<themeCapabilities>\n <themeName>Pages</themeName>\n</themeCapabilities>\n", "/data/system/nano_esde_themes/page-grid-es-de/theme.xml": "<theme>\n <view name=\"system\">\n  <carousel name=\"systems\"><type>vertical</type><pos>0 0</pos><size>1 1</size><maxItemCount>3</maxItemCount><itemSize>0.3 0.2</itemSize></carousel>\n </view>\n <view name=\"gamelist\">\n  <grid name=\"games\"><pos>0 0</pos><size>1 1</size><itemSize>0.3 0.3</itemSize><itemScale>1</itemScale><itemSpacing>0 0</itemSpacing></grid>\n </view>\n</theme>\n", "/storage/1234-ABCD/ROMs/snes/Game 01.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 02.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 03.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 04.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 05.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 06.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 07.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 08.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 09.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 10.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 11.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 12.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 13.sfc": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Game 14.sfc": "not a real ROM\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "A", "note": "the first platform's games"}
+{"wait_ms": 1500}
+{"press": "DPAD_RIGHT", "note": "Game 02"}
+{"wait_ms": 500}
+{"press": "R", "note": "Game 11, below it"}
+{"wait_ms": 500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Game 11.sfc"}, "within_ms": 15000}
+{"child_exit": {"status": 0, "after_ms": 500}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
+{"press": "R", "note": "the last game, Game 14"}
+{"wait_ms": 500}
+{"press": "L", "note": "Game 05"}
+{"wait_ms": 500}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/Game 05.sfc"}, "within_ms": 15000}

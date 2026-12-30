@@ -157,6 +157,17 @@ class CardFilesTest : public ::testing::Test {
         return e;
     }
 
+    // hakuX: the Xbox's hard disk is one save, each save state its own, and the folder of both is a link.
+    cf::Emulator xbox() const {
+        cf::Emulator e;
+        e.id = "hakux";
+        e.name = "hakuX";
+        e.folder = "hakux";
+        e.items.push_back({storage + "/.local/share/hakux/files/native/states", "native/states", "", false, false});
+        e.items.push_back({storage + "/.local/share/hakux/files/native", "native", "", true, true});
+        return e;
+    }
+
     std::string run(const cf::Emulator& e) { return cf::settle(e, options()); }
 
     std::map<std::string, std::string> all(const std::string& dir) {
@@ -284,6 +295,57 @@ TEST_F(CardFilesTest, FlycastsFolderIsAndroidsDataFolder) {
     put(data + "/data/own.bin", "own");
     EXPECT_EQ(run(dreamcast()), card + "/emulator_config/flycast");
     EXPECT_EQ(readFile(data + "/data/own.bin"), "own");
+}
+
+// Before hakuX's first start only the link is made, so its disk never begins on /storage (CU-HAKUX-LINUX-6). A
+// dashboard the BIOS installer put on the card is found behind it.
+TEST_F(CardFilesTest, HakuxsDiskIsOnTheCardFromTheFirstStart) {
+    const std::string native = storage + "/.local/share/hakux/files/native", on = card + "/emulator_config/hakux";
+    put(on + "/native/hdd/Partition2/xboxdash.xbe", "dashboard");
+    EXPECT_EQ(run(xbox()), on);
+    EXPECT_EQ(linkOf(native), on + "/native");
+    EXPECT_EQ(readFile(native + "/hdd/Partition2/xboxdash.xbe"), "dashboard");
+    steps = 0;
+    EXPECT_EQ(run(xbox()), on);
+    EXPECT_EQ(steps, 0);
+    EXPECT_TRUE(notices.empty());
+}
+
+// Played with no card in, and the card has a disk too: the newer disk is used whole, the other is put aside
+// whole, and the states of both are there.
+TEST_F(CardFilesTest, TwoHakuxDisksAreNeverMixed) {
+    const std::string home = storage + "/.local/share/hakux", on = card + "/emulator_config/hakux";
+    put(home + "/files/native/hdd/Partition1/UDATA/a.sav", "device", kOld);
+    put(home + "/files/native/states/4D530004.1/slot1.hxs", "device state", kOld);
+    put(home + "/files/controllers.json", "settings", kOld);
+    put(on + "/native/hdd/Partition1/UDATA/b.sav", "card", kOld - 5000);
+    put(on + "/native/states/4D530004.1/slot2.hxs", "card state", kOld - 5000);
+    EXPECT_EQ(run(xbox()), on);
+    std::map<std::string, std::string> now = all(on + "/native");
+    EXPECT_EQ(now, (std::map<std::string, std::string>{{"hdd/Partition1/UDATA/a.sav", "device"},
+                                                       {"states/4D530004.1/slot1.hxs", "device state"},
+                                                       {"states/4D530004.1/slot2.hxs", "card state"}}));
+    std::string older;
+    for (const auto& f : all(on + "/" + cf::kOlderName)) older += f.second + ";";
+    EXPECT_EQ(older, "card;");
+    EXPECT_EQ(readFile(home + "/files/controllers.json"), "settings");
+    EXPECT_EQ(notices.size(), 1u);
+}
+
+// Played with no card in, then a card with nothing on it: the states move first and leave their folder empty, which
+// is no second copy of the states now on the card. Nothing is put aside and nobody is told of two saves.
+TEST_F(CardFilesTest, HakuxsDiskAndStatesMoveToAnEmptyCardWithNoClash) {
+    const std::string home = storage + "/.local/share/hakux", on = card + "/emulator_config/hakux";
+    put(home + "/files/native/hdd/Partition1/UDATA/a.sav", "disk");
+    put(home + "/files/native/states/4D530004.1/slot1.hxs", "state");
+    EXPECT_EQ(run(xbox()), on);
+    EXPECT_EQ(linkOf(home + "/files/native"), on + "/native");
+    EXPECT_EQ(all(on), (std::map<std::string, std::string>{{"native/hdd/Partition1/UDATA/a.sav", "disk"},
+                                                           {"native/states/4D530004.1/slot1.hxs", "state"}}));
+    EXPECT_FALSE(there(on + "/" + cf::kOlderName));
+    EXPECT_FALSE(there(home + "/files/native" + cf::kAsideSuffix));
+    EXPECT_FALSE(there(home + "/files/native" + cf::kGoneSuffix));
+    EXPECT_TRUE(notices.empty());
 }
 
 TEST_F(CardFilesTest, SeedlessdsSavesAndStatesAreSideBySideAsOnAndroid) {

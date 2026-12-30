@@ -20,8 +20,10 @@
 // line that does not fit the screen, on a language file it cannot read.
 //
 //   nano-bootpack --svg LOGO.svg --font TEXT.ttf [--title-font TITLE.ttf] [--fallback FONT]...
-//                 --i18n DIR --size WxH [--preview KEY LANG OUT.ppm] OUT.pack
+//                 --i18n DIR --size WxH [--start] [--preview KEY LANG OUT.ppm] OUT.pack
 //
+// --start: the start system's pack instead (kStartTexts, broken into rows, and the characters of a
+// file's name); its preview shows a step at 42 %, or a file's name under a text that asks for one.
 // --title-font: the title is drawn at weight 600, which --font gives only when it is a variable font.
 // --preview: the picture with that line, as a PPM, to look at.
 //
@@ -42,6 +44,7 @@
 #include "NanoBootArt.h"
 #include "NanoCjkFace.h"
 #include "splash/NanoBootPack.h"
+#include "splash/StartScreen.h"
 #include "NanoBootStatus.h"
 #include "NanoI18n.h"
 
@@ -109,12 +112,43 @@ bool writeFile(const std::string& path, const void* data, size_t n) {
     return fclose(f) == 0 && ok;
 }
 
+size_t charLength(unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
+
+// Chinese and Japanese are broken between any two characters, but a row never begins with one of these.
+bool startsNoRow(const std::string& c) {
+    for (const char* s : {"、", "。", "，", "．", "！", "？", "：", "；", "）", "」", "』", "ー", "・", "ゃ", "ゅ", "ょ", "っ", "ャ", "ュ", "ョ", "ッ", "%", ".", ","})
+        if (c == s) return true;
+    return false;
+}
+
+// The text in rows that `fits` takes, as few as go; empty when it does not go into `most`.
+template <typename Fits>
+std::vector<std::string> inRows(const std::string& text, bool anywhere, int most, const Fits& fits) {
+    std::vector<std::string> parts;   // what is never broken, with the space before it
+    for (size_t i = 0; i < text.size();) {
+        const size_t n = charLength((unsigned char)text[i]);
+        const std::string c = text.substr(i, n);
+        i += n;
+        const bool wide = anywhere && n > 1, afterWide = anywhere && !parts.empty() && (unsigned char)parts.back()[0] >= 0x80;
+        if (parts.empty() || c == " " || ((wide || afterWide) && !startsNoRow(c))) parts.push_back(c);
+        else parts.back() += c;
+    }
+    std::vector<std::string> rows(1);
+    for (const std::string& p : parts) {
+        if (rows.back().empty() || fits(rows.back() + p)) rows.back() += p;
+        else rows.push_back(p[0] == ' ' ? p.substr(1) : p);
+        if (!fits(rows.back()) || (int)rows.size() > most) return {};
+    }
+    return rows;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     nanoboot::Art art;
     std::string titleFont, i18nDir, out, previewKey, previewLang, preview;
     int w = 0, h = 0;
+    bool start = false;
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
         auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -125,6 +159,8 @@ int main(int argc, char** argv) {
         else if (a == "--i18n") i18nDir = next();
         else if (a == "--size") {
             if (sscanf(next().c_str(), "%dx%d", &w, &h) != 2) return fail("--size takes WIDTHxHEIGHT");
+        } else if (a == "--start") {
+            start = true;
         } else if (a == "--preview") {
             previewKey = next();
             previewLang = next();
@@ -167,8 +203,57 @@ int main(int argc, char** argv) {
         android::i18nLoadFromText(lang.c_str(), json);
         art.cjkFace = android::nanocjk::menuFaceFor(lang);
         const Coverage fonts(art);
+        const auto draw = [&](const std::string& text, int down, nanoboot::Box* box, std::vector<uint8_t>* coverage) {
+            const nanoboot::Line line = nanoboot::renderStatus(art, w, h, android::nanoBidiVisual(text));
+            *box = nanoboot::Box{line.x, line.y + down, line.w, line.h};
+            coverage->resize((size_t)line.w * line.h);
+            for (size_t p = 0; p < coverage->size(); p++) (*coverage)[p] = line.rgba[p * 4 + 3];
+            return !box->empty();
+        };
+        const int rowHeight = nanoboot::startRowHeight(w, h);
+        nanoboot::Box box;
+        std::vector<uint8_t> coverage;
+        for (const char* c = nanoboot::kStartChars; start && lang == "en" && *c; c++) {
+            const std::string key = std::string("c") + *c;
+            if (!draw(std::string(1, *c), nanoboot::kStartCharsRow * rowHeight, &box, &coverage) ||
+                !pack.strip(key, lang, box, coverage))
+                return fail("cannot draw the character " + key.substr(1));
+        }
+        for (const nanoboot::StartText& t : nanoboot::kStartTexts) {
+            if (!start) break;
+            const std::string where = std::string(t.key) + " in " + lang, text = android::trDyn(t.english);
+            if (lang != "en" && text == t.english) return fail(lang + " does not translate \"" + t.english + "\"");
+            const std::string gone = fonts.missing(android::nanoBidiVisual(text));
+            if (!gone.empty()) return fail(where + ": no font has " + gone);
+            const std::vector<std::string> rows =
+                inRows(text, lang == "ja" || lang.compare(0, 2, "zh") == 0, t.rows, [&](const std::string& part) {
+                    return nanoboot::renderStatus(art, w, h, android::nanoBidiVisual(part)).w <= w - w / 16;
+                });
+            if (rows.empty()) return fail(where + ": it does not go into " + std::to_string(t.rows) + " rows");
+            // The rows as one picture.
+            std::vector<std::pair<nanoboot::Box, std::vector<uint8_t>>> drawn;
+            int x0 = w, y0 = h, x1 = 0, y1 = 0;
+            for (size_t r = 0; r < rows.size(); r++) {
+                if (!draw(rows[r], (t.row + (int)r) * rowHeight, &box, &coverage)) return fail(where + ": nothing was drawn");
+                x0 = std::min(x0, box.x);
+                y0 = std::min(y0, box.y);
+                x1 = std::max(x1, box.x + box.w);
+                y1 = std::max(y1, box.y + box.h);
+                drawn.emplace_back(box, coverage);
+            }
+            std::vector<uint8_t> all((size_t)(x1 - x0) * (y1 - y0));
+            for (const auto& d : drawn)
+                for (int y = 0; y < d.first.h; y++)
+                    for (int x = 0; x < d.first.w; x++) {
+                        uint8_t& to = all[(size_t)(d.first.y - y0 + y) * (x1 - x0) + (d.first.x - x0 + x)];
+                        to = std::max(to, d.second[(size_t)y * d.first.w + x]);
+                    }
+            if (!pack.strip(t.key, lang, nanoboot::Box{x0, y0, x1 - x0, y1 - y0}, all))
+                return fail(where + ": it does not fit " + std::to_string(w) + "x" + std::to_string(h));
+            lines++;
+        }
         for (const nanoboot::StatusText& t : nanoboot::kStatusTexts) {
-            if (lang != "en" && !t.translated) continue;
+            if (start || (lang != "en" && !t.translated)) continue;
             const std::string text = android::trDyn(t.english);
             if (lang != "en" && text == t.english) return fail(lang + " does not translate \"" + t.english + "\"");
             const std::string shown = android::nanoBidiVisual(text);
@@ -201,7 +286,16 @@ int main(int argc, char** argv) {
         s.w = w;
         s.h = h;
         s.pitch = (size_t)w * 4;
-        check.paint(s, 0, previewKey, previewLang);
+        if (start) {
+            nanoboot::StartView view;
+            view.text = previewKey;
+            if (previewKey == "file") view.file = "thimsy-linux-0.2.0-full-anbernic-rg-arc-d.update.tar";
+            for (const char* step : {"check", "install", "verify", "back"})
+                if (previewKey == step) view.percent = 42;
+            nanoboot::paintStart(check, s, 0, previewLang, view);
+        } else {
+            check.paint(s, 0, previewKey, previewLang);
+        }
         const std::string head = "P6 " + std::to_string(w) + " " + std::to_string(h) + " 255\n";
         std::vector<uint8_t> ppm(head.begin(), head.end());
         for (size_t p = 0; p < px.size(); p += 4) ppm.insert(ppm.end(), {px[p + 2], px[p + 1], px[p]});

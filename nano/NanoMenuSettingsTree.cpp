@@ -151,13 +151,18 @@ void SettingsTreeBuilder::list(const char* id, const char* label,
     mNodes.push_back(std::move(n));
 }
 
-void SettingsTreeBuilder::action(const char* id, const char* label) {
+void SettingsTreeBuilder::action(const char* id, const char* label,
+                                 SettingSource src, const char* key,
+                                 const char* def, const char* options) {
     int idx = (int)mNodes.size();
     SettingNode n;
     n.id = id;
     n.label = label;
     n.type = SettingNodeType::kAction;
-    n.source = SettingSource::kNone;
+    n.source = src;
+    n.key = key;
+    n.defaultVal = def;
+    n.options = options;
     n.selfIdx = idx;
     n.parentIdx = parent();
     n.screenId = -1;
@@ -771,6 +776,8 @@ void NanoMenu::buildSettingsTree() {
                  SettingSource::kGlobal, "adb_enabled", "0");
         b.toggle("wifi_debug", "Wireless Debugging",
                  SettingSource::kGlobal, "adb_wifi_enabled", "0");
+        b.action("debug_password", "Debugging Password",
+                 SettingSource::kProp, nanodebug::kPasswordKey, "0", "0:Not Set,1:Set");
       b.endCategory();
 
       b.beginCategory("sys_reset", "Reset Options");
@@ -812,6 +819,7 @@ static bool settingsActionAvailable(const std::string& id) {
     if (id == "reset_wifi_bt") return platform.has(nanoplat::Cap::ResetRadios);
     if (id == "factory_reset") return platform.has(nanoplat::Cap::FactoryReset);
     if (id == "usb_mtp" || id == "usb_charge") return platform.has(nanoplat::Cap::Mtp);
+    if (id == "debug_password") return platform.has(nanoplat::Cap::DebugPassword);
     return true;
 }
 
@@ -1500,6 +1508,8 @@ void NanoMenu::handleSettingsTreeSelect() {
         } else if (node.id == "factory_reset") {
             mSettingsConfirm.open(node.id);   // it erases everything: it asks first (settingsConfirmKey)
             mDisplayDirty = true;
+        } else if (node.id == "debug_password") {
+            debugPasswordAsk();
         } else if (node.id == "usb_mtp") {
             setUsbMode("mtp");    // kept up while a computer is connected (usbModeTick)
         } else if (node.id == "usb_charge") {

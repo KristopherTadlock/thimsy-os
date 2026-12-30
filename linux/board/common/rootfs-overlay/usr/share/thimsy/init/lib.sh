@@ -55,6 +55,7 @@ thimsy_tool DBUS_UUIDGEN dbus-uuidgen
 thimsy_tool BLUETOOTHD bluetoothd
 thimsy_tool FLOCK flock
 thimsy_tool SHA256SUM sha256sum
+thimsy_tool TAR tar
 thimsy_tool READFILE thimsy-readfile
 thimsy_tool SPLASH thimsy-splash
 thimsy_tool READAHEAD thimsy-readahead

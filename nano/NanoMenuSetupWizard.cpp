@@ -525,6 +525,19 @@ void NanoMenu::stopSetupLogThread() {
     mSetupScriptRunning = false;
 }
 
+// The first start's own lines (Linux: D60firstboot's setup_step) in the player's language; any other line,
+// and the copying's "<n> %", as it came.
+static std::string setupStepText(const std::string& line) {
+    if (line == "Copying the programs and games.") return trDyn("Copying the programs and games.");
+    if (line == "Copying the pack-in games.") return trDyn("Copying the pack-in games.");
+    if (line == "Listing the pack-in games.") return trDyn("Listing the pack-in games.");
+    if (line == "Preparing the games drive.") return trDyn("Preparing the games drive.");
+    if (line == "The games drive is ready.") return trDyn("The games drive is ready.");
+    if (line == "The games drive will be ready after a restart.")
+        return trDyn("The games drive will be ready after a restart.");
+    return line;
+}
+
 void NanoMenu::setupLogTailThreadFunc() {
     nanoThreadNormalPriority();
     using nanoseam::setupinstall::Result;
@@ -545,6 +558,7 @@ void NanoMenu::setupLogTailThreadFunc() {
         }
         if (last) log.end(&fresh);
         if (fresh.empty()) return;
+        for (std::string& line : fresh) line = setupStepText(line);
         mSetupLogLastMs = elapsedRealtime();
         std::lock_guard<std::mutex> lk(mSetupLogMutex);
         mSetupLogCount += (int64_t)fresh.size();

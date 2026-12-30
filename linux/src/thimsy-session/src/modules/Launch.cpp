@@ -26,13 +26,16 @@
 #include "core/LaunchEnd.h"
 #include "core/LaunchViews.h"
 #include "core/NanoJail.h"
+#include "core/Programs.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
 #include "modules/Battery.h"
 #include "io/Cgroup.h"
+#include "io/DriveCovers.h"
 #include "io/LaunchViews.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
+#include "io/ProgramMounts.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/padd_protocol.h"
 
@@ -501,6 +504,7 @@ struct ChildSetup {
     std::vector<std::string> jailMask;   // core/NanoJail.h: applied first, as root; both empty for none
     std::vector<std::string> jailDirs;
     std::shared_ptr<PreparedViews> views;   // the game's files (io/LaunchViews.h); null for the stage
+    std::shared_ptr<ProgramMounts> programs;   // its programs from the games drive; null without any
     // The user it becomes: nano for the stage, game or app for what it runs (core/Accounts.h).
     bool dropUser = false;
     const char* userName = "nano";
@@ -519,6 +523,10 @@ std::function<bool(std::string*)> childSetup(ChildSetup cs) {
         // Before any descriptor below is given its number: the views are descriptors too.
         if (cs.views && !applyLaunchViews(*cs.views, !cs.jailMask.empty() || !cs.jailDirs.empty(), err)) {
             *err = "the game's folders could not be prepared: " + *err;
+            return false;
+        }
+        if (cs.programs && !applyPrograms(*cs.programs, err)) {
+            *err = "the program could not be mounted: " + *err;
             return false;
         }
         if (!cs.procsPath.empty() && !CgroupTree::joinSelf(cs.procsPath.c_str())) {
@@ -709,6 +717,7 @@ class LaunchModule : public Module {
     Ms closeGame(Context& ctx, bool now, bool* running) override;
     bool launchOpen(Context&) override { return phase_ != Phase::Idle || !parked_.empty(); }
     void gameEnvironment(Context& ctx, const GameInfo& game, Env& env) override;
+    void coverDrive(Context& ctx, const std::string& drive, bool on) override;
     void onLaunchFiles(Context& ctx, const std::string& err) override;
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
 
@@ -752,6 +761,8 @@ class LaunchModule : public Module {
         Ms gameSince = 0;
         off_t gameLogAt = 0;
         bool filesReady = false;    // the modules have been asked for its files
+        std::shared_ptr<ProgramMounts> programs;   // its programs' devices (Module::mountPrograms)
+        std::string trouble;        // why its program could not be mounted (programs::trouble)
         // Keep Running (parity item 19).
         bool keep = false;        // its own lease of the panel: it may park behind the home
         std::string keepWhy;      // why it is not kept ("" when it was never asked for)
@@ -838,6 +849,8 @@ class LaunchModule : public Module {
     // Forks the game with the stdio given (-1: the default). Returns its pid, or -1 with *err.
     pid_t spawnGame(Context& ctx, int inFd, int outFd, int errFd, std::string* err);
     std::shared_ptr<PreparedViews> prepareViews(Context& ctx, std::string* err);
+    // No process of the launch's game is left: its programs go. One that proved damaged, as programs::trouble.
+    std::string dropPrograms(Context& ctx, Active* a);
     void dropCgroup(Context& ctx, const Active& a);
     void updatePorts(Context& ctx);
     // The stage's `signal`, to the launch's own game.
@@ -1144,6 +1157,7 @@ void LaunchModule::refuseNext(Context& ctx, const std::string& why) {
     answerNext(ctx, "error:" + why);
     a_.nextPending = false;
     a_.switchFailed = true;   // as the stage's status 4 says, should the session have to end it
+    if (programs::isTrouble(why)) a_.trouble = why;
     closeActive(ctx, "next refused: " + why);
 }
 
@@ -1175,8 +1189,12 @@ bool LaunchModule::readNextSpec(Context& ctx, Spec* spec, std::string* err) cons
     const bool safeMode = ctx.store().get(kKeySafeMode) == "1";
     std::string defKind;
     bool defBrowser = false;
-    return lookUpDefinition(ctx, spec, safeMode, &defKind, &defBrowser, err) &&
-           checkAgainstDefinition(spec, defKind, defBrowser, safeMode, err);
+    if (!lookUpDefinition(ctx, spec, safeMode, &defKind, &defBrowser, err) ||
+        !checkAgainstDefinition(spec, defKind, defBrowser, safeMode, err)) {
+        return false;
+    }
+    const std::string trouble = ctx.programTrouble(spec->argv);
+    return trouble.empty() || fail(err, trouble);
 }
 
 std::string LaunchModule::onNextRequest(Context& ctx, const Request& r) {
@@ -1382,6 +1400,12 @@ std::string LaunchModule::prepareLaunch(Context& ctx, const Request& r) {
         ctx.log("launch refused: " + err);
         return refuseLaunch(ctx, kind, "error:" + err);
     }
+    const std::string trouble = ctx.programTrouble(a_.spec.argv);
+    if (!trouble.empty()) {
+        a_ = Active();
+        ctx.log("launch refused: " + trouble);
+        return refuseLaunch(ctx, trouble, "error:" + trouble);
+    }
     return "";
 }
 
@@ -1490,15 +1514,17 @@ std::string LaunchModule::closeForLaunch(Context& ctx, int n) {
     return "ok";
 }
 
-// Nothing named (Nano went before it could): the launch's own kind.
+// Nothing named (Nano went before it could): the launch's own kind. A program's trouble says more than either.
 std::string LaunchModule::failedKind(Context& ctx, const std::string& kind) const {
+    if (programs::isTrouble(kind)) return kind;
     const std::string named = ctx.store().get(kKeyLaunchNextKind);
     return named.empty() ? kind : named;
 }
 
-// The home that starts next says "The app did not start" or "The game did not start".
+// The home that starts next says "The app did not start" or "The game did not start", or what is wrong with
+// the program.
 void LaunchModule::launchFailedNotice(Context& ctx, const std::string& kind) {
-    writeNanoNotice(ctx, "launch_failed", kind == "app" ? "app" : "");
+    writeNanoNotice(ctx, "launch_failed", kind == "app" || programs::isTrouble(kind) ? kind : "");
 }
 
 // The program's last words are in game.log between everything else that ran (CU-ARCD-APPS-PM-2).
@@ -1521,7 +1547,7 @@ std::string LaunchModule::refuseLaunch(Context& ctx, const std::string& kind, co
 
 void LaunchModule::failStart(Context& ctx, const std::string& why, bool say) {
     // Nano went before the start: it reads no answer.
-    if (say) launchFailedNotice(ctx, failedKind(ctx, a_.spec.kind));
+    if (say) launchFailedNotice(ctx, failedKind(ctx, a_.trouble.empty() ? a_.spec.kind : a_.trouble));
     if (!ctx.store().get(kKeyLaunchNextKind).empty()) ctx.store().set(kKeyLaunchNextKind, "");
     ctx.kmsg("launch of " + a_.spec.definition + " failed: " + why);
     answer(ctx, "error:" + why);
@@ -1532,6 +1558,7 @@ void LaunchModule::failStart(Context& ctx, const std::string& why, bool say) {
         tree_.kill(tree_.launchDir(a_.n), &err);
         dropCgroup(ctx, a_);
     }
+    dropPrograms(ctx, &a_);
     clearKeys(ctx);
     phase_ = Phase::Idle;
     a_ = Active();
@@ -1771,6 +1798,15 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
         }
         logMissingGroups(ctx, missing);
         cs.userName = cs.creds.uid == kAppUid ? "app" : "game";
+    }
+    dropPrograms(ctx, &a_);   // the game before this one's, whose last process has gone
+    a_.trouble = ctx.mountPrograms(a_.spec.argv, &a_.programs);
+    if (!a_.trouble.empty()) {
+        fail(err, a_.trouble);
+        return -1;
+    }
+    if (cs.dropUser) {
+        cs.programs = a_.programs;
         cs.views = prepareViews(ctx, err);
         if (!cs.views) return -1;
     }
@@ -1781,6 +1817,7 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     }
     Context* c = &ctx;
     const pid_t pid = ctx.spawn(s, [this, c](pid_t p, int st) { gameExited(*c, p, st); });
+    if (a_.programs) a_.programs->dropMounts();   // the child's now
     if (pid <= 0) {
         fail(err, "cannot start " + a_.spec.argv[0]);
         return -1;
@@ -1810,6 +1847,7 @@ std::shared_ptr<PreparedViews> LaunchModule::prepareViews(Context& ctx, std::str
         return nullptr;
     }
     plan.emulatorHome = a_.spec.userHome;
+    plan.coverSystem = ctx.sysfs().exists(programs::kListFile);
     std::string mounts;
     if (!readFile("/proc/self/mountinfo", &mounts)) {
         fail(err, "/proc/self/mountinfo cannot be read");
@@ -1822,6 +1860,33 @@ std::shared_ptr<PreparedViews> LaunchModule::prepareViews(Context& ctx, std::str
     ViewContext vc{realViewSys(), *mountSys_, *viewNs_, parseMountInfo(mounts), ctx.path(kPrivateStageDir),
                    [&ctx](const std::string& line) { ctx.log(line); }};
     return prepareLaunchViews(vc, plan, err);
+}
+
+std::string LaunchModule::dropPrograms(Context& ctx, Active* a) {
+    if (!a->programs) return "";
+    const std::string trouble = ctx.programsDone(a->programs);
+    a->programs.reset();
+    return trouble;
+}
+
+// A parked launch has its own namespace too. One whose cgroup is not there has at least its first process's.
+void LaunchModule::coverDrive(Context& ctx, const std::string& drive, bool on) {
+    if (!ctx.sysfs().exists(programs::kListFile)) return;
+    if (ctx.fakeHw()) {
+        ctx.log(std::string("covers ") + (on ? "on " : "off ") + drive);
+        return;
+    }
+    std::vector<pid_t> pids;
+    auto add = [&](const Active& a) {
+        if (a.hasCgroup) {
+            for (pid_t p : tree_.procs(tree_.gameDir(a.n))) pids.push_back(p);
+        } else if (a.gamePid > 0) {
+            pids.push_back(a.gamePid);
+        }
+    };
+    add(a_);
+    for (const Active& p : parked_) add(p);
+    coverDriveOf(pids, ctx.path(drive), on);
 }
 
 // The stage is nano's and the game is not, so the stage may not signal it: it asks for the signal
@@ -2318,9 +2383,15 @@ void LaunchModule::finishLaunch(Context& ctx) {
     if (!then.on) recordQuickResume(ctx);   // a switch's next game keeps the prime its launch set
     ctx.kmsg("launch " + std::to_string(a_.n) + " ended");
     logEnd(ctx, a_);
+    // A program that could not be mounted, or proved damaged as it ran: the user has to know which. Not at a
+    // power-off, where nobody reads it before the next start.
+    std::string trouble = dropPrograms(ctx, &a_);
+    if (!a_.trouble.empty()) trouble = a_.trouble;
+    if (ctx.store().get(kKeyShutdownStarted) == "1") trouble.clear();
     // A failed switch started nothing: what it was for is Nano's word. A program that ended is what it is.
-    const bool notice = a_.switchFailed || didNotStart(a_.end);
-    const std::string kind = a_.switchFailed ? failedKind(ctx, a_.spec.kind) : a_.spec.kind;
+    const bool notice = a_.switchFailed || !trouble.empty() || didNotStart(a_.end);
+    std::string kind = a_.switchFailed ? failedKind(ctx, a_.spec.kind) : a_.spec.kind;
+    if (!trouble.empty()) kind = trouble;
     phase_ = Phase::Idle;
     a_ = Active();
     updatePorts(ctx);
@@ -2719,6 +2790,7 @@ void LaunchModule::finishParked(Context& ctx, size_t i) {
     if (p.hasCgroup) {
         dropCgroup(ctx, p);
     }
+    dropPrograms(ctx, &p);
     updatePorts(ctx);
     ctx.kmsg("parked launch " + std::to_string(p.n) + " ended");
     publishParked(ctx);

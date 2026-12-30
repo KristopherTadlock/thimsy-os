@@ -191,6 +191,7 @@ constexpr Rule kRules[] = {
     {Cap::Wifi, runtimeKeyNotOff("sys.thimsy.net.wifi"), kNone, "the session's Wlan module: 0 once it is sure there is no Wi-Fi, built in or on USB"},
     {Cap::Bluetooth, deviceFlag("bluetooth"), kNone, "the device's description (device.json), as the Bluetooth switch"},
     {Cap::EmulatorFilesMove, never(), kNone, "emulator files are on the card by themselves (CardFiles.h, CU-CARD-FILES)"},
+    {Cap::DebugPassword, marker("usb-debugging"), kNone, "DEBUG: root's SSH password, set through the session (CU-DEBUG-PASSWORD-1)"},
 };
 constexpr size_t kRuleCount = sizeof(kRules) / sizeof(kRules[0]);
 static_assert(kRuleCount == static_cast<size_t>(Cap::Count), "every capability needs a Linux rule");

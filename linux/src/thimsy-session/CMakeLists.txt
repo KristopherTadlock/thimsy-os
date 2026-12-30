@@ -117,6 +117,12 @@ list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
 list(APPEND _core_sources src/core/UsbWifi.cpp)
 # CU-MEMORY: the swap file's folder and its cover (core/SwapCover.h).
 list(APPEND _core_sources src/core/SwapCover.cpp)
+# Device mapper's calls, for the swap file and the programs (io/DeviceMapper.h).
+list(APPEND _core_sources src/io/DeviceMapper.cpp)
+# CU-PROGRAMS: programs as files on the games drive (core/Programs.h, io/ProgramFiles.h, io/ProgramMounts.h)
+# and the covers over what of the system's is there (io/DriveCovers.h).
+list(APPEND _core_sources src/core/Programs.cpp src/io/ProgramFiles.cpp src/io/ProgramMounts.cpp
+    src/io/DriveCovers.cpp)
 
 # A static library: Session.cpp's makeModules() call pulls ModuleList.o, which pulls every module.
 add_library(thimsy_session_core STATIC ${_core_sources})
@@ -138,6 +144,12 @@ add_executable(thimsy-swap src/swap/main.cpp ${_swap_sources})
 target_compile_options(thimsy-swap PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(thimsy-swap PRIVATE thimsy_session_core)
 install(PROGRAMS $<TARGET_FILE:thimsy-swap> DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/thimsy RENAME swap)
+
+# CU-PROGRAMS: one command with a program from the games drive in place (src/program/main.cpp); D61ports'.
+add_executable(thimsy-program src/program/main.cpp)
+target_compile_options(thimsy-program PRIVATE -Wall -Wextra -Werror)
+target_link_libraries(thimsy-program PRIVATE thimsy_session_core)
+install(PROGRAMS $<TARGET_FILE:thimsy-program> DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/thimsy RENAME program)
 
 if(THIMSY_BUILD_TESTS)
     enable_testing()

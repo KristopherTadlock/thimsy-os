@@ -168,7 +168,7 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
             key: const ValueKey('linux-host-only'),
             icon: Icons.computer_outlined,
             title: l.linuxHostOnlyTitle,
-            body: l.linuxHostOnlyBody,
+            body: '${l.linuxHostOnlyBody}\n\n${l.linuxRawImageNote}',
           ),
           const SizedBox(height: 16),
         ],
@@ -290,6 +290,10 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
             key: const ValueKey('card-adopted'),
             icon: Icons.library_books_outlined,
             title: l.linuxAdoptedNote,
+            // The emulators come behind the image, where a kept library is.
+            body: card.result?.data['programs'] == 'missing'
+                ? l.linuxProgramsMissing
+                : null,
           ),
         ],
         // With no serial reported, or a USB reader's (the usual Linux
@@ -343,7 +347,7 @@ class _LinuxCardScreenState extends State<LinuxCardScreen> {
             icon: Icons.check_circle,
             title: l.linuxCardWritten,
             body: card.result?.data['games_adopted'] == true
-                ? l.linuxAdoptedNote
+                ? adoptedText(l, card.result?.data)
                 : l.linuxCardWrittenBody(games),
             color: Colors.green,
           ),

@@ -64,6 +64,7 @@ struct LaunchViewPlan {
     std::string emulatorHome;        // that definition's own settings folder (userEmulatorHome); "" for none
     std::string home;                // a folder directly in kConfigFolder that the cover shows; "" for none
     bool noexec = false;             // no program runs from any view
+    bool coverSystem = false;        // hide what of the system's is on the drives (io/DriveCovers.h)
 };
 
 // The standalone emulators' and RetroArch's config folders (S00base's first_boot_tree makes the same

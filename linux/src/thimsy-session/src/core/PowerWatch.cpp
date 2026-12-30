@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <signal.h>
+#include <stdio.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
@@ -148,6 +149,14 @@ KeyState powerKeyState(const std::vector<int>& fds) {
         if (bitSet(state, KEY_POWER)) return KeyState::Down;
     }
     return answered ? KeyState::Up : KeyState::Unknown;
+}
+
+std::string shutdownLine(const std::string& verb, Ms asked, Ms closed) {
+    char times[64];
+    snprintf(times, sizeof times, " %lld.%02lld %lld.%02lld\n", static_cast<long long>(asked / 1000),
+             static_cast<long long>(asked % 1000 / 10), static_cast<long long>(closed / 1000),
+             static_cast<long long>(closed % 1000 / 10));
+    return verb + times;
 }
 
 void emergencyPowerOff(bool reboot) {
