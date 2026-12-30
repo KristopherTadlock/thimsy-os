@@ -54,14 +54,13 @@ class ThePatch(unittest.TestCase):
         self.assertIn("len > capacity", self.added)
 
 
+@unittest.skipUnless(os.environ.get("THIMSY_FAKE08_SOURCE"), "set THIMSY_FAKE08_SOURCE to fake08's source (dl/libretro-fake08/*.tar.gz)")
 class TheCore(unittest.TestCase):
     """The core on this computer, with test carts."""
 
     @classmethod
     def setUpClass(cls):
-        source = os.environ.get("THIMSY_FAKE08_SOURCE")
-        if not source:
-            raise unittest.SkipTest("set THIMSY_FAKE08_SOURCE to fake08's source (dl/libretro-fake08/*.tar.gz)")
+        source = os.environ["THIMSY_FAKE08_SOURCE"]
         cls.tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.dir = Path(cls.tmp.name)
