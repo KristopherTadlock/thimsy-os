@@ -130,6 +130,7 @@ def theme_files() -> Dict[str, str]:
         "_inc/systems/images/quake.webp": "the theme's quake", "_inc/systems/images/nes.webp": "nes",
         "_inc/systems/images/ports.webp": "the theme's ports",
         "_inc/systems/images/androidapps.webp": "the theme's phones",
+        "_inc/systems/images/auto-lastplayed.webp": "the theme's recent games",
         "_inc/systems/metadata-global/quake.xml": meta_xml("FF0000"),
         "_inc/systems/metadata-global/moonlight.xml": meta_xml("00FF00"),
         "_inc/systems/metadata-global/ports.xml": meta_xml("0000FF"),
