@@ -202,6 +202,8 @@ bool mountOne(ProgramSys& sys, const std::string& drive, const programs::Program
     for (unsigned i = 0; i < kNumberTries && e == EBUSY; ++i) {
         m.one.device = prefix + std::to_string((*next)++);
         e = sys.createDevice(m.one.device);
+        // No device mapper yet: before D15swap has loaded it. dm-verity's module brings it along.
+        if (e == ENXIO && sys.loadVerity() == 0) e = sys.createDevice(m.one.device);
     }
     if (e != 0) return fail("failed", "a mapped device", e);
     m.created = true;

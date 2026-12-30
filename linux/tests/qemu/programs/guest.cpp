@@ -356,7 +356,9 @@ void tests() {
     // A block that is not the list's: in what is read later, and in what the mount reads.
     const programs::Program& prog = *programs::byId(list, "prog");
     const std::string file = std::string(kDrive) + "/Linux/opt/" + prog.folder + "/" + prog.file;
-    const off_t middle = static_cast<off_t>(prog.dataBlocks / 2 * 4096 + 100);
+    std::string spoil;
+    check(readFile("/usr/share/system/spoil", &spoil), "where to spoil it");   // programs_guest.py found it
+    const off_t middle = static_cast<off_t>(strtoll(spoil.c_str(), nullptr, 10));
     flip(file, middle);
     m = mounted();
     check(m != nullptr, "a file with a wrong block in it is mounted");

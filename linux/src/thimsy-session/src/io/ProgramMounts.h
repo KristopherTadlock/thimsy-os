@@ -35,7 +35,8 @@ class ProgramSys {
     virtual int openFile(const std::string& drive, const std::string& path, int* fd, uint64_t* size) = 0;
     // A read-only loop device for it, which goes once nothing uses it: its descriptor and its node.
     virtual int attachLoop(int file, const std::string& name, int* fd, std::string* node) = 0;
-    virtual int createDevice(const std::string& name) = 0;   // EBUSY: the name is taken
+    // EBUSY: the name is taken. ENXIO: the kernel has no device mapper, or its module is not loaded.
+    virtual int createDevice(const std::string& name) = 0;
     virtual int loadTable(const std::string& name, const DmTarget& table) = 0;   // EINVAL: also no such target
     virtual int resumeDevice(const std::string& name) = 0;
     // The device's own descriptor, and its node.
@@ -46,7 +47,7 @@ class ProgramSys {
     virtual int removeDevice(const std::string& name) = 0;
     // The device has met a block that is not the one the list names.
     virtual bool badBlock(const std::string& name) = 0;
-    // The kernel's dm-verity module.
+    // The kernel's dm-verity module, and with it device mapper's.
     virtual int loadVerity() = 0;
     // Shows the folder `folder` of the mounted image at `at`, read-only, in this namespace and the ones that
     // follow it. stage: a folder of the session's own, for the moment. unbind: it is itself again.

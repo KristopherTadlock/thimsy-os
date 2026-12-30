@@ -421,6 +421,22 @@ TEST(ProgramMounts, ANameThatIsTakenAndTheKernelsModule) {
     EXPECT_EQ(1, m.k.count("modprobe dm_verity"));
 }
 
+TEST(ProgramMounts, BeforeDeviceMapperIsLoaded) {
+    Mounting m;
+    m.k.verity = false;
+    m.k.failures = {{"create thimsy-prog-1", -ENXIO}};
+    std::shared_ptr<ProgramMounts> p = m.mount({"/usr/bin/PPSSPPSDL"});
+    ASSERT_TRUE(p != nullptr);
+    EXPECT_EQ("thimsy-prog-1", p->all[0].device);
+    EXPECT_EQ(1, m.k.count("modprobe dm_verity"));
+    Mounting none;   // a kernel without it
+    none.k.failures = {{"create", ENXIO}, {"modprobe", ENOENT}};
+    EXPECT_TRUE(none.mount({"/usr/bin/PPSSPPSDL"}) == nullptr);
+    EXPECT_EQ("failed", none.failure.why);
+    EXPECT_EQ(1, none.k.count("create"));
+    EXPECT_TRUE(none.k.nothingLeft());
+}
+
 TEST(ProgramMounts, InTheChild) {
     Mounting m;
     std::shared_ptr<ProgramMounts> p = m.mount(kGame);

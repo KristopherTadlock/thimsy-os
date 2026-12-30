@@ -47,12 +47,19 @@ image_there() {
 }
 
 # drives_known: whether the session has the boot's drives (session.md,
-# volumes.json) and is done checking them.
+# volumes.json) and is done checking them, and with a list has looked for the
+# programs on them (docs/programs.md 4.3): a new card's drive comes a moment
+# after D60firstboot, and is "preparing" or nowhere until then.
 drives_known() {
 	[ "$("$READFILE" --max 16 "$R/run/thimsy/props/sys.thimsy.boot.deferred_done" 2>/dev/null)" = 1 ] || return 1
 	case $("$READFILE" --max 1048576 "$R/run/thimsy/volumes.json" 2>/dev/null) in
 	*'"checking"'*) return 1 ;;
 	esac
+	[ -f "$PROGRAMS" ] || return 0
+	case $("$READFILE" --max 1048576 "$R/run/thimsy/programs.json" 2>/dev/null) in
+	*'"ready"'* | *'"none"'*) return 0 ;;
+	esac
+	return 1
 }
 
 # settled: the ports' folder is the one that will be used. At most

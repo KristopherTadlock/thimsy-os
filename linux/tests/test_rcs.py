@@ -2475,6 +2475,24 @@ shift 3
 exec "$@"
 """ % (rc, rc))
         os.chmod(str(self.w.root / "usr/libexec/thimsy/program"), 0o755)
+        self.look("ready")
+
+    def look(self, state: str) -> None:
+        self.w.write("run/thimsy/programs.json", '{"format":1,"state":"%s","drive":"","programs":{}}\n' % state)
+
+    def test_the_first_look_at_the_programs_is_waited_for(self) -> None:
+        self.with_list()
+        for state in ("preparing", "nodrive"):
+            self.look(state)
+            self.start()
+            self.assertEqual(self.calls(), [], state)
+            self.assertFalse((self.w.root / self.STAMP).exists(), state)
+        (self.w.root / "run/thimsy/programs.json").unlink()   # the menu has not shown yet
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.look("ready")
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
 
     def test_from_a_program_on_the_games_drive(self) -> None:
         self.with_list()

@@ -81,6 +81,11 @@ def main(argv: List[str]) -> int:
     listed = [entry(work, root / "files", "prog", "program", "prog", ["/usr/bin/prog"]),
               entry(work, root / "files", "more", "core", "prog/cores", ["/usr/lib/libretro/more.so"]),
               entry(work, root / "files", "shaders", "data", "prog", [])]
+    # Where the guest spoils a byte: in the data it reads, which is stored as it is, and not in the guest itself.
+    spoil = (root / "files" / listed[0]["file"]).read_bytes().find(noise[1500000:1500032])
+    if spoil < 0:
+        raise SystemExit("programs_guest: the data is not to be found in the packed file")
+    put(root / "usr/share/system/spoil", b"%d\n" % spoil)
     put(root / "usr/share/thimsy/programs.json", json.dumps({"format": 1, "programs": listed}).encode())
     disk = work / "disk.img"
     with disk.open("wb") as f:
