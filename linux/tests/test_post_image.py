@@ -902,7 +902,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         (self.rig.tier / "images/start/init").unlink()
         r = self.run1("hw", "--family=rk3566")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("build the tier with thimsy-update first", r.stdout)
+        self.assertIn("build the tier with thimsy-rust first", r.stdout)
 
     def test_a_loader_that_reaches_the_update_record_stops_the_build(self) -> None:
         blob = bytearray(self.rig.uboot_combined())

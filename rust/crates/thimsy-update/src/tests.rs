@@ -9,9 +9,12 @@
 //! formats.rs has the checksums, the record, the manifest and the list of programs; updates.rs the updater and the start
 //! system; programs.rs the programs on the games drive; power_cuts.rs a power cut everywhere.
 
+#[allow(unsafe_code)]
+mod fifo;
 mod formats;
 mod power_cuts;
 mod programs;
+mod release;
 mod updates;
 pub mod watch;
 
@@ -19,6 +22,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::block_map::{self, BLOCK, Run, blocks_of};
@@ -377,6 +381,7 @@ impl Device {
     /// In memory where there is a place for it: the power cuts make thousands of cards and flush each write.
     fn new(installed: &Version) -> Self {
         static NEXT: AtomicU32 = AtomicU32::new(0);
+        LazyLock::force(&release::RELEASE);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("thimsy-update-test-{}-{number}", std::process::id());
         let memory = Path::new("/dev/shm");
