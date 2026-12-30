@@ -132,7 +132,9 @@ class RealProgramSys : public ProgramSys {
         }
     }
     int loadVerity() override { return modprobe_ ? modprobe_("dm_verity") : ENOENT; }
-    bool loopInUse(const std::string& node) override { return !loopFile("/sys/block", node).empty(); }
+    bool loopHas(const std::string& node, const std::string& file) override {
+        return loopFile("/sys/block", node).find("/" + file) != std::string::npos;
+    }
     void closeFd(int fd) override { close(fd); }
 
     int mountTmpfs(const std::string& at, unsigned long flags, const std::string& options) override {

@@ -1895,6 +1895,7 @@ program is in the system.
   same: the drive would be in use after "Safely remove". So before each unmount of a drive the session
   takes the covers off in the running launches', the parked ones' and Syncthing's namespaces
   (`Module::coverDrive(drive, false)`, a forked helper that enters each), and puts them back when the drive stays.
+  A drive that is mounted while they run reaches them without covers, so it gets them right after its mount.
 
 Tests: `tests/programs_test.cpp` (each call that fails leaves nothing), `tests/programs_module_test.cpp`,
 `launch_test.cpp`, and `linux/tests/qemu/programs_guest.py`, which runs the same code on a real kernel in a

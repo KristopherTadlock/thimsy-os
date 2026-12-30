@@ -8,7 +8,8 @@
 //
 // A drive with a cover on it does not leave such a namespace when the session unmounts it, and the kernel
 // does not say so: the unmount succeeds although a program still has a file open there. So the session takes
-// the covers off before each unmount (Module::coverDrive), and puts them back when the drive stays.
+// the covers off before each unmount (Module::coverDrive), and puts them back when the drive stays. A drive that is
+// mounted while programs run comes to them without covers, and gets them then.
 #pragma once
 
 #include <sys/types.h>

@@ -1792,6 +1792,7 @@ void Session::mountDone(const VolAction& a, bool ok, std::string err, Ownership 
         unlink(link.c_str());
         if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
         log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
+        modules_.coverDrive(a.mountPoint, true);   // the programs that run have got the drive without covers
     } else {
         if (err.empty()) err = "cannot make " + a.mountPoint;
         log("mounting " + a.dev + " failed: " + err);

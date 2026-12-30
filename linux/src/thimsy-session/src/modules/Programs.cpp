@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <string>
 #include <utility>
@@ -254,7 +255,7 @@ class ProgramsModule : public Module {
         auto made = session::mountPrograms(sys_, ctx.path(look_.drive), wanted, kDevicePrefix, &next_, f,
                                            [&ctx](const std::string& line) { ctx.log(line); });
         if (made) {
-            for (const ProgramMounts::One& o : made->all) loops_.insert(o.loop);
+            for (const ProgramMounts::One& o : made->all) loops_[o.loop] = o.file;
         }
         return made;
     }
@@ -282,7 +283,7 @@ class ProgramsModule : public Module {
     void waitForLoops(Context& ctx) {
         for (int waited = 0; !loops_.empty(); waited += 20) {
             for (auto it = loops_.begin(); it != loops_.end();) {
-                it = sys_->loopInUse(*it) ? std::next(it) : loops_.erase(it);
+                it = sys_->loopHas(it->first, it->second) ? std::next(it) : loops_.erase(it);
             }
             if (loops_.empty()) return;
             if (waited >= kReleaseWaitMs) {
@@ -418,7 +419,7 @@ class ProgramsModule : public Module {
     Marks damaged_;
     unsigned next_ = 1;
     std::vector<std::weak_ptr<ProgramMounts>> live_;
-    std::set<std::string> loops_;       // used since the last eject, and maybe not free yet
+    std::map<std::string, std::string> loops_;   // node -> the file it was last given; maybe not free yet
     std::shared_ptr<ProgramMounts> shaders_;
     std::string treeFor_;               // the drive whose folders were tried
     pid_t getPid_ = 0;

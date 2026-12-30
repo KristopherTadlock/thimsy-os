@@ -251,6 +251,23 @@ TEST(ProgramsModule, SafelyRemove) {
     EXPECT_EQ(binds + 1, c.k.count("bind"));
 }
 
+// The kernel frees a program's loop device a moment after its last user, and gives the number to the next one.
+TEST(ProgramsModule, SafelyRemoveWaitsForAProgramsOwnLoopDevice) {
+    for (const bool own : {true, false}) {
+        Case c;
+        c.ready();
+        std::string why;
+        std::shared_ptr<ProgramMounts> m = c.launch(kPpsspp, &why);
+        ASSERT_TRUE(m != nullptr);
+        const std::string node = m->all[0].loop;
+        m.reset();
+        c.k.loopFiles[node] = own ? std::string(kDrive) + "/" + kPpssppFile : "/storage/.config/thimsy/swapfile";
+        EXPECT_EQ("", c.r.host->releaseDrive("1234-ABCD"));
+        const int asked = c.k.count("loop has " + node);
+        EXPECT_EQ(own, asked > 1);
+    }
+}
+
 TEST(ProgramsModule, TheShadersForNano) {
     Case c;
     c.ready();

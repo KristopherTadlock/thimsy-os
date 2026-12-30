@@ -614,6 +614,8 @@ class ProgramsOnTheGamesDrive(SessionCase):
         self.set_prop("sys.thimsy.nano.first_frame", "1")
         self.uevent("add", "mmcblk1p6", "partition")
         wait_for(lambda: self.volume("AAAA-0001"), what="the games drive")
+        # A launch that runs already gets the drive too (fake hardware says what it would cover).
+        wait_for(lambda: "covers on " + self.DRIVE in self.log(), what="the covers of a new drive")
         self.assertFalse(os.path.exists(self.r.p(self.LOOK)))   # nothing before the menu
         self.set_prop("sys.thimsy.nano.menu_shown", "1")
         wait_for(lambda: self.look().get("state") == "ready", what="the look")

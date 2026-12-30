@@ -75,7 +75,7 @@ struct Kernel {
     std::map<int, std::string> open;                     // descriptor -> what it is
     std::set<std::string> devices;                       // that nobody has asked to go
     std::set<std::string> bad;                           // devices that met a wrong block
-    std::set<std::string> busyLoops;
+    std::map<std::string, std::string> loopFiles;        // node -> the file it has now
     bool verity = true;                                  // the module is loaded
     int nextFd = 100;
 
@@ -158,7 +158,11 @@ class FakeProgramSys : public ProgramSys {
         return k.record("bind " + folder);
     }
     void unbind(const std::string&) override { k.record("unbind"); }
-    bool loopInUse(const std::string& node) override { return k.busyLoops.count(node) > 0; }
+    bool loopHas(const std::string& node, const std::string& file) override {
+        k.record("loop has " + node);
+        const auto it = k.loopFiles.find(node);
+        return it != k.loopFiles.end() && it->second.find("/" + file) != std::string::npos;
+    }
     void closeFd(int fd) override { k.open.erase(fd); }
 
     int mountTmpfs(const std::string& at, unsigned long, const std::string& options) override {

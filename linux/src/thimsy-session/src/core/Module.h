@@ -442,8 +442,8 @@ class Module {
     // No process of that launch is left. A program that turned out damaged while it ran is said as above.
     virtual std::string programsDone(Context&, std::shared_ptr<ProgramMounts>) { return ""; }
     // The covers over what of the system's is on the drive at this path (io/DriveCovers.h), in the mount
-    // namespaces of the module's own children: off before the session unmounts the drive, on again when
-    // it stays.
+    // namespaces of the module's own children: on once the drive is mounted, off before the session
+    // unmounts it, on again when it stays.
     virtual void coverDrive(Context&, const std::string& /*drive*/, bool /*on*/) {}
 
     // Adds to the environment of each Nano the session starts (after the GPU pack's environment;

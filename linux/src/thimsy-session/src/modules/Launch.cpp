@@ -1871,7 +1871,11 @@ std::string LaunchModule::dropPrograms(Context& ctx, Active* a) {
 
 // A parked launch has its own namespace too. One whose cgroup is not there has at least its first process's.
 void LaunchModule::coverDrive(Context& ctx, const std::string& drive, bool on) {
-    if (ctx.fakeHw() || !ctx.sysfs().exists(programs::kListFile)) return;
+    if (!ctx.sysfs().exists(programs::kListFile)) return;
+    if (ctx.fakeHw()) {
+        ctx.log(std::string("covers ") + (on ? "on " : "off ") + drive);
+        return;
+    }
     std::vector<pid_t> pids;
     auto add = [&](const Active& a) {
         if (a.hasCgroup) {

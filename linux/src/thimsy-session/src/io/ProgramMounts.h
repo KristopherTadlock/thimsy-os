@@ -54,8 +54,8 @@ class ProgramSys {
     virtual int bindFolder(int mountFd, const std::string& stage, const std::string& folder,
                            const std::string& at) = 0;
     virtual void unbind(const std::string& at) = 0;
-    // The loop device still has a file.
-    virtual bool loopInUse(const std::string& node) = 0;
+    // The loop device still has the program's file of that name. The kernel gives a free one to anybody.
+    virtual bool loopHas(const std::string& node, const std::string& file) = 0;
     virtual void closeFd(int fd) = 0;
     // ---- In the child ----
     virtual int mountTmpfs(const std::string& at, unsigned long flags, const std::string& options) = 0;
