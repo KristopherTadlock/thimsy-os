@@ -656,7 +656,8 @@ device tests we need and we can do them later"). New ones are added here as the 
      old one;
   4. open the keyboard and press Back, then confirm it empty: the last password still works;
   5. `thimsy` in the row: refused with its reason, and the last password still works;
-  6. in German, "Festgelegt" and "Nicht festgelegt" fit the row. `grep -r` for the typed passwords in `/run/thimsy` and
+  6. a password of 101 letters: refused as too long, and the last password still works;
+  7. in German, "Festgelegt" and "Nicht festgelegt" fit the row. `grep -r` for the typed passwords in `/run/thimsy` and
      `/storage/.config/thimsy` finds nothing.
 - [ ] **A network share whose server goes away (R-176).** SMB, no file open: pull the server's plug and press power: the device
   sleeps within a few seconds and wakes normally. Router off: the Quick Menu, the power button and a game start keep working,

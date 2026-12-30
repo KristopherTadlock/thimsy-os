@@ -2253,7 +2253,8 @@ PA-255). Nano's rows keep Android's global `adb_enabled` and `adb_wifi_enabled` 
 - **The password.** `sys.thimsy.ssh.password` is `1` while `root.hash` holds a password of the
   user's own, whatever keys there are, and `0` otherwise; it is published with the credential. It is
   the value of Nano's Developer Options > Debugging Password (Set, Not Set), which sets another at
-  any time with the verb below, without asking for the old one (DECISIONS.md CU-DEBUG-PASSWORD).
+  any time with the verb below, without asking for the old one (DECISIONS.md CU-DEBUG-PASSWORD). It is
+  published before the verb's answer, whichever that is: Nano reads it again after a failure too.
   With SSH running the new password counts from the next login; SSH is not restarted and open
   sessions stay.
 - **Wireless Debugging's per-network question.** While Wireless Debugging is on, the module reads
