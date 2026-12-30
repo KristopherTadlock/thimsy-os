@@ -12,8 +12,11 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+pub mod digest;
 pub mod files;
 pub mod json;
+pub mod library_file;
+pub mod library_read;
 pub mod number;
 #[cfg(test)]
 mod testing;

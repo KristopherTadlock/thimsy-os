@@ -442,7 +442,8 @@
   },
   "NanoDigest.h": {
    "includes": [
-    "lib:openssl:openssl/evp.h"
+    "lib:openssl:openssl/evp.h",
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoDiscs.cpp": {
@@ -789,7 +790,13 @@
   },
   "NanoLibraryFile.h": {
    "includes": [
-    "nano:NanoAtomicFile.h"
+    "nano:NanoAtomicFile.h",
+    "nano:NanoFfiCall.h"
+   ]
+  },
+  "NanoLibraryRead.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoM3u.h": {

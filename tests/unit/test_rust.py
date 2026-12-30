@@ -113,7 +113,7 @@ class Rust(util.TestCase):
             "#[link(name" in text(os.path.join(folder, name))
             for folder, _, names in os.walk(os.path.join(RUST, "crates", crate, "src")) for name in names)]
         self.assertTrue(linking)
-        # Both images always have zlib; the packages that link Nano's library bring it.
+        # Both images always have zlib and libcrypto; the packages that link Nano's library bring them.
         linking.remove("nano-sys")
         for crate in linking:
             with self.subTest(crate):

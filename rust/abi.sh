@@ -4,7 +4,7 @@
 #
 #   [CC=...] [PKG_CONFIG=...] rust/abi.sh CRATE...
 #
-#   nano-sys (zlib, the kernel's and the C library's), thimsy-btagent (libdbus), thimsy-sharefs (libcurl, libfuse3)
+#   nano-sys (zlib, libcrypto, the kernel's and the C library's), thimsy-btagent (libdbus), thimsy-sharefs (libcurl, libfuse3)
 #   thimsy-session, thimsy-swap (the kernel's and glibc's headers alone)
 #
 # tests/run.sh rust runs it with this computer's libraries, the image's build with the image's
@@ -71,6 +71,7 @@ for crate; do
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <openssl/evp.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <sys/statfs.h>
@@ -84,7 +85,8 @@ for crate; do
 #endif
 EOF
         for file in "$src"/*.rs; do
-          numbers "$file" E=E O_=O_ AT_=AT_ RENAME_=RENAME_ FALLOC_=FALLOC_ Z_=Z_ MAX_WBITS=MAX_WBITS
+          numbers "$file" E=E O_=O_ AT_=AT_ RENAME_=RENAME_ FALLOC_=FALLOC_ Z_=Z_ MAX_WBITS=MAX_WBITS \
+            F_DUPFD_=F_DUPFD_ EVP_=EVP_
           members "$file"
         done
         cat <<'EOF'
@@ -93,8 +95,17 @@ _Static_assert(sizeof(struct z_stream_s) == 112 && sizeof(uInt) == 4 && sizeof(u
 _Static_assert(O_NOFOLLOW == ON(0400000, 0100000) && O_DIRECTORY == ON(0200000, 040000), "the flags that differ");
 _Static_assert(__NR_renameat2 == ON(316, 276), "SYS_RENAMEAT2");
 _Static_assert(DT_REG == 8 && DT_DIR == 4 && DT_LNK == 10 && DT_UNKNOWN == 0, "Kind");
+#define SAME(function, type) _Static_assert(__builtin_types_compatible_p(__typeof__(&function), type), #function)
+SAME(EVP_md5, const EVP_MD *(*)(void));
+SAME(EVP_sha1, const EVP_MD *(*)(void));
+SAME(EVP_sha256, const EVP_MD *(*)(void));
+SAME(EVP_MD_CTX_new, EVP_MD_CTX *(*)(void));
+SAME(EVP_MD_CTX_free, void (*)(EVP_MD_CTX *));
+SAME(EVP_DigestInit_ex, int (*)(EVP_MD_CTX *, const EVP_MD *, ENGINE *));
+SAME(EVP_DigestUpdate, int (*)(EVP_MD_CTX *, const void *, size_t));
+SAME(EVP_DigestFinal_ex, int (*)(EVP_MD_CTX *, unsigned char *, unsigned int *));
 EOF
-      } | check "$crate" 60 zlib
+      } | check "$crate" 64 "zlib libcrypto"
       ;;
     thimsy-btagent)
       {

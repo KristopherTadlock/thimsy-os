@@ -19,7 +19,7 @@
 // the drive. The home's Nano and the menu over a game each have their own copy of the library, so a write
 // that finds the file changed since this process last read or wrote it is not made: the menu reads the
 // file again.
-// Header only, plain POSIX, no platform call.
+// The threads and what waits between them are here; the file is Rust's (rust/crates/nano-core/src/library_file.rs).
 #pragma once
 
 #include <errno.h>
@@ -30,10 +30,12 @@
 #include <atomic>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
 #include "NanoAtomicFile.h"
+#include "NanoFfiCall.h"
 
 namespace android {
 namespace libraryfile {
@@ -101,14 +103,13 @@ public:
     }
 
 private:
-    int64_t stampNow() const {
-        struct stat st;
-        return stat(mPath.c_str(), &st) == 0 ? stampOf(st) : -1;
-    }
+    int64_t stampNow() const { return nanoffi::call<int64_t>(nano_ffi_library_stamp, mPath); }
     Put write(const std::string& text) {
-        if (changed()) return Put::Changed;
-        if (!atomicfile::writeFile(mPath, text, 0644, atomicfile::Sync::Folder)) return Put::Failed;
-        mKnown.store(stampNow());
+        const auto [error, stamp] =
+            nanoffi::call<std::pair<int, std::optional<int64_t>>>(nano_ffi_library_write, mPath, text, mKnown.load());
+        if (!nanoffi::done(error)) return Put::Failed;
+        if (!stamp) return Put::Changed;
+        mKnown.store(*stamp);
         return Put::Written;
     }
 

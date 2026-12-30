@@ -2,6 +2,7 @@ config BR2_PACKAGE_THIMSY_RUST
 	bool "thimsy-rust"
 	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
 	select BR2_PACKAGE_HOST_RUSTC
+	select BR2_PACKAGE_OPENSSL # nano-sys, held to its header
 	select BR2_PACKAGE_ZLIB # nano-sys, held to its header
 	help
 	  Thimsy's own code in Rust. The programs in the target:

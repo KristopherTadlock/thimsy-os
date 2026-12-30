@@ -90,6 +90,23 @@ NANO_FFI_CALL(nano_ffi_new_file_write);
 NANO_FFI_CALL(nano_ffi_new_file_commit);
 NANO_FFI_DROP(nano_ffi_new_file_free);
 
+// NanoDigest.h
+NANO_FFI_NEW(nano_ffi_digest);
+NANO_FFI_CALL(nano_ffi_digest_update);
+NANO_FFI_CALL(nano_ffi_digest_finish);
+NANO_FFI_DROP(nano_ffi_digest_free);
+NANO_FFI_CALL(nano_ffi_digest_hex);
+NANO_FFI_CALL(nano_ffi_digest_md5_hex);
+
+// NanoLibraryFile.h and NanoLibraryRead.h
+NANO_FFI_CALL(nano_ffi_library_stamp);
+NANO_FFI_CALL(nano_ffi_library_write);
+NANO_FFI_NEW(nano_ffi_library_read);
+NANO_FFI_CALL(nano_ffi_library_read_scan_started);
+NANO_FFI_CALL(nano_ffi_library_read_result_in);
+NANO_FFI_CALL(nano_ffi_library_read_look_due);
+NANO_FFI_DROP(nano_ffi_library_read_free);
+
 }  // extern "C"
 
 static_assert(sizeof(std::atomic<bool>) == 1, "Rust has it as an AtomicBool");

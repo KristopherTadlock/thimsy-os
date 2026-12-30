@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// libcrypto's functions that Nano calls itself (NanoDigest.h, NanoBiosCatalog.cpp), found at their first use
+// libcrypto's functions that Nano calls itself (NanoBiosCatalog.cpp, NanoDigest.h and its Rust), found at their first use
 // (LazyLib.h). libcurl's own use of OpenSSL is libcurl's.
 
 #include "LazyLib.h"
@@ -33,6 +33,7 @@ NANO_LAZY1(crypto, EVP_MD_CTX_free, void())
 NANO_LAZY0(crypto, EVP_MD_CTX_new, nullptr)
 NANO_LAZY0(crypto, EVP_md5, nullptr)
 NANO_LAZY0(crypto, EVP_sha1, nullptr)
+NANO_LAZY0(crypto, EVP_sha256, nullptr)
 // Callers look at the digest, not at the answer: all zeros is no file's.
 NANO_LAZY3(crypto, SHA1, static_cast<unsigned char*>(a2 != nullptr ? memset(a2, 0, SHA_DIGEST_LENGTH) : nullptr))
 

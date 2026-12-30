@@ -10,7 +10,7 @@
 //!
 //! For 64-bit Linux and 64-bit Android. The two C libraries agree on every struct here.
 //!
-//! A library that only some of Nano's programs have (zlib) is called from its own module: a program without it links
+//! A library that only some of Nano's programs have (zlib, libcrypto) is called from its own module: a program without it links
 //! all the same, as long as nothing it calls gets there (nano/NanoFfi.h, --gc-sections).
 
 #[cfg(not(all(
@@ -26,6 +26,7 @@ macro_rules! same_in_c {
     };
 }
 
+pub mod digest;
 pub mod dir;
 pub mod errno;
 pub mod space;

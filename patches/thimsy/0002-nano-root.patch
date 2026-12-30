@@ -58090,10 +58090,10 @@ index 00000000000..2f14600ae40
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDigest.h b/frameworks/base/cmds/gammaos-nano/NanoDigest.h
 new file mode 100644
-index 00000000000..268e9c0d1dc
+index 00000000000..d8991c84be4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDigest.h
-@@ -0,0 +1,79 @@
+@@ -0,0 +1,64 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -58110,65 +58110,50 @@ index 00000000000..268e9c0d1dc
 + * limitations under the License.
 + */
 +
-+// A streaming MD5 or SHA-1 over libcrypto's EVP interface, which BoringSSL (Android) and OpenSSL 3
++// A streaming MD5, SHA-1 or SHA-256 over libcrypto's EVP interface, which BoringSSL (Android) and OpenSSL 3
 +// (Linux) both keep. OpenSSL 3 deprecates MD5_Init/SHA1_Init and their kin, so the BIOS catalogue,
 +// the button map's ROM hashes and the N64 ROM check use this instead (CU-W40-A3-4).
++// The calls are in Rust (rust/crates/nano-sys/src/digest.rs, nano-core's digest.rs). The kind stays libcrypto's own
++// name for it, EVP_md5(), as the C++ callers have it.
 +#pragma once
 +
 +#include <openssl/evp.h>
 +
 +#include <cstddef>
 +#include <string>
++#include <string_view>
++
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +namespace nanodigest {
 +
 +class Digest {
 + public:
-+    explicit Digest(const EVP_MD* md) : mCtx(EVP_MD_CTX_new()) {
-+        if (mCtx != nullptr && EVP_DigestInit_ex(mCtx, md, nullptr) != 1) drop();
++    // md: EVP_md5(), EVP_sha1() or EVP_sha256(); null (no libcrypto) gives no digest.
++    explicit Digest(const EVP_MD* md) {
++        if (md == nullptr) return;
++        const int kind = md == EVP_md5() ? 0 : md == EVP_sha1() ? 1 : md == EVP_sha256() ? 2 : -1;
++        if (kind >= 0) mDigest = nanoffi::Object(nano_ffi_digest, nano_ffi_digest_free, nullptr, kind);
 +    }
-+    ~Digest() { drop(); }
-+    Digest(const Digest&) = delete;
-+    Digest& operator=(const Digest&) = delete;
 +
 +    void update(const void* data, size_t len) {
-+        if (mCtx != nullptr && EVP_DigestUpdate(mCtx, data, len) != 1) drop();
++        if (mDigest) mDigest.call<void>(nano_ffi_digest_update, std::string_view(static_cast<const char*>(data), len));
 +    }
 +    // The digest's bytes, or an empty string if libcrypto failed at any step. The digest is spent.
-+    std::string finish() {
-+        unsigned char d[EVP_MAX_MD_SIZE];
-+        unsigned int n = 0;
-+        const bool ok = mCtx != nullptr && EVP_DigestFinal_ex(mCtx, d, &n) == 1;
-+        drop();
-+        return ok ? std::string(reinterpret_cast<const char*>(d), n) : std::string();
-+    }
++    std::string finish() { return mDigest ? mDigest.call<std::string>(nano_ffi_digest_finish) : std::string(); }
 +
 + private:
-+    void drop() {
-+        EVP_MD_CTX_free(mCtx);   // takes nullptr
-+        mCtx = nullptr;
-+    }
-+    EVP_MD_CTX* mCtx;
++    nanoffi::Object mDigest;
 +};
 +
 +// The bytes as two hex digits each: lower case, or upper with upper set.
 +inline std::string toHex(const std::string& bytes, bool upper = false) {
-+    static const char kLower[] = "0123456789abcdef", kUpper[] = "0123456789ABCDEF";
-+    const char* digits = upper ? kUpper : kLower;
-+    std::string out;
-+    out.reserve(bytes.size() * 2);
-+    for (unsigned char b : bytes) {
-+        out += digits[b >> 4];
-+        out += digits[b & 15];
-+    }
-+    return out;
++    return nanoffi::call<std::string>(nano_ffi_digest_hex, bytes, upper);
 +}
 +
 +inline std::string md5Hex(const void* data, size_t len) {
-+    Digest d(EVP_md5());
-+    d.update(data, len);
-+    return toHex(d.finish());
++    return nanoffi::call<std::string>(nano_ffi_digest_md5_hex, std::string_view(static_cast<const char*>(data), len));
 +}
 +
 +}  // namespace nanodigest

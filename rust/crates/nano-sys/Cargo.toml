@@ -1,6 +1,6 @@
 [package]
 name = "nano-sys"
-description = "The C library's and zlib's calls that Nano's Rust makes, each behind a function that is safe to call"
+description = "The C library's, zlib's and libcrypto's calls that Nano's Rust makes, each behind a function that is safe to call"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -17328,10 +17328,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..3d9a740f200
+index 00000000000..1032739543e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,125 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17423,6 +17423,23 @@ index 00000000000..3d9a740f200
 +NANO_FFI_CALL(nano_ffi_new_file_write);
 +NANO_FFI_CALL(nano_ffi_new_file_commit);
 +NANO_FFI_DROP(nano_ffi_new_file_free);
++
++// NanoDigest.h
++NANO_FFI_NEW(nano_ffi_digest);
++NANO_FFI_CALL(nano_ffi_digest_update);
++NANO_FFI_CALL(nano_ffi_digest_finish);
++NANO_FFI_DROP(nano_ffi_digest_free);
++NANO_FFI_CALL(nano_ffi_digest_hex);
++NANO_FFI_CALL(nano_ffi_digest_md5_hex);
++
++// NanoLibraryFile.h and NanoLibraryRead.h
++NANO_FFI_CALL(nano_ffi_library_stamp);
++NANO_FFI_CALL(nano_ffi_library_write);
++NANO_FFI_NEW(nano_ffi_library_read);
++NANO_FFI_CALL(nano_ffi_library_read_scan_started);
++NANO_FFI_CALL(nano_ffi_library_read_result_in);
++NANO_FFI_CALL(nano_ffi_library_read_look_due);
++NANO_FFI_DROP(nano_ffi_library_read_free);
 +
 +}  // extern "C"
 +
@@ -31403,10 +31420,10 @@ index 00000000000..889c17afbe9
 +}  // namespace nanolaunchguard
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLibraryFile.h b/frameworks/base/cmds/gammaos-nano/NanoLibraryFile.h
 new file mode 100644
-index 00000000000..a10ef14bdba
+index 00000000000..076789e6443
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLibraryFile.h
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,123 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -31428,7 +31445,7 @@ index 00000000000..a10ef14bdba
 +// the drive. The home's Nano and the menu over a game each have their own copy of the library, so a write
 +// that finds the file changed since this process last read or wrote it is not made: the menu reads the
 +// file again.
-+// Header only, plain POSIX, no platform call.
++// The threads and what waits between them are here; the file is Rust's (rust/crates/nano-core/src/library_file.rs).
 +#pragma once
 +
 +#include <errno.h>
@@ -31439,10 +31456,12 @@ index 00000000000..a10ef14bdba
 +#include <atomic>
 +#include <memory>
 +#include <mutex>
++#include <optional>
 +#include <string>
 +#include <utility>
 +
 +#include "NanoAtomicFile.h"
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +namespace libraryfile {
@@ -31510,14 +31529,13 @@ index 00000000000..a10ef14bdba
 +    }
 +
 +private:
-+    int64_t stampNow() const {
-+        struct stat st;
-+        return stat(mPath.c_str(), &st) == 0 ? stampOf(st) : -1;
-+    }
++    int64_t stampNow() const { return nanoffi::call<int64_t>(nano_ffi_library_stamp, mPath); }
 +    Put write(const std::string& text) {
-+        if (changed()) return Put::Changed;
-+        if (!atomicfile::writeFile(mPath, text, 0644, atomicfile::Sync::Folder)) return Put::Failed;
-+        mKnown.store(stampNow());
++        const auto [error, stamp] =
++            nanoffi::call<std::pair<int, std::optional<int64_t>>>(nano_ffi_library_write, mPath, text, mKnown.load());
++        if (!nanoffi::done(error)) return Put::Failed;
++        if (!stamp) return Put::Changed;
++        mKnown.store(*stamp);
 +        return Put::Written;
 +    }
 +
@@ -31531,15 +31549,17 @@ index 00000000000..a10ef14bdba
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLibraryRead.h b/frameworks/base/cmds/gammaos-nano/NanoLibraryRead.h
 new file mode 100644
-index 00000000000..9951b074546
+index 00000000000..c8156b46279
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLibraryRead.h
-@@ -0,0 +1,39 @@
-+// LibraryRead: whether the game library is known yet (see NanoMenu.h). Header-only and free of
-+// Android dependencies so the host tests can exercise it.
+@@ -0,0 +1,38 @@
++// LibraryRead: whether the game library is known yet (see NanoMenu.h). Free of Android dependencies so the host
++// tests can exercise it. The Rust is rust/crates/nano-core/src/library_read.rs.
 +#pragma once
 +
 +#include <stdint.h>
++
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +
@@ -31550,27 +31570,24 @@ index 00000000000..9951b074546
 +public:
 +    bool known() const { return mKnown; }
 +    // A scan starts; drivesIn: nanoseam::romFoldersReady() at that moment.
-+    void scanStarted(bool drivesIn) { mDrivesIn = drivesIn; }
++    void scanStarted(bool drivesIn) { mRead.call<void>(nano_ffi_library_read_scan_started, drivesIn); }
 +    // Its result was taken in; again: another scan was asked for meanwhile, so parts of this one may
 +    // have been dropped. True when the library is known from here on.
 +    bool resultIn(bool again) {
-+        if (mKnown || !mDrivesIn || again) return false;
-+        mKnown = true;
-+        return true;
++        const bool from = mRead.call<bool>(nano_ffi_library_read_result_in, again);
++        mKnown = mKnown || from;
++        return from;
 +    }
 +    // The drives came in after the last scan had started: scan again now, not at the next periodic
 +    // scan. drivesIn() reads files, so it is asked every two seconds at most and never once known.
 +    template <typename DrivesIn>
 +    bool scanDue(int64_t nowMs, DrivesIn drivesIn) {
-+        if (mKnown || nowMs < mNextLookMs) return false;
-+        mNextLookMs = nowMs + 2000;
-+        return drivesIn();
++        return !mKnown && mRead.call<bool>(nano_ffi_library_read_look_due, nowMs) && drivesIn();
 +    }
 +
 +private:
-+    bool mKnown = false;
-+    bool mDrivesIn = false;
-+    int64_t mNextLookMs = 0;
++    nanoffi::Object mRead{nano_ffi_library_read, nano_ffi_library_read_free, nullptr};
++    bool mKnown = false;   // the Rust's, for a look every frame
 +};
 +
 +}  // namespace android
