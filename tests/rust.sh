@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # tests/run.sh rust: everything about rust/ (rust/README.md), with the compiler of rust/toolchain.sh.
-#   its format and clippy's findings, which are errors, for the PC and for 64-bit Arm; its own tests;
+#   its format and clippy's findings, which are errors, for the PC and for 64-bit Arm; its own tests, one of which
+#   compiles nano/'s rule headers with g++ and asks them what it asks their copies in Rust (crates/nano-rules);
 #   nano/NanoFfi.h against the library: a C++ program that calls every function the header declares, and the
 #   library exports those and no other of its own; libthimsy/src/ffi.h's names likewise (libthimsy's own suite,
 #   tests/run.sh cxx, calls them);
-#   the C libraries' numbers and structs that a crate declares itself, against their headers here (rust/abi.sh);
+#   the C libraries' and the kernel's numbers and structs that a crate declares itself, against their headers here
+#   (rust/abi.sh);
 #   the libraries for each image, compiled (nothing here can link or run Android's): Android's unless
 #   THIMSY_IMAGE=linux, the Linux image's unless THIMSY_IMAGE=android, which leaves out every crate that only the
 #   Linux image has;
@@ -89,7 +91,8 @@ linux_libraries() {
 }
 
 tested=("${crates[@]}")
-linked=()
+# The crates that declare a C library's or the kernel's calls themselves.
+linked=(thimsy-swap)
 # links CRATE LIBRARY...: pkg-config's names.
 links() {
   local crate="$1"
@@ -119,7 +122,7 @@ step "clippy" cargo_in clippy --offline --locked "${crates[@]}" --all-targets --
 [ "$image" = android ] || step "clippy, for Arm" \
   cargo_in clippy --offline --locked --workspace --all-targets --quiet --target aarch64-unknown-linux-gnu -- -D warnings
 step "tests" cargo_in test --offline --locked "${tested[@]}" --quiet
-[ ${#linked[@]} -eq 0 ] || step "the C libraries' headers" bash rust/abi.sh "${linked[@]}"
+[ "$image" = android ] || step "the C libraries' and the kernel's headers" bash rust/abi.sh "${linked[@]}"
 step "NanoFfi.h, called from C++" abi
 step "NanoFfi.h, the library's functions" exports nano/NanoFfi.h nano_ffi "$out/host/libnano_ffi.a"
 [ "$image" = linux ] || step "Android's library" android_library

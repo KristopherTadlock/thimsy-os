@@ -5486,3 +5486,11 @@ The owner: "Start Stage 3", the two programs that need a C library of the image'
 - **RUST-44, what a stranger says stays a value.** These run as root on what a DHCP server and a network's name say. A domain with a line break could add a line to `resolv.conf`, and a list of name servers was expanded as file names; neither can happen now. A settings file that is a link, a FIFO or over 1 MiB is not read, and an interface's name with a slash or a space is refused.
 - **RUST-45, zeros in front.** A prefix length of `08` ended the shell version half way, with the address set and no route. It is 8 now, and an MTU the same.
 - **RUST-46, how old and new were held together.** 33,685 ordinary runs with the same commands in the same order, the same files, log lines and exit codes; 36,118 runs of hostile input that differ only in what RUST-44 and RUST-45 say; a network namespace with a DHCP server, BusyBox's `udhcpc` and the kernel's own routes.
+
+### Stage 4, the swap and Nano's shared rules (2026-12-30)
+
+`thimsy-swap` in Rust (`rust/crates/thimsy-swap`), and `rust/crates/nano-rules`: the rules that it and thimsy-session share with Nano.
+
+- **RUST-47, Nano's rules exist twice while Nano is C++.** `nano-rules` has the swap plan, and of the write buffer's cap, the proxy key, the low-memory rule, Keep Running, Quick Resume's record and the shader compile's contract what a program in Rust needs. `tests/headers.rs` builds a small C++ program over Nano's headers and compares 507,000 answers, so a change of one side alone fails in `tests/run.sh rust`. The crate is under the licence of Nano's headers or MIT, as they are.
+- **RUST-48, the swap is a crate with a library.** The cover's rules, the result line and device mapper's calls are shared with the session's Swap and Programs modules, which ask the same of the kernel. `rust/abi.sh` holds the numbers and structs against the headers. Its tests let each call to the kernel fail once.
+- **RUST-49, kept as it was, to look at one day.** On a kernel without page ages (`CONFIG_ZRAM_TRACK_ENTRY_ACTIME`), nothing is marked idle for the first four hours after the start, so nothing is written back in them.

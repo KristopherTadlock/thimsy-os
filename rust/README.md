@@ -6,6 +6,7 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | Path | What |
 |---|---|
 | `crates/nano-ffi` | everything of Nano's that is Rust, as one static library, `libnano_ffi.a`, which Nano's C++ links. `nano/NanoFfi.h` is its interface. So far it has one function, which gives the version that Nano logs at its start |
+| `crates/nano-rules` | rules that Nano has in C++ headers and the image's Rust programs follow too: the swap plan, the low-memory rule and others. `tests/headers.rs` calls both with the same inputs |
 | `crates/thimsy-base` | what the Linux image's programs share: the config store, crash-safe files, the store's watcher, uevents, a small JSON, the display's calls, processes, epoll, sockets. The `unsafe` calls into C are in it, but for a few that one program alone makes, in one file of its crate |
 | `crates/thimsy-ffi` | `thimsy-base` for the programs in C++, as one static library, `libthimsy_ffi.a`. `libthimsy/`'s headers are its interface: their C++ is a thin layer over `libthimsy/src/ffi.h` |
 | `crates/nano-ffi-linux` | Nano's library on Linux, where Nano uses libthimsy too: `nano-ffi` and `thimsy-ffi` as one `libnano_ffi.a` |
@@ -18,10 +19,11 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | `crates/thimsy-btagent` | the Bluetooth pairing agent and the media player of a remote's buttons, over libdbus (`linux/src/thimsy-btagent/README.md`) |
 | `crates/thimsy-charge` | the charge screen of a device that is off (`linux/src/thimsy-charge/README.md`) |
 | `crates/thimsy-stage` | the supervisor of a running game (`linux/src/thimsy-stage/README.md`) |
+| `crates/thimsy-swap` | compressed memory and the swap file on the games drive (`linux/docs/session.md`); a library too, for what thimsy-session shares with it |
 | `toolchain.sh` | downloads the one compiler version, by hash, and prints where it is |
 | `build.sh` | builds libraries and programs for a target |
 | `nano-ffi.sh` | `build.sh` for `libnano_ffi.a` alone |
-| `abi.sh` | holds what a crate declares itself of a C library (numbers, structs) against the library's headers |
+| `abi.sh` | holds what a crate declares itself of a C library or the kernel (numbers, structs) against their headers |
 | `libthimsy.mk` | `libthimsy_ffi.a` for the host Makefiles of the programs in C++ |
 
 ## How it reaches the images
@@ -48,6 +50,9 @@ the package stops the build when the two differ.
 - **A panic ends the program.** It must never unwind into C++ (`panic = "abort"`).
 - **No outside crates yet.** Buildroot builds without a network. The first one needs its source packed for Buildroot and
   its licence checked; `tests/unit/test_rust.py` fails until then.
+- **A rule of Nano's that Rust needs too** goes into `nano-rules`, and into its `tests/headers.rs` and `headers.cpp`,
+  which compile the header and compare the two. A change to one side alone fails there. (Single numbers and names are
+  held by `tests/unit/test_rust.py`.)
 - **A C library's calls are declared in one file of the crate that makes them**, by hand, and `abi.sh` holds its numbers and
   structs against the library's headers, the PC's and the image's. Such a program is in the image only where the
   library is: it has an option of its own under `BR2_PACKAGE_THIMSY_RUST`.

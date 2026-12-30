@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: MIT
 """Compressed memory and the swap file in a virtual machine (DECISIONS.md CU-MEMORY).
 
-What the fake kernel of swap_stack_test cannot show: the real zram, dm-crypt, loop and exFAT doing what
-thimsy-swap counts on. Three starts of one small aarch64 machine without acceleration (some ten minutes
-each): all of swap/init.sh, the same up to a power cut with memory on the card, and the start after it.
-Between the two the raw card is searched for the text that was in memory.
+What the fake kernel of thimsy-swap's own tests (rust/crates/thimsy-swap) cannot show: the real zram,
+dm-crypt, loop and exFAT doing what thimsy-swap counts on. Three starts of one small aarch64 machine
+without acceleration (some ten minutes each): all of swap/init.sh, the same up to a power cut with memory
+on the card, and the start after it. Between the two the raw card is searched for the text that was in
+memory.
 
 It changes nothing outside --work and asks for no rights: the machine is an ordinary process.
 
@@ -12,9 +13,17 @@ It changes nothing outside --work and asks for no rights: the machine is an ordi
 
 --kernel needs the options of board/common/linux.d/swap.fragment, exFAT, virtio-blk and an initramfs.
 What of them are modules goes in with --modules (what modules_install made); D15swap's own lines load
-them, so a kernel with STATIC_USERMODEHELPER, as ROCKNIX's, shows whether that is all of them. --rootfs is an image's root (BusyBox, the C++ library, the exFAT tools are taken from it);
---swap is src/thimsy-session's thimsy-swap and --guest is swap/guest.cpp with io/LaunchViews, both for
-aarch64. Exit 0 when every check of every start passed.
+them, so a kernel with STATIC_USERMODEHELPER, as ROCKNIX's, shows whether that is all of them. --rootfs is
+an image's root (BusyBox, the C library, the exFAT tools are taken from it); --swap is thimsy-swap and
+--guest the test's own program, examples/swap-guest of the same crate, both for aarch64. The linker is any
+C compiler for it, such as the image's (output/host/bin/aarch64-*-gcc):
+
+    cd rust && export CARGO_TARGET_DIR=... CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=...
+    export PATH="$(bash toolchain.sh):$PATH"
+    cargo build --release --target aarch64-unknown-linux-gnu -p thimsy-swap --bins --example swap-guest
+
+They are then in $CARGO_TARGET_DIR/aarch64-unknown-linux-gnu/release, the second in examples/.
+Exit 0 when every check of every start passed.
 """
 from __future__ import annotations
 
@@ -36,7 +45,7 @@ D15SWAP = HERE.parent.parent / "board/common/rootfs-overlay/etc/init.d/deferred/
 KNOWN = b"THIMSY-KNOWN-TEXT-"
 CONTROL = b"THIMSY-CONTROL"   # in an ordinary file, so the search is known to find what is there
 WANTED = re.compile(r"^(usr/)?(bin/(busybox|sh)|sbin/(mkfs|fsck)\.exfat|"
-                    r"lib/(ld-linux-aarch64\.so\.1|lib(c|m|resolv|crypt|gcc_s|stdc\+\+)\.so[.0-9]*))$")
+                    r"lib/(ld-linux-aarch64\.so\.1|lib(c|m|resolv|crypt|gcc_s)\.so[.0-9]*))$")
 APPLETS = ("mount umount mkdir cat ls grep awk sed sleep df du dmesg touch find rm dd sync poweroff head wc test sh "
            "id mknod ln modprobe").split()
 

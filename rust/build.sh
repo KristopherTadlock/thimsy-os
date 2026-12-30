@@ -8,7 +8,7 @@
 #   libnano_ffi.a      all of Nano's Rust. For Linux libthimsy's code is in it too: a program has one Rust library
 #   libthimsy_ffi.a    libthimsy's code, for the other programs in C++
 #   thimsy-prop, thimsy-readfile, thimsy-readahead     the image's small tools (crates/thimsy-tools)
-#   thimsy-charge, thimsy-stage, thimsy-update         programs with a crate of their own
+#   thimsy-charge, thimsy-stage, thimsy-swap, thimsy-update     programs with a crate of their own
 #   thimsy-btagent, thimsy-sharefs     others, which link libdbus, and libcurl and libfuse3: only for the computer
 #                      itself, with their -dev files
 #   thimsy-start       another, static: /init of the start system, which has no C library
@@ -37,7 +37,7 @@ of() {
     libthimsy_ffi.a:*-linux-gnu) echo thimsy-ffi libthimsy_ffi.a ;;
     thimsy-prop:*-linux-gnu | thimsy-readfile:*-linux-gnu | thimsy-readahead:*-linux-gnu) echo "thimsy-tools $1" ;;
     thimsy-btagent:*-linux-gnu | thimsy-charge:*-linux-gnu | thimsy-sharefs:*-linux-gnu | thimsy-stage:*-linux-gnu | \
-      thimsy-start:*-linux-gnu | thimsy-update:*-linux-gnu) echo "$1 $1" ;;
+      thimsy-start:*-linux-gnu | thimsy-swap:*-linux-gnu | thimsy-update:*-linux-gnu) echo "$1 $1" ;;
     *) echo "rust/build.sh: no $1 for $target" >&2; return 1 ;;
   esac
 }

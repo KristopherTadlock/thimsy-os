@@ -41,7 +41,7 @@ THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano
 # rule Keep Running follows, its list and what a launch means for a parked app (NanoLowMem.h,
 # NanoKeepRule.h; parity item 19), and Quick Resume's save and record (NanoAutoState.h;
 # CU-AUTOSAVE-OFF-1). NanoSwapPlan.h has the sizes and times of compressed
-# memory and the swap file, for the Swap module and thimsy-swap (CU-MEMORY).
+# memory and the swap file, for the Swap module (CU-MEMORY).
 THIMSY_SESSION_NANO_HEADERS = shade/ShadeCompile.h shade/GlobalShaderModel.h \
 	shade/GlobalShaderParams.inc shade/ShadeBundle.h NanoWriteBufferCap.h NanoProxyKey.h \
 	NanoLowMem.h NanoKeepRule.h NanoAutoState.h NanoSwapPlan.h

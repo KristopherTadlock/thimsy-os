@@ -332,7 +332,7 @@ class TestRestoreDefaultsKeepsWhatItSays(unittest.TestCase):
 
 @needs_sh
 class TestD15Swap(WorldCase):
-    """CU-MEMORY: compressed memory at every start; thimsy-swap itself is swap_stack_test's."""
+    """CU-MEMORY: compressed memory at every start; thimsy-swap has tests of its own (rust/crates/thimsy-swap)."""
     TOOL = "usr/libexec/thimsy/swap"
 
     def setUp(self) -> None:

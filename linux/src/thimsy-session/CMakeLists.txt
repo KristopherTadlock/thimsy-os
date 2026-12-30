@@ -117,7 +117,7 @@ list(APPEND _core_sources src/core/UsbGadget.cpp src/io/UsbIo.cpp)
 list(APPEND _core_sources src/core/UsbWifi.cpp)
 # CU-MEMORY: the swap file's folder and its cover (core/SwapCover.h).
 list(APPEND _core_sources src/core/SwapCover.cpp)
-# Device mapper's calls, for the swap file and the programs (io/DeviceMapper.h).
+# Device mapper's calls, for the programs (io/DeviceMapper.h).
 list(APPEND _core_sources src/io/DeviceMapper.cpp)
 # CU-PROGRAMS: programs as files on the games drive (core/Programs.h, io/ProgramFiles.h, io/ProgramMounts.h)
 # and the covers over what of the system's is there (io/DriveCovers.h).
@@ -137,14 +137,6 @@ target_link_libraries(thimsy-session PRIVATE thimsy_session_core)
 include(GNUInstallDirs)
 install(PROGRAMS $<TARGET_FILE:thimsy-session> DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/thimsy RENAME session)
 
-# CU-MEMORY: compressed memory and the swap file (src/swap/main.cpp), started by D15swap, the session's
-# Swap module and rcK.
-set(_swap_sources src/swap/SwapStack.cpp src/swap/RealSwapSys.cpp)
-add_executable(thimsy-swap src/swap/main.cpp ${_swap_sources})
-target_compile_options(thimsy-swap PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(thimsy-swap PRIVATE thimsy_session_core)
-install(PROGRAMS $<TARGET_FILE:thimsy-swap> DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/thimsy RENAME swap)
-
 # CU-PROGRAMS: one command with a program from the games drive in place (src/program/main.cpp); D61ports'.
 add_executable(thimsy-program src/program/main.cpp)
 target_compile_options(thimsy-program PRIVATE -Wall -Wextra -Werror)
@@ -160,7 +152,7 @@ if(THIMSY_BUILD_TESTS)
     list(SORT _test_sources)
     foreach(_src IN LISTS _test_sources)
         get_filename_component(_t "${_src}" NAME_WE)
-        add_executable(${_t} ${_src} ${_core_sources} ${_swap_sources})
+        add_executable(${_t} ${_src} ${_core_sources})
         target_include_directories(${_t} PRIVATE src tests ${THIMSY_NANO_DIR} ${_generated_dir})
         target_compile_options(${_t} PRIVATE -Wall -Wextra -Werror ${_sanitize})
         target_link_options(${_t} PRIVATE ${_sanitize})
