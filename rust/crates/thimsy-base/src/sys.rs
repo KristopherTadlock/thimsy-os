@@ -30,6 +30,7 @@ pub const EINVAL: i32 = 22;
 pub const EFBIG: i32 = 27;
 pub const ENOSPC: i32 = 28;
 pub const EROFS: i32 = 30;
+pub const ENAMETOOLONG: i32 = 36;
 pub const ENOTEMPTY: i32 = 39;
 pub const ELOOP: i32 = 40;
 pub const ENOBUFS: i32 = 105;
@@ -57,6 +58,7 @@ pub const O_PATH: c_int = 0o10000000;
 pub const AT_FDCWD: RawFd = -100;
 
 pub const POLLIN: i16 = 1;
+pub const POLLOUT: i16 = 4;
 pub const POLLERR: i16 = 8;
 pub const POLLHUP: i16 = 0x10;
 pub const POLLNVAL: i16 = 0x20;
@@ -131,6 +133,7 @@ unsafe extern "C" {
     fn fdopendir(fd: c_int) -> *mut c_void;
     fn localtime_r(time: *const i64, out: *mut Tm) -> *mut Tm;
     fn openat(dir: c_int, path: *const c_char, flags: c_int, ...) -> c_int;
+    fn readlinkat(dir: c_int, path: *const c_char, to: *mut c_char, size: usize) -> isize;
     fn posix_fadvise(fd: c_int, offset: i64, length: i64, advice: c_int) -> c_int;
     fn read(fd: c_int, buffer: *mut c_void, size: usize) -> isize;
     fn preadv(fd: c_int, parts: *const IoVec, count: c_int, offset: i64) -> isize;
@@ -373,6 +376,28 @@ pub fn open_at(dir: RawFd, path: &CStr, flags: c_int) -> io::Result<OwnedFd> {
     let fd = check(unsafe { openat(dir, path.as_ptr(), flags | O_CLOEXEC) })?;
     // SAFETY: a new descriptor that nothing else owns.
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+}
+
+/// Where the link that `link` is open on leads (with [`O_PATH`] and [`O_NOFOLLOW`]), at most 4095 bytes.
+pub fn read_link(link: &File) -> io::Result<Vec<u8>> {
+    let mut to = vec![0; 4096];
+    // SAFETY: an empty string with its NUL, which names the descriptor itself, and a buffer with its size.
+    let n = unsafe {
+        readlinkat(
+            link.as_raw_fd(),
+            c"".as_ptr(),
+            to.as_mut_ptr().cast(),
+            to.len(),
+        )
+    };
+    match usize::try_from(n) {
+        Err(_) => Err(io::Error::last_os_error()),
+        Ok(n) if n == to.len() => Err(io::Error::from_raw_os_error(ENAMETOOLONG)),
+        Ok(n) => {
+            to.truncate(n);
+            Ok(to)
+        }
+    }
 }
 
 /// How full a partition is, in bytes.

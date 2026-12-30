@@ -1,0 +1,15 @@
+[package]
+name = "thimsy-btagent"
+description = "The Bluetooth pairing agent and media player of the Linux image (linux/src/thimsy-btagent/README.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+thimsy-base = { path = "../thimsy-base" }
+
+[lints]
+workspace = true

@@ -63,19 +63,19 @@ import subprocess
 import sys
 from typing import Dict, List, Optional, Set
 
-# Buildroot package names, as packages-file-list.txt writes them. thimsy-btagent
-# (the pairing agent, BT-AGENT) links libdbus, which leaves the root with the
-# pack, so it goes too (rule 3 would fail the build otherwise). bluez-alsa
-# (Bluetooth audio, AUDIO-BT) links libdbus too, and its codec libraries
-# (sbc: libsbc, SBC; libopenaptx: aptX and aptX HD; ldacbt: LDAC) serve only
-# it. Rule 3 fails the build if a program left in the root needs one.
-PACKAGES = ("dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "sbc", "libopenaptx", "ldacbt")
+# Buildroot package names, as packages-file-list.txt writes them. bluez-alsa
+# (Bluetooth audio, AUDIO-BT) links libdbus, which leaves the root with the
+# pack, so it goes too (rule 3 would fail the build otherwise), and its codec
+# libraries (sbc: libsbc, SBC; libopenaptx: aptX and aptX HD; ldacbt: LDAC)
+# serve only it. Rule 3 fails the build if a program left in the root needs one.
+PACKAGES = ("dbus", "bluez5_utils", "bluez-alsa", "sbc", "libopenaptx", "ldacbt")
 # Thimsy's own Bluetooth files in the tier root, outside those packages: the
-# init script, the pairings' link, and Bluetooth audio's (AUDIO-BT) ALSA ends,
+# init script, the pairings' link, the pairing agent (BT-AGENT: thimsy-rust's
+# thimsy-btagent, which links libdbus), and Bluetooth audio's (AUDIO-BT) ALSA ends,
 # forwarder (libthimsy-audioroute's thimsy-btaudio), Cap::BluetoothAudio's
 # marker and the bus policy that lets Nano's group call BlueZ (W40-D14b). A
 # file a tier lacks is skipped.
-EXTRA = ("etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth",
+EXTRA = ("etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "usr/bin/thimsy-btagent",
          "etc/alsa/conf.d/25-bluealsa.conf", "usr/bin/thimsy-btaudio",
          "usr/share/thimsy/features/bluetooth-audio", "etc/dbus-1/system.d/thimsy-nano.conf")
 # Programs the pack must hold, by file name (D35bluetooth runs the first

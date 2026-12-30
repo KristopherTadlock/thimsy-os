@@ -105,8 +105,6 @@ linux    suite:thimsy-padd
 linux    suite:libthimsy-audioroute
 linux    suite:thimsy-session
 linux    suite:thimsy-eq
-linux    suite:thimsy-btagent
-linux    suite:thimsy-btagent-program
 linux    suite:thimsy-pdf-render
 linux    suite:thimsy-stage
 linux    suite:libthimsy-shade

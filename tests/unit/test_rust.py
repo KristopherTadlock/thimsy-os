@@ -104,10 +104,10 @@ class Rust(util.TestCase):
                 self.assertRegex(text("tests", "rust.sh"), r"(?m)^ +links %s [a-z]" % crate)
                 option = "BR2_PACKAGE_THIMSY_RUST_" + crate.removeprefix("thimsy-").upper()
                 self.assertIn("\nconfig %s\n" % option, options)
-                part = recipe.split("\nifeq ($(%s),y)\n" % option)[1].split("\nendif\n")[0]
+                part = "\n%s\n" % recipe.split("\nifeq ($(%s),y)\n" % option)[1].split("\nendif\n")[0]
                 for name in ("PACKAGES", "C_USERS"):
                     self.assertIn("\nTHIMSY_RUST_%s += %s\n" % (name, crate), part)
-                self.assertIn("\nTHIMSY_RUST_DEPENDENCIES += ", "\n" + part)
+                self.assertIn("\nTHIMSY_RUST_DEPENDENCIES += ", part)
 
     def test_what_rust_has_a_copy_of(self):
         """Rules and numbers that a program in C++ has too, where one side changed alone would break the other: what

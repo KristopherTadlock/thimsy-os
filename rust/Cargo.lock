@@ -19,6 +19,13 @@ name = "thimsy-base"
 version = "0.1.0"
 
 [[package]]
+name = "thimsy-btagent"
+version = "0.1.0"
+dependencies = [
+ "thimsy-base",
+]
+
+[[package]]
 name = "thimsy-charge"
 version = "0.1.0"
 dependencies = [

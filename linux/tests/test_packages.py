@@ -2586,7 +2586,8 @@ BT_TREE = {
     "bluez5_utils": {"usr/libexec/bluetooth/bluetoothd": None, "usr/bin/bluetoothctl": None,
                      "usr/lib/libbluetooth.so.3": None, "etc/dbus-1/system.d/bluetooth.conf": "conf",
                      "etc/bluetooth/main.conf": "conf", "etc/init.d/S40bluetoothd": "sh"},
-    "thimsy-btagent": {"usr/bin/thimsy-btagent": None},
+    # thimsy-rust's pairing agent goes into the pack (EXTRA), its other programs stay.
+    "thimsy-rust": {"usr/bin/thimsy-btagent": None, "usr/bin/thimsy-stage": None},
     # Bluetooth audio (AUDIO-BT): bluez-alsa with its alsa-lib plugins and ALSA and D-Bus files, its
     # codec libraries, and libthimsy-audioroute, whose thimsy-btaudio goes into the pack (EXTRA)
     # while its routing plugin stays in the root.
@@ -2605,7 +2606,7 @@ BT_TREE = {
 NEEDS = {"usr/bin/dbus-daemon": ["libdbus-1.so.3", "libc.so.6"],
          "usr/libexec/bluetooth/bluetoothd": ["libdbus-1.so.3", "libglib-2.0.so.0"],
          "usr/bin/bluetoothctl": ["libglib-2.0.so.0", "libreadline.so.8"],
-         "usr/bin/thimsy-btagent": ["libdbus-1.so.3", "libstdc++.so.6", "libc.so.6"],
+         "usr/bin/thimsy-btagent": ["libdbus-1.so.3", "libgcc_s.so.1", "libc.so.6"],
          "usr/bin/bluealsa": ["libdbus-1.so.3", "libglib-2.0.so.0", "libsbc.so.1", "libopenaptx.so.0",
                               "libldacBT_enc.so.2", "libldacBT_abr.so.2", "libc.so.6"],
          "usr/lib/alsa-lib/libasound_module_pcm_bluealsa.so": ["libdbus-1.so.3", "libasound.so.2"],
@@ -2628,11 +2629,11 @@ OTHER = ("etc/init.d/deferred/D35bluetooth", "etc/init.d/deferred/D30net", "var/
          "etc/alsa/conf.d/25-bluealsa.conf", "etc/alsa/conf.d/10-thimsy-default.conf",
          "usr/share/thimsy/features/bluetooth-audio", "usr/share/thimsy/features/factory-reset",
          "etc/dbus-1/system.d/thimsy-nano.conf")
-# EXTRA's files in the fixture: the overlay's and the link (OTHER), thimsy-btaudio (BT_TREE).
-BT_EXTRA = ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "etc/alsa/conf.d/25-bluealsa.conf",
+# EXTRA's files in the fixture: the overlay's and the link (OTHER), thimsy-btagent and thimsy-btaudio (BT_TREE).
+BT_EXTRA = ["etc/init.d/deferred/D35bluetooth", "var/lib/bluetooth", "usr/bin/thimsy-btagent", "etc/alsa/conf.d/25-bluealsa.conf",
             "usr/bin/thimsy-btaudio", "usr/share/thimsy/features/bluetooth-audio",
             "etc/dbus-1/system.d/thimsy-nano.conf"]
-BT_PACKAGES = ["dbus", "bluez5_utils", "thimsy-btagent", "bluez-alsa", "sbc", "libopenaptx", "ldacbt"]
+BT_PACKAGES = ["dbus", "bluez5_utils", "bluez-alsa", "sbc", "libopenaptx", "ldacbt"]
 
 
 def elf64v(needed, needs=(), defs=()):
@@ -3130,23 +3131,22 @@ class BtPack(unittest.TestCase):
         """BT-AGENT: thimsy-btagent links libdbus, which leaves the root with the pack; left in
         the root it would fail rule 3 (and start nowhere without Bluetooth). The pack must hold it:
         D35bluetooth starts it."""
-        self.assertIn("thimsy-btagent", bt_pack.PACKAGES)
+        self.assertIn("usr/bin/thimsy-btagent", bt_pack.EXTRA)
         self.assertIn("thimsy-btagent", bt_pack.REQUIRED)
         code, _, err = self.run_pack()
         self.assertEqual(code, 0, err)
         self.assertTrue((self.work / "bluetooth/usr/bin/thimsy-btagent").is_file())
         self.assertFalse((self.target / "usr/bin/thimsy-btagent").exists())
-        # A tier whose list lacks the agent (the fragment does not select it): the pack is refused.
+        self.assertTrue((self.target / "usr/bin/thimsy-stage").is_file())   # of the same package
+        # A tier without the agent (the fragment does not select it): the pack is refused.
         self.setUp()
-        kept = [line for line in self.list.read_text(encoding="utf-8").splitlines()
-                if not line.startswith("thimsy-btagent,")]
-        self.list.write_text("\n".join(kept) + "\n", encoding="utf-8")
+        (self.target / "usr/bin/thimsy-btagent").unlink()
         code, _, err = self.run_pack()
         self.assertEqual(code, 1)
         self.assertIn("would lack thimsy-btagent", err)
         # The fragment that adds BlueZ to a tier selects it.
         frag = (LINUX / "configs/fragments/bluetooth.fragment").read_text(encoding="utf-8")
-        self.assertIn("BR2_PACKAGE_THIMSY_BTAGENT=y", frag)
+        self.assertIn("BR2_PACKAGE_THIMSY_RUST_BTAGENT=y", frag)
 
     def test_nanos_bus_policy_goes_into_the_pack(self):
         """W40-D14b: Nano runs as nano and its system actions run bluetoothctl, so the bus lets the

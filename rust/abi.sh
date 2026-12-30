@@ -2,7 +2,7 @@
 # Holds what the crates declare by hand of C libraries against the libraries' own headers: the numbers, and where the
 # members of a struct are. A C compiler reads them as assertions; nothing is built or run.
 #
-#   [CC=...] [PKG_CONFIG=...] rust/abi.sh CRATE...      thimsy-sharefs (libcurl, libfuse3)
+#   [CC=...] [PKG_CONFIG=...] rust/abi.sh CRATE...      thimsy-btagent (libdbus), thimsy-sharefs (libcurl, libfuse3)
 #
 # tests/run.sh rust runs it with this computer's libraries, the image's build with the image's
 # (linux/package/thimsy-rust), which are other versions and, for 64-bit Arm, have other places for some members.
@@ -59,6 +59,19 @@ check() {
 for crate; do
   src="$here/crates/$crate/src"
   case "$crate" in
+    thimsy-btagent)
+      {
+        cat <<'EOF'
+#include <dbus/dbus.h>
+#include <stddef.h>
+EOF
+        numbers "$src/dbus.rs" BUS_=DBUS_BUS_ DISPATCH_=DBUS_DISPATCH_ HANDLER_=DBUS_HANDLER_ MESSAGE_=DBUS_MESSAGE_ \
+          TYPE_=DBUS_TYPE_
+        members "$src/dbus.rs"
+        echo '_Static_assert(sizeof(DBusMessageIter) == 72 && sizeof(DBusError) == 32, "sizes");'
+        echo '_Static_assert(sizeof(DBusObjectPathVTable) == 48 && sizeof(dbus_bool_t) == 4, "sizes");'
+      } | check "$crate" 24 dbus-1
+      ;;
     thimsy-sharefs)
       {
         cat <<'EOF'

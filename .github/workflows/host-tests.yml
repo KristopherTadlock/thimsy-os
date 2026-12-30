@@ -1,7 +1,7 @@
 # Builds and runs the fork's host tests on Ubuntu (docs/linux, W40-A3): tests/run.sh quick, nano,
 # linux and cxx, with the libraries the http, overlay, media, archive, PDF and image tests need
 # (libcurl, EGL and GLES, SDL 2, libdrm, GBM, FFmpeg, libarchive, ALSA, FUSE 3, Poppler, GoogleTest,
-# tinyxml2, FreeType and the image libraries) and libdbus for thimsy-btagent's program, and
+# tinyxml2, FreeType and the image libraries) and libdbus for thimsy-btagent, and
 # Nano's Linux program through CMake with the image's feature switches. Nothing here needs the
 # ARC-D. A second job builds nano-headless and plays the host scenarios (nano/test/host/scenarios).
 name: Host tests
@@ -204,21 +204,18 @@ jobs:
 
       # How the session gives up root for Nano, a game and the helpers can only be tested by root, so the
       # suite above skips those cases. Each drops its rights in a child of its own; nothing is mounted
-      # and nothing outside the test is changed. thimsy-btagent is root too, and reads a file in a folder
-      # of Nano's: that it follows no link of Nano's is seen only as root.
-      - name: The session's and the Bluetooth agent's tests that need root
+      # and nothing outside the test is changed.
+      - name: The session's tests that need root
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: |
           set -o pipefail
-          for t in thimsy-session/test/privileges_test thimsy-btagent/test/media_test; do
-            p=$(ls -d "$HOME"/.cache/thimsy/cxx-*/"$t")
-            log="$RUNNER_TEMP/$(basename "$t").log"
-            sudo setarch "$(uname -m)" -R "$p" | tee "$log"
-            if grep -q SKIPPED "$log"; then
-              echo "a test that needs root was skipped as root" >&2
-              exit 1
-            fi
-          done
+          p=$(ls -d "$HOME"/.cache/thimsy/cxx-*/thimsy-session/test/privileges_test)
+          log="$RUNNER_TEMP/privileges_test.log"
+          sudo setarch "$(uname -m)" -R "$p" | tee "$log"
+          if grep -q SKIPPED "$log"; then
+            echo "a test that needs root was skipped as root" >&2
+            exit 1
+          fi
 
   screen:
     name: Linux platform, shaders, plane and archives
@@ -282,6 +279,21 @@ jobs:
           THIMSY_NEED_FUSE: 1   # thimsy-sharefs's test on a mount fails, not skips, without /dev/fuse
           THIMSY_NEED_SHARE_SERVERS: 1   # the WebDAV and FTP requests' test fails, not skips, without its servers
         run: tests/run.sh rust
+
+      # thimsy-btagent is root, and reads a file in a folder of Nano's: that it follows no link of Nano's is
+      # seen only as root.
+      - name: The Bluetooth agent's test that needs root
+        if: ${{ inputs.image != 'android' }}
+        run: |
+          set -o pipefail
+          p=$(ls -t "$HOME"/.cache/thimsy/rust-*/target/debug/deps/thimsy_btagent-* | grep -v '\.d$' | head -n 1)
+          log="$RUNNER_TEMP/btagent-root.log"
+          sudo "$p" --nocapture root_follows_no_link_of_another_user | tee "$log"
+          grep -q ' 1 passed' "$log"
+          if grep -q 'needs root' "$log"; then
+            echo "a test that needs root was skipped as root" >&2
+            exit 1
+          fi
 
   # What CMake builds of the Linux image (tests/cmake.sh).
   cmake:

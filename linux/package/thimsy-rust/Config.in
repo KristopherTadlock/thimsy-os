@@ -37,8 +37,26 @@ config BR2_PACKAGE_THIMSY_RUST_SHAREFS
 	  fuse.conf). Apache-2.0: a separate program from the MIT
 	  daemons.
 
+config BR2_PACKAGE_THIMSY_RUST_BTAGENT
+	bool "thimsy-btagent"
+	depends on BR2_TOOLCHAIN_HAS_THREADS # dbus
+	depends on BR2_USE_MMU # dbus
+	select BR2_PACKAGE_DBUS
+	help
+	  The Bluetooth pairing agent: BlueZ's default agent
+	  (KeyboardDisplay), which takes pairing questions to Nano's
+	  Bluetooth wizard and answers with what the user chose, and
+	  accepts registration requests from other devices while the
+	  wizard waits for one (linux/docs/bluetooth.md). D35bluetooth
+	  starts it. It links libdbus, so the Bluetooth pack carries it
+	  (decision OA-15, tools/bt_pack.py). MIT.
+
 comment "thimsy-sharefs needs a toolchain w/ threads, dynamic library"
 	depends on BR2_USE_MMU
 	depends on !BR2_TOOLCHAIN_HAS_THREADS || BR2_STATIC_LIBS
+
+comment "thimsy-btagent needs a toolchain w/ threads"
+	depends on BR2_USE_MMU
+	depends on !BR2_TOOLCHAIN_HAS_THREADS
 
 endif
