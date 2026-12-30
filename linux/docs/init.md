@@ -1103,7 +1103,7 @@ partition named `games` there.
 
 `rcK` (CU-SHUTDOWN): the game's process group (`sys.thimsy.game.pid`) gets TERM, 3 s, KILL;
 `D20sound stop` saves the mixer; every other process, the services too, gets TERM at once,
-up to 5 s, then KILL and up to 1 s (a frontend needs time to exit cleanly, and a program that is
+up to 5 s, then KILL and up to 1 s, both by the clock and one look longer at most (a frontend needs time to exit cleanly, and a program that is
 left keeps files busy; one that has ended and waits for its parent does not count);
 `thimsy-swap off`, which reads back what is still swapped and deletes the file on
 the games drive, 20 s at most (`THIMSY_SWAP_OFF_TENTHS=200`, tenths of a second, in

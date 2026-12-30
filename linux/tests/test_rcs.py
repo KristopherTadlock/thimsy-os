@@ -5030,7 +5030,11 @@ class TestTornGpt(unittest.TestCase):
         rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
         code = "\n".join(check_rcs.split_comment(line)[0] for line in rck.splitlines())
         self.assertLess(code.index('while [ -d "$R/run/thimsy/boot/firstboot.lock" ]'),
-                        code.index("kill -TERM -1"))
+                        code.index('[ -n "$R" ] || end_programs'))
+        for signal in ("kill -TERM -1", "kill -KILL -1"):   # nowhere but in end_programs
+            self.assertEqual(code.count(signal), 1)
+            self.assertLess(code.index("end_programs() {"), code.index(signal))
+            self.assertLess(code.index(signal), code.index("VERB= asked= closed="))
 
 
 @needs_sh
@@ -5194,6 +5198,63 @@ class TestInitGlue(WorldCase):
         self.assertEqual(left(p99901="99901 (thimsy-nano) Z 200 5"), "none")   # ended, not collected yet
         self.assertEqual(left(p99901="99901 (thimsy-nano) R 200 5"), "thimsy-nano")
         self.assertEqual(left(p99902="99902 (Web Content) D 1 5"), "Web Content")
+
+    def end_programs(self, look: int, ends_on: str = "", after: int = 0) -> Tuple[List[str], str, int]:
+        """rcK's end_programs over a fake /proc with one program, "stuck": the signals sent, what the step
+        is called, and the hundredths of a second it took. One look with its sleep takes `look` of them.
+        The program goes `after` looks behind the signal ends_on, or never."""
+        rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
+        functions = rck[rck.index("centis() {"):rck.index("VERB= asked= closed=")]
+        # kill and sleep are the test's own. Should the shell take its own kill all the same, it ends
+        # before a signal goes to the programs of the computer that runs the test.
+        write_lf(self.w.root / "end", '''#!/bin/sh
+. "$THIMSY_ROOT/usr/share/thimsy/init/lib.sh"
+%s
+now=10000 goes=
+tick() { printf '%%d.%%02d 1.00\\n' $((now / 100)) $((now %% 100)) > "$R/proc/uptime"; }
+gone() { if [ "$goes" = 0 ]; then rm -rf "$R/proc/70"; fi; }
+kill() {
+	[ "$1" != -0 ] || return 0
+	echo "$*" >> "$R/signals"
+	if [ "$1" = "%s" ]; then goes=%d; gone; fi
+}
+sleep() {
+	now=$((now + %d))
+	tick
+	if [ -n "$goes" ]; then goes=$((goes - 1)); gone; fi
+}
+kill -0 stand-in 2>/dev/null || exit 3
+tick
+end_programs
+echo "$((now - 10000)) $ENDED" > "$R/end.out"
+''' % (functions, ends_on, after, look))
+        os.chmod(str(self.w.root / "end"), 0o755)
+        shutil.rmtree(str(self.w.root / "proc"))
+        self.w.write("proc/1/stat", "1 (init) S 0 1\n")
+        self.w.write("proc/70/stat", "70 (stuck) S 1 70\n")
+        self.w.write("signals", "")
+        self.w.run("end")
+        took, name = self.w.read("end.out").strip().split(" ", 1)
+        return self.w.read("signals").splitlines(), name, int(took)
+
+    def test_a_program_that_ends_by_itself_is_waited_for_no_longer(self) -> None:
+        both = ["-TERM -1", "-KILL -1"]   # the KILL is for what may have started behind the last look
+        self.assertEqual(self.end_programs(9, "-TERM", 0), (both, "programs", 0))
+        self.assertEqual(self.end_programs(9, "-TERM", 3), (both, "programs (last stuck)", 27))
+
+    def test_a_program_that_stays_is_killed_after_five_seconds(self) -> None:
+        # 0.09 s a look, as on the RG ARC-D: a count of 100 looks would be 9 s. One look more at most.
+        both = ["-TERM -1", "-KILL -1"]
+        self.assertEqual(self.end_programs(9, "-KILL", 0), (both, "programs (stuck killed)", 504))
+        # Its end is waited for before the drives are closed.
+        self.assertEqual(self.end_programs(9, "-KILL", 2), (both, "programs (stuck killed)", 522))
+
+    def test_a_program_no_signal_ends_holds_the_shutdown_six_seconds(self) -> None:
+        both = ["-TERM -1", "-KILL -1"]
+        self.assertEqual(self.end_programs(9), (both, "programs (stuck killed)", 504 + 108))
+        # A slow look (a busy card) and a clock that stands still end it as well.
+        self.assertEqual(self.end_programs(200), (both, "programs (stuck killed)", 600 + 200))
+        self.assertEqual(self.end_programs(0), (both, "programs (stuck killed)", 0))
 
     def test_rck_makes_a_busy_mount_read_only(self) -> None:
         self.w.run(INITD + "/rcK", env={"THIMSY_FAKE_FAIL": "umount"})
