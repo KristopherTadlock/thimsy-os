@@ -592,14 +592,34 @@ fn exfat_library(
     Ok(Some(sectors.min(last_usable + 1 - first)))
 }
 
+/// Whether the card's own table says that D60firstboot has not finished the
+/// games drive at sector `first`: its entry 6 is still Linux reserved. An
+/// exFAT there has only some of its files, and D60firstboot would format it
+/// again. A card without a table that can be read has no such drive.
+fn unfinished_drive(disk: &mut (impl Read + Seek), first: u64) -> bool {
+    read_gpt(disk).is_ok_and(|gpt| {
+        gpt.entries.get(5).is_some_and(|e| {
+            e.type_guid == TYPE_LINUX_RESERVED && e.name == "games" && e.first_lba == first
+        })
+    })
+}
+
 /// [`probe_library`] before anything is erased, for the check and the
 /// write: a drive that cannot be read there is refused while it is whole.
+/// The exFAT of an [`unfinished_drive`] is no library; a FAT or ext2/3/4 is,
+/// as D60firstboot makes neither.
 pub(crate) fn kept_library(
     disk: &mut (impl Read + Seek),
     first: u64,
     last_usable: u64,
 ) -> Result<Option<u64>> {
-    probe_library(disk, first, last_usable).map_err(|e| {
+    let unfinished = unfinished_drive(disk, first);
+    let found = if unfinished && matches!(exfat_library(disk, first, last_usable), Ok(Some(_))) {
+        Ok(None)
+    } else {
+        probe_library(disk, first, last_usable)
+    };
+    found.map_err(|e| {
         EngineError::new(
             Code::DriveProtected,
             format!("reading the drive where the games drive goes: {e:#}"),
@@ -611,12 +631,14 @@ pub(crate) fn kept_library(
 /// Finishes a freshly written card: the image's pinned GUIDs made
 /// random (OA-9; D60firstboot expects an installer-written card to
 /// arrive that way), entry 6 (games at full card size, Linux reserved
-/// for D60firstboot to format -- or Microsoft basic data over an old
-/// library (`probe_library`), re-adopted and never formatted), and the
-/// backup GPT at the card's end. Returns (first, last, adopted).
+/// for D60firstboot to format -- or Microsoft basic data over the old
+/// `library` ([`kept_library`]'s answer, from before the card's table was
+/// erased), re-adopted and never formatted), and the backup GPT at the
+/// card's end. Returns (first, last, adopted).
 pub fn finalize_linux_card(
     disk: &mut (impl Read + Write + Seek),
     card_bytes: u64,
+    library: Option<u64>,
 ) -> Result<(u64, u64, bool)> {
     let mut gpt = read_gpt(disk)?;
     check_linux_image(&gpt)?;
@@ -632,8 +654,7 @@ pub fn finalize_linux_card(
             e.unique_guid = random_guid();
         }
     }
-    let adopted = probe_library(disk, first, last)?;
-    let (type_guid, last) = match adopted {
+    let (type_guid, last) = match library {
         Some(sectors) if sectors > 0 => (TYPE_BASIC_DATA, first + sectors - 1),
         _ => (TYPE_LINUX_RESERVED, last),
     };
@@ -663,7 +684,7 @@ pub fn finalize_linux_card(
     disk.seek(SeekFrom::Start(0))?;
     disk.write_all(&mbr)?;
     disk.flush()?;
-    Ok((first, last, adopted.is_some()))
+    Ok((first, last, library.is_some()))
 }
 
 /// What writing a card did.
@@ -904,11 +925,10 @@ pub fn write_linux_card(
     if size != card_bytes {
         return Err(changed(size, card_bytes));
     }
-    // finalize_linux_card reads this too, but only once the card is erased.
-    let kept = kept_library(disk, games_first, games_last)?.is_some();
+    let library = kept_library(disk, games_first, games_last)?;
     // Over a library go neither the guard nor the programs: the image is
     // written to the end of its table's 1 MiB tail.
-    let written = if guard && kept {
+    let written = if guard && library.is_some() {
         games_first * SECTOR - MIB
     } else {
         image_bytes
@@ -930,7 +950,7 @@ pub fn write_linux_card(
     )?;
 
     let (first, last, adopted) =
-        finalize_linux_card(disk, card_bytes).map_err(|e| or_code(e, Code::WriteFailed))?;
+        finalize_linux_card(disk, card_bytes, library).map_err(|e| or_code(e, Code::WriteFailed))?;
     disk.sync_all()
         .map_err(|e| EngineError::new(Code::WriteFailed, format!("flushing the card: {e}")))?;
     // Read the card back, not the page cache the writes just filled.
@@ -1672,7 +1692,7 @@ pub(crate) mod tests {
             .write(true)
             .open(&card)
             .unwrap();
-        let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
+        let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB, None).unwrap();
         assert!(!adopted);
         let gpt = read_gpt(&mut f).unwrap();
         let e6 = &gpt.entries[5];
@@ -1740,7 +1760,9 @@ pub(crate) mod tests {
         // A complete exFAT where games will go (915 MiB).
         let games = 915 * MIB;
         old_library(&mut f, games, 1024 * MIB);
-        let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB).unwrap();
+        let end = 8 * 1024 * MIB / SECTOR - 34;
+        let library = kept_library(&mut f, games / SECTOR, end).unwrap();
+        let (first, last, adopted) = finalize_linux_card(&mut f, 8 * 1024 * MIB, library).unwrap();
         assert!(adopted);
         assert_eq!(first, games / SECTOR);
         assert_eq!(last, first + 1024 * MIB / SECTOR - 1);
@@ -2082,7 +2104,7 @@ pub(crate) mod tests {
             .unwrap();
         let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
         let mut disk = card_with(d.path(), &img, 128 * MIB);
-        let span = finalize_linux_card(&mut disk, 128 * MIB).unwrap();
+        let span = finalize_linux_card(&mut disk, 128 * MIB, None).unwrap();
         let mut image = Cursor::new(img);
         verify_linux_card(&mut image, &mut disk, 12 * MIB, 128 * MIB, span, &rep()).unwrap();
         // A card that ends early (a read error) is verify_failed too.
@@ -2110,7 +2132,7 @@ pub(crate) mod tests {
         // The card already holds a finished Thimsy card's tables.
         let img = linux_image_sized(12, [1, 2, 4, 2, 1]);
         let mut disk = card_with(d.path(), &img, 128 * MIB);
-        finalize_linux_card(&mut disk, 128 * MIB).unwrap();
+        finalize_linux_card(&mut disk, 128 * MIB, None).unwrap();
         assert!(read_gpt(&mut disk).is_ok());
         // An image that ends 4 MiB early (cut off while it was read).
         let mut image = Cursor::new(img[..8 * MIB as usize].to_vec());
@@ -2396,6 +2418,49 @@ pub(crate) mod tests {
                     assert!(after[10 * MIB as usize..] == before[10 * MIB as usize..]);
                 }
             }
+        }
+    }
+
+    /// The first start was cut while it copied the programs: entry 6 is still
+    /// Linux reserved over a complete exFAT. The card is written whole, and
+    /// D60firstboot makes the drive again. Once it is basic data, or on FAT,
+    /// it is a library.
+    #[test]
+    fn a_drive_whose_first_start_was_cut_is_no_library() {
+        for (done, fat) in [(false, false), (true, false), (false, true)] {
+            let d = tempfile::Builder::new()
+                .tempdir_in(env!("CARGO_MANIFEST_DIR"))
+                .unwrap();
+            let img = linux_image_with_programs();
+            let path = d.path().join("image.img");
+            std::fs::write(&path, &img).unwrap();
+            let mut disk = card_with(d.path(), &img, 128 * MIB);
+            let library = done.then_some(64 * MIB / SECTOR);
+            finalize_linux_card(&mut disk, 128 * MIB, library).unwrap();
+            if fat {
+                disk.seek(SeekFrom::Start(13 * MIB)).unwrap();
+                disk.write_all(&fat32_boot()).unwrap();
+            } else {
+                old_library(&mut disk, 13 * MIB, 64 * MIB);
+            }
+            let r = write_linux_card(
+                &mut File::open(&path).unwrap(),
+                &mut disk,
+                128 * MIB,
+                None,
+                &|| Ok(()),
+                &rep(),
+            )
+            .unwrap();
+            let kept = done || fat;
+            assert_eq!(r.games_adopted, kept, "{done} {fat}");
+            assert_eq!(r.programs, kept.then_some("missing"));
+            let e6 = &read_gpt(&mut disk).unwrap().entries[5];
+            assert_eq!(e6.type_guid == TYPE_BASIC_DATA, kept);
+            let mut start = [0u8; 11];
+            disk.seek(SeekFrom::Start(13 * MIB)).unwrap();
+            disk.read_exact(&mut start).unwrap();
+            assert_eq!(&start == b"THIMSYCARD1", !kept);
         }
     }
 
