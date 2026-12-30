@@ -1087,7 +1087,22 @@ bool NanoMenu::ndsInModal() const {
 bool NanoMenu::minimaXmbModal(bool oskOnSecondary) const {
     return ndsInModal() && !mPs3OptActive && !mPs3OptClosing && !mPs3DlgActive && !mPs3DlgClosing
         && !mGSearchActive && (!mOskActive || (mPs3WizActive && !oskOnSecondary))
-        && !mPs3BrightSlider && !mScrapeProgActive && !mBiosDlgActive;
+        && !mPs3BrightSlider && !mScrapeProgActive && !mBiosDlgActive
+        && !mVidPlChooserActive && !mMpPlChooserActive;   // drawListPlChoosers, over Minima's list
+}
+
+bool NanoMenu::renderMinimaModals() {
+    const float w = (float)mWidth, h = (float)mHeight;
+    const bool dlg = mPs3DlgActive || mPs3DlgClosing;
+    if (mPs3OptActive || mPs3OptClosing || (dlg && ndsDlgIsSidePanel())) renderMinimaSidePanel(0.0f, 0.0f, w, h);
+    else if (!dlg) return false;
+    // A game Information dialog carries a scraped cover + metadata + synopsis that the
+    // generic confirm dialog cannot show (it drew almost empty); route it to the dedicated
+    // Minima info page. mPs3DlgGameInfo is set for both the rich rom-info page and its
+    // plain-facts fallback, so it covers every Information dialog.
+    else if (mPs3DlgGameInfo || mPs3DlgRomInfo) renderMinimaInfoPage(0.0f, 0.0f, w, h);
+    else renderMinimaDialog(0.0f, 0.0f, w, h);
+    return true;
 }
 
 // A media player is on screen (user: "show the XMB ones when we're actually playing"). While
@@ -1102,7 +1117,7 @@ bool NanoMenu::minimaXmbModal(bool oskOnSecondary) const {
 bool NanoMenu::ndsPlayerActive() const {
     return mVidActive || mVidEnterT > 0.001f
         || mMpActive || mPvActive || mPhotoMultiActive
-        || mPvPlChooserActive || mVidPlChooserActive || mMpPlChooserActive
+        || mPvPlChooserActive || (lookIsXmb() && (mVidPlChooserActive || mMpPlChooserActive))
         || ps3TopScreenKind() == PHOTO_GRID;
 }
 
@@ -4500,6 +4515,11 @@ bool NanoMenu::copyGlassBlur(GLuint* tex, int* w, int* h) {
 bool NanoMenu::captureGlassFromWave() {
     GLuint wt = ps3bg::workTex();
     if (wt == 0) return false;
+    if (ps3bg::still()) {   // a look's own background, small and even: nothing to blur
+        mGlassBlurTex = wt;
+        ps3bg::workTexSize(&mGlassBlurW, &mGlassBlurH);
+        return true;
+    }
     int fw = (int)(ps3::gFrameW + 0.5f);
     int fh = (int)(ps3::gFrameH + 0.5f);
     if (fw < 8 || fh < 8) return false;
@@ -4760,7 +4780,9 @@ void NanoMenu::drawFrostedGlass(float x, float y, float w, float h, float radius
     // 1.6846 = uExposure(1.05)/uWhiteLevel(0.899181) * LOG2E(1.442695).
     // tonemapOverride >= 0 forces the exp2 tonemap amount (the live-app backdrop passes 0:
     // the captured app is already display sRGB, so it must NOT be tonemapped like the LINEAR wave).
-    float glassTm = (tonemapOverride >= 0.0f) ? tonemapOverride : (waveSpace ? 1.6846f : 0.0f);
+    // The still picture of a look without the wave holds display colours too.
+    float glassTm = (tonemapOverride >= 0.0f) ? tonemapOverride
+                                              : (waveSpace && !ps3bg::still() ? 1.6846f : 0.0f);
     if (mGlassLocTonemap >= 0) glUniform1f(mGlassLocTonemap, glassTm);
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, srcTexOverride ? srcTexOverride
@@ -5950,6 +5972,10 @@ bool NanoMenu::hasSecondaryDisplay() const {
 // wave, centred and cropped to the panel. ps3bg composites this frame's scene again without rebuilding
 // it, at the same frame size.
 void NanoMenu::renderPanelBackdrop() {
+    if (!mLookWave && !ndsEffectActive()) {   // a look without the wave: its own background
+        drawLookBackground(0);
+        return;
+    }
     if (wallpaperActive(0) && !mXmbWave) {
         drawWallpaperFill(0);
         return;
@@ -7261,6 +7287,7 @@ void NanoMenu::render() {
     // composite that same texture (identical state on every panel, single
     // wave build per frame).
     ps3bg::newFrame();
+    lookWaveUpdate();
     // Dual-screen SetupWizard perf: while the wizard runs on a dual-screen device, the setup.sh
     // provisioning script needs the SoC. Skip the animated wallpaper on the primary (plain black
     // behind the setup UI) and skip all wallpaper/backdrop rendering on the secondary panel, while
@@ -7599,16 +7626,22 @@ void NanoMenu::render() {
     // theme with no background element shows the dark clear. Kept on any frame that may fall back to the
     // shared XMB chrome (a media player, an unskinned modal, the native Quick Menu, the keyboard). So at the
     // home, and in the overlay while it stands as the home (every way home from a game on Linux).
-    const bool esdePureHome = waverules::esdeCovers(mEsdeTheme, ndsPlayerActive(), !mPs3Stack.empty(),
-                                                    mEsdeMenuActive || mEsdeMenuClosing, ndsInModal(), mOskActive);
-    // Settings lent to Minima (an ES-DE home's default): Minima paints its own opaque background over
-    // all of it, so an early Quick Menu does not wait for the wave (CU-ARCD-23).
+    const bool clockUp = mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f;
+    // A dialog, option panel, progress or BIOS window with no menu open: over the ES-DE home itself.
+    const bool esdeWindow = mEsdeTheme && !mSetupWizardActive && mPs3Stack.empty() && !ndsPlayerActive()
+            && !overAppScrim() && !mGSearchActive && !mOskActive && !mPs3WizActive && !mPs3TzActive && !mPs3LangActive
+            && (mPs3DlgActive || mPs3DlgClosing || mPs3OptActive || mPs3OptClosing || mScrapeProgActive || mBiosDlgActive);
+    const bool esdePureHome = waverules::esdeCovers(mEsdeTheme && !mSetupWizardActive, ndsPlayerActive(), !mPs3Stack.empty(),
+                                                    mEsdeMenuActive || mEsdeMenuClosing, ndsInModal() && !esdeWindow, mOskActive);
+    // Minima, as the home or for the settings of an ES-DE home, paints its own opaque background over all of
+    // it, so an early Quick Menu does not wait for the wave (CU-ARCD-23). The setup draws no Minima page.
+    // Buttons of glass want the wave only where the look has one; else its still picture (below).
+    const bool glassScreen = mLookWave && (mGpTestActive || mGpCalibActive || mGpCaptureActive);
     const bool minimaCovers = waverules::minimaCovers(
-            mEsdeSettingsMinima, ndsPlayerActive(), mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f,
-            minimaXmbModal(/*oskOnSecondary=*/false),
-            mGpTestActive || mGpCalibActive || mGpCaptureActive || mCpActive);
+            mMinimaTheme && !mSetupWizardActive, ndsPlayerActive(), clockUp,
+            minimaXmbModal(/*oskOnSecondary=*/false), glassScreen || (mLookWave && mCpActive));
+    const bool ndsCovers = waverules::ndsCovers(mNdsTheme, mCurrentEffect, ndsPlayerActive(), clockUp);
     if (mOverlayMode) {
-        const bool waveWasThere = ps3bg::ready();
         if (ovWallpaper) {
             // Launcher / no-app state: render the user's CHOSEN wallpaper exactly
             // like the home XMB instead of a hardcoded wave. renderEffect() honours
@@ -7618,13 +7651,15 @@ void NanoMenu::render() {
             // wallpaper also keep the wave work-texture updated OFFSCREEN so the
             // glass icons (gated on ps3bg::workTex()) still refract - same decouple
             // as the home path below.
-            if (esdePureHome || minimaCovers) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
+            if (esdePureHome || minimaCovers || ndsCovers) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
             else {
                 renderEffect();
                 if (mPs3Xmb && mCurrentEffect != 22) {
                     ps3::layoutComputeNative(mWidth, mHeight);
-                    ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                                  nanoTargetTurned(), /*compositeToScreen=*/false);
+                    lookStillScene();   // a look without the wave: this in its place
+                    // Shown where the player of another look than the XMB's is on XMB Waves, as at the home.
+                    ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat, nanoTargetTurned(),
+                                  /*compositeToScreen=*/!lookIsXmb() && mpWavesShown());
                 }
             }
         } else {
@@ -7638,29 +7673,29 @@ void NanoMenu::render() {
             // the music player's default visualizer is the morph, not the dim app).
             static int sOvWave = -1;
             if (sOvWave < 0) sOvWave = property_get_bool("persist.gammaos.nano.overlay.wave", true) ? 1 : 0;
-            bool mpWavesVis = (mMpActive && mMpVis == 0);
+            const bool mpWavesVis = mpWavesShown();
             // Minima has no glass and leaves the scrim alone: the wave (21 MB, a third of a second to load)
             // is for a screen that is drawn in the XMB's look over it, as at the home below.
             const bool covered = property_get_bool("persist.gammaos.nano.raise.small_set", true) &&
-                    waverules::minimaCovers(overlayNoWave(), ndsPlayerActive(),
-                                            mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f,
-                                            minimaXmbModal(/*oskOnSecondary=*/false),
-                                            mGpTestActive || mGpCalibActive || mGpCaptureActive || mCpActive);
+                    waverules::minimaCovers(overlayNoWave(), ndsPlayerActive(), clockUp,
+                                            minimaXmbModal(/*oskOnSecondary=*/false), glassScreen);
             if (covered) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
             else if (overlayraise::scrimWave(sOvWave != 0, mpWavesVis, bmapOverAppOnly() || mPromptStandalone)) {
                 ps3::layoutComputeNative(mWidth, mHeight);
+                lookStillScene();
                 ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
                               nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
             }
         }
-        // Loaded just now, for one of those screens: frozen from here on, as overlayGpuUnpark does it.
-        if (!waveWasThere && ps3bg::ready()) ps3bg::setScrimWaveFreeze(true);
+        // Loaded for one of those screens, or by Minima's own page later in the last frame: frozen from here on,
+        // as overlayGpuUnpark does it (no change once it is).
+        if (ps3bg::ready()) ps3bg::setScrimWaveFreeze(true);
         // Standard chrome blend (separate-alpha in overlay so opaque white chrome
         // reaches framebuffer alpha 1 and the live app cannot bleed through it).
         setUiBlend();
     } else {
         // Background effect on primary AHB, but where nobody sees it (above).
-        if (minimaCovers) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
+        if (minimaCovers || ndsCovers) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
         else if (!esdePureHome && !setupBlankDual)
             renderEffect();
         // Decouple the glass icons from the wave WALLPAPER. The glass-icon shader
@@ -7687,12 +7722,14 @@ void NanoMenu::render() {
         // the wallpaper is not already the wave, composite the (morphing) wave to the
         // screen over the rendered wallpaper; otherwise keep the wave OFFSCREEN only
         // (it just feeds glass-icon refraction).
-        bool mpWavesVis = (mMpActive && mMpVis == 0);
-        if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual && !minimaCovers) {
+        const bool mpWavesVis = mpWavesShown();
+        if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual && !minimaCovers && !ndsCovers) {
             ps3::layoutComputeNative(mWidth, mHeight);
-            if (!esdePureHome || mpWavesVis)
+            if (!esdePureHome || mpWavesVis) {
+                lookStillScene();   // a look without the wave: this in its place
                 ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
                               nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
+            }
         }
     }
 
@@ -7843,15 +7880,6 @@ void NanoMenu::render() {
             // side panel; confirm/message dialogs as a Minima dialog. Other modals (tz/lang pickers,
             // net wizard, global search, game info / boxart page, photo grid) still use the XMB chrome
             // for now. renderPs3Xmb is skipped for the home, so drive its lifecycle ticks here.
-            const bool minSidePanel = mPs3OptActive || mPs3OptClosing ||
-                                      ((mPs3DlgActive || mPs3DlgClosing) && ndsDlgIsSidePanel());
-            // A game Information dialog carries a scraped cover + metadata + synopsis that the
-            // generic confirm dialog cannot show (it drew almost empty); route it to the dedicated
-            // Minima info page. mPs3DlgGameInfo is set for both the rich rom-info page and its
-            // plain-facts fallback, so it covers every Information dialog.
-            const bool minInfoPage  = !minSidePanel && (mPs3DlgActive || mPs3DlgClosing) &&
-                                      (mPs3DlgGameInfo || mPs3DlgRomInfo);
-            const bool minDialog    = !minSidePanel && !minInfoPage && (mPs3DlgActive || mPs3DlgClosing);
             const bool minSearch    = mGSearchActive;   // SELECT global search: Minima results over the home
             // The OSK renders on the bottom touch panel, so it must NOT force the top to XMB. The
             // brightness/volume slider HUD and the boxart-scraper progress modal are now themed for
@@ -7878,10 +7906,7 @@ void NanoMenu::render() {
                 nsTick();    // Network Shares: follow a mount coming up / going away while the list is open.
                 stTick();    // Syncthing: refresh worker + rebuild while a Syncthing screen is open.
                 renderMinima();
-                if (minSidePanel)    renderMinimaSidePanel(0.0f, 0.0f, (float)mWidth, (float)mHeight);
-                else if (minInfoPage) renderMinimaInfoPage(0.0f, 0.0f, (float)mWidth, (float)mHeight);
-                else if (minDialog)  renderMinimaDialog(0.0f, 0.0f, (float)mWidth, (float)mHeight);
-                else if (minSearch)  renderGlobalSearch();   // Minima-styled results overlay (see renderGlobalSearch)
+                if (!renderMinimaModals() && minSearch) renderGlobalSearch();   // Minima-styled results overlay (see renderGlobalSearch)
             }
         } else if (mEsdeTheme && ndsPlayerActive()) {
             // ES-DE: media players fall back to the shared full-screen XMB player.
@@ -7923,6 +7948,7 @@ void NanoMenu::render() {
                 route.wizardOnThisPanel = mPs3WizActive && !oskOnSecondary;
                 route.nativeMenuLevel = esdeNativeMenu;
                 route.discList = esdeDiscList;
+                route.overHome = esdeWindow;
                 const bool esdeOtherModal = nanosearchhome::esdeDrawsXmbChrome(route);
                 if (esdeOtherModal) {
                     renderPs3Xmb();
@@ -7939,6 +7965,7 @@ void NanoMenu::render() {
                     if (!bootScreenDefersHome()) renderEsdeHome();
                     mEsdeUnderMoves = mEsdeWantsFastFrame || mEsdeXsActive;
                     if (esdeDiscList) renderEsdeDiscList();
+                    else if (esdeWindow) renderMinimaModals();   // the two others are drawn below, over any theme
                 }
             }
         } else {
@@ -7948,6 +7975,8 @@ void NanoMenu::render() {
         // The HSV colour picker draws here too (after every theme branch) so it is available
         // and looks identical in the XMB, DSi and Minima homes.
         mGlassUniformsSet = false;   // for the glass buttons of these screens: the other looks' homes skip renderPs3Xmb
+        // A look without the wave: what their glass and their background take, where nothing drew it above.
+        if (mGpTestActive || mGpCalibActive || mGpCaptureActive || mCpActive) lookStillScene();
         if (mGpTestActive) renderGamepadTest();
         else if (mGpCalibActive) renderGamepadCalib();
         else if (mGpCaptureActive) renderGamepadCapture();
@@ -7955,6 +7984,7 @@ void NanoMenu::render() {
         // A theme or game video stops once the ES-DE home is not drawn (any theme); split across the
         // screens, the panel's pass later in the frame resolves it.
         if (!(mEsdeTheme && esdeSplit())) esdeVideoIdleCheck();
+        if (!lookIsXmb() && !ndsPlayerActive()) drawListPlChoosers();
         renderScrapeProgress();   // boxart-scraper progress / result modal, over the XMB
         renderBiosDialog();       // Game Settings > Install Your Own BIOS Files, over any theme
         renderButtonMap();        // the button map (Anbernic + the bottom button), over any theme

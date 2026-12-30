@@ -256,3 +256,16 @@ TEST(SearchHome, WithoutTheSearchTheOldRuleIsKept) {
     r = EsdeRoute(); r.modalOpen = true; r.discList = true;
     EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // the disc picker's own ES-DE list
 }
+
+// CU-LOOK-8: a message at the bare ES-DE home came with the XMB's menu bar behind it.
+TEST(SearchHome, AWindowOverTheEsdeHomeLeavesTheHomeDrawn) {
+    EsdeRoute r;
+    r.modalOpen = true; r.overHome = true;
+    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // a dialog, the progress or the BIOS window
+    r.modalOpen = false;
+    EXPECT_FALSE(esdeDrawsXmbChrome(r));                       // its closing fade
+    r.modalOpen = true; r.searchActive = true;
+    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // the search view keeps its own page
+    r = EsdeRoute(); r.nativeMenuLevel = true;
+    EXPECT_TRUE(esdeDrawsXmbChrome(r));                        // a menu level is no window over the home
+}

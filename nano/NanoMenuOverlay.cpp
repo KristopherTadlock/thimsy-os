@@ -271,6 +271,7 @@ void NanoMenu::overlayInitLayer() {
         mPs3Xmb = true;
         initPs3Menu();
         ps3::layoutComputeNative(mWidth, mHeight);
+        lookWaveUpdate();
         if (!(appInFront && overlaySmallSetOn() && overlayNoWave())) ps3bg::init();
         // In-game overlay perf: FREEZE the offscreen-only wave (the glass-icon
         // refraction source; the dark scrim hides the wave itself). It is rendered
@@ -2158,7 +2159,8 @@ bool NanoMenu::overlayAheadPart() {
             more = ps3MenuIconAhead(mAheadAt, mSmallSet);
             break;
         case 2: {
-            if (noWave) break;
+            lookWaveUpdate();
+            if (noWave || !mLookWave) break;
             const bool ready = ps3bg::init(true);
             // Frozen as soon as it is ready, as overlayInitLayer's warm-up: a raise that finds it ready
             // (overlayGpuUnpark) does not freeze it again, and would draw it anew at every frame. The home
@@ -2709,7 +2711,7 @@ void NanoMenu::homeAheadDrop() {
     const bool unused = (!mPs3MenuBuilt || mHomeMenuUnseen) && mEsdeTheme && mPs3Stack.empty() && !ndsInModal();
     if (unused) {
         menuIconsFree();
-        if (mCurrentEffect == 22) ps3bg::shutdown();   // another effect's home keeps it for the glass (render)
+        if (mCurrentEffect == 22 && !ps3bg::still()) ps3bg::shutdown();   // another effect's home keeps it for the glass (render)
         mPs3Cats.clear();
         mPs3CatIdx = mPs3QuickCatIdx = mPs3SettingsCatIdx = -1;
         mPs3MenuBuilt = mHomeMenuUnseen = false;
@@ -3058,7 +3060,8 @@ void NanoMenu::overlayGpuUnpark() {
     // where the overlay is the home, but for ES-DE's, which covers it.
     const bool noWave = (!mOverlayWallpaper || mEsdeTheme) && !mUiOnPanel && !mDualTouchOnly && overlaySmallSetOn()
         && overlayNoWave();
-    if (mOverlayMode && !noWave && !ps3bg::ready()) {
+    lookWaveUpdate();
+    if (mOverlayMode && !noWave && mLookWave && !ps3bg::ready()) {
         nanorescue::BuildScope build(mHb, overlayNowNs);
         ps3bg::init();
         ps3bg::setScrimWaveFreeze(true);   // as the boot warm-up does (see overlayInitLayer)

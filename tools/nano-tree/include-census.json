@@ -993,6 +993,7 @@
     "nano:NanoTouchViz.h",
     "nano:NanoTsDemux.h",
     "nano:NanoUsbGuard.h",
+    "nano:NanoWaveRules.h",
     "nano:NanoWifiResult.h",
     "nano:NanoWorkerExit.h",
     "nano:NanoWriteBuffer.h",

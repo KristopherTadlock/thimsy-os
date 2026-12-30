@@ -1,0 +1,34 @@
+# CU-LOOK-8: the music player in the ES-DE look opens on the look's background; the wave is loaded only when Square
+# comes round to XMB Waves. The song can't be played: the player stays open, paused.
+{"boot": {"props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/Music/Tune.mp3": "not a real song\n"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
+{"set_prop": {"sys.gammaos.nano.nav": "search:Tune"}, "note": "loads the music library, and finds nothing yet"}
+{"wait_ms": 4000, "note": "the folder Music is scanned"}
+{"press": "SELECT", "note": "closed"}
+{"wait_ms": 1000}
+{"set_prop": {"sys.gammaos.nano.nav": "search:Tune"}, "note": "on its row"}
+{"wait_ms": 1000}
+{"press": "A", "note": "the player"}
+{"wait_ms": 2000}
+{"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.wave"}, "note": "the player opens on the look's own background"}
+{"press": "X", "note": "Square: Canyon"}
+{"wait_ms": 1000}
+{"press": "X", "note": "Globe"}
+{"wait_ms": 1000}
+{"press": "X"}
+{"wait_ms": 500}
+{"press": "X"}
+{"wait_ms": 500}
+{"press": "X"}
+{"wait_ms": 500}
+{"press": "X"}
+{"wait_ms": 500}
+{"press": "X"}
+{"wait_ms": 500}
+{"press": "X"}
+{"wait_ms": 500}
+{"press": "X"}
+{"wait_ms": 500}
+{"press": "X", "note": "round again: XMB Waves"}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.wave", "value": "loading"}}, "within_ms": 30000, "note": "chosen now; and the player was open all along"}
