@@ -189,6 +189,9 @@ TEST_F(FakePowerKeys, PowerHoldAndShutdownFollowTheSessionKeys) {
     EXPECT_FALSE(p->shutdownStarted());
     setFakeShutdownStarted(true);
     EXPECT_TRUE(p->shutdownStarted());
+    EXPECT_FALSE(p->shutdownRestarts());
+    property_set("sys.thimsy.shutdown_restart", "1");
+    EXPECT_TRUE(p->shutdownRestarts());
     setFakeShutdownStarted(false);
     EXPECT_FALSE(p->shutdownStarted());
 }

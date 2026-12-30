@@ -459,6 +459,18 @@ TEST_F(PowerTest, PowerHoldCountCreatedAfterTheStartIsAHold) {
     EXPECT_TRUE(p->shutdownStarted());  // unchanged: the cached answer
 }
 
+// CU-SHUTDOWN-4: a restart the session starts (a factory reset's) is told from a power-off.
+TEST_F(PowerTest, ARestartIsToldFromAPowerOff) {
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
+    EXPECT_FALSE(p->shutdownRestarts());  // no such key
+    ASSERT_EQ(property_set("sys.thimsy.shutdown_restart", "1"), 0);
+    ASSERT_EQ(property_set("sys.thimsy.shutdown_started", "1"), 0);
+    EXPECT_TRUE(p->shutdownStarted());
+    EXPECT_TRUE(p->shutdownRestarts());
+    ASSERT_EQ(property_set("sys.thimsy.shutdown_restart", "0"), 0);
+    EXPECT_FALSE(p->shutdownRestarts());
+}
+
 // The home's sleep loop (NanoMenuInput.cpp enterDrmSleep) and the session's keys, CU-ARCD-SLEEP-8.
 TEST_F(PowerTest, HeldDarkFollowsTheSessionsSleepWithoutASuspend) {
     nanolinux::power::Options o;

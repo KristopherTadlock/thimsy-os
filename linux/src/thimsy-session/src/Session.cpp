@@ -159,6 +159,8 @@ constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
 // SESSION-POWER (DECISIONS.md CU-SESSION-POWER).
 // Set first by every shutdown the session runs (OA-17), before the game is closed.
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
+// Which end it is, for Nano's words: "1" a restart, "0" a power-off. Written before the flag above.
+constexpr const char* kKeyShutdownRestart = "sys.thimsy.shutdown_restart";
 // Nano's own flag, which its shutdown sets before it saves and closes a game: a shutdown under way.
 constexpr const char* kKeyNanoShutdownStarted = "sys.gammaos.shutdown_started";
 // thimsy-padd's function button state (PADD-CHORDS, C-9b): "1" while held.
@@ -2372,6 +2374,7 @@ void Session::power(Verb v, const std::string& why) {
     if (sup_.shuttingDown()) return;
     shutdownAskedBoot_ = bootNow();
     sup_.shutdown();
+    store_->set(kKeyShutdownRestart, v == Verb::Reboot ? "1" : "0");
     store_->set(kKeyShutdownStarted, "1");
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
@@ -2424,6 +2427,7 @@ void Session::askInitToEnd(const std::string& why) {
 // 12 s into a hold and no shutdown under way (OA-17): power off at once, without the game's wait.
 void Session::forceShutdown() {
     if (!sup_.shuttingDown()) sup_.shutdown();
+    store_->set(kKeyShutdownRestart, "0");
     store_->set(kKeyShutdownStarted, "1");
     kmsg("power held 12 s and no shutdown under way: powering off now");
     shutdownVerb_ = Verb::PowerOff;

@@ -436,6 +436,9 @@ class Power {
     // holds so the game can save on its close. The firmware's shutdown goes through
     // prepareShutdown, which releases the game itself.
     virtual bool shutdownStarted() { return false; }
+    // Whether that shutdown is a restart (Linux: sys.thimsy.shutdown_restart, written before the
+    // flag above), for what the screen says. The firmware's own end is prepareShutdown's action.
+    virtual bool shutdownRestarts() { return false; }
 };
 // --- end Power -----------------------------------------------------------------------------------
 

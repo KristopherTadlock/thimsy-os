@@ -3556,8 +3556,10 @@ void NanoMenu::pollInput() {
     }
     menuFeedPoll();
     if (!mOverlayMode) promptPoll();   // Nano mode's pop-ups; the overlay polls in overlayPoll
-    // A shutdown that did not start here (Linux: the 7 s Power hold, an empty battery).
-    if (!mOverlayMode && nanoplat::get().power->shutdownStarted()) sayPowerGoes(false);
+    // An end that did not start here (Linux: the 7 s Power hold, an empty battery, a factory reset's
+    // restart).
+    if (!mOverlayMode && nanoplat::get().power->shutdownStarted())
+        sayPowerGoes(nanoplat::get().power->shutdownRestarts());
     powerHoldTick();
     functionHomeTick();
     // Overlay launch transition: while a launch is pending (the overlay is held up
