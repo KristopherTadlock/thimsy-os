@@ -3283,10 +3283,10 @@ index 00000000000..21b4017ae6d
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
 new file mode 100644
-index 00000000000..239fc9cabe4
+index 00000000000..0df87e5370f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Capabilities.cpp
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,136 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -3408,6 +3408,7 @@ index 00000000000..239fc9cabe4
 +        case Cap::EmulatorFilesMove:   // NanoSdMove.cpp's move and the emu_sd setting
 +            return true;
 +        case Cap::SwapAutomatic:   // gammaos-swap.sh makes a file of the size chosen
++        case Cap::DebugPassword:   // adbd asks per computer and per network; there is no password
 +        case Cap::Count:
 +            return false;
 +        }
@@ -3750,7 +3751,7 @@ index 00000000000..a7eae60db87
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp
 new file mode 100644
-index 00000000000..f3cfb684cfa
+index 00000000000..6a4fb64d994
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Debug.cpp
 @@ -0,0 +1,15 @@
@@ -3764,7 +3765,7 @@ index 00000000000..f3cfb684cfa
 +namespace nanoseam {
 +namespace debug {
 +bool passwordSet() { return true; }
-+bool setPassword(const std::string&) { return false; }
++SetResult setPassword(const std::string&) { return SetResult::Failed; }
 +const char* helpText(const char*) { return nullptr; }
 +void setPasswordSetForTest(bool) {}
 +}  // namespace debug
@@ -7890,6 +7891,41 @@ index 00000000000..3a4ea69b167
 +
 +}  // namespace overlaylayer
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/PackIns.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/PackIns.cpp
+new file mode 100644
+index 00000000000..3e05d7c6b7f
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/PackIns.cpp
+@@ -0,0 +1,29 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// The firmware PackIns (platform/seams/PackIns.h): setup.sh and the image have done it all.
++
++#include "platform/seams/PackIns.h"
++
++namespace nanoseam {
++namespace packins {
++
++bool any() { return false; }
++Work bring(const std::string& /*storeDir*/, const std::function<bool()>& /*stop*/) { return Work(); }
++void rowsListed(const std::string& /*storeDir*/) {}
++
++}  // namespace packins
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/PadAxes.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/PadAxes.cpp
 new file mode 100644
 index 00000000000..e26bc42c442
@@ -8659,6 +8695,50 @@ index 00000000000..e0ed8b2fb70
 +std::unique_ptr<nanoplat::Power> createPower();
 +
 +}  // namespace nanofirmware
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Programs.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Programs.cpp
+new file mode 100644
+index 00000000000..f5a301b56ed
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Programs.cpp
+@@ -0,0 +1,38 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Android's Programs (platform/seams/Programs.h): no programs on the games drive.
++
++#include "platform/seams/Programs.h"
++
++namespace nanoseam {
++namespace programs {
++
++bool listed() { return false; }
++unsigned changes() { return 0; }
++unsigned installs() { return 0; }
++View view() { return {}; }
++std::string refusal(const std::string&, const std::string&) { return {}; }
++std::string troubleText(const std::string&) { return {}; }
++std::string driveProblem(const std::string&) { return {}; }
++std::string remove(const std::string&) { return {}; }
++std::string get(const std::string&) { return {}; }
++bool takeResult(std::string*, std::string*) { return false; }
++std::string emptyNotice() { return {}; }
++void emptyNoticeShown() {}
++
++}  // namespace programs
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Radios.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Radios.cpp
 new file mode 100644
 index 00000000000..0574622d555
@@ -9270,10 +9350,10 @@ index 00000000000..77092ae3d00
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp
 new file mode 100644
-index 00000000000..eb84c90c1d1
+index 00000000000..f9188388a7e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp
-@@ -0,0 +1,39 @@
+@@ -0,0 +1,43 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9307,6 +9387,10 @@ index 00000000000..eb84c90c1d1
 +bool hasDefaultStore() { return false; }
 +
 +std::string defaultStoreDir() { return std::string(); }
++
++bool themesOnStore(const std::string& /*storeThemes*/) { return false; }
++
++bool storeOnItsWay() { return false; }
 +
 +std::vector<std::string> cardAliases(const std::string& /*cardRoot*/) { return {}; }
 +
@@ -9773,7 +9857,7 @@ index 00000000000..ce0efe422ac
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp
 new file mode 100644
-index 00000000000..c146723c53e
+index 00000000000..bcfcf484edd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/Updater.cpp
 @@ -0,0 +1,131 @@
@@ -9857,7 +9941,7 @@ index 00000000000..c146723c53e
 +
 +const char* updateDownloadedPackage() { return "/data/gammaos_ota/package"; }
 +
-+void updateStage(const char* theme, const char* package) {
++void updateStage(const char* theme, const char* package, bool /*withoutWayBack*/) {
 +    property_set("sys.gammaos.ota.theme", theme);
 +    property_set("sys.gammaos.ota.package", package ? package : "");
 +    property_set("sys.gammaos.ota.autoinstall", "1");
@@ -10899,10 +10983,10 @@ index 00000000000..3ff810dabe0
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h
 new file mode 100644
-index 00000000000..d1a66c89446
+index 00000000000..923bbe13a5a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Debug.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,51 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10929,6 +11013,8 @@ index 00000000000..d1a66c89446
 +//     thimsy-ssh-passwd (Nano runs as nano and cannot write root's hash): a new 0600 file in
 +//     Nano's own folder, then debug:set-password:<nonce>, waited on. Only the hash is kept; the
 +//     text never reaches the store or a command line. Blocks: a worker thread only.
++//     SetResult says why it was refused; Public is the published default password, which a
++//     release image never takes, and TooLong one SSH would refuse at every login.
 +//   - helpText() is the row's own description where it differs from Android's adb text, else
 +//     nullptr.
 +#pragma once
@@ -10938,8 +11024,15 @@ index 00000000000..d1a66c89446
 +namespace nanoseam {
 +namespace debug {
 +
++enum class SetResult {
++    Ok,
++    Public,   // the published default password, which everybody knows; nothing changed
++    TooLong,  // longer than SSH takes; nothing changed
++    Failed,   // not set, for any other reason (the log says which)
++};
++
 +bool passwordSet();
-+bool setPassword(const std::string& text);
++SetResult setPassword(const std::string& text);
 +const char* helpText(const char* label);   // "USB Debugging" / "Wireless Debugging", or nullptr
 +void setPasswordSetForTest(bool on);       // the host's switch; a no-op elsewhere
 +
@@ -12620,6 +12713,73 @@ index 00000000000..946d0584c28
 +
 +}  // namespace overlaylayer
 +}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/PackIns.h b/frameworks/base/cmds/gammaos-nano/platform/seams/PackIns.h
+new file mode 100644
+index 00000000000..1802718791c
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/PackIns.h
+@@ -0,0 +1,61 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// PackIns: what is still to do for the image's pack-in games once the home is up (CU-PACKINS-KEPT-1,
++// CU-SCUMMVM-SKY-1).
++//
++// Each platform:
++//   Android (platform/firmware/PackIns.cpp): nothing. setup.sh unpacks the ROM pack at the first start, and
++//     the image holds ScummVM's list with Beneath a Steel Sky in it (mods/46-scummvm-game.sh).
++//   Linux (platform/linux/PackIns.cpp): the first start copies the pack-in games to a games drive it has just
++//     made (D60firstboot) and leaves a library it finds as it is. So here, for a kept library: each game this
++//     image brings and the drive never had is copied once, with its art. Then Beneath a Steel Sky goes into
++//     ScummVM's own list, once.
++//   The host (platform/host/PackIns.cpp): nothing, but for a scenario that asks for a game.
++#pragma once
++
++#include <functional>
++#include <string>
++#include <vector>
++
++namespace nanoseam {
++namespace packins {
++
++// A game to put in the lists: its details, for whatever the lists do not have yet.
++struct Row {
++    std::string rom;   // the file Nano lists it by
++    std::string title, synopsis, genre, players, releaseDate, developer, publisher;
++    std::string box, fan;   // its cover and screenshot, "" when the drive has none
++};
++
++struct Work {
++    bool rescan = false;     // a system has a game it had not when the library was scanned
++    std::vector<Row> rows;   // owed to the lists, until rowsListed()
++};
++
++// Whether bring() can ever have something to do: a constant, asked once.
++bool any();
++
++// Does it, for the ES-DE folder `storeDir`. Blocks for as long as copying takes (a hundred megabytes at
++// most), so it runs on a thread of its own, at low priority. `stop` is asked between two pieces of a file:
++// what is left is done by a later call, by the record kept beside the library.
++Work bring(const std::string& storeDir, const std::function<bool()>& stop);
++
++// The rows bring() gave are in the lists and on the disk: they are not given again. Writes a file.
++void rowsListed(const std::string& storeDir);
++
++}  // namespace packins
++}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/PadAxes.h b/frameworks/base/cmds/gammaos-nano/platform/seams/PadAxes.h
 new file mode 100644
 index 00000000000..241000cced0
@@ -13005,6 +13165,94 @@ index 00000000000..1ed163c67ea
 +inline const char* sharedInOwnTree() { return "/data/media"; }
 +
 +}  // namespace privateplaces
++}  // namespace nanoseam
+diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Programs.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Programs.h
+new file mode 100644
+index 00000000000..676aa0e06f7
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Programs.h
+@@ -0,0 +1,82 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// Programs: the emulators, cores and browser that are files on the games drive, which the player may remove and
++// get back (linux/docs/programs.md 7, CU-PROGRAMS; Settings > Programs is NanoMenuPrograms.cpp).
++//
++//   Linux (platform/linux/ProgramsMenu.cpp, over Programs.h): the system's list, what thimsy-session says of the
++//     drive, and its requests programs:remove and programs:get. Not listed on an image that has its programs in
++//     the system.
++//   Android and the host (platform/firmware/Programs.cpp, platform/host/Programs.cpp): never listed. An app is
++//     installed or not, and the package manager has it. The host's can be scripted (its own comment).
++//
++// Every text comes back in the player's language. Unless a comment says otherwise a function may be called from
++// any thread, takes no longer than a lock, and reads no file after the first call.
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace nanoseam {
++namespace programs {
++
++// Whether this system has programs on the games drive: the Settings row is shown, and the rest means something.
++bool listed();
++// Raised when anything view() or takeResult() says may have changed: one atomic read, for a frame.
++unsigned changes();
++// Raised when what counts as installed changed: the lists made from it are to be made again. The same.
++unsigned installs();
++
++enum class Drive { Unknown, Preparing, NoDrive, None, Ready };   // None: it has not one of the programs
++enum class State { Unknown, Installed, Missing, Partly, Other, Damaged };   // Unknown: the drive is not ready
++struct Row {
++    std::string group, name, version;   // group: what remove() and get() take
++    long long bytes = 0;                // on the drive when installed
++    State state = State::Unknown;
++};
++struct View {
++    Drive drive = Drive::Unknown;
++    std::vector<Row> rows;   // one per group, by name
++    int copying = -1;        // the percent while programs are being copied, else -1
++    std::string group;       // what is being copied, when this process asked for it ("*": all)
++};
++View view();
++
++// Why this core (any name Nano gives it) or, with no core, this app cannot start now: the sentence to show, ""
++// when it can or when that is not known. Asked before Nano gives up its screen.
++std::string refusal(const std::string& coreSo, const std::string& package);
++// The sentence for "program:<why>:<id>", the argument of the launch_failed notice and a refused start's reason;
++// "" for any other text.
++std::string troubleText(const std::string& trouble);
++// Why nothing can be removed or got back now (the drive is not ready), or "".
++std::string driveProblem(const std::string& name);
++
++// The next two wait for the session, 20 s or twice that: a worker thread. "" when done, else the sentence to show.
++std::string remove(const std::string& group);
++// Looks for the update file, as System Update does, and has its programs copied: "" once that runs. How it went
++// comes with takeResult.
++std::string get(const std::string& group);
++// The copying has ended since the last call: true once, with its group ("" when another process asked) and, when
++// it failed, the sentence to show. An atomic read while there is nothing.
++bool takeResult(std::string* group, std::string* error);
++
++// The drive has no programs and this start has not said so yet: the notice, else "". Reads a file while the
++// drive has none.
++std::string emptyNotice();
++void emptyNoticeShown();   // not again until the system is started again
++
++}  // namespace programs
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/README.md b/frameworks/base/cmds/gammaos-nano/platform/seams/README.md
 new file mode 100644
@@ -13631,10 +13879,10 @@ index 00000000000..0904f119286
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
 new file mode 100644
-index 00000000000..f07ecd435cd
+index 00000000000..9391acdcbe6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
-@@ -0,0 +1,174 @@
+@@ -0,0 +1,191 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13666,6 +13914,10 @@ index 00000000000..f07ecd435cd
 +//   The host (platform/host/StorePaths.cpp): Linux's alias rules over the host's scripted drives; no
 +//     default store (a scenario sets persist.gammaos.nano.esde.dir in its config).
 +//
++// Downloaded theme sets, too (CU-ONE-COPY-8 and -14): Linux's small data partition has no room for them,
++// so they go to the store, which can still be on its way when the home first shows. Android and the host
++// keep them on /data.
++//
 +// All three are safe on any thread. hasDefaultStore() is a constant. defaultStoreDir() may make a
 +// folder. The others return at once for a path on the file's own card or on no card; for a path
 +// under another id they stat the card's root, card.json and es_settings.xml on each lookup, and read
@@ -13694,6 +13946,19 @@ index 00000000000..f07ecd435cd
 +// Android: always "". Linux: <boot card's games drive>/ES-DE once that drive is mounted and Nano can
 +// write to it; never a second card (G17), never the data partition.
 +std::string defaultStoreDir();
++
++// Whether a downloaded theme set is installed into the ES-DE folder's own themes (`storeThemes`; "" when
++// that folder cannot be used now), not on /data. Android and the host: false. Linux: when /data is small and
++// that folder is on a drive (StorePathsCard.h's setsGoToDrive). Asks the file system for /data's size: when
++// a set or the list is fetched, on that worker.
++bool themesOnStore(const std::string& storeThemes);
++
++// Whether the store's drive is still on its way while the platform's own boot picture is on the screen,
++// so that waiting a moment for a file on it shows nothing new. Android (its boot screen is Nano's own,
++// NanoBootScreen.cpp) and the host: false. Linux: until the menu's first frame, while the drive
++// persist.gammaos.nano.esde.dir names is not in and the drives have not settled. Asked by the first theme
++// load alone, and only for a chosen set that is not found.
++bool storeOnItsWay();
 +
 +// G2. Every other volume id the card mounted at `cardRoot` (/storage/<id>) has been seen under, as
 +// written in its files: emulator_config/card.json's aliases, else the
@@ -14029,10 +14294,10 @@ index 00000000000..66d1995e8fe
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
 new file mode 100644
-index 00000000000..26e40119d98
+index 00000000000..5e16746364e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/Updater.h
-@@ -0,0 +1,113 @@
+@@ -0,0 +1,116 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14064,11 +14329,11 @@ index 00000000000..26e40119d98
 +//   Linux (platform/linux/Updater.cpp): *.update.tar on the data partition's emulated/0 (and its
 +//     Download) and at the top of every drive under /storage; "prepare" reads the file's manifest
 +//     only and writes the confirm's manifest.json into /run/thimsy/update (thimsy-update checks
-+//     every image as it writes it, so nothing is copied); staging writes sys.gammaos.ota.package and
++//     every image as it writes it, so Nano copies nothing); staging writes sys.gammaos.ota.package and
 +//     the same sys.gammaos.ota.prestage=1, which Linux's control keys turn into thimsy-session's
 +//     "update" request (controlkeys.d/ota.inc); progress and refusals come from
 +//     sys.thimsy.update.state and .progress; once ready Nano restarts the device through its own
-+//     power-off path, and boot.cmd tries the new system. No wakelock: the session dozes instead of
++//     power-off path, and the start system installs it on the way (CU-ONE-COPY). No wakelock: the session dozes instead of
 +//     sleeping while it writes.
 +//   The host (platform/host/Updater.cpp): a fake with no update files that stages at once.
 +//
@@ -14117,12 +14382,14 @@ index 00000000000..26e40119d98
 +const char* updateDownloadedPackage();
 +
 +// Starts installing the prepared package (render thread; does not block). theme is "ps3", "dsi" or
-+// "" (Android's flasher draws in it).
-+void updateStage(const char* theme, const char* package);
++// "" (Android's flasher draws in it). withoutWayBack: updateStageState asked, and the answer was yes.
++void updateStage(const char* theme, const char* package, bool withoutWayBack = false);
 +
-+enum class UpdateStageState { Running, Ready, Failed };
++// Ask: nothing was changed yet, and going on needs a yes (Linux: no room for a copy of the old system).
++enum class UpdateStageState { Running, Ready, Failed, Ask };
 +// How the install goes (render thread, every frame of the "Preparing" screen; reads two or three keys).
-+// Running: percent is 0 to 100. Failed: error is the sentence to show.
++// Running: percent is 0 to 100. Failed: error is the sentence to show. Ask: error is
++// the question; a yes calls updateStage again.
 +UpdateStageState updateStageState(int* percent, std::string* error);
 +
 +// The install is ready: true when Nano must release the panel and exit now (Android: the flasher
@@ -14135,11 +14402,12 @@ index 00000000000..26e40119d98
 +
 +// What came of an update after the restart into it, until its notice is shown (render thread,
 +// polled every few seconds; reads a key and a file). Linux: sys.thimsy.update.result, which
-+// thimsy-session writes at Nano's first frame (installed:<version>, or rolled-back:<version> when
-+// the new system did not start and the card went back to the old one); version is "" when the key
-+// names none. Android and the host: None, as before (the flasher's own screens say how it went).
++// thimsy-session writes at Nano's first frame (installed:<version>; rolled-back:<version> when
++// the new system did not start and the old one was put back; not-installed:<version> when the start
++// system found the update's files changed and left the system as it was, and with no version when the
++// start system never got to work); version is "" when the key names none. Android and the host: None, as before (the flasher's own screens say how it went).
 +// W40-D15d, CU-W40-D15-4.
-+enum class UpdateResult { None, Installed, RolledBack };
++enum class UpdateResult { None, Installed, RolledBack, NotInstalled };
 +UpdateResult updateResult(std::string* version);
 +// Its notice was shown: updateResult says None for the rest of this boot (Nano restarts after
 +// every game, so it is shown once, not at each return).
