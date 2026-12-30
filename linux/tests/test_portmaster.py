@@ -32,6 +32,8 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
     user's; start works without a seed, and PortMaster starts even when seed.py fails;
   * the release's own code reads that seed with every list full and without asking the network
     (with THIMSY_PORTMASTER_ZIP naming the release's zip; skipped without it);
+  * the image's PortMaster has its Python code unpacked and compiled in the read-only system, with links to it
+    in the control folder; an older folder's code goes, and PortMaster's own update still works;
   * the game that comes with it is installed once, whole, only where there is room, and never
     over the user's own or after the user removed it (CU-PM-READY-3);
   * a copy has the execute bits before anything of it runs, start ends with 1 when PortMaster
@@ -41,14 +43,17 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -533,17 +538,25 @@ class PortMasterScripts(unittest.TestCase):
 
     def test_a_slow_server_does_not_end_portmaster(self) -> None:
         """CU-ARCD-APPS-PM-6: the build changes the one line, and refuses a text it does not know. The same for
-        CU-PM-READY-5's, by which Options > Update Ports loads Featured Ports whatever the date."""
-        member, other = "pylibs/harbourmaster/util.py", "pylibs/harbourmaster/harbour.py"
-        late = "        if TIME_SINCE_CHECK < self.INFO_CHECK_INTERVAL%s:\n            return\n"
+        CU-PM-READY-5's, by which Options > Update Ports loads Featured Ports whatever the date, for the update that
+        must not write through links (CU-W40-D10-10) and for the log's line for each missing picture (CU-W40-D10-8)."""
+        member, other, third = ("pylibs/harbourmaster/%s.py" % n for n in ("util", "harbour", "source"))
+        late = ("        if TIME_SINCE_CHECK < self.INFO_CHECK_INTERVAL%s:\n            return\n"
+                "%s                    zf.extract(file_info, path=self.tools_dir)%s\n")
+        unlink = "                    dest_file.is_symlink() and dest_file.unlink()\n"
         util = "    except requests.exceptions.%s as err:\n        return None\n"
+        loop = ("        for port_name in (all_ports - seen_ports):\n"
+                "            logger.warning(f\"Port image {port_name}: missing.\")\n")
+        one = ("        if all_ports - seen_ports:\n"
+               "            logger.warning(f\"Port images: {len(all_ports - seen_ports)} missing.\")\n")
         pylibs = self.root / "pylibs.zip"
 
-        def make(text: str, info: str = late % "") -> None:
+        def make(text: str, info: str = late % ("", "", ""), source: str = loop + "\n" + loop) -> None:
             with zipfile.ZipFile(pylibs, "w") as z:
                 z.writestr("pylibs/a.txt", "kept", zipfile.ZIP_DEFLATED)
                 z.writestr(member, text)
                 z.writestr(other, info)
+                z.writestr(third, source)
 
         def run() -> int:
             return subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(pylibs)],
@@ -553,12 +566,15 @@ class PortMasterScripts(unittest.TestCase):
         for _ in range(2):   # an install that runs again changes nothing more
             self.assertEqual(run(), 0)
             with zipfile.ZipFile(pylibs) as z:
-                self.assertEqual(z.namelist(), ["pylibs/a.txt", member, other])
+                self.assertEqual(z.namelist(), ["pylibs/a.txt", member, other, third])
                 self.assertEqual(z.read(member).decode(), util % "RequestException")
-                self.assertEqual(z.read(other).decode(), late % " and not force_load")
+                self.assertEqual(z.read(other).decode(),
+                                 late % (" and not force_load", unlink, "  # not through Thimsy's links"))
+                self.assertEqual(z.read(third).decode(), one + "\n" + one)
                 self.assertEqual(z.read("pylibs/a.txt"), b"kept")
                 self.assertEqual(z.getinfo("pylibs/a.txt").compress_type, zipfile.ZIP_DEFLATED)
-        for texts in ((util % "SomethingElse",), (util % "ConnectionError", "        return\n")):
+        for texts in ((util % "SomethingElse",), (util % "ConnectionError", "        return\n"),
+                      (util % "ConnectionError", late % ("", "", ""), loop)):
             make(*texts)
             self.assertEqual(run(), 1)
         self.assertFalse(Path(str(pylibs) + ".new").exists())
@@ -567,6 +583,70 @@ class PortMasterScripts(unittest.TestCase):
         # A device with the release's own copy gets the changed one: the pin differs.
         self.assertIn('echo "$(THIMSY_PORTMASTER_VERSION)$(THIMSY_PORTMASTER_CHANGES)" >', mk)
         self.assertRegex(mk, r"(?m)^THIMSY_PORTMASTER_CHANGES = -thimsy\d+$")
+
+    def link_code(self, version: str) -> None:
+        """The image's release as unpack-code.py leaves it: links to code/ beside it."""
+        for folder, name in (("pylibs", "harbourmaster"), ("pylibs", "__pycache__"), ("exlibs", "requests")):
+            (self.share / "code" / folder / name).mkdir(parents=True, exist_ok=True)
+            (self.share / "code" / folder / name / "v.py").write_text(version)
+            (self.share / "PortMaster" / folder).mkdir(exist_ok=True)
+            link = self.share / "PortMaster" / folder / name
+            if not link.is_symlink():
+                os.symlink(str(self.share / "code" / folder / name), str(link))
+
+    def test_an_older_folders_python_code_goes(self) -> None:
+        """CU-W40-D10-9: a folder an older image made, or one PortMaster updated itself: unpacked code, files the new
+        release has no more, maybe a pylibs.zip not unpacked yet. None of it stays beside the image's."""
+        self.link_code("image")
+        old = self.control
+        for f in ("pylibs/harbourmaster/v.py", "pylibs/harbourmaster/gone.py", "pylibs/__pycache__/x.pyc",
+                  "exlibs/gone/v.py", "pylibs.zip", "pylibs.zip.md5", "libs/a-port.squashfs", "themes/mine/theme.json"):
+            (old / f).parent.mkdir(parents=True, exist_ok=True)
+            (old / f).write_text("old")
+        (old / ".thimsy-pin").write_text("2026.06.23-0015-thimsy2\n")
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(sorted(os.listdir(old / "pylibs")), ["__pycache__", "harbourmaster"])
+        self.assertEqual(os.listdir(old / "exlibs"), ["requests"])
+        self.assertTrue((old / "pylibs" / "harbourmaster").is_symlink())
+        self.assertFalse((old / "pylibs").is_symlink())     # shutil.rmtree refuses one
+        self.assertEqual((old / "pylibs" / "harbourmaster" / "v.py").read_text(), "image")
+        self.assertFalse((old / "pylibs.zip").exists() or (old / "pylibs.zip.md5").exists())
+        self.assertEqual((old / "libs" / "a-port.squashfs").read_text(), "old")
+        self.assertEqual((old / "themes" / "mine" / "theme.json").read_text(), "old")
+        # The next image's copy takes the links away, not what they lead to.
+        self.release("2026.12.01-0001", control="echo control 2\n")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual((self.share / "code" / "pylibs" / "harbourmaster" / "v.py").read_text(), "image")
+
+    def test_the_code_of_portmasters_own_update_stays(self) -> None:
+        self.link_code("image")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        # As pugwash does it with the pylibs.zip an update brought.
+        for folder in ("pylibs", "exlibs"):
+            shutil.rmtree(self.control / folder)
+        (self.control / "pylibs" / "harbourmaster").mkdir(parents=True)
+        (self.control / "pylibs" / "harbourmaster" / "v.py").write_text("newer")
+        self.assertEqual((self.share / "code" / "pylibs" / "harbourmaster" / "v.py").read_text(), "image")
+        # Also when something else is mended: the image's code is not put beside it.
+        (self.control / "PortMaster.sh").unlink()
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(os.listdir(self.control / "pylibs"), ["harbourmaster"])
+        self.assertEqual((self.control / "pylibs" / "harbourmaster" / "v.py").read_text(), "newer")
+
+    def test_an_older_image_gets_its_own_code_back(self) -> None:
+        # A system put back to the one before: its release has a pylibs.zip and no links.
+        self.link_code("image")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        shutil.rmtree(self.share / "code")
+        for folder in ("pylibs", "exlibs"):
+            shutil.rmtree(self.share / "PortMaster" / folder)
+        (self.share / "PortMaster" / "pylibs.zip").write_text("zip")
+        self.release("2026.06.23-0015-thimsy2", control="echo control 1\n")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual((self.control / "pylibs.zip").read_text(), "zip")
+        self.assertFalse((self.control / "pylibs").exists() or (self.control / "exlibs").exists())
 
     def test_no_portmaster_in_the_image(self) -> None:
         (self.share / "PortMaster" / ".thimsy-pin").unlink()
@@ -596,6 +676,15 @@ class PortMasterScripts(unittest.TestCase):
                                                           self.ports / "PortMaster"))
         self.assertTrue(lines[1].startswith("pwd="), r.stdout)
         self.assertIn("could not all be prepared", r.stderr)
+
+    def test_portmaster_waits_for_its_lists(self) -> None:
+        # Slower than the merge of the game list beside it: PortMaster still finds them.
+        (self.share / "seed" / "config").mkdir(parents=True)
+        (self.share / "seed.py").write_text("import sys, time\ntime.sleep(2)\n"
+                                            "open(sys.argv[3] + '/seeded', 'w').close()\n")
+        (self.share / "PortMaster" / "PortMaster.sh").write_text("[ -e seeded ] && echo seeded\n")
+        r = self.run_script("start")
+        self.assertEqual((r.returncode, r.stdout, r.stderr.count("could not")), (0, "seeded\n", 0), r.stderr)
 
     def test_the_copy_can_run_before_portmaster_ever_did(self) -> None:
         # The zip has the LÖVE runtime 0644; PortMaster.sh's splash runs before its own chmod.
@@ -1207,6 +1296,107 @@ class SeedPackage(unittest.TestCase):
                     load("make-seed").make_game(z, PKG / "mrrescue.gptk", Path(tmp) / "out")
 
 
+@unittest.skipUnless(os.name == "posix" and shutil.which("xzcat"), "needs links and xzcat")
+class UnpackCode(unittest.TestCase):
+    """unpack-code.py: the Python code goes to the read-only system, compiled (CU-W40-D10-9)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.tool = load("unpack-code")
+        self.pm = self.root / "PortMaster"
+        self.code = self.root / "code"
+        self.make()
+
+    def make(self, extra: str = "", fonts: tuple = ("NotoSansJP-Regular.ttf", "NotoSansTC-Regular.ttf")) -> None:
+        shutil.rmtree(self.pm, ignore_errors=True)
+        shutil.rmtree(self.code, ignore_errors=True)
+        (self.pm / "resources").mkdir(parents=True)
+        (self.pm / "resources" / "do_init").touch()
+        for name, lines in self.tool.KNOWN.items():
+            (self.pm / name).write_text("".join(lines))
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:xz") as tar:
+            for font in fonts:
+                info = tarfile.TarInfo(font)
+                info.size, info.mode = 4, 0o600
+                tar.addfile(info, io.BytesIO(b"font"))
+        with zipfile.ZipFile(self.pm / "pylibs.zip", "w") as z:
+            z.writestr("pylibs/pug.py", "import mod.part\nX = 1\n")
+            z.writestr("exlibs/mod/__init__.py", "")
+            z.writestr("exlibs/mod/part.py", "Y = 2\n")
+            z.writestr("pylibs/resources/DejaVuSans.ttf", "font")
+            z.writestr(self.tool.FONTS, packed.getvalue())
+            for tests in self.tool.LEAVE_OUT:
+                z.writestr(tests + "/a_test.py", "")
+            if extra:
+                z.writestr(extra, "def (")
+
+    def unpack(self) -> None:
+        self.tool.main(self.pm, self.code, str(self.code))
+
+    def test_the_release_gets_links_and_nothing_to_unpack(self) -> None:
+        self.unpack()
+        self.assertFalse((self.pm / "pylibs.zip").exists())
+        self.assertEqual(sorted(os.listdir(self.pm / "pylibs")), ["__pycache__", "pug.py", "resources"])
+        for folder in ("pylibs", "exlibs"):
+            self.assertFalse((self.pm / folder).is_symlink())
+            for entry in (self.pm / folder).iterdir():
+                self.assertEqual(os.readlink(entry), "%s/%s/%s" % (self.code, folder, entry.name))
+        fonts = ["DejaVuSans.ttf", "NotoSansJP-Regular.ttf", "NotoSansTC-Regular.ttf"]
+        self.assertEqual(sorted(os.listdir(self.code / "pylibs/resources")), fonts)
+        self.assertEqual(sorted(os.listdir(self.pm / "resources")), fonts)   # no do_init: nothing to copy
+        self.assertEqual((self.pm / "resources" / fonts[2]).read_text(), "font")
+        self.assertFalse(any((self.code / t).exists() for t in self.tool.LEAVE_OUT))
+        self.assertEqual({p.stat().st_mode & 0o777 for p in self.code.rglob("*") if p.is_file()}, {0o644})
+
+    def test_python_uses_the_compiled_code_whatever_the_times(self) -> None:
+        self.unpack()
+        compiled = sorted(self.code.rglob("*.pyc"))
+        self.assertEqual(len(compiled), 3)
+        for p in compiled:
+            self.assertEqual(p.read_bytes()[4:8], b"\1\0\0\0", p)      # by hash, never compared (PEP 552)
+        before = {p: p.read_bytes() for p in compiled}
+        for p in self.code.rglob("*.py"):
+            os.utime(p, (0, 0))
+        script = ("import sys; sys.path[:0] = [%r, %r]; import pug, mod.part; print(pug.__cached__, pug.X.__add__(1))"
+                  % (str(self.pm / "exlibs"), str(self.pm / "pylibs")))
+        r = subprocess.run([sys.executable, "-v", "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for name in ("pug", "mod/__pycache__/part"):
+            self.assertRegex(r.stderr, r"code object from '?\S*%s\S*\.pyc" % name)
+        self.assertNotIn("wrote '%s" % self.root, r.stderr)
+        self.assertEqual({p: p.read_bytes() for p in self.code.rglob("*.pyc")}, before)
+
+    def test_portmasters_own_way_to_replace_the_code_takes_only_the_links(self) -> None:
+        self.unpack()
+        for folder in ("pylibs", "exlibs"):
+            shutil.rmtree(self.pm / folder)
+        self.assertTrue((self.code / "pylibs/pug.py").is_file())
+        self.assertTrue((self.code / "exlibs/mod/part.py").is_file())
+
+    def test_a_release_laid_out_otherwise_stops_the_build(self) -> None:
+        for more in ({"extra": "newlibs/a.py"}, {"extra": "pylibs/../a.py"}, {"extra": "pylibs/broken.py"},
+                     {"fonts": ("NotoSansJP-Regular.ttf",)}, {"fonts": ("sub/NotoSansTC-Regular.ttf",)}):
+            with self.subTest(more):
+                self.make(**more)
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                    self.unpack()
+        self.make()
+        (self.pm / "pugwash").write_text("something else\n")
+        with self.assertRaises(SystemExit):
+            self.unpack()
+
+    def test_the_package_unpacks_the_changed_code_for_the_right_place(self) -> None:
+        mk = (PKG / "thimsy-portmaster.mk").read_text(encoding="utf-8")
+        install = mk[mk.index("define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS"):]
+        self.assertLess(install.index("/read-timeout.py"), install.index("/unpack-code.py"))
+        self.assertIn("\t\t/usr/share/thimsy/portmaster/code \"$(XZCAT)\"\n", install)
+        # What an earlier build installed goes: unpacking over it would keep old files.
+        self.assertRegex(install, r"rm -rf [^\n]*/thimsy/portmaster/code\n")
+
+
 RELEASE_ZIP = os.environ.get("THIMSY_PORTMASTER_ZIP", "")
 
 
@@ -1280,6 +1470,76 @@ print(json.dumps({"calls": before, "asked": calls, "lists": {k: len(s.ports) for
             self.assertEqual(got["lists"], {"pm": 2, "pmmv": 1})
             self.assertEqual(got["runtimes"], 1)
             self.assertEqual(got["status"]["mrrescue.zip"]["status"], "Installed")
+
+
+@unittest.skipUnless(RELEASE_ZIP and os.name == "posix", "THIMSY_PORTMASTER_ZIP (the pinned release's PortMaster.zip) is not set")
+class CodeOfTheRelease(unittest.TestCase):
+    """unpack-code.py and read-timeout.py with the pinned release: its own start, and its own update."""
+    UPDATE = """
+import sys, types
+from pathlib import Path
+control, new = map(Path, sys.argv[1:3])
+offline = types.ModuleType("requests")
+offline.exceptions = types.SimpleNamespace(RequestException=OSError, ConnectionError=OSError)
+sys.modules["requests"] = offline
+sys.path[:0] = [str(control / "exlibs"), str(control / "pylibs")]
+import harbourmaster
+hm = harbourmaster.HarbourMaster({"quiet": True, "offline": True}, tools_dir=control.parent, ports_dir=control.parent,
+                                 scripts_dir=control.parent, temp_dir=control.parent)
+hm.sources = {}
+sys.exit(hm._install_portmaster(new))
+"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        with zipfile.ZipFile(RELEASE_ZIP) as z:
+            z.extractall(self.root / "image")
+        self.image = self.root / "image" / "PortMaster"
+        self.code = self.root / "image" / "code"
+        subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(self.image / "pylibs.zip")], check=True)
+        subprocess.run([sys.executable, "-B", "-I", str(PKG / "unpack-code.py"), str(self.image), str(self.code),
+                        str(self.code)], check=True, timeout=120)
+        self.control = self.root / "ports" / "PortMaster"
+        shutil.copytree(self.image, self.control, symlinks=True)
+
+    def head(self) -> subprocess.CompletedProcess:
+        """pugwash up to where it has its modules' folders."""
+        text = (self.control / "pugwash").read_text(encoding="utf-8")
+        (self.control / "head").write_text(text[:text.index("## Now load the stuff we include")])
+        return subprocess.run([sys.executable, str(self.control / "head")], capture_output=True, text=True, timeout=60)
+
+    def files(self) -> dict:
+        return {p: p.stat().st_mtime_ns for p in self.code.rglob("*")}
+
+    def test_the_first_start_unpacks_nothing(self) -> None:
+        r = self.head()
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        self.assertTrue((self.control / "pylibs" / "harbourmaster").is_symlink())
+
+    def test_portmasters_own_update_replaces_the_code_and_the_tools(self) -> None:
+        tool = self.root / "gptokeyb"
+        tool.write_text("the image's")
+        os.chmod(tool, 0o444)
+        (self.control / "gptokeyb").unlink()
+        os.symlink(str(tool), str(self.control / "gptokeyb"))
+        before = self.files()
+        env = dict(os.environ, HOME=str(self.root), HM_TOOLS_DIR=str(self.root / "ports"),
+                   HM_PORTS_DIR=str(self.root / "ports"), HM_SCRIPTS_DIR=str(self.root / "ports"))
+        r = subprocess.run([sys.executable, "-W", "ignore", "-c", self.UPDATE, str(self.control), RELEASE_ZIP], env=env,
+                           cwd=str(self.root), capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        self.assertEqual(tool.read_text(), "the image's")       # not written through the link
+        self.assertFalse((self.control / "gptokeyb").is_symlink())
+        self.assertTrue((self.control / "pylibs.zip").is_file())
+        r = self.head()                                         # .pugwash-reboot: it starts again at once
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("extracting new pylibs", r.stdout)
+        self.assertFalse((self.control / "pylibs.zip").exists())
+        self.assertFalse(any(p.is_symlink() for f in ("pylibs", "exlibs") for p in (self.control / f).rglob("*")))
+        self.assertTrue((self.control / "pylibs/resources/NotoSansTC-Regular.ttf").is_file())
+        self.assertEqual(self.files(), before)                  # the image's is as it was
 
 
 class PortsImage(unittest.TestCase):

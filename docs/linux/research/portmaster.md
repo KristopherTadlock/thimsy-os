@@ -135,6 +135,7 @@ pm_finish          # kills gptokeyb, closes messages; runtime ports also $ESUDO 
 ### 2.5 Python, SDL and libraries
 
 - **Python.** `pugwash` is `#!/usr/bin/env python3` and makes no version check. On first start it unpacks `pylibs.zip` into `pylibs/` and `exlibs/` and puts them first on `sys.path` [S25]. The developer guide asks for Python 3.9 or newer [S27].
+  *In Thimsy's image since CU-W40-D10-9 there is no `pylibs.zip`: the code is unpacked and compiled at build time.*
 - **Bundled Python libraries.** `PortMaster/licenses/` lists requests, urllib3, certifi, idna, loguru, ansimarkup, colorama, fastjsonschema, pypng, qrcode and typing_extensions [S26]. The system needs only an interpreter with the standard library: `ctypes`, `ssl`, `zlib`, and `lzma` for the `.tar.xz` fonts *(guess from the imports and the files)*.
 - **SDL.** The GUI uses PySDL2 (`import sdl2`, `sdl2.ext`) and also touches `sdl2.sdlttf`, `sdl2.sdlimage` and `sdl2.sdlmixer` [S28]. `pm_launch.txt` sets `PYSDL2_DLL_PATH=/usr/lib` [S18], so the system needs libSDL2, SDL2_ttf, SDL2_image and probably SDL2_mixer in `/usr/lib` *(mixer: guess)*.
 - **System libraries.** PortMaster's aim is not to change the OS's libraries: ports bundle what they need [S11]. They still expect glibc (`CFW_GLIBC`, `min_glibc`) [S4][S23], a system SDL2, and GLES/EGL/GBM/DRM, with gl4es for desktop GL (`libgl_default.txt` sets `LIBGL_ES=2`, `LIBGL_GL=21`, `LIBGL_FB=4` (GBM)) [S19].

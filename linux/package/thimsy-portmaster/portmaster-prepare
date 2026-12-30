@@ -126,6 +126,9 @@ prepare() {
 		# succeed: a reader that failed may leave a writer that saw no error.
 		rm -f "$PM_CONTROL/gptokeyb" "$PM_CONTROL/gptokeyb2" \
 			"$PM_CONTROL/libinterpose.aarch64.so" "$PM_CONTROL/7zzs.aarch64"
+		# PortMaster's Python code too: links to the image's (unpack-code.py), or files where it
+		# unpacked or updated itself, and never some of each. tar puts no link over a folder.
+		rm -rf "$PM_CONTROL/pylibs" "$PM_CONTROL/exlibs" "$PM_CONTROL/pylibs.zip" "$PM_CONTROL/pylibs.zip.md5"
 		(cd "$src" && tar cf - .) | (cd "$PM_CONTROL" && tar xf -)
 		case "${PIPESTATUS[*]}" in
 		"0 0") ;;
