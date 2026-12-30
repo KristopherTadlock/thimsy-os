@@ -2665,9 +2665,9 @@ a=none
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/loop0 /storage/ports ext4 rw 0 0\n")
         self.w.write("run/thimsy/props/sys.thimsy.ports.image", "AAAA-BBBB")
 
-    def start(self, wait: str = "0", **env: str) -> None:
+    def start(self, wait: str = "0", before: str = "", **env: str) -> None:
         """start, and its work in the background to the end (it keeps no pipe of start's)."""
-        text = '. "$1" start; wait'
+        text = before + '. "$1" start; wait'
         assert SH is not None
         subprocess.run(SH + ["-c", text, "sh", posix(self.w.root / self.D61)],
                        env=self.w._env(dict({"THIMSY_PORTS_WAIT_S": wait, "THIMSY_PORTS_ASK_S": "0"}, **env)), check=True, timeout=60)
@@ -2701,6 +2701,36 @@ exec "$@"
         self.assertEqual(self.calls(), [])
         self.look("ready")
         self.start()
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_no_games_drive_does_not_hold_the_wizard(self) -> None:
+        """CU-PM-READY-14: "nodrive" is waited for a few seconds in setup, the whole time without the wizard
+        or while a card is checked (it may be the games drive, or have the ports' image)."""
+        self.with_list()
+        self.look("nodrive")
+        # In sleep's place: counts, and does what sleep.sh says.
+        sleep = 'sleep() { echo >> "$R/slept"; [ ! -f "$R/sleep.sh" ] || . "$R/sleep.sh"; }\n'
+        slept = self.w.root / "slept"
+
+        def waited(setup: str) -> int:
+            self.w.write("run/thimsy/props/sys.gammaos.nano.setup_active", setup)
+            self.start(wait="12", before=sleep)
+            self.assertTrue((self.w.root / self.DONE).is_file())
+            n = len(slept.read_text(encoding="utf-8").splitlines())
+            for p in (slept, self.w.root / self.DONE):
+                p.unlink()
+            return n
+
+        self.assertEqual(waited("1"), 5)
+        self.assertEqual(waited("0"), 12)
+        self.drives("checking")
+        self.assertEqual(waited("1"), 12)
+        self.drives("mounted")
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.w.root / self.STEPS).exists())
+        # A drive that comes within them is used.
+        self.w.write("sleep.sh", 'printf \'{"state":"ready","programs":{"portmaster":"ok"}}\' > "$R/run/thimsy/programs.json"\n')
+        self.assertEqual(waited("1"), 1)
         self.assertEqual(len(self.calls()), 1)
 
     def test_from_a_program_on_the_games_drive(self) -> None:

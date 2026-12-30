@@ -66,10 +66,11 @@ nanoseam::setupinstall::Result SetupInstall::result() const {
     if (!m.folder || (m.sessionDone && m.portsDone)) return Result::Done;
     // rcD started more than kDeferredGiveUpSec ago (killed, or hung in a script), or never began,
     // or ended without the session saying so, or D61ports has not ended, within kDeferredGiveUpSec of
-    // start(): the wizard says so and lets the user go on rather than waiting for the boot.
+    // start(): the wizard says so and lets the user go on rather than waiting for the boot. It stays so
+    // until the end: rcD's own end, with D61ports still at work, does not take the way on back.
     const bool stale = !m.sessionDone && firstScanDoneIn(m);
     const bool late = (m.sessionDone || m.startedAt < 0) && m.now - startedAt_.load() > kDeferredGiveUpSec;
-    if (!stale && !late) return Result::Running;
+    if (!stale && !late && !gaveUp_.load()) return Result::Running;
     if (!gaveUp_.exchange(true)) {
         if (m.sessionDone) {
             ALOGW("setup: PortMaster is not ready %.0f s after the installing step started; the user "

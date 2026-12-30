@@ -72,7 +72,7 @@ class SetupInstall {
     SetupInstallOptions opt_;
     std::atomic<bool> started_{false};
     std::atomic<double> startedAt_{0};    // uptime() at start()
-    mutable std::atomic<bool> gaveUp_{false};   // logged once
+    mutable std::atomic<bool> gaveUp_{false};   // since start(); logged once
 };
 
 }  // namespace nanolinux

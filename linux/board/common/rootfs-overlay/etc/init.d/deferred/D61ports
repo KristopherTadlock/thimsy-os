@@ -73,8 +73,10 @@ image_there() {
 # drives_known: whether the session has the boot's drives (session.md,
 # volumes.json) and is done checking them, and with a list has looked for the
 # programs on them (docs/programs.md 4.3): a new card's drive comes a moment
-# after D60firstboot, and is "preparing" or nowhere until then.
+# after D60firstboot, and is "preparing" or nowhere until then. NO_DRIVE=1 when
+# that look found no games drive.
 drives_known() {
+	NO_DRIVE=
 	[ "$("$READFILE" --max 16 "$R/run/thimsy/props/sys.thimsy.boot.deferred_done" 2>/dev/null)" = 1 ] || return 1
 	case $("$READFILE" --max 1048576 "$R/run/thimsy/volumes.json" 2>/dev/null) in
 	*'"checking"'*) return 1 ;;
@@ -82,16 +84,25 @@ drives_known() {
 	[ -f "$PROGRAMS" ] || return 0
 	case $("$READFILE" --max 1048576 "$R/run/thimsy/programs.json" 2>/dev/null) in
 	*'"ready"'* | *'"none"'*) return 0 ;;
+	*'"nodrive"'*) NO_DRIVE=1 ;;
 	esac
 	return 1
 }
 
 # settled: the ports' folder is the one that will be used. At most
-# THIMSY_PORTS_WAIT_S seconds for the drives, and as long for an image.
+# THIMSY_PORTS_WAIT_S seconds for the drives, and as long for an image; for a
+# games drive that is not there at most 5 while the wizard's page would wait too.
 settled() {
 	_i=0
+	_none=0
 	until drives_known; do
 		[ "$_i" -lt "$THIMSY_PORTS_WAIT_S" ] || return 1
+		if [ -n "$NO_DRIVE" ] && in_setup; then
+			[ "$_none" -lt 5 ] || return 1
+			_none=$((_none + 1))
+		else
+			_none=0
+		fi
 		sleep 1
 		_i=$((_i + 1))
 	done

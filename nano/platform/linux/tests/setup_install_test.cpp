@@ -158,9 +158,16 @@ TEST(LinuxSetupInstall, GivesUpOnAStuckDeferredRun) {
     EXPECT_EQ(rig.install->result(), Result::Running);
     rig.now = 12.5 + nanolinux::kDeferredGiveUpSec + 0.5;   // killed, or hung in a script
     EXPECT_EQ(rig.install->result(), Result::GaveUp);
-    rig.sessionDone = true;               // it ended after all, while the user waited
-    writeFile(dir / "ports-done", "320.00\n");
+    rig.now = 330;
+    writeFile(dir / "deferred-done", "330.00\n");   // it ended after all, while the user waited
+    EXPECT_EQ(rig.install->result(), Result::GaveUp);
+    rig.sessionDone = true;               // PortMaster is still being prepared: the user may go on all the same
+    EXPECT_EQ(rig.install->result(), Result::GaveUp);
+    writeFile(dir / "ports-done", "340.00\n");
     EXPECT_EQ(rig.install->result(), Result::Done);
+    ASSERT_EQ(remove((dir / "ports-done").c_str()), 0);
+    rig.install->start();                 // another installing step waits anew
+    EXPECT_EQ(rig.install->result(), Result::Running);
 }
 
 TEST(LinuxSetupInstall, GivesUpWhenTheDeferredRunNeverBegins) {
