@@ -114,6 +114,7 @@
 #include "NanoFirstPad.h"   // whose hotkeys Nano takes with Controller Enable off
 #include "NanoExtPads.h"  // External Controllers: the rows, the picker, the lights (player_slots_plan.md 10)
 #include "NanoSlots.h"   // padmerge56: Controller Enable/Merge readers (sections 13, 14)
+#include "NanoWaveRules.h"   // which look has the wave, and the still picture of the others' background
 #include "NanoSearchHome.h"  // the search view's home: the five recent games (+ See more...), then the favorites
 #include "NanoMenuRowRules.h" // rows shown only where their backend is in the image (CU-ROWS)
 
@@ -1532,6 +1533,12 @@ private:
     void rebuildSecondarySurfaces(int w, int h);
     std::pair<int, int> mSecondarySeenSize{0, 0};
     void renderPanelBackdrop();
+    void lookWaveUpdate();            // whether this look has the wave at all; else ps3bg never loads it
+    void lookBgColor(float* r, float* g, float* b) const;   // a look's own background without a wallpaper
+    void drawLookBackground(int panel);                     // that, or its wallpaper, where the wave would be
+    void lookStillScene();            // the same as the small picture the glass and the blurs take
+    bool mLookWave = true;
+    waverules::StillKey mStillKey;    // what that picture was made from; {}: make it again
     // An app on the panel in dual screen mode (Applications, Android Settings), beside the home or a
     // game on the monitor. It is for touch: the controller always stays on the main screen
     // (dual_screen_43_plan.md 4.1).

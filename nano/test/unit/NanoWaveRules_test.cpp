@@ -158,11 +158,56 @@ TEST(WaveRules, TheHomesQuickMenuShowsTheWaveOnlyWhereItCanBeSeen) {
 
 TEST(WaveRules, NothingIsDrawnUnderMinimasOwnPage) {
     EXPECT_TRUE(minimaCovers(true, false, false, false, false));
-    EXPECT_FALSE(minimaCovers(false, false, false, false, false));   // the ES-DE home, or another theme's
+    EXPECT_FALSE(minimaCovers(false, false, false, false, false));   // the ES-DE home, another theme's, or the setup
     EXPECT_FALSE(minimaCovers(true, true, false, false, false));     // a video or the music
     EXPECT_FALSE(minimaCovers(true, false, true, false, false));     // the PSP clock over it
     EXPECT_FALSE(minimaCovers(true, false, false, true, false));     // the Wi-Fi wizard, in the XMB's look
-    EXPECT_FALSE(minimaCovers(true, false, false, false, true));     // the controller test's glass buttons
+    EXPECT_FALSE(minimaCovers(true, false, false, false, true));     // the controller test's glass, over a chosen wave
+}
+
+// CU-LOOK-8: the wave was the background of every screen a look had none of its own for.
+TEST(WaveRules, OnlyTheXmbLookHasTheWave) {
+    const auto has = [](bool minima, bool esde, bool nds, int effect, bool chosen, bool music = false) {
+        return lookHasWave(minima, esde, nds, effect, chosen, music);
+    };
+    for (int effect : {0, 5, 21, 22}) {
+        EXPECT_TRUE(has(false, false, false, effect, false)) << effect;    // the XMB, as ever
+        EXPECT_FALSE(has(true, false, false, effect, false)) << effect;    // Minima, or lent to ES-DE
+        EXPECT_FALSE(has(false, true, false, effect, false)) << effect;    // the ES-DE home
+        EXPECT_EQ(effect == 22, has(false, false, true, effect, false)) << effect;   // the DSi look's own choice
+        for (int look = 0; look < 4; look++)                               // the player's XMB Waves
+            EXPECT_TRUE(has(look == 1, look == 2, look == 3, effect, false, true)) << look << " " << effect;
+    }
+    EXPECT_TRUE(has(true, false, false, 22, homeMenuShowsWave(true, false)));    // a wave the user chose
+    EXPECT_TRUE(has(false, true, false, 22, homeMenuShowsWave(true, false)));
+    EXPECT_FALSE(has(true, false, false, 22, homeMenuShowsWave(true, true)));    // hidden by a Background Colour
+    EXPECT_FALSE(has(false, true, false, 22, homeMenuShowsWave(true, true)));
+}
+
+TEST(WaveRules, DsiCoversOnlyWhatItDraws) {
+    EXPECT_TRUE(ndsCovers(true, 0, false, false));
+    EXPECT_FALSE(ndsCovers(true, 22, false, false));   // a Background Effect
+    EXPECT_FALSE(ndsCovers(true, 5, false, false));
+    EXPECT_FALSE(ndsCovers(true, 0, true, false));     // a video or the music
+    EXPECT_FALSE(ndsCovers(true, 0, false, true));     // the PSP clock
+    EXPECT_FALSE(ndsCovers(false, 0, false, false));   // another look
+}
+
+TEST(WaveRules, TheStillPictureIsMadeOnceForWhatItShows) {
+    const auto key = [](float r, float g, float b, uint32_t wallpaper, int w, int h) {
+        StillKey k;
+        k.r = r; k.g = g; k.b = b; k.wallpaper = wallpaper; k.w = w; k.h = h;
+        return k;
+    };
+    const StillKey made = key(0.1f, 0.2f, 0.3f, 0, 64, 64);
+    EXPECT_TRUE(made == key(0.1f, 0.2f, 0.3f, 0, 64, 64));
+    EXPECT_FALSE(made == key(0.9f, 0.2f, 0.3f, 0, 64, 64));
+    EXPECT_FALSE(made == key(0.1f, 0.9f, 0.3f, 0, 64, 64));
+    EXPECT_FALSE(made == key(0.1f, 0.2f, 0.9f, 0, 64, 64));
+    EXPECT_FALSE(made == key(0.1f, 0.2f, 0.3f, 7, 64, 64));
+    EXPECT_FALSE(made == key(0.1f, 0.2f, 0.3f, 0, 90, 64));
+    EXPECT_FALSE(made == key(0.1f, 0.2f, 0.3f, 0, 64, 90));
+    EXPECT_FALSE(StillKey{} == key(0.0f, 0.0f, 0.0f, 0, 64, 64));   // none made yet, and the background is black
 }
 
 // CU-QUICK-RAISE-9: the way home from a game showed the ES-DE home with the wave loaded and drawn under it.

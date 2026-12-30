@@ -189,7 +189,9 @@ void NanoMenu::renderEffect() {
     // effect as the Now-Playing background instead of the home wallpaper. Vis 0/1/2
     // (Waves/Canyon/Globe) keep their dedicated paths and use the home wallpaper id.
     int eff = (mMpActive && mMpVis >= 3) ? mpVisEffectId() : mCurrentEffect;
-    if (eff == 0) return;
+    // A look without the wave: its own background instead, but for the music's effects and the DSi look's.
+    const bool ownBackground = !mLookWave && !(mMpActive && mMpVis >= 3) && !ndsEffectActive();
+    if (eff == 0 && !ownBackground) return;
     // Canyon/Globe visualizer fully covers the screen: skip the wave wallpaper
     // entirely (it would just be overdrawn) and clear to black so the visualizer
     // composite lands on a clean base. Only while the home Now-Playing visualizer is
@@ -198,6 +200,11 @@ void NanoMenu::renderEffect() {
                       (mMpVis == 2 && mMpGlobeAlpha >= 0.999f)) && !mOverlayMode) {
         glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
+        return;
+    }
+    if (ownBackground) {
+        ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
+        drawLookBackground(mRenderingPanel);
         return;
     }
 

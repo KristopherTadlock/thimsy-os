@@ -4067,7 +4067,9 @@ void NanoMenu::gpDialogBackdrop(float ap) {
     if (mPs3DlgBlurValid && frostHome)
         drawFrostedGlass(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f,
                          1.0f, 1.0f, 1.0f, 1.0f, ap, waveSpace);   // pure blur
-    if (frostHome)
+    // A look's own dark background stays as it is; a light one or a wallpaper is dimmed for the white text.
+    const bool plain = waveSpace && ps3bg::still() && ps3bg::backgroundLuma() < 0.4f;
+    if (frostHome && !plain)
         drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, 0.40f * ap);  // dim
     mTextOutlineRatio = 0.5f;                 // dialog text outline
 }
@@ -10722,6 +10724,7 @@ void NanoMenu::loadPs3ThemeSettings() {
 // the GL thread (loadPs3ThemeSettings / apply). Cheap when nothing changed (path compare, no re-decode).
 void NanoMenu::loadWallpaperTextures() {
     const bool dsi = mNdsTheme;
+    mStillKey = {};   // another picture can get the old one's texture number
     const char* topProp = dsi ? "persist.gammaos.nano.wp.dsi.top"    : "persist.gammaos.nano.wp.xmb.top";
     const char* botProp = dsi ? "persist.gammaos.nano.wp.dsi.bottom" : "persist.gammaos.nano.wp.xmb.bottom";
     auto reload = [&](const char* prop, std::string& curPath, GLuint& tex, int& w, int& h) {
@@ -10940,6 +10943,58 @@ void NanoMenu::fillWorkTexSolid(float r, float g, float b) {
     glClearColor(prevClear[0], prevClear[1], prevClear[2], prevClear[3]);
 }
 
+// Once a frame, and before the overlay loads the wave: a look without it never does (ps3bg::setStill).
+void NanoMenu::lookWaveUpdate() {
+    mLookWave = waverules::lookHasWave(mMinimaTheme, mEsdeTheme, mNdsTheme, mCurrentEffect,
+                                       (mMinimaTheme || mEsdeTheme) && homeMenuWave(),
+                                       mMpActive && mMpVis == 0);
+    if (ps3bg::still() != mLookWave) return;
+    ps3bg::setStill(!mLookWave);
+    // The blur is one of the other picture, or that texture itself, which is gone.
+    mGlassBlurTex = 0;
+    mPs3GlassValid = mPs3DlgBlurValid = false;
+}
+
+void NanoMenu::lookBgColor(float* r, float* g, float* b) const {
+    *r = *g = *b = 0.0f;                               // Minima's canvas: black
+    if (mNdsTheme) *r = *g = *b = ndsPal().topBg;      // the DSi field (matches renderNdsTop)
+    else           minimaSolidBg(r, g, b);             // Background Colour, for ES-DE too
+}
+
+// A look's own background over the whole screen, in minimaBackdrop's order: its wallpaper, else its colour.
+void NanoMenu::drawLookBackground(int panel) {
+    setUiBlend();
+    if (wallpaperActive(panel)) {
+        if (!(panel == 0 && drawTopVideoWallpaper())) drawWallpaperFill(panel);
+    } else {
+        float r, g, b;
+        lookBgColor(&r, &g, &b);
+        drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, r, g, b, 1.0f);
+    }
+    if (panel == 0) lookStillScene();
+}
+
+// The same in ps3bg's work texture, for the glass, the blurs and the PSP clock. Made once: of a video its
+// first picture (the clock moves it on).
+void NanoMenu::lookStillScene() {
+    if (!ps3bg::still()) return;
+    waverules::StillKey now;
+    if (wallpaperActive(0)) {
+        now.wallpaper = mWpTopIsVideo ? ~0u : mWpTexTop;
+        now.w = std::max(8, (int)(ps3::gFrameW / 8.0f));
+        now.h = std::max(8, (int)(ps3::gFrameH / 8.0f));
+    } else {
+        lookBgColor(&now.r, &now.g, &now.b);
+        now.w = now.h = 64;
+    }
+    if (now == mStillKey && ps3bg::workTex() != 0) return;
+    const float luma = now.wallpaper ? 0.5f : 0.299f * now.r + 0.587f * now.g + 0.114f * now.b;
+    if (!ps3bg::stillTarget(now.w, now.h, luma)) return;
+    if (now.wallpaper) compositeWallpaperIntoWorkTex(0);
+    else               fillWorkTexSolid(now.r, now.g, now.b);
+    mStillKey = now;
+}
+
 // DSi/Minima HOME slide clock: paint the theme's OWN home backdrop (Minima: custom photo/video wallpaper,
 // else a user solid colour, else pure black; DSi: wallpaper/video, else its light field) both to the
 // primary panel (which the clock surround scrim then dims) AND into ps3bg's work texture (which the glass
@@ -10951,27 +11006,16 @@ void NanoMenu::drawPspClockThemeBackdrop() {
     mPspClockThemeBackdrop = false;
     // Over a live app the surround + disc show the captured app; leave that (already-correct) path alone.
     if (mOverlayMode && !mOverlayWallpaper) return;
-    setUiBlend();
-    const float pw = (float)mWidth, ph = (float)mHeight;
+    drawLookBackground(0);
+    // The still picture holds it already. The wave's own texture is drawn anew each frame, and a video moves.
     if (wallpaperActive(0)) {
-        // Custom photo / looping video wallpaper (shared with the theme home): screen + work texture.
-        if (!drawTopVideoWallpaper()) drawWallpaperFill(0);   // video draws the live frame, else the still
-        compositeWallpaperIntoWorkTex(0);                     // same source into workTex (already sRGB)
-        mPspClockThemeBackdrop = true;
-        return;
-    }
-    float r = 0.0f, g = 0.0f, b = 0.0f;
-    if (mMinimaTheme && minimaSolidBg(&r, &g, &b)) {
-        // user-chosen Minima solid colour (r,g,b filled by minimaSolidBg)
-    } else if (mNdsTheme) {
-        NdsPal p = ndsPal();
-        r = g = b = p.topBg;   // DSi canvas: light 0.965 / dark 0.106 per variant (matches renderNdsTop)
+        if (!ps3bg::still() || mWpTopIsVideo) compositeWallpaperIntoWorkTex(0);
     } else {
-        r = g = b = 0.0f;     // Minima default: the pure-black NextUI canvas
+        float r, g, b;
+        lookBgColor(&r, &g, &b);
+        if (!ps3bg::still()) fillWorkTexSolid(r, g, b);
+        mPspClockThemeBackdropLight = (0.299f*r + 0.587f*g + 0.114f*b) > 0.5f;
     }
-    drawQuad(0.0f, 0.0f, pw, ph, r, g, b, 1.0f);
-    fillWorkTexSolid(r, g, b);
-    mPspClockThemeBackdropLight = (0.299f*r + 0.587f*g + 0.114f*b) > 0.5f;
     mPspClockThemeBackdrop = true;
 }
 

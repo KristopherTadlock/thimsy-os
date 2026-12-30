@@ -2738,6 +2738,7 @@ bool NanoMenu::wallpaperApplyPick(const std::string& file) {
     }
     // Any XMB wallpaper (top or bottom) turns the wave off: the wave toggle is global and a wallpaper only
     // shows on its panel while the wave is off, so a bottom-only wallpaper would otherwise stay hidden.
+    mStillKey = {};   // another picture can get the old one's texture number
     if (!dsi) { property_set("persist.gammaos.nano.ps3xmb.wave", "0"); mXmbWave = false;
                 mPs3BindCache.erase("XMB Wave"); }   // this flips the wave outside the chooser: drop the cached row so it re-reads
     // A video file on the TOP panel drives the single video decoder instead of a still.

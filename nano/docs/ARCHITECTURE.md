@@ -52,8 +52,8 @@ up EGL/DRM; `threadLoop()` is the application.
 `render()` (NanoMenuRender.cpp) is the per-frame orchestrator:
 
 1. **Shared per-frame work** — OTA pump, scraper live-reload poll, glyph-atlas reset,
-   `updateEffect()` (wave/particle time), `ps3bg::newFrame()`, and the video-wallpaper
-   ticks. This must run once regardless of theme.
+   `updateEffect()` (wave/particle time), `ps3bg::newFrame()`, `lookWaveUpdate()`
+   (whether the look has the wave at all: `ps3bg::setStill`), and the video-wallpaper ticks. This must run once regardless of theme.
 2. **Secondary pass** — renders the bottom panel (RG-DS style dual screen) into the
    secondary DRM AHB or EGL surface. It temporarily remaps `mWidth`/`mHeight` to the
    secondary panel dimensions around each theme helper (those helpers project via

@@ -54,6 +54,7 @@ static const int WAVE_NV = WAVE_N * WAVE_N;     // 16384
 // state
 // ---------------------------------------------------------------------------
 static bool   sReady     = false;
+static bool   sStill     = false;     // the look has no wave (setStill)
 static waverules::Retry sLoadRetry;   // shaders and wave files
 static waverules::Retry sFboRetry;    // the gradient and work textures
 
@@ -907,6 +908,7 @@ struct LoadScope {
 };
 
 bool init(bool onePart) {
+    if (sStill) return false;
     // Ready, but without its textures (no memory for them): not drawn until they are due again.
     if (sReady) return sWorkTex != 0 || sFboRetry.due(nowMs());
     // Defer the heavy home GL assets (wave geometry + the 85-keyframe wave sequence ~21MB of GPU
@@ -917,6 +919,7 @@ bool init(bool onePart) {
     if (android::base::GetBoolProperty("sys.gammaos.nano.setup_active", false)) return false;
     if (!sLoadRetry.due(nowMs())) return false;
     const LoadScope loading;
+    android::base::SetProperty("sys.gammaos.nano.wave", "loading");   // for the host scenarios
     auto shaders = [] { return sBgProg && sWaveProg && sBlitProg && sCompProg; };
     if (!shaders()) {
         if (!sBgProg)   sBgProg   = linkProgram(VS_FULL, FS_BG);
@@ -1116,6 +1119,29 @@ void shutdown() {
     sReady = false; sWaveGeoReady = false; sSeqReady = false;
     sLoadRetry.reset(); sFboRetry.reset();   // coming back tries at once
     sGradDirty = true;
+}
+
+void setStill(bool on) {
+    if (on == sStill) return;
+    sStill = on;
+    if (!on) { dropFrameFbos(); return; }   // the wave makes its own, in its size
+    // Only where something was made: this may come before there is a GL context.
+    if (sBgProg || sWaveProg || sBlitProg || sCompProg || sSeqAhead) shutdown();
+    sMvRaw = sMvBlend = 0.0f;               // render() no longer moves the music's blend back
+}
+
+bool still() { return sStill; }
+
+bool stillTarget(int w, int h, float luma) {
+    if (!sStill) return false;
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    const bool ok = ensureFbo(&sWorkFbo, &sWorkTex, w, h);
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    if (!ok) { dropFrameFbos(); return false; }
+    sWorkW = w; sWorkH = h;
+    sBgLumaEst = luma;
+    return true;
 }
 
 // ---------------------------------------------------------------------------
