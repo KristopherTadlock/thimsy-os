@@ -142,11 +142,11 @@ CARD_LAYOUTS: Dict[str, Tuple[str, int]] = {
     "qemu-1": ("qemu-aarch64-virt", 512),
     "qemu-test1g": ("qemu-aarch64-virt", 1024),
 }
-# The update record: 512 bytes that end at 8 MiB and, a second time, at 6 MiB (src/thimsy-update's
-# Record.h). The blank one says that no update is on its way; card_image.py writes it into an image.
+# The update record: 512 bytes that end at 8 MiB and, a second time, at 6 MiB (thimsy-update's
+# record.rs). The blank one says that no update is on its way; card_image.py writes it into an image.
 RECORD_OFFSETS = (8 * MIB - 512, 6 * MIB - 512)
 RECORD_MAGIC = b"THIMUPD2"
-# An updated card (linux/docs/update.md, thimsy-update's Card.h): each region
+# An updated card (linux/docs/update.md, thimsy-update's card.rs): each region
 # names the half it boots from, the other half is spare, and while an update waits
 # entry 8 names the new boot half, with boot's type. Entry 7 is kept free for a
 # later update of the loader. Neither is a type vold mounts.

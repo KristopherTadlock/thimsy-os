@@ -23,11 +23,11 @@ The online check stays off, as on Android (OA-16; Nano's `kOnlineOtaEnabled` is 
 | Nano's System Update | `nano/NanoMenuOta.cpp` (shared), the Updater seam `nano/platform/seams/Updater.h`, Linux's half `nano/platform/linux/Updater.cpp` | Browse, confirm, the Preparing screen, the question when there is no room for the old system, the restart, the notice afterwards. |
 | Control key | `nano/platform/linux/controlkeys.d/ota.inc` | `sys.gammaos.ota.prestage=1`, Android's flasher trigger, becomes thimsy-session's `update` request. |
 | The session's Update module | `linux/src/thimsy-session/src/modules/Update.{h,cpp}` | Runs `thimsy-update apply`, dozes instead of sleeping meanwhile, and at the menu `settle` or, on a trial, `commit` (`linux/docs/session.md`, "Update"). |
-| `thimsy-update` (MIT) | `linux/src/thimsy-update/`, `/usr/libexec/thimsy/thimsy-update` | Checks the file, saves the old system, prepares the new one, copies the new programs, writes the new boot half, the GPT entry and the record. Gets removed programs back (`programs`). |
-| `thimsy-start` (MIT) | the same source, `src/start_main.cpp` and `src/Starter.cpp`; `/init` of the start system | Writes the new system, or puts the old one back. |
+| `thimsy-update` (MIT, in Rust) | `rust/crates/thimsy-update`, `/usr/libexec/thimsy/thimsy-update` | Checks the file, saves the old system, prepares the new one, copies the new programs, writes the new boot half, the GPT entry and the record. Gets removed programs back (`programs`). |
+| `thimsy-start` (MIT, in Rust; what it draws with is Apache-2.0) | `rust/crates/thimsy-start`, with `starter.rs` of `rust/crates/thimsy-update`; `/init` of the start system | Writes the new system, or puts the old one back. |
 | The boot script | `linux/board/rk3566/uboot/boot.cmd` | Reads the record, counts the tries, starts what is due. |
 | The update files | `linux/src/thimsy-update/tools/mkupdate.py`, run by `post-image.d/50-update-file.sh`; `linux/tools/release_update.py` | One whole file per device from the build; the step file from the release before. |
-| Buildroot | `linux/package/thimsy-update/`, `linux/configs/fragments/features/thimsy-update.fragment` | Installs the programs and the `ota-update` feature marker (`Cap::OtaUpdate`, which shows the System Update row). A family whose loader has no such boot script does not install it and shows no row. |
+| Buildroot | `linux/package/thimsy-rust/` | Installs the programs and the `ota-update` feature marker (`Cap::OtaUpdate`, which shows the System Update row). |
 
 ## The card
 
@@ -186,7 +186,7 @@ may be failing."
 ## The record
 
 512 bytes, twice: at sector 16383 (the last one before 8 MiB) and sector 12287 (before 6 MiB), behind the
-first loader and in front of `uboot`. The layout of the fields is in `linux/src/thimsy-update/src/Record.h`.
+first loader and in front of `uboot`. The layout of the fields is in `rust/crates/thimsy-update/src/record.rs`.
 U-Boot reads the first copy, and the second only when the first is not good. A writer writes the copy
 that is *not* in use first, flushes it, reads it back, then writes the other. The CRC-32 is stored in both
 byte orders, since U-Boot's `crc32` command uses one or the other by its configuration.
@@ -220,7 +220,7 @@ are `SOURCE_DATE_EPOCH`, so a rebuild gives the same bytes. There are two kinds:
 - **a whole file**, `thimsy-linux-<version>-full-<device>.update.tar`: every block and every program, so it
   installs from any version of the layout.
 
-`root.map` lists runs of blocks, each from the old system or from `root.blocks` (`src/BlockMap.h`).
+`root.map` lists runs of blocks, each from the old system or from `root.blocks` (`block_map.rs`).
 
 | Key | Value |
 |---|---|
@@ -317,27 +317,28 @@ Each is a guess marked in the code or a number nobody has measured (TODO.md has 
 
 ## Tests
 
-- `linux/src/thimsy-update/tests/powercut_test.cpp`: the real `thimsy-update` and start system on an image
+- `rust/crates/thimsy-update/src/tests/power_cuts.rs`: the real `thimsy-update` and start system on an image
   file that forgets what was not flushed. It cuts the power at every write, every flush and every rename of
   eight updates: a step that works, one whose system does not start, the same with a whole file, one without
   a way back, and three with programs, of which one stays, one changes, one was removed by the player, one
   left the list and one is new; then twice and three times in a row, and at random; in the second of two updates, with the update
   chosen again after a cut, and with its files changed between the starts. The games drive is there at the
   menu, a moment later or not in that start. Every run has to end with a system that starts, exactly its
-  programs and nothing left over, and no write may fall outside the update's own places on the card. `make check` does about a third of the combinations;
-  `THIMSY_POWERCUT_ALL=1` does all (run it after a change to `src/`).
+  programs and nothing left over, and no write may fall outside the update's own places on the card. `tests/run.sh rust` does about a third of the combinations;
+  `THIMSY_POWERCUT_ALL=1` does all (run it after a change to the crate).
 - `linux/tests/test_update_model.py`: a small model of the record, the table and the system, searched
   completely: no order of cuts ends in a card that does not start. It fails for the orders of writing
   that are wrong.
 - `linux/tests/test_update_trial.py`: the real `boot.cmd`, line by line, with the record's sectors from
-  `tests/fixtures/trial.txt`, which `updater_test.cpp` reads too.
+  `linux/src/thimsy-update/tests/fixtures/trial.txt`, which the programs' own tests read too.
 - `linux/tests/test_update_uboot.py` (`THIMSY_UBOOT_SANDBOX=<program>`): `boot.cmd` in a real U-Boot that
   runs on a computer, on a card's file: every state of the record, one copy damaged, half written or older,
   and a broken partition table. It starts the same and writes the same bytes as the line above assumes. Not
   part of a normal test run, as that U-Boot has to be built first; it passed with 2026.10 on 2026-12-29.
-- `linux/src/thimsy-update/tests/updater_test.cpp`: each refusal, each way through, the files the real
+- `rust/crates/thimsy-update/src/tests/` (`updates.rs`, `programs.rs`, `formats.rs`): each refusal, each way through, the files the real
   `mkupdate.py` wrote; with programs, each case of "The programs", several steps at once, a drive that is too
-  full or fills up meanwhile, and getting them back. `test_mkupdate.py`: the archive. `make -C linux/src/thimsy-update check`.
+  full or fills up meanwhile, and getting them back. `linux/tests/test_mkupdate.py`: the archive.
+- `rust/crates/thimsy-start`: the start system's screen, in every turn of the panel.
 - `linux/tests/qemu/test_qemu_update.py` (`THIMSY_QEMU_UPDATE=1`): the real programs under a real kernel
   on a small card with `boot.cmd` between the starts: a step and a whole file, a system that panics at
   each start and the way back, the last way out, and the power cut at random moments. The systems have

@@ -14,17 +14,29 @@ THIMSY_RUST_SITE = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)
 THIMSY_RUST_SITE_METHOD = file
 THIMSY_RUST_SOURCE = rust-$(THIMSY_RUST_VERSION).tar.gz
 # Rust's standard library is in the archive too.
-THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi), Apache-2.0 or MIT (the Rust standard library)
+THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi, and what thimsy-start draws with), Apache-2.0 or MIT (the Rust standard library)
 THIMSY_RUST_LICENSE_FILES = LICENSE crates/thimsy-base/LICENSE
 THIMSY_RUST_DEPENDENCIES = host-rustc
 THIMSY_RUST_INSTALL_STAGING = YES
+THIMSY_RUST_INSTALL_IMAGES = YES
 # Cargo's packages, and the programs among what they make, each for /usr/bin.
-THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-stage thimsy-tools
+THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-stage thimsy-tools \
+	thimsy-update
 THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage \
 	thimsy-charge
+# A program that the session starts, in /usr/libexec/thimsy; its link in /usr/bin
+# is for a person at a shell.
+THIMSY_RUST_HELPERS = thimsy-update
+# thimsy-start is not in the root: it is /init of the start system that each
+# card's boot image carries (linux/docs/update.md), so it goes to images/start/,
+# where the hardware packs' 25-boot-img.sh takes it (its texts, *.pack, come from
+# thimsy-nano.mk). There is no C library beside it, so it is static, as
+# rust/build.sh makes it too.
+THIMSY_RUST_STATIC = thimsy-start
 # The features whose program is here, as Nano's Linux capabilities ask for them
-# (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>).
-THIMSY_RUST_FEATURES = stage
+# (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>):
+# ota-update shows the System Update row.
+THIMSY_RUST_FEATURES = stage ota-update
 
 define THIMSY_RUST_CHECK_SOURCE
 	@test -n "$(THIMSY_GIT_SHA)" || { \
@@ -50,8 +62,7 @@ THIMSY_RUST_PRE_BUILD_HOOKS += THIMSY_RUST_CHECK_COMPILER
 # from the .config; it also turns overflow checks off, which rust/Cargo.toml
 # wants on, so they are set again after it. --release always, for its panic
 # setting: a panic must not unwind into C++.
-define THIMSY_RUST_BUILD_CMDS
-	cd $(@D) && \
+THIMSY_RUST_CARGO = cd $(@D) && \
 	$(TARGET_MAKE_ENV) \
 		$(TARGET_CONFIGURE_OPTS) \
 		$(PKG_CARGO_ENV) \
@@ -59,7 +70,12 @@ define THIMSY_RUST_BUILD_CMDS
 		CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
 		CARGO_TARGET_DIR=$(@D)/target \
 		RUSTFLAGS="--remap-path-prefix=$(@D)=/rust" \
-		cargo build --offline --locked --release $(addprefix --package ,$(THIMSY_RUST_PACKAGES))
+		cargo
+
+define THIMSY_RUST_BUILD_CMDS
+	$(THIMSY_RUST_CARGO) build --offline --locked --release $(addprefix --package ,$(THIMSY_RUST_PACKAGES))
+	$(THIMSY_RUST_CARGO) rustc --offline --locked --release --package $(THIMSY_RUST_STATIC) -- \
+		-C target-feature=+crt-static -C relocation-model=static
 endef
 
 THIMSY_RUST_OUT = $(@D)/target/$(RUSTC_TARGET_NAME)/release
@@ -74,8 +90,18 @@ endef
 define THIMSY_RUST_INSTALL_TARGET_CMDS
 	$(foreach p,$(THIMSY_RUST_PROGRAMS),$(INSTALL) -D -m 0755 \
 		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/bin/$(p)$(sep))
+	$(foreach p,$(THIMSY_RUST_HELPERS),$(INSTALL) -D -m 0755 \
+		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/libexec/thimsy/$(p)$(sep))
+	$(foreach p,$(THIMSY_RUST_HELPERS),ln -sf ../libexec/thimsy/$(p) \
+		$(TARGET_DIR)/usr/bin/$(p)$(sep))
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
 	touch $(addprefix $(TARGET_DIR)/usr/share/thimsy/features/,$(THIMSY_RUST_FEATURES))
+endef
+
+define THIMSY_RUST_INSTALL_IMAGES_CMDS
+	$(INSTALL) -D -m 0755 $(THIMSY_RUST_OUT)/$(THIMSY_RUST_STATIC) \
+		$(BINARIES_DIR)/start/init
+	$(TARGET_STRIP) $(BINARIES_DIR)/start/init
 endef
 
 $(eval $(generic-package))

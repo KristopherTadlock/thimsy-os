@@ -13,7 +13,7 @@ that is not whole, or one with the kernel of another version.
 
 The model has to notice what would go wrong: with the two copies of the record and of the table written
 in a fixed order, instead of first the one that is not in use, it finds the faults. The programs
-themselves are cut short in src/thimsy-update/tests/powercut_test.cpp, the script in
+themselves are cut short in rust/crates/thimsy-update/src/tests/power_cuts.rs, the script in
 test_update_trial.py; this one is about their order, over three updates and any number of cuts."""
 
 from __future__ import annotations

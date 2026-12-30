@@ -69,10 +69,16 @@ class TestStartTexts(unittest.TestCase):
         self.assertEqual(set(texts), {"check", "install", "verify", "back", "kStartHint", "battery", "card",
                                       "other", "file"})
         used = set()
-        for name in ("start_main.cpp", "Starter.cpp"):
-            code = (LINUX / "src/thimsy-update/src" / name).read_text(encoding="utf-8")
-            used |= {k for k in texts if '"%s"' % k in code}
+        code = (LINUX.parent / "rust/crates/thimsy-start/src/screen.rs").read_text(encoding="utf-8")
+        used |= {k for k in texts if '=> "%s"' % k in code}
         self.assertEqual(used, set(texts) - {"kStartHint"})
+        # And its numbers, which thimsy-start has again: it draws in Rust what nano-bootpack previews in C++.
+        picture = (LINUX.parent / "rust/crates/thimsy-start/src/picture.rs").read_text(encoding="utf-8")
+        for theirs, its in (('kStartHint[] = "hint"', 'HINT: &str = "hint"'), ("kStartRows = 4", "ROWS: i32 = 4"),
+                            ("kStartCharsRow = 1", "CHARS_ROW: i32 = 1"),
+                            ("* 0.036f * 1.4f + 0.5f)", "* 0.036 * 1.4 + 0.5)")):
+            self.assertIn(theirs, header)
+            self.assertIn(its, picture)
         for f in sorted((LINUX.parent / "nano/ps3xmb/i18n").glob("*.json")):
             words = json.loads(f.read_text(encoding="utf-8"))
             for line in texts.values():

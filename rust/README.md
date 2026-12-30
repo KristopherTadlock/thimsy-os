@@ -10,6 +10,8 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | `crates/thimsy-ffi` | `thimsy-base` for the programs in C++, as one static library, `libthimsy_ffi.a`. `libthimsy/`'s headers are its interface: their C++ is a thin layer over `libthimsy/src/ffi.h` |
 | `crates/nano-ffi-linux` | Nano's library on Linux, where Nano uses libthimsy too: `nano-ffi` and `thimsy-ffi` as one `libnano_ffi.a` |
 | `crates/thimsy-tools` | `thimsy-prop`, `thimsy-readfile` and `thimsy-readahead` |
+| `crates/thimsy-update` | System Update from a file on storage media (`linux/docs/update.md`), a library and its program |
+| `crates/thimsy-start` | `/init` of the small system that writes an update between two starts; static |
 | `crates/thimsy-charge` | the charge screen of a device that is off (`linux/src/thimsy-charge/README.md`) |
 | `crates/thimsy-stage` | the supervisor of a running game (`linux/src/thimsy-stage/README.md`) |
 | `toolchain.sh` | downloads the one compiler version, by hash, and prints where it is |

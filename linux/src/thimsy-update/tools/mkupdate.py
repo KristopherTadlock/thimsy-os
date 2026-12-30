@@ -18,8 +18,8 @@ boot.img only when it changed. With --programs (program_pack.py's folder: progra
 the list of the system's programs and their files as well (linux/docs/programs.md, 6.1), a step only those
 that the old release's list does not have. Deterministic: the members' times are SOURCE_DATE_EPOCH (else 0), owner
 0, mode 0644, so a rebuild gives the same bytes. Each image is checked against its entry's size (--max-*,
-from genimage.cfg) so a file that would not fit is never published. thimsy-update (src/UpdateFile.cpp)
-reads the same format.
+from genimage.cfg) so a file that would not fit is never published. thimsy-update
+(rust/crates/thimsy-update/src/update_file.rs) reads the same format.
 
 Python 3.8+, standard library only.
 """

@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Thimsy OS contributors
 """An update as U-Boot sees it (linux/docs/update.md; DECISIONS.md CU-ONE-COPY): the real
 board/rk3566/uboot/boot.cmd, run line by line on a small card, with the record's sectors from
-src/thimsy-update/tests/fixtures/trial.txt. updater_test.cpp holds thimsy-update to the same file,
+src/thimsy-update/tests/fixtures/trial.txt. thimsy-update's own tests hold it to the same file,
 so the programs that share the record cannot come apart unseen.
 
 UBoot below knows only the commands and forms the script uses and fails on any other. What U-Boot

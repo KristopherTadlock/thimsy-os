@@ -1,0 +1,15 @@
+[package]
+name = "thimsy-update"
+description = "System Update from an update file on storage media (linux/docs/update.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+thimsy-base = { path = "../thimsy-base" }
+
+[lints]
+workspace = true

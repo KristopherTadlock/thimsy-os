@@ -9,8 +9,9 @@ does what a real system does about an update. Each has three programs, files on 
 (linux/docs/programs.md): one is in all of them, one changes and one is another. Each start is a QEMU of its own that ends at a restart;
 between two of them boot.cmd itself runs, line by line (test_update_trial.UBoot), on the card's file and
 decides what is started, as U-Boot does. What this does not show: U-Boot's own commands, the card's
-driver, and writes that were on their way in the card when the power went (powercut_test.cpp loses
-those; a QEMU that is killed keeps what the guest had written).
+driver, and writes that were on their way in the card when the power went (the updater's own tests lose
+those, rust/crates/thimsy-update/src/tests/power_cuts.rs; a QEMU that is killed keeps what the guest
+had written).
 
 It runs only when THIMSY_QEMU_UPDATE=1, on Linux, and then needs:
   THIMSY_QEMU_KERNEL     an arm64 kernel Image with virtio, EROFS and exFAT built in
@@ -202,6 +203,7 @@ class UpdateTest(unittest.TestCase):
     work: Path
     out: Path
     kernel: Path
+    libraries: List[Path]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -214,23 +216,16 @@ class UpdateTest(unittest.TestCase):
         cls.kernel = Path(os.environ["THIMSY_QEMU_KERNEL"])
         cls.mkfs = os.environ.get("THIMSY_MKFS_EROFS") or "mkfs.erofs"
         cxx = os.environ["THIMSY_CROSS_CXX"]
-        src = LINUX / "src/thimsy-update/src"
-        nano = REPO / "nano"
-        core = [str(src / (n + ".cpp")) for n in ("Hash", "Disk", "Gpt", "Record", "BlockMap", "UpdateFile", "Text",
-                                                  "Power", "Folder", "Card")]
-        lib = REPO / "libthimsy"
-        jobs = {
-            "start": core + [str(src / "Starter.cpp"), str(src / "start_main.cpp"),
-                             str(nano / "platform/linux/splash/NanoBootPack.cpp"),
-                             str(nano / "platform/linux/splash/StartScreen.cpp")],
-            "updater": core + [str(src / "Programs.cpp"), str(src / "Updater.cpp"), str(src / "main.cpp")]
-            + [str(lib / "src" / (n + ".cpp")) for n in ("atomic_file", "config", "json", "uevent", "watch")],
-            "guest": [str(HERE / "update_guest.cpp")],
-        }
-        for name, files in jobs.items():
-            subprocess.run([cxx, "-std=c++17", "-O1", "-static", "-s", "-I", str(src), "-I", str(lib / "include"), "-I",
-                            str(nano), "-I", str(nano / "platform/linux"), *files, "-pthread", "-o",
-                            str(cls.work / name)], check=True)
+        subprocess.run([cxx, "-std=c++17", "-O1", "-static", "-s", str(HERE / "update_guest.cpp"), "-o",
+                        str(cls.work / "guest")], check=True)
+        # The start system's program is static, as in the image; the updater has the C library beside it.
+        subprocess.run(["bash", str(REPO / "rust/build.sh"), "aarch64-unknown-linux-gnu", str(cls.work / "rust"),
+                        "thimsy-start", "thimsy-update"], check=True,
+                       env={**os.environ, "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER": cxx})
+        cls.libraries = []
+        for name in ("ld-linux-aarch64.so.1", "libc.so.6", "libgcc_s.so.1"):
+            found = subprocess.run([cxx, "-print-file-name=" + name], check=True, stdout=subprocess.PIPE)
+            cls.libraries.append(Path(found.stdout.decode().strip()))
         rnd = random.Random(1)
         cls.filler = [bytes(rnd.getrandbits(8) for _ in range(MIB)) for _ in range(6)]
         cls.old = cls.make_version("0.1.0", True, 0)
@@ -256,7 +251,10 @@ class UpdateTest(unittest.TestCase):
         for d in ("dev", "proc", "sys", "run", "games", "usr/share/thimsy"):
             (tree / d).mkdir(parents=True)
         shutil.copy(str(cls.work / "guest"), str(tree / "init"))
-        shutil.copy(str(cls.work / "updater"), str(tree / "updater"))
+        shutil.copy(str(cls.work / "rust/thimsy-update"), str(tree / "updater"))
+        (tree / "lib").mkdir()
+        for library in cls.libraries:
+            shutil.copy(str(library), str(tree / "lib" / library.name))
         (tree / "version").write_text(version)
         (tree / "device").write_text(DEVICE)
         (tree / "usr/share/thimsy/card-layout").write_text("layout=%s\nkernel=%s\n" % (LAYOUT, version))
@@ -269,7 +267,7 @@ class UpdateTest(unittest.TestCase):
         root = cls.erofs(tree, cls.work / ("root-" + version))
         for d in ("dev", "proc", "sys", "games", "pictures"):
             (tree / d).mkdir(parents=True)
-        shutil.copy(str(cls.work / "start"), str(tree / "init"))
+        shutil.copy(str(cls.work / "rust/thimsy-start"), str(tree / "init"))
         (tree / "start.conf").write_text("device=%s\nlayout=%s\nrotation=0\n" % (DEVICE, LAYOUT))
         if os.environ.get("THIMSY_START_PACK"):
             shutil.copy(os.environ["THIMSY_START_PACK"], str(tree / "pictures/640x480.pack"))

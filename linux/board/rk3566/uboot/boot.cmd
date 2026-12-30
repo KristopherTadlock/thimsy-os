@@ -45,7 +45,7 @@
 # System Update (linux/docs/update.md; DECISIONS.md CU-ONE-COPY): the card has
 # one system (entry 3) and two boot halves, each with a kernel and the start
 # system. The update record says what this start is. It is there twice, in
-# sectors 16383 (0x3fff) and 12287 (0x2fff) (thimsy-update's Record.h, which
+# sectors 16383 (0x3fff) and 12287 (0x2fff) (thimsy-update's record.rs, which
 # has all of it): u32 words "THIM" "UPD2" at +0 and +4, then
 #   +8  go     0 the card's system; 1 the kernel of boot_next (entry 8) with
 #              the card's system, on trial; 2 the start system

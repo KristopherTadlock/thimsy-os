@@ -16,7 +16,8 @@
 // What thimsy-start, the small system that writes an update between two starts, has on the screen
 // (linux/docs/update.md, "The start system"): the boot screen's picture with its texts
 // (bootscreen/NanoBootStatus.h kStartTexts), a bar with the percent, and a file's name. It has no font,
-// only the pack; the program with the framebuffer is linux/src/thimsy-update/src/start_main.cpp.
+// only the pack. That program is in Rust and draws it itself (rust/crates/thimsy-start, picture.rs), pixel for pixel
+// as here: a change to one goes into the other. This is what nano-bootpack previews.
 #pragma once
 
 #include <string>

@@ -68,7 +68,9 @@ class Rust(util.TestCase):
         """linux/package/thimsy-rust names what Cargo makes: a crate or a program left out would be missing in the image."""
         recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk").replace("\\\n", "")
         packages = re.search(r"(?m)^THIMSY_RUST_PACKAGES = (.*)$", recipe).group(1).split()
-        named = re.search(r"(?m)^THIMSY_RUST_PROGRAMS = (.*)$", recipe).group(1).split()
+        named = [name for where in ("PROGRAMS", "HELPERS", "STATIC")
+                 for name in re.search(r"(?m)^THIMSY_RUST_%s = (.*)$" % where, recipe).group(1).split()]
+        static = re.search(r"(?m)^THIMSY_RUST_STATIC = (.*)$", recipe).group(1).split()
         programs = []
         for crate in crates():
             folder = os.path.join(RUST, "crates", crate, "src")
@@ -77,7 +79,7 @@ class Rust(util.TestCase):
             if os.path.isfile(os.path.join(folder, "main.rs")):
                 found.append(crate)
             programs += found
-            if found:
+            if found and crate not in static:
                 self.assertIn(crate, packages)
         self.assertEqual(sorted(named), sorted(programs))
         self.assertEqual([p for p in packages if p not in crates()], [])

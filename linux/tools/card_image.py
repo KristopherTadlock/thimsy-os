@@ -689,7 +689,7 @@ def cmd_blank(args: argparse.Namespace) -> int:
 
 
 def start_conf(device: dict, layout: str) -> str:
-    """What thimsy-start reads of the device (src/thimsy-update/src/start_main.cpp)."""
+    """What thimsy-start reads of the device (rust/crates/thimsy-start)."""
     if gpt_check.CARD_LAYOUTS[layout][0] != device.get("family"):
         raise Refused("the layout %s is not one of family %s" % (layout, device.get("family")))
     rotation = (device.get("panel") or {}).get("rotation", 0)

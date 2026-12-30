@@ -196,7 +196,7 @@ class Rig:
             VULKAN_LOADER: "loader\n"})
         fake_erofs(self.tier / "images" / "gpu-panfrost.erofs", dict(PANFROST_PACK))
         fake_erofs(self.tier / "images" / "bluetooth.erofs", BT_FILES)
-        # The start system's program and its texts (thimsy-update.mk, thimsy-nano.mk).
+        # The start system's program and its texts (thimsy-rust.mk, thimsy-nano.mk).
         write_lf(self.tier / "images" / "start" / "init", "thimsy-start\n")
         write_lf(self.tier / "images" / "start" / "640x480.pack", "texts\n")
         # The hardware pack's target: modules and firmware.
@@ -902,7 +902,7 @@ class Rk3566OtherRunsTest(unittest.TestCase):
         (self.rig.tier / "images/start/init").unlink()
         r = self.run1("hw", "--family=rk3566")
         self.assertNotEqual(r.returncode, 0)
-        self.assertIn("build the tier with thimsy-update first", r.stdout)
+        self.assertIn("build the tier with thimsy-rust first", r.stdout)
 
     def test_a_loader_that_reaches_the_update_record_stops_the_build(self) -> None:
         blob = bytearray(self.rig.uboot_combined())

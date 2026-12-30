@@ -1,6 +1,6 @@
-# The record of an update as thimsy-update and thimsy-start (src/Record.h) and U-Boot's boot script
+# The record of an update as thimsy-update and thimsy-start (rust/crates/thimsy-update's record.rs) and U-Boot's boot script
 # (board/rk3566/uboot/boot.cmd) must all see it: should they come apart, no update ever starts, or one
-# that does not start is never given up. updater_test.cpp holds the programs to this file, and
+# that does not start is never given up. thimsy-update's tests (formats.rs) hold the programs to this file, and
 # linux/tests/test_update_trial.py runs the boot script on it. Cards out there hold such a record, so a
 # change here needs another magic.
 #

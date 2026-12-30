@@ -144,7 +144,7 @@ RECORDS = (16383, 12287)   # the last sector before 8 MiB, and before 6 MiB
 
 
 def update_record(body: bytes) -> bytes:
-    """linux/src/thimsy-update/src/Record.h, by hand."""
+    """rust/crates/thimsy-update/src/record.rs, by hand."""
     data = b"THIMUPD2" + body
     return data + struct.pack(">I", crc(data)) + struct.pack("<I", crc(data))
 
@@ -801,10 +801,10 @@ class GptCheckTest(unittest.TestCase):
             with open(os.path.join(LINUX_DIR, *rel), encoding="utf-8") as f:
                 return f.read()
 
-        header = read("src", "thimsy-update", "src", "Card.h")
+        card = read("..", "rust", "crates", "thimsy-update", "src", "card.rs")
         self.assertEqual([(8, "boot_next")], [(i, n) for i, n, _, _ in gpt_check.THIMSY_NEXT])
-        self.assertIn("kBootNextEntry = 8;", header)
-        self.assertIn('kBootNextName = "boot_next";', header)
+        self.assertIn("pub const BOOT_NEXT_ENTRY: usize = 8;", card)
+        self.assertIn('pub const BOOT_NEXT_NAME: &str = "boot_next";', card)
         self.assertIn("part start mmc ${thimsy_dev} boot_next ", read("board", "rk3566", "uboot", "boot.cmd"))
 
     def test_written_image_has_no_trial(self):

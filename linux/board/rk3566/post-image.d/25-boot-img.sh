@@ -17,7 +17,7 @@
 # fit.py refuses a FIT or boot.img that does not fit the family's map.
 #
 # The start system is an EROFS of tools/card_image.py start's folder: the tier's
-# images/start/init (thimsy-start, package/thimsy-update) and *.pack (its texts,
+# images/start/init (thimsy-start, package/thimsy-rust) and *.pack (its texts,
 # package/thimsy-nano), and a start.conf for this device and card layout. The
 # kernel's mark goes on the command line (lib/card.sh, card_kernel_mark).
 set -eu
@@ -29,7 +29,7 @@ card_device_list
 card_tier_images
 [ -n "$CARD_LAYOUT" ] || card_die "board/$FAMILY/card.conf sets no CARD_LAYOUT"
 start_parts=$TIER_IMAGES/start
-[ -f "$start_parts/init" ] || card_die "no $start_parts/init: build the tier with thimsy-update first"
+[ -f "$start_parts/init" ] || card_die "no $start_parts/init: build the tier with thimsy-rust first"
 
 BUILD_TARGET=$(card_target)
 DEV_BOOTARGS="loglevel=7 panic=5 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000"
