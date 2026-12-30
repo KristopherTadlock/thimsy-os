@@ -114,6 +114,13 @@ inline bool operator==(const StillKey& a, const StillKey& b) {
     return a.r == b.r && a.g == b.g && a.b == b.b && a.wallpaper == b.wallpaper && a.w == b.w && a.h == b.h;
 }
 
+// That picture's side for one of the frame's. An eighth of a wallpaper is enough for the glass and
+// the frosted pages, where it is soft; the PSP clock's disc magnifies it and takes it whole.
+inline int stillSide(float frame, bool clockUp) {
+    const int side = (int)(clockUp ? frame : frame / 8.0f);
+    return side < 8 ? 8 : side;
+}
+
 // This frame is Minima's alone, so nothing under it is drawn (a chosen wave it draws itself). Not with a
 // screen that has no Minima look: the players, the PSP clock, a modal in the XMB's, glass that shows the wave.
 inline bool minimaCovers(bool minima, bool player, bool clock, bool xmbModal, bool glassScreen) {

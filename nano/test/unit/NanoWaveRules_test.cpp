@@ -211,6 +211,13 @@ TEST(WaveRules, TheStillPictureIsMadeOnceForWhatItShows) {
 }
 
 // CU-QUICK-RAISE-9: the way home from a game showed the ES-DE home with the wave loaded and drawn under it.
+TEST(WaveRules, TheStillWallpaperIsWholeOnlyForTheClock) {
+    EXPECT_EQ(90, stillSide(720.0f, false));
+    EXPECT_EQ(720, stillSide(720.0f, true));
+    EXPECT_EQ(8, stillSide(40.0f, false));   // never too small to make
+    EXPECT_EQ(8, stillSide(0.0f, true));
+}
+
 TEST(WaveRules, TheEsdeHomeHasNoWaveUnderIt) {
     EXPECT_TRUE(esdeCovers(true, false, false, false, false, false));
     EXPECT_TRUE(esdeCovers(true, false, false, true, true, true));      // its start menu, over anything of its own

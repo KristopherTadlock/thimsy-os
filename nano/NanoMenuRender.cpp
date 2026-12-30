@@ -7642,7 +7642,6 @@ void NanoMenu::render() {
             minimaXmbModal(/*oskOnSecondary=*/false), glassScreen || (mLookWave && mCpActive));
     const bool ndsCovers = waverules::ndsCovers(mNdsTheme, mCurrentEffect, ndsPlayerActive(), clockUp);
     if (mOverlayMode) {
-        const bool waveWasThere = ps3bg::ready();
         if (ovWallpaper) {
             // Launcher / no-app state: render the user's CHOSEN wallpaper exactly
             // like the home XMB instead of a hardcoded wave. renderEffect() honours
@@ -7658,8 +7657,9 @@ void NanoMenu::render() {
                 if (mPs3Xmb && mCurrentEffect != 22) {
                     ps3::layoutComputeNative(mWidth, mHeight);
                     lookStillScene();   // a look without the wave: this in its place
-                    ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                                  nanoTargetTurned(), /*compositeToScreen=*/false);
+                    // Shown where the player of another look than the XMB's is on XMB Waves, as at the home.
+                    ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat, nanoTargetTurned(),
+                                  /*compositeToScreen=*/!lookIsXmb() && mpWavesShown());
                 }
             }
         } else {
@@ -7687,8 +7687,9 @@ void NanoMenu::render() {
                               nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
             }
         }
-        // Loaded just now, for one of those screens: frozen from here on, as overlayGpuUnpark does it.
-        if (!waveWasThere && ps3bg::ready()) ps3bg::setScrimWaveFreeze(true);
+        // Loaded for one of those screens, or by Minima's own page later in the last frame: frozen from here on,
+        // as overlayGpuUnpark does it (no change once it is).
+        if (ps3bg::ready()) ps3bg::setScrimWaveFreeze(true);
         // Standard chrome blend (separate-alpha in overlay so opaque white chrome
         // reaches framebuffer alpha 1 and the live app cannot bleed through it).
         setUiBlend();

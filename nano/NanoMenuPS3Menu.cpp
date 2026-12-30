@@ -11007,14 +11007,15 @@ void NanoMenu::drawLookBackground(int panel) {
 }
 
 // The same in ps3bg's work texture, for the glass, the blurs and the PSP clock. Made once: of a video its
-// first picture (the clock moves it on).
+// first picture (the clock moves it on). A wallpaper is whole while the clock is up, else small.
 void NanoMenu::lookStillScene() {
     if (!ps3bg::still()) return;
     waverules::StillKey now;
     if (wallpaperActive(0)) {
         now.wallpaper = mWpTopIsVideo ? ~0u : mWpTexTop;
-        now.w = std::max(8, (int)(ps3::gFrameW / 8.0f));
-        now.h = std::max(8, (int)(ps3::gFrameH / 8.0f));
+        const bool clockUp = mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f;
+        now.w = waverules::stillSide(ps3::gFrameW, clockUp);
+        now.h = waverules::stillSide(ps3::gFrameH, clockUp);
     } else {
         lookBgColor(&now.r, &now.g, &now.b);
         now.w = now.h = 64;
@@ -20750,6 +20751,9 @@ void NanoMenu::renderLanguagePicker() {
     if (mPs3DlgBlurValid && frostBg)
         drawFrostedGlass(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f,
                          1.0f, 1.0f, 1.0f, 1.0f, ap, /*waveSpace=*/true);
+    // A look's own light background, or a wallpaper, is dimmed for the white text, as in gpDialogBackdrop.
+    if (frostBg && ps3bg::still() && ps3bg::backgroundLuma() >= 0.4f)
+        drawQuad(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f, 0.0f, 0.0f, 0.40f * ap);
     renderLanguageList("System Language", ap);
 }
 

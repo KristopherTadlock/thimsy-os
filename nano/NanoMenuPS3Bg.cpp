@@ -1004,7 +1004,7 @@ bool ready() { return sReady; }
 GLuint workTex() { return sWorkTex; }
 GLuint workFbo() { return sWorkFbo; }
 void workTexSize(int* w, int* h) { if (w) *w = sWorkW ? sWorkW : sFbW; if (h) *h = sWorkH ? sWorkH : sFbH; }
-void setScrimWaveFreeze(bool on) { sScrimFreeze = on; sScrimEpoch++; }
+void setScrimWaveFreeze(bool on) { if (on != sScrimFreeze) { sScrimFreeze = on; sScrimEpoch++; } }
 
 // Free ONLY the 21MB keyframe VBO (sWaveSeqVBO) and mark the sequence not-ready,
 // leaving the rest of ps3bg intact (gradient, work texture, shaders). Called when
