@@ -10,6 +10,9 @@
 //!                              key logs in (D50ssh)
 //! ```
 //!
+//! Exit status: 0 done, 2 usage, 3 the published password on a release image (Nano then says to choose another;
+//! thimsy-session's debug module), 1 any other failure.
+//!
 //! Only the hash is kept: BusyBox "cryptpw -m sha512" (the password goes to it on a pipe, never on a command line),
 //! written 0600 to /storage/.config/thimsy/ssh/root.hash on the data partition, through a temporary file and a rename,
 //! so updates keep it and a power cut leaves the old hash or the new one. Only that file and its folder are synced: a
@@ -36,8 +39,27 @@ use crate::values::whole_lines;
 
 const D50SSH: &str = "/etc/init.d/deferred/D50ssh";
 const USAGE: &str = "usage: thimsy-ssh-passwd [--stdin | --default]";
-/// The longest password: cryptpw would cut a line of 4 KiB, and nobody types as much.
-const MOST: usize = 1024;
+/// The longest password, in bytes: dropbear refuses every login with more (DROPBEAR_MAX_PASSWORD_LEN). Kept, such a
+/// password would only replace one that works. Nano has the same limit (platform/linux/Debug.cpp).
+const MOST: usize = 100;
+/// The exit status that says that the password is the published one.
+const PUBLIC: u8 = 3;
+
+/// Why nothing, or not all, was done, and the exit status for it.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub status: u8,
+    pub why: String,
+}
+
+impl<T: Into<String>> From<T> for Refusal {
+    fn from(why: T) -> Self {
+        Self {
+            status: 1,
+            why: why.into(),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -75,9 +97,9 @@ pub fn run(root: &Root, args: &[Vec<u8>]) -> u8 {
             let _ = writeln!(io::stdout(), "{done}");
             0
         }
-        Err(why) => {
-            let _ = writeln!(io::stderr(), "thimsy-ssh-passwd: {why}");
-            1
+        Err(refusal) => {
+            let _ = writeln!(io::stderr(), "thimsy-ssh-passwd: {}", refusal.why);
+            refusal.status
         }
     }
 }
@@ -87,15 +109,21 @@ pub fn change(
     root: &Root,
     mode: Mode,
     input: impl std::os::fd::AsFd,
-) -> Result<&'static str, String> {
+) -> Result<&'static str, Refusal> {
     let input = input.as_fd();
     let password = match mode {
-        Mode::Default => return forget(root),
+        Mode::Default => return Ok(forget(root)?),
         Mode::Stdin => from_program(input)?,
         Mode::Ask => from_terminal(input)?,
     };
     if password.0.is_empty() {
         return Err("the password is empty; nothing changed".into());
+    }
+    if password.0.len() > MOST {
+        return Err(format!(
+            "the password is longer than the {MOST} bytes SSH takes; nothing changed"
+        )
+        .into());
     }
     // cryptpw takes a line up to a CR or a NUL: root would have another password than this one, or none.
     if password.0.iter().any(|c| matches!(c, b'\r' | b'\0')) {
@@ -103,9 +131,12 @@ pub fn change(
     }
     if is_public(root, &password)? {
         if !root.is_dev() {
-            return Err("that password is public: choose another; nothing changed".into());
+            return Err(Refusal {
+                status: PUBLIC,
+                why: "that password is public: choose another; nothing changed".into(),
+            });
         }
-        return forget(root);
+        return Ok(forget(root)?);
     }
     let hash = crypt(root, &password, None)?;
     drop(password);
@@ -130,10 +161,12 @@ impl Drop for Secret {
     }
 }
 
-/// One line, without its end, and whether it had one. Read a byte at a time: what follows it is not this program's.
+/// One line, without its end, and whether it had one. Of one that is too long, all is read, so that nothing of it is
+/// left on the terminal for the shell, and just enough kept to tell. Read a byte at a time: what follows the line is
+/// not this program's.
 fn read_line(input: BorrowedFd, wait: impl Fn() -> bool) -> Result<(Secret, bool), String> {
     // Room for all of it from the start: a Vec that grows leaves copies behind.
-    let mut line = Secret(Vec::with_capacity(MOST));
+    let mut line = Secret(Vec::with_capacity(MOST + 1));
     loop {
         let mut byte = [0];
         if !wait() {
@@ -142,12 +175,8 @@ fn read_line(input: BorrowedFd, wait: impl Fn() -> bool) -> Result<(Secret, bool
         match sys::read_some(input.as_raw_fd(), &mut byte) {
             Ok(0) => return Ok((line, false)),
             Ok(_) if byte[0] == b'\n' => return Ok((line, true)),
-            Ok(_) if line.0.len() == MOST => {
-                return Err(format!(
-                    "the password is over {MOST} bytes; nothing changed"
-                ));
-            }
-            Ok(_) => line.0.push(byte[0]),
+            Ok(_) if line.0.len() <= MOST => line.0.push(byte[0]),
+            Ok(_) => {}
             Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
             Err(e) => return Err(format!("could not read the password: {}", why(&e))),
         }

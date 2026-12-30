@@ -48,7 +48,16 @@ fn give(world: &World, mode: Mode, input: &[u8]) -> Result<&'static str, String>
     let thread = std::thread::spawn(move || drop(writer.write_all(&input)));
     let result = change(&world.root(), mode, OwnedFd::from(reader));
     thread.join().unwrap();
-    result
+    result.map_err(|refusal| {
+        // Nano tells the user to choose another password by this alone.
+        let status = if refusal.why.contains("is public") {
+            3
+        } else {
+            1
+        };
+        assert_eq!(refusal.status, status, "{}", refusal.why);
+        refusal.why
+    })
 }
 
 fn set(world: &World, password: &[u8]) -> Result<&'static str, String> {
@@ -105,8 +114,11 @@ fn hostile_passwords_change_nothing() {
     let world = device();
     set(&world, b"first\n").unwrap();
     let old = world.read(HASH);
-    let long = [b'x'; 1025];
-    let cases: [(&[u8], &str); 10] = [
+    let long = [b'x'; 101];
+    let two_bytes = "\u{e9}".repeat(51);
+    let line = [&[b'x'; 100_000][..], b"\r\n"].concat();
+    let too_long = "longer than the 100 bytes SSH takes";
+    let cases: [(&[u8], &str); 12] = [
         (b"", "no password on stdin"),
         (b"\n", "the password is empty"),
         (b"\nsecond\n", "the password is empty"),
@@ -115,7 +127,9 @@ fn hostile_passwords_change_nothing() {
         (b"\0second\n", "a carriage return or a NUL"),
         (b"second\r\n", "a carriage return or a NUL"),
         (b"sec\0ond", "a carriage return or a NUL"),
-        (&long, "over 1024 bytes"),
+        (&long, too_long),
+        (two_bytes.as_bytes(), too_long),
+        (&line, too_long),
         (b"thimsy\n", "that password is public"),
         (b"thimsy", "that password is public"),
     ];
@@ -217,7 +231,7 @@ fn what_cryptpw_says_must_be_a_hash() {
     assert!(answer.contains("did not take the salt"), "{answer}");
     // One that reads nothing, given more than a pipe holds at once would be a SIGPIPE's end in a shell.
     world.tool("cryptpw", "exec <&-; exit 1");
-    let answer = set(&world, &[b'x'; 1024]).unwrap_err();
+    let answer = set(&world, &[b'x'; 100]).unwrap_err();
     assert_eq!(answer, "cryptpw failed; nothing changed");
     std::fs::remove_file(world.tools().join("cryptpw")).unwrap();
     if Command::new("cryptpw").arg("--help").output().is_err() {
