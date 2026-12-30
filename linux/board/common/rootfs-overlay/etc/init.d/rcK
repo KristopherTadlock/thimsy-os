@@ -153,13 +153,14 @@ wait_programs() {
 	done
 }
 
-# signal_wpa_cli SIGNAL: to the wpa_cli that D30net started, if it still is there: a
+# ask_wpa_cli: TERM to the wpa_cli that D30net started, if it still is there: a
 # number left in the file may be another program's by now. On TERM it says goodbye to
 # wpa_supplicant and waits up to 10 s for the answer, which one that was asked to end
 # in the same moment never gives: that held a restart for all of the 5 s (measured).
-# So it is asked first, and killed when it stayed. It only starts wpa-action and has
-# nothing to save.
-signal_wpa_cli() {
+# So it is asked first, and end_programs kills what stayed, by name: one that has not
+# written its number yet, or was started by hand, would hold the shutdown as long. It
+# only starts wpa-action and has nothing to save.
+ask_wpa_cli() {
 	[ -r "$R/run/wpa_cli.pid" ] || return 0
 	_pid= _name=
 	read -r _pid < "$R/run/wpa_cli.pid" || :
@@ -168,7 +169,7 @@ signal_wpa_cli() {
 	esac
 	[ -r "$R/proc/$_pid/comm" ] || return 0
 	read -r _name 2>/dev/null < "$R/proc/$_pid/comm" || :
-	[ "$_name" != wpa_cli ] || kill "-$1" "$_pid" 2>/dev/null || :
+	[ "$_name" != wpa_cli ] || kill -TERM "$_pid" 2>/dev/null || :
 }
 
 # end_programs: TERM to every program, KILL to what is left after 5 s, and 1 s
@@ -176,7 +177,7 @@ signal_wpa_cli() {
 # the step is called, with the name of everyone who was left.
 end_programs() {
 	LAST_LEFT= killed=
-	signal_wpa_cli KILL
+	pkill -KILL -x wpa_cli 2>/dev/null
 	kill -TERM -1 2>/dev/null
 	if ! wait_programs 5 && programs_left all; then
 		killed=$LEFT
@@ -194,7 +195,7 @@ if [ -r "$R/run/thimsy/boot/shutdown" ]; then
 	read -r VERB asked closed < "$R/run/thimsy/boot/shutdown" || :
 fi
 # Never in a test root: the number would be a program of the host's.
-[ -n "$R" ] || signal_wpa_cli TERM
+[ -n "$R" ] || ask_wpa_cli
 thimsy_uptime
 if [ -n "$closed" ]; then
 	centis "$asked"

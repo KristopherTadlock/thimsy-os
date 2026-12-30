@@ -5362,6 +5362,7 @@ class TestInitGlue(WorldCase):
 now=10000 goes=
 tick() { printf '%%d.%%02d 1.00\\n' $((now / 100)) $((now %% 100)) > "$R/proc/uptime"; }
 gone() { if [ "$goes" = 0 ]; then rm -rf "$R/proc/70"; fi; }
+pkill() { :; }
 kill() {
 	[ "$1" != -0 ] || return 0
 	echo "$*" >> "$R/signals"
@@ -5409,6 +5410,9 @@ echo "$((now - 10000)) $ENDED" > "$R/end.out"
         self.assertEqual(self.end_programs(9, others=("wpa_cli", "Web Content"))[1],
                          "programs (stuck, wpa_cli, Web Content killed)")
 
+    # One by hand or without its file is still killed before the 5 s begin (CU-SHUTDOWN-8).
+    EVERYONE = ["pkill -KILL -x wpa_cli", "-TERM -1", "-KILL -1"]
+
     def wpa_cli(self, pidfile: Optional[str], name: str = "wpa_cli") -> List[str]:
         """The signals of rcK's two orders to wpa_cli and the shared TERM, with process 71 called `name`."""
         rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
@@ -5417,11 +5421,11 @@ echo "$((now - 10000)) $ENDED" > "$R/end.out"
 . "$THIMSY_ROOT/usr/share/thimsy/init/lib.sh"
 %s
 kill() { echo "$*" >> "$R/signals"; }
+pkill() { echo "pkill $*" >> "$R/signals"; }
 kill -0 stand-in 2>/dev/null
 grep -q "^-0 stand-in$" "$R/signals" || exit 3
 : > "$R/signals"
-signal_wpa_cli TERM
-[ ! -e "$R/ends" ] || rm -rf "$R/proc/71"
+ask_wpa_cli
 end_programs
 ''' % functions)
         os.chmod(str(self.w.root / "ask"), 0o755)
@@ -5437,15 +5441,12 @@ end_programs
 
     def test_wpa_cli_is_asked_and_then_killed_before_the_others_are_asked(self) -> None:
         # CU-SHUTDOWN-9. It stays, as with a wpa_supplicant that does not answer (still connecting, hung).
-        self.assertEqual(self.wpa_cli("71\n"), ["-TERM 71", "-KILL 71", "-TERM -1", "-KILL -1"])
-
-    def test_a_wpa_cli_that_goes_when_asked_is_not_killed(self) -> None:
-        self.w.write("ends", "")
-        self.assertEqual(self.wpa_cli("71\n"), ["-TERM 71", "-TERM -1", "-KILL -1"])
+        self.assertEqual(self.wpa_cli("71\n"), ["-TERM 71"] + self.EVERYONE)
 
     def test_only_wpa_cli_itself_gets_wpa_clis_signals(self) -> None:
-        both = ["-TERM -1", "-KILL -1"]
-        self.assertEqual(self.wpa_cli(None), both)                        # Wi-Fi is off
+        both = self.EVERYONE
+        # Wi-Fi is off, or it has not written its number yet: the KILL by name is for that one.
+        self.assertEqual(self.wpa_cli(None), both)
         self.assertEqual(self.wpa_cli("72\n"), both)                      # a file it left
         self.assertEqual(self.wpa_cli("71\n", "wpa_supplicant"), both)    # the number is another program's now
         self.assertEqual(self.wpa_cli("71\n", "wpa_cli_x"), both)
