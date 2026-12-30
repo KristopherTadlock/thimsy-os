@@ -18,6 +18,8 @@ pub mod json;
 pub mod library_file;
 pub mod library_read;
 pub mod number;
+pub mod owned_files;
+pub mod sha256;
 #[cfg(test)]
 mod testing;
 pub mod wire;

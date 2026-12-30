@@ -17328,10 +17328,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..1032739543e
+index 00000000000..063ab8bb0fa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,136 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17423,6 +17423,17 @@ index 00000000000..1032739543e
 +NANO_FFI_CALL(nano_ffi_new_file_write);
 +NANO_FFI_CALL(nano_ffi_new_file_commit);
 +NANO_FFI_DROP(nano_ffi_new_file_free);
++
++// NanoOwnedFiles.cpp
++NANO_FFI_CALL(nano_ffi_owned_migration_done);
++NANO_FFI_CALL(nano_ffi_owned_record_migration);
++NANO_FFI_CALL(nano_ffi_owned_migration_records);
++NANO_FFI_CALL(nano_ffi_owned_file_record);
++NANO_FFI_CALL(nano_ffi_owned_file_records);
++NANO_FFI_CALL(nano_ffi_owned_record_files);
++NANO_FFI_CALL(nano_ffi_owned_forget_file);
++NANO_FFI_CALL(nano_ffi_owned_owns_text);
++NANO_FFI_CALL(nano_ffi_owned_sha256_hex);
 +
 +// NanoDigest.h
 +NANO_FFI_NEW(nano_ffi_digest);

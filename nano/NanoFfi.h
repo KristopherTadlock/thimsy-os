@@ -90,6 +90,17 @@ NANO_FFI_CALL(nano_ffi_new_file_write);
 NANO_FFI_CALL(nano_ffi_new_file_commit);
 NANO_FFI_DROP(nano_ffi_new_file_free);
 
+// NanoOwnedFiles.cpp
+NANO_FFI_CALL(nano_ffi_owned_migration_done);
+NANO_FFI_CALL(nano_ffi_owned_record_migration);
+NANO_FFI_CALL(nano_ffi_owned_migration_records);
+NANO_FFI_CALL(nano_ffi_owned_file_record);
+NANO_FFI_CALL(nano_ffi_owned_file_records);
+NANO_FFI_CALL(nano_ffi_owned_record_files);
+NANO_FFI_CALL(nano_ffi_owned_forget_file);
+NANO_FFI_CALL(nano_ffi_owned_owns_text);
+NANO_FFI_CALL(nano_ffi_owned_sha256_hex);
+
 // NanoDigest.h
 NANO_FFI_NEW(nano_ffi_digest);
 NANO_FFI_CALL(nano_ffi_digest_update);

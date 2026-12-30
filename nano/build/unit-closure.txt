@@ -66,7 +66,7 @@ NanoOskFiles_test	-	-
 NanoOtaVersion_test	-	-
 NanoOverlayPause_test	-	-
 NanoOverlayRaise_test	-	-
-NanoOwnedFiles_test	NanoJson.cpp NanoOwnedFiles.cpp	-
+NanoOwnedFiles_test	NanoOwnedFiles.cpp	-
 NanoPadActions_test	-	-
 NanoPadLights_test	NanoJson.cpp	-
 NanoPadMerge_test	-	-

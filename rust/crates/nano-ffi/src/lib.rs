@@ -14,6 +14,7 @@ pub mod digest;
 pub mod files;
 pub mod json;
 pub mod library;
+pub mod owned_files;
 
 use std::ffi::c_char;
 

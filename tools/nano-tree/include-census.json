@@ -2233,7 +2233,7 @@
   },
   "NanoOwnedFiles.cpp": {
    "includes": [
-    "nano:NanoJson.h",
+    "nano:NanoFfiCall.h",
     "nano:NanoOwnedFiles.h"
    ]
   },

@@ -79,6 +79,13 @@ fn copy_all(from: &mut File, out: &mut File) -> io::Result<()> {
     }
 }
 
+/// Reads as many bytes as the file had when it was opened; None where it does not have them any more.
+pub fn read_whole(mut file: &File, size: u64) -> Option<Vec<u8>> {
+    let mut text = vec![0; usize::try_from(size).ok()?];
+    file.read_exact(&mut text).ok()?;
+    Some(text)
+}
+
 /// A new file beside `path` under a name of this call's own, and that name.
 pub fn open_temp(path: &[u8]) -> (io::Result<File>, Vec<u8>) {
     let (folder, name) = split(path);
