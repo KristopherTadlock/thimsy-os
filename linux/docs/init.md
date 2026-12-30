@@ -245,7 +245,8 @@ What runs beside Nano's way to its menu, so that neither the cores nor the card 
   before. `/run/thimsy/boot/readahead.txt` says what was read, and `boot_times.py` when. It ends at the menu, after 30 s, or at
   the first read error. It asks for up to 1 MiB at a time.
 - **The list by a recording (BOOT-1S).** `board/<family>/readahead.rec`, where a family has one, is the pages one
-  start really used, in the order of use; the list then has those pages only. To make it: a development card,
+  start really used, in the order of use; the list then has those pages only. To make it: a development card with
+  its programs in the system (a layout `*-test1g`: the tool is in Python, which leaves the others' system),
   `thimsy-record-start`, a restart, and once the menu shows `thimsy-record-start print > readahead.rec` (it is in
   `/storage/.bootlog/<n>/boot/start-pages.txt` too). A recording fits an image file by file: a file that has changed since
   is listed as without a recording, and a recording of which less than half fits is refused as a whole. The build's

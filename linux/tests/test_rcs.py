@@ -4133,7 +4133,7 @@ class DevLogTest(WorldCase):
         self.assertIn(["/storage/.bootlog/1/dmesg.txt"],
                       [[a.replace(posix(self.w.root), "") for a in c["args"]] for c in self.w.calls() if c["tool"] == "fsync"])
 
-    def recorded_start(self) -> List[str]:
+    def recorded_start(self, tool: bool = True) -> List[str]:
         """S00devlog's record_start alone, with the menu on the screen; what thimsy-record-start was asked."""
         body, _, tail = self.SCRIPT.read_text(encoding="utf-8").partition('\ncase ${1:-start} in\n')
         self.assertTrue(tail)
@@ -4144,6 +4144,8 @@ class DevLogTest(WorldCase):
                  'read -r fault < "$THIMSY_ROOT/sys/kernel/tracing/events/filemap/mm_filemap_fault/enable"\n'
                  'echo "$* $on $around $fault" >> "$THIMSY_ROOT/recorded"\n')
         os.chmod(str(self.w.bin / "thimsy-record-start"), 0o755)
+        if not tool:
+            (self.w.bin / "thimsy-record-start").unlink()
         self.w.write("run/thimsy/props/sys.thimsy.nano.menu_shown", "1")
         self.w.run("etc/init.d/devlog-test")
         recorded = self.w.root / "recorded"
@@ -4173,6 +4175,15 @@ class DevLogTest(WorldCase):
         self.assertEqual(text("sys/kernel/debug/fault_around_bytes"), "65536")
         self.assertEqual(text("sys/kernel/tracing/events/enable"), "0")
         self.assertEqual(self.recorded_start(), ["read 0 4096 1"])    # and the next one is not
+
+    def test_a_card_without_the_recording_tool_starts_as_ever(self) -> None:
+        # CU-PROGRAMS-17: an order an earlier card left on /storage.
+        self.mounts("/dev/mmcblk1p4 /storage ext4")
+        self.tracing()
+        self.w.write("storage/.record-start", "")
+        self.assertEqual(self.recorded_start(tool=False), [])
+        self.assertFalse((self.w.root / "storage/.record-start").exists())
+        self.assertEqual((self.w.root / "sys/kernel/debug/fault_around_bytes").read_text(encoding="utf-8").strip(), "65536")
 
     def test_a_kernel_that_cannot_record_starts_as_ever(self) -> None:
         self.mounts("/dev/mmcblk1p4 /storage ext4")

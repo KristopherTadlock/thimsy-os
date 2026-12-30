@@ -211,6 +211,7 @@ def choose(root: str, table: dict) -> Tuple[List[Program], Set[str]]:
             programs[-1].files = files
     drop, empty = select(root, table.get("drop", []))
     bad += ["drop: nothing is named %s" % p for p in empty]
+    drop |= select(root, table.get("drop_dev", []))[0]       # only a development system has these
     owner: Dict[str, str] = {}
     for who, files in [(p.id, p.files) for p in programs] + [("drop", drop)]:
         for f in sorted(files):

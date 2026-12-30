@@ -602,17 +602,30 @@ class BundleTest(Rig):
         self.assertIn("same.gb is a link", said)
 
 
-class ShippedTableTest(unittest.TestCase):
+class ShippedTableTest(Rig):
     """linux/tools/programs.json itself. Its globs are held against a real root by each build of a card."""
 
     def test_the_table(self) -> None:
         table = pp.read_table(str(LINUX / "tools/programs.json"))
-        self.assertEqual(set(table), {"programs", "keep", "drop", "folders"})
+        self.assertEqual(set(table), {"programs", "keep", "drop", "drop_dev", "folders"})
         ids = [e["id"] for e in table["programs"]]
         self.assertIn("core-*", ids)
         for e in table["programs"]:
             self.assertIn(e["group"], ids)
         self.assertEqual(table["folders"], ["usr/share/retroarch/shaders"])
+
+    def test_a_development_systems_own_files(self) -> None:
+        """Those of rootfs-overlay-dev, by the shipped table's drop_dev: Python leaves with PortMaster."""
+        dev = LINUX / "board/common/rootfs-overlay-dev"
+        files: Files = {p.relative_to(dev).as_posix(): p.read_bytes() for p in dev.rglob("*") if p.is_file()}
+        self.assertIn("usr/bin/thimsy-record-start", files)
+        files["usr/bin/python3"] = elf("libc.so.6")
+        ports = entry("ports", "usr/bin/python*")
+        dropped = pp.read_table(str(LINUX / "tools/programs.json"))["drop_dev"]
+        self.good([ports], more=files, drop_dev=dropped)
+        self.assertNotIn("usr/bin/thimsy-record-start", self.left())
+        self.assertIn("etc/init.d/S00devlog", self.left())
+        self.good([ports], more={"usr/bin/python3": elf("libc.so.6")}, drop_dev=dropped)      # a release has none
 
     def test_what_nano_reads_without_a_launch_stays(self) -> None:
         """linux/docs/programs.md 1.4."""

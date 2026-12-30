@@ -52,5 +52,6 @@
            "libav*", "libsw*", "libpostproc.so*", "libz.so*"],
   "drop": ["usr/bin/psl-make-dafsa", "usr/bin/retroarch-cg2glsl",
            "usr/libexec/libinput/libinput-analyze-buttons", "usr/libexec/libinput/libinput-list-kernel-devices"],
+  "drop_dev": ["usr/bin/thimsy-record-start"],
   "folders": ["usr/share/retroarch/shaders"]
 }
