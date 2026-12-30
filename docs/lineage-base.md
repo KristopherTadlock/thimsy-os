@@ -223,9 +223,11 @@ Each step ends in something that can be tested alone, and the next one starts fr
 5. *Done:* the build stops on a system the mods don't know.
 6. *Done:* the free pictures that only passed through GammaOS (1,063 files, 9.4 MB: RetroArch's, ES-DE's,
    Font Awesome's, Daijishou's) are kept in this repository. No image changes.
-7. fake08, the PICO-8 core, built from its source at the commit Linux builds. It is the last RetroArch core
-   that comes from GammaOS. The built file has to be published where the build can fetch it; one
-   PICO-8 game on a device.
+7. fake08, the PICO-8 core, built from its source at the commit Linux builds, with Linux's patch
+   (`linux/gpl/patches/libretro-fake08`), so that a card's PICO-8 save states work on both systems. It is the
+   last RetroArch core that comes from GammaOS. The built file has to be published where the build can fetch
+   it; one PICO-8 game on a device. PICO-8 states a Cube made before do not load in the new core as they
+   are (CU-PICO8-STATES).
 8. The RetroArch pack made by us from the app's own files, our cores and our settings. No Android
    compile; needs a wide test on a device, because every core and controller profile is in it.
 9. With the next Android compile: our own menu sounds for the Minima theme; the parts of GammaOS's
