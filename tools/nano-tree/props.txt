@@ -325,6 +325,7 @@ persist.gammaos.nano.raise.lists_late
 persist.gammaos.nano.raise.lock_mb
 persist.gammaos.nano.raise.press
 persist.gammaos.nano.raise.rehearse
+persist.gammaos.nano.raise.rest_behind
 persist.gammaos.nano.raise.small_set
 persist.gammaos.nano.rescue.always
 persist.gammaos.nano.rescue.rotate
