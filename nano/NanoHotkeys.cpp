@@ -1015,14 +1015,7 @@ std::vector<std::string> ruleFiles(const std::string& path, const std::string& r
 }
 
 ProvisionState provisionState() {
-    char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {};
-    property_get(hkcombo::kProp, combo, "");
-    property_get(hkcombo::kLegacyProp, legacy, "");
-    ProvisionState s;
-    // As raComboSync: the combo PhoneWindowManager resolves (L3 + R3 on a device without stick clicks
-    // is Start + Select), with Universal Hotkeys on.
-    s.comboOnSticks = hkcombo::raComboActive(hkcombo::resolve(combo, legacy, devkeys::current().stickClicks),
-                                             property_get_bool("persist.gammaos.hotkeys.enable", true));
+    ProvisionState s;   // comboOnSticks stays false: the L3 + R3 combo never reaches the game
     char enable[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.gamepad.enable", enable, "");
     // On where unset, a stored Off kept (nanoslots::enableOn, section 14).

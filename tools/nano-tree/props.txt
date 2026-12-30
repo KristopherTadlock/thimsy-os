@@ -572,6 +572,7 @@ ro.thimsy.build.type
 ro.thimsy.commit
 ro.thimsy.device.function_label
 ro.thimsy.device.function_only
+ro.thimsy.device.stick_clicks
 ro.thimsy.release
 ro.thimsy.version
 service.adb.tcp.port

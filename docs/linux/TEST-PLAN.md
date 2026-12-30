@@ -26,6 +26,24 @@ The checks owed by the PR 160 work, on Android and Linux, are in [device-checks.
   - dual screen: the game on the monitor pauses and the built-in screen's app is not covered (`am start` has no `--display` yet);
   - summon-to-first-frame of the map stays within its budget, and `getprop aaudio.mmap_policy` per SoC (only for the opt-in `sigstop`).
 
+### Hotkey combo L3 + R3, and nothing of a hotkey in the game (CU-COMBO-DEFAULT, CU-HOTKEY-HOLD, 2026-12-30): host-tested, device checks open
+
+Android (Cube) and Linux (RG ARC, where L3 and R3 are Z and C), unless one is named.
+
+- [ ] An install whose Hotkey Combo was never set: the row says L3 + R3. One with Start + Select chosen: it still says so after the update.
+- [ ] In a RetroArch game L3 + R3 + R1 saves as R1 is let go, also with R3 pressed two seconds after L3. The game does nothing for any of the three. Held 3 s, the two quit.
+- [ ] In a game that uses L3 (a PlayStation 2 one): a short click works as before; held, the game acts once as it is let go.
+- [ ] L3 + R3 held, a stick and the D-pad moved, all let go in different orders: the game's character does not move, and nothing stays pressed or tilted afterwards. The same with a stick held before the combo: the character walks on until the stick is let go.
+- [ ] Start + Select in a game reaches it as pressed. L1 + R1 + Start + Select opens RetroArch's menu and another emulator's, with the combo on L3 + R3 and on Start + Select.
+- [ ] Hotkey Combo on Start + Select: Start alone pauses as it is let go; Start + Select + R1 saves and the game does not pause.
+- [ ] A DS game in SeedlessDS: L3 alone swaps the screens, R3 alone changes the layout, L3 + R3 + R1 does neither and saves.
+- [ ] Browser: L3 and R3 alone close and open a tab, both together do neither. Mouse Mode still goes on and off with Select + R1.
+- [ ] A controller without stick clicks joined to player 1: Start + Select + R1 on it saves; after it is disconnected Start + Select is the game's again.
+- [ ] L3 held while the Quick Menu opens, the game is closed, and the device sleeps and wakes: nothing is pressed in the game afterwards.
+- [ ] Linux: a PortMaster port still quits with Start + Select, and with L3 + R3 held 3 s.
+- [ ] Android, a Wii game with the Remote: Select held, R3 clicked opens Home as R3 is let go.
+- [ ] `getevent -lp` on a TrimUI Brick and a MagicX Mini Zero 28: whether they have BTN_THUMBL and BTN_THUMBR (their `stick_clicks` in `mods/device-keys.json` is a guess).
+
 ### Analog triggers in hotkey chords (parity-10, #131): host-tested, device checks open
 
 On an RG ARC-D or ARC-S (`controls.md` 6.2, DECISIONS.md CU-PARITY-10):

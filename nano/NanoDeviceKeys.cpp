@@ -139,6 +139,7 @@ Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop) 
         m.function.insert(m.function.begin(), Key{label, 316, "BUTTON_MODE", false, ""});
     }
     if (prop("ro.thimsy.device.function_only") == "1") m.back.clear();
+    m.stickClicks = prop("ro.thimsy.device.stick_clicks") != "0";
     return m;
 }
 

@@ -454,6 +454,13 @@ int southEvdev(const PadModel& m) {
     return in.kind == Input::kEvKey ? in.code : 0;
 }
 
+// The hotkey combo to show for the pad in hand: the one in effect, or Start + Select for a controller
+// without L3 or R3, which has that one instead (hkcombo::startSelectToo).
+static hkcombo::Combo comboFor(const ReaderEnv& env, const PadModel& pad) {
+    const hkcombo::Combo c = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), env.stickClicks);
+    return hkcombo::startSelectToo(c, !pad.has(Phys::L3) || !pad.has(Phys::R3)) ? hkcombo::startSelect() : c;
+}
+
 Phys settingButton(const std::string& value, const PadModel& m) {
     static const std::pair<const char*, Phys> kFace[] = {
         {"FACE_SOUTH", Phys::South}, {"FACE_EAST", Phys::East}, {"FACE_NORTH", Phys::North}, {"FACE_WEST", Phys::West}};
@@ -1482,7 +1489,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
             std::string rest = b.control;
             if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
-                const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
+                const hkcombo::Combo combo = comboFor(env, pad);
                 if (!combo.enabled) continue;
                 rest = std::string(hkcombo::kButtons[combo.button[0]].evdev) + "+" + hkcombo::kButtons[combo.button[1]].evdev;
             }
@@ -1696,9 +1703,8 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
             rows.push_back({buf, "Quit game"});
             any = true;
         }
-        // The hotkey combo, named from the pad in hand. No row when it is off, the pad lacks one of
-        // its buttons, or Controller Bindings is off (the combo does nothing then).
-        const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
+        // The hotkey combo, named from the pad in hand. No row when it is off, the pad has neither pair, or Controller Bindings is off (the combo does nothing then).
+        const hkcombo::Combo combo = comboFor(env, pad);
         if (any && combo.enabled && on("sys.gammaos.bindings.enabled")) {
             const Phys a = settingButton(hkcombo::kButtons[combo.button[0]].android, pad);
             const Phys b = settingButton(hkcombo::kButtons[combo.button[1]].android, pad);

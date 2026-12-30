@@ -60,6 +60,13 @@ final class InputDevice {
     int getSources() { return mSources; }
     boolean isExternal() { return mExternal; }
     int getControllerNumber() { return number; }
+    static final int SOURCE_GAMEPAD = ThimsyDeviceKeys.SOURCE_GAMEPAD;
+    boolean supportsSource(int source) { return (mSources & source) == source; }
+    /** "no_sticks": a controller without stick clicks. */
+    boolean[] hasKeys(int... keys) {
+        final boolean has = !mName.startsWith("Classic");
+        return new boolean[] {has, has};
+    }
 }
 
 final class InputManager {
@@ -97,6 +104,7 @@ final class InputManager {
                 case "same_model": return new InputDevice("Xbox Wireless Controller", 0x045e, 0x0b13, PAD_SOURCES, true);
                 case "node_of_1":
                     return new InputDevice("Xbox Wireless Controller Buttons", 0x045e, 0x0b13, PAD_SOURCES, true);
+                case "no_sticks": return new InputDevice("Classic Controller", 0x057e, 0x2017, PAD_SOURCES, true);
                 case "keyboard":
                     return new InputDevice("Keyboard", 0x046d, 0xc33f, ThimsyDeviceKeys.SOURCE_KEYBOARD, true);
                 case "built_in": return new InputDevice("Handheld Keys", 0, 0, PAD_SOURCES, false);
@@ -133,6 +141,7 @@ final class Handler {
 final class ThimsyHotkeyController {
     static final String QUIT = "quit", SAVE_STATE = "save", LOAD_STATE = "load", FAST_FORWARD = "ff",
             REWIND = "rewind", DISC_NEXT = "disc", MENU = "menu";
+    static final long TAP_HOLD_MS = 100;
     void onAction(String a) { PhoneWindowManager.log.add(a); }
     boolean hasMenu(String pkg) { return pkg.startsWith("emulator with a menu"); }
     int menuButton(String pkg) {   // one opens its menu at Select's press by itself
@@ -147,8 +156,8 @@ public final class PhoneWindowManager {
     static final int PAD2 = 8;   // another one ("+l1@2"): a hotkey's only with Controller Enable off ("gammapad=0"),
                                  // and then only where it is player 1's too (ThimsyDeviceKeys.playerOneDevices)
 
-    // The keys the app has down. HAS: one that heeds the cancelled releases the dispatcher sends as a key of the
-    // pad is kept from it; IGNORES: one that does not (YabaSanshiro 2).
+    // The keys the app has down. HAS: one that heeds the cancelled releases the dispatcher sends as the function
+    // button is kept from it; IGNORES: one that does not (YabaSanshiro 2).
     private static final Set<Integer> HAS = new HashSet<>();
     private static final Set<Integer> IGNORES = new HashSet<>();
     private static final Set<Integer> HAS2 = new HashSet<>();   // of PAD2's
@@ -248,7 +257,8 @@ public final class PhoneWindowManager {
     private boolean nanoOverApp(int policyFlags) { return !"1".equals(SystemProperties.get("show_overlay", "0")); }
     private boolean nanoFunctionOverApp(int policyFlags, boolean home) { return nanoOverApp(policyFlags); }
     private boolean nanoComboOverApp(int policyFlags) {
-        return !"0".equals(SystemProperties.get("sys.gammaos.bindings.enabled", "")) && nanoOverApp(policyFlags);
+        return !"0".equals(SystemProperties.get("sys.gammaos.bindings.enabled", ""))
+                && SystemProperties.getBoolean("persist.gammaos.hotkeys.enable", true) && nanoOverApp(policyFlags);
     }
     private boolean nanoAnbernicOverApp(int policyFlags) { return nanoOverApp(policyFlags); }
     private boolean nanoKeyPhysicallyHeld(int keyCode) { return held(keyCode); }
@@ -358,8 +368,8 @@ public final class PhoneWindowManager {
         }
         if (intercept(e, trigger && !second) != 0) {
             toApp(e, "");
-        } else if (!trigger && !second) {
-            HAS.clear();
+        } else if (!KeyEvent.isGamepadButton(code)) {
+            HAS.clear();   // a pad button kept from the app lets go of nothing there (InputDispatcher)
         }
         mHandler.runDue();
     }

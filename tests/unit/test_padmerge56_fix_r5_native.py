@@ -154,7 +154,7 @@ public:
         for (auto& p : mPads) p = std::make_unique<VirtualGamepad>();
         mVirtualGamepad = mPads[1].get();
         TriggerGate::Config c;
-        c.keyL = c.keyR = c.enabled = true;
+        c.keyL = c.keyR = true;
         mTriggerGate.configure(c, &mPendingTriggerKeys);
         mTriggerGate.setCombo(BTN_SELECT, BTN_START);
     }

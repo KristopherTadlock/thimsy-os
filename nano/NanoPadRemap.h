@@ -46,7 +46,7 @@ namespace padremap {
 
 // Button Combo Map: the second button of a combo counts only when it goes down within this long of
 // the first (either order). gammapad's own window for its button chords (BrowserMode.cpp's
-// COMBO_WINDOW_MS, 200 ms, the same as NanoHotkeyCombo.h's kWindowMs). Guess: InputTransformer.cpp's
+// COMBO_WINDOW_MS, 200 ms, when this was written; the hotkey combo has no window any more). Guess: InputTransformer.cpp's
 // combo window is not in the patch; this is the value gammapad uses elsewhere.
 inline constexpr int kComboWindowMs = 200;
 

@@ -102,7 +102,7 @@
 #include "NanoScreenChoice.h" // the main screen swap: holds and the settle wait
 #include "NanoScreenRoles.h"  // the built-in screen as the main screen: where the menus and apps go
 #include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
-#include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
+#include "NanoHotkeyCombo.h" // the hotkey combo (L3 + R3 by default)
 #include "NanoUsbGuard.h"    // the USB link to a computer kept steady under a file transfer
 #include "NanoWriteBuffer.h" // the kernel's write buffer sized for the storage being written
 #include "NanoM3u.h"         // a music playlist that is the player's .m3u file: changes to it

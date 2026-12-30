@@ -88,6 +88,7 @@ void Router::updateMouse() {
     // under it.
     if (mouse_.takeToggle(now_) && mouseComboAllowed()) {
         mouseWanted_ = !mouseWanted_;
+        chords_.spendCombo();  // a Select held for it was the switch's: no tap as it is let go
         host_->set(pp::kMouseActiveKey, mouseWanted_ ? "1" : "0");
         host_->route(std::string("Select + R1 held: mouse mode ") + (mouseWanted_ ? "on" : "off"));
     }
@@ -148,6 +149,9 @@ void Router::updateBrowser() {
     if (on && mouse_.active()) settleXform(PadMode::Browser);   // Mouse Mode hands over (below)
     if (!on && !mouse_.active()) modeXform(PadMode::Game);
     browser_.setActive(on, now_, &out);
+    // It reads the pad now, or a game does: a combo button held across that is no tap for either.
+    chords_.setBrowser(on);
+    chords_.spendCombo();
     if (!out.empty()) host_->padEvents(out);
     if (on) modeXform(PadMode::Browser);
     if (!on && !mouse_.active()) host_->mouseDevice(false);
@@ -553,6 +557,7 @@ void Router::detachPad(int id, PadRec& p) {
             if (!out.empty()) host_->playerEvents(p.player, out);
         }
         p.source = -1;
+        if (p.player == Players::kBuiltIn) refreshPadSticks();
     }
     if (lastPressed_ == id) lastPressed_ = -1;
 }
@@ -562,6 +567,7 @@ void Router::attachPadTo(int id, PadRec& p, int player) {
     if (!core) return;  // the device is not there yet, or could not be made
     p.source = core->attachMember(p.caps, faceTagForExternal(p.info), padCodesOf(p.info));
     if (p.source < 0) return;
+    if (player == Players::kBuiltIn) refreshPadSticks();
     // A button held as it came here (from another player, or the row pressed on this pad) is no press on this
     // device, nor to the hotkey layer (adopt).
     std::set<uint16_t> keys;
@@ -582,6 +588,24 @@ void Router::attachPadTo(int id, PadRec& p, int player) {
     if (out.empty()) return;
     if (player == Players::kBuiltIn) emitPad(out);
     else host_->playerEvents(player, out);
+}
+
+void Router::refreshPadSticks() {
+    // By controller, not by node: a pair of Joy-Cons has one stick click on each. A node that is no whole pad
+    // (motion, a touchpad) says nothing by itself.
+    std::map<int, std::pair<bool, std::set<uint16_t>>> members;
+    for (const auto& [id, p] : pads_) {
+        if (p.player != Players::kBuiltIn || p.source < 0 || p.member == kBuiltInMember) continue;
+        auto& m = members[p.member];
+        m.first |= fullPad(p.caps);
+        for (const auto& b : mergedRoutes(p.caps, merger_->layout(), p.source, padCodesOf(p.info)).buttons) {
+            m.second.insert(b.second.code);
+        }
+    }
+    chords_.setPadWithoutSticks(std::any_of(members.begin(), members.end(), [](const auto& m) {
+        const std::set<uint16_t>& keys = m.second.second;
+        return m.second.first && !(keys.count(BTN_THUMBL) && keys.count(BTN_THUMBR));
+    }));
 }
 
 void Router::applyTo(int player, Merger* core, std::vector<OutEvent>* out) {
@@ -1151,8 +1175,10 @@ int64_t Router::nextDeadlineNs() const {
                        mouse_.nextDeadlineNs(), browser_.nextDeadlineNs(), sessionEndAt_}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
-    for (const PadTap& t : padTaps_) {
-        if (next < 0 || t.upAt < next) next = t.upAt;
+    for (const std::vector<PadTap>* taps : {&padTaps_, &comboTaps_}) {
+        for (const PadTap& t : *taps) {
+            if (next < 0 || t.upAt < next) next = t.upAt;
+        }
     }
     for (const auto& k : kept_) {
         if (k.second.endAt >= 0 && (next < 0 || k.second.endAt < next)) next = k.second.endAt;
@@ -1383,7 +1409,13 @@ void Router::followGame() {
     hot_.setGame(definition, launch, now_, &hotOut_);
     chords_.setOwnMenu(hot_.opensMenu(), hot_.menuButton());
     hot_.setStage(!stagePid.empty());
+    const bool wasAsleep = asleep_;
     asleep_ = host_->get(pp::kPowerStateKey) == "sleeping" && host_->get(pp::kGameWokenKey) != "1";
+    if (asleep_ && !wasAsleep) {
+        // Nothing stays pressed in the sleeping game, and a combo button let go meanwhile is no tap for it.
+        chords_.spendCombo();
+        releaseComboTaps(/*all=*/true);
+    }
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
     // Dock wake: under a game, and at the home unless Nano's own sleep loop reads the buttons
     // itself (core/DockWake.h).
@@ -1525,6 +1557,9 @@ void Router::runActions() {
                                           OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
                     }
                     break;
+                case ChordAction::Kind::Tap:
+                    if (a.key >= 0) comboTap(static_cast<uint16_t>(a.key));
+                    break;
                 case ChordAction::Kind::Function:
                     // The function button's state, for the session's function + Volume (C-9b).
                     host_->set(pp::kFnKey, a.down ? "1" : "0");
@@ -1585,6 +1620,32 @@ void Router::padTap(uint16_t code) {
     padTaps_.push_back(PadTap{code, now_ + HotkeyRouter::kTapNs});
 }
 
+void Router::comboTap(uint16_t code) {
+    if (!merger_) return;
+    std::vector<OutEvent> out;
+    // Tapped again before its release: let go first, so the game sees a second press.
+    comboTaps_.erase(std::remove_if(comboTaps_.begin(), comboTaps_.end(),
+                                    [code](const PadTap& t) { return t.code == code; }),
+                     comboTaps_.end());
+    merger_->setTapped(code, false, &out);
+    merger_->setTapped(code, true, &out);
+    comboTaps_.push_back(PadTap{code, now_ + HotkeyRouter::kTapNs});
+    if (!out.empty()) emitPad(out);
+}
+
+void Router::releaseComboTaps(bool all) {
+    std::vector<OutEvent> out;
+    for (auto it = comboTaps_.begin(); it != comboTaps_.end();) {
+        if (!all && it->upAt > now_) {
+            ++it;
+            continue;
+        }
+        if (merger_) merger_->setTapped(it->code, false, &out);  // nothing where a menu let it go already
+        it = comboTaps_.erase(it);
+    }
+    if (!out.empty()) emitPad(out);
+}
+
 void Router::releasePadTaps(bool all) {
     for (auto it = padTaps_.begin(); it != padTaps_.end();) {
         if (!all && it->upAt > now_) {
@@ -1598,6 +1659,7 @@ void Router::releasePadTaps(bool all) {
 
 void Router::runButtonActions() {
     releasePadTaps(/*all=*/false);  // the taps that came due
+    releaseComboTaps(/*all=*/false);
     buttons_.tick(now_, &fired_);
     std::vector<std::pair<int, ButtonActions::Fired>> fired;
     fired.swap(fired_);

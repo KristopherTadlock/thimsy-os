@@ -338,6 +338,18 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
     // as games get them (nano/platform/linux/ButtonMapPaths.cpp, CU-ARCD-LABELS-3).
     const json::Value& faces = d["pad"]["face_layout"];
     if (faces.isString()) addUnique(&src, "ro.thimsy.device.face_layout", faces.asString());
+    // "0" where the handheld's own buttons have no L3 or no R3: Nano's hotkey combo is Start + Select then
+    // (NanoDeviceKeys.cpp fromDeviceProps, CU-COMBO-DEFAULT-2), as thimsy-padd decides from the same rows. A
+    // pad block with no buttons writes nothing.
+    const json::Value& padButtons = d["pad"]["buttons"];
+    if (padButtons.isArray() && padButtons.size() > 0) {
+        bool l3 = false, r3 = false;
+        for (const auto& b : padButtons.elements()) {
+            l3 = l3 || b["to"].asString() == "BTN_THUMBL";
+            r3 = r3 || b["to"].asString() == "BTN_THUMBR";
+        }
+        addUnique(&src, "ro.thimsy.device.stick_clicks", l3 && r3 ? "1" : "0");
+    }
     // How many analog sticks the handheld has, "0" too: a launch tells the program (THIMSY_PAD_STICKS,
     // nano/platform/linux/Launcher.h), so ScummVM's D-pad moves its pointer where there is none. A pad
     // block that does not say (pad.sticks left out) writes nothing: not known.

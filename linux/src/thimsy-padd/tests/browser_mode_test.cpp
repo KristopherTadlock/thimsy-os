@@ -161,26 +161,29 @@ TEST(BrowserMode, StickClickComboNeverClosesOrOpensATab) {
     }
 }
 
-TEST(BrowserMode, StickClickComboTooLateForTheChordDropsBoth) {
+TEST(BrowserMode, NoTimeDecidesWhetherTheStickClicksAreTheCombo) {
     BrowserMode m = on();
     m.setCombo(stickCombo());
     feed(m, batch({key(BTN_THUMBL, 1)}), 0);
-    auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 500);   // past hkcombo::kWindowMs
+    auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 500);   // long after the first
     EXPECT_FALSE(anyTab(evs));
+    // The chord: the hotkey layer has the rest of the pad.
+    evs = feed(m, batch({key(BTN_SOUTH, 1)}), 550);
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+    feed(m, batch({key(BTN_SOUTH, 0)}), 560);
     evs = feed(m, batch({key(BTN_THUMBR, 0)}), 600);
     EXPECT_FALSE(anyTab(evs));
     evs = feed(m, batch({key(BTN_THUMBL, 0)}), 700);
     EXPECT_FALSE(anyTab(evs));
-    // Not a chord: the rest of the pad still drives the browser.
+    // Over: the pad drives the browser again.
     evs = feed(m, batch({key(BTN_SOUTH, 1)}), 800);
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
 }
 
 TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
-    // The combo came too late, and one of the two is clicked again while the other stays down.
+    // One of the two is clicked again while the other stays down: still the chord, however late.
     for (const uint16_t again : {uint16_t(BTN_THUMBL), uint16_t(BTN_THUMBR)}) {
         const uint16_t other = again == BTN_THUMBL ? BTN_THUMBR : BTN_THUMBL;
-        // Soon after the other: the chord, as the hotkey layer has it (hkcombo::step).
         BrowserMode m = on();
         m.setCombo(stickCombo());
         feed(m, batch({key(again, 1)}), 0);
@@ -192,7 +195,6 @@ TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
         feed(m, batch({key(BTN_SOUTH, 0)}), 660);
         EXPECT_FALSE(anyTab(feed(m, batch({key(again, 0)}), 700)));
         EXPECT_FALSE(anyTab(feed(m, batch({key(other, 0)}), 750)));
-        // Later: no chord, and no shortcut from either.
         BrowserMode n = on();
         n.setCombo(stickCombo());
         feed(n, batch({key(again, 1)}), 0);
@@ -200,7 +202,7 @@ TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
         EXPECT_FALSE(anyTab(feed(n, batch({key(again, 0)}), 600)));
         EXPECT_FALSE(anyTab(feed(n, batch({key(again, 1)}), 900)));
         evs = feed(n, batch({key(BTN_SOUTH, 1)}), 950);
-        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << again;
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << again;
         feed(n, batch({key(BTN_SOUTH, 0)}), 960);
         EXPECT_FALSE(anyTab(feed(n, batch({key(again, 0)}), 1000)));
         EXPECT_FALSE(anyTab(feed(n, batch({key(other, 0)}), 1100)));

@@ -331,7 +331,7 @@ std::vector<IniKey> azaharShaderKeys(bool on);
 
 // ---- the live keys (owner 2026-12-16, OWNER_DECISIONS_45.md dslayout53-8) ----
 // L3 swaps the screens and R3 goes to the next profile, in each app's own settings: provisioning binds
-// them (mods/hotkeys, "stickClicks", never over the user's binds, not while the hotkey combo is L3 + R3);
+// them (mods/hotkeys, "stickClicks", never over the user's binds);
 // the launch step sets what R3 goes through.
 // WatermelonDS: its Cycle Layout goes through input_cycle_layout_ids in layouts.json's order: the five
 // arrangements' Thimsy layouts with the swap in use (Single, Stacked, Stacked Big + Little, Side by

@@ -404,7 +404,8 @@
     "ro.board.platform": "ceres",
     "ro.product.vendor.model": "QUAD-CORE A133 aw4"
    },
-   "id": "allwinner-a133p",
+   "id": "allwinner-a133p-no-sticks",
+   "stick_clicks": false,
    "function_linux": [],
    "function_android": [],
    "gamepad_only": [],

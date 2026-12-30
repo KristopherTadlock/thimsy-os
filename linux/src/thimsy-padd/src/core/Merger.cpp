@@ -406,6 +406,9 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
             }
         }
     }
+    if (!intercept_) {
+        for (uint16_t code : tapped_) set(EV_KEY, code, 1);
+    }
     // The d-pad, across and down each by itself: of the pads that hold a direction, the last to have moved.
     for (int i = 0; i < 2; ++i) {
         const Dpad* best = &dpad_[i];
@@ -549,6 +552,31 @@ void Merger::gateApply(std::vector<int32_t>* target) const {
     }
 }
 
+void Merger::axesApply(std::vector<int32_t>* target) {
+    static constexpr uint16_t kControls[3][2] = {{ABS_X, ABS_Y}, {ABS_RX, ABS_RY}, {ABS_HAT0X, ABS_HAT0Y}};
+    for (int c = 0; c < 3; ++c) {
+        int far = 0;
+        for (uint16_t code : kControls[c]) {
+            auto it = slotIndex_.find({EV_ABS, code});
+            if (it == slotIndex_.end()) continue;
+            const AbsInfo& range = layout_.padAbs.at(code);
+            far = std::max(far, nanochord::deflection((*target)[it->second], slots_[it->second].neutral, range.min,
+                                                      range.max));
+        }
+        chordAxes_[c].update(far);
+        if (!chordAxes_[c].blocked()) continue;
+        for (uint16_t code : kControls[c]) {
+            auto it = slotIndex_.find({EV_ABS, code});
+            if (it != slotIndex_.end()) (*target)[it->second] = slots_[it->second].neutral;
+        }
+    }
+}
+
+void Merger::setTapped(uint16_t code, bool down, std::vector<OutEvent>* out) {
+    if (down ? intercept_ || !tapped_.insert(code).second : tapped_.erase(code) == 0) return;
+    flush(out);
+}
+
 void Merger::flush(std::vector<OutEvent>* out) {
     noteDpads();  // behind a gate too, so the order they moved in is right as it opens
     if (gated_) return;  // the members' state is kept (held_, the axes) and shown as the gate opens
@@ -565,6 +593,7 @@ void Merger::flush(std::vector<OutEvent>* out) {
         noteEdges();
         target = desired(&tags);
     }
+    if (!intercept_) axesApply(&target);
     if (xform_.active() && !calibrating_) transform(&target, &tags);
     for (size_t i : blockedSlots_) target[i] = slots_[i].neutral;
     emitTo(target, &tags, intercept_, out);
@@ -815,11 +844,14 @@ void Merger::setIntercept(bool on, std::vector<OutEvent>* out) {
     if (on == intercept_) return;
     emitTo(neutral(), nullptr, intercept_, out);  // the stream being left: all released, centred
     intercept_ = on;
+    tapped_.clear();
+    for (nanochord::ChordAxis& c : chordAxes_) c.forget();
     suppressHeld();
     flush(out);  // the stream taking over: axes where they are, held buttons not pressed
 }
 
 void Merger::releaseHeld(std::vector<OutEvent>* out) {
+    tapped_.clear();
     emitTo(neutral(), nullptr, intercept_, out);  // all released, centred
     suppressHeld();
     flush(out);  // axes where they are, held buttons not pressed
@@ -853,6 +885,7 @@ void Merger::setTriggerChord(bool on, std::vector<OutEvent>* out) {
     for (int t = 0; on && t < 2; ++t) {
         if (gate_->present(t) && withheld_.count(gate_->keyCode(t))) gate_->claim(t);
     }
+    for (nanochord::ChordAxis& c : chordAxes_) c.setChord(on);
     flush(out);  // the axes it took go to rest, or come back, in one batch
 }
 

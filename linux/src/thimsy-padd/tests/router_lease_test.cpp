@@ -566,28 +566,30 @@ std::vector<std::string> gameGot(const Arc& a, const std::set<std::string>& keys
 TEST(RouterHotkeyRelease, TheComboRunsAsTheButtonIsLetGoAndTheGameNeverSeesIt) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     runWithProfile(&a);
-    a.key(a.buttons, BTN_START, 1, 1000);
-    a.key(a.buttons, BTN_SELECT, 1, 1050);
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.key(a.buttons, BTN_C, 1, 1050);
     a.key(a.buttons, BTN_TR, 1, 1100);
     EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
-    a.key(a.buttons, BTN_START, 0, 1200);
-    a.key(a.buttons, BTN_SELECT, 0, 1210);
+    a.key(a.buttons, BTN_Z, 0, 1200);
+    a.key(a.buttons, BTN_C, 0, 1210);
     EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
     a.key(a.buttons, BTN_TR, 0, 1300);
     EXPECT_TRUE(a.host.called("keys KEY_PAGEUP 1"));
-    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR"}), std::vector<std::string>{});
+    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR", "BTN_THUMBL", "BTN_THUMBR"}), std::vector<std::string>{});
 }
 
 TEST(RouterHotkeyRelease, TheFourButtonsRunNothingAndTheGameGetsThemAll) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_START+BUTTON_SELECT"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_START, 1, 1000);
     a.key(a.buttons, BTN_SELECT, 1, 1050);
     a.key(a.buttons, BTN_TR, 1, 1100);
-    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR"}), std::vector<std::string>{});
+    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR", "BTN_START", "BTN_SELECT"}), std::vector<std::string>{});
     a.key(a.buttons, BTN_TL, 1, 1900);
     EXPECT_EQ(gameGot(a, {"BTN_TR"}), std::vector<std::string>{"BTN_TR 1"});
     EXPECT_EQ(gameGot(a, {"BTN_TL"}), std::vector<std::string>{"BTN_TL 1"});
+    EXPECT_EQ(gameGot(a, {"BTN_START"}), std::vector<std::string>{"BTN_START 1"});
+    EXPECT_EQ(gameGot(a, {"BTN_SELECT"}), std::vector<std::string>{"BTN_SELECT 1"});
     a.router->tick(6000 * kMs);  // no hold to quit, no Mouse Mode
     a.key(a.buttons, BTN_TR, 0, 6100);
     a.key(a.buttons, BTN_TL, 0, 6200);
@@ -595,15 +597,33 @@ TEST(RouterHotkeyRelease, TheFourButtonsRunNothingAndTheGameGetsThemAll) {
     a.key(a.buttons, BTN_SELECT, 0, 6400);
     EXPECT_EQ(gameGot(a, {"BTN_TR"}), (std::vector<std::string>{"BTN_TR 1", "BTN_TR 0"}));
     EXPECT_EQ(gameGot(a, {"BTN_TL"}), (std::vector<std::string>{"BTN_TL 1", "BTN_TL 0"}));
+    EXPECT_EQ(gameGot(a, {"BTN_START"}), (std::vector<std::string>{"BTN_START 1", "BTN_START 0"}));
+    EXPECT_EQ(gameGot(a, {"BTN_SELECT"}), (std::vector<std::string>{"BTN_SELECT 1", "BTN_SELECT 0"}));
     EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
     EXPECT_FALSE(a.host.called("stage quit"));
     EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
 }
 
+// With L3 + R3 as the combo the four are the game's from the first press on.
+TEST(RouterHotkeyRelease, WithTheStickClicksAsTheComboTheFourButtonsAreTheGames) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_START, 1, 1000);
+    a.key(a.buttons, BTN_SELECT, 1, 1050);
+    a.key(a.buttons, BTN_TR, 1, 1100);
+    a.key(a.buttons, BTN_TL, 1, 1900);
+    EXPECT_EQ(gameGot(a, {"BTN_START", "BTN_SELECT", "BTN_TR", "BTN_TL"}),
+              (std::vector<std::string>{"BTN_START 1", "BTN_SELECT 1", "BTN_TR 1", "BTN_TL 1"}));
+    a.router->tick(6000 * kMs);
+    a.key(a.buttons, BTN_TR, 0, 6100);
+    EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
+    EXPECT_FALSE(a.host.called("stage quit"));
+}
+
 // The same over an emulator whose profile has a menu: its key is sent once, as the first of L1 and R1 is let go.
 // The game never sees L1 and R1, and has Start and Select let go as the last of the four is pressed.
 TEST(RouterHotkeyRelease, TheFourButtonsOpenTheEmulatorsMenu) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_START+BUTTON_SELECT"}});
     HotkeyProfile p;
     std::string err;
     ASSERT_TRUE(parseHotkeyProfile(R"({"id": "x", "actions": {"menu": {"driver": "key", "key": "TAB"}}})", &p, &err)) << err;
@@ -617,10 +637,6 @@ TEST(RouterHotkeyRelease, TheFourButtonsOpenTheEmulatorsMenu) {
     a.key(a.buttons, BTN_TR, 1, 1100);
     a.key(a.buttons, BTN_TL, 1, 1200);
     const auto& calls = a.host.calls;
-    EXPECT_TRUE(a.host.called("pad BTN_START 1"));
-    EXPECT_TRUE(a.host.called("pad BTN_SELECT 1"));
-    EXPECT_TRUE(a.host.called("pad BTN_START 0"));
-    EXPECT_TRUE(a.host.called("pad BTN_SELECT 0"));
     EXPECT_FALSE(a.host.called("keys KEY_TAB 1"));
     a.key(a.buttons, BTN_TR, 0, 1300);
     EXPECT_TRUE(a.host.called("keys KEY_TAB 1"));
@@ -629,12 +645,12 @@ TEST(RouterHotkeyRelease, TheFourButtonsOpenTheEmulatorsMenu) {
     a.key(a.buttons, BTN_START, 0, 1600);
     a.key(a.buttons, BTN_SELECT, 0, 1700);
     EXPECT_EQ(std::count(calls.begin(), calls.end(), "keys KEY_TAB 1"), 1);
-    EXPECT_EQ(std::count(calls.begin(), calls.end(), "pad BTN_START 0"), 1);
-    EXPECT_EQ(std::count(calls.begin(), calls.end(), "pad BTN_SELECT 0"), 1);
-    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR"}), std::vector<std::string>{});
-    // And the next press of Start is the game's again.
+    EXPECT_EQ(gameGot(a, {"BTN_TL", "BTN_TR", "BTN_START", "BTN_SELECT"}), std::vector<std::string>{});
+    // And the next press of Start is the game's again: a tap as it is let go.
     a.key(a.buttons, BTN_START, 1, 2000);
-    EXPECT_EQ(std::count(calls.begin(), calls.end(), "pad BTN_START 1"), 2);
+    a.key(a.buttons, BTN_START, 0, 2100);
+    a.router->tick(2300 * kMs);
+    EXPECT_EQ(gameGot(a, {"BTN_START"}), (std::vector<std::string>{"BTN_START 1", "BTN_START 0"}));
 }
 
 // Flycast opens its menu at Select's press by itself: its key goes out only when Select, pressed last, stayed
@@ -670,16 +686,16 @@ TEST(RouterHotkeyRelease, AMenuTheGameOpenedItselfIsNotClosedAgain) {
 TEST(RouterHotkeyRelease, AWaitDroppedByTheMenuLeavesNoButtonDown) {
     Arc a({{pp::kOverlayPathKey, "a"}});
     runWithProfile(&a);
-    a.key(a.buttons, BTN_START, 1, 1000);
-    a.key(a.buttons, BTN_SELECT, 1, 1050);
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.key(a.buttons, BTN_C, 1, 1050);
     a.key(a.buttons, BTN_TR, 1, 1100);
     EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 1200 * kMs));
     a.key(a.buttons, BTN_TR, 0, 1300);
-    a.key(a.buttons, BTN_START, 0, 1310);
-    a.key(a.buttons, BTN_SELECT, 0, 1320);
+    a.key(a.buttons, BTN_Z, 0, 1310);
+    a.key(a.buttons, BTN_C, 0, 1320);
     EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOff, 1400 * kMs));
     EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
-    EXPECT_EQ(gameGot(a, {"BTN_TR"}), std::vector<std::string>{});
+    EXPECT_EQ(gameGot(a, {"BTN_TR", "BTN_THUMBL", "BTN_THUMBR"}), std::vector<std::string>{});
     a.key(a.buttons, BTN_TR, 1, 1500);
     a.key(a.buttons, BTN_TR, 0, 1600);
     EXPECT_EQ(gameGot(a, {"BTN_TR"}), (std::vector<std::string>{"BTN_TR 1", "BTN_TR 0"}));
@@ -1490,6 +1506,134 @@ TEST(RouterStart, APadThereBeforeThimsyGamepadJoinsItWithoutAPress) {
     EXPECT_TRUE(l1Calls(host).empty());  // held since before: neither its press nor its release
     l1(1, 40);
     EXPECT_EQ(l1Calls(host), kL1Down);
+}
+
+// ---- what a hotkey uses never reaches the game (CU-HOTKEY-HOLD) ----
+
+// A direction the game's device was sent (the hat off its middle), ever.
+bool gameGotADirection(const Arc& a) {
+    for (const auto& batch : a.host.padBatches) {
+        for (const OutEvent& e : batch) {
+            if (e.dev == Dev::Pad && e.type == EV_ABS && (e.code == ABS_HAT0X || e.code == ABS_HAT0Y) && e.value) return true;
+        }
+    }
+    return false;
+}
+const std::set<std::string> kSticks = {"BTN_THUMBL", "BTN_THUMBR"};
+using Got = std::vector<std::string>;
+
+TEST(RouterHotkeyHold, AComboButtonAloneIsATapAsItIsLetGo) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.router->tick(6000 * kMs);  // however long it is held
+    EXPECT_EQ(gameGot(a, kSticks), Got{});
+    a.key(a.buttons, BTN_Z, 0, 6010);
+    EXPECT_EQ(gameGot(a, kSticks), Got{"BTN_THUMBL 1"});
+    a.router->tick(6060 * kMs);  // a game that reads its pad 30 times a second has seen it by its end
+    EXPECT_EQ(gameGot(a, kSticks), Got{"BTN_THUMBL 1"});
+    a.router->tick(6111 * kMs);
+    EXPECT_EQ(gameGot(a, kSticks), (Got{"BTN_THUMBL 1", "BTN_THUMBL 0"}));
+}
+
+TEST(RouterHotkeyHold, TwoQuickPressesAreTwoTaps) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.key(a.buttons, BTN_Z, 0, 1020);
+    a.key(a.buttons, BTN_Z, 1, 1050);
+    a.key(a.buttons, BTN_Z, 0, 1070);
+    a.router->tick(1300 * kMs);
+    EXPECT_EQ(gameGot(a, kSticks), (Got{"BTN_THUMBL 1", "BTN_THUMBL 0", "BTN_THUMBL 1", "BTN_THUMBL 0"}));
+}
+
+TEST(RouterHotkeyHold, AMenuOpeningUnderATapLeavesNothingPressed) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.key(a.buttons, BTN_Z, 0, 1020);
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 1050 * kMs));
+    EXPECT_EQ(gameGot(a, kSticks), (Got{"BTN_THUMBL 1", "BTN_THUMBL 0"}));
+    a.router->tick(1300 * kMs);
+    // One held as the menu opens and let go in it: no tap in the game after it closes.
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOff, 1400 * kMs));
+    a.key(a.buttons, BTN_C, 1, 1500);
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 1600 * kMs));
+    a.key(a.buttons, BTN_C, 0, 1700);
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOff, 1800 * kMs));
+    a.router->tick(2000 * kMs);
+    EXPECT_EQ(gameGot(a, {"BTN_THUMBR"}), Got{});
+}
+
+TEST(RouterHotkeyHold, ADirectionInTheComboNeverReachesTheGame) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.host.padBatches.clear();
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.key(a.buttons, BTN_C, 1, 1050);
+    a.key(a.buttons, BTN_DPAD_LEFT, 1, 1100);
+    a.key(a.buttons, BTN_C, 0, 1200);
+    a.key(a.buttons, BTN_Z, 0, 1210);
+    a.router->tick(1400 * kMs);
+    a.key(a.buttons, BTN_DPAD_LEFT, 0, 1500);  // let go last: the game gets nothing of it either
+    EXPECT_FALSE(gameGotADirection(a));
+    EXPECT_EQ(gameGot(a, kSticks), Got{});
+    a.key(a.buttons, BTN_DPAD_LEFT, 1, 1600);
+    EXPECT_TRUE(gameGotADirection(a));
+}
+
+// A controller of player 1's without stick clicks: Start + Select as well, for as long as it is there.
+TEST(RouterHotkeyHold, AControllerWithoutStickClicksBringsStartAndSelect) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    const auto startSelectR1 = [&a](int64_t ms) {
+        a.host.calls.clear();
+        a.key(a.buttons, BTN_START, 1, ms);
+        a.key(a.buttons, BTN_SELECT, 1, ms + 10);
+        a.key(a.buttons, BTN_TR, 1, ms + 20);
+        a.key(a.buttons, BTN_TR, 0, ms + 30);
+        a.key(a.buttons, BTN_SELECT, 0, ms + 40);
+        a.key(a.buttons, BTN_START, 0, ms + 50);
+        // The action's own keys follow one another: all of them out before the next try.
+        for (int64_t t = ms + 60; t < ms + 1500; t += 20) a.router->tick(t * kMs);
+        return a.host.called("keys KEY_PAGEUP 1");
+    };
+    EXPECT_FALSE(startSelectR1(1000));
+    NodeInfo n;
+    n.name = "Pad";
+    n.bus = BUS_USB;
+    n.vendor = 0x1234;
+    n.product = 1;
+    SourceCaps c;
+    c.keys = {BTN_SOUTH, BTN_EAST, BTN_TL, BTN_TR, BTN_SELECT, BTN_START};
+    AbsInfo hat;
+    hat.min = -1;
+    hat.max = 1;
+    c.abs[ABS_HAT0X] = c.abs[ABS_HAT0Y] = hat;
+    a.router->padArrived(0, n, c, 2000 * kMs);
+    ASSERT_EQ(a.router->playerOf(0), Players::kBuiltIn);
+    EXPECT_TRUE(startSelectR1(3000));
+    EXPECT_EQ(gameGot(a, {"BTN_START", "BTN_SELECT", "BTN_TR"}), Got{});
+    a.router->padLeft(0, 5000 * kMs);
+    EXPECT_FALSE(startSelectR1(6000));
+}
+
+TEST(RouterHotkeyHold, AGameThatEndsUnderTheComboLeavesNothingForTheNext) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.key(a.buttons, BTN_C, 1, 1050);
+    a.set(pp::kStagePidKey, "", 1100);
+    a.set(pp::kStagePidKey, "101", 1200);
+    a.host.calls.clear();
+    a.key(a.buttons, BTN_C, 0, 1300);
+    a.key(a.buttons, BTN_Z, 0, 1310);
+    a.router->tick(1500 * kMs);
+    EXPECT_EQ(gameGot(a, kSticks), Got{});
+    a.key(a.buttons, BTN_Z, 1, 1600);
+    a.key(a.buttons, BTN_Z, 0, 1650);
+    a.router->tick(1800 * kMs);
+    EXPECT_EQ(gameGot(a, kSticks), (Got{"BTN_THUMBL 1", "BTN_THUMBL 0"}));
 }
 
 // ---- the ARC's A, B, X and Y by their print (CU-ARCD-LABELS-1) ----

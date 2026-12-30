@@ -144,7 +144,7 @@ const char kSeedlessKeymap[] = "/data/data/com.seedlessds.app/shared_prefs/keyma
 
 // WatermelonDS 0.8.0.rc3's defaults (DefaultControllerConfigurationFactory) with the profile's
 // binds on their inputs, in the form Nano writes the file (compact, one line): the F-keys, and L3/R3
-// for Swap Screens and Cycle Layout (dslayout53-8: bound while the hotkey combo is not L3 + R3, as
+// for Swap Screens and Cycle Layout (dslayout53-8: bound whatever the hotkey combo is, as
 // with the default ProvisionState).
 std::string melonWant() {
     const njson::Value r = ruleOf("watermelonds", kMelonControls);

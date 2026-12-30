@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "NanoChordAxes.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoJson.h"
 #include "nano_test_util.h"
@@ -46,6 +47,7 @@ std::vector<std::string> acts(unsigned a, int run) {
     if (a & hkcombo::kHotkey) out.push_back(run == hkcombo::kMenu ? "menu" : "hotkey");
     if (a & hkcombo::kWait) out.push_back("wait");
     if (a & hkcombo::kGiveBack) out.push_back("give");
+    if (a & hkcombo::kTap) out.push_back("tap");
     return out;
 }
 
@@ -60,10 +62,55 @@ TEST(HotkeyCombo, ResolveSharedCases) {
         const hkcombo::Combo combo =
                 hkcombo::resolve(c.getString("combo"), c.getString("legacy"), c.getBool("stick_clicks", true));
         EXPECT_EQ(combo.value(), c.getString("want")) << name;
-        EXPECT_EQ(combo.window(), c.getBool("window")) << name;
+        EXPECT_EQ(combo.sticks(), c.getBool("sticks")) << name;
         EXPECT_EQ(combo.label(), c.getString("label")) << name;
         EXPECT_EQ(combo.enabled, c.getString("want") != "NONE") << name;
     }
+}
+
+// The setting's row shows this value while nothing is chosen, so it must be what resolve gives then.
+TEST(HotkeyCombo, DefaultValueIsWhatUnsetResolvesTo) {
+    for (const bool sticks : {true, false}) {
+        EXPECT_EQ(hkcombo::resolve("", "", sticks).value(), hkcombo::defaultValue(sticks));
+    }
+}
+
+// A controller of player 1's with no stick clicks: Start + Select as well, unless there is no combo at all.
+TEST(HotkeyCombo, StartSelectTooSharedCases) {
+    const njson::Value doc = cases();
+    const njson::Value* list = doc.find("start_select_too");
+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
+    for (const auto& c : list->arr) {
+        hkcombo::Combo combo;
+        ASSERT_TRUE(hkcombo::parse(c.getString("combo"), &combo));
+        EXPECT_EQ(hkcombo::startSelectToo(combo, c.getBool("pad_without_sticks")), c.getBool("want"))
+                << c.getString("combo");
+    }
+}
+
+// The sticks and the hat during a chord (NanoChordAxes.h), as thimsy-padd and gammapad have them.
+TEST(HotkeyCombo, ChordAxesSharedCases) {
+    const njson::Value doc = cases();
+    const njson::Value* list = doc.find("chord_axes");
+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
+    for (const auto& c : list->arr) {
+        nanochord::ChordAxis axis;
+        const njson::Value* steps = c.find("steps");
+        ASSERT_TRUE(steps && steps->isArray());
+        int n = 0;
+        for (const auto& st : steps->arr) {
+            if (st.find("chord")) axis.setChord(st.getBool("chord"));
+            if (st.find("moved")) axis.update(st.getInt("moved"));
+            EXPECT_EQ(axis.blocked(), st.getBool("blocked")) << c.getString("name") << ", step " << n;
+            n++;
+        }
+    }
+    // A stick's way from its rest, in thousandths, and never more than all of it.
+    EXPECT_EQ(nanochord::deflection(128, 128, 0, 255), 0);
+    EXPECT_EQ(nanochord::deflection(0, 128, 0, 255), 1000);
+    EXPECT_EQ(nanochord::deflection(-1, 0, -1, 1), 1000);
+    EXPECT_EQ(nanochord::deflection(400, 128, 0, 255), 1000);
+    EXPECT_EQ(nanochord::deflection(5, 0, 0, 0), 0);
 }
 
 TEST(HotkeyCombo, ButtonsAndSlots) {
@@ -76,7 +123,7 @@ TEST(HotkeyCombo, ButtonsAndSlots) {
     EXPECT_EQ(c.slotOfLinux(318), 1);
     EXPECT_EQ(c.slotOfLinux(315), -1);
     EXPECT_EQ(c.slotOfKeycode(106), 0);
-    EXPECT_EQ(hkcombo::startSelect().value(), hkcombo::kDefault);
+    EXPECT_EQ(hkcombo::startSelect().value(), hkcombo::defaultValue(false));
     EXPECT_EQ(hkcombo::startSelect().slotOfLinux(314), 1);   // BTN_SELECT
     EXPECT_EQ(hkcombo::indexOfLinux(317), 2);
     EXPECT_EQ(hkcombo::indexOfLinux(304), -1);
@@ -84,7 +131,7 @@ TEST(HotkeyCombo, ButtonsAndSlots) {
     EXPECT_EQ(off.value(), "NONE");
     EXPECT_EQ(off.slotOfLinux(315), -1);
     EXPECT_EQ(off.linuxCode(0), -1);
-    EXPECT_FALSE(off.window());
+    EXPECT_FALSE(off.sticks());
 }
 
 TEST(HotkeyCombo, ChordSharedCases) {
@@ -101,7 +148,10 @@ TEST(HotkeyCombo, ChordSharedCases) {
             if (st.find("combo")) comboValue = st.getString("combo");
             hkcombo::Combo combo;
             ASSERT_TRUE(hkcombo::parse(comboValue, &combo)) << name;
+            if (st.getBool("spend", false)) hkcombo::spend(s);
             hkcombo::ChordKey k;
+            k.own = seq.getBool("own", true);
+            k.pad = st.getBool("pad", true);
             k.slot = combo.slotOfLinux(linuxOf(st.getString("key")));
             k.down = st.getBool("down");
             k.fresh = st.getBool("fresh", k.down);
@@ -130,10 +180,6 @@ TEST(HotkeyCombo, ChordSharedCases) {
             if (s.run != hkcombo::kMenu) {
                 EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
             }
-            if (got & hkcombo::kGiveBack) {
-                EXPECT_EQ(s.give.key, k.key == 310 ? 311 : 310) << name << ", step " << n;
-                EXPECT_EQ(s.give.dev, k.dev) << name << ", step " << n;
-            }
             n++;
         }
     }
@@ -149,11 +195,11 @@ TEST(HotkeyCombo, ResetKeepsThePair) {
     k.slot = 1;
     k.t = 10;
     k.held[0] = k.held[1] = true;
-    EXPECT_EQ(hkcombo::step(s, hkcombo::startSelect(), k), unsigned(hkcombo::kStopHold | hkcombo::kStartHold));
+    EXPECT_EQ(hkcombo::step(s, hkcombo::startSelect(), k), unsigned(hkcombo::kStopHold | hkcombo::kStartHold | hkcombo::kWait));
     hkcombo::reset(s);
     EXPECT_FALSE(s.armed);
     EXPECT_FALSE(s.down[0]);
-    EXPECT_EQ(s.pair, hkcombo::kDefault);
+    EXPECT_EQ(s.pair, hkcombo::startSelect().value());
 }
 
 // The list both kinds of chord keep (the function button's too).
@@ -167,6 +213,8 @@ TEST(HotkeyCombo, WaitsRunOnceAndForget) {
     EXPECT_EQ(w.letGo(0, 311), hkcombo::kRewind);
     EXPECT_EQ(w.letGo(0, 311), hkcombo::kNoHotkey);   // once
     EXPECT_EQ(w.letGo(3, 310), hkcombo::kNoHotkey);   // another controller's
+    EXPECT_TRUE(w.has(3, 311));
+    EXPECT_FALSE(w.has(0, 311));
     hkcombo::Waits::Wait got;
     EXPECT_FALSE(w.takeShoulder(-2, &got));
     ASSERT_TRUE(w.takeShoulder(0, &got));
@@ -183,7 +231,7 @@ TEST(HotkeyCombo, WaitsRunOnceAndForget) {
 
 TEST(HotkeyCombo, ResetForgetsAWaitAndTheNoOp) {
     hkcombo::ChordState s;
-    s.pair = hkcombo::kDefault;
+    s.pair = hkcombo::startSelect().value();
     s.armed = s.noop = true;
     s.waits.add({311, 0, hkcombo::kSaveState, 1});
     hkcombo::reset(s);

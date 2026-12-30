@@ -342,6 +342,7 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     ui->raCfg = places.raCfg;
     ui->labelsPath = store.path;
     bmap::ReaderEnv env;
+    env.stickClicks = devkeys::current().stickClicks;
     // The game's labels (wiibmap53): read once per build (a map open or a label changed), never per frame.
     const std::string path = store.path;
     const std::string rom = ctx.romPath;
@@ -510,6 +511,7 @@ std::vector<bmap::ProfileRef> profileRefs(const std::vector<nanohotkeys::Profile
 // Linux beside the config, its "~/" paths through the game's HOME).
 static std::string raHistoryPath(const BmapPlaces& places) {
     bmap::ReaderEnv env;
+    env.stickClicks = devkeys::current().stickClicks;
     env.paths = places.paths;
     const std::string def = places.paths.raHistory.empty() ? std::string(bmap::kContentHistoryPath) : places.paths.raHistory;
     auto raw = [&](const std::string& p) { return places.paths.raRaw && !p.empty() ? places.paths.raRaw(p) : p; };
@@ -554,6 +556,7 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
     if (fgPkg == "com.retroarch.aarch64") {
         const std::string history = raHistoryPath(places);
         bmap::ReaderEnv env;
+        env.stickClicks = devkeys::current().stickClicks;
         env.paths = places.paths;
         bmap::readAppFile(env, history, &s.historyJson, 8u << 20);
         struct stat st {};

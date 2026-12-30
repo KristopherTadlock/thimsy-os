@@ -22,7 +22,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   button, and a phys starting `thimsy-padd/`, so Nano's `NanoAbxy` reads each pad by its print.
 - **The hotkey layer** while a game runs (the stage's `sys.thimsy.stage.pid`, or with no stage the
   session's `sys.thimsy.game.pid`) or the menu is shown: the function button (`pad.hotkey.button`,
-  or `BTN_MODE` on any of player 1's pads), chords across them, the hotkey combo, the 3 s hold to quit (on a
+  or `BTN_MODE` on any of player 1's pads), chords across them, the hotkey combo (L3 + R3 by default; its buttons, and whatever is pressed or moved with
+  them, never reach the game, and one alone is a tap as it is let go: CU-HOTKEY-HOLD), the 3 s hold to quit (on a
   device with no Back button a 2 s hold goes Home instead, as Back's 3 s does: `go_home`, the overlay up, the
   game's quit) and the 10 s emergency. Summons are written to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and
   `bmap_dev` and sent on the tap; with no Nano menu over the game (`sys.thimsy.overlay.path` unset

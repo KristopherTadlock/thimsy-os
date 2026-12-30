@@ -1479,9 +1479,13 @@ TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
             if (row.consoleName == "Passes through to the system (hotkeys, hold to quit)") return row.keys;
         return std::string("none");
     };
-    EXPECT_EQ("Start + Select", passes());
-    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
     EXPECT_EQ("L3 + R3", passes());
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_START+BUTTON_SELECT";
+    EXPECT_EQ("Start + Select", passes());
+    props.clear();
+    env.stickClicks = false;   // a handheld without L3 and R3
+    EXPECT_EQ("Start + Select", passes());
+    env.stickClicks = true;
     props["persist.gammaos.hotkeys.combo"] = "NONE";
     EXPECT_EQ("none", passes());
 }
@@ -1598,7 +1602,7 @@ TEST(ButtonMapHotkeys, DiscSwapRowFollowsTheProfileAndPosition) {
     std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
     for (const auto& r : rows) EXPECT_TRUE(ui.count(r.action)) << r.action;
     // The hotkey combo works for it too, so its row shows with the disc row alone.
-    EXPECT_TRUE(has("Start + Select", "Works in place of the function button for these"));
+    EXPECT_TRUE(has("L3 + R3", "Works in place of the function button for these"));
     // By position: with ABXY Swap on, still the left button, under its own print.
     rows = chordRows(actions, env, cube(true, true), fn);
     EXPECT_TRUE(has("Anbernic + Y", "Next disc"));
@@ -1752,9 +1756,20 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     // while Controller Bindings is off (the combo does nothing then).
     const std::string inPlace = "Works in place of the function button for these";
     props.clear();
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_START+BUTTON_SELECT";
     rows = chordRows(ra, env, cube(), fn);
     EXPECT_TRUE(has("Start + Select", inPlace));
-    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+    EXPECT_FALSE(has("L3 + R3", inPlace));
+    props.clear();
+    // A controller without L3 or R3 has Start + Select, and so has a handheld without them.
+    PadModel noSticks = cube();
+    noSticks.present[(int)Phys::R3] = false;
+    rows = chordRows(ra, env, noSticks, fn);
+    EXPECT_TRUE(has("Start + Select", inPlace));
+    env.stickClicks = false;
+    rows = chordRows(ra, env, cube(), fn);
+    EXPECT_TRUE(has("Start + Select", inPlace));
+    env.stickClicks = true;
     rows = chordRows(ra, env, cube(), fn);
     EXPECT_TRUE(has("L3 + R3", inPlace));
     EXPECT_FALSE(has("Start + Select", inPlace));

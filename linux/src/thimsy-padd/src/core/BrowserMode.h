@@ -17,12 +17,13 @@
 // Speeds and dead zones are gammapad's BrowserMode's own, not Mouse Mode's rows: the constants in
 // BrowserMode.cpp.
 //
-// The hotkey combo (hkcombo::resolve; Start + Select by default, or L3 + R3), as gammapad's
+// The hotkey combo (hkcombo::resolve; L3 + R3 by default, or Start + Select), as gammapad's
 // BrowserMode::onButton has it: the hotkey layer upstream (core/Chords.h) sees the combo's buttons
-// either way, so here they only must not act. Start's Ctrl+L waits for its release. A stick click
+// and, over the browser, lets the two through to here, where they only must not act (Chords::setBrowser).
+// Start's Ctrl+L waits for its release. A stick click
 // that is not one of the combo's acts on its press; one that is waits for its release and is
-// dropped when the other is pressed meanwhile (a stick-click pair chords only within
-// hkcombo::kWindowMs, as on Android). Both of the combo's buttons down: the chord. What either was
+// dropped when the other is pressed meanwhile, however long after: no timer decides (CU-HOTKEY-HOLD-2).
+// Both of the combo's buttons down: the chord. What either was
 // waiting to do is dropped, every output held is let go, and nothing pressed until both are up
 // does anything; a trigger pulled then, or held into it, clicks nothing until it has been let go, and
 // a Select held into it is nothing until it is pressed again.
@@ -90,7 +91,7 @@ class BrowserMode {
     void keyOut(uint16_t code, int value, std::vector<OutEvent>* out);
     void chord(uint16_t code, bool shift, std::vector<OutEvent>* out);   // Ctrl(+Shift)+code tap
     void setClick(uint16_t button, uint16_t source, bool down, std::vector<OutEvent>* out);
-    void press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out);
+    void press(uint16_t code, std::vector<OutEvent>* out);
     void release(uint16_t code, std::vector<OutEvent>* out);
     void hatChanged(std::vector<OutEvent>* out);
     bool moving() const;
@@ -111,7 +112,6 @@ class BrowserMode {
     android::hkcombo::Combo combo_ = android::hkcombo::startSelect();
     bool startArmed_ = false;        // Start held: Ctrl+L on its release
     bool thumbArmed_[2] = {false, false};   // L3/R3 as the combo's: the shortcut on release
-    int64_t thumbAt_[2] = {0, 0};    // when each went down
     bool chord_ = false;             // both of the combo's buttons went down together
     std::set<uint16_t> chordDown_;   // pressed during the chord (its two among them): no action
     int hatX_ = 0, hatY_ = 0;        // d-pad state as arrows/scroll/cursor see it

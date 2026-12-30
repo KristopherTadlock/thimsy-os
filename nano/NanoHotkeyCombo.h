@@ -1,5 +1,6 @@
 // The hotkey combo (hotkey_combo_plan.md): the two buttons that stand in for the function button's
-// hotkeys and its hold to quit in a game, Start + Select by default. persist.gammaos.hotkeys.combo
+// hotkeys and its hold to quit in a game: L3 + R3 by default, or Start + Select where the built-in
+// controller has no stick clicks. persist.gammaos.hotkeys.combo
 // holds two keycode names ("BUTTON_THUMBL+BUTTON_THUMBR") or NONE. Header only and plain C++, so
 // Nano and the host tests share it; ThimsyDeviceKeys.java (PhoneWindowManager) and
 // gammapad's BrowserMode follow the same rules, held to the same cases (test/fixtures/devkeys).
@@ -12,13 +13,14 @@ namespace android {
 namespace hkcombo {
 
 inline constexpr const char* kProp = "persist.gammaos.hotkeys.combo";
-// Before build 43: Start + Select Hotkeys, On or Off. Read only while the combo is unset.
+// Before build 43: Start + Select Hotkeys, On or Off. Read only while the combo is unset, and only when
+// it was set: On is Start + Select chosen on purpose, Off is no combo.
 inline constexpr const char* kLegacyProp = "persist.gammaos.hotkeys.startselect";
-inline constexpr const char* kDefault = "BUTTON_START+BUTTON_SELECT";
+// The default of a built-in controller with stick clicks, and of one without (defaultValue).
+inline constexpr const char* kDefaultSticks = "BUTTON_THUMBL+BUTTON_THUMBR";
+inline constexpr const char* kDefaultNoSticks = "BUTTON_START+BUTTON_SELECT";
+inline constexpr const char* defaultValue(bool stickClicks) { return stickClicks ? kDefaultSticks : kDefaultNoSticks; }
 inline constexpr const char* kOff = "NONE";
-// A pair with a stick click is a chord only when its second button goes down this soon after the
-// first, so a held L3 (sprint) and a later R3 are not one. Start + Select has no window.
-inline constexpr long kWindowMs = 200;
 // The combo held on its own this long quits, as the function button held (devkeys::kFunctionHoldMs).
 inline constexpr long kHoldMs = 3000;
 
@@ -69,8 +71,8 @@ struct Combo {
         for (int i = 0; enabled && i < 2; i++) if (kButtons[button[i]].keycode == code) return i;
         return -1;
     }
-    // The second press must come within kWindowMs: the pair has a stick click.
-    bool window() const { return enabled && (kButtons[button[0]].stickClick || kButtons[button[1]].stickClick); }
+    // The pair has a stick click: not every controller has its buttons.
+    bool sticks() const { return enabled && (kButtons[button[0]].stickClick || kButtons[button[1]].stickClick); }
     // The pair is Start + Select, half of RetroArch's own menu combo (L1 + R1 + Start + Select).
     bool startSelect() const { return enabled && button[0] == 0 && button[1] == 1; }
     // "Start + Select", "L3 + R3"; "" when off.
@@ -118,16 +120,26 @@ inline bool boolValue(const std::string& v, bool def) {
     return def;
 }
 
-// The combo in effect. combo: persist.gammaos.hotkeys.combo; legacy: Start + Select Hotkeys'
-// property, which counts while the combo is unset or not valid (the first boot after the update,
-// before Nano migrates it); stickClicks: the device's built-in controller has L3 and R3
-// (device_keys.json), else a pair with one is Start + Select.
+// The combo in effect. combo: persist.gammaos.hotkeys.combo, a choice whenever it is valid (nothing but
+// the setting writes it, so Start + Select stored there was picked); legacy: Start + Select Hotkeys'
+// property, which counts while the combo is unset or not valid: Off is no combo, On is Start + Select;
+// stickClicks: the device's built-in controller has L3 and R3 (device_keys.json; Linux: device.json),
+// else a pair with one is Start + Select. With nothing chosen: L3 + R3, or Start + Select without them.
 inline Combo resolve(const std::string& combo, const std::string& legacy, bool stickClicks) {
     Combo c;
-    if (!parse(combo, &c)) return boolValue(legacy, true) ? startSelect() : Combo();
-    if (c.window() && !stickClicks) return startSelect();
+    if (!parse(combo, &c)) {
+        if (!boolValue(legacy, true)) return Combo();
+        if (boolValue(legacy, false)) return startSelect();
+        parse(defaultValue(stickClicks), &c);
+    }
+    if (c.sticks() && !stickClicks) return startSelect();
     return c;
 }
+
+// Start + Select is a hotkey combo too, beside the one in effect: a controller of player 1's has no L3 or
+// no R3 (padWithoutSticks), and the combo needs them. Without this that player would have no combo
+// at all. The built-in controller's Start + Select counts then as well: the rule is for all of player 1.
+inline bool startSelectToo(const Combo& c, bool padWithoutSticks) { return padWithoutSticks && c.sticks(); }
 
 // ---- hotkeys run on release ----
 
@@ -175,6 +187,10 @@ struct Waits {
         }
         return kNoHotkey;
     }
+    bool has(int dev, int key) const {
+        for (const Wait& w : list) if (w.dev == dev && w.key == key) return true;
+        return false;
+    }
     // Takes the wait of a shoulder button out of the list; false when it has none, or waits for the menu.
     bool takeShoulder(int shoulder, Wait* out) {
         for (size_t i = 0; i < list.size(); i++) {
@@ -199,40 +215,51 @@ struct Waits {
 
 // ---- the chord over a game (PhoneWindowManager's detector) ----
 
+// The owner (2026-12-30): "whatever the controller hotkey configuration, those inputs need to be held from
+// the game or app until release. Executing a hotkey should not push control to the game or app." So a combo
+// button that goes down over a game is kept from it. Let go without having been part of the combo, the game
+// gets it then, as one short tap (kTap). Once the combo is made the game gets nothing of its two buttons, nor
+// of any button pressed after them, until both are let go. No timer decides any of it.
+
 // What the chord asks of its caller after a key.
 enum Act : unsigned {
     kPass = 0,
     kStartHold = 1,   // (re)start the hold to quit, kHoldMs from now
     kStopHold = 2,    // cancel a pending hold to quit (done before kStartHold when both are set)
     kHotkey = 4,      // this key's hotkey waited and the key is let go: run ChordState::run now
-    kWait = 8,        // keep this press from the game, its release too: its hotkey waits for the release
-    kGiveBack = 16,   // the other shoulder button's press was kept (ChordState::give): the game gets it
-                      // now, before this one, and its release when it comes
+    kWait = 8,        // keep this press from the game, its release too, whatever else happens
+    kGiveBack = 16,   // L1, R1, Start and Select are the program's after all: those kept until now are pressed
+                      // in it, then this one goes through, and each one's release as it comes
+    kTap = 32,        // this combo button is let go and was nothing's: the game gets a short press of it now
 };
 
 struct ChordState {
     std::string pair;          // the combo's value() the state belongs to
     bool down[2] = {false, false};
-    long downAt[2] = {0, 0};   // event time of each press, in ms
     int downDev[2] = {0, 0};   // the controller each was pressed on
+    bool kept[2] = {false, false};    // this press was kept from the game
+    bool spent[2] = {false, false};   // and was part of the combo (or of something else): no tap
     bool armed = false;
     long armedAt = 0;
     bool noop = false;         // L1, R1, Start and Select were all down: no other hotkey, and no new chord, until
                                // Start and Select are both up
+    bool given = false;        // and the program has them (kGiveBack): nothing is kept until then
     bool shoulder[2] = {false, false};   // L1 and R1 are down, by their events, on shoulderDev
     int shoulderDev[2] = {0, 0};
     int shoulderKey[2] = {0, 0};
     Waits waits;
     int run = kNoHotkey;       // kHotkey: the hotkey to run
-    Waits::Wait give;          // kGiveBack: the key the game gets
 };
 
 // One key event. slot: which of the combo's buttons it is (Combo::slotOf*), -1 for another key.
 // fresh: a press, not a repeat. dev: the controller it came from (one id for every built-in input
-// node: both buttons must come from one controller). canArm: the combo may chord now (Controller
-// Bindings on, over a game). otherHeld: a pad button other than the combo's two is held (A + B +
-// Start + Select resets many games). held: the combo's buttons are physically down (the caller's
-// best knowledge). key: the caller's code for it. hotkey: the hotkey this key has (Hotkey), pressed
+// node: both buttons must come from one controller). own: the pair is a hotkey combo; false where it is
+// followed only for the menu of L1 + R1 + Start + Select, and then nothing but the last of those four is
+// kept. canArm: the combo may chord now (Controller Bindings on, over a game). otherHeld: a pad button other
+// than the combo's two is held: it was the game's before the combo and stays so until it is let go, and the
+// combo held with it does not quit. held: the combo's buttons are physically down (the caller's
+// best knowledge). key: the caller's code for it. pad: it is a controller's button (a volume key is not, and
+// is never kept). hotkey: the hotkey this key has (Hotkey), pressed
 // with hotkeys on; kNoHotkey for none. shoulder: 0 for L1, 1 for R1 (by position), -1 for any other;
 // shoulderHeld: L1 and R1 are physically down. menu: the program in front has a menu that L1 + R1 +
 // Start + Select opens (its hotkey profile's "menu" action), and hotkeys may run over it now; false for
@@ -244,10 +271,12 @@ struct ChordKey {
     bool fresh = false;
     long t = 0;
     int dev = 0;
+    bool own = true;
     bool canArm = false;
     bool otherHeld = false;
     bool held[2] = {false, false};
     int key = 0;
+    bool pad = true;
     int hotkey = kNoHotkey;
     int shoulder = -1;
     bool shoulderHeld[2] = {false, false};
@@ -256,7 +285,11 @@ struct ChordKey {
 };
 
 // The chord ends: the next one may have hotkeys again.
-inline void disarm(ChordState& s) { s.armed = s.noop = false; }
+inline void disarm(ChordState& s) { s.armed = s.noop = s.given = false; }
+
+// The combo's buttons held now were part of something else (a menu came or went, Mouse Mode took them, a
+// setting changed): let go, they are no tap.
+inline void spend(ChordState& s) { s.spent[0] = s.spent[1] = true; }
 
 // Whether this press makes L1, R1, Start and Select all down, in whatever order, on one controller. The
 // presses must have been seen here: what is physically down is ahead of the events when several come at once.
@@ -269,8 +302,9 @@ inline bool lastOfFour(const ChordState& s, const Combo& c, const ChordKey& k) {
     return true;
 }
 
-// Both buttons are pressed and armed: another button pressed now is a hotkey, which runs once that
-// button is let go, the combo's own buttons still held or not. L1 + R1 + Start + Select is the menu
+// Both buttons are down and armed, however far apart they were pressed: another button pressed now is a
+// hotkey, which runs once that button is let go, the combo's own buttons still held or not. A button with no
+// hotkey is kept too. L1 + R1 + Start + Select is the menu
 // combo, so with Start + Select a shoulder button's hotkey runs only if the other shoulder button was not
 // pressed meanwhile: with both down no hotkey runs, not even another button's that waited (the callers
 // drop the Quit Game Button's own hold as noop comes on), until Start and Select are let go. What the four
@@ -279,7 +313,7 @@ inline bool lastOfFour(const ChordState& s, const Combo& c, const ChordKey& k) {
 // caller lets go in it of the ones it has: L1 + R1 + Start + Select together resets many games, and no
 // button may stay pressed behind the menu. Where the game already has the button that opens its menu by
 // itself (menuSlot), the menu is open and nothing runs: its key would close it again. Any other program
-// (RetroArch reads the combo itself) gets all four.
+// (RetroArch reads the combo itself) gets all four, those kept until then included (kGiveBack).
 inline unsigned step(ChordState& s, const Combo& c, const ChordKey& k) {
     unsigned act = kPass;
     s.run = kNoHotkey;
@@ -290,56 +324,66 @@ inline unsigned step(ChordState& s, const Combo& c, const ChordKey& k) {
         s.pair = pair;
     }
     if (!c.enabled) return act;
-    const bool four = lastOfFour(s, c, k);
+    const bool four = lastOfFour(s, c, k) && !s.given;
     if (k.shoulder >= 0 && (k.down ? k.fresh : s.shoulderDev[k.shoulder] == k.dev)) {
         s.shoulder[k.shoulder] = k.down;
         s.shoulderDev[k.shoulder] = k.dev;
         s.shoulderKey[k.shoulder] = k.key;
     }
     if (four && k.menu) {   // L1 and R1 wait for it now, unless it is open, and nothing else does
+        // The game's own button opened it already only if the game got that button.
+        const bool open = k.menuSlot >= 0 && k.menuSlot != k.slot && !s.kept[k.menuSlot];
         if (k.slot >= 0) {
-            s.down[k.slot] = true;
-            s.downAt[k.slot] = k.t;
+            s.down[k.slot] = s.kept[k.slot] = true;
             s.downDev[k.slot] = k.dev;
         }
+        spend(s);
         const bool opens = !s.noop;   // once, until Start and Select are both up
-        s.armed = s.noop = true;
+        s.armed = k.own;
+        s.noop = true;
         if (opens) s.waits.clear();
-        for (int i = 0; i < 2 && opens && (k.menuSlot < 0 || k.menuSlot == k.slot); i++) {
-            s.waits.add({s.shoulderKey[i], k.dev, kMenu, i});
-        }
+        for (int i = 0; i < 2 && opens && !open; i++) s.waits.add({s.shoulderKey[i], k.dev, kMenu, i});
         return act | kStopHold | kWait;
     }
     if (four) {
-        s.noop = true;
-        if (k.slot >= 0) s.waits.clear();   // (a shoulder button: below, once the other one's is taken)
+        if (k.slot >= 0) {
+            s.down[k.slot] = true;
+            s.downDev[k.slot] = k.dev;
+        }
+        s.kept[0] = s.kept[1] = s.armed = false;
+        s.noop = s.given = true;
+        s.waits.clear();
+        return act | kStopHold | (k.own ? kGiveBack : kPass);
     }
     if (k.slot >= 0) {
         const int me = k.slot, other = 1 - k.slot;
         if (k.down && k.fresh) {
-            const bool otherDown = s.down[other];
             s.down[me] = true;
-            s.downAt[me] = k.t;
             s.downDev[me] = k.dev;
+            s.kept[me] = s.spent[me] = false;
             // A chord whose key-ups went missing (the overlay holds them back) is over.
             if ((s.armed || s.noop) && !k.held[other]) {
                 disarm(s);
                 s.waits.clear();
             }
+            if (s.armed) act |= kStopHold;   // pressed again before both were let go
+            if (!k.own || s.given || !(k.canArm || s.armed)) return act;   // the game's
+            s.kept[me] = true;
+            act |= kWait;
             if (s.armed) {
-                act |= kStopHold;   // pressed again before both were let go
-            } else if (otherDown && k.held[other] && s.downDev[other] == k.dev
-                       && (!c.window() || k.t - s.downAt[other] <= kWindowMs) && !k.otherHeld && k.canArm && !s.noop) {
+                s.spent[me] = true;
+            } else if (s.down[other] && s.kept[other] && k.held[other] && s.downDev[other] == k.dev && !s.noop) {
                 s.armed = true;
                 s.armedAt = k.t;
-                act |= kStopHold | kStartHold;
+                spend(s);
+                act |= kStopHold;
+                if (!k.otherHeld) act |= kStartHold;
             }
         } else if (!k.down) {
-            s.down[me] = false;
-            if (s.armed) {
-                // Past the hold the quit runs, even if the caller has not got to it yet.
-                if (k.t - s.armedAt < kHoldMs) act |= kStopHold;
-            }
+            if (s.kept[me] && !s.spent[me] && k.canArm) act |= kTap;
+            s.down[me] = s.kept[me] = s.spent[me] = false;
+            // Past the hold the quit runs, even if the caller has not got to it yet.
+            if (s.armed && k.t - s.armedAt < kHoldMs) act |= kStopHold;
             if (!s.down[0] && !s.down[1]) disarm(s);
         }
         return act;
@@ -355,28 +399,19 @@ inline unsigned step(ChordState& s, const Combo& c, const ChordKey& k) {
     }
     if (!k.fresh) return act;
     s.waits.drop(k.dev, k.key);   // pressed again with its release missed
-    if (s.armed) {
-        act |= kStopHold;   // any other key ends the hold
-        if (!k.held[0] && !k.held[1]) {
-            disarm(s);   // its key-ups went missing
-            s.down[0] = s.down[1] = false;
-            s.waits.clear();
-            return act;
-        }
+    // The other shoulder button's hotkey is off: with Start and Select these are the menu's four.
+    Waits::Wait dropped;
+    const bool shoulders = k.shoulder >= 0 && c.startSelect() && s.waits.takeShoulder(1 - k.shoulder, &dropped);
+    if (!s.armed) return act;
+    act |= kStopHold;   // any other key ends the hold
+    if (!k.held[0] && !k.held[1]) {
+        disarm(s);   // its key-ups went missing
+        for (int i = 0; i < 2; i++) s.down[i] = s.kept[i] = s.spent[i] = false;
+        s.waits.clear();
+        return act;
     }
-    const bool both = s.armed && k.held[0] && k.held[1];
-    if (k.shoulder >= 0 && c.startSelect()) {
-        const int other = 1 - k.shoulder;
-        if (s.waits.takeShoulder(other, &s.give)) {
-            act |= kGiveBack;
-            // With Start or Select up it is not the four yet: the one pressed again may still complete them.
-            if (both) s.noop = true;
-        } else if (both && s.shoulder[other] && s.shoulderDev[other] == k.dev && k.shoulderHeld[other]) {
-            s.noop = true;   // the other one has no hotkey: the game has it already
-        }
-        if (s.noop) s.waits.clear();   // a third button that was waiting runs nothing either
-    }
-    if (both && !s.noop && k.hotkey != kNoHotkey) {
+    if (k.pad) act |= kWait;
+    if (k.held[0] && k.held[1] && !s.noop && !shoulders && k.hotkey != kNoHotkey) {
         s.waits.add({k.key, k.dev, k.hotkey, k.shoulder});
         act |= kWait;
     }

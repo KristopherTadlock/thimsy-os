@@ -78,7 +78,7 @@ bool provisionFile(const std::string& path, const njson::Value& rule);
 
 // What a rule may depend on besides its file (nano-144 builds 52-54, CU-SYNC54).
 struct RuleState {
-    bool comboOnSticks = false;   // the hotkey combo is L3 + R3 with Universal Hotkeys on
+    bool comboOnSticks = false;   // "stickClicks" rules bind nothing (a "while" not met)
     // Controller Enable (persist.gammaos.gamepad.enable): off, the player-binding rules (playerRule)
     // write and record nothing (nanohotkeys::ProvisionState has the reason).
     bool controllerEnable = true;
@@ -88,12 +88,12 @@ struct RuleState {
 };
 // provisionFile with a state: also "mkdir" (make the file's folder, with a template),
 // "requires" (apply only once another file has a line; not yet counts as applied) and
-// "stickClicks"/"freeKey" binds (taken off while the combo is on the sticks, or when the
+// "stickClicks"/"freeKey" binds (taken off while comboOnSticks, or when the
 // user bound the same key elsewhere).
 //
 // "while" (CU-DS-SIDE-DEFAULT; "stickClicks" rules only): {"file", "values"}, numbers in another of the
 // app's preference files, in the same folder. While one of them is there with another value, the rule does
-// as while the combo is on the sticks: it binds nothing and takes Nano's own binds off. A value or a file
+// as with comboOnSticks: it binds nothing and takes Nano's own binds off. A value or a file
 // that is missing stands in nobody's way. SeedlessDS: no moved screens in ctrl_layout.xml.
 //
 // "once" (owner54-6, nano-144 8a0ad128; ini, retroarch_cfg, xml_prefs and json_keys): each key is

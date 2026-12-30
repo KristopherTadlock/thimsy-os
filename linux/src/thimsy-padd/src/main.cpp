@@ -551,6 +551,9 @@ void Daemon::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Back:
             if (opt_.verbose) say("Back let go: sent to the game");
             break;
+        case ChordAction::Kind::Tap:
+            if (opt_.verbose) say("a combo button let go on its own: a short press of %d for the game", a.key);
+            break;
         case ChordAction::Kind::Function:
             break;  // every press of the button: its store key is the record
         case ChordAction::Kind::FunctionHold:

@@ -664,12 +664,9 @@ leave behind:
   moved the screens yourself in its Edit controls.
 - **Dual Screen**: L3 swaps which screen is on the monitor; R3 does nothing
   (one screen on each display whatever the layout).
-- **With the hotkey combo on L3 + R3** (Settings → Gamepad Settings →
-  Hotkeys), Nano takes these binds off again, so a combo press doesn't also
-  swap and change the layout, and puts them back when you choose another
-  combo. This takes effect from the next game start: changed during a game
-  (from the Quick Menu), the emulator keeps the binds until it closes. In
-  Azahar, if you set its own hotkey Enable button, hold it with L3 or R3.
+- **With the hotkey combo on L3 + R3**, the default, they work the same, as
+  the button is let go: the emulator never sees the combo. In Azahar, if you
+  set its own hotkey Enable button, hold it with L3 or R3.
 - **A button you give to something else later** in the emulator's own
   controls (for example Azahar's Home on L3) takes Nano's L3 or R3 bind off
   at the next start, so the button does only what you chose.
@@ -1244,13 +1241,14 @@ It also changes Nano:
   keeps the picture as shown or crops it as 4:3 Cropped or 8:7 Cropped do.
   SurfaceFlinger publishes the target it resolved in
   `sys.gammaos.shader.custom.target_now`.
-- **Hotkey Combo** (Gamepad Settings → Hotkeys): Start + Select (default), L3 +
-  R3, or Off. In a game the combo works like the Anbernic button for hotkeys
-  (Start + Select + R1 saves, as R1 is let go), but never opens the Quick Menu,
-  and the game still sees both buttons. Both must come from one controller. L3
-  + R3 is offered only where the built-in controller has stick clicks, and
-  makes a chord only when both go down within 200 ms. With L3 + R3, Start +
-  Select is the game's again. L1 + R1 + Start + Select, in any order, opens the
+- **Hotkey Combo** (Gamepad Settings → Hotkeys): L3 + R3 (default), Start +
+  Select, or Off. In a game the combo works like the Anbernic button for
+  hotkeys (L3 + R3 + R1 saves, as R1 is let go), but never opens the Quick
+  Menu. The game gets nothing of a hotkey. One of the combo's buttons pressed
+  alone reaches it as a short tap when it is let go, so a game can't see it
+  held. Both must come from one controller. L3 + R3 is offered only where the
+  built-in controller has stick clicks; without them, and beside it for a
+  connected controller that has none, the combo is Start + Select. L1 + R1 + Start + Select, in any order, opens the
   emulator's own menu (RetroArch's too, by its own setting; if you pick L3 + R3
   there, it moves to holding Start while the combo is L3 + R3) and is never a
   hotkey. A game that needs
@@ -1716,7 +1714,7 @@ It also changes Nano:
   games included), the browser controls and mouse mode with its combo stop.
   The Anbernic button still opens the Quick Menu, and its hotkeys, its hold to
   quit and Back still work. Turning it off shows "Games get" and the combo
-  ("Games get Start + Select"); with Hotkey Combo Off its text names no combo.
+  ("Games get L3 + R3"); with Hotkey Combo Off its text names no combo.
   It is On again after a restart (`sys.gammaos.bindings.enabled`).
 - **Setup:** Wi-Fi comes before the time zone. With an internet connection,
   setup sets the clock from the internet, finds the time zone from the

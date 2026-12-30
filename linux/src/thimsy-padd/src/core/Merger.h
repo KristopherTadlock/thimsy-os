@@ -60,6 +60,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoChordAxes.h"
 #include "NanoPadStandard.h"
 #include "NanoPadTransform.h"
 #include "NanoTriggerGate.h"
@@ -241,8 +242,13 @@ class Merger {
     // through the Router): an ABS_Z/ABS_RZ output it takes goes to rest, or comes back, in
     // one batch (core/TriggerGate.h). With no trigger axes in the layout (both ARCs, where an
     // external pad's triggers are the BTN_TL2/BTN_TR2 keys the hook already withholds) the gate
-    // has no sides and this costs one branch.
+    // has no sides. The sticks and the hat follow the same chord (nano/NanoChordAxes.h): one at rest as it
+    // starts stays at rest for the game until the chord is over and it has been let go.
     void setTriggerChord(bool on, std::vector<OutEvent>* out);
+    // A pad key pressed for the game (down) and let go again by the Router's own timing: a combo button that
+    // was no hotkey (a Tap action). It goes through the settings' output stage as the button itself would, and
+    // the hook never hears it. Ignored on the tap; an intercept switch and releaseHeld end it.
+    void setTapped(uint16_t code, bool down, std::vector<OutEvent>* out);
     // The face-button source tag (core/PadClass.h: 1 Nintendo print, 2 Xbox); 0 sends none. Sets
     // layout().msc, so call it before the device is created.
     void setFaceTag(int tag);
@@ -342,6 +348,8 @@ class Merger {
     // held at the same time is one press to the hook, let go when both are.
     void gateUpdate(const std::vector<int32_t>& raw);
     void gateApply(std::vector<int32_t>* target) const;
+    // The sticks and the hat during a hotkey chord: follows them in TARGET, then holds back what is the chord's.
+    void axesApply(std::vector<int32_t>* target);
     std::set<uint16_t> physicalKeys() const;
     void noteEdges();
     std::vector<int32_t> neutral() const;
@@ -392,6 +400,8 @@ class Merger {
 
     std::unique_ptr<TriggerGate> gate_;  // over the layout's ABS_Z/ABS_RZ, when it has them
     bool gateAdopt_[2] = {false, false};  // a member attaching with a trigger held
+    nanochord::ChordAxis chordAxes_[3];   // the left stick, the right stick, the hat
+    std::set<uint16_t> tapped_;           // setTapped: pad keys down for a tap
 
     XformStage xform_;
     std::map<int, android::padxform::UserCal> userCal_;  // by output ABS_ code (kCalAxes)

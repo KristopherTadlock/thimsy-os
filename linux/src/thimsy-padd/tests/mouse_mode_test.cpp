@@ -1065,8 +1065,8 @@ TEST(RouterMouseMode, TheAnbernicButtonsHotkeysStillWork) {
 TEST(RouterMouseMode, TheHotkeyCombosHotkeysStillWork) {
     Arc a;
     a.mouseOn();
-    a.key(BTN_START, 1, 100);
-    a.key(BTN_SELECT, 1, 110);
+    a.key(BTN_Z, 1, 100);
+    a.key(BTN_C, 1, 110);
     a.key(BTN_TL, 1, 200);  // L1: Load State
     a.key(BTN_TL, 0, 300);
     EXPECT_TRUE(a.host.has("hotkey load_state"));
@@ -1076,8 +1076,8 @@ TEST(RouterMouseMode, TheHotkeyCombosHotkeysStillWork) {
 TEST(RouterMouseMode, TheHotkeyComboHeldStillQuits) {
     Arc a;
     a.mouseOn();
-    a.key(BTN_START, 1, 100);
-    a.key(BTN_SELECT, 1, 100);
+    a.key(BTN_Z, 1, 100);
+    a.key(BTN_C, 1, 100);
     a.router->tick(3100 * kMs);
     EXPECT_TRUE(a.host.has("quit"));
 }

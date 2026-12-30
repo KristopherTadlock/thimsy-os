@@ -222,6 +222,13 @@ TEST(DeviceKeys, LinuxTakesTheFunctionButtonFromDeviceJson) {
     EXPECT_TRUE(none.isBack(158));
 }
 
+// A handheld without L3 or R3 on Linux: thimsy-prop says so, and the hotkey combo is Start + Select.
+TEST(DeviceKeys, LinuxTakesTheStickClicksFromDeviceJson) {
+    EXPECT_TRUE(devkeys::fromDeviceProps(props({})).stickClicks);
+    EXPECT_TRUE(devkeys::fromDeviceProps(props({{"ro.thimsy.device.stick_clicks", "1"}})).stickClicks);
+    EXPECT_FALSE(devkeys::fromDeviceProps(props({{"ro.thimsy.device.stick_clicks", "0"}})).stickClicks);
+}
+
 // The function button let go, and held 3 s; the same cases hold ThimsyDeviceKeys.
 TEST(DeviceKeys, FunctionReleaseAndHold) {
     njson::Value doc;

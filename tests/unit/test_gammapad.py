@@ -63,6 +63,8 @@ HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "ForceFeedback.h",
            "VirtualKeyboard.h", "VirtualMouse.h", "VirtualTouchscreen.h")
 # GamepadManager.h includes the planner from Nano's directory (Android.bp include_dirs).
 PLANNER = "frameworks/base/cmds/gammaos-nano/NanoPadMerge.h"
+# ... and TriggerGate.h the hotkey combo's rules, from the same directory (nano/ is their source).
+GATE_SHARED = ("NanoHotkeyCombo.h", "NanoChordAxes.h")
 
 
 def texts_or_skip(case, rels):
@@ -84,7 +86,12 @@ def texts_or_skip(case, rels):
 
 
 def write_all(work, rels, texts):
-    for rel, text in zip(rels, texts):
+    pairs = list(zip(rels, texts))
+    if any('#include "NanoHotkeyCombo.h"' in text for _, text in pairs):
+        for name in GATE_SHARED:
+            with open(os.path.join(util.ROOT, "nano", name), encoding="utf-8") as f:
+                pairs.append((name, f.read()))
+    for rel, text in pairs:
         dest = os.path.join(work, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:
@@ -198,13 +205,16 @@ class HostTests(util.TestCase):
         out = self.build_and_run("triggergate").stdout
         for name in ("TriggerThreshold.HalfAndThreeEighths", "TriggerGate.OnePressAndOneReleasePerPull",
                      "TriggerGate.APullDuringTheChordIsHeldBackUntilLetGo",
-                     "TriggerGate.AStickClickComboChordsOnlyWithinItsWindow", "TriggerGate.APadGoneLetsGoOfItsPolicyKeys",
+                     "TriggerGate.StartAndSelectBesideTheStickClicks", "TriggerGate.APadGoneLetsGoOfItsPolicyKeys",
                      "TriggerGate.ATriggerHeldBeforeTheChordStaysTheGames",
                      "TriggerGate.AHeldTriggerLetGoDuringTheChordIsTheChordsThen",
                      "TriggerGate.APartPulledTriggerIsNotHeldThroughTheChord",
                      "TriggerGate.HeldIsByTheThresholdWithoutPolicyKeysToo",
                      "TriggerGate.ATriggerHeldBackFromAChordStaysHeldBackAtTheNext",
-                     "TriggerGate.AnotherButtonOrAPulledTriggerKeepsTheComboOff",
+                     "TriggerGate.TheComboIsAChordWithAnotherButtonOrATriggerHeld",
+                     "TriggerGate.AStickMovedInTheChordIsKeptUntilItRests",
+                     "TriggerGate.AStickHeldBeforeTheChordStaysTheGames",
+                     "TriggerGate.TheSwitchOffSendsNoKeys",
                      "TriggerGate.ResetReleasesHeldKeysAndClearsBlocks", "TriggerGate.HotkeyComboParsing",
                      "TriggerGate.ARemappedFunctionButtonChords", "TriggerGate.TheRgRotateMatch",
                      "TriggerGate.AHeldTriggerAfterAResetStaysTheGamesThroughAChord", "TriggerGate.AResetEndsAChord",
@@ -441,9 +451,8 @@ class TriggerWiring(dual.Sections):
     def test_the_trigger_keys_device(self):
         added = self.added(self.MANAGER)
         apply = dual.function(added + "\n}\n", "void GamepadManager::applyTriggerMode() {")
-        self.assertIn("c.enabled = !mDigitalTriggers;", apply)
-        self.assertIn("c.keyL = c.enabled && !buttons.count(BTN_TL2);", apply)
-        self.assertIn("c.keyR = c.enabled && !buttons.count(BTN_TR2);", apply)
+        self.assertIn("c.keyL = !mDigitalTriggers && !buttons.count(BTN_TL2);", apply)
+        self.assertIn("c.keyR = !mDigitalTriggers && !buttons.count(BTN_TR2);", apply)
         self.assertIn("if (c.keyL || c.keyR) {", apply)
         self.assertIn("mTriggerKeys->create({kTriggerKeyL, kTriggerKeyR}, kTriggerKeysName, kTriggerKeysProduct,\n"
                       "                                      kTriggerKeysPhys)", apply)
@@ -505,14 +514,18 @@ class TriggerWiring(dual.Sections):
         self.assertIn('*comboAllowed = hotkeys && strcmp(mBindingsProp.Get(), "0") != 0;', allowed)
         # The combo is parsed again only when it changes, once a second.
         combo = dual.function(self.added(self.MANAGER) + "\n}\n", "void GamepadManager::refreshHotkeyCombo(")
-        self.assertIn("if (mComboParsed && !comboChanged && !legacyChanged && !sticksChanged) return;", combo)
+        self.assertIn("if (mComboParsed && !comboChanged && !legacyChanged && !sticksChanged && noSticks == mPadNoSticks) "
+                      "return;", combo)
+        # A controller of player 1's without L3 or R3: Start + Select is a combo too, and Android hears it.
+        self.assertIn('SetProperty("sys.gammaos.gamepad.no_sticks", noSticks ? "1" : "0");', combo)
+        self.assertIn("mTriggerGate.setCombo(a, b, android::hkcombo::startSelectToo(c, noSticks));", combo)
         # The stick-click rule (ThimsyDeviceKeys.hotkeyCombo), from what PhoneWindowManager publishes.
         self.assertIn("parseHotkeyCombo(combo, legacy, propBool(sticks, true), &a, &b);", combo)
         patch = util.thimsy_patch(text=True)
         keys = arrangement.shipped_text(patch, "frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java")
         pwm = self.added("frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java")
         self.assertIn('static final String STICK_CLICKS_PROP = "sys.gammaos.hotkeys.stick_clicks";', keys)
-        self.assertIn("if (comboWindow(pair) && !stickClicks) return new int[] {0, 1};", keys)
+        self.assertIn("return comboSticks(pair) && !stickClicks ? startSelect() : pair;", keys)
         self.assertIn('SystemProperties.set(ThimsyDeviceKeys.STICK_CLICKS_PROP, k.stickClicks ? "1" : "0");', pwm)
         # An unset property reads alike on both sides: else a hotkey's trigger pull reaches the game too.
         for prop, member, default in (("sys.gammaos.minimal_boot", "mMinimalBootProp", "false"),

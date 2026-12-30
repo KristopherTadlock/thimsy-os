@@ -3921,7 +3921,7 @@ void NanoMenu::buildGpTouch(Ps3Level& out) {
     if (!mouse.items.empty()) gpAct(out, "Mouse Mode", QA_MOUSE_MENU, 53, nullptr);
 }
 
-// Hotkeys: hold the Anbernic button, or the hotkey combo (Start + Select by default), and press
+// Hotkeys: hold the Anbernic button, or the hotkey combo (L3 + R3 by default), and press
 // another button in a game (HOTKEYS.md).
 void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Hotkeys"; out.screenKind = 0;
@@ -11068,10 +11068,11 @@ static const char* const kHotkeyButtons =
 static const char* const kButtonMapButtons =
     "FACE_SOUTH:Bottom (B),FACE_EAST:Right (A),FACE_NORTH:Top (X),FACE_WEST:Left (Y),BUTTON_L1:L1,BUTTON_R1:R1,"
     "BUTTON_L2:L2,BUTTON_R2:R2,BUTTON_THUMBL:L3,BUTTON_THUMBR:R3,NONE:Off";
-// The hotkey combo (NanoHotkeyCombo.h): L3 + R3 only where the built-in controller has stick clicks
-// (ps3BindingOptions). Button names are not translated.
+// The hotkey combo (NanoHotkeyCombo.h): L3 + R3, the default, only where the built-in controller has
+// stick clicks (ps3BindingOptions), else Start + Select. While nothing is stored the row shows the one in
+// effect (ps3BoundValue), so its default here is never read alone. Button names are not translated.
 static const char* const kHotkeyCombos =
-    "BUTTON_START+BUTTON_SELECT:Start + Select,BUTTON_THUMBL+BUTTON_THUMBR:L3 + R3,NONE:Off";
+    "BUTTON_THUMBL+BUTTON_THUMBR:L3 + R3,BUTTON_START+BUTTON_SELECT:Start + Select,NONE:Off";
 static const char* const kHotkeyCombosNoSticks = "BUTTON_START+BUTTON_SELECT:Start + Select,NONE:Off";
 static const Ps3SettingBinding kPs3Bindings[] = {
     {"Screen Timeout", SettingSource::kSystem, "screen_off_timeout", "60000",
@@ -11292,7 +11293,7 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Load State Button", SettingSource::kProp, "persist.gammaos.hotkeys.load", "BUTTON_L1", kHotkeyButtons},
     {"Fast Forward Button", SettingSource::kProp, "persist.gammaos.hotkeys.fastforward", "BUTTON_R2", kHotkeyButtons},
     {"Rewind Button", SettingSource::kProp, "persist.gammaos.hotkeys.rewind", "BUTTON_L2", kHotkeyButtons},
-    {"Hotkey Combo", SettingSource::kProp, "persist.gammaos.hotkeys.combo", "BUTTON_START+BUTTON_SELECT", kHotkeyCombos},
+    {"Hotkey Combo", SettingSource::kProp, "persist.gammaos.hotkeys.combo", hkcombo::kDefaultSticks, kHotkeyCombos},
     {"Quit Game Button", SettingSource::kProp, "persist.gammaos.hotkeys.quit", "NONE", kHotkeyButtons},
     {"Hold to Quit", SettingSource::kProp, "persist.gammaos.hotkeys.quithold", "1", "0:Off,1:On"},
     {"Button Map Button", SettingSource::kProp, "persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH", kButtonMapButtons},
@@ -11827,6 +11828,8 @@ std::string NanoMenu::ps3BoundValue(const Ps3SettingBinding* b) {
     if (it != mPs3BindCache.end()) return it->second;
     std::string v = ps3AutomaticSwap(b)
         ? settingrows::automaticSwapChoice(readSettingValue(b->source, b->key, swapplan::kSettingAuto))
+        // The combo in effect, whatever is stored: the default goes by the built-in controller's buttons.
+        : b->options == kHotkeyCombos ? devkeys::hotkeyCombo().value()
         : readSettingValue(b->source, b->key, b->def);
     mPs3BindCache[b->label] = v;
     return v;
@@ -14492,8 +14495,7 @@ void NanoMenu::closePs3Dialog(bool apply) {
                     noteDeveloperOptionWrite(b->key, v);   // parity-13: applies at once
                     bindingsOff = !strcmp(b->key, "sys.gammaos.bindings.enabled") && v == "0";
                     // RetroArch's own menu combo, where it is L3 + R3, moves off it while the hotkey combo
-                    // is L3 + R3, and the DS and 3DS apps' L3/R3 screen keys come off (dslayout53-8):
-                    // provisioning runs the rules, then raComboSync.
+                    // is L3 + R3: provisioning runs the rules, then raComboSync.
                     if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))
                         std::thread([] { nanohotkeys::provision(""); }).detach();
                     // Wii Layouts: Thimsy's game files written or removed now (provisioning runs the step).

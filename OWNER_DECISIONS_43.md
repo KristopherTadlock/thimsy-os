@@ -365,12 +365,13 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 ### combo-D2: the default
 - Plan: D2 (recommended: Start + Select, as before).
 - Chosen: Start + Select. An update from a build with Start + Select Hotkeys Off gets Hotkey Combo Off.
-- To change: `kDefault` in NanoHotkeyCombo.h, `hotkeyCombo` in ThimsyDeviceKeys.java, `hotkeyCombo` in gammapad's BrowserMode.cpp and the row's default in NanoMenuPS3Menu.cpp.
+- Changed 2026-12-30 (owner): L3 + R3, or Start + Select without stick clicks (docs/linux/DECISIONS.md CU-COMBO-DEFAULT).
+- To change: `kDefaultSticks` in NanoHotkeyCombo.h, `hotkeyCombo` in ThimsyDeviceKeys.java, `hotkeyCombo` in gammapad's BrowserMode.cpp and the row's default in NanoMenuPS3Menu.cpp.
 
 ### combo-D3: the combo's buttons still reach the game
 - Plan: D3 (recommended: delivered).
 - Chosen: delivered, over apps and in DS games, as Start + Select always was. Known side effects with L3 + R3: M64Plus FZ's default profile gets Z and Start; drastic-nano's R3 toggles its touch cursor by default; PS2 and PS1 DualShock games get both stick clicks. HOTKEYS.md says so.
-- To change: PhoneWindowManager's detector and drastic-nano's combo branch would have to swallow the buttons (adds lag, breaks hold-to-sprint).
+- Changed 2026-12-30 (owner): kept from the game, a lone one a tap at its release (docs/linux/DECISIONS.md CU-HOTKEY-HOLD-1). It does break hold-to-sprint on L3; the owner's rule wins.
 
 ### combo-D4: the hold to quit follows the combo
 - Plan: D4 (recommended).
@@ -405,11 +406,12 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 ### combo-D10: the time window for a pair with a stick click
 - Plan: D10 (recommended: 200 ms; Start + Select has none).
 - Chosen: 200 ms between the two presses for L3 + R3, in PhoneWindowManager, drastic-nano and gammapad's browser controls.
-- To change: `kWindowMs` in NanoHotkeyCombo.h, `COMBO_WINDOW_MS` in ThimsyDeviceKeys.java and BrowserMode.cpp (tune on the Cube, plan §11 Q5).
+- Changed 2026-12-30 (owner): no window at all (docs/linux/DECISIONS.md CU-HOTKEY-HOLD-2).
 
 ### combo-1: which devices have stick clicks
 - Plan: §5.1 (`"stick_clicks": false` per device after Phase 0's `getevent -lp`).
 - Chosen: the field is read (default true) but no device sets it yet. The likely ones (TrimUI Brick, MagicX Mini Zero 28) share a table entry with devices that may have sticks, and none was checked. Until then L3 + R3 is offered everywhere. On a device without stick clicks, choosing it leaves no combo to press; the Anbernic or Menu button and Start + Select in Nano's menus still work.
+- Changed 2026-12-30 (owner): the TrimUI Brick and MagicX Mini Zero 28 have an entry of their own with it, unchecked (docs/linux/DECISIONS.md CU-COMBO-DEFAULT-2).
 - To change: add `"stick_clicks": false` to the device's entry in mods/device-keys.json (split the entry where a group differs).
 
 ### combo-2: what the old switch's Off becomes

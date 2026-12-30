@@ -31,7 +31,7 @@ set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
 foreach(_h NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h NanoPadMerge.h
            NanoRumbleRoute.h NanoPadLights.h NanoPadTransform.h NanoPadRemap.h NanoBackHold.h
            NanoTwoFingerTap.h NanoPadActions.h NanoDockWake.h NanoLowMem.h NanoSlots.h
-           NanoTriggerGate.h NanoKeepRule.h)
+           NanoTriggerGate.h NanoKeepRule.h NanoChordAxes.h)
     if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
         message(FATAL_ERROR "thimsy-padd: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
     endif()

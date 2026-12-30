@@ -250,7 +250,7 @@ public:
         gAsked.clear();
         gDropped = 0;
         TriggerGate::Config c;
-        c.keyL = c.keyR = c.enabled = true;
+        c.keyL = c.keyR = true;
         mTriggerGate.configure(c, &mPendingTriggerKeys);
         mTriggerGate.setCombo(BTN_SELECT, BTN_START);
         mTransformer->loadConfig();

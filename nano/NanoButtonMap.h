@@ -582,6 +582,8 @@ struct ReaderEnv {
     // Controllers makes them one); 0 when unknown. Two or more add the arcade panel's
     // note that each pad's Select and Start are its player's Coin and Start.
     int players = 0;
+    // The handheld's own controller has L3 and R3 (devkeys::Map::stickClicks): the hotkey combo's rule.
+    bool stickClicks = true;
     // Whether the remap file at devicePath with this text is Thimsy's own (its record in the
     // ownership sidecar, NanoOwnedFiles.h, still matches: nanoarcade::ownsRemap, with `settings` the
     // game's RetroArch settings as layered, retroarch.cfg and its overrides); unset: none is.

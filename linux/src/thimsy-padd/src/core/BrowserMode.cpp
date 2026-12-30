@@ -164,7 +164,7 @@ void BrowserMode::thumbShortcut(uint16_t code, std::vector<OutEvent>* out) {
     if (!lowMemory_) chord(code == BTN_THUMBL ? KEY_W : KEY_T, false, out);
 }
 
-void BrowserMode::press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out) {
+void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
     if (chord_) {   // pressed while the chord is held: the hotkey layer's, not the browser's
         chordDown_.insert(code);
         if (isDpadKey(code)) hatChanged(out);
@@ -174,30 +174,12 @@ void BrowserMode::press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out
         hatChanged(out);
         return;
     }
-    // The combo's second button: the chord. Start + Select chord whenever both are down; a pair with
-    // a stick click only when the second comes within hkcombo::kWindowMs of the first.
+    // The combo's second button: the chord, by what is held, as the hotkey layer has it (hkcombo::step).
     const int slot = combo_.slotOfLinux(code);
-    bool partnerPressed = false;   // the partner is held, too late for the chord: no shortcut either
-    if (slot >= 0) {
-        const uint16_t partner = static_cast<uint16_t>(combo_.linuxCode(1 - slot));
-        const bool partnerThumb = partner == BTN_THUMBL || partner == BTN_THUMBR;
-        // By what is held, as the hotkey layer has it (hkcombo::step), not by what still waits for its
-        // release: after a pair that came too late, one pressed again while the other stays down is
-        // the chord, or nothing, but never a tab closed.
-        bool partnerDown = ours(partner);
-        if (partnerDown && partnerThumb) {
-            const int p = partner == BTN_THUMBL ? 0 : 1;
-            partnerDown = nowNs - thumbAt_[p] <= android::hkcombo::kWindowMs * 1000000;
-            if (!partnerDown) {
-                thumbArmed_[p] = false;   // neither stick click's shortcut fires on its release
-                partnerPressed = true;
-            }
-        }
-        if (partnerDown) {
-            startChord(out);
-            hatChanged(out);
-            return;
-        }
+    if (slot >= 0 && ours(static_cast<uint16_t>(combo_.linuxCode(1 - slot)))) {
+        startChord(out);
+        hatChanged(out);
+        return;
     }
     const bool select = selectHeld();
     switch (code) {
@@ -234,8 +216,7 @@ void BrowserMode::press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out
                 break;
             }
             // One of the combo's: on the release, unless the other one was pressed meanwhile.
-            thumbArmed_[i] = !partnerPressed;
-            thumbAt_[i] = nowNs;
+            thumbArmed_[i] = true;
             break;
         }
         case BTN_TR2: setClick(BTN_LEFT, code, true, out); break;
@@ -395,7 +376,7 @@ void BrowserMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
                         if (e.code == BTN_DPAD_UP) setHat(hatX_, -1, nowNs);
                         if (e.code == BTN_DPAD_DOWN) setHat(hatX_, 1, nowNs);
                     }
-                    press(e.code, nowNs, &made);
+                    press(e.code, &made);
                 }
             } else {
                 held_.erase(e.code);

@@ -507,6 +507,14 @@ class Router {
     void tapUp(uint16_t code);
     void padTap(uint16_t code);
     void releasePadTaps(bool all);
+    // The short press of a hotkey combo button let go on its own (ChordAction::Kind::Tap), up
+    // HotkeyRouter::kTapNs later. Through the Merger, not tapPad: it is the player's own button, so
+    // Button Remap, Mouse Mode and Browser Mode have it as they have the button itself.
+    void comboTap(uint16_t code);
+    void releaseComboTaps(bool all);
+    // Whether an external controller of player 1's lacks L3 or R3 (Chords::setPadWithoutSticks): asked as one
+    // joins or leaves.
+    void refreshPadSticks();
     // A Launch App action (CU-W40-D5-9).
     void openApp(const std::string& definition);
     void publishPlayers(bool clear = false);
@@ -649,6 +657,7 @@ class Router {
         int64_t upAt;
     };
     std::vector<PadTap> padTaps_;
+    std::vector<PadTap> comboTaps_;  // comboTap's
 };
 
 }  // namespace padd

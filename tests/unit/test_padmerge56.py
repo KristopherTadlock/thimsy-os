@@ -376,7 +376,7 @@ int main(int, char** argv) {
         want = ["" if case["id"] == "default" else case["id"] for case in cases]
         self.assertEqual(got, want, [case["name"] for case in cases])
         self.assertIn("CUBE anbernic-rgcube retrogame_joypad 18507 4353", ran.stdout)
-        self.assertIn("SIMPLE allwinner-a133p Xbox Wireless Controller other", ran.stdout)
+        self.assertIn("SIMPLE allwinner-a133p-no-sticks Xbox Wireless Controller other", ran.stdout)
         self.assertIn("BT_EXTERNAL 1 INTERNAL 1", ran.stdout)
 
     def test_selinux_and_gammapad_wiring(self):
