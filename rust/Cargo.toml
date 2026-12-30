@@ -6,6 +6,7 @@ members = [
     "crates/nano-ffi",
     "crates/nano-ffi-linux",
     "crates/thimsy-base",
+    "crates/thimsy-btagent",
     "crates/thimsy-charge",
     "crates/thimsy-ffi",
     "crates/thimsy-sharefs",

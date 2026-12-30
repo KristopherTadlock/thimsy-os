@@ -30,12 +30,19 @@ and registers again when bluetoothd restarts. It runs as root, logs to
 implementation, AFL-2.1 or GPL-2.0+, dynamically), so it is in the Bluetooth pack with BlueZ
 (decision OA-15, `linux/tools/bt_pack.py`).
 
-Layout: `src/core/` is pure (the decisions in `Agent`, the media player in `MediaBridge`, the key
-formats in `Protocol`) and tested over a fake bus (`tests/agent_test.cpp`, `tests/media_test.cpp`,
-`tests/protocol_test.cpp`); `src/io/DbusBus.cpp` is the libdbus
-side, tested on a bus of the test's own with a small bluetoothd played beside it
-(`tests/bus/bus_test.cpp`); `src/main.cpp` the poll loop. MIT (I5): nothing of Nano (`nano/`, Apache-2.0) is copied or
-linked; the key formats are written from the wizard's documented behaviour.
+It is in Rust, in `rust/crates/thimsy-btagent/src` (this folder has its licence and this page):
 
-Build on the host with `nice -n 19 make -C linux/src/thimsy-btagent -j1 check` (the tests need no
-libdbus) and `check-bus` (libdbus and dbus-daemon); the image builds it with CMake (`linux/package/thimsy-btagent`).
+| File | What |
+|---|---|
+| `core/agent.rs` | what the pairing agent decides, over a bus, a store and a clock that the tests play |
+| `core/media.rs` | the media player, and the reader of Nano's metadata file |
+| `core/protocol.rs` | the keys shared with Nano and the session, and their formats |
+| `bluez.rs` | what is asked of BlueZ, and what it says of its devices |
+| `daemon.rs` | the two objects on the bus, the registrations, and a turn of the main loop |
+| `dbus.rs` | libdbus: the one file with its calls (`rust/abi.sh` checks what it declares) |
+| `main.rs` | the store, the signals and the loop |
+
+`tests/run.sh rust` tests it: the core over a fake bus (`core/tests`), and the whole of it but `main.rs` on a bus
+of each test's own with a small bluetoothd played beside it (`tests.rs`, which needs libdbus and `dbus-daemon`). MIT
+(I5): nothing of Nano (`nano/`, Apache-2.0) is copied or linked; the key formats are written from the wizard's
+documented behaviour. Buildroot builds it in `thimsy-rust` (`BR2_PACKAGE_THIMSY_RUST_BTAGENT`).

@@ -225,16 +225,6 @@ class RunCxx(util.TestCase):
         self.assertEqual(every - programs(linux), {"NanoAppRefresh_test"})
         self.assertIn("NanoProxyKey_test", every - programs(android))
 
-    def test_the_agents_program_builds_only_where_libdbus_is(self):
-        proc, log = self.cxx()
-        self.assertOk(proc)
-        self.assertIn("=== thimsy-btagent-program: skipped: no libdbus-1 development files", proc.stdout)
-        self.assertFalse([line for line in log if "linux/src/thimsy-btagent all" in line], log)
-        proc, log = self.cxx(pkgs="dbus-1")
-        self.assertOk(proc)
-        self.assertNotIn("thimsy-btagent-program: skipped", proc.stdout)
-        self.assertEqual(self.guard_of(log, "-C linux/src/thimsy-btagent all"), "guard thimsy-padd")
-
     def test_the_overlay_tools_compile_only_where_sdl_is(self):
         proc, log = self.cxx()
         self.assertOk(proc)

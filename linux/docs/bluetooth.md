@@ -12,7 +12,7 @@ W7-BT-1 to -12, CU-BT-AGENT-1 to -11, CU-AUDIO-BT-1 to -10 and CU-BT-MEDIA-1. Fe
 |---|---|---|---|
 | `D35bluetooth` | `board/common/rootfs-overlay/etc/init.d/deferred/` | MIT | Starts D-Bus, `bluetoothd` and `thimsy-btagent` when the device has Bluetooth and the switch is on; stops them in reverse order (`init.md`). |
 | BlueZ (`bluetoothd`, `bluetoothctl`) | Buildroot's `bluez5_utils` | GPL-2.0+ / LGPL-2.1+ | The stack. Nano's Network runs `bluetoothctl` for the state, scans, trust, connect and remove. |
-| `thimsy-btagent` | `src/thimsy-btagent/` | MIT, links libdbus | BlueZ's default pairing agent: takes pairing questions to the wizard and answers with the user's choice; reconnects pads after a wake. Also the media player BlueZ's AVRCP target calls for a headphone's or car's buttons (Media buttons, below). |
+| `thimsy-btagent` | `rust/crates/thimsy-btagent/` | MIT, links libdbus | BlueZ's default pairing agent: takes pairing questions to the wizard and answers with the user's choice; reconnects pads after a wake. Also the media player BlueZ's AVRCP target calls for a headphone's or car's buttons (Media buttons, below). |
 | Nano's Linux Network | `nano/platform/linux/actions/Network.cpp` | Apache-2.0 | The wizard's and the legacy screen's Bluetooth calls (`nanoplat::Network`). |
 | The `BtPairing` seam | `nano/platform/seams/BtPairing.h` | Apache-2.0 | The wizard's discoverable window, its answer to a registration request, a pairing with a PIN. |
 | `BtSleep` | `src/thimsy-session/src/modules/` | MIT | Powers the controller off before a suspend and on after the wake (`session.md`, Sleep). |
@@ -23,7 +23,7 @@ All of BlueZ, D-Bus, `thimsy-btagent`, bluez-alsa with its codecs and `thimsy-bt
 Bluetooth pack (`bluetooth.erofs`, OA-15): only the roots of devices whose `device.json` says
 `"bluetooth": true` get them. The agent links
 libdbus, which leaves the tier root with the pack, so `configs/fragments/bluetooth.fragment`
-selects it and `tools/bt_pack.py` lists it in `PACKAGES` and `REQUIRED` (rule 3 would fail the
+selects it and `tools/bt_pack.py` lists it in `EXTRA` and `REQUIRED` (rule 3 would fail the
 build if it stayed in the root).
 
 ## The pairing agent
@@ -265,12 +265,12 @@ same keys, and Nano's side (`NanoMenuMedia.cpp`) is the same code on both.
   as `PropertiesChanged`: the status and track on every change, the position with them and on a
   seek only (BlueZ counts it on by itself while playing). What BlueZ asks for itself (the
   registration's properties, `Get`, `GetAll`) gets the position as it is at that moment, counted on
-  the same way from the last one sent (`MediaBridge::stateNow`), so a player registered late does
+  the same way from the last one sent (`Media::state_now`), so a player registered late does
   not leave the remote behind.
 - A track's title and length are told together. Nano writes the keys in one frame and the title from
   another thread, so the length comes first; told at once, it went out with the old title, and a remote
   still asking about that first change missed the second and kept the old title. A length that comes
-  alone waits for the title, 1 s at most (`MediaBridge::kTitleWaitMs`).
+  alone waits for the title, 1 s at most (`TITLE_WAIT`).
   Nano tells neither while it opens a song: until then its player has the last song's tags and length.
   A radio station is told at once, with no length.
 - The title is what Now Playing shows: a song without tags has its file's name, a radio station its

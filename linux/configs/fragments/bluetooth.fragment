@@ -22,9 +22,9 @@ BR2_PACKAGE_BLUEZ5_UTILS_CLIENT=y
 BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HID=y
 BR2_PACKAGE_BLUEZ5_UTILS_PLUGINS_HOG=y
 # The pairing agent (BT-AGENT; linux/docs/bluetooth.md): MIT, links
-# libdbus, so it is in tools/bt_pack.py's PACKAGES and REQUIRED and moves
+# libdbus, so it is in tools/bt_pack.py's EXTRA and REQUIRED and moves
 # into the pack with BlueZ.
-BR2_PACKAGE_THIMSY_BTAGENT=y
+BR2_PACKAGE_THIMSY_RUST_BTAGENT=y
 # Bluetooth audio (AUDIO-BT; linux/docs/bluetooth.md "Bluetooth audio";
 # DECISIONS.md CU-AUDIO-BT): bluez-alsa, an A2DP source (headphones and
 # speakers). It selects BlueZ's audio plugin (A2DP and AVRCP in bluetoothd).

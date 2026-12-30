@@ -54,6 +54,18 @@ define THIMSY_RUST_PERMISSIONS
 endef
 endif
 
+# The Bluetooth pairing agent (linux/src/thimsy-btagent/README.md), which
+# D35bluetooth starts after bluetoothd. Selected by configs/fragments/
+# bluetooth.fragment, the Bluetooth pack's fragment (OA-15): it needs libdbus,
+# which only the pack has, so post-build.d/40-bt-pack.sh (tools/bt_pack.py,
+# EXTRA) moves it into bluetooth.erofs with BlueZ.
+ifeq ($(BR2_PACKAGE_THIMSY_RUST_BTAGENT),y)
+THIMSY_RUST_DEPENDENCIES += dbus
+THIMSY_RUST_PACKAGES += thimsy-btagent
+THIMSY_RUST_PROGRAMS += thimsy-btagent
+THIMSY_RUST_C_USERS += thimsy-btagent
+endif
+
 ifneq ($(THIMSY_RUST_C_USERS),)
 THIMSY_RUST_DEPENDENCIES += host-pkgconf
 endif

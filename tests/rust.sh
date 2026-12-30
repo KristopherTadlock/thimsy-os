@@ -12,7 +12,7 @@
 # does not hold the next ones back.
 # A crate that links a C library needs its development files here (scripts/ci_host_libraries.sh installs them all):
 # without them its tests are left out, with a line that says so; THIMSY_NEED_ALL=1 (as on GitHub, and before an image's
-# build) makes that a failure. THIMSY_NEED_SHARE_SERVERS=1 does so for thimsy-sharefs's tests against Apache and
+# build) makes that a failure, and that of thimsy-btagent's tests on a bus where dbus-daemon is missing. THIMSY_NEED_SHARE_SERVERS=1 does so for thimsy-sharefs's tests against Apache and
 # ProFTPD, which also need a user other than root, and THIMSY_NEED_FUSE=1 (on GitHub alone: the build's container has no
 # /dev/fuse) for its test on a mount.
 set -euo pipefail
@@ -96,6 +96,8 @@ links() {
   [ "${THIMSY_NEED_ALL:-}" != 1 ] || fail "$crate's tests, which need the development files of $*"
 }
 if [ "$image" != android ]; then
+  links thimsy-btagent dbus-1
+  command -v dbus-daemon >/dev/null || echo "=== thimsy-btagent: its tests on a bus are skipped: they need dbus-daemon"
   links thimsy-sharefs libcurl fuse3
   if [ "$(id -u)" = 0 ] || [ ! -x /usr/sbin/apache2 ] || [ ! -x /usr/sbin/proftpd ]; then
     echo "=== thimsy-sharefs: its tests against real servers are skipped: they need Apache, ProFTPD and a user other than root"
