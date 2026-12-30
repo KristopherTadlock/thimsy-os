@@ -10,6 +10,7 @@ use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use crate::sys::{O_CLOEXEC, check};
 
 const EPOLLIN: u32 = 0x1;
+const EPOLLPRI: u32 = 0x2;
 const EPOLLERR: u32 = 0x8;
 const EPOLLHUP: u32 = 0x10;
 const EPOLLRDHUP: u32 = 0x2000;
@@ -50,8 +51,17 @@ impl Epoll {
 
     /// Waits for `fd` to be readable or hung up, from now on.
     pub fn add(&self, fd: RawFd) -> io::Result<()> {
+        self.add_for(fd, EPOLLIN | EPOLLRDHUP)
+    }
+
+    /// Waits for priority data alone, or a hang-up: a PSI trigger always reads as readable.
+    pub fn add_priority(&self, fd: RawFd) -> io::Result<()> {
+        self.add_for(fd, EPOLLPRI)
+    }
+
+    fn add_for(&self, fd: RawFd, events: u32) -> io::Result<()> {
         let mut event = EpollEvent {
-            events: EPOLLIN | EPOLLRDHUP,
+            events,
             data: fd as u64,
         };
         // SAFETY: one event to read.
@@ -83,5 +93,29 @@ impl Epoll {
                 hung_up: event.events & (EPOLLHUP | EPOLLRDHUP | EPOLLERR) != 0,
             })
             .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    /// Priority data alone: what can only be read is not told, a hang-up is.
+    #[test]
+    fn readable_or_priority_data() {
+        let (out, mut end) = io::pipe().expect("a pipe");
+        end.write_all(b"x").expect("written");
+        let epoll = Epoll::new().expect("epoll");
+        epoll.add_priority(out.as_raw_fd()).expect("added");
+        assert!(epoll.wait(0).expect("a wait").is_empty());
+        epoll.remove(out.as_raw_fd());
+        epoll.add(out.as_raw_fd()).expect("added again");
+        let ready = epoll.wait(0).expect("a wait");
+        assert!(ready.len() == 1 && ready[0].fd == out.as_raw_fd() && !ready[0].hung_up);
+        epoll.remove(out.as_raw_fd());
+        epoll.add_priority(out.as_raw_fd()).expect("added again");
+        drop(end);
+        assert!(epoll.wait(0).expect("a wait")[0].hung_up);
     }
 }

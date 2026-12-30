@@ -170,19 +170,24 @@ pub fn own_session() -> bool {
     unsafe { setsid() != -1 || getsid(0) == getpid() }
 }
 
+/// SCHED_IDLE for one thread, or the usual policy; 0 is this one. A kernel that refuses leaves it as it was.
+pub fn set_idle_policy(thread: i32, idle: bool) {
+    let policy = if idle { SCHED_IDLE } else { SCHED_OTHER };
+    // SAFETY: struct sched_param is one int, which these policies want 0.
+    unsafe { sched_setscheduler(thread, policy, &0) };
+}
+
 /// The lowest priorities for the processor (SCHED_IDLE) and the card (the idle I/O class) for the process `pid`, or the
 /// usual ones; 0 is this process. A kernel that refuses one leaves it as it was.
 pub fn set_idle_priorities(pid: i32, idle: bool) {
-    let (policy, io) = if idle {
-        (SCHED_IDLE, IOPRIO_IDLE)
-    } else {
-        (SCHED_OTHER, 0)
-    };
-    // SAFETY: struct sched_param is one int, which these policies want 0. ioprio_set takes three numbers.
-    unsafe {
-        sched_setscheduler(pid, policy, &0);
-        syscall(SYS_IOPRIO_SET, IOPRIO_WHO_PROCESS, c_long::from(pid), io);
-    }
+    set_idle_policy(pid, idle);
+    set_io_priority(pid, if idle { IOPRIO_IDLE } else { 0 });
+}
+
+/// ioprio_set: a process's class and level for the card, as the kernel numbers them; 0 is this process.
+pub fn set_io_priority(pid: i32, value: c_long) {
+    // SAFETY: three numbers.
+    unsafe { syscall(SYS_IOPRIO_SET, IOPRIO_WHO_PROCESS, c_long::from(pid), value) };
 }
 
 /// How a child ended, or that it was stopped: waitpid's status.
@@ -380,11 +385,11 @@ impl Child<'_> {
         // SAFETY: the three standard descriptors, and one that this new process has not opened.
         unsafe {
             if let Ok(input) = &input {
-                sys::copy_to(input.as_raw_fd(), 0);
+                let _ = sys::copy_to(input.as_raw_fd(), 0);
             }
             if let Some(output) = &output {
-                sys::copy_to(output.as_raw_fd(), 1);
-                sys::copy_to(output.as_raw_fd(), 2);
+                let _ = sys::copy_to(output.as_raw_fd(), 1);
+                let _ = sys::copy_to(output.as_raw_fd(), 2);
             }
             // Each is closed now, unless it is one of the three itself.
             for file in input.into_iter().chain(output) {
@@ -393,7 +398,7 @@ impl Child<'_> {
                 }
             }
             if let Some((from, to)) = &keep {
-                sys::copy_to(from.as_raw_fd(), *to);
+                let _ = sys::copy_to(from.as_raw_fd(), *to);
             }
         }
         let error = sys::strerror(self.program.exec());

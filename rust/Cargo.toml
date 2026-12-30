@@ -12,6 +12,7 @@ members = [
     "crates/thimsy-ffi",
     "crates/thimsy-init",
     "crates/thimsy-net",
+    "crates/thimsy-session",
     "crates/thimsy-sharefs",
     "crates/thimsy-stage",
     "crates/thimsy-start",

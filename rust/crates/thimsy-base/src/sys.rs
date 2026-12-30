@@ -35,6 +35,7 @@ pub const ENOTEMPTY: i32 = 39;
 pub const ELOOP: i32 = 40;
 pub const ENOBUFS: i32 = 105;
 pub const ETIMEDOUT: i32 = 110;
+pub const ECONNREFUSED: i32 = 111;
 pub const EHOSTUNREACH: i32 = 113;
 pub const EUCLEAN: i32 = 117;
 
@@ -221,7 +222,7 @@ pub fn set_nonblocking(fd: RawFd, on: bool) -> io::Result<()> {
 }
 
 /// A copy of `fd` with a number of `least` or more, closed at an exec.
-pub(crate) fn copy_above(fd: RawFd, least: c_int) -> io::Result<OwnedFd> {
+pub fn copy_above(fd: RawFd, least: c_int) -> io::Result<OwnedFd> {
     // SAFETY: no memory is passed.
     let copy = check(unsafe { fcntl(fd, F_DUPFD_CLOEXEC, least) })?;
     // SAFETY: a new descriptor that nothing else owns.
@@ -232,10 +233,10 @@ pub(crate) fn copy_above(fd: RawFd, least: c_int) -> io::Result<OwnedFd> {
 ///
 /// # Safety
 ///
-/// `to` is a standard descriptor, or one that nothing in this program owns: a forked child's, before its exec.
-pub(crate) unsafe fn copy_to(from: RawFd, to: RawFd) {
+/// `to` is a standard descriptor, or one that nothing in this program owns: a forked child's that ends without a drop of what does.
+pub unsafe fn copy_to(from: RawFd, to: RawFd) -> io::Result<()> {
     // SAFETY: the caller's.
-    unsafe { dup2(from, to) };
+    check(unsafe { dup2(from, to) }).map(drop)
 }
 
 /// The user this process runs as.
@@ -346,22 +347,33 @@ pub fn kernel_release() -> Option<Vec<u8>> {
     )
 }
 
-/// A clock in milliseconds that only goes forward, the time asleep left out (CLOCK_MONOTONIC).
-pub fn monotonic_ms() -> i64 {
-    const CLOCK_MONOTONIC: c_int = 1;
+const CLOCK_MONOTONIC: c_int = 1;
+const CLOCK_BOOTTIME: c_int = 7;
+
+/// A clock's seconds and nanoseconds.
+fn read_clock(clock: c_int) -> [i64; 2] {
     let mut t = [0; 2];
     // SAFETY: a struct timespec is two 64-bit numbers here, which the call writes.
-    unsafe { clock_gettime(CLOCK_MONOTONIC, &mut t) };
-    t[0] * 1000 + t[1] / 1_000_000
+    unsafe { clock_gettime(clock, &mut t) };
+    t
 }
 
-/// Seconds since the kernel's start, the time asleep counted (CLOCK_BOOTTIME).
+/// A clock in milliseconds that only goes forward, the time asleep left out (CLOCK_MONOTONIC).
+pub fn monotonic_ms() -> i64 {
+    let [seconds, nanoseconds] = read_clock(CLOCK_MONOTONIC);
+    seconds * 1000 + nanoseconds / 1_000_000
+}
+
+/// Milliseconds since the kernel's start, the time asleep counted (CLOCK_BOOTTIME).
+pub fn boot_ms() -> i64 {
+    let [seconds, nanoseconds] = read_clock(CLOCK_BOOTTIME);
+    seconds * 1000 + nanoseconds / 1_000_000
+}
+
+/// The same in seconds.
 pub fn seconds_up() -> f64 {
-    const CLOCK_BOOTTIME: c_int = 7;
-    let mut t = [0; 2];
-    // SAFETY: a struct timespec is two 64-bit numbers here, which the call writes.
-    unsafe { clock_gettime(CLOCK_BOOTTIME, &mut t) };
-    t[0] as f64 + t[1] as f64 / 1e9
+    let [seconds, nanoseconds] = read_clock(CLOCK_BOOTTIME);
+    seconds as f64 + nanoseconds as f64 / 1e9
 }
 
 /// Whether something is there under `path`, which this program may reach.

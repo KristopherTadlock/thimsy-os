@@ -92,7 +92,7 @@ linux_libraries() {
 
 tested=("${crates[@]}")
 # The crates that declare a C library's or the kernel's calls themselves.
-linked=(thimsy-swap)
+linked=(thimsy-session thimsy-swap)
 # links CRATE LIBRARY...: pkg-config's names.
 links() {
   local crate="$1"
