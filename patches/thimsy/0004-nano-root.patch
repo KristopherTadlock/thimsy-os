@@ -25221,7 +25221,7 @@ index d1b72700c49..dd217699294 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..196e6013f46 100644
+index b3221c1d5d6..ba82357b499 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,51 @@
@@ -25715,7 +25715,7 @@ index b3221c1d5d6..196e6013f46 100644
  void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = GS_FOLDERBROWSE;
      mGsFolderPath = path;
-@@ -401,12 +664,13 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -401,17 +664,27 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          out.items.push_back(it);
      };
      if (path.empty()) {
@@ -25733,12 +25733,28 @@ index b3221c1d5d6..196e6013f46 100644
              Ps3Item it; it.label = "Use Default Folder"; it.kind = PS3_GS_SELFOLDER; it.payloadStr = "@default";
              it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
              out.items.push_back(it);
-@@ -420,29 +684,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+         }
+-        addDir("Internal storage", "/storage/emulated/0");
++        // Where the platform knows its drives, they are the list (Linux: /storage holds the system's own
++        // folders too, and /mnt/media_rw is a second name of the same drives). Else both folders are read.
++        std::vector<std::string> roots;
++        const bool known = nanoplat::get().volumes && nanoplat::get().volumes->browseRoots(&roots);
++        if (known) {
++            const std::string slot = emuSdSlotCard();
++            for (const std::string& p : roots) addDir(folderBrowserName(p, slot), p);
++        } else {
++            addDir("Internal storage", "/storage/emulated/0");
++        }
+         // Network shares are bind-mounted into /storage so apps can open them by path, which means
+         // they turn up in this scan too and would otherwise be listed twice: once here as "SD: name"
+         // and again below as "Share: name". Skip them here and let the share pass label them, since
+@@ -420,29 +693,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          auto isShare = [&](const char* n) {
              return std::find(shareNames.begin(), shareNames.end(), std::string(n)) != shareNames.end();
          };
+-        DIR* d = opendir("/storage");
 +        const std::string card = emuSdSlotCard();   // named as such, not by its long volume id
-         DIR* d = opendir("/storage");
++        DIR* d = known ? nullptr : opendir("/storage");
          if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
              if (e->d_name[0] == '.') continue;
              if (!strcmp(e->d_name, "emulated") || !strcmp(e->d_name, "self")) continue;
@@ -25747,7 +25763,8 @@ index b3221c1d5d6..196e6013f46 100644
 +            const std::string p = std::string("/storage/") + e->d_name;
 +            addDir(p == card ? std::string(trDyn("microSD card")) : folderFmt(trDyn("SD: %s"), e->d_name), p);
          } closedir(d); }
-         d = opendir("/mnt/media_rw");
+-        d = opendir("/mnt/media_rw");
++        d = known ? nullptr : opendir("/mnt/media_rw");
          if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
              if (e->d_name[0] == '.') continue;
 -            addDir(std::string(trDyn("Removable: ")) + e->d_name, std::string("/mnt/media_rw/") + e->d_name);
@@ -25786,7 +25803,7 @@ index b3221c1d5d6..196e6013f46 100644
  
      // Subdirectories, from the worker rather than from a blocking opendir+stat here.
      //
-@@ -451,11 +731,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -451,11 +740,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      // which is what let the watchdog abort nano when a folder on an FTP share was opened. The
      // listing is requested once and cached; until it arrives the screen shows "Loading..." and
      // stays fully responsive, so Back still works if the server never answers.
@@ -25798,7 +25815,7 @@ index b3221c1d5d6..196e6013f46 100644
      auto isImageName = [](const std::string& n) {
          size_t dot = n.rfind('.');
          if (dot == std::string::npos) return false;
-@@ -465,8 +740,12 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -465,8 +749,12 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      };
      GLuint pngNmap = nmapForIcon(25);   // document/page glyph for a file row
      if (mFbCacheValid && mFbCachePath == path) {
@@ -25813,7 +25830,7 @@ index b3221c1d5d6..196e6013f46 100644
          if (iconPick) {
              for (const auto& e : mFbCacheEntries) {
                  if (e.isDir || !isImageName(e.name)) continue;
-@@ -482,124 +761,105 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -482,124 +770,105 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
      }
@@ -26019,7 +26036,7 @@ index b3221c1d5d6..196e6013f46 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -609,43 +869,534 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
+@@ -609,43 +878,534 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
      buildPs3Cats();
  }
  
