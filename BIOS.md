@@ -1113,7 +1113,7 @@ hakuX's core needs no BIOS, MCPX ROM or hard disk image (its README). It reads t
 | ScummVM | ScummVM's extra path (if unset: its app folder, files/extra, set as the extra path) | unchanged |
 | Azahar | Azahar's folder (only when one has been chosen in Azahar) | unchanged (Azahar's folder stays on internal storage) |
 | hakuX | hakuX's app folder, files/console (Linux: `/storage/.local/share/hakux/files/console`) | unchanged |
-| hakuX | hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive; Linux: `emulator_config/hakux/native/hdd/Partition2` on the card, with no card the same path under `/storage/.local/share/hakux`) | unchanged (on Android the hard disk stays on internal storage) |
+| hakuX | hakuX's app folder, files/native/hdd/Partition2 (the emulated C: drive; Linux: `emulator_config/hakux/native/hdd/Partition2` on the card, with no card the same path under `/storage/.local/share/hakux`) | Android: unchanged (the hard disk stays on internal storage) |
 | Vita3K | installed by Vita3K itself into its memory card folder (pref-path) | unchanged (Vita3K's folder stays on internal storage) |
 | SeedlessDS | SeedlessDS's system folder (on Android its app folder, files/SeedlessDS/system) | unchanged |
 | MAME4droid 2024 | Internal storage/Android/data/com.seleuco.mame4d2024/files/roms | unchanged |
