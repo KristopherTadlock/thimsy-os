@@ -332,6 +332,22 @@ TEST_F(CardFilesTest, TwoHakuxDisksAreNeverMixed) {
     EXPECT_EQ(notices.size(), 1u);
 }
 
+// Played with no card in, then a card with nothing on it: the states move first and leave their folder empty, which
+// is no second copy of the states now on the card. Nothing is put aside and nobody is told of two saves.
+TEST_F(CardFilesTest, HakuxsDiskAndStatesMoveToAnEmptyCardWithNoClash) {
+    const std::string home = storage + "/.local/share/hakux", on = card + "/emulator_config/hakux";
+    put(home + "/files/native/hdd/Partition1/UDATA/a.sav", "disk");
+    put(home + "/files/native/states/4D530004.1/slot1.hxs", "state");
+    EXPECT_EQ(run(xbox()), on);
+    EXPECT_EQ(linkOf(home + "/files/native"), on + "/native");
+    EXPECT_EQ(all(on), (std::map<std::string, std::string>{{"native/hdd/Partition1/UDATA/a.sav", "disk"},
+                                                           {"native/states/4D530004.1/slot1.hxs", "state"}}));
+    EXPECT_FALSE(there(on + "/" + cf::kOlderName));
+    EXPECT_FALSE(there(home + "/files/native" + cf::kAsideSuffix));
+    EXPECT_FALSE(there(home + "/files/native" + cf::kGoneSuffix));
+    EXPECT_TRUE(notices.empty());
+}
+
 TEST_F(CardFilesTest, SeedlessdsSavesAndStatesAreSideBySideAsOnAndroid) {
     const std::string home = storage + "/.config/seedlessds", on = card + "/emulator_config/seedlessds";
     put(home + "/user/backup/Game.dsv", "battery");
