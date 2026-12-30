@@ -1147,3 +1147,11 @@ The numbers are the baseline that the later stages of the port are held to. Take
 - [x] `test_rcs.py` on the programs as it ran on the scripts; old and new on 80,000 connections and 19,000 passwords.
 - [ ] Linux image: `usr/libexec/thimsy/ssh-gate` and `usr/sbin/thimsy-ssh-passwd` are programs.
 - [ ] ARC-D: SSH over USB and over Wi-Fi with the published password on a development image; set a password in Settings, log in with it, reset it. On a release image the published password is refused with its own message.
+
+### The first boot in Rust, stage 4 (RUST-40 to RUST-42): tested on card images and loop disks, no image built, never on a device. Do these on a spare card before a release
+
+- [x] `test_rcs.py`'s first boots; old and new on 1,392 card images and 1,150 loop disks; the power cut at every step.
+- [ ] Linux image: `usr/libexec/thimsy/first-boot` is there and `D60firstboot` is the stub that starts it.
+- [ ] ARC-D, a fresh card: the games drive is made, the programs and games that the image brings are on it, and Nano shows them.
+- [ ] ARC-D, a fresh card: pull the power during "Configuring Thimsy...", three times at different moments; the next start finishes it.
+- [ ] ARC-D: write an image over a card with a library: the library is still there.
