@@ -318,6 +318,7 @@
   },
   "NanoButtonMap.h": {
    "includes": [
+    "nano:NanoDpadAxis.h",
     "nano:NanoSlots.h"
    ]
   },
@@ -432,6 +433,7 @@
   "NanoDeviceKeys.h": {
    "includes": [
     "nano:NanoDeviceKeysRules.h",
+    "nano:NanoDpadAxis.h",
     "nano:NanoHotkeyCombo.h"
    ]
   },
@@ -474,6 +476,11 @@
     "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h"
+   ]
+  },
+  "NanoDpadAxis.h": {
+   "includes": [
+    "nano:NanoHotkeyCombo.h"
    ]
   },
   "NanoDsLayout.cpp": {
@@ -934,6 +941,7 @@
     "nano:NanoDebugGate.h",
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
+    "nano:NanoDpadAxis.h",
     "nano:NanoEsdeArt.h",
     "nano:NanoEsdePage.h",
     "nano:NanoEsdePlatforms.h",
@@ -1728,6 +1736,7 @@
   "NanoMenuPrompt.cpp": {
    "includes": [
     "nano:NanoAbxy.h",
+    "nano:NanoDeviceKeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuAccent.h",
@@ -1735,6 +1744,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPadTransform.h",
     "nano:NanoPlatform.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/OverlayLayer.h",
@@ -1910,6 +1920,7 @@
   },
   "NanoMenuSettingsTree.cpp": {
    "includes": [
+    "nano:NanoDeviceKeys.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -7138,6 +7149,13 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoDpadAxis_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDpadAxis.h",
+    "nano:NanoPadTransform.h"
+   ]
+  },
   "test/unit/NanoDrmRing_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11741,6 +11759,12 @@
    "needs": {}
   },
   "test/unit/NanoDolphinWii_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoDpadAxis_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

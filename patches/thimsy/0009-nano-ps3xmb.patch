@@ -19268,7 +19268,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..15e3fe640be 100644
+index 41460c4134e..ac1f7f39eca 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20395,7 +20395,7 @@ index 41460c4134e..15e3fe640be 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1749,2206 @@
+@@ -1822,82 +1749,2216 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -22662,14 +22662,24 @@ index 41460c4134e..15e3fe640be 100644
 + "Listing the pack-in games.": "جارٍ إدراج الألعاب المرفقة في القائمة.",
 + "Preparing the games drive.": "جارٍ تجهيز محرك الألعاب.",
 + "The games drive is ready.": "محرك الألعاب جاهز.",
-+ "The games drive will be ready after a restart.": "سيكون محرك الألعاب جاهزًا بعد إعادة التشغيل."
++ "The games drive will be ready after a restart.": "سيكون محرك الألعاب جاهزًا بعد إعادة التشغيل.",
++ "D-pad Direction": "اتجاه D-Pad",
++ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "وظيفة D-Pad المدمج في الألعاب. لا يتغير D-Pad في وحدة التحكم المتصلة.",
++ "Reset D-pad": "إعادة ضبط D-Pad",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "تشغيل: يعود D-Pad إلى وضعه العادي عند بدء لعبة أو تطبيق أو إنهائه. إيقاف: يبقى اختيارك.",
++ "Left Stick, Buttons: Right Stick": "العصا اليسرى, الأزرار: العصا اليمنى",
++ "D-pad: Normal": "D-Pad: عادي",
++ "D-pad: Left Stick": "D-Pad: العصا اليسرى",
++ "D-pad: Right Stick": "D-Pad: العصا اليمنى",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: العصا اليسرى, الأزرار: العصا اليمنى",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: العصا اليسرى (D-Pad إلى تناظري)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..362f6053ac4
+index 00000000000..1b31132233c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3964 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -26622,10 +26632,20 @@ index 00000000000..362f6053ac4
 + "Listing the pack-in games.": "Opretter listen over de medfølgende spil.",
 + "Preparing the games drive.": "Klargør spildrevet.",
 + "The games drive is ready.": "Spildrevet er klar.",
-+ "The games drive will be ready after a restart.": "Spildrevet er klar efter en genstart."
++ "The games drive will be ready after a restart.": "Spildrevet er klar efter en genstart.",
++ "D-pad Direction": "D-Pad-retning",
++ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Hvad det indbyggede D-Pad er i spil. D-Pad på en tilsluttet controller ændres ikke.",
++ "Reset D-pad": "Nulstil D-Pad",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Til: D-Pad er igen et D-Pad, når et spil eller en app starter eller slutter. Fra: dit valg bevares.",
++ "Left Stick, Buttons: Right Stick": "Venstre stick, Knapper: Højre stick",
++ "D-pad: Normal": "D-Pad: Normal",
++ "D-pad: Left Stick": "D-Pad: Venstre stick",
++ "D-pad: Right Stick": "D-Pad: Højre stick",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Venstre stick, Knapper: Højre stick",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Venstre stick (D-Pad til analog)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..050a49cb9ca 100644
+index 807f860d69d..1b20f348dfc 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27752,7 +27772,7 @@ index 807f860d69d..050a49cb9ca 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2218 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -30021,14 +30041,24 @@ index 807f860d69d..050a49cb9ca 100644
 + "Listing the pack-in games.": "Die mitgelieferten Spiele werden aufgelistet.",
 + "Preparing the games drive.": "Das Spielelaufwerk wird vorbereitet.",
 + "The games drive is ready.": "Das Spielelaufwerk ist bereit.",
-+ "The games drive will be ready after a restart.": "Das Spielelaufwerk ist nach einem Neustart bereit."
++ "The games drive will be ready after a restart.": "Das Spielelaufwerk ist nach einem Neustart bereit.",
++ "D-pad Direction": "D-Pad-Funktion",
++ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Was das eingebaute D-Pad in Spielen ist. Das D-Pad eines verbundenen Controllers bleibt unverändert.",
++ "Reset D-pad": "D-Pad zurücksetzen",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Ein: Das D-Pad ist wieder ein D-Pad, wenn ein Spiel oder eine App startet oder endet. Aus: Deine Wahl bleibt.",
++ "Left Stick, Buttons: Right Stick": "Linker Stick, Tasten: Rechter Stick",
++ "D-pad: Normal": "D-Pad: Normal",
++ "D-pad: Left Stick": "D-Pad: Linker Stick",
++ "D-pad: Right Stick": "D-Pad: Rechter Stick",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Linker Stick, Tasten: Rechter Stick",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Linker Stick (D-Pad zu Analog)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..5f46e36bd25
+index 00000000000..0173a94eae3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3964 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -33981,10 +34011,20 @@ index 00000000000..5f46e36bd25
 + "Listing the pack-in games.": "Καταχώριση των παιχνιδιών που περιλαμβάνονται.",
 + "Preparing the games drive.": "Προετοιμασία της μονάδας παιχνιδιών.",
 + "The games drive is ready.": "Η μονάδα παιχνιδιών είναι έτοιμη.",
-+ "The games drive will be ready after a restart.": "Η μονάδα παιχνιδιών θα είναι έτοιμη μετά από επανεκκίνηση."
++ "The games drive will be ready after a restart.": "Η μονάδα παιχνιδιών θα είναι έτοιμη μετά από επανεκκίνηση.",
++ "D-pad Direction": "Λειτουργία D-Pad",
++ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Τι είναι το ενσωματωμένο D-Pad στα παιχνίδια. Το D-Pad ενός συνδεδεμένου χειριστηρίου δεν αλλάζει.",
++ "Reset D-pad": "Επαναφορά D-Pad",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Ναι: το D-Pad γίνεται ξανά D-Pad όταν ξεκινά ή τελειώνει ένα παιχνίδι ή μια εφαρμογή. Όχι: η επιλογή σας μένει.",
++ "Left Stick, Buttons: Right Stick": "Αριστερός μοχλός, Κουμπιά: Δεξιός μοχλός",
++ "D-pad: Normal": "D-Pad: Κανονικό",
++ "D-pad: Left Stick": "D-Pad: Αριστερός μοχλός",
++ "D-pad: Right Stick": "D-Pad: Δεξιός μοχλός",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Αριστερός μοχλός, Κουμπιά: Δεξιός μοχλός",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Αριστερός μοχλός (D-Pad σε αναλογικό)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..7c1e58ab69f 100644
+index 8735fdbe40f..cf91ac29b49 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -35142,7 +35182,7 @@ index 8735fdbe40f..7c1e58ab69f 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1747,2208 @@
+@@ -1834,82 +1747,2218 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -37411,14 +37451,24 @@ index 8735fdbe40f..7c1e58ab69f 100644
 + "Listing the pack-in games.": "Añadiendo los juegos incluidos a la lista.",
 + "Preparing the games drive.": "Preparando la unidad de juegos.",
 + "The games drive is ready.": "La unidad de juegos está lista.",
-+ "The games drive will be ready after a restart.": "La unidad de juegos estará lista después de reiniciar."
++ "The games drive will be ready after a restart.": "La unidad de juegos estará lista después de reiniciar.",
++ "D-pad Direction": "Función de la cruceta",
++ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Qué es la cruceta integrada en los juegos. La cruceta de un mando conectado no cambia.",
++ "Reset D-pad": "Restablecer cruceta",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Sí: la cruceta vuelve a ser cruceta al empezar o terminar un juego o una app. No: se mantiene tu elección.",
++ "Left Stick, Buttons: Right Stick": "Stick izquierdo, Botones: Stick derecho",
++ "D-pad: Normal": "Cruceta: Normal",
++ "D-pad: Left Stick": "Cruceta: Stick izquierdo",
++ "D-pad: Right Stick": "Cruceta: Stick derecho",
++ "D-pad: Left Stick, Buttons: Right Stick": "Cruceta: Stick izquierdo, Botones: Stick derecho",
++ "D-pad: Left Stick (D-Pad to Analog)": "Cruceta: Stick izquierdo (Cruceta a analógico)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..6f84e1f32a4
+index 00000000000..103550e166c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3964 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -41371,10 +41421,20 @@ index 00000000000..6f84e1f32a4
 + "Listing the pack-in games.": "Luetteloidaan mukana tulevat pelit.",
 + "Preparing the games drive.": "Valmistellaan peliasemaa.",
 + "The games drive is ready.": "Peliasema on valmis.",
-+ "The games drive will be ready after a restart.": "Peliasema on valmis uudelleenkäynnistyksen jälkeen."
++ "The games drive will be ready after a restart.": "Peliasema on valmis uudelleenkäynnistyksen jälkeen.",
++ "D-pad Direction": "D-Padin toiminto",
++ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Mikä sisäänrakennettu D-Pad on peleissä. Yhdistetyn ohjaimen D-Pad ei muutu.",
++ "Reset D-pad": "Palauta D-Pad",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Päällä: D-Pad on taas D-Pad, kun peli tai sovellus alkaa tai päättyy. Pois: valintasi säilyy.",
++ "Left Stick, Buttons: Right Stick": "Vasen sauva, Painikkeet: Oikea sauva",
++ "D-pad: Normal": "D-Pad: Normaali",
++ "D-pad: Left Stick": "D-Pad: Vasen sauva",
++ "D-pad: Right Stick": "D-Pad: Oikea sauva",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Vasen sauva, Painikkeet: Oikea sauva",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Vasen sauva (D-Pad analogiksi)"
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..11422fb2d2d 100644
+index 0ced4d0cba7..b0fd01a4e43 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -42502,7 +42562,7 @@ index 0ced4d0cba7..11422fb2d2d 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2218 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -44771,14 +44831,24 @@ index 0ced4d0cba7..11422fb2d2d 100644
 + "Listing the pack-in games.": "Ajout des jeux fournis à la liste.",
 + "Preparing the games drive.": "Préparation du lecteur de jeux.",
 + "The games drive is ready.": "Le lecteur de jeux est prêt.",
-+ "The games drive will be ready after a restart.": "Le lecteur de jeux sera prêt après un redémarrage."
++ "The games drive will be ready after a restart.": "Le lecteur de jeux sera prêt après un redémarrage.",
++ "D-pad Direction": "Fonction du D-Pad",
++ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "Ce qu'est le D-Pad intégré dans les jeux. Le D-Pad d'une manette connectée ne change pas.",
++ "Reset D-pad": "Réinitialiser le D-Pad",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Activé : le D-Pad redevient un D-Pad quand un jeu ou une appli démarre ou se termine. Désactivé : votre choix est gardé.",
++ "Left Stick, Buttons: Right Stick": "Stick gauche, Boutons: Stick droit",
++ "D-pad: Normal": "D-Pad: Normal",
++ "D-pad: Left Stick": "D-Pad: Stick gauche",
++ "D-pad: Right Stick": "D-Pad: Stick droit",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Stick gauche, Boutons: Stick droit",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Stick gauche (D-Pad vers analogique)"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..3a1dfc86b7d
+index 00000000000..36d60129455
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3964 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -48731,5 +48801,15 @@ index 00000000000..3a1dfc86b7d
 + "Listing the pack-in games.": "מוסיף את המשחקים המצורפים לרשימה.",
 + "Preparing the games drive.": "מכין את כונן המשחקים.",
 + "The games drive is ready.": "כונן המשחקים מוכן.",
-+ "The games drive will be ready after a restart.": "כונן המשחקים יהיה מוכן לאחר הפעלה מחדש."
++ "The games drive will be ready after a restart.": "כונן המשחקים יהיה מוכן לאחר הפעלה מחדש.",
++ "D-pad Direction": "תפקיד ה-D-Pad",
++ "What the built-in D-pad is in games. A connected controller's D-pad is not changed.": "מה ה-D-Pad המובנה עושה במשחקים. ה-D-Pad של בקר מחובר לא משתנה.",
++ "Reset D-pad": "איפוס D-Pad",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "פועל: ה-D-Pad חוזר להיות D-Pad כשמשחק או אפליקציה מתחילים או מסתיימים. כבוי: הבחירה שלך נשמרת.",
++ "Left Stick, Buttons: Right Stick": "מקל שמאלי, לחצנים: מקל ימני",
++ "D-pad: Normal": "D-Pad: רגיל",
++ "D-pad: Left Stick": "D-Pad: מקל שמאלי",
++ "D-pad: Right Stick": "D-Pad: מקל ימני",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: מקל שמאלי, לחצנים: מקל ימני",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: מקל שמאלי (D-Pad לאנלוגי)"
 +}

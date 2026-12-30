@@ -806,10 +806,10 @@ index 00000000000..bbf7684003b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h b/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h
 new file mode 100644
-index 00000000000..74c69f2cc49
+index 00000000000..a55beb0531c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,187 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -920,6 +920,13 @@ index 00000000000..74c69f2cc49
 +// Linux, but not over its browser, which has a cursor of its own).
 +inline bool mouseModeRowShown(bool appBehind, bool offered, const RowCaps& caps) {
 +    return appBehind && offered && caps.mouseMode;
++}
++
++// Quick Menu > Controller's D-pad Direction row (CU-DPAD-AXIS): on a device that lacks a stick, with the pad
++// service at work (offered). Over a game or app where the mode is in force (inForce: not the browser, not in
++// Mouse Mode); at the home only where the choice outlives a game's start (Reset D-pad off).
++inline bool dpadAxisRowShown(bool offered, bool appBehind, bool inForce, bool resets) {
++    return offered && (appBehind ? inForce : !resets);
 +}
 +
 +// Settings' Slide Behaviour submenu: the build does not say the device has no slide
@@ -8182,7 +8189,7 @@ index 978adceb21e..98ff51d4be5 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-index 6ea6d3295dd..a4c8c9fcde9 100644
+index 6ea6d3295dd..04cfed96568 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 @@ -8,15 +8,16 @@
@@ -8205,13 +8212,14 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  #include <cstdio>
  #include <cstdlib>
  #include <cstring>
-@@ -30,14 +31,23 @@
+@@ -30,14 +31,24 @@
  #include <android-base/properties.h>
  #include <log/log.h>
  
 +#include "NanoHotkeys.h"   // Controller Enable going on: the player bindings are written now (PE-4)
  #include "NanoMenu.h"
  #include "NanoMenuSettingsTree.h"
++#include "NanoDeviceKeys.h"
  #include "NanoMenuStrings.h"
  #include "NanoI18n.h"
 -#include "NanoScreenCal.h"
@@ -8230,7 +8238,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  // ---------------------------------------------------------------------------
  // SettingListOption parser
  // ---------------------------------------------------------------------------
-@@ -141,13 +151,18 @@ void SettingsTreeBuilder::list(const char* id, const char* label,
+@@ -141,13 +152,18 @@ void SettingsTreeBuilder::list(const char* id, const char* label,
      mNodes.push_back(std::move(n));
  }
  
@@ -8251,7 +8259,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      n.selfIdx = idx;
      n.parentIdx = parent();
      n.screenId = -1;
-@@ -220,7 +235,14 @@ void NanoMenu::buildSettingsTree() {
+@@ -220,7 +236,14 @@ void NanoMenu::buildSettingsTree() {
               "zh-TW:\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87,"
               "ar-SA:\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9,"
               "tr-TR:T\xC3\xBCrk\xC3\xA7""e,"
@@ -8267,7 +8275,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      b.endCategory();
  
      // ===== Connected Devices =====
-@@ -235,8 +257,9 @@ void NanoMenu::buildSettingsTree() {
+@@ -235,8 +258,9 @@ void NanoMenu::buildSettingsTree() {
               "15000:15 seconds,30000:30 seconds,60000:1 minute,"
               "120000:2 minutes,300000:5 minutes,600000:10 minutes,"
               "1800000:30 minutes,-1:Never");
@@ -8279,7 +8287,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        // Screen Orientation is the single control for accelerometer_rotation (its
        // "Auto" value enables the sensor), so no separate Auto-Rotate toggle - two
        // controls on the same key desync (Auto-Rotate On silently overrides a fixed
-@@ -275,7 +298,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -275,7 +299,7 @@ void NanoMenu::buildSettingsTree() {
      b.endCategory();
  
      // ===== GammaOS Toolbox =====
@@ -8288,7 +8296,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  
        // -- Display --
        b.beginCategory("gos_display", "Display");
-@@ -364,6 +387,11 @@ void NanoMenu::buildSettingsTree() {
+@@ -364,6 +388,11 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.bfi.flip.rgb.b", "1.0");
        b.endCategory();
  
@@ -8300,7 +8308,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        // -- CRT Shader --
        b.beginCategory("gos_shader", "CRT Shader");
          b.toggle("shader_enable", "Enable",
-@@ -372,10 +400,12 @@ void NanoMenu::buildSettingsTree() {
+@@ -372,10 +401,12 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.shader.type", "");
          b.text("shader_bp_grace", "BP Grace Frames",
                 SettingSource::kProp, "persist.gammaos.shader.bp_grace_frames", "6");
@@ -8313,7 +8321,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        b.endCategory();
  
        // -- CRT Simple --
-@@ -441,6 +471,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -441,6 +472,7 @@ void NanoMenu::buildSettingsTree() {
          b.text("blurfill_orientation", "Orientation",
                 SettingSource::kProp, "persist.gammaos.shader.blurfill.orientation", "auto");
        b.endCategory();
@@ -8321,7 +8329,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  
        // -- Dual-Stack Display --
        b.beginCategory("gos_dualstack", "Dual-Stack Display");
-@@ -470,22 +501,13 @@ void NanoMenu::buildSettingsTree() {
+@@ -470,22 +502,13 @@ void NanoMenu::buildSettingsTree() {
  
        // -- External Display --
        b.beginCategory("gos_external", "External Display");
@@ -8347,7 +8355,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.text("delay_primary_frames", "Display Delay Primary (frames)",
                 SettingSource::kProp, "persist.gammaos.display.delay.primary_frames", "0");
          b.text("delay_external_frames", "Display Delay External (frames)",
-@@ -497,7 +519,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -497,7 +520,7 @@ void NanoMenu::buildSettingsTree() {
          b.toggle("dual_focus", "Dual Focus",
                   SettingSource::kProp, "persist.gammaos.multidisplay.dual_focus", "false");
          b.toggle("split_brightness", "Split Brightness",
@@ -8356,7 +8364,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        b.endCategory();
  
        // -- IME --
-@@ -535,9 +557,15 @@ void NanoMenu::buildSettingsTree() {
+@@ -535,9 +558,15 @@ void NanoMenu::buildSettingsTree() {
          // daemon reads these via GetIntProperty, so store 0/1 (a "true"/"false" string
          // never matches =1 and fails GetIntProperty), like the transform toggles below.
          b.toggle("gp_enable", "Enable",
@@ -8375,7 +8383,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.toggle("gp_hide_source", "Hide Source Device",
                   SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1");
          b.text("gp_devices", "Device Paths",
-@@ -546,6 +574,13 @@ void NanoMenu::buildSettingsTree() {
+@@ -546,6 +575,13 @@ void NanoMenu::buildSettingsTree() {
          // store 0/1 (a "true"/"false" string parses to 0 = Off). Default "0".
          b.toggle("gp_abxy_swap", "ABXY Swap",
                   SettingSource::kProp, "persist.gammaos.gamepad.abxy_swap", "0");
@@ -8389,7 +8397,15 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.toggle("gp_invert_left", "Invert Left Stick",
                   SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0");
          b.toggle("gp_invert_right", "Invert Right Stick",
-@@ -562,8 +597,6 @@ void NanoMenu::buildSettingsTree() {
+@@ -554,6 +590,7 @@ void NanoMenu::buildSettingsTree() {
+                  SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0");
+         b.toggle("gp_dpad_analog", "D-Pad to Analog",
+                  SettingSource::kProp, "persist.gammaos.gamepad.dpad_to_analog", "0");
++        b.toggle("gp_dpad_reset", "Reset D-pad", SettingSource::kProp, dpadaxis::kResetKey, "1");
+         b.text("gp_dpad_threshold", "D-Pad Threshold",
+                SettingSource::kProp, "persist.gammaos.gamepad.dpad_threshold", "50");
+         b.text("gp_sensitivity", "Global Sensitivity",
+@@ -562,8 +599,6 @@ void NanoMenu::buildSettingsTree() {
                   SettingSource::kProp, "persist.gammaos.gamepad.pwm_enable", "1");
          b.text("gp_pwm_intensity", "PWM Intensity",
                 SettingSource::kProp, "persist.gammaos.gamepad.pwm_intensity", "255");
@@ -8398,7 +8414,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.text("gp_remap_btn", "Button Remap",
                 SettingSource::kProp, "persist.gammaos.gamepad.remap_btn", "");
          b.text("gp_remap_axis", "Axis Remap",
-@@ -572,11 +605,15 @@ void NanoMenu::buildSettingsTree() {
+@@ -572,11 +607,15 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
          b.text("gp_axis_btn", "Axis to Button",
                 SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", "");
@@ -8419,7 +8435,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.text("gp_btn_axis", "Button to Trigger Axis",
                 SettingSource::kProp, "persist.gammaos.gamepad.btn_axis", "");
          b.text("gp_ff_device", "FF Vibrate Device",
-@@ -611,17 +648,17 @@ void NanoMenu::buildSettingsTree() {
+@@ -611,17 +650,17 @@ void NanoMenu::buildSettingsTree() {
          b.text("rgb_brightness", "LED Brightness",
                 SettingSource::kProp, "persist.gammaos.rgb.led_brightness", "255");
          b.toggle("rgb_scale", "Scale with Display Brightness",
@@ -8441,7 +8457,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.text("rgb_sat_boost", "Saturation Boost",
                 SettingSource::kProp, "persist.gammaos.rgb.saturation_boost", "1.4");
        b.endCategory();
-@@ -688,7 +725,6 @@ void NanoMenu::buildSettingsTree() {
+@@ -688,7 +727,6 @@ void NanoMenu::buildSettingsTree() {
          // path SystemUI's File Transfer notification uses), links mtp.gs0, rebinds the UDC and
          // starts MtpService. Non-persistent: resets to charge-only on unplug/reboot, as stock.
          b.action("usb_mtp",    "File Transfer (MTP)");
@@ -8449,7 +8465,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.toggle("dc_dimming", "DC Dimming Emulation",
                   SettingSource::kProp, "persist.gammaos.dcdimmingemulation", "0");
        b.endCategory();
-@@ -716,6 +752,10 @@ void NanoMenu::buildSettingsTree() {
+@@ -716,6 +754,10 @@ void NanoMenu::buildSettingsTree() {
                   SettingSource::kSystem, "time_12_24", "12");
        b.endCategory();
  
@@ -8460,7 +8476,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        b.beginCategory("sys_dev_options", "Developer Options");
          b.toggle("stay_awake", "Stay Awake While Charging",
                   SettingSource::kGlobal, "stay_on_while_plugged_in", "0");
-@@ -734,6 +774,10 @@ void NanoMenu::buildSettingsTree() {
+@@ -734,6 +776,10 @@ void NanoMenu::buildSettingsTree() {
                 "0:Off,0.5:0.5x,1.0:1x,1.5:1.5x,2.0:2x");
          b.toggle("usb_debug", "USB Debugging",
                   SettingSource::kGlobal, "adb_enabled", "0");
@@ -8471,7 +8487,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        b.endCategory();
  
        b.beginCategory("sys_reset", "Reset Options");
-@@ -758,6 +802,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -758,6 +804,7 @@ void NanoMenu::buildSettingsTree() {
               SettingSource::kProp, "gsm.version.baseband", "");
      b.endCategory();
  
@@ -8479,7 +8495,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      ALOGI("Settings tree built: %zu nodes", mSettingsNodes.size());
  }
  
-@@ -765,11 +810,50 @@ void NanoMenu::buildSettingsTree() {
+@@ -765,11 +812,50 @@ void NanoMenu::buildSettingsTree() {
  // Navigation
  // ---------------------------------------------------------------------------
  
@@ -8531,7 +8547,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
              out.push_back(i);
          }
      }
-@@ -777,34 +861,46 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
+@@ -777,34 +863,46 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
  
  void NanoMenu::openSettingsTree() {
      mMenuState = MENU_SETTINGS;
@@ -8581,7 +8597,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      mDisplayDirty = true;
      startSettingsValueRefresh();
      return true;
-@@ -816,120 +912,304 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
+@@ -816,120 +914,304 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
          int idx = mSettingsNavStack[i];
          if (idx >= 0 && idx < (int)mSettingsNodes.size()) {
              if (!trail.empty()) trail += " > ";
@@ -8979,7 +8995,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      // The friendly slide-clock Parallax rows (on/off, strength, direction) recompose into the single
      // pspclock.tilt.cal "gain,rot,sx,sy" string that pspClockPollTilt re-reads ~1s. The rot field is a
      // per-device accel-mount correction the user never sets, so preserve whatever is already in
-@@ -964,29 +1244,91 @@ void writeSettingValue(SettingSource src, const std::string& key,
+@@ -964,29 +1246,93 @@ void writeSettingValue(SettingSource src, const std::string& key,
          snprintf(cal, sizeof(cal), "%.4g,%d,%d,%d", gain, rot, sx, sy);
          property_set("persist.gammaos.nano.pspclock.tilt.cal", cal);
      }
@@ -9010,6 +9026,8 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
 +}
 +
 +bool settingSupported(SettingSource src, const std::string& key) {
++    // Reset D-pad only where D-pad Direction is: a device that lacks a stick (CU-DPAD-AXIS).
++    if (key == dpadaxis::kResetKey && !dpadaxis::offered(devkeys::current().sticks)) return false;
 +    return nanoplat::get().settings->supports(platformSource(src), key);
 +}
 +
@@ -9087,7 +9105,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
      std::lock_guard<std::mutex> lk(mSettingsValueMutex);
      auto it = mSettingsValueCache.find(nodeIdx);
-@@ -996,22 +1338,63 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
+@@ -996,22 +1342,63 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
      return "";
  }
  
@@ -9161,7 +9179,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
      // grouping is baked into each system's cache; a stale cache would keep the old
      // grouping). Same effect as the XMB-theme commit in closePs3Dialog.
-@@ -1029,37 +1412,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
+@@ -1029,37 +1416,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
  
  void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
      if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
@@ -9217,7 +9235,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      mDisplayDirty = true;
  }
  
-@@ -1067,7 +1450,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
+@@ -1067,7 +1454,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
  // Input handling for MENU_SETTINGS
  // ---------------------------------------------------------------------------
  
@@ -9234,7 +9252,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      if (mSettingsTreeVisible.empty()) return;
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
-@@ -1087,6 +1479,7 @@ void NanoMenu::handleSettingsTreeSelect() {
+@@ -1087,6 +1483,7 @@ void NanoMenu::handleSettingsTreeSelect() {
          settingsCycleListValue(nodeIdx, 1);
          break;
      case SettingNodeType::kText: {
@@ -9242,7 +9260,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          mSettingsEditNodeIdx = nodeIdx;
          std::string prompt = node.label;
          std::string cur = getSettingsCachedValue(nodeIdx);
-@@ -1106,53 +1499,66 @@ void NanoMenu::handleSettingsTreeSelect() {
+@@ -1106,53 +1503,66 @@ void NanoMenu::handleSettingsTreeSelect() {
          else if (node.screenId == 1) openBtScreen();
          break;
      case SettingNodeType::kAction:
@@ -9325,7 +9343,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
      int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
-@@ -1164,7 +1570,9 @@ void NanoMenu::handleSettingsTreeLeft() {
+@@ -1164,7 +1574,9 @@ void NanoMenu::handleSettingsTreeLeft() {
  }
  
  void NanoMenu::handleSettingsTreeRight() {
@@ -9335,7 +9353,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
      int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
-@@ -1174,6 +1582,8 @@ void NanoMenu::handleSettingsTreeRight() {
+@@ -1174,6 +1586,8 @@ void NanoMenu::handleSettingsTreeRight() {
          settingsCycleListValue(nodeIdx, 1);
      } else if (node.type == SettingNodeType::kCategory) {
          settingsTreePushCategory(nodeIdx);
@@ -35784,10 +35802,10 @@ index 00000000000..725ab1513da
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h b/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h
 new file mode 100644
-index 00000000000..0be2fc63bb8
+index 00000000000..954e7d94657
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,688 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35815,6 +35833,7 @@ index 00000000000..0be2fc63bb8
 + *      guess); the stick then rests for games. D-Pad to Analog (dpad_to_analog): the d-pad pushes the
 + *      left stick fully; the d-pad then rests for games. DPAD/Analog Swap sets both, so each drives
 + *      the other. Guess: that the converted input rests is read from the rows' names and the Swap.
++ *      Then the sticks the built-in D-pad stands in for (Oriented; NanoDpadAxis.h).
 + *   4. Axis Remap and Button Remap (remap_axis, remap_btn): an input goes to its rule's target
 + *      instead of its own code; where two inputs reach one axis, the one further from rest wins (a
 + *      stick that lies idle a little off its middle never keeps the other one out).
@@ -36086,6 +36105,15 @@ index 00000000000..0be2fc63bb8
 +    std::set<int> axes;
 +};
 +
++// The sticks the built-in D-pad (and face buttons) stand in for (NanoDpadAxis.h), as directions: -1 left or
++// up, 1 right or down, 0 where they push nothing. They join in step 3, as D-Pad to Analog's stick does:
++// after Invert, Global Sensitivity and Analog to D-Pad, before the remaps. Full travel on each axis.
++struct Oriented {
++    int x = 0, y = 0;    // the left stick
++    int rx = 0, ry = 0;  // the right one
++    bool any() const { return x != 0 || y != 0 || rx != 0 || ry != 0; }
++};
++
 +class Pipeline {
 + public:
 +    // A new configuration; true when it differs from the one in use, whose state (the d-pad and
@@ -36098,7 +36126,9 @@ index 00000000000..0be2fc63bb8
 +    }
 +    const Config& config() const { return config_; }
 +    // Whether apply changes anything; when not, the caller need not call it.
-+    bool active() const { return !config_.identity(); }
++    bool active() const { return !config_.identity() || oriented_.any(); }
++    // What the next apply adds in step 3. The caller sets it with each state it gives.
++    void setOriented(const Oriented& o) { oriented_ = o; }
 +    void reset() {
 +        dpad_ = DpadHold{};
 +        axisDown_.clear();
@@ -36144,6 +36174,10 @@ index 00000000000..0be2fc63bb8
 +        } else {
 +            dpad_ = DpadHold{};
 +        }
++        pushStick(&s, kAbsX, oriented_.x);
++        pushStick(&s, kAbsY, oriented_.y);
++        pushStick(&s, kAbsRX, oriented_.rx);
++        pushStick(&s, kAbsRY, oriented_.ry);
 +        // 4. Axis Remap, then Button Remap.
 +        if (!c.remapAxes.empty()) {
 +            std::map<int, int32_t> axes;
@@ -36281,6 +36315,11 @@ index 00000000000..0be2fc63bb8
 +        if (travelOf(v) > travelOf(it->second)) it->second = v;
 +    }
 +
++    // A direction as a stick's axis, all the way; none leaves the axis to the stick itself.
++    static void pushStick(State* s, int code, int dir) {
++        if (dir != 0) s->axes[code] = dir < 0 ? kNormMin : kNormMax;
++    }
++
 +    // Step 3. The d-pad as it came is the hat and the BTN_DPAD keys together; the d-pad that goes on is
 +    // written as the hat (resolve makes it the BTN_DPAD keys on a device without one).
 +    void dpadStep(State* s) {
@@ -36323,8 +36362,8 @@ index 00000000000..0be2fc63bb8
 +        const bool ol = dpad_.left || (keep && l), orr = dpad_.right || (keep && r);
 +        const bool ou = dpad_.up || (keep && u), od = dpad_.down || (keep && d);
 +        if (c.dpadToAnalog) {
-+            if (l != r) s->axes[kAbsX] = l ? kNormMin : kNormMax;
-+            if (u != d) s->axes[kAbsY] = u ? kNormMin : kNormMax;
++            pushStick(s, kAbsX, (r ? 1 : 0) - (l ? 1 : 0));
++            pushStick(s, kAbsY, (d ? 1 : 0) - (u ? 1 : 0));
 +        }
 +        s->keys.erase(kBtnDpadUp);
 +        s->keys.erase(kBtnDpadDown);
@@ -36444,6 +36483,7 @@ index 00000000000..0be2fc63bb8
 +    }
 +
 +    Config config_;
++    Oriented oriented_;
 +    DpadHold dpad_;
 +    std::vector<bool> axisDown_;
 +    std::set<int> prevKeys_;
