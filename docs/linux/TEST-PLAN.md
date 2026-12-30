@@ -470,6 +470,14 @@ The two checks on a unit and those of the device facts below belong to the earli
 - [ ] Phase 0 LED-2, the zones: which LEDs sit under the left stick and which under the right, in frame order (a `count` per zone); on a device with multicolor nodes, which node is which side (the importer puts them all in one `all` zone).
 - [ ] Cube check (parity, PARITY.md section 3): on the Cube in Nano mode, which of `persist.gammaos.rgb.effect1.supported` to `effect5.supported` are `1`, and what each effect looks like; if Linux's five differ, decide with the owner whether Linux follows Android's look.
 
+### CU-RESTART: the kernel's part of a restart (2026-12-30), a test card only
+
+- [ ] **How long the drivers take.** `fit.py words` with `initcall_debug`, one restart, then the kept kernel log: from `rcK done` to `Restarting system`, and the longest gaps between two `shutdown` lines. Note the eMMC's (`mmc0`).
+- [ ] **The panel's switch-off, filmed (patch 0125).** `echo 120 > /sys/module/panel_sitronix_st7701/parameters/rg_arc_restart_off_ms`, then Restart: the kept log has "off for a restart after 120 ms". The value is gone after each start, so for 30 restarts in a row put the word on the command line. No flash as it goes dark, no black or wrong picture at the next start. Then `0` the same way.
+- [ ] **All four combinations with the short wake-up (patch 0124)**, 30 restarts each, on the ARC-D and the ARC-S; and one start after `echo b > /proc/sysrq-trigger` with 0124 on (first `sync`, and no game running): the panel must come up there too.
+- [ ] Ten power-offs, ten sleeps and ten screen time-outs with both on: as before.
+- [ ] **The power chip's bus.** `thimsy-bus-check` at the home on a start without the word; then with `i2c_rk3x.bus_hz=400000`. The second says "the same registers" and "0 reads failed". Then 20 cold starts and 20 sleeps, and once more. Any difference: the word stays off.
+
 ### Catch-up DEEPSLEEP: RK3566 deep sleep, the pm-config driver and the unit's BL31 (Y-1c, 2026-12-08): written, uncompiled
 
 - [ ] Build check (OA-36): the RK3566 kernel with patches 0102 and 0900 on the imported 7.3.5 tree after ROCKNIX's series (made against mainline's files; fuzz allowed); `rockchip-pm-config.o` builds without warnings and both ARC DTBs compile with the new node.

@@ -1,0 +1,95 @@
+#!/bin/sh
+# thimsy-bus-check: is the power chip's bus right at 400 kHz? (development images
+# only; CU-RESTART-5)
+# SPDX-License-Identifier: MIT
+#
+#   thimsy-bus-check [ROUNDS]      (default: 100, about a minute)
+#
+# Run it at the home, with nothing plugged in, once on a start without
+# i2c_rk3x.bus_hz=400000 and once on a start with it. It only reads. Each run reads
+# the RK817's supply registers (0xb1-0xde, 0xf1-0xf4) and three of the CPU
+# regulator's from the chips ROUNDS times, and also checks that one CPU voltage is
+# always the same byte in the chip: another byte is a voltage that was written wrong.
+# The registers go to /storage/.bootlog/bus-SPEED.txt, and the second run compares:
+# a register that differs there was read, or written at the start, wrong.
+# Exit status: 0 nothing wrong found, 1 something is, 2 it could not run.
+R=${THIMSY_ROOT:-}
+DIR=$R/storage/.bootlog
+ROUNDS=${1:-100}
+case $ROUNDS in
+'' | *[!0-9]* | 0*) echo "usage: thimsy-bus-check [ROUNDS]" >&2; exit 2 ;;
+esac
+
+hz=
+read -r hz 2>/dev/null < "$R/sys/module/i2c_rk3x/parameters/bus_hz"
+hz=${hz%%,*}
+case $hz in '' | 0) hz=100000 ;; esac
+
+cpu=
+for d in "$R"/sys/class/regulator/*; do
+	n=
+	read -r n 2>/dev/null < "$d/name"
+	[ "$n" = vdd_cpu ] && cpu=$d/microvolts
+done
+
+mkdir -p "$DIR" || exit 2
+new=$DIR/bus-$hz.txt
+bad=0 errors=0 round=0 volts=" "
+get() { i2cget -f -y 0 "$1" "$2" b 2>/dev/null; }
+
+regs=
+i=177	# 0xb1 to 0xde
+while [ $i -le 222 ]; do regs="$regs $(printf '0x20:0x%02x' $i)"; i=$((i + 1)); done
+regs="$regs 0x20:0xf1 0x20:0xf2 0x20:0xf3 0x20:0xf4 0x40:0x02 0x40:0x03 0x40:0x04"
+
+# The first round is what the others, and the other speed, are compared with.
+while [ $round -lt "$ROUNDS" ]; do
+	for r in $regs; do
+		if v=$(get "${r%:*}" "${r#*:}") && [ -n "$v" ]; then
+			echo "$r $v"
+		else
+			echo "$r error"
+		fi
+	done > "$new.now"
+	n=$(grep -c error "$new.now")
+	errors=$((errors + n))
+	if [ $round -eq 0 ]; then
+		mv "$new.now" "$new"
+	elif ! cmp -s "$new" "$new.now"; then
+		echo "round $round differs from the first one:"
+		diff "$new" "$new.now" | grep '^[<>]'
+		bad=1
+	fi
+	# The CPU's voltage: the kernel's number, the chip's byte, the kernel's number again.
+	if [ -n "$cpu" ]; then
+		u1= u2=
+		read -r u1 2>/dev/null < "$cpu"
+		v=$(get 0x40 0x00)
+		read -r u2 2>/dev/null < "$cpu"
+		if [ -n "$v" ] && [ -n "$u1" ] && [ "$u1" = "$u2" ]; then
+			case $volts in
+			*" $u1=$v "*) ;;
+			*" $u1="*) echo "CPU voltage $u1 uV is $v in the chip now, and was another byte before"; bad=1 ;;
+			*) volts="$volts$u1=$v " ;;
+			esac
+		fi
+	fi
+	round=$((round + 1))
+done
+rm -f "$new.now"
+
+echo "bus at $hz Hz: $ROUNDS rounds, $errors reads failed"
+echo "CPU voltages seen:$volts"
+[ "$volts" != " " ] || echo "no CPU voltage was checked"
+[ "$errors" -eq 0 ] || bad=1
+for old in "$DIR"/bus-*.txt; do
+	[ "$old" != "$new" ] && [ -f "$old" ] || continue
+	if cmp -s "$old" "$new"; then
+		echo "the same registers as in ${old##*/}"
+	else
+		echo "not the same as in ${old##*/} (<):"
+		diff "$old" "$new" | grep '^[<>]'
+		bad=1
+	fi
+done
+exit $bad
