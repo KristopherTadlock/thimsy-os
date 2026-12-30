@@ -197,8 +197,8 @@ constexpr int kSpawnWaitMs = 15000;      // the stage asks for its game soon aft
 // stage that hangs would leave the screen black for good, so the session ends the launch then.
 constexpr int kStageEndMs = 20000;
 constexpr int kStageBetweenMs = 30000;
-// With the software GPU driver the stage may hold the game back for its cardFreeMs (20 s; thimsy-stage's
-// core/StageCore.h, CU-FIRST-BOOT-3), so this is longer.
+// With the software GPU driver the stage may hold the game back for its card_free (20 s; thimsy-stage's
+// core/stage_core.rs, CU-FIRST-BOOT-3), so this is longer.
 constexpr int kSpawnWaitSoftwareMs = 35000;
 constexpr int kSleepAnswerMs = 500;      // overlay.md 6: the stage's answer to freeze or thaw
 constexpr int kReapPollMs = 100;         // while a launch's processes die
@@ -307,7 +307,7 @@ std::vector<std::string> stageArgv(const std::string& program, const Spec& spec,
 
 // ---- The launch channel ------------------------------------------------------------------------
 //
-// The same wire format as thimsy-stage's src/core/Protocol.h (STAGE-CORE): one ASCII message per
+// The same wire format as thimsy-stage's core/protocol.rs (STAGE-CORE): one ASCII message per
 // SOCK_SEQPACKET packet, a trailing "\n" ignored.
 //   stage -> session   hello <version> | between | next-failed <why> | spawn [stdin] [stdout] [stderr] (fds
 //                      in that order) | frozen sleep | freeze-failed sleep <why> | thawed sleep |
@@ -329,8 +329,8 @@ constexpr int kChannelVersion = 1;
 constexpr const char* kCloseVerb = "close";
 constexpr const char* kCloseSaveVerb = "close save";
 constexpr const char* kCloseNowVerb = "close now";
-// How long a power-off waits once the stage has the close: thimsy-stage's ladder (src/core/Ladder.h:
-// graceMs, which is the launch's close_grace_ms, then termMs 3000, then cgroup.kill) and a second for
+// How long a power-off waits once the stage has the close: thimsy-stage's ladder (core/ladder.rs:
+// grace, which is the launch's close_grace_ms, then term 3000, then cgroup.kill) and a second for
 // the cgroup to empty; a second for "close now"'s kill alone.
 constexpr Ms kStageGraceMs = 3000;   // launch.json without close_grace_ms, as the stage's own default
 constexpr Ms kStageTermMs = 3000;

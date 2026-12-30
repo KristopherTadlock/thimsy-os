@@ -866,11 +866,11 @@ class ProbeTest(unittest.TestCase):
     def test_the_session_waits_longer_than_the_stage(self) -> None:
         # The stage holds a game back for the software driver; the session ends a stage that asks for none.
         def ms(path: str, name: str) -> int:
-            m = re.search(r"\b%s = (\d+);" % name, (LINUX / "src" / path).read_text(encoding="utf-8"))
+            m = re.search(r"\b%s(?: = |: )(\d+)[;,]" % name, (LINUX.parent / path).read_text(encoding="utf-8"))
             assert m, name
             return int(m.group(1))
-        self.assertGreaterEqual(ms("thimsy-session/src/modules/Launch.h", "kSpawnWaitSoftwareMs"),
-                                ms("thimsy-stage/src/core/StageCore.h", "cardFreeMs") + 10000)
+        self.assertGreaterEqual(ms("linux/src/thimsy-session/src/modules/Launch.h", "kSpawnWaitSoftwareMs"),
+                                ms("rust/crates/thimsy-stage/src/core/stage_core.rs", "card_free") + 10000)
 
     @unittest.skipIf(SH is None, "no POSIX shell found")
     def test_parses(self) -> None:

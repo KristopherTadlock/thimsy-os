@@ -256,7 +256,7 @@ Round 2 (2026-12-14):
 
 ### Catch-up STAGE-CORE: thimsy-stage, the per-launch supervisor (2026-12-08): written, uncompiled
 
-- [ ] Build check (OA-36): `nice -n 19 make -C linux/src/thimsy-stage -j1 check` (unit and E2E; the E2E needs Python 3.9 for `os.pidfd_open`); CMake with `-DTHIMSY_BUILD_TESTS=ON`; the Buildroot package (its recipe unpacks `NanoRetroArchCmd.h` from the nano tarball).
+- [x] Build check: `tests/run.sh rust` (its unit tests) and `make -C linux/src/thimsy-stage check` (the E2E, which needs Python 3.9 for `os.pidfd_open`).
 - [ ] Phase 0, RetroArch's stdin commands: with `stdin_cmd_enable = "true"`, `printf 'GET_STATUS\n' | retroarch -L <core> <rom>` prints `GET_STATUS PLAYING ...` on stdout, and its log goes to stderr (CU-STAGE-CORE-3); with no content loaded the answer is `GET_STATUS CONTENTLESS` with no newline (RetroArch 1.22.2's `command_get_status`), which the stage takes as a whole answer (CU-STAGE-CORE-12); that this RetroArch build has `HAVE_STDIN_CMD` (`overlay.md` section 6; *the recipe now fails the build without it, RA-PATCH CU-RA-PATCH-4*). If the answer does not come on stdout, the stage holds RetroArch by the gate alone (no `PAUSE_TOGGLE`), and section 6's fallback (loopback network commands) is the next step.
 - [ ] O1's device check on the ARC: 50 launches and returns through the stage with RetroArch and PPSSPP, no leaked fds or cgroups; Close Game's `close now` logs `cgroup.kill` with no `QUIT` or SIGTERM first; a crashed `nano --overlay` comes back after 1 s; the ARC docked on HDMI, the cable pulled: the game closes after 2 s and the home comes back on the panel (CU-STAGE-CORE-10).
 
@@ -1107,3 +1107,13 @@ The numbers are the baseline that the later stages of the port are held to. Take
 - [ ] ARC-D, over the previous image, with the same card: `thimsy-prop list` gives the same before and after, but for what the start itself sets. A setting changed in Nano is there after a restart.
 - [ ] ARC-D: `cat /run/thimsy/boot/readahead.txt` has as many KiB read and as few files missing as before, and five cold starts are no slower (`linux/tools/boot_times.py`).
 - [ ] ARC-D: Bluetooth, the equaliser, a Wi-Fi network's password and a pad's button map still work: each reads its settings through the library.
+
+### The game supervisor in Rust, stage 2 (RUST-14 to RUST-17): host-tested, no image built, device checks owed (ARC-D)
+
+- [x] Its 265 unit tests, ported one for one; the end-to-end test, unchanged; 120,000 random launches through the old and the new core with the same answers.
+- [ ] Linux image: `usr/bin/thimsy-stage` and `usr/share/thimsy/features/stage` are there.
+- [ ] ARC-D, RetroArch: the Quick Menu pauses the game and gives it back, a game that the player paused stays paused, Close Game ends it, and a power off with Quick Resume on comes back to the same moment.
+- [ ] ARC-D, a standalone emulator and a port: the menu, sleep and wake with the menu open, Close Game; Flycast's save is whole after it.
+- [ ] ARC-D: Keep Running (home and back), and a second game started from the Quick Menu over the first.
+- [ ] ARC-D: `kill -9` of the overlay (`thimsy-nano --overlay`) and of `thimsy-rescue` during a game: each comes back and the game goes on.
+- [ ] ARC-D with a TV: the plug pulled during a game closes it after 2 s; a kept game comes back on the TV and on the panel.

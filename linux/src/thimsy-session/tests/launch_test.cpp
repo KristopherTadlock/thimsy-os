@@ -636,7 +636,7 @@ TEST(LaunchSpec, AFileNameThatIsNoUtf8Starts) {
     EXPECT_NE(launch::parkedJson(parked).find("\"" + rom + "\""), std::string::npos);
 }
 
-// The stage's ladder is the launch's close_grace_ms, 3 s more and the kill (thimsy-stage's Ladder.h).
+// The stage's ladder is the launch's close_grace_ms, 3 s more and the kill (thimsy-stage's ladder.rs).
 TEST(LaunchSpec, TheCloseWaitsFollowTheLaunchsGrace) {
     launch::Spec s;
     std::string err;

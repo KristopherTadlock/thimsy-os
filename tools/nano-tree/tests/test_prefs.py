@@ -438,6 +438,10 @@ class Unit(unittest.TestCase):
             files = {"linux/src/s/S.cpp": 'std::string k = "persist.thimsy.slot" + std::to_string(i);\n'
                                           'snprintf(k, n, "%s.top", base);\n',
                      "linux/src/s/tests/T.cpp": 'property_set("persist.thimsy.test", "1");\n',
+                     "rust/crates/p/src/main.rs": "fn a<'a>(x: &'a str) -> &'static str { \"persist.thimsy.rust\" }\n"
+                                                  'let k = format!("persist.thimsy.{x}");\n',
+                     "rust/crates/p/src/tests.rs": 'set("persist.thimsy.test", "1");\n',
+                     "rust/crates/library/src/lib.rs": 'set("persist.thimsy.library", "1");\n',
                      "linux/board/common/rootfs-overlay/etc/init.d/S10x": '#!/bin/sh\nthimsy_persist "$K" 0\n'
                                                                           'thimsy_persist "persist.thimsy.q" 1\n',
                      "linux/board/common/post-build.d/20-x.sh": "thimsy_persist persist.thimsy.build 1\n"}
@@ -447,8 +451,9 @@ class Unit(unittest.TestCase):
                 with open(path, "w", encoding="utf-8", newline="\n") as f:
                     f.write(body)
             found = scan(root, files=[], linux_root=root)
-        self.assertEqual(sorted(found), ["persist.thimsy.q", "persist.thimsy.slot"])
-        text = "\n".join(p for p in found.problems if "linux/" in p)
+        self.assertEqual(sorted(found), ["persist.thimsy.q", "persist.thimsy.rust", "persist.thimsy.slot"])
+        text = "\n".join(p for p in found.problems if "linux/" in p or "rust/" in p)
+        self.assertIn("rust/crates/p/src/main.rs:2 builds key persist.thimsy.{x} at run time", text)
         self.assertIn("linux/src/s/S.cpp:1 joins key persist.thimsy.slot", text)
         self.assertIn("linux/src/s/S.cpp:2 builds keys from '%s.top'", text)
         self.assertIn('S10x:2: thimsy_persist "$K": the key is a variable', text)

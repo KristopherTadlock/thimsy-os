@@ -234,14 +234,15 @@ class Platforms(util.TestCase):
 
 class LinuxServices(util.TestCase):
     def test_the_stage_keeps_the_overlay_between_games(self):
-        core = read("linux", "src", "thimsy-stage", "src", "core", "StageCore.h")
-        self.assertIn("GameState { Starting, Running, Ending, Between, Gone }", core)
-        self.assertIn("constexpr int kExitSwitchFailed = 4;", core)
-        stage = read("linux", "src", "thimsy-stage", "src", "Stage.cpp")
-        on_next = body(stage, "void Stage::onNext() {")
+        core = read("rust", "crates", "thimsy-stage", "src", "core", "stage_core.rs")
+        self.assertRegex(core, r"enum GameState \{\s+Starting,\s+Running,\s+Ending,\s+Between,\s+Gone,\s+\}")
+        self.assertIn("pub const EXIT_SWITCH_FAILED: i32 = 4;", core)
+        stage = read("rust", "crates", "thimsy-stage", "src", "stage.rs")
+        on_next = body(stage, "fn on_next(&mut self) {")
         # A `next` outside Between touches nothing of the running game.
-        self.assertLess(on_next.index("if (!core_->between()) {"), on_next.index("readFile(opts_.launchFile"))
-        self.assertLess(on_next.index("if (!core_->between()) {"), on_next.index("resetGamePipes();"))
+        self.assertLess(on_next.index("if self.core.between() {"), on_next.index("read_launch("))
+        self.assertIn("let goes = self.core.between() && ", on_next)
+        self.assertLess(on_next.index("if goes {"), on_next.index("self.reset_game_pipes();"))
 
     def test_the_session_takes_next_and_writes_the_notice(self):
         s = read("linux", "src", "thimsy-session", "src", "modules", "Launch.cpp")

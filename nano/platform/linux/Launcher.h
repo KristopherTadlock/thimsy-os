@@ -203,7 +203,7 @@ struct Options {
     std::string stagePath;  // "" = $THIMSY_STAGE_SOCK, else /run/thimsy/stage.sock
     // How long a parked launch's close for the next one may take (setParkedProvision): the session's
     // answer to the request, and the program's end. The second is under the stage's 20 s between two
-    // games (thimsy-stage StageCore.h betweenMs) and over the ladder of a program with SeedlessDS's 5 s
+    // games (thimsy-stage stage_core.rs between) and over the ladder of a program with SeedlessDS's 5 s
     // of grace (9 s). Shorter in tests.
     int parkedAskWaitMs = 5000;
     int parkedCloseWaitMs = 15000;

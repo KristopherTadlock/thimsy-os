@@ -4,9 +4,10 @@ The supervisor of one running game (`docs/linux/overlay.md` sections 4 to 8, pha
 `docs/linux/IMPLEMENTATION.md` F.3). `thimsy-session` starts one for every launch, as `nano`, in
 the launch's `stage` cgroup, with the launch channel on fd 3. In v1 it is a supervisor only: it
 never opens the card, and it has no timer and no work per frame while nothing is pending. MIT,
-C++17. Installed as `/usr/bin/thimsy-stage`, with the marker `/usr/share/thimsy/features/stage`.
+Rust: `rust/crates/thimsy-stage`, which Buildroot's `thimsy-rust` builds. Installed as `/usr/bin/thimsy-stage`, with the marker `/usr/share/thimsy/features/stage`.
 
-**Status: written 2026-12-08 (catch-up package STAGE-CORE), not compiled (OA-36).** The session's
+**Status: written in C++ on 2026-12-08 (catch-up package STAGE-CORE), in Rust since 2026-12-29
+(DECISIONS RUST-14).** The session's
 half of the launch (the `launch` verb, the cgroup, the game's fork) is SESSION-LAUNCH; the overlay's
 `--overlay` mode is OVERLAY-NANO; the plane hook is PLANE-MENU. Until they are in, nothing starts
 the stage on a device.
@@ -57,8 +58,8 @@ What it does:
 - **Owns the game's run state.** Reasons `menu` and `clock` (from `pause` and `resume`) hold the
   game: the hook's gate does it (the overlay drives the gate), and RetroArch also gets
   `PAUSE_TOGGLE` when `GET_STATUS` says `PLAYING`, and gets it back at the resume only when the
-  stage toggled it and it is still `PAUSED` (`nano/NanoRetroArchCmd.h`, the rule Android's
-  `retroarch_cmd` driver uses, by include path only). RetroArch 1.22.2 writes its
+  stage toggled it and it is still `PAUSED` (`core/retroarch.rs`, a copy of
+  `nano/NanoRetroArchCmd.h`, the rule Android's `retroarch_cmd` driver uses). RetroArch 1.22.2 writes its
   `GET_STATUS CONTENTLESS` answer with no newline; the stage takes it as a whole answer
   (CU-STAGE-CORE-12). Reason `sleep` (the session's
   `freeze sleep`) is the cgroup freezer; `thaw sleep` leaves `menu` in place. Reason `park` (Keep
@@ -100,7 +101,7 @@ What it does:
   connector's sysfs `status` at each drm uevent; 2 s without it connected runs `close`. A launch on
   the panel opens no uevent socket, and a parked game is not watched (below).
 - **The hook's miss.** `path none <why>` (the overlay passes on the hook's path) logs the record
-  `persist.thimsy.overlay.miss.<key>` would hold (`src/core/MissRecord.h`); STAGE-2 writes it.
+  `persist.thimsy.overlay.miss.<key>` would hold (`core/miss_record.rs`); STAGE-2 writes it.
 - **Dual Screen's second screen** (DUAL-1; `docs/linux/DECISIONS.md` CU-DUAL-3). With `--lease-fd N`
   the session hands the stage the second screen's DRM lease; the stage keeps it for the launch (it
   never draws on it) and gives each overlay it starts, a restart included, a copy as fd 9 with
@@ -171,18 +172,20 @@ an `argv[0]` named `retroarch`.
 
 ## Layout and tests
 
-- `src/core/`: pure, with an injected clock: `Protocol` (both wire formats), `Ladder`, `Respawn`,
-  `RunState` (with RetroArch's rule), `Watchdog.h`, `Output` (the unplug), `MissRecord`, `LaunchInfo`
-  and `StageCore`, which ties them together.
-- `src/io/`: `Cgroup` (also on a fake tree of plain files), `Seqpacket`, `Proc`.
-- `src/Stage.cpp`: the epoll loop; `src/main.cpp`: the options.
-- `tests/*_test.cpp`: the cores with a fake clock (ladder timings; `close now` straight to
-  `cgroup.kill`; respawn back-off; the run-state reasons; the watchdog across a sleep; the miss
-  keys) and the io on the host. `tests/e2e/test_e2e.py`: the real binary with a fake session, a
-  fake game (and a fake RetroArch on stdin and stdout), a fake overlay and a fake cgroup tree.
-- `make check` (host, g++ and make; the same guards as the session's Makefile), or CMake with
-  `-DTHIMSY_BUILD_TESTS=ON`.
+In `rust/crates/thimsy-stage/src`:
 
+- `core/`: what is decided, with the time passed in: `protocol` (both wire formats), `ladder`, `respawn`,
+  `run_state` (with `retroarch`'s rule), `watchdog`, `output` (the unplug), `miss_record`, `launch_info`
+  and `stage_core`, which ties them together. `core/tests/` runs them with a fake clock (ladder timings;
+  `close now` straight to `cgroup.kill`; respawn back-off; the run-state reasons; the watchdog across a
+  sleep; the miss keys).
+- `io/`: `cgroup` (also on a fake tree of plain files) and `proc`. Processes, sockets and epoll are
+  `rust/crates/thimsy-base`'s. `io/tests.rs` runs both on the host.
+- `stage.rs`: the epoll loop; `main.rs`: the options.
+
+`tests/run.sh rust` runs those tests. Here, `tests/e2e/test_e2e.py` runs the real binary with a fake
+session, a fake game (and a fake RetroArch on stdin and stdout), a fake overlay and a fake cgroup tree:
+`make check`.
 
 ## Coming back on another screen (Keep Running and the TV)
 

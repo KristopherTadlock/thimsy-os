@@ -29,7 +29,7 @@ THIMSY_PADD_KEY(kKeepRunningPkgsKey, "persist.gammaos.nano.background_pkgs")
 // go and the rest of a key sequence waits, as on Android when the screen goes off.
 THIMSY_PADD_KEY(kPowerStateKey, "sys.thimsy.power.state")
 THIMSY_PADD_WATCH(kPowerStateKey)
-// "1" while thimsy-stage closes the game (its core/StageCore.h). Read when a quit
+// "1" while thimsy-stage closes the game (its core/stage_core.rs). Read when a quit
 // runs or its "then" is due, and by Nano's menu, which does not hold such a game (GamePause.h).
 THIMSY_PADD_KEY(kGameClosingKey, "sys.thimsy.game.closing")
 // "1" once a wake has lit the screen and let the game run, "0" again just before "sleeping" (the

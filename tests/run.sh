@@ -354,7 +354,7 @@ case "$mode" in
     # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and where libcurl's and libfuse3's headers
     # are installed the program, and its requests against servers of the test's own.
     suite thimsy-sharefs thimsy-session -C linux/src/thimsy-sharefs check O="$out/thimsy-sharefs"
-    # thimsy-stage: thimsy-session's pattern and size (its unit tests and the Python E2E).
+    # thimsy-stage is Rust, whose unit tests are the rust mode's: this is its Python E2E.
     suite thimsy-stage thimsy-session -C linux/src/thimsy-stage check O="$out/thimsy-stage"
     part screen   # the Linux platform's half of Nano, the shaders' and the plane's libraries, the screen tools
     suite nano-platform-linux check-compat -f nano/platform/linux/tests/platform.mk check COMPAT_WITH_LIBTHIMSY=0 \

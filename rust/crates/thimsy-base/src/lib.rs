@@ -9,7 +9,7 @@
 //! Text from files, the kernel and the store is bytes here, as it was in C++: a name on an ext4 card or a
 //! network share need not be UTF-8.
 //!
-//! Every call into C is in [`sys`] and [`process`]; the rest has no unsafe code.
+//! Every call into C is in [`sys`], [`process`], [`poll`] and [`socket`]; the rest has no unsafe code.
 
 #![deny(unsafe_code)]
 
@@ -19,11 +19,16 @@ pub mod json;
 pub mod kms;
 pub mod number;
 #[allow(unsafe_code)]
+pub mod poll;
+#[allow(unsafe_code)]
 pub mod process;
 pub mod session_weight;
 #[allow(unsafe_code)]
+pub mod socket;
+#[allow(unsafe_code)]
 pub mod sys;
 pub mod uevent;
+pub mod users;
 pub mod watch;
 
 /// Bytes as text for a message, up to a NUL, as C prints them; what is no UTF-8 becomes U+FFFD.

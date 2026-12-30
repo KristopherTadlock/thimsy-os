@@ -7,7 +7,7 @@
       "match": "persist.thimsy.overlay.miss",
       "class": "D",
       "owner": "thimsy-stage",
-      "note": "Linux only: the root of the record kept when the plane hook does not reach a game, persist.thimsy.overlay.miss.<id> = \"<date> <reason>\", one key per game (thimsy-stage's core/MissRecord.h kMissKeyRoot, docs/linux/overlay.md 4.5). The scan sees the root only: the ids are built at run time from the launch. Informational: Game Settings shows it and the next launch tries again (OA-69 Q9); STAGE-2 writes and clears it, and Nano's reader will need a glob row then. Device state, not a pref."
+      "note": "Linux only: the root of the record kept when the plane hook does not reach a game, persist.thimsy.overlay.miss.<id> = \"<date> <reason>\", one key per game (thimsy-stage's miss_record.rs, MISS_KEY_ROOT, docs/linux/overlay.md 4.5). The scan sees the root only: the ids are built at run time from the launch. Informational: Game Settings shows it and the next launch tries again (OA-69 Q9); STAGE-2 writes and clears it, and Nano's reader will need a glob row then. Device state, not a pref."
     }
   ]
 }
