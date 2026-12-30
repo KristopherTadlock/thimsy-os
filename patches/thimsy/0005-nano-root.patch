@@ -35102,10 +35102,10 @@ index 00000000000..54797899065
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
 new file mode 100644
-index 00000000000..688fb8f428c
+index 00000000000..c96f95b1fe1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,323 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35304,6 +35304,14 @@ index 00000000000..688fb8f428c
 +        out += std::to_string(c);
 +    }
 +    return out;
++}
++
++// Whether combo_map gives another button for these two held together, in either order.
++inline bool mapsPair(const std::string& comboMap, int a, int b) {
++    for (const Combo& c : parseCombos(comboMap)) {
++        if ((c.first == a && c.second == b) || (c.first == b && c.second == a)) return true;
++    }
++    return false;
 +}
 +
 +// ---- axis_btn ----
