@@ -767,6 +767,16 @@ device tests we need and we can do them later"). New ones are added here as the 
   platforms list, and is still off after a restart. On again, it comes back.
 - [ ] **Applications and Recently Played with Dual Screen (CU-ESDE-PLATFORMS).** Beside a monitor and on an RG DS: the panel lists the recent
   games, and says Applications for that platform; A there opens the grid.
+- [ ] **ScummVM's game (CU-SCUMMVM-SKY-1, -2; Linux, the RG ARC-D with its kept games drive).** Within a minute of the home: ScummVM is in the
+  platforms list with Beneath a Steel Sky, its cover and text, and it starts. Remove it in ScummVM and restart: it stays away, and
+  the platform with it.
+- [ ] **The pack-in games of a kept drive (CU-PACKINS-KEPT-1 to -3; the same start).** Miniplanets REMIX (Mega Drive) and Tobu Tobu Girl
+  Deluxe (Game Boy Color) appear by themselves, with art and text; a pack-in game deleted earlier does not. Delete one and restart: it
+  stays away. On another start begin a game at once while they are copied: it starts as fast as before, and the copying goes on after it.
+  `ES-DE/nano/pack-ins.txt` on the drive has every game as `ok` at the end. On one start copy a large file to the card from a
+  computer in the first minute: the copy keeps its speed, and the games appear after it.
+- [ ] **ScummVM's game with the ES-DE folder on another card (CU-SCUMMVM-SKY-1).** With a second card in, Move ES-DE to microSD, remove
+  the game in ScummVM, delete `/data/system/nano_scummvm/pack-in-sky` and restart: the game is in ScummVM's list again.
 - [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
 - [ ] **A Qualcomm handheld:** a cold boot (R-53).
 

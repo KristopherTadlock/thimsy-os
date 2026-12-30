@@ -194,7 +194,8 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
   ...: `nano/platform/host/FileOps.cpp`), `overlay` (op `create`, `frame`, `show`, `hide`, `opaque`,
   `gate`, `destroy`, applied, ...: `nano/platform/host/FakeOverlayLayer.h`), `pause` (op, ...:
   `FakeGamePause`), `input` (op `silence` or `standby`, on: the fake input policy and menu feed),
-  `feed` (type, code, value: each event written into the menu feed).
+  `feed` (type, code, value: each event written into the menu feed), `pack_ins` (op `bring`, `stopped`,
+  `brought`, `listed`: `nano/platform/host/PackIns.cpp`).
 - `ctl`, a FIFO: `barrier on|off`, `grant N`, `capture PATH`, `ping [TOKEN]`, `quit`, `feed TYPE
   CODE VALUE` (decimal or 0x hex: one event into the menu feed, `FakeMenuFeed.h`).
 
@@ -230,6 +231,7 @@ The runner talks to `nano-headless` through `/run/thimsy/headless/` (`nano/platf
 | `esde_theme_download.jsonl` | CU-ESDE-THEMES: the ES-DE menu's THEME DOWNLOADER on the seams: the list and a set's zip from the HTTP fixture (`boot.http`), the master zip a 404 so the main one is used, the zip unpacked by nanoarc, the set moved into `/data/system/nano_esde_themes` (the image's `/data` link) with the owner fix-up asked for, the staging folder gone, no Android program run |
 | `esde_store_cube_card.jsonl` | CU-ESDE-STORE: the Cube's card (its files name it `/storage/00000000-...-000000000001`) in store mode on drive 1234-ABCD: nothing rewritten at boot; after a game is added to a collection its Cube lines are kept as written; after a title edit `names.json` keeps the Cube entry, found on the card and written as the card is named here, and the gamelist the title went into keeps ES-DE's labels, a comment and a tag Nano does not know |
 | `esde_store_card_checked.jsonl`, `esde_store_card_out.jsonl` | the store's card is still being checked while another drive with an ES-DE folder is in: the store stays the card's; with the card out, the other folder is the store after 10 s |
+| `packins_kept.jsonl`, `packins_picture_later.jsonl` | CU-PACKINS-KEPT: a pack-in game the library never had (`sys.thimsy.host.pack_in`, the host's PackIns seam, `pack_ins` events): the copying stops while a computer writes over MTP and starts again after it; then the scan, the gamelist, Nano's art index, and `listed` only when they are written; the game starts. A game listed without its cover gets it later, and keeps its text |
 | `overlay_quick_menu.jsonl` | W40-D3c: the `--overlay` instance: no splash, the layer made at start; a summon as padd writes it raises it (a first frame, then a show that is not stale, the game paused, its pad silenced); Back on the menu feed closes it (a hide, the game resumed, the pad let go) and the instance stays parked |
 | `overlay_summon_late.jsonl` | CU-ARCD-20: the record of the summon that raised the Quick Menu reaches the feed after the raise: by its number it is no second press and the menu stays up; the next summon closes it |
 | `overlay_lists_late.jsonl` | CU-QUICK-RAISE-2: over a game the lists of games are read after the Quick Menu's picture, in steps once it has faded in (`sys.gammaos.nano.raise_lists` `in steps`), at once when another category comes up first (`at once`), and before the picture with `persist.gammaos.nano.raise.lists_late` 0 |

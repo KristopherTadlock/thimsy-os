@@ -5458,6 +5458,7 @@ private:
     std::string scrapeIndexText(const std::unordered_map<std::string, ScrapeEntry>& index);
     bool saveScrapeIndex();       // false: not on the disk (or refused)
     bool saveScrapeIndexSoon();   // the same off the render thread; false = the last one is still being written
+    bool scrapeIndexSaved();      // nothing of it waits to be written or is being written
     const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
     const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
     // PICO-8 carts (*.p8.png) are their own cover: the cartridge image is the artwork. scrapeEntryFor
@@ -5546,6 +5547,13 @@ private:
     void esdeGamelistPushScrape(const std::string& rom, const ScrapeEntry& e);
     void esdeStoreSaveNames();
     void esdeStoreTick();
+    struct PackInsRun;                     // the pack-in games' worker (NanoEsdeStore.cpp)
+    void packInsTick();
+    std::shared_ptr<PackInsRun> mPackInsRun;
+    std::string mPackInsDir;               // the ES-DE folder it was started for
+    int64_t mPackInsLookMs = 0;
+    bool mPackInsRescan = false;           // a run cut short by a computer's copy had brought games
+    bool mPackInsRowsGiven = false;        // its rows went to scraperDrainResults
     void esdeStorePlayedTick();
     int64_t mEsdePlayedCheckMs = 0;
     void esdeStoreReload(bool rescan);

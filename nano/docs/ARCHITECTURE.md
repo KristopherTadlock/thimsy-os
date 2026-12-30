@@ -175,7 +175,9 @@ notes):
     auto-add leaves the system alone. New games appear, and removed ones leave, with the next
     periodic rescan.
   With another player (RetroArch's ScummVM core reads `.scummvm` files), the system scans its
-  folders like any other. The ini is ScummVM's: Nano reads it and never writes it.
+  folders like any other. The ini is ScummVM's. Nano writes to it only on Linux, while ScummVM does
+  not run: the picture's turn before a launch, and the pack-in game Beneath a Steel Sky, once
+  (`platform/linux/PackInsFiles.h`).
 - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata
   for a ROM, resolved by path with storage-alias normalization. Art decode is async and
   the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices. A PortMaster
