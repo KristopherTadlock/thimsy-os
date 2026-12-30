@@ -127,7 +127,7 @@ fn crtcs_of_mask(mask: u32, crtcs: &[u32]) -> Vec<u32> {
 }
 
 /// The CRTCs' and the connectors' ids.
-fn read_resources(card: Device) -> Result<(Vec<u32>, Vec<u32>)> {
+pub fn read_resources(card: Device) -> Result<(Vec<u32>, Vec<u32>)> {
     for _ in 0..TRIES {
         let sizes = card
             .resources(&mut [], &mut [], &mut [])

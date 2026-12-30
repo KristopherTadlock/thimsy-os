@@ -12,7 +12,7 @@
 #           the bundle manifest and the front end, no glslang), thimsy-padd, libthimsy-audioroute,
 #           thimsy-session, thimsy-update (its unit tests and tools/mkupdate.py's), thimsy-eq,
 #           thimsy-btagent (and its program, where pkg-config finds dbus-1; skipped and said so
-#           elsewhere), thimsy-pdf-render, thimsy-charge, thimsy-sharefs, thimsy-stage,
+#           elsewhere), thimsy-pdf-render, thimsy-sharefs, thimsy-stage,
 #           libthimsy-shade (check: the grid, the border ring, the core and the crop; host-tests.yml
 #           runs check-gl), libthimsy-plane
 #           (check, and check-shell, the hook over its fake libdrm, GBM, EGL and GLES, which its
@@ -21,7 +21,7 @@
 #           own memory floor; and both tools' programs, compiled and not run, where pkg-config finds
 #           SDL 2 and the graphics libraries; skipped and said so elsewhere). The stubs, headless and
 #           shaderc suites run under check-unit-0's guard class, the platform one under
-#           check-compat's, thimsy-btagent's, thimsy-pdf-render's, thimsy-charge's, libthimsy-shade's,
+#           check-compat's, thimsy-btagent's, thimsy-pdf-render's, libthimsy-shade's,
 #           libthimsy-plane's and overlay-z's under thimsy-padd's, thimsy-update, thimsy-sharefs and
 #           thimsy-stage under thimsy-session's. On Linux directly; elsewhere in WSL (THIMSY_WSL_DISTRO,
 #           default Ubuntu), on a copy under ~/.cache/thimsy/cxx-src-<key> when the checkout is on /mnt.
@@ -347,8 +347,6 @@ case "$mode" in
     fi
     # thimsy-pdf-render (CU-PDF): render_test only where poppler-cpp's development files are.
     suite thimsy-pdf-render thimsy-padd -C linux/src/thimsy-pdf-render check O="$out/thimsy-pdf-render"
-    # thimsy-charge (CU-CHARGE-SCREEN): the charge screen's core, about thimsy-btagent's size.
-    suite thimsy-charge thimsy-padd -C linux/src/thimsy-charge check O="$out/thimsy-charge"
     # thimsy-update (CU-UPDATER) is about thimsy-session's size and runs under its guard class.
     suite thimsy-update thimsy-session -C linux/src/thimsy-update check O="$out/thimsy-update"
     # thimsy-sharefs (CU-WEBDAV) likewise: its cores' tests, and where libcurl's and libfuse3's headers

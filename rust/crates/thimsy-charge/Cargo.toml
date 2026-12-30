@@ -1,0 +1,15 @@
+[package]
+name = "thimsy-charge"
+description = "The charge screen of a device that a charger switched on (linux/src/thimsy-charge/README.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+thimsy-base = { path = "../thimsy-base" }
+
+[lints]
+workspace = true

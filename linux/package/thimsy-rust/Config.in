@@ -4,9 +4,10 @@ config BR2_PACKAGE_THIMSY_RUST
 	select BR2_PACKAGE_HOST_RUSTC
 	help
 	  Thimsy's own code in Rust. The programs in the target:
-	  thimsy-prop, thimsy-readfile and thimsy-readahead, and
-	  thimsy-stage, the supervisor of a running game (MIT). In
-	  staging, one static library for each kind of C++ program
+	  thimsy-prop, thimsy-readfile and thimsy-readahead,
+	  thimsy-stage, the supervisor of a running game, and
+	  thimsy-charge, the charge screen of a device that is off
+	  (MIT). In staging, one static library for each kind of C++ program
 	  that calls Rust: libthimsy_ffi.a, the code of libthimsy
 	  (MIT), and libnano_ffi.a, Nano's own with it (Apache-2.0).
 

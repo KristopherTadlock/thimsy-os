@@ -18,6 +18,7 @@ pub const EINTR: i32 = 4;
 pub const EIO: i32 = 5;
 pub const ESRCH: i32 = 3;
 pub const EAGAIN: i32 = 11;
+pub const EACCES: i32 = 13;
 pub const EEXIST: i32 = 17;
 pub const EINVAL: i32 = 22;
 pub const EFBIG: i32 = 27;
@@ -45,6 +46,9 @@ pub const O_PATH: c_int = 0o10000000;
 pub const AT_FDCWD: RawFd = -100;
 
 pub const POLLIN: i16 = 1;
+pub const POLLERR: i16 = 8;
+pub const POLLHUP: i16 = 0x10;
+pub const POLLNVAL: i16 = 0x20;
 
 pub const SIGPIPE: c_int = 13;
 
@@ -120,7 +124,7 @@ unsafe extern "C" {
     fn uname(out: *mut Utsname) -> c_int;
 }
 
-pub(crate) fn check(result: c_int) -> io::Result<c_int> {
+pub fn check(result: c_int) -> io::Result<c_int> {
     if result < 0 {
         Err(io::Error::last_os_error())
     } else {

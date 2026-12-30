@@ -39,7 +39,7 @@ extern const char kKeyChargeState[];   // sys.thimsy.charge.state
 extern const char kChargePidFile[];    // /run/thimsy/charge.pid
 extern const char kChargeTool[];       // /usr/bin/thimsy-charge
 
-// thimsy-charge's exit codes (linux/src/thimsy-charge/src/core/Args.h, kExitBoot and kExitPowerOff;
+// thimsy-charge's exit codes (rust/crates/thimsy-charge/src/core/args.rs, EXIT_BOOT and EXIT_POWER_OFF;
 // the same numbers, written again here: two programs).
 constexpr int kChargeExitBoot = 0;
 constexpr int kChargeExitPowerOff = 3;
