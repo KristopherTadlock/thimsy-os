@@ -5,7 +5,7 @@
     check_rcs.py [--linux DIR] [--sh "CMD ..."] [--no-git]
 
 Checks, for every script under linux/board/*/rootfs-overlay (the rc, S and
-D scripts, the library, the family hooks, the network helpers) and the
+D scripts, the library, the family hooks, the helpers) and the
 post-build and post-image runners, their parts and what the parts source:
 
   * it parses: ``sh -n`` with every POSIX shell found (BusyBox sh, dash,
@@ -47,14 +47,11 @@ OVERLAY = "board/common/rootfs-overlay"
 INITD = OVERLAY + "/etc/init.d"
 LIB = OVERLAY + "/usr/share/thimsy/init/lib.sh"
 CONF = OVERLAY + "/etc/thimsy/init.conf"
-NET_LIB = OVERLAY + "/usr/share/thimsy/net/net.sh"
 INITTAB = OVERLAY + "/etc/inittab"
-# Scripts the scripts run, in the overlay (the network's, NET-WIFI and CU-FIRST-BOOT-9). D50ssh's two are programs
-# (rust/crates/thimsy-init).
-HELPERS = [OVERLAY + "/usr/share/thimsy/net/wpa-action", OVERLAY + "/usr/share/thimsy/net/udhcpc.script",
-           OVERLAY + "/usr/share/thimsy/net/wired-action",
-           # Development images only. rcS starts it, but it works in the background: rcS does not wait.
-           "board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]
+# Scripts the scripts run, in the overlays. D50ssh's two and the network's are programs (rust/crates/thimsy-init and
+# thimsy-net).
+# S00devlog: development images only. rcS starts it, but it works in the background: rcS does not wait.
+HELPERS = ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]
 # Programs a person runs by hand, on development images only. They stand alone, without the init library:
 # each may be copied to an older card.
 TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
@@ -162,7 +159,7 @@ def scripts(linux: Path) -> Dict[str, List[Path]]:
         roles["shutdown"].append(initd / "rcK")
     roles["helper"] += [linux / h for h in HELPERS if (linux / h).exists()]
     roles["tool"] += [linux / h for h in TOOLS if (linux / h).exists()]
-    for rel in (LIB, CONF, NET_LIB):
+    for rel in (LIB, CONF):
         if (linux / rel).exists():
             roles["sourced"].append(linux / rel)
     board = linux / "board" / "common"

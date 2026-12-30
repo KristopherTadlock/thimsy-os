@@ -8,12 +8,13 @@ config BR2_PACKAGE_THIMSY_RUST
 	  thimsy-stage, the supervisor of a running game,
 	  thimsy-charge, the charge screen of a device that is off,
 	  thimsy-update, System Update from a file on storage media,
-	  and the init scripts' ssh-gate and thimsy-ssh-passwd, who
-	  may log in as root, and first-boot, which makes the games
-	  drive (MIT). In staging, one static library for
-	  each kind of C++ program that calls Rust: libthimsy_ffi.a,
-	  the code of libthimsy (MIT), and libnano_ffi.a, Nano's own
-	  with it (Apache-2.0).
+	  the init scripts' ssh-gate and thimsy-ssh-passwd, who may log
+	  in as root, first-boot, which makes the games drive, and
+	  thimsy-net, a network's address, routes and name servers
+	  (MIT). In staging, one static library for each kind of C++
+	  program that calls Rust: libthimsy_ffi.a, the code of
+	  libthimsy (MIT), and libnano_ffi.a, Nano's own with it
+	  (Apache-2.0).
 
 	  Built from a git archive of the repository's rust/ at HEAD,
 	  which linux/build.sh writes (rust/README.md).

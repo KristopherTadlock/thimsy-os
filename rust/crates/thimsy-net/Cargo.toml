@@ -1,0 +1,16 @@
+[package]
+name = "thimsy-net"
+description = "A network's address, routes, name servers and proxy: wpa_cli's action, the wired one and udhcpc's script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+thimsy-base = { path = "../thimsy-base" }
+thimsy-init = { path = "../thimsy-init" }
+
+[lints]
+workspace = true

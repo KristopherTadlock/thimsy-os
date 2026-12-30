@@ -6,10 +6,10 @@
 // linux/docs/session.md "Wired network"). The kernel tells of adapters and cables on a route netlink
 // socket; the module then looks at /sys/class/net and runs, as root and one at a time,
 //
-//   sh /usr/share/thimsy/net/wired-action ethN link   a new adapter: its link up, so the kernel
-//                                                     sees the cable
-//   ... up                                            the cable is in: DHCP
-//   ... down                                          the cable or the adapter is out
+//   /usr/share/thimsy/net/wired-action ethN link   a new adapter: its link up, so the kernel
+//                                                  sees the cable
+//   ... up                                         the cable is in: DHCP
+//   ... down                                       the cable or the adapter is out
 //
 // A wired adapter is eth0 to eth9, as Android's default eth\d, with no DEVTYPE in its uevent file.
 // The kernel names usbN what is a link to one computer or phone: this device's own gadget (USB

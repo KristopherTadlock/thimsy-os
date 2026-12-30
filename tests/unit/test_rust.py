@@ -88,6 +88,19 @@ class Rust(util.TestCase):
         self.assertEqual(sorted(named), sorted(programs))
         self.assertEqual([p for p in packages if p not in crates()], [])
         self.assertEqual([p for p in listed("HELPER_LINKS") if p not in listed("HELPERS")], [])
+        # thimsy-net acts by its link's name, and each link is where its caller looks for it.
+        names = re.findall(r'(?m)^        Some\(b"(.*)"\) => ', text("rust", "crates", "thimsy-net", "src", "main.rs"))
+        self.assertEqual(sorted(names), sorted(listed("NET_LINKS")))
+        session = "linux/src/thimsy-session/src/"
+        callers = {"wpa-action": ("linux/board/common/rootfs-overlay/etc/init.d/deferred/D30net",
+                                  session + "core/RadioVerbs.h"),
+                   "udhcpc.script": ("linux/board/common/rootfs-overlay/etc/init.d/deferred/D30net",
+                                     "rust/crates/thimsy-net/src/net.rs"),
+                   "wired-action": (session + "modules/Wired.h",)}
+        self.assertEqual(sorted(callers), sorted(names))
+        for name, files in callers.items():
+            for caller in files:
+                self.assertRegex(text(*caller.split("/")), r"/usr/share/thimsy/net/%s\b" % re.escape(name))
 
     def test_a_crate_that_links_a_c_library_is_checked_against_it(self):
         """What it declares by hand: rust/abi.sh knows the crate, and the image's build and tests/rust.sh run it for it. The
