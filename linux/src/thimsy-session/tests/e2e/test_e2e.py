@@ -3612,6 +3612,47 @@ class GpuDriverHangs(SessionCase):
         self.assertIn("the GPU's driver is still loading after 3000 ms: going on", self.log())
 
 
+class NanoEndsWithTheSession(SessionCase):
+    """CU-SHUTDOWN-12: the session stops as soon as Nano has gone."""
+
+    IGNORES = ""          # what Nano does with SIGTERM
+    TAKES = (0.0, 2.0)    # seconds, from the session's SIGTERM to its end
+    GIVES_UP = False
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("thimsy-nano", TOOL + cls.IGNORES + 'echo "nano-up" >> "$THIMSY_ROOT/commands.log"\nexec sleep 600\n')
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if not cls.proc:
+            return
+        began = time.monotonic()
+        super().tearDownClass()
+        took = time.monotonic() - began
+        log = cls.r.read("/run/thimsy/log/session.log")
+        try:
+            os.killpg(cls.nano, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if not cls.TAKES[0] <= took < cls.TAKES[1]:
+            raise AssertionError("the session took %.2f s to stop" % took)
+        if ("Nano did not end within 2 s" in log) != cls.GIVES_UP or "thimsy-session stopped" not in log:
+            raise AssertionError("its log ends:\n" + log[-2000:])
+
+    def test_nano_runs(self):
+        wait_for(lambda: self.ran("nano-up"), what="Nano")
+        type(self).nano = int(self.r.read("/run/thimsy/nano.pid"))
+
+
+class NanoThatIgnoresTheEnd(NanoEndsWithTheSession):
+    """Two seconds, and the session stops without it: rcK's SIGKILL is for what is left."""
+
+    IGNORES = "trap '' TERM\n"
+    TAKES = (2.0, 6.0)
+    GIVES_UP = True
+
+
 class InputDevicesTold(SessionCase):
     """CU-ARCD-PAD-MENUS-4: a mouse that joins or leaves is told to the running programs (the udev
     group; on fake hardware a file), once its node may be opened, with what it can do."""

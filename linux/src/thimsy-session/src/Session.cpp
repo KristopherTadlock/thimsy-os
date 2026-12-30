@@ -190,6 +190,8 @@ constexpr Ms kGameCloseWaitMs = 4000;
 // more, in /proc/uptime's seconds. With it rcK ends the device itself, without init's own two waits of
 // 1 s, and says how long each step took. In boot/, root's own folder.
 constexpr const char* kShutdownFile = "/run/thimsy/boot/shutdown";
+// How long Nano has to end after its SIGTERM when the session stops.
+constexpr int kNanoEndMs = 2000;
 // Fake hardware: where the emergency power-off is recorded instead of done.
 constexpr const char* kEmergencyMarker = "/run/thimsy/session/emergency";
 
@@ -3352,11 +3354,8 @@ int Session::loop() {
             kill(-kv.first, SIGTERM);
         }
     }
-    for (int i = 0; i < 40 && nano > 0; ++i) {
-        int st;
-        if (waitpid(nano, &st, WNOHANG) == nano) break;
-        usleep(50000);
-    }
+    int st = 0;
+    if (nano > 0 && !waitChild(nano, kNanoEndMs, &st)) log("Nano did not end within 2 s");
     log("thimsy-session stopped");
     return 0;
 }

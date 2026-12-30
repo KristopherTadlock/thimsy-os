@@ -68,7 +68,8 @@ class SwapStack {
     bool fold();
     // As fold, and lets the drive go: the cover and the folder too.
     bool release();
-    // The end: everything goes.
+    // The end of the system: nothing of it is left on the games drive, so that can be closed. Everything
+    // is read back and taken down when a file is in use; an area in memory alone stays for the reset.
     bool off();
     bool status();
 
@@ -90,6 +91,8 @@ class SwapStack {
     bool buildBacking(int64_t area);
     bool tearDown();         // the area is not in use: zram, the devices, the file
     bool tearDownDevices();
+    bool deleteFile();       // the one on the drive, if there is a drive and a file
+    bool onlyInMemory();     // after look(): the kernel says that nothing holds a file
     bool setRoom(int64_t file, unsigned loop);
     bool grow(int64_t file);
     bool shrink(int64_t file);
