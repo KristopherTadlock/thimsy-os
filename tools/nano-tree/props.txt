@@ -151,6 +151,7 @@ persist.gammaos.multidisplay.split_brightness
 persist.gammaos.multidisplay.split_brightness.d1.last
 persist.gammaos.nano.accel_seeded
 persist.gammaos.nano.apps.showall
+persist.gammaos.nano.art_mb
 persist.gammaos.nano.background_pkgs
 persist.gammaos.nano.battpct
 persist.gammaos.nano.boot_sound
@@ -226,12 +227,14 @@ persist.gammaos.nano.globe.nightbri
 persist.gammaos.nano.globe.rim
 persist.gammaos.nano.globe.sunbri
 persist.gammaos.nano.globe.sunhalo
+persist.gammaos.nano.glyph_grow
 persist.gammaos.nano.grab_input
 persist.gammaos.nano.ime
 persist.gammaos.nano.iptv
 persist.gammaos.nano.iptv.agreed
 persist.gammaos.nano.iptv.url
 persist.gammaos.nano.kiosk
+persist.gammaos.nano.lock_all
 persist.gammaos.nano.minima
 persist.gammaos.nano.minima.bg
 persist.gammaos.nano.minima.namescroll
@@ -321,6 +324,7 @@ persist.gammaos.nano.quick_resume
 persist.gammaos.nano.radio
 persist.gammaos.nano.radio.agreed
 persist.gammaos.nano.radio.url
+persist.gammaos.nano.raise.keep_at_launch
 persist.gammaos.nano.raise.lists_late
 persist.gammaos.nano.raise.lock_mb
 persist.gammaos.nano.raise.press

@@ -571,7 +571,9 @@ bool dropMaster(int fd, const IoctlFn& io, std::string* err) {
     return true;
 }
 
-int createLease(int fd, const IoctlFn& io, const std::vector<uint32_t>& objects, uint32_t* lessee, std::string* err) {
+int createLease(int fd, const IoctlFn& io, const std::vector<uint32_t>& objects, uint32_t* lessee, std::string* err,
+                int* error) {
+    if (error) *error = 0;
     std::vector<uint32_t> ids = objects;
     struct drm_mode_create_lease cl;
     memset(&cl, 0, sizeof(cl));
@@ -579,6 +581,7 @@ int createLease(int fd, const IoctlFn& io, const std::vector<uint32_t>& objects,
     cl.object_count = static_cast<uint32_t>(ids.size());
     cl.flags = O_CLOEXEC;
     if (io(fd, DRM_IOCTL_MODE_CREATE_LEASE, &cl) != 0) {
+        if (error) *error = errno;
         fail(err, "CREATE_LEASE");
         return -1;
     }

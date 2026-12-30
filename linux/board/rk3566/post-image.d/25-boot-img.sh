@@ -38,10 +38,13 @@ DEV_BOOTARGS="loglevel=7 panic=5 reserve_mem=2M:4096:oops ramoops.mem_name=oops 
 # power chip's bus at 400 kHz, only to compare the chips' registers and voltages with those of
 # a card without it. The second makes the boot slot's first tuning sweep fail (2: the full one
 # after it too), and the card must start all the same. The third wakes the RG Arc's panel with
-# short waits, for the filmed test (patch 0124).
+# short waits, for the filmed test (patch 0124). The fourth switches that panel off with one
+# wait at a restart (patch 0125; 0: with none). For a card that is there already,
+# tools/fit.py words puts them into its boot.img without a build (CU-RESTART-2).
 #DEV_BOOTARGS="$DEV_BOOTARGS i2c_rk3x.bus_hz=400000"
 #DEV_BOOTARGS="$DEV_BOOTARGS dw_mmc_rockchip.fail_sweeps=1"
 #DEV_BOOTARGS="$DEV_BOOTARGS panel_sitronix_st7701.rg_arc_short_waits=1"
+#DEV_BOOTARGS="$DEV_BOOTARGS panel_sitronix_st7701.rg_arc_restart_off_ms=120"
 
 kernel=$(card_kernel)
 [ -n "$kernel" ] || card_die "no kernel (Image or Image.zst) in $BIN"

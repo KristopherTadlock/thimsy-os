@@ -80,7 +80,7 @@ TEST(Bionic, MalloptParametersAreHarmless) {
     EXPECT_LT(M_CACHE_COUNT_MAX, -8);
     EXPECT_NE(M_PURGE_ALL, M_CACHE_COUNT_MAX);
     EXPECT_NE(M_PURGE, M_PURGE_ALL);
-    // NanoMenu.cpp's calls: no-ops on glibc, musl and ASan (whose results differ; Nano ignores them).
+    // NanoMenu.cpp's calls: malloc_trim on glibc and a no-op (the results differ; Nano ignores them).
     (void)mallopt(M_PURGE_ALL, 0);
     (void)mallopt(M_CACHE_COUNT_MAX, 0);
     void* p = malloc(1000);

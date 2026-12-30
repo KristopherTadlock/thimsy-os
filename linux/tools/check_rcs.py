@@ -57,7 +57,8 @@ HELPERS = [OVERLAY + "/usr/libexec/thimsy/ssh-gate", OVERLAY + "/usr/sbin/thimsy
            "board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]
 # Programs a person runs by hand, on development images only. They stand alone, without the init library:
 # each may be copied to an older card.
-TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
+TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-bus-check",
+         "board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"]
 # The same in Python: known and executable, the shell's rules are not for them.
 PYTHON_TOOLS = ["board/common/rootfs-overlay-dev/usr/bin/thimsy-record-start"]
 

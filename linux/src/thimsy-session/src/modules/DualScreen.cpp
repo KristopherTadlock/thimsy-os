@@ -74,13 +74,12 @@ class DualScreenModule : public Module {
         const json::Value& count = ctx.device()["panels"]["count"];
         if (count.isInt() && count.asInt() >= 1 && count.asInt() <= 2) panels_ = static_cast<int>(count.asInt());
         // A respawned session's leases went with the session that made them (its descriptor closed,
-        // so the kernel took them back); its probe still holds for this card.
+        // so the kernel took them back); what it learned of them still holds for this card.
         ctx.store().set(kKeyDisplayLeased, "");
-        const std::string known = ctx.store().get(kKeyDisplayLeases);
-        if (!ctx.nanoRunning()) {
-            probe(ctx);
-        } else if (known != "1" && known != "0") {
-            ctx.log("Nano holds the card: display leases are tried at the first launch");
+        // Not tried here (CU-RESTART-6): Nano waits for this start, and the card's lock is the panel's
+        // while that is being switched on.
+        if (!leasesTried(ctx.store().get(kKeyDisplayLeases))) {
+            ctx.log("display leases: not tried yet, expected to work; the first launch that needs one tells");
         }
         evaluate(ctx, /*force=*/true);
         return true;
@@ -132,8 +131,6 @@ class DualScreenModule : public Module {
 
     void launchFds(Context& ctx, const GameInfo& game, LaunchFds& fds) override {
         release(ctx);   // nothing should be out; a launch that ended unseen leaves nothing behind
-        const std::string known = ctx.store().get(kKeyDisplayLeases);
-        if (known != "1" && known != "0") probe(ctx);   // Nano has let go of the card now
         // A Main Screen trial still open is not kept (CU-DUAL-14): Nano, which asks Keep This Main
         // Screen?, has gone for the launch, so nothing can answer it; and the game holds the main
         // screen's lease until the launch ends, so the trial's timer must not change the main screen
@@ -141,6 +138,7 @@ class DualScreenModule : public Module {
         endTrialForLaunch(ctx);
         launched_ = held_ = false;   // a launch that ended unseen holds nothing
         const DualArrangement a = evaluate(ctx, false);
+        expectedAtLaunch_ = leasesExpected(ctx.store().get(kKeyDisplayLeases));
         launched_ = held_ = true;    // the game's until onLaunchEnded, whatever is plugged in
         atLaunch_ = a;
         mainPanel_ = a.mainNow == kMainPanel ? a.mainOutput : std::string();
@@ -186,7 +184,8 @@ class DualScreenModule : public Module {
         }
         if (stacked) {
             Lease l;
-            l.fd = kms::createLease(card_, io_.ioctl, stackedObjects(sets), &l.lessee, &err);
+            l.fd = makeLease(ctx, card_, io_.ioctl, stackedObjects(sets), /*oneScreen=*/false,
+                             sets[0].connector + " and " + sets[1].connector, &l.lessee, &err);
             if (l.fd < 0) {
                 ctx.log("dual: no lease for this Dual-Stack game: " + err);
                 release(ctx);
@@ -204,7 +203,7 @@ class DualScreenModule : public Module {
         }
         for (const kms::LeaseSet& s : sets) {
             Lease l;
-            l.fd = kms::createLease(card_, io_.ioctl, s.objects(), &l.lessee, &err);
+            l.fd = makeLease(ctx, card_, io_.ioctl, s.objects(), /*oneScreen=*/true, s.connector, &l.lessee, &err);
             if (l.fd < 0) {
                 ctx.log("dual: no leases for this launch: " + s.connector + ": " + err);
                 release(ctx);
@@ -272,20 +271,16 @@ class DualScreenModule : public Module {
         return it == game.extra.end() ? std::string() : it->second;
     }
 
-    // Opens the card and takes its master. False with *err (and the card closed) when either fails;
-    // *opened, when given, says whether the card itself could be opened.
-    bool takeCard(Context& ctx, std::string* err, bool* opened = nullptr) {
+    // Opens the card and takes its master. False with *err (and the card closed) when either fails.
+    bool takeCard(Context& ctx, std::string* err) {
         card_ = io_.open ? io_.open(cardPath(ctx)) : -1;
-        if (opened) *opened = card_ >= 0;
         if (card_ < 0) {
             *err = std::string("cannot open ") + kDualCardPath + ": " + strerror(errno);
             return false;
         }
         if (!kms::setMaster(card_, io_.ioctl, err)) {
-            const int e = errno;
             ::close(card_);
             card_ = -1;
-            errno = e;
             return false;
         }
         return true;
@@ -316,54 +311,6 @@ class DualScreenModule : public Module {
             ctx.store().set(kKeyDisplayLeased, "");
             ctx.log("dual: the leases are revoked and the card given back");
         }
-    }
-
-    // Whether leases work here: one output leased and revoked. A card another holds (Nano, a boot
-    // splash) is not an answer, and neither is a card that cannot be opened (its node not made yet
-    // when the session starts early in the boot): tried again at the first launch. A "0" would
-    // otherwise stand for the whole boot, since only an unset key is probed again.
-    void probe(Context& ctx) {
-        std::string err;
-        bool opened = false;
-        if (!takeCard(ctx, &err, &opened)) {
-            if (!opened) {
-                ctx.log("display leases not tried: " + err + "; tried again at the first launch");
-                return;
-            }
-            if (err.find("SET_MASTER") != std::string::npos && errno == EBUSY) {
-                ctx.log("display leases not tried: another holds the card");
-                return;
-            }
-            publishProbe(ctx, false, err);
-            return;
-        }
-        kms::Card card;
-        std::vector<kms::LeaseSet> sets;
-        bool ok = kms::readCard(card_, io_.ioctl, &card, &err);
-        if (ok) {
-            std::string first;
-            for (const kms::Connector& c : card.connectors) {
-                if (first.empty() || (c.connected && !card.connector(first)->connected)) first = c.name;
-            }
-            ok = !first.empty() && kms::planLeases(card, {first}, &sets, &err);
-            if (first.empty()) err = "the card has no connector";
-        }
-        if (ok) {
-            uint32_t lessee = 0;
-            const int fd = kms::createLease(card_, io_.ioctl, sets[0].objects(), &lessee, &err);
-            ok = fd >= 0;
-            if (ok) {
-                ok = kms::revokeLease(card_, io_.ioctl, lessee, &err);
-                ::close(fd);
-            }
-        }
-        release(ctx);
-        publishProbe(ctx, ok, ok ? sets[0].connector + " leased and revoked" : err);
-    }
-
-    void publishProbe(Context& ctx, bool ok, const std::string& why) {
-        ctx.store().set(kKeyDisplayLeases, ok ? "1" : "0");
-        ctx.log(std::string("display leases ") + (ok ? "work here (" : "do not work here (") + why + ")");
     }
 
     // Nothing can answer Keep This Main Screen? any more: the trial is not kept.
@@ -402,7 +349,9 @@ class DualScreenModule : public Module {
         DualFacts f;
         f.mode = ctx.store().get(kKeyDisplayMode);
         f.main = trialOpen_ ? std::string(kMainPanel) : ctx.store().get(kKeyDisplayMain);
-        f.leasesWork = ctx.store().get(kKeyDisplayLeases) == "1";
+        // A refusal counts from the end of the launch that met it, here or in the Launch module: that
+        // game was launched for the screens as arranged, so its sound and its screen stay as they are.
+        f.leasesWork = launched_ ? expectedAtLaunch_ : leasesExpected(ctx.store().get(kKeyDisplayLeases));
         f.nanoTwoScreens = io_.nanoTwoScreens;
         f.listed = listed_;
         f.connected = connectedConnectors(ctx.sysfs());
@@ -446,6 +395,7 @@ class DualScreenModule : public Module {
     bool trialOpen_ = false;   // Main Screen's trial: the built-in screen is main until kept or its end
     bool launched_ = false;    // between launchFds and onLaunchEnded (the game has no pid at first)
     bool held_ = false;        // a game has the screen: atLaunch_ is what it started with
+    bool expectedAtLaunch_ = false;   // leasesExpected as the launch began, while launched_
     bool waiting_ = false;     // the rule says something else since; for the log, once
     DualArrangement atLaunch_;
 };
@@ -454,6 +404,21 @@ class DualScreenModule : public Module {
 
 std::unique_ptr<Module> makeDualScreenModuleWith(DualScreenIo io) {
     return std::unique_ptr<Module>(new DualScreenModule(std::move(io)));
+}
+
+int makeLease(Context& ctx, int card, const kms::IoctlFn& io, const std::vector<uint32_t>& objects, bool oneScreen,
+              const std::string& what, uint32_t* lessee, std::string* err) {
+    int error = 0;
+    const int fd = kms::createLease(card, io, objects, lessee, err, &error);
+    if (leasesTried(ctx.store().get(kKeyDisplayLeases))) return fd;
+    if (fd >= 0) {
+        ctx.store().set(kKeyDisplayLeases, "1");
+        ctx.log("display leases work here (" + what + ")");
+    } else if (leaseErrorIsRefusal(error, oneScreen)) {
+        ctx.store().set(kKeyDisplayLeases, "0");
+        ctx.log("display leases do not work here (" + *err + ")");
+    }
+    return fd;
 }
 
 std::unique_ptr<Module> makeDualScreenModule() {

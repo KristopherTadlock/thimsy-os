@@ -91,6 +91,7 @@
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
 #include "Programs.h"   // setChangeHandler
+#include "SmallPages.h"
 #include "display/Display.h"   // setHookLinked
 #include "display/DisplayOverlayPlane.h"
 #include "display/OverlayRgbFollow.h"
@@ -199,6 +200,13 @@ int main(int argc, char** argv) {
         // default settings is better than no menu.
         ALOGE("property store %s, %s: %s", kPersistFile, kRunDir, err.c_str());
     }
+    // Developer switches back to before CU-MENU-MEMORY-2 and -3.
+    if (property_get_bool("persist.gammaos.nano.huge_pages", false)) nanolinux::smallpages::set(false);
+    // Panfrost lays a texture of 128 x 128 or more out in tiles of 128 x 128, and rounds each of its smaller
+    // sizes up to one: a 128 x 128 icon takes 544 KB, not 92. Mesa's own option turns that off. Before any GL
+    // call, and not where Nano starts the games itself, which would inherit it.
+    if (!property_get_bool("persist.gammaos.nano.tiled_textures", false) && !envSet("THIMSY_LAUNCH_FORK"))
+        setenv("pan_afbc_tiled", "false", /*overwrite=*/0);
     // Cap::OverlayApps' runtime key: this process is the overlay, or the home (they never run at once:
     // REV4-1, and the session starts the home only once the stage has gone).
     property_set(nanolinux::overlayplane::kProcessKey, overlayMode ? "1" : "0");

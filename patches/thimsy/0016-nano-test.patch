@@ -6099,10 +6099,10 @@ index 00000000000..b21ba06b905
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
 new file mode 100644
-index 00000000000..43948e79732
+index 00000000000..969875fd763
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,323 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6302,6 +6302,129 @@ index 00000000000..43948e79732
 +    EXPECT_EQ(80, pick({40, 80, 60}, 100));
 +    EXPECT_EQ(100, pick({200, 100}, 100));
 +    EXPECT_EQ(0, pick({}, 100));
++}
++
++// CU-MENU-MEMORY-5.
++TEST(EsdeArt, TheLimitFollowsTheRamAndTheScreen) {
++    constexpr size_t MB = 1u << 20;
++    EXPECT_EQ(Use::limitFor(980 * 1024, 640, 480), 40 * MB);           // 1 GB
++    EXPECT_EQ(Use::limitFor(1970 * 1024, 640, 480), 64 * MB);          // 2 GB
++    EXPECT_EQ(Use::limitFor(2900 * 1024, 640, 480), 128 * MB);         // 3 GB
++    EXPECT_EQ(Use::limitFor(-1, 640, 480), 128 * MB);                  // not known
++    EXPECT_EQ(Use::limitFor(980 * 1024, 1280, 720), (size_t)1280 * 720 * 64);   // 16 screens
++    EXPECT_EQ(Use::limitFor(980 * 1024, 2560, 1440), 128 * MB);        // a monitor: never over the old limit
++}
++
++TEST(EsdeArt, ALowerLimitHoldsAndNeverTakesWhatIsShown) {
++    Use use;
++    use.limit(10 << 20);
++    for (int i = 0; i < 6; i++) { use.frame(); use.made("old" + std::to_string(i), 2 << 20); }
++    use.frame();
++    use.frame();
++    for (int i = 0; i < 6; i++) use.made("now" + std::to_string(i), 2 << 20);
++    use.over();
++    EXPECT_EQ(use.size(), 6u);                 // all of this frame's, over the limit
++    EXPECT_EQ(use.bytes(), (size_t)12 << 20);
++}
++
++// 1 GB: a theme with a 31 MB animation on the screen. Its pictures have the 40 MB to themselves.
++TEST(EsdeArt, AnAnimationTakesNoRoomFromThePictures) {
++    constexpr size_t MB = 1u << 20;
++    Use use;
++    use.limit(40 * MB);
++    std::set<std::string> have;
++    const auto step = [&](int logo) {
++        use.made("anim", 31 * MB, /*animation=*/true);
++        return draw(&use, &have, {"logo" + std::to_string(logo)}, 2 * MB);
++    };
++    for (int i = 0; i < 14; i++) EXPECT_EQ(step(i), 1);
++    for (int i = 13; i >= 0; i--) EXPECT_EQ(step(i), 0);   // all the way back: nothing decoded again
++    for (int i = 14; i < 60; i++) step(i);
++    EXPECT_LE(use.bytes(), (40 + 31 + 2) * MB);            // and they still have a limit
++    EXPECT_EQ(step(59), 0);
++}
++
++// 1 GB: an animation of 25 MB for each system, over three systems and back.
++TEST(EsdeArt, AnimationsOfThreeSystemsStayUnderALowLimit) {
++    constexpr size_t MB = 1u << 20;
++    Use use;
++    use.limit(40 * MB);
++    std::set<std::string> have;
++    size_t most = 0;
++    const auto visit = [&](int system) {
++        int decoded = 0;
++        for (int f = 0; f < 3; f++) {
++            use.frame();
++            for (const std::string& k : use.over()) have.erase(k);
++            const std::string anim = "anim" + std::to_string(system);
++            if (have.insert(anim).second) { use.made(anim, 25 * MB, true); decoded++; }
++            use.drawn(anim);
++        }
++        most = std::max(most, use.bytes());
++        return decoded;
++    };
++    for (int s = 0; s < 3; s++) EXPECT_EQ(visit(s), 1);
++    for (const int s : {1, 0, 1, 2}) EXPECT_EQ(visit(s), 0);
++    for (int s = 3; s < 20; s++) visit(s);
++    EXPECT_LE(most, Use::kMaxBytes + 25 * MB);   // the one just made
++}
++
++// CU-MENU-MEMORY-8: an app starts over the home, and the home stays.
++TEST(EsdeArt, BehindAnAppTheLastPicturesStay) {
++    Use use;
++    std::set<std::string> have;
++    for (int s = 0; s < 40; s++) draw(&use, &have, {background(s)}, kScreen);   // 3 MB each: 120
++    const size_t before = use.bytes();
++    std::vector<std::string> gone = use.downTo(Use::kBehindAppBytes);
++    EXPECT_LE(use.bytes(), Use::kBehindAppBytes);
++    EXPECT_EQ(use.bytes() + gone.size() * kScreen, before);
++    EXPECT_EQ(use.size(), 10u);
++    EXPECT_EQ(std::count(gone.begin(), gone.end(), background(0)), 1);     // the oldest goes
++    EXPECT_EQ(std::count(gone.begin(), gone.end(), background(39)), 0);    // the last one stays
++    EXPECT_TRUE(use.downTo(Use::kBehindAppBytes).empty());                 // the next park finds nothing
++}
++
++TEST(EsdeArt, BehindAnAppTheScreenShownLastStaysWhole) {
++    Use use;
++    std::set<std::string> have;
++    std::vector<std::string> screen;
++    for (int i = 0; i < 20; i++) screen.push_back(background(i));   // 60 MB: a big monitor
++    draw(&use, &have, {"/old.webp"}, kScreen);
++    use.frame();
++    use.frame();
++    draw(&use, &have, screen, kScreen);
++    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"/old.webp"});
++    EXPECT_EQ(use.size(), 20u);
++}
++
++// The app was started from Applications or the Quick Menu, open over the home for some time.
++TEST(EsdeArt, BehindAnAppTheScreenUnderAMenuStaysWhole) {
++    Use use;
++    std::set<std::string> have;
++    std::vector<std::string> screen;
++    for (int i = 0; i < 20; i++) screen.push_back(background(i));   // 60 MB
++    draw(&use, &have, {"/old.webp"}, kScreen);
++    use.theme();
++    for (int f = 0; f < 3; f++) {
++        draw(&use, &have, screen, kScreen);
++        use.theme();
++    }
++    for (int f = 0; f < 100; f++) draw(&use, &have, {"/status.svg"}, 4096);   // the menu
++    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"/old.webp"});
++    EXPECT_EQ(draw(&use, &have, screen, kScreen), 0);
++    use.clear();                                                    // another theme: nothing of this is left
++    use.made("a", 40u << 20);
++    for (int f = 0; f < 3; f++) use.frame();
++    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"a"});
++}
++
++TEST(EsdeArt, BehindAnAppPicturesGoBeforeTheAnimationDrawnLast) {
++    Use use;
++    use.frame();
++    use.made("anim", 40u << 20, /*animation=*/true);
++    use.made("still", 10u << 20);
++    for (int i = 0; i < 3; i++) use.frame();
++    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"still"});   // decoding it again would hitch
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp
 new file mode 100644
@@ -11859,10 +11982,10 @@ index 00000000000..72d6a784a6d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp
 new file mode 100644
-index 00000000000..5e29a491a8c
+index 00000000000..7cbc736af0c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,210 @@
 +// The text glyph atlas arithmetic (NanoGlyphPack.h, OWNER_DECISIONS_45 text-1..text-5): the ring
 +// around every glyph, the UVs of the bitmap inside it, the raster size and magnification of text,
 +// and whole-pixel snapping.
@@ -12021,6 +12144,57 @@ index 00000000000..5e29a491a8c
 +    EXPECT_EQ(wholeOffset(1.5f), 2.0f);
 +    EXPECT_EQ(wholeOffset(2.9f), 3.0f);
 +    EXPECT_EQ(wholeOffset(0.0f), 1.0f);
++}
++
++// CU-MENU-MEMORY-4: 512 rows, then 1024, then 2048 and no more.
++TEST(GlyphPack, TheAtlasDoublesUpToItsFullHeight) {
++    EXPECT_EQ(startH(2048), 512);
++    EXPECT_EQ(grownH(512, 2048), 1024);
++    EXPECT_EQ(grownH(1024, 2048), 2048);
++    EXPECT_EQ(grownH(2048, 2048), 2048);
++}
++
++// The GPU had no memory for it once: asked again later, and not at every letter.
++TEST(GlyphPack, AnAtlasThatCouldNotGrowTriesAgain) {
++    const int64_t failed = 50000, again = failed + android::nanoglyph::kGrowAgainMs;
++    EXPECT_TRUE(android::nanoglyph::mayGrow(512, 2048, 0, 0));
++    EXPECT_FALSE(android::nanoglyph::mayGrow(512, 2048, failed, again));
++    EXPECT_FALSE(android::nanoglyph::mayGrow(512, 2048, again - 1, again));
++    EXPECT_TRUE(android::nanoglyph::mayGrow(512, 2048, again, again));
++    EXPECT_FALSE(android::nanoglyph::mayGrow(2048, 2048, again, again));   // it is at its full height
++}
++
++// A letter keeps its texels: its coordinates in the taller atlas are the ones it would be given there.
++TEST(GlyphPack, AGrownAtlasShowsTheSameLetters) {
++    for (const int y : {0, 1, 63, 130, 477}) {
++        const Slot s = pack(700, y, 34, 21, 31, 2048, 512);
++        ASSERT_TRUE(s.fits);
++        const Uv low = uv(s, 21, 31, 2048, 512), mid = uv(s, 21, 31, 2048, 1024), full = uv(s, 21, 31, 2048, 2048);
++        EXPECT_EQ(grownV(low.v0, 512, 1024), mid.v0);
++        EXPECT_EQ(grownV(low.v1, 512, 1024), mid.v1);
++        EXPECT_EQ(grownV(mid.v1, 1024, 2048), full.v1);
++        EXPECT_EQ(low.u0, full.u0);
++        EXPECT_EQ(low.u1, full.u1);
++    }
++}
++
++// The one that did not fit goes on where the row was, over none of the others.
++TEST(GlyphPack, TheLettersAfterGrowingGoBelowTheOthers) {
++    Atlas a(256, 64);
++    Slot s;
++    int id = 1;
++    while (a.add(id, 20, 28, &s)) id++;
++    a.h = 128;
++    a.owner.resize((size_t)256 * 128, 0);
++    const int before = id;
++    while (a.add(id, 20, 28, &s)) id++;
++    EXPECT_GT(id, before);
++}
++
++TEST(GlyphPack, GrownBeforeAPictureOnlyWhenNearlyFull) {
++    EXPECT_FALSE(nearlyFull(0, 0, 512));
++    EXPECT_FALSE(nearlyFull(410, 38, 512));   // 448: an eighth is left
++    EXPECT_TRUE(nearlyFull(411, 38, 512));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp
 new file mode 100644
@@ -21452,10 +21626,10 @@ index 00000000000..1dd36e3c5d3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp
 new file mode 100644
-index 00000000000..417746795ec
+index 00000000000..dc4a80f7f3b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp
-@@ -0,0 +1,436 @@
+@@ -0,0 +1,514 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21591,6 +21765,84 @@ index 00000000000..417746795ec
 +    EXPECT_EQ(starts(got, Kind::Font), Starts({0x7f36000000}));                // two neighbours are one range
 +    EXPECT_EQ(starts(got, Kind::Heap), Starts({0x55c5d000, 0x5a000000, 0x7f00000000}));   // no thread's stack
 +    for (const Range& r : got) EXPECT_LT(r.from, 0x7f37000000u);               // FFmpeg, ICU, curl, [stack], [vdso]
++}
++
++// Android's home (CU-MENU-MEMORY-1): bionic names the heap and the stacks, and neither is locked.
++TEST(MenuMemory, AndroidsHomeLocksItsProgramAndDriverAlone) {
++    Kernel k;
++    std::vector<uintptr_t> lockedAt;
++    Calls c = k.calls();
++    c.lock = [&](uintptr_t at, size_t) { lockedAt.push_back(at); return 0; };
++    c.ahead = [](uintptr_t, size_t) { return 0; };
++    EXPECT_EQ(lockProgram(c), 0);
++    EXPECT_EQ(lockedAt, Starts({0x5c00000000, 0x5c00510000, 0x7106000000, 0x7109000000}));
++}
++
++TEST(MenuMemory, PowerVrsDriverIsMoreThanItsThinGlesLibrary) {
++    for (const char* lib : {"/vendor/lib64/egl/libGLESv2_POWERVR_ROGUE.so", "/vendor/lib64/libIMGegl.so",
++                            "/vendor/lib64/libsrv_um.so"})
++        EXPECT_EQ(kindOf("r-xp", 7, lib, false), Kind::Driver) << lib;
++}
++
++// The home's lock (CU-MENU-MEMORY-1): the image's program has this name, and its tables count too.
++TEST(MenuMemory, TheHomesLockTakesTheProgramAndTheDriverAlone) {
++    Kernel k;
++    k.maps = kLinuxMaps;
++    k.maps.replace(k.maps.find("/usr/bin/nano"), 13, "/usr/bin/thimsy-nano");
++    std::vector<uintptr_t> lockedAt;
++    size_t aheadMost = 0, ahead = 0;
++    Calls c = k.calls();
++    c.lock = [&](uintptr_t at, size_t) { lockedAt.push_back(at); return 0; };
++    c.ahead = [&](uintptr_t, size_t n) { aheadMost = std::max(aheadMost, n); ahead += n; return 0; };
++    EXPECT_EQ(lockProgram(c), 0);
++    // Text and constants of both, the fonts; no heap, no stack, no FFmpeg.
++    EXPECT_EQ(lockedAt, Starts({0x5581e000, 0x55c2d000, 0x7f30000000, 0x7f36000000}));
++    EXPECT_EQ(aheadMost, (size_t)128 * 1024);   // the kernel cuts a longer one
++    EXPECT_EQ(ahead, (size_t)(0x400000 + 0x20000 + 0x2100000 + 0x60000));
++    EXPECT_EQ(k.unlockAlls, 0);
++}
++
++TEST(MenuMemory, ARefusedLockOfTheHomeIsSaidAndItsFilesAreStillReadAhead) {
++    Kernel k;
++    int ahead = 0;
++    Calls c = k.calls();
++    c.lock = [](uintptr_t, size_t) { return EPERM; };
++    c.ahead = [&](uintptr_t, size_t) { ahead++; return 0; };
++    EXPECT_EQ(lockProgram(c), EPERM);
++    EXPECT_GT(ahead, 0);
++    int n = 0;
++    c.lock = [&](uintptr_t, size_t) { return n++ == 0 ? 0 : ENOMEM; };   // the limit: what fits stays
++    EXPECT_EQ(lockProgram(c), 0);
++}
++
++TEST(MenuMemory, TheGpusShareIsReadFromItsFile) {
++    unsigned long client = 0;
++    EXPECT_EQ(gpuResidentKb("pos:\t0\nflags:\t02\ndrm-driver:\tpanfrost\ndrm-client-id:\t7\n"
++                            "drm-total-memory:\t239 MiB\ndrm-resident-memory:\t57344 KiB\n", &client), 57344);
++    EXPECT_EQ(client, 7u);
++    EXPECT_EQ(gpuResidentKb("drm-client-id: 8\ndrm-resident-memory: 57 MiB\n", &client), 57 * 1024);
++    EXPECT_EQ(gpuResidentKb("drm-client-id: 8\ndrm-resident-memory: 0\n", &client), 0);
++    EXPECT_EQ(gpuResidentKb("pos:\t0\nflags:\t02\n", &client), -1);   // another file
++    EXPECT_EQ(gpuResidentKb("drm-driver: x\ndrm-client-id: 9\n", &client), -1);   // a driver that does not tell
++}
++
++// The C library's own heap, under the names a sanitizer leaves alone (its stand-in for malloc keeps what is
++// freed). Weak: a library without them has its malloc asked.
++extern "C" void* __libc_malloc(size_t size) __attribute__((weak));
++extern "C" void __libc_free(void* p) __attribute__((weak));
++
++// This process: the call returns what was freed, and the heap works on.
++TEST(MenuMemory, FreedHeapGoesBack) {
++    const auto get = __libc_malloc ? __libc_malloc : malloc;
++    const auto put = __libc_malloc ? __libc_free : free;
++    std::vector<char*> some;
++    for (int i = 0; i < 20000; i++) some.push_back(static_cast<char*>(memset(get(1000), 1, 1000)));
++    char* const last = static_cast<char*>(get(1000));   // the heap's end stays in use
++    const long before = kbOf(readAll("/proc/self/smaps_rollup"), "Anonymous");
++    for (char* p : some) put(p);
++    giveBackFreed();
++    EXPECT_LT(kbOf(readAll("/proc/self/smaps_rollup"), "Anonymous"), before - 10000);
++    put(last);
 +}
 +
 +TEST(MenuMemory, AndroidsRanges) {
@@ -27794,10 +28046,10 @@ index 00000000000..eeed4b6f8d5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp
 new file mode 100644
-index 00000000000..2faae24920b
+index 00000000000..09928535b8b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,564 @@
 +// The overlay raise for a chord: the button map alone over a game skips the XMB, and anything else
 +// shown later catches it up.
 +
@@ -27911,6 +28163,50 @@ index 00000000000..2faae24920b
 +    EXPECT_TRUE(Ahead::keep(1200));
 +    EXPECT_FALSE(Ahead::keep(150));
 +    EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
++}
++
++// CU-MENU-MEMORY-6: what is free as an app starts is what the app is about to take.
++TEST(OverlayAhead, AStartingAppGetsTheRamThatAMenuClosedOverARunningOneKeeps) {
++    EXPECT_FALSE(Ahead::keepAll(false, 600, /*launching=*/true));
++    EXPECT_TRUE(Ahead::keepAll(false, 600, false));
++    EXPECT_FALSE(Ahead::keepAll(false, 150, false));
++    EXPECT_FALSE(Ahead::keepAll(false, -1, false));
++    EXPECT_TRUE(Ahead::keepAll(true, 100, true));      // 3 GB or more
++}
++
++// Its graphics memory goes back at every launch, its own pages only when RAM is short: else each game's first
++// Quick Menu would read them back.
++TEST(OverlayAhead, ALaunchPagesTheOverlayOutOnlyWhenRamIsShort) {
++    EXPECT_FALSE(Ahead::pageOut(/*keepsAll=*/false, 600));
++    EXPECT_FALSE(Ahead::pageOut(false, Ahead::kKeepMb));
++    EXPECT_TRUE(Ahead::pageOut(false, Ahead::kKeepMb - 1));
++    EXPECT_TRUE(Ahead::pageOut(false, -1));                          // /proc/meminfo not read
++    EXPECT_FALSE(Ahead::pageOut(true, 100));                         // 3 GB or more
++}
++
++// CU-MENU-MEMORY-7: a build that waits for RAM is not one that is busy.
++TEST(OverlayAhead, ASmallSetWithoutRamIsKnownAsRefused) {
++    Ahead a;
++    long mb = Ahead::kSmallMb - 1;
++    const auto ram = [&] { return mb; };
++    EXPECT_FALSE(a.refused(true));                                   // the app loads
++    a.next(0, true, true, ram, true);
++    EXPECT_FALSE(a.refused(true));                                   // it settles: the RAM was not looked at
++    a.next(2000, true, true, ram, true);
++    EXPECT_TRUE(a.refused(true));
++    EXPECT_FALSE(a.refused(false));                                  // the small set is there
++    mb = 400;
++    EXPECT_EQ(a.next(7000, true, true, ram, true), Ahead::Do::Part);
++    EXPECT_FALSE(a.refused(true));                                   // it is being built
++
++    Ahead early;                                                     // refused while the app loaded: asked again after
++    mb = Ahead::kSmallMb - 1;
++    early.next(0, false, true, ram, true, true);
++    EXPECT_FALSE(early.refused(true));
++    early.next(100, true, true, ram, true, true);
++    EXPECT_FALSE(early.refused(true));
++    early.next(2100, true, true, ram, true, true);
++    EXPECT_TRUE(early.refused(true));
 +}
 +
 +// The small set (CU-QUICK-RAISE-4): less RAM to start, finished once begun, and never the one a Drop is meant for.
@@ -28031,6 +28327,18 @@ index 00000000000..2faae24920b
 +    EXPECT_FALSE(f.up(20001 + k, "org.b"));              // an app it opened
 +    EXPECT_FALSE(f.up(20002 + k, "org.a"));
 +    EXPECT_TRUE(f.up(20002 + 2 * k, "org.a"));
++}
++
++// CU-MENU-MEMORY-8: Android's overlay is not asked while it is the home, so it sees RetroArch twice in a row.
++TEST(OverlayAhead, TheSamePackageLaunchedAgainLoadsAnew) {
++    android::overlayraise::FocusedFor f;
++    const int k = android::overlayraise::FocusedFor::kPictureMs;
++    EXPECT_FALSE(f.up(1000, "com.retroarch", "500"));
++    EXPECT_TRUE(f.up(1000 + k, "com.retroarch", "500"));
++    EXPECT_TRUE(f.up(90000, "com.retroarch", "500"));             // its Quick Menu closed: still up
++    EXPECT_FALSE(f.up(99000, "com.retroarch", "98000"));          // the next game
++    EXPECT_FALSE(f.up(99000 + k - 1, "com.retroarch", "98000"));
++    EXPECT_TRUE(f.up(99000 + k, "com.retroarch", "98000"));
 +}
 +
 +TEST(OverlayRaise, OnlyMinimaDoesWithoutTheWave) {
@@ -66947,434 +67255,3 @@ index 00000000000..de5fc0268b2
 +    gs_target_choice t;
 +    EXPECT_FALSE(gs_target_parse_strict("Composition", 11, &t));
 +}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
-new file mode 100644
-index 00000000000..95d8d70ac37
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTool_test.cpp
-@@ -0,0 +1,413 @@
-+// SPDX-License-Identifier: Apache-2.0 OR MIT
-+// Copyright (C) 2026 The Thimsy OS Project
-+//
-+// thimsy-shaderc end to end on the host, with the real glslang and SPIRV-Cross: presets written to
-+// a temporary folder, compiled into a temporary cache (docs/linux/slang-global-shaders.md 4.9, 4.11,
-+// 5). It checks what the runners and Nano rely on: the files written first, the manifest that reads
-+// back, the bind table, the variants and the 3.10 retry, the LUT bytes, the index, deps and reuse,
-+// the eviction, and messages that name the user's files. Built only where glslang and SPIRV-Cross
-+// are (make check-tool, or THIMSY_SHADERC_BUILD_TESTS with the tool in CMake).
-+#include <cstdio>
-+#include <cstdlib>
-+#include <cstring>
-+#include <memory>
-+#include <string>
-+#include <vector>
-+
-+#include <dirent.h>
-+#include <sys/stat.h>
-+#include <unistd.h>
-+
-+#include <gtest/gtest.h>
-+
-+#include "shaderc/Cache.h"
-+#include "shaderc/Compiler.h"
-+#include "shaderc_test_util.h"
-+
-+using namespace thimsy::shaderc;
-+using shadercTest::slangPass;
-+
-+namespace {
-+
-+SlangBackend& backend() {
-+    static SlangBackend b;
-+    return b;
-+}
-+
-+std::string readFile(const std::string& path) {
-+    std::string out;
-+    FILE* f = fopen(path.c_str(), "rb");
-+    if (f == nullptr) return out;
-+    char buf[4096];
-+    size_t n;
-+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) out.append(buf, n);
-+    fclose(f);
-+    return out;
-+}
-+
-+bool exists(const std::string& path) {
-+    struct stat st;
-+    return stat(path.c_str(), &st) == 0;
-+}
-+
-+class ShadercTool : public ::testing::Test {
-+protected:
-+    void SetUp() override {
-+        std::string tmpl = testing::TempDir();
-+        if (tmpl.empty() || tmpl.back() != '/') tmpl += "/";
-+        tmpl += "shaderc-XXXXXX";
-+        std::vector<char> buf(tmpl.begin(), tmpl.end());
-+        buf.push_back('\0');
-+        ASSERT_NE(nullptr, mkdtemp(buf.data()));
-+        mDir = buf.data();
-+        mShaders = mDir + "/shaders";
-+        mCache = mDir + "/cache";
-+        mMeta = mDir + "/GammaShader/" GS_PARAM_META_FILE;
-+    }
-+    void TearDown() override {
-+        const std::string cmd = "rm -rf '" + mDir + "'";
-+        if (system(cmd.c_str()) != 0) fprintf(stderr, "could not remove %s\n", mDir.c_str());
-+    }
-+
-+    void put(const std::string& rel, const std::string& data) {
-+        const std::string path = mShaders + "/" + rel;
-+        makeDirs(dirName(path));
-+        FILE* f = fopen(path.c_str(), "wb");
-+        ASSERT_NE(nullptr, f) << path;
-+        fwrite(data.data(), 1, data.size(), f);
-+        fclose(f);
-+    }
-+
-+    CompileOutcome compile(const std::string& rel, bool dryRun = false) {
-+        CompileOptions o;
-+        o.preset = mShaders + "/" + rel;
-+        o.cache = mCache;
-+        o.meta = mMeta;
-+        o.roots = {mShaders};
-+        o.dryRun = dryRun;
-+        return compilePreset(fs, backend(), o);
-+    }
-+
-+    // Parses a published bundle's manifest.
-+    struct Parsed {
-+        std::vector<sb_param> params = std::vector<sb_param>(64);
-+        std::vector<sb_bind> binds = std::vector<sb_bind>(512);
-+        std::unique_ptr<sb_manifest> m = std::unique_ptr<sb_manifest>(new sb_manifest);
-+        int result = SB_PARSE_FAIL;
-+    };
-+    void parseBundle(const std::string& key, Parsed* p) {
-+        sb_manifest_init(p->m.get(), p->params.data(), 64, p->binds.data(), 512);
-+        const std::string text = readFile(mCache + "/" + key + "/manifest");
-+        char err[256];
-+        p->result = sb_manifest_parse(text.data(), text.size(), p->m.get(), err, sizeof(err));
-+        EXPECT_EQ(SB_PARSE_OK, p->result) << err << "\n" << text;
-+    }
-+
-+    static bool hasBind(const sb_manifest* m, int pass, const char* name, sb_bind_kind kind, int index = -1) {
-+        for (int i = 0; i < m->bind_count; i++) {
-+            const sb_bind& b = m->binds[i];
-+            if (b.pass == pass && strcmp(b.name, name) == 0) return b.kind == kind && (index < 0 || b.index == index);
-+        }
-+        return false;
-+    }
-+
-+    int bundleCount() {
-+        int n = 0;
-+        DIR* d = opendir(mCache.c_str());
-+        if (d == nullptr) return 0;
-+        while (struct dirent* e = readdir(d))
-+            if (strlen(e->d_name) == SB_KEY_HEX) n++;
-+        closedir(d);
-+        return n;
-+    }
-+
-+    // A 2x2 uncompressed 32-bit TGA, top row first: red, green / blue, white.
-+    static std::string tga2x2() {
-+        const unsigned char head[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 2, 0, 32, 0x28};
-+        const unsigned char px[16] = {0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255, 255, 255, 255, 255};  // BGRA
-+        return std::string(reinterpret_cast<const char*>(head), 18) + std::string(reinterpret_cast<const char*>(px), 16);
-+    }
-+
-+    DiskFs fs{64u << 20};
-+    std::string mDir, mShaders, mCache, mMeta;
-+};
-+
-+const char* const kSecondPass =
-+    "#version 450\n"
-+    "layout(push_constant) uniform Push { vec4 SourceSize; uint FrameCount; } params;\n"
-+    "layout(std140, set = 0, binding = 0) uniform UBO { mat4 MVP; vec4 OriginalHistorySize1; } global;\n"
-+    "#pragma stage vertex\n"
-+    "layout(location = 0) in vec4 Position;\nlayout(location = 1) in vec2 TexCoord;\n"
-+    "layout(location = 0) out vec2 vTexCoord;\n"
-+    "void main() { gl_Position = global.MVP * Position; vTexCoord = TexCoord; }\n"
-+    "#pragma stage fragment\n"
-+    "layout(location = 0) in vec2 vTexCoord;\nlayout(location = 0) out vec4 FragColor;\n"
-+    "layout(set = 0, binding = 2) uniform sampler2D First;\n"
-+    "layout(set = 0, binding = 3) uniform sampler2D mask;\n"
-+    "layout(set = 0, binding = 4) uniform sampler2D OriginalHistory1;\n"
-+    "void main() {\n"
-+    "  vec4 c = texture(First, vTexCoord) * texture(mask, vTexCoord) + texture(OriginalHistory1, vTexCoord);\n"
-+    "  FragColor = c * float(params.FrameCount % 2u) + gl_FragCoord.xxxx * global.OriginalHistorySize1.x;\n"
-+    "}\n";
-+
-+}  // namespace
-+
-+TEST_F(ShadercTool, CompilesAPresetIntoABundle) {
-+    put("crt/p.slangp",
-+        "shaders = 2\nshader0 = a.slang\nshader1 = b.slang\nalias0 = First\n"
-+        "textures = mask\nmask = mask.tga\nmask_linear = false\nK = 0.25\n");
-+    // K joins the pass's one push-constant block (slang allows one).
-+    std::string first = slangPass("#pragma parameter K \"Knob\" 0.5 0.0 1.0 0.1\n");
-+    first.replace(first.find("vec4 OutputSize; }"), 18, "vec4 OutputSize; float K; }");
-+    const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
-+    first.replace(first.find(plain), plain.size(),
-+                  "void main() { FragColor = texture(Source, vTexCoord) * params.K * params.SourceSize.x; }");
-+    put("crt/a.slang", first);
-+    put("crt/b.slang", kSecondPass);
-+    put("crt/mask.tga", tga2x2());
-+    const CompileOutcome out = compile("crt/p.slangp");
-+    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
-+    EXPECT_FALSE(out.reused);
-+    ASSERT_EQ(static_cast<size_t>(SB_KEY_HEX), out.key.size());
-+
-+    // The user-facing files (4.9, 9.1).
-+    EXPECT_EQ("K|Knob|0.25|0|1|0.1\n", readFile(mMeta));
-+    EXPECT_EQ("surface default\n", readFile(mDir + "/GammaShader/" GS_TARGET_FILE));
-+
-+    Parsed p;
-+    parseBundle(out.key, &p);
-+    ASSERT_EQ(SB_PARSE_OK, p.result);
-+    const sb_manifest* m = p.m.get();
-+    EXPECT_EQ(2, m->format);
-+    EXPECT_EQ(GS_TARGET_SURFACE, m->target);
-+    EXPECT_EQ(GS_ORIGIN_DEFAULT, m->target_from);
-+    EXPECT_EQ(2, m->pass_count);
-+    EXPECT_EQ(SB_NEEDS_ES300, m->needs);  // pass 1 declares a uint, so no ES 1.00 there
-+    EXPECT_STREQ("First", m->passes[0].alias);
-+    EXPECT_EQ(SB_SCALE_SOURCE, m->passes[0].sx.type);
-+    EXPECT_EQ(SB_SCALE_VIEWPORT, m->passes[1].sx.type);
-+    EXPECT_EQ(1, m->history);
-+    EXPECT_EQ(1, m->fragcoord_last);
-+    EXPECT_TRUE(hasBind(m, 0, "TUV.MVP", SB_BIND_MVP));
-+    EXPECT_TRUE(hasBind(m, 0, "TPF.SourceSize", SB_BIND_SOURCE_SIZE));
-+    EXPECT_TRUE(hasBind(m, 0, "TPF.K", SB_BIND_PARAM));
-+    EXPECT_TRUE(hasBind(m, 0, "Source", SB_BIND_SOURCE));
-+    EXPECT_TRUE(hasBind(m, 1, "First", SB_BIND_PASS_OUTPUT, 0));
-+    EXPECT_TRUE(hasBind(m, 1, "mask", SB_BIND_LUT));
-+    EXPECT_TRUE(hasBind(m, 1, "OriginalHistory1", SB_BIND_HISTORY, 1));
-+    EXPECT_TRUE(hasBind(m, 1, "TPF.FrameCount", SB_BIND_FRAME_COUNT));
-+    EXPECT_TRUE(hasBind(m, 1, "TUF.OriginalHistorySize1", SB_BIND_HISTORY_SIZE, 1));
-+    ASSERT_EQ(1, m->param_count);
-+    EXPECT_FLOAT_EQ(0.25f, m->params[0].def);
-+
-+    // The pass files: both stages, Thimsy's names, no #version (the bare preamble).
-+    const std::string pass0 = readFile(mCache + "/" + out.key + "/pass0.es300.glsl");
-+    EXPECT_EQ(0u, pass0.find("#if defined(VERTEX)\n"));
-+    EXPECT_EQ(std::string::npos, pass0.find("#version"));
-+    EXPECT_NE(std::string::npos, pass0.find("TUV.MVP"));
-+    EXPECT_NE(std::string::npos, pass0.find("Position"));
-+    EXPECT_NE(std::string::npos, pass0.find("TV0"));
-+    EXPECT_FALSE(m->passes[1].variants & SB_VARIANT_ES100);
-+
-+    // The LUT, raw RGBA8, top row first.
-+    const std::string lut = readFile(mCache + "/" + out.key + "/lut-mask.rgba");
-+    ASSERT_EQ(16u, lut.size());
-+    EXPECT_EQ(std::string("\xff\x00\x00\xff", 4), lut.substr(0, 4));
-+    EXPECT_EQ(0, m->luts[0].filter_linear);
-+
-+    // The index and the deps file (4.9).
-+    char name[SB_KEY_HEX + 1];
-+    sb_path_name(fs.canonical(mShaders + "/crt/p.slangp").c_str(), name);
-+    EXPECT_EQ(out.key + "\n", readFile(mCache + "/index/" + name));
-+    const std::string deps = readFile(mCache + "/" + out.key + "/deps");
-+    size_t pos = 0;
-+    int bad = 0, n = 0;
-+    sb_dep d;
-+    while (sb_dep_next(deps.data(), deps.size(), &pos, &d, &bad)) n++;
-+    EXPECT_EQ(0, bad);
-+    EXPECT_EQ(4, n);  // the preset, two passes, the LUT
-+
-+    // The same inputs again: the same key, reused; a changed source: a new key.
-+    const CompileOutcome again = compile("crt/p.slangp");
-+    EXPECT_EQ(GS_STATUS_OK, again.status);
-+    EXPECT_TRUE(again.reused);
-+    EXPECT_EQ(out.key, again.key);
-+    put("crt/b.slang", std::string(kSecondPass) + "// edited\n");
-+    const CompileOutcome edited = compile("crt/p.slangp");
-+    EXPECT_EQ(GS_STATUS_OK, edited.status);
-+    EXPECT_NE(out.key, edited.key);
-+}
-+
-+TEST_F(ShadercTool, AReferencedFileThatComesLaterIsCompiledIn) {
-+    put("base.slangp", "shaders = 1\nshader0 = a.slang\n");
-+    put("a.slang", slangPass());
-+    put("my.slangp", "#reference \"base.slangp\"\n#reference \"my.params\"\n");
-+    const CompileOutcome out = compile("my.slangp");
-+    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
-+    const std::string line = "0 0 0 " + fs.canonical(mShaders) + "/my.params\n";
-+    const std::string deps = mCache + "/" + out.key + "/deps";
-+    EXPECT_NE(std::string::npos, readFile(deps).find(line));
-+    // A rerun that finds the bundle there writes the line again.
-+    EXPECT_TRUE(compile("my.slangp").reused);
-+    EXPECT_NE(std::string::npos, readFile(deps).find(line));
-+    put("my.params", "K = 1\n");
-+    const CompileOutcome with = compile("my.slangp");
-+    ASSERT_EQ(GS_STATUS_OK, with.status) << statusFileText(with);
-+    EXPECT_NE(out.key, with.key);
-+    EXPECT_EQ(std::string::npos, readFile(mCache + "/" + with.key + "/deps").find("0 0 0 "));
-+}
-+
-+TEST_F(ShadercTool, Es310RetryForTextureGather) {
-+    // SPIRV-Cross refuses textureGather at ES 3.00 ("textureGather requires ESSL 310."), and the
-+    // pass is retried at 3.10 (4.7).
-+    put("g.slangp", "shaders = 1\nshader0 = g.slang\n");
-+    std::string pass = slangPass();
-+    const std::string from = "void main() { FragColor = texture(Source, vTexCoord); }";
-+    pass.replace(pass.find(from), from.size(), "void main() { FragColor = textureGather(Source, vTexCoord, 0); }");
-+    put("g.slang", pass);
-+    const CompileOutcome out = compile("g.slangp");
-+    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
-+    Parsed p;
-+    parseBundle(out.key, &p);
-+    EXPECT_EQ(SB_VARIANT_ES310, p.m->passes[0].variants & SB_VARIANT_GLSL);
-+    EXPECT_EQ(SB_NEEDS_ES310, p.m->needs);
-+}
-+
-+TEST_F(ShadercTool, FailuresNameTheUsersFiles) {
-+    put("bad.slangp", "shaders = 1\nshader0 = bad.slang\n");
-+    put("inc/oops.h", "// line 1\nfloat oops = undefined_name;\n");
-+    put("bad.slang", slangPass("#include \"inc/oops.h\"\n"));
-+    const CompileOutcome out = compile("bad.slangp");
-+    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, out.status);
-+    ASSERT_FALSE(out.messages.empty());
-+    EXPECT_EQ(0u, out.messages[0].find("inc/oops.h:2:")) << statusFileText(out);
-+    EXPECT_EQ(0u, statusFileText(out).find("compile_fail\n"));
-+
-+    put("unknown.slangp", "shaders = 1\nshader0 = unknown.slang\n");
-+    std::string mystery = slangPass();
-+    mystery.replace(mystery.find("vec4 OutputSize; }"), 18, "vec4 OutputSize; float Mystery; }");
-+    const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
-+    mystery.replace(mystery.find(plain), plain.size(),
-+                    "void main() { FragColor = texture(Source, vTexCoord) * params.Mystery; }");
-+    put("unknown.slang", mystery);
-+    const CompileOutcome unk = compile("unknown.slangp");
-+    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, unk.status);
-+    EXPECT_TRUE(shadercTest::anyContains(unk.messages, "unknown uniform Mystery")) << statusFileText(unk);
-+
-+    put("parse.slangp", "shaders = 1\n");
-+    const CompileOutcome pf = compile("parse.slangp");
-+    EXPECT_EQ(GS_STATUS_PARSE_FAIL, pf.status);
-+    EXPECT_FALSE(exists(mCache + "/index"));
-+}
-+
-+TEST_F(ShadercTool, APresetTheRunnerWouldRefuseIsRefusedHere) {
-+    // One input more than a bundle's bind lines may name, across two legacy passes: the uniforms
-+    // RetroArch does not know are bound too, as unset.
-+    const auto pass = [](int count) {
-+        std::string s = "#version 110\n";
-+        for (int i = 0; i < count; i++) s += "uniform float Foo" + std::to_string(i) + ";\n";
-+        return s + "void main() {}\n";
-+    };
-+    put("big.glslp", "shaders = 2\nshader0 = a.glsl\nshader1 = b.glsl\n");
-+    put("a.glsl", pass(SB_MAX_BINDS / 2));
-+    put("b.glsl", pass(SB_MAX_BINDS / 2));
-+    CompileOutcome out = compile("big.glslp");
-+    EXPECT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
-+    put("b.glsl", pass(SB_MAX_BINDS / 2 + 1));
-+    out = compile("big.glslp");
-+    EXPECT_EQ(GS_STATUS_COMPILE_FAIL, out.status);
-+    ASSERT_FALSE(out.messages.empty());
-+    EXPECT_EQ("the preset is too big: its passes use 2049 shader inputs, at most 2048 can be set", out.messages[0]);
-+}
-+
-+TEST_F(ShadercTool, OnlyTheMembersAStageReadsAreBound) {
-+    // Twenty passes that each declare the preset's 200 parameters and read one, as the big bezel
-+    // presets do: 8000 lines if every member were named, far over SB_MAX_BINDS.
-+    const int passes = 20, count = 200;
-+    std::string pragmas, block;
-+    for (int i = 0; i < count; i++) {
-+        const std::string id = "P" + std::to_string(i);
-+        pragmas += "#pragma parameter " + id + " \"" + id + "\" 1.0 0.0 2.0 0.1\n";
-+        block += " float " + id + ";";
-+    }
-+    std::string preset = "shaders = " + std::to_string(passes) + "\n";
-+    for (int i = 0; i < passes; i++) {
-+        const std::string n = std::to_string(i);
-+        preset += "shader" + n + " = p" + n + ".slang\n";
-+        std::string pass = slangPass(pragmas);
-+        const std::string ubo = "uniform UBO { mat4 MVP; }";
-+        // An unread member that maps to nothing (Leftover) does not refuse the pass: RetroArch looks
-+        // only at the members that are read.
-+        pass.replace(pass.find(ubo), ubo.size(), "uniform UBO { mat4 MVP;" + block + " float Leftover; }");
-+        const std::string plain = "void main() { FragColor = texture(Source, vTexCoord); }";
-+        pass.replace(pass.find(plain), plain.size(),
-+                     "float level() { return global.P" + n + "; }\n"
-+                     "void main() { FragColor = texture(Source, vTexCoord) * level(); }");
-+        put("p" + n + ".slang", pass);
-+    }
-+    put("many.slangp", preset);
-+    const CompileOutcome out = compile("many.slangp");
-+    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
-+    std::vector<sb_param> params(SB_MAX_PARAMS);
-+    std::vector<sb_bind> binds(SB_MAX_BINDS);
-+    std::unique_ptr<sb_manifest> m(new sb_manifest);
-+    sb_manifest_init(m.get(), params.data(), SB_MAX_PARAMS, binds.data(), SB_MAX_BINDS);
-+    const std::string text = readFile(mCache + "/" + out.key + "/manifest");
-+    char err[256];
-+    ASSERT_EQ(SB_PARSE_OK, sb_manifest_parse(text.data(), text.size(), m.get(), err, sizeof(err))) << err;
-+    EXPECT_EQ(passes * 3, m->bind_count);  // MVP, the one parameter, Source
-+    EXPECT_TRUE(hasBind(m.get(), 7, "TUV.MVP", SB_BIND_MVP));
-+    EXPECT_TRUE(hasBind(m.get(), 7, "TUF.P7", SB_BIND_PARAM));
-+    EXPECT_TRUE(hasBind(m.get(), 7, "Source", SB_BIND_SOURCE));
-+    // The player still gets every parameter.
-+    EXPECT_EQ(count, m->param_count);
-+    EXPECT_NE(std::string::npos, readFile(mMeta).find("P199|P199|1|0|2|0.1\n"));
-+}
-+
-+TEST_F(ShadercTool, LegacyGlslPreset) {
-+    put("l.glslp", "shaders = 1\nshader0 = l.glsl\n");
-+    put("l.glsl",
-+        "#version 110\n#pragma parameter BRIGHT \"Brightness\" 1.0 0.5 2.0 0.1\n"
-+        "#if defined(VERTEX)\nattribute vec4 VertexCoord;\nattribute vec4 TexCoord;\nvarying vec4 TEX0;\n"
-+        "uniform mat4 MVPMatrix;\nvoid main() { gl_Position = MVPMatrix * VertexCoord; TEX0 = TexCoord; }\n"
-+        "#elif defined(FRAGMENT)\nvarying vec4 TEX0;\nuniform sampler2D Texture;\nuniform vec2 InputSize, OutputSize;\n"
-+        "uniform float Foo;\n#ifdef PARAMETER_UNIFORM\nuniform float BRIGHT;\n#else\n#define BRIGHT 1.0\n#endif\n"
-+        "void main() { gl_FragColor = texture2D(Texture, TEX0.xy) * BRIGHT + Foo; }\n#endif\n");
-+    const CompileOutcome out = compile("l.glslp");
-+    ASSERT_EQ(GS_STATUS_OK, out.status) << statusFileText(out);
-+    EXPECT_TRUE(shadercTest::anyContains(out.messages, "uniform Foo is not one RetroArch's GLSL sets"));
-+    Parsed p;
-+    parseBundle(out.key, &p);
-+    EXPECT_EQ(SB_NEEDS_ES100, p.m->needs);
-+    EXPECT_EQ(SB_VARIANT_ES100, p.m->passes[0].variants);
-+    EXPECT_TRUE(hasBind(p.m.get(), 0, "MVPMatrix", SB_BIND_MVP));
-+    EXPECT_TRUE(hasBind(p.m.get(), 0, "Texture", SB_BIND_SOURCE));
-+    EXPECT_TRUE(hasBind(p.m.get(), 0, "InputSize", SB_BIND_SOURCE_SIZE));
-+    EXPECT_TRUE(hasBind(p.m.get(), 0, "OutputSize", SB_BIND_OUTPUT_SIZE));
-+    EXPECT_TRUE(hasBind(p.m.get(), 0, "BRIGHT", SB_BIND_PARAM));
-+    EXPECT_TRUE(hasBind(p.m.get(), 0, "Foo", SB_BIND_UNSET));
-+    const std::string text = readFile(mCache + "/" + out.key + "/pass0.es100.glsl");
-+    EXPECT_EQ(0u, text.find("#define PARAMETER_UNIFORM\n#define VertexCoord Position\n"));
-+    EXPECT_EQ(std::string::npos, text.find("#version"));
-+    EXPECT_NE(std::string::npos, text.find("precision mediump float;"));  // added: the source has none
-+}
-+
-+TEST_F(ShadercTool, KeepsEightBundles) {
-+    for (int i = 0; i < 10; i++) {
-+        const std::string n = "p" + std::to_string(i);
-+        put(n + ".slangp", "shaders = 1\nshader0 = " + n + ".slang\n");
-+        put(n + ".slang", slangPass("// " + n + "\n"));
-+        ASSERT_EQ(GS_STATUS_OK, compile(n + ".slangp").status);
-+    }
-+    EXPECT_EQ(kCacheKeep, bundleCount());
-+}
-+
-+TEST_F(ShadercTool, DryRunWritesNothing) {
-+    put("d.slangp", "shaders = 1\nshader0 = d.slang\n");
-+    put("d.slang", slangPass());
-+    const CompileOutcome out = compile("d.slangp", true);
-+    EXPECT_EQ(GS_STATUS_OK, out.status);
-+    EXPECT_TRUE(out.everyPassEs100);  // no uint, no ES 3 operations: the coverage figure counts it
-+    EXPECT_FALSE(exists(mCache));
-+    EXPECT_FALSE(exists(mMeta));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/corpus/expected.tsv b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/corpus/expected.tsv
-new file mode 100644
-index 00000000000..c19dde4dc16
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/corpus/expected.tsv
-@@ -0,0 +1,6 @@
-+# thimsy-shaderc corpus list (docs/linux/slang-global-shaders.md 12.2): preset\tresult\tes100
-+# TODO(SL1): no rows yet. The list is made at the first build window from the slang shaders the
-+# image's RetroArch installs (RA-PATCH, OA-75 Q7), with
-+#   THIMSY_SHADERC_CORPUS=<RetroArch's shaders_slang> THIMSY_SHADERC_CORPUS_WRITE=<this file> <test>
-+# then checked against librashader's preprocess and reflection over the same commit, and committed.
-+# Until then ShadercCorpus fails when a corpus is given, and is skipped without one.

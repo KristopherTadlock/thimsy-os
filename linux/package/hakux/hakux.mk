@@ -79,6 +79,8 @@ HAKUX_DEPENDENCIES = host-python3 alsa-lib libdrm mesa3d thimsy-sdl2 vulkan-load
 # /usr/bin/hakux                      a link to its supervisor
 # /usr/share/thimsy/hakux/hakux-run   the definition's argv[0]
 # hakuX writes nothing under /usr/lib/hakux, and has no update check on Linux.
+# A release with lib/classes brings Java's class archives. They are good for this folder and for jars of the
+# release's own size and time: tools/program_pack.py gives hakuX's file that time and checks both (CU-HAKUX-LINUX-9).
 define HAKUX_INSTALL_TARGET_CMDS
 	test -x $(@D)/bin/hakux && test -x $(@D)/lib/hakux-game || { \
 		echo "hakux: no bin/hakux or lib/hakux-game in $(HAKUX_SOURCE)"; exit 1; }

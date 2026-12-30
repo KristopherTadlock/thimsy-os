@@ -220,6 +220,15 @@ class Ahead {
     // A park: whether the set stays (freeMb -1: not known, so no).
     static bool keep(long freeMb) { return freeMb >= kKeepMb; }
 
+    // Whether all of the menu stays at a park, or only its small set. roomy: a device with 3 GB or more.
+    // launching: the app has no picture yet, and this overlay was the home before it (Android): RAM that is free
+    // now is what the app is about to take, and the home's pictures are the overlay's too (CU-MENU-MEMORY-6).
+    static bool keepAll(bool roomy, long freeMb, bool launching) { return roomy || (!launching && keep(freeMb)); }
+
+    // Whether the overlay's own pages go to compressed memory at such a park: only when RAM is short now. Else the
+    // first raise in each game would wait for them to come back, and the kernel takes them itself if it must.
+    static bool pageOut(bool keepsAll, long freeMb) { return !keepsAll && !keep(freeMb); }
+
     // The overlay parked (again): the app settles anew, and a set given back may be built again.
     void parked() { *this = Ahead(pace_); }
 
@@ -288,6 +297,10 @@ class Ahead {
     // next is of the small set).
     bool busy(bool left, bool small) const { return left && (small || (!gone_ && (begun_ || ramMs_ == 0))); }
 
+    // The app is up and leaves too little RAM for the small set, so it is not begun: nothing is on its way, though
+    // busy() says that something is left.
+    bool refused(bool small) const { return small && readyMs_ >= 0 && ramMs_ != 0 && !smallBegun_; }
+
     // How long the parked loop may sleep (idleMs: what it sleeps by itself).
     long long waitMs(long long nowMs, bool left, long long idleMs, bool small = false, bool early = false) const {
         // No picture (the app loads, or the hook went): next() has nothing until it is there, so no waking up
@@ -325,17 +338,19 @@ class Ahead {
 class FocusedFor {
  public:
     static constexpr int kPictureMs = 4000;
-    // app: the package with focus, "" none.
-    bool up(long long nowMs, const std::string& app) {
-        if (app != app_) {
+    // app: the package with focus, "" none. launch: what the launch that brought it is known by, another for
+    // each: RetroArch with the next game is the same package, and loads anew (CU-MENU-MEMORY-8).
+    bool up(long long nowMs, const std::string& app, const std::string& launch = std::string()) {
+        if (app != app_ || launch != launch_) {
             app_ = app;
+            launch_ = launch;
             sinceMs_ = nowMs;
         }
         return !app_.empty() && nowMs - sinceMs_ >= kPictureMs;
     }
 
  private:
-    std::string app_;
+    std::string app_, launch_;
     long long sinceMs_ = 0;
 };
 

@@ -35,7 +35,8 @@
  * Bionic's mallopt() parameters. glibc's and musl's mallopt() (and the sanitizers' replacements)
  * don't know these values and do nothing, which is what Nano needs on Linux, where they are only
  * hints (purge the allocator's caches, cap its cache) and Nano ignores the result. They never
- * collide with glibc's own M_* values (1 to 8 and -1 to -8).
+ * collide with glibc's own M_* values (1 to 8 and -1 to -8). C++ files under glibc get one of them:
+ * M_PURGE_ALL is malloc_trim there (below), as freed heap would stay with Nano otherwise.
  */
 #ifndef M_DECAY_TIME
 #define M_DECAY_TIME (-100)
@@ -82,6 +83,14 @@
 
 #if defined(__GLIBC__)
 #include <sys/syscall.h>
+#endif
+
+#if defined(__GLIBC__)
+/* mallopt(M_PURGE_ALL): the freed heap goes back to the kernel. 1: some of it did. */
+static inline int nanocompat_mallopt(int what, int value) {
+    return what == M_PURGE_ALL ? malloc_trim(0) : (mallopt)(what, value);
+}
+#define mallopt(what, value) nanocompat_mallopt(what, value)
 #endif
 
 /*

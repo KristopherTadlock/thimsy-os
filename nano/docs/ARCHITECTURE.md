@@ -30,7 +30,7 @@ up EGL/DRM; `threadLoop()` is the application.
 `threadLoop()` (NanoMenu.cpp) has two parts:
 
 1. **One-time setup** — `SCHED_FIFO` priority + `nice -20`, the Bluetooth-stability
-   thread, `mallopt` + `mlockall(MCL_CURRENT|MCL_FUTURE)` to keep pages resident, a
+   thread, `mallopt` + a lock of the home's program and GL driver to keep them resident (`NanoMenuMemory.h`), a
    wait for `ro.persistent_properties.ready`, locale init, the setup-wizard gate, and
    the **one-time theme-flag reads** (see THEME_SYSTEM.md).
 2. **The frame loop** — `while (!exitPending() && !mExitRequested)`:

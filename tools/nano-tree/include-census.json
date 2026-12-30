@@ -5062,6 +5062,7 @@
     "nano:platform/linux/Launcher.h",
     "nano:platform/linux/MonitorModes.h",
     "nano:platform/linux/Programs.h",
+    "nano:platform/linux/SmallPages.h",
     "nano:platform/linux/display/Display.h",
     "nano:platform/linux/display/DisplayOverlayPlane.h",
     "nano:platform/linux/display/OverlayRgbFollow.h",
@@ -5262,6 +5263,7 @@
   "platform/linux/rescue/rescue_main.cpp": {
    "includes": [
     "missing:InputPolicy.h",
+    "missing:SmallPages.h",
     "missing:rescue/RescueLinux.h",
     "missing:rescue/RescueSocket.h",
     "nano:NanoCpuRaster.h",

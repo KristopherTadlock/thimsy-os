@@ -7,10 +7,11 @@
 // the keys, device.json and the connectors and passes them in.
 //
 // The rule, nano-144's (dual_screen_plan.md, dual_screen_43_plan.md section 5) on Linux's terms:
-//   - Cap::DualScreen (sys.thimsy.display.dual "1") while display leases work on this card (the
-//     module's probe: it took the card's master, made a lease and revoked it), device.json lists an
-//     output, and Nano can draw its home on two screens. OQ-LEASES: leases are the Linux way to
-//     give the game one screen and the Quick Menu the other, so without them the row stays hidden.
+//   - Cap::DualScreen (sys.thimsy.display.dual "1") unless the kernel has refused this card a display
+//     lease (CU-RESTART-6: the first launch that needs one is the test, and until then leases are
+//     expected to work; the home on two screens needs none), while device.json lists an output and
+//     Nano can draw its home on two screens. OQ-LEASES: leases are the Linux way to give the game one
+//     screen and the Quick Menu the other, so where they are refused the row goes.
 //   - The screens are arranged as Dual Screen while the capability holds, persist.gammaos.display.mode
 //     is "dual", an output device.json lists reads connected (the first, in its order) and so does a
 //     built-in panel (the first connected DSI, eDP, LVDS or DPI connector that device.json does not
@@ -32,6 +33,8 @@
 // launch's until then (heldDualArrangement): a monitor that comes meanwhile waits for the game's end.
 #pragma once
 
+#include <errno.h>
+
 #include <map>
 #include <string>
 #include <string_view>
@@ -44,9 +47,21 @@ namespace session {
 
 // Nano's Cap::DualScreen (nano/platform/linux/Capabilities.cpp).
 constexpr const char kKeyDisplayDual[] = "sys.thimsy.display.dual";
-// The module's probe: "1" leases work on this card, "0" they do not, "" not tried yet (Nano held
-// the card since the session started). For the log, the tests and DUAL-PANEL.
+// What this boot's first display lease told: "1" leases work on this card, "0" the kernel refused it,
+// "" none was needed yet, or the first ones failed for a passing reason (CU-RESTART-6). Read it with
+// leasesExpected; modules/DualScreen.h's makeLease writes it.
 constexpr const char kKeyDisplayLeases[] = "sys.thimsy.display.leases";
+inline bool leasesTried(std::string_view answer) { return answer == "1" || answer == "0"; }
+// Whether to count on leases: yes until the kernel has refused one. Whoever then asks for a lease must
+// take a refusal, as it must a card that cannot serve its screens.
+inline bool leasesExpected(std::string_view answer) { return answer != "0"; }
+// Whether a CREATE_LEASE that failed with this errno says that the kernel makes no leases: it does not
+// know the call, or the driver has none. EINVAL is also the kernel's word for a set of objects it will
+// not take, so it counts only for one screen's plain set (oneScreen), not for both panels in one lease.
+// Any other (ENOMEM, EMFILE, EBUSY, EACCES...) is about this moment.
+inline bool leaseErrorIsRefusal(int error, bool oneScreen) {
+    return error == EOPNOTSUPP || error == ENOTTY || (error == EINVAL && oneScreen);
+}
 // "<main> <second>" (connector names) while a launch holds the two leases, else "".
 constexpr const char kKeyDisplayLeased[] = "sys.thimsy.display.leased";
 // nano-144's keys (dual_screen_43_plan.md section 5).
@@ -91,7 +106,7 @@ struct DualFacts {
     std::string mode;                          // persist.gammaos.display.mode
     std::string main;                          // the main screen now: persist.gammaos.display.main, or
                                                // "panel" while Main Screen's trial runs
-    bool leasesWork = false;                   // the module's probe
+    bool leasesWork = false;                   // leasesExpected(kKeyDisplayLeases)
     bool nanoTwoScreens = false;               // Nano draws its home on two screens (DUAL-1b2)
     std::vector<DisplayOutputSpec> listed;     // device.json's outputs, in its order
     std::map<std::string, bool> connected;     // every connector of /sys/class/drm, by name

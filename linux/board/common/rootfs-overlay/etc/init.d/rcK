@@ -3,6 +3,8 @@
 # and switches off or restarts the device itself (CU-SHUTDOWN).
 # SPDX-License-Identifier: MIT
 #
+# 0. quick RCU, as at the start (S00base), and wpa_cli is asked to end while
+#    wpa_supplicant can still answer it;
 # 1. the game's process group (TERM, 3 s, KILL). The session has closed the
 #    game by now: only one it could not end, or one without a session, is here;
 # 2. a new card's first copy of the programs is told to end (D60firstboot stop),
@@ -11,9 +13,10 @@
 #    after the other: step 3 ends them all at once;
 # 3. every process: TERM, 5 s by the clock at most, KILL, 1 s, so /storage is not
 #    busy. It goes on as soon as the last one has gone;
-# 4. the swap area (thimsy-swap off): what is still in it is read back, the
-#    file on the games drive deleted; at most 20 s, so a card that does not
-#    answer cannot hold the power-off;
+# 4. the swap area (thimsy-swap off): with a file on the games drive in use,
+#    what is still in it is read back and the file deleted; an area that is only
+#    in memory stays for the reset. At most 20 s, so a card that does not answer
+#    cannot hold the power-off;
 # 5. sync; unmount the drives under /storage (and the new games drive where
 #    D60firstboot fills it, when it is still there) and every other mount of
 #    the data partition (/root is one: S00base binds it), then /storage
@@ -27,8 +30,13 @@
 #    Ctrl-Alt-Del) init does it, as rcK is not told which one was asked for.
 #
 # How long each step took is one line in the kernel's log and in LAST, which
-# the next start's rcD puts into its boot.log ("last shutdown: ...").
+# the next start's rcD puts into its boot.log ("last shutdown: ..."), with the
+# time since the request.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+# First: programs that end, unmounts and devices that go wait for RCU many times.
+# The session turned it off once the menu was up. Nothing turns it off again.
+[ ! -w "$R/sys/kernel/rcu_expedited" ] || echo 1 2>/dev/null > "$R/sys/kernel/rcu_expedited"
 
 LAST=$THIMSY_CONFIG_ROOT/last-shutdown
 
@@ -59,12 +67,32 @@ step() {
 	_last=$_now
 }
 
+# seconds CENTISECONDS: SECONDS_ is them as "12.34"; less than none is 0.00.
+seconds() {
+	[ "$1" -ge 0 ] || set -- 0
+	_f=$(($1 % 100))
+	[ "$_f" -ge 10 ] || _f=0$_f
+	SECONDS_=$(($1 / 100)).$_f
+}
+
 # took NAME CENTISECONDS
 took() {
-	[ "$2" -ge 0 ] || set -- "$1" 0
-	_f=$(($2 % 100))
-	[ "$_f" -ge 10 ] || _f=0$_f
-	STEPS="$STEPS${STEPS:+, }$1 $(($2 / 100)).$_f"
+	seconds "$2"
+	STEPS="$STEPS${STEPS:+, }$1 $SECONDS_"
+}
+
+# summary: SUMMARY is "reboot at 101.80 s, asked for at 96.22 s (5.58 s): STEPS" as
+# of the last step. Without the session's file nobody knows when it was asked for.
+summary() {
+	SUMMARY="${VERB:-shutdown} at $_up s"
+	centis "$asked"
+	if [ "$CENTIS" -gt 0 ]; then
+		_asked=$CENTIS
+		centis "$_up"
+		seconds $((CENTIS - _asked))
+		SUMMARY="$SUMMARY, asked for at $asked s ($SECONDS_ s)"
+	fi
+	SUMMARY="$SUMMARY: $STEPS"
 }
 
 # kill_group PGID: TERM the group, wait up to 3 s, then KILL it.
@@ -78,12 +106,13 @@ kill_group() {
 	kill -KILL "-$1" 2>/dev/null || :
 }
 
-# programs_left: true while a process other than init, the kernel's threads and
-# this script remains; LEFT is the first one's name. One that has ended and only
+# programs_left [all]: true while a process other than init, the kernel's threads and
+# this script remains; LEFT is the first one's name, with "all" everyone's (20 at
+# most: the kernel's log takes no longer line). One that has ended and only
 # waits for its parent to collect it (Z) holds no file. The name in stat may have
 # spaces and brackets, so the fields are read after the last bracket.
 programs_left() {
-	LEFT=
+	LEFT= _count=0
 	for p in "$R"/proc/[0-9]*; do
 		n=${p##*/}
 		[ "$n" = 1 ] || [ "$n" = 2 ] || [ "$n" = "$$" ] && continue
@@ -96,11 +125,13 @@ programs_left() {
 		_f=${_f#* }
 		_f=${_f%% *}
 		[ "$_f" = 2 ] || [ "$_f" = "$$" ] && continue
-		LEFT=${_stat#*\(}
-		LEFT=${LEFT%\)*}
-		return 0
+		_stat=${_stat#*\(}
+		_count=$((_count + 1))
+		[ "$_count" -gt 20 ] || LEFT="$LEFT${LEFT:+, }${_stat%\)*}"
+		[ -n "${1:-}" ] || return 0
 	done
-	return 1
+	[ "$_count" -le 20 ] || LEFT="$LEFT and $((_count - 20)) more"
+	[ "$_count" -gt 0 ]
 }
 
 # wait_programs SECONDS: until none is left; 1 when one still is after SECONDS.
@@ -122,15 +153,35 @@ wait_programs() {
 	done
 }
 
+# ask_wpa_cli: TERM to the wpa_cli that D30net started, if it still is there: a
+# number left in the file may be another program's by now. On TERM it says goodbye to
+# wpa_supplicant and waits up to 10 s for the answer, which one that was asked to end
+# in the same moment never gives: that held a restart for all of the 5 s (measured).
+# So it is asked first, and end_programs kills what stayed, by name: one that has not
+# written its number yet, or was started by hand, would hold the shutdown as long. It
+# only starts wpa-action and has nothing to save.
+ask_wpa_cli() {
+	[ -r "$R/run/wpa_cli.pid" ] || return 0
+	_pid= _name=
+	read -r _pid < "$R/run/wpa_cli.pid" || :
+	case $_pid in
+	'' | *[!0-9]* | 0* | 1) return 0 ;;
+	esac
+	[ -r "$R/proc/$_pid/comm" ] || return 0
+	read -r _name 2>/dev/null < "$R/proc/$_pid/comm" || :
+	[ "$_name" != wpa_cli ] || kill -TERM "$_pid" 2>/dev/null || :
+}
+
 # end_programs: TERM to every program, KILL to what is left after 5 s, and 1 s
 # more for that to go, so that it holds no file of the drives. ENDED is what
-# the step is called. wpa_cli catches TERM and then stays: it held a restart for
-# all of the 5 s (measured). It only starts wpa-action and has nothing to save.
+# the step is called, with the name of everyone who was left.
 end_programs() {
 	LAST_LEFT= killed=
 	pkill -KILL -x wpa_cli 2>/dev/null
 	kill -TERM -1 2>/dev/null
-	wait_programs 5 || killed=$LEFT
+	if ! wait_programs 5 && programs_left all; then
+		killed=$LEFT
+	fi
 	ENDED="programs${LAST_LEFT:+ (last $LAST_LEFT)}"
 	kill -KILL -1 2>/dev/null   # always: one may have started behind the last look
 	if [ -n "$killed" ]; then
@@ -143,6 +194,8 @@ VERB= asked= closed=
 if [ -r "$R/run/thimsy/boot/shutdown" ]; then
 	read -r VERB asked closed < "$R/run/thimsy/boot/shutdown" || :
 fi
+# Never in a test root: the number would be a program of the host's.
+[ -n "$R" ] || ask_wpa_cli
 thimsy_uptime
 if [ -n "$closed" ]; then
 	centis "$asked"
@@ -205,10 +258,16 @@ if [ -x "$R/usr/libexec/thimsy/swap" ] && [ -d "$R/run/thimsy-swap" ]; then
 			thimsy_kmsg "rcK: thimsy-swap off: $(cat "$R/run/thimsy-swap/off")"
 		: > "$R/run/thimsy-swap/ended"
 	) &
+	# In hundredths. Short looks at first: without a file it is done in one or two.
 	i=0
-	while [ ! -e "$R/run/thimsy-swap/ended" ] && [ "$i" -lt $((${THIMSY_SWAP_OFF_TENTHS:-200} * 2)) ]; do
-		sleep 0.05 2>/dev/null || sleep 1
-		i=$((i + 1))
+	while [ ! -e "$R/run/thimsy-swap/ended" ] && [ "$i" -lt $((${THIMSY_SWAP_OFF_TENTHS:-200} * 10)) ]; do
+		if [ "$i" -lt 10 ]; then
+			sleep 0.01 2>/dev/null || sleep 1
+			i=$((i + 1))
+		else
+			sleep 0.05 2>/dev/null || sleep 1
+			i=$((i + 5))
+		fi
 	done
 	[ -e "$R/run/thimsy-swap/ended" ] || thimsy_kmsg "rcK: the swap area does not end"
 	step swap
@@ -244,14 +303,17 @@ step drives
 # only. Root's own folder, made by S00base (0700): no other name is followed.
 if thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
 	rm -f "$LAST"
-	printf '%s at %s s: %s\n' "${VERB:-shutdown}" "$_up" "$STEPS" > "$LAST" 2>/dev/null || :
+	summary
+	printf '%s\n' "$SUMMARY" > "$LAST" 2>/dev/null || :
 fi
 close_mount /storage
 "$SYNC"
 step "data partition"
 # As a warning: a development image keeps those through a restart (pstore), and the
-# kernel's own "Restarting system" after it says how long the drivers took.
-{ printf '<4>thimsy: rcK done: %s: %s\n' "${VERB:-shutdown}" "$STEPS"; } 2>/dev/null >> "$R/dev/kmsg" || :
+# kernel's own "Restarting system" after it says how long the drivers took: that and
+# the time in brackets are all of it, from the request to the reset.
+summary
+{ printf '<4>thimsy: rcK done: %s\n' "$SUMMARY"; } 2>/dev/null >> "$R/dev/kmsg" || :
 
 # 6. Dark: the device may be put away, nothing is written any more.
 for b in "$R"/sys/class/backlight/*/brightness; do

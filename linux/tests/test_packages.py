@@ -2998,7 +2998,7 @@ class HakuxPackage(unittest.TestCase):
 
     def test_the_wrapper(self):
         run = (LINUX / "package/hakux/hakux-run").read_text(encoding="utf-8")
-        self.assertRegex(run, r"rk3566\) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
+        self.assertRegex(run, r"rk3566\)\s+PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
         out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "linux/package/hakux/hakux-run"],
                              capture_output=True, text=True)
         if out.returncode == 0 and out.stdout:

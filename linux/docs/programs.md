@@ -50,7 +50,11 @@ An EROFS image, padded to 4096 bytes, and right behind it its dm-verity hash tre
 - EROFS: `mkfs.erofs -zlz4hc,12 -C65536 -T1767225600 --all-root -U <uuid>`, the tree's root holding `usr/`
   alone. The UUID is name-based from the program's id. No input may depend on the build's date, commit or
   release, so the same tree gives the same bytes. (`SOURCE_DATE_EPOCH` changes with each commit and must
-  not be used here.)
+  not be used here. Today it is: mkfs.erofs 1.8.10 takes it from the environment over its own `-T`. In a
+  Buildroot build it is the date of Buildroot's version, not the commit's, so the files change with Buildroot; TODO.md.)
+- A program with Java class archives, hakuX: `-T` is the time they were made for, the first word of their folder's
+  `made-for`, and `SOURCE_DATE_EPOCH` is taken out of the environment. Java refuses them with jars of another time. It
+  is the release's own time, so the same release is still the same bytes (CU-HAKUX-LINUX-9).
 - Hash tree: type 1, SHA-256, data and hash blocks of 4096 bytes, **no salt**, no superblock, the top level
   first. `hash_start` is the number of data blocks. Its digest, `root`, is in the list. The kernel's table:
 
@@ -111,7 +115,8 @@ is `/usr/share/thimsy/programs.sha256`, the same files as `sha256sum -c` reads t
 The table is `linux/tools/programs.json` (the build's; not to be confused with the list). An entry there has
 `id`, `kind`, `group`, `name`, `folder`, `package` (for the version), `paths` (globs, all under `usr/`; `*` stays
 in one folder, a folder means all in it, `!` in front takes files out again), `with`, and `libraries` (globs of
-libraries it opens by name: the ones PortMaster's ports may need). The one entry `core-*` becomes a program for
+libraries it opens by name: the ones PortMaster's ports may need) and `classes` (the folder of its Java class
+archives, 1.2; a release without that folder is packed as any other program). The one entry `core-*` becomes a program for
 each core. Beside `programs` the table has `keep` (below), `drop` (deleted), `drop_dev` (deleted where
 it is there: only a development system has it) and `folders` (empty mount points that stay). `provides` is not written by hand: the build takes it from the emulator definitions, and a core's is its
 `.so` files.
@@ -211,6 +216,9 @@ A layout named `*-1` is split, `*-test1g` is not. Both `card.conf` files name th
 - a definition's `argv[0]` or core is neither in the system nor in exactly one `provides`
   (`emulators_check.py STAGE --programs FILE`);
 - a packed program, read back, differs from its tree, or its hash tree does not give `root`;
+- Java would refuse a program's class archives (`classes`): `made-for` is no time and folder or names another folder,
+  a jar in the packed file has another time, an archive was made with another size or time of a jar or another size of
+  `runtime/lib/modules`, or a jar is there that it does not know or the other way round;
 - the system is over nine tenths of its entry (as before).
 
 It says, and goes on, which libraries moved, which are in more than one program and which nobody needs.

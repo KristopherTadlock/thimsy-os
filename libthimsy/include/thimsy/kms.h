@@ -165,9 +165,9 @@ bool overlayPlanesOff(int fd, const IoctlFn& io, std::vector<uint32_t>* planes, 
 
 // DRM_IOCTL_MODE_CREATE_LEASE: a new descriptor (close-on-exec, read-write) holding objects, and the
 // lessee's id in *lessee. -1 with *err when refused (not master, an object already leased, a set
-// the kernel will not take).
+// the kernel will not take), and the errno in *error (0 when made).
 int createLease(int fd, const IoctlFn& io, const std::vector<uint32_t>& objects, uint32_t* lessee,
-                std::string* err);
+                std::string* err, int* error = nullptr);
 // DRM_IOCTL_MODE_REVOKE_LEASE.
 bool revokeLease(int fd, const IoctlFn& io, uint32_t lessee, std::string* err);
 

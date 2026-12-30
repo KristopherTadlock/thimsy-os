@@ -1,0 +1,128 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (CU-RESTART-1, restart plan step 4, 2026-12-30) against linux-7.3.5; after 0124; off without its parameter
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] drm/panel: st7701: RG Arc: a short switch-off at a restart
+
+At every switch-off the driver sleeps 200 ms after sleep in and 200 ms after
+the reset, and a restart waits for both. The ST7701S data sheet (V1.4, chapter
+9) wants 120 ms from sleep in to the reset line, and 0 from there until the
+supply goes. It also says that a supply cut without its sequence does no
+damage and leaves the panel blank.
+
+panel_sitronix_st7701.rg_arc_restart_off_ms=120 makes it that one wait, and =0
+none at all. It counts for the RG Arc's panel, and only while the system
+restarts: a power off and sleep keep both waits. It is off (-1) by default
+until restarts with it have been filmed. The file in
+/sys/module/panel_sitronix_st7701/parameters can be written while the system
+runs, and the next restart follows it.
+
+---
+diff --git a/drivers/gpu/drm/panel/panel-sitronix-st7701.c b/drivers/gpu/drm/panel/panel-sitronix-st7701.c
+--- a/drivers/gpu/drm/panel/panel-sitronix-st7701.c
++++ b/drivers/gpu/drm/panel/panel-sitronix-st7701.c
+@@ -10,10 +10,11 @@
+ #include <drm/drm_of.h>
+ #include <drm/drm_panel.h>
+ 
+ #include <linux/bitfield.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/kernel.h>
+ #include <linux/delay.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/regulator/consumer.h>
+ #include <linux/spi/spi.h>
+@@ -106,11 +107,11 @@ struct st7701;
+ struct st7701_panel_desc {
+ 	const struct drm_display_mode *mode;
+ 	unsigned int lanes;
+ 	enum mipi_dsi_pixel_format format;
+ 	unsigned int panel_sleep_delay;
+-	bool can_wake_fast;	/* rg_arc_short_waits is for this panel */
++	bool can_wake_fast;	/* the rg_arc_ parameters are for this panel */
+ 
+ 	/* TFT matrix driver configuration, panel specific. */
+ 	const u8	pv_gamma[16];	/* Positive voltage gamma control */
+ 	const u8	nv_gamma[16];	/* Negative voltage gamma control */
+ 	const u8	nlinv;		/* Inversion selection */
+@@ -159,10 +160,20 @@ MODULE_PARM_DESC(rg_arc_short_waits, "RG
+ 
+ static unsigned int rg_arc_short_ms[] = { 20, 10, 120 };
+ module_param_array(rg_arc_short_ms, uint, NULL, 0644);
+ MODULE_PARM_DESC(rg_arc_short_ms, "RG Arc: the shorter waits after power, reset and sleep out, in ms (default: 20,10,120)");
+ 
++/*
++ * The RG Arc's panel, switched off for a restart. Its data sheet (ST7701S V1.4,
++ * chapter 9) wants 120 ms from sleep in to the reset line and none from there to
++ * the supply's end. 0 cuts the supply at once, which it calls an uncontrolled
++ * power off: no damage, and the panel goes blank.
++ */
++static int rg_arc_restart_off_ms = -1;
++module_param(rg_arc_restart_off_ms, int, 0644);
++MODULE_PARM_DESC(rg_arc_restart_off_ms, "RG Arc: the only wait of the panel's switch-off at a restart, in ms (default: -1, both long waits)");
++
+ static inline struct st7701 *panel_to_st7701(struct drm_panel *panel)
+ {
+ 	return container_of(panel, struct st7701, panel);
+ }
+ 
+@@ -639,17 +650,44 @@ static int st7701_disable(struct drm_pan
+ 	ST7701_WRITE(st7701, MIPI_DCS_SET_DISPLAY_OFF, 0x00);
+ 
+ 	return 0;
+ }
+ 
++/*
++ * The waits after sleep in and after reset. Only a restart is ever shorter: the
++ * panel is then off until the next kernel wakes it. Power off and sleep keep
++ * the long waits.
++ */
++static void st7701_off_waits(struct st7701 *st7701, unsigned int *sleep_ms,
++			     unsigned int *reset_ms)
++{
++	int ms = READ_ONCE(rg_arc_restart_off_ms);
++
++	*sleep_ms = st7701->sleep_delay;
++	*reset_ms = st7701->sleep_delay;
++
++	if (ms < 0 || !st7701->desc->can_wake_fast ||
++	    system_state != SYSTEM_RESTART)
++		return;
++
++	/* Never longer than without the parameter */
++	*sleep_ms = min_t(unsigned int, ms, st7701->sleep_delay);
++	*reset_ms = 0;
++	dev_info(st7701->panel.dev, "off for a restart after %u ms\n", *sleep_ms);
++}
++
+ static int st7701_unprepare(struct drm_panel *panel)
+ {
+ 	struct st7701 *st7701 = panel_to_st7701(panel);
++	unsigned int sleep_ms, reset_ms;
++
++	st7701_off_waits(st7701, &sleep_ms, &reset_ms);
+ 
+ 	ST7701_WRITE(st7701, MIPI_DCS_ENTER_SLEEP_MODE, 0x00);
+ 
+-	msleep(st7701->sleep_delay);
++	if (sleep_ms)
++		msleep(sleep_ms);
+ 
+ 	gpiod_set_value(st7701->reset, 0);
+ 
+ 	/**
+ 	 * During the Resetting period, the display will be blanked
+@@ -658,11 +696,12 @@ static int st7701_unprepare(struct drm_p
+ 	 * display remains the blank state in Sleep In –mode.) and
+ 	 * then return to Default condition for Hardware Reset.
+ 	 *
+ 	 * So we need wait sleep_delay time to make sure reset completed.
+ 	 */
+-	msleep(st7701->sleep_delay);
++	if (reset_ms)
++		msleep(reset_ms);
+ 
+ 	regulator_bulk_disable(ARRAY_SIZE(st7701->supplies), st7701->supplies);
+ 
+ 	return 0;
+ }
