@@ -14,8 +14,9 @@
  * limitations under the License.
  */
 
-// The start-up lock of the home's pages in memory (threadLoop's mlockall), done later on a thread of
-// its own where the platform asks for that. mlockall reads in every file Nano has mapped before it
+// The start-up lock of the home's pages in memory (threadLoop), done on a thread of its own. Since
+// CU-MENU-MEMORY-1 it is the program's alone (NanoMenuMemory.h lockProgram); the default here is the full
+// one of before, persist.gammaos.nano.lock_all. mlockall reads in every file Nano has mapped before it
 // returns: 1.4 s on the RG ARC-D (its first starts, 2026-12-26), all of it on the render thread
 // between the splash and the menu. Locking is per process, so any thread can do it, and the other
 // threads go on meanwhile: the kernel lets go of the process's memory map while it reads.

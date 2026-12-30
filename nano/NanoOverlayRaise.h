@@ -220,6 +220,11 @@ class Ahead {
     // A park: whether the set stays (freeMb -1: not known, so no).
     static bool keep(long freeMb) { return freeMb >= kKeepMb; }
 
+    // Whether all of the menu stays at a park, or only its small set. roomy: a device with 3 GB or more.
+    // launching: the app has no picture yet, and this overlay was the home before it (Android): RAM that is free
+    // now is what the app is about to take, and the home's pictures are the overlay's too (CU-MENU-MEMORY-6).
+    static bool keepAll(bool roomy, long freeMb, bool launching) { return roomy || (!launching && keep(freeMb)); }
+
     // The overlay parked (again): the app settles anew, and a set given back may be built again.
     void parked() { *this = Ahead(pace_); }
 

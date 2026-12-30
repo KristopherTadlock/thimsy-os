@@ -38,6 +38,15 @@ class Use {
 public:
     static constexpr size_t kMaxBytes = 128u << 20;
 
+    // The limit for this device (CU-MENU-MEMORY-5): by its RAM, but never under 16 full screens.
+    static size_t limitFor(long memTotalKb, int w, int h) {
+        const size_t byRam = memTotalKb <= 0 || memTotalKb > 2560 * 1024 ? kMaxBytes
+                             : memTotalKb > 1536 * 1024 ? (size_t)64 << 20 : (size_t)40 << 20;
+        const size_t screens = (size_t)std::max(w, 0) * (size_t)std::max(h, 0) * 4 * 16;
+        return std::min(kMaxBytes, std::max(byRam, screens));
+    }
+    void limit(size_t bytes) { mLimit = bytes; }
+
     // A texture was made for key, or made again at another size; or all of an animation's.
     void made(const std::string& key, size_t bytes, bool animation = false) {
         Entry& e = mEntries[key];
@@ -73,7 +82,7 @@ public:
         std::vector<std::string> out;
         if (!mGrown) return out;
         mGrown = false;
-        if (mBytes <= kMaxBytes) return out;
+        if (mBytes <= mLimit) return out;
         std::vector<std::pair<uint64_t, std::string>> old, oldAnimations;
         for (const auto& e : mEntries)
             if (e.second.frame + 1 < mFrame)
@@ -88,8 +97,8 @@ public:
                 out.push_back(std::move(o.second));
             }
         };
-        drop(old, kMaxBytes / 4 * 3);
-        drop(oldAnimations, kMaxBytes);
+        drop(old, mLimit / 4 * 3);
+        drop(oldAnimations, mLimit);
         return out;
     }
 
@@ -104,6 +113,7 @@ private:
     };
     std::unordered_map<std::string, Entry> mEntries;
     size_t mBytes = 0;
+    size_t mLimit = kMaxBytes;
     uint64_t mFrame = 1;
     bool mGrown = false;
 };

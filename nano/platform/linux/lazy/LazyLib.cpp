@@ -21,9 +21,12 @@
 #include "LazyLib.h"
 
 #include <dlfcn.h>
+#include <fcntl.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <mutex>
+#include <string>
 
 #include <log/log.h>
 
@@ -131,6 +134,22 @@ int loadAll() {
         ALOGI("%d libraries left out of the start are loaded in %ld ms, %d missing", loaded,
               (long)((t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000), missing);
     return missing;
+}
+
+int readAheadAll(const char* dir) {
+    int found = 0;
+    for (Entry& e : gLibs) {
+        if (e.soname == nullptr) break;
+        const int fd = ::open((std::string(dir) + "/" + e.soname).c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;
+        found++;
+        // In pieces: the kernel cuts one call to its read-ahead size.
+        constexpr off_t kPiece = 128 * 1024;
+        const off_t size = lseek(fd, 0, SEEK_END);
+        for (off_t at = 0; at < size; at += kPiece) posix_fadvise(fd, at, kPiece, POSIX_FADV_WILLNEED);
+        close(fd);
+    }
+    return found;
 }
 
 }  // namespace lazy

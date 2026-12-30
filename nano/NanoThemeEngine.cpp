@@ -1687,6 +1687,9 @@ static const std::string kAnimUse = "\x1f" "frames";
 
 // The pictures not drawn for the longest go once all take more than the limit (NanoEsdeArt.h).
 void NanoMenu::esdeArtTrim() {
+    static const long kMemKb = menumemory::kbOf(menumemory::readAll("/proc/meminfo"), "MemTotal");
+    static const int kSetMb = property_get_int32("persist.gammaos.nano.art_mb", 0);
+    mEsdeArtUse.limit(kSetMb > 0 ? (size_t)kSetMb << 20 : esdeart::Use::limitFor(kMemKb, mWidth, mHeight));
     for (const std::string& key : mEsdeArtUse.over()) {
         const size_t n = kAnimUse.size();
         if (key.size() > n && key.compare(key.size() - n, n, kAnimUse) == 0) {

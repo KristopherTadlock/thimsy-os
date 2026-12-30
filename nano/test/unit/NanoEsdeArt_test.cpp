@@ -198,3 +198,26 @@ TEST(EsdeArtFit, TheSmallestLargeEnoughStandsInElseTheLargest) {
     EXPECT_EQ(100, pick({200, 100}, 100));
     EXPECT_EQ(0, pick({}, 100));
 }
+
+// CU-MENU-MEMORY-5.
+TEST(EsdeArt, TheLimitFollowsTheRamAndTheScreen) {
+    constexpr size_t MB = 1u << 20;
+    EXPECT_EQ(Use::limitFor(980 * 1024, 640, 480), 40 * MB);           // 1 GB
+    EXPECT_EQ(Use::limitFor(1970 * 1024, 640, 480), 64 * MB);          // 2 GB
+    EXPECT_EQ(Use::limitFor(2900 * 1024, 640, 480), 128 * MB);         // 3 GB
+    EXPECT_EQ(Use::limitFor(-1, 640, 480), 128 * MB);                  // not known
+    EXPECT_EQ(Use::limitFor(980 * 1024, 1280, 720), (size_t)1280 * 720 * 64);   // 16 screens
+    EXPECT_EQ(Use::limitFor(980 * 1024, 1920, 1080), 128 * MB);        // a monitor: never over the old limit
+}
+
+TEST(EsdeArt, ALowerLimitHoldsAndNeverTakesWhatIsShown) {
+    Use use;
+    use.limit(10 << 20);
+    for (int i = 0; i < 6; i++) { use.frame(); use.made("old" + std::to_string(i), 2 << 20); }
+    use.frame();
+    use.frame();
+    for (int i = 0; i < 6; i++) use.made("now" + std::to_string(i), 2 << 20);
+    use.over();
+    EXPECT_EQ(use.size(), 6u);                 // all of this frame's, over the limit
+    EXPECT_EQ(use.bytes(), (size_t)12 << 20);
+}

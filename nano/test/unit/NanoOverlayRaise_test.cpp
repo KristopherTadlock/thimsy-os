@@ -113,6 +113,15 @@ TEST(OverlayAhead, AKeptMenuIsGivenBackToo) {
     EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
 }
 
+// CU-MENU-MEMORY-6: what is free as an app starts is what the app is about to take.
+TEST(OverlayAhead, AStartingAppGetsTheRamThatAMenuClosedOverARunningOneKeeps) {
+    EXPECT_FALSE(Ahead::keepAll(false, 600, /*launching=*/true));
+    EXPECT_TRUE(Ahead::keepAll(false, 600, false));
+    EXPECT_FALSE(Ahead::keepAll(false, 150, false));
+    EXPECT_FALSE(Ahead::keepAll(false, -1, false));
+    EXPECT_TRUE(Ahead::keepAll(true, 100, true));      // 3 GB or more
+}
+
 // The small set (CU-QUICK-RAISE-4): less RAM to start, finished once begun, and never the one a Drop is meant for.
 TEST(OverlayAhead, TheSmallSetNeedsLessRamThanTheRest) {
     Ahead a;

@@ -101,6 +101,17 @@ inline Slot pack(int curX, int curY, int rowH, int bw, int bh, int atlasW, int a
     return s;
 }
 
+// The atlas starts at a quarter of its full height and is doubled when it is full (CU-MENU-MEMORY-4): one
+// screen's letters need far less than the whole. The full height is always a power of two.
+inline int startH(int maxH) { return maxH / 4; }
+inline int grownH(int atlasH, int maxH) { return atlasH * 2 < maxH ? atlasH * 2 : maxH; }
+
+// Less than an eighth of it is left below the current row.
+inline bool nearlyFull(int curY, int rowH, int atlasH) { return curY + rowH > atlasH - atlasH / 8; }
+
+// A v coordinate in an atlas made taller, its letters left where they are. Exact: the ratio is a power of two.
+inline float grownV(float v, int fromH, int toH) { return v * ((float)fromH / (float)toH); }
+
 // The UV rectangle of the bitmap (not the ring): its texel edges over the atlas size.
 struct Uv { float u0, v0, u1, v1; };
 

@@ -31,6 +31,7 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <malloc.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -67,7 +68,10 @@ inline bool has(const std::string& s, const char* what) { return s.find(what) !=
 //   Heap    malloc's memory
 // Everything else stays as it is: GPU and shared buffers, stacks, libraries' data (relocated, written once), and
 // the code of FFmpeg, curl, ICU and the like, which no menu draws with.
-inline Kind kindOf(const std::string& perms, unsigned long inode, const std::string& name, bool afterGuard) {
+//
+// constants: with their constants and relocated tables too (the home's lock, lockProgram).
+inline Kind kindOf(const std::string& perms, unsigned long inode, const std::string& name, bool afterGuard,
+                   bool constants = false) {
     if (perms.size() < 4 || perms[0] != 'r' || perms[3] != 'p') return Kind::Other;   // shared: a buffer
     const std::string base = name.substr(name.rfind('/') + 1);
     if (inode != 0) {
@@ -75,8 +79,8 @@ inline Kind kindOf(const std::string& perms, unsigned long inode, const std::str
         for (const char* ext : {".ttf", ".otf", ".ttc"})
             if (base.size() > 4 && base.compare(base.size() - 4, 4, ext) == 0)
                 return perms[1] == 'w' ? Kind::Other : Kind::Font;
-        if (perms[2] != 'x') return Kind::Other;
-        if (base == "nano" || base == "gammaos-nano" || base == "nano-headless") return Kind::Code;
+        if (perms[2] != 'x' && !(constants && perms[1] != 'w')) return Kind::Other;
+        if (base == "nano" || base == "thimsy-nano" || base == "gammaos-nano" || base == "nano-headless") return Kind::Code;
         for (const char* lib : {"libgallium", "_dri.so", "libmali", "libGLES", "libEGL", "libglapi", "libgbm"})
             if (has(base, lib)) return Kind::Driver;
         return Kind::Other;
@@ -87,7 +91,7 @@ inline Kind kindOf(const std::string& perms, unsigned long inode, const std::str
 }
 
 // The menu's ranges in the text of /proc/self/maps, neighbours of a kind joined.
-inline std::vector<Range> choose(const std::string& maps) {
+inline std::vector<Range> choose(const std::string& maps, bool constants = false) {
     std::vector<Range> out;
     uintptr_t guardEnd = 0;
     for (size_t at = 0; at < maps.size();) {
@@ -99,7 +103,7 @@ inline std::vector<Range> choose(const std::string& maps) {
         int name = 0;
         if (sscanf(line.c_str(), "%lx-%lx %7s %*x %*s %lu %n", &from, &to, perms, &inode, &name) < 4) continue;
         const Kind kind = kindOf(perms, inode, name > 0 && (size_t)name < line.size() ? line.substr((size_t)name) : "",
-                                 guardEnd == from);
+                                 guardEnd == from, constants);
         if (!strncmp(perms, "---", 3)) guardEnd = to;
         if (kind == Kind::Other) continue;
         if (!out.empty() && out.back().kind == kind && out.back().to == from) out.back().to = to;
@@ -166,8 +170,64 @@ struct Calls {   // the tests replace these. They return 0 or errno
         constexpr int kPageOut = 21;       // MADV_PAGEOUT
         return madvise((void*)at, n, kPageOut) == 0 ? 0 : errno;
     };
+    std::function<int(uintptr_t, size_t)> ahead = [](uintptr_t at, size_t n) {
+        return madvise((void*)at, n, MADV_WILLNEED) == 0 ? 0 : errno;
+    };
     std::function<void(int)> rest = [](int ms) { usleep((useconds_t)ms * 1000); };
 };
+
+// ---- the start (CU-MENU-MEMORY-1) ----
+
+// Has the files behind the ranges read into the page cache, where the kernel may drop them again: nothing is
+// mapped or pinned. A first use then waits for no card. In pieces, as the kernel cuts one call to its
+// read-ahead size.
+inline void readAhead(const Calls& k, const std::vector<Range>& ranges) {
+    constexpr size_t kPiece = 128 * 1024;
+    for (const Range& r : ranges) {
+        if (r.kind == Kind::Heap) continue;
+        for (uintptr_t at = r.from; at < r.to; at += kPiece) k.ahead(at, r.to - at < kPiece ? r.to - at : kPiece);
+    }
+}
+
+// The home's lock: its program, the GL driver and mapped fonts, each page from its first use on (mlock2), so
+// that a frame never waits for one to come back from the card. Not the heap or the stacks: mlockall filled
+// them to their full size (8 MB for each thread under glibc), and a locked heap gives nothing back. 0, or
+// errno with nothing locked.
+inline int lockProgram(const Calls& k = Calls()) {
+    std::vector<Range> ranges = choose(k.maps(), /*constants=*/true);
+    int why = ENOMEM;
+    bool any = false;
+    for (const Range& r : ranges) {
+        if (r.kind == Kind::Heap) continue;
+        const int err = k.lock(r.from, r.bytes());
+        if (err == 0) any = true;
+        else why = err;               // ENOMEM: a part of it is gone, or the limit is reached; the others may fit
+    }
+    readAhead(k, ranges);
+    return any ? 0 : why;
+}
+
+// Freed heap back to the kernel (glibc: compat's bionic.h makes it malloc_trim). Not while the heap is
+// locked: nothing can go then.
+inline void giveBackFreed() { mallopt(M_PURGE_ALL, 0); }
+
+// What a /proc/self/fdinfo text of a GPU's file says is in RAM, in KB, and whose it is (the same client may
+// have several files open); -1 for another file or a driver that does not tell.
+inline long gpuResidentKb(const std::string& fdinfo, unsigned long* client) {
+    long kb = -1;
+    *client = 0;
+    for (size_t at = 0; at < fdinfo.size();) {
+        const size_t eol = fdinfo.find('\n', at);
+        const std::string line = fdinfo.substr(at, eol == std::string::npos ? eol : eol - at);
+        at = eol == std::string::npos ? fdinfo.size() : eol + 1;
+        unsigned long n = 0;
+        char unit[8] = {};
+        if (sscanf(line.c_str(), "drm-client-id: %lu", &n) == 1) *client = n;
+        else if (sscanf(line.c_str(), "drm-resident-%*[^:]: %lu %7s", &n, unit) >= 1)
+            kb = (kb < 0 ? 0 : kb) + (long)(!strcmp(unit, "MiB") ? n * 1024 : !strcmp(unit, "KiB") ? n : n / 1024);
+    }
+    return kb;
+}
 
 // ---- Keeper ----
 

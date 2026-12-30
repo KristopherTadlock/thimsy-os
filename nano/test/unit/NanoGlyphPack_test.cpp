@@ -157,3 +157,44 @@ TEST(GlyphPack, ShadowOffsetsAreWholePixelsOfAtLeastOne) {
     EXPECT_EQ(wholeOffset(2.9f), 3.0f);
     EXPECT_EQ(wholeOffset(0.0f), 1.0f);
 }
+
+// CU-MENU-MEMORY-4: 512 rows, then 1024, then 2048 and no more.
+TEST(GlyphPack, TheAtlasDoublesUpToItsFullHeight) {
+    EXPECT_EQ(startH(2048), 512);
+    EXPECT_EQ(grownH(512, 2048), 1024);
+    EXPECT_EQ(grownH(1024, 2048), 2048);
+    EXPECT_EQ(grownH(2048, 2048), 2048);
+}
+
+// A letter keeps its texels: its coordinates in the taller atlas are the ones it would be given there.
+TEST(GlyphPack, AGrownAtlasShowsTheSameLetters) {
+    for (const int y : {0, 1, 63, 130, 477}) {
+        const Slot s = pack(700, y, 34, 21, 31, 2048, 512);
+        ASSERT_TRUE(s.fits);
+        const Uv low = uv(s, 21, 31, 2048, 512), mid = uv(s, 21, 31, 2048, 1024), full = uv(s, 21, 31, 2048, 2048);
+        EXPECT_EQ(grownV(low.v0, 512, 1024), mid.v0);
+        EXPECT_EQ(grownV(low.v1, 512, 1024), mid.v1);
+        EXPECT_EQ(grownV(mid.v1, 1024, 2048), full.v1);
+        EXPECT_EQ(low.u0, full.u0);
+        EXPECT_EQ(low.u1, full.u1);
+    }
+}
+
+// The one that did not fit goes on where the row was, over none of the others.
+TEST(GlyphPack, TheLettersAfterGrowingGoBelowTheOthers) {
+    Atlas a(256, 64);
+    Slot s;
+    int id = 1;
+    while (a.add(id, 20, 28, &s)) id++;
+    a.h = 128;
+    a.owner.resize((size_t)256 * 128, 0);
+    const int before = id;
+    while (a.add(id, 20, 28, &s)) id++;
+    EXPECT_GT(id, before);
+}
+
+TEST(GlyphPack, GrownBeforeAPictureOnlyWhenNearlyFull) {
+    EXPECT_FALSE(nearlyFull(0, 0, 512));
+    EXPECT_FALSE(nearlyFull(410, 38, 512));   // 448: an eighth is left
+    EXPECT_TRUE(nearlyFull(411, 38, 512));
+}

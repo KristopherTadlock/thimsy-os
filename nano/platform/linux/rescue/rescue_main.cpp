@@ -31,6 +31,7 @@
 
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -45,6 +46,7 @@
 #include "NanoRescueAsyncSurface.h"
 #include "NanoRescueInput.h"
 #include "NanoRescueText.h"
+#include "SmallPages.h"
 #include "rescue/RescueLinux.h"
 #include "rescue/RescueSocket.h"
 
@@ -61,6 +63,13 @@ const android::nanorescuetext::FontDirs kFontDirs = {"/system/etc/nano_xmb/fonts
 }  // namespace
 
 int main() {
+    // mlockall below fills every thread's stack, 8 MB each by default, beside every game: 1 MB, as Android's
+    // threads have, where the same drawing thread runs (CU-MENU-MEMORY-2). Refused: the default stays.
+    pthread_attr_t stack;
+    pthread_attr_init(&stack);
+    if (pthread_attr_setstacksize(&stack, 1024 * 1024) != 0 || pthread_setattr_default_np(&stack) != 0)
+        ALOGW("the threads keep the system's stack size");
+    pthread_attr_destroy(&stack);
     using namespace nanolinux::rescue;
     namespace nrc = android::nanorescuecore;
     signal(SIGPIPE, SIG_IGN);
