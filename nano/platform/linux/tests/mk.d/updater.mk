@@ -6,3 +6,4 @@
 # manifest.json, the stage's keys and the reasons.
 PLAT_TESTS += updater_test
 PLAT_SRCS_updater_test := Updater.cpp
+PLAT_NANO_SRCS_updater_test := NanoI18n.cpp NanoJson.cpp

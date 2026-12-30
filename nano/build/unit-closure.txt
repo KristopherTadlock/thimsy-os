@@ -29,6 +29,7 @@ NanoDiscs_test	NanoJson.cpp NanoDiscs.cpp	zlib.h
 NanoDisplayColour_test	-	-
 NanoDisplayTarget_test	NanoDisplayTarget.cpp	-
 NanoEmuSync_test	NanoEmuSync.cpp	-
+NanoEsdePage_test	-	-
 NanoEsdePlatforms_test	-	-
 NanoEsdeSystemArt_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb zlib.h
 NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@ps3xmb
@@ -120,6 +121,7 @@ NanoArchiveMem_test	-	-
 NanoAtomicFile_test	-	-
 NanoAudioCore_test	-	-
 NanoAutoState_test	-	-
+NanoBackToGames_test	-	-
 NanoBaseparam_test	-	zlib.h
 NanoLowMem_test	-	-
 NanoSearchEngines_test	-	-
@@ -139,6 +141,7 @@ NanoEsdeMenuInk_test	-	-
 esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
 NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoFileExplorerRules_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
+NanoScanRules_test	NanoBiosCatalog.cpp NanoAppFiles.cpp NanoBiosUtil.cpp	openssl/evp.h openssl/sha.h zlib.h
 NanoFirstPad_test	-	-
 NanoFolderLister_test	-	-
 NanoBootArt_test	bootscreen/NanoBootArt.cpp test/unit/nano_test_svgimpl.cpp	ft2build.h

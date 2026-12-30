@@ -40,6 +40,11 @@
       }
     ]
   },
+  "auto-lastplayed": {
+    "licence": "CC BY-NC 4.0",
+    "photos": [],
+    "drawn": "drawings/auto-lastplayed.html"
+  },
   "cannonball": {
     "licence": "CC BY-SA 3.0",
     "photos": [

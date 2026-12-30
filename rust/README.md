@@ -10,7 +10,8 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | `crates/thimsy-ffi` | `thimsy-base` for the programs in C++, as one static library, `libthimsy_ffi.a`. `libthimsy/`'s headers are its interface: their C++ is a thin layer over `libthimsy/src/ffi.h` |
 | `crates/nano-ffi-linux` | Nano's library on Linux, where Nano uses libthimsy too: `nano-ffi` and `thimsy-ffi` as one `libnano_ffi.a` |
 | `crates/thimsy-tools` | `thimsy-prop`, `thimsy-readfile` and `thimsy-readahead` |
-| `crates/thimsy-update` | System Update from a file on storage media (`linux/docs/update.md`) |
+| `crates/thimsy-update` | System Update from a file on storage media (`linux/docs/update.md`), a library and its program |
+| `crates/thimsy-start` | `/init` of the small system that writes an update between two starts; static |
 | `crates/thimsy-sharefs` | WebDAV and FTP network shares as a file system, over libcurl and libfuse3 (`linux/src/thimsy-sharefs/README.md`) |
 | `crates/thimsy-btagent` | the Bluetooth pairing agent and the media player of a remote's buttons, over libdbus (`linux/src/thimsy-btagent/README.md`) |
 | `crates/thimsy-charge` | the charge screen of a device that is off (`linux/src/thimsy-charge/README.md`) |

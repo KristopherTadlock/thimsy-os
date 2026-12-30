@@ -35,7 +35,7 @@ Release and dev images carry the light profile's emulator for every system Andro
 - Filling the pins and hashes themselves: that is the G10 first-build window for every package (OA-36). This PR adds packages to that list and must not make it worse.
 - Saturn on RK3566: #119 (YabaSanshiro 2 standalone).
 - PPSSPP 2.0 and `ppsspp.ini` seeding: #111 bumps `ppsspp.mk` to commit 30ac244e and #113 adds the seeding (both SYNC54); this PR only turns PPSSPP on.
-- ScummVM's pack-in entry in `scummvm.ini` (FEATURE-GAPS E-25, needs E-24): follow-up once ScummVM is in the image.
+- ScummVM's pack-in entry in `scummvm.ini` (FEATURE-GAPS E-25, needs E-24): *done 2026-12-29, CU-SCUMMVM-SKY-1.*
 - The full systems list (plan item 2), which depends on this PR.
 - Button Map readers for the standalones (plan item 11).
 - SeedlessDS on Linux and the switch of the DS default to it (plan item 17).

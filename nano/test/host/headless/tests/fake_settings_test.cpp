@@ -189,6 +189,7 @@ TEST(FakeCapabilities, FirmwaresUnlessAnswered) {
     EXPECT_TRUE(all->has(Cap::GlobalShaders));   // W26-shaders: the firmware's answers
     EXPECT_FALSE(all->has(Cap::ShaderStatusEveryCustomType));
     EXPECT_FALSE(all->has(Cap::SwapAutomatic));
+    EXPECT_FALSE(all->has(Cap::DebugPassword));
     EXPECT_TRUE(all->has(Cap::CustomShaders));
     EXPECT_FALSE(all->has(Cap::Count));
     CapAnswers answers = {{Cap::FactoryReset, false}, {Cap::Mtp, false}, {Cap::Mtp, true}};
@@ -266,6 +267,10 @@ TEST(RowCapsFrom, FirmwareShowsEveryRow) {
     EXPECT_TRUE(r.slideSwitch);
     EXPECT_TRUE(r.mouseMode);
     EXPECT_TRUE(r.wifi);
+    EXPECT_FALSE(r.debugPassword);   // the one row Android does not have
+    EXPECT_FALSE(android::menurows::featureRowShown("Debugging Password", r));
+    std::unique_ptr<nanoplat::Capabilities> withIt = createFakeCapabilities({{Cap::DebugPassword, true}});
+    EXPECT_TRUE(android::menurows::rowCapsFrom<Cap>(*withIt).debugPassword);
 }
 
 // --- The firmware's moved code ------------------------------------------------------------------
@@ -277,7 +282,9 @@ TEST(FirmwareCapabilities, AndroidHasThemAll) {
         // W26-shaders: not a feature but how Android's shaders behave; only the GL chain publishes
         // sys.gammaos.shader.status, so the firmware answers false. SwapAutomatic is how the size of the
         // swap file comes about (CU-MEMORY-12): on Android it is the one chosen in Swap Size.
-        EXPECT_EQ(caps->has(cap), cap != Cap::ShaderStatusEveryCustomType && cap != Cap::SwapAutomatic) << i;
+        // DebugPassword is Linux's own (CU-DEBUG-PASSWORD-1): adbd has no password.
+        EXPECT_EQ(caps->has(cap), cap != Cap::ShaderStatusEveryCustomType && cap != Cap::SwapAutomatic &&
+                                          cap != Cap::DebugPassword) << i;
     }
 }
 

@@ -310,14 +310,18 @@ class GoldenTest(unittest.TestCase):
             shutil.rmtree(d)
 
 
+# A start system: an EROFS by its superblock's magic, longer than the seven sectors before 4 KiB.
+START = bytes(1024) + struct.pack("<I", 0xE0F5E1E2) + b"start system" * 500
+
+
 class HeaderTest(unittest.TestCase):
     def test_layout(self):
         h = fit.make_header(1000, b"THIMSFIT")
         self.assertEqual(len(h), 512)
         self.assertEqual(h[:8], b"THIMSFIT")
         self.assertEqual(struct.unpack_from("<I", h, 8)[0], 2)  # 1000 bytes -> 2 sectors
-        self.assertEqual(h[12:], bytes(500))
-        self.assertEqual(fit.parse_header(h), (b"THIMSFIT", 2))
+        self.assertEqual(h[12:], struct.pack("<I", 1) + bytes(496))
+        self.assertEqual(fit.parse_header(h), (b"THIMSFIT", 2, 1, 0))
         self.assertEqual(struct.unpack_from("<I", fit.make_header(512, b"THIMSFIT"), 8)[0], 1)
 
     def test_flipbase_magic_words(self):
@@ -334,6 +338,27 @@ class HeaderTest(unittest.TestCase):
         blob = fit.wrap(b"x" * 700, b"THIMSFIT")
         self.assertEqual(len(blob), 512 + 1024)
         self.assertEqual(blob[512:1212], b"x" * 700)
+
+    def test_the_start_system_lies_under_the_header(self):
+        blob = fit.wrap(b"x" * 700, b"THIMSFIT", START)
+        self.assertEqual(fit.parse_header(blob), (b"THIMSFIT", 2, 8192, len(START)))
+        self.assertEqual(blob[512:len(START)], START[512:])      # its superblock at 1024 and all behind it
+        self.assertEqual(blob[len(START):4 * MIB], bytes(4 * MIB - len(START)))
+        self.assertEqual(blob[4 * MIB:4 * MIB + 700], b"x" * 700)
+        self.assertEqual(len(blob), 4 * MIB + 1024)
+
+    def test_a_header_that_cannot_be(self):
+        good = fit.wrap(b"x" * 700, b"THIMSFIT", START)[:512]
+        for at, value in ((12, 0), (12, 7), (16, 4 * MIB + 1), (20, 1), (508, 1)):
+            with self.subTest(at=at, value=value), self.assertRaises(fit.FitError):
+                fit.parse_header(good[:at] + struct.pack("<I", value) + good[at + 4:])
+
+    def test_what_is_no_start_system(self):
+        self.assertEqual(fit.start_problems(START), [])
+        for bad in (b"", bytes(5000), START[:1024] + b"x" + START[1025:], b"x" + START[1:],
+                    START.ljust(4 * MIB + 1, b"\0")):
+            with self.subTest(len(bad)):
+                self.assertEqual(len(fit.start_problems(bad)), 1)
 
 
 class ReadBackTest(FakeZstd):
@@ -425,10 +450,11 @@ class ReadBackTest(FakeZstd):
         try:
             img = os.path.join(d, "boot.img")
             with open(img, "wb") as f:
-                f.write(fit.wrap(fake_fit(), b"THIMSFIT"))
+                f.write(fit.wrap(fake_fit(), b"THIMSFIT", START))
             rc, out, _ = run(["check", "--family", "rk3566", "--json", img])
             self.assertEqual(rc, 0, out)
             data = json.loads(out)
+            self.assertEqual(data["header"]["start"], len(START))
             self.assertEqual(data["header"]["magic"], "THIMSFIT")
             self.assertEqual(data["fdt"]["size"], len(DTB))
 
@@ -583,6 +609,9 @@ class BuildTest(unittest.TestCase):
             f.write(KERNEL)
         with open(self.dtb, "wb") as f:
             f.write(DTB)
+        self.start = os.path.join(self.tmp, "start.erofs")
+        with open(self.start, "wb") as f:
+            f.write(START)
         self.out = os.path.join(self.tmp, "out")
         self.dev = DEVICES[0]
 
@@ -591,7 +620,7 @@ class BuildTest(unittest.TestCase):
 
     def build(self, *extra, kernel=None):
         return run(["build", "--family", "rk3566", "--device-json", self.dev,
-                    "--kernel", kernel or self.kernel, "--dtb-file", self.dtb,
+                    "--kernel", kernel or self.kernel, "--dtb-file", self.dtb, "--start", self.start,
                     "--out-dir", self.out] + list(extra))
 
     def test_its_only_without_mkimage(self):
@@ -632,8 +661,13 @@ class BuildTest(unittest.TestCase):
         res = json.loads(out)
         self.assertEqual(res["fdt"]["size"], len(DTB))
         self.assertEqual(res["kernel"]["image_size"], 30 * MIB)
-        # A DTB cut short by a bad copy: no boot.img.
+        self.assertEqual(res["header"]["start"], len(START))
+        # A start system that is none, or a DTB cut short by a bad copy: no boot.img.
         os.remove(img)
+        rc, out, _ = self.build("--start", self.dtb, kernel=raw)
+        self.assertEqual(rc, 1)
+        self.assertIn("no EROFS", out)
+        self.assertFalse(os.path.exists(img))
         with open(self.dtb, "wb") as f:
             f.write(DTB[:-8])
         rc, out, _ = self.build(kernel=raw)

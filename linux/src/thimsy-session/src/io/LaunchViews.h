@@ -20,6 +20,10 @@
 // folder (core/SwapCover.h) is on it whether it was mounted before the launch or comes during it, and is
 // off it before an eject. A cover the launch did not follow would keep the drive in use for good.
 //
+// The covers over Linux/ and PortMaster's image file (io/DriveCovers.h) are the launch's own instead. The
+// session has none: a rename or a delete of what it covers would fail for everybody in its namespace. It takes
+// them off itself before an eject.
+//
 // A drive that cannot be mapped keeps the mount it has (FAT is open to group library, an ext drive is
 // readable), and the launch goes on. Anything else that fails refuses the launch: it never runs with
 // the config folder in sight, nor as Nano.
@@ -74,6 +78,8 @@ class ViewSys {
     virtual int makeLink(const std::string& target, const std::string& path) = 0;
     // umount2(path, MNT_DETACH), no link followed.
     virtual int detach(const std::string& path) = 0;
+    // io/DriveCovers.h, for the drive mounted at path.
+    virtual int coverDrive(const std::string& path) = 0;
 };
 
 ViewSys& realViewSys();
@@ -136,6 +142,7 @@ class PreparedViews {
     int tmpFd = -1;                 // the user's /tmp
     int busIdFd = -1;               // /tmp/dbus; -1 when the image runs no bus
     std::vector<Tree> drives;
+    std::vector<std::string> covered;   // drives that get the covers of the system's own (io/DriveCovers.h)
 };
 
 struct ViewContext {

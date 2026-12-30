@@ -54,6 +54,7 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoOverlayRaise.h"   // kSummonQuickMenu, for a pop-up that yields to the Quick Menu
 #include "NanoOverlayPause.h"   // which raises hold the game (overlaypause::raiseHolds)
 #include "platform/seams/OverlayLayer.h"   // whether the overlay has its layer (CU-OVERLAY-SEAM, CU-W40-D3-4)
+#include "platform/seams/Programs.h"   // launch_failed for a program on the games drive
 
 namespace android {
 
@@ -840,6 +841,10 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
         char buf[512];
         snprintf(buf, sizeof(buf), trDyn(files), b.arg.c_str());
         return buf;
+    }
+    if (b.key == "launch_failed") {   // a program on the games drive says why (Linux)
+        const std::string program = nanoseam::programs::troubleText(b.arg);
+        if (!program.empty()) return program;
     }
     if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
     // Mouse Mode turned on or off over an app (thimsy-padd, once the menu is closed): "Mouse Mode: On".

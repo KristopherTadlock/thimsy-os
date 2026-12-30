@@ -1,6 +1,6 @@
 # CU-ESDE-PLATFORMS: Recently Played is the last of the ES-DE platforms. Its second game starts as from its own
 # system, with the emulator chosen for that game, and is the first one afterwards. The next home is back in the
-# list on that game; L1 and R1 go to the system before and back, past Applications, which has no game list.
+# list on that game; Left and Right go to the system before and back, past Applications, which has no game list.
 {"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/gb/First Game.gb": "not a real ROM\n", "/storage/1234-ABCD/ROMs/snes/Second Game.sfc": "not a real ROM\n", "/data/system/nano_xmb_recent.list": "#nano-recent v2\n/storage/1234-ABCD/ROMs/gb/First Game.gb\tgambatte_libretro_android.so\t\t\tFirst Game\tGB\tgb\n/storage/1234-ABCD/ROMs/snes/Second Game.sfc\tbsnes_libretro_android.so\t\t\tSecond Game\tSNES\tsnes\n", "/data/system/nano_game_emulators.json": "{\"labelsImported\": true, \"items\": [{\"rom\": \"/storage/1234-ABCD/ROMs/snes/Second Game.sfc\", \"label\": \"bsnes\", \"am\": \"-n com.retroarch.aarch64/com.retroarch.browser.retroactivity.RetroActivityFuture -e ROM {file.path} -e LIBRETRO bsnes\"}]}", "/data/system/packages.list": "org.test.bapp 10101 0 /data/user/0/org.test.bapp default 3003 0 1 1 @null\n", "/data/system/nano_app_labels.txt": "org.test.bapp|Bapp\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so", "bsnes_libretro_android.so", "gambatte_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}, {"system": "gb", "core": "gambatte_libretro_android.so", "package": "", "intent": ""}]}}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}
 {"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
@@ -16,9 +16,9 @@
 {"child_exit": {"status": 0, "after_ms": 500}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}
 {"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
-{"press": "L", "note": "the last system's games"}
+{"press": "DPAD_LEFT", "note": "the last system's games"}
 {"wait_ms": 500}
-{"press": "R", "note": "past Applications: Recently Played, on its first game"}
+{"press": "DPAD_RIGHT", "note": "past Applications: Recently Played, on its first game"}
 {"wait_ms": 500}
 {"press": "A"}
 {"expect_launch": {"kind": "Core", "core": "bsnes", "rom_endswith": "/ROMs/snes/Second Game.sfc"}, "within_ms": 15000}

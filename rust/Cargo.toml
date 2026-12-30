@@ -11,6 +11,7 @@ members = [
     "crates/thimsy-ffi",
     "crates/thimsy-sharefs",
     "crates/thimsy-stage",
+    "crates/thimsy-start",
     "crates/thimsy-tools",
     "crates/thimsy-update",
 ]
@@ -39,3 +40,7 @@ strip = "debuginfo"
 
 [profile.dev]
 panic = "abort"
+
+# Its tests install thousands of updates.
+[profile.test.package.thimsy-update]
+opt-level = 2

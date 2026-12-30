@@ -11,6 +11,7 @@
 #   thimsy-charge, thimsy-stage, thimsy-update         programs with a crate of their own
 #   thimsy-btagent, thimsy-sharefs     others, which link libdbus, and libcurl and libfuse3: only for the computer
 #                      itself, with their -dev files
+#   thimsy-start       another, static: /init of the start system, which has no C library
 # Cargo's own files go to OUT_DIR/target, or to THIMSY_RUST_TARGET_DIR where several share them, so nothing is written
 # in the checkout. An unchanged file keeps its time, so that what links it is not linked again.
 set -euo pipefail
@@ -36,18 +37,23 @@ of() {
     libthimsy_ffi.a:*-linux-gnu) echo thimsy-ffi libthimsy_ffi.a ;;
     thimsy-prop:*-linux-gnu | thimsy-readfile:*-linux-gnu | thimsy-readahead:*-linux-gnu) echo "thimsy-tools $1" ;;
     thimsy-btagent:*-linux-gnu | thimsy-charge:*-linux-gnu | thimsy-sharefs:*-linux-gnu | thimsy-stage:*-linux-gnu | \
-      thimsy-update:*-linux-gnu) echo "$1 $1" ;;
+      thimsy-start:*-linux-gnu | thimsy-update:*-linux-gnu) echo "$1 $1" ;;
     *) echo "rust/build.sh: no $1 for $target" >&2; return 1 ;;
   esac
 }
 packages=()
+static=()
 for file; do
   about="$(of "$file")"
-  packages+=(--package "${about% *}")
+  if [[ "$file" == thimsy-start ]]; then static+=("$file"); else packages+=(--package "${about% *}"); fi
 done
 # --remap-path-prefix: a file is the same wherever the checkout is.
-(cd "$here" && RUSTFLAGS="--remap-path-prefix=$here=/rust" \
-  cargo build --quiet --offline --locked --release "${packages[@]}" --target "$target")
+export RUSTFLAGS="--remap-path-prefix=$here=/rust"
+cd "$here"
+flags=(--quiet --offline --locked --release --target "$target")
+[[ ${#packages[@]} -eq 0 ]] || cargo build "${flags[@]}" "${packages[@]}"
+# As linux/package/thimsy-rust does it.
+[[ ${#static[@]} -eq 0 ]] || cargo rustc "${flags[@]}" --package thimsy-start -- -C target-feature=+crt-static -C relocation-model=static
 for file; do
   about="$(of "$file")"
   built="$CARGO_TARGET_DIR/$target/release/${about#* }"

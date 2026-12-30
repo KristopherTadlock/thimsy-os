@@ -134,6 +134,7 @@ constexpr const char* kKeyScrapeRun = "sys.gammaos.nano.scrape_run";
 // running scrape from one that died and to wait for the last scraper to exit before it starts the
 // next. The session is the scraper's init on Linux, so it keeps the key: "running" from the spawn,
 // "stopped" from the exit (and at start, so a respawned session leaves no stale "running").
+constexpr const char* kKeyNanoCrashes = "sys.thimsy.nano.crashes";   // since the boot, for the Update module
 constexpr const char* kKeyScrapeSvc = "init.svc.gammaos-nano-scrape";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // Nano's "an app is in front" state: Android's framework sets and clears these; on Linux Nano's
@@ -159,6 +160,8 @@ constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
 // SESSION-POWER (DECISIONS.md CU-SESSION-POWER).
 // Set first by every shutdown the session runs (OA-17), before the game is closed.
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
+// Which end it is, for Nano's words: "1" a restart, "0" a power-off. Written before the flag above.
+constexpr const char* kKeyShutdownRestart = "sys.thimsy.shutdown_restart";
 // Nano's own flag, which its shutdown sets before it saves and closes a game: a shutdown under way.
 constexpr const char* kKeyNanoShutdownStarted = "sys.gammaos.shutdown_started";
 // thimsy-padd's function button state (PADD-CHORDS, C-9b): "1" while held.
@@ -183,6 +186,10 @@ constexpr const char* kKeyNanoVolmax = "persist.gammaos.nano.volmax";
 constexpr Ms kPersistRestMs = 1000;
 // The longest the orderly shutdown waits for the game to end: the quit's SIGKILL comes at 3 s.
 constexpr Ms kGameCloseWaitMs = 4000;
+// For rcK (CU-SHUTDOWN): "poweroff" or "reboot", and when it was asked for and when nothing was open any
+// more, in /proc/uptime's seconds. With it rcK ends the device itself, without init's own two waits of
+// 1 s, and says how long each step took. In boot/, root's own folder.
+constexpr const char* kShutdownFile = "/run/thimsy/boot/shutdown";
 // Fake hardware: where the emergency power-off is recorded instead of done.
 constexpr const char* kEmergencyMarker = "/run/thimsy/session/emergency";
 
@@ -503,6 +510,7 @@ class Session : public Services {
     bool shutdownWaiting_ = false;
     Ms shutdownWaitUntil_ = kNever;
     Ms shutdownPollAt_ = kNever;
+    Ms shutdownAskedBoot_ = kNever;     // bootNow() at its first step
     pid_t shutdownToolPid_ = 0;         // BusyBox poweroff or reboot, while it runs
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
     // (STAGE-2, W40-D1), the parked launches' too; with no stage, the game's process group gets
@@ -1533,7 +1541,15 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     UserCreds creds = nanoCredsLogged("Nano");
                     std::string corePattern;
                     if (readFile(P("/proc/sys/kernel/core_pattern"), &corePattern)) {
-                        creds.limits.coreBytes = nanoCoreBytes(corePattern);
+                        const std::string core = nanoCoreFile(s.argv[0]);
+                        dropOtherCores(P(kNanoCoreDir), core.substr(core.rfind('/') + 1));
+                        struct statvfs disk;
+                        struct stat old;
+                        long long room = 0;
+                        if (statvfs(P(kStorageDir).c_str(), &disk) == 0)
+                            room = static_cast<long long>(disk.f_bavail) * static_cast<long long>(disk.f_frsize);
+                        if (stat(P(core).c_str(), &old) == 0) room += old.st_blocks * 512LL;
+                        creds.limits.coreBytes = nanoCoreBytes(corePattern, room);
                     }
                     s.preExec = [plan, dirs, asNano, creds](std::string* err) {
                         return applyJail(plan, dirs, err) && (!asNano || dropToUser(creds, err));
@@ -1791,6 +1807,7 @@ void Session::mountDone(const VolAction& a, bool ok, std::string err, Ownership 
         unlink(link.c_str());
         if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
         log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
+        modules_.coverDrive(a.mountPoint, true);   // the programs that run have got the drive without covers
     } else {
         if (err.empty()) err = "cannot make " + a.mountPoint;
         log("mounting " + a.dev + " failed: " + err);
@@ -1878,8 +1895,10 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             case VolActKind::TakeOwnership: {
                 std::string err;
                 bool stillMounted = true;
+                modules_.coverDrive(a.mountPoint, false);
                 bool ok = mounter_->takeOwnership(P("/dev/" + a.dev), P(a.mountPoint), a.fs, a.options, &stillMounted,
                                                   &err);
+                if (stillMounted) modules_.coverDrive(a.mountPoint, true);
                 if (!stillMounted) unlink(P(std::string(kMediaRwDir) + "/" + a.id).c_str());
                 // A superblock gone read-only (ext4 errors) refuses the writable mount: an error to
                 // report, not a decision to ask for again.
@@ -1895,7 +1914,10 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             }
             case VolActKind::Unmount: {
                 std::string err;
+                // A cover on the drive keeps it in the programs' namespaces, whatever this unmount says.
+                modules_.coverDrive(a.mountPoint, false);
                 bool ok = mounter_->unmount(P(a.mountPoint), a.lazy, &err);
+                if (!ok) modules_.coverDrive(a.mountPoint, true);
                 if (ok || a.lazy) unlink(P(std::string(kMediaRwDir) + "/" + a.id).c_str());
                 log(std::string(ok ? "unmounted " : "unmounting failed: ") + a.mountPoint + (a.lazy ? " (detached)" : "") +
                     (ok ? "" : ": " + err));
@@ -2359,12 +2381,15 @@ std::string Session::setBrightness(int percent) {
 // for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
 // kGameCloseWaitMs), with every app parked behind the home closed by its own ladder beside it (Keep
 // Running; at the home too, where no game is in front), and what a module has to finish waited for
-// (beforeShutdown: an update's commit), then sync and BusyBox poweroff or reboot (init then runs rcK).
+// (beforeShutdown: an update's commit), then sync and BusyBox poweroff or reboot (init then runs rcK,
+// which ends the device: kShutdownFile).
 // Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
+    shutdownAskedBoot_ = bootNow();
     sup_.shutdown();
+    store_->set(kKeyShutdownRestart, v == Verb::Reboot ? "1" : "0");
     store_->set(kKeyShutdownStarted, "1");
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
@@ -2393,7 +2418,9 @@ void Session::finishShutdown() {
     shutdownWaitUntil_ = kNever;
     shutdownPollAt_ = kNever;
     const char* what = shutdownVerb_ == Verb::Reboot ? "reboot" : "poweroff";
+    const Ms closed = bootNow();
     flushPersist(monoNow(), /*all=*/true);   // a level stepped in the last second is kept
+    writeFileAtomic(P(kShutdownFile), shutdownLine(what, shutdownAskedBoot_ == kNever ? closed : shutdownAskedBoot_, closed), {0644, false});
     sync();   // the card first: a shutdown that stalls later has lost nothing written so far
     SpawnSpec s;
     s.argv = {tool(what)};
@@ -2415,6 +2442,7 @@ void Session::askInitToEnd(const std::string& why) {
 // 12 s into a hold and no shutdown under way (OA-17): power off at once, without the game's wait.
 void Session::forceShutdown() {
     if (!sup_.shuttingDown()) sup_.shutdown();
+    store_->set(kKeyShutdownRestart, "0");
     store_->set(kKeyShutdownStarted, "1");
     kmsg("power held 12 s and no shutdown under way: powering off now");
     shutdownVerb_ = Verb::PowerOff;
@@ -3058,6 +3086,11 @@ void Session::drainStore() {
     }
 }
 
+// A program that broke, not one that was told to end.
+static bool isFault(int sig) {
+    return sig == SIGSEGV || sig == SIGABRT || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGSYS || sig == SIGTRAP;
+}
+
 void Session::reap() {
     for (;;) {
         siginfo_t si;
@@ -3090,6 +3123,9 @@ void Session::reap() {
                 kmsg("nano exited (" + how + ")" +
                      (WIFSIGNALED(st) && WCOREDUMP(st) ? std::string(", its memory is in ") + kNanoCoreDir : ""));
                 clearNanoState("Nano exited");
+                if (WIFSIGNALED(st) && game == 0 && isFault(WTERMSIG(st))) {
+                    store_->set(kKeyNanoCrashes, std::to_string(atoi(store_->get(kKeyNanoCrashes).c_str()) + 1));
+                }
                 notePendingLaunch(pid, WIFSIGNALED(st) && game == 0, WIFSIGNALED(st) && WCOREDUMP(st));
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));
@@ -3189,14 +3225,14 @@ void Session::tick() {
     onKeyActions(keys_.onTick(now, ctx));
     runPowerWatch(now);
     runSup(sup_.onTick(now));
-    if (shutdownWaiting_ && now >= shutdownPollAt_) {
+    if (shutdownWaiting_) {   // at each wake: the end of a game is one, so no poll is waited out
         if (gamePgid() <= 0 && !modules_.launchOpen() && !modules_.holdsShutdown()) {
             log("nothing is open any more: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
             log("not everything ended in time: going on with the shutdown");
             finishShutdown();
-        } else {
+        } else if (now >= shutdownPollAt_) {
             shutdownPollAt_ = now + 100;
         }
     }

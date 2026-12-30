@@ -3,11 +3,12 @@
 #
 # Finds the partition named "boot" on the SD card, reads the 512-byte
 # header tools/fit.py writes (decision G2b-6: the magic "THIMSFIT" as two
-# u32 words at +0 and +4, the FIT's length in sectors as a u32 at +8), reads
-# exactly that many sectors of FIT from the next sector, takes the static
-# bootargs from the FIT's default configuration (fdt get value; bootm itself
-# ignores that property, G2b-5), appends root=PARTUUID= of entry 3 of the
-# same card (what S00base resolves the boot disk from, E.5) and runs bootm.
+# u32 words at +0 and +4, the FIT's length in sectors at +8 and its first
+# sector in the partition at +12; the start system is between the two), reads
+# exactly that many sectors of FIT, takes the static bootargs from the FIT's
+# default configuration (fdt get value; bootm itself ignores that property,
+# G2b-5), appends root=PARTUUID= of entry 3 of the same card (what S00base
+# resolves the boot disk from, E.5) and runs bootm.
 # Addresses are fit.py's FAMILIES["rk3566"] (G2b-7): header at 0x0c000000,
 # FIT at 0x0a000000; the FIT decompresses the kernel to 0x02000000.
 #
@@ -20,7 +21,7 @@
 # tests/test_post_image.py fails while the two differ).
 #
 # Needs CMD_MMC, CMD_PART, PARTITION_UUIDS, CMD_SETEXPR, CMD_FDT, FIT,
-# CMD_POWEROFF, CMD_BLOCK_CACHE.
+# CMD_POWEROFF, CMD_BLOCK_CACHE, CMD_CRC32.
 # "blkcache" comes before the card is first looked at: each "part" reads the
 # 128-entry partition table (32 blocks), and U-Boot's cache keeps reads of up to
 # 8 blocks only, so the table came from the card again every time (FlipBase
@@ -41,23 +42,36 @@
 # "test" compares decimal only); fit.py refuses a larger FIT when it writes
 # boot.img, and the 40 MiB partition bounds what can be read.
 #
-# System Update (linux/docs/update.md; DECISIONS.md CU-UPDATER): thimsy-update
-# writes a new system into the spare halves, names them in entries 8
-# (boot_next) and 9 (root_next), and writes the update record into sector
-# 16383 (0x3fff; thimsy-update's RECORD_OFFSET): little-endian u32
-# words, "THIM" "UPDT" at +0 and +4, the state at +8 (1 trial, 2 failed),
-# the boots left at +12, and at +24 a check word, state ^ tries ^ a5a5a5a5.
-# On a trial with boots left the script takes one (writes tries - 1 back
-# before it boots), then boots boot_next with root=PARTUUID= of entry 9 and
-# thimsy.slot=next (and panic=5, so a kernel that panics restarts into the
-# next try); the session commits at Nano's first frame. With none
-# left it marks the record failed and boots entries 2 and 3 as always, so
-# three boots that never reach Nano fall back to the system the card had.
-# A record it cannot write back is not tried (it could never run out).
+# System Update (linux/docs/update.md; DECISIONS.md CU-ONE-COPY): the card has
+# one system (entry 3) and two boot halves, each with a kernel and the start
+# system. The update record says what this start is. It is there twice, in
+# sectors 16383 (0x3fff) and 12287 (0x2fff) (thimsy-update's record.rs, which
+# has all of it): u32 words "THIM" "UPD2" at +0 and +4, then
+#   +8  go     0 the card's system; 1 the kernel of boot_next (entry 8) with
+#              the card's system, on trial; 2 the start system
+#   +c  tries  starts left; one is taken before each
+#   +10 a number for the start system, which so knows its card
+#   +14 else   go when the tries are used up or cannot be counted, 0 or 2
+#   +1f8 +1fc  the CRC-32 of the 0x1f8 bytes before, in either byte order
+# "crc32" stores its result high byte first or in the CPU's order, by U-Boot's
+# configuration: the script takes the word that is what crc32 stored for the
+# sector it read, and writes what it stored into both.
+# The rule: the first copy, else the second; neither: go 0. go 1 without a
+# boot_next is go 0 (the update was kept, and the power went before the record
+# was cleared). With no tries left go is else. Otherwise one try is taken and
+# written into the copy that was not read, then into the one that was, so a
+# power cut leaves one good copy; when either cannot be written, go is else.
+# go 1 adds thimsy.slot=next, go 2 thimsy.start=NUMBER with entry 2 as root
+# (the start system is an EROFS at the front of the boot half); both add
+# panic=5, so that a kernel that panics restarts into the next try. The session
+# keeps the update at a start on trial that shows the menu.
+# A normal start reads one sector for all this.
+# thimsy.loader is this U-Boot's number: raised when an update needs what an
+# older one does not do (the loader itself is not updated).
 # Guesses, to check on the ARC-D (linux/docs/update.md, U2 and U3):
-#   - (guess) nothing else reads or writes sector 0x3fff, and "mmc write"
+#   - (guess) nothing else reads or writes the two sectors, and "mmc write"
 #     works on the SD slot (CONFIG_MMC_WRITE, CMD_MEMORY's mw);
-#   - (guess) U-Boot's GPT reader sees entries 8 and 9 (it reads all 128).
+#   - (guess) U-Boot's GPT reader sees entry 8 (it reads all 128).
 #
 # The board check (DEVICE-CATALOG.md 7; DECISIONS.md CU-W40-D16-3): a FIT
 # made for a device whose identity is known carries a /thimsy node (fit.py
@@ -82,9 +96,9 @@
 # charger power-on, and neither is a variable left unset (an older U-Boot, a
 # failed read): the device boots as always. Bit 6 is taken with "/ 40" and
 # "% 2" (setexpr reads hexadecimal), not with an and. A charger's power-on
-# takes no try of an update on trial (thimsy_try 3): it boots boot_next
-# without counting, so charge screens never use up the three tries; a panic
-# there restarts with boot_mode_raw set, and that boot counts as usual.
+# takes no try of an update: it starts what is next without counting, so
+# charge screens never use up the three tries; a panic there restarts with
+# boot_mode_raw set, and that boot counts as usual.
 # Guesses, to check on the ARC-D (TODO.md, "Catch-up CHARGE-SCREEN"):
 #   - (guess) a charger plugged into a switched-off ARC powers the SoC on;
 #   - (guess) nothing before U-Boot proper writes the boot-mode register on a
@@ -97,31 +111,24 @@ blkcache configure 32 32
 if mmc dev ${thimsy_dev}; then echo "thimsy: mmc ${thimsy_dev}"; else echo "thimsy: no SD card at mmc ${thimsy_dev}"; exit; fi
 setenv thimsy_chg 0
 if test "${boot_mode_raw}" = "0" && test -n "${pmic_on_source}"; then setexpr thimsy_x ${pmic_on_source} / 40; setexpr thimsy_x ${thimsy_x} % 2; if test "${thimsy_x}" = "1"; then setenv thimsy_chg 1; fi; fi
+setenv thimsy_loader 1
 setenv thimsy_rb 0x0c001000
-setenv thimsy_slot current
-setenv thimsy_try 0
-setenv thimsy_ok 0
-if mmc read ${thimsy_rb} 3fff 1; then setenv thimsy_ok 1; fi
-setexpr.l thimsy_r0 *${thimsy_rb}
-setexpr thimsy_a ${thimsy_rb} + 4
-setexpr.l thimsy_r1 *${thimsy_a}
-setexpr thimsy_a ${thimsy_rb} + 8
-setexpr.l thimsy_st *${thimsy_a}
-setexpr thimsy_a ${thimsy_rb} + c
-setexpr.l thimsy_tr *${thimsy_a}
-setexpr thimsy_a ${thimsy_rb} + 18
-setexpr.l thimsy_ck *${thimsy_a}
-setexpr thimsy_x ${thimsy_st} ^ ${thimsy_tr}
-setexpr thimsy_x ${thimsy_x} ^ a5a5a5a5
-if test "${thimsy_ok}${thimsy_r0}${thimsy_r1}${thimsy_st}" = "14d494854544450551" && test "${thimsy_ck}" = "${thimsy_x}"; then setenv thimsy_try 1; fi
-if test "${thimsy_try}" = "1"; then if part start mmc ${thimsy_dev} boot_next thimsy_x; then echo "thimsy: update on trial"; else setenv thimsy_try 0; fi; fi
-if test "${thimsy_try}${thimsy_tr}" = "10"; then setenv thimsy_try 2; fi
-if test "${thimsy_try}${thimsy_chg}" = "11"; then setenv thimsy_try 3; setenv thimsy_slot next; echo "thimsy: charger power-on, trial not counted"; fi
-if test "${thimsy_try}" = "1"; then setexpr thimsy_tr ${thimsy_tr} - 1; setexpr thimsy_x ${thimsy_tr} ^ a5a5a5a4; mw.l ${thimsy_a} ${thimsy_x}; setexpr thimsy_a ${thimsy_rb} + c; mw.l ${thimsy_a} ${thimsy_tr}; fi
-if test "${thimsy_try}" = "1"; then if mmc write ${thimsy_rb} 3fff 1; then setenv thimsy_slot next; fi; fi
-if test "${thimsy_try}" = "2"; then echo "thimsy: three boots of the update failed"; setexpr thimsy_a ${thimsy_rb} + 8; mw.l ${thimsy_a} 2; setexpr thimsy_a ${thimsy_rb} + 18; mw.l ${thimsy_a} a5a5a5a7; mmc write ${thimsy_rb} 3fff 1; fi
+setenv thimsy_cw 0x0c002000
+setenv thimsy_go 0
+setenv thimsy_in 0
+if mmc read ${thimsy_rb} 3fff 1; then crc32 ${thimsy_rb} 1f8 ${thimsy_cw}; setexpr.l thimsy_x *${thimsy_cw}; setexpr.l thimsy_a *0x0c001000; setexpr.l thimsy_b *0x0c001004; setexpr.l thimsy_c *0x0c0011f8; setexpr.l thimsy_d *0x0c0011fc; if test "${thimsy_a}${thimsy_b}" = "4d49485432445055"; then if test "${thimsy_x}" = "${thimsy_c}"; then setenv thimsy_in 3fff; fi; if test "${thimsy_x}" = "${thimsy_d}"; then setenv thimsy_in 3fff; fi; fi; fi
+if test "${thimsy_in}" = "0"; then if mmc read ${thimsy_rb} 2fff 1; then crc32 ${thimsy_rb} 1f8 ${thimsy_cw}; setexpr.l thimsy_x *${thimsy_cw}; setexpr.l thimsy_a *0x0c001000; setexpr.l thimsy_b *0x0c001004; setexpr.l thimsy_c *0x0c0011f8; setexpr.l thimsy_d *0x0c0011fc; if test "${thimsy_a}${thimsy_b}" = "4d49485432445055"; then if test "${thimsy_x}" = "${thimsy_c}"; then setenv thimsy_in 2fff; fi; if test "${thimsy_x}" = "${thimsy_d}"; then setenv thimsy_in 2fff; fi; fi; fi; fi
+if test "${thimsy_in}" != "0"; then setexpr.l thimsy_go *0x0c001008; setexpr.l thimsy_tr *0x0c00100c; setexpr.l thimsy_id *0x0c001010; setexpr.l thimsy_el *0x0c001014; fi
+if test "${thimsy_go}" = "1"; then if part start mmc ${thimsy_dev} boot_next thimsy_x; then echo "thimsy: update on trial"; else setenv thimsy_go 0; fi; fi
+setenv thimsy_take 0
+if test "${thimsy_go}" != "0"; then if test "${thimsy_tr}" = "0"; then echo "thimsy: no tries left"; setenv thimsy_go ${thimsy_el}; else if test "${thimsy_chg}" = "1"; then echo "thimsy: charger power-on, not counted"; else setenv thimsy_take 1; fi; fi; fi
+setenv thimsy_ot 3fff
+if test "${thimsy_in}" = "3fff"; then setenv thimsy_ot 2fff; fi
+if test "${thimsy_take}" = "1"; then setexpr thimsy_tr ${thimsy_tr} - 1; mw.l 0x0c00100c ${thimsy_tr}; crc32 ${thimsy_rb} 1f8 ${thimsy_cw}; setexpr.l thimsy_x *${thimsy_cw}; mw.l 0x0c0011f8 ${thimsy_x}; mw.l 0x0c0011fc ${thimsy_x}; fi
+if test "${thimsy_take}" = "1"; then if mmc write ${thimsy_rb} ${thimsy_ot} 1; then if mmc write ${thimsy_rb} ${thimsy_in} 1; then setenv thimsy_take 0; fi; fi; fi
+if test "${thimsy_take}" = "1"; then echo "thimsy: the tries cannot be written"; setenv thimsy_go ${thimsy_el}; fi
 if part start mmc ${thimsy_dev} boot thimsy_bs; then echo "thimsy: boot at sector ${thimsy_bs}"; else echo "thimsy: no partition named boot"; exit; fi
-if test "${thimsy_slot}" = "next"; then part start mmc ${thimsy_dev} boot_next thimsy_bs; echo "thimsy: boot_next at sector ${thimsy_bs}"; fi
+if test "${thimsy_go}" = "1"; then part start mmc ${thimsy_dev} boot_next thimsy_bs; echo "thimsy: boot_next at sector ${thimsy_bs}"; fi
 mmc read ${thimsy_hdr} ${thimsy_bs} 1
 setexpr.l thimsy_m0 *${thimsy_hdr}
 setexpr thimsy_a ${thimsy_hdr} + 4
@@ -129,15 +136,18 @@ setexpr.l thimsy_m1 *${thimsy_a}
 if test "${thimsy_m0}" = "4d494854" && test "${thimsy_m1}" = "54494653"; then echo "thimsy: FIT header found"; else echo "thimsy: boot holds no Thimsy FIT header"; exit; fi
 setexpr thimsy_a ${thimsy_hdr} + 8
 setexpr.l thimsy_n *${thimsy_a}
-setexpr thimsy_fs ${thimsy_bs} + 1
+setexpr thimsy_a ${thimsy_hdr} + c
+setexpr.l thimsy_fs *${thimsy_a}
+setexpr thimsy_fs ${thimsy_bs} + ${thimsy_fs}
 if mmc read ${thimsy_fit} ${thimsy_fs} ${thimsy_n}; then echo "thimsy: FIT read"; else echo "thimsy: reading the FIT failed"; exit; fi
 fdt addr ${thimsy_fit}
 if fdt get value thimsy_bf /thimsy fdtfile; then fdt get value thimsy_bm /thimsy model; fdt get value thimsy_be /thimsy enforced; if test "${fdtfile}" != "${thimsy_bf}"; then echo "thimsy: This card is for ${thimsy_bm} (${fdtfile})"; if test "${thimsy_be}" = "1"; then poweroff; exit; fi; fi; fi
 fdt get value thimsy_conf /configurations default
 fdt get value thimsy_args /configurations/${thimsy_conf} bootargs
 if part uuid mmc ${thimsy_dev}:3 thimsy_root; then echo "thimsy: root ${thimsy_root}"; else echo "thimsy: no entry 3"; exit; fi
-if test "${thimsy_slot}" = "next"; then if part uuid mmc ${thimsy_dev}:9 thimsy_root; then echo "thimsy: root_next ${thimsy_root}"; else echo "thimsy: no entry 9"; exit; fi; fi
-setenv bootargs "${thimsy_args} root=PARTUUID=${thimsy_root}"
-if test "${thimsy_slot}" = "next"; then setenv bootargs "${bootargs} thimsy.slot=next panic=5"; fi
+if test "${thimsy_go}" = "2"; then if part uuid mmc ${thimsy_dev}:2 thimsy_root; then echo "thimsy: start system ${thimsy_root}"; else echo "thimsy: no entry 2"; exit; fi; fi
+setenv bootargs "${thimsy_args} root=PARTUUID=${thimsy_root} thimsy.loader=${thimsy_loader}"
+if test "${thimsy_go}" = "1"; then setenv bootargs "${bootargs} thimsy.slot=next panic=5"; fi
+if test "${thimsy_go}" = "2"; then setenv bootargs "${bootargs} thimsy.start=${thimsy_id} panic=5"; fi
 if test "${thimsy_chg}" = "1"; then echo "thimsy: charger power-on"; setenv bootargs "${bootargs} thimsy.boot_reason=charger"; fi
 bootm ${thimsy_fit}

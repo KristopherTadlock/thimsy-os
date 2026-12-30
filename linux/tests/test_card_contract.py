@@ -103,12 +103,13 @@ SET_ID = r"[a-z0-9._-]+"
 # Where the BIOS installer puts files on the card on Linux (4.14): the {card} folders of the "bios"
 # blocks in mods/emulators/*.json.
 BIOS_DIRS = (r"emulator_config/(?:retroarch/system|joey64/bios|ppsspp/PSP/flash0/font|flycast/data"
-             r"|yabasanshiro2/bios|seedlessds/system)")
+             r"|yabasanshiro2/bios|seedlessds/system|hakux/native/hdd/Partition2)")
 
 # What a Linux visit may add to a card (LIBRARY-FORMAT.md 3, 4.1 to 4.26).
 LINUX_MAY_ADD = re.compile(
     r"^(?:ES-DE/nano/(?:format|systems|names|index)\.json$"
     r"|ES-DE/nano/(?:names|index)\.json\.damaged-[0-9-]+$"
+    r"|ES-DE/nano/pack-ins\.txt$"
     r"|ES-DE/settings/es_settings\.xml$"
     r"|ES-DE/custom_systems/es_systems\.xml$"
     r"|emulator_config/card\.json$"
@@ -118,6 +119,7 @@ LINUX_MAY_ADD = re.compile(
     r"|emulator_config/ppsspp/PSP/(?:SAVEDATA|PPSSPP_STATE|GAME|Cheats|TEXTURES)/"
     r"|emulator_config/scummvm/(?:saves|extra)/"
     r"|emulator_config/mupen64plus/save/"
+    r"|emulator_config/hakux/(?:native|cache)/"
     r"|emulator_config/yabasanshiro2/(?:states/|[^/]+\.ram$)"
     r"|emulator_config/seedlessds/[^/]+\.(?:sav|dsv|ds[0-9])(?:\.old|\.from)?$"
     # The older of two saves, and a move's own folder (4.15, CU-CARD-FILES).
@@ -449,7 +451,7 @@ class Vectors(unittest.TestCase):
         """Files today's code writes on a card that this visit did not need: a card without Nano's files,
         a damaged scrape index or titles file, a game with several discs (NanoDiscs.h), a BIOS install."""
         for rel in ("ES-DE/nano/systems.json", "ES-DE/nano/names.json", "ES-DE/nano/index.json",
-                    "ES-DE/nano/index.json.damaged-20261223-101500",
+                    "ES-DE/nano/index.json.damaged-20261223-101500", "ES-DE/nano/pack-ins.txt",
                     "ES-DE/nano/names.json.damaged-20261223-101500", "ES-DE/settings/es_settings.xml",
                     "ES-DE/custom_systems/es_systems.xml", "ROMs/psx/Game.ldci",
                     "ROMs/psx/Game.nano-disc2.state.auto", "ROMs/psx/Game.nano-prev.state.auto.png",

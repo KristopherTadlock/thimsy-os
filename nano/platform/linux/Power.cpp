@@ -54,7 +54,8 @@ const char kSupplyDir[] = "/sys/class/power_supply";
 const char kBrightnessKey[] = "persist.gammaos.nano.brightness";
 const char kPowerLongKey[] = "sys.thimsy.key.power_long";        // thimsy-session's hold count
 const char kPowerHeldKey[] = "sys.thimsy.power.held";            // "1": asleep without a suspend
-const char kShutdownStartedKey[] = "sys.thimsy.shutdown_started";  // its 7 s shutdown, under way
+const char kShutdownStartedKey[] = "sys.thimsy.shutdown_started";  // its shutdown, under way
+const char kShutdownRestartKey[] = "sys.thimsy.shutdown_restart";  // and whether that is a restart
 
 std::string trimmed(const std::string& s) {
     size_t b = 0, e = s.size();
@@ -201,6 +202,7 @@ class LinuxPower : public nanoplat::Power {
     bool takePowerHold() override { return powerHold_.take(); }
 
     bool shutdownStarted() override { return shutdownStarted_.on(); }
+    bool shutdownRestarts() override { return shutdownRestart_.on(); }
 
     // Every menu frame: the transfer key is read only while a computer is connected, so an
     // unplugged handheld reads one key, as before OA-81.
@@ -218,6 +220,7 @@ class LinuxPower : public nanoplat::Power {
     int rangeMax_ = 0;  // backlightRangeMax, read at the first brightness
     sessionkeys::CountWatch powerHold_{kPowerLongKey};               // takePowerHold
     sessionkeys::FlagWatch shutdownStarted_{kShutdownStartedKey};    // shutdownStarted
+    sessionkeys::FlagWatch shutdownRestart_{kShutdownRestartKey};    // shutdownRestarts
     sessionkeys::FlagWatch held_{kPowerHeldKey};                     // heldDark
     sessionkeys::SleepWatch sleep_{thimsy::padd::kPowerStateKey, kPowerHeldKey};   // sleepBegins, sleepEnded
 };

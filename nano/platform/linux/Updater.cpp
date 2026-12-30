@@ -18,22 +18,25 @@
 //
 // Browse: *.update.tar in /storage/emulated/0, its Download, and the top of each drive.
 // Prepare: the file's manifest only, into /run/thimsy/update/manifest.json for the confirm (no copy:
-//   an update file is hundreds of megabytes and the data partition 256 MiB; thimsy-update hashes
-//   every image as it writes it and reads it back, so what boots is what the file's manifest promised).
+//   an update file can have hundreds of megabytes and the data partition has 128 MiB; thimsy-update and
+//   the start system hash everything they read and write, so what starts is what the manifest promised).
 //   The file's size and time go beside its path in "source".
 // Stage: a file whose size or time is no longer that is refused: it is not the one confirmed. Then
 //   sys.gammaos.ota.package = the file, sys.thimsy.update.state = queued, then
 //   sys.gammaos.ota.prestage = 1, Android's trigger key, which controlkeys.d/ota.inc turns into
-//   thimsy-session's "update" request (its Update module runs thimsy-update apply).
+//   thimsy-session's "update" request (its Update module runs thimsy-update apply). "failed:nobackup"
+//   is a question, not a failure (Ask); a yes stages again with sys.thimsy.update.nobackup=1.
 // Progress: sys.thimsy.update.state and .progress, read on the Preparing screen only.
 // Finish: false; NanoMenuOta.cpp restarts the device through Nano's own power-off path, and
-//   boot.cmd tries the new system for three boots.
+//   the start system installs the update on the way (linux/docs/update.md).
 // No wakelock: Linux sleeps only when thimsy-session is asked to, and its Update module turns a
 // sleep into a doze while it writes.
 
 #define LOG_TAG "ThimsyUpdater"
 
 #include "UpdaterLinux.h"
+
+#include "NanoI18n.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -185,7 +188,26 @@ struct ImageName {
     const char* key;
     const char* type;
 };
-constexpr ImageName kImages[] = {{"uboot", "boot loader"}, {"boot", "kernel"}, {"root", "system"}};
+constexpr ImageName kImages[] = {{"boot", "kernel"}, {"root", "system"}};
+
+// english with arguments, in the player's language: %1$s (or %s) and %2$s.
+std::string filled(const char* english, const std::string& first, const std::string& second = "") {
+    std::string s = android::trDyn(english);
+    for (const auto& a : {std::make_pair("%1$s", first), std::make_pair("%2$s", second), std::make_pair("%s", first)}) {
+        const size_t at = s.find(a.first);
+        if (at != std::string::npos) s.replace(at, strlen(a.first), a.second);
+    }
+    return s;
+}
+
+// The name in /usr/share/thimsy/card-layout's "layout=" line.
+std::string cardLayout() {
+    for (int i = 0; i < 8; i++) {
+        const std::string line = lineOf(kCardLayout, i);
+        if (line.compare(0, 7, "layout=") == 0) return line.substr(7);
+    }
+    return std::string();
+}
 
 }  // namespace
 
@@ -269,8 +291,8 @@ std::string confirmJson(const std::map<std::string, std::string>& kv) {
     out += ", \"partitions\": [";
     bool first = true;
     for (const ImageName& im : kImages) {
-        const std::string size = get(std::string("image.") + im.key + ".size");
-        if (get(std::string("image.") + im.key + ".file").empty() || !isDigits(size)) continue;
+        const std::string size = get(std::string(im.key) + ".size");
+        if (!isDigits(size)) continue;
         if (!first) out += ", ";
         first = false;
         out += "{\"name\": " + jsonString(im.key) + ", \"type\": " + jsonString(im.type) + ", \"size\": " + size + "}";
@@ -279,7 +301,7 @@ std::string confirmJson(const std::map<std::string, std::string>& kv) {
 }
 
 nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, const std::string& device,
-                              const std::string& family, std::string* reason) {
+                              const std::string& family, const std::string& layout, std::string* reason) {
     if (reason) reason->clear();
     clearDir(dir);
     const std::string identity = fileIdentity(file);   // before the manifest: a change while it is read counts
@@ -290,19 +312,33 @@ nano::OtaUnpackResult prepare(const std::string& file, const std::string& dir, c
         return nano::OtaUnpackResult::Invalid;
     }
     // What thimsy-update would refuse after the confirm for a reason a person can act on is said now.
-    if ((!kv["format"].empty() && kv["format"] != "1") || (!kv["signature"].empty() && kv["signature"] != "none")) {
-        ALOGW("%s: format %s, signature %s: not known here", file.c_str(), kv["format"].c_str(), kv["signature"].c_str());
+    if (kv["format"] == "1") {   // for cards with two copies of the system
+        ALOGW("%s: format 1", file.c_str());
+        if (reason) *reason = "layout";
+        return nano::OtaUnpackResult::Invalid;
+    }
+    // needs=programs: the emulators are files of their own in it (linux/docs/programs.md 6.1), which the
+    // thimsy-update of this system knows.
+    if ((!kv["format"].empty() && kv["format"] != "2") || (!kv["needs"].empty() && kv["needs"] != "programs") ||
+        (!kv["signature"].empty() && kv["signature"] != "none")) {
+        ALOGW("%s: format %s, signature %s, needs %s: not known here", file.c_str(), kv["format"].c_str(),
+              kv["signature"].c_str(), kv["needs"].c_str());
         if (reason) *reason = "signature";
         return nano::OtaUnpackResult::Invalid;
     }
-    if (kv["format"] != "1" || kv["version"].empty() || kv["image.boot.file"].empty() || kv["image.root.file"].empty()) {
-        ALOGW("%s: not a format 1 update file", file.c_str());
+    if (kv["format"] != "2" || kv["version"].empty() || !isDigits(kv["boot.size"]) || !isDigits(kv["root.size"])) {
+        ALOGW("%s: not a format 2 update file", file.c_str());
         return nano::OtaUnpackResult::Invalid;
     }
     if (device.empty() || kv["device"] != device || kv["family"] != family) {
         ALOGW("%s: for %s (%s), this unit is %s (%s)", file.c_str(), kv["device"].c_str(), kv["family"].c_str(),
               device.c_str(), family.c_str());
         if (reason) *reason = "device";
+        return nano::OtaUnpackResult::Invalid;
+    }
+    if (layout.empty() || kv["layout"] != layout) {
+        ALOGW("%s: for the card layout %s, this card's is %s", file.c_str(), kv["layout"].c_str(), layout.c_str());
+        if (reason) *reason = "layout";
         return nano::OtaUnpackResult::Invalid;
     }
     if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) {
@@ -339,6 +375,12 @@ nanoseam::UpdateStageState stageState(const std::string& state, const std::strin
         if (v <= 100) pct = v;
     }
     if (state == "ready") return nanoseam::UpdateStageState::Ready;
+    if (state == "failed:nobackup") {
+        if (error)
+            *error = "There is no room to keep the old version. If the new one does not start, you will need the "
+                     "full update file from a computer. Install without a way back?";
+        return nanoseam::UpdateStageState::Ask;
+    }
     if (state.compare(0, 7, "failed:") == 0) {
         if (error) *error = reasonText(state.substr(7));
         return nanoseam::UpdateStageState::Failed;
@@ -347,8 +389,8 @@ nanoseam::UpdateStageState stageState(const std::string& state, const std::strin
         if (error) *error = reasonText("timeout");
         return nanoseam::UpdateStageState::Failed;
     }
-    // Writing and reading back are one bar: thimsy-update's percentage covers both.
-    if (percent) *percent = (state == "writing" || state == "verifying") ? pct : 0;
+    // Checking, saving and writing are one bar: thimsy-update's percentage covers them all.
+    if (percent) *percent = state == "queued" ? 0 : pct;
     return nanoseam::UpdateStageState::Running;
 }
 
@@ -357,11 +399,23 @@ std::string reasonText(const std::string& reason) {
     if (reason == "damaged") return "The update file is damaged or incomplete. Copy it again.";
     if (reason == "format" || reason == "nofile") return "The update file could not be read.";
     if (reason == "changed") return "The update file has changed. Choose it again.";
-    if (reason == "signature") return "This update file needs a newer system to install it.";
-    if (reason == "space") return "The update does not fit this card's layout. Write the card again with the installer.";
-    if (reason == "layout") return "This card's layout cannot take updates. Write the card again with the installer.";
+    if (reason == "signature" || reason == "needs") return "This update file needs a newer system to install it.";
+    if (reason.compare(0, 6, "space:") == 0) {
+        const size_t colon = reason.find(':', 6);
+        const std::string need = reason.substr(6, colon == std::string::npos ? colon : colon - 6);
+        const std::string more = colon == std::string::npos ? "" : reason.substr(colon + 1);
+        if (isDigits(need) && isDigits(more))
+            return filled("The update needs %1$s MB of free space on the card's games drive. %2$s MB more is needed. "
+                          "Delete or move something and try again.", need, more);
+    }
+    if (reason.compare(0, 6, "start:") == 0)
+        return filled("This update starts from Thimsy %s, which is not on this device. Use the full update file.",
+                      reason.substr(6));
+    if (reason == "battery") return "Charge the battery to 30 % or connect the charger.";
+    if (reason == "nodrive") return "The card's games drive cannot be used now. Restart the system and try again.";
+    if (reason == "layout" || reason == "loader") return "This card's layout cannot take updates. Write the card again with the installer.";
     if (reason == "emmc" || reason == "nodisk") return "The system is not running from its card, so it cannot be updated.";
-    if (reason == "busy") return "Restart the system before installing an update.";
+    if (reason == "busy" || reason == "reset") return "Restart the system before installing an update.";
     if (reason == "io") return "Writing to the card failed.";
     if (reason == "readback") return "The card did not read back what was written. It may be failing.";
     if (reason == "timeout") return "The system did not start the update.";
@@ -377,6 +431,9 @@ nanoseam::UpdateResult parseResult(const std::string& value, std::string* versio
     } else if (value.compare(0, 12, "rolled-back:") == 0) {
         r = nanoseam::UpdateResult::RolledBack;
         rest = value.substr(12);
+    } else if (value.compare(0, 14, "not-installed:") == 0) {
+        r = nanoseam::UpdateResult::NotInstalled;
+        rest = value.substr(14);
     }
     bool printable = !rest.empty() && rest.size() <= 32;
     for (char c : rest) printable = printable && c > 0x20 && c < 0x7f;
@@ -424,7 +481,8 @@ nano::OtaUnpackStatus updatePrepare(const std::string& file, const std::function
     }
     if (progress) progress(0);
     std::string reason;
-    st.result = prepare(file, kPackageDir, getProp("ro.thimsy.device.id"), getProp("ro.thimsy.family"), &reason);
+    st.result = prepare(file, kPackageDir, getProp("ro.thimsy.device.id"), getProp("ro.thimsy.family"), cardLayout(),
+                        &reason);
     if (!reason.empty()) st.error = reasonText(reason);
     if (st.result == nano::OtaUnpackResult::Ok && progress) progress(100);
     return st;
@@ -445,7 +503,7 @@ bool updateDownload(const nano::OtaUpdateInfo&, const std::function<void(int, co
 
 const char* updateDownloadedPackage() { return kPackageDir; }
 
-void updateStage(const char* /*theme*/, const char* package) {
+void updateStage(const char* /*theme*/, const char* package, bool withoutWayBack) {
     gOtherWriting.store(false);
     // The prepared folder names the file; a path that is not a folder is the file itself.
     std::string file = package ? package : "";
@@ -472,6 +530,7 @@ void updateStage(const char* /*theme*/, const char* package) {
     property_set(kStateKey, "queued");
     property_set(kProgressKey, "0");
     property_set(kPackageKey, packageKeyFor(file).c_str());
+    property_set(kNoBackupKey, withoutWayBack ? "1" : "");
     // Last, as on Android: the control-key row turns it into the session's "update" request.
     property_set(kPrestageKey, "1");
     ALOGI("system update queued: %s", file.c_str());

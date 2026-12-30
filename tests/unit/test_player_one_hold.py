@@ -1,7 +1,8 @@
 """Controller Enable off: another player's controller neither starts, ends nor spoils a hold of player 1's where
 Nano takes the hotkey itself (NanoMenu::fdHotkeys; who player 1 is there: NanoFirstPad_test).
 
-  Back in the menus  held 1 to 3 s where it doubles as the function button (backKey)
+  Back in the menus  held 1 to 3 s where it doubles as the function button (backKey); elsewhere a Back let go after
+                     the 3 s of the way home is marked held, and the home's top level stays (CU-BACK-GAMES-8)
   Quick Resume       the splash's Back held for 3 s (NanoMenu.cpp, backPhysicallyDown)
   a pop-up           the function button's release opens the Quick Menu (promptKey)
 
@@ -31,6 +32,7 @@ HARNESS = r"""
 #include <set>
 #include <string>
 #include <vector>
+#include "NanoBackHold.h"
 #include "NanoDeviceKeysRules.h"
 
 static int64_t now = 0;
@@ -68,7 +70,7 @@ namespace nanotrig { static void observe(int, const struct input_event&) {} }
 namespace nanoabxy { static void forget(int) {} }
 
 struct NanoMenu {
-    struct ReplayKey { uint16_t code; int32_t value; bool touch = false; };
+    struct ReplayKey { uint16_t code; int32_t value; bool touch = false; bool held = false; };
     std::vector<int> mInputFds = {3, 7};
     std::set<int> guests = {7};
     std::deque<ReplayKey> mKeyReplay;
@@ -176,6 +178,14 @@ int main() {
         m.back(kOne, 0, 100);
         check(m.mKeyReplay.size() == 2 && m.mKeyReplay[0].code == KEY_BACK && m.mKeyReplay[0].value == 1
                   && m.mKeyReplay[1].value == 0, "a tap of player 1's goes back once");
+        check(!m.mKeyReplay[0].held, "and is no hold");
+    }
+    for (int64_t ms : {2999, 3000, 9999, 10000}) {
+        NanoMenu m;
+        m.back(kOne, 1, 0);
+        m.back(kOne, 0, ms);
+        if (ms == 10000) check(m.mKeyReplay.empty(), "the 10 s recovery hold is no Back");
+        else check(m.mKeyReplay.size() == 2 && m.mKeyReplay[0].held == (ms >= 3000), "held from 3 s on");
     }
 
     {

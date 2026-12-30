@@ -1,7 +1,9 @@
 #!/bin/sh
 # 25-boot-img.sh BINARIES_DIR hw --family=rk3566: each device's boot.img,
 # the 512-byte header and the FIT of the zstd kernel and the device's DTB
-# (tools/fit.py; IMPLEMENTATION E.6, decisions G2b-5 to G2b-7).
+# (tools/fit.py; IMPLEMENTATION E.6, decisions G2b-5 to G2b-7), and between them
+# the device's start system, which installs an update between two starts
+# (linux/docs/update.md; CU-ONE-COPY).
 # SPDX-License-Identifier: MIT
 #
 # For each device: fit.py build --family rk3566 --device ID --dtb NAME.dtb
@@ -13,18 +15,23 @@
 # the name looked up here is the one the FIT carries. fit.py writes cards/<id>/fit/{boot.its,boot.itb,
 # boot.img}; boot.img moves to cards/<id>/, where genimage takes it.
 # fit.py refuses a FIT or boot.img that does not fit the family's map.
+#
+# The start system is an EROFS of tools/card_image.py start's folder: the tier's
+# images/start/init (thimsy-start, package/thimsy-rust) and *.pack (its texts,
+# package/thimsy-nano), and a start.conf for this device and card layout. The
+# kernel's mark goes on the command line (lib/card.sh, card_kernel_mark).
 set -eu
 CARD_PART=25-boot-img
 . "$(dirname "$0")/../../common/post-image.d/lib/card.sh"
 card_init "$@"
 card_need_hw
 card_device_list
+card_tier_images
+[ -n "$CARD_LAYOUT" ] || card_die "board/$FAMILY/card.conf sets no CARD_LAYOUT"
+start_parts=$TIER_IMAGES/start
+[ -f "$start_parts/init" ] || card_die "no $start_parts/init: build the tier with thimsy-rust first"
 
-BUILD_TARGET=${THIMSY_BUILD_TARGET:-}
-if [ -z "$BUILD_TARGET" ]; then
-	BUILD_TARGET=${BASE_DIR:-}
-	BUILD_TARGET=${BUILD_TARGET##*/output-}
-fi
+BUILD_TARGET=$(card_target)
 DEV_BOOTARGS="loglevel=7 panic=5 reserve_mem=2M:4096:oops ramoops.mem_name=oops ramoops.record_size=0x40000 ramoops.console_size=0x80000"
 # Test cards for the faster start's checks (docs/linux/DECISIONS.md, CU-BOOT-1S-KERNEL): take
 # the "#" off a line here and commit; a card made without it is as before. The first runs the
@@ -36,13 +43,7 @@ DEV_BOOTARGS="loglevel=7 panic=5 reserve_mem=2M:4096:oops ramoops.mem_name=oops 
 #DEV_BOOTARGS="$DEV_BOOTARGS dw_mmc_rockchip.fail_sweeps=1"
 #DEV_BOOTARGS="$DEV_BOOTARGS panel_sitronix_st7701.rg_arc_short_waits=1"
 
-kernel=
-for k in "$BIN/Image" "$BIN/Image.zst"; do
-	if [ -f "$k" ]; then
-		kernel=$k
-		break
-	fi
-done
+kernel=$(card_kernel)
 [ -n "$kernel" ] || card_die "no kernel (Image or Image.zst) in $BIN"
 
 # THIMSY_PANEL_CONSOLE=1 (linux/build.sh hands it in): a test card for a start
@@ -78,6 +79,13 @@ for id in $DEVICES; do
 	out=$CARDS/$id
 	rm -rf "$out/fit"
 	mkdir -p "$out/fit"
+	$PY "$TOOLS/card_image.py" start --pictures "$start_parts" --init "$start_parts/init" \
+		--device-json "$json" --layout "$CARD_LAYOUT" -o "$out/start" ||
+		card_die "$id: cannot put the start system together"
+	epoch=$(card_epoch)
+	mkfs.erofs -zlz4hc,12 -T"$epoch" -U"$(card_uuid "$id:start:$epoch")" --all-root \
+		"$out/fit/start.erofs" "$out/start" || card_die "$id: mkfs.erofs failed for the start system"
+	rm -rf "$out/start"
 	# The board identity for boot.cmd's board check (the FIT's /thimsy node,
 	# CU-W40-D16-3); without one the card's U-Boot checks nothing.
 	set -- --family "$FAMILY" --device "$id" --dtb "$base"
@@ -92,10 +100,11 @@ for id in $DEVICES; do
 	case $BUILD_TARGET in
 	*_hw_dev) set -- "$@" --bootargs-append "$DEV_BOOTARGS" ;;
 	esac
+	set -- "$@" --bootargs-append "thimsy.kernel=$(card_kernel_mark)"
 	[ -z "$PANEL_BOOTARGS" ] || set -- "$@" --bootargs-append "$PANEL_BOOTARGS"
 	card_say "$id: fit.py build ($base)"
 	$PY "$TOOLS/fit.py" build "$@" \
-		--kernel "$kernel" --dtb-file "$dtb_file" --out-dir "$out/fit" ||
+		--kernel "$kernel" --dtb-file "$dtb_file" --start "$out/fit/start.erofs" --out-dir "$out/fit" ||
 		card_die "$id: fit.py build failed"
 	[ -f "$out/fit/boot.img" ] || card_die "$id: fit.py wrote no boot.img"
 	rm -f "$out/boot.img"

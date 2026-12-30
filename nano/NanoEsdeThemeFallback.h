@@ -75,5 +75,14 @@ inline bool waitForStorage(bool bootScreen, bool storageReady, int64_t nowMs, in
     return bootScreen && !storageReady && (soundReadyMs == 0 || nowMs - soundReadyMs < kStorageWaitMs);
 }
 
+// The same where the platform shows the boot picture itself (Linux), and the wait is a pause of the first
+// load under it: only for a chosen set that is not found and not the default, while the drive with the
+// ES-DE folder is still on its way (nanoseam::storeOnItsWay), and for kStorageWaitMs at most. After that
+// the default stands in, and esdeMissingSetRecheck loads the set once the drive is there.
+inline bool waitForStore(const std::string& want, bool wantFound, const std::string& def, bool storeOnItsWay,
+                         int64_t waitedMs) {
+    return want != def && !wantFound && storeOnItsWay && waitedMs < kStorageWaitMs;
+}
+
 }  // namespace esdethemefb
 }  // namespace android

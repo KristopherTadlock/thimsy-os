@@ -2,12 +2,12 @@
 # program), packed by thimsy-gpu-pack as gpu-panfrost.erofs. Mesa's recipe
 # builds host LLVM and Clang for Panfrost's precompiled shader library
 # (mesa_clc); no LLVM runs on the target (guess at the recipe's handling).
-# D11's amendment (CU-JOEY64-LINUX-9): Mesa's PanVK and the Khronos loader are
-# built for Joey64's parallel-RDP on RK3566. gpu_pack.py moves the driver and
+# D11's amendment (CU-JOEY64-LINUX-9, CU-HAKUX-LINUX-5): Mesa's PanVK and the
+# Khronos loader are built for Joey64's parallel-RDP and for hakuX on RK3566. gpu_pack.py moves the driver and
 # its ICD file into the pack; the loader (libvulkan.so.1) stays in the tier
 # root. Nothing loads either unless a program asks for Vulkan, and PanVK
-# refuses Bifrost unless told otherwise, which only Joey64's joey64-run does,
-# on RK3566 only. PanVK uses the same host shader tools as Panfrost's GL
+# refuses Bifrost unless told otherwise, which only joey64-run and hakux-run
+# do, on RK3566 only. PanVK uses the same host shader tools as Panfrost's GL
 # driver, so no target LLVM is added (checked at the first build).
 BR2_PACKAGE_MESA3D=y
 BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_PANFROST=y

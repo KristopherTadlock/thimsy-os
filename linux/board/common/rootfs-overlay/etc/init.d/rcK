@@ -1,47 +1,157 @@
 #!/bin/sh
-# rcK: BusyBox init's shutdown action, before it signals everything left,
-# syncs and reboots or powers off.
+# rcK: BusyBox init's shutdown action. It ends every program, closes the drives
+# and switches off or restarts the device itself (CU-SHUTDOWN).
 # SPDX-License-Identifier: MIT
 #
-# 1. the game's process group (TERM, 3 s, KILL);
-# 2. the deferred services, in reverse order (rcD stop: sound state saved);
-# 3. every other process (TERM, at most 5 s, KILL), so /storage is not busy;
+# 1. the game's process group (TERM, 3 s, KILL). The session has closed the
+#    game by now: only one it could not end, or one without a session, is here;
+# 2. a new card's first copy of the programs is told to end (D60firstboot stop),
+#    and the mixer's state is saved (D20sound stop). The other services have
+#    nothing to save that they do not write on TERM, so they are not stopped one
+#    after the other: step 3 ends them all at once;
+# 3. every process: TERM, 5 s by the clock at most, KILL, 1 s, so /storage is not
+#    busy. It goes on as soon as the last one has gone;
 # 4. the swap area (thimsy-swap off): what is still in it is read back, the
 #    file on the games drive deleted; at most 20 s, so a card that does not
 #    answer cannot hold the power-off;
 # 5. sync; unmount the drives under /storage (and the new games drive where
 #    D60firstboot fills it, when it is still there) and every other mount of
 #    the data partition (/root is one: S00base binds it), then /storage
-#    itself; a mount that will not go is remounted read-only.
+#    itself; a mount that will not go is remounted read-only;
+# 6. the backlight off: from here nothing is written any more;
+# 7. the power off, or the restart: what thimsy-session wrote to
+#    /run/thimsy/boot/shutdown ("poweroff" or "reboot", and when it was asked
+#    for and the game was closed, in /proc/uptime's seconds). BusyBox init
+#    would wait 1 s after its own TERM and 1 s more before it does the same, for
+#    programs that are gone. Without that file (a "reboot" at a root shell,
+#    Ctrl-Alt-Del) init does it, as rcK is not told which one was asked for.
+#
+# How long each step took is one line in the kernel's log and in LAST, which
+# the next start's rcD puts into its boot.log ("last shutdown: ...").
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
+LAST=$THIMSY_CONFIG_ROOT/last-shutdown
+
 thimsy_log rcK "shutdown"
+
+# centis SECONDS: CENTIS is /proc/uptime's "12.34" as 1234; 0 for anything else.
+centis() {
+	CENTIS=0
+	case $1 in
+	*[!0-9.]* | *.*.* | .* | 0*) ;;
+	*.[0-9][0-9]) CENTIS=${1%.*}${1#*.} ;;
+	esac
+}
+
+# step NAME [SINCE]: adds "NAME <seconds>" to STEPS, the time since the step
+# before it (or since SINCE).
+STEPS=
+_last=0
+step() {
+	thimsy_uptime
+	centis "$_up"
+	_now=$CENTIS
+	if [ -n "${2:-}" ]; then
+		centis "$2"
+		_last=$CENTIS
+	fi
+	took "$1" $((_now - _last))
+	_last=$_now
+}
+
+# took NAME CENTISECONDS
+took() {
+	[ "$2" -ge 0 ] || set -- "$1" 0
+	_f=$(($2 % 100))
+	[ "$_f" -ge 10 ] || _f=0$_f
+	STEPS="$STEPS${STEPS:+, }$1 $(($2 / 100)).$_f"
+}
 
 # kill_group PGID: TERM the group, wait up to 3 s, then KILL it.
 kill_group() {
 	kill -TERM "-$1" 2>/dev/null || return 0
 	i=0
-	while kill -0 "-$1" 2>/dev/null && [ "$i" -lt 30 ]; do
-		sleep 0.1 2>/dev/null || sleep 1
+	while kill -0 "-$1" 2>/dev/null && [ "$i" -lt 60 ]; do
+		sleep 0.05 2>/dev/null || sleep 1
 		i=$((i + 1))
 	done
 	kill -KILL "-$1" 2>/dev/null || :
 }
 
-# user_processes_left: true while a process other than init, the kernel's
-# threads and this script remains.
-user_processes_left() {
-	for p in /proc/[0-9]*; do
-		n=${p#/proc/}
+# programs_left: true while a process other than init, the kernel's threads and
+# this script remains; LEFT is the first one's name. One that has ended and only
+# waits for its parent to collect it (Z) holds no file. The name in stat may have
+# spaces and brackets, so the fields are read after the last bracket.
+programs_left() {
+	LEFT=
+	for p in "$R"/proc/[0-9]*; do
+		n=${p##*/}
 		[ "$n" = 1 ] || [ "$n" = 2 ] || [ "$n" = "$$" ] && continue
-		[ -r "$p/stat" ] || continue
-		read -r _pid _comm _state _ppid _rest < "$p/stat" 2>/dev/null || continue
-		[ "$_ppid" = 2 ] && continue
-		[ "$_ppid" = "$$" ] && continue
+		_stat=
+		read -r _stat 2>/dev/null < "$p/stat" || :
+		_f=${_stat##*) }
+		case $_f in
+		'' | [ZX]\ *) continue ;;
+		esac
+		_f=${_f#* }
+		_f=${_f%% *}
+		[ "$_f" = 2 ] || [ "$_f" = "$$" ] && continue
+		LEFT=${_stat#*\(}
+		LEFT=${LEFT%\)*}
 		return 0
 	done
 	return 1
 }
+
+# wait_programs SECONDS: until none is left; 1 when one still is after SECONDS.
+# By the clock: a look through /proc takes about as long as the sleep after it.
+# The count only ends it should the clock not be readable. LAST_LEFT is the
+# program that was waited for last.
+wait_programs() {
+	i=0
+	thimsy_uptime
+	centis "$_up"
+	_end=$((CENTIS + $1 * 100))
+	while programs_left; do
+		LAST_LEFT=$LEFT
+		thimsy_uptime
+		centis "$_up"
+		[ "$CENTIS" -lt "$_end" ] && [ "$i" -lt $(($1 * 20)) ] || return 1
+		sleep 0.05 2>/dev/null || sleep 1
+		i=$((i + 1))
+	done
+}
+
+# end_programs: TERM to every program, KILL to what is left after 5 s, and 1 s
+# more for that to go, so that it holds no file of the drives. ENDED is what
+# the step is called.
+end_programs() {
+	LAST_LEFT= killed=
+	kill -TERM -1 2>/dev/null
+	wait_programs 5 || killed=$LEFT
+	ENDED="programs${LAST_LEFT:+ (last $LAST_LEFT)}"
+	kill -KILL -1 2>/dev/null   # always: one may have started behind the last look
+	if [ -n "$killed" ]; then
+		ENDED="programs ($killed killed)"
+		wait_programs 1 || :
+	fi
+}
+
+VERB= asked= closed=
+if [ -r "$R/run/thimsy/boot/shutdown" ]; then
+	read -r VERB asked closed < "$R/run/thimsy/boot/shutdown" || :
+fi
+thimsy_uptime
+if [ -n "$closed" ]; then
+	centis "$asked"
+	_last=$CENTIS
+	centis "$closed"
+	took "games closed" $((CENTIS - _last))
+	step init "$closed"
+else
+	centis "$_up"
+	_last=$CENTIS
+fi
 
 # 1. The game. Signals are never sent from a test root (THIMSY_ROOT set).
 if [ -z "$R" ] && [ -r "$R/run/thimsy/props/sys.thimsy.game.pid" ]; then
@@ -53,30 +163,34 @@ if [ -z "$R" ] && [ -r "$R/run/thimsy/props/sys.thimsy.game.pid" ]; then
 	esac
 fi
 
-# 2. The deferred services.
-if [ -x "$R/etc/init.d/rcD" ]; then
-	"$R/etc/init.d/rcD" stop
+# 2. The first start's copy of the programs takes minutes and ignores TERM: only
+# this ends it. It does nothing without D60firstboot's lock.
+stop_copy() {
+	[ -d "$R/run/thimsy/boot/firstboot.lock" ] && [ -x "$R/etc/init.d/deferred/D60firstboot" ] || return 0
+	"$R/etc/init.d/deferred/D60firstboot" stop || thimsy_log rcK "D60firstboot stop failed ($?)"
+}
+stop_copy
+# The mixer's state.
+if [ -x "$R/etc/init.d/deferred/D20sound" ]; then
+	"$R/etc/init.d/deferred/D20sound" stop || thimsy_log rcK "D20sound stop failed ($?)"
 fi
+step sound
 
 # 3. Everyone else, once the first boot's repartition is done: D60firstboot
 # ignores TERM while it holds its lock, so its sfdisk write is not torn, but
-# KILL would still cut it (device-safety-1). Ten seconds at most.
+# KILL would still cut it (device-safety-1). Ten seconds at most. It is told to
+# stop at each look: rcD may have started it only just now.
 i=0
 while [ -d "$R/run/thimsy/boot/firstboot.lock" ] && [ "$i" -lt 100 ]; do
 	[ "$i" = 0 ] && thimsy_log rcK "waiting for D60firstboot"
+	stop_copy
 	sleep 0.1 2>/dev/null || sleep 1
 	i=$((i + 1))
 done
 # Never in a test root: that would signal the host.
-if [ -z "$R" ]; then
-	kill -TERM -1 2>/dev/null
-	i=0
-	while user_processes_left && [ "$i" -lt 50 ]; do
-		sleep 0.1 2>/dev/null || sleep 1
-		i=$((i + 1))
-	done
-	kill -KILL -1 2>/dev/null
-fi
+ENDED=programs
+[ -n "$R" ] || end_programs
+step "$ENDED"
 
 # 4. The swap area, now that nothing needs the memory. A file that cannot go is
 # deleted at the next start; nobody can read it, its key goes with the memory.
@@ -90,15 +204,17 @@ if [ -x "$R/usr/libexec/thimsy/swap" ] && [ -d "$R/run/thimsy-swap" ]; then
 		: > "$R/run/thimsy-swap/ended"
 	) &
 	i=0
-	while [ ! -e "$R/run/thimsy-swap/ended" ] && [ "$i" -lt "${THIMSY_SWAP_OFF_TENTHS:-200}" ]; do
-		sleep 0.1 2>/dev/null || sleep 1
+	while [ ! -e "$R/run/thimsy-swap/ended" ] && [ "$i" -lt $((${THIMSY_SWAP_OFF_TENTHS:-200} * 2)) ]; do
+		sleep 0.05 2>/dev/null || sleep 1
 		i=$((i + 1))
 	done
 	[ -e "$R/run/thimsy-swap/ended" ] || thimsy_kmsg "rcK: the swap area does not end"
+	step swap
 fi
 
 # 5. Disks.
 "$SYNC"
+step written
 mounts=
 data=
 if [ -r "$R/proc/mounts" ]; then
@@ -113,10 +229,37 @@ if [ -r "$R/proc/mounts" ]; then
 		esac
 	done < "$R/proc/mounts"
 fi
-for mnt in $mounts /storage; do
-	"$UMOUNT" "$R$mnt" 2>/dev/null ||
-		"$MOUNT" -o remount,ro "$R$mnt" 2>/dev/null ||
-		thimsy_kmsg "rcK: $mnt stays mounted"
+close_mount() {
+	"$UMOUNT" "$R$1" 2>/dev/null ||
+		"$MOUNT" -o remount,ro "$R$1" 2>/dev/null ||
+		thimsy_kmsg "rcK: $1 stays mounted"
+}
+for mnt in $mounts; do
+	close_mount "$mnt"
 done
+step drives
+# The last thing written to the data partition; closing it is in the kernel's log
+# only. Root's own folder, made by S00base (0700): no other name is followed.
+if thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
+	rm -f "$LAST"
+	printf '%s at %s s: %s\n' "${VERB:-shutdown}" "$_up" "$STEPS" > "$LAST" 2>/dev/null || :
+fi
+close_mount /storage
 "$SYNC"
-thimsy_kmsg "rcK done"
+step "data partition"
+# As a warning: a development image keeps those through a restart (pstore), and the
+# kernel's own "Restarting system" after it says how long the drivers took.
+{ printf '<4>thimsy: rcK done: %s: %s\n' "${VERB:-shutdown}" "$STEPS"; } 2>/dev/null >> "$R/dev/kmsg" || :
+
+# 6. Dark: the device may be put away, nothing is written any more.
+for b in "$R"/sys/class/backlight/*/brightness; do
+	[ -w "$b" ] && echo 0 > "$b"
+done 2>/dev/null
+
+# 7. The end. A test root has its own tools or none.
+case $VERB in
+poweroff | reboot)
+	thimsy_tool END "$VERB"
+	[ -n "$R" ] && [ "$END" = "$VERB" ] || "$END" -f
+	;;
+esac

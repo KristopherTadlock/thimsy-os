@@ -20,6 +20,7 @@ card_need_hw
 fam=$CARDS/.family
 mkdir -p "$fam"
 pad=16320 # sectors of 512 bytes from sector 64 to sector 16384
+room=12223 # and to sector 12287, the first copy of the update record (linux/docs/update.md)
 if [ -f "$BIN/idbloader.img" ] && [ -f "$BIN/u-boot.itb" ]; then
 	card_link "$BIN/idbloader.img" "$fam/idbloader.img"
 	card_link "$BIN/u-boot.itb" "$fam/u-boot.itb"
@@ -29,8 +30,11 @@ elif [ -f "$BIN/u-boot-rockchip.bin" ]; then
 	[ "$size" -gt $((pad * 512)) ] ||
 		card_die "$whole is $size bytes: too short to hold u-boot.itb after $((pad * 512))"
 	rm -f "$fam/idbloader.img" "$fam/u-boot.itb"
-	dd if="$whole" of="$fam/idbloader.img" bs=512 count=$pad 2> /dev/null ||
+	dd if="$whole" of="$fam/idbloader.img" bs=512 count=$room 2> /dev/null ||
 		card_die "cannot cut the idbloader from $whole"
+	# Behind it binman's filling (0xff, or zeros) and nothing else.
+	rest=$(dd if="$whole" bs=512 skip=$room count=$((pad - room)) 2> /dev/null | tr -d '\000\377' | wc -c)
+	[ "$rest" -eq 0 ] || card_die "$whole: the idbloader runs into the update record at sector $((room + 64))"
 	dd if="$whole" of="$fam/u-boot.itb" bs=512 skip=$pad 2> /dev/null ||
 		card_die "cannot cut u-boot.itb from $whole"
 	card_say "cut $whole into idbloader.img and u-boot.itb"
@@ -43,8 +47,8 @@ fi
 magic=$(od -An -c -N4 "$fam/idbloader.img" 2> /dev/null | tr -d ' \n')
 [ "$magic" = RKNS ] || card_die "idbloader.img does not start with RKNS"
 idb=$(card_size "$fam/idbloader.img")
-[ "$idb" -le $((pad * 512)) ] ||
-	card_die "idbloader.img is $idb bytes; it would run into the uboot partition"
+[ "$idb" -le $((room * 512)) ] ||
+	card_die "idbloader.img is $idb bytes; it would run into the update record at sector $((room + 64))"
 uboot=$(card_size "$fam/u-boot.itb")
 slot=$(card_part_bytes "$CARD_CFG" uboot)
 [ -z "$slot" ] || [ "$uboot" -le "$slot" ] ||

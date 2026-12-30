@@ -34,11 +34,14 @@ namespace {
 
 constexpr const char kCredentialKey[] = "sys.thimsy.ssh.credential";
 constexpr const char kNanoDir[] = "/run/thimsy/nano";
-// The session reads at most 256 bytes: the text and its newline.
-constexpr size_t kMaxPassword = 255;
+// dropbear refuses every login with a longer one (DROPBEAR_MAX_PASSWORD_LEN, its src/sysoptions.h, in
+// 2026.94 as Buildroot 2026.08.2 has it); thimsy-ssh-passwd has the same limit. In bytes.
+constexpr size_t kMaxPassword = 100;
 // thimsy-ssh-passwd hashes, syncs and puts the hash into a running SSH (D50ssh password, which
 // may wait for a D50ssh start's host key): generous, on a worker thread.
 constexpr int kSetTimeoutMs = 30000;
+// The session's answer to the published default password (its modules/Debug.h kPublicAnswer).
+constexpr const char kPublicAnswer[] = "public password";
 
 // Nano's own folder; THIMSY_NANO_RUN_DIR names another for the tests.
 std::string runDir() {
@@ -81,20 +84,20 @@ bool passwordSet() {
     return strcmp(v, "1") == 0;
 }
 
-bool setPassword(const std::string& text) {
+SetResult setPassword(const std::string& text) {
     // One line, as thimsy-ssh-passwd --stdin reads it (a CR would be cut off at its end).
-    if (text.empty() || text.size() > kMaxPassword || text.find_first_of(std::string("\n\r\0", 3)) != std::string::npos)
-        return false;
+    if (text.empty() || text.find_first_of(std::string("\n\r\0", 3)) != std::string::npos) return SetResult::Failed;
+    if (text.size() > kMaxPassword) return SetResult::TooLong;
     std::string nonce;
     if (!freshNonce(&nonce)) {
         ALOGW("debug: no random nonce; the password was not set");
-        return false;
+        return SetResult::Failed;
     }
     const std::string path = runDir() + "/sshpw." + nonce;
     const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (fd < 0) {
         ALOGW("debug: cannot make %s: %s", path.c_str(), strerror(errno));
-        return false;
+        return SetResult::Failed;
     }
     std::string line = text + "\n";
     const bool written = writeAll(fd, line.data(), line.size());
@@ -102,7 +105,7 @@ bool setPassword(const std::string& text) {
     close(fd);
     if (!written) {
         unlink(path.c_str());
-        return false;
+        return SetResult::Failed;
     }
     std::string error;
     const nanolinux::sysseams::Answer a =
@@ -112,9 +115,10 @@ bool setPassword(const std::string& text) {
     if (a != nanolinux::sysseams::Answer::Ok) {
         ALOGW("debug: the password was not set: %s",
               a == nanolinux::sysseams::Answer::Error ? error.c_str() : "the session did not answer");
-        return false;
+        const bool isPublic = a == nanolinux::sysseams::Answer::Error && error == kPublicAnswer;
+        return isPublic ? SetResult::Public : SetResult::Failed;
     }
-    return true;
+    return SetResult::Ok;
 }
 
 const char* helpText(const char* label) {

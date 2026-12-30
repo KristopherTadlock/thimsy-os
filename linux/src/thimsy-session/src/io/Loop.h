@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// A file on a free loop device, for a mount of it: Syncthing's pack (read-only) and the ports' image
-// (core/PortsImage.h).
+// A file on a free loop device, for a mount of it: Syncthing's pack (read-only), the ports' image
+// (core/PortsImage.h) and the programs on the games drive (io/ProgramMounts.h).
 #pragma once
 
 #include <string>
@@ -16,6 +16,10 @@ namespace session {
 // in memory twice; the kernel goes through the page cache by itself where the file cannot do that. A link
 // in its place is refused.
 int attachLoop(const std::string& file, bool readOnly, std::string* dev, std::string* err);
+// The same for a file that is open already, which stays the caller's to close; `file` names it in messages.
+// directIo as above, also for a file that is only read.
+int attachLoop(int backing, const std::string& file, bool readOnly, bool directIo, std::string* dev,
+               std::string* err);
 
 // The file behind the loop device `dev` ("/dev/loop0"), from sysfs; "" when it is free or no loop device.
 std::string loopFile(const std::string& sysfsBlock, const std::string& dev);
