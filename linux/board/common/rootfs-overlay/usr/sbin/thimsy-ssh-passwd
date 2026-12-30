@@ -94,6 +94,9 @@ else
 	trap - INT TERM HUP
 fi
 [ -n "$pw" ] || die "the password is empty; nothing changed"
+# dropbear refuses every login with more than 100 bytes (DROPBEAR_MAX_PASSWORD_LEN): kept, such a
+# password would only replace one that works. Nano has the same limit (platform/linux/Debug.cpp).
+[ "$(printf '%s' "$pw" | wc -c)" -le 100 ] || die "the password is longer than the 100 bytes SSH takes; nothing changed"
 # Everybody knows the dev images' default. A release image never takes it, and a dev image keeps no
 # hash for it: under a new salt no later release image could tell it from a password of the user's own,
 # and updates keep the hash (CU-FIRST-IMAGE-8). Known by its hash in D50ssh ($6$<salt>$...), so its text

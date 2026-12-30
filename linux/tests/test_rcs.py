@@ -3889,6 +3889,17 @@ class TestSshPasswd(WorldCase):
                 self.assertIn(r.returncode, (1, 2))   # not 3, the published password's
                 self.assertEqual(self.stored(), old)
 
+    def test_a_password_ssh_would_refuse_is_not_stored(self) -> None:
+        """dropbear refuses more than 100 bytes at every login (DROPBEAR_MAX_PASSWORD_LEN)."""
+        self.passwd("--stdin", stdin=b"x" * 100 + b"\n")
+        old = self.stored()
+        self.assertEqual(old, sha512_crypt("x" * 100, "$6$FakeSalt") + "\n")
+        for text in (b"x" * 101, "\u00e9".encode() * 51):   # bytes, not letters
+            r = self.passwd("--stdin", stdin=text + b"\n", check=False)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn(b"longer than", r.stderr)
+            self.assertEqual(self.stored(), old)
+
     def test_a_release_image_never_takes_the_published_password(self) -> None:
         """CU-FIRST-IMAGE-8. No build.props counts as release."""
         self.passwd("--stdin", stdin=b"first\n")

@@ -366,6 +366,33 @@ TEST(DebugModule, ThePublicPasswordsRefusalIsNamed) {
     EXPECT_EQ(r.key(debug::kPasswordKey), "1");   // the one set before is kept
 }
 
+// A dev image takes its published default by dropping the user's own password: ok, with none left, and
+// Nano says Not Set (NanoDebugGate.h noticeFor).
+TEST(DebugModule, TheDefaultInADevImageLeavesNoPassword) {
+    DebugRig r;
+    r.finish(0, 0);
+    EXPECT_EQ(r.rig.ask("4:debug:password-set"), "ok");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "1");
+    ASSERT_TRUE(r.rig.svc.write(std::string(debug::kNanoDir) + "/sshpw." + kNonce, "thimsy\n"));
+    EXPECT_EQ(r.rig.ask(std::string("5:debug:set-password:") + kNonce), "");
+    r.rig.svc.write(debug::kHashFile, "");
+    r.finish(1, 0);
+    EXPECT_EQ(r.rig.svc.answers.back(), "5:ok");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "0");
+}
+
+// Stored, but SSH did not take it (the tool's status 1): an error, and the key says it is there.
+TEST(DebugModule, APasswordStoredThoughTheToolFailedIsPublished) {
+    DebugRig r(false);
+    r.finish(0, 0);
+    ASSERT_TRUE(r.rig.svc.write(std::string(debug::kNanoDir) + "/sshpw." + kNonce, "s3cret pass\n"));
+    EXPECT_EQ(r.rig.ask(std::string("5:debug:set-password:") + kNonce), "");
+    r.rig.svc.write(debug::kHashFile, std::string(kUserHash) + "\n");
+    r.finish(1, 1);
+    EXPECT_EQ(r.rig.svc.answers.back(), "5:error:thimsy-ssh-passwd exited 1");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "1");
+}
+
 TEST(DebugModule, SetPasswordTakesOnlyNanosOwnFile) {
     DebugRig r(false);
     EXPECT_EQ(r.rig.ask("1:debug:set-password:0123456789ABCDEF"), "error:bad nonce");
