@@ -1155,3 +1155,9 @@ The numbers are the baseline that the later stages of the port are held to. Take
 - [ ] ARC-D, a fresh card: the games drive is made, the programs and games that the image brings are on it, and Nano shows them.
 - [ ] ARC-D, a fresh card: pull the power during "Configuring Thimsy...", three times at different moments; the next start finishes it.
 - [ ] ARC-D: write an image over a card with a library: the library is still there.
+
+### The network scripts in Rust, stage 4 (RUST-43 to RUST-46): host-tested, no image built, device checks owed (ARC-D)
+
+- [x] `test_net_scripts.py` on the program as it ran on the scripts; old and new on 69,000 runs and in a network namespace.
+- [ ] Linux image: `usr/libexec/thimsy/thimsy-net` and its three links in `usr/share/thimsy/net` are there.
+- [ ] ARC-D: Wi-Fi with DHCP and with a static address, off and on, after a sleep; a USB Ethernet adapter in and out.
