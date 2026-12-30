@@ -395,8 +395,14 @@ class Rk3566CardTest(unittest.TestCase):
                              {"format": "2", "kind": "whole", "device": dev, "family": "rk3566", "layout": LAYOUT,
                               "version": RELEASE, "release": "test 48", "commit": "4bf96ed-dirty",
                               "root.size": str(sizes["rootfs.erofs"]), "boot.size": str(sizes["boot.img"])})
+            listed = (self.rig.bin / "cards/.programs/programs.json").read_bytes()
             with tarfile.open(str(upd)) as tar:
                 self.assertEqual([n for n in tar.getnames() if "uboot" in n], [])
+                # The programs too: what a card whose games were kept gets them from (linux/docs/programs.md 6.1).
+                self.assertEqual(man["needs"], "programs")
+                self.assertEqual(tar.extractfile("programs.json").read(), listed)   # type: ignore[union-attr]
+                self.assertEqual({n for n in tar.getnames() if n.endswith(".img") and n.startswith("programs/")},
+                                 {"programs/%s/%s" % (e["folder"], e["file"]) for e in json.loads(listed)["programs"]})
             self.assertIn("update file %s" % upd.name, self.result.stdout)
 
     def test_start_system_per_device(self) -> None:
