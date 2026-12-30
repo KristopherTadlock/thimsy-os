@@ -200,10 +200,16 @@ class SystemImage(BuildSh):
         self.write("repo/patches/thimsy/series", "0001-a.patch\n0002-b.patch\n")
         self.write("repo/patches/thimsy/0001-a.patch", b"one\n")
         self.write("repo/patches/thimsy/0002-b.patch", b"two\n")
+        for name in ("Cargo.toml", "Cargo.lock", "toolchain.sh", "nano-ffi.sh", "crates/nano-ffi/Cargo.toml",
+                     "crates/nano-ffi/src/lib.rs"):
+            self.write("repo/rust/" + name, name)
         env = {"ROOT": self.folder("repo"), "SYSTEM_IMG": self.folder("aosp/system.img")}
+        rust = "rust %s" % self.assertOk(self.bash(
+            '. "$ROOT/tools/nano-tree/patch_series.sh"\nthimsy_rust_sha "$ROOT"', **env)).stdout
         self.assertOk(self.bash(step, **env))
-        for manifest, good in (("patch %s\n" % hashlib.sha256(b"one\ntwo\n").hexdigest(), True),
-                               ("system.img %s\n" % ("0" * 64), True), ("patch %s\n" % ("0" * 64), False)):
+        patch = "patch %s\n" % hashlib.sha256(b"one\ntwo\n").hexdigest()
+        for manifest, good in ((patch + rust, True), ("system.img %s\n" % ("0" * 64), True),
+                               ("patch %s\n" % ("0" * 64) + rust, False)):
             self.write("aosp/manifest.txt", "base 0bc531e2d\n" + manifest)
             with self.subTest(manifest):
                 proc = self.bash(step, **env)
@@ -211,6 +217,10 @@ class SystemImage(BuildSh):
                     self.assertOk(proc)
                 else:
                     self.assertFails(proc, "another version of the Thimsy patch")
+        # Nano's Rust is not in the patch: an image without this checkout's, or from before there was any, is refused.
+        for manifest in (patch + "rust %s\n" % ("0" * 64), patch):
+            self.write("aosp/manifest.txt", manifest)
+            self.assertFails(self.bash(step, **env), "another version of Nano's Rust")
 
 
 class Cleanup(BuildSh):

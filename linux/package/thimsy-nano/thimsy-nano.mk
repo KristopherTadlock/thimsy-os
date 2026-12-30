@@ -25,6 +25,7 @@ THIMSY_NANO_LICENSE_FILES = LICENSE NOTICE NanoOskKanji.h nanosvg/nanosvg.h font
 THIMSY_NANO_DEPENDENCIES = \
 	host-pkgconf \
 	libthimsy \
+	thimsy-nano-ffi \
 	libegl \
 	libgles \
 	libgbm \

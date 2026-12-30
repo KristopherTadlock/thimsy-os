@@ -25221,7 +25221,7 @@ index d1b72700c49..dd217699294 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
-index b3221c1d5d6..196e6013f46 100644
+index b3221c1d5d6..c76b56458e5 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Folder.cpp
 @@ -14,22 +14,51 @@
@@ -25393,7 +25393,7 @@ index b3221c1d5d6..196e6013f46 100644
      mGsEditIdx = idx;
      mGsAddMode = false;
      saveSystemsConfig();
-@@ -119,16 +232,50 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
+@@ -119,16 +232,52 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      XmbSystem& s = mXmbSystems[sysIdx];
      if (s.builtin) return;   // built-ins can only be disabled, never removed
@@ -25417,8 +25417,8 @@ index b3221c1d5d6..196e6013f46 100644
 +    // OA-56, OA-60: a card's system that showed this device's own systems (the same platform): the
 +    // view shows them again, in its place, as they are stored.
 +    std::vector<XmbSystem> back;
-+    if (!s.deviceOnly)
-+        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end();)
++    if (!s.deviceOnly) {
++        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end();) {
 +            if (h->shownBy == s.id) {
 +                back.push_back(std::move(*h));
 +                back.back().shownBy.clear();
@@ -25426,6 +25426,8 @@ index b3221c1d5d6..196e6013f46 100644
 +            } else {
 +                ++h;
 +            }
++        }
++    }
 +    if (!back.empty()) {
 +        for (const auto& b : back) ALOGI("ps3menu: this device's own %s is shown again", b.id.c_str());
 +        mXmbSystems[sysIdx] = std::move(back[0]);
@@ -25449,7 +25451,7 @@ index b3221c1d5d6..196e6013f46 100644
      gsRefreshStackLevels();
      buildPs3Cats();
  }
-@@ -138,7 +285,8 @@ void NanoMenu::gsOpenRemoveConfirm(int sysIdx) {
+@@ -138,7 +287,8 @@ void NanoMenu::gsOpenRemoveConfirm(int sysIdx) {
      if (mXmbSystems[sysIdx].builtin) return;   // no remove for built-ins
      mGsEditIdx = sysIdx;   // case 23 reads mGsEditIdx
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -25459,7 +25461,7 @@ index b3221c1d5d6..196e6013f46 100644
      mPs3DlgOptions.push_back("Cancel");          mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back("Remove System");   mPs3DlgSwatch.push_back(-1);
      mPs3DlgSel = 0;
-@@ -157,7 +305,7 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
+@@ -157,7 +307,7 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
      if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
      mGsRemoveSrcIdx = srcIdx;   // case 45 reads this
      mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
@@ -25468,7 +25470,7 @@ index b3221c1d5d6..196e6013f46 100644
      mPs3DlgBody = s.scanSources[srcIdx].value;
      mPs3DlgOptions.push_back("Cancel");         mPs3DlgSwatch.push_back(-1);
      mPs3DlgOptions.push_back("Remove Folder");  mPs3DlgSwatch.push_back(-1);
-@@ -167,6 +315,73 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
+@@ -167,6 +317,73 @@ void NanoMenu::gsOpenRemoveScanSourceConfirm(int srcIdx) {
      mPs3DlgActive = true; mPs3DlgAnim = 0.0f; mPs3DlgBlurValid = false;
  }
  
@@ -25542,7 +25544,7 @@ index b3221c1d5d6..196e6013f46 100644
  // ---- Native folder picker ----
  
  void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
-@@ -176,11 +391,25 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -176,11 +393,25 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
        it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it); }
      if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
      const XmbSystem& sys = mXmbSystems[mGsEditIdx];
@@ -25568,7 +25570,7 @@ index b3221c1d5d6..196e6013f46 100644
          it.kind = PS3_GS_SCANSRC; it.a = (int)i;
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62);   // folder glyph
          it.iconR = it.iconG = it.iconB = 1.0f; out.items.push_back(it);
-@@ -188,15 +417,16 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -188,15 +419,16 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
  
      // Normalise a path to one stable identity for de-duping AND display. /storage/emulated/0,
      // /data/media/0 and /sdcard are three separate mount VIEWS of the same internal storage
@@ -25594,7 +25596,7 @@ index b3221c1d5d6..196e6013f46 100644
      };
  
      // Read-only: the DEFAULT folders (built-in ROMs/<romDir> candidates across internal +
-@@ -217,11 +447,15 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -217,11 +449,15 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
          }
          activeCount.push_back({norm(ap), cnt});
      }
@@ -25612,7 +25614,7 @@ index b3221c1d5d6..196e6013f46 100644
          std::string c = norm(cp);
          bool dup = false;
          for (const auto& s : shownNorm) if (s == c) { dup = true; break; }
-@@ -229,13 +463,14 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -229,13 +465,14 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
          shownNorm.push_back(c);
          int cnt = 0;
          for (const auto& ac : activeCount) if (ac.first == c) { cnt = ac.second; break; }
@@ -25630,7 +25632,7 @@ index b3221c1d5d6..196e6013f46 100644
          else         snprintf(v, sizeof(v), "%s", trDyn("Default (empty)"));
          it.value = v;
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62);
-@@ -260,7 +495,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
+@@ -260,7 +497,8 @@ void NanoMenu::buildScanFoldersScreen(Ps3Level& out) {
      // Nothing at all to scan (no user folders, and not even a default dir exists yet):
      // point the user at the default location so they know where to create it.
      if (sys.scanSources.empty() && defaultShown == 0) {
@@ -25640,7 +25642,7 @@ index b3221c1d5d6..196e6013f46 100644
          it.kind = PS3_GS_FIELD; it.a = -1;
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
-@@ -285,10 +521,10 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
+@@ -285,10 +523,10 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
      if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size()) return;
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      if (srcIdx < 0 || srcIdx >= (int)s.scanSources.size()) return;
@@ -25654,7 +25656,7 @@ index b3221c1d5d6..196e6013f46 100644
      saveSystemsConfig();
      gsRefreshStackLevels();
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDER)
-@@ -299,9 +535,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
+@@ -299,9 +537,8 @@ void NanoMenu::gsRemoveScanSource(int srcIdx) {
  // Re-derive + persist after a scan-folder change, then rebuild the open screen. Shared by the
  // default-folder remove/restore below (mirrors gsRemoveScanSource's refresh tail).
  void NanoMenu::gsAfterScanFolderChange(XmbSystem& s) {
@@ -25666,7 +25668,7 @@ index b3221c1d5d6..196e6013f46 100644
      saveSystemsConfig();
      gsRefreshStackLevels();
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDER)
-@@ -315,6 +550,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
+@@ -315,6 +552,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
      for (const auto& d : s.disabledDefaultFolders) if (d == la) return;   // already removed
@@ -25674,7 +25676,7 @@ index b3221c1d5d6..196e6013f46 100644
      s.disabledDefaultFolders.push_back(la);
      gsAfterScanFolderChange(s);
  }
-@@ -322,6 +558,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
+@@ -322,6 +560,7 @@ void NanoMenu::gsDisableDefaultFolder(const std::string& alias) {
  // Restore a previously-removed default scan folder.
  void NanoMenu::gsEnableDefaultFolder(const std::string& alias) {
      if (mGsEditIdx < 0 || mGsEditIdx >= (int)mXmbSystems.size() || alias.empty()) return;
@@ -25682,7 +25684,7 @@ index b3221c1d5d6..196e6013f46 100644
      XmbSystem& s = mXmbSystems[mGsEditIdx];
      std::string la; for (char c : alias) la += (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
      for (size_t i = 0; i < s.disabledDefaultFolders.size(); i++) {
-@@ -391,6 +628,32 @@ static bool isStorageRoot(const std::string& p) {
+@@ -391,6 +630,32 @@ static bool isStorageRoot(const std::string& p) {
      return false;
  }
  
@@ -25715,7 +25717,7 @@ index b3221c1d5d6..196e6013f46 100644
  void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.screenKind = GS_FOLDERBROWSE;
      mGsFolderPath = path;
-@@ -401,12 +664,13 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -401,12 +666,13 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          out.items.push_back(it);
      };
      if (path.empty()) {
@@ -25733,7 +25735,7 @@ index b3221c1d5d6..196e6013f46 100644
              Ps3Item it; it.label = "Use Default Folder"; it.kind = PS3_GS_SELFOLDER; it.payloadStr = "@default";
              it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
              out.items.push_back(it);
-@@ -420,29 +684,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -420,29 +686,45 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          auto isShare = [&](const char* n) {
              return std::find(shareNames.begin(), shareNames.end(), std::string(n)) != shareNames.end();
          };
@@ -25786,7 +25788,7 @@ index b3221c1d5d6..196e6013f46 100644
  
      // Subdirectories, from the worker rather than from a blocking opendir+stat here.
      //
-@@ -451,11 +731,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -451,11 +733,6 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      // which is what let the watchdog abort nano when a folder on an FTP share was opened. The
      // listing is requested once and cached; until it arrives the screen shows "Loading..." and
      // stays fully responsive, so Back still works if the server never answers.
@@ -25798,7 +25800,7 @@ index b3221c1d5d6..196e6013f46 100644
      auto isImageName = [](const std::string& n) {
          size_t dot = n.rfind('.');
          if (dot == std::string::npos) return false;
-@@ -465,8 +740,12 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -465,8 +742,12 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
      };
      GLuint pngNmap = nmapForIcon(25);   // document/page glyph for a file row
      if (mFbCacheValid && mFbCachePath == path) {
@@ -25813,7 +25815,7 @@ index b3221c1d5d6..196e6013f46 100644
          if (iconPick) {
              for (const auto& e : mFbCacheEntries) {
                  if (e.isDir || !isImageName(e.name)) continue;
-@@ -482,124 +761,105 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
+@@ -482,124 +763,105 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
          it.iconTex = 0; it.nmapTex = 0; it.iconR = it.iconG = it.iconB = 0.55f;
          out.items.push_back(it);
      }
@@ -26019,7 +26021,7 @@ index b3221c1d5d6..196e6013f46 100644
      saveSystemsConfig();
      // Pop the browser, refresh the scan-folders screen + the Game category.
      if (!mPs3Stack.empty() && mPs3Stack.back().screenKind == GS_FOLDERBROWSE) mPs3Stack.pop_back();
-@@ -609,43 +869,534 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
+@@ -609,43 +871,534 @@ void NanoMenu::gsFolderSelect(const std::string& path) {
      buildPs3Cats();
  }
  

@@ -47,6 +47,8 @@
 #           the binary under a scenario. Assets: THIMSY_NANO_ASSETS as given, else exported from
 #           work/nano-composed when that exists; fonts: THIMSY_NANO_FONTS as given.
 #           THIMSY_SCENARIO=<name>.jsonl plays one scenario, without those tests.
+#   rust    rust/ (tests/rust.sh): its format, clippy, its tests, nano/NanoFfi.h called from C++, and the
+#           library compiled for each image. Downloads the pinned compiler the first time (rust/toolchain.sh).
 #
 #   image-android  every test the Android image needs, and none that is only the Linux image's
 #   image-linux    every test the Linux image needs, and none that is only the Android image's
@@ -57,8 +59,8 @@
 #           both images' unless tests/images.txt says otherwise. Left to GitHub: what needs root (padd on the
 #           kernel's input devices, how the session gives up root).
 #
-# Usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios|image-android|image-linux|image-both]
-#        [unittest options, such as -v or -k NAME; not with image-*]
+# Usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios|rust|image-android|image-linux|image-both]
+#        [unittest options, such as -v or -k NAME; not with rust or image-*]
 #
 # THIMSY_IMAGE=android|linux leaves the other image's own tests out of any mode (default both).
 # THIMSY_NANO_UNIT_LOGS=cxx has the Python tests read what the last cxx run of this checkout printed; only for a
@@ -99,8 +101,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 mode="${1:-quick}"
 case "$mode" in
   quick | slow | all | nano | linux | cxx | scenarios) ;;
+  rust) exec bash "$ROOT/tests/rust.sh" ;;
   image-android | image-linux | image-both) exec bash "$ROOT/tests/image.sh" "${mode#image-}" ;;
-  *) echo "usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios|image-android|image-linux|image-both] [unittest options]" >&2
+  *) echo "usage: tests/run.sh [quick|slow|all|nano|linux|cxx|scenarios|rust|image-android|image-linux|image-both] [unittest options]" >&2
      exit 2 ;;
 esac
 shift $(($# ? 1 : 0))

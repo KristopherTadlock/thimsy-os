@@ -16,7 +16,7 @@ on:
     # scripts/, installer/ (its catalog and logo), the container's files and the top-level
     # documents, and the linux tests check docs/.
     paths: ["nano/**", "libthimsy/**", "linux/**", "tests/**", "tools/**", "patches/**",
-            "mods/**", "scripts/**", "docs/**", "installer/**", ".devcontainer/**", "compose.yaml",
+            "mods/**", "scripts/**", "docs/**", "rust/**", "installer/**", ".devcontainer/**", "compose.yaml",
             "*.md", "NOTICE", ".gitignore", ".gitattributes",
             ".github/workflows/host-tests.yml"]
   # By hand, one image's tests alone or both's (tests/run.sh image-android, image-linux, image-both). A push
@@ -262,6 +262,19 @@ jobs:
       - name: Zip and 7z archives
         if: ${{ !cancelled() && steps.base.outcome == 'success' }}
         run: tests/archives.sh
+
+  # The compiler comes from rust/toolchain.sh, by hash, as for the images: not the runner's own.
+  rust:
+    name: Rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Format, lint, tests and both images' library
+        run: tests/run.sh rust
 
   # What CMake builds of the Linux image (tests/cmake.sh).
   cmake:

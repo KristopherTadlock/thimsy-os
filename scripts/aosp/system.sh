@@ -17,8 +17,9 @@
 # edit made in the tree by hand and not yet in the patch is undone, never
 # built: the manifest's patch sha256 is what the image was built from. The
 # sync rewrites only the files that differ, so later builds are incremental
-# and a change to a source file doesn't redo Soong's analysis. It is then built the
-# way GammaOS builds a release
+# and a change to a source file doesn't redo Soong's analysis. Nano's Rust (rust/,
+# not in the patch) is compiled next, with Cargo, and put into Nano's folder as the
+# library its Android.bp names. It is then built the way GammaOS builds a release
 # (lineage_build_unified/buildbot_unified.sh treble 64GN nosync, target
 # lineage_arm64_bgN, with uncompressed APEXes as in GammaOS's build.sh).
 #
@@ -29,7 +30,7 @@
 #   lib64/                 the host libraries both need
 #   thimsy.svg             BOOT_LOGO_SVG
 #   Roboto-Regular.ttf     BOOT_LOGO_FONT
-#   manifest.txt           base commit, patch and image sha256s
+#   manifest.txt           base commit, patch, rust/ and image sha256s
 #
 # Env: THIMSY_AOSP_JOBS limits the build's parallel jobs (default: one per
 # physical core, as GammaOS's buildbot does; lower it on hosts with less than
@@ -137,6 +138,15 @@ echo "$want" > "$MARK"
 # After any checkout or reset, which leave LFS files as pointers.
 log "fetching large files (Git LFS)"
 git lfs pull --exclude="$LFS_EXCLUDE"
+
+# Nano's Rust as a prebuilt library (libnano_ffi in Nano's Android.bp). Not by Soong's own Rust, which is
+# older than the Linux image's. Only what changed is written, so an unchanged one is not linked again.
+log "building Nano's Rust"
+rust=$(thimsy_rust_sha "$ROOT")
+bash "$ROOT/rust/nano-ffi.sh" aarch64-linux-android out/thimsy-rust
+lib=frameworks/base/cmds/gammaos-nano/prebuilt/libnano_ffi.a
+mkdir -p "$(dirname "$lib")"
+cmp -s out/thimsy-rust/libnano_ffi.a "$lib" || cp out/thimsy-rust/libnano_ffi.a "$lib"
 
 log "building lineage_${TARGET} (this takes hours the first time)"
 mkdir -p out/home/build-output
@@ -250,6 +260,7 @@ rm -f "$EXPORT/.probe.rgba"
 {
   echo "base $BASE"
   echo "patch $want"
+  echo "rust $rust"
   echo "image $(basename "$img")"
   echo "system.img $(sha256sum "$EXPORT/system.img" | cut -d' ' -f1)"
   echo "built $(date -u +%Y-%m-%dT%H:%M:%SZ)"

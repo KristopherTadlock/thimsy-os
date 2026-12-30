@@ -17,7 +17,7 @@
 # Set SYSTEM_IMG=/path/to/system.img to use a GammaOS Next 1.4.4 system image
 # built from source instead of the release's 1.2 system (the RG Cube's vendor,
 # kernel and bootloader stay). That builds ..._v1.0a.pac. A manifest.txt beside it
-# (scripts/aosp/system.sh's) must give its sha256 and this checkout's Thimsy patch, and an image cut
+# (scripts/aosp/system.sh's) must give its sha256 and this checkout's Thimsy patch and rust/, and an image cut
 # short is refused.
 #
 # Set ESDE_APK=/path/to/ES-DE.apk to make ES-DE the home app
@@ -337,6 +337,10 @@ if [[ -n "${SYSTEM_IMG:-}" ]]; then
     want="$(thimsy_patch_sha "$ROOT")"
     grep -qx "patch $want" "$manifest" || {
       echo "$SYSTEM_IMG was built from another version of the Thimsy patch than this checkout's; compile it again" >&2
+      exit 1; }
+    want="$(thimsy_rust_sha "$ROOT")"
+    grep -qx "rust $want" "$manifest" || {
+      echo "$SYSTEM_IMG was built from another version of Nano's Rust (rust/) than this checkout's; compile it again" >&2
       exit 1; }
   fi
   python3 -I "$ROOT/scripts/check_charger_rc.py" "$SYSTEM_IMG"

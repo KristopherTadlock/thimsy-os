@@ -1,0 +1,30 @@
+# Thimsy's own code in Rust, for both images (docs/linux/rust.md). The installer keeps its own workspace in
+# installer/engine: it runs on PCs and has other dependencies.
+[workspace]
+resolver = "2"
+members = ["crates/nano-ffi"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+# The one compiler for everything here: the version in Buildroot's rust-bin, which builds the Linux image.
+# toolchain.sh downloads the same one for Android and the tests.
+rust-version = "1.97.1"
+repository = "https://github.com/KristopherTadlock/thimsy-os"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[profile.release]
+# A panic ends the program. It must never unwind into C++.
+panic = "abort"
+# Sizes and offsets come from files and the network: overflow is a bug to stop at, never to wrap.
+overflow-checks = true
+codegen-units = 1
+strip = "debuginfo"
+
+[profile.dev]
+panic = "abort"

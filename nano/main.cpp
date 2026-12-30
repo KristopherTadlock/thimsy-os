@@ -34,6 +34,7 @@
 #include <utils/Log.h>
 
 #include "NanoBootSequence.h"
+#include "NanoFfi.h"
 #include "NanoMenu.h"
 #include "NanoMenuDrm.h"
 #include "NanoMenuUtils.h"
@@ -62,6 +63,7 @@ int main(int argc, char** argv) {
     // The platform first (docs/linux/IMPLEMENTATION.md B.6): before any thread and before
     // either NanoMenu (the overlay's too). The firmware platform never fails to start.
     nanoplat::install(nanoplat::createPlatform(nanoplat::PlatformArgs{argc, argv}));
+    ALOGI("GammaOS Nano: %s", nanoffi::version().c_str());
 
     // Overlay XMB mode: invoked as `gammaos-nano --overlay` by the
     // gammaos-nano-overlay init service. This instance runs in the

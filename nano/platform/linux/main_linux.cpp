@@ -25,6 +25,7 @@
 // main.cpp does around that sequence is firmware-only:
 //
 //   main.cpp                                          here
+//   the line that logs Nano's Rust (NanoFfi.h)        in "Thimsy Nano starting (Linux)"
 //   --overlay (the in-game SurfaceFlinger overlay)    accepted when thimsy-stage started it
 //                                                     (THIMSY_STAGE_SOCK and THIMSY_OVERLAY_SOCK
 //                                                     set; OVERLAY-NANO, revises G9-17), else exit 0:
@@ -87,6 +88,7 @@
 #include "MonitorModes.h"   // cleanExit
 #include "NanoBootSequence.h"
 #include "NanoDsLayoutApply.h"   // setParkedProvision's two steps
+#include "NanoFfi.h"
 #include "NanoHotkeys.h"
 #include "NanoMenu.h"
 #include "NanoPlatform.h"
@@ -246,7 +248,7 @@ int main(int argc, char** argv) {
                                        : nanolinux::launcher::kExitLaunchOver);
     }
 
-    ALOGI("Thimsy Nano starting (Linux)");
+    ALOGI("Thimsy Nano starting (Linux), %s", android::nanoffi::version().c_str());
     sp<NanoMenu> nano = nanoBootSequence(nullptr);
     // The thread runs: nanoBootSequence() ends the process (status 1, a crash to the session) when it
     // could not be started.

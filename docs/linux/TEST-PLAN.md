@@ -1087,3 +1087,15 @@ The checks of the card itself, of the starts and of updates are in TODO.md, "The
 - [ ] 13. An image of the layout with the programs inside: no Programs row, every emulator there as before.
 - [ ] 14. PC installer, a Linux PC and a spare card: a check of a card with games and without programs shows how to get the emulators, as do the end of the writing and Done; the note about other programs erasing the games is on the page on Windows and macOS.
 - [ ] 15. Android build window: Soong compiles `NanoMenuPrograms.cpp` and `platform/firmware/Programs.cpp`; on the Cube there is no Programs row and launches are as before.
+
+### Nano's Rust, stage 1 (RUST): host-tested, no image built, device checks owed (ARC-D, Cube)
+
+The numbers are the baseline that the later stages of the port are held to. Take them from two images of the same day: `linux-next` without this change, and with it. The same card, games and settings, nothing on the USB port.
+
+- [x] `tests/run.sh rust`; Buildroot's package `thimsy-nano-ffi` alone, with Buildroot's own `rust-bin`; Nano's Linux program linked with it through CMake on a PC; `gammaos-nano` linked with it in a cut-down Android tree (RUST-6).
+- [ ] Linux image: `linux/build.sh thimsy_v8_0`, then `thimsy_rk3566_hw_dev`. Android: `scripts/build_144.sh`. Write down the size of the root's EROFS and of `system.img`, and of `thimsy-nano` and `gammaos-nano` in them.
+- [ ] ARC-D: the home comes up, a game starts and returns. `grep nano-ffi /run/thimsy/log/nano/nano.log` gives `Thimsy Nano starting (Linux), nano-ffi 0.1.0, rustc 1.97.1`.
+- [ ] Cube: the same, and `adb logcat -d -s GammaOSNano | grep nano-ffi`; once more after opening the Quick Menu over a game (the overlay is a second Nano).
+- [ ] Start, ARC-D: five cold starts of each image with the development card, `linux/tools/boot_times.py /storage/.bootlog`: the median of `Nano: first picture (flip #0)`. No more than 10% slower.
+- [ ] Start, Cube: a film of five cold starts of each image, from the button to the home.
+- [ ] Memory, a minute after the home is up, both devices: `grep ^Pss: /proc/$(pidof thimsy-nano)/smaps_rollup`, and the same for `thimsy-session` and `thimsy-padd` (`gammaos-nano` on the Cube, as root).

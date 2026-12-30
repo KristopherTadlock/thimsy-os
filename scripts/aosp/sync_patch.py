@@ -32,8 +32,8 @@ import subprocess
 import sys
 import tempfile
 
-# Never touched: the build's output and the markers system.sh keeps.
-KEEP = ("out/", ".thimsy-patch.sha256", ".thimsy-plan.sha256")
+# Never touched: the build's output, the markers system.sh keeps, and Nano's Rust, which it builds.
+KEEP = ("out/", ".thimsy-patch.sha256", ".thimsy-plan.sha256", "frameworks/base/cmds/gammaos-nano/prebuilt/")
 
 
 def git(tree, *args, index=None, stdin=None):

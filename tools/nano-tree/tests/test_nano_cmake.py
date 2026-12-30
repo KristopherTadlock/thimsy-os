@@ -1205,7 +1205,7 @@ class Recipes(Base):
                "avcodec": "thimsy-ffmpeg", "avutil": "thimsy-ffmpeg", "swresample": "thimsy-ffmpeg",
                "swscale": "thimsy-ffmpeg", "libarchive": "libarchive", "ziparchive": "thimsy-ziparchive",
                "lzma_sdk": "lzma-sdk", "dbus-1": "dbus", "libdrm": "libdrm", "libcurl": "libcurl",
-               "fuse3": "libfuse3", "poppler-cpp": "poppler"}
+               "fuse3": "libfuse3", "poppler-cpp": "poppler", "ffi": "thimsy-nano-ffi"}
 
     @classmethod
     def setUpClass(cls):

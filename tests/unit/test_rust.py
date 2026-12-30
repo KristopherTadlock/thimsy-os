@@ -1,0 +1,100 @@
+# Copyright (C) 2026 The Thimsy OS Project
+# SPDX-License-Identifier: Apache-2.0
+"""rust/ against the rest of the repository, without a Rust compiler: one compiler version everywhere, no crate that a
+build without a network would lack, and what the system image's manifest says of it. tests/run.sh rust (tests/rust.sh)
+builds and tests the code itself."""
+import os
+import re
+import subprocess
+import unittest
+
+from tests import util
+
+RUST = os.path.join(util.ROOT, "rust")
+NAMES = os.path.join(util.ROOT, "tools", "nano-tree", "patch_series.sh")
+
+
+def text(*rel):
+    return util.slurp(os.path.join(util.ROOT, *rel), text=True)
+
+
+def crates():
+    return sorted(os.listdir(os.path.join(RUST, "crates")))
+
+
+class Rust(util.TestCase):
+    def test_one_compiler_version(self):
+        """toolchain.sh's, which Cargo.toml says and Nano logs. Buildroot's is held to it by the package's recipe."""
+        version = re.search(r"(?m)^VERSION=(\S+)$", text("rust", "toolchain.sh")).group(1)
+        self.assertIn('\nrust-version = "%s"\n' % version, text("rust", "Cargo.toml"))
+        recipe = text("linux", "package", "thimsy-nano-ffi", "thimsy-nano-ffi.mk")
+        self.assertIn("sed -n 's/^VERSION=//p' $(@D)/toolchain.sh", recipe)
+        self.assertIn("THIMSY_NANO_FFI_PRE_BUILD_HOOKS += THIMSY_NANO_FFI_CHECK_COMPILER", recipe)
+
+    def test_no_outside_crate(self):
+        """Buildroot builds offline and nothing packs a crate's source for it; nor has anyone read its licence."""
+        lock = text("rust", "Cargo.lock")
+        self.assertEqual(sorted(re.findall(r'(?m)^name = "(.*)"$', lock)), crates())
+        self.assertNotIn("\nsource = ", lock)
+
+    def test_every_crate_is_checked(self):
+        """The workspace's lints and the release profile hold for all."""
+        members = re.search(r"(?m)^members = \[(.*)\]$", text("rust", "Cargo.toml")).group(1)
+        self.assertEqual(sorted(re.findall(r'"crates/([^"]+)"', members)), crates())
+        for crate in crates():
+            with self.subTest(crate):
+                toml = text("rust", "crates", crate, "Cargo.toml")
+                self.assertRegex(toml, r"\[lints\]\nworkspace = true")
+                self.assertRegex(toml, r'(?m)^license = "')
+        release = text("rust", "Cargo.toml").split("[profile.release]")[1].split("\n[")[0]
+        self.assertIn('\npanic = "abort"\n', release)   # it must not unwind into C++
+        self.assertIn("\noverflow-checks = true\n", release)
+
+    def test_nano_has_one_rust_library(self):
+        """Two do not link: each brings its own copy of the standard library's symbols."""
+        libraries = [c for c in crates() if "staticlib" in text("rust", "crates", c, "Cargo.toml")]
+        self.assertEqual(libraries, ["nano-ffi"])
+
+    @unittest.skipUnless(util.find_bash(), "needs bash")
+    def test_the_manifests_sum_covers_what_the_library_is_made_from(self):
+        """thimsy_rust_sha: a change to it makes scripts/build.sh refuse the earlier system image."""
+        used = re.search(r'(?m)^THIMSY_RUST_ANDROID="(.*)"$', util.slurp(NAMES, text=True)).group(1).split()
+        for crate in ["nano-ffi"] + re.findall(r'path = "\.\./([^"]+)"', text("rust", "crates", "nano-ffi", "Cargo.toml")):
+            self.assertIn("crates/%s/Cargo.toml" % crate, used)
+            self.assertIn("crates/%s/src" % crate, used)
+        for name in used:
+            self.assertTrue(os.path.exists(os.path.join(RUST, *name.split("/"))), name)
+
+        def sha():
+            proc = util.run([util.find_bash(), "-c", '. "$1"; thimsy_rust_sha "$2"', "sh",
+                             NAMES.replace(os.sep, "/"), self.tmp.replace(os.sep, "/")])
+            return self.assertOk(proc).stdout.strip()
+        files = {name if "." in os.path.basename(name) else name + "/lib.rs": "1" for name in used}
+        for name, content in files.items():
+            self.write("rust/" + name, content)
+        first = sha()
+        self.assertRegex(first, r"^[0-9a-f]{64}$")
+        self.write("rust/README.md", "not the library's")
+        self.write("rust/crates/linux-only/src/lib.rs", "nor this")
+        self.assertEqual(sha(), first)
+        for name in files:
+            with self.subTest(name):
+                self.write("rust/" + name, "2")
+                self.assertNotEqual(sha(), first)
+                self.write("rust/" + name, "1")
+        self.assertEqual(sha(), first)
+        os.rename(self.path("rust/crates/nano-ffi/src/lib.rs"), self.path("rust/crates/nano-ffi/src/main.rs"))
+        self.assertNotEqual(sha(), first)
+
+    @unittest.skipUnless(util.find_bash(), "needs bash")
+    def test_an_incomplete_rust_folder_has_no_sum(self):
+        self.write("rust/Cargo.toml", "")
+        proc = subprocess.run([util.find_bash(), "-c", '. "$1"; thimsy_rust_sha "$2"', "sh",
+                               NAMES.replace(os.sep, "/"), self.tmp.replace(os.sep, "/")], capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("no complete rust/", proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
