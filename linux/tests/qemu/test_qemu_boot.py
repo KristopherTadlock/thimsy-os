@@ -38,7 +38,7 @@ new folder in the temporary directory, whose name is printed.
 Software drawing in an emulated processor takes about half a second a frame at
 640x480, the size used here (3 s at the card's own 1280x800), and a page change
 of the wizard takes 30 frames: the time limits are for that.
-THIMSY_QEMU_TIMEOUT (600) is the one for each step of the boot, in seconds.
+THIMSY_QEMU_TIMEOUT (1500) is the one for each step of the boot, in seconds.
 
 The checks of this file that need no QEMU (what is read from the console and
 the screen, the probe, run-qemu.sh) always run; some need a POSIX shell.
@@ -79,7 +79,10 @@ PROBE = HERE / "root_orders_probe.sh"
 RUN_QEMU = LINUX / "board/qemu-aarch64-virt/run-qemu.sh"
 IMAGES = Path(os.environ.get("THIMSY_QEMU_IMAGES") or Path(
     os.environ.get("THIMSY_WORK") or REPO / "work/linux") / "images/thimsy_qemu_aarch64_hw")   # as build.sh
-TIMEOUT = float(os.environ.get("THIMSY_QEMU_TIMEOUT", "600"))
+TIMEOUT = float(os.environ.get("THIMSY_QEMU_TIMEOUT", "1500"))
+# One command's: the first start copies and checks the programs (800 MB) for some 12 minutes here, and a
+# command can wait a minute and more for a processor meanwhile.
+COMMAND_TIMEOUT = 300.0
 SCREEN = (640, 480)
 # On the serial console (/dev/kmsg): rcS's last line, and the session's each time it starts Nano.
 RCS_DONE = "thimsy: rcS done"
@@ -351,7 +354,7 @@ class RootShell:
         # The kernel's messages would land in the middle of the lines read here.
         self.run("dmesg -n 1")
 
-    def run(self, command: str, timeout: float = 60) -> Tuple[int, List[str]]:
+    def run(self, command: str, timeout: float = COMMAND_TIMEOUT) -> Tuple[int, List[str]]:
         self.count += 1
         tag = "sh%d" % self.count
         mark, end = self.console.mark(), time.monotonic() + timeout

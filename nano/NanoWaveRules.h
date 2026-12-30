@@ -96,6 +96,12 @@ inline bool minimaCovers(bool lent, bool player, bool clock, bool xmbModal, bool
     return lent && !player && !clock && !xmbModal && !glassScreen;
 }
 
+// This frame is the ES-DE theme's alone (its home, or its start menu), which paints a background of its own over
+// the whole screen. Not with a player, a screen of the XMB's (its stack, a modal) or the keyboard over it.
+inline bool esdeCovers(bool esde, bool player, bool xmbStack, bool startMenu, bool modal, bool keyboard) {
+    return esde && !player && !xmbStack && (startMenu || (!modal && !keyboard));
+}
+
 // ---- one picture, two screens ----
 // The part of the picture's width a screen shows, centred. The picture is built once a frame, for the
 // first screen; a narrower screen (a smaller LAYOUT_FIT) shows the wave as wide as its own would be.

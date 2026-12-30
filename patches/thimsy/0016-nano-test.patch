@@ -27794,10 +27794,10 @@ index 00000000000..eeed4b6f8d5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp
 new file mode 100644
-index 00000000000..18fe7c4d0aa
+index 00000000000..2faae24920b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp
-@@ -0,0 +1,435 @@
+@@ -0,0 +1,508 @@
 +// The overlay raise for a chord: the button map alone over a game skips the XMB, and anything else
 +// shown later catches it up.
 +
@@ -27945,6 +27945,79 @@ index 00000000000..18fe7c4d0aa
 +    EXPECT_EQ(a.next(60000, true, true, ram), Ahead::Do::Nothing);
 +    // The picture is drawn again (another look, the memory kept): that is the small set's, after a Drop too.
 +    EXPECT_EQ(a.next(60001, true, true, ram, true), Ahead::Do::Part);
++}
++
++// CU-QUICK-RAISE-8: what no picture of the game's waits for is made while the game loads.
++TEST(OverlayAhead, TheSmallSetIsBegunWhileTheAppLoads) {
++    Ahead a;
++    long mb = 900;
++    const auto ram = [&] { return mb; };
++    EXPECT_EQ(a.next(100, false, true, ram), Ahead::Do::Nothing);                 // the rest never is
++    EXPECT_EQ(a.next(100, false, true, ram, true, false), Ahead::Do::Nothing);    // nor its last part, the picture
++    EXPECT_EQ(a.waitMs(100, true, 250, true, false), 250);
++    EXPECT_EQ(a.next(100, false, true, ram, true, true), Ahead::Do::Part);
++    a.ran(100, 130);
++    EXPECT_EQ(a.waitMs(130, true, 250, true, true), 30);                          // the loop is up for the next
++    EXPECT_EQ(a.next(159, false, true, ram, true, true), Ahead::Do::Nothing);     // with the same rests
++    EXPECT_EQ(a.next(160, false, true, ram, true, true), Ahead::Do::Part);
++    a.ran(160, 170);
++    // The picture is up before it is through: the app settles first, as ever.
++    EXPECT_EQ(a.next(200, true, true, ram, true, true), Ahead::Do::Nothing);
++    EXPECT_EQ(a.waitMs(200 + Ahead::kSettleMs - 40, true, 250, true, true), 40);
++    EXPECT_EQ(a.next(200 + Ahead::kSettleMs, true, true, ram, true, true), Ahead::Do::Part);
++}
++
++TEST(OverlayAhead, ALoadingAppShortOfRamIsLeftAlone) {
++    Ahead a;
++    long mb = Ahead::kSmallMb - 1;
++    int asked = 0;
++    const auto ram = [&] { asked++; return mb; };
++    EXPECT_EQ(a.next(100, false, true, ram, true, true), Ahead::Do::Nothing);
++    EXPECT_EQ(a.next(200, false, true, ram, true, true), Ahead::Do::Nothing);
++    EXPECT_EQ(asked, 1);                                                          // looked at every 5 s
++    EXPECT_EQ(a.waitMs(200, true, 250, true, true), 250);                         // and no spinning meanwhile
++    mb = Ahead::kSmallMb;
++    EXPECT_EQ(a.next(100 + Ahead::kRamCheckKeptMs, false, true, ram, true, true), Ahead::Do::Part);
++}
++
++// The game takes its memory while it loads: the build stops, and begins again only after another look.
++TEST(OverlayAhead, AGameThatTakesTheRamWhileItLoadsStopsTheBuild) {
++    Ahead a;
++    long mb = 900;
++    const auto ram = [&] { return mb; };
++    EXPECT_EQ(a.next(100, false, true, ram, true, true), Ahead::Do::Part);
++    a.ran(100, 101);
++    mb = 60;
++    EXPECT_EQ(a.next(100 + Ahead::kRamCheckMs, false, true, ram, true, true), Ahead::Do::Nothing);
++    EXPECT_EQ(a.waitMs(1200, true, 250, true, true), 250);
++    mb = 900;
++    EXPECT_EQ(a.next(1200, false, true, ram, true, true), Ahead::Do::Nothing);
++    EXPECT_EQ(a.next(100 + Ahead::kRamCheckMs + Ahead::kRamCheckKeptMs, false, true, ram, true, true), Ahead::Do::Part);
++}
++
++// And what it has left is asked once more behind its picture.
++TEST(OverlayAhead, TheRamIsAskedAgainBehindTheGamesPicture) {
++    Ahead a;
++    long mb = 900;
++    const auto ram = [&] { return mb; };
++    EXPECT_EQ(a.next(100, false, true, ram, true, true), Ahead::Do::Part);
++    a.ran(100, 101);
++    mb = 60;
++    EXPECT_EQ(a.next(200, true, true, ram, true), Ahead::Do::Nothing);
++    EXPECT_EQ(a.next(200 + Ahead::kSettleMs, true, true, ram, true), Ahead::Do::Nothing);
++    mb = 900;
++    EXPECT_EQ(a.next(200 + Ahead::kSettleMs + Ahead::kRamCheckKeptMs, true, true, ram, true), Ahead::Do::Part);
++}
++
++// What no first picture needs (6 here) waits for the menu to be open.
++TEST(OverlayAhead, ARunningGamePaysOnlyForTheFirstPicture) {
++    using android::overlayraise::aheadLeft;
++    for (int phase = 0; phase < 6; phase++) EXPECT_TRUE(aheadLeft(phase, 6, true, false)) << phase;
++    EXPECT_FALSE(aheadLeft(6, 6, true, false));
++    EXPECT_FALSE(aheadLeft(7, 6, true, false));
++    EXPECT_TRUE(aheadLeft(7, 6, false, false));                                   // open, or a home
++    EXPECT_TRUE(aheadLeft(7, 6, true, true));                                     // rest_behind 1
++    for (const bool behind : {false, true}) EXPECT_FALSE(aheadLeft(-1, 6, behind, true));
 +}
 +
 +TEST(OverlayAhead, AnAppHasItsPictureSomeSecondsAfterFocus) {
@@ -55477,10 +55550,10 @@ index 00000000000..c4dc0f0a80a
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
 new file mode 100644
-index 00000000000..d2bc666723d
+index 00000000000..81112a8eb66
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWaveRules_test.cpp
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,177 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -55646,6 +55719,17 @@ index 00000000000..d2bc666723d
 +    EXPECT_FALSE(minimaCovers(true, false, true, false, false));     // the PSP clock over it
 +    EXPECT_FALSE(minimaCovers(true, false, false, true, false));     // the Wi-Fi wizard, in the XMB's look
 +    EXPECT_FALSE(minimaCovers(true, false, false, false, true));     // the controller test's glass buttons
++}
++
++// CU-QUICK-RAISE-9: the way home from a game showed the ES-DE home with the wave loaded and drawn under it.
++TEST(WaveRules, TheEsdeHomeHasNoWaveUnderIt) {
++    EXPECT_TRUE(esdeCovers(true, false, false, false, false, false));
++    EXPECT_TRUE(esdeCovers(true, false, false, true, true, true));      // its start menu, over anything of its own
++    EXPECT_FALSE(esdeCovers(false, false, false, false, false, false)); // another theme's home
++    EXPECT_FALSE(esdeCovers(true, true, false, true, false, false));    // a video or the music
++    EXPECT_FALSE(esdeCovers(true, false, true, false, false, false));   // the Quick Menu, a settings screen
++    EXPECT_FALSE(esdeCovers(true, false, false, false, true, false));   // a dialog in the XMB's look
++    EXPECT_FALSE(esdeCovers(true, false, false, false, false, true));   // the keyboard
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiRadio_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoWifiRadio_test.cpp
 new file mode 100644
@@ -67300,105 +67384,3 @@ index 00000000000..97570c71cc8
 +    }
 +    return 0;
 +}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shaderc_test_util.h b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shaderc_test_util.h
-new file mode 100644
-index 00000000000..c4f3ac9b76c
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/shaderc_test_util.h
-@@ -0,0 +1,96 @@
-+// SPDX-License-Identifier: Apache-2.0 OR MIT
-+// Copyright (C) 2026 The Thimsy OS Project
-+//
-+// Helpers for thimsy-shaderc's front-end tests: presets and passes in memory (MemoryFs), run
-+// through the real front end, with the outcome captured.
-+#ifndef THIMSY_SHADERC_TEST_UTIL_H
-+#define THIMSY_SHADERC_TEST_UTIL_H
-+
-+#include <map>
-+#include <set>
-+#include <string>
-+#include <vector>
-+
-+#include "shaderc/Diag.h"
-+#include "shaderc/Frontend.h"
-+#include "shaderc/SourceFs.h"
-+
-+namespace shadercTest {
-+
-+using Files = std::map<std::string, std::string>;
-+
-+// The shader folder every test uses as its one allowed root.
-+const char* const kRoot = "/sh";
-+
-+// A small valid .slang pass. `shared` goes before the first #pragma stage, `vertex` and `fragment`
-+// into those stages.
-+inline std::string slangPass(const std::string& shared = "", const std::string& vertex = "",
-+                             const std::string& fragment = "") {
-+    return "#version 450\n"
-+           "layout(push_constant) uniform Push { vec4 SourceSize; vec4 OutputSize; } params;\n"
-+           "layout(std140, set = 0, binding = 0) uniform UBO { mat4 MVP; } global;\n" +
-+           shared +
-+           "#pragma stage vertex\n"
-+           "layout(location = 0) in vec4 Position;\n"
-+           "layout(location = 1) in vec2 TexCoord;\n"
-+           "layout(location = 0) out vec2 vTexCoord;\n" +
-+           vertex +
-+           "void main() { gl_Position = global.MVP * Position; vTexCoord = TexCoord; }\n"
-+           "#pragma stage fragment\n"
-+           "layout(location = 0) in vec2 vTexCoord;\n"
-+           "layout(location = 0) out vec4 FragColor;\n"
-+           "layout(set = 0, binding = 2) uniform sampler2D Source;\n" +
-+           fragment + "void main() { FragColor = texture(Source, vTexCoord); }\n";
-+}
-+
-+// A small legacy .glsl pass.
-+inline std::string glslPass(const std::string& extra = "") {
-+    return "#version 130\n" + extra +
-+           "#if defined(VERTEX)\n"
-+           "in vec4 VertexCoord;\nin vec4 TexCoord;\nout vec4 TEX0;\nuniform mat4 MVPMatrix;\n"
-+           "void main() { gl_Position = MVPMatrix * VertexCoord; TEX0 = TexCoord; }\n"
-+           "#elif defined(FRAGMENT)\n"
-+           "precision mediump float;\n"
-+           "in vec4 TEX0;\nout vec4 FragColor;\nuniform sampler2D Texture;\nuniform vec2 InputSize;\n"
-+           "void main() { FragColor = texture(Texture, TEX0.xy); }\n"
-+           "#endif\n";
-+}
-+
-+struct Run {
-+    bool ok = false;
-+    thimsy::shaderc::Fail fail = thimsy::shaderc::Fail::Parse;
-+    std::string error;
-+    std::vector<std::string> warnings;
-+    std::set<std::string> missing;  // Reader::missing()
-+    thimsy::shaderc::FrontResult front;
-+};
-+
-+inline Run runFront(const Files& files, const std::string& preset, const std::string& builtinDir = "") {
-+    thimsy::shaderc::MemoryFs fs;
-+    for (const auto& kv : files) fs.add(kv.first, kv.second);
-+    thimsy::shaderc::Reader reader(fs, {kRoot});
-+    thimsy::shaderc::Diagnostics diag;
-+    thimsy::shaderc::FrontOptions opt;
-+    opt.builtinDir = builtinDir;
-+    Run r;
-+    try {
-+        r.front = thimsy::shaderc::runFrontend(reader, fs.canonical(preset), opt, diag);
-+        r.ok = true;
-+    } catch (const thimsy::shaderc::ShadercError& e) {
-+        r.fail = e.kind();
-+        r.error = e.what();
-+    }
-+    r.warnings = diag.warnings;
-+    r.missing = reader.missing();
-+    return r;
-+}
-+
-+inline bool anyContains(const std::vector<std::string>& v, const std::string& needle) {
-+    for (const std::string& s : v)
-+        if (s.find(needle) != std::string::npos) return true;
-+    return false;
-+}
-+
-+}  // namespace shadercTest
-+
-+#endif  // THIMSY_SHADERC_TEST_UTIL_H
