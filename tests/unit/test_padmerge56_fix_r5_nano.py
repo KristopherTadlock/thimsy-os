@@ -554,7 +554,7 @@ class SlotOneWithTwoPads(unittest.TestCase):
                 ["g++", "-std=c++17", "-fno-exceptions", "-fno-rtti", "-Wall", "-Wextra", "-Werror",
                  "-Wno-unused-function", "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                  "-I", str(work), "-I", str(LOG_STUBS), str(work / "t.cpp"), str(work / "NanoButtonMap.cpp"),
-                 str(work / "NanoJson.cpp"), "-o", str(work / "t")], capture_output=True, text=True)
+                 str(work / "NanoJson.cpp"), *util.nano_rust(work), "-o", str(work / "t")], capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             ran = subprocess.run([str(work / "t")], capture_output=True, text=True, timeout=60)
             self.assertEqual(ran.returncode, 0, ran.stdout + ran.stderr)

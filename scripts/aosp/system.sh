@@ -144,9 +144,13 @@ git lfs pull --exclude="$LFS_EXCLUDE"
 log "building Nano's Rust"
 rust=$(thimsy_rust_sha "$ROOT")
 bash "$ROOT/rust/nano-ffi.sh" aarch64-linux-android out/thimsy-rust
-lib=frameworks/base/cmds/gammaos-nano/prebuilt/libnano_ffi.a
-mkdir -p "$(dirname "$lib")"
-cmp -s out/thimsy-rust/libnano_ffi.a "$lib" || cp out/thimsy-rust/libnano_ffi.a "$lib"
+# And for the PC, for Nano's tests and tools that this build can make to run there.
+bash "$ROOT/rust/build.sh" x86_64-unknown-linux-gnu out/thimsy-rust libnano_ffi_host.a
+prebuilt=frameworks/base/cmds/gammaos-nano/prebuilt
+mkdir -p "$prebuilt"
+for lib in libnano_ffi.a libnano_ffi_host.a; do
+  cmp -s "out/thimsy-rust/$lib" "$prebuilt/$lib" || cp "out/thimsy-rust/$lib" "$prebuilt/$lib"
+done
 
 log "building lineage_${TARGET} (this takes hours the first time)"
 mkdir -p out/home/build-output

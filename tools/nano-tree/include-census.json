@@ -580,6 +580,12 @@
     "nano:NanoSlots.h"
    ]
   },
+  "NanoFfiCall.h": {
+   "includes": [
+    "nano:NanoFfi.h",
+    "nano:NanoFfiWire.h"
+   ]
+  },
   "NanoFileExplorerRules.h": {
    "includes": [
     "nano:NanoAppFiles.h"
@@ -755,6 +761,7 @@
   },
   "NanoJson.cpp": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoJson.h"
    ]
   },

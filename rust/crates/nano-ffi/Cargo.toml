@@ -13,5 +13,8 @@ name = "nano_ffi"
 # rlib: for nano-ffi-linux.
 crate-type = ["staticlib", "rlib"]
 
+[dependencies]
+nano-core = { path = "../nano-core" }
+
 [lints]
 workspace = true

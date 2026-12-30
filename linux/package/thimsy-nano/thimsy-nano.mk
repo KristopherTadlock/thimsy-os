@@ -169,7 +169,7 @@ THIMSY_NANO_BOOT_FONTS = $(STAGING_DIR)/usr/share/fonts/thimsy
 define THIMSY_NANO_BUILD_BOOTPACK
 	$(MAKE) -f $(@D)/bootscreen/pack.mk O=$(@D)/bootpack-host \
 		CC="$(HOSTCC)" CXX="$(HOSTCXX)" CFLAGS="$(HOST_CFLAGS)" CXXFLAGS="$(HOST_CXXFLAGS)" \
-		LDFLAGS="$(HOST_LDFLAGS)" \
+		LDFLAGS="$(HOST_LDFLAGS)" NANO_FFI="$(HOST_DIR)/lib/libnano_ffi.a" \
 		FREETYPE_CFLAGS="-I$(HOST_DIR)/include/freetype2" FREETYPE_LIBS="-lfreetype"
 	$(foreach s,$(THIMSY_NANO_BOOT_SIZES),$(foreach k,boot start, \
 		$(@D)/bootpack-host/nano-bootpack --size $(s) $(if $(filter start,$(k)),--start) \

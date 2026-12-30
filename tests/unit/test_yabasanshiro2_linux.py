@@ -264,7 +264,7 @@ class YabaSanshiro2Linux(util.TestCase):
                 f.write(source)
             exe = os.path.join(td, "cfg_test")
             built = subprocess.run([cxx, "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                                    "-I" + FRONTEND, *more, src, "-o", exe],
+                                    "-I" + FRONTEND, src, *more, "-o", exe],
                                    capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([exe], capture_output=True, text=True)
@@ -275,7 +275,7 @@ class YabaSanshiro2Linux(util.TestCase):
 
     def test_the_button_map_reads_the_keymap_alike(self):
         nano = os.path.join(util.ROOT, "nano")
-        self.compile_and_run(KEYMAP_MAIN, "-I" + nano, os.path.join(nano, "NanoJson.cpp"))
+        self.compile_and_run(KEYMAP_MAIN, "-I" + nano, os.path.join(nano, "NanoJson.cpp"), *util.nano_rust())
 
     def test_players_follow_their_device(self):
         self.compile_and_run(PLAYERS_MAIN)

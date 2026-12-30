@@ -446,7 +446,7 @@ int main(int, char** argv) {
         out = self.compile_run(
             "player_provision_test",
             [ROOT / "tests/fixtures/nano_hotkeys/player_provision_test.cpp"]
-            + [prov / name for name in names if name.endswith(".cpp")],
+            + [prov / name for name in names if name.endswith(".cpp")] + util.nano_rust(prov),
             [ROOT / "tests/fixtures/nano_hotkeys/stubs",
              ROOT / "tests/fixtures/nano_gtest", prov],
             {"THIMSY_HOTKEYS": str(ROOT / "mods/hotkeys"),

@@ -458,6 +458,7 @@ class HostTests(util.TestCase):
                     f.write(browser)
                 env["NANO_TEST_FIXTURES"] = os.path.join(nano, "test", "fixtures")
             env.update(env_extra or {})
+            rust = util.nano_rust(work) if any('#include "NanoFfiCall.h"' in texts[rel] for rel in helpers) else []
             objs = []
             for rel in helpers:
                 extra = (["-Wno-deprecated-declarations"]
@@ -484,7 +485,7 @@ class HostTests(util.TestCase):
                                    + [a for i in includes for a in ("-I", i)]
                                    + ["-I", GTEST, "-I", FILEJOB_STUBS, "-I", work,
                                       "-I", os.path.join(work, "test", "unit"), os.path.join(work, test), NO_SYNC] + objs
-                                   + libs + ["-pthread", "-o", exe], timeout=300))
+                                   + rust + libs + ["-pthread", "-o", exe], timeout=300))
             return ran_whole(self, util.run([exe], env=env, input="", timeout=300), texts[test])
         finally:
             util.rmtree(work)

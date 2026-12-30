@@ -1,339 +1,47 @@
-// NanoJson implementation - see NanoJson.h.
-#define LOG_TAG "GammaOSNano"
-
+// NanoJson.h's functions, which are Rust: rust/crates/nano-core/src/json.rs.
 #include "NanoJson.h"
 
-#include <cmath>
-#include <cstdlib>
-#include <cstdio>
-#include <cstring>
+#include "NanoFfiCall.h"
 
 namespace android {
 namespace njson {
 
-namespace {
-
-struct Parser {
-    const char* p;
-    const char* end;
-    int depth = 0;
-    size_t left;   // values still allowed
-
-    Parser(const std::string& s, size_t maxValues) : p(s.c_str()), end(s.c_str() + s.size()), left(maxValues) {}
-
-    void skipWs() {
-        while (p < end) {
-            char c = *p;
-            if (c == ' ' || c == '\t' || c == '\n' || c == '\r') { p++; continue; }
-            break;
-        }
-    }
-
-    bool atEnd() { skipWs(); return p >= end; }
-
-    // Append the UTF-8 encoding of a Unicode code point to out.
-    static void appendUtf8(std::string& out, unsigned cp) {
-        if (cp <= 0x7F) {
-            out.push_back((char)cp);
-        } else if (cp <= 0x7FF) {
-            out.push_back((char)(0xC0 | (cp >> 6)));
-            out.push_back((char)(0x80 | (cp & 0x3F)));
-        } else if (cp <= 0xFFFF) {
-            out.push_back((char)(0xE0 | (cp >> 12)));
-            out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
-            out.push_back((char)(0x80 | (cp & 0x3F)));
-        } else {
-            out.push_back((char)(0xF0 | (cp >> 18)));
-            out.push_back((char)(0x80 | ((cp >> 12) & 0x3F)));
-            out.push_back((char)(0x80 | ((cp >> 6) & 0x3F)));
-            out.push_back((char)(0x80 | (cp & 0x3F)));
-        }
-    }
-
-    bool parseHex4(unsigned* out) {
-        if (end - p < 4) return false;
-        unsigned v = 0;
-        for (int i = 0; i < 4; i++) {
-            char c = p[i];
-            v <<= 4;
-            if (c >= '0' && c <= '9')      v |= (unsigned)(c - '0');
-            else if (c >= 'a' && c <= 'f') v |= (unsigned)(c - 'a' + 10);
-            else if (c >= 'A' && c <= 'F') v |= (unsigned)(c - 'A' + 10);
-            else return false;
-        }
-        p += 4;
-        *out = v;
-        return true;
-    }
-
-    bool parseString(std::string* out) {
-        if (p >= end || *p != '"') return false;
-        p++;
-        out->clear();
-        while (p < end) {
-            char c = *p++;
-            if (c == '"') return true;
-            if (c == '\\') {
-                if (p >= end) return false;
-                char e = *p++;
-                switch (e) {
-                    case '"':  out->push_back('"');  break;
-                    case '\\': out->push_back('\\'); break;
-                    case '/':  out->push_back('/');  break;
-                    case 'b':  out->push_back('\b'); break;
-                    case 'f':  out->push_back('\f'); break;
-                    case 'n':  out->push_back('\n'); break;
-                    case 'r':  out->push_back('\r'); break;
-                    case 't':  out->push_back('\t'); break;
-                    case 'u': {
-                        unsigned cp;
-                        if (!parseHex4(&cp)) return false;
-                        // A surrogate is only a character as a high+low pair. A lone one has no
-                        // UTF-8 form, so it becomes U+FFFD rather than invalid bytes that would
-                        // reach the text renderer; the rest of the document is kept.
-                        if (cp >= 0xD800 && cp <= 0xDBFF && end - p >= 6 && p[0] == '\\' && p[1] == 'u') {
-                            const char* save = p;
-                            p += 2;
-                            unsigned lo;
-                            if (!parseHex4(&lo)) return false;
-                            if (lo >= 0xDC00 && lo <= 0xDFFF) cp = 0x10000 + (((cp - 0xD800) << 10) | (lo - 0xDC00));
-                            else p = save;   // the next escape is read on its own
-                        }
-                        if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD;
-                        appendUtf8(*out, cp);
-                        break;
-                    }
-                    default: return false;
-                }
-            } else {
-                out->push_back(c);
-            }
-        }
-        return false; // unterminated
-    }
-
-    bool parseValue(Value* out) {
-        skipWs();
-        if (p >= end || left == 0) return false;
-        left--;
-        char c = *p;
-        switch (c) {
-            case '{':
-            case '[': {
-                if (depth >= kMaxDepth) return false;
-                depth++;
-                const bool ok = c == '{' ? parseObject(out) : parseArray(out);
-                depth--;
-                return ok;
-            }
-            case '"': {
-                out->type = Type::String;
-                return parseString(&out->str);
-            }
-            case 't':
-                if (end - p >= 4 && strncmp(p, "true", 4) == 0) {
-                    p += 4; out->type = Type::Bool; out->b = true; return true;
-                }
-                return false;
-            case 'f':
-                if (end - p >= 5 && strncmp(p, "false", 5) == 0) {
-                    p += 5; out->type = Type::Bool; out->b = false; return true;
-                }
-                return false;
-            case 'n':
-                if (end - p >= 4 && strncmp(p, "null", 4) == 0) {
-                    p += 4; out->type = Type::Null; return true;
-                }
-                return false;
-            default:
-                return parseNumber(out);
-        }
-    }
-
-    // -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)? exactly, so strtod never sees hex, inf, nan,
-    // a leading '+' or a leading zero.
-    bool parseNumber(Value* out) {
-        const char* start = p;
-        auto digits = [&] {
-            const char* d = p;
-            while (p < end && *p >= '0' && *p <= '9') p++;
-            return p > d;
-        };
-        if (p < end && *p == '-') p++;
-        if (p < end && *p == '0') p++;
-        else if (!digits()) return false;
-        if (p < end && *p == '.') { p++; if (!digits()) return false; }
-        if (p < end && (*p == 'e' || *p == 'E')) {
-            p++;
-            if (p < end && (*p == '+' || *p == '-')) p++;
-            if (!digits()) return false;
-        }
-        std::string tok(start, p - start);
-        out->type = Type::Number;
-        out->num = strtod(tok.c_str(), nullptr);
-        return true;
-    }
-
-    bool parseArray(Value* out) {
-        if (p >= end || *p != '[') return false;
-        p++;
-        out->type = Type::Array;
-        skipWs();
-        if (p < end && *p == ']') { p++; return true; }
-        while (true) {
-            Value elem;
-            if (!parseValue(&elem)) return false;
-            out->arr.push_back(std::move(elem));
-            skipWs();
-            if (p >= end) return false;
-            if (*p == ',') { p++; continue; }
-            if (*p == ']') { p++; return true; }
-            return false;
-        }
-    }
-
-    bool parseObject(Value* out) {
-        if (p >= end || *p != '{') return false;
-        p++;
-        out->type = Type::Object;
-        skipWs();
-        if (p < end && *p == '}') { p++; return true; }
-        while (true) {
-            skipWs();
-            std::string key;
-            if (!parseString(&key)) return false;
-            skipWs();
-            if (p >= end || *p != ':') return false;
-            p++;
-            Value val;
-            if (!parseValue(&val)) return false;
-            out->obj.emplace_back(std::move(key), std::move(val));
-            skipWs();
-            if (p >= end) return false;
-            if (*p == ',') { p++; continue; }
-            if (*p == '}') { p++; return true; }
-            return false;
-        }
-    }
-};
-
-void escapeTo(std::string& out, const std::string& s) {
-    out.push_back('"');
-    for (unsigned char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\b': out += "\\b";  break;
-            case '\f': out += "\\f";  break;
-            case '\n': out += "\\n";  break;
-            case '\r': out += "\\r";  break;
-            case '\t': out += "\\t";  break;
-            default:
-                if (c < 0x20) {
-                    char buf[8];
-                    snprintf(buf, sizeof(buf), "\\u%04x", c);
-                    out += buf;
-                } else {
-                    out.push_back((char)c); // pass UTF-8 bytes through unescaped
-                }
-        }
-    }
-    out.push_back('"');
-}
-
-void numberTo(std::string& out, double n) {
-    if (nonFinite(n)) { out += "null"; return; }
-    // Emit integers without a trailing ".0", everything else with %g. The range is checked
-    // before the cast, which is undefined for values outside long long.
-    if (n < 1e15 && n > -1e15 && n == std::trunc(n)) {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "%lld", (long long)n);
-        out += buf;
-    } else {
-        char buf[32];
-        snprintf(buf, sizeof(buf), "%.6g", n);
-        out += buf;
-    }
-}
-
-void serializeTo(std::string& out, const Value& v, bool pretty, int depth) {
-    auto indent = [&](int d) {
-        if (pretty) for (int i = 0; i < d; i++) out += "  ";
-    };
+// A value crosses as its type's number and what is in it.
+static void wire(nanoffi::Out& out, Value& v) {
+    out((uint8_t)v.type);
     switch (v.type) {
-        case Type::Null:   out += "null"; break;
-        case Type::Bool:   out += v.b ? "true" : "false"; break;
-        case Type::Number: numberTo(out, v.num); break;
-        case Type::String: escapeTo(out, v.str); break;
-        case Type::Array:
-            if (v.arr.empty()) { out += "[]"; break; }
-            out.push_back('[');
-            if (pretty) out.push_back('\n');
-            for (size_t i = 0; i < v.arr.size(); i++) {
-                indent(depth + 1);
-                serializeTo(out, v.arr[i], pretty, depth + 1);
-                if (i + 1 < v.arr.size()) out.push_back(',');
-                if (pretty) out.push_back('\n');
-            }
-            indent(depth);
-            out.push_back(']');
-            break;
-        case Type::Object:
-            if (v.obj.empty()) { out += "{}"; break; }
-            out.push_back('{');
-            if (pretty) out.push_back('\n');
-            for (size_t i = 0; i < v.obj.size(); i++) {
-                indent(depth + 1);
-                escapeTo(out, v.obj[i].first);
-                out += pretty ? ": " : ":";
-                serializeTo(out, v.obj[i].second, pretty, depth + 1);
-                if (i + 1 < v.obj.size()) out.push_back(',');
-                if (pretty) out.push_back('\n');
-            }
-            indent(depth);
-            out.push_back('}');
-            break;
+        case Type::Null:   break;
+        case Type::Bool:   out(v.b); break;
+        case Type::Number: out(v.num); break;
+        case Type::String: out(v.str); break;
+        case Type::Array:  out(v.arr); break;
+        case Type::Object: out(v.obj); break;
     }
 }
-
-} // namespace
+static void wire(nanoffi::In& in, Value& v) {
+    v.type = (Type)in.take<uint8_t>();
+    switch (v.type) {
+        case Type::Null:   break;
+        case Type::Bool:   in(v.b); break;
+        case Type::Number: in(v.num); break;
+        case Type::String: in(v.str); break;
+        case Type::Array:  in(v.arr); break;
+        case Type::Object: in(v.obj); break;
+    }
+}
 
 bool parse(const std::string& text, Value* out, size_t maxValues) {
     if (!out) return false;
-    *out = Value();
-    Parser parser(text, maxValues);
-    if (text.compare(0, 3, "\xEF\xBB\xBF") == 0) parser.p += 3;   // a UTF-8 byte order mark
-    if (!parser.parseValue(out)) return false;
-    // Allow trailing whitespace only.
-    parser.skipWs();
-    return parser.p >= parser.end;
+    auto [value, whole] = nanoffi::call<std::pair<Value, bool>>(nano_ffi_json_parse, text, maxValues);
+    *out = std::move(value);
+    return whole;
 }
 
 std::string serialize(const Value& v, bool pretty) {
-    std::string out;
-    serializeTo(out, v, pretty, 0);
-    if (pretty) out.push_back('\n');
-    return out;
+    return nanoffi::call<std::string>(nano_ffi_json_serialize, v, pretty);
 }
 
-std::string utf8Text(const std::string& s) {
-    std::string out;
-    out.reserve(s.size());
-    for (size_t i = 0; i < s.size();) {
-        const unsigned char c = (unsigned char)s[i];
-        const size_t n = c < 0x80 ? 1 : c >= 0xC2 && c <= 0xDF ? 2 : (c & 0xF0) == 0xE0 ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
-        bool ok = n > 0 && s.size() - i >= n;
-        for (size_t k = 1; ok && k < n; k++) ok = ((unsigned char)s[i + k] & 0xC0) == 0x80;
-        if (ok && n > 2) {
-            // Longer than needed, half a surrogate pair, or above the last code point.
-            const unsigned char d = (unsigned char)s[i + 1];
-            ok = !((c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) || (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F));
-        }
-        if (ok) { out.append(s, i, n); i += n; }
-        else { out += "\xEF\xBF\xBD"; i++; }
-    }
-    return out;
-}
+std::string utf8Text(const std::string& s) { return nanoffi::call<std::string>(nano_ffi_json_utf8_text, s); }
 
 } // namespace njson
 } // namespace android

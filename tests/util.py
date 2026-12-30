@@ -181,6 +181,29 @@ def _kill_group(proc):
         pass
 
 
+_NANO_RUST = []
+
+
+def nano_rust(work=None):
+    """What a g++ line needs that has one of Nano's files whose code is Rust: the library, which rust/build.sh makes
+    (its compiler is downloaded the first time) where the C++ suites have theirs, and --gc-sections (nano/NanoFfi.h). It
+    goes after the sources. WORK: a folder that the sources were copied to, which gets the headers of it."""
+    if work:
+        for name in ("NanoFfi.h", "NanoFfiCall.h", "NanoFfiWire.h"):
+            shutil.copyfile(os.path.join(ROOT, "nano", name), os.path.join(work, name))
+    if not _NANO_RUST:
+        if sys.platform != "linux" or os.uname().machine != "x86_64":
+            raise unittest.SkipTest("Nano's Rust library is built on x86-64 Linux")
+        key = run(["cksum"], input=ROOT).stdout.split()[0]
+        out = os.path.join(os.path.expanduser("~"), ".cache", "thimsy", "rust-" + key)
+        proc = run(["bash", os.path.join(ROOT, "rust", "build.sh"), "x86_64-unknown-linux-gnu", os.path.join(out, "lib"),
+                    "libnano_ffi.a"], env={"THIMSY_RUST_TARGET_DIR": os.path.join(out, "target")}, timeout=900)
+        if proc.returncode:
+            raise AssertionError("rust/build.sh failed:\n" + proc.stderr)
+        _NANO_RUST.append(os.path.join(out, "lib", "libnano_ffi.a"))
+    return [_NANO_RUST[0], "-Wl,--gc-sections"]
+
+
 def run(cmd, env=None, cwd=None, input=None, timeout=120, path_prepend=()):
     """Runs CMD; returns the CompletedProcess with text stdout and stderr. Past TIMEOUT it is killed,
     with every process it started (its own session and process group), and RunTimeout (a

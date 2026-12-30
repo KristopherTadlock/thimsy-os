@@ -10,7 +10,8 @@
 #        FREETYPE_LIBS="$(pkg-config --libs freetype2)"
 #
 # Variables: O (the output folder, needed), CC, CXX, CFLAGS, CXXFLAGS, LDFLAGS, FREETYPE_CFLAGS,
-# FREETYPE_LIBS.
+# FREETYPE_LIBS, NANO_FFI (Nano's Rust for the machine that builds, a libnano_ffi.a; without it rust/build.sh, which
+# downloads its compiler the first time, makes it beside O's other files).
 PACK_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 PACK_NANO := $(abspath $(PACK_DIR)/..)
 ifeq ($(O),)
@@ -21,6 +22,13 @@ CXXFLAGS ?= -O2
 FREETYPE_CFLAGS ?= -I/usr/include/freetype2
 FREETYPE_LIBS ?= -lfreetype
 
+.DEFAULT_GOAL := all
+ifeq ($(NANO_FFI),)
+NANO_FFI := $(O)/rust/libnano_ffi_host.a
+$(NANO_FFI):
+	bash $(PACK_NANO)/../rust/build.sh x86_64-unknown-linux-gnu $(@D) $(@F)
+endif
+
 PACK_CXX_SRCS := bootscreen/nano_bootpack_tool.cpp bootscreen/NanoBootArt.cpp \
                  platform/linux/splash/NanoBootPack.cpp platform/linux/splash/StartScreen.cpp NanoBidi.cpp NanoI18n.cpp NanoJson.cpp
 PACK_C_SRCS := nanosvg/nanosvg_impl.c
@@ -30,8 +38,8 @@ PACK_INCLUDES := -I$(PACK_NANO) -I$(PACK_NANO)/platform/linux -I$(PACK_NANO)/boo
 .PHONY: all
 all: $(O)/nano-bootpack
 
-$(O)/nano-bootpack: $(PACK_OBJS)
-	$(CXX) $(LDFLAGS) $^ $(FREETYPE_LIBS) -lm -lpthread -o $@
+$(O)/nano-bootpack: $(PACK_OBJS) $(NANO_FFI)
+	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ $(FREETYPE_LIBS) -lm -lpthread -ldl -o $@
 
 $(O)/%.o: $(PACK_NANO)/%.cpp
 	@mkdir -p $(@D)

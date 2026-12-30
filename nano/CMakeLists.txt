@@ -605,7 +605,7 @@ if(NANO_BUILD_LINUX)
     install(TARGETS thimsy-pad-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 
     # thimsy-splash: the boot screen until Nano shows its menu (S00base starts it first of all, so it
-    # links nothing of Nano's but what it compiles itself: the picture's reader and the JSON parser).
+    # links nothing of Nano's but what it compiles itself, the picture's reader, and the JSON parser).
     foreach(_f IN ITEMS "${NANO_LINUX_SPLASH}" "${NANO_LINUX_SPLASH_MAIN}" "${NANO_LINUX_BOOTPACK}")
         if(NOT _f IN_LIST NANO_SRC_linux)
             message(FATAL_ERROR "nano: sources.txt's [linux] lacks ${_f} (the boot screen)")
@@ -615,7 +615,8 @@ if(NANO_BUILD_LINUX)
     add_executable(thimsy-splash "${NANO_DIR}/${NANO_LINUX_SPLASH_MAIN}" "${NANO_DIR}/${NANO_LINUX_SPLASH}"
                                  "${NANO_DIR}/${NANO_LINUX_BOOTPACK}" "${NANO_DIR}/${NANO_JSON}")
     target_include_directories(thimsy-splash PRIVATE "${NANO_DIR}" "${NANO_DIR}/platform/linux")
-    target_link_libraries(thimsy-splash PRIVATE Threads::Threads nano_flags)
+    target_link_libraries(thimsy-splash PRIVATE Threads::Threads nano::ffi nano_flags)
+    target_link_options(thimsy-splash PRIVATE "LINKER:--gc-sections")   # NanoFfi.h
     install(TARGETS thimsy-splash RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 

@@ -144,7 +144,15 @@ define THIMSY_RUST_BUILD_CMDS
 		$(THIMSY_RUST_CARGO) build --offline --locked --profile session --package $(THIMSY_RUST_SESSION))
 	$(THIMSY_RUST_CARGO) rustc --offline --locked --release --package $(THIMSY_RUST_STATIC) -- \
 		-C target-feature=+crt-static -C relocation-model=static
+	$(THIMSY_RUST_BUILD_HOST)
 endef
+
+# Nano's own library once more, for the build machine: thimsy-nano draws the boot
+# screen's picture there with Nano's code (nano/bootscreen/pack.mk).
+THIMSY_RUST_BUILD_HOST = cd $(@D) && \
+	$(HOST_MAKE_ENV) $(HOST_CONFIGURE_OPTS) $(HOST_PKG_CARGO_ENV) \
+		CARGO_TARGET_DIR=$(@D)/target-host \
+		cargo build --offline --locked --release --package nano-ffi --target $(RUSTC_HOST_NAME)
 
 # Where the program $(p) of the loops below, or a library, is.
 THIMSY_RUST_OUT = $(@D)/target/$(RUSTC_TARGET_NAME)/$(if $(filter $(THIMSY_RUST_SESSION_PROGRAMS),$(p)),session,release)
@@ -154,6 +162,8 @@ define THIMSY_RUST_INSTALL_STAGING_CMDS
 		$(STAGING_DIR)/usr/lib/libthimsy_ffi.a
 	$(INSTALL) -D -m 0644 $(THIMSY_RUST_OUT)/libnano_ffi_linux.a \
 		$(STAGING_DIR)/usr/lib/libnano_ffi.a
+	$(INSTALL) -D -m 0644 $(@D)/target-host/$(RUSTC_HOST_NAME)/release/libnano_ffi.a \
+		$(HOST_DIR)/lib/libnano_ffi.a
 endef
 
 define THIMSY_RUST_INSTALL_TARGET_CMDS

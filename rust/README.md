@@ -5,7 +5,8 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 
 | Path | What |
 |---|---|
-| `crates/nano-ffi` | everything of Nano's that is Rust, as one static library, `libnano_ffi.a`, which Nano's C++ links. `nano/NanoFfi.h` is its interface. So far it has one function, which gives the version that Nano logs at its start |
+| `crates/nano-core` | Nano's shared logic, for both images: a module for each of nano/'s that is Rust, without `unsafe` |
+| `crates/nano-ffi` | everything of Nano's that is Rust, as one static library, `libnano_ffi.a`, which Nano's C++ links, and all the `unsafe` code between the two (`bridge.rs`). `nano/NanoFfi.h` is its interface |
 | `crates/nano-rules` | rules that Nano has in C++ headers and the image's Rust programs follow too: the swap plan, the low-memory rule and others. `tests/headers.rs` calls both with the same inputs |
 | `crates/thimsy-base` | what the Linux image's programs share: the config store, crash-safe files, the store's watcher, uevents, a small JSON, the display's calls, processes, epoll, sockets. The `unsafe` calls into C are in it, but for a few that one program alone makes, in one file of its crate |
 | `crates/thimsy-ffi` | `thimsy-base` for the programs in C++, as one static library, `libthimsy_ffi.a`. `libthimsy/`'s headers are its interface: their C++ is a thin layer over `libthimsy/src/ffi.h` |
@@ -40,6 +41,28 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 
 One version of the compiler for both: `toolchain.sh` has it for Android and the tests, Buildroot for the Linux image, and
 the package stops the build when the two differ.
+
+## Nano's modules
+
+A module of `nano/` that is Rust keeps its header, so the C++ that uses it and its C++ tests do not change:
+
+| Where | What |
+|---|---|
+| `nano/NanoJson.h` | as it was |
+| `nano/NanoJson.cpp` | one call a function, through `nano/NanoFfiCall.h` |
+| `nano/NanoFfi.h` | a line for each function of the library, `NANO_FFI_CALL(nano_ffi_json_parse);` |
+| `crates/nano-ffi/src/json.rs` | the functions, in an `ffi!` block: what each takes and gives |
+| `crates/nano-core/src/json.rs` | the code. One module of Rust uses another directly |
+
+Every function has one form: its arguments are written one after another into bytes, and so is its answer
+(`nano/NanoFfiWire.h`, `crates/nano-core/src/wire.rs`), each with its kind in front, so that two sides that differ stop at
+once. A struct names its fields on both sides in one order (`wire`, `wire_struct!`). Where the code asks something of
+its caller (a setting, a download, how far it is) or can be told to stop, the call takes a `Host`. What lives longer than
+a call is an `Object`, whose memory is Rust's.
+
+A program with such a file links the library, with `--gc-sections`: Android's have `libnano_ffi_defaults`, CMake's
+`nano::ffi`, the host tests' Makefiles get it with libthimsy (`libthimsy.mk`), and a Python test that calls g++ itself adds
+`util.nano_rust()`.
 
 ## Rules
 

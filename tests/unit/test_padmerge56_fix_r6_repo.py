@@ -48,7 +48,8 @@ class Provisioning(util.TestCase):
             self.assertOk(util.run(["g++"] + FLAGS + ["-pthread", "-I", os.path.join(FIXTURE, "stubs"), "-I",
                                                       units.GTEST, "-I", work,
                                                       os.path.join(FIXTURE, "r6_provision_test.cpp")]
-                                  + [os.path.join(work, r) for r in rels if r.endswith(".cpp")] + ["-o", exe],
+                                  + [os.path.join(work, r) for r in rels if r.endswith(".cpp")]
+                                  + util.nano_rust(work) + ["-o", exe],
                                   timeout=300))
             proc = util.run([exe], timeout=120,
                             env=dict(os.environ, THIMSY_HOTKEYS=os.path.join(util.MODS, "hotkeys"),

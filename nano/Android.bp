@@ -312,19 +312,36 @@ cc_binary {
 cc_prebuilt_library_static {
     name: "libnano_ffi",
     enabled: false,
+    host_supported: true,
     arch: {
         arm64: {
-            enabled: true,
             srcs: ["prebuilt/libnano_ffi.a"],
         },
     },
+    target: {
+        android_arm64: {
+            enabled: true,
+        },
+        linux_glibc_x86_64: {
+            enabled: true,
+            srcs: ["prebuilt/libnano_ffi_host.a"],
+        },
+    },
     stl: "none",
+}
+
+// For every program with one of Nano's files whose code is Rust. --gc-sections: NanoFfi.h says why.
+cc_defaults {
+    name: "libnano_ffi_defaults",
+    static_libs: ["libnano_ffi"],
+    ldflags: ["-Wl,--gc-sections"],
 }
 
 // The background scrape service (NanoScrapeWorker.cpp, started by gammaos-nano.rc): only the
 // scraper, so a scrape running next to a game costs a few MB rather than a second copy of Nano.
 cc_binary {
     name: "gammaos-nano-scrape",
+    defaults: ["libnano_ffi_defaults"],
     cflags: [
         "-Wall",
         "-Werror",
@@ -470,6 +487,7 @@ cc_binary {
 // No EGL and no GLES: it draws with the CPU into its own SurfaceFlinger layer.
 cc_binary {
     name: "nano-rescue",
+    defaults: ["libnano_ffi_defaults"],
     srcs: [
         "rescue/nano_rescue.cpp",
         "NanoRescueCore.cpp",
@@ -804,6 +822,7 @@ prebuilt_etc {
 
 cc_defaults {
     name: "gammaos_nano_test_defaults",
+    defaults: ["libnano_ffi_defaults"],
     compile_multilib: "64",
     cflags: [
         "-Wall",
@@ -1093,6 +1112,7 @@ cc_test_host {
 // the layout at any size: nano-buttonmap SCENE.json FONT ARTDIR W H OUT.rgba.
 cc_binary_host {
     name: "nano-buttonmap",
+    defaults: ["libnano_ffi_defaults"],
     srcs: [
         "tools/nano_buttonmap.cpp",
         "NanoButtonMap.cpp",
@@ -1154,6 +1174,7 @@ sh_test_host {
 
 cc_defaults {
     name: "gammaos_nano_fuzz_defaults",
+    defaults: ["libnano_ffi_defaults"],
     host_supported: true,
     cflags: [
         "-Wall",

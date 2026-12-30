@@ -92,7 +92,7 @@ thimsy_patch_sha() {
 
 # What of rust/ the library is made from. A crate that nano-ffi comes to use
 # is added here (tests/unit/test_rust.py), one only the Linux image has is not.
-THIMSY_RUST_ANDROID="Cargo.toml Cargo.lock toolchain.sh build.sh nano-ffi.sh crates/nano-ffi/Cargo.toml crates/nano-ffi/src"
+THIMSY_RUST_ANDROID="Cargo.toml Cargo.lock toolchain.sh build.sh nano-ffi.sh crates/nano-ffi/Cargo.toml crates/nano-ffi/src crates/nano-core/Cargo.toml crates/nano-core/src"
 
 thimsy_rust_sha() {
   # In a subshell for its cd, and with the paths in the sum: a moved file is another source.

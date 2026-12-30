@@ -47,7 +47,7 @@ class Provisioning(util.TestCase):
     def build(self, work, name, sources, includes):
         exe = os.path.join(work, name)
         self.assertOk(util.run(["g++"] + FLAGS + ["-pthread"] + [a for i in includes for a in ("-I", i)]
-                               + sources + ["-o", exe], timeout=300))
+                               + sources + util.nano_rust(work) + ["-o", exe], timeout=300))
         return exe
 
     def setUp(self):

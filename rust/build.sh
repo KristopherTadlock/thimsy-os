@@ -6,6 +6,7 @@
 # TARGET: aarch64-linux-android (scripts/aosp/system.sh, before Android's own build), aarch64-unknown-linux-gnu or
 # x86_64-unknown-linux-gnu (the tests; the image's are Buildroot's, linux/package/thimsy-rust). FILE:
 #   libnano_ffi.a      all of Nano's Rust. For Linux libthimsy's code is in it too: a program has one Rust library
+#   libnano_ffi_host.a the same without libthimsy's, for the tools and tests that a PC runs of Android's build
 #   libthimsy_ffi.a    libthimsy's code, for the other programs in C++
 #   thimsy-prop, thimsy-readfile, thimsy-readahead     the image's small tools (crates/thimsy-tools)
 #   thimsy-charge, thimsy-stage, thimsy-swap, thimsy-update     programs with a crate of their own
@@ -35,7 +36,7 @@ export CARGO_HOME="$CARGO_TARGET_DIR/cargo-home"
 of() {
   case "$1:$target" in
     thimsy-session:*-linux-gnu | thimsy-program:*-linux-gnu) echo "thimsy-session $1 session" ;;
-    libnano_ffi.a:*-android) echo nano-ffi libnano_ffi.a ;;
+    libnano_ffi.a:*-android | libnano_ffi_host.a:x86_64-unknown-linux-gnu) echo nano-ffi libnano_ffi.a ;;
     libnano_ffi.a:*) echo nano-ffi-linux libnano_ffi_linux.a ;;
     libthimsy_ffi.a:*-linux-gnu) echo thimsy-ffi libthimsy_ffi.a ;;
     thimsy-prop:*-linux-gnu | thimsy-readfile:*-linux-gnu | thimsy-readahead:*-linux-gnu) echo "thimsy-tools $1" ;;
