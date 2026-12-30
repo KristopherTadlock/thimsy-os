@@ -294,6 +294,10 @@ class Volumes {
     // that device is not mounted.
     // Linux: a drive of kind "sd" is being checked, or is listed mounted before its mount shows.
     virtual bool slotVolumePresent() = 0;
+    // The places the folder browser opens on, in order: true with their paths, where the platform knows
+    // them. false: the caller lists internal storage and what is under /storage and /mnt/media_rw. Linux:
+    // the mounted drives, each once; internal storage only while there is no games drive (CU-FOLDERS-1).
+    virtual bool browseRoots(std::vector<std::string>* /*out*/) { return false; }
     // Links to volume `id`'s folders may name rawRoot(id) instead of /storage/<id> for the shipped
     // emulators. The firmware: the card's own mount is group sdcard_rw with group rwx and SELinux
     // is not enforcing, so the emulators skip the slow FUSE layer. Linux: false; /storage/<id> is
