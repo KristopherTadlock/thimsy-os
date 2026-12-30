@@ -881,8 +881,13 @@ private:
     // says that a copy in progress stops if USB Debugging changes during one (OLDVAL to VAL).
     bool debugCredentialGate(const char* key, const std::string& oldVal, const std::string& val,
                              std::function<void()> apply);
+    // Developer Options > Debugging Password (Linux, CU-DEBUG-PASSWORD-1), from either settings menu:
+    // the keyboard for a new root SSH password. Cancelled or empty, nothing changes.
+    void debugPasswordAsk();
+    // The keyboard's text to a worker that sets it (mDebugGate.submit). False: nothing was started.
+    bool debugPasswordSubmit(const std::string& password);
     // Each frame (one atomic load while no password is being set): the held write, or the notice
-    // that the password was not set.
+    // that the password was set, or why it was not.
     void debugGateTick();
     // The notice that USB Debugging's change stops a copy in progress (nanodebug::stopsTransfer).
     void debugTransferNotice(const std::string& key, const std::string& oldVal, const std::string& newVal);

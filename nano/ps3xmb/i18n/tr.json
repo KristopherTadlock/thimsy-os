@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Ağ cihazının işletim modunu seçin.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Ağ cihazının işletim modunu seçin.\nÇoğu durumda Otomatik Algıla seçeneğini belirtin.",
  "Select...": "Seç...",
- "Set": "Ayarla",
+ "Set": "Ayarlandı",
  "Set Manually": "Elle Ayarla",
  "Set how far the stick must move to register as a D-Pad press.": "Çubuğun D-Tuş basması olarak kaydedilmesi için ne kadar hareket etmesi gerektiğini ayarla.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "PSP® Yeniden Basımları için Ad Hoc Modu kanalını ayarla.",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "Dosyaları değiştiği için güncelleme yüklenmedi. Başka hiçbir şey değiştirilmedi.",
  "The card's games drive cannot be used now. Restart the system and try again.": "Kartın oyun sürücüsü şu anda kullanılamıyor. Sistemi yeniden başlatın ve yeniden deneyin.",
  "Shutting down...": "Kapatılıyor...",
- "Restarting...": "Yeniden başlatılıyor..."
+ "Restarting...": "Yeniden başlatılıyor...",
+ "Debugging Password": "Hata Ayıklama Parolası",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "SSH üzerinden root olarak oturum açma parolasını belirleyin. Eski parola gerekmez.",
+ "Choose another password": "Başka bir parola seçin",
+ "Everybody knows this one: it is the public default.": "Bunu herkes biliyor: herkese açık varsayılan parola.",
+ "The password was set": "Parola belirlendi",
+ "The password was not set": "Parola belirlenmedi"
 }

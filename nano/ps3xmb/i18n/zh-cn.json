@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "选择网络设备的操作模式。",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "选择网络设备的操作模式。\n在大多数情况下，选择自动检测。",
  "Select...": "选择...",
- "Set": "设置",
+ "Set": "已设置",
  "Set Manually": "手动设置",
  "Set how far the stick must move to register as a D-Pad press.": "设置摇杆必须移动多远才能被识别为D-Pad按下。",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "为PSP®Remasters设置Ad Hoc模式频道。",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "更新文件已被更改，因此未安装更新。其他内容均未更改。",
  "The card's games drive cannot be used now. Restart the system and try again.": "存储卡的游戏驱动器目前无法使用。请重新启动系统，然后重试。",
  "Shutting down...": "正在关机...",
- "Restarting...": "正在重新启动..."
+ "Restarting...": "正在重新启动...",
+ "Debugging Password": "调试密码",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "设置通过 SSH 以 root 身份登录的密码。不需要旧密码。",
+ "Choose another password": "请选择其他密码",
+ "Everybody knows this one: it is the public default.": "这个密码人人都知道：它是公开的默认密码。",
+ "The password was set": "密码已设置",
+ "The password was not set": "未设置密码"
 }

@@ -1896,7 +1896,7 @@
  "Server": "Palvelin",
  "Server address (name or IP, e.g. 192.168.1.10)": "Palvelimen osoite (nimi tai IP, esim. 192.168.1.10)",
  "Server not reachable": "Palvelin ei ole tavoitettavissa",
- "Set": "Aseta",
+ "Set": "Asetettu",
  "Set %s": "Aseta %s",
  "Set Boxart": "Aseta kansikuva",
  "Set Manually": "Aseta käsin",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "Päivitystä ei asennettu, koska sen tiedostot olivat muuttuneet. Mitään muuta ei muutettu.",
  "The card's games drive cannot be used now. Restart the system and try again.": "Kortin peliasemaa ei voi käyttää nyt. Käynnistä järjestelmä uudelleen ja yritä uudelleen.",
  "Shutting down...": "Sammutetaan...",
- "Restarting...": "Käynnistetään uudelleen..."
+ "Restarting...": "Käynnistetään uudelleen...",
+ "Debugging Password": "Virheenkorjauksen salasana",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Aseta salasana, jolla kirjaudutaan SSH:lla root-käyttäjänä. Vanhaa salasanaa ei tarvita.",
+ "Choose another password": "Valitse toinen salasana",
+ "Everybody knows this one: it is the public default.": "Kaikki tietävät tämän: se on julkinen oletussalasana.",
+ "The password was set": "Salasana asetettiin",
+ "The password was not set": "Salasanaa ei asetettu"
 }

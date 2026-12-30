@@ -415,6 +415,11 @@
     "nano:NanoTextWrap.h"
    ]
   },
+  "NanoDebugGate.h": {
+   "includes": [
+    "nano:platform/seams/Debug.h"
+   ]
+  },
   "NanoDeviceKeys.cpp": {
    "includes": [
     "nano:NanoDeviceKeys.h",

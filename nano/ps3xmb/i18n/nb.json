@@ -1896,7 +1896,7 @@
  "Server": "Server",
  "Server address (name or IP, e.g. 192.168.1.10)": "Serveradresse (navn eller IP, f.eks. 192.168.1.10)",
  "Server not reachable": "Serveren er ikke tilgjengelig",
- "Set": "Angi",
+ "Set": "Angitt",
  "Set %s": "Angi %s",
  "Set Boxart": "Angi omslag",
  "Set Manually": "Angi manuelt",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "Oppdateringen ble ikke installert fordi filene ble endret. Ingenting annet ble endret.",
  "The card's games drive cannot be used now. Restart the system and try again.": "Kortets spillstasjon kan ikke brukes nå. Start systemet på nytt og prøv igjen.",
  "Shutting down...": "Slår av...",
- "Restarting...": "Starter på nytt..."
+ "Restarting...": "Starter på nytt...",
+ "Debugging Password": "Passord for feilsøking",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Angi passordet for å logge på over SSH som root. Det gamle passordet trengs ikke.",
+ "Choose another password": "Velg et annet passord",
+ "Everybody knows this one: it is the public default.": "Alle kjenner dette: Det er det offentlige standardpassordet.",
+ "The password was set": "Passordet ble angitt",
+ "The password was not set": "Passordet ble ikke angitt"
 }

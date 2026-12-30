@@ -15,7 +15,7 @@
  */
 
 // The host's nanoplat::Capabilities (NanoPlatform.h; W6-caps): every capability answers as the
-// firmware's (true, but ShaderStatusEveryCustomType and SwapAutomatic false) unless the host config's
+// firmware's (true, but ShaderStatusEveryCustomType, SwapAutomatic and DebugPassword false) unless the host config's
 // "caps" object answers it ({"FactoryReset": false, ...}, HostConfig.h), so a scenario can show the
 // menus as a platform without a feature shows them, or with Linux's shader answers. Names are the
 // Cap enumerators'. Any thread.

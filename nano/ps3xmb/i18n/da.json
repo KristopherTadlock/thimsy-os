@@ -1896,7 +1896,7 @@
  "Server": "Server",
  "Server address (name or IP, e.g. 192.168.1.10)": "Serveradresse (navn eller IP, f.eks. 192.168.1.10)",
  "Server not reachable": "Serveren kan ikke nås",
- "Set": "Indstil",
+ "Set": "Indstillet",
  "Set %s": "Indstil %s",
  "Set Boxart": "Indstil boxart",
  "Set Manually": "Indstil manuelt",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "Opdateringen blev ikke installeret, fordi dens filer blev ændret. Intet andet blev ændret.",
  "The card's games drive cannot be used now. Restart the system and try again.": "Kortets spildrev kan ikke bruges nu. Genstart systemet, og prøv igen.",
  "Shutting down...": "Slukker...",
- "Restarting...": "Genstarter..."
+ "Restarting...": "Genstarter...",
+ "Debugging Password": "Adgangskode til fejlfinding",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Angiv adgangskoden til at logge ind over SSH som root. Den gamle adgangskode er ikke nødvendig.",
+ "Choose another password": "Vælg en anden adgangskode",
+ "Everybody knows this one: it is the public default.": "Alle kender denne: Den er den offentlige standard.",
+ "The password was set": "Adgangskoden blev angivet",
+ "The password was not set": "Adgangskoden blev ikke angivet"
 }

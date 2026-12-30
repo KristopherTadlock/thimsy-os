@@ -222,6 +222,16 @@ void NanoMenu::renderSettingsTree() {
                 float aw = measureText(arrow, rowScale);
                 drawText(arrow, rightEdge - aw, textY, rowScale,
                          0.90f, 0.55f, 0.35f, 0.8f);
+                if (node.source == SettingSource::kNone) break;
+                // An action on a stored value (Debugging Password) shows it before the arrow.
+                const std::string val = getSettingsCachedValue(nodeIdx);
+                for (const auto& o : parseListOptions(node.options)) {
+                    if (o.value != val) continue;
+                    const char* shown = trDyn(o.label.c_str());
+                    drawText(shown, rightEdge - aw - 12.0f * sf - measureText(shown, valueScale),
+                             y + rowH * 0.22f, valueScale, 0.85f, 0.85f, 0.50f, 0.90f);
+                    break;
+                }
                 break;
             }
             case SettingNodeType::kExtPad: {

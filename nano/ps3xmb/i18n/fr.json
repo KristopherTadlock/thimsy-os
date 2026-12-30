@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Sélectionnez le mode de fonctionnement de l'appareil réseau.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Sélectionnez le mode de fonctionnement de l'appareil réseau.\nDans la plupart des cas, sélectionnez Détection automatique.",
  "Select...": "Sélectionner...",
- "Set": "Définir",
+ "Set": "Défini",
  "Set Manually": "Définir manuellement",
  "Set how far the stick must move to register as a D-Pad press.": "Définit la distance que le stick doit parcourir pour être enregistré comme une pression D-Pad.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Définir le canal du mode Ad Hoc pour les Remasters PSP®.",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "La mise à jour n'a pas été installée car ses fichiers ont été modifiés. Rien d'autre n'a été changé.",
  "The card's games drive cannot be used now. Restart the system and try again.": "Le lecteur de jeux de la carte n'est pas utilisable pour le moment. Redémarrez le système et réessayez.",
  "Shutting down...": "Extinction...",
- "Restarting...": "Redémarrage..."
+ "Restarting...": "Redémarrage...",
+ "Debugging Password": "Mot de passe de débogage",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Définissez le mot de passe pour se connecter en SSH en tant que root. L'ancien mot de passe n'est pas nécessaire.",
+ "Choose another password": "Choisissez un autre mot de passe",
+ "Everybody knows this one: it is the public default.": "Tout le monde connaît celui-ci : c'est celui par défaut, public.",
+ "The password was set": "Le mot de passe a été défini",
+ "The password was not set": "Le mot de passe n'a pas été défini"
 }

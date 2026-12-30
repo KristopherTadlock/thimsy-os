@@ -115,9 +115,13 @@ bool validHash(const std::string& h) {
     return true;
 }
 
-bool credentialSet(const std::string& hashText, const std::string& authorizedKeys) {
+bool passwordOwn(const std::string& hashText) {
     const std::string hash = trimmed(hashText.substr(0, hashText.find('\n')));
-    if (validHash(hash) && hash != kDefaultHash) return true;
+    return validHash(hash) && hash != kDefaultHash;
+}
+
+bool credentialSet(const std::string& hashText, const std::string& authorizedKeys) {
+    if (passwordOwn(hashText)) return true;
     size_t i = 0;
     while (i < authorizedKeys.size()) {
         size_t j = authorizedKeys.find('\n', i);
@@ -330,6 +334,7 @@ class DebugModule : public Module {
         if (!linked) keys = readNoFollow(home + "/root/.ssh/authorized_keys", 1 << 20);
         const bool set = credentialSet(hash, keys);
         ctx.store().set(kCredentialKey, set ? "1" : "0");
+        ctx.store().set(kPasswordKey, passwordOwn(hash) ? "1" : "0");
         return set;
     }
 
@@ -438,6 +443,9 @@ class DebugModule : public Module {
         if (code == 0) {
             ctx.log("root's SSH password set");
             ctx.answer(pwReq_, "ok");
+        } else if (code == kPublicStatus) {
+            ctx.log("root's SSH password not set: the published default is refused");
+            ctx.answer(pwReq_, kPublicAnswer);
         } else {
             ctx.log("thimsy-ssh-passwd exited " + std::to_string(code));
             ctx.answer(pwReq_, "error:thimsy-ssh-passwd exited " + std::to_string(code));

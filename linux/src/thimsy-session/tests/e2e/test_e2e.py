@@ -3140,7 +3140,9 @@ case $1 in refuse*) exit 127 ;; esac
 """
 
 # thimsy-ssh-passwd: the password comes on its standard input and becomes the stored hash.
+# "public" stands for the published default, which it refuses with status 3.
 SSH_PASSWD = TOOL + """read -r pw
+[ "$pw" != public ] || exit 3
 [ "$pw" = "Sesame 12" ] && echo "thimsy-ssh-passwd read the password" >> "$THIMSY_ROOT/commands.log"
 mkdir -p "$THIMSY_ROOT/storage/.config/thimsy/ssh"
 echo '$5$salt$hash' > "$THIMSY_ROOT/storage/.config/thimsy/ssh/root.hash"
@@ -3244,6 +3246,10 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
         for text in (self.log(), self.r.read("/run/thimsy/log/deferred.log"), self.r.read("/commands.log")):
             self.assertNotIn("Sesame", text)
         self.assertEqual(self.prop("sys.thimsy.ssh.credential"), "1")
+        self.assertEqual(self.prop("sys.thimsy.ssh.password"), "1")
+        self.r.write(rel + nonce, "public\n", 0o600)
+        self.assertEqual(self.ask(35, "debug:set-password:" + nonce), "error:public password")
+        self.assertEqual(self.prop("sys.thimsy.ssh.password"), "1")
         self.set_persist("persist.thimsy.usb.debug", "1")
         wait_for(lambda: "D50ssh start" in self.commands(), what="SSH started")
         self.set_persist("persist.thimsy.usb.debug", "0")

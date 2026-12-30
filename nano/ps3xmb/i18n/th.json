@@ -1896,7 +1896,7 @@
  "Server": "เซิร์ฟเวอร์",
  "Server address (name or IP, e.g. 192.168.1.10)": "ที่อยู่เซิร์ฟเวอร์ (ชื่อหรือ IP เช่น 192.168.1.10)",
  "Server not reachable": "เข้าถึงเซิร์ฟเวอร์ไม่ได้",
- "Set": "ตั้งค่า",
+ "Set": "ตั้งค่าแล้ว",
  "Set %s": "ตั้ง %s",
  "Set Boxart": "ตั้งภาพกล่อง",
  "Set Manually": "ตั้งเอง",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "ไม่ได้ติดตั้งการอัปเดตเพราะไฟล์ถูกเปลี่ยนแปลง ไม่มีอะไรอื่นเปลี่ยนแปลง",
  "The card's games drive cannot be used now. Restart the system and try again.": "ใช้ไดรฟ์เกมของการ์ดไม่ได้ในขณะนี้ รีสตาร์ทระบบแล้วลองอีกครั้ง",
  "Shutting down...": "กำลังปิดเครื่อง...",
- "Restarting...": "กำลังรีสตาร์ท..."
+ "Restarting...": "กำลังรีสตาร์ท...",
+ "Debugging Password": "รหัสผ่านการดีบัก",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "ตั้งรหัสผ่านสำหรับเข้าสู่ระบบผ่าน SSH ในชื่อ root ไม่ต้องใช้รหัสผ่านเดิม",
+ "Choose another password": "เลือกรหัสผ่านอื่น",
+ "Everybody knows this one: it is the public default.": "ทุกคนรู้รหัสนี้ เพราะเป็นค่าเริ่มต้นสาธารณะ",
+ "The password was set": "ตั้งรหัสผ่านแล้ว",
+ "The password was not set": "ไม่ได้ตั้งรหัสผ่าน"
 }

@@ -333,6 +333,7 @@ static const Ps3DataItem kNetworkSettingsCh[] = {
 static const Ps3DataItem kDevOptionsCh[] = {
   {"USB Debugging",22,"Enable debug mode when a USB device is connected.","Off",1,nullptr,0},
   {"Wireless Debugging",22,"Allow debugging over Wi-Fi on a network you allow. On this build any computer on that network can connect without pairing: turn it off on public Wi-Fi.","Off",1,nullptr,0},
+  {"Debugging Password",22,"Set the password for logging in over SSH as root. The old password is not needed.","Not Set",1,nullptr,0},   // Linux only (Cap::DebugPassword)
   {"Stay Awake While Charging",22,"The screen will never sleep while charging.","Off",1,nullptr,0},
   {"Show Touches",22,"Show visual feedback for taps on the screen.","Off",1,nullptr,0},
   {"Pointer Location",22,"Show the pointer position and touch data on screen.","Off",1,nullptr,0},

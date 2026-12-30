@@ -1238,7 +1238,7 @@
  "Select the operation mode of the network device.": "حدد وضع تشغيل جهاز الشبكة.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "حدد وضع تشغيل جهاز الشبكة.\nفي معظم الحالات، حدد الكشف التلقائي.",
  "Select...": "حدد...",
- "Set": "تعيين",
+ "Set": "معيّن",
  "Set Manually": "عين يدوياً",
  "Set how far the stick must move to register as a D-Pad press.": "تعيين المسافة التي يجب أن تتحركها العصا للتسجيل كضغطة D-Pad.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "اضبط قناة وضع Ad Hoc لإعادات تصميم PSP®.",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "لم يتم تثبيت التحديث لأن ملفاته تغيّرت. لم يتغير أي شيء آخر.",
  "The card's games drive cannot be used now. Restart the system and try again.": "لا يمكن استخدام محرك الألعاب في البطاقة الآن. أعد تشغيل النظام ثم حاول مرة أخرى.",
  "Shutting down...": "جارٍ إيقاف التشغيل...",
- "Restarting...": "جارٍ إعادة التشغيل..."
+ "Restarting...": "جارٍ إعادة التشغيل...",
+ "Debugging Password": "كلمة مرور التصحيح",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "عيّن كلمة المرور لتسجيل الدخول عبر SSH باسم root. كلمة المرور القديمة غير مطلوبة.",
+ "Choose another password": "اختر كلمة مرور أخرى",
+ "Everybody knows this one: it is the public default.": "هذه يعرفها الجميع: إنها الكلمة الافتراضية المعلنة.",
+ "The password was set": "تم تعيين كلمة المرور",
+ "The password was not set": "لم يتم تعيين كلمة المرور"
 }

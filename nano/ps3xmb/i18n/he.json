@@ -1896,7 +1896,7 @@
  "Server": "שרת",
  "Server address (name or IP, e.g. 192.168.1.10)": "כתובת שרת (שם או IP, למשל 192.168.1.10)",
  "Server not reachable": "השרת אינו נגיש",
- "Set": "הגדר",
+ "Set": "הוגדר",
  "Set %s": "הגדר %s",
  "Set Boxart": "הגדר עטיפה",
  "Set Manually": "הגדרה ידנית",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "העדכון לא הותקן כי הקבצים שלו השתנו. שום דבר אחר לא השתנה.",
  "The card's games drive cannot be used now. Restart the system and try again.": "לא ניתן להשתמש כעת בכונן המשחקים של הכרטיס. הפעילו מחדש את המערכת ונסו שוב.",
  "Shutting down...": "כיבוי...",
- "Restarting...": "הפעלה מחדש..."
+ "Restarting...": "הפעלה מחדש...",
+ "Debugging Password": "סיסמת ניפוי באגים",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "הגדרת הסיסמה לכניסה דרך SSH בתור root. אין צורך בסיסמה הישנה.",
+ "Choose another password": "יש לבחור סיסמה אחרת",
+ "Everybody knows this one: it is the public default.": "את זו כולם מכירים: היא ברירת המחדל הציבורית.",
+ "The password was set": "הסיסמה הוגדרה",
+ "The password was not set": "הסיסמה לא הוגדרה"
 }

@@ -1896,7 +1896,7 @@
  "Server": "Server",
  "Server address (name or IP, e.g. 192.168.1.10)": "Serveradress (namn eller IP, t.ex. 192.168.1.10)",
  "Server not reachable": "Servern kan inte nås",
- "Set": "Ställ in",
+ "Set": "Inställt",
  "Set %s": "Ställ in %s",
  "Set Boxart": "Ställ in boxart",
  "Set Manually": "Ställ in manuellt",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "Uppdateringen installerades inte eftersom dess filer hade ändrats. Inget annat ändrades.",
  "The card's games drive cannot be used now. Restart the system and try again.": "Kortets spelenhet kan inte användas just nu. Starta om systemet och försök igen.",
  "Shutting down...": "Stänger av...",
- "Restarting...": "Startar om..."
+ "Restarting...": "Startar om...",
+ "Debugging Password": "Lösenord för felsökning",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Ange lösenordet för att logga in över SSH som root. Det gamla lösenordet behövs inte.",
+ "Choose another password": "Välj ett annat lösenord",
+ "Everybody knows this one: it is the public default.": "Alla känner till detta: det är det offentliga standardlösenordet.",
+ "The password was set": "Lösenordet angavs",
+ "The password was not set": "Lösenordet angavs inte"
 }

@@ -781,7 +781,8 @@ class Boot {
 // ARCHITECTURE-AUDIT.md R3 and R4): the menus ask Platform::has() and hide what the platform has
 // not implemented, so it is never attempted. The firmware's answers true for every capability
 // (Android does all of these today) except ShaderStatusEveryCustomType and SwapAutomatic, which say how
-// Android's shaders and swap file behave rather than what it can do (platform/firmware/Capabilities.cpp). Linux's answers
+// Android's shaders and swap file behave rather than what it can do, and DebugPassword, which only Linux
+// has (platform/firmware/Capabilities.cpp). Linux's answers
 // true only for what it really implements (platform/linux/Capabilities.cpp: what the image and the
 // device have is read once as Nano starts, a key the session writes is followed); the host's answers as
 // the firmware's unless its config answers otherwise, so a scenario can run with either platform's
@@ -926,6 +927,9 @@ enum class Cap {
     // folders until then. Linux: never; saves are on the games drive or a card by themselves
     // (Launcher's settleCardFiles, DECISIONS.md CU-CARD-FILES).
     EmulatorFilesMove,
+    // Developer Options > Debugging Password: setting root's SSH password at any time. The firmware:
+    // never; adbd has no password. Linux: where USB and Wireless Debugging are SSH.
+    DebugPassword,
     Count                // not a capability: how many there are
 };
 

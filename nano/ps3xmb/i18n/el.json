@@ -1896,7 +1896,7 @@
  "Server": "Διακομιστής",
  "Server address (name or IP, e.g. 192.168.1.10)": "Διεύθυνση διακομιστή (όνομα ή IP, π.χ. 192.168.1.10)",
  "Server not reachable": "Ο διακομιστής δεν είναι προσβάσιμος",
- "Set": "Ορισμός",
+ "Set": "Ορίστηκε",
  "Set %s": "Ορισμός %s",
  "Set Boxart": "Ορισμός εξωφύλλου",
  "Set Manually": "Χειροκίνητος ορισμός",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "Η ενημέρωση δεν εγκαταστάθηκε επειδή τα αρχεία της άλλαξαν. Τίποτα άλλο δεν άλλαξε.",
  "The card's games drive cannot be used now. Restart the system and try again.": "Η μονάδα παιχνιδιών της κάρτας δεν μπορεί να χρησιμοποιηθεί τώρα. Επανεκκινήστε το σύστημα και δοκιμάστε ξανά.",
  "Shutting down...": "Τερματισμός λειτουργίας...",
- "Restarting...": "Επανεκκίνηση..."
+ "Restarting...": "Επανεκκίνηση...",
+ "Debugging Password": "Κωδικός εντοπισμού σφαλμάτων",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Ορίστε τον κωδικό για σύνδεση μέσω SSH ως root. Ο παλιός κωδικός δεν χρειάζεται.",
+ "Choose another password": "Επιλέξτε άλλον κωδικό",
+ "Everybody knows this one: it is the public default.": "Αυτόν τον ξέρουν όλοι: είναι ο δημόσιος προεπιλεγμένος.",
+ "The password was set": "Ο κωδικός ορίστηκε",
+ "The password was not set": "Ο κωδικός δεν ορίστηκε"
 }

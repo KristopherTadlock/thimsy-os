@@ -1042,28 +1042,42 @@ bool NanoMenu::debugCredentialGate(const char* key, const std::string& oldVal, c
     // No confirm on toggling (as Android): only the credential is asked for. Setting it blocks
     // (Linux's session runs thimsy-ssh-passwd), so a worker does it and debugGateTick applies.
     openOskForPassword(trDyn("Set an SSH password for root"), [this](const std::string& pw) {
-        if (!mDebugGate.submit(
-                pw, [](std::function<void()> job) { std::thread(std::move(job)).detach(); },
-                [](const std::string& p) { return nanoseam::debug::setPassword(p); },
-                [this] { mDisplayDirty = true; }))
+        if (!debugPasswordSubmit(pw))
             showXmbMessage(trDyn("The password was not set; debugging stays off"), std::string(), 240);
         mDisplayDirty = true;
     });
     return true;
 }
 
-void NanoMenu::debugGateTick() {
-    switch (mDebugGate.tick()) {
-        case nanodebug::Gate::Tick::Applied:
-            mDisplayDirty = true;
-            break;
-        case nanodebug::Gate::Tick::Failed:
-            showXmbMessage(trDyn("The password was not set; debugging stays off"), std::string(), 240);
-            break;
-        case nanodebug::Gate::Tick::Idle:
-        case nanodebug::Gate::Tick::Running:
-            break;
+bool NanoMenu::debugPasswordSubmit(const std::string& password) {
+    return mDebugGate.submit(
+            password, [](std::function<void()> job) { std::thread(std::move(job)).detach(); },
+            [](const std::string& p) { return nanoseam::debug::setPassword(p); },
+            [this] { mDisplayDirty = true; });
+}
+
+void NanoMenu::debugPasswordAsk() {
+    if (!mDebugGate.ask()) {
+        showXmbMessage(trDyn("Setting the password..."), std::string(), 120);
+        return;
     }
+    openOskForPassword(trDyn("Set an SSH password for root"), [this](const std::string& pw) {
+        if (debugPasswordSubmit(pw)) showXmbMessage(trDyn("Setting the password..."), std::string(), 120);
+    });
+}
+
+void NanoMenu::debugGateTick() {
+    const nanodebug::Gate::Tick t = mDebugGate.tick();
+    if (t == nanodebug::Gate::Tick::Idle || t == nanodebug::Gate::Tick::Running) return;
+    const nanodebug::Notice n =
+            nanodebug::noticeFor(t, readSettingValue(SettingSource::kProp, nanodebug::kPasswordKey, "0") == "1");
+    if (n.refresh) {   // Debugging Password's value, in whichever menu shows it
+        mPs3BindCache.erase("Debugging Password");
+        refreshBoundValuesInStack();
+        if (mMenuState == MENU_SETTINGS) startSettingsValueRefresh();
+        mDisplayDirty = true;
+    }
+    if (*n.title) showXmbMessage(trDyn(n.title), *n.text ? trDyn(n.text) : "", n.frames);
 }
 
 void NanoMenu::debugTransferNotice(const std::string& key, const std::string& oldVal,

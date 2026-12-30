@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Выберите режим работы сетевого устройства.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Выберите режим работы сетевого устройства.\nВ большинстве случаев выберите Автоматическое определение.",
  "Select...": "Выберите...",
- "Set": "Установить",
+ "Set": "Задано",
  "Set Manually": "Установить вручную",
  "Set how far the stick must move to register as a D-Pad press.": "Установите, насколько далеко должен двигаться стик для регистрации нажатия D-Pad.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Установите канал режима Ad Hoc для PSP® Remasters.",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "Обновление не установлено, так как его файлы были изменены. Больше ничего не изменилось.",
  "The card's games drive cannot be used now. Restart the system and try again.": "Диск игр карты сейчас недоступен. Перезапустите систему и повторите попытку.",
  "Shutting down...": "Выключение...",
- "Restarting...": "Перезагрузка..."
+ "Restarting...": "Перезагрузка...",
+ "Debugging Password": "Пароль отладки",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Задайте пароль для входа по SSH как root. Старый пароль не нужен.",
+ "Choose another password": "Выберите другой пароль",
+ "Everybody knows this one: it is the public default.": "Этот знают все: это общеизвестный пароль по умолчанию.",
+ "The password was set": "Пароль задан",
+ "The password was not set": "Пароль не задан"
 }

@@ -1236,7 +1236,7 @@
  "Select the operation mode of the network device.": "Seleccione el modo de funcionamiento del dispositivo de red.",
  "Select the operation mode of the network device.\nIn most cases, select Auto-Detect.": "Seleccione el modo de funcionamiento del dispositivo de red.\nEn la mayoría de los casos, seleccione Detección automática.",
  "Select...": "Seleccionar...",
- "Set": "Establecer",
+ "Set": "Establecida",
  "Set Manually": "Establecer manualmente",
  "Set how far the stick must move to register as a D-Pad press.": "Establece hasta dónde debe moverse el stick para registrarse como una pulsación de cruceta.",
  "Set the Ad Hoc Mode channel for PSP® Remasters.": "Establece el canal del modo Ad Hoc para remasterizaciones PSP®.",
@@ -3913,5 +3913,11 @@
  "The update was not installed because its files were changed. Nothing else was changed.": "La actualización no se instaló porque sus archivos cambiaron. No se cambió nada más.",
  "The card's games drive cannot be used now. Restart the system and try again.": "La unidad de juegos de la tarjeta no se puede usar ahora. Reinicia el sistema e inténtalo de nuevo.",
  "Shutting down...": "Apagando...",
- "Restarting...": "Reiniciando..."
+ "Restarting...": "Reiniciando...",
+ "Debugging Password": "Contraseña de depuración",
+ "Set the password for logging in over SSH as root. The old password is not needed.": "Establece la contraseña para iniciar sesión por SSH como root. No se necesita la contraseña anterior.",
+ "Choose another password": "Elige otra contraseña",
+ "Everybody knows this one: it is the public default.": "Esta la conoce todo el mundo: es la predeterminada pública.",
+ "The password was set": "Se estableció la contraseña",
+ "The password was not set": "No se estableció la contraseña"
 }
