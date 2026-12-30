@@ -44,7 +44,8 @@ struct SpawnSpec {
 // the child exiting 127, with the reason in the log file.
 pid_t spawn(const SpawnSpec& spec, std::string* err = nullptr);
 
-// Waits up to timeoutMs for a child. False when it has not ended by then: it is still a child, and
+// Waits up to timeoutMs for a child, on its pidfd, so its end is seen at once (without one, before
+// Linux 5.3, it looks every 5 ms). False when it has not ended by then: it is still a child, and
 // the session's reap collects it later. *status as waitpid gives it. True with *status -1 when it is
 // no child (any more).
 bool waitChild(pid_t pid, int timeoutMs, int* status);

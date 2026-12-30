@@ -66,6 +66,8 @@ go into it a step at a time without BL31's own sleep. `thimsy-sleep-test facts`
 reads what must be right first. The steps for the first deep on an ARC-D are in
 docs/linux/TEST-PLAN.md (DEEPSLEEP). The freeze above came with the CPU and the
 GPU at full speed, so set both governors to `performance` first.
+`thimsy-bus-check` on a test card tells whether the power chip's bus is right at
+400 kHz (CU-RESTART-5): run it on a start without the kernel word and on one with it.
 
 Under its Android, the RK817's register 0xf4 reads 0x18
 (the sleep pin's function is reset, its polarity low); mainline's rk8xx suspend

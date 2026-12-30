@@ -1492,6 +1492,12 @@ bool NanoMenu::threadLoop() {
     // large buffers concurrently during startup).
     mallopt(M_CACHE_COUNT_MAX, 0);
     mallopt(M_PURGE_ALL, 0);
+    //
+    // THAT LOCK IS GONE (CU-MENU-MEMORY-1); persist.gammaos.nano.lock_all=1 brings it back. It filled every
+    // reserved page: whole thread stacks (8 MB each under glibc) and heaps, and freed heap could not go back.
+    // The home locks its program and the GL driver instead, as they are used, and has their files read ahead
+    // (menumemory::lockProgram). The overlay locks nothing: it let go at its first park anyway. What follows
+    // is the old lock's:
     // MCL_CURRENT | MCL_FUTURE: keep EVERY mapping (what is held of the fonts, glyph atlases, textures)
     // pinned resident. (The fonts are no mappings any more: Nano reads what it needs of them into its own
     // memory, on a thread, so no letter faults one back in: NanoFontSet.h.) This is REQUIRED on this EROFS/loop panel: dropping
@@ -1508,6 +1514,7 @@ bool NanoMenu::threadLoop() {
     // Linux's home locks on a thread of its own once the menu is up (locksPagesBeforeMenu,
     // NanoPageLock.h). The overlay locks here everywhere: it unlocks as soon as it parks.
     gHomePagesLocked = true;   // but for the lock on a thread below: true once that is through
+    const bool lockAll = property_get_bool("persist.gammaos.nano.lock_all", false);
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
     } else if (mOverlayMode && overlayLockCapMb() > 0) {
@@ -1515,22 +1522,41 @@ bool NanoMenu::threadLoop() {
         // as used: this overlay locks what its menu draws from, behind the app (overlayMemoryTick).
         mOverlayPagesLocked = false;
         ALOGI("NanoMenu: no mlockall: the Quick Menu's own memory is locked behind the app");
-    } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
-        gHomePagesLocked = false;
+    } else if (mOverlayMode && !lockAll) {
+        mOverlayPagesLocked = false;
         nanopagelock::Calls calls;
-        const auto lock = calls.lock;
-        calls.lock = [lock] {
-            nanoplat::get().boot->loadBeforeLateLock();
-            return lock();
+        calls.lock = [] {   // only the files, as the old lock read them in
+            menumemory::Calls k;
+            menumemory::readAhead(k, menumemory::choose(k.maps(), /*constants=*/true));
+            return 0;
         };
-        const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
+        nanopagelock::lockLater(0, [](int, long ms) {
+            ALOGI("NanoMenu: no page lock in the overlay: its program was read ahead in %ld ms", ms);
+        }, calls);
+    } else if (!mOverlayMode && (!lockAll || !nanoplat::get().boot->locksPagesBeforeMenu())) {
+        gHomePagesLocked = false;
+        const int delayMs = nanoplat::get().boot->locksPagesBeforeMenu() ? 0 : nanopagelock::kAfterMenuMs;
+        nanopagelock::Calls calls;
+        const auto all = calls.lock;
+        calls.lock = [all, lockAll] {
+            if (lockAll) {
+                nanoplat::get().boot->loadBeforeLateLock();
+                return all();
+            }
+            const int err = menumemory::lockProgram();
+            nanoplat::get().boot->readAheadForLater();
+            errno = err;
+            return err == 0 ? 0 : -1;
+        };
+        const char* const what = lockAll ? "mlockall" : "the program's page lock";
+        const int rc = nanopagelock::lockLater(delayMs, [what](int err, long ms) {
             gHomePagesLocked = true;
             FrameFlag::nudge();   // an idle home may build its menu now (homeAheadTick)
-            if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
-            else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
+            if (err == 0) ALOGW("NanoMenu: %s done in %ld ms, beside the menu", what, ms);
+            else ALOGW("NanoMenu: %s failed (%s), beside the menu", what, strerror(err));
         }, calls);
-        if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
-        else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
+        if (rc == 0) ALOGI("NanoMenu: %s in %d ms, on its own thread", what, delayMs);
+        else ALOGE("NanoMenu: no thread for %s (%s): the pages stay unlocked", what, strerror(rc));
         if (rc != 0) gHomePagesLocked = true;
     } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
         ALOGW("NanoMenu: mlockall done (scudo secondary cache disabled)");
@@ -2782,8 +2808,8 @@ bool NanoMenu::threadLoop() {
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
-                // stutter). Re-locked in overlayShow() BEFORE the overlay draws again, so
-                // the visible home/OSK keep the no-glyph-fault guarantee. Latched so it
+                // stutter). Only with persist.gammaos.nano.lock_all: without it the overlay
+                // locks nothing (CU-MENU-MEMORY-1). Never locked again (overlayShow). Latched so it
                 // runs once per park transition, not on every 250ms wait wakeup. Does NOT
                 // touch the wake path: overlayPoll() above still runs each tick and the
                 // property-wait below still fires the instant power-hold flips the trigger.

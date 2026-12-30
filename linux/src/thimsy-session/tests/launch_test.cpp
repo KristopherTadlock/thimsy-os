@@ -4471,6 +4471,47 @@ TEST_F(KeepRunningTest, AGameSwitchedToWithoutTheHookIsNotParked) {
     EXPECT_EQ(services.ended, 1);
 }
 
+// Leases not tried yet (CU-RESTART-6): the kept launch's own lease is the test.
+TEST_F(KeepRunningTest, KeptWhenLeasesWereNotTriedYet) {
+    services.store().set("sys.thimsy.display.leases", "");
+    startKeep();
+    const Run a = run("1");
+    EXPECT_TRUE(kms.master);
+    EXPECT_EQ(kms.leases.size(), 1u);
+    EXPECT_EQ(services.store().get("sys.thimsy.display.leases"), "1");   // the test, for Dual Screen too
+    EXPECT_TRUE(services.logged("is kept running: the game gets its own lease"));
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+}
+
+// And refused: the game runs, and going home ends it.
+TEST_F(KeepRunningTest, NotKeptWhenTheFirstLeaseIsRefused) {
+    services.store().set("sys.thimsy.display.leases", "");
+    kms.refuseLeases = true;
+    startKeep();
+    const Run a = run("1");
+    EXPECT_GT(a.game, 0);
+    EXPECT_FALSE(kms.master);
+    EXPECT_EQ(services.store().get("sys.thimsy.display.leases"), "0");
+    EXPECT_TRUE(services.logged("is not kept running: no display lease: CREATE_LEASE"));
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+}
+
+// A passing error leaves the question open.
+TEST_F(KeepRunningTest, NotKeptAndNothingLearnedFromAPassingError) {
+    services.store().set("sys.thimsy.display.leases", "");
+    kms.leaseError = ENOMEM;
+    startKeep();
+    const Run a = run("1");
+    EXPECT_GT(a.game, 0);
+    EXPECT_FALSE(kms.master);
+    EXPECT_EQ(services.store().get("sys.thimsy.display.leases"), "");
+    EXPECT_TRUE(services.logged("is not kept running: no display lease: CREATE_LEASE"));
+    services.endChild(a.game, SIGTERM);
+    services.endChild(a.stage, SIGTERM);
+}
+
 // The gates one by one: leases that do not work here, and RetroArch, which is never kept.
 TEST_F(KeepRunningTest, NotKeptWithoutLeasesNorForRetroArch) {
     startKeep();

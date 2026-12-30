@@ -482,6 +482,60 @@ class ReadBackTest(FakeZstd):
             shutil.rmtree(d)
 
 
+class WordsTest(FakeZstd):
+    """fit.py words: a test card's words, without a build (CU-RESTART-2)."""
+    WORDS = ["panel_sitronix_st7701.rg_arc_restart_off_ms=0", "panel_sitronix_st7701.rg_arc_short_waits=1"]
+    BOARD = {"device": "anbernic-rg-arc-d", "model": "Anbernic RG ARC-D",
+             "fdtfile": "rockchip/rk3566-anbernic-rg-arc-d.dtb", "enforced": "0"}
+
+    def words(self, blob, *words):
+        with tempfile.TemporaryDirectory() as d:
+            old, new = os.path.join(d, "boot.img"), os.path.join(d, "new.img")
+            with open(old, "wb") as f:
+                f.write(blob)
+            rc, out, err = run(["words", "--family", "rk3566", old, new, *words])
+            if not os.path.exists(new):
+                return rc, out + err, None
+            with open(new, "rb") as f:
+                return rc, out + err, f.read()
+
+    def test_only_the_command_line_changes(self):
+        before = fit.wrap(fake_fit(board=self.BOARD), b"THIMSFIT", START)
+        rc, out, after = self.words(before, *self.WORDS)
+        self.assertEqual(rc, 0, out)
+        a, b = (fit.check_boot_img(x, "rk3566", "zstd") for x in (before, after))
+        self.assertEqual(b["bootargs"], " ".join([FAM["bootargs"]] + self.WORDS))
+        self.assertTrue(b["ok"], b["problems"])
+        for key in ("kernel", "fdt", "board"):
+            self.assertEqual(a[key], b[key], key)
+        first = fit.START_ROOM
+        self.assertEqual(before[fit.SECTOR:first], after[fit.SECTOR:first])     # the start system
+        root, _total = fit.read_fdt(after[first:])
+        images = root.children["images"].children
+        self.assertEqual((images["kernel"].props["data"], images["fdt"].props["data"]), (KERNEL, DTB))
+
+    def test_every_length_of_the_line(self):
+        for n in range(1, 9):
+            rc, out, after = self.words(fit.wrap(fake_fit(), b"THIMSFIT", START), "x" * n)
+            self.assertEqual(rc, 0, out)
+            self.assertTrue(fit.check_boot_img(after, "rk3566", "zstd")["bootargs"].endswith(" " + "x" * n))
+
+    def test_twice(self):
+        _rc, _out, once = self.words(fit.wrap(fake_fit(), b"THIMSFIT", START), "a.b=1")
+        rc, out, twice = self.words(once, "a.b=2")
+        self.assertEqual(rc, 0, out)
+        self.assertTrue(fit.check_boot_img(twice, "rk3566", "zstd")["bootargs"].endswith(" a.b=1 a.b=2"))
+
+    def test_refusals_write_nothing(self):
+        good = fit.wrap(fake_fit(), b"THIMSFIT", START)
+        for blob, word in ((good, "root=/dev/mmcblk0p1"), (good, "init=/bin/sh"), (good, "two words"), (good, ""),
+                           (fit.wrap(fake_fit(bootargs=None), b"THIMSFIT", START), "a=1"),
+                           (fit.wrap(fake_fit(external=True), b"THIMSFIT", START), "a=1")):
+            rc, out, after = self.words(blob, word)
+            self.assertNotEqual(rc, 0, out)
+            self.assertIsNone(after)
+
+
 class MapTest(unittest.TestCase):
     cfg = fit.FAMILIES["rk3566"]
 

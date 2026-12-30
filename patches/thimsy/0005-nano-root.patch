@@ -32872,10 +32872,10 @@ index 00000000000..2bb00cb31be
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
 new file mode 100644
-index 00000000000..89198736701
+index 00000000000..08a3784c69c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,390 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33098,6 +33098,15 @@ index 00000000000..89198736701
 +    // A park: whether the set stays (freeMb -1: not known, so no).
 +    static bool keep(long freeMb) { return freeMb >= kKeepMb; }
 +
++    // Whether all of the menu stays at a park, or only its small set. roomy: a device with 3 GB or more.
++    // launching: the app has no picture yet, and this overlay was the home before it (Android): RAM that is free
++    // now is what the app is about to take, and the home's pictures are the overlay's too (CU-MENU-MEMORY-6).
++    static bool keepAll(bool roomy, long freeMb, bool launching) { return roomy || (!launching && keep(freeMb)); }
++
++    // Whether the overlay's own pages go to compressed memory at such a park: only when RAM is short now. Else the
++    // first raise in each game would wait for them to come back, and the kernel takes them itself if it must.
++    static bool pageOut(bool keepsAll, long freeMb) { return !keepsAll && !keep(freeMb); }
++
 +    // The overlay parked (again): the app settles anew, and a set given back may be built again.
 +    void parked() { *this = Ahead(pace_); }
 +
@@ -33166,6 +33175,10 @@ index 00000000000..89198736701
 +    // next is of the small set).
 +    bool busy(bool left, bool small) const { return left && (small || (!gone_ && (begun_ || ramMs_ == 0))); }
 +
++    // The app is up and leaves too little RAM for the small set, so it is not begun: nothing is on its way, though
++    // busy() says that something is left.
++    bool refused(bool small) const { return small && readyMs_ >= 0 && ramMs_ != 0 && !smallBegun_; }
++
 +    // How long the parked loop may sleep (idleMs: what it sleeps by itself).
 +    long long waitMs(long long nowMs, bool left, long long idleMs, bool small = false, bool early = false) const {
 +        // No picture (the app loads, or the hook went): next() has nothing until it is there, so no waking up
@@ -33203,17 +33216,19 @@ index 00000000000..89198736701
 +class FocusedFor {
 + public:
 +    static constexpr int kPictureMs = 4000;
-+    // app: the package with focus, "" none.
-+    bool up(long long nowMs, const std::string& app) {
-+        if (app != app_) {
++    // app: the package with focus, "" none. launch: what the launch that brought it is known by, another for
++    // each: RetroArch with the next game is the same package, and loads anew (CU-MENU-MEMORY-8).
++    bool up(long long nowMs, const std::string& app, const std::string& launch = std::string()) {
++        if (app != app_ || launch != launch_) {
 +            app_ = app;
++            launch_ = launch;
 +            sinceMs_ = nowMs;
 +        }
 +        return !app_.empty() && nowMs - sinceMs_ >= kPictureMs;
 +    }
 +
 + private:
-+    std::string app_;
++    std::string app_, launch_;
 +    long long sinceMs_ = 0;
 +};
 +
@@ -36456,10 +36471,10 @@ index 00000000000..0be2fc63bb8
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPageLock.h b/frameworks/base/cmds/gammaos-nano/NanoPageLock.h
 new file mode 100644
-index 00000000000..81748c0a6f5
+index 00000000000..08efa1702d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPageLock.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,95 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36476,8 +36491,9 @@ index 00000000000..81748c0a6f5
 + * limitations under the License.
 + */
 +
-+// The start-up lock of the home's pages in memory (threadLoop's mlockall), done later on a thread of
-+// its own where the platform asks for that. mlockall reads in every file Nano has mapped before it
++// The start-up lock of the home's pages in memory (threadLoop), done on a thread of its own. Since
++// CU-MENU-MEMORY-1 it is the program's alone (NanoMenuMemory.h lockProgram); the default here is the full
++// one of before, persist.gammaos.nano.lock_all. mlockall reads in every file Nano has mapped before it
 +// returns: 1.4 s on the RG ARC-D (its first starts, 2026-12-26), all of it on the render thread
 +// between the splash and the menu. Locking is per process, so any thread can do it, and the other
 +// threads go on meanwhile: the kernel lets go of the process's memory map while it reads.
@@ -37020,10 +37036,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..a778fa50af2
+index 00000000000..144896f59a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1318 @@
+@@ -0,0 +1,1325 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37320,6 +37336,10 @@ index 00000000000..a778fa50af2
 +    // that device is not mounted.
 +    // Linux: a drive of kind "sd" is being checked, or is listed mounted before its mount shows.
 +    virtual bool slotVolumePresent() = 0;
++    // The places the folder browser opens on, in order: true with their paths, where the platform knows
++    // them. false: the caller lists internal storage and what is under /storage and /mnt/media_rw. Linux:
++    // the mounted drives, each once; internal storage only while there is no games drive (CU-FOLDERS-1).
++    virtual bool browseRoots(std::vector<std::string>* /*out*/) { return false; }
 +    // Links to volume `id`'s folders may name rawRoot(id) instead of /storage/<id> for the shipped
 +    // emulators. The firmware: the card's own mount is group sdcard_rw with group rwx and SELinux
 +    // is not enforcing, so the emulators skip the slow FUSE layer. Linux: false; /storage/<id> is
@@ -37761,10 +37781,13 @@ index 00000000000..a778fa50af2
 +    // a thread of its own once the menu is up, since reading every mapped file in from a card held the
 +    // menu back for 1.4 s (NanoPageLock.h). The overlay instance does not ask.
 +    virtual bool locksPagesBeforeMenu() = 0;
-+    // On that thread, just before it locks: load what the start left for later, so that the lock holds it in
-+    // memory too (Linux: the libraries of platform/linux/lazy). A platform that locks before the menu is
-+    // never asked.
++    // Only with the full lock (persist.gammaos.nano.lock_all), on that thread, just before it locks: load what
++    // the start left for later, so that the lock holds it in memory too (Linux: the libraries of
++    // platform/linux/lazy). A platform that locks before the menu is never asked.
 +    virtual void loadBeforeLateLock() {}
++    // Otherwise, on the same thread: have those files read into the page cache, and load nothing, so that a
++    // first use does not wait for the card and costs no memory before.
++    virtual void readAheadForLater() {}
 +
 +    // Non-blocking, any thread: the system service Nano's sound output goes through is up
 +    // (bootSoundStart's thread waits for it before it opens the boot sound; the firmware's is

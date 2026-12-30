@@ -16,7 +16,7 @@
      "package": "joey64",
      "paths": ["usr/bin/joey64", "usr/lib/joey64", "usr/share/thimsy/joey64"]},
     {"id": "hakux", "kind": "program", "group": "hakux", "name": "hakuX", "folder": "hakux",
-     "package": "hakux",
+     "package": "hakux", "classes": "usr/lib/hakux/lib/classes",
      "paths": ["usr/bin/hakux", "usr/lib/hakux", "usr/share/thimsy/hakux"]},
     {"id": "browser", "kind": "program", "group": "browser", "name": "Web Browser", "folder": "browser",
      "package": "thimsy-cog",
