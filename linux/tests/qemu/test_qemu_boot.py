@@ -100,6 +100,11 @@ E9_APPEND = "root=/dev/vda3 rootfstype=erofs ro gpt init=/init console=ttyAMA0 v
 
 # --- what is read from the console and the screen ------------------------------------
 
+# The games and pictures of the pack-in index that are not on the drive (%s), then how many it names.
+INDEXED_FILES = ("grep -o '@GAMES@/[^\"]*' /usr/share/thimsy/pack-ins/nano-index.json | sort -u | { n=0; "
+                 "while IFS= read -r f; do n=$((n + 1)); [ -s \"%s/${f#@GAMES@/}\" ] || echo \"$f\"; done; echo $n; }")
+
+
 def shell_line(command: str, tag: str) -> str:
     """COMMAND as it is typed at the console: each line it prints comes back as "TAG: line", then
     "TAG: rc=N". The console echoes what is typed, so the line itself never has "TAG: " in it."""
@@ -545,6 +550,10 @@ class QemuBootTest(unittest.TestCase):
             missing = root.run("cd /usr/share/thimsy/pack-ins && find ROMs -type f | "
                                "while IFS= read -r f; do [ -f \"%s/$f\" ] || echo \"$f\"; done" % folder, 180)[1]
             self.assertEqual(missing, [], "pack-in games that are not on the drive")
+        else:   # the system has only their index (linux/docs/programs.md 2): each game and picture it names
+            rc, out = root.run(INDEXED_FILES % folder, 180)
+            self.assertEqual((rc, out[:-1]), (0, []), "of the pack-in games, not on the drive")
+            self.assertGreater(int(out[-1]), 0, "the index names no games")
 
     def test_08_network_eth0_has_an_address(self) -> None:
         rc, out = self.shell().poll("ip -4 -o addr show dev eth0 scope global",
@@ -673,6 +682,24 @@ class ConsoleTest(unittest.TestCase):
             typed = shell_line(command, "sh12")
             r = subprocess.run(SH + ["-c", typed], stdout=subprocess.PIPE, universal_newlines=True, timeout=60)
             self.assertEqual(shell_output(["# " + typed] + r.stdout.splitlines(), "sh12"), want, command)
+
+    @unittest.skipIf(SH is None, "no POSIX shell found")
+    def test_the_indexed_games_that_are_missing(self) -> None:
+        assert SH is not None
+        with tempfile.TemporaryDirectory() as tmp:
+            top, drive = Path(tmp).as_posix(), Path(tmp) / "drive"
+            text = json.dumps({"items": [
+                {"rom": "@GAMES@/ROMs/gb/A Game (v1.0).gb", "box": "@GAMES@/ES-DE/a.png", "desc": "Its $HOME"},
+                {"rom": "@GAMES@/ROMs/nes/B.nes", "box": "@GAMES@/ES-DE/a.png"},
+                {"rom": "/data/system/C.scummvm"}]}, indent=2)
+            (Path(tmp) / "index.json").write_text(text, encoding="utf-8")
+            for name, data in (("ROMs/gb/A Game (v1.0).gb", "a"), ("ES-DE/a.png", "a"), ("ROMs/nes/B.nes", "")):
+                (drive / name).parent.mkdir(parents=True, exist_ok=True)
+                (drive / name).write_text(data, encoding="utf-8")
+            command = INDEXED_FILES.replace("/usr/share/thimsy/pack-ins/nano-", top + "/") % drive.as_posix()
+            r = subprocess.run(SH + ["-c", shell_line(command, "sh4")], stdout=subprocess.PIPE,
+                               universal_newlines=True, timeout=60)
+        self.assertEqual(shell_output(r.stdout.splitlines(), "sh4"), (0, ["@GAMES@/ROMs/nes/B.nes", "3"]))
 
     def test_an_answer_among_other_lines(self) -> None:
         typed = shell_line("ls", "sh3")
