@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Vanhan version säilyttämiseen ei ole tilaa. Jos uusi ei käynnisty, tarvitset täyden päivitystiedoston tietokoneelta. Asennetaanko ilman paluumahdollisuutta?",
  "The update to Thimsy %s did not start. Your old version is back.": "Päivitys versioon Thimsy %s ei käynnistynyt. Vanha versiosi on palautettu.",
  "The update was not installed because its files were changed. Nothing else was changed.": "Päivitystä ei asennettu, koska sen tiedostot olivat muuttuneet. Mitään muuta ei muutettu.",
- "The card's games drive cannot be used now. Restart the system and try again.": "Kortin peliasemaa ei voi käyttää nyt. Käynnistä järjestelmä uudelleen ja yritä uudelleen."
+ "The card's games drive cannot be used now. Restart the system and try again.": "Kortin peliasemaa ei voi käyttää nyt. Käynnistä järjestelmä uudelleen ja yritä uudelleen.",
+ "Shutting down...": "Sammutetaan...",
+ "Restarting...": "Käynnistetään uudelleen..."
 }

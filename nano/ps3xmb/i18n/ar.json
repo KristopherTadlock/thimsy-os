@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "لا توجد مساحة للاحتفاظ بالإصدار القديم. إذا لم يبدأ الإصدار الجديد، فستحتاج إلى ملف التحديث الكامل من كمبيوتر. هل تريد التثبيت دون إمكانية الرجوع؟",
  "The update to Thimsy %s did not start. Your old version is back.": "لم يبدأ التحديث إلى Thimsy %s. تمت استعادة إصدارك القديم.",
  "The update was not installed because its files were changed. Nothing else was changed.": "لم يتم تثبيت التحديث لأن ملفاته تغيّرت. لم يتغير أي شيء آخر.",
- "The card's games drive cannot be used now. Restart the system and try again.": "لا يمكن استخدام محرك الألعاب في البطاقة الآن. أعد تشغيل النظام ثم حاول مرة أخرى."
+ "The card's games drive cannot be used now. Restart the system and try again.": "لا يمكن استخدام محرك الألعاب في البطاقة الآن. أعد تشغيل النظام ثم حاول مرة أخرى.",
+ "Shutting down...": "جارٍ إيقاف التشغيل...",
+ "Restarting...": "جارٍ إعادة التشغيل..."
 }

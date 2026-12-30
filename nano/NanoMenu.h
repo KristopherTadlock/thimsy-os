@@ -1037,6 +1037,8 @@ private:
 
     // Quick Resume
     void prepareShutdown(const char* action);
+    void sayPowerGoes(bool restart);         // "Shutting down...", once, on the home or over the game
+    bool mPowerGoesSaid = false;
     bool isRetroArchRunning();
 
     // Brightness control

@@ -161,7 +161,7 @@ class World:
     SH_TOOLS = ["mount", "umount", "e2fsck", "sync", "fsync", "modprobe", "thimsy-prop",
                 "thimsy-padd", "amixer", "alsactl", "dd", "chown", "chattr", "dropbear",
                 "dropbearkey", "tcpsvd", "dbus-daemon", "dbus-uuidgen", "bluetoothd", "flock",
-                "sha256sum", "thimsy-btagent", "bluealsa", "thimsy-btaudio"]
+                "sha256sum", "thimsy-btagent", "bluealsa", "thimsy-btaudio", "poweroff", "reboot"]
     # The trivial fakes: log the call (as rcs_fake_tool.log_call does), fail
     # without an effect after a power cut, and do the little each one does.
     SH_FAKE = r"""#!/bin/sh
@@ -5055,7 +5055,11 @@ class TestTornGpt(unittest.TestCase):
         rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
         code = "\n".join(check_rcs.split_comment(line)[0] for line in rck.splitlines())
         self.assertLess(code.index('while [ -d "$R/run/thimsy/boot/firstboot.lock" ]'),
-                        code.index("kill -TERM -1"))
+                        code.index('[ -n "$R" ] || end_programs'))
+        for signal in ("kill -TERM -1", "kill -KILL -1"):   # nowhere but in end_programs
+            self.assertEqual(code.count(signal), 1)
+            self.assertLess(code.index("end_programs() {"), code.index(signal))
+            self.assertLess(code.index(signal), code.index("VERB= asked= closed="))
 
 
 @needs_sh
@@ -5091,23 +5095,23 @@ class TestInitGlue(WorldCase):
         self.assertIn("S02props failed (1)", self.w.boot_log())
         self.assertTrue((self.w.root / "run/thimsy/boot/rcs-done").exists())
 
-    def test_rcd_starts_in_order_and_stops_in_reverse(self) -> None:
+    def test_rcd_starts_in_order(self) -> None:
         deferred = self.w.root / INITD / "deferred"
         self.stand_in(deferred / "D20sound", rc=1)
         self.w.run(INITD + "/rcD", "start")
         self.assertEqual(self.ran(), [n + " start" for n in check_rcs.D_ORDER])
         self.assertIn("D20sound start failed (1)", self.w.boot_log())
         self.assertTrue((self.w.root / "run/thimsy/boot/deferred-done").exists())
-        self.w.run(INITD + "/rcD", "stop")
-        self.assertEqual(self.ran(), [n + " stop" for n in reversed(check_rcs.D_ORDER)])
-        self.assertEqual(self.w.run(INITD + "/rcD", "restart", check=False).returncode, 2)
+        self.assertNotIn("last shutdown", self.w.boot_log())
+        self.assertEqual(self.w.run(INITD + "/rcD", "stop", check=False).returncode, 2)
 
-    def test_rck_stops_the_services_then_syncs_and_unmounts(self) -> None:
+    def test_rck_saves_the_sound_then_syncs_and_unmounts(self) -> None:
+        # CU-SHUTDOWN: the other services are ended with every other program, not one after the other.
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/mmcblk1p4 /storage ext4 rw 0 0\n"
                                     "/dev/mmcblk1p6 /storage/AAAA-0001 exfat rw 0 0\n"
                                     "/dev/mmcblk1p6 /storage/AAAA-0001/sub exfat rw 0 0\n")
         self.w.run(INITD + "/rcK")
-        self.assertEqual(self.ran(), [n + " stop" for n in reversed(check_rcs.D_ORDER)])
+        self.assertEqual(self.ran(), ["D20sound stop"])
         self.assertEqual([(c["tool"], c["args"]) for c in self.w.calls()],
                          [("sync", []), ("umount", ["/storage/AAAA-0001/sub"]),
                           ("umount", ["/storage/AAAA-0001"]), ("umount", ["/storage"]), ("sync", [])])
@@ -5121,7 +5125,7 @@ class TestInitGlue(WorldCase):
 
     def test_rck_ends_the_swap_area_before_the_drives(self) -> None:
         self.w.write("proc/mounts", "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p6 /storage/AAAA-0001 exfat rw 0 0\n")
-        self.swap("[ \"$(tail -n 1 \"$THIMSY_ROOT/ran\")\" = 'D05family stop' ] || exit 1\n")
+        self.swap("[ \"$(tail -n 1 \"$THIMSY_ROOT/ran\")\" = 'D20sound stop' ] || exit 1\n")
         self.w.run(INITD + "/rcK")
         self.assertEqual([(c["tool"], c["args"]) for c in self.w.calls()],
                          [("thimsy-swap", ["off"]), ("sync", []), ("umount", ["/storage/AAAA-0001"]),
@@ -5152,6 +5156,130 @@ class TestInitGlue(WorldCase):
         self.assertLess(time.monotonic() - began, 7)
         p.communicate(timeout=60)
         self.assertIn("the swap area does not end", self.w.read("dev/kmsg"))
+
+    # CU-SHUTDOWN: rcK ends the device itself, and each step's time reaches the next start's log.
+    LAST = "storage/.config/thimsy/root/last-shutdown"
+
+    def shutdown(self, line: str) -> None:
+        self.w.write("proc/mounts", "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p6 /storage/AAAA-0001 exfat rw 0 0\n")
+        self.w.write("run/thimsy/boot/shutdown", line)
+        (self.w.root / self.LAST).parent.mkdir(parents=True, exist_ok=True)
+
+    def test_rck_ends_the_device_once_all_is_closed(self) -> None:
+        for verb in ("poweroff", "reboot"):
+            with self.subTest(verb):
+                self.w.log.unlink(missing_ok=True)
+                self.shutdown(verb + " 1.00 1.10\n")
+                self.w.write("sys/class/backlight/panel/brightness", "128\n")
+                self.w.run(INITD + "/rcK")
+                self.assertEqual([(c["tool"], c["args"]) for c in self.w.calls()],
+                                 [("sync", []), ("umount", ["/storage/AAAA-0001"]), ("umount", ["/storage"]),
+                                  ("sync", []), (verb, ["-f"])])
+                self.assertEqual(self.w.read("sys/class/backlight/panel/brightness"), "0\n")
+
+    def test_rck_leaves_an_end_it_was_not_told_to_init(self) -> None:
+        # "reboot" at a root shell, Ctrl-Alt-Del, or a file that says something else.
+        for line in (None, "halt 1.00 1.10\n", "\n"):
+            with self.subTest(line):
+                self.w.log.unlink(missing_ok=True)
+                self.shutdown(line or "")
+                if line is None:
+                    (self.w.root / "run/thimsy/boot/shutdown").unlink()
+                self.w.run(INITD + "/rcK")
+                self.assertEqual([c["tool"] for c in self.w.calls()], ["sync", "umount", "umount", "sync"])
+
+    def test_the_next_start_logs_the_steps_once(self) -> None:
+        self.w.write("dev/kmsg", "")
+        self.shutdown("poweroff 1.02 1.04\n")   # /proc/uptime stays at 1.25 here
+        self.w.run(INITD + "/rcK")
+        self.assertEqual(self.w.read(self.LAST), "poweroff at 1.25 s: games closed 0.02, init 0.21, sound 0.00, "
+                         "programs 0.00, written 0.00, drives 0.00\n")
+        self.assertIn("rcK done: poweroff: games closed 0.02, ", self.w.read("dev/kmsg"))
+        self.assertIn(", data partition 0.00", self.w.read("dev/kmsg"))
+        kept = self.w.read(self.LAST).strip()
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(self.w.boot_log().count("rcD: last shutdown: " + kept), 1)
+        self.assertFalse((self.w.root / self.LAST).exists())
+        self.w.run(INITD + "/rcD", "start")
+        self.assertEqual(self.w.boot_log().count("last shutdown"), 1)
+
+    def test_which_programs_a_shutdown_waits_for(self) -> None:
+        rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
+        body = rck[rck.index("programs_left() {"):]
+        body = body[:body.index("\n}\n") + 3]
+        write_lf(self.w.root / "left", '#!/bin/sh\nR=$THIMSY_ROOT\n' + body
+                 + 'if programs_left; then echo "$LEFT" > "$R/left.out"; else echo none > "$R/left.out"; fi\n')
+        os.chmod(str(self.w.root / "left"), 0o755)
+
+        def left(**stats: str) -> str:
+            shutil.rmtree(str(self.w.root / "proc"))
+            for pid, stat in dict({"p1": "1 (init) S 0 1", "p2": "2 (kthreadd) S 0 0"}, **stats).items():
+                self.w.write("proc/%s/stat" % pid[1:], stat + "\n")
+            self.w.run("left")
+            return self.w.read("left.out").strip()
+
+        self.assertEqual(left(), "none")
+        self.assertEqual(left(p70="70 (kworker/0:1 (x) y) I 2 0"), "none")
+        self.assertEqual(left(p99901="99901 (thimsy-nano) Z 200 5"), "none")   # ended, not collected yet
+        self.assertEqual(left(p99901="99901 (thimsy-nano) R 200 5"), "thimsy-nano")
+        self.assertEqual(left(p99902="99902 (Web Content) D 1 5"), "Web Content")
+
+    def end_programs(self, look: int, ends_on: str = "", after: int = 0) -> Tuple[List[str], str, int]:
+        """rcK's end_programs over a fake /proc with one program, "stuck": the signals sent, what the step
+        is called, and the hundredths of a second it took. One look with its sleep takes `look` of them.
+        The program goes `after` looks behind the signal ends_on, or never."""
+        rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
+        functions = rck[rck.index("centis() {"):rck.index("VERB= asked= closed=")]
+        # kill and sleep are the test's own. Should the shell take its own kill all the same, it ends
+        # before a signal goes to the programs of the computer that runs the test.
+        write_lf(self.w.root / "end", '''#!/bin/sh
+. "$THIMSY_ROOT/usr/share/thimsy/init/lib.sh"
+%s
+now=10000 goes=
+tick() { printf '%%d.%%02d 1.00\\n' $((now / 100)) $((now %% 100)) > "$R/proc/uptime"; }
+gone() { if [ "$goes" = 0 ]; then rm -rf "$R/proc/70"; fi; }
+kill() {
+	[ "$1" != -0 ] || return 0
+	echo "$*" >> "$R/signals"
+	if [ "$1" = "%s" ]; then goes=%d; gone; fi
+}
+sleep() {
+	now=$((now + %d))
+	tick
+	if [ -n "$goes" ]; then goes=$((goes - 1)); gone; fi
+}
+kill -0 stand-in 2>/dev/null || exit 3
+tick
+end_programs
+echo "$((now - 10000)) $ENDED" > "$R/end.out"
+''' % (functions, ends_on, after, look))
+        os.chmod(str(self.w.root / "end"), 0o755)
+        shutil.rmtree(str(self.w.root / "proc"))
+        self.w.write("proc/1/stat", "1 (init) S 0 1\n")
+        self.w.write("proc/70/stat", "70 (stuck) S 1 70\n")
+        self.w.write("signals", "")
+        self.w.run("end")
+        took, name = self.w.read("end.out").strip().split(" ", 1)
+        return self.w.read("signals").splitlines(), name, int(took)
+
+    def test_a_program_that_ends_by_itself_is_waited_for_no_longer(self) -> None:
+        both = ["-TERM -1", "-KILL -1"]   # the KILL is for what may have started behind the last look
+        self.assertEqual(self.end_programs(9, "-TERM", 0), (both, "programs", 0))
+        self.assertEqual(self.end_programs(9, "-TERM", 3), (both, "programs (last stuck)", 27))
+
+    def test_a_program_that_stays_is_killed_after_five_seconds(self) -> None:
+        # 0.09 s a look, as on the RG ARC-D: a count of 100 looks would be 9 s. One look more at most.
+        both = ["-TERM -1", "-KILL -1"]
+        self.assertEqual(self.end_programs(9, "-KILL", 0), (both, "programs (stuck killed)", 504))
+        # Its end is waited for before the drives are closed.
+        self.assertEqual(self.end_programs(9, "-KILL", 2), (both, "programs (stuck killed)", 522))
+
+    def test_a_program_no_signal_ends_holds_the_shutdown_six_seconds(self) -> None:
+        both = ["-TERM -1", "-KILL -1"]
+        self.assertEqual(self.end_programs(9), (both, "programs (stuck killed)", 504 + 108))
+        # A slow look (a busy card) and a clock that stands still end it as well.
+        self.assertEqual(self.end_programs(200), (both, "programs (stuck killed)", 600 + 200))
+        self.assertEqual(self.end_programs(0), (both, "programs (stuck killed)", 0))
 
     def test_rck_makes_a_busy_mount_read_only(self) -> None:
         self.w.run(INITD + "/rcK", env={"THIMSY_FAKE_FAIL": "umount"})

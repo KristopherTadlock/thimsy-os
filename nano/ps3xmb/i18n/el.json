@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Δεν υπάρχει χώρος για να κρατηθεί η παλιά έκδοση. Αν η νέα δεν ξεκινήσει, θα χρειαστείτε το πλήρες αρχείο ενημέρωσης από υπολογιστή. Εγκατάσταση χωρίς δυνατότητα επιστροφής;",
  "The update to Thimsy %s did not start. Your old version is back.": "Η ενημέρωση σε Thimsy %s δεν ξεκίνησε. Η παλιά σας έκδοση επανήλθε.",
  "The update was not installed because its files were changed. Nothing else was changed.": "Η ενημέρωση δεν εγκαταστάθηκε επειδή τα αρχεία της άλλαξαν. Τίποτα άλλο δεν άλλαξε.",
- "The card's games drive cannot be used now. Restart the system and try again.": "Η μονάδα παιχνιδιών της κάρτας δεν μπορεί να χρησιμοποιηθεί τώρα. Επανεκκινήστε το σύστημα και δοκιμάστε ξανά."
+ "The card's games drive cannot be used now. Restart the system and try again.": "Η μονάδα παιχνιδιών της κάρτας δεν μπορεί να χρησιμοποιηθεί τώρα. Επανεκκινήστε το σύστημα και δοκιμάστε ξανά.",
+ "Shutting down...": "Τερματισμός λειτουργίας...",
+ "Restarting...": "Επανεκκίνηση..."
 }

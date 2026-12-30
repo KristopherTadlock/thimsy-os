@@ -29,8 +29,8 @@
 // "home 1", "overlay 0" and so on, each setOwnTimeout as "1" or "0", and each is a {"ev":"power"}
 // event, "op" "screen_hold" (with "overlay" and "hold") or "own_timeout" (with "own").
 // fileTransferActive reports what setFakeFileTransfer set (false by default).
-// takePowerHold and shutdownStarted read the session's keys (sys.thimsy.key.power_long and
-// sys.thimsy.shutdown_started) through Linux's own watches (platform/linux/SessionKeyWatch.h), so a
+// takePowerHold, shutdownStarted and shutdownRestarts read the session's keys (sys.thimsy.key.power_long,
+// sys.thimsy.shutdown_started and sys.thimsy.shutdown_restart) through Linux's own watches (platform/linux/SessionKeyWatch.h), so a
 // scenario drives them with set_prop; the first takePowerHold call only records the count, each
 // later change is reported once, and a key is read only when its serial moves.
 // setFakePowerHoldCount and setFakeShutdownStarted write those keys for the unit tests.

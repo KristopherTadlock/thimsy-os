@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Нет места, чтобы сохранить старую версию. Если новая не запустится, понадобится полный файл обновления с компьютера. Установить без возможности возврата?",
  "The update to Thimsy %s did not start. Your old version is back.": "Обновление до Thimsy %s не запустилось. Старая версия возвращена.",
  "The update was not installed because its files were changed. Nothing else was changed.": "Обновление не установлено, так как его файлы были изменены. Больше ничего не изменилось.",
- "The card's games drive cannot be used now. Restart the system and try again.": "Диск игр карты сейчас недоступен. Перезапустите систему и повторите попытку."
+ "The card's games drive cannot be used now. Restart the system and try again.": "Диск игр карты сейчас недоступен. Перезапустите систему и повторите попытку.",
+ "Shutting down...": "Выключение...",
+ "Restarting...": "Перезагрузка..."
 }

@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Er is geen ruimte om de oude versie te bewaren. Als de nieuwe niet start, heb je het volledige updatebestand van een computer nodig. Installeren zonder weg terug?",
  "The update to Thimsy %s did not start. Your old version is back.": "De update naar Thimsy %s is niet gestart. Je oude versie is terug.",
  "The update was not installed because its files were changed. Nothing else was changed.": "De update is niet geïnstalleerd omdat de bestanden zijn gewijzigd. Verder is er niets gewijzigd.",
- "The card's games drive cannot be used now. Restart the system and try again.": "Het gamestation van de kaart kan nu niet worden gebruikt. Start het systeem opnieuw en probeer het nogmaals."
+ "The card's games drive cannot be used now. Restart the system and try again.": "Het gamestation van de kaart kan nu niet worden gebruikt. Start het systeem opnieuw en probeer het nogmaals.",
+ "Shutting down...": "Uitschakelen...",
+ "Restarting...": "Opnieuw opstarten..."
 }

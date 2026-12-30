@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Det er ikke plass til å beholde den gamle versjonen. Hvis den nye ikke starter, trenger du den fullstendige oppdateringsfilen fra en datamaskin. Vil du installere uten en vei tilbake?",
  "The update to Thimsy %s did not start. Your old version is back.": "Oppdateringen til Thimsy %s startet ikke. Den gamle versjonen din er tilbake.",
  "The update was not installed because its files were changed. Nothing else was changed.": "Oppdateringen ble ikke installert fordi filene ble endret. Ingenting annet ble endret.",
- "The card's games drive cannot be used now. Restart the system and try again.": "Kortets spillstasjon kan ikke brukes nå. Start systemet på nytt og prøv igjen."
+ "The card's games drive cannot be used now. Restart the system and try again.": "Kortets spillstasjon kan ikke brukes nå. Start systemet på nytt og prøv igjen.",
+ "Shutting down...": "Slår av...",
+ "Restarting...": "Starter på nytt..."
 }

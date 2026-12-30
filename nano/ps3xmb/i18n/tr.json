@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "Eski sürümü saklamak için yer yok. Yenisi başlamazsa bir bilgisayardan tam güncelleme dosyası gerekir. Geri dönüş olmadan yüklensin mi?",
  "The update to Thimsy %s did not start. Your old version is back.": "Thimsy %s güncellemesi başlamadı. Eski sürümünüz geri geldi.",
  "The update was not installed because its files were changed. Nothing else was changed.": "Dosyaları değiştiği için güncelleme yüklenmedi. Başka hiçbir şey değiştirilmedi.",
- "The card's games drive cannot be used now. Restart the system and try again.": "Kartın oyun sürücüsü şu anda kullanılamıyor. Sistemi yeniden başlatın ve yeniden deneyin."
+ "The card's games drive cannot be used now. Restart the system and try again.": "Kartın oyun sürücüsü şu anda kullanılamıyor. Sistemi yeniden başlatın ve yeniden deneyin.",
+ "Shutting down...": "Kapatılıyor...",
+ "Restarting...": "Yeniden başlatılıyor..."
 }

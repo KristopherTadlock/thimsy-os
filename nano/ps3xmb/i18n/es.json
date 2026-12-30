@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "No hay espacio para conservar la versión anterior. Si la nueva no se inicia, necesitarás el archivo de actualización completo desde un ordenador. ¿Instalar sin posibilidad de volver atrás?",
  "The update to Thimsy %s did not start. Your old version is back.": "La actualización a Thimsy %s no se inició. Has vuelto a tu versión anterior.",
  "The update was not installed because its files were changed. Nothing else was changed.": "La actualización no se instaló porque sus archivos cambiaron. No se cambió nada más.",
- "The card's games drive cannot be used now. Restart the system and try again.": "La unidad de juegos de la tarjeta no se puede usar ahora. Reinicia el sistema e inténtalo de nuevo."
+ "The card's games drive cannot be used now. Restart the system and try again.": "La unidad de juegos de la tarjeta no se puede usar ahora. Reinicia el sistema e inténtalo de nuevo.",
+ "Shutting down...": "Apagando...",
+ "Restarting...": "Reiniciando..."
 }

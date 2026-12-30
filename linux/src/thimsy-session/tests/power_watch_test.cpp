@@ -148,6 +148,12 @@ TEST(PowerWatch, ASuspendEndsAHoldButNotAShutdownUnderWay) {
     EXPECT_NE(u.nextDeadline(), kNever);   // the 60 s guard goes on
 }
 
+// rcK reads the times with /proc/uptime's two decimals.
+TEST(PowerWatch, ShutdownLineHasUptimesDecimals) {
+    EXPECT_EQ(shutdownLine("reboot", 19735, 19740), "reboot 19.73 19.74\n");
+    EXPECT_EQ(shutdownLine("poweroff", 5000, 3605019), "poweroff 5.00 3605.01\n");
+}
+
 TEST(PowerWatch, EveryPressStartsANewHold) {
     PowerWatch w;
     w.onKey(true, 0);

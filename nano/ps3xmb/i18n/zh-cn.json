@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "没有空间保留旧版本。如果新版本无法启动，您需要从电脑复制完整的更新文件。要在无法恢复的情况下安装吗？",
  "The update to Thimsy %s did not start. Your old version is back.": "更新到 Thimsy %s 后无法启动。已恢复您的旧版本。",
  "The update was not installed because its files were changed. Nothing else was changed.": "更新文件已被更改，因此未安装更新。其他内容均未更改。",
- "The card's games drive cannot be used now. Restart the system and try again.": "存储卡的游戏驱动器目前无法使用。请重新启动系统，然后重试。"
+ "The card's games drive cannot be used now. Restart the system and try again.": "存储卡的游戏驱动器目前无法使用。请重新启动系统，然后重试。",
+ "Shutting down...": "正在关机...",
+ "Restarting...": "正在重新启动..."
 }

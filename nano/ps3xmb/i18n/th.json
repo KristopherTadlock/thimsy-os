@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "ไม่มีพื้นที่พอสำหรับเก็บเวอร์ชันเก่า หากเวอร์ชันใหม่ไม่เริ่มทำงาน คุณจะต้องใช้ไฟล์อัปเดตฉบับเต็มจากคอมพิวเตอร์ ติดตั้งโดยย้อนกลับไม่ได้หรือไม่",
  "The update to Thimsy %s did not start. Your old version is back.": "การอัปเดตเป็น Thimsy %s ไม่เริ่มทำงาน เวอร์ชันเก่าของคุณกลับมาแล้ว",
  "The update was not installed because its files were changed. Nothing else was changed.": "ไม่ได้ติดตั้งการอัปเดตเพราะไฟล์ถูกเปลี่ยนแปลง ไม่มีอะไรอื่นเปลี่ยนแปลง",
- "The card's games drive cannot be used now. Restart the system and try again.": "ใช้ไดรฟ์เกมของการ์ดไม่ได้ในขณะนี้ รีสตาร์ทระบบแล้วลองอีกครั้ง"
+ "The card's games drive cannot be used now. Restart the system and try again.": "ใช้ไดรฟ์เกมของการ์ดไม่ได้ในขณะนี้ รีสตาร์ทระบบแล้วลองอีกครั้ง",
+ "Shutting down...": "กำลังปิดเครื่อง...",
+ "Restarting...": "กำลังรีสตาร์ท..."
 }

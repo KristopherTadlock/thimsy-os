@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "אין מקום לשמור את הגרסה הישנה. אם החדשה לא תעלה, תצטרכו את קובץ העדכון המלא ממחשב. להתקין בלי דרך חזרה?",
  "The update to Thimsy %s did not start. Your old version is back.": "העדכון ל-Thimsy %s לא עלה. הגרסה הישנה שלכם חזרה.",
  "The update was not installed because its files were changed. Nothing else was changed.": "העדכון לא הותקן כי הקבצים שלו השתנו. שום דבר אחר לא השתנה.",
- "The card's games drive cannot be used now. Restart the system and try again.": "לא ניתן להשתמש כעת בכונן המשחקים של הכרטיס. הפעילו מחדש את המערכת ונסו שוב."
+ "The card's games drive cannot be used now. Restart the system and try again.": "לא ניתן להשתמש כעת בכונן המשחקים של הכרטיס. הפעילו מחדש את המערכת ונסו שוב.",
+ "Shutting down...": "כיבוי...",
+ "Restarting...": "הפעלה מחדש..."
 }

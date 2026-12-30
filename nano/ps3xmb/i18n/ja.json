@@ -3911,5 +3911,7 @@
  "There is no room to keep the old version. If the new one does not start, you will need the full update file from a computer. Install without a way back?": "以前のバージョンを残す空き容量がありません。新しいバージョンが起動しない場合、パソコンから完全な更新ファイルをコピーする必要があります。元に戻せない状態でインストールしますか？",
  "The update to Thimsy %s did not start. Your old version is back.": "Thimsy %s への更新は起動しませんでした。以前のバージョンに戻りました。",
  "The update was not installed because its files were changed. Nothing else was changed.": "更新ファイルが変更されたため、更新はインストールされませんでした。ほかには何も変更されていません。",
- "The card's games drive cannot be used now. Restart the system and try again.": "カードのゲームドライブは現在使用できません。システムを再起動して、もう一度お試しください。"
+ "The card's games drive cannot be used now. Restart the system and try again.": "カードのゲームドライブは現在使用できません。システムを再起動して、もう一度お試しください。",
+ "Shutting down...": "電源を切っています...",
+ "Restarting...": "再起動しています..."
 }
