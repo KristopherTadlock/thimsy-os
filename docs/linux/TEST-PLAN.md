@@ -448,7 +448,9 @@ Round 2 (2026-12-14):
 - [x] On a PC: `powercut_test`, `updater_test`, `test_update_model.py`, `test_update_trial.py`, `test_qemu_update.py`, the session's and Nano's `updater`/`update` tests, the image tools' tests (`linux/docs/update.md`, "Tests").
 - [ ] A build of `thimsy_rk3566_hw_dev` with the test layout: the host tools draw the start system's texts (`images/start/640x480.pack`), `25-boot-img.sh` packs it (under 4 MiB), and the image passes `40-gpt-check.sh`. `thimsy-update` and `thimsy-start` (static) cross-build with their CMake files by hand; Buildroot's recipe has not run.
 - [ ] Android build window: `NanoMenuOta.cpp`, `NanoMenu.h`, `NanoMenuPhotos.cpp` and `platform/firmware/Updater.cpp` compile; System Update from a `.zip` on the Cube is as before; the photo cache still goes to 96 MB.
-- [ ] On the RG ARC-D: the list in TODO.md, "One copy of the system".
+- [x] The review of the merge (CU-ONE-COPY-14), on a PC: `NanoEsdeThemeFallback_test` (when the first load waits), `volumes_test` (where a set goes; whether the drive is still coming), `privileges_test` (the room for a memory file; a helper's goes).
+- [ ] Android build window: `platform/firmware/StorePaths.cpp`, `NanoMenuEsdeMenu.cpp` and `NanoThemeEngine.cpp` compile; on the Cube a downloaded theme still goes to `/data/system/nano_esde_themes`, and a start with one chosen is as before.
+- [ ] On the RG ARC-D: the list in TODO.md, "One copy of the system" (m to o are CU-ONE-COPY-14's).
 
 ### Catch-up UPDATER: System Update from an update file, A/B halves and roll-back (2026-12-08): replaced by CU-ONE-COPY, above
 

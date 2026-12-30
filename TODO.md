@@ -2299,6 +2299,9 @@ On the RG ARC-D, with a development image (test layout) and a second one some ve
 - [ ] j. Two cards in the ARC's two slots, one of them a copy of the other made during an update: "Remove the other card".
 - [ ] k. After the way back in e, and after a power-off while "Preparing" ran: `Linux/var/update` on the drive is empty a minute after the menu shows.
 - [ ] l. The first start of a newly written card, twice: `sfdisk --dump` afterwards shows the games entry as basic data and random GUIDs, the second start formats nothing, and `update.log` has no error.
+- [ ] m. A downloaded theme chosen, then three cold starts: the menu comes up in that theme at once, without the default one first, and the log has "waited ... ms for the drive with theme set" (CU-ONE-COPY-14). With the default theme chosen that line is not there, and the start takes as long as before.
+- [ ] n. The chosen theme's folder renamed on a computer: the menu comes up in the default theme, no more than about 3 s later than usual. Renamed back while the card is in: the chosen theme comes by itself within a few seconds.
+- [ ] o. Development image: after `kill -SEGV` of the PDF helper with a manual open, `/storage/.nano-core` has its file; after the next start of Nano it is gone, and Nano's own, if there was one, is still there.
 
 Then:
 

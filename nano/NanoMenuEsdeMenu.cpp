@@ -26,6 +26,7 @@
 #include "NanoOskText.h"   // wipe: the typed text may be a password
 #include "platform/seams/FileOps.h"  // the installer's folders (CU-HTTP-SEAM)
 #include "platform/seams/Http.h"     // the list and zip downloads (CU-HTTP-SEAM)
+#include "platform/seams/StorePaths.h"  // themesOnStore
 
 #include <cutils/properties.h>
 #include <utils/SystemClock.h>
@@ -37,7 +38,6 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <sys/wait.h>
 
 #include <GLES2/gl2.h>
@@ -1044,11 +1044,9 @@ void NanoMenu::esdeDlStop() {
     if (mEsdeDlThread.joinable()) mEsdeDlThread.detach();
 }
 
-// nanoesdedl::installRoot for this device. storeThemes: the ES-DE folder's themes, "" when it is not there.
+// Where a set is installed. storeThemes: the ES-DE folder's themes, "" when it is not there.
 static std::string esdeDlRoot(const std::string& storeThemes) {
-    struct statvfs data;
-    const bool known = statvfs("/data", &data) == 0;
-    return nanoesdedl::installRoot(known ? (uint64_t)data.f_blocks * data.f_frsize : 0, storeThemes);
+    return nanoseam::themesOnStore(storeThemes) ? storeThemes : nanoesdedl::kThemeRoot;
 }
 
 void NanoMenu::esdeDlStartFetch() {

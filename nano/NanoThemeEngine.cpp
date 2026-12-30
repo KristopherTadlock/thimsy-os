@@ -32,6 +32,7 @@
 #include "nanosvg.h"           // vendored SVG parser (declarations; impl in libnanosvg_nano)
 #include "nanosvgrast.h"       // vendored SVG rasterizer
 #include "platform/seams/Apps.h"   // androidGamesIconDir
+#include "platform/seams/StorePaths.h"   // storeOnItsWay
 #include "stb_image.h"         // stbi_info for raster art dimensions (impl in NanoMenuPS3Icons.cpp)
 
 #include <android/imagedecoder.h>   // universal raster decode (webp/gif/heif/avif) - many ES-DE themes ship webp
@@ -729,6 +730,19 @@ void NanoMenu::ensureEsdeTheme() {
     }
 
     nanoplat::get().display->bootStatus("theme");   // at a start on Linux, under the boot screen's picture
+    if (!mEsdeEverLoaded && want != kEsdeDefaultSet) {   // the default never waits, nor asks for the drives
+        const int64_t from = (int64_t)uptimeMillis();
+        int64_t waited = 0;
+        while (esdethemefb::waitForStore(want, !esdeSetDir(want).empty(), kEsdeDefaultSet, nanoseam::storeOnItsWay(),
+                                         waited)) {
+            mRenderHeartbeat.fetch_add(1, std::memory_order_relaxed);
+            usleep(20000);
+            waited = (int64_t)uptimeMillis() - from;
+        }
+        if (waited > 0)
+            ALOGI("esde: waited %lld ms for the drive with theme set '%s': %s", (long long)waited, want.c_str(),
+                  esdeSetDir(want).empty() ? "not found" : "found");
+    }
     mEsdeSetName = want;
     mEsdeLoaded = true;   // latch even on failure so we don't retry every frame
     { nanoesde::Theme none; mEsdeAltDoc.swap(none); }   // the other aspect's parse of the old files
