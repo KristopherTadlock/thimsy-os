@@ -431,11 +431,13 @@ exec "%s" -I -S "%s" "$@"
 
     # running ------------------------------------------------------------------
     def command(self, rel: str, *args: str) -> List[str]:
-        """What runs rel: a program itself, a script by the shell."""
+        """What runs rel: a program itself, a script by the shell (which says so when there is none)."""
         assert SH is not None
         path = self.root / rel
-        with open(str(path), "rb") as f:
-            program = f.read(4) == b"\x7fELF"
+        program = False
+        if path.exists():
+            with open(str(path), "rb") as f:
+                program = f.read(4) == b"\x7fELF"
         return ([] if program else SH) + [posix(path)] + list(args)
 
     def popen(self, rel: str, *args: str) -> subprocess.Popen:
