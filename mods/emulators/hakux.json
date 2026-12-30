@@ -17,8 +17,8 @@
   "defaults": [{"system": "xbox"}],
   "files": {
     "shared": [
-      {"base": "config", "rel": "files/native/states", "card": "native/states", "class": "states", "point": "none"},
-      {"base": "config", "rel": "files/native", "card": "native", "class": "drive", "unit": "folder"}
+      {"base": "share", "rel": "files/native/states", "card": "native/states", "class": "states", "point": "none"},
+      {"base": "share", "rel": "files/native", "card": "native", "class": "drive", "unit": "folder"}
     ]
   },
   "launch": {

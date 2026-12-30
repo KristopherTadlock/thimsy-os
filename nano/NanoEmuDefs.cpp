@@ -605,13 +605,17 @@ bool parseSharedFiles(const njson::Value& root, Origin origin, Definition* out, 
     // is moved, and the old copy deleted.
     std::string home = out->configHome;
     while (home.size() > 1 && home.back() == '/') home.pop_back();
-    const std::string kConfig = "/.config/";
-    const size_t at = home.find(kConfig);
+    // hakuX has one folder for its settings and data, the share one: config.home is that itself.
+    const std::string kShare = "/.local/share/" + out->cardFolder;
+    size_t at = home.find("/.config/");
+    if (at == std::string::npos && home.size() > kShare.size() &&
+        home.compare(home.size() - kShare.size(), kShare.size(), kShare) == 0)
+        at = home.size() - kShare.size();
     if (at == std::string::npos || at == 0) {
-        *why = "files.shared needs a config.home in a .config folder";
+        *why = "files.shared needs a config.home in a .config folder, or its own in .local/share";
         return false;
     }
-    const std::string share = home.substr(0, at) + "/.local/share/" + out->cardFolder;
+    const std::string share = home.substr(0, at) + kShare;
     static const std::set<std::string> kClasses = {"drive", "saves", "states", "bios", "content"};
     std::set<std::string> seen;
     for (const njson::Value& e : list->arr) {

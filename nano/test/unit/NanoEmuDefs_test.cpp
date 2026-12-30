@@ -244,6 +244,22 @@ TEST(NanoEmuDefs, ReadsWhatGoesOnTheCard) {
     EXPECT_EQ("*.ram", d.shared[3].pattern);
 }
 
+// hakuX (CU-HAKUX-LINUX-6): its settings and data are one folder, the share one.
+TEST(NanoEmuDefs, AHomeInTheShareFolderIsTheShareBase) {
+    const char* disk = R"({"base": "share", "rel": "files/native", "card": "native", "class": "drive", "unit": "folder"})";
+    defs::Definition d;
+    std::string error;
+    ASSERT_TRUE(defs::parse(withShared(disk, "ppsspp", "/storage/.local/share/ppsspp"), defs::Origin::Image, &d, &error))
+            << error;
+    ASSERT_EQ(1u, d.shared.size());
+    EXPECT_EQ("/storage/.local/share/ppsspp/files/native", d.shared[0].local);
+    EXPECT_EQ("native", d.shared[0].card);
+    // Only its own folder there: not another program's, all of them, or a folder in it.
+    for (const char* home : {"/storage/.local/share/flycast", "/storage/.local/share", "/storage/.local/share/ppsspp/files",
+                             "/.local/share/ppsspp"})
+        EXPECT_NE("(accepted)", refusal(withShared(disk, "ppsspp", home))) << home;
+}
+
 TEST(NanoEmuDefs, RefusesAFolderThatIsNotTheEmulatorsToMove) {
     const char* good = R"({"base": "config", "rel": "saves", "class": "saves"})";
     EXPECT_EQ("(accepted)", refusal(withShared(good)));

@@ -755,6 +755,9 @@ class HakuxTest(unittest.TestCase):
         d = self.defs["hakux"]
         self.assertEqual(d["storage"]["card_folder"], "hakux")
         rows = {r["class"]: r for r in d["files"]["shared"]}
+        # Nano takes the share base only for a home that is /storage/.local/share/<card_folder> (NanoEmuDefs.cpp).
+        self.assertEqual({r["base"] for r in rows.values()}, {"share"})
+        self.assertEqual(d["config"]["home"], "/storage/.local/share/hakux")
         self.assertEqual((rows["drive"]["rel"], rows["drive"]["card"], rows["drive"].get("point", "link")),
                          ("files/native", "native", "link"))
         self.assertEqual((rows["states"]["rel"], rows["states"]["card"], rows["states"]["point"]),
