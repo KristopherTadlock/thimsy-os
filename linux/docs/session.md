@@ -180,6 +180,8 @@ listed under System modules.
 | `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` when the old system was put back, `not-installed:<version>` when nothing was changed because the prepared files were, or the start system did not come up; unset otherwise. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
+| `sys.thimsy.ports.prepare` | D61ports | `image` or `files`: what to do ahead of the first port ("The ports' image file"). |
+| `sys.thimsy.ports.prepared` | session (`PortsImage` module) | The answer: `image:yes`, `files:yes`, or either with `:none`. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
 | `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start and the drivers that load after the menu are in (`late-modules-done`), and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
@@ -1288,6 +1290,7 @@ plain folder on the data partition, as before.
 | When | What |
 |---|---|
 | Boot | Nothing before Nano's first frame. Then, in a child at low priority: the image a drive has is checked and mounted. None is made, and a drive without one costs one look for the file |
+| After the deferred services, `D61ports` asks | What a first port would wait for is done ahead, at nice 19 in a session of its own (CU-PM-READY-8, "Ahead of the first start" below) |
 | PortMaster starts | No image: it is made, and what the plain folder has moves in. Nearly full: it grows. The launch waits meanwhile (`Module::launchFilesReady`), with Nano's start picture on the screen |
 | A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive one is made, as at PortMaster's start, so a port's saves are on the card from its first game on (CU-CARD-FILES-15). With no drive, no room or a step that fails the port starts in the plain folder, without a notice, and no other port tries again while the card stays in |
 | A port or PortMaster has ended | What the image still has in memory is written to the card (`syncfs`, in a child) |
@@ -1297,16 +1300,34 @@ plain folder on the data partition, as before.
 | Power off | A job is waited for at most 15 s. Then init's `rcK` unmounts everything under `/storage`, the last mounted first, so the image before its drive |
 | A session that starts again | The image stays mounted and is taken over. `/run/thimsy-ports.lock` keeps a job that still runs and a new one apart |
 
+**Ahead of the first start (CU-PM-READY-8).** `D61ports` writes `image` and then `files` to
+`sys.thimsy.ports.prepare`; `sys.thimsy.ports.prepared` answers `image:yes` (one is mounted), `files:yes`, or
+`:none` when there will be none now.
+
+- `image`: with no image on any drive one of 640 MB is made (`Goal::Ahead`), only on the drive meant for it: the
+  emulator files' card, or the boot card where none is set. Not on FAT, not where a start's own image would be
+  smaller (under 2.5 GB free), not read-only, not once a port or PortMaster has started or is parked. What the
+  plain folder has moves in, as at a start. It has the usual steps, so a cut leaves `PortMaster.img.new` and
+  nothing else.
+- `files`: `run-port --prepare` copies PortMaster's control folder and makes the ports' home. The session runs it
+  as it runs a port: PortMaster mounted from the games drive, the launch's view of the folders, user `game`. A
+  game can write in that folder, so nothing of it is done as `nano` or root. Only in an image.
+- A launch that needs the ports waits for the job that runs, which then gets the usual priorities; what failed it
+  tries itself. A power-off does not wait: init ends the job with the other programs. "Safely remove" ends it,
+  deletes a half image and goes on. A question a session did not answer is answered by the next one.
+
 **Which drive.** Of the writable drives that have an image, the emulator files' card
 (`persist.gammaos.nano.emu_sd_card`), else the boot card, else the first; a new image goes by the same order.
-`sys.thimsy.ports.image` has the drive's id, "" for the plain folder; Syncthing's views follow it.
+`sys.thimsy.ports.image` has the drive's id, "" for the plain folder; Syncthing's views follow it. In
+`emu_sd_card` a `#` and the card's serial may follow the id; the id counts.
 
 **Size.** 4 GB, but at most a quarter of what the card has free, at least 512 MB, and 256 MB stay free on the
 card. It grows at PortMaster's start, back to that much free room, once a quarter of it is used up and there
-are 256 MB to gain. On FAT 1 GB at a time and never 4 GB in all. With no room for an image PortMaster uses the
-plain folder while that has 160 MB free or PortMaster in it already; else the home says "PortMaster needs at
-least 1 GB of free space on the card" (the `launch_failed` notice with `ports_room`). One install larger than
-what is free fails in PortMaster; its next start grows the image.
+are 256 MB to gain. So the 640 MB image made ahead gets its full size when PortMaster is first opened. On FAT 1
+GB at a time and never 4 GB in all. With no room for an image PortMaster uses the plain folder while that has
+160 MB free or PortMaster in it already; else the home says "PortMaster needs at least 1 GB of free space on
+the card" (the `launch_failed` notice with `ports_room`). One install larger than what is free fails in
+PortMaster; its next start grows the image.
 
 **Why it is not an ordinary ext4 image.** exFAT has no sparse files: giving a file its size is quick, but the
 first write past a file's valid length writes zeros up to there, with the file locked. An ordinary ext4 file
@@ -2142,7 +2163,8 @@ to spare it runs as fast as before.
 | Program | Its session |
 |---|---|
 | Syncthing, the scraper, a button action's command (`pad-shell`) | 10 |
-| the mount of a drive's ports image after it came | 10, and 0 once a launch waits for it (written every 200 ms until the mount ends) |
+| the mount of a drive's ports image after it came | 10, and 0 once a launch waits for it (written every 200 ms until the mount ends; the job's own nice and disk priorities too) |
+| the ports' image and PortMaster's files made ahead | 19, and 0 in the same way |
 | `thimsy-shaderc` | 10, and 19 while a game runs |
 
 A program that calls `setsid` itself starts a session at 0 again; none of these does, but a button action's

@@ -3,11 +3,13 @@
 #
 # A port's launch (mods/emulators/portmaster.json, W40-D10): prepares the
 # control folder its script sources (control.txt), then runs the script with
-# bash from its own folder.
+# bash from its own folder. `run-port --prepare` stops before the script:
+# thimsy-session runs that after a start (D61ports asks, CU-PM-READY-8), so that
+# the first port has nothing to wait for. It ends with 0 only when all is there.
 here="$(dirname "$(readlink -f "$0")")"
 . "$here/portmaster-prepare" || exit 1
-if [ $# -ne 1 ] || [ ! -f "$1" ]; then
-	echo "usage: run-port <port script>" >&2
+if [ $# -ne 1 ] || { [ "$1" != --prepare ] && [ ! -f "$1" ]; }; then
+	echo "usage: run-port <port script> | --prepare" >&2
 	exit 2
 fi
 # ports_home: HOME is a folder beside the ports, so what a port saves there is in
@@ -56,6 +58,10 @@ ports_home() {
 }
 # Not PortMaster.sh: a port never runs it.
 prepare control.txt || exit 1
+if [ "$1" = --prepare ]; then
+	ports_home && [ ! -e "$PM_CONTROL/.thimsy-copying" ]
+	exit
+fi
 ports_home || pm_log "no home folder beside the ports: HOME stays $HOME"
 cd "$(dirname "$1")" || exit 1
 exec /bin/bash "$1"

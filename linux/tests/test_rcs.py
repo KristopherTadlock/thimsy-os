@@ -2443,7 +2443,122 @@ echo "$*" >> "$THIMSY_ROOT/python.log"
 : > "$5/.thimsy-game"
 """)
         os.chmod(str(self.w.bin / "python3"), 0o755)
+        # In thimsy-prop's place, and the session's: notes what is asked, does what answer/<what> says
+        # (without one it answers "none") and answers.
+        write_lf(self.w.bin / "thimsy-prop", """#!/bin/sh
+[ "$1 $2" = "set sys.thimsy.ports.prepare" ] || exit 0
+R=$THIMSY_ROOT
+echo "$3" >> "$R/asked.log"
+a=none
+[ -f "$R/answer/$3" ] && . "$R/answer/$3"
+[ -z "$a" ] || printf '%s' "$3:$a" > "$R/run/thimsy/props/sys.thimsy.ports.prepared"
+""")
+        os.chmod(str(self.w.bin / "thimsy-prop"), 0o755)
         self.drives("mounted")
+
+    def session_makes(self, what: str) -> None:
+        self.w.write("answer/" + what, {
+            "image": "printf '/dev/loop0 /storage/ports ext4 rw 0 0\\n' >> \"$R/proc/mounts\"; a=yes\n",
+            "files": "mkdir -p \"$R/storage/ports/PortMaster\" \"$R/storage/ports/.home\"\n"
+                     ": > \"$R/storage/ports/PortMaster/.thimsy-pin\"\n"
+                     ": > \"$R/storage/ports/.home/.thimsy-copied\"; a=yes\n"}[what])
+
+    def asked(self) -> List[str]:
+        p = self.w.root / "asked.log"
+        return p.read_text(encoding="utf-8").split() if p.exists() else []
+
+    def pin(self, release: str) -> None:
+        self.w.write("usr/share/thimsy/portmaster/PortMaster/.thimsy-pin", release + "\n")
+
+    def test_all_is_ready_before_the_first_port(self) -> None:
+        """CU-PM-READY-8: the image, the game in it, then the files; the next boot asks for nothing."""
+        self.pin("1")
+        self.session_makes("image")
+        self.session_makes("files")
+        self.start()
+        self.assertEqual(self.asked(), ["image", "files"])
+        self.assertEqual(len(self.calls()), 1)
+        self.assertFalse((self.w.root / self.STAMP).exists())      # the game is in the image
+        self.assertIn("PortMaster's files are ready", self.w.boot_log())
+        self.start()
+        self.assertEqual(self.asked(), ["image", "files"])
+
+    def test_another_release_is_prepared_again(self) -> None:
+        self.pin("1")
+        self.mounted()
+        self.session_makes("files")
+        self.start()
+        self.pin("2")
+        self.start()
+        self.assertEqual(self.asked(), ["files", "files"])
+        self.start()
+        self.assertEqual(len(self.asked()), 2)
+        # Cut in the middle, or another card's image: not ready, whatever root's mark says.
+        copying = self.w.root / self.PORTS / "PortMaster/.thimsy-copying"
+        self.w.write(self.PORTS + "/PortMaster/.thimsy-copying", "")
+        self.start()
+        self.assertEqual(len(self.asked()), 3)
+        copying.unlink()
+        (self.w.root / self.PORTS / ".home/.thimsy-copied").unlink()
+        self.start()
+        self.assertEqual(len(self.asked()), 4)
+
+    def test_a_new_list_of_programs_is_a_new_release(self) -> None:
+        self.with_list()
+        self.mounted()
+        self.session_makes("files")
+        self.start()
+        self.start()
+        self.assertEqual(self.asked(), ["files"])
+        self.w.write("usr/share/thimsy/programs.json", '{"other":1}\n')
+        self.start()
+        self.assertEqual(self.asked(), ["files", "files"])
+
+    def test_no_image_leaves_all_as_it_was(self) -> None:
+        # FAT, little room, no drive: the game goes in the plain folder, where nothing else is prepared.
+        self.pin("1")
+        self.start()
+        self.assertEqual(self.asked(), ["image"])
+        self.assertEqual(len(self.calls()), 1)
+        self.assertTrue((self.w.root / self.STAMP).is_file())
+        self.start()
+        self.assertEqual(self.asked(), ["image", "image"])         # there may be room now
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_an_image_the_user_deleted_is_not_made_ahead_again(self) -> None:
+        self.session_makes("image")
+        self.start()
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n")
+        self.start()
+        self.assertEqual(self.asked(), ["image"])
+        # Nor one that was there before this was ever asked.
+        (self.w.root / "storage/.config/thimsy/root/ports-image").unlink()
+        self.mounted()
+        self.start()
+        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n")
+        self.start()
+        self.assertEqual(self.asked(), ["image"])
+
+    def test_no_answer_leaves_all_for_the_next_boot(self) -> None:
+        self.w.write("answer/image", "a=\n")
+        self.start()
+        self.assertEqual(self.calls(), [])
+        self.assertFalse((self.w.root / self.STAMP).exists())
+        self.assertIn("next boot", self.w.boot_log())
+        # An answer to another question is none.
+        self.pin("1")
+        self.mounted()
+        self.w.write("answer/files", "a=\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ports.prepared", "image:yes")
+        self.start()
+        self.assertFalse((self.w.root / "storage/.config/thimsy/root/ports-files").exists())
+
+    def test_without_portmaster_on_the_card_no_image_is_made(self) -> None:
+        self.with_list(rc=125)
+        self.w.write("run/thimsy/programs.json",
+                     '{"format":1,"state":"ready","drive":"","programs":{"portmaster":"missing"}}\n')
+        self.start()
+        self.assertEqual(self.asked(), [])
 
     def drives(self, state: str, done: str = "1") -> None:
         self.w.write("run/thimsy/props/sys.thimsy.boot.deferred_done", done)
@@ -2461,7 +2576,7 @@ echo "$*" >> "$THIMSY_ROOT/python.log"
         text = '. "$1" start; wait'
         assert SH is not None
         subprocess.run(SH + ["-c", text, "sh", posix(self.w.root / self.D61)],
-                       env=self.w._env(dict({"THIMSY_PORTS_WAIT_S": wait}, **env)), check=True, timeout=60)
+                       env=self.w._env(dict({"THIMSY_PORTS_WAIT_S": wait, "THIMSY_PORTS_ASK_S": "0"}, **env)), check=True, timeout=60)
 
     def with_list(self, rc: int = 0) -> None:
         """A system whose PortMaster is a file on the games drive: nothing of it is in the root, and the
@@ -2478,7 +2593,7 @@ exec "$@"
         self.look("ready")
 
     def look(self, state: str) -> None:
-        self.w.write("run/thimsy/programs.json", '{"format":1,"state":"%s","drive":"","programs":{}}\n' % state)
+        self.w.write("run/thimsy/programs.json", '{"format":1,"state":"%s","drive":"","programs":{"portmaster":"ok"}}\n' % state)
 
     def test_the_first_look_at_the_programs_is_waited_for(self) -> None:
         self.with_list()

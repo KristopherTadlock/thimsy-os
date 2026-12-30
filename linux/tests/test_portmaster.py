@@ -821,6 +821,62 @@ class PortMasterScripts(unittest.TestCase):
         self.assertFalse((home / ".local/share/later").exists())
         self.assertEqual(self.syncs(), before)
 
+    def prepare_ahead(self, path: str = "") -> subprocess.CompletedProcess:
+        env = dict(self.env(), HOME=str(self.storage))
+        if path:
+            env["PATH"] = path + os.pathsep + env.get("PATH", "")
+        return subprocess.run([BASH, str(self.share / "run-port"), "--prepare"], env=env, capture_output=True,
+                              text=True, timeout=30)
+
+    def tree(self) -> dict:
+        top = self.storage / "ports"
+        return {str(p.relative_to(top)): (oct(p.lstat().st_mode), os.readlink(str(p)) if p.is_symlink() else
+                                          p.read_bytes() if p.is_file() else None)
+                for p in sorted(top.rglob("*")) if p.name != "Home.sh"}
+
+    def test_prepared_ahead_a_port_has_nothing_left_to_do(self) -> None:
+        """CU-PM-READY-8: --prepare leaves what a port's own first start leaves, with the same modes, and the first
+        port after it copies nothing."""
+        old = self.storage / ".local/share"
+        (old / "love").mkdir(parents=True)
+        (old / "love/save.txt").write_text("save")
+        r = self.prepare_ahead()
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        ahead, syncs = self.tree(), self.syncs()
+        self.assertIn("PortMaster/control.txt", ahead)
+        self.assertIn(".home/.thimsy-copied", ahead)
+        self.assertEqual(self.port_home(), str(self.storage / "ports/.home"))
+        self.assertEqual(self.tree(), ahead)
+        self.assertEqual(self.syncs(), syncs)
+        self.assertEqual(self.prepare_ahead().returncode, 0)   # again: nothing either
+        self.assertEqual(self.syncs(), syncs)
+        shutil.rmtree(str(self.storage / "ports"))
+        self.port_home()
+        self.assertEqual(self.tree(), ahead)
+        # Another release: ahead again.
+        self.release("2027.01.01-0001", control="echo control 2\n")
+        self.assertEqual(self.prepare_ahead().returncode, 0)
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 2\n")
+
+    def test_what_was_cut_ahead_is_not_ready(self) -> None:
+        good = self.sync.read_text()
+        self.sync.write_text("#!/bin/sh\nexit 1\n")
+        self.assertNotEqual(self.prepare_ahead().returncode, 0)
+        self.sync.write_text(good)
+        real, fake = shutil.which("tar"), self.root / "cut"
+        fake.mkdir()
+        # Killed in the middle of the copy, as an eject or a power-off does it.
+        (fake / "tar").write_text("#!/bin/sh\n[ \"$1\" = xf ] || exec \"%s\" \"$@\"\n"
+                                  "\"%s\" xf - ./.thimsy-pin\nkill -KILL $PPID; exit 1\n" % (real, real))
+        os.chmod(fake / "tar", 0o755)
+        shutil.rmtree(str(self.storage / "ports"))
+        self.assertNotEqual(self.prepare_ahead(path=str(fake)).returncode, 0)
+        self.assertTrue((self.control / ".thimsy-copying").exists())
+        self.assertFalse((self.control / "control.txt").exists())
+        self.assertEqual(self.port_home(), str(self.storage / "ports/.home"))   # the port copies it itself
+        self.assertTrue((self.control / "control.txt").exists())
+        self.assertFalse((self.control / ".thimsy-copying").exists())
+
     def test_a_home_that_cannot_be_filled_is_not_used(self) -> None:
         """No room, or a copy that was cut: the port has its old HOME with its saves, and the next start copies."""
         old = self.storage / ".local/share"
@@ -1305,6 +1361,15 @@ class PortsImage(unittest.TestCase):
             self.assertIn('"%s"' % arg, module)
             self.assertIn('b.arg == "%s"' % arg, prompt)
         self.assertIn('kBrowserDefinition = "portmaster-gui"', module)
+        # The program the session prepares ahead with, and D61ports' questions.
+        self.assertIn('kRunPort = "/usr/share/thimsy/portmaster/run-port"', module)
+        d61 = (HERE.parent / "board/common/rootfs-overlay/etc/init.d/deferred/D61ports").read_text(encoding="utf-8")
+        for name in ("sys.thimsy.ports.prepare", "sys.thimsy.ports.prepared"):
+            self.assertIn('"%s"' % name, module)
+            self.assertIn(name, d61)
+        for what in ("image", "files"):
+            self.assertIn('= "%s"' % what, module)
+            self.assertIn("ask " + what, d61)
         self.assertTrue((root / "mods" / "emulators" / "portmaster-gui.json").is_file())
 
 

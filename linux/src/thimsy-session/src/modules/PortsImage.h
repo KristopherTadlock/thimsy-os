@@ -6,6 +6,11 @@
 //
 //   - After Nano's first frame, and when a drive comes: the image a drive has is mounted at /storage/ports,
 //     so Nano's home lists the ports. Nothing is made then, and nothing that takes long is repaired.
+//   - When D61ports asks (kKeyPrepare), after the deferred services: what a first port would wait for is done
+//     ahead, at the lowest priority (CU-PM-READY-8). "image": a small image on the drive meant for it, if no
+//     drive has one. "files": run-port prepares PortMaster's control folder and the ports' home, as the user and
+//     with the folders of a launched port. A launch that needs the ports meanwhile waits for the job, raised;
+//     an eject and a power-off end it, since every step can be done again.
 //   - Before PortMaster or a port starts: the image is made, if no drive has one (what the plain folder has
 //     moves in), and mounted, if it is not yet; for PortMaster it also grows. Where it cannot be made, a port
 //     starts in the plain folder, and the next port does not try again. The launch waits, with Nano's "Starting..." picture on
@@ -35,6 +40,13 @@ namespace session {
 namespace portsimage {
 
 constexpr const char* kKeyImage = "sys.thimsy.ports.image";
+// D61ports' question, "image" or "files", and the answer: "image:yes" once an image is mounted, "files:yes" once
+// they are ready, ":none" when there will be none now.
+constexpr const char* kKeyPrepare = "sys.thimsy.ports.prepare";
+constexpr const char* kKeyPrepared = "sys.thimsy.ports.prepared";
+constexpr const char* kAskImage = "image";
+constexpr const char* kAskFiles = "files";
+constexpr const char* kRunPort = "/usr/share/thimsy/portmaster/run-port";   // --prepare: all but the port
 constexpr const char* kKeyVolumes = "sys.thimsy.volumes.serial";
 constexpr const char* kKeyFirstFrame = "sys.thimsy.nano.first_frame";
 constexpr const char* kKeyEmuCard = "persist.gammaos.nano.emu_sd_card";   // Nano's: the emulators' files' card
@@ -53,6 +65,7 @@ constexpr Ms kJobLimitMs = 15 * 60 * 1000;   // a card that hangs
 constexpr Ms kCloseWaitMs = 15000;           // a power-off waits so long for a job
 constexpr Ms kAttachAgainMs = 3000;          // after an eject that did not happen
 constexpr Ms kWaitedAgainMs = 200;           // PortsSystem::waitedFor, while a launch waits
+constexpr int kStopWaitMs = 150;             // the same, for a quiet job an eject ends
 constexpr int kEjectWaitMs = 800;            // the session's thread waits: under a second
 
 // What the module does to the system; the tests have their own.
@@ -67,10 +80,15 @@ class PortsSystem {
     virtual bool folderServes() = 0;
     // Starts a job in a child; done runs on the loop once it has ended. -1 when it could not start.
     virtual pid_t startJob(const Job& job, std::function<void(Result)> done) = 0;
+    // Goal::Files, in a child: Mounted when they are ready. -1 when it could not start.
+    virtual pid_t startFiles(std::function<void(Result)> done) = 0;
     // A launch waits for a job that was started to give way: it gets the usual share of the processor.
     // Asked again until the job ends: one that has just started lowers itself after the first time.
     virtual void waitedFor(pid_t pid) = 0;
     virtual void cancelJob(pid_t pid) = 0;
+    // Ends a quiet job at once, with what it was making on the drive at drivePath ("" for nothing), so that the
+    // drive can go. False when it has not ended after waitMs. `done` comes later all the same.
+    virtual bool stopJob(pid_t pid, const std::string& drivePath, int waitMs) = 0;
     virtual int unmount(int waitMs) = 0;   // 0 or an errno value
     virtual int detach() = 0;
     // What the image still has in memory goes to the card, in a child.

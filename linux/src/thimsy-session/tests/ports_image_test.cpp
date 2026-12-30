@@ -108,6 +108,34 @@ TEST(PortsImageDrive, TwoCards) {
     EXPECT_EQ(pick({}, ""), "-");
 }
 
+// Nano writes the card's id and, where it can read it, its serial.
+TEST(PortsImageDrive, TheEmulatorsCardWithItsSerial) {
+    const std::vector<Drive> both = {drive("A", true), drive("B")};
+    bool with = false;
+    const Drive* d = chooseDrive(both, "B#0x1234", [](const Drive&) { return false; }, &with);
+    ASSERT_NE(d, nullptr);
+    EXPECT_EQ(d->id, "B");
+}
+
+// Made ahead of time only on the drive meant for it.
+TEST(PortsImageDrive, Ahead) {
+    std::string have;
+    const auto pick = [&have](const std::vector<Drive>& drives, const std::string& emu) {
+        const Drive* d = aheadDrive(drives, emu, [&have](const Drive& on) { return on.id == have; });
+        return d ? d->id : std::string("-");
+    };
+    const std::vector<Drive> both = {drive("A", true), drive("B")};
+    EXPECT_EQ(pick(both, ""), "A");
+    EXPECT_EQ(pick(both, "B"), "B");
+    EXPECT_EQ(pick(both, "B#0x1234"), "B");
+    EXPECT_EQ(pick({drive("A", true)}, "B"), "-");                  // the emulators' card is out
+    EXPECT_EQ(pick({drive("B")}, ""), "-");                         // a stick, and no games drive
+    EXPECT_EQ(pick({drive("A", true, "exfat", false), drive("B")}, ""), "-");   // the boot card read-only
+    EXPECT_EQ(pick({}, ""), "-");
+    have = "B";
+    EXPECT_EQ(pick(both, ""), "-");                                 // one image is enough
+}
+
 TEST(PortsImageDrive, TheDriveOfAnImageFile) {
     EXPECT_EQ(imageOn(drive("A")), "/storage/A/Thimsy/PortMaster.img");
     EXPECT_EQ(driveOfImage("/storage/A/Thimsy/PortMaster.img"), "/storage/A");
@@ -125,6 +153,21 @@ TEST(PortsImageSize, New) {
     EXPECT_EQ(newImageSize("exfat", kMinImage + kLeaveOnCard - 1), 0u);
     EXPECT_EQ(newImageSize("exfat", 0), 0u);
     EXPECT_EQ(newImageSize("vfat", 30 * kGiB), 1 * kGiB);         // FAT writes all of it
+}
+
+TEST(PortsImageSize, Ahead) {
+    EXPECT_EQ(aheadImageSize("exfat", 100 * kGiB), 640 * kMiB);
+    EXPECT_EQ(aheadImageSize("ext4", 100 * kGiB), 640 * kMiB);
+    EXPECT_EQ(aheadImageSize("vfat", 100 * kGiB), 0u);              // zeros over all of it
+    EXPECT_EQ(aheadImageSize("exfat", 2560 * kMiB), 640 * kMiB);
+    EXPECT_EQ(aheadImageSize("exfat", 2560 * kMiB - 1), 0u);        // a start would give it less as well
+    EXPECT_EQ(aheadImageSize("exfat", 0), 0u);
+    // PortMaster's first start grows it to what it would have made, the 60 MB of its own in it or not.
+    EXPECT_EQ(grownImageSize("exfat", kAheadImage, 600 * kMiB, 90 * kGiB), 4096 * kMiB);
+    EXPECT_EQ(grownImageSize("exfat", kAheadImage, 540 * kMiB, 90 * kGiB), 4160 * kMiB);
+    EXPECT_EQ(grownImageSize("exfat", kAheadImage, 600 * kMiB, 8 * kGiB), 2176 * kMiB);
+    // On a small card it has its share already.
+    EXPECT_EQ(grownImageSize("exfat", kAheadImage, 600 * kMiB, 2 * kGiB), 0u);
 }
 
 TEST(PortsImageSize, Grown) {
@@ -366,6 +409,55 @@ TEST(PortsImageSteps, MadeAtAPortsFirstStart) {
     EXPECT_EQ(job(io, Goal::Port), Result::Mounted);
     EXPECT_EQ(io.files[kImg].inside, std::vector<std::string>{"game"});
     EXPECT_EQ(io.mounts[kPortsDir], kImg);
+}
+
+// Before anybody asked for ports: small, and what is in the plain folder moves in as at a start.
+TEST(PortsImageSteps, MadeAheadSmall) {
+    FakeIo io;
+    io.plain = {"game"};
+    EXPECT_EQ(job(io, Goal::Ahead), Result::Mounted);
+    EXPECT_EQ(io.steps.front(), "allocate PART 640");
+    EXPECT_EQ(io.files[kImg].size, 640 * kMiB);
+    EXPECT_EQ(io.files[kImg].inside, std::vector<std::string>{"game"});
+    EXPECT_EQ(io.mounts[kPortsDir], kImg);
+    // PortMaster opens: it grows to the usual size.
+    io.steps.clear();
+    EXPECT_EQ(job(io, Goal::Browser, true), Result::Mounted);
+    EXPECT_EQ(io.steps, (Lines{"unmount PORTS", "e2fsck -p", "allocate IMG 4096", "e2fsck -f -p", "keep super",
+                               "resize2fs", "mount IMG PORTS"}));
+}
+
+TEST(PortsImageSteps, NotMadeAhead) {
+    FakeIo fat;
+    EXPECT_EQ(job(fat, Goal::Ahead, false, "vfat"), Result::NoRoom);
+    EXPECT_TRUE(fat.steps.empty());
+    FakeIo full;
+    full.cardFree = 2 * kGiB;
+    EXPECT_EQ(job(full, Goal::Ahead), Result::NoRoom);
+    EXPECT_TRUE(full.steps.empty());
+    // An image that came meanwhile and needs a repair is left to a start.
+    FakeIo dirty;
+    dirty.image(4 * kGiB, 3 * kGiB);
+    dirty.fails["e2fsck -p"] = 4;
+    EXPECT_EQ(job(dirty, Goal::Ahead), Result::NeedsRepair);
+    EXPECT_EQ(dirty.steps, (Lines{"e2fsck -p"}));
+}
+
+// Cut anywhere before its last rename there is no image, and the plain folder has everything.
+TEST(PortsImageSteps, ACutAheadCountsAsNothing) {
+    for (const char* bad : {"allocate", "mke2fs", "write", "copy", "sync", "rename"}) {
+        FakeIo io;
+        io.plain = {"game"};
+        io.fails[bad] = EIO;
+        EXPECT_NE(job(io, Goal::Ahead), Result::Mounted) << bad;
+        EXPECT_EQ(io.files.count(kImg), 0u) << bad;
+        EXPECT_EQ(io.plain, std::vector<std::string>{"game"}) << bad;
+        // The power went: the half file is there, and the next try begins anew.
+        io.fails.clear();
+        io.files[kPart].size = 640 * kMiB;
+        EXPECT_EQ(job(io, Goal::Port), Result::Mounted) << bad;
+        EXPECT_EQ(io.files.count(kPart), 0u) << bad;
+    }
 }
 
 // Whatever fails, the port starts where it is; only once it has moved in there is nothing else to start.
@@ -627,6 +719,8 @@ struct FakeSystem : PortsSystem {
         std::vector<pid_t> cancelled;
         std::vector<pid_t> waitedFor;
         int detached = 0, synced = 0;
+        Lines stopped;                 // "40 /storage/A": quiet jobs an eject ended, and what goes with them
+        bool stops = true;
         pid_t nextPid = 40;
 
         void end(Result r, const std::string& nowMounted) {
@@ -649,6 +743,16 @@ struct FakeSystem : PortsSystem {
         if (s_->failStart) return -1;
         s_->done = std::move(done);
         return s_->nextPid++;
+    }
+    pid_t startFiles(std::function<void(Result)> done) override {
+        s_->jobs.push_back("files");
+        if (s_->failStart) return -1;
+        s_->done = std::move(done);
+        return s_->nextPid++;
+    }
+    bool stopJob(pid_t pid, const std::string& drivePath, int) override {
+        s_->stopped.push_back(std::to_string(pid) + " " + drivePath);
+        return s_->stops;
     }
     void waitedFor(pid_t pid) override { s_->waitedFor.push_back(pid); }
     void cancelJob(pid_t pid) override { s_->cancelled.push_back(pid); }
@@ -728,6 +832,14 @@ struct PortsRig {
         launch.ctx->prepareLaunchFiles(g);
         return false;
     }
+    // As D61ports asks.
+    void ask(const std::string& what) {
+        svc.store().set(kKeyPrepare, what);
+        host->keyChanged(kKeyPrepare);
+    }
+    std::string answer() { return svc.store().get(kKeyPrepared); }
+    // The launch goes on: the modules hear of its game.
+    void runs(const GameInfo& g) { launch.ctx->launchFds(g); }
     std::string mounted() { return svc.store().get(kKeyImage); }
     std::string notice() { return svc.read(std::string(kPromptDir) + "/toast.json"); }
     int serial = 0;
@@ -914,6 +1026,253 @@ TEST(PortsImageModule, GrowsBeforePortMaster) {
     r.sys.end(Result::Mounted, kImageA);   // grown or not, it starts, and is not asked a second time
     EXPECT_EQ(r.launch.files, "ok");
     EXPECT_EQ(r.sys.jobs.size(), 1u);
+}
+
+// ---- Ahead of the first start (CU-PM-READY-8) ----
+
+TEST(PortsImageAhead, TheFirstPortWaitsForNothing) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    EXPECT_TRUE(r.sys.jobs.empty());   // nothing by itself
+    r.ask("image");
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A"}));
+    EXPECT_EQ(r.answer(), "");
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.answer(), "image:yes");
+    EXPECT_EQ(r.mounted(), "A");
+    r.ask("files");
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A", "files"}));
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.answer(), "files:yes");
+    EXPECT_TRUE(r.sys.waitedFor.empty());
+    EXPECT_TRUE(r.start(kPort));
+    EXPECT_EQ(r.sys.jobs.size(), 2u);
+}
+
+TEST(PortsImageAhead, NotBeforeTheMenu) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start(false);
+    r.ask("image");
+    EXPECT_TRUE(r.sys.jobs.empty());
+    r.svc.store().set(kKeyFirstFrame, "1");
+    r.host->keyChanged(kKeyFirstFrame);
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A"}));
+}
+
+TEST(PortsImageAhead, AnswersWhenThereIsNothingToDo) {
+    // An image that is mounted already.
+    PortsRig have;
+    have.sys.images = {"A"};
+    have.sys.mounted = kImageA;
+    have.drives({"A"});
+    have.start();
+    have.ask("image");
+    EXPECT_EQ(have.answer(), "image:yes");
+    EXPECT_TRUE(have.sys.jobs.empty());
+    // No drive, or only one that is not meant for it; and nothing is prepared in the plain folder.
+    PortsRig other;
+    other.drives({"B"});
+    other.start();
+    other.ask("image");
+    EXPECT_EQ(other.answer(), "image:none");
+    other.ask("files");
+    EXPECT_EQ(other.answer(), "files:none");
+    EXPECT_TRUE(other.sys.jobs.empty());
+    // An image that did not mount by itself is not covered by a second one.
+    PortsRig dirty;
+    dirty.sys.images = {"A"};
+    dirty.drives({"A"});
+    dirty.start();
+    dirty.ask("image");   // while its mount runs
+    EXPECT_EQ(dirty.answer(), "");
+    dirty.sys.end(Result::NeedsRepair, "");
+    EXPECT_EQ(dirty.answer(), "image:none");
+    EXPECT_EQ(dirty.sys.jobs, (Lines{"attach A"}));
+    // A child that could not be forked: nobody is told on the screen.
+    PortsRig fork;
+    fork.sys.failStart = true;
+    fork.drives({"A"});
+    fork.start();
+    fork.ask("image");
+    EXPECT_EQ(fork.answer(), "image:none");
+    EXPECT_EQ(fork.notice(), "");
+}
+
+// What was too little for the image ahead may do for the one a start makes.
+TEST(PortsImageAhead, AFailureLeavesTheStartItsOwnTry) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    r.ask("image");
+    r.sys.end(Result::NoRoom, "");
+    EXPECT_EQ(r.answer(), "image:none");
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A", "port A"}));
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.launch.files, "ok");
+}
+
+TEST(PortsImageAhead, ALaunchTakesTheJobOver) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    r.ask("image");
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A"}));               // the same work, no second job
+    EXPECT_EQ(r.sys.waitedFor, (std::vector<pid_t>{40}));    // at the usual priority from now on
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.launch.files, "ok");
+    // The same for the files.
+    PortsRig files;
+    files.sys.images = {"A"};
+    files.sys.mounted = kImageA;
+    files.drives({"A"});
+    files.start();
+    files.ask("files");
+    EXPECT_FALSE(files.start(kPort));
+    EXPECT_EQ(files.sys.waitedFor, (std::vector<pid_t>{40}));
+    files.sys.end(Result::Failed, kImageA);                  // run-port does it itself then
+    EXPECT_EQ(files.answer(), "files:none");
+    EXPECT_EQ(files.launch.files, "ok");
+    // PortMaster waits for the small image and then for its growth.
+    PortsRig browser;
+    browser.drives({"A"});
+    browser.start();
+    browser.ask("image");
+    EXPECT_FALSE(browser.start(kBrowser));
+    browser.sys.grow = true;
+    browser.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(browser.sys.jobs, (Lines{"ahead A", "browser A mounted"}));
+    EXPECT_EQ(browser.launch.files, "");
+    browser.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(browser.launch.files, "ok");
+    // It could not be made: the start tries as it always did.
+    PortsRig failed;
+    failed.drives({"A"});
+    failed.start();
+    failed.ask("image");
+    EXPECT_FALSE(failed.start(kPort));
+    failed.sys.end(Result::Failed, "");
+    EXPECT_EQ(failed.sys.jobs, (Lines{"ahead A", "port A"}));
+}
+
+// A port that runs, or is kept behind the home, may be in the plain folder: nothing moves under it.
+TEST(PortsImageAhead, NothingOnceAPortHasStarted) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    EXPECT_FALSE(r.start(kPort));
+    r.ask("image");
+    r.sys.end(Result::Folder, "");
+    r.runs(kPort);
+    EXPECT_EQ(r.answer(), "image:none");   // at once, not when the game has ended
+    r.launch.ctx->launchEnded();
+    r.ask("");
+    r.ask("image");
+    EXPECT_EQ(r.answer(), "image:none");
+    EXPECT_EQ(r.sys.jobs, (Lines{"port A"}));
+    // One kept from before this session.
+    PortsRig parked;
+    parked.drives({"A"});
+    parked.start();
+    parked.svc.write("/run/thimsy/parked.json", R"([{"n":2,"definition":"portmaster"}])");
+    parked.ask("image");
+    EXPECT_EQ(parked.answer(), "image:none");
+    // Any other game does not matter to it.
+    PortsRig game;
+    game.drives({"A"});
+    game.start();
+    const GameInfo retro = PortsRig::game("retroarch", "retroarch");
+    EXPECT_TRUE(game.start(retro));
+    game.runs(retro);
+    game.ask("image");
+    EXPECT_EQ(game.sys.jobs, (Lines{"ahead A"}));
+}
+
+TEST(PortsImageAhead, PowerOffDoesNotWait) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    r.ask("image");
+    EXPECT_EQ(r.host->closeGame(false), 0);
+    EXPECT_FALSE(r.host->launchOpen());
+    r.svc.store().set(kKeyShutdown, "1");
+    r.sys.end(Result::Failed, "");
+    r.ask("files");
+    r.ask("image");
+    EXPECT_EQ(r.sys.jobs.size(), 1u);
+    r.host->stop();
+    PortsRig stop;
+    stop.drives({"A"});
+    stop.start();
+    stop.ask("image");
+    stop.host->stop();
+    EXPECT_EQ(stop.sys.cancelled.size(), 1u);
+}
+
+TEST(PortsImageAhead, SafelyRemoveEndsIt) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    r.ask("image");
+    EXPECT_EQ(r.host->releaseDrive("A"), "");
+    EXPECT_EQ(r.sys.stopped, (Lines{"40 /storage/A"}));   // with its half image
+    r.drives({});
+    r.sys.end(Result::Failed, "");
+    EXPECT_EQ(r.answer(), "image:none");
+    // The files, in a mounted image: that goes too, and nothing is deleted.
+    PortsRig files;
+    files.sys.images = {"A"};
+    files.sys.mounted = kImageA;
+    files.drives({"A"});
+    files.start();
+    files.ask("files");
+    EXPECT_EQ(files.host->releaseDrive("A"), "");
+    EXPECT_EQ(files.sys.stopped, (Lines{"40 "}));
+    EXPECT_EQ(files.mounted(), "");
+    // Another drive has nothing to do with it; one that does not end in time, or that a launch waits for, stays.
+    PortsRig stays;
+    stays.drives({"A", "B"});
+    stays.start();
+    stays.ask("image");
+    EXPECT_EQ(stays.host->releaseDrive("B"), "");
+    EXPECT_TRUE(stays.sys.stopped.empty());
+    stays.sys.stops = false;
+    EXPECT_NE(stays.host->releaseDrive("A"), "");
+    stays.sys.stops = true;
+    EXPECT_FALSE(stays.start(kPort));
+    EXPECT_NE(stays.host->releaseDrive("A"), "");
+    EXPECT_EQ(stays.sys.stopped.size(), 1u);
+}
+
+TEST(PortsImageAhead, ACardPulledOut) {
+    PortsRig r;
+    r.sys.images = {"A"};
+    r.sys.mounted = kImageA;
+    r.drives({"A"});
+    r.start();
+    r.ask("files");
+    r.drives({});
+    EXPECT_EQ(r.sys.detached, 1);
+    EXPECT_EQ(r.sys.cancelled, (std::vector<pid_t>{40}));
+    r.sys.end(Result::Failed, "");
+    EXPECT_EQ(r.answer(), "files:none");
+}
+
+TEST(PortsImageAhead, ASessionStartedAgainGoesOn) {
+    PortsRig r;
+    r.drives({"A"});
+    r.svc.store().set(kKeyPrepare, "image");
+    r.start();
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A"}));
+    PortsRig answered;
+    answered.drives({"A"});
+    answered.svc.store().set(kKeyPrepare, "image");
+    answered.svc.store().set(kKeyPrepared, "image:none");
+    answered.start();
+    EXPECT_TRUE(answered.sys.jobs.empty());
 }
 
 TEST(PortsImageModule, TheHomeSaysWhyItDidNotStart) {
@@ -1130,6 +1489,38 @@ TEST(PortsImageReal, NothingIsWrittenFarIntoTheFile) {
     ASSERT_TRUE(parseExt4Super(head, &s));
     EXPECT_EQ(s.bytes, 9 * kGiB);
     EXPECT_TRUE(knownFeatures(s)) << std::hex << s.incompat;
+    EXPECT_LT(Real::lastUsed(r.p("image")), 80 * kMiB);
+    EXPECT_EQ(r.io->run({"e2fsck", "-f", "-n", r.p("image")}), 0) << r.said();
+}
+
+// The small image made ahead, with PortMaster's files' worth of data, grown at PortMaster's first start: cheap,
+// and nothing far into the file.
+TEST(PortsImageReal, TheSmallImageGrowsCheaply) {
+    if (!Real::tools()) GTEST_SKIP() << "no e2fsprogs";
+    Real r;
+    ASSERT_EQ(r.io->makeSparse(r.p("image"), kAheadImage), 0);
+    ASSERT_EQ(r.io->run(mke2fsArgs(r.p("image"))), 0) << r.said();
+    std::string head;
+    uint64_t size = 0;
+    Ext4Super s;
+    ASSERT_TRUE(r.io->readHead(r.p("image"), &head, &size));
+    ASSERT_TRUE(parseExt4Super(head, &s));
+    const uint64_t to = grownImageSize("exfat", size, s.freeBytes, 90 * kGiB);
+    EXPECT_EQ(to, 4 * kGiB);
+    struct stat before, after;
+    ASSERT_EQ(stat(r.p("image").c_str(), &before), 0);
+    ASSERT_EQ(truncate(r.p("image").c_str(), static_cast<off_t>(to)), 0);
+    EXPECT_EQ(r.io->run({"e2fsck", "-f", "-p", r.p("image")}), 0) << r.said();
+    ASSERT_EQ(r.io->run({"resize2fs", r.p("image")}), 0) << r.said();
+    ASSERT_EQ(stat(r.p("image").c_str(), &after), 0);
+    ASSERT_TRUE(r.io->readHead(r.p("image"), &head, &size));
+    ASSERT_TRUE(parseExt4Super(head, &s));
+    EXPECT_EQ(s.bytes, to);
+    EXPECT_GT(s.freeBytes, 3900 * kMiB);
+    EXPECT_TRUE(knownFeatures(s));
+    printf("growth: %lld KiB more in the file, last byte used at %llu MiB\n",
+           static_cast<long long>(after.st_blocks - before.st_blocks) / 2,
+           static_cast<unsigned long long>(Real::lastUsed(r.p("image")) / kMiB));
     EXPECT_LT(Real::lastUsed(r.p("image")), 80 * kMiB);
     EXPECT_EQ(r.io->run({"e2fsck", "-f", "-n", r.p("image")}), 0) << r.said();
 }
