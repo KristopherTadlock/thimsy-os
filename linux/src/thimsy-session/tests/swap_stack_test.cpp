@@ -46,6 +46,7 @@ class FakeKernel : public SwapSys {
     bool hasCompressedWriteback = true, reservesBlock0 = false, knowsLz4 = true;
     bool dmCryptWorks = true, cardFails = false, swapOffFails = false, busy = false;
     std::string uncoveredBy;
+    int dmError = 0;                    // what asking for a device says instead
     int failEintr = 0;                  // so many switches end with EINTR
     int64_t kernelSeconds = 100000;
     int killAfter = -1;                 // the program ends after so many changing calls
@@ -275,6 +276,7 @@ class FakeKernel : public SwapSys {
         return 0;
     }
     int dmInfo(const std::string& name, DmInfo* info) override {
+        if (dmError != 0) return dmError;
         const auto it = dm.find(name);
         if (it == dm.end()) return ENXIO;
         info->major = 253;
@@ -997,11 +999,121 @@ TEST(SwapStackOff, ASwapoffThatFailsLeavesTheFileWhereItIs) {
 
 TEST(SwapStackOff, AZramThatStaysHeldIsSaid) {
     Rig r;
-    ASSERT_TRUE(r.start());
+    fill(&r);
     r.k.busy = true;
     EXPECT_FALSE(r.run([](SwapStack& s) { return s.off(); }));
     EXPECT_NE(r.line.find("resetting zram"), std::string::npos);
     EXPECT_GE(r.k.clock, 2000);   // it tried for a while
+}
+
+// CU-SHUTDOWN-10: an area in memory alone is left to the reset; the drive is let go all the same.
+namespace {
+bool off(Rig* r) {
+    r->k.log.clear();
+    return r->run([](SwapStack& s) { return s.off(); });
+}
+bool tookDown(const Rig& r) { return r.find("swapoff") >= 0 && r.find("reset") >= 0 && r.k.dm.empty(); }
+bool leftAlone(const Rig& r) {
+    return r.find("swapoff") < 0 && r.find("reset") < 0 && r.find("remove ") < 0 && r.k.swapped;
+}
+}  // namespace
+
+TEST(SwapStackOff, AnAreaInMemoryAloneIsLeftToTheReset) {
+    Rig r;
+    ASSERT_TRUE(r.start());
+    r.k.touchPages(5000, 0);
+    ASSERT_TRUE(off(&r)) << r.line;
+    EXPECT_TRUE(leftAlone(r));
+    EXPECT_TRUE(r.k.log.empty());   // not one change
+    EXPECT_TRUE(r.says("state=memory"));
+}
+
+TEST(SwapStackOff, ACoverWithoutAFileGoesAndNothingElse) {
+    Rig r;
+    ASSERT_TRUE(r.start() && r.place());
+    ASSERT_TRUE(off(&r)) << r.line;
+    EXPECT_TRUE(leftAlone(r));
+    EXPECT_FALSE(r.k.covered_ || r.k.folder);
+    EXPECT_NE(r.k.note.find("drive=\n"), std::string::npos);
+    EXPECT_EQ(r.brokenText(), "");
+    EXPECT_TRUE(off(&r));   // again: nothing to do
+}
+
+TEST(SwapStackOff, AFileThatWasLeftGoesBeforeItsCover) {
+    Rig r;
+    ASSERT_TRUE(r.start() && r.place());
+    r.k.file = 64 * kM;
+    ASSERT_TRUE(off(&r)) << r.line;
+    EXPECT_TRUE(leftAlone(r));
+    EXPECT_EQ(r.k.file, -1);
+    EXPECT_FALSE(r.k.covered_ || r.k.folder);
+    EXPECT_EQ(r.brokenText(), "");
+}
+
+TEST(SwapStackOff, AnEmptiedFileThatWentLeavesTheShortWay) {
+    Rig r;
+    fill(&r);
+    r.k.freePages(r.k.pages.size());
+    ASSERT_TRUE(r.run([](SwapStack& s) { return s.trim(false); }));
+    ASSERT_EQ(r.k.file, -1);
+    ASSERT_TRUE(off(&r)) << r.line;
+    EXPECT_TRUE(leftAlone(r));
+    EXPECT_FALSE(r.k.covered_ || r.k.folder);
+}
+
+TEST(SwapStackOff, AFileInUseTakesTheFullWay) {
+    for (const bool empty : {false, true}) {
+        SCOPED_TRACE(empty);
+        Rig r;
+        fill(&r);
+        if (empty) r.k.freePages(r.k.pages.size());   // no page in it, but the room still holds it
+        ASSERT_TRUE(off(&r)) << r.line;
+        EXPECT_TRUE(tookDown(r));
+        EXPECT_EQ(r.k.file, -1);
+        EXPECT_EQ(r.k.loopSize, -1);
+        EXPECT_EQ(r.brokenText(), "");
+    }
+}
+
+TEST(SwapStackOff, AWaitingTableTakesTheFullWay) {   // it holds the loop device, and that the file
+    Rig r;
+    ASSERT_TRUE(r.start() && r.place());
+    r.k.file = r.k.loopSize = 64 * kM;
+    r.k.dm[kRoomName].waiting = {{0, 64 * kM / 512, "linear", "7:6 0"}};
+    r.k.dm[kRoomName].hasWaiting = true;
+    ASSERT_TRUE(off(&r)) << r.line;
+    EXPECT_TRUE(tookDown(r));
+    EXPECT_EQ(r.k.loopSize, -1);
+    EXPECT_EQ(r.k.file, -1);
+}
+
+TEST(SwapStackOff, WhatCannotBeReadTakesTheFullWay) {
+    Rig unreadable;   // the room's table
+    ASSERT_TRUE(unreadable.start());
+    unreadable.k.dmError = EIO;
+    ASSERT_TRUE(off(&unreadable)) << unreadable.line;
+    EXPECT_TRUE(tookDown(unreadable));
+
+    Rig missing;      // no answer from device mapper at all, while zram has something behind it
+    ASSERT_TRUE(missing.start());
+    missing.k.dmError = ENXIO;
+    ASSERT_TRUE(off(&missing)) << missing.line;
+    EXPECT_TRUE(tookDown(missing));
+
+    Rig noTable;      // a room without a live table
+    ASSERT_TRUE(noTable.start());
+    noTable.k.dm[kRoomName].hasLive = false;
+    ASSERT_TRUE(off(&noTable)) << noTable.line;
+    EXPECT_TRUE(tookDown(noTable));
+}
+
+TEST(SwapStackOff, CompressedMemoryWithoutEncryptionHasNoFile) {
+    Rig r;
+    r.k.dmCryptWorks = false;
+    ASSERT_TRUE(r.start());
+    ASSERT_TRUE(r.k.dm.empty());
+    ASSERT_TRUE(off(&r)) << r.line;
+    EXPECT_TRUE(leftAlone(r));
 }
 
 // ---- Ended at any moment ----
@@ -1096,4 +1208,7 @@ TEST(SwapStackKilled, WhileLettingTheDriveGo) {
 }
 TEST(SwapStackKilled, WhileEnding) {
     killEverywhere([](Rig* r) { filled(r); }, [](SwapStack& s) { return s.off(); });
+}
+TEST(SwapStackKilled, WhileEndingWithoutAFile) {
+    killEverywhere([](Rig* r) { ASSERT_TRUE(r->start() && r->place()); }, [](SwapStack& s) { return s.off(); });
 }

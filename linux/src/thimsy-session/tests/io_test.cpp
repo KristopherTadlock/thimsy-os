@@ -12,8 +12,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mount.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <string>
@@ -425,6 +427,39 @@ TEST(Proc, AChildThatDoesNotEndIsLeftToTheReaper) {
     EXPECT_TRUE(WIFSIGNALED(st));
     EXPECT_TRUE(waitChild(pid, 5000, &st));   // gone: no wait at all
     EXPECT_EQ(st, -1);
+}
+
+// CU-SHUTDOWN-12: the end of a child wakes the wait; it does not look again and again. A look every
+// 5 ms would sleep about 60 times here.
+TEST(Proc, AChildsEndIsNoticedWithoutLooking) {
+    const int have = pidfdOpen(getpid());
+    if (have < 0) GTEST_SKIP() << "no pidfd here";
+    close(have);
+    SpawnSpec s;
+    s.argv = {"sleep", "0.3"};
+    const pid_t pid = spawn(s);
+    ASSERT_GT(pid, 0);
+    struct rusage before, after;
+    getrusage(RUSAGE_THREAD, &before);
+    int st = -2;
+    ASSERT_TRUE(waitChild(pid, 5000, &st));
+    getrusage(RUSAGE_THREAD, &after);
+    EXPECT_TRUE(WIFEXITED(st) && WEXITSTATUS(st) == 0);
+    EXPECT_LT(after.ru_nvcsw - before.ru_nvcsw, 20);
+    // The limit holds for one that catches SIGTERM and stays, as a Nano that hangs.
+    s.argv = {"sh", "-c", "trap '' TERM; exec sleep 60"};
+    const pid_t stays = spawn(s);
+    ASSERT_GT(stays, 0);
+    usleep(300000);
+    kill(-stays, SIGTERM);
+    struct timespec a, b;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    EXPECT_FALSE(waitChild(stays, 300, &st));
+    clock_gettime(CLOCK_MONOTONIC, &b);
+    EXPECT_GE((b.tv_sec - a.tv_sec) * 1000 + (b.tv_nsec - a.tv_nsec) / 1000000, 300);
+    kill(-stays, SIGKILL);
+    EXPECT_TRUE(waitChild(stays, -1, &st));   // no limit
+    EXPECT_TRUE(WIFSIGNALED(st));
 }
 
 TEST(Proc, ATimeoutIsSaid) {

@@ -1681,7 +1681,7 @@ DECISIONS.md CU-MEMORY has the reasons. The parts:
 | `/usr/libexec/thimsy/swap` (thimsy-swap, `src/swap/`) | every change to the kernel's devices, one verb a run, one run at a time (`flock` on `/run/thimsy-swap/lock`) |
 | `D15swap` | after the menu: the modules, `swap start`, then `sys.thimsy.swap.ready=1` |
 | the Swap module | when: the looks at the free memory, the drive, the setting, sleep, eject |
-| `rcK` | `swap off` after the last program has gone, 20 s at most |
+| `rcK` | `off` after the last program has gone, 20 s at most |
 
 What is on what:
 
@@ -1696,7 +1696,9 @@ What is on what:
 thimsy-swap's verbs: `start`; `place DRIVE` (the folder and its cover, no file yet); `write BUDGET URGENT AGES`
 (old pages to the card until there is enough free memory, 60 s at most; it makes the file and lets it grow);
 `trim` and `trim short` (cut off what is not in use); `fold` (read everything back, start again without a file
-and with a new key); `release` (as `fold`, then take the cover and the folder away, for an eject); `off`;
+and with a new key); `release` (as `fold`, then take the cover and the folder away, for an eject); `off` (for the
+shutdown: with a file in use everything is read back and taken down; an area in memory alone stays, and only the
+cover, the folder and a file that was left go; CU-SHUTDOWN-10);
 `status`. Each prints one line, which is also in `/run/thimsy-swap/result`:
 
 ```

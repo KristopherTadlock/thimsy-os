@@ -1133,12 +1133,13 @@ partition named `games` there.
 
 ## Shutdown
 
-`rcK` (CU-SHUTDOWN): the game's process group (`sys.thimsy.game.pid`) gets TERM, 3 s, KILL;
+`rcK` (CU-SHUTDOWN): quick RCU on; `wpa_cli` gets TERM (KILL just before the others' TERM if it stayed);
+the game's process group (`sys.thimsy.game.pid`) gets TERM, 3 s, KILL;
 `D20sound stop` saves the mixer; every other process, the services too, gets TERM at once,
 up to 5 s, then KILL and up to 1 s, both by the clock and one look longer at most (a frontend needs time to exit cleanly, and a program that is
 left keeps files busy; one that has ended and waits for its parent does not count);
-`thimsy-swap off`, which reads back what is still swapped and deletes the file on
-the games drive, 20 s at most (`THIMSY_SWAP_OFF_TENTHS=200`, tenths of a second, in
+`thimsy-swap off`, which with a file on the games drive in use reads back what is still swapped and
+deletes it, and else only takes the cover and the folder off the drive, 20 s at most (`THIMSY_SWAP_OFF_TENTHS=200`, tenths of a second, in
 `init.conf`); `sync`;
 drives under `/storage` (and the new games drive on
 `/run/thimsy/boot/firstboot.seed`, when `D60firstboot` left it there), every
@@ -1153,9 +1154,10 @@ two times 1 s. Without that file (`reboot` at a root shell, Ctrl-Alt-Del) init e
 The time each step took goes into the kernel's log (`rcK done: ...`; a development image keeps it
 through a restart, in `crash/console-ramoops-0`) and into
 `/storage/.config/thimsy/root/last-shutdown`. The next start's `rcD` moves that line into its
-`boot.log`: `rcD: last shutdown: poweroff at 812.40 s: games closed 0.00, init 0.03, sound 0.02,
-programs 0.41 (last session), written 0.02, drives 0.03`. "last" is the program waited for last;
-"killed" stands there when it did not end by itself. Closing `/storage` comes after the line is
+`boot.log`: `rcD: last shutdown: poweroff at 812.40 s, asked for at 811.89 s (0.51 s): games closed 0.00,
+init 0.03, sound 0.02, programs (last thimsy-session) 0.41, written 0.02, drives 0.03`. "last" is the
+program waited for last; "killed" stands behind the names of all that did not end by themselves. The time in
+brackets is all of it up to that line. Closing `/storage` comes after the line is
 written, so that time is in the kernel's log only.
 
 ## Test seams

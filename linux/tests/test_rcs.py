@@ -44,7 +44,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path, PurePosixPath
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 LINUX = HERE.parent
@@ -5127,10 +5127,21 @@ class TestTornGpt(unittest.TestCase):
         code = "\n".join(check_rcs.split_comment(line)[0] for line in rck.splitlines())
         self.assertLess(code.index('while [ -d "$R/run/thimsy/boot/firstboot.lock" ]'),
                         code.index('[ -n "$R" ] || end_programs'))
-        for signal in ("pkill -KILL -x wpa_cli", "\tkill -TERM -1", "\tkill -KILL -1"):   # nowhere but in end_programs
+        for signal in ("\tpkill -KILL -x wpa_cli", "\tkill -TERM -1", "\tkill -KILL -1"):   # nowhere but in end_programs
             self.assertEqual(code.count(signal), 1)
             self.assertLess(code.index("end_programs() {"), code.index(signal))
             self.assertLess(code.index(signal), code.index("VERB= asked= closed="))
+
+    def test_rck_asks_wpa_cli_first(self) -> None:
+        """CU-SHUTDOWN-9: while wpa_supplicant still answers, so before anything that takes time, and never
+        from a test root."""
+        rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
+        code = "\n".join(check_rcs.split_comment(line)[0].rstrip() for line in rck.splitlines())
+        ask = '\n[ -n "$R" ] || ask_wpa_cli\n'
+        self.assertEqual(code.count(ask), 1)
+        main = code[code.index("VERB= asked= closed="):]
+        for later in ('kill_group "$game"', "\nstop_copy\n", "D20sound", '|| end_programs'):
+            self.assertLess(main.index(ask), main.index(later))
 
 
 @needs_sh
@@ -5252,6 +5263,21 @@ class TestInitGlue(WorldCase):
                                   ("sync", []), (verb, ["-f"])])
                 self.assertEqual(self.w.read("sys/class/backlight/panel/brightness"), "0\n")
 
+    def test_rck_turns_quick_rcu_on_before_anything_else(self) -> None:
+        # CU-SHUTDOWN-11. The first script rcK runs sees it on.
+        self.w.write("sys/kernel/rcu_expedited", "0\n")
+        write_lf(self.w.root / INITD / "deferred/D20sound",
+                 '#!/bin/sh\ncat "$THIMSY_ROOT/sys/kernel/rcu_expedited" > "$THIMSY_ROOT/rcu-seen"\n')
+        self.w.run(INITD + "/rcK")
+        self.assertEqual(self.w.read("rcu-seen"), "1\n")
+        self.assertEqual(self.w.read("sys/kernel/rcu_expedited"), "1\n")
+
+    def test_rck_without_quick_rcu_in_the_kernel_makes_no_file(self) -> None:
+        self.assertFalse((self.w.root / "sys/kernel/rcu_expedited").exists())
+        r = self.w.run(INITD + "/rcK")
+        self.assertFalse((self.w.root / "sys/kernel/rcu_expedited").exists())
+        self.assertEqual(r.returncode, 0)
+
     def test_rck_leaves_an_end_it_was_not_told_to_init(self) -> None:
         # "reboot" at a root shell, Ctrl-Alt-Del, or a file that says something else.
         for line in (None, "halt 1.00 1.10\n", "\n"):
@@ -5267,9 +5293,11 @@ class TestInitGlue(WorldCase):
         self.w.write("dev/kmsg", "")
         self.shutdown("poweroff 1.02 1.04\n")   # /proc/uptime stays at 1.25 here
         self.w.run(INITD + "/rcK")
-        self.assertEqual(self.w.read(self.LAST), "poweroff at 1.25 s: games closed 0.02, init 0.21, sound 0.00, "
+        # When it was asked for, and the time since: with the kernel's own end, all of the shutdown.
+        head = "poweroff at 1.25 s, asked for at 1.02 s (0.23 s): games closed 0.02, "
+        self.assertEqual(self.w.read(self.LAST), head + "init 0.21, sound 0.00, "
                          "programs 0.00, written 0.00, drives 0.00\n")
-        self.assertIn("rcK done: poweroff: games closed 0.02, ", self.w.read("dev/kmsg"))
+        self.assertIn("<4>thimsy: rcK done: " + head, self.w.read("dev/kmsg"))
         self.assertIn(", data partition 0.00", self.w.read("dev/kmsg"))
         kept = self.w.read(self.LAST).strip()
         self.w.run(INITD + "/rcD", "start")
@@ -5278,15 +5306,27 @@ class TestInitGlue(WorldCase):
         self.w.run(INITD + "/rcD", "start")
         self.assertEqual(self.w.boot_log().count("last shutdown"), 1)
 
+    def test_an_end_nobody_timed_has_no_request(self) -> None:
+        # "reboot" at a root shell leaves no file, and an old or cut one may lack the time.
+        for line in (None, "reboot\n", "reboot x 1.10\n"):
+            with self.subTest(line):
+                self.shutdown(line or "")
+                if line is None:
+                    (self.w.root / "run/thimsy/boot/shutdown").unlink()
+                self.w.run(INITD + "/rcK")
+                self.assertTrue(self.w.read(self.LAST).startswith(("reboot" if line else "shutdown") + " at 1.25 s: "),
+                                self.w.read(self.LAST))
+
     def test_which_programs_a_shutdown_waits_for(self) -> None:
         rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
         body = rck[rck.index("programs_left() {"):]
         body = body[:body.index("\n}\n") + 3]
         write_lf(self.w.root / "left", '#!/bin/sh\nR=$THIMSY_ROOT\n' + body
-                 + 'if programs_left; then echo "$LEFT" > "$R/left.out"; else echo none > "$R/left.out"; fi\n')
+                 + 'if programs_left $(cat "$R/how"); then echo "$LEFT" > "$R/left.out"; else echo none > "$R/left.out"; fi\n')
         os.chmod(str(self.w.root / "left"), 0o755)
 
-        def left(**stats: str) -> str:
+        def left(how: str = "", **stats: str) -> str:
+            self.w.write("how", how)
             shutil.rmtree(str(self.w.root / "proc"))
             for pid, stat in dict({"p1": "1 (init) S 0 1", "p2": "2 (kthreadd) S 0 0"}, **stats).items():
                 self.w.write("proc/%s/stat" % pid[1:], stat + "\n")
@@ -5298,11 +5338,20 @@ class TestInitGlue(WorldCase):
         self.assertEqual(left(p99901="99901 (thimsy-nano) Z 200 5"), "none")   # ended, not collected yet
         self.assertEqual(left(p99901="99901 (thimsy-nano) R 200 5"), "thimsy-nano")
         self.assertEqual(left(p99902="99902 (Web Content) D 1 5"), "Web Content")
+        # CU-SHUTDOWN-13: one is enough to wait on, everyone is named at the limit.
+        three = {"p99901": "99901 (thimsy-nano) R 200 5", "p99902": "99902 (Web Content) D 1 5",
+                 "p99903": "99903 (gone) Z 200 5", "p99904": "99904 (sshd) S 1 5", "p70": "70 (irq/7 x) S 2 0"}
+        self.assertEqual(left(**three), "thimsy-nano")
+        self.assertEqual(left("all", **three), "thimsy-nano, Web Content, sshd")
+        self.assertEqual(left("all"), "none")
+        many = {"p%d" % n: "%d (p%d) S 1 5" % (n, n) for n in range(99901, 99924)}
+        self.assertEqual(left("all", **many), ", ".join("p%d" % n for n in range(99901, 99921)) + " and 3 more")
 
-    def end_programs(self, look: int, ends_on: str = "", after: int = 0) -> Tuple[List[str], str, int]:
+    def end_programs(self, look: int, ends_on: str = "", after: int = 0,
+                     others: Sequence[str] = ()) -> Tuple[List[str], str, int]:
         """rcK's end_programs over a fake /proc with one program, "stuck": the signals sent, what the step
         is called, and the hundredths of a second it took. One look with its sleep takes `look` of them.
-        The program goes `after` looks behind the signal ends_on, or never."""
+        The program goes `after` looks behind the signal ends_on, or never; `others` never go."""
         rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
         functions = rck[rck.index("centis() {"):rck.index("VERB= asked= closed=")]
         # kill and sleep are the test's own. Should the shell take its own kill all the same, it ends
@@ -5313,19 +5362,18 @@ class TestInitGlue(WorldCase):
 now=10000 goes=
 tick() { printf '%%d.%%02d 1.00\\n' $((now / 100)) $((now %% 100)) > "$R/proc/uptime"; }
 gone() { if [ "$goes" = 0 ]; then rm -rf "$R/proc/70"; fi; }
+pkill() { :; }
 kill() {
 	[ "$1" != -0 ] || return 0
 	echo "$*" >> "$R/signals"
 	if [ "$1" = "%s" ]; then goes=%d; gone; fi
 }
-pkill() { echo "pkill $*" >> "$R/signals"; }
 sleep() {
 	now=$((now + %d))
 	tick
 	if [ -n "$goes" ]; then goes=$((goes - 1)); gone; fi
 }
 kill -0 stand-in 2>/dev/null || exit 3
-pkill stand-in 2>/dev/null; grep -q "^pkill stand-in$" "$R/signals" || exit 4
 : > "$R/signals"
 tick
 end_programs
@@ -5335,25 +5383,79 @@ echo "$((now - 10000)) $ENDED" > "$R/end.out"
         shutil.rmtree(str(self.w.root / "proc"))
         self.w.write("proc/1/stat", "1 (init) S 0 1\n")
         self.w.write("proc/70/stat", "70 (stuck) S 1 70\n")
+        for n, name in enumerate(others, 71):
+            self.w.write("proc/%d/stat" % n, "%d (%s) S 1 70\n" % (n, name))
         self.w.write("signals", "")
         self.w.run("end")
         took, name = self.w.read("end.out").strip().split(" ", 1)
         return self.w.read("signals").splitlines(), name, int(took)
 
     def test_a_program_that_ends_by_itself_is_waited_for_no_longer(self) -> None:
-        both = ["pkill -KILL -x wpa_cli", "-TERM -1", "-KILL -1"]   # the KILL is for what may have started behind the last look
+        both = ["-TERM -1", "-KILL -1"]   # the KILL is for what may have started behind the last look
         self.assertEqual(self.end_programs(9, "-TERM", 0), (both, "programs", 0))
         self.assertEqual(self.end_programs(9, "-TERM", 3), (both, "programs (last stuck)", 27))
 
     def test_a_program_that_stays_is_killed_after_five_seconds(self) -> None:
         # 0.09 s a look, as on the RG ARC-D: a count of 100 looks would be 9 s. One look more at most.
-        both = ["pkill -KILL -x wpa_cli", "-TERM -1", "-KILL -1"]
+        both = ["-TERM -1", "-KILL -1"]
         self.assertEqual(self.end_programs(9, "-KILL", 0), (both, "programs (stuck killed)", 504))
         # Its end is waited for before the drives are closed.
         self.assertEqual(self.end_programs(9, "-KILL", 2), (both, "programs (stuck killed)", 522))
 
+    def test_a_program_that_needs_four_seconds_to_save_is_not_killed(self) -> None:
+        self.assertEqual(self.end_programs(9, "-TERM", 45), (["-TERM -1", "-KILL -1"], "programs (last stuck)", 405))
+
+    def test_everyone_left_at_the_limit_is_named(self) -> None:
+        # CU-SHUTDOWN-13: "wpa_cli killed" did not say whether it was the only one.
+        self.assertEqual(self.end_programs(9, others=("wpa_cli", "Web Content"))[1],
+                         "programs (stuck, wpa_cli, Web Content killed)")
+
+    # One by hand or without its file is still killed before the 5 s begin (CU-SHUTDOWN-8).
+    EVERYONE = ["pkill -KILL -x wpa_cli", "-TERM -1", "-KILL -1"]
+
+    def wpa_cli(self, pidfile: Optional[str], name: str = "wpa_cli") -> List[str]:
+        """The signals of rcK's two orders to wpa_cli and the shared TERM, with process 71 called `name`."""
+        rck = (LINUX / "board/common/rootfs-overlay" / INITD / "rcK").read_text(encoding="utf-8")
+        functions = rck[rck.index("centis() {"):rck.index("VERB= asked= closed=")]
+        write_lf(self.w.root / "ask", '''#!/bin/sh
+. "$THIMSY_ROOT/usr/share/thimsy/init/lib.sh"
+%s
+kill() { echo "$*" >> "$R/signals"; }
+pkill() { echo "pkill $*" >> "$R/signals"; }
+kill -0 stand-in 2>/dev/null
+grep -q "^-0 stand-in$" "$R/signals" || exit 3
+: > "$R/signals"
+ask_wpa_cli
+end_programs
+''' % functions)
+        os.chmod(str(self.w.root / "ask"), 0o755)
+        shutil.rmtree(str(self.w.root / "proc"))
+        self.w.write("proc/uptime", "100.00 1.00\n")
+        self.w.write("proc/71/comm", name + "\n")
+        self.w.write("signals", "")
+        (self.w.root / "run/wpa_cli.pid").unlink(missing_ok=True)
+        if pidfile is not None:
+            self.w.write("run/wpa_cli.pid", pidfile)
+        self.w.run("ask")
+        return self.w.read("signals").splitlines()
+
+    def test_wpa_cli_is_asked_and_then_killed_before_the_others_are_asked(self) -> None:
+        # CU-SHUTDOWN-9. It stays, as with a wpa_supplicant that does not answer (still connecting, hung).
+        self.assertEqual(self.wpa_cli("71\n"), ["-TERM 71"] + self.EVERYONE)
+
+    def test_only_wpa_cli_itself_gets_wpa_clis_signals(self) -> None:
+        both = self.EVERYONE
+        # Wi-Fi is off, or it has not written its number yet: the KILL by name is for that one.
+        self.assertEqual(self.wpa_cli(None), both)
+        self.assertEqual(self.wpa_cli("72\n"), both)                      # a file it left
+        self.assertEqual(self.wpa_cli("71\n", "wpa_supplicant"), both)    # the number is another program's now
+        self.assertEqual(self.wpa_cli("71\n", "wpa_cli_x"), both)
+        for text in ("", "\n", "0\n", "1\n", "-1\n", "71 72\n", "x\n"):
+            with self.subTest(text):
+                self.assertEqual(self.wpa_cli(text), both)
+
     def test_a_program_no_signal_ends_holds_the_shutdown_six_seconds(self) -> None:
-        both = ["pkill -KILL -x wpa_cli", "-TERM -1", "-KILL -1"]
+        both = ["-TERM -1", "-KILL -1"]
         self.assertEqual(self.end_programs(9), (both, "programs (stuck killed)", 504 + 108))
         # A slow look (a busy card) and a clock that stands still end it as well.
         self.assertEqual(self.end_programs(200), (both, "programs (stuck killed)", 600 + 200))
