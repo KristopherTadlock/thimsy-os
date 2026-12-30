@@ -1,0 +1,9 @@
+# CU-QUICK-RAISE-8: a game that runs on under the open menu (here the pause is switched off) is left alone: the other
+# icons and the submenus' text are not made over it either.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.overlay.pause": "0", "sys.thimsy.host.overlay_app_up": "1", "sys.gammaos.nano.raise_ram": "900"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready", "value": "drawn"}, "none": {"ev": "overlay", "op": "frame"}}, "within_ms": 120000}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000}
+{"wait_ms": 15000}
+{"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.raise_rest"}}
+{"quit": true}

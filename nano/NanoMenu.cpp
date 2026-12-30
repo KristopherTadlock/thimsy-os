@@ -3504,6 +3504,7 @@ bool NanoMenu::threadLoop() {
             mDiscLaunch = DiscLaunch(); mLaunchSearchRom.clear();   // the chooser's waiting launch was cancelled (a move, Back, a message)
         }
         homeAheadTick();   // an ES-DE home: the Quick Menu built before it is asked for
+        overlayRestTick();   // the menu open over an app: the rest of it, while it stands still
         padOpenTick();   // a Custom Button Action's Launch App (Linux; CU-W40-D5-9)
 
         // Adaptive framerate:

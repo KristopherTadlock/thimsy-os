@@ -7594,6 +7594,19 @@ void NanoMenu::render() {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
+    // Frames whose look paints its own opaque background over all of it: the wallpaper would be loaded (the
+    // wave: 21 MB, a third of a second) and drawn for nobody. In pure ES-DE mode real ES-DE has no wave, and a
+    // theme with no background element shows the dark clear. Kept on any frame that may fall back to the
+    // shared XMB chrome (a media player, an unskinned modal, the native Quick Menu, the keyboard). So at the
+    // home, and in the overlay while it stands as the home (every way home from a game on Linux).
+    const bool esdePureHome = waverules::esdeCovers(mEsdeTheme, ndsPlayerActive(), !mPs3Stack.empty(),
+                                                    mEsdeMenuActive || mEsdeMenuClosing, ndsInModal(), mOskActive);
+    // Settings lent to Minima (an ES-DE home's default): Minima paints its own opaque background over
+    // all of it, so an early Quick Menu does not wait for the wave (CU-ARCD-23).
+    const bool minimaCovers = waverules::minimaCovers(
+            mEsdeSettingsMinima, ndsPlayerActive(), mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f,
+            minimaXmbModal(/*oskOnSecondary=*/false),
+            mGpTestActive || mGpCalibActive || mGpCaptureActive || mCpActive);
     if (mOverlayMode) {
         const bool waveWasThere = ps3bg::ready();
         if (ovWallpaper) {
@@ -7605,11 +7618,14 @@ void NanoMenu::render() {
             // wallpaper also keep the wave work-texture updated OFFSCREEN so the
             // glass icons (gated on ps3bg::workTex()) still refract - same decouple
             // as the home path below.
-            renderEffect();
-            if (mPs3Xmb && mCurrentEffect != 22) {
-                ps3::layoutComputeNative(mWidth, mHeight);
-                ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                              nanoTargetTurned(), /*compositeToScreen=*/false);
+            if (esdePureHome || minimaCovers) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
+            else {
+                renderEffect();
+                if (mPs3Xmb && mCurrentEffect != 22) {
+                    ps3::layoutComputeNative(mWidth, mHeight);
+                    ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
+                                  nanoTargetTurned(), /*compositeToScreen=*/false);
+                }
             }
         } else {
             // Scrim over a live app: render the wave OFFSCREEN only (never
@@ -7643,25 +7659,7 @@ void NanoMenu::render() {
         // reaches framebuffer alpha 1 and the live app cannot bleed through it).
         setUiBlend();
     } else {
-        // Background effect on primary AHB. In pure ES-DE mode the theme paints its own opaque
-        // background over the frame's dark glClear, so the XMB-wave wallpaper is never visible (real
-        // ES-DE has no wave) - and a theme with no background element should show the dark clear, not
-        // a wave. Skipping renderEffect() there avoids loading the 85-keyframe wave (~21 MB) and its
-        // cold-GPU render-thread stall for a wallpaper that cannot be seen. Keep it on any frame that
-        // may fall back to the shared XMB chrome (media player, an unskinned modal / the native
-        // quick menu, or the OSK), which DOES draw the wave. Conservative: only the clearly-pure ES-DE
-        // home / start-menu frame skips it. XMB/DSi/Minima never reach here in ES-DE mode (mEsdeTheme
-        // gates it) so they are unaffected.
-        const bool esdePureHome = mEsdeTheme && !ndsPlayerActive()
-                                  && mPs3Stack.empty()
-                                  && (mEsdeMenuActive || mEsdeMenuClosing
-                                      || (!ndsInModal() && !mOskActive));
-        // Settings lent to Minima (an ES-DE home's default): Minima paints its own opaque background over
-        // all of it, so an early Quick Menu does not wait for the wave (CU-ARCD-23).
-        const bool minimaCovers = waverules::minimaCovers(
-                mEsdeSettingsMinima, ndsPlayerActive(), mPspClockStandalone || mPspClockOn || mPspClockReveal > 0.0f,
-                minimaXmbModal(/*oskOnSecondary=*/false),
-                mGpTestActive || mGpCalibActive || mGpCaptureActive || mCpActive);
+        // Background effect on primary AHB, but where nobody sees it (above).
         if (minimaCovers) ps3::layoutComputeNative(mWidth, mHeight);   // as with the wave drawn
         else if (!esdePureHome && !setupBlankDual)
             renderEffect();
@@ -7692,8 +7690,9 @@ void NanoMenu::render() {
         bool mpWavesVis = (mMpActive && mMpVis == 0);
         if (mPs3Xmb && mCurrentEffect != 22 && !visCovers && !setupBlankDual && !minimaCovers) {
             ps3::layoutComputeNative(mWidth, mHeight);
-            ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
-                          nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
+            if (!esdePureHome || mpWavesVis)
+                ps3bg::render(mWidth, mHeight, mFrameDt, sDrmRotMat,
+                              nanoTargetTurned(), /*compositeToScreen=*/mpWavesVis);
         }
     }
 
