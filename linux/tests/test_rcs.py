@@ -4033,6 +4033,8 @@ class TestSshPasswd(WorldCase):
         self.assertEqual(old, sha512_crypt("swordfish", "$6$FakeSalt") + "\n")
         for typed, said in (((b"a\n", b"b\n"), b"the two passwords differ; nothing changed"),
                             ((b"\n", b"\n"), b"the password is empty; nothing changed"),
+                            ((b"a" * 101 + b"\n",) * 2,
+                             b"the password is longer than the 100 bytes SSH takes; nothing changed"),
                             ((b"\x04",), b"no password"),
                             ((b"a\n", b"\x04"), b"no password"),
                             ((b"secret\x03",), b"interrupted; nothing changed"),
@@ -6540,14 +6542,13 @@ class TestD60PackIns(D60Case):
         self.assertNotIn("set", [a for c in self.w.calls() if c["tool"] == "thimsy-prop" for a in c["args"]])
 
 
-@rust_programs.needed
 @needs_sh
 @needs_links
 class TestD60Bundle(D60Case):
     """CU-PROGRAMS: the first start of a system whose programs are files on the games drive
     (docs/programs.md 2 and 5). The bundle, a header and a tar archive, lies in the disk's bytes
     where card-layout says. As with the pack-ins, the fake mount mounts nothing: the copies land
-    in the mount point. tar, sha256sum and dd are the host's own."""
+    in the mount point. sha256sum and dd are the host's own."""
 
     SEED = TestD60PackIns.SEED
     CONFIG = TestD60PackIns.CONFIG
@@ -6566,6 +6567,15 @@ class TestD60Bundle(D60Case):
         self.img = fake.image_path(w.root, "mmcblk1")
         if not fake.make_sparse(self.img, w.disk("mmcblk1")["size_sectors"] * 512):
             self.skipTest("this filesystem cannot make sparse files")
+        # The image's tar is BusyBox's, which reads its input to the end. GNU's ends before the zeros behind the
+        # archive, and the dd that writes them fails.
+        busybox = shutil.which("busybox")
+        if busybox:
+            applets = w.tmp / "applets"
+            applets.mkdir(exist_ok=True)
+            (applets / "tar").unlink(missing_ok=True)
+            os.symlink(busybox, str(applets / "tar"))
+            w.env_extra["PATH"] = "%s:%s" % (applets, os.environ["PATH"])
         TestD60PackIns.pack_ins(self, w)   # type: ignore[arg-type]
         shutil.rmtree(str(w.root / "usr/share/thimsy/pack-ins/ROMs"))   # they are in the bundle
         shutil.rmtree(str(w.root / "usr/share/thimsy/pack-ins/ES-DE"))
@@ -6770,6 +6780,29 @@ class TestD60Bundle(D60Case):
                 self.assertEqual(fake.read_bytes(self.img, self.at, 13), b"THIMSYBUNDLE1")
                 self.assertIn("/storage/", self.w.read(self.INDEX))
 
+    def test_a_term_while_it_copies_is_ignored(self) -> None:
+        """rcK's TERM to every program reaches the copy too: only "stop" ends it, so that no GPT write is cut."""
+        self.tool("tar", 'kill -TERM $$ "$PPID"; echo $$ >> "$R/sent"')
+        self.tool("sha256sum", 'kill -TERM $$ "$PPID"')
+        self.w.run(self.D60, "start")
+        self.assertEqual(len(self.w.read("sent").split()), 1)
+        self.assert_done()
+        self.assert_copied()
+
+    def test_the_copy_runs_at_the_lowest_priority(self) -> None:
+        """thimsy-readahead --run - sees to it; an image without it copies all the same (the other tests)."""
+        write_lf(self.w.bin / "thimsy-readahead", '''#!/bin/sh
+echo "$1 $2 ${3##*/} $4" >> "$THIMSY_ROOT/slow"
+[ "$1 $2" = "--run -" ] && shift 2
+exec "$@"
+''')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.w.read("slow"), "--run - tar -x\n")
+        self.assert_done()
+        self.assert_copied()
+        self.assertEqual(self.steps(), ["relocate", "create", "mkfs", "retype", "retire"])
+
     def test_switched_off_while_it_copies(self) -> None:
         # rcK calls "stop" and waits for the lock, 10 s at most.
         self.tool("tar", ': > "$R/.copying"; while [ ! -e "$R/run/thimsy/boot/firstboot.stop" ]; do sleep 0.05; done')
@@ -6832,6 +6865,7 @@ class TestD60Bundle(D60Case):
         self.assertNotIn("mount", self.order())
 
 
+@rust_programs.needed
 @needs_sh
 class TestD60Guids(D60Case):
     """OA-9: a card written from the image (Etcher, dd) carries the image's pinned, name-based
