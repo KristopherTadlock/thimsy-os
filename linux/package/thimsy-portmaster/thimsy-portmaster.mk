@@ -66,7 +66,9 @@ THIMSY_PORTMASTER_GAME_LICENSES = \
 # with per-package directories $(TARGET_DIR) holds only the libraries of the
 # packages named here. The programs PortMaster runs (bash, Python, 7za,
 # gptokeyb) are selected in Config.in and are not needed to build it.
-THIMSY_PORTMASTER_DEPENDENCIES = host-python3 \
+# unpack-code.py needs xzcat, and makes .pyc files with host-python3, which is
+# the image's python3 at the same version: another one's would not be read.
+THIMSY_PORTMASTER_DEPENDENCIES = host-python3 $(BR2_XZCAT_HOST_DEPENDENCY) \
 	thimsy-sdl2 thimsy-sdl2-image thimsy-sdl2-ttf \
 	alsa-lib freetype libtheora libvorbis mpg123 openal zlib \
 	bzip2 libmodplug libsndfile physfs
@@ -89,7 +91,7 @@ endef
 
 # Counted up when the image's copy of the same release changes: .thimsy-pin has
 # it, so a control folder with the old copy gets the new one.
-THIMSY_PORTMASTER_CHANGES = -thimsy2
+THIMSY_PORTMASTER_CHANGES = -thimsy4
 
 # What the image leaves out of the zip (see above); the find names are globs.
 THIMSY_PORTMASTER_LEAVE_OUT = \
@@ -97,6 +99,9 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 	oga_controls retrodeck muos pmsplash *.armhf *.x86_64 libs.x86_64
 
 # /usr/share/thimsy/portmaster/PortMaster   the release, with .thimsy-pin
+# /usr/share/thimsy/portmaster/code         its Python code and fonts, unpacked
+#                                            and compiled (unpack-code.py); the
+#                                            release's tree has links to it
 # /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port,gamelist-merge.py}
 # /usr/share/thimsy/portmaster/mod_Thimsy.txt
 #                                            Thimsy's platform file (MIT, this
@@ -128,16 +133,20 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 #                                            functions, structures and symbol
 #                                            version (libtheoradec_1.0) are 1.1.1's
 #
-# read-timeout.py changes two lines of the release's Python (its docstring).
+# read-timeout.py changes a few lines of the release's Python (its docstring).
 # The last step stops the build when a binary of the release (the LÖVE runtime,
 # sdl2imgshow and the rest) needs a library, or a symbol version of one, that
 # neither the release nor the image has.
 define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
-	rm -rf $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster
+	rm -rf $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster $(TARGET_DIR)/usr/share/thimsy/portmaster/code
 	mkdir -p $(TARGET_DIR)/usr/share/thimsy/portmaster
 	cp -a $(@D)/PortMaster $(TARGET_DIR)/usr/share/thimsy/portmaster/
 	$(HOST_DIR)/bin/python3 $(THIMSY_PORTMASTER_PKGDIR)/read-timeout.py \
 		$(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster/pylibs.zip
+	$(HOST_DIR)/bin/python3 -B -I $(THIMSY_PORTMASTER_PKGDIR)/unpack-code.py \
+		$(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster \
+		$(TARGET_DIR)/usr/share/thimsy/portmaster/code \
+		/usr/share/thimsy/portmaster/code "$(XZCAT)"
 	for n in $(THIMSY_PORTMASTER_LEAVE_OUT); do \
 		find $(TARGET_DIR)/usr/share/thimsy/portmaster/PortMaster -depth -name "$$n" \
 			-exec rm -rf {} + || exit 1; \
@@ -174,6 +183,14 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 			echo "thimsy-portmaster: the image has no $$l, which a PortMaster runtime needs"; exit 1; }; \
 	done
 endef
+
+# Search by name in PortMaster's lists (CU-PM-SEARCH): port-search.py adds pugsearch.py to the unpacked
+# release's pylibs.zip and calls it from the lists. Before the build step, so that whatever is made of
+# pylibs.zip afterwards has it. THIMSY_PORTMASTER_CHANGES goes up when either file changes.
+define THIMSY_PORTMASTER_ADD_SEARCH
+	$(HOST_DIR)/bin/python3 -B -I $(THIMSY_PORTMASTER_PKGDIR)/port-search.py $(@D)/PortMaster/pylibs.zip
+endef
+THIMSY_PORTMASTER_PRE_BUILD_HOOKS += THIMSY_PORTMASTER_ADD_SEARCH
 
 # PortMaster's own app icon for Nano's Applications list
 # (mods/emulators/portmaster-gui.json's icon; CU-APP-ICONS).
