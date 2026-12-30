@@ -11,10 +11,11 @@
 //! ```
 //!
 //! Only the hash is kept: BusyBox "cryptpw -m sha512" (the password goes to it on a pipe, never on a command line),
-//! written 0600 to /storage/.config/thimsy/ssh/root.hash on the data partition, through a temporary file and a rename, so
-//! updates keep it and a power cut leaves the old hash or the new one. Only that file and its folder are synced: a plain
-//! "sync" also waits for a copy to a slow card and for a drive that no longer answers, and Nano waits 30 s for this. If
-//! SSH is running, "D50ssh password" puts it into /etc/shadow at once; otherwise D50ssh reads it when SSH next starts.
+//! written 0600 to /storage/.config/thimsy/ssh/root.hash on the data partition, through a temporary file and a rename,
+//! so updates keep it and a power cut leaves the old hash or the new one. Only that file and its folder are synced: a
+//! plain "sync" also waits for a copy to a slow card and for a drive that no longer answers, and Nano waits 30 s for
+//! this. If SSH is running, "D50ssh password" puts it into /etc/shadow at once; otherwise D50ssh reads it when SSH next
+//! starts.
 
 use std::fs::{DirBuilder, File, Permissions};
 use std::hint::black_box;
@@ -233,9 +234,9 @@ fn salt_of(hash: &[u8]) -> Option<&str> {
     (!salt.is_empty() && !digest.is_empty() && hash.iter().all(legal)).then_some(salt)
 }
 
-/// Whether this is the dev images' default, which everybody knows. A release image never takes it, and a dev image keeps
-/// no hash for it: under a new salt no later release image could tell it from a password of the user's own, and updates
-/// keep the hash (CU-FIRST-IMAGE-8). Known by its hash in D50ssh, so its text is not here either.
+/// Whether this is the dev images' default, which everybody knows. A release image never takes it, and a dev image
+/// keeps no hash for it: under a new salt no later release image could tell it from a password of the user's own, and
+/// updates keep the hash (CU-FIRST-IMAGE-8). Known by its hash in D50ssh, so its text is not here either.
 fn is_public(root: &Root, password: &Secret) -> Result<bool, String> {
     let script = std::fs::read(root.path(D50SSH)).unwrap_or_default();
     let public = whole_lines(&script)
@@ -294,8 +295,8 @@ fn hash_file(root: &Root) -> (PathBuf, PathBuf) {
     (folder, file)
 }
 
-/// Makes this the only thimsy-ssh-passwd at work in root's own `folder`, until the lock goes. Then what a power cut left
-/// of an earlier one can go too.
+/// Makes this the only thimsy-ssh-passwd at work in root's own `folder`, until the lock goes. Then what a power cut
+/// left of an earlier one can go too.
 fn lock(folder: &Path, file: &Path) -> Result<File, String> {
     if !is_own_folder(folder) {
         let folder = folder.display();

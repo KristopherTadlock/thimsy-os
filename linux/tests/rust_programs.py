@@ -50,8 +50,8 @@ def folder() -> Path:
     rust = Path(_run("bash", REPO / "rust/toolchain.sh"))
     env = dict(os.environ, PATH="%s:%s" % (rust, os.environ["PATH"]), CARGO_TARGET_DIR=str(_out() / "target"),
                CARGO_HOME=str(_out() / "cargo-home"), CARGO_TERM_COLOR="never")
-    _run(rust / "cargo", "build", "--offline", "--locked", "--quiet", "--package", "thimsy-init", cwd=str(REPO / "rust"),
-         env=env)
+    _run(rust / "cargo", "build", "--offline", "--locked", "--quiet", "--package", "thimsy-init",
+         cwd=str(REPO / "rust"), env=env)
     return _out() / "target/debug"
 
 

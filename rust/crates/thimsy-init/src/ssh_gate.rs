@@ -4,18 +4,19 @@
 //! ssh-gate PROGRAM \[ARG...\]: runs PROGRAM (D50ssh: "dropbear -i") only for a peer on the local network.
 //!
 //! BusyBox tcpsvd runs this for each connection, with the connection on stdin and stdout and the peer in TCPREMOTEADDR
-//! ("a.b.c.d:port", or "\[v6\]:port" with a "%interface" on link-local addresses; a bare a.b.c.d is taken too, in case a
-//! BusyBox leaves the port off). Allowed (decision OA-3): 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10,
-//! and IPv4 peers written as ::ffff:a.b.c.d. Anything else, or no address at all, closes the connection without a word.
+//! ("a.b.c.d:port", or "\[v6\]:port" with a "%interface" on link-local addresses; a bare a.b.c.d is taken too, in case
+//! a BusyBox leaves the port off). Allowed (decision OA-3): 10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7,
+//! fe80::/10, and IPv4 peers written as ::ffff:a.b.c.d. Anything else, or no address at all, closes the connection
+//! without a word.
 //!
-//! Never the device itself (ROOT-ORDERS-7): SSH logs in as root, and a game or an app runs here as a user of its own, so
-//! a connection from loopback or from any address this device has is refused, whatever the settings say.
+//! Never the device itself (ROOT-ORDERS-7): SSH logs in as root, and a game or an app runs here as a user of its own,
+//! so a connection from loopback or from any address this device has is refused, whatever the settings say.
 //!
 //! Debugging (parity-14): the USB cable's peer is admitted only while persist.thimsy.usb.debug=1. It is the computer at
 //! 10.73.0.2 reached on the gadget's own address, 10.73.0.1 (the local side, TCPLOCALADDR as BusyBox tcpsvd sets it, or
 //! TCPLOCALIP): a host that took 10.73.0.2 on a Wi-Fi or Ethernet network reaches another local address and gets the
-//! Wi-Fi rule. Any other peer is admitted only while Wireless Debugging is on and the session says the joined network is
-//! trusted or allowed (sys.thimsy.ssh.wifi_trusted_now=1, the Debug module). On a dev image an unset
+//! Wi-Fi rule. Any other peer is admitted only while Wireless Debugging is on and the session says the joined network
+//! is trusted or allowed (sys.thimsy.ssh.wifi_trusted_now=1, the Debug module). On a dev image an unset
 //! persist.thimsy.ssh.enabled is D50ssh's default, on, and admits as before parity-14. Fails closed when a key is
 //! missing.
 //!
