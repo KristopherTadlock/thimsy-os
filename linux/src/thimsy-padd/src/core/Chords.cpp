@@ -366,22 +366,30 @@ bool Chords::comboKey(int controller, uint16_t code, bool down, int64_t now, std
     const hkcombo::Combo startSelect = hkcombo::startSelect();
     if (cfg_.combo == startSelect) return stepCombo(&combo_, startSelect, controller, code, down, now, out);
     // A button pressed while one of the two is made is that one's third button, and nothing of the other's.
-    if (down && menuCombo_.armed) return stepCombo(&menuCombo_, startSelect, controller, code, down, now, out);
+    // (The other one still follows its own two buttons: hkcombo::beside.)
+    if (down && menuCombo_.armed) {
+        const bool keep = stepCombo(&menuCombo_, startSelect, controller, code, down, now, out);
+        if (keep) hkcombo::beside(combo_, cfg_.combo, chordKey(combo_, cfg_.combo, controller, code, down, now));
+        return keep;
+    }
     bool keep = stepCombo(&combo_, cfg_.combo, controller, code, down, now, out);
-    if (down && combo_.armed) return keep;
+    if (down && combo_.armed) {
+        if (keep) hkcombo::beside(menuCombo_, startSelect, chordKey(menuCombo_, startSelect, controller, code, down, now));
+        return keep;
+    }
     keep |= stepCombo(&menuCombo_, startSelect, controller, code, down, now, out);
     return keep;
 }
 
-bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int controller, uint16_t code,
-                       bool down, int64_t now, std::vector<ChordAction>* out) {
-    const bool hotkeys = s == &combo_ || startSelectToo();  // else the other one has only the menu
+hkcombo::ChordKey Chords::chordKey(const hkcombo::ChordState& s, const hkcombo::Combo& combo, int controller,
+                                  uint16_t code, bool down, int64_t now) const {
+    const bool hotkeys = &s == &combo_ || startSelectToo();  // else the other one has only the menu
     // padd's (controller, code, held) state as hkcombo's key. padd hears every edge of every pad, so
     // a press is always fresh and "held" is what the pads really hold; a release counts only from
     // the controller its press came from (several pads at once).
     hkcombo::ChordKey k;
     k.slot = combo.slotOfLinux(code);
-    if (!down && k.slot >= 0 && s->downDev[k.slot] != controller) k.slot = -1;
+    if (!down && k.slot >= 0 && s.downDev[k.slot] != controller) k.slot = -1;
     k.own = hotkeys;
     k.down = down;
     k.fresh = down;
@@ -392,7 +400,7 @@ bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int 
     // paddle held does not, as on Android.
     k.otherHeld = comboOtherHeld(combo, controller, code);
     for (int i = 0; i < 2; ++i) {
-        k.held[i] = i == k.slot ? down : heldOn(s->downDev[i], combo.linuxCode(i));
+        k.held[i] = i == k.slot ? down : heldOn(s.downDev[i], combo.linuxCode(i));
     }
     k.key = code;
     k.hotkey = hotkeys && k.canArm ? hotkeyOf(code) : hkcombo::kNoHotkey;
@@ -403,6 +411,13 @@ bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int 
     k.shoulder = p == Phys::L1 ? 0 : p == Phys::R1 ? 1 : -1;
     k.shoulderHeld[0] = heldOn(controller, BTN_TL);
     k.shoulderHeld[1] = heldOn(controller, BTN_TR);
+    return k;
+}
+
+bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int controller, uint16_t code,
+                       bool down, int64_t now, std::vector<ChordAction>* out) {
+    const bool hotkeys = s == &combo_ || startSelectToo();
+    const hkcombo::ChordKey k = chordKey(*s, combo, controller, code, down, now);
     const bool wasNoop = s->noop;
     const unsigned act = hkcombo::step(*s, combo, k);
     // L1 and R1 are both down on Start + Select: whatever else was held for a hotkey runs nothing (step

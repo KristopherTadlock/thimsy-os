@@ -78,7 +78,8 @@
         {"label": "F9 key", "linux": 67, "android": "F9", "gamepad_only": true}
       ],
       "back": [{"label": "Back (centre)", "linux": 158, "android": "BACK"}],
-      "verified": "verified codes (level 1): v1.4.1 dtbo retrogame_joypad sw11 KEY_BACK, sw18 KEY_F9, sw19 KEY_F10; side Function button and centre home/return from a review; which of F9/F10 is the side button is unconfirmed (GammaPad binds its act0 to 68); F9 maps to F9 only through the GammaPad virtual pad (Generic.kl)"
+      "stick_clicks": false,
+      "verified": "verified codes (level 1): v1.4.1 dtbo retrogame_joypad sw11 KEY_BACK, sw18 KEY_F9, sw19 KEY_F10; side Function button and centre home/return from a review; which of F9/F10 is the side button is unconfirmed (GammaPad binds its act0 to 68); F9 maps to F9 only through the GammaPad virtual pad (Generic.kl). stick_clicks: no stick by published specifications; no getevent -lp yet; Start + Select is the hotkey combo that is sure to be there"
     },
     {
       "id": "anbernic-rgvita",
@@ -172,36 +173,21 @@
       "verified": "verified codes (level 1): v1.4.4 OTA boot dtb of both, retrogame_joypad sw19 BTN_MODE, adc-keys 'home' KEY_BACK; vendor remap_btn=316:204; physical labels unverified"
     },
     {
-      "id": "allwinner-a133p-no-sticks",
-      "built_in_pad": {"name": "Xbox Wireless Controller", "vid": 1118, "pid": 765, "bus": "other"},
-      "name": "TrimUI Brick, MagicX Mini Zero 28",
-      "soc": "Allwinner A133P",
-      "match": [
-        {
-          "ro.gammaos.device": ["trimuibrick", "magicxminizero28"]
-        }
-      ],
-      "function": [],
-      "back": [{"label": "Menu", "linux": 158, "android": "BACK"}],
-      "fallback": "back",
-      "stick_clicks": false,
-      "verified": "keys as allwinner-a133p below. stick_clicks: a guess (no getevent -lp of either yet), the safe one: the hotkey combo is Start + Select, which both have"
-    },
-    {
       "id": "allwinner-a133p",
       "built_in_pad": {"name": "Xbox Wireless Controller", "vid": 1118, "pid": 765, "bus": "other"},
-      "name": "MagicX Zero 40, MagicX XURetro X20 V32",
+      "name": "TrimUI Brick, MagicX Zero 40, MagicX Mini Zero 28, MagicX XURetro X20 V32",
       "soc": "Allwinner A133P",
       "match": [
         {
-          "ro.gammaos.device": ["magicxzero40", "magicxxu20v32"]
+          "ro.gammaos.device": ["trimuibrick", "magicxzero40", "magicxminizero28", "magicxxu20v32"]
         },
         {"ro.board.platform": "ceres", "ro.product.vendor.model": "QUAD-CORE A133 aw4"}
       ],
       "function": [],
       "back": [{"label": "Menu", "linux": 158, "android": "BACK"}],
       "fallback": "back",
-      "verified": "verified (levels 1-2): v1.4.1 dtb simplepad BTN_G linux,code 0x9e (code2 0x100); simplepad.ko 'Xbox Wireless Controller' 045e:02fd; Brick trimui_inputd 'TRIMUI Player1' advertises only KEY_BACK beyond the pad; no Mode/Home key exists"
+      "stick_clicks": false,
+      "verified": "verified (levels 1-2): v1.4.1 dtb simplepad BTN_G linux,code 0x9e (code2 0x100); simplepad.ko 'Xbox Wireless Controller' 045e:02fd; Brick trimui_inputd 'TRIMUI Player1' advertises only KEY_BACK beyond the pad; no Mode/Home key exists. stick_clicks: the Brick has no stick and the Zero 40 one by published specifications, the other two are told differently by different sources; no getevent -lp yet; Start + Select is the hotkey combo that is sure to be there"
     },
     {
       "id": "gkd-350h-ultra",
@@ -216,7 +202,8 @@
         {"label": "F1", "linux": 316, "android": "BUTTON_MODE"}
       ],
       "back": [{"label": "F", "linux": 158, "android": "BACK"}],
-      "verified": "verified codes (level 1): v1.4.1 boot dtb gamekiddy-joypad gkd_atom_joypad 0001:2103 sw9 'GPIO F1' BTN_MODE, sw10 'GPIO BTN_F' KEY_BACK; labels from the DT only"
+      "stick_clicks": false,
+      "verified": "verified codes (level 1): v1.4.1 boot dtb gamekiddy-joypad gkd_atom_joypad 0001:2103 sw9 'GPIO F1' BTN_MODE, sw10 'GPIO BTN_F' KEY_BACK; labels from the DT only. stick_clicks: one stick by most published specifications; no getevent -lp yet; Start + Select is the hotkey combo that is sure to be there"
     },
     {
       "id": "ayaneo-pocketairmini",
@@ -263,7 +250,8 @@
       "function": [],
       "back": [{"label": "Back / Home", "prompt": "Back", "linux": 158, "android": "BACK"}],
       "fallback": "back",
-      "verified": "verified (level 2): vendor retroidpad (GammaOS v1.0) emits KEY_BACK for both MCU bit 14 (Home) and bit 15 (Back), no BTN_MODE"
+      "stick_clicks": false,
+      "verified": "verified (level 2): vendor retroidpad (GammaOS v1.0) emits KEY_BACK for both MCU bit 14 (Home) and bit 15 (Back), no BTN_MODE. stick_clicks: no stick by published specifications; no getevent -lp yet; Start + Select is the hotkey combo that is sure to be there"
     },
     {
       "id": "retroid-duo",
@@ -330,7 +318,8 @@
       "match": [
         {"ro.product.odm.model": "ZPG A1"}
       ],
-      "verified": "unverified: keys from gpio_keys and mtk-kpd, codes unknown; default list"
+      "stick_clicks": false,
+      "verified": "unverified: keys from gpio_keys and mtk-kpd, codes unknown; default list. stick_clicks: its keys are unknown; no getevent -lp yet; Start + Select is the hotkey combo that is sure to be there"
     },
     {
       "id": "ayaneo-pocketmicro",

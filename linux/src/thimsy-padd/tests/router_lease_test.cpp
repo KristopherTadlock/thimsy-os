@@ -1543,8 +1543,74 @@ TEST(RouterHotkeyHold, TwoQuickPressesAreTwoTaps) {
     a.key(a.buttons, BTN_Z, 0, 1020);
     a.key(a.buttons, BTN_Z, 1, 1050);
     a.key(a.buttons, BTN_Z, 0, 1070);
-    a.router->tick(1300 * kMs);
+    for (int64_t t = 1075; t < 1400; t += 5) a.router->tick(t * kMs);
     EXPECT_EQ(gameGot(a, kSticks), (Got{"BTN_THUMBL 1", "BTN_THUMBL 0", "BTN_THUMBL 1", "BTN_THUMBL 0"}));
+    EXPECT_LT(a.router->nextDeadlineNs(), 0);
+}
+
+// How often a game that looks at its pad every EVERY ms (its first look OFFSET ms in) sees L3 pressed anew,
+// the router ticking at its own deadlines.
+int pressesSeen(const std::vector<int64_t>& letGo, int64_t every, int64_t offset) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    size_t read = a.host.padBatches.size();
+    bool down = false, was = false;
+    int seen = 0;
+    size_t next = 0;
+    for (int64_t t = 1000; t < 2000; ++t) {
+        if (next < letGo.size() && t == letGo[next] - 15) a.key(a.buttons, BTN_Z, 1, t);
+        if (next < letGo.size() && t == letGo[next]) a.key(a.buttons, BTN_Z, 0, t), ++next;
+        const int64_t at = a.router->nextDeadlineNs();
+        if (at >= 0 && at <= t * kMs) a.router->tick(t * kMs);
+        if ((t - 1000 - offset) % every) continue;
+        for (; read < a.host.padBatches.size(); ++read) {
+            for (const OutEvent& e : a.host.padBatches[read]) {
+                if (e.dev == Dev::Pad && e.type == EV_KEY && e.code == BTN_THUMBL) down = e.value;
+            }
+        }
+        seen += down && !was;
+        was = down;
+    }
+    return seen;
+}
+
+TEST(RouterHotkeyHold, AGameReadingThirtyTimesASecondSeesEveryQuickPress) {
+    for (int64_t offset = 0; offset < 34; ++offset) {
+        SCOPED_TRACE(offset);
+        EXPECT_EQ(pressesSeen({1100}, 34, offset), 1);
+        EXPECT_EQ(pressesSeen({1100, 1130}, 34, offset), 2);
+        EXPECT_EQ(pressesSeen({1100, 1205}, 34, offset), 2);   // right after the first tap ended
+        EXPECT_EQ(pressesSeen({1100, 1160, 1220}, 34, offset), 3);
+    }
+}
+
+TEST(RouterHotkeyHold, ALateTickStillLeavesTheButtonUpBetweenTwoPresses) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.key(a.buttons, BTN_Z, 0, 1010);
+    a.key(a.buttons, BTN_Z, 1, 1020);
+    a.key(a.buttons, BTN_Z, 0, 1030);
+    a.router->tick(1300 * kMs);
+    EXPECT_EQ(gameGot(a, kSticks), (Got{"BTN_THUMBL 1", "BTN_THUMBL 0"}));
+    a.router->tick(1340 * kMs);
+    a.router->tick(1379 * kMs);
+    EXPECT_EQ(gameGot(a, kSticks), (Got{"BTN_THUMBL 1", "BTN_THUMBL 0", "BTN_THUMBL 1"}));
+    a.router->tick(1380 * kMs);
+    EXPECT_EQ(gameGot(a, kSticks).size(), 4u);
+}
+
+TEST(RouterHotkeyHold, APressStillWaitingIsForgottenAsTheMenuOpens) {
+    Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    a.key(a.buttons, BTN_Z, 1, 1000);
+    a.key(a.buttons, BTN_Z, 0, 1010);
+    a.key(a.buttons, BTN_Z, 1, 1020);
+    a.key(a.buttons, BTN_Z, 0, 1030);
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 1035 * kMs));
+    EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOff, 1040 * kMs));
+    for (int64_t t = 1045; t < 1400; t += 5) a.router->tick(t * kMs);
+    EXPECT_EQ(gameGot(a, kSticks), (Got{"BTN_THUMBL 1", "BTN_THUMBL 0"}));
 }
 
 TEST(RouterHotkeyHold, AMenuOpeningUnderATapLeavesNothingPressed) {
@@ -1614,8 +1680,16 @@ TEST(RouterHotkeyHold, AControllerWithoutStickClicksBringsStartAndSelect) {
     ASSERT_EQ(a.router->playerOf(0), Players::kBuiltIn);
     EXPECT_TRUE(startSelectR1(3000));
     EXPECT_EQ(gameGot(a, {"BTN_START", "BTN_SELECT", "BTN_TR"}), Got{});
-    a.router->padLeft(0, 5000 * kMs);
-    EXPECT_FALSE(startSelectR1(6000));
+    // The browser in front: the hotkey alone there too, no address bar (Ctrl+L) and no tab bar (F13).
+    a.set(pp::kGameBrowserKey, "1", 4600);
+    ASSERT_TRUE(a.router->browser().active());
+    EXPECT_TRUE(startSelectR1(4700));
+    for (const char* k : {"keys KEY_L 1", "keys KEY_F13 1", "keys KEY_T 1", "keys KEY_TAB 1"}) {
+        EXPECT_FALSE(a.host.called(k)) << k;
+    }
+    a.router->padLeft(0, 6500 * kMs);
+    EXPECT_FALSE(startSelectR1(7000));
+    EXPECT_TRUE(a.host.called("keys KEY_L 1"));   // the browser's own again
 }
 
 TEST(RouterHotkeyHold, AGameThatEndsUnderTheComboLeavesNothingForTheNext) {

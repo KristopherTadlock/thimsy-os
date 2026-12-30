@@ -54,8 +54,9 @@ class BrowserMode {
     // device whose own pad has only a left stick: that one is the cursor as well.
     void configure(const Layout& layout, bool rightStick, bool lowMemory);
     void setLowMemory(bool low) { lowMemory_ = low; }
-    // The hotkey combo in effect (Chords' config().combo); a change drops a chord in progress.
-    void setCombo(const android::hkcombo::Combo& combo);
+    // The hotkey combo in effect (Chords' config().combo), and whether Start + Select is one beside it
+    // (Chords::startSelectToo); a change drops a chord in progress.
+    void setCombo(const android::hkcombo::Combo& combo, bool startSelectToo);
 
     // Every key Browser Mode can send on Thimsy Keys (io/UinputSink.cpp's thimsyKeysSetup declares
     // them all: uinput drops a code the device did not declare).
@@ -85,7 +86,9 @@ class BrowserMode {
     bool ours(uint16_t code) const { return held(code) && !chordDown_.count(code); }
     // Select as Browser Mode's (tab bar, scroll, its chords).
     bool selectHeld() const { return ours(BTN_SELECT); }
-    void startChord(std::vector<OutEvent>* out);
+    // The hotkey combo this button is one of, null for none.
+    const android::hkcombo::Combo* comboOf(uint16_t code) const;
+    void startChord(const android::hkcombo::Combo& combo, std::vector<OutEvent>* out);
     void releaseOutputs(std::vector<OutEvent>* out);
     void thumbShortcut(uint16_t code, std::vector<OutEvent>* out);
     void keyOut(uint16_t code, int value, std::vector<OutEvent>* out);
@@ -109,10 +112,12 @@ class BrowserMode {
     std::set<uint16_t> triggerLatched_;
     std::map<uint16_t, std::set<uint16_t>> clicks_;   // BTN_LEFT/RIGHT -> sources
     std::set<uint16_t> keysOut_;     // Thimsy Keys held by us
-    android::hkcombo::Combo combo_ = android::hkcombo::startSelect();
+    android::hkcombo::Combo combo_ = android::hkcombo::resolve("", "", /*stickClicks=*/true);
+    bool startSelectToo_ = false;    // Start + Select is a combo as well
     bool startArmed_ = false;        // Start held: Ctrl+L on its release
     bool thumbArmed_[2] = {false, false};   // L3/R3 as the combo's: the shortcut on release
     bool chord_ = false;             // both of the combo's buttons went down together
+    android::hkcombo::Combo chordCombo_;   // which two
     std::set<uint16_t> chordDown_;   // pressed during the chord (its two among them): no action
     int hatX_ = 0, hatY_ = 0;        // d-pad state as arrows/scroll/cursor see it
     int64_t hatSince_ = 0;           // when it last changed: the pointer and scroll speed up from there

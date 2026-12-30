@@ -42,7 +42,10 @@ Android (Cube) and Linux (RG ARC, where L3 and R3 are Z and C), unless one is na
 - [ ] L3 held while the Quick Menu opens, the game is closed, and the device sleeps and wakes: nothing is pressed in the game afterwards.
 - [ ] Linux: a PortMaster port still quits with Start + Select, and with L3 + R3 held 3 s.
 - [ ] Android, a Wii game with the Remote: Select held, R3 clicked opens Home as R3 is let go.
-- [ ] `getevent -lp` on a TrimUI Brick and a MagicX Mini Zero 28: whether they have BTN_THUMBL and BTN_THUMBR (their `stick_clicks` in `mods/device-keys.json` is a guess).
+- [ ] The same controller with the browser in front: Start + Select + R1 opens no address bar and no tab.
+- [ ] L3 clicked twice quickly in a 30 fps game: two clicks.
+- [ ] A Button Combo Map entry for L3 + R3 made before the update: it still acts, and the Hotkey Combo row says Start + Select.
+- [ ] `getevent -lp` on an RG Rotate, a Retroid Pocket Classic, a GKD 350H Ultra, a ZPG A1 Unicorn, a TrimUI Brick and a MagicX Zero 40, Mini Zero 28 and XU20 V32: whether they have BTN_THUMBL and BTN_THUMBR (their `stick_clicks` in `mods/device-keys.json` is not confirmed).
 
 ### Analog triggers in hotkey chords (parity-10, #131): host-tested, device checks open
 
@@ -56,8 +59,8 @@ On an RG ARC-D or ARC-S (`controls.md` 6.2, DECISIONS.md CU-PARITY-10):
 - [ ] Press guide and pull R2 fully at the same moment, several times: fast forward each time, never acceleration.
 - [ ] A DualSense as player 2: press guide and pull R2 fully at the same moment, then ease R2 back slowly with guide held: fast forward, and no acceleration at any point.
 - [ ] A Custom Button Action rule on R2 (a keyboard key): on the Xbox pad as player 2, pulling R2 past halfway fires the action and the car does not accelerate until R2 is let go.
-- [ ] Hold Select + Start (the combo armed), let go of Start only, keep Select held, pull R2: the car accelerates (the chord ended with Start).
-- [ ] Pull the pad's USB cable while R2 is held, reconnect: the Start + Select combo and function chords still work.
+- [ ] Hold Select + Start (the combo armed), let go of Start only, keep Select held, pull R2: the car does not accelerate; it does at the next pull once Select is let go too (CU-HOTKEY-HOLD-1; with Hotkey Combo on Start + Select, or L3 + R3 likewise).
+- [ ] Pull the pad's USB cable while R2 is held, reconnect: the hotkey combo (L3 + R3 by default) and function chords still work.
 - [ ] Merge Controllers on with one Xbox pad: the first and third checks on player 1 behave as before this change (regression check).
 
 ### Button Map for Flycast and Mupen64Plus on Linux (parity-11, #132): host-tested, device checks open

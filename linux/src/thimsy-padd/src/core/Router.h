@@ -507,11 +507,12 @@ class Router {
     void tapUp(uint16_t code);
     void padTap(uint16_t code);
     void releasePadTaps(bool all);
-    // The short press of a hotkey combo button let go on its own (ChordAction::Kind::Tap), up
-    // HotkeyRouter::kTapNs later. Through the Merger, not tapPad: it is the player's own button, so
+    // The short press of a hotkey combo button let go on its own (ChordAction::Kind::Tap), timed by
+    // hkcombo::nextTap. Through the Merger, not tapPad: it is the player's own button, so
     // Button Remap, Mouse Mode and Browser Mode have it as they have the button itself.
     void comboTap(uint16_t code);
-    void releaseComboTaps(bool all);
+    // What is due of those presses. drop: lets go of the one down and forgets the rest (a menu, sleep).
+    void runComboTaps(bool drop);
     // Whether an external controller of player 1's lacks L3 or R3 (Chords::setPadWithoutSticks): asked as one
     // joins or leaves.
     void refreshPadSticks();
@@ -657,7 +658,14 @@ class Router {
         int64_t upAt;
     };
     std::vector<PadTap> padTaps_;
-    std::vector<PadTap> comboTaps_;  // comboTap's
+    // comboTap's, in the order they came, and each button's last one.
+    struct ComboTap {
+        uint16_t code = 0;
+        bool down = false;
+        android::hkcombo::Tap tap;  // ms of the router's clock
+    };
+    std::vector<ComboTap> comboTaps_;
+    std::map<uint16_t, android::hkcombo::Tap> lastComboTap_;
 };
 
 }  // namespace padd

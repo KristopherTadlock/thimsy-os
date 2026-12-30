@@ -12,6 +12,7 @@
 #include "NanoChordAxes.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoJson.h"
+#include "NanoPadRemap.h"
 #include "nano_test_util.h"
 
 using namespace android;
@@ -183,6 +184,49 @@ TEST(HotkeyCombo, ChordSharedCases) {
             n++;
         }
     }
+}
+
+// A combo button let go on its own: when the game has it down (thimsy-padd's Router and PhoneWindowManager).
+TEST(HotkeyCombo, TapSharedCases) {
+    const njson::Value doc = cases();
+    const njson::Value* list = doc.find("combo_tap");
+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
+    for (const auto& c : list->arr) {
+        const std::string name = c.getString("name");
+        std::vector<hkcombo::Tap> taps;
+        for (const auto& t : c.find("let_go")->arr) {
+            taps.push_back(hkcombo::nextTap(taps.empty() ? nullptr : &taps.back(), (long)t.num));
+        }
+        const njson::Value* want = c.find("want");
+        ASSERT_EQ(taps.size(), want->arr.size()) << name;
+        for (size_t i = 0; i < taps.size(); i++) {
+            EXPECT_EQ(taps[i].downAt, (long)want->arr[i].arr[0].num) << name << ", tap " << i;
+            EXPECT_EQ(taps[i].upAt, (long)want->arr[i].arr[1].num) << name << ", tap " << i;
+            EXPECT_GE(taps[i].upAt - taps[i].downAt, hkcombo::kTapMinMs) << name;
+            if (i > 0) {
+                EXPECT_GE(taps[i].downAt - taps[i - 1].upAt, hkcombo::kTapMinMs) << name;
+            }
+        }
+    }
+}
+
+// What Nano stores as it starts, the user's Button Combo Map on L3 + R3 included.
+TEST(HotkeyCombo, StoredSharedCases) {
+    const njson::Value doc = cases();
+    const njson::Value* list = doc.find("combo_stored");
+    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
+    for (const auto& c : list->arr) {
+        EXPECT_EQ(hkcombo::stored(c.getString("combo"), c.getString("legacy"), c.getBool("stick_clicks"),
+                                  c.getBool("sticks_mapped")),
+                  c.getString("want"))
+                << c.getString("name");
+    }
+    // The map's entry, in either order and among others.
+    EXPECT_TRUE(padremap::mapsPair("310+311=316,318+317=314", 317, 318));
+    EXPECT_TRUE(padremap::mapsPair("0x13d+0x13e=314", 317, 318));
+    EXPECT_FALSE(padremap::mapsPair("317+310=314,318+311=315", 317, 318));
+    EXPECT_FALSE(padremap::mapsPair("317+318", 317, 318));
+    EXPECT_FALSE(padremap::mapsPair("", 317, 318));
 }
 
 TEST(HotkeyCombo, ResetKeepsThePair) {

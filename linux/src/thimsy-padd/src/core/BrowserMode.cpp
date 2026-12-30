@@ -104,9 +104,10 @@ const std::set<uint16_t>& BrowserMode::outputKeys() {
     return keys;
 }
 
-void BrowserMode::setCombo(const android::hkcombo::Combo& combo) {
-    if (combo == combo_) return;
+void BrowserMode::setCombo(const android::hkcombo::Combo& combo, bool startSelectToo) {
+    if (combo == combo_ && startSelectToo == startSelectToo_) return;
     combo_ = combo;
+    startSelectToo_ = startSelectToo;
     // A chord or an armed stick click made with the old combo is dropped (hkcombo::step's rule).
     chord_ = false;
     chordDown_.clear();
@@ -142,15 +143,22 @@ void BrowserMode::releaseOutputs(std::vector<OutEvent>* out) {
     if (mouse) out->push_back(OutEvent{Dev::Mouse, EV_SYN, SYN_REPORT, 0});
 }
 
+const android::hkcombo::Combo* BrowserMode::comboOf(uint16_t code) const {
+    static const android::hkcombo::Combo kStartSelect = android::hkcombo::startSelect();
+    if (combo_.slotOfLinux(code) >= 0) return &combo_;
+    return startSelectToo_ && kStartSelect.slotOfLinux(code) >= 0 ? &kStartSelect : nullptr;
+}
+
 // Both of the combo's buttons are down: the hotkey layer's (system hotkeys, hold to quit) until both
 // are let go. What they were waiting to do on release is dropped (gammapad's startChord).
-void BrowserMode::startChord(std::vector<OutEvent>* out) {
+void BrowserMode::startChord(const android::hkcombo::Combo& combo, std::vector<OutEvent>* out) {
     // A Select held from before (the stick clicks' combo) lets the tab bar go below, so it is no
     // modifier either until it is pressed again.
     if (ours(BTN_SELECT)) chordDown_.insert(BTN_SELECT);
     chord_ = true;
-    chordDown_.insert(static_cast<uint16_t>(combo_.linuxCode(0)));
-    chordDown_.insert(static_cast<uint16_t>(combo_.linuxCode(1)));
+    chordCombo_ = combo;
+    chordDown_.insert(static_cast<uint16_t>(combo.linuxCode(0)));
+    chordDown_.insert(static_cast<uint16_t>(combo.linuxCode(1)));
     startArmed_ = false;
     thumbArmed_[0] = thumbArmed_[1] = false;
     // A trigger held into it: its click is let go below, and the next one waits for a new pull.
@@ -175,9 +183,9 @@ void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
         return;
     }
     // The combo's second button: the chord, by what is held, as the hotkey layer has it (hkcombo::step).
-    const int slot = combo_.slotOfLinux(code);
-    if (slot >= 0 && ours(static_cast<uint16_t>(combo_.linuxCode(1 - slot)))) {
-        startChord(out);
+    const android::hkcombo::Combo* combo = comboOf(code);
+    if (combo && ours(static_cast<uint16_t>(combo->linuxCode(1 - combo->slotOfLinux(code))))) {
+        startChord(*combo, out);
         hatChanged(out);
         return;
     }
@@ -211,7 +219,7 @@ void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
         case BTN_THUMBL:
         case BTN_THUMBR: {
             const int i = code == BTN_THUMBL ? 0 : 1;
-            if (slot < 0) {   // not the combo's: on the press
+            if (!combo) {   // not the combo's: on the press
                 thumbShortcut(code, out);
                 break;
             }
@@ -234,8 +242,8 @@ void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
 
 void BrowserMode::release(uint16_t code, std::vector<OutEvent>* out) {
     if (chordDown_.erase(code)) {   // the chord's: no action
-        if (chord_ && !chordDown_.count(static_cast<uint16_t>(combo_.linuxCode(0))) &&
-            !chordDown_.count(static_cast<uint16_t>(combo_.linuxCode(1)))) {
+        if (chord_ && !chordDown_.count(static_cast<uint16_t>(chordCombo_.linuxCode(0))) &&
+            !chordDown_.count(static_cast<uint16_t>(chordCombo_.linuxCode(1)))) {
             chord_ = false;   // both of the combo's are up
         }
         hatChanged(out);

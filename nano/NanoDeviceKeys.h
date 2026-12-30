@@ -97,6 +97,9 @@ inline std::string functionPrompt() { return current().functionPrompt(); }
 // The hotkey combo in effect now (NanoHotkeyCombo.h): persist.gammaos.hotkeys.combo, read on each
 // call, with the old Start + Select Hotkeys switch while it is unset, and this device's stick clicks.
 hkcombo::Combo hotkeyCombo();
+// Stores what hkcombo::stored gives, at Nano's start and after a change of the Button Combo Map: the
+// hotkeys' default never takes L3 + R3 from a map the user made of them. True when it wrote.
+bool storeHotkeyCombo();
 // The combo's name in texts ("L3 + R3"), "" when it is off.
 inline std::string comboPrompt() { return hotkeyCombo().label(); }
 

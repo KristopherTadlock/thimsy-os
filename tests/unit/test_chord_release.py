@@ -161,7 +161,8 @@ METHODS = (
     "private boolean nanoStartSelectToo(int[] combo) {",
     "private final class NanoTap implements Runnable {",
     "private void nanoTap(KeyEvent release) {",
-    "private void nanoEndTaps(int keyCode) {",
+    "private void nanoEndTaps() {",
+    "private void nanoComboBeside(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event) {",
 )
 
 # (what is pressed, what happens). The app's keys are +key and -key; the rest are the hotkeys.
@@ -248,6 +249,11 @@ CASES = {
          "menu"),
         (MENU + "+start +select +r1 -select +l1 +select -r1 -l1 -start -select",
          "menu"),
+        # Start slips and is the app's again, and so is L1: the app lets go of what it has each time the four
+        # are made.
+        (MENU + "combo=BUTTON_THUMBL+BUTTON_THUMBR +l1 +r1 +start +select -l1 -start +start +l1 -l1 -r1 -select -start",
+         "+l1 | +r1 | +start | -start given from 7 | -l1 given from 7 | -r1 given from 7 | menu | +start | "
+         "-start given from 7"),
         # The Quit Game Button's hold ends there too.
         (MENU + "persist.gammaos.hotkeys.quit=BUTTON_L1 +start +select +l1 -start +r1 2000",
          ""),
@@ -508,7 +514,10 @@ CASES.update({
         ("combo= +l3 5000 -l3 100", "+l3 given from 7 | -l3 given from 7"),   # no timer decides it
         ("combo= +l3 -l3 +r3 -r3 100", "+l3 given from 7 | +r3 given from 7 | -l3 given from 7 | -r3 given from 7"),
         # Let go twice within the 100 ms: two presses, not one.
-        ("combo= +l3 -l3 +l3 -l3 100", "+l3 given from 7 | -l3 given from 7 | +l3 given from 7 | -l3 given from 7"),
+        ("combo= +l3 -l3 +l3 -l3 200", "+l3 given from 7 | -l3 given from 7 | +l3 given from 7 | -l3 given from 7"),
+        # The second one waits until the app has had the button up for 40 ms.
+        ("combo= +l3 -l3 +l3 -l3 30", "+l3 given from 7 | -l3 given from 7"),
+        ("combo= +l3 -l3 +l3 -l3 +l3 -l3 400", " | ".join(["+l3 given from 7 | -l3 given from 7"] * 3)),
         ("+select -select 100", "+select given from 7 | -select given from 7"),
         ("combo= +a +l3 -l3 -a 100", "+a | +l3 given from 7 | -a | -l3 given from 7"),   # A stays the app's
     ],
@@ -555,6 +564,12 @@ CASES.update({
         ("combo= sys.gammaos.gamepad.no_sticks=1 +start -start 100", "+start given from 7 | -start given from 7"),
         ("combo= sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +l1 -l1 -l3 -r3 100", "load"),
         ("combo=NONE sys.gammaos.gamepad.no_sticks=1 +start +select +r1 -r1", COMBO + " | +r1 | -r1"),
+        # One pair pressed while the other is held: nothing reaches the app until all four are up.
+        ("combo= sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +start +select -l3 -r3 +a -a 4000 +r1 -r1 -start +b -b -select 100 "
+         "+a", "save | +a"),
+        ("combo= sys.gammaos.gamepad.no_sticks=1 +start +select +l3 +r3 -start -select +a -a 4000 +r1 -r1 -l3 +b -b -r3 100 "
+         "+a", "save | +a"),
+        ("combo= sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +start -l3 -r3 -start 200", ""),
         # Controller Enable off: read from the controllers themselves.
         (OFF + "combo= pad2=no_sticks +start@2 +select@2 +r1@2 -r1@2", "save"),
         (TWO + "combo= pad2=no_sticks +start +select +r1 -r1", COMBO + " | +r1 | -r1"),   # player 2's changes nothing

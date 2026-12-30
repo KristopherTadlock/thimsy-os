@@ -738,21 +738,9 @@ status_t NanoMenu::readyToRunSetup() {
             property_set(key.c_str(), "NONE");
     }
     bmapMigrateSetting();   // Button Map, Switch Screen and Disc Swap Buttons off a button another row had
-    // The hotkey combo (build 43) takes over Start + Select Hotkeys: Off stays Off. A pair with a
-    // stick click is Start + Select where the built-in controller has none, and a pair is stored
-    // in the order the menu lists it. Other values are left (the readers go by the old switch).
-    {
-        char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {};
-        property_get(hkcombo::kProp, combo, "");
-        property_get(hkcombo::kLegacyProp, legacy, "");
-        hkcombo::Combo parsed;
-        const bool valid = hkcombo::parse(combo, &parsed);
-        const std::string want = hkcombo::resolve(combo, legacy, devkeys::current().stickClicks).value();
-        if ((!combo[0] && want == hkcombo::kOff) || (valid && want != combo)) {
-            property_set(hkcombo::kProp, want.c_str());
-            ALOGI("NanoMenu: hotkey combo '%s' (Start + Select Hotkeys '%s') -> %s", combo, legacy, want.c_str());
-        }
-    }
+    // The hotkey combo (build 43) takes over Start + Select Hotkeys, and is not put by default on two buttons
+    // the user's Button Combo Map has (hkcombo::stored).
+    devkeys::storeHotkeyCombo();
     // Dual screen: Controller Screen is gone (the controller stays on the main screen). Cleared
     // at the first home start; later starts find it empty (one property read).
     char cs[PROPERTY_VALUE_MAX] = {};

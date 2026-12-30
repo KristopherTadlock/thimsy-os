@@ -136,10 +136,51 @@ inline Combo resolve(const std::string& combo, const std::string& legacy, bool s
     return c;
 }
 
+// What Nano stores as it starts, "" to leave the setting: Off for a Start + Select Hotkeys that was Off, a pair
+// with a stick click as Start + Select where the built-in controller has none, and a pair in the order the
+// menu lists it. A value that is not valid is left (resolve goes by the old switch).
+// sticksMapped: the user's Button Combo Map has L3 + R3 as another button. Where L3 + R3 would be the hotkey
+// combo by default only, that choice stands, and the hotkeys are on Start + Select, as they were when it was
+// made. A combo that was picked is left.
+inline std::string stored(const std::string& combo, const std::string& legacy, bool stickClicks,
+                          bool sticksMapped) {
+    Combo parsed;
+    const bool valid = parse(combo, &parsed);
+    const std::string want = resolve(combo, legacy, stickClicks).value();
+    if (valid) return want != combo ? want : std::string();
+    if (sticksMapped && want == kDefaultSticks) return kDefaultNoSticks;
+    return combo.empty() && want == kOff ? want : std::string();
+}
+
 // Start + Select is a hotkey combo too, beside the one in effect: a controller of player 1's has no L3 or
 // no R3 (padWithoutSticks), and the combo needs them. Without this that player would have no combo
 // at all. The built-in controller's Start + Select counts then as well: the rule is for all of player 1.
 inline bool startSelectToo(const Combo& c, bool padWithoutSticks) { return padWithoutSticks && c.sticks(); }
+
+// ---- the short press of a combo button let go on its own (kTap) ----
+
+// How long the game has it down, as a hotkey's own keys. A game that reads its pad 30 times a second reads it
+// every 33.3 ms, so a press is never shorter than kTapMinMs, nor the time up between two presses of one
+// button: two quick presses stay two. A press held up by that comes later instead.
+inline constexpr long kTapMs = 100;
+inline constexpr long kTapMinMs = 40;
+
+struct Tap {
+    long downAt = 0;
+    long upAt = 0;
+};
+
+// The tap of a button let go at t. last: that button's tap before it (null: none), which ends sooner
+// if it still has the button down, or has not begun.
+inline Tap nextTap(Tap* last, long t) {
+    long downAt = t;
+    if (last) {
+        const long least = last->downAt + kTapMinMs;
+        if (last->upAt > t) last->upAt = least > t ? least : t;
+        if (last->upAt + kTapMinMs > t) downAt = last->upAt + kTapMinMs;
+    }
+    return {downAt, downAt + kTapMs};
+}
 
 // ---- hotkeys run on release ----
 
@@ -300,6 +341,27 @@ inline bool lastOfFour(const ChordState& s, const Combo& c, const ChordKey& k) {
         if (i != k.shoulder && !(s.shoulder[i] && s.shoulderDev[i] == k.dev && k.shoulderHeld[i])) return false;
     }
     return true;
+}
+
+// Two pairs can be hotkey combos at once (startSelectToo). A button pressed while the other pair's chord is
+// made is that chord's third button, and kept from the game. When it is one of THIS pair's, this chord has to
+// know: with its partner pressed too the pair is held, so nothing pressed reaches the game until both are let
+// go, also once the other pair is up. It is part of a chord already, so it is no tap and there is no hold to quit.
+inline void beside(ChordState& s, const Combo& c, const ChordKey& k) {
+    const std::string pair = c.value();
+    if (s.pair != pair) {
+        s = ChordState();
+        s.pair = pair;
+    }
+    if (k.slot < 0 || !k.down || !k.fresh || !k.own || s.armed || s.noop || s.given) return;
+    const int me = k.slot, other = 1 - k.slot;
+    s.down[me] = s.kept[me] = s.spent[me] = true;
+    s.downDev[me] = k.dev;
+    if (s.down[other] && s.kept[other] && k.held[other] && s.downDev[other] == k.dev) {
+        s.armed = true;
+        s.armedAt = k.t;
+        spend(s);
+    }
 }
 
 // Both buttons are down and armed, however far apart they were pressed: another button pressed now is a

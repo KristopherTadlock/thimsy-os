@@ -31,6 +31,7 @@ Layout layout() {
 BrowserMode on(bool low = false) {
     BrowserMode m;
     m.configure(layout(), true, low);
+    m.setCombo(android::hkcombo::startSelect(), false);   // the tests of L3 + R3, the default, choose it
     std::vector<OutEvent> out;
     m.setActive(true, 0, &out);
     return m;
@@ -110,7 +111,7 @@ TEST(BrowserMode, TabsAndChords) {
     EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTSHIFT, 1));
     evs = feed(m, batch({key(BTN_TR, 0), key(BTN_TL, 1)}));
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTSHIFT, 1));   // L1: Ctrl+Shift+Tab
-    // Not the hotkey combo's (Start + Select by default): the stick clicks act on the press.
+    // Not the hotkey combo's (Start + Select here): the stick clicks act on the press.
     evs = feed(m, batch({key(BTN_TL, 0), key(BTN_THUMBL, 1)}));
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_W, 1));           // L3: Ctrl+W
     evs = feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 1)}));
@@ -142,7 +143,7 @@ TEST(BrowserMode, StickClickComboNeverClosesOrOpensATab) {
     // the other one is pressed meanwhile; pressed together (either order) they are the chord.
     for (bool lFirst : {true, false}) {
         BrowserMode m = on();
-        m.setCombo(stickCombo());
+        m.setCombo(stickCombo(), false);
         const uint16_t first = lFirst ? BTN_THUMBL : BTN_THUMBR;
         const uint16_t second = lFirst ? BTN_THUMBR : BTN_THUMBL;
         auto evs = feed(m, batch({key(first, 1)}), 0);
@@ -163,7 +164,7 @@ TEST(BrowserMode, StickClickComboNeverClosesOrOpensATab) {
 
 TEST(BrowserMode, NoTimeDecidesWhetherTheStickClicksAreTheCombo) {
     BrowserMode m = on();
-    m.setCombo(stickCombo());
+    m.setCombo(stickCombo(), false);
     feed(m, batch({key(BTN_THUMBL, 1)}), 0);
     auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 500);   // long after the first
     EXPECT_FALSE(anyTab(evs));
@@ -185,7 +186,7 @@ TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
     for (const uint16_t again : {uint16_t(BTN_THUMBL), uint16_t(BTN_THUMBR)}) {
         const uint16_t other = again == BTN_THUMBL ? BTN_THUMBR : BTN_THUMBL;
         BrowserMode m = on();
-        m.setCombo(stickCombo());
+        m.setCombo(stickCombo(), false);
         feed(m, batch({key(again, 1)}), 0);
         feed(m, batch({key(other, 1)}), 500);
         EXPECT_FALSE(anyTab(feed(m, batch({key(again, 0)}), 560)));
@@ -196,7 +197,7 @@ TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
         EXPECT_FALSE(anyTab(feed(m, batch({key(again, 0)}), 700)));
         EXPECT_FALSE(anyTab(feed(m, batch({key(other, 0)}), 750)));
         BrowserMode n = on();
-        n.setCombo(stickCombo());
+        n.setCombo(stickCombo(), false);
         feed(n, batch({key(again, 1)}), 0);
         feed(n, batch({key(other, 1)}), 500);
         EXPECT_FALSE(anyTab(feed(n, batch({key(again, 0)}), 600)));
@@ -214,7 +215,7 @@ TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
 
 TEST(BrowserMode, SelectHeldIntoTheStickClickComboIsNoModifierAfterIt) {
     BrowserMode m = on();
-    m.setCombo(stickCombo());
+    m.setCombo(stickCombo(), false);
     feed(m, batch({key(BTN_SELECT, 1)}), 0);
     feed(m, batch({key(BTN_THUMBL, 1)}), 100);
     auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 150);
@@ -233,7 +234,7 @@ TEST(BrowserMode, SelectHeldIntoTheStickClickComboIsNoModifierAfterIt) {
 }
 
 TEST(BrowserMode, StartSelectComboNeverOpensTheAddressBar) {
-    BrowserMode m = on();   // the default combo, Start + Select
+    BrowserMode m = on();   // Start + Select chosen
     // Start alone: Ctrl+L on its release, not its press.
     auto evs = feed(m, batch({key(BTN_START, 1)}));
     EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));
@@ -259,6 +260,33 @@ TEST(BrowserMode, StartSelectComboNeverOpensTheAddressBar) {
         EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << startFirst;
         feed(m, batch({key(BTN_SOUTH, 0)}));
     }
+}
+
+// L3 + R3 is the combo, and Start + Select one beside it for a controller without stick clicks.
+TEST(BrowserMode, StartSelectBesideTheStickClicksIsAChordToo) {
+    BrowserMode m = on();
+    m.setCombo(stickCombo(), true);
+    auto evs = feed(m, batch({key(BTN_START, 1)}));
+    evs = feed(m, batch({key(BTN_SELECT, 1)}));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 1));   // no tab bar
+    evs = feed(m, batch({key(BTN_TR, 1), key(BTN_SOUTH, 1)}));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_T, 1));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+    EXPECT_FALSE(m.cursorMode());
+    evs = feed(m, batch({key(BTN_TR, 0), key(BTN_SOUTH, 0), key(BTN_START, 0), key(BTN_SELECT, 0)}));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));   // nor the address bar
+    // The stick clicks are the chord as well, and each pair ends with its own two.
+    feed(m, batch({key(BTN_THUMBL, 1), key(BTN_THUMBR, 1)}));
+    evs = feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 0)}));
+    EXPECT_FALSE(anyTab(evs));
+    evs = feed(m, batch({key(BTN_SOUTH, 1)}));
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+    feed(m, batch({key(BTN_SOUTH, 0)}));
+    // The controller has gone: Start and Select are the browser's again.
+    m.setCombo(stickCombo(), false);
+    feed(m, batch({key(BTN_START, 1), key(BTN_SELECT, 1)}));
+    evs = feed(m, batch({key(BTN_START, 0)}));
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));
 }
 
 TEST(BrowserMode, LowMemoryTabOutputsSilent) {

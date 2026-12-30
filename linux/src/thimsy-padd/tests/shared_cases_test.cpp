@@ -159,6 +159,7 @@ Phys physOf(const std::string& key) { return android::bmap::standardPhysOf(codeO
 ChordConfig withFunction() {
     ChordConfig c;
     c.hotkey = BTN_MODE;
+    c.combo = android::hkcombo::startSelect();
     return c;
 }
 
@@ -168,12 +169,12 @@ TEST(SharedCases, TheFileLoads) {
     ASSERT_TRUE(cases().isObject()) << fixturesDir() << "/devkeys/cases.json";
     const std::set<std::string> run = {"back_release", "function_release", "function_hold",       "function_is_home",
                                        "hotkey_combo", "combo_step",       "combo_other_buttons", "chords",
-                                       "start_select_too", "chord_axes"};
+                                       "start_select_too", "chord_axes", "combo_tap"};
     // The Android device table, its keycode of the Button Map Button and RetroArch's own combo: Nano's
     // tests and test_device_keys.py run them.
     const std::set<std::string> others = {"start_select_too_note", "chord_axes_note", "table", "cases", "button_map", "ra_combo", "hotkey_combo_note",
                                           "combo_step_note", "combo_other_buttons_note", "ra_combo_note",
-                                          "chords_note"};
+                                          "chords_note", "combo_tap_note", "combo_stored_note", "combo_stored"};
     EXPECT_EQ(misfit(cases(), run, others), "");
     for (const std::string& section : run) EXPECT_GT(cases()[section].size(), 0u) << section;
 }
@@ -517,13 +518,36 @@ TEST(SharedCases, ComboOtherButtons) {
     EXPECT_EQ(run, 2);
 }
 
+// Which presses the game sees of a combo button let go on its own: hkcombo::nextTap, as Router::comboTap has it.
+TEST(SharedCases, ComboTap) {
+    int run = 0;
+    for (const Value& c : cases()["combo_tap"].elements()) {
+        SCOPED_TRACE(c["name"].asString());
+        EXPECT_EQ(misfit(c, {"name", "let_go", "want"}), "");
+        std::vector<android::hkcombo::Tap> taps;
+        for (const Value& t : c["let_go"].elements()) {
+            taps.push_back(android::hkcombo::nextTap(taps.empty() ? nullptr : &taps.back(), static_cast<long>(t.asInt())));
+        }
+        ASSERT_EQ(taps.size(), c["want"].size());
+        size_t i = 0;
+        for (const Value& w : c["want"].elements()) {
+            EXPECT_EQ(taps[i].downAt, w.elements()[0].asInt());
+            EXPECT_EQ(taps[i].upAt, w.elements()[1].asInt());
+            ++i;
+        }
+        ++run;
+    }
+    EXPECT_GE(run, 7);
+}
+
 TEST(SharedCases, Chords) {
     int run = 0;
     for (const Value& c : cases()["chords"].elements()) {
         SCOPED_TRACE(c["name"].asString());
         EXPECT_EQ(misfit(c, {"name", "steps", "want"},
                          {"hotkeys", "quithold", "swap", "save", "load", "fastforward", "rewind", "quit", "buttonmap",
-                          "disc", "combo", "game", "menu", "own_menu", "own_menu_button", "to_game"}),
+                          "disc", "combo", "game", "menu", "own_menu", "own_menu_button", "pad_without_sticks",
+                          "to_game"}),
                   "");
         std::map<std::string, std::string> p;
         auto flag = [&](const char* field, const char* key) {
@@ -552,6 +576,7 @@ TEST(SharedCases, Chords) {
         Chords chords(chordConfigFrom(prop, BTN_MODE, true, KEY_BACK));
         chords.setGameRunning(c["game"].asBool(true));
         chords.setMenuShown(c["menu"].asBool(false));
+        chords.setPadWithoutSticks(c["pad_without_sticks"].asBool(false));
         chords.setOwnMenu(c["own_menu"].asBool(false),
                           c.find("own_menu_button") ? codeOf(c["own_menu_button"].asString()) : -1);
         std::vector<ChordAction> out;
@@ -606,7 +631,7 @@ TEST(SharedCases, Chords) {
         }
         ++run;
     }
-    EXPECT_GE(run, 68);
+    EXPECT_GE(run, 85);
 }
 
 // Back's release: devkeys::backRelease (nano/NanoDeviceKeysRules.h, the copy Nano compiles too, since

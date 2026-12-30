@@ -120,6 +120,19 @@ public final class DeviceKeysCheck {
                     ThimsyDeviceKeys.hotkeyCombo(c.getString("combo"), "", true),
                     c.getBoolean("pad_without_sticks")));
         }
+        // A combo button let go on its own at each of these times: when the app has it down.
+        JSONArray taps = new JSONArray();
+        JSONArray ct = doc.optJSONArray("combo_tap");
+        for (int i = 0; ct != null && i < ct.length(); i++) {
+            JSONArray at = ct.getJSONObject(i).getJSONArray("let_go");
+            long[][] all = new long[at.length()][];
+            for (int j = 0; j < all.length; j++) {
+                all[j] = ThimsyDeviceKeys.nextTap(j == 0 ? null : all[j - 1], at.getLong(j));
+            }
+            JSONArray got = new JSONArray();
+            for (long[] tap : all) got.put(new JSONArray().put(tap[0]).put(tap[1]));
+            taps.put(got);
+        }
         JSONArray chords = new JSONArray();
         JSONArray cs = doc.optJSONArray("combo_step");
         for (int i = 0; cs != null && i < cs.length(); i++) {
@@ -275,6 +288,7 @@ public final class DeviceKeysCheck {
         result.put("trigger_held_keycodes", held);
         result.put("hotkey_combo", combos);
         result.put("start_select_too", tooAnswers);
+        result.put("combo_tap", taps);
         result.put("combo_step", chords);
         result.put("combo_other_buttons", others);
         result.put("button_map", buttonMap);

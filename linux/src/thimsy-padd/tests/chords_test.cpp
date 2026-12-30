@@ -51,6 +51,7 @@ class ChordsTest : public ::testing::Test {
     void SetUp() override {
         ChordConfig c;
         c.hotkey = BTN_MODE;
+        c.combo = android::hkcombo::startSelect();  // the tests of L3 + R3, the default, choose it
         chords.setConfig(c);
         chords.setGameRunning(true);
     }

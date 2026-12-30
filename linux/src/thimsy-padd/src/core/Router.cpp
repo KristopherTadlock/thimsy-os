@@ -606,6 +606,7 @@ void Router::refreshPadSticks() {
         const std::set<uint16_t>& keys = m.second.second;
         return m.second.first && !(keys.count(BTN_THUMBL) && keys.count(BTN_THUMBR));
     }));
+    browser_.setCombo(chords_.config().combo, chords_.startSelectToo());
 }
 
 void Router::applyTo(int player, Merger* core, std::vector<OutEvent>* out) {
@@ -1078,7 +1079,7 @@ void Router::applySettings(int64_t nowNs) {
     // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.
     mouse_.setConfig(mouseConfigFrom(get));
-    browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
+    browser_.setCombo(chords_.config().combo, chords_.startSelectToo());   // gammapad's hotkeyCombo: its buttons only chord
     browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
     gameKind_ = host_->get(pp::kGameKindKey);
     gameDefinition_ = host_->get(pp::kGameDefinitionKey);
@@ -1175,10 +1176,12 @@ int64_t Router::nextDeadlineNs() const {
                        mouse_.nextDeadlineNs(), browser_.nextDeadlineNs(), sessionEndAt_}) {
         if (at >= 0 && (next < 0 || at < next)) next = at;
     }
-    for (const std::vector<PadTap>* taps : {&padTaps_, &comboTaps_}) {
-        for (const PadTap& t : *taps) {
-            if (next < 0 || t.upAt < next) next = t.upAt;
-        }
+    for (const PadTap& t : padTaps_) {
+        if (next < 0 || t.upAt < next) next = t.upAt;
+    }
+    for (const ComboTap& t : comboTaps_) {
+        const int64_t at = (t.down ? t.tap.upAt : t.tap.downAt) * HotkeyRouter::kMs;
+        if (next < 0 || at < next) next = at;
     }
     for (const auto& k : kept_) {
         if (k.second.endAt >= 0 && (next < 0 || k.second.endAt < next)) next = k.second.endAt;
@@ -1275,6 +1278,7 @@ void Router::setIntercept(bool on) {
     // A button an action tapped is not the merger's to let go: before the menu takes
     // the pad, so no game keeps it held under the menu.
     if (on) releasePadTaps(/*all=*/true);
+    if (on) runComboTaps(/*drop=*/true);
     host_->interceptChanged(on);
     // Every held output let go and every axis centred, in one batch per device (Q4's pass rule: held
     // buttons released within one frame); the inputs held now are suppressed until released.
@@ -1414,7 +1418,7 @@ void Router::followGame() {
     if (asleep_ && !wasAsleep) {
         // Nothing stays pressed in the sleeping game, and a combo button let go meanwhile is no tap for it.
         chords_.spendCombo();
-        releaseComboTaps(/*all=*/true);
+        runComboTaps(/*drop=*/true);
     }
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
     // Dock wake: under a game, and at the home unless Nano's own sleep loop reads the buttons
@@ -1622,28 +1626,49 @@ void Router::padTap(uint16_t code) {
 
 void Router::comboTap(uint16_t code) {
     if (!merger_) return;
-    std::vector<OutEvent> out;
-    // Tapped again before its release: let go first, so the game sees a second press.
-    comboTaps_.erase(std::remove_if(comboTaps_.begin(), comboTaps_.end(),
-                                    [code](const PadTap& t) { return t.code == code; }),
-                     comboTaps_.end());
-    merger_->setTapped(code, false, &out);
-    merger_->setTapped(code, true, &out);
-    comboTaps_.push_back(PadTap{code, now_ + HotkeyRouter::kTapNs});
-    if (!out.empty()) emitPad(out);
+    const auto last = lastComboTap_.find(code);
+    const long now = static_cast<long>(now_ / HotkeyRouter::kMs);
+    ComboTap t;
+    t.code = code;
+    t.tap = android::hkcombo::nextTap(last == lastComboTap_.end() ? nullptr : &last->second, now);
+    // The one before it may end sooner now.
+    for (auto it = comboTaps_.rbegin(); it != comboTaps_.rend(); ++it) {
+        if (it->code != code) continue;
+        it->tap = last->second;
+        break;
+    }
+    comboTaps_.push_back(t);
+    lastComboTap_[code] = t.tap;
+    runComboTaps(/*drop=*/false);
 }
 
-void Router::releaseComboTaps(bool all) {
-    std::vector<OutEvent> out;
+void Router::runComboTaps(bool drop) {
+    namespace hkcombo = android::hkcombo;
+    const long now = static_cast<long>(now_ / HotkeyRouter::kMs);
+    std::set<uint16_t> busy;  // the buttons with a tap earlier in the list
     for (auto it = comboTaps_.begin(); it != comboTaps_.end();) {
-        if (!all && it->upAt > now_) {
+        std::vector<OutEvent> out;
+        if (it->down ? drop || it->tap.upAt <= now : drop) {
+            if (it->down && merger_) merger_->setTapped(it->code, false, &out);  // nothing where a menu let it go
+            const uint16_t code = it->code;
+            it = comboTaps_.erase(it);
+            // This may run late: the game still has the button up long enough before the next one.
+            const auto next = std::find_if(it, comboTaps_.end(), [code](const ComboTap& t) { return t.code == code; });
+            if (next != comboTaps_.end() && next->tap.downAt < now + hkcombo::kTapMinMs) {
+                next->tap.downAt = now + hkcombo::kTapMinMs;
+                next->tap.upAt = std::max(next->tap.upAt, next->tap.downAt + hkcombo::kTapMinMs);
+            }
+        } else {
+            if (merger_ && !it->down && it->tap.downAt <= now && !busy.count(it->code)) {
+                merger_->setTapped(it->code, true, &out);
+                it->down = true;
+                it->tap.upAt = std::max(it->tap.upAt, now + hkcombo::kTapMinMs);
+            }
+            busy.insert(it->code);
             ++it;
-            continue;
         }
-        if (merger_) merger_->setTapped(it->code, false, &out);  // nothing where a menu let it go already
-        it = comboTaps_.erase(it);
+        if (!out.empty()) emitPad(out);
     }
-    if (!out.empty()) emitPad(out);
 }
 
 void Router::releasePadTaps(bool all) {
@@ -1659,7 +1684,7 @@ void Router::releasePadTaps(bool all) {
 
 void Router::runButtonActions() {
     releasePadTaps(/*all=*/false);  // the taps that came due
-    releaseComboTaps(/*all=*/false);
+    runComboTaps(/*drop=*/false);
     buttons_.tick(now_, &fired_);
     std::vector<std::pair<int, ButtonActions::Fired>> fired;
     fired.swap(fired_);

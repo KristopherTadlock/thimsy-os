@@ -8383,6 +8383,7 @@ void NanoMenu::ps3XmbSelect() {
                         const std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
                         saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", padremap::addCombo(cur,
                             std::to_string(mComboB1) + "+" + std::to_string(mComboB2) + "=" + std::to_string(it.b)));
+                        if (devkeys::storeHotkeyCombo()) mPs3BindCache.erase("Hotkey Combo");   // its default was these two
                         mComboStage = 0;
                     }
                     if (!mPs3Stack.empty()) buildComboSubmenu(mPs3Stack.back());

@@ -11,6 +11,7 @@
 #include <log/log.h>
 
 #include "NanoJson.h"
+#include "NanoPadRemap.h"
 
 namespace android {
 namespace devkeys {
@@ -195,6 +196,17 @@ const Map& current() {
 hkcombo::Combo hotkeyCombo() {
     return hkcombo::resolve(base::GetProperty(hkcombo::kProp, ""), base::GetProperty(hkcombo::kLegacyProp, ""),
                             current().stickClicks);
+}
+
+bool storeHotkeyCombo() {
+    const std::string combo = base::GetProperty(hkcombo::kProp, "");
+    const std::string legacy = base::GetProperty(hkcombo::kLegacyProp, "");
+    const bool mapped = padremap::mapsPair(base::GetProperty("persist.gammaos.gamepad.combo_map", ""), 317, 318);
+    const std::string want = hkcombo::stored(combo, legacy, current().stickClicks, mapped);
+    if (want.empty()) return false;
+    base::SetProperty(hkcombo::kProp, want);
+    ALOGI("devkeys: hotkey combo '%s' (Start + Select Hotkeys '%s') -> %s", combo.c_str(), legacy.c_str(), want.c_str());
+    return true;
 }
 
 }  // namespace devkeys

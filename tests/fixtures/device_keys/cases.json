@@ -185,6 +185,7 @@
     "ro.product.vendor.manufacturer": "Anbernic"
    },
    "id": "anbernic-rgrotate",
+   "stick_clicks": false,
    "function_linux": [
     68,
     67
@@ -404,7 +405,7 @@
     "ro.board.platform": "ceres",
     "ro.product.vendor.model": "QUAD-CORE A133 aw4"
    },
-   "id": "allwinner-a133p-no-sticks",
+   "id": "allwinner-a133p",
    "stick_clicks": false,
    "function_linux": [],
    "function_android": [],
@@ -425,6 +426,7 @@
     "ro.gammaos.device": "magicxxu20v32"
    },
    "id": "allwinner-a133p",
+   "stick_clicks": false,
    "function_linux": [],
    "function_android": [],
    "gamepad_only": [],
@@ -445,6 +447,7 @@
     "ro.product.vendor.model": "QUAD-CORE A133 aw4"
    },
    "id": "allwinner-a133p",
+   "stick_clicks": false,
    "function_linux": [],
    "function_android": [],
    "gamepad_only": [],
@@ -466,6 +469,7 @@
     "ro.board.platform": "rk3576"
    },
    "id": "gkd-350h-ultra",
+   "stick_clicks": false,
    "function_linux": [
     316
    ],
@@ -548,6 +552,7 @@
     "ro.board.platform": "parrot"
    },
    "id": "retroid-rpclassic",
+   "stick_clicks": false,
    "function_linux": [],
    "function_android": [],
    "gamepad_only": [],
@@ -662,6 +667,7 @@
     "ro.product.odm.model": "ZPG A1"
    },
    "id": "zpg-a1-unicorn",
+   "stick_clicks": false,
    "function_linux": [
     68,
     316,

@@ -341,6 +341,19 @@ class JavaResolver(util.TestCase):
             self.assertEqual((r["value"], r["sticks"], r["label"]), (case["want"], case["sticks"], case["label"]),
                              case["name"])
 
+    def test_combo_tap_same_as_nano(self):
+        """When the app has a combo button down that was let go on its own (ThimsyDeviceKeys.nextTap)."""
+        if not self.nano_cases:
+            self.skipTest("the patch has no Nano devkeys cases")
+        with open(self.nano_cases, encoding="utf-8") as f:
+            cases = json.load(f)["combo_tap"]
+        got = json.loads(self.assertOk(util.run([self.java, "-cp", self.classes, "com.android.server.policy.DeviceKeysCheck",
+                                                 self.nano_cases])).stdout)["combo_tap"]
+        self.assertEqual(len(got), len(cases))
+        for case, answer in zip(cases, got):
+            with self.subTest(case["name"]):
+                self.assertEqual(answer, case["want"])
+
     def test_start_select_too_same_as_nano(self):
         """Start + Select is a hotkey combo beside L3 + R3 while a controller of player 1's has no stick clicks."""
         if not self.nano_cases:

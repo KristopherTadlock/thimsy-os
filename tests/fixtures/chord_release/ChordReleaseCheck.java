@@ -331,6 +331,7 @@ public final class PhoneWindowManager {
         KEYS.put("l3", KeyEvent.KEYCODE_BUTTON_THUMBL);
         KEYS.put("r3", KeyEvent.KEYCODE_BUTTON_THUMBR);
         KEYS.put("a", KeyEvent.KEYCODE_BUTTON_A);
+        KEYS.put("b", KeyEvent.KEYCODE_BUTTON_B);
         KEYS.put("x", KeyEvent.KEYCODE_BUTTON_X);
         KEYS.put("y", KeyEvent.KEYCODE_BUTTON_Y);
     }

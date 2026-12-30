@@ -98,8 +98,8 @@ chooser lists M64Plus FZ beside it); there is no RetroArch N64 core any more. Se
 (`mods/49-joey64-first-run.sh`, set out in `mods/joey64-first-run.hook`) gives a Joey64 that
 has never run its controller setup by position (N64 A on the bottom button, B on the left,
 so ABXY Swap moves it like every other app), its hotkeys on F2, F4, F6 and F8 (the keys
-Universal Hotkeys press, and Joey64's own quit moved off Select + Start, which is
-Thimsy's combo), the N64 ROMs folder (`ROMs/n64`) and, when a microSD card is in, its data
+Universal Hotkeys press, and Joey64's own quit moved off Select + Start, which can be
+Thimsy's Hotkey Combo), the N64 ROMs folder (`ROMs/n64`) and, when a microSD card is in, its data
 folder (saves, states, screenshots) in `emulator_config/joey64` on the card. Without a card
 Joey64 asks where to keep its data once. Nano also keeps Joey64's small settings files on
 the card (`emulator_config/joey64/app`, Keep Emulator Files on microSD). A Joey64 already

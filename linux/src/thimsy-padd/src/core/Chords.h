@@ -207,7 +207,7 @@ struct ChordConfig {
     // Button Map Button, but a hotkey: the profile's disc_next (nano-144's nanoIsDiscButton).
     Phys disc = Phys::West;
     // The hotkey combo in effect (hkcombo::resolve); not enabled: off.
-    android::hkcombo::Combo combo = android::hkcombo::startSelect();
+    android::hkcombo::Combo combo = android::hkcombo::resolve("", "", /*stickClicks=*/true);
     bool bindings = true;         // sys.gammaos.bindings.enabled (Controller Bindings)
     bool swap = false;            // persist.gammaos.gamepad.abxy_swap
     // Toolbox's "%s Button Opens Quick Menu" (persist.gammaos.nano.mode_quick_settings) through
@@ -308,6 +308,8 @@ class Chords {
     // An external controller of player 1's lacks L3 or R3: Start + Select is a hotkey combo too while the one
     // in effect needs them (hkcombo::startSelectToo). A change drops a Start + Select under way.
     void setPadWithoutSticks(bool on);
+    // Start + Select is a hotkey combo now, beside config().combo.
+    bool startSelectToo() const { return android::hkcombo::startSelectToo(cfg_.combo, padWithoutSticks_); }
     // The combo's buttons held now were used for something else (Mouse Mode's switch, the device going to
     // sleep): let go, the game gets no tap of them.
     void spendCombo();
@@ -403,7 +405,10 @@ class Chords {
     void dropWaits();
     // One key edge through hkcombo::step; returns whether to keep it from the game (its hotkey waits).
     bool comboKey(int controller, uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out);
-    // The same for one of the two chords: combo_, or menuCombo_, which has only the menu.
+    // The key for one of the two chords, and one edge through it: combo_, or menuCombo_, which has only the
+    // menu unless startSelectToo().
+    android::hkcombo::ChordKey chordKey(const android::hkcombo::ChordState& s, const android::hkcombo::Combo& combo,
+                                        int controller, uint16_t code, bool down, int64_t now) const;
     bool stepCombo(android::hkcombo::ChordState* s, const android::hkcombo::Combo& combo, int controller,
                    uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out);
     // The combo's buttons went without being let go (codes: gamepad.rst's; null: the whole controller).
@@ -456,7 +461,6 @@ class Chords {
     // Start + Select while it is not the combo: for the menu of L1 + R1 + Start + Select, and a hotkey
     // combo as well with startSelectToo().
     android::hkcombo::ChordState menuCombo_;
-    bool startSelectToo() const { return android::hkcombo::startSelectToo(cfg_.combo, padWithoutSticks_); }
     bool padWithoutSticks_ = false;
     bool browser_ = false;
     bool ownMenu_ = false;                // setOwnMenu
