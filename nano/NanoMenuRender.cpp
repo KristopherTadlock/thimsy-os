@@ -4997,7 +4997,9 @@ void NanoMenu::initFonts() {
     struct sysinfo si = {};
     const bool roomy = sysinfo(&si) == 0 && (unsigned long long)si.totalram * si.mem_unit >= (2ULL << 30) * 9 / 10;
     mAtlasW = roomy ? 2048 : 1024;
-    mAtlasH = 2048;
+    mAtlasMaxH = 2048;
+    // Its first quarter alone, and more as letters come (growGlyphAtlas); 0: all of it at once, as before.
+    mAtlasH = property_get_bool("persist.gammaos.nano.glyph_grow", true) ? nanoglyph::startH(mAtlasMaxH) : mAtlasMaxH;
     // Packing starts in the corner: every glyph carries its own transparent ring (see
     // nanoglyph::pack), so the atlas edge needs no spare texel of its own.
     mAtlasCurX = 0;
@@ -5063,6 +5065,56 @@ void NanoMenu::setGlyphAtlasAA(bool /*on*/) {
 // frame after frame (both panels' glyphs never fit: each would re-rasterize the other's every frame).
 void NanoMenu::glyphPanelPass() {
     if (mGlyphRecycleStreak < 30) mGlyphAtlasReset = false;
+}
+
+// Twice the height, the letters copied by the GPU. What was drawn from the old texture is finished with it; a
+// string being laid out is laid out again (mGlyphAtlasGen), as after a recycle.
+bool NanoMenu::growGlyphAtlas() {
+    if (!nanoglyph::mayGrow(mAtlasH, mAtlasMaxH, uptimeMillis(), mAtlasGrowMs)) return false;
+    const int fromH = mAtlasH, toH = nanoglyph::grownH(mAtlasH, mAtlasMaxH);
+    GLint prevFbo = 0;
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
+    for (int i = 0; i < 8 && glGetError() != GL_NO_ERROR; i++) {}   // an older error is not this one's
+    GLuint tex = 0, fbo = 0;
+    glGenTextures(1, &tex);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, mAtlasW, toH, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, mGlyphAtlasTex, 0);
+    const bool readable = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    if (readable) glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 0, 0, mAtlasW, fromH);
+    const GLenum err = glGetError();
+    glBindFramebuffer(GL_FRAMEBUFFER, (GLuint)prevFbo);
+    glDeleteFramebuffers(1, &fbo);
+    if (!readable || err != GL_NO_ERROR) {
+        glDeleteTextures(1, &tex);
+        // It is recycled meanwhile; for good where it cannot be copied.
+        if (err == GL_OUT_OF_MEMORY) mAtlasGrowMs = uptimeMillis() + nanoglyph::kGrowAgainMs;
+        else mAtlasMaxH = mAtlasH;
+        ALOGW("NanoMenu: font atlas stays at %dx%d: %s 0x%x", mAtlasW, mAtlasH, readable ? "GL error" : "not readable", err);
+        return false;
+    }
+    glDeleteTextures(1, &mGlyphAtlasTex);
+    mGlyphAtlasTex = tex;
+    mGlyphAtlasMinFilter = GL_LINEAR;
+    mAtlasH = toH;
+    for (auto& g : mGlyphCache) {
+        g.second.v0 = nanoglyph::grownV(g.second.v0, fromH, toH);
+        g.second.v1 = nanoglyph::grownV(g.second.v1, fromH, toH);
+    }
+    mGlyphAtlasGen++;
+    ALOGI("NanoMenu: font atlas %dx%d now, for %zu letters", mAtlasW, mAtlasH, mGlyphCache.size());
+    return true;
+}
+
+void NanoMenu::glyphAtlasRoom() {
+    if (mAtlasH < mAtlasMaxH && nanoglyph::nearlyFull(mAtlasCurY, mAtlasRowH, mAtlasH)) growGlyphAtlas();
 }
 
 void NanoMenu::resetGlyphAtlas() {
@@ -5338,6 +5390,7 @@ const GlyphInfo* NanoMenu::ensureGlyph(uint32_t cp, int rasterPx, int preferFace
         // (magnified text, a shadow copy at a fractional offset); the ring makes that texel
         // transparent whatever the atlas held before (a neighbour, or a glyph from before a recycle).
         slot = nanoglyph::pack(mAtlasCurX, mAtlasCurY, mAtlasRowH, bw, bh, mAtlasW, mAtlasH);
+        if (!slot.fits && growGlyphAtlas()) return ensureGlyph(cp, rasterPx, preferFace, fracEm, measuring);
         if (!slot.fits) {
             // Atlas full. Returning nullptr without caching would make the next
             // frame re-run FT_Load_Glyph for this glyph again (an on-demand read
@@ -7266,6 +7319,7 @@ void NanoMenu::render() {
     mGlyphRecycleStreak = mGlyphAtlasGen != mGlyphGenAtFrame ? mGlyphRecycleStreak + 1 : 0;
     mGlyphGenAtFrame = mGlyphAtlasGen;
     mGlyphAtlasReset = false;
+    glyphAtlasRoom();
     fontsTick();   // before this frame's text
 
     // (The glyph atlas has no mip chain: setGlyphAtlasAA is a no-op and all text

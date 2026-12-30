@@ -76,9 +76,10 @@ bool needsComposer() { return true; }
 AppBehind appBehind() {
     if (!property_get_bool("persist.gammaos.nano.raise.small_set", true)) return AppBehind::NotAsked;
     static android::overlayraise::FocusedFor focus;
-    char app[PROPERTY_VALUE_MAX] = {};
+    char app[PROPERTY_VALUE_MAX] = {}, launch[PROPERTY_VALUE_MAX] = {};
     if (property_get_bool("sys.gammaos.nano.app_launched", false)) property_get("sys.gammaos.gamepad.fg_pkg", app, "");
-    return focus.up(android::uptimeMillis(), app) ? AppBehind::Up : AppBehind::Starting;
+    property_get("sys.gammaos.nano.launch_begun", launch, "");   // set at each launch, before the old app closes
+    return focus.up(android::uptimeMillis(), app, launch) ? AppBehind::Up : AppBehind::Starting;
 }
 
 bool endsWithApp() { return false; }

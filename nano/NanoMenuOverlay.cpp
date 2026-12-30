@@ -1564,8 +1564,7 @@ void NanoMenu::overlayShow() {
     // SIGABRT -> the overlay crashed and respawned, so it could never be shown or dismissed
     // (the reported "overlay won't dismiss" bug). Instead let the pages demand-fault from
     // zram (fast, lz4) as the overlay renders, spread across frames so the heartbeat keeps
-    // ticking. The original mlockall (still unconditional at threadLoop, and active for the
-    // DRM cold-boot home) guarded glyph faults off the SLOW lz4 EROFS system image; the
+    // ticking. The original mlockall (now only with persist.gammaos.nano.lock_all) guarded glyph faults off the SLOW lz4 EROFS system image; the
     // overlay's pages live in fast zram after parking, so demand-faulting them carries none
     // of that EROFS thrash/OOM risk.
 
@@ -1898,11 +1897,11 @@ void NanoMenu::overlayAfterFrame() {
 
 // What this process holds of the RAM, for finding out what the menu costs. Walking the pages takes a few
 // milliseconds: on a development image only, on a thread of its own, below everything else.
-void NanoMenu::overlayMemoryNote(const char* when) {
+void NanoMenu::overlayMemoryNote(const char* when, bool always) {
     static const bool kDev = property_get_bool("ro.debuggable", false) ||
                              property_get_bool("persist.gammaos.nano.dev", false) ||
                              android::base::GetProperty("ro.thimsy.build.type", "") == "dev";
-    if (!kDev) return;
+    if (!kDev && !always) return;
     std::thread([when]() {
         struct sched_param sp = {};
         sched_setscheduler(0, SCHED_OTHER, &sp);   // the raised render thread's class came with it
@@ -1918,8 +1917,22 @@ void NanoMenu::overlayMemoryNote(const char* when) {
             sscanf(line, "Locked: %ld", &locked);
         }
         fclose(f);
-        ALOGI("overlay: memory %s: %ld MB in RAM, %ld MB of it its own, %ld MB swapped out, %ld MB locked", when,
-              rss / 1024, anon / 1024, swap / 1024, locked / 1024);
+        // The GPU's share is not in these: its driver tells it with each file it has open (Panfrost; Mali not).
+        long gpu = -1;
+        std::set<unsigned long> clients;
+        if (DIR* d = opendir("/proc/self/fdinfo")) {
+            while (const struct dirent* e = readdir(d)) {
+                if (e->d_name[0] == '.') continue;
+                unsigned long client = 0;
+                const long kb = menumemory::gpuResidentKb(
+                    menumemory::readAll((std::string("/proc/self/fdinfo/") + e->d_name).c_str()), &client);
+                if (kb >= 0 && clients.insert(client).second) gpu = (gpu < 0 ? 0 : gpu) + kb;
+            }
+            closedir(d);
+        }
+        ALOGI("overlay: memory %s: %ld MB in RAM, %ld MB of it its own, %ld MB swapped out, %ld MB locked, GPU %s", when,
+              rss / 1024, anon / 1024, swap / 1024, locked / 1024,
+              gpu < 0 ? "not known" : (std::to_string(gpu / 1024) + " MB").c_str());
     }).detach();
 }
 
@@ -2310,6 +2323,7 @@ bool NanoMenu::overlayRehearse(int part) {
         setUiBlend();
         mTouch.beginFrame();
         mGlyphAtlasReset = false;
+        glyphAtlasRoom();
         setGlyphAtlasAA(false);
         ps3::layoutComputeNative(mWidth, mHeight);
 
@@ -2507,6 +2521,18 @@ static void overlayQuietThread() {
 
 void NanoMenu::overlayMemoryTick(bool up) {
     sParkedOverApp.store(true, std::memory_order_relaxed);
+    // Once a park, when the build rests: what it and the open menu freed goes back, and what is left is logged.
+    // Also where the build waits for RAM: the app is short of it then.
+    if (mHeapDue && up && (mAhead.refused(aheadSmall()) ||
+                           (mPs3MenuBuilt && !mAhead.busy(aheadLeft(), aheadSmall())))) {
+        mHeapDue = false;
+        std::thread([first = !mRestNoted] {
+            nanoThreadNormalPriority();   // not idle priority: the render thread may wait for the heap's lock
+            menumemory::giveBackFreed();
+            overlayMemoryNote("at rest behind the app", first);
+        }).detach();
+        mRestNoted = true;
+    }
     if (mLockCapMb <= 0) return;
     using Do = menumemory::KeepSteps::Do;
     if (!mKeep) mKeep = std::make_shared<OverlayKeep>();
@@ -2835,13 +2861,26 @@ void NanoMenu::overlayGpuPark() {
     if (ahead) overlayPressWatch();
     if (ahead) {
         const long freeMb = overlayRaiseRamMb();
-        const bool keepAll = overlayRoomy() || overlayraise::Ahead::keep(freeMb);
+        const bool launching = mPs3MenuBuilt && !nanoseam::overlaylayer::endsWithApp()
+            && nanoseam::overlaylayer::appBehind() != nanoseam::overlaylayer::AppBehind::Up
+            && !property_get_bool("persist.gammaos.nano.raise.keep_at_launch", false);
+        const bool keepAll = overlayraise::Ahead::keepAll(overlayRoomy(), freeMb, launching);
+        mHeapDue = true;
         if (keepAll || mSmallSet) {
             mOverlayGpuKept = true;
             esdeArtCancelAll();
+            if (launching && keepAll) {   // a roomy device: the pictures drawn last are enough for the way back
+                const size_t before = mEsdeArtUse.bytes();
+                esdeArtDelete(mEsdeArtUse.downTo(esdeart::Use::kBehindAppBytes));
+                if (before != mEsdeArtUse.bytes())
+                    ALOGI("overlay: the theme's pictures: %zu of %zu MB kept behind the app",
+                          mEsdeArtUse.bytes() >> 20, before >> 20);
+            }
             if (!keepAll) {
                 overlayGpuDropRest();
-                overlayPageOutSelf();   // as a whole drop does: the app that starts needs the RAM now
+                // The app that starts needs the RAM now.
+                if (overlayraise::Ahead::pageOut(keepAll, freeMb)) overlayPageOutSelf();
+                else menumemory::giveBackFreed();
             }
             // Built, but no picture of it in the look it has now (another theme, language or size since).
             if ((mAheadPhase < 0 || mAheadPhase >= kAheadIcons) && overlayRehearsalOn() &&
@@ -3094,7 +3133,7 @@ void NanoMenu::nanoDropReclaimableCaches() {
 // out one reclaim pass at a time while the launching app is already short of memory.
 // Everything faults back on demand (lz4 zram) when the overlay next draws. Best effort.
 void NanoMenu::overlayPageOutSelf() {
-    mallopt(M_PURGE_ALL, 0);   // return freed heap to the kernel first (bionic has no malloc_trim)
+    menumemory::giveBackFreed();   // to the kernel first
     FILE* f = fopen("/proc/self/maps", "re");
     if (!f) return;
     char line[512];
