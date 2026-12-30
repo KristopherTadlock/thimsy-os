@@ -2150,10 +2150,13 @@
   },
   "NanoNdsBanner.cpp": {
    "includes": [
-    "lib:zlib:zlib.h",
-    "nano:NanoAtomicFile.h",
     "nano:NanoNdsBanner.h",
     "shim:compat/include/log/log.h"
+   ]
+  },
+  "NanoNdsBanner.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoNetLists.h": {
@@ -10499,11 +10502,7 @@
     "gammaos_nano_nds_banner_fuzzer",
     "gammaos_nano_unit_tests"
    ],
-   "needs": {
-    "lib:zlib": [
-     "zlib.h"
-    ]
-   }
+   "needs": {}
   },
   "NanoOsk.cpp": {
    "modules": [

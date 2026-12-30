@@ -22,6 +22,7 @@ pub mod json;
 pub mod library_file;
 pub mod library_read;
 pub mod manual;
+pub mod nds_banner;
 pub mod number;
 pub mod owned_files;
 pub mod sha256;

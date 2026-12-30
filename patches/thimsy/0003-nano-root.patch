@@ -15723,10 +15723,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..2910a18d1bf
+index 00000000000..4348d06f899
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,240 @@
+@@ -0,0 +1,254 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15826,6 +15826,20 @@ index 00000000000..2910a18d1bf
 +NANO_FFI_CALL(nano_ffi_manual_comic_pages);
 +NANO_FFI_CALL(nano_ffi_manual_page_decodable);
 +NANO_FFI_CALL(nano_ffi_manual_page_size);
++
++// NanoNdsBanner.cpp
++NANO_FFI_CALL(nano_ffi_nds_banner_read);
++NANO_FFI_CALL(nano_ffi_nds_banner_load);
++NANO_FFI_NEW(nano_ffi_nds_book_new);
++NANO_FFI_DROP(nano_ffi_nds_book_free);
++NANO_FFI_CALL(nano_ffi_nds_book_look);
++NANO_FFI_CALL(nano_ffi_nds_book_icon);
++NANO_FFI_CALL(nano_ffi_nds_book_next);
++NANO_FFI_CALL(nano_ffi_nds_book_land);
++NANO_FFI_CALL(nano_ffi_nds_book_queued);
++NANO_FFI_CALL(nano_ffi_nds_book_title);
++NANO_FFI_CALL(nano_ffi_nds_book_take_stale);
++NANO_FFI_CALL(nano_ffi_nds_book_icons_held);
 +
 +// NanoSharedFiles.h
 +NANO_FFI_CALL(nano_ffi_shared_is_private);

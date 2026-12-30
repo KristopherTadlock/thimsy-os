@@ -18,6 +18,7 @@ pub mod files;
 pub mod json;
 pub mod library;
 pub mod manual;
+pub mod nds_banner;
 pub mod owned_files;
 
 use std::ffi::c_char;

@@ -1,7 +1,7 @@
 // Nintendo DS ROM banner reader: the 32x32 icon and the title text every DS
 // cartridge carries in its header banner, used by the DSi home theme as the
 // carousel icon and game name when nothing scraped exists. Pure, bounded and
-// exception-free: a bad file just returns false.
+// exception-free: a bad file just returns false. The Rust is rust/crates/nano-core/src/nds_banner.rs.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -10,6 +10,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "NanoFfiCall.h"
+
 struct NdsBannerInfo {
     std::string title;           // UTF-8, the game's name line(s) without the publisher line
     std::vector<uint8_t> rgba;   // 32*32*4 bytes, index 0 of the palette rendered transparent
@@ -17,7 +19,7 @@ struct NdsBannerInfo {
 
 // path: a raw .nds, or a .zip whose (first .nds) entry is the ROM. Reads at most the
 // header and the banner; a deflated zip entry is inflated only as far as the banner
-// (capped at kNdsBannerMaxInflate bytes). Returns false for anything that does not
+// (24 MiB of it at most). Returns false for anything that does not
 // validate (header CRC, banner CRC, offsets, sizes). *unread: false says nothing about the
 // game, the file could not be read (its card was pulled out, its share stopped answering).
 bool ndsReadBanner(const std::string& path, NdsBannerInfo& out, bool* unread = nullptr);
@@ -61,6 +63,8 @@ public:
         bool any() const { return names || stale || repaint; }
     };
 
+    NdsBannerBook();
+
     // Have the worker look at this game, for the first time or again (its file may be another one now).
     // False: it is queued already, or could not be read a moment ago.
     bool look(const std::string& rom, int64_t nowMs);
@@ -69,24 +73,13 @@ public:
     Icon icon(const std::string& rom, int64_t nowMs, std::vector<uint8_t>* px, bool* queued);
     bool next(NdsBannerJob* job);   // false: nothing to do
     News land(const std::string& rom, NdsBannerLoaded got, int64_t nowMs);
-    bool queued() const { return !mQueue.empty(); }
+    bool queued() const;
     std::string title(const std::string& rom) const;   // "" if unknown or none
     std::vector<std::string> takeStale();              // games whose uploaded icon is an old one
-    size_t iconsHeld() const { return mHeld; }
+    size_t iconsHeld() const;
 
 private:
-    struct Game {
-        std::string title;
-        std::vector<uint8_t> px;   // waiting for the upload
-        uint64_t ident = 0;
-        uint64_t iconHash = 0;     // 0: no icon
-        int64_t retryAt = 0;
-        bool known = false, waiting = false, wanted = false;
-    };
-    std::unordered_map<std::string, Game> mGames;
-    std::deque<std::string> mQueue;
-    std::vector<std::string> mStale;
-    size_t mHeld = 0;
+    android::nanoffi::Object mBook;
 };
 
 // The entry drawn longest ago, to make room in a full texture cache (entries have `used`, a counter).

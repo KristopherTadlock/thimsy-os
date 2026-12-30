@@ -98,6 +98,20 @@ NANO_FFI_CALL(nano_ffi_manual_comic_pages);
 NANO_FFI_CALL(nano_ffi_manual_page_decodable);
 NANO_FFI_CALL(nano_ffi_manual_page_size);
 
+// NanoNdsBanner.cpp
+NANO_FFI_CALL(nano_ffi_nds_banner_read);
+NANO_FFI_CALL(nano_ffi_nds_banner_load);
+NANO_FFI_NEW(nano_ffi_nds_book_new);
+NANO_FFI_DROP(nano_ffi_nds_book_free);
+NANO_FFI_CALL(nano_ffi_nds_book_look);
+NANO_FFI_CALL(nano_ffi_nds_book_icon);
+NANO_FFI_CALL(nano_ffi_nds_book_next);
+NANO_FFI_CALL(nano_ffi_nds_book_land);
+NANO_FFI_CALL(nano_ffi_nds_book_queued);
+NANO_FFI_CALL(nano_ffi_nds_book_title);
+NANO_FFI_CALL(nano_ffi_nds_book_take_stale);
+NANO_FFI_CALL(nano_ffi_nds_book_icons_held);
+
 // NanoSharedFiles.h
 NANO_FFI_CALL(nano_ffi_shared_is_private);
 NANO_FFI_CALL(nano_ffi_shared_may_lead_to);
