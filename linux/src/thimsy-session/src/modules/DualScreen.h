@@ -3,10 +3,10 @@
 //
 // The DualScreen module (DUAL-1, DECISIONS.md CU-DUAL; core/DualScreen.h has the rule): display
 // leases for Dual Screen with a monitor.
-//   - It probes whether leases work on the card (sys.thimsy.display.leases): at its start when Nano
-//     is not running, else at the first launch, once Nano has let go of the card. The probe takes
-//     the card's master, leases one output and revokes it, then drops master. A card that another
-//     holds or that cannot be opened yet is no answer: the key stays unset and the launch tries.
+//   - It learns whether leases work on the card (sys.thimsy.display.leases) from the first one a
+//     launch needs, and expects them to work until then (CU-RESTART-6). It never touches the card at
+//     its start, which Nano waits for. A card that another holds or that cannot be opened is no
+//     answer: the key stays unset, that launch runs on one screen and the next one tries again.
 //   - It publishes Cap::DualScreen (sys.thimsy.display.dual) and, while the screens are arranged as
 //     Dual Screen, sys.gammaos.display.main_now.
 //   - At a launch arranged so (Module::launchFds), for a KMS game that takes the plane hook (whose

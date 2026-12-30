@@ -22,6 +22,7 @@
 #include "NanoAutoState.h"
 #include "NanoKeepRule.h"
 #include "NanoLowMem.h"
+#include "core/DualScreen.h"  // kKeyDisplayLeases, leasesExpected
 #include "core/GpuEnv.h"
 #include "core/LaunchEnd.h"
 #include "core/LaunchViews.h"
@@ -2461,7 +2462,8 @@ void LaunchModule::setGameKeys(Context& ctx) {
 // Section 4: a launch is kept, and gets this module's own lease of the panel, when its package is on
 // Keep Running's list, the image keeps apps (the marker, MemTotal above the cutoff), the stage runs it
 // on KMS with the plane hook (whose open() hands the game the lease), no other module leased it a
-// screen (Dual Screen's kept launch is a later follow-up) and leases work on the card. Otherwise it
+// screen (Dual Screen's kept launch is a later follow-up) and the kernel has refused no lease (one
+// not tried yet is tried here: CU-RESTART-6). Otherwise it
 // runs as any launch, and going home ends it (the stage's `parked` is answered with `close`).
 void LaunchModule::decideKeep(Context& ctx) {
     a_.keep = false;
@@ -2481,7 +2483,7 @@ void LaunchModule::decideKeep(Context& ctx) {
         a_.keepWhy = "only a KMS game the stage runs with the plane hook can be kept";
     } else if (a_.gameFd >= 0) {
         a_.keepWhy = "it has Dual Screen's lease (a kept launch under Dual Screen is not built yet)";
-    } else if (store.get(kKeyLeasesWork) != "1") {
+    } else if (!leasesExpected(store.get(kKeyDisplayLeases))) {
         a_.keepWhy = "display leases do not work here";
     } else {
         std::string err;
