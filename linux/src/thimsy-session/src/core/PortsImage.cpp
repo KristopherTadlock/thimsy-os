@@ -227,7 +227,7 @@ class Steps {
         io_.removeFile(part);   // one that was cut short
         uint64_t cardFree = 0;
         if (!io_.freeBytes(job_.drive.path, &cardFree)) return failed("the drive's free room cannot be read", 0);
-        const uint64_t size = job_.goal == Goal::Ahead ? aheadImageSize(job_.drive.fs, cardFree)
+        const uint64_t size = job_.goal == Goal::Ahead ? aheadImageSize(job_.drive.fs, cardFree, job_.setup)
                                                        : newImageSize(job_.drive.fs, cardFree);
         if (size == 0) {
             io_.log("no room for an image: " + std::to_string(cardFree / kMiB) + " MB free on " + job_.drive.path);
@@ -406,8 +406,10 @@ uint64_t newImageSize(const std::string& fs, uint64_t cardFree) {
     return std::max(kMinImage, roundDown(wantFree(fs, cardFree)));
 }
 
-uint64_t aheadImageSize(const std::string& fs, uint64_t cardFree) {
-    return isFat(fs) || newImageSize(fs, cardFree) < kAheadImage ? 0 : kAheadImage;
+uint64_t aheadImageSize(const std::string& fs, uint64_t cardFree, bool setup) {
+    const uint64_t full = newImageSize(fs, cardFree);
+    if (isFat(fs) || full < kAheadImage) return 0;
+    return setup ? full : kAheadImage;
 }
 
 uint64_t grownImageSize(const std::string& fs, uint64_t size, uint64_t imageFree, uint64_t cardFree) {

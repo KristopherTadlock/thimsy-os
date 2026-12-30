@@ -39,6 +39,9 @@
 namespace thimsy {
 namespace session {
 namespace portsimage {
+namespace {
+constexpr int kQuietNice = 19;
+}  // namespace
 
 bool needsPorts(const GameInfo& game, Goal* goal) {
     if (game.kind == "port") {
@@ -62,12 +65,12 @@ bool portsParked(const std::string& parkedJson) {
     return false;
 }
 
-void giveWay(Goal goal, SpawnSpec* spec) {
+void giveWay(Goal goal, bool setup, SpawnSpec* spec) {
     if (goal == Goal::Attach) {
         spec->nice = 10;
         spec->ioprioIdle = true;
-    } else if (isQuiet(goal)) {
-        spec->nice = 19;
+    } else if (isQuiet(goal) && !setup) {
+        spec->nice = kQuietNice;
         spec->ioprioLast = true;
     }
 }
@@ -90,7 +93,7 @@ void closeInherited() {
 
 constexpr int kTimerJob = 1;
 constexpr int kTimerAttach = 2;
-constexpr int kTimerWaited = 3;
+constexpr int kTimerShare = 3;
 constexpr int kTimerStill = 4;
 
 class DeviceSystem : public PortsSystem {
@@ -122,7 +125,7 @@ class DeviceSystem : public PortsSystem {
         SpawnSpec s;
         s.argv = {"thimsy-ports-image"};   // never executed: preExec does the job and ends the child
         s.logFile = kLogFile;
-        giveWay(job.goal, &s);
+        giveWay(job.goal, job.setup, &s);
         const auto ports = io();
         s.preExec = [ports, job](std::string*) -> bool {
             closeInherited();
@@ -135,13 +138,13 @@ class DeviceSystem : public PortsSystem {
         });
     }
 
-    pid_t startFiles(std::function<void(Result)> done) override {
+    pid_t startFiles(bool setup, std::function<void(Result)> done) override {
         std::string err;
         SpawnSpec s;
         s.argv = {kRunPort, "--prepare"};
         s.env = {std::string("HOME=") + kDataDir};   // the ports' (mods/emulators/portmaster.json)
         s.logFile = kLogFile;
-        giveWay(Goal::Files, &s);
+        giveWay(Goal::Files, setup, &s);
         // As modules/Launch.cpp starts a port (io/LaunchFiles.h): the same folders with the same owners, the
         // same user.
         LaunchFiles files;
@@ -179,11 +182,12 @@ class DeviceSystem : public PortsSystem {
         return pid;
     }
 
-    void waitedFor(pid_t pid) override {
-        setSessionNice(pid, 0);
-        setpriority(PRIO_PGRP, static_cast<id_t>(pid), 0);   // its programs too: one group
+    void setShare(pid_t pid, bool usual) override {
+        const int nice = usual ? 0 : kQuietNice;
+        setSessionNice(pid, nice);
+        setpriority(PRIO_PGRP, static_cast<id_t>(pid), nice);   // its programs too: one group
 #ifdef SYS_ioprio_set
-        syscall(SYS_ioprio_set, 2 /* IOPRIO_WHO_PGRP */, pid, 0);
+        syscall(SYS_ioprio_set, 2 /* IOPRIO_WHO_PGRP */, pid, usual ? 0 : 3 << 13 /* IOPRIO_CLASS_IDLE */);
 #endif
     }
 
@@ -281,7 +285,7 @@ class PortsImageModule : public Module {
     const char* name() const override { return "PortsImage"; }
 
     void declare(Declarations& d) override {
-        d.watch(kKeyVolumes).watch(kKeyFirstFrame).watch(kKeyPrepare).watch(syncthing::kHeldKey);
+        d.watch(kKeyVolumes).watch(kKeyFirstFrame).watch(kKeyPrepare).watch(kKeySetup).watch(syncthing::kHeldKey);
     }
 
     bool start(Context& ctx) override {
@@ -317,6 +321,10 @@ class PortsImageModule : public Module {
             if (still(ctx)) startPending(ctx);
             return;
         }
+        if (key == kKeySetup) {
+            if (value != "1" && jobSetup_) setJobShare(ctx);   // the user is at the home, and may start a game
+            return;
+        }
         look(ctx);
     }
 
@@ -326,8 +334,8 @@ class PortsImageModule : public Module {
             sys_->cancelJob(job_);
         } else if (id == kTimerAttach) {
             look(ctx);
-        } else if (id == kTimerWaited && job_ > 0 && waiting_) {
-            jobWaitedFor(ctx);
+        } else if (id == kTimerShare && job_ > 0 && (waiting_ || isQuiet(jobGoal_))) {
+            setJobShare(ctx);
         } else if (id == kTimerStill && pending_.on) {
             if (still(ctx)) {
                 startPending(ctx);
@@ -357,7 +365,7 @@ class PortsImageModule : public Module {
         if (job_ <= 0) {
             prepare(ctx);
         } else {   // the mount after the drive came, or a quiet job, is under way: its end goes on here
-            jobWaitedFor(ctx);
+            setJobShare(ctx);
         }
     }
 
@@ -553,10 +561,11 @@ class PortsImageModule : public Module {
         return !d && sys_->folderServes();
     }
 
-    // The write is lost when the child has not made its session yet, or lowers it right after.
-    void jobWaitedFor(Context& ctx) {
-        sys_->waitedFor(job_);
-        ctx.setTimerIn(kTimerWaited, kWaitedAgainMs);
+    // A launch waits for the running job, or setup has ended beside it. The write is lost when the child has
+    // not made its session yet, or lowers it right after.
+    void setJobShare(Context& ctx) {
+        sys_->setShare(job_, waiting_);
+        ctx.setTimerIn(kTimerShare, kShareAgainMs);
     }
 
     // The next step for the launch that waits.
@@ -612,6 +621,7 @@ class PortsImageModule : public Module {
         job.drive = d;
         job.mounted = mounted;
         job.parked = portKept(ctx);
+        job.setup = isQuiet(goal) && ctx.store().get(kKeySetup) == "1";
         const std::string id = d.id;
         const bool parkedPort = job.parked;
         Context* c = &ctx;
@@ -619,7 +629,8 @@ class PortsImageModule : public Module {
             jobEnded(*c, goal, id, r, parkedPort && r == Result::Folder);
         };
         jobGoal_ = goal;
-        job_ = goal == Goal::Files ? sys_->startFiles(done) : sys_->startJob(job, done);
+        jobSetup_ = job.setup;
+        job_ = goal == Goal::Files ? sys_->startFiles(job.setup, done) : sys_->startJob(job, done);
         if (job_ <= 0) {
             job_ = 0;
             ctx.log("the job for the ports' image could not start");
@@ -635,8 +646,9 @@ class PortsImageModule : public Module {
     void jobEnded(Context& ctx, Goal goal, const std::string& id, Result r, bool later) {
         job_ = 0;
         jobDrive_.clear();
+        jobSetup_ = false;
         ctx.cancelTimer(kTimerJob);
-        ctx.cancelTimer(kTimerWaited);
+        ctx.cancelTimer(kTimerShare);
         // What is mounted decides: a job that was stopped may have come so far, or have unmounted it.
         setMounted(ctx, idOf(sys_->mountedImage()));
         ctx.log(std::string("ports' image, ") + toString(goal) + ": " + toString(r) + " (" + kLogFile + ")");
@@ -697,6 +709,7 @@ class PortsImageModule : public Module {
     pid_t job_ = 0;
     std::string jobDrive_;
     Goal jobGoal_ = Goal::Attach;
+    bool jobSetup_ = false;       // it started during setup, with the usual priority
     struct Pending {              // a job that starts once Syncthing's daemon has ended
         bool on = false;
         Goal goal = Goal::Port;

@@ -534,6 +534,7 @@ class QemuBootTest(unittest.TestCase):
         root = self.shell()
         root.poll("thimsy-prop get sys.thimsy.boot.deferred_done 0", lambda rc, out: out == ["1"], TIMEOUT)
         steps = root.run("cat /run/thimsy/boot/setup.log")[1]
+        steps = [s for s in steps if s != "Preparing PortMaster."]   # D61ports', which begins now
         self.assertEqual(steps[-1:], ["The games drive is ready."], steps)
         self.assertEqual(root.run("test -b /dev/vda6")[0], 0, "no /dev/vda6")
         found: List[Tuple[str, str]] = []

@@ -2433,7 +2433,7 @@ class TestD61(WorldCase):
 
     def setUp(self) -> None:
         super().setUp()
-        for d in ("run/thimsy/log", "run/thimsy/props", "storage/.config/thimsy/root", self.PORTS,
+        for d in ("run/thimsy/log", "run/thimsy/boot", "run/thimsy/props", "storage/.config/thimsy/root", self.PORTS,
                   "usr/share/thimsy/portmaster/seed/ports"):
             (self.w.root / d).mkdir(parents=True, exist_ok=True)
         # In python3's place: logs its call, and does what seed.py leaves behind.
@@ -2483,6 +2483,63 @@ a=none
         self.assertIn("PortMaster's files are ready", self.w.boot_log())
         self.start()
         self.assertEqual(self.asked(), ["image", "files"])
+
+    DONE = "run/thimsy/boot/ports-done"
+    STEPS = "run/thimsy/boot/setup.log"
+
+    def test_the_wizard_hears_of_the_work_and_its_end(self) -> None:
+        """CU-PM-READY-14: one line for the page, and the end, however it went."""
+        self.pin("1")
+        self.session_makes("image")
+        self.session_makes("files")
+        self.w.write("answer/files", self.w.read("answer/files") +
+                     "[ -e \"$R/%s\" ] && echo early >> \"$R/early\"\n" % self.DONE)
+        self.start()
+        self.assertEqual(self.w.read(self.STEPS), "Preparing PortMaster.\n")
+        self.assertTrue((self.w.root / self.DONE).is_file())
+        self.assertFalse((self.w.root / "early").exists())
+        # Nothing to do: no line, and the end all the same.
+        for name in (self.DONE, self.STEPS):
+            (self.w.root / name).unlink()
+        self.start()
+        self.assertTrue((self.w.root / self.DONE).is_file())
+        self.assertFalse((self.w.root / self.STEPS).exists())
+
+    def test_what_fails_does_not_hold_the_wizard(self) -> None:
+        def ended(why: str) -> None:
+            self.start(THIMSY_FAKE_NO_ROOM="1")
+            self.assertTrue((self.w.root / self.DONE).is_file(), why)
+            (self.w.root / self.DONE).unlink()
+
+        self.pin("1")
+        ended("no room")
+        self.w.write("answer/image", "a=\n")
+        ended("no answer")
+        self.drives("checking")
+        ended("the drives are not known")
+        self.drives("mounted")
+        self.with_list(rc=125)
+        self.w.write("run/thimsy/programs.json",
+                     '{"format":1,"state":"ready","drive":"","programs":{"portmaster":"missing"}}\n')
+        ended("PortMaster is not on the card")
+        (self.w.root / "usr/share/thimsy/programs.json").unlink()
+        ended("no PortMaster in the system")
+
+    def test_the_copy_gives_way_to_nothing_during_setup(self) -> None:
+        # CU-PM-READY-15: not through thimsy-readahead, and seed.py keeps its priority too.
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho low >> "$THIMSY_ROOT/low.log"\nshift 2\nexec "$@"\n')
+        write_lf(self.w.bin / "python3", '#!/bin/sh\necho "setup=$THIMSY_PORTS_SETUP" >> "$THIMSY_ROOT/python.log"\n')
+        for name in ("thimsy-readahead", "python3"):
+            os.chmod(str(self.w.bin / name), 0o755)
+        self.w.write("run/thimsy/props/sys.gammaos.nano.setup_active", "1")
+        self.start()
+        self.assertEqual(self.calls(), ["setup=1"])
+        self.assertFalse((self.w.root / "low.log").exists())
+        (self.w.root / self.STAMP).unlink()
+        self.w.write("run/thimsy/props/sys.gammaos.nano.setup_active", "0")
+        self.start()
+        self.assertEqual(self.calls(), ["setup=1", "setup="])
+        self.assertTrue((self.w.root / "low.log").exists())
 
     def test_another_release_is_prepared_again(self) -> None:
         self.pin("1")

@@ -25,7 +25,7 @@ What Android's `setup.sh` does, and what Linux needs of it. The base script is n
 | MTP as the default USB mode (25-usb-mtp) | thimsy-session's Usb module serves MTP by default (OA-60, MTP Q1). |
 | Add Beneath a Steel Sky to `scummvm.ini` (46-scummvm-game) | Nano adds the section once the games drive has the game, and once only (DECISIONS CU-SCUMMVM-SKY-1). |
 
-So the only Linux first-boot work that the wizard should wait for is the deferred boot work (the games drive, the pack-ins and the scrape reload), which is root's and already runs in `D60firstboot`. rcD leaves `/run/thimsy/boot/deferred-done` when every deferred script has ended (`linux/docs/init.md:101-109`), and Linux's Volumes seam already reads that marker (`nano/platform/linux/Volumes.cpp:100`).
+(Since CU-PM-READY-14 it waits for `D61ports` too.) So the only Linux first-boot work that the wizard should wait for is the deferred boot work (the games drive, the pack-ins and the scrape reload), which is root's and already runs in `D60firstboot`. rcD leaves `/run/thimsy/boot/deferred-done` when every deferred script has ended (`linux/docs/init.md:101-109`), and Linux's Volumes seam already reads that marker (`nano/platform/linux/Volumes.cpp:100`).
 
 ## Goal
 

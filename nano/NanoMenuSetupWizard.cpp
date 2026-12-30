@@ -525,7 +525,7 @@ void NanoMenu::stopSetupLogThread() {
     mSetupScriptRunning = false;
 }
 
-// The first start's own lines (Linux: D60firstboot's setup_step) in the player's language; any other line,
+// The first start's own lines (Linux: D60firstboot's and D61ports' setup_step) in the player's language; any other line,
 // and the copying's "<n> %", as it came.
 static std::string setupStepText(const std::string& line) {
     if (line == "Copying the programs and games.") return trDyn("Copying the programs and games.");
@@ -535,6 +535,7 @@ static std::string setupStepText(const std::string& line) {
     if (line == "The games drive is ready.") return trDyn("The games drive is ready.");
     if (line == "The games drive will be ready after a restart.")
         return trDyn("The games drive will be ready after a restart.");
+    if (line == "Preparing PortMaster.") return trDyn("Preparing PortMaster.");
     return line;
 }
 

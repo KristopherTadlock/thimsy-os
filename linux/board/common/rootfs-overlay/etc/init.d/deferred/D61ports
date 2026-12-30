@@ -17,6 +17,11 @@
 #    there. Its mark, ports-files, says for which PortMaster that was.
 # A launch, an eject or a power-off meanwhile is PortsImage's to sort out.
 #
+# The setup wizard of a new card waits for the end of all this, however it went
+# (CU-PM-READY-14): its page shows the line that ask writes, and boot/ports-done
+# is the end. While the wizard is up nothing else needs the device, so nothing
+# gives way then (PortsImage does the same for steps 1 and 3).
+#
 # In the background, the copy at the lowest priority and in a session of its own
 # (thimsy-readahead --run -), so that it gives way to a game, once the session has
 # the boot's drives: one with a PortMaster image (thimsy-session's PortsImage)
@@ -46,6 +51,7 @@ thimsy_tool PYTHON3 python3
 # For an answer: the work gives way to everything, so beside a game it may take
 # long. PortsImage gives up after 15 minutes itself.
 : "${THIMSY_PORTS_ASK_S:=960}"
+SAID=
 
 # image_mounted: whether /storage/ports is a drive's image, not the plain folder.
 image_mounted() {
@@ -107,9 +113,22 @@ portmaster_here() {
 	return 1
 }
 
+# in_setup: Nano's setup wizard is up.
+in_setup() {
+	[ "$("$READFILE" --max 16 "$R/run/thimsy/props/sys.gammaos.nano.setup_active" 2>/dev/null)" = 1 ]
+}
+
+# setup_step TEXT: a line of the wizard's page, as D60firstboot's; Nano knows
+# the text (NanoMenuSetupWizard.cpp, setupStepText).
+setup_step() {
+	(umask 022 && printf '%s\n' "$1" >> "$R/run/thimsy/boot/setup.log") 2>/dev/null || :
+}
+
 # ask WHAT: "image" or "files" of thimsy-session (modules/PortsImage.h). True
 # with ANSWER "yes" or "none"; false without an answer in THIMSY_PORTS_ASK_S.
 ask() {
+	[ -n "$SAID" ] || setup_step "Preparing PortMaster."
+	SAID=1
 	"$PROP" set sys.thimsy.ports.prepare "$1" > /dev/null 2>&1 || return 1
 	_i=0
 	while :; do
@@ -244,6 +263,10 @@ install_game() {
 	thimsy_persist persist.gammaos.nano.esde.dir ""
 	set -- "$READAHEAD" --run -
 	command -v "$READAHEAD" > /dev/null 2>&1 || set --
+	if in_setup; then
+		set --
+		export THIMSY_PORTS_SETUP=1   # seed.py's own nice
+	fi
 	[ -f "$PROGRAMS" ] && set -- "$@" "$PROGRAM" run portmaster --
 	"$@" "$PYTHON3" -I "$SHARE/seed.py" game "$SHARE/seed/ports" "$PORTS" "$PERSIST_OUT"
 	rc=$?
@@ -267,7 +290,10 @@ start)
 		(
 			exec < /dev/null > /dev/null 2>&1
 			ready_ahead
+			thimsy_mark ports-done
 		) &
+	else
+		thimsy_mark ports-done
 	fi
 	;;
 stop) ;;

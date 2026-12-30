@@ -30,8 +30,9 @@
 //     (D60firstboot: the games drive, the pack-ins, the index), which runs at boot whether or
 //     not the wizard is up. ready() is rcD having begun it (deferred-start), start() only notes
 //     the time, result() is Done once the boot's first drive scan has happened (the signal the drive
-//     list waits for: the session's deferred-done key, not rcD's breadcrumb), and GaveUp from
-//     300 s after deferred-start (or after start() when rcD never began) on, the provisioning marks
+//     list waits for: the session's deferred-done key, not rcD's breadcrumb) and D61ports has PortMaster
+//     ready or has given that up, and GaveUp from 300 s after deferred-start (or after start() when rcD
+//     never began or D61ports does not end) on, the provisioning marks
 //     do nothing (there is no Android provisioning to mark), and the log is D60firstboot's
 //     user-facing step lines.
 //   The host (platform/host/SetupInstall.cpp): ready and done at once, the log at
@@ -65,7 +66,7 @@ void start();
 // NanoSetupRules.h's page().
 enum class Result : int {
     Running,   // not started, or not ended yet
-    Done,      // ended well (Android: setupwizard_done is 1; Linux: the first drive scan has happened)
+    Done,      // ended well (Android: setupwizard_done is 1; Linux: the first drive scan has happened, D61ports has ended)
     Failed,    // ended with an error (Android: setupwizard_exit_code is not 0); reset() and start()
                // run it again. Never on Linux, whose work is the boot's own
     GaveUp,    // no end within the platform's limit; it may still turn Done (Linux only)

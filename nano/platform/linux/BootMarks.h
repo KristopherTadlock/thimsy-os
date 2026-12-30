@@ -38,6 +38,7 @@ struct DeferredMarks {
     bool folder = false;     // the breadcrumbs' folder is there (S00base makes it at every boot)
     bool done = false;       // deferred-done is there (rcD finished; the session may not have read yet)
     bool sessionDone = false;  // the session's sys.thimsy.boot.deferred_done is "1" (rcD reaped)
+    bool portsDone = false;  // ports-done is there: D61ports' work has ended, well or not
     double startedAt = -1;   // deferred-start's stamp; below 0 when it is not there or holds no number
     double now = 0;          // the seconds since boot now
 };
@@ -65,6 +66,7 @@ inline DeferredMarks readDeferredMarks(const std::string& dir, double now, bool 
     m.folder = stat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode);
     if (!m.folder) return m;
     m.done = access((dir + "/" + thimsy::bootmarks::kDeferredDone).c_str(), F_OK) == 0;
+    m.portsDone = access((dir + "/" + thimsy::bootmarks::kPortsDone).c_str(), F_OK) == 0;
     if (!m.done) {
         const int fd = ::open((dir + "/" + thimsy::bootmarks::kDeferredStart).c_str(), O_RDONLY | O_CLOEXEC);
         if (fd >= 0) {

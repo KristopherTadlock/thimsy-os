@@ -160,13 +160,23 @@ TEST(PortsImageSize, New) {
 }
 
 TEST(PortsImageSize, Ahead) {
-    EXPECT_EQ(aheadImageSize("exfat", 100 * kGiB), 640 * kMiB);
-    EXPECT_EQ(aheadImageSize("ext4", 100 * kGiB), 640 * kMiB);
-    EXPECT_EQ(aheadImageSize("vfat", 100 * kGiB), 0u);              // zeros over all of it
-    EXPECT_EQ(aheadImageSize("exfat", 2560 * kMiB), 640 * kMiB);
-    EXPECT_EQ(aheadImageSize("exfat", 2560 * kMiB - 1), 0u);        // a start would give it less as well
-    EXPECT_EQ(aheadImageSize("exfat", 0), 0u);
-    // PortMaster's first start grows it to what it would have made, the 60 MB of its own in it or not.
+    EXPECT_EQ(aheadImageSize("exfat", 100 * kGiB, false), 640 * kMiB);
+    EXPECT_EQ(aheadImageSize("ext4", 100 * kGiB, false), 640 * kMiB);
+    EXPECT_EQ(aheadImageSize("vfat", 100 * kGiB, false), 0u);              // zeros over all of it
+    EXPECT_EQ(aheadImageSize("exfat", 2560 * kMiB, false), 640 * kMiB);
+    EXPECT_EQ(aheadImageSize("exfat", 2560 * kMiB - 1, false), 0u);        // a start would give it less as well
+    EXPECT_EQ(aheadImageSize("exfat", 0, false), 0u);
+    // During setup: a start's size, under the same rules, which PortMaster's first start then leaves alone, with
+    // 160 MB of its own files and the file system's in it.
+    EXPECT_EQ(aheadImageSize("exfat", 100 * kGiB, true), 4 * kGiB);
+    EXPECT_EQ(aheadImageSize("exfat", 2560 * kMiB, true), 640 * kMiB);
+    EXPECT_EQ(aheadImageSize("exfat", 2560 * kMiB - 1, true), 0u);
+    EXPECT_EQ(aheadImageSize("vfat", 100 * kGiB, true), 0u);
+    for (uint64_t cardFree : {2560 * kMiB, 5 * kGiB, 10 * kGiB, 100 * kGiB}) {
+        const uint64_t made = aheadImageSize("exfat", cardFree, true);
+        EXPECT_EQ(grownImageSize("exfat", made, made - 160 * kMiB, cardFree - made), 0u) << cardFree;
+    }
+    // PortMaster's first start grows the small one to what it would have made, the 60 MB of its own in it or not.
     EXPECT_EQ(grownImageSize("exfat", kAheadImage, 600 * kMiB, 90 * kGiB), 4096 * kMiB);
     EXPECT_EQ(grownImageSize("exfat", kAheadImage, 540 * kMiB, 90 * kGiB), 4160 * kMiB);
     EXPECT_EQ(grownImageSize("exfat", kAheadImage, 600 * kMiB, 8 * kGiB), 2176 * kMiB);
@@ -429,6 +439,18 @@ TEST(PortsImageSteps, MadeAheadSmall) {
     EXPECT_EQ(job(io, Goal::Browser, true), Result::Mounted);
     EXPECT_EQ(io.steps, (Lines{"unmount PORTS", "e2fsck -p", "allocate IMG 4096", "e2fsck -f -p", "keep super",
                                "resize2fs", "mount IMG PORTS"}));
+}
+
+// During setup it has the size a start would give it, so that PortMaster's first start grows nothing.
+TEST(PortsImageSteps, MadeInSetupAtFullSize) {
+    FakeIo io;
+    Job j;
+    j.goal = Goal::Ahead;
+    j.drive = drive("A", true);
+    j.setup = true;
+    EXPECT_EQ(runJob(io, j), Result::Mounted);
+    EXPECT_EQ(io.steps.front(), "allocate PART 4096");
+    EXPECT_EQ(io.mounts[kPortsDir], kImg);
 }
 
 TEST(PortsImageSteps, NotMadeAhead) {
@@ -721,7 +743,8 @@ struct FakeSystem : PortsSystem {
         Lines jobs;                    // "browser A", "browser A mounted"
         std::function<void(Result)> done;
         std::vector<pid_t> cancelled;
-        std::vector<pid_t> waitedFor;
+        std::vector<pid_t> waitedFor;  // jobs that got the usual share, each time
+        std::vector<pid_t> lowered;    // jobs that give way again
         int detached = 0, synced = 0;
         Lines stopped;                 // "40 /storage/A": quiet jobs an eject ended, and what goes with them
         bool stops = true;
@@ -744,13 +767,13 @@ struct FakeSystem : PortsSystem {
     bool folderServes() override { return s_->folder; }
     pid_t startJob(const Job& j, std::function<void(Result)> done) override {
         s_->jobs.push_back(std::string(toString(j.goal)) + " " + j.drive.id + (j.mounted ? " mounted" : "") +
-                           (j.parked ? " parked" : ""));
+                           (j.parked ? " parked" : "") + (j.setup ? " setup" : ""));
         if (s_->failStart) return -1;
         s_->done = std::move(done);
         return s_->nextPid++;
     }
-    pid_t startFiles(std::function<void(Result)> done) override {
-        s_->jobs.push_back("files");
+    pid_t startFiles(bool setup, std::function<void(Result)> done) override {
+        s_->jobs.push_back(setup ? "files setup" : "files");
         if (s_->failStart) return -1;
         s_->done = std::move(done);
         return s_->nextPid++;
@@ -760,7 +783,7 @@ struct FakeSystem : PortsSystem {
         return s_->stops;
     }
     void dropHalfImage(const std::string& drivePath) override { s_->dropped.push_back(drivePath); }
-    void waitedFor(pid_t pid) override { s_->waitedFor.push_back(pid); }
+    void setShare(pid_t pid, bool usual) override { (usual ? s_->waitedFor : s_->lowered).push_back(pid); }
     void cancelJob(pid_t pid) override { s_->cancelled.push_back(pid); }
     int unmount(int) override {
         if (s_->unmountError == 0) s_->mounted.clear();
@@ -848,6 +871,10 @@ struct PortsRig {
     void syncthingRuns() {
         svc.store().set(syncthing::kStateKey, "running");
         svc.store().set(syncthing::kHeldKey, "");
+    }
+    void setup(bool up) {   // Nano's wizard
+        svc.store().set(kKeySetup, up ? "1" : "0");
+        if (host) host->keyChanged(kKeySetup);
     }
     void syncthingHeld() {
         svc.store().set(syncthing::kHeldKey, "1");
@@ -1009,17 +1036,17 @@ TEST(PortsImageModule, TheMountALaunchWaitsForIsRaisedUntilItEnds) {
         r.host->tick();
         return r.sys.waitedFor.size();
     };
-    EXPECT_EQ(pass(kWaitedAgainMs), 0u);   // nothing waits for it
+    EXPECT_EQ(pass(kShareAgainMs), 0u);   // nothing waits for it
     EXPECT_FALSE(r.start(kPort));
     EXPECT_EQ(r.sys.waitedFor.size(), 1u);
-    EXPECT_EQ(pass(kWaitedAgainMs - 1), 1u);
+    EXPECT_EQ(pass(kShareAgainMs - 1), 1u);
     EXPECT_EQ(pass(1), 2u);
-    EXPECT_EQ(pass(kWaitedAgainMs), 3u);
+    EXPECT_EQ(pass(kShareAgainMs), 3u);
     EXPECT_EQ(r.sys.waitedFor.back(), 40);
     // The launch's own job after it is not lowered, so nothing raises it.
     r.sys.end(Result::NeedsRepair, "");
     EXPECT_EQ(r.sys.jobs, (Lines{"attach A", "port A"}));
-    EXPECT_EQ(pass(kWaitedAgainMs), 3u);
+    EXPECT_EQ(pass(kShareAgainMs), 3u);
     r.sys.end(Result::Mounted, kImageA);
     // A launch that was called off waits for nothing.
     PortsRig off;
@@ -1028,7 +1055,7 @@ TEST(PortsImageModule, TheMountALaunchWaitsForIsRaisedUntilItEnds) {
     off.start();
     EXPECT_FALSE(off.start(kPort));
     off.launch.ctx->launchEnded();
-    off.svc.clock += kWaitedAgainMs;
+    off.svc.clock += kShareAgainMs;
     off.host->tick();
     EXPECT_EQ(off.sys.waitedFor.size(), 1u);
 }
@@ -1312,14 +1339,16 @@ TEST(PortsImageAhead, AJobEndedLateLeavesNoHalfImage) {
 }
 
 TEST(PortsImageAhead, GivesWayToEverything) {
-    const auto spec = [](Goal g) {
+    const auto spec = [](Goal g, bool setup = false) {
         SpawnSpec s;
-        giveWay(g, &s);
+        giveWay(g, setup, &s);
         return s;
     };
     for (Goal g : {Goal::Ahead, Goal::Files}) {
         EXPECT_EQ(spec(g).nice, 19) << toString(g);
         EXPECT_TRUE(spec(g).ioprioLast) << toString(g);
+        EXPECT_EQ(spec(g, true).nice, 0) << toString(g);   // the wizard waits for it
+        EXPECT_FALSE(spec(g, true).ioprioIdle || spec(g, true).ioprioLast) << toString(g);
     }
     EXPECT_EQ(spec(Goal::Attach).nice, 10);
     EXPECT_FALSE(spec(Goal::Attach).ioprioLast);
@@ -1327,6 +1356,78 @@ TEST(PortsImageAhead, GivesWayToEverything) {
         EXPECT_EQ(spec(g).nice, 0) << toString(g);
         EXPECT_FALSE(spec(g).ioprioIdle || spec(g).ioprioLast) << toString(g);
     }
+}
+
+// ---- During the setup wizard (CU-PM-READY-15) ----
+
+TEST(PortsImageSetup, FullSizeAndUsualPriority) {
+    PortsRig r;
+    r.drives({"A"});
+    r.setup(true);
+    r.start();
+    r.ask("image");
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A setup"}));
+    r.sys.end(Result::Mounted, kImageA);
+    r.ask("files");
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A setup", "files setup"}));
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.answer(), "files:yes");
+    EXPECT_TRUE(r.sys.lowered.empty());
+}
+
+// Skipped with Start: what runs gives way from then on, and what comes after it is as after any start.
+TEST(PortsImageSetup, ItsEndLowersTheJob) {
+    PortsRig r;
+    r.drives({"A"});
+    r.setup(true);
+    r.start();
+    r.ask("image");
+    r.setup(false);
+    EXPECT_EQ(r.sys.lowered, (std::vector<pid_t>{40}));
+    r.svc.clock += kShareAgainMs;   // one that had only just started
+    r.host->tick();
+    EXPECT_EQ(r.sys.lowered.size(), 2u);
+    // A port started now is waited for, as ever.
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_EQ(r.sys.waitedFor, (std::vector<pid_t>{40}));
+    r.svc.clock += kShareAgainMs;
+    r.host->tick();
+    EXPECT_EQ(r.sys.waitedFor.size(), 2u);
+    EXPECT_EQ(r.sys.lowered.size(), 2u);
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.launch.files, "ok");
+    PortsRig next;
+    next.drives({"A"});
+    next.setup(true);
+    next.start();
+    next.ask("image");
+    next.setup(false);
+    next.sys.end(Result::Mounted, kImageA);
+    next.ask("files");
+    EXPECT_EQ(next.sys.jobs, (Lines{"ahead A setup", "files"}));
+    next.svc.clock += kShareAgainMs;
+    next.host->tick();
+    EXPECT_EQ(next.sys.lowered.size(), 1u);   // the files' job started low by itself
+}
+
+// The end of setup means nothing to a job that did not start in it, nor to no job.
+TEST(PortsImageSetup, OtherJobsAreLeftAlone) {
+    PortsRig r;
+    r.sys.images = {"A"};
+    r.drives({"A"});
+    r.start();
+    r.setup(true);
+    r.setup(false);
+    EXPECT_EQ(r.sys.jobs, (Lines{"attach A"}));
+    EXPECT_TRUE(r.sys.lowered.empty());
+    PortsRig attach;
+    attach.sys.images = {"A"};
+    attach.drives({"A"});
+    attach.setup(true);
+    attach.start();
+    attach.setup(false);
+    EXPECT_EQ(attach.sys.jobs, (Lines{"attach A"}));   // a mount keeps its own priority
+    EXPECT_TRUE(attach.sys.lowered.empty());
 }
 
 // ---- Beside Syncthing (CU-PM-READY-13) ----

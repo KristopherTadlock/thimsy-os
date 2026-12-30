@@ -74,7 +74,8 @@ constexpr uint64_t kShare = 4;
 constexpr uint64_t kMinImage = 512 * kMiB;
 constexpr uint64_t kLeaveOnCard = 256 * kMiB;
 // The image made after a start, before anybody asked for ports (Goal::Ahead): small, for the many who never
-// use them (CU-PROGRAMS-12). PortMaster's first start grows it.
+// use them (CU-PROGRAMS-12). PortMaster's first start grows it. During the setup wizard it gets a start's own
+// size at once (Job::setup, CU-PM-READY-15).
 constexpr uint64_t kAheadImage = 640 * kMiB;
 constexpr uint64_t kStep = 64 * kMiB;       // sizes are multiples of it
 constexpr uint64_t kMinGrow = 256 * kMiB;   // growing by less is not worth the check it needs
@@ -112,8 +113,8 @@ std::string driveOfImage(const std::string& imagePath);
 // A new image's size on a drive with cardFree bytes free; 0: no room for one.
 uint64_t newImageSize(const std::string& fs, uint64_t cardFree);
 // The same for one made ahead of time: kAheadImage, or 0 on FAT, which writes zeros over all of it, and where
-// a start would not give it that much either (under 2.5 GB free).
-uint64_t aheadImageSize(const std::string& fs, uint64_t cardFree);
+// a start would not give it that much either (under 2.5 GB free). setup: newImageSize under the same rules.
+uint64_t aheadImageSize(const std::string& fs, uint64_t cardFree, bool setup);
 // What an image of `size` bytes with imageFree free should grow to; 0: it stays as it is.
 uint64_t grownImageSize(const std::string& fs, uint64_t size, uint64_t imageFree, uint64_t cardFree);
 
@@ -141,7 +142,7 @@ std::string mountData(bool optimizeScan);
 // What a job has to reach.
 enum class Goal {
     Attach,    // a drive came: its image is mounted when that is quick; nothing is made or repaired
-    Ahead,     // after a start, D61ports asked: made too, small, while nobody waits; nothing is repaired
+    Ahead,     // after a start, D61ports asked: made too, small but in setup, while nobody waits; nothing is repaired
     // PortMaster's control folder and the ports' home as a port's start leaves them. run-port does it, in what a
     // launched port sees (modules/PortsImage.cpp), not runJob.
     Files,
@@ -211,6 +212,7 @@ struct Job {
     // A port or PortMaster is parked behind the home. In the plain folder it goes on writing there, so what
     // is there does not move.
     bool parked = false;
+    bool setup = false;     // Goal::Ahead while the setup wizard is up: the image gets its full size
 };
 
 // Carries a job out. It may take minutes: the module runs it in a child.

@@ -1787,6 +1787,15 @@ class PortsImage(unittest.TestCase):
         for name in ("sys.thimsy.ports.prepare", "sys.thimsy.ports.prepared"):
             self.assertIn('"%s"' % name, module)
             self.assertIn(name, d61)
+        # The setup wizard: whether it is up, the end of D61ports' work, and its line on the page (CU-PM-READY-14).
+        self.assertIn('kKeySetup = "sys.gammaos.nano.setup_active"', module)
+        self.assertIn("props/sys.gammaos.nano.setup_active", d61)
+        marks = (root / "libthimsy/include/thimsy/boot_marks.h").read_text(encoding="utf-8")
+        self.assertIn('kPortsDone = "ports-done"', marks)
+        self.assertEqual(d61.count("thimsy_mark ports-done"), 2)
+        wizard = (root / "nano" / "NanoMenuSetupWizard.cpp").read_text(encoding="utf-8")
+        self.assertIn('setup_step "Preparing PortMaster."', d61)
+        self.assertIn('trDyn("Preparing PortMaster.")', wizard)
         for what in ("image", "files"):
             self.assertIn('= "%s"' % what, module)
             self.assertIn("ask " + what, d61)

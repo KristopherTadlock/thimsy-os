@@ -1318,6 +1318,10 @@ plain folder on the data partition, as before.
 - `files`: `run-port --prepare` copies PortMaster's control folder, puts its lists of ports there and makes the
   ports' home. The session runs it as it runs a port (`io/LaunchFiles.h` has what the two share): PortMaster mounted from the games drive, the launch's view of the folders, user `game`. A
   game can write in that folder, so nothing of it is done as `nano` or root. Only in an image.
+- During the setup wizard (`sys.gammaos.nano.setup_active` is `1` when the job starts; CU-PM-READY-15) the image
+  gets a start's own size at once, under the same rules, and both jobs have the usual priorities. When the wizard
+  ends beside one, it goes to nice 19 and the idle class. The wizard waits for the end of `D61ports`, not for
+  these keys.
 - A launch that needs the ports waits for the job that runs, which then gets the usual priorities; what failed it
   tries itself. A power-off does not wait: init ends the job with the other programs. "Safely remove" ends it,
   deletes a half image and goes on; when the job does not end at once the eject is refused, and the half image goes
@@ -1336,7 +1340,7 @@ next boot asks for again; a start of the user's goes on.
 
 **Size.** 4 GB, but at most a quarter of what the card has free, at least 512 MB, and 256 MB stay free on the
 card. It grows at PortMaster's start, back to that much free room, once a quarter of it is used up and there
-are 256 MB to gain. So the 640 MB image made ahead gets its full size when PortMaster is first opened, and that start waits
+are 256 MB to gain. So the 640 MB image made ahead without the wizard gets its full size when PortMaster is first opened, and that start waits
 for it. While a port is kept behind the home, which has files open there, PortMaster starts at once with the room
 there is, and a later start grows the image; other kept games and Syncthing do not stand in the way. On FAT 1
 GB at a time and never 4 GB in all. With no room for an image PortMaster uses the plain folder while that has
