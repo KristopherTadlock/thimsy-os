@@ -494,6 +494,32 @@ NANO_FFI_CALL(nano_ffi_locale_names_choice);
 NANO_FFI_CALL(nano_ffi_locale_list);
 NANO_FFI_CALL(nano_ffi_locale_theme);
 
+// NanoFontIndex.cpp
+NANO_FFI_CALL(nano_ffi_font_index_parse);
+NANO_FFI_CALL(nano_ffi_font_index_make);
+NANO_FFI_CALL(nano_ffi_font_index_runs);
+NANO_FFI_CALL(nano_ffi_font_joined);
+NANO_FFI_CALL(nano_ffi_font_crc32);
+
+// NanoFontStore.h
+NANO_FFI_CALL(nano_ffi_font_part_ranges);
+NANO_FFI_CALL(nano_ffi_font_part_head);
+
+// NanoFontStream.cpp
+NANO_FFI_CALL(nano_ffi_font_layout);
+NANO_FFI_CALL(nano_ffi_font_keep_ranges);
+
+// NanoFontQueue.h
+NANO_FFI_NEW(nano_ffi_font_queue_new);
+NANO_FFI_CALL(nano_ffi_font_queue_ask);
+NANO_FFI_CALL(nano_ffi_font_queue_take);
+NANO_FFI_CALL(nano_ffi_font_queue_done);
+NANO_FFI_CALL(nano_ffi_font_queue_next_try);
+NANO_FFI_CALL(nano_ffi_font_queue_refuse_ahead);
+NANO_FFI_CALL(nano_ffi_font_queue_waiting);
+NANO_FFI_DROP(nano_ffi_font_queue_free);
+NANO_FFI_CALL(nano_ffi_font_to_let_go);
+
 }  // extern "C"
 
 static_assert(sizeof(std::atomic<bool>) == 1, "Rust has it as an AtomicBool");

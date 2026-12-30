@@ -203,6 +203,7 @@ ifeq ($(BR2_PACKAGE_THIMSY_FONTS)$(BR2_PACKAGE_THIMSY_DATA),yy)
 define THIMSY_NANO_INSTALL_FONTPACK
 	$(MAKE) -f $(@D)/fontpack/fontpack.mk O=$(@D)/fontpack-host \
 		CXX="$(HOSTCXX)" CXXFLAGS="$(HOST_CXXFLAGS)" LDFLAGS="$(HOST_LDFLAGS)" \
+		NANO_FFI="$(HOST_DIR)/lib/libnano_ffi.a" \
 		FREETYPE_CFLAGS="-I$(HOST_DIR)/include/freetype2" FREETYPE_LIBS="-lfreetype"
 	sh $(@D)/fontpack/make_pack.sh $(@D)/fontpack-host/nano-fontpack \
 		$(TARGET_DIR)/usr/share/fonts/thimsy $(TARGET_DIR)/usr/share/thimsy/system/etc/nano_xmb \

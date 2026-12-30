@@ -24,6 +24,9 @@
 // they were made from, the same index is made from the font itself (NanoFontStream.h), and read by the
 // same code.
 //
+// Reading and making such a file is Rust (rust/crates/nano-core/src/font_index.rs). What is asked for each letter stays
+// here, over the file's bytes, whose tables the Rust has checked.
+//
 // Pure: no FreeType and no files (host-tested).
 #pragma once
 
@@ -55,6 +58,8 @@ struct Range {
     uint32_t end() const { return off + len; }
     bool operator==(const Range& o) const { return off == o.off && len == o.len; }
 };
+template <class W>
+void wire(W& w, Range& r) { w(r.off, r.len); }
 
 // Sorts them, and joins those with at most `gap` bytes between them.
 std::vector<Range> joined(std::vector<Range> ranges, uint32_t gap);

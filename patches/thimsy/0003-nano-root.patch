@@ -14419,10 +14419,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..de819cc32ff
+index 00000000000..ccbd1265f44
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,512 @@
+@@ -0,0 +1,538 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -14918,6 +14918,32 @@ index 00000000000..de819cc32ff
 +NANO_FFI_CALL(nano_ffi_locale_names_choice);
 +NANO_FFI_CALL(nano_ffi_locale_list);
 +NANO_FFI_CALL(nano_ffi_locale_theme);
++
++// NanoFontIndex.cpp
++NANO_FFI_CALL(nano_ffi_font_index_parse);
++NANO_FFI_CALL(nano_ffi_font_index_make);
++NANO_FFI_CALL(nano_ffi_font_index_runs);
++NANO_FFI_CALL(nano_ffi_font_joined);
++NANO_FFI_CALL(nano_ffi_font_crc32);
++
++// NanoFontStore.h
++NANO_FFI_CALL(nano_ffi_font_part_ranges);
++NANO_FFI_CALL(nano_ffi_font_part_head);
++
++// NanoFontStream.cpp
++NANO_FFI_CALL(nano_ffi_font_layout);
++NANO_FFI_CALL(nano_ffi_font_keep_ranges);
++
++// NanoFontQueue.h
++NANO_FFI_NEW(nano_ffi_font_queue_new);
++NANO_FFI_CALL(nano_ffi_font_queue_ask);
++NANO_FFI_CALL(nano_ffi_font_queue_take);
++NANO_FFI_CALL(nano_ffi_font_queue_done);
++NANO_FFI_CALL(nano_ffi_font_queue_next_try);
++NANO_FFI_CALL(nano_ffi_font_queue_refuse_ahead);
++NANO_FFI_CALL(nano_ffi_font_queue_waiting);
++NANO_FFI_DROP(nano_ffi_font_queue_free);
++NANO_FFI_CALL(nano_ffi_font_to_let_go);
 +
 +}  // extern "C"
 +
@@ -18201,10 +18227,10 @@ index 00000000000..ef052fcb6fa
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFontIndex.cpp b/frameworks/base/cmds/gammaos-nano/NanoFontIndex.cpp
 new file mode 100644
-index 00000000000..05b74275eb2
+index 00000000000..5be70936294
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFontIndex.cpp
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,190 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18226,104 +18252,62 @@ index 00000000000..05b74275eb2
 +#include <string.h>
 +
 +#include <algorithm>
-+#include <array>
++
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +namespace nanofont {
 +
 +namespace {
 +
-+constexpr uint32_t kMagic = 0x5849464E;   // "NFIX"
-+constexpr uint32_t kVersion = 1;
-+constexpr size_t kHeader = 24;            // magic, version, size, CRC of the rest, fonts, parts
-+constexpr size_t kPageBytes = 34;         // a page's number and its 256 bits
++constexpr size_t kPageBytes = 34;   // a page's number and its 256 bits
 +
-+std::array<uint32_t, 256> crcTable() {
-+    std::array<uint32_t, 256> t{};
-+    for (uint32_t i = 0; i < 256; i++) {
-+        uint32_t c = i;
-+        for (int k = 0; k < 8; k++) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-+        t[i] = c;
-+    }
-+    return t;
++// An index as the Rust gives it: the tables by their places in the file.
++struct FaceAt {
++    FontIndex::Face face;
++    uint32_t runs = 0;
++};
++template <class W>
++void wire(W& w, FaceAt& f) { w(f.face.number, f.face.unitsPerEm, f.runs, f.face.runCount, f.face.open, f.face.keep); }
++struct FontAt {
++    FontIndex::Font font;
++    std::vector<FaceAt> faces;
++};
++template <class W>
++void wire(W& w, FontAt& f) { w(f.font.name, f.font.size, f.font.headLen, f.font.headCrc, f.font.mode, f.faces); }
++struct PartAt {
++    FontIndex::Part part;
++    uint32_t pages = 0;
++};
++template <class W>
++void wire(W& w, PartAt& p) {
++    FontIndex::Part& a = p.part;
++    w(a.kind, a.font, a.faces, a.off, a.len, a.crc, a.chars, p.pages, a.pageCount);
 +}
 +
-+// Reads the index's numbers one after the other; after a read past the end, ok is false and all are 0.
-+struct Cursor {
-+    const uint8_t* base;
-+    size_t size, at;
-+    bool ok = true;
-+
-+    const uint8_t* take(size_t n) {
-+        if (!ok || n > size - at) {
-+            ok = false;
-+            return nullptr;
-+        }
-+        const uint8_t* p = base + at;
-+        at += n;
-+        return p;
-+    }
-+    uint32_t u32() {
-+        const uint8_t* p = take(4);
-+        uint32_t v = 0;
-+        if (p) memcpy(&v, p, 4);
-+        return v;
-+    }
-+    // A count of things of `each` bytes that follow: more than there is room for is damage, not a reason to
-+    // ask for the memory.
-+    uint32_t count(size_t each) {
-+        const uint32_t n = u32();
-+        if (n > (size - at) / each) ok = false;
-+        return ok ? n : 0;
-+    }
-+    void align() { take((4 - at % 4) % 4); }
-+};
-+
-+struct Out {
-+    std::vector<uint8_t> b;
-+    void raw(const void* p, size_t n) {
-+        const uint8_t* q = static_cast<const uint8_t*>(p);
-+        b.insert(b.end(), q, q + n);
-+    }
-+    void u32(uint32_t v) { raw(&v, 4); }
-+    void align() { b.resize((b.size() + 3) / 4 * 4, 0); }
-+};
-+
-+bool readRanges(Cursor* c, uint32_t fileSize, std::vector<Range>* out) {
-+    const uint32_t n = c->count(8);
-+    uint32_t end = 0;
-+    for (uint32_t i = 0; i < n; i++) {
-+        Range r;
-+        r.off = c->u32();
-+        r.len = c->u32();
-+        if (r.off < end || r.len == 0 || r.off > fileSize || r.len > fileSize - r.off) return false;
-+        end = r.end();
-+        out->push_back(r);
-+    }
-+    return c->ok;
++// Runs as they lie in the file.
++std::string bytesOf(const std::vector<Run>& runs) {
++    return std::string(reinterpret_cast<const char*>(runs.data()), runs.size() * sizeof(Run));
 +}
 +
 +}  // namespace
 +
++// For IndexMaker::bytes. Only written.
++static void wire(nanoffi::Out& w, IndexMaker::Face& f) { w(f.number, f.unitsPerEm, bytesOf(f.runs), f.open, f.keep); }
++static void wire(nanoffi::Out& w, IndexMaker::Font& f) { w(f.name, f.size, f.headLen, f.headCrc, f.mode, f.faces); }
++static void wire(nanoffi::Out& w, IndexMaker::Part& p) { w(p.kind, p.font, p.faces, p.off, p.len, p.crc, p.chars); }
++
 +uint32_t crc32Of(const void* data, size_t n, uint32_t crc) {
-+    static const std::array<uint32_t, 256> kTable = crcTable();
-+    const uint8_t* p = static_cast<const uint8_t*>(data);
-+    crc = ~crc;
-+    while (n--) crc = kTable[(crc ^ *p++) & 0xFF] ^ (crc >> 8);
-+    return ~crc;
++    // In pieces, so that a part of the pack is not in memory twice.
++    constexpr size_t kPiece = 64 * 1024;
++    const char* p = static_cast<const char*>(data);
++    for (size_t at = 0; at < n; at += kPiece)
++        crc = nanoffi::call<uint32_t>(nano_ffi_font_crc32, std::string(p + at, std::min(kPiece, n - at)), crc);
++    return crc;
 +}
 +
 +std::vector<Range> joined(std::vector<Range> ranges, uint32_t gap) {
-+    std::sort(ranges.begin(), ranges.end(), [](const Range& a, const Range& b) { return a.off < b.off; });
-+    std::vector<Range> out;
-+    for (const Range& r : ranges) {
-+        if (r.len == 0) continue;
-+        if (!out.empty() && r.off <= (uint64_t)out.back().end() + gap)
-+            out.back().len = std::max(out.back().end(), r.end()) - out.back().off;
-+        else
-+            out.push_back(r);
-+    }
-+    return out;
++    return nanoffi::call<std::vector<Range>>(nano_ffi_font_joined, ranges, gap);
 +}
 +
 +bool FontIndex::Part::has(uint32_t cp) const {
@@ -18341,73 +18325,26 @@ index 00000000000..05b74275eb2
 +}
 +
 +std::shared_ptr<const FontIndex> FontIndex::parse(std::vector<uint8_t> bytes, std::string* why) {
-+    auto bad = [why](const char* what) {
-+        if (why) *why = what;
++    auto [fonts, parts, wrong] =
++        nanoffi::call<std::tuple<std::vector<FontAt>, std::vector<PartAt>, std::string>>(nano_ffi_font_index_parse, bytes);
++    if (!wrong.empty()) {
++        if (why) *why = wrong;
 +        return nullptr;
-+    };
-+    if (bytes.size() < kHeader) return bad("too short");
++    }
 +    std::shared_ptr<FontIndex> x(new FontIndex);
 +    x->mBytes = std::move(bytes);
-+    Cursor c{x->mBytes.data(), x->mBytes.size(), 0};
-+    if (c.u32() != kMagic) return bad("not a font index");
-+    if (c.u32() != kVersion) return bad("another version");
-+    if (c.u32() != c.size) return bad("cut short");
-+    if (c.u32() != crc32Of(c.base + 16, c.size - 16)) return bad("damaged");
-+    const uint32_t fonts = c.count(4);
-+    const uint32_t parts = c.count(4);
-+    for (uint32_t i = 0; i < fonts && c.ok; i++) {
-+        Font f;
-+        const uint32_t nameLen = c.count(1);
-+        const uint8_t* name = c.take(nameLen);
-+        if (name) f.name.assign(reinterpret_cast<const char*>(name), nameLen);
-+        c.align();
-+        f.size = c.u32();
-+        f.headLen = c.u32();
-+        f.headCrc = c.u32();
-+        const uint32_t mode = c.u32();
-+        if (mode > (uint32_t)Mode::Recorded || f.headLen == 0 || f.headLen > f.size) return bad("a font's entry");
-+        f.mode = (Mode)mode;
-+        const uint32_t faces = c.count(4);
-+        for (uint32_t k = 0; k < faces && c.ok; k++) {
-+            Face a;
-+            a.number = (int)c.u32();
-+            a.unitsPerEm = (int)c.u32();
-+            // Faces with the same characters and widths share one table; this is its place.
-+            const uint32_t at = c.u32();
-+            a.runCount = c.u32();
-+            if (at % 4 != 0 || at > c.size || a.runCount > (c.size - at) / sizeof(Run)) return bad("a face's characters");
-+            a.runs = reinterpret_cast<const Run*>(c.base + at);
-+            uint32_t next = 0;
-+            for (uint32_t r = 0; r < a.runCount; r++) {
-+                if (a.runs[r].first < next || a.runs[r].count == 0 || a.runs[r].first > 0x10FFFF)
-+                    return bad("a face's characters");
-+                next = a.runs[r].first + a.runs[r].count;
-+            }
-+            if (a.unitsPerEm < 0 || !readRanges(&c, f.size, &a.open) || !readRanges(&c, f.size, &a.keep))
-+                return bad("a face's ranges");
-+            f.faces.push_back(std::move(a));
++    const uint8_t* base = x->mBytes.data();
++    for (FontAt& f : fonts) {
++        for (FaceAt& a : f.faces) {
++            a.face.runs = reinterpret_cast<const Run*>(base + a.runs);
++            f.font.faces.push_back(std::move(a.face));
 +        }
-+        if (c.ok && f.faces.empty()) return bad("a font without faces");
-+        x->mFonts.push_back(std::move(f));
++        x->mFonts.push_back(std::move(f.font));
 +    }
-+    for (uint32_t i = 0; i < parts && c.ok; i++) {
-+        Part p;
-+        const uint32_t kind = c.u32();
-+        const uint32_t font = c.u32();
-+        if (kind > (uint32_t)PartKind::Symbols || font >= fonts) return bad("a part's entry");
-+        p.kind = (PartKind)kind;
-+        p.font = (int)font;
-+        p.faces = c.u32();
-+        p.off = c.u32();
-+        p.len = c.u32();
-+        p.crc = c.u32();
-+        p.chars = c.u32();
-+        p.pageCount = c.count(kPageBytes);
-+        p.pages = c.take((size_t)p.pageCount * kPageBytes);
-+        c.align();
-+        x->mParts.push_back(p);
++    for (PartAt& p : parts) {
++        p.part.pages = base + p.pages;
++        x->mParts.push_back(p.part);
 +    }
-+    if (!c.ok) return bad("cut short inside");
 +    return x;
 +}
 +
@@ -18459,101 +18396,14 @@ index 00000000000..05b74275eb2
 +}
 +
 +std::vector<Run> IndexMaker::runsOf(const std::vector<std::pair<uint32_t, int>>& chars) {
-+    std::vector<Run> runs;
-+    for (const auto& [cp, advance] : chars) {
-+        if (!runs.empty()) {
-+            Run& r = runs.back();
-+            if (cp == r.first + r.count && r.advance == advance && r.count < 0xFFFF) {
-+                r.count++;
-+                continue;
-+            }
-+        }
-+        runs.push_back(Run{cp, 1, (int16_t)advance});
-+    }
++    const auto bytes = nanoffi::call<std::string>(nano_ffi_font_index_runs, chars);
++    std::vector<Run> runs(bytes.size() / sizeof(Run));
++    if (!runs.empty()) memcpy(runs.data(), bytes.data(), bytes.size());
 +    return runs;
 +}
 +
 +std::vector<uint8_t> IndexMaker::bytes() const {
-+    // Twice: a face's entry names the place of its run table, which comes after all the entries.
-+    std::vector<const std::vector<Run>*> tables;
-+    auto sameRuns = [](const std::vector<Run>& a, const std::vector<Run>& b) {
-+        return a.size() == b.size() && (a.empty() || memcmp(a.data(), b.data(), a.size() * sizeof(Run)) == 0);
-+    };
-+    auto tableOf = [&](const std::vector<Run>& runs) {
-+        for (size_t i = 0; i < tables.size(); i++)
-+            if (sameRuns(*tables[i], runs)) return i;
-+        tables.push_back(&runs);
-+        return tables.size() - 1;
-+    };
-+    std::vector<uint32_t> places;
-+    Out o;
-+    for (int round = 0; round < 2; round++) {
-+        o.b.clear();
-+        for (int i = 0; i < 4; i++) o.u32(0);
-+        o.u32((uint32_t)fonts.size());
-+        o.u32((uint32_t)parts.size());
-+        for (const Font& f : fonts) {
-+            o.u32((uint32_t)f.name.size());
-+            o.raw(f.name.data(), f.name.size());
-+            o.align();
-+            o.u32(f.size);
-+            o.u32(f.headLen);
-+            o.u32(f.headCrc);
-+            o.u32((uint32_t)f.mode);
-+            o.u32((uint32_t)f.faces.size());
-+            for (const Face& a : f.faces) {
-+                const size_t t = tableOf(a.runs);
-+                o.u32((uint32_t)a.number);
-+                o.u32((uint32_t)a.unitsPerEm);
-+                o.u32(t < places.size() ? places[t] : 0);
-+                o.u32((uint32_t)a.runs.size());
-+                for (const std::vector<Range>* list : {&a.open, &a.keep}) {
-+                    o.u32((uint32_t)list->size());
-+                    for (const Range& r : *list) {
-+                        o.u32(r.off);
-+                        o.u32(r.len);
-+                    }
-+                }
-+            }
-+        }
-+        for (const Part& p : parts) {
-+            o.u32((uint32_t)p.kind);
-+            o.u32((uint32_t)p.font);
-+            o.u32(p.faces);
-+            o.u32(p.off);
-+            o.u32(p.len);
-+            o.u32(p.crc);
-+            std::vector<uint32_t> chars = p.chars;
-+            std::sort(chars.begin(), chars.end());
-+            chars.erase(std::unique(chars.begin(), chars.end()), chars.end());
-+            o.u32((uint32_t)chars.size());
-+            std::vector<uint8_t> pages;
-+            uint32_t last = ~0u;
-+            for (const uint32_t cp : chars) {
-+                if (cp >> 8 != last) {
-+                    last = cp >> 8;
-+                    pages.push_back((uint8_t)last);
-+                    pages.push_back((uint8_t)(last >> 8));
-+                    pages.resize(pages.size() + 32, 0);
-+                }
-+                pages[pages.size() - 32 + ((cp & 0xFF) >> 3)] |= (uint8_t)(1u << (cp & 7));
-+            }
-+            o.u32((uint32_t)(pages.size() / kPageBytes));
-+            o.raw(pages.data(), pages.size());
-+            o.align();
-+        }
-+        places.clear();
-+        for (const std::vector<Run>* t : tables) {
-+            places.push_back((uint32_t)o.b.size());
-+            if (!t->empty()) o.raw(t->data(), t->size() * sizeof(Run));
-+        }
-+    }
-+    auto put = [&o](size_t at, uint32_t v) { memcpy(&o.b[at], &v, 4); };
-+    put(0, kMagic);
-+    put(4, kVersion);
-+    put(8, (uint32_t)o.b.size());
-+    put(12, crc32Of(&o.b[16], o.b.size() - 16));
-+    return o.b;
++    return nanoffi::call<std::vector<uint8_t>>(nano_ffi_font_index_make, fonts, parts);
 +}
 +
 +// FT_DivFix(size, unitsPerEm).
@@ -18573,10 +18423,10 @@ index 00000000000..05b74275eb2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFontIndex.h b/frameworks/base/cmds/gammaos-nano/NanoFontIndex.h
 new file mode 100644
-index 00000000000..cb99790f0af
+index 00000000000..e4e56ea49bd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFontIndex.h
-@@ -0,0 +1,179 @@
+@@ -0,0 +1,184 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18602,6 +18452,9 @@ index 00000000000..cb99790f0af
 +// files, in parts that are each read in one go. Where the two are missing, or a font is another one than
 +// they were made from, the same index is made from the font itself (NanoFontStream.h), and read by the
 +// same code.
++//
++// Reading and making such a file is Rust (rust/crates/nano-core/src/font_index.rs). What is asked for each letter stays
++// here, over the file's bytes, whose tables the Rust has checked.
 +//
 +// Pure: no FreeType and no files (host-tested).
 +#pragma once
@@ -18634,6 +18487,8 @@ index 00000000000..cb99790f0af
 +    uint32_t end() const { return off + len; }
 +    bool operator==(const Range& o) const { return off == o.off && len == o.len; }
 +};
++template <class W>
++void wire(W& w, Range& r) { w(r.off, r.len); }
 +
 +// Sorts them, and joins those with at most `gap` bytes between them.
 +std::vector<Range> joined(std::vector<Range> ranges, uint32_t gap);
@@ -18758,10 +18613,10 @@ index 00000000000..cb99790f0af
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFontQueue.h b/frameworks/base/cmds/gammaos-nano/NanoFontQueue.h
 new file mode 100644
-index 00000000000..5afe604c761
+index 00000000000..55568f3a81c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFontQueue.h
-@@ -0,0 +1,279 @@
+@@ -0,0 +1,172 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -18781,7 +18636,8 @@ index 00000000000..5afe604c761
 +// What of the fonts is wanted and not here yet: the order it is read in, what is read together, when a failed
 +// read is tried again, how long a text waits for its letters, and what is let go of when it is too much. All
 +// decisions, no thread, no file and no clock: the background reader (NanoFontWorker.h) and the menu's drawing
-+// give the time in (host-tested).
++// give the time in (host-tested). The code is Rust: rust/crates/nano-core/src/font_queue.rs. What is asked for each
++// letter of each frame stays here (FontHolds).
 +#pragma once
 +
 +#include <stdint.h>
@@ -18794,6 +18650,8 @@ index 00000000000..5afe604c761
 +#include <unordered_map>
 +#include <utility>
 +#include <vector>
++
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +namespace nanofont {
@@ -18817,6 +18675,8 @@ index 00000000000..5afe604c761
 +    bool operator<(const Ask& o) const { return key() < o.key(); }
 +    bool operator==(const Ask& o) const { return key() == o.key(); }
 +};
++template <class W>
++void wire(W& w, Ask& a) { w(a.kind, a.file, a.a, a.b); }
 +
 +// What it is for, the most urgent first.
 +enum class Want : uint8_t {
@@ -18841,135 +18701,35 @@ index 00000000000..5afe604c761
 +    };
 +    enum class Outcome { Ok, Failed, Gone };
 +
-+    Answer ask(const Ask& a, Want want, int64_t nowMs) {
-+        if (auto r = mRunning.find(a); r != mRunning.end()) {
-+            r->second = std::min(r->second, want);   // should it fail, it is tried again for whoever wants it now
-+            return Answer::Already;
-+        }
-+        if (mGone.count(a)) return Answer::Gone;
-+        auto q = mWaiting.find(a);
-+        if (q != mWaiting.end()) {
-+            q->second.want = std::min(q->second.want, want);
-+            return Answer::Already;
-+        }
-+        auto f = mFailed.find(a);
-+        if (f != mFailed.end() && nowMs < f->second.againMs) {
-+            f->second.wanted = f->second.wanted || want != Want::Ahead;
-+            return Answer::Later;
-+        }
-+        if (want == Want::Ahead && mNoneAhead) return Answer::Full;
-+        if (a.kind == Ask::Kind::Bytes && mRanges >= kMaxRanges && (want == Want::Ahead || !dropOneAhead()))
-+            return Answer::Full;
-+        if (a.kind == Ask::Kind::Bytes) mRanges++;
-+        mWaiting[a] = Item{want, mNext++};
-+        return Answer::Queued;
-+    }
++    FontQueue() : mSelf(nano_ffi_font_queue_new, nano_ffi_font_queue_free, nullptr, Rules()) {}
 +
++    Answer ask(const Ask& a, Want want, int64_t nowMs) {
++        return mSelf.call<Answer>(nano_ffi_font_queue_ask, a, want, nowMs);
++    }
 +    // What to read next: one font to open, one part, or ranges of one file that lie near each other, in rising
 +    // order. Empty: nothing is wanted. It is being read until done().
-+    std::vector<Ask> take() {
-+        auto best = mWaiting.end();
-+        for (auto it = mWaiting.begin(); it != mWaiting.end(); ++it)
-+            if (best == mWaiting.end() ||
-+                std::tie(it->second.want, it->second.order) < std::tie(best->second.want, best->second.order))
-+                best = it;
-+        std::vector<Ask> out;
-+        if (best == mWaiting.end()) return out;
-+        auto first = best, last = best;
-+        if (best->first.kind == Ask::Kind::Bytes) {
-+            auto near = [&](const Ask& a) { return a.kind == Ask::Kind::Bytes && a.file == best->first.file; };
-+            uint64_t from = best->first.a, to = end(best->first);
-+            // Forwards first: a file is read that way.
-+            for (auto it = std::next(last); it != mWaiting.end() && near(it->first); ++it) {
-+                if (it->first.a > to + kGap || std::max(to, end(it->first)) - from > kReadAtMost) break;
-+                to = std::max(to, end(it->first));
-+                last = it;
-+            }
-+            while (first != mWaiting.begin()) {
-+                auto it = std::prev(first);
-+                if (!near(it->first) || end(it->first) + kGap < from || to - it->first.a > kReadAtMost) break;
-+                from = it->first.a;
-+                to = std::max(to, end(it->first));
-+                first = it;
-+            }
-+            mRanges -= (size_t)std::distance(first, last) + 1;
-+        }
-+        const auto stop = std::next(last);
-+        for (auto it = first; it != stop; it = mWaiting.erase(it)) {
-+            out.push_back(it->first);
-+            mRunning[it->first] = it->second.want;
-+        }
-+        return out;
-+    }
-+
++    std::vector<Ask> take() { return mSelf.call<std::vector<Ask>>(nano_ffi_font_queue_take); }
 +    // A read has ended.
-+    void done(const Ask& a, Outcome how, int64_t nowMs) {
-+        auto r = mRunning.find(a);
-+        const Want want = r == mRunning.end() ? Want::Ahead : r->second;
-+        if (r != mRunning.end()) mRunning.erase(r);
-+        if (how != Outcome::Failed) {
-+            mFailed.erase(a);
-+            if (how == Outcome::Gone) mGone.insert(a);
-+            return;
-+        }
-+        if (mFailed.size() >= kMaxRanges && !mFailed.count(a)) {
-+            for (auto it = mFailed.begin(); it != mFailed.end();)
-+                it = it->second.againMs <= nowMs ? mFailed.erase(it) : std::next(it);
-+            if (mFailed.size() >= kMaxRanges) mFailed.erase(mFailed.begin());
-+        }
-+        Failure& f = mFailed[a];
-+        const size_t last = std::size(kRetryMs) - 1;
-+        f.againMs = nowMs + kRetryMs[std::min((size_t)f.tries, last)];
-+        f.tries = std::min(f.tries + 1, (int)last);
-+        f.wanted = want != Want::Ahead;
-+    }
-+
++    void done(const Ask& a, Outcome how, int64_t nowMs) { mSelf.call<void>(nano_ffi_font_queue_done, a, how, nowMs); }
 +    // When a failed read may be tried again: a menu at rest draws a picture then, whose texts ask for what they
 +    // still lack. What no text has asked for since is not tried again, and wakes nothing. INT64_MAX: nothing.
-+    int64_t nextTry(int64_t nowMs) const {
-+        int64_t t = INT64_MAX;
-+        for (const auto& [a, f] : mFailed)
-+            if (f.wanted && f.againMs > nowMs) t = std::min(t, f.againMs);
-+        return t;
-+    }
-+
++    int64_t nextTry(int64_t nowMs) const { return mSelf.call<int64_t>(nano_ffi_font_queue_next_try, nowMs); }
 +    // Too much memory is held: nothing more is read ahead.
-+    void refuseAhead(bool refuse) { mNoneAhead = refuse; }
-+    bool idle() const { return mWaiting.empty(); }
-+    size_t waiting() const { return mWaiting.size(); }
++    void refuseAhead(bool refuse) { mSelf.call<void>(nano_ffi_font_queue_refuse_ahead, refuse); }
++    size_t waiting() const { return mSelf.call<size_t>(nano_ffi_font_queue_waiting); }
++    bool idle() const { return waiting() == 0; }
 +
 + private:
-+    struct Item {
-+        Want want;
-+        uint64_t order;
++    // The numbers above, for the Rust.
++    struct Rules {
++        size_t maxRanges = kMaxRanges;
++        uint32_t gap = kGap, readAtMost = kReadAtMost;
++        std::vector<int64_t> retryMs{std::begin(kRetryMs), std::end(kRetryMs)};
 +    };
-+    struct Failure {
-+        int tries = 0;
-+        int64_t againMs = 0;
-+        bool wanted = false;   // by a text on the screen, or the menu's language, since it failed
-+    };
-+    static uint64_t end(const Ask& a) { return (uint64_t)a.a + a.b; }
++    template <class W>
++    friend void wire(W& w, Rules& r) { w(r.maxRanges, r.gap, r.readAtMost, r.retryMs); }
 +
-+    // The one asked for last goes: what was asked for first is likely to be nearer to the selection.
-+    bool dropOneAhead() {
-+        auto last = mWaiting.end();
-+        for (auto it = mWaiting.begin(); it != mWaiting.end(); ++it)
-+            if (it->second.want == Want::Ahead && it->first.kind == Ask::Kind::Bytes &&
-+                (last == mWaiting.end() || it->second.order > last->second.order))
-+                last = it;
-+        if (last == mWaiting.end()) return false;
-+        mWaiting.erase(last);
-+        mRanges--;
-+        return true;
-+    }
-+
-+    std::map<Ask, Item> mWaiting;
-+    std::map<Ask, Want> mRunning;
-+    std::map<Ask, Failure> mFailed;
-+    std::set<Ask> mGone;   // files and parts, so a handful
-+    uint64_t mNext = 0;
-+    size_t mRanges = 0;   // of mWaiting, those of Kind::Bytes
-+    bool mNoneAhead = false;
++    nanoffi::Object mSelf;
 +};
 +
 +// How long a text keeps its place empty while letters of it are being read. The key: the letter, as the menu's
@@ -19018,24 +18778,12 @@ index 00000000000..5afe604c761
 +        int64_t usedMs;
 +    };
 +
++    template <class W>
++    friend void wire(W& w, Holding& h) { w(h.what, h.bytes, h.usedMs); }
++
 +    // The numbers of what is to go, in that order.
 +    static std::vector<size_t> toLetGo(const std::vector<Holding>& held, int64_t nowMs, size_t limit = kLimit) {
-+        size_t total = 0;
-+        std::vector<size_t> order;
-+        for (size_t i = 0; i < held.size(); i++) {
-+            total += held[i].bytes;
-+            if (held[i].bytes > 0 && nowMs - held[i].usedMs >= kInUseMs) order.push_back(i);
-+        }
-+        std::stable_sort(order.begin(), order.end(), [&held](size_t a, size_t b) {
-+            return std::tie(held[a].what, held[a].usedMs) < std::tie(held[b].what, held[b].usedMs);
-+        });
-+        std::vector<size_t> go;
-+        for (const size_t i : order) {
-+            if (total <= limit) break;
-+            total -= held[i].bytes;
-+            go.push_back(i);
-+        }
-+        return go;
++        return nanoffi::call<std::vector<size_t>>(nano_ffi_font_to_let_go, held, nowMs, limit, kInUseMs);
 +    }
 +};
 +
@@ -19902,10 +19650,10 @@ index 00000000000..5c0bf1f5206
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFontStore.h b/frameworks/base/cmds/gammaos-nano/NanoFontStore.h
 new file mode 100644
-index 00000000000..ab24591af01
+index 00000000000..1cfe47e7f81
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFontStore.h
-@@ -0,0 +1,296 @@
+@@ -0,0 +1,271 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -19929,6 +19677,9 @@ index 00000000000..ab24591af01
 +// Held by the thread that draws, without a lock. What the background reader brings comes as a FontBlock, which
 +// nobody changes once it is made.
 +//
++// What a part of the pack looks like is Rust: rust/crates/nano-core/src/font_part.rs. The store stays here: FreeType reads
++// the bytes through it, several times for each letter it draws.
++//
 +// Pure: no FreeType and no files (host-tested).
 +#pragma once
 +
@@ -19939,9 +19690,11 @@ index 00000000000..ab24591af01
 +#include <iterator>
 +#include <map>
 +#include <memory>
++#include <optional>
 +#include <utility>
 +#include <vector>
 +
++#include "NanoFfiCall.h"
 +#include "NanoFontIndex.h"
 +
 +namespace android {
@@ -19959,38 +19712,22 @@ index 00000000000..ab24591af01
 +
 +    // A part's bytes. nullptr when they are not one (their sum has been checked before).
 +    static std::shared_ptr<const FontBlock> fromPart(std::vector<uint8_t> bytes) {
-+        std::shared_ptr<FontBlock> b(new FontBlock);
-+        b->mMem = std::move(bytes);
-+        const size_t size = b->mMem.size();
-+        if (size < 4) return nullptr;
-+        uint32_t n = 0;
-+        memcpy(&n, b->mMem.data(), 4);
-+        if (n > (size - 4) / sizeof(Entry) || size - 4 < ((size_t)n + 1) * sizeof(Entry)) return nullptr;
-+        b->mCount = n;
-+        const size_t room = size - b->head();
-+        const Entry* e = b->entries();
-+        if (e[0].pos != 0 || e[n].pos != room) return nullptr;
-+        for (uint32_t i = 0; i < n; i++) {
-+            if (e[i + 1].pos <= e[i].pos || e[i + 1].pos > room) return nullptr;
-+            const uint32_t len = e[i + 1].pos - e[i].pos;
-+            if (len > ~e[i].off || (i + 1 < n && e[i + 1].off < e[i].off + len)) return nullptr;
-+        }
-+        return b;
++        const auto count = nanoffi::call<std::optional<uint32_t>>(nano_ffi_font_part_ranges, bytes);
++        if (!count) return nullptr;
++        return std::shared_ptr<const FontBlock>(new FontBlock(std::move(bytes), *count));
 +    }
 +
 +    // Room for these ranges, in rising order and none over another; fill(at, bytes for it) is asked for each
 +    // and says whether it could. nullptr when one could not, or the ranges are not in order.
 +    template <class Fill>
 +    static std::shared_ptr<const FontBlock> read(const std::vector<Range>& ranges, Fill fill) {
-+        std::vector<uint8_t> mem = shape(ranges);
-+        std::shared_ptr<FontBlock> b(new FontBlock);
-+        b->mMem = std::move(mem);
-+        b->mCount = (uint32_t)ranges.size();
-+        const Entry* e = b->entries();
-+        for (size_t i = 0; i < ranges.size(); i++) {
-+            if (ranges[i].len == 0 || (i > 0 && ranges[i].off < ranges[i - 1].end())) return nullptr;
-+            if (!fill(ranges[i], b->mMem.data() + b->head() + e[i].pos)) return nullptr;
-+        }
++        const auto made = nanoffi::call<std::optional<std::pair<std::vector<uint8_t>, uint64_t>>>(nano_ffi_font_part_head, ranges);
++        if (!made) return nullptr;
++        std::vector<uint8_t> mem((size_t)made->second);
++        std::copy(made->first.begin(), made->first.end(), mem.begin());
++        std::shared_ptr<FontBlock> b(new FontBlock(std::move(mem), (uint32_t)ranges.size()));
++        for (uint32_t i = 0; i < b->mCount; i++)
++            if (!fill(ranges[i], b->mMem.data() + b->head() + b->entries()[i].pos)) return nullptr;
 +        return b;
 +    }
 +
@@ -20014,26 +19751,12 @@ index 00000000000..ab24591af01
 +    }
 +
 + private:
-+    FontBlock() = default;
++    FontBlock(std::vector<uint8_t> mem, uint32_t count) : mMem(std::move(mem)), mCount(count) {}
 +    size_t head() const { return 4 + ((size_t)mCount + 1) * sizeof(Entry); }
 +    const Entry* entries() const { return reinterpret_cast<const Entry*>(mMem.data() + 4); }
-+    static std::vector<uint8_t> shape(const std::vector<Range>& ranges) {
-+        size_t bytes = 0;
-+        for (const Range& r : ranges) bytes += r.len;
-+        const uint32_t n = (uint32_t)ranges.size();
-+        std::vector<uint8_t> mem(4 + ((size_t)n + 1) * sizeof(Entry) + bytes);
-+        memcpy(mem.data(), &n, 4);
-+        uint32_t pos = 0;
-+        for (uint32_t i = 0; i <= n; i++) {
-+            const Entry e{i < n ? ranges[i].off : ~0u, pos};
-+            memcpy(mem.data() + 4 + (size_t)i * sizeof(Entry), &e, sizeof(e));
-+            if (i < n) pos += ranges[i].len;
-+        }
-+        return mem;
-+    }
 +
 +    std::vector<uint8_t> mMem;
-+    uint32_t mCount = 0;
++    uint32_t mCount;
 +};
 +
 +// What Nano has of one font file.
@@ -20204,10 +19927,10 @@ index 00000000000..ab24591af01
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFontStream.cpp b/frameworks/base/cmds/gammaos-nano/NanoFontStream.cpp
 new file mode 100644
-index 00000000000..69aefe660ce
+index 00000000000..1ab6857822d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFontStream.cpp
-@@ -0,0 +1,474 @@
+@@ -0,0 +1,333 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -20231,9 +19954,11 @@ index 00000000000..69aefe660ce
 +#include <string.h>
 +
 +#include <algorithm>
++#include <optional>
 +#include <utility>
 +
 +#include "NanoCjkFace.h"
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +namespace nanofont {
@@ -20244,174 +19969,31 @@ index 00000000000..69aefe660ce
 +constexpr uint32_t kOpenGap = 32 * 1024;         // places to be read for opening that lie this near are read as one
 +constexpr int64_t kLargest = 64 * 1024 * 1024;   // no font file is larger; a damaged size must not ask for the memory
 +
-+uint32_t be(const uint8_t* p, int n) {
-+    uint32_t v = 0;
-+    while (n-- > 0) v = v << 8 | *p++;
-+    return v;
-+}
-+uint32_t tag(const char* t) { return be(reinterpret_cast<const uint8_t*>(t), 4); }
-+
-+// Reads numbers and lists out of a font file; after one failed read all are 0 and ok is false.
-+struct FontBytes {
-+    FontReader& reader;
-+    const std::string& path;
-+    int64_t size;
-+    bool ok = true;
-+
-+    FontBytes(FontReader& r, const std::string& p) : reader(r), path(p), size(r.size(p)) {
-+        if (size < 12 || size > kLargest) ok = false;
-+    }
-+    std::vector<uint8_t> get(uint64_t off, uint32_t n) {
-+        std::vector<uint8_t> b(n, 0);
-+        if (ok && (off + n > (uint64_t)size || !reader.read(path, (uint32_t)off, b.data(), n))) ok = false;
-+        return b;
-+    }
-+    uint32_t num(uint64_t off, int n) { return be(get(off, (uint32_t)n).data(), n); }
-+};
-+
-+struct Table {
-+    uint32_t tag, off, len;
-+};
-+
-+// The places of the faces' table directories; empty: not a TrueType or OpenType file.
-+std::vector<uint32_t> directories(FontBytes* f) {
-+    std::vector<uint32_t> out;
-+    const std::vector<uint8_t> head = f->get(0, 12);
-+    if (!f->ok) return out;
-+    const uint32_t kind = be(head.data(), 4);
-+    if (kind == tag("ttcf")) {
-+        const uint32_t n = be(&head[8], 4);
-+        if (n == 0 || n > 64) return out;
-+        const std::vector<uint8_t> list = f->get(12, n * 4);
-+        for (uint32_t i = 0; f->ok && i < n; i++) out.push_back(be(&list[i * 4], 4));
-+    } else if (kind == 0x00010000 || kind == tag("OTTO") || kind == tag("true")) {
-+        out.push_back(0);
-+    }
-+    return out;
-+}
-+
-+// The end of the directory goes to *end.
-+std::vector<Table> tablesAt(FontBytes* f, uint32_t dir, uint32_t* end) {
-+    std::vector<Table> out;
-+    const uint32_t n = f->num((uint64_t)dir + 4, 2);
-+    const std::vector<uint8_t> list = f->get((uint64_t)dir + 12, n * 16);
-+    for (uint32_t i = 0; f->ok && i < n; i++) {
-+        const uint8_t* p = &list[i * 16];
-+        const Table t{be(p, 4), be(p + 8, 4), be(p + 12, 4)};
-+        if ((uint64_t)t.off + t.len <= (uint64_t)f->size) out.push_back(t);
-+    }
-+    if (end) *end = dir + 12 + n * 16;
-+    return out;
-+}
-+
-+const Table* tableOf(const std::vector<Table>& tables, const char* name) {
-+    for (const Table& t : tables)
-+        if (t.tag == tag(name)) return &t;
-+    return nullptr;
-+}
-+
-+// A list in a CFF table: the length of its count, offset size and offsets goes to *head, the place after its
-+// data to *end.
-+void cffList(FontBytes* f, uint64_t at, int countBytes, uint32_t* head, uint64_t* end) {
-+    const uint32_t count = f->num(at, countBytes);
-+    *head = (uint32_t)countBytes;
-+    *end = at + (uint32_t)countBytes;
-+    if (count == 0 || !f->ok) return;
-+    const uint32_t each = f->num(at + (uint32_t)countBytes, 1);
-+    if (each < 1 || each > 4 || count > 0xFFFFFF) {
-+        f->ok = false;
-+        return;
-+    }
-+    const uint64_t offsets = at + (uint32_t)countBytes + 1;
-+    *head = (uint32_t)countBytes + 1 + (count + 1) * each;
-+    *end = at + *head - 1 + f->num(offsets + (uint64_t)count * each, (int)each);
-+}
-+
-+// Where the outlines' list begins, from the top dictionary: its operator 17. 0: not there.
-+uint32_t cffOutlines(const std::vector<uint8_t>& dict) {
-+    uint32_t last = 0;
-+    for (size_t i = 0; i < dict.size();) {
-+        const uint8_t b = dict[i];
-+        if (b == 17) return last;
-+        if (b <= 21) {
-+            i += b == 12 ? 2 : 1;
-+            last = 0;
-+        } else if (b == 28 && i + 2 < dict.size()) {
-+            last = be(&dict[i + 1], 2);
-+            i += 3;
-+        } else if (b == 29 && i + 4 < dict.size()) {
-+            last = be(&dict[i + 1], 4);
-+            i += 5;
-+        } else if (b == 30) {   // a real number, to the nibble that ends it
-+            for (i++; i < dict.size() && (dict[i] & 0x0F) != 0x0F && (dict[i] >> 4) != 0x0F;) i++;
-+            i++;
-+        } else if (b >= 247 && b <= 254 && i + 1 < dict.size()) {
-+            last = b < 251 ? (b - 247u) * 256 + dict[i + 1] + 108 : 0;
-+            i += 2;
-+        } else {
-+            last = b >= 139 ? b - 139u : 0;
-+            i++;
-+        }
-+    }
-+    return 0;
-+}
-+
-+Range cffOffsets(FontBytes* f, const Table& cff) {
-+    const std::vector<uint8_t> h = f->get(cff.off, 5);
-+    const bool two = h[0] == 2;
-+    std::vector<uint8_t> dict;
-+    uint64_t at = (uint64_t)cff.off + h[2];
-+    if (two) {
-+        dict = f->get(at, be(&h[3], 2));
-+    } else {
-+        uint32_t head = 0;
-+        uint64_t end = 0;
-+        cffList(f, at, 2, &head, &end);   // the font's name
-+        at = end;
-+        cffList(f, at, 2, &head, &end);   // one top dictionary
-+        if (!f->ok || end - at < head || end - at > kPage) return {};
-+        dict = f->get(at + head, (uint32_t)(end - at) - head);
-+    }
-+    const uint32_t outlines = f->ok ? cffOutlines(dict) : 0;
-+    if (outlines == 0 || outlines >= cff.len) return {};
-+    uint32_t head = 0;
-+    uint64_t end = 0;
-+    cffList(f, (uint64_t)cff.off + outlines, two ? 4 : 2, &head, &end);
-+    if (!f->ok) return {};
-+    return Range{cff.off + outlines, head};
++// The Rust reads the font file's own tables (rust/crates/nano-core/src/font_tables.rs) through this.
++nanoffi::Host bytesOf(FontReader& reader, const std::string& path) {
++    return nanoffi::Host([&reader, &path](uint32_t, nanoffi::In& in, nanoffi::Out& out) {
++        const auto [off, n] = in.take<std::pair<uint32_t, uint32_t>>();
++        std::optional<std::vector<uint8_t>> bytes(std::in_place, n);
++        if (!reader.read(path, off, bytes->data(), n)) bytes.reset();
++        out(bytes);
++    });
 +}
 +
 +}  // namespace
 +
++template <class W>
++void wire(W& w, FontLayout& l) { w(l.headLen, l.faces, l.ranges); }
++
 +bool layoutOf(FontReader& reader, const std::string& path, FontLayout* out) {
-+    FontBytes f(reader, path);
-+    const std::vector<uint32_t> dirs = directories(&f);
-+    if (!f.ok || dirs.empty()) return false;
-+    out->headLen = (uint32_t)(dirs.size() > 1 ? 12 + dirs.size() * 4 : 12);
-+    out->faces = (int)dirs.size();
-+    out->ranges = true;
-+    for (const uint32_t dir : dirs) {
-+        uint32_t end = 0;
-+        const std::vector<Table> tables = tablesAt(&f, dir, &end);
-+        out->headLen = std::max(out->headLen, end);
-+        out->ranges = out->ranges && !tableOf(tables, "glyf") &&
-+                      (tableOf(tables, "CFF ") || tableOf(tables, "CFF2") || tableOf(tables, "CBDT"));
-+    }
-+    return f.ok;
++    const int64_t size = reader.size(path);
++    const auto layout = nanoffi::call<std::optional<FontLayout>>(nano_ffi_font_layout, bytesOf(reader, path), size);
++    if (layout) *out = *layout;
++    return layout.has_value();
 +}
 +
 +std::vector<Range> keepRanges(FontReader& reader, const std::string& path, int face) {
-+    std::vector<Range> out;
-+    FontBytes f(reader, path);
-+    const std::vector<uint32_t> dirs = directories(&f);
-+    if (!f.ok || face < 0 || (size_t)face >= dirs.size()) return out;
-+    const std::vector<Table> tables = tablesAt(&f, dirs[(size_t)face], nullptr);
-+    for (const char* name : {"hmtx", "vmtx", "HVAR"})
-+        if (const Table* t = tableOf(tables, name)) out.push_back(Range{t->off, t->len});
-+    const Table* cff = tableOf(tables, "CFF ");
-+    if (!cff) cff = tableOf(tables, "CFF2");
-+    if (cff && f.ok) out.push_back(cffOffsets(&f, *cff));
-+    return f.ok ? joined(std::move(out), 0) : std::vector<Range>();
++    const int64_t size = reader.size(path);
++    return nanoffi::call<std::vector<Range>>(nano_ffi_font_keep_ranges, bytesOf(reader, path), size, face);
 +}
 +
 +std::vector<std::pair<uint32_t, int>> charsOf(FT_Face face) {
@@ -57789,3 +57371,506 @@ index 4af4ff27eea..b61dc0d0cd0 100644
      // Fire accelerating repeats while a direction remains held. Must run
      // every frame, not only when events arrive, because held axes stop
      // emitting events once settled.
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuIptv.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuIptv.cpp
+index 7cd46bc48d1..14ec9c9427c 100644
+--- a/frameworks/base/cmds/gammaos-nano/NanoMenuIptv.cpp
++++ b/frameworks/base/cmds/gammaos-nano/NanoMenuIptv.cpp
+@@ -17,7 +17,7 @@
+ // GammaOS Nano - IPTV live channel browser (a nano addition).
+ //
+ // Channels are parsed from the community-maintained Free-TV/IPTV playlist
+-// (https://github.com/Free-TV/IPTV). The raw m3u8 is downloaded once via device curl,
++// (https://github.com/Free-TV/IPTV). The raw m3u8 is downloaded once through the Http seam,
+ // cached under /data, and refreshed every 24h; a failed refresh keeps the existing cache
+ // so the list stays usable offline. The browser is a two-level tree: Group (the m3u
+ // group-title - a country or content group) -> alphabetical sub-bucket (only for large
+@@ -29,14 +29,14 @@
+ #include "NanoMenu.h"
+ #include "NanoMenuPS3.h"
+ #include "NanoI18n.h"      // trDyn() runtime translation of hardcoded UI strings
++#include "NanoListMove.h"  // the highlight stays on its row when a new list comes
++#include "NanoMediaFetch.h" // the list fetch through the Http seam (CU-MEDIA-APPS)
++#include "NanoStreamList.h" // reading, grouping and refreshing the list
+ 
+-#include <algorithm>
+-#include <cctype>
+-#include <map>
+-#include <fcntl.h>
++#include <functional>
++#include <mutex>
+ #include <stdio.h>
+-#include <string.h>
+-#include <sys/stat.h>
++#include <string>
+ #include <thread>
+ #include <time.h>
+ #include <unistd.h>
+@@ -49,290 +49,68 @@
+ namespace android {
+ 
+ static const char* kIptvDefaultUrl = "https://raw.githubusercontent.com/Free-TV/IPTV/master/playlist.m3u8";
+-static const char* kIptvCache     = "/data/system/nano_iptv_ftv.m3u8";
+-static const char* kIptvCacheTmp  = "/data/system/nano_iptv_ftv.m3u8.tmp";
+-static const char* kIptvUrlMarker = "/data/system/nano_iptv_ftv.url";   // URL the cache was fetched from
+-static const char* kIptvCacheOld  = "/data/system/nano_iptv.m3u";   // legacy iptv-org cache (removed on first run)
+ 
+-// The playlist URL: a user override from Settings > Video Settings if set + valid, else the
+-// default Free-TV list. (persist.gammaos.nano.iptv.url, OSK-entered.)
+-static std::string iptvResolveUrl() {
+-    char buf[PROPERTY_VALUE_MAX] = {0};
+-    property_get("persist.gammaos.nano.iptv.url", buf, "");
+-    std::string u = buf;
+-    size_t a = u.find_first_not_of(" \t\r\n");
+-    size_t b = u.find_last_not_of(" \t\r\n");
+-    u = (a == std::string::npos) ? std::string() : u.substr(a, b - a + 1);
+-    if (u.compare(0, 7, "http://") == 0 || u.compare(0, 8, "https://") == 0) return u;
+-    return kIptvDefaultUrl;
+-}
+-static std::string iptvReadMarker() {
+-    int fd = open(kIptvUrlMarker, O_RDONLY);
+-    if (fd < 0) return std::string();
+-    char buf[4096] = {0};
+-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+-    close(fd);
+-    std::string s = (n > 0) ? std::string(buf, n) : std::string();
+-    size_t e = s.find_last_not_of(" \t\r\n");
+-    return (e == std::string::npos) ? std::string() : s.substr(0, e + 1);
+-}
+-static void iptvWriteMarker(const std::string& url) {
+-    int fd = open(kIptvUrlMarker, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+-    if (fd < 0) return;
+-    (void)!write(fd, url.c_str(), url.size());
+-    close(fd);
+-    (void)chmod(kIptvUrlMarker, 0644);
+-}
+-static const long  kIptvMaxAgeSec = 24 * 60 * 60;   // refresh cadence
+-static const int   kIptvFetchTimeoutSec = 30;
+-static const size_t kIptvMaxChannels = 60000;       // sanity bound
+-static const int   kIptvFlatMax = 150;              // groups up to this size list channels directly
+-static const int   kIptvChunk = 110;               // larger groups split into alpha buckets of ~this size
+-
+-// True if the cache is absent or older than the 24h refresh window.
+-static bool iptvCacheStale() {
+-    struct stat st;
+-    if (stat(kIptvCache, &st) != 0) return true;
+-    return (time(nullptr) - st.st_mtime) >= kIptvMaxAgeSec;
+-}
+-static bool iptvCacheExists() {
+-    struct stat st;
+-    return stat(kIptvCache, &st) == 0 && st.st_size > 0;
+-}
+-
+-// curl the playlist into `dst`. True only if a non-empty, m3u-looking file was produced.
+-bool NanoMenu::iptvDownloadIndex(const std::string& dst) {
+-    std::string url = iptvResolveUrl();
+-    if (url.find('\'') != std::string::npos) return false;   // never let a quote break the shell command
+-    std::string cmd = "/system/bin/curl -s -L --max-time " + std::to_string(kIptvFetchTimeoutSec)
+-        + " -A 'gammaos-nano-iptv' -o '" + dst + "' '" + url + "' 2>/dev/null";
+-    FILE* f = popen(cmd.c_str(), "r");
+-    if (!f) return false;
+-    char drain[256];
+-    while (fread(drain, 1, sizeof(drain), f) > 0) { /* drain */ }
+-    pclose(f);
+-
+-    int fd = open(dst.c_str(), O_RDONLY);
+-    if (fd < 0) return false;
+-    struct stat st;
+-    bool ok = (fstat(fd, &st) == 0 && st.st_size > 64);
+-    if (ok) {
+-        char head[512] = {0};
+-        ssize_t n = read(fd, head, sizeof(head) - 1);
+-        ok = (n > 0 && (strstr(head, "#EXTM3U") || strstr(head, "#EXTINF")));
+-    }
+-    close(fd);
+-    return ok;
+-}
+-
+-static std::string iptvAttr(const std::string& line, const char* attr) {
+-    std::string key = std::string(attr) + "=\"";
+-    size_t p = line.find(key);
+-    if (p == std::string::npos) return std::string();
+-    size_t s = p + key.size();
+-    size_t e = line.find('"', s);
+-    return (e == std::string::npos) ? std::string() : line.substr(s, e - s);
+-}
+-
+-static bool ciLess(const std::string& a, const std::string& b) {
+-    size_t n = std::min(a.size(), b.size());
+-    for (size_t i = 0; i < n; i++) {
+-        char ca = (char)tolower((unsigned char)a[i]);
+-        char cb = (char)tolower((unsigned char)b[i]);
+-        if (ca != cb) return ca < cb;
+-    }
+-    return a.size() < b.size();
+-}
++// A group of up to 150 lists its channels directly, a larger one in buckets of 110.
++static const streamlist::Rules kIptvRules = {false, "Other", 60000, 150, 110, streamlist::videoPage};
+ 
+-// Leading display character of a name (uppercased; non-ASCII kept as-is for the label).
+-static std::string iptvLeadChar(const std::string& s) {
+-    if (s.empty()) return "#";
+-    unsigned char c = (unsigned char)s[0];
+-    if (c < 0x80) { char u = (char)toupper(c); return std::string(1, u); }
+-    // multi-byte (CJK/Cyrillic/...): keep the whole first UTF-8 code point
+-    int n = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
+-    if ((int)s.size() < n) n = (int)s.size();
+-    return s.substr(0, n);
+-}
+-
+-// Streams this device cannot play: YouTube / Twitch are web pages, not direct HLS.
+-static bool iptvUnplayable(const std::string& url) {
+-    return url.find("youtube.com") != std::string::npos
+-        || url.find("youtu.be")    != std::string::npos
+-        || url.find("twitch.tv")   != std::string::npos;
+-}
+-
+-// Parse the cached playlist into a flat channel list + a group/sub tree. The group-title is
+-// the top-level group (country or content group); a large group is split into alphabetical
+-// sub-buckets so its channel list stays navigable. Channel display name = text after the
+-// first comma following the last quoted attribute (names may contain commas).
+-bool NanoMenu::iptvParseM3u(const std::string& path,
+-                            std::vector<IptvChannel>& outCh,
+-                            std::vector<IptvCat>& outCat) {
+-    int fd = open(path.c_str(), O_RDONLY);
+-    if (fd < 0) return false;
+-    struct stat st;
+-    if (fstat(fd, &st) != 0 || st.st_size <= 0 || st.st_size > 64 * 1024 * 1024) { close(fd); return false; }
+-    std::string text;
+-    text.resize(st.st_size);
+-    ssize_t rd = read(fd, &text[0], st.st_size);
+-    close(fd);
+-    if (rd <= 0) return false;
+-    text.resize(rd);
+-
+-    outCh.clear();
+-    outCat.clear();
+-    std::map<std::string, std::vector<int>> groups;   // group-title -> channel indices
+-
+-    std::string pName, pGroup;
+-    bool havePending = false;
+-    size_t pos = 0, len = text.size();
+-    while (pos < len && outCh.size() < kIptvMaxChannels) {
+-        size_t eol = text.find('\n', pos);
+-        if (eol == std::string::npos) eol = len;
+-        std::string line = text.substr(pos, eol - pos);
+-        pos = eol + 1;
+-        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+-        size_t b = line.find_first_not_of(" \t");
+-        if (b == std::string::npos) continue;
+-        if (b > 0) line = line.substr(b);
+-        if (line.empty()) continue;
+-
+-        if (line[0] == '#') {
+-            if (line.compare(0, 8, "#EXTINF:") == 0) {
+-                std::string group = iptvAttr(line, "group-title");
+-                if (group.empty()) group = "Other";
+-                std::string name;
+-                size_t lastQuote = line.rfind('"');
+-                size_t comma = (lastQuote != std::string::npos) ? line.find(',', lastQuote) : line.find(',');
+-                if (comma != std::string::npos) name = line.substr(comma + 1);
+-                size_t ns = name.find_first_not_of(" \t");
+-                size_t ne = name.find_last_not_of(" \t");
+-                name = (ns == std::string::npos) ? std::string() : name.substr(ns, ne - ns + 1);
+-                pName = name; pGroup = group; havePending = true;
+-            }
+-            continue;
+-        }
+-        if (!havePending) continue;
+-        havePending = false;
+-        if (pName.empty()) continue;
+-        if (line.compare(0, 7, "http://") != 0 && line.compare(0, 8, "https://") != 0) continue;
+-        if (iptvUnplayable(line)) continue;   // skip YouTube/Twitch page links
+-
+-        int ci = (int)outCh.size();
+-        IptvChannel ch; ch.name = pName; ch.url = line; ch.group = pGroup;
+-        outCh.push_back(std::move(ch));
+-        groups[pGroup].push_back(ci);
+-    }
+-
+-    if (outCh.empty()) return false;
+-
+-    for (auto& gKv : groups) {
+-        IptvCat c; c.title = gKv.first; c.total = (int)gKv.second.size();
+-        std::vector<int>& chans = gKv.second;
+-        std::sort(chans.begin(), chans.end(),
+-                  [&](int a, int d) { return ciLess(outCh[a].name, outCh[d].name); });
+-        if ((int)chans.size() <= kIptvFlatMax) {
+-            IptvCountry sub; sub.name = ""; sub.channels = std::move(chans);
+-            c.countries.push_back(std::move(sub));
+-        } else {
+-            for (size_t i = 0; i < chans.size(); i += kIptvChunk) {
+-                size_t end = std::min(chans.size(), i + (size_t)kIptvChunk);
+-                IptvCountry sub;
+-                std::string fa = iptvLeadChar(outCh[chans[i]].name);
+-                std::string fb = iptvLeadChar(outCh[chans[end - 1]].name);
+-                sub.name = (fa == fb) ? fa : (fa + " - " + fb);
+-                sub.channels.assign(chans.begin() + i, chans.begin() + end);
+-                c.countries.push_back(std::move(sub));
+-            }
+-        }
+-        outCat.push_back(std::move(c));
+-    }
+-    std::sort(outCat.begin(), outCat.end(),
+-              [](const IptvCat& a, const IptvCat& b) { return ciLess(a.title, b.title); });
+-    return true;
+-}
+-
+-void NanoMenu::iptvPublish(std::vector<IptvChannel>& ch, std::vector<IptvCat>& cat) {
++// The list goes on the screen.
++void NanoMenu::iptvPublish(streamlist::List& list) {
+     {
+         std::lock_guard<std::mutex> lk(mIptvMutex);
+-        mIptvChannels = std::move(ch);
+-        mIptvCats = std::move(cat);
++        mIptvChannels = std::move(list.entries);
++        mIptvCats = std::move(list.groups);
+         mIptvStatus.clear();
+     }
+     mIptvReady.store(true);
+     mIptvDirty.store(true);
+-}
+-
+-void NanoMenu::iptvFetchThreadFunc() {
+-    unlink(kIptvCacheOld);   // drop the legacy iptv-org cache, if present (one-time)
+-    // Refresh when the cache is missing/old OR the user changed the playlist URL (override).
+-    bool urlChanged = (iptvResolveUrl() != iptvReadMarker());
+-    bool stale = urlChanged || iptvCacheStale();
+-    bool downloaded = false;
+-    if (stale) {
+-        if (iptvDownloadIndex(kIptvCacheTmp)) {
+-            if (rename(kIptvCacheTmp, kIptvCache) == 0) {
+-                (void)chown(kIptvCache, 0, 0);
+-                (void)chmod(kIptvCache, 0644);
+-                iptvWriteMarker(iptvResolveUrl());   // record which URL this cache came from
+-                downloaded = true;
+-                ILOGI("NanoMenu: IPTV playlist refreshed%s", urlChanged ? " (URL changed)" : "");
+-            } else {
+-                unlink(kIptvCacheTmp);
+-            }
+-        } else {
+-            unlink(kIptvCacheTmp);   // keep the existing cache on a failed refresh
+-            ILOGW("NanoMenu: IPTV refresh failed (keeping cached list)");
+-        }
++    mStreamLists.fetch_add(1);   // an open search looks again
++    requestFrame();
++}
++
++// Runs on its own thread, and a download can outlast the menu (the home leaves for a game): nothing of the
++// menu's is used once quit() says so.
++void NanoMenu::iptvFetchThreadFunc(const std::function<bool()>& quit) {
++    unlink("/data/system/nano_iptv.m3u");   // the iptv-org list of early versions
++    char typed[PROPERTY_VALUE_MAX] = {0};
++    property_get("persist.gammaos.nano.iptv.url", typed, "");
++    const streamlist::Files files = streamlist::filesAt("/data/system/nano_iptv_ftv", ".m3u8");
++    // Android: "curl -s -L --max-time 30 -A gammaos-nano-iptv -o DST URL"; Linux: libcurl.
++    const auto fetch = [&quit](const std::string& url, const std::string& dst, bool* answered) {
++        return mediafetch::fetchList(url, dst, mediafetch::kIptvUserAgent, 64, false, quit, answered);
++    };
++    const streamlist::Result r = streamlist::refresh(files, kIptvRules,
++            streamlist::addressToAsk(streamlist::kIptvAddress, typed, kIptvDefaultUrl), time(nullptr), &mIptvFrom,
++            fetch, [this](streamlist::List& list) { iptvPublish(list); }, quit);
++    if (quit()) return;
++    if (r.refreshed) {
++        ILOGI("NanoMenu: IPTV playlist refreshed%s", r.changed ? " (URL changed)" : "");
++    } else if (r.failed) {
++        ILOGW("NanoMenu: IPTV refresh failed (keeping the saved list)");
+     }
+-
+-    if (!mIptvReady.load() || downloaded) {
+-        if (iptvCacheExists()) {
+-            std::vector<IptvChannel> ch;
+-            std::vector<IptvCat> cat;
+-            if (iptvParseM3u(kIptvCache, ch, cat)) {
+-                ILOGI("NanoMenu: IPTV loaded %zu channels in %zu groups", ch.size(), cat.size());
+-                iptvPublish(ch, cat);
+-            } else if (!mIptvReady.load()) {
+-                std::lock_guard<std::mutex> lk(mIptvMutex);
+-                mIptvStatus = "Could not read the channel list.";
+-                mIptvDirty.store(true);
+-            }
+-        } else if (!mIptvReady.load()) {
+-            std::lock_guard<std::mutex> lk(mIptvMutex);
+-            mIptvStatus = "No network connection. Connect to the Internet and try again.";
+-            mIptvDirty.store(true);
+-        }
++    if (!r.shown) {
++        std::lock_guard<std::mutex> lk(mIptvMutex);
++        mIptvStatus = r.answered ? "Could not read the channel list."
++                                : "No network connection. Connect to the Internet and try again.";
++        mIptvDirty.store(true);
++    } else if (r.failed && r.changed) {
++        mIptvRefused.store(true);
++        mIptvDirty.store(true);
+     }
+     mIptvScanRunning.store(false);
++    requestFrame();
+ }
+ 
+ void NanoMenu::iptvFetchAsync() {
+     bool expected = false;
+     if (!mIptvScanRunning.compare_exchange_strong(expected, true)) return;
+-    std::thread(&NanoMenu::iptvFetchThreadFunc, this).detach();
+-}
+-
+-void NanoMenu::iptvEnsureLoaded() {
+-    iptvFetchAsync();   // (re)parses the cache + re-checks the 24h window
+-    if (!mIptvReady.load()) {
++    mIptvRefused.store(false);
++    if (!mIptvReady.load()) {   // before the worker runs: what it finds stays, and an old error goes
+         std::lock_guard<std::mutex> lk(mIptvMutex);
+-        if (mIptvStatus.empty()) mIptvStatus = "Loading channel list...";
++        mIptvStatus = "Loading channel list...";
+     }
+-}
+-
+-// Synchronous variant for global search: if the channel list is not loaded yet, parse it
+-// inline from the on-disk cache (no network) so this very search includes IPTV channels,
+-// then kick the background 24h refresh. The one-time parse (~a few hundred ms) runs in the
+-// caller's own process, so it is immune to the two-process publish race the async path has.
+-void NanoMenu::iptvEnsureLoadedSync() {
+-    if (!mIptvReady.load() && iptvCacheExists()) {
+-        std::vector<IptvChannel> ch;
+-        std::vector<IptvCat> cat;
+-        if (iptvParseM3u(kIptvCache, ch, cat)) iptvPublish(ch, cat);
+-    }
+-    iptvFetchAsync();   // background refresh (24h-gated); no-op if already running
++    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker()] {
++        iptvFetchThreadFunc(quit);
++    }).detach();
+ }
+ 
+ // Render thread: live toggle-hide for the Video column + rebuild the open groups screen.
+@@ -346,14 +124,48 @@ void NanoMenu::iptvDrain() {
+     Ps3Level& top = mPs3Stack.back();
+     if (top.screenKind != IPTV_GROUPS) return;   // keep the flag set until the screen is on top
+     mIptvDirty.store(false);
+-    int keep = top.sel;
++    // The highlight stays on its group: a new list has others before it.
++    const auto what = [](const Ps3Item& it) { return it.payloadStr + "\n" + it.label; };
++    const int was = top.sel;
++    const std::string keep = was >= 0 && was < (int)top.items.size() ? what(top.items[was]) : std::string();
+     buildIptvCategoriesScreen(top);
+-    if (keep >= 0 && keep < (int)top.items.size()) top.sel = keep;
++    top.sel = listmove::highlightedRow(top.items, what, keep, was);
++    if (mIptvRefused.exchange(false)) showXmbMessage(trDyn("IPTV"), trDyn("Could not read the channel list."));
++}
++
++static std::string iptvCount(int n) {
++    char v[64];
++    snprintf(v, sizeof(v), "%d %s", n, trDyn(n == 1 ? "Channel" : "Channels"));
++    return v;
++}
++
++// A group's rows: its buckets, or the channels of one of them. mIptvMutex is held.
++void NanoMenu::iptvRows(const streamlist::Group& g, int bucket, Ps3Level& out) {
++    const GLuint tex = iconTexForIcon(4), nm = nmapForIcon(4);
++    if (bucket < 0) {
++        for (size_t k = 0; k < g.buckets.size(); k++) {
++            const streamlist::Bucket& b = g.buckets[k];
++            Ps3Item it; it.label = b.name; it.kind = PS3_IPTV_COUNTRY; it.b = (int)k;
++            it.payloadStr = g.title + "\n" + b.name;
++            it.value = iptvCount((int)b.entries.size());
++            it.iconTex = tex; it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
++            out.items.push_back(std::move(it));
++        }
++        return;
++    }
++    for (int si : g.buckets[bucket].entries) {
++        const streamlist::Entry& s = mIptvChannels[si];
++        Ps3Item it; it.label = s.name; it.kind = PS3_IPTV_CHANNEL; it.a = si;
++        it.payloadStr = s.url; it.desc = g.title;   // the group: carried into the stream queue / playlist entry
++        it.value = "Live";
++        it.iconTex = tex; it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
++        out.items.push_back(std::move(it));
++    }
+ }
+ 
++// IPTV root screen: the groups. (screenKind IPTV_GROUPS so iptvDrain rebuilds it as the worker publishes.)
+ void NanoMenu::buildIptvCategoriesScreen(Ps3Level& out) {
+     out.items.clear(); out.sel = 0; out.title = "IPTV"; out.screenKind = IPTV_GROUPS;
+-    GLuint nm = nmapForIcon(4);
+     std::lock_guard<std::mutex> lk(mIptvMutex);
+     if (mIptvCats.empty()) {
+         Ps3Item it; it.label = mIptvStatus.empty() ? "Loading channel list..." : mIptvStatus;
+@@ -362,61 +174,38 @@ void NanoMenu::buildIptvCategoriesScreen(Ps3Level& out) {
+         out.items.push_back(it);
+         return;
+     }
+-    for (size_t c = 0; c < mIptvCats.size(); c++) {
+-        Ps3Item it; it.label = mIptvCats[c].title; it.kind = PS3_IPTV_GROUP; it.a = (int)c;
+-        int n = mIptvCats[c].total;
+-        char v[32]; snprintf(v, sizeof(v), "%d %s", n, trDyn(n == 1 ? "Channel" : "Channels")); it.value = v;
+-        it.iconTex = iconTexForIcon(4); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
+-        out.items.push_back(std::move(it));
+-    }
+-}
+-
+-void NanoMenu::buildIptvCountrySubmenu(int catIdx, Ps3Level& out) {
+-    out.items.clear(); out.sel = 0; out.screenKind = GS_NONE;
+-    GLuint nm = nmapForIcon(4);
+-    std::lock_guard<std::mutex> lk(mIptvMutex);
+-    if (catIdx < 0 || catIdx >= (int)mIptvCats.size()) { out.title = "IPTV"; return; }
+-    const IptvCat& c = mIptvCats[catIdx];
+-    out.title = c.title;
+-    for (size_t k = 0; k < c.countries.size(); k++) {
+-        Ps3Item it; it.label = c.countries[k].name.empty() ? "All" : c.countries[k].name;
+-        it.kind = PS3_IPTV_COUNTRY; it.a = catIdx; it.b = (int)k;
+-        int n = (int)c.countries[k].channels.size();
+-        char v[32]; snprintf(v, sizeof(v), "%d %s", n, trDyn(n == 1 ? "Channel" : "Channels")); it.value = v;
+-        it.iconTex = iconTexForIcon(4); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
++    const GLuint tex = iconTexForIcon(4), nm = nmapForIcon(4);
++    for (const streamlist::Group& g : mIptvCats) {
++        Ps3Item it; it.label = g.title; it.kind = PS3_IPTV_GROUP;
++        it.value = iptvCount(g.total);
++        it.iconTex = tex; it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
+         out.items.push_back(std::move(it));
+     }
+ }
+ 
+-void NanoMenu::buildIptvChannelSubmenu(int catIdx, int countryIdx, Ps3Level& out) {
+-    out.items.clear(); out.sel = 0; out.screenKind = GS_NONE;
+-    GLuint nm = nmapForIcon(4);
++// The menu a group's or a bucket's row opens. The row is looked up by its names: a new list may have come
++// since its menu was made, and its place there is another group's now.
++void NanoMenu::buildIptvSubmenu(const Ps3Item& row, Ps3Level& out) {
++    const bool part = row.kind == PS3_IPTV_COUNTRY;
++    const std::string title = part ? row.payloadStr.substr(0, row.payloadStr.find('\n')) : row.label;
++    out.items.clear(); out.sel = 0; out.screenKind = GS_NONE; out.title = title;
+     std::lock_guard<std::mutex> lk(mIptvMutex);
+-    if (catIdx < 0 || catIdx >= (int)mIptvCats.size()) { out.title = "IPTV"; return; }
+-    const IptvCat& c = mIptvCats[catIdx];
+-    if (countryIdx < 0 || countryIdx >= (int)c.countries.size()) { out.title = c.title; return; }
+-    const IptvCountry& cy = c.countries[countryIdx];
+-    out.title = cy.name.empty() ? c.title : (c.title + " - " + cy.name);
+-    for (int ci : cy.channels) {
+-        if (ci < 0 || ci >= (int)mIptvChannels.size()) continue;
+-        const IptvChannel& ch = mIptvChannels[ci];
+-        Ps3Item it; it.label = ch.name; it.kind = PS3_IPTV_CHANNEL; it.a = ci;
+-        it.payloadStr = ch.url;
+-        it.desc = c.title;        // carried into the stream queue / playlist entry
+-        it.value = "Live";
+-        it.iconTex = iconTexForIcon(4); it.nmapTex = nm; it.iconR = it.iconG = it.iconB = 1.0f;
+-        out.items.push_back(std::move(it));
+-    }
+-    if (out.items.empty()) {
++    const streamlist::Place at = streamlist::placeOf(mIptvCats, title, part ? row.label : std::string(), row.b);
++    if (at.group < 0) {   // gone from the new list
+         Ps3Item it; it.label = "No channels"; it.kind = PS3_GS_FIELD; it.a = -1;
+         it.iconR = it.iconG = it.iconB = 0.6f;
+         out.items.push_back(it);
++        return;
+     }
++    const streamlist::Group& g = mIptvCats[at.group];
++    if (!part && g.buckets.size() > 1) { iptvRows(g, -1, out); return; }
++    if (!g.buckets[at.bucket].name.empty()) out.title += " - " + g.buckets[at.bucket].name;
++    iptvRows(g, at.bucket, out);
+ }
+ 
+-// Disclaimer-passed entry: ensure the list is loading/loaded and slide in the groups screen.
++// Disclaimer-passed entry: have the list looked at and slide in the groups screen.
+ void NanoMenu::iptvOpen() {
+-    iptvEnsureLoaded();
++    iptvFetchAsync();
+     std::vector<Ps3Item> ps = ps3CurItems();
+     int pSel = ps3CurSel();
+     Ps3Level lvl; buildIptvCategoriesScreen(lvl); mPs3Stack.push_back(lvl);

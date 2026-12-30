@@ -631,7 +631,13 @@
   },
   "NanoFontIndex.cpp": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoFontIndex.h"
+   ]
+  },
+  "NanoFontQueue.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoFontReader.h": {
@@ -659,12 +665,14 @@
   },
   "NanoFontStore.h": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoFontIndex.h"
    ]
   },
   "NanoFontStream.cpp": {
    "includes": [
     "nano:NanoCjkFace.h",
+    "nano:NanoFfiCall.h",
     "nano:NanoFontStream.h"
    ]
   },

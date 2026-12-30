@@ -5568,3 +5568,17 @@ What the player and the lists read from strangers' files and servers, in Rust: .
   - **Small differences:** entries whose names are the same but for capitals keep the list's order, where it was left open. An HLS reader that came just as the stream ended could miss the last bytes; it has them now. Numbers that ran over their type are held at its end.
   - **Kept as it was, to look at one day:** a roll-up caption leaves the row above the kept ones uncleared.
   - **Licences:** `dvb_sub.rs` and the files in `dvb_sub/` are translated in part from VLC and stay under the LGPL 2.1 or later, inside `libnano_ffi` (`nano/NOTICE`).
+
+### Stage 5, text and fonts (2026-12-30)
+
+- **RUST-67, what a text looks like, and which fonts it needs.** In Rust, all in `rust/crates/nano-core/src`: right-to-left lines and Arabic shapes (`bidi.rs`, with the shape table that was `NanoOskArabic.h`), line breaks (`text_wrap.rs`), upper and lower case (`utf8_case.rs`), the translation files (`i18n.rs`), the locale's language and region (`locale_code.rs`), the fonts' index (`font_index.rs`) and the parts of their pack (`font_part.rs`), a font file's own tables (`font_tables.rs`), and the order in which fonts are read and let go of (`font_queue.rs`). The headers are as they were.
+  - **What is asked for each letter stays C++.** These modules run while the menu draws. A call costs 0.05 to 0.1 µs on a PC, and that was too much in these places:
+    - A translation is looked up in a map that `NanoI18n.cpp` fills once for each language. It keeps the pointers it gave valid, as before.
+    - Whether a line may break between two characters: `NanoTextWrap.cpp` gets the characters' classes from the Rust, a page of 256 at a time, and keeps them. The dialogs ask for each letter of a Thai text in every frame.
+    - `FontIndex::find` and `Part::has` look into the index's bytes, whose tables the Rust has checked.
+    - `FontStore`, from which FreeType reads several times for each letter. It was tried in Rust: opening Unifont and drawing 1,009 letters, 119,268 reads, took 120 ms where C++ took 20, and Loma 10 where it took 4.
+    - `FontHolds` (a text that waits asks for each letter in every frame) and `NanoThaiMarks.h` (every letter drawn).
+  - **Wrapping measures through the menu.** The Rust names up to 16 places in one question, and C++ stops at the first that does not fit. Every width that was measured is, and no other. The description under the selection, wrapped for each frame, is 71 widths in 6 questions, and 2 to 5 µs more on a PC.
+  - **What else stays C++:** FreeType and its read callback, `FontSet` (it holds the open faces and says when the menu draws again), the reader's thread, and the four lines of `descLineCap`, `scaleFor` and `widthAt`.
+  - **Differences.** The log names another reason for some damaged indexes. An index or a font file is refused in the same cases. `nano-fontpack`, on the PC and in Android's build, links the library, as `nano-bootpack` does.
+  - **How old and new were held together.** Every code point; the 35,568 texts of ten languages, and over a million random or damaged ones, with widths that are no sum of the letters'; 2.2 million formats and locales; damaged translation files; 105,000 damaged indexes, 145,000 damaged font files, 2,000 runs of the queue, 20,000 of the blocks in the store. No difference. Six fonts were opened and drawn through both, with the same pictures and the same places read.

@@ -17,7 +17,8 @@
 // What of the fonts is wanted and not here yet: the order it is read in, what is read together, when a failed
 // read is tried again, how long a text waits for its letters, and what is let go of when it is too much. All
 // decisions, no thread, no file and no clock: the background reader (NanoFontWorker.h) and the menu's drawing
-// give the time in (host-tested).
+// give the time in (host-tested). The code is Rust: rust/crates/nano-core/src/font_queue.rs. What is asked for each
+// letter of each frame stays here (FontHolds).
 #pragma once
 
 #include <stdint.h>
@@ -30,6 +31,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#include "NanoFfiCall.h"
 
 namespace android {
 namespace nanofont {
@@ -53,6 +56,8 @@ struct Ask {
     bool operator<(const Ask& o) const { return key() < o.key(); }
     bool operator==(const Ask& o) const { return key() == o.key(); }
 };
+template <class W>
+void wire(W& w, Ask& a) { w(a.kind, a.file, a.a, a.b); }
 
 // What it is for, the most urgent first.
 enum class Want : uint8_t {
@@ -77,135 +82,35 @@ class FontQueue {
     };
     enum class Outcome { Ok, Failed, Gone };
 
-    Answer ask(const Ask& a, Want want, int64_t nowMs) {
-        if (auto r = mRunning.find(a); r != mRunning.end()) {
-            r->second = std::min(r->second, want);   // should it fail, it is tried again for whoever wants it now
-            return Answer::Already;
-        }
-        if (mGone.count(a)) return Answer::Gone;
-        auto q = mWaiting.find(a);
-        if (q != mWaiting.end()) {
-            q->second.want = std::min(q->second.want, want);
-            return Answer::Already;
-        }
-        auto f = mFailed.find(a);
-        if (f != mFailed.end() && nowMs < f->second.againMs) {
-            f->second.wanted = f->second.wanted || want != Want::Ahead;
-            return Answer::Later;
-        }
-        if (want == Want::Ahead && mNoneAhead) return Answer::Full;
-        if (a.kind == Ask::Kind::Bytes && mRanges >= kMaxRanges && (want == Want::Ahead || !dropOneAhead()))
-            return Answer::Full;
-        if (a.kind == Ask::Kind::Bytes) mRanges++;
-        mWaiting[a] = Item{want, mNext++};
-        return Answer::Queued;
-    }
+    FontQueue() : mSelf(nano_ffi_font_queue_new, nano_ffi_font_queue_free, nullptr, Rules()) {}
 
+    Answer ask(const Ask& a, Want want, int64_t nowMs) {
+        return mSelf.call<Answer>(nano_ffi_font_queue_ask, a, want, nowMs);
+    }
     // What to read next: one font to open, one part, or ranges of one file that lie near each other, in rising
     // order. Empty: nothing is wanted. It is being read until done().
-    std::vector<Ask> take() {
-        auto best = mWaiting.end();
-        for (auto it = mWaiting.begin(); it != mWaiting.end(); ++it)
-            if (best == mWaiting.end() ||
-                std::tie(it->second.want, it->second.order) < std::tie(best->second.want, best->second.order))
-                best = it;
-        std::vector<Ask> out;
-        if (best == mWaiting.end()) return out;
-        auto first = best, last = best;
-        if (best->first.kind == Ask::Kind::Bytes) {
-            auto near = [&](const Ask& a) { return a.kind == Ask::Kind::Bytes && a.file == best->first.file; };
-            uint64_t from = best->first.a, to = end(best->first);
-            // Forwards first: a file is read that way.
-            for (auto it = std::next(last); it != mWaiting.end() && near(it->first); ++it) {
-                if (it->first.a > to + kGap || std::max(to, end(it->first)) - from > kReadAtMost) break;
-                to = std::max(to, end(it->first));
-                last = it;
-            }
-            while (first != mWaiting.begin()) {
-                auto it = std::prev(first);
-                if (!near(it->first) || end(it->first) + kGap < from || to - it->first.a > kReadAtMost) break;
-                from = it->first.a;
-                to = std::max(to, end(it->first));
-                first = it;
-            }
-            mRanges -= (size_t)std::distance(first, last) + 1;
-        }
-        const auto stop = std::next(last);
-        for (auto it = first; it != stop; it = mWaiting.erase(it)) {
-            out.push_back(it->first);
-            mRunning[it->first] = it->second.want;
-        }
-        return out;
-    }
-
+    std::vector<Ask> take() { return mSelf.call<std::vector<Ask>>(nano_ffi_font_queue_take); }
     // A read has ended.
-    void done(const Ask& a, Outcome how, int64_t nowMs) {
-        auto r = mRunning.find(a);
-        const Want want = r == mRunning.end() ? Want::Ahead : r->second;
-        if (r != mRunning.end()) mRunning.erase(r);
-        if (how != Outcome::Failed) {
-            mFailed.erase(a);
-            if (how == Outcome::Gone) mGone.insert(a);
-            return;
-        }
-        if (mFailed.size() >= kMaxRanges && !mFailed.count(a)) {
-            for (auto it = mFailed.begin(); it != mFailed.end();)
-                it = it->second.againMs <= nowMs ? mFailed.erase(it) : std::next(it);
-            if (mFailed.size() >= kMaxRanges) mFailed.erase(mFailed.begin());
-        }
-        Failure& f = mFailed[a];
-        const size_t last = std::size(kRetryMs) - 1;
-        f.againMs = nowMs + kRetryMs[std::min((size_t)f.tries, last)];
-        f.tries = std::min(f.tries + 1, (int)last);
-        f.wanted = want != Want::Ahead;
-    }
-
+    void done(const Ask& a, Outcome how, int64_t nowMs) { mSelf.call<void>(nano_ffi_font_queue_done, a, how, nowMs); }
     // When a failed read may be tried again: a menu at rest draws a picture then, whose texts ask for what they
     // still lack. What no text has asked for since is not tried again, and wakes nothing. INT64_MAX: nothing.
-    int64_t nextTry(int64_t nowMs) const {
-        int64_t t = INT64_MAX;
-        for (const auto& [a, f] : mFailed)
-            if (f.wanted && f.againMs > nowMs) t = std::min(t, f.againMs);
-        return t;
-    }
-
+    int64_t nextTry(int64_t nowMs) const { return mSelf.call<int64_t>(nano_ffi_font_queue_next_try, nowMs); }
     // Too much memory is held: nothing more is read ahead.
-    void refuseAhead(bool refuse) { mNoneAhead = refuse; }
-    bool idle() const { return mWaiting.empty(); }
-    size_t waiting() const { return mWaiting.size(); }
+    void refuseAhead(bool refuse) { mSelf.call<void>(nano_ffi_font_queue_refuse_ahead, refuse); }
+    size_t waiting() const { return mSelf.call<size_t>(nano_ffi_font_queue_waiting); }
+    bool idle() const { return waiting() == 0; }
 
  private:
-    struct Item {
-        Want want;
-        uint64_t order;
+    // The numbers above, for the Rust.
+    struct Rules {
+        size_t maxRanges = kMaxRanges;
+        uint32_t gap = kGap, readAtMost = kReadAtMost;
+        std::vector<int64_t> retryMs{std::begin(kRetryMs), std::end(kRetryMs)};
     };
-    struct Failure {
-        int tries = 0;
-        int64_t againMs = 0;
-        bool wanted = false;   // by a text on the screen, or the menu's language, since it failed
-    };
-    static uint64_t end(const Ask& a) { return (uint64_t)a.a + a.b; }
+    template <class W>
+    friend void wire(W& w, Rules& r) { w(r.maxRanges, r.gap, r.readAtMost, r.retryMs); }
 
-    // The one asked for last goes: what was asked for first is likely to be nearer to the selection.
-    bool dropOneAhead() {
-        auto last = mWaiting.end();
-        for (auto it = mWaiting.begin(); it != mWaiting.end(); ++it)
-            if (it->second.want == Want::Ahead && it->first.kind == Ask::Kind::Bytes &&
-                (last == mWaiting.end() || it->second.order > last->second.order))
-                last = it;
-        if (last == mWaiting.end()) return false;
-        mWaiting.erase(last);
-        mRanges--;
-        return true;
-    }
-
-    std::map<Ask, Item> mWaiting;
-    std::map<Ask, Want> mRunning;
-    std::map<Ask, Failure> mFailed;
-    std::set<Ask> mGone;   // files and parts, so a handful
-    uint64_t mNext = 0;
-    size_t mRanges = 0;   // of mWaiting, those of Kind::Bytes
-    bool mNoneAhead = false;
+    nanoffi::Object mSelf;
 };
 
 // How long a text keeps its place empty while letters of it are being read. The key: the letter, as the menu's
@@ -254,24 +159,12 @@ struct FontBudget {
         int64_t usedMs;
     };
 
+    template <class W>
+    friend void wire(W& w, Holding& h) { w(h.what, h.bytes, h.usedMs); }
+
     // The numbers of what is to go, in that order.
     static std::vector<size_t> toLetGo(const std::vector<Holding>& held, int64_t nowMs, size_t limit = kLimit) {
-        size_t total = 0;
-        std::vector<size_t> order;
-        for (size_t i = 0; i < held.size(); i++) {
-            total += held[i].bytes;
-            if (held[i].bytes > 0 && nowMs - held[i].usedMs >= kInUseMs) order.push_back(i);
-        }
-        std::stable_sort(order.begin(), order.end(), [&held](size_t a, size_t b) {
-            return std::tie(held[a].what, held[a].usedMs) < std::tie(held[b].what, held[b].usedMs);
-        });
-        std::vector<size_t> go;
-        for (const size_t i : order) {
-            if (total <= limit) break;
-            total -= held[i].bytes;
-            go.push_back(i);
-        }
-        return go;
+        return nanoffi::call<std::vector<size_t>>(nano_ffi_font_to_let_go, held, nowMs, limit, kInUseMs);
     }
 };
 

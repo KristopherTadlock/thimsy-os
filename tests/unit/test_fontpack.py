@@ -122,7 +122,8 @@ class Pack(util.TestCase):
             cls.why = "FreeType's headers aren't installed"
             return
         cls.build = util.run(["make", "-s", "-f", os.path.join(FONTPACK, "fontpack.mk"), "O=" + cls.work + "/o",
-                              "CXXFLAGS=-O1 -Wextra -Werror", "FREETYPE_CFLAGS=" + flags, "FREETYPE_LIBS=" + libs],
+                              "CXXFLAGS=-O1 -Wextra -Werror", "FREETYPE_CFLAGS=" + flags, "FREETYPE_LIBS=" + libs,
+                              "NANO_FFI=" + util.nano_rust()[0]],
                              timeout=900)
         cls.tool = cls.work + "/o/nano-fontpack"
         cls.fonts, cls.xmb = cls.work + "/fonts", cls.work + "/xmb"

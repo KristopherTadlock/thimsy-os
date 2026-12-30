@@ -21,9 +21,11 @@
 #include <string.h>
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 #include "NanoCjkFace.h"
+#include "NanoFfiCall.h"
 
 namespace android {
 namespace nanofont {
@@ -34,174 +36,31 @@ constexpr uint32_t kPage = 4096;                 // a font without an index is r
 constexpr uint32_t kOpenGap = 32 * 1024;         // places to be read for opening that lie this near are read as one
 constexpr int64_t kLargest = 64 * 1024 * 1024;   // no font file is larger; a damaged size must not ask for the memory
 
-uint32_t be(const uint8_t* p, int n) {
-    uint32_t v = 0;
-    while (n-- > 0) v = v << 8 | *p++;
-    return v;
-}
-uint32_t tag(const char* t) { return be(reinterpret_cast<const uint8_t*>(t), 4); }
-
-// Reads numbers and lists out of a font file; after one failed read all are 0 and ok is false.
-struct FontBytes {
-    FontReader& reader;
-    const std::string& path;
-    int64_t size;
-    bool ok = true;
-
-    FontBytes(FontReader& r, const std::string& p) : reader(r), path(p), size(r.size(p)) {
-        if (size < 12 || size > kLargest) ok = false;
-    }
-    std::vector<uint8_t> get(uint64_t off, uint32_t n) {
-        std::vector<uint8_t> b(n, 0);
-        if (ok && (off + n > (uint64_t)size || !reader.read(path, (uint32_t)off, b.data(), n))) ok = false;
-        return b;
-    }
-    uint32_t num(uint64_t off, int n) { return be(get(off, (uint32_t)n).data(), n); }
-};
-
-struct Table {
-    uint32_t tag, off, len;
-};
-
-// The places of the faces' table directories; empty: not a TrueType or OpenType file.
-std::vector<uint32_t> directories(FontBytes* f) {
-    std::vector<uint32_t> out;
-    const std::vector<uint8_t> head = f->get(0, 12);
-    if (!f->ok) return out;
-    const uint32_t kind = be(head.data(), 4);
-    if (kind == tag("ttcf")) {
-        const uint32_t n = be(&head[8], 4);
-        if (n == 0 || n > 64) return out;
-        const std::vector<uint8_t> list = f->get(12, n * 4);
-        for (uint32_t i = 0; f->ok && i < n; i++) out.push_back(be(&list[i * 4], 4));
-    } else if (kind == 0x00010000 || kind == tag("OTTO") || kind == tag("true")) {
-        out.push_back(0);
-    }
-    return out;
-}
-
-// The end of the directory goes to *end.
-std::vector<Table> tablesAt(FontBytes* f, uint32_t dir, uint32_t* end) {
-    std::vector<Table> out;
-    const uint32_t n = f->num((uint64_t)dir + 4, 2);
-    const std::vector<uint8_t> list = f->get((uint64_t)dir + 12, n * 16);
-    for (uint32_t i = 0; f->ok && i < n; i++) {
-        const uint8_t* p = &list[i * 16];
-        const Table t{be(p, 4), be(p + 8, 4), be(p + 12, 4)};
-        if ((uint64_t)t.off + t.len <= (uint64_t)f->size) out.push_back(t);
-    }
-    if (end) *end = dir + 12 + n * 16;
-    return out;
-}
-
-const Table* tableOf(const std::vector<Table>& tables, const char* name) {
-    for (const Table& t : tables)
-        if (t.tag == tag(name)) return &t;
-    return nullptr;
-}
-
-// A list in a CFF table: the length of its count, offset size and offsets goes to *head, the place after its
-// data to *end.
-void cffList(FontBytes* f, uint64_t at, int countBytes, uint32_t* head, uint64_t* end) {
-    const uint32_t count = f->num(at, countBytes);
-    *head = (uint32_t)countBytes;
-    *end = at + (uint32_t)countBytes;
-    if (count == 0 || !f->ok) return;
-    const uint32_t each = f->num(at + (uint32_t)countBytes, 1);
-    if (each < 1 || each > 4 || count > 0xFFFFFF) {
-        f->ok = false;
-        return;
-    }
-    const uint64_t offsets = at + (uint32_t)countBytes + 1;
-    *head = (uint32_t)countBytes + 1 + (count + 1) * each;
-    *end = at + *head - 1 + f->num(offsets + (uint64_t)count * each, (int)each);
-}
-
-// Where the outlines' list begins, from the top dictionary: its operator 17. 0: not there.
-uint32_t cffOutlines(const std::vector<uint8_t>& dict) {
-    uint32_t last = 0;
-    for (size_t i = 0; i < dict.size();) {
-        const uint8_t b = dict[i];
-        if (b == 17) return last;
-        if (b <= 21) {
-            i += b == 12 ? 2 : 1;
-            last = 0;
-        } else if (b == 28 && i + 2 < dict.size()) {
-            last = be(&dict[i + 1], 2);
-            i += 3;
-        } else if (b == 29 && i + 4 < dict.size()) {
-            last = be(&dict[i + 1], 4);
-            i += 5;
-        } else if (b == 30) {   // a real number, to the nibble that ends it
-            for (i++; i < dict.size() && (dict[i] & 0x0F) != 0x0F && (dict[i] >> 4) != 0x0F;) i++;
-            i++;
-        } else if (b >= 247 && b <= 254 && i + 1 < dict.size()) {
-            last = b < 251 ? (b - 247u) * 256 + dict[i + 1] + 108 : 0;
-            i += 2;
-        } else {
-            last = b >= 139 ? b - 139u : 0;
-            i++;
-        }
-    }
-    return 0;
-}
-
-Range cffOffsets(FontBytes* f, const Table& cff) {
-    const std::vector<uint8_t> h = f->get(cff.off, 5);
-    const bool two = h[0] == 2;
-    std::vector<uint8_t> dict;
-    uint64_t at = (uint64_t)cff.off + h[2];
-    if (two) {
-        dict = f->get(at, be(&h[3], 2));
-    } else {
-        uint32_t head = 0;
-        uint64_t end = 0;
-        cffList(f, at, 2, &head, &end);   // the font's name
-        at = end;
-        cffList(f, at, 2, &head, &end);   // one top dictionary
-        if (!f->ok || end - at < head || end - at > kPage) return {};
-        dict = f->get(at + head, (uint32_t)(end - at) - head);
-    }
-    const uint32_t outlines = f->ok ? cffOutlines(dict) : 0;
-    if (outlines == 0 || outlines >= cff.len) return {};
-    uint32_t head = 0;
-    uint64_t end = 0;
-    cffList(f, (uint64_t)cff.off + outlines, two ? 4 : 2, &head, &end);
-    if (!f->ok) return {};
-    return Range{cff.off + outlines, head};
+// The Rust reads the font file's own tables (rust/crates/nano-core/src/font_tables.rs) through this.
+nanoffi::Host bytesOf(FontReader& reader, const std::string& path) {
+    return nanoffi::Host([&reader, &path](uint32_t, nanoffi::In& in, nanoffi::Out& out) {
+        const auto [off, n] = in.take<std::pair<uint32_t, uint32_t>>();
+        std::optional<std::vector<uint8_t>> bytes(std::in_place, n);
+        if (!reader.read(path, off, bytes->data(), n)) bytes.reset();
+        out(bytes);
+    });
 }
 
 }  // namespace
 
+template <class W>
+void wire(W& w, FontLayout& l) { w(l.headLen, l.faces, l.ranges); }
+
 bool layoutOf(FontReader& reader, const std::string& path, FontLayout* out) {
-    FontBytes f(reader, path);
-    const std::vector<uint32_t> dirs = directories(&f);
-    if (!f.ok || dirs.empty()) return false;
-    out->headLen = (uint32_t)(dirs.size() > 1 ? 12 + dirs.size() * 4 : 12);
-    out->faces = (int)dirs.size();
-    out->ranges = true;
-    for (const uint32_t dir : dirs) {
-        uint32_t end = 0;
-        const std::vector<Table> tables = tablesAt(&f, dir, &end);
-        out->headLen = std::max(out->headLen, end);
-        out->ranges = out->ranges && !tableOf(tables, "glyf") &&
-                      (tableOf(tables, "CFF ") || tableOf(tables, "CFF2") || tableOf(tables, "CBDT"));
-    }
-    return f.ok;
+    const int64_t size = reader.size(path);
+    const auto layout = nanoffi::call<std::optional<FontLayout>>(nano_ffi_font_layout, bytesOf(reader, path), size);
+    if (layout) *out = *layout;
+    return layout.has_value();
 }
 
 std::vector<Range> keepRanges(FontReader& reader, const std::string& path, int face) {
-    std::vector<Range> out;
-    FontBytes f(reader, path);
-    const std::vector<uint32_t> dirs = directories(&f);
-    if (!f.ok || face < 0 || (size_t)face >= dirs.size()) return out;
-    const std::vector<Table> tables = tablesAt(&f, dirs[(size_t)face], nullptr);
-    for (const char* name : {"hmtx", "vmtx", "HVAR"})
-        if (const Table* t = tableOf(tables, name)) out.push_back(Range{t->off, t->len});
-    const Table* cff = tableOf(tables, "CFF ");
-    if (!cff) cff = tableOf(tables, "CFF2");
-    if (cff && f.ok) out.push_back(cffOffsets(&f, *cff));
-    return f.ok ? joined(std::move(out), 0) : std::vector<Range>();
+    const int64_t size = reader.size(path);
+    return nanoffi::call<std::vector<Range>>(nano_ffi_font_keep_ranges, bytesOf(reader, path), size, face);
 }
 
 std::vector<std::pair<uint32_t, int>> charsOf(FT_Face face) {

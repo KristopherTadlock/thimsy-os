@@ -383,6 +383,7 @@ cc_binary_host {
 // own fonts, so that the menu reads the letters it needs instead of whole files.
 cc_binary_host {
     name: "nano-fontpack",
+    defaults: ["libnano_ffi_defaults"],
     srcs: [
         "NanoFontIndex.cpp",
         "NanoFontStream.cpp",

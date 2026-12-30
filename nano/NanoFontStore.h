@@ -21,6 +21,9 @@
 // Held by the thread that draws, without a lock. What the background reader brings comes as a FontBlock, which
 // nobody changes once it is made.
 //
+// What a part of the pack looks like is Rust: rust/crates/nano-core/src/font_part.rs. The store stays here: FreeType reads
+// the bytes through it, several times for each letter it draws.
+//
 // Pure: no FreeType and no files (host-tested).
 #pragma once
 
@@ -31,9 +34,11 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
+#include "NanoFfiCall.h"
 #include "NanoFontIndex.h"
 
 namespace android {
@@ -51,38 +56,22 @@ class FontBlock {
 
     // A part's bytes. nullptr when they are not one (their sum has been checked before).
     static std::shared_ptr<const FontBlock> fromPart(std::vector<uint8_t> bytes) {
-        std::shared_ptr<FontBlock> b(new FontBlock);
-        b->mMem = std::move(bytes);
-        const size_t size = b->mMem.size();
-        if (size < 4) return nullptr;
-        uint32_t n = 0;
-        memcpy(&n, b->mMem.data(), 4);
-        if (n > (size - 4) / sizeof(Entry) || size - 4 < ((size_t)n + 1) * sizeof(Entry)) return nullptr;
-        b->mCount = n;
-        const size_t room = size - b->head();
-        const Entry* e = b->entries();
-        if (e[0].pos != 0 || e[n].pos != room) return nullptr;
-        for (uint32_t i = 0; i < n; i++) {
-            if (e[i + 1].pos <= e[i].pos || e[i + 1].pos > room) return nullptr;
-            const uint32_t len = e[i + 1].pos - e[i].pos;
-            if (len > ~e[i].off || (i + 1 < n && e[i + 1].off < e[i].off + len)) return nullptr;
-        }
-        return b;
+        const auto count = nanoffi::call<std::optional<uint32_t>>(nano_ffi_font_part_ranges, bytes);
+        if (!count) return nullptr;
+        return std::shared_ptr<const FontBlock>(new FontBlock(std::move(bytes), *count));
     }
 
     // Room for these ranges, in rising order and none over another; fill(at, bytes for it) is asked for each
     // and says whether it could. nullptr when one could not, or the ranges are not in order.
     template <class Fill>
     static std::shared_ptr<const FontBlock> read(const std::vector<Range>& ranges, Fill fill) {
-        std::vector<uint8_t> mem = shape(ranges);
-        std::shared_ptr<FontBlock> b(new FontBlock);
-        b->mMem = std::move(mem);
-        b->mCount = (uint32_t)ranges.size();
-        const Entry* e = b->entries();
-        for (size_t i = 0; i < ranges.size(); i++) {
-            if (ranges[i].len == 0 || (i > 0 && ranges[i].off < ranges[i - 1].end())) return nullptr;
-            if (!fill(ranges[i], b->mMem.data() + b->head() + e[i].pos)) return nullptr;
-        }
+        const auto made = nanoffi::call<std::optional<std::pair<std::vector<uint8_t>, uint64_t>>>(nano_ffi_font_part_head, ranges);
+        if (!made) return nullptr;
+        std::vector<uint8_t> mem((size_t)made->second);
+        std::copy(made->first.begin(), made->first.end(), mem.begin());
+        std::shared_ptr<FontBlock> b(new FontBlock(std::move(mem), (uint32_t)ranges.size()));
+        for (uint32_t i = 0; i < b->mCount; i++)
+            if (!fill(ranges[i], b->mMem.data() + b->head() + b->entries()[i].pos)) return nullptr;
         return b;
     }
 
@@ -106,26 +95,12 @@ class FontBlock {
     }
 
  private:
-    FontBlock() = default;
+    FontBlock(std::vector<uint8_t> mem, uint32_t count) : mMem(std::move(mem)), mCount(count) {}
     size_t head() const { return 4 + ((size_t)mCount + 1) * sizeof(Entry); }
     const Entry* entries() const { return reinterpret_cast<const Entry*>(mMem.data() + 4); }
-    static std::vector<uint8_t> shape(const std::vector<Range>& ranges) {
-        size_t bytes = 0;
-        for (const Range& r : ranges) bytes += r.len;
-        const uint32_t n = (uint32_t)ranges.size();
-        std::vector<uint8_t> mem(4 + ((size_t)n + 1) * sizeof(Entry) + bytes);
-        memcpy(mem.data(), &n, 4);
-        uint32_t pos = 0;
-        for (uint32_t i = 0; i <= n; i++) {
-            const Entry e{i < n ? ranges[i].off : ~0u, pos};
-            memcpy(mem.data() + 4 + (size_t)i * sizeof(Entry), &e, sizeof(e));
-            if (i < n) pos += ranges[i].len;
-        }
-        return mem;
-    }
 
     std::vector<uint8_t> mMem;
-    uint32_t mCount = 0;
+    uint32_t mCount;
 };
 
 // What Nano has of one font file.
