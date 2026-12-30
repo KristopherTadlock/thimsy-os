@@ -28,8 +28,9 @@
 //                 nanoseam::fileops (Android: mkdir -p, rm -rf, mv, chown -R system:system and
 //                 restorecon -R, as before; Linux: system calls, no owner change)
 //
-// No Android code and no platform call here, so the unit test (test/unit/esde_theme_download_test.cpp)
-// runs the real steps against fake Ops and a scratch folder. Everything blocks: call it from the
+// The steps are Rust (rust/crates/nano-core/src/esde_theme_download.rs), without Android code or a platform
+// call, so the unit test (test/unit/esde_theme_download_test.cpp) runs the real ones against fake Ops and a scratch
+// folder. Everything blocks: call it from the
 // downloader's worker thread, never per frame.
 #pragma once
 
@@ -41,11 +42,12 @@
 #include <unistd.h>
 
 #include <functional>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include "NanoJson.h"
-#include "NanoLaunch.h"   // nanolaunch::isValidRepoName
+#include "NanoFfiCall.h"
 
 namespace android {
 namespace nanoesdedl {
@@ -62,7 +64,8 @@ constexpr const char* kDefaultListUrl = "https://gitlab.com/es-de/themes/themes-
 // The helpers' output and one line per failed step, for a failing install (as esdeRunProc's log).
 constexpr const char* kDiagLog = "/data/local/tmp/esde_dl.log";
 // A download counts when the file is bigger than this, whatever the helper's exit status (an error
-// page is smaller; gammaos-net's status was not reliable under Nano's process context).
+// page is smaller; gammaos-net's status was not reliable under Nano's process context). The Rust has the
+// same number and those below (tests/unit/test_rust.py).
 constexpr int64_t kMinZipBytes = 1000;
 
 // The progress the menu's bar shows at each step (0..100), as before the seams.
@@ -76,6 +79,9 @@ struct ListTheme {
     std::string name, reponame, url, author;
     int variants = 0, colorSchemes = 0, aspectRatios = 0, fontSizes = 0;
 };
+template <class W> void wire(W& w, ListTheme& t) {
+    w(t.name, t.reponame, t.url, t.author, t.variants, t.colorSchemes, t.aspectRatios, t.fontSizes);
+}
 
 // The work the steps need. NanoMenuEsdeMenu.cpp fills every member from the seams; a test fakes them.
 struct Ops {
@@ -101,88 +107,38 @@ struct Ops {
 // branch as a zip): master, then main, since the default branch varies. A slash at the end of the
 // repository's address is no part of its name.
 inline std::vector<std::string> zipUrls(const std::string& git) {
-    std::string u = git;
-    while (!u.empty() && u.back() == '/') u.pop_back();
-    if (u.size() > 4 && u.compare(u.size() - 4, 4, ".git") == 0) u = u.substr(0, u.size() - 4);
-    const size_t slash = u.find_last_of('/');
-    const std::string repo = (slash == std::string::npos) ? u : u.substr(slash + 1);
-    std::vector<std::string> out;
-    if (u.find("gitlab.com") != std::string::npos) {
-        out.push_back(u + "/-/archive/master/" + repo + "-master.zip");
-        out.push_back(u + "/-/archive/main/" + repo + "-main.zip");
-    } else {  // GitHub and GitHub-compatible hosts
-        out.push_back(u + "/archive/refs/heads/master.zip");
-        out.push_back(u + "/archive/refs/heads/main.zip");
-    }
-    return out;
+    return nanoffi::call<std::vector<std::string>>(nano_ffi_esde_download_zip_urls, git);
 }
 
 // The folder inside `base` that holds a theme set (has capabilities.xml), `base` itself or one level
 // down (a repository zip wraps everything in <repo>-<branch>/). Folders starting with a dot are
 // skipped. "" when there is none.
 inline std::string findThemeDir(const std::string& base) {
-    if (access((base + "/capabilities.xml").c_str(), F_OK) == 0) return base;
-    DIR* d = opendir(base.c_str());
-    if (!d) return std::string();
-    std::string found;
-    for (dirent* e = readdir(d); e; e = readdir(d)) {
-        if (e->d_name[0] == '.') continue;
-        const std::string sub = base + "/" + e->d_name;
-        if (access((sub + "/capabilities.xml").c_str(), F_OK) == 0) {
-            found = sub;
-            break;
-        }
-    }
-    closedir(d);
-    return found;
+    return nanoffi::call<std::string>(nano_ffi_esde_download_find_theme, base);
 }
 
 // themes.json's sets. A set without a name, or whose reponame is not a plain folder name, is left
 // out: the reponame becomes a folder the installer removes and replaces. false when the text is not
 // a JSON object with a "themes" array (themes stays empty).
 inline bool parseList(const std::string& text, std::vector<ListTheme>* themes) {
-    themes->clear();
-    njson::Value root;
-    if (!njson::parse(text, &root) || !root.isObject()) return false;
-    const njson::Value* th = root.find("themes");
-    if (!th || !th->isArray()) return false;
-    for (const njson::Value& t : th->arr) {
-        if (!t.isObject()) continue;
-        auto str = [&](const char* k) {
-            const njson::Value* v = t.find(k);
-            return v ? v->asString() : std::string();
-        };
-        auto count = [&](const char* k) {
-            const njson::Value* v = t.find(k);
-            return (v && v->isArray()) ? static_cast<int>(v->arr.size()) : 0;
-        };
-        ListTheme e;
-        e.name = str("name");
-        e.reponame = str("reponame");
-        e.url = str("url");
-        e.author = str("author");
-        e.variants = count("variants");
-        e.colorSchemes = count("colorSchemes");
-        e.aspectRatios = count("aspectRatios");
-        e.fontSizes = count("fontSizes");
-        if (e.name.empty() || !nanolaunch::isValidRepoName(e.reponame)) continue;
-        themes->push_back(std::move(e));
-    }
-    return true;
+    auto listed = nanoffi::call<std::optional<std::vector<ListTheme>>>(nano_ffi_esde_download_read_list, text);
+    *themes = listed ? std::move(*listed) : std::vector<ListTheme>();
+    return listed.has_value();
 }
 
 // Whether a set named reponame is installed under any of the roots (its capabilities.xml is there).
 inline bool installedIn(const std::string& reponame, const std::vector<std::string>& roots) {
-    for (const std::string& r : roots) {
-        if (access((r + "/" + reponame + "/capabilities.xml").c_str(), F_OK) == 0) return true;
-    }
-    return false;
+    return nanoffi::call<bool>(nano_ffi_esde_download_installed, reponame, roots);
 }
 
 // The working folder an install uses under root, and the list's file. One folder for the home and the
 // overlay: they never run at once (but for a developer's switch), and what one left the next one removes.
-inline std::string stagingDir(const std::string& root) { return root + "/.dl_stage"; }
-inline std::string listFile(const std::string& root) { return root + "/.themes.json"; }
+inline std::string stagingDir(const std::string& root) {
+    return nanoffi::call<std::string>(nano_ffi_esde_download_staging, root);
+}
+inline std::string listFile(const std::string& root) {
+    return nanoffi::call<std::string>(nano_ffi_esde_download_list_file, root);
+}
 
 // The plain-file helpers NanoMenuEsdeMenu.cpp gives Ops (no platform difference).
 inline int64_t fileSizeOf(const std::string& path) {
@@ -203,6 +159,35 @@ inline bool readWhole(const std::string& path, std::string* text) {
 
 inline bool removeFileIfThere(const std::string& path) { return unlink(path.c_str()) == 0 || errno == ENOENT; }
 
+// The Ops as the Rust asks for them (its Ops has the same numbers). What they use outlives the call.
+inline nanoffi::Ask answers(const Ops& o) {
+    return [&o](uint32_t which, nanoffi::In& in, nanoffi::Out& out) {
+        const std::string path = which == 10 ? std::string() : in.take<std::string>();
+        switch (which) {
+            case 0: out(o.download(path, in.take<std::string>())); break;
+            case 1: out(o.extract(path, in.take<std::string>())); break;
+            case 2: out(o.makeDirs(path)); break;
+            case 3: out(o.removeTree(path)); break;
+            case 4: out(o.moveTo(path, in.take<std::string>())); break;
+            case 5: out(o.fixOwnership(path)); break;
+            case 6: out(o.removeFile(path)); break;
+            case 7: out(o.fileSize(path)); break;
+            case 8: {
+                std::string text;
+                o.readFile(path, &text);
+                out(text);
+                break;
+            }
+            case 9: out(o.findThemeDir(path)); break;
+            case 10: {
+                const int percent = in.take<int>();
+                if (o.progress) o.progress(percent);
+                break;
+            }
+        }
+    };
+}
+
 // --- the list ---------------------------------------------------------------------------------------
 
 struct ListFetch {
@@ -210,6 +195,7 @@ struct ListFetch {
     int transportCode = -1;  // the download's code, for the error line
     size_t bytes = 0;        // the list file's size as read
 };
+template <class W> void wire(W& w, ListFetch& f) { w(f.themes, f.transportCode, f.bytes); }
 
 // Fetches the list into root/.themes.json and parses it. The root is made first: on a fresh
 // install nothing had made it, and gammaos-net's FileOutputStream(dest.part) failed with ENOENT
@@ -218,17 +204,8 @@ struct ListFetch {
 // What an install left in the working folder when Nano ended under it (a game started) goes first: it
 // can be hundreds of MB, and only another install removed it.
 inline ListFetch fetchList(const std::string& url, const std::string& root, const Ops& o) {
-    ListFetch r;
-    o.removeTree(stagingDir(root));
-    o.makeDirs(root);
-    const std::string tmp = listFile(root);
-    o.removeFile(tmp);
-    r.transportCode = o.download(url, tmp);
-    std::string text;
-    o.readFile(tmp, &text);
-    r.bytes = text.size();
-    parseList(text, &r.themes);
-    return r;
+    const nanoffi::Host host(answers(o));
+    return nanoffi::call<ListFetch>(nano_ffi_esde_download_fetch, host, url, root);
 }
 
 // --- the install ------------------------------------------------------------------------------------
@@ -255,50 +232,8 @@ enum class Failure {
 // which has removed it, or part of it, already, as before the seams.
 inline Failure install(const std::string& reponame, const std::string& gitUrl, const std::string& root,
                        const Ops& o) {
-    if (!nanolaunch::isValidRepoName(reponame)) return Failure::BadName;
-    auto report = [&](int p) {
-        if (o.progress) o.progress(p);
-    };
-    const std::string staging = stagingDir(root);
-    const std::string zip = staging + "/theme.zip";
-    const std::string tree = staging + "/tree";
-    if (!o.removeTree(staging) || !o.makeDirs(tree)) {
-        o.removeTree(staging);
-        return Failure::Download;
-    }
-    report(kProgressStart);
-    bool got = false;
-    for (const std::string& url : zipUrls(gitUrl)) {
-        o.download(url, zip);
-        if (o.fileSize(zip) > kMinZipBytes) {
-            got = true;
-            break;
-        }
-    }
-    if (!got) {
-        o.removeTree(staging);
-        return Failure::Download;
-    }
-    report(kProgressDownloaded);
-    if (!o.extract(zip, tree)) {
-        o.removeTree(staging);
-        return Failure::Extract;
-    }
-    report(kProgressExtracted);
-    const std::string themeDir = o.findThemeDir(tree);
-    if (themeDir.empty()) {
-        o.removeTree(staging);
-        return Failure::NoTheme;
-    }
-    const std::string target = root + "/" + reponame;
-    if (!o.removeTree(target) || !o.moveTo(themeDir, target)) {
-        o.removeTree(staging);
-        return Failure::Move;
-    }
-    o.removeTree(staging);
-    o.fixOwnership(target);
-    report(kProgressDone);
-    return Failure::None;
+    const nanoffi::Host host(answers(o));
+    return nanoffi::call<Failure>(nano_ffi_esde_download_install, host, reponame, gitUrl, root);
 }
 
 }  // namespace nanoesdedl

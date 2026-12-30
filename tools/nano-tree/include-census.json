@@ -539,8 +539,19 @@
     "nano:NanoEmuSync.h"
    ]
   },
+  "NanoEsdeArt.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
+   ]
+  },
+  "NanoEsdeFiles.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
+   ]
+  },
   "NanoEsdePlatforms.h": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:NanoReturnPlace.h"
    ]
   },
@@ -584,8 +595,7 @@
   },
   "NanoEsdeThemeDownload.h": {
    "includes": [
-    "nano:NanoJson.h",
-    "nano:NanoLaunch.h"
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoExtPads.h": {

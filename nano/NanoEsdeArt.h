@@ -15,7 +15,8 @@
  */
 
 // The ES-DE theme engine's pictures (NanoThemeEngine.cpp): which stay in graphics memory, and at which
-// size one is made that is drawn at a changing size. The textures themselves are the engine's.
+// size one is made that is drawn at a changing size. The textures themselves are the engine's. The rules
+// are Rust: rust/crates/nano-core/src/esde_art.rs.
 #pragma once
 
 #include <stddef.h>
@@ -26,6 +27,8 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#include "NanoFfiCall.h"
 
 namespace android {
 namespace esdeart {
@@ -40,72 +43,30 @@ public:
 
     // A texture was made for key, or made again at another size; or all of an animation's.
     void made(const std::string& key, size_t bytes, bool animation = false) {
-        Entry& e = mEntries[key];
-        mBytes = mBytes - e.bytes + bytes;
-        e.bytes = bytes;
-        e.frame = mFrame;
-        e.animation = animation;
-        mGrown = true;
+        mUse.call<void>(nano_ffi_esde_art_use_made, key, bytes, animation);
     }
-    void drawn(const std::string& key) {
-        auto it = mEntries.find(key);
-        if (it != mEntries.end()) it->second.frame = mFrame;
-    }
-    void forget(const std::string& key) {
-        auto it = mEntries.find(key);
-        if (it == mEntries.end()) return;
-        mBytes -= it->second.bytes;
-        mEntries.erase(it);
-    }
-    void clear() {
-        mEntries.clear();
-        mBytes = 0;
-        mGrown = false;
-    }
+    void drawn(const std::string& key) { mUse.call<void>(nano_ffi_esde_art_use_drawn, key); }
+    void forget(const std::string& key) { mUse.call<void>(nano_ffi_esde_art_use_forget, key); }
+    void clear() { mUse.call<void>(nano_ffi_esde_art_use_clear); }
     // A new frame begins.
-    void frame() { mFrame++; }
+    void frame() { mUse.call<void>(nano_ffi_esde_art_use_frame); }
 
     // The keys whose textures are to go, already forgotten here. Only after a texture was made: what one
     // screen drew over the limit is still there after a menu was open over it. Down to three quarters of
     // the limit, so that not every new picture sends one away; animations only down to the limit, and the
     // one drawn last before those on screen stays, or a step back and forth would decode it each time.
     std::vector<std::string> over() {
-        std::vector<std::string> out;
-        if (!mGrown) return out;
-        mGrown = false;
-        if (mBytes <= kMaxBytes) return out;
-        std::vector<std::pair<uint64_t, std::string>> old, oldAnimations;
-        for (const auto& e : mEntries)
-            if (e.second.frame + 1 < mFrame)
-                (e.second.animation ? oldAnimations : old).push_back({e.second.frame, e.first});
-        std::sort(old.begin(), old.end());
-        std::sort(oldAnimations.begin(), oldAnimations.end());
-        if (!oldAnimations.empty()) oldAnimations.pop_back();
-        auto drop = [&](std::vector<std::pair<uint64_t, std::string>>& from, size_t downTo) {
-            for (auto& o : from) {
-                if (mBytes <= downTo) break;
-                forget(o.second);
-                out.push_back(std::move(o.second));
-            }
-        };
-        drop(old, kMaxBytes / 4 * 3);
-        drop(oldAnimations, kMaxBytes);
-        return out;
+        return mUse.call<std::vector<std::string>>(nano_ffi_esde_art_use_over);
     }
 
-    size_t bytes() const { return mBytes; }
-    size_t size() const { return mEntries.size(); }
+    size_t bytes() const { return sizes().first; }
+    size_t size() const { return sizes().second; }
 
 private:
-    struct Entry {
-        size_t bytes = 0;
-        uint64_t frame = 0;   // the last frame that drew it
-        bool animation = false;
-    };
-    std::unordered_map<std::string, Entry> mEntries;
-    size_t mBytes = 0;
-    uint64_t mFrame = 1;
-    bool mGrown = false;
+    std::pair<size_t, size_t> sizes() const {
+        return mUse.call<std::pair<size_t, size_t>>(nano_ffi_esde_art_use_size);
+    }
+    nanoffi::Object mUse{nano_ffi_esde_art_use, nano_ffi_esde_art_use_free, nullptr};
 };
 
 // The scale to make a picture at that is drawn at `now`, on its way between two scales it rests at: one
@@ -113,23 +74,18 @@ private:
 // the way it is the larger one drawn smaller, but never at less than half its size, where a texture
 // without mipmaps shimmers.
 inline float restingScale(float now, float a, float b) {
-    const float lo = std::min(a, b), hi = std::max(a, b);
-    return now <= lo + 0.001f || now * 2.0f < hi ? lo : hi;
+    return nanoffi::call<float>(nano_ffi_esde_art_resting_scale, now, a, b);
 }
 
 // The size of a w x h picture fitted into a box, its shape kept.
 inline std::pair<int, int> fit(int w, int h, int boxW, int boxH) {
-    if (w < 1 || h < 1) return {0, 0};
-    const float s = std::min((float)boxW / (float)w, (float)boxH / (float)h);
-    return {std::max(1, (int)((float)w * s + 0.5f)), std::max(1, (int)((float)h * s + 0.5f))};
+    return nanoffi::call<std::pair<int, int>>(nano_ffi_esde_art_fit, w, h, boxW, boxH);
 }
 
 // Whether a picture w wide stands in better than one bestW wide (0: none yet) for one that is still being
 // made at wantW: the smallest that is large enough, else the largest.
 inline bool standsInBetter(int w, int bestW, int wantW) {
-    if (bestW <= 0) return true;
-    if (w >= wantW) return bestW < wantW || w < bestW;
-    return bestW < wantW && w > bestW;
+    return nanoffi::call<bool>(nano_ffi_esde_art_stands_in_better, w, bestW, wantW);
 }
 
 }  // namespace esdeart

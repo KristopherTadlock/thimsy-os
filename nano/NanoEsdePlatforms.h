@@ -17,7 +17,8 @@
 // CU-ESDE-PLATFORMS (owner, 2026-12-28): the two platforms the ES-DE home shows beside the library's systems,
 // Applications and Recently Played. The platforms list holds places in the library (NanoMenu::mXmbSystems);
 // these two have reserved ids far above any place, so whatever asks "is this a system of the library?" says no.
-// No Android calls: host-tested (test/unit/NanoEsdePlatforms_test.cpp).
+// No Android calls: host-tested (test/unit/NanoEsdePlatforms_test.cpp). The list's rules are Rust
+// (rust/crates/nano-core/src/esde_platforms.rs). RecentGames is C++: it reads the menu's own lists where they are.
 #pragma once
 
 #include <algorithm>
@@ -26,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include "NanoFfiCall.h"
 #include "NanoReturnPlace.h"
 
 namespace nanoesdeplatforms {
@@ -36,20 +38,13 @@ constexpr bool isExtra(int id) { return id == kApps || id == kRecent; }
 
 // The two after the library's systems. Never alone: without a system the view says so (No systems, Scanning).
 inline void append(std::vector<int>* list, bool apps, bool recent) {
-    if (list->empty()) return;
-    if (apps) list->push_back(kApps);
-    if (recent) list->push_back(kRecent);
+    *list = android::nanoffi::call<std::vector<int>>(nano_ffi_esde_platforms_append, *list, apps, recent);
 }
 
 // The platform DIR (+1, -1) away from place SEL, around the ends. WITH_APPS false: from one game list to the
 // next, where Applications has no list to show. SEL when there is no other.
 inline int step(const std::vector<int>& list, int sel, int dir, bool withApps) {
-    const int n = (int)list.size();
-    for (int k = 1; k < n; k++) {
-        const int at = (((sel + dir * k) % n) + n) % n;
-        if (withApps || list[at] != kApps) return at;
-    }
-    return sel;
+    return android::nanoffi::call<int>(nano_ffi_esde_platforms_step, list, sel, dir, withApps);
 }
 
 // Recently Played: where each of its games is in the library, newest first. ROMS (the list the view draws)

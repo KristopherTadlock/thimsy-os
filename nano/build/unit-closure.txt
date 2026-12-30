@@ -138,7 +138,7 @@ NanoMenuBackdrop_test	-	-
 NanoEsdeFiles_test	-	-
 NanoAppOrder_test	-	-
 NanoEsdeMenuInk_test	-	-
-esde_theme_download_test	NanoJson.cpp NanoLaunch.cpp platform/firmware/StorageNames.cpp	-
+esde_theme_download_test	-	-
 NanoFastMath_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoFileExplorerRules_test	NanoAppFiles.cpp	-
 NanoScanRules_test	NanoAppFiles.cpp	-

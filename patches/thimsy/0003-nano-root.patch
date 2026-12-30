@@ -9673,10 +9673,10 @@ index 00000000000..621b17e675a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeArt.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeArt.h
 new file mode 100644
-index 00000000000..211e7775317
+index 00000000000..11d2664f7ad
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeArt.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,92 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9694,7 +9694,8 @@ index 00000000000..211e7775317
 + */
 +
 +// The ES-DE theme engine's pictures (NanoThemeEngine.cpp): which stay in graphics memory, and at which
-+// size one is made that is drawn at a changing size. The textures themselves are the engine's.
++// size one is made that is drawn at a changing size. The textures themselves are the engine's. The rules
++// are Rust: rust/crates/nano-core/src/esde_art.rs.
 +#pragma once
 +
 +#include <stddef.h>
@@ -9705,6 +9706,8 @@ index 00000000000..211e7775317
 +#include <unordered_map>
 +#include <utility>
 +#include <vector>
++
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +namespace esdeart {
@@ -9719,72 +9722,30 @@ index 00000000000..211e7775317
 +
 +    // A texture was made for key, or made again at another size; or all of an animation's.
 +    void made(const std::string& key, size_t bytes, bool animation = false) {
-+        Entry& e = mEntries[key];
-+        mBytes = mBytes - e.bytes + bytes;
-+        e.bytes = bytes;
-+        e.frame = mFrame;
-+        e.animation = animation;
-+        mGrown = true;
++        mUse.call<void>(nano_ffi_esde_art_use_made, key, bytes, animation);
 +    }
-+    void drawn(const std::string& key) {
-+        auto it = mEntries.find(key);
-+        if (it != mEntries.end()) it->second.frame = mFrame;
-+    }
-+    void forget(const std::string& key) {
-+        auto it = mEntries.find(key);
-+        if (it == mEntries.end()) return;
-+        mBytes -= it->second.bytes;
-+        mEntries.erase(it);
-+    }
-+    void clear() {
-+        mEntries.clear();
-+        mBytes = 0;
-+        mGrown = false;
-+    }
++    void drawn(const std::string& key) { mUse.call<void>(nano_ffi_esde_art_use_drawn, key); }
++    void forget(const std::string& key) { mUse.call<void>(nano_ffi_esde_art_use_forget, key); }
++    void clear() { mUse.call<void>(nano_ffi_esde_art_use_clear); }
 +    // A new frame begins.
-+    void frame() { mFrame++; }
++    void frame() { mUse.call<void>(nano_ffi_esde_art_use_frame); }
 +
 +    // The keys whose textures are to go, already forgotten here. Only after a texture was made: what one
 +    // screen drew over the limit is still there after a menu was open over it. Down to three quarters of
 +    // the limit, so that not every new picture sends one away; animations only down to the limit, and the
 +    // one drawn last before those on screen stays, or a step back and forth would decode it each time.
 +    std::vector<std::string> over() {
-+        std::vector<std::string> out;
-+        if (!mGrown) return out;
-+        mGrown = false;
-+        if (mBytes <= kMaxBytes) return out;
-+        std::vector<std::pair<uint64_t, std::string>> old, oldAnimations;
-+        for (const auto& e : mEntries)
-+            if (e.second.frame + 1 < mFrame)
-+                (e.second.animation ? oldAnimations : old).push_back({e.second.frame, e.first});
-+        std::sort(old.begin(), old.end());
-+        std::sort(oldAnimations.begin(), oldAnimations.end());
-+        if (!oldAnimations.empty()) oldAnimations.pop_back();
-+        auto drop = [&](std::vector<std::pair<uint64_t, std::string>>& from, size_t downTo) {
-+            for (auto& o : from) {
-+                if (mBytes <= downTo) break;
-+                forget(o.second);
-+                out.push_back(std::move(o.second));
-+            }
-+        };
-+        drop(old, kMaxBytes / 4 * 3);
-+        drop(oldAnimations, kMaxBytes);
-+        return out;
++        return mUse.call<std::vector<std::string>>(nano_ffi_esde_art_use_over);
 +    }
 +
-+    size_t bytes() const { return mBytes; }
-+    size_t size() const { return mEntries.size(); }
++    size_t bytes() const { return sizes().first; }
++    size_t size() const { return sizes().second; }
 +
 +private:
-+    struct Entry {
-+        size_t bytes = 0;
-+        uint64_t frame = 0;   // the last frame that drew it
-+        bool animation = false;
-+    };
-+    std::unordered_map<std::string, Entry> mEntries;
-+    size_t mBytes = 0;
-+    uint64_t mFrame = 1;
-+    bool mGrown = false;
++    std::pair<size_t, size_t> sizes() const {
++        return mUse.call<std::pair<size_t, size_t>>(nano_ffi_esde_art_use_size);
++    }
++    nanoffi::Object mUse{nano_ffi_esde_art_use, nano_ffi_esde_art_use_free, nullptr};
 +};
 +
 +// The scale to make a picture at that is drawn at `now`, on its way between two scales it rests at: one
@@ -9792,33 +9753,28 @@ index 00000000000..211e7775317
 +// the way it is the larger one drawn smaller, but never at less than half its size, where a texture
 +// without mipmaps shimmers.
 +inline float restingScale(float now, float a, float b) {
-+    const float lo = std::min(a, b), hi = std::max(a, b);
-+    return now <= lo + 0.001f || now * 2.0f < hi ? lo : hi;
++    return nanoffi::call<float>(nano_ffi_esde_art_resting_scale, now, a, b);
 +}
 +
 +// The size of a w x h picture fitted into a box, its shape kept.
 +inline std::pair<int, int> fit(int w, int h, int boxW, int boxH) {
-+    if (w < 1 || h < 1) return {0, 0};
-+    const float s = std::min((float)boxW / (float)w, (float)boxH / (float)h);
-+    return {std::max(1, (int)((float)w * s + 0.5f)), std::max(1, (int)((float)h * s + 0.5f))};
++    return nanoffi::call<std::pair<int, int>>(nano_ffi_esde_art_fit, w, h, boxW, boxH);
 +}
 +
 +// Whether a picture w wide stands in better than one bestW wide (0: none yet) for one that is still being
 +// made at wantW: the smallest that is large enough, else the largest.
 +inline bool standsInBetter(int w, int bestW, int wantW) {
-+    if (bestW <= 0) return true;
-+    if (w >= wantW) return bestW < wantW || w < bestW;
-+    return bestW < wantW && w > bestW;
++    return nanoffi::call<bool>(nano_ffi_esde_art_stands_in_better, w, bestW, wantW);
 +}
 +
 +}  // namespace esdeart
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeFiles.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeFiles.h
 new file mode 100644
-index 00000000000..c58286dce07
+index 00000000000..e3967c5d048
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeFiles.h
-@@ -0,0 +1,131 @@
+@@ -0,0 +1,80 @@
 +/*
 + * Copyright (C) 2026 GammaOS
 + *
@@ -9837,7 +9793,7 @@ index 00000000000..c58286dce07
 +
 +// Reading the ES-DE folder's files. Anything can write to the card they are on, and Nano reads them as
 +// root: only a regular file of a sensible size is read, and a game's path stays below its ROM folder.
-+// Header only, plain POSIX, host-tested (test/unit/NanoEsdeFiles_test.cpp).
++// The code is Rust (rust/crates/nano-core/src/esde_files.rs); host-tested (test/unit/NanoEsdeFiles_test.cpp).
 +#pragma once
 +
 +#include <dirent.h>
@@ -9847,9 +9803,13 @@ index 00000000000..c58286dce07
 +#include <sys/types.h>
 +#include <unistd.h>
 +
++#include <optional>
 +#include <string>
 +#include <unordered_map>
 +#include <unordered_set>
++#include <utility>
++
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +namespace esdefiles {
@@ -9858,41 +9818,19 @@ index 00000000000..c58286dce07
 +
 +// Whether a file of the ES-DE folder is one Nano reads (its stat).
 +inline bool readable(const struct stat& st) {
-+    return S_ISREG(st.st_mode) && st.st_size >= 0 && (long long)st.st_size < kMaxBytes;
++    return nanoffi::call<bool>(nano_ffi_esde_file_readable, (bool)S_ISREG(st.st_mode), (int64_t)st.st_size);
 +}
 +
-+// The whole file in *out. false: not there, not such a file, or not read to its end.
++// The whole file in *out. false: not there, not such a file, or not read to its end; *out is as it was.
 +inline bool readFile(const std::string& path, std::string* out) {
-+    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);   // a FIFO answers at once
-+    if (fd < 0) return false;
-+    struct stat st;
-+    bool ok = fstat(fd, &st) == 0 && readable(st);
-+    if (ok) {
-+        out->resize((size_t)st.st_size);
-+        size_t got = 0;
-+        while (got < out->size()) {   // FUSE and network-backed storage return short reads
-+            const ssize_t n = read(fd, &(*out)[got], out->size() - got);
-+            if (n < 0 && errno == EINTR) continue;
-+            if (n <= 0) break;
-+            got += (size_t)n;
-+        }
-+        ok = got == out->size();
-+    }
-+    close(fd);
-+    return ok;
++    auto text = nanoffi::call<std::optional<std::string>>(nano_ffi_esde_file_read, path);
++    if (text) *out = std::move(*text);
++    return text.has_value();
 +}
 +
 +// Whether a folder holds anything. One that is there and cannot be listed counts as holding something.
 +inline bool folderHolds(const std::string& path) {
-+    DIR* d = opendir(path.c_str());
-+    if (!d) return errno != ENOENT && errno != ENOTDIR;
-+    bool any = false;
-+    while (const struct dirent* e = readdir(d)) {
-+        const std::string n = e->d_name;
-+        if (n != "." && n != "..") { any = true; break; }
-+    }
-+    closedir(d);
-+    return any;
++    return nanoffi::call<bool>(nano_ffi_esde_folder_holds, path);
 +}
 +
 +// The names in the media folders that a search over many games goes through. Each folder is read once, when
@@ -9902,50 +9840,17 @@ index 00000000000..c58286dce07
 +public:
 +    // Whether dir holds a file of this name with an extension. The name can have folders ("Game/EBOOT").
 +    bool has(const std::string& dir, const std::string& name) {
-+        const size_t sl = name.find('/');
-+        if (sl == std::string::npos) return at(dir).count(fold(name)) != 0;
-+        // A folder below is opened only when it is there: a system can have one for each game.
-+        const std::string sub = name.substr(0, sl);
-+        return at(dir).count(fold(sub) + "/") != 0 && has(dir + "/" + sub, name.substr(sl + 1));
++        return mNames.call<bool>(nano_ffi_esde_folder_names_has, dir, name);
 +    }
 +
 +private:
-+    static std::string fold(std::string s) {
-+        for (char& c : s)
-+            if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
-+        return s;
-+    }
-+    // A folder's files without their extension, and its folders with a '/' after them.
-+    const std::unordered_set<std::string>& at(const std::string& dir) {
-+        const auto [it, fresh] = mRead.try_emplace(dir);
-+        std::unordered_set<std::string>& names = it->second;
-+        DIR* d = fresh ? opendir(dir.c_str()) : nullptr;
-+        if (!d) return names;
-+        while (const struct dirent* e = readdir(d)) {
-+            const std::string n = fold(e->d_name);
-+            const size_t dot = n.find_last_of('.');
-+            if (e->d_type != DT_REG) names.insert(n + "/");   // or a file system that does not tell
-+            if (e->d_type != DT_DIR && dot != std::string::npos) names.insert(n.substr(0, dot));
-+        }
-+        closedir(d);
-+        return names;
-+    }
-+
-+    std::unordered_map<std::string, std::unordered_set<std::string>> mRead;
++    nanoffi::Object mNames{nano_ffi_esde_folder_names, nano_ffi_esde_folder_names_free, nullptr};
 +};
 +
 +// A game's path as a gamelist or collection gives it (below its ROM folder): it names something, and no
 +// folder of it is "..".
 +inline bool gameRelOk(const std::string& rel) {
-+    bool named = false;
-+    for (size_t a = 0; a <= rel.size();) {
-+        size_t b = rel.find('/', a);
-+        if (b == std::string::npos) b = rel.size();
-+        if (b - a == 2 && rel.compare(a, 2, "..") == 0) return false;
-+        named = named || (b > a && !(b - a == 1 && rel[a] == '.'));
-+        a = b + 1;
-+    }
-+    return named;
++    return nanoffi::call<bool>(nano_ffi_esde_is_game_path, rel);
 +}
 +
 +}  // namespace esdefiles
@@ -10049,10 +9954,10 @@ index 00000000000..1d3b48fa160
 +}  // namespace nanoesdepage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdePlatforms.h b/frameworks/base/cmds/gammaos-nano/NanoEsdePlatforms.h
 new file mode 100644
-index 00000000000..5cf515c8320
+index 00000000000..25c59301e1e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdePlatforms.h
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,130 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -10072,7 +9977,8 @@ index 00000000000..5cf515c8320
 +// CU-ESDE-PLATFORMS (owner, 2026-12-28): the two platforms the ES-DE home shows beside the library's systems,
 +// Applications and Recently Played. The platforms list holds places in the library (NanoMenu::mXmbSystems);
 +// these two have reserved ids far above any place, so whatever asks "is this a system of the library?" says no.
-+// No Android calls: host-tested (test/unit/NanoEsdePlatforms_test.cpp).
++// No Android calls: host-tested (test/unit/NanoEsdePlatforms_test.cpp). The list's rules are Rust
++// (rust/crates/nano-core/src/esde_platforms.rs). RecentGames is C++: it reads the menu's own lists where they are.
 +#pragma once
 +
 +#include <algorithm>
@@ -10081,6 +9987,7 @@ index 00000000000..5cf515c8320
 +#include <utility>
 +#include <vector>
 +
++#include "NanoFfiCall.h"
 +#include "NanoReturnPlace.h"
 +
 +namespace nanoesdeplatforms {
@@ -10091,20 +9998,13 @@ index 00000000000..5cf515c8320
 +
 +// The two after the library's systems. Never alone: without a system the view says so (No systems, Scanning).
 +inline void append(std::vector<int>* list, bool apps, bool recent) {
-+    if (list->empty()) return;
-+    if (apps) list->push_back(kApps);
-+    if (recent) list->push_back(kRecent);
++    *list = android::nanoffi::call<std::vector<int>>(nano_ffi_esde_platforms_append, *list, apps, recent);
 +}
 +
 +// The platform DIR (+1, -1) away from place SEL, around the ends. WITH_APPS false: from one game list to the
 +// next, where Applications has no list to show. SEL when there is no other.
 +inline int step(const std::vector<int>& list, int sel, int dir, bool withApps) {
-+    const int n = (int)list.size();
-+    for (int k = 1; k < n; k++) {
-+        const int at = (((sel + dir * k) % n) + n) % n;
-+        if (withApps || list[at] != kApps) return at;
-+    }
-+    return sel;
++    return android::nanoffi::call<int>(nano_ffi_esde_platforms_step, list, sel, dir, withApps);
 +}
 +
 +// Recently Played: where each of its games is in the library, newest first. ROMS (the list the view draws)
@@ -13642,10 +13542,10 @@ index 812afc70f7b..b67821e0f62 100644
  // The element/property type table (mirrors ThemeData::sElementMap). Returns nullptr for
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h
 new file mode 100644
-index 00000000000..c2892fc9b3c
+index 00000000000..97219f9c713
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeThemeDownload.h
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,240 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13676,8 +13576,9 @@ index 00000000000..c2892fc9b3c
 +//                 nanoseam::fileops (Android: mkdir -p, rm -rf, mv, chown -R system:system and
 +//                 restorecon -R, as before; Linux: system calls, no owner change)
 +//
-+// No Android code and no platform call here, so the unit test (test/unit/esde_theme_download_test.cpp)
-+// runs the real steps against fake Ops and a scratch folder. Everything blocks: call it from the
++// The steps are Rust (rust/crates/nano-core/src/esde_theme_download.rs), without Android code or a platform
++// call, so the unit test (test/unit/esde_theme_download_test.cpp) runs the real ones against fake Ops and a scratch
++// folder. Everything blocks: call it from the
 +// downloader's worker thread, never per frame.
 +#pragma once
 +
@@ -13689,11 +13590,12 @@ index 00000000000..c2892fc9b3c
 +#include <unistd.h>
 +
 +#include <functional>
++#include <optional>
 +#include <string>
++#include <utility>
 +#include <vector>
 +
-+#include "NanoJson.h"
-+#include "NanoLaunch.h"   // nanolaunch::isValidRepoName
++#include "NanoFfiCall.h"
 +
 +namespace android {
 +namespace nanoesdedl {
@@ -13710,7 +13612,8 @@ index 00000000000..c2892fc9b3c
 +// The helpers' output and one line per failed step, for a failing install (as esdeRunProc's log).
 +constexpr const char* kDiagLog = "/data/local/tmp/esde_dl.log";
 +// A download counts when the file is bigger than this, whatever the helper's exit status (an error
-+// page is smaller; gammaos-net's status was not reliable under Nano's process context).
++// page is smaller; gammaos-net's status was not reliable under Nano's process context). The Rust has the
++// same number and those below (tests/unit/test_rust.py).
 +constexpr int64_t kMinZipBytes = 1000;
 +
 +// The progress the menu's bar shows at each step (0..100), as before the seams.
@@ -13724,6 +13627,9 @@ index 00000000000..c2892fc9b3c
 +    std::string name, reponame, url, author;
 +    int variants = 0, colorSchemes = 0, aspectRatios = 0, fontSizes = 0;
 +};
++template <class W> void wire(W& w, ListTheme& t) {
++    w(t.name, t.reponame, t.url, t.author, t.variants, t.colorSchemes, t.aspectRatios, t.fontSizes);
++}
 +
 +// The work the steps need. NanoMenuEsdeMenu.cpp fills every member from the seams; a test fakes them.
 +struct Ops {
@@ -13749,88 +13655,38 @@ index 00000000000..c2892fc9b3c
 +// branch as a zip): master, then main, since the default branch varies. A slash at the end of the
 +// repository's address is no part of its name.
 +inline std::vector<std::string> zipUrls(const std::string& git) {
-+    std::string u = git;
-+    while (!u.empty() && u.back() == '/') u.pop_back();
-+    if (u.size() > 4 && u.compare(u.size() - 4, 4, ".git") == 0) u = u.substr(0, u.size() - 4);
-+    const size_t slash = u.find_last_of('/');
-+    const std::string repo = (slash == std::string::npos) ? u : u.substr(slash + 1);
-+    std::vector<std::string> out;
-+    if (u.find("gitlab.com") != std::string::npos) {
-+        out.push_back(u + "/-/archive/master/" + repo + "-master.zip");
-+        out.push_back(u + "/-/archive/main/" + repo + "-main.zip");
-+    } else {  // GitHub and GitHub-compatible hosts
-+        out.push_back(u + "/archive/refs/heads/master.zip");
-+        out.push_back(u + "/archive/refs/heads/main.zip");
-+    }
-+    return out;
++    return nanoffi::call<std::vector<std::string>>(nano_ffi_esde_download_zip_urls, git);
 +}
 +
 +// The folder inside `base` that holds a theme set (has capabilities.xml), `base` itself or one level
 +// down (a repository zip wraps everything in <repo>-<branch>/). Folders starting with a dot are
 +// skipped. "" when there is none.
 +inline std::string findThemeDir(const std::string& base) {
-+    if (access((base + "/capabilities.xml").c_str(), F_OK) == 0) return base;
-+    DIR* d = opendir(base.c_str());
-+    if (!d) return std::string();
-+    std::string found;
-+    for (dirent* e = readdir(d); e; e = readdir(d)) {
-+        if (e->d_name[0] == '.') continue;
-+        const std::string sub = base + "/" + e->d_name;
-+        if (access((sub + "/capabilities.xml").c_str(), F_OK) == 0) {
-+            found = sub;
-+            break;
-+        }
-+    }
-+    closedir(d);
-+    return found;
++    return nanoffi::call<std::string>(nano_ffi_esde_download_find_theme, base);
 +}
 +
 +// themes.json's sets. A set without a name, or whose reponame is not a plain folder name, is left
 +// out: the reponame becomes a folder the installer removes and replaces. false when the text is not
 +// a JSON object with a "themes" array (themes stays empty).
 +inline bool parseList(const std::string& text, std::vector<ListTheme>* themes) {
-+    themes->clear();
-+    njson::Value root;
-+    if (!njson::parse(text, &root) || !root.isObject()) return false;
-+    const njson::Value* th = root.find("themes");
-+    if (!th || !th->isArray()) return false;
-+    for (const njson::Value& t : th->arr) {
-+        if (!t.isObject()) continue;
-+        auto str = [&](const char* k) {
-+            const njson::Value* v = t.find(k);
-+            return v ? v->asString() : std::string();
-+        };
-+        auto count = [&](const char* k) {
-+            const njson::Value* v = t.find(k);
-+            return (v && v->isArray()) ? static_cast<int>(v->arr.size()) : 0;
-+        };
-+        ListTheme e;
-+        e.name = str("name");
-+        e.reponame = str("reponame");
-+        e.url = str("url");
-+        e.author = str("author");
-+        e.variants = count("variants");
-+        e.colorSchemes = count("colorSchemes");
-+        e.aspectRatios = count("aspectRatios");
-+        e.fontSizes = count("fontSizes");
-+        if (e.name.empty() || !nanolaunch::isValidRepoName(e.reponame)) continue;
-+        themes->push_back(std::move(e));
-+    }
-+    return true;
++    auto listed = nanoffi::call<std::optional<std::vector<ListTheme>>>(nano_ffi_esde_download_read_list, text);
++    *themes = listed ? std::move(*listed) : std::vector<ListTheme>();
++    return listed.has_value();
 +}
 +
 +// Whether a set named reponame is installed under any of the roots (its capabilities.xml is there).
 +inline bool installedIn(const std::string& reponame, const std::vector<std::string>& roots) {
-+    for (const std::string& r : roots) {
-+        if (access((r + "/" + reponame + "/capabilities.xml").c_str(), F_OK) == 0) return true;
-+    }
-+    return false;
++    return nanoffi::call<bool>(nano_ffi_esde_download_installed, reponame, roots);
 +}
 +
 +// The working folder an install uses under root, and the list's file. One folder for the home and the
 +// overlay: they never run at once (but for a developer's switch), and what one left the next one removes.
-+inline std::string stagingDir(const std::string& root) { return root + "/.dl_stage"; }
-+inline std::string listFile(const std::string& root) { return root + "/.themes.json"; }
++inline std::string stagingDir(const std::string& root) {
++    return nanoffi::call<std::string>(nano_ffi_esde_download_staging, root);
++}
++inline std::string listFile(const std::string& root) {
++    return nanoffi::call<std::string>(nano_ffi_esde_download_list_file, root);
++}
 +
 +// The plain-file helpers NanoMenuEsdeMenu.cpp gives Ops (no platform difference).
 +inline int64_t fileSizeOf(const std::string& path) {
@@ -13851,6 +13707,35 @@ index 00000000000..c2892fc9b3c
 +
 +inline bool removeFileIfThere(const std::string& path) { return unlink(path.c_str()) == 0 || errno == ENOENT; }
 +
++// The Ops as the Rust asks for them (its Ops has the same numbers). What they use outlives the call.
++inline nanoffi::Ask answers(const Ops& o) {
++    return [&o](uint32_t which, nanoffi::In& in, nanoffi::Out& out) {
++        const std::string path = which == 10 ? std::string() : in.take<std::string>();
++        switch (which) {
++            case 0: out(o.download(path, in.take<std::string>())); break;
++            case 1: out(o.extract(path, in.take<std::string>())); break;
++            case 2: out(o.makeDirs(path)); break;
++            case 3: out(o.removeTree(path)); break;
++            case 4: out(o.moveTo(path, in.take<std::string>())); break;
++            case 5: out(o.fixOwnership(path)); break;
++            case 6: out(o.removeFile(path)); break;
++            case 7: out(o.fileSize(path)); break;
++            case 8: {
++                std::string text;
++                o.readFile(path, &text);
++                out(text);
++                break;
++            }
++            case 9: out(o.findThemeDir(path)); break;
++            case 10: {
++                const int percent = in.take<int>();
++                if (o.progress) o.progress(percent);
++                break;
++            }
++        }
++    };
++}
++
 +// --- the list ---------------------------------------------------------------------------------------
 +
 +struct ListFetch {
@@ -13858,6 +13743,7 @@ index 00000000000..c2892fc9b3c
 +    int transportCode = -1;  // the download's code, for the error line
 +    size_t bytes = 0;        // the list file's size as read
 +};
++template <class W> void wire(W& w, ListFetch& f) { w(f.themes, f.transportCode, f.bytes); }
 +
 +// Fetches the list into root/.themes.json and parses it. The root is made first: on a fresh
 +// install nothing had made it, and gammaos-net's FileOutputStream(dest.part) failed with ENOENT
@@ -13866,17 +13752,8 @@ index 00000000000..c2892fc9b3c
 +// What an install left in the working folder when Nano ended under it (a game started) goes first: it
 +// can be hundreds of MB, and only another install removed it.
 +inline ListFetch fetchList(const std::string& url, const std::string& root, const Ops& o) {
-+    ListFetch r;
-+    o.removeTree(stagingDir(root));
-+    o.makeDirs(root);
-+    const std::string tmp = listFile(root);
-+    o.removeFile(tmp);
-+    r.transportCode = o.download(url, tmp);
-+    std::string text;
-+    o.readFile(tmp, &text);
-+    r.bytes = text.size();
-+    parseList(text, &r.themes);
-+    return r;
++    const nanoffi::Host host(answers(o));
++    return nanoffi::call<ListFetch>(nano_ffi_esde_download_fetch, host, url, root);
 +}
 +
 +// --- the install ------------------------------------------------------------------------------------
@@ -13903,50 +13780,8 @@ index 00000000000..c2892fc9b3c
 +// which has removed it, or part of it, already, as before the seams.
 +inline Failure install(const std::string& reponame, const std::string& gitUrl, const std::string& root,
 +                       const Ops& o) {
-+    if (!nanolaunch::isValidRepoName(reponame)) return Failure::BadName;
-+    auto report = [&](int p) {
-+        if (o.progress) o.progress(p);
-+    };
-+    const std::string staging = stagingDir(root);
-+    const std::string zip = staging + "/theme.zip";
-+    const std::string tree = staging + "/tree";
-+    if (!o.removeTree(staging) || !o.makeDirs(tree)) {
-+        o.removeTree(staging);
-+        return Failure::Download;
-+    }
-+    report(kProgressStart);
-+    bool got = false;
-+    for (const std::string& url : zipUrls(gitUrl)) {
-+        o.download(url, zip);
-+        if (o.fileSize(zip) > kMinZipBytes) {
-+            got = true;
-+            break;
-+        }
-+    }
-+    if (!got) {
-+        o.removeTree(staging);
-+        return Failure::Download;
-+    }
-+    report(kProgressDownloaded);
-+    if (!o.extract(zip, tree)) {
-+        o.removeTree(staging);
-+        return Failure::Extract;
-+    }
-+    report(kProgressExtracted);
-+    const std::string themeDir = o.findThemeDir(tree);
-+    if (themeDir.empty()) {
-+        o.removeTree(staging);
-+        return Failure::NoTheme;
-+    }
-+    const std::string target = root + "/" + reponame;
-+    if (!o.removeTree(target) || !o.moveTo(themeDir, target)) {
-+        o.removeTree(staging);
-+        return Failure::Move;
-+    }
-+    o.removeTree(staging);
-+    o.fixOwnership(target);
-+    report(kProgressDone);
-+    return Failure::None;
++    const nanoffi::Host host(answers(o));
++    return nanoffi::call<Failure>(nano_ffi_esde_download_install, host, reponame, gitUrl, root);
 +}
 +
 +}  // namespace nanoesdedl
@@ -14818,10 +14653,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..ca4c7561c8e
+index 00000000000..a5ab8df648a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,310 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15059,6 +14894,33 @@ index 00000000000..ca4c7561c8e
 +NANO_FFI_CALL(nano_ffi_library_read_result_in);
 +NANO_FFI_CALL(nano_ffi_library_read_look_due);
 +NANO_FFI_DROP(nano_ffi_library_read_free);
++// NanoEsdeArt.h
++NANO_FFI_NEW(nano_ffi_esde_art_use);
++NANO_FFI_CALL(nano_ffi_esde_art_use_made);
++NANO_FFI_CALL(nano_ffi_esde_art_use_drawn);
++NANO_FFI_CALL(nano_ffi_esde_art_use_forget);
++NANO_FFI_CALL(nano_ffi_esde_art_use_clear);
++NANO_FFI_CALL(nano_ffi_esde_art_use_frame);
++NANO_FFI_CALL(nano_ffi_esde_art_use_over);
++NANO_FFI_CALL(nano_ffi_esde_art_use_size);
++NANO_FFI_DROP(nano_ffi_esde_art_use_free);
++NANO_FFI_CALL(nano_ffi_esde_art_resting_scale);
++NANO_FFI_CALL(nano_ffi_esde_art_fit);
++NANO_FFI_CALL(nano_ffi_esde_art_stands_in_better);
++
++// NanoEsdeFiles.h
++NANO_FFI_CALL(nano_ffi_esde_file_readable);
++NANO_FFI_CALL(nano_ffi_esde_file_read);
++NANO_FFI_CALL(nano_ffi_esde_folder_holds);
++NANO_FFI_CALL(nano_ffi_esde_is_game_path);
++NANO_FFI_NEW(nano_ffi_esde_folder_names);
++NANO_FFI_CALL(nano_ffi_esde_folder_names_has);
++NANO_FFI_DROP(nano_ffi_esde_folder_names_free);
++
++// NanoEsdePlatforms.h
++NANO_FFI_CALL(nano_ffi_esde_platforms_append);
++NANO_FFI_CALL(nano_ffi_esde_platforms_step);
++
 +// NanoEsdeSystemName.h and .cpp
 +NANO_FFI_CALL(nano_ffi_esde_system_known);
 +NANO_FFI_CALL(nano_ffi_esde_system_full_name);
@@ -15078,6 +14940,16 @@ index 00000000000..ca4c7561c8e
 +NANO_FFI_CALL(nano_ffi_esde_system_keys_for_label);
 +NANO_FFI_CALL(nano_ffi_esde_gamelists_in_order);
 +NANO_FFI_CALL(nano_ffi_esde_path_in_gamelist);
++
++// NanoEsdeThemeDownload.h
++NANO_FFI_CALL(nano_ffi_esde_download_zip_urls);
++NANO_FFI_CALL(nano_ffi_esde_download_find_theme);
++NANO_FFI_CALL(nano_ffi_esde_download_read_list);
++NANO_FFI_CALL(nano_ffi_esde_download_installed);
++NANO_FFI_CALL(nano_ffi_esde_download_staging);
++NANO_FFI_CALL(nano_ffi_esde_download_list_file);
++NANO_FFI_CALL(nano_ffi_esde_download_fetch);
++NANO_FFI_CALL(nano_ffi_esde_download_install);
 +
 +}  // extern "C"
 +

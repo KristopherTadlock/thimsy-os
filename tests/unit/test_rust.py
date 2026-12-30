@@ -142,9 +142,10 @@ class Rust(util.TestCase):
     def test_what_rust_has_a_copy_of(self):
         """Rules and numbers that a program in C++ has too, where one side changed alone would break the other: what
         RetroArch says and is told, the keys of a summon, the boot's marks, padd's keys, requests and list of devices, who is who,
-        the display lease's descriptor."""
+        the display lease's descriptor, the limits of an ES-DE theme and of its pictures."""
         base, stage = "rust/crates/thimsy-base/src/", "rust/crates/thimsy-stage/src/core/"
         padd = "libthimsy/include/thimsy/padd_settings.d/"
+        theme = "rust/crates/nano-core/src/esde_theme"
         for header, there, crate, here in (
                 ("nano/NanoRetroArchCmd.h", r'kRaSaveOnQuit = "(.*)"', stage + "retroarch.rs", r'SAVE_ON_QUIT: &str = "(.*)"'),
                 ("nano/NanoRetroArchCmd.h", r"kRaPlayingAnswers = (\d+)", stage + "retroarch.rs", r"PLAYING_ANSWERS: i32 = (\d+)"),
@@ -172,6 +173,14 @@ class Rust(util.TestCase):
                 ("libthimsy/include/thimsy/input_devices.h", r'kind == ("\w+"\) out\[name\] = DeviceKind::\w+)', base + "padd.rs",
                  lambda s: {'"%s") out[name] = DeviceKind::%s' % (word, kind)
                             for kind, word in re.findall(r'\(DeviceKind::(\w+), "(\w+)"\)', s)}),
+                *(("nano/NanoEsdeThemeDownload.h", r"%s = (\d+);" % cpp, theme + "_download.rs", r"%s: i\d\d = (\d+);" % rust)
+                  for cpp, rust in (("kMinZipBytes", "MIN_ZIP_BYTES"), ("kProgressStart", "STARTED"),
+                                    ("kProgressDownloaded", "DOWNLOADED"), ("kProgressExtracted", "EXTRACTED"),
+                                    ("kProgressDone", "DONE"))),
+                ("nano/NanoEsdeArt.h", r"kMaxBytes = (\d+)u << 20", "rust/crates/nano-core/src/esde_art.rs",
+                 r"MAX_BYTES: usize = (\d+) << 20"),
+                ("nano/NanoEsdeFiles.h", r"kMaxBytes = (\d+)LL << 20", "rust/crates/nano-core/src/esde_files.rs",
+                 r"MAX_BYTES: u64 = (\d+) << 20"),
                 *(("libthimsy/include/thimsy/users.h", r"THIMSY_%s (\d+)" % who, base + "users.rs", r"\b%s: u32 = (\d+)" % who)
                   for who in ("UID_NANO", "GID_NANO", "UID_GAME", "GID_GAME", "UID_APP", "GID_APP", "GID_LIBRARY",
                               "UID_SYNCTHING", "GID_SYNCTHING")),

@@ -235,6 +235,33 @@ NANO_FFI_CALL(nano_ffi_library_read_scan_started);
 NANO_FFI_CALL(nano_ffi_library_read_result_in);
 NANO_FFI_CALL(nano_ffi_library_read_look_due);
 NANO_FFI_DROP(nano_ffi_library_read_free);
+// NanoEsdeArt.h
+NANO_FFI_NEW(nano_ffi_esde_art_use);
+NANO_FFI_CALL(nano_ffi_esde_art_use_made);
+NANO_FFI_CALL(nano_ffi_esde_art_use_drawn);
+NANO_FFI_CALL(nano_ffi_esde_art_use_forget);
+NANO_FFI_CALL(nano_ffi_esde_art_use_clear);
+NANO_FFI_CALL(nano_ffi_esde_art_use_frame);
+NANO_FFI_CALL(nano_ffi_esde_art_use_over);
+NANO_FFI_CALL(nano_ffi_esde_art_use_size);
+NANO_FFI_DROP(nano_ffi_esde_art_use_free);
+NANO_FFI_CALL(nano_ffi_esde_art_resting_scale);
+NANO_FFI_CALL(nano_ffi_esde_art_fit);
+NANO_FFI_CALL(nano_ffi_esde_art_stands_in_better);
+
+// NanoEsdeFiles.h
+NANO_FFI_CALL(nano_ffi_esde_file_readable);
+NANO_FFI_CALL(nano_ffi_esde_file_read);
+NANO_FFI_CALL(nano_ffi_esde_folder_holds);
+NANO_FFI_CALL(nano_ffi_esde_is_game_path);
+NANO_FFI_NEW(nano_ffi_esde_folder_names);
+NANO_FFI_CALL(nano_ffi_esde_folder_names_has);
+NANO_FFI_DROP(nano_ffi_esde_folder_names_free);
+
+// NanoEsdePlatforms.h
+NANO_FFI_CALL(nano_ffi_esde_platforms_append);
+NANO_FFI_CALL(nano_ffi_esde_platforms_step);
+
 // NanoEsdeSystemName.h and .cpp
 NANO_FFI_CALL(nano_ffi_esde_system_known);
 NANO_FFI_CALL(nano_ffi_esde_system_full_name);
@@ -254,6 +281,16 @@ NANO_FFI_CALL(nano_ffi_esde_system_default_label);
 NANO_FFI_CALL(nano_ffi_esde_system_keys_for_label);
 NANO_FFI_CALL(nano_ffi_esde_gamelists_in_order);
 NANO_FFI_CALL(nano_ffi_esde_path_in_gamelist);
+
+// NanoEsdeThemeDownload.h
+NANO_FFI_CALL(nano_ffi_esde_download_zip_urls);
+NANO_FFI_CALL(nano_ffi_esde_download_find_theme);
+NANO_FFI_CALL(nano_ffi_esde_download_read_list);
+NANO_FFI_CALL(nano_ffi_esde_download_installed);
+NANO_FFI_CALL(nano_ffi_esde_download_staging);
+NANO_FFI_CALL(nano_ffi_esde_download_list_file);
+NANO_FFI_CALL(nano_ffi_esde_download_fetch);
+NANO_FFI_CALL(nano_ffi_esde_download_install);
 
 }  // extern "C"
 
