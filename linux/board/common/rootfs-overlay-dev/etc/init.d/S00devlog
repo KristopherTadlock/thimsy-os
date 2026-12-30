@@ -40,7 +40,8 @@
 #                            starts). The kernel puts the program's path in the
 #                            name, "!" for "/": the helpers Nano starts itself
 #                            inherit the limit, and theirs must not replace
-#                            Nano's. Nano's, 0700, and in none of the copies
+#                            Nano's; they go at Nano's next start. The folder
+#                            is Nano's, 0700, and in none of the copies
 #                            above: Wi-Fi and scraper passwords can be in it.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 

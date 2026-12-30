@@ -79,9 +79,10 @@ constexpr UserLimits kNanoLimits{80, 40, kNoLimit};
 // the registers the kernel logs. Development images only: their S00devlog sets core_pattern to this,
 // in a folder of nano's on the data partition. %E is the program's path: what Nano starts itself (the
 // PDF helper, a hook) inherits the limit, and a crash of it must not replace Nano's file. What the
-// kernel's core_pattern allows Nano's RLIMIT_CORE to be: where it is this one, kNanoCoreBytes or as much
-// as leaves kNanoCoreKeeps of room (what /storage can give, the core that will be replaced included);
-// else, and with too little room for a useful one, -1 (as inherited: none).
+// kernel's core_pattern allows Nano's RLIMIT_CORE to be: where it is this one, kNanoCoreBytes, or half of
+// room (what /storage can give, the core that will be replaced included) without kNanoCoreKeeps; else, and
+// with too little room for a useful one, -1 (as inherited: none). Half, as the limit is each program's: a
+// helper's core and Nano's fit together. A helper's goes at Nano's next start (io/Privileges.h dropOtherCores).
 constexpr const char* kNanoCorePattern = "/storage/.nano-core/core.%E";
 constexpr const char* kNanoCoreDir = "/storage/.nano-core";
 constexpr long long kNanoCoreBytes = 512LL << 20;   // the heaps come first in it, the libraries last

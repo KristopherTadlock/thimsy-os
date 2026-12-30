@@ -88,8 +88,9 @@ Accounts readAccounts(const std::string& root) {
 
 long long nanoCoreBytes(std::string_view corePattern, long long room) {
     while (!corePattern.empty() && corePattern.back() == '\n') corePattern.remove_suffix(1);
-    if (corePattern != kNanoCorePattern || room - kNanoCoreKeeps < kNanoCoreLeast) return -1;
-    return std::min(kNanoCoreBytes, room - kNanoCoreKeeps);
+    const long long each = (room - kNanoCoreKeeps) / 2;
+    if (corePattern != kNanoCorePattern || each < kNanoCoreLeast) return -1;
+    return std::min(kNanoCoreBytes, each);
 }
 
 std::string nanoCoreFile(std::string programPath) {
