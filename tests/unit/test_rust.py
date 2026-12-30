@@ -73,7 +73,7 @@ class Rust(util.TestCase):
             return " ".join(re.findall(r"(?m)^THIMSY_RUST_%s \+?= (.*)$" % name, recipe)).split()
 
         packages = listed("PACKAGES")
-        named = listed("PROGRAMS") + listed("HELPERS") + listed("STATIC")
+        named = listed("PROGRAMS") + listed("HELPERS") + listed("ROOT_PROGRAMS") + listed("STATIC")
         static = listed("STATIC")
         programs = []
         for crate in crates():
@@ -131,6 +131,34 @@ class Rust(util.TestCase):
                 cpp = set(re.findall(there, text(*header.split("/"))))
                 self.assertTrue(cpp)
                 self.assertEqual(set(re.findall(here, text(*crate.split("/")))), cpp)
+
+    def test_the_init_library_is_there_twice(self):
+        """lib.sh, which the init scripts source, and rust/crates/thimsy-init, for those of them that are programs: the
+        names and texts that a file or a reader has from both. The crate's src/tests/shell.rs runs the two on the same
+        files."""
+        lib = "linux/board/common/rootfs-overlay/usr/share/thimsy/init/lib.sh"
+        root, values, disk = ("rust/crates/thimsy-init/src/%s.rs" % name for name in ("root", "values", "disk"))
+        for there, crate, here in (
+                (r"(?m)^THIMSY_CONFIG=\$R(/\S+)$", root, r'CONFIG: &str = "(.*)"'),
+                (r'>> "\$R(/run/thimsy/log)/boot\.log"', root, r'LOG_DIR: &str = "(.*)"'),
+                (r'"\$R/run/thimsy/log/(boot\.log)"', root, r'join\("(boot\.log)"\)'),
+                (r'> "\$R(/run/thimsy/boot)/\$1"', root, r'MARKS_DIR: &str = "(.*)"'),
+                (r'>> "\$R(/dev/kmsg)"', root, r'KERNEL_LOG: &str = "(.*)"'),
+                (r'\{ printf \'(thimsy: )%s', root, r'"(thimsy: )\{message\}\\n"'),
+                (r"\$\{(THIMSY_[A-Z]+):-\}", root, r'set\("(THIMSY_[A-Z]+)"\)'),
+                (r'\$THIMSY_CONFIG(/persist\.props)', values, r'config\("(.*)"\)'),
+                (r'"\$R(/run/thimsy/props/ro/)\$1"', values, r'path\("(/run/.*)"\)'),
+                (r'"\$R(/usr/share/thimsy/build\.props)"', values, r'path\("(/usr/.*)"\)'),
+                (r'> "\$R(/run/thimsy/bootdisk)"', disk, r'path\("(/run/.*)"\)'),
+                (r"printf '(BOOT_DISK)=%s", disk, r'"(BOOT_DISK)"'),
+                (r"is on \$_hits (partitions; not guessing)", disk, r"is on \{\} (.*)\"")):
+            with self.subTest(there):
+                shell = set(re.findall(there, text(*lib.split("/"))))
+                self.assertTrue(shell)
+                self.assertEqual(set(re.findall(here, text(*crate.split("/")))), shell)
+        # The most that is read of nano's persist.props: the config store's own limit.
+        self.assertIn('"$READFILE" --max %d "$THIMSY_CONFIG/persist.props"' % (1 << 20), text(*lib.split("/")))
+        self.assertIn("MAX_PERSIST_FILE_BYTES: u64 = 1 << 20;", text("rust", "crates", "thimsy-base", "src", "config.rs"))
 
     @unittest.skipUnless(util.find_bash(), "needs bash")
     def test_the_manifests_sum_covers_what_the_library_is_made_from(self):

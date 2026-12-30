@@ -22,7 +22,8 @@ rcs_fake_tool.py), unprivileged:
 The scripts run with BusyBox sh when it is installed, else /bin/sh (dash on
 Ubuntu); on Windows with Git for Windows' sh.exe, where the tests that need
 symbolic links are skipped (Git Bash cannot make them without developer
-mode). THIMSY_SH overrides the shell.
+mode). THIMSY_SH overrides the shell. The programs among them that are Rust
+are built for the PC first (rust_programs.py) and run on Linux only.
 
     py -3.12 -I -m unittest discover -s linux/tests -t linux -p test_rcs.py
     python3 linux/tests/test_rcs.py           (WSL, Python 3.8)
@@ -53,6 +54,7 @@ sys.path.insert(0, str(LINUX / "tools"))
 
 import check_rcs  # noqa: E402
 import rcs_fake_tool as fake  # noqa: E402
+import rust_programs  # noqa: E402
 from sha_crypt import sha512_crypt  # noqa: E402
 
 OVERLAYS = [LINUX / "board" / "common" / "rootfs-overlay",
@@ -333,6 +335,7 @@ exit 0
         self.log = tmp / "tools.log"
         self.disks: List[str] = []
         shutil.copytree(str(_template()), str(self.root))
+        rust_programs.install(self.root)
         for d in ("proc/self", "sys/class/block", "dev", "run", "tmp", "storage"):
             (self.root / d).mkdir(parents=True, exist_ok=True)
         self.write("proc/uptime", "1.25 0.50\n")
@@ -427,10 +430,19 @@ exec "%s" -I -S "%s" "$@"
                    "23 22 0:5 / /dev rw,nosuid shared:2 - devtmpfs devtmpfs rw\n" % majmin)
 
     # running ------------------------------------------------------------------
+    def command(self, rel: str, *args: str) -> List[str]:
+        """What runs rel: a program itself, a script by the shell (which says so when there is none)."""
+        assert SH is not None
+        path = self.root / rel
+        program = False
+        if path.exists():
+            with open(str(path), "rb") as f:
+                program = f.read(4) == b"\x7fELF"
+        return ([] if program else SH) + [posix(path)] + list(args)
+
     def popen(self, rel: str, *args: str) -> subprocess.Popen:
         """rel in the background, with run()'s environment."""
-        assert SH is not None
-        return subprocess.Popen(SH + [posix(self.root / rel)] + list(args), env=self._env(None),
+        return subprocess.Popen(self.command(rel, *args), env=self._env(None),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     def _env(self, env: Optional[Dict[str, str]]) -> Dict[str, str]:
@@ -447,8 +459,7 @@ exec "%s" -I -S "%s" "$@"
 
     def run(self, rel: str, *args: str, env: Optional[Dict[str, str]] = None,
             check: bool = True) -> subprocess.CompletedProcess:
-        assert SH is not None
-        r = subprocess.run(SH + [posix(self.root / rel)] + list(args), env=self._env(env),
+        r = subprocess.run(self.command(rel, *args), env=self._env(env),
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=120)
         if check and r.returncode != 0:
             raise AssertionError("%s exited %d\nstdout:\n%s\nstderr:\n%s\nboot.log:\n%s" % (
@@ -3235,8 +3246,9 @@ class TestPropsAndFamily(WorldCase):
 # --- D50ssh, ssh-gate, thimsy-ssh-passwd ------------------------------------------
 
 D50SSH = LINUX / "board/common/rootfs-overlay" / INITD / "deferred/D50ssh"
-GATE_REL = "usr/libexec/thimsy/ssh-gate"
-PASSWD_REL = "usr/sbin/thimsy-ssh-passwd"
+GATE_REL = rust_programs.PLACES["ssh-gate"]
+PASSWD_REL = rust_programs.PLACES["thimsy-ssh-passwd"]
+INIT_CRATE = LINUX.parent / "rust/crates/thimsy-init/src"
 HOST_KEY = "/storage/.config/thimsy/ssh/dropbear_ed25519_host_key"
 HASH_REL = "storage/.config/thimsy/ssh/root.hash"
 SHADOW_REL = "run/thimsy/ssh/shadow"
@@ -3260,10 +3272,9 @@ class TestSshStatic(unittest.TestCase):
         self.assertTrue(h.startswith("$6$"), h)
         self.assertEqual(sha512_crypt("thimsy", h), h)
         # the password's text is in comments only, never in code
-        for f in (D50SSH, LINUX / "board/common/rootfs-overlay" / PASSWD_REL,
-                  LINUX / "board/common/rootfs-overlay" / GATE_REL):
+        for f in (D50SSH, INIT_CRATE / "ssh_passwd.rs", INIT_CRATE / "ssh_gate.rs"):
             for line in f.read_text(encoding="utf-8").splitlines():
-                code, _ = check_rcs.split_comment(line)
+                code = check_rcs.split_comment(line)[0] if f == D50SSH else line.split("//")[0]
                 self.assertNotRegex(code, r"""(?:^|[\s'"=])thimsy(?:$|[\s'"])""", f)
 
     def test_sha512_crypt_matches_the_specification(self) -> None:
@@ -3302,7 +3313,7 @@ class TestSshStatic(unittest.TestCase):
         net = ("usr/share/thimsy/net/wpa-action", "usr/share/thimsy/net/udhcpc.script",
                "usr/share/thimsy/net/wired-action")
         self.assertEqual(sorted(check_rcs.HELPERS),
-                         sorted(["board/common/rootfs-overlay/" + r for r in (GATE_REL, PASSWD_REL) + net]
+                         sorted(["board/common/rootfs-overlay/" + r for r in net]
                                 + ["board/common/rootfs-overlay-dev/etc/init.d/S00devlog"]))
         # The programs run by hand need no init library, and are checked as scripts all the same.
         self.assertEqual(check_rcs.TOOLS, ["board/common/rootfs-overlay-dev/usr/bin/thimsy-sleep-test"])
@@ -3694,6 +3705,28 @@ class TestD50Ssh(WorldCase):
         self.w.run(self.D50, "password")
         self.assertEqual(self.shadow().splitlines()[0], "root:%s:19000:0:99999:7:::" % h)
 
+    def test_a_hostile_shadow_keeps_its_other_lines(self) -> None:
+        """Whatever lines the image's shadow or the hash file has, root's hash is a hash or a lock, and no line of
+        another user changes. NULs are the shell's to drop, so none here."""
+        h = sha512_crypt("mine", "$6$s4")
+        long = "x" * 20000
+        cases = [(shadow, h, want.replace("HASH", h)) for shadow, want in (
+            ("root", "root\nroot:HASH::0:99999:7:::\n"),
+            ("root:\n", "root:HASH:\n"),
+            ("root:old", "root:HASH:\n"),
+            ("root:a:1:2\nroot:b:3\n", "root:HASH:1:2\nroot:HASH:3\n"),
+            ("rooty:a:1\n:root:b\n", "rooty:a:1\n:root:b\nroot:HASH::0:99999:7:::\n"),
+            ("\n\\n%s$(id)*\nroot:x:1\n", "\n\\n%s$(id)*\nroot:HASH:1\n"),
+            (long + ":a:\nroot:" + long + ":9\n", long + ":a:\nroot:HASH:9\n"))]
+        cases += [("root:x:9\nme:x:1\n", stored, "root:%s:9\nme:x:1\n" % hashed) for stored, hashed in (
+            (h + ":0:0", "*"), (h + "\nroot::", h), (" " + h, "*"), (h + " ", "*"), ("$6$" + long + ":", "*"))]
+        for shadow, stored, want in cases:
+            with self.subTest(shadow=shadow[:40], stored=stored[:40]):
+                self.w.write("etc/shadow", shadow)
+                self.w.write(HASH_REL, stored + "\n")
+                self.start("release", "1")
+                self.assertEqual(self.shadow(), want)
+
     def test_no_build_option_left(self) -> None:
         cfg = (LINUX / "package/thimsy-session/Config.in").read_text(encoding="utf-8")
         for sym in ("SSH_AT_BOOT", "SSH_PASSWORD"):
@@ -3704,6 +3737,7 @@ class TestD50Ssh(WorldCase):
 
 
 @needs_sh
+@rust_programs.needed
 class TestSshGate(WorldCase):
     """ssh-gate runs its program only for a peer on the local network (OA-3's ranges)."""
 
@@ -3777,8 +3811,8 @@ Local:
             if "TCPLOCALIP" not in (extra or {}):
                 e.pop("TCPLOCALIP", None)
         self.w.clear_calls()
-        r = subprocess.run(SH + [posix(self.w.root / GATE_REL), posix(self.w.bin / "dropbear"),
-                                 "-i", "-r", "KEY"], env=e, stdout=subprocess.PIPE,
+        r = subprocess.run(self.w.command(GATE_REL, posix(self.w.bin / "dropbear"),
+                                          "-i", "-r", "KEY"), env=e, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, timeout=60)
         ran = [c["args"] for c in self.w.calls() if c["tool"] == "dropbear"]
         if ran:
@@ -3881,13 +3915,14 @@ Local:
                 self.assertFalse(self.gate(bad, "203.0.113.5:22", anyr))
 
     def test_no_program(self) -> None:
-        r = subprocess.run(SH + [posix(self.w.root / GATE_REL)],
+        r = subprocess.run(self.w.command(GATE_REL),
                            env=self.w._env({"TCPREMOTEADDR": "10.0.0.1:1"}),
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
         self.assertEqual(r.returncode, 2)
 
 
 @needs_sh
+@rust_programs.needed
 class TestSshPasswd(WorldCase):
     """thimsy-ssh-passwd keeps only a hash, 0600, on the data partition; --default removes it;
     SSH takes it at once when it runs."""
@@ -3895,8 +3930,10 @@ class TestSshPasswd(WorldCase):
     def passwd(self, *args: str, stdin: bytes = b"", env: Optional[Dict[str, str]] = None,
                check: bool = True) -> subprocess.CompletedProcess:
         self.w.clear_calls()
-        r = subprocess.run(SH + [posix(self.w.root / PASSWD_REL)] + list(args),
-                           env=self.w._env(env), input=stdin, stdout=subprocess.PIPE,
+        e = self.w._env(env)
+        e["LD_PRELOAD"] = str(rust_programs.sync_log())
+        r = subprocess.run(self.w.command(PASSWD_REL, *args),
+                           env=e, input=stdin, stdout=subprocess.PIPE,
                            stderr=subprocess.PIPE, timeout=60)
         if check and r.returncode != 0:
             raise AssertionError("exit %d: %s" % (r.returncode, r.stderr.decode(errors="replace")))
@@ -3914,7 +3951,7 @@ class TestSshPasswd(WorldCase):
         for f in (self.w.root / "storage").rglob("*"):
             if f.is_file():
                 self.assertNotIn(b"s3cret", f.read_bytes(), f)
-        self.assertFalse((self.w.root / (HASH_REL + ".new")).exists())
+        self.assertEqual(os.listdir(str((self.w.root / HASH_REL).parent)), ["root.hash"])
         if os.name != "nt":
             self.assertEqual((self.w.root / HASH_REL).stat().st_mode & 0o777, 0o600)
             self.assertEqual((self.w.root / HASH_REL).parent.stat().st_mode & 0o777, 0o700)
@@ -3925,7 +3962,9 @@ class TestSshPasswd(WorldCase):
         ssh = "/" + HASH_REL.rsplit("/", 1)[0]
 
         def synced() -> List[Any]:
-            return [(c["tool"], c["args"]) for c in self.w.calls() if c["tool"] in ("sync", "fsync")]
+            """The temporary file's own name has the program's pid in it."""
+            return [(c["tool"], [re.sub(r"/\.root\.hash\.tmp\.\d+\.0$", "/root.hash.new", a) for a in c["args"]])
+                    for c in self.w.calls() if c["tool"] in ("sync", "fsync")]
 
         self.passwd("--stdin", stdin=b"first\n")
         self.assertEqual(synced(), [("fsync", ["/" + HASH_REL + ".new"]), ("fsync", [ssh])])
@@ -3945,6 +3984,64 @@ class TestSshPasswd(WorldCase):
         self.passwd("--default")
         self.assertFalse((self.w.root / HASH_REL).exists())
         self.passwd("--default")  # again: nothing to remove
+
+    def on_a_terminal(self, *typed: bytes) -> Tuple[int, bytes, bool]:
+        """thimsy-ssh-passwd on a terminal of its own, each text typed at a question: its exit code, what the terminal
+        shows, and whether it echoes again."""
+        import pty
+        import termios
+        command, env = self.w.command(PASSWD_REL), self.w._env(None)
+        pid, fd = pty.fork()
+        if pid == 0:
+            os.execve(command[0], command, env)
+        shown = b""
+
+        def echoes() -> bool:
+            return bool(termios.tcgetattr(fd)[3] & termios.ECHO)
+
+        def read() -> bytes:
+            try:
+                return os.read(fd, 4096)
+            except OSError:   # the program has ended
+                return b""
+        try:
+            for question, text in zip((b"New SSH password for root: ", b"Again: "), typed):
+                while not shown.endswith(question):
+                    more = read()
+                    self.assertTrue(more, shown)
+                    shown += more
+                end = time.monotonic() + 30
+                while echoes() and time.monotonic() < end:
+                    time.sleep(0.01)
+                self.assertFalse(echoes(), "the password would show")
+                os.write(fd, text)
+            while True:
+                more = read()
+                if not more:
+                    break
+                shown += more
+            return os.WEXITSTATUS(os.waitpid(pid, 0)[1]), shown, echoes()
+        finally:
+            os.close(fd)
+
+    def test_asked_twice_on_a_terminal_without_echo(self) -> None:
+        code, shown, echoes = self.on_a_terminal(b"swordfish\n", b"swordfish\n")
+        self.assertEqual((code, shown, echoes), (
+            0, b"New SSH password for root: \r\nAgain: \r\nSSH password changed\r\n", True))
+        old = self.stored()
+        self.assertEqual(old, sha512_crypt("swordfish", "$6$FakeSalt") + "\n")
+        for typed, said in (((b"a\n", b"b\n"), b"the two passwords differ; nothing changed"),
+                            ((b"\n", b"\n"), b"the password is empty; nothing changed"),
+                            ((b"\x04",), b"no password"),
+                            ((b"a\n", b"\x04"), b"no password"),
+                            ((b"secret\x03",), b"interrupted; nothing changed"),
+                            ((b"a\n", b"\x03"), b"interrupted; nothing changed")):
+            with self.subTest(typed=typed):
+                code, shown, echoes = self.on_a_terminal(*typed)
+                self.assertEqual((code, echoes), (1, True))
+                self.assertTrue(shown.endswith(b"thimsy-ssh-passwd: " + said + b"\r\n"), shown)
+                self.assertNotIn(b"secret", shown)
+                self.assertEqual(self.stored(), old)
 
     def test_refusals_change_nothing(self) -> None:
         self.passwd("--stdin", stdin=b"first\n")

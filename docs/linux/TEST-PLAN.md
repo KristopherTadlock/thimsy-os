@@ -1141,3 +1141,9 @@ The numbers are the baseline that the later stages of the port are held to. Take
 - [x] Its 73 tests, ported one for one (five of them on a private bus with a played bluetoothd); the C++ and the Rust program side by side on the same events, buses and faults.
 - [ ] Linux image: the build's `rust/abi.sh thimsy-btagent` passes against its libdbus; `usr/bin/thimsy-btagent` is in `bluetooth.erofs` and not in the root.
 - [ ] ARC-D: register a pad and headphones, answer a phone's request with Yes and with No, sleep and wake with both connected, and use the headphones' buttons. Everything else is the agent's own list above (Phase 0, Bluetooth, and the media buttons' check), which no version of the program has been through.
+
+### The SSH scripts in Rust, stage 4 (RUST-37 to RUST-39): host-tested, no image built, device checks owed (ARC-D)
+
+- [x] `test_rcs.py` on the programs as it ran on the scripts; old and new on 80,000 connections and 19,000 passwords.
+- [ ] Linux image: `usr/libexec/thimsy/ssh-gate` and `usr/sbin/thimsy-ssh-passwd` are programs.
+- [ ] ARC-D: SSH over USB and over Wi-Fi with the published password on a development image; set a password in Settings, log in with it, reset it. On a release image the published password is refused with its own message.

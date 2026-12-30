@@ -20,14 +20,16 @@ THIMSY_RUST_DEPENDENCIES = host-rustc
 THIMSY_RUST_INSTALL_STAGING = YES
 THIMSY_RUST_INSTALL_IMAGES = YES
 # Cargo's packages, and the programs among what they make, each for /usr/bin.
-THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-stage thimsy-tools \
-	thimsy-update
+THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-init thimsy-stage \
+	thimsy-tools thimsy-update
 THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage \
 	thimsy-charge
-# The programs that the session starts, in /usr/libexec/thimsy, and those of them
-# with a link in /usr/bin, for a person at a shell.
-THIMSY_RUST_HELPERS = thimsy-update
+# The programs that the session or an init script starts, in /usr/libexec/thimsy,
+# and those of them with a link in /usr/bin, for a person at a shell.
+THIMSY_RUST_HELPERS = ssh-gate thimsy-update
 THIMSY_RUST_HELPER_LINKS = thimsy-update
+# Root's own, in /usr/sbin.
+THIMSY_RUST_ROOT_PROGRAMS = thimsy-ssh-passwd
 # thimsy-start is not in the root: it is /init of the start system that each
 # card's boot image carries (linux/docs/update.md), so it goes to images/start/,
 # where the hardware packs' 25-boot-img.sh takes it (its texts, *.pack, come from
@@ -141,6 +143,8 @@ define THIMSY_RUST_INSTALL_TARGET_CMDS
 		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/bin/$(p)$(sep))
 	$(foreach p,$(THIMSY_RUST_HELPERS),$(INSTALL) -D -m 0755 \
 		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/libexec/thimsy/$(p)$(sep))
+	$(foreach p,$(THIMSY_RUST_ROOT_PROGRAMS),$(INSTALL) -D -m 0755 \
+		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/sbin/$(p)$(sep))
 	$(foreach p,$(THIMSY_RUST_HELPER_LINKS),ln -sf ../libexec/thimsy/$(p) \
 		$(TARGET_DIR)/usr/bin/$(p)$(sep))
 	$(INSTALL) -d -m 0755 $(TARGET_DIR)/usr/share/thimsy/features
