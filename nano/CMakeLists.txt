@@ -256,7 +256,12 @@ function(nano_link_only_used target)
     target_link_options(${target} PRIVATE "LINKER:--as-needed")
 endfunction()
 
-# --- libthimsy -------------------------------------------------------------------------------------
+# --- Nano's Rust (NanoFfi.h) and libthimsy ---------------------------------------------------------
+# A program has one Rust library, so Nano's has libthimsy's code too: the package thimsy-rust in the
+# image, rust/build.sh in tests/cmake.sh.
+nano_dep(ffi REQUIRED LIBS nano_ffi)
+set(THIMSY_RUST_LIBRARY nano::ffi)
+
 # A parent's target; else the tree asked for; else the installed package (Buildroot's staging: the
 # nano tarball holds only nano/, so ../libthimsy is not there); else the repository's libthimsy/.
 if(NOT TARGET thimsy::thimsy)
@@ -474,8 +479,6 @@ if(NANO_BUILD_LINUX)
     nano_dep(glesv2 REQUIRED PKG glesv2 LIBS GLESv2 HEADER GLES2/gl2.h)
     nano_dep(drm REQUIRED PKG libdrm LIBS drm HEADER xf86drm.h)
     nano_dep_standard(alsa REQUIRED)
-    # Nano's Rust (NanoFfi.h): the package thimsy-nano-ffi in the image, rust/nano-ffi.sh in tests/cmake.sh.
-    nano_dep(ffi REQUIRED LIBS nano_ffi)
 
     set(_plat ${NANO_SRC_linux} ${NANO_SRC_drm})
     list(REMOVE_ITEM _plat "${NANO_LINUX_MAIN}" "${NANO_LINUX_SHELLGATE}" "${NANO_LINUX_RESCUE_MAIN}"

@@ -59,7 +59,7 @@ scan cannot read is a problem: a variable (`thimsy_persist "$KEY" 1`), a key wit
 (`persist.thimsy.bar.$x`), or persist.* text in a grep, sed or awk line (`grep "^persist.thimsy.qux=1"`).
 Their files are named from the repository root ("linux/src/..."); nano/'s from nano/. A pref-namespace
 key that only those files name has an exact row with an "owner": the component that keeps it.
-Not scanned: libthimsy/tools/thimsy-prop.cpp and linux/board/common/post-build.d/20-build-props.sh.
+Not scanned: rust/crates/thimsy-tools/src/bin/thimsy-prop and linux/board/common/post-build.d/20-build-props.sh.
 The ro.* keys they write (device.json's scalars, build.props) are all under the ro.* glob row (class R).
 The persist.* keys thimsy-prop boot --defaults stores (the image's default settings, OA-35) come from
 the key files in KEY_FILES, which scan() reads with linux_root: each key is set, with its value as a
@@ -517,7 +517,7 @@ def linux_files(root: str) -> List[str]:
     """Paths (relative to the repository root) of the C and C++ sources under linux/src (tests left
     out) and the shell scripts in linux/board's root file system overlays (*/rootfs-overlay*/: a .sh
     file or a file whose #! line names a shell). Nothing else outside nano/ is scanned: not libthimsy
-    (libthimsy/tools/thimsy-prop.cpp writes device.json's scalars as ro.thimsy.*), and not
+    (rust/crates/thimsy-tools/src/bin/thimsy-prop writes device.json's scalars as ro.thimsy.*), and not
     linux/board's build scripts (post-build.d/20-build-props.sh writes build.props, ro.* only). Every
     key those two write is under the ro.* glob row (class R)."""
     out = []

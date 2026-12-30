@@ -1,0 +1,20 @@
+[package]
+name = "nano-ffi-linux"
+description = "Nano's one Rust library on Linux: nano-ffi, and libthimsy's code, which Nano uses there"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+test = false
+
+[dependencies]
+nano-ffi = { path = "../nano-ffi" }
+thimsy-ffi = { path = "../thimsy-ffi" }
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+config BR2_PACKAGE_THIMSY_RUST
+	bool "thimsy-rust"
+	depends on BR2_PACKAGE_HOST_RUSTC_TARGET_ARCH_SUPPORTS
+	select BR2_PACKAGE_HOST_RUSTC
+	help
+	  Thimsy's own code in Rust. The programs in the target:
+	  thimsy-prop, thimsy-readfile and thimsy-readahead (MIT). In
+	  staging, one static library for each kind of C++ program
+	  that calls Rust: libthimsy_ffi.a, the code of libthimsy
+	  (MIT), and libnano_ffi.a, Nano's own with it (Apache-2.0).
+
+	  Built from a git archive of the repository's rust/ at HEAD,
+	  which linux/build.sh writes (rust/README.md).

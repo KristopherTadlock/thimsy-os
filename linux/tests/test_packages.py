@@ -427,7 +427,7 @@ class CommittedRecipes(unittest.TestCase):
     def test_repository_tarball_packages(self):
         # E.1 and I41: libthimsy, Nano and the assets come from build.sh's tarballs with a
         # file site, so legal-info saves them; their hashes come from build.sh.
-        for pkg, src in (("libthimsy", "libthimsy"), ("thimsy-nano", "nano"), ("thimsy-nano-ffi", "rust"),
+        for pkg, src in (("libthimsy", "libthimsy"), ("thimsy-nano", "nano"), ("thimsy-rust", "rust"),
                          ("thimsy-data", "nano-assets")):
             v = lp.Recipe(LINUX / "package" / pkg / (pkg + ".mk")).vars
             p = lp.prefix_of(pkg)
@@ -436,7 +436,7 @@ class CommittedRecipes(unittest.TestCase):
             self.assertEqual(v[p + "_SOURCE"], "%s-$(%s_VERSION).tar.gz" % (src, p))
             self.assertFalse((LINUX / "package" / pkg / (pkg + ".hash")).exists())
         build = (LINUX / "build.sh").read_text(encoding="utf-8")
-        for pkg in ("libthimsy", "thimsy-nano", "thimsy-nano-ffi", "thimsy-data"):
+        for pkg in ("libthimsy", "thimsy-nano", "thimsy-rust", "thimsy-data"):
             self.assertIn(pkg, build)
 
     def test_nano_licence_names_the_kanji_table(self):

@@ -1205,7 +1205,7 @@ class Recipes(Base):
                "avcodec": "thimsy-ffmpeg", "avutil": "thimsy-ffmpeg", "swresample": "thimsy-ffmpeg",
                "swscale": "thimsy-ffmpeg", "libarchive": "libarchive", "ziparchive": "thimsy-ziparchive",
                "lzma_sdk": "lzma-sdk", "dbus-1": "dbus", "libdrm": "libdrm", "libcurl": "libcurl",
-               "fuse3": "libfuse3", "poppler-cpp": "poppler", "ffi": "thimsy-nano-ffi"}
+               "fuse3": "libfuse3", "poppler-cpp": "poppler", "ffi": "thimsy-rust"}
 
     @classmethod
     def setUpClass(cls):
@@ -1468,8 +1468,13 @@ class Libthimsy(unittest.TestCase):
                 export_names[c.args[0]] = c.args[c.args.index("EXPORT_NAME") + 1]
         self.assertEqual(export_names, {"thimsy": "thimsy", "thimsy_gtest_standin": "gtest_standin"})
         installed = [a for c in cmds if c.name == "install" and c.args[:1] == ["TARGETS"] for a in c.args]
-        for t in ("thimsy", "thimsy_gtest_standin", "thimsy-prop"):
+        for t in ("thimsy", "thimsy_gtest_standin"):
             self.assertIn(t, installed)
+        # What the static library calls comes with it, for each consumer: thimsy::rust, by a file installed too.
+        rust = "thimsy-rust.cmake"
+        self.assertIn('include("${CMAKE_CURRENT_LIST_DIR}/%s")' % rust, _read(tmpl))
+        self.assertIn("cmake/" + rust, [a for c in cmds if c.name == "install" and c.args[:1] == ["FILES"] for a in c.args])
+        self.assertIn("add_library(thimsy::rust ", _read(os.path.join(LIBTHIMSY, "cmake", rust)))
         self.assertIn("THIMSY_BUILD_TESTS", cmake_options(cmds))
         self.assertIn("THIMSY_INSTALL", cmake_options(cmds))
 

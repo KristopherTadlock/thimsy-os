@@ -531,7 +531,7 @@ def mkfs_exfat(args: List[str]) -> int:
 
 
 def readfile(args: List[str]) -> int:
-    """thimsy-readfile [--max BYTES] FILE, as libthimsy/tools/thimsy-readfile.cpp: the file's
+    """thimsy-readfile [--max BYTES] FILE, as rust/crates/thimsy-tools: the file's
     bytes on stdout when FILE is a regular file of at most BYTES (1 MiB by default); a link is
     not followed and a FIFO is not waited on. Exit 1 for anything else (quiet when the name is
     missing), 64 for a usage error. Not logged: it reads, and the init scripts call it often."""

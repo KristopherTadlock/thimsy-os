@@ -2800,17 +2800,15 @@ class TestPropsAndFamily(WorldCase):
 
     def test_install_json_path_matches_thimsy_prop(self) -> None:
         # thimsy-prop's own default (for a shell user) is the path S02props passes.
-        path = LINUX.parent / "libthimsy" / "tools" / "thimsy-prop.cpp"
-        if not path.is_file():
-            self.skipTest("no libthimsy/ beside linux/")
+        path = LINUX.parent / "rust/crates/thimsy-tools/src/bin/thimsy-prop/boot.rs"
         src = path.read_text(encoding="utf-8")
-        self.assertIn('envOr("THIMSY_INSTALL_JSON", "/storage/thimsy/install.json")', src)
-        self.assertIn('envOr("THIMSY_DEVICE_JSON", "/usr/share/thimsy/device.json")', src)
-        self.assertIn('envOr("THIMSY_BUILD_PROPS", "/usr/share/thimsy/build.props")', src)
+        self.assertIn('env_or("THIMSY_INSTALL_JSON", "/storage/thimsy/install.json")', src)
+        self.assertIn('env_or("THIMSY_DEVICE_JSON", "/usr/share/thimsy/device.json")', src)
+        self.assertIn('env_or("THIMSY_BUILD_PROPS", "/usr/share/thimsy/build.props")', src)
 
     def test_defaults_are_seeded_by_thimsy_prop(self) -> None:
         """OA-35, OA-36: Android's theme settings (persist-defaults.props, from mods/nano-theme.props)
-        are stored by thimsy-prop boot --defaults (libthimsy's C++, tested in thimsy_prop_test.cpp),
+        are stored by thimsy-prop boot --defaults (tested in libthimsy's thimsy_prop_test.cpp),
         not by a loop in the script: with a defaults file and a persist.props that lacks its keys,
         S02props makes one call, boot, and writes no setting itself."""
         self.w.write("usr/share/thimsy/persist-defaults.props",

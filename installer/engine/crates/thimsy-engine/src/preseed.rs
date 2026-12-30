@@ -3,7 +3,7 @@
 //! profile preselected instead of asking (thimsy-prop publishes it; the
 //! wizard does not read it yet: TODO.md, D9b). The keys are bare
 //! (`{"profile": "small"}`): thimsy-prop prefixes each with
-//! `ro.thimsy.install.` (G1a-12, libthimsy/tools/thimsy-prop.cpp
+//! `ro.thimsy.install.` (G1a-12, rust/crates/thimsy-tools/src/bin/thimsy-prop
 //! installSource), so a full property name here would land as
 //! `ro.thimsy.install.ro_thimsy_install_profile` and preselect nothing.
 //! This module is the one place that shape is made, and it refuses

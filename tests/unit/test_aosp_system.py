@@ -74,7 +74,8 @@ class System(util.TestCase):
                         self.path("repo/tools/nano-tree/nanotree"), ignore=shutil.ignore_patterns("__pycache__"))
         self.patch("one")
         self.write("repo/rust/nano-ffi.sh", RUST)
-        for name in ("Cargo.toml", "Cargo.lock", "toolchain.sh", "crates/nano-ffi/Cargo.toml", "crates/nano-ffi/src/lib.rs"):
+        for name in ("Cargo.toml", "Cargo.lock", "toolchain.sh", "build.sh", "crates/nano-ffi/Cargo.toml",
+                     "crates/nano-ffi/src/lib.rs"):
             self.write("repo/rust/" + name, "")
         self.rust = "library one"
         self.write("bin/git-lfs", "#!/bin/sh\nexit 0\n", 0o755)

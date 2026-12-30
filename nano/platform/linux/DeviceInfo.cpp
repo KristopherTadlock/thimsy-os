@@ -61,7 +61,7 @@ using nanoseam::deviceinfo::SystemLines;
 constexpr char kDevfreqDir[] = "/sys/class/devfreq";
 constexpr char kThermalDir[] = "/sys/class/thermal";
 constexpr char kSupplyDir[] = "/sys/class/power_supply";
-// thimsy-prop boot's default (libthimsy/tools/thimsy-prop.cpp); THIMSY_DEVICE_JSON points elsewhere,
+// thimsy-prop boot's default (rust/crates/thimsy-tools/src/bin/thimsy-prop); THIMSY_DEVICE_JSON points elsewhere,
 // as it does for thimsy-prop.
 constexpr char kDeviceJson[] = "/usr/share/thimsy/device.json";
 // device.json is a few kilobytes; anything far larger is not one.

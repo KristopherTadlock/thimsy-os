@@ -8,11 +8,14 @@
 #     find_package(thimsy CONFIG REQUIRED)
 #     target_link_libraries(x PRIVATE thimsy::thimsy)
 # (Buildroot: staging's /usr/lib/cmake/thimsy). The targets:
-#     thimsy::thimsy          the static library (the store, atomic file, watcher, uevent, JSON)
+#     thimsy::thimsy          the static library: the headers' C++, and with it
+#     thimsy::rust            the code itself (the store, atomic file, watcher, uevent, JSON, KMS), which is Rust
+#                             (rust/, libthimsy_ffi.a). A program has one Rust library, so one that has another,
+#                             as Nano does, sets THIMSY_RUST_LIBRARY to it, and that has this code too
 #     thimsy::gtest_standin   the header-only GoogleTest stand-in, which defines main
 #                             (installed as include/thimsy/testing/gtest/gtest.h, so it never
 #                             shadows a real <gtest/gtest.h> on the default include path)
-#     thimsy::thimsy-prop     the tool (an imported executable, for tests that run it)
+# thimsy-prop, thimsy-readfile and thimsy-readahead are Rust programs (rust/crates/thimsy-tools).
 # Added with add_subdirectory() from a parent project, the same names exist as aliases, and nothing
 # is installed unless the parent asks (THIMSY_INSTALL).
 cmake_minimum_required(VERSION 3.16)
@@ -26,7 +29,7 @@ endif()
 
 option(THIMSY_BUILD_TESTS "Build libthimsy's tests" OFF)
 option(THIMSY_USE_SYSTEM_GTEST "Use an installed GoogleTest instead of the stand-in" ON)
-option(THIMSY_INSTALL "Install libthimsy, thimsy-prop and the package files" ${_thimsy_top_level})
+option(THIMSY_INSTALL "Install libthimsy and the package files" ${_thimsy_top_level})
 
 if(_thimsy_top_level)
     set(CMAKE_CXX_STANDARD 17)
@@ -35,7 +38,9 @@ if(_thimsy_top_level)
 endif()
 
 find_package(Threads REQUIRED)
+include(cmake/thimsy-rust.cmake)
 
+# Each is only the headers' C++ over the Rust library (src/ffi.h).
 set(THIMSY_SOURCES
     src/atomic_file.cpp
     src/config.cpp
@@ -54,7 +59,7 @@ target_include_directories(thimsy PUBLIC
 # A parent project may not set the standard; the library needs C++17 either way.
 target_compile_features(thimsy PUBLIC cxx_std_17)
 target_compile_options(thimsy PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(thimsy PUBLIC Threads::Threads)
+target_link_libraries(thimsy PUBLIC thimsy::rust Threads::Threads)
 set_target_properties(thimsy PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME thimsy)
 
 # The GoogleTest stand-in (header-only; it defines main). Nano's, thimsy-session's and
@@ -67,30 +72,11 @@ target_include_directories(thimsy_gtest_standin INTERFACE
 )
 set_target_properties(thimsy_gtest_standin PROPERTIES EXPORT_NAME gtest_standin)
 
-add_executable(thimsy-prop tools/thimsy-prop.cpp)
-add_executable(thimsy::thimsy-prop ALIAS thimsy-prop)
-target_compile_options(thimsy-prop PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(thimsy-prop PRIVATE thimsy)
-
-# Root's scripts read a name of nano's with it (lib.sh's thimsy_persist, D60firstboot).
-add_executable(thimsy-readfile tools/thimsy-readfile.cpp)
-target_compile_options(thimsy-readfile PRIVATE -Wall -Wextra -Werror)
-target_link_libraries(thimsy-readfile PRIVATE thimsy)
-
-# The start's read-ahead (S00base; BOOT-1500). It uses nothing of C++'s library, which it would have to load
-# from the card first.
-add_executable(thimsy-readahead tools/thimsy-readahead.cpp)
-target_include_directories(thimsy-readahead PRIVATE include)
-target_compile_options(thimsy-readahead PRIVATE -Wall -Wextra -Werror)
-target_link_options(thimsy-readahead PRIVATE -static-libstdc++ -static-libgcc)
-
 if(THIMSY_INSTALL)
     include(GNUInstallDirs)
     include(CMakePackageConfigHelpers)
     set(THIMSY_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/thimsy)
 
-    install(TARGETS thimsy-prop EXPORT thimsy-targets RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-    install(TARGETS thimsy-readfile thimsy-readahead RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
     install(TARGETS thimsy thimsy_gtest_standin EXPORT thimsy-targets
         ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
         INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
@@ -104,12 +90,14 @@ if(THIMSY_INSTALL)
     write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/thimsy-config-version.cmake
         VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
     install(FILES ${CMAKE_CURRENT_BINARY_DIR}/thimsy-config.cmake
+        cmake/thimsy-rust.cmake
         ${CMAKE_CURRENT_BINARY_DIR}/thimsy-config-version.cmake
         DESTINATION ${THIMSY_CMAKE_DIR})
 endif()
 
 if(THIMSY_BUILD_TESTS)
     enable_testing()
+    set(THIMSY_TOOLS_DIR "" CACHE PATH "Where thimsy-prop, thimsy-readfile and thimsy-readahead are (rust/build.sh)")
     set(_gtest_target "")
     if(THIMSY_USE_SYSTEM_GTEST)
         find_package(GTest QUIET)
@@ -139,9 +127,9 @@ if(THIMSY_BUILD_TESTS)
         target_include_directories(${_t} PRIVATE include tests)
         target_compile_options(${_t} PRIVATE -Wall -Wextra -Werror ${_sanitize})
         target_link_options(${_t} PRIVATE ${_sanitize})
-        target_link_libraries(${_t} PRIVATE ${_gtest_target} Threads::Threads)
+        target_link_libraries(${_t} PRIVATE ${_gtest_target} thimsy::rust Threads::Threads)
         add_test(NAME ${_t} COMMAND ${_t})
         set_tests_properties(${_t} PROPERTIES ENVIRONMENT
-            "THIMSY_PROP=$<TARGET_FILE:thimsy-prop>;THIMSY_READFILE=$<TARGET_FILE:thimsy-readfile>;THIMSY_READAHEAD=$<TARGET_FILE:thimsy-readahead>;THIMSY_GTEST_SELFCHECK=$<TARGET_FILE:gtest_selfcheck_cases>")
+            "THIMSY_PROP=${THIMSY_TOOLS_DIR}/thimsy-prop;THIMSY_READFILE=${THIMSY_TOOLS_DIR}/thimsy-readfile;THIMSY_READAHEAD=${THIMSY_TOOLS_DIR}/thimsy-readahead;THIMSY_GTEST_SELFCHECK=$<TARGET_FILE:gtest_selfcheck_cases>")
     endforeach()
 endif()

@@ -195,7 +195,7 @@ class SchemaTest(unittest.TestCase):
             self.assertTrue(any("/pad/" + field in e for e in errs), "%s: %s" % (field, errs))
 
     def test_thimsy_prop_fields(self):
-        """modules, product and props: the fields thimsy-prop boot reads (libthimsy/tools/thimsy-prop.cpp)."""
+        """modules, product and props: the fields thimsy-prop boot reads (rust/crates/thimsy-tools/src/bin/thimsy-prop)."""
         doc = json.loads((c.LINUX / self.BOARDS[0]).read_text(encoding="utf-8"))
         ok = json.loads(json.dumps(doc))
         ok["modules"] = ["joypad", "rocknix-singleadc-joypad"]

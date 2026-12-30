@@ -1,0 +1,19 @@
+[package]
+name = "thimsy-ffi"
+description = "The C interface under libthimsy's C++ headers: thimsy-base for the Linux image's programs in C++"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+# staticlib: what the programs link. rlib: for nano-ffi-linux, as Nano's program has one Rust library.
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+thimsy-base = { path = "../thimsy-base" }
+
+[lints]
+workspace = true

@@ -27,9 +27,9 @@ class Rust(util.TestCase):
         """toolchain.sh's, which Cargo.toml says and Nano logs. Buildroot's is held to it by the package's recipe."""
         version = re.search(r"(?m)^VERSION=(\S+)$", text("rust", "toolchain.sh")).group(1)
         self.assertIn('\nrust-version = "%s"\n' % version, text("rust", "Cargo.toml"))
-        recipe = text("linux", "package", "thimsy-nano-ffi", "thimsy-nano-ffi.mk")
+        recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk")
         self.assertIn("sed -n 's/^VERSION=//p' $(@D)/toolchain.sh", recipe)
-        self.assertIn("THIMSY_NANO_FFI_PRE_BUILD_HOOKS += THIMSY_NANO_FFI_CHECK_COMPILER", recipe)
+        self.assertIn("THIMSY_RUST_PRE_BUILD_HOOKS += THIMSY_RUST_CHECK_COMPILER", recipe)
 
     def test_no_outside_crate(self):
         """Buildroot builds offline and nothing packs a crate's source for it; nor has anyone read its licence."""
@@ -39,7 +39,7 @@ class Rust(util.TestCase):
 
     def test_every_crate_is_checked(self):
         """The workspace's lints and the release profile hold for all."""
-        members = re.search(r"(?m)^members = \[(.*)\]$", text("rust", "Cargo.toml")).group(1)
+        members = re.search(r"(?ms)^members = \[(.*?)\]$", text("rust", "Cargo.toml")).group(1)
         self.assertEqual(sorted(re.findall(r'"crates/([^"]+)"', members)), crates())
         for crate in crates():
             with self.subTest(crate):
@@ -50,10 +50,37 @@ class Rust(util.TestCase):
         self.assertIn('\npanic = "abort"\n', release)   # it must not unwind into C++
         self.assertIn("\noverflow-checks = true\n", release)
 
-    def test_nano_has_one_rust_library(self):
-        """Two do not link: each brings its own copy of the standard library's symbols."""
+    def test_a_program_has_one_rust_library(self):
+        """Two do not link: each brings its own copy of the standard library's symbols. Nano's on Linux has libthimsy's
+        code in it, Android's Nano has none of it, and the other programs link libthimsy's alone."""
         libraries = [c for c in crates() if "staticlib" in text("rust", "crates", c, "Cargo.toml")]
-        self.assertEqual(libraries, ["nano-ffi"])
+        self.assertEqual(libraries, ["nano-ffi", "nano-ffi-linux", "thimsy-ffi"])
+
+        def uses(crate):
+            return re.findall(r'path = "\.\./([^"]+)"', text("rust", "crates", crate, "Cargo.toml"))
+        self.assertEqual(uses("nano-ffi-linux"), ["nano-ffi", "thimsy-ffi"])
+        self.assertEqual([c for c in uses("nano-ffi") if c.startswith("thimsy-")], [])
+        nano = text("nano", "CMakeLists.txt")
+        self.assertIn("\nset(THIMSY_RUST_LIBRARY nano::ffi)\n", nano)
+        self.assertLess(nano.index("set(THIMSY_RUST_LIBRARY"), nano.index("\nif(NOT TARGET thimsy::thimsy)"))
+
+    def test_the_image_has_every_program(self):
+        """linux/package/thimsy-rust names what Cargo makes: a crate or a program left out would be missing in the image."""
+        recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk")
+        packages = re.search(r"(?m)^THIMSY_RUST_PACKAGES = (.*)$", recipe).group(1).split()
+        named = re.search(r"(?m)^THIMSY_RUST_PROGRAMS = (.*)$", recipe).group(1).split()
+        programs = []
+        for crate in crates():
+            folder = os.path.join(RUST, "crates", crate, "src")
+            found = [os.path.splitext(name)[0] for name in os.listdir(os.path.join(folder, "bin"))] \
+                if os.path.isdir(os.path.join(folder, "bin")) else []
+            if os.path.isfile(os.path.join(folder, "main.rs")):
+                found.append(crate)
+            programs += found
+            if found:
+                self.assertIn(crate, packages)
+        self.assertEqual(sorted(named), sorted(programs))
+        self.assertEqual([p for p in packages if p not in crates()], [])
 
     @unittest.skipUnless(util.find_bash(), "needs bash")
     def test_the_manifests_sum_covers_what_the_library_is_made_from(self):

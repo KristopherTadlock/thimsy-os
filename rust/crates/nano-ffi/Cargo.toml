@@ -10,7 +10,8 @@ publish = false
 
 [lib]
 name = "nano_ffi"
-crate-type = ["staticlib"]
+# rlib: for nano-ffi-linux.
+crate-type = ["staticlib", "rlib"]
 
 [lints]
 workspace = true

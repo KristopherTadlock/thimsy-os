@@ -191,7 +191,7 @@ case "$mode" in
         # (tools/nano-tree). tests/cxx-data.txt: what else the C++ tests read.
         data="$(grep -v '^#' "$ROOT/tests/cxx-data.txt")"
         # shellcheck disable=SC2086 # one path a word
-        tar -C "$ROOT" -cf - nano libthimsy linux patches/thimsy \
+        tar -C "$ROOT" -cf - nano libthimsy linux rust patches/thimsy \
           tests/__init__.py tests/util.py tests/e2e tools/nano-tree $data |
           tar -C "$copy" -xf -
         cd "$copy"

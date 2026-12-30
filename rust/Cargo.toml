@@ -2,7 +2,13 @@
 # installer/engine: it runs on PCs and has other dependencies.
 [workspace]
 resolver = "2"
-members = ["crates/nano-ffi"]
+members = [
+    "crates/nano-ffi",
+    "crates/nano-ffi-linux",
+    "crates/thimsy-base",
+    "crates/thimsy-ffi",
+    "crates/thimsy-tools",
+]
 
 [workspace.package]
 version = "0.1.0"

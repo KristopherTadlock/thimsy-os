@@ -5,11 +5,15 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 
 | Path | What |
 |---|---|
-| `crates/nano-ffi` | everything of Nano's that is Rust, as one static library, `libnano_ffi.a`, which Nano's C++ links. `nano/NanoFfi.h` is its interface |
+| `crates/nano-ffi` | everything of Nano's that is Rust, as one static library, `libnano_ffi.a`, which Nano's C++ links. `nano/NanoFfi.h` is its interface. So far it has one function, which gives the version that Nano logs at its start |
+| `crates/thimsy-base` | what the Linux image's programs share: the config store, crash-safe files, the store's watcher, uevents, a small JSON, the display's calls, processes. It has the only `unsafe` calls into C |
+| `crates/thimsy-ffi` | `thimsy-base` for the programs in C++, as one static library, `libthimsy_ffi.a`. `libthimsy/`'s headers are its interface: their C++ is a thin layer over `libthimsy/src/ffi.h` |
+| `crates/nano-ffi-linux` | Nano's library on Linux, where Nano uses libthimsy too: `nano-ffi` and `thimsy-ffi` as one `libnano_ffi.a` |
+| `crates/thimsy-tools` | `thimsy-prop`, `thimsy-readfile` and `thimsy-readahead` |
 | `toolchain.sh` | downloads the one compiler version, by hash, and prints where it is |
-| `nano-ffi.sh` | builds `libnano_ffi.a` for a target |
-
-So far the library has one function, which gives the version that Nano logs at its start.
+| `build.sh` | builds libraries and programs for a target |
+| `nano-ffi.sh` | `build.sh` for `libnano_ffi.a` alone |
+| `libthimsy.mk` | `libthimsy_ffi.a` for the host Makefiles of the programs in C++ |
 
 ## How it reaches the images
 
@@ -18,8 +22,9 @@ So far the library has one function, which gives the version that Nano logs at i
   library. Android's own Rust (1.73 to 1.75) is not used. The library's source is not in the patch, so
   `manifest.txt` beside the system image names it too (`rust <sha256>`), and `scripts/build.sh` refuses an image
   made from another.
-- **Linux.** `linux/build.sh` packs this folder as it packs `nano/`, and Buildroot's package `thimsy-nano-ffi` builds it
-  with Buildroot's `rust-bin`. `thimsy-nano` depends on it. Nothing of the package is in the image by itself.
+- **Linux.** `linux/build.sh` packs this folder as it packs `nano/`, and Buildroot's package `thimsy-rust` builds it with
+  Buildroot's `rust-bin`: the programs go into the image, the two libraries into staging, for `thimsy-nano` and
+  `libthimsy`.
 
 One version of the compiler for both: `toolchain.sh` has it for Android and the tests, Buildroot for the Linux image, and
 the package stops the build when the two differ.
@@ -28,6 +33,9 @@ the package stops the build when the two differ.
 
 - **One Rust library in a program.** Each brings its own copy of the standard library, and two do not link. A new crate
   of Nano's is a dependency of `nano-ffi`, not a library of its own.
+- **Text from files, the kernel and the store is bytes** (`&[u8]`), as it was in C++: a file's name need not be UTF-8.
+- **A program's `main` begins with `sys::default_sigpipe()`.** Rust ignores SIGPIPE from the start, and what a program
+  starts would inherit that.
 - **A panic ends the program.** It must never unwind into C++ (`panic = "abort"`).
 - **No outside crates yet.** Buildroot builds without a network. The first one needs its source packed for Buildroot and
   its licence checked; `tests/unit/test_rust.py` fails until then.
@@ -36,8 +44,9 @@ the package stops the build when the two differ.
 
 ## Tests
 
-`tests/run.sh rust`: format, clippy, the tests here, `NanoFfi.h` called from C++, and the library compiled for both images. It
-is part of `image-android`, `image-linux` and `image-both`, so a failure stops an image build, and GitHub runs it on every pull
+`tests/run.sh rust`: format, clippy, the tests here, `NanoFfi.h` called from C++, and the libraries compiled for both images.
+`thimsy-base` and the tools are tested from C++, by libthimsy's suite (`tests/run.sh cxx`), which calls them through its
+headers and runs the tools; AddressSanitizer sees the C++ side alone. `tests/run.sh rust` is part of `image-android`, `image-linux` and `image-both`, so a failure stops an image build, and GitHub runs it on every pull
 request. The compiler is downloaded the first time (about 210 MB, 925 MB on disk, in `~/.cache/thimsy/rust`).
 
 With a Rust of your own: `cd rust && cargo test`.

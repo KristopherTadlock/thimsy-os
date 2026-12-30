@@ -1092,10 +1092,18 @@ The checks of the card itself, of the starts and of updates are in TODO.md, "The
 
 The numbers are the baseline that the later stages of the port are held to. Take them from two images of the same day: `linux-next` without this change, and with it. The same card, games and settings, nothing on the USB port.
 
-- [x] `tests/run.sh rust`; Buildroot's package `thimsy-nano-ffi` alone, with Buildroot's own `rust-bin`; Nano's Linux program linked with it through CMake on a PC; `gammaos-nano` linked with it in a cut-down Android tree (RUST-6).
+- [x] `tests/run.sh rust`; Buildroot's package `thimsy-nano-ffi` (now `thimsy-rust`) alone, with Buildroot's own `rust-bin`; Nano's Linux program linked with it through CMake on a PC; `gammaos-nano` linked with it in a cut-down Android tree (RUST-6).
 - [ ] Linux image: `linux/build.sh thimsy_v8_0`, then `thimsy_rk3566_hw_dev`. Android: `scripts/build_144.sh`. Write down the size of the root's EROFS and of `system.img`, and of `thimsy-nano` and `gammaos-nano` in them.
 - [ ] ARC-D: the home comes up, a game starts and returns. `grep nano-ffi /run/thimsy/log/nano/nano.log` gives `Thimsy Nano starting (Linux), nano-ffi 0.1.0, rustc 1.97.1`.
 - [ ] Cube: the same, and `adb logcat -d -s GammaOSNano | grep nano-ffi`; once more after opening the Quick Menu over a game (the overlay is a second Nano).
 - [ ] Start, ARC-D: five cold starts of each image with the development card, `linux/tools/boot_times.py /storage/.bootlog`: the median of `Nano: first picture (flip #0)`. No more than 10% slower.
 - [ ] Start, Cube: a film of five cold starts of each image, from the button to the home.
 - [ ] Memory, a minute after the home is up, both devices: `grep ^Pss: /proc/$(pidof thimsy-nano)/smaps_rollup`, and the same for `thimsy-session` and `thimsy-padd` (`gammaos-nano` on the Cube, as root).
+
+### The settings library and the small programs in Rust, stage 2 (RUST-7 to RUST-13): host-tested, no image built, device checks owed (ARC-D)
+
+- [x] libthimsy's own suite, unchanged, on a PC and compiled for 64-bit Arm in an emulator; old and new on the same random documents, settings files and `device.json`s; the suites of every program that has the library; Nano's Linux program linked with it through CMake.
+- [ ] Linux image: it builds, and `usr/bin` has `thimsy-prop`, `thimsy-readfile` and `thimsy-readahead`.
+- [ ] ARC-D, over the previous image, with the same card: `thimsy-prop list` gives the same before and after, but for what the start itself sets. A setting changed in Nano is there after a restart.
+- [ ] ARC-D: `cat /run/thimsy/boot/readahead.txt` has as many KiB read and as few files missing as before, and five cold starts are no slower (`linux/tools/boot_times.py`).
+- [ ] ARC-D: Bluetooth, the equaliser, a Wi-Fi network's password and a pad's button map still work: each reads its settings through the library.

@@ -30,7 +30,7 @@ extern "C" {
 
 /* ---- The store -------------------------------------------------------------------------------- */
 
-/* The device store's files (docs/linux/IMPLEMENTATION.md B.3; libthimsy/src/config.cpp):
+/* The device store's files (docs/linux/IMPLEMENTATION.md B.3; rust/crates/thimsy-base/src/config.rs):
  * persist.* keys are sorted key=value lines of one file, with \\, \n and \r escapes; sys.* keys are
  * one file per key under the run folder, holding the raw value. Only the keys a global shader needs
  * are kept (ts_store_key_kept): persist.props also holds the user's scraper account, and no line of

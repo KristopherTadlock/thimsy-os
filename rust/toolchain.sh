@@ -4,7 +4,7 @@
 #
 #   rust/toolchain.sh
 #
-# The Linux image has the same version from Buildroot's rust-bin, which linux/package/thimsy-nano-ffi checks. It is one
+# The Linux image has the same version from Buildroot's rust-bin, which linux/package/thimsy-rust checks. It is one
 # version for both images, taken by hash and without rustup, so that the same source gives the same library anywhere.
 # To change it, change Buildroot's first, then VERSION, DATE and the hashes here (xz_hash in
 # https://static.rust-lang.org/dist/channel-rust-VERSION.toml), and rust-version in rust/Cargo.toml.

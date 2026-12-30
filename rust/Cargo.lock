@@ -5,3 +5,29 @@ version = 4
 [[package]]
 name = "nano-ffi"
 version = "0.1.0"
+
+[[package]]
+name = "nano-ffi-linux"
+version = "0.1.0"
+dependencies = [
+ "nano-ffi",
+ "thimsy-ffi",
+]
+
+[[package]]
+name = "thimsy-base"
+version = "0.1.0"
+
+[[package]]
+name = "thimsy-ffi"
+version = "0.1.0"
+dependencies = [
+ "thimsy-base",
+]
+
+[[package]]
+name = "thimsy-tools"
+version = "0.1.0"
+dependencies = [
+ "thimsy-base",
+]
