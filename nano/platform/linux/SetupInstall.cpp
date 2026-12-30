@@ -106,6 +106,7 @@ bool ready() { return install().ready(); }
 void start() { install().start(); }
 Result result() { return install().result(); }
 std::string logPath() { return install().logPath(); }
+bool scanGamesAhead() { return true; }
 bool markProvisioned() { return true; }
 void markProvisionedEarly() {}
 

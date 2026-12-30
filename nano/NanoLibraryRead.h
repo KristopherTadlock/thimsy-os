@@ -1,8 +1,11 @@
-// LibraryRead: whether the game library is known yet (see NanoMenu.h). Header-only and free of
-// Android dependencies so the host tests can exercise it.
+// LibraryRead: whether the game library is known yet, and SetupScan: the scan made while the setup
+// wizard is up (see NanoMenu.h). Header-only and free of Android dependencies so the host tests can exercise it.
 #pragma once
 
 #include <stdint.h>
+
+#include <string>
+#include <utility>
 
 namespace android {
 
@@ -34,6 +37,32 @@ private:
     bool mKnown = false;
     bool mDrivesIn = false;
     int64_t mNextLookMs = 0;
+};
+
+// The scan of the games made under the setup wizard's last pages (CU-SETUP-WORK-1), so the first home has
+// its lists. What it found is not taken before the wizard ends, and only when nothing it read from has
+// changed since: places is the mounted drives and ES-DE's ROM folder. The wizard's end scans again
+// either way.
+class SetupScan {
+public:
+    // Not while the first start still copies, nor on the page that moves files.
+    static bool may(bool platform, bool copied, bool moving) { return platform && copied && !moving; }
+    void start(std::string places) {
+        mBegun = true;
+        mPlaces = std::move(places);
+    }
+    bool begun() const { return mBegun; }
+    bool stale(const std::string& placesNow) const { return mBegun && mPlaces != placesNow; }
+    // Its result waits: the lists stay as they are while the wizard is up.
+    bool holds(bool wizardUp) const { return mBegun && wizardUp; }
+    void forget() {
+        mBegun = false;
+        mPlaces.clear();
+    }
+
+private:
+    bool mBegun = false;
+    std::string mPlaces;
 };
 
 }  // namespace android

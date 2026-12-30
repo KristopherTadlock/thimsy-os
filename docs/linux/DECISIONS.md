@@ -5499,3 +5499,17 @@ Step 3 of the plan for a shutdown plus restart in under 3 s. Unit-tested on the 
   - Nano reads some 890 fixed property names and builds more at run time (per player, per output, per package). Which of them come before the first picture depends on the theme, the settings and the devices, so a list in a unit test would be a guess.
   - The 15 others mostly have little to do at their start, and no log gives a module's own time. The plan puts the whole gain at 20 to 40 ms and drops the step under 20 ms.
   - *Would change it:* a log with each module's start time that shows one slow module Nano has no use for. That one can then move on its own.
+
+## CU-SETUP-WORK (2026-12-30): more of a new card's work is done during setup
+
+The owner, 2026-12-30: "we should handle this as part of setup" (PortMaster, CU-PM-READY-14) and "what other work have we delegated to other threads that should be in setup". Two more jobs were found. On no device yet.
+
+- **CU-SETUP-WORK-1, the first scan of the games runs under the wizard's last pages.** It waited for the wizard's end, a rule made for Android, whose setup.sh unpacks files until then, so the first home began with "Scanning for games..." (CU-FIRST-BOOT-19). On Linux nothing is copied any more once the "Configuring Thimsy..." page is done, so the scan starts then, when the drives are in, and runs under the pages after it. Setup does not wait for it. `scanGamesAhead` in `seams/SetupInstall.h` says which platform does this; the rules are `SetupScan` in `NanoLibraryRead.h`. *What keeps it right:*
+  - Its result is held until the wizard ends. So no list, no list file on the card and no picture changes under a page, and the wizard does no work for it. The scan's thread has the usual priority, not that of the thread that draws.
+  - The page that moves files (`SETUP_SDMOVE`) drops it, also one still running. It is made again after that page.
+  - At the wizard's end it is dropped when a drive came or went, or ES-DE's ROM folder changed, since it began: then the home says "Scanning for games..." as before.
+  - The wizard's end scans again in every case, as before. That finds what the BIOS page installed.
+  - A page that was given up on (`GaveUp`: the copying may still run) starts no scan; the wizard's end does, as before.
+- *The emulators' ROM folders* (`NanoRomSeed`) are not written right after the scan: the microSD pages bring the emulators' settings in step with the card and move them, and both would write the same files. They are written from the last page on ("You're all set!"), and the wizard's end asks again, which does nothing when all is done.
+- *Android keeps its order.* Its setup is short of memory on a 1 GB device while and after setup.sh runs, and nothing here was measured on one. The switch is one line in `platform/firmware/SetupInstall.cpp`.
+- *Tests:* `NanoLibraryRead_test` (`SetupScanTest`), `setup_install_test`, `test_romseed`, `test_nano_units`.

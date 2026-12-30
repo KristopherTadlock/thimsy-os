@@ -39,6 +39,7 @@ std::string logPath() {
     const char* p = getenv("NANO_HOST_SETUP_LOG");
     return p && *p ? p : "/run/thimsy/boot/setup.log";
 }
+bool scanGamesAhead() { return true; }
 bool markProvisioned() {
     nanohost::recordSys("setup provisioned");
     return true;

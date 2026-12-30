@@ -2141,7 +2141,9 @@ class UsbDockWiring(util.TestCase):
         self.assertIn("    } else if (shown && !typec::noticeHolds(shown, w, now, mTypecUnpluggedMs)) {\n", mtp)
         # The periodic ROM rescan and the library scans that wait for storage; those wait for the
         # File Explorer's own copy too, whose files have their names from the first byte.
-        self.assertIn("(now - mBgScanLastMs) > 30000)) && !mtpWritingNow()) {\n"
+        self.assertIn("(now - mBgScanLastMs) > 30000)));\n"
+                      "                    if (due && !mtpWritingNow()) {\n"
+                      "                        if (mSetupWizardActive) mSetupScan.start(setupScanPlaces());\n"
                       "                        forceRescanAllSystems();\n", menu)
         for kind in ("music", "photo", "video"):
             self.assertIn(f"{kind}StorageReady() && !mtpWritingNow() && !mFeOp)\n", menu)

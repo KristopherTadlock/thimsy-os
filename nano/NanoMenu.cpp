@@ -4034,6 +4034,8 @@ bool NanoMenu::threadLoop() {
         // Check every ~0.5s if an external trigger requested exit
         int exitCheckInterval = animating ? 30 : 5; // 30*16ms or 5*100ms
         if (ndsIdleSkip) exitCheckCounter = exitCheckInterval;   // idle ticks are 100 ms apart: check every tick
+        // Setup just ended and its scan's games wait: the home shows them now, not in half a second.
+        if (mBgScanResultReady && mSetupScan.begun() && !mSetupWizardActive) exitCheckCounter = exitCheckInterval;
         if (++exitCheckCounter >= exitCheckInterval) {
             exitCheckCounter = 0;
             // Test hook: sys.gammaos.nano.direct_test=<wav> plays that file through the direct
@@ -4419,6 +4421,8 @@ bool NanoMenu::threadLoop() {
                         // pressure (RetroArch/ROM extraction). Defer the initial ROM scan, which
                         // reads and caches every share, until setup finishes. finishSetupWizard()
                         // calls forceRescanAllSystems() itself, so the scan resumes automatically.
+                        // A platform whose copying is over earlier scans under the wizard's last pages
+                        // (setupMayScan, below).
                         if (!mSetupWizardActive) {
                             forceRescanAllSystems();
                         }
@@ -4429,7 +4433,8 @@ bool NanoMenu::threadLoop() {
                 std::vector<std::pair<std::string, std::vector<std::string>>>
                     pendingCacheWrites;
                 bool newGameFolder = false;   // games in a folder that had none (copied in, or on a card put in)
-                if (mBgScanResultReady) {
+                // The scan under the wizard's last pages waits for the wizard's end (SetupScan).
+                if (mBgScanResultReady && !mSetupScan.holds(mSetupWizardActive)) {
                     std::lock_guard<std::mutex> lock(mBgScanMutex);
                     if (mBgScanResultReady) {
                         mBgScanLastMs = elapsedRealtime();   // the 30 s to the next one (below) count from here
@@ -4526,6 +4531,7 @@ bool NanoMenu::threadLoop() {
                         }
                         mBgScanResultReady = false;
                         mXmbRomScanDone = true;
+                        mSetupScan.forget();
                         if (mLibraryRead.resultIn(mBgScanAgain)) mDisplayDirty = true;   // "Scanning for games..." ends
                     }
                 }
@@ -4599,17 +4605,20 @@ bool NanoMenu::threadLoop() {
                 // there is nothing to refresh; the timer stays due and a single
                 // rescan fires the moment the player closes.
                 if (mXmbBootCompleted && !mBgScanThreadRunning
-                    && !mXmbSystems.empty() && !mSetupWizardActive
+                    && !mXmbSystems.empty() && (!mSetupWizardActive || setupMayScan())
                     && !mVidActive && !mMpActive && !mPvActive) {
                     // !mSetupWizardActive: never walk the ROM tree during setup (competes with
-                    // setup.sh extraction I/O). Already unreachable in setup because the initial
-                    // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
+                    // setup.sh extraction I/O), except once, with the drives in, where the platform's
+                    // copying is over (setupMayScan, CU-SETUP-WORK-1).
                     // Nor while a computer writes to the card over MTP (and for 30 s after): the scan
                     // reads the same card, and a slow card's copy stalled under it (owner bug, build
                     // 43). The timer stays due and the scan runs once the copy ends.
                     int64_t now = elapsedRealtime();
                     const bool drivesCameIn = !mBgScanResultReady && mLibraryRead.scanDue(now, nanoseam::romFoldersReady);
-                    if ((mBgScanAgain || drivesCameIn || (mBgScanLastMs > 0 && (now - mBgScanLastMs) > 30000)) && !mtpWritingNow()) {
+                    const bool due = drivesCameIn || (!mSetupWizardActive
+                            && (mBgScanAgain || (mBgScanLastMs > 0 && (now - mBgScanLastMs) > 30000)));
+                    if (due && !mtpWritingNow()) {
+                        if (mSetupWizardActive) mSetupScan.start(setupScanPlaces());
                         forceRescanAllSystems();
                     }
                 }

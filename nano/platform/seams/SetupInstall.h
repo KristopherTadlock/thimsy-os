@@ -78,6 +78,11 @@ Result result();
 // when there is none to tail.
 std::string logPath();
 
+// Whether the games are scanned as soon as result() is Done, under the wizard's remaining pages
+// (CU-SETUP-WORK-1), and not only when the wizard has ended (Linux: yes, the copying is over by
+// then; Android: no, which is short of memory during setup; the host: yes).
+bool scanGamesAhead();
+
 // Marks the device provisioned at the wizard's finish (Android: the settings and locksettings
 // commands, in their old order; Linux: nothing, setup_done is Nano's own mark). May block:
 // worker thread only. False when the device is not marked, so the wizard's next start does it again.

@@ -9107,10 +9107,10 @@ index 00000000000..37f2c1eb537
 +}  // namespace nanofirmware
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp
 new file mode 100644
-index 00000000000..1d397359380
+index 00000000000..f5f37e7e7ce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/SetupInstall.cpp
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,96 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9178,6 +9178,9 @@ index 00000000000..1d397359380
 +std::string logPath() {
 +    return "/data/data/org.lineageos.setupwizard/files/gammaos_setup.log";
 +}
++
++// A 1 GB device has no memory to spare until its setup is over: the scan waits for the wizard's end.
++bool scanGamesAhead() { return false; }
 +
 +bool markProvisioned() {
 +    // Order matters: DEVICE_PROVISIONED first (triggers AMS's watchDeviceProvisioning()
@@ -13536,10 +13539,10 @@ index 00000000000..ba6149af54b
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h b/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h
 new file mode 100644
-index 00000000000..fd588f4bfe0
+index 00000000000..25ab4ad509a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/SetupInstall.h
-@@ -0,0 +1,92 @@
+@@ -0,0 +1,97 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13619,6 +13622,11 @@ index 00000000000..fd588f4bfe0
 +// The step log the installing page tails from its start, one user-facing line per step; ""
 +// when there is none to tail.
 +std::string logPath();
++
++// Whether the games are scanned as soon as result() is Done, under the wizard's remaining pages
++// (CU-SETUP-WORK-1), and not only when the wizard has ended (Linux: yes, the copying is over by
++// then; Android: no, which is short of memory during setup; the host: yes).
++bool scanGamesAhead();
 +
 +// Marks the device provisioned at the wizard's finish (Android: the settings and locksettings
 +// commands, in their old order; Linux: nothing, setup_done is Nano's own mark). May block:

@@ -233,6 +233,7 @@ TEST(LinuxSetupInstall, TheSeamWritesNoAndroidKeyAndRunsNoCommand) {
     nanoseam::setupinstall::reset();
     EXPECT_EQ(nanoseam::setupinstall::result(), Result::Running);
     EXPECT_EQ(nanoseam::setupinstall::logPath(), "/run/thimsy/boot/setup.log");
+    EXPECT_TRUE(nanoseam::setupinstall::scanGamesAhead());   // CU-SETUP-WORK-1
     EXPECT_EQ(get("persist.gammaos.setupwizard_run"), "");
     EXPECT_EQ(get("persist.gammaos.setupwizard_done"), "");
     EXPECT_EQ(get("persist.gammaos.setupwizard_exit_code"), "");
