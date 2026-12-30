@@ -14,10 +14,12 @@
 #![deny(unsafe_code)]
 
 pub mod atomic_file;
+pub mod boot_marks;
 pub mod config;
 pub mod json;
 pub mod kms;
 pub mod number;
+pub mod padd;
 #[allow(unsafe_code)]
 pub mod poll;
 #[allow(unsafe_code)]

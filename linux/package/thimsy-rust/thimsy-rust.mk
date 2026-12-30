@@ -47,7 +47,7 @@ THIMSY_RUST_STATIC = thimsy-start
 THIMSY_RUST_FEATURES = stage ota-update
 # The packages that declare a C library's or the kernel's calls themselves
 # (THIMSY_RUST_CHECK_ABI).
-THIMSY_RUST_C_USERS = thimsy-swap
+THIMSY_RUST_C_USERS = thimsy-session thimsy-swap
 
 # WebDAV and FTP network shares (linux/src/thimsy-sharefs/README.md): Nano offers
 # them where the marker is, and the family's network-shares one with it.

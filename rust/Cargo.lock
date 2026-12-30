@@ -59,6 +59,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "thimsy-session"
+version = "0.1.0"
+dependencies = [
+ "nano-rules",
+ "thimsy-base",
+ "thimsy-swap",
+]
+
+[[package]]
 name = "thimsy-sharefs"
 version = "0.1.0"
 dependencies = [

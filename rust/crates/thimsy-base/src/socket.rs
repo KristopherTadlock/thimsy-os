@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 
 //! Sockets that std::net does not have: SOCK_SEQPACKET ones, whose packets carry descriptors and whose peer the kernel
-//! names, and the one that the kernel sends its uevents to.
+//! names, and netlink ones, which the kernel sends its uevents and the changes of network interfaces to.
 
 use std::ffi::{c_int, c_uint, c_void};
 use std::io;
@@ -25,10 +25,14 @@ const SOCK_SEQPACKET: c_int = 5;
 const SOCK_FLAGS: c_int = O_NONBLOCK | O_CLOEXEC;
 const SOL_SOCKET: c_int = 1;
 const SO_PEERCRED: c_int = 17;
+const SO_RCVBUFFORCE: c_int = 33;
 const SCM_RIGHTS: c_int = 1;
+const MSG_CTRUNC: c_int = 8;
+const MSG_TRUNC: c_int = 0x20;
 const MSG_DONTWAIT: c_int = 0x40;
 const MSG_NOSIGNAL: c_int = 0x4000;
 const MSG_CMSG_CLOEXEC: c_int = 0x4000_0000;
+const NETLINK_ROUTE: c_int = 0;
 const NETLINK_KOBJECT_UEVENT: c_int = 15;
 
 #[repr(C)]
@@ -96,7 +100,23 @@ unsafe extern "C" {
     fn recv(fd: c_int, buffer: *mut c_void, size: usize, flags: c_int) -> isize;
     fn recvmsg(fd: c_int, message: *mut Message, flags: c_int) -> isize;
     fn sendmsg(fd: c_int, message: *const Message, flags: c_int) -> isize;
+    fn sendto(
+        fd: c_int,
+        buffer: *const c_void,
+        size: usize,
+        flags: c_int,
+        address: *const c_void,
+        length: c_uint,
+    ) -> isize;
+    fn setsockopt(
+        fd: c_int,
+        level: c_int,
+        name: c_int,
+        value: *const c_void,
+        length: c_uint,
+    ) -> c_int;
     fn socket(family: c_int, kind: c_int, protocol: c_int) -> c_int;
+    fn socketpair(family: c_int, kind: c_int, protocol: c_int, fds: *mut [c_int; 2]) -> c_int;
 }
 
 fn new_socket(family: u16, kind: c_int, protocol: c_int) -> io::Result<OwnedFd> {
@@ -118,6 +138,17 @@ fn bind_to<A>(fd: &OwnedFd, address: &A) -> io::Result<()> {
 pub struct Packet {
     pub text: Vec<u8>,
     pub fds: Vec<OwnedFd>,
+    /// It had more text or descriptors than there is room for.
+    pub cut: bool,
+}
+
+/// Two sockets that send packets to each other, closed at an exec. They wait, unless a call says not to.
+pub fn packet_pair() -> io::Result<(OwnedFd, OwnedFd)> {
+    let mut fds = [-1; 2];
+    // SAFETY: the kernel writes the two numbers.
+    check(unsafe { socketpair(AF_UNIX.into(), SOCK_SEQPACKET | O_CLOEXEC, 0, &mut fds) })?;
+    // SAFETY: two new descriptors that nothing else owns.
+    Ok(unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) })
 }
 
 /// One packet, without waiting (EAGAIN when there is none). None at the end: the other side has closed.
@@ -160,7 +191,8 @@ pub fn receive_packet(fd: RawFd) -> io::Result<Option<Packet>> {
         return Ok(None);
     }
     text.truncate(n);
-    Ok(Some(Packet { text, fds }))
+    let cut = message.flags & (MSG_TRUNC | MSG_CTRUNC) != 0;
+    Ok(Some(Packet { text, fds, cut }))
 }
 
 /// Sends one packet with copies of `fds`, without waiting; an error, never SIGPIPE, when the other side has gone.
@@ -289,17 +321,80 @@ pub fn accept(listening: RawFd) -> io::Result<OwnedFd> {
     Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
-/// Where the kernel tells of devices ([`crate::uevent`]), non-blocking.
-pub fn uevents() -> io::Result<OwnedFd> {
-    let fd = new_socket(AF_NETLINK, SOCK_DGRAM, NETLINK_KOBJECT_UEVENT)?;
-    let address = SockaddrNl {
-        family: AF_NETLINK,
-        pad: 0,
-        pid: 0,
-        groups: 1, // the kernel's own
+/// What a netlink socket is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Netlink {
+    /// The kernel tells of devices ([`crate::uevent`])
+    Uevents,
+    /// The kernel tells of network interfaces and routes
+    Route,
+}
+
+impl SockaddrNl {
+    /// Groups of listeners, as a mask.
+    fn groups(groups: u32) -> Self {
+        Self {
+            family: AF_NETLINK,
+            pad: 0,
+            pid: 0,
+            groups,
+        }
+    }
+}
+
+/// A netlink socket that hears nothing yet ([`join_groups`]), non-blocking.
+pub fn netlink(kind: Netlink) -> io::Result<OwnedFd> {
+    let protocol = match kind {
+        Netlink::Uevents => NETLINK_KOBJECT_UEVENT,
+        Netlink::Route => NETLINK_ROUTE,
     };
-    bind_to(&fd, &address)?;
+    new_socket(AF_NETLINK, SOCK_DGRAM, protocol)
+}
+
+/// Hears what is sent to these groups from now on. The kernel's own uevents and the changes of interfaces are group 1's.
+pub fn join_groups(fd: &OwnedFd, groups: u32) -> io::Result<()> {
+    bind_to(fd, &SockaddrNl::groups(groups))
+}
+
+/// Where the kernel tells of devices, non-blocking.
+pub fn uevents() -> io::Result<OwnedFd> {
+    let fd = netlink(Netlink::Uevents)?;
+    join_groups(&fd, 1)?;
     Ok(fd)
+}
+
+/// Sends one message to the listeners of these groups, without waiting. ECONNREFUSED: there are none.
+pub fn send_to_groups(fd: RawFd, message: &[u8], groups: u32) -> io::Result<()> {
+    let to = SockaddrNl::groups(groups);
+    // SAFETY: the message and the address with their sizes, which the kernel reads.
+    let n = unsafe {
+        sendto(
+            fd,
+            message.as_ptr().cast(),
+            message.len(),
+            MSG_DONTWAIT,
+            (&raw const to).cast(),
+            size_of::<SockaddrNl>() as c_uint,
+        )
+    };
+    usize::try_from(n)
+        .map(drop)
+        .map_err(|_| io::Error::last_os_error())
+}
+
+/// Room for so many bytes that wait to be read, over the system's own limit (root alone may).
+pub fn force_receive_buffer(fd: &OwnedFd, bytes: c_int) -> io::Result<()> {
+    // SAFETY: one int, which the kernel reads.
+    check(unsafe {
+        setsockopt(
+            fd.as_raw_fd(),
+            SOL_SOCKET,
+            SO_RCVBUFFORCE,
+            (&raw const bytes).cast(),
+            size_of::<c_int>() as c_uint,
+        )
+    })
+    .map(drop)
 }
 
 /// One message of a datagram socket, without waiting; the bytes read.

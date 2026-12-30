@@ -89,6 +89,7 @@ class Rust(util.TestCase):
         self.assertEqual(sorted(named), sorted(programs))
         self.assertEqual([p for p in packages if p not in crates()], [])
         self.assertEqual([p for p in listed("HELPER_LINKS") if p not in listed("HELPERS")], [])
+        self.assertEqual([p for p in listed("SHORT_HELPERS") if not p.startswith("thimsy-")], [])
         # thimsy-net acts by its link's name, and each link is where its caller looks for it.
         names = re.findall(r'(?m)^        Some\(b"(.*)"\) => ', text("rust", "crates", "thimsy-net", "src", "main.rs"))
         self.assertEqual(sorted(names), sorted(listed("NET_LINKS")))
@@ -102,7 +103,6 @@ class Rust(util.TestCase):
         for name, files in callers.items():
             for caller in files:
                 self.assertRegex(text(*caller.split("/")), r"/usr/share/thimsy/net/%s\b" % re.escape(name))
-        self.assertEqual([p for p in listed("SHORT_HELPERS") if not p.startswith("thimsy-")], [])
 
     def test_a_crate_that_links_a_c_library_is_checked_against_it(self):
         """What it declares by hand: rust/abi.sh knows the crate, and the image's build and tests/rust.sh run it for it. The
@@ -139,8 +139,10 @@ class Rust(util.TestCase):
 
     def test_what_rust_has_a_copy_of(self):
         """Rules and numbers that a program in C++ has too, where one side changed alone would break the other: what
-        RetroArch says and is told, the keys of a summon, who is who, the display lease's descriptor."""
+        RetroArch says and is told, the keys of a summon, the boot's marks, padd's keys, requests and list of devices, who is who,
+        the display lease's descriptor."""
         base, stage = "rust/crates/thimsy-base/src/", "rust/crates/thimsy-stage/src/core/"
+        padd = "libthimsy/include/thimsy/padd_settings.d/"
         for header, there, crate, here in (
                 ("nano/NanoRetroArchCmd.h", r'kRaSaveOnQuit = "(.*)"', stage + "retroarch.rs", r'SAVE_ON_QUIT: &str = "(.*)"'),
                 ("nano/NanoRetroArchCmd.h", r"kRaPlayingAnswers = (\d+)", stage + "retroarch.rs", r"PLAYING_ANSWERS: i32 = (\d+)"),
@@ -151,14 +153,33 @@ class Rust(util.TestCase):
                  r'KEY_SUMMON: &str = "(.*)"'),
                 ("libthimsy/include/thimsy/padd_protocol.h", r'kShowOverlayKey = "(.*?)"', stage + "stage_core.rs",
                  r'KEY_SHOW_OVERLAY: &str = "(.*)"'),
-                ("libthimsy/include/thimsy/users.h", r"THIMSY_UID_GAME (\d+)", base + "users.rs", r"UID_GAME: u32 = (\d+)"),
-                ("libthimsy/include/thimsy/users.h", r"THIMSY_UID_APP (\d+)", base + "users.rs", r"UID_APP: u32 = (\d+)"),
+                ("libthimsy/include/thimsy/boot_marks.h", r'inline constexpr const char\* \w+ = "(.*)"', base + "boot_marks.rs",
+                 r'pub const \w+: &str = "(.*)"'),
+                ("libthimsy/include/thimsy/boot_marks.h", r"kDeferredGiveUpSec = (.*);", base + "boot_marks.rs",
+                 r"DEFERRED_GIVE_UP_SEC: f64 = (.*);"),
+                ("libthimsy/include/thimsy/padd_protocol.h", r'k(?:InputDir|PaddRequestKey|BrowserCursorVerb|PadShellVerb) = "(.*)"',
+                 base + "padd.rs", r'(?:INPUT_DIR|REQUEST_KEY|BROWSER_CURSOR_VERB|PAD_SHELL_VERB): &str = "(.*)"'),
+                ("libthimsy/include/thimsy/padd_protocol.h", r"kPadShellKeys = (\d+)", base + "padd.rs", r"PAD_SHELL_KEYS: u64 = (\d+)"),
+                (padd + "actions.inc", r'k(?:DockIdle|NanoScreenOff|PadShell)Key, "(.*)"', base + "padd.rs",
+                 r'(?:DOCK_IDLE|NANO_SCREEN_OFF|PAD_SHELL)_KEY: &str = "(.*)"'),
+                (padd + "actions.inc", r'kDockWakeVerb, "(.*)"', base + "padd.rs", r'DOCK_WAKE_VERB: &str = "(.*)"'),
+                (padd + "mouse.inc", r'kMouseSaidKey, "(.*)"', base + "padd.rs", r'MOUSE_SAID_KEY: &str = "(.*)"'),
+                (padd + "router.inc", r'kPowerStateKey, "(.*)"', base + "padd.rs", r'POWER_STATE_KEY: &str = "(.*)"'),
+                ("libthimsy/include/thimsy/input_devices.h", r'kInputDevicesFile = "(.*)"', base + "padd.rs",
+                 r'INPUT_DEVICES_FILE: &str = "(.*)"'),
+                ("libthimsy/include/thimsy/input_devices.h", r'kind == ("\w+"\) out\[name\] = DeviceKind::\w+)', base + "padd.rs",
+                 lambda s: {'"%s") out[name] = DeviceKind::%s' % (word, kind)
+                            for kind, word in re.findall(r'\(DeviceKind::(\w+), "(\w+)"\)', s)}),
+                *(("libthimsy/include/thimsy/users.h", r"THIMSY_%s (\d+)" % who, base + "users.rs", r"\b%s: u32 = (\d+)" % who)
+                  for who in ("UID_NANO", "GID_NANO", "UID_GAME", "GID_GAME", "UID_APP", "GID_APP", "GID_LIBRARY",
+                              "UID_SYNCTHING", "GID_SYNCTHING")),
                 ("libthimsy/include/thimsy/kms.h", r"kLeaseFdNumber = (\d+)", base + "kms.rs", r"LEASE_FD: i32 = (\d+)"),
                 ("libthimsy/include/thimsy/kms.h", r'kLeaseFdEnv\[\] = "(.*)"', base + "kms.rs", r'LEASE_FD_ENV: &str = "(.*)"')):
             with self.subTest(there):
                 cpp = set(re.findall(there, text(*header.split("/"))))
                 self.assertTrue(cpp)
-                self.assertEqual(set(re.findall(here, text(*crate.split("/")))), cpp)
+                rust = text(*crate.split("/"))
+                self.assertEqual(here(rust) if callable(here) else set(re.findall(here, rust)), cpp)
 
     def test_the_init_library_is_there_twice(self):
         """lib.sh, which the init scripts source, and rust/crates/thimsy-init, for those of them that are programs: the

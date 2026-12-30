@@ -53,6 +53,8 @@ def users() -> dict:
 def sources(program: str):
     """(name, text) of a program's sources: its own folder's, in C++, or its crate's, in Rust."""
     for top, kinds in ((LINUX / "src", (".cpp", ".h", ".c", ".inc")), (REPO / "rust/crates", (".rs",))):
+        if kinds == (".rs",) and (LINUX / "src" / program / "CMakeLists.txt").is_file():
+            continue  # thimsy-session, while its crate is not in the image: the image has the C++
         for p in sorted((top / program / "src").rglob("*")):
             if p.suffix in kinds and "tests" not in p.parts:   # a crate's own tests
                 yield p.relative_to(top).as_posix(), p.read_text(encoding="utf-8")
