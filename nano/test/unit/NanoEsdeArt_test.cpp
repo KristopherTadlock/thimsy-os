@@ -222,6 +222,48 @@ TEST(EsdeArt, ALowerLimitHoldsAndNeverTakesWhatIsShown) {
     EXPECT_EQ(use.bytes(), (size_t)12 << 20);
 }
 
+// 1 GB: a theme with a 31 MB animation on the screen. Its pictures have the 40 MB to themselves.
+TEST(EsdeArt, AnAnimationTakesNoRoomFromThePictures) {
+    constexpr size_t MB = 1u << 20;
+    Use use;
+    use.limit(40 * MB);
+    std::set<std::string> have;
+    const auto step = [&](int logo) {
+        use.made("anim", 31 * MB, /*animation=*/true);
+        return draw(&use, &have, {"logo" + std::to_string(logo)}, 2 * MB);
+    };
+    for (int i = 0; i < 14; i++) EXPECT_EQ(step(i), 1);
+    for (int i = 13; i >= 0; i--) EXPECT_EQ(step(i), 0);   // all the way back: nothing decoded again
+    for (int i = 14; i < 60; i++) step(i);
+    EXPECT_LE(use.bytes(), (40 + 31 + 2) * MB);            // and they still have a limit
+    EXPECT_EQ(step(59), 0);
+}
+
+// 1 GB: an animation of 25 MB for each system, over three systems and back.
+TEST(EsdeArt, AnimationsOfThreeSystemsStayUnderALowLimit) {
+    constexpr size_t MB = 1u << 20;
+    Use use;
+    use.limit(40 * MB);
+    std::set<std::string> have;
+    size_t most = 0;
+    const auto visit = [&](int system) {
+        int decoded = 0;
+        for (int f = 0; f < 3; f++) {
+            use.frame();
+            for (const std::string& k : use.over()) have.erase(k);
+            const std::string anim = "anim" + std::to_string(system);
+            if (have.insert(anim).second) { use.made(anim, 25 * MB, true); decoded++; }
+            use.drawn(anim);
+        }
+        most = std::max(most, use.bytes());
+        return decoded;
+    };
+    for (int s = 0; s < 3; s++) EXPECT_EQ(visit(s), 1);
+    for (const int s : {1, 0, 1, 2}) EXPECT_EQ(visit(s), 0);
+    for (int s = 3; s < 20; s++) visit(s);
+    EXPECT_LE(most, Use::kMaxBytes + 25 * MB);   // the one just made
+}
+
 // CU-MENU-MEMORY-8: an app starts over the home, and the home stays.
 TEST(EsdeArt, BehindAnAppTheLastPicturesStay) {
     Use use;
@@ -248,6 +290,27 @@ TEST(EsdeArt, BehindAnAppTheScreenShownLastStaysWhole) {
     draw(&use, &have, screen, kScreen);
     EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"/old.webp"});
     EXPECT_EQ(use.size(), 20u);
+}
+
+// The app was started from Applications or the Quick Menu, open over the home for some time.
+TEST(EsdeArt, BehindAnAppTheScreenUnderAMenuStaysWhole) {
+    Use use;
+    std::set<std::string> have;
+    std::vector<std::string> screen;
+    for (int i = 0; i < 20; i++) screen.push_back(background(i));   // 60 MB
+    draw(&use, &have, {"/old.webp"}, kScreen);
+    use.theme();
+    for (int f = 0; f < 3; f++) {
+        draw(&use, &have, screen, kScreen);
+        use.theme();
+    }
+    for (int f = 0; f < 100; f++) draw(&use, &have, {"/status.svg"}, 4096);   // the menu
+    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"/old.webp"});
+    EXPECT_EQ(draw(&use, &have, screen, kScreen), 0);
+    use.clear();                                                    // another theme: nothing of this is left
+    use.made("a", 40u << 20);
+    for (int f = 0; f < 3; f++) use.frame();
+    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"a"});
 }
 
 TEST(EsdeArt, BehindAnAppPicturesGoBeforeTheAnimationDrawnLast) {

@@ -225,6 +225,10 @@ class Ahead {
     // now is what the app is about to take, and the home's pictures are the overlay's too (CU-MENU-MEMORY-6).
     static bool keepAll(bool roomy, long freeMb, bool launching) { return roomy || (!launching && keep(freeMb)); }
 
+    // Whether the overlay's own pages go to compressed memory at such a park: only when RAM is short now. Else the
+    // first raise in each game would wait for them to come back, and the kernel takes them itself if it must.
+    static bool pageOut(bool keepsAll, long freeMb) { return !keepsAll && !keep(freeMb); }
+
     // The overlay parked (again): the app settles anew, and a set given back may be built again.
     void parked() { *this = Ahead(pace_); }
 
@@ -292,6 +296,10 @@ class Ahead {
     // Something is being built, or is about to be: the RAM was not looked at for the rest yet (small: what is
     // next is of the small set).
     bool busy(bool left, bool small) const { return left && (small || (!gone_ && (begun_ || ramMs_ == 0))); }
+
+    // The app is up and leaves too little RAM for the small set, so it is not begun: nothing is on its way, though
+    // busy() says that something is left.
+    bool refused(bool small) const { return small && readyMs_ >= 0 && ramMs_ != 0 && !smallBegun_; }
 
     // How long the parked loop may sleep (idleMs: what it sleeps by itself).
     long long waitMs(long long nowMs, bool left, long long idleMs, bool small = false, bool early = false) const {

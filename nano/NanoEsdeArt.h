@@ -33,7 +33,9 @@ namespace esdeart {
 // The pictures in graphics memory by their cache key: a theme's, the games' and the frames of an
 // animation. Over the limit the ones not drawn for the longest go, never one drawn in this frame or the
 // last, so a screen that needs more than the limit keeps all it draws. An animation goes after the pictures:
-// they come back from the decode workers, but it is decoded whole on the render thread.
+// they come back from the decode workers, but it is decoded whole on the render thread. A limit under
+// kMaxBytes is for the pictures: animations come on top of it, or one of 31 MB would leave them no room under
+// 40 MB, but all together stay under kMaxBytes.
 class Use {
 public:
     static constexpr size_t kMaxBytes = 128u << 20;
@@ -53,6 +55,7 @@ public:
     void made(const std::string& key, size_t bytes, bool animation = false) {
         Entry& e = mEntries[key];
         mBytes = mBytes - e.bytes + bytes;
+        mAnimBytes = mAnimBytes - (e.animation ? e.bytes : 0) + (animation ? bytes : 0);
         e.bytes = bytes;
         e.frame = mFrame;
         e.animation = animation;
@@ -66,15 +69,19 @@ public:
         auto it = mEntries.find(key);
         if (it == mEntries.end()) return;
         mBytes -= it->second.bytes;
+        if (it->second.animation) mAnimBytes -= it->second.bytes;
         mEntries.erase(it);
     }
     void clear() {
         mEntries.clear();
-        mBytes = 0;
+        mBytes = mAnimBytes = 0;
+        mThemeFrame = 0;
         mGrown = false;
     }
     // A new frame begins.
     void frame() { mFrame++; }
+    // This frame draws the theme's own screen. What it drew last stays while a menu covers it, however long.
+    void theme() { mThemeFrame = mFrame; }
 
     // The keys whose textures are to go, already forgotten here. Only after a texture was made: what one
     // screen drew over the limit is still there after a menu was open over it. Down to three quarters of
@@ -83,7 +90,8 @@ public:
     std::vector<std::string> over() {
         if (!mGrown) return {};
         mGrown = false;
-        return mBytes <= mLimit ? std::vector<std::string>() : least(mLimit / 4 * 3, mLimit);
+        const size_t all = std::max(mLimit, std::min(kMaxBytes, mLimit + mAnimBytes));
+        return mBytes <= all ? std::vector<std::string>() : least(all - mLimit / 4, all);
     }
 
     // The same at a park, down to `most`, whether or not one was made since.
@@ -99,8 +107,9 @@ private:
     std::vector<std::string> least(size_t pictures, size_t animations) {
         std::vector<std::string> out;
         std::vector<std::pair<uint64_t, std::string>> old, oldAnimations;
+        const uint64_t shown = mThemeFrame > 0 ? mThemeFrame : mFrame;
         for (const auto& e : mEntries)
-            if (e.second.frame + 1 < mFrame)
+            if (e.second.frame + 1 < shown)
                 (e.second.animation ? oldAnimations : old).push_back({e.second.frame, e.first});
         std::sort(old.begin(), old.end());
         std::sort(oldAnimations.begin(), oldAnimations.end());
@@ -124,8 +133,10 @@ private:
     };
     std::unordered_map<std::string, Entry> mEntries;
     size_t mBytes = 0;
+    size_t mAnimBytes = 0;       // the animations' share of it
     size_t mLimit = kMaxBytes;
     uint64_t mFrame = 1;
+    uint64_t mThemeFrame = 0;    // the last frame that drew the theme's screen, 0 none
     bool mGrown = false;
 };
 

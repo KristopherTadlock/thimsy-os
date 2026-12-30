@@ -8049,6 +8049,7 @@ private:
     // The atlas starts low and grows to mAtlasMaxH (nanoglyph::startH; CU-MENU-MEMORY-4). The letters in it stay
     // where they are; mGlyphAtlasGen moves on, as their v coordinates change.
     int mAtlasMaxH = 0;
+    int64_t mAtlasGrowMs = 0;   // not before this again: the GPU had no room (nanoglyph::mayGrow)
     bool growGlyphAtlas();   // false: it is as large as it may be, or the GPU has no room
     void glyphAtlasRoom();   // before a picture: grows one that is nearly full, so that it need not midway
     void resetGlyphAtlas();

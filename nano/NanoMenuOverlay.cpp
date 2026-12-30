@@ -2522,7 +2522,9 @@ static void overlayQuietThread() {
 void NanoMenu::overlayMemoryTick(bool up) {
     sParkedOverApp.store(true, std::memory_order_relaxed);
     // Once a park, when the build rests: what it and the open menu freed goes back, and what is left is logged.
-    if (mHeapDue && up && mPs3MenuBuilt && !mAhead.busy(aheadLeft(), aheadSmall())) {
+    // Also where the build waits for RAM: the app is short of it then.
+    if (mHeapDue && up && (mAhead.refused(aheadSmall()) ||
+                           (mPs3MenuBuilt && !mAhead.busy(aheadLeft(), aheadSmall())))) {
         mHeapDue = false;
         std::thread([first = !mRestNoted] {
             nanoThreadNormalPriority();   // not idle priority: the render thread may wait for the heap's lock
@@ -2876,7 +2878,9 @@ void NanoMenu::overlayGpuPark() {
             }
             if (!keepAll) {
                 overlayGpuDropRest();
-                overlayPageOutSelf();   // as a whole drop does: the app that starts needs the RAM now
+                // The app that starts needs the RAM now.
+                if (overlayraise::Ahead::pageOut(keepAll, freeMb)) overlayPageOutSelf();
+                else menumemory::giveBackFreed();
             }
             // Built, but no picture of it in the look it has now (another theme, language or size since).
             if ((mAheadPhase < 0 || mAheadPhase >= kAheadIcons) && overlayRehearsalOn() &&

@@ -166,6 +166,16 @@ TEST(GlyphPack, TheAtlasDoublesUpToItsFullHeight) {
     EXPECT_EQ(grownH(2048, 2048), 2048);
 }
 
+// The GPU had no memory for it once: asked again later, and not at every letter.
+TEST(GlyphPack, AnAtlasThatCouldNotGrowTriesAgain) {
+    const int64_t failed = 50000, again = failed + android::nanoglyph::kGrowAgainMs;
+    EXPECT_TRUE(android::nanoglyph::mayGrow(512, 2048, 0, 0));
+    EXPECT_FALSE(android::nanoglyph::mayGrow(512, 2048, failed, again));
+    EXPECT_FALSE(android::nanoglyph::mayGrow(512, 2048, again - 1, again));
+    EXPECT_TRUE(android::nanoglyph::mayGrow(512, 2048, again, again));
+    EXPECT_FALSE(android::nanoglyph::mayGrow(2048, 2048, again, again));   // it is at its full height
+}
+
 // A letter keeps its texels: its coordinates in the taller atlas are the ones it would be given there.
 TEST(GlyphPack, AGrownAtlasShowsTheSameLetters) {
     for (const int y : {0, 1, 63, 130, 477}) {

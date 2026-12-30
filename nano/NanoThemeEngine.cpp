@@ -3023,6 +3023,7 @@ void NanoMenu::esdeSwapViewAnim() {
 
 void NanoMenu::renderEsde() {
     ensureEsdeTheme();
+    mEsdeArtUse.theme();
     esdeDocForAspect();
     {   // storage or the ES-DE folder came or went: the focused system's variant is chosen again
         const int mediaSig = (mStorageReady ? 1 : 0) | (mEsdeStoreWasOk ? 2 : 0);

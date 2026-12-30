@@ -57,8 +57,8 @@ void* find(Lib lib, const char* name);
 // it in memory. Returns how many could not be. Any thread.
 int loadAll();
 
-// Has the libraries' files in `dir` read into the page cache, without loading any: a first use then waits for
-// no card. Returns how many were found. Any thread.
+// Has the libraries' files in `dir` read into the page cache, and those of the libraries they need themselves,
+// without loading any: a first use then waits for no card. Returns how many were found. Any thread.
 int readAheadAll(const char* dir);
 
 template <typename F>

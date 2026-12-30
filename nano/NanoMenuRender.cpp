@@ -5070,7 +5070,7 @@ void NanoMenu::glyphPanelPass() {
 // Twice the height, the letters copied by the GPU. What was drawn from the old texture is finished with it; a
 // string being laid out is laid out again (mGlyphAtlasGen), as after a recycle.
 bool NanoMenu::growGlyphAtlas() {
-    if (mAtlasH >= mAtlasMaxH) return false;
+    if (!nanoglyph::mayGrow(mAtlasH, mAtlasMaxH, uptimeMillis(), mAtlasGrowMs)) return false;
     const int fromH = mAtlasH, toH = nanoglyph::grownH(mAtlasH, mAtlasMaxH);
     GLint prevFbo = 0;
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &prevFbo);
@@ -5094,7 +5094,9 @@ bool NanoMenu::growGlyphAtlas() {
     glDeleteFramebuffers(1, &fbo);
     if (!readable || err != GL_NO_ERROR) {
         glDeleteTextures(1, &tex);
-        mAtlasMaxH = mAtlasH;   // it is recycled from now on
+        // It is recycled meanwhile; for good where it cannot be copied.
+        if (err == GL_OUT_OF_MEMORY) mAtlasGrowMs = uptimeMillis() + nanoglyph::kGrowAgainMs;
+        else mAtlasMaxH = mAtlasH;
         ALOGW("NanoMenu: font atlas stays at %dx%d: %s 0x%x", mAtlasW, mAtlasH, readable ? "GL error" : "not readable", err);
         return false;
     }

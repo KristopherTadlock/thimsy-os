@@ -122,6 +122,41 @@ TEST(OverlayAhead, AStartingAppGetsTheRamThatAMenuClosedOverARunningOneKeeps) {
     EXPECT_TRUE(Ahead::keepAll(true, 100, true));      // 3 GB or more
 }
 
+// Its graphics memory goes back at every launch, its own pages only when RAM is short: else each game's first
+// Quick Menu would read them back.
+TEST(OverlayAhead, ALaunchPagesTheOverlayOutOnlyWhenRamIsShort) {
+    EXPECT_FALSE(Ahead::pageOut(/*keepsAll=*/false, 600));
+    EXPECT_FALSE(Ahead::pageOut(false, Ahead::kKeepMb));
+    EXPECT_TRUE(Ahead::pageOut(false, Ahead::kKeepMb - 1));
+    EXPECT_TRUE(Ahead::pageOut(false, -1));                          // /proc/meminfo not read
+    EXPECT_FALSE(Ahead::pageOut(true, 100));                         // 3 GB or more
+}
+
+// CU-MENU-MEMORY-7: a build that waits for RAM is not one that is busy.
+TEST(OverlayAhead, ASmallSetWithoutRamIsKnownAsRefused) {
+    Ahead a;
+    long mb = Ahead::kSmallMb - 1;
+    const auto ram = [&] { return mb; };
+    EXPECT_FALSE(a.refused(true));                                   // the app loads
+    a.next(0, true, true, ram, true);
+    EXPECT_FALSE(a.refused(true));                                   // it settles: the RAM was not looked at
+    a.next(2000, true, true, ram, true);
+    EXPECT_TRUE(a.refused(true));
+    EXPECT_FALSE(a.refused(false));                                  // the small set is there
+    mb = 400;
+    EXPECT_EQ(a.next(7000, true, true, ram, true), Ahead::Do::Part);
+    EXPECT_FALSE(a.refused(true));                                   // it is being built
+
+    Ahead early;                                                     // refused while the app loaded: asked again after
+    mb = Ahead::kSmallMb - 1;
+    early.next(0, false, true, ram, true, true);
+    EXPECT_FALSE(early.refused(true));
+    early.next(100, true, true, ram, true, true);
+    EXPECT_FALSE(early.refused(true));
+    early.next(2100, true, true, ram, true, true);
+    EXPECT_TRUE(early.refused(true));
+}
+
 // The small set (CU-QUICK-RAISE-4): less RAM to start, finished once begun, and never the one a Drop is meant for.
 TEST(OverlayAhead, TheSmallSetNeedsLessRamThanTheRest) {
     Ahead a;
