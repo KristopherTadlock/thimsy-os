@@ -22,8 +22,9 @@
 // form: the arguments and the answer are values written one after another (NanoFfiWire.h), and what each takes and gives
 // is in the module's file in rust/crates/nano-ffi/src.
 //
-// A program that links the library links with --gc-sections: the library calls zlib and others for some modules, and a
-// program without those modules does not have them.
+// A program that links the library links with --gc-sections: the library calls zlib and libcrypto for some modules, and a
+// program without those modules does not have them. Where another of its libraries needs one of the two, GNU's linker
+// still wants to see it: then it goes last, after --as-needed.
 #pragma once
 
 #include <stddef.h>
@@ -65,6 +66,29 @@ typedef void (*NanoFfiDrop)(void* self);
 NANO_FFI_CALL(nano_ffi_json_parse);
 NANO_FFI_CALL(nano_ffi_json_serialize);
 NANO_FFI_CALL(nano_ffi_json_utf8_text);
+
+// NanoAtomicFile.h
+NANO_FFI_CALL(nano_ffi_atomic_write);
+NANO_FFI_CALL(nano_ffi_atomic_copy);
+NANO_FFI_CALL(nano_ffi_atomic_open_temp);
+
+// NanoSharedFiles.h
+NANO_FFI_CALL(nano_ffi_shared_is_private);
+NANO_FFI_CALL(nano_ffi_shared_may_lead_to);
+NANO_FFI_CALL(nano_ffi_shared_real_path);
+NANO_FFI_CALL(nano_ffi_shared_open_folder);
+NANO_FFI_CALL(nano_ffi_shared_open_read);
+NANO_FFI_CALL(nano_ffi_shared_folder_of);
+NANO_FFI_CALL(nano_ffi_shared_create_new);
+NANO_FFI_CALL(nano_ffi_shared_may_write_in);
+NANO_FFI_CALL(nano_ffi_shared_replace);
+NANO_FFI_CALL(nano_ffi_shared_copy);
+NANO_FFI_CALL(nano_ffi_shared_move);
+NANO_FFI_NEW(nano_ffi_new_file);
+NANO_FFI_CALL(nano_ffi_new_file_fd);
+NANO_FFI_CALL(nano_ffi_new_file_write);
+NANO_FFI_CALL(nano_ffi_new_file_commit);
+NANO_FFI_DROP(nano_ffi_new_file_free);
 
 }  // extern "C"
 

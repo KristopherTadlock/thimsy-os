@@ -15,6 +15,7 @@
 //!   do not use it at once.
 
 use std::ffi::c_void;
+use std::os::fd::{IntoRawFd, OwnedFd};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nano_core::wire::{Get, In, Out, Put};
@@ -160,6 +161,17 @@ pub unsafe fn host_of(host: *const Host) -> Host {
         ask: None,
         stopped: std::ptr::null(),
     })
+}
+
+/// What C++ gets of something done: the number of the error, which nanoffi::done puts in errno, or 0.
+pub fn error_number(result: std::io::Result<()>) -> i32 {
+    result.map_or_else(|e| nano_sys::errno::number(&e), |()| 0)
+}
+
+/// A file that was opened for C++, which owns it from here on (nanoffi::opened): its descriptor, or the number of the
+/// error below zero.
+pub fn new_descriptor(result: std::io::Result<impl Into<OwnedFd>>) -> i32 {
+    result.map_or_else(|e| -error_number(Err(e)), |file| file.into().into_raw_fd())
 }
 
 /// Functions for C++:

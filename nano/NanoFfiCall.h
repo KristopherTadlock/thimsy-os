@@ -27,6 +27,8 @@
 // An object: nanoffi::Object keeps what a _new function made and gives it to its _free.
 #pragma once
 
+#include <errno.h>
+
 #include <atomic>
 #include <functional>
 #include <utility>
@@ -89,6 +91,17 @@ R call(NanoFfiFunction function, const T&... argument) { return callOn<R>(functi
 template <class R, class... T>
 R call(NanoFfiFunction function, const Host& host, const T&... argument) {
     return callOn<R>(function, nullptr, host.c(), argument...);
+}
+
+// The answer of a call that gives C's error number, 0 for none: whether it worked, with errno set where it did not.
+inline bool done(int error) {
+    if (error != 0) errno = error;
+    return error == 0;
+}
+// The same of a call that opens a file, which gives its descriptor or the error number below zero: the descriptor, or -1.
+inline int opened(int answer) {
+    if (answer < 0) errno = -answer;
+    return answer < 0 ? -1 : answer;
 }
 
 // An object of the Rust's. Two threads do not use it at once.

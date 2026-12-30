@@ -5,12 +5,16 @@ version = 4
 [[package]]
 name = "nano-core"
 version = "0.1.0"
+dependencies = [
+ "nano-sys",
+]
 
 [[package]]
 name = "nano-ffi"
 version = "0.1.0"
 dependencies = [
  "nano-core",
+ "nano-sys",
 ]
 
 [[package]]
@@ -23,6 +27,10 @@ dependencies = [
 
 [[package]]
 name = "nano-rules"
+version = "0.1.0"
+
+[[package]]
+name = "nano-sys"
 version = "0.1.0"
 
 [[package]]

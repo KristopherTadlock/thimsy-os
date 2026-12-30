@@ -197,8 +197,8 @@ NANO_RUST_HEADERS = ("NanoFfi.h", "NanoFfiCall.h", "NanoFfiWire.h")
 
 def nano_rust(work=None):
     """What a g++ line needs that has one of Nano's files whose code is Rust: the library, which rust/build.sh makes
-    (its compiler is downloaded the first time) where the C++ suites have theirs, and --gc-sections (nano/NanoFfi.h). It
-    goes after the sources. WORK: a folder that the sources were copied to, which gets the headers of it."""
+    (its compiler is downloaded the first time) where the C++ suites have theirs, --gc-sections and the C libraries it
+    calls (nano/NanoFfi.h). It goes after the sources. WORK: a folder that the sources were copied to, which gets the headers of it."""
     if work:
         for name in NANO_RUST_HEADERS:
             shutil.copyfile(os.path.join(ROOT, "nano", name), os.path.join(work, name))
@@ -212,7 +212,9 @@ def nano_rust(work=None):
         if proc.returncode:
             raise AssertionError("rust/build.sh failed:\n" + proc.stderr)
         _NANO_RUST.append(os.path.join(out, "lib", "libnano_ffi.a"))
-    return [_NANO_RUST[0], "-Wl,--gc-sections"]
+    libraries = [lib for lib, header in (("-lz", "zlib.h"), ("-lcrypto", "openssl/evp.h"))
+                 if os.path.exists(os.path.join("/usr/include", header))]
+    return [_NANO_RUST[0], "-Wl,--gc-sections", "-Wl,--as-needed", *libraries]
 
 
 def run(cmd, env=None, cwd=None, input=None, timeout=120, path_prepend=()):

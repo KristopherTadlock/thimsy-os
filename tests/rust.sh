@@ -29,8 +29,8 @@ export THIMSY_RUST_TARGET_DIR="$out/target"
 crates=(--workspace)
 formatted=(--all)
 if [ "$image" = android ]; then
-  crates=(--package nano-ffi --package nano-core)
-  formatted=(--package nano-ffi --package nano-core)
+  crates=(--package nano-ffi --package nano-core --package nano-sys)
+  formatted=(--package nano-ffi --package nano-core --package nano-sys)
 fi
 
 failed=""
@@ -92,7 +92,7 @@ linux_libraries() {
 
 tested=("${crates[@]}")
 # The crates that declare a C library's or the kernel's calls themselves.
-linked=(thimsy-session thimsy-swap)
+linked=(nano-sys thimsy-session thimsy-swap)
 # links CRATE LIBRARY...: pkg-config's names.
 links() {
   local crate="$1"

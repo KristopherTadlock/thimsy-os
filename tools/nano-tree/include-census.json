@@ -112,6 +112,11 @@
     "shim:compat/include/log/log.h"
    ]
   },
+  "NanoAtomicFile.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
+   ]
+  },
   "NanoAudio.cpp": {
    "includes": [
     "nano:NanoAc3.h",
@@ -2523,6 +2528,7 @@
   },
   "NanoSharedFiles.h": {
    "includes": [
+    "nano:NanoFfiCall.h",
     "nano:platform/seams/PrivatePlaces.h"
    ]
   },

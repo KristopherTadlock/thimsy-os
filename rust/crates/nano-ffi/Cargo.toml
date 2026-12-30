@@ -15,6 +15,7 @@ crate-type = ["staticlib", "rlib"]
 
 [dependencies]
 nano-core = { path = "../nano-core" }
+nano-sys = { path = "../nano-sys" }
 
 [lints]
 workspace = true

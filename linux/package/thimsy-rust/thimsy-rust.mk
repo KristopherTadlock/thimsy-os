@@ -16,7 +16,7 @@ THIMSY_RUST_SOURCE = rust-$(THIMSY_RUST_VERSION).tar.gz
 # Rust's standard library is in the archive too.
 THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi, thimsy-sharefs, and what thimsy-start draws with), Apache-2.0 or MIT (nano-rules, in thimsy-session and thimsy-swap; the Rust standard library)
 THIMSY_RUST_LICENSE_FILES = LICENSE crates/thimsy-base/LICENSE
-THIMSY_RUST_DEPENDENCIES = host-rustc host-pkgconf
+THIMSY_RUST_DEPENDENCIES = host-rustc host-pkgconf zlib
 THIMSY_RUST_INSTALL_STAGING = YES
 THIMSY_RUST_INSTALL_IMAGES = YES
 # Cargo's packages, and the programs among what they make, each for /usr/bin.
@@ -55,7 +55,7 @@ THIMSY_RUST_FEATURES += keep-running
 endif
 # The packages that declare a C library's or the kernel's calls themselves
 # (THIMSY_RUST_CHECK_ABI).
-THIMSY_RUST_C_USERS = thimsy-session thimsy-swap
+THIMSY_RUST_C_USERS = nano-sys thimsy-session thimsy-swap
 
 # WebDAV and FTP network shares (linux/src/thimsy-sharefs/README.md): Nano offers
 # them where the marker is, and the family's network-shares one with it.

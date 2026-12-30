@@ -17328,10 +17328,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..51228a04289
+index 00000000000..3d9a740f200
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,108 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17356,8 +17356,9 @@ index 00000000000..51228a04289
 +// form: the arguments and the answer are values written one after another (NanoFfiWire.h), and what each takes and gives
 +// is in the module's file in rust/crates/nano-ffi/src.
 +//
-+// A program that links the library links with --gc-sections: the library calls zlib and others for some modules, and a
-+// program without those modules does not have them.
++// A program that links the library links with --gc-sections: the library calls zlib and libcrypto for some modules, and a
++// program without those modules does not have them. Where another of its libraries needs one of the two, GNU's linker
++// still wants to see it: then it goes last, after --as-needed.
 +#pragma once
 +
 +#include <stddef.h>
@@ -17400,6 +17401,29 @@ index 00000000000..51228a04289
 +NANO_FFI_CALL(nano_ffi_json_serialize);
 +NANO_FFI_CALL(nano_ffi_json_utf8_text);
 +
++// NanoAtomicFile.h
++NANO_FFI_CALL(nano_ffi_atomic_write);
++NANO_FFI_CALL(nano_ffi_atomic_copy);
++NANO_FFI_CALL(nano_ffi_atomic_open_temp);
++
++// NanoSharedFiles.h
++NANO_FFI_CALL(nano_ffi_shared_is_private);
++NANO_FFI_CALL(nano_ffi_shared_may_lead_to);
++NANO_FFI_CALL(nano_ffi_shared_real_path);
++NANO_FFI_CALL(nano_ffi_shared_open_folder);
++NANO_FFI_CALL(nano_ffi_shared_open_read);
++NANO_FFI_CALL(nano_ffi_shared_folder_of);
++NANO_FFI_CALL(nano_ffi_shared_create_new);
++NANO_FFI_CALL(nano_ffi_shared_may_write_in);
++NANO_FFI_CALL(nano_ffi_shared_replace);
++NANO_FFI_CALL(nano_ffi_shared_copy);
++NANO_FFI_CALL(nano_ffi_shared_move);
++NANO_FFI_NEW(nano_ffi_new_file);
++NANO_FFI_CALL(nano_ffi_new_file_fd);
++NANO_FFI_CALL(nano_ffi_new_file_write);
++NANO_FFI_CALL(nano_ffi_new_file_commit);
++NANO_FFI_DROP(nano_ffi_new_file_free);
++
 +}  // extern "C"
 +
 +static_assert(sizeof(std::atomic<bool>) == 1, "Rust has it as an AtomicBool");
@@ -17418,10 +17442,10 @@ index 00000000000..51228a04289
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h b/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h
 new file mode 100644
-index 00000000000..58e1f02003d
+index 00000000000..b40a1a4da2a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfiCall.h
-@@ -0,0 +1,126 @@
+@@ -0,0 +1,139 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -17450,6 +17474,8 @@ index 00000000000..58e1f02003d
 +//
 +// An object: nanoffi::Object keeps what a _new function made and gives it to its _free.
 +#pragma once
++
++#include <errno.h>
 +
 +#include <atomic>
 +#include <functional>
@@ -17513,6 +17539,17 @@ index 00000000000..58e1f02003d
 +template <class R, class... T>
 +R call(NanoFfiFunction function, const Host& host, const T&... argument) {
 +    return callOn<R>(function, nullptr, host.c(), argument...);
++}
++
++// The answer of a call that gives C's error number, 0 for none: whether it worked, with errno set where it did not.
++inline bool done(int error) {
++    if (error != 0) errno = error;
++    return error == 0;
++}
++// The same of a call that opens a file, which gives its descriptor or the error number below zero: the descriptor, or -1.
++inline int opened(int answer) {
++    if (answer < 0) errno = -answer;
++    return answer < 0 ? -1 : answer;
 +}
 +
 +// An object of the Rust's. Two threads do not use it at once.

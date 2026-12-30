@@ -872,7 +872,7 @@ index 00000000000..4891137ee89
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk b/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk
 new file mode 100644
-index 00000000000..c4a2c14a2d1
+index 00000000000..86fcb7318ba
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk
 @@ -0,0 +1,50 @@
@@ -917,7 +917,7 @@ index 00000000000..c4a2c14a2d1
 +all: $(O)/nano-bootpack
 +
 +$(O)/nano-bootpack: $(PACK_OBJS) $(NANO_FFI)
-+	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ $(FREETYPE_LIBS) -lm -lpthread -ldl -o $@
++	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ $(FREETYPE_LIBS) -lm -lpthread -ldl -Wl,--as-needed -lz -o $@
 +
 +$(O)/%.o: $(PACK_NANO)/%.cpp
 +	@mkdir -p $(@D)

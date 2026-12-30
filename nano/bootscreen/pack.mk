@@ -39,7 +39,7 @@ PACK_INCLUDES := -I$(PACK_NANO) -I$(PACK_NANO)/platform/linux -I$(PACK_NANO)/boo
 all: $(O)/nano-bootpack
 
 $(O)/nano-bootpack: $(PACK_OBJS) $(NANO_FFI)
-	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ $(FREETYPE_LIBS) -lm -lpthread -ldl -o $@
+	$(CXX) $(LDFLAGS) -Wl,--gc-sections $^ $(FREETYPE_LIBS) -lm -lpthread -ldl -Wl,--as-needed -lz -o $@
 
 $(O)/%.o: $(PACK_NANO)/%.cpp
 	@mkdir -p $(@D)

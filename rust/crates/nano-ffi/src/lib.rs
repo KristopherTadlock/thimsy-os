@@ -10,6 +10,7 @@
 //! form ([`bridge`]).
 
 pub mod bridge;
+pub mod files;
 pub mod json;
 
 use std::ffi::c_char;

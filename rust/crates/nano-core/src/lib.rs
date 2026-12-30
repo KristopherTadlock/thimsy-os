@@ -8,6 +8,18 @@
 
 #![forbid(unsafe_code)]
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+pub mod files;
 pub mod json;
 pub mod number;
+#[cfg(test)]
+mod testing;
 pub mod wire;
+
+/// A path's bytes as the standard library takes them.
+pub fn path(bytes: &[u8]) -> &Path {
+    Path::new(OsStr::from_bytes(bytes))
+}

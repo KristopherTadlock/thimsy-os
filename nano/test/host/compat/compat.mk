@@ -91,9 +91,11 @@ COMPAT_LIBTHIMSY_ASAN := $(COMPAT_LIBTHIMSY_O)/asan/libthimsy.a
 COMPAT_LIBTHIMSY_REL := $(COMPAT_LIBTHIMSY_O)/rel/libthimsy.a
 
 # libthimsy.a has the one Rust library of the program in it, here Nano's (rust/libthimsy.mk), which wants
-# --gc-sections (NanoFfi.h).
-NANOCOMPAT_ASAN_LIBS := $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) $(NANOCOMPAT_IMAGE_LDLIBS) -pthread -Wl,--gc-sections
-NANOCOMPAT_REL_LIBS := $(COMPAT_REL_LIB) $(COMPAT_LIBTHIMSY_REL) $(NANOCOMPAT_IMAGE_LDLIBS) -pthread -Wl,--gc-sections
+# --gc-sections and, after it, the C libraries that some of its modules call (NanoFfi.h).
+NANOCOMPAT_RUST_LDLIBS := -Wl,--gc-sections -Wl,--push-state,--as-needed \
+	$(if $(call compat_has_header,zlib.h),-lz) $(if $(call compat_has_header,openssl/evp.h),-lcrypto) -Wl,--pop-state
+NANOCOMPAT_ASAN_LIBS := $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) $(NANOCOMPAT_IMAGE_LDLIBS) $(NANOCOMPAT_RUST_LDLIBS) -pthread
+NANOCOMPAT_REL_LIBS := $(COMPAT_REL_LIB) $(COMPAT_LIBTHIMSY_REL) $(NANOCOMPAT_IMAGE_LDLIBS) $(NANOCOMPAT_RUST_LDLIBS) -pthread
 COMPAT_LIBTHIMSY_MAKE = $(MAKE) --no-print-directory -C $(COMPAT_LIBTHIMSY_DIR) O=$(COMPAT_LIBTHIMSY_O) \
 	THIMSY_RUST_LIBRARY=libnano_ffi.a
 
