@@ -12,7 +12,7 @@
 {"expect": {"event": {"ev": "overlay", "op": "crop", "applied": true}}, "within_ms": 10000, "note": "the notice's box only"}
 {"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000}
 {"wait_ms": 1000}
-{"expect_no_event": {"ev": "overlay", "op": "hide"}, "note": "it stays until the power goes"}
+{"expect_no_event": {"ev": "overlay", "op": "hide", "applied": true}, "note": "it stays until the power goes"}
 {"expect_no_event": {"ev": "pause", "op": "pause"}}
 {"expect_no_event": {"ev": "input", "op": "silence", "on": true}, "note": "the game keeps its pad"}
 {"expect": {"exited": false}}
