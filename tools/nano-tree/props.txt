@@ -746,6 +746,7 @@ sys.gammaos.nano.typec
 sys.gammaos.nano.typec_port
 sys.gammaos.nano.uri_grant
 sys.gammaos.nano.usb_applied
+sys.gammaos.nano.wave
 sys.gammaos.nano.wifi_generation
 sys.gammaos.nano.win_drawn_pkg
 sys.gammaos.nano.xmb_color_phase

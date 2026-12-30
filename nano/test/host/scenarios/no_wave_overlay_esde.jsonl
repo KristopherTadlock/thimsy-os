@@ -1,0 +1,12 @@
+# CU-LOOK-8: the Quick Menu over a game in the ES-DE look, made ready ahead and raised, without the XMB wave.
+{"boot": {"overlay": true, "props": {"persist.gammaos.nano.ndstheme": "3", "sys.thimsy.host.overlay_app_up": "1"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"event": {"ev": "overlay", "op": "create", "applied": true}}, "within_ms": 30000}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.raise_ready", "value": "drawn"}}, "within_ms": 120000, "note": "made ready behind the game"}
+{"set_prop": {"sys.gammaos.nano.qs_summon": "1", "sys.gammaos.nano.show_overlay": "1"}}
+{"expect": {"event": {"ev": "overlay", "op": "show", "applied": true, "stale": false}}, "within_ms": 10000}
+{"expect": {"event": {"ev": "input", "op": "silence", "on": true}}, "within_ms": 5000}
+{"wait_ms": 1500}
+{"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.wave"}, "note": "neither made ready nor raised with it"}
+{"feed": [{"press": "B"}]}
+{"expect_order": [{"ev": "overlay", "op": "show", "applied": true}, {"ev": "overlay", "op": "hide", "applied": true}], "within_ms": 10000}
+{"quit": true}
