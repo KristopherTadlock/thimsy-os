@@ -37,6 +37,8 @@ namespace esdeart {
 class Use {
 public:
     static constexpr size_t kMaxBytes = 128u << 20;
+    // What a home that stays behind an app keeps of them (Android with 3 GB or more; CU-MENU-MEMORY-8).
+    static constexpr size_t kBehindAppBytes = 32u << 20;
 
     // The limit for this device (CU-MENU-MEMORY-5): by its RAM, but never under 16 full screens.
     static size_t limitFor(long memTotalKb, int w, int h) {
@@ -79,10 +81,23 @@ public:
     // the limit, so that not every new picture sends one away; animations only down to the limit, and the
     // one drawn last before those on screen stays, or a step back and forth would decode it each time.
     std::vector<std::string> over() {
-        std::vector<std::string> out;
-        if (!mGrown) return out;
+        if (!mGrown) return {};
         mGrown = false;
-        if (mBytes <= mLimit) return out;
+        return mBytes <= mLimit ? std::vector<std::string>() : least(mLimit / 4 * 3, mLimit);
+    }
+
+    // The same at a park, down to `most`, whether or not one was made since.
+    std::vector<std::string> downTo(size_t most) {
+        return mBytes <= most ? std::vector<std::string>() : least(most, most);
+    }
+
+    size_t bytes() const { return mBytes; }
+    size_t size() const { return mEntries.size(); }
+
+private:
+    // The least recently drawn, forgotten here: pictures down to one size, then animations down to the other.
+    std::vector<std::string> least(size_t pictures, size_t animations) {
+        std::vector<std::string> out;
         std::vector<std::pair<uint64_t, std::string>> old, oldAnimations;
         for (const auto& e : mEntries)
             if (e.second.frame + 1 < mFrame)
@@ -97,15 +112,11 @@ public:
                 out.push_back(std::move(o.second));
             }
         };
-        drop(old, mLimit / 4 * 3);
-        drop(oldAnimations, mLimit);
+        drop(old, pictures);
+        drop(oldAnimations, animations);
         return out;
     }
 
-    size_t bytes() const { return mBytes; }
-    size_t size() const { return mEntries.size(); }
-
-private:
     struct Entry {
         size_t bytes = 0;
         uint64_t frame = 0;   // the last frame that drew it

@@ -330,17 +330,19 @@ class Ahead {
 class FocusedFor {
  public:
     static constexpr int kPictureMs = 4000;
-    // app: the package with focus, "" none.
-    bool up(long long nowMs, const std::string& app) {
-        if (app != app_) {
+    // app: the package with focus, "" none. launch: what the launch that brought it is known by, another for
+    // each: RetroArch with the next game is the same package, and loads anew (CU-MENU-MEMORY-8).
+    bool up(long long nowMs, const std::string& app, const std::string& launch = std::string()) {
+        if (app != app_ || launch != launch_) {
             app_ = app;
+            launch_ = launch;
             sinceMs_ = nowMs;
         }
         return !app_.empty() && nowMs - sinceMs_ >= kPictureMs;
     }
 
  private:
-    std::string app_;
+    std::string app_, launch_;
     long long sinceMs_ = 0;
 };
 

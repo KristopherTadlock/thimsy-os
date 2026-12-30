@@ -135,6 +135,23 @@ TEST(MenuMemory, LinuxsRanges) {
     for (const Range& r : got) EXPECT_LT(r.from, 0x7f37000000u);               // FFmpeg, ICU, curl, [stack], [vdso]
 }
 
+// Android's home (CU-MENU-MEMORY-1): bionic names the heap and the stacks, and neither is locked.
+TEST(MenuMemory, AndroidsHomeLocksItsProgramAndDriverAlone) {
+    Kernel k;
+    std::vector<uintptr_t> lockedAt;
+    Calls c = k.calls();
+    c.lock = [&](uintptr_t at, size_t) { lockedAt.push_back(at); return 0; };
+    c.ahead = [](uintptr_t, size_t) { return 0; };
+    EXPECT_EQ(lockProgram(c), 0);
+    EXPECT_EQ(lockedAt, Starts({0x5c00000000, 0x5c00510000, 0x7106000000, 0x7109000000}));
+}
+
+TEST(MenuMemory, PowerVrsDriverIsMoreThanItsThinGlesLibrary) {
+    for (const char* lib : {"/vendor/lib64/egl/libGLESv2_POWERVR_ROGUE.so", "/vendor/lib64/libIMGegl.so",
+                            "/vendor/lib64/libsrv_um.so"})
+        EXPECT_EQ(kindOf("r-xp", 7, lib, false), Kind::Driver) << lib;
+}
+
 // The home's lock (CU-MENU-MEMORY-1): the image's program has this name, and its tables count too.
 TEST(MenuMemory, TheHomesLockTakesTheProgramAndTheDriverAlone) {
     Kernel k;

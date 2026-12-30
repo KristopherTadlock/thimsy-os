@@ -110,7 +110,7 @@ bool needsComposer();
 //     the menu by the device's RAM alone (the host; Android with persist.gammaos.nano.raise.small_set 0).
 //   - Starting: it does, but the app has no picture yet, so it is still loading.
 //   - Up: the app's picture is on the screen (Linux: the hook in the game has sent its buffers, which
-//     it makes once the game has set its video mode; Android: it has had focus for a while, FocusedFor).
+//     it makes once the game has set its video mode; Android: it has had focus for a while since its launch, FocusedFor).
 enum class AppBehind { NotAsked, Starting, Up };
 AppBehind appBehind();
 

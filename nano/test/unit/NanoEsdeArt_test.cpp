@@ -221,3 +221,40 @@ TEST(EsdeArt, ALowerLimitHoldsAndNeverTakesWhatIsShown) {
     EXPECT_EQ(use.size(), 6u);                 // all of this frame's, over the limit
     EXPECT_EQ(use.bytes(), (size_t)12 << 20);
 }
+
+// CU-MENU-MEMORY-8: an app starts over the home, and the home stays.
+TEST(EsdeArt, BehindAnAppTheLastPicturesStay) {
+    Use use;
+    std::set<std::string> have;
+    for (int s = 0; s < 40; s++) draw(&use, &have, {background(s)}, kScreen);   // 3 MB each: 120
+    const size_t before = use.bytes();
+    std::vector<std::string> gone = use.downTo(Use::kBehindAppBytes);
+    EXPECT_LE(use.bytes(), Use::kBehindAppBytes);
+    EXPECT_EQ(use.bytes() + gone.size() * kScreen, before);
+    EXPECT_EQ(use.size(), 10u);
+    EXPECT_EQ(std::count(gone.begin(), gone.end(), background(0)), 1);     // the oldest goes
+    EXPECT_EQ(std::count(gone.begin(), gone.end(), background(39)), 0);    // the last one stays
+    EXPECT_TRUE(use.downTo(Use::kBehindAppBytes).empty());                 // the next park finds nothing
+}
+
+TEST(EsdeArt, BehindAnAppTheScreenShownLastStaysWhole) {
+    Use use;
+    std::set<std::string> have;
+    std::vector<std::string> screen;
+    for (int i = 0; i < 20; i++) screen.push_back(background(i));   // 60 MB: a big monitor
+    draw(&use, &have, {"/old.webp"}, kScreen);
+    use.frame();
+    use.frame();
+    draw(&use, &have, screen, kScreen);
+    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"/old.webp"});
+    EXPECT_EQ(use.size(), 20u);
+}
+
+TEST(EsdeArt, BehindAnAppPicturesGoBeforeTheAnimationDrawnLast) {
+    Use use;
+    use.frame();
+    use.made("anim", 40u << 20, /*animation=*/true);
+    use.made("still", 10u << 20);
+    for (int i = 0; i < 3; i++) use.frame();
+    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"still"});   // decoding it again would hitch
+}

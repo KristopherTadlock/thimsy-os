@@ -1690,7 +1690,11 @@ void NanoMenu::esdeArtTrim() {
     static const long kMemKb = menumemory::kbOf(menumemory::readAll("/proc/meminfo"), "MemTotal");
     static const int kSetMb = property_get_int32("persist.gammaos.nano.art_mb", 0);
     mEsdeArtUse.limit(kSetMb > 0 ? (size_t)kSetMb << 20 : esdeart::Use::limitFor(kMemKb, mWidth, mHeight));
-    for (const std::string& key : mEsdeArtUse.over()) {
+    esdeArtDelete(mEsdeArtUse.over());
+}
+
+void NanoMenu::esdeArtDelete(const std::vector<std::string>& keys) {
+    for (const std::string& key : keys) {
         const size_t n = kAnimUse.size();
         if (key.size() > n && key.compare(key.size() - n, n, kAnimUse) == 0) {
             auto a = mEsdeAnimCache.find(key.substr(0, key.size() - n));

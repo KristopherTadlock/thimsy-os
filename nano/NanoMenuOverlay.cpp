@@ -2867,6 +2867,13 @@ void NanoMenu::overlayGpuPark() {
         if (keepAll || mSmallSet) {
             mOverlayGpuKept = true;
             esdeArtCancelAll();
+            if (launching && keepAll) {   // a roomy device: the pictures drawn last are enough for the way back
+                const size_t before = mEsdeArtUse.bytes();
+                esdeArtDelete(mEsdeArtUse.downTo(esdeart::Use::kBehindAppBytes));
+                if (before != mEsdeArtUse.bytes())
+                    ALOGI("overlay: the theme's pictures: %zu of %zu MB kept behind the app",
+                          mEsdeArtUse.bytes() >> 20, before >> 20);
+            }
             if (!keepAll) {
                 overlayGpuDropRest();
                 overlayPageOutSelf();   // as a whole drop does: the app that starts needs the RAM now

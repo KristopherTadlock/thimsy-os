@@ -242,6 +242,18 @@ TEST(OverlayAhead, AnAppHasItsPictureSomeSecondsAfterFocus) {
     EXPECT_TRUE(f.up(20002 + 2 * k, "org.a"));
 }
 
+// CU-MENU-MEMORY-8: Android's overlay is not asked while it is the home, so it sees RetroArch twice in a row.
+TEST(OverlayAhead, TheSamePackageLaunchedAgainLoadsAnew) {
+    android::overlayraise::FocusedFor f;
+    const int k = android::overlayraise::FocusedFor::kPictureMs;
+    EXPECT_FALSE(f.up(1000, "com.retroarch", "500"));
+    EXPECT_TRUE(f.up(1000 + k, "com.retroarch", "500"));
+    EXPECT_TRUE(f.up(90000, "com.retroarch", "500"));             // its Quick Menu closed: still up
+    EXPECT_FALSE(f.up(99000, "com.retroarch", "98000"));          // the next game
+    EXPECT_FALSE(f.up(99000 + k - 1, "com.retroarch", "98000"));
+    EXPECT_TRUE(f.up(99000 + k, "com.retroarch", "98000"));
+}
+
 TEST(OverlayRaise, OnlyMinimaDoesWithoutTheWave) {
     using android::overlayraise::lookHasNoWave;
     EXPECT_FALSE(lookHasNoWave(false, false, false, false));   // the XMB

@@ -5555,6 +5555,7 @@ private:
     // limit (NanoEsdeArt.h).
     esdeart::Use mEsdeArtUse;
     void esdeArtTrim();
+    void esdeArtDelete(const std::vector<std::string>& keys);   // what mEsdeArtUse let go
     // Read gamelists/<system>/gamelist.xml on the gamelist worker (NanoThemeEngine.cpp).
     enum { kGlPrefetch = 0, kGlNow = 1, kGlWait = 2 };
     void esdeEnsureGamelistLoaded(int sysIdx, int mode = kGlNow);

@@ -81,7 +81,8 @@ inline Kind kindOf(const std::string& perms, unsigned long inode, const std::str
                 return perms[1] == 'w' ? Kind::Other : Kind::Font;
         if (perms[2] != 'x' && !(constants && perms[1] != 'w')) return Kind::Other;
         if (base == "nano" || base == "thimsy-nano" || base == "gammaos-nano" || base == "nano-headless") return Kind::Code;
-        for (const char* lib : {"libgallium", "_dri.so", "libmali", "libGLES", "libEGL", "libglapi", "libgbm"})
+        for (const char* lib : {"libgallium", "_dri.so", "libmali", "libGLES", "libEGL", "libglapi", "libgbm",
+                                "libIMGegl", "libsrv_um"})   // the last two: PowerVR's, under its thin libGLESv2
             if (has(base, lib)) return Kind::Driver;
         return Kind::Other;
     }
