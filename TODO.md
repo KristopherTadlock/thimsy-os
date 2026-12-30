@@ -186,7 +186,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] 26. With the library open: which threads use the CPU (the --warm helper, the scan, Skia or the JIT), before and after R1.
 - [ ] 27. A switch from one running game to the next still shows a dark screen; decide whether it needs "Starting..." too.
 - [ ] CU-ARCD-APPS-PM-1: on the RG ARC-D, open PortMaster (first and second start, with and without Wi-Fi), install one port, play it and quit it. Not yet run on a device.
-- [ ] CU-PM-READY: docs/linux/TEST-PLAN.md PM-READY-1 to -6: PortMaster ready at its first start, and Mr. Rescue. Nothing of it was built or run on a device.
+- [ ] CU-PM-READY: docs/linux/TEST-PLAN.md PM-READY-1 to -13: PortMaster ready at its first start, and Mr. Rescue, whose first and second start must be timed (PM-READY-7), as PortMaster's own (PM-READY-8). Of -7 to -13 nothing was built or run on a device.
 - [ ] CU-PM-READY-5, owner: should PortMaster load newer lists and the pictures by itself in the background? Now only when asked to in its Options.
 - [ ] PortMaster's release, owner: `utils/patcher/assets/sfx/Eternity.ogg`, the music of its patch screen, may be used "for the portmaster project until further notice" (its author's note beside it). It has been in the image since W40-D10. Keep, ask the author, or put a sound of ours in its place (the screen needs the file).
 - [ ] At each PortMaster or list update in `thimsy-portmaster`: pin newer `ports.json` files too. `seed.py` replaces older lists on devices.

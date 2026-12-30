@@ -8,10 +8,12 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <sched.h>
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -22,10 +24,12 @@
 #include <vector>
 
 #include "core/PortsImage.h"
+#include "io/LaunchViews.h"
 #include "io/Loop.h"
 #include "io/PortsImageIo.h"
 #include "modules/Battery.h"
 #include "modules/PortsImage.h"
+#include "modules/Syncthing.h"
 #include "session_sys_fake.h"
 
 namespace {
@@ -721,6 +725,7 @@ struct FakeSystem : PortsSystem {
         int detached = 0, synced = 0;
         Lines stopped;                 // "40 /storage/A": quiet jobs an eject ended, and what goes with them
         bool stops = true;
+        Lines dropped;                 // drives whose half image was deleted after its job
         pid_t nextPid = 40;
 
         void end(Result r, const std::string& nowMounted) {
@@ -754,6 +759,7 @@ struct FakeSystem : PortsSystem {
         s_->stopped.push_back(std::to_string(pid) + " " + drivePath);
         return s_->stops;
     }
+    void dropHalfImage(const std::string& drivePath) override { s_->dropped.push_back(drivePath); }
     void waitedFor(pid_t pid) override { s_->waitedFor.push_back(pid); }
     void cancelJob(pid_t pid) override { s_->cancelled.push_back(pid); }
     int unmount(int) override {
@@ -838,6 +844,22 @@ struct PortsRig {
         host->keyChanged(kKeyPrepare);
     }
     std::string answer() { return svc.store().get(kKeyPrepared); }
+    // The Syncthing module's side: its daemon runs, and then has ended for the hold.
+    void syncthingRuns() {
+        svc.store().set(syncthing::kStateKey, "running");
+        svc.store().set(syncthing::kHeldKey, "");
+    }
+    void syncthingHeld() {
+        svc.store().set(syncthing::kHeldKey, "1");
+        host->keyChanged(syncthing::kHeldKey);
+    }
+    std::string hold() { return svc.store().get(syncthing::kHoldKey); }
+    void pass(Ms ms) {
+        for (Ms t = 0; t < ms; t += kStillLookMs) {
+            svc.clock += kStillLookMs;
+            host->tick();
+        }
+    }
     // The launch goes on: the modules hear of its game.
     void runs(const GameInfo& g) { launch.ctx->launchFds(g); }
     std::string mounted() { return svc.store().get(kKeyImage); }
@@ -1247,6 +1269,231 @@ TEST(PortsImageAhead, SafelyRemoveEndsIt) {
     EXPECT_EQ(stays.sys.stopped.size(), 1u);
 }
 
+// Ended while it was mounting the image: that is there, and the module has not heard of it yet.
+TEST(PortsImageAhead, SafelyRemoveFindsAnImageThatHasJustBeenMounted) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    r.ask("image");
+    r.sys.mounted = kImageA;
+    EXPECT_EQ(r.host->releaseDrive("A"), "");
+    EXPECT_EQ(r.sys.mounted, "");   // or the drive would stay in use
+    r.drives({});
+    r.sys.end(Result::Failed, "");
+    EXPECT_EQ(r.mounted(), "");
+}
+
+// A write that the kill has to wait for: the eject is refused, and what is left of the image goes with the job.
+TEST(PortsImageAhead, AJobEndedLateLeavesNoHalfImage) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    r.ask("image");
+    r.sys.stops = false;
+    EXPECT_NE(r.host->releaseDrive("A"), "");
+    EXPECT_TRUE(r.sys.dropped.empty());
+    r.sys.end(Result::Failed, "");
+    EXPECT_EQ(r.sys.dropped, (Lines{"/storage/A"}));
+    EXPECT_EQ(r.host->releaseDrive("A"), "");
+    // Not on a drive that has gone, nor beside an image that is whole.
+    PortsRig gone;
+    gone.drives({"A"});
+    gone.start();
+    gone.ask("image");
+    gone.drives({});
+    gone.sys.end(Result::Failed, "");
+    EXPECT_TRUE(gone.sys.dropped.empty());
+    PortsRig good;
+    good.drives({"A"});
+    good.start();
+    good.ask("image");
+    good.sys.end(Result::Mounted, kImageA);
+    EXPECT_TRUE(good.sys.dropped.empty());
+}
+
+TEST(PortsImageAhead, GivesWayToEverything) {
+    const auto spec = [](Goal g) {
+        SpawnSpec s;
+        giveWay(g, &s);
+        return s;
+    };
+    for (Goal g : {Goal::Ahead, Goal::Files}) {
+        EXPECT_EQ(spec(g).nice, 19) << toString(g);
+        EXPECT_TRUE(spec(g).ioprioLast) << toString(g);
+    }
+    EXPECT_EQ(spec(Goal::Attach).nice, 10);
+    EXPECT_FALSE(spec(Goal::Attach).ioprioLast);
+    for (Goal g : {Goal::Port, Goal::Browser}) {   // the user waits for it
+        EXPECT_EQ(spec(g).nice, 0) << toString(g);
+        EXPECT_FALSE(spec(g).ioprioIdle || spec(g).ioprioLast) << toString(g);
+    }
+}
+
+// ---- Beside Syncthing (CU-PM-READY-13) ----
+
+// A save its daemon received in the old folder during the move would be lost, on the other devices too.
+TEST(PortsImageSyncthing, ItsDaemonEndsBeforeTheFolderMoves) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    r.syncthingRuns();
+    r.ask("image");
+    EXPECT_EQ(r.hold(), "1");
+    EXPECT_TRUE(r.sys.jobs.empty());
+    EXPECT_EQ(r.answer(), "");
+    r.pass(1000);
+    EXPECT_TRUE(r.sys.jobs.empty());
+    r.syncthingHeld();
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A"}));
+    EXPECT_EQ(r.hold(), "1");
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.hold(), "");        // it starts again, with a view of the image
+    EXPECT_EQ(r.answer(), "image:yes");
+    // The files go into a mounted image, which stays where it is; so does it for a port.
+    r.syncthingRuns();
+    r.ask("files");
+    EXPECT_EQ(r.sys.jobs, (Lines{"ahead A", "files"}));
+    EXPECT_EQ(r.hold(), "");
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_TRUE(r.start(kPort));
+    EXPECT_EQ(r.hold(), "");
+}
+
+// The image made ahead, Syncthing on, PortMaster opened: it grows.
+TEST(PortsImageSyncthing, ItsDaemonEndsBeforeTheImageGrows) {
+    PortsRig r;
+    r.sys.images = {"A"};
+    r.sys.mounted = kImageA;
+    r.sys.grow = true;
+    r.drives({"A"});
+    r.start();
+    r.syncthingRuns();
+    EXPECT_FALSE(r.start(kBrowser));
+    EXPECT_TRUE(r.sys.jobs.empty());
+    r.svc.store().set(syncthing::kHeldKey, "1");   // seen at the next look too, without the key's own notice
+    r.pass(kStillLookMs);
+    EXPECT_EQ(r.sys.jobs, (Lines{"browser A mounted"}));
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.launch.files, "ok");
+    EXPECT_EQ(r.hold(), "");
+    // A mount after a drive came neither moves nor unmounts anything.
+    PortsRig attach;
+    attach.sys.images = {"A"};
+    attach.syncthingRuns();
+    attach.start();
+    attach.syncthingRuns();
+    attach.drives({"A"});
+    EXPECT_EQ(attach.sys.jobs, (Lines{"attach A"}));
+    EXPECT_EQ(attach.hold(), "");
+}
+
+TEST(PortsImageSyncthing, ADaemonThatDoesNotEnd) {
+    PortsRig r;
+    r.drives({"A"});
+    r.start();
+    r.syncthingRuns();
+    r.ask("image");
+    r.pass(kStillWaitMs);
+    EXPECT_TRUE(r.sys.jobs.empty());
+    EXPECT_EQ(r.answer(), "image:none");   // the next boot asks again
+    EXPECT_EQ(r.hold(), "");
+    // The user's own start goes on.
+    EXPECT_FALSE(r.start(kPort));
+    EXPECT_TRUE(r.sys.jobs.empty());
+    r.pass(kStillWaitMs);
+    EXPECT_EQ(r.sys.jobs, (Lines{"port A"}));
+    r.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(r.launch.files, "ok");
+    EXPECT_EQ(r.hold(), "");
+}
+
+TEST(PortsImageSyncthing, WhatHappensWhileItsDaemonEnds) {
+    // A launch: its own job does the work.
+    PortsRig launch;
+    launch.drives({"A"});
+    launch.start();
+    launch.syncthingRuns();
+    launch.ask("image");
+    EXPECT_FALSE(launch.start(kPort));
+    EXPECT_NE(launch.host->releaseDrive("A"), "");   // it is waited for
+    launch.syncthingHeld();
+    EXPECT_EQ(launch.sys.jobs, (Lines{"port A"}));
+    launch.sys.end(Result::Mounted, kImageA);
+    EXPECT_EQ(launch.launch.files, "ok");
+    EXPECT_EQ(launch.answer(), "image:yes");
+    // An eject, and a card pulled out.
+    for (bool pulled : {false, true}) {
+        PortsRig r;
+        r.drives({"A"});
+        r.start();
+        r.syncthingRuns();
+        r.ask("image");
+        if (!pulled) {
+            EXPECT_EQ(r.host->releaseDrive("A"), "");
+        } else {
+            r.drives({});
+        }
+        EXPECT_EQ(r.answer(), "image:none") << pulled;
+        EXPECT_EQ(r.hold(), "") << pulled;
+        r.syncthingHeld();
+        r.pass(kStillWaitMs);
+        EXPECT_TRUE(r.sys.jobs.empty()) << pulled;
+    }
+    // The card goes while a launch waits: that hears of it.
+    PortsRig gone;
+    gone.sys.folder = false;
+    gone.drives({"A"});
+    gone.start();
+    gone.syncthingRuns();
+    EXPECT_FALSE(gone.start(kBrowser));
+    gone.drives({});
+    EXPECT_NE(gone.launch.files.find("no room"), std::string::npos) << gone.launch.files;
+    EXPECT_EQ(gone.hold(), "");
+    // A launch called off, and a power-off.
+    PortsRig off;
+    off.drives({"A"});
+    off.start();
+    off.syncthingRuns();
+    EXPECT_FALSE(off.start(kPort));
+    off.launch.ctx->launchEnded();
+    EXPECT_EQ(off.hold(), "");
+    off.syncthingHeld();
+    EXPECT_TRUE(off.sys.jobs.empty());
+    PortsRig power;
+    power.drives({"A"});
+    power.start();
+    power.syncthingRuns();
+    power.ask("image");
+    EXPECT_FALSE(power.host->launchOpen());
+    power.svc.store().set(kKeyShutdown, "1");
+    power.syncthingHeld();
+    EXPECT_TRUE(power.sys.jobs.empty());
+}
+
+TEST(PortsImageSyncthing, AHoldOfASessionBeforeEnds) {
+    PortsRig r;
+    r.svc.store().set(syncthing::kHoldKey, "1");
+    r.svc.store().set(syncthing::kHeldKey, "1");
+    r.start();
+    EXPECT_EQ(r.hold(), "");
+    EXPECT_EQ(r.svc.store().get(syncthing::kHeldKey), "");
+}
+
+// A port kept behind the home has its files open: PortMaster starts with the room there is, at once.
+TEST(PortsImageModule, NothingGrowsUnderAKeptPort) {
+    PortsRig r;
+    r.sys.images = {"A"};
+    r.sys.mounted = kImageA;
+    r.sys.grow = true;
+    r.drives({"A"});
+    r.start();
+    r.svc.write("/run/thimsy/parked.json", R"([{"n":2,"definition":"portmaster"}])");
+    EXPECT_TRUE(r.start(kBrowser));
+    r.svc.write("/run/thimsy/parked.json", R"([{"n":3,"definition":"retroarch"}])");   // its view goes with the unmount
+    EXPECT_FALSE(r.start(kBrowser));
+    EXPECT_EQ(r.sys.jobs, (Lines{"browser A mounted"}));
+}
+
 TEST(PortsImageAhead, ACardPulledOut) {
     PortsRig r;
     r.sys.images = {"A"};
@@ -1587,6 +1834,67 @@ TEST(PortsImageReal, TheLoopFileOfADevice) {
     EXPECT_EQ(loopFile(r.p("block"), "/dev/loop4"), "");
     EXPECT_EQ(loopFile(r.p("block"), "/dev/mmcblk1p5"), "");
     EXPECT_EQ(loopFile(r.p("block"), "/dev/loop3/../loop3"), "");
+}
+
+// A launch and Syncthing's daemon have private views of the image in namespaces of their own. The session's
+// unmount takes them along, or a parked game and the daemon would keep the image from growing and its card in
+// use; a file that is open in one refuses the unmount. In a user namespace, with a tmpfs in the image's place.
+TEST(PortsImageReal, AnUnmountTakesTheViewsOfOtherNamespacesAlong) {
+    enum { kGood = 0, kSkip = 77 };
+    const std::string dir = tempDir();
+    // This user is root in the namespace, or nothing can be made on a tmpfs there.
+    const std::pair<const char*, std::string> maps[] = {{"/proc/self/uid_map", "0 " + std::to_string(geteuid()) + " 1"},
+                                                        {"/proc/self/setgroups", "deny"},
+                                                        {"/proc/self/gid_map", "0 " + std::to_string(getegid()) + " 1"}};
+    for (bool open : {false, true}) {
+        const pid_t pid = fork();
+        if (pid == 0) {
+            if (unshare(CLONE_NEWUSER | CLONE_NEWNS) != 0) _exit(kSkip);
+            for (const auto& m : maps) {
+                const int f = ::open(m.first, O_WRONLY | O_CLOEXEC);
+                if (f < 0 || write(f, m.second.data(), m.second.size()) < 0) _exit(kSkip);
+                close(f);
+            }
+            const std::string ports = dir + "/ports";
+            const auto fs = [](const std::string& at) { return ::mount("tmpfs", at.c_str(), "tmpfs", 0, "") == 0; };
+            if (!fs(dir) || ::mount(nullptr, dir.c_str(), nullptr, MS_SHARED, nullptr) != 0) _exit(kSkip);
+            if (mkdir(ports.c_str(), 0755) != 0 || !fs(ports)) _exit(1);
+            int ready[2], end[2];
+            if (pipe(ready) != 0 || pipe(end) != 0) _exit(2);
+            ViewSys& sys = realViewSys();
+            int folder = -1, tree = -1;
+            if (sys.openFolder(ports, &folder) != 0) _exit(3);
+            if (sys.cloneTree(folder, false, &tree) != 0 || sys.setTree(tree, -1, MS_NOSUID, false) != 0) _exit(kSkip);
+            sys.closeFd(folder);
+            if (fork() == 0) {   // the launch, as applyLaunchViews does it
+                close(end[1]);
+                char c = sys.newNamespace() == 0 && sys.detach(ports) == 0 && sys.attach(tree, ports) == 0 ? 'y' : 'n';
+                sys.closeFd(tree);
+                if (open && ::open((ports + "/f").c_str(), O_CREAT | O_RDWR, 0600) < 0) c = 'n';
+                if (write(ready[1], &c, 1) != 1 || read(end[0], &c, 1) != 0) _exit(1);
+                struct stat at, top;   // gone here too: the plain folder is there again
+                _exit(stat(ports.c_str(), &at) == 0 && stat(dir.c_str(), &top) == 0 && at.st_dev == top.st_dev ? 0 : 9);
+            }
+            sys.closeFd(tree);
+            char c = 0;
+            if (read(ready[0], &c, 1) != 1 || c != 'y') _exit(4);
+            const int e = unmountImage(ports, 100);
+            close(end[1]);
+            close(end[0]);
+            int st = 0;
+            wait(&st);
+            if (e != (open ? EBUSY : 0)) _exit(5);
+            _exit(exitCodeOf(st) == (open ? 9 : 0) ? kGood : 6);
+        }
+        int st = 0;
+        ASSERT_EQ(waitpid(pid, &st, 0), pid);
+        if (exitCodeOf(st) == kSkip) {
+            removeTree(dir);
+            GTEST_SKIP() << "no user namespace, or a kernel without mount_setattr";
+        }
+        EXPECT_EQ(exitCodeOf(st), kGood) << open;
+    }
+    removeTree(dir);
 }
 
 // With root and a loop device: mounted with its flags, filled from the front, in use, let go.

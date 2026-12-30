@@ -121,8 +121,8 @@ class Steps {
         return mountIt(s.uuid);
     }
 
-    // The mounted image has little room left. It grows only while nothing has it open: a program parked
-    // behind the home, or the sync of the ports' saves, keeps the size it has.
+    // The mounted image has little room left. It grows only while no file in it is open: the unmount takes the
+    // views of parked games along, but not one whose files are open there. Syncthing has ended (the module).
     Result growMounted() {
         const int e = io_.unmount(kPortsDir);
         if (e != 0) {

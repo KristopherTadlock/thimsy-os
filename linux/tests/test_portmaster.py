@@ -858,6 +858,17 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(self.prepare_ahead().returncode, 0)
         self.assertEqual((self.control / "control.txt").read_text(), "echo control 2\n")
 
+    def test_portmasters_lists_are_there_ahead(self) -> None:
+        """Not its settings, which start with the time of its own first start. A failure does not count."""
+        (self.share / "seed/config").mkdir(parents=True)
+        (self.share / "seed.py").write_text("import sys\nprint('seed', *sys.argv[1:])\nsys.exit(1)\n")
+        r = self.prepare_ahead()
+        self.assertEqual((r.returncode, r.stdout),
+                         (0, "seed lists %s %s\n" % (self.share / "seed/config", self.ports / "PortMaster")), r.stderr)
+        script = self.storage / "ports/Game.sh"
+        script.write_text("echo ran\n")
+        self.assertEqual(self.run_script("run-port", str(script)).stdout, "ran\n")   # a port's own start does not
+
     def test_what_was_cut_ahead_is_not_ready(self) -> None:
         good = self.sync.read_text()
         self.sync.write_text("#!/bin/sh\nexit 1\n")
@@ -1007,6 +1018,14 @@ class SeedConfig(unittest.TestCase):
         self.assertIn("r.squashfs", self.get("runtimes.json"))
         self.assertEqual(sorted(p.name for p in self.config.iterdir()),
                          [self.LIST, "config.json", "runtimes.json"])    # no temporary file stays
+
+    def test_the_lists_alone_leave_the_settings_to_the_first_start(self) -> None:
+        self.assertEqual(self.tool.main(["lists", str(self.seed), str(self.control)]), 0)
+        self.assertEqual(sorted(p.name for p in self.config.iterdir()), [self.LIST, "runtimes.json"])
+        before = (self.config / self.LIST).stat().st_mtime_ns
+        self.assertEqual(self.tool.main(["config", str(self.seed), str(self.control)]), 0)
+        self.assertEqual((self.config / self.LIST).stat().st_mtime_ns, before)
+        self.assertIn("update_checked", self.get("config.json"))
 
     def test_the_users_settings_stay(self) -> None:
         self.put(self.config / "config.json", {"theme": "mine", "language": "de_DE", "first-run": True,

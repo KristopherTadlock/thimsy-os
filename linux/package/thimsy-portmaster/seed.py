@@ -7,6 +7,9 @@ seed.py config SEED CONTROL     (start, before PortMaster) puts PortMaster's set
     a setting that is there stays. A list goes in where there is none, an empty one, or an older one than the
     image's. PortMaster then loads its lists anew only when the user asks for it in its Options.
 
+seed.py lists SEED CONTROL      (run-port --prepare, before PortMaster was ever opened) the lists alone: they are
+    megabytes, and the settings start with the time of PortMaster's first start.
+
 seed.py game SEED PORTS ESDE    (D61ports) installs the game in SEED in the folder PORTS, once: PORTS then has
     .thimsy-game, and a game the user removes stays away. Nothing that is there is replaced. Its cover goes to
     ESDE, the ES-DE folder Nano takes pictures from ("" for none).
@@ -115,11 +118,11 @@ def seed_runtimes(seed: Path, path: Path, new_lists: bool) -> None:
         write(path, json.dumps(want, indent=4, sort_keys=True))
 
 
-def config(seed: Path, control: Path) -> int:
+def config(seed: Path, control: Path, settings: bool = True) -> int:
     theirs = control / "config"
     theirs.mkdir(exist_ok=True)
     rc = 0
-    steps = [lambda: seed_settings(seed / "config.json", theirs / "config.json")]
+    steps = [lambda: seed_settings(seed / "config.json", theirs / "config.json")] if settings else []
     new = []
     for name in sorted(p.name for p in seed.glob("*.source.json")):
         steps.append(lambda name=name: new.append(seed_list(seed / name, theirs / name)))
@@ -197,11 +200,11 @@ def game(seed: Path, ports: Path, esde: str) -> int:
 
 
 def main(argv: list) -> int:
-    if len(argv) == 3 and argv[0] == "config":
-        return config(Path(argv[1]), Path(argv[2]))
+    if len(argv) == 3 and argv[0] in ("config", "lists"):
+        return config(Path(argv[1]), Path(argv[2]), settings=argv[0] == "config")
     if len(argv) == 4 and argv[0] == "game":
         return game(Path(argv[1]), Path(argv[2]), argv[3])
-    sys.exit("usage: seed.py config SEED CONTROL | seed.py game SEED PORTS ESDE")
+    sys.exit("usage: seed.py config|lists SEED CONTROL | seed.py game SEED PORTS ESDE")
 
 
 if __name__ == "__main__":

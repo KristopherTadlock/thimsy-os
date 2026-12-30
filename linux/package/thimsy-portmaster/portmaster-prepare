@@ -3,7 +3,7 @@
 #
 # PortMaster's control folder on Thimsy (W40-D10, docs/linux/DECISIONS.md
 # CU-W40-D10-3, -4). Sourced by start and run-port; `prepare` makes the folder
-# ready:
+# ready, and seed_config puts PortMaster's settings and lists in it. prepare:
 # - /roms/ports/PortMaster (the image links /roms/ports to /storage/ports) gets
 #   the image's PortMaster, copied over it when the image's release is not the
 #   one copied there last (.thimsy-pin), so the files the ports and PortMaster
@@ -96,6 +96,17 @@ mend() {
 			return 1
 		fi
 	done
+}
+
+# seed_config WHAT: PortMaster's lists of ports from the image (WHAT is lists),
+# or its settings too (config), so PortMaster opens in its menu at once
+# (CU-PM-READY-1). What is there already costs a look. Without them PortMaster
+# starts as it always did, so a failure is only said.
+seed_config() {
+	[ -d "$PM_SHARE/seed/config" ] || return 0
+	python3 -I "$PM_SHARE/seed.py" "$1" "$PM_SHARE/seed/config" "$PM_CONTROL" ||
+		pm_log "PortMaster's settings or lists could not all be prepared"
+	return 0
 }
 
 # prepare FILE...: the FILEs are those of the control folder that the caller

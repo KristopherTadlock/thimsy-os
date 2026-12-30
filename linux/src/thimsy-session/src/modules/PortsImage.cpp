@@ -22,11 +22,9 @@
 
 #include "core/Accounts.h"
 #include "core/LaunchViews.h"
-#include "core/NanoJail.h"
 #include "core/Programs.h"
 #include "core/VolumePolicy.h"
-#include "io/Idmap.h"
-#include "io/LaunchViews.h"
+#include "io/LaunchFiles.h"
 #include "io/Loop.h"
 #include "io/PortsImageIo.h"
 #include "io/Privileges.h"
@@ -34,6 +32,7 @@
 #include "io/ProgramMounts.h"
 #include "modules/Battery.h"
 #include "modules/Launch.h"
+#include "modules/Syncthing.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/json.h"
 
@@ -63,6 +62,16 @@ bool portsParked(const std::string& parkedJson) {
     return false;
 }
 
+void giveWay(Goal goal, SpawnSpec* spec) {
+    if (goal == Goal::Attach) {
+        spec->nice = 10;
+        spec->ioprioIdle = true;
+    } else if (isQuiet(goal)) {
+        spec->nice = 19;
+        spec->ioprioLast = true;
+    }
+}
+
 namespace {
 
 // For a child that never executes a program: the session's descriptors (the display, the pads, the sockets)
@@ -82,6 +91,7 @@ void closeInherited() {
 constexpr int kTimerJob = 1;
 constexpr int kTimerAttach = 2;
 constexpr int kTimerWaited = 3;
+constexpr int kTimerStill = 4;
 
 class DeviceSystem : public PortsSystem {
  public:
@@ -112,13 +122,7 @@ class DeviceSystem : public PortsSystem {
         SpawnSpec s;
         s.argv = {"thimsy-ports-image"};   // never executed: preExec does the job and ends the child
         s.logFile = kLogFile;
-        if (job.goal == Goal::Attach) {    // nobody waits for it, until waitedFor
-            s.nice = 10;
-            s.ioprioIdle = true;
-        } else if (job.goal == Goal::Ahead) {
-            s.nice = kQuietNice;
-            s.ioprioIdle = true;
-        }
+        giveWay(job.goal, &s);
         const auto ports = io();
         s.preExec = [ports, job](std::string*) -> bool {
             closeInherited();
@@ -137,34 +141,33 @@ class DeviceSystem : public PortsSystem {
         s.argv = {kRunPort, "--prepare"};
         s.env = {std::string("HOME=") + kDataDir};   // the ports' (mods/emulators/portmaster.json)
         s.logFile = kLogFile;
-        s.nice = kQuietNice;
-        s.ioprioIdle = true;
-        // As modules/Launch.cpp starts a port: the same folders with the same owners, the same user.
-        const std::shared_ptr<PreparedViews> views = prepareViews(&err);
+        giveWay(Goal::Files, &s);
+        // As modules/Launch.cpp starts a port (io/LaunchFiles.h): the same folders with the same owners, the
+        // same user.
+        LaunchFiles files;
+        files.views = prepareViews(&err);
         UserCreds creds;
-        std::vector<std::string> missing, mask, dirs;
-        if (!views || !launchCreds(readAccounts(""), "port", &creds, &missing)) {
+        std::vector<std::string> missing;
+        if (!files.views || !launchCreds(readAccounts(""), "port", &creds, &missing)) {
             ctx_.log("PortMaster's files are not prepared: " + (err.empty() ? std::string("no user") : err));
             return -1;
         }
-        ctx_.launchJail(&mask, &dirs);
+        ctx_.launchJail(&files.jailMask, &files.jailDirs);
         programs_.reset();
         const std::string trouble = ctx_.mountPrograms(s.argv, &programs_);
         if (!trouble.empty()) {
             ctx_.log("PortMaster's files are not prepared: " + trouble);
             return -1;
         }
-        const std::shared_ptr<ProgramMounts> programs = programs_;
-        s.preExec = [views, programs, creds, mask, dirs](std::string* why) -> bool {
+        files.programs = programs_;
+        s.preExec = [files, creds](std::string* why) -> bool {
             // Kept open by the program: a session started again must not run a second one beside it.
             const int lock = open(kLockFile, O_RDWR | O_CREAT | O_NOFOLLOW, 0600);
             if (lock < 0 || flock(lock, LOCK_EX) != 0) {
                 *why = std::string(kLockFile) + ": " + strerror(errno);
                 return false;
             }
-            const bool jail = !mask.empty() || !dirs.empty();
-            return (!jail || applyJail(mask, dirs, why)) && applyLaunchViews(*views, jail, why) &&
-                   (!programs || applyPrograms(*programs, why)) && dropToUser(creds, why);
+            return enterLaunchFiles(files, why) && dropToUser(creds, why);
         };
         const pid_t pid = ctx_.spawn(std::move(s), [this, done](pid_t, int status) {
             if (programs_) ctx_.programsDone(programs_);   // a block the card did not give back is said
@@ -199,9 +202,10 @@ class DeviceSystem : public PortsSystem {
         programs_.reset();   // their loop devices hold the games drive
         const std::string filled = std::string(kWorkDir) + "/image";
         if (unmountImage(filled, waitMs) != 0) detachImage(filled);
-        if (!drivePath.empty()) unlink((drivePath + "/" + kNewImageName).c_str());
+        if (!drivePath.empty()) dropHalfImage(drivePath);
         return true;
     }
+    void dropHalfImage(const std::string& drivePath) override { unlink((drivePath + "/" + kNewImageName).c_str()); }
     void cancelJob(pid_t pid) override { kill(-pid, SIGKILL); }
     int unmount(int waitMs) override { return unmountImage(kPortsDir, waitMs); }
     int detach() override { return detachImage(kPortsDir); }
@@ -219,23 +223,14 @@ class DeviceSystem : public PortsSystem {
     }
 
  private:
-    static constexpr int kQuietNice = 19;
-
     std::shared_ptr<PreparedViews> prepareViews(std::string* err) {
         LaunchViewPlan plan;
-        std::string mounts;
-        if (!planLaunchViews("port", kPortDefinition, false, &plan) || !readFile("/proc/self/mountinfo", &mounts)) {
+        if (!planLaunchViews("port", kPortDefinition, false, &plan)) {
             *err = "no view of the files";
             return nullptr;
         }
-        plan.coverSystem = access(programs::kListFile, F_OK) == 0;
-        if (!mountSys_) {
-            mountSys_ = makeRealMountSys();
-            viewNs_.reset(new ViewNamespaces(*mountSys_));
-        }
-        ViewContext vc{realViewSys(), *mountSys_, *viewNs_, parseMountInfo(mounts), kPrivateStageDir,
-                       [this](const std::string& line) { ctx_.log(line); }};
-        return prepareLaunchViews(vc, plan, err);
+        plan.coverSystem = ctx_.sysfs().exists(programs::kListFile);
+        return viewMaker_.make(plan, kPrivateStageDir, [this](const std::string& line) { ctx_.log(line); }, err);
     }
 
     static std::string imageAtPorts() {
@@ -275,8 +270,7 @@ class DeviceSystem : public PortsSystem {
     }
 
     Context& ctx_;
-    std::unique_ptr<MountSys> mountSys_;        // made at the first startFiles
-    std::unique_ptr<ViewNamespaces> viewNs_;    // uses mountSys_
+    LaunchViewMaker viewMaker_;
     std::shared_ptr<ProgramMounts> programs_;   // the running startFiles'
 };
 
@@ -286,7 +280,9 @@ class PortsImageModule : public Module {
 
     const char* name() const override { return "PortsImage"; }
 
-    void declare(Declarations& d) override { d.watch(kKeyVolumes).watch(kKeyFirstFrame).watch(kKeyPrepare); }
+    void declare(Declarations& d) override {
+        d.watch(kKeyVolumes).watch(kKeyFirstFrame).watch(kKeyPrepare).watch(syncthing::kHeldKey);
+    }
 
     bool start(Context& ctx) override {
         if (!sys_) {
@@ -294,10 +290,12 @@ class PortsImageModule : public Module {
             sys_.reset(new DeviceSystem(ctx));
         }
         // A session started again finds the image mounted, and leaves it so.
-        const std::string drive = driveOfImage(sys_->mountedImage());
-        mountedOn_ = drive.empty() ? "" : drive.substr(drive.rfind('/') + 1);
+        mountedOn_ = idOf(sys_->mountedImage());
         if (!mountedOn_.empty()) ctx.log("the image on " + mountedOn_ + " is mounted already");
         publish(ctx);
+        // Of a session that ended during a job. This module starts before Syncthing (by name).
+        ctx.store().set(syncthing::kHoldKey, "");
+        ctx.store().set(syncthing::kHeldKey, "");
         firstFrame_ = ctx.store().get(kKeyFirstFrame) == "1";
         // A question the session before this one did not get to answer.
         const std::string asked = ctx.store().get(kKeyPrepare);
@@ -315,6 +313,10 @@ class PortsImageModule : public Module {
         if (!sys_) return;
         if (key == kKeyFirstFrame) firstFrame_ = firstFrame_ || value == "1";
         if (key == kKeyPrepare) asked_ = value;
+        if (key == syncthing::kHeldKey) {
+            if (still(ctx)) startPending(ctx);
+            return;
+        }
         look(ctx);
     }
 
@@ -326,13 +328,21 @@ class PortsImageModule : public Module {
             look(ctx);
         } else if (id == kTimerWaited && job_ > 0 && waiting_) {
             jobWaitedFor(ctx);
+        } else if (id == kTimerStill && pending_.on) {
+            if (still(ctx)) {
+                startPending(ctx);
+            } else if (ctx.now() < pending_.until) {
+                ctx.setTimerIn(kTimerStill, kStillLookMs);
+            } else {
+                stillLate(ctx);
+            }
         }
     }
 
-    bool launchFilesReady(Context&, const GameInfo& game) override {
+    bool launchFilesReady(Context& ctx, const GameInfo& game) override {
         Goal goal;
         if (!sys_ || !needsPorts(game, &goal)) return true;
-        return job_ <= 0 && ready(goal);
+        return !busy() && ready(ctx, goal);
     }
 
     void prepareLaunchFiles(Context& ctx, const GameInfo& game) override {
@@ -343,6 +353,7 @@ class PortsImageModule : public Module {
         }
         waiting_ = true;
         goal_ = goal;
+        pending_.on = false;   // the launch's own job does that work, and more
         if (job_ <= 0) {
             prepare(ctx);
         } else {   // the mount after the drive came, or a quiet job, is under way: its end goes on here
@@ -360,20 +371,29 @@ class PortsImageModule : public Module {
     void onLaunchEnded(Context& ctx) override {
         waiting_ = false;   // called off (a power-off), or over
         if (!sys_ || job_ > 0) return;
+        if (pending_.on && !isQuiet(pending_.goal)) pending_.on = false;
+        letGo(ctx);
         if (!mountedOn_.empty()) sys_->syncSoon();
         ahead(ctx);
     }
 
     std::string releaseDrive(Context& ctx, const std::string& id) override {
         if (!sys_) return "";
+        const char* const kBeingPrepared = "PortMaster's files on it are being prepared";
+        if (pending_.on && pending_.id == id) {
+            if (waiting_) return kBeingPrepared;
+            dropPending(ctx);
+        }
+        std::string mounted = mountedOn_;
         if (job_ > 0 && jobDrive_ == id) {
             const Drive* d = jobGoal_ == Goal::Ahead ? driveById(drives_, id) : nullptr;
             if (!isQuiet(jobGoal_) || waiting_ || !sys_->stopJob(job_, d ? d->path : "", kStopWaitMs)) {
-                return "PortMaster's files on it are being prepared";
+                return kBeingPrepared;
             }
+            mounted = idOf(sys_->mountedImage());   // it may have come so far, and its end is not handled yet
             ctx.log("the work ahead on " + id + " is ended for its eject");
         }
-        if (mountedOn_ != id) return "";
+        if (mounted != id) return "";
         const int e = sys_->unmount(kEjectWaitMs);
         if (e != 0) {
             ctx.log(std::string("the image stays mounted: ") + strerror(e));
@@ -391,6 +411,67 @@ class PortsImageModule : public Module {
     bool launchOpen(Context&) override { return launchOpen(); }
 
  private:
+    // The drive's id of an image file; "" for none.
+    static std::string idOf(const std::string& image) {
+        const std::string drive = driveOfImage(image);
+        return drive.empty() ? "" : drive.substr(drive.rfind('/') + 1);
+    }
+
+    bool busy() const { return job_ > 0 || pending_.on; }
+
+    // ---- Syncthing leaves the ports' folder alone while it moves or is unmounted to grow ----
+
+    bool still(Context& ctx) const {
+        return ctx.store().get(syncthing::kStateKey).empty() || ctx.store().get(syncthing::kHeldKey) == "1";
+    }
+
+    void hold(Context& ctx) {
+        if (hold_) return;
+        hold_ = true;
+        ctx.store().set(syncthing::kHoldKey, "1");
+    }
+
+    // The daemon may run again, unless there is more to do.
+    void letGo(Context& ctx) {
+        if (busy()) return;
+        ctx.cancelTimer(kTimerStill);
+        if (!hold_) return;
+        hold_ = false;
+        ctx.store().set(syncthing::kHoldKey, "");
+    }
+
+    void startPending(Context& ctx) {
+        if (!pending_.on) return;
+        pending_.on = false;
+        ctx.cancelTimer(kTimerStill);
+        const Drive* d = driveById(drives_, pending_.id);
+        if (!d || ctx.store().get(kKeyShutdown) == "1") {
+            dropPending(ctx);
+            if (!d && waiting_) prepare(ctx);
+            return;
+        }
+        startJobNow(ctx, pending_.goal, *d, pending_.mounted);
+        if (job_ <= 0 && !waiting_ && !asked_.empty()) answer(ctx, false);
+        letGo(ctx);
+    }
+
+    // Not even SIGKILL ended the daemon. The user's own start goes on, as it did before there was a hold.
+    void stillLate(Context& ctx) {
+        ctx.log("Syncthing's daemon does not end");
+        if (waiting_) {
+            startPending(ctx);
+        } else {
+            dropPending(ctx);
+        }
+    }
+
+    // Work ahead that will not be done now. For a launch that waits it is the caller's to go on.
+    void dropPending(Context& ctx) {
+        pending_.on = false;
+        if (!waiting_ && !asked_.empty()) answer(ctx, false);
+        letGo(ctx);
+    }
+
     // A quiet job is not waited for at a power-off: init ends it with the other programs.
     bool launchOpen() const { return job_ > 0 && !isQuiet(jobGoal_); }
 
@@ -412,6 +493,12 @@ class PortsImageModule : public Module {
             }
             return;
         }
+        if (pending_.on) {
+            if (driveById(drives_, pending_.id)) return;
+            dropPending(ctx);
+            if (waiting_) prepare(ctx);   // on what is there now
+            return;
+        }
         if (!firstFrame_ || waiting_ || ctx.store().get(kKeyShutdown) == "1") return;
         if (mountedOn_.empty()) {
             bool has = false;
@@ -424,9 +511,8 @@ class PortsImageModule : public Module {
     // What D61ports asked for. Once a port or PortMaster has started, its own start has done that, or could not:
     // it may be running, or be parked, in the plain folder, which must not move then.
     void ahead(Context& ctx) {
-        if (asked_.empty() || job_ > 0 || !firstFrame_ || waiting_ || ctx.store().get(kKeyShutdown) == "1") return;
-        std::string parked;
-        const bool port = portSeen_ || (readFile(ctx.path(launch::kParkedJson), &parked) && portsParked(parked));
+        if (asked_.empty() || busy() || !firstFrame_ || waiting_ || ctx.store().get(kKeyShutdown) == "1") return;
+        const bool port = portSeen_ || portKept(ctx);
         if (asked_ == kAskImage && mountedOn_.empty() && !port) {
             emuCard_ = ctx.store().get(kKeyEmuCard);
             const Drive* d = aheadDrive(drives_, emuCard_, [this](const Drive& on) { return sys_->hasImage(on); });
@@ -436,12 +522,13 @@ class PortsImageModule : public Module {
             const Drive* d = driveById(drives_, mountedOn_);
             if (d) startJob(ctx, Goal::Files, *d, true);
         }
-        if (job_ <= 0) answer(ctx, asked_ == kAskImage && !mountedOn_.empty());
+        if (!busy()) answer(ctx, asked_ == kAskImage && !mountedOn_.empty());
     }
 
     void answer(Context& ctx, bool yes) {
         ctx.store().set(kKeyPrepared, asked_ + (yes ? ":yes" : ":none"));
         asked_.clear();
+        letGo(ctx);
     }
 
     const Drive* choose(Context& ctx, bool* has) {
@@ -452,10 +539,12 @@ class PortsImageModule : public Module {
         return chooseDrive(drives_, emuCard_, [this](const Drive& d) { return sys_->hasImage(d); }, has);
     }
 
-    bool ready(Goal goal) const {
+    bool ready(Context& ctx, Goal goal) const {
         if (!mountedOn_.empty()) {
             const Drive* on = driveById(drives_, mountedOn_);
-            return goal != Goal::Browser || !on || !sys_->shouldGrow(*on);
+            // A port kept behind the home has its files open: the image cannot be unmounted to grow, and
+            // trying would only cost its wait.
+            return goal != Goal::Browser || !on || !sys_->shouldGrow(*on) || portKept(ctx);
         }
         bool has = false;
         const Drive* d = choose(&has);
@@ -472,7 +561,7 @@ class PortsImageModule : public Module {
 
     // The next step for the launch that waits.
     void prepare(Context& ctx) {
-        if (ready(goal_)) {
+        if (ready(ctx, goal_)) {
             finish(ctx, "");
             return;
         }
@@ -489,13 +578,40 @@ class PortsImageModule : public Module {
         startJob(ctx, goal_, *d, false);
     }
 
+    static bool portKept(Context& ctx) {
+        std::string parked;
+        return readFile(ctx.path(launch::kParkedJson), &parked) && portsParked(parked);
+    }
+
+    // Makes an image, which takes over the plain folder, or unmounts one to grow it: not beside Syncthing.
+    bool needsStill(Goal goal, const Drive& d, bool mounted) const {
+        if (goal == Goal::Attach || goal == Goal::Files) return false;
+        return mounted || !sys_->hasImage(d);
+    }
+
     void startJob(Context& ctx, Goal goal, const Drive& d, bool mounted) {
+        if (needsStill(goal, d, mounted)) {
+            hold(ctx);
+            if (!still(ctx)) {
+                pending_.on = true;
+                pending_.goal = goal;
+                pending_.id = d.id;
+                pending_.mounted = mounted;
+                pending_.until = ctx.now() + kStillWaitMs;
+                ctx.setTimerIn(kTimerStill, kStillLookMs);
+                ctx.log(std::string("ports' image, ") + toString(goal) + ": Syncthing's daemon ends first");
+                return;
+            }
+        }
+        startJobNow(ctx, goal, d, mounted);
+    }
+
+    void startJobNow(Context& ctx, Goal goal, const Drive& d, bool mounted) {
         Job job;
         job.goal = goal;
         job.drive = d;
         job.mounted = mounted;
-        std::string parked;
-        job.parked = readFile(ctx.path(launch::kParkedJson), &parked) && portsParked(parked);
+        job.parked = portKept(ctx);
         const std::string id = d.id;
         const bool parkedPort = job.parked;
         Context* c = &ctx;
@@ -522,9 +638,11 @@ class PortsImageModule : public Module {
         ctx.cancelTimer(kTimerJob);
         ctx.cancelTimer(kTimerWaited);
         // What is mounted decides: a job that was stopped may have come so far, or have unmounted it.
-        const std::string drive = driveOfImage(sys_->mountedImage());
-        setMounted(ctx, drive.empty() ? "" : drive.substr(drive.rfind('/') + 1));
+        setMounted(ctx, idOf(sys_->mountedImage()));
         ctx.log(std::string("ports' image, ") + toString(goal) + ": " + toString(r) + " (" + kLogFile + ")");
+        // Ended by an eject that did not wait for it, or by its time: nothing half made stays on the card.
+        const Drive* on = driveById(drives_, id);
+        if (goal == Goal::Ahead && r != Result::Mounted && on) sys_->dropHalfImage(on->path);
         // Not again by itself while the drive stays. A quiet job says nothing about what a start can do.
         if (r != Result::Mounted && !later && !isQuiet(goal)) left_.insert(id);
         if (isQuiet(goal) && asked_ == (goal == Goal::Ahead ? kAskImage : kAskFiles)) {
@@ -536,6 +654,7 @@ class PortsImageModule : public Module {
             told(ctx, mountedOn_.empty() ? r : Result::Mounted);
         }
         look(ctx);   // the drive may have gone while it ran
+        letGo(ctx);
     }
 
     // The launch that waits goes on, or the home says why it does not.
@@ -555,6 +674,7 @@ class PortsImageModule : public Module {
     void finish(Context& ctx, const std::string& err) {
         waiting_ = false;
         portSeen_ = portSeen_ || err.empty();
+        letGo(ctx);
         ctx.launchFilesDone(err);
     }
 
@@ -577,6 +697,15 @@ class PortsImageModule : public Module {
     pid_t job_ = 0;
     std::string jobDrive_;
     Goal jobGoal_ = Goal::Attach;
+    struct Pending {              // a job that starts once Syncthing's daemon has ended
+        bool on = false;
+        Goal goal = Goal::Port;
+        std::string id;
+        bool mounted = false;
+        Ms until = 0;
+    };
+    Pending pending_;
+    bool hold_ = false;           // syncthing::kHoldKey is set
     std::string asked_;           // D61ports' question that has no answer yet
     bool portSeen_ = false;       // a port or PortMaster has started since this session did
     bool waiting_ = false;        // a launch waits for goal_

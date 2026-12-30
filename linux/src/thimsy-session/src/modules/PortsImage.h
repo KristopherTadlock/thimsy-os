@@ -15,6 +15,8 @@
 //     moves in), and mounted, if it is not yet; for PortMaster it also grows. Where it cannot be made, a port
 //     starts in the plain folder, and the next port does not try again. The launch waits, with Nano's "Starting..." picture on
 //     the screen (Module::launchFilesReady). A launch that cannot start says why on Nano's home.
+//   - While a job moves the plain folder into an image, or grows the image, Syncthing's daemon does not run
+//     (modules/Syncthing.h, kHoldKey): the job starts once the Syncthing module says so.
 //   - Before a drive is ejected: it is unmounted, or the eject is refused while something uses it. A drive
 //     that is pulled out takes it away at once.
 //   - Power off: init's rcK unmounts everything under /storage in reverse order, the image before its
@@ -34,6 +36,7 @@
 
 #include "core/Module.h"
 #include "core/PortsImage.h"
+#include "io/Proc.h"
 
 namespace thimsy {
 namespace session {
@@ -64,6 +67,8 @@ constexpr const char* kNoticeDamaged = "ports_damaged";
 constexpr Ms kJobLimitMs = 15 * 60 * 1000;   // a card that hangs
 constexpr Ms kCloseWaitMs = 15000;           // a power-off waits so long for a job
 constexpr Ms kAttachAgainMs = 3000;          // after an eject that did not happen
+constexpr Ms kStillLookMs = 250;              // while Syncthing's daemon ends
+constexpr Ms kStillWaitMs = 12000;           // its module kills it after 10 s
 constexpr Ms kWaitedAgainMs = 200;           // PortsSystem::waitedFor, while a launch waits
 constexpr int kStopWaitMs = 150;             // the same, for a quiet job an eject ends
 constexpr int kEjectWaitMs = 800;            // the session's thread waits: under a second
@@ -89,6 +94,8 @@ class PortsSystem {
     // Ends a quiet job at once, with what it was making on the drive at drivePath ("" for nothing), so that the
     // drive can go. False when it has not ended after waitMs. `done` comes later all the same.
     virtual bool stopJob(pid_t pid, const std::string& drivePath, int waitMs) = 0;
+    // What a job that did not end well was making on the drive at drivePath: an image that is not whole.
+    virtual void dropHalfImage(const std::string& drivePath) = 0;
     virtual int unmount(int waitMs) = 0;   // 0 or an errno value
     virtual int detach() = 0;
     // What the image still has in memory goes to the card, in a child.
@@ -97,6 +104,8 @@ class PortsSystem {
 
 // What a launch needs: true with *goal for a port and for PortMaster.
 bool needsPorts(const GameInfo& game, Goal* goal);
+// How a job gives way: until a launch waits for it (PortsSystem::waitedFor), and not at all for one's own.
+void giveWay(Goal goal, SpawnSpec* spec);
 // Whether a port or PortMaster is in parked.json (the Launch module's), one that still closes included.
 bool portsParked(const std::string& parkedJson);
 

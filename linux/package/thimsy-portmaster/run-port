@@ -59,6 +59,10 @@ ports_home() {
 # Not PortMaster.sh: a port never runs it.
 prepare control.txt || exit 1
 if [ "$1" = --prepare ]; then
+	# What PortMaster's own first start would write before its menu. Not its
+	# settings: they hold the hour until PortMaster looks for its own update, from
+	# the first start on (CU-PM-READY-2).
+	seed_config lists
 	ports_home && [ ! -e "$PM_CONTROL/.thimsy-copying" ]
 	exit
 fi

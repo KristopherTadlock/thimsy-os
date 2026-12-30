@@ -12,12 +12,7 @@ here="$(dirname "$(readlink -f "$0")")"
 . "$here/portmaster-prepare" || exit 1
 prepare PortMaster.sh control.txt || exit 1
 [ "$1" = "--prepare" ] && exit 0
-# Settings and lists of ports from the image, so PortMaster opens in its menu
-# at once (CU-PM-READY-1). Without them it starts as it always did.
-if [ -d "$here/seed/config" ]; then
-	python3 -I "$here/seed.py" config "$here/seed/config" "$PM_CONTROL" ||
-		echo "start: PortMaster's settings or lists could not all be prepared" >&2
-fi
+seed_config config
 export HM_TOOLS_DIR="$PM_PORTS"
 export HM_PORTS_DIR="$PM_PORTS"
 export HM_SCRIPTS_DIR="$PM_PORTS"

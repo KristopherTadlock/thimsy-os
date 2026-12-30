@@ -7,9 +7,10 @@
 #
 # Three steps, each only when it is not done yet (CU-PM-READY-8):
 # 1. the image. thimsy-session's PortsImage makes it, small, when this asks for
-#    it, and answers whether one is mounted. Once for a card: its mark is root's
-#    ports-image, so one the user deletes on a computer is not made again before
-#    a port or PortMaster starts;
+#    it, and answers whether one is mounted. Once for a card: root's ports-image
+#    lists the cards that had one, an id a line, so one the user deletes on a
+#    computer is not made again before a port or PortMaster starts, and another
+#    card gets its own;
 # 2. the game, below;
 # 3. PortMaster's control folder and the ports' home, in the image, by run-port
 #    itself: PortsImage runs it as a launched port, since a game can write
@@ -127,17 +128,53 @@ ask() {
 	done
 }
 
+# chosen_card: the id of the drive an image would go on: the emulator files'
+# card where one is set, else the boot disk's games drive (core/PortsImage.h,
+# aheadDrive, which has the last word). "" when it is not known.
+chosen_card() {
+	thimsy_persist persist.gammaos.nano.emu_sd_card ""
+	CARD=${PERSIST_OUT%%#*}
+	[ -z "$CARD" ] || return 0
+	_v=$("$READFILE" --max 1048576 "$R/run/thimsy/volumes.json" 2>/dev/null)
+	while :; do
+		case $_v in
+		*'"id"'*) _v=${_v#*\"id\"} ;;
+		*) return 0 ;;
+		esac
+		_one=${_v%%\"id\"*}      # one volume, from its id on
+		case $_one in
+		*'"boot_disk":true'* | *'"boot_disk": true'*)
+			_one=${_one#*\"}
+			CARD=${_one%%\"*}
+			[ -z "$CARD" ] || return 0   # another partition of the disk may have none
+			;;
+		esac
+	done
+}
+
+# had_image ID: whether that card had an image before.
+had_image() {
+	thimsy_own_file "$IMAGE_DONE" || return 1
+	while read -r _id; do
+		[ "$_id" = "$1" ] && return 0
+	done < "$IMAGE_DONE"
+	return 1
+}
+
 # image_ahead: false when it is not known where the ports will be.
 image_ahead() {
 	if ! image_mounted; then
-		thimsy_own_file "$IMAGE_DONE" && return 0
+		chosen_card
+		[ -n "$CARD" ] && had_image "$CARD" && return 0
 		portmaster_here || return 0
 		ask image || return 1
 		[ "$ANSWER" = yes ] && image_mounted || return 0
 		thimsy_log $TAG "the ports' image is made"
 	fi
-	if ! thimsy_own_file "$IMAGE_DONE" && thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
-		: > "$IMAGE_DONE"
+	CARD=$("$READFILE" --max 64 "$R/run/thimsy/props/sys.thimsy.ports.image" 2>/dev/null)
+	if [ -n "$CARD" ] && ! had_image "$CARD" && thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
+		thimsy_own_file "$IMAGE_DONE" || rm -f "$IMAGE_DONE"
+		printf '%s\n' "$CARD" >> "$IMAGE_DONE"
 	fi
 }
 

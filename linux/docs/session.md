@@ -178,6 +178,8 @@ listed under System modules.
 | `sys.thimsy.programs.rev` | Programs | Raised after each change of `/run/thimsy/programs.json`. |
 | `sys.thimsy.programs.state` | Programs, then `thimsy-update programs` | `copying:<percent>`, `done` or `failed:<reason>` while programs are got back (`linux/docs/programs.md` 6.5). |
 | `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` when the old system was put back, `not-installed:<version>` when nothing was changed because the prepared files were, or the start system did not come up; unset otherwise. |
+| `sys.thimsy.ports.hold` | session (`PortsImage` module) | `1` while the ports' folder moves into an image or the image grows: Syncthing's daemon must not run ("The ports' image file"). |
+| `sys.thimsy.syncthing.held` | session (`Syncthing` module) | The answer: `1` once no daemon runs, until `sys.thimsy.ports.hold` goes. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
 | `sys.thimsy.ports.prepare` | D61ports | `image` or `files`: what to do ahead of the first port ("The ports' image file"). |
@@ -1290,7 +1292,7 @@ plain folder on the data partition, as before.
 | When | What |
 |---|---|
 | Boot | Nothing before Nano's first frame. Then, in a child at low priority: the image a drive has is checked and mounted. None is made, and a drive without one costs one look for the file |
-| After the deferred services, `D61ports` asks | What a first port would wait for is done ahead, at nice 19 in a session of its own (CU-PM-READY-8, "Ahead of the first start" below) |
+| After the deferred services, `D61ports` asks | What a first port would wait for is done ahead, at nice 19 in a session of its own and in the disk's idle class (CU-PM-READY-8, "Ahead of the first start" below) |
 | PortMaster starts | No image: it is made, and what the plain folder has moves in. Nearly full: it grows. The launch waits meanwhile (`Module::launchFilesReady`), with Nano's start picture on the screen |
 | A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive one is made, as at PortMaster's start, so a port's saves are on the card from its first game on (CU-CARD-FILES-15). With no drive, no room or a step that fails the port starts in the plain folder, without a notice, and no other port tries again while the card stays in |
 | A port or PortMaster has ended | What the image still has in memory is written to the card (`syncfs`, in a child) |
@@ -1309,21 +1311,30 @@ plain folder on the data partition, as before.
   smaller (under 2.5 GB free), not read-only, not once a port or PortMaster has started or is parked. What the
   plain folder has moves in, as at a start. It has the usual steps, so a cut leaves `PortMaster.img.new` and
   nothing else.
-- `files`: `run-port --prepare` copies PortMaster's control folder and makes the ports' home. The session runs it
-  as it runs a port: PortMaster mounted from the games drive, the launch's view of the folders, user `game`. A
+- `files`: `run-port --prepare` copies PortMaster's control folder, puts its lists of ports there and makes the
+  ports' home. The session runs it as it runs a port (`io/LaunchFiles.h` has what the two share): PortMaster mounted from the games drive, the launch's view of the folders, user `game`. A
   game can write in that folder, so nothing of it is done as `nano` or root. Only in an image.
 - A launch that needs the ports waits for the job that runs, which then gets the usual priorities; what failed it
   tries itself. A power-off does not wait: init ends the job with the other programs. "Safely remove" ends it,
-  deletes a half image and goes on. A question a session did not answer is answered by the next one.
+  deletes a half image and goes on; when the job does not end at once the eject is refused, and the half image goes
+  with the job. A question a session did not answer is answered by the next one.
+
+**Beside Syncthing (CU-PM-READY-13).** A job that makes an image or grows one starts only once Syncthing's daemon has
+ended: the module sets `sys.thimsy.ports.hold`, the `Syncthing` module ends the daemon and answers in
+`sys.thimsy.syncthing.held`, and after the job the daemon starts again with a view of the image. Without a daemon
+that costs one turn of the session's loop. A daemon that has not ended after 12 s stops the work ahead, which the
+next boot asks for again; a start of the user's goes on.
 
 **Which drive.** Of the writable drives that have an image, the emulator files' card
 (`persist.gammaos.nano.emu_sd_card`), else the boot card, else the first; a new image goes by the same order.
 `sys.thimsy.ports.image` has the drive's id, "" for the plain folder; Syncthing's views follow it. In
-`emu_sd_card` a `#` and the card's serial may follow the id; the id counts.
+`emu_sd_card` a `#` and the card's serial may follow the id; the id counts. Linux's Nano does not set that key today, so in practice it is the boot card.
 
 **Size.** 4 GB, but at most a quarter of what the card has free, at least 512 MB, and 256 MB stay free on the
 card. It grows at PortMaster's start, back to that much free room, once a quarter of it is used up and there
-are 256 MB to gain. So the 640 MB image made ahead gets its full size when PortMaster is first opened. On FAT 1
+are 256 MB to gain. So the 640 MB image made ahead gets its full size when PortMaster is first opened, and that start waits
+for it. While a port is kept behind the home, which has files open there, PortMaster starts at once with the room
+there is, and a later start grows the image; other kept games and Syncthing do not stand in the way. On FAT 1
 GB at a time and never 4 GB in all. With no room for an image PortMaster uses the plain folder while that has
 160 MB free or PortMaster in it already; else the home says "PortMaster needs at least 1 GB of free space on
 the card" (the `launch_failed` notice with `ports_room`). One install larger than what is free fails in
@@ -2061,6 +2072,8 @@ the documented paths and keys and shares no code with Nano (I5).
 - **A drive put in while it runs** appears in its namespace by itself, but with the plain mount. When
   `sys.thimsy.volumes.serial` moves and a drive is there that the daemon has no view of, the module
   restarts it 3 s after the last change.
+- **Held** while the ports' folder moves into its image or the image grows (`sys.thimsy.ports.hold`, "The ports'
+  image file"): the daemon is stopped, none starts, and it runs again afterwards. The state is `starting` meanwhile.
 - **Supervision:** a daemon that ends while switched on is started again after 2 s, 5 s, 10 s, 30 s,
   then every 60 s (back to 2 s after a run of a minute or more); after 1 s when it ended with 0 or 3
   (its own shutdown or restart). Switching off or a restart sends SIGTERM to its group, and SIGKILL

@@ -13,6 +13,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -296,6 +297,21 @@ TEST(Mounter, OptionsSplitIntoFlagsAndData) {
     splitMountOptions("noatime,nosymfollow", &flags, &data);
     EXPECT_EQ(flags, static_cast<unsigned long>(MS_NOATIME) | 256ul);
     EXPECT_EQ(data, "");
+}
+
+// Which class: mq-deadline tells only those apart.
+TEST(Proc, DiskPriorities) {
+    const auto classOf = [](bool idle, bool last) {
+        SpawnSpec s;
+        s.argv = {"true"};
+        s.ioprioIdle = idle;
+        s.ioprioLast = last;
+        s.preExec = [](std::string*) -> bool { _exit(static_cast<int>(syscall(SYS_ioprio_get, 1, 0)) >> 13); };
+        return runWait(s, 5000);
+    };
+    EXPECT_EQ(classOf(true, false), 2);
+    EXPECT_EQ(classOf(false, true), 3);
+    EXPECT_NE(classOf(false, false), 3);
 }
 
 TEST(Proc, SpawnWaitAndPidFiles) {

@@ -374,6 +374,83 @@ TEST(Syncthing, ANewDriveRestartsItOnceTheDrivesAreAllIn) {
     EXPECT_EQ(rig.mod->failures(), 0);
 }
 
+// CU-PM-READY-13: no daemon runs while the ports' folder moves into an image, or the image grows.
+TEST(Syncthing, HeldWhileThePortsFolderMoves) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.startModule();
+    const auto held = [&rig] { return rig.svc.store().get(st::kHeldKey); };
+    const pid_t first = rig.svc.pids[0];
+    rig.setKey(st::kHoldKey, "1");
+    EXPECT_TRUE(rig.signalled(first, SIGTERM));
+    EXPECT_EQ(held(), "");                   // not before it has ended
+    ASSERT_TRUE(rig.svc.finish(0, 0));
+    EXPECT_EQ(held(), "1");
+    EXPECT_EQ(rig.state(), "starting");
+    rig.setKey(st::kRestartKey, "1");        // nothing starts it meanwhile
+    rig.setKey(st::kEnabledKey, "0");
+    EXPECT_EQ(rig.state(), "off");
+    rig.setKey(st::kEnabledKey, "1");
+    rig.advance(SyncthingModule::kStableRunMs);
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+    rig.setKey(st::kHoldKey, "");
+    EXPECT_EQ(held(), "");
+    ASSERT_EQ(rig.svc.spawned.size(), 2u);
+    EXPECT_EQ(rig.state(), "running");
+    EXPECT_EQ(rig.mod->failures(), 0);
+
+    // While a restart is under way, and one let go before the daemon has ended.
+    rig.setKey(st::kRestartKey, "1");
+    rig.setKey(st::kHoldKey, "1");
+    ASSERT_TRUE(rig.svc.finish(1, 0));
+    EXPECT_EQ(rig.svc.spawned.size(), 2u);
+    EXPECT_EQ(held(), "1");
+    rig.setKey(st::kHoldKey, "");
+    ASSERT_EQ(rig.svc.spawned.size(), 3u);
+    rig.setKey(st::kHoldKey, "1");
+    rig.setKey(st::kHoldKey, "");
+    ASSERT_TRUE(rig.svc.finish(2, 0));
+    EXPECT_EQ(rig.svc.spawned.size(), 4u);
+    EXPECT_EQ(held(), "");
+}
+
+TEST(Syncthing, HeldWhileItIsOffOrFails) {
+    StRig rig;
+    rig.startModule();
+    rig.setKey(st::kHoldKey, "1");           // off: said at once, and it does not start until then
+    EXPECT_EQ(rig.svc.store().get(st::kHeldKey), "1");
+    rig.setKey(st::kEnabledKey, "1");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+    rig.setKey(st::kHoldKey, "");
+    ASSERT_EQ(rig.svc.spawned.size(), 1u);
+    // Between two tries of a daemon that ends.
+    ASSERT_TRUE(rig.svc.finish(0, 1));
+    rig.setKey(st::kHoldKey, "1");
+    EXPECT_EQ(rig.svc.store().get(st::kHeldKey), "1");
+    rig.advance(SyncthingModule::kStableRunMs);
+    EXPECT_EQ(rig.svc.spawned.size(), 1u);
+    rig.setKey(st::kHoldKey, "");
+    EXPECT_EQ(rig.svc.spawned.size(), 2u);
+}
+
+// A session started again: PortsImage holds before this module starts, and the daemon of before still ends.
+TEST(Syncthing, HeldFromTheStartWaitsForALeftoverDaemon) {
+    StRig rig;
+    rig.svc.store().set(st::kEnabledKey, "1");
+    rig.svc.store().set(st::kHoldKey, "1");
+    std::unique_ptr<FakeSyncthingIo> owned(new FakeSyncthingIo(&rig.svc));
+    FakeSyncthingIo* io = owned.get();
+    io->leftoverPid = 4242;
+    io->leftoverAlive = true;
+    rig.io = io;
+    rig.start(std::unique_ptr<Module>(new SyncthingModule(std::move(owned))));
+    EXPECT_EQ(rig.svc.store().get(st::kHeldKey), "");
+    io->leftoverAlive = false;
+    rig.advance(SyncthingModule::kLeftoverPollMs);
+    EXPECT_EQ(rig.svc.store().get(st::kHeldKey), "1");
+    EXPECT_TRUE(rig.svc.spawned.empty());
+}
+
 TEST(Syncthing, TheCoversOfADriveGoBeforeItDoes) {
     StRig rig;
     rig.startModule();

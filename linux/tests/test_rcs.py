@@ -2458,7 +2458,8 @@ a=none
 
     def session_makes(self, what: str) -> None:
         self.w.write("answer/" + what, {
-            "image": "printf '/dev/loop0 /storage/ports ext4 rw 0 0\\n' >> \"$R/proc/mounts\"; a=yes\n",
+            "image": "printf '/dev/loop0 /storage/ports ext4 rw 0 0\\n' >> \"$R/proc/mounts\"; a=yes\n"
+                     "printf AAAA-BBBB > \"$R/run/thimsy/props/sys.thimsy.ports.image\"\n",
             "files": "mkdir -p \"$R/storage/ports/PortMaster\" \"$R/storage/ports/.home\"\n"
                      ": > \"$R/storage/ports/PortMaster/.thimsy-pin\"\n"
                      ": > \"$R/storage/ports/.home/.thimsy-copied\"; a=yes\n"}[what])
@@ -2539,6 +2540,39 @@ a=none
         self.start()
         self.assertEqual(self.asked(), ["image"])
 
+    def test_each_card_gets_its_image_ahead_once(self) -> None:
+        def out() -> None:
+            self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n")
+            self.w.write("run/thimsy/props/sys.thimsy.ports.image", "")
+
+        mark = self.w.root / "storage/.config/thimsy/root/ports-image"
+        self.session_makes("image")
+        self.start()
+        self.assertEqual(mark.read_text(encoding="utf-8"), "AAAA-BBBB\n")
+        out()
+        self.drives("mounted", card="CCCC-DDDD")            # another games card
+        self.w.write("answer/image", "a=none\n")            # no room on it: asked again at the next boot
+        self.start()
+        self.assertEqual(self.asked(), ["image", "image"])
+        self.assertEqual(mark.read_text(encoding="utf-8"), "AAAA-BBBB\n")
+        self.w.write("answer/image", "printf '/dev/loop0 /storage/ports ext4 rw 0 0\\n' >> \"$R/proc/mounts\"; a=yes\n"
+                                     "printf CCCC-DDDD > \"$R/run/thimsy/props/sys.thimsy.ports.image\"\n")
+        self.start()
+        self.assertEqual(mark.read_text(encoding="utf-8"), "AAAA-BBBB\nCCCC-DDDD\n")
+        for card in ("CCCC-DDDD", "AAAA-BBBB"):             # both had theirs
+            out()
+            self.drives("mounted", card=card)
+            self.start()
+        self.assertEqual(len(self.asked()), 3)
+        # The emulator files' card, with its serial, goes before the boot card.
+        self.w.write("storage/.config/thimsy/persist.props", "persist.gammaos.nano.emu_sd_card=EEEE-FFFF#0x12\n")
+        self.w.write("answer/image", "a=none\n")
+        self.start()
+        self.assertEqual(len(self.asked()), 4)
+        self.w.write("storage/.config/thimsy/persist.props", "persist.gammaos.nano.emu_sd_card=CCCC-DDDD#0x12\n")
+        self.start()
+        self.assertEqual(len(self.asked()), 4)
+
     def test_no_answer_leaves_all_for_the_next_boot(self) -> None:
         self.w.write("answer/image", "a=\n")
         self.start()
@@ -2560,16 +2594,19 @@ a=none
         self.start()
         self.assertEqual(self.asked(), [])
 
-    def drives(self, state: str, done: str = "1") -> None:
+    def drives(self, state: str, done: str = "1", card: str = "AAAA-BBBB") -> None:
         self.w.write("run/thimsy/props/sys.thimsy.boot.deferred_done", done)
         self.w.write("run/thimsy/volumes.json",
-                     '{"version": 1, "volumes": [{"id": "AAAA-BBBB", "state": "%s"}]}\n' % state)
+                     '{"version":1,"volumes":[{"id":"","state":"no_id","label":"\\"id\\"","boot_disk":true},'
+                     '{"id":"9999-0000","state":"mounted","boot_disk":false},'
+                     '{"id":"%s","state":"%s","boot_disk":true}]}\n' % (card, state))
 
     def image(self) -> None:
         self.w.write("storage/AAAA-BBBB/Thimsy/PortMaster.img", "x")
 
     def mounted(self) -> None:
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/loop0 /storage/ports ext4 rw 0 0\n")
+        self.w.write("run/thimsy/props/sys.thimsy.ports.image", "AAAA-BBBB")
 
     def start(self, wait: str = "0", **env: str) -> None:
         """start, and its work in the background to the end (it keeps no pipe of start's)."""

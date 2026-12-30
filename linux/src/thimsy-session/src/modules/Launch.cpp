@@ -32,6 +32,7 @@
 #include "modules/Battery.h"
 #include "io/Cgroup.h"
 #include "io/DriveCovers.h"
+#include "io/LaunchFiles.h"
 #include "io/LaunchViews.h"
 #include "io/Privileges.h"
 #include "io/Proc.h"
@@ -501,10 +502,7 @@ struct ChildSetup {
     int keepFd = -1;
     int keepAs = -1;
     std::string cwd;
-    std::vector<std::string> jailMask;   // core/NanoJail.h: applied first, as root; both empty for none
-    std::vector<std::string> jailDirs;
-    std::shared_ptr<PreparedViews> views;   // the game's files (io/LaunchViews.h); null for the stage
-    std::shared_ptr<ProgramMounts> programs;   // its programs from the games drive; null without any
+    LaunchFiles files;           // the jail, and for a game its folders and programs
     // The user it becomes: nano for the stage, game or app for what it runs (core/Accounts.h).
     bool dropUser = false;
     const char* userName = "nano";
@@ -516,19 +514,8 @@ struct ChildSetup {
 
 std::function<bool(std::string*)> childSetup(ChildSetup cs) {
     return [cs](std::string* err) -> bool {
-        // Nano's eMMC jail (decision I40), as when Nano forked the game: fail closed, as for Nano.
-        if ((!cs.jailMask.empty() || !cs.jailDirs.empty()) && !applyJail(cs.jailMask, cs.jailDirs, err)) {
-            return false;
-        }
         // Before any descriptor below is given its number: the views are descriptors too.
-        if (cs.views && !applyLaunchViews(*cs.views, !cs.jailMask.empty() || !cs.jailDirs.empty(), err)) {
-            *err = "the game's folders could not be prepared: " + *err;
-            return false;
-        }
-        if (cs.programs && !applyPrograms(*cs.programs, err)) {
-            *err = "the program could not be mounted: " + *err;
-            return false;
-        }
+        if (!enterLaunchFiles(cs.files, err)) return false;
         if (!cs.procsPath.empty() && !CgroupTree::joinSelf(cs.procsPath.c_str())) {
             *err = "cannot join the cgroup " + cs.procsPath + ": " + strerror(errno);
             return false;
@@ -914,8 +901,7 @@ class LaunchModule : public Module {
     void onPressure(Context& ctx, const std::string& why);
 
     LaunchIo io_;
-    std::unique_ptr<MountSys> mountSys_;       // the views' (prepareViews), made at the first launch
-    std::unique_ptr<ViewNamespaces> viewNs_;   // uses mountSys_
+    LaunchViewMaker viewMaker_;
     CgroupTree tree_{"", true};
     bool cgroupOk_ = false;
     int nextN_ = 1;
@@ -1739,7 +1725,7 @@ bool LaunchModule::startStage(Context& ctx, std::string* err) {
     cs.rtprio = kStageRtprio;
     cs.rtprioRequired = false;
     cs.channelFd = fds[1];
-    ctx.launchJail(&cs.jailMask, &cs.jailDirs);   // the overlay's Nano and every helper inherit it
+    ctx.launchJail(&cs.files.jailMask, &cs.files.jailDirs);   // the overlay's Nano and every helper inherit it
     cs.dropUser = kDropsRoot && !ctx.fakeHw();
     if (cs.dropUser) {
         std::vector<std::string> missing;
@@ -1788,7 +1774,7 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
     cs.outFd = outFd;
     cs.errFd = errFd;
     cs.cwd = a_.spec.cwd.empty() ? std::string() : ctx.path(a_.spec.cwd);
-    ctx.launchJail(&cs.jailMask, &cs.jailDirs);
+    ctx.launchJail(&cs.files.jailMask, &cs.files.jailDirs);
     cs.dropUser = kDropsRoot && !ctx.fakeHw();
     if (cs.dropUser) {
         std::vector<std::string> missing;
@@ -1806,9 +1792,9 @@ pid_t LaunchModule::spawnGame(Context& ctx, int inFd, int outFd, int errFd, std:
         return -1;
     }
     if (cs.dropUser) {
-        cs.programs = a_.programs;
-        cs.views = prepareViews(ctx, err);
-        if (!cs.views) return -1;
+        cs.files.programs = a_.programs;
+        cs.files.views = prepareViews(ctx, err);
+        if (!cs.files.views) return -1;
     }
     s.preExec = childSetup(cs);
     if (a_.spec.kind == "port") {
@@ -1848,18 +1834,7 @@ std::shared_ptr<PreparedViews> LaunchModule::prepareViews(Context& ctx, std::str
     }
     plan.emulatorHome = a_.spec.userHome;
     plan.coverSystem = ctx.sysfs().exists(programs::kListFile);
-    std::string mounts;
-    if (!readFile("/proc/self/mountinfo", &mounts)) {
-        fail(err, "/proc/self/mountinfo cannot be read");
-        return nullptr;
-    }
-    if (!mountSys_) {
-        mountSys_ = makeRealMountSys();
-        viewNs_.reset(new ViewNamespaces(*mountSys_));
-    }
-    ViewContext vc{realViewSys(), *mountSys_, *viewNs_, parseMountInfo(mounts), ctx.path(kPrivateStageDir),
-                   [&ctx](const std::string& line) { ctx.log(line); }};
-    return prepareLaunchViews(vc, plan, err);
+    return viewMaker_.make(plan, ctx.path(kPrivateStageDir), [&ctx](const std::string& line) { ctx.log(line); }, err);
 }
 
 std::string LaunchModule::dropPrograms(Context& ctx, Active* a) {
