@@ -234,6 +234,11 @@ class LinuxVolumes : public nanoplat::Volumes {
     // No FUSE layer to skip: /storage/<id> is the drive's own mount, so links keep naming it.
     bool directMountOk(const std::string& /*id*/) override { return false; }
 
+    bool browseRoots(std::vector<std::string>* out) override {
+        *out = browseRootsIn(snapshot(), [this](const std::string& p) { return opt_.isMount(p); });
+        return true;
+    }
+
     // The boot card's games drive, when Nano can write to it (G1; bootGamesDrive in Volumes.h).
     std::string bootGamesDrive() {
         const std::string path = bootGamesDriveIn(snapshot(), [this](const std::string& p) { return opt_.isMount(p); });
@@ -447,6 +452,20 @@ std::string bootGamesDriveIn(const std::vector<VolumeEntry>& list,
         if (best.empty() || v.path < best) best = v.path;
     }
     return best;
+}
+
+std::vector<std::string> browseRootsIn(const std::vector<VolumeEntry>& list,
+                                       const std::function<bool(const std::string& path)>& inUse) {
+    std::vector<std::string> out;
+    const std::string games = bootGamesDriveIn(list, inUse);
+    out.push_back(games.empty() ? std::string("/storage/emulated/0") : games);
+    std::vector<std::string> rest;
+    for (const VolumeEntry& v : list)
+        if (v.state == "mounted" && !v.path.empty() && v.path != games && inUse && inUse(v.path)) rest.push_back(v.path);
+    std::sort(rest.begin(), rest.end());
+    rest.erase(std::unique(rest.begin(), rest.end()), rest.end());
+    out.insert(out.end(), rest.begin(), rest.end());
+    return out;
 }
 
 bool drivesSettledIn(const std::vector<VolumeEntry>& list, const std::function<bool(const VolumeEntry&)>& inUse) {
