@@ -249,8 +249,8 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     // OA-56, OA-60: a card's system that showed this device's own systems (the same platform): the
     // view shows them again, in its place, as they are stored.
     std::vector<XmbSystem> back;
-    if (!s.deviceOnly)
-        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end();)
+    if (!s.deviceOnly) {
+        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end();) {
             if (h->shownBy == s.id) {
                 back.push_back(std::move(*h));
                 back.back().shownBy.clear();
@@ -258,6 +258,8 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
             } else {
                 ++h;
             }
+        }
+    }
     if (!back.empty()) {
         for (const auto& b : back) ALOGI("ps3menu: this device's own %s is shown again", b.id.c_str());
         mXmbSystems[sysIdx] = std::move(back[0]);
