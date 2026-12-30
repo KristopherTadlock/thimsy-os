@@ -43131,10 +43131,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..c08ba85b1db
+index 00000000000..5a2f95091f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2361 @@
+@@ -0,0 +1,2367 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43589,6 +43589,13 @@ index 00000000000..c08ba85b1db
 +int southEvdev(const PadModel& m) {
 +    const Input in = m.input(Phys::South, Input::kEvKey);
 +    return in.kind == Input::kEvKey ? in.code : 0;
++}
++
++// The hotkey combo to show for the pad in hand: the one in effect, or Start + Select for a controller
++// without L3 or R3, which has that one instead (hkcombo::startSelectToo).
++static hkcombo::Combo comboFor(const ReaderEnv& env, const PadModel& pad) {
++    const hkcombo::Combo c = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), env.stickClicks);
++    return hkcombo::startSelectToo(c, !pad.has(Phys::L3) || !pad.has(Phys::R3)) ? hkcombo::startSelect() : c;
 +}
 +
 +Phys settingButton(const std::string& value, const PadModel& m) {
@@ -44619,7 +44626,7 @@ index 00000000000..c08ba85b1db
 +            // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
 +            std::string rest = b.control;
 +            if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
-+                const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
++                const hkcombo::Combo combo = comboFor(env, pad);
 +                if (!combo.enabled) continue;
 +                rest = std::string(hkcombo::kButtons[combo.button[0]].evdev) + "+" + hkcombo::kButtons[combo.button[1]].evdev;
 +            }
@@ -44833,9 +44840,8 @@ index 00000000000..c08ba85b1db
 +            rows.push_back({buf, "Quit game"});
 +            any = true;
 +        }
-+        // The hotkey combo, named from the pad in hand. No row when it is off, the pad lacks one of
-+        // its buttons, or Controller Bindings is off (the combo does nothing then).
-+        const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
++        // The hotkey combo, named from the pad in hand. No row when it is off, the pad has neither pair, or Controller Bindings is off (the combo does nothing then).
++        const hkcombo::Combo combo = comboFor(env, pad);
 +        if (any && combo.enabled && on("sys.gammaos.bindings.enabled")) {
 +            const Phys a = settingButton(hkcombo::kButtons[combo.button[0]].android, pad);
 +            const Phys b = settingButton(hkcombo::kButtons[combo.button[1]].android, pad);
@@ -45498,10 +45504,10 @@ index 00000000000..c08ba85b1db
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..8be41903954
+index 00000000000..2a562497b39
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,766 @@
+@@ -0,0 +1,768 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -46086,6 +46092,8 @@ index 00000000000..8be41903954
 +    // Controllers makes them one); 0 when unknown. Two or more add the arcade panel's
 +    // note that each pad's Select and Start are its player's Coin and Start.
 +    int players = 0;
++    // The handheld's own controller has L3 and R3 (devkeys::Map::stickClicks): the hotkey combo's rule.
++    bool stickClicks = true;
 +    // Whether the remap file at devicePath with this text is Thimsy's own (its record in the
 +    // ownership sidecar, NanoOwnedFiles.h, still matches: nanoarcade::ownsRemap, with `settings` the
 +    // game's RetroArch settings as layered, retroarch.cfg and its overrides); unset: none is.
@@ -55151,6 +55159,73 @@ index d2480d68610..1f377b0b0af 100644
  
      bool mSawData = false;
      bool mHasCaptions = false;
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoChordAxes.h b/frameworks/base/cmds/gammaos-nano/NanoChordAxes.h
+new file mode 100644
+index 00000000000..b322f563324
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoChordAxes.h
+@@ -0,0 +1,61 @@
++/* SPDX-License-Identifier: Apache-2.0 OR MIT
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * The sticks and the d-pad's hat during a hotkey chord (HOTKEYS.md; docs/linux/DECISIONS.md
++ * CU-HOTKEY-HOLD-5). The owner, 2026-12-30: "Executing a hotkey should not push control to the game or
++ * app." The hotkey layers hear keys only, so what an axis does during a chord is decided where the axes
++ * pass: thimsy-padd's Merger and gammapad's output. The triggers have NanoTriggerGate.h.
++ *
++ * Dual-licensed (Apache-2.0 OR MIT) so the MIT thimsy-padd may compile it (decision I5). Header only,
++ * plain C++17, no global state. Held to test/fixtures/devkeys/cases.json's "chord_axes" by Nano's
++ * NanoHotkeyCombo_test and padd's shared_cases_test.
++ */
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++
++namespace nanochord {
++
++// How far off its rest a control is, in thousandths of its way. The hat is 0 or 1000.
++constexpr int kMovedAt = 250;   // from here on it is moved
++constexpr int kRestBelow = 187;  // moved, it counts as let go below this
++
++// One axis's part of it: value from min to max, resting at rest.
++inline int deflection(int32_t value, int32_t rest, int32_t min, int32_t max) {
++    const int64_t d = (int64_t)value - rest;
++    const int64_t way = d < 0 ? (int64_t)rest - min : (int64_t)max - rest;
++    if (way <= 0) return 0;
++    const int64_t part = (d < 0 ? -d : d) * 1000 / way;
++    return part > 1000 ? 1000 : (int)part;
++}
++
++// One control: a stick (the larger of its two axes' deflections) or the hat. While the chord is on, a control
++// at rest is the chord's and reads rest for the game. One already moved when the chord began stays the
++// game's until it is let go; from then on the chord has it. One still moved as the chord ends stays held
++// back until it is let go, so the game never sees the tail.
++class ChordAxis {
++public:
++    void setChord(bool on) {
++        if (on == mChord) return;
++        mChord = on;
++        if (on) mBlocked = mBlocked || !mMoved;
++        else mBlocked = mBlocked && mMoved;
++    }
++    // The control is this far off its rest now.
++    void update(int deflected) {
++        mMoved = mMoved ? deflected >= kRestBelow : deflected >= kMovedAt;
++        if (!mMoved) mBlocked = mChord;
++    }
++    // The game sees it at rest now.
++    bool blocked() const { return mBlocked; }
++    // Another reader takes over (a menu): what was held back is forgotten. The chord stays as it is.
++    void forget() { mBlocked = false; }
++
++private:
++    bool mChord = false;
++    bool mMoved = false;
++    bool mBlocked = false;
++};
++
++}  // namespace nanochord
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCjkFace.h b/frameworks/base/cmds/gammaos-nano/NanoCjkFace.h
 new file mode 100644
 index 00000000000..8d3939e1d92
@@ -57743,10 +57818,10 @@ index 00000000000..dd90d3f4640
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
 new file mode 100644
-index 00000000000..c97c97b5df2
+index 00000000000..e490ceb743a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,201 @@
 +#define LOG_TAG "NanoDeviceKeys"
 +
 +#include "NanoDeviceKeys.h"
@@ -57888,6 +57963,7 @@ index 00000000000..c97c97b5df2
 +        m.function.insert(m.function.begin(), Key{label, 316, "BUTTON_MODE", false, ""});
 +    }
 +    if (prop("ro.thimsy.device.function_only") == "1") m.back.clear();
++    m.stickClicks = prop("ro.thimsy.device.stick_clicks") != "0";
 +    return m;
 +}
 +
@@ -57949,10 +58025,10 @@ index 00000000000..c97c97b5df2
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 new file mode 100644
-index 00000000000..f5b33ca2c93
+index 00000000000..620cda458bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,104 @@
 +// The device's function button (the Anbernic button on the RG Cube) and Back button, from the
 +// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano
 +// read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
@@ -58034,6 +58110,7 @@ index 00000000000..f5b33ca2c93
 +// The keys with no table where thimsy-prop has written what device.json declares (Linux, whose padd
 +// sends the function button as BTN_MODE): ro.thimsy.device.function_label, the name printed on it, and
 +// ro.thimsy.device.function_only, "1" with no Back button. With neither set (Android) this is builtin().
++// ro.thimsy.device.stick_clicks "0": the pad has no L3 or no R3, so the hotkey combo is Start + Select.
 +Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop);
 +
 +// Picks the table entry for this device. prop returns a system property's value ("" when unset).
@@ -58051,7 +58128,7 @@ index 00000000000..f5b33ca2c93
 +// The hotkey combo in effect now (NanoHotkeyCombo.h): persist.gammaos.hotkeys.combo, read on each
 +// call, with the old Start + Select Hotkeys switch while it is unset, and this device's stick clicks.
 +hkcombo::Combo hotkeyCombo();
-+// The combo's name in texts ("Start + Select"), "" when it is off.
++// The combo's name in texts ("L3 + R3"), "" when it is off.
 +inline std::string comboPrompt() { return hotkeyCombo().label(); }
 +
 +}  // namespace devkeys
@@ -58133,89 +58210,4 @@ index 00000000000..2f14600ae40
 +inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
 +
 +}  // namespace devkeys
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDigest.h b/frameworks/base/cmds/gammaos-nano/NanoDigest.h
-new file mode 100644
-index 00000000000..268e9c0d1dc
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDigest.h
-@@ -0,0 +1,79 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// A streaming MD5 or SHA-1 over libcrypto's EVP interface, which BoringSSL (Android) and OpenSSL 3
-+// (Linux) both keep. OpenSSL 3 deprecates MD5_Init/SHA1_Init and their kin, so the BIOS catalogue,
-+// the button map's ROM hashes and the N64 ROM check use this instead (CU-W40-A3-4).
-+#pragma once
-+
-+#include <openssl/evp.h>
-+
-+#include <cstddef>
-+#include <string>
-+
-+namespace android {
-+namespace nanodigest {
-+
-+class Digest {
-+ public:
-+    explicit Digest(const EVP_MD* md) : mCtx(EVP_MD_CTX_new()) {
-+        if (mCtx != nullptr && EVP_DigestInit_ex(mCtx, md, nullptr) != 1) drop();
-+    }
-+    ~Digest() { drop(); }
-+    Digest(const Digest&) = delete;
-+    Digest& operator=(const Digest&) = delete;
-+
-+    void update(const void* data, size_t len) {
-+        if (mCtx != nullptr && EVP_DigestUpdate(mCtx, data, len) != 1) drop();
-+    }
-+    // The digest's bytes, or an empty string if libcrypto failed at any step. The digest is spent.
-+    std::string finish() {
-+        unsigned char d[EVP_MAX_MD_SIZE];
-+        unsigned int n = 0;
-+        const bool ok = mCtx != nullptr && EVP_DigestFinal_ex(mCtx, d, &n) == 1;
-+        drop();
-+        return ok ? std::string(reinterpret_cast<const char*>(d), n) : std::string();
-+    }
-+
-+ private:
-+    void drop() {
-+        EVP_MD_CTX_free(mCtx);   // takes nullptr
-+        mCtx = nullptr;
-+    }
-+    EVP_MD_CTX* mCtx;
-+};
-+
-+// The bytes as two hex digits each: lower case, or upper with upper set.
-+inline std::string toHex(const std::string& bytes, bool upper = false) {
-+    static const char kLower[] = "0123456789abcdef", kUpper[] = "0123456789ABCDEF";
-+    const char* digits = upper ? kUpper : kLower;
-+    std::string out;
-+    out.reserve(bytes.size() * 2);
-+    for (unsigned char b : bytes) {
-+        out += digits[b >> 4];
-+        out += digits[b & 15];
-+    }
-+    return out;
-+}
-+
-+inline std::string md5Hex(const void* data, size_t len) {
-+    Digest d(EVP_md5());
-+    d.update(data, len);
-+    return toHex(d.finish());
-+}
-+
-+}  // namespace nanodigest
 +}  // namespace android

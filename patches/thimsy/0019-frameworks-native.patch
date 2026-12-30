@@ -18391,11 +18391,12 @@ new file mode 100644
 index 0000000..72908f3
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/BrowserMode.cpp
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,600 @@
 +#define LOG_TAG "gammapad"
 +
 +#include "BrowserMode.h"
 +
++#include "TriggerGate.h"   // parseHotkeyCombo
 +#include "TriggerThreshold.h"
 +
 +#include <android-base/logging.h>
@@ -18430,34 +18431,23 @@ index 0000000..72908f3
 +static constexpr float DPAD_SCROLL_MIN = 0.15f, DPAD_SCROLL_MAX = 0.5f;
 +static constexpr float DPAD_RAMP_MS = 1000.0f;
 +
-+// A pair with a stick click passes through only when its second button goes down this soon after
-+// the first, as PhoneWindowManager chords it (NanoHotkeyCombo.h kWindowMs).
-+static constexpr int COMBO_WINDOW_MS = 200;
-+
-+// The hotkey combo's two buttons (persist.gammaos.hotkeys.combo: two keycode names joined by '+',
-+// or NONE), as Nano's NanoHotkeyCombo.h resolves it, without the device table: Nano turns a
-+// stick-click pair back into Start + Select where the built-in controller has none. Unset or not
-+// valid: the old Start + Select Hotkeys switch. False when it is off.
++// The hotkey combo's two buttons, by Nano's rules (TriggerGate.h parseHotkeyCombo). False when it is off.
 +static bool hotkeyCombo(int* a, int* b) {
-+    const std::string v = GetProperty("persist.gammaos.hotkeys.combo", "");
-+    if (v == "NONE") return false;
-+    auto code = [](std::string name) {
-+        if (android::base::StartsWith(name, "KEYCODE_")) name = name.substr(8);
-+        if (name == "BUTTON_START") return BTN_START;
-+        if (name == "BUTTON_SELECT") return BTN_SELECT;
-+        if (name == "BUTTON_THUMBL") return BTN_THUMBL;
-+        if (name == "BUTTON_THUMBR") return BTN_THUMBR;
-+        return 0;
-+    };
-+    const auto parts = android::base::Split(v, "+");
-+    if (parts.size() == 2) {
-+        *a = code(parts[0]);
-+        *b = code(parts[1]);
-+        if (*a && *b && *a != *b) return true;
-+    }
-+    *a = BTN_START;
-+    *b = BTN_SELECT;
-+    return GetBoolProperty("persist.gammaos.hotkeys.startselect", true);
++    return parseHotkeyCombo(GetProperty("persist.gammaos.hotkeys.combo", ""),
++                            GetProperty("persist.gammaos.hotkeys.startselect", ""),
++                            GetBoolProperty("sys.gammaos.hotkeys.stick_clicks", true), a, b);
++}
++
++// The other button of a hotkey combo that CODE is one of, 0 when it is of none: the combo's, or Start +
++// Select's beside it (a controller of the player's without L3 or R3, sys.gammaos.gamepad.no_sticks).
++static int comboPartner(int code) {
++    int a = 0, b = 0;
++    if (!hotkeyCombo(&a, &b)) return 0;
++    if (code == a) return b;
++    if (code == b) return a;
++    const bool sticks = b == BTN_THUMBL || b == BTN_THUMBR;   // the higher code
++    if (!sticks || !GetBoolProperty("sys.gammaos.gamepad.no_sticks", false)) return 0;
++    return code == BTN_START ? BTN_SELECT : code == BTN_SELECT ? BTN_START : 0;
 +}
 +
 +static bool packageMatches(const std::string& entry, const std::string& pkg) {
@@ -18678,7 +18668,7 @@ index 0000000..72908f3
 +    return !mChord;
 +}
 +
-+// The hotkey combo's buttons (Start + Select by default) held together reach the gamepad
++// The hotkey combo's buttons (L3 + R3 by default) held together reach the gamepad
 +// untouched (system hotkeys, hold to quit) until both are let go. What they were waiting to do on
 +// their release is dropped.
 +void BrowserMode::startChord(int a, int b) {
@@ -18726,32 +18716,17 @@ index 0000000..72908f3
 +    }
 +    mRelease.erase(code);
 +
-+    // The hotkey combo's second button: the chord. Start + Select chord whenever both are down; a
-+    // pair with a stick click only when pressed together.
-+    int comboA = 0, comboB = 0;
-+    const bool combo = hotkeyCombo(&comboA, &comboB);
-+    const bool inCombo = combo && (code == comboA || code == comboB);
-+    const auto now = std::chrono::steady_clock::now();
-+    bool partnerPressed = false;   // the combo's other button is held: no chord, but no shortcut either
-+    if (inCombo) {
-+        const int partner = code == comboA ? comboB : comboA;
-+        const bool partnerThumb = partner == BTN_THUMBL || partner == BTN_THUMBR;
-+        bool partnerDown = partner == BTN_START ? mStartHeld
-+                : partner == BTN_SELECT ? mSelectHeld
-+                : partnerThumb && mThumbHeld[partner == BTN_THUMBL ? 0 : 1];
-+        if (partnerDown && partnerThumb) {
-+            const int p = partner == BTN_THUMBL ? 0 : 1;
-+            partnerDown = now - mThumbAt[p] <= std::chrono::milliseconds(COMBO_WINDOW_MS);
-+            if (!partnerDown) {
-+                // Too late for the chord: neither stick click's shortcut fires on its release.
-+                mThumbHeld[p] = false;
-+                partnerPressed = true;
-+            }
-+        }
-+        if (partnerDown) {
-+            startChord(comboA, comboB);
-+            return;
-+        }
++    // The hotkey combo's second button: the chord, however long the first was held.
++    const int partner = comboPartner(code);
++    const bool inCombo = partner != 0;
++    const auto held = [this](int button) {
++        return button == BTN_START ? mStartHeld
++                : button == BTN_SELECT ? mSelectHeld
++                : button != 0 && mThumbHeld[button == BTN_THUMBL ? 0 : 1];
++    };
++    if (held(partner)) {
++        startChord(code, partner);
++        return;
 +    }
 +
 +    if (code == BTN_SELECT || code == BTN_START) {
@@ -18856,13 +18831,8 @@ index 0000000..72908f3
 +                shortcut({KEY_LEFTCTRL, key});
 +                break;
 +            }
-+            // One of the combo's: on the release, unless the other one was pressed meanwhile.
-+            if (partnerPressed) {
-+                mThumbHeld[i] = false;
-+                break;
-+            }
++            // One of the combo's: on the release, unless it became the chord meanwhile.
 +            mThumbHeld[i] = true;
-+            mThumbAt[i] = now;
 +            mRelease[code] = [this, i, key] {
 +                if (!mThumbHeld[i]) return;
 +                mThumbHeld[i] = false;
@@ -19027,7 +18997,7 @@ new file mode 100644
 index 0000000..0fb91ff
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/BrowserMode.h
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,127 @@
 +#pragma once
 +
 +#include "VirtualKeyboard.h"
@@ -19051,8 +19021,8 @@ index 0000000..0fb91ff
 +// (sys.gammaos.bindings.enabled) and Nano's overlay is not up, the controller drives a mouse and
 +// the browser's keyboard shortcuts instead of reaching the browser as a gamepad, so the browser's
 +// own controller handling never sees it. Every action also has a button-only form (Select
-+// combos and cursor mode) for devices without thumbsticks. The hotkey combo (Start + Select by
-+// default, persist.gammaos.hotkeys.combo) held together passes through to the virtual gamepad for
++// combos and cursor mode) for devices without thumbsticks. The hotkey combo (L3 + R3 by default,
++// persist.gammaos.hotkeys.combo) held together passes through to the virtual gamepad for
 +// the system hotkeys; the Anbernic button (Mode, or F10 on the RG Cube) always does, with the
 +// buttons pressed while it is held, and so does any key that is not one of the pad's buttons (a
 +// Back key).
@@ -19135,9 +19105,8 @@ index 0000000..0fb91ff
 +    bool mSelectHeld = false, mSelectUsed = false;
 +    bool mStartHeld = false;
 +    // L3 and R3 while they are the hotkey combo's: their shortcut waits for the release, and is
-+    // dropped when the other one is pressed meanwhile, chord or not. When each went down.
++    // dropped when the other one is pressed meanwhile (the chord).
 +    bool mThumbHeld[2] = {false, false};
-+    std::chrono::steady_clock::time_point mThumbAt[2];
 +    bool mChord = false;
 +    int mChordCode[2] = {BTN_START, BTN_SELECT};   // the combo's buttons, while mChord
 +    bool mChordHeld[2] = {false, false};
@@ -20396,7 +20365,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // Detect if ABS_Z/ABS_RZ are right stick axes rather than triggers.
      // Pattern: device has Z/RZ + GAS/BRAKE (dedicated triggers) but no RX/RY.
-@@ -779,213 +958,305 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
+@@ -779,213 +958,330 @@ void GamepadManager::createVirtualGamepadFromDiscovery() {
          LOG(INFO) << "DPAD keys will be converted to HAT axis events";
      }
  
@@ -20543,7 +20512,7 @@ index 77d0b8b9aa0..09557cfc776 100644
 +void GamepadManager::readTriggerMode() {
 +    using android::base::GetIntProperty;
 +    // The hidden switch: 1 is the old behaviour (BTN_TL2/BTN_TR2 next to the axes, no Trigger Keys
-+    // device, no policy keys, no chord block).
++    // device, no policy keys).
 +    mDigitalTriggers = GetIntProperty("persist.gammaos.gamepad.digital_triggers", 0) != 0;
 +    const int vid = kIdentityVid;
 +    const int pid = kIdentityPid;
@@ -20580,14 +20549,13 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    TriggerGate::Config c;
 +    c.ltCode = mTriggerLt;
 +    c.rtCode = mTriggerRt;
-+    c.enabled = !mDigitalTriggers;
 +    // The RG Rotate's F9 is a second function key (TriggerGate.h kFunctionKeys).
 +    c.f9Function = rotateF9IsFunction(android::base::GetProperty("ro.gammaos.device", ""),
 +                                      android::base::GetProperty("ro.product.vendor.model", ""));
 +    mF9Function = c.f9Function;   // slots 2..16 drop it with the other function keys (§7.5)
 +    // Policy keys only for a trigger the pad has no key for.
-+    c.keyL = c.enabled && !buttons.count(BTN_TL2);
-+    c.keyR = c.enabled && !buttons.count(BTN_TR2);
++    c.keyL = !mDigitalTriggers && !buttons.count(BTN_TL2);
++    c.keyR = !mDigitalTriggers && !buttons.count(BTN_TR2);
 +    // Slot 1's gate only: slots 2..16 have no chord (Thimsy's hotkeys are player 1's, §7.6) and no
 +    // Trigger Keys crossings, so their triggers are never held back and need no gate state at all.
 +    mTriggerGate.configure(c, &mPendingTriggerKeys);
@@ -20784,11 +20752,40 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    const std::string combo = mComboProp.Get(&comboChanged);
 +    const std::string legacy = mComboLegacyProp.Get(&legacyChanged);
 +    const std::string sticks = mStickClicksProp.Get(&sticksChanged);
-+    if (mComboParsed && !comboChanged && !legacyChanged && !sticksChanged) return;
++    const bool noSticks = playerOnePadWithoutSticks();
++    if (mComboParsed && !comboChanged && !legacyChanged && !sticksChanged && noSticks == mPadNoSticks) return;
++    if (!mComboParsed || noSticks != mPadNoSticks) {
++        // PhoneWindowManager and Nano hear it here: Android sees the virtual pad only, which has L3 and R3.
++        android::base::SetProperty("sys.gammaos.gamepad.no_sticks", noSticks ? "1" : "0");
++    }
 +    mComboParsed = true;
++    mPadNoSticks = noSticks;
++    const android::hkcombo::Combo c = android::hkcombo::resolve(combo, legacy, propBool(sticks, true));
 +    int a = 0, b = 0;
 +    parseHotkeyCombo(combo, legacy, propBool(sticks, true), &a, &b);
-+    mTriggerGate.setCombo(a, b);
++    mTriggerGate.setCombo(a, b, android::hkcombo::startSelectToo(c, noSticks));
++}
++
++// Whether a controller of player 1's has no L3 or no R3 (NanoHotkeyCombo.h startSelectToo). The built-in one
++// counts too: a handheld whose device_keys.json entry does not say that it lacks them.
++bool GamepadManager::playerOnePadWithoutSticks() const {
++    for (const auto& [id, member] : mMembers) {
++        if (member.slot != 1) continue;
++        bool pad = false, left = false, right = false;
++        for (int fd : member.nodeFds) {
++            const auto dit = mDevices.find(fd);
++            if (dit == mDevices.end()) continue;
++            pad = pad || dit->second.pad;
++            for (int raw : dit->second.discoveredKeys) {
++                const auto kit = dit->second.keyMap.find(raw);
++                const int code = kit != dit->second.keyMap.end() ? kit->second : raw;
++                left = left || code == BTN_THUMBL;
++                right = right || code == BTN_THUMBR;
++            }
++        }
++        if (pad && !(left && right)) return true;
++    }
++    return false;
 +}
  
 -    // Remove old uinput fd from epoll
@@ -20826,9 +20823,8 @@ index 77d0b8b9aa0..09557cfc776 100644
 -        auto [reqButtons, reqAxes] = computeRequiredCodes();
 -        mVirtualGamepad->create(reqButtons, reqAxes);
 +bool GamepadManager::gateEvent(struct input_event& ev) {
-+    if (!mTriggerGate.enabled()) return true;
 +    if (ev.type == EV_ABS) {
-+        if (!mTriggerGate.handlesAxis(ev.code)) return true;
++        if (!mTriggerGate.handlesAxis(ev.code)) return mTriggerGate.onStick(ev.code, ev.value, &mGateSynth);
 +        bool drop = false;
 +        ev.value = mTriggerGate.onAxis(ev.code, ev.value, &mPendingTriggerKeys, &drop);
 +        return !drop;
@@ -20836,9 +20832,7 @@ index 77d0b8b9aa0..09557cfc776 100644
 +    if (ev.type == EV_KEY && ev.value != 2) {
 +        bool fnAllowed = false, comboAllowed = false;
 +        if (ev.value == 1 && mTriggerGate.isChordKey(ev.code)) triggerChordAllowed(ev.code, &fnAllowed, &comboAllowed);
-+        const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-+                std::chrono::steady_clock::now().time_since_epoch()).count();
-+        mTriggerGate.onKey(ev.code, ev.value, fnAllowed, comboAllowed, &mGateSynth, nowMs);
++        mTriggerGate.onKey(ev.code, ev.value, fnAllowed, comboAllowed, &mGateSynth);
      }
 +    return true;
 +}
@@ -20877,7 +20871,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // Restore hidden device node before closing
      restoreDeviceNode(it->second);
-@@ -996,7 +1267,40 @@ void GamepadManager::releaseDevice(int fd) {
+@@ -996,7 +1292,40 @@ void GamepadManager::releaseDevice(int fd) {
  
      LOG(INFO) << "Released device: " << it->second.path
                << " (" << it->second.name << ")";
@@ -20918,7 +20912,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  }
  
  void GamepadManager::releaseAllDevices() {
-@@ -1009,27 +1313,204 @@ void GamepadManager::releaseAllDevices() {
+@@ -1009,27 +1338,204 @@ void GamepadManager::releaseAllDevices() {
      }
  }
  
@@ -21131,7 +21125,7 @@ index 77d0b8b9aa0..09557cfc776 100644
          if (n < 0) {
              if (errno == EAGAIN || errno == EWOULDBLOCK) break;
              if (errno == ENODEV) {
-@@ -1037,8 +1518,8 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1037,8 +1543,8 @@ void GamepadManager::handleInputEvent(int fd) {
                  // Save path for deferred rescan — a replacement device may
                  // already exist but its inotify IN_CREATE was discarded
                  // because this fd was still in mDevices at the time.
@@ -21142,7 +21136,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                  releaseDevice(fd);
                  mPendingRescanPaths.push_back(std::move(path));
                  return;
-@@ -1047,63 +1528,254 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,63 +1553,254 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
@@ -21421,7 +21415,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1128,11 +1800,18 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1128,11 +1825,18 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -21441,7 +21435,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                      }
                  } else if (trackedHidden) {
                      // We hid this path (unlinked the source node) yet a fresh
-@@ -1154,8 +1833,10 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1154,8 +1858,10 @@ void GamepadManager::handleInotifyEvent() {
                  // ignore.
              } else if (event->mask & IN_DELETE) {
                  // Find and release by path, but skip if we intentionally hid this node
@@ -21452,7 +21446,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                          if (!dev.nodeHidden) {
                              releaseDevice(fd);
                              needRebuild = true;
-@@ -1163,6 +1844,8 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1163,6 +1869,8 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -21461,7 +21455,7 @@ index 77d0b8b9aa0..09557cfc776 100644
              }
          }
  
-@@ -1189,6 +1872,9 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1189,6 +1897,9 @@ void GamepadManager::handleInotifyEvent() {
  void GamepadManager::handleUinputEvent() {
      struct input_event ev;
  
@@ -21471,7 +21465,7 @@ index 77d0b8b9aa0..09557cfc776 100644
      while (true) {
          ssize_t n = read(mVirtualGamepad->fd(), &ev, sizeof(ev));
          if (n < 0) {
-@@ -1199,14 +1885,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1910,14 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
@@ -21488,7 +21482,7 @@ index 77d0b8b9aa0..09557cfc776 100644
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1230,9 +1916,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1230,9 +1941,22 @@ void GamepadManager::checkConfigChange() {
  
          if (needFullReload) {
              LOG(INFO) << "Full config reload (devices + virtual pad)";
@@ -21511,7 +21505,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
              if (!mDevices.empty()) {
                  rebuildGlobalMaps();
-@@ -1244,13 +1943,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1244,13 +1968,22 @@ void GamepadManager::checkConfigChange() {
                      LOG(INFO) << "Code change detected, recreating virtual device";
                      recreateVirtualGamepad(reqButtons, reqAxes);
                  }
@@ -21534,7 +21528,7 @@ index 77d0b8b9aa0..09557cfc776 100644
          }
  
          // Add/recreate/tear-down the companion keyboard to match the (possibly
-@@ -1277,6 +1985,7 @@ void GamepadManager::checkForegroundApp() {
+@@ -1277,6 +2010,7 @@ void GamepadManager::checkForegroundApp() {
      // profile for the new foreground package on top of the global config.
      loadPerAppProfiles();
      applyPerAppProfile(fgPkg);
@@ -21542,7 +21536,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // A per-app key-emit action target may need advertising on the keyboard.
      refreshVirtualKeyboard();
-@@ -1284,6 +1993,8 @@
+@@ -1284,6 +2018,8 @@
      // Notify screen map mode about foreground app change
      if (mScreenMapMode) {
          mScreenMapMode->checkForegroundApp(fgPkg);
@@ -21551,7 +21545,7 @@ index 77d0b8b9aa0..09557cfc776 100644
      }
  }
  
-@@ -1295,6 +2006,7 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1295,6 +2031,7 @@ void GamepadManager::loadPerAppProfiles() {
      mPerAppComboCodes.clear();
      mPerAppActionKeyCodes.clear();
      mPerAppActionKbCodes.clear();
@@ -21559,7 +21553,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      int paCount = GetIntProperty("persist.gammaos.gamepad.pa_count", 0);
      for (int i = 0; i < paCount && i < 20; i++) {
-@@ -1334,6 +2046,20 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1334,6 +2071,20 @@ void GamepadManager::loadPerAppProfiles() {
  
          mPerAppProfiles[pkg] = profile;
  
@@ -21580,7 +21574,7 @@ index 77d0b8b9aa0..09557cfc776 100644
          // Collect combo emit codes for virtual device creation
          if (!profile.comboMap.empty()) {
              std::istringstream ss(profile.comboMap);
-@@ -1428,11 +2154,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
+@@ -1428,11 +2179,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
              if (code <= 0) return;
              if (isGamepadButton(code)) {
                  if (mVirtualGamepad && mVirtualGamepad->isValid()) {
@@ -21599,7 +21593,7 @@ index 77d0b8b9aa0..09557cfc776 100644
                  }
              } else if (mVirtualKeyboard && mVirtualKeyboard->isValid()) {
                  mVirtualKeyboard->tapKey(code);
-@@ -1522,45 +2250,26 @@ void GamepadManager::refreshVirtualKeyboard() {
+@@ -1522,45 +2275,26 @@ void GamepadManager::refreshVirtualKeyboard() {
      }
  }
  
@@ -21661,7 +21655,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  }
  
  bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
-@@ -1572,10 +2281,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1572,10 +2306,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
      mVirtualGamepad->destroy();
  
      // Create new virtual device with updated codes
@@ -21675,7 +21669,7 @@ index 77d0b8b9aa0..09557cfc776 100644
  
      // Re-add to epoll
      struct epoll_event ev = {};
-@@ -1588,6 +2300,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1588,6 +2325,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
  
      LOG(INFO) << "Virtual gamepad recreated with " << buttons.size()
                << " buttons and " << axes.size() << " axes";
@@ -21683,7 +21677,7 @@ index 77d0b8b9aa0..09557cfc776 100644
      return true;
  }
  
-@@ -1715,4 +2428,1335 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2453,1336 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -22189,6 +22183,7 @@ index 77d0b8b9aa0..09557cfc776 100644
 +        for (int axis : axes) {
 +            bool drop = false;
 +            mTriggerGate.onAxis(axis, mAxisOwners[slot].shown(axis), &mPendingTriggerKeys, &drop);
++            mTriggerGate.stickTold(axis, mAxisOwners[slot].shown(axis));
 +        }
 +        flushTriggerKeys();
 +    }
@@ -23159,7 +23154,7 @@ index 2e09a0836ee..f12dd8927e5 100644
  
      // Config
      bool mMerge;
-@@ -153,14 +236,225 @@ private:
+@@ -153,14 +236,227 @@ private:
      std::set<int> mPerAppActionKeyCodes;
      // All ACT_KEY keyboard-range (non-gamepad) targets across all per-app profiles
      std::set<int> mPerAppActionKbCodes;
@@ -23195,6 +23190,8 @@ index 2e09a0836ee..f12dd8927e5 100644
 +    void migrateSlots56Pad();
 +    // The hotkey combo (persist.gammaos.hotkeys.combo / startselect), parsed again when it changes.
 +    void refreshHotkeyCombo();
++    bool playerOnePadWithoutSticks() const;
++    bool mPadNoSticks = false;   // as sys.gammaos.gamepad.no_sticks says it
 +    // Whether the press of chord key CODE may start a chord that holds the triggers back from the
 +    // game: the gates PhoneWindowManager applies (nanoOverApp, hotkeys on, Toolbox for a function key
 +    // that is not HOME, Controller Bindings).
@@ -26833,7 +26830,7 @@ index fff4b1f0569..1e15564e51f 100644
 -| `device_name` | string | `Xbox Wireless Controller` | Name reported by the virtual uinput device. |
 -| `device_vid` | hex int | `0x045e` | USB Vendor ID for the virtual device. |
 -| `device_pid` | hex int | `0x0b13` | USB Product ID for the virtual device. |
-+| `digital_triggers` | int | `0` | Hidden switch, not shown in Settings. `1` brings back the old behaviour: BTN_TL2/BTN_TR2 next to the axes, no Trigger Keys device, no policy keys and no chord block. It is read when the virtual pad is made, so set it and then reboot (or do a full reload). |
++| `digital_triggers` | int | `0` | Hidden switch, not shown in Settings. `1` brings back the old behaviour: BTN_TL2/BTN_TR2 next to the axes, no Trigger Keys device and no policy keys. It is read when the virtual pad is made, so set it and then reboot (or do a full reload). |
 +| `triggers_v2` | int | _(unset)_ | Marks that the one-time rewrite of L2/R2 rules has run (see below). |
  
 -These control how the virtual gamepad appears to Android and apps. Preset values for common controllers (Xbox 360, Xbox One, PS4, PS5, Switch Pro) are available in the Settings UI.
@@ -26846,7 +26843,7 @@ index fff4b1f0569..1e15564e51f 100644
 +- **One-time rewrite** (`triggers_v2`, run at load while the keys are off). `remap_btn` is never rewritten: a remap to L2/R2 (`304:312`) already becomes a full pull when it goes out, and moving it to `btn_axis` would be wrong because `btn_axis` is looked up after `remap_btn` (an A↔L2 swap would make the RG Cube's own L2 switch, remapped to A, pull the trigger fully over its analog value). `btn_axis 312:10` and `313:9` at the default value are removed, and other btn_axis rules on 312/313 lose the keep field. axis_btn rules whose button is 312/313 are removed. combo_map, the per-app profiles (`paN_btn`, `paN_combo`, `paN_actM_*`) and actions are left as they are: their L2/R2 becomes a full pull when it goes out. A per-app profile has no btn_axis. A combo or action whose *source* is L2/R2 now fires only from a pad with digital triggers.
 +- **Threshold** (`TriggerThreshold.h`). Wherever Thimsy turns a trigger into a press, it presses at 16384 (50%) and releases below 12288 (37.5%). That is 0.5/0.375 on Android's float axes and 128/96 of 255 in Linux thimsy-padd; Nano keeps the same numbers in `NanoTriggerKeys.h`. BrowserMode's clicks and the screen mapper's touches use it. A trigger fully pulled reaches 32767.
 +- **Trigger Keys** (`TriggerGate.h`). The L2/R2 hotkeys (Anbernic + L2 rewind, Anbernic + R2 fast forward, the combo + L2/R2, a Button Map Button on L2/R2) still need a press. gammapad turns each trigger's threshold crossings into KEY_MACRO1 (left) and KEY_MACRO2 (right) presses on a separate keyboard-only device: "Thimsy Trigger Keys", 045e:0f02, phys `gammapad-triggers`, no EV_REP. Generic.kl maps them to `KEYCODE_MACRO_1`/`MACRO_2`. PhoneWindowManager takes them from this device as BUTTON_L2/R2 for its chords and never queues them; Android classes the device as a keyboard, not a gamepad. Each frame's keys go out right after the pad's own frame (SYN), so an Anbernic press and R2 in one scan frame still chord when the Anbernic key comes first in the frame (with the trigger's value first, the game keeps that pull and the hotkey runs too: a device check in TODO.md decides whether the Cube's driver ever does that). A trigger pulled before the Anbernic button went down fires nothing until it falls below 37.5% and is pulled again. The device is made only while `digital_triggers` is 0 and the pad has no L2/R2 key.
-+- **Chord block.** While the Anbernic button (KEY_F10 or BTN_MODE) or the hotkey combo is held over a game, a trigger pulled during the chord reads 0 on the virtual pad, and still pulled when the chord ends it stays blocked until it falls below 37.5%. A trigger already held when the chord starts (past 50% and not yet back below 37.5%) stays held for the game, like any other button held from before a chord (owner decision 2026-12-16): its moves pass until it falls below 37.5%, and from then on the chord has it. It sends no new policy key press while held, so it runs no hotkey. A trigger resting short of 50% at the chord's start is not held and reads 0 for the chord. The chord blocks only where PhoneWindowManager's hotkeys work, read at the chord key's press: Nano's overlay over an app Nano launched (`sys.gammaos.nano.app_launched=1`), with no overlay, rescue, kill, `drop_input` or `touch_only`, and hotkeys on. For the Anbernic button, Toolbox must also leave it to Nano (`mode_quick_settings`); for the combo, Controller Bindings must be on. gammapad only observes the Anbernic button, so the Quick Menu tap is untouched. The combo follows `persist.gammaos.hotkeys.combo` (and the legacy `startselect`), read once a second. Its stick-click rules are mirrored: without stick clicks (`sys.gammaos.hotkeys.stick_clicks`) a pair with L3 or R3 is Start + Select, and a pair with a stick click chords only when its second press comes within 200 ms of the first (`kComboWindowMs`, as PhoneWindowManager's `COMBO_WINDOW_MS`). The work happens only on trigger, Anbernic and combo events.
++- **Chord block.** While the Anbernic button (KEY_F10 or BTN_MODE) or the hotkey combo is held over a game, a trigger pulled during the chord reads 0 on the virtual pad, and still pulled when the chord ends it stays blocked until it falls below 37.5%. A trigger already held when the chord starts (past 50% and not yet back below 37.5%) stays held for the game, like any other button held from before a chord (owner decision 2026-12-16): its moves pass until it falls below 37.5%, and from then on the chord has it. It sends no new policy key press while held, so it runs no hotkey. A trigger resting short of 50% at the chord's start is not held and reads 0 for the chord. The chord blocks only where PhoneWindowManager's hotkeys work, read at the chord key's press: Nano's overlay over an app Nano launched (`sys.gammaos.nano.app_launched=1`), with no overlay, rescue, kill, `drop_input` or `touch_only`, and hotkeys on. For the Anbernic button, Toolbox must also leave it to Nano (`mode_quick_settings`); for the combo, Controller Bindings must be on. gammapad only observes the Anbernic button, so the Quick Menu tap is untouched. The combo follows `persist.gammaos.hotkeys.combo` (and the legacy `startselect`), read once a second, by Nano's own rules (`NanoHotkeyCombo.h`, included from Nano's folder): L3 + R3 when nothing was chosen, Start + Select on a handheld without stick clicks (`sys.gammaos.hotkeys.stick_clicks`). It is a chord as soon as both buttons are down, whatever else is held, and until both are let go. gammapad writes `sys.gammaos.gamepad.no_sticks` = 1 while an external controller of player 1's has no L3 or no R3; then Start + Select is a hotkey combo beside L3 + R3. The sticks and the D-pad's hat follow the same rule during a chord (`NanoChordAxes.h`): at rest as it begins, they read rest for the game until it is over and they are let go; moved before it, they stay the game's until let go. The combo's buttons themselves are kept from the game by PhoneWindowManager. The work happens only on stick, trigger, Anbernic and combo events.
  
  ### Button Remapping
  
@@ -27212,7 +27209,7 @@ new file mode 100644
 index 0000000..185818a
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/TriggerGate.h
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,476 @@
 +#pragma once
 +
 +// The triggers once the virtual pad has only trigger axes (persist.gammaos.gamepad.digital_triggers=0,
@@ -27238,6 +27235,12 @@ index 0000000..185818a
 +// press point at the chord's start is not held: it reads 0 for the chord. Whether a chord blocks is
 +// decided by the caller at the chord key's press (the same gates PhoneWindowManager applies: Nano
 +// over a running app, hotkeys on, Toolbox).
++//
++// The combo is a chord as soon as both its buttons are down, however far apart they were pressed and
++// whatever else is held, and until BOTH are let go (the owner, 2026-12-30: "Executing a hotkey should not
++// push control to the game or app"; docs/linux/DECISIONS.md CU-HOTKEY-HOLD-1). Its buttons themselves are
++// kept from the game by PhoneWindowManager. The sticks and the D-pad's hat follow the triggers' rule here
++// (NanoChordAxes.h, CU-HOTKEY-HOLD-5), since PhoneWindowManager sees keys only.
 +
 +#include <linux/input.h>
 +
@@ -27245,6 +27248,8 @@ index 0000000..185818a
 +#include <string>
 +#include <vector>
 +
++#include "NanoChordAxes.h"     // Nano's (frameworks/base/cmds/gammaos-nano), as NanoPadMerge.h is
++#include "NanoHotkeyCombo.h"
 +#include "TriggerThreshold.h"
 +
 +namespace gammapad {
@@ -27260,7 +27265,7 @@ index 0000000..185818a
 +constexpr const char* kTriggerKeysPhys = "gammapad-triggers";
 +
 +// The four buttons that open the emulator's own menu together, pressed in any order and whatever the hotkey combo is
-+// (ThimsyDeviceKeys.MENU_KEYS). L1 and R1 first: pressed before Start and Select they make no hotkey combo of the two.
++// (ThimsyDeviceKeys.MENU_KEYS).
 +inline constexpr int kMenuButtons[] = {BTN_TL, BTN_TR, BTN_START, BTN_SELECT};
 +
 +// The trigger axes of the virtual pad's layout (persist.gammaos.gamepad.device_pid), as
@@ -27332,43 +27337,100 @@ index 0000000..185818a
 +    return code == KEY_HOMEPAGE || quickSettings;
 +}
 +
-+// The hotkey combo's two buttons (Linux codes, the lower first) as ThimsyDeviceKeys.hotkeyCombo
-+// reads persist.gammaos.hotkeys.combo: two different names of BUTTON_START, BUTTON_SELECT,
-+// BUTTON_THUMBL and BUTTON_THUMBR (KEYCODE_ allowed) joined by '+'; NONE is no combo; an unset or
-+// invalid value falls back to the legacy persist.gammaos.hotkeys.startselect switch (default on:
-+// Start + Select). False, with *a = *b = 0, when there is no combo. stickClicks: the built-in
++// The hotkey combo's two buttons (Linux codes, the lower first) in *a and *b, by Nano's own rules
++// (NanoHotkeyCombo.h resolve): combo is persist.gammaos.hotkeys.combo; legacy is the older
++// persist.gammaos.hotkeys.startselect, read while the combo is unset or not valid; stickClicks: the built-in
 +// controller has L3 and R3 (device-keys.json "stick_clicks", which PhoneWindowManager publishes as
-+// sys.gammaos.hotkeys.stick_clicks); without them a pair with L3 or R3 is Start + Select.
++// sys.gammaos.hotkeys.stick_clicks). Nothing chosen: L3 + R3, or Start + Select without stick clicks.
++// False, with *a = *b = 0, when there is no combo.
 +inline bool parseHotkeyCombo(const std::string& combo, const std::string& legacy, bool stickClicks,
 +                             int* a, int* b) {
++    const android::hkcombo::Combo c = android::hkcombo::resolve(combo, legacy, stickClicks);
 +    *a = *b = 0;
-+    if (combo == "NONE") return false;
-+    auto code = [](std::string name) {
-+        if (name.rfind("KEYCODE_", 0) == 0) name = name.substr(8);
-+        if (name == "BUTTON_START") return BTN_START;
-+        if (name == "BUTTON_SELECT") return BTN_SELECT;
-+        if (name == "BUTTON_THUMBL") return BTN_THUMBL;
-+        if (name == "BUTTON_THUMBR") return BTN_THUMBR;
-+        return 0;
-+    };
-+    const size_t plus = combo.find('+');
-+    int x = 0, y = 0;
-+    if (plus != std::string::npos && combo.find('+', plus + 1) == std::string::npos) {
-+        x = code(combo.substr(0, plus));
-+        y = code(combo.substr(plus + 1));
-+    }
-+    if (x == 0 || y == 0 || x == y) {
-+        if (!propBool(legacy, true)) return false;
-+        x = BTN_START;
-+        y = BTN_SELECT;
-+    } else if (!stickClicks && (x == BTN_THUMBL || x == BTN_THUMBR || y == BTN_THUMBL || y == BTN_THUMBR)) {
-+        x = BTN_START;
-+        y = BTN_SELECT;
-+    }
++    if (!c.enabled) return false;
++    const int x = c.linuxCode(0), y = c.linuxCode(1);
 +    *a = x < y ? x : y;
 +    *b = x < y ? y : x;
 +    return true;
 +}
++
++// The virtual pad's two sticks and the D-pad's hat during a hotkey chord (NanoChordAxes.h): at rest as the
++// chord begins, they read rest for the game until the chord is over and they are let go; moved before it,
++// they stay the game's until let go.
++class ChordSticks {
++public:
++    // rx, ry: the right stick's axes on the virtual pad.
++    void configure(int rx, int ry) {
++        const bool chord = chord_;
++        for (Control& c : controls_) c = Control();
++        controls_[0].code[0] = ABS_X;
++        controls_[0].code[1] = ABS_Y;
++        controls_[1].code[0] = rx;
++        controls_[1].code[1] = ry;
++        controls_[2].code[0] = ABS_HAT0X;
++        controls_[2].code[1] = ABS_HAT0Y;
++        chord_ = false;
++        setChord(chord, nullptr);
++    }
++    // The chord begins or ends. synth (may be null): the events the game gets now, to rest or back to where a
++    // control is.
++    void setChord(bool on, std::vector<input_event>* synth) {
++        if (on == chord_) return;
++        chord_ = on;
++        for (Control& c : controls_) {
++            c.axis.setChord(on);
++            catchUp(c, synth);
++        }
++    }
++    // An axis event: false when it must not go out. Any other axis passes.
++    bool onAxis(int code, int value, std::vector<input_event>* synth) {
++        for (Control& c : controls_) {
++            const int i = code == c.code[0] ? 0 : code == c.code[1] ? 1 : -1;
++            if (i < 0) continue;
++            c.raw[i] = value;
++            const int travel = c.code[0] == ABS_HAT0X ? 1 : 32767;
++            const int x = nanochord::deflection(c.raw[0], 0, -travel, travel);
++            const int y = nanochord::deflection(c.raw[1], 0, -travel, travel);
++            c.axis.update(x > y ? x : y);
++            const bool pass = !c.axis.blocked();
++            if (pass) c.sent[i] = value;
++            catchUp(c, synth);
++            return pass;
++        }
++        return true;
++    }
++    // The virtual pad was given this value past onAxis (a controller of the player's left).
++    void told(int code, int value) {
++        for (Control& c : controls_) {
++            for (int i = 0; i < 2; i++) {
++                if (c.code[i] == code) c.raw[i] = c.sent[i] = value;
++            }
++        }
++    }
++
++private:
++    struct Control {
++        nanochord::ChordAxis axis;
++        int code[2] = {-1, -1};
++        int raw[2] = {0, 0};    // where it is
++        int sent[2] = {0, 0};   // what the virtual pad has
++    };
++    void catchUp(Control& c, std::vector<input_event>* synth) {
++        if (!synth) return;   // said with its next event
++        for (int i = 0; i < 2; i++) {
++            const int want = c.axis.blocked() ? 0 : c.raw[i];
++            if (c.sent[i] == want) continue;
++            c.sent[i] = want;
++            input_event e = {};
++            e.type = EV_ABS;
++            e.code = static_cast<uint16_t>(c.code[i]);
++            e.value = want;
++            synth->push_back(e);
++        }
++    }
++    Control controls_[3];
++    bool chord_ = false;
++};
 +
 +class TriggerGate {
 +public:
@@ -27377,7 +27439,6 @@ index 0000000..185818a
 +        int rtCode = ABS_GAS;
 +        bool keyL = false;        // send policy keys for that side: the pad has no BTN_TL2 (BTN_TR2)
 +        bool keyR = false;
-+        bool enabled = false;     // digital_triggers=0; off, values pass and nothing else happens
 +        bool f9Function = false;  // KEY_F9 is a function key too (rotateF9IsFunction)
 +    };
 +
@@ -27391,41 +27452,48 @@ index 0000000..185818a
 +        }
 +        reset();
 +        cfg_ = c;
++        const bool xbox360 = c.ltCode == ABS_Z;
++        sticks_.configure(xbox360 ? ABS_RX : ABS_Z, xbox360 ? ABS_RY : ABS_RZ);
 +    }
-+    // The hotkey combo's buttons (parseHotkeyCombo; 0 and 0 for none).
-+    void setCombo(int a, int b) {
-+        if (a == comboA_ && b == comboB_) return;
-+        comboA_ = a;
-+        comboB_ = b;
-+        comboDown_[0] = comboDown_[1] = false;
++    // The hotkey combo's buttons (parseHotkeyCombo; 0 and 0 for none). startSelectToo: Start + Select is one
++    // beside it, for a controller of the player's without L3 or R3 (NanoHotkeyCombo.h startSelectToo).
++    void setCombo(int a, int b, bool startSelectToo = false) {
++        if (a == pair_[0][0] && b == pair_[0][1] && startSelectToo == (pair_[1][0] != 0)) return;
++        for (auto& pair : pair_) buttonsHeld_ &= ~(padBit(pair[0]) | padBit(pair[1]));
++        pair_[0][0] = a;
++        pair_[0][1] = b;
++        pair_[1][0] = startSelectToo ? BTN_SELECT : 0;
++        pair_[1][1] = startSelectToo ? BTN_START : 0;
 +        // A chord with the old pair ends; its triggers stay blocked until they are let go (one the
 +        // game held from before was never blocked and stays the game's).
-+        comboChord_ = false;
++        chord_ = -1;
++        sticks_.setChord(chordActive(), nullptr);
 +    }
 +
-+    bool enabled() const { return cfg_.enabled; }
 +    int ltCode() const { return cfg_.ltCode; }
 +    int rtCode() const { return cfg_.rtCode; }
-+    bool chordActive() const { return fnChord_ || comboChord_; }
++    bool chordActive() const { return fnChord_ || chord_ >= 0; }
 +    // The hotkey combo's buttons (0 and 1) while they are held as a chord, else 0.
-+    int chordButton(int i) const { return !comboChord_ ? 0 : i == 0 ? comboA_ : comboB_; }
++    int chordButton(int i) const { return chord_ < 0 ? 0 : pair_[chord_][i]; }
 +    // CODE is one of kMenuButtons, and the other three are held (as ThimsyDeviceKeys.lastOfFour).
 +    bool lastOfFour(int code) const {
 +        bool one = false;
 +        for (int button : kMenuButtons) {
 +            if (button == code) one = true;
-+            else if (!buttonHeld(button)) return false;
++            else if ((buttonsHeld_ & padBit(button)) == 0) return false;
 +        }
 +        return one;
 +    }
-+    bool handlesAxis(int code) const {
-+        return cfg_.enabled && (code == cfg_.ltCode || code == cfg_.rtCode);
-+    }
++    bool handlesAxis(int code) const { return code == cfg_.ltCode || code == cfg_.rtCode; }
++    // A stick's or the hat's axis event (any other passes): false when it must not go out. What the game gets
++    // beside it is appended to synth.
++    bool onStick(int code, int value, std::vector<input_event>* synth) { return sticks_.onAxis(code, value, synth); }
++    void stickTold(int code, int value) { sticks_.told(code, value); }
 +
 +    // A key whose press can start a chord: the caller works out whether it may (fnAllowed /
 +    // comboAllowed) only for these.
 +    bool isChordKey(int code) const {
-+        return fnBit(code) != 0 || (comboA_ != 0 && (code == comboA_ || code == comboB_));
++        return fnBit(code) != 0 || inPair(0, code) || inPair(1, code);
 +    }
 +
 +    // A trigger axis value from the transformer (ltCode or rtCode only). Appends the policy key's
@@ -27471,11 +27539,9 @@ index 0000000..185818a
 +
 +    // A key from the transformer. fnAllowed / comboAllowed: a press of this key may start a chord
 +    // (only read for isChordKey presses). The events to route on at a chord's start or end
-+    // (EV_ABS on a trigger) are appended to synth.
-+    // nowMs: a monotonic time of the event, for the combo's window (kComboWindowMs).
-+    void onKey(int code, int value, bool fnAllowed, bool comboAllowed, std::vector<input_event>* synth,
-+               int64_t nowMs = 0) {
-+        if (!cfg_.enabled || value == 2) return;
++    // (EV_ABS on a trigger, a stick or the hat) are appended to synth.
++    void onKey(int code, int value, bool fnAllowed, bool comboAllowed, std::vector<input_event>* synth) {
++        if (value == 2) return;
 +        const bool before = chordActive();
 +        const bool down = value != 0;
 +        if (const int bit = fnBit(code)) {
@@ -27486,25 +27552,17 @@ index 0000000..185818a
 +                fnHeld_ &= ~bit;
 +                if (fnHeld_ == 0) fnChord_ = false;
 +            }
-+        } else if (comboA_ != 0 && (code == comboA_ || code == comboB_)) {
-+            const int i = code == comboA_ ? 0 : 1;
-+            comboDown_[i] = down;
-+            if (down) comboAt_[i] = nowMs;
-+            if (!down) {
-+                comboChord_ = false;
-+            } else if (comboDown_[1 - i] && otherHeld_ == 0 && !keyDown_[0] && !keyDown_[1] && comboAllowed
-+                       && (!comboWindow() || nowMs - comboAt_[1 - i] <= kComboWindowMs)) {
-+                // A pair with a stick click chords only when its second press comes within
-+                // kComboWindowMs of the first, as PhoneWindowManager arms it (ThimsyDeviceKeys
-+                // comboWindow, COMBO_WINDOW_MS) and BrowserMode: L3 held to sprint and R3 clicked
-+                // later is the game's, and so are its triggers (review53).
-+                // As PhoneWindowManager's nanoOtherPadButtonHeld: no other button held, no trigger
-+                // pulled past the press point.
-+                comboChord_ = true;
-+            }
 +        } else {
-+            const uint32_t bit = otherBit(code);
-+            if (bit != 0) otherHeld_ = down ? (otherHeld_ | bit) : (otherHeld_ & ~bit);
++            buttonsHeld_ = down ? (buttonsHeld_ | padBit(code)) : (buttonsHeld_ & ~padBit(code));
++            if (down) {
++                // As PhoneWindowManager's ComboState: both down is the chord, and while one pair is a chord the
++                // other is none.
++                for (int i = 0; i < 2 && chord_ < 0 && comboAllowed; i++) {
++                    if (inPair(i, code) && pairHeld(i) == 2) chord_ = i;
++                }
++            } else if (chord_ >= 0 && pairHeld(chord_) == 0) {
++                chord_ = -1;
++            }
 +        }
 +        const bool after = chordActive();
 +        if (!before && after) {
@@ -27531,6 +27589,7 @@ index 0000000..185818a
 +                }
 +            }
 +        }
++        sticks_.setChord(after, synth);
 +    }
 +
 +    // Input lost (a device released, a config reload, which may change the codes keys come as):
@@ -27547,14 +27606,12 @@ index 0000000..185818a
 +                passThru_[t] = false;
 +            }
 +        }
-+        comboDown_[0] = comboDown_[1] = false;
 +        fnHeld_ = 0;
-+        otherHeld_ = 0;
-+        fnChord_ = comboChord_ = false;
++        buttonsHeld_ = 0;
++        fnChord_ = false;
++        chord_ = -1;
++        sticks_.setChord(false, nullptr);
 +    }
-+
-+    // ThimsyDeviceKeys.COMBO_WINDOW_MS.
-+    static constexpr int64_t kComboWindowMs = 200;
 +
 +    // A source pad went away (unplugged, its battery died) or is another player's now (moved in External
 +    // Controllers, Merge Controllers turned off), so no release comes from it: its policy keys
@@ -27596,23 +27653,14 @@ index 0000000..185818a
 +        }
 +        return 0;
 +    }
-+    // The pad buttons that keep the combo from chording: BTN_A..BTN_THUMBR but BTN_MODE and the
-+    // combo's own, and the D-pad buttons.
-+    uint32_t otherBit(int code) const {
-+        if (code == BTN_MODE || code == comboA_ || code == comboB_) return 0;
-+        if (code >= BTN_A && code <= BTN_THUMBR) return 1u << (code - BTN_A);
-+        if (code >= BTN_DPAD_UP && code <= BTN_DPAD_RIGHT) return 1u << (16 + code - BTN_DPAD_UP);
-+        return 0;
++    // A pad button's bit in buttonsHeld_: BTN_A..BTN_THUMBR but BTN_MODE; 0 for any other code.
++    static uint32_t padBit(int code) {
++        return code >= BTN_A && code <= BTN_THUMBR && code != BTN_MODE ? 1u << (code - BTN_A) : 0;
 +    }
-+    // Whether one of the combo's buttons, or one otherBit knows, is held.
-+    bool buttonHeld(int code) const {
-+        if (comboA_ != 0 && code == comboA_) return comboDown_[0];
-+        if (comboB_ != 0 && code == comboB_) return comboDown_[1];
-+        return (otherHeld_ & otherBit(code)) != 0;
-+    }
-+    // The combo has a stick click: its second press must come within kComboWindowMs.
-+    bool comboWindow() const {
-+        return comboA_ == BTN_THUMBL || comboA_ == BTN_THUMBR || comboB_ == BTN_THUMBL || comboB_ == BTN_THUMBR;
++    bool inPair(int i, int code) const { return code != 0 && (code == pair_[i][0] || code == pair_[i][1]); }
++    // How many of the pair's buttons are held.
++    int pairHeld(int i) const {
++        return ((buttonsHeld_ & padBit(pair_[i][0])) != 0) + ((buttonsHeld_ & padBit(pair_[i][1])) != 0);
 +    }
 +    input_event absEvent(int t, int value) const {
 +        input_event e = {};
@@ -27623,18 +27671,18 @@ index 0000000..185818a
 +    }
 +
 +    Config cfg_;
-+    int comboA_ = 0, comboB_ = 0;
++    int pair_[2][2] = {{0, 0}, {0, 0}};   // the hotkey combo, and Start + Select beside it (setCombo)
++    int chord_ = -1;                      // the pair that is a chord now, -1 for none
 +    int raw_[2] = {0, 0};
 +    int out_[2] = {0, 0};
 +    bool keyDown_[2] = {false, false};
 +    bool blocked_[2] = {false, false};
 +    bool held_[2] = {false, false};       // pressed, with the hysteresis (triggerPressed), policy keys or not
 +    bool passThru_[2] = {false, false};   // held when the chord started: still the game's
-+    bool comboDown_[2] = {false, false};
-+    int64_t comboAt_[2] = {0, 0};   // when each combo button last went down (onKey's nowMs)
 +    int fnHeld_ = 0;          // the function keys held (fnBit)
-+    uint32_t otherHeld_ = 0;
-+    bool fnChord_ = false, comboChord_ = false;
++    uint32_t buttonsHeld_ = 0;   // the pad's (padBit)
++    bool fnChord_ = false;
++    ChordSticks sticks_;
 +};
 +
 +}  // namespace gammapad
@@ -31284,7 +31332,7 @@ new file mode 100644
 index 00000000000..403497256fb
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/TriggerGate_test.cpp
-@@ -0,0 +1,701 @@
+@@ -0,0 +1,725 @@
 +// The triggers once the virtual pad has only trigger axes (TriggerGate.h): the shared threshold, the
 +// policy keys (KEY_MACRO1/2 on "Thimsy Trigger Keys") and the block while a hotkey chord is held.
 +#include <gtest/gtest.h>
@@ -31294,18 +31342,16 @@ index 00000000000..403497256fb
 +namespace gammapad {
 +namespace {
 +
-+TriggerGate::Config config(bool keyL = true, bool keyR = true, bool enabled = true,
-+                           int lt = ABS_BRAKE, int rt = ABS_GAS) {
++TriggerGate::Config config(bool keyL = true, bool keyR = true, int lt = ABS_BRAKE, int rt = ABS_GAS) {
 +    TriggerGate::Config c;
 +    c.ltCode = lt;
 +    c.rtCode = rt;
 +    c.keyL = keyL;
 +    c.keyR = keyR;
-+    c.enabled = enabled;
 +    return c;
 +}
 +
-+// A gate with Start + Select as the combo (the default).
++// A gate with Start + Select as the combo.
 +struct Gate {
 +    TriggerGate gate;
 +    std::vector<KeyEdge> keys;
@@ -31324,6 +31370,8 @@ index 00000000000..403497256fb
 +    void key(int code, int value, bool fnAllowed = true, bool comboAllowed = true) {
 +        gate.onKey(code, value, fnAllowed, comboAllowed, &synth);
 +    }
++    // A stick or hat event: whether it goes out.
++    bool stick(int code, int value) { return gate.onStick(code, value, &synth); }
 +};
 +
 +bool isEdge(const KeyEdge& e, int code, bool down) { return e.code == code && e.down == down; }
@@ -31391,17 +31439,15 @@ index 00000000000..403497256fb
 +    EXPECT_TRUE(isEdge(g.keys[0], kTriggerKeyR, true));
 +}
 +
-+// 3. digital_triggers=1: values pass, no keys, no block.
-+TEST(TriggerGate, TheSwitchOffPassesEverything) {
-+    Gate g(config(true, true, false));
-+    EXPECT_FALSE(g.gate.enabled());
-+    EXPECT_FALSE(g.gate.handlesAxis(ABS_GAS));
-+    g.key(KEY_F10, 1);
-+    EXPECT_FALSE(g.gate.chordActive());
++// 3. digital_triggers=1: no policy keys, but a chord keeps the triggers from the game all the same.
++TEST(TriggerGate, TheSwitchOffSendsNoKeys) {
++    Gate g(config(false, false));
 +    EXPECT_EQ(30000, g.axis(ABS_GAS, 30000));
 +    EXPECT_EQ(0, g.axis(ABS_GAS, 0));
++    g.key(KEY_F10, 1);
++    EXPECT_TRUE(g.gate.chordActive());
++    EXPECT_EQ(-1, g.axis(ABS_GAS, 30000));
 +    EXPECT_TRUE(g.keys.empty());
-+    EXPECT_TRUE(g.synth.empty());
 +}
 +
 +// 4. A trigger pulled during the Anbernic chord: held at 0, then blocked until below release.
@@ -31627,7 +31673,7 @@ index 00000000000..403497256fb
 +    EXPECT_FALSE(rotateF9IsFunction("", "RGCUBE"));
 +}
 +
-+// 8. The hotkey combo blocks too; releasing either of its buttons ends the chord.
++// 8. The hotkey combo blocks too, until both its buttons are let go.
 +TEST(TriggerGate, TheComboBlocks) {
 +    Gate g;
 +    g.key(BTN_START, 1);
@@ -31637,51 +31683,36 @@ index 00000000000..403497256fb
 +    EXPECT_EQ(-1, g.axis(ABS_GAS, 20000));
 +    EXPECT_EQ(-1, g.axis(ABS_GAS, 3000));
 +    g.key(BTN_SELECT, 0);
++    EXPECT_TRUE(g.gate.chordActive());   // Start is still held: what is pressed now is not the game's
++    EXPECT_TRUE(g.synth.empty());
++    g.key(BTN_START, 0);
 +    EXPECT_FALSE(g.gate.chordActive());
 +    ASSERT_EQ(1u, g.synth.size());
 +    EXPECT_EQ(3000, g.synth[0].value);
 +    EXPECT_EQ(2000, g.axis(ABS_GAS, 2000));
 +    // Not allowed (Controller Bindings off): no chord.
++    g.key(BTN_START, 1, true, false);
 +    g.key(BTN_SELECT, 1, true, false);
 +    EXPECT_FALSE(g.gate.chordActive());
 +}
 +
-+// 9. As PhoneWindowManager's nanoOtherPadButtonHeld: another button held, or a trigger pulled
-+//    past the press point before, keeps the combo from chording.
-+TEST(TriggerGate, AnotherButtonOrAPulledTriggerKeepsTheComboOff) {
++// 9. The combo is a chord whatever else is held; what was held before stays the game's.
++TEST(TriggerGate, TheComboIsAChordWithAnotherButtonOrATriggerHeld) {
 +    {
 +        Gate g;
 +        g.key(BTN_A, 1);
 +        g.key(BTN_START, 1);
 +        g.key(BTN_SELECT, 1);
-+        EXPECT_FALSE(g.gate.chordActive());
-+        g.key(BTN_A, 0);
-+        g.key(BTN_SELECT, 0);
-+        g.key(BTN_SELECT, 1);
 +        EXPECT_TRUE(g.gate.chordActive());
-+    }
-+    {
-+        Gate g;
-+        g.key(BTN_DPAD_UP, 1);
-+        g.key(BTN_START, 1);
-+        g.key(BTN_SELECT, 1);
-+        EXPECT_FALSE(g.gate.chordActive());
 +    }
 +    {
 +        Gate g;
 +        g.axis(ABS_GAS, 20000);   // R2 pulled first
 +        g.key(BTN_START, 1);
 +        g.key(BTN_SELECT, 1);
-+        EXPECT_FALSE(g.gate.chordActive());
-+        EXPECT_EQ(25000, g.axis(ABS_GAS, 25000));
-+    }
-+    {
-+        // A partial pull below the press point does not count as held.
-+        Gate g;
-+        g.axis(ABS_GAS, 16000);
-+        g.key(BTN_START, 1);
-+        g.key(BTN_SELECT, 1);
 +        EXPECT_TRUE(g.gate.chordActive());
++        EXPECT_EQ(25000, g.axis(ABS_GAS, 25000));
++        EXPECT_EQ(-1, g.axis(ABS_BRAKE, 25000));
 +    }
 +}
 +
@@ -31781,7 +31812,7 @@ index 00000000000..403497256fb
 +
 +// 12. The 0x02fd layout: triggers on ABS_Z/ABS_RZ.
 +TEST(TriggerGate, TheXbox360LayoutUsesZAndRz) {
-+    Gate g(config(true, true, true, ABS_Z, ABS_RZ));
++    Gate g(config(true, true, ABS_Z, ABS_RZ));
 +    EXPECT_FALSE(g.gate.handlesAxis(ABS_GAS));
 +    EXPECT_EQ(30000, g.axis(ABS_GAS, 30000));   // not a trigger here
 +    EXPECT_TRUE(g.keys.empty());
@@ -31810,47 +31841,28 @@ index 00000000000..403497256fb
 +    EXPECT_EQ(1, g.axis(ABS_HAT0X, 1));
 +}
 +
-+// 14. The combo as PhoneWindowManager reads it (ThimsyDeviceKeys.hotkeyCombo).
++// 14. The combo by Nano's rules (NanoHotkeyCombo.h resolve; its cases are Nano's own test).
 +TEST(TriggerGate, HotkeyComboParsing) {
 +    int a = -1, b = -1;
 +    EXPECT_TRUE(parseHotkeyCombo("BUTTON_START+BUTTON_SELECT", "", true, &a, &b));
 +    EXPECT_EQ(BTN_SELECT, a);   // the lower code first (BTN_SELECT 0x13a < BTN_START 0x13b)
 +    EXPECT_EQ(BTN_START, b);
-+    EXPECT_TRUE(parseHotkeyCombo("KEYCODE_BUTTON_THUMBL+BUTTON_THUMBR", "0", true, &a, &b));
-+    EXPECT_EQ(BTN_THUMBL, a);
-+    EXPECT_EQ(BTN_THUMBR, b);
 +    EXPECT_FALSE(parseHotkeyCombo("NONE", "1", true, &a, &b));
 +    EXPECT_EQ(0, a);
 +    EXPECT_EQ(0, b);
-+    // Unset: the legacy switch, on by default.
++    // Nothing chosen: L3 + R3, or Start + Select without stick clicks.
 +    EXPECT_TRUE(parseHotkeyCombo("", "", true, &a, &b));
++    EXPECT_EQ(BTN_THUMBL, a);
++    EXPECT_EQ(BTN_THUMBR, b);
++    EXPECT_TRUE(parseHotkeyCombo("", "", false, &a, &b));
 +    EXPECT_EQ(BTN_SELECT, a);
 +    EXPECT_EQ(BTN_START, b);
++    // The older switch was set: Off is no combo, On is Start + Select.
 +    EXPECT_FALSE(parseHotkeyCombo("", "false", true, &a, &b));
-+    EXPECT_FALSE(parseHotkeyCombo("", "0", true, &a, &b));
-+    // Not valid: the legacy switch.
 +    EXPECT_TRUE(parseHotkeyCombo("x", "1", true, &a, &b));
 +    EXPECT_EQ(BTN_SELECT, a);
-+    EXPECT_TRUE(parseHotkeyCombo("BUTTON_START+BUTTON_START", "", true, &a, &b));
-+    EXPECT_EQ(BTN_SELECT, a);
-+    EXPECT_FALSE(parseHotkeyCombo("BUTTON_START+BUTTON_START", "no", true, &a, &b));
-+    EXPECT_FALSE(parseHotkeyCombo("BUTTON_START+BUTTON_SELECT+BUTTON_THUMBL", "off", true, &a, &b));
-+    EXPECT_FALSE(parseHotkeyCombo("BUTTON_A+BUTTON_START", "n", true, &a, &b));
-+    // A pad without stick clicks (device-keys.json stick_clicks false): a pair with L3 or R3 is
-+    // Start + Select, as ThimsyDeviceKeys.hotkeyCombo makes it.
 +    EXPECT_TRUE(parseHotkeyCombo("BUTTON_THUMBL+BUTTON_THUMBR", "", false, &a, &b));
 +    EXPECT_EQ(BTN_SELECT, a);
-+    EXPECT_EQ(BTN_START, b);
-+    EXPECT_TRUE(parseHotkeyCombo("BUTTON_START+BUTTON_THUMBR", "0", false, &a, &b));
-+    EXPECT_EQ(BTN_SELECT, a);
-+    EXPECT_EQ(BTN_START, b);
-+    EXPECT_TRUE(parseHotkeyCombo("BUTTON_SELECT+BUTTON_THUMBL", "", true, &a, &b));
-+    EXPECT_EQ(BTN_SELECT, a);
-+    EXPECT_EQ(BTN_THUMBL, b);
-+    EXPECT_TRUE(parseHotkeyCombo("BUTTON_START+BUTTON_SELECT", "", false, &a, &b));
-+    EXPECT_EQ(BTN_SELECT, a);
-+    EXPECT_FALSE(parseHotkeyCombo("NONE", "", false, &a, &b));
-+    EXPECT_FALSE(parseHotkeyCombo("", "0", false, &a, &b));
 +    // Booleans as SystemProperties.getBoolean reads them.
 +    EXPECT_TRUE(propBool("yes", false));
 +    EXPECT_TRUE(propBool("on", false));
@@ -31859,31 +31871,86 @@ index 00000000000..403497256fb
 +    EXPECT_FALSE(propBool("", false));
 +}
 +
-+// 15. Where a chord may block, as PhoneWindowManager decides it: nanoAppHasFocus counts an app Nano
-+// launched, or a real app in front while the overlay runs hidden and the cold-boot home does not;
-+// a HOME function key is the system's whatever Toolbox's mode_quick_settings says.
-+TEST(TriggerGate, AStickClickComboChordsOnlyWithinItsWindow) {
-+    // L3 + R3 (review53): PhoneWindowManager arms a pair with a stick click only when the second
-+    // press comes within COMBO_WINDOW_MS of the first; the gate must not block the triggers otherwise.
++// 14b. Start + Select beside L3 + R3, for a controller without stick clicks.
++TEST(TriggerGate, StartAndSelectBesideTheStickClicks) {
 +    Gate g;
 +    g.gate.setCombo(BTN_THUMBL, BTN_THUMBR);
-+    g.gate.onKey(BTN_THUMBL, 1, true, true, &g.synth, 1000);   // L3 held to sprint
-+    g.gate.onKey(BTN_THUMBR, 1, true, true, &g.synth, 1500);   // R3 clicked half a second later
++    g.key(BTN_START, 1);
++    g.key(BTN_SELECT, 1);
 +    EXPECT_FALSE(g.gate.chordActive());
-+    EXPECT_EQ(30000, g.axis(ABS_GAS, 30000));                  // the game keeps its trigger
-+    g.gate.onKey(BTN_THUMBR, 0, true, true, &g.synth, 1600);
-+    g.gate.onKey(BTN_THUMBL, 0, true, true, &g.synth, 1700);
-+    EXPECT_EQ(0, g.axis(ABS_GAS, 0));
-+    // Within the window: a chord, and a trigger pulled during it is the chord's.
-+    g.gate.onKey(BTN_THUMBL, 1, true, true, &g.synth, 3000);
-+    g.gate.onKey(BTN_THUMBR, 1, true, true, &g.synth, 3150);
++    g.key(BTN_START, 0);
++    g.key(BTN_SELECT, 0);
++    g.gate.setCombo(BTN_THUMBL, BTN_THUMBR, true);
++    EXPECT_TRUE(g.gate.isChordKey(BTN_START));
++    g.key(BTN_START, 1);
++    g.key(BTN_SELECT, 1);
 +    EXPECT_TRUE(g.gate.chordActive());
-+    EXPECT_EQ(-1, g.axis(ABS_GAS, 30000));                     // held back: nothing goes out
-+    // Start + Select has no window (PhoneWindowManager's comboWindow is false for it).
-+    Gate s;
-+    s.gate.onKey(BTN_START, 1, true, true, &s.synth, 1000);
-+    s.gate.onKey(BTN_SELECT, 1, true, true, &s.synth, 5000);
-+    EXPECT_TRUE(s.gate.chordActive());
++    EXPECT_EQ(BTN_SELECT, g.gate.chordButton(0));
++    // The other pair pressed meanwhile is part of this chord.
++    g.key(BTN_THUMBL, 1);
++    g.key(BTN_THUMBR, 1);
++    EXPECT_EQ(BTN_SELECT, g.gate.chordButton(0));
++    g.key(BTN_START, 0);
++    g.key(BTN_SELECT, 0);
++    EXPECT_FALSE(g.gate.chordActive());
++}
++
++// 14c. A stick or the D-pad's hat moved during the chord is the chord's (CU-HOTKEY-HOLD-5).
++TEST(TriggerGate, AStickMovedInTheChordIsKeptUntilItRests) {
++    for (bool fn : {true, false}) {
++        Gate g;
++        auto chord = [&](int down) {
++            if (fn) return g.key(KEY_F10, down);
++            g.key(BTN_START, down);
++            g.key(BTN_SELECT, down);
++        };
++        chord(1);
++        EXPECT_FALSE(g.stick(ABS_X, 32767));
++        EXPECT_FALSE(g.stick(ABS_HAT0X, -1));
++        chord(0);
++        EXPECT_TRUE(g.synth.empty());
++        EXPECT_FALSE(g.stick(ABS_X, 30000));   // still held over: the tail is not the game's
++        EXPECT_TRUE(g.stick(ABS_X, 0));
++        EXPECT_TRUE(g.stick(ABS_HAT0X, 0));
++        EXPECT_TRUE(g.stick(ABS_X, 30000));
++    }
++}
++
++TEST(TriggerGate, AStickHeldBeforeTheChordStaysTheGames) {
++    Gate g;
++    EXPECT_TRUE(g.stick(ABS_Z, 30000));    // the right stick
++    EXPECT_TRUE(g.stick(ABS_RZ, 5000));
++    EXPECT_TRUE(g.stick(ABS_X, 2000));     // the left one trembles
++    g.key(KEY_F10, 1);
++    ASSERT_EQ(1u, g.synth.size());         // and reads rest
++    EXPECT_EQ(ABS_X, g.synth[0].code);
++    EXPECT_EQ(0, g.synth[0].value);
++    g.synth.clear();
++    EXPECT_TRUE(g.stick(ABS_Z, 20000));
++    EXPECT_FALSE(g.stick(ABS_Z, 1000));    // let go: rest on both its axes, and the chord has it
++    ASSERT_EQ(2u, g.synth.size());
++    EXPECT_EQ(0, g.synth[0].value);
++    EXPECT_EQ(0, g.synth[1].value);
++    g.synth.clear();
++    EXPECT_FALSE(g.stick(ABS_Z, 32767));
++    EXPECT_FALSE(g.stick(ABS_Z, 1500));
++    EXPECT_TRUE(g.synth.empty());
++    g.key(KEY_F10, 0);                     // back to where the controls are
++    ASSERT_EQ(3u, g.synth.size());
++    EXPECT_EQ(2000, g.synth[0].value);
++    EXPECT_EQ(1500, g.synth[1].value);
++    EXPECT_EQ(5000, g.synth[2].value);
++}
++
++TEST(TriggerGate, AStickOfAControllerThatLeftIsAtRest) {
++    Gate g;
++    g.key(KEY_F10, 1);
++    EXPECT_FALSE(g.stick(ABS_Y, 32767));
++    g.gate.stickTold(ABS_Y, 0);
++    g.gate.reset();
++    EXPECT_TRUE(g.stick(ABS_Y, 0));
++    EXPECT_TRUE(g.synth.empty());
++    EXPECT_TRUE(g.stick(ABS_Y, 20000));
 +}
 +
 +TEST(TriggerGate, APadGoneLetsGoOfItsPolicyKeys) {
@@ -31961,9 +32028,14 @@ index 00000000000..403497256fb
 +    EXPECT_EQ(BTN_START, g.gate.chordButton(0));
 +    EXPECT_EQ(BTN_SELECT, g.gate.chordButton(1));
 +    g.key(BTN_SELECT, 0);
++    EXPECT_EQ(BTN_START, g.gate.chordButton(0));   // until both are let go
++    g.key(BTN_START, 0);
 +    EXPECT_EQ(0, g.gate.chordButton(0) + g.gate.chordButton(1));
 +}
 +
++// 15. Where a chord may block, as PhoneWindowManager decides it: nanoAppHasFocus counts an app Nano
++// launched, or a real app in front while the overlay runs hidden and the cold-boot home does not;
++// a HOME function key is the system's whatever Toolbox's mode_quick_settings says.
 +TEST(TriggerGate, TheChordGatesMatchPhoneWindowManager) {
 +    EXPECT_TRUE(appHasFocus(true, "", false, false));
 +    EXPECT_TRUE(appHasFocus(true, "", false, true));
@@ -32417,7 +32489,7 @@ index c74822bf94d..4a063823be5 100644
  #include <cerrno>
  #include <cinttypes>
  #include <climits>
-@@ -95,6 +96,54 @@ static inline bool isNavigationKey(int32_t keyCode) {
+@@ -95,6 +96,62 @@ static inline bool isNavigationKey(int32_t keyCode) {
      }
  }
  
@@ -32443,6 +32515,14 @@ index c74822bf94d..4a063823be5 100644
 +    }
 +    return s;
 +}
++
++// Thimsy: a button of a controller, by its key code: BUTTON_A to BUTTON_SELECT (not BUTTON_MODE, the
++// function button, whose press has always let go of what the game holds) and a D-pad with keys of its own.
++bool gammaosPadButton(int32_t keyCode) {
++    return (keyCode >= AKEYCODE_BUTTON_A && keyCode <= AKEYCODE_BUTTON_SELECT) ||
++            (keyCode >= AKEYCODE_DPAD_UP && keyCode <= AKEYCODE_DPAD_CENTER);
++}
++static_assert(AKEYCODE_BUTTON_SELECT + 1 == AKEYCODE_BUTTON_MODE);
 +
 +// Thimsy: GammaosDroppedActivity.h keeps its own copies of these, so its host test needs no
 +// Android headers.
@@ -32472,7 +32552,7 @@ index c74822bf94d..4a063823be5 100644
  // Input tracing is only available on debuggable builds (userdebug and eng) when the feature
  // flag is enabled. When the flag is changed, tracing will only be available after reboot.
  bool isInputTracingEnabled() {
-@@ -855,6 +904,13 @@ std::pair<bool /*cancelPointers*/, bool /*cancelNonPointers*/> expandCancellatio
+@@ -855,6 +912,13 @@ std::pair<bool /*cancelPointers*/, bool /*cancelNonPointers*/> expandCancellatio
  
  } // namespace
  
@@ -32486,7 +32566,7 @@ index c74822bf94d..4a063823be5 100644
  // --- InputDispatcher ---
  
  InputDispatcher::InputDispatcher(InputDispatcherPolicyInterface& policy)
-@@ -1137,10 +1193,37 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
+@@ -1137,10 +1201,37 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
              // cleared together with drop_input by nano's overlayHide(), so this
              // gate never blocks a legitimate app launch or resume (those run with
              // show_overlay=0/unset).
@@ -32525,7 +32605,7 @@ index c74822bf94d..4a063823be5 100644
              }
              break;
          }
-@@ -1184,7 +1267,11 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
+@@ -1184,7 +1275,11 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
                      resetKeyRepeatLocked();
                  }
              }
@@ -32538,7 +32618,7 @@ index c74822bf94d..4a063823be5 100644
                  android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false)) {
                  // GammaOS Nano: while drop_input is set (the overlay is shown and
                  // handles input itself via evdev), drop ALL keys to the app at
-@@ -1224,10 +1311,34 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
+@@ -1224,10 +1319,34 @@ void InputDispatcher::dispatchOnceInnerLocked(nsecs_t& nextWakeupTime) {
                      dropReason = DropReason::POLICY;
                  }
              }
@@ -32574,7 +32654,7 @@ index c74822bf94d..4a063823be5 100644
              if (dropReason == DropReason::NOT_DROPPED && isStaleEvent(currentTime, *motionEntry)) {
                  // The event is stale. However, only drop stale events if there isn't an ongoing
                  // gesture. That would allow us to complete the processing of the current stroke.
-@@ -1299,6 +1410,13 @@ bool InputDispatcher::shouldPruneInboundQueueLocked(const MotionEntry& motionEnt
+@@ -1299,6 +1418,13 @@ bool InputDispatcher::shouldPruneInboundQueueLocked(const MotionEntry& motionEnt
      // the touch into the other window.
      if (isPointerDownEvent && mAwaitedFocusedApplication != nullptr) {
          const int32_t displayId = motionEntry.displayId;
@@ -32588,7 +32668,23 @@ index c74822bf94d..4a063823be5 100644
          const auto [x, y] = resolveTouchedPosition(motionEntry);
          const bool isStylus = isPointerFromStylus(motionEntry, /*pointerIndex=*/0);
  
-@@ -2205,6 +2323,8 @@ void InputDispatcher::resetNoFocusedWindowTimeoutLocked() {
+@@ -1527,6 +1653,15 @@ void InputDispatcher::dropInboundEventLocked(const EventEntry& entry, DropReason dropReason) {
+ 
+     switch (entry.type) {
+         case EventEntry::Type::KEY: {
++            // Thimsy: a pad button PhoneWindowManager keeps from the game (a button of the hotkey combo
++            // while it is held, or a hotkey's) is one the game never had. Everything else it holds stays
++            // held: without this, L3 pressed on the run would let go of the stick and of every button.
++            // (While Nano has the keys, drop_input, they are let go of as before.)
++            if (dropReason == DropReason::POLICY && !(entry.policyFlags & POLICY_FLAG_PASS_TO_USER) &&
++                gammaosPadButton(static_cast<const KeyEntry&>(entry).keyCode) &&
++                !android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false)) {
++                break;
++            }
+             CancelationOptions options(CancelationOptions::Mode::CANCEL_NON_POINTER_EVENTS, reason);
+             const KeyEntry& keyEntry = static_cast<const KeyEntry&>(entry);
+             options.displayId = keyEntry.displayId;
+@@ -2205,6 +2340,8 @@ void InputDispatcher::resetNoFocusedWindowTimeoutLocked() {
   * Focused display is the display that the user most recently interacted with.
   */
  int32_t InputDispatcher::getTargetDisplayId(const EventEntry& entry) {
@@ -32597,7 +32693,7 @@ index c74822bf94d..4a063823be5 100644
      int32_t displayId;
      switch (entry.type) {
          case EventEntry::Type::KEY: {
-@@ -2212,8 +2332,16 @@ int32_t InputDispatcher::getTargetDisplayId(const EventEntry& entry) {
+@@ -2212,8 +2349,16 @@ int32_t InputDispatcher::getTargetDisplayId(const EventEntry& entry) {
              // For global navigation keys (HOME/BACK/RECENTS), deliberately do not trust the
              // device-reported display id. Instead, mark them as "no specific display" so the
              // final return uses the top-focused display (mFocusedDisplayId).
@@ -32615,7 +32711,7 @@ index c74822bf94d..4a063823be5 100644
              } else {
                  displayId = keyEntry.displayId;
              }
-@@ -2235,7 +2363,11 @@ int32_t InputDispatcher::getTargetDisplayId(const EventEntry& entry) {
+@@ -2235,7 +2380,11 @@ int32_t InputDispatcher::getTargetDisplayId(const EventEntry& entry) {
              return ADISPLAY_ID_NONE;
          }
      }
@@ -32628,7 +32724,7 @@ index c74822bf94d..4a063823be5 100644
  }
  
  bool InputDispatcher::shouldWaitToSendKeyLocked(nsecs_t currentTime,
-@@ -2353,7 +2485,37 @@ sp<WindowInfoHandle> InputDispatcher::findFocusedWindowTargetLocked(
+@@ -2353,7 +2502,37 @@ sp<WindowInfoHandle> InputDispatcher::findFocusedWindowTargetLocked(
      // To obtain this behavior, we must serialize key events with respect to all
      // prior input events.
      if (entry.type == EventEntry::Type::KEY) {
@@ -32667,7 +32763,7 @@ index c74822bf94d..4a063823be5 100644
              nextWakeupTime = std::min(nextWakeupTime, *mKeyIsWaitingForEventsTimeout);
              outInjectionResult = InputEventInjectionResult::PENDING;
              return nullptr;
-@@ -3717,7 +3879,19 @@ void InputDispatcher::dispatchPointerDownOutsideFocus(uint32_t source, int32_t a
+@@ -3717,7 +3896,19 @@ void InputDispatcher::dispatchPointerDownOutsideFocus(uint32_t source, int32_t a
          return;
      }
  
@@ -32688,7 +32784,7 @@ index c74822bf94d..4a063823be5 100644
      if (focusedToken == token) {
          // ignore since token is focused
          return;
-@@ -4470,12 +4644,81 @@ void InputDispatcher::notifyConfigurationChanged(const NotifyConfigurationChange
+@@ -4470,12 +4661,81 @@ void InputDispatcher::notifyConfigurationChanged(const NotifyConfigurationChange
      }
  }
  
@@ -32772,7 +32868,7 @@ index c74822bf94d..4a063823be5 100644
      //  - POWER (keyCode 26): PhoneWindowManager must see the FULL power gesture
      //    (down+up) to toggle the overlay reliably; dropping it here would strand
      //    the power single-key detector (the "every other press" bug).
-@@ -4498,10 +4741,16 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
+@@ -4498,10 +4758,16 @@ void InputDispatcher::notifyKey(const NotifyKeyArgs& args) {
      if (android::base::GetBoolProperty("sys.gammaos.nano.drop_input", false)
              && !gammaSlideKey
              && args.keyCode != 4 /* AKEYCODE_BACK */
@@ -32789,7 +32885,7 @@ index c74822bf94d..4a063823be5 100644
          return;
      }
      ALOGD_IF(debugInboundEventDetails(),
-@@ -4585,8 +4834,49 @@ bool InputDispatcher::shouldSendKeyToInputFilterLocked(const NotifyKeyArgs& args
+@@ -4585,8 +4851,49 @@ bool InputDispatcher::shouldSendKeyToInputFilterLocked(const NotifyKeyArgs& args
  }
  
  void InputDispatcher::notifyMotion(const NotifyMotionArgs& args) {
@@ -32841,7 +32937,7 @@ index c74822bf94d..4a063823be5 100644
          return;
      }
      if (debugInboundEventDetails()) {
-@@ -5518,7 +5808,10 @@ void InputDispatcher::setFocusedDisplay(int32_t displayId) {
+@@ -5518,7 +5825,10 @@ void InputDispatcher::setFocusedDisplay(int32_t displayId) {
          if (mFocusedDisplayId != displayId) {
              sp<IBinder> oldFocusedWindowToken =
                      mFocusResolver.getFocusedWindowToken(mFocusedDisplayId);
@@ -32853,7 +32949,7 @@ index c74822bf94d..4a063823be5 100644
                  const auto windowHandle =
                          getWindowHandleLocked(oldFocusedWindowToken, mFocusedDisplayId);
                  if (windowHandle == nullptr) {
-@@ -5550,6 +5843,23 @@ void InputDispatcher::setFocusedDisplay(int32_t displayId) {
+@@ -5550,6 +5860,23 @@ void InputDispatcher::setFocusedDisplay(int32_t displayId) {
      mLooper->wake();
  }
  
@@ -32877,7 +32973,7 @@ index c74822bf94d..4a063823be5 100644
  void InputDispatcher::setInputDispatchMode(bool enabled, bool frozen) {
      if (DEBUG_FOCUS) {
          ALOGD("setInputDispatchMode: enabled=%d, frozen=%d", enabled, frozen);
-@@ -5878,6 +6188,12 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
+@@ -5878,6 +6205,12 @@ void InputDispatcher::dumpDispatchStateLocked(std::string& dump) const {
      dump += StringPrintf(INDENT "DispatchFrozen: %s\n", toString(mDispatchFrozen));
      dump += StringPrintf(INDENT "InputFilterEnabled: %s\n", toString(mInputFilterEnabled));
      dump += StringPrintf(INDENT "FocusedDisplayId: %" PRId32 "\n", mFocusedDisplayId);
@@ -33729,7 +33825,7 @@ index f0f4d93ecd3..0f59512afa4 100644
          std::scoped_lock lock(mLock);
          mNotifyUserActivity.notify_all();
          mUserActivityPokeEvents.push({eventTime, eventType, displayId});
-@@ -12465,4 +12471,532 @@ TEST_F(InputDispatcherPointerInWindowTest, MultipleDevicesControllingOneMouse) {
+@@ -12465,4 +12471,552 @@ TEST_F(InputDispatcherPointerInWindowTest, MultipleDevicesControllingOneMouse) {
                                                  /*pointerId=*/0));
  }
  
@@ -33830,6 +33926,26 @@ index f0f4d93ecd3..0f59512afa4 100644
 +    mGame->consumeKeyDown(ADISPLAY_ID_NONE);
 +    mGame->consumeKeyUp(ADISPLAY_ID_NONE);
 +    mBrowser->assertNoEvents();
++}
++
++// The policy keeps the hotkey combo's button from the game: what the game holds stays held. The function
++// button kept from it still lets go of everything.
++TEST_F(InputDispatcherThimsyDualScreenTest, AKeptPadButtonLetsGoOfNothing) {
++    mDispatcher->notifyKey(
++            keyArgs(AKEY_EVENT_ACTION_DOWN, AKEYCODE_BUTTON_A, BTN_A, ADISPLAY_ID_DEFAULT));
++    mGame->consumeKeyDown(ADISPLAY_ID_NONE);
++    for (const int32_t action : {AKEY_EVENT_ACTION_DOWN, AKEY_EVENT_ACTION_UP}) {
++        NotifyKeyArgs kept = keyArgs(action, AKEYCODE_BUTTON_THUMBL, BTN_THUMBL, ADISPLAY_ID_DEFAULT);
++        kept.policyFlags &= ~POLICY_FLAG_PASS_TO_USER;
++        mDispatcher->notifyKey(kept);
++    }
++    mDispatcher->waitForIdle();
++    mGame->assertNoEvents();
++    NotifyKeyArgs function =
++            keyArgs(AKEY_EVENT_ACTION_DOWN, AKEYCODE_BUTTON_MODE, BTN_MODE, ADISPLAY_ID_DEFAULT);
++    function.policyFlags &= ~POLICY_FLAG_PASS_TO_USER;
++    mDispatcher->notifyKey(function);
++    mGame->consumeKeyUp(ADISPLAY_ID_NONE, AKEY_EVENT_FLAG_CANCELED);
 +}
 +
 +TEST_F(InputDispatcherThimsyDualScreenTest, GateOff_DeviceKeyKeepsItsDisplay) {

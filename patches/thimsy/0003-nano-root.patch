@@ -1,3 +1,88 @@
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoDigest.h b/frameworks/base/cmds/gammaos-nano/NanoDigest.h
+new file mode 100644
+index 00000000000..268e9c0d1dc
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoDigest.h
+@@ -0,0 +1,79 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// A streaming MD5 or SHA-1 over libcrypto's EVP interface, which BoringSSL (Android) and OpenSSL 3
++// (Linux) both keep. OpenSSL 3 deprecates MD5_Init/SHA1_Init and their kin, so the BIOS catalogue,
++// the button map's ROM hashes and the N64 ROM check use this instead (CU-W40-A3-4).
++#pragma once
++
++#include <openssl/evp.h>
++
++#include <cstddef>
++#include <string>
++
++namespace android {
++namespace nanodigest {
++
++class Digest {
++ public:
++    explicit Digest(const EVP_MD* md) : mCtx(EVP_MD_CTX_new()) {
++        if (mCtx != nullptr && EVP_DigestInit_ex(mCtx, md, nullptr) != 1) drop();
++    }
++    ~Digest() { drop(); }
++    Digest(const Digest&) = delete;
++    Digest& operator=(const Digest&) = delete;
++
++    void update(const void* data, size_t len) {
++        if (mCtx != nullptr && EVP_DigestUpdate(mCtx, data, len) != 1) drop();
++    }
++    // The digest's bytes, or an empty string if libcrypto failed at any step. The digest is spent.
++    std::string finish() {
++        unsigned char d[EVP_MAX_MD_SIZE];
++        unsigned int n = 0;
++        const bool ok = mCtx != nullptr && EVP_DigestFinal_ex(mCtx, d, &n) == 1;
++        drop();
++        return ok ? std::string(reinterpret_cast<const char*>(d), n) : std::string();
++    }
++
++ private:
++    void drop() {
++        EVP_MD_CTX_free(mCtx);   // takes nullptr
++        mCtx = nullptr;
++    }
++    EVP_MD_CTX* mCtx;
++};
++
++// The bytes as two hex digits each: lower case, or upper with upper set.
++inline std::string toHex(const std::string& bytes, bool upper = false) {
++    static const char kLower[] = "0123456789abcdef", kUpper[] = "0123456789ABCDEF";
++    const char* digits = upper ? kUpper : kLower;
++    std::string out;
++    out.reserve(bytes.size() * 2);
++    for (unsigned char b : bytes) {
++        out += digits[b >> 4];
++        out += digits[b & 15];
++    }
++    return out;
++}
++
++inline std::string md5Hex(const void* data, size_t len) {
++    Digest d(EVP_md5());
++    d.update(data, len);
++    return toHex(d.finish());
++}
++
++}  // namespace nanodigest
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDiscs.cpp b/frameworks/base/cmds/gammaos-nano/NanoDiscs.cpp
 new file mode 100644
 index 00000000000..06339148ef3
@@ -5911,7 +5996,7 @@ index 00000000000..167928e3655
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
 new file mode 100644
-index 00000000000..2b1ea1af83f
+index 00000000000..dab5ba6331c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDsLayout.h
 @@ -0,0 +1,426 @@
@@ -6248,7 +6333,7 @@ index 00000000000..2b1ea1af83f
 +
 +// ---- the live keys (owner 2026-12-16, OWNER_DECISIONS_45.md dslayout53-8) ----
 +// L3 swaps the screens and R3 goes to the next profile, in each app's own settings: provisioning binds
-+// them (mods/hotkeys, "stickClicks", never over the user's binds, not while the hotkey combo is L3 + R3);
++// them (mods/hotkeys, "stickClicks", never over the user's binds);
 +// the launch step sets what R3 goes through.
 +// WatermelonDS: its Cycle Layout goes through input_cycle_layout_ids in layouts.json's order: the five
 +// arrangements' Thimsy layouts with the swap in use (Single, Stacked, Stacked Big + Little, Side by
@@ -25595,12 +25680,13 @@ index 8a9818a4280..9c72a751496 100644
      std::thread mThread;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h
 new file mode 100644
-index 00000000000..0efabd52fe6
+index 00000000000..b4ee6ff2983
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h
-@@ -0,0 +1,444 @@
+@@ -0,0 +1,479 @@
 +// The hotkey combo (hotkey_combo_plan.md): the two buttons that stand in for the function button's
-+// hotkeys and its hold to quit in a game, Start + Select by default. persist.gammaos.hotkeys.combo
++// hotkeys and its hold to quit in a game: L3 + R3 by default, or Start + Select where the built-in
++// controller has no stick clicks. persist.gammaos.hotkeys.combo
 +// holds two keycode names ("BUTTON_THUMBL+BUTTON_THUMBR") or NONE. Header only and plain C++, so
 +// Nano and the host tests share it; ThimsyDeviceKeys.java (PhoneWindowManager) and
 +// gammapad's BrowserMode follow the same rules, held to the same cases (test/fixtures/devkeys).
@@ -25613,13 +25699,14 @@ index 00000000000..0efabd52fe6
 +namespace hkcombo {
 +
 +inline constexpr const char* kProp = "persist.gammaos.hotkeys.combo";
-+// Before build 43: Start + Select Hotkeys, On or Off. Read only while the combo is unset.
++// Before build 43: Start + Select Hotkeys, On or Off. Read only while the combo is unset, and only when
++// it was set: On is Start + Select chosen on purpose, Off is no combo.
 +inline constexpr const char* kLegacyProp = "persist.gammaos.hotkeys.startselect";
-+inline constexpr const char* kDefault = "BUTTON_START+BUTTON_SELECT";
++// The default of a built-in controller with stick clicks, and of one without (defaultValue).
++inline constexpr const char* kDefaultSticks = "BUTTON_THUMBL+BUTTON_THUMBR";
++inline constexpr const char* kDefaultNoSticks = "BUTTON_START+BUTTON_SELECT";
++inline constexpr const char* defaultValue(bool stickClicks) { return stickClicks ? kDefaultSticks : kDefaultNoSticks; }
 +inline constexpr const char* kOff = "NONE";
-+// A pair with a stick click is a chord only when its second button goes down this soon after the
-+// first, so a held L3 (sprint) and a later R3 are not one. Start + Select has no window.
-+inline constexpr long kWindowMs = 200;
 +// The combo held on its own this long quits, as the function button held (devkeys::kFunctionHoldMs).
 +inline constexpr long kHoldMs = 3000;
 +
@@ -25670,8 +25757,8 @@ index 00000000000..0efabd52fe6
 +        for (int i = 0; enabled && i < 2; i++) if (kButtons[button[i]].keycode == code) return i;
 +        return -1;
 +    }
-+    // The second press must come within kWindowMs: the pair has a stick click.
-+    bool window() const { return enabled && (kButtons[button[0]].stickClick || kButtons[button[1]].stickClick); }
++    // The pair has a stick click: not every controller has its buttons.
++    bool sticks() const { return enabled && (kButtons[button[0]].stickClick || kButtons[button[1]].stickClick); }
 +    // The pair is Start + Select, half of RetroArch's own menu combo (L1 + R1 + Start + Select).
 +    bool startSelect() const { return enabled && button[0] == 0 && button[1] == 1; }
 +    // "Start + Select", "L3 + R3"; "" when off.
@@ -25719,16 +25806,26 @@ index 00000000000..0efabd52fe6
 +    return def;
 +}
 +
-+// The combo in effect. combo: persist.gammaos.hotkeys.combo; legacy: Start + Select Hotkeys'
-+// property, which counts while the combo is unset or not valid (the first boot after the update,
-+// before Nano migrates it); stickClicks: the device's built-in controller has L3 and R3
-+// (device_keys.json), else a pair with one is Start + Select.
++// The combo in effect. combo: persist.gammaos.hotkeys.combo, a choice whenever it is valid (nothing but
++// the setting writes it, so Start + Select stored there was picked); legacy: Start + Select Hotkeys'
++// property, which counts while the combo is unset or not valid: Off is no combo, On is Start + Select;
++// stickClicks: the device's built-in controller has L3 and R3 (device_keys.json; Linux: device.json),
++// else a pair with one is Start + Select. With nothing chosen: L3 + R3, or Start + Select without them.
 +inline Combo resolve(const std::string& combo, const std::string& legacy, bool stickClicks) {
 +    Combo c;
-+    if (!parse(combo, &c)) return boolValue(legacy, true) ? startSelect() : Combo();
-+    if (c.window() && !stickClicks) return startSelect();
++    if (!parse(combo, &c)) {
++        if (!boolValue(legacy, true)) return Combo();
++        if (boolValue(legacy, false)) return startSelect();
++        parse(defaultValue(stickClicks), &c);
++    }
++    if (c.sticks() && !stickClicks) return startSelect();
 +    return c;
 +}
++
++// Start + Select is a hotkey combo too, beside the one in effect: a controller of player 1's has no L3 or
++// no R3 (padWithoutSticks), and the combo needs them. Without this that player would have no combo
++// at all. The built-in controller's Start + Select counts then as well: the rule is for all of player 1.
++inline bool startSelectToo(const Combo& c, bool padWithoutSticks) { return padWithoutSticks && c.sticks(); }
 +
 +// ---- hotkeys run on release ----
 +
@@ -25776,6 +25873,10 @@ index 00000000000..0efabd52fe6
 +        }
 +        return kNoHotkey;
 +    }
++    bool has(int dev, int key) const {
++        for (const Wait& w : list) if (w.dev == dev && w.key == key) return true;
++        return false;
++    }
 +    // Takes the wait of a shoulder button out of the list; false when it has none, or waits for the menu.
 +    bool takeShoulder(int shoulder, Wait* out) {
 +        for (size_t i = 0; i < list.size(); i++) {
@@ -25800,40 +25901,51 @@ index 00000000000..0efabd52fe6
 +
 +// ---- the chord over a game (PhoneWindowManager's detector) ----
 +
++// The owner (2026-12-30): "whatever the controller hotkey configuration, those inputs need to be held from
++// the game or app until release. Executing a hotkey should not push control to the game or app." So a combo
++// button that goes down over a game is kept from it. Let go without having been part of the combo, the game
++// gets it then, as one short tap (kTap). Once the combo is made the game gets nothing of its two buttons, nor
++// of any button pressed after them, until both are let go. No timer decides any of it.
++
 +// What the chord asks of its caller after a key.
 +enum Act : unsigned {
 +    kPass = 0,
 +    kStartHold = 1,   // (re)start the hold to quit, kHoldMs from now
 +    kStopHold = 2,    // cancel a pending hold to quit (done before kStartHold when both are set)
 +    kHotkey = 4,      // this key's hotkey waited and the key is let go: run ChordState::run now
-+    kWait = 8,        // keep this press from the game, its release too: its hotkey waits for the release
-+    kGiveBack = 16,   // the other shoulder button's press was kept (ChordState::give): the game gets it
-+                      // now, before this one, and its release when it comes
++    kWait = 8,        // keep this press from the game, its release too, whatever else happens
++    kGiveBack = 16,   // L1, R1, Start and Select are the program's after all: those kept until now are pressed
++                      // in it, then this one goes through, and each one's release as it comes
++    kTap = 32,        // this combo button is let go and was nothing's: the game gets a short press of it now
 +};
 +
 +struct ChordState {
 +    std::string pair;          // the combo's value() the state belongs to
 +    bool down[2] = {false, false};
-+    long downAt[2] = {0, 0};   // event time of each press, in ms
 +    int downDev[2] = {0, 0};   // the controller each was pressed on
++    bool kept[2] = {false, false};    // this press was kept from the game
++    bool spent[2] = {false, false};   // and was part of the combo (or of something else): no tap
 +    bool armed = false;
 +    long armedAt = 0;
 +    bool noop = false;         // L1, R1, Start and Select were all down: no other hotkey, and no new chord, until
 +                               // Start and Select are both up
++    bool given = false;        // and the program has them (kGiveBack): nothing is kept until then
 +    bool shoulder[2] = {false, false};   // L1 and R1 are down, by their events, on shoulderDev
 +    int shoulderDev[2] = {0, 0};
 +    int shoulderKey[2] = {0, 0};
 +    Waits waits;
 +    int run = kNoHotkey;       // kHotkey: the hotkey to run
-+    Waits::Wait give;          // kGiveBack: the key the game gets
 +};
 +
 +// One key event. slot: which of the combo's buttons it is (Combo::slotOf*), -1 for another key.
 +// fresh: a press, not a repeat. dev: the controller it came from (one id for every built-in input
-+// node: both buttons must come from one controller). canArm: the combo may chord now (Controller
-+// Bindings on, over a game). otherHeld: a pad button other than the combo's two is held (A + B +
-+// Start + Select resets many games). held: the combo's buttons are physically down (the caller's
-+// best knowledge). key: the caller's code for it. hotkey: the hotkey this key has (Hotkey), pressed
++// node: both buttons must come from one controller). own: the pair is a hotkey combo; false where it is
++// followed only for the menu of L1 + R1 + Start + Select, and then nothing but the last of those four is
++// kept. canArm: the combo may chord now (Controller Bindings on, over a game). otherHeld: a pad button other
++// than the combo's two is held: it was the game's before the combo and stays so until it is let go, and the
++// combo held with it does not quit. held: the combo's buttons are physically down (the caller's
++// best knowledge). key: the caller's code for it. pad: it is a controller's button (a volume key is not, and
++// is never kept). hotkey: the hotkey this key has (Hotkey), pressed
 +// with hotkeys on; kNoHotkey for none. shoulder: 0 for L1, 1 for R1 (by position), -1 for any other;
 +// shoulderHeld: L1 and R1 are physically down. menu: the program in front has a menu that L1 + R1 +
 +// Start + Select opens (its hotkey profile's "menu" action), and hotkeys may run over it now; false for
@@ -25845,10 +25957,12 @@ index 00000000000..0efabd52fe6
 +    bool fresh = false;
 +    long t = 0;
 +    int dev = 0;
++    bool own = true;
 +    bool canArm = false;
 +    bool otherHeld = false;
 +    bool held[2] = {false, false};
 +    int key = 0;
++    bool pad = true;
 +    int hotkey = kNoHotkey;
 +    int shoulder = -1;
 +    bool shoulderHeld[2] = {false, false};
@@ -25857,7 +25971,11 @@ index 00000000000..0efabd52fe6
 +};
 +
 +// The chord ends: the next one may have hotkeys again.
-+inline void disarm(ChordState& s) { s.armed = s.noop = false; }
++inline void disarm(ChordState& s) { s.armed = s.noop = s.given = false; }
++
++// The combo's buttons held now were part of something else (a menu came or went, Mouse Mode took them, a
++// setting changed): let go, they are no tap.
++inline void spend(ChordState& s) { s.spent[0] = s.spent[1] = true; }
 +
 +// Whether this press makes L1, R1, Start and Select all down, in whatever order, on one controller. The
 +// presses must have been seen here: what is physically down is ahead of the events when several come at once.
@@ -25870,8 +25988,9 @@ index 00000000000..0efabd52fe6
 +    return true;
 +}
 +
-+// Both buttons are pressed and armed: another button pressed now is a hotkey, which runs once that
-+// button is let go, the combo's own buttons still held or not. L1 + R1 + Start + Select is the menu
++// Both buttons are down and armed, however far apart they were pressed: another button pressed now is a
++// hotkey, which runs once that button is let go, the combo's own buttons still held or not. A button with no
++// hotkey is kept too. L1 + R1 + Start + Select is the menu
 +// combo, so with Start + Select a shoulder button's hotkey runs only if the other shoulder button was not
 +// pressed meanwhile: with both down no hotkey runs, not even another button's that waited (the callers
 +// drop the Quit Game Button's own hold as noop comes on), until Start and Select are let go. What the four
@@ -25880,7 +25999,7 @@ index 00000000000..0efabd52fe6
 +// caller lets go in it of the ones it has: L1 + R1 + Start + Select together resets many games, and no
 +// button may stay pressed behind the menu. Where the game already has the button that opens its menu by
 +// itself (menuSlot), the menu is open and nothing runs: its key would close it again. Any other program
-+// (RetroArch reads the combo itself) gets all four.
++// (RetroArch reads the combo itself) gets all four, those kept until then included (kGiveBack).
 +inline unsigned step(ChordState& s, const Combo& c, const ChordKey& k) {
 +    unsigned act = kPass;
 +    s.run = kNoHotkey;
@@ -25891,56 +26010,66 @@ index 00000000000..0efabd52fe6
 +        s.pair = pair;
 +    }
 +    if (!c.enabled) return act;
-+    const bool four = lastOfFour(s, c, k);
++    const bool four = lastOfFour(s, c, k) && !s.given;
 +    if (k.shoulder >= 0 && (k.down ? k.fresh : s.shoulderDev[k.shoulder] == k.dev)) {
 +        s.shoulder[k.shoulder] = k.down;
 +        s.shoulderDev[k.shoulder] = k.dev;
 +        s.shoulderKey[k.shoulder] = k.key;
 +    }
 +    if (four && k.menu) {   // L1 and R1 wait for it now, unless it is open, and nothing else does
++        // The game's own button opened it already only if the game got that button.
++        const bool open = k.menuSlot >= 0 && k.menuSlot != k.slot && !s.kept[k.menuSlot];
 +        if (k.slot >= 0) {
-+            s.down[k.slot] = true;
-+            s.downAt[k.slot] = k.t;
++            s.down[k.slot] = s.kept[k.slot] = true;
 +            s.downDev[k.slot] = k.dev;
 +        }
++        spend(s);
 +        const bool opens = !s.noop;   // once, until Start and Select are both up
-+        s.armed = s.noop = true;
++        s.armed = k.own;
++        s.noop = true;
 +        if (opens) s.waits.clear();
-+        for (int i = 0; i < 2 && opens && (k.menuSlot < 0 || k.menuSlot == k.slot); i++) {
-+            s.waits.add({s.shoulderKey[i], k.dev, kMenu, i});
-+        }
++        for (int i = 0; i < 2 && opens && !open; i++) s.waits.add({s.shoulderKey[i], k.dev, kMenu, i});
 +        return act | kStopHold | kWait;
 +    }
 +    if (four) {
-+        s.noop = true;
-+        if (k.slot >= 0) s.waits.clear();   // (a shoulder button: below, once the other one's is taken)
++        if (k.slot >= 0) {
++            s.down[k.slot] = true;
++            s.downDev[k.slot] = k.dev;
++        }
++        s.kept[0] = s.kept[1] = s.armed = false;
++        s.noop = s.given = true;
++        s.waits.clear();
++        return act | kStopHold | (k.own ? kGiveBack : kPass);
 +    }
 +    if (k.slot >= 0) {
 +        const int me = k.slot, other = 1 - k.slot;
 +        if (k.down && k.fresh) {
-+            const bool otherDown = s.down[other];
 +            s.down[me] = true;
-+            s.downAt[me] = k.t;
 +            s.downDev[me] = k.dev;
++            s.kept[me] = s.spent[me] = false;
 +            // A chord whose key-ups went missing (the overlay holds them back) is over.
 +            if ((s.armed || s.noop) && !k.held[other]) {
 +                disarm(s);
 +                s.waits.clear();
 +            }
++            if (s.armed) act |= kStopHold;   // pressed again before both were let go
++            if (!k.own || s.given || !(k.canArm || s.armed)) return act;   // the game's
++            s.kept[me] = true;
++            act |= kWait;
 +            if (s.armed) {
-+                act |= kStopHold;   // pressed again before both were let go
-+            } else if (otherDown && k.held[other] && s.downDev[other] == k.dev
-+                       && (!c.window() || k.t - s.downAt[other] <= kWindowMs) && !k.otherHeld && k.canArm && !s.noop) {
++                s.spent[me] = true;
++            } else if (s.down[other] && s.kept[other] && k.held[other] && s.downDev[other] == k.dev && !s.noop) {
 +                s.armed = true;
 +                s.armedAt = k.t;
-+                act |= kStopHold | kStartHold;
++                spend(s);
++                act |= kStopHold;
++                if (!k.otherHeld) act |= kStartHold;
 +            }
 +        } else if (!k.down) {
-+            s.down[me] = false;
-+            if (s.armed) {
-+                // Past the hold the quit runs, even if the caller has not got to it yet.
-+                if (k.t - s.armedAt < kHoldMs) act |= kStopHold;
-+            }
++            if (s.kept[me] && !s.spent[me] && k.canArm) act |= kTap;
++            s.down[me] = s.kept[me] = s.spent[me] = false;
++            // Past the hold the quit runs, even if the caller has not got to it yet.
++            if (s.armed && k.t - s.armedAt < kHoldMs) act |= kStopHold;
 +            if (!s.down[0] && !s.down[1]) disarm(s);
 +        }
 +        return act;
@@ -25956,28 +26085,19 @@ index 00000000000..0efabd52fe6
 +    }
 +    if (!k.fresh) return act;
 +    s.waits.drop(k.dev, k.key);   // pressed again with its release missed
-+    if (s.armed) {
-+        act |= kStopHold;   // any other key ends the hold
-+        if (!k.held[0] && !k.held[1]) {
-+            disarm(s);   // its key-ups went missing
-+            s.down[0] = s.down[1] = false;
-+            s.waits.clear();
-+            return act;
-+        }
++    // The other shoulder button's hotkey is off: with Start and Select these are the menu's four.
++    Waits::Wait dropped;
++    const bool shoulders = k.shoulder >= 0 && c.startSelect() && s.waits.takeShoulder(1 - k.shoulder, &dropped);
++    if (!s.armed) return act;
++    act |= kStopHold;   // any other key ends the hold
++    if (!k.held[0] && !k.held[1]) {
++        disarm(s);   // its key-ups went missing
++        for (int i = 0; i < 2; i++) s.down[i] = s.kept[i] = s.spent[i] = false;
++        s.waits.clear();
++        return act;
 +    }
-+    const bool both = s.armed && k.held[0] && k.held[1];
-+    if (k.shoulder >= 0 && c.startSelect()) {
-+        const int other = 1 - k.shoulder;
-+        if (s.waits.takeShoulder(other, &s.give)) {
-+            act |= kGiveBack;
-+            // With Start or Select up it is not the four yet: the one pressed again may still complete them.
-+            if (both) s.noop = true;
-+        } else if (both && s.shoulder[other] && s.shoulderDev[other] == k.dev && k.shoulderHeld[other]) {
-+            s.noop = true;   // the other one has no hotkey: the game has it already
-+        }
-+        if (s.noop) s.waits.clear();   // a third button that was waiting runs nothing either
-+    }
-+    if (both && !s.noop && k.hotkey != kNoHotkey) {
++    if (k.pad) act |= kWait;
++    if (k.held[0] && k.held[1] && !s.noop && !shoulders && k.hotkey != kNoHotkey) {
 +        s.waits.add({k.key, k.dev, k.hotkey, k.shoulder});
 +        act |= kWait;
 +    }
@@ -26045,10 +26165,10 @@ index 00000000000..0efabd52fe6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
 new file mode 100644
-index 00000000000..bc165259093
+index 00000000000..1aa6d416a0a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.cpp
-@@ -0,0 +1,1087 @@
+@@ -0,0 +1,1080 @@
 +#define LOG_TAG "GammaOSNano"   // before the first include: log.h else sets none
 +
 +#include "NanoHotkeys.h"
@@ -27066,14 +27186,7 @@ index 00000000000..bc165259093
 +}
 +
 +ProvisionState provisionState() {
-+    char combo[PROPERTY_VALUE_MAX] = {}, legacy[PROPERTY_VALUE_MAX] = {};
-+    property_get(hkcombo::kProp, combo, "");
-+    property_get(hkcombo::kLegacyProp, legacy, "");
-+    ProvisionState s;
-+    // As raComboSync: the combo PhoneWindowManager resolves (L3 + R3 on a device without stick clicks
-+    // is Start + Select), with Universal Hotkeys on.
-+    s.comboOnSticks = hkcombo::raComboActive(hkcombo::resolve(combo, legacy, devkeys::current().stickClicks),
-+                                             property_get_bool("persist.gammaos.hotkeys.enable", true));
++    ProvisionState s;   // comboOnSticks stays false: the L3 + R3 combo never reaches the game
 +    char enable[PROPERTY_VALUE_MAX] = {};
 +    property_get("persist.gammaos.gamepad.enable", enable, "");
 +    // On where unset, a stored Off kept (nanoslots::enableOn, section 14).
@@ -27138,10 +27251,10 @@ index 00000000000..bc165259093
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
 new file mode 100644
-index 00000000000..47d92c35d61
+index 00000000000..824f41f9474
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoHotkeys.h
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,273 @@
 +// Universal hotkeys (HOTKEYS.md in the project): the emulator profiles PhoneWindowManager's
 +// ThimsyHotkeyController reads. Nano lists them in Settings and applies their "provision" rules, which
 +// bind the keys a profile sends in the emulator's own settings files.
@@ -27185,12 +27298,11 @@ index 00000000000..47d92c35d61
 +
 +// What a rule may depend on besides its file.
 +struct ProvisionState {
-+    // The hotkey combo in effect is L3 + R3 with Universal Hotkeys on (hkcombo::raComboActive). A rule
-+    // marked "stickClicks" (the DS and 3DS apps' L3 Swap Screens and R3 Cycle Layout, dslayout53-8, CU-ARCD-21)
-+    // binds nothing then, and the binds Nano made with it are taken off again: the game sees both stick
-+    // clicks at every combo chord, which would also swap and cycle the screens. They come back when the
-+    // combo changes or Universal Hotkeys goes off. (SeedlessDS's also wait for a layout they work in: the
-+    // rule's "while", NanoProvisionFile.h.)
++    // A rule marked "stickClicks" (the DS and 3DS apps' L3 Swap Screens and R3 Cycle Layout, dslayout53-8,
++    // CU-ARCD-21) binds nothing, and the binds Nano made with it are taken off again. Until the hotkeys kept
++    // their buttons from the game this was set while the combo was L3 + R3. Now a chord never reaches the
++    // game and a lone L3 or R3 does, as a tap, so nothing sets it for the combo (CU-COMBO-DEFAULT-5); a
++    // rule's own "while" still does (SeedlessDS's layouts, NanoProvisionFile.h).
 +    bool comboOnSticks = false;
 +    // Controller Enable (persist.gammaos.gamepad.enable; on where unset, a stored Off kept):
 +    // with it off there are no Thimsy Player slot devices, so the player-binding rules
@@ -40857,7 +40969,7 @@ index dcd7bbaf475..302e1a5b364 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..a105ddea6d7 100644
+index 88e7cae6699..ad70de54d20 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -40957,7 +41069,7 @@ index 88e7cae6699..a105ddea6d7 100644
 +#include "NanoScreenChoice.h" // the main screen swap: holds and the settle wait
 +#include "NanoScreenRoles.h"  // the built-in screen as the main screen: where the menus and apps go
 +#include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
-+#include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
++#include "NanoHotkeyCombo.h" // the hotkey combo (L3 + R3 by default)
 +#include "NanoUsbGuard.h"    // the USB link to a computer kept steady under a file transfer
 +#include "NanoWriteBuffer.h" // the kernel's write buffer sized for the storage being written
 +#include "NanoM3u.h"         // a music playlist that is the player's .m3u file: changes to it
@@ -47720,10 +47832,10 @@ index 00000000000..89a349b1eb6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..4bf5e2a2050
+index 00000000000..54bc269a2fd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1687 @@
+@@ -0,0 +1,1690 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48068,6 +48180,7 @@ index 00000000000..4bf5e2a2050
 +    ui->raCfg = places.raCfg;
 +    ui->labelsPath = store.path;
 +    bmap::ReaderEnv env;
++    env.stickClicks = devkeys::current().stickClicks;
 +    // The game's labels (wiibmap53): read once per build (a map open or a label changed), never per frame.
 +    const std::string path = store.path;
 +    const std::string rom = ctx.romPath;
@@ -48236,6 +48349,7 @@ index 00000000000..4bf5e2a2050
 +// Linux beside the config, its "~/" paths through the game's HOME).
 +static std::string raHistoryPath(const BmapPlaces& places) {
 +    bmap::ReaderEnv env;
++    env.stickClicks = devkeys::current().stickClicks;
 +    env.paths = places.paths;
 +    const std::string def = places.paths.raHistory.empty() ? std::string(bmap::kContentHistoryPath) : places.paths.raHistory;
 +    auto raw = [&](const std::string& p) { return places.paths.raRaw && !p.empty() ? places.paths.raRaw(p) : p; };
@@ -48280,6 +48394,7 @@ index 00000000000..4bf5e2a2050
 +    if (fgPkg == "com.retroarch.aarch64") {
 +        const std::string history = raHistoryPath(places);
 +        bmap::ReaderEnv env;
++        env.stickClicks = devkeys::current().stickClicks;
 +        env.paths = places.paths;
 +        bmap::readAppFile(env, history, &s.historyJson, 8u << 20);
 +        struct stat st {};

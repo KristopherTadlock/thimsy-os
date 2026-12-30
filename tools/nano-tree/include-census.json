@@ -7373,6 +7373,7 @@
   "test/unit/NanoHotkeyCombo_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoChordAxes.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:test/unit/nano_test_util.h"

@@ -35102,7 +35102,7 @@ index 00000000000..54797899065
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
 new file mode 100644
-index 00000000000..a12bd9e8cb3
+index 00000000000..688fb8f428c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
 @@ -0,0 +1,315 @@
@@ -35154,7 +35154,7 @@ index 00000000000..a12bd9e8cb3
 +
 +// Button Combo Map: the second button of a combo counts only when it goes down within this long of
 +// the first (either order). gammapad's own window for its button chords (BrowserMode.cpp's
-+// COMBO_WINDOW_MS, 200 ms, the same as NanoHotkeyCombo.h's kWindowMs). Guess: InputTransformer.cpp's
++// COMBO_WINDOW_MS, 200 ms, when this was written; the hotkey combo has no window any more). Guess: InputTransformer.cpp's
 +// combo window is not in the patch; this is the value gammapad uses elsewhere.
 +inline constexpr int kComboWindowMs = 200;
 +
@@ -41346,7 +41346,7 @@ index 00000000000..6521f734b0c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
 new file mode 100644
-index 00000000000..868e73a14a6
+index 00000000000..571a0db93f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
 @@ -0,0 +1,165 @@
@@ -41430,7 +41430,7 @@ index 00000000000..868e73a14a6
 +
 +// What a rule may depend on besides its file (nano-144 builds 52-54, CU-SYNC54).
 +struct RuleState {
-+    bool comboOnSticks = false;   // the hotkey combo is L3 + R3 with Universal Hotkeys on
++    bool comboOnSticks = false;   // "stickClicks" rules bind nothing (a "while" not met)
 +    // Controller Enable (persist.gammaos.gamepad.enable): off, the player-binding rules (playerRule)
 +    // write and record nothing (nanohotkeys::ProvisionState has the reason).
 +    bool controllerEnable = true;
@@ -41440,12 +41440,12 @@ index 00000000000..868e73a14a6
 +};
 +// provisionFile with a state: also "mkdir" (make the file's folder, with a template),
 +// "requires" (apply only once another file has a line; not yet counts as applied) and
-+// "stickClicks"/"freeKey" binds (taken off while the combo is on the sticks, or when the
++// "stickClicks"/"freeKey" binds (taken off while comboOnSticks, or when the
 +// user bound the same key elsewhere).
 +//
 +// "while" (CU-DS-SIDE-DEFAULT; "stickClicks" rules only): {"file", "values"}, numbers in another of the
 +// app's preference files, in the same folder. While one of them is there with another value, the rule does
-+// as while the combo is on the sticks: it binds nothing and takes Nano's own binds off. A value or a file
++// as with comboOnSticks: it binds nothing and takes Nano's own binds off. A value or a file
 +// that is missing stands in nobody's way. SeedlessDS: no moved screens in ctrl_layout.xml.
 +//
 +// "once" (owner54-6, nano-144 8a0ad128; ini, retroarch_cfg, xml_prefs and json_keys): each key is
