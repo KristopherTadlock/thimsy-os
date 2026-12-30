@@ -678,6 +678,11 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 - [ ] 0b. The first image build with it: `elf_deps.py` passes, and hakuX is one file of about 80 MiB in the games drive's `Linux/opt/hakux`, not in the system (`linux/tools/programs.json`). Write its real size in CU-HAKUX-LINUX-1 and `linux/docs/programs.md` 1.4.
 - [ ] 0c. Before a public release: the sources of the parts linked into the release (`share/hakux/SOURCE.txt`: the FEX fork, SDL3, glslang, libslirp and others) in the source offer, best as one archive the fork's release job attaches. Nothing stops `build.sh --publish` before that. The fork's next release should also bring libslirp's licence text; then `linux/package/hakux/libslirp.txt` goes.
 - [x] 0d. hakuX has its row in `linux/tools/programs.json` (2026-12-29, with `programs-folder`).
+- [ ] 0e. hakuX with its Java class archives (CU-HAKUX-LINUX-9): the image's side is done, the fork's waits in `linux/07-ready-classes`. Its GitHub run has to make the archives and pass `smoke.sh` (the library's scripted session has never run), and the release needs a new version, as `linux-v1.3.0` exists. Then here:
+  - `HAKUX_VERSION` in `linux/package/hakux/hakux.mk` and the hashes in `hakux.hash`: the tarball, the source archive, and each licence file or `SOURCE.txt` that changed; the JDK's version if the release's `SOURCE.txt` names another.
+  - The build must say "program_pack: hakux: class archives for the time ...". "no class archives in its release" means that they are missing or in another folder.
+  - `linux/package/hakux/hakux-run`, point 2: the cache has class archives only where the release's can't be used. Not changed now, as the script is in hakuX's file and any change to it sends the whole file again.
+  - hakuX's size in CU-HAKUX-LINUX-1 and `linux/docs/programs.md` 1.4 (79.7 MiB with 1.3.0, 10 to 12 more expected).
 
 Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Applications):
 - [ ] 1. Speed first: two or three games, a light one among them, the frame rate and the processor's temperature noted, with `mesa-parallel-rdp`'s compiler fixes in the image. It decides whether RK3566 keeps hakuX (OA-22; `not_families` in `mods/emulators/hakux.json`).
@@ -692,6 +697,7 @@ Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Appl
 - [ ] 10. Install Your Own BIOS Files puts the console files and a dashboard in hakuX's folders.
 - [ ] 11. Button Map in a game shows hakuX's mapping, also after a button is changed in hakuX.
 - [ ] 12. Another emulator still sees no Vulkan device on RK3566 (hakuX and Joey64 only).
+- [ ] 13. With the release of 0e, on a card that had 1.3.0: Applications > hakuX, leave it, start a game. `emulator_config/hakux/cache` has no `classes-*.jsa` any more, not after leaving either. Note the seconds to the library's first picture and for leaving, for the first and the second start, with nothing else running, against 1.3.0's second start (never measured; its first took 16.6 s to the first scan). The first start is to be as fast as the second.
 
 ## Joey64 on Linux (design PR #143, docs/linux/DECISIONS.md CU-JOEY64-LINUX): host-tested, not tried on a device
 
@@ -2323,6 +2329,7 @@ On the RG ARC-D, with the first card of layout `rk3566-1`:
 
 Not in this step:
 
+- [ ] **The programs' files have Buildroot's date, not the fixed one** (found 2026-12-30, CU-HAKUX-LINUX-9): mkfs.erofs 1.8.10 takes `SOURCE_DATE_EPOCH` over `-T`. A new Buildroot version therefore changes every program's file, 565 MiB in one update, even where nothing else changed. The fix is to take it out of the environment for all of them in `program_pack.py` `pack()`, as for hakuX. That itself changes all files once, so do it with a Buildroot update or before the first public release.
 - [ ] Growing files (`GrowFile`), and PortMaster's image as one of them (PF-7).
 - [ ] An image file for what the browser stores (PF-8).
 - [ ] The programs' settings and saves in `Linux/home`, one program at a time; then Restore Default Settings clears the settings there (PF-11).

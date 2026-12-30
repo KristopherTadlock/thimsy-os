@@ -117,10 +117,10 @@ class Rig(unittest.TestCase):
         patch.start()
         self.addCleanup(patch.stop)
 
-    def tool(self, cmd: Sequence[str], check: bool, stdout: Any) -> None:
+    def tool(self, cmd: Sequence[str], check: bool, stdout: Any, **env: Dict[str, str]) -> None:
         self.assertTrue(check)
         self.tools.append(list(cmd))
-        code = {"mkfs.erofs": fake.mkfs_erofs, "fsck.erofs": fake.fsck_erofs}[cmd[0]](list(cmd[1:]))
+        code = {"mkfs.erofs": fake.mkfs_erofs, "fsck.erofs": fake.fsck_erofs}[cmd[0]](list(cmd[1:]), **env)
         if code:
             raise subprocess.CalledProcessError(code, cmd)
 
@@ -428,8 +428,8 @@ class SameBytesTest(Rig):
                     os.utime(str(p), (1, 1))
             return where
 
-        with mock.patch.object(self, "tree", dated), mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "1",
-                                                                                  "THIMSY_COMMIT": "abc"}):
+        # Not another SOURCE_DATE_EPOCH: mkfs.erofs puts it in the file (Buildroot's version has one, TODO.md).
+        with mock.patch.object(self, "tree", dated), mock.patch.dict(os.environ, {"THIMSY_COMMIT": "abc"}):
             self.good([TWO, EMU], more={"usr/share/thimsy/build.props": "ro.thimsy.commit=abc\n"})
         self.assertEqual({p.name: p.read_bytes() for p in self.out.rglob("*") if p.is_file()}, first)
         again = [a for c in self.tools if c[0] == "mkfs.erofs" for a in c[1:-2]][len(options):]
@@ -486,6 +486,168 @@ class SameBytesTest(Rig):
 
 
 REAL_RUN = subprocess.run
+
+
+def java_21() -> bool:
+    if os.name == "nt" or not all(shutil.which(t) for t in ("java", "javac", "jar", "jlink", "mkfs.erofs", "fsck.erofs")):
+        return False
+    said = REAL_RUN(["java", "-version"], stderr=subprocess.PIPE, universal_newlines=True).stderr
+    return re.search(r'version "21\b', said) is not None
+
+
+class ClassArchiveTest(Rig):
+    """hakuX's Java class archives (CU-HAKUX-LINUX-9): its file has their time, and only one Java takes is made."""
+    APP = "usr/lib/hakux"
+    WHEN = 1766000000
+    HAKUX = entry("hakux", "usr/lib/hakux", classes="usr/lib/hakux/lib/classes")
+    JARS = {"a.jar": b"a" * 901, "b.jar": b"b" * 593}
+    MODULES = b"m" * 4000
+
+    def archive(self, when: int = WHEN, **sizes: int) -> bytes:
+        """What of a dynamic archive counts: each file's time and size as Java's SharedClassPathEntry has them, its name."""
+        out = b"\0" * 24 + struct.pack("<qq", 0, len(self.MODULES)) + b"/usr/lib/hakux/runtime/lib/modules\0"
+        for name, data in self.JARS.items():
+            out += struct.pack("<Qqq", 1, when, sizes.get(name[0], len(data)))
+            out += b"/%s/lib/app/%s\0" % (self.APP.encode(), name.encode())
+        return out
+
+    def release(self, **more: Union[bytes, str]) -> Files:
+        """hakuX's files; MORE replaces lib/classes' (made_for, library, prepare)."""
+        files: Files = {"%s/lib/app/%s" % (self.APP, n): d for n, d in self.JARS.items()}
+        files[self.APP + "/runtime/lib/modules"] = self.MODULES
+        files[self.APP + "/lib/classes/made-for"] = more.get("made_for", "%d /usr/lib/hakux\n" % self.WHEN)
+        for mode in ("library", "prepare"):
+            files["%s/lib/classes/%s.jsa" % (self.APP, mode)] = more.get(mode, self.archive())
+        return files
+
+    def times(self) -> Dict[str, str]:
+        """The -T option each program was packed with, by its -U."""
+        return {c[-3]: next(a for a in c if a.startswith("-T")) for c in self.tools if c[0] == "mkfs.erofs"}
+
+    def not_packed(self, what: str, more: Files) -> None:
+        shutil.rmtree(str(self.cache), ignore_errors=True)
+        code, said = self.split([EMU, self.HAKUX], more=more)
+        self.assertEqual(code, 1, said)
+        self.assertIn(what, said)
+        self.assertFalse((self.root / "usr/share/thimsy/programs.json").exists())
+        self.assertEqual([p for p in self.cache.glob("*.json")
+                          if (self.cache / (p.stem + ".img")).stat().st_size and b"hakux" in
+                          (self.cache / (p.stem + ".img")).read_bytes()], [])      # nor taken by the next run
+
+    def test_a_release_without_archives_is_packed_as_before(self) -> None:
+        """hakuX 1.3.0: the same options, so the same bytes and no update."""
+        more: Files = {self.APP + "/lib/app/a.jar": b"a"}
+        said = self.good([EMU, self.HAKUX], more=more)
+        self.assertIn("hakux: no class archives in its release", said)
+        self.assertEqual(set(self.times().values()), {"-T1767225600"})
+        first = self.listed()["hakux"]["sha256"]
+        shutil.rmtree(str(self.cache))
+        self.good([EMU, {k: v for k, v in self.HAKUX.items() if k != "classes"}], more=more)
+        self.assertEqual(self.listed()["hakux"]["sha256"], first)
+
+    def test_the_archives_time_for_hakux_alone(self) -> None:
+        """Buildroot's SOURCE_DATE_EPOCH, which mkfs.erofs takes over its -T, is kept from hakuX's; the others are as
+        they were."""
+        with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "1794940300"}):
+            said = self.good([EMU, self.HAKUX], more=self.release())
+        self.assertIn("hakux: class archives for the time 1766000000", said)
+        self.assertEqual(sorted(self.times().values()), ["-T1766000000", "-T1767225600"])
+        self.assertEqual(self.packed("hakux")["time"], self.WHEN)
+        self.assertEqual(self.packed("emu")["time"], 1794940300)
+
+    def test_the_same_release_is_the_same_file(self) -> None:
+        self.good([self.HAKUX], more=self.release())
+        first = self.listed()["hakux"]
+        shutil.rmtree(str(self.cache))
+        with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "1"}):
+            self.good([self.HAKUX], more=self.release())
+        self.assertEqual(self.listed()["hakux"], first)
+        self.tools.clear()
+        self.good([self.HAKUX], more=self.release())
+        self.assertEqual(self.tools, [])         # from the cache
+        self.good([self.HAKUX], more=self.release(made_for="1766000001 /usr/lib/hakux\n", library=self.archive(1766000001),
+                                                  prepare=self.archive(1766000001)))
+        self.assertNotEqual(self.listed()["hakux"]["file"], first["file"])
+
+    def test_a_made_for_that_is_not_right(self) -> None:
+        for said in ("1766000000 /opt/hakux\n", "1766000000\n", "soon /usr/lib/hakux\n", "1766000000 /usr/lib/hakux",
+                     "-5 /usr/lib/hakux\n", ""):
+            self.not_packed("lib/classes/made-for says %r" % said, self.release(made_for=said))
+
+    def test_archives_made_with_another_time(self) -> None:
+        self.not_packed("prepare.jsa was not made with a usr/lib/hakux/lib/app/a.jar of 901 bytes and the time 1766000000",
+                        self.release(prepare=self.archive(1766000060)))
+
+    def test_a_file_of_another_size(self) -> None:
+        self.not_packed("library.jsa was not made with a usr/lib/hakux/lib/app/b.jar of 593 bytes",
+                        self.release(library=self.archive(b=594)))
+        self.not_packed("library.jsa was not made with a usr/lib/hakux/runtime/lib/modules of 9 bytes",
+                        dict(self.release(), **{self.APP + "/runtime/lib/modules": b"repacked!"}))
+
+    def test_a_jar_more_or_less(self) -> None:
+        self.not_packed("library.jsa was not made with a usr/lib/hakux/lib/app/aa.jar",
+                        dict(self.release(), **{self.APP + "/lib/app/aa.jar": b"new"}))
+        less = self.release()
+        del less[self.APP + "/lib/app/b.jar"]
+        self.not_packed("library.jsa wants b.jar, which is not there", less)
+
+    def test_a_folder_without_an_archive(self) -> None:
+        files = {k: v for k, v in self.release().items() if not k.endswith(".jsa")}
+        self.not_packed("usr/lib/hakux/lib/classes has no archive", files)
+
+    def test_times_that_were_lost_in_the_packing(self) -> None:
+        """As with a mkfs.erofs that takes another time over -T."""
+        real = fake.mkfs_erofs
+        with mock.patch.object(fake, "mkfs_erofs",
+                               lambda args, env: real(args, dict(env, SOURCE_DATE_EPOCH="1767225600"))):
+            self.not_packed("usr/lib/hakux/lib/app/a.jar has the time 1767225600, the class archives want 1766000000",
+                            self.release())
+
+    @unittest.skipUnless(java_21(), "no Java 21 (JDK) and erofs-utils on PATH")
+    def test_java_takes_what_is_packed(self) -> None:
+        """A real archive through the real tools: Java starts from it (-Xshare:on ends when it is refused) with its own
+        time, and does not with the other programs'. That the check finds the real one's facts is in it too."""
+        def run(*cmd: str) -> str:
+            p = REAL_RUN(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=120)
+            return "%d\n%s" % (p.returncode, p.stdout)
+
+        tree = self.tmp / "tree"
+        app = tree / self.APP
+        for d in ("lib/app", "lib/classes"):
+            (app / d).mkdir(parents=True)
+        for name, body in (("A", "public static void main(String[] a) { System.out.println(new B()); }"), ("B", "")):
+            (self.tmp / (name + ".java")).write_text("public class %s { %s }\n" % (name, body))
+        for cmd in (["javac", "-d", str(self.tmp), str(self.tmp / "A.java"), str(self.tmp / "B.java")],
+                    ["jar", "cf", str(app / "lib/app/a.jar"), "-C", str(self.tmp), "A.class"],
+                    ["jar", "cf", str(app / "lib/app/b.jar"), "-C", str(self.tmp), "B.class"],
+                    ["jlink", "--add-modules", "java.base", "--strip-debug", "--generate-cds-archive", "--output",
+                     str(app / "runtime")]):
+            self.assertEqual(run(*cmd)[:2], "0\n", cmd)
+
+        def java(where: Path, *options: str) -> str:
+            jars = ":".join(str(where / self.APP / "lib/app" / n) for n in ("a.jar", "b.jar"))
+            return run(str(where / self.APP / "runtime/bin/java"), *(list(options) + ["-cp", jars, "A"]))
+
+        for jar in (app / "lib/app").iterdir():
+            os.utime(str(jar), (self.WHEN, self.WHEN))
+        made = java(tree, "-XX:ArchiveClassesAtExit=%s" % (app / "lib/classes/library.jsa"))
+        self.assertTrue((app / "lib/classes/library.jsa").is_file(), made)
+        (app / "lib/classes/made-for").write_text("%d /usr/lib/hakux\n" % self.WHEN)
+        for classes, taken in ((self.HAKUX["classes"], True), ("", False)):
+            with mock.patch.object(pp.subprocess, "run", REAL_RUN), contextlib.redirect_stdout(io.StringIO()), \
+                    mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "1794940300"} if taken else {}):
+                self.cache.mkdir(exist_ok=True)
+                image = pp.pack("hakux", str(tree), str(self.cache), classes).path
+                back = self.tmp / "back"
+                back.mkdir()
+                REAL_RUN(["fsck.erofs", "--extract=%s" % back, "--overwrite", "--preserve-perms", image], check=True,
+                         stdout=subprocess.DEVNULL)
+            shutil.rmtree(str(tree))        # Java looks where the jars were when the archive was made
+            back.rename(tree)
+            said = java(tree, "-Xshare:on", "-Xlog:class+load",
+                        "-XX:SharedArchiveFile=%s" % (app / "lib/classes/library.jsa"))
+            self.assertEqual("B source: shared objects file (top)" in said, taken, said[-2000:])
+            self.assertEqual(said[:2] == "0\n", taken, said[-2000:])
 
 
 class HashTreeTest(Rig):
@@ -613,6 +775,9 @@ class ShippedTableTest(Rig):
         for e in table["programs"]:
             self.assertIn(e["group"], ids)
         self.assertEqual(table["folders"], ["usr/share/retroarch/shaders"])
+        # The place hakuX's launcher looks in, below the folder hakux.mk gives it (CU-HAKUX-LINUX-9).
+        self.assertEqual({e["id"]: e["classes"] for e in table["programs"] if "classes" in e},
+                         {"hakux": "usr/lib/hakux/lib/classes"})
 
     def test_a_development_systems_own_files(self) -> None:
         """Those of rootfs-overlay-dev, by the shipped table's drop_dev: Python leaves with PortMaster."""

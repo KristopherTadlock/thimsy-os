@@ -13,7 +13,8 @@ can be followed end to end without Buildroot:
     ("" is the root folder; every folder has a mode, so an empty one is seen
     too); mkfs.erofs writes one from a directory and fsck.erofs --extract
     unpacks one, folders' modes over the ones there as the real one does (it
-    refuses to overwrite without --overwrite, as the real one does);
+    refuses to overwrite without --overwrite, as the real one does); mkfs.erofs
+    -T's time, or SOURCE_DATE_EPOCH as 1.8.10 has it, is kept as "time" and every file unpacked gets it;
   * mkfs.ext4 -d writes the same JSON with the size, and checks that argument;
   * genimage checks every file its --config names is in --inputpath and
     writes the image the cfg names: JSON of the inputs' sizes and digests,
@@ -85,8 +86,8 @@ def tree(src: str) -> Tree:
 
 
 def write_fake_erofs(path: str, files: Dict[str, str], links: Optional[Dict[str, str]] = None,
-                     modes: Optional[Dict[str, str]] = None) -> None:
-    content = {"files": files, "links": links or {}, "modes": modes or {}}
+                     modes: Optional[Dict[str, str]] = None, time: Optional[int] = None) -> None:
+    content = {"files": files, "links": links or {}, "modes": modes or {}, "time": time}
     with open(path, "wb") as f:
         f.write(b"\0" * 1024 + EROFS_MAGIC + json.dumps(content, sort_keys=True).encode())
         f.write(b"\0" * (-f.tell() % 4096))   # whole blocks, as mkfs.erofs writes them
@@ -100,13 +101,14 @@ def read_fake_erofs(path: str) -> Tree:
     return json.loads(data[1028:].split(b"\0", 1)[0].decode())
 
 
-def mkfs_erofs(args: List[str]) -> int:
+def mkfs_erofs(args: List[str], env: Optional[Dict[str, str]] = None) -> int:
     pos = [a for a in args if not a.startswith("-")]
     if len(pos) != 2:
         print("mkfs.erofs: want OUT SRC, got %r" % pos, file=sys.stderr)
         return 2
     out, src = native(pos[0]), native(pos[1])
-    write_fake_erofs(out, **tree(src))
+    times = [a[2:] for a in args if a.startswith("-T")] + [(os.environ if env is None else env).get("SOURCE_DATE_EPOCH")]
+    write_fake_erofs(out, time=next((int(t) for t in reversed(times) if t), None), **tree(src))
     pad = os.environ.get("FAKE_EROFS_BYTES")
     if pad and os.path.basename(out) == "rootfs.erofs":   # not the start system's
         with open(out, "r+b") as f:
@@ -146,6 +148,8 @@ def fsck_erofs(args: List[str]) -> int:
         else:
             with open(p, "wb") as f:
                 f.write(files[rel].encode("utf-8", "surrogateescape"))
+            if content.get("time") is not None:
+                os.utime(p, (content["time"], content["time"]))
     if os.name != "nt":  # Windows has no modes but a read-only flag, which would stop the next step
         for rel, mode in content["modes"].items():
             os.chmod(os.path.join(dest, rel), int(mode, 8))

@@ -19,7 +19,8 @@ split (board/common/post-image.d/10-erofs.sh, on the unpacked root before any de
    may need a library that is neither in the system nor in its own file nor in those mounted with it (elf_deps.py).
 4. The files, OUT/opt/<folder>/<id>-<hex>.img: an EROFS image and right behind it its dm-verity hash tree. The same
    tree gives the same bytes: nothing of the build's date, commit or release goes in. --cache keeps them by a digest of
-   the tree and the pack options, and what this run did not use goes. A new one is read back and compared.
+   the tree and the pack options, and what this run did not use goes. A new one is read back and compared. A program
+   with Java class archives ("classes" in the table) gets their time and is held against them (check_classes).
 5. The list, programs.json and programs.sha256, in OUT and in STAGE's usr/share/thimsy.
 
 bundle makes the raw area behind an image's partitions, from which a new card's first start copies the programs and the
@@ -39,6 +40,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
@@ -58,9 +60,10 @@ BLOCK = 4096
 FORMAT = 1
 MKFS = ["mkfs.erofs"]
 FSCK = ["fsck.erofs"]
-# One fixed time for every file: SOURCE_DATE_EPOCH changes with each commit, and an unchanged program must not.
+# One fixed time for every file, or an unchanged program would change with each commit. In a Buildroot build it is not
+# this one: mkfs.erofs 1.8.10 takes SOURCE_DATE_EPOCH, there the date of Buildroot's version, over its own -T (TODO.md).
 PACK_TIME = 1767225600
-PACK_OPTIONS = ("-zlz4hc,12", "-C65536", "-T%d" % PACK_TIME, "--all-root")
+PACK_OPTIONS = ("-zlz4hc,12", "-C65536", "-T%d", "--all-root")
 ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,47}\Z")
 FOLDER = re.compile(r"[a-z0-9_-]+(/[a-z0-9_-]+)?\Z")
 KINDS = ("program", "core", "data")
@@ -93,6 +96,7 @@ class Program:
         self.name: str = name or entry["name"]
         self.folder: str = entry["folder"]
         self.package: str = entry.get("package", "")
+        self.classes: str = entry.get("classes", "")
         self.libraries: List[str] = list(entry.get("libraries", []))
         self.with_: List[str] = list(entry.get("with", []))
         self.files: Set[str] = set()         # its own, by the table; empty folders are among them
@@ -452,8 +456,59 @@ def check_file(path: str, data_blocks: int) -> Packed:
     return Packed(path, size, file_digest(path), data_blocks, root)
 
 
-def pack(program_id: str, tree: str, cache: str) -> Packed:
-    options = list(PACK_OPTIONS) + ["-U%s" % uuid.uuid5(uuid.NAMESPACE_URL, "thimsy:program:" + program_id)]
+def classes_time(tree: str, folder: str) -> Optional[int]:
+    """The time the class archives (CDS) in FOLDER, <app>/lib/classes, were made for; None when the release has none.
+    Its made-for is "<seconds since 1970> </app>" (hakuX's dist/ready_classes.sh)."""
+    where = native(tree, folder)
+    if not os.path.isdir(where):
+        return None
+    app = "/" + folder.rsplit("/", 2)[0]
+    try:
+        with open(os.path.join(where, "made-for"), encoding="utf-8", newline="") as f:
+            said = f.read(4096)
+    except OSError:
+        said = ""
+    m = re.match(r"([1-9]\d{0,10}) (/.*)\n\Z", said, re.A)
+    if not m or m.group(2) != app:
+        raise Refused("%s/made-for says %r, not a time and %s" % (folder, said, app))
+    return int(m.group(1))
+
+
+def check_classes(tree: str, folder: str, when: int) -> None:
+    """Refused when Java would not take a class archive in FOLDER with the files of TREE. Java 21 compares each jar's
+    path, time and size and the size of lib/modules (SharedClassPathEntry in its filemap.hpp, where the time and the size
+    lie side by side, a time of 0 for modules)."""
+    app = folder.rsplit("/", 2)[0]
+    jars = {n: "%s/lib/app/%s" % (app, n) for n in os.listdir(native(tree, app + "/lib/app")) if n.endswith(".jar")}
+    archives = sorted(n for n in os.listdir(native(tree, folder)) if n.endswith(".jsa"))
+    bad = [] if archives else ["%s has no archive" % folder]
+    facts = [(app + "/runtime/lib/modules", 0)]
+    for rel in sorted(jars.values()):
+        time = int(os.stat(native(tree, rel)).st_mtime)
+        if time != when:
+            bad.append("%s has the time %d, the class archives want %d" % (rel, time, when))
+        facts.append((rel, when))
+    for n in archives:
+        with open(native(tree, folder + "/" + n), "rb") as f:
+            data = f.read()
+        for rel, time in facts:
+            size = os.path.getsize(native(tree, rel))
+            if struct.pack("<qq", time, size) not in data:
+                bad.append("%s was not made with a %s of %d bytes and the time %d" % (n, rel, size, time))
+        named = re.findall(re.escape(("/%s/lib/app/" % app).encode()) + rb"([^/:\0]+\.jar)", data)
+        gone = {b.decode("utf-8", "replace") for b in named} - set(jars)
+        bad += ["%s wants %s, which is not there" % (n, j) for j in sorted(gone)]
+    if bad:
+        raise Refused("\n".join(bad))
+
+
+def pack(program_id: str, tree: str, cache: str, classes: str = "") -> Packed:
+    when = classes_time(tree, classes) if classes else None
+    if classes:
+        print("program_pack: %s: %s" % (program_id, "no class archives in its release, Java makes them on the device"
+                                        if when is None else "class archives for the time %d" % when))
+    options = [o % (PACK_TIME if when is None else when) if "%d" in o else o for o in PACK_OPTIONS]
+    options.append("-U%s" % uuid.uuid5(uuid.NAMESPACE_URL, "thimsy:program:" + program_id))
     key = tree_digest(tree, options)
     image, facts = os.path.join(cache, key + ".img"), os.path.join(cache, key + ".json")
     try:
@@ -469,7 +524,8 @@ def pack(program_id: str, tree: str, cache: str) -> Packed:
     for old in (new, image, facts):
         if os.path.lexists(old):
             os.remove(old)
-    subprocess.run(MKFS + options + [new, tree], check=True, stdout=subprocess.DEVNULL)
+    run = {} if when is None else {"env": {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}}
+    subprocess.run(MKFS + options + [new, tree], check=True, stdout=subprocess.DEVNULL, **run)
     blocks = -(-os.path.getsize(new) // BLOCK)
     with open(new, "r+b") as f:
         f.truncate(blocks * BLOCK)
@@ -483,6 +539,8 @@ def pack(program_id: str, tree: str, cache: str) -> Packed:
                    stdout=subprocess.DEVNULL)
     if tree_digest(back, options) != key:
         raise Refused("%s: read back, the packed file differs from what went in" % program_id)
+    if when is not None:
+        check_classes(back, classes, when)
     shutil.rmtree(back)
     done = check_file(new, blocks)
     if done.root != root:
@@ -621,7 +679,7 @@ def split(root: str, table_path: str, definitions: str, also: List[str], build: 
     order = sorted(programs, key=lambda p: -tree_size(os.path.join(trees, p.id)))
     with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
         packed = dict(zip((p.id for p in order),
-                          pool.map(lambda p: pack(p.id, os.path.join(trees, p.id), cache), order)))
+                          pool.map(lambda p: pack(p.id, os.path.join(trees, p.id), cache, p.classes), order)))
     entries = []
     used = set()
     for p in programs:
