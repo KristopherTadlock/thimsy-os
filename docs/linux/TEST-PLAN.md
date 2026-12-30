@@ -4,6 +4,8 @@ The device checks, build checks and Android build-window checks for the Linux br
 
 Terms: **Phase 0** is the first hands-on look at a unit (the ARC-D first); a **build check** waits for the first build of the image or the host programs (OA-36, G10); an **Android build window** or **Cube check** waits for the AOSP job or a Cube. `[x]` marks a check already done.
 
+thimsy-session is in Rust now: `tests/run.sh rust` runs its unit tests, which a build check below names as the C++ ones they were (`perf_test` is `modules/tests/perf.rs`), and `make -C linux/src/thimsy-session check` its end-to-end tests alone.
+
 The checks owed by the PR 160 work, on Android and Linux, are in [device-checks.md](../device-checks.md).
 
 ## Controllers
@@ -730,7 +732,7 @@ A system of the image's list cannot be deleted in Game Systems, so the checks ne
 
 Host tests are in `tests/run.sh cxx` and `linux` (capabilities, gamepause, launcher, emulators, run_state,
 protocol, stage_core, launch, router_lease, libthimsy config). Device checks, from
-`docs/linux/design/parity-19-keep-running.md` (build with `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN=y`):
+`docs/linux/design/parity-19-keep-running.md` (build with `BR2_PACKAGE_THIMSY_RUST_KEEPRUN=y`):
 
 - [ ] **1. ARC-D, PortMaster's GUI with Keep Running on: Quick Menu > Home.** The home shows; the
   launch's `game/cgroup.events` reads `frozen 1`; `sys.thimsy.launch.parked` lists it.

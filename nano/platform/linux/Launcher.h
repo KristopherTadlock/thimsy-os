@@ -254,7 +254,7 @@ struct GameFacts {
     bool docked = false;         // sys.thimsy.display.docked is "1" and .output names a connector
     // Dual Screen with the monitor as the main screen (sys.gammaos.display.main_now is "monitor" and
     // .output names a connector): never docked, but the game takes Nano's place on that monitor
-    // (the session leases it the main screen, core/DualScreen.h), so it is launched as a docked one is.
+    // (the session leases it the main screen, core/dual_screen.rs), so it is launched as a docked one is.
     bool dualMonitor = false;
     int sticks = -1;             // the handheld's analog sticks (ro.thimsy.device.sticks); -1 not known
     std::string output;          // that connector ("HDMI-A-1") while docked or dualMonitor, else ""

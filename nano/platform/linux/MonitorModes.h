@@ -101,7 +101,7 @@ std::string edidPath(const std::string& connector);
 std::string statusPath(const std::string& connector);
 constexpr const char kMonitorModeProp[] = "sys.gammaos.display.monitor_mode";
 constexpr const char kUhdProp[] = "ro.gammaos.display.uhd";
-// Dual Screen, as the session arranges it (thimsy-session core/DualScreen.h): the setting names it
+// Dual Screen, as the session arranges it (thimsy-session core/dual_screen.rs): the setting names it
 // (nano-144's GammaosScreenArrangement.MODE_PROP, "dual") and display leases work (Cap::DualScreen).
 constexpr const char kDisplayModeProp[] = "persist.gammaos.display.mode";
 constexpr const char kDualCapProp[] = "sys.thimsy.display.dual";
@@ -116,7 +116,7 @@ std::map<std::string, android::monpolicy::Mode> parseSession(const std::string& 
 // for a trial of the built-in screen (NanoScreenChoice.h mainTrialSeconds), "ok" otherwise, and
 // "Error: <why>" when refused (mainRefusalMessage: "game", "trial", "busy"). True for an "ok" answer.
 constexpr const char kMainVerb[] = "dual-main:";
-constexpr int kMainTrialSeconds = 15;   // the session's (core/DualScreen.h kMainTrialSeconds)
+constexpr int kMainTrialSeconds = 15;   // the session's (core/dual_screen.rs MAIN_TRIAL_MS)
 constexpr int kMainWaitMs = 3000;
 bool mainCommand(const std::string& args, const nanolinux::actions::SessionAsk& ask, std::string* out);
 

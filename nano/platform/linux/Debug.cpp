@@ -40,7 +40,7 @@ constexpr size_t kMaxPassword = 100;
 // thimsy-ssh-passwd hashes, syncs and puts the hash into a running SSH (D50ssh password, which
 // may wait for a D50ssh start's host key): generous, on a worker thread.
 constexpr int kSetTimeoutMs = 30000;
-// The session's answer to the published default password (its modules/Debug.h kPublicAnswer).
+// The session's answer to the published default password (its modules/debug.rs, PUBLIC_ANSWER).
 constexpr const char kPublicAnswer[] = "public password";
 
 // Nano's own folder; THIMSY_NANO_RUN_DIR names another for the tests.

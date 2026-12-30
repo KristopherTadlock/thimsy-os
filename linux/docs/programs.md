@@ -244,7 +244,7 @@ cleaned by hand. **No option in `configs/fragments` changes**; a change there wo
 
 ## 4. The session (SESSION)
 
-### 4.1 `core/Programs.{h,cpp}` (pure) and `io/ProgramMounts.{h,cpp}`
+### 4.1 `core/programs.rs` (pure) and `io/program_mounts.rs`
 
 The first reads the list and says which programs a command needs, the second makes and removes the mounts.
 Both are also linked into the small tool in 4.4.
@@ -256,8 +256,7 @@ command with none of them runs as today, with the plain system.
 **The mounts**, made by the session before the fork, about four calls each:
 
 1. Open the file under the boot card's games drive, following no link; regular, `size` as in the list.
-2. A loop device, read-only, **direct I/O**, `LO_FLAGS_AUTOCLEAR` (`io/Loop.h`; read-only files get direct I/O
-   through a new argument).
+2. A loop device, read-only, **direct I/O**, `LO_FLAGS_AUTOCLEAR` (`io/loop_device.rs`, `attach_loop_to_read`).
 3. A device `thimsy-prog-<n>`, read-only, with the table of 1.2; `<n>` is never reused in a session. When the
    kernel does not know `verity`, or has no device mapper yet (its module otherwise comes with `D15swap`, after
    the menu), `modprobe dm_verity`, once, and again.
@@ -269,7 +268,7 @@ command with none of them runs as today, with the plain system.
 From then on the kernel cleans up by itself, also when the session dies: the last mount and descriptor take
 the device, and that takes the loop device. After a failure the descriptors are closed and nothing is left.
 
-**In the child**, after `applyLaunchViews` and before it stops being root: a tmpfs on `/opt` (`size=64k,
+**In the child**, after `apply_launch_views` and before it stops being root: a tmpfs on `/opt` (`size=64k,
 mode=0755`, `nosuid,nodev,noexec`), each mount moved to `/opt/<id>`, `/opt` made read-only, then
 
 ```
@@ -295,7 +294,7 @@ with the session's unmount only when no other mount is on it: with a cover the u
 copy stays, so "Safely Remove" would say yes while the card is still in use. **Right after each mount** it
 puts them there too: a drive that comes while a game runs reaches the game without covers, for that moment.
 
-### 4.3 The Programs module, `modules/Programs.{h,cpp}`
+### 4.3 The Programs module, `modules/programs.rs`
 
 Starts its work at the menu, never before. It writes `/run/thimsy/programs.json` (root's, 0644, replaced
 whole) and then raises `sys.thimsy.programs.rev`:
@@ -324,7 +323,7 @@ commit, and after a launch that failed. A timer runs only while `D60firstboot` i
 end without a new drive, long after the session stopped waiting for the services. In the other states
 `programs` is `{}`.
 
-**Requests** (`core/Requests.h`'s verb table):
+**Requests** (`core/requests.rs`):
 
 | Verb | Does |
 |---|---|
@@ -332,13 +331,13 @@ end without a new drive, long after the session stopped waiting for the services
 | `programs:remove:<group>` | Deletes every listed file of the group, and other versions'. `error:busy` while a launch has it mounted, or while an update or `programs:get` runs |
 | `programs:get:<group>` or `programs:get:*` | Runs `thimsy-update programs` (6.5) with the file named in `/run/thimsy/update/programs-source`. `error:busy` while it or an update runs |
 
-**Safely Remove.** `releaseDrive`: while a launch has a program of this drive mounted, refused with
+**Safely Remove.** `release_drive`: while a launch has a program of this drive mounted, refused with
 "A program on this card is running. Close it and try again." (the loop device holds the drive). Otherwise the
 shaders (4.5) are unmounted first.
 
 ### 4.4 A launch's errors, and the tool
 
-Before Nano is asked to go, `prepareLaunch` holds the needed programs against the last look and answers
+Before Nano is asked to go, `prepare_launch` holds the needed programs against the last look and answers
 `error:program:<why>:<id>`, so Nano is still up to say it. `<why>` is `missing`, `other`, `damaged`,
 `nodrive` or `preparing`. What fails later (a mount, or a bad block found when the launch has ended: the
 device's status line says `C`) becomes the notice `launch_failed` with the argument
@@ -536,7 +535,7 @@ PC is in TODO.md.
 | Part | Files |
 |---|---|
 | BUILD | `linux/tools/{program_pack.py,programs.json,card_image.py,gpt_check.py}`, `post-image.d/**`, `card.conf`, kernel fragments, `linux/build.sh`, `linux-folder/README.txt`, their tests in `linux/tests` |
-| SESSION | `linux/src/thimsy-session/**`, the init scripts, `linux/tests/test_rcs.py` and `test_launch_views.py`, `linux/docs/{session,init}.md` |
+| SESSION | `rust/crates/thimsy-session`, `linux/src/thimsy-session/**`, the init scripts, `linux/tests/test_rcs.py` and `test_launch_views.py`, `linux/docs/{session,init}.md` |
 | UPDATE | `linux/src/thimsy-update/**` (`mkupdate.py` too), `linux/tools/release_update.py`, `50-update-file.sh`'s arguments, `installer/engine/**`, `linux/docs/update.md`, `linux/tests/qemu/test_qemu_update.py` |
 | NANO | `nano/**`, `tools/nano-tree`, `mods/emulators` (only if a definition needs it), the installer's texts |
 

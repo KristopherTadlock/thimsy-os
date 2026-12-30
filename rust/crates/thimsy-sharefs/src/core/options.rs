@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! thimsy-sharefs's command line (linux/src/thimsy-sharefs/README.md, "Command line"). thimsy-session's Shares module
-//! writes it from a share slot's keys (core/ShareMounts.cpp fuseClient); the password never is in it: it comes through
+//! writes it from a share slot's keys (core/share_mounts.rs fuse_client); the password never is in it: it comes through
 //! --password-fd, read to its end.
 
 use thimsy_base::number;

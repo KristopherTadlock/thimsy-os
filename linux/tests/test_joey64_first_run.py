@@ -261,7 +261,7 @@ class FirstRun(FirstRunRoot):
 
     def test_the_launchs_own_mounts_are_not_the_games_drive(self):
         # A launch has a mount of its own over each shared folder of the data partition, which is a
-        # partition of the boot card too (thimsy-session's core/LaunchViews.cpp, ROOT-ORDERS-2).
+        # partition of the boot card too (thimsy-session's core/launch_views.rs, ROOT-ORDERS-2).
         self.boot_card()
         with open(self.root / "proc/mounts", "a", encoding="utf-8", newline="\n") as f:
             for d in ("ports", ".local", ".cache", ".config/retroarch", "emulated/0"):

@@ -18,7 +18,7 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | `crates/thimsy-sharefs` | WebDAV and FTP network shares as a file system, over libcurl and libfuse3 (`linux/src/thimsy-sharefs/README.md`) |
 | `crates/thimsy-btagent` | the Bluetooth pairing agent and the media player of a remote's buttons, over libdbus (`linux/src/thimsy-btagent/README.md`) |
 | `crates/thimsy-charge` | the charge screen of a device that is off (`linux/src/thimsy-charge/README.md`) |
-| `crates/thimsy-session` | the session manager on its way from C++: not in the image yet (`linux/docs/session.md`) |
+| `crates/thimsy-session` | the session manager: Nano, the games, the drives, the system keys, sleep (`linux/src/thimsy-session/README.md`); and `thimsy-program`, one command with a program from the games drive in place (`linux/docs/programs.md`) |
 | `crates/thimsy-stage` | the supervisor of a running game (`linux/src/thimsy-stage/README.md`) |
 | `crates/thimsy-swap` | compressed memory and the swap file on the games drive (`linux/docs/session.md`); a library too, for what thimsy-session shares with it |
 | `toolchain.sh` | downloads the one compiler version, by hash, and prints where it is |

@@ -90,8 +90,8 @@ LiveFacts liveFacts(const std::string& pkg) {
     return f;
 }
 
-// The session writes the package before the pids and clears the pids first (Launch.cpp's setGameKeys and
-// clearKeys), so with a live pid the package is this launch's.
+// The session writes the package before the pids and clears the pids first (launch.rs's set_game_keys and
+// clear_keys), so with a live pid the package is this launch's.
 std::string runningPackage() {
     if (!gameRuns()) return "";
     const std::string pkg = android::base::GetProperty(::thimsy::padd::kGamePackageKey, "");

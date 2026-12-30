@@ -132,7 +132,7 @@ Android's JSON writer (`NanoJson`) prints numbers with `%.6g` and turns infinity
 
 | Who | The card is `/storage/<id>` with `<id>` = | Notes |
 |---|---|---|
-| Linux Thimsy | the FAT or exFAT serial, `XXXX-XXXX`, upper case | thimsy-session mounts it there (`Blkid.cpp`, `VolumePolicy.cpp`) |
+| Linux Thimsy | the FAT or exFAT serial, `XXXX-XXXX`, upper case | thimsy-session mounts it there (`blkid.rs`, `volume_policy.rs`) |
 | Stock LineageOS 21 | the same serial | paths match Linux's |
 | Thimsy Android (GammaOS Next's vold) | a mount-order index, `00000000-0000-0000-0000-NNNNNNNNNNNN` | not a property of the card: a USB drive mounted first, or another volume on the card (OA-2's FAT README entry), can shift it (`linux_handheld_plan.md` §7.3) |
 

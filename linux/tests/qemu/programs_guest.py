@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: MIT
 """Programs from the games drive on a real kernel (docs/programs.md; DECISIONS.md CU-PROGRAMS).
 
-The unit tests have a fake for the kernel. This one runs the session's own code (io/ProgramMounts,
-io/DriveCovers, the program tool) as the first process of a small machine: packed programs on an exFAT drive,
+The unit tests have a fake for the kernel. This one runs the session's own code (io/program_mounts.rs,
+io/drive_covers.rs, the program tool) as the first process of a small machine: packed programs on an exFAT drive,
 through loop, dm-verity, EROFS and overlay; a session that dies; Safely Remove beside a running launch; files
 with a wrong block. The machine is user-mode Linux, an ordinary process without any rights, and takes a few
 seconds.
@@ -10,9 +10,16 @@ seconds.
     python3 programs_guest.py --kernel linux --guest programs-guest --tool thimsy-program --work DIR
 
 --kernel is "make ARCH=um linux" with loop, dm-verity, EROFS (LZ4), overlayfs, exFAT, tmpfs, devtmpfs, hostfs
-and the ubd disk built in. --guest and --tool are src/thimsy-session's programs-guest and thimsy-program, linked
-statically (make LIBS="-pthread -static" ...) for this computer. mkfs.erofs and mkfs.exfat have to be on PATH.
-Nothing outside --work is changed. Exit 0 when every check passed.
+and the ubd disk built in. --guest and --tool are examples/programs-guest and thimsy-program of
+rust/crates/thimsy-session, linked statically for this computer:
+
+    cd rust && export CARGO_TARGET_DIR=... RUSTFLAGS="-C target-feature=+crt-static"
+    export PATH="$(bash toolchain.sh):$PATH"
+    cargo build --profile session --target x86_64-unknown-linux-gnu -p thimsy-session --bin thimsy-program \\
+        --example programs-guest
+
+They are then in $CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/session, the first in examples/. mkfs.erofs and
+mkfs.exfat have to be on PATH. Nothing outside --work is changed. Exit 0 when every check passed.
 """
 from __future__ import annotations
 

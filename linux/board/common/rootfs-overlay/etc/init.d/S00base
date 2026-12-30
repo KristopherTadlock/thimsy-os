@@ -150,7 +150,7 @@ nano_logs() {
 	[ -L "$R/run/thimsy/log/nano" ] && return 1
 	"$CHOWN" "$NANO_ID:$NANO_ID" "$R/run/thimsy/log/nano" || return 1
 	chmod 0700 "$R/run/thimsy/log/nano" || return 1
-	# The four files in it are thimsy-session's to make and give (giveFileIn,
+	# The four files in it are thimsy-session's to make and give (give_file_in,
 	# on a descriptor: no link, no second name), never this script's by name.
 	# Inside nano's own folder a rerun could find any name planted there,
 	# including a hard link to a root file nano can read and write (a
@@ -395,7 +395,7 @@ mount_info() {
 # would erase the settings made since. thimsy-session's mount points
 # (/storage/<drive id>, empty while no drive is mounted) are immutable, which
 # rm cannot remove, so each name's flag is cleared first. An order that is not
-# this version's (kOrder in FactoryReset.h; an earlier one can have been left
+# this version's (ORDER in factory_reset.rs; an earlier one can have been left
 # armed by an erase that failed, long before) erases nothing: it is dropped, and
 # the user asks again if they still want it. Nothing is erased either while a
 # drive is mounted under /storage (none is, this early) or while the mounts

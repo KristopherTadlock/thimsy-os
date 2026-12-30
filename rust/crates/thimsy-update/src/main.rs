@@ -25,8 +25,7 @@
 //! "verifying", "ready", "committing", "failed:<reason>"), sys.thimsy.update.progress (0 to 100, written when the
 //! percentage changes) and, after commit or settle, sys.thimsy.update.result ("installed:", "rolled-back:" or
 //! "not-installed:<version>"). "programs" writes sys.thimsy.programs.state alone ("copying:<percent>", "done",
-//! "failed:<reason>"). The session's Update module starts it (thimsy-session's src/modules/Update.cpp); a person can run it
-//! too.
+//! "failed:<reason>"). The session's Update module starts it (thimsy-session's modules/update.rs); a person can run it too.
 //!
 //! Exit status: 0 done (or nothing to do), 1 the step failed (the reason is in the state key and on stderr), 2 a usage
 //! error, 3 (commit, settle) done, but the update's files are still on the games drive, which is not mounted yet: settle

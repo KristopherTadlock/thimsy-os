@@ -3,8 +3,7 @@
 # SPDX-License-Identifier: MIT
 #
 # nano (uid and gid 1000): the user Nano and its scraper run as
-# (OA-27's switch, nonroot_nano_plan.md 4.2, phase L3, W40-D14c; thimsy-session's
-# kNanoRunsAsNano and the launcher's kRunAsNano), still inside thimsy-session's
+# (OA-27's switch, nonroot_nano_plan.md 4.2, phase L3, W40-D14c), still inside thimsy-session's
 # mount namespace that fences them off the eMMC. Its
 # supplementary groups are the ones its device nodes are in (thimsy-session's
 # node policy, /etc/mdev.d/*.conf): video (DRM and V4L2), render, input and
@@ -21,7 +20,7 @@
 # an update, a power-off, SSH and its password) travel there, so only Nano can
 # give one. Files are not theirs on disk: thimsy-session gives each launch a
 # view of /storage and of the drives in which nano's files are the launch's
-# own (core/LaunchViews.h).
+# own (core/launch_views.rs).
 #
 # syncthing (1004): the Syncthing daemon (ROOT-ORDERS-9). Its settings page
 # answers every program on the device, so what it can be made to do must stop

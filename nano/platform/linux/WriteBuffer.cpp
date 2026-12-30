@@ -16,7 +16,7 @@
 
 // Linux's WriteBuffer (platform/seams/WriteBuffer.h; docs/linux/DECISIONS.md CU-W40-D8-6): Nano runs
 // as user nano (OA-27) and cannot write /proc/sys, so it asks the session, whose WriteBuffer module
-// (linux/src/thimsy-session/src/modules/WriteBuffer.cpp, root) writes both files by
+// (rust/crates/thimsy-session/src/modules/write_buffer.rs, root) writes both files by
 // NanoWriteBufferCap.h's rules and answers in kCapAppliedKey.
 
 #include "platform/seams/WriteBuffer.h"

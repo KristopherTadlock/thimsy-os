@@ -161,6 +161,8 @@ EOF
         numbers "$src/core/input_codes.rs" EV_=EV_ KEY_=KEY_ SW_=SW_ BTN_=BTN_
         numbers "$src/modules/jack.rs" SW_=SW_
         numbers "$src/io/watch.rs" IN_=IN_
+        numbers "$src/session/shutdown.rs" SIG=SIG
+        numbers "$src/session/children.rs" SIG=SIG
         # The lines ("NAME", TYPE, number), of its table of names.
         sed -nE 's/^    \("(\w+)", EV_\w+, (\w+)\),$/_Static_assert(\1 == \2, "\1");/p' "$src/core/input_codes.rs"
         numbers "$here/crates/thimsy-base/src/socket.rs" AF_=AF_ SOCK_=SOCK_ SOL_=SOL_ SO_=SO_ SCM_=SCM_ MSG_=MSG_ \
@@ -187,7 +189,7 @@ _Static_assert(sizeof(struct addrinfo) == 48, "AddrInfo");
 _Static_assert(offsetof(struct sockaddr_in, sin_addr) == 4 && offsetof(struct sockaddr_in6, sin6_addr) == 8,
                "an address's place in its sockaddr");
 EOF
-      } | check "$crate" 250 ""
+      } | check "$crate" 242 ""
       ;;
     thimsy-swap)
       {

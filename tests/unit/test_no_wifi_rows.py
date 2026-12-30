@@ -4,7 +4,7 @@ Bluetooth switch and Wireless Debugging do: every place in the menus asks the on
 
 The rules themselves run in nano/test/unit (menu_rows_caps_test.cpp, NanoSetupRules_test.cpp),
 nano/platform/linux/tests (capabilities_test.cpp, settings_test.cpp) and thimsy-session's
-wlan_test.cpp. The menu builders need the Android tree, so what each asks is read from the source.
+modules/tests/wlan.rs. The menu builders need the Android tree, so what each asks is read from the source.
 """
 import os
 import re

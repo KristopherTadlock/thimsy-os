@@ -21,7 +21,7 @@
 // kSecretStore below (mode 0600: root only; Nano runs as nano and reaches it through the store's
 // own access, nanocompat), and libthimsy's isSecretKey keeps the value out of every log ("pass").
 // thimsy-session's Shares module reads the same key and decodes the hex itself
-// (linux/src/thimsy-session/src/core/ShareMounts.h, decodePassword): the two follow this one
+// (rust/crates/thimsy-session/src/core/share_mounts.rs, decode_password): the two follow this one
 // documented rule, they share no code (I5).
 //
 // SECRETS (the catch-up's fscrypt store) moves isSecretKey keys to an encrypted file; it changes
@@ -81,7 +81,7 @@ std::string errorKey(int slot) {
 }
 
 // thimsy-session's Shares module mounts a tmpfs here and each share in it
-// (linux/src/thimsy-session/src/core/ShareMounts.h, kSharesRoot).
+// (rust/crates/thimsy-session/src/core/share_mounts.rs, SHARES_ROOT).
 std::string mountRoot() {
     return "/mnt/shares";
 }

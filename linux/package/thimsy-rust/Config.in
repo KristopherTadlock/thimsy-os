@@ -4,7 +4,12 @@ config BR2_PACKAGE_THIMSY_RUST
 	select BR2_PACKAGE_HOST_RUSTC
 	help
 	  Thimsy's own code in Rust. The programs in the target:
-	  thimsy-prop, thimsy-readfile and thimsy-readahead,
+	  thimsy-session, which starts and supervises Nano and has
+	  drives, hotplug, the power and volume keys, sleep, the quit
+	  hotkey and the deferred start of services (IMPLEMENTATION.md
+	  F.1; its features are modules, linux/docs/session.md),
+	  thimsy-program, one command with a program from the games
+	  drive in place (linux/docs/programs.md), thimsy-prop, thimsy-readfile and thimsy-readahead,
 	  thimsy-stage, the supervisor of a running game,
 	  thimsy-charge, the charge screen of a device that is off,
 	  thimsy-swap, compressed memory and the swap file on the
@@ -17,10 +22,24 @@ config BR2_PACKAGE_THIMSY_RUST
 	  Rust: libthimsy_ffi.a, the code of libthimsy (MIT), and
 	  libnano_ffi.a, Nano's own with it (Apache-2.0).
 
+	  SSH has no option here: D50ssh (board/common/rootfs-overlay)
+	  decides by ro.thimsy.build.type. Dev images start dropbear
+	  by default; release images only when the user turns SSH on
+	  (decisions I37, OA-3). Root's password is thimsy or the
+	  user's, local network only by default.
+
 	  Built from a git archive of the repository's rust/ at HEAD,
 	  which linux/build.sh writes (rust/README.md).
 
 if BR2_PACKAGE_THIMSY_RUST
+
+config BR2_PACKAGE_THIMSY_RUST_KEEPRUN
+	bool "Keep Running in Background marker (device checks 1-2 must pass first)"
+	default n
+	help
+	  Installs /usr/share/thimsy/features/keep-running, which has
+	  the session park an app behind the home. Off by default:
+	  turn on only in the change recording device checks 1-2 passing.
 
 config BR2_PACKAGE_THIMSY_RUST_SHAREFS
 	bool "thimsy-sharefs"

@@ -11,7 +11,7 @@ CU-CHARGE-SCREEN). MIT, Thimsy's own code (I5). Written in C++, in Rust since 20
    since the power came on) and `pmic_on_source` (bit 6: a charger plug-in). `boot.cmd` adds
    `thimsy.boot_reason=charger` to the kernel command line when both say so.
 3. `S00base` records it as the run key `sys.thimsy.boot.reason=charger`.
-4. thimsy-session's `Charge` module (`src/modules/Charge.h`) holds Nano before it ever starts and runs
+4. thimsy-session's `Charge` module (`modules/charge.rs`) holds Nano before it ever starts and runs
    `thimsy-charge` instead. The deferred services (`rcD`) wait too: they follow Nano's first frame.
 5. `thimsy-charge` shows the battery and the level, and ends:
    - Power held 2 s: exit 0. The session starts Nano, without a restart, and the boot goes on.
@@ -27,7 +27,7 @@ CU-CHARGE-SCREEN). MIT, Thimsy's own code (I5). Written in C++, in Rust since 20
 | Screen | On at the start, at a Power press, when the charger is plugged in or pulled, and when the battery is first read after a `?`. Off 8 s after the last of those (or after Power is let go): the CRTC is disabled and every backlight's `bl_power` set to 4. |
 | Reads | `/sys/class/power_supply` at each `power_supply` uevent, every 30 s, and when the unplug's 10 s are up. |
 | Power key | Every input device named `--power-key` (`device.json` `power.key.match.name`), else every one with `KEY_POWER`, opened and grabbed (`EVIOCGRAB`), so the session never sees a press: a short press would put the device to sleep, and its 7 s hold would power it off. A press made while the system came up, before the key was opened, counts: its 2 s run from the screen's start. A hold that began before the device went off does not: the RK817's driver reports only presses made after the kernel started. |
-| Between | `poll()` on the keys and the uevent socket with a timeout to the next deadline. Nothing runs per frame; with the panel off it wakes every 30 s. With `--suspend` the device suspends instead, woken by the RTC alarm for the next read (off until Phase 0, `modules/Charge.h` `kChargeSuspend`). |
+| Between | `poll()` on the keys and the uevent socket with a timeout to the next deadline. Nothing runs per frame; with the panel off it wakes every 30 s. With `--suspend` the device suspends instead, woken by the RTC alarm for the next read (off until Phase 0, `modules/charge.rs` `SUSPEND`). |
 
 Times are Android's off-mode charger's where it has one (the 2 s hold, the 10 s unplug); the 8 s on
 screen is a guess at its animation (DECISIONS.md CU-CHARGE-SCREEN-5).

@@ -648,7 +648,7 @@ A derived key is written only when the block yields it; a block that is absent w
 | `DualScreen` | runtime key `sys.thimsy.display.dual` | DUAL-1: the session's `DualScreen` module, when display leases work here, `device.json` lists an output and Nano draws on two screens (DUAL-1b2 and the overlay's DUAL-1b3, CU-DUAL-6, -13) |
 | `QuickResume` | marker `quick-resume` | QUICK-RESUME: RetroArch's auto save and load; the stage reports the close, the session disarms (plan item 7) |
 | `BluetoothAudio` | marker `bluetooth-audio` | AUDIO-BT: bluez-alsa, inside the Bluetooth pack (the marker moves into it with `bt_pack.py`'s `EXTRA`; CU-AUDIO-BT-10) |
-| `KeepRunning` | marker `keep-running` (thimsy-session, `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN`, off until KEEPRUN's device checks 1 and 2 pass) and MemTotal above 1300000 kB (`NanoLowMem.h`) | KEEPRUN: an app kept running behind the home (parity plan item 19) |
+| `KeepRunning` | marker `keep-running` (thimsy-session, `BR2_PACKAGE_THIMSY_RUST_KEEPRUN`, off until KEEPRUN's device checks 1 and 2 pass) and MemTotal above 1300000 kB (`NanoLowMem.h`) | KEEPRUN: an app kept running behind the home (parity plan item 19) |
 | `AppButtonMappings` | never | LineageParts is an Android app (Nano's Button and Axis Remap instead) |
 | `BatterySaver` | never | Android's own battery saver; Linux's power is Performance Mode's profiles (W40-C9, the owner's settings split; CU-W40-C9-1) |
 | `SecondScreenApps` | never | DUAL-2b: an app on Dual Screen's second screen and its moves (Move to Other Screen, Open on Monitor / Built-in Screen) wait for the session's lease re-target, after OQ-LEASES' device check (CU-DUAL-15) |
@@ -868,7 +868,8 @@ Windows:  py -3.12 -I -m unittest discover -s tests -t .                       (
           py -3.12 -I -m unittest discover -s linux/tests -t linux
 WSL:      nice -n 19 make -C nano/test/host -j1 check-compat check-unit-0
           nice -n 19 make -C libthimsy -j1 check
-          nice -n 19 make -C linux/src/thimsy-session -j1 check      (and thimsy-padd)
+          nice -n 19 make -C linux/src/thimsy-padd -j1 check
+          nice -n 19 make -C linux/src/thimsy-session -j1 check      (its E2E; its unit tests are tests/run.sh rust's)
 tests/run.sh scenarios                   (builds nano-headless and plays the host scenarios; never skips)
 ```
 
@@ -881,7 +882,8 @@ tests/run.sh scenarios                   (builds nano-headless and plays the hos
 | Nano's existing host tests | C++, `check-unit-0` and `check-unit` | the 24 production files, one program per test, with the stand-in or GoogleTest |
 | `libthimsy/tests` | C++ | store: get, set, Android's value limit, `ro.*` refusal, persist round trip and its 0600 mode, crash safety (a writer killed between temp and rename leaves the old file), two processes writing different keys, serials and `waitChange`, observers (called after the store, never vetoing), secret redaction; atomic file; uevent parser against captured messages; JSON |
 | `nano/test/host/compat` | C++ | `property_get` and typed forms against Android's documented behaviour (bool spellings `1/y/yes/on/true`, int parse and range, defaults); `Thread` run and exit semantics, `onFirstRef` timing, `sp`/`wp`; log macros (`LOG_NDEBUG`, `_IF`, `SLOG*`); `bionic.h`; the image decoder shim on small PNG, JPEG, GIF and WebP fixtures (once the libraries exist) |
-| `linux/src/thimsy-session/tests`, `thimsy-padd/tests` | C++ | section F |
+| `linux/src/thimsy-padd/tests` | C++ | section F |
+| `rust/crates/thimsy-session/src/{core,io,modules}/tests`, `linux/src/thimsy-session/tests/e2e` | Rust, Python | section F |
 | `tools/nano-tree/tests/`: `test_nano_tree.py`, `test_nano_files.py`, `test_nano_sources.py`, `test_nano_stubs.py`, `test_nano_ratchets.py`, `test_android_surface.py`, `test_surface_rules.py`, `test_control_keys.py` | Python | sections A.6, C.1, B.4, B.5, B.2, H |
 | `linux/tests/*` | Python | every tool in section E |
 
@@ -1229,31 +1231,32 @@ A check that fails does not stop those after it. The serial log, Nano's and the 
 Responsibilities (plan 5.2): start and supervise Nano; drives and volumes; hotplug; power, volume and lid keys; sleep and wake; the quit hotkey; the deferred start of services; requests from Nano.
 
 ```
-linux/src/thimsy-session/
-  CMakeLists.txt  Makefile (host check)
-  src/main.cpp                  wiring; one epoll loop
-  src/core/KeyMachine.*         power short press (sleep), long press (power-off when Nano is not running,
+linux/src/thimsy-session/       Makefile (host check), tests/e2e/ (below)
+rust/crates/thimsy-session/
+  src/main.rs                   the program; src/session.rs and src/session/: the wiring; one epoll loop
+  src/core/key_machine.rs       power short press (sleep), long press (power-off when Nano is not running,
                                 FlipBase's pwrkeyd idea), volume, lid; clock injected
-  src/core/SleepPlan.*          the ordered steps: SIGSTOP the game's group, stop wpa_supplicant, write
+  src/core/sleep_plan.rs        the ordered steps: SIGSTOP the game's group, stop wpa_supplicant, write
                                 mem_sleep and state, and the reverse; per-family hooks from device.json
-  src/core/VolumePolicy.*       which partitions are drives (plan 7: per partition; eMMC (device/type MMC)
+  src/core/volume_policy.rs     which partitions are drives (plan 7: per partition; eMMC (device/type MMC)
                                 and the boot disk's partitions out, except the boot disk's games
                                 partition; the boot disk resolved as S00base does), volume id from the
                                 filesystem serial, mount point /storage/<VOLID>, fsck first
-  src/core/Supervisor.*         Nano's start, restart and back-off; the game's process group from
+  src/core/supervisor.rs        Nano's start, restart and back-off; the game's process group from
                                 sys.thimsy.game.pid; deferred services after first frame
-  src/core/Requests.*           sys.thimsy.session.request: sleep, poweroff, reboot, quit-game, eject:<id>,
+  src/core/requests.rs          sys.thimsy.session.request: sleep, poweroff, reboot, quit-game, eject:<id>,
                                 scrape (starts thimsy-nano-scrape, as gammaos-nano.rc's scrape_run trigger)
-  src/core/NanoJail.*           Nano's mount namespace: /dev/null over the eMMC's block nodes (B.5)
-  src/core/Accounts.*           Nano's uid and gid (1000), the passwd and group readers (W40-D14a); Nano's
-                                groups, limits and credentials (nanoCreds, W40-D14c)
-  src/core/RadioVerbs.*         wifi: and bt: requests: their forms, the scripts' argv and the answers (W40-D14b)
-  src/core/NodePolicy.*         /etc/mdev.d rules applied to /dev at start and per added device:
+  src/core/nano_jail.rs         Nano's mount namespace: /dev/null over the eMMC's block nodes (B.5)
+  src/core/accounts.rs          Nano's uid and gid (1000), the passwd and group readers (W40-D14a); Nano's
+                                groups, limits and credentials (nano_creds, W40-D14c)
+  src/core/radio_verbs.rs       wifi: and bt: requests: their forms, the scripts' argv and the answers (W40-D14b)
+  src/core/node_policy.rs       /etc/mdev.d rules applied to /dev at start and per added device:
                                 the GPU, input, sound and uinput groups (OA-27, W40-D14a)
-  src/io/                       Netlink, Evdev (KEY_POWER from rk805-pwrkey, volume, SW_LID), Sysfs,
-                                Blkid (reads superblocks itself: exFAT, FAT, ext4 serials and labels),
-                                Mounter (mount(2), fsck through exec), Proc
-  tests/                        core tests with fakes; tests/e2e/ (below)
+  src/io/                       netlink, evdev (KEY_POWER from rk805-pwrkey, volume, SW_LID), sysfs,
+                                blkid (reads superblocks itself: exFAT, FAT, ext4 serials and labels),
+                                mounter (mount(2), fsck through exec), proc; what C is asked in sys/
+  src/modules/                  one feature each, over core/module.rs (linux/src/thimsy-session/README.md)
+  src/{core,io,modules}/tests/  their tests with fakes
 ```
 
 **Interfaces with Nano:** only the config store and one file. Nano reads `/run/thimsy/volumes.json` (written atomically; `sys.thimsy.volumes.serial` bumps on change) and writes `sys.thimsy.session.request`; the compat control table (B.2) turns Nano's existing power writes (`service.bootanim.nano_action=reboot|shutdown`; Nano never writes `sys.powerctl`) into requests. Session writes `sys.thimsy.hud.volume` when a volume key changes the level, for Nano's slider, and reads `persist.gammaos.display.audio` (External Display > Audio Output) each time it starts Nano, to choose Nano's `ALSA_CARD` (`linux/docs/session.md`, "Sound card"; W38-audio).

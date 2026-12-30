@@ -91,7 +91,7 @@ TEST(ShareSecrets, LinuxKeepsThePasswordAsHex) {
     EXPECT_EQ(ss::errorKey(4), "sys.gammaos.share.4.error");
     EXPECT_EQ(ss::errorKey(0), "");
     EXPECT_EQ(ss::errorKey(5), "");
-    EXPECT_EQ(ss::mountRoot(), "/mnt/shares");   // the session's tmpfs (ShareMounts.h kSharesRoot)
+    EXPECT_EQ(ss::mountRoot(), "/mnt/shares");   // the session's tmpfs (share_mounts.rs SHARES_ROOT)
     EXPECT_EQ(shareMountPoint("My Music"), "/mnt/shares/My Music");
 }
 

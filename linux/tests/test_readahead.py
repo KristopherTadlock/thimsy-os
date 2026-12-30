@@ -190,8 +190,8 @@ class ReadAheadListTest(unittest.TestCase):
         # Everything on /storage comes after it is mounted; the folders are the session's and Nano's.
         for x in lines[:lines.index("wait /run/thimsy/boot/s00-done")]:
             self.assertNotIn("/storage", x)
-        views = (LINUX / "src/thimsy-session/src/core/LaunchViews.h").read_text(encoding="utf-8")
-        cache = re.search(r'kNanoCacheFolder = "([^"]+)"', views).group(1)
+        views = (LINUX.parent / "rust/crates/thimsy-session/src/core/launch_views.rs").read_text(encoding="utf-8")
+        cache = re.search(r'NANO_CACHE_FOLDER: &str = "([^"]+)"', views).group(1)
         self.assertIn("dir 8388608 %s/mesa_shader_cache" % cache, lines)
         render = (LINUX.parent / "nano/NanoMenuRender.cpp").read_text(encoding="utf-8")
         for name in ("nano_systems.json", "nano_xmb_cache"):

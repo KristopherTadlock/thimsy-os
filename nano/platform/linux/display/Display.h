@@ -268,13 +268,13 @@ constexpr const char kDockedKey[] = "sys.thimsy.display.docked";             // 
 constexpr const char kConnectedKey[] = "sys.thimsy.display.connected";
 // The session's DualScreen module (nano-144's key): the main screen while the screens are arranged as
 // Dual Screen, kMainMonitor or kMainPanel; "" otherwise. Never docked then: with the monitor as the
-// main screen kOutputKey names its connector while kDockedKey stays "0" (session core/DisplayRoute.h).
+// main screen kOutputKey names its connector while kDockedKey stays "0" (session core/display_route.rs).
 constexpr const char kMainNowKey[] = "sys.gammaos.display.main_now";
 constexpr const char kMainMonitor[] = "monitor";
 constexpr const char kMainPanel[] = "panel";
 // The kept Main Screen choice (the session's DualScreen module): kMainPanel only once a trial was
 // kept, so kMainNowKey reading kMainPanel while this does not is a trial still open -- and a
-// launch then is not kept, so the session leases the game the monitor (modules/DualScreen.cpp).
+// launch then is not kept, so the session leases the game the monitor (modules/dual_screen.rs).
 constexpr const char kMainKeptKey[] = "persist.gammaos.display.main";
 // Dual Screen's second screen's connector while the screens are arranged, "" otherwise: during a
 // trial it names the monitor the game will be leased.

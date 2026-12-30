@@ -14,23 +14,24 @@ THIMSY_RUST_SITE = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)
 THIMSY_RUST_SITE_METHOD = file
 THIMSY_RUST_SOURCE = rust-$(THIMSY_RUST_VERSION).tar.gz
 # Rust's standard library is in the archive too.
-THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi, thimsy-sharefs, and what thimsy-start draws with), Apache-2.0 or MIT (nano-rules, in thimsy-swap; the Rust standard library)
+THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi, thimsy-sharefs, and what thimsy-start draws with), Apache-2.0 or MIT (nano-rules, in thimsy-session and thimsy-swap; the Rust standard library)
 THIMSY_RUST_LICENSE_FILES = LICENSE crates/thimsy-base/LICENSE
 THIMSY_RUST_DEPENDENCIES = host-rustc host-pkgconf
 THIMSY_RUST_INSTALL_STAGING = YES
 THIMSY_RUST_INSTALL_IMAGES = YES
 # Cargo's packages, and the programs among what they make, each for /usr/bin.
 THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-init thimsy-net \
-	thimsy-stage thimsy-swap thimsy-tools thimsy-update
+	thimsy-session thimsy-stage thimsy-swap thimsy-tools thimsy-update
 THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage \
 	thimsy-charge
 # The programs that the session or an init script starts, in /usr/libexec/thimsy,
 # and those of them with a link in /usr/bin, for a person at a shell.
 THIMSY_RUST_HELPERS = first-boot ssh-gate thimsy-net thimsy-update
 THIMSY_RUST_HELPER_LINKS = thimsy-update
-# Those whose name in /usr/libexec/thimsy leaves out the "thimsy-", as D15swap, rcK
-# and the session know thimsy-swap.
-THIMSY_RUST_SHORT_HELPERS = thimsy-swap
+# Those whose name in /usr/libexec/thimsy leaves out the "thimsy-": inittab
+# respawns the session as /usr/libexec/thimsy/session (G3b), D15swap, rcK and the
+# session know thimsy-swap as swap, and D61ports thimsy-program as program.
+THIMSY_RUST_SHORT_HELPERS = thimsy-session thimsy-program thimsy-swap
 # What thimsy-net is by name, each a link to it in /usr/share/thimsy/net.
 THIMSY_RUST_NET_LINKS = wpa-action wired-action udhcpc.script
 # Root's own, in /usr/sbin.
@@ -43,8 +44,15 @@ THIMSY_RUST_ROOT_PROGRAMS = thimsy-ssh-passwd
 THIMSY_RUST_STATIC = thimsy-start
 # The features whose program is here, as Nano's Linux capabilities ask for them
 # (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>):
-# ota-update shows the System Update row.
-THIMSY_RUST_FEATURES = stage ota-update
+# ota-update shows the System Update row. USB Debugging and Wireless Debugging are
+# SSH (parity-14), the session's Debug module; their rows still wait for the port
+# (sys.thimsy.usb.supported) and for Wi-Fi (sys.thimsy.net.wifi).
+THIMSY_RUST_FEATURES = stage ota-update usb-debugging
+# Keep Running in Background (parity item 19): Cap::KeepRunning's marker, only with
+# the option, which stays off until device checks 1 and 2 pass on the ARC-D.
+ifeq ($(BR2_PACKAGE_THIMSY_RUST_KEEPRUN),y)
+THIMSY_RUST_FEATURES += keep-running
+endif
 # The packages that declare a C library's or the kernel's calls themselves
 # (THIMSY_RUST_CHECK_ABI).
 THIMSY_RUST_C_USERS = thimsy-session thimsy-swap
@@ -113,7 +121,12 @@ THIMSY_RUST_PRE_BUILD_HOOKS += THIMSY_RUST_CHECK_ABI
 # (tests/unit/test_rust.py). PKG_CARGO_ENV sets the target and the optimisation
 # from the .config; it also turns overflow checks off, which rust/Cargo.toml
 # wants on, so they are set again after it. --release always, for its panic
-# setting: a panic must not unwind into C++.
+# setting: a panic must not unwind into C++. Only the session is built with a
+# profile of its own (rust/Cargo.toml), which is release's, these settings too,
+# with panics that unwind: a module's must not end it. Its package makes
+# thimsy-program too.
+THIMSY_RUST_SESSION = thimsy-session
+THIMSY_RUST_SESSION_PROGRAMS = thimsy-session thimsy-program
 THIMSY_RUST_CARGO = cd $(@D) && \
 	$(TARGET_MAKE_ENV) \
 		$(TARGET_CONFIGURE_OPTS) \
@@ -125,12 +138,16 @@ THIMSY_RUST_CARGO = cd $(@D) && \
 		cargo
 
 define THIMSY_RUST_BUILD_CMDS
-	$(THIMSY_RUST_CARGO) build --offline --locked --release $(addprefix --package ,$(THIMSY_RUST_PACKAGES))
+	$(THIMSY_RUST_CARGO) build --offline --locked --release \
+		$(addprefix --package ,$(filter-out $(THIMSY_RUST_SESSION),$(THIMSY_RUST_PACKAGES)))
+	$(if $(filter $(THIMSY_RUST_SESSION),$(THIMSY_RUST_PACKAGES)), \
+		$(THIMSY_RUST_CARGO) build --offline --locked --profile session --package $(THIMSY_RUST_SESSION))
 	$(THIMSY_RUST_CARGO) rustc --offline --locked --release --package $(THIMSY_RUST_STATIC) -- \
 		-C target-feature=+crt-static -C relocation-model=static
 endef
 
-THIMSY_RUST_OUT = $(@D)/target/$(RUSTC_TARGET_NAME)/release
+# Where the program $(p) of the loops below, or a library, is.
+THIMSY_RUST_OUT = $(@D)/target/$(RUSTC_TARGET_NAME)/$(if $(filter $(THIMSY_RUST_SESSION_PROGRAMS),$(p)),session,release)
 
 define THIMSY_RUST_INSTALL_STAGING_CMDS
 	$(INSTALL) -D -m 0644 $(THIMSY_RUST_OUT)/libthimsy_ffi.a \

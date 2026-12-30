@@ -3,7 +3,7 @@
 
 //! thimsy-sharefs: one WebDAV or FTP share as a FUSE file system (linux/src/thimsy-sharefs/README.md). thimsy-session's
 //! Shares module starts it as nano for a switched-on slot, with the opened /dev/fuse, the password, a status pipe and a
-//! "go" pipe (linux/src/thimsy-session/src/io/ShareIo.h):
+//! "go" pipe (rust/crates/thimsy-session/src/io/share.rs):
 //!   1. read the password to its end;
 //!   2. reach the share's folder and sign in; on failure exit 20 + the error (core/types.rs);
 //!   3. write "probed" on the status pipe and wait for "go" (the session mounts in between);

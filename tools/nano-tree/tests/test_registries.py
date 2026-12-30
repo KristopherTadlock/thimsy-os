@@ -253,13 +253,14 @@ def installed_markers() -> set:
 
 
 def named_runtime_keys() -> set:
-    """The sys.thimsy.* keys named by the session's and Nano's Linux sources, the rule table aside."""
+    """The sys.thimsy.* keys named by the image's programs, the session's modules above all, and by Nano's Linux
+    sources, the rule table aside."""
     out = set()
-    for top in (os.path.join(ROOT, "linux", "src"), LINUX):
+    for top in (os.path.join(ROOT, "linux", "src"), os.path.join(ROOT, "rust", "crates"), LINUX):
         for folder, dirs, files in os.walk(top):
             dirs[:] = [d for d in dirs if d != "tests"]
             for name in files:
-                if name.endswith((".h", ".cpp")) and name != "Capabilities.cpp":
+                if name.endswith((".h", ".cpp", ".rs")) and name not in ("Capabilities.cpp", "tests.rs", "testing.rs"):
                     out.update(re.findall(r'^[^/\n]*"(sys\.thimsy\.[\w.]+)"', _read(os.path.join(folder, name)), re.M))
     return out
 

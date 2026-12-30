@@ -18,9 +18,9 @@ sys.path.insert(0, str(LINUX / "tools" / "thimsy-import"))
 
 from thimsy_import import kconfig  # noqa: E402
 
-SOURCE = LINUX / "src/thimsy-session/src/core/UsbWifi.cpp"
+SOURCE = LINUX.parent / "rust/crates/thimsy-session/src/core/usb_wifi.rs"
 
-# The option that builds each driver a USB Wi-Fi stick may load (core/UsbWifi.cpp), and the firmware it asks
+# The option that builds each driver a USB Wi-Fi stick may load (core/usb_wifi.rs), and the firmware it asks
 # for by name in the kernel's source: a prefix of the paths in the image's own list. "" needs none.
 WIFI = {
     "ar5523": ("AR5523", "ar5523.bin"),
@@ -132,11 +132,11 @@ class KernelDrivers(unittest.TestCase):
                     self.assertIn(self.value(option), ("y", "m"))
 
     def test_ntfs_is_one_driver_loaded_when_needed(self) -> None:
-        # A module: thimsy-session loads it for the first such drive (Session::loadNtfs).
+        # A module: thimsy-session loads it for the first such drive (load_ntfs).
         self.assertEqual((self.value("NTFS_FS"), self.value("NTFS3_FS")), ("m", "n"))
 
     def test_every_usb_wifi_driver_is_built_and_has_its_firmware(self) -> None:
-        m = re.search(r"kDrivers = \{(.*?)\};", SOURCE.read_text(encoding="utf-8"), re.S)
+        m = re.search(r"const DRIVERS: [^=]*= \[(.*?)\];", SOURCE.read_text(encoding="utf-8"), re.S)
         listed = re.findall(r'"([^"]+)"', re.sub(r"//[^\n]*", "", m.group(1)))
         self.assertEqual(set(listed), set(WIFI))
         for driver, (option, firmware) in WIFI.items():

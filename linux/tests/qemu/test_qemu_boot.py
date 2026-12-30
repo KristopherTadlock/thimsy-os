@@ -215,7 +215,7 @@ def probe_results(lines: List[str]) -> Dict[str, str]:
 # The probe has ended. The console echoes what is typed at it (ash's line editing does, whatever stty
 # says), so this is never typed as it is printed: probe_commands spells it with quotes in it.
 PROBE_OVER = "probe-over"
-# What thimsy-session writes to its log once it holds a launch for Nano (modules/Launch.cpp).
+# What thimsy-session writes to its log once it holds a launch for Nano (modules/launch.rs).
 HOLD_LINE = "asked for; waiting for Nano to exit"
 
 
@@ -825,9 +825,9 @@ class ConsoleTest(unittest.TestCase):
             return (REPO / path).read_text(encoding="utf-8")
         rcs = text("linux/board/common/rootfs-overlay/etc/init.d/rcS")
         self.assertRegex(rcs, r'thimsy_kmsg "rcS done')
-        session = text("linux/src/thimsy-session/src/Session.cpp")
+        session = text("rust/crates/thimsy-session/src/session/nano.rs")
         for marker in (NANO_STARTED, NANO_EXITED):
-            self.assertIn('kmsg("%s (' % marker[len("thimsy-session: "):], session)
+            self.assertRegex(session, r'\.kmsg\(format!\(\s*"%s \(' % marker[len("thimsy-session: "):])
         self.assertIn(NANO_LOG, text("nano/platform/linux/main_linux.cpp"))
         self.assertIn(WIZARD_STARTED, text("nano/NanoMenuSetupWizard.cpp"))
         self.assertIn("NanoMenu AHB flip #%d ", text("nano/NanoMenuDrm.cpp"))
@@ -863,10 +863,10 @@ class ProbeTest(unittest.TestCase):
     def test_the_session_waits_longer_than_the_stage(self) -> None:
         # The stage holds a game back for the software driver; the session ends a stage that asks for none.
         def ms(path: str, name: str) -> int:
-            m = re.search(r"\b%s(?: = |: )(\d+)[;,]" % name, (LINUX.parent / path).read_text(encoding="utf-8"))
+            m = re.search(r"\b%s(?:: Ms = |: )([\d_]+)[;,]" % name, (LINUX.parent / path).read_text(encoding="utf-8"))
             assert m, name
             return int(m.group(1))
-        self.assertGreaterEqual(ms("linux/src/thimsy-session/src/modules/Launch.h", "kSpawnWaitSoftwareMs"),
+        self.assertGreaterEqual(ms("rust/crates/thimsy-session/src/modules/launch.rs", "SPAWN_WAIT_SOFTWARE_MS"),
                                 ms("rust/crates/thimsy-stage/src/core/stage_core.rs", "card_free") + 10000)
 
     @unittest.skipIf(SH is None, "no POSIX shell found")
@@ -892,8 +892,8 @@ class ProbeTest(unittest.TestCase):
         asks = next(i for i, ln in enumerate(lines) if "sys.thimsy.session.request" in ln)
         self.assertIn("kill $(cat /run/thimsy/nano.pid)", lines[asks + 1])
         self.assertIn(HOLD_LINE, lines[asks + 1])
-        launch = (LINUX / "src/thimsy-session/src/modules/Launch.cpp").read_text(encoding="utf-8")
-        self.assertIn('ctx.log("launch of " + a_.spec.definition + " (" + a_.spec.kind + ") %s");' % HOLD_LINE, launch)
+        launch = (LINUX.parent / "rust/crates/thimsy-session/src/modules/launch.rs").read_text(encoding="utf-8")
+        self.assertRegex(launch, r'ctx\.log\(format!\(\s*"launch of \{id\} \(\{kind\}\) %s"' % re.escape(HOLD_LINE))
 
     @unittest.skipIf(SH is None, "no POSIX shell found")
     def test_the_typed_lines_parse(self) -> None:

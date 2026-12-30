@@ -17,7 +17,7 @@ ASOUND = ETC / "asound.conf"
 CONF_D = ETC / "alsa/conf.d"
 DEFAULT = CONF_D / "10-thimsy-default.conf"
 ROUTE = CONF_D / "20-route.conf"
-SESSION = LINUX / "src/thimsy-session/src"
+SESSION = LINUX.parent / "rust/crates/thimsy-session/src"
 NANO = LINUX.parent / "nano"
 
 
@@ -128,12 +128,13 @@ class TestAsoundConf(unittest.TestCase):
         self.assertEqual(later["pcm"]["!default"]["slave"]["pcm"], "thimsy_route")
 
     def test_the_session_gives_nano_the_card_and_nano_opens_default(self) -> None:
-        session = (LINUX / "src/thimsy-session/src/Session.cpp").read_text(encoding="utf-8")
-        # The built-in card, or the HDMI card by External Display > Audio Output (core/AudioRoute.h),
-        # set in Nano's environment before the modules' contributions (CU-REG-SESSION-9).
-        self.assertIn("const std::string card = chooseAudioCard();", session)
-        self.assertIn('env.set("ALSA_CARD", card);', session)
-        self.assertIn("s.env = nanoEnvironment();", session)
+        session = (SESSION / "session/nano.rs").read_text(encoding="utf-8")
+        # The built-in card, or the HDMI card by External Display > Audio Output (core/audio_route.rs),
+        # set in Nano's environment unless a module has set one (CU-REG-SESSION-9).
+        self.assertIn('const CARD: &str = "ALSA_CARD";', session)
+        self.assertIn("let card = self.choose_audio_card();", session)
+        self.assertRegex(session, r"if !env\.has\(CARD\) \{\s*env\.set\(CARD, &card\);")
+        self.assertIn("env: self.nano_environment(),", session)
         alsa = (NANO / "platform/linux/AudioAlsa.cpp").read_text(encoding="utf-8")
         self.assertIn('kDevice = "default"', alsa)
 
@@ -233,11 +234,11 @@ class TestRouteConf(unittest.TestCase):
         self.assertEqual(merged["ctl"]["!default"]["type"], "hw")
 
     def test_the_session_and_nano_name_the_same_key_and_variable(self) -> None:
-        route_h = (SESSION / "core/AudioRoute.h").read_text(encoding="utf-8")
-        self.assertIn('kKeyAudioCard[] = "sys.thimsy.audio.card"', route_h)
-        self.assertIn('kEnvAudioRoute[] = "THIMSY_AUDIO_ROUTE"', route_h)
-        self.assertIn("kMaxRouteCard = 7", route_h)
-        self.assertIn('kRoutePlugin64[] = "/usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so"', route_h)
+        route = (SESSION / "core/audio_route.rs").read_text(encoding="utf-8")
+        self.assertIn('pub const KEY_AUDIO_CARD: &str = "sys.thimsy.audio.card"', route)
+        self.assertIn('pub const ENV_AUDIO_ROUTE: &str = "THIMSY_AUDIO_ROUTE"', route)
+        self.assertIn("pub const MAX_ROUTE_CARD: i64 = 7;", route)
+        self.assertIn('pub const ROUTE_PLUGIN_64: &str = "/usr/lib/alsa-lib/libasound_module_pcm_thimsy_route.so"', route)
         alsa = (NANO / "platform/linux/AudioAlsa.cpp").read_text(encoding="utf-8")
         self.assertIn('kCardKey = "sys.thimsy.audio.card"', alsa)
         self.assertIn('kRouteEnv = "THIMSY_AUDIO_ROUTE"', alsa)
@@ -285,11 +286,11 @@ class TestBluetoothOutput(unittest.TestCase):
         self.assertIn('#define TB_DEFAULT_CAPTURE "thimsy_bt_capture"', core)
         self.assertIn('#define TB_DEFAULT_SINK "thimsy_bt"', core)
         self.assertIn('#define TB_DEFAULT_KEY "sys.thimsy.audio.a2dp"', core)
-        route_h = (SESSION / "core/AudioRoute.h").read_text(encoding="utf-8")
-        self.assertIn('kKeyBtAudio[] = "sys.thimsy.audio.a2dp"', route_h)
-        self.assertIn("kDefaultBtCard = 7", route_h)
-        self.assertIn('kBtCardId[] = "ThimsyBt"', route_h)
-        self.assertIn('kBtAudioPidFile[] = "/run/thimsy-btaudio.pid"', route_h)
+        route = (SESSION / "core/audio_route.rs").read_text(encoding="utf-8")
+        self.assertIn('pub const KEY_BT_AUDIO: &str = "sys.thimsy.audio.a2dp"', route)
+        self.assertIn("pub const DEFAULT_BT_CARD: i64 = 7;", route)
+        self.assertIn('pub const BT_CARD_ID: &str = "ThimsyBt"', route)
+        self.assertIn('pub const BT_AUDIO_PID_FILE: &str = "/run/thimsy-btaudio.pid"', route)
         d35 = (ETC / "init.d/deferred/D35bluetooth").read_text(encoding="utf-8")
         self.assertIn('snd-aloop "index=$BT_CARD" id=ThimsyBt pcm_substreams=1', d35)
         self.assertIn("BT_CARD=7", d35)

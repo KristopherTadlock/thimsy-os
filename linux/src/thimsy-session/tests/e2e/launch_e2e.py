@@ -14,7 +14,7 @@ cgroup.kill, removes the cgroups and starts Nano again. Without the stage it for
 A launch whose definition does not exist is refused, and Nano comes back at once. One asked for while the
 session mounts a drive goes on like any other.
 
-Run by `make e2e` after test_e2e.py (THIMSY_SESSION_BIN names the binary). Python 3.8+, standard
+Run by `make check` after test_e2e.py (THIMSY_SESSION_BIN names the binary). Python 3.8+, standard
 library only.
 """
 
@@ -513,7 +513,7 @@ class ARestartAskedForWithALaunchQueued(ANanoThatCrashesOnItsWayOut):
 
 
 class TheSessionsOwnRestartWithALaunchQueued(ANanoThatCrashesOnItsWayOut):
-    """An eMMC that appears late has Nano started again (checkNanoJail); nobody asked for the home."""
+    """An eMMC that appears late has Nano started again (check_nano_jail); nobody asked for the home."""
     nanos = "waits again"
 
     @classmethod

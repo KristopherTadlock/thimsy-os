@@ -1016,9 +1016,9 @@ class RecipeTest(unittest.TestCase):
         self.assertIn("THIMSY_SDL2_DEPENDENCIES = host-pkgconf thimsy-sdl3", mk)
 
     def test_preload_paths_match_the_session(self):
-        launch = (LINUX / "src" / "thimsy-session" / "src" / "modules" / "Launch.h").read_text(encoding="utf-8")
-        self.assertIn('kSdlLib = "/usr/lib/libSDL2-2.0.so.0"', launch)
-        self.assertIn('kSdlLib32 = "/usr/lib32/libSDL2-2.0.so.0"', launch)
+        launch = (LINUX.parent / "rust/crates/thimsy-session/src/modules/launch/start.rs").read_text(encoding="utf-8")
+        self.assertIn('const SDL_LIB: &str = "/usr/lib/libSDL2-2.0.so.0";', launch)
+        self.assertIn('const SDL_LIB_32: &str = "/usr/lib32/libSDL2-2.0.so.0";', launch)
         mk = self.read("thimsy-sdl2", "thimsy-sdl2.mk")
         self.assertIn("$(TARGET_DIR)/usr/lib32/", mk)
         self.assertIn("libSDL2-2.0.so*", mk)

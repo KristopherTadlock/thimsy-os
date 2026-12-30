@@ -26,7 +26,7 @@
  *     while nothing changes. A control device without events is counted every TB_RECHECK_MS.
  *   - Once a sink is connected it opens the sink's PCM and the loopback's capture side, and sets
  *     sys.thimsy.audio.a2dp to "1" once both are open. thimsy-session's AudioCard module then gives
- *     every stream the loopback card (core/AudioRoute.h); when the key goes, the card it had.
+ *     every stream the loopback card (core/audio_route.rs); when the key goes, the card it had.
  *   - Another sink connected meanwhile takes the sound, as on Android: the sink's PCM is opened
  *     again, on the one connected last, and the key is written again, so the session sets the volume
  *     of that one. When one of two goes, the other has the sound, and the key is written again too.

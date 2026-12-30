@@ -32,7 +32,7 @@ CPP = os.path.join(NANO, "platform", "linux", "ControlKeys.cpp")
 CPP_FRAGMENTS = os.path.join(NANO, "platform", "linux", "controlkeys.d")
 RC = os.path.join(NANO, "gammaos-nano.rc")
 SESSION_DOC = os.path.join(ROOT, "linux", "docs", "session.md")
-SESSION_CPP = os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Session.cpp")
+SESSION = os.path.join(ROOT, "rust", "crates", "thimsy-session", "src")
 
 
 def _derived():
@@ -109,19 +109,25 @@ class ControlKeys(unittest.TestCase):
 
     def test_session_keys_are_watched_by_the_session(self):
         """A "session-key" row means thimsy-session reads the key itself (G9-8): session.md's key
-        table names it as Nano's, and Session.cpp watches that literal key."""
+        table names it as Nano's, and session/watches.rs acts on that literal key."""
         with open(SESSION_DOC, "r", encoding="utf-8") as f:
             doc = f.read()
-        with open(SESSION_CPP, "r", encoding="utf-8") as f:
-            cpp = f.read()
+        with open(os.path.join(SESSION, "session", "watches.rs"), "r", encoding="utf-8") as f:
+            watches = f.read()
         keys = sorted({r["match"].split("=", 1)[0] for r in self.table["rows"] if r.get("route") == "session-key"})
         self.assertIn("sys.powerctl", keys)
         self.assertIn("sys.gammaos.nano.scrape_run", keys)
         for key in keys:
             self.assertRegex(doc, r"(?m)^\| `%s` \| Nano" % re.escape(key), "%s: not in session.md's key table" % key)
-            self.assertIn('"%s"' % key, cpp, "%s: thimsy-session's Session.cpp does not read it" % key)
+            name = re.search(r'\nconst (\w+): &str = "%s";' % re.escape(key), watches)
+            assert name, "%s: thimsy-session's watches.rs does not read it" % key
+            self.assertRegex(watches, r"\n +%s(?: if [^\n]*)? => " % name.group(1), key)
         # sys.boot_completed is ControlKeys' (first-frame), never the session's.
-        self.assertNotIn('"sys.boot_completed"', cpp)
+        for folder, dirs, files in os.walk(SESSION):
+            dirs[:] = [d for d in dirs if d != "tests"]
+            for file in files:
+                with open(os.path.join(folder, file), "r", encoding="utf-8") as f:
+                    self.assertNotIn('"sys.boot_completed"', f.read(), file)
 
     def test_routed_triggers_name_nanos_keys(self):
         # props.txt is generated from Nano's shared files. A key only Nano's Linux half names (for

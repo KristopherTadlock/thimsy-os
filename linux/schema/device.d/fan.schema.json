@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's fan). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. Filled by SESSION-SYS (thimsy-session's Fan module, linux/src/thimsy-session/src/modules/Fan.h; docs/linux/DECISIONS.md CU-SESSION-SYS). Not the importer's 'fans' array, which only records ROCKNIX's quirk; thimsy-prop writes ro.thimsy.device.fan=1 (Cap::Fan) when this block is present.",
+  "$comment": "A block of device.json (device.schema.json's fan). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. Filled by SESSION-SYS (thimsy-session's Fan module, rust/crates/thimsy-session/src/modules/fan.rs; docs/linux/DECISIONS.md CU-SESSION-SYS). Not the importer's 'fans' array, which only records ROCKNIX's quirk; thimsy-prop writes ro.thimsy.device.fan=1 (Cap::Fan) when this block is present.",
   "description": "The fan control block for Fan Speed (persist.gammaos.fan_mode: auto, cool, max, off): the hwmon PWM, its range, the temperature it follows and the session's curves.",
   "type": "object",
   "additionalProperties": false,

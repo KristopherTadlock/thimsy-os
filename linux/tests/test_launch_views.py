@@ -1,15 +1,13 @@
 """What a launched game or app may write (ROOT-ORDERS-2): thimsy-session's list of folders
-(core/LaunchViews.cpp) against the tree S00base makes, and the paths both sides name."""
+(core/launch_views.rs) against the tree S00base makes, and the paths both sides name."""
 # SPDX-License-Identifier: MIT
 import re
 import unittest
 from pathlib import Path
 
 LINUX = Path(__file__).resolve().parents[1]
-SESSION = LINUX / "src/thimsy-session/src"
 S00 = (LINUX / "board/common/rootfs-overlay/etc/init.d/S00base").read_text(encoding="utf-8")
-PLAN = (SESSION / "core/LaunchViews.cpp").read_text(encoding="utf-8")
-HEADER = (SESSION / "core/LaunchViews.h").read_text(encoding="utf-8")
+PLAN = (LINUX.parent / "rust/crates/thimsy-session/src/core/launch_views.rs").read_text(encoding="utf-8")
 
 
 def function(text: str, name: str) -> str:
@@ -18,16 +16,38 @@ def function(text: str, name: str) -> str:
     return m.group(1)
 
 
+def constant(name: str) -> str:
+    m = re.search(r'^pub const %s: &str = "([^"]+)";$' % name, PLAN, re.M)
+    assert m, name
+    return m.group(1)
+
+
+def body(name: str) -> str:
+    m = re.search(r"^pub fn %s\(.*?\{\n(.*?)^\}" % name, PLAN, re.S | re.M)
+    assert m, name
+    return m.group(1)
+
+
+def views_of(name: str) -> dict:
+    """path -> access of each LaunchView one planning function names itself."""
+    text = body(name)
+    seen = re.findall(r"LaunchView::(shared|new)\((\"[^\"]+\"|[A-Z_]+)(?:, (?:ViewAccess::)?(\w+), 0o\d+)?\)", text)
+    assert len(seen) == len(re.findall(r"LaunchView::(?:shared|new)\(", text)), "a view in %s was not read" % name
+    return {path.strip('"') if path.startswith('"') else constant(path): access if how == "new" else "ReadWrite"
+            for how, path, access in seen}
+
+
 def planned() -> dict:
-    """path -> (access, only for games) of planLaunchViews, with the config folders' loop added."""
-    out = {}
-    folders = re.search(r"folders = \{(.*?)\};", PLAN, re.S).group(1)
-    for path in re.findall(r'"([^"]+)"', folders):
-        out[path] = ("ReadWrite", False)
-    for line in PLAN.splitlines():
-        m = re.search(r'(if \(!app\) )?add\((?:"([^"]+)"|(kInternalStorage)), ViewAccess::(\w+)', line)
-        if m:
-            out[m.group(2) or "/storage/emulated/0"] = (m.group(4), bool(m.group(1)))
+    """path -> (access, only for games) of plan_launch_views, with the config folders added."""
+    text = body("plan_launch_views")
+    folders = re.search(r"EMULATOR_CONFIG_FOLDERS: [^=]*= \[(.*?)\];", PLAN, re.S)
+    assert folders and "EMULATOR_CONFIG_FOLDERS.map(LaunchView::shared)" in text
+    out = {path: ("ReadWrite", False) for path in re.findall(r'"([^"]+)"', folders.group(1))}
+    # What an app's plan leaves out again
+    ending = re.search(r'if uid == UID_APP \{[^}]*retain\(\|view\| !view\.path\.ends_with\("([^"]+)"\)\);', text)
+    assert ending
+    out.update({path: (access, path.endswith(ending.group(1))) for path, access in
+                views_of("plan_launch_views").items()})
     return out
 
 
@@ -58,19 +78,17 @@ class TestLaunchViews(unittest.TestCase):
         self.assertEqual(p["/storage/.cache/thimsy"], ("ReadOnly", False))
 
     def test_the_config_folder_is_never_a_view(self) -> None:
-        self.assertIn('kConfigFolder = "/storage/.config/thimsy"', HEADER)
+        self.assertEqual(constant("CONFIG_FOLDER"), "/storage/.config/thimsy")
         for path in planned():
             self.assertFalse(path.startswith("/storage/.config/thimsy"), path)
             self.assertNotIn(path, ("/storage", "/storage/.config", "/storage/thimsy", "/storage/emulated"))
 
     def test_syncthing_sees_neither_the_settings_nor_the_browser(self) -> None:
-        plan = re.search(r"planSyncthingViews\(\) \{(.*?)^\}", PLAN, re.S | re.M)
-        assert plan
-        views = dict(re.findall(r'\{(?:"([^"]+)"|kInternalStorage), ViewAccess::(\w+)', plan.group(1)))
+        views = views_of("plan_syncthing_views")
         self.assertEqual(views["/storage/.local/share/cog"], "Hidden")
         self.assertEqual(views["/storage/.cache"], "Hidden")
         self.assertFalse([p for p in views if p.startswith("/storage/.config")])
-        self.assertIn("p.noexec = true;", plan.group(1))
+        self.assertIn("noexec: true,", body("plan_syncthing_views"))
 
     def test_the_browsers_folders_are_the_hidden_ones(self) -> None:
         # cog-start's own folders: if they move, a game must not see the new ones either.

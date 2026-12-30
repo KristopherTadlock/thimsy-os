@@ -1671,7 +1671,7 @@ TEST_F(LauncherTest, TheFactsFromTheStore) {
 TEST_F(LauncherTest, DualScreenFactsFollowTheMainScreen) {
     property_set("ro.thimsy.device.panel.rotation", "90");
     property_set("sys.thimsy.display.docked", "0");
-    // The monitor is the main screen (session core/DisplayRoute.h: the output is its connector).
+    // The monitor is the main screen (session core/display_route.rs: the output is its connector).
     property_set("sys.gammaos.display.main_now", "monitor");
     property_set("sys.thimsy.display.output", "HDMI-A-1");
     GameFacts f = nanolinux::launcher::gameFactsNow();
@@ -2488,7 +2488,7 @@ bool writeIntent(const std::string& path, const std::string& url) {
 
 // KEEPRUN (parity item 19): the hand-off with a launch of the same package parked behind the home. The
 // request is "launch" whatever is parked: whether that copy comes back or makes way is the session's to say
-// (its launch_test.cpp), never Nano's on a copy of the list, which an eviction may have changed. Nano has a
+// (its modules/tests/launch.rs), never Nano's on a copy of the list, which an eviction may have changed. Nano has a
 // copy that would make way closed first, for the settings it writes. launch.json is written in every case.
 // One hand-off per test: Nano exits after it, so the launcher takes no second one.
 class LauncherParkedTest : public LauncherTest {

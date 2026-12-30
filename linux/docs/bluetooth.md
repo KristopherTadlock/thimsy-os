@@ -15,7 +15,7 @@ W7-BT-1 to -12, CU-BT-AGENT-1 to -11, CU-AUDIO-BT-1 to -10 and CU-BT-MEDIA-1. Fe
 | `thimsy-btagent` | `rust/crates/thimsy-btagent/` | MIT, links libdbus | BlueZ's default pairing agent: takes pairing questions to the wizard and answers with the user's choice; reconnects pads after a wake. Also the media player BlueZ's AVRCP target calls for a headphone's or car's buttons (Media buttons, below). |
 | Nano's Linux Network | `nano/platform/linux/actions/Network.cpp` | Apache-2.0 | The wizard's and the legacy screen's Bluetooth calls (`nanoplat::Network`). |
 | The `BtPairing` seam | `nano/platform/seams/BtPairing.h` | Apache-2.0 | The wizard's discoverable window, its answer to a registration request, a pairing with a PIN. |
-| `BtSleep` | `src/thimsy-session/src/modules/` | MIT | Powers the controller off before a suspend and on after the wake (`session.md`, Sleep). |
+| `BtSleep` | `rust/crates/thimsy-session/src/modules/` | MIT | Powers the controller off before a suspend and on after the wake (`session.md`, Sleep). |
 | bluez-alsa (`bluealsa`) | Buildroot's `bluez-alsa`, with `libopenaptx` and this tree's `ldacbt` | MIT (codecs LGPL-2.1+, Apache-2.0) | The A2DP source: encodes the sound for headphones and speakers (SBC, aptX, aptX HD, LDAC). |
 | `thimsy-btaudio` | `src/libthimsy-audioroute/` | MIT, links alsa-lib | Copies the Bluetooth output's loopback card to the connected sink and tells the session (Bluetooth audio, below). |
 

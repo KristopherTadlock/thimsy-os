@@ -4,7 +4,7 @@
 // The boot's deferred work, as its readers name it: rcD's two breadcrumbs, the key the session sets
 // when it has reaped rcD, the keys of the first drive scan, and how long anyone waits for either (linux/docs/init.md, "Breadcrumbs";
 // linux/docs/session.md, "/run/thimsy/volumes.json"; DECISIONS.md CU-SESSION-ROWS-1, CU-GROUP-W40-1).
-// Two programs must agree on them: thimsy-session (core/DeferredWatch.h, Session.cpp) must not hold
+// Two programs must agree on them: thimsy-session (core/deferred_watch.rs, session/watches.rs) must not hold
 // its key back longer than Nano waits for it (nano/platform/linux/BootMarks.h). Header only, no
 // library.
 //

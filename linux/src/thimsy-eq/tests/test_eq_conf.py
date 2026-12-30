@@ -23,7 +23,7 @@ sys.path.insert(0, str(LINUX / "tests"))
 from test_asound import CONF_D, merged_conf_d, parse, tokens  # noqa: E402
 
 CONF = CONF_D / "30-eq.conf"
-JACK_H = LINUX / "src/thimsy-session/src/modules/Jack.h"
+JACK_RS = LINUX.parent / "rust/crates/thimsy-session/src/modules/jack.rs"
 PLUGIN_CPP = EQ / "src/pcm_thimsyeq.cpp"
 
 
@@ -78,12 +78,14 @@ class TestEqConf(unittest.TestCase):
             self.assertIn('strcmp(id, "%s")' % field, src, field)
 
     def test_the_session_names_the_same_variable_and_plugin(self) -> None:
-        jack = JACK_H.read_text(encoding="utf-8")
-        self.assertIn('kEnvAudioEq[] = "THIMSY_AUDIO_EQ"', jack)
-        self.assertIn('kEqPlugin64[] = "/usr/lib/alsa-lib/libasound_module_pcm_thimsyeq.so"', jack)
-        self.assertIn('kKeyHeadphones[] = "sys.thimsy.audio.headphones"', jack)
-        for name, value in (("kEqEndPlugin", "plugin"), ("kEqEndPlain", "plain")):
-            self.assertIn('%s[] = "%s"' % (name, value), jack)
+        jack = JACK_RS.read_text(encoding="utf-8")
+        self.assertIn('pub const AUDIO_EQ_ENV: &str = "THIMSY_AUDIO_EQ"', jack)
+        self.assertIn('pub const EQ_PLUGIN_64: &str = "/usr/lib/alsa-lib/libasound_module_pcm_thimsyeq.so"', jack)
+        self.assertIn('pub const HEADPHONES_KEY: &str = "sys.thimsy.audio.headphones"', jack)
+        end = re.search(r'fn eq_end\([^{]*\{.*? \{\s*"(\w+)"\s*\} else \{\s*"(\w+)"\s*\}\s*\}', jack, re.S)
+        assert end
+        self.assertEqual(end.groups(), ("plugin", "plain"))
+        for value in end.groups():
             self.assertIn("thimsy_eq_" + value, self.pcm)
 
     def test_the_merged_conf_d_keeps_one_thimsy_pre(self) -> None:

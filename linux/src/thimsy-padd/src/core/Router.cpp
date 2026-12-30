@@ -699,7 +699,7 @@ std::string Router::frontPackage() {
     if (!pkg.empty()) return pkg;
     // A launch with no package goes by its definition's id, but only once a pid says it runs. The session
     // writes one key at a time (the definition, then the package, then the pids) and clears the pids first
-    // (Launch.cpp's setGameKeys and clearKeys): before the pid the package may still come, and with the pids
+    // (launch.rs's set_game_keys and clear_keys): before the pid the package may still come, and with the pids
     // gone since followGame read them the package has just been taken away. Neither is another app.
     if (hot_.launch().empty()) return "";
     if (host_->get(pp::kStagePidKey).empty() && host_->get(pp::kGamePidKey).empty()) return "";

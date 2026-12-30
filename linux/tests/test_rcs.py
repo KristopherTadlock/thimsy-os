@@ -1004,7 +1004,7 @@ class TestS00Base(WorldCase):
         nano_log = log / "nano"  # Nano's own folder, so its ring can rename (nano.log.1)
         self.assertTrue(nano_log.is_dir())
         self.assertEqual(nano_log.stat().st_mode & 0o7777, 0o700)
-        # The files in it are thimsy-session's to make and give (giveFileIn,
+        # The files in it are thimsy-session's to make and give (give_file_in,
         # on a descriptor), never S00base's by name: in nano's folder a
         # planted hard link to a root file would pass [ -f ] and a chown -h
         # would hand that file to nano (review).
@@ -1026,7 +1026,7 @@ class TestS00Base(WorldCase):
                       (LINUX.parent / "nano/platform/linux/main_linux.cpp").read_text(encoding="utf-8"))
 
     # A rerun after Nano ran: names inside nano's log folder can be planted ones, a hard link
-    # to a root file among them. S00base touches none of them (the session's giveFileIn drops
+    # to a root file among them. S00base touches none of them (the session's give_file_in drops
     # and remakes them on a descriptor): no chown by name in that folder, ever (review).
     def test_nanos_logs_leave_planted_names_to_the_session_on_a_rerun(self) -> None:
         self.w.mounted_root("179:19")
@@ -3724,7 +3724,7 @@ class TestD50Ssh(WorldCase):
                 self.assertEqual(self.shadow(), want)
 
     def test_no_build_option_left(self) -> None:
-        cfg = (LINUX / "package/thimsy-session/Config.in").read_text(encoding="utf-8")
+        cfg = (LINUX / "package/thimsy-rust/Config.in").read_text(encoding="utf-8")
         for sym in ("SSH_AT_BOOT", "SSH_PASSWORD"):
             self.assertNotIn(sym, cfg)
             for frag in (LINUX / "configs").rglob("*"):
@@ -4307,9 +4307,9 @@ class DevLogTest(WorldCase):
                       (LINUX / "gpl/generated/rk3566/linux/config").read_text(encoding="utf-8"))
 
     def test_a_crash_of_nano_is_kept_whole_and_in_no_copy(self) -> None:
-        # CU-NANO-HEAP: the file thimsy-session allows Nano (core/Accounts.h), in a folder of nano's.
-        accounts = (LINUX / "src/thimsy-session/src/core/Accounts.h").read_text(encoding="utf-8")
-        core = re.search(r'kNanoCorePattern = "([^"]+)"', accounts).group(1)
+        # CU-NANO-HEAP: the file thimsy-session allows Nano (core/accounts.rs), in a folder of nano's.
+        accounts = (LINUX.parent / "rust/crates/thimsy-session/src/core/accounts.rs").read_text(encoding="utf-8")
+        core = re.search(r'NANO_CORE_PATTERN: &str = "([^"]+)"', accounts).group(1)
         self.assertIn("%E", core)   # by program: a helper Nano starts inherits the limit
         self.w.write("proc/sys/kernel/core_pattern", "core\n")
         self.mounts("tmpfs /storage tmpfs")

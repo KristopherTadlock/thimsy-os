@@ -20,7 +20,7 @@ its code can be merged in later (TODO.md, "Catch-up WEBDAV").
 
 ## Who starts it, and how
 
-thimsy-session (`src/io/ShareIo.cpp`, `src/core/ShareMounts.cpp` `fuseClient`), for each switched-on
+thimsy-session (`io/share.rs`, `core/share_mounts.rs` `fuse_client`), for each switched-on
 WebDAV or FTP slot:
 
 1. The session (root) opens `/dev/fuse`, a pipe holding the password, a status pipe and a "go" pipe,
@@ -184,5 +184,5 @@ thimsy-sharefs` builds it for a PC, and `tests/run.sh rust` runs its tests:
   headers.
 
 The session's side is
-tested in `linux/src/thimsy-session/tests/share_mounts_test.cpp` and its E2E (`WebdavShare`,
+tested in `rust/crates/thimsy-session/src/core/tests/share_mounts.rs` and its E2E (`WebdavShare`,
 `WebdavShareRefused`, `WebdavShareStillReaching`, `WebdavWithoutTheClient`, with a script standing in for this program).

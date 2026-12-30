@@ -185,7 +185,7 @@ class BootTimesTest(unittest.TestCase):
                            ("nano/NanoMenuRender.cpp", "startup preload: worker done"),
                            ("nano/NanoMenuInput.cpp", "Watching /dev/input for hotplug"),
                            ("nano/platform/linux/display/Display.cpp", "the menu's first frame is on the screen"),
-                           ("linux/src/thimsy-session/src/modules/BootEnd.cpp", "; Nano waited for the card ")):
+                           ("rust/crates/thimsy-session/src/modules/boot_end.rs", "; Nano waited for the card ")):
             self.assertIn(said, (LINUX.parent / path).read_text(encoding="utf-8"), path)
 
     def test_a_folder_without_logs_is_refused(self) -> None:

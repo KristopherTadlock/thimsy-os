@@ -345,13 +345,13 @@ TEST_F(VolumesTest, TheEmulatorsCard) {
 
 // What Nano reads by default is what thimsy-session writes: the names are written out in both programs.
 TEST(VolumesJson, TheDefaultsAreTheSessions) {
-    const std::string src = std::string(PLAT_TEST_DATA_DIR) + "/../../../../../linux/src/thimsy-session/src";
-    const std::string session = compat_test::readFile(src + "/Session.cpp");
-    const std::string policy = compat_test::readFile(src + "/core/VolumePolicy.h");
+    const std::string src = std::string(PLAT_TEST_DATA_DIR) + "/../../../../../rust/crates/thimsy-session/src";
+    const std::string session = compat_test::readFile(src + "/session/volumes.rs");
+    const std::string policy = compat_test::readFile(src + "/core/volume_policy.rs");
     nanolinux::VolumesOptions o;
-    EXPECT_NE(session.find("kVolumesJson = \"" + o.file + "\";"), std::string::npos) << o.file;
-    EXPECT_NE(session.find("kKeyVolumesSerial = \"" + o.serialKey + "\";"), std::string::npos) << o.serialKey;
-    EXPECT_NE(policy.find("storageDir = \"" + o.storageDir + "\";"), std::string::npos) << o.storageDir;
+    EXPECT_NE(session.find("const VOLUMES_JSON: &str = \"" + o.file + "\";"), std::string::npos) << o.file;
+    EXPECT_NE(session.find("const KEY_VOLUMES_SERIAL: &str = \"" + o.serialKey + "\";"), std::string::npos) << o.serialKey;
+    EXPECT_NE(policy.find("const STORAGE_DIR: &str = \"" + o.storageDir + "\";"), std::string::npos) << o.storageDir;
 }
 
 TEST_F(VolumesTest, OnlyMountedWritableDrivesCount) {

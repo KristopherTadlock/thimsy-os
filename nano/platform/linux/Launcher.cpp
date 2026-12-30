@@ -894,7 +894,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
 
     void writePending(const Queued& q) const {
         struct timespec ts = {};
-        clock_gettime(CLOCK_BOOTTIME, &ts);   // the session's clock for it (core/LaunchAgain.h)
+        clock_gettime(CLOCK_BOOTTIME, &ts);   // the session's clock for it (core/launch_again.rs)
         njson::Value v = njson::Value::makeObject();
         v.set("version") = njson::Value::makeNumber(1);
         v.set("pid") = njson::Value::makeNumber(getpid());

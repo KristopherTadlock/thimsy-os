@@ -11,7 +11,7 @@ only log their arguments. The tests send keys and uevents, write config-store ke
 files the session writes (mem_sleep, state, brightness, volumes.json, the keys) and the commands it
 ran. No root is needed.
 
-Run by `make e2e` (THIMSY_SESSION_BIN names the binary). Python 3.8+, standard library only.
+Run by `make check` (THIMSY_SESSION_BIN names the binary). Python 3.8+, standard library only.
 """
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ LINUX_HOME = "933AC7E1-2EB4-4F13-B844-0E14E2AEF915"
 LINUX_RESERVED = "8DA63339-0007-60C0-C436-083AC8230908"
 LINUX_ROOT_ARM64 = "B921B045-1DF0-41C3-AF44-4C6F280D3FAE"
 
-# OA-27: FAT's files look owned by nano, and group library may write them (VolumePolicy fatOwnerOptions).
+# OA-27: FAT's files look owned by nano, and group library may write them (core/volume_policy.rs fat_owner_options).
 FAT_OWNER = "uid=1000,gid=1003,fmask=0002,dmask=0002"
 VFAT_OPTS = "utf8,shortname=mixed,dirsync,noatime,nodev,nosuid,noexec,flush," + FAT_OWNER
 EXFAT_OPTS = "dirsync,noatime,nodev,nosuid,noexec," + FAT_OWNER
@@ -413,8 +413,7 @@ def sleep_until(deadline: float) -> None:
 # What the session, and through it every child, gets of the caller's environment. A proxy, a sound
 # card or a THIMSY_ variable of the machine running the tests would otherwise stand in for one the
 # session failed to set.
-ENV_KEPT = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "ASAN_OPTIONS", "LSAN_OPTIONS",
-            "UBSAN_OPTIONS")
+ENV_KEPT = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LD_LIBRARY_PATH", "RUST_BACKTRACE")
 
 
 def kill_leftovers(root: str) -> None:
@@ -475,7 +474,7 @@ class SessionCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         if not BIN:
-            raise unittest.SkipTest("THIMSY_SESSION_BIN is not set (run through make e2e)")
+            raise unittest.SkipTest("THIMSY_SESSION_BIN is not set (run through make check)")
         cls.tmp = tempfile.TemporaryDirectory(prefix="thimsy-session-e2e-")
         cls.addClassCleanup(cls.clean_up)   # also when the lines below raise: no tearDownClass then
         cls.r = build_root(cls.tmp.name)
@@ -493,7 +492,7 @@ class SessionCase(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         """Stops the session as init does, and fails the class when it had died before, does not
-        stop, ends with an error or left a sanitizer report. clean_up runs after this."""
+        stop, ends with an error or panicked in a module. clean_up runs after this."""
         SessionCase.running = None
         if not cls.proc:
             return
@@ -509,12 +508,12 @@ class SessionCase(unittest.TestCase):
                 cls.proc.kill()
                 cls.proc.wait()
                 trouble = "did not stop within 30 s of SIGTERM"
-        # Sanitizer reports land on stderr.
+        # A module that panics is logged and the session goes on (core/host.rs); the report lands on stderr.
         with open(os.path.join(cls.tmp.name, "stderr.log"), errors="replace") as f:
             err = f.read()
-        if "ERROR: AddressSanitizer" in err or "runtime error" in err or "LeakSanitizer" in err:
+        if "panicked at" in err:
             sys.stderr.write(err)
-            raise AssertionError("sanitizer report from thimsy-session")
+            raise AssertionError("thimsy-session panicked")
         if trouble:
             sys.stderr.write(err)
             raise AssertionError("thimsy-session %s; its log ends:\n%s" % (
@@ -636,7 +635,7 @@ class BootDrivesKeysAndRequests(SessionCase):
         wait_for(lambda: self.ran("thimsy-padd"), what="padd")
         self.assertEqual(self.r.read("/run/thimsy/session/jail.plan").split(),
                          ["/dev/mmcblk0", "/dev/mmcblk0boot0", "/dev/mmcblk0p1"])
-        # Android's USB-C role flipper must not find a port (NanoJail.h, audit defect 4).
+        # Android's USB-C role flipper must not find a port (core/nano_jail.rs, audit defect 4).
         self.assertEqual(self.r.read("/run/thimsy/session/jail.dirs").split(), ["/sys/class/typec", "/sys/kernel/config"])
         self.assertIn("thimsy-session: nano started", self.r.read("/dev/kmsg"))
         v = self.volumes()
@@ -670,7 +669,7 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.sync()   # the second first frame handled: the deferred services still ran once
         self.assertEqual(self.deferred_starts(), 1)
         self.assertEqual(self.ran("rcD"), ["rcD start"])
-        # By the first frame, and not by the fallback 30 s after Nano's start (Supervisor.h).
+        # By the first frame, and not by the fallback 30 s after Nano's start (core/supervisor.rs).
         self.assertLess(self.logged_at("deferred services starting") - self.logged_at("nano started ("), 29.5)
         self.assertTrue(os.path.exists(self.r.p("/run/thimsy/session/deferred-started")))
         # Nano's control keys set sys.boot_completed at its first frame (G9-11); the session never.
@@ -1309,7 +1308,7 @@ def boot_seconds() -> float:
 class RespawnedPastGiveUp(SessionCase):
     """A session respawned while rcD has not written deferred-done, its deferred-start stamped
     almost 300 s ago: the watch gives up when Nano's own give-up does, 300 s after that stamp
-    (core/DeferredWatch.h), not 300 s after the respawn, and the key turns "1"."""
+    (core/deferred_watch.rs), not 300 s after the respawn, and the key turns "1"."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -2214,7 +2213,7 @@ class TwoBacklights(SessionCase):
 
 class S2idleOnATestCard(SessionCase):
     """device.json's s2idle against a family hook that asks for deep, and the lines a development
-    image keeps on the card about each sleep (io/SleepLog.h)."""
+    image keeps on the card about each sleep (io/sleep_log.rs)."""
 
     @classmethod
     def prepare(cls, r: Root) -> None:
@@ -2270,7 +2269,7 @@ class S2idleOnATestCard(SessionCase):
 
 
 class DeepSleepNote(SessionCase):
-    """The way back from a deep sleep that does not wake (io/DeepSleepGuard.h, CU-ARCD-SLEEP-12): the note
+    """The way back from a deep sleep that does not wake (io/deep_sleep_guard.rs, CU-ARCD-SLEEP-12): the note
     is on the card while the device is in deep and gone after the wake, and without it there is no deep."""
 
     NOTE = "/storage/.config/thimsy/root/deep-sleep"
@@ -2572,7 +2571,7 @@ class SleepWithoutASuspend(SessionCase):
 
 
 class Leds(SessionCase):
-    """The RGB stick LEDs (RGB-LED; modules/Leds.h, DECISIONS.md CU-RGB-LED): on a device whose
+    """The RGB stick LEDs (RGB-LED; modules/leds.rs, DECISIONS.md CU-RGB-LED): on a device whose
     device.json has a multicolor leds block, the Leds module marks effects 1-5 offered, shows Solid
     Colour from the keys Nano's RGB rows write, turns the LED controller's power node on and off,
     goes dark while the screen is off and answers its verb."""
@@ -2633,7 +2632,7 @@ class Leds(SessionCase):
 
 
 class UsbTransfer(SessionCase):
-    """USB file transfer (W40-D8c; modules/Usb.h, mtp_plan.md M4): on a device whose device.json has
+    """USB file transfer (W40-D8c; modules/usb.rs, mtp_plan.md M4): on a device whose device.json has
     a usb.gadget block and whose UDC exists, the Usb module makes the configfs gadget at start, and
     after Nano's first frame a computer on the cable gets a config, umtprd (the tool directory's, on
     fake hardware) and the UDC's bind; the UDC's state makes it connected, and unplugging ends it.
@@ -2806,7 +2805,7 @@ exec sleep 1000
 class NanoLogIsRemadeBeforeEachStart(SessionCase):
     """Nano's output goes to log/nano/nano.log, which root opens for it in Nano's own folder (nano's
     0700 on a device, the test's user's here). Nano, or a game as nano, can remove that name at any
-    time. Before each start the session makes it again as the folder owner's (giveFileIn) and opens
+    time. Before each start the session makes it again as the folder owner's (give_file_in) and opens
     it without O_CREAT, so root never makes a file of its own in Nano's folder: a root-owned
     nano.log would shut Nano's log ring out of it (PR #98 review)."""
 
@@ -2833,7 +2832,7 @@ class NanoLogIsRemadeBeforeEachStart(SessionCase):
 
 
 def usb_serial_for(unit_serial: str) -> str:
-    """core/UsbGadget.cpp serialFor: FNV-1a 64 over "thimsy-usb:" and the unit's serial."""
+    """core/usb_gadget.rs serial_for: FNV-1a 64 over "thimsy-usb:" and the unit's serial."""
     h = 1469598103934665603
     for c in ("thimsy-usb:" + unit_serial).encode():
         h = ((h ^ c) * 1099511628211) & 0xFFFFFFFFFFFFFFFF
@@ -2943,12 +2942,12 @@ class UsbAdopt(SessionCase):
 
 
 class ModuleRegistry(SessionCase):
-    """The session's module registry (core/Module.h, session.md "Modules"): the log lists every module
-    of src/modules, unclaimed verbs keep the built-in errors, and uevents of subsystems nobody
+    """The session's module registry (core/module.rs, session.md "Modules"): the log lists every module
+    of modules.rs, unclaimed verbs keep the built-in errors, and uevents of subsystems nobody
     declared are dropped. The modules' own E2E steps come with them."""
 
     def uevent_of(self, subsystem: str, extra: str = "") -> None:
-        # A record ends at a blank line (parseTextUevents), whatever extra ends with.
+        # A record ends at a blank line (io/netlink.rs parse_text_uevents), whatever extra ends with.
         if extra and not extra.endswith("\n"):
             extra += "\n"
         msg ="change@/devices/fake/x\nACTION=change\nSUBSYSTEM=%s\n%s\n" % (subsystem, extra)
@@ -2960,10 +2959,11 @@ class ModuleRegistry(SessionCase):
         wait_for(lambda: " modules:" in self.log(), what="the module list in the log")
         line = [x for x in self.log().splitlines() if " modules:" in x][0]
         names = line.split("modules:", 1)[1].split()
-        # Every module of the source runs (the Makefile finds them by the same names), so none drops
-        # out of the build, or fails to start, unseen. Leds has nothing to drive here and says so.
-        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "modules")
-        source = {f[:-4] for f in os.listdir(folder) if f.endswith(".cpp")} - {"ModuleList"}
+        # Every module of the source runs (its file is card_notice.rs, its name CardNotice), so none is
+        # left out of modules.rs's list, or fails to start, unseen. Leds has nothing to drive here and says so.
+        folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "..", "..",
+                              "rust", "crates", "thimsy-session", "src", "modules")
+        source = {f[:-3].title().replace("_", "") for f in os.listdir(folder) if f.endswith(".rs")} - {"Tests"}
         self.assertEqual(names, sorted(source - {"Leds"}))
         self.assertIn("Leds: no RGB LEDs to drive", self.log())
         claimed = [x.split("module verb ", 1)[1] for x in self.log().splitlines() if " module verb " in x]
@@ -3128,9 +3128,10 @@ class SystemModules(PersistKeys, SessionCase):
 # On a device Nano and the pad daemon run as ordinary users and write requests and keys the session
 # acts on as root. These classes send each through the real binary: the accepted ones run exactly
 # their program, the malformed ones run nothing. Dropping to nano's user and the cgroup's limits need
-# root and a kernel, which --fake-hw has not: tests/privileges_test.cpp and shader_compile_test.cpp.
+# root and a kernel, which --fake-hw has not: the program's own tests have them (io/tests/privileges.rs,
+# modules/tests/shader_compile.rs).
 
-# D35bluetooth on a unit without a controller: start exits 3 (RadioVerbs.h kBtNoneStatus).
+# D35bluetooth on a unit without a controller: start exits 3 (core/radio_verbs.rs BT_NONE_STATUS).
 D35BLUETOOTH = TOOL.replace('$(basename "$0")', "D35bluetooth") + '[ "$1" = start ] && exit 3\nexit 0\n'
 
 # The shell gate: notes how many arguments it got (one: the command, unsplit) and the command.
@@ -3520,7 +3521,7 @@ class SessionPower(SessionCase):
 
 
 class JackSense(SessionCase):
-    """EQ's Jack module (modules/Jack.h, DECISIONS.md CU-EQ-3): sys.thimsy.audio.headphones follows
+    """EQ's Jack module (modules/jack.rs, DECISIONS.md CU-EQ-3): sys.thimsy.audio.headphones follows
     the headphone jack. An extcon jack (Android's source) is read at each extcon uevent; an input
     switch (an ASoC jack: no uevent on a plug) is polled only while Enable EQ with Speaker Only
     needs it."""
@@ -3664,7 +3665,7 @@ class InputDevicesTold(SessionCase):
 
 
 class MultiVolume(PersistKeys, SessionCase):
-    """AUDIO-BT's Multi-Volume (core/AudioRoute.h; DECISIONS.md CU-AUDIO-BT): while
+    """AUDIO-BT's Multi-Volume (core/audio_route.rs; DECISIONS.md CU-AUDIO-BT): while
     persist.gammaos.audio.multivolume is on, the speaker and the headphones keep a level each
     (persist.thimsy.audio.volume.<output>), and a plug puts the other output's level on the mixer at
     once. The shared level is where an output without its own starts."""
@@ -4331,7 +4332,7 @@ class WebdavWithoutTheClient(SessionCase):
 
 
 class SystemUpdate(SessionCase):
-    """The Update module (src/modules/Update.h, CU-UPDATER, CU-ONE-COPY) with a fake thimsy-update: the update
+    """The Update module (modules/update.rs, CU-UPDATER, CU-ONE-COPY) with a fake thimsy-update: the update
     verb with Nano's package key, the tool run on the file under the root, its state as Nano reads
     it, a refused path, and Nano's first frame settling once (not a trial boot here)."""
 
@@ -4414,7 +4415,7 @@ CHARGE = TOOL + ('while [ ! -e "$THIMSY_ROOT/charge.exit" ]; do sleep 0.05; done
 
 
 class ChargeBoot(SessionCase):
-    """The Charge module (src/modules/Charge.h, CU-CHARGE-SCREEN) on a boot a charger started
+    """The Charge module (modules/charge.rs, CU-CHARGE-SCREEN) on a boot a charger started
     (S00base's sys.thimsy.boot.reason=charger): the charge screen instead of Nano and the deferred
     services; Power held starts Nano without a restart, and its first frame runs rcD."""
 

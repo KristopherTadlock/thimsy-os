@@ -93,12 +93,12 @@ class Rust(util.TestCase):
         # thimsy-net acts by its link's name, and each link is where its caller looks for it.
         names = re.findall(r'(?m)^        Some\(b"(.*)"\) => ', text("rust", "crates", "thimsy-net", "src", "main.rs"))
         self.assertEqual(sorted(names), sorted(listed("NET_LINKS")))
-        session = "linux/src/thimsy-session/src/"
+        session = "rust/crates/thimsy-session/src/"
         callers = {"wpa-action": ("linux/board/common/rootfs-overlay/etc/init.d/deferred/D30net",
-                                  session + "core/RadioVerbs.h"),
+                                  session + "core/radio_verbs.rs"),
                    "udhcpc.script": ("linux/board/common/rootfs-overlay/etc/init.d/deferred/D30net",
                                      "rust/crates/thimsy-net/src/net.rs"),
-                   "wired-action": (session + "modules/Wired.h",)}
+                   "wired-action": (session + "modules/wired.rs",)}
         self.assertEqual(sorted(callers), sorted(names))
         for name, files in callers.items():
             for caller in files:

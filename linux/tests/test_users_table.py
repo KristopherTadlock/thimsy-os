@@ -99,11 +99,14 @@ class TestUsersTable(unittest.TestCase):
         table = {("UID_" + f[0].upper()): int(f[1]) for f in rows() if f[1] != "-1"}
         table.update({("GID_" + f[2].upper()): int(f[3]) for f in rows() if f[3] != "-1"})
         self.assertEqual(ids(), table)
-        acc = (LINUX / "src/thimsy-session/src/core/Accounts.h").read_text(encoding="utf-8")
-        self.assertIn("constexpr uid_t kNanoUid = THIMSY_UID_NANO;", acc)
-        self.assertIn("constexpr gid_t kNanoGid = THIMSY_GID_NANO;", acc)
-        self.assertIn("constexpr uid_t kGameUid = THIMSY_UID_GAME;", acc)
-        self.assertIn("constexpr uid_t kAppUid = THIMSY_UID_APP;", acc)
+        # The programs in Rust, and that the session's launches take their ids from there.
+        users = (LINUX.parent / "rust/crates/thimsy-base/src/users.rs").read_text(encoding="utf-8")
+        self.assertEqual({name: int(value) for name, value in
+                          re.findall(r"^pub const ([UG]ID_[A-Z]+): u32 = (\d+);$", users, re.M)}, table)
+        acc = (LINUX.parent / "rust/crates/thimsy-session/src/core/accounts.rs").read_text(encoding="utf-8")
+        for ids_of in ("(users::UID_NANO, users::GID_NANO)", "(users::UID_GAME, users::GID_GAME)",
+                       "(users::UID_APP, users::GID_APP)"):
+            self.assertIn(ids_of, acc)
         # Built without libthimsy, so it has the number itself.
         self.assertIn("\n#define TP_NANO_UID %d\n" % table["UID_NANO"], PLANE_PROTO_H.read_text(encoding="utf-8"))
         s00 = (OVERLAY / "etc/init.d/S00base").read_text(encoding="utf-8")

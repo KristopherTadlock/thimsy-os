@@ -57,7 +57,7 @@ joey64_card() {
 # The boot card's games drive (CU-ESDE-STORE-2's rule, as Nano's Volumes takes it): a drive mounted at
 # /storage/<id> from a partition of the boot disk (S00base's /run/thimsy/bootdisk), read-write and writable by
 # this user; with several, the first by path. Nothing on an eMMC boot. The folders of the data partition that a
-# launch has mounts of its own over (thimsy-session's core/LaunchViews.cpp: /storage/ports is one) are not drives.
+# launch has mounts of its own over (thimsy-session's core/launch_views.rs: /storage/ports is one) are not drives.
 joey64_games_drive() {
 	local r=${THIMSY_ROOT:-} disk= k v dev mnt fs opts rest pat found=
 	[ -r "$r/run/thimsy/bootdisk" ] || return 1

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 
 //! The command line and the exit codes. thimsy-session's Charge module starts the program with the device's facts and
-//! reads the exit code (modules/Charge.h, which writes the codes again).
+//! reads the exit code (modules/charge.rs, which writes the codes again).
 //!
 //!   thimsy-charge [--rotation 0|90|180|270] [--power-key NAME] [--card /dev/dri/cardN]
 //!                 [--screen-ms N] [--hold-ms N] [--unplug-ms N] [--poll-ms N] [--suspend]

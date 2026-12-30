@@ -25,7 +25,7 @@ import defconfig  # noqa: E402
 from thimsy_import import kconfig  # noqa: E402
 
 # IMPLEMENTATION.md E.3: every package, and the cores of the alpha and v1 sets.
-E3_PACKAGES = ["libthimsy", "thimsy-nano", "thimsy-data", "thimsy-session", "thimsy-padd",
+E3_PACKAGES = ["libthimsy", "thimsy-nano", "thimsy-data", "thimsy-rust", "thimsy-padd",
                "thimsy-fonts", "thimsy-gpu-pack", "retroarch", "ppsspp", "scummvm"]
 ALPHA_CORES = ["snes9x", "genesis_plus_gx", "picodrive", "mgba", "sameboy", "mesen", "fceumm",
                "pcsx_rearmed"]

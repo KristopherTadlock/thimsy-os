@@ -331,11 +331,12 @@ case "$mode" in
     part services   # the image's programs
     suite thimsy-padd thimsy-padd -C linux/src/thimsy-padd check O="$out/thimsy-padd"
     suite libthimsy-audioroute libthimsy-audioroute -C linux/src/libthimsy-audioroute check O="$out/libthimsy-audioroute"
+    # thimsy-session is Rust, whose unit tests are the rust mode's: this is its Python E2E.
     suite thimsy-session thimsy-session -C linux/src/thimsy-session check O="$out/thimsy-session"
     suite thimsy-eq thimsy-eq -C linux/src/thimsy-eq check O="$out/thimsy-eq"
     # thimsy-pdf-render (CU-PDF): render_test only where poppler-cpp's development files are.
     suite thimsy-pdf-render thimsy-padd -C linux/src/thimsy-pdf-render check O="$out/thimsy-pdf-render"
-    # thimsy-stage is Rust, whose unit tests are the rust mode's: this is its Python E2E.
+    # So is thimsy-stage.
     suite thimsy-stage thimsy-session -C linux/src/thimsy-stage check O="$out/thimsy-stage"
     part screen   # the Linux platform's half of Nano, the shaders' and the plane's libraries, the screen tools
     suite nano-platform-linux check-compat -f nano/platform/linux/tests/platform.mk check COMPAT_WITH_LIBTHIMSY=0 \
