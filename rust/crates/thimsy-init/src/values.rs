@@ -28,13 +28,18 @@ pub fn words(line: &[u8]) -> impl Iterator<Item = &[u8]> {
 pub fn first_line(path: &Path) -> Option<Vec<u8>> {
     let text = std::fs::read(path).ok()?;
     let line = text.split(|c| *c == b'\n').next().unwrap_or_default();
+    Some(trim(line).to_vec())
+}
+
+/// Without the spaces and tabs around it.
+pub fn trim(line: &[u8]) -> &[u8] {
     let blank = |c: &u8| matches!(c, b' ' | b'\t');
     let start = line.iter().position(|c| !blank(c)).unwrap_or(line.len());
     let end = line
         .iter()
         .rposition(|c| !blank(c))
         .map_or(start, |at| at + 1);
-    Some(line[start..end].to_vec())
+    &line[start..end]
 }
 
 /// The value of the last line that has this key; a line without '=' is a key without a value.

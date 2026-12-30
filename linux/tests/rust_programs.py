@@ -26,6 +26,7 @@ needed = unittest.skipUnless(LINUX, "the image's programs in Rust run on Linux o
 
 # Where the image has each (linux/package/thimsy-rust/thimsy-rust.mk).
 PLACES = {
+    "first-boot": "usr/libexec/thimsy/first-boot",
     "ssh-gate": "usr/libexec/thimsy/ssh-gate",
     "thimsy-ssh-passwd": "usr/sbin/thimsy-ssh-passwd",
 }

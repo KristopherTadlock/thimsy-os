@@ -46,6 +46,7 @@ linux/board/rk3566/common/
   rootfs-overlay/usr/share/thimsy/family/rk3566/hook
   README.md                        governors, sleep, ALSA notes
 rust/crates/thimsy-init/           the scripts' programs in Rust, and what lib.sh does for them (package thimsy-rust):
+  /usr/libexec/thimsy/first-boot   D60firstboot's work
   /usr/libexec/thimsy/ssh-gate     D50ssh's local-network check, per connection
   /usr/sbin/thimsy-ssh-passwd      sets root's SSH password (its hash)
 linux/board/common/post-build.sh   runner: post-build.d/* by name (common and --family=)
@@ -908,8 +909,9 @@ The written image has GPT entries 1 to 5 (`uboot`, `boot`, `root`, `data`,
 `info`) and leaves the rest of the card unallocated. `info` is a FAT with a
 README and the firmware pack (64 MiB on RK3566, 744 to 808 MiB; 1 MiB on
 QEMU), the one entry Android's vold mounts on a fresh card (E.6, OA-2,
-DEVICE-CATALOG.md 6.1). `D60firstboot`, on the boot disk only and never on an
-eMMC:
+DEVICE-CATALOG.md 6.1). `D60firstboot` hands init.conf's tunables to
+`/usr/libexec/thimsy/first-boot` (`rust/crates/thimsy-init/src/first_boot.rs`;
+"D60" below; without one of them it does nothing), which works on the boot disk only and never on an eMMC:
 
 R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    `root`, `data`, `info`) is still name-based (version 5, the value the
@@ -963,17 +965,17 @@ R. if the disk GUID or the unique GUID of an image entry (`uboot`, `boot`,
    so the session looks at it again.
 
    The index is in nano's tree, and Nano and its games run by now, so root
-   gives no path into that tree to anything (round 2, P5). The script goes
-   into `/storage/.config/thimsy` (root's), then `cd -P data/system`, and
-   stops when the folder it is in is not the config folder's `data/system`
-   (a link on the way); it makes a missing `nano_scrape` 0700 by the umask
+   gives no path into that tree to anything (round 2, P5). The program opens
+   `/storage/.config/thimsy` (root's), then `data` and `system`, each without
+   following a link, and stops at one; it makes a missing `nano_scrape` 0700
    and gives it to `nano` with `chown -h` (one that is there keeps its mode
-   and owner; a link is refused), and goes into it the same way. The new
+   and owner, unless a power cut left it root's own and empty; a link is
+   refused), and opens it the same way. The new
    index is written in `/storage/.config/.thimsy-nano-index.tmp` (root's
-   folder, same filesystem), 0600 and given to `nano` there, and gets its
-   name by `rm -f index.json` and `ln -n` from inside the index folder:
-   neither follows a link under that name. Reading an existing index to see
-   whether it has games is the one open of a nano-owned name left;
+   folder, same filesystem), 0600, synced and given to `nano` there, and gets
+   its name in the open index folder by a hard link, after the old name is
+   removed: neither follows a link under that name. An existing index is read
+   without following a link or waiting on a FIFO;
 4. once entry 6 is basic data and named `games`, retypes entry 5 **Linux
    reserved** if it is still basic data and named `info`. Its FAT stays as
    it is under the new type. From then on `games` is the card's one entry
@@ -1031,9 +1033,12 @@ The state is read from the GPT (`sfdisk --dump`) on every run:
 | anything else | the user's: left alone, and `info` too |
 
 So at no moment is there a basic-data entry without a complete filesystem,
-and a power cut at any step leaves a state the next boot finishes. The
-tests cut the power before and after the first GUID write and each of the
-five other steps, and in the middle of the format, and check both. A cut
+and a power cut at any step leaves a state the next boot finishes.
+`test_rcs.py` cuts the power before and after the first GUID write and each of
+the five other steps, and in the middle of the format, and checks both. The
+crate's own tests (`rust/crates/thimsy-init/src/tests/first_boot.rs`) cut it
+before every call of a tool and every change that the program makes itself, lose
+what was not synced by then, and let each tool fail once. A cut
 inside one sfdisk write can tear the primary GPT (libfdisk writes the
 backup first, then the primary entries, then the primary header); U-Boot
 then reads the backup, and the kernel does too because the command line has
@@ -1101,7 +1106,7 @@ linux-host-impls-4): a library the user renamed or cleared on a PC, or one
 under 64 MiB, is adopted as it is. That is one sfdisk write: a power cut
 leaves either no entry 6 (adopted at the next boot) or the adopted entry,
 and the filesystem was complete before the entry existed, so a basic-data
-entry still never lacks one. When `dd` or `od` fails, D60 creates nothing,
+entry still never lacks one. When `dd` fails, D60 creates nothing,
 warns (`could not read ...: trying again at the next boot`) and exits with
 an error: a read error never formats a library.
 

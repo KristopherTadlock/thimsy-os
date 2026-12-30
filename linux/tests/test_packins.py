@@ -38,10 +38,10 @@ class Packaging(unittest.TestCase):
         self.assertIn("thimsy-packins/Config.in", (LINUX / "package" / "Config.in").read_text(encoding="utf-8"))
 
     def test_first_boot_reads_what_the_package_installs(self):
-        d60 = (LINUX / "board/common/rootfs-overlay/etc/init.d/deferred/D60firstboot").read_text(encoding="utf-8")
-        self.assertIn("PACKINS=$R/usr/share/thimsy/pack-ins", d60)
-        self.assertIn('"$PACKINS/nano-index.json"', d60)
-        self.assertIn("s|@GAMES@|/storage/$EXFAT_ID|g", d60)
+        d60 = (REPO / "rust/crates/thimsy-init/src/first_boot/packins.rs").read_text(encoding="utf-8")
+        self.assertIn('const PACK_INS: &str = "/usr/share/thimsy/pack-ins";', d60)
+        self.assertIn('path(PACK_INS).join("nano-index.json")', d60)
+        self.assertIn('replace(&text, b"@GAMES@", format!("/storage/{id}").as_bytes())', d60)
 
     def test_android_keeps_its_layout(self):
         script = (REPO / "mods" / "30-bundled-roms.sh").read_text(encoding="utf-8")

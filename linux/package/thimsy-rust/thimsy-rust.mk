@@ -26,7 +26,7 @@ THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage
 	thimsy-charge
 # The programs that the session or an init script starts, in /usr/libexec/thimsy,
 # and those of them with a link in /usr/bin, for a person at a shell.
-THIMSY_RUST_HELPERS = ssh-gate thimsy-update
+THIMSY_RUST_HELPERS = first-boot ssh-gate thimsy-update
 THIMSY_RUST_HELPER_LINKS = thimsy-update
 # Root's own, in /usr/sbin.
 THIMSY_RUST_ROOT_PROGRAMS = thimsy-ssh-passwd

@@ -592,11 +592,12 @@ class TestCheckRcsFaults(unittest.TestCase):
         self.assertEqual(self.check(), [])
 
     def test_every_line_outside_a_heredoc_is_looked_at(self) -> None:
-        """A shift is no here-document: one in D60firstboot, the script that formats a partition,
-        kept the rest of it (570 lines) from the checks."""
+        """A shift is no here-document: one in D60firstboot, when that script did the work itself, kept
+        the rest of it (570 lines) from the checks."""
         d60 = self.initd / "deferred" / "D60firstboot"
-        text = d60.read_text(encoding="utf-8")
-        self.assertIn("(_b << _sh)", text)
+        text = d60.read_text(encoding="utf-8") + "LE_OUT=$((LE_OUT + (_b << _sh)))\n"
+        write_lf(d60, text)
+        self.assertEqual(self.check(), [])
         write_lf(d60, text + "ls /dev/block/by-name\n")
         self.assertTrue(any("D60firstboot" in m and "by-name" in m for m in self.check()))
         write_lf(d60, text)
@@ -4032,6 +4033,8 @@ class TestSshPasswd(WorldCase):
         self.assertEqual(old, sha512_crypt("swordfish", "$6$FakeSalt") + "\n")
         for typed, said in (((b"a\n", b"b\n"), b"the two passwords differ; nothing changed"),
                             ((b"\n", b"\n"), b"the password is empty; nothing changed"),
+                            ((b"a" * 101 + b"\n",) * 2,
+                             b"the password is longer than the 100 bytes SSH takes; nothing changed"),
                             ((b"\x04",), b"no password"),
                             ((b"a\n", b"\x04"), b"no password"),
                             ((b"secret\x03",), b"interrupted; nothing changed"),
@@ -5481,6 +5484,7 @@ echo "$((now - 10000)) $ENDED" > "$R/end.out"
 
 
 @needs_sh
+@rust_programs.needed
 class D60Case(WorldCase):
     """D60firstboot's world: the standard disks, booted from mmcblk1."""
 
@@ -5556,6 +5560,7 @@ class D60Case(WorldCase):
         self.assert_others_untouched()
 
 
+@rust_programs.needed
 @needs_sh
 class TestD60FirstBoot(D60Case):
     def test_first_boot(self) -> None:
@@ -5648,10 +5653,9 @@ class TestD60FirstBoot(D60Case):
         self.assertEqual(list(elsewhere.iterdir()), [])
         for name in ("firstboot.lock", "firstboot.probe", "firstboot.seed"):
             self.assertFalse((run / "boot" / name).exists(), name)
-        d60 = (LINUX / "board/common/rootfs-overlay" / INITD / "deferred/D60firstboot").read_text(
-            encoding="utf-8")
-        for var in ("LOCK", "PROBE", "SEED"):
-            self.assertIn("%s=$R/run/thimsy/boot/firstboot." % var, d60, var)
+        for var, source in (("LOCK", "first_boot.rs"), ("PROBE", "first_boot.rs"), ("SEED", "first_boot/packins.rs")):
+            self.assertIn('const %s: &str = "/run/thimsy/boot/firstboot.%s";' % (var, var.lower()),
+                          (INIT_CRATE / source).read_text(encoding="utf-8"))
 
     def test_a_term_while_the_table_is_written_is_ignored(self) -> None:
         """device-safety-1: rcK's TERM reaches D60 while its sfdisk writes. Each sfdisk here sends it to
@@ -5664,6 +5668,28 @@ class TestD60FirstBoot(D60Case):
         self.w.run(self.D60, "start")
         self.assertGreater(len((self.w.tmp / "sent").read_text().split()), 3)
         self.assert_done()
+
+    def test_the_script_hands_on_init_confs_tunables(self) -> None:
+        """The program has no values of its own: without one of them it does nothing."""
+        r = self.w.run(rust_programs.PLACES["first-boot"], check=False)
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(self.w.calls(), [])
+        self.assertIn("THIMSY_GAMES_NAME is missing or no value for it: nothing done", self.w.read("dev/kmsg"))
+        self.w.write("etc/thimsy/init.conf", "THIMSY_GAMES_NAME=roms\nTHIMSY_GAMES_LABEL=ROMS\n"
+                                             "THIMSY_GAMES_MIN_MIB=100000\n")
+        self.w.run(self.D60, "start")
+        self.assertIn("no games partition", self.w.boot_log())
+        self.w.write("etc/thimsy/init.conf", "THIMSY_GAMES_NAME=roms\nTHIMSY_GAMES_LABEL=ROMS\n")
+        self.w.run(self.D60)   # start is what it does without a word
+        p6 = self.w.disk("mmcblk1")["parts"]["6"]
+        self.assertEqual((p6["name"], p6["fs"]["label"], p6["type"]), ("roms", "ROMS", BASICDATA))
+
+    def test_only_start_starts_it(self) -> None:
+        self.w.run(self.D60, "stop")
+        r = self.w.run(self.D60, "restart", check=False)
+        self.assertEqual((r.returncode, r.stderr.split()[-1]), (2, b"start|stop"))
+        self.assertEqual(self.w.calls(), [])
+        self.assertFalse((self.w.root / "run/thimsy/boot").exists())
 
     def test_second_run_changes_nothing(self) -> None:
         self.w.run(self.D60, "start")
@@ -5793,6 +5819,7 @@ class TestD60FirstBoot(D60Case):
         self.assertIn(["-L", "THIMSY", "/dev/sda6"], self.writes())
 
 
+@rust_programs.needed
 @needs_sh
 class TestD60Readopt(D60Case):
     """device-safety-2: the image written again over a used Thimsy card. The card's bytes are a
@@ -6116,6 +6143,7 @@ class TestD60Readopt(D60Case):
         self.assert_invariant()
 
 
+@rust_programs.needed
 @needs_sh
 @needs_links
 class TestD60PackIns(D60Case):
@@ -6520,7 +6548,7 @@ class TestD60Bundle(D60Case):
     """CU-PROGRAMS: the first start of a system whose programs are files on the games drive
     (docs/programs.md 2 and 5). The bundle, a header and a tar archive, lies in the disk's bytes
     where card-layout says. As with the pack-ins, the fake mount mounts nothing: the copies land
-    in the mount point. tar, sha256sum and dd are the host's own."""
+    in the mount point. sha256sum and dd are the host's own."""
 
     SEED = TestD60PackIns.SEED
     CONFIG = TestD60PackIns.CONFIG
@@ -6539,6 +6567,15 @@ class TestD60Bundle(D60Case):
         self.img = fake.image_path(w.root, "mmcblk1")
         if not fake.make_sparse(self.img, w.disk("mmcblk1")["size_sectors"] * 512):
             self.skipTest("this filesystem cannot make sparse files")
+        # The image's tar is BusyBox's, which reads its input to the end. GNU's ends before the zeros behind the
+        # archive, and the dd that writes them fails.
+        busybox = shutil.which("busybox")
+        if busybox:
+            applets = w.tmp / "applets"
+            applets.mkdir(exist_ok=True)
+            (applets / "tar").unlink(missing_ok=True)
+            os.symlink(busybox, str(applets / "tar"))
+            w.env_extra["PATH"] = "%s:%s" % (applets, os.environ["PATH"])
         TestD60PackIns.pack_ins(self, w)   # type: ignore[arg-type]
         shutil.rmtree(str(w.root / "usr/share/thimsy/pack-ins/ROMs"))   # they are in the bundle
         shutil.rmtree(str(w.root / "usr/share/thimsy/pack-ins/ES-DE"))
@@ -6743,6 +6780,29 @@ class TestD60Bundle(D60Case):
                 self.assertEqual(fake.read_bytes(self.img, self.at, 13), b"THIMSYBUNDLE1")
                 self.assertIn("/storage/", self.w.read(self.INDEX))
 
+    def test_a_term_while_it_copies_is_ignored(self) -> None:
+        """rcK's TERM to every program reaches the copy too: only "stop" ends it, so that no GPT write is cut."""
+        self.tool("tar", 'kill -TERM $$ "$PPID"; echo $$ >> "$R/sent"')
+        self.tool("sha256sum", 'kill -TERM $$ "$PPID"')
+        self.w.run(self.D60, "start")
+        self.assertEqual(len(self.w.read("sent").split()), 1)
+        self.assert_done()
+        self.assert_copied()
+
+    def test_the_copy_runs_at_the_lowest_priority(self) -> None:
+        """thimsy-readahead --run - sees to it; an image without it copies all the same (the other tests)."""
+        write_lf(self.w.bin / "thimsy-readahead", '''#!/bin/sh
+echo "$1 $2 ${3##*/} $4" >> "$THIMSY_ROOT/slow"
+[ "$1 $2" = "--run -" ] && shift 2
+exec "$@"
+''')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+        self.w.run(self.D60, "start")
+        self.assertEqual(self.w.read("slow"), "--run - tar -x\n")
+        self.assert_done()
+        self.assert_copied()
+        self.assertEqual(self.steps(), ["relocate", "create", "mkfs", "retype", "retire"])
+
     def test_switched_off_while_it_copies(self) -> None:
         # rcK calls "stop" and waits for the lock, 10 s at most.
         self.tool("tar", ': > "$R/.copying"; while [ ! -e "$R/run/thimsy/boot/firstboot.stop" ]; do sleep 0.05; done')
@@ -6805,6 +6865,7 @@ class TestD60Bundle(D60Case):
         self.assertNotIn("mount", self.order())
 
 
+@rust_programs.needed
 @needs_sh
 class TestD60Guids(D60Case):
     """OA-9: a card written from the image (Etcher, dd) carries the image's pinned, name-based
