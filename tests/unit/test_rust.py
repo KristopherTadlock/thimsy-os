@@ -183,6 +183,23 @@ class Rust(util.TestCase):
                 rust = text(*crate.split("/"))
                 self.assertEqual(here(rust) if callable(here) else set(re.findall(here, rust)), cpp)
 
+    def test_the_places_that_nano_core_has_a_copy_of(self):
+        """Folders, files and limits that callers in C++ take from the header, and the module's Rust has too."""
+        app, core = "nano/NanoAppFiles.h", "rust/crates/nano-core/src/"
+        for header, rust, names in (
+                (app, "app_files.rs", {"kBackupRoot": "BACKUPS", "kEsdeInternal": "ESDE", "kSharesDir": "SHARES",
+                                       "kPpssppMemstickFile": "PPSSPP_MEMSTICK", "kFlycastPrefs": "FLYCAST_PREFS"}),
+                (app, "app_files/settings.rs",
+                 {"kFlycastDefHome": "FLYCAST_HOME", "kMupenDefDir": "MUPEN_FOLDER", "kArmsx2DefDir": "ARMSX2_FOLDER",
+                  "kScummvmDefSaves": "SCUMMVM_SAVES", "kSeedlessUserDir": "SEEDLESS_FOLDER",
+                  "kExternalStorageTree": "STORAGE_TREE"}),
+                ("nano/NanoOwnedFiles.h", "owned_files.rs", {"kMaxSidecar": "MAX_SIDECAR", "kMaxFiles": "MAX_FILES"})):
+            there, here = text(*header.split("/")), text(*(core + rust).split("/"))
+            for cpp, name in names.items():
+                with self.subTest(cpp):
+                    value = re.search(r"\b%s = (.*?);" % cpp, there).group(1).replace("1u <<", "1 <<")
+                    self.assertEqual(re.search(r"\b%s: [^=]* =\s*b?(.*?);" % name, here).group(1), value)
+
     def test_the_init_library_is_there_twice(self):
         """lib.sh, which the init scripts source, and rust/crates/thimsy-init, for those of them that are programs: the
         names and texts that a file or a reader has from both. The crate's src/tests/shell.rs runs the two on the same

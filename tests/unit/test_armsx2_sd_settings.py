@@ -24,10 +24,11 @@ class Armsx2SdSettings(util.TestCase):
     @classmethod
     def setUpClass(cls):
         patch = util.thimsy_patch(text=True)
-        cls.move, cls.files, cls.filesh, cls.job, cls.jobh = units.nano_sources(
-            ["NanoSdMove.cpp", "NanoAppFiles.cpp", "NanoAppFiles.h", "NanoFileJob.cpp", "NanoFileJob.h"], patch)
-        for text in (cls.move, cls.files, cls.filesh, cls.job, cls.jobh):
+        cls.move, cls.filesh, cls.job, cls.jobh = units.nano_sources(
+            ["NanoSdMove.cpp", "NanoAppFiles.h", "NanoFileJob.cpp", "NanoFileJob.h"], patch)
+        for text in (cls.move, cls.filesh, cls.job, cls.jobh):
             assert text is not None
+        cls.files = util.slurp(os.path.join(util.ROOT, "rust", "crates", "nano-core", "src", "app_files.rs"), text=True)
 
     def test_its_own_folder_on_the_card_is_merged_not_left(self):
         """emuMoveStart: ARMSX2's data folder that is its own app folder on the card is a source (a merge
@@ -67,7 +68,7 @@ class Armsx2SdSettings(util.TestCase):
         self.assertIn("bool sdIsAppPrivateFolder(const std::string& path", self.filesh)
         self.assertIn("std::string armsx2RewriteJson(", self.filesh)
         self.assertIn("bool resourcesFollow = false);", self.filesh)
-        self.assertIn('"/Android/data/" + pkg', self.files)
+        self.assertIn('is_in_card_folder(path, card, &[b"/Android/data/", package].concat())', self.files)
         self.assertIn("bool relocate = false;", self.jobh)
         self.assertIn("bool saveReplaced = false;", self.jobh)
         # The pointing runs for a pair that only relocates; its originals are never deleted.

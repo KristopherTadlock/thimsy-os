@@ -12,6 +12,9 @@ use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
+pub mod app_files;
+pub mod bios_util;
+pub mod bytes;
 pub mod digest;
 pub mod files;
 pub mod json;
@@ -20,6 +23,7 @@ pub mod library_read;
 pub mod number;
 pub mod owned_files;
 pub mod sha256;
+pub mod shared_prefs;
 #[cfg(test)]
 mod testing;
 pub mod wire;

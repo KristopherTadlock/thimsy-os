@@ -9,6 +9,8 @@
 //! The code is in nano-core, without any `unsafe`. Here is a file for each module with its functions for C++, all of one
 //! form ([`bridge`]).
 
+pub mod app_files;
+pub mod bios_util;
 pub mod bridge;
 pub mod digest;
 pub mod files;

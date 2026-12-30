@@ -550,11 +550,13 @@ class RomSeedSeedlessAndYaba(util.TestCase):
         # shared_prefs folder made as the app's when it never made it (nanobios::appFileWrite). review53: a
         # made file goes into place only while its name is still free (a check then a rename would replace a
         # file the app saved in between); host-tested in NanoBiosUtil_test.cpp AppFiles.Create*.
-        (util_cpp,) = shipped(self, "NanoBiosUtil.cpp")
-        self.assertIn("if (err == ENOENT) {   // the app never made it (never started): as its app folder", util_cpp)
-        self.assertIn("create ? moveIntoPlaceIfFree(dfd, tmp, name) : renameat(dfd, tmp.c_str(), dfd, name.c_str()) == 0",
-                      util_cpp)
-        self.assertIn("syscall(SYS_renameat2, dfd, from.c_str(), dfd, to.c_str(), RENAME_NOREPLACE)", util_cpp)
+        # The writer is Rust, whose own tests have the folder that is made as the app's.
+        writer = util.slurp(os.path.join(util.ROOT, "rust", "crates", "nano-core", "src", "bios_util", "app_file.rs"),
+                            text=True)
+        self.assertIn("Err(e) if errno::number(&e) == errno::ENOENT => {\n            let owned = make_folder(folder_path)?;",
+                      writer)
+        self.assertIn("How::Create => move_if_free(folder, &temp, name),", writer)
+        self.assertIn("match dir::rename_with(folder, from, folder, to, Rename::New) {", writer)
         (sdmove,) = shipped(self, "NanoSdMove.cpp")
         self.assertIn("return nanobios::appFileCreate(path, text,", sdmove)
         # The version note is the BIOS setup's too: both at the build's versionCode.

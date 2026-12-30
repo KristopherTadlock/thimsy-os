@@ -77,9 +77,6 @@ struct Packages {
     bool installed(const std::string& pkg) const { return pkg.empty() || !readable || uid.count(pkg); }
 };
 
-// Owner, mode and label for a file or folder just made, through its descriptor and its folder's.
-// False when it must not be there.
-bool applyOwnerFd(int fd, bool dir, const Owner& o, const Packages& pk, int parentFd, const std::string& root = std::string());
 // Opens dir, a real path, one part at a time from "/" without following a link (an O_PATH
 // descriptor). pk set: missing parts are made, each owned as its place wants (pkg: the slot's app),
 // the topmost made going to *top. 0 and *out, or the errno.

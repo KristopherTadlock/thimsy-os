@@ -159,17 +159,17 @@ Where a plan left a decision open, build 43 uses the plan's recommended option. 
 ### sdmove-1: a folder already on the card stays where it is
 - Plan: the owner's report from test 42 (Azahar's folder was the card's `Roms/Nintendo 3DS`); the task left open whether such an emulator is pointed at `emulator_config`.
 - Chosen: it stays. A source on the card the move goes to, in any spelling (`/storage/<id>`, `/mnt/media_rw/<id>`, a folder picked through Android, the id in any case), is not copied and its emulator is not pointed anywhere else. The summary says "<emulator> already uses a folder on the microSD card. It stays there." One in `emulator_config` was moved before and says nothing. This holds for every emulator with a folder setting (RetroArch's folder, both DS emulators, PPSSPP, Flycast, DraStic, M64Plus FZ, ARMSX2, ScummVM, Vita3K, Azahar, SeedlessDS).
-- To change: `onThisCard` in `emuMoveStart` (NanoSdMove.cpp), and `sdCardPlace` and `sdSameVolume` (NanoAppFiles.cpp).
+- To change: `onThisCard` in `emuMoveStart` (NanoSdMove.cpp), and `card_place` and `same_volume` (`rust/crates/nano-core/src/app_files.rs`).
 
 ### sdmove-2: Azahar's own folders
 - Plan: the task ("config, sdmc, nand, sysdata, states, cheats, shaders, load, dump, log, gpu_drivers, amiibo and similar; check Azahar's source").
 - Chosen: Azahar's `common_paths.h` folders config, sdmc, nand, sysdata, cheats, external_dlls, dump, load, states and icons, and the Android app's gpu_drivers, matched in any case. Not cache, log and shaders: Azahar makes them again, and the move left them out before too. Azahar's source has no amiibo folder. Everything else in its folder stays, games and other folders included. A folder that holds more than one program's files (the storage root, `ROMs`) still stops the move, as before.
-- To change: `kOwn` in `azaharMoveParts` (NanoAppFiles.cpp).
+- To change: `OWN` in `azahar_move_parts` (`rust/crates/nano-core/src/app_files.rs`).
 
 ### sdmove-3: game files are left out by extension
 - Plan: the task ("never game files: .cci/.3ds/.cia/.iso/.chd/.zip ROM files").
 - Chosen: Azahar: 3ds, cci, cia, cxi and their z-compressed forms (not zip: its gpu_drivers holds drivers as .zip; not 3dsx: homebrew is kept in `sdmc/3ds`, which moves, and games at the top of its folder never move, since only its own folders do). PPSSPP's `PSP` folder: iso, cso, chd, zso (homebrew in `PSP/GAME` still moves). ARMSX2: iso, chd, cso, zso. Both DS emulators: nds, dsi, srl, zip, 7z, rar. None for the others: their moves take only named folders already, Vita3K's installed games move on purpose, and Flycast's data folder has BIOS .zip files. A game left out stays in the old folder, so an emulator that listed games from its own folder (a PSP ISO in `PSP/GAME`) no longer sees it there after the move.
-- To change: `sdGameExts` (NanoAppFiles.cpp); a pair's `skipExts` in `emuMoveStart`.
+- To change: `game_extensions` (`rust/crates/nano-core/src/app_files.rs`); a pair's `skipExts` in `emuMoveStart`.
 
 ### sdmove-4: one emulator that cannot move does not stop the others
 - Plan: the task (no room, unreadable, a grant that fails).

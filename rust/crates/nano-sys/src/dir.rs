@@ -7,7 +7,7 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_long, c_uint, c_void};
 use std::fs::File;
 use std::io;
-use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::ptr::NonNull;
 
 pub const O_RDONLY: c_int = 0;
@@ -33,6 +33,7 @@ const AT_REMOVEDIR: c_int = 0x200;
 const AT_SYMLINK_NOFOLLOW: c_int = 0x100;
 const RENAME_NOREPLACE: c_uint = 1;
 const RENAME_EXCHANGE: c_uint = 2;
+const F_DUPFD_CLOEXEC: c_int = 1030;
 const O_NAMES: c_int = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
 
 /// struct dirent, the same in glibc and in Android's C library on 64-bit. The record may be shorter than `name`.
@@ -322,6 +323,19 @@ pub fn sync_file_system(file: BorrowedFd) -> io::Result<()> {
     check(unsafe { syncfs(file.as_raw_fd()) })
 }
 
+/// A descriptor of this program's own for the file that `fd` has open, which stays its owner's: for one that C++ gives by
+/// its number. EBADF when nothing is open under it.
+pub fn same_as(fd: RawFd) -> io::Result<OwnedFd> {
+    unsafe extern "C" {
+        fn fcntl(fd: c_int, what: c_int, ...) -> c_int;
+    }
+    // SAFETY: no memory is passed. The answer is a new descriptor.
+    let own = unsafe { fcntl(fd, F_DUPFD_CLOEXEC, 0 as c_int) };
+    check(own)?;
+    // SAFETY: a new descriptor that nothing else owns.
+    Ok(unsafe { OwnedFd::from_raw_fd(own) })
+}
+
 /// The folder to hold and use names through.
 pub fn hold(path: &[u8]) -> io::Result<OwnedFd> {
     open(path, O_PATH | O_DIRECTORY, 0)
@@ -394,6 +408,18 @@ mod tests {
             errno::ELOOP
         );
         std::fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn a_descriptor_by_its_number_is_the_same_file() {
+        let status = File::open("/proc/self/status").unwrap();
+        let same = File::from(same_as(status.as_raw_fd()).unwrap());
+        assert_ne!(same.as_raw_fd(), status.as_raw_fd());
+        assert_eq!(
+            same.metadata().unwrap().ino(),
+            status.metadata().unwrap().ino()
+        );
+        assert!(same_as(-1).is_err());
     }
 
     #[test]

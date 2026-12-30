@@ -37,7 +37,8 @@
     "Lowered by CU-DRASTIC-REMOVE: the DS player and its handling left the shared code, so android_tool_literals[total] 76 to 75, android_includes[total] 105 to 99, android_paths[/data] 347 to 330, [/mnt] to 57, [/sdcard] to 25, [/storage] to 153 and [/system] to 80 (with #166's lowerings, merged in).",
     "The merge of linux-next (b9d9665c) into refactoring keeps SYNC57's raise of android_paths[/config] to 13 (NanoSlots.h's RetroArch config folder, see its note above); every other ceiling is the merged tree's own count.",
     "Lowered by the PR #160 follow-ups in NanoButtonMap.cpp: sameRomPath uses the button map readers' rawPath, so android_paths[/sdcard] 23 to 22 and [/storage] 147 to 145.",
-    "Raised once by the review of ratchets.py (PR #160): the counters now see what they missed, and no code changed. Every Linux image compiles the files behind the ARCHIVE and PDF switches, and shared files include six headers in shade/ and bootscreen/, so android_includes[total] 91 to 94 (NanoArchive.cpp's android-base/unique_fd.h, NanoMenuPdf.cpp's android/bitmap.h and android/imagedecoder.h: compat/ has all three) and android_paths[/data] and [/storage] one more each (shade/ShadeCompile.h's Linux folders for global shaders). A tool inside a longer shell line counts, so android_tool_literals[total] 70 to 74 (the start of an app's own screen, two in NanoLaunch.cpp; the second screen's start and its app watch, two in NanoMenuOverlay.cpp: Linux runs none of them). A path with a blank counts, so android_paths[/data] and [/storage] one more each (NanoMaliSx2Upgrade.cpp's GPU Drivers, NanoAppFiles.h's Nano Backup): [/data] 313 to 315, [/storage] 145 to 147."
+    "Raised once by the review of ratchets.py (PR #160): the counters now see what they missed, and no code changed. Every Linux image compiles the files behind the ARCHIVE and PDF switches, and shared files include six headers in shade/ and bootscreen/, so android_includes[total] 91 to 94 (NanoArchive.cpp's android-base/unique_fd.h, NanoMenuPdf.cpp's android/bitmap.h and android/imagedecoder.h: compat/ has all three) and android_paths[/data] and [/storage] one more each (shade/ShadeCompile.h's Linux folders for global shaders). A tool inside a longer shell line counts, so android_tool_literals[total] 70 to 74 (the start of an app's own screen, two in NanoLaunch.cpp; the second screen's start and its app watch, two in NanoMenuOverlay.cpp: Linux runs none of them). A path with a blank counts, so android_paths[/data] and [/storage] one more each (NanoMaliSx2Upgrade.cpp's GPU Drivers, NanoAppFiles.h's Nano Backup): [/data] 313 to 315, [/storage] 145 to 147.",
+    "Lowered at stage 5 of the port to Rust, files: NanoAppFiles.cpp's and NanoBiosUtil.cpp's paths are in rust/crates/nano-core now, for both images as before and not counted here, so android_tool_literals[total] 73 to 72, android_paths[/data] 303 to 280, [/mnt] 56 to 48, [/sdcard] 22 to 19, [/storage] 147 to 133 and [/system] 76 to 75."
   ],
   "spawners": {
     "execv": 1,
@@ -46,18 +47,18 @@
     "system": 22
   },
   "android_tool_literals": {
-    "total": 73
+    "total": 72
   },
   "android_includes": {
     "total": 94
   },
   "android_paths": {
     "/config": 13,
-    "/data": 303,
-    "/mnt": 56,
-    "/sdcard": 22,
-    "/storage": 147,
-    "/system": 76
+    "/data": 280,
+    "/mnt": 48,
+    "/sdcard": 19,
+    "/storage": 133,
+    "/system": 75
   },
   "device_literals": {
     "baseparameter": 4,

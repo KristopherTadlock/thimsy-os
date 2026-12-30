@@ -60,7 +60,7 @@
   "NanoAppFiles.cpp": {
    "includes": [
     "nano:NanoAppFiles.h",
-    "nano:NanoBiosUtil.h"
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoAppRefresh.cpp": {
@@ -214,9 +214,8 @@
   },
   "NanoBiosUtil.cpp": {
    "includes": [
-    "nano:NanoAppFiles.h",
-    "nano:NanoBiosCatalog.h",
     "nano:NanoBiosUtil.h",
+    "nano:NanoFfiCall.h",
     "shim:compat/include/log/log.h",
     "shim:compat/include/private/android_filesystem_config.h"
    ]
