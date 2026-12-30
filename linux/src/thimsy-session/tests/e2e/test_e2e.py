@@ -865,9 +865,11 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertNotEqual(int(self.r.read("/run/thimsy/padd.pid").strip()), pid)
 
     def test_12_shutdown_through_sys_powerctl(self):
+        os.makedirs(self.r.p("/run/thimsy/boot"), exist_ok=True)   # rcS's
         self.set_prop("sys.powerctl", "shutdown,userrequested")
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertIn("thimsy-session: poweroff requested", self.r.read("/dev/kmsg"))
+        self.assertRegex(self.r.read("/run/thimsy/boot/shutdown"), r"^poweroff \d+\.\d\d \d+\.\d\d\n$")   # rcK's
 
 
 class CardWithAnOldTable(SessionCase):
@@ -3116,6 +3118,9 @@ class SystemModules(PersistKeys, SessionCase):
         self.assertEqual(self.ask(9, "factory-reset"), "ok")
         self.assertEqual(self.r.read("/storage/.factory-reset"), "erase-2\n")
         wait_for(lambda: self.ran("reboot"), what="the reboot")
+        # Nano says "Restarting...", not "Shutting down..." (CU-SHUTDOWN-4).
+        self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
+        self.assertEqual(self.prop("sys.thimsy.shutdown_restart"), "1")
 
 
 # --- what Nano's user can ask of root ------------------------------------------------------------
@@ -3135,7 +3140,9 @@ case $1 in refuse*) exit 127 ;; esac
 """
 
 # thimsy-ssh-passwd: the password comes on its standard input and becomes the stored hash.
+# "public" stands for the published default, which it refuses with status 3.
 SSH_PASSWD = TOOL + """read -r pw
+[ "$pw" != public ] || exit 3
 [ "$pw" = "Sesame 12" ] && echo "thimsy-ssh-passwd read the password" >> "$THIMSY_ROOT/commands.log"
 mkdir -p "$THIMSY_ROOT/storage/.config/thimsy/ssh"
 echo '$5$salt$hash' > "$THIMSY_ROOT/storage/.config/thimsy/ssh/root.hash"
@@ -3239,6 +3246,10 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
         for text in (self.log(), self.r.read("/run/thimsy/log/deferred.log"), self.r.read("/commands.log")):
             self.assertNotIn("Sesame", text)
         self.assertEqual(self.prop("sys.thimsy.ssh.credential"), "1")
+        self.assertEqual(self.prop("sys.thimsy.ssh.password"), "1")
+        self.r.write(rel + nonce, "public\n", 0o600)
+        self.assertEqual(self.ask(35, "debug:set-password:" + nonce), "error:public password")
+        self.assertEqual(self.prop("sys.thimsy.ssh.password"), "1")
         self.set_persist("persist.thimsy.usb.debug", "1")
         wait_for(lambda: "D50ssh start" in self.commands(), what="SSH started")
         self.set_persist("persist.thimsy.usb.debug", "0")
@@ -3294,9 +3305,11 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
         self.logs("scraper exited (exit 0)")
 
     def test_08_reboot(self):
+        os.makedirs(self.r.p("/run/thimsy/boot"), exist_ok=True)   # rcS's
         self.assertEqual(self.ask(80, "reboot"), "ok")
         wait_for(lambda: self.ran("reboot"), what="reboot")
         self.assertIn("thimsy-session: reboot requested", self.r.read("/dev/kmsg"))
+        self.assertRegex(self.r.read("/run/thimsy/boot/shutdown"), r"^reboot \d+\.\d\d \d+\.\d\d\n$")   # rcK's
         self.assertEqual(self.ran("poweroff"), [])
 
 
@@ -3354,6 +3367,7 @@ class AnExt4DriveWaitsForADecision(PersistKeys, SessionCase):
         self.assertEqual(self.ask(6, "poweroff"), "ok")
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
+        self.assertEqual(self.prop("sys.thimsy.shutdown_restart"), "0")
         self.assertEqual(self.ran("reboot"), [])
         # Until init stops the session: nothing else is taken, a sleep above all.
         self.assertEqual(self.ask(7, "sleep"), "error:shutting down")
@@ -4317,7 +4331,7 @@ class WebdavWithoutTheClient(SessionCase):
 
 
 class SystemUpdate(SessionCase):
-    """The Update module (src/modules/Update.h, CU-UPDATER) with a fake thimsy-update: the update
+    """The Update module (src/modules/Update.h, CU-UPDATER, CU-ONE-COPY) with a fake thimsy-update: the update
     verb with Nano's package key, the tool run on the file under the root, its state as Nano reads
     it, a refused path, and Nano's first frame settling once (not a trial boot here)."""
 
@@ -4372,6 +4386,25 @@ class UpdateTrialSwitchOff(SessionCase):
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         order = [c.strip() for c in self.commands() if c.startswith(("thimsy-update", "poweroff"))]
         self.assertEqual(order, ["thimsy-update commit", "thimsy-update over", "poweroff"])
+
+
+class UpdateTrialMenuCrashes(SessionCase):
+    """CU-ONE-COPY-5: a new version on trial whose Nano dies of a fault: nothing is kept, and the third
+    crash restarts the device, which uses up one of the trial's starts."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n")
+        r.write("/run/thimsy/boot/deferred-done", "3.00\n")
+        r.tool("thimsy-update", TOOL)
+        r.tool("thimsy-nano", TOOL + 'printf 1 > "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.nano.menu_shown"\n'
+               "sleep 1\nkill -SEGV $$\n")
+
+    def test_the_third_crash_restarts(self):
+        wait_for(lambda: self.ran("reboot"), what="reboot")
+        self.assertEqual(self.prop("sys.thimsy.nano.crashes"), "3")
+        self.logs("the menu has crashed 3 times: restarting")
+        self.assertEqual(self.ran("thimsy-update"), [])
 
 
 # CHARGE-SCREEN: a stand-in for thimsy-charge that logs its arguments and exits with the code a test

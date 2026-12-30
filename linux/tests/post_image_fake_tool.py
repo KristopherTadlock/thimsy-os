@@ -22,7 +22,8 @@ can be followed end to end without Buildroot:
     sector 64, the cfg's disk-uuid and partition-uuid values, info at the
     cfg's size (64 MiB on RK3566) with the start of info.vfat at its place,
     and the 1 MiB tail after it; "basic" adds a second Microsoft basic data
-    entry (a vold breach);
+    entry (a vold breach); a cfg with a bundle (linux/docs/programs.md 2) gets the
+    guard where games will be, the bundle at the cfg's place and the tail after it;
   * bmaptool create writes the image's digest as its map;
   * fit.py build writes cards/<id>/fit/boot.img with the THIMSFIT header;
   * gpt_check.py fails for the device $FAKE_GPT_BAD names.
@@ -88,6 +89,7 @@ def write_fake_erofs(path: str, files: Dict[str, str], links: Optional[Dict[str,
     content = {"files": files, "links": links or {}, "modes": modes or {}}
     with open(path, "wb") as f:
         f.write(b"\0" * 1024 + EROFS_MAGIC + json.dumps(content, sort_keys=True).encode())
+        f.write(b"\0" * (-f.tell() % 4096))   # whole blocks, as mkfs.erofs writes them
 
 
 def read_fake_erofs(path: str) -> Tree:
@@ -95,7 +97,7 @@ def read_fake_erofs(path: str) -> Tree:
         data = f.read()
     if data[1024:1028] != EROFS_MAGIC:
         raise SystemExit("fsck.erofs: %s: not an EROFS image" % path)
-    return json.loads(data[1028:].decode())
+    return json.loads(data[1028:].split(b"\0", 1)[0].decode())
 
 
 def mkfs_erofs(args: List[str]) -> int:
@@ -106,7 +108,7 @@ def mkfs_erofs(args: List[str]) -> int:
     out, src = native(pos[0]), native(pos[1])
     write_fake_erofs(out, **tree(src))
     pad = os.environ.get("FAKE_EROFS_BYTES")
-    if pad:
+    if pad and os.path.basename(out) == "rootfs.erofs":   # not the start system's
         with open(out, "r+b") as f:
             f.truncate(int(pad))
     return 0
@@ -240,21 +242,38 @@ def genimage(args: List[str]) -> int:
         if os.path.isfile(p):
             with open(p, "rb") as f:
                 fs[g.DATA_END] = f.read(4096)
+        for e in im["partitions"]:
+            if e["name"] in ("guard", "bundle"):
+                with open(os.path.join(opts["--inputpath"], e["name"] + ".img"), "rb") as f:
+                    data = f.read()
+                at = parts[4][2] + info_s + 2 * g.MIB_S if e["name"] == "guard" else e["offset"] // 512
+                fs[at] = data
+                end = max(end, at + len(data) // 512) if e["name"] == "bundle" else end
         g.write_image(out, parts, end + g.MIB_S, idbloader=idb, fs=fs, guids=guids, disk=disk)
     else:
-        with open(out, "w", encoding="utf-8") as f:
-            json.dump({"inputs": inputs}, f, sort_keys=True)
+        # As long as a card's first 8 MiB, where the update record goes (card_inputs reads the text).
+        with open(out, "wb") as raw:
+            raw.write(json.dumps({"inputs": inputs}, sort_keys=True).encode())
+            raw.truncate(8 << 20)
     return 0
+
+
+def card_inputs(path: str) -> Dict[str, Dict[str, object]]:
+    """What the fake genimage took for a card."""
+    with open(path, "rb") as f:
+        return json.loads(f.read(1 << 20).split(b"\0", 1)[0].decode())["inputs"]
 
 
 def bmaptool(args: List[str]) -> int:
     if len(args) != 4 or args[:2] != ["create", "-o"]:
         print("bmaptool: want create -o MAP IMAGE, got %r" % args, file=sys.stderr)
         return 2
+    digest = hashlib.sha256()
     with open(native(args[3]), "rb") as f:
-        digest = hashlib.sha256(f.read()).hexdigest()
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
     with open(native(args[2]), "w", encoding="utf-8") as f:
-        f.write(digest)
+        f.write(digest.hexdigest())
     return 0
 
 
@@ -271,7 +290,7 @@ def fit_py(args: List[str]) -> int:
     body = (" ".join(args)).encode()
     sectors = (len(body) + 511) // 512
     with open(os.path.join(out, "boot.img"), "wb") as f:
-        f.write((b"THIMSFIT" + struct.pack("<I", sectors)).ljust(512, b"\0") + body)
+        f.write((b"THIMSFIT" + struct.pack("<IIH", sectors, 1, 0)).ljust(512, b"\0") + body)
     return 0
 
 

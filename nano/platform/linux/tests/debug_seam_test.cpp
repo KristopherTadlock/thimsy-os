@@ -38,6 +38,7 @@
 #include "platform/seams/Debug.h"
 
 using compat_test::ScratchDir;
+using nanoseam::debug::SetResult;
 
 namespace {
 
@@ -117,7 +118,7 @@ TEST_F(LinuxDebugSeam, PasswordSetIsTheSessionsKeyAndFailsClosed) {
 
 TEST_F(LinuxDebugSeam, ThePasswordGoesToTheSessionInAFileOfNanos) {
     answerWith("ok");
-    EXPECT_TRUE(nanoseam::debug::setPassword("s3cret pass"));
+    EXPECT_TRUE(nanoseam::debug::setPassword("s3cret pass") == SetResult::Ok);
     ASSERT_EQ(written.size(), 1u);
     const std::string& w = written[0];
     const std::string verb = w.substr(w.find(':') + 1);
@@ -135,7 +136,7 @@ TEST_F(LinuxDebugSeam, ThePasswordGoesToTheSessionInAFileOfNanos) {
 TEST_F(LinuxDebugSeam, ARefusalOrNoAnswerLeavesNoFile) {
     takeFile = false;   // a session that refused without taking it
     answerWith("error:no password file");
-    EXPECT_FALSE(nanoseam::debug::setPassword("pw"));
+    EXPECT_TRUE(nanoseam::debug::setPassword("pw") == SetResult::Failed);
     ASSERT_EQ(written.size(), 1u);
     EXPECT_EQ(texts[0], "pw\n");
     EXPECT_TRUE(entries(run).empty());
@@ -144,22 +145,39 @@ TEST_F(LinuxDebugSeam, ARefusalOrNoAnswerLeavesNoFile) {
     std::vector<std::string> sent;
     h.sessionRequest = [&sent](const std::string& verb) { sent.push_back(verb); };
     nanolinux::sysseams::setHooksForTest(h);
-    EXPECT_FALSE(nanoseam::debug::setPassword("pw"));
+    EXPECT_TRUE(nanoseam::debug::setPassword("pw") == SetResult::Failed);
     nanolinux::sysseams::setHooksForTest(nanolinux::sysseams::Hooks());
     EXPECT_EQ(sent.size(), 1u);
     EXPECT_TRUE(entries(run).empty());
 }
 
+// Why it was refused: the published default by name, anything else as a failure.
+TEST_F(LinuxDebugSeam, ThePublicPasswordIsNamed) {
+    answerWith("error:public password");
+    EXPECT_TRUE(nanoseam::debug::setPassword("pw") == SetResult::Public);
+    EXPECT_TRUE(entries(run).empty());
+}
+
+TEST_F(LinuxDebugSeam, AnyOtherErrorIsAFailure) {
+    for (const char* why : {"error:thimsy-ssh-passwd exited 1", "error:a password is being set", "error:",
+                            "error:not the public password"}) {
+        if (answerer >= 0) nanocompat::removePropertyObserver(answerer);
+        answerWith(why);
+        EXPECT_TRUE(nanoseam::debug::setPassword("pw") == SetResult::Failed) << why;
+    }
+    EXPECT_TRUE(entries(run).empty());
+}
+
 TEST_F(LinuxDebugSeam, ABadPasswordIsRefusedWithoutAsking) {
     answerWith("ok");
-    EXPECT_FALSE(nanoseam::debug::setPassword(""));
-    EXPECT_FALSE(nanoseam::debug::setPassword("two\nlines"));
-    EXPECT_FALSE(nanoseam::debug::setPassword("carriage\r"));
-    EXPECT_FALSE(nanoseam::debug::setPassword(std::string("nul\0x", 5)));
-    EXPECT_FALSE(nanoseam::debug::setPassword(std::string(256, 'x')));
+    EXPECT_TRUE(nanoseam::debug::setPassword("") == SetResult::Failed);
+    EXPECT_TRUE(nanoseam::debug::setPassword("two\nlines") == SetResult::Failed);
+    EXPECT_TRUE(nanoseam::debug::setPassword("carriage\r") == SetResult::Failed);
+    EXPECT_TRUE(nanoseam::debug::setPassword(std::string("nul\0x", 5)) == SetResult::Failed);
+    EXPECT_TRUE(nanoseam::debug::setPassword(std::string(101, 'x')) == SetResult::TooLong);   // dropbear's limit
     EXPECT_TRUE(written.empty());
     EXPECT_TRUE(entries(run).empty());
-    EXPECT_TRUE(nanoseam::debug::setPassword(std::string(255, 'x')));
+    EXPECT_TRUE(nanoseam::debug::setPassword(std::string(100, 'x')) == SetResult::Ok);
 }
 
 TEST_F(LinuxDebugSeam, HelpTextIsSshs) {

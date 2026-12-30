@@ -505,6 +505,9 @@ class Mover {
             return sameBytes(src, unit.rel, folderFd_.get(), cardRel) ? There::Same : There::Other;
         }
         if (!S_ISDIR(st.st_mode)) return There::Other;
+        // A folder with no file in it is no save (hakuX's states/, emptied by the item before its own): whatever
+        // the card has under that name stays, and there is no second copy to keep or to tell of.
+        if (std::all_of(unit.nodes.begin(), unit.nodes.end(), [](const Node& n) { return n.dir; })) return There::Same;
         std::vector<Node> have;
         const Failure before = failure_;
         if (!list(folderFd_.get(), cardRel, 1, &have)) {

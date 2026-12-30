@@ -44,6 +44,9 @@ bool becomeUser(uid_t uid, gid_t gid, const std::vector<gid_t>& groups, std::str
 // applyLimits (a limit that cannot be set is written to stderr, the child's log, and skipped),
 // becomeUser and no_new_privs.
 bool dropToUser(const UserCreds& creds, std::string* err);
+// Deletes the files "core.*" in folder (kNanoCoreDir) but the one named keep: the memory of a helper of
+// Nano's that crashed, whose room Nano's own may need. The folder is nano's, so no link is followed.
+void dropOtherCores(const std::string& folder, const std::string& keep);
 // Gives uid the pipes among this process's fds 0, 1 and 2, so that it may open them again by name
 // (/dev/stdout, /proc/self/fd/1). Anything else there (a log file, /dev/null, a terminal) keeps its
 // owner. As root, before dropToUser.

@@ -164,6 +164,7 @@ bool Gpt::load(const Disk& disk, std::string* err) {
     }
     entries_ = std::move(ents);
     entrySize_ = h.entrySize;
+    loadedCrc_ = h.entriesCrc;
     firstUsable_ = h.firstUsable;
     lastUsable_ = h.lastUsable;
     disk_ = h.disk;
@@ -221,12 +222,33 @@ bool Gpt::save(Disk& disk, std::string* err) const {
     const uint32_t crc = crc32(arr.data(), arr.size());
     arr.resize((arr.size() + sectorSize_ - 1) / sectorSize_ * sectorSize_, 0);
     const uint64_t last = diskSectors_ - 1;
-    const std::vector<uint8_t> primary = encodeHeader(1, last, primaryEntriesLba_, crc);
-    const std::vector<uint8_t> backup = encodeHeader(last, 1, backupEntriesLba_, crc);
-    return disk.write(primaryEntriesLba_ * sectorSize_, arr.data(), arr.size(), err) &&
-           disk.write(1ull * sectorSize_, primary.data(), primary.size(), err) && disk.flush(err) &&
-           disk.write(backupEntriesLba_ * sectorSize_, arr.data(), arr.size(), err) &&
-           disk.write(last * sectorSize_, backup.data(), backup.size(), err) && disk.flush(err);
+    struct Copy {
+        uint64_t entriesLba, headerLba;
+        std::vector<uint8_t> header;
+    };
+    const Copy copies[2] = {{primaryEntriesLba_, 1, encodeHeader(1, last, primaryEntriesLba_, crc)},
+                            {backupEntriesLba_, last, encodeHeader(last, 1, backupEntriesLba_, crc)}};
+    for (int i = 0; i < 2; i++) {
+        const Copy& c = copies[fromBackup_ ? i : 1 - i];
+        if (!disk.write(c.entriesLba * sectorSize_, arr.data(), arr.size(), err) ||
+            !disk.write(c.headerLba * sectorSize_, c.header.data(), c.header.size(), err) || !disk.flush(err)) {
+            return false;
+        }
+        Header h;
+        std::vector<GptEntry> back;
+        if (!readCopy(disk, c.headerLba, &h, &back, err)) return false;
+        if (h.entriesCrc != crc) {
+            if (err) *err = "the partition table reads back different";
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Gpt::otherCopySame(const Disk& disk) const {
+    Header h;
+    std::vector<GptEntry> ents;
+    return readCopy(disk, fromBackup_ ? 1 : diskSectors_ - 1, &h, &ents, nullptr) && h.entriesCrc == loadedCrc_;
 }
 
 size_t Gpt::find(const std::string& name) const {

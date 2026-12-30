@@ -622,8 +622,9 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         const float fg = (mUserFontScale > 0.05f) ? mUserFontScale : 1.0f;
         const float glyphR = fminf(MIN_FONT_S * sc * 0.70f * fg, ph * 0.40f), lw = fmaxf(1.5f, 2.0f * sc);
         auto pillW = [&](const char* label) { return glyphR * 2.0f + gap + measureText(trDyn(label), fsHint) + btnPad * 2.0f; };
+        const char* back = nanobackgames::prompt(backToGamesAct());   // "Game" where Back opens it
         // The centre pill fits between Back and Open: its label shrinks when a translation is long.
-        const float centreMaxW = rw - pad * 2.0f - 2.0f * fmaxf(pillW("Back"), pillW("Open")) - btnPad * 2.0f;
+        const float centreMaxW = rw - pad * 2.0f - 2.0f * fmaxf(pillW(back), pillW("Open")) - btnPad * 2.0f;
         auto drawLegend = [&](int role, const char* label, int align, uint16_t code) {   // align: 0 left, 1 right, 2 centre
             const char* lbl = trDyn(label);
             float lfs = fsHint;
@@ -645,7 +646,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
             drawText(lbl, gcx + glyphR + gap, py + (ph - MIN_FONT_S * sc * fg * (lfs / fsHint)) * 0.5f, lfs, atc, atc, atc, 1.0f);
         };
         drawLegend(0, "Open", 1, BTN_SOUTH);    // A Open (right)
-        drawLegend(1, "Back", 0, BTN_EAST);     // B Back (left)
+        drawLegend(1, back, 0, BTN_EAST);       // B Back (left)
         // Centre hint: "Y Info" for a focused game with scraped art, or "Y Pin" for a focused app
         // (mirrors the Y-to-pin shortcut so Minima advertises the affordance). Both are BTN_WEST.
         if (minSe) drawLegend(2, "Info", 2, BTN_WEST);

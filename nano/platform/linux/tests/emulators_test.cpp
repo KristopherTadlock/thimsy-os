@@ -1764,16 +1764,26 @@ class ShippedDefinitions : public DefinitionsTest {
         return out;
     }
 
+    // Whether an entry of the table's defaults_not_on leaves this family out.
+    static bool notOn(const android::njson::Value& entry, const emudefs::DeviceFacts& f) {
+        for (const android::njson::Value& family : entry.find("families")->arr)
+            if (family.str == f.family) return true;
+        return false;
+    }
+
     android::njson::Value table;
     emudefs::LoadResult loaded;
 };
 
 TEST_F(ShippedDefinitions, EachDeviceGetsTheTablesDefaultsAndTheyRunThere) {
-    std::vector<std::string> want;
-    for (const auto& kv : table.find("defaults")->obj) want.push_back(kv.first + "=" + kv.second.asString());
-    std::sort(want.begin(), want.end());
-    ASSERT_FALSE(want.empty());
+    std::vector<std::string> all;
+    for (const auto& kv : table.find("defaults")->obj) all.push_back(kv.first + "=" + kv.second.asString());
+    ASSERT_FALSE(all.empty());
     for (const emudefs::DeviceFacts& f : devices()) {
+        std::vector<std::string> want = all;
+        for (const auto& kv : table.find("defaults_not_on")->obj)
+            if (!notOn(kv.second, f)) want.push_back(kv.first + "=" + kv.second.find("emulator")->asString());
+        std::sort(want.begin(), want.end());
         auto emus = make(f);
         std::vector<std::string> got;
         for (const nanoplat::SystemEmulator& e : emus->imageDefaults()) {
@@ -1816,21 +1826,23 @@ TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
         ASSERT_TRUE(apps && scopes && browsers);
         std::vector<std::string> got;
         for (const nanoplat::ListedApp& a : *apps) got.push_back(a.package + "=" + a.label);
-        EXPECT_EQ(got, (std::vector<std::string>{"com.flycast.emulator=Flycast", "com.joeysretro.joey64=Joey64",
-                                                 "emu:portmaster-gui=PortMaster", "org.ppsspp.ppsspp=PPSSPP",
-                                                 "com.retroarch.aarch64=RetroArch", "org.scummvm.scummvm=ScummVM",
-                                                 "emu:cog=Web Browser"}))
-            << f.family;
+        const bool xbox = !notOn(*table.find("defaults_not_on")->find("xbox"), f);   // hakuX, where it is shown
+        std::vector<std::string> want{"com.flycast.emulator=Flycast", "com.joeysretro.joey64=Joey64",
+                                      "emu:portmaster-gui=PortMaster", "org.ppsspp.ppsspp=PPSSPP",
+                                      "com.retroarch.aarch64=RetroArch", "org.scummvm.scummvm=ScummVM",
+                                      "emu:cog=Web Browser"};
+        if (xbox) want.insert(want.begin() + 1, "com.rfandango.haku_x=hakuX");
+        EXPECT_EQ(got, want) << f.family;
         got.clear();
         std::set<std::string> labels;   // no two rows alike
         for (const nanoplat::PadActionApp& a : *scopes) {
             got.push_back(a.id);
             EXPECT_TRUE(labels.insert(a.label).second) << a.label;
         }
-        EXPECT_EQ(got, (std::vector<std::string>{"flycast", "joey64", "mupen64plus", "portmaster-gui",
-                                                 "portmaster", "ppsspp", "retroarch", "scummvm", "seedlessds",
-                                                 "cog", "yabasanshiro2"}))
-            << f.family;
+        want = {"flycast", "joey64", "mupen64plus", "portmaster-gui", "portmaster", "ppsspp",
+                "retroarch", "scummvm", "seedlessds", "cog", "yabasanshiro2"};
+        if (xbox) want.insert(want.begin() + 1, "hakux");
+        EXPECT_EQ(got, want) << f.family;
         ASSERT_EQ(browsers->size(), 1u);
         EXPECT_EQ((*browsers)[0].component, "emu:cog/browser");
         const std::vector<nanoplat::PlatformSystem> systems = emus->platformSystems();
@@ -1863,6 +1875,8 @@ TEST_F(ShippedDefinitions, SavesAreInAndroidsFoldersOnTheCard) {
             "/storage/.config/yabasanshiro2/bios => yabasanshiro2/bios",
             "/storage/.config/yabasanshiro2/*.ram => yabasanshiro2",
             "/storage/.local/share/mupen64plus/save -> mupen64plus/save",
+            "/storage/.local/share/hakux/files/native/states => hakux/native/states",
+            "/storage/.local/share/hakux/files/native -> hakux/native whole",
             "/storage/.config/retroarch/saves -> retroarch/saves",
             "/storage/.config/retroarch/states -> retroarch/states",
             "/storage/.config/retroarch/cheats -> retroarch/cheats",
@@ -1891,6 +1905,8 @@ TEST_F(ShippedDefinitions, BiosFoldersAndSettingsFilesAreTheEmulatorsOwn) {
     nanolinux::biosLayoutFor("/storage/1234-ABCD", loaded.defs, f, root, &l);
     EXPECT_EQ(l.slotDirs, (std::map<std::string, std::string>{
                               {"flycast", "/storage/1234-ABCD/emulator_config/flycast/data"},
+                              {"hakux", "/storage/.local/share/hakux/files/console"},
+                              {"hakux_c", "/storage/1234-ABCD/emulator_config/hakux/native/hdd/Partition2"},
                               {"joey64", "/storage/1234-ABCD/emulator_config/joey64/bios"},
                               {"ppsspp_font", "/storage/1234-ABCD/emulator_config/ppsspp/PSP/flash0/font"},
                               {"retroarch", "/storage/1234-ABCD/emulator_config/retroarch/system"},
@@ -1899,6 +1915,8 @@ TEST_F(ShippedDefinitions, BiosFoldersAndSettingsFilesAreTheEmulatorsOwn) {
     nanolinux::biosLayoutFor("", loaded.defs, f, root, &l);
     EXPECT_EQ(l.slotDirs, (std::map<std::string, std::string>{
                               {"flycast", "/storage/.local/share/flycast"},
+                              {"hakux", "/storage/.local/share/hakux/files/console"},
+                              {"hakux_c", "/storage/.local/share/hakux/files/native/hdd/Partition2"},
                               {"joey64", "/storage/.local/share/joey64/files/bios"},
                               {"ppsspp_font", "/storage/.config/ppsspp/PSP/flash0/font"},
                               {"retroarch", "/storage/.config/retroarch/system"},

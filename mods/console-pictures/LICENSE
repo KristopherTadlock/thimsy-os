@@ -14,8 +14,8 @@ pixel scene of its own.
   International licence (CC BY-NC 4.0), with the photo credits kept: credit
   "Console picture by the Thimsy OS project", plus the photo's credit.
 - Public-domain and CC0 photos are credited as a courtesy.
-- androidapps.webp and ports.webp are drawn by the Thimsy OS project, with no
-  photo in them.
+- androidapps.webp, auto-lastplayed.webp and ports.webp are drawn by the
+  Thimsy OS project, with no photo in them.
 - elektor.webp is a stand-in: no freely licensed photo of the Elektor TV
   Games Computer was found, so it shows a home-built microcomputer from an
   Elektor design of 1977 (an SC/MP system, per the photo's file name).
@@ -55,6 +55,10 @@ atom.webp: CC BY-NC 4.0, the Thimsy OS project, with the photo credits
   Author:  Simon Inns
   Licence: CC BY 2.0
   Source:  https://commons.wikimedia.org/wiki/File:Acorn_Atom_1981.jpg
+
+auto-lastplayed.webp: CC BY-NC 4.0, the Thimsy OS project
+  An original drawing with no photo; its source is
+  mods/console-pictures/drawings/auto-lastplayed.html in the Thimsy OS repository.
 
 cannonball.webp: CC BY-SA 3.0, the licence of its source photo
   Photo:   Outrun-sit-down-cabinet.jpg

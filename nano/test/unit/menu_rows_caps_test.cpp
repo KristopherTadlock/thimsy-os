@@ -25,11 +25,12 @@ RowCaps capsWithout(const std::string& off) {
     if (off == "SlideSwitch") c.slideSwitch = false;
     if (off == "MouseMode") c.mouseMode = false;
     if (off == "Wifi") c.wifi = false;
+    if (off == "DebugPassword") c.debugPassword = false;
     return c;
 }
 
 const char* const kCaps[] = {"QuickResume", "KeepRunning", "WebBrowser", "AppOrientation", "SlideSwitch", "MouseMode",
-                             "Wifi"};
+                             "Wifi", "DebugPassword"};
 
 // The Home Categories order as mCatOrder holds it: id, Shown.
 using Order = std::vector<std::pair<std::string, bool>>;
@@ -49,7 +50,7 @@ struct EmptyIds {
 
 // ---- The row gates ----
 
-// The firmware answers true for every capability: every gated row shows, as before.
+// Every capability: every gated row shows.
 TEST(MenuRowsCaps, AllCapsShowEveryRow) {
     const RowCaps all;
     for (const char* row : {"Quick Resume", "Internet Browser", "Internet Search", "Default Browser",
@@ -109,6 +110,14 @@ TEST(MenuRowsCaps, WifiRowsNeedTheCap) {
         EXPECT_TRUE(featureRowShown(row, c)) << row;
 }
 
+// Debugging Password is Linux's (CU-DEBUG-PASSWORD-1): without the cap it goes, its neighbours stay.
+TEST(MenuRowsCaps, DebuggingPasswordNeedsTheCap) {
+    const RowCaps c = capsWithout("DebugPassword");
+    EXPECT_FALSE(featureRowShown("Debugging Password", c));
+    for (const char* row : {"USB Debugging", "Wireless Debugging", "Show Touches"})
+        EXPECT_TRUE(featureRowShown(row, c)) << row;
+}
+
 // Without Cap::AppOrientation: neither Screen Orientation row; with it, only over an app.
 TEST(MenuRowsCaps, AppOrientationNeedsTheCapAndAnApp) {
     EXPECT_FALSE(appOrientationRowShown(true, capsWithout("AppOrientation")));
@@ -144,6 +153,7 @@ TEST(MenuRowsCaps, EachCapHidesOnlyItsRows) {
         EXPECT_EQ(slideBehaviourShown(false, c), o != "SlideSwitch") << off;
         EXPECT_EQ(mouseModeRowShown(true, true, c), o != "MouseMode") << off;
         EXPECT_EQ(featureRowShown("Internet Connection", c), o != "Wifi") << off;
+        EXPECT_EQ(featureRowShown("Debugging Password", c), o != "DebugPassword") << off;
         // A row no capability gates always shows.
         EXPECT_TRUE(featureRowShown("System Information", c)) << off;
     }

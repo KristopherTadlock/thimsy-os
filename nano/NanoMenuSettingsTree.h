@@ -128,7 +128,10 @@ public:
               SettingSource src, const char* key,
               const char* def, const char* options);
 
-    void action(const char* id, const char* label);
+    // With a source and a key the row also shows that setting's value, by its label in `options`.
+    void action(const char* id, const char* label,
+                SettingSource src = SettingSource::kNone, const char* key = "",
+                const char* def = "", const char* options = "");
 
     void screen(const char* id, const char* label, int screenId);
 

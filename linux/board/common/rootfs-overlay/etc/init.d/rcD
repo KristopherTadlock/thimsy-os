@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: MIT
 #
 # thimsy-session runs "rcD start" in the background once Nano has drawn its
-# first frame (sys.thimsy.nano.first_frame=1); rcK runs "rcD stop", which
-# stops them in reverse order. A failing script does not stop the others.
+# first frame (sys.thimsy.nano.first_frame=1). A failing script does not stop
+# the others. A shutdown does not stop them one by one: rcK ends every program
+# at once (CU-SHUTDOWN).
 #
 # D12drivers loads the Wi-Fi and Bluetooth drivers in the background, so D30net
 # and what follows it wait here until that is done, at most
@@ -71,6 +72,17 @@ start_all() {
 	done
 }
 
+# last_shutdown: how long each step of the last shutdown took, which rcK left on
+# the data partition. Taken once: a start after a power cut has none.
+last_shutdown() {
+	_file=$THIMSY_CONFIG_ROOT/last-shutdown
+	thimsy_own_file "$_file" || return 0
+	_line=
+	read -r _line < "$_file" || :
+	rm -f "$_file"
+	[ -z "$_line" ] || thimsy_log rcD "last shutdown: $_line"
+}
+
 action=${1:-start}
 case $action in
 start)
@@ -83,20 +95,11 @@ start)
 		start_all all
 	fi
 	thimsy_mark deferred-done
+	last_shutdown
 	thimsy_log rcD "deferred services started"
 	;;
-stop)
-	list=
-	for s in "$R"/etc/init.d/deferred/D[0-9][0-9]*; do
-		[ -x "$s" ] || continue
-		list="$s $list"
-	done
-	for s in $list; do
-		"$s" stop || thimsy_log rcD "${s##*/} stop failed ($?)"
-	done
-	;;
 *)
-	echo "usage: $0 start|stop" >&2
+	echo "usage: $0 start" >&2
 	exit 2
 	;;
 esac

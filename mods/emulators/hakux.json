@@ -1,0 +1,64 @@
+{
+  "schema": 1,
+  "id": "hakux",
+  "name": "hakuX",
+  "kind": "standalone",
+  "icon": "/usr/share/thimsy/app-icons/hakux.png",
+  "packages": ["com.rfandango.haku_x"],
+  "systems": ["xbox"],
+  "extensions": [".iso", ".xiso"],
+  "config": {"home": "/storage/.local/share/hakux"},
+  "bios": [
+    {"slot": "hakux", "dir": "{home}/files/console"},
+    {"slot": "hakux_c", "dir": "{card}/emulator_config/hakux/native/hdd/Partition2", "no_card_dir": "{home}/files/native/hdd/Partition2"}
+  ],
+  "devices": {"not_families": ["h700", "rk3326", "rk3399", "s922x"], "min_ram_mb": 1800},
+  "storage": {"card_folder": "hakux"},
+  "defaults": [{"system": "xbox"}],
+  "files": {
+    "shared": [
+      {"base": "share", "rel": "files/native/states", "card": "native/states", "class": "states", "point": "none"},
+      {"base": "share", "rel": "files/native", "card": "native", "class": "drive", "unit": "folder"}
+    ]
+  },
+  "launch": {
+    "linux": [
+      {
+        "id": "hakux",
+        "name": "hakuX",
+        "argv": ["/usr/share/thimsy/hakux/hakux-run", "{file.path}"],
+        "env": {"HOME": "/storage", "HAKUX_HOME": "/storage/.local/share/hakux"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "none"},
+        "first_frame_timeout_s": 60,
+        "close": {"step": "sigterm", "grace_ms": 12000},
+        "exit_key": "hotkey+start"
+      },
+      {
+        "id": "app",
+        "name": "hakuX",
+        "argv": ["/usr/share/thimsy/hakux/hakux-run"],
+        "env": {"HOME": "/storage", "HAKUX_HOME": "/storage/.local/share/hakux"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": true,
+        "rotation": {"mode": "none"},
+        "first_frame_timeout_s": 60,
+        "close": {"step": "sigterm", "grace_ms": 12000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "hakuX's Linux build from Kristopher's fork (KristopherTadlock/hakuX), package hakux (linux/package/hakux); it stands for Android's hakuX (com.rfandango.haku_x), the Xbox emulator on both builds (docs/linux/DECISIONS.md CU-HAKUX-LINUX-2). thimsy-os carries no hakuX code.",
+    "hakux-run gives hakuX the drives' ROMs/xbox (HAKUX_GAMES), the display's card, its cache on the games drive and, on RK3566, PanVK's opt-in, then execs /usr/bin/hakux with the game: hakuX's exit codes reach the stage's log (0 a normal end, 3 a game that did not start, 4 another hakuX runs, 70 a crash).",
+    "devices: hakuX draws with Vulkan only, so it is hidden where the image has no Vulkan driver for it (Mali-G31 and T860; the S922X's G52 has no opt-in yet), and with less than 2 GB. Its speed on RK3566 is not measured (OA-22): the first device run decides whether that family joins not_families.",
+    "files.shared: the Xbox's hard disk (files/native/hdd, with the games' saves) and the save states are emulator_config/hakux/native on the games drive. On Android the disk stays on internal storage (hakuxhdd-1); here /storage is 256 MiB in all and one game's cache fills it (CU-HAKUX-LINUX-6). states has a row of its own so that two states never put a whole folder aside.",
+    "bios: hakuX needs no Xbox system file to run a game. files/console is what it signs another console's saves with, Partition2 the Xbox's C: with the dashboard, both optional.",
+    "hook preload: hakux-game shows its frames through libdrm's legacy page flips, which libthimsy-plane takes over, and pauses by the plane's gate. rotation none: the game program turns its own picture and menus by THIMSY_PANEL_ROTATION, which the hook's launches get in every mode; Thimsy's SDL turns the library's window.",
+    "close: SIGTERM, which hakux passes to the program running, and kills it after 10 s; the stage waits a little longer.",
+    "The app entry is hakuX's own library, which Nano lists in Applications as Android lists hakuX. A game started there ends the library first and returns to it after, in one launch of the stage."
+  ]
+}

@@ -170,6 +170,8 @@ class SyncthingIo {
     virtual bool newDrive() = 0;
     // Cuts the log file back to nothing when it passes kLogCapBytes.
     virtual void trimLog() = 0;
+    // The covers over what of the system's is on the drive (io/DriveCovers.h), in the daemon's namespace.
+    virtual void coverDrive(pid_t pid, const std::string& drive, bool on) = 0;
 };
 
 // The device's (the namespace, the pack's loop mount, the dropped privileges) or, with
@@ -204,6 +206,7 @@ class SyncthingModule : public Module {
     void stop(Context& ctx) override;
     void onKeyChanged(Context& ctx, const std::string& key, const std::string& value) override;
     void onTimer(Context& ctx, int id) override;
+    void coverDrive(Context& ctx, const std::string& drive, bool on) override;
 
     // For tests.
     pid_t daemonPid() const { return pid_; }

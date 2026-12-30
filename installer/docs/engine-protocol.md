@@ -932,15 +932,22 @@ An old library where the games drive goes is re-adopted as basic data and
 never formatted, by D60firstboot's own tests: a complete exFAT at its own
 extent, a FAT or ext2/3/4 (the player formatted the drive on a PC) up to
 the card's last usable sector. NTFS is not one: Thimsy cannot mount it.
+An image whose programs are files on the games drive has them behind its
+partitions, and a 64 KiB guard where the games drive starts
+(`linux/docs/programs.md`, 2). Only such an image may run into the games
+area. A new card gets all of it. Over a library that is kept, only the
+partitions are written, up to the end of the table's 1 MiB tail, and the
+result says `"programs":"missing"` (`null` otherwise): the player gets them
+back from the update file, with Settings > Programs.
 When the catalog sets `linux.image_sha256`, or the caller passes
 `--expect-sha256` (the two must agree), the image must hash to it before
 the card is touched: a mismatch is `hash_mismatch` and nothing is erased.
-Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false,"drive_serial":"…"}`
+Result: `{"type":"result","ok":true,"image_bytes":N,"image_sha256":"…","games_bytes":N,"games_adopted":false,"programs":null,"drive_serial":"…"}`
 (`--dry-run` runs every pre-write check, the hash included, and reports
 `games_bytes` and the checked image's `image_sha256` (always: the hash
 of the image it checked, whether or not one was pinned) with
-`"dry_run":true`, plus `drive_serial`, `drive_seq`, `games_adopted`
-and `bl31_swap_required`, so the app can warn about all three before
+`"dry_run":true`, plus `drive_serial`, `drive_seq`, `games_adopted`,
+`programs` and `bl31_swap_required`, so the app can warn about them before
 anything is erased; `games_bytes` is the size of the adopted library's
 entry when one is kept). Stages: `check_image` (the dry run, and a write with an
 expected hash),

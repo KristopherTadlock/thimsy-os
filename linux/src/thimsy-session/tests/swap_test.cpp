@@ -383,6 +383,34 @@ TEST(Swap, OffLeavesCompressedMemoryAndNoFile) {
     EXPECT_EQ(r.last(), "place /storage/games-external");
 }
 
+// An update writes the old and the new system on the same drive.
+TEST(Swap, AnUpdateGetsTheFilesRoom) {
+    SwapRig r;
+    r.withFile();
+    r.set("sys.thimsy.update.state", "checking");
+    ASSERT_EQ(r.last(), "release");
+    r.done(SwapRig::line(0, 0, 600 * kM, 0));
+    r.set("sys.thimsy.update.state", "writing");
+    r.memory(20);   // compressed memory alone meanwhile
+    for (int i = 0; i < 40; ++i) r.after(1000);
+    EXPECT_EQ(r.jobs(), 4u);
+    r.set("sys.thimsy.update.state", "failed:io");
+    EXPECT_EQ(r.last(), "place /storage/games-external");
+}
+
+TEST(Swap, AnUpdateUnderAGameKeepsTheFileAsItIs) {
+    SwapRig r;
+    r.withFile();
+    r.open = true;
+    r.set("sys.thimsy.update.state", "writing");
+    r.memory(20);
+    for (int i = 0; i < 40; ++i) r.after(1000);
+    EXPECT_EQ(r.jobs(), 3u);
+    r.open = false;
+    r.after(30000);
+    EXPECT_EQ(r.last(), "release");
+}
+
 TEST(Swap, AnOldSizeMeansAutomatic) {
     SwapRig r;
     r.svc.store().set(android::swapplan::kSettingKey, "2048");

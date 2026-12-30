@@ -35,6 +35,7 @@ class TestStatusKeys(unittest.TestCase):
     def test_every_key_is_in_nanos_table(self) -> None:
         header = (LINUX.parent / "nano/bootscreen/NanoBootStatus.h").read_text(encoding="utf-8")
         table = header[header.index("kStatusTexts[]"):]
+        table = table[:table.index("};")]
         consts = dict(re.findall(r'constexpr const char (kStatus\w+)\[\] = "([\w-]+)"', header))
         known = set(re.findall(r'\{"([\w-]+)", "', table)) | {consts[c] for c in re.findall(r"\{(kStatus\w+), \"", table)}
         used = set(re.findall(r"(?m)^\s*(?:\[.*\] \|\| )?thimsy_status ([\w-]+)$", scripts_text()))
@@ -52,6 +53,50 @@ class TestStatusKeys(unittest.TestCase):
             words = json.loads(f.read_text(encoding="utf-8"))
             for line in lines:
                 self.assertTrue(words.get(line), "%s: %s" % (f.name, line))
+
+
+class TestStartTexts(unittest.TestCase):
+    """What the start system says (linux/docs/update.md): the program has only the pictures that
+    nano-bootpack --start draws from this table."""
+
+    def test_the_programs_keys_and_every_language(self) -> None:
+        import json
+        header = (LINUX.parent / "nano/bootscreen/NanoBootStatus.h").read_text(encoding="utf-8")
+        table = header[header.index("kStartTexts[]"):]
+        table = table[:table.index("};")]
+        found = re.findall(r'\{("\w+"|kStartHint), ((?:"[^"]*"\s*)+), \d, \d\}', table)
+        texts = {k.strip('"'): "".join(re.findall(r'"([^"]*)"', t)) for k, t in found}
+        self.assertEqual(set(texts), {"check", "install", "verify", "back", "kStartHint", "battery", "card",
+                                      "other", "file"})
+        used = set()
+        for name in ("start_main.cpp", "Starter.cpp"):
+            code = (LINUX / "src/thimsy-update/src" / name).read_text(encoding="utf-8")
+            used |= {k for k in texts if '"%s"' % k in code}
+        self.assertEqual(used, set(texts) - {"kStartHint"})
+        for f in sorted((LINUX.parent / "nano/ps3xmb/i18n").glob("*.json")):
+            words = json.loads(f.read_text(encoding="utf-8"))
+            for line in texts.values():
+                self.assertTrue(words.get(line), "%s: %s" % (f.name, line))
+
+    def test_what_nano_says_of_an_update(self) -> None:
+        """Every sentence of Nano's Linux Updater and of the dialogs around it."""
+        import json
+        nano = LINUX.parent / "nano"
+        code = (nano / "platform/linux/Updater.cpp").read_text(encoding="utf-8")
+        reasons = code[code.index("std::string reasonText"):]
+        reasons = reasons[:reasons.index("\n}\n")]
+        texts = ["".join(re.findall(r'"([^"]*)"', t))
+                 for t in re.findall(r'(?:return |filled\()((?:"[^"]*"\s*)+)', reasons)]
+        self.assertGreater(len(texts), 14)
+        ask = code[code.index('"There is no room to keep'):]
+        texts.append("".join(re.findall(r'"([^"]*)"', ask[:ask.index(";")])))
+        flow = (nano / "NanoMenuOta.cpp").read_text(encoding="utf-8")
+        result = flow[flow.index("nanoseam::updateResult(&version)"):]
+        texts += re.findall(r'trDyn\("([^"]+)"\)', result[:result.index("updateResultShown")])
+        for f in sorted((nano / "ps3xmb/i18n").glob("*.json")):
+            words = json.loads(f.read_text(encoding="utf-8"))
+            for t in texts:
+                self.assertTrue(words.get(t), "%s: %s" % (f.name, t))
 
 
 class TestPack(unittest.TestCase):
