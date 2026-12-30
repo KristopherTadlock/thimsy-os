@@ -37,6 +37,11 @@ RUST = """#!/bin/bash
 [ "$1" = aarch64-linux-android ] && [ -n "$RUST" ] || exit 3
 mkdir -p "$2" && printf '%s\\n' "$RUST" >"$2/libnano_ffi.a"
 """
+# rust/build.sh: the one for the PC says so.
+RUST_PC = """#!/bin/bash
+[ "$1" = x86_64-unknown-linux-gnu ] && [ "$3" = libnano_ffi_host.a ] || exit 4
+printf '%s for the PC\\n' "$RUST" >"$2/$3"
+"""
 LIB = "frameworks/base/cmds/gammaos-nano/prebuilt/libnano_ffi.a"
 PATCH = """diff --git a/a.txt b/a.txt
 --- a/a.txt
@@ -74,9 +79,10 @@ class System(util.TestCase):
                         self.path("repo/tools/nano-tree/nanotree"), ignore=shutil.ignore_patterns("__pycache__"))
         self.patch("one")
         self.write("repo/rust/nano-ffi.sh", RUST)
-        for name in ("Cargo.toml", "Cargo.lock", "toolchain.sh", "build.sh", "crates/nano-ffi/Cargo.toml",
-                     "crates/nano-ffi/src/lib.rs"):
-            self.write("repo/rust/" + name, "")
+        self.write("repo/rust/build.sh", RUST_PC)
+        for name in util.android_rust_files():
+            if name not in ("nano-ffi.sh", "build.sh"):
+                self.write("repo/rust/" + name, "")
         self.rust = "library one"
         self.write("bin/git-lfs", "#!/bin/sh\nexit 0\n", 0o755)
         self.write("bin/id", "#!/bin/sh\necho 1000\n", 0o755)   # root in the build's container
@@ -144,13 +150,17 @@ class System(util.TestCase):
         self.assertFails(self.system(), "the build failed (exit 7)")
         lib = self.path("tree", LIB)
         self.assertEqual(util.slurp(lib), b"library one\n")
+        pc = lib.replace("libnano_ffi.a", "libnano_ffi_host.a")
+        self.assertEqual(util.slurp(pc), b"library one for the PC\n")
         os.utime(lib, (1000, 1000))
+        os.utime(pc, (1000, 1000))
         proc = self.system()
         self.assertIn("wrote 0 file(s), removed 0", proc.stdout)
-        self.assertEqual(os.stat(lib).st_mtime, 1000)
+        self.assertEqual([os.stat(lib).st_mtime, os.stat(pc).st_mtime], [1000, 1000])
         self.rust = "library two"
         self.assertIn("wrote 0 file(s), removed 0", self.system().stdout)
         self.assertEqual(util.slurp(lib), b"library two\n")
+        self.assertEqual(util.slurp(pc), b"library two for the PC\n")
         # Rust that does not compile stops the build before Android's.
         ran = self.ran()
         self.rust = ""

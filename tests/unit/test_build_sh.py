@@ -200,8 +200,7 @@ class SystemImage(BuildSh):
         self.write("repo/patches/thimsy/series", "0001-a.patch\n0002-b.patch\n")
         self.write("repo/patches/thimsy/0001-a.patch", b"one\n")
         self.write("repo/patches/thimsy/0002-b.patch", b"two\n")
-        for name in ("Cargo.toml", "Cargo.lock", "toolchain.sh", "build.sh", "nano-ffi.sh", "crates/nano-ffi/Cargo.toml",
-                     "crates/nano-ffi/src/lib.rs"):
+        for name in util.android_rust_files():
             self.write("repo/rust/" + name, name)
         env = {"ROOT": self.folder("repo"), "SYSTEM_IMG": self.folder("aosp/system.img")}
         rust = "rust %s" % self.assertOk(self.bash(

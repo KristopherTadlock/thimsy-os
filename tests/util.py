@@ -9,6 +9,7 @@ import atexit
 import hashlib
 import importlib.util
 import os
+import re
 import shutil
 import signal
 import stat
@@ -181,7 +182,17 @@ def _kill_group(proc):
         pass
 
 
+def android_rust_files():
+    """The files and folders under rust/ that Android's build has a copy of (patch_series.sh), a folder as a file in it:
+    what a stand-in for the repository needs before the scripts take its rust/ for whole."""
+    names = re.search(r'(?m)^THIMSY_RUST_ANDROID="(.*)"$',
+                      slurp(os.path.join(ROOT, "tools", "nano-tree", "patch_series.sh"), text=True)).group(1)
+    return [name + "/lib.rs" if name.endswith("/src") else name for name in names.split()]
+
+
 _NANO_RUST = []
+# What a layer over Nano's Rust includes.
+NANO_RUST_HEADERS = ("NanoFfi.h", "NanoFfiCall.h", "NanoFfiWire.h")
 
 
 def nano_rust(work=None):
@@ -189,7 +200,7 @@ def nano_rust(work=None):
     (its compiler is downloaded the first time) where the C++ suites have theirs, and --gc-sections (nano/NanoFfi.h). It
     goes after the sources. WORK: a folder that the sources were copied to, which gets the headers of it."""
     if work:
-        for name in ("NanoFfi.h", "NanoFfiCall.h", "NanoFfiWire.h"):
+        for name in NANO_RUST_HEADERS:
             shutil.copyfile(os.path.join(ROOT, "nano", name), os.path.join(work, name))
     if not _NANO_RUST:
         if sys.platform != "linux" or os.uname().machine != "x86_64":

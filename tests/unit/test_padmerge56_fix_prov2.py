@@ -84,7 +84,7 @@ class EveryIncludedHeaderIsAvailable(util.TestCase):
         problems = []
         checked = 0
         for name, (headers, helpers, test) in sorted(PROGRAMS.items()):
-            have = set(headers) | set(helpers) | {test}
+            have = set(headers) | set(helpers) | {test} | set(util.NANO_RUST_HEADERS)   # the runner's
             todo = [r for r in list(helpers) + [test] + list(headers) if r.endswith((".h", ".cpp"))]
             seen = set()
             while todo:
