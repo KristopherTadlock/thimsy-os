@@ -1533,6 +1533,7 @@ private:
     void rebuildSecondarySurfaces(int w, int h);
     std::pair<int, int> mSecondarySeenSize{0, 0};
     void renderPanelBackdrop();
+    bool lookIsXmb() const { return !mNdsTheme && !mMinimaTheme && !mEsdeTheme; }
     void lookWaveUpdate();            // whether this look has the wave at all; else ps3bg never loads it
     void lookBgColor(float* r, float* g, float* b) const;   // a look's own background without a wallpaper
     void drawLookBackground(int panel);                     // that, or its wallpaper, where the wave would be
@@ -3205,6 +3206,7 @@ private:
     bool minimaPanelStep(bool optSrc, bool subOpen, int dir);   // side-panel list drag: one row
     bool minimaSliderStep(int steps);                    // side-panel slider: move by steps
     void minimaAccent(float& r, float& g, float& b) const;          // accent RGB from the shared Colour setting
+    void gpAccent(float* on, float* tint = nullptr) const;          // the controller screens' highlight: the look's accent, in the XMB as given
     NdsPal ndsTopPal() const;                                       // ndsPal() with the mint canvas + teal text recoloured to a non-Original accent
     bool   ndsEffectActive() const { return mNdsTheme && mCurrentEffect != 0; }   // a Background Effect replaces the DSi wallpaper/field
     void   drawNdsEffectBackdrop();                                 // render the effect (via its FBO) full-panel once per frame per panel
@@ -3294,6 +3296,7 @@ private:
     int   ndsFocusSel() const;             // current selection index of the focused carousel
     int   ndsFocusCount() const;           // number of cards in the focused carousel
     bool  minimaXmbModal(bool oskOnSecondary) const;
+    bool  renderMinimaModals();            // the option panel or dialog that is up, in Minima's style; false: none
     bool  ndsPlayerActive() const;         // a media player is up -> show the XMB player, not the carousel
     bool  ndsDlgIsSidePanel() const;       // the active dialog is a chooser/slider (list) vs a confirm (buttons)
     void  ndsSaveReturnPath();             // persist the nav path (cat + stack sels) before a launch-exit
@@ -3767,6 +3770,9 @@ private:
     bool   ndsDlgInfoPaged() const { return (mPs3DlgActive || mPs3DlgClosing) && !mPs3DlgGameInfo
                                           && !ndsDlgIsSidePanel() && (int)mPs3DlgOptions.size() <= 1
                                           && mNdsInfoPageCount > 1; }
+    // L/R turn the pages of the dialog that is up. The ES-DE search still shows its own in the XMB's style.
+    bool   dlgTurnsPages() const { return mPs3Xmb && !lookIsXmb() && !(mEsdeTheme && mGSearchActive)
+                                       && (ndsGameInfoActive() || ndsDlgInfoPaged()); }
     // App Information page (kind-0 dialog, filled asynchronously): "info" on an app sets
     // sys.gammaos.nano.appinfo_req=<pkg>#<n>, the framework writes the details file and
     // bumps sys.gammaos.nano.appinfo_gen, and we swap the "Loading..." body for it.
@@ -6258,6 +6264,7 @@ private:
     void vidPlChooserSelect();
     void vidPlChooserCancel();
     void drawVidPlChooser();
+    void drawListPlChoosers();              // this and the music's, opened from a list
     void videoSortApply();                  // re-sort mVideos by the current field+dir
     void videoSortCycleY();                 // Y on the Video column: cycle sort + banner
     std::string videoSortLabelCur() const;
@@ -6644,6 +6651,10 @@ private:
                                        // rescan / external edit; the indices would otherwise dangle)
     int  mMpIdx = 0;                   // position in mMpQueue
     int  mMpVis = 0;                   // 0 = XMB Waves, 1 = Canyon, 2 = Globe, 3.. = wallpaper effects
+    // The player starts on 0. Only the XMB look shows the waves for it at once; the others show their own
+    // background until Square has come round to them.
+    bool mMpWavesChosen = false;
+    bool mpWavesShown() const { return mMpActive && mMpVis == 0 && (lookIsXmb() || mMpWavesChosen); }
     float mMpCanyonAlpha = 0.0f;       // Waves<->Canyon crossfade (eased 0..1 over ~0.5s)
     float mMpGlobeAlpha = 0.0f;        // Globe crossfade (eased 0..1 over ~0.5s)
     float mMpGlobeLon = 0.0f;          // auto-rotating longitude for the Globe visualizer

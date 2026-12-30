@@ -1509,8 +1509,12 @@ void NanoMenu::renderPhotoGrid() {
     float slide = (1.0f - a) * 24.0f;
     // dark scrim over the wave background. In the Minima theme the picker must not reveal the
     // PS3 wave underneath (it renders over renderPs3Xmb via the "other modal" fallback), so lay
-    // down an OPAQUE black field - the flat NextUI canvas - instead of a translucent scrim.
-    if (mMinimaTheme) drawQuad(0, 0, (float)W, (float)H, 0.0f, 0.0f, 0.0f, 1.0f);
+    // down an OPAQUE field - its Background Colour, else black - instead of a translucent scrim.
+    if (mMinimaTheme) {
+        float r, g, b;
+        lookBgColor(&r, &g, &b);
+        drawQuad(0, 0, (float)W, (float)H, r, g, b, 1.0f);
+    }
     else              drawQuad(0, 0, (float)W, (float)H, 0.04f, 0.05f, 0.06f, 0.88f * a);
 
     float ts = fmaxf(1.0f, (float)H / 768.0f);

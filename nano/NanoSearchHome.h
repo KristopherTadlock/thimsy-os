@@ -138,10 +138,11 @@ struct EsdeRoute {
     bool wizardOnThisPanel = false; // the Wi-Fi / Bluetooth wizard is open and the keyboard shares its panel
     bool nativeMenuLevel = false;   // a menu level is open (mPs3Stack not empty)
     bool discList = false;          // the disc picker's own ES-DE list is the modal
+    bool overHome = false;          // a dialog, option panel or progress window drawn over the home itself
 };
 inline bool esdeDrawsXmbChrome(const EsdeRoute& r) {
     if (r.searchActive) return true;   // the search view and its keyboard, from wherever the search was opened
-    if (r.discList) return false;
+    if (r.discList || r.overHome) return false;
     return (r.modalOpen && (!r.keyboardOpen || r.wizardOnThisPanel)) || r.nativeMenuLevel;
 }
 
