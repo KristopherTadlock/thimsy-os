@@ -5544,6 +5544,7 @@ private:
     std::shared_ptr<PackInsRun> mPackInsRun;
     std::string mPackInsDir;               // the ES-DE folder it was started for
     int64_t mPackInsLookMs = 0;
+    bool mPackInsRescan = false;           // a run cut short by a computer's copy had brought games
     bool mPackInsRowsGiven = false;        // its rows went to scraperDrainResults
     void esdeStorePlayedTick();
     int64_t mEsdePlayedCheckMs = 0;

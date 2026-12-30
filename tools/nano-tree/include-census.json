@@ -3763,7 +3763,9 @@
   },
   "platform/host/PackIns.cpp": {
    "includes": [
-    "nano:platform/seams/PackIns.h"
+    "nano:platform/host/HostControl.h",
+    "nano:platform/seams/PackIns.h",
+    "shim:compat/include/cutils/properties.h"
    ]
   },
   "platform/host/PadAxes.cpp": {

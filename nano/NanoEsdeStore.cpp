@@ -1508,9 +1508,12 @@ void NanoMenu::esdeStoreTick() {
 // The pack-in games the library never got (platform/seams/PackIns.h), once per start of the home and per
 // ES-DE folder: a worker copies them, the library is scanned again when it did, and their rows go in as a
 // scrape's do, filling only what the lists have not (scraperDrainResults). Android has none and says so once.
+// The card is left to a computer that writes to it over MTP, as by the scans (mtpWritingNow): nothing starts
+// meanwhile, and a copy under way stops at its next piece and goes on once the computer is done.
 struct NanoMenu::PackInsRun {
     std::mutex mu;
     bool done = false;             // under mu
+    bool held = false;             // the worker's until done: it stopped for a computer's copy
     nanoseam::packins::Work work;   // the worker's until done
 };
 
@@ -1520,6 +1523,7 @@ void NanoMenu::packInsTick() {
     const int64_t now = (int64_t)uptimeMillis();
     if (now - mPackInsLookMs < 1000) return;
     mPackInsLookMs = now;
+    if (mtpWritingNow()) return;
     if (mBgScanThreadRunning || mBgScanResultReady || mBgScanAgain) return;   // the games' folders are known after it
     if (mPackInsDir != esdeDataDir()) {
         if (!mLibraryRead.known() || property_get_bool("sys.gammaos.nano.app_launched", false)) return;
@@ -1527,9 +1531,14 @@ void NanoMenu::packInsTick() {
         mPackInsRun = std::make_shared<PackInsRun>();
         mPackInsRowsGiven = false;
         std::thread([run = mPackInsRun, dir = mPackInsDir, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker()] {
-            nanoseam::packins::Work work = nanoseam::packins::bring(dir, quit);
+            bool held = false;
+            nanoseam::packins::Work work = nanoseam::packins::bring(dir, [&held, &quit] {
+                held = held || property_get_bool("sys.gammaos.nano.mtp_writing", false);   // mtpWritingNow
+                return held || quit();
+            });
             std::lock_guard<std::mutex> lk(run->mu);
             run->work = std::move(work);
+            run->held = held;
             run->done = true;
         }).detach();
         return;
@@ -1540,6 +1549,14 @@ void NanoMenu::packInsTick() {
         if (!mPackInsRun->done) return;
     }
     nanoseam::packins::Work& work = mPackInsRun->work;
+    if (mPackInsRun->held) {   // from the start again: what was copied stays, and its rows are still owed
+        mPackInsRescan = mPackInsRescan || work.rescan;
+        mPackInsRun.reset();
+        mPackInsDir.clear();
+        return;
+    }
+    if (mPackInsRescan) work.rescan = true;
+    mPackInsRescan = false;
     if (work.rescan) {   // then the rows, with their games in the lists
         work.rescan = false;
         forceRescanAllSystems();
@@ -1565,9 +1582,14 @@ void NanoMenu::packInsTick() {
             e.releaseDate = row.releaseDate;
             e.developer = row.developer;
             e.publisher = row.publisher;
-            if (scrapeIndexLookup(row.rom)) {   // scraped here already: only the gamelist's empty fields
+            if (const ScrapeEntry* have = scrapeIndexLookup(row.rom)) {
+                // Scraped here already: only the gamelist's empty fields, and a picture it has none for (the
+                // drive had no room for it when the row was first given).
                 esdeGamelistPushScrape(row.rom, e);
-                continue;
+                if (!have->box.empty()) e.box.clear();
+                if (!have->fan.empty()) e.fan.clear();
+                if (e.box.empty() && e.fan.empty()) continue;
+                e.artOnly = true;
             }
             std::lock_guard<std::mutex> lk(mScrapeMutex);
             mScrapePending.emplace_back(row.rom, std::move(e));

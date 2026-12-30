@@ -1,0 +1,9 @@
+# CU-PACKINS-KEPT-1: a pack-in game whose row went into the lists without its cover, for want of room, is given
+# again once the cover is there (the host's PackIns seam, as in packins_kept.jsonl): Nano's index gets the
+# cover, and the text it has stays.
+{"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.theme": "xmb", "persist.gammaos.nano.esde.dir": "/storage/1234-ABCD/ES-DE", "persist.gammaos.scraper.dir": "/storage/1234-ABCD/ES-DE/nano", "sys.thimsy.host.pack_in": "snes/Pack In.sfc"}, "volumes": [{"id": "1234-ABCD", "kind": "sd", "state": "mounted", "boot_disk": true}], "files": {"/storage/1234-ABCD/ROMs/snes/Pack In.sfc": "not a real ROM\n", "/storage/1234-ABCD/ES-DE/nano/index.json": "{\"version\": 2, \"items\": [{\"rom\": \"/storage/1234-ABCD/ROMs/snes/Pack In.sfc\", \"title\": \"Mine\", \"desc\": \"My own text\", \"scraper\": \"pack-in\", \"when\": 1}]}"}}}
+{"expect": {"event": {"ev": "pack_ins", "op": "listed"}}, "within_ms": 60000}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/index.json", "contains": "/ES-DE/downloaded_media/snes/covers/Pack In.png"}}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/index.json", "contains": "My own text"}}
+{"expect_file": {"path": "/storage/1234-ABCD/ES-DE/nano/index.json", "lacks": "The pack-in text"}}
+{"quit": true, "within_ms": 10000}
