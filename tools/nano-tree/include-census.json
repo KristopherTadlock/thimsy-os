@@ -566,9 +566,12 @@
   },
   "NanoEsdeSystemName.cpp": {
    "includes": [
-    "nano:NanoEsdeEmulators.inc",
-    "nano:NanoEsdeSystemName.h",
-    "nano:NanoEsdeSystemNames.inc"
+    "nano:NanoEsdeSystemName.h"
+   ]
+  },
+  "NanoEsdeSystemName.h": {
+   "includes": [
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoEsdeTheme.cpp": {

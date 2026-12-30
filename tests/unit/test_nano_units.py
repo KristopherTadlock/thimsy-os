@@ -131,7 +131,6 @@ READERS_HEADERS = ("NanoAppFiles.h", "NanoLocaleCode.h", "NanoBiosCatalog.h", "N
                    "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadRemap.h", "NanoPadStandard.h",
                    "NanoPadTransform.h", "NanoSlots.h", "NanoSystemsHeal.h",
-                   "NanoEsdeEmulators.inc", "NanoEsdeSystemNames.inc",
                    "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h")
 # (wiibmap53: the dolphinwii and azahar lines were two assignments after a merge, the second dropping
 # the Wii fixtures; one tuple with both.)
@@ -214,7 +213,7 @@ PLAIN = {
     "applaunch": (("NanoLaunch.h", "platform/seams/StorageNames.h"), ("NanoLaunch.cpp", "platform/firmware/StorageNames.cpp"),
                   "test/unit/NanoAppLaunch_test.cpp"),
     # The drives the folder workers wait for, and the rest of the systems' repair (NanoSystemsHeal; drives52).
-    "systemsheal": (("NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeSystemName.h", "NanoEsdeSystemNames.inc", "NanoEsdeEmulators.inc",
+    "systemsheal": (("NanoJson.h", "NanoSystemsHeal.h", "NanoEsdeSystemName.h",
                      "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h"),
                     ("NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp"),
                     "test/unit/NanoSystemsHeal_test.cpp"),

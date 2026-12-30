@@ -7,7 +7,7 @@ usage: check_system_art.py NANO_SYSTEMS_JSON THEMES_DIR [CATALOG_DIR]
 NANO_SYSTEMS_JSON is the systems file nano_systems.py writes. THEMES_DIR is the image's
 etc/nano_esde_themes: theme sets as folders or zips. Nano's ES-DE home draws a system as the art
 its theme names after the system's theme name (${system.theme}: esdeThemeSystemName() in Nano's
-NanoEsdeSystemName.cpp, mirrored by theme_name() here); a missing file shows the theme's default
+esde_system.rs, mirrored by theme_name() here); a missing file shows the theme's default
 art or nothing. Each system's ROM folder is its ES-DE name, as in nano-systems.txt. The XMB, DSi
 and Minima homes draw the system's icon, which nano_systems.py checks.
 
@@ -33,7 +33,7 @@ CATALOG_ART = {
     "colorful-simplified-es-de": ("_inc/systems/images/{system}.webp", "_inc/systems/metadata-global/{system}.xml"),
 }
 
-# esdeThemeSystemName()'s tables, from Nano's NanoEsdeSystemName.cpp and NanoEsdeSystemNames.inc;
+# esdeThemeSystemName()'s tables, from Nano's rust/crates/nano-core/src/esde_system.rs and esde_system/names.rs;
 # tests/unit/test_check_system_art.py checks them against those files.
 ESDE_SYSTEMS = frozenset("""
     3do adam ags amiga amiga1200 amiga600 amigacd32 amstradcpc android androidapps androidgames

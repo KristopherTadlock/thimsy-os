@@ -235,6 +235,25 @@ NANO_FFI_CALL(nano_ffi_library_read_scan_started);
 NANO_FFI_CALL(nano_ffi_library_read_result_in);
 NANO_FFI_CALL(nano_ffi_library_read_look_due);
 NANO_FFI_DROP(nano_ffi_library_read_free);
+// NanoEsdeSystemName.h and .cpp
+NANO_FFI_CALL(nano_ffi_esde_system_known);
+NANO_FFI_CALL(nano_ffi_esde_system_full_name);
+NANO_FFI_CALL(nano_ffi_esde_system_second_of);
+NANO_FFI_CALL(nano_ffi_esde_system_canonical);
+NANO_FFI_CALL(nano_ffi_esde_system_platform);
+NANO_FFI_CALL(nano_ffi_esde_system_played);
+NANO_FFI_CALL(nano_ffi_esde_system_in_theme);
+NANO_FFI_CALL(nano_ffi_esde_system_art);
+NANO_FFI_CALL(nano_ffi_esde_system_catalog_alias);
+NANO_FFI_CALL(nano_ffi_esde_system_is_catalog_platform);
+NANO_FFI_CALL(nano_ffi_esde_system_commands);
+NANO_FFI_CALL(nano_ffi_esde_system_definition);
+NANO_FFI_CALL(nano_ffi_esde_system_emulator_key);
+NANO_FFI_CALL(nano_ffi_esde_system_label_for_key);
+NANO_FFI_CALL(nano_ffi_esde_system_default_label);
+NANO_FFI_CALL(nano_ffi_esde_system_keys_for_label);
+NANO_FFI_CALL(nano_ffi_esde_gamelists_in_order);
+NANO_FFI_CALL(nano_ffi_esde_path_in_gamelist);
 
 }  // extern "C"
 

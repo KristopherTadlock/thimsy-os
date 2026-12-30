@@ -13,8 +13,8 @@ from tests import util
 NAME = re.compile(r"dra(?:s|S)tic|dsemu", re.I)
 
 # Folders of the product. The dated plans, audits and decisions (*.md) are history and not read.
-PRODUCT = ("nano", "linux", "mods", "libthimsy", "tools", "tests", "installer", "scripts")
-SKIP_DIRS = {".git", "work", "out", "node_modules", "__pycache__"}
+PRODUCT = ("nano", "rust", "linux", "mods", "libthimsy", "tools", "tests", "installer", "scripts")
+SKIP_DIRS = {".git", "work", "out", "node_modules", "__pycache__", "target"}
 
 # file -> (how many lines may name it, why)
 ALLOWED = {
@@ -23,7 +23,7 @@ ALLOWED = {
     "mods/added-apps.txt": (1, "where SeedlessDS's core comes from"),
     "nano/ps3xmb/daijishou/NintendoDS.json": (None, "Daijishou's player list, as published"),
     "nano/ps3xmb/daijishou/NintendoDSi.json": (None, "Daijishou's player list, as published"),
-    "nano/NanoEsdeEmulators.inc": (None, "ES-DE's emulator list, as published"),
+    "rust/crates/nano-core/src/esde_system/emulators.rs": (None, "ES-DE's emulator list, as published"),
     "tools/pixel_grid/native_resolutions.csv": (1, "a table of what emulators draw"),
     # An older image's state, cleared once at the home's start.
     "nano/NanoMenu.cpp": (1, "the parked performance mode's key"),

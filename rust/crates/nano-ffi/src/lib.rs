@@ -14,6 +14,7 @@ pub mod archive;
 pub mod bios_util;
 pub mod bridge;
 pub mod digest;
+pub mod esde_system;
 pub mod files;
 pub mod json;
 pub mod library;

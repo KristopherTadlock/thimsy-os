@@ -465,7 +465,6 @@ NOT_SHOWN_CALL = re.compile(r'\b(?:[A-Z_]*LOG[A-Z_]*|NOC_[A-Z]|NBC_[A-Z]|[tk]log
 SENTENCES_NOT_SHOWN = (
     ('stb_image.h', ''),                               # another project's
     ('NanoMenuStrings.cpp', ''),                       # has its own languages beside the English
-    ('NanoEsdeEmulators.inc', ''),                     # ES-DE's names of emulators
     ('platform/linux/Capabilities.cpp', ''),           # notes on each feature
     ('platform/linux/MonitorModes.cpp', 'Error: '),    # a command's answers
     ('NanoMonitorHolder.cpp', 'Error: '),

@@ -37,9 +37,9 @@ def shipped_colorful(zip_path):
     return files
 
 
-def cpp_table(src, name):
-    body = re.search(name + r"\[\] = \{(.*?)\};", src, re.S).group(1)
-    return dict(re.findall(r'\{"([^"]+)", "([^"]+)"\}', body))
+def rust_table(src, name):
+    body = re.search(name + r": Names = &\[(.*?)\];", src, re.S).group(1)
+    return dict(re.findall(r'\("([^"]+)", "([^"]+)"\)', body))
 
 
 def shipped_systems():
@@ -81,27 +81,27 @@ class ThemeName(util.TestCase):
 
 
 class MatchesNano(util.TestCase):
-    """theme_name()'s tables are NanoEsdeSystemName.cpp's, so the check sees what Nano draws."""
+    """theme_name()'s tables are Nano's (esde_system.rs), so the check sees what Nano draws."""
+
+    SYSTEM = os.path.join(util.ROOT, "rust/crates/nano-core/src/esde_system")
 
     def setUp(self):
         super().setUp()
-        cpp = os.path.join(NANO, "NanoEsdeSystemName.cpp")
-        if not os.path.isfile(cpp):
-            self.skipTest(f"{cpp} isn't on this host")
-        self.src = util.slurp(cpp, text=True)
+        self.src = util.slurp(self.SYSTEM + ".rs", text=True)
 
     def test_esde_systems(self):
-        inc = util.slurp(os.path.join(NANO, "NanoEsdeSystemNames.inc"), text=True)
-        self.assertEqual(set(re.findall(r'\{"([^"]+)", "', inc)), set(csa.ESDE_SYSTEMS))
+        names = util.slurp(os.path.join(self.SYSTEM, "names.rs"), text=True)
+        self.assertEqual(set(re.findall(r'\("([^"]+)", "', names)), set(csa.ESDE_SYSTEMS))
 
     def test_tables(self):
-        self.assertEqual(cpp_table(self.src, "kAlias"), csa.FOLDER_ALIASES)
-        self.assertEqual(cpp_table(self.src, "kCatalog"), csa.CATALOG_IDS)
-        self.assertEqual(cpp_table(self.src, "kGamesFor"), csa.GAMES_FOR)
+        self.assertEqual(rust_table(self.src, "FOLDER_ALIASES"), csa.FOLDER_ALIASES)
+        self.assertEqual(rust_table(self.src, "CATALOG_SYSTEMS"), csa.CATALOG_IDS)
+        self.assertEqual(rust_table(self.src, "GAMES_FOR"), csa.GAMES_FOR)
 
     def test_renames(self):
-        renames = dict(re.findall(r'if \(sys == "([^"]+)"\) return "([^"]+)";', self.src))
-        self.assertEqual(renames, csa.THEME_RENAMES)
+        rename = re.search(r'ASTROCADE: \(&str, &str\) = \("([^"]+)", "([^"]+)"\);', self.src).groups()
+        self.assertEqual({rename[0]: rename[1]}, csa.THEME_RENAMES)
+        self.assertRegex(self.src, r"if system == ASTROCADE\.0\.as_bytes\(\) \{\s+ASTROCADE\.1\.into\(\)")
 
 
 class MissingCatalogArt(util.TestCase):

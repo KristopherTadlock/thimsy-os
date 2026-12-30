@@ -10642,7 +10642,7 @@ index 040ddf286f1..a0aee32ce41 100644
  player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and
  `/system/etc/gammaos-nano/`; loaders check `/data/system/nano_xmb/` first for dev pushes.
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-index 91b9957dbc6..49af2264dfa 100644
+index 91b9957dbc6..0c991492060 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 @@ -185,15 +185,17 @@ it is captured with `DisplayClock` on to keep it live.)
@@ -10776,6 +10776,15 @@ index 91b9957dbc6..49af2264dfa 100644
  - **Reuse the shared art path.** Game covers/fan-art use the existing async
    `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
    decode a whole gamelist on the render thread.
+@@ -490,7 +506,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+   `gamecountGames`/`Favorites`/`*NoText` variants) exactly as `SystemView::updateGameCount`.
+ - **System names**: the system-view carousel/list entry and `${system.fullName}` resolve to the
+   ES-DE **full** name (`SystemData::getFullName`, e.g. `nes` -> "Nintendo Entertainment System"),
+-  not the short id, via a 195-entry `name`->`fullname` table (`NanoEsdeSystemNames.inc`) extracted
++  not the short id, via a 195-entry `name`->`fullname` table (`rust/crates/nano-core/src/esde_system/names.rs`) extracted
+   verbatim from ES-DE's `es_systems.xml`; a non-standard system falls back to nano's own name.
+ - **Chrome / elements**: rating half-star clip fill with the ES-DE default star height
+   `0.06*screenHeight`; textlist selector default `0x333333FF`; the textlist entry pitch reads the
 @@ -511,7 +527,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
  - **Variant triggers**: a variant's `<override>` `noMedia`/`noVideos` triggers (parsed from the
    child `<trigger>`/`<mediaType>`/`<useVariant>` elements, not an attribute) are applied per focused

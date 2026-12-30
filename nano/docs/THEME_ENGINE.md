@@ -506,7 +506,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
   `gamecountGames`/`Favorites`/`*NoText` variants) exactly as `SystemView::updateGameCount`.
 - **System names**: the system-view carousel/list entry and `${system.fullName}` resolve to the
   ES-DE **full** name (`SystemData::getFullName`, e.g. `nes` -> "Nintendo Entertainment System"),
-  not the short id, via a 195-entry `name`->`fullname` table (`NanoEsdeSystemNames.inc`) extracted
+  not the short id, via a 195-entry `name`->`fullname` table (`rust/crates/nano-core/src/esde_system/names.rs`) extracted
   verbatim from ES-DE's `es_systems.xml`; a non-standard system falls back to nano's own name.
 - **Chrome / elements**: rating half-star clip fill with the ES-DE default star height
   `0.06*screenHeight`; textlist selector default `0x333333FF`; the textlist entry pitch reads the

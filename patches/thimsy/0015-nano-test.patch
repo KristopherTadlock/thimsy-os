@@ -31883,10 +31883,10 @@ index 00000000000..967834ff16e
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/i18n_check.py b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
 new file mode 100644
-index 00000000000..136535c9574
+index 00000000000..94a6e3b25a7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/i18n_check.py
-@@ -0,0 +1,800 @@
+@@ -0,0 +1,799 @@
 +#!/usr/bin/env python3
 +"""Consistency check for Nano's translation files (ps3xmb/i18n/*.json).
 +
@@ -32354,7 +32354,6 @@ index 00000000000..136535c9574
 +SENTENCES_NOT_SHOWN = (
 +    ('stb_image.h', ''),                               # another project's
 +    ('NanoMenuStrings.cpp', ''),                       # has its own languages beside the English
-+    ('NanoEsdeEmulators.inc', ''),                     # ES-DE's names of emulators
 +    ('platform/linux/Capabilities.cpp', ''),           # notes on each feature
 +    ('platform/linux/MonitorModes.cpp', 'Error: '),    # a command's answers
 +    ('NanoMonitorHolder.cpp', 'Error: '),

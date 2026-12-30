@@ -15,13 +15,16 @@
  */
 
 // The ES-DE system a Nano system is, for the ES-DE theme engine (NanoThemeEngine.cpp). No Android or
-// NanoMenu dependencies, so host tests can use it.
+// NanoMenu dependencies, so host tests can use it. The code and ES-DE's tables are Rust
+// (rust/crates/nano-core/src/esde_system.rs).
 #pragma once
 
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+
+#include "NanoFfiCall.h"
 
 namespace android {
 namespace esdesys {
@@ -36,10 +39,7 @@ std::string esdeSystemFullName(const std::string& esdeName);
 // listed already ("psx_2", up to "psx_9": "psx"); "" for any other name. The number alone says little: ask
 // for it only when the whole name is no system. "ps_2" is a PlayStation 2 folder; Nano calls none that.
 inline std::string secondSystemOf(const std::string& name) {
-    const size_t n = name.size();
-    if (n < 3 || name[n - 2] != '_' || name[n - 1] < '2' || name[n - 1] > '9') return std::string();
-    const std::string first = name.substr(0, n - 2);
-    return first == "ps" || first == "PS" ? std::string() : first;
+    return nanoffi::call<std::string>(nano_ffi_esde_system_second_of, name);
 }
 
 // The ES-DE system name of a ROM folder (or, without one, a short name): the name when ES-DE knows
