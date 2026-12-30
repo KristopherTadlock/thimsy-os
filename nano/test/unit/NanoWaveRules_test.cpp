@@ -164,3 +164,14 @@ TEST(WaveRules, NothingIsDrawnUnderMinimasOwnPage) {
     EXPECT_FALSE(minimaCovers(true, false, false, true, false));     // the Wi-Fi wizard, in the XMB's look
     EXPECT_FALSE(minimaCovers(true, false, false, false, true));     // the controller test's glass buttons
 }
+
+// CU-QUICK-RAISE-9: the way home from a game showed the ES-DE home with the wave loaded and drawn under it.
+TEST(WaveRules, TheEsdeHomeHasNoWaveUnderIt) {
+    EXPECT_TRUE(esdeCovers(true, false, false, false, false, false));
+    EXPECT_TRUE(esdeCovers(true, false, false, true, true, true));      // its start menu, over anything of its own
+    EXPECT_FALSE(esdeCovers(false, false, false, false, false, false)); // another theme's home
+    EXPECT_FALSE(esdeCovers(true, true, false, true, false, false));    // a video or the music
+    EXPECT_FALSE(esdeCovers(true, false, true, false, false, false));   // the Quick Menu, a settings screen
+    EXPECT_FALSE(esdeCovers(true, false, false, false, true, false));   // a dialog in the XMB's look
+    EXPECT_FALSE(esdeCovers(true, false, false, false, false, true));   // the keyboard
+}

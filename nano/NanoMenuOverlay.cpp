@@ -3054,8 +3054,10 @@ void NanoMenu::overlayGpuUnpark() {
     }
     const int64_t menuMs = uptimeMillis();
     // Not where the look covers it: a screen that needs it after all loads it then (render's scrim branch).
-    // Nor on the second screen, where the menu has the wallpaper behind it (render's ovWallpaper).
-    const bool noWave = !mOverlayWallpaper && !mUiOnPanel && !mDualTouchOnly && overlaySmallSetOn() && overlayNoWave();
+    // It is needed on the second screen, where the menu has the wallpaper behind it (render's ovWallpaper), and
+    // where the overlay is the home, but for ES-DE's, which covers it.
+    const bool noWave = (!mOverlayWallpaper || mEsdeTheme) && !mUiOnPanel && !mDualTouchOnly && overlaySmallSetOn()
+        && overlayNoWave();
     if (mOverlayMode && !noWave && !ps3bg::ready()) {
         nanorescue::BuildScope build(mHb, overlayNowNs);
         ps3bg::init();
