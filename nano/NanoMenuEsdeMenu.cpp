@@ -424,6 +424,7 @@ void NanoMenu::esdeMenuReopen() {
 // THIMSY SETTINGS row. SFX: the ES-DE sound it opens with (the home's sounds are silent once Minima is lent).
 void NanoMenu::esdeOpenRootMenu(int sfx) {
     if (kioskMode()) return;   // the ES-DE home's menus stay closed
+    if (mKeyReplayHeld) return;   // Back held as long as the way home takes: this is the home (CU-BACK-GAMES-8)
     esdeSfx(sfx);
     mEsdeMenuActive = false; mEsdeMenuClosing = false; mEsdeMenuAnim = 0.0f;
     mEsdeMenuReturn = false;
@@ -442,12 +443,12 @@ void NanoMenu::esdeOpenRootMenu(int sfx) {
     mDisplayDirty = true;
 }
 
-// Game in the root menu is the ES-DE platforms list, on the system it was left on.
-void NanoMenu::esdeCloseRootMenu() {
+// Game in the root menu, and Back at its top, is the ES-DE platforms list, on the system it was left on.
+void NanoMenu::esdeCloseRootMenu(bool back) {
     mEsdeRootMenu = false;
     if (mEsdeInGamelist && !esdeSplit()) { mEsdeXsActive = false; esdeApplyViewSwap(false); }
     esdeApplySettingsTheme();
-    esdeSfx(1);
+    esdeSfx(back ? 2 : 1);
 }
 
 // The platform row names the focused system ("N64 SETTINGS"), from its short name like ES-DE's own

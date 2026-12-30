@@ -921,6 +921,7 @@
     "nano:NanoArchive.h",
     "nano:NanoAudio.h",
     "nano:NanoAviDemux.h",
+    "nano:NanoBackToGames.h",
     "nano:NanoBiosWorker.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoConfirm.h",
@@ -1166,6 +1167,7 @@
     "lib:egl:EGL/egl.h",
     "lib:gles:GLES2/gl2.h",
     "nano:NanoAbxy.h",
+    "nano:NanoBackHold.h",
     "nano:NanoBacklight.h",
     "nano:NanoDeviceKeys.h",
     "nano:NanoHotkeys.h",
@@ -6761,6 +6763,12 @@
     "nano:test/unit/nano_test_fs.h"
    ]
   },
+  "test/unit/NanoBackToGames_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoBackToGames.h"
+   ]
+  },
   "test/unit/NanoBaseparam_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11342,6 +11350,12 @@
    "needs": {}
   },
   "test/unit/NanoAviFile_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoBackToGames_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

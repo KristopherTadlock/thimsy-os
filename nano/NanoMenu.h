@@ -79,6 +79,7 @@
 #include "NanoNdsBanner.h"   // DS ROM banner icon + title (DSi theme)   // ES-DE theme engine model (fourth home theme)
 #include "NanoArchive.h"     // File Explorer archive browse / extract / compress
 #include "NanoManual.h"      // a game's manual: what its viewer keeps of the pages
+#include "NanoBackToGames.h"  // Back at a home theme's top level (CU-BACK-GAMES)
 #include "NanoBiosWorker.h"  // BIOS installer worker state
 #include "NanoFileJob.h"     // copy engine (folder copies, microSD moves)
 #include "NanoMoveGate.h"    // what waits while emulator files move
@@ -2812,10 +2813,12 @@ private:
     // "thumbstickclick") drawn at r: tapping it presses that button.
     void touchHelpPrompt(const std::string& id, const TouchRect& r);
     void touchButtonZone(uint16_t code, const TouchRect& r, bool onRelease = false);   // any on-screen button hint (BTN_* code); onRelease: a tap
-    struct ReplayKey { uint16_t code; int32_t value; bool touch = false; };   // touch: a tapped prompt
+    // touch: a tapped prompt; held: Back, let go after as long as the way home takes (backhold::kHoldMs)
+    struct ReplayKey { uint16_t code; int32_t value; bool touch = false; bool held = false; };
     std::deque<ReplayKey> mKeyReplay;   // held-back key events to handle now
     bool mKeyReplaying = false;
     bool mKeyReplayTouch = false;   // the event being handled is a tapped prompt's button
+    bool mKeyReplayHeld = false;    // the event being handled is a Back held that long: no Back at the home's top level
     bool pairButtonKey(uint16_t code, int32_t value);
     bool backKey(int32_t value);
     void ssReleaseTaken(const ::input_event& ev);
@@ -2884,7 +2887,7 @@ private:
     // level pushed too. Set for the whole visit (CU-ESDE-ROOT).
     bool         mEsdeRootMenu = false;
     void         esdeOpenRootMenu(int sfx);       // Back at the platforms list, THIMSY SETTINGS; not in Kiosk Mode
-    void         esdeCloseRootMenu();             // its Game entry: the ES-DE platforms list
+    void         esdeCloseRootMenu(bool back = false);  // its Game entry, and Back at its top: the ES-DE platforms list
     bool         mEsdeMenuClosing = false;        // fade-out in progress
     float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
     EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
@@ -3252,7 +3255,9 @@ private:
     void  ndsNavHoriz(int dir);            // cycle the focused carousel's selection
     void  ndsSettleGlide();                // a button press: a glide of the bottom panel's hit-testers ends where it is
     void  ndsNavSelect(bool allowLaunch = true);  // enter/drill the focused card; allowLaunch=false (D-pad/buttons) navigates the hierarchy but never launches a leaf (launch is touch-only)
-    void  ndsNavBack();                    // walk up one level (pop submenu / leave category / at root: noop)
+    // Walk up one level: pop a submenu, leave a category; at the root of the home Back opens Game (backToGames).
+    // key: false for the DSi's D-pad Up, which walks up too but opens nothing at the root.
+    void  ndsNavBack(bool key = true);
     bool  ndsCurLevelIsList() const;       // current drill level is a settings screen -> DSi vertical list, not the carousel
     void  ndsBumperSkip(int dir);          // L1/R1 page-skip through a drilled DSi/Minima list (bumper scrolling)
     int   ndsNavDepth() const;             // 0 = root categories, 1 = a category, 2+ = submenu levels
@@ -4317,6 +4322,7 @@ private:
     // Where the Anbernic button opened the Quick Menu from, restored when it closes it again.
     struct QsReturn {
         bool valid = false;
+        bool byPower = false;      // the Quick Menu a power hold opened: it has no such place
         std::vector<Ps3Level> stack;
         int cat = 0, item = 0;
         int itemKind = 0;          // the row at item, to find it again if the category changed
@@ -7463,6 +7469,8 @@ private:
     void ps3XmbBumperSkip(int dir);
     void ps3XmbSelect();
     void ps3XmbBack();
+    nanobackgames::Act backToGamesAct() const;   // what Back does at the top level shown now (CU-BACK-GAMES)
+    bool backToGames();                          // does it; false: not at a top level of the home, or no Game
     // Time Zone 3D-globe selector (NanoMenuPS3Globe.cpp). Shared 1:1 web tzglobe
     // screen used by BOTH the XMB Date and Time -> Time Zone view (mPs3TzActive)
     // and the first-run setup wizard timezone step.

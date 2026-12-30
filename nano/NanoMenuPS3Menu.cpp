@@ -3033,6 +3033,7 @@ void NanoMenu::openQuickPowerMenu() {
     mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f; mPs3SubAnimStart = -1.0f;
     mPs3CatAnimActive = false; mPs3CatT = 1.0f; mPs3CatFromOffset = 0.0f;
     mNdsAtRoot = false;   // DSi/Minima: drilled into the Quick Menu category, not the root list
+    mQsReturn.byPower = true;
     // Push the Power submenu on top and sync the DSi/Minima camera to it.
     Ps3Level lvl; buildQuickPowerSubmenu(lvl); mPs3Stack.push_back(lvl);
     mNdsCamera = (float)ndsFocusSel(); mNdsScrubbing = false; mNdsFlingVel = 0.0f;
@@ -8588,6 +8589,58 @@ void NanoMenu::ps3XmbSelect() {
         mPs3AnimItem       = 0.0f;
         mPs3ItemAnimStart  = -1.0f;   // snap child selection to 0
     }
+}
+
+// The rule is NanoBackToGames.h's. The home is Nano's own process or, on Android after the first game, the
+// overlay standing as the launcher.
+nanobackgames::Act NanoMenu::backToGamesAct() const {
+    using nanobackgames::Top;
+    nanobackgames::State s;
+    if (mPs3Xmb && mPs3Stack.empty()) {
+        if (mEsdeRootMenu)                         s.top = mNdsAtRoot ? Top::EsdeCategories : Top::None;
+        else if (mEsdeTheme || mEsdeSettingsMinima) s.top = Top::None;
+        else if (mNdsTheme || mMinimaTheme)        s.top = mNdsAtRoot ? Top::Categories : Top::None;
+        else                                       s.top = Top::Bar;
+    }
+    if (s.top == Top::None) return nanobackgames::Act::AsBefore;
+    s.home = !mOverlayMode || (mOverlayWallpaper && property_get_bool("persist.gammaos.nano.overlay_home", false));
+    s.game = nanobackgames::gameCategory(mPs3Cats);
+    s.category = mPs3CatIdx;
+    s.quickSummoned = s.top == Top::Bar && (mQsReturn.valid || mQsReturn.byPower) && quickMenuOpen();
+    s.held = mKeyReplayHeld;
+    return nanobackgames::atTop(s);
+}
+
+bool NanoMenu::backToGames() {
+    switch (backToGamesAct()) {
+    case nanobackgames::Act::AsBefore:
+        return false;
+    case nanobackgames::Act::Stay:
+        return true;
+    case nanobackgames::Act::Platforms:
+        esdeCloseRootMenu(/*back=*/true);
+        return true;
+    case nanobackgames::Act::OpenGame:
+        mPs3CatIdx = nanobackgames::gameCategory(mPs3Cats);
+        ndsNavSelect();   // as choosing Game: a category is entered, nothing is launched
+        return true;
+    case nanobackgames::Act::ShowGame:
+        break;
+    }
+    // The bar slides over whatever lies between, as one step does (ps3XmbLeft).
+    xmbCancelTouchScroll();
+    ps3Sfx(PS3_SFX_BACK);
+    const int game = nanobackgames::gameCategory(mPs3Cats);
+    const float live = ps3CatOffset(mPs3CatAnimActive, mPs3CatT, mPs3CatFromOffset);
+    mPs3CatFromOffset = live + (float)(game - mPs3CatIdx) * ps3::CAT_SPACING;
+    mPs3CatOldIdx = mPs3CatIdx; mPs3CatOldSel = mPs3ItemIdx;
+    mPs3CatItemSel[mPs3CatIdx] = mPs3ItemIdx;
+    mPs3CatIdx = game;
+    mPs3ItemIdx = mPs3CatItemSel[game];
+    mPs3AnimItem = (float)mPs3ItemIdx; mPs3ItemAnimStart = -1.0f;
+    mPs3CatT = 0.0f; mPs3CatAnimActive = true;
+    mDisplayDirty = true;
+    return true;
 }
 
 void NanoMenu::ps3XmbBack() {

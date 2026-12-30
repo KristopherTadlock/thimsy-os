@@ -156,6 +156,8 @@ PLAIN = {
     "esdeplatforms": (("NanoEsdePlatforms.h", "NanoReturnPlace.h"), (), "test/unit/NanoEsdePlatforms_test.cpp"),
     # L1 and R1 page through a game list of the ES-DE home (CU-ESDE-PAGE).
     "esdepage": (("NanoEsdePage.h",), (), "test/unit/NanoEsdePage_test.cpp"),
+    # Back at the top level of a home theme (CU-BACK-GAMES).
+    "backtogames": (("NanoBackToGames.h",), (), "test/unit/NanoBackToGames_test.cpp"),
     # What Nano holds about the screens, from the displays there are now (NanoDockState, dockwake52): a
     # dock removed while the device sleeps in Dual Screen is a single screen at the first look after.
     "dockstate": (("NanoDisplayTarget.h", "NanoDockState.h"), ("NanoDisplayTarget.cpp",),
@@ -1826,6 +1828,16 @@ class HostTests(util.TestCase):
                      "OnlyWholeEntriesCount", "AGridsFirstAndLastRow"):
             self.assertIn("[       OK ] EsdePage." + name + "\n", proc.stdout)
 
+    def test_back_to_games(self):
+        """Back at the top level of each home theme (CU-BACK-GAMES)."""
+        proc = self.build_and_run_plain("backtogames")
+        for name in ("TheXmbMovesToGameAndStaysThere", "DsiAndMinimaEnterGameFromEveryCategory",
+                     "TheEsdeRootMenuLeadsToThePlatforms", "BelowTheTopLevelBackIsUntouched",
+                     "OverAnAppBackStillReturnsToIt", "AHiddenGameIsNotOpened",
+                     "ASummonedQuickMenuKeepsItsBack", "BackHeldForTheWayHomeLeavesTheHomeWhereItIs",
+                     "ThePromptNamesWhereBackLeads", "GameIsFoundByItsName"):
+            self.assertIn("[       OK ] NanoBackToGames." + name + "\n", proc.stdout)
+
     def test_gtest_stand_in_reports_failures(self):
         gxx = shutil.which("g++")
         if not gxx:
@@ -3404,7 +3416,7 @@ class EsdeRootMenuWiring(util.TestCase):
     def test_every_way_home_closes_it(self):
         for rel, signature in (("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeReturnHome()"),
                                ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeMenuExitAll()"),
-                               ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeCloseRootMenu()")):
+                               ("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeCloseRootMenu(bool back)")):
             body = self.body(rel, signature)
             self.assertLess(body.index("mEsdeRootMenu = false;"), body.index("esdeApplySettingsTheme();"), signature)
         # The menu raised over a game starts clean, before the Quick Menu opens on it.
@@ -3461,6 +3473,82 @@ class EsdeRootMenuWiring(util.TestCase):
             self.assertIn("THIMSY", words["THIMSY SETTINGS"], name)
             for gone in ("NANO SETTINGS", "Nano Settings", "Full Settings"):
                 self.assertNotIn(gone, words, name)
+
+
+class BackToGamesWiring(util.TestCase):
+    """CU-BACK-GAMES: every home theme's Back asks the one rule at its top level, and nothing else does (source pins;
+    the scenarios back_to_games_* play it)."""
+
+    def setUp(self):
+        self.patch = util.thimsy_patch(text=True)
+
+    def body(self, rel, signature):
+        return SdAdoptWiring.body(nano_side(self.patch, rel), signature)
+
+    def test_the_xmb_asks_it_only_with_nothing_open(self):
+        # A dialog, a player, the search and the pushed levels keep their own Back.
+        back = self.body("NanoMenuInput.cpp", "void NanoMenu::handleBack()")
+        self.assertIn("else if (!ndsInModal() && backToGames()) {}", back)
+        self.assertLess(back.index("backToGames()"), back.index("else ps3XmbBack();"))
+        self.assertIn("if (mPs3Xmb && mPs3Stack.empty()) {",
+                      self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const"))
+
+    def test_the_dsi_menu_and_minima_ask_it_before_the_overlay_goes(self):
+        back = self.body("NanoMenuRender.cpp", "void NanoMenu::ndsNavBack(bool key)")
+        self.assertLess(back.index("ndsInModal()"), back.index("backToGames()"))
+        self.assertLess(back.index("mNdsAtRoot = true;"), back.index("key && backToGames()"))
+        self.assertLess(back.index("backToGames()"), back.index("else if (mOverlayMode)"))
+
+    def test_the_dsi_dpad_up_opens_nothing_at_the_categories(self):
+        # Up walks up a level as Back does, but it is no Back.
+        up = self.body("NanoMenuInput.cpp", "void NanoMenu::handleUp()")
+        self.assertIn("else ndsNavBack(/*key=*/false);", up)
+
+    def test_a_back_held_for_the_way_home_moves_no_home(self):
+        # What backKey marks as held is run by test_player_one_hold.
+        act = self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const")
+        self.assertIn("s.held = mKeyReplayHeld;", act)
+        self.assertIn("mKeyReplayHeld = mKeyReplaying && mKeyReplay.front().held;",
+                      self.body("NanoMenuInput.cpp", "bool NanoMenu::nextInputEvent(int fd, struct input_event& ev)"))
+        # The ES-DE platforms list stays too: the way home never ends at the root menu (CU-ESDE-ROOT-4).
+        opened = self.body("NanoMenuEsdeMenu.cpp", "void NanoMenu::esdeOpenRootMenu(int sfx)")
+        self.assertLess(opened.index("if (mKeyReplayHeld) return;"), opened.index("esdeSfx(sfx);"))
+
+    def test_the_quick_menu_of_a_power_hold_counts_as_the_buttons(self):
+        self.assertIn("mQsReturn.byPower = true;",
+                      self.body("NanoMenuPS3Menu.cpp", "void NanoMenu::openQuickPowerMenu()"))
+        act = self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const")
+        self.assertIn("(mQsReturn.valid || mQsReturn.byPower) && quickMenuOpen();", act)
+        # Left with Left or Right it is a category as any other.
+        self.assertIn("if ((mQsReturn.valid || mQsReturn.byPower) && !quickMenuOpen())\n        mQsReturn = QsReturn();",
+                      nano_side(self.patch, "NanoMenuRender.cpp"))
+
+    def test_a_right_click_reaches_no_menu_under_the_slide_clock(self):
+        text = nano_side(self.patch, "NanoMenuInput.cpp")
+        click = text[text.index("if (ev.code == BTN_RIGHT) {"):text.index("openXmbOpt();   // middle = options")]
+        self.assertIn("else if (mPspClockRaisedOverlay || !(mPspClockOn || mPspClockReveal > 0.0f)) handleBack();", click)
+
+    def test_over_an_app_it_is_never_the_home(self):
+        act = self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const")
+        self.assertIn('s.home = !mOverlayMode || (mOverlayWallpaper && '
+                      'property_get_bool("persist.gammaos.nano.overlay_home", false));', act)
+
+    def test_the_es_de_home_goes_to_its_platforms_never_to_minimas_list(self):
+        go = self.body("NanoMenuPS3Menu.cpp", "bool NanoMenu::backToGames()")
+        self.assertRegex(go, r"Act::Platforms:\s+esdeCloseRootMenu\(/\*back=\*/true\);\s+return true;")
+        act = self.body("NanoMenuPS3Menu.cpp", "nanobackgames::Act NanoMenu::backToGamesAct() const")
+        self.assertLess(act.index("if (mEsdeRootMenu)"), act.index("mMinimaTheme"))
+
+    def test_minimas_prompt_names_where_back_leads(self):
+        minima = nano_side(self.patch, "NanoMenuMinima.cpp")
+        self.assertIn("const char* back = nanobackgames::prompt(backToGamesAct());", minima)
+        self.assertIn("drawLegend(1, back, 0, BTN_EAST);", minima)
+        folder = os.path.join(NANO_FILES, "ps3xmb", "i18n")
+        for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else ():
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                words = json.load(f)
+            for word in ("Back", "Game"):
+                self.assertTrue(words.get(word), (name, word))
 
 
 class EsdePlatformsWiring(util.TestCase):

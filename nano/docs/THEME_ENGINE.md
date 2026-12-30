@@ -372,7 +372,7 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
 - **Thimsy Settings** (`esdeRowThimsySettings`, the last root row) opens the root menu
   (`esdeOpenRootMenu`), as Back at the system view does: Minima's own categories list, lent to the
   ES-DE home while `mEsdeRootMenu` is set. Its Game entry closes it, back to the system view
-  (CU-ESDE-ROOT).
+  (CU-ESDE-ROOT), and so does Back at its top (`NanoBackToGames.h`, CU-BACK-GAMES).
 
 **Applications and Recently Played** (CU-ESDE-PLATFORMS) are entries of the system view after the
 library's systems (`NanoEsdePlatforms.h`). `mEsdeSysList` holds places in `mXmbSystems` and, for these

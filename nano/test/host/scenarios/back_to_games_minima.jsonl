@@ -1,0 +1,21 @@
+# CU-BACK-GAMES in Minima: Back at the categories opens the list of systems of Game, from any category; Back there
+# is the categories again, on Game.
+{"boot": {"props": {"persist.gammaos.nano.ndstheme": "2", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/snes/A Game.sfc": "not a real ROM\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
+{"press": "DPAD_DOWN", "note": "the categories: from Game to Network"}
+{"wait_ms": 500}
+{"press": "BACK", "hold_ms": 3500, "note": "nothing: held as long as the way home takes"}
+{"wait_ms": 500}
+{"press": "B", "note": "the systems"}
+{"wait_ms": 500}
+{"press": "B", "note": "the categories, on Game"}
+{"wait_ms": 500}
+{"press": "B", "note": "the systems, on Applications"}
+{"wait_ms": 500}
+{"press": "DPAD_DOWN", "note": "the system"}
+{"wait_ms": 500}
+{"press": "A", "note": "its games"}
+{"wait_ms": 1000}
+{"press": "A"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/A Game.sfc"}, "within_ms": 15000}
