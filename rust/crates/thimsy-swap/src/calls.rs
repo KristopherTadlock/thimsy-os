@@ -52,6 +52,7 @@ const LO_FLAGS_AUTOCLEAR: u32 = 4;
 const LO_FLAGS_DIRECT_IO: u32 = 16;
 const BLKDISCARD: c_ulong = 0x1277;
 
+pub const DM_LIST_DEVICES: c_ulong = 0xC138_FD02;
 pub const DM_DEV_CREATE: c_ulong = 0xC138_FD03;
 pub const DM_DEV_REMOVE: c_ulong = 0xC138_FD04;
 pub const DM_DEV_SUSPEND: c_ulong = 0xC138_FD06;
@@ -59,10 +60,14 @@ pub const DM_TABLE_LOAD: c_ulong = 0xC138_FD09;
 pub const DM_TABLE_CLEAR: c_ulong = 0xC138_FD0A;
 pub const DM_TABLE_STATUS: c_ulong = 0xC138_FD0C;
 pub const DM_VERSION_MAJOR: u32 = 4;
+pub const DM_READONLY_FLAG: u32 = 1;
 pub const DM_STATUS_TABLE_FLAG: u32 = 0x10;
 pub const DM_INACTIVE_PRESENT_FLAG: u32 = 0x40;
+pub const DM_BUFFER_FULL_FLAG: u32 = 0x100;
 pub const DM_SKIP_LOCKFS_FLAG: u32 = 0x400;
+pub const DM_NOFLUSH_FLAG: u32 = 0x800;
 pub const DM_SECURE_DATA_FLAG: u32 = 0x8000;
+pub const DM_DEFERRED_REMOVE: u32 = 0x2_0000;
 
 #[cfg(target_arch = "aarch64")]
 const SYS_ADD_KEY: c_long = 217;
@@ -80,7 +85,7 @@ const MCL_FUTURE: c_int = 2;
 const SC_PAGESIZE: c_int = 30;
 
 /// linux/dm-ioctl.h: what each request to device mapper begins with. The requests are put together from bytes
-/// (kernel.rs), so this and [`DmTargetSpec`] only say where the members are.
+/// (device_mapper.rs), so this, [`DmTargetSpec`] and [`DmNameList`] only say where the members are.
 #[repr(C)]
 pub struct DmIoctl {
     pub version: [u32; 3],
@@ -105,6 +110,14 @@ pub struct DmTargetSpec {
     status: i32,
     pub next: u32,
     pub target_type: [u8; 16],
+}
+
+/// One device of the list of them.
+#[repr(C)]
+pub struct DmNameList {
+    pub dev: u64,
+    pub next: u32,
+    pub name: [u8; 0],
 }
 
 /// linux/loop.h: struct loop_info64.
@@ -169,6 +182,9 @@ same_in_c!(DmTargetSpec, dm_target_spec, sector_start, 0);
 same_in_c!(DmTargetSpec, dm_target_spec, length, 8);
 same_in_c!(DmTargetSpec, dm_target_spec, next, 20);
 same_in_c!(DmTargetSpec, dm_target_spec, target_type, 24);
+same_in_c!(DmNameList, dm_name_list, dev, 0);
+same_in_c!(DmNameList, dm_name_list, next, 8);
+same_in_c!(DmNameList, dm_name_list, name, 12);
 same_in_c!(LoopInfo, loop_info64, lo_flags, 52);
 same_in_c!(LoopInfo, loop_info64, lo_file_name, 56);
 same_in_c!(LoopInfo, loop_info64, lo_init, 216);

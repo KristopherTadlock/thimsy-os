@@ -134,7 +134,7 @@ const ADIANTUM: Cipher = Cipher {
     key_bytes: 32,
 };
 
-/// The numbers at the start of a line ("mm_stat"), as C++'s streams read them.
+/// The numbers at the start of a line ("mm_stat"), up to the first word that is none.
 fn numbers(text: &[u8]) -> Vec<i64> {
     let mut found = vec![];
     let mut rest = text;

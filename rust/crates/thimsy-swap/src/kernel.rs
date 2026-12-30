@@ -1,26 +1,26 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 
-//! The kernel's side of thimsy-swap ([`SwapSys`]). Device mapper and the keyring are asked directly: the image has
-//! neither dmsetup nor keyctl, and the key must not pass through another program's arguments.
+//! The kernel's side of thimsy-swap ([`SwapSys`]). The keyring is asked directly, as device mapper is
+//! (device_mapper.rs): the image has no keyctl, and the key must not pass through another program's arguments.
 
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
-use std::mem::offset_of;
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 
+use thimsy_base::path;
 use thimsy_base::sys::{
     self, EBUSY, EEXIST, EINVAL, EIO, ENOENT, ENOSPC, O_DIRECTORY, O_NOFOLLOW, O_PATH, O_RDONLY,
 };
-use thimsy_base::{path, show};
 
-use crate::calls::{self, DmIoctl, DmTargetSpec, code};
+use crate::calls::{self, code};
 pub use crate::calls::{lock_memory, private_files};
-use crate::sys::{DmInfo, DmTarget, EMEDIUMTYPE, ENXIO, Outcome, Space, SwapSys};
+use crate::device_mapper::{self, DeviceMapper, DmInfo, DmTarget, major_minor};
+use crate::sys::{EMEDIUMTYPE, Outcome, Space, SwapSys};
 use crate::{RUN_DIR, cover};
 
 const FOLDER: &CStr = c".thimsy-swap";
@@ -32,7 +32,7 @@ const ZRAM_C: &CStr = c"/dev/zram0";
 
 #[derive(Default)]
 pub struct Kernel {
-    dm: Option<File>,
+    dm: DeviceMapper,
     drive: Option<File>,
     folder: Option<File>,
     file: Option<File>,
@@ -63,14 +63,6 @@ impl Kernel {
             self.folder = Some(calls::open_in(self.drive()?, FOLDER, flags, 0)?);
         }
         self.folder.as_ref().ok_or(sys::EBADF)
-    }
-
-    fn control(&mut self, call: std::ffi::c_ulong, request: &mut [u8]) -> Outcome {
-        if self.dm.is_none() {
-            self.dm = both_ways("/dev/mapper/control").ok();
-        }
-        // No device mapper, so no device either.
-        calls::device_mapper(self.dm.as_ref().ok_or(ENXIO)?, call, request)
     }
 
     /// The drive's "major:minor".
@@ -122,125 +114,8 @@ fn loop_device(minor: u32) -> String {
     format!("/dev/loop{minor}")
 }
 
-/// glibc's major() and minor().
-fn major_minor(device: u64) -> (u32, u32) {
-    let major = (device >> 8 & 0xfff) | (device >> 32 & 0xffff_f000);
-    let minor = (device & 0xff) | (device >> 12 & 0xffff_ff00);
-    (major as u32, minor as u32)
-}
-
-// ---- Device mapper's requests ----
-
-fn put(request: &mut [u8], place: usize, bytes: &[u8]) {
-    request[place..place + bytes.len()].copy_from_slice(bytes);
-}
-
-fn number<const N: usize>(answer: &[u8], place: usize) -> Option<[u8; N]> {
-    answer.get(place..place + N)?.try_into().ok()
-}
-
-fn u32_at(answer: &[u8], place: usize) -> Option<u32> {
-    number(answer, place).map(u32::from_ne_bytes)
-}
-
-fn u64_at(answer: &[u8], place: usize) -> Option<u64> {
-    number(answer, place).map(u64::from_ne_bytes)
-}
-
-/// C's text at the start of `bytes`.
-fn text(bytes: &[u8]) -> String {
-    show(bytes).into_owned()
-}
-
-/// The start of a request about the device NAME, whose own names are short.
-fn request(name: &str, flags: u32) -> Vec<u8> {
-    let mut b = vec![0; size_of::<DmIoctl>()];
-    // The oldest interface: nothing newer is needed.
-    put(
-        &mut b,
-        offset_of!(DmIoctl, version),
-        &calls::DM_VERSION_MAJOR.to_ne_bytes(),
-    );
-    let size = size_of::<DmIoctl>() as u32;
-    put(&mut b, offset_of!(DmIoctl, data_start), &size.to_ne_bytes());
-    put(&mut b, offset_of!(DmIoctl, flags), &flags.to_ne_bytes());
-    put(&mut b, offset_of!(DmIoctl, name), name.as_bytes());
-    b
-}
-
-/// The request that loads a table: each line with its parameters, a NUL and what fills it up to 8 bytes.
-fn load_request(name: &str, table: &[DmTarget]) -> Vec<u8> {
-    let mut b = request(name, calls::DM_SECURE_DATA_FLAG);
-    put(
-        &mut b,
-        offset_of!(DmIoctl, target_count),
-        &(table.len() as u32).to_ne_bytes(),
-    );
-    for target in table {
-        let params = (target.params.len() + 1).next_multiple_of(8);
-        let mut line = vec![0; size_of::<DmTargetSpec>() + params];
-        let next = line.len() as u32;
-        put(
-            &mut line,
-            offset_of!(DmTargetSpec, sector_start),
-            &target.start.to_ne_bytes(),
-        );
-        put(
-            &mut line,
-            offset_of!(DmTargetSpec, length),
-            &target.length.to_ne_bytes(),
-        );
-        put(
-            &mut line,
-            offset_of!(DmTargetSpec, next),
-            &next.to_ne_bytes(),
-        );
-        put(
-            &mut line,
-            offset_of!(DmTargetSpec, target_type),
-            target.kind.as_bytes(),
-        );
-        put(
-            &mut line,
-            size_of::<DmTargetSpec>(),
-            target.params.as_bytes(),
-        );
-        b.extend(line);
-    }
-    b
-}
-
-/// What the kernel answered of a device's table.
-fn read_info(answer: &[u8]) -> Option<DmInfo> {
-    let (major, minor) = major_minor(u64_at(answer, offset_of!(DmIoctl, dev))?);
-    let start = u32_at(answer, offset_of!(DmIoctl, data_start))? as usize;
-    let count = u32_at(answer, offset_of!(DmIoctl, target_count))?;
-    let flags = u32_at(answer, offset_of!(DmIoctl, flags))?;
-    let mut table = vec![];
-    let mut at = start;
-    for _ in 0..count {
-        let Some(line) = answer
-            .get(at..)
-            .filter(|line| line.len() > size_of::<DmTargetSpec>())
-        else {
-            break;
-        };
-        let (spec, params) = line.split_at(size_of::<DmTargetSpec>());
-        table.push(DmTarget {
-            start: u64_at(spec, offset_of!(DmTargetSpec, sector_start))?,
-            length: u64_at(spec, offset_of!(DmTargetSpec, length))?,
-            kind: text(&spec[offset_of!(DmTargetSpec, target_type)..]),
-            params: text(params),
-        });
-        // Counted from the first line, unlike in a request.
-        at = start + u32_at(spec, offset_of!(DmTargetSpec, next))? as usize;
-    }
-    Some(DmInfo {
-        major,
-        minor,
-        table,
-        loaded: flags & calls::DM_INACTIVE_PRESENT_FLAG != 0,
-    })
+fn put(page: &mut [u8], place: usize, bytes: &[u8]) {
+    page[place..place + bytes.len()].copy_from_slice(bytes);
 }
 
 /// The first page of a swap area of so many bytes (struct swap_header_v1), as mkswap writes it but for the name.
@@ -291,34 +166,27 @@ impl SwapSys for Kernel {
     // ---- Device mapper ----
 
     fn dm_create(&mut self, name: &str) -> Outcome {
-        self.control(calls::DM_DEV_CREATE, &mut request(name, 0))
+        self.dm.create(name, 0)
     }
 
     fn dm_load(&mut self, name: &str, table: &[DmTarget]) -> Outcome {
-        self.control(calls::DM_TABLE_LOAD, &mut load_request(name, table))
+        self.dm.load(name, table, device_mapper::SECRET)
     }
 
     fn dm_switch(&mut self, name: &str) -> Outcome {
-        // No file system on it to be frozen.
-        self.control(
-            calls::DM_DEV_SUSPEND,
-            &mut request(name, calls::DM_SKIP_LOCKFS_FLAG),
-        )
+        self.dm.resume(name)
     }
 
     fn dm_clear(&mut self, name: &str) -> Outcome {
-        self.control(calls::DM_TABLE_CLEAR, &mut request(name, 0))
+        self.dm.clear(name)
     }
 
     fn dm_remove(&mut self, name: &str) -> Outcome {
-        self.control(calls::DM_DEV_REMOVE, &mut request(name, 0))
+        self.dm.remove(name, false)
     }
 
     fn dm_info(&mut self, name: &str) -> Outcome<DmInfo> {
-        let mut b = request(name, calls::DM_STATUS_TABLE_FLAG);
-        b.resize(16384, 0);
-        self.control(calls::DM_TABLE_STATUS, &mut b)?;
-        read_info(&b).ok_or(EIO)
+        self.dm.table(name)
     }
 
     // ---- The key ----
@@ -643,93 +511,11 @@ mod tests {
     }
 
     #[test]
-    fn a_table_as_device_mapper_reads_it() {
-        let line = |start, kind: &str, params: &str| DmTarget {
-            start,
-            length: 8,
-            kind: kind.into(),
-            params: params.into(),
-        };
-        let b = load_request(
-            "thimsy-swap-room",
-            &[line(0, "linear", "7:6 0"), line(8, "error", "12345678")],
-        );
-        assert_eq!(b.len(), 312 + 40 + 8 + 40 + 16); // each text's NUL counted, up to eight bytes
-        assert_eq!(&b[..12], [4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        assert_eq!(u32_at(&b, 16), Some(312));
-        assert_eq!(u32_at(&b, 20), Some(2));
-        assert_eq!(u32_at(&b, 28), Some(0x8000));
-        assert_eq!(&b[48..65], b"thimsy-swap-room\0");
-        assert_eq!((u64_at(&b, 312), u64_at(&b, 320)), (Some(0), Some(8)));
-        assert_eq!(
-            (u32_at(&b, 332), u32_at(&b, 360 + 20)),
-            (Some(48), Some(56))
-        );
-        assert_eq!(&b[336..343], b"linear\0");
-        assert_eq!(&b[352..360], b"7:6 0\0\0\0");
-        assert_eq!(&b[400..], b"12345678\0\0\0\0\0\0\0\0");
-    }
-
-    /// An answer as the kernel gives it: "next" counts from the first line there.
-    fn answer() -> Vec<u8> {
-        let mut b = request("thimsy-swap-room", calls::DM_INACTIVE_PRESENT_FLAG);
-        put(&mut b, 20, &2u32.to_ne_bytes());
-        put(&mut b, 40, &(253u64 << 8 | 3).to_ne_bytes());
-        for (start, next, kind, params) in [(0u64, 48u32, "linear", "7:6 0"), (8, 104, "error", "")]
-        {
-            let mut line = vec![0; 48];
-            put(&mut line, 0, &start.to_ne_bytes());
-            put(&mut line, 8, &8u64.to_ne_bytes());
-            put(&mut line, 20, &next.to_ne_bytes());
-            put(&mut line, 24, kind.as_bytes());
-            put(&mut line, 40, params.as_bytes());
-            b.extend(line);
-        }
-        b
-    }
-
-    #[test]
-    fn a_table_that_device_mapper_gives_back() {
-        let b = answer();
-        let info = read_info(&b).expect("an answer");
-        assert_eq!((info.major, info.minor, info.loaded), (253, 3, true));
-        let lines: Vec<_> = info
-            .table
-            .iter()
-            .map(|t| (t.start, &t.kind[..], &t.params[..]))
-            .collect();
-        assert_eq!(lines, [(0, "linear", "7:6 0"), (8, "error", "")]);
-        // Cut short anywhere, it is a shorter table or none, never a panic.
-        for length in 0..b.len() {
-            let lines = read_info(&b[..length]).map(|info| info.table.len());
-            assert_eq!(
-                lines,
-                (length >= 48).then_some(usize::from(length > 352) + usize::from(length > 400))
-            );
-        }
-        let mut b = answer();
-        put(&mut b, 16, &u32::MAX.to_ne_bytes());
-        assert_eq!(read_info(&b).map(|info| info.table.len()), Some(0));
-    }
-
-    #[test]
-    fn a_devices_two_numbers() {
-        assert_eq!(major_minor(179 << 8 | 5), (179, 5));
-        // makedev(0x12345678, 0x9abcdef0)
-        assert_eq!(
-            major_minor(0x1234_59ab_cde6_78f0),
-            (0x1234_5678, 0x9abc_def0)
-        );
-    }
-
-    #[test]
     fn a_swap_areas_header() {
         let page = swap_header(4096, 2 << 30);
         assert_eq!(page.len(), 4096);
-        assert_eq!(
-            (u32_at(&page, 1024), u32_at(&page, 1028)),
-            (Some(1), Some((2 << 18) - 1))
-        );
+        assert_eq!(page[1024..1028], 1u32.to_ne_bytes());
+        assert_eq!(page[1028..1032], ((2u32 << 18) - 1).to_ne_bytes());
         assert_eq!(&page[4086..], b"SWAPSPACE2");
     }
 

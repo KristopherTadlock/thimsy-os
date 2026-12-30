@@ -5,28 +5,10 @@
 //! program after any of them. `kernel` is the real one.
 
 pub use crate::calls::{EMEDIUMTYPE, ENXIO};
+pub use crate::device_mapper::{DmInfo, DmTarget};
 
 /// A result whose error is C's number.
 pub type Outcome<T = ()> = Result<T, i32>;
-
-/// One line of a device-mapper table, in sectors of 512 bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DmTarget {
-    pub start: u64,
-    pub length: u64,
-    pub kind: String,
-    pub params: String,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct DmInfo {
-    pub major: u32,
-    pub minor: u32,
-    /// the live one
-    pub table: Vec<DmTarget>,
-    /// Another waits to take its place.
-    pub loaded: bool,
-}
 
 /// Bytes on the drive.
 #[derive(Clone, Copy, Debug)]
