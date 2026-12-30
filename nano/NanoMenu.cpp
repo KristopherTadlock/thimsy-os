@@ -3820,7 +3820,7 @@ bool NanoMenu::threadLoop() {
                 && !mXmbTouchTracking && !mTouch.flinging() && !mTouch.tracking() && !mTouchDown
                 && mOverlayEnterStart < 0.0f
                 && !pspClockActive && !ps3bg::themeFading()
-                && !mMpActive && !ndsPlayerActive()
+                && !mMpActive && !ndsPlayerActive() && !mVidPlChooserActive && !mMpPlChooserActive
                 // Screens that move on their own: the BIOS dialog, a progress box, a photo banner, a
                 // held direction (its repeats).
                 && !mBiosDlgActive && !mScrapeProgActive && !mWpVideoTop

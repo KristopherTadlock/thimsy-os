@@ -1,0 +1,4 @@
+# CU-LOOK-8: the DSi look with the Background Effect XMB Wave (22) has the wave: the user chose it.
+{"boot": {"props": {"persist.gammaos.nano.ndstheme": "1", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1", "persist.gammaos.nano.nds.effect": "22"}, "shell": {"unexpected": "allow"}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"expect": {"event": {"ev": "prop", "key": "sys.gammaos.nano.wave", "value": "loading"}}, "within_ms": 30000, "note": "the home's background"}

@@ -1859,16 +1859,18 @@ void NanoMenu::pspClockLens(float cr) {
     // The wave (workTex) is LINEAR and needs the exp2 tonemap; the captured app
     // frame is already display-space sRGB, so sample it with uTonemap 0 (the shader
     // skips the exp2 when uTonemap <= 0). A DSi/Minima home theme backdrop fed into
-    // workTex (mPspClockThemeBackdrop) is likewise display-sRGB, so skip the tonemap too.
+    // workTex (mPspClockThemeBackdrop) is likewise display-sRGB, so skip the tonemap too; so is the
+    // still picture of a look without the wave, also over an app of which there is no frame yet.
     glUniform1f(mPspLensLocTonemap,
-                (useApp || mPspClockThemeBackdrop) ? 0.0f : 1.6846f);
+                (useApp || mPspClockThemeBackdrop || ps3bg::still()) ? 0.0f : 1.6846f);
     // uAppSrc carries the disc dim factor for the live app. Clock Live Backdrop OFF: dim the disc
     // hard too (0.16) so the game is not readable through the glass either - the whole clock reads
     // as a dark night-mode piece, matching the darkened surround.
     if (mPspLensLocAppSrc >= 0)
         glUniform1f(mPspLensLocAppSrc,
                     useApp ? (pspClockLiveBackdropOn() ? mPspAppDim : 0.16f)
-                           : (mPspClockThemeBackdropLight ? 0.45f : 0.0f));
+                           : (mPspClockThemeBackdropLight || (ps3bg::still() && ps3bg::backgroundLuma() > 0.5f)
+                                      ? 0.45f : 0.0f));
     glUniform1f(mPspLensLocAlpha, op);
     // Gyro/accel parallax offset (smoothed device tilt -> UV shift). Fades in with the
     // lens so the peek-behind only kicks in once the disc is present.
@@ -1986,6 +1988,7 @@ void NanoMenu::pspClockSampleGlow() {
     if (useApp && (mPspClockAppTexW < 8 || mPspClockAppTexH < 8)) return;
     GLuint wt = useApp ? mPspClockAppTex : ps3bg::workTex();
     if (wt == 0 || mTextProgram == 0) return;
+    const bool themed = mPspClockThemeBackdrop || ps3bg::still();   // a theme's own backdrop, not the wave
     const int GS = 8;
     if (mPspGlowFbo == 0) {
         glGenTextures(1, &mPspGlowTex);
@@ -2037,7 +2040,7 @@ void NanoMenu::pspClockSampleGlow() {
         // soft neutral glow instead of holding the last wave/app colour (which would be a stale cyan /
         // green). Other backdrops (solid / photo / video / the DSi field) have samplable colour and
         // never reach here.
-        if (mPspClockThemeBackdrop) {
+        if (themed) {
             const float nr=190.0f, ng=200.0f, nb=215.0f;   // soft cool-white
             if (!mPspGlowValid) { mPspGlow[0]=nr; mPspGlow[1]=ng; mPspGlow[2]=nb; mPspGlowValid=true; }
             else { const float sm=0.06f; mPspGlow[0]+=(nr-mPspGlow[0])*sm; mPspGlow[1]+=(ng-mPspGlow[1])*sm; mPspGlow[2]+=(nb-mPspGlow[2])*sm; }
@@ -2047,8 +2050,8 @@ void NanoMenu::pspClockSampleGlow() {
     float ar=rS/cnt, ag=gS/cnt, ab=bS/cnt;
     // tonemap (the wave workTex is LINEAR) to display space, matching the lens/frost. The app tex is
     // already display sRGB, so skip it there (double-tonemapping would wash the game colour out). A
-    // DSi/Minima theme backdrop fed into workTex (mPspClockThemeBackdrop) is also sRGB, so skip it too.
-    if (!useApp && !mPspClockThemeBackdrop) {
+    // DSi/Minima theme backdrop fed into workTex (themed) is also sRGB, so skip it too.
+    if (!useApp && !themed) {
         ar = (1.0f - exp2f(-ar/255.0f*1.6846f))*255.0f;
         ag = (1.0f - exp2f(-ag/255.0f*1.6846f))*255.0f;
         ab = (1.0f - exp2f(-ab/255.0f*1.6846f))*255.0f;

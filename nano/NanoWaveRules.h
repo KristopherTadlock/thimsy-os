@@ -90,10 +90,41 @@ inline bool homeMenuShowsWave(bool waveChosen, bool solidBackground) {
     return waveChosen && !solidBackground;
 }
 
+// ---- which look has the wave at all ----
+// The XMB always; the DSi look as its Background Effect; ES-DE and Minima only one that homeMenuShowsWave;
+// and any look while the music player shows its XMB Waves. The others never load it (ps3bg::setStill).
+inline bool lookHasWave(bool minima, bool esde, bool nds, int effect, bool chosenWaveShows, bool musicWaves) {
+    if (musicWaves) return true;
+    if (nds) return effect == 22;
+    return !(minima || esde) || chosenWaveShows;
+}
+
+// The DSi look paints a background of its own: with no Background Effect nothing goes under it.
+inline bool ndsCovers(bool nds, int effect, bool player, bool clock) {
+    return nds && effect == 0 && !player && !clock;
+}
+
+// What the small picture of a look's own background was made from: a colour, or a wallpaper.
+struct StillKey {
+    float r = 0.0f, g = 0.0f, b = 0.0f;
+    uint32_t wallpaper = 0;    // its texture, 0: the colour
+    int w = 0, h = 0;          // the picture's size, 0: none made
+};
+inline bool operator==(const StillKey& a, const StillKey& b) {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.wallpaper == b.wallpaper && a.w == b.w && a.h == b.h;
+}
+
+// That picture's side for one of the frame's. An eighth of a wallpaper is enough for the glass and
+// the frosted pages, where it is soft; the PSP clock's disc magnifies it and takes it whole.
+inline int stillSide(float frame, bool clockUp) {
+    const int side = (int)(clockUp ? frame : frame / 8.0f);
+    return side < 8 ? 8 : side;
+}
+
 // This frame is Minima's alone, so nothing under it is drawn (a chosen wave it draws itself). Not with a
-// screen that has no Minima look: the players, the PSP clock, a modal in the XMB's, the glass buttons.
-inline bool minimaCovers(bool lent, bool player, bool clock, bool xmbModal, bool glassScreen) {
-    return lent && !player && !clock && !xmbModal && !glassScreen;
+// screen that has no Minima look: the players, the PSP clock, a modal in the XMB's, glass that shows the wave.
+inline bool minimaCovers(bool minima, bool player, bool clock, bool xmbModal, bool glassScreen) {
+    return minima && !player && !clock && !xmbModal && !glassScreen;
 }
 
 // This frame is the ES-DE theme's alone (its home, or its start menu), which paints a background of its own over
