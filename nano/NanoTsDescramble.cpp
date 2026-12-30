@@ -1,44 +1,39 @@
 // NanoTsDescramble - shared MPEG-TS descramble data source. See NanoTsDescramble.h.
 #include "NanoTsDescramble.h"
 
-#include <sys/stat.h>
-#include <unistd.h>
 #include <cstdint>
+#include <optional>
+#include <utility>
 
 namespace android {
 namespace {
-// The data source's userdata. Nothing in it changes: the extractor reads from its own threads.
+// The data source's userdata: nanots::readCleaned() over a descriptor of its own. The extractor reads from
+// its own threads.
 struct TsPatch {
-    int fd;                         // dup'd
+    nanoffi::Object file;
     off64_t size;
-    nanots::MarkedProgram program;
-    bool stripAudio;
 };
 
 ssize_t tsReadAt(void* u, off64_t offset, void* buffer, size_t size) {
-    const TsPatch* t = static_cast<const TsPatch*>(u);
-    const auto read = [t](uint8_t* to, size_t bytes, int64_t at) { return pread64(t->fd, to, bytes, (off64_t)at); };
-    return (ssize_t)nanots::readCleaned(read, t->size, t->program, t->stripAudio, offset,
-                                        static_cast<uint8_t*>(buffer), size);
+    return (ssize_t)static_cast<const TsPatch*>(u)->file.fill(nano_ffi_ts_cleaned_read, buffer, size, offset);
 }
 ssize_t tsGetSize(void* u) { return (ssize_t)((TsPatch*)u)->size; }
-void    tsCloseCb(void* /*u*/) {}   // fd is freed in tsFreeDataSource after the source is deleted
+void    tsCloseCb(void* /*u*/) {}   // the file is closed in tsFreeDataSource after the source is deleted
 }  // namespace
 
 bool tsNeedsDescramble(int fd, nanots::MarkedProgram& out, bool longLook) {
-    struct stat st;
-    if (fstat(fd, &st) != 0) return false;
-    const auto read = [fd](uint8_t* to, size_t bytes, int64_t at) { return pread64(fd, to, bytes, (off64_t)at); };
-    return nanots::findMarked(read, (int64_t)st.st_size, longLook, out);
+    auto program = nanoffi::call<std::optional<nanots::MarkedProgram>>(nano_ffi_ts_find_marked, fd, longLook);
+    if (program) out = std::move(*program);
+    return program.has_value();
 }
 
 AMediaDataSource* tsMakeDataSource(int fd, off64_t size, const nanots::MarkedProgram& program,
                                    void** outUserdata, bool stripAudio) {
-    int dfd = dup(fd);
-    if (dfd < 0) return nullptr;
-    TsPatch* t = new TsPatch{dfd, size, program, stripAudio};
+    nanoffi::Object file(nano_ffi_ts_cleaned_new, nano_ffi_ts_cleaned_free, nullptr, fd, size, program, stripAudio);
+    if (!file.call<bool>(nano_ffi_ts_cleaned_is_open)) return nullptr;
     AMediaDataSource* ds = AMediaDataSource_new();
-    if (!ds) { ::close(dfd); delete t; return nullptr; }
+    if (!ds) return nullptr;
+    TsPatch* t = new TsPatch{std::move(file), size};
     AMediaDataSource_setUserdata(ds, t);
     AMediaDataSource_setReadAt(ds, tsReadAt);
     AMediaDataSource_setGetSize(ds, tsGetSize);
@@ -49,11 +44,7 @@ AMediaDataSource* tsMakeDataSource(int fd, off64_t size, const nanots::MarkedPro
 
 void tsFreeDataSource(AMediaDataSource* ds, void* userdata) {
     if (ds) AMediaDataSource_delete(ds);
-    if (userdata) {
-        TsPatch* t = (TsPatch*)userdata;
-        if (t->fd >= 0) ::close(t->fd);
-        delete t;
-    }
+    delete static_cast<TsPatch*>(userdata);
 }
 
 } // namespace android

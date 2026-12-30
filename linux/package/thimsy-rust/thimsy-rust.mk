@@ -14,8 +14,8 @@ THIMSY_RUST_SITE = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)
 THIMSY_RUST_SITE_METHOD = file
 THIMSY_RUST_SOURCE = rust-$(THIMSY_RUST_VERSION).tar.gz
 # Rust's standard library is in the archive too.
-THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi, thimsy-sharefs, and what thimsy-start draws with), Apache-2.0 or MIT (nano-rules, in thimsy-session and thimsy-swap; the Rust standard library)
-THIMSY_RUST_LICENSE_FILES = LICENSE crates/thimsy-base/LICENSE
+THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi, thimsy-sharefs, and what thimsy-start draws with), Apache-2.0 or MIT (nano-rules, in thimsy-session and thimsy-swap; the Rust standard library), LGPL-2.1+ (the DVB subtitle decoder in libnano_ffi)
+THIMSY_RUST_LICENSE_FILES = LICENSE crates/thimsy-base/LICENSE crates/nano-core/src/dvb_sub.rs
 THIMSY_RUST_DEPENDENCIES = host-rustc host-pkgconf openssl zlib
 THIMSY_RUST_INSTALL_STAGING = YES
 THIMSY_RUST_INSTALL_IMAGES = YES

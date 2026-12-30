@@ -525,7 +525,7 @@
   "NanoDvbSub.cpp": {
    "includes": [
     "nano:NanoDvbSub.h",
-    "nano:NanoTsRead.h"
+    "nano:NanoFfiCall.h"
    ]
   },
   "NanoEmuDefs.cpp": {
@@ -2693,6 +2693,12 @@
    "includes": [
     "nano:NanoTsRead.h",
     "stub:compat/stubs/include/media/NdkMediaDataSource.h"
+   ]
+  },
+  "NanoTsRead.h": {
+   "includes": [
+    "nano:NanoFfiCall.h",
+    "nano:NanoTsPacket.h"
    ]
   },
   "NanoTypec.cpp": {

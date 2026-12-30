@@ -8,8 +8,8 @@
 // decodes the DVB subtitle segments inside them and produces a timeline of
 // palette pictures (regions), each with an on-screen position and a time range.
 //
-// Pure C++17 + the standard library only. No Android, no GL, no third-party
-// headers. Compiles both in the Android tree and standalone with g++.
+// No Android, no GL. The code is Rust: rust/crates/nano-core/src/dvb_sub.rs and
+// dvb_sub/. Compiles both in the Android tree and standalone with g++.
 //
 // The bitstream parsing (segment layout, the 2/4/8-bit run-length pixel decode
 // and the field interlacing) is a faithful translation of VLC's

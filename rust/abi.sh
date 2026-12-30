@@ -86,7 +86,7 @@ for crate; do
 EOF
         for file in "$src"/*.rs; do
           numbers "$file" E=E O_=O_ AT_=AT_ RENAME_=RENAME_ FALLOC_=FALLOC_ Z_=Z_ MAX_WBITS=MAX_WBITS \
-            F_DUPFD_=F_DUPFD_ EVP_=EVP_
+            F_=F_ EVP_=EVP_
           members "$file"
         done
         cat <<'EOF'

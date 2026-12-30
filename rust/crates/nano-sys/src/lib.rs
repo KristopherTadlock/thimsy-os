@@ -29,6 +29,7 @@ macro_rules! same_in_c {
 pub mod digest;
 pub mod dir;
 pub mod errno;
+pub mod fd;
 pub mod label;
 pub mod space;
 pub mod user;

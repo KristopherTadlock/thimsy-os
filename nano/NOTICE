@@ -23,7 +23,9 @@ This directory also holds parts under other licenses:
   it. Android's build always has them; Linux's only when AC-3 decoding is
   enabled (NANO_WITH_AC3=ON, which the Thimsy Base leaves off).
 
-- NanoDvbSub.cpp and NanoDvbSub.h: the DVB subtitle decoder, translated in
+- NanoDvbSub.cpp, NanoDvbSub.h and the repository's
+  rust/crates/nano-core/src/dvb_sub.rs with the files in dvb_sub/ there,
+  which libnano_ffi (below) has: the DVB subtitle decoder, translated in
   part from modules/codec/dvbsub.c of VLC (Copyright (C) 2003 ANEVIA,
   2003-2009 VLC authors and VideoLAN), under the GNU Lesser General Public
   License, version 2.1 or later.
@@ -38,7 +40,8 @@ This directory also holds parts under other licenses:
   1da9ade1e66195252114f5da497f244704a6c58d, unchanged (sha256
   dfc2aadda6295f67f677587773f25e5bf8c8ad427ed0db7c518525c91e72e020).
 
-- libnano_ffi (NanoFfi.h; the repository's rust/crates/nano-ffi, Apache-2.0),
+- libnano_ffi (NanoFfi.h; the repository's rust/crates/nano-ffi, Apache-2.0
+  but for the DVB subtitle decoder),
   which a Nano binary contains, holds the parts of the Rust standard library
   that it uses, by the Rust project's contributors
   (https://github.com/rust-lang/rust), under the MIT license or the Apache

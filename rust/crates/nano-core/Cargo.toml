@@ -4,7 +4,7 @@ description = "Nano's shared logic: what works without its menu, a player or a c
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "Apache-2.0"
+license = "Apache-2.0 AND LGPL-2.1-or-later"
 repository.workspace = true
 publish = false
 

@@ -28,6 +28,8 @@ pub mod media_fetch;
 pub mod nds_banner;
 pub mod owned_files;
 pub mod playlists;
+pub mod subtitles;
+pub mod ts_read;
 
 use std::ffi::c_char;
 

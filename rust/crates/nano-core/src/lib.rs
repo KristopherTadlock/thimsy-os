@@ -17,6 +17,7 @@ pub mod archive;
 pub mod bios_util;
 pub mod bytes;
 pub mod digest;
+pub mod dvb_sub;
 pub mod esde_art;
 pub mod esde_files;
 pub mod esde_platforms;
@@ -42,6 +43,7 @@ pub mod shared_prefs;
 pub mod stream_list;
 #[cfg(test)]
 mod testing;
+pub mod ts_read;
 pub mod wire;
 pub mod xml;
 

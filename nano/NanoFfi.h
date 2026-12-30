@@ -299,6 +299,48 @@ NANO_FFI_CALL(nano_ffi_esde_download_staging);
 NANO_FFI_CALL(nano_ffi_esde_download_list_file);
 NANO_FFI_CALL(nano_ffi_esde_download_fetch);
 NANO_FFI_CALL(nano_ffi_esde_download_install);
+// NanoTsRead.h
+NANO_FFI_CALL(nano_ffi_ts_clock_seek);
+NANO_FFI_CALL(nano_ffi_ts_clock_at);
+NANO_FFI_CALL(nano_ffi_ts_clock_next);
+NANO_FFI_CALL(nano_ffi_ts_sound_start);
+NANO_FFI_CALL(nano_ffi_ts_sound_next);
+NANO_FFI_CALL(nano_ffi_ts_sound_silence);
+NANO_FFI_CALL(nano_ffi_ts_sound_played);
+NANO_FFI_NEW(nano_ffi_ts_pieces_new);
+NANO_FFI_DROP(nano_ffi_ts_pieces_free);
+NANO_FFI_CALL(nano_ffi_ts_pieces_feed);
+NANO_FFI_CALL(nano_ffi_ts_pieces_end);
+NANO_FFI_CALL(nano_ffi_ts_pieces_bytes);
+NANO_FFI_CALL(nano_ffi_ts_section_feed);
+NANO_FFI_CALL(nano_ffi_ts_section_intact);
+NANO_FFI_CALL(nano_ffi_ts_program);
+NANO_FFI_CALL(nano_ffi_ts_follow_tracks);
+NANO_FFI_NEW(nano_ffi_ts_tables_new);
+NANO_FFI_DROP(nano_ffi_ts_tables_free);
+NANO_FFI_CALL(nano_ffi_ts_tables_feed);
+NANO_FFI_CALL(nano_ffi_ts_without_ca);
+NANO_FFI_CALL(nano_ffi_ts_find_marked_with);
+NANO_FFI_CALL(nano_ffi_ts_read_cleaned_with);
+NANO_FFI_CALL(nano_ffi_ts_map_add);
+NANO_FFI_CALL(nano_ffi_ts_map_finish);
+NANO_FFI_CALL(nano_ffi_ts_map_find);
+NANO_FFI_CALL(nano_ffi_ts_sps_size);
+
+// NanoTsDescramble.cpp
+NANO_FFI_CALL(nano_ffi_ts_find_marked);
+NANO_FFI_NEW(nano_ffi_ts_cleaned_new);
+NANO_FFI_DROP(nano_ffi_ts_cleaned_free);
+NANO_FFI_CALL(nano_ffi_ts_cleaned_is_open);
+NANO_FFI_FILL(nano_ffi_ts_cleaned_read);
+
+// NanoDvbSub.cpp
+NANO_FFI_CALL(nano_ffi_dvb_probe);
+NANO_FFI_NEW(nano_ffi_dvb_new);
+NANO_FFI_DROP(nano_ffi_dvb_free);
+NANO_FFI_CALL(nano_ffi_dvb_take);
+NANO_FFI_FILL(nano_ffi_dvb_paint);
+
 // NanoHttpAddress.h
 NANO_FFI_CALL(nano_ffi_http_scheme_length);
 NANO_FFI_CALL(nano_ffi_http_repair);
