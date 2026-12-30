@@ -7195,7 +7195,7 @@ void NanoMenu::launchUrl(const std::string& url) {
         comp = mBrowserEntries.front().component;
     const bool askAndroid = comp.empty();
     const std::string fallback = mBrowserEntries.front().component;
-    if (programRefused(std::string(), comp.substr(0, comp.find('/')))) return;
+    if (programRefused(std::string(), comp.substr(0, comp.find('/')), false)) return;
 
     if (mOverlayMode) {   // in-game: replace the app
         if (biosWorkerBusy()) { showLaunchBusyToast(); return; }

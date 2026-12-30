@@ -371,6 +371,7 @@ class ProgramsRequestTest : public ProgramsTest {
                 const size_t colon = request.find(':');
                 if (colon == std::string::npos) return;
                 verbs.push_back(request.substr(colon + 1));
+                if (before) before();
                 property_set("sys.thimsy.session.done", (request.substr(0, colon) + ":" + answer).c_str());
                 if (after) after();
             });
@@ -384,7 +385,7 @@ class ProgramsRequestTest : public ProgramsTest {
     }
     int observer = -1;
     std::string answer = "ok";
-    std::function<void()> after;
+    std::function<void()> before, after;   // the answer
     std::vector<std::string> verbs;
 };
 
@@ -437,6 +438,10 @@ TEST_F(ProgramsRequestTest, ARefusedOrSilentGetEnds) {
     answer = "error:busy";
     EXPECT_EQ(failedText("busy"), seam::get("ppsspp"));
     EXPECT_EQ(-1, seam::view().copying);
+    before = []() { property_set(kStateKey, "failed:busy"); };   // as the session does while an update is written
+    EXPECT_EQ(failedText("busy"), seam::get("ppsspp"));
+    EXPECT_FALSE(seam::takeResult(&group, &error)) << "said already";
+    before = nullptr;
     answer = "ok";   // and then not a word
     EXPECT_EQ(failedText("timeout"), seam::get("ppsspp"));
     EXPECT_EQ(-1, seam::view().copying);

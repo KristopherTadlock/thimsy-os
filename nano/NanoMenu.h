@@ -720,8 +720,8 @@ private:
     bool packageInstalled(const std::string& pkg);
     void showEmuMissingMsg(const std::string& displayName, bool standalone);
     // The program is on the games drive and cannot start from it now (Linux; platform/seams/Programs.h): says
-    // why, and true. Asked before the two above; coreSo "" for an app.
-    bool programRefused(const std::string& coreSo, const std::string& pkg);
+    // why, and true. Asked before the two above; coreSo "" for an app and for a standalone emulator.
+    bool programRefused(const std::string& coreSo, const std::string& pkg, bool game);
     void pruneStaleRecentEntries();   // drop Recently Played rows whose ROM is gone
     void gamesRefresh();              // Settings > Game Settings > Rescan Games
     // Centred message on the home menu, reusing the launch toast's panel (which the main render

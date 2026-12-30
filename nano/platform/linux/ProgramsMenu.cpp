@@ -358,6 +358,9 @@ std::string get(const std::string& group) {
     ALOGW("programs:get:%s: %s", group.c_str(), why.empty() ? "it did not start" : why.c_str());
     c.group.clear();
     c.asked = false;
+    c.ended = false;   // the session may have written why before it answered: it is told once, here
+    c.reason.clear();
+    c.toTake.store(false);
     c.changes.fetch_add(1);
     return here::failedText(why.empty() ? "timeout" : why);
 }

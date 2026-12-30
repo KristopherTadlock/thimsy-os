@@ -71,12 +71,12 @@ const char* stateText(progs::State s) {
 
 }  // namespace
 
-bool NanoMenu::programRefused(const std::string& coreSo, const std::string& pkg) {
+bool NanoMenu::programRefused(const std::string& coreSo, const std::string& pkg, bool game) {
     if (!progs::listed()) return false;
     const std::string why = progs::refusal(coreSo, pkg);
     if (why.empty()) return false;
     ALOGW("programs: %s does not start: %s", coreSo.empty() ? pkg.c_str() : coreSo.c_str(), why.c_str());
-    showXmbMessage(trDyn(coreSo.empty() ? "The app did not start" : "The game did not start"), why, 300);
+    showXmbMessage(trDyn(game ? "The game did not start" : "The app did not start"), why, 300);
     return true;
 }
 
@@ -224,8 +224,9 @@ void NanoMenu::programsTick() {
         for (const progs::Row& r : progs::view().rows)
             if (r.group == group) name = r.name;
         if (!error.empty()) feInfoDialog(name, error);
-        else if (group.empty() || group == kAllPrograms) photoShowBanner(trDyn("All programs are installed."));
-        else photoShowBanner(named(trDyn("%1$s is installed."), name));
+        else if (group == kAllPrograms) photoShowBanner(trDyn("All programs are installed."));
+        else if (!group.empty())   // else another Nano asked, and what for is not known here
+            photoShowBanner(named(trDyn("%1$s is installed."), name));
         mDisplayDirty = true;
         return;
     }

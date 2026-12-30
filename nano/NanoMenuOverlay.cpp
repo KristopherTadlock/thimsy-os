@@ -4411,7 +4411,7 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
         // NOT force-stop the very process we kept alive (which would cold-restart it).
         mOverlayPausedPkg.clear();
     } else {
-        if (programRefused(std::string(), pkg)) return true;
+        if (programRefused(std::string(), pkg, false)) return true;
         // Another app replaces the game: its record is written as the launch goes ahead, and as it starts
         // the next boot has no game to resume (launchInstalledApp's rule at the home).
         keys.record = LaunchKeys::Record::App;
@@ -5072,7 +5072,7 @@ void NanoMenu::overlayLaunchGame() {
 
     // Same emulator guard as the home launcher: if the core .so or standalone app is not on the
     // device, warn instead of replacing the running app with an emulator that immediately dies.
-    if (programRefused(standalone ? std::string() : coreSo, standalone ? launchPkg : std::string())) return;
+    if (programRefused(standalone ? std::string() : coreSo, standalone ? launchPkg : std::string(), true)) return;
     if (standalone) {
         if (!packageInstalled(launchPkg)) { showEmuMissingMsg(romName, true); return; }
     } else if (coreSo.empty() || !coreSoExists(coreSo)) {   // "" counts as there: no core to check

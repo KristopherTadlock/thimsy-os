@@ -3872,7 +3872,7 @@ void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
     // Over a running app the launch can still wait or be refused, so its worker drops the prime as the
     // app starts (overlayLaunchPackage).
     if (mOverlayMode && !toMonitor) { overlayLaunchPackage(pkg); return; }
-    if (!toMonitor && programRefused(std::string(), pkg)) return;
+    if (!toMonitor && programRefused(std::string(), pkg, false)) return;
     // An app replacing the last game means the next boot must not resume that game. Selecting the
     // app already running in the overlay only brings it back, so its Quick Resume stays.
     if (!mOverlayMode || pkg != mOverlayPausedPkg) {
@@ -4527,7 +4527,7 @@ void NanoMenu::launchXmbGame() {
 
         // The emulator that opens this game may not be on the device (a core was never installed, or
         // the standalone app was uninstalled). Warn instead of black-screening on launch.
-        if (programRefused(re.standalone ? std::string() : re.coreSo, re.standalone ? re.launchPkg : std::string())) return;
+        if (programRefused(re.standalone ? std::string() : re.coreSo, re.standalone ? re.launchPkg : std::string(), true)) return;
         if (re.standalone) {
             if (!packageInstalled(re.launchPkg)) { showEmuMissingMsg(re.displayName, true); return; }
         } else if (re.coreSo.empty() || !coreSoExists(re.coreSo)) {   // "" counts as there: no core to check
@@ -4699,7 +4699,7 @@ void NanoMenu::launchXmbGame() {
     // The emulator for this system may not be installed (a bulk-added system whose core was never
     // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
     if (programRefused(sys.isStandalone() ? std::string() : sys.coreSo,
-                       sys.isStandalone() ? sys.launchPkg : std::string()))
+                       sys.isStandalone() ? sys.launchPkg : std::string(), true))
         return;
     if (sys.isStandalone()) {
         if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
