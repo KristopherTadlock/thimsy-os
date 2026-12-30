@@ -107,7 +107,7 @@ used keeps everything it has, and an updated Cube keeps its saved N64 emulator
 (M64Plus FZ) and the old RetroArch core file. Decisions and unproven points:
 `OWNER_DECISIONS_45.md`, joey64def-1 to joey64def-8. On the Linux build Joey64 is the N64 and 64DD
 default on every device, the 1 GB ones included: the image carries the Linux build of Kristopher's
-Joey64 fork (its release 0.2.18-linux2, pinned by SHA-256; not an official Joey64 release). Its first start
+Joey64 fork (its release 0.2.18-linux3, pinned by SHA-256; not an official Joey64 release). Its first start
 gives it the same controls and hotkeys, the games drive's `ROMs/n64` and, on a boot card, its data
 folder in `emulator_config/joey64` on the games drive, so saves and states travel with the card
 between Android and Linux; Joey64's own library is in Applications; Install Your Own BIOS Files
@@ -1004,14 +1004,18 @@ It also changes Nano:
   from boot onwards, and kept up while it stays connected. Android keeps the
   process that serves it from being frozen for as long as the computer has it
   set up.
+- **Back at the top level opens the games**, in every Home Theme: Thimsy XMB
+  moves to Game, DSi Menu and Minima open Game's list of systems, and ES-DE
+  shows its platforms list. Over a running game it returns to the game, and
+  with Game hidden in Home Categories it does nothing.
 - **ES-DE theme:**
   - The settings screens, the Quick Menu and Applications have the Minima
     theme's look; the game menus keep ES-DE's.
   - Back (or a swipe down) at the platforms list opens the root menu of the
     Minima theme: Quick Menu, Settings, the media categories and Game, which
-    leads back to the platforms list. **Thimsy Settings**, the last row of the
-    Start menu, opens it too. Over a running game Back at the platforms list
-    returns to the game.
+    leads back to the platforms list, as Back there does. **Thimsy Settings**,
+    the last row of the Start menu, opens it too. Over a running game Back at
+    the platforms list returns to the game.
   - **Applications** and **Recently Played** are platforms after the game
     systems. Applications opens the grid of installed apps; Recently Played
     lists the games played last, which start with their own system's emulator.

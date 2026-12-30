@@ -35,6 +35,7 @@
 
 #include "Emulators.h"
 #include "Launcher.h"
+#include "Programs.h"
 #include "platform/seams/ButtonMapPaths.h"
 #include "thimsy/padd_protocol.h"
 
@@ -50,6 +51,7 @@ const char kM64Cfg[] = "/storage/.config/mupen64plus/mupen64plus.cfg";
 const char kM64DataDir[] = "/usr/share/mupen64plus";
 const char kSeedlessData[] = "/storage/.config/seedlessds";
 const char kJoey64Home[] = "/storage/.local/share/joey64";
+const char kHakuxHome[] = "/storage/.local/share/hakux";
 const char kPortsSystem[] = "ports";
 const char kCoreCommitDir[] = "/usr/share/libretro/thimsy-commits";
 const char kJoypadDriver[] = "udev";
@@ -199,6 +201,7 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
     p.raJoypadDriver = kJoypadDriver;
     p.raCoreDir = coreDir;
     p.raCoreSuffix = "_libretro.so";
+    p.raCoreThere = [](const std::string& so) { return programs::coreThere(so); };
     p.raCoreCommitDir = kCoreCommitDir;
     p.raRaw = ra.raw;
     p.padKeys = pad.keys;
@@ -243,6 +246,7 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
     p.seedlessData = under(configHome("seedlessds", kSeedlessData), "");
     p.seedlessBoundTriggerIsNoShoulder = true;
     p.joey64Files = under(configHome("joey64", kJoey64Home), "/files");
+    p.hakuxFiles = under(configHome("hakux", kHakuxHome), "/files");
     p.browserPadAlways = true;
     p.portsSystem = kPortsSystem;
     return p;

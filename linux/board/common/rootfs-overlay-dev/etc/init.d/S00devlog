@@ -40,7 +40,8 @@
 #                            starts). The kernel puts the program's path in the
 #                            name, "!" for "/": the helpers Nano starts itself
 #                            inherit the limit, and theirs must not replace
-#                            Nano's. Nano's, 0700, and in none of the copies
+#                            Nano's; they go at Nano's next start. The folder
+#                            is Nano's, 0700, and in none of the copies
 #                            above: Wi-Fi and scraper passwords can be in it.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
@@ -314,6 +315,11 @@ record_start() {
 	# For one start only, whatever comes of it.
 	rm -f "$R/storage/.record-start"
 	[ ! -e "$R/storage/.record-start" ] || return 0
+	# It is in Python, which a card with its programs on the games drive does not have in the system.
+	command -v "$RECORD_START" > /dev/null || {
+		thimsy_warn $TAG "this start is not recorded: thimsy-record-start is not on this card"
+		return 0
+	}
 	_t=$R/sys/kernel/tracing _d=$R/sys/kernel/debug _around=65536
 	_e=$_t/events/filemap/mm_filemap
 	if ! {

@@ -1059,7 +1059,7 @@ Request: "The hakux hard disk images need to be on internal storage, even when t
 - To change: `SLOT_HAKUX_C` in NanoBiosCatalog.cpp.
 
 ### hakuxhdd-7: Linux (Thimsy Base) and not proven
-- Thimsy Base has no hakuX (OWNER_DECISIONS_44: hakuX's dashboard and links are Android only), so nothing is carried. The table and the plan are pure code (NanoEmuSync, host tested) and can be used by nanoplat if another emulator needs it.
+- *2026-12-29: Linux has hakuX since then, with its hard disk on the card (docs/linux/DECISIONS.md CU-HAKUX-LINUX-6). Before that:* Thimsy Base has no hakuX (OWNER_DECISIONS_44: hakuX's dashboard and links are Android only), so nothing is carried. The table and the plan are pure code (NanoEmuSync, host tested) and can be used by nanoplat if another emulator needs it.
 - To change: the table in NanoEmuSync.cpp (shared with Linux through nanoplat when another emulator needs it).
 - Not proven: nothing was compiled for the device or run on a Cube. Unproven: that the copy engine writes the copy under `/data/data/com.rfandango.haku_x/files` as intended (the owner and the SELinux label are set afterwards by Nano), the renames on the device's filesystem, that hakuX starts on the new folder, the timing of the copy, and that `hdd-*` / `.restore*` are the only other folders hakuX makes in `native` (they were read from its source, not seen). Host tests cover the table, the plan and the engine's `relocate` flag; the rest is read from the code and pinned by tests/unit/test_hakux_hdd.py.
 

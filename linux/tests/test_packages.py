@@ -474,6 +474,34 @@ class CommittedRecipes(unittest.TestCase):
         for h in v["THIMSY_PADD_NANO_HEADERS"].split():
             self.assertTrue((REPO / "nano" / h).is_file(), h)
 
+    def test_start_system_takes_nanos_files_from_the_tarball(self):
+        """thimsy-start is compiled with Nano's boot screen code. build.sh mounts a copy of linux/ alone in the
+        container, so the files come from the nano tarball, with all of Nano's headers they include."""
+        mk = LINUX / "package/thimsy-update/thimsy-update.mk"
+        v = lp.Recipe(mk).vars
+        self.assertIn("Apache-2.0", v["THIMSY_UPDATE_LICENSE"])
+        self.assertEqual(v["THIMSY_UPDATE_LICENSE_FILES"].split(), ["LICENSE", "nano-shared/LICENSE"])
+        self.assertIn("-DTHIMSY_NANO_SOURCE_DIR=$(@D)/nano-shared", v["THIMSY_UPDATE_CONF_OPTS"])
+        self.assertIn("$(THIMSY_UPDATE_NANO_FILES) LICENSE)", mk.read_text(encoding="utf-8"))
+        files = v["THIMSY_UPDATE_NANO_FILES"].split()
+        cmake = (LINUX / "src/thimsy-update/CMakeLists.txt").read_text(encoding="utf-8")
+        for f in re.findall(r"\$\{THIMSY_NANO_SOURCE_DIR\}/([\w/]+\.cpp)", cmake):
+            self.assertIn(f, files)
+        sources = [REPO / "nano" / f for f in files] + [LINUX / "src/thimsy-update/src/start_main.cpp"]
+        for src in sources:
+            for inc in re.findall(r'(?m)^#include "([^"]+)"', src.read_text(encoding="utf-8")):
+                if (src.parent / inc).is_file() and src.name == "start_main.cpp":
+                    continue   # thimsy-update's own
+                for root in ("", "platform/linux/"):   # CMakeLists.txt's include folders
+                    if (REPO / "nano" / (root + inc)).is_file():
+                        self.assertIn(root + inc, files, src.name)
+
+    def test_no_recipe_leaves_the_external_tree(self):
+        """In the container the external tree is /thimsy, with nothing of the repository beside it."""
+        found = [p.relative_to(LINUX).as_posix() for g in ("package/*/*.mk", "gpl/package/*/*.mk", "external.mk")
+                 for p in LINUX.glob(g) if "$(BR2_EXTERNAL_THIMSY_PATH)/.." in p.read_text(encoding="utf-8")]
+        self.assertEqual(found, [])
+
     def test_padd_gets_androids_players_table(self):
         """How many players each emulator gets is one file for both builds (OA-85): build.sh packs mods/gammapad
         and the recipe installs its players.txt with Linux's own rows after it, where padd reads it."""
@@ -515,6 +543,7 @@ class CommittedRecipes(unittest.TestCase):
                 table[r[0]] = (int(r[1]), r[2:])
         want = {"retroarch": (16, []), "flycast": (4, ["standby=4"]), "mupen64plus": (4, []),
                 "joey64": (4, ["standby=4"]), "yabasanshiro2": (2, []),
+                "hakux": (4, []),   # reads each pad's player number from its phys, so none has to stand by
                 "ppsspp": (1, []), "scummvm": (1, []), "seedlessds": (1, []), "cog": (1, ["menu"]),
                 "portmaster-gui": (1, ["menu"]),
                 # RetroArch's cores with a definition of their own, and PortMaster's games: no row, 16.
@@ -607,16 +636,19 @@ class CommittedRecipes(unittest.TestCase):
         for f in ("ffmpeg-9.0.tar.xz", "0001-v4l2-request.patch", "LICENSE.md", "COPYING.LGPLv2.1"):
             self.assertIn(f, hashes)
 
-    def test_ffmpeg_decodes_every_video_type_nano_knows(self):
-        """AV1 had a MIME type and no decoder, so an AV1 video did not play."""
+    def test_ffmpeg_decodes_every_type_nano_knows(self):
+        """AV1 had a MIME type and no decoder, so an AV1 video did not play; AMR sound neither, so an old
+        phone's .3gp was silent."""
         d = LINUX / "gpl" / "package" / "thimsy-ffmpeg"
         recipe = lp.Recipe(d / "thimsy-ffmpeg.mk")
         table = (LINUX.parent / "nano/platform/linux/media/MediaMime.cpp").read_text(encoding="utf-8")
-        codecs = re.findall(r'\{"(\w+)", "video/', table[table.index("kMimes[]"):table.index("};", table.index("kMimes[]"))])
+        codecs = re.findall(r'\{"(\w+)", "(?:video|audio)/', table[table.index("kMimes[]"):table.index("};", table.index("kMimes[]"))])
         self.assertIn("av1", codecs)
+        self.assertIn("amr_nb", codecs)
+        codecs.remove("mp1")  # MPEG audio layer I: no Android decoder either
         decoders = recipe.vars["THIMSY_FFMPEG_DECODERS"].split()
         # FFmpeg's configure: mpeg4_decoder selects h263_decoder. Its av1 decoder is for hardware only.
-        by = {"h263": "mpeg4", "av1": "libdav1d"}
+        by = {"h263": "mpeg4", "av1": "libdav1d", "amr_nb": "amrnb", "amr_wb": "amrwb"}
         self.assertEqual([c for c in codecs if by.get(c, c) not in decoders], [])
         self.assertIn("--enable-libdav1d", recipe.vars["THIMSY_FFMPEG_CONF_OPTS"].split())
         self.assertIn("dav1d", recipe.vars["THIMSY_FFMPEG_DEPENDENCIES"].split())
@@ -1693,6 +1725,12 @@ class PinHashes(unittest.TestCase):
         self.write("linux/package/%s/%s.mk" % (name, name), self.MK.format(name=name, P=P))
         return self.write("linux/package/%s/%s%s.hash" % (name, folder, name), hash_text)
 
+    def unversioned(self, name):
+        """The package's recipe with a version only make can tell (thimsy-firmware's)."""
+        mk = self.linux / "package" / name / (name + ".mk")
+        mk.write_text(mk.read_text(encoding="utf-8").replace("_VERSION = 1.0", "_VERSION = $(SOME_PIN)"),
+                      encoding="utf-8")
+
     def run_tool(self, *extra):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -1747,6 +1785,8 @@ class PinHashes(unittest.TestCase):
         h = self.package("thimsy-foo", "# TODO(G10): wait.\n# sha256  <hash>  COPYING\n")
         other = self.package("thimsy-foo-assets", "# sha256  <hash>  COPYING\n")
         self.write("build/thimsy-foo-1.0/COPYING", "foo's")
+        self.unversioned("thimsy-foo")
+        self.unversioned("thimsy-foo-assets")
         self.write("build/thimsy-foo-assets-1.2/COPYING", "the assets'")
         self.write("build/thimsy-foo-assets-extra-3/COPYING", "no package of this tree")
         rc, out = self.run_tool()
@@ -1759,11 +1799,40 @@ class PinHashes(unittest.TestCase):
 
     def test_two_build_folders_of_one_package_stay_ambiguous(self):
         h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n")
+        self.unversioned("thimsy-foo")
         self.package("thimsy-foo-assets", "# sha256  <hash>  NOTHING\n")
         self.write("build/thimsy-foo-1.0/COPYING", "one")
         self.write("build/thimsy-foo-2.0/COPYING", "two")
-        self.assertEqual(self.run_tool()[0], 0)
+        rc, out = self.run_tool()
+        self.assertEqual(rc, 0)
         self.assertEqual(h.read_text(encoding="utf-8"), "# sha256  <hash>  COPYING\n")
+        # Nothing was pinned, and the run still says what waits, why, and what helps.
+        self.assertIn("thimsy-foo.hash: still waiting: COPYING (several build folders, thimsy-foo-1.0, "
+                      "thimsy-foo-2.0: linux/build.sh --fetch --clean leaves one)", out)
+        self.assertIn("thimsy-foo-assets.hash: still waiting: NOTHING\n", out)
+
+    def test_a_raised_version_takes_its_own_folder_beside_the_old_one(self):
+        # `make source` leaves build/<package>-<version> for every enabled package, so after a version
+        # change a second --fetch found two folders and the licence line stayed a placeholder.
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\n")
+        self.write("build/thimsy-foo-0.9/COPYING", "the old one")
+        self.write("build/thimsy-foo-1.0/COPYING", "the recipe's")
+        self.assertEqual(self.run_tool()[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8").strip(),
+                         "sha256  %s  COPYING" % self.digest("the recipe's"))
+        self.assertEqual(self.run_tool("--check")[0], 0)
+
+    def test_only_the_old_versions_folder_is_neither_pinned_nor_a_mismatch(self):
+        # This target no longer enables the package, and an earlier fetch extracted its old version.
+        h = self.package("thimsy-foo", "# sha256  <hash>  COPYING\nsha256  %s  LICENSE\n" % self.digest("new"))
+        before = h.read_text(encoding="utf-8")
+        self.write("build/thimsy-foo-0.9/COPYING", "old")
+        self.write("build/thimsy-foo-0.9/LICENSE", "old")
+        rc, out = self.run_tool("--check")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("not checked, no file here: LICENSE\n", out)
+        self.assertIn("still waiting: COPYING\n", out)
+        self.assertEqual(h.read_text(encoding="utf-8"), before)
 
     def placeholders(self, *extra):
         out = io.StringIO()
@@ -1783,7 +1852,7 @@ class PinHashes(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         rows = [line.split() for line in out.splitlines()]
         self.assertIn(["thimsy-foo", "download", "foo-1.0-git4.tar.gz"], rows)
-        self.assertIn(["thimsy-foo", "file", "LICENSE"], rows)
+        self.assertIn(["thimsy-foo", "either", "LICENSE"], rows)
         self.assertIn(["thimsy-foo", "file", "sub/COPYING"], rows)
         self.assertIn(["thimsy-gone", "download", "gone-3.0.zip"], rows)
         self.assertNotIn("pinned-1.0.tar.gz", out)
@@ -1794,12 +1863,37 @@ class PinHashes(unittest.TestCase):
         self.assertEqual(sorted(tuple(line.split()) for line in out.splitlines()), [
             ("thimsy-bar", "download", "bar-2.0.tar.xz"),
             ("thimsy-foo", "download", "foo-1.0-git4.tar.gz"),
-            ("thimsy-foo", "file", "LICENSE"),
+            ("thimsy-foo", "either", "LICENSE"),
             ("thimsy-foo", "file", "sub/COPYING"),
             ("thimsy-host", "download", "host-4.0.tar.bz2"),
-            ("thimsy-host", "file", "COPYING"),
+            ("thimsy-host", "either", "COPYING"),
         ])
         self.assertEqual(self.placeholders("--config", str(self.dir / "none"))[0], 2)
+
+    @unittest.skipUnless(shutil.which("sh"), "needs a POSIX sh")
+    def test_a_download_that_is_no_archive_is_fetched_without_its_hash(self):
+        # A moved PortMaster list, a firmware file, a font or a patch with its hash line waiting: the
+        # fetch run did not exempt it, so Buildroot ended with "No hash found" before the tool ran.
+        names = ["ports-2026-12-01.json", "rtl_fw.bin", "Barlow.ttf", "0001-v4l2.patch"]
+        h = self.package("thimsy-foo", "".join("# sha256  <hash>  %s\n" % n for n in names))
+        self.package("thimsy-bar", "# sha256  <hash>  bar-2.0.tar.xz\n")
+        self.package("thimsy-lic", "# sha256  <hash>  docs/COPYING\n# sha256  <hash>  LICENSE\n")
+        build_sh = (LINUX / "build.sh").read_text(encoding="utf-8")
+        loop = build_sh[build_sh.index('    nocheck="" extract=""\n'):]
+        loop = loop[:loop.index("    done </tmp/placeholders\n")] + "    done\n"
+        run = subprocess.run([shutil.which("sh"), "-euc", loop + 'echo "$nocheck"; echo "$extract"'],
+                             input=self.placeholders()[1].encode(), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, timeout=60)
+        out = run.stdout.decode()
+        self.assertEqual(run.returncode, 0, out)
+        nocheck, extract = (line.split() for line in out.splitlines())
+        self.assertEqual(sorted(nocheck), sorted(names + ["bar-2.0.tar.xz", "LICENSE"]))
+        self.assertEqual(extract, ["thimsy-foo-extract", "thimsy-lic-extract"])
+        for n in names:
+            self.write("dl/thimsy-foo/" + n, n)
+        self.assertEqual(self.run_tool("--check")[0], 0)
+        self.assertEqual(h.read_text(encoding="utf-8").splitlines(),
+                         ["sha256  %s  %s" % (self.digest(n), n) for n in names])
 
     def test_dl_is_required_without_placeholders(self):
         with contextlib.redirect_stderr(io.StringIO()):
@@ -2869,6 +2963,67 @@ class Joey64Package(unittest.TestCase):
                              capture_output=True, text=True)
         if (REPO / ".git").exists():   # not in an archive of the tree
             self.assertEqual((out.returncode, out.stdout[:6]), (0, "100755"), out.stderr)
+
+
+class HakuxPackage(unittest.TestCase):
+    """linux/package/hakux (CU-HAKUX-LINUX-1); its ELF check is Joey64Package's elf_deps.py."""
+
+    def test_recipe(self):
+        pkg = LINUX / "package/hakux"
+        mk = (pkg / "hakux.mk").read_text(encoding="utf-8")
+        self.assertRegex(mk, r"(?m)^HAKUX_VERSION = [0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertIn("HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/", mk)
+        self.assertIn("tools/elf_deps.py", mk)
+        self.assertIn("ln -sfn ../lib/hakux/bin/hakux $(TARGET_DIR)/usr/bin/hakux", mk)
+        self.assertRegex(mk, r"(?m)^HAKUX_DEPENDENCIES = .*\bvulkan-loader\b")
+        self.assertNotRegex(mk, r"(?m)^HAKUX_DEPENDENCIES = .*openjdk")
+        # Buildroot's own notes in the build directory stay out of the image, and so does the icon's source.
+        self.assertIn(".stamp_* .files-list* .applied_patches_list thimsy-icon.png)", mk)
+        # The runtime's source (GPL-2.0) beside the fork's, which has the icon (CU-APP-ICONS).
+        extra = mk.split("HAKUX_EXTRA_DOWNLOADS = \\\n", 1)[1].split("\nHAKUX_", 1)[0].replace("\\\n", " ").split()
+        self.assertEqual(extra, [
+            "https://github.com/adoptium/temurin21-binaries/releases/download/"
+            "jdk-$(HAKUX_JDK_VERSION)%2B$(HAKUX_JDK_BUILD)/"
+            "OpenJDK21U-jdk-sources_$(HAKUX_JDK_VERSION)_$(HAKUX_JDK_BUILD).tar.gz",
+            "$(HAKUX_ACTUAL_SOURCE_SITE)/$(HAKUX_ACTUAL_SOURCE_TARBALL)"])
+        self.assertNotIn("'", mk.split("HAKUX_LICENSE = ", 1)[1].split("\nHAKUX_", 1)[0])   # legal-info echoes it in quotes
+        cfg = (pkg / "Config.in").read_text(encoding="utf-8")
+        for dep in ("BR2_aarch64", "BR2_TOOLCHAIN_USES_GLIBC", "BR2_PACKAGE_THIMSY_SDL2", "BR2_PACKAGE_VULKAN_LOADER"):
+            self.assertIn("depends on " + dep, cfg)
+
+    def test_every_file_is_pinned(self):
+        # hakux.hash holds the tarball, both source archives and exactly the licence files the recipe names.
+        mk = (LINUX / "package/hakux/hakux.mk").read_text(encoding="utf-8")
+        version, jdk, build = (re.search(r"(?m)^HAKUX_%s = (\S+)$" % v, mk).group(1)
+                               for v in ("VERSION", "JDK_VERSION", "JDK_BUILD"))
+        listed = mk.split("HAKUX_LICENSE_FILES = \\\n", 1)[1].split("\nHAKUX_", 1)[0].replace("\\\n", " ").split()
+        pinned = {}
+        for line in (LINUX / "package/hakux/hakux.hash").read_text(encoding="utf-8").splitlines():
+            if line.startswith("#"):
+                continue
+            m = re.fullmatch(r"sha256  ([0-9a-f]{64})  (\S+)", line)
+            self.assertIsNotNone(m, line)
+            self.assertNotIn(m.group(2), pinned)
+            pinned[m.group(2)] = m.group(1)
+        jdk = "OpenJDK21U-jdk-sources_%s_%s.tar.gz" % (jdk, build)
+        self.assertEqual(sorted(pinned), sorted(["hakux-%s-linux-aarch64.tar.gz" % version,
+                                                 "hakux-%s-source.tar.gz" % version, jdk] + listed))
+        self.assertIn("share/hakux/SOURCE.txt", listed)
+        # libslirp's licence text is ours to add (the 1.3.0 tarball lacks it), byte for byte upstream's.
+        self.assertRegex(mk, r"(?m)^HAKUX_POST_EXTRACT_HOOKS \+= HAKUX_ADD_LIBSLIRP_LICENSE$")
+        text = (LINUX / "package/hakux/libslirp.txt").read_bytes()
+        self.assertEqual(hashlib.sha256(text).hexdigest(), pinned["share/hakux/licenses/libslirp.txt"])
+        joey = (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8")
+        if jdk in joey:   # the same archive while both runtimes are of one Temurin build
+            self.assertIn("sha256  %s  %s\n" % (pinned[jdk], jdk), joey)
+
+    def test_the_wrapper(self):
+        run = (LINUX / "package/hakux/hakux-run").read_text(encoding="utf-8")
+        self.assertRegex(run, r"rk3566\) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
+        out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "linux/package/hakux/hakux-run"],
+                             capture_output=True, text=True)
+        if out.returncode == 0 and out.stdout:
+            self.assertTrue(out.stdout.startswith("100755"), out.stdout)
 
 
 class BtPack(unittest.TestCase):

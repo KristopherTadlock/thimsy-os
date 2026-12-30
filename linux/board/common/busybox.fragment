@@ -50,7 +50,7 @@ CONFIG_USE_BB_CRYPT_SHA=y
 CONFIG_STTY=y
 CONFIG_MV=y
 
-# rcK waits in steps of "sleep 0.1".
+# rcK waits in steps of "sleep 0.05".
 CONFIG_SLEEP=y
 CONFIG_FEATURE_FANCY_SLEEP=y
 CONFIG_FLOAT_DURATION=y

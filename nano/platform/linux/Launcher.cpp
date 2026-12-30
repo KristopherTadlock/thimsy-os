@@ -64,6 +64,7 @@
 #include "NanoRaConfig.h"     // kRaConfigLock, the provisioning runs' lock
 #include "NanoSearchEngines.h"  // nanosearch: the browser's search engine (CU-BROWSER)
 #include "PanelTurn.h"        // programRotation: the turn as programs are given it
+#include "Programs.h"         // the programs that are files on the games drive
 #include "ShellGate.h"        // platformExecve
 #include "SysSeams.h"         // requestAndWait: the switch's "next"
 #include "display/Display.h"  // the docked keys (DISP-OUT)
@@ -572,14 +573,27 @@ class LinuxLauncherImpl : public LinuxLauncher {
         const PlanContext context = contextNow();   // may read the card's state: outside mu_
         std::unique_lock<std::mutex> lock(mu_);
         requested_ = true;
+        programTrouble_.clear();
         if (pid_ > 0) return fail(error, "a game is already running (pid " + std::to_string(pid_) + ")");
         if (queued_) return fail(error, "a launch is already queued: " + joined(queued_->plan.argv));
         LaunchPlan plan;
         const std::vector<emudefs::Definition>& defs = definitionsOf(options_);
         if (!planFor(request, defs, context, &plan, error)) return false;
+        // A program on the games drive is not in the system until the session has mounted it for the launch.
+        // "nodrive" and "preparing" are left to the session: they may have passed by the time it is asked.
+        const std::shared_ptr<const programs::Snapshot> here = programs::current();
+        std::vector<std::string> words = plan.argv;
+        words.push_back(plan.corePath);
+        std::string why, id;
+        if (here->refuses(words, &why, &id) && why != "nodrive" && why != "preparing") {
+            programTrouble_ = "program:" + why + ":" + id;
+            return fail(error, programTrouble_);
+        }
         const std::string program = options_.definitionsRoot + plan.argv[0];
-        if (access(program.c_str(), X_OK) != 0) return fail(error, program + ": " + strerror(errno));
-        if (!plan.corePath.empty() && access((options_.definitionsRoot + plan.corePath).c_str(), R_OK) != 0)
+        if (!here->providing(plan.argv[0]) && access(program.c_str(), X_OK) != 0)
+            return fail(error, program + ": " + strerror(errno));
+        if (!plan.corePath.empty() && !here->providing(plan.corePath) &&
+            access((options_.definitionsRoot + plan.corePath).c_str(), R_OK) != 0)
             return fail(error, "core " + plan.corePath + ": " + strerror(errno));
         // C-7d/launch: a playlist only to a core that opens it (the shared disc rule decides; Launcher.h).
         if (const emudefs::Definition* def = emudefs::byId(defs, plan.definition)) {
@@ -1139,6 +1153,15 @@ class LinuxLauncherImpl : public LinuxLauncher {
     // A launch refused here ends Nano's menu like any other, and the home that starts next has nothing to
     // say it with: the session, which can write Nano's notices as root, leaves the launch_failed one.
     void reportNotStarted() {
+        std::string trouble;
+        {
+            std::lock_guard<std::mutex> lock(mu_);
+            trouble.swap(programTrouble_);
+        }
+        if (!trouble.empty()) {   // it says which program and why, which the session was not asked
+            showNotice(android::nanoprompt::kLaunchFailedKey, trouble);
+            return;
+        }
         property_set(kLaunchNextKindKey, nanolaunchguard::launchIsGame(fullValue("launch_app"), fullValue("launch_game"))
                                              ? "game" : "app");
         const std::string verb = std::string(kLaunchVerb) + ":failed";
@@ -1261,6 +1284,7 @@ class LinuxLauncherImpl : public LinuxLauncher {
     pid_t pid_ = -1;                       // the child not yet reported by pollChild, or -1
     std::unique_ptr<Queued> queued_;       // launch() accepted it; a start takes it
     bool requested_ = false;               // launch() was called and the launch is not over
+    std::string programTrouble_;           // "program:<why>:<id>": the last launch asked for was refused for it
     std::map<std::string, Written> written_;  // by property name
 };
 

@@ -45,6 +45,7 @@
 #include "core/SleepPlan.h"
 #include "core/Supervisor.h"
 #include "gtest/gtest.h"
+#include "program_fakes.h"
 #include "io/Cgroup.h"
 #include "io/Sysfs.h"
 #include "modules/Launch.h"
@@ -1143,6 +1144,173 @@ TEST_F(LaunchTest, APowerOffDropsALaunchThatWaitsForItsFiles) {
     EXPECT_EQ(services.answers.back(), "1:error:the session closes everything");
     files.ctx->launchFilesDone("");
     EXPECT_TRUE(services.spawned.empty());
+}
+
+// Programs from the games drive (linux/docs/programs.md 4; the Programs module's part is a fake).
+struct ProgramsFake : Module {
+    struct State {
+        programs_test::Kernel kernel;
+        std::string trouble;        // programTrouble's answer
+        std::string mountTrouble;   // mountPrograms'
+        std::string doneTrouble;    // programsDone's
+        std::string calls;
+    };
+    explicit ProgramsFake(State* s) : s_(s), sys_(std::make_shared<programs_test::FakeProgramSys>(s->kernel)) {}
+    const char* name() const override { return "Programs"; }
+    std::string programTrouble(Context&, const std::vector<std::string>& argv) override {
+        s_->calls += "ask " + argv[0] + ";";
+        return s_->trouble;
+    }
+    std::string mountPrograms(Context&, const std::vector<std::string>& argv,
+                              std::shared_ptr<ProgramMounts>* mounts) override {
+        s_->calls += "mount " + argv[0] + ";";
+        if (!s_->mountTrouble.empty()) return s_->mountTrouble;
+        *mounts = std::make_shared<ProgramMounts>(sys_, "/storage/X");
+        ProgramMounts::One one;
+        one.id = argv[0];
+        s_->kernel.give("mount", &one.mount);
+        s_->kernel.give("device", &one.hold);
+        (*mounts)->all.push_back(one);
+        return "";
+    }
+    std::string programsDone(Context&, std::shared_ptr<ProgramMounts> mounts) override {
+        s_->calls += "done " + mounts->all[0].id + ";";
+        return s_->doneTrouble;
+    }
+    State* s_;
+    std::shared_ptr<ProgramSys> sys_;
+};
+
+TEST_F(LaunchTest, AProgramThatIsNotThereIsSaidWhileNanoIsUp) {
+    ProgramsFake::State p;
+    p.trouble = "program:missing:ppsspp";
+    startHost(std::unique_ptr<Module>(new ProgramsFake(&p)));
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    services.store().set("sys.thimsy.launch.next_kind", "app");   // the program's trouble says more
+    EXPECT_EQ(send("1:launch"), "error:program:missing:ppsspp");
+    EXPECT_EQ(services.holds, 0);
+    EXPECT_TRUE(services.spawned.empty());
+    EXPECT_NE(toast().find("\"arg\":\"program:missing:ppsspp\""), std::string::npos) << toast();
+    EXPECT_EQ(p.calls, "ask /usr/bin/PPSSPPSDL;");
+    p.trouble.clear();   // got back: it starts
+    EXPECT_EQ(send("2:launch"), "");
+    host->launchReady();
+    EXPECT_EQ(services.answers.back(), "2:ok");
+    services.endChild(services.spawnedPids[0], SIGTERM);
+}
+
+TEST_F(LaunchTest, AProgramsMountsLastAsLongAsItsLaunch) {
+    ProgramsFake::State p;
+    startHost(std::unique_ptr<Module>(new ProgramsFake(&p)));
+    EXPECT_EQ(send("1:launch"), "");
+    EXPECT_EQ(p.kernel.open.size(), 0u);   // Nano still draws
+    host->launchReady();
+    // The child has its mounts; the session keeps the device, by which it asks for damage at the end.
+    ASSERT_EQ(p.kernel.open.size(), 1u);
+    EXPECT_EQ(p.kernel.open.begin()->second, "device");
+    EXPECT_EQ(p.calls, "ask /usr/bin/retroarch;mount /usr/bin/retroarch;");
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_TRUE(p.kernel.nothingLeft());
+    EXPECT_EQ(p.calls, "ask /usr/bin/retroarch;mount /usr/bin/retroarch;done /usr/bin/retroarch;");
+    EXPECT_EQ(toast().find("program:"), std::string::npos) << toast();
+}
+
+TEST_F(LaunchTest, AProgramThatDoesNotMountBringsNanoBackWithItsName) {
+    ProgramsFake::State p;
+    p.mountTrouble = "program:damaged:retroarch";
+    startHost(std::unique_ptr<Module>(new ProgramsFake(&p)));
+    EXPECT_EQ(send("1:launch"), "");
+    host->launchReady();
+    EXPECT_TRUE(services.spawned.empty());
+    EXPECT_EQ(services.answers.back(), "1:error:program:damaged:retroarch");
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_FALSE(isDir(cg("/launch-1")));
+    EXPECT_NE(toast().find("\"arg\":\"program:damaged:retroarch\""), std::string::npos) << toast();
+}
+
+TEST_F(LaunchTest, UnderAStageAProgramThatDoesNotMountIsNamedToo) {
+    ProgramsFake::State p;
+    p.mountTrouble = "program:failed:retroarch";
+    installStage();
+    startHost(std::unique_ptr<Module>(new ProgramsFake(&p)));
+    send("1:launch");
+    host->launchReady();
+    ASSERT_TRUE(stageSend("spawn"));
+    host->fdReady(sessionEnd());
+    EXPECT_EQ(stageRecv(), "spawn-failed program:failed:retroarch");
+    services.endChildCode(services.spawnedPids[0], 1);
+    EXPECT_EQ(services.ended, 1);
+    EXPECT_NE(toast().find("\"arg\":\"program:failed:retroarch\""), std::string::npos) << toast();
+}
+
+TEST_F(LaunchTest, AProgramThatProvedDamagedAsItRan) {
+    ProgramsFake::State p;
+    p.doneTrouble = "program:damaged:retroarch";
+    startHost(std::unique_ptr<Module>(new ProgramsFake(&p)));
+    send("1:launch");
+    host->launchReady();
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_NE(toast().find("\"arg\":\"program:damaged:retroarch\""), std::string::npos) << toast();
+    // At a power-off nobody is there to read it.
+    removeTree(services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json");
+    services.nanoUp = false;
+    send("2:launch");
+    services.store().set("sys.thimsy.shutdown_started", "1");
+    services.endChild(services.spawnedPids.back(), SIGTERM);
+    EXPECT_EQ(toast().find("program:"), std::string::npos) << toast();
+}
+
+TEST_F(LaunchTest, TheNextGamesProgramsTakeThePlaceOfTheLasts) {
+    ProgramsFake::State p;
+    installStage();
+    startHost(std::unique_ptr<Module>(new ProgramsFake(&p)));
+    send("1:launch");
+    host->launchReady();
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 2u);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    p.calls.clear();
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(stageRecv(), "next");
+    stageSend("spawn");
+    host->fdReady(chan);
+    ASSERT_EQ(services.spawned.size(), 3u);
+    EXPECT_EQ(p.calls, "ask /usr/bin/PPSSPPSDL;done /usr/bin/retroarch;mount /usr/bin/PPSSPPSDL;");
+    EXPECT_EQ(p.kernel.open.size(), 1u);
+    services.endChild(services.spawnedPids[2], SIGTERM);
+    stageRecv();
+    services.endChild(services.spawnedPids[0], SIGTERM);
+    EXPECT_TRUE(p.kernel.nothingLeft());
+}
+
+TEST_F(LaunchTest, ANextGameWhoseProgramIsNotThereEndsTheLaunch) {
+    ProgramsFake::State p;
+    installStage();
+    startHost(std::unique_ptr<Module>(new ProgramsFake(&p)));
+    send("1:launch");
+    host->launchReady();
+    const int chan = sessionEnd();
+    stageSend("spawn");
+    host->fdReady(chan);
+    stageRecv();
+    services.endChild(services.spawnedPids[1], SIGTERM);
+    stageRecv();
+    stageSend("between");
+    host->fdReady(chan);
+    writeAt(services.root() + "/run/thimsy/launch.json", kFilesGame);
+    p.trouble = "program:other:ppsspp";
+    EXPECT_EQ(send("2:next"), "");
+    EXPECT_EQ(services.answers.back(), "2:error:program:other:ppsspp");
+    EXPECT_EQ(stageRecv(), "close");
+    services.endChildCode(services.spawnedPids[0], 4);
+    EXPECT_NE(toast().find("\"arg\":\"program:other:ppsspp\""), std::string::npos) << toast();
 }
 
 // The stage waits a short time for its next game; one whose files take long gets a launch of its own.
@@ -3351,6 +3519,20 @@ TEST_F(KeepRunningTest, AParkedLaunchWhoseStageEndsIsReaped) {
     services.endChild(b.game, SIGTERM);
     stageRecvOn(b.end);
     services.endChild(b.stage, SIGTERM);
+}
+
+TEST_F(KeepRunningTest, AParkedLaunchKeepsItsProgram) {
+    ProgramsFake::State p;
+    startKeep(std::unique_ptr<Module>(new ProgramsFake(&p)));
+    const Run a = run("1");
+    ASSERT_GT(a.game, 0);
+    parkIt(a);
+    EXPECT_EQ(p.kernel.open.size(), 1u);
+    EXPECT_EQ(p.calls.find("done"), std::string::npos) << p.calls;
+    services.endChild(a.stage, SIGTERM);
+    services.reportKilled(a.game);
+    EXPECT_TRUE(p.kernel.nothingLeft());
+    EXPECT_NE(p.calls.find("done"), std::string::npos) << p.calls;
 }
 
 // The stage's `parked` can be read only as its exit is handled (both come from one epoll_wait in no set

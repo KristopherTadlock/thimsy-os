@@ -228,6 +228,55 @@ TEST(RouterLease, AFunctionHoldFromUnderTheMenuLeavesTheGameItsButtons) {
     }
 }
 
+// The overlay (7) got the pad with the summon and is stuck, so the player presses the function button again,
+// and thimsy-rescue (8) opens the CPU Quick Menu under that press. Its release must not close that menu; the
+// next tap does.
+TEST(RouterLease, AFunctionPressFromBeforeTheCpuMenuDoesNotCloseIt) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    a.fn(1, 100);
+    a.fn(0, 200);
+    ASSERT_TRUE(a.router->leased(7));
+    a.fn(1, 900);
+    a.router->tapConnected(8, 1000 * kMs);
+    ASSERT_TRUE(a.router->tapRequest(8, pp::kTapLeaseOn, 1000 * kMs));
+    a.host.calls.clear();
+    a.fn(0, 1100);
+    EXPECT_FALSE(a.host.called("summon 1 player 1"));
+    EXPECT_TRUE(a.router->intercept());
+    a.fn(1, 1500);
+    a.fn(0, 1600);
+    EXPECT_TRUE(a.host.called("summon 1 player 1"));
+}
+
+// The same press held on is still the ARC's way Home, 2 s after it went down.
+TEST(RouterLease, AFunctionHoldFromBeforeTheCpuMenuStillGoesHome) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    a.fn(1, 100);
+    a.fn(0, 200);
+    a.fn(1, 900);
+    ASSERT_TRUE(a.router->tapRequest(8, pp::kTapLeaseOn, 1000 * kMs));
+    a.router->tick(2899 * kMs);
+    EXPECT_FALSE(a.host.called("set sys.gammaos.nano.go_home=1"));
+    a.router->tick(2900 * kMs);
+    EXPECT_TRUE(a.host.called("set sys.gammaos.nano.go_home=1"));
+}
+
+// The overlay asks for the pad itself once it is up, with the lease the summon gave it: a press made before
+// that request still closes its menu.
+TEST(RouterLease, TheSummonedMenuAskingForItsLeaseLeavesTheButtonAsItWas) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {pp::kStagePidKey, "100"}});
+    a.router->tapConnected(7, 0);
+    a.fn(1, 100);
+    a.fn(0, 200);
+    a.fn(1, 300);
+    ASSERT_TRUE(a.router->tapRequest(7, pp::kTapLeaseOn, 350 * kMs));
+    a.host.calls.clear();
+    a.fn(0, 400);
+    EXPECT_TRUE(a.host.called("summon 1 player 1"));
+}
+
 TEST(RouterLease, TheLastHoldersCloseTurnsInterceptOff) {
     Arc a;
     EXPECT_TRUE(a.router->tapRequest(1, pp::kTapLeaseOn, 10 * kMs));

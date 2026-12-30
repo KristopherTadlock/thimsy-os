@@ -7,6 +7,7 @@ and that the script's Linux mode turns the real lists into that tree without a d
 """
 
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -91,9 +92,40 @@ class RealLists(unittest.TestCase):
             self.assertEqual((names["ROMs/" + game].uid, names["ROMs/" + game].mode), (0, 0o644))
         self.assertTrue(names["ROMs/xbox"].isdir())    # bundled-roms.txt's folder line
         index = json.loads(data["data/system/nano_scrape/index.json"])
-        for item in index["items"]:
-            self.assertTrue(item["rom"].startswith("@GAMES@/ROMs/"), item)
+        # ScummVM's games are listed under Nano's own files for them (NanoScummvmList.h) as well.
+        listed = "/data/system/nano_scummvm/org.scummvm.scummvm/scummvm/Beneath a Steel Sky.scummvm"
+        roms = [item["rom"] for item in index["items"]]
+        for rom in roms:
+            self.assertTrue(rom.startswith("@GAMES@/ROMs/") or rom == listed, rom)
+        self.assertIn(listed, roms)
+        self.assertIn("@GAMES@/ROMs/scummvm/Beneath a Steel Sky.scummvm", roms)
+        for kind in ("covers", "screenshots", "titlescreens", "marquees"):
+            self.assertIn(f"ES-DE/downloaded_media/scummvm/{kind}/Beneath a Steel Sky.png", data)
         self.assertFalse(any(n.startswith("sdcard") for n in names))
+
+    def test_every_game_has_its_art_and_texts(self):
+        """Nano copies a kept library's missing games by the art index's rows (nano/platform/linux/PackInsFiles.h):
+        a game without an entry would never get there."""
+        games = {re.split(r"\s{2,}", line)[1] for line in
+                 (REPO / "mods" / "bundled-roms.txt").read_text(encoding="utf-8").splitlines()
+                 if line.split("  ")[0] in ("add", "local")}
+        media = {line[1:-1] for line in (REPO / "mods" / "pack-in-media.txt").read_text(encoding="utf-8").splitlines()
+                 if line.startswith("[")}
+        folders = {game.rsplit("/", 1)[0] for game in media if game.count("/") > 1}   # psp/KleleAtoms' other file
+        self.assertEqual(sorted(g for g in games - media if g.rsplit("/", 1)[0] not in folders), [])
+
+    def test_scummvm_s_game_is_listed_as_on_android(self):
+        """nano/platform/linux/PackInsFiles.cpp's section [sky] is mods/46-scummvm-game.sh's but for the path, and its
+        version is the packaged ScummVM's."""
+        android = (REPO / "mods" / "46-scummvm-game.sh").read_text(encoding="utf-8")
+        section = dict(line.split("=", 1) for line in android.split("\n[sky]\n", 1)[1].split("\npath=", 1)[0].split("\n"))
+        linux = (REPO / "nano" / "platform" / "linux" / "PackInsFiles.cpp").read_text(encoding="utf-8")
+        table = linux.split("kSky[][2] = {", 1)[1].split("};", 1)[0]
+        self.assertEqual(dict(re.findall(r'\{"([^"]+)", "([^"]+)"\}', table)), section)
+        version = re.search(r'kSkyVersion\[\] = "([^"]+)"', linux).group(1)
+        self.assertIn("\nversioninfo=$version\n", android)   # the packaged APK's; test_packages.py compares the two
+        mk = (LINUX / "package" / "scummvm" / "scummvm.mk").read_text(encoding="utf-8")
+        self.assertRegex(mk, rf"(?m)^SCUMMVM_VERSION = {re.escape(version)}$")
 
 
 if __name__ == "__main__":

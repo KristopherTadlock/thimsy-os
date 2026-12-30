@@ -408,10 +408,10 @@ index 00000000000..6366f6db049
 +}  // namespace nanoboot
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootStatus.h b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootStatus.h
 new file mode 100644
-index 00000000000..87e29338920
+index 00000000000..704d38bdc77
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/NanoBootStatus.h
-@@ -0,0 +1,51 @@
+@@ -0,0 +1,86 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -461,6 +461,41 @@ index 00000000000..87e29338920
 +    // thimsy-splash's: a minute after the services with no menu.
 +    {kStatusFailed, "Thimsy could not start. Hold Power to switch off.", true},
 +};
++
++// What the start system says (linux/docs/update.md, "The start system"): it writes an update between two
++// starts, or asks for help when a card cannot start. The pack of its own (nano-bootpack --start) holds
++// these. Under the logo are kStartRows rows of text: a step has its name, the bar with its percent and
++// from the third row the hint; the others are a text alone, and the name of a file stands in the last row.
++struct StartText {
++    const char* key;
++    const char* english;
++    int row;       // the first row it is written in
++    int rows;      // it has room in as many
++};
++
++constexpr int kStartRows = 4;
++constexpr const char kStartHint[] = "hint";
++
++constexpr StartText kStartTexts[] = {
++    {"check", "Checking the update", 0, 1},
++    {"install", "Installing the update", 0, 1},
++    {"verify", "Checking the system", 0, 1},
++    {"back", "Putting the old version back", 0, 1},
++    {kStartHint, "Do not switch off. If power is lost, it carries on at the next start.", 2, 2},
++    {"battery", "Battery low. Connect the charger to go on.", 0, 3},
++    {"card", "The card cannot be written. It may be failing. Hold Power to switch off.", 0, 3},
++    {"other", "Remove the other card and switch on again.", 0, 3},
++    {"file", "Thimsy cannot start. On a computer, copy this file to the card's THIMSY drive, then switch on again. "
++             "Your games and saves are still there.", 0, 3},
++};
++
++// The characters of a file's name and of the percent, one strip each, drawn in the bar's row: keys "c.",
++// "c0", "ca" and so on, in "en".
++constexpr const char kStartChars[] = "0123456789%abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-_+";
++constexpr int kStartCharsRow = 1;
++
++// From one row's baseline to the next, for a w x h screen: 1.4 times the text's size (NanoBootArt.cpp).
++inline int startRowHeight(int w, int h) { return (int)((w < h ? w : h) * 0.036f * 1.4f + 0.5f); }
 +
 +}  // namespace nanoboot
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootlogo.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootlogo.cpp
@@ -526,10 +561,10 @@ index 00000000000..f9b26b8c69f
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp
 new file mode 100644
-index 00000000000..acff98d73e6
+index 00000000000..4891137ee89
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/nano_bootpack_tool.cpp
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,305 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -552,8 +587,10 @@ index 00000000000..acff98d73e6
 +// line that does not fit the screen, on a language file it cannot read.
 +//
 +//   nano-bootpack --svg LOGO.svg --font TEXT.ttf [--title-font TITLE.ttf] [--fallback FONT]...
-+//                 --i18n DIR --size WxH [--preview KEY LANG OUT.ppm] OUT.pack
++//                 --i18n DIR --size WxH [--start] [--preview KEY LANG OUT.ppm] OUT.pack
 +//
++// --start: the start system's pack instead (kStartTexts, broken into rows, and the characters of a
++// file's name); its preview shows a step at 42 %, or a file's name under a text that asks for one.
 +// --title-font: the title is drawn at weight 600, which --font gives only when it is a variable font.
 +// --preview: the picture with that line, as a PPM, to look at.
 +//
@@ -574,6 +611,7 @@ index 00000000000..acff98d73e6
 +#include "NanoBootArt.h"
 +#include "NanoCjkFace.h"
 +#include "splash/NanoBootPack.h"
++#include "splash/StartScreen.h"
 +#include "NanoBootStatus.h"
 +#include "NanoI18n.h"
 +
@@ -641,12 +679,43 @@ index 00000000000..acff98d73e6
 +    return fclose(f) == 0 && ok;
 +}
 +
++size_t charLength(unsigned char c) { return c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4; }
++
++// Chinese and Japanese are broken between any two characters, but a row never begins with one of these.
++bool startsNoRow(const std::string& c) {
++    for (const char* s : {"、", "。", "，", "．", "！", "？", "：", "；", "）", "」", "』", "ー", "・", "ゃ", "ゅ", "ょ", "っ", "ャ", "ュ", "ョ", "ッ", "%", ".", ","})
++        if (c == s) return true;
++    return false;
++}
++
++// The text in rows that `fits` takes, as few as go; empty when it does not go into `most`.
++template <typename Fits>
++std::vector<std::string> inRows(const std::string& text, bool anywhere, int most, const Fits& fits) {
++    std::vector<std::string> parts;   // what is never broken, with the space before it
++    for (size_t i = 0; i < text.size();) {
++        const size_t n = charLength((unsigned char)text[i]);
++        const std::string c = text.substr(i, n);
++        i += n;
++        const bool wide = anywhere && n > 1, afterWide = anywhere && !parts.empty() && (unsigned char)parts.back()[0] >= 0x80;
++        if (parts.empty() || c == " " || ((wide || afterWide) && !startsNoRow(c))) parts.push_back(c);
++        else parts.back() += c;
++    }
++    std::vector<std::string> rows(1);
++    for (const std::string& p : parts) {
++        if (rows.back().empty() || fits(rows.back() + p)) rows.back() += p;
++        else rows.push_back(p[0] == ' ' ? p.substr(1) : p);
++        if (!fits(rows.back()) || (int)rows.size() > most) return {};
++    }
++    return rows;
++}
++
 +}  // namespace
 +
 +int main(int argc, char** argv) {
 +    nanoboot::Art art;
 +    std::string titleFont, i18nDir, out, previewKey, previewLang, preview;
 +    int w = 0, h = 0;
++    bool start = false;
 +    for (int i = 1; i < argc; i++) {
 +        const std::string a = argv[i];
 +        auto next = [&]() { return i + 1 < argc ? std::string(argv[++i]) : std::string(); };
@@ -657,6 +726,8 @@ index 00000000000..acff98d73e6
 +        else if (a == "--i18n") i18nDir = next();
 +        else if (a == "--size") {
 +            if (sscanf(next().c_str(), "%dx%d", &w, &h) != 2) return fail("--size takes WIDTHxHEIGHT");
++        } else if (a == "--start") {
++            start = true;
 +        } else if (a == "--preview") {
 +            previewKey = next();
 +            previewLang = next();
@@ -699,8 +770,57 @@ index 00000000000..acff98d73e6
 +        android::i18nLoadFromText(lang.c_str(), json);
 +        art.cjkFace = android::nanocjk::menuFaceFor(lang);
 +        const Coverage fonts(art);
++        const auto draw = [&](const std::string& text, int down, nanoboot::Box* box, std::vector<uint8_t>* coverage) {
++            const nanoboot::Line line = nanoboot::renderStatus(art, w, h, android::nanoBidiVisual(text));
++            *box = nanoboot::Box{line.x, line.y + down, line.w, line.h};
++            coverage->resize((size_t)line.w * line.h);
++            for (size_t p = 0; p < coverage->size(); p++) (*coverage)[p] = line.rgba[p * 4 + 3];
++            return !box->empty();
++        };
++        const int rowHeight = nanoboot::startRowHeight(w, h);
++        nanoboot::Box box;
++        std::vector<uint8_t> coverage;
++        for (const char* c = nanoboot::kStartChars; start && lang == "en" && *c; c++) {
++            const std::string key = std::string("c") + *c;
++            if (!draw(std::string(1, *c), nanoboot::kStartCharsRow * rowHeight, &box, &coverage) ||
++                !pack.strip(key, lang, box, coverage))
++                return fail("cannot draw the character " + key.substr(1));
++        }
++        for (const nanoboot::StartText& t : nanoboot::kStartTexts) {
++            if (!start) break;
++            const std::string where = std::string(t.key) + " in " + lang, text = android::trDyn(t.english);
++            if (lang != "en" && text == t.english) return fail(lang + " does not translate \"" + t.english + "\"");
++            const std::string gone = fonts.missing(android::nanoBidiVisual(text));
++            if (!gone.empty()) return fail(where + ": no font has " + gone);
++            const std::vector<std::string> rows =
++                inRows(text, lang == "ja" || lang.compare(0, 2, "zh") == 0, t.rows, [&](const std::string& part) {
++                    return nanoboot::renderStatus(art, w, h, android::nanoBidiVisual(part)).w <= w - w / 16;
++                });
++            if (rows.empty()) return fail(where + ": it does not go into " + std::to_string(t.rows) + " rows");
++            // The rows as one picture.
++            std::vector<std::pair<nanoboot::Box, std::vector<uint8_t>>> drawn;
++            int x0 = w, y0 = h, x1 = 0, y1 = 0;
++            for (size_t r = 0; r < rows.size(); r++) {
++                if (!draw(rows[r], (t.row + (int)r) * rowHeight, &box, &coverage)) return fail(where + ": nothing was drawn");
++                x0 = std::min(x0, box.x);
++                y0 = std::min(y0, box.y);
++                x1 = std::max(x1, box.x + box.w);
++                y1 = std::max(y1, box.y + box.h);
++                drawn.emplace_back(box, coverage);
++            }
++            std::vector<uint8_t> all((size_t)(x1 - x0) * (y1 - y0));
++            for (const auto& d : drawn)
++                for (int y = 0; y < d.first.h; y++)
++                    for (int x = 0; x < d.first.w; x++) {
++                        uint8_t& to = all[(size_t)(d.first.y - y0 + y) * (x1 - x0) + (d.first.x - x0 + x)];
++                        to = std::max(to, d.second[(size_t)y * d.first.w + x]);
++                    }
++            if (!pack.strip(t.key, lang, nanoboot::Box{x0, y0, x1 - x0, y1 - y0}, all))
++                return fail(where + ": it does not fit " + std::to_string(w) + "x" + std::to_string(h));
++            lines++;
++        }
 +        for (const nanoboot::StatusText& t : nanoboot::kStatusTexts) {
-+            if (lang != "en" && !t.translated) continue;
++            if (start || (lang != "en" && !t.translated)) continue;
 +            const std::string text = android::trDyn(t.english);
 +            if (lang != "en" && text == t.english) return fail(lang + " does not translate \"" + t.english + "\"");
 +            const std::string shown = android::nanoBidiVisual(text);
@@ -733,7 +853,16 @@ index 00000000000..acff98d73e6
 +        s.w = w;
 +        s.h = h;
 +        s.pitch = (size_t)w * 4;
-+        check.paint(s, 0, previewKey, previewLang);
++        if (start) {
++            nanoboot::StartView view;
++            view.text = previewKey;
++            if (previewKey == "file") view.file = "thimsy-linux-0.2.0-full-anbernic-rg-arc-d.update.tar";
++            for (const char* step : {"check", "install", "verify", "back"})
++                if (previewKey == step) view.percent = 42;
++            nanoboot::paintStart(check, s, 0, previewLang, view);
++        } else {
++            check.paint(s, 0, previewKey, previewLang);
++        }
 +        const std::string head = "P6 " + std::to_string(w) + " " + std::to_string(h) + " 255\n";
 +        std::vector<uint8_t> ppm(head.begin(), head.end());
 +        for (size_t p = 0; p < px.size(); p += 4) ppm.insert(ppm.end(), {px[p + 2], px[p + 1], px[p]});
@@ -743,7 +872,7 @@ index 00000000000..acff98d73e6
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk b/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk
 new file mode 100644
-index 00000000000..93f88e6214f
+index 00000000000..b03a938d2b9
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/bootscreen/pack.mk
 @@ -0,0 +1,42 @@
@@ -771,7 +900,7 @@ index 00000000000..93f88e6214f
 +FREETYPE_LIBS ?= -lfreetype
 +
 +PACK_CXX_SRCS := bootscreen/nano_bootpack_tool.cpp bootscreen/NanoBootArt.cpp \
-+                 platform/linux/splash/NanoBootPack.cpp NanoBidi.cpp NanoI18n.cpp NanoJson.cpp
++                 platform/linux/splash/NanoBootPack.cpp platform/linux/splash/StartScreen.cpp NanoBidi.cpp NanoI18n.cpp NanoJson.cpp
 +PACK_C_SRCS := nanosvg/nanosvg_impl.c
 +PACK_OBJS := $(PACK_CXX_SRCS:%.cpp=$(O)/%.o) $(PACK_C_SRCS:%.c=$(O)/%.o)
 +PACK_INCLUDES := -I$(PACK_NANO) -I$(PACK_NANO)/platform/linux -I$(PACK_NANO)/bootscreen -I$(PACK_NANO)/nanosvg
@@ -7525,10 +7654,10 @@ index 00000000000..b1d8dc3bf56
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp
 new file mode 100644
-index 00000000000..df2c725cced
+index 00000000000..b4c4ef39995
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp
-@@ -0,0 +1,1955 @@
+@@ -0,0 +1,1961 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7679,6 +7808,9 @@ index 00000000000..df2c725cced
 +constexpr const char* kKeyCompilation = "compilation";
 +constexpr const char* kKeyDate = "date";
 +constexpr const char* kKeyDiscNumber = "discnum";
++// Not Android's: the container's own time, in microseconds, that the samples' times count from. Nano reads a
++// Matroska file's subtitles and chapters itself and sets their times by it (NanoMenuVideo.cpp vidBuildTracks).
++constexpr const char* kKeyStartUs = "thimsy-start-us";
 +// An embedded picture larger than this is left out of the file format (it is copied on every
 +// getFileFormat; covers are tens or hundreds of KB).
 +constexpr int kMaxAlbumArtBytes = 16 * 1024 * 1024;
@@ -8086,6 +8218,7 @@ index 00000000000..df2c725cced
 +    const char* mime = nm::containerMime(ex->fmt->iformat ? ex->fmt->iformat->name : nullptr);
 +    if (mime && *mime) setString(&f, AMEDIAFORMAT_KEY_MIME, mime);
 +    if (ex->fmt->duration > 0) setInt64(&f, AMEDIAFORMAT_KEY_DURATION, toUs(ex->fmt->duration, {1, AV_TIME_BASE}));
++    setInt64(&f, kKeyStartUs, ex->startUs);
 +    struct Row {
 +        const char* key;
 +        const char* ffKey;
@@ -8225,6 +8358,7 @@ index 00000000000..df2c725cced
 +
 +void buildTracks(AMediaExtractor* ex) {
 +    ex->streamTrack.assign(ex->fmt->nb_streams, -1);
++    const bool subtitles = nm::listsSubtitles(ex->fmt->iformat ? ex->fmt->iformat->name : nullptr);
 +    for (unsigned i = 0; i < ex->fmt->nb_streams; i++) {
 +        AVStream* st = ex->fmt->streams[i];
 +        st->discard = AVDISCARD_ALL;   // until selected
@@ -8235,6 +8369,7 @@ index 00000000000..df2c725cced
 +                           : p->codec_type == AVMEDIA_TYPE_SUBTITLE ? "text"
 +                                                                    : nullptr;
 +        if (!kind || p->codec_id == AV_CODEC_ID_NONE) continue;
++        if (p->codec_type == AVMEDIA_TYPE_SUBTITLE && !subtitles) continue;
 +        ExtractorTrack t;
 +        t.stream = (int)i;
 +        t.ffName = avcodec_get_name(p->codec_id);
@@ -10205,7 +10340,7 @@ index 00000000000..4bcea952e64
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
-index 6ea9728fdc3..b2c18298f36 100644
+index 6ea9728fdc3..a14f8ca0e45 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 @@ -1,7 +1,7 @@
@@ -10287,7 +10422,7 @@ index 6ea9728fdc3..b2c18298f36 100644
  ## Adaptive layout
  
  `NanoMenuPS3Layout.cpp` (`ps3::layoutComputeNative`, the `LAYOUT_*` model) maps a virtual
-@@ -103,9 +157,30 @@ notes):
+@@ -103,9 +157,32 @@ notes):
    selection, so nav code works the same at any depth.
  - `mXmbSystems` (`XmbSystem`) — the game systems (id, rom dir, launch routing, icon,
    scan sources, ROM paths + display names). This is the ES-DE "system".
@@ -10309,7 +10444,9 @@ index 6ea9728fdc3..b2c18298f36 100644
 +    auto-add leaves the system alone. New games appear, and removed ones leave, with the next
 +    periodic rescan.
 +  With another player (RetroArch's ScummVM core reads `.scummvm` files), the system scans its
-+  folders like any other. The ini is ScummVM's: Nano reads it and never writes it.
++  folders like any other. The ini is ScummVM's. Nano writes to it only on Linux, while ScummVM does
++  not run: the picture's turn before a launch, and the pack-in game Beneath a Steel Sky, once
++  (`platform/linux/PackInsFiles.h`).
  - `scrapeEntryFor(romPath)` / `romBoxartTex(romPath)` — box-art, fan-art, and metadata
    for a ROM, resolved by path with storage-alias normalization. Art decode is async and
 -  the texture cache is bounded (~96 covers) to protect VRAM on low-RAM devices.
@@ -10319,7 +10456,7 @@ index 6ea9728fdc3..b2c18298f36 100644
  
  The activate/drill verbs (`ps3XmbSelect/Back/Left/Right/Up/Down`) are the single source
  of truth for mutating this model. Themes never reimplement them; DSi/Minima nav wrappers
-@@ -113,8 +188,8 @@ delegate into them.
+@@ -113,8 +190,8 @@ delegate into them.
  
  ## Subsystem map
  
@@ -10330,7 +10467,7 @@ index 6ea9728fdc3..b2c18298f36 100644
  file management, i18n/strings, support). See [SUBSYSTEMS.md](SUBSYSTEMS.md) for the full
  file-by-file index and per-subsystem docs.
  
-@@ -133,8 +208,8 @@ file-by-file index and per-subsystem docs.
+@@ -133,8 +210,8 @@ file-by-file index and per-subsystem docs.
    (SurfaceFlinger/fbdev capture is black on the DRM-direct path).
  
  `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
@@ -10364,7 +10501,7 @@ index 6cf1e0b845d..2b15e9d26fd 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..2ce8cf14911 100644
+index 040ddf286f1..a0aee32ce41 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 @@ -1,6 +1,6 @@
@@ -10459,16 +10596,18 @@ index 040ddf286f1..2ce8cf14911 100644
  
  ## Settings
  
-@@ -104,7 +115,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -104,18 +115,21 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  
  ## File management + setup
  
 -- `NanoMenuFileExplorer.cpp` — generic file browser.
 +- `NanoMenuFileExplorer.cpp`, `NanoFileExplorerRules.h` — the File Explorer, and its rules for what is never deleted and where a paste goes (host-tested).
  - `NanoMenuSetupWizard.cpp` — first-boot wizard.
++- `NanoMenuPrograms.cpp` — Settings > Programs: the programs that are files on the games drive, to remove or get back (Linux only; `platform/seams/Programs.h`).
++- `NanoScanRules.h` — the folders of a drive that no scan for games, pictures, music or videos enters (host-tested).
  
  ## Strings + i18n
-@@ -112,10 +123,11 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ 
  - `NanoMenuStrings.cpp` / `.h` — UI string table.
  - `NanoI18n.cpp` / `.h` — runtime translation loader (per-language JSON).
  
@@ -10483,7 +10622,7 @@ index 040ddf286f1..2ce8cf14911 100644
  - `NanoBtStable.cpp` / `.h` — A2DP stability monitor.
  - `NanoBacklight.h`, `NanoSliderHud.h` — backlight + slider HUD helpers.
  
-@@ -129,8 +141,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -129,8 +143,8 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
  ## Build
  
  `Android.bp` defines the `gammaos-nano` binary (ThinLTO, Cortex-A55 tuning, `-O3`
@@ -10495,10 +10634,32 @@ index 040ddf286f1..2ce8cf14911 100644
  player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and
  `/system/etc/gammaos-nano/`; loaders check `/data/system/nano_xmb/` first for dev pushes.
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-index 91b9957dbc6..7ea6d4ea6db 100644
+index 91b9957dbc6..49af2264dfa 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-@@ -314,7 +314,8 @@ goes through one function, `esdeArtTex(path, boxW, boxH)`, which returns a cache
+@@ -185,15 +185,17 @@ it is captured with `DisplayClock` on to keep it live.)
+ - **Per-system logos** via `${logoSource}/${system.theme}.svg` (nanosvg), `maxSize`-fit.
+ - **helpsystem** builds the view's full prompt set the way `SystemView`/`GamelistView::
+   getHelpPrompts` (+ `ViewController`'s global `start=menu`) do under the reference settings
+-  (QuickSystemSelect=leftrightshoulders, FavoritesAddButton on, RandomEntryButton=games,
++  (FavoritesAddButton on, RandomEntryButton=games,
+   ScreensaverControls off): the system view emits choose/select/menu, the gamelist emits
+-  system/select/back/view-media/options/random/favorites/menu. The **`<entries>`** allow-list
++  system/page/select/back/view-media/options/random/favorites/menu. The **`<entries>`** allow-list
+   on the helpsystem element then filters that set to the icons the theme lists (ABN trims the
+   gamelist bar to `back,start,a` = OPTIONS/MENU/SELECT); `all`/absent keeps every prompt, as
+   `HelpComponent::updateGrid` does. The **choose** icon tracks the system primary (vertical
+   carousel/textlist -> up/down, horizontal -> left/right, grid -> all four); the **system**
+-  icon mirrors `mLeftRightAvailable` + `getQuickSystemSelectLeftButton` (vertical/textlist
+-  gamelist -> `left/right` dpad, horizontal-carousel/grid -> `lr` shoulders). Prompts are
++  icon is the direction that changes platform (vertical/textlist gamelist -> `left/right`,
++  horizontal carousel -> `up/down`, grid -> no prompt).
++  The shoulders (`lr`) are **page**, not ES-DE's quick system select: `esdePage` goes on by what the
++  primary noted in `mEsdeShown` as it was drawn (`NanoEsdePage.h`, CU-ESDE-PAGE). Prompts are
+   deduped by icon and sorted by ES-DE's fixed priority (as `Window::setHelpPrompts` does),
+   then laid out icon+label centered on the element with a rounded plate. Icons are ES-DE's
+   built-in button graphics tinted by `iconColor`, unless the theme overrides a button with
+@@ -314,7 +316,8 @@ goes through one function, `esdeArtTex(path, boxW, boxH)`, which returns a cache
  its contain-fit size in the box. The decode chain is picked per extension, with a universal
  fallback so a theme never silently draws nothing:
  
@@ -10508,7 +10669,7 @@ index 91b9957dbc6..7ea6d4ea6db 100644
  - `.png` -> libpng (`loadColorIconTexAbs`).
  - `.jpg` / `.jpeg` / `.bmp` -> stb_image.
  - `.webp` / `.gif` / `.heif` / `.avif` -> **Android `AImageDecoder`** (`esdeLoadImageDecoderTex`),
-@@ -355,19 +356,30 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
+@@ -355,19 +358,30 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
    screen fractions (ES-DE MenuComponent) so it scales to any panel.
  - **Theme downloader** fetches the ES-DE themes list (`themes.json`) and installs a chosen theme
    by downloading its repo zip archive, unzipping it and placing it under the data theme root
@@ -10539,7 +10700,7 @@ index 91b9957dbc6..7ea6d4ea6db 100644
 +- **Thimsy Settings** (`esdeRowThimsySettings`, the last root row) opens the root menu
 +  (`esdeOpenRootMenu`), as Back at the system view does: Minima's own categories list, lent to the
 +  ES-DE home while `mEsdeRootMenu` is set. Its Game entry closes it, back to the system view
-+  (CU-ESDE-ROOT).
++  (CU-ESDE-ROOT), and so does Back at its top (`NanoBackToGames.h`, CU-BACK-GAMES).
 +
 +**Applications and Recently Played** (CU-ESDE-PLATFORMS) are entries of the system view after the
 +library's systems (`NanoEsdePlatforms.h`). `mEsdeSysList` holds places in `mXmbSystems` and, for these
@@ -10552,7 +10713,7 @@ index 91b9957dbc6..7ea6d4ea6db 100644
  rather than raw `kEsdeMenuRowCount + N` offsets, so inserting a row updates one table and the
  renderer, cycler and input handler stay in agreement.
  
-@@ -381,16 +393,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
+@@ -381,16 +395,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
  
  ## Module layout
  
@@ -10577,7 +10738,7 @@ index 91b9957dbc6..7ea6d4ea6db 100644
  - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
    status, the coordinate model, and the theme-set install layout.
  
-@@ -398,7 +409,7 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -398,7 +411,7 @@ Dependencies (both already suitable for a system binary / low-end target):
  
  - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
    libinput, apexd, libvintf). Linked via `static_libs`.
@@ -10586,7 +10747,17 @@ index 91b9957dbc6..7ea6d4ea6db 100644
    bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
    so this is required for real-theme compatibility. Pairs with the existing `stb_image`
    for raster art.
-@@ -434,7 +445,9 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -413,7 +426,8 @@ Dependencies (both already suitable for a system binary / low-end target):
+ - **Install locations** (three roots, checked in this order by `esdeSetDir` and enumerated by
+   `esdeMenuEnumerateInstalled`; a set is any subdir with a root `capabilities.xml`, deduped by
+   directory name so an earlier root wins):
+-  1. `/data/system/nano_esde_themes/<name>/` - the downloader's install target; adb-pushable
++  1. `/data/system/nano_esde_themes/<name>/` - the downloader's install target
++     (with `/data` under 1 GiB, as on Linux, that is 3 on the games drive); adb-pushable
+      during development; survives binary-only updates.
+   2. `/system/etc/nano_esde_themes/` - optional bundled defaults.
+   3. `/storage/emulated/0/ES-DE/themes/<name>/` - the **user theme folder**. Drop a theme here
+@@ -434,7 +448,9 @@ Dependencies (both already suitable for a system binary / low-end target):
    The per-frame path only walks the resolved element list and draws.
  - **Cache rasterization.** SVG logos and scaled raster art are rasterized/decoded once
    and cached as GL textures keyed by (path, pixel size); re-rasterize only on a resize
@@ -10597,7 +10768,7 @@ index 91b9957dbc6..7ea6d4ea6db 100644
  - **Reuse the shared art path.** Game covers/fan-art use the existing async
    `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
    decode a whole gamelist on the render thread.
-@@ -511,7 +524,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+@@ -511,7 +527,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
  - **Variant triggers**: a variant's `<override>` `noMedia`/`noVideos` triggers (parsed from the
    child `<trigger>`/`<mediaType>`/`<useVariant>` elements, not an attribute) are applied per focused
    system exactly like `ViewController`: a system whose games have none of the listed media types
@@ -10607,6 +10778,15 @@ index 91b9957dbc6..7ea6d4ea6db 100644
    game (the box, reused for the video element), so every image/video mediaType maps onto "has a box".
    Art Book Next's `gamelist-list-metadata-cover` falls back to `gamelist-list-basic` for a coverless
    system; slate's `withVideos` falls back to the centred `noGameMedia` carousel. Gated by
+@@ -535,7 +552,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+   spacing from the box height and slides items along Y (`itemSpacing.y = ((size.y - itemSize.y*
+   maxItemCount)/maxItemCount) + itemSize.y`) with the cross axis centred. A gamelist carousel binds
+   each entry's scraped box (contain-fit) as the item media, standing in for ES-DE's imageType.
+-- **Navigation sounds**: the theme's `<sound name=...>` wavs (systembrowse, quicksysselect, select,
++- **Navigation sounds**: the theme's `<sound name=...>` wavs (systembrowse, select,
+   back, scroll, favorite, launch) play through the shared low-latency SFX player on the matching nav
+   event, cached at theme load so playback never races the per-system doc reload. The wav loader takes
+   16/24/32-bit integer and 32-bit float PCM (down-converted to 16-bit), not just 16-bit. Gated by
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md
 index 7482c3c0a69..490daed4edf 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_SYSTEM.md

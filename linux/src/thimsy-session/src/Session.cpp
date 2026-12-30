@@ -134,6 +134,7 @@ constexpr const char* kKeyScrapeRun = "sys.gammaos.nano.scrape_run";
 // running scrape from one that died and to wait for the last scraper to exit before it starts the
 // next. The session is the scraper's init on Linux, so it keeps the key: "running" from the spawn,
 // "stopped" from the exit (and at start, so a respawned session leaves no stale "running").
+constexpr const char* kKeyNanoCrashes = "sys.thimsy.nano.crashes";   // since the boot, for the Update module
 constexpr const char* kKeyScrapeSvc = "init.svc.gammaos-nano-scrape";
 constexpr const char* kKeyGamePid = "sys.thimsy.game.pid";
 // Nano's "an app is in front" state: Android's framework sets and clears these; on Linux Nano's
@@ -159,6 +160,8 @@ constexpr const char* kKeyPowerLong = "sys.thimsy.key.power_long";
 // SESSION-POWER (DECISIONS.md CU-SESSION-POWER).
 // Set first by every shutdown the session runs (OA-17), before the game is closed.
 constexpr const char* kKeyShutdownStarted = "sys.thimsy.shutdown_started";
+// Which end it is, for Nano's words: "1" a restart, "0" a power-off. Written before the flag above.
+constexpr const char* kKeyShutdownRestart = "sys.thimsy.shutdown_restart";
 // Nano's own flag, which its shutdown sets before it saves and closes a game: a shutdown under way.
 constexpr const char* kKeyNanoShutdownStarted = "sys.gammaos.shutdown_started";
 // thimsy-padd's function button state (PADD-CHORDS, C-9b): "1" while held.
@@ -183,6 +186,10 @@ constexpr const char* kKeyNanoVolmax = "persist.gammaos.nano.volmax";
 constexpr Ms kPersistRestMs = 1000;
 // The longest the orderly shutdown waits for the game to end: the quit's SIGKILL comes at 3 s.
 constexpr Ms kGameCloseWaitMs = 4000;
+// For rcK (CU-SHUTDOWN): "poweroff" or "reboot", and when it was asked for and when nothing was open any
+// more, in /proc/uptime's seconds. With it rcK ends the device itself, without init's own two waits of
+// 1 s, and says how long each step took. In boot/, root's own folder.
+constexpr const char* kShutdownFile = "/run/thimsy/boot/shutdown";
 // Fake hardware: where the emergency power-off is recorded instead of done.
 constexpr const char* kEmergencyMarker = "/run/thimsy/session/emergency";
 
@@ -397,6 +404,8 @@ class Session : public Services {
     VolumeOutput volumeOutputNow() const;
     void followVolumeOutput(bool apply);
     void applyVolume();
+    void setMixerLevel(VolumeOutput out, int level);
+    void volumeAfterRestore(bool deferredOver);
     void writeVolumeMirror();
     void stepBrightnessKey(int dir);
     void writeHudStep(const char* levelKey, const char* stepsKey, int level);
@@ -482,6 +491,9 @@ class Session : public Services {
     // core/AudioRoute.h): persist.thimsy.audio.volume, or .<output> while Multi-Volume is on.
     VolumeOutput volumeOutput_ = VolumeOutput::Speaker;
     std::string volumeKey_ = kKeySharedVolume;
+    // Multi-Volume as drainStore last read it, before the modules saw the same change. Never read anew:
+    // a switch that Jack has not heard of yet would take the headphones' own level for a new output's.
+    bool multiVolume_ = false;
     // Function + Volume's level (C-9b), kept until the keys rest (persistBrightnessAt_); -1: none.
     int pendingBrightness_ = -1;
     Ms persistBrightnessAt_ = kNever;
@@ -498,6 +510,7 @@ class Session : public Services {
     bool shutdownWaiting_ = false;
     Ms shutdownWaitUntil_ = kNever;
     Ms shutdownPollAt_ = kNever;
+    Ms shutdownAskedBoot_ = kNever;     // bootNow() at its first step
     pid_t shutdownToolPid_ = 0;         // BusyBox poweroff or reboot, while it runs
     // The "close game" hook point of the shutdown (OA-17): the stage's ladder through the modules
     // (STAGE-2, W40-D1), the parked launches' too; with no stage, the game's process group gets
@@ -541,7 +554,7 @@ class Session : public Services {
     // Session modules (core/Module.h; src/modules/). Declared last: built after evdev_, destroyed
     // first.
     json::Value device_;                    // device.json, for the modules
-    int persistWd_ = -1;                    // the persist file's directory, watched only for modules
+    int persistWd_ = -1;                    // the persist file's directory, watched while a module needs it
     std::map<pid_t, ExitFn> moduleExits_;   // the modules' children
     ModuleHost modules_;
 };
@@ -839,8 +852,9 @@ void Session::loadDeviceFacts() {
         if (fams.size() == 1) family_ = fams.front();
     }
     // The level of the output that plays now (Multi-Volume: its own, else the shared one).
+    multiVolume_ = androidBool(store_->get(kKeyMultiVolumeSwitch), false);
     volumeOutput_ = volumeOutputNow();
-    volumeKey_ = volumeKeyFor(volumeOutput_, androidBool(store_->get(kKeyMultiVolumeSwitch), false));
+    volumeKey_ = volumeKeyFor(volumeOutput_, multiVolume_);
     volumeLevel_ = volumeLevelFrom(store_->get(volumeKey_), store_->get(kKeySharedVolume), volumeLevel_);
     // Nano's volume bar starts from the level the session keeps (Y-2b).
     writeVolumeMirror();
@@ -1368,6 +1382,10 @@ bool Session::init() {
     struct stat st;
     bool deferredRan = stat(P(kDeferredMarker).c_str(), &st) == 0;
     if (!deferredRan) {   // rcD has not run this boot (above)
+        // Before rcD can run D20sound (core/AudioRoute.h, kKeyVolumeRestore).
+        if (multiVolume_ || !store_->get(kKeyVolumeRestore).empty()) {
+            store_->set(kKeyVolumeRestore, multiVolume_ ? kRestoreOwn : "");
+        }
         store_->set(kKeyDeferredDone, "0");
         store_->set(kKeyDrivesScanned, "0");
     }
@@ -1430,6 +1448,7 @@ bool Session::init() {
 
     if (store_->get(kKeyFirstFrame) == "1") runSup(sup_.firstFrame(monoNow()));
     if (deferredRan) {
+        volumeAfterRestore(/*deferredOver=*/false);   // D20sound's word came while no session ran
         // A respawned session: D10cards' coldplug has happened already, so look for drives here.
         log("deferred services ran before this session; scanning drives");
         coldplug();
@@ -1522,7 +1541,15 @@ void Session::runSup(const std::vector<SupAction>& acts) {
                     UserCreds creds = nanoCredsLogged("Nano");
                     std::string corePattern;
                     if (readFile(P("/proc/sys/kernel/core_pattern"), &corePattern)) {
-                        creds.limits.coreBytes = nanoCoreBytes(corePattern);
+                        const std::string core = nanoCoreFile(s.argv[0]);
+                        dropOtherCores(P(kNanoCoreDir), core.substr(core.rfind('/') + 1));
+                        struct statvfs disk;
+                        struct stat old;
+                        long long room = 0;
+                        if (statvfs(P(kStorageDir).c_str(), &disk) == 0)
+                            room = static_cast<long long>(disk.f_bavail) * static_cast<long long>(disk.f_frsize);
+                        if (stat(P(core).c_str(), &old) == 0) room += old.st_blocks * 512LL;
+                        creds.limits.coreBytes = nanoCoreBytes(corePattern, room);
                     }
                     s.preExec = [plan, dirs, asNano, creds](std::string* err) {
                         return applyJail(plan, dirs, err) && (!asNano || dropToUser(creds, err));
@@ -1780,6 +1807,7 @@ void Session::mountDone(const VolAction& a, bool ok, std::string err, Ownership 
         unlink(link.c_str());
         if (symlink(a.mountPoint.c_str(), link.c_str()) != 0) log("link " + link + ": " + strerror(errno));
         log("mounted " + a.dev + " at " + a.mountPoint + " (" + a.options + ")");
+        modules_.coverDrive(a.mountPoint, true);   // the programs that run have got the drive without covers
     } else {
         if (err.empty()) err = "cannot make " + a.mountPoint;
         log("mounting " + a.dev + " failed: " + err);
@@ -1867,8 +1895,10 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             case VolActKind::TakeOwnership: {
                 std::string err;
                 bool stillMounted = true;
+                modules_.coverDrive(a.mountPoint, false);
                 bool ok = mounter_->takeOwnership(P("/dev/" + a.dev), P(a.mountPoint), a.fs, a.options, &stillMounted,
                                                   &err);
+                if (stillMounted) modules_.coverDrive(a.mountPoint, true);
                 if (!stillMounted) unlink(P(std::string(kMediaRwDir) + "/" + a.id).c_str());
                 // A superblock gone read-only (ext4 errors) refuses the writable mount: an error to
                 // report, not a decision to ask for again.
@@ -1884,7 +1914,10 @@ void Session::runVol(const std::vector<VolAction>& acts) {
             }
             case VolActKind::Unmount: {
                 std::string err;
+                // A cover on the drive keeps it in the programs' namespaces, whatever this unmount says.
+                modules_.coverDrive(a.mountPoint, false);
                 bool ok = mounter_->unmount(P(a.mountPoint), a.lazy, &err);
+                if (!ok) modules_.coverDrive(a.mountPoint, true);
                 if (ok || a.lazy) unlink(P(std::string(kMediaRwDir) + "/" + a.id).c_str());
                 log(std::string(ok ? "unmounted " : "unmounting failed: ") + a.mountPoint + (a.lazy ? " (detached)" : "") +
                     (ok ? "" : ": " + err));
@@ -2185,12 +2218,14 @@ VolumeOutput Session::volumeOutputNow() const {
 // AUDIO-BT: the output changed (the card, the jack, or Multi-Volume). The old output keeps a level not
 // yet persisted; with Multi-Volume on the new one's own level comes back; and with apply the level is
 // set at once when the new output has another mixer (a Bluetooth sink would otherwise play at
-// bluealsa's starting volume) or another level. Nothing happens while the output and its key stay
+// bluealsa's starting volume) or another level. When only Multi-Volume was turned on or off, the level
+// that plays stays and its new key takes it (volumeLevelStays): the next key steps from what is heard,
+// and no older level comes back. Nothing happens while the output and its key stay
 // the same, and no amixer runs while both the mixer and the level do (the speaker, the headphones
 // and HDMI share the built-in card's control).
 void Session::followVolumeOutput(bool apply) {
     const VolumeOutput out = volumeOutputNow();
-    const std::string key = volumeKeyFor(out, androidBool(store_->get(kKeyMultiVolumeSwitch), false));
+    const std::string key = volumeKeyFor(out, multiVolume_);
     if (out == volumeOutput_ && key == volumeKey_) return;
     if (persistVolumeAt_ != kNever) {
         store_->set(volumeKey_, std::to_string(volumeLevel_));
@@ -2199,15 +2234,21 @@ void Session::followVolumeOutput(bool apply) {
     const std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
     const VolumeMixer mixerWas = volumeMixerFor(volumeOutput_, audioCards_, control);
     const VolumeMixer mixerNow = volumeMixerFor(out, audioCards_, control);
+    const bool otherMixer = mixerWas.device != mixerNow.device || mixerWas.control != mixerNow.control;
     const int before = volumeLevel_;
     const bool newKey = key != volumeKey_;
+    const bool stays = volumeLevelStays(volumeKey_, key, otherMixer);
     log(std::string("volume: output ") + volumeOutputName(volumeOutput_) + " -> " + volumeOutputName(out) +
-        (newKey ? ", level from " + key : std::string()));
+        (newKey ? (stays ? ", level kept in " : ", level from ") + key : std::string()));
     volumeOutput_ = out;
     volumeKey_ = key;
-    if (newKey) volumeLevel_ = volumeLevelFrom(store_->get(key), store_->get(kKeySharedVolume), volumeLevel_);
+    if (stays) {
+        const std::string level = std::to_string(volumeLevel_);
+        if (store_->get(key) != level) store_->set(key, level);
+    } else if (newKey) {
+        volumeLevel_ = volumeLevelFrom(store_->get(key), store_->get(kKeySharedVolume), volumeLevel_);
+    }
     writeVolumeMirror();
-    const bool otherMixer = mixerWas.device != mixerNow.device || mixerWas.control != mixerNow.control;
     if (apply && (otherMixer || volumeLevel_ != before)) applyVolume();
 }
 
@@ -2215,13 +2256,35 @@ void Session::followVolumeOutput(bool apply) {
 // built-in card's control for the speaker, the headphones and HDMI (an HDMI card has no volume
 // control, and the TV's own volume applies there: DECISIONS.md W38-audio-3), bluez-alsa's for a
 // Bluetooth sink.
-void Session::applyVolume() {
+void Session::applyVolume() { setMixerLevel(volumeOutput_, volumeLevel_); }
+
+void Session::setMixerLevel(VolumeOutput out, int level) {
     SpawnSpec s;
     const std::string control = store_->get("ro.thimsy.audio.volume_control", "Master");
-    s.argv = amixerArgv(tool("amixer"), volumeMixerFor(volumeOutput_, audioCards_, control), volumeLevel_);
+    s.argv = amixerArgv(tool("amixer"), volumeMixerFor(out, audioCards_, control), level);
     s.logFile = P(std::string(kLogDir) + "/session-tools.log");
     s.newSession = false;
     spawnChild(s, Role::Tool);
+}
+
+// D20sound has left the built-in card's volume at its lowest (core/AudioRoute.h, kKeyVolumeRestore): the
+// level of the output that plays now goes on it, once.
+void Session::volumeAfterRestore(bool deferredOver) {
+    if (!volumeDueAfterRestore(store_->get(kKeyVolumeRestore), deferredOver)) return;
+    // A codec that came late brings its jack with it: the Jack module hears of the plug first.
+    drainUevents();
+    followVolumeOutput(false);
+    store_->set(kKeyVolumeRestore, "");
+    log(std::string("volume: the mixer is restored, setting the level for ") + volumeOutputName(volumeOutput_));
+    if (volumeOutput_ != VolumeOutput::Bluetooth) {
+        applyVolume();
+        return;
+    }
+    // A Bluetooth sink plays already, on a mixer of its own: the built-in card gets the level of what
+    // plays there once the sink goes.
+    const VolumeOutput wired = volumeOutputFor("", audioCards_, store_->get(kKeyAudioHeadphones));
+    const std::string key = volumeKeyFor(wired, multiVolume_);
+    setMixerLevel(wired, volumeLevelFrom(store_->get(key), store_->get(kKeySharedVolume), volumeLevel_));
 }
 
 // Nano's volume bar reads the index and range Android's PhoneWindowManager publishes at each volume
@@ -2318,12 +2381,15 @@ std::string Session::setBrightness(int percent) {
 // for at most the launch's close_grace_ms and 4 s, STAGE-2; with no stage, the game's group, at most
 // kGameCloseWaitMs), with every app parked behind the home closed by its own ladder beside it (Keep
 // Running; at the home too, where no game is in front), and what a module has to finish waited for
-// (beforeShutdown: an update's commit), then sync and BusyBox poweroff or reboot (init then runs rcK).
+// (beforeShutdown: an update's commit), then sync and BusyBox poweroff or reboot (init then runs rcK,
+// which ends the device: kShutdownFile).
 // Nothing is started again from the first step on.
 void Session::power(Verb v, const std::string& why) {
     const char* what = v == Verb::Reboot ? "reboot" : "poweroff";
     if (sup_.shuttingDown()) return;
+    shutdownAskedBoot_ = bootNow();
     sup_.shutdown();
+    store_->set(kKeyShutdownRestart, v == Verb::Reboot ? "1" : "0");
     store_->set(kKeyShutdownStarted, "1");
     kmsg(std::string(what) + " requested" + (why == "requested" ? std::string() : " (" + why + ")"));
     shutdownVerb_ = v;
@@ -2352,7 +2418,9 @@ void Session::finishShutdown() {
     shutdownWaitUntil_ = kNever;
     shutdownPollAt_ = kNever;
     const char* what = shutdownVerb_ == Verb::Reboot ? "reboot" : "poweroff";
+    const Ms closed = bootNow();
     flushPersist(monoNow(), /*all=*/true);   // a level stepped in the last second is kept
+    writeFileAtomic(P(kShutdownFile), shutdownLine(what, shutdownAskedBoot_ == kNever ? closed : shutdownAskedBoot_, closed), {0644, false});
     sync();   // the card first: a shutdown that stalls later has lost nothing written so far
     SpawnSpec s;
     s.argv = {tool(what)};
@@ -2374,6 +2442,7 @@ void Session::askInitToEnd(const std::string& why) {
 // 12 s into a hold and no shutdown under way (OA-17): power off at once, without the game's wait.
 void Session::forceShutdown() {
     if (!sup_.shuttingDown()) sup_.shutdown();
+    store_->set(kKeyShutdownRestart, "0");
     store_->set(kKeyShutdownStarted, "1");
     kmsg("power held 12 s and no shutdown under way: powering off now");
     shutdownVerb_ = Verb::PowerOff;
@@ -2937,6 +3006,8 @@ void Session::onPropChanged(const std::string& key) {
         if (!store_->get(key).empty()) runSup(sup_.scrapeRequested(monoNow()));
     } else if (key == kKeyAudioCard || key == kKeyAudioHeadphones) {
         followVolumeOutput(true);   // AUDIO-BT: the level of the output that plays now, on its mixer
+    } else if (key == kKeyVolumeRestore) {
+        volumeAfterRestore(/*deferredOver=*/false);
     } else if (key == kKeyBtAudio) {
         // AUDIO-BT: thimsy-btaudio writes "1" again when another sink takes the sound, a new one or the
         // one left when one of two goes. The card stays the same, and that sink's mixer has a level of
@@ -2974,6 +3045,7 @@ void Session::drivesAnnounced() {
 }
 
 void Session::setDeferredDone() {
+    volumeAfterRestore(/*deferredOver=*/true);
     store_->set(kKeyDrivesScanned, "1");
     store_->set(kKeyDeferredDone, "1");
 }
@@ -2981,7 +3053,7 @@ void Session::setDeferredDone() {
 void Session::drainStore() {
     alignas(struct inotify_event) char buf[4096];
     std::set<std::string> keys;
-    bool persist = false;   // the persist file was replaced (watched for modules only)
+    bool persist = false;   // the persist file was replaced
     bool inputList = false;   // padd's list of its devices was
     ssize_t len;
     while ((len = read(inofd_, buf, sizeof buf)) > 0) {
@@ -3003,7 +3075,20 @@ void Session::drainStore() {
     // By name, so padd's requests before Nano's: a game's quit before what Nano starts next, a wake before
     // its next sleep.
     for (const std::string& k : keys) onPropChanged(k);
-    if (persist) modules_.persistChanged();
+    if (persist) {
+        // Multi-Volume may have been turned on or off. The level follows after the modules, so Jack has read
+        // the jack, but by the switch as it was before them: one turned on while they ran is in the next pass,
+        // after Jack has heard of it.
+        const bool multi = androidBool(store_->get(kKeyMultiVolumeSwitch), false);
+        modules_.persistChanged();
+        multiVolume_ = multi;
+        followVolumeOutput(true);
+    }
+}
+
+// A program that broke, not one that was told to end.
+static bool isFault(int sig) {
+    return sig == SIGSEGV || sig == SIGABRT || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGSYS || sig == SIGTRAP;
 }
 
 void Session::reap() {
@@ -3038,6 +3123,9 @@ void Session::reap() {
                 kmsg("nano exited (" + how + ")" +
                      (WIFSIGNALED(st) && WCOREDUMP(st) ? std::string(", its memory is in ") + kNanoCoreDir : ""));
                 clearNanoState("Nano exited");
+                if (WIFSIGNALED(st) && game == 0 && isFault(WTERMSIG(st))) {
+                    store_->set(kKeyNanoCrashes, std::to_string(atoi(store_->get(kKeyNanoCrashes).c_str()) + 1));
+                }
                 notePendingLaunch(pid, WIFSIGNALED(st) && game == 0, WIFSIGNALED(st) && WCOREDUMP(st));
                 // Exit 0: its menu ended for a launch (thimsy-nano's kExitLaunchOver), not a crash.
                 runSup(sup_.nanoExited(now, game, WIFEXITED(st) && WEXITSTATUS(st) == 0));
@@ -3137,14 +3225,14 @@ void Session::tick() {
     onKeyActions(keys_.onTick(now, ctx));
     runPowerWatch(now);
     runSup(sup_.onTick(now));
-    if (shutdownWaiting_ && now >= shutdownPollAt_) {
+    if (shutdownWaiting_) {   // at each wake: the end of a game is one, so no poll is waited out
         if (gamePgid() <= 0 && !modules_.launchOpen() && !modules_.holdsShutdown()) {
             log("nothing is open any more: going on with the shutdown");
             finishShutdown();
         } else if (now >= shutdownWaitUntil_) {
             log("not everything ended in time: going on with the shutdown");
             finishShutdown();
-        } else {
+        } else if (now >= shutdownPollAt_) {
             shutdownPollAt_ = now + 100;
         }
     }

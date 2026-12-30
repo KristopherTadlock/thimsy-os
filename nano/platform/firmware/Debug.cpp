@@ -8,7 +8,7 @@
 namespace nanoseam {
 namespace debug {
 bool passwordSet() { return true; }
-bool setPassword(const std::string&) { return false; }
+SetResult setPassword(const std::string&) { return SetResult::Failed; }
 const char* helpText(const char*) { return nullptr; }
 void setPasswordSetForTest(bool) {}
 }  // namespace debug

@@ -119,6 +119,7 @@ void Chords::forget() {
     armed_ = false;
     fnOverGame_ = false;
     chordUsed_ = false;
+    fnBeforeMenu_ = false;
     holdAt_ = emergencyAt_ = quitButtonAt_ = comboHoldAt_ = -1;
     hkcombo::reset(combo_);
     hkcombo::reset(menuCombo_);
@@ -167,6 +168,10 @@ void Chords::setMenuShown(bool shown) {
         backUsed_ = true;
         longBackAt_ = -1;
     }
+}
+
+void Chords::anotherMenuShown() {
+    if (functionHeld()) fnBeforeMenu_ = true;
 }
 
 bool Chords::isBack(int controller, uint16_t code) const {
@@ -511,6 +516,7 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
         if (firstFunction) {
             armed_ = true;
             chordUsed_ = false;
+            fnBeforeMenu_ = false;
             fnSystem_ = cfg_.fnToSystem;
             // A key already held: not the clean hold thimsy-rescue times.
             fnHoldClean_ = !others;
@@ -607,7 +613,7 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
     // The last function button let go: devkeys::functionRelease decides.
     if (acting() && armed_ && fnSystem_) {
         const long heldMs = static_cast<long>((now - fnDownAt_) / kMs);
-        if (devkeys::functionRelease(cfg_.holdHome, cfg_.hotkeysEnabled, chordUsed_, heldMs,
+        if (devkeys::functionRelease(cfg_.holdHome, cfg_.hotkeysEnabled, chordUsed_ || fnBeforeMenu_, heldMs,
                                      cfg_.functionHoldMs) == devkeys::FunctionRelease::QuickMenu) {
             if (!shown_ && isBack(controller, code) && backRelease(true, false, heldMs) == BackRelease::Back) {
                 // A Back that doubles as the function button, tapped on its own: Back, as the game
@@ -625,6 +631,7 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
     armed_ = false;
     fnOverGame_ = false;
     chordUsed_ = false;
+    fnBeforeMenu_ = false;
     holdAt_ = emergencyAt_ = -1;
 }
 

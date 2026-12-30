@@ -22,7 +22,7 @@ FREETYPE_CFLAGS ?= -I/usr/include/freetype2
 FREETYPE_LIBS ?= -lfreetype
 
 PACK_CXX_SRCS := bootscreen/nano_bootpack_tool.cpp bootscreen/NanoBootArt.cpp \
-                 platform/linux/splash/NanoBootPack.cpp NanoBidi.cpp NanoI18n.cpp NanoJson.cpp
+                 platform/linux/splash/NanoBootPack.cpp platform/linux/splash/StartScreen.cpp NanoBidi.cpp NanoI18n.cpp NanoJson.cpp
 PACK_C_SRCS := nanosvg/nanosvg_impl.c
 PACK_OBJS := $(PACK_CXX_SRCS:%.cpp=$(O)/%.o) $(PACK_C_SRCS:%.c=$(O)/%.o)
 PACK_INCLUDES := -I$(PACK_NANO) -I$(PACK_NANO)/platform/linux -I$(PACK_NANO)/bootscreen -I$(PACK_NANO)/nanosvg

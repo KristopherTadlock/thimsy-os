@@ -78,7 +78,7 @@ The setting: `persist.thimsy.video.hwdec` is unset by default (hardware where po
 
 The music, video, IPTV and radio players use the same NDK calls, so they need no Linux code of their own. Three things the back end does for them:
 
-- **Tags and the cover.** The file format (`AMediaExtractor_getFileFormat`) has the title, artist, album, genre, year, track number and duration the music scanner reads, and Android's other keys (`albumartist`, `composer`, `discnum`, `compilation`, `date`) with the embedded cover's bytes as `albumart`.
+- **Tags and the cover.** The file format (`AMediaExtractor_getFileFormat`) has the title, artist, album, genre, year, track number and duration the music scanner reads, and Android's other keys (`albumartist`, `composer`, `discnum`, `compilation`, `date`) with the embedded cover's bytes as `albumart`. One key is not Android's: `thimsy-start-us`, the container's own time that the samples' times count from, by which Nano sets the times of the subtitles and chapters it reads from a Matroska file itself.
 - **An audio seek lands on the target.** With only audio selected, the samples before the target are dropped after FFmpeg's seek, so the first sample holds it, as on Android. NanoAudio counts its position from the target. A video seek keeps FFmpeg's key frame.
 - **Streams.** IPTV and radio play from NanoHls's custom data source: no size, so the extractor reads it forward only. NanoHls fetches through the Http seam (libcurl on Linux; `nano/NanoMediaFetch.h`).
 

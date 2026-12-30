@@ -61,6 +61,7 @@
 #include "NanoSystemsHeal.h"
 #include "NanoBiosUtil.h"
 #include "NanoScummvmList.h"
+#include "NanoScanRules.h"   // the folders a scan passes by
 #include "NanoSharedFiles.h"
 #include "platform/seams/Apps.h"            // plainAppIntentFile (SYNC54 slice 2)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list, content extensions (CU-EMU-DEFS)
@@ -2085,19 +2086,6 @@ void NanoMenu::gsAutoAddTick() {
     next.swap(mBulkAddNextRoot);
     nextQuiet.swap(mBulkAddNextQuietRoot);
 
-    // Find an existing system that already represents a platform/folder (attach rather than duplicate).
-    auto findExisting = [&](const std::string& folderLower, const std::string& platformIdLower) -> int {
-        for (int i = 0; i < (int)mXmbSystems.size(); i++)   // the platform's own before one with its alias
-            if (autoAddLower(mXmbSystems[i].id) == platformIdLower) return i;
-        for (int i = 0; i < (int)mXmbSystems.size(); i++) {
-            for (const auto& a : getRomFolderAliases(mXmbSystems[i].romDir)) {
-                std::string la = autoAddLower(a);
-                if (la == folderLower || la == platformIdLower) return i;
-            }
-        }
-        return -1;
-    };
-
     // A folder as it is stored, however it is spelled; one on a share is not looked at (its server may be gone).
     const std::vector<std::string> shares = mountedShareNames();
     auto norm = [&shares](const std::string& p) -> std::string {
@@ -2121,18 +2109,13 @@ void NanoMenu::gsAutoAddTick() {
         { size_t sl = nameLower.rfind('/'); if (sl != std::string::npos) nameLower = nameLower.substr(sl + 1); }
         nameLower = autoAddLower(nameLower);
         std::string platformId = mEmuCatalog[c.catIdx].platformId;
-        std::string platformIdLower = autoAddLower(platformId);
-        // A folder no alias group has (nanosys::autoAddPlatform) may have a system the player made for it.
-        int ex = -1;
-        if (nanosys::platformForFolder(nameLower, {platformIdLower}) < 0) {
-            std::vector<nanosys::SysCore> cur;
-            for (const auto& s : mXmbSystems) {
-                cur.push_back(systemCore(s));
-                for (auto& f : cur.back().folders) f = nanobios::rawView(f);
-            }
-            ex = nanosys::systemOfFolder(cur, nanobios::rawView(full));
+        // An existing system that already represents the platform or folder (attach rather than duplicate).
+        std::vector<nanosys::SysCore> cur;
+        for (const auto& s : mXmbSystems) {
+            cur.push_back(systemCore(s));
+            for (auto& f : cur.back().folders) f = nanobios::rawView(f);
         }
-        if (ex < 0) ex = findExisting(nameLower, platformIdLower);
+        const int ex = nanosys::autoAddExisting(cur, nanobios::rawView(full), platformId);
         if (ex >= 0 && scummvmListed(mXmbSystems[ex].romDir, mXmbSystems[ex].launchPkg)) continue;   // its games are ScummVM's list
 
         if (ex >= 0) {
@@ -2470,7 +2453,7 @@ static void scanSystemDir(const std::string& dir, int depth, int maxDepth,
         }
         if (isLnk) continue;
         if (isDir) {
-            if (depth < maxDepth) subdirs.push_back(child);
+            if (depth < maxDepth && !nanoscan::passedBy(child)) subdirs.push_back(child);
             continue;
         }
 
@@ -3889,6 +3872,7 @@ void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
     // Over a running app the launch can still wait or be refused, so its worker drops the prime as the
     // app starts (overlayLaunchPackage).
     if (mOverlayMode && !toMonitor) { overlayLaunchPackage(pkg); return; }
+    if (!toMonitor && programRefused(std::string(), pkg, false)) return;
     // An app replacing the last game means the next boot must not resume that game. Selecting the
     // app already running in the overlay only brings it back, so its Quick Resume stays.
     if (!mOverlayMode || pkg != mOverlayPausedPkg) {
@@ -4543,6 +4527,7 @@ void NanoMenu::launchXmbGame() {
 
         // The emulator that opens this game may not be on the device (a core was never installed, or
         // the standalone app was uninstalled). Warn instead of black-screening on launch.
+        if (programRefused(re.standalone ? std::string() : re.coreSo, re.standalone ? re.launchPkg : std::string(), true)) return;
         if (re.standalone) {
             if (!packageInstalled(re.launchPkg)) { showEmuMissingMsg(re.displayName, true); return; }
         } else if (re.coreSo.empty() || !coreSoExists(re.coreSo)) {   // "" counts as there: no core to check
@@ -4713,6 +4698,9 @@ void NanoMenu::launchXmbGame() {
 
     // The emulator for this system may not be installed (a bulk-added system whose core was never
     // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
+    if (programRefused(sys.isStandalone() ? std::string() : sys.coreSo,
+                       sys.isStandalone() ? sys.launchPkg : std::string(), true))
+        return;
     if (sys.isStandalone()) {
         if (!packageInstalled(sys.launchPkg)) { showEmuMissingMsg(sys.name, true); return; }
     } else if (sys.coreSo.empty() || !coreSoExists(sys.coreSo)) {   // "" counts as there: no core to check

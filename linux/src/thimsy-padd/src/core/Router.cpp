@@ -1291,7 +1291,9 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
     const size_t actionLen = std::strlen(pp::kTapActionRequest);
     bool ok = true;
     if (t == pp::kTapLeaseOn) {
-        leases_.insert(client);
+        // A menu that takes the pad under another's lease: the CPU Quick Menu, when the overlay the summon
+        // gave a lease to is stuck. Intercept does not change, so Chords hears of it here.
+        if (leases_.insert(client).second && intercept_) chords_.anotherMenuShown();
         setIntercept(true);
     } else if (t == pp::kTapLeaseOff) {
         leases_.erase(client);

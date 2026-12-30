@@ -21,8 +21,10 @@
 #include "NanoLaunch.h"    // shellQuote
 #include "NanoPowerHold.h" // isRetroArchProcess
 #include "NanoRaConfig.h"
+#include "NanoScanRules.h" // isLinuxFolder
 #include "platform/seams/Apps.h"            // the RetroArch stop and grant (CU-W40-C1)
 #include "platform/seams/EmulatorPaths.h"   // ScummVM's list (CU-EMU-DEFS)
+#include "platform/seams/Programs.h"        // listed
 #include "NanoSdMove.h"       // sdStopIfRunning
 #include "NanoSystemsHeal.h"   // iconFileUsed (OA-56)
 
@@ -115,13 +117,13 @@ int nano_makeUniqueSystem(std::vector<NanoMenu::XmbSystem>& systems, const std::
     s.builtin = false; s.enabled = true;
     s.name = name.empty() ? "New System" : name;
     s.shortname = shortFromName(s.name);
-    std::string id = preferredId.empty() ? slugify(s.name) : slugify(preferredId);
-    std::string uid = id; int k = 2;
-    auto exists = [&](const std::string& q) {   // the id a system is stored under too (OA-56's view)
-        for (auto& x : systems) if (x.id == q || x.storedId == q) return true; return false;
-    };
-    while (exists(uid)) { uid = id + "_" + std::to_string(k++); }
-    s.id = uid; s.romDir = uid;
+    std::vector<std::string> taken;
+    for (const auto& x : systems) {
+        taken.push_back(x.id);
+        if (!x.storedId.empty()) taken.push_back(x.storedId);   // the id it is stored under too (OA-56's view)
+    }
+    s.id = nanosys::uniqueSystemId(preferredId.empty() ? slugify(s.name) : nanosys::catalogSystemId(preferredId), taken);
+    s.romDir = s.id;
     int maxOrd = -1; for (auto& x : systems) if (x.order > maxOrd) maxOrd = x.order;
     s.order = maxOrd + 1;
     s.launchType = NanoMenu::XLT_LIBRETRO_CORE;
@@ -738,8 +740,12 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
     };
     GLuint pngNmap = nmapForIcon(25);   // document/page glyph for a file row
     if (mFbCacheValid && mFbCachePath == path) {
-        for (const auto& e : mFbCacheEntries)
-            if (e.isDir) addDir(e.name, path + "/" + e.name);
+        for (const auto& e : mFbCacheEntries) {
+            if (!e.isDir) continue;
+            // The system's own programs and files are not for Syncthing (linux/docs/programs.md 7.4).
+            if (mFolderPickTarget == 6 && nanoseam::programs::listed() && nanoscan::isLinuxFolder(path + "/" + e.name)) continue;
+            addDir(e.name, path + "/" + e.name);
+        }
         if (iconPick) {
             for (const auto& e : mFbCacheEntries) {
                 if (e.isDir || !isImageName(e.name)) continue;

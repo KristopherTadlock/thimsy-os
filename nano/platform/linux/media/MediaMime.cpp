@@ -213,6 +213,10 @@ const char* containerMime(const char* inputFormatName) {
     return "";
 }
 
+bool listsSubtitles(const char* inputFormatName) {
+    return !same(containerMime(inputFormatName), "video/x-matroska");
+}
+
 int rotationOfMatrix(const int32_t matrix[9]) {
     // A stored (x, y) is shown at (a x + c y, b x + d y), y down.
     const int64_t a = matrix[0], b = matrix[1], c = matrix[3], d = matrix[4];

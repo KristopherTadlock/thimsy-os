@@ -286,6 +286,17 @@ inline std::string storeFolder() {
     return dir;
 }
 
+// Whether a downloaded theme set goes to `storeThemes`, the ES-DE folder's themes ("" when that folder
+// cannot be used now): /data (dataBytes; 0 when not known) is small and that folder is on a drive. The data
+// partition has 128 MiB (CU-ONE-COPY) and is for what users must not reach (CU-DATA-ROOM-9): one theme's
+// zip and its files could fill it, and no setting would be saved.
+inline bool setsGoToDrive(uint64_t dataBytes, const std::string& storeThemes) {
+    const bool small = dataBytes != 0 && dataBytes < (1ull << 30);
+    const bool drive = storeThemes.compare(0, 9, "/storage/") == 0 &&
+                       storeThemes.compare(0, 18, "/storage/emulated/") != 0;
+    return small && drive;
+}
+
 // The ES-DE folder whose files tell a card's aliases: the store when it is on that card, else
 // <cardRoot>/ES-DE (where Move ES-DE to microSD and G1 put it).
 inline std::string esdeDirFor(const std::string& cardRoot, const std::string& storeDir) {

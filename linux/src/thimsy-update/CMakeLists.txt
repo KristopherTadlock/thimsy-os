@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Thimsy OS contributors
 #
-# thimsy-update for the image build (Buildroot's cmake-package). Written, not run here: the host
+# thimsy-update for the image build (Buildroot's cmake-package). The host
 # build and its tests are the Makefile (make check). libthimsy is found as thimsy-session's
 # CMakeLists.txt finds it.
 #
 # Installs /usr/libexec/thimsy/thimsy-update, which the session's Update module starts; the
-# Buildroot recipe (linux/package/thimsy-update) adds the /usr/bin link and the feature marker.
+# Buildroot recipe (linux/package/thimsy-update) adds the /usr/bin link and the feature marker, and puts
+# thimsy-start (not installed: it is /init of the start system, which each device's boot image carries)
+# into the images folder.
 cmake_minimum_required(VERSION 3.16)
 project(thimsy-update VERSION 0.1.0 LANGUAGES CXX)
 
@@ -36,10 +38,17 @@ if(NOT TARGET thimsy::thimsy)
 endif()
 
 set(_core_sources
-    src/Hash.cpp
+    src/BlockMap.cpp
+    src/Card.cpp
     src/Disk.cpp
+    src/Folder.cpp
     src/Gpt.cpp
+    src/Hash.cpp
+    src/Power.cpp
+    src/Programs.cpp
     src/Record.cpp
+    src/Starter.cpp
+    src/Text.cpp
     src/UpdateFile.cpp
     src/Updater.cpp
 )
@@ -51,6 +60,15 @@ target_link_libraries(thimsy_update_core PUBLIC thimsy::thimsy Threads::Threads)
 add_executable(thimsy-update src/main.cpp)
 target_compile_options(thimsy-update PRIVATE -Wall -Wextra -Werror)
 target_link_libraries(thimsy-update PRIVATE thimsy_update_core)
+
+# thimsy-start draws with Nano's boot screen code (Apache-2.0), which needs no library.
+set(THIMSY_NANO_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH "Nano's source tree")
+add_executable(thimsy-start src/start_main.cpp
+    ${THIMSY_NANO_SOURCE_DIR}/platform/linux/splash/NanoBootPack.cpp
+    ${THIMSY_NANO_SOURCE_DIR}/platform/linux/splash/StartScreen.cpp)
+target_include_directories(thimsy-start PRIVATE ${THIMSY_NANO_SOURCE_DIR} ${THIMSY_NANO_SOURCE_DIR}/platform/linux)
+target_link_libraries(thimsy-start PRIVATE thimsy_update_core)
+target_link_options(thimsy-start PRIVATE -static)
 
 include(GNUInstallDirs)
 install(TARGETS thimsy-update RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/thimsy)

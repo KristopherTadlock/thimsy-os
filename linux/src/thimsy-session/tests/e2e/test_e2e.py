@@ -865,9 +865,11 @@ class BootDrivesKeysAndRequests(SessionCase):
         self.assertNotEqual(int(self.r.read("/run/thimsy/padd.pid").strip()), pid)
 
     def test_12_shutdown_through_sys_powerctl(self):
+        os.makedirs(self.r.p("/run/thimsy/boot"), exist_ok=True)   # rcS's
         self.set_prop("sys.powerctl", "shutdown,userrequested")
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertIn("thimsy-session: poweroff requested", self.r.read("/dev/kmsg"))
+        self.assertRegex(self.r.read("/run/thimsy/boot/shutdown"), r"^poweroff \d+\.\d\d \d+\.\d\d\n$")   # rcK's
 
 
 class CardWithAnOldTable(SessionCase):
@@ -3116,6 +3118,9 @@ class SystemModules(PersistKeys, SessionCase):
         self.assertEqual(self.ask(9, "factory-reset"), "ok")
         self.assertEqual(self.r.read("/storage/.factory-reset"), "erase-2\n")
         wait_for(lambda: self.ran("reboot"), what="the reboot")
+        # Nano says "Restarting...", not "Shutting down..." (CU-SHUTDOWN-4).
+        self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
+        self.assertEqual(self.prop("sys.thimsy.shutdown_restart"), "1")
 
 
 # --- what Nano's user can ask of root ------------------------------------------------------------
@@ -3135,7 +3140,9 @@ case $1 in refuse*) exit 127 ;; esac
 """
 
 # thimsy-ssh-passwd: the password comes on its standard input and becomes the stored hash.
+# "public" stands for the published default, which it refuses with status 3.
 SSH_PASSWD = TOOL + """read -r pw
+[ "$pw" != public ] || exit 3
 [ "$pw" = "Sesame 12" ] && echo "thimsy-ssh-passwd read the password" >> "$THIMSY_ROOT/commands.log"
 mkdir -p "$THIMSY_ROOT/storage/.config/thimsy/ssh"
 echo '$5$salt$hash' > "$THIMSY_ROOT/storage/.config/thimsy/ssh/root.hash"
@@ -3239,6 +3246,10 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
         for text in (self.log(), self.r.read("/run/thimsy/log/deferred.log"), self.r.read("/commands.log")):
             self.assertNotIn("Sesame", text)
         self.assertEqual(self.prop("sys.thimsy.ssh.credential"), "1")
+        self.assertEqual(self.prop("sys.thimsy.ssh.password"), "1")
+        self.r.write(rel + nonce, "public\n", 0o600)
+        self.assertEqual(self.ask(35, "debug:set-password:" + nonce), "error:public password")
+        self.assertEqual(self.prop("sys.thimsy.ssh.password"), "1")
         self.set_persist("persist.thimsy.usb.debug", "1")
         wait_for(lambda: "D50ssh start" in self.commands(), what="SSH started")
         self.set_persist("persist.thimsy.usb.debug", "0")
@@ -3294,9 +3305,11 @@ class RequestsRunAsRoot(PersistKeys, SessionCase):
         self.logs("scraper exited (exit 0)")
 
     def test_08_reboot(self):
+        os.makedirs(self.r.p("/run/thimsy/boot"), exist_ok=True)   # rcS's
         self.assertEqual(self.ask(80, "reboot"), "ok")
         wait_for(lambda: self.ran("reboot"), what="reboot")
         self.assertIn("thimsy-session: reboot requested", self.r.read("/dev/kmsg"))
+        self.assertRegex(self.r.read("/run/thimsy/boot/shutdown"), r"^reboot \d+\.\d\d \d+\.\d\d\n$")   # rcK's
         self.assertEqual(self.ran("poweroff"), [])
 
 
@@ -3354,6 +3367,7 @@ class AnExt4DriveWaitsForADecision(PersistKeys, SessionCase):
         self.assertEqual(self.ask(6, "poweroff"), "ok")
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         self.assertEqual(self.prop("sys.thimsy.shutdown_started"), "1")
+        self.assertEqual(self.prop("sys.thimsy.shutdown_restart"), "0")
         self.assertEqual(self.ran("reboot"), [])
         # Until init stops the session: nothing else is taken, a sleep above all.
         self.assertEqual(self.ask(7, "sleep"), "error:shutting down")
@@ -3694,6 +3708,182 @@ class MultiVolume(PersistKeys, SessionCase):
         self.assertEqual(self.ran("amixer")[3], "amixer -q -c 1 -M sset Master playback 55%")
         self.assertEqual(self.persist().get("persist.thimsy.audio.volume.speaker"), "55")
         self.assertIsNone(self.proc.poll())
+
+
+class MultiVolumeSwitched(PersistKeys, SessionCase):
+    """Multi-Volume turned off and on: the level that plays stays, the key that holds it from then on
+    takes it, no amixer runs, and the next volume key steps from it. The headphone jack is an input
+    switch, which the Jack module reads only while Multi-Volume is on."""
+
+    SWITCH = "persist.gammaos.audio.multivolume"
+    SHARED = "persist.thimsy.audio.volume"
+    LEVEL = "amixer -q -c 1 -M sset Master playback %d%%"
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props",
+                "persist.gammaos.audio.multivolume=true\npersist.thimsy.audio.volume=60\n"
+                "persist.thimsy.audio.volume.headphones=90\npersist.thimsy.audio.volume.speaker=30\n")
+        r.write("/sys/class/input/event6/device/name", "rk817_ext Headphones\n")
+        r.write("/sys/class/input/event6/device/capabilities/sw", "4\n")
+        r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 0\n")
+
+    def kept(self, key: str, level: int) -> None:
+        wait_for(lambda: self.persist().get(key) == str(level), what="%s at %d" % (key, level))
+
+    def test_the_level_that_plays_stays(self):
+        wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == "0", what="the jack at start")
+        # Off, the speaker at 30 and the shared level 60: 30 stays, and Volume Up gives 35, not 65.
+        self.set_persist(self.SWITCH, "false")
+        self.kept(self.SHARED, 30)
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+        wait_for(lambda: self.ran("amixer"), what="a step with one level")
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 35])
+        self.kept(self.SHARED, 35)
+        self.assertEqual(self.persist().get("persist.thimsy.audio.volume.speaker"), "30")
+        # On, the speaker's own level still 30: 35 stays, and Volume Down gives 30, not 25.
+        self.set_persist(self.SWITCH, "true")
+        self.kept("persist.thimsy.audio.volume.speaker", 35)
+        self.keys("event1", "KEY_VOLUMEDOWN 1\nKEY_VOLUMEDOWN 0\n")
+        wait_for(lambda: len(self.ran("amixer")) == 2, what="a step on the speaker")
+        self.assertEqual(self.ran("amixer")[1], self.LEVEL % 30)
+        self.kept("persist.thimsy.audio.volume.speaker", 30)
+        # Off, headphones put in unseen, and on: the plug is read only now. Their older 90 stays away.
+        self.set_persist(self.SWITCH, "false")
+        self.kept(self.SHARED, 30)
+        self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT 1\n")
+        self.assertEqual(self.prop("sys.thimsy.audio.headphones"), "0")
+        self.set_persist(self.SWITCH, "true")
+        self.kept("persist.thimsy.audio.volume.headphones", 30)
+        self.assertEqual(self.prop("sys.thimsy.audio.headphones"), "1")
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+        wait_for(lambda: len(self.ran("amixer")) == 3, what="a step on the headphones")
+        self.assertEqual(self.ran("amixer")[2], self.LEVEL % 35)
+        self.kept("persist.thimsy.audio.volume.headphones", 35)
+        # Again and again, the plug moved unseen each time: the switch goes on just as the session is busy with
+        # its own write of the shared level, and it may see the switch before the Jack module has. The other
+        # keys are set louder with the switch, so a level of 35 in one is the session's own.
+        for n in range(8):
+            for plug, own in (("0", "speaker"), ("1", "headphones")):
+                self.r.persist_edit({self.SWITCH: "false", self.SHARED: "60"})
+                self.kept(self.SHARED, 35)
+                self.r.write("/dev/input/event6", "SW_HEADPHONE_INSERT %s\n" % plug)
+                self.r.persist_edit({self.SWITCH: "true", "persist.thimsy.audio.volume.headphones": "90",
+                                     "persist.thimsy.audio.volume.speaker": "90"})
+                self.kept("persist.thimsy.audio.volume." + own, 35)
+                self.assertEqual(self.prop("sys.thimsy.audio.headphones"), plug, "round %d" % n)
+        self.assertEqual(len(self.ran("amixer")), 3, "a level was set with no volume key")
+        self.assertIsNone(self.proc.poll())
+
+
+class MultiVolumeAtStart(PersistKeys, SessionCase):
+    """The device starts with Multi-Volume on, the speaker at 80 and the headphones at 20: D20sound leaves
+    the volume at its lowest and says so in sys.thimsy.audio.restore, and the session then sets the level
+    of the output that plays, whichever played at power-off."""
+
+    RESTORE = "sys.thimsy.audio.restore"
+    LEVEL = "amixer -q -c 1 -M sset Master playback %d%%"
+    SWITCH = "true"
+    JACK = 0
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/storage/.config/thimsy/persist.props",
+                "persist.gammaos.audio.multivolume=%s\npersist.thimsy.audio.volume=50\n"
+                "persist.thimsy.audio.volume.headphones=20\npersist.thimsy.audio.volume.speaker=80\n" % cls.SWITCH)
+        r.write("/sys/class/extcon/extcon0/state", "HEADPHONE=%d\nMICROPHONE=0\n" % cls.JACK)
+
+    def jack_read(self) -> None:
+        wait_for(lambda: self.prop("sys.thimsy.audio.headphones") == str(self.JACK), what="the jack at start")
+        self.sync()
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        self.assertEqual(self.prop(self.RESTORE), "own")
+        self.assertEqual(self.ran("amixer"), [])   # D20sound would undo it
+        self.set_prop(self.RESTORE, "lowest")
+        wait_for(lambda: self.ran("amixer"), what="the speaker's level")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 80])
+        self.assertEqual(self.prop(self.RESTORE), "")
+        self.keys("event1", "KEY_VOLUMEUP 1\nKEY_VOLUMEUP 0\n")
+        wait_for(lambda: len(self.ran("amixer")) == 2, what="a step on the speaker")
+        self.assertEqual(self.ran("amixer")[1], self.LEVEL % 85)
+
+
+class MultiVolumeStartWithHeadphones(MultiVolumeAtStart):
+    """The same with headphones put in while the device was off."""
+
+    JACK = 1
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        wait_for(lambda: self.ran("amixer"), what="the headphones' level as the jack is read")
+        self.set_prop(self.RESTORE, "lowest")
+        wait_for(lambda: len(self.ran("amixer")) == 2, what="the headphones' level after D20sound")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 20] * 2)   # never the speaker's
+        self.assertEqual(self.prop(self.RESTORE), "")
+
+
+class MultiVolumeStartD20SoundSilent(MultiVolumeAtStart):
+    """D20sound never says that it is done (it could not write the key): the level is set once rcD ends."""
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        self.set_prop("sys.thimsy.nano.first_frame", "1")
+        wait_for(lambda: self.ran("amixer"), what="the speaker's level at rcD's end")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 80])
+        self.assertEqual(self.prop(self.RESTORE), "")
+
+
+class MultiVolumeOffAtStart(MultiVolumeAtStart):
+    """Multi-Volume off: D20sound restores the level, and the session sets none."""
+
+    SWITCH = "false"
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        self.assertEqual(self.prop(self.RESTORE), "")
+        self.set_prop("sys.thimsy.nano.first_frame", "1")
+        wait_for(lambda: self.prop("sys.thimsy.boot.deferred_done") == "1", what="rcD's end")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [])
+
+
+class MultiVolumeRespawned(MultiVolumeAtStart):
+    """A session started again later in the boot does not touch the level that plays."""
+
+    LEFT = ""   # the key as the earlier session left it
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        super().prepare(r)
+        r.write("/run/thimsy/session/deferred-started", "1\n")
+        r.write("/run/thimsy/boot/deferred-start", "12.50\n")
+        r.write("/run/thimsy/boot/deferred-done", "19.75\n")
+        r.write("/run/thimsy/props/sys.thimsy.nano.first_frame", "1")
+        r.write("/run/thimsy/props/sys.thimsy.audio.headphones", "0")
+        r.write("/run/thimsy/props/" + cls.RESTORE, cls.LEFT)
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        self.assertEqual(self.ran("amixer"), [])
+        self.assertEqual(self.prop(self.RESTORE), "")
+
+
+class MultiVolumeRespawnedBeforeTheLevel(MultiVolumeRespawned):
+    """The earlier session ended before it had set the level D20sound asked for: this one does, once."""
+
+    LEFT = "lowest"
+
+    def test_the_speakers_own_level(self):
+        self.jack_read()
+        wait_for(lambda: self.ran("amixer"), what="the speaker's level")
+        self.sync()
+        self.assertEqual(self.ran("amixer"), [self.LEVEL % 80])
+        self.assertEqual(self.prop(self.RESTORE), "")
 
 
 class BluetoothAcrossASleep(SessionCase):
@@ -4141,7 +4331,7 @@ class WebdavWithoutTheClient(SessionCase):
 
 
 class SystemUpdate(SessionCase):
-    """The Update module (src/modules/Update.h, CU-UPDATER) with a fake thimsy-update: the update
+    """The Update module (src/modules/Update.h, CU-UPDATER, CU-ONE-COPY) with a fake thimsy-update: the update
     verb with Nano's package key, the tool run on the file under the root, its state as Nano reads
     it, a refused path, and Nano's first frame settling once (not a trial boot here)."""
 
@@ -4196,6 +4386,25 @@ class UpdateTrialSwitchOff(SessionCase):
         wait_for(lambda: self.ran("poweroff"), what="poweroff")
         order = [c.strip() for c in self.commands() if c.startswith(("thimsy-update", "poweroff"))]
         self.assertEqual(order, ["thimsy-update commit", "thimsy-update over", "poweroff"])
+
+
+class UpdateTrialMenuCrashes(SessionCase):
+    """CU-ONE-COPY-5: a new version on trial whose Nano dies of a fault: nothing is kept, and the third
+    crash restarts the device, which uses up one of the trial's starts."""
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.write("/proc/cmdline", "console=ttyS2 root=PARTUUID=abc thimsy.slot=next\n")
+        r.write("/run/thimsy/boot/deferred-done", "3.00\n")
+        r.tool("thimsy-update", TOOL)
+        r.tool("thimsy-nano", TOOL + 'printf 1 > "$THIMSY_ROOT/run/thimsy/props/sys.thimsy.nano.menu_shown"\n'
+               "sleep 1\nkill -SEGV $$\n")
+
+    def test_the_third_crash_restarts(self):
+        wait_for(lambda: self.ran("reboot"), what="reboot")
+        self.assertEqual(self.prop("sys.thimsy.nano.crashes"), "3")
+        self.logs("the menu has crashed 3 times: restarting")
+        self.assertEqual(self.ran("thimsy-update"), [])
 
 
 # CHARGE-SCREEN: a stand-in for thimsy-charge that logs its arguments and exits with the code a test

@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..a03004a403d 100644
+index 0f747c9a45c..b13e6e72875 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -21,7 +21,7 @@ index 0f747c9a45c..a03004a403d 100644
          "NanoMenuRgbFollow.cpp",
          "NanoMenuXmb.cpp",
          "NanoMenuShaders.cpp",
-@@ -69,23 +79,35 @@ cc_binary {
+@@ -69,23 +79,36 @@ cc_binary {
          "NanoMenuPS3EmuCatalog.cpp",
          "NanoMenuPS3Folder.cpp",
          "NanoMenuFileExplorer.cpp",
@@ -30,6 +30,7 @@ index 0f747c9a45c..a03004a403d 100644
 +        "NanoShareConfig.cpp",      // share storage, moved from share_config.cpp (SHARES)
          "NanoSyncthing.cpp",        // Syncthing REST client + model
          "NanoMenuSyncthing.cpp",    // Syncthing screens (Settings > Syncthing)
++        "NanoMenuPrograms.cpp",     // Settings > Programs (Linux only)
          "NanoMenuPS3Menu.cpp",
 +        "NanoShadeCompile.cpp",     // custom global shaders' compile driver (does nothing on Android; W40-D6c)
          "NanoMenuMinima.cpp",
@@ -59,7 +60,7 @@ index 0f747c9a45c..a03004a403d 100644
          "NanoMenuSetupWizard.cpp",
          "NanoMenuStrings.cpp",
          "NanoBtStable.cpp",
-@@ -101,6 +123,7 @@ cc_binary {
+@@ -101,6 +124,7 @@ cc_binary {
          "NanoTsDescramble.cpp",
          "NanoTsDemux.cpp",
          "NanoAviDemux.cpp",
@@ -67,7 +68,7 @@ index 0f747c9a45c..a03004a403d 100644
          "NanoMenuVideo.cpp",
          "NanoMenuIptv.cpp",
          "NanoMenuRadio.cpp",
-@@ -111,18 +134,73 @@ cc_binary {
+@@ -111,18 +135,73 @@ cc_binary {
          "NanoAacDec.cpp",
          "NanoCea608.cpp",
          "NanoScraper.cpp",
@@ -145,7 +146,7 @@ index 0f747c9a45c..a03004a403d 100644
      ],
  
      // Vendored liba52 public header (a52.h) for NanoAc3.cpp; nanosvg headers for the
-@@ -133,8 +211,10 @@ cc_binary {
+@@ -133,8 +212,10 @@ cc_binary {
          "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
          "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
          "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
@@ -158,7 +159,7 @@ index 0f747c9a45c..a03004a403d 100644
          "libgammaos_sharecfg",
      ],
  
-@@ -143,14 +223,13 @@ cc_binary {
+@@ -143,14 +224,13 @@ cc_binary {
          "jni_headers",
          "native_headers",   // <android/imagedecoder.h> + <android/bitmap.h> (photo viewer decode)
          "libgammargb_process_headers",   // shared GammaRGB colour pipeline (parity with SF sampler)
@@ -175,7 +176,7 @@ index 0f747c9a45c..a03004a403d 100644
          "libbinder_ndk",
          "libcutils",
          "liblog",
-@@ -172,25 +251,34 @@ cc_binary {
+@@ -172,25 +252,34 @@ cc_binary {
          "libandroid",   // APerformanceHint (ADPF render-thread hint session)
          "libaaudio",    // GammaEQ audio preview + music player output (AAudio)
          "libmediandk",  // music player decode: AMediaExtractor + AMediaCodec -> PCM
@@ -216,7 +217,7 @@ index 0f747c9a45c..a03004a403d 100644
          "nano_xmb_globe",
          "nano_xmb_icons_retroarch",
          "nano_xmb_icons_ui",
-@@ -204,17 +292,81 @@ cc_binary {
+@@ -204,17 +293,81 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -301,7 +302,7 @@ index 0f747c9a45c..a03004a403d 100644
  cc_library_static {
      name: "liba52_nano",
      srcs: [
-@@ -245,10 +397,11 @@ cc_library_static {
+@@ -245,10 +398,11 @@ cc_library_static {
  
  // Vendored nanosvg (github.com/memononen/nanosvg, zlib license) - header-only SVG
  // parser + rasterizer. The ES-DE theme engine rasterizes theme logo/console SVGs to
@@ -314,7 +315,7 @@ index 0f747c9a45c..a03004a403d 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -266,53 +419,6 @@ cc_library_static {
+@@ -266,53 +420,6 @@ cc_library_static {
      ],
  }
  
@@ -368,7 +369,7 @@ index 0f747c9a45c..a03004a403d 100644
  sh_binary {
      name: "nano-ce-unlock.sh",
      src: "nano-ce-unlock.sh",
-@@ -323,35 +429,94 @@ sh_binary {
+@@ -323,35 +430,94 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -478,7 +479,7 @@ index 0f747c9a45c..a03004a403d 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -376,27 +541,19 @@ prebuilt_etc {
+@@ -376,27 +542,19 @@ prebuilt_etc {
      sub_dir: "nano_esde_assets/badges",
  }
  
@@ -512,7 +513,7 @@ index 0f747c9a45c..a03004a403d 100644
      sub_dir: "nano_xmb/icons",
  }
  
-@@ -408,22 +565,41 @@ prebuilt_etc {
+@@ -408,22 +566,41 @@ prebuilt_etc {
  
  prebuilt_etc {
      name: "nano_xmb_glass",
@@ -562,7 +563,7 @@ index 0f747c9a45c..a03004a403d 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +686,13 @@ prebuilt_etc {
+@@ -510,6 +687,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -576,7 +577,7 @@ index 0f747c9a45c..a03004a403d 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +726,12 @@ prebuilt_etc {
+@@ -543,7 +727,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -590,7 +591,7 @@ index 0f747c9a45c..a03004a403d 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +746,456 @@ prebuilt_etc {
+@@ -558,20 +747,456 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -31018,6 +31019,81 @@ index 00000000000..bc01d160e9d
 +
 +}  // namespace backhold
 +}  // namespace android
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoBackToGames.h b/frameworks/base/cmds/gammaos-nano/NanoBackToGames.h
+new file mode 100644
+index 00000000000..03a170ff338
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoBackToGames.h
+@@ -0,0 +1,69 @@
++/*
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++// CU-BACK-GAMES (owner, 2026-12-29): Back at the top level of a home theme opens that theme's games. One rule for
++// every theme. No Android calls: host-tested (test/unit/NanoBackToGames_test.cpp).
++#pragma once
++
++#include <cstddef>
++
++namespace nanobackgames {
++
++// What stands at the top level.
++enum class Top {
++    None,             // a level, a category that was entered, or ES-DE's own views: Back walks up as ever
++    Bar,              // the XMB's category bar, a category's items under it
++    Categories,       // DSi's and Minima's list of categories
++    EsdeCategories,   // the same list as the ES-DE home's root menu (CU-ESDE-ROOT)
++};
++
++enum class Act {
++    AsBefore,   // not this rule's: over an app Back returns to it, and without Game nothing happens
++    ShowGame,   // the bar moves to Game, on the row it was left on
++    OpenGame,   // Game is entered, as choosing it does
++    Platforms,  // the root menu closes: ES-DE's platforms list
++    Stay,       // Back held as long as the way home takes: the home is on the screen already
++};
++
++struct State {
++    Top top = Top::None;
++    bool home = false;           // Nano is the home, not a menu over an app
++    int game = -1;               // Game's place among the categories; -1: hidden in Home Categories, or none yet
++    int category = 0;            // the category the cursor is on
++    bool quickSummoned = false;  // the XMB's Quick Menu, opened by the function button or a power hold
++    bool held = false;           // the Back key was held as long as the way home takes (NanoBackHold.h)
++};
++
++inline Act atTop(const State& s) {
++    if (s.top == Top::None || !s.home || s.quickSummoned) return Act::AsBefore;
++    if (s.held) return Act::Stay;
++    if (s.top == Top::EsdeCategories) return Act::Platforms;
++    if (s.game < 0) return Act::AsBefore;
++    if (s.top == Top::Categories) return Act::OpenGame;
++    return s.category == s.game ? Act::AsBefore : Act::ShowGame;
++}
++
++// The Back prompt of a list of categories names where it leads. Both words are in every language file.
++inline const char* prompt(Act act) { return act == Act::AsBefore ? "Back" : "Game"; }
++
++template <typename Categories>
++int gameCategory(const Categories& cats) {
++    for (std::size_t i = 0; i < cats.size(); i++)
++        if (cats[i].name == "Game") return (int)i;
++    return -1;
++}
++
++}  // namespace nanobackgames
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBacklight.h b/frameworks/base/cmds/gammaos-nano/NanoBacklight.h
 index cbb4788ced4..01c6fcc5b97 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoBacklight.h
@@ -31820,10 +31896,10 @@ index 00000000000..f5d6805b892
 +#endif // GAMMAOS_NANO_BIDI_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
 new file mode 100644
-index 00000000000..44ecb36a034
+index 00000000000..b9d026679f6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.cpp
-@@ -0,0 +1,1329 @@
+@@ -0,0 +1,1331 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -32786,6 +32862,8 @@ index 00000000000..44ecb36a034
 +        case SLOT_SCUMMVM: return "scummvm";
 +        case SLOT_FLYCAST: return "flycast";
 +        case SLOT_JOEY64: return "joey64";
++        case SLOT_HAKUX: return "hakux";
++        case SLOT_HAKUX_C: return "hakux_c";
 +        case SLOT_SEEDLESSDS: return "seedlessds";
 +        case SLOT_YABA2: return "yabasanshiro2";
 +        default: return "";
@@ -33155,7 +33233,7 @@ index 00000000000..44ecb36a034
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 new file mode 100644
-index 00000000000..843e23f649b
+index 00000000000..828ecd514c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosCatalog.h
 @@ -0,0 +1,225 @@
@@ -33313,7 +33391,7 @@ index 00000000000..843e23f649b
 +const char* slotWhereMoved(int kind);
 +// The name a platform layout gives the slot's folder (Layout::slotDirs; an emulator definition's bios
 +// "slot", linux/schema/emulator-def.schema.json): "retroarch", "ppsspp_font", "scummvm",
-+// "flycast", "joey64", "seedlessds", "yabasanshiro2"; "" for a slot no layout fixes.
++// "flycast", "joey64", "seedlessds", "yabasanshiro2", "hakux" (its console files), "hakux_c" (its C: drive); "" for a slot no layout fixes.
 +const char* slotLayoutName(int kind);
 +
 +// ---- matchers ----
@@ -35833,10 +35911,10 @@ index 00000000000..b8c271e0088
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
 new file mode 100644
-index 00000000000..b5375b6a538
+index 00000000000..3f807d7bfd8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBiosWorker.cpp
-@@ -0,0 +1,1610 @@
+@@ -0,0 +1,1614 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36666,8 +36744,12 @@ index 00000000000..b5375b6a538
 +                break;
 +            }
 +            case SLOT_AZAHAR: { std::string prefs, uri; appPrefsRead(P(appdef::kAzaharPrefs), &prefs, R); const std::string a = azaharDir(prefs, &uri); if (!a.empty()) b = at(a); break; }
-+            case SLOT_HAKUX: b = P(kHakuxConsole); break;
-+            case SLOT_HAKUX_C: b = P(kHakuxC); break;
++            case SLOT_HAKUX:
++            case SLOT_HAKUX_C:
++                // Linux: its definition's folders (CU-HAKUX-LINUX-4); Android: the app's own.
++                if (!(b = fixedDir(slotLayoutName(kind))).empty()) break;
++                b = P(kind == SLOT_HAKUX ? kHakuxConsole : kHakuxC);
++                break;
 +            case SLOT_SEEDLESSDS: {
 +                // Linux: its definition's system folder (parity-17); Android: the app's own.
 +                if (!(b = fixedDir("seedlessds")).empty()) break;
@@ -45428,10 +45510,10 @@ index 00000000000..c08ba85b1db
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..a49d4100b01
+index 00000000000..8be41903954
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,760 @@
+@@ -0,0 +1,766 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45941,6 +46023,9 @@ index 00000000000..a49d4100b01
 +    std::string raJoypadDriver;
 +    std::string raCoreDir;        // the cores the launches load ("": Android's app folder)
 +    std::string raCoreSuffix;     // a core's file name after its name ("": "_libretro_android.so")
++    // Whether that core file is installed, where the file system alone cannot say (Linux: a core on the games
++    // drive is mounted for a launch only); unset: the file is looked for.
++    std::function<bool(const std::string&)> raCoreThere;
 +    std::string raSavesDir;       // savefile_directory "default" ("": Android's RetroArch/saves)
 +    std::string raHistory;        // content_history.lpl when playlist_directory is "default"
 +    // A folder with one file per core, named as the core, whose first word is the upstream commit the
@@ -45983,6 +46068,9 @@ index 00000000000..a49d4100b01
 +    // app's /data/data/com.joeysretro.joey64/files. Its files carry Android key codes on both builds
 +    // (the fork's shared core), so readJoey64 is one reader that ignores sdlPads (CU-JOEY64-LINUX-3).
 +    std::string joey64Files;
++    // hakuX's files folder, which holds controllers.json; "": the Android app's. Its Linux build names
++    // SDL's buttons and axes there, where Android's names key codes (CU-HAKUX-LINUX-3).
++    std::string hakuxFiles;
 +    // ---- the browser ----
 +    // Browser Mode is thimsy-padd's: it runs whenever Controller Bindings is on (there is no Controller
 +    // Enable), and it reads the buttons by position after ABXY Swap. false: gammapad's.
@@ -49866,10 +49954,10 @@ index 00000000000..1078e5de363
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
 new file mode 100644
-index 00000000000..e5717cf7c78
+index 00000000000..36d017dd2a2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMapReaders.cpp
-@@ -0,0 +1,4594 @@
+@@ -0,0 +1,4631 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -50666,8 +50754,13 @@ index 00000000000..e5717cf7c78
 +    const ReaderPaths& p = env.paths;
 +    if (p.raCoreDir.empty() || p.raCoreCommitDir.empty()) return false;
 +    struct stat st;
-+    const std::string so = fullPath(env, p.raCoreDir + "/" + core + p.raCoreSuffix);
-+    if (so.empty() || lstat(so.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
++    const std::string so = p.raCoreDir + "/" + core + p.raCoreSuffix;
++    if (p.raCoreThere) {
++        if (!p.raCoreThere(so)) return false;
++    } else {
++        const std::string file = fullPath(env, so);
++        if (file.empty() || lstat(file.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
++    }
 +    const size_t sp = upstream.find(' ');
 +    const std::string want = sp == std::string::npos ? std::string() : trim(upstream.substr(sp + 1));
 +    std::string text;
@@ -53859,6 +53952,8 @@ index 00000000000..e5717cf7c78
 +
 +ReadResult readHakuX(const ReaderEnv& env, const Context&) {
 +    ReadResult res;
++    // Linux's build: the same file under HAKUX_HOME, with SDL's button and axis numbers (CU-HAKUX-LINUX-3).
++    const bool sdl = !env.paths.hakuxFiles.empty();
 +    res.emulatorName = "hakuX";
 +    res.console = "xbox";
 +    static const std::pair<const char*, const char*> kXbox[] = {
@@ -53870,22 +53965,36 @@ index 00000000000..e5717cf7c78
 +    njson::Value v;
 +    const njson::Value* bind = nullptr;
 +    std::string used;
-+    static const char* const kHakuxControls = "/data/data/com.rfandango.haku_x/files/controllers.json";
++    const std::string kHakuxControls =
++        (sdl ? env.paths.hakuxFiles : std::string("/data/data/com.rfandango.haku_x/files")) + "/controllers.json";
 +    const bool gotFile = readAppFile(env, kHakuxControls, &text, appdef::kMaxSettingsFile);
 +    if (!gotFile && settingsUnread(env, kHakuxControls)) return settingsUnreadResult(res, "hakuX");
 +    if (gotFile && njson::parse(text, &v, kMaxJsonValues) && v.isObject()) {
 +        const njson::Value* profiles = v.find("profiles");
 +        char model[320];
 +        snprintf(model, sizeof(model), "m:%04x:%04x:%s", env.dev.vendor, env.dev.product, env.dev.name.c_str());
-+        for (const std::string& key : {"u:" + env.dev.descriptor, std::string(model)}) {
++        // Linux's unit key ends in the pad's own id, or its name when it has none, as Thimsy Gamepad: the pad in
++        // hand's id is not known here, so a profile of a unit with one shows only through its model's.
++        const std::string unit = sdl ? "u" + std::string(model).substr(1) : "u:" + env.dev.descriptor;
++        for (const std::string& key : {unit, std::string(model)}) {
 +            if (!profiles || key == "u:") continue;
 +            const njson::Value* pr = profiles->find(key);
 +            if (pr && pr->find("bind") && pr->find("bind")->isObject()) { bind = pr->find("bind"); used = key; break; }
 +        }
 +    }
-+    auto parse = [](const std::string& s, std::vector<Input>* out, bool stickX, bool stickY, bool neg) {
++    auto parse = [sdl](const std::string& s, std::vector<Input>* out, bool stickX, bool stickY, bool neg) {
 +        if (s.size() < 2) return;
 +        int n;
++        if (sdl) {   // SDL_GamepadButton 0-14 (Sdl's order) and SDL_GamepadAxis: the sticks, then the triggers
++            const int dir = s.back() == '-' ? -1 : 1;
++            if (s[0] == 'k' && parseInt(s.substr(1), &n) && n >= 0 && n <= static_cast<int>(Sdl::DRight))
++                for (const Input& in : sdlInputs(static_cast<Sdl>(n))) addIn(out, in);
++            else if (s[0] == 'a' && s.size() == 3 && s[1] >= '0' && s[1] <= '3' && (s[2] == '+' || s[2] == '-'))
++                addIn(out, sdlStick(s[1] >= '2', (s[1] - '0') % 2 == 1, dir));
++            else if (s == "a4+" || s == "a5+")
++                for (const Input& in : sdlInputs(s[1] == '4' ? Sdl::LTrigger : Sdl::RTrigger)) addIn(out, in);
++            return;
++        }
 +        if (s[0] == 'k' && parseInt(s.substr(1), &n)) { addIn(out, Input::key(n)); return; }
 +        if (s[0] != 'a') return;
 +        const char last = s.back();
@@ -53901,6 +54010,22 @@ index 00000000000..e5717cf7c78
 +    if (!bind) {
 +        res.source = Source::kDefaults;
 +        auto k = [&](const char* id, std::vector<Input> in) { bindFor(&res.binds, id)->in = std::move(in); };
++        if (sdl) {   // the same positions (nc_pad_read_sdl)
++            static const std::pair<const char*, Sdl> kDefault[] = {
++                {"btn-a", Sdl::A}, {"btn-b", Sdl::B}, {"btn-x", Sdl::X}, {"btn-y", Sdl::Y},
++                {"btn-black", Sdl::RShoulder}, {"btn-white", Sdl::LShoulder}, {"btn-start", Sdl::Start},
++                {"btn-back", Sdl::Back}, {"btn-l3", Sdl::LStick}, {"btn-r3", Sdl::RStick},
++                {"btn-lt", Sdl::LTrigger}, {"btn-rt", Sdl::RTrigger}, {"dpad-up", Sdl::DUp},
++                {"dpad-down", Sdl::DDown}, {"dpad-left", Sdl::DLeft}, {"dpad-right", Sdl::DRight}};
++            for (const auto& d : kDefault) k(d.first, sdlInputs(d.second));
++            for (const bool right : {false, true}) {
++                const std::string s = right ? "stick-r:" : "stick-l:";
++                k((s + "up").c_str(), {sdlStick(right, true, -1)}); k((s + "down").c_str(), {sdlStick(right, true, 1)});
++                k((s + "left").c_str(), {sdlStick(right, false, -1)}); k((s + "right").c_str(), {sdlStick(right, false, 1)});
++            }
++            res.hotkeys.push_back({"hakuX menu", sdlInputs(Sdl::Guide)});
++            return res;
++        }
 +        k("btn-a", {Input::key(96)}); k("btn-b", {Input::key(97)}); k("btn-x", {Input::key(99)}); k("btn-y", {Input::key(100)});
 +        k("btn-black", {Input::key(103)}); k("btn-white", {Input::key(102)}); k("btn-start", {Input::key(108)});
 +        k("btn-back", {Input::key(109)}); k("btn-l3", {Input::key(106)}); k("btn-r3", {Input::key(107)});
@@ -57432,10 +57557,10 @@ index 00000000000..1961d71f0f0
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDebugGate.h b/frameworks/base/cmds/gammaos-nano/NanoDebugGate.h
 new file mode 100644
-index 00000000000..92f81836f5b
+index 00000000000..dd90d3f4640
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDebugGate.h
-@@ -0,0 +1,121 @@
+@@ -0,0 +1,192 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -57461,6 +57586,10 @@ index 00000000000..92f81836f5b
 +//   a worker thread (nanoseam::debug::setPassword blocks: Linux's session runs thimsy-ssh-passwd),
 +//   and the menu thread's tick then runs the held write, or says the password was not set. No
 +//   confirm otherwise: Android's Nano asks none either.
++// - The Debugging Password row (Linux; CU-DEBUG-PASSWORD): the same keyboard and worker set another
++//   password with no write held. Whoever holds the device may: the old one is not asked for.
++// - A refusal says why (nanoseam::debug::SetResult): the published default password, one too
++//   long for SSH, or a failure (noticeFor).
 +// - A copy over MTP stops when USB Debugging changes: the port's functions change (adb beside MTP
 +//   on Android, NCM beside MTP on Linux), so the computer sees the device leave and come back.
 +//   Nano says so first when files are moving (nanoplat::Power::fileTransferActive).
@@ -57473,11 +57602,16 @@ index 00000000000..92f81836f5b
 +#include <string>
 +#include <utility>
 +
++#include "platform/seams/Debug.h"   // SetResult
++
 +namespace android {
 +namespace nanodebug {
 +
 +constexpr const char* kUsbKey = "adb_enabled";
 +constexpr const char* kWifiKey = "adb_wifi_enabled";
++// "1" while root has an SSH password of the user's own: the Debugging Password row's value, "Set" or
++// "Not Set". Linux's session writes it; Nano only reads it.
++constexpr const char* kPasswordKey = "sys.thimsy.ssh.password";
 +
 +inline bool isDebugKey(const std::string& key) { return key == kUsbKey || key == kWifiKey; }
 +inline bool isOn(const std::string& value) { return value == "1"; }
@@ -57498,9 +57632,19 @@ index 00000000000..92f81836f5b
 +        AskPassword,  // the write is held: ask for a password and pass it to submit()
 +        Busy,         // a password is being set now: nothing is written, nothing asked
 +    };
-+    enum class Tick { Idle, Running, Applied, Failed };
++    enum class Tick {
++        Idle,
++        Running,
++        Applied,        // the password is set and the held write ran
++        Changed,        // the password asked for with ask() is set
++        Public,         // refused, whichever asked: the published default password; nothing written
++        TooLong,        // refused, whichever asked: longer than SSH takes; nothing written
++        Failed,         // not set: the held write is dropped, the switch stays off
++        ChangeFailed,   // not set, asked for with ask()
++    };
 +    using Spawn = std::function<void(std::function<void()> job)>;
-+    using SetPassword = std::function<bool(const std::string& password)>;
++    using SetResult = nanoseam::debug::SetResult;
++    using SetPassword = std::function<SetResult(const std::string& password)>;
 +
 +    // KEY's value VAL is about to be written; APPLY writes it.
 +    Commit commit(const std::string& key, const std::string& val, bool passwordSet, std::function<void()> apply) {
@@ -57508,29 +57652,42 @@ index 00000000000..92f81836f5b
 +        if (state_.load() != kIdle) return Commit::Busy;
 +        if (passwordSet) return Commit::Write;
 +        held_ = std::move(apply);
++        changing_ = false;
 +        return Commit::AskPassword;
 +    }
 +
++    // The Debugging Password row: the next submit() sets a password and no write is held. Drops a
++    // write still held from a keyboard that was cancelled. False while a password is being set.
++    bool ask() {
++        if (state_.load() != kIdle) return false;
++        held_ = nullptr;
++        changing_ = true;
++        return true;
++    }
++
 +    // The keyboard's text: SPAWN runs a job that sets it with SET (on a thread of its own in Nano),
-+    // then calls DONE (Nano: a frame is due, so tick() runs). False when no write is held, a
++    // then calls DONE (Nano: a frame is due, so tick() runs). False when nobody asked for one, a
 +    // password is being set already, or the text is empty.
 +    bool submit(const std::string& password, const Spawn& spawn, SetPassword set,
 +                std::function<void()> done = nullptr) {
-+        if (!held_ || password.empty()) return false;
++        if ((!held_ && !changing_) || password.empty()) return false;
 +        int idle = kIdle;
 +        if (!state_.compare_exchange_strong(idle, kRunning)) return false;
 +        // password's own copy, not const (a plain capture of the const reference would be): wiped below.
 +        spawn([this, password = std::string(password), set = std::move(set), done = std::move(done)]() mutable {
-+            const bool ok = set && set(password);
++            const SetResult r = set ? set(password) : SetResult::Failed;
 +            for (char& c : password) c = '\0';
-+            state_.store(ok ? kOk : kFailed);
++            state_.store(r == SetResult::Ok        ? kOk
++                         : r == SetResult::Public  ? kPublic
++                         : r == SetResult::TooLong ? kTooLong
++                                                   : kFailed);
 +            if (done) done();
 +        });
 +        return true;
 +    }
 +
 +    // Each frame: one atomic load while nothing runs. Applied: the held write ran (the gate lets
-+    // it through, as a replay). Failed: the password was not set, and the write is dropped.
++    // it through, as a replay). Public, TooLong, Failed: the password was not set, and the write is dropped.
 +    Tick tick() {
 +        const int s = state_.load();
 +        if (s == kIdle) return Tick::Idle;
@@ -57538,7 +57695,12 @@ index 00000000000..92f81836f5b
 +        state_.store(kIdle);
 +        std::function<void()> held = std::move(held_);
 +        held_ = nullptr;
-+        if (s == kFailed) return Tick::Failed;
++        const bool change = changing_;
++        changing_ = false;
++        if (s == kPublic) return Tick::Public;
++        if (s == kTooLong) return Tick::TooLong;
++        if (s == kFailed) return change ? Tick::ChangeFailed : Tick::Failed;
++        if (change) return Tick::Changed;
 +        replaying_ = true;
 +        if (held) held();
 +        replaying_ = false;
@@ -57549,11 +57711,45 @@ index 00000000000..92f81836f5b
 +    bool running() const { return state_.load() == kRunning; }
 +
 + private:
-+    static constexpr int kIdle = 0, kRunning = 1, kOk = 2, kFailed = 3;
++    static constexpr int kIdle = 0, kRunning = 1, kOk = 2, kFailed = 3, kPublic = 4, kTooLong = 5;
 +    std::atomic<int> state_{kIdle};   // written by the worker once, read by the menu thread
-+    std::function<void()> held_;      // the menu thread's only
++    std::function<void()> held_;      // the menu thread's only, as the two below
++    bool changing_ = false;           // ask()'s password, with no write held
 +    bool replaying_ = false;
 +};
++
++// What the menu says and does for a tick (NanoMenu::debugGateTick). The texts are ps3xmb/i18n keys.
++struct Notice {
++    const char* title = "";   // empty: nothing to say
++    const char* text = "";
++    int frames = 0;
++    // Debugging Password's value is read again. After a failure too: the password may be stored although
++    // SSH did not take it (thimsy-ssh-passwd's apply).
++    bool refresh = false;
++};
++// PASSWORDOWN: kPasswordKey now. A dev image takes its published default by dropping the user's own
++// password, so a password that was "set" can leave none: the notice then says what the row does.
++inline Notice noticeFor(Gate::Tick t, bool passwordOwn) {
++    switch (t) {
++        case Gate::Tick::Idle:
++        case Gate::Tick::Running:
++            break;
++        case Gate::Tick::Applied:
++            return {"", "", 0, true};
++        case Gate::Tick::Changed:
++            if (!passwordOwn) return {"Debugging Password", "Not Set", 240, true};
++            return {"The password was set", "", 240, true};
++        case Gate::Tick::Public:
++            return {"Choose another password", "Everybody knows this one: it is the public default.", 360, true};
++        case Gate::Tick::TooLong:
++            return {"Choose another password", "The password is too long.", 360, true};
++        case Gate::Tick::Failed:
++            return {"The password was not set; debugging stays off", "", 240, true};
++        case Gate::Tick::ChangeFailed:
++            return {"The password was not set", "", 240, true};
++    }
++    return {};
++}
 +
 +}  // namespace nanodebug
 +}  // namespace android

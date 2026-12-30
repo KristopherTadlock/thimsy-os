@@ -105,7 +105,7 @@ colorful_theme_build() {
   rm -f "$src/.gitignore"
 
   fonts="$src/_inc/fonts"
-  rm "$fonts"/Gilroy-{Light,Regular,SemiBold,Bold}.ttf "$fonts/Akrobat-Bold.ttf" "$src/_inc/systems/images"/{quake,ports,androidapps}.webp
+  rm "$fonts"/Gilroy-{Light,Regular,SemiBold,Bold}.ttf "$fonts/Akrobat-Bold.ttf" "$src/_inc/systems/images"/{quake,ports,androidapps,auto-lastplayed}.webp
   rm "$src/_inc/systems/metadata-global/androidapps.xml"
   for weight in Light Regular SemiBold Bold; do
     unzip -q -j "$cache/fonts/Urbanist-fonts-1.330.zip" "Urbanist-fonts/fonts/ttf/Urbanist-$weight.ttf" -d "$fonts"
@@ -197,6 +197,8 @@ with these changes, under the same CC BY-NC-SA 2.0 license:
   a drawing by the Thimsy OS project, and `_inc/systems/metadata-global/androidapps.xml`,
   a text about Google Android, by one about the apps on the device (both CC
   BY-NC 4.0): it is the platforms list's Applications entry.
+- `_inc/systems/images/auto-lastplayed.webp` is replaced by a drawing by the
+  Thimsy OS project (CC BY-NC 4.0).
 - `_inc/systems/metadata-global/auto-lastplayed.xml` takes its title from the
   system, Recently Played in the interface's language, instead of Last Played.
 - Pictures, with their `metadata-global` and `metadata-custom` entries, are

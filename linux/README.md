@@ -141,7 +141,8 @@ for its first download (`# sha256  <hash>  <file>`, `lint_packages.py` lists the
 as pending) is filled by `--fetch`: `make source`, and the extract step of each
 package with a licence file waiting, in its own output tree
 `output-<target>-fetch` with the forced check off for that tree only, then
-`tools/pin_hashes.py --check`; commit the hash files it filled (BUILD-4). Run it
+`tools/pin_hashes.py --check`, which names the files that still wait; commit the
+hash files it filled (BUILD-4). Run it
 per tier, `thimsy_v8_0` first, and again after a new package arrives.
 
 A custom kernel or U-Boot version needs its own hash file,

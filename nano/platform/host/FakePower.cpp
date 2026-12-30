@@ -40,6 +40,7 @@ bool gAcOnline = false;
 bool gFileTransfer = false;   // guarded by gMu
 const char kPowerLongKey[] = "sys.thimsy.key.power_long";
 const char kShutdownStartedKey[] = "sys.thimsy.shutdown_started";
+const char kShutdownRestartKey[] = "sys.thimsy.shutdown_restart";
 
 class FakePower : public nanoplat::Power {
  public:
@@ -143,10 +144,12 @@ class FakePower : public nanoplat::Power {
     }
 
     bool shutdownStarted() override { return shutdownStarted_.on(); }
+    bool shutdownRestarts() override { return shutdownRestart_.on(); }
 
  private:
     nanolinux::sessionkeys::CountWatch powerHold_{kPowerLongKey};
     nanolinux::sessionkeys::FlagWatch shutdownStarted_{kShutdownStartedKey};
+    nanolinux::sessionkeys::FlagWatch shutdownRestart_{kShutdownRestartKey};
 };
 
 }  // namespace

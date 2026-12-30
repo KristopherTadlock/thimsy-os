@@ -1,0 +1,8 @@
+# CU-PACKINS-KEPT and CU-SCUMMVM-SKY: the PackIns seam's Linux implementation (the pack-in games a kept
+# library lacks, Beneath a Steel Sky in ScummVM's list) and the host's fake. Its firmware file is Android.bp's
+# platform/firmware/*.cpp glob; the header is nano/platform/seams/.
+[linux]
+platform/linux/PackIns.cpp
+platform/linux/PackInsFiles.cpp
+[host]
+platform/host/PackIns.cpp

@@ -79,6 +79,7 @@
 #include "NanoNdsBanner.h"   // DS ROM banner icon + title (DSi theme)   // ES-DE theme engine model (fourth home theme)
 #include "NanoArchive.h"     // File Explorer archive browse / extract / compress
 #include "NanoManual.h"      // a game's manual: what its viewer keeps of the pages
+#include "NanoBackToGames.h"  // Back at a home theme's top level (CU-BACK-GAMES)
 #include "NanoBiosWorker.h"  // BIOS installer worker state
 #include "NanoFileJob.h"     // copy engine (folder copies, microSD moves)
 #include "NanoMoveGate.h"    // what waits while emulator files move
@@ -108,6 +109,7 @@
 #include "NanoDiscs.h"       // multi-disc games: an .m3u's discs and the disc a launch starts on
 #include "NanoLaunchGuard.h" // what a launch does about the app that runs, and a launch that never drew
 #include "NanoReturnPlace.h" // find a launched ROM again in the lists, so the menu returns to its game
+#include "NanoEsdePage.h"      // a page of a game list of the ES-DE home
 #include "NanoEsdePlatforms.h" // Applications and Recently Played in the ES-DE platforms list
 #include "NanoFirstPad.h"   // whose hotkeys Nano takes with Controller Enable off
 #include "NanoExtPads.h"  // External Controllers: the rows, the picker, the lights (player_slots_plan.md 10)
@@ -719,6 +721,9 @@ private:
     bool coreSoExists(const std::string& coreSo);
     bool packageInstalled(const std::string& pkg);
     void showEmuMissingMsg(const std::string& displayName, bool standalone);
+    // The program is on the games drive and cannot start from it now (Linux; platform/seams/Programs.h): says
+    // why, and true. Asked before the two above; coreSo "" for an app and for a standalone emulator.
+    bool programRefused(const std::string& coreSo, const std::string& pkg, bool game);
     void pruneStaleRecentEntries();   // drop Recently Played rows whose ROM is gone
     void gamesRefresh();              // Settings > Game Settings > Rescan Games
     // Centred message on the home menu, reusing the launch toast's panel (which the main render
@@ -879,8 +884,13 @@ private:
     // says that a copy in progress stops if USB Debugging changes during one (OLDVAL to VAL).
     bool debugCredentialGate(const char* key, const std::string& oldVal, const std::string& val,
                              std::function<void()> apply);
+    // Developer Options > Debugging Password (Linux, CU-DEBUG-PASSWORD-1), from either settings menu:
+    // the keyboard for a new root SSH password. Cancelled or empty, nothing changes.
+    void debugPasswordAsk();
+    // The keyboard's text to a worker that sets it (mDebugGate.submit). False: nothing was started.
+    bool debugPasswordSubmit(const std::string& password);
     // Each frame (one atomic load while no password is being set): the held write, or the notice
-    // that the password was not set.
+    // that the password was set, or why it was not.
     void debugGateTick();
     // The notice that USB Debugging's change stops a copy in progress (nanodebug::stopsTransfer).
     void debugTransferNotice(const std::string& key, const std::string& oldVal, const std::string& newVal);
@@ -1035,6 +1045,8 @@ private:
 
     // Quick Resume
     void prepareShutdown(const char* action);
+    void sayPowerGoes(bool restart);         // "Shutting down...", once, on the home or over the game
+    bool mPowerGoesSaid = false;
     bool isRetroArchRunning();
 
     // Brightness control
@@ -1751,7 +1763,7 @@ private:
     // no `close keep`). The worker posts it; overlayPoll says so, makes `old` the app under the overlay
     // again (Close Game's and the pause's target) and takes the menu's hold again when the launch had
     // let it go (held), so the menu's close resumes the game still under it.
-    void overlaySwitchRefused(bool game, bool held, const std::string& old);
+    void overlaySwitchRefused(bool game, bool held, const std::string& old, const std::string& why = std::string());
     // Launch the currently selected XMB game/ROM from the overlay (resolves the
     // emulator package for the selected system/recent entry, then reuses
     // overlayLaunchPackage). Routed from ps3XmbSelect's PS3_ROM/PS3_RECENT cases
@@ -1786,6 +1798,7 @@ private:
     std::atomic<bool> mSwitchRefusedGame{false};
     std::atomic<bool> mSwitchRefusedHeld{false};   // the launch had let go of the menu's hold
     std::string mSwitchRefusedOld;   // the app under the overlay; written before mSwitchRefused, read after
+    std::string mSwitchRefusedWhy;   // the same: a sentence of its own, else ""
     bool mOverlayCloseKilling = false;   // Close set sys.gammaos.nano.killing (overlayCloseFocusedApp)
     bool mGoHomePending = false;         // a go_home request is not answered yet
     bool mGoHomeAckDue = false;          // done, and answered at the next poll (overlayGoHomeStep)
@@ -2218,6 +2231,7 @@ private:
     // Multi-disc games (NanoDiscs.h): launching an .m3u of two or more discs asks which disc to start
     // (theme key kDlgDiscChoice), the last one played chosen first; the answer runs the launch again.
     static constexpr int kDlgDiscChoice = 80;
+    static constexpr int kDlgProgram = 82, kDlgProgramRemove = 83;   // Settings > Programs: a row's, and Remove
     // The disc chooser is up (or closing): the one generic dialog every theme draws as a touch list
     // (rows a fingertip tall, nanodiscs::pickerRowPitch; a drag scrolls, a tap picks).
     bool dlgIsDiscList() const { return (mPs3DlgActive || mPs3DlgClosing) && mPs3DlgKind == 0 && mPs3DlgThemeKey == kDlgDiscChoice; }
@@ -2357,6 +2371,7 @@ private:
         PS3_NS_ADD,         // "Add Share" row in the shares list
         PS3_NS_FIELD,       // a field row in the per-share editor (a = NsField)
         PS3_ST_ROW,         // a Syncthing screen row (a = StRow, b = index, payloadStr = id)
+        PS3_PROG_ROW,       // a Settings > Programs row (payloadStr = the program group, "*" Get All Back)
         // ---- Home menu item show/hide (Theme Settings > Home Categories > <cat>) ----
         PS3_ITEMHIDE_ROW,   // a static submenu-item row in the item-visibility editor (payloadStr = compound id, value Shown/Hidden)
         // ---- Pinned Apps (a Game-home shortcut list of user-chosen apps) ----
@@ -2377,7 +2392,8 @@ private:
                         ST_ROOT = 22, ST_FOLDERS = 23, ST_FOLDER = 24, ST_DEVICES = 25, ST_DEVICE = 26,
                         ST_PENDING = 27, ST_OPTIONS = 28, ST_LOG = 29, ST_SHARE = 30, ST_IGNORES = 31,
                         ST_LAST = ST_IGNORES, BOXART_SRC = 32, EXT_DISPLAY = 33,
-                        EXT_PADS = 34, EXT_PAD_PICK = 35 };  // External Controllers list / Player Number picker (player_slots_plan.md 10.4)
+                        EXT_PADS = 34, EXT_PAD_PICK = 35,  // External Controllers list / Player Number picker (player_slots_plan.md 10.4)
+                        PROGRAMS = 36 };                   // Settings > Programs (NanoMenuPrograms.cpp)
     struct Ps3Item {
         std::string label;
         std::string desc;
@@ -2635,6 +2651,7 @@ private:
     float   mEsdeGridTransFactor = 1.0f;          // 0..1 focus scale/opacity ease (mTransitionFactor)
     int     mEsdeGridLastCursor = -1;             // previous selection, for its inverse ease
     int     mEsdeGridColumns = 1;                 // computed each grid frame; nav reads it for up/down
+    nanoesdepage::Shown mEsdeShown;               // what the game list shows at once, noted as it is drawn: a page
     int     mEsdeGamelistGrid = -1;               // cache: gamelist primary is a grid (-1 unknown/0/1)
     bool    esdeGamelistIsGrid();                 // true if the loaded gamelist view's primary is a grid
     bool    esdeGamelistIsHorizontal();           // true if it is a horizontal carousel (L/R scroll games)
@@ -2642,13 +2659,13 @@ private:
     // with the alphabetically-smallest name (ES-DE instantiates the first, skips the rest). Used so
     // the renderer and the nav model agree on one primary when a variant layers several.
     const nanoesde::Element* esdeChosenPrimary(const nanoesde::View* v);
-    // Play a theme navigation sound (ES-DE <sound name=...>): 0=systembrowse 1=quicksysselect
-    // 2=select 3=back 4=scroll 5=favorite 6=launch. Lazily loads the theme's wav into a shared
+    // Play a theme navigation sound (ES-DE <sound name=...>): 0=systembrowse 1=select
+    // 2=back 3=scroll 4=favorite 5=launch. Lazily loads the theme's wav into a shared
     // low-latency player (like the XMB/DSi/Minima SFX), no-op when the theme omits that sound.
     void esdeSfx(int which);
-    // Absolute wav paths for the 7 ES-DE sounds, cached when the theme loads (ensureEsdeTheme) so
+    // Absolute wav paths for the 6 ES-DE sounds, cached when the theme loads (ensureEsdeTheme) so
     // esdeSfx does not race the per-system doc reload on the render thread. Empty = sound absent.
-    std::string mEsdeSoundPath[7];
+    std::string mEsdeSoundPath[6];
     void esdeCacheSounds();   // populate mEsdeSoundPath from the loaded theme
 
     // Auto-scroll state for the gamelist description container (ES-DE ScrollableContainer):
@@ -2810,10 +2827,12 @@ private:
     // "thumbstickclick") drawn at r: tapping it presses that button.
     void touchHelpPrompt(const std::string& id, const TouchRect& r);
     void touchButtonZone(uint16_t code, const TouchRect& r, bool onRelease = false);   // any on-screen button hint (BTN_* code); onRelease: a tap
-    struct ReplayKey { uint16_t code; int32_t value; bool touch = false; };   // touch: a tapped prompt
+    // touch: a tapped prompt; held: Back, let go after as long as the way home takes (backhold::kHoldMs)
+    struct ReplayKey { uint16_t code; int32_t value; bool touch = false; bool held = false; };
     std::deque<ReplayKey> mKeyReplay;   // held-back key events to handle now
     bool mKeyReplaying = false;
     bool mKeyReplayTouch = false;   // the event being handled is a tapped prompt's button
+    bool mKeyReplayHeld = false;    // the event being handled is a Back held that long: no Back at the home's top level
     bool pairButtonKey(uint16_t code, int32_t value);
     bool backKey(int32_t value);
     void ssReleaseTaken(const ::input_event& ev);
@@ -2882,7 +2901,7 @@ private:
     // level pushed too. Set for the whole visit (CU-ESDE-ROOT).
     bool         mEsdeRootMenu = false;
     void         esdeOpenRootMenu(int sfx);       // Back at the platforms list, THIMSY SETTINGS; not in Kiosk Mode
-    void         esdeCloseRootMenu();             // its Game entry: the ES-DE platforms list
+    void         esdeCloseRootMenu(bool back = false);  // its Game entry, and Back at its top: the ES-DE platforms list
     bool         mEsdeMenuClosing = false;        // fade-out in progress
     float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease
     EsdeMenuPage mEsdeMenuPage = ESDE_PG_ROOT;
@@ -3090,7 +3109,7 @@ private:
     bool esdeFocusedGame(int& sysIdx, int& gameIdx);
     void esdeToggleFavorite();
     void esdeOpenGameInfo();
-    void esdeQuickSystemSelect(int dir);
+    void esdePage(int dir);
     void esdeJumpToEdge(int dir);
     void esdeRandomGame();
     bool mPs3BottomClock = false; // persist.gammaos.nano.ps3xmb.bottomclock (PSP clock on the bottom panel, dual-screen XMB)
@@ -3250,7 +3269,9 @@ private:
     void  ndsNavHoriz(int dir);            // cycle the focused carousel's selection
     void  ndsSettleGlide();                // a button press: a glide of the bottom panel's hit-testers ends where it is
     void  ndsNavSelect(bool allowLaunch = true);  // enter/drill the focused card; allowLaunch=false (D-pad/buttons) navigates the hierarchy but never launches a leaf (launch is touch-only)
-    void  ndsNavBack();                    // walk up one level (pop submenu / leave category / at root: noop)
+    // Walk up one level: pop a submenu, leave a category; at the root of the home Back opens Game (backToGames).
+    // key: false for the DSi's D-pad Up, which walks up too but opens nothing at the root.
+    void  ndsNavBack(bool key = true);
     bool  ndsCurLevelIsList() const;       // current drill level is a settings screen -> DSi vertical list, not the carousel
     void  ndsBumperSkip(int dir);          // L1/R1 page-skip through a drilled DSi/Minima list (bumper scrolling)
     int   ndsNavDepth() const;             // 0 = root categories, 1 = a category, 2+ = submenu levels
@@ -3514,7 +3535,7 @@ private:
     void otaEndFlow();                      // dismiss + invalidate any in-flight worker
     void otaSetDialog(const char* title, const std::string& body,
                       const std::vector<std::string>& opts, int type, int defSel);
-    void otaStartFlash(const char* pkg);    // start the flasher pre-staging + show "Preparing" in nano
+    void otaStartFlash(const char* pkg, bool withoutWayBack = false);    // start the flasher pre-staging + show "Preparing" in nano
     bool otaInBrowse() const;               // true while the OTA package browser (list) is up (DSi list-style)
     bool otaInProgress() const;             // true on a non-interactive OTA progress screen (checking/downloading/reading/preparing) - suppress confirm buttons + footer hints
     bool otaInBrowseConfirm() const;        // true on the storage-media "Install this package?" confirm
@@ -4315,6 +4336,7 @@ private:
     // Where the Anbernic button opened the Quick Menu from, restored when it closes it again.
     struct QsReturn {
         bool valid = false;
+        bool byPower = false;      // the Quick Menu a power hold opened: it has no such place
         std::vector<Ps3Level> stack;
         int cat = 0, item = 0;
         int itemKind = 0;          // the row at item, to find it again if the category changed
@@ -5095,10 +5117,11 @@ private:
     void gsOpenRemoveScanSourceConfirm(int srcIdx);  // Cancel / Remove Folder confirm for a scan source
     const char* menuYAction() const;   // the Y button's action on the focused settings row, for its prompt
     // A folder row (Scan Folders, music / photo / video folders): its value ("Default, 12",
-    // "Removed", "Subfolders") shows in the DSi and Minima lists.
+    // "Removed", "Subfolders") shows in the DSi and Minima lists. So does a Programs row's (its size or state).
     static bool ps3FolderRowKind(int kind) {
         return kind == PS3_GS_SCANSRC || kind == PS3_GS_DEFFOLDER || kind == PS3_GS_DEFFOLDER_OFF ||
-               kind == PS3_MUSIC_FOLDER_ROW || kind == PS3_PHOTO_FOLDER_ROW || kind == PS3_VIDEO_FOLDER_ROW;
+               kind == PS3_MUSIC_FOLDER_ROW || kind == PS3_PHOTO_FOLDER_ROW || kind == PS3_VIDEO_FOLDER_ROW ||
+               kind == PS3_PROG_ROW;
     }
     void drawXmbYPrompt();             // the XMB theme's prompt for it
 
@@ -5306,6 +5329,29 @@ private:
     bool stDialogResult(int key, int sel);      // applyThemeSetting hands keys 50..59 here
     void stSelectRow(const Ps3Item& it);        // ps3XmbSelect on a PS3_ST_ROW
 
+    // ======================= Programs (Settings > Programs) =======================
+    // Linux with its programs on the games drive (platform/seams/Programs.h; CU-PROGRAMS): one row per program,
+    // to remove it or get it back. NanoMenuPrograms.cpp; the dialogs are kDlgProgram and kDlgProgramRemove.
+    void programsOpen();
+    void buildPrograms(Ps3Level& out);
+    void programsSelectRow(const Ps3Item& it);
+    void programsChosen(int sel);               // the row's dialog
+    void programsRemoveConfirm();
+    void programsStart(bool remove);            // on a thread of its own; programsTick has the end of it
+    void programsTick();                        // each frame: the open screen, results, the notice of an empty drive
+    struct ProgramsWork {                       // the thread's, which may outlive this object
+        std::atomic<bool> busy{false}, done{false};
+        std::string group, error;               // written before done, read after it
+        bool remove = false;
+    };
+    std::shared_ptr<ProgramsWork> mProgWork = std::make_shared<ProgramsWork>();
+    std::string mProgGroup, mProgName;          // the row the dialogs are about
+    std::vector<int> mProgActions;              // the row's dialog: what each option does (ProgAction)
+    unsigned mProgSeen = 0, mProgInstallsSeen = 0;
+    bool mProgAskRemove = false;                // Remove was chosen in the row's dialog: ask first
+    unsigned mProgEmptySeen = ~0u;              // changes() at the last look for the notice below
+    bool mProgEmptyDone = false;                // the notice of a drive without programs was shown
+
     // ======================= Music player (PS3 XMB port) =======================
     // Library model (nano_music.json), folder import (reuses the folder picker via
     // mFolderPickTarget), the scanner, and the Music-column content. The Now-Playing
@@ -5450,6 +5496,7 @@ private:
     std::string scrapeIndexText(const std::unordered_map<std::string, ScrapeEntry>& index);
     bool saveScrapeIndex();       // false: not on the disk (or refused)
     bool saveScrapeIndexSoon();   // the same off the render thread; false = the last one is still being written
+    bool scrapeIndexSaved();      // nothing of it waits to be written or is being written
     const ScrapeEntry* scrapeEntryFor(const std::string& romPath);
     const ScrapeEntry* scrapeIndexLookup(const std::string& romPath);   // the manifest entry alone (no cart art)
     // PICO-8 carts (*.p8.png) are their own cover: the cartridge image is the artwork. scrapeEntryFor
@@ -5538,6 +5585,13 @@ private:
     void esdeGamelistPushScrape(const std::string& rom, const ScrapeEntry& e);
     void esdeStoreSaveNames();
     void esdeStoreTick();
+    struct PackInsRun;                     // the pack-in games' worker (NanoEsdeStore.cpp)
+    void packInsTick();
+    std::shared_ptr<PackInsRun> mPackInsRun;
+    std::string mPackInsDir;               // the ES-DE folder it was started for
+    int64_t mPackInsLookMs = 0;
+    bool mPackInsRescan = false;           // a run cut short by a computer's copy had brought games
+    bool mPackInsRowsGiven = false;        // its rows went to scraperDrainResults
     void esdeStorePlayedTick();
     int64_t mEsdePlayedCheckMs = 0;
     void esdeStoreReload(bool rescan);
@@ -6105,8 +6159,9 @@ private:
         std::make_shared<libraryfile::LibraryFile<VideoLibrary>>("/data/system/nano_video.json");
     // 2 = per-file resume position ("pos"); 3-5 = re-probe TS so the descramble path replaces stale "SCRAMBLED"
     // codec labels; 6 = re-probe .avi only (the length of films over 1 GB, and of recordings that were cut off);
-    // 7 = re-probe what is labelled "SCRAMBLED" only (more recordings that are not are recognised)
-    static const int kVideoMetaVersion = 7;
+    // 7 = re-probe what is labelled "SCRAMBLED" only (more recordings that are not are recognised);
+    // 8 = re-probe what has a codec name like "X-FFMPEG-MJPEG", or a picture and no sound (Linux: AMR), only
+    static const int kVideoMetaVersion = 8;
     int  mVideoCfgVersion = 0;              // the one mVideos was read by; raised when a scan's result is taken
     bool mVideoLoaded = false;              // library parsed once (lazy, first Video entry)
     bool mVideoCatsStale = false;           // a scan finished -> rebuild the Video column
@@ -6361,7 +6416,7 @@ private:
                        bool cea608 = false; int ccChannel = 0;
                        // Matroska embedded text sub: the track is listed cheaply at open, but its cues
                        // (a full-file cluster walk) are loaded LAZILY on first selection so the open never
-                       // stalls. mkvNum = the MKV track number (>=0), mkvAss = ASS/SSA vs SubRip.
+                       // stalls. mkvNum = the MKV track number (>=0), mkvAss = ASS/SSA vs plain text.
                        int mkvNum = -1; bool mkvAss = false;
                        // ASS header (Matroska CodecPrivate 0x63A2), parsed once at header build on the render
                        // thread; the lazy-cue worker reads a value copy of this (never indexes mVidSubTracks).
@@ -6372,6 +6427,10 @@ private:
                        std::map<std::string, AssStyle> assStyles;      // keyed by Style Name
                      };  // live line-21 caption (via NanoTsDemux)
     std::vector<VidAudTrk> mVidAudTracks;   // all audio tracks in the current file
+    // The file's own time at which the player's position is 0: where the file begins on Linux, whose extractor
+    // counts from there; 0 on Android, whose extractor gives the file's own times (vidBuildTracks). The times
+    // Nano reads from a Matroska file itself, subtitles and chapters, go through vidbox::playerSec with it.
+    int64_t mVidZeroUs = 0;
     std::vector<VidSubTrk> mVidSubTracks;   // embedded text subs + external SRT/VTT sidecars
     mutable std::vector<VidCue> mVidCcCues; // live CEA-608 cues snapshot (refreshed on read)
     int mVidAudCur = 0;                      // current index into mVidAudTracks
@@ -6379,7 +6438,7 @@ private:
     // enumerate audio + embedded text subs + sidecars; `demuxed`: mVidTsDemux plays the title and names its sound
     void vidBuildTracks(const std::string& file, bool demuxed);
     void vidReadEmbeddedCues(const std::string& file, int trackIdx, std::vector<VidCue>& out);
-    void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (extractor exposes none)
+    void vidReadMkvEmbeddedSubs(const std::string& file);   // list Matroska sub tracks at open (the extractor lists none)
     void vidLoadMkvSubCues(int subIdx);                     // lazily load one MKV sub track's cues (bg thread)
     void vidPublishMkvSubCues();                            // render thread: adopt a finished lazy cue load
     void drawAssCue(const VidCue& c, float W, float H, int prX, int prY,
@@ -7456,6 +7515,8 @@ private:
     void ps3XmbBumperSkip(int dir);
     void ps3XmbSelect();
     void ps3XmbBack();
+    nanobackgames::Act backToGamesAct() const;   // what Back does at the top level shown now (CU-BACK-GAMES)
+    bool backToGames();                          // does it; false: not at a top level of the home, or no Game
     // Time Zone 3D-globe selector (NanoMenuPS3Globe.cpp). Shared 1:1 web tzglobe
     // screen used by BOTH the XMB Date and Time -> Time Zone view (mPs3TzActive)
     // and the first-run setup wizard timezone step.

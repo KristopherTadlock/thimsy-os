@@ -259,6 +259,11 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **A button press after a flick (R-505, Android and Linux).** Minima, a long game list: flick, then at once Down or R1. The highlight moves for the press and stops. DSi theme, one screen: the same with Left/Right on the cards. DSi theme, two screens: flick the cards, press Right at once: one card on from the card in front, and it stays; just after boot tap a game while "Booting up..." shows, then flick: the tapped game starts, or none. ES-DE: flick a game list, press R1: the next system's list stays on its first game. ES-DE beside a monitor: flick the panel's list, press Down or Right: it stops. ES-DE grid, last row: drag up a row, back down just past the start, hold, lift: one row up, the list still open. Wi-Fi list: flick, press Down: it stops.
 - [ ] **Damaged sound in an .avi film (R-506, Android and Linux; more of R-273).** An Xvid .avi with AC-3 sound and about 1 MB zeroed in the middle: play through it: silence, then sound in step with the picture. Seek into the hole: the same. The 1 MB overwritten with random bytes: play through it, then Resume or seek into it: silence with perhaps short noises, then sound in step. The intact film: play, seek, switch tracks: as before.
 - [ ] **Nano's switches straight after a Full install (R-507, Android).** Finish the wizard without a restart: switch Wi-Fi and Bluetooth off and on and search for a controller. Each acts at once, and hakuX and Joey64 list their games. On the build PC, during a compile: `scripts/build_144.sh --system-only` from another worktree stops with "another compile is using"; after a compile cut off during ninja, a run with `THIMSY_AOSP_NINJA_ONLY=1` says "running ninja on the existing build plan".
+- [ ] **Importing the ROMs folder twice (R-508, Android and Linux).** A .cmd game in ROMs/trs-80, import the ROMs folder twice in Game Systems: one Tandy TRS-80, nothing new the second time. With `trs_80` saved by an older build: update, import again: no new copy; games, artwork, favourites and settings are still there and the ES-DE theme shows the TRS-80 logo; Add System > Tandy TRS-80 there gives a second system without games until a folder is chosen, and with a card in use both are still listed after a restart. With copies present, delete all but `trs_80_2`, import again: no new system. A custom system with ROMs/c64 and ROMs/zx81 and no Commodore 64 system, import: a Commodore 64 system appears.
+- [ ] **Turning Multi-Volume on and off (R-509, Linux).** Multi-Volume on, headphones at 20, the speaker much louder: turn it off: no change is heard, Volume Up gives one small step. Speaker at 60 with an older level of its own of 30: turn it on: no change, Volume Up gives one small step. EQ and Multi-Volume off, plug in headphones, turn Multi-Volume on: no change is heard. Multi-Volume on, plug and unplug headphones: each output's own level comes back.
+- [ ] **The function button pressed again as the CPU Quick Menu opens (R-510, Android and Linux).** CPU Quick Menu setting on, in a game. Android: double-tap the function button quickly, several times: the menu stays, one more tap closes it. RG ARC-D: tap F, press F again at once and let go after the menu appears: it stays, the next tap closes it; the same with the second press held: Nano's home after 2 s.
+- [ ] **Subtitles and sound of films (R-511, Android and Linux).** Linux: a .mkv over 2 GB with two SRT tracks opens in seconds, lists each once, and the text comes after "Loading subtitles...". Both: choose a second subtitle while the first loads: its text comes. A .mkv made by mkvmerge with SRT and ASS: readable text. A .webm or .mkv with WebVTT: a "(VTT)" row with text. One written as a stream (`mkvmerge` cannot; `ffmpeg ... -f matroska - > film.mkv` does): subtitles still come late in the film. A WebVTT line `&gt;&gt; Rock &amp; Roll`, in a film and in a .vtt beside one, shows `>> Rock & Roll`. Linux: a later part of a split .mkv (`mkvmerge --link`) with SRT and chapters: both match the picture. An MP4 with several text tracks: note how long it takes to open (over 30 s it would not open at all); Back during "Opening" returns soon. A .3gp clip with AMR sound has sound, and after a rescan its Audio Codec is 3GPP. Motion JPEG and DivX 3 .avi after a rescan: "MJPEG", "MSMPEG4V3".
+- [ ] **The level at the start with Multi-Volume on (R-513, Linux).** Speaker 80, headphones 20. Power off on the speaker, put the headphones in, start: 20 from the first sound, never louder. Power off with the headphones in, pull them out, start: the speaker plays at 80 and Volume Up gives one small step. After a start `cat /run/thimsy/props/sys.thimsy.audio.restore` is empty and `amixer -c 1` shows Master above 0. Multi-Volume off: power off and start: the level is as before.
 - [ ] **Two controllers and the hotkeys (R-463 and R-484, Android).** Controller Enable off, Merge Controllers on, a RetroArch game. Connect controller A, then controller B. The handheld's own buttons and A: Start + Select + R1 saves, the function button opens the Quick Menu, Back held 3 s returns to Nano. B: Start + Select + R1 saves nothing and the game gets the buttons; its Home button does nothing; its Back is one plain Back as it is let go, however long it was held. A holds Start + Select, B taps L1: no state loads and the game gets B's L1. A holds Start + Select for 3 s while B keeps pressing buttons: the game quits; the same when B held a button first. A is switched off: B still has no hotkeys. A is switched on again: A has them, B has not. B moves in Nano's menus all the time. Again with A connected before Controller Enable is switched off and B after it: the same. Merge Controllers off: only the handheld's own buttons have the hotkeys. Controller Enable on: Start + Select + L2/R2 still rewinds and fast forwards. During the "Quick Resuming..." splash B holds Back for 3 s: it still resumes; the handheld holds Back while B taps it: the menu comes. With a pop-up up, hold the function button while B presses A, let go: the Quick Menu opens.
 - [ ] **Hardware decoding after a bad file (R-462, RG ARC-D, Linux).** Play a yuv444p H.264 mp4 three times, then a normal snap: the log says "not 4:2:0 has no hardware decoder", then hardware for the snap. Play a .ts with lost packets three times, then a normal H.264 video: the log says "the file is damaged, hardware stays in use", and the normal video uses hardware. Then check 6 of `docs/linux/video-decode.md` (many videos in a row): none stalls for two seconds.
 - [ ] **Battery empty and asleep (R-461, RG ARC, Linux).** On battery with the gauge at 0 %: tap Power during "Battery low: 0% left", wait more than 8 minutes, wake it. If the level now reads above 0 %, the device stays on and the session's log says "the battery is not empty after all"; if it still reads 0 %, it powers off within 3 s.
@@ -275,6 +280,10 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **The message card (R-452, Android and Linux).** On a 480-line device in DSi, Minima, the ES-DE menus and the photo grid press Y or change a setting: the text fills its card and sits in its middle. The same at the largest Font Size with a long message: it stays on the screen and scrolls inside the card.
 - [ ] **Video wallpapers (R-452, an A133P device, then the Cube).** Video Wallpaper: rest on several videos in turn; each preview plays and the menu never stands still. Choose one and leave at once: it is the wallpaper within a few seconds. Different video wallpapers in XMB and DSi: change Home Theme both ways, the right one plays without a restart; once more with a picture in one and none in the other. Play a film and close it ten times, then open another straight after closing one: the wallpaper returns each time and the film opens. On the Cube previews start as fast as before.
 - [ ] **Keys behind a dark screen (R-451, RG ARC).** During a scrape at the home tap Power, wait 2 s, then hold Power for 1 s: the screen lights during the hold, no Power menu opens, and it stays on after the release. The same over a game: the game goes on and no Quick Menu opens. During a scrape with the screen off press Volume Up five times, then wake: the volume is as it was. With music playing the volume changes and the screen stays dark.
+- [ ] **The volume bar (CU-VOLUME-BAR, RG ARC-D).** In a RetroArch game and in Joey64, before anything else has shown over
+  the game, press Volume Down a few times: the white part gets shorter at each press, the rest of the bar is dim, and the
+  percentage can be read. The same with the function button held, for brightness. At the home hold Volume Up: the bar goes to
+  100 % with the sound; hold Volume Down: to 0 %.
 - [ ] **A notice while a game loads (R-451, RG ARC).** Start a game that needs seconds until its first picture and press Volume just before it: the bar appears with the picture.
 - [ ] **Radio and TV while Wi-Fi is off and on (R-450, Android and Linux).** A film from an HLS list with an end: Wi-Fi off for 30 s and on again: it goes on at the same place, nothing skipped. Off for 5 minutes: it ends with "Stream unavailable", without a jump in the story first. A live HLS channel, off for 20 s: it plays on. An MP3 and an AAC station on Android, off for 30 s and for 90 s, once with the menu closed: sound returns by itself. Back while Wi-Fi is off: the player closes at once.
 - [ ] **A radio station behind a playlist without its ending (R-450, Android and Linux).** Put an address in the radio list that answers with a playlist but does not end in .pls, .m3u or .m3u8 (a directory's address, or one that is sent on to an HLS list): the station plays. An ordinary MP3 and an Ogg station still play.
@@ -334,6 +343,8 @@ device tests we need and we can do them later"). New ones are added here as the 
 - [ ] **A controller plugged in during a game (R-333, Linux).** Start with a USB controller plugged in, then unplug it and plug it in again in a game: the game lists only Thimsy's controllers.
 - [ ] **A global shader costs no wake-ups (R-334, Linux).** Shader on, game running, menu closed, Black Frame Insertion and Follow Screen off: `voluntary_ctxt_switches` of the hook's thread rises by about 1 a second at most. In the Quick Menu over a paused game a shader's slider is as smooth as before, and a new preset appears by itself.
 - [ ] **GammaShader made again during a game (R-334, Linux).** Delete it over File Transfer, then change a custom preset's slider: the picture follows within about a second.
+- [ ] **Power Off and Restart are quick (CU-SHUTDOWN, Linux).** RG ARC-D, release image, at home without a game, Wi-Fi on: Power Off from the menu. "Shutting down..." shows at once, the screen is dark within 2 s, and the power light goes out soon after (note the time). Start: `boot.log` has "last shutdown:" with each step; a program named "killed" there, or a step over 0.5 s, is the next thing to look at. Again with Restart, with Syncthing on, with a Bluetooth controller connected, and by holding Power for 7 s. Restore Default Settings says "Restarting...".
+- [ ] **A shutdown loses nothing (CU-SHUTDOWN, Linux).** Power Off from the Quick Menu over a RetroArch game and a PPSSPP game: the notice shows over the game, and the save is there after the start. Change the volume and a setting right before Power Off: both are kept. After ten of them `dmesg` never says "recovery complete" for the data partition, and Windows finds no error on the games drive.
 - [ ] **Another game while the card is busy (R-330, Linux).** RG ARC: during a large copy to the card, save in a RetroArch game, start another game from the Quick Menu, then open the first again: the save is there. The same with PPSSPP.
 - [ ] **Restore Default Settings on a full data partition (R-331, Linux).** Fill the data partition, then Restore Default Settings, Yes: it restarts into the setup wizard, and the games are still there.
 - [ ] **File Transfer after a start with the cable in (R-332, Cube).** USB debugging off, PC cable in, restart: the log shows "MTP host kept" (today probably "MTP host bind failed"). Leave it idle for 40 minutes or more: Explorer still browses, and a copy still works.
@@ -425,9 +436,9 @@ device tests we need and we can do them later"). New ones are added here as the 
   check and the write say that the library is kept, and the game is listed after the start. The same with ext4 made on a Linux PC.
 - [ ] **A 768p TV on Linux (R-279).** RG ARC with a 1366x768 TV that also takes 1080p: Auto shows 1366 x 768, sharp and full screen, also after a game. Cut the power within 20 s
   of Nano's start: Auto then gives 1080p, and Output Resolution offers "1366 x 768 at ... Hz (native)"; kept, it stays after a restart. An ultrawide monitor still gets its 16:9 size.
-- [ ] **A games drive on FAT32 or ext4 (R-277).** Linux, with a spare card and nothing on it that matters. Format the games drive as FAT32 on a PC, add a game, write the image again
-  with Etcher, start: the game is still there and `boot.log` says "keeping it as entry 6". The same with ext4. Then write the card with the installer, format the games drive as
-  ext4 on a Linux PC, copy a game on, write the image again with Etcher, start: the games drive is mounted and the game is listed.
+- [ ] **A games drive on FAT32 or ext4 (R-277).** Linux, with a spare card and nothing on it that matters. Format the games drive as FAT32 on a PC, add a game, write the card again
+  with the installer, start: the game is still there and listed, Nano says that there are no programs, and Settings > Programs > Get All Back brings them from the update file.
+  The same with ext4 made on a Linux PC. (Etcher erases the games: the raw image lies over them. With a `test1g` image it keeps them, and `boot.log` says "keeping it as entry 6".)
 - [ ] **Scraping (R-276).** Pull the card in the middle of a scrape: it ends quickly and names the box art folder. Scrape to a card with less than 8 MB free: it says that there is
   not enough space. A wrong ScreenScraper password: it stops after about three games with the login message. Cut the Wi-Fi between a cover and its fan art and scrape again: only
   the missing picture is fetched. A device with 1 GB of RAM, more than 1000 games, videos and manuals on: it finishes. A game without pictures scraped under a wrong title: empty
@@ -477,8 +488,6 @@ device tests we need and we can do them later"). New ones are added here as the 
   Manager within a few seconds, and a new install starts normally.
 - [ ] **RG DS, sleep and wake (R-247).** Android. Quick Menu open over a game, sleep and wake ten times: the menu is on the top screen as soon as it
   lights. The same in the home with a theme that draws on both screens: both pictures return together.
-- [ ] **An update with the same U-Boot (R-246).** Linux. Install an update whose U-Boot is unchanged (entry 7 stays empty): U-Boot still finds entries 8
-  and 9 and starts the new system.
 - [ ] **A monitor's kept resolution (R-244).** Linux. Keep a resolution, play a game, return, start another within 20 s, return: still kept. Docked on
   power, sleep, move to another TV's dock, wake: that TV's own mode. The same with HDMI only, on battery (open point: may keep the old mode). Storage
   full, Keep: an error shows and the old mode is back.
@@ -505,7 +514,7 @@ device tests we need and we can do them later"). New ones are added here as the 
   Arcade Layout Fight pad: A Y, B B, C X, D A.
 - [ ] **Network Shares editor (R-234).** Add Share, type only a name, Back: the share stays. Add Share, then Back at once: it goes. With a game from a
   share kept running, rename the share or change its type: "Close the game first." Port 80800: refused, the old port kept.
-- [ ] **System update (R-233).** Linux, from a USB drive, twice, the second time with a changed U-Boot: both start, and games and saves are still there.
+- [ ] **System update (R-233).** Linux, from a USB drive, twice: both start, and games and saves are still there.
   Kill thimsy-session while an update is written, then start the update again: the second is refused, the first finishes.
 - [ ] **Forget during a Wi-Fi connect (R-232).** Linux, two saved networks, one out of range: connect that one and Forget it within 25 s: the other
   connects by itself within seconds. Again, and right after the Forget turn Wi-Fi off and on, or restart: the other still connects by itself, and
@@ -643,6 +652,17 @@ device tests we need and we can do them later"). New ones are added here as the 
   without a question. Wake it and sleep it again within about 10 s, four times: still on. Wi-Fi off: SSH over Wi-Fi is
   refused within 5 s, and the switch is off after about 30 s.
 - [ ] **The SSH password set during a large copy to a card (R-175).** No failure message.
+- [ ] **Debugging Password (CU-DEBUG-PASSWORD, RG ARC-D, a release image).** With the controller alone, in the default theme, the
+  XMB and the DSi theme: Settings > Developer Options > Debugging Password says Not Set.
+  1. USB Debugging on, type `thimsy`: "Choose another password" with its reason, and the switch stays off;
+  2. Debugging Password, type one of your own: "The password was set", the row says Set, and both switches turn on without a question;
+  3. logged in over SSH, set another password on the device: the open session stays, a new login takes the new password and refuses the
+     old one;
+  4. open the keyboard and press Back, then confirm it empty: the last password still works;
+  5. `thimsy` in the row: refused with its reason, and the last password still works;
+  6. a password of 101 letters: refused as too long, and the last password still works;
+  7. in German, "Festgelegt" and "Nicht festgelegt" fit the row. `grep -r` for the typed passwords in `/run/thimsy` and
+     `/storage/.config/thimsy` finds nothing.
 - [ ] **A network share whose server goes away (R-176).** SMB, no file open: pull the server's plug and press power: the device
   sleeps within a few seconds and wakes normally. Router off: the Quick Menu, the power button and a game start keep working,
   and the share reads "Server not reachable". The same for a PC whose firewall drops port 445. NFS to a server that is off:
@@ -712,9 +732,23 @@ device tests we need and we can do them later"). New ones are added here as the 
   Settings Theme on Thimsy XMB. Applications, highlight an app, install one that sorts above it: the highlight stays on it.
 - [ ] **The ES-DE home's root menu (CU-ESDE-ROOT, Android and Linux).** After a cold start, Back at the platforms list: count how
   long the first press takes (RG ARC-D and Cube). The menu is Minima's with every category, the cursor on Game. A on Game, a tap
-  on it, and Start: the platforms list, on the same platform. Settings, back up, Back again: nothing happens. The function button
+  on it, and Start: the platforms list, on the same platform. Settings, back up, Back again: the platforms list. The function button
   opens and closes the Quick Menu over it, Select the search, and both come back to it. A swipe down at the platforms list opens
   it, and its Back pill works. The same after a game has run (on Android the menu is another process then).
+- [ ] **Back at the top level opens the games (CU-BACK-GAMES, Android and Linux).** By the printed B, the Back key and, where there is
+  one, the touch prompt, each at the cold start's home and after a game has run. *ES-DE:* Back again and again goes between the
+  platforms list and the root menu, also from Settings in the root menu. *Minima:* from Settings in the categories, Back is Game's
+  list of systems, Back there the categories; the pill at the bottom left reads "Game" at the categories and "Back" in the list. *DSi
+  Menu:* the same, by a swipe down too; D-pad Up at the categories does nothing. *Thimsy XMB:* from Settings the bar slides to
+  Game in one go; Back on Game does nothing.
+- [ ] **Back at the top level, what stays (CU-BACK-GAMES).** Over a game, Back at the categories returns to the game in each theme.
+  With Game hidden in Home Categories (Minima, DSi Menu, XMB), Back at the top does nothing and Minima's pill reads "Back". One
+  function button held 2 s still ends on Nano's home. Thimsy XMB: in the Quick Menu opened by the function button, and by holding
+  Power, Back at its top does nothing. With a USB mouse, a right click while the slide clock covers the home changes nothing.
+- [ ] **Back held 3 s at the top level (CU-BACK-GAMES-8), on a device with a Back key.** At the categories of Minima and the DSi Menu,
+  on Settings in the XMB's bar, at the ES-DE platforms list and in its root menu, hold Back 4 s and let go. *Nano's own home (Linux,
+  and Android before the first game):* nothing changes. *Android after a game has run:* the same, but the ES-DE root menu closes to
+  the ES-DE home.
 - [ ] **The root menu, Back held 3 s and one function button held 2 s (CU-ESDE-ROOT).** In the root menu, in a setting three levels
   down and in Applications: the ES-DE home shows, not the root menu. The same in a photo folder and in a playing video. While a
   system update downloads (on Android also after a game has run), Back held leaves the update and its screen alone.
@@ -728,16 +762,36 @@ device tests we need and we can do them later"). New ones are added here as the 
   inside the root menu: backing out ends at the platforms list.
 - [ ] **Applications and Recently Played as platforms (CU-ESDE-PLATFORMS, Android and Linux).** In the default theme: after the last
   system come Applications (this project's drawing of a handheld) and Recently Played, with their names in the chosen language, also
-  after the language is changed. By the D-pad, the shoulder buttons and touch. The time from power-on to the platforms list is as before.
+  after the language is changed. By the D-pad and touch. The time from power-on to the platforms list is as before.
 - [ ] **Recently Played (CU-ESDE-PLATFORMS).** The games of the XMB's Recently Played, newest first. One starts in its own emulator; after
-  it the home is on Recently Played with that game first. Its options (Select) are those of its own system. In a game list, L1 and R1
-  go from the last system to Recently Played, past Applications.
+  it the home is on Recently Played with that game first. Its options (Select) are those of its own system. In a game list, Right
+  goes from the last system to Recently Played, past Applications.
+- [ ] **L1 and R1 page (CU-ESDE-PAGE, Android and Linux).** In a long game list of the default theme, and in one with a grid and one with
+  a horizontal carousel: R1 goes on by the games the list shows, L1 back, with one scroll sound; near an end the first press is on the
+  last or first game and the next does nothing; a grid keeps its column. The platform stays. Left/Right still change platform over a
+  list, Up/Down over a horizontal carousel. The help row says PAGE beside the shoulder icon, SYSTEM only beside a direction, and fits on
+  a 640x480 screen; a tap on the left or right half of PAGE pages. The same in Recently Played; in the platforms list they do nothing.
+- [ ] **A grid beside a monitor (CU-ESDE-PAGE-4).** Dual Screen, a theme with a grid of games on the panel: Up in the first row and Down
+  in the last one change platform, also from Applications; Down held through the list stops at its last row.
+  The help row shows no SYSTEM.
 - [ ] **Applications (CU-ESDE-PLATFORMS).** A opens the grid, Back returns to the platforms list on Applications. An app started there and
   left again: the home comes back.
 - [ ] **Their switches (CU-ESDE-PLATFORMS).** Start on each, then its settings row: Game Systems opens on its row. A and X turn it off; it leaves the
   platforms list, and is still off after a restart. On again, it comes back.
 - [ ] **Applications and Recently Played with Dual Screen (CU-ESDE-PLATFORMS).** Beside a monitor and on an RG DS: the panel lists the recent
   games, and says Applications for that platform; A there opens the grid.
+- [ ] **ScummVM's game (CU-SCUMMVM-SKY-1, -2; Linux, the RG ARC-D with its kept games drive).** Within a minute of the home: ScummVM is in the
+  platforms list with Beneath a Steel Sky, its cover and text, and it starts. Remove it in ScummVM and restart: it stays away, and
+  the platform with it.
+- [ ] **The pack-in games of a kept drive on a release card (CU-PACKINS-KEPT-4; layout `rk3566-1`).** The missing ones do not come, and nothing
+  else does: no empty folder in `ROMs`, no message, no line for them in `ES-DE/nano/pack-ins.txt`; the ones that are there have their text and are `art`.
+- [ ] **The pack-in games of a kept drive (CU-PACKINS-KEPT-1 to -3; the same start; a card of the layout `*-test1g` only).** Miniplanets REMIX (Mega Drive) and Tobu Tobu Girl
+  Deluxe (Game Boy Color) appear by themselves, with art and text; a pack-in game deleted earlier does not. Delete one and restart: it
+  stays away. On another start begin a game at once while they are copied: it starts as fast as before, and the copying goes on after it.
+  `ES-DE/nano/pack-ins.txt` on the drive has every game as `ok` at the end. On one start copy a large file to the card from a
+  computer in the first minute: the copy keeps its speed, and the games appear after it.
+- [ ] **ScummVM's game with the ES-DE folder on another card (CU-SCUMMVM-SKY-1).** With a second card in, Move ES-DE to microSD, remove
+  the game in ScummVM, delete `/data/system/nano_scummvm/pack-in-sky` and restart: the game is in ScummVM's list again.
 - [ ] **A 640x480 device:** long descriptions (R-124) and PSP games with the pixel grid.
 - [ ] **A Qualcomm handheld:** a cold boot (R-53).
 

@@ -84,6 +84,7 @@ cc_binary {
         "NanoShareConfig.cpp",      // share storage, moved from share_config.cpp (SHARES)
         "NanoSyncthing.cpp",        // Syncthing REST client + model
         "NanoMenuSyncthing.cpp",    // Syncthing screens (Settings > Syncthing)
+        "NanoMenuPrograms.cpp",     // Settings > Programs (Linux only)
         "NanoMenuPS3Menu.cpp",
         "NanoShadeCompile.cpp",     // custom global shaders' compile driver (does nothing on Android; W40-D6c)
         "NanoMenuMinima.cpp",

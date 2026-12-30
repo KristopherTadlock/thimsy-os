@@ -242,6 +242,7 @@ TEST(ButtonLabels, LabelsSavedUnderAnOldSystemOrMemberStayTheirGames) {
         {"snes:other", "/sdcard/ROMs/snes/Game.7z#folder/other.sfc", "snes:game"},
         {"hacks:game.zip#game", "/sdcard/ROMs/snes/Hacks/Game.zip#Game.sfc", "snes:game"},
         {"crazy taxi:disc", "/sdcard/ROMs/dreamcast/Crazy Taxi/disc.gdi", "dreamcast:crazy taxi"},
+        {"trs_80:asylum", "/storage/ABCD-1234/ROMs/trs-80/Asylum.cmd", "trs-80:asylum"},   // the id Nano once gave it
     };
     for (const Case& c : cases) {
         const std::string old = std::string("{\"version\":1,\"items\":[{\"game\":\"") + c.game + "\",\"rom\":\"" + c.rom +

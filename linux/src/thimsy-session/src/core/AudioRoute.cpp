@@ -222,6 +222,14 @@ std::string volumeKeyFor(VolumeOutput out, bool multiVolume) {
     return kKeySharedVolume;
 }
 
+bool volumeLevelStays(std::string_view keyWas, std::string_view keyNow, bool otherMixer) {
+    return !otherMixer && (keyWas == kKeySharedVolume) != (keyNow == kKeySharedVolume);
+}
+
+bool volumeDueAfterRestore(std::string_view restore, bool deferredOver) {
+    return restore == kRestoreLowest || (deferredOver && !restore.empty());
+}
+
 namespace {
 
 // 0 to 100 from at most three digits, else -1.
