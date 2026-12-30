@@ -1020,7 +1020,7 @@ class Flags(Base):
 
     def test_image_formats_match_compat_mk(self):
         # compat.mk links a library for each image header that exists; so does nano_compat.
-        mk = _read(COMPAT_MK)
+        mk = re.search(r"(?ms)^NANOCOMPAT_IMAGE_LDLIBS := (.*?[^\\])$", _read(COMPAT_MK)).group(1)
         mk_headers = re.findall(r"compat_has_header,([a-z_/]+\.h)\),-l([a-z]+)", mk)
         self.assertEqual(sorted(h for h, _ in mk_headers),
                          sorted(["png.h", "jpeglib.h", "webp/decode.h", "webp/demux.h", "gif_lib.h", "avif/avif.h"]))

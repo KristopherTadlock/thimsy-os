@@ -59599,10 +59599,10 @@ index 00000000000..081339c400b
 +#endif  // NANO_SHARE_CONFIG_H
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h b/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h
 new file mode 100644
-index 00000000000..620353ca9ca
+index 00000000000..79ea0b84079
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoSharedFiles.h
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,155 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -59646,6 +59646,7 @@ index 00000000000..620353ca9ca
 +#include <unistd.h>
 +
 +#include <string>
++#include <string_view>
 +#include <vector>
 +
 +#include "NanoFfiCall.h"
@@ -59723,12 +59724,15 @@ index 00000000000..620353ca9ca
 +    bool ok() const { return fd_ >= 0; }
 +    int fd() const { return fd_; }
 +
-+    bool write(const void* data, size_t size) { return write(std::string(static_cast<const char*>(data), size)); }
-+    bool write(const std::string& text) { return nanoffi::done(file_.call<int>(nano_ffi_new_file_write, text)); }
++    bool write(const void* data, size_t size) {
++        return nanoffi::done(file_.call<int>(nano_ffi_new_file_write, std::string_view(static_cast<const char*>(data), size)));
++    }
++    bool write(const std::string& text) { return write(text.data(), text.size()); }
 +
 +    // sync: on the disk before it takes the name. syncFolder: and the new name too, once this returns
 +    // (a power off, or a card pulled out, right after).
 +    bool commit(bool sync, bool syncFolder = false) {
++        if (fd_ < 0) return false;   // with the errno of what went wrong before
 +        fd_ = -1;
 +        return nanoffi::done(file_.call<int>(nano_ffi_new_file_commit, sync, syncFolder));
 +    }

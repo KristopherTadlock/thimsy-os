@@ -191,7 +191,7 @@ def android_rust_files():
 
 
 _NANO_RUST = []
-# What a layer over Nano's Rust includes.
+# What a layer over Nano's Rust includes; nano_rust puts them beside the sources.
 NANO_RUST_HEADERS = ("NanoFfi.h", "NanoFfiCall.h", "NanoFfiWire.h")
 
 

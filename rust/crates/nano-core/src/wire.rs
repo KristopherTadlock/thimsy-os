@@ -8,6 +8,8 @@
 //! never read one value as another. Both sides are this repository's: a difference is a fault in it, not an input's,
 //! and ends the program.
 
+use std::collections::BTreeMap;
+
 /// The kinds, as nano/NanoFfiWire.h has them.
 mod kind {
     pub const BOOL: u8 = 1;
@@ -236,6 +238,22 @@ impl<'a, T: Get<'a> + Element> Get<'a> for Vec<T> {
     }
 }
 
+/// A list of its pairs.
+impl<K: Put, V: Put> Put for BTreeMap<K, V> {
+    fn put(&self, out: &mut Out) {
+        out.list(self.len());
+        for pair in self {
+            out.put(pair);
+        }
+    }
+}
+
+impl<'a, K: Get<'a> + Ord, V: Get<'a>> Get<'a> for BTreeMap<K, V> {
+    fn get(from: &mut In<'a>) -> Self {
+        (0..from.list()).map(|_| from.get()).collect()
+    }
+}
+
 macro_rules! elements {
     ($($t:ty)*) => { $( impl Element for $t {} )* };
 }
@@ -398,6 +416,8 @@ mod tests {
         assert_eq!(there_and_back(&Some(vec![1i32, 2])), Some(vec![1, 2]));
         assert_eq!(there_and_back(&None::<Vec<u8>>), None);
         assert_eq!(there_and_back(&(1u16, false, 2.5f64)), (1, false, 2.5));
+        let map = BTreeMap::from([(b"b".to_vec(), 1i32), (b"a".to_vec(), 2)]);
+        assert_eq!(there_and_back(&map), map);
         assert_eq!(
             there_and_back(&vec![Kind::Other, Kind::Plain]),
             [Kind::Other, Kind::Plain]

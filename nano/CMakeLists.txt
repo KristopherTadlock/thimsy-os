@@ -578,6 +578,9 @@ if(NANO_BUILD_LINUX)
     add_executable(thimsy-rescue "${NANO_DIR}/${NANO_LINUX_RESCUE_MAIN}")
     target_link_libraries(thimsy-rescue PRIVATE nano_rescue nano_flags)
     nano_link_group(thimsy-rescue nano_platform_linux nano_core)
+    # Nano's Rust calls zlib for other programs. This one has it through FreeType alone, and then the linker wants to
+    # see it named, wherever the library comes (NanoFfi.h).
+    target_link_options(thimsy-rescue PRIVATE "SHELL:-Wl,--push-state,--no-as-needed -lz -Wl,--pop-state")
     nano_wrap(thimsy-rescue ${NANO_SHELL_WRAPS})
     nano_link_only_used(thimsy-rescue)
     if(NOT CMAKE_OBJDUMP)
@@ -721,6 +724,19 @@ if(NANO_BUILD_TESTS)
     list(APPEND _unit_includes "${NANO_DIR}/test/unit")
     target_include_directories(nano_unit_flags INTERFACE ${_unit_includes})
     target_link_libraries(nano_unit_flags INTERFACE nano_compat)
+    # Nano's Rust calls these two for some programs. Another one can have them through one of its libraries alone, and
+    # then the linker wants to see them named, wherever the library comes (NanoFfi.h).
+    set(_rust_calls "")
+    foreach(_l IN ITEMS zlib crypto)
+        nano_dep_standard(${_l})
+    endforeach()
+    if(TARGET nano::zlib)
+        string(APPEND _rust_calls " -lz")
+    endif()
+    if(TARGET nano::crypto)
+        string(APPEND _rust_calls " -lcrypto")
+    endif()
+    target_link_options(nano_unit_flags INTERFACE "SHELL:-Wl,--push-state,--no-as-needed${_rust_calls} -Wl,--pop-state")
 
     # The outside headers a program may need (unit-closure.txt's third field), and the dependency
     # each comes from: the host Makefile's unit_ldlibs.

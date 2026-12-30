@@ -20,8 +20,8 @@
 // Each value has a byte in front that says its kind, so that two sides that differ stop at once: the difference is a fault
 // in this repository, not an input's, and ends the program.
 //
-// What crosses: bool, whole numbers, float and double, enums (as their number), std::string, std::vector, std::optional,
-// std::pair and std::tuple of them, and a struct that names its fields, in the order of its Rust twin's wire_struct!:
+// What crosses: bool, whole numbers, float and double, enums (as their number), std::string, std::vector, std::map,
+// std::optional, std::pair and std::tuple of them, and a struct that names its fields, in the order of its Rust twin's wire_struct!:
 //
 //     template <class W> void wire(W& w, Place& p) { w(p.row, p.name); }   // beside the struct, or in its layer
 #pragma once
@@ -31,8 +31,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -66,6 +68,8 @@ private:
         word(kBytes, v.size());
         if (!v.empty()) mBytes.append(reinterpret_cast<const char*>(v.data()), v.size());
     }
+    // Bytes that are in no std::string yet.
+    void put(std::string_view v) { word(kBytes, v.size()); mBytes.append(v.data(), v.size()); }
     // No char*: it would become a bool.
     void put(const char* v) { put(std::string(v)); }
     template <class T>
@@ -80,6 +84,11 @@ private:
     }
     template <class A, class B>
     void put(const std::pair<A, B>& v) { put(v.first); put(v.second); }
+    template <class A, class B>
+    void put(const std::map<A, B>& v) {
+        list(v.size());
+        for (const auto& one : v) put(one);
+    }
     template <class... T>
     void put(const std::tuple<T...>& v) { std::apply([this](const T&... one) { (put(one), ...); }, v); }
     template <class T>
@@ -158,6 +167,12 @@ private:
     }
     template <class A, class B>
     void get(std::pair<A, B>& v) { get(v.first); get(v.second); }
+    template <class A, class B>
+    void get(std::map<A, B>& v) {
+        const size_t n = list();
+        v.clear();
+        for (size_t i = 0; i < n; i++) v.insert(take<std::pair<A, B>>());
+    }
     template <class... T>
     void get(std::tuple<T...>& v) { std::apply([this](T&... one) { (get(one), ...); }, v); }
     template <class T>

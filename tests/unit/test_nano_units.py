@@ -458,7 +458,7 @@ class HostTests(util.TestCase):
                     f.write(browser)
                 env["NANO_TEST_FIXTURES"] = os.path.join(nano, "test", "fixtures")
             env.update(env_extra or {})
-            rust = util.nano_rust(work) if any('#include "NanoFfiCall.h"' in texts[rel] for rel in helpers) else []
+            rust = util.nano_rust(work) if any('#include "NanoFfiCall.h"' in text for text in texts.values()) else []
             objs = []
             for rel in helpers:
                 extra = (["-Wno-deprecated-declarations"]

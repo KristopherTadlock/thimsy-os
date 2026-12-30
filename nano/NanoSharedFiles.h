@@ -41,6 +41,7 @@
 #include <unistd.h>
 
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "NanoFfiCall.h"
@@ -118,12 +119,15 @@ class NewFile {
     bool ok() const { return fd_ >= 0; }
     int fd() const { return fd_; }
 
-    bool write(const void* data, size_t size) { return write(std::string(static_cast<const char*>(data), size)); }
-    bool write(const std::string& text) { return nanoffi::done(file_.call<int>(nano_ffi_new_file_write, text)); }
+    bool write(const void* data, size_t size) {
+        return nanoffi::done(file_.call<int>(nano_ffi_new_file_write, std::string_view(static_cast<const char*>(data), size)));
+    }
+    bool write(const std::string& text) { return write(text.data(), text.size()); }
 
     // sync: on the disk before it takes the name. syncFolder: and the new name too, once this returns
     // (a power off, or a card pulled out, right after).
     bool commit(bool sync, bool syncFolder = false) {
+        if (fd_ < 0) return false;   // with the errno of what went wrong before
         fd_ = -1;
         return nanoffi::done(file_.call<int>(nano_ffi_new_file_commit, sync, syncFolder));
     }
