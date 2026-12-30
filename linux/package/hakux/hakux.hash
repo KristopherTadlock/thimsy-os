@@ -17,6 +17,7 @@ sha256  dd3ce02338c3a48abb6ba59b48809f7108a8bd242cb0cc8be90daafa30707c28  share/
 sha256  8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903  share/hakux/licenses/gpl-3.0.txt
 sha256  bcdb0da4a1742895011ba6f50bb7e3e0d10c72961490bc188d419964eae65b2b  share/hakux/licenses/hakux.txt
 sha256  31c90ce76b6f5aab90a205851e71d5c27e31c0aa3d7017a4383b98a6fe3f1faa  share/hakux/licenses/lgpl-2.1.txt
+sha256  b28aecf4796a6a22054167f0a976de13d9db335669d37afd2dc7ea4c335e1e13  share/hakux/licenses/libslirp.txt
 sha256  6f663f9608a26aa47165f1f35c9d1de85b5d55974bdcd7c9b6903a8f98261ab6  share/hakux/licenses/linux-app.txt
 sha256  6b0382b16279f26ff69014300541967a356a666eb0b91b422f6862f6b7dad17e  share/hakux/licenses/nv2a_vsh_cpu.txt
 sha256  2b74ee37dd1a90b2b385534b7dbc171938409bda468673a123ff25302c9c5739  share/hakux/licenses/range-v3.txt

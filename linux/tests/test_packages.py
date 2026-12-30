@@ -2960,6 +2960,10 @@ class HakuxPackage(unittest.TestCase):
         self.assertEqual(sorted(pinned), sorted(["hakux-%s-linux-aarch64.tar.gz" % version,
                                                  "hakux-%s-source.tar.gz" % version, jdk] + listed))
         self.assertIn("share/hakux/SOURCE.txt", listed)
+        # libslirp's licence text is ours to add (the 1.3.0 tarball lacks it), byte for byte upstream's.
+        self.assertRegex(mk, r"(?m)^HAKUX_POST_EXTRACT_HOOKS \+= HAKUX_ADD_LIBSLIRP_LICENSE$")
+        text = (LINUX / "package/hakux/libslirp.txt").read_bytes()
+        self.assertEqual(hashlib.sha256(text).hexdigest(), pinned["share/hakux/licenses/libslirp.txt"])
         joey = (LINUX / "package/joey64/joey64.hash").read_text(encoding="utf-8")
         if jdk in joey:   # the same archive while both runtimes are of one Temurin build
             self.assertIn("sha256  %s  %s\n" % (pinned[jdk], jdk), joey)

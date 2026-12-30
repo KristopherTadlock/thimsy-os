@@ -19,7 +19,9 @@ config BR2_PACKAGE_HAKUX
 	  drive, PanVK's opt-in on RK3566) in /usr/share/thimsy/hakux.
 	  Started from mods/emulators/hakux.json (CU-HAKUX-LINUX).
 	  GPL-3.0+ with its bundled components' licences; legal-info
-	  keeps the fork's source and the Java runtime's.
+	  keeps the fork's source and the Java runtime's, but not yet
+	  those of the parts the release links in (TODO.md): not to be
+	  published before.
 
 	  https://github.com/KristopherTadlock/hakuX
 
