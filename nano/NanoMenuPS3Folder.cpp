@@ -19,6 +19,7 @@
 #include "NanoBiosUtil.h"  // rawView, appView
 #include "NanoHotkeys.h"   // raComboSync
 #include "NanoLaunch.h"    // shellQuote
+#include "NanoPlatform.h"  // Volumes::browseRoots
 #include "NanoPowerHold.h" // isRetroArchProcess
 #include "NanoRaConfig.h"
 #include "NanoScanRules.h" // isLinuxFolder
