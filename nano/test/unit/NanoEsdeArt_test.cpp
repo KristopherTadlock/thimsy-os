@@ -207,7 +207,7 @@ TEST(EsdeArt, TheLimitFollowsTheRamAndTheScreen) {
     EXPECT_EQ(Use::limitFor(2900 * 1024, 640, 480), 128 * MB);         // 3 GB
     EXPECT_EQ(Use::limitFor(-1, 640, 480), 128 * MB);                  // not known
     EXPECT_EQ(Use::limitFor(980 * 1024, 1280, 720), (size_t)1280 * 720 * 64);   // 16 screens
-    EXPECT_EQ(Use::limitFor(980 * 1024, 1920, 1080), 128 * MB);        // a monitor: never over the old limit
+    EXPECT_EQ(Use::limitFor(980 * 1024, 2560, 1440), 128 * MB);        // a monitor: never over the old limit
 }
 
 TEST(EsdeArt, ALowerLimitHoldsAndNeverTakesWhatIsShown) {
