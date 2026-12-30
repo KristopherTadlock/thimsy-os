@@ -14,8 +14,10 @@ use std::path::Path;
 
 pub mod app_files;
 pub mod archive;
+pub mod avi_file;
 pub mod bios_util;
 pub mod bytes;
+pub mod cea608;
 pub mod digest;
 pub mod dvb_sub;
 pub mod esde_art;
@@ -34,6 +36,7 @@ pub mod m3u;
 pub mod m3u_file;
 pub mod manual;
 pub mod media_fetch;
+pub mod mkv_text;
 pub mod nds_banner;
 pub mod number;
 pub mod owned_files;
@@ -44,6 +47,7 @@ pub mod stream_list;
 #[cfg(test)]
 mod testing;
 pub mod ts_read;
+pub mod vid_container;
 pub mod wire;
 pub mod xml;
 

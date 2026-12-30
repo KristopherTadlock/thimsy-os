@@ -75,6 +75,12 @@ int main() {
     using android::nanoffi::call;
     CHECK(call<std::string>(nano_ffi_json_utf8_text, std::string("caf\xe9")) == "caf\xEF\xBF\xBD");
 
+    // Into memory of the caller's: no more than there is room for.
+    const uint8_t bytes[] = {0, 128, 255};
+    int16_t sound[] = {1, 1, 1};
+    CHECK(android::nanoffi::fill(nano_ffi_avi_pcm_to_16, sound, 4, android::nanoffi::Bytes{bytes, sizeof(bytes)}, 8) == 0);
+    CHECK(sound[0] == -32768 && sound[1] == 0 && sound[2] == 1);
+
     if (failures == 0) printf("%s\n", whole.c_str());
     return failures == 0 ? 0 : 1;
 }

@@ -14849,10 +14849,10 @@ index 00000000000..c10f0af9588
 +}  // namespace nanovideo
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoFfi.h b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
 new file mode 100644
-index 00000000000..6ca7263b9c4
+index 00000000000..f8dde233394
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoFfi.h
-@@ -0,0 +1,442 @@
+@@ -0,0 +1,482 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -15154,6 +15154,21 @@ index 00000000000..6ca7263b9c4
 +NANO_FFI_CALL(nano_ffi_esde_download_list_file);
 +NANO_FFI_CALL(nano_ffi_esde_download_fetch);
 +NANO_FFI_CALL(nano_ffi_esde_download_install);
++// NanoAviFile.cpp
++NANO_FFI_NEW(nano_ffi_avi_new);
++NANO_FFI_DROP(nano_ffi_avi_free);
++NANO_FFI_CALL(nano_ffi_avi_open);
++NANO_FFI_CALL(nano_ffi_avi_samples);
++NANO_FFI_FILL(nano_ffi_avi_read);
++NANO_FFI_CALL(nano_ffi_avi_seek_place);
++NANO_FFI_CALL(nano_ffi_avi_audio_place);
++NANO_FFI_CALL(nano_ffi_avi_sound_start);
++NANO_FFI_CALL(nano_ffi_avi_sound_seconds);
++NANO_FFI_CALL(nano_ffi_avi_video_csd);
++NANO_FFI_CALL(nano_ffi_avi_lead_time);
++NANO_FFI_FILL(nano_ffi_avi_pcm_to_16);
++NANO_FFI_CALL(nano_ffi_avi_place_gaps);
++
 +// NanoTsRead.h
 +NANO_FFI_CALL(nano_ffi_ts_clock_seek);
 +NANO_FFI_CALL(nano_ffi_ts_clock_at);
@@ -15189,12 +15204,37 @@ index 00000000000..6ca7263b9c4
 +NANO_FFI_CALL(nano_ffi_ts_cleaned_is_open);
 +NANO_FFI_FILL(nano_ffi_ts_cleaned_read);
 +
++// NanoCea608.cpp
++NANO_FFI_NEW(nano_ffi_cea608_new);
++NANO_FFI_DROP(nano_ffi_cea608_free);
++NANO_FFI_CALL(nano_ffi_cea608_feed);
++NANO_FFI_CALL(nano_ffi_cea608_cues);
++
 +// NanoDvbSub.cpp
 +NANO_FFI_CALL(nano_ffi_dvb_probe);
 +NANO_FFI_NEW(nano_ffi_dvb_new);
 +NANO_FFI_DROP(nano_ffi_dvb_free);
 +NANO_FFI_CALL(nano_ffi_dvb_take);
 +NANO_FFI_FILL(nano_ffi_dvb_paint);
++
++// NanoMkvText.h
++NANO_FFI_CALL(nano_ffi_mkv_kind);
++NANO_FFI_CALL(nano_ffi_mkv_packing);
++NANO_FFI_CALL(nano_ffi_mkv_unpack);
++NANO_FFI_CALL(nano_ffi_mkv_cue);
++NANO_FFI_CALL(nano_ffi_mkv_vtt_text);
++
++// NanoVidContainer.h
++NANO_FFI_FILL(nano_ffi_vid_read_at);
++NANO_FFI_CALL(nano_ffi_vid_box_at);
++NANO_FFI_CALL(nano_ffi_vid_boxes);
++NANO_FFI_CALL(nano_ffi_vid_table_entries);
++NANO_FFI_CALL(nano_ffi_vid_sample_offsets);
++NANO_FFI_CALL(nano_ffi_vid_ticks_to_ns);
++NANO_FFI_CALL(nano_ffi_vid_cut_cue_text);
++NANO_FFI_CALL(nano_ffi_vid_starts_number);
++NANO_FFI_CALL(nano_ffi_vid_style_int);
++NANO_FFI_CALL(nano_ffi_vid_style_float);
 +
 +// NanoHttpAddress.h
 +NANO_FFI_CALL(nano_ffi_http_scheme_length);

@@ -11,6 +11,7 @@
 
 pub mod app_files;
 pub mod archive;
+pub mod avi_file;
 pub mod bios_util;
 pub mod bridge;
 pub mod digest;
@@ -30,6 +31,7 @@ pub mod owned_files;
 pub mod playlists;
 pub mod subtitles;
 pub mod ts_read;
+pub mod vid_container;
 
 use std::ffi::c_char;
 

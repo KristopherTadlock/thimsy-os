@@ -15,9 +15,9 @@
  */
 
 // NanoAviFile: how an .avi file is read: its streams, where each picture and piece of sound lies, when it is
-// shown, and where a seek starts. Plain C++ without a decoder or a player, so the host tests build it
+// shown, and where a seek starts. Without a decoder or a player, so the host tests build it
 // (test/unit/NanoAviFile_test.cpp). NanoAviDemux plays with it; the video library takes a film's length and
-// size from it.
+// size from it. The code is Rust: rust/crates/nano-core/src/avi_file.rs.
 //
 // The file comes from outside, and the library reads every one it finds: no size in it is believed before it
 // is held against the file, and what is kept in memory has a limit.
@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "NanoAc3.h"
+#include "NanoFfiCall.h"
 
 class NanoAviFile {
 public:
@@ -78,7 +79,7 @@ public:
     // reading stops and the answer is false.
     bool open(const std::string& path, const std::atomic<bool>* cancel = nullptr);
     void close();
-    bool isOpen() const { return mFd >= 0; }
+    bool isOpen() const { return (bool)mFile; }
 
     const VideoInfo& video() const { return mVideo; }          // the first picture stream
     const AudioInfo& audio() const;                            // the first sound that can be played, else the first
@@ -90,8 +91,8 @@ public:
     const AudioInfo& audioTrack(int track) const { return mAudio[mPlayable[track]]; }
     int audioFedRate() const { return fedRate(audio()); }      // AC-3 always decodes to 48 kHz
 
-    int sampleCount() const { return (int) mSamples.size(); }
-    const Sample& sample(int i) const { return mSamples[i]; }
+    int sampleCount() const { return mSampleCount; }
+    Sample sample(int i) const;                                // 0 to sampleCount() - 1; for one thread at a time
     bool readSample(int i, std::vector<uint8_t>& out) const;   // false: not there, or too large to be true
 
     // Where playing from `sec` starts.
@@ -127,65 +128,19 @@ public:
     static void pcmTo16(const uint8_t* data, size_t len, int bits, std::vector<int16_t>& out);
 
 private:
-    static constexpr int kNoTrack = -2;                        // a stream that is not played
-
-    enum StreamKind : uint8_t { STREAM_NONE = 0, STREAM_VIDEO, STREAM_AUDIO };
-    struct Stream {
-        StreamKind kind = STREAM_NONE;
-        int track = kNoTrack;
-        uint32_t scale = 0, rate = 0, start = 0, sampleSize = 0;   // from strh
-        int blockAlign = 0, avgBytesPerSec = 0;                    // sound
-        std::vector<int64_t> indexes;                              // OpenDML: where its ix## chunks are
-        int64_t units = 0, bytes = 0;                              // counted so far
-    };
-    // One 'movi' list. A film over 1 GB has several, each in a RIFF of its own.
-    struct Segment {
-        int64_t begin = 0, end = 0;                                // its chunks
-        int64_t idx1 = 0, idx1Size = 0;
-    };
-    struct Chunk {
-        uint8_t id[4] = {0};
-        uint32_t size = 0;
-        int64_t data = 0, next = 0;
-    };
-    struct ChunkIndex {                                            // an ix## chunk
-        uint8_t id[4] = {0};                                       // of the chunks in it
-        int64_t base = 0, entries = 0, count = 0;
-        size_t entrySize = 0;
-    };
-
-    bool readAt(int64_t off, void* buf, size_t n) const;
-    bool idAt(int64_t off, const uint8_t* id) const;
-    bool chunkAt(int64_t pos, int64_t end, Chunk& out) const;
-    void parseHdrl(int64_t pos, int64_t end);
-    void parseStrl(int64_t pos, int64_t end);
-    void choosePlayable();
-    void indexSegment(const Segment& seg);
-    bool indexFromIdx1(const Segment& seg, int64_t& done);
-    bool indexFromIx(const Segment& seg, int64_t& done);
-    bool readChunkIndex(int64_t pos, ChunkIndex& out);
-    void scan(int64_t pos, int64_t end);
-    Stream* streamOf(const uint8_t* id);
-    void addChunk(const uint8_t* id, int64_t data, uint32_t size, uint8_t key, int64_t& done);
-    void forgetUselessKeys();
-    void setTimes();
-    bool startsWithKey(const Sample& s) const;
-    bool cancelled() const { return mCancel && mCancel->load(std::memory_order_relaxed); }
-    static bool playable(const AudioInfo& a);
     static int fedRate(const AudioInfo& a);
 
-    int mFd = -1;
-    const std::atomic<bool>* mCancel = nullptr;                    // open()'s, while it runs
-    int64_t mFileSize = 0;
-    double mHeaderFps = 0.0;                                       // avih
-    std::vector<Stream> mStreams;
-    std::vector<Segment> mSegments;
+    android::nanoffi::Object mFile;
     VideoInfo mVideo;
     std::vector<AudioInfo> mAudio;                                 // every sound stream
     std::vector<int> mPlayable;                                    // the ones that are tracks
     AudioInfo mNoAudio;
     double mDurationSec = 0.0;
-    std::vector<Sample> mSamples;
+    bool mMpeg4 = false;                                           // the pictures
+    int mSampleCount = 0;
+    // The samples are read one after another: some of them, from mSomeFrom on.
+    mutable std::vector<Sample> mSome;
+    mutable int mSomeFrom = 0;
 };
 
 // AC-3 sound that is damaged in the file: the bytes no frame was found in become silence of their length, or
@@ -209,7 +164,8 @@ public:
                             double guess);
 
 private:
-    int64_t silenceFor(int64_t bytes, int frameBytes, double guess);
+    template <class W>
+    friend void wire(W& w, NanoAviSoundGaps& g) { w(g.mWaiting, g.mInGap); }
 
     int64_t mWaiting = 0;            // bytes of a gap that is not a frame long so far
     bool mInGap = false;             // it was, and no frame has come since
