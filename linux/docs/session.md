@@ -1678,7 +1678,7 @@ DECISIONS.md CU-MEMORY has the reasons. The parts:
 | Part | Does |
 |---|---|
 | `nano/NanoSwapPlan.h` | the arithmetic: sizes, marks, ages, times; no system calls, for both systems |
-| `/usr/libexec/thimsy/swap` (thimsy-swap, `src/swap/`) | every change to the kernel's devices, one verb a run, one run at a time (`flock` on `/run/thimsy-swap/lock`) |
+| `/usr/libexec/thimsy/swap` (thimsy-swap, `rust/crates/thimsy-swap`; it takes the arithmetic from `rust/crates/nano-rules`, which a test holds to Nano's header) | every change to the kernel's devices, one verb a run, one run at a time (`flock` on `/run/thimsy-swap/lock`) |
 | `D15swap` | after the menu: the modules, `swap start`, then `sys.thimsy.swap.ready=1` |
 | the Swap module | when: the looks at the free memory, the drive, the setting, sleep, eject |
 | `rcK` | `swap off` after the last program has gone, 20 s at most |
@@ -1741,7 +1741,9 @@ the drive's room is its: a file goes with `release` as soon as no game is open, 
 After a wake the session unlocks and locks again, so what was read in for the sleep, a few MB, stays too.
 A launch's `stage` group, with the overlays, has `memory.swap.max=0`.
 
-*Test in a virtual machine:* `linux/tests/qemu/swap_guest.py` (its head says how).
+*Tests.* thimsy-swap's own are in its crate (`tests/run.sh rust`): a kernel in memory, in which the program is
+ended after every single call, and every call fails once. *In a virtual machine:*
+`linux/tests/qemu/swap_guest.py` (its head says how).
 
 ### Shader preload (`ShaderPreload`, SHADER-PKG)
 

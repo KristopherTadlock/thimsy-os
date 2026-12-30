@@ -73,7 +73,8 @@ class Rust(util.TestCase):
             return " ".join(re.findall(r"(?m)^THIMSY_RUST_%s \+?= (.*)$" % name, recipe)).split()
 
         packages = listed("PACKAGES")
-        named = listed("PROGRAMS") + listed("HELPERS") + listed("ROOT_PROGRAMS") + listed("STATIC")
+        named = (listed("PROGRAMS") + listed("HELPERS") + listed("SHORT_HELPERS") +
+                 listed("ROOT_PROGRAMS") + listed("STATIC"))
         static = listed("STATIC")
         programs = []
         for crate in crates():
@@ -101,6 +102,7 @@ class Rust(util.TestCase):
         for name, files in callers.items():
             for caller in files:
                 self.assertRegex(text(*caller.split("/")), r"/usr/share/thimsy/net/%s\b" % re.escape(name))
+        self.assertEqual([p for p in listed("SHORT_HELPERS") if not p.startswith("thimsy-")], [])
 
     def test_a_crate_that_links_a_c_library_is_checked_against_it(self):
         """What it declares by hand: rust/abi.sh knows the crate, and the image's build and tests/rust.sh run it for it. The
@@ -121,6 +123,19 @@ class Rust(util.TestCase):
                 for name in ("PACKAGES", "C_USERS"):
                     self.assertIn("\nTHIMSY_RUST_%s += %s\n" % (name, crate), part)
                 self.assertIn("\nTHIMSY_RUST_DEPENDENCIES += ", part)
+
+    def test_a_crate_that_declares_structs_is_checked_against_the_headers(self):
+        """The kernel's too, which no crate links."""
+        recipe = text("linux", "package", "thimsy-rust", "thimsy-rust.mk").replace("\\\n", "")
+        users = " ".join(re.findall(r"(?m)^THIMSY_RUST_C_USERS \+?= (.*)$", recipe)).split()
+        declaring = [crate for crate in crates() if any(
+            "\nsame_in_c!(" in text(os.path.join(folder, name))
+            for folder, _, names in os.walk(os.path.join(RUST, "crates", crate, "src")) for name in names)]
+        self.assertIn("thimsy-swap", declaring)
+        self.assertEqual(sorted(users), declaring)
+        for crate in declaring:
+            self.assertRegex(text("rust", "abi.sh"), r"(?m)^    %s\)$" % crate)
+            self.assertRegex(text("tests", "rust.sh"), r"(?m)^( +links %s [a-z]|linked=\(.*\b%s\b)" % (crate, crate))
 
     def test_what_rust_has_a_copy_of(self):
         """Rules and numbers that a program in C++ has too, where one side changed alone would break the other: what

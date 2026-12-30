@@ -4,7 +4,7 @@
 // Swap: decides when compressed memory gets help from the games drive (DECISIONS.md CU-MEMORY;
 // linux/docs/session.md "Compressed memory and the swap file"). D15swap starts compressed memory after
 // the menu, on every image and whatever the setting; this module then looks at the free memory now and
-// again (nano/NanoSwapPlan.h has the marks and the times) and runs thimsy-swap (src/swap/main.cpp) for
+// again (nano/NanoSwapPlan.h has the marks and the times) and runs thimsy-swap (rust/crates/thimsy-swap) for
 // what is to be done, one job at a time. It never opens zram's own files, which can hold a reader for
 // as long as the card takes, and never waits for a job but before a sleep and for an eject.
 //

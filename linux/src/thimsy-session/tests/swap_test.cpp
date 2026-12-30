@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The Swap module (modules/Swap.h): when it runs thimsy-swap and with what, and what it does at a
-// sleep, an eject, a launch and a change of the setting. thimsy-swap itself: swap_stack_test; the marks
+// sleep, an eject, a launch and a change of the setting. thimsy-swap itself: rust/crates/thimsy-swap; the marks
 // and times: swap_plan_test.
 #include <signal.h>
 

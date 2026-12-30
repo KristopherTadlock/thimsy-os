@@ -15,6 +15,7 @@ members = [
     "crates/thimsy-sharefs",
     "crates/thimsy-stage",
     "crates/thimsy-start",
+    "crates/thimsy-swap",
     "crates/thimsy-tools",
     "crates/thimsy-update",
 ]

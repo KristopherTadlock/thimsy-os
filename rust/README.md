@@ -19,10 +19,11 @@ in `installer/engine`: it runs on PCs and has other dependencies.
 | `crates/thimsy-btagent` | the Bluetooth pairing agent and the media player of a remote's buttons, over libdbus (`linux/src/thimsy-btagent/README.md`) |
 | `crates/thimsy-charge` | the charge screen of a device that is off (`linux/src/thimsy-charge/README.md`) |
 | `crates/thimsy-stage` | the supervisor of a running game (`linux/src/thimsy-stage/README.md`) |
+| `crates/thimsy-swap` | compressed memory and the swap file on the games drive (`linux/docs/session.md`); a library too, for what thimsy-session shares with it |
 | `toolchain.sh` | downloads the one compiler version, by hash, and prints where it is |
 | `build.sh` | builds libraries and programs for a target |
 | `nano-ffi.sh` | `build.sh` for `libnano_ffi.a` alone |
-| `abi.sh` | holds what a crate declares itself of a C library (numbers, structs) against the library's headers |
+| `abi.sh` | holds what a crate declares itself of a C library or the kernel (numbers, structs) against their headers |
 | `libthimsy.mk` | `libthimsy_ffi.a` for the host Makefiles of the programs in C++ |
 
 ## How it reaches the images

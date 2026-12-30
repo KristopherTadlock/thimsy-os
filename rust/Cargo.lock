@@ -81,6 +81,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "thimsy-swap"
+version = "0.1.0"
+dependencies = [
+ "nano-rules",
+ "thimsy-base",
+]
+
+[[package]]
 name = "thimsy-tools"
 version = "0.1.0"
 dependencies = [

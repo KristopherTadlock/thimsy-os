@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Holds what the crates declare by hand of C libraries against the libraries' own headers: the numbers, and where the
-# members of a struct are. A C compiler reads them as assertions; nothing is built or run.
+# Holds what the crates declare by hand of C libraries and of the kernel against their own headers: the numbers, and
+# where the members of a struct are. A C compiler reads them as assertions; nothing is built or run.
 #
-#   [CC=...] [PKG_CONFIG=...] rust/abi.sh CRATE...      thimsy-btagent (libdbus), thimsy-sharefs (libcurl, libfuse3)
+#   [CC=...] [PKG_CONFIG=...] rust/abi.sh CRATE...      thimsy-btagent (libdbus), thimsy-sharefs (libcurl, libfuse3),
+#                                                       thimsy-swap (the kernel's and glibc's headers alone)
 #
 # tests/run.sh rust runs it with this computer's libraries, the image's build with the image's
 # (linux/package/thimsy-rust), which are other versions and, for 64-bit Arm, have other places for some members.
 set -euo pipefail
 
-[[ $# -ge 1 ]] || { sed -n '5p' "$0" >&2; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '5,6p' "$0" >&2; exit 2; }
 here="$(cd "$(dirname "$0")" && pwd)"
 
 # numbers FILE RULE...: the integer constants of FILE. A RULE, "PREFIX=C_PREFIX" or "@TYPE=C_PREFIX", gives those whose
@@ -42,8 +43,9 @@ members() {
 # check CRATE LEAST LIBRARIES C...: compiles standard input. LEAST: so many assertions there must be, so that a change of the Rust
 # that these patterns no longer read does not pass.
 check() {
-  local crate="$1" least="$2" flags source
-  flags="$("${PKG_CONFIG:-pkg-config}" --cflags $3)"
+  local crate="$1" least="$2" flags="" source
+  # shellcheck disable=SC2086  # several names
+  [[ -z "$3" ]] || flags="$("${PKG_CONFIG:-pkg-config}" --cflags $3)"
   source="$(cat)"
   [[ "$(grep -c _Static_assert <<<"$source")" -ge "$least" ]] || {
     echo "rust/abi.sh: $crate: fewer than $least declarations were found in its source" >&2
@@ -96,6 +98,44 @@ EOF
         members "$src/fuse.rs"
         echo '_Static_assert(sizeof(struct stat) == ON(144, 128) && sizeof(struct statvfs) == 112, "sizes");'
       } | check "$crate" 140 "libcurl fuse3"
+      ;;
+    thimsy-swap)
+      {
+        cat <<'EOF'
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/dm-ioctl.h>
+#include <linux/fs.h>
+#include <linux/keyctl.h>
+#include <linux/loop.h>
+#include <linux/magic.h>
+#include <linux/msdos_fs.h>
+#include <signal.h>
+#include <stddef.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <sys/mount.h>
+#include <sys/statfs.h>
+#include <sys/syscall.h>
+#include <unistd.h>
+#ifndef OPEN_TREE_CLONE
+#define OPEN_TREE_CLONE 1
+#endif
+EOF
+        numbers "$src/calls.rs" E=E O_=O_ AT_=AT_ OPEN_TREE_CLONE=OPEN_TREE_CLONE MS_=MS_ MNT_=MNT_ UMOUNT_=UMOUNT_ \
+          FAT_=FAT_ ATTR_=ATTR_ LOOP_=LOOP_ LO_=LO_ BLK=BLK DM_=DM_ KEYCTL_=KEYCTL_ MCL_=MCL_ SC_=_SC_
+        members "$src/calls.rs"
+        echo '_Static_assert(sizeof(struct dm_ioctl) == 312 && sizeof(struct dm_target_spec) == 40, "sizes");'
+        echo '_Static_assert(sizeof(struct loop_info64) == 232 && sizeof(struct loop_config) == 304, "sizes");'
+        echo '_Static_assert(sizeof(struct statfs) == 120 && sizeof(struct sigaction) == 152, "sizes");'
+        echo '_Static_assert(KEY_SPEC_PROCESS_KEYRING == -2 && SYS_open_tree == 428, "numbers");'
+        echo '#ifdef __aarch64__'
+        echo '_Static_assert(SYS_add_key == 217 && SYS_keyctl == 219, "numbers");'
+        echo '#else'
+        echo '_Static_assert(SYS_add_key == 248 && SYS_keyctl == 250, "numbers");'
+        echo '#endif'
+      } | check "$crate" 70 ""
       ;;
     *) echo "rust/abi.sh: $crate declares no C library" >&2; exit 2 ;;
   esac

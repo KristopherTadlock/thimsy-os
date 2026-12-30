@@ -1,0 +1,16 @@
+[package]
+name = "thimsy-swap"
+description = "Compressed memory and the swap file on the games drive (linux/docs/session.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "MIT"
+repository.workspace = true
+publish = false
+
+[dependencies]
+nano-rules = { path = "../nano-rules" }
+thimsy-base = { path = "../thimsy-base" }
+
+[lints]
+workspace = true

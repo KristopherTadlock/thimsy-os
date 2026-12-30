@@ -14,20 +14,23 @@ THIMSY_RUST_SITE = $(or $(THIMSY_SRC_DIR),$(DL_DIR)/thimsy-src)
 THIMSY_RUST_SITE_METHOD = file
 THIMSY_RUST_SOURCE = rust-$(THIMSY_RUST_VERSION).tar.gz
 # Rust's standard library is in the archive too.
-THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi, thimsy-sharefs, and what thimsy-start draws with), Apache-2.0 or MIT (the Rust standard library)
+THIMSY_RUST_LICENSE = MIT (the programs and libthimsy_ffi), Apache-2.0 (libnano_ffi, thimsy-sharefs, and what thimsy-start draws with), Apache-2.0 or MIT (nano-rules, in thimsy-swap; the Rust standard library)
 THIMSY_RUST_LICENSE_FILES = LICENSE crates/thimsy-base/LICENSE
-THIMSY_RUST_DEPENDENCIES = host-rustc
+THIMSY_RUST_DEPENDENCIES = host-rustc host-pkgconf
 THIMSY_RUST_INSTALL_STAGING = YES
 THIMSY_RUST_INSTALL_IMAGES = YES
 # Cargo's packages, and the programs among what they make, each for /usr/bin.
 THIMSY_RUST_PACKAGES = nano-ffi-linux thimsy-charge thimsy-ffi thimsy-init thimsy-net \
-	thimsy-stage thimsy-tools thimsy-update
+	thimsy-stage thimsy-swap thimsy-tools thimsy-update
 THIMSY_RUST_PROGRAMS = thimsy-prop thimsy-readfile thimsy-readahead thimsy-stage \
 	thimsy-charge
 # The programs that the session or an init script starts, in /usr/libexec/thimsy,
 # and those of them with a link in /usr/bin, for a person at a shell.
 THIMSY_RUST_HELPERS = first-boot ssh-gate thimsy-net thimsy-update
 THIMSY_RUST_HELPER_LINKS = thimsy-update
+# Those whose name in /usr/libexec/thimsy leaves out the "thimsy-", as D15swap, rcK
+# and the session know thimsy-swap.
+THIMSY_RUST_SHORT_HELPERS = thimsy-swap
 # What thimsy-net is by name, each a link to it in /usr/share/thimsy/net.
 THIMSY_RUST_NET_LINKS = wpa-action wired-action udhcpc.script
 # Root's own, in /usr/sbin.
@@ -42,8 +45,9 @@ THIMSY_RUST_STATIC = thimsy-start
 # (nano/platform/linux/Capabilities.h: /usr/share/thimsy/features/<name>):
 # ota-update shows the System Update row.
 THIMSY_RUST_FEATURES = stage ota-update
-# The packages that declare a C library's calls themselves (THIMSY_RUST_CHECK_ABI).
-THIMSY_RUST_C_USERS =
+# The packages that declare a C library's or the kernel's calls themselves
+# (THIMSY_RUST_CHECK_ABI).
+THIMSY_RUST_C_USERS = thimsy-swap
 
 # WebDAV and FTP network shares (linux/src/thimsy-sharefs/README.md): Nano offers
 # them where the marker is, and the family's network-shares one with it.
@@ -77,10 +81,6 @@ THIMSY_RUST_PROGRAMS += thimsy-btagent
 THIMSY_RUST_C_USERS += thimsy-btagent
 endif
 
-ifneq ($(THIMSY_RUST_C_USERS),)
-THIMSY_RUST_DEPENDENCIES += host-pkgconf
-endif
-
 define THIMSY_RUST_CHECK_SOURCE
 	@test -n "$(THIMSY_GIT_SHA)" || { \
 		echo "thimsy-rust: THIMSY_GIT_SHA is not set; build through linux/build.sh," \
@@ -99,13 +99,12 @@ define THIMSY_RUST_CHECK_COMPILER
 endef
 THIMSY_RUST_PRE_BUILD_HOOKS += THIMSY_RUST_CHECK_COMPILER
 
-# What the programs declare of the image's C libraries, against the headers that
-# the image has: another version of a library, or 64-bit Arm, may differ from the
-# PC's, which tests/run.sh rust reads.
+# What the programs declare of the image's C libraries and of the kernel, against
+# the headers that the image has: another version of a library, or 64-bit Arm, may
+# differ from the PC's, which tests/run.sh rust reads.
 define THIMSY_RUST_CHECK_ABI
-	$(if $(THIMSY_RUST_C_USERS),$(TARGET_MAKE_ENV) CC="$(TARGET_CC)" \
-		PKG_CONFIG="$(PKG_CONFIG_HOST_BINARY)" \
-		bash $(@D)/abi.sh $(THIMSY_RUST_C_USERS))
+	$(TARGET_MAKE_ENV) CC="$(TARGET_CC)" PKG_CONFIG="$(PKG_CONFIG_HOST_BINARY)" \
+		bash $(@D)/abi.sh $(THIMSY_RUST_C_USERS)
 endef
 THIMSY_RUST_PRE_BUILD_HOOKS += THIMSY_RUST_CHECK_ABI
 
@@ -145,6 +144,8 @@ define THIMSY_RUST_INSTALL_TARGET_CMDS
 		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/bin/$(p)$(sep))
 	$(foreach p,$(THIMSY_RUST_HELPERS),$(INSTALL) -D -m 0755 \
 		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/libexec/thimsy/$(p)$(sep))
+	$(foreach p,$(THIMSY_RUST_SHORT_HELPERS),$(INSTALL) -D -m 0755 \
+		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/libexec/thimsy/$(p:thimsy-%=%)$(sep))
 	$(foreach p,$(THIMSY_RUST_ROOT_PROGRAMS),$(INSTALL) -D -m 0755 \
 		$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/sbin/$(p)$(sep))
 	$(foreach p,$(THIMSY_RUST_HELPER_LINKS),ln -sf ../libexec/thimsy/$(p) \
