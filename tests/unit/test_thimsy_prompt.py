@@ -187,7 +187,7 @@ def build_driver(case, gxx):
             srcs.append(os.path.join(work, rel))
     exe = os.path.join(work, "fit")
     case.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-I", work,
-                            os.path.join(FIX, "fit.cpp")] + srcs + ["-o", exe], timeout=300))
+                            os.path.join(FIX, "fit.cpp")] + srcs + util.nano_rust(work) + ["-o", exe], timeout=300))
     return exe, work
 
 

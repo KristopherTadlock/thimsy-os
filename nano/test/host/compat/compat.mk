@@ -90,8 +90,12 @@ COMPAT_LIBTHIMSY_O := $(COMPAT_O)/libthimsy
 COMPAT_LIBTHIMSY_ASAN := $(COMPAT_LIBTHIMSY_O)/asan/libthimsy.a
 COMPAT_LIBTHIMSY_REL := $(COMPAT_LIBTHIMSY_O)/rel/libthimsy.a
 
-NANOCOMPAT_ASAN_LIBS := $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) $(NANOCOMPAT_IMAGE_LDLIBS) -pthread
-NANOCOMPAT_REL_LIBS := $(COMPAT_REL_LIB) $(COMPAT_LIBTHIMSY_REL) $(NANOCOMPAT_IMAGE_LDLIBS) -pthread
+# libthimsy.a has the one Rust library of the program in it, here Nano's (rust/libthimsy.mk), which wants
+# --gc-sections (NanoFfi.h).
+NANOCOMPAT_ASAN_LIBS := $(COMPAT_ASAN_LIB) $(COMPAT_LIBTHIMSY_ASAN) $(NANOCOMPAT_IMAGE_LDLIBS) -pthread -Wl,--gc-sections
+NANOCOMPAT_REL_LIBS := $(COMPAT_REL_LIB) $(COMPAT_LIBTHIMSY_REL) $(NANOCOMPAT_IMAGE_LDLIBS) -pthread -Wl,--gc-sections
+COMPAT_LIBTHIMSY_MAKE = $(MAKE) --no-print-directory -C $(COMPAT_LIBTHIMSY_DIR) O=$(COMPAT_LIBTHIMSY_O) \
+	THIMSY_RUST_LIBRARY=libnano_ffi.a
 
 # One program per test; a program's extra translation units (.cpp, or .c compiled as C).
 COMPAT_TESTS := properties_test system_properties_test log_test refbase_test thread_test bionic_test \
@@ -127,9 +131,9 @@ compat-guard:
 
 # libthimsy, built by its own Makefile into our tree (it decides whether anything is stale).
 compat-libthimsy-asan: | compat-guard
-	@$(MAKE) --no-print-directory -C $(COMPAT_LIBTHIMSY_DIR) O=$(COMPAT_LIBTHIMSY_O) $(COMPAT_LIBTHIMSY_ASAN)
+	@$(COMPAT_LIBTHIMSY_MAKE) $(COMPAT_LIBTHIMSY_ASAN)
 compat-libthimsy-rel: | compat-guard
-	@$(MAKE) --no-print-directory -C $(COMPAT_LIBTHIMSY_DIR) O=$(COMPAT_LIBTHIMSY_O) $(COMPAT_LIBTHIMSY_REL)
+	@$(COMPAT_LIBTHIMSY_MAKE) $(COMPAT_LIBTHIMSY_REL)
 # An empty recipe, so that make looks at the archive again: with none it took it for new every time, and
 # linked every program that has it anew.
 $(COMPAT_LIBTHIMSY_ASAN): compat-libthimsy-asan
@@ -138,7 +142,7 @@ $(COMPAT_LIBTHIMSY_REL): compat-libthimsy-rel
 	@:
 
 compat-libthimsy-check: | compat-guard
-	@$(MAKE) --no-print-directory -C $(COMPAT_LIBTHIMSY_DIR) O=$(COMPAT_LIBTHIMSY_O) check
+	@$(COMPAT_LIBTHIMSY_MAKE) check
 
 $(COMPAT_O)/asan/%.o: $(COMPAT_NANO_DIR)/compat/src/%.cpp | compat-guard
 	@mkdir -p $(@D)

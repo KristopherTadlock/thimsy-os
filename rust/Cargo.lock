@@ -3,8 +3,15 @@
 version = 4
 
 [[package]]
+name = "nano-core"
+version = "0.1.0"
+
+[[package]]
 name = "nano-ffi"
 version = "0.1.0"
+dependencies = [
+ "nano-core",
+]
 
 [[package]]
 name = "nano-ffi-linux"

@@ -29,8 +29,8 @@ export THIMSY_RUST_TARGET_DIR="$out/target"
 crates=(--workspace)
 formatted=(--all)
 if [ "$image" = android ]; then
-  crates=(--package nano-ffi)
-  formatted=(--package nano-ffi)
+  crates=(--package nano-ffi --package nano-core)
+  formatted=(--package nano-ffi --package nano-core)
 fi
 
 failed=""
@@ -57,13 +57,13 @@ pc_library() {
 # The header's functions called from C++, compiled as Nano's own unit tests are.
 abi() {
   pc_library &&
-    g++ -std=gnu++17 -Wall -Wextra -Werror -I nano rust/crates/nano-ffi/tests/abi.cpp "$out/host/libnano_ffi.a" -o "$out/abi" &&
+    g++ -std=gnu++17 -Wall -Wextra -Werror -I nano rust/crates/nano-ffi/tests/abi.cpp "$out/host/libnano_ffi.a" -Wl,--gc-sections -o "$out/abi" &&
     "$out/abi"
 }
 # exports HEADER PREFIX LIBRARY: the library's own functions with that prefix are the header's.
 exports() {
   local declared exported
-  declared="$(grep -oE "\\b$2_\\w+\\(" "$1" | tr -d '(' | sort -u)"
+  declared="$(grep -oE "\\b$2_\\w+\\(|\\((nano_ffi_\\w+)\\);" "$1" | tr -d '();' | sort -u)"
   exported="$(nm --defined-only --extern-only "$3" 2>/dev/null | awk -v p="^$2_" '$2 == "T" && $3 ~ p { print $3 }' | sort -u)"
   [ -n "$exported" ] && [ "$declared" = "$exported" ] || {
     echo "$1 declares: $declared" >&2

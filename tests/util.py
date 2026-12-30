@@ -9,6 +9,7 @@ import atexit
 import hashlib
 import importlib.util
 import os
+import re
 import shutil
 import signal
 import stat
@@ -179,6 +180,39 @@ def _kill_group(proc):
         proc.kill()
     except OSError:
         pass
+
+
+def android_rust_files():
+    """The files and folders under rust/ that Android's build has a copy of (patch_series.sh), a folder as a file in it:
+    what a stand-in for the repository needs before the scripts take its rust/ for whole."""
+    names = re.search(r'(?m)^THIMSY_RUST_ANDROID="(.*)"$',
+                      slurp(os.path.join(ROOT, "tools", "nano-tree", "patch_series.sh"), text=True)).group(1)
+    return [name + "/lib.rs" if name.endswith("/src") else name for name in names.split()]
+
+
+_NANO_RUST = []
+# What a layer over Nano's Rust includes.
+NANO_RUST_HEADERS = ("NanoFfi.h", "NanoFfiCall.h", "NanoFfiWire.h")
+
+
+def nano_rust(work=None):
+    """What a g++ line needs that has one of Nano's files whose code is Rust: the library, which rust/build.sh makes
+    (its compiler is downloaded the first time) where the C++ suites have theirs, and --gc-sections (nano/NanoFfi.h). It
+    goes after the sources. WORK: a folder that the sources were copied to, which gets the headers of it."""
+    if work:
+        for name in NANO_RUST_HEADERS:
+            shutil.copyfile(os.path.join(ROOT, "nano", name), os.path.join(work, name))
+    if not _NANO_RUST:
+        if sys.platform != "linux" or os.uname().machine != "x86_64":
+            raise unittest.SkipTest("Nano's Rust library is built on x86-64 Linux")
+        key = run(["cksum"], input=ROOT).stdout.split()[0]
+        out = os.path.join(os.path.expanduser("~"), ".cache", "thimsy", "rust-" + key)
+        proc = run(["bash", os.path.join(ROOT, "rust", "build.sh"), "x86_64-unknown-linux-gnu", os.path.join(out, "lib"),
+                    "libnano_ffi.a"], env={"THIMSY_RUST_TARGET_DIR": os.path.join(out, "target")}, timeout=900)
+        if proc.returncode:
+            raise AssertionError("rust/build.sh failed:\n" + proc.stderr)
+        _NANO_RUST.append(os.path.join(out, "lib", "libnano_ffi.a"))
+    return [_NANO_RUST[0], "-Wl,--gc-sections"]
 
 
 def run(cmd, env=None, cwd=None, input=None, timeout=120, path_prepend=()):

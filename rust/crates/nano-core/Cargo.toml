@@ -1,0 +1,12 @@
+[package]
+name = "nano-core"
+description = "Nano's shared logic: what works without its menu, a player or a controller. No unsafe code"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "Apache-2.0"
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

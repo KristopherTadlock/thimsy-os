@@ -14,19 +14,61 @@
  * limitations under the License.
  */
 
-// Nano's Rust, as its C++ sees it: one function here for each that rust/crates/nano-ffi exports, all in one
-// static library (libnano_ffi). Android: built before Android's own build and put beside Android.bp
-// (scripts/aosp/system.sh). Linux: linux/package/thimsy-rust. The two sides are held together by
-// rust/crates/nano-ffi/tests/abi.cpp (tests/run.sh rust), which calls everything declared here.
+// Nano's Rust, as its C++ sees it: one line here for each function that rust/crates/nano-ffi exports, all in one static
+// library (libnano_ffi). Android: built before Android's own build and put beside Android.bp (scripts/aosp/system.sh).
+// Linux: linux/package/thimsy-rust. tests/rust.sh holds the names to the library's.
+//
+// A module that is Rust keeps its header and a .cpp file that calls these functions through NanoFfiCall.h. All have one
+// form: the arguments and the answer are values written one after another (NanoFfiWire.h), and what each takes and gives
+// is in the module's file in rust/crates/nano-ffi/src.
+//
+// A program that links the library links with --gc-sections: the library calls zlib and others for some modules, and a
+// program without those modules does not have them.
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
+#include <atomic>
 #include <string>
+
+extern "C" {
 
 // The library's version and the compiler's, "nano-ffi 0.1.0, rustc 1.97.1", as snprintf writes: at most
 // `size` bytes at `out` with the closing NUL, and the length of the whole text is returned.
-extern "C" size_t nano_ffi_version(char* out, size_t size);
+size_t nano_ffi_version(char* out, size_t size);
+
+// Values that the library owns until nano_ffi_free gets them back.
+struct NanoFfiAnswer {
+    uint8_t* data;
+    size_t size;
+    size_t room;
+};
+void nano_ffi_free(NanoFfiAnswer answer);
+
+// What the Rust may ask of its caller while it runs (NanoFfiCall.h's Host). `ask` answers with one nano_ffi_answer.
+struct NanoFfiHost {
+    void* context;
+    void (*ask)(void* context, uint32_t which, const uint8_t* asked, size_t size, void* to);
+    const std::atomic<bool>* stopped;
+};
+void nano_ffi_answer(void* to, const uint8_t* bytes, size_t size);
+
+typedef NanoFfiAnswer (*NanoFfiFunction)(void* self, const NanoFfiHost* host, const uint8_t* data, size_t size);
+typedef void* (*NanoFfiNew)(const NanoFfiHost* host, const uint8_t* data, size_t size);
+typedef void (*NanoFfiDrop)(void* self);
+#define NANO_FFI_CALL(name) NanoFfiAnswer name(void* self, const NanoFfiHost* host, const uint8_t* data, size_t size)
+#define NANO_FFI_NEW(name) void* name(const NanoFfiHost* host, const uint8_t* data, size_t size)
+#define NANO_FFI_DROP(name) void name(void* self)
+
+// NanoJson.cpp
+NANO_FFI_CALL(nano_ffi_json_parse);
+NANO_FFI_CALL(nano_ffi_json_serialize);
+NANO_FFI_CALL(nano_ffi_json_utf8_text);
+
+}  // extern "C"
+
+static_assert(sizeof(std::atomic<bool>) == 1, "Rust has it as an AtomicBool");
 
 namespace android {
 namespace nanoffi {

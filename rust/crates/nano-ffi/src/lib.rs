@@ -5,6 +5,12 @@
 //!
 //! All of Nano's Rust goes into this one static library. Two in one program do not link: each brings its
 //! own copy of the standard library's symbols.
+//!
+//! The code is in nano-core, without any `unsafe`. Here is a file for each module with its functions for C++, all of one
+//! form ([`bridge`]).
+
+pub mod bridge;
+pub mod json;
 
 use std::ffi::c_char;
 

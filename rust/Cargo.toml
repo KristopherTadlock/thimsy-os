@@ -3,6 +3,7 @@
 [workspace]
 resolver = "2"
 members = [
+    "crates/nano-core",
     "crates/nano-ffi",
     "crates/nano-ffi-linux",
     "crates/nano-rules",

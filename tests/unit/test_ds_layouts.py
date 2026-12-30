@@ -231,7 +231,8 @@ class Engine(util.TestCase):
         self.assertOk(util.run([gxx, "-std=c++17", "-Wall", "-Werror", "-I", stubs, "-I", units.GTEST, "-I", work,
                                 os.path.join(FIXTURE, "provision_test.cpp"), os.path.join(work, "NanoHotkeys.cpp"),
                                 os.path.join(work, "NanoJson.cpp"),
-                                os.path.join(work, "NanoProvisionFile.cpp"), os.path.join(work, "NanoHotkeysRun.cpp"), "-o", exe], timeout=300))
+                                os.path.join(work, "NanoProvisionFile.cpp"), os.path.join(work, "NanoHotkeysRun.cpp")]
+                              + util.nano_rust(work) + ["-o", exe], timeout=300))
         apps = self.path("apps")
         os.makedirs(apps)
         # Azahar 2127.1.1's own default config.ini, as the patch ships it among Nano's test fixtures.

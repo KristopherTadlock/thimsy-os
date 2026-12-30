@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/Android.bp b/frameworks/base/cmds/gammaos-nano/Android.bp
-index 0f747c9a45c..e013499bc09 100644
+index 0f747c9a45c..db4fb7bad03 100644
 --- a/frameworks/base/cmds/gammaos-nano/Android.bp
 +++ b/frameworks/base/cmds/gammaos-nano/Android.bp
 @@ -45,8 +45,18 @@ cc_binary {
@@ -215,7 +215,7 @@ index 0f747c9a45c..e013499bc09 100644
          "nano_xmb_icons",
          "nano_xmb_normalmaps",
          "nano_xmb_glass",
-@@ -204,17 +296,97 @@ cc_binary {
+@@ -204,17 +296,114 @@ cc_binary {
          "nano_xmb_photoviewer",
          "nano_xmb_backgrounds",
          "nano_xmb_systemstatus",
@@ -236,19 +236,36 @@ index 0f747c9a45c..e013499bc09 100644
 +cc_prebuilt_library_static {
 +    name: "libnano_ffi",
 +    enabled: false,
++    host_supported: true,
 +    arch: {
 +        arm64: {
-+            enabled: true,
 +            srcs: ["prebuilt/libnano_ffi.a"],
 +        },
 +    },
++    target: {
++        android_arm64: {
++            enabled: true,
++        },
++        linux_glibc_x86_64: {
++            enabled: true,
++            srcs: ["prebuilt/libnano_ffi_host.a"],
++        },
++    },
 +    stl: "none",
++}
++
++// For every program with one of Nano's files whose code is Rust. --gc-sections: NanoFfi.h says why.
++cc_defaults {
++    name: "libnano_ffi_defaults",
++    static_libs: ["libnano_ffi"],
++    ldflags: ["-Wl,--gc-sections"],
 +}
 +
 +// The background scrape service (NanoScrapeWorker.cpp, started by gammaos-nano.rc): only the
 +// scraper, so a scrape running next to a game costs a few MB rather than a second copy of Nano.
 +cc_binary {
 +    name: "gammaos-nano-scrape",
++    defaults: ["libnano_ffi_defaults"],
 +    cflags: [
 +        "-Wall",
 +        "-Werror",
@@ -271,9 +288,9 @@ index 0f747c9a45c..e013499bc09 100644
 +        "liblog",
 +        "libutils",
 +        "libz",
-+    ],
-+}
-+
+     ],
+ }
+ 
 +// The boot screen's picture (bootscreen/NanoBootArt.cpp), drawn on the host for the bootloader's
 +// logo partition (scripts/bootlogo.py in thimsy-os) exactly as Nano draws it.
 +cc_binary_host {
@@ -294,7 +311,7 @@ index 0f747c9a45c..e013499bc09 100644
 +        "NanoFontIndex.cpp",
 +        "NanoFontStream.cpp",
 +        "fontpack/nano_fontpack_tool.cpp",
-     ],
++    ],
 +    cflags: ["-Wall", "-Werror"],
 +    static_libs: ["libft2.nodep"],
 +}
@@ -305,8 +322,8 @@ index 0f747c9a45c..e013499bc09 100644
 +    src: "bootscreen/thimsy.svg",
 +    sub_dir: "nano_xmb/boot",
 +    filename: "logo.svg",
- }
- 
++}
++
  // Vendored liba52 (a52dec 0.7.4, GPL-2) - AC-3 decoder. The device has no hardware
  // or software AC-3 codec, so NanoAc3 uses this to decode AC-3 audio in .ts / MKV / VOB.
 -// Pure-C generic path (no SIMD / djbfft / memalign); -w because the 2002-era source
@@ -316,7 +333,7 @@ index 0f747c9a45c..e013499bc09 100644
  cc_library_static {
      name: "liba52_nano",
      srcs: [
-@@ -245,10 +417,11 @@ cc_library_static {
+@@ -245,10 +434,11 @@ cc_library_static {
  
  // Vendored nanosvg (github.com/memononen/nanosvg, zlib license) - header-only SVG
  // parser + rasterizer. The ES-DE theme engine rasterizes theme logo/console SVGs to
@@ -329,7 +346,7 @@ index 0f747c9a45c..e013499bc09 100644
      srcs: ["nanosvg/nanosvg_impl.c"],
      local_include_dirs: ["nanosvg"],
      export_include_dirs: ["nanosvg"],
-@@ -266,53 +439,6 @@ cc_library_static {
+@@ -266,53 +456,6 @@ cc_library_static {
      ],
  }
  
@@ -383,7 +400,7 @@ index 0f747c9a45c..e013499bc09 100644
  sh_binary {
      name: "nano-ce-unlock.sh",
      src: "nano-ce-unlock.sh",
-@@ -323,35 +449,94 @@ sh_binary {
+@@ -323,35 +466,95 @@ sh_binary {
      src: "nano-pmdown.sh",
  }
  
@@ -408,6 +425,7 @@ index 0f747c9a45c..e013499bc09 100644
 +// No EGL and no GLES: it draws with the CPU into its own SurfaceFlinger layer.
 +cc_binary {
 +    name: "nano-rescue",
++    defaults: ["libnano_ffi_defaults"],
 +    srcs: [
 +        "rescue/nano_rescue.cpp",
 +        "NanoRescueCore.cpp",
@@ -492,7 +510,7 @@ index 0f747c9a45c..e013499bc09 100644
  // ES-DE built-in asset SVGs the theme engine falls back to when a theme does not
  // ship its own: the helpsystem button glyphs (the legend icons at the bottom of
  // every view), the per-controller badge icons, and the metadata badge icons.
-@@ -376,9 +561,13 @@ prebuilt_etc {
+@@ -376,9 +579,13 @@ prebuilt_etc {
      sub_dir: "nano_esde_assets/badges",
  }
  
@@ -507,7 +525,7 @@ index 0f747c9a45c..e013499bc09 100644
      sub_dir: "nano_xmb/wave",
  }
  
-@@ -388,12 +577,6 @@ prebuilt_etc {
+@@ -388,12 +595,6 @@ prebuilt_etc {
      sub_dir: "nano_xmb/gradients",
  }
  
@@ -520,7 +538,7 @@ index 0f747c9a45c..e013499bc09 100644
  prebuilt_etc {
      name: "nano_xmb_icons",
      srcs: ["ps3xmb/icons/*.png"],
-@@ -423,7 +606,27 @@ prebuilt_etc {
+@@ -423,7 +624,27 @@ prebuilt_etc {
  // /data/system/nano_xmb/audio/ first (dev override), else this install path.
  prebuilt_etc {
      name: "nano_xmb_audio",
@@ -549,7 +567,7 @@ index 0f747c9a45c..e013499bc09 100644
      sub_dir: "nano_xmb/audio",
  }
  
-@@ -510,6 +713,13 @@ prebuilt_etc {
+@@ -510,6 +731,13 @@ prebuilt_etc {
          "ps3xmb/i18n/ar.json",
          "ps3xmb/i18n/tr.json",
          "ps3xmb/i18n/pl.json",
@@ -563,7 +581,7 @@ index 0f747c9a45c..e013499bc09 100644
      ],
      sub_dir: "gammaos-nano/i18n",
  }
-@@ -543,7 +753,12 @@ prebuilt_etc {
+@@ -543,7 +771,12 @@ prebuilt_etc {
  // first, this is the bundled fallback).
  prebuilt_etc {
      name: "nano_xmb_nds",
@@ -577,7 +595,7 @@ index 0f747c9a45c..e013499bc09 100644
      sub_dir: "nano_xmb/nds",
  }
  
-@@ -558,20 +773,456 @@ prebuilt_etc {
+@@ -558,20 +791,459 @@ prebuilt_etc {
      sub_dir: "nano_xmb/daijishou",
  }
  
@@ -624,6 +642,7 @@ index 0f747c9a45c..e013499bc09 100644
 +
 +cc_defaults {
 +    name: "gammaos_nano_test_defaults",
++    defaults: ["libnano_ffi_defaults"],
 +    compile_multilib: "64",
 +    cflags: [
 +        "-Wall",
@@ -649,8 +668,8 @@ index 0f747c9a45c..e013499bc09 100644
 +        "NanoTouch.cpp",
 +        "NanoBidi.cpp",
 +        "NanoUtf8Case.cpp",
-         "NanoJson.cpp",
-         "NanoI18n.cpp",
++        "NanoJson.cpp",
++        "NanoI18n.cpp",
 +        "NanoNdsBanner.cpp",
 +        "NanoBiosCatalog.cpp",
 +        "NanoEsdeTheme.cpp",
@@ -744,7 +763,7 @@ index 0f747c9a45c..e013499bc09 100644
 +    srcs: [
 +        "test/unit/NanoFastMath_test.cpp",
 +        "test/unit/NanoJson_test.cpp",
-+        "NanoJson.cpp",
+         "NanoJson.cpp",
 +        "NanoMonitorPolicy.cpp",
 +    ],
 +    cflags: [
@@ -820,7 +839,7 @@ index 0f747c9a45c..e013499bc09 100644
 +        "NanoAppFiles.cpp",
 +        "NanoBiosUtil.cpp",
 +        "NanoBiosCatalog.cpp",
-+        "NanoI18n.cpp",
+         "NanoI18n.cpp",
 +        "NanoJson.cpp",
 +    ],
 +    local_include_dirs: ["test/unit"],
@@ -913,6 +932,7 @@ index 0f747c9a45c..e013499bc09 100644
 +// the layout at any size: nano-buttonmap SCENE.json FONT ARTDIR W H OUT.rgba.
 +cc_binary_host {
 +    name: "nano-buttonmap",
++    defaults: ["libnano_ffi_defaults"],
 +    srcs: [
 +        "tools/nano_buttonmap.cpp",
 +        "NanoButtonMap.cpp",
@@ -974,6 +994,7 @@ index 0f747c9a45c..e013499bc09 100644
 +
 +cc_defaults {
 +    name: "gammaos_nano_fuzz_defaults",
++    defaults: ["libnano_ffi_defaults"],
 +    host_supported: true,
 +    cflags: [
 +        "-Wall",
