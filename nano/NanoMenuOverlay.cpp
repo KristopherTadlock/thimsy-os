@@ -2353,10 +2353,7 @@ bool NanoMenu::aheadSlice() {
              && aheadSmall() == small && aheadLeft());
     // The GPU's share of it (uploads, mipmaps, the glyphs' blits) done before the next slice, so it never
     // queues up in front of the game's frames or of the raise's first one.
-    // While the menu is open a GPU that hangs here is told to nano-rescue, as one that hangs in render().
-    nanorescue::GpuSub shown(mOverlayMode && mOverlayShown ? mHb : nullptr, overlayNowNs());
     glFinish();
-    shown.end(overlayNowNs());
     const int64_t endMs = uptimeMillis();
     mAheadCpuMs += partMs - startMs;
     mAheadGpuMs += endMs - partMs;
@@ -2440,6 +2437,8 @@ void NanoMenu::overlayAheadTick() {
     if (small && !aheadSmall())
         ALOGI("overlay: the menu's small set built behind the app: %d parts in %lld ms, RAM free %ld MB before, "
               "%ld MB now", mAheadParts, (long long)(uptimeMillis() - mAheadStartMs), mAheadFreeMb, overlayFreeRamMb());
+    if (small && app == nanoseam::overlaylayer::AppBehind::Starting && mAheadPhase == kAheadRehearse)
+        property_set("sys.gammaos.nano.raise_ready", "parts");   // all but the picture, before the app's own
     if (!left) aheadLogBuilt("behind the app");
     if (!left) overlayMemoryNote("with the menu built behind the app");
 }
@@ -2483,7 +2482,11 @@ void NanoMenu::overlayRestTick() {
         && !mOverlayLaunchPending && !mOskOverApp && !mPromptUp && !ndsInModal() && !ndsPlayerActive()
         && !(mNdsTheme && mNdsIntroStart > 0 && now - mNdsIntroStart <= 3000);   // the DSi look's entrance
     if (mAhead.next(now, still, /*left=*/true, overlayRaiseRamMb) != overlayraise::Ahead::Do::Part) return;
-    if (!aheadSlice()) aheadLogBuilt("while it was open");
+    // A GPU that hangs here, in an upload or at the end, is told to nano-rescue as one that hangs in render().
+    nanorescue::GpuSub shown(mHb, overlayNowNs());
+    const bool left = aheadSlice();
+    shown.end(overlayNowNs());
+    if (!left) aheadLogBuilt("while it was open");
 }
 
 // --- what the menu draws from, in RAM ---------------------------------------------------------------
