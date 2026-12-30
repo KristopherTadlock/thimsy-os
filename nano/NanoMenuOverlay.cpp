@@ -82,6 +82,7 @@
 #include "platform/seams/MenuFeed.h"       // the number of the summon a raise answers; a touch-only menu's chords
 #include "platform/seams/OverlayLaunch.h"  // parity item 4: close/start over a game
 #include "platform/seams/OverlayLayer.h"   // the overlay's layer: ready, show, hide, opacity
+#include "platform/seams/Programs.h"       // why a program on the games drive did not start
 #include "platform/seams/SecondScreen.h"   // Dual Screen from the platform where it lights the second screen
 
 #include <stdlib.h>
@@ -4053,12 +4054,13 @@ void NanoMenu::overlayLaunchFailed(const std::string& target) {
     mDisplayDirty = true;
 }
 
-void NanoMenu::overlaySwitchRefused(bool game, bool held, const std::string& old) {
+void NanoMenu::overlaySwitchRefused(bool game, bool held, const std::string& old, const std::string& why) {
     // Worker thread: post to the menu thread (overlayPoll consumes it). Nothing was closed and the
     // platform's pause still holds the game (Linux: the stage's reason menu and the hook's gate), but
     // overlayLaunchCommand let go of the menu's hold record and of the app under the overlay: the poll
     // takes both again. The flag is set last, so the poll that sees it sees the rest.
     mSwitchRefusedOld = old;
+    mSwitchRefusedWhy = why;
     mSwitchRefusedGame = game;
     mSwitchRefusedHeld = held;
     mSwitchRefused = true;
@@ -4342,7 +4344,8 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
                     }
                     if (parkOld && keys.record != LaunchKeys::Record::None) restoreLaunchRecord(oldRecord);
                     property_set("sys.gammaos.nano.killing", "0");
-                    if (parkOld) overlaySwitchRefused(game, held, old);   // nothing was parked: it is still held
+                    if (parkOld)   // nothing was parked: it is still held
+                        overlaySwitchRefused(game, held, old, nanoseam::programs::troubleText(startWhy));
                 }
                 return;
             }
@@ -4408,6 +4411,7 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
         // NOT force-stop the very process we kept alive (which would cold-restart it).
         mOverlayPausedPkg.clear();
     } else {
+        if (programRefused(std::string(), pkg, false)) return true;
         // Another app replaces the game: its record is written as the launch goes ahead, and as it starts
         // the next boot has no game to resume (launchInstalledApp's rule at the home).
         keys.record = LaunchKeys::Record::App;
@@ -4733,6 +4737,7 @@ void NanoMenu::overlayPoll() {
     // later (overlayAction below, and the early-return branches take and drop it).
     nanoplat::Power& power = *nanoplat::get().power;
     const bool shuttingDown = power.shutdownStarted();
+    if (shuttingDown) sayPowerGoes(power.shutdownRestarts());
     if (shuttingDown && mOverlayShown && !mOverlayWallpaper) {
         ALOGI("overlay: shutdown started, letting the game go so it can save");
         overlayPauseRelease(overlaypause::releaseCall(overlayGameRelease(), false, true, false));
@@ -4756,8 +4761,9 @@ void NanoMenu::overlayPoll() {
         // nothing is sent; Linux's pause returns early), so the menu's close resumes it.
         if (mOverlayPausedPkg.empty()) mOverlayPausedPkg = mSwitchRefusedOld;
         if (mSwitchRefusedHeld.exchange(false)) overlayGameHold(overlaypause::kReasonMenu, true);
+        // "It" is the game still under the menu: not said after a sentence about another program.
         showXmbMessage(trDyn(mSwitchRefusedGame.load() ? "The game did not start" : "The app did not start"),
-                       trDyn("It is still running."), 300);
+                       mSwitchRefusedWhy.empty() ? std::string(trDyn("It is still running.")) : mSwitchRefusedWhy, 300);
         mDisplayDirty = true;
     }
     // Deferred dismiss after launching another app from the overlay: hold the
@@ -5067,6 +5073,7 @@ void NanoMenu::overlayLaunchGame() {
 
     // Same emulator guard as the home launcher: if the core .so or standalone app is not on the
     // device, warn instead of replacing the running app with an emulator that immediately dies.
+    if (programRefused(standalone ? std::string() : coreSo, standalone ? launchPkg : std::string(), true)) return;
     if (standalone) {
         if (!packageInstalled(launchPkg)) { showEmuMissingMsg(romName, true); return; }
     } else if (coreSo.empty() || !coreSoExists(coreSo)) {   // "" counts as there: no core to check

@@ -23,7 +23,7 @@ What Android's `setup.sh` does, and what Linux needs of it. The base script is n
 | Unpack the ROM pack and set `sys.gammaos.nano.scrape_reload` (30-bundled-roms) | `D60firstboot` copies the pack-ins to the games drive and sets the same key (DECISIONS CU-W40-D9b-1). |
 | Copy `/system/etc/gammaos/nano_systems.json` to `/data/system/` on a fresh setup (50-nano) | Nano seeds it itself at first start (`seedSystemsConfig`); shipping the file is plan item 2. |
 | MTP as the default USB mode (25-usb-mtp) | thimsy-session's Usb module serves MTP by default (OA-60, MTP Q1). |
-| Add Beneath a Steel Sky to `scummvm.ini` (46-scummvm-game) | Missing, but moot until ScummVM is built (plan item 3). |
+| Add Beneath a Steel Sky to `scummvm.ini` (46-scummvm-game) | Nano adds the section once the games drive has the game, and once only (DECISIONS CU-SCUMMVM-SKY-1). |
 
 So the only Linux first-boot work that the wizard should wait for is the deferred boot work (the games drive, the pack-ins and the scrape reload), which is root's and already runs in `D60firstboot`. rcD leaves `/run/thimsy/boot/deferred-done` when every deferred script has ended (`linux/docs/init.md:101-109`), and Linux's Volumes seam already reads that marker (`nano/platform/linux/Volumes.cpp:100`).
 
@@ -43,7 +43,7 @@ A fresh Linux install, and a Linux device after Restore Default Settings, runs t
 ## Not in scope
 
 - Shipping the full systems list (plan item 2).
-- ScummVM's pack-in entry in `scummvm.ini` (moot until plan item 3, the light profile's emulators, builds ScummVM).
+- ScummVM's pack-in entry in `scummvm.ini`: not first boot's work. It names the drive, and a kept drive or a new settings partition needs it as well, so Nano does it at the home (DECISIONS CU-SCUMMVM-SKY-1).
 - Pre-seeding Wi-Fi, language or time zone from the installer. PR #117 writes only `ro.thimsy.install.{device,installer,profile}` and says no decision collects the rest (FEATURE-GAPS Y-4, A65). The wizard still asks.
 - D12's preselected package profile in the wizard (waits for A77's audit, FEATURE-GAPS Y-4).
 - The installer's own first-start work (#115 to #118, #120).
@@ -105,7 +105,7 @@ rcS, then Nano starts (no `setup_done`), wizard Welcome to Time Zone while rcD r
 ## Dependencies
 
 - Plan item 2 (Ship the full systems list): independent; together they make the first home complete.
-- Plan item 3 (light profile emulators): would bring ScummVM, after which the Beneath a Steel Sky step becomes a real gap (FEATURE-GAPS E-25).
+- Plan item 3 (light profile emulators): would bring ScummVM, after which the Beneath a Steel Sky step was a real gap (FEATURE-GAPS E-25), closed on 2026-12-29 (DECISIONS CU-SCUMMVM-SKY-1).
 - Open PRs: none overlap. SYNC54 (#110 to #113) does not touch `NanoMenuSetupWizard.cpp` or `NanoMenuUtils.h` (checked against `wt-sync54`); it touches `NanoMenu.cpp`, so whichever merges second rebases the one-line change at 4716. #117's preseed is read-only and stays as it is.
 
 ## Risks

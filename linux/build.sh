@@ -918,10 +918,14 @@ docker run --rm --init --name "$CONTAINER" --platform "$PLATFORM" \
     for d in $THIMSY_DEVICES; do
       rm -rf "/images/cards/$d" /images/thimsy-linux-*"-$d.update.tar"
     done
+    rm -rf /images/cards/.family /images/cards/.programs
   elif [ "$PUBLISH" = 0 ]; then
     rm -rf /images/cards /images/legal-info /images/thimsy-linux-*.update.tar /images/thimsy-*.img* /images/*.erofs
   fi
-  cp -r --sparse=never "$O"/images/. /images/
+  # programs-cache is for the next build in this tree (10-erofs.sh).
+  for f in "$O"/images/*; do
+    [ "${f##*/}" = programs-cache ] || cp -r --sparse=never "$f" /images/
+  done
   [ ! -d "$O/legal-info" ] || cp -r "$O/legal-info" /images/
 ' || die 1 "the build failed; log: $IMAGES/$LOG_NAME"
 if [ "$fetch" = 1 ]; then

@@ -324,6 +324,28 @@ TEST(ProvisionFileOnce, JsonKeysOnceOnly) {
     EXPECT_EQ("not json", slurp(dir / "c.json"));
 }
 
+// A key a later version adds to the rule (Joey64's renderer on Linux) is set once on a card that already had the
+// others, and the user's pick of either stays from then on.
+TEST(ProvisionFileOnce, JsonKeyAddedToTheRuleLaterIsSetOnce) {
+    nanotest::TempDir dir("provision");
+    const std::string sc = dir / "owned.json";
+    const std::string json = dir / "all.json";
+    spit(json, "{}\n");
+    const njson::Value before = rule(R"({"format": "json_keys", "mode": "once", "values": {"shader": "sharp"}})");
+    ASSERT_TRUE(prov::provisionFile(json, before, withSidecar(sc)));
+    spit(json, "{\"shader\": \"none\"}\n");
+    const njson::Value now = rule(
+        R"({"format": "json_keys", "mode": "once", "values": {"shader": "sharp", "renderer": "gliden64"}})");
+    EXPECT_TRUE(prov::provisionFile(json, now, withSidecar(sc)));
+    njson::Value v;
+    ASSERT_TRUE(njson::parse(slurp(json), &v));
+    EXPECT_EQ("none", v.getString("shader"));
+    EXPECT_EQ("gliden64", v.getString("renderer"));
+    spit(json, "{\"shader\": \"none\", \"renderer\": \"parallel\"}\n");
+    EXPECT_TRUE(prov::provisionFile(json, now, withSidecar(sc)));
+    EXPECT_EQ("{\"shader\": \"none\", \"renderer\": \"parallel\"}\n", slurp(json));
+}
+
 // "xml_prefs" once (YabaSanshiro 2's preferences on Android): recorded by the escaped name.
 TEST(ProvisionFileOnce, XmlPrefsOnceAndTheUsersPickStays) {
     nanotest::TempDir dir("provision");

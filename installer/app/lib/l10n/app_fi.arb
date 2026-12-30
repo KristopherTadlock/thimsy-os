@@ -295,6 +295,8 @@
   "linuxStorageFailed": "Ei kopioitu (kortti voi olla täynnä tai viallinen, tai tiedostoa ei voitu lukea):",
   "linuxListMore": "…ja {count} muuta",
   "linuxAdoptedNote": "Olemassa oleva Thimsy-pelikirjasto löytyi sieltä, minne peliasema tulee. Se säilytetään, sitä ei pyyhitä, eikä ensimmäinen käynnistys alusta sitä tai kopioi mukana tulevia pelejä sille.",
+  "linuxProgramsMissing": "Emulaattorit eivät ole vielä tällä kortilla. Kopioi koko Thimsyn päivitystiedosto (sen nimessä on ”full” ja se päättyy .update.tar) kortille ja valitse sitten laitteessa Asetukset > Ohjelmat > Hae kaikki takaisin.",
+  "linuxRawImageNote": "Levykuvan kirjoittaminen toisella ohjelmalla poistaa kortin pelit. Vain tämä asennusohjelma säilyttää ne.",
   "linuxMinCard": "Tämä laite tarvitsee vähintään {size} kortin.",
   "linuxPackinsHelp": "Jätä tyhjäksi ohittaaksesi. Kansio, joka on mukana tulevien pelien puun muotoinen (ROMs/ ja ES-DE/); laitteen ensimmäinen käynnistys kopioi myös omat mukana tulevat pelinsä, joten tämä voi kahdentaa ne.",
   "linuxStoragePreviewReport": "Loisi kansioita: {folders} · kopioisi: {copied} · jo paikallaan: {kept} · muuttamiasi tiedostoja säilytettäisiin: {changed} · sijoittamatta: {unplaced}",

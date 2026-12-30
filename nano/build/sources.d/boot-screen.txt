@@ -2,10 +2,12 @@
 # (NanoBootPack.cpp; bootscreen/pack.mk's tool writes the picture on the build machine, and no target
 # build compiles that), the picture in Nano's first buffer, and thimsy-splash, whose two files
 # nano/CMakeLists.txt builds into their own executable (NANO_LINUX_SPLASH, _MAIN) and keeps out of
-# nano_platform_linux. Android draws its boot screen itself (NanoBootScreen.cpp): nothing here is in
+# nano_platform_linux. StartScreen.cpp is the start system's screen (linux/docs/update.md), which
+# linux/src/thimsy-update and pack.mk's tool compile themselves. Android draws its boot screen itself (NanoBootScreen.cpp): nothing here is in
 # Android.bp.
 [linux]
 platform/linux/splash/NanoBootPack.cpp
+platform/linux/splash/StartScreen.cpp
 platform/linux/display/BootPicture.cpp
 platform/linux/splash/SplashCore.cpp
 platform/linux/splash/splash_main.cpp

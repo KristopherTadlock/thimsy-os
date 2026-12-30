@@ -286,6 +286,11 @@ class CommittedTree(unittest.TestCase):
         self.assertEqual(have, {opt: want for opt, (want, _) in pinned.items()})
         for opt in ("CONFIG_ZRAM", "CONFIG_BLK_DEV_DM", "CONFIG_DM_CRYPT", "CONFIG_CRYPTO_ADIANTUM"):
             self.assertEqual(have.get(opt), "m", opt)   # nothing of it is loaded before the menu
+        # The programs' files on the games drive (linux/docs/programs.md 3.4).
+        have = kernel_options(LINUX / "board/common/linux.d/programs.fragment")
+        pinned = kconfig.read_critical(CRITICAL.parent / "kernel-critical.d" / "programs.conf", "")
+        self.assertEqual(have, {opt: want for opt, (want, _) in pinned.items()})
+        self.assertEqual(have.get("CONFIG_DM_VERITY"), "m")
         packs = [n for n, m in self.merges.items() if m.is_y("BR2_LINUX_KERNEL")]
         self.assertGreaterEqual(len(packs), 3)
         for name in packs:
@@ -293,7 +298,8 @@ class CommittedTree(unittest.TestCase):
                 dirs = self.merges[name].value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES").split()
                 self.assertIn("/board/common/linux.d", dirs[0])
                 built = self.tree.build_merge(name).value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
-                self.assertIn("board/common/linux.d/swap.fragment", built.split()[0])
+                self.assertIn("board/common/linux.d/swap.fragment", built)
+                self.assertIn("board/common/linux.d/programs.fragment", built)
 
     def test_every_critical_section_is_a_familys(self):
         # A section no family has ("[rk3566]", "[RK3556]") would hold nobody to its options.

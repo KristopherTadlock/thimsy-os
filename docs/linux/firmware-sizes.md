@@ -17,7 +17,7 @@ newest upstream linux-firmware tag (20261124) with any pack that is on by
 default for that device, **plus 32 MiB of padding** (section 1). That gives
 **64 MiB** for H700, RK3326, RK3399, RK3566, RK3576, RK3588, S922X, SDM845,
 SM4450 and SM6115, and **96 MiB** for SM8250, SM8550, SM8650 and SM8750.
-RK3566 keeps 64 MiB, so its games start stays at 2474 MiB. Every family has
+RK3566 keeps 64 MiB, so its games start does not move for the firmware's sake. Every family has
 37.1 MiB (SM6115) to 63.5 MiB (RK3399) free at its size.
 
 **Earlier rules, replaced.** OA-61 sized each family from its full list
@@ -67,7 +67,7 @@ free space; `tools/catalog.py check` holds the rule.
 - **`info_fixed`.** False for every family now: no card has shipped, so the
   size may still change, and `check` refuses an `info_mib` that is not the
   rule's size. Set it to true when the family's first card ships: the games
-  partition starts right after info, and a later release written over a used
+  partition starts right after info, and a later release that the installer writes over a used
   card must leave the old library where D60 finds it (DEVICE-CATALOG.md 6.1).
   From then on the size is kept: a list that grows into the padding is fine,
   and `check` refuses a list that no longer fits the size; files then move to
@@ -262,9 +262,9 @@ Notes on the rows:
   card ships (`info_fixed`, section 1); until then a newer list moves it to
   the step the rule gives. After that, a list grows into the padding, and one
   that no longer fits moves files to packs.
-- **RK3566** stays at 64 MiB. No Linux card has shipped, so the games start
-  could still move, but it does not: info is 2408 to 2472 MiB, the image ends
-  at 2473 MiB, games starts at 2474 MiB. `board/rk3566/genimage.cfg` has it
+- **RK3566** stays at 64 MiB. Since CU-ONE-COPY (2026-12-29, before any
+  Linux card has shipped) info is 744 to 808 MiB, the image ends
+  at 809 MiB, games starts at 810 MiB. `board/rk3566/genimage.cfg` has the size
   since 2026-11-30 (a FAT16 with 2 KiB clusters, info-fat.md;
   DEVICE-CATALOG.md 6.5).
 - **Where this differs from OA-61.** H700 goes from 32 to 64 MiB (its list is

@@ -163,6 +163,36 @@ void main() {
     expect(find.textContaining('intended to format'), findsNothing);
   });
 
+  testWidgets('a kept library without the emulators says how to get them: at '
+      'the check, after the write and on Done', (tester) async {
+    final engine = FakeEngine(step: Duration.zero)
+      ..cardResult = {
+        'games_adopted': true,
+        'programs': 'missing',
+        'bl31_swap_required': false,
+      };
+    final state = await toLinuxCard(tester, engine);
+    await fillCard(tester);
+    await tap(tester, key('check-card'));
+    final how = find.textContaining('Settings > Programs > Get All Back');
+    expect(
+      find.descendant(of: key('card-adopted'), matching: how),
+      findsOneWidget,
+    );
+    await tap(tester, key('card-erase-confirm'));
+    await tap(tester, key('write-card'));
+    expect(
+      find.descendant(of: key('card-written'), matching: how),
+      findsOneWidget,
+    );
+    await tap(tester, key('next'));
+    expect(state.step, WizardStep.done);
+    expect(
+      find.descendant(of: key('linux-done'), matching: how),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('changing the drive after the check drops the erase '
       'confirmation', (tester) async {
     final engine = FakeEngine(step: Duration.zero);

@@ -182,6 +182,7 @@ A path to an id that is neither mounted nor an alias is a missing volume. Nothin
     nano/emulators.json                 legacy per-game picks (4.10)              shipped Android builds
     nano/names.json, nano/index.json    titles, scrape index (4.11)               both
     nano/not-in-a-system-folder.txt     the move's report (4.12)                  the move
+    nano/pack-ins.txt                   the pack-in games it has met (4.12)       Linux
   ROMs/<es-de system name>/             games, with RetroArch's in-game saves     user; RetroArch
                                         and states beside them (4.13, 4.17)
   bios/                                 BIOS drop folder (4.14)                   user
@@ -308,6 +309,7 @@ Read by both as a theme root. Downloaded themes go to the theme card's `ES-DE/th
 ### 4.12 Other files in `ES-DE/nano/`
 
 - `not-in-a-system-folder.txt`: the move's report of favourites, hidden games, titles and emulators it could not place, as tab-separated absolute paths. Informational; readers do not act on it.
+- `pack-ins.txt` (Linux, CU-PACKINS-KEPT): the pack-in games this library has met, a line each: `new`, `list`, `art` or `ok`, a space, the game's file under `ROMs/`. A game marked `ok` is never copied here again, whatever became of its files; `new` and `list` are a copy under way, and `art` is a game that is here and in the lists while pictures of it are still to be copied (no room, an error, or a system that has only the index of the games). `#` starts a comment, and a line that is neither is skipped. The games it copies are ordinary files in `ROMs/` and `downloaded_media/`. Android leaves the file alone.
 - `<name>.damaged-<date>-<time>`: a damaged file (`index.json` and `names.json`; at a move also others), renamed so that a new one can be written (`sdadopt::setAside`). Never deleted.
 - Temporary files: rule 1.2.
 

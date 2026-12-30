@@ -217,8 +217,10 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(rule["file"],
                          home + android["file"][len("/data/data/com.joeysretro.joey64"):])
         self.assertEqual(rule["mkdir"], 3)
-        self.assertEqual({k: v for k, v in rule.items() if k not in ("file", "mkdir")},
-                         {k: v for k, v in android.items() if k not in ("file", "mkdir")})
+        # Linux adds the renderer: GLideN64 until parallel-RDP is fast enough (CU-JOEY64-LINUX-DEFAULT-GL).
+        self.assertEqual(rule["values"], {**android["values"], "renderer": "gliden64"})
+        self.assertEqual({k: v for k, v in rule.items() if k not in ("file", "mkdir", "values")},
+                         {k: v for k, v in android.items() if k not in ("file", "mkdir", "values")})
 
     def test_scummvm_quick_slot_9_reaches_linux(self):
         # m64hk53's ScummVM half: Alt+9 saves, Ctrl+9 loads (quick slot 9), with the note.

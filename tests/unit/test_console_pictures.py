@@ -11,8 +11,8 @@ PICTURES = os.path.join(util.MODS, "console-pictures")
 CATALOG = os.path.join(util.AOSP, "frameworks/base/cmds/gammaos-nano/ps3xmb/daijishou")
 # Pictures made ahead of their catalog platform.
 PLANNED = {"switch2"}
-# The ES-DE home's own entry, no catalog platform: Applications (CU-ESDE-PLATFORMS).
-HOME = {"androidapps"}
+# The ES-DE home's own entries, no catalog platforms: Applications and Recently Played (CU-ESDE-PLATFORMS).
+HOME = {"androidapps", "auto-lastplayed"}
 # The licences a source photo may have: free to redistribute and adapt, commercially too. A CC 2.0
 # or 3.0 licence may be a national port, such as "CC BY-SA 2.0 de".
 PHOTO_LICENCE = re.compile(r"^(Public domain|CC0|CC BY(-SA)? [1-4]\.\d( [a-z]{2})?)$")

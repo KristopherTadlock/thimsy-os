@@ -474,6 +474,34 @@ class CommittedRecipes(unittest.TestCase):
         for h in v["THIMSY_PADD_NANO_HEADERS"].split():
             self.assertTrue((REPO / "nano" / h).is_file(), h)
 
+    def test_start_system_takes_nanos_files_from_the_tarball(self):
+        """thimsy-start is compiled with Nano's boot screen code. build.sh mounts a copy of linux/ alone in the
+        container, so the files come from the nano tarball, with all of Nano's headers they include."""
+        mk = LINUX / "package/thimsy-update/thimsy-update.mk"
+        v = lp.Recipe(mk).vars
+        self.assertIn("Apache-2.0", v["THIMSY_UPDATE_LICENSE"])
+        self.assertEqual(v["THIMSY_UPDATE_LICENSE_FILES"].split(), ["LICENSE", "nano-shared/LICENSE"])
+        self.assertIn("-DTHIMSY_NANO_SOURCE_DIR=$(@D)/nano-shared", v["THIMSY_UPDATE_CONF_OPTS"])
+        self.assertIn("$(THIMSY_UPDATE_NANO_FILES) LICENSE)", mk.read_text(encoding="utf-8"))
+        files = v["THIMSY_UPDATE_NANO_FILES"].split()
+        cmake = (LINUX / "src/thimsy-update/CMakeLists.txt").read_text(encoding="utf-8")
+        for f in re.findall(r"\$\{THIMSY_NANO_SOURCE_DIR\}/([\w/]+\.cpp)", cmake):
+            self.assertIn(f, files)
+        sources = [REPO / "nano" / f for f in files] + [LINUX / "src/thimsy-update/src/start_main.cpp"]
+        for src in sources:
+            for inc in re.findall(r'(?m)^#include "([^"]+)"', src.read_text(encoding="utf-8")):
+                if (src.parent / inc).is_file() and src.name == "start_main.cpp":
+                    continue   # thimsy-update's own
+                for root in ("", "platform/linux/"):   # CMakeLists.txt's include folders
+                    if (REPO / "nano" / (root + inc)).is_file():
+                        self.assertIn(root + inc, files, src.name)
+
+    def test_no_recipe_leaves_the_external_tree(self):
+        """In the container the external tree is /thimsy, with nothing of the repository beside it."""
+        found = [p.relative_to(LINUX).as_posix() for g in ("package/*/*.mk", "gpl/package/*/*.mk", "external.mk")
+                 for p in LINUX.glob(g) if "$(BR2_EXTERNAL_THIMSY_PATH)/.." in p.read_text(encoding="utf-8")]
+        self.assertEqual(found, [])
+
     def test_padd_gets_androids_players_table(self):
         """How many players each emulator gets is one file for both builds (OA-85): build.sh packs mods/gammapad
         and the recipe installs its players.txt with Linux's own rows after it, where padd reads it."""

@@ -129,6 +129,14 @@ TEST(DebugPure, CredentialRule) {
     EXPECT_TRUE(debug::credentialSet("", "# my laptop\nssh-rsa AAAA x\n"));
 }
 
+// Nano's Debugging Password row: a password alone, whatever keys there are.
+TEST(DebugPure, PasswordOwnIsTheHashAlone) {
+    EXPECT_FALSE(debug::passwordOwn(""));
+    EXPECT_FALSE(debug::passwordOwn(std::string(debug::kDefaultHash) + "\n"));
+    EXPECT_FALSE(debug::passwordOwn("not a hash\n"));
+    EXPECT_TRUE(debug::passwordOwn(std::string(kUserHash) + "\n"));
+}
+
 TEST(DebugPure, ValidHashIsD50sshs) {
     EXPECT_TRUE(debug::validHash(kUserHash));
     EXPECT_TRUE(debug::validHash(debug::kDefaultHash));
@@ -282,6 +290,7 @@ TEST(DebugModule, RefusesWithoutACredential) {
     r.rig.svc.write(kKeysFile, "ssh-ed25519 AAAA user@host\n");
     EXPECT_EQ(r.rig.ask("2:debug:password-set"), "ok");
     EXPECT_EQ(r.key(debug::kCredentialKey), "1");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "0");   // still no password
     r.rig.setKey(debug::kUsbDebugKey, "1");
     EXPECT_EQ(r.ssh(), (std::vector<std::string>{"stop", "start"}));
 }
@@ -325,6 +334,63 @@ TEST(DebugModule, SetsThePasswordNanoLeftInItsFolder) {
     EXPECT_EQ(r.rig.ask(std::string("7:debug:set-password:") + kNonce), "");
     r.finish(2, 1);
     EXPECT_EQ(r.rig.svc.answers.back(), "7:error:thimsy-ssh-passwd exited 1");
+}
+
+// Changed while SSH runs: the switches stay, SSH is neither stopped nor started again (the tool puts
+// the hash into it), and the row's value follows.
+TEST(DebugModule, APasswordChangedWhileSshRunsLeavesSshRunning) {
+    DebugRig r(false);
+    r.finish(0, 0);
+    r.rig.svc.write(kKeysFile, "ssh-ed25519 AAAA user@host\n");
+    r.rig.setKey(debug::kUsbDebugKey, "1");
+    r.finish(1, 0);
+    EXPECT_EQ(r.key(debug::kPasswordKey), "0");
+    ASSERT_TRUE(r.rig.svc.write(std::string(debug::kNanoDir) + "/sshpw." + kNonce, "s3cret pass\n"));
+    EXPECT_EQ(r.rig.ask(std::string("5:debug:set-password:") + kNonce), "");
+    r.rig.svc.write(debug::kHashFile, std::string(kUserHash) + "\n");
+    r.finish(2, 0);
+    EXPECT_EQ(r.rig.svc.answers.back(), "5:ok");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "1");
+    EXPECT_EQ(r.key(debug::kUsbDebugKey), "1");
+    EXPECT_EQ(r.ssh(), (std::vector<std::string>{"stop", "start"}));
+}
+
+// The published default on a release image: the answer names it, so Nano can say to choose another.
+TEST(DebugModule, ThePublicPasswordsRefusalIsNamed) {
+    DebugRig r;
+    r.finish(0, 0);
+    ASSERT_TRUE(r.rig.svc.write(std::string(debug::kNanoDir) + "/sshpw." + kNonce, "thimsy\n"));
+    EXPECT_EQ(r.rig.ask(std::string("5:debug:set-password:") + kNonce), "");
+    r.finish(1, debug::kPublicStatus);
+    EXPECT_EQ(r.rig.svc.answers.back(), "5:error:public password");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "1");   // the one set before is kept
+}
+
+// A dev image takes its published default by dropping the user's own password: ok, with none left, and
+// Nano says Not Set (NanoDebugGate.h noticeFor).
+TEST(DebugModule, TheDefaultInADevImageLeavesNoPassword) {
+    DebugRig r;
+    r.finish(0, 0);
+    EXPECT_EQ(r.rig.ask("4:debug:password-set"), "ok");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "1");
+    ASSERT_TRUE(r.rig.svc.write(std::string(debug::kNanoDir) + "/sshpw." + kNonce, "thimsy\n"));
+    EXPECT_EQ(r.rig.ask(std::string("5:debug:set-password:") + kNonce), "");
+    r.rig.svc.write(debug::kHashFile, "");
+    r.finish(1, 0);
+    EXPECT_EQ(r.rig.svc.answers.back(), "5:ok");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "0");
+}
+
+// Stored, but SSH did not take it (the tool's status 1): an error, and the key says it is there.
+TEST(DebugModule, APasswordStoredThoughTheToolFailedIsPublished) {
+    DebugRig r(false);
+    r.finish(0, 0);
+    ASSERT_TRUE(r.rig.svc.write(std::string(debug::kNanoDir) + "/sshpw." + kNonce, "s3cret pass\n"));
+    EXPECT_EQ(r.rig.ask(std::string("5:debug:set-password:") + kNonce), "");
+    r.rig.svc.write(debug::kHashFile, std::string(kUserHash) + "\n");
+    r.finish(1, 1);
+    EXPECT_EQ(r.rig.svc.answers.back(), "5:error:thimsy-ssh-passwd exited 1");
+    EXPECT_EQ(r.key(debug::kPasswordKey), "1");
 }
 
 TEST(DebugModule, SetPasswordTakesOnlyNanosOwnFile) {

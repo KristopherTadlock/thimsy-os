@@ -185,15 +185,17 @@ it is captured with `DisplayClock` on to keep it live.)
 - **Per-system logos** via `${logoSource}/${system.theme}.svg` (nanosvg), `maxSize`-fit.
 - **helpsystem** builds the view's full prompt set the way `SystemView`/`GamelistView::
   getHelpPrompts` (+ `ViewController`'s global `start=menu`) do under the reference settings
-  (QuickSystemSelect=leftrightshoulders, FavoritesAddButton on, RandomEntryButton=games,
+  (FavoritesAddButton on, RandomEntryButton=games,
   ScreensaverControls off): the system view emits choose/select/menu, the gamelist emits
-  system/select/back/view-media/options/random/favorites/menu. The **`<entries>`** allow-list
+  system/page/select/back/view-media/options/random/favorites/menu. The **`<entries>`** allow-list
   on the helpsystem element then filters that set to the icons the theme lists (ABN trims the
   gamelist bar to `back,start,a` = OPTIONS/MENU/SELECT); `all`/absent keeps every prompt, as
   `HelpComponent::updateGrid` does. The **choose** icon tracks the system primary (vertical
   carousel/textlist -> up/down, horizontal -> left/right, grid -> all four); the **system**
-  icon mirrors `mLeftRightAvailable` + `getQuickSystemSelectLeftButton` (vertical/textlist
-  gamelist -> `left/right` dpad, horizontal-carousel/grid -> `lr` shoulders). Prompts are
+  icon is the direction that changes platform (vertical/textlist gamelist -> `left/right`,
+  horizontal carousel -> `up/down`, grid -> no prompt).
+  The shoulders (`lr`) are **page**, not ES-DE's quick system select: `esdePage` goes on by what the
+  primary noted in `mEsdeShown` as it was drawn (`NanoEsdePage.h`, CU-ESDE-PAGE). Prompts are
   deduped by icon and sorted by ES-DE's fixed priority (as `Window::setHelpPrompts` does),
   then laid out icon+label centered on the element with a rounded plate. Icons are ES-DE's
   built-in button graphics tinted by `iconColor`, unless the theme overrides a button with
@@ -370,7 +372,7 @@ Opened with the Start button on the ES-DE home (`NanoMenuEsdeMenu.cpp`, gated on
 - **Thimsy Settings** (`esdeRowThimsySettings`, the last root row) opens the root menu
   (`esdeOpenRootMenu`), as Back at the system view does: Minima's own categories list, lent to the
   ES-DE home while `mEsdeRootMenu` is set. Its Game entry closes it, back to the system view
-  (CU-ESDE-ROOT).
+  (CU-ESDE-ROOT), and so does Back at its top (`NanoBackToGames.h`, CU-BACK-GAMES).
 
 **Applications and Recently Played** (CU-ESDE-PLATFORMS) are entries of the system view after the
 library's systems (`NanoEsdePlatforms.h`). `mEsdeSysList` holds places in `mXmbSystems` and, for these
@@ -424,7 +426,8 @@ Dependencies (both already suitable for a system binary / low-end target):
 - **Install locations** (three roots, checked in this order by `esdeSetDir` and enumerated by
   `esdeMenuEnumerateInstalled`; a set is any subdir with a root `capabilities.xml`, deduped by
   directory name so an earlier root wins):
-  1. `/data/system/nano_esde_themes/<name>/` - the downloader's install target; adb-pushable
+  1. `/data/system/nano_esde_themes/<name>/` - the downloader's install target
+     (with `/data` under 1 GiB, as on Linux, that is 3 on the games drive); adb-pushable
      during development; survives binary-only updates.
   2. `/system/etc/nano_esde_themes/` - optional bundled defaults.
   3. `/storage/emulated/0/ES-DE/themes/<name>/` - the **user theme folder**. Drop a theme here
@@ -549,7 +552,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
   spacing from the box height and slides items along Y (`itemSpacing.y = ((size.y - itemSize.y*
   maxItemCount)/maxItemCount) + itemSize.y`) with the cross axis centred. A gamelist carousel binds
   each entry's scraped box (contain-fit) as the item media, standing in for ES-DE's imageType.
-- **Navigation sounds**: the theme's `<sound name=...>` wavs (systembrowse, quicksysselect, select,
+- **Navigation sounds**: the theme's `<sound name=...>` wavs (systembrowse, select,
   back, scroll, favorite, launch) play through the shared low-latency SFX player on the matching nav
   event, cached at theme load so playback never races the per-system doc reload. The wav loader takes
   16/24/32-bit integer and 32-bit float PCM (down-converted to 16-bit), not just 16-bit. Gated by

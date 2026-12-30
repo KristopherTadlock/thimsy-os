@@ -1,0 +1,24 @@
+# CU-BACK-GAMES in the DSi Menu: as in Minima. The D-pad up, which walks up a level there too, opens nothing at the
+# categories: had it, the next Back would only have come back to them. A game starts by touch alone in this theme:
+# a tap on the card in the middle.
+{"boot": {"props": {"persist.gammaos.nano.ndstheme": "1", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "devices": [{"node": "event0", "name": "Thimsy Gamepad", "keys": ["DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", "A", "B", "X", "Y", "L", "R", "L2", "R2", "SELECT", "START", "MODE"], "abs": [{"code": "HAT0X", "min": -1, "max": 1}, {"code": "HAT0Y", "min": -1, "max": 1}]}, {"node": "event1", "name": "Thimsy Touchscreen", "bus": 24, "keys": ["BTN_TOUCH"], "props": [1], "abs": [{"code": "MT_SLOT", "min": 0, "max": 9}, {"code": "MT_POSITION_X", "min": 0, "max": 1279}, {"code": "MT_POSITION_Y", "min": 0, "max": 719}, {"code": "MT_TRACKING_ID", "min": 0, "max": 65535}]}], "files": {"/storage/1234-ABCD/ROMs/snes/A Game.sfc": "not a real ROM\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}]}}}
+{"expect": {"present_count_at_least": 5}, "within_ms": 30000}
+{"wait_ms": 5000, "note": "the home is up, the ROMs are scanned"}
+{"press": "DPAD_RIGHT", "note": "the categories: from Game to Network"}
+{"wait_ms": 500}
+{"press": "B", "note": "the systems"}
+{"wait_ms": 500}
+{"press": "B", "note": "the categories, on Game"}
+{"wait_ms": 500}
+{"press": "DPAD_UP", "note": "nothing"}
+{"wait_ms": 500}
+{"press": "B", "note": "the systems, on Applications"}
+{"wait_ms": 500}
+{"press": "DPAD_RIGHT", "note": "the system"}
+{"wait_ms": 500}
+{"press": "A", "note": "its games"}
+{"wait_ms": 1500}
+{"events": [["ABS", "MT_SLOT", 0], ["ABS", "MT_TRACKING_ID", 1], ["ABS", "MT_POSITION_X", 640], ["ABS", "MT_POSITION_Y", 430], ["KEY", "BTN_TOUCH", 1], ["SYN", "REPORT", 0]], "device": "event1", "note": "a tap on the game"}
+{"wait_ms": 60}
+{"events": [["ABS", "MT_TRACKING_ID", -1], ["KEY", "BTN_TOUCH", 0], ["SYN", "REPORT", 0]], "device": "event1"}
+{"expect_launch": {"kind": "Core", "core": "snes9x", "rom_endswith": "/ROMs/snes/A Game.sfc"}, "within_ms": 15000}

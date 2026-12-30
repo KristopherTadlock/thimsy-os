@@ -111,7 +111,7 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-HELP-ROW: Android build of the shared files.
 - [ ] CU-HELP-ROW, ES-DWEE theme on the Cube: the help row still shows text and glow as in the last build, in the game list and the system view.
 
-- [ ] RG ARC-D, the new loader: at least four different SD cards, 10 cold starts, 5 restarts and 3 charger starts each, and the new `u-boot.itb` behind an older card's SPL. Then `CARD_UPDATE_LOADER=1` in `linux/board/rk3566/card.conf`. Until then update files carry no U-Boot, so an updated card does not get the faster loader. If cards fail to start, take out patch 0004 first.
+- [ ] RG ARC-D, the new loader: at least four different SD cards, 10 cold starts, 5 restarts and 3 charger starts each, and the new `u-boot.itb` behind an older card's SPL. Update files never carry a U-Boot (CU-ONE-COPY-11), so only a newly written card gets the faster loader. If cards fail to start, take out patch 0004 first.
 - [ ] RG ARC-D, the start: five cold starts with nothing on USB, `boot_times.py` on the `.bootlog` folder, and one film from the LED to the menu (the time before the counter runs, about 0.3 to 0.5 s).
 - [ ] RG ARC-D: no kernel text at the start or between Nano and a game; a card built with `THIMSY_PANEL_CONSOLE=1` shows it and the serial login still works; a forced panic leaves its record in `.bootlog/<n>/crash`.
 - [ ] How often "tuning execution failed" appears in ten starts (once in arcd-run1's two starts); patch 0046 only shortens each failed step.
@@ -134,6 +134,9 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Boot screen, an HDMI output that refuses its mode: Nano still reaches the menu.
 - [ ] With patch 0106 look for a dark or flickering panel in all 10 cold starts and after a sleep (the kernel switches unused clocks off meanwhile).
 - [ ] CU-ARCD-15: Power held over a game opens the Quick Menu, on the ARC-D and on a Cube with an ES-DE theme.
+- [ ] CU-PICO8-STATES on the ARC-D: in Cherry Bomb play into the first wave, save (hotkey), play on until the score and lives differ, load: the wave, score and lives are the saved ones, the music goes on and the game answers the buttons. Then close the game, start it and load at once. A state of the old image says "Failed to load state" and the game goes on. Note how long the picture stands at a save and at a load.
+- [ ] CU-PICO8-STATES on the ARC-D, with a game in several cart files (one that loads a second .p8): save in the second part, close the game, start it and load at once: the second part goes on with its own pictures and sound, and going on to the next part still works.
+- [ ] CU-PICO8-STATES: build fake08 for Android from the pinned source with the same patch, so that a card's PICO-8 states work on both. Until then see on a Cube whether the base's core loads its own states well (save, play on, load).
 - [ ] CU-ARCD-19 on the ARC-D: film the function button held 2 s over RetroArch, an SDL emulator, Joey64 and a Vulkan program: the launcher stays until the home is there, with no dark gap and no console text. Note `menu plane:` and `turn: plane` of each in game.log, and Nano's `the launch left a picture: copied`.
 - [ ] CU-ARCD-19 on the ARC-D: the home answers at once when it is there, on the same category as the launcher showed (XMB). See how it looks with an ES-DE and the DSi theme.
 - [ ] CU-ARCD-19 on the ARC-D: a slow save at the way home, a game stopped with `kill -STOP`, a second game picked while the first closes, a monitor plugged in and out during the gap: no picture stays behind.
@@ -218,13 +221,14 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] On the ARC-D: With Controller Bindings off, the Mouse Mode row is not shown.
 - [ ] PPSSPP: the older hotkey rules ("append") write a `[ControlMapping]` with only their own keys into a controls.ini that has none (one emptied by a power cut); PPSSPP then reads every other button as unbound. Android has the same kind of rule.
 - [ ] ScummVM: games that use directions and a pointer (Eye of the Beholder, Lands of Lore): try them with the D-pad on the pointer.
-- [ ] Joey64 0.2.18-linux2 on the ARC-D: Start GoldenEye 64 from Nano's list. Expected: no card, the game plays. In the log the four "input added" lines come before "game: running", and there is no "isn't connected at the start".
-- [ ] Joey64 0.2.18-linux2 on the ARC-D: Press Select + Y, then use the Quick Menu's "Joey64 Menu" row. Each time the pause menu must be VISIBLE over the game and usable with the D-pad and A. This is the real test of the black-screen fix, because every pause took the faulty path. Close the menu; the game must go on.
-- [ ] Joey64 0.2.18-linux2 on the ARC-D: Go home with Nano while the menu is up, and again while playing. Expected: saved, exit 0, gone within about 2 s, no "no answer in" lines, no signal 6.
-- [ ] Joey64 0.2.18-linux2 on the ARC-D: Play for some minutes in a slow scene. The picture must keep moving after "pacing ... off while the game runs behind". The owner's first run stopped there at 79 frames in 91 s.
-- [ ] Joey64 0.2.18-linux2 on the ARC-D: Make a card on purpose: give player 2 a Bluetooth pad by name, switch it off, start the game. The card must be visible and answerable with the built-in buttons, and it must close by itself when the pad connects.
-- [ ] Joey64 0.2.18-linux2 on the ARC-D: Look for "vulkan: the display gives no image back". It should not appear. If it does, the display still holds pictures back and the log is needed.
-- [ ] Joey64 0.2.18-linux2 on the ARC-D: Compare the time of "game: first picture ... ms after the start" with the 10.6 s of today; it should not be longer.
+- [ ] Joey64 0.2.18-linux3 on the ARC-D: Open Settings > Emulation with A, with R2 and by touch, and Emulation in the in-game menu. The page must open and answer every time (it froze in linux2); close a game and Joey64 itself, both within about 2 s; scroll the library: a step should follow the press at once.
+- [ ] Joey64 0.2.18-linux3 on the ARC-D: Start GoldenEye 64 from Nano's list. Expected: no card, the game plays. In the log the four "input added" lines come before "game: running", and there is no "isn't connected at the start".
+- [ ] Joey64 0.2.18-linux3 on the ARC-D: Press Select + Y, then use the Quick Menu's "Joey64 Menu" row. Each time the pause menu must be VISIBLE over the game and usable with the D-pad and A. This is the real test of the black-screen fix, because every pause took the faulty path. Close the menu; the game must go on.
+- [ ] Joey64 0.2.18-linux3 on the ARC-D: Go home with Nano while the menu is up, and again while playing. Expected: saved, exit 0, gone within about 2 s, no "no answer in" lines, no signal 6.
+- [ ] Joey64 0.2.18-linux3 on the ARC-D: Play for some minutes in a slow scene. The picture must keep moving after "pacing ... off while the game runs behind". The owner's first run stopped there at 79 frames in 91 s.
+- [ ] Joey64 0.2.18-linux3 on the ARC-D: Make a card on purpose: give player 2 a Bluetooth pad by name, switch it off, start the game. The card must be visible and answerable with the built-in buttons, and it must close by itself when the pad connects.
+- [ ] Joey64 0.2.18-linux3 on the ARC-D: Look for "vulkan: the display gives no image back". It should not appear. If it does, the display still holds pictures back and the log is needed.
+- [ ] Joey64 0.2.18-linux3 on the ARC-D: Compare the time of "game: first picture ... ms after the start" with the 10.6 s of today; it should not be longer.
 - [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
 - [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
 
@@ -669,9 +673,9 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 ## hakuX on Linux (docs/linux/DECISIONS.md CU-HAKUX-LINUX): host-tested, not tried on a device
 
 - [x] 0a. The tarball is pinned: the fork's release `linux-v1.3.0`. A new version: `HAKUX_VERSION` and the hashes its release job prints.
-- [ ] 0b. The first image build with it: `elf_deps.py` passes, and the system still fits. Measured on the system of 2026-12-29, the RG ARC-D has about 6 MB left in its 1 GiB slot, the development card about 3.6 MB (an estimate). A system too large stops the build only when the card is put together, after the whole tier build, so merge `programs-folder` first if it is ready. Write the real `rootfs.erofs` size in CU-HAKUX-LINUX-1.
+- [ ] 0b. The first image build with it: `elf_deps.py` passes, and hakuX is one file of about 83 MiB in the games drive's `Linux/opt/hakux`, not in the system (`linux/tools/programs.json`). Write its real size in CU-HAKUX-LINUX-1 and `linux/docs/programs.md` 1.4.
 - [ ] 0c. Before a public release: the sources of the parts linked into the release (`share/hakux/SOURCE.txt`: the FEX fork, SDL3, glslang, libslirp and others) in the source offer, best as one archive the fork's release job attaches. Nothing stops `build.sh --publish` before that. The fork's next release should also bring libslirp's licence text; then `linux/package/hakux/libslirp.txt` goes.
-- [ ] 0d. When `programs-folder` and this are both in: a row for hakuX in `linux/tools/programs.json` (`usr/bin/hakux`, `usr/lib/hakux`, `usr/share/thimsy/hakux`; package `hakux`), and `hakux/` beside `joey64/` in the list of what does not stay in the system (`linux/docs/programs.md` 1.4). With `one-system-copy`'s 512 MiB system hakuX fits only that way.
+- [x] 0d. hakuX has its row in `linux/tools/programs.json` (2026-12-29, with `programs-folder`).
 
 Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Applications):
 - [ ] 1. Speed first: two or three games, a light one among them, the frame rate and the processor's temperature noted, with `mesa-parallel-rdp`'s compiler fixes in the image. It decides whether RK3566 keeps hakuX (OA-22; `not_families` in `mods/emulators/hakux.json`).
@@ -693,7 +697,7 @@ The fork's Linux build packaged (T1), Nano's shared reader path and 64DD slot (T
 - [x] ~~0a. Pin the tarball, the source archives and the licence files.~~ Done 2026-12-22, from the release's own files.
 - [x] ~~0a-2. The fork's release v0.2.18-linux1 is published.~~ It was a draft when it was pinned; published 2026-12-22 14:50 UTC, and its files, downloaded without a login afterwards, match the pinned hashes.
 - [ ] 0a-3. The first image build with Joey64: the install's `elf_deps.py` passes, and `make joey64-legal-info` keeps the tarball's licences and its three source archives (the fork's, the core's, and OpenJDK's 115 MB one).
-- [ ] 0b. Record the measured `rootfs.erofs` and `gpu-panfrost.erofs` sizes before and after Joey64 and T3 against the 1 GiB root slot (`post-image.d/10-erofs.sh`) in CU-JOEY64-LINUX-1.
+- [ ] 0b. Record the measured `rootfs.erofs` and `gpu-panfrost.erofs` sizes before and after Joey64 and T3 against the root's entry (1 GiB in the test layout, 512 MiB in the release's) (`post-image.d/10-erofs.sh`) in CU-JOEY64-LINUX-1.
 
 Device checks (RG ARC-D and ARC-S):
 - [ ] 1. Fresh card: `/usr/bin/joey64` is there; `joey64 --probe` reports GLES, Vulkan only with T3's opt-in (RK3566), and the tier (constrained on the ARC-S, standard on the ARC-D).
@@ -1911,7 +1915,7 @@ The task list `linux-next-unfinished-tasks.md`, done one task at a time, each in
 - [x] C9 (W40, 2026-12-11): Linux shows only the settings that fit Linux. Battery Saver is hidden by `Cap::BatterySaver`; the other Android-only rows were already hidden and a test keeps them so; System Name sets the host name and the Bluetooth name (thimsy-session's `SystemName`); Font Size, About Device and the User Guide already fit (CU-W40-C9-1 to 5).
 - [x] C2 (W40, 2026-12-12): ROM folder seeding on Linux (CU-W40-C2-1): an emulator counts as installed when its definition can run here, so RetroArch is seeded and Android's five apps never are; the menu reads RetroArch's config through the Launcher seam (`nanoromseed::retroarchSeedFile`), the same path on Android.
 - [x] D9b: the pack-in games on Linux (W40-D9b, CU-W40-D9b-1, PA-225): `bundled_roms.py`'s no-pack mode with `--root` and `--device-root`, package `thimsy-packins`, and D60firstboot copying them onto the games drive with Nano's index for it. Tested against the fakes; the build step's downloads not run in the cloud.
-- [ ] D9b, still to do: a source for the two upstream pack-ins (Tobu Tobu Girl Deluxe, Miniplanets) that is not GammaOS's pack, so Linux ships them too; and the installer's storage job (owner requirement 2026-11-25): engine half written (CU-INST-LINUX-1..4: boot-card writing with the games drive at full size, Prepare storage on a mounted card, install.json preseed, BL31 swap port) and the app flow written (CU-INST-LINUX-5: Linux card step with check-before-erase, preview-bound storage, preseed; BL31 warned before erase and on Done, not performed; mounted-folder subset of §7.3, Linux devices only); still to do: raw-disk format/probe/eject and per-host drive enumeration/elevation, writing preseed/BL31 into a fresh card, and a real card (CI's flutter analyze and test pass on all three hosts since the batch review).
+- [ ] D9b, still to do (the two upstream pack-ins have their own source since CU-W40-D9b-2): the installer's storage job (owner requirement 2026-11-25): engine half written (CU-INST-LINUX-1..4: boot-card writing with the games drive at full size, Prepare storage on a mounted card, install.json preseed, BL31 swap port) and the app flow written (CU-INST-LINUX-5: Linux card step with check-before-erase, preview-bound storage, preseed; BL31 warned before erase and on Done, not performed; mounted-folder subset of §7.3, Linux devices only); still to do: raw-disk format/probe/eject and per-host drive enumeration/elevation, writing preseed/BL31 into a fresh card, and a real card (CI's flutter analyze and test pass on all three hosts since the batch review).
   - [ ] The installer's storage job, owed after its engine half (CU-INST-LINUX-2): format, probe and eject of a blank card's games drive; BIOS recognition by hash (BIOS files are copied into `bios/` as they are today); a per-system ROM extension source, as a `mods/` data list that Nano's list and `installer/tools/gen_systems.py` both read, never a copy of Nano's Apache code (today only n64's `.n64`/`.v64`/`.z64`/`.ndd` place a ROM by extension); merging ES-DE gamelists into a card that already has an `ES-DE/` tree.
   - [ ] The install.json preseed reaches a fresh card (CU-INST-LINUX-3; DEVICE-CATALOG.md open question 5, recommended there, not in the first flow), three parts with a unit test for each case (preseed present, absent, a profile the device does not offer):
     - [ ] The engine writes `install.json` (`preseed::install_json`'s text) into the written card's info FAT, found through `sdcard.rs`'s partition table (a small FAT12/16 file writer, or `sdcard-write --profile` in the same job).
@@ -1963,7 +1967,7 @@ The linux-next stack's pull requests (#2 to #85) were reviewed and 55 fix commit
   - [x] Bluetooth's system bus: BlueZ lets any local user pair and connect. *Done 2026-12-22 (ROOT-ORDERS-11): games, apps and Syncthing may not call it.*
 - [ ] Owner: File Transfer's on/off switch. The MTP section's Design row below and OA-60 Q2 promise a switch in Settings, on by default (`persist.gammaos.nano.usb_transfer`); what is built is always on, as nano-144, with no `off` or `waiting` state (DECISIONS.md CU-W40-D8-2 and -3, under the rule "defer to the Nano 144 branch"). Say which of the two stands; the other text follows it.
 - [ ] Owner: `/storage` and `/storage/.config` stay root's (0755). A game runs as `game` with `HOME=/storage` and can write only the folders the first-boot tree makes and gives to nano, which are its own in its view (CU-REVIEW-3, ROOT-ORDERS-2: the standalone emulators' config homes, `.local`, `.cache`, `ports`). A program that makes another name straight in `$HOME` or `$HOME/.config` cannot (some PortMaster ports link dot folders there). The choice is the owner's: a home of the games' own, or more names in the tree as programs need them.
-- [ ] Owner: where the pack-in games' box art index is seeded. D60firstboot writes it to `/data/system/nano_scrape/index.json` (nano's file since CU-REVIEW-4); on Linux Nano moves its scraper folder to `<games drive>/ES-DE/nano` once the drive is mounted and Nano is at the home (`esdeStoreTick`), and reads the folder under `/data` no more after that. Decide whether the seed goes to the games drive's folder instead, and check on a device that the seeded rows are there after the move.
+- [ ] Owner: where the pack-in games' box art index is seeded. D60firstboot writes it to `/data/system/nano_scrape/index.json` (nano's file since CU-REVIEW-4); on Linux Nano moves its scraper folder to `<games drive>/ES-DE/nano` once the drive is mounted and Nano is at the home (`esdeStoreTick`), and reads the folder under `/data` no more after that. *Since CU-PACKINS-KEPT-3 (2026-12-29) Nano puts the rows into the drive's own index itself, for every pack-in game once, so nothing is lost at the move. Left to decide: whether D60firstboot still writes the seed at all.*
 - [ ] Owner: the update's notice counts as shown when it opens. `updateResultShown()` is recorded as the result dialog opens (`NanoMenuOta.cpp`), not at its OK, so a notice that opens and is not read (Nano restarts, the power goes) is not shown again. The review made the dialog wait for the home (CU-REVIEW-23) and left this as it was.
 - [ ] Owner: the Control Center's touches also reach the game *(review report)*. Nano reads the touchscreen without grabbing it (`overlay.md` 5.4), which costs nothing under the Quick Menu, where the game is paused; the Control Center is up while the game runs, so a game that reads the same touchscreen gets its touches too. Decide whether the touchscreen is grabbed while it is up.
 - [ ] Owner: #82 changed, in shared code, how the Control Center stores a brightness slider's release: `syncBrightnessToAndroid()`, which writes `persist.gammaos.nano.brightness` and has the platform push its second record (the firmware's Settings.System `screen_brightness`) off the thread (`NanoControlCenter.cpp`). That is Android's path too, changed by a Linux pull request, and the review did not revert it (review fix `f9ff3d00`). Keep it, or give Android back nano-144's own lines there (nano-144 is the authority where the two differ).
@@ -2302,7 +2306,65 @@ The DeviceInfo seam (`nano/platform/seams/DeviceInfo.h`; IMPLEMENTATION.md B.13;
 - [x] Seam header, firmware, Linux and host files; `buildSysInfoBody` and the Control Center use them; `device.d/gpu.schema.json` filled; written, uncompiled.
 - [ ] DUAL-PANEL: the Control Center on Linux (RG DS bottom panel) uses these readouts as they are; its volume, brightness and screenshot paths are still Android's commands (that package and AUDIO's). *Status 2026-12-13: hidden by `Cap::ControlCenter` until DUAL-PANEL-b (CU-DUAL-PANEL-3). DUAL-PANEL-b2: volume and brightness work through the `ControlCenter` seam and the session; the Screenshot tile hides until Linux has a capture (CU-DUAL-PANEL-6). DUAL-PANEL-b3: the overlay draws it on the bottom panel over a game (CU-DUAL-PANEL-7); the screenshot is what is left.*
 
-### Catch-up UPDATER: System Update from an update file, A/B halves and roll-back (2026-12-08): written, uncompiled
+### The programs on the games drive (2026-12-29; DECISIONS.md CU-PROGRAMS, `linux/docs/programs.md`): the contract is written, on no device
+
+On the RG ARC-D, with the first card of layout `rk3566-1`:
+
+- [ ] a. A new card: the menu comes as fast as before, the setup page shows the copying, and Settings > Programs lists everything. Note how long the copying takes.
+- [ ] b. Power held until it is off during the copying, twice: the next start copies again and ends well.
+- [ ] c. The first and second start of PPSSPP, ScummVM, Joey64, the browser, RetroArch with one core and RetroArch's own menu, against an image with the programs inside. **Clearly slower: stop and make the mounts while Nano closes.**
+- [ ] d. The browser's sandbox and Joey64's Java on the layer over `/usr`; a PortMaster game that needs Python.
+- [ ] e. A program's file changed or deleted on a computer: the right sentence, and Get Back repairs it.
+- [ ] f. An update between two such images: only changed programs are in the step, the old files are gone afterwards, and after a way back the new ones are.
+- [ ] g. A used card whose games the installer kept: nothing is formatted, the hint shows, Get All Back works.
+- [ ] h. Safely Remove of the games drive, if a menu offers it: refused with its sentence while PPSSPP runs or is kept in the background; allowed with no program open, and `/proc/*/mountinfo` names the drive nowhere afterwards, also with Syncthing on.
+
+Not in this step:
+
+- [ ] Growing files (`GrowFile`), and PortMaster's image as one of them (PF-7).
+- [ ] An image file for what the browser stores (PF-8).
+- [ ] The programs' settings and saves in `Linux/home`, one program at a time; then Restore Default Settings clears the settings there (PF-11).
+- [ ] The user's own programs in `Linux/usr/local` (PF-12). Until then: a user's own emulator that is not in the image finds no library that left the system with a program (OpenAL, Vorbis, xkbcommon, Wayland).
+- [ ] The PC installer copies the programs onto a kept library (part of PF-9).
+- [ ] **A kept library gets the pack-in games it never had (CU-PACKINS-KEPT-4; the owner's report of 2026-12-29 on ScummVM's game).** They are in the image's bundle only. In mind: the whole update file carries `ROMs/` and `ES-DE/` with their sums as well (about 100 MB more); Get All Back unpacks them, checked, into a folder under `Linux/var` on the games drive; Nano takes them from there by its own rules (`Options::source`, the index still the system's) and the folder goes when no game is `new`, `list` or `art`. Or the PC installer copies them. Owner: whether, and which.
+- [ ] `thimsy-record-start` without Python, so that a start can be recorded on a development card whose programs are on the games drive.
+- [ ] Syncthing as a program, off the settings partition.
+- [ ] libpsl and libxml2 without ICU, about 32 MiB unpacked less in the system. Needs a clean build of what depends on them.
+- [ ] An update of programs alone, without a restart.
+- [ ] Unchanged programs keep their bytes only in an output tree that was not cleaned. For clean builds: take the last release's file when nothing the program is made of has changed.
+
+### One copy of the system (2026-12-29; DECISIONS.md CU-ONE-COPY, `linux/docs/update.md`): on image files and in QEMU, on no device
+
+The card has one system of 512 MB. An update is prepared on the games drive and installed between two starts by a small start system in the boot image. **A card written with an earlier image must be written again, and its games are lost then: the games drive starts at another place.**
+
+On the RG ARC-D, with a development image (test layout) and a second one some versions later as the update:
+
+- [ ] a. The card starts, the games drive is made at 1322 MiB, and `thimsy-update status` shows the idle record. The time from the loader to the menu is no longer than before (U6).
+- [ ] b. A step file on the games drive, System Update, Install. Note how long "Preparing" takes, and the installing after the restart. The start screen: upright, the right language, the bar moves, "Do not switch off ..." under it (U1 to U4).
+- [ ] c. Afterwards "Thimsy ... is installed", Wi-Fi and sound work (the modules fit the kernel), and `Linux/var/update` on the drive is empty.
+- [ ] d. The same with **Power held until it is off** after "Installing" has begun, three times. Each start carries on, and the update ends well. (Held off three times before that, still at "Checking the update", it is given up: the old version starts and says "The update could not start. The system was not changed.")
+- [ ] e. An update whose system panics (`/init` missing): three starts, "Putting the old version back", then the old version and "did not start. Your old version is back." (U5).
+- [ ] f. Held off while it installs, then the two files in `Linux/var/update` deleted on a computer: the screen names the whole update file. With it copied to the drive's top, it installs.
+- [ ] g. Charger only: with the battery under 15 % the start system waits, and goes on once the charger is in. A charger's power-on during a trial takes no try.
+- [ ] h. A games drive with less free space than needed: the number of MB in the text is right. With a whole file and room for the new system alone, the question comes.
+- [ ] i. An update file of the earlier form (format 1), and a new one on a card of the earlier form: both are refused with a sentence, and nothing was written.
+- [ ] j. Two cards in the ARC's two slots, one of them a copy of the other made during an update: "Remove the other card".
+- [ ] k. After the way back in e, and after a power-off while "Preparing" ran: `Linux/var/update` on the drive is empty a minute after the menu shows.
+- [ ] l. The first start of a newly written card, twice: `sfdisk --dump` afterwards shows the games entry as basic data and random GUIDs, the second start formats nothing, and `update.log` has no error.
+- [ ] m. A downloaded theme chosen, then three cold starts: the menu comes up in that theme at once, without the default one first, and the log has "waited ... ms for the drive with theme set" (CU-ONE-COPY-14). With the default theme chosen that line is not there, and the start takes as long as before.
+- [ ] n. The chosen theme's folder renamed on a computer: the menu comes up in the default theme, no more than about 3 s later than usual. Renamed back while the card is in: the chosen theme comes by itself within a few seconds.
+- [ ] o. Development image: after `kill -SEGV` of the PDF helper with a manual open, `/storage/.nano-core` has its file; after the next start of Nano it is gone, and Nano's own, if there was one, is still there.
+
+Then:
+
+- [x] *Done by CU-PROGRAMS (the layout is `rk3566-1` now):* **`thimsy_rk3566_hw` cannot be built until the programs are on the games drive** (CU-ONE-COPY-9): with them the system is about 981 MB.
+- [ ] The download of updates by Nano itself. Today the player copies the file onto the drive.
+- [ ] Signed updates before the first public release (the item below).
+- [ ] Virtual Memory (CU-MEMORY), before the `swap` marker is added: on a device with `persist.thimsy.swap.card=1` and a swap file, start an update from the home: `sys.thimsy.swap.size_mb` is 0 before "Preparing" is through, and the update finds its room. With a game kept running the file stays, and a drive too full for the update says so without a word on closing games.
+- [ ] The installer that writes a card from its parts must blank the two record sectors (12287 and 16383) and the rest of the first 8 MiB behind the loader, or a used card's old record stays in force.
+- [ ] The build for other families: each needs a loader that reads the record, or it shows no System Update.
+
+### Catch-up UPDATER: System Update from an update file, A/B halves and roll-back (2026-12-08): replaced by CU-ONE-COPY, above
 
 The catch-up plan's package UPDATER (FEATURE-GAPS Y-3; DECISIONS.md CU-UPDATER-1 to 11; `linux/docs/update.md`). `thimsy-update` (MIT) writes the spare uboot, boot and root halves and reads them back, `boot.cmd` tries the new system for three boots and falls back, thimsy-session's Update module runs it and commits or settles at Nano's first frame, and Nano's System Update goes through the new Updater seam (Android's half is its old code, moved). The release build writes `thimsy-linux-<version>-<device>.update.tar`. Replaces the audit design's step 6i. The online check stays off on both builds (OA-16).
 
@@ -2328,7 +2390,7 @@ ROCKNIX `20261202` (1f458414) imported by `thimsy-import` into `linux/generated/
 - [x] The import: 50 kernel patches (provenance line each), ROCKNIX's RK3566 config, 4 out-of-tree device trees, 16 products' `device.json` data, the firmware list (linux-firmware 20260309, extra-firmware 8834a0c8), guards; the catalog rebuilt from it. Kernel and U-Boot tarball hashes, rkbin's v1.23 TPL, `uboot.fragment` with `boot.cmd` as the bootcmd, the built-in regdb.
 - [ ] First `thimsy_rk3566_hw` build, to check: ROCKNIX's config with `board/rk3566/linux.d` and `linux-firmware.fragment` through Kconfig (`make olddefconfig` keeps every critical option: the conformance check reads the files, not Kconfig); `external-firmware/regulatory.db` copied by `linux-extra-firmware.mk` before the kernel builds; the 52 kernel patches apply (all at zero fuzz on the 7.3.5 tarball since BUILD-12: `linux/tools/kernel_patches.py check thimsy_rk3566_hw`); all sixteen DTBs compile, the RG DS pair's from `BR2_LINUX_KERNEL_CUSTOM_DTS_DIR` (left out of the in-tree list since BUILD-13); U-Boot 2026.10 with `uboot.fragment` (the long `CONFIG_BOOTCOMMAND` string through Kconfig and into the default environment; `BOOTDELAY=-2`; `CMD_POWEROFF` through rk8xx's sysreset), binman with rkbin's v1.23 TPL and v1.44 BL31; `legal-info` (the kernel's and U-Boot's licence hashes in our hash files).
 - [x] *Done in BUILD-14 (the owner, 2026-12-21: "The arc d has both").* The cards carried no Wi-Fi or Bluetooth firmware (BUILD-13). Now `package/thimsy-firmware`, selected by the generated `defconfig.fragment`, installs every file `generated/rk3566/firmware.json` lists into the pack's `/lib/firmware` (linux-firmware 20260309 and ROCKNIX's own files, hashes pinned), which each card's root carries; the ARC-D's `device.json` loads `rtw88_8821cs` and `hci_uart`, with ROCKNIX's `disable_lps_deep=y` for `rtw88_core`; `board/rk3566/linux.d/wifi-bt.fragment` pins the drivers.
-- [ ] Test notes for the first ARC build (BUILD-14): run the fetch stage for `thimsy_rk3566_hw` again first (a new package: the linux-firmware tarball, 909 MB, and nine ROCKNIX files). On the ARC-D: `lsmod` shows `rtw88_8821cs` and `hci_uart`; `/sys/module/rtw88_core/parameters/disable_lps_deep` reads `Y` (the family overlay's `modprobe.d/rtw88.conf`); `dmesg` shows `rtw88/rtw8821c_fw.bin` and `rtl_bt/rtl8821cs_fw.bin` with `rtl8821cs_config.bin` loaded (no "firmware not found"); `wlan0` and `hci0` appear; Wi-Fi joins a network from Nano (D30net) and a pad pairs over Bluetooth (D35bluetooth, the agent). On the ARC-S: no `wlan0` or `hci0`, no error at boot. Measure the root's growth (about 43 MiB of firmware before EROFS's compression) against the 1 GiB root slot. `make legal-info` for the target: `thimsy-firmware`'s 14 licence files (WHENCE and 13 texts) pass their hashes.
+- [ ] Test notes for the first ARC build (BUILD-14): run the fetch stage for `thimsy_rk3566_hw` again first (a new package: the linux-firmware tarball, 909 MB, and nine ROCKNIX files). On the ARC-D: `lsmod` shows `rtw88_8821cs` and `hci_uart`; `/sys/module/rtw88_core/parameters/disable_lps_deep` reads `Y` (the family overlay's `modprobe.d/rtw88.conf`); `dmesg` shows `rtw88/rtw8821c_fw.bin` and `rtl_bt/rtl8821cs_fw.bin` with `rtl8821cs_config.bin` loaded (no "firmware not found"); `wlan0` and `hci0` appear; Wi-Fi joins a network from Nano (D30net) and a pad pairs over Bluetooth (D35bluetooth, the agent). On the ARC-S: no `wlan0` or `hci0`, no error at boot. Measure the root's growth (about 43 MiB of firmware before EROFS's compression) against the root's entry (1 GiB in the test layout, 512 MiB in the release's). `make legal-info` for the target: `thimsy-firmware`'s 14 licence files (WHENCE and 13 texts) pass their hashes.
 - [ ] Later (BUILD-14 (7), DEVICE-CATALOG.md 6.4): once the installer writes each device's firmware pack on the info FAT, drop the family's files from the root (`thimsy-firmware` then feeds the built-in files and the lock only).
 - [ ] On the ARC-D and ARC-S: U-Boot runs `boot.cmd` (SD at mmc 1, the board check's `${fdtfile}`), the charger power-on path, rkbin v1.23 trains the LPDDR4 (ROCKNIX uses v1.26), the 7.3.5 kernel with ROCKNIX's ARC patches (panel 0014, touch 0025, keys 0029, rk817 battery 001-008), Wi-Fi and Bluetooth with the regdb built in, deep sleep with patches 0102 and 0900.
 - [ ] FlipBase's subtree merge (decision 19): its U-Boot series 0003 to 0007, its RK3566 kernel patches, the RG353PS fork's two rgxx3 fixes (P2A-8); then drop the two `pending_paths`.
@@ -2554,7 +2616,7 @@ The catch-up plan's wave 3 package CORES (DECISIONS.md CU-CORES-1 to 13; FEATURE
 ### ScummVM scraping (scummvm_scraping_plan.md): listing done, scraping phases open
 - Phase 0: measure which `romnom` spelling ScreenScraper accepts, `jeuRecherche` on systems 123 and 135, folder queries.
 - Phase 2: a second-spelling fallback; the ini description as the search title; cached ScreenScraper ids; a 24-hour not-found back-off.
-- Phase 3: a bundled `games.tsv`; TheGamesDB by title; the original-platform fallback (DOS, Amiga, Windows); Beneath a Steel Sky's pack-in media.
+- Phase 3: a bundled `games.tsv`; TheGamesDB by title; the original-platform fallback (DOS, Amiga, Windows). (Beneath a Steel Sky's pack-in media: done 2026-12-29, CU-SCUMMVM-SKY-2.)
 - Phase 4 (optional): detection fingerprints.
 - **(decide)** §4 Q1-7 and R.8 Q8-10; some may be moot now that the listing comes from the ini.
 
@@ -3644,8 +3706,9 @@ Device checks: docs/linux/TEST-PLAN.md, "Room on the data partition".
 - [ ] The firmware partition's padding: OA-63 has 32 MiB after the last 32 MiB step (64 MiB on RK3566, which has at most 3.9 MiB of firmware). The owner, 2026-12-28: "We planned for a dynamic allocation based on 32mb chunks with a 64mb buffer after the last fitted chunk". That would be 96 MiB on RK3566 and move its games drive by 32 MiB: the owner's decision; nothing is changed.
 - [ ] A reserve for cards in use (`tune2fs -m 3` at a boot): the owner's decision.
 - [ ] Android: Nano shows `storage_low` and `storage_full`, but nothing sends them there; ThimsyPromptService could, from Android's own low-storage broadcast.
-- [ ] Theme downloads: look at the free room first, as the scraper does; Android too (CU-DATA-ROOM-8).
-- [ ] Thumbnails: 96 MB is much for a data partition of 256 MiB; a smaller limit on a small one (CU-DATA-ROOM-8).
+- [ ] Theme downloads: look at the free room first, as the scraper does; Android too (CU-DATA-ROOM-8). On Linux they go to the games drive since CU-ONE-COPY-8, so they no longer fill the settings' partition. On a device: install a theme, it is in `ES-DE/themes` on the drive and loads.
+- [x] Thumbnails: a smaller limit on a small data partition (a tenth of it: CU-ONE-COPY-8).
+- [ ] The Syncthing pack (19.4 MiB of the data partition's 114) and the thumbnails: move them to the games drive or the system (CU-DATA-ROOM-9, CU-ONE-COPY-8). The pack is mounted by root, so on the games drive it needs a check that it is ours.
 
 ## The border shader is the emulators' default (2026-12-28; docs/linux/DECISIONS.md CU-BORDER-DEFAULT)
 

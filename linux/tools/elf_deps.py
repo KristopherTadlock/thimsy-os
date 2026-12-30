@@ -3,14 +3,15 @@
 """Checks a prebuilt program tree against the image it goes into (CU-JOEY64-LINUX-8).
 
 Usage:
-  elf_deps.py --tree DIR --target DIR [--libc PATH] [-q]
+  elf_deps.py --tree DIR --target DIR [--libc PATH] [--with DIR]... [-q]
 
 A tree Buildroot did not build (package joey64: the fork's release tarball, with its JRE, Skia/Skiko and
 its mupen64plus core; package thimsy-portmaster: the release's programs and its LÖVE runtime) can need
 what the image lacks, and nothing at build time would say so: the program then fails at its first start
 on the device. For every ELF file under --tree this reads its dynamic section and fails when
 - a DT_NEEDED library is neither a file in the tree nor in the target's library folders (lib, usr/lib,
-  lib64, usr/lib64), the rule of the fork's own check-linux-deps.py;
+  lib64, usr/lib64), the rule of the fork's own check-linux-deps.py, nor in a folder of the target that the
+  file itself names (DT_RUNPATH, DT_RPATH: Thimsy's display hook is in /usr/lib/thimsy);
 - a GLIBC_x.y symbol version it needs (DT_VERNEED) is newer than the newest the target's C library
   defines (DT_VERDEF of --libc, default <target>/lib/libc.so.6): a tarball built against a newer glibc
   than the image's;
@@ -18,6 +19,8 @@ on the device. For every ELF file under --tree this reads its dynamic section an
   linker's "version `X' not found"), as with a tarball built with a newer GCC than the image's, whose C++
   library then lacks a GLIBCXX_x.y or CXXABI_x.y version. A library that defines none is accepted, as the
   linker does.
+--with names a tree that is laid over the target together with this one, such as RetroArch's for a core
+(program_pack.py): its files count as the tree's own, and are not checked.
 The instruction set (the armv8-a baseline every Thimsy tier runs, RK3566 included) cannot be read off an
 ELF's headers; the recipe states it as a requirement of the tarball.
 
@@ -31,9 +34,10 @@ import argparse
 import os
 import struct
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 DT_NULL, DT_NEEDED, DT_STRTAB = 0, 1, 5
+DT_RPATH, DT_RUNPATH = 15, 29
 DT_VERDEF, DT_VERDEFNUM = 0x6FFFFFFC, 0x6FFFFFFD
 DT_VERNEED, DT_VERNEEDNUM = 0x6FFFFFFE, 0x6FFFFFFF
 VER_FLG_WEAK = 2
@@ -46,6 +50,7 @@ class Elf:
 
     def __init__(self) -> None:
         self.needed: List[str] = []
+        self.folders: List[str] = []   # absolute ones it has its libraries looked for in
         self.version_needs: List[Tuple[str, str]] = []   # (library, version name)
         self.version_defs: List[str] = []
 
@@ -114,6 +119,8 @@ def parse(path: str) -> Optional[Elf]:
 
         out = Elf()
         out.needed = [string(n) for n in entries.get(DT_NEEDED, [])]
+        for n in entries.get(DT_RUNPATH, []) + entries.get(DT_RPATH, []):
+            out.folders += [d for d in string(n).split(":") if d.startswith("/")]
         if DT_VERNEED in entries:
             at = offset(entries[DT_VERNEED][0])
             count = entries.get(DT_VERNEEDNUM, [0])[0]
@@ -183,8 +190,9 @@ def _inside(path: str, top: str) -> bool:
     return real == root or real.startswith(root.rstrip(os.sep) + os.sep)
 
 
-def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str], int]:
-    """(problems, files checked) for every ELF file under TREE. Raises ValueError for an unreadable libc."""
+def check(tree: str, target: str, libc: Optional[str] = None, extra: Sequence[str] = ()) -> Tuple[List[str], int]:
+    """(problems, files checked) for every ELF file under TREE, which may use what is in EXTRA's trees too. Raises
+    ValueError for an unreadable libc."""
     libc = libc or os.path.join(target, "lib", "libc.so.6")
     if not _inside(libc, target):
         raise ValueError("%s leads out of the target" % libc)
@@ -192,9 +200,10 @@ def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str]
     if newest is None:
         raise ValueError("%s defines no GLIBC_ version (not the target's C library?)" % libc)
     have: Dict[str, List[str]] = {}   # file name -> where it is
-    for top, _dirs, names in os.walk(tree):
-        for n in names:
-            have.setdefault(n, []).append(os.path.join(top, n))
+    for own in (tree, *extra):
+        for top, _dirs, names in os.walk(own):
+            for n in names:
+                have.setdefault(n, []).append(os.path.join(top, n))
     for d in LIB_DIRS:
         p = os.path.join(target, d)
         if os.path.isdir(p) and _inside(p, target):
@@ -205,7 +214,7 @@ def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str]
     def versions(lib: str) -> List[List[str]]:
         """The version names each file called LIB defines."""
         if lib not in defined:
-            elves = [parse(p) for p in have.get(lib, []) if _inside(p, target) or _inside(p, tree)]
+            elves = [parse(p) for p in have.get(lib, []) if any(_inside(p, t) for t in (target, tree, *extra))]
             defined[lib] = [elf.version_defs for elf in elves if elf is not None]
         return defined[lib]
 
@@ -223,7 +232,8 @@ def check(tree: str, target: str, libc: Optional[str] = None) -> Tuple[List[str]
             checked += 1
             rel = os.path.relpath(path, tree).replace(os.sep, "/")
             for lib in elf.needed:
-                if lib not in have:
+                if lib not in have and not any(_inside(p, target) and os.path.isfile(p) for p in
+                                               (os.path.join(target, d.lstrip("/"), lib) for d in elf.folders)):
                     problems.append("%s needs %s, which is neither in the tree nor in the target" % (rel, lib))
             for lib, ver in elf.version_needs:
                 v = glibc_version(ver)
@@ -247,13 +257,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--tree", required=True, help="the prebuilt tree (its install folder in the target)")
     ap.add_argument("--target", required=True, help="the target root it goes into")
     ap.add_argument("--libc", help="the target's C library (default <target>/lib/libc.so.6)")
+    ap.add_argument("--with", dest="extra", action="append", default=[], help="a tree laid over the target with it")
     ap.add_argument("-q", action="store_true", help="say nothing when every file passes")
     args = ap.parse_args(argv)
-    if not os.path.isdir(args.tree) or not os.path.isdir(args.target):
-        print("elf_deps: --tree and --target must be folders", file=sys.stderr)
+    if not all(os.path.isdir(d) for d in [args.tree, args.target] + args.extra):
+        print("elf_deps: --tree, --target and --with must be folders", file=sys.stderr)
         return 2
     try:
-        problems, checked = check(args.tree, args.target, args.libc)
+        problems, checked = check(args.tree, args.target, args.libc, args.extra)
     except ValueError as err:
         print("elf_deps: %s" % err, file=sys.stderr)
         return 2

@@ -47,6 +47,10 @@ bool hasDefaultStore() { return false; }
 
 std::string defaultStoreDir() { return std::string(); }
 
+bool themesOnStore(const std::string& /*storeThemes*/) { return false; }
+
+bool storeOnItsWay() { return false; }
+
 std::vector<std::string> cardAliases(const std::string& cardRoot) {
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     if (!volumes) return {};

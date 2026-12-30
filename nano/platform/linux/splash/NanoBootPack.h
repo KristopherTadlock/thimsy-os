@@ -73,6 +73,13 @@ class BootPack {
     // touched, in the buffer's own coordinates.
     Box paintStatus(const Surface& s, int rotation, const std::string& key, const std::string& lang) const;
 
+    // For the start system's screen (StartScreen.h), over what is there already: a status line moved by
+    // dx, dy, and a plain rectangle, both in the picture's coordinates and kept inside the surface.
+    // Where a line stands; an empty box for one that is not there (the English one for its language).
+    Box boxOf(const std::string& key, const std::string& lang) const;
+    void overlay(const Surface& s, int rotation, const std::string& key, const std::string& lang, int dx, int dy) const;
+    void fill(const Surface& s, int rotation, const Box& area, const uint8_t rgb[3]) const;
+
     static constexpr size_t kMaxBytes = 16u << 20;
     static constexpr uint32_t kBackground = 0xFF1A1A2Eu;   // NanoBootArt's, for a pack that is not there
 

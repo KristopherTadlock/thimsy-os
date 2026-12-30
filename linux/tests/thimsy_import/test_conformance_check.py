@@ -28,6 +28,8 @@ EVERY_FAMILY = ("CONFIG_CGROUPS=y\nCONFIG_SND_DRIVERS=y\nCONFIG_SND_ALOOP=m\nCON
 # Compressed memory and the swap file (kernel-critical.d/swap.conf), which board/common/linux.d
 # states for every board (CU-MEMORY).
 EVERY_FAMILY += (c.LINUX / "board/common/linux.d/swap.fragment").read_text(encoding="utf-8")
+# The programs' files on the games drive (kernel-critical.d/programs.conf), stated there too.
+EVERY_FAMILY += (c.LINUX / "board/common/linux.d/programs.fragment").read_text(encoding="utf-8")
 
 
 class ConformanceTest(unittest.TestCase):

@@ -16,6 +16,7 @@
 #include <cstdint>
 
 #include "core/Accounts.h"
+#include "io/DriveCovers.h"
 #include "io/Mounter.h"
 
 // The new mount API's numbers and constants, as io/Idmap.cpp has them (the reasons are there).
@@ -205,6 +206,8 @@ class RealViewSys : public ViewSys {
     int detach(const std::string& path) override {
         return umount2(path.c_str(), MNT_DETACH | UMOUNT_NOFOLLOW) == 0 ? 0 : errno;
     }
+
+    int coverDrive(const std::string& path) override { return session::coverDrive(path); }
 
  private:
     static constexpr int kWalk = O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
@@ -492,6 +495,7 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
     if (e != 0 && e != ENOENT) return refuse(std::string(kBusIdFolder) + ": " + strerror(e));
 
     for (const LaunchDrive& d : launchDrives(ctx.mountInfo, plan)) {
+        if (plan.coverSystem) out->covered.push_back(d.path);
         PreparedViews::Tree t;
         t.path = d.path;
         // The drives' own flags (core/VolumePolicy.h); the copy has its mount's read-only flag too.
@@ -568,6 +572,9 @@ bool applyLaunchViews(const PreparedViews& v, bool inNamespace, std::string* err
         const int e = sys.detach(t.path);
         if (e == EINVAL || e == ENOENT) continue;
         if (!step(e, t.path + ", its plain mount") || !step(sys.attach(t.fd, t.path), t.path)) return false;
+    }
+    for (const std::string& drive : v.covered) {
+        if (!step(sys.coverDrive(drive), "the system's files on " + drive)) return false;
     }
     return true;
 }

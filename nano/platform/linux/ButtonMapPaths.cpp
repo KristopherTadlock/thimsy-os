@@ -35,6 +35,7 @@
 
 #include "Emulators.h"
 #include "Launcher.h"
+#include "Programs.h"
 #include "platform/seams/ButtonMapPaths.h"
 #include "thimsy/padd_protocol.h"
 
@@ -200,6 +201,7 @@ android::bmap::ReaderPaths pathsFor(const nanoplat::RetroArchFiles& ra, const Pa
     p.raJoypadDriver = kJoypadDriver;
     p.raCoreDir = coreDir;
     p.raCoreSuffix = "_libretro.so";
+    p.raCoreThere = [](const std::string& so) { return programs::coreThere(so); };
     p.raCoreCommitDir = kCoreCommitDir;
     p.raRaw = ra.raw;
     p.padKeys = pad.keys;
