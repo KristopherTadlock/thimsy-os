@@ -9,6 +9,7 @@ members = [
     "crates/thimsy-btagent",
     "crates/thimsy-charge",
     "crates/thimsy-ffi",
+    "crates/thimsy-init",
     "crates/thimsy-sharefs",
     "crates/thimsy-stage",
     "crates/thimsy-start",
