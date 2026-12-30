@@ -10509,7 +10509,7 @@ index 6cf1e0b845d..2b15e9d26fd 100644
  ## Documentation map
  
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
-index 040ddf286f1..a0aee32ce41 100644
+index 040ddf286f1..00fef9a190f 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/SUBSYSTEMS.md
 @@ -1,6 +1,6 @@
@@ -10555,7 +10555,14 @@ index 040ddf286f1..a0aee32ce41 100644
  - `NanoMenuPS3EmuCatalog.cpp` — Daijishou platform catalog parser (emulator resolution).
  - `NanoMenuPS3Folder.cpp` — folder picker (mounts, SMB, USB) for ROM/media import.
  
-@@ -50,8 +57,11 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+@@ -44,14 +51,17 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
+ - DSi — in `NanoMenuRender.cpp` (`renderNds*`).
+ - Minima — `NanoMenuMinima.cpp`.
+ - ES-DE engine — `NanoThemeEngine.cpp` (renderer + nav) / `NanoEsdeTheme.h` / `.cpp`
+-  (GL-free parse model, links `libtinyxml2`). See [THEME_SYSTEM.md](THEME_SYSTEM.md),
++  (GL-free parse model; the parser is `rust/crates/nano-core/src/esde_theme.rs`). See [THEME_SYSTEM.md](THEME_SYSTEM.md),
+   [THEME_ENGINE.md](THEME_ENGINE.md), and [theme-engine/IMPLEMENTATION.md](theme-engine/IMPLEMENTATION.md).
+ 
  ## Media library + playback
  
  - `NanoMenuMusic.cpp`, `NanoMenuMedia.cpp` — music library + generic async media scanner.
@@ -10642,7 +10649,7 @@ index 040ddf286f1..a0aee32ce41 100644
  player/photo icons, backgrounds). Assets install to `/system/etc/nano_xmb/` and
  `/system/etc/gammaos-nano/`; loaders check `/data/system/nano_xmb/` first for dev pushes.
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
-index 91b9957dbc6..0c991492060 100644
+index 91b9957dbc6..80bc876c2f9 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/THEME_ENGINE.md
 @@ -185,15 +185,17 @@ it is captured with `DisplayClock` on to keep it live.)
@@ -10721,7 +10728,7 @@ index 91b9957dbc6..0c991492060 100644
  rather than raw `kEsdeMenuRowCount + N` offsets, so inserting a row updates one table and the
  renderer, cycler and input handler stay in agreement.
  
-@@ -381,16 +395,15 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
+@@ -381,24 +395,24 @@ word early versus ES-DE's fractional shaping (short labels match exactly).
  
  ## Module layout
  
@@ -10740,22 +10747,24 @@ index 91b9957dbc6..0c991492060 100644
 +  theme set, hold the parsed model + selected layers, render `system`/`gamelist`, handle nav, own
 +  the texture/rasterization caches. Has the `renderEsde*` entry points the `render()` dispatch
 +  calls for the `mEsdeTheme` branch.
-+- `NanoEsdeTheme.h` / `NanoEsdeTheme.cpp` - `theme.xml` + `capabilities.xml` parsing into the
-+  element model (tinyxml2), includes, variables, the element/property type tables (mirrored from
-+  ES-DE `sElementMap`), and validation.
++- `NanoEsdeTheme.h` / `NanoEsdeTheme.cpp` - the element model. `theme.xml` and `capabilities.xml` are read
++  into it by the Rust in `rust/crates/nano-core/src/`: `esde_theme.rs` and `esde_theme/` (includes, variables, the
++  element/property type tables mirrored from ES-DE `sElementMap`, validation) and `xml.rs`, its XML reader.
  - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
    status, the coordinate model, and the theme-set install layout.
  
-@@ -398,7 +411,7 @@ Dependencies (both already suitable for a system binary / low-end target):
+ Dependencies (both already suitable for a system binary / low-end target):
  
  - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
-   libinput, apexd, libvintf). Linked via `static_libs`.
+-  libinput, apexd, libvintf). Linked via `static_libs`.
 -- **`nanosvg`** (vendored single-header, MIT) - rasterizes SVG logos/controller art to a
++  libinput, apexd, libvintf). Linked via `static_libs`. For ES-DE's gamelists and settings; the themes have
++  `xml.rs`, which reads files as it does.
 +- **`nanosvg`** (vendored single-header, zlib) - rasterizes SVG logos/controller art to a
    bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
    so this is required for real-theme compatibility. Pairs with the existing `stb_image`
    for raster art.
-@@ -413,7 +426,8 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -413,7 +427,8 @@ Dependencies (both already suitable for a system binary / low-end target):
  - **Install locations** (three roots, checked in this order by `esdeSetDir` and enumerated by
    `esdeMenuEnumerateInstalled`; a set is any subdir with a root `capabilities.xml`, deduped by
    directory name so an earlier root wins):
@@ -10765,7 +10774,7 @@ index 91b9957dbc6..0c991492060 100644
       during development; survives binary-only updates.
    2. `/system/etc/nano_esde_themes/` - optional bundled defaults.
    3. `/storage/emulated/0/ES-DE/themes/<name>/` - the **user theme folder**. Drop a theme here
-@@ -434,7 +448,9 @@ Dependencies (both already suitable for a system binary / low-end target):
+@@ -434,7 +449,9 @@ Dependencies (both already suitable for a system binary / low-end target):
    The per-frame path only walks the resolved element list and draws.
  - **Cache rasterization.** SVG logos and scaled raster art are rasterized/decoded once
    and cached as GL textures keyed by (path, pixel size); re-rasterize only on a resize
@@ -10776,7 +10785,7 @@ index 91b9957dbc6..0c991492060 100644
  - **Reuse the shared art path.** Game covers/fan-art use the existing async
    `romBoxartTex` / scraper worker and the bounded (~96) texture cache; never eagerly
    decode a whole gamelist on the render thread.
-@@ -490,7 +506,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+@@ -490,7 +507,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
    `gamecountGames`/`Favorites`/`*NoText` variants) exactly as `SystemView::updateGameCount`.
  - **System names**: the system-view carousel/list entry and `${system.fullName}` resolve to the
    ES-DE **full** name (`SystemData::getFullName`, e.g. `nes` -> "Nintendo Entertainment System"),
@@ -10785,7 +10794,7 @@ index 91b9957dbc6..0c991492060 100644
    verbatim from ES-DE's `es_systems.xml`; a non-standard system falls back to nano's own name.
  - **Chrome / elements**: rating half-star clip fill with the ES-DE default star height
    `0.06*screenHeight`; textlist selector default `0x333333FF`; the textlist entry pitch reads the
-@@ -511,7 +527,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+@@ -511,7 +528,8 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
  - **Variant triggers**: a variant's `<override>` `noMedia`/`noVideos` triggers (parsed from the
    child `<trigger>`/`<mediaType>`/`<useVariant>` elements, not an attribute) are applied per focused
    system exactly like `ViewController`: a system whose games have none of the listed media types
@@ -10795,7 +10804,7 @@ index 91b9957dbc6..0c991492060 100644
    game (the box, reused for the video element), so every image/video mediaType maps onto "has a box".
    Art Book Next's `gamelist-list-metadata-cover` falls back to `gamelist-list-basic` for a coverless
    system; slate's `withVideos` falls back to the centred `noGameMedia` carousel. Gated by
-@@ -535,7 +552,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
+@@ -535,7 +553,7 @@ timings, and colour/opacity models are translated formula-for-formula. Confirmed
    spacing from the box height and slides items along Y (`itemSpacing.y = ((size.y - itemSize.y*
    maxItemCount)/maxItemCount) + itemSize.y`) with the cross axis centred. A gamelist carousel binds
    each entry's scraped box (contain-fit) as the item media, standing in for ES-DE's imageType.
@@ -10869,11 +10878,121 @@ index 7482c3c0a69..490daed4edf 100644
  - The Home-Theme switch must fully reset the incoming theme's private state.
  - Theme is latched at startup for asset/model coherence; live switching is only safe
    through the settings hook that re-ensures assets and resets to root.
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/ANIMATION.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/ANIMATION.md
+index 6cac63ad22d..625478f71df 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/ANIMATION.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/ANIMATION.md
+@@ -51,7 +51,7 @@ ES-DE tints and filters the animation exactly like `<image>`, through the same s
+ These all default to no-op, so a plain animation (Cathode's `frame.gif`, Adroit's, Canvas') is
+ unchanged; only a theme that sets them sees the effect. `color`/`colorEnd`/`gradientType`/
+ `brightness`/`saturation`/`cornerRadius`/`rotation`/`interpolation` had to be **registered in the
+-parser's animation property map** (`NanoEsdeTheme.cpp`) as well as honored in the renderer - an
++parser's animation property map** (`rust/crates/nano-core/src/esde_theme/properties.rs`) as well as honored in the renderer - an
+ unregistered property is dropped at parse, which is why animation `rotation` (already read by the
+ renderer) had been silently inert.
+ 
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/BADGES.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/BADGES.md
+index 77af795c5f0..4ef6a2f5d9d 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/BADGES.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/BADGES.md
+@@ -76,7 +76,7 @@ e.g. `gamepad_nintendo_gamecube`), falling back to `unknown.svg`.
+ 
+ ## Where it lives in nano
+ 
+-- parse: `NanoEsdeTheme.cpp` `elementPropertyMap()` `"badges"` entry (slots, alignment, direction,
++- parse: `rust/crates/nano-core/src/esde_theme/properties.rs` `"badges"` entry (slots, alignment, direction,
+   lines/itemsPerLine, itemMargin, badgeIconColor/End, controllerSize, controllerIconColor,
+   folderLinkSize/IconColor, customBadgeIcon).
+ - render: `NanoThemeEngine.cpp` `renderEsde()` `t == "badges"` branch - active-slot collection, the
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/CAROUSEL.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/CAROUSEL.md
+index 9d233db3d01..b6084ebacce 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/CAROUSEL.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/CAROUSEL.md
+@@ -145,7 +145,7 @@ only if a theme surfaces a visibly-diverging reflection.
+ 
+ ## Where it lives in nano
+ 
+-- parse: `NanoEsdeTheme.cpp` `elementPropertyMap()` `"carousel"` entry registers every property above.
++- parse: `rust/crates/nano-core/src/esde_theme/properties.rs` `"carousel"` entry registers every property above.
+ - render: `NanoThemeEngine.cpp` `renderEsde()` - the carousel branch builds `drawItem(iRaw)` and calls it
+   for each visible index around the cursor; `esdeImageMagFilter`, `esdeResolveSystemPath` and
+   `esdeGameMediaTex` are the shared helpers.
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/GRID.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/GRID.md
+index 91d5ad6a6ca..6de56d9a9aa 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/GRID.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/GRID.md
+@@ -84,7 +84,7 @@ label.
+ 
+ ## Where it lives in nano
+ 
+-- parse: `NanoEsdeTheme.cpp` `elementPropertyMap()` `"grid"` entry (image cell, background plate,
++- parse: `rust/crates/nano-core/src/esde_theme/properties.rs` `"grid"` entry (image cell, background plate,
+   selector, text, `imageFit`, `imageCropPos`, `imageInterpolation`).
+ - render: `NanoThemeEngine.cpp` `drawPrimary` `isGrid` branch - the outer band clip, the row window, and
+   `drawCell` for each cell.
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
-index 81743a56a85..0764996f53e 100644
+index 81743a56a85..119a78bd825 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/IMPLEMENTATION.md
-@@ -116,7 +116,8 @@ video.
+@@ -8,7 +8,7 @@ system see [../THEME_SYSTEM.md](../THEME_SYSTEM.md).
+ 
+ | File | Role |
+ | --- | --- |
+-| `NanoEsdeTheme.h` / `.cpp` | GL-free parse model + parser. Turns a theme set into `view -> (type+name) -> element -> typed property`. Mirrors ES-DE `es-core/src/ThemeData`. Links `libtinyxml2`. |
++| `NanoEsdeTheme.h` / `.cpp` | GL-free parse model, filled by the parser in `rust/crates/nano-core/src/esde_theme.rs`. Turns a theme set into `view -> (type+name) -> element -> typed property`. Mirrors ES-DE `es-core/src/ThemeData`. |
+ | `NanoThemeEngine.cpp` | The renderer + navigation, as `NanoMenu::` methods (`renderEsde`, `renderEsdeSecondary`, `ensureEsdeTheme`, `esdeRebuildSysList`, `esdeNav`, `esdeSelect`, `esdeBack`). Draws with nano's GLES2 primitives; binds to the shared game model. |
+ | `NanoMenu.h` | Owns the engine state: `mEsdeTheme` (gate), `mEsdeDoc` (parsed theme), `mEsdeSetName`, `mEsdeSysSel`/`mEsdeGameSel`/`mEsdeInGamelist` (nav), `mEsdeSysList` (reused), `mEsdeTexCache` (raster), `mEsdeSvgCache` (rasterized SVG). |
+ | `nanosvg/` | Vendored `nanosvg` (zlib) SVG parser + rasterizer, built as `libnanosvg_nano`. `esdeRasterSvg` rasterizes theme logo/console SVGs to RGBA GL textures, cached. |
+@@ -25,27 +25,23 @@ system see [../THEME_SYSTEM.md](../THEME_SYSTEM.md).
+ 
+ ### `Theme::load()` flow
+ 
+-1. `parseCapabilities()` — read `capabilities.xml`; abort if missing (the theme is invalid).
++1. Read `capabilities.xml`; abort if missing (the theme is invalid).
+ 2. Resolve the selected variant / colorScheme / fontSize, and the aspect ratio
+    (`automatic` picks the nearest declared ratio to the panel aspect).
+ 3. Seed `${system.*}` variables, then load the system theme file (`<set>/<system>/theme.xml`
+    if present, else `<set>/theme.xml`).
+-4. `walk()` runs four times: phase 0 once collects `<variables>` from every active context;
+-   phase 1 runs three ordered passes with `targetLayer` 0, 1, 2 (base, then variant, then
+-   aspectRatio). A `<view>` block is applied only when its nesting layer equals the pass's
+-   `targetLayer`, and all passes accumulate into the same `view -> (type+name)` element map,
+-   so precedence is **base < variant < aspectRatio** with last-wins per property (an
+-   element whose `<fontPath>` lives in the variant file and `<size>` in the aspect file
+-   merges into one element).
+-5. `finalize()` builds each view's `drawOrder` (zIndex ascending, ES-DE default z per type)
+-   and frees the XML documents (all values are copied out by then).
+-
+-`walk()` follows `<include>` inline, honors the selected `variant`/`colorScheme`/
+-`fontSize`/`aspectRatio` (unselected branches are inactive), and applies
+-`${variable}` substitution to every property value. Unknown element types and unknown
++4. The file is read once, in ThemeData's order (see LAYERING.md), with its includes inline. All views
++   accumulate into the same `view -> (type+name)` element map, so precedence is
++   **base < variant < aspectRatio** with last-wins per property (an element whose `<fontPath>`
++   lives in the variant file and `<size>` in the aspect file merges into one element).
++5. Several primaries of a view become one, and each view gets its `drawOrder` (zIndex ascending,
++   ES-DE default z per type).
++
++Unselected `variant`/`colorScheme`/`fontSize`/`aspectRatio` branches are inactive, and `${variable}`
++substitution applies to every property value. Unknown element types and unknown
+ properties are skipped, not fatal (real ES-DE themes only use known ones; being lenient
+-survives table gaps). The element/property type table is `elementPropertyMap()` and
+-mirrors `ThemeData::sElementMap`.
++survives table gaps). The element/property type table is `ELEMENTS` in
++`rust/crates/nano-core/src/esde_theme/properties.rs` and mirrors `ThemeData::sElementMap`.
+ 
+ ## Renderer (`NanoMenu::renderEsde`)
+ 
+@@ -86,7 +82,7 @@ the nano `drawText` scale is `fontSize * mHeight / FONT_CHAR_H`. Colors are ES-D
+ 
+ ## Element support matrix (current)
+ 
+-Every element type in `elementPropertyMap()` has a render branch in `renderEsde()`. The
++Every element type in `ELEMENTS` (`properties.rs`) has a render branch in `renderEsde()`. The
+ matrix below tracks per-element property coverage; a skipped property degrades layout,
+ never load or navigation.
+ 
+@@ -116,7 +112,8 @@ video.
  
  - Parse once (on set change), never per frame.
  - Texture cache (`mEsdeTexCache`, path -> GL texture) caches decodes, including misses (0),
@@ -10883,29 +11002,39 @@ index 81743a56a85..0764996f53e 100644
  - `mEsdeSysList` is a reused vector; the per-frame path only walks the resolved element
    list and draws. GLES2 only; no new shaders.
  
+@@ -132,7 +129,8 @@ video.
+ 
+ ## Adding an element renderer
+ 
+-1. Confirm its properties are in `elementPropertyMap()` (add them if missing, typed).
++1. Confirm its properties are in `ELEMENTS` (`rust/crates/nano-core/src/esde_theme/properties.rs`; add them
++   if missing, typed).
+ 2. In `renderEsde()`'s element loop, add a `else if (t == "yourtype")` branch: compute the
+    rect with `rectOf`, read colors/opacity with `colorOf`, font with `fontPx`, then draw
+    with the nano primitives (`drawQuad`, `drawRoundedRect`, `drawIconTex`, `drawText`).
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md
-index c0625220226..4d4423fcb98 100644
+index c0625220226..cf94c7b41a3 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/LAYERING.md
-@@ -4,9 +4,8 @@ An ES-DE theme is not one flat document: a base layer is overlaid by the selecte
+@@ -4,67 +4,43 @@ An ES-DE theme is not one flat document: a base layer is overlaid by the selecte
  `colorScheme`, `fontSize` and `aspectRatio` blocks, plus `${variables}` that any layer can define and
  later layers override. Getting this layering right is what lets ONE theme adapt to every
  option/panel; getting the precedence wrong silently corrupts colours, sizes and which layout file
 -loads. nano implements it in `NanoEsdeTheme.cpp` `Theme::walk()` (a recursive descent over the XML,
 -following `<include>`s); this document records the model and where it matches - and where it does not
 -yet match - the ES-DE source (`es-core/src/ThemeData.cpp`).
-+loads. nano implements it in `NanoEsdeTheme.cpp` `Theme::parseFile()`; this document records the model,
-+which follows the ES-DE source (`es-core/src/ThemeData.cpp`).
++loads. nano implements it in `rust/crates/nano-core/src/esde_theme.rs`; this document records the model, which follows the ES-DE source (`es-core/src/ThemeData.cpp`).
  
  ## Selection (which block of each kind is active)
  
-@@ -14,57 +13,35 @@ Resolved once at load in `Theme::load()`, each against the theme's declared capa
+-Resolved once at load in `Theme::load()`, each against the theme's declared capabilities:
++Resolved once at load (`Choice::new`), each against the theme's declared capabilities:
  
- | kind | nano member | selection rule (matches ThemeData) |
+-| kind | nano member | selection rule (matches ThemeData) |
++| kind | `Choice` member | selection rule (matches ThemeData) |
  |------|-------------|-------------------------------------|
 -| variant | `mSelVariant` | the `ThemeVariant` setting if the theme declares it (and it is `selectable`), else the first declared variant. A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
-+| variant | `mSelVariant` | the `ThemeVariant` setting if the theme declares it, else the first declared variant (the menu offers only `selectable` ones; a trigger may name any). A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
- | colorScheme | `mSelColorScheme` | the setting if declared, else the first. A block applies only on an exact `name` match - **no `all` wildcard** (ES-DE has none for colorScheme; `custom` is a real selectable scheme in some themes, so treating it as a wildcard would leak that block everywhere). |
+-| colorScheme | `mSelColorScheme` | the setting if declared, else the first. A block applies only on an exact `name` match - **no `all` wildcard** (ES-DE has none for colorScheme; `custom` is a real selectable scheme in some themes, so treating it as a wildcard would leak that block everywhere). |
 -| fontSize | `mSelFontSize` | the setting if declared, else the first. Applies on a `name`-list match **or `all`**. |
 -| aspectRatio | `mSelAspect` | the setting if declared, else the first; `automatic` resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
 -| language | - | only `en_US` / `en_GB` (and unnamed) blocks apply; nano is single-language here. |
@@ -10955,15 +11084,17 @@ index c0625220226..4d4423fcb98 100644
 -between base and variant, without disturbing the phase-1 base/variant/aspectRatio view layering) for a
 -low-frequency case; no reference theme has been observed to trigger it. Verify a fix by A/B-ing a theme
 -that deliberately cross-defines a variable out of order, at the affected option, against the control.
-+| fontSize | `mSelFontSize` | the setting if declared, else `medium` if declared, else the first. Applies on a `name`-list match **or `all`**. |
-+| aspectRatio | `mSelAspect` | the setting if declared, else `automatic`, which resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
-+| language | `mSelLanguage` | the device's locale if declared, else the first declared one of the same language, else `en_US`. |
++| variant | `variant` | the `ThemeVariant` setting if the theme declares it, else the first declared variant (the menu offers only `selectable` ones; a trigger may name any). A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
++| colorScheme | `color_scheme` | the setting if declared, else the first. A block applies only on an exact `name` match - **no `all` wildcard** (ES-DE has none for colorScheme; `custom` is a real selectable scheme in some themes, so treating it as a wildcard would leak that block everywhere). |
++| fontSize | `font_size` | the setting if declared, else `medium` if declared, else the first. Applies on a `name`-list match **or `all`**. |
++| aspectRatio | `aspect_ratio` | the setting if declared, else `automatic`, which resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
++| language | `language` | the device's locale if declared, else the first declared one of the same language, else `en_US`. |
 +
 +A block whose condition fails is not read at all.
 +
 +## The parse order
 +
-+`Theme::parseFile()` is a port of ThemeData's order. There is one pass: a variable is resolved when it
++`Loader::theme` is a port of ThemeData's order. There is one pass: a variable is resolved when it
 +is defined and a property when its view is read, with the variables as they are at that moment. For the
 +root file, and again for every included file, the order is
 +
@@ -10976,7 +11107,7 @@ index c0625220226..4d4423fcb98 100644
 +
 +A later value replaces an earlier one, so views layer as **base < variant < aspectRatio**, whatever order
 +the blocks have in the file, and a variable redefined in an included file holds for the views read after
-+it. A view's elements are kept by type and name; `finalize()` merges several primaries of one type in
++it. A view's elements are kept by type and name; `keep_one_primary` merges several primaries of one type in
 +that key order, as ES-DE's views do.
 +
 +`${system.*}` stays raw in paths and variables (the renderer fills it in per system).
@@ -10985,17 +11116,44 @@ index c0625220226..4d4423fcb98 100644
  
  ## fontSize as a layer
  
-@@ -80,9 +57,7 @@ walks its variables/includes; the medium default and the min(W,H) normalization
+@@ -72,18 +48,17 @@ that deliberately cross-defines a variable out of order, at the affected option,
+ selected size matches), not just a font scale. Themes use it to swap `${variables}` per size - e.g.
+ Canvas switches `scaledimagetype` (the gamelist media type) and metadata visibility between
+ `small/medium/large` and `x-large`, so choosing a font size can change **which boxart type and layout**
+-the gamelist shows. nano matches a `<fontSize name="...">` block against `mSelFontSize` (or `all`) and
++the gamelist shows. nano matches a `<fontSize name="...">` block against the selected size (or `all`) and
+ walks its variables/includes; the medium default and the min(W,H) normalization live in `fontPx`
+ (see IMPLEMENTATION.md).
  
- - selection: `NanoEsdeTheme.cpp` `Theme::load()` (`resolveOne` for variant/colorScheme, the
-   16:9-seeded automatic aspect loop, fontSize fallback).
+ ## Where it lives in nano
+ 
+-- selection: `NanoEsdeTheme.cpp` `Theme::load()` (`resolveOne` for variant/colorScheme, the
+-  16:9-seeded automatic aspect loop, fontSize fallback).
 -- layering walk: `NanoEsdeTheme.cpp` `Theme::walk()` - the `variant`/`colorScheme`/`fontSize`/
 -  `aspectRatio`/`language` cases set `active && sel` and bump `layer`; phase 0 collects variables,
 -  phase 1 collects views per `targetLayer`.
-+- parse order: `Theme::parseFile()` and the `parse*()` functions it calls.
- - `${var}` expansion: `Theme::subst()`.
+-- `${var}` expansion: `Theme::subst()`.
++All in `rust/crates/nano-core/src/esde_theme.rs` and the folder beside it:
++
++- selection: `Choice::new` (`aspect_ratio` has the 16:9-seeded automatic loop, `font_size` the fallback).
++- parse order: `Loader::theme`, `Loader::block` and the functions they call.
++- `${var}` expansion: `variables.rs`, `put_in`.
  
  ## Verifying a change
+ 
+diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/TEXTLIST.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/TEXTLIST.md
+index 113b6a0b66a..686a583c87b 100644
+--- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/TEXTLIST.md
++++ b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/TEXTLIST.md
+@@ -66,7 +66,7 @@ its rounded corners are not sliced.
+ 
+ ## Where it lives in nano
+ 
+-- parse: `NanoEsdeTheme.cpp` `elementPropertyMap()` `"textlist"` entry - `primaryColor`,
++- parse: `rust/crates/nano-core/src/esde_theme/properties.rs` `"textlist"` entry - `primaryColor`,
+   `secondaryColor`, `selectedColor`, `selectorColor`/`selectorColorEnd`, `selectorHeight`,
+   `selectorHorizontalOffset`/`selectorVerticalOffset`, `selectedBackgroundColor`,
+   `selectedBackgroundMargins`, `selectedBackgroundCornerRadius`, `lineSpacing`, `horizontalAlignment`,
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/VIEW_TRANSITIONS.md b/frameworks/base/cmds/gammaos-nano/docs/theme-engine/VIEW_TRANSITIONS.md
 index cacf3cf02a3..6167fbf2ccb 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/theme-engine/VIEW_TRANSITIONS.md

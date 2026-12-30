@@ -66,7 +66,7 @@ its rounded corners are not sliced.
 
 ## Where it lives in nano
 
-- parse: `NanoEsdeTheme.cpp` `elementPropertyMap()` `"textlist"` entry - `primaryColor`,
+- parse: `rust/crates/nano-core/src/esde_theme/properties.rs` `"textlist"` entry - `primaryColor`,
   `secondaryColor`, `selectedColor`, `selectorColor`/`selectorColorEnd`, `selectorHeight`,
   `selectorHorizontalOffset`/`selectorVerticalOffset`, `selectedBackgroundColor`,
   `selectedBackgroundMargins`, `selectedBackgroundCornerRadius`, `lineSpacing`, `horizontalAlignment`,

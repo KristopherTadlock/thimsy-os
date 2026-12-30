@@ -76,7 +76,7 @@ e.g. `gamepad_nintendo_gamecube`), falling back to `unknown.svg`.
 
 ## Where it lives in nano
 
-- parse: `NanoEsdeTheme.cpp` `elementPropertyMap()` `"badges"` entry (slots, alignment, direction,
+- parse: `rust/crates/nano-core/src/esde_theme/properties.rs` `"badges"` entry (slots, alignment, direction,
   lines/itemsPerLine, itemMargin, badgeIconColor/End, controllerSize, controllerIconColor,
   folderLinkSize/IconColor, customBadgeIcon).
 - render: `NanoThemeEngine.cpp` `renderEsde()` `t == "badges"` branch - active-slot collection, the

@@ -8,7 +8,7 @@ system see [../THEME_SYSTEM.md](../THEME_SYSTEM.md).
 
 | File | Role |
 | --- | --- |
-| `NanoEsdeTheme.h` / `.cpp` | GL-free parse model + parser. Turns a theme set into `view -> (type+name) -> element -> typed property`. Mirrors ES-DE `es-core/src/ThemeData`. Links `libtinyxml2`. |
+| `NanoEsdeTheme.h` / `.cpp` | GL-free parse model, filled by the parser in `rust/crates/nano-core/src/esde_theme.rs`. Turns a theme set into `view -> (type+name) -> element -> typed property`. Mirrors ES-DE `es-core/src/ThemeData`. |
 | `NanoThemeEngine.cpp` | The renderer + navigation, as `NanoMenu::` methods (`renderEsde`, `renderEsdeSecondary`, `ensureEsdeTheme`, `esdeRebuildSysList`, `esdeNav`, `esdeSelect`, `esdeBack`). Draws with nano's GLES2 primitives; binds to the shared game model. |
 | `NanoMenu.h` | Owns the engine state: `mEsdeTheme` (gate), `mEsdeDoc` (parsed theme), `mEsdeSetName`, `mEsdeSysSel`/`mEsdeGameSel`/`mEsdeInGamelist` (nav), `mEsdeSysList` (reused), `mEsdeTexCache` (raster), `mEsdeSvgCache` (rasterized SVG). |
 | `nanosvg/` | Vendored `nanosvg` (zlib) SVG parser + rasterizer, built as `libnanosvg_nano`. `esdeRasterSvg` rasterizes theme logo/console SVGs to RGBA GL textures, cached. |
@@ -25,27 +25,23 @@ system see [../THEME_SYSTEM.md](../THEME_SYSTEM.md).
 
 ### `Theme::load()` flow
 
-1. `parseCapabilities()` — read `capabilities.xml`; abort if missing (the theme is invalid).
+1. Read `capabilities.xml`; abort if missing (the theme is invalid).
 2. Resolve the selected variant / colorScheme / fontSize, and the aspect ratio
    (`automatic` picks the nearest declared ratio to the panel aspect).
 3. Seed `${system.*}` variables, then load the system theme file (`<set>/<system>/theme.xml`
    if present, else `<set>/theme.xml`).
-4. `walk()` runs four times: phase 0 once collects `<variables>` from every active context;
-   phase 1 runs three ordered passes with `targetLayer` 0, 1, 2 (base, then variant, then
-   aspectRatio). A `<view>` block is applied only when its nesting layer equals the pass's
-   `targetLayer`, and all passes accumulate into the same `view -> (type+name)` element map,
-   so precedence is **base < variant < aspectRatio** with last-wins per property (an
-   element whose `<fontPath>` lives in the variant file and `<size>` in the aspect file
-   merges into one element).
-5. `finalize()` builds each view's `drawOrder` (zIndex ascending, ES-DE default z per type)
-   and frees the XML documents (all values are copied out by then).
+4. The file is read once, in ThemeData's order (see LAYERING.md), with its includes inline. All views
+   accumulate into the same `view -> (type+name)` element map, so precedence is
+   **base < variant < aspectRatio** with last-wins per property (an element whose `<fontPath>`
+   lives in the variant file and `<size>` in the aspect file merges into one element).
+5. Several primaries of a view become one, and each view gets its `drawOrder` (zIndex ascending,
+   ES-DE default z per type).
 
-`walk()` follows `<include>` inline, honors the selected `variant`/`colorScheme`/
-`fontSize`/`aspectRatio` (unselected branches are inactive), and applies
-`${variable}` substitution to every property value. Unknown element types and unknown
+Unselected `variant`/`colorScheme`/`fontSize`/`aspectRatio` branches are inactive, and `${variable}`
+substitution applies to every property value. Unknown element types and unknown
 properties are skipped, not fatal (real ES-DE themes only use known ones; being lenient
-survives table gaps). The element/property type table is `elementPropertyMap()` and
-mirrors `ThemeData::sElementMap`.
+survives table gaps). The element/property type table is `ELEMENTS` in
+`rust/crates/nano-core/src/esde_theme/properties.rs` and mirrors `ThemeData::sElementMap`.
 
 ## Renderer (`NanoMenu::renderEsde`)
 
@@ -86,7 +82,7 @@ the nano `drawText` scale is `fontSize * mHeight / FONT_CHAR_H`. Colors are ES-D
 
 ## Element support matrix (current)
 
-Every element type in `elementPropertyMap()` has a render branch in `renderEsde()`. The
+Every element type in `ELEMENTS` (`properties.rs`) has a render branch in `renderEsde()`. The
 matrix below tracks per-element property coverage; a skipped property degrades layout,
 never load or navigation.
 
@@ -133,7 +129,8 @@ video.
 
 ## Adding an element renderer
 
-1. Confirm its properties are in `elementPropertyMap()` (add them if missing, typed).
+1. Confirm its properties are in `ELEMENTS` (`rust/crates/nano-core/src/esde_theme/properties.rs`; add them
+   if missing, typed).
 2. In `renderEsde()`'s element loop, add a `else if (t == "yourtype")` branch: compute the
    rect with `rectOf`, read colors/opacity with `colorOf`, font with `fontPx`, then draw
    with the nano primitives (`drawQuad`, `drawRoundedRect`, `drawIconTex`, `drawText`).

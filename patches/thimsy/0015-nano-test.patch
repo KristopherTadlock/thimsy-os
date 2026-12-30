@@ -1,8 +1,8 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/test/README.md b/frameworks/base/cmds/gammaos-nano/test/README.md
-index b7a812e4485..4b4a499cbf9 100644
+index b7a812e4485..9a2894e3b30 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/README.md
 +++ b/frameworks/base/cmds/gammaos-nano/test/README.md
-@@ -1,13 +1,209 @@
+@@ -1,48 +1,229 @@
 -# nano ES-DE parser host test
 +# Nano host tests
  
@@ -218,7 +218,15 @@ index b7a812e4485..4b4a499cbf9 100644
  
  ```sh
  c++ -std=c++17 -DESDE_HOST_TEST \
-@@ -22,27 +218,13 @@ c++ -std=c++17 -DESDE_HOST_TEST \
+     -I frameworks/base/cmds/gammaos-nano \
+     -I frameworks/base/cmds/gammaos-nano/test \
+-    -I external/tinyxml2 \
+     frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp \
+     frameworks/base/cmds/gammaos-nano/NanoEsdeTheme.cpp \
+-    external/tinyxml2/tinyxml2.cpp \
++    frameworks/base/cmds/gammaos-nano/prebuilt/libnano_ffi_host.a -Wl,--gc-sections \
+     -o /tmp/esde_parser_check
+ 
  /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
  ```
  
@@ -13327,10 +13335,22 @@ index 00000000000..0b60e986206
 +    EXPECT_EQ(pace.waitMs(9000, true), 0);       // late: no wait
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp b/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
-index b80bb0f3b56..f07e91a7ef8 100644
+index b80bb0f3b56..bd559e61d72 100644
 --- a/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp
-@@ -28,6 +28,7 @@
+@@ -13,10 +13,9 @@
+ //   c++ -std=c++17 -DESDE_HOST_TEST \
+ //       -I frameworks/base/cmds/gammaos-nano \
+ //       -I frameworks/base/cmds/gammaos-nano/test \
+-//       -I external/tinyxml2 \
+ //       frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp \
+ //       frameworks/base/cmds/gammaos-nano/NanoEsdeTheme.cpp \
+-//       external/tinyxml2/tinyxml2.cpp \
++//       frameworks/base/cmds/gammaos-nano/prebuilt/libnano_ffi_host.a -Wl,--gc-sections \
+ //       -o /tmp/esde_parser_check
+ //   /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
+ //
+@@ -28,6 +27,7 @@
  #include <cstring>
  #include <map>
  #include <string>
@@ -13338,7 +13358,7 @@ index b80bb0f3b56..f07e91a7ef8 100644
  
  using namespace nanoesde;
  
-@@ -190,6 +191,18 @@ static void runAbnAssertions(const char* dir) {
+@@ -190,6 +190,18 @@ static void runAbnAssertions(const char* dir) {
      }
  }
  
@@ -13357,7 +13377,7 @@ index b80bb0f3b56..f07e91a7ef8 100644
  int main(int argc, char** argv) {
      if (argc < 2) {
          printf("usage: %s <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]\n",
-@@ -216,6 +229,9 @@ int main(int argc, char** argv) {
+@@ -216,6 +228,9 @@ int main(int argc, char** argv) {
      const Capabilities& c = t.capabilities();
      printf("capabilities: %zu variants, %zu colorSchemes, %zu aspectRatios, %zu fontSizes\n",
             c.variants.size(), c.colorSchemes.size(), c.aspectRatios.size(), c.fontSizes.size());

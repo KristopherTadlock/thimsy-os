@@ -19,9 +19,8 @@ sudo apt-get install zlib1g-dev libssl-dev libtinyxml2-dev libfreetype-dev libpn
 | `check-unit-0` | the same | already there |
 | `check-unit` | `zlib.h` (NdsBanner, BiosCatalog, the ES-DE theme tests and every test that reaches it) | `zlib1g-dev` |
 | | `openssl/md5.h`, `openssl/sha.h` (BiosCatalog, ButtonMapReaders) | `libssl-dev` |
-| | `tinyxml2.h` (EsdeTheme) | `libtinyxml2-dev` |
 | | GoogleTest (optional: `GTEST=system`) | `libgtest-dev` |
-| `syntax-core` | all of the above, plus `ft2build.h`, `png.h`, `curl/curl.h`, `EGL/*.h`, `GLES2/*.h`, `GLES3/gl3.h`, libdrm's `drm.h` and `drm_fourcc.h`, and G4's `nano/compat/stubs/include` | `libfreetype-dev libpng-dev libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev` |
+| `syntax-core` | all of the above, plus `tinyxml2.h`, `ft2build.h`, `png.h`, `curl/curl.h`, `EGL/*.h`, `GLES2/*.h`, `GLES3/gl3.h`, libdrm's `drm.h` and `drm_fourcc.h`, and G4's `nano/compat/stubs/include` | `libtinyxml2-dev libfreetype-dev libpng-dev libcurl4-openssl-dev libegl-dev libgles-dev libdrm-dev` |
 | `headless` | `syntax-core`'s, plus G5's `test/host/headless/main_headless.cpp` and `[host]` sources | as `syntax-core` |
 | the image decoder's tests (`check-compat`) | `png.h`, `jpeglib.h`, `webp/decode.h`, `webp/demux.h`, `gif_lib.h` (they skip without) | `libpng-dev libjpeg-turbo8-dev libwebp-dev libgif-dev` |
 | the Linux image's back ends (G9, built by CMake) | `gbm.h`, `alsa/asoundlib.h` | `libgbm-dev libasound2-dev` |

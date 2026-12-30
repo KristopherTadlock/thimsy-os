@@ -210,7 +210,7 @@ cc_binary {
 
     static_libs: [
         "liba52_nano",   // AC-3 decoder (no AC-3 codec on the device)
-        "libtinyxml2",   // XML DOM parser for the ES-DE theme engine (NanoEsdeTheme)
+        "libtinyxml2",   // XML DOM parser for ES-DE's gamelists and settings (NanoEsdeStore)
         "libnanosvg_nano",   // SVG rasterizer for ES-DE theme logos (NanoThemeEngine)
         "libcurl",           // scraper HTTP, reusing connections (NanoScraper)
         // The share password encoding, shared with the gammaos-sharefs daemon so a share added in
@@ -924,7 +924,6 @@ cc_test_host {
         "nano_esde_themes/slate-es-de.zip",
     ],
     static_libs: [
-        "libtinyxml2",
         "libft2.nodep",   // NanoRescueText.cpp, NanoFontStream.cpp, NanoBootArt.cpp
     ],
     shared_libs: [
@@ -1225,7 +1224,6 @@ cc_fuzz {
         "test/fuzz/esde_theme_fuzzer.cpp",
         "NanoEsdeTheme.cpp",
     ],
-    static_libs: ["libtinyxml2"],
     shared_libs: ["liblog"],
 }
 

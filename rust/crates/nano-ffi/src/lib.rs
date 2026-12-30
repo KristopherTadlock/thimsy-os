@@ -18,6 +18,7 @@ pub mod esde_art;
 pub mod esde_files;
 pub mod esde_platforms;
 pub mod esde_system;
+pub mod esde_theme;
 pub mod esde_theme_download;
 pub mod files;
 pub mod json;

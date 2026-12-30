@@ -4,26 +4,25 @@ An ES-DE theme is not one flat document: a base layer is overlaid by the selecte
 `colorScheme`, `fontSize` and `aspectRatio` blocks, plus `${variables}` that any layer can define and
 later layers override. Getting this layering right is what lets ONE theme adapt to every
 option/panel; getting the precedence wrong silently corrupts colours, sizes and which layout file
-loads. nano implements it in `NanoEsdeTheme.cpp` `Theme::parseFile()`; this document records the model,
-which follows the ES-DE source (`es-core/src/ThemeData.cpp`).
+loads. nano implements it in `rust/crates/nano-core/src/esde_theme.rs`; this document records the model, which follows the ES-DE source (`es-core/src/ThemeData.cpp`).
 
 ## Selection (which block of each kind is active)
 
-Resolved once at load in `Theme::load()`, each against the theme's declared capabilities:
+Resolved once at load (`Choice::new`), each against the theme's declared capabilities:
 
-| kind | nano member | selection rule (matches ThemeData) |
+| kind | `Choice` member | selection rule (matches ThemeData) |
 |------|-------------|-------------------------------------|
-| variant | `mSelVariant` | the `ThemeVariant` setting if the theme declares it, else the first declared variant (the menu offers only `selectable` ones; a trigger may name any). A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
-| colorScheme | `mSelColorScheme` | the setting if declared, else the first. A block applies only on an exact `name` match - **no `all` wildcard** (ES-DE has none for colorScheme; `custom` is a real selectable scheme in some themes, so treating it as a wildcard would leak that block everywhere). |
-| fontSize | `mSelFontSize` | the setting if declared, else `medium` if declared, else the first. Applies on a `name`-list match **or `all`**. |
-| aspectRatio | `mSelAspect` | the setting if declared, else `automatic`, which resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
-| language | `mSelLanguage` | the device's locale if declared, else the first declared one of the same language, else `en_US`. |
+| variant | `variant` | the `ThemeVariant` setting if the theme declares it, else the first declared variant (the menu offers only `selectable` ones; a trigger may name any). A `<variant>` block applies if its (comma-list) `name` contains the selection **or `all`**. |
+| colorScheme | `color_scheme` | the setting if declared, else the first. A block applies only on an exact `name` match - **no `all` wildcard** (ES-DE has none for colorScheme; `custom` is a real selectable scheme in some themes, so treating it as a wildcard would leak that block everywhere). |
+| fontSize | `font_size` | the setting if declared, else `medium` if declared, else the first. Applies on a `name`-list match **or `all`**. |
+| aspectRatio | `aspect_ratio` | the setting if declared, else `automatic`, which resolves to the declared ratio nearest the real screen aspect, **seeded from 16:9** (see IMAGE.md / the load code) so it falls back to 16:9 when nothing is closer. Applies on an exact `name`-list match. |
+| language | `language` | the device's locale if declared, else the first declared one of the same language, else `en_US`. |
 
 A block whose condition fails is not read at all.
 
 ## The parse order
 
-`Theme::parseFile()` is a port of ThemeData's order. There is one pass: a variable is resolved when it
+`Loader::theme` is a port of ThemeData's order. There is one pass: a variable is resolved when it
 is defined and a property when its view is read, with the variables as they are at that moment. For the
 root file, and again for every included file, the order is
 
@@ -36,7 +35,7 @@ root file, and again for every included file, the order is
 
 A later value replaces an earlier one, so views layer as **base < variant < aspectRatio**, whatever order
 the blocks have in the file, and a variable redefined in an included file holds for the views read after
-it. A view's elements are kept by type and name; `finalize()` merges several primaries of one type in
+it. A view's elements are kept by type and name; `keep_one_primary` merges several primaries of one type in
 that key order, as ES-DE's views do.
 
 `${system.*}` stays raw in paths and variables (the renderer fills it in per system).
@@ -49,16 +48,17 @@ that key order, as ES-DE's views do.
 selected size matches), not just a font scale. Themes use it to swap `${variables}` per size - e.g.
 Canvas switches `scaledimagetype` (the gamelist media type) and metadata visibility between
 `small/medium/large` and `x-large`, so choosing a font size can change **which boxart type and layout**
-the gamelist shows. nano matches a `<fontSize name="...">` block against `mSelFontSize` (or `all`) and
+the gamelist shows. nano matches a `<fontSize name="...">` block against the selected size (or `all`) and
 walks its variables/includes; the medium default and the min(W,H) normalization live in `fontPx`
 (see IMPLEMENTATION.md).
 
 ## Where it lives in nano
 
-- selection: `NanoEsdeTheme.cpp` `Theme::load()` (`resolveOne` for variant/colorScheme, the
-  16:9-seeded automatic aspect loop, fontSize fallback).
-- parse order: `Theme::parseFile()` and the `parse*()` functions it calls.
-- `${var}` expansion: `Theme::subst()`.
+All in `rust/crates/nano-core/src/esde_theme.rs` and the folder beside it:
+
+- selection: `Choice::new` (`aspect_ratio` has the 16:9-seeded automatic loop, `font_size` the fallback).
+- parse order: `Loader::theme`, `Loader::block` and the functions they call.
+- `${var}` expansion: `variables.rs`, `put_in`.
 
 ## Verifying a change
 

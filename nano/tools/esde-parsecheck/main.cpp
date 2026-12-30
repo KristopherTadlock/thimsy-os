@@ -6,8 +6,8 @@
 // that comes back invalid or throws. Catches parse regressions across the whole
 // permutation space that the directive demands, with no device needed.
 //
-// Build (see run.sh): g++ main.cpp <gammaos-nano>/NanoEsdeTheme.cpp
-//   external/tinyxml2/tinyxml2.cpp  -I. -I<tinyxml2> -I<gammaos-nano>
+// Build (see run.sh): g++ main.cpp <gammaos-nano>/NanoEsdeTheme.cpp libnano_ffi_host.a
+//   -Wl,--gc-sections -I. -I<gammaos-nano>
 
 #include "NanoEsdeTheme.h"
 

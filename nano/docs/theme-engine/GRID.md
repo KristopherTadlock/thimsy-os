@@ -84,7 +84,7 @@ label.
 
 ## Where it lives in nano
 
-- parse: `NanoEsdeTheme.cpp` `elementPropertyMap()` `"grid"` entry (image cell, background plate,
+- parse: `rust/crates/nano-core/src/esde_theme/properties.rs` `"grid"` entry (image cell, background plate,
   selector, text, `imageFit`, `imageCropPos`, `imageInterpolation`).
 - render: `NanoThemeEngine.cpp` `drawPrimary` `isGrid` branch - the outer band clip, the row window, and
   `drawCell` for each cell.

@@ -51,7 +51,7 @@ ES-DE tints and filters the animation exactly like `<image>`, through the same s
 These all default to no-op, so a plain animation (Cathode's `frame.gif`, Adroit's, Canvas') is
 unchanged; only a theme that sets them sees the effect. `color`/`colorEnd`/`gradientType`/
 `brightness`/`saturation`/`cornerRadius`/`rotation`/`interpolation` had to be **registered in the
-parser's animation property map** (`NanoEsdeTheme.cpp`) as well as honored in the renderer - an
+parser's animation property map** (`rust/crates/nano-core/src/esde_theme/properties.rs`) as well as honored in the renderer - an
 unregistered property is dropped at parse, which is why animation `rotation` (already read by the
 renderer) had been silently inert.
 

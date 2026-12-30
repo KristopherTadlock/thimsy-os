@@ -161,10 +161,37 @@ index 00000000000..56079831ad5
 +done
 +[ "$failed" = 0 ] && setprop persist.thimsy.dexopt_done 1
 +exit 0
+diff --git a/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/README.md b/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/README.md
+index dab54a7b239..aa6d9bb0a2a 100644
+--- a/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/README.md
++++ b/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/README.md
+@@ -2,9 +2,9 @@
+ 
+ A host-side robustness check for the ES-DE theme parser.
+ 
+-The ES-DE engine's parser (`NanoEsdeTheme.cpp`, `nanoesde::Theme`) is GL-free, so
++The ES-DE engine's parser (`nanoesde::Theme`, whose code is Rust) is GL-free, so
+ it can be compiled and exercised on a workstation without a device or the Soong
+-build. This tool links it against `external/tinyxml2` and loads every theme in a
++build. This tool links it with Nano's Rust library and loads every theme in a
+ directory across its **full declared capability matrix** (every `variant` x
+ `colorScheme` x `aspectRatio`, plus every `fontSize`), asserting that each load
+ returns valid. It catches parse regressions - a dropped element, a broken
 diff --git a/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/main.cpp b/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/main.cpp
-index 7885677730e..869769352a4 100644
+index 7885677730e..39510a392a2 100644
 --- a/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/main.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/main.cpp
+@@ -6,8 +6,8 @@
+ // that comes back invalid or throws. Catches parse regressions across the whole
+ // permutation space that the directive demands, with no device needed.
+ //
+-// Build (see run.sh): g++ main.cpp <gammaos-nano>/NanoEsdeTheme.cpp
+-//   external/tinyxml2/tinyxml2.cpp  -I. -I<tinyxml2> -I<gammaos-nano>
++// Build (see run.sh): g++ main.cpp <gammaos-nano>/NanoEsdeTheme.cpp libnano_ffi_host.a
++//   -Wl,--gc-sections -I. -I<gammaos-nano>
+ 
+ #include "NanoEsdeTheme.h"
+ 
 @@ -28,9 +28,6 @@ static std::map<std::string, std::string> sysVars(const std::string& theme) {
      v["system.theme"] = theme;
      v["system.name"] = theme;
@@ -175,6 +202,38 @@ index 7885677730e..869769352a4 100644
      return v;
  }
  
+diff --git a/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/run.sh b/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/run.sh
+index 1a9b0184f2e..ef3b60e5b81 100755
+--- a/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/run.sh
++++ b/frameworks/base/cmds/gammaos-nano/tools/esde-parsecheck/run.sh
+@@ -1,7 +1,7 @@
+ #!/bin/bash
+ # Host-side ES-DE theme parse-matrix validator.
+ #
+-# Compiles the device's GL-free parser (NanoEsdeTheme.cpp) plus tinyxml2 into a
++# Compiles the device's GL-free parser (NanoEsdeTheme.cpp and Nano's Rust) into a
+ # tiny host binary and loads every theme in a directory across its FULL declared
+ # matrix (variant x colorScheme x aspectRatio, plus every fontSize), reporting any
+ # load that comes back invalid. Catches parse regressions across the whole
+@@ -11,8 +11,14 @@
+ set -e
+ here="$(cd "$(dirname "$0")" && pwd)"
+ nano="$(cd "$here/../.." && pwd)"                 # frameworks/base/cmds/gammaos-nano
+-tx="$(cd "$nano/../../../../external/tinyxml2" && pwd)"
+-out="$(mktemp -d)/parsecheck"
+-g++ -std=c++17 -O2 -I"$here" -I"$nano" -I"$tx" \
+-    "$here/main.cpp" "$nano/NanoEsdeTheme.cpp" "$tx/tinyxml2.cpp" -o "$out"
++tmp="$(mktemp -d)"
++out="$tmp/parsecheck"
++# In Thimsy's own tree the library is built here; Android's has it from before its build.
++rust="$nano/prebuilt/libnano_ffi_host.a"
++if [ -f "$nano/../rust/build.sh" ]; then
++    bash "$nano/../rust/build.sh" x86_64-unknown-linux-gnu "$tmp" libnano_ffi_host.a
++    rust="$tmp/libnano_ffi_host.a"
++fi
++g++ -std=c++17 -O2 -I"$here" -I"$nano" \
++    "$here/main.cpp" "$nano/NanoEsdeTheme.cpp" "$rust" -Wl,--gc-sections -o "$out"
+ "$out" "${1:-/work/esde_ref_themes}"
 diff --git a/frameworks/base/cmds/gammaos-nano/tools/gen_bitmap_font.c b/frameworks/base/cmds/gammaos-nano/tools/gen_bitmap_font.c
 new file mode 100644
 index 00000000000..24863e165ec

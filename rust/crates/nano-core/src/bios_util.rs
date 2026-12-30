@@ -162,7 +162,7 @@ pub fn packages(path: &[u8]) -> Option<Vec<(Vec<u8>, u32)>> {
     let _ = open_regular(path).ok()?.take(MOST).read_to_end(&mut text);
     let one = |line: &[u8]| {
         let (package, rest) = crate::bytes::split_once(line, b' ')?;
-        Some((package.to_vec(), number::unsigned_long(rest) as u32))
+        Some((package.to_vec(), number::leading_unsigned(rest, 10) as u32))
     };
     Some(lines(&text).filter_map(one).collect())
 }

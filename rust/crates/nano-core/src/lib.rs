@@ -21,6 +21,7 @@ pub mod esde_art;
 pub mod esde_files;
 pub mod esde_platforms;
 pub mod esde_system;
+pub mod esde_theme;
 pub mod esde_theme_download;
 pub mod files;
 pub mod json;
@@ -35,6 +36,7 @@ pub mod shared_prefs;
 #[cfg(test)]
 mod testing;
 pub mod wire;
+pub mod xml;
 
 /// A path's bytes as the standard library takes them.
 pub fn path(bytes: &[u8]) -> &Path {

@@ -401,16 +401,17 @@ Self-contained in `nano/` (the built-ins are untouched):
   theme set, hold the parsed model + selected layers, render `system`/`gamelist`, handle nav, own
   the texture/rasterization caches. Has the `renderEsde*` entry points the `render()` dispatch
   calls for the `mEsdeTheme` branch.
-- `NanoEsdeTheme.h` / `NanoEsdeTheme.cpp` - `theme.xml` + `capabilities.xml` parsing into the
-  element model (tinyxml2), includes, variables, the element/property type tables (mirrored from
-  ES-DE `sElementMap`), and validation.
+- `NanoEsdeTheme.h` / `NanoEsdeTheme.cpp` - the element model. `theme.xml` and `capabilities.xml` are read
+  into it by the Rust in `rust/crates/nano-core/src/`: `esde_theme.rs` and `esde_theme/` (includes, variables, the
+  element/property type tables mirrored from ES-DE `sElementMap`, validation) and `xml.rs`, its XML reader.
 - `docs/theme-engine/` - deep-dive docs: the element support matrix with per-element
   status, the coordinate model, and the theme-set install layout.
 
 Dependencies (both already suitable for a system binary / low-end target):
 
 - **`libtinyxml2`** - XML DOM parser, already in the AOSP tree (used by frameworks/native
-  libinput, apexd, libvintf). Linked via `static_libs`.
+  libinput, apexd, libvintf). Linked via `static_libs`. For ES-DE's gamelists and settings; the themes have
+  `xml.rs`, which reads files as it does.
 - **`nanosvg`** (vendored single-header, zlib) - rasterizes SVG logos/controller art to a
   bitmap once per size; the result is cached as a GL texture. ES-DE theme logos are SVG,
   so this is required for real-theme compatibility. Pairs with the existing `stb_image`

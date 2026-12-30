@@ -587,9 +587,8 @@
   },
   "NanoEsdeTheme.cpp": {
    "includes": [
-    "lib:tinyxml2:tinyxml2.h",
     "nano:NanoEsdeTheme.h",
-    "nano:NanoJson.h",
+    "nano:NanoFfiCall.h",
     "shim:compat/include/log/log.h"
    ]
   },
@@ -8994,11 +8993,7 @@
     "gammaos_nano_esde_theme_fuzzer",
     "gammaos_nano_unit_tests"
    ],
-   "needs": {
-    "lib:tinyxml2": [
-     "tinyxml2.h"
-    ]
-   }
+   "needs": {}
   },
   "NanoFileJob.cpp": {
    "modules": [

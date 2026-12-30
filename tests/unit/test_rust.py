@@ -173,6 +173,11 @@ class Rust(util.TestCase):
                 ("libthimsy/include/thimsy/input_devices.h", r'kind == ("\w+"\) out\[name\] = DeviceKind::\w+)', base + "padd.rs",
                  lambda s: {'"%s") out[name] = DeviceKind::%s' % (word, kind)
                             for kind, word in re.findall(r'\(DeviceKind::(\w+), "(\w+)"\)', s)}),
+                *(("nano/NanoEsdeTheme.h", r"kMaxTheme%s = (\d+)u?( << \d+)?;" % cpp, theme + name,
+                   r"MAX_%s: usize = ([\d_]+)( << \d+)?;" % rust)
+                  for cpp, name, rust in (("Files", "/variables.rs", "FILES"), ("Bytes", "/variables.rs", "BYTES"),
+                                          ("Value", "/variables.rs", "VALUE"), ("Expanded", "/variables.rs", "EXPANDED"),
+                                          ("Values", "/variables.rs", "VALUES"), ("Elements", ".rs", "ELEMENTS"))),
                 *(("nano/NanoEsdeThemeDownload.h", r"%s = (\d+);" % cpp, theme + "_download.rs", r"%s: i\d\d = (\d+);" % rust)
                   for cpp, rust in (("kMinZipBytes", "MIN_ZIP_BYTES"), ("kProgressStart", "STARTED"),
                                     ("kProgressDownloaded", "DOWNLOADED"), ("kProgressExtracted", "EXTRACTED"),

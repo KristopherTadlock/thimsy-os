@@ -285,7 +285,7 @@ class Generated(unittest.TestCase):
         # Programs that need nothing outside: the ones check-unit-0 builds.
         self.assertEqual(rows["NanoJson_test"], (["NanoJson.cpp"], []))
         self.assertIn("zlib.h", rows["NanoNdsBanner_test"][1])
-        self.assertIn("tinyxml2.h", rows["NanoEsdeTheme_test"][1])
+        self.assertIn("openssl/evp.h", rows["NanoButtonMap_test"][1])
 
     def test_no_unknown_includes_in_tests(self):
         """Every include the unit programs reach is classified (no 'unknown' or 'missing')."""

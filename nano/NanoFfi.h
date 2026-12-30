@@ -282,6 +282,11 @@ NANO_FFI_CALL(nano_ffi_esde_system_keys_for_label);
 NANO_FFI_CALL(nano_ffi_esde_gamelists_in_order);
 NANO_FFI_CALL(nano_ffi_esde_path_in_gamelist);
 
+// NanoEsdeTheme.cpp
+NANO_FFI_CALL(nano_ffi_esde_theme_load);
+NANO_FFI_CALL(nano_ffi_esde_theme_capabilities);
+NANO_FFI_CALL(nano_ffi_esde_theme_variant_for_media);
+
 // NanoEsdeThemeDownload.h
 NANO_FFI_CALL(nano_ffi_esde_download_zip_urls);
 NANO_FFI_CALL(nano_ffi_esde_download_find_theme);

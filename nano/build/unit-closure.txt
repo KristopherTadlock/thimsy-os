@@ -34,7 +34,7 @@ NanoEsdePlatforms_test	-	-
 NanoEsdeSystemArt_test	NanoJson.cpp NanoEsdeSystemName.cpp	@nano_esde_themes @ps3xmb zlib.h
 NanoEsdeSystemName_test	NanoJson.cpp NanoEsdeSystemName.cpp	@ps3xmb
 NanoEsdeThemeFallback_test	-	-
-NanoEsdeTheme_test	NanoJson.cpp NanoEsdeTheme.cpp	@nano_esde_themes tinyxml2.h zlib.h
+NanoEsdeTheme_test	NanoEsdeTheme.cpp	@nano_esde_themes zlib.h
 NanoFocus_test	-	-
 NanoFrameFlag_test	-	-
 NanoGlyphPack_test	-	-

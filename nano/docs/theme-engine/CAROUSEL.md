@@ -145,7 +145,7 @@ only if a theme surfaces a visibly-diverging reflection.
 
 ## Where it lives in nano
 
-- parse: `NanoEsdeTheme.cpp` `elementPropertyMap()` `"carousel"` entry registers every property above.
+- parse: `rust/crates/nano-core/src/esde_theme/properties.rs` `"carousel"` entry registers every property above.
 - render: `NanoThemeEngine.cpp` `renderEsde()` - the carousel branch builds `drawItem(iRaw)` and calls it
   for each visible index around the cursor; `esdeImageMagFilter`, `esdeResolveSystemPath` and
   `esdeGameMediaTex` are the shared helpers.

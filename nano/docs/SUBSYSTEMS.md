@@ -51,7 +51,7 @@ Deep-dive docs for individual subsystems live under `docs/` and are linked as th
 - DSi — in `NanoMenuRender.cpp` (`renderNds*`).
 - Minima — `NanoMenuMinima.cpp`.
 - ES-DE engine — `NanoThemeEngine.cpp` (renderer + nav) / `NanoEsdeTheme.h` / `.cpp`
-  (GL-free parse model, links `libtinyxml2`). See [THEME_SYSTEM.md](THEME_SYSTEM.md),
+  (GL-free parse model; the parser is `rust/crates/nano-core/src/esde_theme.rs`). See [THEME_SYSTEM.md](THEME_SYSTEM.md),
   [THEME_ENGINE.md](THEME_ENGINE.md), and [theme-engine/IMPLEMENTATION.md](theme-engine/IMPLEMENTATION.md).
 
 ## Media library + playback

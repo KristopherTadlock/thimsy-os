@@ -2,9 +2,9 @@
 
 A host-side robustness check for the ES-DE theme parser.
 
-The ES-DE engine's parser (`NanoEsdeTheme.cpp`, `nanoesde::Theme`) is GL-free, so
+The ES-DE engine's parser (`nanoesde::Theme`, whose code is Rust) is GL-free, so
 it can be compiled and exercised on a workstation without a device or the Soong
-build. This tool links it against `external/tinyxml2` and loads every theme in a
+build. This tool links it with Nano's Rust library and loads every theme in a
 directory across its **full declared capability matrix** (every `variant` x
 `colorScheme` x `aspectRatio`, plus every `fontSize`), asserting that each load
 returns valid. It catches parse regressions - a dropped element, a broken

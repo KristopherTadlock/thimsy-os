@@ -4,7 +4,9 @@
 // element model that mirrors upstream es-core/src/ThemeData: a theme is
 //   view -> (type+name key) -> element -> property -> typed value.
 // This class holds no GL state; NanoThemeEngine.cpp (NanoMenu::renderEsde*) draws
-// from it. See docs/THEME_ENGINE.md for the format and support matrix.
+// from it. See docs/THEME_ENGINE.md for the format and support matrix. The parser is Rust
+// (rust/crates/nano-core/src/esde_theme.rs); the model it fills is here, for the renderer to
+// read in every frame.
 #pragma once
 
 #include <atomic>
@@ -15,8 +17,6 @@
 #include <utility>
 #include <vector>
 #include <cstdint>
-
-namespace tinyxml2 { class XMLElement; class XMLDocument; }
 
 namespace nanoesde {
 
@@ -96,7 +96,7 @@ struct Element {
 // same type+name merges (last-wins) while different types never collide.
 struct View {
     std::map<std::string, Element> elements;
-    // Elements in draw order (zIndex ascending, then insertion). Rebuilt by finalize().
+    // Elements in draw order (zIndex ascending, then their keys' order).
     std::vector<const Element*> drawOrder;
 };
 
@@ -221,12 +221,6 @@ public:
     // Parse just the capabilities file (validity gate + option lists) without the views.
     static Capabilities parseCapabilities(const std::string& themeSetDir);
 
-    // ${var} substitution. keepSystem leaves ${system.*} placeholders raw (used for path
-    // properties so the renderer can resolve them per system). Nano has no ES-DE collections, so
-    // ${system.X.noCollections} is ${system.X}, and a property that uses ${system.X.autoCollections}
-    // or ${system.X.customCollections} is left out, as ES-DE does for a plain system.
-    std::string subst(const std::string& in, bool keepSystem = false) const;
-
     // The UI locale ("en_GB", "de_DE"; "en-GB" is accepted) used to pick a theme's <language>
     // block the way ES-DE's automatic ThemeLanguage does. Set before load(); default en_US.
     void setLocale(const std::string& locale) {
@@ -246,68 +240,27 @@ public:
         std::swap(mValid, o.mValid);
         mError.swap(o.mError);
         mRootDir.swap(o.mRootDir);
-        mSelVariant.swap(o.mSelVariant);
-        mSelColorScheme.swap(o.mSelColorScheme);
         mSelAspect.swap(o.mSelAspect);
-        mSelFontSize.swap(o.mSelFontSize);
-        mSelLanguage.swap(o.mSelLanguage);
         mLocale.swap(o.mLocale);
         std::swap(mCaps, o.mCaps);
         std::swap(mXsSysToGl, o.mXsSysToGl);
         std::swap(mXsGlToSys, o.mXsGlToSys);
-        mVars.swap(o.mVars);
         mViews.swap(o.mViews);
         std::swap(mStats, o.mStats);
     }
 
 private:
-    // The ES-DE ThemeData parse order (see parseFile): variables, colour scheme / font size /
-    // language blocks, includes, views, then variants and aspect ratios, recursively.
-    void parseFile(tinyxml2::XMLElement* root, const std::string& baseDir, int depth);
-    void parseTransitions(tinyxml2::XMLElement* node);
-    void parseVariables(tinyxml2::XMLElement* node, const std::string& baseDir);
-    void parseIncludes(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
-    void parseVariants(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
-    void parseColorSchemes(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
-    void parseFontSizes(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
-    void parseLanguages(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
-    void parseAspectRatios(tinyxml2::XMLElement* node, const std::string& baseDir, int depth);
-    void parseViews(tinyxml2::XMLElement* node, const std::string& baseDir);
-    void finalize();   // build per-view drawOrder
-    bool cancelled() const { return mCancel && mCancel->load(std::memory_order_relaxed); }
-    bool stopped() const { return mOverLimit || cancelled(); }
-    void overLimit(const char* why) const;
-    bool readOn();
-    // Load a theme file, counting it against the limits; nullptr if it is missing, outside the theme
-    // folder, not XML or over a limit.
-    std::unique_ptr<tinyxml2::XMLDocument> loadThemeFile(const std::string& path, std::string* realPath);
-    // abs when it lies inside the theme set folder, else "" (logged): a theme may not point an
-    // image, font or sound at the rest of the file system.
-    std::string confine(const std::string& abs) const;
-
     const std::atomic<bool>* mCancel = nullptr;
     bool mValid = false;
     std::string mError;
     std::string mRootDir;
-    std::string mSelVariant, mSelColorScheme, mSelAspect, mSelFontSize, mSelLanguage;
+    std::string mSelAspect;
     std::string mLocale = "en_US";   // the UI locale (setLocale), ll_CC
     Capabilities mCaps;
     XsAnim mXsSysToGl = XsAnim::INSTANT;   // resolved enter-gamelist transition (automatic profile)
     XsAnim mXsGlToSys = XsAnim::INSTANT;   // resolved leave-gamelist transition
-    std::map<std::string, std::string> mVars;
     std::map<std::string, View> mViews;
-    mutable LoadStats mStats;
-    mutable bool mOverLimit = false;
-    mutable std::string mLimitWhy;
-    std::string mRootNorm;                    // mRootDir with "." and ".." collapsed
-    std::string mRootReal;                    // realpath of mRootDir
-    std::vector<std::string> mIncludeStack;   // realpaths of the files being parsed, outermost first
-    mutable int mConfineWarnings = 0;
+    LoadStats mStats;
 };
-
-// The element/property type table (mirrors ThemeData::sElementMap). Returns nullptr for
-// an unknown element type; otherwise maps a property name to its PropType (or nullptr if
-// the property is unknown for that element).
-const std::map<std::string, PropType>* elementPropertyMap(const std::string& elementType);
 
 }  // namespace nanoesde

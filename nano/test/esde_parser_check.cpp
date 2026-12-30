@@ -13,10 +13,9 @@
 //   c++ -std=c++17 -DESDE_HOST_TEST \
 //       -I frameworks/base/cmds/gammaos-nano \
 //       -I frameworks/base/cmds/gammaos-nano/test \
-//       -I external/tinyxml2 \
 //       frameworks/base/cmds/gammaos-nano/test/esde_parser_check.cpp \
 //       frameworks/base/cmds/gammaos-nano/NanoEsdeTheme.cpp \
-//       external/tinyxml2/tinyxml2.cpp \
+//       frameworks/base/cmds/gammaos-nano/prebuilt/libnano_ffi_host.a -Wl,--gc-sections \
 //       -o /tmp/esde_parser_check
 //   /tmp/esde_parser_check <themeDir> [system] [variant] [colorScheme] [aspect] [screenAspect]
 //
