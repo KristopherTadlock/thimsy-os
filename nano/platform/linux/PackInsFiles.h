@@ -27,14 +27,17 @@
 // be new while the drive is kept (the owner's ARC-D, 2026-12-29), and a drive can go into another device.
 //   new   being copied: files are missing, and are not the player's deletions
 //   list  its files are there; pictures may be missing, and its row is owed to the lists
-//   art   its row is in the lists; pictures are still missing, for want of room or after an error. Each start
-//         tries them again, and with one that came it is "list" once more, so the lists learn of it
+//   art   its row is in the lists; pictures are still missing, for want of room or after an error, or this
+//         system had none of the game to say which. Each start tries them again, and with one that came it is "list" once more, so the lists learn of it
 //   ok    done. Whatever happens to its files after that is the player's: it never comes back
 // A game without a line:
 //   its file is on the drive      -> list: only pictures the drive lacks are copied
 //   something of it is            -> ok: the player deleted it (Nano's Delete Game leaves its license file)
 //   nothing of it is              -> new, when there is room; else no line, and a later start tries again
 // A "list" or "art" game whose file is gone was deleted by the player: ok.
+// A game whose file is not in `source` (a system whose programs are on the games drive has nano-index.json
+// alone) is not copied and gets no "new"; one that is on the drive has its row given once and stays "art", so a
+// system that has the files brings what is missing (CU-PACKINS-KEPT-4).
 // A game deleted on a computer with every trace of it, before there was a record, so comes back once.
 //
 // Nothing on the drive is ever written over. Each file is written under a temporary name, synced and renamed,

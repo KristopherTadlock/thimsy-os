@@ -413,6 +413,54 @@ TEST_F(PackInsTest, StopsBetweenTwoPieces) {
     EXPECT_EQ(tree(source, "ROMs"), tree(drive, "ROMs"));
 }
 
+// A system whose programs are on the games drive: the index is there, its games were in the image's bundle.
+// Nothing is written for a game the drive lacks, and a later system that has the files brings all of them.
+TEST_F(PackInsTest, IndexWithoutFilesPromisesNothing) {
+    for (const char* top : {"/ROMs", "/ES-DE"}) ASSERT_EQ(0, rename((source + top).c_str(), (data + top).c_str()));
+    const auto before = tree(drive, "");
+    for (int i = 0; i < 2; i++) {
+        const Work w = pk::bringGames(options());
+        EXPECT_FALSE(w.rescan);
+        EXPECT_TRUE(w.rows.empty());
+        EXPECT_EQ(before, tree(drive, ""));      // no record
+        EXPECT_FALSE(there(drive + "/ROMs"));    // and no folder
+    }
+    for (const char* top : {"/ROMs", "/ES-DE"}) ASSERT_EQ(0, rename((data + top).c_str(), (source + top).c_str()));
+    EXPECT_EQ(4u, start().size());
+    EXPECT_EQ(tree(source, "ROMs"), tree(drive, "ROMs"));
+}
+
+// The same system, and a library that has Beneath a Steel Sky without the art that is new, one game half copied
+// by an earlier system, and one the player deleted: the row comes once, the pictures stay owed.
+TEST_F(PackInsTest, IndexWithoutFilesKeepsTheArtOwed) {
+    for (const auto& f : tree(source, "ROMs/scummvm")) put(drive + "/" + f.first, f.second);
+    put(drive + "/ROMs/gb/Big2Small.gb.license.txt", "GPL");
+    put(drive + "/ES-DE/nano/pack-ins.txt", "new psp/KleleAtoms/EBOOT.PBP\n");
+    for (const char* top : {"/ROMs", "/ES-DE"}) ASSERT_EQ(0, rename((source + top).c_str(), (data + top).c_str()));
+    const Work w = pk::bringGames(options());
+    ASSERT_EQ(1u, w.rows.size());
+    EXPECT_EQ(std::string(kList) + "/Beneath a Steel Sky.scummvm", w.rows[0].rom);
+    EXPECT_EQ("", w.rows[0].box);
+    pk::rowsListed(options());
+    const std::string owed = record();
+    EXPECT_NE(std::string::npos, owed.find("art scummvm/Beneath a Steel Sky.scummvm\n"));
+    EXPECT_NE(std::string::npos, owed.find("new psp/KleleAtoms/EBOOT.PBP\n"));
+    EXPECT_NE(std::string::npos, owed.find("ok gb/Big2Small.gb\n"));
+    EXPECT_EQ(std::string::npos, owed.find("Tobu"));
+    EXPECT_TRUE(start().empty());   // not at every start
+    EXPECT_EQ(owed, record());
+    EXPECT_FALSE(there(drive + "/ROMs/psp"));
+    EXPECT_TRUE(pk::listSky(options()));   // it needs the drive's files alone
+    for (const char* top : {"/ROMs", "/ES-DE"}) ASSERT_EQ(0, rename((data + top).c_str(), (source + top).c_str()));
+    EXPECT_EQ(3u, start().size());
+    EXPECT_EQ("sky cover", readFile(drive + "/ES-DE/downloaded_media/scummvm/covers/Beneath a Steel Sky.png"));
+    EXPECT_EQ(tree(source, "ROMs/psp"), tree(drive, "ROMs/psp"));
+    EXPECT_TRUE(there(drive + "/ROMs/gbc/Tobu Tobu Girl Deluxe.gbc"));
+    EXPECT_FALSE(there(drive + "/ROMs/gb/Big2Small.gb"));
+    EXPECT_EQ(std::string::npos, record().find("\nart "));
+    EXPECT_TRUE(start().empty());
+}
+
 TEST_F(PackInsTest, UnreadableRecordCopiesNothing) {
     makeDirs(drive + "/ES-DE/nano/pack-ins.txt");   // a folder in its place
     EXPECT_TRUE(start().empty());

@@ -203,6 +203,13 @@ std::vector<std::string> mediaFiles(const std::string& root, const Place& p) {
     return out;
 }
 
+// Whether this system has the game to give. A system whose programs are on the games drive has the index alone:
+// its games were in the image's bundle, which only a new drive is filled from (linux/docs/programs.md 2).
+bool given(const Options& o, const Game& g) {
+    struct stat st;
+    return lstat((o.source + "/ROMs/" + g.file).c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
 // The picture at path, or the same one with another extension (a scrape's), as the drive has it: "" for none.
 std::string pictureAt(const std::string& path) {
     if (path.empty() || there(path)) return path;
@@ -389,16 +396,19 @@ Work bringGames(const Options& o) {
         const auto r = record.find(g.file);
         const std::string state = r == record.end() ? std::string() : r->second;
         if (state == "ok") continue;
+        const bool have = given(o, g);
         if (state == "new") {
-            if (!fits(g, true)) noRoomFor++;
+            if (have && !fits(g, true)) noRoomFor++;
         } else if (there(g.row.rom)) {
-            if (!fits(g, false)) noRoomFor++;   // it is listed without its pictures, which come later
+            if (have && !fits(g, false)) noRoomFor++;   // it is listed without its pictures, which come later
             if (state.empty()) record[g.file] = "list";
         } else if (!state.empty()) {   // "list" or "art": it was whole, so the player deleted it since
             record[g.file] = "ok";
         } else if (!romFiles(o.drive, placeOf(g)).empty() || !mediaFiles(o.drive, placeOf(g)).empty()) {
             record[g.file] = "ok";
             ALOGI("%s was here and was deleted: it stays away", g.file.c_str());
+        } else if (!have) {
+            continue;   // no line: a later system that has it finds it new
         } else if (fits(g, true)) {
             record[g.file] = "new";
         } else {
@@ -452,8 +462,9 @@ void rowsListed(const Options& o) {
     for (auto& r : record) {
         if (r.second != "list") continue;
         const auto g = games.find(r.first);
-        const bool owed = g != games.end() && there(g->second.row.rom) && !missing(o, g->second, false).empty();
-        r.second = owed ? "art" : "ok";   // no room for a picture, or it failed: a later start tries again
+        const bool owed = g != games.end() && there(g->second.row.rom) &&
+                          (!given(o, g->second) || !missing(o, g->second, false).empty());
+        r.second = owed ? "art" : "ok";   // no room for a picture, it failed, or none to give: tried again later
         changed = true;
     }
     if (changed) (void)writeRecord(o, record);
