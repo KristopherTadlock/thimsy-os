@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""The drivers a plugged-in USB Wi-Fi stick may load (thimsy-session's core/UsbWifi.cpp) against the
+"""The drivers a plugged-in USB Wi-Fi stick may load (thimsy-session's core/usb_wifi.rs) against the
 catalog's usb-adapters pack, whose firmware they need (docs/linux/DEVICE-CATALOG.md 4.8): each driver
 has its firmware in the pack or needs none, and each Wi-Fi driver of the pack can be loaded. The third
 group, Realtek's Wi-Fi 6 and 7 sticks (rtw89, CU-DRIVERS-3), is not in the pack: their firmware is in the
@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 LINUX = Path(__file__).resolve().parents[1]
-SOURCE = LINUX / "src/thimsy-session/src/core/UsbWifi.cpp"
+SOURCE = LINUX.parent / "rust/crates/thimsy-session/src/core/usb_wifi.rs"
 # The chip's program is in the chip: the kernel's drivers name no firmware.
 NO_FIRMWARE = {"rtl8187", "rt2500usb"}
 
@@ -27,7 +27,7 @@ def image_firmware() -> str:
 
 def drivers() -> list:
     text = SOURCE.read_text(encoding="utf-8")
-    m = re.search(r"kDrivers = \{(.*?)\};", text, re.S)
+    m = re.search(r"const DRIVERS: [^=]*= \[(.*?)\];", text, re.S)
     assert m, "no driver list in %s" % SOURCE
     return re.findall(r'"([^"]+)"', m.group(1))
 

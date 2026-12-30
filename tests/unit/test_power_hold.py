@@ -25,11 +25,10 @@ def read(path):
 
 class TestPowerHold(unittest.TestCase):
     def test_session_long_press_is_phone_window_managers(self):
-        header = read("linux/src/thimsy-session/src/core/KeyMachine.h")
-        self.assertIn("longPressMs = 500", header)
-        self.assertIn("config_globalActionsKeyTimeout", header)
-        cpp = read("linux/src/thimsy-session/src/core/KeyMachine.cpp")
-        self.assertIn("ctx.nanoRunning || ctx.gameRunning", cpp)
+        src = read("rust/crates/thimsy-session/src/core/key_machine.rs")
+        self.assertIn("pub const LONG_PRESS: Ms = 500;", src)
+        self.assertIn("config_globalActionsKeyTimeout", src)
+        self.assertIn("(self.nano_running || self.game_running).then_some(KeyAction::PowerLongPress)", src)
 
     def test_answers_are_non_pure_defaults(self):
         header = read("nano/NanoPlatform.h")
@@ -60,11 +59,11 @@ class TestPowerHold(unittest.TestCase):
             src = read(path)
             self.assertRegex(src, r"sayPowerGoes\([\w:>()\-.]*shutdownRestarts\(\)\);", path)
             self.assertNotIn("sayPowerGoes(false)", src, path)
-        session = read("linux/src/thimsy-session/src/Session.cpp")
+        session = read("rust/crates/thimsy-session/src/session/shutdown.rs")
         # Written before the flag Nano waits for, in both of the session's ends.
-        self.assertEqual(session.count('store_->set(kKeyShutdownStarted, "1");'), 2)
+        self.assertEqual(session.count('self.set(KEY_SHUTDOWN_STARTED, "1");'), 2)
         self.assertEqual(len(re.findall(
-            r'set\(kKeyShutdownRestart, [^;]*;\s*store_->set\(kKeyShutdownStarted, "1"\);', session)), 2)
+            r'self\.set\(KEY_SHUTDOWN_RESTART, [^;]*;\s*self\.set\(KEY_SHUTDOWN_STARTED, "1"\);', session)), 2)
 
     def test_watches_read_only_on_a_serial_change(self):
         src = read("nano/platform/linux/SessionKeyWatch.h")

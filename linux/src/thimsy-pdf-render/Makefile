@@ -2,7 +2,7 @@
 # Copyright (c) 2026 Thimsy OS contributors
 #
 # thimsy-pdf-render's host build (g++ and make only; CMakeLists.txt is for the image build). The same
-# pattern as linux/src/thimsy-session/Makefile.
+# pattern as linux/src/thimsy-padd/Makefile.
 #
 #   make            thimsy-pdf-render (-O2; needs poppler-cpp's headers and library, through pkg-config)
 #   make check      the tests (AddressSanitizer and UBSan) and runs them: protocol_test always,

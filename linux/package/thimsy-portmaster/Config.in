@@ -22,7 +22,7 @@ config BR2_PACKAGE_THIMSY_PORTMASTER
 	select BR2_PACKAGE_P7ZIP # 7za for 7zzs (BUILD-10); features/portmaster.fragment picks 7za
 	select BR2_PACKAGE_ZIP # ports that pack their data on the device
 	# The ports' image file on the games card (thimsy-session's
-	# core/PortsImage.h) is made, checked and grown with these.
+	# core/ports_image.rs) is made, checked and grown with these.
 	select BR2_PACKAGE_E2FSPROGS
 	select BR2_PACKAGE_E2FSPROGS_RESIZE2FS
 	select BR2_PACKAGE_THIMSY_GPTOKEYB

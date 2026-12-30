@@ -245,19 +245,22 @@ class LinuxServices(util.TestCase):
         self.assertLess(on_next.index("if goes {"), on_next.index("self.reset_game_pipes();"))
 
     def test_the_session_takes_next_and_writes_the_notice(self):
-        s = read("linux", "src", "thimsy-session", "src", "modules", "Launch.cpp")
-        self.assertIn('d.verb("next");', s)
-        notice = body(s, "void LaunchModule::launchFailedNotice(Context& ctx, const std::string& kind) {")
-        # A program that is not on the card, or damaged, is said by name (programs::isTrouble); a game is "".
-        self.assertIn('writeNanoNotice(ctx, "launch_failed", kind == "app" || programs::isTrouble(kind) ? kind : "")',
-                      notice)
+        modules = ("rust", "crates", "thimsy-session", "src", "modules")
+        s = read(*modules, "launch.rs")
+        self.assertIn('.verb("next")', s)
+        notice = body(s, "fn launch_failed_notice(ctx: &Context, kind: &[u8]) {")
+        # A program that is not on the card, or damaged, is said by name (core/programs.rs, is_trouble); a game is "".
+        self.assertIn('let arg = if kind == b"app" || is_trouble(kind) { kind } else { b"" };', notice)
+        self.assertIn('write_notice(ctx, "launch_failed", arg, ', notice)
         # The notice says which of the two did not start. After a failed switch that is the kind the Launcher
         # wrote (NanoLaunchGuard.h), or with none written (Nano went before it could) the launch's own; a
         # program that ended by itself is the launch's own kind, whatever the key says.
-        named = body(s, "std::string LaunchModule::failedKind(Context& ctx, const std::string& kind) const {")
-        self.assertIn("ctx.store().get(kKeyLaunchNextKind)", named)
-        self.assertIn("return named.empty() ? kind : named;", named)
-        self.assertIn("a_.switchFailed ? failedKind(ctx, a_.spec.kind) : a_.spec.kind", s)
+        named = body(s, "fn failed_kind(ctx: &Context, kind: &[u8]) -> Vec<u8> {")
+        self.assertIn("get(ctx, LAUNCH_NEXT_KIND_KEY)", named)
+        self.assertIn("if named.is_empty() { kind.into() } else { named }", named)
+        self.assertRegex(read(*modules, "launch", "end.rs"),
+                         r"if ended\.switch_failed \{\s*launch_failed_notice\(ctx, &failed_kind\(ctx, &ended\.spec\.kind\)\);"
+                         r"\s*\} else if ended\.end\.did_not_start\(\) \{\s*launch_failed_notice\(ctx, &ended\.spec\.kind\);")
 
     def test_padd_reads_the_profiles_once_per_game(self):
         s = read("linux", "src", "thimsy-padd", "src", "core", "Router.cpp")

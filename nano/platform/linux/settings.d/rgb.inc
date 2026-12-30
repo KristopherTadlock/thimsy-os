@@ -3,7 +3,7 @@
 //
 // RGB-LED's settings (FEATURE-GAPS S-30a; docs/linux/DECISIONS.md CU-RGB-LED): rows of Settings.cpp's
 // fragment table (README.md). On Android the vendor's GammaRGB daemon reads these keys; on Linux
-// thimsy-session's Leds module does (linux/src/thimsy-session/src/modules/Leds.h), on a device whose
+// thimsy-session's Leds module does (rust/crates/thimsy-session/src/modules/leds.rs), on a device whose
 // device.json has an RGB leds block it can drive: Cap::Leds, from ro.thimsy.device.leds, which
 // thimsy-prop boot writes for that block only. Elsewhere the rows stay hidden (OA-4 R3/R4). Kept in
 // the property store as they are; the module watches them and applies a change at once.

@@ -137,7 +137,7 @@ class TestPerfProfiles(WorldCase):
 
 # --- S00base's factory reset --------------------------------------------------------------------------
 
-ORDER = "erase-2\n"   # S00base's RESET_ORDER, the session's kOrder
+ORDER = "erase-2\n"   # S00base's RESET_ORDER, the session's ORDER
 
 
 @needs_sh
@@ -217,9 +217,10 @@ class TestFactoryReset(WorldCase):
         self.assertIn("the mounts cannot be read: nothing erased", self.w.boot_log())
 
     def test_the_order_is_the_session_s(self) -> None:
-        header = (LINUX / "src/thimsy-session/src/modules/FactoryReset.h").read_text(encoding="utf-8")
+        module = (LINUX.parent / "rust/crates/thimsy-session/src/modules/factory_reset.rs").read_text(encoding="utf-8")
         script = (LINUX / "board/common/rootfs-overlay" / (INITD + "/S00base")).read_text(encoding="utf-8")
-        self.assertIn('kOrder = "%s";' % ORDER.replace("\n", "\\n"), header)
+        self.assertIn('pub const ORDER: &str = "%s";' % ORDER.strip(), module)
+        self.assertIn('atomic_file::write(path, format!("{ORDER}\\n").as_bytes(), &options)', module)
         self.assertIn("\nRESET_ORDER=%s\n" % ORDER.strip(), script)
 
     @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root writes in a folder without w")

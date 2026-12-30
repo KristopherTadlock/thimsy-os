@@ -684,7 +684,7 @@ TEST(MonitorModes, TheSessionsSigtermIsAnOrderlyEnd) {
 }
 
 // Review round 2, I7: thimsy-session's orphan stop sends SIGTERM twice, to Nano's group and then to
-// Nano (Session.cpp's killOrphanNano), and Nano has many threads. The handler was installed with
+// Nano (session/start.rs's end_left_over), and Nano has many threads. The handler was installed with
 // SA_RESETHAND, so from the moment one thread entered it the signal was back at its default action:
 // the second SIGTERM, taken by another thread before the first had unlinked, ended Nano with the
 // marker still there, and the next Nano settled as after a crash. The handler now stays installed

@@ -277,7 +277,7 @@ airplane_held() {
 }
 
 # bt_card: BT_CARD is device.json's audio.bt_card_index, else 7, as
-# thimsy-session reads it (core/AudioRoute.h).
+# thimsy-session reads it (core/audio_route.rs).
 bt_card() {
 	BT_CARD=7
 	[ -r "$R/usr/share/thimsy/device.json" ] || return 0

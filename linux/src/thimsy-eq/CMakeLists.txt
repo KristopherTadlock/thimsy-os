@@ -11,7 +11,7 @@
 #
 # nano/GammaEqDsp.h comes from THIMSY_NANO_DIR (the recipe unpacks it from the nano tarball into
 # nano-shared/), else the repository's ../../../nano when this is a checkout. libthimsy as in
-# thimsy-session's CMakeLists.txt: a parent's thimsy::thimsy, THIMSY_LIBTHIMSY_SOURCE_DIR, the
+# thimsy-padd's CMakeLists.txt: a parent's thimsy::thimsy, THIMSY_LIBTHIMSY_SOURCE_DIR, the
 # installed package (Buildroot's staging), or the repository's ../../../libthimsy.
 cmake_minimum_required(VERSION 3.16)
 project(thimsy-eq VERSION 0.1.0 LANGUAGES CXX)

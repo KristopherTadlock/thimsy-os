@@ -24,7 +24,7 @@
 //     is the file being there;
 //   - the home, /storage/.config/thimsy/syncthing, holds config.xml and the API key the REST client
 //     reads (the daemon is another user, but its files are Nano's on the disk: thimsy-session's
-//     core/LaunchViews.h);
+//     core/launch_views.rs);
 //   - new folders go to the boot card's games drive (Volumes.h's bootGamesDrive: <drive>/Syncthing),
 //     where the games and saves are, else to internal storage, /storage/emulated/0/Syncthing.
 // The folder rules are SyncthingPathsRules.h's.
@@ -52,7 +52,7 @@ namespace syncthingpaths {
 
 namespace {
 
-// The pack and the home, as thimsy-session's Syncthing module names them (modules/Syncthing.h).
+// The pack and the home, as thimsy-session's Syncthing module names them (modules/syncthing.rs).
 constexpr const char kPackFile[] = "/storage/thimsy/packs/syncthing.erofs";
 constexpr const char kConfigXml[] = "/storage/.config/thimsy/syncthing/config.xml";
 constexpr const char kInternalRoot[] = "/storage/emulated/0/Syncthing";
@@ -97,7 +97,7 @@ bool isRemovableFolderPath(const std::string& path) {
 }
 
 // Only the missing tail is made; an existing folder keeps its owner and mode. The daemon sees
-// Nano's files as its own (thimsy-session's core/LaunchViews.h), so a folder Nano makes is the daemon's.
+// Nano's files as its own (thimsy-session's core/launch_views.rs), so a folder Nano makes is the daemon's.
 void prepareFolderDir(const std::string& path) {
     for (size_t i = 1; i <= path.size(); i++) {
         if (i < path.size() && path[i] != '/') continue;

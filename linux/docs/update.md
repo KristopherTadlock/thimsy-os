@@ -22,7 +22,7 @@ The online check stays off, as on Android (OA-16; Nano's `kOnlineOtaEnabled` is 
 |---|---|---|
 | Nano's System Update | `nano/NanoMenuOta.cpp` (shared), the Updater seam `nano/platform/seams/Updater.h`, Linux's half `nano/platform/linux/Updater.cpp` | Browse, confirm, the Preparing screen, the question when there is no room for the old system, the restart, the notice afterwards. |
 | Control key | `nano/platform/linux/controlkeys.d/ota.inc` | `sys.gammaos.ota.prestage=1`, Android's flasher trigger, becomes thimsy-session's `update` request. |
-| The session's Update module | `linux/src/thimsy-session/src/modules/Update.{h,cpp}` | Runs `thimsy-update apply`, dozes instead of sleeping meanwhile, and at the menu `settle` or, on a trial, `commit` (`linux/docs/session.md`, "Update"). |
+| The session's Update module | `rust/crates/thimsy-session/src/modules/update.rs` | Runs `thimsy-update apply`, dozes instead of sleeping meanwhile, and at the menu `settle` or, on a trial, `commit` (`linux/docs/session.md`, "Update"). |
 | `thimsy-update` (MIT, in Rust) | `rust/crates/thimsy-update`, `/usr/libexec/thimsy/thimsy-update` | Checks the file, saves the old system, prepares the new one, copies the new programs, writes the new boot half, the GPT entry and the record. Gets removed programs back (`programs`). |
 | `thimsy-start` (MIT, in Rust; what it draws with is Apache-2.0) | `rust/crates/thimsy-start`, with `starter.rs` of `rust/crates/thimsy-update`; `/init` of the start system | Writes the new system, or puts the old one back. |
 | The boot script | `linux/board/rk3566/uboot/boot.cmd` | Reads the record, counts the tries, starts what is due. |
@@ -343,7 +343,7 @@ Each is a guess marked in the code or a number nobody has measured (TODO.md has 
   on a small card with `boot.cmd` between the starts: a step and a whole file, a system that panics at
   each start and the way back, the last way out, and the power cut at random moments. The systems have
   programs on a real exFAT, and after every update exactly the running system's have to be there.
-- `linux/src/thimsy-session/tests/update_test.cpp` and the E2E's `SystemUpdate` case: the module.
+- `rust/crates/thimsy-session/src/modules/tests/update.rs` and the E2E's `SystemUpdate` case: the module.
 - `nano/platform/linux/tests/updater_test.cpp`: Nano's Linux half; `bootpack_test.cpp`: the start
   screen; `linux/tests/test_boot_screen.py`: its texts in every language.
 - `linux/tests/test_gpt_check.py`, `test_layout.py`, `test_post_image.py`, `test_release_update.py`: the

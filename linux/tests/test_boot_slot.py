@@ -91,8 +91,12 @@ class OptionsTest(unittest.TestCase):
         self.assertEqual((self.value("CONFIG_BLK_DEV_LOOP"), self.value("CONFIG_BLK_DEV_LOOP_MIN_COUNT")), ("y", "0"))
         self.assertEqual(self.value("CONFIG_SQUASHFS"), "y")
         # The session asks /dev/loop-control and opens the number it is given.
-        loop = (LINUX / "src/thimsy-session/src/io/Loop.cpp").read_text(encoding="utf-8")
-        self.assertIn("LOOP_CTL_GET_FREE", loop)
+        session = LINUX.parent / "rust/crates/thimsy-session/src"
+        loop = re.sub(r"//[^\n]*", "", (session / "io/loop_device.rs").read_text(encoding="utf-8"))
+        self.assertIn('both_ways("/dev/loop-control")', loop)
+        self.assertIn("sys::free_loop(control)", loop)
+        self.assertIn("ioctl(control.as_raw_fd(), LOOP_CTL_GET_FREE)",
+                      (session / "io/sys/device.rs").read_text(encoding="utf-8"))
         self.assertNotRegex(loop, r'"/dev/loop[0-9]')
 
     def test_no_ram_disk_and_nobody_asks_for_one(self) -> None:

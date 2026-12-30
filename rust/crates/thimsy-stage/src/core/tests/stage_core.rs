@@ -2106,7 +2106,7 @@ fn a_parked_launch_that_ends_leaves_the_next_launchs_keys() {
 
 #[test]
 fn the_exit_statuses_are_the_ones_the_session_reads() {
-    // thimsy-session's Launch.cpp reads the numbers (4: the home with the launch_failed notice).
+    // thimsy-session's launch.rs reads the numbers (4: the home with the launch_failed notice).
     assert_eq!(EXIT_DONE, 0);
     assert_eq!(EXIT_SPAWN_FAILED, 1);
     assert_eq!(EXIT_UNKILLABLE, 3);

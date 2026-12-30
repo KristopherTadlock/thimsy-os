@@ -5,8 +5,8 @@
 agree with each other. Static checks only (no shell, no compiler): the U-Boot patch's format and the
 names it exports, boot.cmd's use of them, S00base's record and the key the session's Charge module
 reads, thimsy-charge's exit codes on both sides, its place in the image, and I5 for the MIT
-program. The behaviour is tested where it runs: thimsy-charge's tests in Rust, thimsy-session's in C++,
-the session E2E's ChargeBoot and ChargeUnplugged, test_rcs.py's S00base cases, and
+program. The behaviour is tested where it runs: thimsy-charge's and thimsy-session's tests, the session
+E2E's ChargeBoot and ChargeUnplugged, test_rcs.py's S00base cases, and
 test_post_image.py's BootCmdTest."""
 
 from __future__ import annotations
@@ -21,8 +21,7 @@ PATCH = LINUX / "gpl/board/rk3566/uboot/patches/0900-rockchip-export-the-boot-mo
 BOOT_CMD = LINUX / "board/rk3566/uboot/boot.cmd"
 UBOOT_FRAGMENT = LINUX / "board/rk3566/uboot/uboot.fragment"
 S00BASE = LINUX / "board/common/rootfs-overlay/etc/init.d/S00base"
-CHARGE_H = LINUX / "src/thimsy-session/src/modules/Charge.h"
-CHARGE_CPP = LINUX / "src/thimsy-session/src/modules/Charge.cpp"
+CHARGE = LINUX.parent / "rust/crates/thimsy-session/src/modules/charge.rs"
 PROGRAM = LINUX.parent / "rust/crates/thimsy-charge"
 ARGS = PROGRAM / "src/core/args.rs"
 PACKAGE = LINUX / "package/thimsy-rust"
@@ -131,7 +130,7 @@ class S00Base(unittest.TestCase):
     def test_records_the_key_the_charge_module_reads(self) -> None:
         text = S00BASE.read_text(encoding="utf-8")
         self.assertIn("thimsy.boot_reason=*", text)
-        key = re.search(r'kKeyBootReason\[\] = "([^"]+)"', CHARGE_CPP.read_text(encoding="utf-8")).group(1)
+        key = re.search(r'pub const BOOT_REASON_KEY: &str = "([^"]+)"', CHARGE.read_text(encoding="utf-8")).group(1)
         self.assertEqual(key, "sys.thimsy.boot.reason")
         self.assertIn('printf \'%s\' "$_why" > "$R/run/thimsy/props/' + key + '"', text)
         start = text[text.index("start)\n"):]
@@ -141,16 +140,15 @@ class S00Base(unittest.TestCase):
 
 class ChargeProgram(unittest.TestCase):
     def test_exit_codes_agree(self) -> None:
-        h = CHARGE_H.read_text(encoding="utf-8")
+        s = CHARGE.read_text(encoding="utf-8")
         a = ARGS.read_text(encoding="utf-8")
-        for session, program in (("kChargeExitBoot", "EXIT_BOOT"), ("kChargeExitPowerOff", "EXIT_POWER_OFF")):
-            sv = re.search(r"constexpr int %s = (\d+);" % session, h).group(1)
-            pv = re.search(r"pub const %s: u8 = (\d+);" % program, a).group(1)
-            self.assertEqual(sv, pv, session)
+        for name in ("EXIT_BOOT", "EXIT_POWER_OFF"):
+            sv = re.search(r"pub const %s: i32 = (\d+);" % name, s).group(1)
+            pv = re.search(r"pub const %s: u8 = (\d+);" % name, a).group(1)
+            self.assertEqual(sv, pv, name)
 
     def test_the_tool_path_is_where_the_package_installs_it(self) -> None:
-        cpp = CHARGE_CPP.read_text(encoding="utf-8")
-        self.assertIn('kChargeTool[] = "/usr/bin/thimsy-charge"', cpp)
+        self.assertIn('pub const TOOL: &str = "/usr/bin/thimsy-charge";', CHARGE.read_text(encoding="utf-8"))
         mk = (PACKAGE / "thimsy-rust.mk").read_text(encoding="utf-8").replace("\\\n", "")
         self.assertIn("thimsy-charge", re.search(r"(?m)^THIMSY_RUST_PROGRAMS = (.*)$", mk).group(1).split())
         self.assertIn("$(THIMSY_RUST_OUT)/$(p) $(TARGET_DIR)/usr/bin/$(p)", " ".join(mk.split()))

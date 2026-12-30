@@ -186,7 +186,7 @@ These rows follow `HOTKEYS.md` and PhoneWindowManager. `overlay.md` 5.2 has the 
 
 ### 4.1 What padd takes
 
-The rule is base gammapad's, so the same pads are taken on both platforms. It is checked from sysfs before padd opens anything. The session's `Evdev` already reads capability bitmaps the same way (`capabilityHas`, `linux/src/thimsy-session/src/io/Evdev.h`:4-7), so keyboards and power keys are never opened.
+The rule is base gammapad's, so the same pads are taken on both platforms. It is checked from sysfs before padd opens anything. The session's `Evdev` already reads capability bitmaps the same way (`capabilityHas`, `rust/crates/thimsy-session/src/io/evdev.rs`:4-7), so keyboards and power keys are never opened.
 
 A node is taken as an external pad when all of these hold:
 

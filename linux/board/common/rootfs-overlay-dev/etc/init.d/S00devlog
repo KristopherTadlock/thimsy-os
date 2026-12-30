@@ -35,8 +35,8 @@
 # /sbin/usermode-helper in its place, and there is none (STATIC_USERMODEHELPER).
 # Nano's own crash is kept whole in a plain file (CU-NANO-HEAP):
 #   /storage/.nano-core/core.<program>  the memory of the Nano that crashed last,
-#                            which thimsy-session allows it (core/Accounts.h
-#                            nanoCoreBytes; never a game or an app the session
+#                            which thimsy-session allows it (core/accounts.rs
+#                            NANO_CORE_BYTES; never a game or an app the session
 #                            starts). The kernel puts the program's path in the
 #                            name, "!" for "/": the helpers Nano starts itself
 #                            inherit the limit, and theirs must not replace

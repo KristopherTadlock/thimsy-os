@@ -208,8 +208,8 @@ class BuildSettingsTest(unittest.TestCase):
     def test_the_arc_d_sleeps_in_deep_and_the_arc_s_waits_for_it(self):
         # Deep is this one word in the ARC-D's device file, and s2idle the way back for a build, which this
         # test lets through (CU-ARCD-SLEEP-15). The ARC-S stays on s2idle until an ARC-D has woken from deep.
-        # "none", for a device that no suspend wakes (sleep_plan_test.cpp, NoneTurnsEverythingOffWithout-
-        # ASuspend), caps the clocks with the hook's profile, which has to be there.
+        # "none", for a device that no suspend wakes (core/tests/sleep_plan.rs, none_turns_
+        # everything_off_without_a_suspend), caps the clocks with the hook's profile, which has to be there.
         self.assertIn("perf-powersave", HOOK.read_text(encoding="utf-8").split("# thimsy-hook-actions:")[1].split("\n")[0])
         for dev, modes in (("anbernic-rg-arc-d", ("deep", "s2idle")), ("anbernic-rg-arc-s", ("s2idle",))):
             doc = json.loads((LINUX / "board/rk3566/devices" / (dev + ".json")).read_text(encoding="utf-8"))

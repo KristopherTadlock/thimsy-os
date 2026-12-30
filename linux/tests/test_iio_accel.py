@@ -49,7 +49,7 @@ class TestSensorsBlock(unittest.TestCase):
 
     def test_no_shipped_device_has_one_yet(self) -> None:
         # No supported device is known to have an accelerometer; the first one's name and
-        # mount matrix are a Phase 0 check (Accel.h), not a guess in a device.json.
+        # mount matrix are a Phase 0 check (modules/accel.rs), not a guess in a device.json.
         for f in sorted(LINUX.glob("board/*/devices/*.json")):
             self.assertNotIn("sensors", json.loads(f.read_text(encoding="utf-8")), f.name)
 

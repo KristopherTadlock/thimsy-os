@@ -52,8 +52,8 @@ portable one says in its "linux" field where Linux will keep it.
 
 Other Linux components keep keys in the same store: thimsy-session (`persist.thimsy.audio.volume`) and
 the init scripts (`thimsy_persist persist.thimsy.time.ntp 1` in D40time). With linux_root, scan() also
-reads the C and C++ sources under linux/src and the programs in Rust under rust/crates (tests left out;
-the same checks as nano/'s, with no runtime families) and the shell scripts in linux/board's root file system overlays: `property:K`, and
+reads the C and C++ sources under linux/src and, under rust/crates, the programs in Rust and nano-rules, the
+rules they share with Nano (tests left out; the same checks as nano/'s, with no runtime families) and the shell scripts in linux/board's root file system overlays: `property:K`, and
 the KEY of thimsy_persist, thimsy_ro, thimsy_build_prop, setprop and getprop, bare or quoted. A KEY the
 scan cannot read is a problem: a variable (`thimsy_persist "$KEY" 1`), a key with a $-expansion in it
 (`persist.thimsy.bar.$x`), or persist.* text in a grep, sed or awk line (`grep "^persist.thimsy.qux=1"`).
@@ -419,6 +419,10 @@ OUTSIDE = ("linux/", "rust/")  # a file named from the repository root; nano/ ha
 # What the C++ tokens read of Rust: 'a and 'static are no beginning of a character there.
 _RUST_LIFETIME = re.compile(r"'(?=[a-z_]\w*\b(?!'))")
 _RUST_BUILT = re.compile(r"\"((?:%s)\.[^\"\s]*\{[^\"\s]*)\"" % "|".join(PROP_NAMESPACES))
+_RUST_FIELD = re.compile(r"\{\w*\}")
+_PRINTF_FIELD = re.compile(r"%0?\d*[sdu]")
+# The one library whose keys are the programs' own: Nano's rules in Rust, which have no program of theirs.
+RUST_LIBRARIES = ("nano-rules",)
 # The init library's readers: thimsy_persist KEY DEFAULT (persist.props), thimsy_ro KEY DEFAULT,
 # thimsy_build_prop KEY DEFAULT (usr/share/thimsy/init/lib.sh); and setprop K V, getprop K. A word is
 # bare or quoted, or both joined (persist.thimsy."$x").
@@ -489,12 +493,20 @@ def scan_linux_script(text: str, rel: str, out: Dict[str, Use]) -> None:
 
 
 def scan_rust(text: str, rel: str, out: Dict[str, Use], ctx: Context) -> None:
-    """The key literals of a Rust source, as scan_text reads C++'s. A key with a {} in it is built at run
-    time: a problem."""
+    """The key literals of a Rust source, as scan_text reads C++'s. A format! of a key ("persist.x.{slot}.name")
+    is C++'s printf template of one, as Nano has it ("persist.x.%d.name") or with %s, which needs a row that covers
+    it. Any other key with a { in it is a problem."""
+    known = {_PRINTF_FIELD.sub("%s", key): key for key in out if "%" in key}
+
+    def template(m):
+        key = _RUST_FIELD.sub("%s", m.group(1))
+        return '"%s"' % known.get(key, key) if PROP_TEMPLATE.match(key) else m.group(0)
+    text = _RUST_BUILT.sub(template, text)
     if isinstance(out, Found):
         for n, ln in enumerate(text.split("\n"), 1):
             for m in _RUST_BUILT.finditer(ln):
-                out.problems.append("%s:%d builds key %s at run time, which has no row" % (rel, n, m.group(1)))
+                out.problems.append("%s:%d builds key %s at run time, a form prefs.scan_rust does not read"
+                                    % (rel, n, m.group(1)))
     scan_text(_RUST_LIFETIME.sub("", text), rel, out, ctx)
 
 
@@ -529,7 +541,7 @@ def scan_props_file(root: str, src: str, where: str, out: Found) -> None:
 
 def linux_files(root: str) -> List[str]:
     """Paths (relative to the repository root) of the C and C++ sources under linux/src (tests left
-    out), of the Rust programs that have a crate of their own, and the shell scripts in linux/board's root
+    out), of the Rust programs that have a crate of their own and RUST_LIBRARIES, and the shell scripts in linux/board's root
     file system overlays (*/rootfs-overlay*/: a .sh file or a file whose #! line names a shell). Nothing
     else outside nano/ is scanned: not libthimsy
     (rust/crates/thimsy-tools/src/bin/thimsy-prop writes device.json's scalars as ro.thimsy.*), and not
@@ -555,12 +567,12 @@ def linux_files(root: str) -> List[str]:
     crates = os.path.join(root, *RUST_CRATES.split("/"))
     for crate in sorted(os.listdir(crates)) if os.path.isdir(crates) else ():
         src = os.path.join(crates, crate, "src")
-        if not os.path.isfile(os.path.join(src, "main.rs")):
+        if not os.path.isfile(os.path.join(src, "main.rs")) and crate not in RUST_LIBRARIES:
             continue
         for dirpath, dirnames, names in os.walk(src):
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
             out += [os.path.relpath(os.path.join(dirpath, nm), root).replace(os.sep, "/")
-                    for nm in sorted(names) if nm.endswith(".rs") and nm != "tests.rs"]
+                    for nm in sorted(names) if nm.endswith(".rs") and nm not in ("tests.rs", "testing.rs")]
     return out
 
 

@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "A block of device.json (device.schema.json's sensors). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. Filled by IIO-ACCEL (thimsy-session's Accel module, linux/src/thimsy-session/src/modules/Accel.h; docs/linux/DECISIONS.md CU-IIO-ACCEL-1). thimsy-prop writes ro.thimsy.device.accelerometer=1 when accel is present; with the Accel module's sys.thimsy.accel.present that is Cap::Accelerometer, which offers Screen Orientation's Auto.",
+  "$comment": "A block of device.json (device.schema.json's sensors). devicejson.load_schema() inlines it: its definitions join device.schema.json's, and a local $ref in it resolves against the assembled schema. CU-REG-BUILD: the package that owns the block edits this file only. Filled by IIO-ACCEL (thimsy-session's Accel module, rust/crates/thimsy-session/src/modules/accel.rs; docs/linux/DECISIONS.md CU-IIO-ACCEL-1). thimsy-prop writes ro.thimsy.device.accelerometer=1 when accel is present; with the Accel module's sys.thimsy.accel.present that is Cap::Accelerometer, which offers Screen Orientation's Auto.",
   "description": "The motion sensors. accel is the IIO accelerometer the session reads for Screen Orientation's Auto.",
   "type": "object",
   "additionalProperties": false,

@@ -15,7 +15,7 @@
  */
 
 // Linux's Programs seam: see platform/seams/Programs.h and ProgramsMenu.h. The session does the work
-// (thimsy-session's modules/Programs.h): Nano may not write to Linux/opt, and a program in use must stay.
+// (thimsy-session's modules/programs.rs): Nano may not write to Linux/opt, and a program in use must stay.
 
 #define LOG_TAG "ThimsyPrograms"
 

@@ -9,6 +9,8 @@
 #   libthimsy_ffi.a    libthimsy's code, for the other programs in C++
 #   thimsy-prop, thimsy-readfile, thimsy-readahead     the image's small tools (crates/thimsy-tools)
 #   thimsy-charge, thimsy-stage, thimsy-swap, thimsy-update     programs with a crate of their own
+#   thimsy-session     another, with a profile of its own too (Cargo.toml says why)
+#   thimsy-program     the session's crate has it as well
 #   thimsy-btagent, thimsy-sharefs     others, which link libdbus, and libcurl and libfuse3: only for the computer
 #                      itself, with their -dev files
 #   thimsy-start       another, static: /init of the start system, which has no C library
@@ -29,9 +31,10 @@ unset MAKEFLAGS MFLAGS RUSTFLAGS CARGO_ENCODED_RUSTFLAGS CARGO_BUILD_RUSTFLAGS C
 export PATH="$bin:$PATH" CARGO_TARGET_DIR="${THIMSY_RUST_TARGET_DIR:-$out/target}"
 export CARGO_HOME="$CARGO_TARGET_DIR/cargo-home"
 
-# of FILE: its package, and the name Cargo gives it.
+# of FILE: its package, the name Cargo gives it, and its profile when that is not release.
 of() {
   case "$1:$target" in
+    thimsy-session:*-linux-gnu | thimsy-program:*-linux-gnu) echo "thimsy-session $1 session" ;;
     libnano_ffi.a:*-android) echo nano-ffi libnano_ffi.a ;;
     libnano_ffi.a:*) echo nano-ffi-linux libnano_ffi_linux.a ;;
     libthimsy_ffi.a:*-linux-gnu) echo thimsy-ffi libthimsy_ffi.a ;;
@@ -41,22 +44,27 @@ of() {
     *) echo "rust/build.sh: no $1 for $target" >&2; return 1 ;;
   esac
 }
-packages=()
-static=()
+release=() session=() static=()
 for file; do
   about="$(of "$file")"
-  if [[ "$file" == thimsy-start ]]; then static+=("$file"); else packages+=(--package "${about% *}"); fi
+  read -r package _ profile <<<"$about"
+  case "$file:$profile" in
+    thimsy-start:*) static+=("$file") ;;
+    *:session) session+=(--package "$package") ;;
+    *) release+=(--package "$package") ;;
+  esac
 done
 # --remap-path-prefix: a file is the same wherever the checkout is.
 export RUSTFLAGS="--remap-path-prefix=$here=/rust"
 cd "$here"
-flags=(--quiet --offline --locked --release --target "$target")
-[[ ${#packages[@]} -eq 0 ]] || cargo build "${flags[@]}" "${packages[@]}"
+flags=(--quiet --offline --locked --target "$target")
+[[ ${#release[@]} -eq 0 ]] || cargo build "${flags[@]}" --release "${release[@]}"
+[[ ${#session[@]} -eq 0 ]] || cargo build "${flags[@]}" --profile session "${session[@]}"
 # As linux/package/thimsy-rust does it.
-[[ ${#static[@]} -eq 0 ]] || cargo rustc "${flags[@]}" --package thimsy-start -- -C target-feature=+crt-static -C relocation-model=static
+[[ ${#static[@]} -eq 0 ]] || cargo rustc "${flags[@]}" --release --package thimsy-start -- -C target-feature=+crt-static -C relocation-model=static
 for file; do
-  about="$(of "$file")"
-  built="$CARGO_TARGET_DIR/$target/release/${about#* }"
+  read -r _ name profile <<<"$(of "$file")"
+  built="$CARGO_TARGET_DIR/$target/${profile:-release}/$name"
   # In one step: another make may be linking the one that is there.
   cmp -s "$built" "$out/$file" || { cp "$built" "$out/$file.$$" && mv -f "$out/$file.$$" "$out/$file"; }
 done

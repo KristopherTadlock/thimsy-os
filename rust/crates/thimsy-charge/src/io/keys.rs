@@ -5,7 +5,7 @@
 //! device whose name is device.json's power.key.match.name (or, with no name given, every one that reports KEY_POWER)
 //! is opened and grabbed (EVIOCGRAB), so thimsy-session's key handling sees no press (a short press would otherwise put
 //! the device to sleep) and its 7 s hold does not run. Closing the descriptors at exit gives the key back; the session
-//! ignores the release of a press it did not see (core/KeyMachine.h).
+//! ignores the release of a press it did not see (core/key_machine.rs).
 
 use std::fs::OpenOptions;
 use std::os::fd::{AsRawFd, RawFd};

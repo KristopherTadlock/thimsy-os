@@ -418,7 +418,7 @@ mode_launch() {
 	else
 		echo "cgroup v2: NO (no $cg/cgroup.controllers)"
 	fi
-	# the running launch's own cgroup, which the session gives to nano (io/Cgroup.h)
+	# the running launch's own cgroup, which the session gives to nano (io/cgroup.rs)
 	game=""
 	for d in "$cg"/thimsy/launch-*/game; do
 		[ -d "$d" ] && game="$d"

@@ -60,7 +60,7 @@ namespace nanolinux {
 namespace {
 
 constexpr const char* kDevice = "default";
-// The session's chosen card and how the image follows it (thimsy-session's core/AudioRoute.h names
+// The session's chosen card and how the image follows it (thimsy-session's core/audio_route.rs names
 // the same key and variable; passed as data, I5).
 constexpr const char* kCardKey = "sys.thimsy.audio.card";
 constexpr const char* kRouteEnv = "THIMSY_AUDIO_ROUTE";

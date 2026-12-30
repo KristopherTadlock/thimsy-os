@@ -12,7 +12,7 @@ use crate::core::types::{
     http_may_refuse_name, http_not_now,
 };
 
-/// As thimsy-session's ShareMounts.cpp fuseClient writes them.
+/// As thimsy-session's share_mounts.rs fuse_client writes them.
 const SESSION: [&str; 27] = [
     "--slot",
     "3",
@@ -103,7 +103,7 @@ fn refusals() {
 
 #[test]
 fn names_and_exit_codes_as_the_session_reads_them() {
-    // Nano's names in its order; the session reads 20 + the number (ShareMounts.cpp resultFromExitCode), and 0 for no
+    // Nano's names in its order; the session reads 20 + the number (share_mounts.rs result_of_exit), and 0 for no
     // error.
     let errors = [
         (Error::Unreachable, "unreachable", 21),

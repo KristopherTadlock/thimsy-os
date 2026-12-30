@@ -46,7 +46,7 @@ nanorgbfollow::GateDefaults gateDefaults() {
 // unset or any other value reads as on (as thimsy-rescue's screenOnFrom).
 bool screenOn() { return nanorgbfollow::propStr(kPowerStateKey, "") != "sleeping"; }
 
-// Nano's own level, 1-255 (the Linux Power seam keeps it in this key); unset 128 (LedEffects.h).
+// Nano's own level, 1-255 (the Linux Power seam keeps it in this key); unset 128 (led_effects.rs).
 float screenLevel() {
     const int level = nanorgbfollow::propInt(kScreenLevelKey, 128);
     return (float)(level < 0 ? 0 : level > 255 ? 255 : level) / 255.0f;

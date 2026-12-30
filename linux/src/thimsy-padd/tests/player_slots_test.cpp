@@ -345,7 +345,7 @@ TEST(PlayerSlots, AParkedAppThatIsClosedLetsItsDevicesGo) {
     EXPECT_EQ(b.router->nextDeadlineNs(), -1);
 }
 
-// The session writes a launch's keys one by one (Launch.cpp's setGameKeys), and padd may wake between any two.
+// The session writes a launch's keys one by one (launch.rs's set_game_keys), and padd may wake between any two.
 TEST(PlayerSlots, HalfWrittenLaunchKeysAreNoOtherApp) {
     Bench b;
     b.app("joey");

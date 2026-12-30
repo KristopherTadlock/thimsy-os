@@ -22,7 +22,7 @@ extern "C" {
 #define TB_DEFAULT_CAPTURE "thimsy_bt_capture"
 #define TB_DEFAULT_SINK "thimsy_bt"
 #define TB_DEFAULT_CTL "bluealsa"
-/* The key thimsy-session's AudioCard module watches (core/AudioRoute.h, kKeyBtAudio). */
+/* The key thimsy-session's AudioCard module watches (core/audio_route.rs, KEY_BT_AUDIO). */
 #define TB_DEFAULT_KEY "sys.thimsy.audio.a2dp"
 #define TB_DEFAULT_RUN_DIR "/run/thimsy/props"
 

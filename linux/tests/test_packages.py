@@ -35,7 +35,7 @@ import check_rcs  # noqa: E402
 import lint_packages as lp  # noqa: E402
 import pin_hashes  # noqa: E402
 
-E3_PACKAGES = ["libthimsy", "thimsy-nano", "thimsy-data", "thimsy-session", "thimsy-padd",
+E3_PACKAGES = ["libthimsy", "thimsy-nano", "thimsy-data", "thimsy-rust", "thimsy-padd",
                "thimsy-fonts", "thimsy-gpu-pack", "retroarch", "ppsspp", "scummvm"]
 
 
@@ -3372,11 +3372,15 @@ class Parity13Markers(unittest.TestCase):
 
 
 class Parity14Markers(unittest.TestCase):
-    """Parity-14: thimsy-session installs the usb-debugging marker (its Debug
-    module ships), and rk3566's kernel fragment has the NCM function."""
+    """Parity-14: the package of thimsy-session installs the usb-debugging marker (its
+    Debug module ships), and rk3566's kernel fragment has the NCM function."""
 
     def test_session_installs_the_marker(self):
-        self.assertIn("usb-debugging", markers("thimsy-session"))
+        mk = (LINUX / "package/thimsy-rust/thimsy-rust.mk").read_text(encoding="utf-8")
+        self.assertIn("\ttouch $(addprefix $(TARGET_DIR)/usr/share/thimsy/features/,$(THIMSY_RUST_FEATURES))\n", mk)
+        always = re.search(r"(?m)^THIMSY_RUST_FEATURES = (.*)$", mk)
+        assert always
+        self.assertIn("usb-debugging", always.group(1).split())
 
     def test_ncm_in_the_rk3566_fragment_and_pinned(self):
         frag = (LINUX / "board/rk3566/linux.d/usb-debug.fragment").read_text(encoding="utf-8")

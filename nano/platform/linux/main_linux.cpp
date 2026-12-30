@@ -16,7 +16,7 @@
 
 // thimsy-nano's main() (docs/linux/IMPLEMENTATION.md B.7, G9, G7-main): the Linux build links this
 // file instead of nano/main.cpp. thimsy-session starts it (linux/docs/session.md) as the user nano
-// (Session.cpp kNanoRunsAsNano), in its own mount namespace, with stdout and stderr in
+// (core/accounts.rs), in its own mount namespace, with stdout and stderr in
 // /run/thimsy/log/nano/nano.log.
 //
 // It sets up the platform before any thread exists, installs the Linux platform

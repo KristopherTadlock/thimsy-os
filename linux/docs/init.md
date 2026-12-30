@@ -569,7 +569,7 @@ to nano below, and the game, whose own these folders are in its view
 (ROOT-ORDERS-2), makes the rest inside. A program that writes
 another name straight into `$HOME` or `$HOME/.config` still cannot (a port
 can: its `$HOME` is `.home` beside the ports, CU-CARD-FILES-16); a new emulator's folder is added here, to `nano_owner` and to the
-session's `core/LaunchViews.cpp`
+session's `core/launch_views.rs`
 (`test_rcs.py` checks every path the definitions name).
 
 A later release that needs more bumps the stamp to `.tree-v4` (and

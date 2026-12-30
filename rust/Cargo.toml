@@ -49,3 +49,9 @@ panic = "abort"
 # Its tests install thousands of updates.
 [profile.test.package.thimsy-update]
 opt-level = 2
+
+# thimsy-session's: a module that panics is logged and the session goes on (core/host.rs), so its panics unwind. It has no
+# C++ in it. The program does not build with a release profile that aborts (src/main.rs).
+[profile.session]
+inherits = "release"
+panic = "unwind"

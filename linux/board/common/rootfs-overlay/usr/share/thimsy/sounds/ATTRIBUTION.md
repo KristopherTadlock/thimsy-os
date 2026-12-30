@@ -1,6 +1,6 @@
 # Sounds
 
-thimsy-session's Sounds module (`linux/src/thimsy-session/src/modules/Sounds.h`) plays these
+thimsy-session's Sounds module (`rust/crates/thimsy-session/src/modules/sounds.rs`) plays these
 files with `aplay` (SESSION-POWER, `docs/linux/DECISIONS.md` CU-SESSION-POWER; parity-12,
 CU-PARITY-12):
 

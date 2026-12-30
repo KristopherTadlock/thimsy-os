@@ -89,7 +89,7 @@ struct LaunchFacts {
 LaunchFacts parseLaunch(const std::string& json);
 
 // The screen is on unless sys.thimsy.power.state is "sleeping" (the session's sleep or doze,
-// SleepPlan.h); an empty or other value ("awake") reads as on.
+// sleep_plan.rs); an empty or other value ("awake") reads as on.
 bool screenOnFrom(const std::string& powerState);
 
 // A pid property's value to a pid: a positive decimal number, else 0.

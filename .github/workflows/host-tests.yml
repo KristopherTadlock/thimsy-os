@@ -202,21 +202,6 @@ jobs:
           sudo python3 linux/src/thimsy-padd/tests/daemon_e2e.py \
             "$HOME/.cache/thimsy/thimsy-padd/rel/thimsy-padd" "$HOME/.cache/thimsy/libthimsy/rel/thimsy-prop"
 
-      # How the session gives up root for Nano, a game and the helpers can only be tested by root, so the
-      # suite above skips those cases. Each drops its rights in a child of its own; nothing is mounted
-      # and nothing outside the test is changed.
-      - name: The session's tests that need root
-        if: ${{ !cancelled() && steps.base.outcome == 'success' }}
-        run: |
-          set -o pipefail
-          p=$(ls -d "$HOME"/.cache/thimsy/cxx-*/thimsy-session/test/privileges_test)
-          log="$RUNNER_TEMP/privileges_test.log"
-          sudo setarch "$(uname -m)" -R "$p" | tee "$log"
-          if grep -q SKIPPED "$log"; then
-            echo "a test that needs root was skipped as root" >&2
-            exit 1
-          fi
-
   screen:
     name: Linux platform, shaders, plane and archives
     runs-on: ubuntu-24.04
@@ -291,6 +276,29 @@ jobs:
           sudo "$p" --nocapture root_follows_no_link_of_another_user | tee "$log"
           grep -q ' 1 passed' "$log"
           if grep -q 'needs root' "$log"; then
+            echo "a test that needs root was skipped as root" >&2
+            exit 1
+          fi
+
+      # How the session gives up root for Nano, a game and the helpers can only be tested by root, so the
+      # step above skips those cases. Each drops its rights in a child of its own; nothing is mounted
+      # and nothing outside the test is changed. The library's tests: the program has none of these.
+      - name: The session's tests that need root
+        if: ${{ inputs.image != 'android' }}
+        run: |
+          set -o pipefail
+          tests=
+          for p in $(ls -t "$HOME"/.cache/thimsy/rust-*/target/debug/deps/thimsy_session-* | grep -v '\.d$'); do
+            # Not grep -q: it leaves at the first line, and the program then ends with an error for its closed pipe.
+            if "$p" --list | grep '^io::tests::privileges::' >/dev/null; then
+              tests=$p
+              break
+            fi
+          done
+          log="$RUNNER_TEMP/session-root.log"
+          sudo "$tests" --nocapture io::tests::privileges:: 2>&1 | tee "$log"
+          grep -q ' [1-9][0-9]* passed' "$log"
+          if grep -q 'skipped: ' "$log"; then
             echo "a test that needs root was skipped as root" >&2
             exit 1
           fi

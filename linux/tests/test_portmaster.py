@@ -1283,7 +1283,7 @@ print(json.dumps({"calls": before, "asked": calls, "lists": {k: len(s.ports) for
 
 
 class PortsImage(unittest.TestCase):
-    """The image file thimsy-session mounts at /storage/ports (its core/PortsImage.h) needs these."""
+    """The image file thimsy-session mounts at /storage/ports (its core/ports_image.rs) needs these."""
 
     def test_the_package_brings_the_programs(self) -> None:
         config = (PKG / "Config.in").read_text(encoding="utf-8")
@@ -1299,12 +1299,12 @@ class PortsImage(unittest.TestCase):
 
     def test_the_session_and_nano_name_the_same_things(self) -> None:
         root = HERE.parent.parent
-        module = (HERE.parent / "src" / "thimsy-session" / "src" / "modules" / "PortsImage.h").read_text(encoding="utf-8")
+        module = (root / "rust/crates/thimsy-session/src/modules/ports_image.rs").read_text(encoding="utf-8")
         prompt = (root / "nano" / "NanoPrompt.h").read_text(encoding="utf-8")
         for arg in ("ports_room", "ports_damaged"):
             self.assertIn('"%s"' % arg, module)
             self.assertIn('b.arg == "%s"' % arg, prompt)
-        self.assertIn('kBrowserDefinition = "portmaster-gui"', module)
+        self.assertIn('const BROWSER_DEFINITION: &[u8] = b"portmaster-gui";', module)
         self.assertTrue((root / "mods" / "emulators" / "portmaster-gui.json").is_file())
 
 

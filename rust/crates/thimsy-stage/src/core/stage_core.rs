@@ -122,8 +122,8 @@ pub struct StageConfig {
     pub heartbeat: Ms,
     pub overlay_stop: Ms,
     pub unplug: Ms,
-    /// The longest wait for `card-free` (softpipe under TCG is slow to start); the session waits longer (modules/Launch.h,
-    /// kSpawnWaitSoftwareMs)
+    /// The longest wait for `card-free` (softpipe under TCG is slow to start); the session waits longer (modules/launch.rs,
+    /// SPAWN_WAIT_SOFTWARE_MS)
     pub card_free: Ms,
     /// Between: how long a switch may take before the launch ends (status 4)
     pub between: Ms,

@@ -110,7 +110,7 @@ Android has no count limit; lmkd kills background processes under memory pressur
 
 ### 9. Turning it on
 
-thimsy-session's package installs `/usr/share/thimsy/features/keep-running` only with the build option `BR2_PACKAGE_THIMSY_SESSION_KEEPRUN`, off by default. It is turned on in the change that records device checks 1 and 2 passing on the ARC-D. If they fail, the option stays off and the row stays hidden (section 4). With the marker, the low-memory condition still hides the row on an ARC-S. Without leases at run time (`sys.thimsy.display.leases` not `1`) a kept launch is not leased and going home ends it; the log says why.
+thimsy-session's package installs `/usr/share/thimsy/features/keep-running` only with the build option `BR2_PACKAGE_THIMSY_RUST_KEEPRUN`, off by default. It is turned on in the change that records device checks 1 and 2 passing on the ARC-D. If they fail, the option stays off and the row stays hidden (section 4). With the marker, the low-memory condition still hides the row on an ARC-S. Without leases at run time (`sys.thimsy.display.leases` not `1`) a kept launch is not leased and going home ends it; the log says why.
 
 ## Dependencies
 

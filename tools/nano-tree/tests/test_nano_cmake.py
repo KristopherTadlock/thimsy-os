@@ -715,13 +715,13 @@ class Targets(Base):
         self.assertEqual(installed, [["TARGETS", t, "RUNTIME", "DESTINATION", "${CMAKE_INSTALL_BINDIR}"] for t in
                                      ("thimsy-nano", "thimsy-nano-scrape", "thimsy-pad-shell", "thimsy-rescue",
                                       "thimsy-splash")])
-        # thimsy-session starts the first two from /usr/bin (Session.h) and thimsy-pad-shell from its
-        # PadShell module (W40-D5c); the stage starts thimsy-rescue.
-        session_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "Session.h"))
-        self.assertIn('"/usr/bin/thimsy-nano"', session_h)
-        self.assertIn('"/usr/bin/thimsy-nano-scrape"', session_h)
-        pad_shell_h = _read(os.path.join(ROOT, "linux", "src", "thimsy-session", "src", "modules", "PadShell.h"))
-        self.assertIn('"/usr/bin/thimsy-pad-shell"', pad_shell_h)
+        # thimsy-session starts the first two from /usr/bin and thimsy-pad-shell from its PadShell module
+        # (W40-D5c); the stage starts thimsy-rescue.
+        session = os.path.join(ROOT, "rust", "crates", "thimsy-session", "src")
+        options = _read(os.path.join(session, "session.rs"))
+        self.assertIn('"/usr/bin/thimsy-nano"', options)
+        self.assertIn('"/usr/bin/thimsy-nano-scrape"', options)
+        self.assertIn('"/usr/bin/thimsy-pad-shell"', _read(os.path.join(session, "modules", "pad_shell.rs")))
 
     def test_guarded_targets_check_their_entry_points(self):
         # Targets whose sources other steps write fail at configure with a message, not at link.
@@ -1151,16 +1151,14 @@ class Options(Base):
         self.assertEqual(self.options["NANO_PLATFORM"], "linux")
 
     def test_local_site_packages_have_their_licence(self):
-        for pkg in ("thimsy-session", "thimsy-padd"):
+        for pkg in ("thimsy-padd",):
             d = os.path.dirname(CMAKE_PACKAGES[pkg])
             mk = _read(os.path.join(PACKAGES, pkg, pkg + ".mk"))
             files = re.search(r"^%s_LICENSE_FILES\s*=\s*(.*)$" % pkg.upper().replace("-", "_"), mk, re.M).group(1)
             for f in files.split():
-                # nano-shared/ is what padd's and the session's recipes unpack from the nano tarball
-                # (Nano's shared rule headers, the session's nano/shade compile contract, and
+                # nano-shared/ is what padd's recipe unpacks from the nano tarball (Nano's shared rule headers and
                 # nano/LICENSE), so its files are nano/'s.
                 if f.startswith("nano-shared/"):
-                    self.assertIn(pkg, ("thimsy-padd", "thimsy-session"))
                     self.assertTrue(os.path.isfile(os.path.join(NANO, f[len("nano-shared/"):])), "%s: %s" % (pkg, f))
                     continue
                 self.assertTrue(os.path.isfile(os.path.join(d, f)), "%s: %s" % (pkg, f))
@@ -1168,18 +1166,18 @@ class Options(Base):
             self.assertEqual(_read(os.path.join(d, "LICENSE")), _read(os.path.join(LIBTHIMSY, "LICENSE")))
 
     def test_session_and_padd(self):
-        for pkg in ("thimsy-session", "thimsy-padd"):
-            text = _read(CMAKE_PACKAGES[pkg])
-            cmds = cmake_commands(text)
-            self.assertIn("THIMSY_BUILD_TESTS", cmake_options(cmds), pkg)
-            self.assertNotRegex(text, r"THIMSY_(SESSION|PADD)_BUILD_TESTS", pkg)
-            self.assertIn("find_package(thimsy CONFIG QUIET)", text, pkg)
-            self.assertIn("thimsy::thimsy", text, pkg)
-            self.assertIn("thimsy::gtest_standin", text, pkg)
-        session = cmake_commands(_read(CMAKE_PACKAGES["thimsy-session"]))
-        inst = [c.args for c in session if c.name == "install"]
-        self.assertIn(["PROGRAMS", "$<TARGET_FILE:thimsy-session>", "DESTINATION", "${CMAKE_INSTALL_LIBEXECDIR}/thimsy",
-                       "RENAME", "session"], inst)
+        text = _read(CMAKE_PACKAGES["thimsy-padd"])
+        self.assertIn("THIMSY_BUILD_TESTS", cmake_options(cmake_commands(text)))
+        self.assertNotIn("THIMSY_PADD_BUILD_TESTS", text)
+        self.assertIn("find_package(thimsy CONFIG QUIET)", text)
+        self.assertIn("thimsy::thimsy", text)
+        self.assertIn("thimsy::gtest_standin", text)
+        # The session is Rust: its package installs it without "thimsy-", where init looks for it.
+        recipe = _read(os.path.join(PACKAGES, "thimsy-rust", "thimsy-rust.mk"))
+        helpers = re.search(r"^THIMSY_RUST_SHORT_HELPERS = (.*)$", recipe, re.M)
+        assert helpers
+        self.assertIn("thimsy-session", helpers.group(1).split())
+        self.assertIn("$(TARGET_DIR)/usr/libexec/thimsy/$(p:thimsy-%=%)", recipe)
         inittab = _read(os.path.join(ROOT, "linux", "board", "common", "rootfs-overlay", "etc", "inittab"))
         self.assertIn("/usr/libexec/thimsy/session", inittab)
 
@@ -1353,7 +1351,7 @@ class Recipes(Base):
             self.assertEqual(sorted((want | read) - set(v["NANO_HEADERS"])), [], "%s.mk does not unpack these" % pkg)
             for h in v["NANO_HEADERS"]:
                 self.assertTrue(os.path.isfile(os.path.join(NANO, h)), "%s.mk unpacks nano/%s" % (pkg, h))
-        self.assertEqual(seen, {"thimsy-session", "thimsy-padd", "thimsy-eq"})
+        self.assertEqual(seen, {"thimsy-padd", "thimsy-eq"})
 
     def test_no_source_file_is_left_out_of_a_program(self):
         # GitHub builds these programs with their Makefiles; a file added there alone would fail the

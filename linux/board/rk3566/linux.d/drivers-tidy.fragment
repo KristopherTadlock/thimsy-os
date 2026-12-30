@@ -92,7 +92,7 @@ CONFIG_DRM_DW_HDMI_I2S_AUDIO=y
 # CONFIG_SND_TEST_COMPONENT is not set
 
 # --- File systems ------------------------------------------------------------
-# No drive is mounted as XFS (thimsy-session's VolumePolicy.cpp).
+# No drive is mounted as XFS (thimsy-session's volume_policy.rs).
 # CONFIG_XFS_FS is not set
 # NTFS (CU-DRIVERS-4): one driver, "ntfs", a module thimsy-session loads when
 # such a drive is there. ntfs3 does not notice that Windows is hibernated.
@@ -103,7 +103,7 @@ CONFIG_NLS_UTF8=y
 CONFIG_BLK_DEV_SD=y
 
 # --- USB Wi-Fi ---------------------------------------------------------------
-# Every driver thimsy-session may load for a stick (core/UsbWifi.cpp). The
+# Every driver thimsy-session may load for a stick (core/usb_wifi.rs). The
 # first group was not built, though its firmware is in the image.
 CONFIG_WLAN=y
 CONFIG_CFG80211=y
