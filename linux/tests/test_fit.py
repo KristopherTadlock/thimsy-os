@@ -246,6 +246,11 @@ class GoldenTest(unittest.TestCase):
         with open(base, encoding="utf-8") as f:
             self.assertIn("\nCONFIG_INIT_ON_ALLOC_DEFAULT_ON=y\n", f.read())
 
+    def test_the_rg_arcs_panel_waits_once_at_a_restart(self):
+        """CU-RESTART-4: the data sheet's one wait; =0 would be outside it."""
+        words = fit.FAMILIES["rk3566"]["bootargs"].split()
+        self.assertEqual([w for w in words if "rg_arc_" in w], ["panel_sitronix_st7701.rg_arc_restart_off_ms=120"])
+
     def test_only_the_touchscreen_probes_beside_the_others(self):
         """BOOT-1500: the drivers whose numbers our files name (card0, mmcblk1, sound cards) keep their
         order, so the list holds the touchscreen's driver alone, once."""
