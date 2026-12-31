@@ -1,6 +1,6 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 new file mode 100644
-index 00000000000..aa8db1f7599
+index 00000000000..b6280de10dd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
 @@ -0,0 +1,108 @@
@@ -43,7 +43,7 @@ index 00000000000..aa8db1f7599
 +    // and the L3 + R3 hotkey combo is then not offered.
 +    bool stickClicks = true;
 +    // The built-in controller's sticks: "sticks": a list of "left" and "right" ([] for none). A table entry that
-+    // does not say counts as both, and D-pad Direction is then not offered (NanoDpadAxis.h). On Linux from
++    // does not say counts as both, and D-pad Acts As is then not offered (NanoDpadAxis.h). On Linux from
 +    // device.json, by thimsy-prop.
 +    dpadaxis::Sticks sticks;
 +
@@ -3903,14 +3903,14 @@ index 00000000000..bf4cb5f481f
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDpadAxis.h b/frameworks/base/cmds/gammaos-nano/NanoDpadAxis.h
 new file mode 100644
-index 00000000000..66ea8b32bc1
+index 00000000000..897930e5f3d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDpadAxis.h
-@@ -0,0 +1,175 @@
+@@ -0,0 +1,190 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
-+ * D-pad Direction (docs/linux/DECISIONS.md CU-DPAD-AXIS): what the built-in D-pad is to a game on a device
++ * D-pad Acts As (docs/linux/DECISIONS.md CU-DPAD-AXIS): what the built-in D-pad is to a game on a device
 + * that lacks an analog stick. The rules both platforms share: the four modes, which of them a device has,
 + * the hotkeys (the hotkey combo or the function button + a direction), when the choice goes back to the
 + * D-pad, and what is said. Both pad daemons compile this header, thimsy-padd on Linux and gammapad on Android
@@ -3932,9 +3932,9 @@ index 00000000000..66ea8b32bc1
 +// The mode in use ("dpad", "left", "right" or "both"; empty: dpad). The hotkeys (in the pad daemon) and the
 +// Quick Menu write it; the daemon follows it and puts the mode in use back over a value the device has not.
 +inline constexpr const char* kModeKey = "sys.gammaos.gamepad.dpad_axis";
-+// "Reset D-pad": 1 (the default) goes back to the D-pad whenever a game or app starts or ends.
++// "Reset D-pad After Each Game": 1 (the default) goes back to the D-pad whenever a game or app starts or ends.
 +inline constexpr const char* kResetKey = "persist.gammaos.gamepad.dpad_axis_reset";
-+// The mode to keep while Reset D-pad is off, over a restart too. Empty while it is on.
++// The mode to keep while Reset D-pad After Each Game is off, over a restart too. Empty while it is on.
 +inline constexpr const char* kKeptKey = "persist.gammaos.gamepad.dpad_axis_kept";
 +// "<n>;<mode>": the daemon's word that the player changed the mode over a game or app, for the notice. The
 +// number makes the same mode chosen twice two notices. A reset by itself is not said.
@@ -4028,24 +4028,39 @@ index 00000000000..66ea8b32bc1
 +    }
 +}
 +
++// Where the four face buttons lie on the device. Diamond: each where its gamepad.rst code says. Saturn: the RG ARC's
++// X Y Z over A B C in a slant, whose codes are Nintendo names and no places (A is BTN_EAST, B SOUTH, X NORTH, Y WEST):
++// of its block of four A is the lowest, B the one to the right, X to the left and Y the highest, as on an Xbox pad.
++enum class Faces { Diamond, Saturn };
++// layout: device.json's face_layout.
++inline Faces facesOf(const std::string& layout) { return layout == "saturn" ? Faces::Saturn : Faces::Diamond; }
++
++// The face button (its gamepad.rst code) that is this way of the stick: dir -1 or 1, across or down.
++inline int faceAt(Faces f, bool vertical, int dir) {
++    const bool arc = f == Faces::Saturn;
++    if (vertical) return dir < 0 ? (arc ? 0x134 : 0x133) : (arc ? 0x131 : 0x130);
++    return dir < 0 ? (arc ? 0x133 : 0x134) : (arc ? 0x130 : 0x131);
++}
 +// The direction a face button is while the four are the right stick, by position: -1, 0 or 1 across and down.
-+// code: its gamepad.rst code (BTN_SOUTH, EAST, NORTH, WEST); false for any other button.
-+inline bool faceDirection(int code, int* x, int* y) {
++// code: its gamepad.rst code; false for any other button.
++inline bool faceDirection(int code, Faces f, int* x, int* y) {
 +    *x = *y = 0;
-+    switch (code) {
-+        case 0x130: *y = 1; return true;
-+        case 0x131: *x = 1; return true;
-+        case 0x133: *y = -1; return true;
-+        case 0x134: *x = -1; return true;
-+        default: return false;
++    for (int dir : {-1, 1}) {
++        if (code == faceAt(f, false, dir)) *x = dir;
++        if (code == faceAt(f, true, dir)) *y = dir;
 +    }
++    return *x != 0 || *y != 0;
 +}
 +
-+// Reset D-pad as stored: on unless 0 (as every 0/1 pad setting).
++// An emulator's own menu can't be worked in this mode: it has no D-pad and no left stick, or no button to choose with.
++// The daemon goes back to the D-pad as that menu is opened, and says so.
++inline bool blocksMenus(Mode m) { return m == Mode::Right || m == Mode::Both; }
++
++// Reset D-pad After Each Game as stored: on unless 0 (as every 0/1 pad setting).
 +inline bool resets(const std::string& stored) { return stored != "0"; }
 +
 +// The mode a daemon starts with. mode: kModeKey, which outlives the daemon but not a restart of the device; kept:
-+// kKeptKey, read only while Reset D-pad is off.
++// kKeptKey, read only while Reset D-pad After Each Game is off.
 +inline Mode atStart(const std::string& mode, bool reset, const std::string& kept, const Sticks& s) {
 +    Mode m = Mode::Dpad;
 +    if (!parse(!mode.empty() || reset ? mode : kept, &m) || !allowed(m, s)) return Mode::Dpad;
@@ -41320,7 +41335,7 @@ index dcd7bbaf475..302e1a5b364 100644
 +
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.h b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
-index 88e7cae6699..a042c770a7f 100644
+index 88e7cae6699..36e3e91572f 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.h
 @@ -20,12 +20,14 @@
@@ -44770,7 +44785,7 @@ index 88e7cae6699..a042c770a7f 100644
 +    // "All 16 players are taken" (plan section 10.3, X3/NM-2): the translated notice for a controller that
 +    // starts waiting, from the slots file when slots_gen moves (NanoMenuPrompt.cpp). gammapad sends none.
 +    void waitingPadsPoll(int64_t now);
-+    // D-pad Direction as gammapad says it (dpadaxis::kSaidKey); on Linux the session tells it (Launch.cpp).
++    // D-pad Acts As as gammapad says it (dpadaxis::kSaidKey); on Linux the session tells it (Launch.cpp).
 +    void dpadAxisPoll(int64_t now);
 +    PropEdge mDpadAxisEdge{dpadaxis::kSaidKey};
 +    int64_t mDpadAxisCheckMs = 0;
@@ -44891,7 +44906,7 @@ index 88e7cae6699..a042c770a7f 100644
      // Resume, External Display) instead presents the same DSi list dialog with the current state
      // highlighted; applyThemeSetting(themeKey, sel) commits it (sel 0 = On, 1 = Off).
      void openOnOffChooser(const char* title, int iconIdx, bool currentOn, int themeKey);
-+    void openDpadAxisChooser();   // Quick Menu > Controller > D-pad Direction (CU-DPAD-AXIS)
++    void openDpadAxisChooser();   // Quick Menu > Controller > D-pad Acts As (CU-DPAD-AXIS)
      // ---- GammaShader (display post-process shader control) ----------------------
      // Mirrors the ShaderControl app, driving the persist.gammaos.shader.* props and,
      // for custom presets, the /data/media/0/GammaShader/.shader_param_meta (native ->
@@ -48200,10 +48215,10 @@ index 00000000000..89a349b1eb6
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
 new file mode 100644
-index 00000000000..322b8641e8d
+index 00000000000..fd2cbf85316
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuButtonMap.cpp
-@@ -0,0 +1,1708 @@
+@@ -0,0 +1,1709 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -48389,11 +48404,12 @@ index 00000000000..322b8641e8d
 +    const auto& f = devkeys::current().function;
 +    if (m.has(bmap::Phys::Home) && !padSpecs().empty() && m.id == padSpecs().front().id && !f.empty() && !f[0].label.empty())
 +        m.label[(int)bmap::Phys::Home] = f[0].label;
-+    // D-pad Direction is the built-in pad's alone (CU-DPAD-AXIS), and the pad service's: player 1's device, with no
++    // D-pad Acts As is the built-in pad's alone (CU-DPAD-AXIS), and the pad service's: player 1's device, with no
 +    // external pad in hand.
 +    const int player = bmap::isSlotDevice(dev) ? bmap::slotFromDeviceName(dev.name) : bmap::paddPlayerOf(dev);
 +    if (player == 1 && tag != 2) {
 +        m.sticks = devkeys::current().sticks;
++        m.faces = dpadaxis::facesOf(prop("ro.thimsy.device.face_layout"));
 +        if (dpadaxis::offered(m.sticks)) dpadaxis::parse(prop(dpadaxis::kModeKey), &m.dpadAxis);
 +    }
 +    return m;

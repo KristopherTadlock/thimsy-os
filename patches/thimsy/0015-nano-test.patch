@@ -41672,10 +41672,10 @@ index 00000000000..cb7f70e8aa9
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBrowserPad_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBrowserPad_test.cpp
 new file mode 100644
-index 00000000000..e9882def648
+index 00000000000..9125108aaa3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBrowserPad_test.cpp
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,122 @@
 +// The browser controls' shared rules (NanoBrowserPad.h, CU-BROWSER-PADS): the layout of each kind of device, what
 +// the D-pad does in each, the speeds' rules, and the hint.
 +
@@ -41753,6 +41753,18 @@ index 00000000000..e9882def648
 +        EXPECT_EQ(l == Layout::Two, rampRestarts(l, 1, 0, 1, 1)) << name(l);   // the thumb rolls on
 +        EXPECT_EQ(l == Layout::Two, rampRestarts(l, 1, 1, 0, 1)) << name(l);
 +    }
++}
++
++TEST(BrowserPad, AHeldDpadThatChangesItsUseStartsSlowly) {
++    for (Layout l : kLayouts) {
++        EXPECT_FALSE(useRestarts(l, DpadUse::Pointer, DpadUse::Pointer)) << name(l);
++        EXPECT_EQ(l != Layout::Two, useRestarts(l, DpadUse::Scroll, DpadUse::Pointer)) << name(l);
++        EXPECT_EQ(l != Layout::Two, useRestarts(l, DpadUse::Arrows, DpadUse::Scroll)) << name(l);
++    }
++}
++
++TEST(BrowserPad, SelectAndXReloadsWhereAStickIsMissing) {
++    for (Layout l : kLayouts) EXPECT_EQ(l != Layout::Two, selectReloads(l)) << name(l);
 +}
 +
 +TEST(BrowserPad, ADiagonalIsNoFaster) {
@@ -50555,10 +50567,10 @@ index 00000000000..ecaeffd6bdd
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..1632cc1bce4
+index 00000000000..96f35460fce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2425 @@
+@@ -0,0 +1,2442 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -52085,7 +52097,7 @@ index 00000000000..1632cc1bce4
 +    EXPECT_EQ("Scroll", two.at("Left stick"));
 +    EXPECT_EQ("Mouse cursor", two.at("Right stick"));
 +    EXPECT_EQ("Left click (hold to drag)", two.at("R2"));
-+    EXPECT_EQ("Refresh", two.at("Select + X"));
++    EXPECT_EQ(0u, two.count("Select + X"));   // X itself there
 +    // Every text of every layout is one the user's language has, and every layout named is one there is.
 +    const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
 +    for (const BrowserRow& r : catalog().browser) {
@@ -52747,7 +52759,7 @@ index 00000000000..1632cc1bce4
 +// PPSSPP's built-in controls on a pad behind gammapad (Android) or thimsy-padd (Linux), with the settings
 +// RULES (their keys without "persist.gammaos.gamepad.").
 +PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules,
-+               dpadaxis::Mode axis = dpadaxis::Mode::Dpad) {
++               dpadaxis::Mode axis = dpadaxis::Mode::Dpad, dpadaxis::Faces faces = dpadaxis::Faces::Diamond) {
 +    nanotest::TempDir t("bmappadrules");
 +    const std::string prefix = "persist.gammaos.gamepad.";
 +    ReaderEnv env;
@@ -52773,6 +52785,7 @@ index 00000000000..1632cc1bce4
 +    PadModel pad = padModel(spec, gp);
 +    pad.sticks = {false, false};
 +    pad.dpadAxis = axis;
++    pad.faces = faces;
 +    const MapResult r = build(env, ctx, pad, catalog());
 +    out.notes = r.headerNotes;
 +    for (const Row& row : r.rows) out.phys[row.consoleId] = row.phys;
@@ -52825,7 +52838,7 @@ index 00000000000..1632cc1bce4
 +    EXPECT_TRUE(m.phys["dpad-up"].empty());
 +}
 +
-+// D-pad Direction (CU-DPAD-AXIS): the map shows what the d-pad and, with Both, the face buttons are to the game,
++// D-pad Acts As (CU-DPAD-AXIS): the map shows what the d-pad and, with Both, the face buttons are to the game,
 +// and says so in its line.
 +TEST(ButtonMapPadRules, DpadDirection) {
 +    for (bool padd : {false, true}) {
@@ -52848,6 +52861,22 @@ index 00000000000..1632cc1bce4
 +        m = pspWith(padd, s, {}, dpadaxis::Mode::Right);
 +        EXPECT_TRUE(m.phys["dpad-up"].empty());
 +        EXPECT_FALSE(m.phys["btn-cross"].empty());
++    }
++}
++
++// With Both, which button pushes the right stick to the right: the one that lies there, on the ARC the printed B
++// (BTN_SOUTH). Seen through an Axis to Button rule on that half of the axis.
++TEST(ButtonMapPadRules, TheFaceButtonThatIsRight) {
++    for (bool padd : {false, true}) {
++        SCOPED_TRACE(padd ? "padd" : "gammapad");
++        PadSpec s = specBehind(padd);
++        s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
++                                    [](const PadSpec::Axis& a) { return physIsLStick(a.pos) || physIsRStick(a.pos); }),
++                     s.axes.end());
++        const std::map<std::string, std::string> rule = {{"axis_btn", "3:311:50:40:h"}};
++        const std::vector<Phys> diamond = {Phys::East, Phys::R1}, arc = {Phys::South, Phys::R1};
++        EXPECT_TRUE(pspWith(padd, s, rule, dpadaxis::Mode::Both).phys["btn-r"] == diamond);
++        EXPECT_TRUE(pspWith(padd, s, rule, dpadaxis::Mode::Both, dpadaxis::Faces::Saturn).phys["btn-r"] == arc);
 +    }
 +}
 +
@@ -55463,7 +55492,7 @@ index 00000000000..1c16c068bc2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 new file mode 100644
-index 00000000000..3c2feb10074
+index 00000000000..0ca3e1835b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 @@ -0,0 +1,357 @@
@@ -55692,7 +55721,7 @@ index 00000000000..3c2feb10074
 +}
 +
 +// The function button let go, and held 3 s; the same cases hold ThimsyDeviceKeys.
-+// D-pad Direction's sticks (CU-DPAD-AXIS): a table entry's list, and on Linux thimsy-prop's word. What does not
++// D-pad Acts As's sticks (CU-DPAD-AXIS): a table entry's list, and on Linux thimsy-prop's word. What does not
 +// say counts as both, so nothing is offered on a guess.
 +TEST(DeviceKeys, TheBuiltInSticks) {
 +    const struct { const char* field; bool left, right; } cases[] = {
@@ -59912,11 +59941,11 @@ index 00000000000..fffccd91971
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDpadAxis_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDpadAxis_test.cpp
 new file mode 100644
-index 00000000000..c9a35b67025
+index 00000000000..57beb0264d6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDpadAxis_test.cpp
-@@ -0,0 +1,105 @@
-+// D-pad Direction's shared rules (NanoDpadAxis.h, CU-DPAD-AXIS): which modes a device has, the hotkeys, the
+@@ -0,0 +1,127 @@
++// D-pad Acts As's shared rules (NanoDpadAxis.h, CU-DPAD-AXIS): which modes a device has, the hotkeys, the
 +// face buttons by position, the reset and the kept choice, the daemon's word, and the sticks in the pipeline.
 +#include <gtest/gtest.h>
 +
@@ -59971,13 +60000,35 @@ index 00000000000..c9a35b67025
 +    Mode m;
 +    EXPECT_FALSE(dpadaxis::modeOfHotkey(hkcombo::kSaveState, &m));
 +    EXPECT_FALSE(dpadaxis::isBtnDpad(0x224));
-+    int x = 9, y = 9;
-+    EXPECT_TRUE(dpadaxis::faceDirection(0x130, &x, &y));   // the bottom button: down
-+    EXPECT_EQ(x, 0);
-+    EXPECT_EQ(y, 1);
-+    EXPECT_TRUE(dpadaxis::faceDirection(0x133, &x, &y));   // the top one: up
-+    EXPECT_EQ(y, -1);
-+    EXPECT_FALSE(dpadaxis::faceDirection(0x136, &x, &y));
++}
++
++// BTN_SOUTH, EAST, NORTH, WEST: by their codes on a diamond, and on the RG ARC, where they are printed B, A, X, Y,
++// B is right, A down, X left and Y up.
++TEST(DpadAxis, WhereEachFaceButtonLies) {
++    using dpadaxis::Faces;
++    const struct { Faces faces; int code, x, y; } all[] = {
++        {Faces::Diamond, 0x130, 0, 1}, {Faces::Diamond, 0x131, 1, 0}, {Faces::Diamond, 0x133, 0, -1}, {Faces::Diamond, 0x134, -1, 0},
++        {Faces::Saturn, 0x130, 1, 0}, {Faces::Saturn, 0x131, 0, 1}, {Faces::Saturn, 0x133, -1, 0}, {Faces::Saturn, 0x134, 0, -1}};
++    for (const auto& c : all) {
++        int x = 9, y = 9;
++        EXPECT_TRUE(dpadaxis::faceDirection(c.code, c.faces, &x, &y));
++        EXPECT_EQ(x, c.x) << c.code;
++        EXPECT_EQ(y, c.y) << c.code;
++        EXPECT_EQ(dpadaxis::faceAt(c.faces, c.y != 0, c.x + c.y), c.code);
++    }
++    int x, y;
++    EXPECT_FALSE(dpadaxis::faceDirection(0x136, Faces::Diamond, &x, &y));
++    EXPECT_FALSE(dpadaxis::faceDirection(0x132, Faces::Saturn, &x, &y));   // C is no part of the four
++    EXPECT_EQ(dpadaxis::facesOf("saturn"), Faces::Saturn);
++    EXPECT_EQ(dpadaxis::facesOf("nintendo"), Faces::Diamond);
++    EXPECT_EQ(dpadaxis::facesOf(""), Faces::Diamond);
++}
++
++TEST(DpadAxis, AModeWithoutADpadOrButtonsBlocksMenus) {
++    EXPECT_FALSE(dpadaxis::blocksMenus(Mode::Dpad));
++    EXPECT_FALSE(dpadaxis::blocksMenus(Mode::Left));
++    EXPECT_TRUE(dpadaxis::blocksMenus(Mode::Right));
++    EXPECT_TRUE(dpadaxis::blocksMenus(Mode::Both));
 +}
 +
 +TEST(DpadAxis, TheStart) {

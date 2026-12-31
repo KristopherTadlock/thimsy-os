@@ -42079,10 +42079,10 @@ index 00000000000..29a4223b9ae
 +android::sp<android::NanoMenu> nanoBootSequence(void (*platformSteps)());
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBrowserPad.h b/frameworks/base/cmds/gammaos-nano/NanoBrowserPad.h
 new file mode 100644
-index 00000000000..393f54bcdd0
+index 00000000000..ef23ef42951
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoBrowserPad.h
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,108 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -42149,6 +42149,14 @@ index 00000000000..393f54bcdd0
 +
 +// ---- the D-pad's and the triggers' speed ----
 +
++// Whether a held D-pad starts slowly again as it turns from one use to another (Select let go, a hotkey chord over). With
++// two sticks it goes on, as it always has.
++inline bool useRestarts(Layout l, DpadUse was, DpadUse now) { return l != Layout::Two && was != now; }
++
++// Select + X reloads the page: where a stick is missing X alone is the right click from the start. With two sticks it
++// is X, as before.
++inline bool selectReloads(Layout l) { return l != Layout::Two; }
++
 +// A share of the way from the slow start to the full speed, by how long it has been held.
 +inline double ramp(double heldMs) { return std::max(0.0, std::min(1.0, heldMs / 1000.0)); }
 +// Whether a D-pad going from (x, y) to (nx, ny) starts slowly again. Where the D-pad is how the page is moved in, a
@@ -42164,7 +42172,8 @@ index 00000000000..393f54bcdd0
 +
 +// ---- the hint of the first time ----
 +
-+// "1" once it was shown, on this device: written by the pad daemon, never shown again.
++// "1" once it was shown, on this device: written by whoever shows it (Nano on Android, the session on Linux), as the
++// daemon can't know. Until then the daemon asks at the first use in each browser opened.
 +inline constexpr const char* kHintShownKey = "persist.gammaos.gamepad.browser_layout_hint";
 +// The daemon's word that it is due, with the layout's name: Nano's overlay on Android, the session on Linux.
 +inline constexpr const char* kHintSaidKey = "sys.gammaos.gamepad.browser_layout_said";
@@ -43236,10 +43245,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..d31b287c6fc
+index 00000000000..ecfcd63591d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2424 @@
+@@ -0,0 +1,2428 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -44542,18 +44551,22 @@ index 00000000000..d31b287c6fc
 +    return code == padxform::kAbsRX ? padxform::kAbsZ : code == padxform::kAbsRY ? padxform::kAbsRZ : -1;
 +}
 +
-+// Where D-pad Direction pushes a stick while p alone is held (NanoDpadAxis.h): by position, as the pad services do.
-+padxform::Oriented orientedBy(Phys p, dpadaxis::Mode mode) {
++// Where D-pad Acts As pushes a stick while p alone is held (NanoDpadAxis.h): by position, as the pad services do.
++padxform::Oriented orientedBy(Phys p, dpadaxis::Mode mode, dpadaxis::Faces faces) {
 +    padxform::Oriented o;
 +    int x = 0, y = 0;
++    bool face = false;
 +    switch (p) {
-+        case Phys::DLeft: case Phys::West: x = -1; break;
-+        case Phys::DRight: case Phys::East: x = 1; break;
-+        case Phys::DUp: case Phys::North: y = -1; break;
-+        case Phys::DDown: case Phys::South: y = 1; break;
++        case Phys::DLeft: x = -1; break;
++        case Phys::DRight: x = 1; break;
++        case Phys::DUp: y = -1; break;
++        case Phys::DDown: y = 1; break;
++        case Phys::South: face = dpadaxis::faceDirection(BTN_SOUTH, faces, &x, &y); break;
++        case Phys::East: face = dpadaxis::faceDirection(BTN_EAST, faces, &x, &y); break;
++        case Phys::North: face = dpadaxis::faceDirection(BTN_NORTH, faces, &x, &y); break;
++        case Phys::West: face = dpadaxis::faceDirection(BTN_WEST, faces, &x, &y); break;
 +        default: return o;
 +    }
-+    const bool face = p == Phys::South || p == Phys::East || p == Phys::North || p == Phys::West;
 +    if (mode == dpadaxis::Mode::Dpad || (face && mode != dpadaxis::Mode::Both)) return o;
 +    if (face || mode == dpadaxis::Mode::Right) {
 +        o.rx = x;
@@ -44593,7 +44606,7 @@ index 00000000000..d31b287c6fc
 +        }
 +        c.axisButtons = buttons;
 +    }
-+    // D-pad Direction (CU-DPAD-AXIS) takes the built-in pad's d-pad, and with Both its face buttons, before these.
++    // D-pad Acts As (CU-DPAD-AXIS) takes the built-in pad's d-pad, and with Both its face buttons, before these.
 +    const dpadaxis::Mode dpad = pad.dpadAxis;
 +    if (c.identity() && dpad == dpadaxis::Mode::Dpad) return pad;
 +    // gammapad's Axis to Button reads the pad's own axes only, never what Button to Trigger Axis sets: a trigger
@@ -44636,7 +44649,7 @@ index 00000000000..d31b287c6fc
 +            for (const RuleAxis& a : kRuleAxes)
 +                if (caps.axes.count(a.code) && (p == a.neg || p == a.pos))
 +                    in.axes[a.code] = p == a.neg ? padxform::kNormMin : padxform::kNormMax;
-+        const padxform::Oriented stick = orientedBy(p, dpad);
++        const padxform::Oriented stick = orientedBy(p, dpad, pad.faces);
 +        if (stick.any()) {
 +            in = padxform::State();
 +        }
@@ -44991,7 +45004,7 @@ index 00000000000..d31b287c6fc
 +            rows.push_back({buf, "Quit game"});
 +            any = true;
 +        }
-+        // D-pad Direction, on a device that lacks a stick (the built-in pad's sticks are known only then).
++        // D-pad Acts As, on a device that lacks a stick (the built-in pad's sticks are known only then).
 +        if (dpadaxis::offered(pad.sticks)) {
 +            static const struct { Phys p; dpadaxis::Mode mode; } kDirections[] = {
 +                {Phys::DLeft, dpadaxis::Mode::Left}, {Phys::DRight, dpadaxis::Mode::Right},
@@ -45666,10 +45679,10 @@ index 00000000000..d31b287c6fc
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..a1f5ec09e5c
+index 00000000000..b9d62c31128
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,778 @@
+@@ -0,0 +1,779 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45884,10 +45897,11 @@ index 00000000000..a1f5ec09e5c
 +    bool readByPrint = false;
 +    // The emulator of the map gets these four buttons by that print, as an Xbox pad's (givenByPrint).
 +    bool givenByPrint = false;
-+    // D-pad Direction (NanoDpadAxis.h), the built-in pad's only: the device's sticks (both: not offered, no hotkey
++    // D-pad Acts As (NanoDpadAxis.h), the built-in pad's only: the device's sticks (both: not offered, no hotkey
 +    // rows) and the mode in use.
 +    dpadaxis::Sticks sticks;
 +    dpadaxis::Mode dpadAxis = dpadaxis::Mode::Dpad;
++    dpadaxis::Faces faces = dpadaxis::Faces::Diamond;   // where its four face buttons lie (device.json's face_layout)
 +    std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
 +    std::array<bool, kPhysCount> present{};
 +    std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button

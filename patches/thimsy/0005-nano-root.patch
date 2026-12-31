@@ -806,7 +806,7 @@ index 00000000000..bbf7684003b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h b/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h
 new file mode 100644
-index 00000000000..a55beb0531c
+index 00000000000..67723f9af67
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h
 @@ -0,0 +1,187 @@
@@ -922,11 +922,11 @@ index 00000000000..a55beb0531c
 +    return appBehind && offered && caps.mouseMode;
 +}
 +
-+// Quick Menu > Controller's D-pad Direction row (CU-DPAD-AXIS): on a device that lacks a stick, with the pad
-+// service at work (offered). Over a game or app where the mode is in force (inForce: not the browser, not in
-+// Mouse Mode); at the home only where the choice outlives a game's start (Reset D-pad off).
-+inline bool dpadAxisRowShown(bool offered, bool appBehind, bool inForce, bool resets) {
-+    return offered && (appBehind ? inForce : !resets);
++// Quick Menu > Controller's D-pad Acts As row (CU-DPAD-AXIS), which is there with its reset on every device
++// that lacks a stick: whether a choice does something now. Over a game or app where the mode is in force (inForce: not the browser, not in
++// Mouse Mode); at the home only where the choice outlives a game's start (its reset off).
++inline bool dpadAxisRowActs(bool appBehind, bool inForce, bool resets) {
++    return appBehind ? inForce : !resets;
 +}
 +
 +// Settings' Slide Behaviour submenu: the build does not say the device has no slide
@@ -8189,7 +8189,7 @@ index 978adceb21e..98ff51d4be5 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-index 6ea6d3295dd..04cfed96568 100644
+index 6ea6d3295dd..9ccf13bba3d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 @@ -8,15 +8,16 @@
@@ -8401,7 +8401,7 @@ index 6ea6d3295dd..04cfed96568 100644
                   SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0");
          b.toggle("gp_dpad_analog", "D-Pad to Analog",
                   SettingSource::kProp, "persist.gammaos.gamepad.dpad_to_analog", "0");
-+        b.toggle("gp_dpad_reset", "Reset D-pad", SettingSource::kProp, dpadaxis::kResetKey, "1");
++        b.toggle("gp_dpad_reset", "Reset D-pad After Each Game", SettingSource::kProp, dpadaxis::kResetKey, "1");
          b.text("gp_dpad_threshold", "D-Pad Threshold",
                 SettingSource::kProp, "persist.gammaos.gamepad.dpad_threshold", "50");
          b.text("gp_sensitivity", "Global Sensitivity",
@@ -9026,7 +9026,7 @@ index 6ea6d3295dd..04cfed96568 100644
 +}
 +
 +bool settingSupported(SettingSource src, const std::string& key) {
-+    // Reset D-pad only where D-pad Direction is: a device that lacks a stick (CU-DPAD-AXIS).
++    // Reset D-pad After Each Game only where D-pad Acts As is: a device that lacks a stick (CU-DPAD-AXIS).
 +    if (key == dpadaxis::kResetKey && !dpadaxis::offered(devkeys::current().sticks)) return false;
 +    return nanoplat::get().settings->supports(platformSource(src), key);
 +}
