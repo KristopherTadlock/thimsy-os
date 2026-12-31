@@ -35,6 +35,10 @@ constexpr const char* kUserEmulatorFolder = "/storage/.config/thimsy/emulators";
 constexpr const char* kNanoCacheFolder = "/storage/.cache/thimsy";
 constexpr const char* kSyncthingHome = "/storage/.config/thimsy/syncthing";
 constexpr const char* kInternalStorage = "/storage/emulated/0";
+// The ports: a folder of the games drive (core/PortsFolder.h), or a plain one.
+constexpr const char* kPortsFolder = "/storage/ports";
+// PortMaster's own definition (mods/emulators/portmaster-gui.json).
+constexpr const char* kPortMasterDefinition = "portmaster-gui";
 // The launch users' own /tmp folders: <kLaunchTmpRoot>/<uid>, bound over /tmp. One for each user, not
 // for each launch: a kept game and a switch go on sharing it.
 constexpr const char* kLaunchTmpRoot = "/run/thimsy-tmp";
@@ -50,10 +54,18 @@ enum class ViewAccess {
 };
 const char* toString(ViewAccess a);
 
+// Whether programs run from a view, where the folder's own mount does not decide it.
+enum class ViewExec {
+    AsMounted,
+    Yes,   // though the folder's own mount lets none run (CU-PORTS-FOLDERS-3)
+    No,
+};
+
 struct LaunchView {
     std::string path;
     ViewAccess access = ViewAccess::ReadWrite;
     mode_t makeMode = 0755;   // when the folder is missing it is made, nano's, with this mode
+    ViewExec exec = ViewExec::AsMounted;
 };
 
 struct LaunchViewPlan {
@@ -122,7 +134,7 @@ struct LaunchDrive {
 };
 // The drives mounted directly under /storage, from mountinfo: ext2/3/4, vfat, exfat and ntfs. The topmost
 // mount at a path counts. A folder the plan has a view of is not a drive, whatever is mounted there:
-// the ports folder may be an image file's (OA-55 Q22), and a drive's view lets no program run.
+// the ports are a folder of a drive, and a drive's view lets no program run.
 // Network shares are not here: they are open to group library as they are.
 std::vector<LaunchDrive> launchDrives(const std::vector<MountInfo>& mounts, const LaunchViewPlan& plan);
 

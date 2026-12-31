@@ -66,7 +66,10 @@ bool planLaunchViews(const std::string& kind, const std::string& definition, boo
     // which its helpers write.
     add("/storage/.cache/thimsy", ViewAccess::ReadOnly, 0755);
     add("/storage/.cache/thimsy-sharefs", ViewAccess::Hidden, 0700);
-    add("/storage/ports", ViewAccess::ReadWrite, 0755);
+    // Programs run from the ports' folder for a port and for PortMaster, for no other launch. The drive it is on
+    // lets none run by its own path (CU-PORTS-FOLDERS-3).
+    add(kPortsFolder, ViewAccess::ReadWrite, 0755);
+    p.views.back().exec = kind == "port" || definition == kPortMasterDefinition ? ViewExec::Yes : ViewExec::No;
     add(kInternalStorage, ViewAccess::ReadWrite, 0755);
     if (userDefinition) p.emulatorId = definition;
     *plan = p;
@@ -95,7 +98,7 @@ LaunchViewPlan planSyncthingViews() {
                {"/storage/.local/share", ViewAccess::ReadWrite, 0755},
                {"/storage/.local/share/cog", ViewAccess::Hidden, 0700},
                {"/storage/.cache", ViewAccess::Hidden, 0755},
-               {"/storage/ports", ViewAccess::ReadWrite, 0755},
+               {kPortsFolder, ViewAccess::ReadWrite, 0755},
                {kInternalStorage, ViewAccess::ReadWrite, 0755}};
     return p;
 }
