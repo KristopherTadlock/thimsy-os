@@ -1127,6 +1127,25 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("fontpack/OFL.txt", v["THIMSY_NANO_LICENSE_FILES"].split())
         self.assertIn("noto-cjk/LICENSE", fonts[fonts.index("THIMSY_FONTS_LICENSE_FILES"):].split("\n")[0])
 
+    def test_a_font_that_is_not_there_has_a_stand_in(self):
+        """FONTS-19, FONTS-20: each family etc/fonts/local.conf names is a font thimsy-fonts installs, Roboto stands
+        last for all others (YouTube ended the browser without it), and the monospaced ones are bound "same"."""
+        import xml.etree.ElementTree as ET
+        root = ET.parse(LINUX / "board/common/rootfs-overlay/etc/fonts/local.conf").getroot()
+        fonts = (LINUX / "package/thimsy-fonts/thimsy-fonts.mk").read_text(encoding="utf-8")
+        target = fonts[fonts.index("define THIMSY_FONTS_INSTALL_TARGET_CMDS"):]
+        files = {"Roboto": "Roboto-Regular.ttf", "DejaVu Sans Mono": "DejaVuSansMono.ttf"}
+        stands = {}
+        for m in root.findall("match"):
+            test, edit = m.find("test/string"), m.find("edit")
+            stands[test.text if test is not None else None] = (
+                edit.find("string").text, edit.get("mode"), edit.get("binding"))
+        self.assertEqual(stands, {"monospace": ("DejaVu Sans Mono", "prepend", "same"),
+                                  "Noto Sans Mono": ("DejaVu Sans Mono", "prepend", "same"),
+                                  None: ("Roboto", "append_last", "weak")})
+        for family, _, _ in stands.values():
+            self.assertIn(",%s)" % files[family], target)
+
     def test_the_libraries_nano_loads_later_are_checked_in_the_image(self):
         mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
         self.assertIn("THIMSY_NANO_POST_INSTALL_TARGET_HOOKS += THIMSY_NANO_CHECK_LAZY_LIBS", mk)
