@@ -857,12 +857,13 @@ class Standalones(unittest.TestCase):
 
 
     def test_hakux_menu_row_opens_its_own_menu(self):
-        # CU-HAKUX-LINUX-3: hakuX has no state keys; its menu opens with Escape, which hakux-game reads.
+        # CU-HAKUX-LINUX-3 and -12: hakux-game reads Escape (its menu) and F2, F4 and F6 (native/app/linux_keys.c).
         p = self.profiles["hakux.json"]
         self.assertEqual(p["definitions"], ["hakux"])
         self.assertIs(p["menu_row"], True)
         self.assertEqual(p["actions"]["menu"], {"driver": "key", "key": "ESCAPE"})
-        self.assertEqual(p["actions"]["save_state"], {"driver": "none"})
+        for action, key in (("save_state", "F2"), ("load_state", "F4"), ("fast_forward", "F6")):
+            self.assertEqual(p["actions"][action], {"driver": "key", "key": key})
         self.assertEqual(p["actions"]["quit"], {"driver": "exit"})
 
 
