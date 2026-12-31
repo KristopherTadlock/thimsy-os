@@ -265,6 +265,34 @@ collect() {
 	python3 -I -S "$here/ports-files.py" home "$1" "$HOME" "$saves"
 }
 
+# take_home FROM: copies each entry of FROM, the .local/share of the HOME of
+# older systems, into HOME's (`home`). A copy and no hard links: in a launch,
+# .local/share is a mount of its own, and no link crosses a mount
+# (CU-PM-HOME-4). All or nothing: without room for an entry and 8 MiB to spare
+# for the settings, or when a copy fails, what this call copied goes again.
+take_home() {
+	local f name need free took=()
+	for f in "$1"/*; do
+		name="${f##*/}"
+		case "$name" in
+		cog | flycast | hakux | joey64 | mupen64plus | ppsspp | retroarch | scummvm | seedlessds | yabasanshiro2) continue ;;
+		PortMaster) continue ;;   # ports take that one for the control folder
+		esac
+		[ -e "$f" ] && [ ! -L "$f" ] || continue
+		rm -rf "$home/.thimsy-part" "$home/.local/share/$name"
+		need="$(du -sk "$f" | awk '{print $1}')"
+		free="$(df -Pk "$home" | awk 'NR==2 {print $4}')"
+		if [ $((need + 8192)) -le "${free:-0}" ] &&
+			cp -a "$f" "$home/.thimsy-part" && mv "$home/.thimsy-part" "$home/.local/share/$name"; then
+			took+=("$home/.local/share/$name")
+			continue
+		fi
+		pm_log "cannot copy $f (${need} KiB, ${free} KiB free)"
+		rm -rf "$home/.thimsy-part" "${took[@]}"
+		return 1
+	done
+}
+
 # ports_home: what ports save in their home folder is on the card with them, in
 # PM_PORTS/.home (CU-CARD-FILES-16). Ports make links in HOME, and the card's
 # format holds none, so HOME itself is a folder on the device: a link for each
@@ -299,17 +327,7 @@ ports_home() {
 	if [ ! -e "$home/.thimsy-copied" ]; then
 		# .home/.thimsy-copied: an older system copied them to the card.
 		if [ ! -e "$saves/.thimsy-copied" ]; then
-			for f in "$old"/*; do
-				name="${f##*/}"
-				case "$name" in
-				cog | flycast | hakux | joey64 | mupen64plus | ppsspp | retroarch | scummvm | seedlessds | yabasanshiro2) continue ;;
-				PortMaster) continue ;;   # ports take that one for the control folder
-				esac
-				[ -e "$f" ] && [ ! -L "$f" ] || continue
-				# Second names of the same files, which need no room.
-				rm -rf "$home/.thimsy-part" "$home/.local/share/$name"
-				cp -al "$f" "$home/.thimsy-part" && mv "$home/.thimsy-part" "$home/.local/share/$name" || return 1
-			done
+			take_home "$old" || return 1
 		fi
 		"$PM_SYNC" && : > "$home/.thimsy-copied" || return 1
 	fi

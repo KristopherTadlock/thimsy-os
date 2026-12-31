@@ -3813,3 +3813,4 @@ With the card allowed:
 - [ ] In the next image: open PortMaster from Applications. `/run/thimsy/log/nano/game.log` has no "Permission denied" for `/storage/pm_dialog.txt` or `device_info` (the `/dev/tty0` lines stay), and no "the ports' home folder is not complete".
 - [ ] Then a port, then PortMaster again: the port starts and its save is there, and `ls -la /storage/.local/ports-home` has links to `/storage/ports/.home`.
 - [ ] A port kept behind the home, PortMaster opened and closed, back to the port: it saves as before.
+- [ ] CU-PM-HOME-4: a card with old data in `/storage/.local/share` (a folder with a file, none of the emulators' names) and no `.thimsy-copied` in `ports-home` or `ROMs/ports/.home`. Open PortMaster: the data is in `ports-home/.local/share`, the original stays, `game.log` has no "cannot copy". Then a port: it is in `ROMs/ports/.home/.local/share`.

@@ -1180,6 +1180,36 @@ class PortMasterScripts(unittest.TestCase):
         self.assertFalse((self.saves / ".local/share/later").exists())
         self.assertEqual(self.syncs(), before)
 
+    def test_old_files_are_copied_not_linked(self) -> None:
+        """CU-PM-HOME-4: in a launch, .local/share is a mount of its own, and no hard link crosses one."""
+        old = self.storage / ".local/share"
+        (old / "love").mkdir(parents=True)
+        (old / "love/s").write_text("save")
+        r = self.run_script("start")      # which moves nothing to the card: the copy can be looked at
+        self.assertEqual(r.returncode, 0, r.stderr)
+        copy = self.home / ".local/share/love/s"
+        self.assertEqual(copy.read_text(), "save")
+        self.assertFalse(os.path.samefile(str(copy), str(old / "love/s")))
+
+    def test_old_files_without_room_for_all_of_them(self) -> None:
+        """CU-PM-HOME-4: nothing of the try stays, the old HOME is used, and it is tried again."""
+        old = self.storage / ".local/share"
+        for name in ("a", "b"):
+            (old / name).mkdir(parents=True)
+            (old / name / "s").write_text(name)
+        tools = self.root / "nospace"
+        tools.mkdir()
+        # Room for the first, none for the second.
+        (tools / "df").write_text('#!/bin/sh\necho Filesystem\n'
+                                  'if [ -e "%s/.local/share/a" ]; then echo "x 1 1 100"; else echo "x 1 1 999999"; fi\n'
+                                  % self.home)
+        os.chmod(tools / "df", 0o755)
+        self.assertEqual(self.port(path=str(tools)), str(self.storage))
+        self.assertEqual(os.listdir(str(self.home / ".local/share")), [])
+        self.assertFalse((self.home / ".thimsy-copied").exists())
+        self.assertEqual((old / "b/s").read_text(), "b")
+        self.assertEqual(self.port("cat ~/.local/share/a/s ~/.local/share/b/s\n"), "ab")
+
     def test_a_card_that_has_them_already(self) -> None:
         """An older system copied them into its image, and ports saved there since."""
         (self.storage / ".local/share/love").mkdir(parents=True)
