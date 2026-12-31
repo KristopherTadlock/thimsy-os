@@ -213,6 +213,7 @@ void Merger::init(const std::vector<std::optional<SourceCaps>>& caps, bool gate)
         axes_.push_back(ax);
     }
     rebuildAxisRoutes();
+    faceLayout_ = android::dpadaxis::facesOf(spec_.faceLayout);
     if (spec_.passThrough) passSource_ = inputSourceOf(spec_);
 
     sourceCount_ = specSources();
@@ -320,7 +321,10 @@ void Merger::apply(const SourceEvent& ev) {
         }
         if (ev.source == passSource_ && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y) &&
             slotIndex_.count({EV_ABS, ev.code})) {
-            passHat_[ev.code] = std::max(-1, std::min(1, ev.value));
+            const int32_t dir = std::max(-1, std::min(1, ev.value));
+            passHat_[ev.code] = dir;
+            auto off = passHatOff_.find(ev.code);
+            if (off != passHatOff_.end() && off->second != dir) passHatOff_.erase(off);
         }
         if (Member* m = memberAt(ev.source)) {
             if (m->hatRouted && (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y)) {
@@ -358,23 +362,101 @@ void Merger::noteDpads() {
             if (t.kind == TargetKind::Hat) held[pad] |= 1u << (t.code - BTN_DPAD_UP);
         }
     }
-    auto note = [this](unsigned keys, const std::map<uint16_t, int32_t>& hat, Dpad* dpad) {
+    auto move = [this](Dpad* d, int32_t dir) {
+        if (dir == d->dir) return;
+        d->dir = dir;
+        d->moved = ++moves_;
+    };
+    auto note = [&move](unsigned keys, const std::map<uint16_t, int32_t>& hat, const std::map<uint16_t, int32_t>& off,
+                        Dpad* dpad) {
         auto down = [keys](int code) { return static_cast<int32_t>((keys >> (code - BTN_DPAD_UP)) & 1u); };
         const int32_t byKeys[2] = {down(BTN_DPAD_RIGHT) - down(BTN_DPAD_LEFT), down(BTN_DPAD_DOWN) - down(BTN_DPAD_UP)};
         const uint16_t axis[2] = {ABS_HAT0X, ABS_HAT0Y};
         for (int i = 0; i < 2; ++i) {
             int32_t dir = byKeys[i];
             auto h = hat.find(axis[i]);
-            if (dir == 0 && h != hat.end()) dir = h->second;
-            if (dir == dpad[i].dir) continue;
-            dpad[i].dir = dir;
-            dpad[i].moved = ++moves_;
+            if (dir == 0 && h != hat.end() && !off.count(axis[i])) dir = h->second;
+            move(&dpad[i], dir);
         }
     };
-    note(held[0], passHat_, dpad_);
+    const std::map<uint16_t, int32_t> none;
+    note(held[0], passHat_, passHatOff_, dpad_);
     for (size_t k = 0; k < members_.size(); ++k) {
-        if (members_[k].used) note(held[k + 1], members_[k].hat, members_[k].dpad);
+        if (members_[k].used) note(held[k + 1], members_[k].hat, none, members_[k].dpad);
     }
+    if (dpadAxis_ != android::dpadaxis::Mode::Both) return;
+    int32_t dir[2] = {0, 0};
+    std::set<uint16_t> seen;  // one button on two nodes is one direction
+    for (const Input& in : held_) {
+        if (in.first >= specSources() || suppressed_.count(in)) continue;
+        for (const Target& t : routesOf(in)) {
+            int x = 0, y = 0;
+            if (t.kind != TargetKind::PadKey || !android::dpadaxis::faceDirection(t.code, faceLayout_, &x, &y)) continue;
+            if (!seen.insert(t.code).second) continue;
+            dir[0] += x;
+            dir[1] += y;
+        }
+    }
+    move(&faces_[0], dir[0]);
+    move(&faces_[1], dir[1]);
+}
+
+int32_t Merger::builtInDir(int i) const {
+    const int32_t dir = dpad_[i].dir;
+    if (dir == 0 || withheld_.empty()) return dir;
+    const uint16_t code = i == 0 ? (dir < 0 ? BTN_DPAD_LEFT : BTN_DPAD_RIGHT) : (dir < 0 ? BTN_DPAD_UP : BTN_DPAD_DOWN);
+    return withheld_.count(code) ? 0 : dir;
+}
+
+const Merger::Axis* Merger::bestAxis(const std::vector<size_t>& of, int32_t* value) const {
+    // Where several pads drive one output, the one moved last wins, among those off their rest while there is
+    // one (axisWins, gammapad's rule: player_slots_plan.md 7.4): a pad let go never holds back another's
+    // stick, and one that lies idle, its stick resting a little off the middle, never takes it.
+    const Axis* best = nullptr;
+    for (size_t i : of) {
+        const Axis& a = axes_[i];
+        if (!a.raw) continue;
+        const int32_t out = axisOut(a);
+        if (best && !android::padslots::axisWins(out, a.moved, *value, best->moved,
+                                                 a.map.trigger ? kTriggerMax : kStickMax)) {
+            continue;
+        }
+        best = &a;
+        *value = out;
+    }
+    return best;
+}
+
+android::padxform::Oriented Merger::orientedSticks() const {
+    using android::dpadaxis::Mode;
+    android::padxform::Oriented o;
+    if (!oriented()) return o;
+    // By the axis: a real stick there, a merged pad's or the device's own, keeps it when it moved last.
+    auto push = [this](uint16_t abs, int32_t dir, uint64_t moved) {
+        if (dir == 0) return 0;
+        auto slot = slotIndex_.find({EV_ABS, abs});
+        if (slot == slotIndex_.end()) return 0;
+        auto of = outputs_.find(slot->second);
+        int32_t value = 0;
+        const Axis* a = of == outputs_.end() ? nullptr : bestAxis(of->second, &value);
+        const bool wins = !a || android::padslots::axisWins(dir * kStickMax, moved, value, a->moved, kStickMax);
+        return wins ? static_cast<int>(dir) : 0;
+    };
+    const bool right = dpadAxis_ == Mode::Right;
+    int* const pad[2] = {right ? &o.rx : &o.x, right ? &o.ry : &o.y};
+    const uint16_t abs[2] = {static_cast<uint16_t>(right ? ABS_RX : ABS_X), static_cast<uint16_t>(right ? ABS_RY : ABS_Y)};
+    for (int i = 0; i < 2 && !dpadChord_.blocked(); ++i) *pad[i] = push(abs[i], builtInDir(i), dpad_[i].moved);
+    if (dpadAxis_ == Mode::Both) {
+        // A face button the hotkey layer (or a button action) keeps is no direction either.
+        auto face = [this](int i) {
+            const int32_t dir = faces_[i].dir;
+            const uint16_t code = static_cast<uint16_t>(android::dpadaxis::faceAt(faceLayout_, i == 1, dir));
+            return dir != 0 && withheld_.count(code) ? 0 : dir;
+        };
+        o.rx = push(ABS_RX, face(0), faces_[0].moved);
+        o.ry = push(ABS_RY, face(1), faces_[1].moved);
+    }
+    return o;
 }
 
 std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
@@ -389,6 +471,7 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
         if (suppressed_.count(in)) continue;
         for (const Target& t : routesOf(in)) {
             if (t.kind == TargetKind::Hat) continue;  // noteDpads
+            if (t.kind == TargetKind::PadKey && faceIsStick(in.first, t.code)) continue;  // orientedSticks
             if (!(t.kind == TargetKind::PadKey && withheld_.count(t.code))) {
                 const bool exchange = byPrint && in.first < specSources() &&
                                       (printedXy_ || t.code == BTN_SOUTH || t.code == BTN_EAST);
@@ -410,32 +493,19 @@ std::vector<int32_t> Merger::desired(std::vector<int>* tags) const {
         for (uint16_t code : tapped_) set(EV_KEY, code, 1);
     }
     // The d-pad, across and down each by itself: of the pads that hold a direction, the last to have moved.
+    // The built-in one is none while it is a stick (orientedSticks).
     for (int i = 0; i < 2; ++i) {
-        const Dpad* best = &dpad_[i];
+        const Dpad builtIn{oriented() ? 0 : builtInDir(i), dpad_[i].moved};
+        const Dpad* best = &builtIn;
         for (const Member& m : members_) {
             const Dpad& d = m.dpad[i];
             if (android::padslots::axisWins(d.dir, d.moved, best->dir, best->moved, kHatMax)) best = &d;
         }
         set(EV_ABS, i == 0 ? ABS_HAT0X : ABS_HAT0Y, best->dir);
     }
-    // Where several pads drive one output, the one moved last wins, among those off their rest while there is
-    // one (axisWins, gammapad's rule: player_slots_plan.md 7.4): a pad let go never holds back another's
-    // stick, and one that lies idle, its stick resting a little off the middle, never takes it.
     for (const auto& o : outputs_) {
-        const Axis* best = nullptr;
-        int32_t bestOut = 0;
-        for (size_t i : o.second) {
-            const Axis& a = axes_[i];
-            if (!a.raw) continue;
-            const int32_t out = axisOut(a);
-            if (best && !android::padslots::axisWins(out, a.moved, bestOut, best->moved,
-                                                     a.map.trigger ? kTriggerMax : kStickMax)) {
-                continue;
-            }
-            best = &a;
-            bestOut = out;
-        }
-        if (best) v[o.first] = bestOut;
+        int32_t value = 0;
+        if (bestAxis(o.second, &value)) v[o.first] = value;
     }
     for (size_t k = 0; k < members_.size(); ++k) {
         for (const auto& t : members_[k].triggerAxes) {
@@ -467,6 +537,15 @@ std::set<uint16_t> Merger::physicalKeys() const {
         if (adopted_.count(in)) continue;  // held when its pad came: no press the hook hears
         for (const Target& t : routesOf(in)) {
             if (t.kind == TargetKind::PadKey) keys.insert(t.code);
+            if (dpadKeys_ && t.kind == TargetKind::Hat && in.first < specSources()) keys.insert(t.code);
+        }
+    }
+    if (dpadKeys_) {
+        for (const auto& h : passHat_) {
+            if (h.second == 0) continue;
+            const bool across = h.first == ABS_HAT0X;
+            keys.insert(across ? (h.second < 0 ? BTN_DPAD_LEFT : BTN_DPAD_RIGHT)
+                               : (h.second < 0 ? BTN_DPAD_UP : BTN_DPAD_DOWN));
         }
     }
     return keys;
@@ -570,6 +649,7 @@ void Merger::axesApply(std::vector<int32_t>* target) {
             if (it != slotIndex_.end()) (*target)[it->second] = slots_[it->second].neutral;
         }
     }
+    dpadChord_.update(dpad_[0].dir != 0 || dpad_[1].dir != 0 ? 1000 : 0);
 }
 
 void Merger::setTapped(uint16_t code, bool down, std::vector<OutEvent>* out) {
@@ -593,7 +673,9 @@ void Merger::flush(std::vector<OutEvent>* out) {
         noteEdges();
         target = desired(&tags);
     }
+    // The hook has heard the d-pad (noteEdges) before a chord holds it back here.
     if (!intercept_) axesApply(&target);
+    xform_.setOriented(orientedSticks());
     if (xform_.active() && !calibrating_) transform(&target, &tags);
     for (size_t i : blockedSlots_) target[i] = slots_[i].neutral;
     emitTo(target, &tags, intercept_, out);
@@ -636,6 +718,14 @@ void Merger::transform(std::vector<int32_t>* v, std::vector<int>* tags) {
 
 void Merger::suppressHeld() {
     for (const Input& in : held_) suppressed_.insert(in);
+    // A hat goes on where it is, but not into a stick: what was held in the menu is no push in the game.
+    if (dpadAxis_ != android::dpadaxis::Mode::Dpad) suppressPassHat();
+}
+
+void Merger::suppressPassHat() {
+    for (const auto& h : passHat_) {
+        if (h.second != 0) passHatOff_[h.first] = h.second;
+    }
 }
 
 void Merger::process(const SourceEvent& ev, std::vector<OutEvent>* out) {
@@ -740,7 +830,10 @@ void Merger::dropSource(int source, std::vector<OutEvent>* out, std::set<uint16_
         a.from = 0;
         a.moved = 0;
     }
-    if (source == passSource_) passHat_.clear();
+    if (source == passSource_) {
+        passHat_.clear();
+        passHatOff_.clear();
+    }
     if (Member* m = memberAt(source)) {
         m->hat.clear();
         for (TriggerKey& t : m->triggers) t.down = false;
@@ -846,6 +939,7 @@ void Merger::setIntercept(bool on, std::vector<OutEvent>* out) {
     intercept_ = on;
     tapped_.clear();
     for (nanochord::ChordAxis& c : chordAxes_) c.forget();
+    dpadChord_.forget();
     suppressHeld();
     flush(out);  // the stream taking over: axes where they are, held buttons not pressed
 }
@@ -878,6 +972,25 @@ void Merger::setPrinted(bool on, bool xy, std::vector<OutEvent>* out) {
     flush(out);
 }
 
+void Merger::setDpadAxis(android::dpadaxis::Mode mode, std::vector<OutEvent>* out) {
+    using android::dpadaxis::Mode;
+    if (mode == dpadAxis_) return;
+    const bool faces = mode == Mode::Both || dpadAxis_ == Mode::Both;
+    dpadAxis_ = mode;
+    faces_[0] = faces_[1] = Dpad{};
+    if (intercept_) return;  // the tap has the real pad; the switch back suppresses what is held
+    for (const Input& in : held_) {
+        if (in.first >= specSources()) continue;
+        for (const Target& t : routesOf(in)) {
+            if (t.kind == TargetKind::Hat || (faces && t.kind == TargetKind::PadKey && isFaceButton(t.code))) {
+                suppressed_.insert(in);
+            }
+        }
+    }
+    suppressPassHat();
+    flush(out);
+}
+
 void Merger::setTriggerChord(bool on, std::vector<OutEvent>* out) {
     if (on == gate_->chord()) return;
     gate_->setChord(on, nullptr);
@@ -886,6 +999,7 @@ void Merger::setTriggerChord(bool on, std::vector<OutEvent>* out) {
         if (gate_->present(t) && withheld_.count(gate_->keyCode(t))) gate_->claim(t);
     }
     for (nanochord::ChordAxis& c : chordAxes_) c.setChord(on);
+    dpadChord_.setChord(on);
     flush(out);  // the axes it took go to rest, or come back, in one batch
 }
 

@@ -28,7 +28,7 @@ option(THIMSY_PADD_INSTALL_REPLAY "Install padd-replay (a debugging tool) too" O
 set(THIMSY_LIBTHIMSY_SOURCE_DIR "" CACHE PATH "libthimsy's source tree (empty: the installed package)")
 set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
     "Where Nano's shared rule headers are (NanoHotkeyCombo.h and the others)")
-foreach(_h NanoHotkeyCombo.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h NanoPadMerge.h
+foreach(_h NanoHotkeyCombo.h NanoDpadAxis.h NanoBrowserPad.h NanoDeviceKeysRules.h NanoPadStandard.h NanoButtonMap.h NanoPadMerge.h
            NanoRumbleRoute.h NanoPadLights.h NanoPadTransform.h NanoPadRemap.h NanoBackHold.h
            NanoTwoFingerTap.h NanoPadActions.h NanoDockWake.h NanoLowMem.h NanoSlots.h
            NanoTriggerGate.h NanoKeepRule.h NanoChordAxes.h)

@@ -22,7 +22,14 @@
 //   - the hotkey layer (setKeyHook) sees every key edge of the pad's buttons, after device.json's
 //     remap and before the swap, and may keep a press from the pad (withholding); a withheld
 //     press's release is withheld too. The d-pad is not a key here: it reaches games as the hat,
-//     as on Android, where PhoneWindowManager never sees it either.
+//     as on Android, where PhoneWindowManager never sees it either. On a device that lacks a stick
+//     (setDpadKeys) the hook also hears the built-in d-pad's directions, as BTN_DPAD_* edges, and a
+//     direction it keeps stays out of the hat.
+//
+// D-pad Acts As (setDpadAxis; nano/NanoDpadAxis.h, CU-DPAD-AXIS): the built-in d-pad, and with "both"
+// the built-in face buttons by position, push a stick instead. It is decided here, per source and before
+// the pads join, because only here is a built-in direction told from a merged pad's; the sticks then join
+// the output stage where D-Pad to Analog's does (padxform::Oriented). Never on the tap, nor for the hook.
 //
 // Members (player slots: docs/linux/controls.md 4.11, DECISIONS.md OA-85; player_slots_plan.md 5.6 and
 // 19): with merge room (the daemon's merger always has it), any number of external pads can be fed into
@@ -61,6 +68,7 @@
 #include <vector>
 
 #include "NanoChordAxes.h"
+#include "NanoDpadAxis.h"
 #include "NanoPadStandard.h"
 #include "NanoPadTransform.h"
 #include "NanoTriggerGate.h"
@@ -238,6 +246,13 @@ class Merger {
     // held as this changes is let go and stays so until it is pressed again. xy false: A and B alone (xyCrossed).
     void setPrinted(bool on, bool xy, std::vector<OutEvent>* out);
     bool printed() const { return printed_; }
+    // What the built-in d-pad is to games. A change shows at once, in one batch: the sticks it pushed centre, and
+    // a direction held then (a face button too, where they are or were a stick) does nothing more until it is
+    // let go, on either side.
+    void setDpadAxis(android::dpadaxis::Mode mode, std::vector<OutEvent>* out);
+    android::dpadaxis::Mode dpadAxis() const { return dpadAxis_; }
+    // The key hook hears the built-in d-pad's directions too. Set before the pad's first events.
+    void setDpadKeys(bool on) { dpadKeys_ = on; }
     // A hotkey chord that takes the triggers started or ended (core/Chords.h's triggerChord,
     // through the Router): an ABS_Z/ABS_RZ output it takes goes to rest, or comes back, in
     // one batch (core/TriggerGate.h). With no trigger axes in the layout (both ARCs, where an
@@ -339,8 +354,20 @@ class Merger {
     int32_t axisOut(const Axis& a) const;    // a.raw in the output's range, calibrated
     void moveAxis(Axis* a, int32_t raw);
     void noteDpads();                        // each pad's Dpad, from what is held now
+    bool oriented() const { return dpadAxis_ != android::dpadaxis::Mode::Dpad && !intercept_; }
+    // The built-in face button is a stick's direction now.
+    bool faceIsStick(int source, uint16_t code) const {
+        return oriented() && dpadAxis_ == android::dpadaxis::Mode::Both && source < specSources() && isFaceButton(code);
+    }
+    // The built-in d-pad's direction across (0) or down (1) as games may have it: not one the hook keeps.
+    int32_t builtInDir(int i) const;
+    // The sticks the built-in controls stand in for now, where no other pad's stick has them (axisWins).
+    android::padxform::Oriented orientedSticks() const;
+    // The axis of outputs_[slot] that games get, null with none; *value its output.
+    const Axis* bestAxis(const std::vector<size_t>& of, int32_t* value) const;
     bool validSource(int source) const { return source >= 0 && source < sourceCount_; }
     void suppressHeld();
+    void suppressPassHat();
     // The gate over the ABS_Z/ABS_RZ outputs, fed from a raw desired() state; and its block
     // applied to one, which also holds an output at rest while the hook keeps that side's
     // BTN_TL2/BTN_TR2 (withheld_). The gate's synthetic keys join physicalKeys(), so a
@@ -378,6 +405,11 @@ class Merger {
     std::set<Input> adopted_;  // held when their source was adopted (syncSource's adopt): unseen by the hook
     std::map<uint16_t, int32_t> passHat_;  // ABS_HAT0X/Y passed through from passSource_
     Dpad dpad_[2];                         // the built-in controls' d-pad: across, down
+    std::map<uint16_t, int32_t> passHatOff_;  // a passHat_ direction held as the mode changed: nothing until it moves
+    android::dpadaxis::Faces faceLayout_ = android::dpadaxis::Faces::Diamond;   // where the built-in ones lie
+    Dpad faces_[2];                        // the built-in face buttons as a stick (Mode::Both): across, down
+    android::dpadaxis::Mode dpadAxis_ = android::dpadaxis::Mode::Dpad;
+    bool dpadKeys_ = false;
 
     std::vector<std::vector<SourceEvent>> pending_;
     std::vector<bool> dropping_;
@@ -401,6 +433,7 @@ class Merger {
     std::unique_ptr<TriggerGate> gate_;  // over the layout's ABS_Z/ABS_RZ, when it has them
     bool gateAdopt_[2] = {false, false};  // a member attaching with a trigger held
     nanochord::ChordAxis chordAxes_[3];   // the left stick, the right stick, the hat
+    nanochord::ChordAxis dpadChord_;      // the built-in d-pad by itself, for where it is a stick (orientedSticks)
     std::set<uint16_t> tapped_;           // setTapped: pad keys down for a tap
 
     XformStage xform_;

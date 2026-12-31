@@ -25,6 +25,7 @@
  *      guess); the stick then rests for games. D-Pad to Analog (dpad_to_analog): the d-pad pushes the
  *      left stick fully; the d-pad then rests for games. DPAD/Analog Swap sets both, so each drives
  *      the other. Guess: that the converted input rests is read from the rows' names and the Swap.
+ *      Then the sticks the built-in D-pad stands in for (Oriented; NanoDpadAxis.h).
  *   4. Axis Remap and Button Remap (remap_axis, remap_btn): an input goes to its rule's target
  *      instead of its own code; where two inputs reach one axis, the one further from rest wins (a
  *      stick that lies idle a little off its middle never keeps the other one out).
@@ -296,6 +297,15 @@ struct Caps {
     std::set<int> axes;
 };
 
+// The sticks the built-in D-pad (and face buttons) stand in for (NanoDpadAxis.h), as directions: -1 left or
+// up, 1 right or down, 0 where they push nothing. They join in step 3, as D-Pad to Analog's stick does:
+// after Invert, Global Sensitivity and Analog to D-Pad, before the remaps. Full travel on each axis.
+struct Oriented {
+    int x = 0, y = 0;    // the left stick
+    int rx = 0, ry = 0;  // the right one
+    bool any() const { return x != 0 || y != 0 || rx != 0 || ry != 0; }
+};
+
 class Pipeline {
  public:
     // A new configuration; true when it differs from the one in use, whose state (the d-pad and
@@ -308,7 +318,9 @@ class Pipeline {
     }
     const Config& config() const { return config_; }
     // Whether apply changes anything; when not, the caller need not call it.
-    bool active() const { return !config_.identity(); }
+    bool active() const { return !config_.identity() || oriented_.any(); }
+    // What the next apply adds in step 3. The caller sets it with each state it gives.
+    void setOriented(const Oriented& o) { oriented_ = o; }
     void reset() {
         dpad_ = DpadHold{};
         axisDown_.clear();
@@ -354,6 +366,10 @@ class Pipeline {
         } else {
             dpad_ = DpadHold{};
         }
+        pushStick(&s, kAbsX, oriented_.x);
+        pushStick(&s, kAbsY, oriented_.y);
+        pushStick(&s, kAbsRX, oriented_.rx);
+        pushStick(&s, kAbsRY, oriented_.ry);
         // 4. Axis Remap, then Button Remap.
         if (!c.remapAxes.empty()) {
             std::map<int, int32_t> axes;
@@ -491,6 +507,11 @@ class Pipeline {
         if (travelOf(v) > travelOf(it->second)) it->second = v;
     }
 
+    // A direction as a stick's axis, all the way; none leaves the axis to the stick itself.
+    static void pushStick(State* s, int code, int dir) {
+        if (dir != 0) s->axes[code] = dir < 0 ? kNormMin : kNormMax;
+    }
+
     // Step 3. The d-pad as it came is the hat and the BTN_DPAD keys together; the d-pad that goes on is
     // written as the hat (resolve makes it the BTN_DPAD keys on a device without one).
     void dpadStep(State* s) {
@@ -533,8 +554,8 @@ class Pipeline {
         const bool ol = dpad_.left || (keep && l), orr = dpad_.right || (keep && r);
         const bool ou = dpad_.up || (keep && u), od = dpad_.down || (keep && d);
         if (c.dpadToAnalog) {
-            if (l != r) s->axes[kAbsX] = l ? kNormMin : kNormMax;
-            if (u != d) s->axes[kAbsY] = u ? kNormMin : kNormMax;
+            pushStick(s, kAbsX, (r ? 1 : 0) - (l ? 1 : 0));
+            pushStick(s, kAbsY, (d ? 1 : 0) - (u ? 1 : 0));
         }
         s->keys.erase(kBtnDpadUp);
         s->keys.erase(kBtnDpadDown);
@@ -654,6 +675,7 @@ class Pipeline {
     }
 
     Config config_;
+    Oriented oriented_;
     DpadHold dpad_;
     std::vector<bool> axisDown_;
     std::set<int> prevKeys_;

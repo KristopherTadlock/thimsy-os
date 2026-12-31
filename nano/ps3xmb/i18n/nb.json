@@ -3950,5 +3950,21 @@
  "Listing the pack-in games.": "Lager listen over spillene som følger med.",
  "Preparing the games drive.": "Klargjør spillstasjonen.",
  "The games drive is ready.": "Spillstasjonen er klar.",
- "The games drive will be ready after a restart.": "Spillstasjonen er klar etter en omstart."
+ "The games drive will be ready after a restart.": "Spillstasjonen er klar etter en omstart.",
+ "D-pad Acts As": "D-Pad-funksjon",
+ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Hva den innebygde D-Paden er i spill. Funksjonsknappen eller hurtigtastkombinasjonen + en retning endrer det også. D-Paden på en tilkoblet kontroller endres ikke.",
+ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Dette kan endres i et spill eller en app. Nettleseren og Musemodus bruker D-Paden selv.",
+ "Reset D-pad After Each Game": "Tilbakestill D-Pad etter hvert spill",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "På: D-Paden er en D-Pad igjen når et spill eller en app starter eller slutter. Av: valget ditt beholdes.",
+ "Left Stick, Buttons: Right Stick": "Venstre spak, Knapper: Høyre spak",
+ "D-pad: Normal": "D-Pad: Normal",
+ "D-pad: Left Stick": "D-Pad: Venstre spak",
+ "D-pad: Right Stick": "D-Pad: Høyre spak",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Venstre spak, Knapper: Høyre spak",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Venstre spak (D-Pad til analog)",
+ "Cursor mode off: %s": "Markørmodus av: %s",
+ "Scroll up": "Rull opp",
+ "Scroll down": "Rull ned",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: markør. %1$s: klikk. %3$s / %4$s: rulling. %2$s + %1$s: piltaster.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markør. D-Pad: rulling. %1$s: klikk. %2$s + %1$s: piltaster."
 }

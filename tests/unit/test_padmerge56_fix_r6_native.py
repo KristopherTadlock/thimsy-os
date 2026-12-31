@@ -12,7 +12,7 @@ from tests.unit import test_dual_screen as dual
 from tests.unit import test_padmerge56_fix_r5_native as r5
 from tests.unit import test_screen_arrangement as arrangement
 from tests.unit.padmerge56_tier import slow_tier
-from tests.unit.test_gammapad import AOSP_CXX, PLANNER, STUBS, texts_or_skip, write_all
+from tests.unit.test_gammapad import AOSP_CXX, PLANNER, STUBS, texts_or_skip, write_all, write_shared
 
 WARN = ["-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"]
 COMPANIONS = ("bool GamepadManager::considerCompanionPath(", "bool GamepadManager::companionMatches(")
@@ -403,6 +403,7 @@ class HostCase(util.TestCase):
         work = tempfile.mkdtemp(prefix="thimsy-r6-native-")
         try:
             write_all(work, list(files), [text.replace("@WORK@", work) for text in files.values()])
+            write_shared(work)
             exe = os.path.join(work, "t")
             self.assertOk(util.run([gxx] + AOSP_CXX + WARN + list(extra) + ["-I", STUBS, "-I", work] +
                                    [os.path.join(work, s) for s in sources] + ["-o", exe], timeout=300))

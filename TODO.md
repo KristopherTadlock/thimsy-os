@@ -234,6 +234,33 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
 - [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
 
+### D-pad Acts As (CU-DPAD-AXIS, 2026-12-30): written and host-tested, on no device
+- [ ] RG ARC-D, in a RetroArch game with a core that shows its analog input: the function button + D-pad left, right, up and down, each let go (Hotkey Combo is Off by default). The notice names the mode each time, the game sees that stick and no D-pad, and with up the four buttons move the right stick and press nothing. **Owner check:** A pushes it down, B right, X left and Y up; is that how the slanted block feels? Diagonals reach both ends.
+- [ ] RG ARC-D: the same with Hotkey Combo set to Z + C (L3 + R3), then to Start + Select. No Quick Menu opens as the function button is let go after a direction, and holding it, or the combo, on does not quit the game. A direction still held as they are let go does nothing in the game, in every mode.
+- [ ] RG ARC-D: in each mode the Quick Menu, its keyboard, the Button Map and RetroArch's own menu (L1 + R1 + Start + Select) open; Nano's work with the D-pad and buttons, opening RetroArch's from the modes right and up says "D-pad: Normal", and it works with the D-pad and buttons at once. The Button Map names the mode.
+- [ ] RG ARC-D: hold a direction and a button while changing the mode, opening the menu and putting the device to sleep: nothing stays tilted or pressed.
+- [ ] RG ARC-D: Quick Menu > Controller > D-pad Acts As changes the running game and says so once the menu is closed. After closing the game, starting another, and a PortMaster port: the D-pad again. At the home the row is dimmed and says why. With Keep Running, home and back to the same game keeps the mode. With Reset D-pad After Each Game off it stays, over a restart too.
+- [ ] RG ARC-D with a Bluetooth pad merged into player 1: its D-pad stays a D-pad in every mode. With Merge Controllers off the same for player 2.
+- [ ] RG ARC-D: PortMaster ports and standalone emulators that read the sticks at their start take the mode; note any whose own hotkeys use Select + a direction.
+- [ ] RG Cube (two sticks): no D-pad Acts As and no Reset D-pad After Each Game anywhere, and the function button, or a chosen combo, + a direction does nothing: the game does not get it either (CU-HOTKEY-HOLD-5).
+- [ ] **Owner decision (Android):** which handhelds get `"sticks"` in `mods/device-keys.json`. By their published descriptions the TrimUI Brick and the Retroid Pocket Classic have no stick; neither was checked, and the Brick shares its entry with handhelds that have sticks, so it needs one of its own.
+- [ ] Android, on such a device: the first five checks, also with Digital Triggers on (Gamepad Settings), and that no Quick Menu opens after function button + a direction. Two games of one emulator after each other: the D-pad again in the second.
+- [ ] Android, before a handheld with the RG ARC's slanted buttons is added to `mods/device-keys.json`: a `"face_layout"` field there, a property PhoneWindowManager writes from it as it does for `"sticks"`, and gammapad (`DpadAxis::face`, now a diamond) and Nano's Button Map reading it.
+
+### Browser layouts (CU-BROWSER-PADS, 2026-12-30): written and host-tested, on no device
+- [ ] RG ARC-D, the browser for the first time: the first press shows the hint for 8 seconds, on two lines at most, with A, L2, R2 and Select. A second launch and a restart show none; if the first one was not seen, the next launch shows it. Once in a language with long words (German, Russian).
+- [ ] RG ARC-D: the D-pad moves the pointer at once, a tap a few pixels, a held direction across the screen in a little over a second. A small link and a long way are both comfortable; say if the speed is not.
+- [ ] RG ARC-D: A clicks and drags, X opens the context menu, L2 and R2 scroll (a tap one step, held on), Select + D-pad scrolls sideways on a wide page.
+- [ ] RG ARC-D: Select + A says "Cursor mode OFF"; the D-pad goes from link to link, A opens one, X reloads. It stays off after the Quick Menu, and a new launch is in cursor mode again.
+- [ ] RG ARC-D: tabs (L1, R1, Z, C, the bar with Select), address (Start), ad filter (Y), phone's or computer's pages (Select + Y), reload (Select + X), Back (B).
+- [ ] RG ARC-D: A on a text field opens Nano's keyboard, which types and closes with the D-pad and buttons; the pointer is there afterwards. Hold R2 or A while the Quick Menu opens: nothing goes on scrolling or stays pressed.
+- [ ] RG ARC-D: the function button, or a chosen combo, + a direction does nothing in the browser; with Reset D-pad After Each Game off and a D-pad Acts As chosen in a game, the browser still has the D-pad.
+- [ ] RG ARC-D: the Button Map over the browser names the ARC's letters and the layout above.
+- [ ] RG ARC-D with a controller with two sticks: its right stick points and its left one scrolls, R2 clicks. Back on the ARC's own buttons, the D-pad points again.
+- [ ] RG ARC-S: the same layout, the tab buttons do nothing, and the page still draws as before with the pointer moving.
+- [ ] RG Cube (two sticks): the browser is as it was, Select + X too (X itself).
+- [ ] Android, on a device given `"sticks"`: the checks above in Brave and Fulguris (Y and Select are the bookmarks there).
+
 ### RetroArch's own menu and hotkeys on release (CU-ARCD-RA-MENU): written and host-tested, on no device
 - [x] ~~**Owner decision (Android):** L1 + R1 + Start + Select as RetroArch's menu combo there too?~~ Yes (2026-12-27, "yes, make android match linux"). Written, not compiled, on no device (CU-ARCD-RA-MENU-3). Both faults of the first draft are closed: the `ra_combo_moved` marker stays while RetroArch's folder is on a card that is out, and the once-only mark is in the config itself, so a config moved to a card keeps the user's pick.
 - [ ] Android, new install: L1 + R1 + Start + Select, pressed in any order, opens and closes RetroArch's menu, also with a slow last button. Select with R1, L2, R2 or any other button does nothing of RetroArch's; Start + Select + L1, R1, L2 and R2 still run the hotkeys they are set to.

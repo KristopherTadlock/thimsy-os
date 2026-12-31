@@ -14,6 +14,7 @@
 #include <string_view>
 #include <vector>
 
+#include "NanoDpadAxis.h"
 #include "core/Calibrate.h"
 
 namespace thimsy {
@@ -123,6 +124,9 @@ struct PadSpec {
     // (BTN_DPAD_* still become the hat), and so do its ABS_HAT0X/ABS_HAT0Y.
     bool passThrough = false;
     std::vector<AxisMap> axes;
+    // The device's own sticks, by the names in pad.sticks: an empty list says it has none; a pad block without
+    // the list does not say, and counts as both (nano/NanoDpadAxis.h).
+    android::dpadaxis::Sticks sticks;
     int rumbleSource = -1;
     int faceButtons = 0;
     std::string faceLayout;

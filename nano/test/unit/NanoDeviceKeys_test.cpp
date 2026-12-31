@@ -230,6 +230,31 @@ TEST(DeviceKeys, LinuxTakesTheStickClicksFromDeviceJson) {
 }
 
 // The function button let go, and held 3 s; the same cases hold ThimsyDeviceKeys.
+// D-pad Acts As's sticks (CU-DPAD-AXIS): a table entry's list, and on Linux thimsy-prop's word. What does not
+// say counts as both, so nothing is offered on a guess.
+TEST(DeviceKeys, TheBuiltInSticks) {
+    const struct { const char* field; bool left, right; } cases[] = {
+        {R"(, "sticks": [])", false, false},
+        {R"(, "sticks": ["left"])", true, false},
+        {R"(, "sticks": ["right"])", false, true},
+        {R"(, "sticks": ["left", "right"])", true, true},
+        {"", true, true},
+        {R"(, "sticks": "none")", true, true},
+        {R"(, "sticks": ["middle"])", true, true},
+    };
+    for (const auto& c : cases) {
+        const std::string json = std::string(R"({"devices": [{"id": "x", "match": {"m": "x"})") + c.field + "}]}";
+        const devkeys::Map m = devkeys::resolve(json, props({{"m", "x"}}));
+        EXPECT_EQ(m.id, "x") << c.field;
+        EXPECT_EQ(m.sticks.left, c.left) << c.field;
+        EXPECT_EQ(m.sticks.right, c.right) << c.field;
+        EXPECT_FALSE(dpadaxis::offered(devkeys::resolve(json, props({})).sticks));   // another device
+    }
+    const devkeys::Map arc = devkeys::fromDeviceProps(props({{"ro.thimsy.device.stick_names", "none"}}));
+    EXPECT_EQ(dpadaxis::choices(arc.sticks).size(), 4u);
+    EXPECT_FALSE(dpadaxis::offered(devkeys::fromDeviceProps(props({})).sticks));
+}
+
 TEST(DeviceKeys, FunctionReleaseAndHold) {
     njson::Value doc;
     ASSERT_TRUE(njson::parse(slurp(nanotest::fixture("devkeys/cases.json")), &doc));

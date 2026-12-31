@@ -3950,5 +3950,21 @@
  "Listing the pack-in games.": "付属のゲームを一覧に追加しています。",
  "Preparing the games drive.": "ゲームドライブを準備しています。",
  "The games drive is ready.": "ゲームドライブの準備ができました。",
- "The games drive will be ready after a restart.": "ゲームドライブは再起動後に使えるようになります。"
+ "The games drive will be ready after a restart.": "ゲームドライブは再起動後に使えるようになります。",
+ "D-pad Acts As": "十字キーの役割",
+ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "ゲームでの本体の十字キーの役割です。ファンクションボタンまたはホットキーの組み合わせ＋方向でも変更できます。接続したコントローラーの十字キーは変わりません。",
+ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "ゲームやアプリの中で変更できます。ブラウザーとマウスモードは十字キーを自身で使います。",
+ "Reset D-pad After Each Game": "ゲームごとに十字キーをリセット",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "オン：ゲームやアプリの開始時と終了時に十字キーに戻ります。オフ：選択を保持します。",
+ "Left Stick, Buttons: Right Stick": "左スティック, ボタン: 右スティック",
+ "D-pad: Normal": "十字キー: 標準",
+ "D-pad: Left Stick": "十字キー: 左スティック",
+ "D-pad: Right Stick": "十字キー: 右スティック",
+ "D-pad: Left Stick, Buttons: Right Stick": "十字キー: 左スティック, ボタン: 右スティック",
+ "D-pad: Left Stick (D-Pad to Analog)": "十字キー: 左スティック (十字キーからアナログへ)",
+ "Cursor mode off: %s": "カーソルモード オフ: %s",
+ "Scroll up": "上にスクロール",
+ "Scroll down": "下にスクロール",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "十字キー: カーソル。%1$s: クリック。%3$s / %4$s: スクロール。%2$s + %1$s: 矢印キー。",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "スティック: カーソル。十字キー: スクロール。%1$s: クリック。%2$s + %1$s: 矢印キー。"
 }

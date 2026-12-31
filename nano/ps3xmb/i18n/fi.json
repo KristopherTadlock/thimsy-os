@@ -3950,5 +3950,21 @@
  "Listing the pack-in games.": "Luetteloidaan mukana tulevat pelit.",
  "Preparing the games drive.": "Valmistellaan peliasemaa.",
  "The games drive is ready.": "Peliasema on valmis.",
- "The games drive will be ready after a restart.": "Peliasema on valmis uudelleenkäynnistyksen jälkeen."
+ "The games drive will be ready after a restart.": "Peliasema on valmis uudelleenkäynnistyksen jälkeen.",
+ "D-pad Acts As": "D-Padin toiminto",
+ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Mikä sisäänrakennettu D-Pad on peleissä. Myös toimintopainike tai pikanäppäinyhdistelmä + suunta vaihtaa sen. Yhdistetyn ohjaimen D-Pad ei muutu.",
+ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Tämän voi vaihtaa pelissä tai sovelluksessa. Selain ja Hiiritila käyttävät D-Padia itse.",
+ "Reset D-pad After Each Game": "Palauta D-Pad jokaisen pelin jälkeen",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Päällä: D-Pad on taas D-Pad, kun peli tai sovellus alkaa tai päättyy. Pois: valintasi säilyy.",
+ "Left Stick, Buttons: Right Stick": "Vasen sauva, Painikkeet: Oikea sauva",
+ "D-pad: Normal": "D-Pad: Normaali",
+ "D-pad: Left Stick": "D-Pad: Vasen sauva",
+ "D-pad: Right Stick": "D-Pad: Oikea sauva",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Vasen sauva, Painikkeet: Oikea sauva",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Vasen sauva (D-Pad analogiksi)",
+ "Cursor mode off: %s": "Kohdistintila pois: %s",
+ "Scroll up": "Vieritä ylös",
+ "Scroll down": "Vieritä alas",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: kohdistin. %1$s: napsautus. %3$s / %4$s: vieritys. %2$s + %1$s: nuolinäppäimet.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Sauva: kohdistin. D-Pad: vieritys. %1$s: napsautus. %2$s + %1$s: nuolinäppäimet."
 }

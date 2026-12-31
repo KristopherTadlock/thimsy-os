@@ -1668,14 +1668,15 @@ TEST(RouterHotkeyHold, ADirectionInTheComboNeverReachesTheGame) {
     a.host.padBatches.clear();
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.key(a.buttons, BTN_C, 1, 1050);
-    a.key(a.buttons, BTN_DPAD_LEFT, 1, 1100);
+    a.key(a.buttons, BTN_DPAD_DOWN, 1, 1100);
     a.key(a.buttons, BTN_C, 0, 1200);
     a.key(a.buttons, BTN_Z, 0, 1210);
     a.router->tick(1400 * kMs);
-    a.key(a.buttons, BTN_DPAD_LEFT, 0, 1500);  // let go last: the game gets nothing of it either
+    a.key(a.buttons, BTN_DPAD_DOWN, 0, 1500);  // let go last: the game gets nothing of it either
     EXPECT_FALSE(gameGotADirection(a));
     EXPECT_EQ(gameGot(a, kSticks), Got{});
-    a.key(a.buttons, BTN_DPAD_LEFT, 1, 1600);
+    // Down is D-pad Acts As's "D-pad" on this pad without sticks: still a D-pad (tests/dpad_axis_test.cpp has the rest).
+    a.key(a.buttons, BTN_DPAD_DOWN, 1, 1600);
     EXPECT_TRUE(gameGotADirection(a));
 }
 

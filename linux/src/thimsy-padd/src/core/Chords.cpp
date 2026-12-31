@@ -304,6 +304,7 @@ void Chords::summon(int which, int controller, std::vector<ChordAction>* out) {
 }
 
 int Chords::hotkeyOf(uint16_t code) const {
+    if (dpadKeys_ && android::dpadaxis::isBtnDpad(code)) return android::dpadaxis::hotkeyOfDirection(code);
     // The Disc Swap Button first, by position before the swap, as nano-144's nanoHotkey checks it
     // ahead of the hotkey buttons (HOTKEYS.md, Disc swap).
     if (isDiscButton(code)) return hkcombo::kDiscNext;
@@ -345,6 +346,16 @@ void Chords::runHotkey(int hotkey, int controller, std::vector<ChordAction>* out
             // With Hold to Quit on its 1 s hold is what quits (tick); let go before that it does nothing.
             if (!cfg_.quitHold) action(ChordAction::Kind::Quit, controller, out);
             return;
+        case hkcombo::kDpadAxisLeft:
+        case hkcombo::kDpadAxisDown:
+        case hkcombo::kDpadAxisRight:
+        case hkcombo::kDpadAxisUp: {
+            android::dpadaxis::Mode mode;
+            if (!dpadAxis_ || !android::dpadaxis::modeOfHotkey(hotkey, &mode)) return;
+            action(ChordAction::Kind::DpadAxis, controller, out);
+            out->back().key = static_cast<int>(mode);
+            return;
+        }
         case hkcombo::kSaveState: name = "save_state"; break;
         case hkcombo::kLoadState: name = "load_state"; break;
         case hkcombo::kFastForward: name = "fast_forward"; break;
@@ -426,6 +437,7 @@ bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int 
         fnWaits_.clear();
         (hotkeys ? menuCombo_ : combo_).waits.clear();
         quitButtonAt_ = -1;
+        menuButtons_ = game_ && !shown_;
     }
     // A shoulder button's hotkey went as the other one was pressed: with it the Quit Game Button's hold.
     if (quitButtonAt_ >= 0 && !fnWaits_.has(quitButtonController_, quitButtonCode_) &&
@@ -692,6 +704,33 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
     holdAt_ = emergencyAt_ = -1;
 }
 
+bool Chords::dpadPress(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out) {
+    if (!dpadAxis_ || !game_ || shown_ || !cfg_.hotkeysEnabled) return false;
+    const bool fn = cfg_.fnToSystem && fnOverGame_ && functionHeld();
+    // Both of a combo's buttons are held: the one chosen, or Start + Select beside it (startSelectToo). With one of
+    // them left the direction is no hotkey, and the merger's chord keeps it from the game.
+    const auto held = [](const hkcombo::ChordState& s) { return s.armed && !s.noop && s.down[0] && s.down[1]; };
+    if (!fn && !(cfg_.bindings && (held(combo_) || (startSelectToo() && held(menuCombo_))))) return false;
+    const bool first = dpadKept_.empty();
+    dpadKept_.insert(code);
+    if (fn) {
+        chordUsed_ = true;
+        holdAt_ = -1;
+        goHomeAt_ = -1;  // a Back that doubles as the function button
+        if (first) waitFor(controller, code, hotkeyOf(code));
+    } else if (first) {
+        comboKey(controller, code, true, now, out);  // its wait, and the end of the hold to quit
+    }
+    return true;
+}
+
+void Chords::dpadRelease(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out) {
+    if (dpadKept_.erase(code) == 0) return;
+    const int waited = fnWaits_.letGo(controller, code);
+    if (waited != hkcombo::kNoHotkey && acting()) runHotkey(waited, controller, out);
+    comboKey(controller, code, false, now, out);
+}
+
 void Chords::publishFunction(std::vector<ChordAction>* out) {
     const bool on = acting() && physFunctionHeld();
     if (on == fnShown_) return;
@@ -737,6 +776,10 @@ std::set<uint16_t> Chords::keys(int controller, const std::vector<KeyEdge>& edge
     for (const KeyEdge& e : edges) {
         if (e.down) continue;
         const uint16_t s = standardCode(controller, e.code);
+        if (dpadKeys_ && android::dpadaxis::isBtnDpad(s)) {
+            dpadRelease(controller, s, nowNs, out);
+            continue;
+        }
         release(controller, s, nowNs, out);
         kept_.erase({controller, s});
     }
@@ -751,6 +794,10 @@ std::set<uint16_t> Chords::keys(int controller, const std::vector<KeyEdge>& edge
         if (e.down && !isFunction(controller, s)) presses.push_back({e.code, s});
     }
     for (const auto& p : presses) {
+        if (dpadKeys_ && android::dpadaxis::isBtnDpad(p.second)) {
+            if (dpadPress(controller, p.second, nowNs, out)) keep.insert(p.first);
+            continue;
+        }
         if (press(controller, p.second, nowNs, out)) {
             keep.insert(p.first);
             kept_[{controller, p.second}] = p.first;
@@ -788,6 +835,7 @@ std::set<uint16_t> Chords::takeLetGo(int controller) {
 
 void Chords::controllerGone(int controller) {
     held_.erase(controller);
+    dpadKept_.clear();
     // What its keys' releases would have run goes with them.
     fnWaits_.dropDevice(controller);
     comboGone(&combo_, cfg_.combo, controller, nullptr);
@@ -813,6 +861,7 @@ void Chords::keysGone(int controller, const std::set<uint16_t>& codes) {
     for (uint16_t c : codes) {
         const uint16_t s = standardCode(controller, c);
         gone.insert(s);
+        dpadKept_.erase(s);
         if (backDown_ && isBack(controller, s)) {
             // Gone, not let go: it sends nothing.
             backDown_ = backTaken_ = false;

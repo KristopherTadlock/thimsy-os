@@ -83,6 +83,7 @@ persist.gammaos.gamepad.act_count
 persist.gammaos.gamepad.analog_to_dpad
 persist.gammaos.gamepad.axis_btn
 persist.gammaos.gamepad.blacklist_pass
+persist.gammaos.gamepad.browser_layout_hint
 persist.gammaos.gamepad.browser_pkgs
 persist.gammaos.gamepad.btn_axis
 persist.gammaos.gamepad.cal_axis
@@ -93,6 +94,8 @@ persist.gammaos.gamepad.device_pid
 persist.gammaos.gamepad.device_vid
 persist.gammaos.gamepad.devices
 persist.gammaos.gamepad.digital_triggers
+persist.gammaos.gamepad.dpad_axis_kept
+persist.gammaos.gamepad.dpad_axis_reset
 persist.gammaos.gamepad.dpad_threshold
 persist.gammaos.gamepad.dpad_to_analog
 persist.gammaos.gamepad.enable
@@ -570,9 +573,11 @@ ro.product.vendor.model
 ro.surface_flinger.primary_display_orientation
 ro.thimsy.build.type
 ro.thimsy.commit
+ro.thimsy.device.face_layout
 ro.thimsy.device.function_label
 ro.thimsy.device.function_only
 ro.thimsy.device.stick_clicks
+ro.thimsy.device.stick_names
 ro.thimsy.release
 ro.thimsy.version
 service.adb.tcp.port
@@ -598,7 +603,11 @@ sys.gammaos.dock.dpalt
 sys.gammaos.dock.ghost
 sys.gammaos.dualstack.active
 sys.gammaos.dualstack.enabled
+sys.gammaos.gamepad.browser_layout_said
+sys.gammaos.gamepad.builtin_sticks
 sys.gammaos.gamepad.calibrating
+sys.gammaos.gamepad.dpad_axis
+sys.gammaos.gamepad.dpad_axis_said
 sys.gammaos.gamepad.fg_live
 sys.gammaos.gamepad.fg_pkg
 sys.gammaos.gamepad.fg_prev_gone

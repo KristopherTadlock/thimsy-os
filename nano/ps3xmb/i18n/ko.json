@@ -3950,5 +3950,21 @@
  "Listing the pack-in games.": "기본 제공 게임을 목록에 추가하고 있습니다.",
  "Preparing the games drive.": "게임 드라이브를 준비하고 있습니다.",
  "The games drive is ready.": "게임 드라이브가 준비되었습니다.",
- "The games drive will be ready after a restart.": "게임 드라이브는 다시 시작한 후 준비됩니다."
+ "The games drive will be ready after a restart.": "게임 드라이브는 다시 시작한 후 준비됩니다.",
+ "D-pad Acts As": "D-Pad 기능",
+ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "게임에서 내장 D-Pad의 역할입니다. 기능 버튼 또는 단축키 조합 + 방향으로도 바꿀 수 있습니다. 연결된 컨트롤러의 D-Pad는 바뀌지 않습니다.",
+ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "게임이나 앱에서 바꿀 수 있습니다. 브라우저와 마우스 모드는 D-Pad를 직접 사용합니다.",
+ "Reset D-pad After Each Game": "게임이 끝날 때마다 D-Pad 초기화",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "켬: 게임이나 앱이 시작되거나 끝날 때 D-Pad로 돌아갑니다. 끔: 선택이 유지됩니다.",
+ "Left Stick, Buttons: Right Stick": "왼쪽 스틱, 버튼: 오른쪽 스틱",
+ "D-pad: Normal": "D-Pad: 일반",
+ "D-pad: Left Stick": "D-Pad: 왼쪽 스틱",
+ "D-pad: Right Stick": "D-Pad: 오른쪽 스틱",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: 왼쪽 스틱, 버튼: 오른쪽 스틱",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: 왼쪽 스틱 (D-Pad -> 아날로그)",
+ "Cursor mode off: %s": "커서 모드 꺼짐: %s",
+ "Scroll up": "위로 스크롤",
+ "Scroll down": "아래로 스크롤",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: 커서. %1$s: 클릭. %3$s / %4$s: 스크롤. %2$s + %1$s: 화살표 키.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "스틱: 커서. D-Pad: 스크롤. %1$s: 클릭. %2$s + %1$s: 화살표 키."
 }

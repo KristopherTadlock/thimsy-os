@@ -3950,5 +3950,21 @@
  "Listing the pack-in games.": "Añadiendo los juegos incluidos a la lista.",
  "Preparing the games drive.": "Preparando la unidad de juegos.",
  "The games drive is ready.": "La unidad de juegos está lista.",
- "The games drive will be ready after a restart.": "La unidad de juegos estará lista después de reiniciar."
+ "The games drive will be ready after a restart.": "La unidad de juegos estará lista después de reiniciar.",
+ "D-pad Acts As": "Función de la cruceta",
+ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Qué es la cruceta integrada en los juegos. El botón de función o la combinación de atajos + una dirección también la cambia. La cruceta de un mando conectado no cambia.",
+ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Esto se puede cambiar en un juego o una app. El navegador y el Modo ratón usan la cruceta.",
+ "Reset D-pad After Each Game": "Restablecer cruceta tras cada juego",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Sí: la cruceta vuelve a ser cruceta al empezar o terminar un juego o una app. No: se mantiene tu elección.",
+ "Left Stick, Buttons: Right Stick": "Stick izquierdo, Botones: Stick derecho",
+ "D-pad: Normal": "Cruceta: Normal",
+ "D-pad: Left Stick": "Cruceta: Stick izquierdo",
+ "D-pad: Right Stick": "Cruceta: Stick derecho",
+ "D-pad: Left Stick, Buttons: Right Stick": "Cruceta: Stick izquierdo, Botones: Stick derecho",
+ "D-pad: Left Stick (D-Pad to Analog)": "Cruceta: Stick izquierdo (Cruceta a analógico)",
+ "Cursor mode off: %s": "Modo cursor desactivado: %s",
+ "Scroll up": "Desplazar arriba",
+ "Scroll down": "Desplazar abajo",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "Cruceta: cursor. %1$s: clic. %3$s / %4$s: desplazar. %2$s + %1$s: teclas de flecha.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. Cruceta: desplazar. %1$s: clic. %2$s + %1$s: teclas de flecha."
 }

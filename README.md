@@ -1347,7 +1347,11 @@ It also changes Nano:
   Every action also works without thumbsticks: Select + L1 / R1 close and
   open tabs, Select + D-pad scrolls, and Select + A turns cursor mode on or
   off. In cursor mode the D-pad moves the cursor (faster the longer it is
-  held), A clicks (hold to drag) and X right-clicks. The Anbernic button (with
+  held), A clicks (hold to drag) and X right-clicks; Select + X reloads there
+  too. A device that lacks a stick has a layout of its own and starts in cursor
+  mode: with one stick, that stick is the cursor and the D-pad scrolls; with
+  none, the D-pad is the cursor and L2 / R2 scroll while held. A controller
+  connected to it keeps the buttons above. The Anbernic button (with
   its hotkeys), the Back key and the hotkey combo (held together) still work as
   everywhere else, and the
   controls step aside while Nano's overlay or keyboard is up, and mouse mode

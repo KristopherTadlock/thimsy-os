@@ -39,12 +39,12 @@ PROGRAMS = {
     "rumble": (("RumbleRoute.h",), "test/RumbleRoute_test.cpp"),
     "instance": (("InstanceLock.h",), "test/InstanceLock_test.cpp"),
     "dockwake": (("DockWake.h",), "test/DockWake_test.cpp"),
-    "transformer": (("KeyLayoutParser.h", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h", "InputTransformer.h",
+    "transformer": (("DpadAxis.h", "KeyLayoutParser.h", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h", "InputTransformer.h",
                      "InputTransformer.cpp"), "test/InputTransformer_test.cpp"),
-    "padaxes": (("KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h",
+    "padaxes": (("DpadAxis.h", "KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h",
                  "InputTransformer.h", "InputTransformer.cpp"), "test/PadAxes_test.cpp"),
     # padmerge56: one source stage per member (the slot's rules through the real transformer).
-    "slottransformer": (("KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h",
+    "slottransformer": (("DpadAxis.h", "KeyLayoutParser.h", "KeyLayoutParser.cpp", "PadAxes.h", "AnalogTriggers.h", "PadSlots.h",
                          "InputTransformer.h", "InputTransformer.cpp"), "test/SlotTransformer_test.cpp"),
     "triggergate": (("TriggerThreshold.h", "TriggerGate.h"), "test/TriggerGate_test.cpp"),
     "analogtriggers": (("AnalogTriggers.h",), "test/AnalogTriggers_test.cpp"),
@@ -57,14 +57,16 @@ RUN_ELSEWHERE = {"test/PadSlots_test.cpp": "test_padmerge56.py",
 DAEMON = ("main.cpp", "GamepadManager.cpp", "VirtualGamepad.cpp", "VirtualKeyboard.cpp", "VirtualMouse.cpp",
           "VirtualTouchscreen.cpp", "InputTransformer.cpp", "ForceFeedback.cpp", "KeyLayoutParser.cpp",
           "MouseMode.cpp", "BrowserMode.cpp", "ScreenMapMode.cpp")
-HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "ForceFeedback.h", "GamepadManager.h",
+HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "DpadAxis.h", "ForceFeedback.h", "GamepadManager.h",
            "InputTransformer.h", "InstanceLock.h", "KeyLayoutParser.h", "MouseMode.h", "PadAxes.h", "PadSlots.h",
            "RumbleRoute.h", "ScreenMapMode.h", "TriggerGate.h", "TriggerThreshold.h", "VirtualGamepad.h",
            "VirtualKeyboard.h", "VirtualMouse.h", "VirtualTouchscreen.h")
 # GamepadManager.h includes the planner from Nano's directory (Android.bp include_dirs).
 PLANNER = "frameworks/base/cmds/gammaos-nano/NanoPadMerge.h"
-# ... and TriggerGate.h the hotkey combo's rules, from the same directory (nano/ is their source).
-GATE_SHARED = ("NanoHotkeyCombo.h", "NanoChordAxes.h")
+# Nano's own headers that gammapad's include from there too: DpadAxis.h, BrowserMode.h, and TriggerGate.h the hotkey
+# combo's rules and the chord's axes.
+SHARED = tuple(f"frameworks/base/cmds/gammaos-nano/{name}" for name in
+               ("NanoDpadAxis.h", "NanoHotkeyCombo.h", "NanoBrowserPad.h", "NanoChordAxes.h"))
 
 
 def texts_or_skip(case, rels):
@@ -85,13 +87,17 @@ def texts_or_skip(case, rels):
     return out
 
 
+def write_shared(work):
+    """Nano's headers that gammapad's own include, as the patch ships them."""
+    for rel in SHARED:
+        with open(os.path.join(work, os.path.basename(rel)), "w", encoding="utf-8") as f:
+            f.write(arrangement.new_file(util.thimsy_patch(text=True), rel))
+
+
 def write_all(work, rels, texts):
-    pairs = list(zip(rels, texts))
-    if any('#include "NanoHotkeyCombo.h"' in text for _, text in pairs):
-        for name in GATE_SHARED:
-            with open(os.path.join(util.ROOT, "nano", name), encoding="utf-8") as f:
-                pairs.append((name, f.read()))
-    for rel, text in pairs:
+    if any('#include "NanoHotkeyCombo.h"' in text for text in texts):
+        write_shared(work)
+    for rel, text in zip(rels, texts):
         dest = os.path.join(work, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         with open(dest, "w", encoding="utf-8") as f:
@@ -109,6 +115,7 @@ class HostTests(util.TestCase):
         work = tempfile.mkdtemp(prefix="thimsy-gammapad-")
         try:
             write_all(work, rels, texts)
+            write_shared(work)
             exe = os.path.join(work, name)
             srcs = [os.path.join(work, r) for r in rels if r.endswith(".cpp")]
             # As gammapad's Android.bp builds it (-Wall -Werror -Wno-unused-parameter).
@@ -137,6 +144,16 @@ class HostTests(util.TestCase):
         """An EasySMX X05 (Xbox layout, Generic.kl) by position with ABXY Swap off; the built-in pad
         swapped to position; ABXY Swap swapping every pad."""
         self.assertIn("AnXboxLayoutPadPassesByPositionWithSwapOff", self.build_and_run("transformer").stdout)
+
+    def test_dpad_direction(self):
+        """D-pad Acts As: the built-in D-pad as the stick of the mode, the four buttons as the right one by position,
+        a direction in a hotkey chord kept from the game, nothing held over a change."""
+        out = self.build_and_run("transformer").stdout
+        for name in ("TheDpadIsTheStickOfTheMode", "TheFourButtonsAreTheRightStick", "OnlyTheBuiltInPadOfPlayerOne",
+                     "ADirectionInAChordIsKept", "AFaceButtonInAChordIsAButton", "AChangedModeLetsGoOfWhatIsHeld",
+                     "BeforeDpadToAnalog"):
+            self.assertIn(f"[       OK ] InputTransformerDpadAxis.{name}", out)
+        self.assertIn("[       OK ] TriggerGate.TheDirectionHotkeysChord", self.build_and_run("triggergate").stdout)
 
     def test_trigger_keys_in_the_transformer(self):
         """The switch inside an analog trigger dropped before btn_axis (no 312:10 flapping); a pad
@@ -277,6 +294,7 @@ class HostTests(util.TestCase):
             planner = arrangement.new_file(util.thimsy_patch(text=True), PLANNER)
             self.assertIsNotNone(planner, "the patch creates the planner header")
             write_all(work, ["NanoPadMerge.h"], [planner])
+            write_shared(work)
             failed = []   # every file's errors in one run
             for rel in DAEMON:
                 # The device's logging.h brings strerror, which MouseMode.cpp uses.
@@ -453,10 +471,13 @@ class TriggerWiring(dual.Sections):
         apply = dual.function(added + "\n}\n", "void GamepadManager::applyTriggerMode() {")
         self.assertIn("c.keyL = !mDigitalTriggers && !buttons.count(BTN_TL2);", apply)
         self.assertIn("c.keyR = !mDigitalTriggers && !buttons.count(BTN_TR2);", apply)
-        self.assertIn("if (c.keyL || c.keyR) {", apply)
-        self.assertIn("mTriggerKeys->create({kTriggerKeyL, kTriggerKeyR}, kTriggerKeysName, kTriggerKeysProduct,\n"
-                      "                                      kTriggerKeysPhys)", apply)
-        self.assertIn("mTriggerKeys->destroy();", apply)
+        self.assertIn("mTriggerPolicyKeys = c.keyL || c.keyR;\n    ensureTriggerKeys();", apply)
+        # Made for the triggers' policy keys, or for the D-pad's direction hotkeys (kDirectionKey).
+        ensure = dual.function(added + "\n}\n", "void GamepadManager::ensureTriggerKeys() {")
+        self.assertIn("if (mTriggerPolicyKeys || android::dpadaxis::offered(mSticks)) {", ensure)
+        self.assertIn("mTriggerKeys->create({kTriggerKeyL, kTriggerKeyR, kDirectionKey}, kTriggerKeysName, "
+                      "kTriggerKeysProduct,\n                                      kTriggerKeysPhys)", ensure)
+        self.assertIn("mTriggerKeys->destroy();", ensure)
         self.assertIn("mTransformer->setAnalogTriggers(mTriggerAxesOnly, mTriggerLt, mTriggerRt);", apply)
         keyboard = self.left(f"{GP}/VirtualKeyboard.cpp")
         self.assertIn("ioctl(mFd, UI_SET_PHYS, phys);", keyboard)
@@ -466,7 +487,9 @@ class TriggerWiring(dual.Sections):
     def test_the_gate_runs_on_every_path_before_routing(self):
         left = self.left(self.MANAGER)
         # padmerge56: each member has its own source stage; the gate is slot 1's (its chords, §7.6).
-        self.assertIn("if (source.transform(ev, deviceAbsInfo) && (slot != 1 || gateEvent(ev))) {", left)
+        self.assertIn("const bool sent = source.transform(ev, deviceAbsInfo);\n"
+                      "        if (directions) dpadHotkeys(source);\n"
+                      "        if (sent && (slot != 1 || gateEvent(ev))) {", left)
         self.assertIn("if (!source.sendTriggerKey(out) || (slot == 1 && !gateEvent(out))) return;\n"
                       "        routeExtra(out);\n        routeGateSynth();", left)
         self.assertIn("for (const auto& extra : extras) {\n"
@@ -485,7 +508,7 @@ class TriggerWiring(dual.Sections):
                                r"\s*if \(mMouseMode\) mMouseMode->inputLost\(\);\n"
                                r"\s*if \(mScreenMapMode\) mScreenMapMode->inputLost\(\);\n(\s*//.*\n)*"
                                r"\s*if \(droveTrigger\) mTriggerGate\.releasePolicyKeys\(&mPendingTriggerKeys\);\n"
-                               r"\s*resetTriggerGate\(\);\n\}")
+                               r"\s*mDpadWait = 0;\n\s*resetTriggerGate\(\);\n\}")
         self.assertRegex(left, r"mTransformer->loadConfig\(\);\n\s*captureGlobalRemaps\(\);\n\s*syncSources\(\);\n"
                                r"\s*resetTriggerGate\(\);")
 
@@ -500,13 +523,14 @@ class TriggerWiring(dual.Sections):
                      "init.svc.gammaos-nano-overlay", "init.svc.gammaos-nano", "sys.gammaos.hotkeys.stick_clicks"):
             self.assertRegex(header, r'android::base::CachedProperty m\w+\{"%s"\};' % re.escape(prop), prop)
         allowed = dual.function(self.added(self.MANAGER) + "\n}\n", "void GamepadManager::triggerChordAllowed(")
-        self.assertIn("&& !is1(mShowOverlayProp)", allowed)
-        self.assertIn("!is1(mRescueProp) && !is1(mKillingProp) && !is1(mDropInputProp) && !is1(mTouchOnlyProp)",
-                      allowed)
+        self.assertIn("const bool hotkeys = overApp() && propBool(mHotkeysEnableProp.Get(), true);", allowed)
+        over = dual.function(self.added(self.MANAGER) + "\n}\n", "bool GamepadManager::overApp(")
+        self.assertIn("&& !is1(mShowOverlayProp)", over)
+        self.assertIn("!is1(mRescueProp) && !is1(mKillingProp) && !is1(mDropInputProp) && !is1(mTouchOnlyProp)", over)
         # nanoAppHasFocus: an app Nano launched, or one in front while the overlay runs hidden
         self.assertIn("&& (is1(mAppLaunchedProp)\n"
                       "                || appHasFocus(false, mFgPkgProp.Get(), running(mOverlaySvcProp), running(mNanoSvcProp)));",
-                      allowed)
+                      over)
         # a HOME function key is the system's whatever mode_quick_settings says (functionToSystem)
         self.assertIn("*fnAllowed = hotkeys && functionToSystem(code, propBool(mQuickSettingsProp.Get(), true));",
                       allowed)
@@ -532,7 +556,7 @@ class TriggerWiring(dual.Sections):
                                       ("persist.gammaos.nano.overlay", "mNanoOverlayProp", "false"),
                                       ("persist.gammaos.hotkeys.enable", "mHotkeysEnableProp", "true"),
                                       ("persist.gammaos.nano.mode_quick_settings", "mQuickSettingsProp", "true")):
-            self.assertIn(f"propBool({member}.Get(), {default})", allowed)
+            self.assertIn(f"propBool({member}.Get(), {default})", allowed + over)
             self.assertIn(f'SystemProperties.getBoolean("{prop}", {default})', pwm)
         self.assertRegex(self.left(self.MANAGER), r"updateBrowserMode\(\);\n\s*refreshHotkeyCombo\(\);")
 

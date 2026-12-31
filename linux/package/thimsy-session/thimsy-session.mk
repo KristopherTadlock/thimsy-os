@@ -27,7 +27,7 @@ THIMSY_SESSION_SITE_METHOD = local
 # (below), all dual-licensed
 # Apache-2.0 OR MIT (decision I5), so legal-info saves nano/LICENSE beside the
 # session's own.
-THIMSY_SESSION_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shader compile contract; nano/NanoWriteBufferCap.h: the rules of the write buffer; nano/NanoProxyKey.h: the rules of the Wi-Fi proxy; nano/NanoLowMem.h: the low-memory rule; nano/NanoKeepRule.h: the list of apps kept running and what a launch means for a parked one; nano/NanoAutoState.h: when Quick Resume saves and what it records; nano/NanoSwapPlan.h: the sizes and times of compressed memory and the swap file)
+THIMSY_SESSION_LICENSE = MIT, Apache-2.0 or MIT (nano/shade: the shader compile contract; nano/NanoWriteBufferCap.h: the rules of the write buffer; nano/NanoProxyKey.h: the rules of the Wi-Fi proxy; nano/NanoLowMem.h: the low-memory rule; nano/NanoKeepRule.h: the list of apps kept running and what a launch means for a parked one; nano/NanoAutoState.h: when Quick Resume saves and what it records; nano/NanoSwapPlan.h: the sizes and times of compressed memory and the swap file; nano/NanoDpadAxis.h: the names and the notice of D-pad Acts As; nano/NanoBrowserPad.h: the layouts and the hint of the browser controls), Apache-2.0 (nano/NanoHotkeyCombo.h, which NanoDpadAxis.h includes)
 THIMSY_SESSION_LICENSE_FILES = LICENSE nano-shared/LICENSE
 THIMSY_SESSION_DEPENDENCIES = libthimsy
 THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano-shared
@@ -44,7 +44,8 @@ THIMSY_SESSION_CONF_OPTS = -DTHIMSY_BUILD_TESTS=OFF -DTHIMSY_NANO_DIR=$(@D)/nano
 # memory and the swap file, for the Swap module and thimsy-swap (CU-MEMORY).
 THIMSY_SESSION_NANO_HEADERS = shade/ShadeCompile.h shade/GlobalShaderModel.h \
 	shade/GlobalShaderParams.inc shade/ShadeBundle.h NanoWriteBufferCap.h NanoProxyKey.h \
-	NanoLowMem.h NanoKeepRule.h NanoAutoState.h NanoSwapPlan.h
+	NanoLowMem.h NanoKeepRule.h NanoAutoState.h NanoSwapPlan.h \
+	NanoDpadAxis.h NanoHotkeyCombo.h NanoBrowserPad.h
 define THIMSY_SESSION_NANO_HEADERS_UNPACK
 	@test -n "$(THIMSY_GIT_SHA)" || { \
 		echo "thimsy-session: THIMSY_GIT_SHA is not set; build through linux/build.sh," \

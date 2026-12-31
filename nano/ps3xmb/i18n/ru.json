@@ -3950,5 +3950,21 @@
  "Listing the pack-in games.": "Добавление игр из комплекта в список.",
  "Preparing the games drive.": "Подготовка диска игр.",
  "The games drive is ready.": "Диск игр готов.",
- "The games drive will be ready after a restart.": "Диск игр будет готов после перезапуска."
+ "The games drive will be ready after a restart.": "Диск игр будет готов после перезапуска.",
+ "D-pad Acts As": "Функция D-Pad",
+ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Чем служит встроенный D-Pad в играх. Кнопка функции или сочетание для горячих клавиш + направление тоже это меняют. D-Pad подключённого контроллера не меняется.",
+ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Это можно изменить в игре или приложении. Браузер и Режим мыши сами используют D-Pad.",
+ "Reset D-pad After Each Game": "Сброс D-Pad после каждой игры",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Вкл.: D-Pad снова становится D-Pad при запуске или завершении игры или приложения. Выкл.: ваш выбор сохраняется.",
+ "Left Stick, Buttons: Right Stick": "Левый стик, Кнопки: Правый стик",
+ "D-pad: Normal": "D-Pad: Нормальный",
+ "D-pad: Left Stick": "D-Pad: Левый стик",
+ "D-pad: Right Stick": "D-Pad: Правый стик",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Левый стик, Кнопки: Правый стик",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Левый стик (D-Pad в аналог)",
+ "Cursor mode off: %s": "Режим курсора выкл.: %s",
+ "Scroll up": "Прокрутка вверх",
+ "Scroll down": "Прокрутка вниз",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: курсор. %1$s: щелчок. %3$s / %4$s: прокрутка. %2$s + %1$s: клавиши со стрелками.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Стик: курсор. D-Pad: прокрутка. %1$s: щелчок. %2$s + %1$s: клавиши со стрелками."
 }

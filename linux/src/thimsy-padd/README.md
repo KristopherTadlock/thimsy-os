@@ -94,6 +94,14 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   patterns, the search and the writes (gammapad is to use the same on Android); a pad with none is
   left alone. The pads of one Xbox 360 wireless receiver have their rings in one directory: padd notes
   each pad's own as it comes, and writes nothing when it is not certain whose is whose.
+- **D-pad Acts As** (`nano/NanoDpadAxis.h`, CU-DPAD-AXIS) where `pad.sticks` lacks a stick: the built-in D-pad
+  as the left or right stick, or with the four buttons as both, over a game or app. The hotkey combo or the
+  function button with a direction chooses (Chords), the Quick Menu writes `sys.gammaos.gamepad.dpad_axis`, and
+  every start and end of a game puts the D-pad back unless `persist.gammaos.gamepad.dpad_axis_reset` is 0. So does
+  opening an emulator's own menu from a mode it could not be worked in; a launch Keep Running parked has its mode back.
+- **The browser's layouts** (`nano/NanoBrowserPad.h`, CU-BROWSER-PADS) by the same `pad.sticks`: with one stick it
+  points and the D-pad scrolls; with none the D-pad points and L2/R2 scroll. Both begin in cursor mode at each
+  launch. Player 1's external controller has the layout for two sticks; the pad used last decides (BrowserMode).
 - **The pad settings** (`docs/linux/controls.md` 11.8): Gamepad Settings' stick transforms (Invert
   Left and Right Stick, Global Sensitivity, Analog to D-Pad, D-Pad to Analog), Button and Axis Remap,
   Button Combo Map, Axis to Button, Button to Trigger Axis and the Passthrough Blacklist on every pad's

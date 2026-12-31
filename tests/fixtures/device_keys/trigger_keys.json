@@ -10,7 +10,10 @@
   {"name": "injected MACRO_1", "key": 313, "vendor": "045e", "product": "0f02", "injected": true, "want": 0},
   {"name": "injected MACRO_2", "key": 314, "vendor": "045e", "product": "0f02", "injected": true, "want": 0},
   {"name": "BUTTON_L2 from the device", "key": 104, "vendor": "045e", "product": "0f02", "want": 0},
-  {"name": "MACRO_3 from the device", "key": 315, "vendor": "045e", "product": "0f02", "want": 0},
+  {"name": "MACRO_3 from the device: a D-pad direction in a chord", "key": 315, "vendor": "045e", "product": "0f02", "want": 23},
+  {"name": "MACRO_3 from a real macro keyboard", "key": 315, "vendor": "046d", "product": "c33f", "want": 0},
+  {"name": "injected MACRO_3", "key": 315, "vendor": "045e", "product": "0f02", "injected": true, "want": 0},
+  {"name": "MACRO_4 from the device", "key": 316, "vendor": "045e", "product": "0f02", "want": 0},
   {"name": "F10 from the device", "key": 140, "vendor": "045e", "product": "0f02", "want": 0}
  ]
 }

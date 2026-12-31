@@ -258,6 +258,9 @@ void Replayer::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Menu: out_ << "menu"; break;
         case ChordAction::Kind::Tap: out_ << "tap " << a.key; break;
         case ChordAction::Kind::GoHome: out_ << "go-home" << (a.quitSent ? " quit-sent" : ""); break;
+        case ChordAction::Kind::DpadAxis:
+            out_ << "d-pad " << android::dpadaxis::name(static_cast<android::dpadaxis::Mode>(a.key));
+            break;
     }
     out_ << " player " << player << "\n";
 }

@@ -3950,5 +3950,21 @@
  "Listing the pack-in games.": "Aggiunta dei giochi inclusi all'elenco.",
  "Preparing the games drive.": "Preparazione dell'unità dei giochi.",
  "The games drive is ready.": "L'unità dei giochi è pronta.",
- "The games drive will be ready after a restart.": "L'unità dei giochi sarà pronta dopo un riavvio."
+ "The games drive will be ready after a restart.": "L'unità dei giochi sarà pronta dopo un riavvio.",
+ "D-pad Acts As": "Funzione del D-Pad",
+ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Cos'è il D-Pad integrato nei giochi. Anche il pulsante funzione o la combinazione scorciatoie + una direzione lo cambia. Il D-Pad di un controller collegato non cambia.",
+ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Si può cambiare in un gioco o in un'app. Il browser e la Modalità mouse usano il D-Pad.",
+ "Reset D-pad After Each Game": "Ripristina D-Pad dopo ogni gioco",
+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Sì: il D-Pad torna D-Pad quando un gioco o un'app inizia o finisce. No: la tua scelta resta.",
+ "Left Stick, Buttons: Right Stick": "Stick sinistro, Pulsanti: Stick destro",
+ "D-pad: Normal": "D-Pad: Normale",
+ "D-pad: Left Stick": "D-Pad: Stick sinistro",
+ "D-pad: Right Stick": "D-Pad: Stick destro",
+ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Stick sinistro, Pulsanti: Stick destro",
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Stick sinistro (D-Pad ad analogico)",
+ "Cursor mode off: %s": "Modalità cursore disattivata: %s",
+ "Scroll up": "Scorri su",
+ "Scroll down": "Scorri giù",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursore. %1$s: clic. %3$s / %4$s: scorri. %2$s + %1$s: tasti freccia.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursore. D-Pad: scorri. %1$s: clic. %2$s + %1$s: tasti freccia."
 }

@@ -11,6 +11,8 @@
 
 namespace padd {
 
+namespace bp = android::browserpad;
+
 namespace {
 // The pad inputs Browser Mode takes (by position, after ABXY Swap, as MouseMode reads them).
 constexpr uint16_t kKeys[] = {BTN_SOUTH, BTN_EAST, BTN_WEST, BTN_NORTH, BTN_TL, BTN_TR, BTN_TL2,
@@ -23,17 +25,17 @@ constexpr double kCursorDeadZone = 4096.0 / 32767.0;   // of the stick, round
 constexpr double kScrollDeadZone = 6000.0 / 32767.0;   // of each axis
 constexpr double kCursorSpeed = 12.0;                  // pixels, right stick fully over
 constexpr double kScrollSpeed = 0.5;                   // wheel steps, left stick fully over
-// The d-pad (cursor mode, Select + d-pad) speeds up from min to max over kDpadRampNs.
+// The d-pad (cursor mode, Select + d-pad) and L2/R2 as the wheel speed up from min to max (browserpad::ramp).
 constexpr double kDpadCursorMin = 2.0, kDpadCursorMax = 12.0;
 constexpr double kDpadScrollMin = 0.15, kDpadScrollMax = 0.5;
-constexpr double kDpadRampNs = 1e9;
+constexpr double kUsed = 0.5;   // of a stick's travel: the player uses that pad
 int sign(int32_t v) { return v < 0 ? -1 : v > 0 ? 1 : 0; }
 }  // namespace
 
-void BrowserMode::configure(const Layout& layout, bool rightStick, bool lowMemory) {
+void BrowserMode::configure(const Layout& layout, bp::Layout own, bool lowMemory) {
     keys_.clear();
     axes_.clear();
-    rightStick_ = rightStick;
+    own_ = use_ = own;
     lowMemory_ = lowMemory;
     for (uint16_t k : kKeys)
         if (layout.padKeys.count(k)) keys_.insert(k);
@@ -52,8 +54,10 @@ void BrowserMode::configure(const Layout& layout, bool rightStick, bool lowMemor
 
 double BrowserMode::stickPart(uint16_t code) const {
     auto it = axes_.find(code);
-    if (it == axes_.end()) return 0;
-    const Axis& a = it->second;
+    return it == axes_.end() ? 0 : partOf(it->second);
+}
+
+double BrowserMode::partOf(const Axis& a) {
     const double half = a.value >= a.rest ? a.max - a.rest : a.rest - a.min;
     if (half <= 0) return 0;
     return std::max(-1.0, std::min(1.0, double(a.value - a.rest) / half));
@@ -63,11 +67,37 @@ bool BrowserMode::triggerPulled(const Axis& a) const {
     return a.trigger && a.max > a.min && a.value >= nanotrig::releasePoint(a.min, a.max);
 }
 
+bool BrowserMode::idle() const {
+    if (!held_.empty() || hatX_ || hatY_) return false;
+    for (const auto& a : axes_) {
+        if (a.second.trigger ? triggerPulled(a.second) : std::fabs(stickPart(a.first)) >= kUsed) return false;
+    }
+    return true;
+}
+
+bool BrowserMode::use(bool external, const std::vector<OutEvent>& evs) {
+    const bool used = std::any_of(evs.begin(), evs.end(), [this](const OutEvent& e) {
+        if (e.dev != Dev::Pad) return false;
+        if (e.type == EV_KEY) return e.value == 1 && keys_.count(e.code) > 0;
+        const auto a = e.type == EV_ABS ? axes_.find(e.code) : axes_.end();
+        if (a == axes_.end()) return false;
+        if (e.code == ABS_HAT0X || e.code == ABS_HAT0Y) return e.value != 0;
+        Axis now = a->second;
+        now.value = e.value;
+        return now.trigger ? now.value >= nanotrig::pressPoint(now.min, now.max) : std::fabs(partOf(now)) >= kUsed;
+    });
+    if (!used) return false;
+    // Player 1's external controller has two sticks for all that is known of it.
+    const bp::Layout next = external ? bp::Layout::Two : own_;
+    if (next != use_ && idle()) use_ = next;
+    return true;
+}
+
 void BrowserMode::setHat(int x, int y, int64_t nowNs) {
     if (x == hatX_ && y == hatY_) return;
+    if (bp::rampRestarts(use_, hatX_, hatY_, x, y)) hatSince_ = nowNs;
     hatX_ = x;
     hatY_ = y;
-    hatSince_ = nowNs;
 }
 
 void BrowserMode::keyOut(uint16_t code, int value, std::vector<OutEvent>* out) {
@@ -97,6 +127,18 @@ void BrowserMode::setClick(uint16_t button, uint16_t source, bool down, std::vec
     }
 }
 
+void BrowserMode::trigger(bool left, uint16_t source, bool down, int64_t nowNs, std::vector<OutEvent>* out) {
+    if (!bp::triggersScroll(use_)) {
+        setClick(left ? BTN_RIGHT : BTN_LEFT, source, down, out);
+        return;
+    }
+    const int was = triggerScroll();
+    std::set<uint16_t>& by = scroll_[left ? 0 : 1];
+    if (down) by.insert(source);
+    else by.erase(source);
+    if (triggerScroll() != was) scrollSince_ = nowNs;
+}
+
 const std::set<uint16_t>& BrowserMode::outputKeys() {
     static const std::set<uint16_t> keys = {KEY_ENTER, KEY_BACK, KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_TAB,
                                             KEY_R, KEY_L, KEY_T, KEY_W, KEY_B, KEY_M, KEY_F13,
@@ -114,9 +156,15 @@ void BrowserMode::setCombo(const android::hkcombo::Combo& combo, bool startSelec
     thumbArmed_[0] = thumbArmed_[1] = false;
 }
 
+void BrowserMode::useChanged(int64_t nowNs) {
+    const bp::DpadUse now = chord_ ? bp::DpadUse::Arrows : dpadUse();
+    if (bp::useRestarts(use_, hatUse_, now)) hatSince_ = nowNs;
+    hatUse_ = now;
+}
+
 void BrowserMode::hatChanged(std::vector<OutEvent>* out) {
-    // Arrows follow the hat/d-pad unless cursor mode, Select (scroll) or the chord owns it.
-    const bool arrows = active_ && !cursor_ && !chord_ && !selectHeld();
+    // Arrows follow the hat/d-pad unless the cursor, the wheel or the chord owns it.
+    const bool arrows = active_ && !chord_ && dpadUse() == bp::DpadUse::Arrows;
     const struct { int dir; uint16_t key; } kArrows[] = {
         {hatY_ < 0, KEY_UP}, {hatY_ > 0, KEY_DOWN}, {hatX_ < 0, KEY_LEFT}, {hatX_ > 0, KEY_RIGHT}};
     for (const auto& a : kArrows) {
@@ -131,6 +179,8 @@ void BrowserMode::hatChanged(std::vector<OutEvent>* out) {
 // Every key and click held lets go (gammapad's releaseOutputs).
 void BrowserMode::releaseOutputs(std::vector<OutEvent>* out) {
     bool keys = false, mouse = false;
+    scroll_[0].clear();
+    scroll_[1].clear();
     for (uint16_t k : keysOut_) { out->push_back(OutEvent{Dev::Keys, EV_KEY, k, 0}); keys = true; }
     keysOut_.clear();
     if (keys) out->push_back(OutEvent{Dev::Keys, EV_SYN, SYN_REPORT, 0});
@@ -172,7 +222,7 @@ void BrowserMode::thumbShortcut(uint16_t code, std::vector<OutEvent>* out) {
     if (!lowMemory_) chord(code == BTN_THUMBL ? KEY_W : KEY_T, false, out);
 }
 
-void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
+void BrowserMode::press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out) {
     if (chord_) {   // pressed while the chord is held: the hotkey layer's, not the browser's
         chordDown_.insert(code);
         if (isDpadKey(code)) hatChanged(out);
@@ -193,10 +243,11 @@ void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
     switch (code) {
         case BTN_SOUTH:   // A
             if (select) {   // Select+A: cursor mode on/off
-                cursor_ = !cursor_;
+                bool& mode = cursor_[use_ == bp::Layout::Two ? 0 : 1];
+                mode = !mode;
                 cursorToggled_ = true;
                 hatChanged(out);
-            } else if (cursor_) setClick(BTN_LEFT, code, true, out);
+            } else if (cursor()) setClick(BTN_LEFT, code, true, out);
             else { keyOut(KEY_ENTER, 1, out); out->push_back(OutEvent{Dev::Keys, EV_SYN, SYN_REPORT, 0}); }
             break;
         case BTN_EAST:    // B: Back (Cog: page back, else close tab, else quit)
@@ -204,7 +255,7 @@ void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
             out->push_back(OutEvent{Dev::Keys, EV_SYN, SYN_REPORT, 0});
             break;
         case BTN_WEST:    // X
-            if (cursor_) setClick(BTN_RIGHT, code, true, out);
+            if (cursor() && !(select && bp::selectReloads(use_))) setClick(BTN_RIGHT, code, true, out);
             else chord(KEY_R, false, out);
             break;
         case BTN_NORTH:   // Y: no bookmarks in Cog; block ads, or with Select a phone's or a computer's pages
@@ -227,8 +278,8 @@ void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
             thumbArmed_[i] = true;
             break;
         }
-        case BTN_TR2: setClick(BTN_LEFT, code, true, out); break;
-        case BTN_TL2: setClick(BTN_RIGHT, code, true, out); break;
+        case BTN_TR2:
+        case BTN_TL2: trigger(code == BTN_TL2, code, true, nowNs, out); break;
         case BTN_START:   // Ctrl+L: on the press, or a combo's button on the release, as the stick clicks
             if (combo) startArmed_ = true;
             else chord(KEY_L, false, out);
@@ -243,7 +294,7 @@ void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
     }
 }
 
-void BrowserMode::release(uint16_t code, std::vector<OutEvent>* out) {
+void BrowserMode::release(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out) {
     if (chordDown_.erase(code)) {   // the chord's: no action
         if (chord_ && !chordDown_.count(static_cast<uint16_t>(chordCombo_.linuxCode(0))) &&
             !chordDown_.count(static_cast<uint16_t>(chordCombo_.linuxCode(1)))) {
@@ -276,8 +327,8 @@ void BrowserMode::release(uint16_t code, std::vector<OutEvent>* out) {
             }
             break;
         }
-        case BTN_TR2: setClick(BTN_LEFT, code, false, out); break;
-        case BTN_TL2: setClick(BTN_RIGHT, code, false, out); break;
+        case BTN_TR2:
+        case BTN_TL2: trigger(code == BTN_TL2, code, false, nowNs, out); break;
         case BTN_START:
             if (startArmed_) {
                 startArmed_ = false;
@@ -301,6 +352,7 @@ void BrowserMode::setActive(bool on, int64_t nowNs, std::vector<OutEvent>* out) 
     if (on == active_) return;
     active_ = on;
     fx_ = fy_ = fw_ = fh_ = 0;
+    wheelX_ = wheelY_ = 0;
     startArmed_ = chord_ = false;
     thumbArmed_[0] = thumbArmed_[1] = false;
     chordDown_.clear();
@@ -339,10 +391,11 @@ void BrowserMode::setActive(bool on, int64_t nowNs, std::vector<OutEvent>* out) 
 // Whether a tick would move or scroll anything.
 bool BrowserMode::moving() const {
     if (!active_ || chord_) return false;
-    if ((hatX_ || hatY_) && (cursor_ || selectHeld())) return true;
+    if ((hatX_ || hatY_) && dpadUse() != bp::DpadUse::Arrows) return true;
+    if (triggerScroll()) return true;
     if (std::hypot(stickPart(ABS_RX), stickPart(ABS_RY)) > kCursorDeadZone) return true;
     const double lx = stickPart(ABS_X), ly = stickPart(ABS_Y);
-    if (!rightStick_) return std::hypot(lx, ly) > kCursorDeadZone;
+    if (bp::leftStickPoints(use_)) return std::hypot(lx, ly) > kCursorDeadZone;
     return std::fabs(lx) > kScrollDeadZone || std::fabs(ly) > kScrollDeadZone;
 }
 
@@ -387,7 +440,7 @@ void BrowserMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
                         if (e.code == BTN_DPAD_UP) setHat(hatX_, -1, nowNs);
                         if (e.code == BTN_DPAD_DOWN) setHat(hatX_, 1, nowNs);
                     }
-                    press(e.code, &made);
+                    press(e.code, nowNs, &made);
                 }
             } else {
                 held_.erase(e.code);
@@ -398,7 +451,7 @@ void BrowserMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
                     if (e.code == BTN_DPAD_UP && hatY_ < 0) setHat(hatX_, 0, nowNs);
                     if (e.code == BTN_DPAD_DOWN && hatY_ > 0) setHat(hatX_, 0, nowNs);
                 }
-                if (active_ && !wasSuppressed) release(e.code, &made);
+                if (active_ && !wasSuppressed) release(e.code, nowNs, &made);
             }
         } else {
             Axis& axis = axes_[e.code];
@@ -407,7 +460,6 @@ void BrowserMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
             if (e.code == ABS_HAT0Y) setHat(hatX_, sign(e.value), nowNs);
             if (active_ && (e.code == ABS_HAT0X || e.code == ABS_HAT0Y)) hatChanged(&made);
             if (active_ && axis.trigger) {
-                const uint16_t button = e.code == ABS_RZ ? BTN_LEFT : BTN_RIGHT;
                 const bool was = triggerDown_.count(e.code) > 0;
                 if (chord_ || triggerLatched_.count(e.code)) {
                     // The hotkey layer's pull (during the chord), or one held since a chord or a switch:
@@ -418,13 +470,14 @@ void BrowserMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
                                              nanotrig::releasePoint(axis.min, axis.max)) != was) {
                     if (was) triggerDown_.erase(e.code);
                     else triggerDown_.insert(e.code);
-                    setClick(button, e.code, !was, &made);
+                    trigger(e.code == ABS_Z, e.code, !was, nowNs, &made);
                 }
             }
         }
         if (!active_) kept.push_back(e);
     }
     if (tagPending) kept.push_back(tag);
+    useChanged(nowNs);
     if (active_ && moving() && nextStep_ < 0) nextStep_ = nowNs;
     kept.insert(kept.end(), made.begin(), made.end());
     *evs = std::move(kept);
@@ -435,36 +488,44 @@ void BrowserMode::tick(int64_t nowNs, std::vector<OutEvent>* out) {
     nextStep_ = nowNs + kTickNs;
     if (chord_) {   // the hotkey layer's while the chord is held: no pointer or scroll
         fx_ = fy_ = fw_ = fh_ = 0;
+        wheelX_ = wheelY_ = 0;
         nextStep_ = -1;   // filter() starts the steps again
         return;
     }
     // The cursor: the right stick, on a square curve for precision near the centre. On a device whose one
-    // stick is the left, that one too: a right stick is then a controller's.
+    // stick is the left, that one too.
     double dx = 0, dy = 0, sx = 0, sy = 0;
-    const auto cursor = [&](uint16_t x, uint16_t y) {
+    const auto point = [&](uint16_t x, uint16_t y) {
         const double px = stickPart(x), py = stickPart(y);
         const double mag = std::hypot(px, py);
         if (mag <= kCursorDeadZone) return;
         dx += px * mag * kCursorSpeed;
         dy += py * mag * kCursorSpeed;
     };
-    cursor(ABS_RX, ABS_RY);
-    if (!rightStick_) cursor(ABS_X, ABS_Y);
+    point(ABS_RX, ABS_RY);
+    if (bp::leftStickPoints(use_)) point(ABS_X, ABS_Y);
     // The wheel: the left stick, where it is not the cursor's, on the same curve per axis.
-    if (rightStick_) {
+    if (!bp::leftStickPoints(use_)) {
         const double wx = stickPart(ABS_X), wy = stickPart(ABS_Y);
         if (std::fabs(wx) > kScrollDeadZone) sx = wx * std::fabs(wx) * kScrollSpeed;
         if (std::fabs(wy) > kScrollDeadZone) sy = wy * std::fabs(wy) * kScrollSpeed;
     }
-    // The d-pad: the wheel with Select, else the cursor in cursor mode, faster the longer it is held.
+    // The d-pad as the cursor or the wheel (dpadUse), and L2/R2 as the wheel, faster the longer they are held.
+    const auto speedAt = [&](double min, double max, int64_t since) {
+        return min + (max - min) * bp::ramp(double(nowNs - since) / 1e6);
+    };
+    int wheelX = 0, wheelY = triggerScroll();
+    if (wheelY) sy += wheelY * speedAt(kDpadScrollMin, kDpadScrollMax, scrollSince_);
     if (hatX_ || hatY_) {
-        const double ramp = std::min(1.0, double(nowNs - hatSince_) / kDpadRampNs);
-        if (selectHeld()) {
-            const double speed = kDpadScrollMin + (kDpadScrollMax - kDpadScrollMin) * ramp;
+        const bp::DpadUse what = dpadUse();
+        if (what == bp::DpadUse::Scroll) {
+            const double speed = speedAt(kDpadScrollMin, kDpadScrollMax, hatSince_);
             sx += hatX_ * speed;
             sy += hatY_ * speed;
-        } else if (cursor_) {
-            const double speed = kDpadCursorMin + (kDpadCursorMax - kDpadCursorMin) * ramp;
+            wheelX = hatX_;
+            if (hatY_) wheelY = hatY_;
+        } else if (what == bp::DpadUse::Pointer) {
+            const double speed = speedAt(kDpadCursorMin, kDpadCursorMax, hatSince_) * bp::diagonal(use_, hatX_, hatY_);
             dx += hatX_ * speed;
             dy += hatY_ * speed;
         }
@@ -474,6 +535,10 @@ void BrowserMode::tick(int64_t nowNs, std::vector<OutEvent>* out) {
     // A direction that stopped keeps no part of a step for the next time.
     fw_ = sy == 0 ? 0 : fw_ - sy;
     fh_ = sx == 0 ? 0 : fh_ + sx;
+    if (bp::stepsAtOnce(use_, wheelY_, wheelY)) fw_ = -wheelY;
+    if (bp::stepsAtOnce(use_, wheelX_, wheelX)) fh_ = wheelX;
+    wheelX_ = wheelX;
+    wheelY_ = wheelY;
     const int ix = (int)fx_, iy = (int)fy_, iw = (int)fw_, ih = (int)fh_;
     fx_ -= ix; fy_ -= iy; fw_ -= iw; fh_ -= ih;
     if (ix) out->push_back(OutEvent{Dev::Mouse, EV_REL, REL_X, ix});

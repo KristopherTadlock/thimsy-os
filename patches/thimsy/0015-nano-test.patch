@@ -17988,7 +17988,7 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..5fa626cfc29
+index 00000000000..2d332b82c2a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 @@ -0,0 +1,385 @@
@@ -17996,16 +17996,16 @@ index 00000000000..5fa626cfc29
 +  "table": "table.json",
 +  "cases": [
 +    {"name": "cube by model, any case", "props": {"ro.product.vendor.model": "rgcube"},
-+     "id": "cube", "stick_clicks": true, "function_linux": [68, 316], "function_android": ["F10", "BUTTON_MODE"],
++     "id": "cube", "stick_clicks": true, "sticks": "left,right", "function_linux": [68, 316], "function_android": ["F10", "BUTTON_MODE"],
 +     "gamepad_only": [true, false], "back_linux": [158], "shared_back": false, "modifiers": [68, 316], "home_function": false, "home_linux": [], "function_prompt": "Anbernic"},
 +    {"name": "cube by its odm model", "props": {"ro.product.odm.model": "RGCUBE"},
-+     "id": "cube", "stick_clicks": true, "function_linux": [68, 316], "function_android": ["F10", "BUTTON_MODE"],
++     "id": "cube", "stick_clicks": true, "sticks": "left,right", "function_linux": [68, 316], "function_android": ["F10", "BUTTON_MODE"],
 +     "gamepad_only": [true, false], "back_linux": [158], "shared_back": false, "modifiers": [68, 316], "home_function": false, "home_linux": [], "function_prompt": "Anbernic"},
 +    {"name": "a value from a list, back from the default", "props": {"ro.gammaos.device": "dsb"},
-+     "id": "modeonly", "stick_clicks": false, "function_linux": [316], "function_android": ["BUTTON_MODE"],
++     "id": "modeonly", "stick_clicks": false, "sticks": "none", "function_linux": [316], "function_android": ["BUTTON_MODE"],
 +     "gamepad_only": [false], "back_linux": [158], "shared_back": false, "modifiers": [316], "home_function": false, "home_linux": [], "function_prompt": "Mode"},
 +    {"name": "every property of an alternative must match", "props": {"ro.board.platform": "ums512", "ro.product.vendor.manufacturer": "ANBERNIC"},
-+     "id": "backonly", "stick_clicks": true, "function_linux": [], "function_android": [],
++     "id": "backonly", "stick_clicks": true, "sticks": "left", "function_linux": [], "function_android": [],
 +     "gamepad_only": [], "back_linux": [158], "shared_back": true, "modifiers": [158], "home_function": false, "home_linux": [], "function_prompt": "Back"},
 +    {"name": "half an alternative is no match", "props": {"ro.board.platform": "ums512", "ro.product.vendor.manufacturer": "Other"},
 +     "id": "default", "function_linux": [68, 316, 172], "function_android": ["F10", "BUTTON_MODE", "HOME"],
@@ -18023,7 +18023,7 @@ index 00000000000..5fa626cfc29
 +     "id": "menu-is-back", "function_linux": [], "function_android": [],
 +     "gamepad_only": [], "back_linux": [316], "shared_back": true, "modifiers": [316], "home_function": false, "home_linux": [], "function_prompt": "Menu"},
 +    {"name": "a model string with a space", "props": {"ro.product.vendor.model": "rg 476h"},
-+     "id": "spaced", "function_linux": [68], "function_android": ["F10"],
++     "id": "spaced", "sticks": "left,right", "function_linux": [68], "function_android": ["F10"],
 +     "gamepad_only": [true], "back_linux": [158], "shared_back": false, "modifiers": [68], "home_function": false, "home_linux": [], "function_prompt": "Anbernic"},
 +    {"name": "the same model without its space is no match", "props": {"ro.product.vendor.model": "RG476H"},
 +     "id": "default", "function_linux": [68, 316, 172], "function_android": ["F10", "BUTTON_MODE", "HOME"],
@@ -18379,10 +18379,10 @@ index 00000000000..5fa626cfc29
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json
 new file mode 100644
-index 00000000000..53c8e04dcc2
+index 00000000000..1f55e696f4c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json
-@@ -0,0 +1,98 @@
+@@ -0,0 +1,101 @@
 +{
 +  "version": 1,
 +  "default": {
@@ -18405,12 +18405,14 @@ index 00000000000..53c8e04dcc2
 +    },
 +    {
 +      "id": "modeonly",
++      "sticks": [],
 +      "match": {"ro.gammaos.device": ["dsa", "dsb"]},
 +      "function": [{"label": "Mode", "linux": 316, "android": "BUTTON_MODE"}],
 +      "stick_clicks": false
 +    },
 +    {
 +      "id": "backonly",
++      "sticks": ["left"],
 +      "match": [{"ro.board.platform": "ums512", "ro.product.vendor.manufacturer": "Anbernic"}],
 +      "function": [],
 +      "fallback": "back",
@@ -18437,6 +18439,7 @@ index 00000000000..53c8e04dcc2
 +    },
 +    {
 +      "id": "spaced",
++      "sticks": ["left", "middle"],
 +      "match": {"ro.product.vendor.model": ["RG 406H", "RG 476H"]},
 +      "function": [{"label": "Anbernic", "linux": 68, "android": "F10", "gamepad_only": true}]
 +    },
@@ -41738,6 +41741,134 @@ index 00000000000..cb7f70e8aa9
 +    EXPECT_TRUE(line.rgba == nanoboot::renderStatus(b.art, 640, 480, "Starting up").rgba);
 +    EXPECT_FALSE(line.rgba.empty());
 +}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBrowserPad_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBrowserPad_test.cpp
+new file mode 100644
+index 00000000000..9125108aaa3
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBrowserPad_test.cpp
+@@ -0,0 +1,122 @@
++// The browser controls' shared rules (NanoBrowserPad.h, CU-BROWSER-PADS): the layout of each kind of device, what
++// the D-pad does in each, the speeds' rules, and the hint.
++
++#include <gtest/gtest.h>
++
++#include <string>
++
++#include "NanoBrowserPad.h"
++
++using namespace android::browserpad;
++using android::dpadaxis::Sticks;
++
++TEST(BrowserPad, TheLayoutOfEachDevice) {
++    EXPECT_EQ(Layout::Two, layoutOf({true, true}));
++    EXPECT_EQ(Layout::Left, layoutOf({true, false}));
++    EXPECT_EQ(Layout::Right, layoutOf({false, true}));
++    EXPECT_EQ(Layout::None, layoutOf({false, false}));
++    // A device that does not say, and one that says it in words.
++    EXPECT_EQ(Layout::Two, layoutOf(Sticks()));
++    EXPECT_EQ(Layout::Two, layoutOf(android::dpadaxis::parseSticks("")));
++    EXPECT_EQ(Layout::None, layoutOf(android::dpadaxis::parseSticks("none")));
++}
++
++TEST(BrowserPad, NamesReadBack) {
++    for (Layout l : kLayouts) {
++        Layout back = l == Layout::Two ? Layout::None : Layout::Two;
++        EXPECT_TRUE(parse(name(l), &back));
++        EXPECT_EQ(l, back);
++    }
++    Layout l = Layout::Left;
++    EXPECT_FALSE(parse("", &l));
++    EXPECT_FALSE(parse("both", &l));
++    EXPECT_EQ(Layout::Left, l);
++}
++
++TEST(BrowserPad, CursorModeFromTheStartWhereAStickIsMissing) {
++    for (Layout l : kLayouts) EXPECT_EQ(l != Layout::Two, startsInCursorMode(l)) << name(l);
++}
++
++TEST(BrowserPad, WhatTheDpadDoes) {
++    for (Layout l : {Layout::Two, Layout::None}) {
++        EXPECT_EQ(DpadUse::Arrows, dpadUse(l, false, false));
++        EXPECT_EQ(DpadUse::Pointer, dpadUse(l, true, false));
++        EXPECT_EQ(DpadUse::Scroll, dpadUse(l, false, true));
++        EXPECT_EQ(DpadUse::Scroll, dpadUse(l, true, true));
++    }
++    for (Layout l : {Layout::Left, Layout::Right}) {
++        EXPECT_EQ(DpadUse::Arrows, dpadUse(l, false, false));
++        EXPECT_EQ(DpadUse::Scroll, dpadUse(l, true, false));
++        EXPECT_EQ(DpadUse::Scroll, dpadUse(l, false, true));
++        EXPECT_EQ(DpadUse::Arrows, dpadUse(l, true, true));
++    }
++}
++
++TEST(BrowserPad, TriggersAndSticks) {
++    for (Layout l : kLayouts) {
++        EXPECT_EQ(l == Layout::None, triggersScroll(l)) << name(l);
++        EXPECT_EQ(l == Layout::Left, leftStickPoints(l)) << name(l);
++    }
++}
++
++TEST(BrowserPad, TheRampTakesASecond) {
++    EXPECT_EQ(0.0, ramp(-5));
++    EXPECT_EQ(0.0, ramp(0));
++    EXPECT_EQ(0.5, ramp(500));
++    EXPECT_EQ(1.0, ramp(1000));
++    EXPECT_EQ(1.0, ramp(60000));
++}
++
++TEST(BrowserPad, WhenTheRampStartsAgain) {
++    for (Layout l : kLayouts) {
++        EXPECT_FALSE(rampRestarts(l, 1, 0, 1, 0)) << name(l);
++        EXPECT_TRUE(rampRestarts(l, 0, 0, 1, 0)) << name(l);
++        EXPECT_TRUE(rampRestarts(l, 1, 0, 0, 0)) << name(l);
++        EXPECT_EQ(l == Layout::Two, rampRestarts(l, 1, 0, 1, 1)) << name(l);   // the thumb rolls on
++        EXPECT_EQ(l == Layout::Two, rampRestarts(l, 1, 1, 0, 1)) << name(l);
++    }
++}
++
++TEST(BrowserPad, AHeldDpadThatChangesItsUseStartsSlowly) {
++    for (Layout l : kLayouts) {
++        EXPECT_FALSE(useRestarts(l, DpadUse::Pointer, DpadUse::Pointer)) << name(l);
++        EXPECT_EQ(l != Layout::Two, useRestarts(l, DpadUse::Scroll, DpadUse::Pointer)) << name(l);
++        EXPECT_EQ(l != Layout::Two, useRestarts(l, DpadUse::Arrows, DpadUse::Scroll)) << name(l);
++    }
++}
++
++TEST(BrowserPad, SelectAndXReloadsWhereAStickIsMissing) {
++    for (Layout l : kLayouts) EXPECT_EQ(l != Layout::Two, selectReloads(l)) << name(l);
++}
++
++TEST(BrowserPad, ADiagonalIsNoFaster) {
++    EXPECT_EQ(1.0, diagonal(Layout::Two, 1, 1));
++    for (Layout l : {Layout::Left, Layout::Right, Layout::None}) {
++        EXPECT_EQ(1.0, diagonal(l, 1, 0));
++        EXPECT_EQ(1.0, diagonal(l, 0, -1));
++        const double part = diagonal(l, 1, -1);
++        EXPECT_NEAR(1.0, 2 * part * part, 0.001);
++    }
++}
++
++TEST(BrowserPad, ATapScrollsOneStep) {
++    for (Layout l : {Layout::Left, Layout::Right, Layout::None}) {
++        EXPECT_TRUE(stepsAtOnce(l, 0, 1));
++        EXPECT_TRUE(stepsAtOnce(l, 1, -1));
++        EXPECT_FALSE(stepsAtOnce(l, 1, 1));
++        EXPECT_FALSE(stepsAtOnce(l, 1, 0));
++    }
++    EXPECT_FALSE(stepsAtOnce(Layout::Two, 0, 1));
++}
++
++TEST(BrowserPad, TheHint) {
++    Layout l = Layout::Two;
++    EXPECT_FALSE(parseHint("two", &l));
++    EXPECT_FALSE(parseHint("", &l));
++    for (Layout want : {Layout::Left, Layout::Right, Layout::None}) {
++        EXPECT_TRUE(parseHint(name(want), &l));
++        EXPECT_EQ(want, l);
++    }
++    EXPECT_STREQ(hint(Layout::Left), hint(Layout::Right));
++    EXPECT_NE(std::string(hint(Layout::Left)), hint(Layout::None));
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoBtRows_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoBtRows_test.cpp
 new file mode 100644
 index 00000000000..137e11ee880
@@ -50507,10 +50638,10 @@ index 00000000000..ecaeffd6bdd
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..9e480c7bce6
+index 00000000000..e717d7e1d61
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2332 @@
+@@ -0,0 +1,2480 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -51965,7 +52096,8 @@ index 00000000000..9e480c7bce6
 +        for (const DeviceId& d : {thimsy, unknown}) {
 +            const PadModel pad = padModelFor(d, {cubeSpec()}, gp);
 +            std::map<std::string, std::vector<Phys>> phys;
-+            for (const Row& row : build(env, ctx, pad, catalog()).rows) phys[row.consoleName] = row.phys;
++            for (const Row& row : build(env, ctx, pad, catalog()).rows)
++                if (row.keys.empty()) phys[row.consoleName] = row.phys;   // a button alone
 +            const auto want = [&](Phys p) { return std::vector<Phys>{on ? swappedPhys(p) : p}; };
 +            EXPECT_TRUE(phys["Enter"] == want(Phys::South)) << swap << " " << d.vendor;
 +            EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
@@ -51973,9 +52105,87 @@ index 00000000000..9e480c7bce6
 +            EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
 +            Context cog = ctx;   // what thimsy-padd sends for it to Cog
 +            cog.browserNoBookmarks = true;
-+            for (const Row& row : build(env, cog, pad, catalog()).rows) phys[row.consoleName] = row.phys;
++            for (const Row& row : build(env, cog, pad, catalog()).rows)
++                if (row.keys.empty()) phys[row.consoleName] = row.phys;
 +            EXPECT_TRUE(phys["Block ads on/off"] == want(Phys::North)) << swap << " " << d.vendor;
 +        }
++    }
++}
++
++// CU-BROWSER-PADS: the map shows the layout in use, by the sticks of the pad in hand. Where one is missing the browser
++// opens in cursor mode, so that is the row's text and the other the note. The RG ARC's own letters.
++TEST(ButtonMapBrowser, TheLayoutOfADeviceThatLacksAStick) {
++    std::map<std::string, std::string> props;
++    ReaderEnv env;
++    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
++    env.paths.browserPadAlways = true;
++    env.paths.facesByPrint = true;
++    Context web;
++    web.kind = Context::kBrowser;
++    web.browserPkg = "emu:cog";
++    web.browserNoBookmarks = true;
++    const auto printed = [](int evdev) -> std::string {
++        return evdev == 304 ? "B" : evdev == 305 ? "A" : evdev == 307 ? "X" : evdev == 308 ? "Y" : "";
++    };
++    using Table = std::map<std::string, std::string>;   // the buttons -> the text, "text / note" with one
++    const auto table = [&](const dpadaxis::Sticks& sticks, std::string* hint = nullptr) {
++        GamepadState gp = gamepadStateFrom(env.prop);
++        gp.axisHotkeys = true;
++        PadModel m = padModelForPadd(paddPlayerOne(), nanoslots::Slots(), {}, gp, -1, printed);
++        m.givenByPrint = givenByPrint(env.paths, web, m);
++        m.sticks = sticks;
++        Table out;
++        for (const Row& row : build(env, web, m, catalog()).rows) {
++            if (row.dim) continue;
++            EXPECT_TRUE(out.emplace(rowKeys(row, m), row.consoleName + (row.note.empty() ? "" : " / " + row.note)).second)
++                    << rowKeys(row, m);
++        }
++        if (hint) *hint = browserHintText(browserpad::hint(browserpad::layoutOf(sticks)), env, m);
++        return out;
++    };
++    const std::string combo = "Passes through to the system (hotkeys, hold to quit)";
++    const Table same = {
++        {"A", "Left click (hold to drag) / Cursor mode off: Enter"}, {"B", "Back"},
++        {"X", "Right click / Cursor mode off: Refresh"}, {"Y", "Block ads on/off"}, {"L1", "Previous tab"},
++        {"R1", "Next tab"}, {"L3", "Close tab"}, {"R3", "New tab"}, {"Start", "Address bar"},
++        {"Select + L1", "Close tab"}, {"Select + R1", "New tab"}, {"Select + X", "Refresh"},
++        {"Select + Y", "Mobile or desktop pages"}, {"Select + A", "Cursor mode on/off"}};
++    const auto with = [](Table t, const Table& more) { t.insert(more.begin(), more.end()); return t; };
++    std::string hint;
++    EXPECT_EQ(with(same, {{"D-pad", "Move the cursor / Cursor mode off: Arrow keys"}, {"L2", "Scroll up"},
++                          {"R2", "Scroll down"}, {"Select + D-pad", "Scroll"}}),
++              table({false, false}, &hint));
++    EXPECT_EQ("D-pad: cursor. A: click. L2 / R2: scroll. Select + A: arrow keys.", hint);
++    const Table one = with(same, {{"D-pad", "Scroll / Cursor mode off: Arrow keys"}, {"L2", "Right click (hold to drag)"},
++                                  {"R2", "Left click (hold to drag)"},
++                                  {"Select + D-pad", "Arrow keys / Cursor mode off: Scroll"}});
++    EXPECT_EQ(with(one, {{"Left stick", "Mouse cursor"}}), table({true, false}, &hint));
++    EXPECT_EQ("Stick: cursor. D-pad: scroll. A: click. Select + A: arrow keys.", hint);
++    EXPECT_EQ(with(one, {{"Right stick", "Mouse cursor"}}), table({false, true}));
++    // A hotkey combo has its row in every layout once it is chosen: none is by default.
++    for (const dpadaxis::Sticks& sticks : {dpadaxis::Sticks{false, false}, dpadaxis::Sticks{true, false},
++                                           dpadaxis::Sticks{false, true}, dpadaxis::Sticks{true, true}}) {
++        props.clear();
++        const Table off = table(sticks);
++        props["persist.gammaos.hotkeys.combo"] = "BUTTON_START+BUTTON_SELECT";
++        EXPECT_EQ(with(off, {{"Start + Select", combo}}), table(sticks));
++        props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
++        EXPECT_EQ(with(off, {{"L3 + R3", combo}}), table(sticks));
++        props.clear();
++    }
++    const Table two = table({true, true});
++    EXPECT_EQ("Enter / Cursor mode: Left click (hold to drag)", two.at("A"));
++    EXPECT_EQ("Arrow keys / Cursor mode: Move the cursor", two.at("D-pad"));
++    EXPECT_EQ("Scroll", two.at("Left stick"));
++    EXPECT_EQ("Mouse cursor", two.at("Right stick"));
++    EXPECT_EQ("Left click (hold to drag)", two.at("R2"));
++    EXPECT_EQ(0u, two.count("Select + X"));   // X itself there
++    // Every text of every layout is one the user's language has, and every layout named is one there is.
++    const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
++    for (const BrowserRow& r : catalog().browser) {
++        for (const std::string& s : {r.action, r.cursorAction, r.noBookmarks}) EXPECT_TRUE(s.empty() || ui.count(s)) << s;
++        browserpad::Layout l;
++        for (const std::string& n : r.layouts) EXPECT_TRUE(browserpad::parse(n, &l)) << n;
 +    }
 +}
 +
@@ -52532,7 +52742,7 @@ index 00000000000..9e480c7bce6
 +        const PadModel m = pad(tag, ctx);
 +        std::map<std::string, std::string> out;
 +        for (const Row& row : build(env, ctx, m, catalog()).rows)
-+            out[row.consoleId.empty() ? row.consoleName : row.consoleId] = rowKeys(row, m);
++            out.emplace(row.consoleId.empty() ? row.consoleName : row.consoleId, rowKeys(row, m));   // X before Select + X
 +        return out;
 +    };
 +    for (const int tag : {1, 2}) {   // the same letters on both pads
@@ -52649,11 +52859,13 @@ index 00000000000..9e480c7bce6
 +struct PspMap {
 +    std::map<std::string, std::vector<Phys>> phys;   // by the PSP's control
 +    std::map<std::string, std::string> hotkeys;      // by action
++    std::vector<std::string> notes;
 +};
 +
 +// PPSSPP's built-in controls on a pad behind gammapad (Android) or thimsy-padd (Linux), with the settings
 +// RULES (their keys without "persist.gammaos.gamepad.").
-+PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules) {
++PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules,
++               dpadaxis::Mode axis = dpadaxis::Mode::Dpad, dpadaxis::Faces faces = dpadaxis::Faces::Diamond) {
 +    nanotest::TempDir t("bmappadrules");
 +    const std::string prefix = "persist.gammaos.gamepad.";
 +    ReaderEnv env;
@@ -52676,7 +52888,12 @@ index 00000000000..9e480c7bce6
 +    ctx.emulator = "ppsspp";
 +    ctx.systemId = "psp";
 +    PspMap out;
-+    const MapResult r = build(env, ctx, padModel(spec, gp), catalog());
++    PadModel pad = padModel(spec, gp);
++    pad.sticks = {false, false};
++    pad.dpadAxis = axis;
++    pad.faces = faces;
++    const MapResult r = build(env, ctx, pad, catalog());
++    out.notes = r.headerNotes;
 +    for (const Row& row : r.rows) out.phys[row.consoleId] = row.phys;
 +    for (const HotkeyRow& h : r.hotkeys) out.hotkeys[h.action] = h.keys;
 +    return out;
@@ -52725,6 +52942,68 @@ index 00000000000..9e480c7bce6
 +    EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
 +    EXPECT_EQ(1u, m.phys.count("dpad-up"));
 +    EXPECT_TRUE(m.phys["dpad-up"].empty());
++}
++
++// D-pad Acts As (CU-DPAD-AXIS): the map shows what the d-pad and, with Both, the face buttons are to the game,
++// and says so in its line.
++TEST(ButtonMapPadRules, DpadDirection) {
++    for (bool padd : {false, true}) {
++        SCOPED_TRACE(padd ? "padd" : "gammapad");
++        PadSpec s = specBehind(padd);
++        s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
++                                    [](const PadSpec::Axis& a) { return physIsLStick(a.pos) || physIsRStick(a.pos); }),
++                     s.axes.end());
++        EXPECT_TRUE(pspWith(padd, s, {}).notes.empty());
++        PspMap m = pspWith(padd, s, {}, dpadaxis::Mode::Left);
++        EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
++        EXPECT_TRUE(m.phys["dpad-up"].empty());
++        EXPECT_FALSE(m.phys["btn-cross"].empty());
++        ASSERT_EQ(1u, m.notes.size());
++        EXPECT_EQ("D-pad: Left Stick", m.notes[0]);
++        m = pspWith(padd, s, {}, dpadaxis::Mode::Both);
++        EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
++        EXPECT_TRUE(m.phys["btn-cross"].empty());
++        EXPECT_TRUE(m.phys["btn-triangle"].empty());
++        m = pspWith(padd, s, {}, dpadaxis::Mode::Right);
++        EXPECT_TRUE(m.phys["dpad-up"].empty());
++        EXPECT_FALSE(m.phys["btn-cross"].empty());
++    }
++}
++
++// With Both, which button pushes the right stick to the right: the one that lies there, on the ARC the printed B
++// (BTN_SOUTH). Seen through an Axis to Button rule on that half of the axis.
++TEST(ButtonMapPadRules, TheFaceButtonThatIsRight) {
++    for (bool padd : {false, true}) {
++        SCOPED_TRACE(padd ? "padd" : "gammapad");
++        PadSpec s = specBehind(padd);
++        s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
++                                    [](const PadSpec::Axis& a) { return physIsLStick(a.pos) || physIsRStick(a.pos); }),
++                     s.axes.end());
++        const std::map<std::string, std::string> rule = {{"axis_btn", "3:311:50:40:h"}};
++        const std::vector<Phys> diamond = {Phys::East, Phys::R1}, arc = {Phys::South, Phys::R1};
++        EXPECT_TRUE(pspWith(padd, s, rule, dpadaxis::Mode::Both).phys["btn-r"] == diamond);
++        EXPECT_TRUE(pspWith(padd, s, rule, dpadaxis::Mode::Both, dpadaxis::Faces::Saturn).phys["btn-r"] == arc);
++    }
++}
++
++// Its hotkeys: the directions the device has, none with both sticks.
++TEST(ButtonMapHotkeys, DpadDirectionsOnADeviceThatLacksAStick) {
++    ReaderEnv env;
++    const auto find = [&](const PadModel& pad) {
++        std::map<std::string, std::string> keys;
++        for (const auto& r : chordRows({}, env, pad, "F")) keys[r.action] = r.keys;
++        return keys;
++    };
++    PadModel pad = cube(true);
++    EXPECT_EQ(0u, find(pad).count("D-pad: Left Stick"));
++    pad.sticks = {false, false};
++    EXPECT_EQ("F + " + pad.labelOf(Phys::DLeft), find(pad)["D-pad: Left Stick"]);
++    EXPECT_EQ("F + " + pad.labelOf(Phys::DRight), find(pad)["D-pad: Right Stick"]);
++    EXPECT_EQ("F + " + pad.labelOf(Phys::DUp), find(pad)["D-pad: Left Stick, Buttons: Right Stick"]);
++    EXPECT_EQ("F + " + pad.labelOf(Phys::DDown), find(pad)["D-pad: Normal"]);
++    pad.sticks = {true, false};
++    EXPECT_EQ(0u, find(pad).count("D-pad: Left Stick"));
++    EXPECT_EQ(1u, find(pad).count("D-pad: Right Stick"));
 +}
 +
 +// The left trigger presses R1. gammapad's rules name its virtual pad's axes (10 the left trigger, 2 the
@@ -55322,10 +55601,10 @@ index 00000000000..1c16c068bc2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 new file mode 100644
-index 00000000000..715cd3048d7
+index 00000000000..0e082227c30
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,364 @@
 +#include <gtest/gtest.h>
 +
 +#include <map>
@@ -55558,6 +55837,31 @@ index 00000000000..715cd3048d7
 +}
 +
 +// The function button let go, and held 3 s; the same cases hold ThimsyDeviceKeys.
++// D-pad Acts As's sticks (CU-DPAD-AXIS): a table entry's list, and on Linux thimsy-prop's word. What does not
++// say counts as both, so nothing is offered on a guess.
++TEST(DeviceKeys, TheBuiltInSticks) {
++    const struct { const char* field; bool left, right; } cases[] = {
++        {R"(, "sticks": [])", false, false},
++        {R"(, "sticks": ["left"])", true, false},
++        {R"(, "sticks": ["right"])", false, true},
++        {R"(, "sticks": ["left", "right"])", true, true},
++        {"", true, true},
++        {R"(, "sticks": "none")", true, true},
++        {R"(, "sticks": ["middle"])", true, true},
++    };
++    for (const auto& c : cases) {
++        const std::string json = std::string(R"({"devices": [{"id": "x", "match": {"m": "x"})") + c.field + "}]}";
++        const devkeys::Map m = devkeys::resolve(json, props({{"m", "x"}}));
++        EXPECT_EQ(m.id, "x") << c.field;
++        EXPECT_EQ(m.sticks.left, c.left) << c.field;
++        EXPECT_EQ(m.sticks.right, c.right) << c.field;
++        EXPECT_FALSE(dpadaxis::offered(devkeys::resolve(json, props({})).sticks));   // another device
++    }
++    const devkeys::Map arc = devkeys::fromDeviceProps(props({{"ro.thimsy.device.stick_names", "none"}}));
++    EXPECT_EQ(dpadaxis::choices(arc.sticks).size(), 4u);
++    EXPECT_FALSE(dpadaxis::offered(devkeys::fromDeviceProps(props({})).sticks));
++}
++
 +TEST(DeviceKeys, FunctionReleaseAndHold) {
 +    njson::Value doc;
 +    ASSERT_TRUE(njson::parse(slurp(nanotest::fixture("devkeys/cases.json")), &doc));
@@ -59750,6 +60054,139 @@ index 00000000000..fffccd91971
 +    std::string t = mine;
 +    EXPECT_FALSE(dolwii::moveToOthers(&t, "Thimsy Mario Galaxy", "Thimsy Co-Star"));
 +    EXPECT_EQ(mine, t);
++}
+diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDpadAxis_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDpadAxis_test.cpp
+new file mode 100644
+index 00000000000..57beb0264d6
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDpadAxis_test.cpp
+@@ -0,0 +1,127 @@
++// D-pad Acts As's shared rules (NanoDpadAxis.h, CU-DPAD-AXIS): which modes a device has, the hotkeys, the
++// face buttons by position, the reset and the kept choice, the daemon's word, and the sticks in the pipeline.
++#include <gtest/gtest.h>
++
++#include "NanoDpadAxis.h"
++#include "NanoPadTransform.h"
++
++using namespace android;
++using dpadaxis::Mode;
++using dpadaxis::Sticks;
++
++TEST(DpadAxis, ChoicesByTheDevicesSticks) {
++    using M = std::vector<Mode>;
++    EXPECT_EQ(dpadaxis::choices(Sticks{false, false}), (M{Mode::Dpad, Mode::Left, Mode::Right, Mode::Both}));
++    EXPECT_FALSE(dpadaxis::offered(Sticks{true, true}));
++    EXPECT_FALSE(dpadaxis::offered(Sticks{}));   // not known
++    EXPECT_FALSE(dpadaxis::allowed(Mode::Left, Sticks{true, false}));
++    EXPECT_TRUE(dpadaxis::allowed(Mode::Right, Sticks{true, false}));
++    EXPECT_FALSE(dpadaxis::allowed(Mode::Right, Sticks{false, true}));
++    EXPECT_TRUE(dpadaxis::allowed(Mode::Left, Sticks{false, true}));
++    for (const Sticks& s : {Sticks{false, false}, Sticks{true, false}, Sticks{false, true}})
++        EXPECT_TRUE(dpadaxis::allowed(Mode::Dpad, s));
++}
++
++TEST(DpadAxis, WordsBothWays) {
++    for (Mode m : dpadaxis::kModes) {
++        Mode back = Mode::Dpad;
++        EXPECT_TRUE(dpadaxis::parse(dpadaxis::name(m), &back));
++        EXPECT_EQ(back, m);
++        EXPECT_TRUE(dpadaxis::parseSaid(dpadaxis::said(7, m), &back));
++        EXPECT_EQ(back, m);
++    }
++    Mode m = Mode::Left;
++    EXPECT_TRUE(dpadaxis::parse("", &m));
++    EXPECT_EQ(m, Mode::Dpad);
++    EXPECT_FALSE(dpadaxis::parse("Left", &m));
++    for (const char* bad : {"", "left", "3;", "3;up"}) EXPECT_FALSE(dpadaxis::parseSaid(bad, &m)) << bad;
++    for (const Sticks& s : {Sticks{false, false}, Sticks{true, false}, Sticks{false, true}, Sticks{true, true}}) {
++        const Sticks back = dpadaxis::parseSticks(dpadaxis::sticksValue(s));
++        EXPECT_EQ(back.left, s.left);
++        EXPECT_EQ(back.right, s.right);
++    }
++}
++
++TEST(DpadAxis, DirectionsAndFaceButtons) {
++    const struct { int code; Mode mode; } keys[] = {{0x222, Mode::Left}, {0x223, Mode::Right}, {0x220, Mode::Both}, {0x221, Mode::Dpad}};
++    for (const auto& k : keys) {
++        Mode m = Mode::Dpad;
++        EXPECT_TRUE(dpadaxis::isBtnDpad(k.code));
++        EXPECT_TRUE(dpadaxis::modeOfHotkey(dpadaxis::hotkeyOfDirection(k.code), &m));
++        EXPECT_EQ(m, k.mode);
++    }
++    Mode m;
++    EXPECT_FALSE(dpadaxis::modeOfHotkey(hkcombo::kSaveState, &m));
++    EXPECT_FALSE(dpadaxis::isBtnDpad(0x224));
++}
++
++// BTN_SOUTH, EAST, NORTH, WEST: by their codes on a diamond, and on the RG ARC, where they are printed B, A, X, Y,
++// B is right, A down, X left and Y up.
++TEST(DpadAxis, WhereEachFaceButtonLies) {
++    using dpadaxis::Faces;
++    const struct { Faces faces; int code, x, y; } all[] = {
++        {Faces::Diamond, 0x130, 0, 1}, {Faces::Diamond, 0x131, 1, 0}, {Faces::Diamond, 0x133, 0, -1}, {Faces::Diamond, 0x134, -1, 0},
++        {Faces::Saturn, 0x130, 1, 0}, {Faces::Saturn, 0x131, 0, 1}, {Faces::Saturn, 0x133, -1, 0}, {Faces::Saturn, 0x134, 0, -1}};
++    for (const auto& c : all) {
++        int x = 9, y = 9;
++        EXPECT_TRUE(dpadaxis::faceDirection(c.code, c.faces, &x, &y));
++        EXPECT_EQ(x, c.x) << c.code;
++        EXPECT_EQ(y, c.y) << c.code;
++        EXPECT_EQ(dpadaxis::faceAt(c.faces, c.y != 0, c.x + c.y), c.code);
++    }
++    int x, y;
++    EXPECT_FALSE(dpadaxis::faceDirection(0x136, Faces::Diamond, &x, &y));
++    EXPECT_FALSE(dpadaxis::faceDirection(0x132, Faces::Saturn, &x, &y));   // C is no part of the four
++    EXPECT_EQ(dpadaxis::facesOf("saturn"), Faces::Saturn);
++    EXPECT_EQ(dpadaxis::facesOf("nintendo"), Faces::Diamond);
++    EXPECT_EQ(dpadaxis::facesOf(""), Faces::Diamond);
++}
++
++TEST(DpadAxis, AModeWithoutADpadOrButtonsBlocksMenus) {
++    EXPECT_FALSE(dpadaxis::blocksMenus(Mode::Dpad));
++    EXPECT_FALSE(dpadaxis::blocksMenus(Mode::Left));
++    EXPECT_TRUE(dpadaxis::blocksMenus(Mode::Right));
++    EXPECT_TRUE(dpadaxis::blocksMenus(Mode::Both));
++}
++
++TEST(DpadAxis, TheStart) {
++    const Sticks none{false, false};
++    EXPECT_EQ(dpadaxis::atStart("", true, "left", none), Mode::Dpad);
++    EXPECT_EQ(dpadaxis::atStart("", false, "left", none), Mode::Left);
++    EXPECT_EQ(dpadaxis::atStart("right", true, "", none), Mode::Right);   // the daemon alone started again
++    EXPECT_EQ(dpadaxis::atStart("", false, "left", Sticks{true, false}), Mode::Dpad);
++    EXPECT_EQ(dpadaxis::atStart("", false, "nonsense", none), Mode::Dpad);
++    EXPECT_TRUE(dpadaxis::resets(""));
++    EXPECT_TRUE(dpadaxis::resets("1"));
++    EXPECT_FALSE(dpadaxis::resets("0"));
++}
++
++TEST(DpadAxis, Sentences) {
++    EXPECT_STREQ(dpadaxis::sentence(Mode::Dpad, false), "D-pad: Normal");
++    EXPECT_STREQ(dpadaxis::sentence(Mode::Dpad, true), "D-pad: Left Stick (D-Pad to Analog)");
++    EXPECT_STREQ(dpadaxis::sentence(Mode::Left, true), "D-pad: Left Stick");
++}
++
++// The sticks join after Invert and Global Sensitivity (a digital direction is always full) and before Axis Remap.
++TEST(DpadAxis, InThePipeline) {
++    padxform::Caps caps;
++    caps.axes = {padxform::kAbsX, padxform::kAbsY, padxform::kAbsRX, padxform::kAbsRY, padxform::kAbsHat0X, padxform::kAbsHat0Y};
++    padxform::Config c;
++    c.invertLeft = true;
++    padxform::Pipeline p;
++    p.setConfig(c);
++    padxform::Oriented o;
++    o.x = -1;
++    o.ry = 1;
++    p.setOriented(o);
++    padxform::State s = p.apply({}, 0, caps);
++    EXPECT_EQ(s.axes[padxform::kAbsX], padxform::kNormMin);
++    EXPECT_EQ(s.axes[padxform::kAbsRY], padxform::kNormMax);
++    c.remapAxes[padxform::kAbsX] = padxform::kAbsRX;
++    p.setConfig(c);
++    s = p.apply({}, 10, caps);
++    EXPECT_EQ(s.axes[padxform::kAbsRX], padxform::kNormMin);
++    p.setOriented({});
++    s = p.apply({}, 20, caps);
++    for (const auto& a : s.axes) EXPECT_EQ(a.second, 0) << a.first;
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDrmRing_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDrmRing_test.cpp
 new file mode 100644

@@ -60,6 +60,10 @@ THIMSY_PADD_KEY(kTapKeyRequest, "key ")
 // definition's "browser": true, never launch.json's word alone). padd's BrowserMode drives it.
 THIMSY_PADD_KEY(kGameBrowserKey, "sys.thimsy.game.browser")
 THIMSY_PADD_WATCH(kGameBrowserKey)
+// The browser controls' hint on a device that lacks a stick (nano/NanoBrowserPad.h names the same; CU-BROWSER-PADS-6):
+// padd's word to the session that it is due, with the layout, and "1" once it was given, for good.
+THIMSY_PADD_KEY(kBrowserHintSaidKey, "sys.gammaos.gamepad.browser_layout_said")
+THIMSY_PADD_KEY(kBrowserHintShownKey, "persist.gammaos.gamepad.browser_layout_hint")
 THIMSY_PADD_KEY(kTapActionRequest, "action ")
 
 // The kind of the launch in front (the session's Launch module, from its definition; written before the pids).

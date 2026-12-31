@@ -117,6 +117,7 @@ std::string fmt(const ChordAction& a) {
         case ChordAction::Kind::Function: return "fn";
         case ChordAction::Kind::FunctionHold: return "fn-hold";
         case ChordAction::Kind::Menu: return "menu";
+        case ChordAction::Kind::DpadAxis: return "d-pad " + std::to_string(a.key);
         case ChordAction::Kind::GoHome: return "go-home";
         case ChordAction::Kind::Tap: return "tap";
     }

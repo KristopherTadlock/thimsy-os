@@ -46,12 +46,14 @@ public class BackSelectCheck {
     static final class SystemClock { static long uptimeMillis() { return clock; } }
     static final class Slog { static void w(String t, String m) {} }
     static final class KeyEvent {
-        static final int KEYCODE_BACK = 4, KEYCODE_BUTTON_R1 = 103;
+        static final int KEYCODE_BACK = 4, KEYCODE_BUTTON_R1 = 103, KEYCODE_BUTTON_THUMBL = 106,
+                KEYCODE_BUTTON_THUMBR = 107;
         final int device;
         KeyEvent(int device) { this.device = device; }
         int getDeviceId() { return device; }
     }
     static final class InputDevice {
+        static final int SOURCE_GAMEPAD = 0x401;
         final String name; final int vendor, product, sources, number; final boolean external;
         InputDevice(String n, int v, int p, int s, int c, boolean e) {
             name = n; vendor = v; product = p; sources = s; number = c; external = e;
@@ -62,6 +64,8 @@ public class BackSelectCheck {
         int getSources() { return sources; }
         int getControllerNumber() { return number; }
         boolean isExternal() { return external; }
+        boolean supportsSource(int s) { return (sources & s) == s; }
+        boolean[] hasKeys(int... keys) { return new boolean[] { true, true }; }   // with stick clicks
     }
     static final class InputManager {
         final TreeMap<Integer, InputDevice> devices = new TreeMap<>();
@@ -76,6 +80,7 @@ public class BackSelectCheck {
     boolean mBackPressed, mBackLongPressActivated, mBackBrightnessMode, mRetroarchBlockOverride;
     boolean mRetroarchSelectDown;
     String mRetroarchSelectDevicePath;
+    volatile boolean mNanoPadNoSticks;
     int mBackDeviceId = -1, mRetroarchComboDeviceId = -1;
     String foreground = "com.retroarch.aarch64";
     String getForegroundAppPackageName() { return foreground; }

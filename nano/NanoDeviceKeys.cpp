@@ -44,6 +44,18 @@ std::vector<Key> parseKeys(const njson::Value& v) {
     return out;
 }
 
+// "sticks": left out, or anything but a list of the two names, is not known: both.
+dpadaxis::Sticks parseTableSticks(const njson::Value& v) {
+    if (!v.isArray()) return {};
+    dpadaxis::Sticks s{false, false};
+    for (const auto& e : v.arr) {
+        const std::string n = e.isString() ? e.str : std::string();
+        if (n != "left" && n != "right") return {};
+        (n == "left" ? s.left : s.right) = true;
+    }
+    return s;
+}
+
 // A wanted value matches the property case-insensitively, or as a prefix when it ends in '*'.
 bool valueMatches(const std::string& want, const std::string& have) {
     if (have.empty() || want.empty()) return false;
@@ -140,6 +152,7 @@ Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop) 
     }
     if (prop("ro.thimsy.device.function_only") == "1") m.back.clear();
     m.stickClicks = prop("ro.thimsy.device.stick_clicks") != "0";
+    m.sticks = dpadaxis::parseSticks(prop(dpadaxis::kDeviceSticksKey));
     return m;
 }
 
@@ -165,6 +178,7 @@ Map resolve(const std::string& json, const std::function<std::string(const std::
             if (const njson::Value* b = entry.find("back")) m.back = parseKeys(*b);
             m.sharedBack = entry.getString("fallback") == "back";
             m.stickClicks = entry.getBool("stick_clicks", m.stickClicks);
+            if (const njson::Value* st = entry.find("sticks")) m.sticks = parseTableSticks(*st);
             break;
         }
     }

@@ -63,6 +63,7 @@ public final class DeviceKeysCheck {
             r.put("home_function", k.hasHomeFunction());
             r.put("function_prompt", k.functionPrompt());
             r.put("stick_clicks", k.stickClicks);
+            r.put("sticks", k.sticks);
             out.put(r);
         }
         JSONArray release = new JSONArray();

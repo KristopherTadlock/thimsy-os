@@ -78,6 +78,7 @@
     },
     "sticks": {
       "type": "array",
+      "description": "The handheld's own analog sticks. An empty list says it has none, a missing one that it is not known; only a list that lacks a stick offers D-pad Acts As (CU-DPAD-AXIS).",
       "items": {
         "$ref": "#/definitions/stick"
       },

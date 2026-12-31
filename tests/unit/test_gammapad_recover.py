@@ -27,7 +27,7 @@ CUT = ("static bool keysDownOn(", "static struct input_event sourceEvent(", "boo
        "bool GamepadManager::menuTakesPad() {", "bool GamepadManager::menuTakesPadFromModes() {",
        "void GamepadManager::handToPad(int code) {", "void GamepadManager::mappedRelease(")
 RECOVER_FILES = ("GamepadManager.cpp", "InputTransformer.cpp", "InputTransformer.h", "KeyLayoutParser.h", "PadAxes.h",
-                 "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h")
+                 "AnalogTriggers.h", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h", "RumbleRoute.h", "DpadAxis.h")
 
 RECOVER = r'''
 #include <android-base/logging.h>
@@ -58,6 +58,7 @@ RECOVER = r'''
 #include <vector>
 #include "AnalogTriggers.h"
 #include "InputTransformer.h"
+#include "NanoBrowserPad.h"
 #include "PadSlots.h"
 #include "RumbleRoute.h"
 #include "TriggerGate.h"
@@ -181,6 +182,8 @@ struct Mode {   // takes everything, or the ONLY controls given
     bool isActive() const { return on; }
     bool update(bool) { return false; }
     void setAllowed(bool) {}
+    void setOwnLayout(android::browserpad::Layout) {}   // test_gammapad_browser_pads has these two
+    void use(bool, const struct input_event&, bool) {}
     void inputLost() {
         axes.clear();
         held.clear();
@@ -216,6 +219,7 @@ class GamepadManager {
 public:
     struct SlotMember {
         int id = 0, slot = 0, mapsFd = -1, mapsGen = -1;
+        bool builtIn = false;
         std::vector<int> nodeFds;
         std::unique_ptr<InputTransformer> source;
     };
@@ -240,7 +244,9 @@ public:
     android::base::CachedProperty mTouchOnlyProp{"sys.gammaos.nano.touch_only"};
     android::base::CachedProperty mDropInputProp{"sys.gammaos.nano.drop_input"};
     android::base::CachedProperty mRescueProp{"sys.gammaos.nano.rescue_active"};
+    android::base::CachedProperty mMinimalBootProp{"persist.gammaos.minimal_boot"};
     VirtualGamepad* mVirtualGamepad = &mPads[1];
+    android::dpadaxis::Sticks mSticks;   // the device has both
     android::base::CachedProperty mCalibratingProp{"sys.gammaos.gamepad.calibrating"};
     bool mIdentifyActive = false, mF9Function = false;
     int mMapsGen = 1;
@@ -262,6 +268,8 @@ public:
     void drainMouseFlushEvents() {}
     void dockWakeOnPress() {}
     void identifyReport(SlotMember&, const struct input_event&, PhysicalDevice&) {}
+    void dpadHotkeys(InputTransformer&) {}
+    void dpadForMenu() {}
     void triggerChordAllowed(int, bool* fn, bool* combo) { *fn = *combo = true; }
     static bool isGamepadButton(int code) { return code >= 0x100; }
     VirtualGamepad* slotPad(int slot) { return slot >= 1 && slot <= 16 ? &mPads[slot] : nullptr; }
@@ -1034,9 +1042,15 @@ static void theHotkeyComboInMouseMode() {
         EXPECT((pad.down == std::set<int>{BTN_SELECT, BTN_START, BTN_TR}) && mode.held.count(BTN_TR) == 0);
         press(BTN_TR, 0);
         press(first, 0);
-        press(BTN_B, 1);   // the combo is over
+        // The combo goes on until both are let go (CU-HOTKEY-HOLD-1): B is the pad's, where PhoneWindowManager keeps it
+        // from the game, and the button let go is not pressed again there.
+        press(BTN_B, 1);
+        EXPECT((pad.down == std::set<int>{second, BTN_B}) && mode.held.empty());
         press(second, 0);
-        EXPECT(pad.down.empty() && pad.presses[BTN_B] == 0 && (mode.held == std::set<int>{BTN_B}));
+        press(BTN_B, 0);
+        EXPECT(pad.down.empty() && mode.held.empty());
+        press(BTN_B, 1);   // the combo is over
+        EXPECT(pad.down.empty() && (mode.held == std::set<int>{BTN_B}));
         press(BTN_B, 0);
         press(BTN_SELECT, 1);   // Select + R1 is mouse mode's own
         press(BTN_TR, 1);
@@ -1109,9 +1123,10 @@ static void theEmulatorsMenuEndsMouseModesCombo() {
             m.handleInputEvent(fd);
         };
         for (int code : {BTN_TR, BTN_SELECT, last == BTN_TL ? BTN_START : BTN_TL}) press(code);
-        EXPECT(m.mMouseMode->lost == 0);
+        const int before = m.mMouseMode->lost;
+        EXPECT(before == (last == BTN_TL ? 1 : 0));   // Start + Select is the hotkey combo, R1 held or not
         press(last);
-        EXPECT((m.mPads[1].down == std::set<int>{BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) && m.mMouseMode->lost == 1);
+        EXPECT((m.mPads[1].down == std::set<int>{BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) && m.mMouseMode->lost == before + 1);
     }
 }
 

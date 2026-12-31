@@ -66,6 +66,8 @@ class XformStage {
     // Whether apply changes anything.
     bool active() const { return pipeline_.active(); }
     void reset() { pipeline_.reset(); }
+    // The sticks the built-in d-pad stands in for, with the state apply gets next (Merger::orientedSticks).
+    void setOriented(const android::padxform::Oriented& o) { pipeline_.setOriented(o); }
 
     // The device's state in (the keys held, every axis's value) and what games get out, in its own
     // codes. nowNs: the time of the batch (the combo window). origin, when given, gets for each key out
