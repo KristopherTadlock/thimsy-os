@@ -687,7 +687,7 @@ TEST(RouterHotkeyRelease, AMenuTheGameOpenedItselfIsNotClosedAgain) {
 
 // The menu raised with one shoulder button held: neither its hotkey nor the button, stuck, reaches anything.
 TEST(RouterHotkeyRelease, AWaitDroppedByTheMenuLeavesNoButtonDown) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.key(a.buttons, BTN_C, 1, 1050);
