@@ -2314,13 +2314,16 @@ TEST(ButtonMapHotkeys, SwitchesTakeEveryWordForOff) {
         return false;
     };
     const std::string combo = "Works in place of the function button for these";
-    EXPECT_TRUE(shown("Quit game"));
+    EXPECT_TRUE(shown("Quit game"));   // the function button's, with no combo chosen
+    EXPECT_FALSE(shown(combo));
+    const std::pair<const std::string, std::string> chosen = {"persist.gammaos.hotkeys.combo", "BUTTON_THUMBL+BUTTON_THUMBR"};
+    props = {chosen};
     EXPECT_TRUE(shown(combo));
     for (const char* off : {"0", "n", "no", "off", "false"}) {
         SCOPED_TRACE(off);
         props = {{"persist.gammaos.hotkeys.quithold", off}};
         EXPECT_TRUE(shown("Quit game"));   // the Quit Game Button's setting; the 3 s hold stays
-        props = {{"sys.gammaos.bindings.enabled", off}};
+        props = {chosen, {"sys.gammaos.bindings.enabled", off}};
         EXPECT_TRUE(shown("Quit game"));
         EXPECT_FALSE(shown(combo));
         props = {{"persist.gammaos.hotkeys.enable", off}};

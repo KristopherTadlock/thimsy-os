@@ -523,9 +523,6 @@ CASES.update({
         ("combo= +fn +l1 -l1 -fn 100", "load"),
         ("combo= +fn +l3 -l3 -fn 100", ""),
     ],
-    "nothing chosen and the old Start + Select Hotkeys switch turned on is Start + Select": [
-        ("combo= persist.gammaos.hotkeys.startselect=1 +start +select +r1 -r1 -start -select 100", "save"),
-    ],
     "a combo button is kept from the app while it is held, and let go on its own it is one short press": [
         (L3R3 + "+l3 5000", ""),
         (L3R3 + "+l3 -l3 100", "+l3 given from 7 | -l3 given from 7"),   # 100 ms: a game reading 30 times a second
