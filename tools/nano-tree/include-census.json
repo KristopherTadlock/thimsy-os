@@ -500,7 +500,8 @@
   },
   "NanoDpadDefaults.h": {
    "includes": [
-    "nano:NanoDpadAxis.h"
+    "nano:NanoDpadAxis.h",
+    "nano:platform/seams/DpadFiles.h"
    ]
   },
   "NanoDsLayout.cpp": {

@@ -29,17 +29,15 @@
 #include <vector>
 
 #include "NanoDpadAxis.h"
+#include "platform/seams/DpadFiles.h"
 
 namespace android {
 namespace dpaddefault {
 
-// The player's choices. On this device only, as the per-game emulator picks: a card taken to another device
-// does not carry them.
-inline constexpr const char* kStoreFile = "/data/system/nano_dpad_defaults.json";
-// The key of the game the last launch started, for the Quick Menu's row over it (every launch empties it).
-inline constexpr const char* kRunningGameFile = "/data/system/nano_dpad_game.txt";
-// "<key>\n<path>": the game Quick Resume runs, and the path this is true for.
-inline constexpr const char* kQrGameFile = "/data/system/nano_qr_dpad.txt";
+// The files (platform/seams/DpadFiles.h): the player's choices, the running game's key, Quick Resume's.
+inline constexpr const char* kStoreFile = nanoseam::dpadfiles::kStore;
+inline constexpr const char* kRunningGameFile = nanoseam::dpadfiles::kRunningGame;
+inline constexpr const char* kQrGameFile = nanoseam::dpadfiles::kQrGame;
 
 // The platforms whose built-in default is Left Stick (the owner's list: Dreamcast, Xbox, PS2, Dolphin's
 // GameCube and Wii, PS Vita).
