@@ -35,8 +35,8 @@ CONFIG_EROFS_FS_POSIX_ACL=y
 CONFIG_EROFS_FS_ZIP=y
 CONFIG_EXT4_FS=y
 CONFIG_EXFAT_FS=y
-# PortMaster's image file on the games partition (thimsy-session's
-# core/PortsImage.h) and the Syncthing pack are mounted through it.
+# The Syncthing pack, and the ports' image of an older system (thimsy-session's
+# core/PortsFolder.h), are mounted through it.
 CONFIG_BLK_DEV_LOOP=y
 CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=y
