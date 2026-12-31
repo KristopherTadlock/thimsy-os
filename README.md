@@ -1241,23 +1241,24 @@ It also changes Nano:
   keeps the picture as shown or crops it as 4:3 Cropped or 8:7 Cropped do.
   SurfaceFlinger publishes the target it resolved in
   `sys.gammaos.shader.custom.target_now`.
-- **Hotkey Combo** (Gamepad Settings → Hotkeys): Off (default), L3 + R3,
-  or Start + Select. Off, no controller button is held back from a game; the
-  Anbernic button's hotkeys work either way. In a game a chosen combo works like the Anbernic button for
-  hotkeys (L3 + R3 + R1 saves, as R1 is let go), but never opens the Quick
-  Menu. The game gets nothing of a hotkey. One of the combo's buttons pressed
-  alone reaches it as a short tap when it is let go, so a game can't see it
-  held. Both must come from one controller. L3 + R3 is offered only where the
-  built-in controller has stick clicks. With it chosen, a connected controller
-  that has none gets Start + Select beside it. If you used Start + Select
-  before and never opened this setting, choose it here: the update turns it off. L1 + R1 + Start + Select, in any order, opens the
+- **Hotkey Combo** (Gamepad Settings → Hotkeys): Off (default), L3 + R3, or
+  Start + Select. Off, no controller button is held back from a game; the
+  Anbernic button's hotkeys work either way. In a game a chosen combo works
+  like the Anbernic button for hotkeys (L3 + R3 + R1 saves, as R1 is let go),
+  but never opens the Quick Menu. The game gets nothing of a hotkey. One of the
+  combo's buttons pressed alone reaches it as a short tap when it is let go, so
+  a game can't see it held. Both must come from one controller. L3 + R3 is
+  offered only where the built-in controller has stick clicks. With it chosen,
+  a connected controller that has none gets Start + Select beside it. If you
+  used Start + Select before and never opened this setting, choose it here: the
+  update turns it off. L1 + R1 + Start + Select, in any order, opens the
   emulator's own menu (RetroArch's too, by its own setting; if you pick L3 + R3
   there, it moves to holding Start while the combo is L3 + R3) and is never a
-  hotkey. A game that needs
-  a chosen combo's buttons gets them with another combo, Off, or Controller Bindings
-  off (Quick Menu). In Nano's menus Start and Select act when released, and
-  both pressed together open or close the Quick Menu, whatever the setting; the
-  chosen combo does too. See [HOTKEYS.md](HOTKEYS.md).
+  hotkey. A game that needs a chosen combo's buttons gets them with another
+  combo, Off, or Controller Bindings off (Quick Menu). In Nano's menus Start
+  and Select act when released, and both pressed together open or close the
+  Quick Menu, whatever the setting; the chosen combo does too. See
+  [HOTKEYS.md](HOTKEYS.md).
 - **Hold to quit:** holding the Anbernic button, or the hotkey combo, on its
   own for 3 seconds closes the game; any other button pressed during the hold
   cancels it. The optional Quit Game Button is off by default, and Start and
