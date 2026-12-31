@@ -3801,3 +3801,16 @@ With the card allowed:
 - [ ] The device checks in docs/linux/TEST-PLAN.md, "Saves on the card (CU-CARD-FILES)": first the round trip with a card from Linux to Android and back, then a power cut in the first move, a full card and a write-protected one.
 - [ ] Android: the playlist half is shared code and goes on the Cubes with the next Android build; until then a Cube shows none of the card's playlists.
 - [ ] Owner: the four questions of the audit are open (settings shared between the platforms, asking about another platform's card on Android, the same default emulators, 3DS and Xbox). Settings files stay where they are until then.
+
+## VP9 and HEVC on the RK3566's decoder (CU-VP9, 2026-12-31; docs/linux/DECISIONS.md): compiled, on no device
+
+Needs a dev image on an RK3566 (RG ARC-D). In this order; a failed step stops the ones after it.
+
+- [ ] **Probe.** `dmesg | grep -iE "rkvdec|rockchip-vdec|iommu"` shows the decoder bound with no fault. `v4l2-ctl --list-formats-out` on its node lists `VP9F` and `S265`, and no `S264`. Nano's log lists it at the first video, and H.264 still goes to Hantro.
+- [ ] **Conformance.** fluster's `VP9-TEST-VECTORS` (and `VP9-TEST-VECTORS-HIGH`'s 10-bit 4:2:0 ones) against libvpx, by GStreamer's `v4l2slvp9dec` or FFmpeg. For single files, compare frame checksums with software decode: `ffmpeg -i F -pix_fmt nv12 -f framemd5 sw.md5`, then `ffmpeg -hwaccel v4l2request -hwaccel_output_format drm_prime -i F -vf hwdownload,format=nv12 -f framemd5 hw.md5`. List every failure (sizes under 64x64 are expected); watch `dmesg` for timeouts and resets. The RK3588 passes 224 of 305; nothing is published for this chip.
+- [ ] **Damaged streams and recovery.** Cut and corrupted files, a seek storm, 500 opens and closes: no hang, no reset of the handheld, the next video decodes.
+- [ ] **Playback.** 480p, 720p and 1080p VP9 in Nano and the browser: colours, no dropped frames, sleep and wake during and after.
+- [ ] **HEVC** the same way (fluster `JCT-VC-HEVC_V1`).
+- [ ] **Power and CPU against H.264**, before VP9 is preferred anywhere. The same source encoded in both at matched quality (VMAF) at 480p, 720p and 1080p; VP9 on `rkvdec`, H.264 on Hantro; screen brightness, Wi-Fi and volume fixed; 10 minutes each, three runs, alternating: battery current and voltage from `/sys/class/power_supply`, CPU load, the decoder's and CPU's frequencies, dropped frames, bytes. Then one streaming run (YouTube) each, since fewer bytes save Wi-Fi power. VP9 becomes the default only if it is correct and uses less energy, or the same energy and clearly less data.
+- [ ] **10-bit VP9 (NV15):** Panfrost import on the Mali-G52, or else software; `YuvCopy` has no NV15 path.
+- [ ] **H.264 on `rkvdec`** (`rockchip_vdec.vdpu346_h264=1`): conformance, and streams that switch CABAC and CAVLC (the vendor's workaround is not ported). Above 1080p against software.

@@ -1,0 +1,104 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-31); compiled, not run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] media: rkvdec: vdpu346: offer H.264 only on request
+
+The RK356x Hantro block already decodes H.264 up to 1920x1088. With
+rkvdec offering it too, userspace may pick rkvdec, and Rockchip's vendor
+kernel runs a dummy decode before H.264 frames on this chip for a CABAC
+and CAVLC switching fault (mpp_rkvdec2_hack_rk3568.c), which this driver
+does not do.
+
+Leave H.264 off the VDPU346 unless rockchip_vdec.vdpu346_h264=1 is on
+the kernel's command line, for H.264 above 1080p and for tests.
+
+---
+ drivers/media/platform/rockchip/rkvdec/rkvdec.c | 46 +++++++++++++++++--------
+ 1 file changed, 31 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.c b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+index e822f66..4ae003b 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+@@ -34,6 +34,10 @@
+ #include "rkvdec-vdpu383-regs.h"
+ #include "rkvdec-rcb.h"
+ 
++static bool vdpu346_h264;
++module_param(vdpu346_h264, bool, 0444);
++MODULE_PARM_DESC(vdpu346_h264, "Offer H.264 on the VDPU346 (RK356x) as well as on Hantro");
++
+ static bool rkvdec_image_fmt_match(enum rkvdec_image_fmt fmt1,
+ 				   enum rkvdec_image_fmt fmt2)
+ {
+@@ -689,6 +693,22 @@ static const struct rkvdec_coded_fmt_desc vdpu346_coded_fmts[] = {
+ 		.decoded_fmts = rkvdec_hevc_decoded_fmts,
+ 		.subsystem_flags = VB2_V4L2_FL_SUPPORTS_M2M_HOLD_CAPTURE_BUF,
+ 	},
++	{
++		.fourcc = V4L2_PIX_FMT_VP9_FRAME,
++		.frmsize = {
++			.min_width = 64,
++			.max_width = 4096,
++			.step_width = 64,
++			.min_height = 64,
++			.max_height = 2304,
++			.step_height = 64,
++		},
++		.ctrls = &vdpu346_vp9_ctrls,
++		.ops = &rkvdec_vdpu381_vp9_fmt_ops,
++		.num_decoded_fmts = ARRAY_SIZE(rkvdec_vdpu346_vp9_decoded_fmts),
++		.decoded_fmts = rkvdec_vdpu346_vp9_decoded_fmts,
++	},
++	/* Last: offered only with vdpu346_h264, see the variants. */
+ 	{
+ 		.fourcc = V4L2_PIX_FMT_H264_SLICE,
+ 		.frmsize = {
+@@ -705,21 +725,6 @@ static const struct rkvdec_coded_fmt_desc vdpu346_coded_fmts[] = {
+ 		.decoded_fmts = rkvdec_h264_decoded_fmts,
+ 		.subsystem_flags = VB2_V4L2_FL_SUPPORTS_M2M_HOLD_CAPTURE_BUF,
+ 	},
+-	{
+-		.fourcc = V4L2_PIX_FMT_VP9_FRAME,
+-		.frmsize = {
+-			.min_width = 64,
+-			.max_width = 4096,
+-			.step_width = 64,
+-			.min_height = 64,
+-			.max_height = 2304,
+-			.step_height = 64,
+-		},
+-		.ctrls = &vdpu346_vp9_ctrls,
+-		.ops = &rkvdec_vdpu381_vp9_fmt_ops,
+-		.num_decoded_fmts = ARRAY_SIZE(rkvdec_vdpu346_vp9_decoded_fmts),
+-		.decoded_fmts = rkvdec_vdpu346_vp9_decoded_fmts,
+-	},
+ };
+ 
+ static const struct rkvdec_coded_fmt_desc vdpu381_coded_fmts[] = {
+@@ -1980,7 +1985,16 @@ static const struct rkvdec_variant_ops vdpu381_variant_ops = {
+ 	.flatten_matrices = transpose_and_flatten_matrices,
+ };
+ 
++/* VDPU346 H.264 is the last coded format; Hantro decodes H.264 otherwise. */
+ static const struct rkvdec_variant vdpu346_variant = {
++	.coded_fmts = vdpu346_coded_fmts,
++	.num_coded_fmts = ARRAY_SIZE(vdpu346_coded_fmts) - 1,
++	.rcb_sizes = vdpu381_rcb_sizes,
++	.num_rcb_sizes = ARRAY_SIZE(vdpu381_rcb_sizes),
++	.ops = &vdpu381_variant_ops,
++};
++
++static const struct rkvdec_variant vdpu346_h264_variant = {
+ 	.coded_fmts = vdpu346_coded_fmts,
+ 	.num_coded_fmts = ARRAY_SIZE(vdpu346_coded_fmts),
+ 	.rcb_sizes = vdpu381_rcb_sizes,
+@@ -2059,6 +2073,8 @@ static int rkvdec_probe(struct platform_device *pdev)
+ 	int ret, irq;
+ 
+ 	variant = of_device_get_match_data(&pdev->dev);
++	if (variant == &vdpu346_variant && vdpu346_h264)
++		variant = &vdpu346_h264_variant;
+ 	if (!variant)
+ 		return -EINVAL;
+ 
