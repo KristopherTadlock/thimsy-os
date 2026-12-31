@@ -1150,6 +1150,8 @@ The checks of the card itself, of the starts and of updates are in TODO.md, "The
 
 - [ ] With a game running, pull the cable and put it back five times, noting the clock time of each, without quitting; then five times at the home. Each second: `cat /sys/class/extcon/*/state`, the UDC's state, the charger's `online`, `sys.thimsy.usb.state`. Keep the session log and dmesg. Extcon all zeros with the charger online points at the kernel's PHY; extcon showing a computer with no `uevent extcon` line points at a lost uevent.
 - [ ] Copy one large file to the same card at the home and in the same game; on a stall, note the `udc` lines, dmesg (dwc3) and `/proc/pressure/{cpu,io}`. At the home with no game, cancel a large copy in Explorer a few times and refresh: an empty or slow storage list there puts the fault in `umtprd`'s cancel.
+- [ ] Plug and unplug the computer twenty times, some quickly, also with the plug pushed in slowly, at the home, in a game, and across a sleep (pull and plug while asleep, sleep with the cable in): within a few seconds of each plug extcon shows `USB=1` and `SDP=1` (or `CDP=1`) and MTP appears; a charger still shows `DCP=1` (patch 0109).
+- *Tests:* `tests/test_phy_inno_usb2_patch.py` (needs gcc and `THIMSY_KERNEL_TARBALL`): a second run during detection, a PHY exit during and after it, a cable pulled during it.
 - [ ] No unit test for the lost-uevent count (`Netlink.cpp`, ENOBUFS): it needs a real netlink socket. To write if a way to overflow one in the tests is found.
 
 ## A stalled or aborted upload (CU-MTP-STALL)

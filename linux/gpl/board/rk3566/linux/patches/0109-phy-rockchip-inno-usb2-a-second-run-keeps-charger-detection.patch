@@ -1,0 +1,76 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-31); stands alone
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] phy: rockchip: inno-usb2: announce a cable seen twice during
+ charger detection
+
+The OTG state machine starts charger detection when VBUS appears. If it
+runs again before the detection is done (a second bvalid interrupt, the
+first run after phy init, the USB host notifier), it leaves the switch on
+chg_state by "default: break" and records vbus_attached without telling
+extcon. The run that the detection ends with then sees no change of
+vbus_attached, so EXTCON_USB and the charger type are never set although
+the cable is in.
+
+Return from that run instead. phy exit cancels the detection work, so a
+detection cut short there would leave chg_state "running" and nothing to
+finish it: switch the detection sources off and forget it.
+
+---
+--- a/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
++++ b/drivers/phy/rockchip/phy-rockchip-inno-usb2.c
+@@ -647,6 +647,8 @@ static int rockchip_usb2phy_power_off(st
+ 	return 0;
+ }
+ 
++static void rockchip_chg_detect_abort(struct rockchip_usb2phy *rphy);
++
+ static int rockchip_usb2phy_exit(struct phy *phy)
+ {
+ 	struct rockchip_usb2phy_port *rport = phy_get_drvdata(phy);
+@@ -656,6 +658,7 @@ static int rockchip_usb2phy_exit(struct
+ 	    rport->mode != USB_DR_MODE_UNKNOWN) {
+ 		cancel_delayed_work_sync(&rport->otg_sm_work);
+ 		cancel_delayed_work_sync(&rport->chg_work);
++		rockchip_chg_detect_abort(dev_get_drvdata(phy->dev.parent));
+ 	} else if (rport->port_id == USB2PHY_PORT_HOST)
+ 		cancel_delayed_work_sync(&rport->sm_work);
+ 
+@@ -737,7 +740,12 @@ static void rockchip_usb2phy_otg_sm_work
+ 				}
+ 				break;
+ 			default:
+-				break;
++				/*
++				 * Detection is running and will run this again
++				 * when it is done. vbus_attached must not change
++				 * before the cable is announced.
++				 */
++				return;
+ 			}
+ 		} else {
+ 			notify_charger = true;
+@@ -819,6 +827,23 @@ static void rockchip_chg_enable_secondar
+ 	property_enable(rphy->grf, &rphy->phy_cfg->chg_det.idp_sink_en, en);
+ }
+ 
++/*
++ * A detection whose work was cancelled would otherwise stay "running" until the
++ * cable is pulled: switch its sources off and let the next run start again.
++ */
++static void rockchip_chg_detect_abort(struct rockchip_usb2phy *rphy)
++{
++	if (rphy->chg_state == USB_CHG_STATE_UNDEFINED ||
++	    rphy->chg_state == USB_CHG_STATE_DETECTED)
++		return;
++
++	rockchip_chg_enable_dcd(rphy, false);
++	rockchip_chg_enable_primary_det(rphy, false);
++	rockchip_chg_enable_secondary_det(rphy, false);
++	property_enable(rphy->grf, &rphy->phy_cfg->chg_det.opmode, true);
++	rphy->chg_state = USB_CHG_STATE_UNDEFINED;
++}
++
+ #define CHG_DCD_POLL_TIME	(100 * HZ / 1000)
+ #define CHG_DCD_MAX_RETRIES	6
+ #define CHG_PRIMARY_DET_TIME	(40 * HZ / 1000)

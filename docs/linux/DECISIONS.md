@@ -5652,3 +5652,12 @@ A patch to uMTP Responder 1.8.1 (`linux/gpl/patches/umtprd/`, written for Thimsy
 - *Write errors.* The rest of the data is still read, then the computer gets Store Full (no space), Object Too Large, or Incomplete Transfer. Errors the kernel reports only at write-back are not seen (`sync_when_close` stays off).
 - *Not changed.* A computer that ends the data early with a short packet still gets OK (the log shows both byte counts). A download the computer stops reading has no time limit.
 - *Tests:* `tests/test_umtprd_patch.py`: the patched responder built for the host with its endpoints on packet sockets, one case for each of the above; needs gcc and the source archive, so it is skipped where either is missing.
+
+## CU-MTP-GAME (2026-12-31, branch `mtp-background`): the PHY could keep a computer to itself
+
+Kernel patch `gpl/board/rk3566/linux/patches/0109` (RK3566 is the only family here with this driver). Read in the 7.3.5 source of `phy-rockchip-inno-usb2.c`: a second run of `rockchip_usb2phy_otg_sm_work` while charger detection was running set `vbus_attached` without telling extcon, and the run at the end of the detection then saw no change. Such a second run comes from another bvalid interrupt, the first run after PHY init or the USB host notifier. It leaves extcon empty with the cable in, so the session never starts MTP.
+
+- That run now returns and changes nothing; the detection's own last run announces the cable.
+- PHY exit, which cancels the detection work, now switches the detection sources off and forgets a detection that was not finished; with the return alone it would stay "running" until the cable was pulled.
+- Not shown to be what the owner saw: no device run. The logging above tells on the next one.
+- Not changed: the interrupt and the work item can still run the state machine at the same time (no lock), and a detection whose cable is pulled runs to its end unannounced, as before.

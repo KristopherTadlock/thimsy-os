@@ -53,6 +53,7 @@ class SeriesTest(unittest.TestCase):
                                  "0106-drm-fbdev-client-commit-at-bind.patch",
                                  "0107-arm64-dts-rockchip-rk356x-usb2-host-phy-clock.patch",
                                  "0108-input-rk805-pwrkey-press-ends-a-suspend.patch",
+                                 "0109-phy-rockchip-inno-usb2-a-second-run-keeps-charger-detection.patch",
                                  "0120-mmc-dw_mmc-rockchip-first-tuning-waits-for-the-pads.patch",
                                  "0121-mmc-dw_mmc-rockchip-quick-sweep-before-the-full-one.patch",
                                  "0122-i2c-rk3x-a-bus-speed-from-the-command-line.patch",
