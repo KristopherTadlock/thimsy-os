@@ -14435,7 +14435,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            nanoKillAppAndRestart(false);
 +        }
 +    }
-+    // Thimsy: the hotkey combo (L3 + R3 by default, persist.gammaos.hotkeys.combo) over a
++    // Thimsy: the hotkey combo (persist.gammaos.hotkeys.combo, Off by default) over a
 +    // running app, the Anbernic button's stand-in for hotkeys. Its buttons are kept from the app while
 +    // they are held (the owner, 2026-12-30): one let go without having been part of the combo reaches it
 +    // then, as one short press (nanoTap). The chord is armed while both are held and ends once both are
@@ -16669,7 +16669,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            mHandler.postDelayed(mNanoHoldQuit, NANO_HOLD_QUIT_MS);
 +            return 0;
 +        }
-+        // Thimsy: the hotkey combo (L3 + R3 by default) over a running app stands in for the
++        // Thimsy: the hotkey combo (Off by default) over a running app stands in for the
 +        // Anbernic button's hotkeys, but never opens the Quick Menu. Its buttons are kept from the app
 +        // while they are held, and so is every button pressed after them until both are let go. Held for
 +        // 3 s they quit; a hotkey button pressed while both are held does its hotkey, once it is let go
@@ -17134,7 +17134,7 @@ new file mode 100644
 index 00000000000..ed58402f5c5
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
-@@ -0,0 +1,1434 @@
+@@ -0,0 +1,1429 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -17930,19 +17930,14 @@ index 00000000000..ed58402f5c5
 +     * The two buttons that stand in for the function button's hotkeys and hold to quit in a game,
 +     * as indexes into the combo buttons (the lower first); null when the combo is off. combo:
 +     * persist.gammaos.hotkeys.combo, two names joined by '+', or NONE: a choice whenever it is valid;
-+     * legacy: the old Start + Select Hotkeys switch, which counts while combo is unset or not valid
-+     * (Off is no combo, On is Start + Select); stickClicks: the built-in controller has L3 and R3,
-+     * else a pair with one is Start + Select. With nothing chosen: L3 + R3, or Start + Select without
-+     * them.
++     * legacy: the old Start + Select Hotkeys switch, whose On is Start + Select while combo is unset or
++     * not valid; stickClicks: the built-in controller has L3 and R3, else a pair with one is
++     * Start + Select. With nothing chosen there is no combo.
 +     */
 +    static int[] hotkeyCombo(String combo, String legacy, boolean stickClicks) {
 +        if ("NONE".equals(combo)) return null;
-+        int[] pair = parseCombo(combo);
-+        if (pair == null) {
-+            if (!boolValue(legacy, true)) return null;
-+            if (boolValue(legacy, false)) return startSelect();
-+            pair = new int[] {2, 3};
-+        }
++        final int[] pair = parseCombo(combo);
++        if (pair == null) return boolValue(legacy, false) ? startSelect() : null;
 +        return comboSticks(pair) && !stickClicks ? startSelect() : pair;
 +    }
 +

@@ -424,7 +424,6 @@
    "includes": [
     "nano:NanoDeviceKeys.h",
     "nano:NanoJson.h",
-    "nano:NanoPadRemap.h",
     "shim:compat/include/android-base/file.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/log/log.h"
@@ -7377,7 +7376,6 @@
     "nano:NanoChordAxes.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
-    "nano:NanoPadRemap.h",
     "nano:test/unit/nano_test_util.h"
    ]
   },

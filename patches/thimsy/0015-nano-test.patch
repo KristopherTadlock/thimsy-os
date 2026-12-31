@@ -17988,10 +17988,10 @@ index 00000000000..4e401487212
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
 new file mode 100644
-index 00000000000..d9c77f69fda
+index 00000000000..50264e325b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/cases.json
-@@ -0,0 +1,396 @@
+@@ -0,0 +1,382 @@
 +{
 +  "table": "table.json",
 +  "cases": [
@@ -18107,14 +18107,14 @@ index 00000000000..d9c77f69fda
 +    {"name": "the same through gammapad", "setting": "BUTTON_R1", "vendor": "045e", "product": "0b13", "gammapad": true, "swap": true, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 103},
 +    {"name": "off", "setting": "NONE", "vendor": "484b", "product": "1101", "gammapad": false, "swap": false, "gammapad_vendor": "045e", "gammapad_product": "0b13", "remap": "", "want": 0}
 +  ],
-+  "hotkey_combo_note": "persist.gammaos.hotkeys.combo, the old persist.gammaos.hotkeys.startselect and the device's stick clicks -> the combo in effect (NanoHotkeyCombo.h resolve, ThimsyDeviceKeys.hotkeyCombo). Nothing chosen: L3 + R3, or Start + Select on a device without stick clicks (owner, 2026-12-30)",
++  "hotkey_combo_note": "persist.gammaos.hotkeys.combo, the old persist.gammaos.hotkeys.startselect and the device's stick clicks -> the combo in effect (NanoHotkeyCombo.h resolve, ThimsyDeviceKeys.hotkeyCombo). Nothing chosen: no combo (the owner, 2026-12-30: \"the binding of hotkeys to controller inputs should be default off\")",
 +  "hotkey_combo": [
-+    {"name": "nothing chosen: L3 + R3", "combo": "", "legacy": "", "stick_clicks": true, "want": "BUTTON_THUMBL+BUTTON_THUMBR", "sticks": true, "label": "L3 + R3"},
-+    {"name": "nothing chosen, no stick clicks: Start + Select", "combo": "", "legacy": "", "stick_clicks": false, "want": "BUTTON_START+BUTTON_SELECT", "sticks": false, "label": "Start + Select"},
++    {"name": "nothing chosen: Off", "combo": "", "legacy": "", "stick_clicks": true, "want": "NONE", "sticks": false, "label": ""},
++    {"name": "nothing chosen, no stick clicks: Off", "combo": "", "legacy": "", "stick_clicks": false, "want": "NONE", "sticks": false, "label": ""},
 +    {"name": "unset, the old switch turned On: Start + Select, chosen on purpose", "combo": "", "legacy": "1", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "sticks": false, "label": "Start + Select"},
 +    {"name": "unset, the old switch Off: Off", "combo": "", "legacy": "0", "stick_clicks": true, "want": "NONE", "sticks": false, "label": ""},
 +    {"name": "unset, the old switch false: Off", "combo": "", "legacy": "false", "stick_clicks": true, "want": "NONE", "sticks": false, "label": ""},
-+    {"name": "unset, the old switch not a boolean: L3 + R3", "combo": "", "legacy": "maybe", "stick_clicks": true, "want": "BUTTON_THUMBL+BUTTON_THUMBR", "sticks": true, "label": "L3 + R3"},
++    {"name": "unset, the old switch not a boolean: Off", "combo": "", "legacy": "maybe", "stick_clicks": true, "want": "NONE", "sticks": false, "label": ""},
 +    {"name": "Start + Select chosen: it stays", "combo": "BUTTON_START+BUTTON_SELECT", "legacy": "0", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "sticks": false, "label": "Start + Select"},
 +    {"name": "the other order, with KEYCODE_", "combo": "KEYCODE_BUTTON_SELECT+KEYCODE_BUTTON_START", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "sticks": false, "label": "Start + Select"},
 +    {"name": "L3 + R3", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "legacy": "", "stick_clicks": true, "want": "BUTTON_THUMBL+BUTTON_THUMBR", "sticks": true, "label": "L3 + R3"},
@@ -18125,10 +18125,10 @@ index 00000000000..d9c77f69fda
 +    {"name": "a mixed pair", "combo": "BUTTON_START+BUTTON_THUMBR", "legacy": "", "stick_clicks": true, "want": "BUTTON_START+BUTTON_THUMBR", "sticks": true, "label": "Start + R3"},
 +    {"name": "a mixed pair without stick clicks: Start + Select", "combo": "BUTTON_SELECT+BUTTON_THUMBL", "legacy": "", "stick_clicks": false, "want": "BUTTON_START+BUTTON_SELECT", "sticks": false, "label": "Start + Select"},
 +    {"name": "not a combo button: the old switch", "combo": "BUTTON_A+BUTTON_B", "legacy": "0", "stick_clicks": true, "want": "NONE", "sticks": false, "label": ""},
-+    {"name": "one button twice: the default", "combo": "BUTTON_START+BUTTON_START", "legacy": "", "stick_clicks": true, "want": "BUTTON_THUMBL+BUTTON_THUMBR", "sticks": true, "label": "L3 + R3"},
-+    {"name": "three buttons: the default", "combo": "BUTTON_START+BUTTON_SELECT+BUTTON_THUMBL", "legacy": "", "stick_clicks": true, "want": "BUTTON_THUMBL+BUTTON_THUMBR", "sticks": true, "label": "L3 + R3"},
++    {"name": "one button twice: Off", "combo": "BUTTON_START+BUTTON_START", "legacy": "", "stick_clicks": true, "want": "NONE", "sticks": false, "label": ""},
++    {"name": "three buttons: Off", "combo": "BUTTON_START+BUTTON_SELECT+BUTTON_THUMBL", "legacy": "", "stick_clicks": true, "want": "NONE", "sticks": false, "label": ""},
 +    {"name": "one button: the old switch", "combo": "BUTTON_THUMBL", "legacy": "0", "stick_clicks": true, "want": "NONE", "sticks": false, "label": ""},
-+    {"name": "none in lower case is not Off", "combo": "none", "legacy": "", "stick_clicks": true, "want": "BUTTON_THUMBL+BUTTON_THUMBR", "sticks": true, "label": "L3 + R3"},
++    {"name": "none in lower case is not a choice: the old switch", "combo": "none", "legacy": "1", "stick_clicks": true, "want": "BUTTON_START+BUTTON_SELECT", "sticks": false, "label": "Start + Select"},
 +    {"name": "Start + Select chosen, no stick clicks", "combo": "BUTTON_START+BUTTON_SELECT", "legacy": "", "stick_clicks": false, "want": "BUTTON_START+BUTTON_SELECT", "sticks": false, "label": "Start + Select"}
 +  ],
 +  "start_select_too_note": "Start + Select counts as a hotkey combo beside the one in effect: a controller of player 1's has no L3 or no R3 (NanoHotkeyCombo.h startSelectToo, ThimsyDeviceKeys.startSelectToo)",
@@ -18372,20 +18372,6 @@ index 00000000000..d9c77f69fda
 +    {"name": "20 ms after: the first stays down 40 ms", "let_go": [1000, 1020], "want": [[1000, 1040], [1080, 1180]]},
 +    {"name": "three quick ones: three presses", "let_go": [1000, 1050, 1100], "want": [[1000, 1050], [1090, 1130], [1170, 1270]]},
 +    {"name": "a second one before the last has begun: it waits its turn", "let_go": [1000, 1010, 1020], "want": [[1000, 1040], [1080, 1120], [1160, 1260]]}
-+  ],
-+  "combo_stored_note": "What Nano writes to persist.gammaos.hotkeys.combo as it starts, empty for nothing (NanoHotkeyCombo.h stored). sticks_mapped: the Button Combo Map has L3 + R3",
-+  "combo_stored": [
-+    {"name": "nothing chosen: left", "combo": "", "legacy": "", "stick_clicks": true, "sticks_mapped": false, "want": ""},
-+    {"name": "nothing chosen, and the Button Combo Map has L3 + R3: Start + Select, as before", "combo": "", "legacy": "", "stick_clicks": true, "sticks_mapped": true, "want": "BUTTON_START+BUTTON_SELECT"},
-+    {"name": "Start + Select Hotkeys On, L3 + R3 mapped: Start + Select already", "combo": "", "legacy": "1", "stick_clicks": true, "sticks_mapped": true, "want": ""},
-+    {"name": "Start + Select Hotkeys Off: Off", "combo": "", "legacy": "0", "stick_clicks": true, "sticks_mapped": false, "want": "NONE"},
-+    {"name": "Start + Select Hotkeys Off, L3 + R3 mapped: Off", "combo": "", "legacy": "0", "stick_clicks": true, "sticks_mapped": true, "want": "NONE"},
-+    {"name": "L3 + R3 picked, and mapped: both are choices, left", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "legacy": "", "stick_clicks": true, "sticks_mapped": true, "want": ""},
-+    {"name": "Off picked, L3 + R3 mapped: left", "combo": "NONE", "legacy": "", "stick_clicks": true, "sticks_mapped": true, "want": ""},
-+    {"name": "no stick clicks, L3 + R3 mapped: left", "combo": "", "legacy": "", "stick_clicks": false, "sticks_mapped": true, "want": ""},
-+    {"name": "no stick clicks, L3 + R3 stored: Start + Select", "combo": "BUTTON_THUMBL+BUTTON_THUMBR", "legacy": "", "stick_clicks": false, "sticks_mapped": false, "want": "BUTTON_START+BUTTON_SELECT"},
-+    {"name": "the other order: as the menu lists it", "combo": "BUTTON_THUMBR+BUTTON_THUMBL", "legacy": "", "stick_clicks": true, "sticks_mapped": false, "want": "BUTTON_THUMBL+BUTTON_THUMBR"},
-+    {"name": "not valid: left", "combo": "x", "legacy": "", "stick_clicks": true, "sticks_mapped": false, "want": ""}
 +  ]
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json b/frameworks/base/cmds/gammaos-nano/test/fixtures/devkeys/table.json
@@ -50518,10 +50504,10 @@ index 00000000000..ecaeffd6bdd
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..e9dd4c809c1
+index 00000000000..a28a8c49d13
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
-@@ -0,0 +1,2320 @@
+@@ -0,0 +1,2329 @@
 +// The button map's core (button_map_overlay_plan.md §9.2): the pad model and ABXY Swap (T3), the
 +// context (T4), the trigger rules, the art catalogue and retropad.json, the browser list's drift
 +// guard against gammapad's BrowserMode (T7) and the Button Map Button setting (T8).
@@ -52003,10 +51989,11 @@ index 00000000000..e9dd4c809c1
 +            if (row.consoleName == "Passes through to the system (hotkeys, hold to quit)") return row.keys;
 +        return std::string("none");
 +    };
-+    EXPECT_EQ("L3 + R3", passes());
++    EXPECT_EQ("none", passes());   // Off by default
 +    props["persist.gammaos.hotkeys.combo"] = "BUTTON_START+BUTTON_SELECT";
 +    EXPECT_EQ("Start + Select", passes());
-+    props.clear();
++    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
++    EXPECT_EQ("L3 + R3", passes());
 +    env.stickClicks = false;   // a handheld without L3 and R3
 +    EXPECT_EQ("Start + Select", passes());
 +    env.stickClicks = true;
@@ -52125,7 +52112,10 @@ index 00000000000..e9dd4c809c1
 +    // Every hotkey row's text can be translated (the panel's trKey only takes uiStrings).
 +    std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
 +    for (const auto& r : rows) EXPECT_TRUE(ui.count(r.action)) << r.action;
-+    // The hotkey combo works for it too, so its row shows with the disc row alone.
++    // The hotkey combo works for it too, so its row shows with the disc row alone. None is chosen by default.
++    EXPECT_FALSE(has("L3 + R3", "Works in place of the function button for these"));
++    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
++    rows = chordRows(actions, env, cube(), fn);
 +    EXPECT_TRUE(has("L3 + R3", "Works in place of the function button for these"));
 +    // By position: with ABXY Swap on, still the left button, under its own print.
 +    rows = chordRows(actions, env, cube(true, true), fn);
@@ -52284,7 +52274,7 @@ index 00000000000..e9dd4c809c1
 +    rows = chordRows(ra, env, cube(), fn);
 +    EXPECT_TRUE(has("Start + Select", inPlace));
 +    EXPECT_FALSE(has("L3 + R3", inPlace));
-+    props.clear();
++    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
 +    // A controller without L3 or R3 has Start + Select, and so has a handheld without them.
 +    PadModel noSticks = cube();
 +    noSticks.present[(int)Phys::R3] = false;
@@ -52305,9 +52295,14 @@ index 00000000000..e9dd4c809c1
 +    rows = chordRows(ra, env, cube(), fn);
 +    for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
 +    props.clear();
-+    props["persist.gammaos.hotkeys.startselect"] = "0";   // before Nano migrates the old switch
++    // Nothing chosen: no row, for a controller without L3 or R3 either.
++    for (const PadModel& pad : {cube(), noSticks}) {
++        rows = chordRows(ra, env, pad, fn);
++        for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
++    }
++    props["persist.gammaos.hotkeys.startselect"] = "1";   // the switch from before build 43, turned on
 +    rows = chordRows(ra, env, cube(), fn);
-+    for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
++    EXPECT_TRUE(has("Start + Select", inPlace));
 +    // Where Back doubles as the function button, the chords are made with Back.
 +    const devkeys::Map back = devkeys::resolve(
 +            R"({"default": {"function": [], "back": [{"label": "Back", "linux": 158, "android": "BACK"}], "fallback": "back"}})",
@@ -55321,7 +55316,7 @@ index 00000000000..1c16c068bc2
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 new file mode 100644
-index 00000000000..dcd43568bb7
+index 00000000000..715cd3048d7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoDeviceKeys_test.cpp
 @@ -0,0 +1,339 @@
@@ -55549,7 +55544,7 @@ index 00000000000..dcd43568bb7
 +    EXPECT_TRUE(none.isBack(158));
 +}
 +
-+// A handheld without L3 or R3 on Linux: thimsy-prop says so, and the hotkey combo is Start + Select.
++// A handheld without L3 or R3 on Linux: thimsy-prop says so, and Hotkey Combo does not offer L3 + R3.
 +TEST(DeviceKeys, LinuxTakesTheStickClicksFromDeviceJson) {
 +    EXPECT_TRUE(devkeys::fromDeviceProps(props({})).stickClicks);
 +    EXPECT_TRUE(devkeys::fromDeviceProps(props({{"ro.thimsy.device.stick_clicks", "1"}})).stickClicks);

@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..d65676ae0f9 100644
+index fabc43cd0d8..8c84a740fad 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1906,7 +1906,7 @@ index fabc43cd0d8..d65676ae0f9 100644
 + "Games get %s": "I giochi ricevono %s",
 + "On Slide Down": "Allo scorrimento in basso",
 + "On Slide Up": "Allo scorrimento in alto",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "In gioco, questi pulsanti fanno da %s per le scorciatoie; tenerli premuti 3 s esce. Se un gioco li usa, scegline altri o Off.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "In gioco, i due pulsanti scelti qui fanno da %s per le scorciatoie; tenerli premuti 3 s esce. Off per impostazione predefinita.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "On: il pulsante di uscita va tenuto premuto per un secondo, così un tocco accidentale non può chiudere il gioco.",
 + "Open %s": "Apri %s",
 + "Opening...": "Apertura...",
@@ -3418,7 +3418,7 @@ index fabc43cd0d8..d65676ae0f9 100644
 + "The games drive will be ready after a restart.": "L'unità dei giochi sarà pronta dopo un riavvio."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..a2928ff5f5a 100644
+index 727476b8ab2..da4d8996e65 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -5305,7 +5305,7 @@ index 727476b8ab2..a2928ff5f5a 100644
 + "Games get %s": "%s をゲームへ",
 + "On Slide Down": "スライドを下げたとき",
 + "On Slide Up": "スライドを上げたとき",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "ゲーム中、表示中のボタンがホットキー用の %s として働きます。3 秒長押しで終了。ゲームで使う場合は、別の組み合わせかオフを選んでください。",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "ゲーム中、ここで選んだ 2 つのボタンがホットキー用の %s として働きます。3 秒長押しで終了。デフォルトはオフです。",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "オン: 終了ボタンを 1 秒間押し続ける必要があるため、誤操作でゲームが終了することはありません。",
 + "Open %s": "%s を開く",
 + "Opening...": "開いています...",
@@ -6817,7 +6817,7 @@ index 727476b8ab2..a2928ff5f5a 100644
 + "The games drive will be ready after a restart.": "ゲームドライブは再起動後に使えるようになります。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..f0e58ac0aed 100644
+index 88e9a1716f1..b5679fedec1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -8704,7 +8704,7 @@ index 88e9a1716f1..f0e58ac0aed 100644
 + "Games get %s": "게임이 %s 버튼을 받음",
 + "On Slide Down": "슬라이드를 내렸을 때",
 + "On Slide Up": "슬라이드를 올렸을 때",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "게임 중 표시된 버튼이 단축키용 %s 버튼처럼 동작하며, 3초 길게 누르면 종료합니다. 게임에 필요하면 다른 조합이나 끄기를 고르세요.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "게임 중 여기서 고른 두 버튼이 단축키용 %s 버튼처럼 동작하며, 3초 길게 누르면 종료합니다. 기본값은 꺼짐입니다.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "켜기: 종료 버튼을 1초간 길게 눌러야 하므로 실수로 게임이 종료되지 않습니다.",
 + "Open %s": "%s 열기",
 + "Opening...": "여는 중...",
@@ -10217,7 +10217,7 @@ index 88e9a1716f1..f0e58ac0aed 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..8dad8cf2a6c
+index 00000000000..5e80225bed0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 @@ -0,0 +1,3954 @@
@@ -11655,7 +11655,7 @@ index 00000000000..8dad8cf2a6c
 + "On": "På",
 + "On Slide Down": "Ved skyv ned",
 + "On Slide Up": "Ved skyv opp",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "I et spill virker knappene som vises som %s for hurtigtaster; hold dem i 3 s for å avslutte. Trenger et spill dem, velg andre eller Av.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "I et spill virker de to knappene du velger her som %s for hurtigtaster; hold dem i 3 s for å avslutte. Av som standard.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "På: avslutningsknappen må holdes i ett sekund, slik at et uhell ikke kan lukke spillet.",
 + "Open": "Åpne",
 + "Open %s": "Åpne %s",
@@ -14176,7 +14176,7 @@ index 00000000000..8dad8cf2a6c
 + "The games drive will be ready after a restart.": "Spillstasjonen er klar etter en omstart."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..1bbb7b4f3be 100644
+index 4b29a41811b..5e1a98d0c9a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -16063,7 +16063,7 @@ index 4b29a41811b..1bbb7b4f3be 100644
 + "Games get %s": "Games krijgen %s",
 + "On Slide Down": "Bij omlaag schuiven",
 + "On Slide Up": "Bij omhoog schuiven",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "In een game werken de getoonde knoppen als %s voor sneltoetsen; 3 s vasthouden stopt. Heeft een game ze nodig, kies dan andere of Uit.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "In een game werken de twee hier gekozen knoppen als %s voor sneltoetsen; 3 s vasthouden stopt. Standaard uit.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "Aan: de stopknop moet een seconde worden ingedrukt, zodat een misser de game niet kan afsluiten.",
 + "Open %s": "%s openen",
 + "Opening...": "Openen...",
@@ -17575,7 +17575,7 @@ index 4b29a41811b..1bbb7b4f3be 100644
 + "The games drive will be ready after a restart.": "Het gamestation is gereed na opnieuw opstarten."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..1ee73ba2328 100644
+index 15afaff1086..34f07f78ff4 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -19463,7 +19463,7 @@ index 15afaff1086..1ee73ba2328 100644
 + "Games get %s": "Gry dostają %s",
 + "On Slide Down": "Przy przesunięciu w dół",
 + "On Slide Up": "Przy przesunięciu w górę",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "W grze pokazane przyciski działają jak %s dla skrótów; przytrzymanie 3 s wychodzi. Jeśli gra ich potrzebuje, wybierz inne lub Wyłącz.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "W grze dwa wybrane tu przyciski działają jak %s dla skrótów; przytrzymanie 3 s wychodzi. Domyślnie wyłączone.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "Włączone: przycisk wyjścia trzeba przytrzymać przez sekundę, aby przypadkowe naciśnięcie nie zamknęło gry.",
 + "Open %s": "Otwórz %s",
 + "Opening...": "Otwieranie...",
@@ -20975,7 +20975,7 @@ index 15afaff1086..1ee73ba2328 100644
 + "The games drive will be ready after a restart.": "Dysk gier będzie gotowy po ponownym uruchomieniu."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..d17efa3b8f1 100644
+index 319c4a507b1..7407d9ac5a1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -22862,7 +22862,7 @@ index 319c4a507b1..d17efa3b8f1 100644
 + "Games get %s": "Os jogos recebem %s",
 + "On Slide Down": "Ao deslizar para baixo",
 + "On Slide Up": "Ao deslizar para cima",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "No jogo, os botões mostrados funcionam como %s para atalhos; segurá-los 3 s sai. Se um jogo precisar deles, escolha outros ou Desligado.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "No jogo, os dois botões escolhidos aqui funcionam como %s para atalhos; segurá-los 3 s sai. Desativado por padrão.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "Ligado: o botão de sair precisa ser segurado por um segundo, para que um toque acidental não feche o jogo.",
 + "Open %s": "Abrir %s",
 + "Opening...": "Abrindo...",
@@ -24374,7 +24374,7 @@ index 319c4a507b1..d17efa3b8f1 100644
 + "The games drive will be ready after a restart.": "A unidade de jogos estará pronta após reiniciar."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..99384942eba 100644
+index 82805fed7da..2d25cd5c9c3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -26261,7 +26261,7 @@ index 82805fed7da..99384942eba 100644
 + "Games get %s": "Игры получают %s",
 + "On Slide Down": "При сдвиге вниз",
 + "On Slide Up": "При сдвиге вверх",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "В игре показанные кнопки работают как %s для горячих клавиш; удержание 3 с выходит. Если они нужны игре, выберите другие или Выключено.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "В игре две выбранные здесь кнопки работают как %s для горячих клавиш; удержание 3 с выходит. По умолчанию выключено.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "Включено: кнопку выхода нужно удерживать секунду, чтобы случайное нажатие не закрыло игру.",
 + "Open %s": "Открыть %s",
 + "Opening...": "Открытие...",
@@ -27774,7 +27774,7 @@ index 82805fed7da..99384942eba 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..e62edaf35f0
+index 00000000000..4fa3ebc12e7
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 @@ -0,0 +1,3954 @@
@@ -29212,7 +29212,7 @@ index 00000000000..e62edaf35f0
 + "On": "På",
 + "On Slide Down": "Vid skjutning ned",
 + "On Slide Up": "Vid skjutning upp",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "I ett spel fungerar knapparna som visas som %s för snabbtangenter; håll dem i 3 s för att avsluta. Behöver ett spel dem, välj andra eller Av.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "I ett spel fungerar de två knappar du väljer här som %s för snabbtangenter; håll dem i 3 s för att avsluta. Av som standard.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "På: avslutsknappen måste hållas nedtryckt i en sekund, så att ett felsteg inte kan stänga spelet.",
 + "Open": "Öppna",
 + "Open %s": "Öppna %s",
@@ -31734,7 +31734,7 @@ index 00000000000..e62edaf35f0
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..57375a2ff2c
+index 00000000000..6692b280718
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 @@ -0,0 +1,3954 @@
@@ -33172,7 +33172,7 @@ index 00000000000..57375a2ff2c
 + "On": "เปิด",
 + "On Slide Down": "เมื่อเลื่อนลง",
 + "On Slide Up": "เมื่อเลื่อนขึ้น",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "ในเกม ปุ่มที่แสดงทำงานเหมือน %s สำหรับปุ่มลัด กดค้าง 3 วินาทีเพื่อออก หากเกมต้องใช้ปุ่มเหล่านี้ ให้เลือกชุดอื่นหรือปิด",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "ในเกม ปุ่มสองปุ่มที่เลือกไว้ที่นี่ทำงานเหมือน %s สำหรับปุ่มลัด กดค้าง 3 วินาทีเพื่อออก ปิดไว้เป็นค่าเริ่มต้น",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "เปิด: ต้องกดปุ่มออกค้างหนึ่งวินาที เพื่อไม่ให้เผลอปิดเกม",
 + "Open": "เปิด",
 + "Open %s": "เปิด %s",

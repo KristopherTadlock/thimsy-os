@@ -18668,7 +18668,7 @@ index 0000000..72908f3
 +    return !mChord;
 +}
 +
-+// The hotkey combo's buttons (L3 + R3 by default) held together reach the gamepad
++// The hotkey combo's buttons (Off by default) held together reach the gamepad
 +// untouched (system hotkeys, hold to quit) until both are let go. What they were waiting to do on
 +// their release is dropped.
 +void BrowserMode::startChord(int a, int b) {
@@ -19021,7 +19021,7 @@ index 0000000..0fb91ff
 +// (sys.gammaos.bindings.enabled) and Nano's overlay is not up, the controller drives a mouse and
 +// the browser's keyboard shortcuts instead of reaching the browser as a gamepad, so the browser's
 +// own controller handling never sees it. Every action also has a button-only form (Select
-+// combos and cursor mode) for devices without thumbsticks. The hotkey combo (L3 + R3 by default,
++// combos and cursor mode) for devices without thumbsticks. The hotkey combo (Off by default,
 +// persist.gammaos.hotkeys.combo) held together passes through to the virtual gamepad for
 +// the system hotkeys; the Anbernic button (Mode, or F10 on the RG Cube) always does, with the
 +// buttons pressed while it is held, and so does any key that is not one of the pad's buttons (a
@@ -27209,7 +27209,7 @@ new file mode 100644
 index 0000000..185818a
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/TriggerGate.h
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,475 @@
 +#pragma once
 +
 +// The triggers once the virtual pad has only trigger axes (persist.gammaos.gamepad.digital_triggers=0,
@@ -27341,8 +27341,7 @@ index 0000000..185818a
 +// (NanoHotkeyCombo.h resolve): combo is persist.gammaos.hotkeys.combo; legacy is the older
 +// persist.gammaos.hotkeys.startselect, read while the combo is unset or not valid; stickClicks: the built-in
 +// controller has L3 and R3 (device-keys.json "stick_clicks", which PhoneWindowManager publishes as
-+// sys.gammaos.hotkeys.stick_clicks). Nothing chosen: L3 + R3, or Start + Select without stick clicks.
-+// False, with *a = *b = 0, when there is no combo.
++// sys.gammaos.hotkeys.stick_clicks). False, with *a = *b = 0, when there is no combo, as while none is chosen.
 +inline bool parseHotkeyCombo(const std::string& combo, const std::string& legacy, bool stickClicks,
 +                             int* a, int* b) {
 +    const android::hkcombo::Combo c = android::hkcombo::resolve(combo, legacy, stickClicks);
@@ -31332,7 +31331,7 @@ new file mode 100644
 index 00000000000..403497256fb
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/test/TriggerGate_test.cpp
-@@ -0,0 +1,725 @@
+@@ -0,0 +1,726 @@
 +// The triggers once the virtual pad has only trigger axes (TriggerGate.h): the shared threshold, the
 +// policy keys (KEY_MACRO1/2 on "Thimsy Trigger Keys") and the block while a hotkey chord is held.
 +#include <gtest/gtest.h>
@@ -31850,14 +31849,15 @@ index 00000000000..403497256fb
 +    EXPECT_FALSE(parseHotkeyCombo("NONE", "1", true, &a, &b));
 +    EXPECT_EQ(0, a);
 +    EXPECT_EQ(0, b);
-+    // Nothing chosen: L3 + R3, or Start + Select without stick clicks.
-+    EXPECT_TRUE(parseHotkeyCombo("", "", true, &a, &b));
++    // Nothing chosen: no combo.
++    EXPECT_FALSE(parseHotkeyCombo("", "", true, &a, &b));
++    EXPECT_EQ(0, a);
++    EXPECT_EQ(0, b);
++    EXPECT_FALSE(parseHotkeyCombo("", "", false, &a, &b));
++    EXPECT_TRUE(parseHotkeyCombo("BUTTON_THUMBL+BUTTON_THUMBR", "", true, &a, &b));
 +    EXPECT_EQ(BTN_THUMBL, a);
 +    EXPECT_EQ(BTN_THUMBR, b);
-+    EXPECT_TRUE(parseHotkeyCombo("", "", false, &a, &b));
-+    EXPECT_EQ(BTN_SELECT, a);
-+    EXPECT_EQ(BTN_START, b);
-+    // The older switch was set: Off is no combo, On is Start + Select.
++    // The older switch: Off is no combo, On is Start + Select.
 +    EXPECT_FALSE(parseHotkeyCombo("", "false", true, &a, &b));
 +    EXPECT_TRUE(parseHotkeyCombo("x", "1", true, &a, &b));
 +    EXPECT_EQ(BTN_SELECT, a);
