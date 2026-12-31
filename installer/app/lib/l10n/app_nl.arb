@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "Ontgrendeltool inbegrepen",
   "unlockBundledBody": "De ontgrendeltool zit in dit installatieprogramma en wordt gecontroleerd tegen de verwachte versie — niets te downloaden of te kiezen. Hij werkt via het flashstuurprogramma.",
-  "unlockConsentDriverFix": "Als er een incompatibel WinUSB-stuurprogramma voor de downloadmodus is geïnstalleerd, verwijder het en installeer het Unisoc-stuurprogramma (Windows vraagt om beheerdersrechten)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "USB-stuurprogrammaconflict",
   "fixDriver": "Stuurprogramma herstellen",
   "unlockConsentErase": "Ik begrijp dat ontgrendelen mijn {device} wist en dat het bij elke start een ontgrendelwaarschuwing toont",

@@ -128,7 +128,7 @@ abstract class Engine {
   /// USB access check (or install): Unisoc's USB driver on Windows, the udev
   /// rule on Linux (`status` `ok`, `missing` or `conflict`);
   /// `not_required` on macOS. With [install] and [fixWinusb] (Windows),
-  /// an incompatible WinUSB package scoped to download mode is removed
+  /// an incompatible WinUSB package scoped to download mode is disabled (backed up, re-enabled afterwards)
   /// and Unisoc's driver installed — the user's click is the consent.
   /// Returns the `result` event; throws [EngineException] when the engine
   /// reports a failure (a declined or failed install).

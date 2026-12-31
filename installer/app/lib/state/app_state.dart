@@ -350,7 +350,7 @@ class AppState extends ChangeNotifier {
   /// tool re-check the selection independently.
   bool unlockConsentModel = false;
 
-  /// Consent to remove an incompatible WinUSB driver package for
+  /// Consent to disable an incompatible WinUSB driver package (backed up, re-enabled afterwards) for
   /// download mode and install Unisoc's driver, ticked on the unlock
   /// screen. The engine refuses a driver conflict without it and
   /// removes nothing silently.

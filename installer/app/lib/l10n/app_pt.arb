@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "Ferramenta de desbloqueio incluída",
   "unlockBundledBody": "A ferramenta de desbloqueio está incluída neste instalador e é verificada em relação à versão esperada — nada para baixar ou escolher. Funciona com o driver de gravação.",
-  "unlockConsentDriverFix": "Se um driver WinUSB incompatível estiver instalado para o modo de download, remova-o e instale o driver da Unisoc (o Windows pedirá permissão de administrador)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "Conflito de driver USB",
   "fixDriver": "Corrigir driver",
   "unlockConsentErase": "Entendo que desbloquear apaga meu {device} e ele mostrará um aviso a cada inicialização",

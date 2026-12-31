@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "כלי פתיחת הנעילה כלול",
   "unlockBundledBody": "כלי פתיחת הנעילה כלול במתקין זה ונבדק מול הגרסה הצפויה — אין מה להוריד או לבחור. הוא פועל דרך מנהל ההתקן של הצריבה.",
-  "unlockConsentDriverFix": "אם מותקן מנהל התקן WinUSB לא תואם למצב הורדה, הסר אותו והתקן את מנהל ההתקן של Unisoc (Windows יבקש הרשאת מנהל)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "התנגשות מנהל התקן USB",
   "fixDriver": "תקן מנהל התקן",
   "unlockConsentErase": "אני מבין שפתיחת הנעילה מוחקת את {device} שלי ושהוא יציג אזהרת פתיחה בכל הפעלה",

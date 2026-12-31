@@ -743,7 +743,7 @@ fn spd_unlock(
                 Code::UnlockDriverConflict,
                 "the unlock tool connected through WinUSB instead of Unisoc's USB driver (SPRD U2S Diag), so it was stopped; the tool has no confirmation step, so check the device screen before trying again — it may already be erased but isn't flashed yet".to_string(),
             )
-            .hint("Remove the WinUSB driver package for the device so only Unisoc's driver matches download mode, then try again.")
+            .hint("Let the installer disable the WinUSB driver package for the device so only Unisoc's driver matches download mode, then try again.")
             .into());
         }
         // Payload-load evidence if the connected line's wording differs

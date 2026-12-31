@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "Oplåsningsværktøjet er inkluderet",
   "unlockBundledBody": "Oplåsningsværktøjet er inkluderet i dette installationsprogram og kontrolleres mod den forventede version — intet at downloade eller vælge. Det kører med flash-driveren.",
-  "unlockConsentDriverFix": "Hvis en inkompatibel WinUSB-driver er installeret til downloadtilstand, så fjern den og installer Unisocs driver (Windows beder om administratoradgang)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "USB-driverkonflikt",
   "fixDriver": "Ret driveren",
   "unlockConsentErase": "Jeg forstår, at oplåsning sletter min {device}, og at den viser en oplåsningsadvarsel ved hver opstart",

@@ -96,7 +96,7 @@ pub enum Command {
     Drivers {
         device: String,
         install: bool,
-        /// With install: also remove a scoped WinUSB package for
+        /// With install: also disable a scoped WinUSB package (backed up, re-enabled afterwards) for
         /// download mode (the user's click is the consent).
         fix_winusb: bool,
         /// Report the driver fix plan without changing anything.

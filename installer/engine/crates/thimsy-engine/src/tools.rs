@@ -137,17 +137,15 @@ pub fn quiesce_adb(rep: &Reporter) {
     let Some(adb) = dirs.iter().map(|d| d.join(&exe)).find(|p| p.is_file()) else {
         return;
     };
-    match Command::new(&adb)
+    if Command::new(&adb)
         .arg("kill-server")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
+        .is_ok()
     {
-        Ok(_) => {
-            rep.info("Stopped the adb server so it can't hold the device during download mode")
-        }
-        Err(_) => {}
+        rep.info("Stopped the adb server so it can't hold the device during download mode")
     }
 }
 

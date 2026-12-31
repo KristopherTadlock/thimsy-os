@@ -75,14 +75,14 @@ fn windows_status(d: &Device) -> DriverStatus {
     if spd_driver_state(d) == SpdDriver::WinUsb {
         return DriverStatus {
             status: "conflict",
-            detail: tr("Only a WinUSB driver is installed for {ids}. Unlocking and flashing use Unisoc's own USB driver (SPRD U2S Diag). The installer can remove the WinUSB driver package for the device and install Unisoc's driver; Windows will ask for administrator permission.")
+            detail: tr("Only a WinUSB driver is installed for {ids}. Unlocking and flashing use Unisoc's own USB driver (SPRD U2S Diag). The installer can disable the WinUSB driver package for the device (backed up first, re-enabled afterwards) and install Unisoc's driver; Windows will ask for administrator permission.")
                 .replace("{ids}", &ids(d)),
         };
     }
     if spd_driver_state(d) == SpdDriver::Conflict {
         return DriverStatus {
             status: "conflict",
-            detail: tr("Both Unisoc's USB driver and a WinUSB driver are installed for {ids}. Windows can switch between them while the device connects, which breaks unlocking and flashing. The installer can remove the WinUSB driver package for the device and keep Unisoc's driver; Windows will ask for administrator permission.")
+            detail: tr("Both Unisoc's USB driver and a WinUSB driver are installed for {ids}. Windows can switch between them while the device connects, which breaks unlocking and flashing. The installer can disable the WinUSB driver package for the device (backed up first, re-enabled afterwards) and keep Unisoc's driver; Windows will ask for administrator permission.")
                 .replace("{ids}", &ids(d)),
         };
     }
@@ -361,7 +361,7 @@ pub fn ensure_for_flash(d: &Device, host: Host, rep: &Reporter) -> Result<()> {
                         ids(d)
                     ),
                 )
-                .hint("Let the installer remove the WinUSB driver package for the device (the driver step offers it, with administrator permission), then try again.")
+                .hint("Let the installer disable the WinUSB driver package for the device (the driver step offers it, with administrator permission), then try again.")
                 .into());
             }
             install(d, rep)

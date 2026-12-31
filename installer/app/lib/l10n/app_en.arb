@@ -421,7 +421,7 @@
   },
   "unlockBundledTitle": "Unlock tool included",
   "unlockBundledBody": "The unlock tool is included with this installer and checked against the version it expects — nothing to download or choose. It runs over the flashing driver.",
-  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, remove it and install Unisoc's driver (Windows will ask for administrator permission)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "USB driver conflict",
   "fixDriver": "Fix driver",
   "unlockConsentErase": "I understand unlocking erases my {device} and it will show an unlocked warning at every start-up",

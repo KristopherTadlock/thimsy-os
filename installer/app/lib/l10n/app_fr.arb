@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "Outil de déverrouillage inclus",
   "unlockBundledBody": "L'outil de déverrouillage est inclus dans cet installateur et vérifié par rapport à la version attendue — rien à télécharger ni à choisir. Il fonctionne avec le pilote de flash.",
-  "unlockConsentDriverFix": "Si un pilote WinUSB incompatible est installé pour le mode téléchargement, le supprimer et installer le pilote Unisoc (Windows demandera l'autorisation d'administrateur)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "Conflit de pilote USB",
   "fixDriver": "Réparer le pilote",
   "unlockConsentErase": "Je comprends que le déverrouillage efface mon {device} et qu'il affichera un avertissement à chaque démarrage",

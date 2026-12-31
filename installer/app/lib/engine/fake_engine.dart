@@ -875,7 +875,7 @@ class FakeEngine extends Engine {
       'ok': true,
       'status': status,
       'detail': status == 'conflict'
-          ? 'Both Unisoc\'s USB driver and a WinUSB driver are installed for 1782:4d00. The installer can remove the WinUSB driver package for the device and keep Unisoc\'s driver; Windows will ask for administrator permission.'
+          ? 'Both Unisoc\'s USB driver and a WinUSB driver are installed for 1782:4d00. The installer can disable the WinUSB driver package for the device (backed up first, re-enabled afterwards) and keep Unisoc\'s driver; Windows will ask for administrator permission.'
           : status != 'missing'
           ? ''
           : host == 'windows'

@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "Kilit açma aracı dahil",
   "unlockBundledBody": "Kilit açma aracı bu yükleyiciye dahildir ve beklenen sürümle karşılaştırılır — indirilecek veya seçilecek bir şey yok. Flash sürücüsü üzerinden çalışır.",
-  "unlockConsentDriverFix": "İndirme modu için uyumsuz bir WinUSB sürücüsü yüklüyse kaldırın ve Unisoc sürücüsünü yükleyin (Windows yönetici izni isteyecek)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "USB sürücü çakışması",
   "fixDriver": "Sürücüyü düzelt",
   "unlockConsentErase": "Kilidi açmanın {device} cihazımı sileceğini ve her açılışta kilit açık uyarısı göstereceğini anlıyorum",

@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "รวมเครื่องมือปลดล็อกแล้ว",
   "unlockBundledBody": "เครื่องมือปลดล็อกรวมอยู่ในตัวติดตั้งนี้และตรวจสอบกับเวอร์ชันที่คาดไว้ — ไม่มีอะไรต้องดาวน์โหลดหรือเลือก ทำงานผ่านไดรเวอร์แฟลช",
-  "unlockConsentDriverFix": "หากติดตั้งไดรเวอร์ WinUSB ที่ไม่เข้ากันสำหรับโหมดดาวน์โหลด ให้ลบออกและติดตั้งไดรเวอร์ของ Unisoc (Windows จะขอสิทธิ์ผู้ดูแลระบบ)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "ไดรเวอร์ USB ขัดแย้งกัน",
   "fixDriver": "แก้ไขไดรเวอร์",
   "unlockConsentErase": "ฉันเข้าใจว่าการปลดล็อกจะลบ {device} ของฉัน และจะแสดงคำเตือนทุกครั้งที่เปิดเครื่อง",

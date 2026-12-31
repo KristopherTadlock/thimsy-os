@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "アンロックツール同梱",
   "unlockBundledBody": "アンロックツールはこのインストーラーに含まれており、想定バージョンと照合されます。ダウンロードや選択は不要です。フラッシュ用ドライバーで動作します。",
-  "unlockConsentDriverFix": "ダウンロードモード用に互換性のない WinUSB ドライバーがインストールされている場合は、それを削除して Unisoc のドライバーをインストールする（Windows が管理者権限を求めます）",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "USB ドライバーの競合",
   "fixDriver": "ドライバーを修正",
   "unlockConsentErase": "ロック解除で私の {device} が消去され、起動のたびに警告が表示されることを理解しています",

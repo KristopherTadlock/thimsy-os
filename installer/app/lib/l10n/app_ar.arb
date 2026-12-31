@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "أداة فتح القفل مضمّنة",
   "unlockBundledBody": "أداة فتح القفل مضمّنة في هذا المثبّت ويتم التحقق منها مقابل الإصدار المتوقع — لا شيء لتنزيله أو اختياره. تعمل عبر برنامج تشغيل التفليش.",
-  "unlockConsentDriverFix": "إذا كان برنامج تشغيل WinUSB غير متوافق مثبّتًا لوضع التنزيل، فأزله وثبّت برنامج تشغيل Unisoc (سيطلب Windows إذن المسؤول)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "تعارض في برنامج تشغيل USB",
   "fixDriver": "إصلاح برنامج التشغيل",
   "unlockConsentErase": "أفهم أن فتح القفل يمسح {device} الخاص بي وأنه سيعرض تحذير فتح القفل عند كل تشغيل",

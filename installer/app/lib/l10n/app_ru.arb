@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "Инструмент разблокировки включён",
   "unlockBundledBody": "Инструмент разблокировки включён в этот установщик и проверяется по ожидаемой версии — ничего скачивать или выбирать не нужно. Он работает через драйвер прошивки.",
-  "unlockConsentDriverFix": "Если для режима загрузки установлен несовместимый драйвер WinUSB, удалить его и установить драйвер Unisoc (Windows запросит права администратора)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "Конфликт USB-драйвера",
   "fixDriver": "Исправить драйвер",
   "unlockConsentErase": "Я понимаю, что разблокировка сотрёт мой {device} и он будет показывать предупреждение при каждой загрузке",

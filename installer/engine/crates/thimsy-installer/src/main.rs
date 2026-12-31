@@ -174,7 +174,7 @@ enum Cmd {
         device: String,
         #[arg(long)]
         install: bool,
-        /// With --install: remove an incompatible WinUSB driver package
+        /// With --install: disable an incompatible WinUSB driver package (backed up, re-enabled afterwards)
         /// scoped to the device's download mode and install Unisoc's
         /// driver (administrator permission asked). Giving this flag is
         /// the confirmation.

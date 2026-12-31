@@ -235,7 +235,7 @@
   },
   "unlockBundledTitle": "Strumento di sblocco incluso",
   "unlockBundledBody": "Lo strumento di sblocco è incluso in questo programma di installazione e verificato rispetto alla versione prevista: niente da scaricare o scegliere. Funziona con il driver di flashing.",
-  "unlockConsentDriverFix": "Se per la modalità download è installato un driver WinUSB incompatibile, rimuovilo e installa il driver Unisoc (Windows chiederà l'autorizzazione di amministratore)",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "Conflitto driver USB",
   "fixDriver": "Correggi driver",
   "unlockConsentErase": "Capisco che lo sblocco cancella il mio {device} e mostrerà un avviso a ogni avvio",
