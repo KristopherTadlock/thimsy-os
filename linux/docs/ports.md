@@ -4,6 +4,8 @@ For the people who use Thimsy on Linux.
 
 **Where.** Ports are in `ROMs/ports` on your card: for each one a file `Name.sh` and a folder. You can add, change and
 delete them with the card in a computer or over File Transfer. Without a card with games they are on the device.
+A card of another system that has its ports in `ports`, not in `ROMs/ports`, keeps using that folder: put new ones there
+too. Once `ROMs/ports` has a `.sh` file, Thimsy uses that one and no longer lists the others.
 
 **A port that needs the game's own files.** Put them in the folder of that port, for example `ROMs/ports/<port>`, as
 the port's own text says.
@@ -27,5 +29,7 @@ the emulators' files or else the one Thimsy starts from.
 **After an update from an older version.** Thimsy kept the ports in one large file before, `Thimsy/PortMaster.img`.
 After the update the ports and saves are moved out of it by themselves, and then the file is deleted. That needs as
 much free space on the card as your ports take; the file itself is only gone at the end. If the space is too small,
-Thimsy says so, moves nothing and keeps the file, and the ports in it are not in the list: make room and restart. If something could not be moved,
-`ROMs/ports/.thimsy-move/image/not-moved.txt` says what, and the file stays too.
+Thimsy says so, moves nothing and keeps the file, and the ports in it are not in the list: make room and restart. If a file could not be moved,
+the rest of its port was, `ROMs/ports/.thimsy-move/image/not-moved.txt` says which, and the large file stays too.
+Files in `ROMs/ports/from-PortMaster.img`, `ROMs/ports/from-the-device` and `ROMs/ports/.home/older-saves` are other
+versions of something that was on the card already: for example a save you made while the card was out.

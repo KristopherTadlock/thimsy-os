@@ -26,6 +26,32 @@ PORT_32BIT="${PORT_32BIT:-N}"
 # the time this file is sourced.
 export PM_CAN_MOUNT=N
 
+# Upstream's way without mounts, with a folder to make the link in. A folder on
+# the way there may be a link to the card (THIMSY_PORTS_SAVES, run-port), where no
+# link can be made: it becomes a folder on the device with a link for each thing
+# in it.
+thimsy_link_place() {
+	local dir="$HOME" rest to
+	rest="$(dirname "$1")/"
+	case "$rest" in "$HOME"/*) rest="${rest#"$HOME"/}" ;; *) rest= ;; esac
+	while [ -n "$rest" ]; do
+		dir="$dir/${rest%%/*}"
+		rest="${rest#*/}"
+		[ -L "$dir" ] && [ -d "$dir" ] || continue
+		to="$(readlink "$dir")"
+		case "$to" in "${THIMSY_PORTS_SAVES:-/none}"/*) ;; *) continue ;; esac
+		rm -f "$dir" && mkdir "$dir" &&
+			find "$to" -mindepth 1 -maxdepth 1 -exec ln -s {} "$dir/" \;
+	done
+	mkdir -p "$(dirname "$1")"
+}
+bind_directories() {
+	thimsy_link_place "$1"
+	rm -f "$1"
+	ln -sfv "$2" "$1"
+}
+bind_files() { bind_directories "$@"; }
+
 # PortMaster's pictures and fonts, from the system: the fonts are 37 MB, and
 # funcs.txt would copy them to the card (unpack-code.py). Moved for the tests.
 if [ -d "${THIMSY_PM_RESOURCES:=/usr/share/thimsy/portmaster/code/resources}" ]; then

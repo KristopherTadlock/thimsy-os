@@ -947,6 +947,9 @@ TEST_F(Real, TheFolderOnADrive) {
     folder("d/ROMs");
     EXPECT_EQ(finds(true), "ports");
     folder("d/ROMs/ports");
+    EXPECT_EQ(finds(false), "ports");                       // the user's empty folder does not hide them
+    EXPECT_TRUE(hasScripts(p("d")));
+    ASSERT_EQ(unlink(p("d/ports/Game.sh").c_str()), 0);
     EXPECT_EQ(finds(false), "ROMs/ports");
     EXPECT_FALSE(hasScripts(p("d")));
     file("d/ROMs/ports/.hidden.sh");
@@ -955,6 +958,8 @@ TEST_F(Real, TheFolderOnADrive) {
     EXPECT_FALSE(hasScripts(p("d")));
     file("d/ROMs/ports/A.sh");
     EXPECT_TRUE(hasScripts(p("d")));
+    file("d/ports/Game.sh");
+    EXPECT_EQ(finds(false), "ROMs/ports");
 }
 
 TEST_F(Real, TheFolderIsMade) {

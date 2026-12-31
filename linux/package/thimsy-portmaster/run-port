@@ -42,10 +42,28 @@ link_home() {
 	done
 }
 
+has_files() {
+	[ -n "$(find "$1" -name '.thimsy-*' -prune -o -type f -print | head -n 1)" ]
+}
+
+# card_id: which card SAVES is on, or "device".
+card_id() {
+	local id
+	if [ "$(stat -c %d "$saves")" = "$(stat -c %d "$1")" ]; then
+		echo device
+		return
+	fi
+	id="$(cat "$saves/.thimsy-card" 2>/dev/null)"
+	case "$id" in "" | *[!0-9a-f-]*)
+		id="$(cat /proc/sys/kernel/random/uuid)" && echo "$id" > "$saves/.thimsy-card" || return ;;
+	esac
+	echo "$id"
+}
+
 # collect start|end: what is a file in HOME, not a link, goes to the card. Python
 # only runs when there is one.
 collect() {
-	[ -n "$(find "$HOME" -name '.thimsy-*' -prune -o -type f -print | head -n 1)" ] || return 0
+	has_files "$HOME" || return 0
 	python3 -I -S "$here/ports-files.py" home "$1" "$HOME" "$saves"
 }
 
@@ -59,11 +77,23 @@ collect() {
 # Emulators and the browser have their folders in the same place: not a port's.
 # When it cannot be done the port starts with the HOME it had, and its saves.
 ports_home() {
-	local old="${HOME:-/storage}/.local/share" home f name
+	local old="${HOME:-/storage}/.local/share" home f name id was
 	saves="$(readlink -f "$PM_PORTS")/.home"
 	home="${HOME:-/storage}/.local/ports-home"
-	mkdir -p "$home/.config" "$home/.local/share" "$home/.local/state" \
-		"$saves/.config" "$saves/.local/share" "$saves/.cache" || return 1
+	mkdir -p "$home" "$saves/.config" "$saves/.local/share" "$saves/.cache" || return 1
+	# What a power cut left of another card's ports waits beside HOME for that card.
+	# The device's own goes to the card that comes, as its ports do.
+	id="$(card_id "$home")"
+	was="$(cat "$home/.thimsy-card" 2>/dev/null)"
+	case "$was" in
+	"" | device | "$id" | *[!0-9a-f-]*) ;;
+	*)
+		if has_files "$home" && [ ! -e "$home.$was" ]; then
+			mv "$home" "$home.$was" && mkdir "$home" && : > "$home/.thimsy-copied" || return 1
+		fi
+		;;
+	esac
+	mkdir -p "$home/.config" "$home/.local/share" "$home/.local/state" || return 1
 	if [ ! -e "$home/.thimsy-copied" ]; then
 		# .home/.thimsy-copied: an older system copied them to the card.
 		if [ ! -e "$saves/.thimsy-copied" ]; then
@@ -83,6 +113,11 @@ ports_home() {
 	fi
 	export HOME="$home"
 	collect start
+	if [ -n "$id" ] && [ -d "$home.$id" ] && ! has_files "$home"; then
+		rm -rf "$home" && mv "$home.$id" "$home" || return 1
+		collect start
+	fi
+	[ "$(cat "$home/.thimsy-card" 2>/dev/null)" = "$id" ] || echo "$id" > "$home/.thimsy-card"
 	# Links to what is gone from the card, or was on another one.
 	find "$HOME" -type l | while IFS= read -r f; do
 		[ -e "$f" ] || case "$(readlink "$f")" in "$saves"/*) rm -f "$f" ;; esac
@@ -106,6 +141,7 @@ if [ "$1" = --prepare ]; then
 fi
 saves=
 ports_home || pm_log "the ports' home folder is not complete: HOME is $HOME"
+export THIMSY_PORTS_SAVES="$saves"	# mod_Thimsy.txt
 cd "$(dirname "$1")" || exit 1
 # The port is not this shell's end: what it saved goes to the card after it. A
 # close (the stage's TERM to the whole group) ends the port and is noted here;

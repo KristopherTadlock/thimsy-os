@@ -218,14 +218,13 @@ class RealMoveIo : public MoveIo {
 int openPortsFolder(const std::string& path, bool make) {
     const Fd top(open(path.c_str(), kFolder));
     if (!top) return -1;
-    {
-        const Fd roms(openIn(top.get(), "ROMs", false));
-        const int ports = roms ? openIn(roms.get(), "ports", false) : -1;
-        if (ports >= 0) return ports;
-        if (errno != ENOENT) return -1;   // a file or a link in its place: the user's
-    }
+    const Fd had(openIn(top.get(), "ROMs", false));
+    Fd ports(had ? openIn(had.get(), "ports", false) : -1);
+    if (!ports && errno != ENOENT) return -1;   // a file or a link in its place: the user's
+    if (ports && scriptsIn(ports.get())) return ports.take();
     Fd other(openIn(top.get(), "ports", false));
     if (other && scriptsIn(other.get())) return other.take();
+    if (ports) return ports.take();
     if (!make) {
         errno = ENOENT;
         return -1;

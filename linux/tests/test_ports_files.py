@@ -152,6 +152,39 @@ class HomeFolder(Base):
         self.assertEqual(len([s for s in self.tool.said if "stays on the device" in s]), 2)
         self.assertFalse((self.saves / ".thimsy-part").exists())
 
+    def test_a_name_in_other_capitals_is_another_folder(self) -> None:
+        """On the card Foo and foo are one: the second port's folder must not take the first one's place."""
+        real = os.path.lexists
+
+        def lexists(path) -> bool:
+            path = Path(path)
+            return real(path) or (path.parent.is_dir() and path.name.lower() in map(str.lower, os.listdir(path.parent)))
+        for at in (".local/share/%s/s", ".%s/s"):
+            put(self.home / (at % "Foo"), "one")
+            self.collect()
+            with mock.patch.object(self.tool.os.path, "lexists", lexists):
+                for when in ("end", "start"):
+                    put(self.home / (at % "foo"), "two")
+                    self.collect(when)
+            self.assertEqual((self.saves / (at % "Foo")).read_text(), "one")
+            self.assertEqual((self.home / (at % "Foo")).read_text(), "one")
+            self.assertEqual((self.home / (at % "foo")).read_text(), "two")
+            self.assertFalse((self.home / (at % "foo")).parent.is_symlink())
+        self.assertFalse((self.saves / ".previous").exists())
+        self.assertFalse((self.saves / "older-saves").exists())
+
+    def test_a_port_that_filled_the_device(self) -> None:
+        """The files go before the link is made, which may need the room they had."""
+        put(self.home / ".game/s", "save")
+        real = os.symlink
+
+        def link(to, at) -> None:
+            self.assertEqual(sorted(os.listdir(self.home)), [".config"])
+            real(to, at)
+        with mock.patch.object(self.tool.os, "symlink", link):
+            self.collect()
+        self.assertEqual((self.home / ".game/s").read_text(), "save")
+
     def test_a_full_card_loses_nothing(self) -> None:
         put(self.home / ".game/s", "save")
         with mock.patch.object(self.tool.shutil, "copyfileobj", side_effect=OSError(errno.ENOSPC, "No space")):
@@ -248,16 +281,17 @@ class Mover(Base):
             self.assertEqual((self.ports / "game" / n).read_text(), "lib")
 
     def test_links_that_lead_elsewhere_are_not_followed(self) -> None:
-        """A game could plant them. The rest moves, and the image stays."""
+        """A game could plant them. The rest moves, that port's other files too, and the image stays."""
         put(self.root / "secret", "secret")
         put(self.image / "other/data", "x")
         put(self.image / "ok/data", "x")
-        (self.image / "game").mkdir()
+        put(self.image / "game/save", "save")
         for name, to in (("a", str(self.root / "secret")), ("b", "../../secret"), ("c", "../other/data"), ("d", "gone"), ("e", "e")):
             os.symlink(to, self.image / "game" / name)
         os.symlink("other", self.image / "whole")
         self.assertEqual(self.move(), 13)
-        self.assertEqual(self.names(), ["ok", "other"])
+        self.assertEqual(self.names(), ["game", "ok", "other"])
+        self.assertEqual([(p.name, p.read_text()) for p in (self.ports / "game").iterdir()], [("save", "save")])
         note = (self.ports / ".thimsy-move/image/not-moved.txt").read_text().splitlines()
         self.assertEqual(note[0], "9:1")
         self.assertEqual(len(note), 7)
@@ -277,7 +311,82 @@ class Mover(Base):
         os.symlink(str(self.root / "outside"), self.image / "game/dir")
         os.symlink("dir/f", self.image / "game/f")
         self.assertEqual(self.move(), 13)
-        self.assertEqual(self.names(), [])
+        self.assertEqual(os.listdir(self.ports / "game"), [])
+
+    def test_a_link_to_a_folder_of_the_port_becomes_that_folder(self) -> None:
+        put(self.image / "game/lib.1/a", "lib")
+        os.symlink("a", self.image / "game/lib.1/b")
+        os.symlink("lib.1", self.image / "game/lib")
+        os.symlink("/roms/ports/game/lib.1", self.image / "game/lib64")
+        self.assertEqual(self.move(), 0)
+        for n in ("lib", "lib64", "lib.1"):
+            self.assertFalse((self.ports / "game" / n).is_symlink())
+            self.assertEqual([(self.ports / "game" / n / f).read_text() for f in "ab"], ["lib", "lib"])
+
+    def test_links_that_go_round_in_a_circle(self) -> None:
+        put(self.image / "game/a/f", "a")
+        put(self.image / "game/b/f", "b")
+        for name, to in (("self", "."), ("a/up", ".."), ("a/b", "../b"), ("b/a", "../a")):
+            os.symlink(to, self.image / "game" / name)
+        self.assertEqual(self.move(), 13)
+        game = self.ports / "game"
+        self.assertEqual(sorted(str(p.relative_to(game)) for p in game.rglob("*")), ["a", "a/f", "b", "b/f"])
+
+    def unreadable(self, *names: str) -> None:
+        """Reading these gives EIO: a worn card."""
+        real, bad = self.tool.shutil.copyfileobj, [str(self.image / n) for n in names]
+
+        def copy(f, out, chunk) -> None:
+            if f.file.name in bad:
+                out.write(b"half")
+                f.file.close()
+                f.file = mock.Mock(read=mock.Mock(side_effect=OSError(errno.EIO, "Input/output error")))
+            real(f, out, chunk)
+        patch = mock.patch.object(self.tool.shutil, "copyfileobj", copy)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_a_file_that_cannot_be_read_stops_nothing_else(self) -> None:
+        for n in ("a/f", "a/save", "b/f", "b.sh", "c.sh"):
+            put(self.image / n, n)
+        self.unreadable("a/f", "c.sh")
+        self.assertEqual(self.move(), 13)
+        self.assertEqual(self.names(), ["a", "b", "b.sh"])
+        self.assertEqual(os.listdir(self.ports / "a"), ["save"])
+        note = (self.ports / ".thimsy-move/image/not-moved.txt").read_text()
+        self.assertIn("a/f: it cannot be read: Input/output error", note)
+        self.assertIn("c.sh: it cannot be read", note)
+
+    def test_a_folder_that_cannot_be_read_stops_nothing_else(self) -> None:
+        put(self.image / "a/deep/f", "f")
+        put(self.image / "a/save", "save")
+        real = os.listdir
+
+        def listed(path="."):
+            if str(path) == str(self.image / "a/deep"):
+                raise OSError(errno.EIO, "Input/output error")
+            return real(path)
+        with mock.patch.object(self.tool.os, "listdir", listed):
+            self.assertEqual(self.move(), 13)
+        self.assertEqual((self.ports / "a/save").read_text(), "save")
+        self.assertIn("a/deep: it cannot be read", (self.ports / ".thimsy-move/image/not-moved.txt").read_text())
+
+    def test_a_cut_does_not_forget_what_could_not_be_moved(self) -> None:
+        """Or the next run would say all is over, and the image would go."""
+        put(self.image / "a/save", "a")
+        os.symlink("gone", self.image / "a/link")
+        put(self.image / "b/save", "b")
+        real = self.tool.Move.port
+
+        def cut(this, name) -> None:
+            if name == "b":
+                raise KeyboardInterrupt
+            real(this, name)
+        with mock.patch.object(self.tool.Move, "port", cut), self.assertRaises(KeyboardInterrupt):
+            self.move()
+        self.assertEqual(self.move(), 13)
+        self.assertEqual(self.names(), ["a", "b"])      # and no second copy of a
+        self.assertIn("a/link", (self.ports / ".thimsy-move/image/not-moved.txt").read_text())
 
     def test_names_the_card_cannot_hold(self) -> None:
         self.like_exfat()
@@ -287,7 +396,9 @@ class Mover(Base):
         put(self.image / "three/s", "3")
         put(self.image / ".stfolder/x")
         self.assertEqual(self.move(), 13)
-        self.assertEqual(self.names(), ["three"])       # no half port, and no mark of Syncthing's
+        self.assertEqual(self.names(), ["one", "three", "two"])     # and no mark of Syncthing's
+        self.assertEqual((self.ports / "two/Save").read_text(), "1")
+        self.assertEqual(os.listdir(self.ports / "one"), [])
         note = (self.ports / ".thimsy-move/image/not-moved.txt").read_text()
         self.assertIn("one/what?: the card's format does not take the name", note)
         self.assertIn("two/save: another name that differs only in capitals", note)
@@ -391,6 +502,26 @@ class Mover(Base):
         # Cut again before the image was deleted: nothing is done twice.
         self.assertEqual(self.move(), 0)
         self.assertEqual(self.names(), ["a", "b"])
+
+    def test_a_save_made_without_the_card_between_two_tries(self) -> None:
+        """The device's folder is in use while the card is away: what changed there is not over yet."""
+        put(self.image / "a/save", "old")
+        put(self.image / ".home/.config/g/s", "old")
+        put(self.image / "b/save", "b")
+        real = self.tool.Move.port
+
+        def cut(this, name) -> None:
+            if name == "b":
+                raise KeyboardInterrupt
+            real(this, name)
+        with mock.patch.object(self.tool.Move, "port", cut), self.assertRaises(KeyboardInterrupt):
+            self.move("device")
+        put(self.image / "a/save", "NEW", 2_000_000_000)
+        put(self.image / ".home/.config/g/s", "NEW", 2_000_000_000)
+        self.assertEqual(self.move("device"), 0)
+        self.assertEqual((self.ports / "a/save").read_text(), "old")
+        self.assertEqual((self.ports / "from-the-device/a/save").read_text(), "NEW")
+        self.assertEqual((self.ports / ".home/older-saves/from-the-device/.config/g/s").read_text(), "NEW")
 
     def test_a_copy_that_reads_back_wrong_is_no_copy(self) -> None:
         put(self.image / "a/s", "a")

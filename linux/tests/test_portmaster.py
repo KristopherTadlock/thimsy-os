@@ -1061,6 +1061,82 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
         self.assertEqual((self.saves / ".closed/s").read_text(), "s\n")
 
+    def like_exfat(self) -> str:
+        """A folder for PATH with an ln that makes no link on the card."""
+        tools = self.root / "exfat"
+        tools.mkdir(exist_ok=True)
+        (tools / "ln").write_text('#!/bin/bash\nto="${@: -1}"; [ -d "$to" ] || to="$(dirname "$to")"\n'
+                                  'case "$(readlink -f "$to")/" in "%s"/*) echo "ln: $to: Operation not permitted" >&2; exit 1 ;; esac\n'
+                                  'exec "%s" "$@"\n' % ((self.storage / "ports").resolve(), shutil.which("ln")))
+        os.chmod(tools / "ln", 0o755)
+        return str(tools)
+
+    BIND = ('. "$PWD/PortMaster/mod_Thimsy.txt"; mkdir -p "$PWD/game/roms"; echo rom > "$PWD/game/roms/r"\n'
+            'bind_directories "%s" "$PWD/game/roms" >&2\n')
+
+    def test_a_ports_link_below_a_new_folder(self) -> None:
+        """xroar's ~/.xroar/roms: the folder above it is not there, and the program saves beside the link."""
+        text = self.BIND % "$HOME/.xroar/roms" + "echo c >> ~/.xroar/conf; cat ~/.xroar/roms/r ~/.xroar/conf\n"
+        for start in (1, 2, 3):
+            self.assertEqual(self.port(text, path=self.like_exfat()), "rom\n" + "c\n" * (start - 1) + "c", start)
+        self.assertEqual((self.saves / ".xroar/conf").read_text(), "c\nc\nc\n")
+        self.assertFalse((self.saves / ".xroar/roms").exists())
+
+    def test_a_ports_link_in_a_folder_that_is_on_the_card(self) -> None:
+        """~/.local/share/Tribute Games of two ports; and a HOME that is new, with the card's files there."""
+        one = 'mkdir -p ~/".local/share/Tribute Games/one"; echo 1 > ~/".local/share/Tribute Games/one/s"; echo f > ~/".local/share/Tribute Games/f"\n'
+        two = self.BIND % "$HOME/.local/share/Tribute Games/two" + 'cd ~/".local/share/Tribute Games"; cat two/r one/s f; echo n > new\n'
+        path = self.like_exfat()
+        self.port(one, path=path)
+        shared = self.home / ".local/share/Tribute Games"
+        self.assertTrue(shared.is_symlink())
+        for start in ("shared", "again", "new home"):
+            if start == "new home":
+                shutil.rmtree(str(self.home))
+            self.assertEqual(self.port(two, path=path), "rom\n1\nf", start)
+            self.assertFalse(shared.is_symlink())
+            self.assertEqual(os.readlink(str(shared / "one")), str(self.saves / ".local/share/Tribute Games/one"))
+        self.assertEqual(sorted(os.listdir(str(self.saves / ".local/share/Tribute Games"))), ["f", "new", "one"])
+
+    def test_a_ports_link_to_a_file(self) -> None:
+        text = ('. "$PWD/PortMaster/mod_Thimsy.txt"; mkdir -p "$PWD/game"; echo conf > "$PWD/game/conf"\n'
+                'bind_files ~/.deep/er/conf "$PWD/game/conf" >&2; cat ~/.deep/er/conf\n')
+        for _ in range(2):
+            self.assertEqual(self.port(text, path=self.like_exfat()), "conf")
+
+    def test_what_a_power_cut_left_waits_for_its_own_card(self) -> None:
+        tools = self.root / "cards"
+        tools.mkdir()
+        (tools / "stat").write_text('#!/bin/sh\ncase "$3" in */ports/.home) echo card ;; *) echo device ;; esac\n')
+        os.chmod(tools / "stat", 0o755)
+        path, ports = str(tools), self.storage / "ports"
+        self.port(":\n", path=path)
+        (self.home / ".config/g").mkdir()                       # the battery died
+        (self.home / ".config/g/save").write_text("a\n")
+        ports.rename(self.storage / "a")
+        (self.saves / ".config/g").mkdir(parents=True)
+        (self.saves / ".config/g/save").write_text("b\n")
+        os.utime(str(self.saves / ".config/g/save"), (1000, 1000))
+        for _ in range(2):
+            self.assertEqual(self.port("cat ~/.config/g/save\n", path=path), "b")
+        self.assertFalse((self.saves / "older-saves").exists())
+        ports.rename(self.storage / "b")
+        (self.storage / "a").rename(ports)
+        self.assertEqual(self.port("cat ~/.config/g/save\n", path=path), "a")
+        self.assertEqual((self.saves / ".config/g/save").read_text(), "a\n")
+        self.assertEqual([p.name for p in self.home.parent.iterdir() if p.name.startswith("ports-home")], ["ports-home"])
+
+    def test_what_a_power_cut_left_without_a_card_goes_to_the_next(self) -> None:
+        """As the device's ports do."""
+        self.port(":\n")
+        (self.home / ".left").write_text("s")
+        tools = self.root / "cards"
+        tools.mkdir()
+        (tools / "stat").write_text('#!/bin/sh\ncase "$3" in */ports/.home) echo card ;; *) echo device ;; esac\n')
+        os.chmod(tools / "stat", 0o755)
+        self.port(":\n", path=str(tools))
+        self.assertEqual((self.saves / ".left").read_text(), "s")
+
     def test_what_older_systems_kept_in_storage(self) -> None:
         """Taken over once, and left there; the emulators' folders and the browser's are no port's."""
         old = self.storage / ".local/share"

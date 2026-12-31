@@ -16,7 +16,7 @@ namespace session {
 namespace portsfolder {
 
 // The ports' folder of the drive at `path`: ROMs/ports, or ports on a card of another system that has scripts
-// there and no ROMs/ports. O_PATH, for bindFolder and fstat; -1 with errno. make: ROMs/ports is made when it is
+// there and none in ROMs/ports. O_PATH, for bindFolder and fstat; -1 with errno. make: ROMs/ports is made when it is
 // missing, as nano.
 int openPortsFolder(const std::string& path, bool make);
 // Whether a port's script is in it.

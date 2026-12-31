@@ -13,13 +13,14 @@ ports-files.py move SOURCE PORTS RELEASE NAME [KEY]    (run-port --move)
     PortMaster, whose own files are not taken along. KEY says which state of SOURCE this is: one that could not be
     moved whole is not tried again until it changes. Can be cut at any point and run again.
     Ends with 0 when everything is over and compared, so that SOURCE can go; 11 too little room, nothing or a part is
-    over; 13 something cannot be moved (PORTS/.thimsy-move/<NAME>/not-moved.txt names it); 1 anything else.
+    over; 13 all is over but the files and links PORTS/.thimsy-move/<NAME>/not-moved.txt names; 1 anything else.
 
 Nothing is overwritten and no link is followed out of the folder it is in. The logic is unit tested
 (tests/test_ports_files.py); it needs no exFAT.
 """
 import errno
 import fcntl
+import hashlib
 import os
 import shutil
 import stat
@@ -34,7 +35,29 @@ OURS = ".thimsy-"           # Thimsy's own marks and unfinished copies
 
 
 class NotAllowed(Exception):
-    """The file system of the card cannot hold this, or it is no file."""
+    """The file system of the card cannot hold this, or it is no file, or it cannot be read."""
+
+
+class Reader:
+    """A file to copy. What is wrong with it is its own matter; an error of the card's ends the run."""
+
+    def __init__(self, path: str):
+        try:
+            self.file = open(path, "rb")
+        except OSError as e:
+            raise NotAllowed("it cannot be read: %s" % e.strerror)
+
+    def read(self, size: int) -> bytes:
+        try:
+            return self.file.read(size)
+        except OSError as e:
+            raise NotAllowed("it cannot be read: %s" % e.strerror)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.file.close()
 
 
 def log(text: str) -> None:
@@ -44,7 +67,7 @@ def log(text: str) -> None:
 # ---- Copying ----
 
 def open_copy(src: str, dst: str) -> None:
-    """dst is new. On the card, and read back from there."""
+    """dst is new. On the card, and read back from there. Nothing is left of one that cannot be read."""
     try:
         out = open(dst, "xb")
     except FileExistsError:
@@ -53,11 +76,17 @@ def open_copy(src: str, dst: str) -> None:
         if e.errno in (errno.EINVAL, errno.ENAMETOOLONG):
             raise NotAllowed("the card's format does not take the name")
         raise
-    with open(src, "rb") as f, out:
-        shutil.copyfileobj(f, out, CHUNK)
-        out.flush()
-        os.fsync(out.fileno())
-        os.posix_fadvise(out.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+    try:
+        with out, Reader(src) as f:
+            shutil.copyfileobj(f, out, CHUNK)
+            out.flush()
+            os.fsync(out.fileno())
+            os.posix_fadvise(out.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+        if not same_file(src, dst):
+            raise OSError(errno.EIO, "it reads back wrong", dst)
+    except NotAllowed:
+        os.unlink(dst)
+        raise
     st = os.stat(src)
     for do in (lambda: os.chmod(dst, 0o755 if st.st_mode & 0o100 else 0o644),
                lambda: os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns))):
@@ -67,8 +96,8 @@ def open_copy(src: str, dst: str) -> None:
             pass            # the content is what counts
 
 
-def same_file(a: str, b: str) -> bool:
-    with open(a, "rb") as x, open(b, "rb") as y:
+def same_file(src: str, dst: str) -> bool:
+    with Reader(src) as x, open(dst, "rb") as y:
         while True:
             p, q = x.read(CHUNK), y.read(CHUNK)
             if p != q:
@@ -86,86 +115,129 @@ def no_data(st: os.stat_result) -> bool:
 
 
 class Tree:
-    """A folder or file to copy. `resolve(path)`: the file a link stands for, or None when it cannot be copied."""
+    """A folder or file to copy. `resolve(path)`: the file or folder a link stands for, or None when it cannot be
+    copied."""
 
     def __init__(self, resolve, skip=lambda rel, st: False):
         self.resolve, self.skip = resolve, skip
 
     def entries(self, src: str, rel: str):
-        """(name, the file to read or None for a folder) of a folder; a problem has the text in the file's place."""
-        for name in sorted(os.listdir(src)):
+        """(name, what to read, "") for each thing in a folder, or a problem's text in the last place."""
+        try:
+            names = sorted(os.listdir(src))
+        except OSError as e:
+            yield "", "", "%s: it cannot be read: %s" % (rel, e.strerror)
+            return
+        for name in names:
             path = os.path.join(src, name)
-            st = os.lstat(path)
             here = rel + "/" + name if rel else name
-            if no_data(st) or self.skip(here, st):
+            try:
+                st = os.lstat(path)
+                if no_data(st) or self.skip(here, st):
+                    continue
+                if stat.S_ISLNK(st.st_mode):
+                    path = self.resolve(path)
+            except OSError as e:
+                yield name, "", "%s: it cannot be read: %s" % (here, e.strerror)
                 continue
-            if stat.S_ISDIR(st.st_mode):
-                yield name, None, ""
-            elif stat.S_ISREG(st.st_mode):
+            if path and (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode) or stat.S_ISLNK(st.st_mode)):
                 yield name, path, ""
-            elif stat.S_ISLNK(st.st_mode) and self.resolve(path):
-                yield name, self.resolve(path), ""
             else:
-                yield name, None, "a link or a device: " + here
+                yield name, "", "%s: a link or a device" % here
+
+    def top(self, src: str):
+        """src, or what it stands for."""
+        try:
+            st = os.lstat(src)
+            if stat.S_ISLNK(st.st_mode):
+                return self.resolve(src)
+        except OSError:
+            return None
+        return src if stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode) else None
 
     def copy(self, src: str, dst: str, problems: list, rel: str = "") -> None:
-        st = os.lstat(src)
-        if not stat.S_ISDIR(st.st_mode):
-            file = src if stat.S_ISREG(st.st_mode) else self.resolve(src)
-            if not file:
-                problems.append(rel + ": a link or a device")
-                return
-            try:
-                open_copy(file, dst)
-            except NotAllowed as e:
-                problems.append("%s: %s" % (rel, e))
-            else:
-                if not same_file(file, dst):
-                    raise OSError(errno.EIO, "it reads back wrong", dst)
+        """All that can be copied; `problems` names the rest."""
+        path = self.top(src)
+        if not path:
+            problems.append("%s: a link or a device, or it cannot be read" % rel)
             return
         try:
-            os.mkdir(dst, 0o755)
-        except FileExistsError:
-            problems.append("%s: another name that differs only in capitals" % rel)
+            if not is_dir(path):
+                open_copy(path, dst)
+                return
+            make_folder(dst)
+        except NotAllowed as e:
+            problems.append("%s: %s" % (rel, e))
             return
-        except OSError as e:
-            if e.errno not in (errno.EINVAL, errno.ENAMETOOLONG):
-                raise
-            problems.append("%s: the card's format does not take the name" % rel)
-            return
-        for name, file, problem in self.entries(src, rel):
-            here = rel + "/" + name if rel else name
+        for name, file, problem in self.entries(path, rel):
             if problem:
                 problems.append(problem)
-            elif file is None:
-                self.copy(os.path.join(src, name), os.path.join(dst, name), problems, here)
             else:
-                self.copy(file, os.path.join(dst, name), problems, here)
+                self.copy(file, os.path.join(dst, name), problems, rel + "/" + name if rel else name)
 
     def same(self, src: str, dst: str, rel: str = "") -> bool:
         """dst has all of src, with the same content. It may have more."""
-        st = os.lstat(src)
-        if not stat.S_ISDIR(st.st_mode):
-            file = src if stat.S_ISREG(st.st_mode) else self.resolve(src)
-            return bool(file) and os.path.isfile(dst) and same_file(file, dst)
-        if not is_dir(dst):
+        path = self.top(src)
+        if not path:
             return False
-        for name, file, problem in self.entries(src, rel):
-            if problem or not self.same(file or os.path.join(src, name), os.path.join(dst, name),
-                                        rel + "/" + name if rel else name):
+        if not is_dir(path):
+            try:
+                return os.path.isfile(dst) and same_file(path, dst)
+            except NotAllowed:
                 return False
-        return True
+        return is_dir(dst) and all(
+            not problem and self.same(file, os.path.join(dst, name), rel + "/" + name if rel else name)
+            for name, file, problem in self.entries(path, rel))
 
     def size(self, src: str, block: int, rel: str = "") -> int:
-        st = os.lstat(src)
-        if not stat.S_ISDIR(st.st_mode):
-            file = src if stat.S_ISREG(st.st_mode) else self.resolve(src)
-            return (os.path.getsize(file) + block - 1) // block * block if file else 0
-        total = block
-        for name, file, problem in self.entries(src, rel):
-            if not problem:
-                total += self.size(file or os.path.join(src, name), block, rel + "/" + name if rel else name)
-        return total
+        path = self.top(src)
+        if not path:
+            return 0
+        if not is_dir(path):
+            return (os.path.getsize(path) + block - 1) // block * block
+        return block + sum(self.size(file, block, rel + "/" + name if rel else name)
+                           for name, file, problem in self.entries(path, rel) if not problem)
+
+    def state(self, src: str) -> str:
+        """Changes when something in src does."""
+        found = hashlib.sha256()
+
+        def add(path: str, rel: str) -> None:
+            path = self.top(path)
+            if not path:
+                return
+            st = os.lstat(path)
+            folder = stat.S_ISDIR(st.st_mode)
+            found.update(repr((rel, folder or (st.st_size, st.st_mtime_ns))).encode("utf-8", "surrogateescape"))
+            if folder:
+                for name, file, problem in self.entries(path, rel):
+                    if not problem:
+                        add(file, rel + "/" + name if rel else name)
+        add(src, "")
+        return found.hexdigest()
+
+
+def make_folder(path: str) -> None:
+    try:
+        os.mkdir(path, 0o755)
+    except FileExistsError:
+        raise NotAllowed("another name that differs only in capitals")
+    except OSError as e:
+        if e.errno in (errno.EINVAL, errno.ENAMETOOLONG):
+            raise NotAllowed("the card's format does not take the name")
+        raise
+
+
+def other_name(top: str, rel: str) -> bool:
+    """Whether top/rel is there only under a name with other capitals: something else than what is meant."""
+    path = top
+    for name in rel.split("/"):
+        if not os.path.lexists(os.path.join(path, name)):
+            return False
+        if name not in os.listdir(path):
+            return True
+        path = os.path.join(path, name)
+    return False
 
 
 def remove(path: str) -> None:
@@ -234,6 +306,9 @@ class Home:
 
     def move(self, rel: str) -> None:
         src, dst = os.path.join(self.home, rel), os.path.join(self.saves, rel)
+        if other_name(self.saves, rel):
+            log("%s stays on the device: the card has another name that differs only in capitals" % rel)
+            return
         tree = Tree(lambda path: None)
         if not (os.path.lexists(dst) and tree.same(src, dst)):
             problems = []
@@ -258,11 +333,13 @@ class Home:
             os.makedirs(os.path.dirname(target), exist_ok=True)
             os.rename(self.part, target)
             os.sync()
-        # In one step out of the way: one that is half removed must not be taken for the port's folder.
+        # In one step out of the way: one that is half removed must not be taken for the port's folder. Gone before
+        # the link is made, which needs a block of a data partition the port may have filled; without the link the
+        # next start makes it.
         gone = own_name(os.path.join(self.home, OURS + "moved"))
         os.rename(src, gone)
-        os.symlink(dst, src)
         remove(gone)
+        os.symlink(dst, src)
         log("%s is on the card" % rel)
 
 
@@ -277,6 +354,10 @@ def contents(path: str):
             elif not stat.S_ISDIR(st.st_mode):
                 links = True
     return files, links
+
+
+def folder_link(path: str) -> bool:
+    return any(os.path.islink(os.path.join(top, name)) for top, folders, _ in os.walk(path) for name in folders)
 
 
 def newest(path: str) -> int:
@@ -359,10 +440,12 @@ class Move:
         self.note = os.path.join(self.work, "not-moved.txt")
         self.list = os.path.join(self.work, "done")
         self.part = os.path.join(self.work, "part")
+        self.found = os.path.join(self.work, "problems")     # of a move that was cut
         self.problems = []
 
     def resolver(self, item: str):
-        """A link in a port to a file of the same port: that file."""
+        """A link in a port to a file or folder of the same port: that one. Not a folder that has a link to a folder
+        in it: it could lead round in a circle."""
         top = os.path.join(self.source, item)
 
         def resolve(path: str):
@@ -378,7 +461,9 @@ class Move:
                     return None
             # No other link on the way: normpath and the kernel would not agree about it.
             real = os.path.realpath(path)
-            return path if real == path and os.path.isfile(path) else None
+            if real != path:
+                return None
+            return path if os.path.isfile(path) or (os.path.isdir(path) and not folder_link(path)) else None
         return resolve
 
     def lines(self, path: str) -> list:
@@ -422,7 +507,10 @@ class Move:
             return KEPT
         os.makedirs(self.work, exist_ok=True)
         done = self.lines(self.list)
-        left = [n for n in self.items() if n not in done]
+        self.problems = self.lines(self.found)
+        # With its state: between two tries the device's folder is in use, and a port may have saved in it.
+        state = {n: self.tree(n).state(os.path.join(self.source, n)) + " " + n for n in self.items()}
+        left = [n for n in state if state[n] not in done]
         fs = os.statvfs(self.ports)
         need = sum(self.tree(n).size(os.path.join(self.source, n), fs.f_frsize) for n in left
                    if not self.there(n, os.path.join(self.ports, n)))
@@ -437,10 +525,11 @@ class Move:
                 self.merge(name, name)
             else:
                 self.port(name)
-            if len(self.problems) == before:
-                done.append(name)
-                self.write(self.list, done)
-                os.sync()
+            if len(self.problems) != before:
+                self.write(self.found, self.problems)
+            done.append(state[name])
+            self.write(self.list, done)
+            os.sync()
         remove(self.part)
         if self.problems:
             for line in self.problems:
@@ -455,10 +544,8 @@ class Move:
 
     def put(self, tree: Tree, src: str, dst: str, rel: str) -> None:
         remove(self.part)
-        before = len(self.problems)
         tree.copy(src, self.part, self.problems, rel)
-        if len(self.problems) != before:
-            remove(self.part)
+        if not os.path.lexists(self.part):
             return
         os.sync()
         os.makedirs(os.path.dirname(dst), exist_ok=True)
@@ -488,7 +575,7 @@ class Move:
             to = os.path.join(self.ports, here)
             if problem:
                 self.problems.append(problem)
-            elif file is None and (is_dir(to) or not os.path.lexists(to)):
+            elif is_dir(file) and (is_dir(to) or not os.path.lexists(to)):
                 try:
                     self.merge(item, here)
                 except OSError as e:
@@ -497,12 +584,12 @@ class Move:
                     self.problems.append("%s: the card's format does not take the name" % here)
             elif not os.path.lexists(to):
                 self.put(Tree(lambda path: None), file, to, here)
-            elif not Tree(lambda path: None).same(file or os.path.join(src, name), to):
+            elif not Tree(lambda path: None).same(file, to):
                 if item == CONTROL:
                     continue    # PortMaster's settings and downloads: the ones in use stay
                 other = os.path.join(self.ports, item, "older-saves", FROM[self.name], inside, name)
-                if not (os.path.lexists(other) and tree.same(file or os.path.join(src, name), other)):
-                    self.put(tree, file or os.path.join(src, name), own_name(other), here)
+                if not (os.path.lexists(other) and tree.same(file, other)):
+                    self.put(tree, file, own_name(other), here)
 
 
 def main(argv: list) -> int:

@@ -1293,7 +1293,7 @@ PortMaster and its ports are ordinary folders on the drive with the games, `<dri
 CU-PORTS-FOLDERS; `core/PortsFolder.h` has the rules and the steps of the move, `io/PortsFolderIo.h` the device's
 side, `modules/PortsFolder.h` when they run). Nothing is reserved for them, and what is deleted there is free at
 once. The session binds that folder over `/storage/ports`, where everything on the device looks for them. A card of
-another system with scripts in `<drive>/ports` and no `ROMs/ports` keeps that folder. Without a drive
+another system with scripts in `<drive>/ports` and none in `ROMs/ports` keeps that folder. Without a drive
 `/storage/ports` is a plain folder on the data partition, as before.
 
 | When | What |
@@ -1329,7 +1329,9 @@ space on the card" (`launch_failed` with `ports_room`; the text is from the time
 - *A port's home folder* is on the device, `/storage/.local/ports-home`, where links can be made
   (CU-PORTS-FOLDERS-5). What a port saves there is a link to `ROMs/ports/.home`: `ports-files.py home` moves a new
   file or folder there after the port has ended, and what a power cut left before the next one starts. What the card
-  cannot hold stays on the device, with a line in the log.
+  cannot hold stays on the device, with a line in the log. What another card's port left waits beside it, in
+  `ports-home.<the card's number>` (`.home/.thimsy-card`), until that card is back. A port's own link below a folder
+  that is on the card: `mod_Thimsy.txt`'s `bind_directories` turns that folder into one on the device first.
 
 **Ahead of the first start (CU-PM-READY-8).** `D61ports` writes `move` and then `files` to
 `sys.thimsy.ports.prepare`; `sys.thimsy.ports.prepared` answers `move:yes`, `move:none` (there was nothing),
@@ -1354,8 +1356,9 @@ in the plain folder. Each goes into the drive's folder in three steps, every one
 2. *`run-port --move` copies*, as user `game` in a port's view with the source read-only: one port after the other
    under `ROMs/ports/.thimsy-move`, synced, read back and compared, then renamed. Nothing is overwritten: a port that
    is there with other content stays, and the older one goes to `from-PortMaster.img/` or `from-the-device/`. A link
-   within a port becomes the file it names. PortMaster's programs are not taken along (the system's are newer), its
-   settings, runtimes and themes are. What the card cannot hold is named in `not-moved.txt` and keeps the source.
+   within a port becomes the file or folder it names. PortMaster's programs are not taken along (the system's are newer), its
+   settings, runtimes and themes are. What the card cannot hold and what cannot be read is named in
+   `not-moved.txt` and keeps the source; the rest of that port is moved. No message says so yet (TODO.md).
 3. *Root closes it.* Only when all of it is over and nothing is in `lost+found` the image is deleted or the plain
    folder emptied (no link is followed); otherwise it is only unmounted and stays for the next try, which is at the
    next start or the drive's next time. An image that did not change since is not copied again.

@@ -157,6 +157,8 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] CU-PORTS-FOLDERS: docs/linux/TEST-PLAN.md PORTS-FOLDERS-1 to -9 on the ARC-D: ports as folders in ROMs/ports. Nothing was built or run on a device, and no test ran on exFAT (this PC's WSL kernel has none).
 - [ ] CU-PORTS-FOLDERS, owner: the notice "PortMaster needs at least 1 GB of free space on the card" (nano/NanoPrompt.h, 21 languages, compiled for Android too) names more than PortMaster needs now.
 - [ ] CU-PORTS-FOLDERS-6: a port that makes a link in its own folder does not work on exFAT (rvgl). Collect the ones people report before anything is built for them.
+- [ ] CU-PORTS-FOLDERS-7: a message for a move that left something behind (`Result::Kept`) or failed (`Result::Failed`; `notice()` in modules/PortsFolder.cpp). It needs a text of its own in `portsFilesText` (nano/NanoPrompt.h, 21 languages, compiled for Android too). `Kept` also has the image checked by `e2fsck` again at each start.
+- [ ] CU-PORTS-FOLDERS-5: a port that writes much into a new folder of its home fills the data partition until it ends. Look for one on the device (PORTS-FOLDERS-4) before anything is built for it.
 - [ ] CU-PORTS-FOLDERS-7: once no card with an older `PortMaster.img` is left, the move and e2fsprogs in thimsy-portmaster can go.
 - [ ] Restore Default Settings says PortMaster's ports are erased; those on the card stay. Correct the text in 21 languages, or keep the stronger warning (owner).
 - [ ] H700: its kernel fragment needs CONFIG_BLK_DEV_LOOP=y when that board is added.
