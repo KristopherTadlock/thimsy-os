@@ -610,8 +610,9 @@ fi
 # pack-in-media.txt, as mods/30-bundled-roms.sh runs it on the Nano base, but
 # with no GammaOS pack ("-": the list takes no game from it), ROMs/ and ES-DE/ at the top, and Nano's index naming
 # @GAMES@, the games drive's folder, which D60firstboot fills in. Downloads are
-# checked by their sha256 and cached in dl/pack-ins.
-step packins "scripts/bundled_roms.py (HEAD's, no pack, --root= --device-root=@GAMES@/, nano; downloads in dl/pack-ins) -> dl/thimsy-src/pack-ins-$SHA.tar.gz (package thimsy-packins)"
+# checked by their sha256 and cached in dl/pack-ins. A game that needs an
+# emulator the target's build-time defconfig does not select is left out (needs=).
+step packins "scripts/bundled_roms.py (HEAD's, no pack, --root= --device-root=@GAMES@/ --installs=<$TARGET's build defconfig>, nano; downloads in dl/pack-ins) -> dl/thimsy-src/pack-ins-$SHA.tar.gz (package thimsy-packins)"
 if [ "$dry" = 0 ]; then
   packins="$BUILD_DIR/pack-ins-$SHA"
   rm -rf "$packins"
@@ -620,7 +621,10 @@ if [ "$dry" = 0 ]; then
     mods/pack-in-media.txt mods/pack-in-art mods/rom-licenses mods/rom-files
   tar -xf "$packins/src.tar" -C "$packins/src"
   epoch="$(git -C "$REPO" log -1 --format=%ct HEAD)"
+  "$PY" "$HERE/tools/defconfig.py" --build "$TARGET" --out "$packins/defconfig" ||
+    die 1 "the pack-in games could not be built (tools/defconfig.py --build $TARGET)"
   SOURCE_DATE_EPOCH="$epoch" "$PY" -I "$packins/src/scripts/bundled_roms.py" --root= --device-root=@GAMES@/ \
+    --installs="$packins/defconfig" \
     "$packins/src/mods/bundled-roms.txt" - "$packins/out.tar" "$DL/pack-ins" \
     "$packins/src/mods/rom-licenses" "$packins/src/mods/rom-files" "$packins/src/mods/pack-in-media.txt" nano ||
     die 1 "the pack-in games could not be built (scripts/bundled_roms.py)"

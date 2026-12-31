@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Rebuilds the GammaOS ROM pack (roms.tar.xz) from mods/bundled-roms.txt.
 
-  bundled_roms.py [--root=PREFIX] [--device-root=PATH] LIST IN_TAR OUT_TAR CACHE_DIR LICENSES_DIR LOCAL_DIR [MEDIA_LIST [nano]]
+  bundled_roms.py [--root=PREFIX] [--device-root=PATH] [--installs=FILE] LIST IN_TAR OUT_TAR CACHE_DIR LICENSES_DIR LOCAL_DIR [MEDIA_LIST [nano]]
 
 OUT_TAR is xz-compressed when its name ends in .xz, and a plain tar otherwise.
 
@@ -20,6 +20,13 @@ the list names, adds each "add" game after checking its sha256, copies each
 "tree" folder out of an archive after checking the archive's sha256, adds each
 "local" file from LOCAL_DIR, and creates each "folder" line's folder. A line with
 base=nano is only for the 1.4.4 (Nano) base, base=1.2 only for the 1.2 base.
+
+A line with needs=dolphin ships only when the build installs Dolphin, as
+--installs=FILE says: the file naming what it installs, Android's
+added-apps.txt or Linux's build-time defconfig (NEEDS has what counts in each).
+Without it the game, its license file and its media are left out, and so are a
+system folder with nothing else to hold and the pack's files in it. Without
+--installs every line ships.
 Every game gets its license file from LICENSES_DIR: "<path>.license.txt", a
 "tree" folder's own LICENSE.txt, or a LICENSE.txt in the game's folder.
 
@@ -62,7 +69,13 @@ SCUMMVM_LIST = "/data/system/nano_scummvm/org.scummvm.scummvm/scummvm/"
 MEDIA_DIRS = {"cover": "covers", "screenshot": "screenshots", "titlescreen": "titlescreens", "marquee": "marquees"}
 MEDIA_FIELDS = ("title", "developer", "publisher", "released", "genre", "players", "desc")
 PACK_FILES = re.compile(r"(^|/)(systeminfo\.txt|systems\.txt|\.nomedia)$")
-FIELDS = {"license", "url", "sha256", "member", "base"}
+FIELDS = {"license", "url", "sha256", "member", "base", "needs"}
+# needs=: what in an --installs file says that the emulator is installed: its app's line in
+# added-apps.txt, or its package selected in a Buildroot defconfig.
+NEEDS = {
+    "dolphin": (r"^apk .*  package=org\.dolphinemu\.dolphinemu(  |\s*$)",
+                r"^BR2_PACKAGE_(THIMSY_|LIBRETRO_)?DOLPHIN(_EMU)?=y\s*$"),
+}
 # What reading a damaged archive raises, or a web page saved in an archive's place.
 ARCHIVE_ERRORS = (EOFError, KeyError, OSError, tarfile.TarError, zipfile.BadZipFile, zlib.error, lzma.LZMAError)
 
@@ -83,6 +96,9 @@ def parse(path):
             sys.exit(f"{path}:{number}: unknown field {', '.join(sorted(fields.keys() - FIELDS))}: {line}")
         if fields.get("base", "nano") not in ("nano", "1.2"):
             sys.exit(f"{path}:{number}: base= must be nano or 1.2: {line}")
+        if "needs" in fields and fields["needs"] not in NEEDS:
+            # An unknown name would otherwise leave the game out of every build.
+            sys.exit(f"{path}:{number}: needs= must be one of {', '.join(NEEDS)}: {line}")
         if kind == "folder":
             entries.append((kind, target, fields))
             continue
@@ -304,14 +320,25 @@ def license_for(target, licenses, folder=False):
     sys.exit(f"{target}: no license file in {licenses}")
 
 
+def installed(paths):
+    """The NEEDS names the files at PATHS install."""
+    text = ""
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            text += f.read() + "\n"
+    return {name for name, patterns in NEEDS.items() if any(re.search(p, text, re.M) for p in patterns)}
+
+
 def options(argv):
-    """The --root= and --device-root= options, then the positional arguments."""
-    root, device_root, rest = "sdcard/", "/data/media/0/", []
+    """The --root=, --device-root= and --installs= options, then the positional arguments."""
+    root, device_root, installs, rest = "sdcard/", "/data/media/0/", [], []
     for arg in argv:
         if arg.startswith("--root="):
             root = arg[len("--root="):]
         elif arg.startswith("--device-root="):
             device_root = arg[len("--device-root="):]
+        elif arg.startswith("--installs="):
+            installs.append(arg[len("--installs="):])
         else:
             rest.append(arg)
     for name, value in (("--root", root), ("--device-root", device_root)):
@@ -321,11 +348,11 @@ def options(argv):
         sys.exit("--device-root must not be empty")
     if len(rest) < 6:
         sys.exit(__doc__)
-    return root, device_root, rest
+    return root, device_root, installs, rest
 
 
 def main():
-    root, device_root, args = options(sys.argv[1:])
+    root, device_root, installs, args = options(sys.argv[1:])
     list_path, in_tar, out_tar, cache, licenses, local = args[:6]
     media_path = args[6] if len(args) > 6 else None
     nano = args[7:8] == ["nano"]
@@ -341,6 +368,14 @@ def main():
         left_out = sorted(upstream)
         entries = [e for e in entries if e[0] != "upstream"]
         upstream = set()
+    # Games whose emulator the build does not install are left out, with their media.
+    have = installed(installs) if installs else set(NEEDS)
+    unplayable = {target: fields["needs"] for _, target, fields in entries if fields.get("needs", None) not in (None, *have)}
+    entries = [e for e in entries if e[1] not in unplayable]
+    upstream -= set(unplayable)
+    # Their system folders go too where nothing else is listed for them.
+    listed = {target.split("/")[0] for _, target, _ in entries}
+    emptied = {target.split("/")[0] for target in unplayable} - listed
 
     files = {}
     folders = [target for kind, target, _ in entries if kind == "folder"]
@@ -359,8 +394,8 @@ def main():
     if media_path:
         games = {target for kind, target, _ in entries} | upstream
         art_dir = os.path.join(os.path.dirname(media_path), "pack-in-art")
-        media = parse_media(media_path, games | set(left_out))
-        media = {game: info for game, info in media.items() if game not in left_out}
+        media = parse_media(media_path, games | set(left_out) | set(unplayable))
+        media = {game: info for game, info in media.items() if game not in left_out and game not in unplayable}
         extra = media_files(media, cache, art_dir, nano, esde,
                             device_root + "ROMs/", device_root + "ES-DE/")
 
@@ -396,7 +431,10 @@ def main():
                 file_template = templates[1]
             for info in src:
                 rel = info.name[len(roms):] if info.name.startswith(roms) else None
-                if info.isdir():
+                if rel is not None and rel.rstrip("/").split("/")[0] in emptied:
+                    if not info.isdir():
+                        removed.append(rel)
+                elif info.isdir():
                     out.addfile(info)
                     dirs[info.name.rstrip("/")] = info
                 elif rel in upstream or PACK_FILES.search(info.name):
@@ -463,6 +501,8 @@ def main():
         print(f"  removed {rel}")
     for game in left_out:
         print(f"  left out {game}: its only source is GammaOS's pack")
+    for game, need in sorted(unplayable.items()):
+        print(f"  left out {game}: the build does not install {need}")
 
 
 if __name__ == "__main__":

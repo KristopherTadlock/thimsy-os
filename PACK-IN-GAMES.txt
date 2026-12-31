@@ -10,6 +10,9 @@ link to it, plus the notices of libraries built into the game.
 
 Only Anarch (3DS) has been confirmed to run on the RG Cube so far.
 
+The GameCube and Wii games come only with builds that include Dolphin: the
+Android builds do, the Linux images don't.
+
 
 GAMES
 -----
