@@ -430,11 +430,12 @@ void HostHold::update(bool configured, bool computer, bool udcCable, bool asleep
         until_ = kNever;
     } else if (configured_) {
         until_ = now + (gone ? kUnplugHoldMs : kHostGoneHoldMs);
-    } else if (holds_) {
-        if (gone && computer_) until_ = std::min(until_, now + kUnplugHoldMs);
     } else if (computer && !computer_) {
+        // Also while the unplug's short time still runs: back on the cable, it comes up again.
         holds_ = true;
         until_ = now + kHostGoneHoldMs;
+    } else if (holds_ && gone && computer_) {
+        until_ = std::min(until_, now + kUnplugHoldMs);
     }
     configured_ = configured;
     computer_ = computer;

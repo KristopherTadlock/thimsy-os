@@ -798,6 +798,19 @@ TEST(HostHold, UnpluggedWhileItWaitsForTheComputerEndsSoon) {
     EXPECT_EQ(h.deadline(), session::kNever);
 }
 
+TEST(HostHold, BackOnTheCableBeforeTheUnplugsTimeEndsHoldsAgain) {
+    HostHold h;
+    h.update(true, true, false, false, 0);
+    h.update(false, false, false, false, 1000);   // pulled
+    h.update(false, true, false, false, 2500);    // back in, not configured yet
+    EXPECT_EQ(h.deadline(), 2500 + kHostGoneHoldMs);
+    h.update(false, true, false, false, 1000 + kUnplugHoldMs);
+    EXPECT_TRUE(h.holds());
+    h.update(true, true, false, false, 4000);
+    EXPECT_TRUE(h.holds());
+    EXPECT_EQ(h.deadline(), session::kNever);
+}
+
 TEST(HostHold, AsleepHoldsNothing) {
     HostHold h;
     h.update(true, true, false, false, 0);

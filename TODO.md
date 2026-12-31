@@ -3808,7 +3808,8 @@ Linux (first on an RG ARC-D):
 
 - [ ] Connected to a PC, nothing copying: leave the home idle past the screen timeout. The screen goes off, `sys.thimsy.usb.state` stays `connected`, session.log says `doze: Usb: a computer is connected over USB` and no `sleep: suspend`, and the PC can still browse and copy 10 minutes later. Power wakes; buttons and the stick do not.
 - [ ] The same with Power, over a game, and with the lid where there is one. The game is where it was after the wake.
-- [ ] Pull the cable while the screen is off: the device suspends about 2 s later, and `PlugWake` lights the screen about 10 s after the unplug where it would have before.
+- [ ] Pull the cable while the screen is off, plugged in for more than 20 s, battery below 95 %: normally no suspend, and `PlugWake` lights the screen about 10 s after the unplug. With a full battery, or right after plugging in, the screen stays off and the device suspends about 2 s later.
+- [ ] Pull the cable with the screen off and put it back after about 1.5 s: the device stays up and the PC gets the storage again.
 - [ ] A charger (and a power bank) alone: the device sleeps as before. Note `/sys/class/extcon/*/state` for each: one that reads SDP holds for 10 s only.
 - [ ] Plug a PC into a sleeping device, soon after an unplug too (a wake kept dark): the PC gets the storage and the device stays up.
 - [ ] The PC put to sleep and shut down with the cable in: the handheld suspends. Windows 10 and 11, macOS, Linux left idle for 30 minutes: the UDC's state stays `configured` (a PC that suspends an idle device would let it sleep).
