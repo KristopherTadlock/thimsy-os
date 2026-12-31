@@ -343,6 +343,33 @@ enum class BindResult { Ok, Busy, Error };
 // A slot's plain unmount at an eject: Busy while the responder has a file of the drive open.
 enum class ReleaseResult { Ok, Busy, Error };
 
+// A computer holds the device up (mtp_plan.md 4.6): the screen may go off, the device does not
+// suspend and the connection stays, as Android's (its USB controller holds a wakeup source). Held
+// while the UDC is configured; for kHostGoneHoldMs while a computer is still on the cable but not
+// configured (coming up after a plug-in or a wake, a bus reset, the responder starting again, USB
+// Debugging toggled), after which a computer that is off or asleep, or a charger that reads as a
+// port, holds nothing; and for kUnplugHoldMs after the cable goes, so the charger's own uevent is
+// heard (PlugWake) before the device suspends. A charger that reads as one never holds.
+constexpr Ms kHostGoneHoldMs = 10000;
+constexpr Ms kUnplugHoldMs = 2000;
+
+class HostHold {
+ public:
+    // computer: the cable reads a computer. udcCable: the cable is the UDC's state, which also reads
+    // "gone" while nothing is bound, so it gets the longer time. asleep: the sleep step has ended the
+    // connection.
+    void update(bool configured, bool computer, bool udcCable, bool asleep, Ms now);
+    bool holds() const { return holds_; }
+    // When update has something to do without an event, or kNever.
+    Ms deadline() const { return until_; }
+
+ private:
+    bool holds_ = false;
+    bool configured_ = false;
+    bool computer_ = false;
+    Ms until_ = kNever;
+};
+
 class Connection {
  public:
     // supported: device.json has a usable gadget block and its UDC exists. Unsupported, nothing
@@ -396,6 +423,8 @@ class Connection {
     // A connection is up or coming up (the module polls the UDC's state then).
     bool active() const { return phase_ == Phase::Starting || phase_ == Phase::Binding || phase_ == Phase::Up; }
     Cable cable() const { return cable_; }
+    // The sleep step has run and the wake's has not.
+    bool asleep() const { return asleep_; }
     // The next time tick has something to do, or kNever.
     Ms nextDeadline() const;
 

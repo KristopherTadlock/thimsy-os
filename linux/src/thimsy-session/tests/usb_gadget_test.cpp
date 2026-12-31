@@ -785,3 +785,24 @@ TEST(UsbDebug, TogglingRestartsAConnectionThatIsUp) {
     EXPECT_NE(std::find(acts.begin(), acts.end(), Act::Unbind), acts.end());
     EXPECT_NE(std::find(acts.begin(), acts.end(), Act::StopResponder), acts.end());
 }
+
+TEST(HostHold, UnpluggedWhileItWaitsForTheComputerEndsSoon) {
+    HostHold h;
+    h.update(true, true, false, false, 0);
+    h.update(false, true, false, false, 1000);   // not configured, the cable still a computer
+    EXPECT_EQ(h.deadline(), 1000 + kHostGoneHoldMs);
+    h.update(false, false, false, false, 2000);
+    EXPECT_EQ(h.deadline(), 2000 + kUnplugHoldMs);
+    h.update(false, false, false, false, 2000 + kUnplugHoldMs);
+    EXPECT_FALSE(h.holds());
+    EXPECT_EQ(h.deadline(), session::kNever);
+}
+
+TEST(HostHold, AsleepHoldsNothing) {
+    HostHold h;
+    h.update(true, true, false, false, 0);
+    EXPECT_TRUE(h.holds());
+    h.update(false, true, false, true, 10);
+    EXPECT_FALSE(h.holds());
+    EXPECT_EQ(h.deadline(), session::kNever);
+}

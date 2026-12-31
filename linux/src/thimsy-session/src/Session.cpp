@@ -552,6 +552,7 @@ class Session : public Services {
     // The doze is the whole sleep of a device that must not suspend (power.mem_sleep "none",
     // SleepPlan.h): nothing ends it but a wake.
     bool holding_ = false;
+    bool parked_ = false;   // a doze set sys.thimsy.power.held (Module::dozeParksNano)
 
     // Session modules (core/Module.h; src/modules/). Declared last: built after evdev_, destroyed
     // first.
@@ -2674,6 +2675,10 @@ void Session::doSleep() {
         dozing_ = true;
         dozeAt_ = monoNow();
         dozeWake_ = d.wake;
+        if (modules_.dozeParksNano()) {
+            parked_ = true;
+            store_->set(kKeyPowerHeld, "1");   // first: Nano stops taking input and drawing
+        }
         kmsg("doze");
         log("doze: " + held + "; the screen is off and the device sleeps when nothing holds it up");
         for (const Step& s : d.doze) {
@@ -2732,6 +2737,10 @@ void Session::wakeFromDoze() {
         // Its wake steps take longer than a doze's: a second, impatient tap is not a sleep.
         holding_ = false;
         keys_.noteResumed(monoNow());
+        parked_ = true;   // holdScreenOff (and stayDark) set the key too
+    }
+    if (parked_) {
+        parked_ = false;
         store_->set(kKeyPowerHeld, "0");   // Nano's home relights its own panel on it
     }
     for (const Step& s : dozeWake_) {
@@ -2801,6 +2810,11 @@ void Session::runSleep(const SleepPlan& plan) {
     for (const Step& s : plan.wake) {
         log("wake: " + describe(s));
         execStep(s);
+    }
+    // A doze that parked Nano and ended in this suspend: a lit wake lets it go.
+    if (parked_ && !keepDark_) {
+        parked_ = false;
+        store_->set(kKeyPowerHeld, "0");
     }
     deepSleep_.woke(sleptDeep_);
     sleepLog_.screen("the device has no backlight");   // nothing when the backlight's step wrote it

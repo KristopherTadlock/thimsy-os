@@ -126,7 +126,7 @@ next sleep.
 
 | Verb | Does | Answer |
 |---|---|---|
-| `sleep` | Sleep now (below), or doze while the scraper runs. | `ok`, written before the device sleeps |
+| `sleep` | Sleep now (below), or doze while the scraper or a module holds it (The doze, below). | `ok`, written before the device sleeps |
 | `poweroff`, `reboot` | The orderly shutdown (OA-17, SESSION-POWER): sets `sys.thimsy.shutdown_started=1`, stops restarting anything, closes a running game and waits for it: under a stage, the stage's `close` on the launch channel (its ladder: QUIT or SIGTERM, SIGTERM once launch.json's `close_grace_ms` is over, 3 s without it, `cgroup.kill` 3 s after that), waited for at most that grace and 4 s, so 7 s by default and 19 s for Joey64; the longest of the active and parked launches' (STAGE-2, W40-D1, CU-JOEY64-LINUX-13); with no stage, SIGCONT and SIGTERM to its group, SIGKILL 3 s later, waited for at most 4 s. The wait is for the launches' ends, parked ones included, also when none is in front. Then it syncs, then writes `/run/thimsy/boot/shutdown` (which of the two, when it was asked for, when nothing was open any more) and runs BusyBox `poweroff` or `reboot` (init then runs `rcK`, which ends the device itself, CU-SHUTDOWN); if that program fails, the session says so in the kernel log and sends init its signal itself. From the first step on every other request is answered `error:shutting down`, and no sleep starts. | `ok`, written first |
 | `quit-game` | The running game's process group (`sys.thimsy.game.pid`): SIGCONT and SIGTERM, then SIGKILL after 3 s. The fallback where no stage runs or its channel takes nothing (padd's profile quit, PADD-ROUTER). | `error:no game` when none runs |
 | `launch` | Starts the launch `/run/thimsy/launch.json` describes, once Nano has exited (Launches, below; the Launch module's verb). | `ok` once the stage (or, with no stage, the game) runs; `error:...` when the file or its definition is refused, a launch already runs, or Nano does not exit within 5 s (20 s with the software GPU driver). Nano has exited by then; the answer is for the log and for other requesters. A refused file or definition also leaves the `launch_failed` notice for the home that starts next. `launch:failed` only leaves that notice (`ok`): Nano's Launcher asks it for a launch it could not hand over |
@@ -204,7 +204,7 @@ listed under System modules.
 | `sys.thimsy.power.state` | session | `sleeping` just before the device sleeps, `awake` after it wakes. |
 | `sys.thimsy.power.deep_failed` | session; the `SleepNotice` module | `1` at the start after a deep sleep that did not wake, `told` once Nano has shown the notice for it (Sleep, below). |
 | `sys.thimsy.game.woken` | session | `1` once a wake has lit the screen and let the game run, `0` again just before `sleeping`. thimsy-padd drops a button press over a game while the device sleeps, until this is `1`; `sys.thimsy.power.state` says `awake` later, after Wi-Fi and the shares. A wake kept dark (`PlugWake`) leaves it `0`. |
-| `sys.thimsy.power.held` | session | `1` while the device sleeps without a suspend (`device.json`'s `power.mem_sleep` `none`; Sleep, below), `0` once it wakes. Nano reads it: it takes no input and draws nothing meanwhile. |
+| `sys.thimsy.power.held` | session | `1` while the screen is off and Nano is to take no input and draw nothing: a sleep without a suspend (`device.json`'s `power.mem_sleep` `none`; Sleep, below) and a doze held for a connected computer (The doze, below). `0` once it wakes. |
 | `persist.thimsy.audio.volume` | session | The volume level, saved 1.5 s after the last volume key. With Multi-Volume on, the level an output without its own starts from. |
 | `persist.thimsy.audio.volume.speaker`, `.headphones`, `.hdmi`, `.a2dp` | session (AUDIO-BT) | While Multi-Volume (`persist.gammaos.audio.multivolume`) is on, each output's own level, saved as the shared one is, and brought back when that output plays again (Volume per output, below). |
 | `persist.gammaos.nano.volume`, `persist.gammaos.nano.volmax` | session | The index and range Nano's volume bar reads (Android's PhoneWindowManager publishes them): the level / 5, out of 20. Written at start and 1 s after the volume keys rest, when they change (Y-2b). |
@@ -769,6 +769,15 @@ own device for a press since the sleep began, before a wake is kept dark, before
 it (which is then left out) and as its doze begins. The modules hear of the doze (`sleeping`) before that
 last look, so a press found there reaches them as a change to `awake`. In that doze every later press
 wakes, a long one too, with no first second in which it is ignored.
+
+**A computer connected (CU-MTP-AWAKE).** While a computer is connected over USB the `Usb` module holds
+a doze (`HostHold`, `core/UsbGadget.h`), so every sleep (Power, Nano's `sleep` at its screen timeout,
+the lid, `KEY_SLEEP`) turns the screen off and keeps the device up with the gadget bound and `umtprd`
+running. Unlike the other dozes it sets `sys.thimsy.power.held` to `1`, so Nano is parked: only Power
+and the lid wake. "Connected" is the UDC reading `configured`; a computer on the cable that is not
+configured holds for 10 s (coming up, a bus reset, the responder started again), an unplug lets go after
+2 s (so `PlugWake` hears it first), a charger never holds. When nothing holds, the sleep completes as
+after any doze; after that suspend `held` goes back to `0` at the first lit wake.
 
 **The docked doze (DOZE's `Doze` module, W40-D7d).** Docked to a TV or monitor (`sys.thimsy.display.hdmi`
 or `.docked` is `1`) on outside power, a sleep is a doze, as nano-144's `nano_dock` wakelock keeps a
@@ -2179,6 +2188,8 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   a copy is over, and the kernel writes what is older than about 30 s by itself.
 - **Sleep.** A step before the suspend (rank 450) ends the connection; one after the wake (rank
   460) reads the cable again, and a computer still there gets a fresh connection.
+  While a computer is connected there is no suspend (The doze above), so this meets only a computer
+  that is off or asleep, or no computer.
 - **Fake hardware.** The gadget's files are written under the root, nothing is mounted, the UDC
   bind is a write of the `UDC` file, and slot binds, releases, write-outs and queue messages are lines
   in `/run/fake-hw/usb.log`. The responder is the tool directory's `umtprd`. While

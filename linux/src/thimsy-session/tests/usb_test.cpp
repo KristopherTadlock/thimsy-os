@@ -637,7 +637,126 @@ TEST(UsbModule, NoTimerWhileUnplugged) {
     r.connect();
     EXPECT_NE(r.host->nextDeadline(), kNever);   // the UDC's state, once a second
     r.cable("USB=0\n");
+    r.advance(usb::kUnplugHoldMs);   // the hold's end, the one timer left
     EXPECT_EQ(r.host->nextDeadline(), kNever);
+}
+
+// ---- A computer keeps the device from suspending (mtp_plan.md 4.6) ----------------------------------
+
+TEST(UsbModule, AConnectedComputerThatStaysIdleHoldsTheDevice) {
+    UsbRig r;
+    r.startModule();
+    EXPECT_EQ(r.host->dozeReason(), "");
+    EXPECT_FALSE(r.host->dozeParksNano());
+    r.connect();
+    EXPECT_EQ(r.host->dozeReason(), "Usb: a computer is connected over USB");
+    EXPECT_TRUE(r.host->dozeParksNano());
+    const int changes = r.svc.dozeChanges;
+    for (int i = 0; i < 3600; ++i) r.advance(usb::kPollMs);   // an hour with nothing moving
+    EXPECT_NE(r.host->dozeReason(), "");
+    EXPECT_EQ(r.svc.dozeChanges, changes);
+}
+
+TEST(UsbModule, AnUnplugLetsTheDeviceGoAfterAMomentForTheChargersEvent) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    const int changes = r.svc.dozeChanges;
+    r.cable("USB=0\n");
+    r.advance(usb::kUnplugHoldMs - 1);
+    EXPECT_NE(r.host->dozeReason(), "");
+    r.advance(1);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    EXPECT_EQ(r.svc.dozeChanges, changes + 1);
+}
+
+TEST(UsbModule, AChargerNeverHoldsTheDevice) {
+    UsbRig r;
+    r.startModule();
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.cable("USB=0\nDCP=1\n");
+    EXPECT_EQ(r.host->dozeReason(), "");
+    EXPECT_EQ(r.host->nextDeadline(), kNever);
+}
+
+// A charger that reads as a computer's port, with no data lines: held only while it might still come up.
+TEST(UsbModule, AChargerThatReadsAsAPortIsLetGo) {
+    UsbRig r;
+    r.startModule();
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.cable("USB=1\nSDP=1\n");
+    EXPECT_NE(r.host->dozeReason(), "");
+    for (Ms t = 0; t < usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    r.advance(usb::kPollMs);   // and it does not come back while the cable stays
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, AComputerThatGoesToSleepWithTheCableInIsLetGo) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.io->udc = "suspended";
+    r.advance(usb::kPollMs);
+    EXPECT_NE(r.host->dozeReason(), "");   // a moment: a bus reset looks the same
+    for (Ms t = 0; t < usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    r.io->udc = "configured";   // the computer is back before the device slept
+    r.advance(usb::kPollMs);
+    EXPECT_NE(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, AResponderThatCrashesIsStartedAgainWithTheDeviceStillHeld) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    const int changes = r.svc.dozeChanges;
+    ASSERT_TRUE(r.svc.finish(0, 1));
+    EXPECT_NE(r.host->dozeReason(), "");
+    r.advance(usb::retryDelay(1));
+    r.advance(usb::kBindFirstMs);
+    r.advance(usb::kPollMs);
+    ASSERT_EQ(r.key(usb::kStateKey), "connected");
+    r.advance(usb::kHostGoneHoldMs);
+    EXPECT_NE(r.host->dozeReason(), "");
+    EXPECT_EQ(r.svc.dozeChanges, changes);
+}
+
+TEST(UsbModule, AResponderThatStaysDownLetsTheDeviceGo) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.svc.failSpawn = true;
+    ASSERT_TRUE(r.svc.finish(0, 1));
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, TheSleepStepEndsTheHoldAndTheWakeHoldsWhileItComesUp) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.sleepSteps(SleepPhase::PreSuspend);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    // Woken (a computer plugged into a sleeping device, a dark wake too): not configured yet.
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_NE(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, ABoardThatReadsItsUdcHoldsOnlyForAHostThatWasSeen) {
+    UsbRig r;
+    r.startModule(
+        R"({"model":"x","usb":{"gadget":{"udc":"fcc00000.usb","role":"peripheral","cable":"udc"}}})");
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.advance(usb::kBindFirstMs);
+    r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");   // bound and waiting for a cable
+    r.io->udc = "configured";
+    r.advance(usb::kPollMs);
+    EXPECT_NE(r.host->dozeReason(), "");
+    r.io->udc = "not attached";
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
 }
 
 // ---- Eject (W40-D8d) --------------------------------------------------------------------------------

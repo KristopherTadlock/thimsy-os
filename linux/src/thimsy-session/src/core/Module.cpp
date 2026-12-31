@@ -691,5 +691,13 @@ std::string ModuleHost::dozeReason() {
     return {};
 }
 
+bool ModuleHost::dozeParksNano() {
+    bool parks = false;
+    for (size_t i = 0; i < entries_.size() && !parks; ++i) {
+        call(i, "doze reason", [&] { parks = entries_[i].module->dozeParksNano(*entries_[i].ctx); });
+    }
+    return parks;
+}
+
 }  // namespace session
 }  // namespace thimsy

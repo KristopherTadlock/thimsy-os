@@ -2756,6 +2756,59 @@ class UsbTransfer(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class ComputerHoldsTheDevice(SessionCase):
+    """A sleep with a computer connected over USB (modules/Usb.h): the screen goes off and the device
+    dozes with the connection up and Nano parked; the computer gone, it suspends."""
+
+    prepare = classmethod(UsbTransfer.prepare.__func__)
+    cable = UsbTransfer.cable
+
+    def connect(self) -> None:
+        self.cable("USB=1\nSDP=1\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.responder"), what="the responder")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connecting", what="bound")
+        self.r.write("/sys/class/udc/fcc00000.usb/state", "configured\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connected", what="connected")
+
+    def held(self) -> None:
+        # held comes first, then the doze's steps.
+        wait_for(lambda: self.prop("sys.thimsy.power.held") == "1" and self.prop("sys.thimsy.power.state") == "sleeping",
+                 what="the screen off, Nano parked")
+        self.assertEqual(self.prop("sys.thimsy.usb.state"), "connected")
+        self.assertNotIn("sleep: suspend ", self.log())
+
+    def test_01_power_and_the_lid_turn_the_screen_off_and_on_without_a_suspend(self):
+        self.connect()
+        pid = self.prop("sys.thimsy.usb.responder")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        self.held()
+        time.sleep(1.2)   # past the press that began it
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+        # Nano's own screen timeout asks for the same sleep.
+        self.set_prop("sys.thimsy.session.request", "1:sleep")
+        self.held()
+        self.set_prop("sys.thimsy.session.request", "2:sleep")   # asked again: nothing changes
+        time.sleep(1.2)
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake again")
+        self.keys("event2", "SW_LID 1\n")
+        self.held()
+        self.keys("event2", "SW_LID 0\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="the lid opened")
+        self.set_prop("sys.thimsy.session.request", "3:sleep")
+        self.held()
+        self.assertEqual(self.prop("sys.thimsy.usb.responder"), pid)
+
+    def test_02_the_cable_pulled_completes_the_sleep(self):
+        self.r.write("/sys/class/udc/fcc00000.usb/state", "not attached\n")
+        self.cable("USB=0\nSDP=0\n")
+        wait_for(lambda: "sleep: suspend " in self.log(), what="the suspend")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="the wake")
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+
+
 class KeepReadOnlyIsAFifo(SessionCase):
     """/storage/.config/thimsy is a folder Nano's user can make names in. A FIFO where the list of
     drives kept read-only belongs is not waited on: the session starts (a plain open of it, with no

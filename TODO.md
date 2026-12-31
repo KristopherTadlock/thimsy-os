@@ -3801,3 +3801,20 @@ With the card allowed:
 - [ ] The device checks in docs/linux/TEST-PLAN.md, "Saves on the card (CU-CARD-FILES)": first the round trip with a card from Linux to Android and back, then a power cut in the first move, a full card and a write-protected one.
 - [ ] Android: the playlist half is shared code and goes on the Cubes with the next Android build; until then a Cube shows none of the card's playlists.
 - [ ] Owner: the four questions of the audit are open (settings shared between the platforms, asking about another platform's card on Android, the same default emulators, 3DS and Xbox). Settings files stay where they are until then.
+
+## A computer connected keeps the device awake (CU-MTP-AWAKE, 2026-12-31): written, host-tested, on no device
+
+Linux (first on an RG ARC-D):
+
+- [ ] Connected to a PC, nothing copying: leave the home idle past the screen timeout. The screen goes off, `sys.thimsy.usb.state` stays `connected`, session.log says `doze: Usb: a computer is connected over USB` and no `sleep: suspend`, and the PC can still browse and copy 10 minutes later. Power wakes; buttons and the stick do not.
+- [ ] The same with Power, over a game, and with the lid where there is one. The game is where it was after the wake.
+- [ ] Pull the cable while the screen is off: the device suspends about 2 s later, and `PlugWake` lights the screen about 10 s after the unplug where it would have before.
+- [ ] A charger (and a power bank) alone: the device sleeps as before. Note `/sys/class/extcon/*/state` for each: one that reads SDP holds for 10 s only.
+- [ ] Plug a PC into a sleeping device, soon after an unplug too (a wake kept dark): the PC gets the storage and the device stays up.
+- [ ] The PC put to sleep and shut down with the cable in: the handheld suspends. Windows 10 and 11, macOS, Linux left idle for 30 minutes: the UDC's state stays `configured` (a PC that suspends an idle device would let it sleep).
+- [ ] `kill` umtprd while the screen is off: it is started again and the device does not suspend between.
+- [ ] Battery draw with the screen off on a PC's port and on a high-current port; does the battery fill?
+
+Android (the Cube; nothing was changed there):
+
+- [ ] Connected to a PC, nothing copying, screen off for 10 minutes: the PC still browses it, and `grep . /sys/class/wakeup/*/name` shows the USB source active (no debugfs). Then the same on a charger alone, and with the PC asleep.

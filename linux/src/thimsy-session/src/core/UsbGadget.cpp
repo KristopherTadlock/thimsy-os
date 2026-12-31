@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/UsbGadget.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -417,6 +418,31 @@ std::string renderUdhcpdConf(const std::string& ifname) {
 }
 
 // ---- Connection ----------------------------------------------------------------------------------
+
+void HostHold::update(bool configured, bool computer, bool udcCable, bool asleep, Ms now) {
+    if (asleep) {
+        *this = HostHold();
+        return;
+    }
+    const bool gone = !computer && !udcCable;
+    if (configured) {
+        holds_ = true;
+        until_ = kNever;
+    } else if (configured_) {
+        until_ = now + (gone ? kUnplugHoldMs : kHostGoneHoldMs);
+    } else if (holds_) {
+        if (gone && computer_) until_ = std::min(until_, now + kUnplugHoldMs);
+    } else if (computer && !computer_) {
+        holds_ = true;
+        until_ = now + kHostGoneHoldMs;
+    }
+    configured_ = configured;
+    computer_ = computer;
+    if (!configured && holds_ && now >= until_) {
+        holds_ = false;
+        until_ = kNever;
+    }
+}
 
 void Connection::setReady(Ms now) {
     ready_ = true;

@@ -186,6 +186,18 @@ void UsbModule::stop(Context& ctx) {
     run(ctx);
 }
 
+std::string UsbModule::dozeReason(Context&) {
+    return hold_.holds() ? "a computer is connected over USB" : std::string();
+}
+
+bool UsbModule::dozeParksNano(Context&) { return hold_.holds(); }
+
+void UsbModule::updateHold(Context& ctx) {
+    const bool was = hold_.holds();
+    hold_.update(conn_.configured(), isComputer(conn_.cable()), gadget_.cable == "udc", conn_.asleep(), ctx.now());
+    if (hold_.holds() != was) ctx.dozeReasonChanged();   // a doze held only for the computer ends
+}
+
 std::string UsbModule::onRequest(Context& ctx, const Request& r) {
     if (r.arg != kTransferOn) return "error:unknown request usb:" + r.arg;
     if (!ensureSupported(ctx, true)) return "error:unsupported";
@@ -455,7 +467,8 @@ void UsbModule::run(Context& ctx) {
         kept_ = kept;
     }
     publish(ctx);
-    Ms next = conn_.nextDeadline();
+    updateHold(ctx);
+    Ms next = std::min(conn_.nextDeadline(), hold_.deadline());
     if (conn_.supported() && (conn_.active() || gadget_.cable == "udc")) next = std::min(next, ctx.now() + kPollMs);
     if (next == kNever) {
         ctx.cancelTimer(kTick);

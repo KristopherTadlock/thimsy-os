@@ -456,6 +456,9 @@ class Module {
     // Non-empty while a sleep should be a doze instead (the screen off, the device up), e.g. "an MTP
     // copy runs". Read when a sleep is asked for and while dozing (after dozeReasonChanged).
     virtual std::string dozeReason(Context&) { return {}; }
+    // Read with it when a doze begins: true where the doze is a sleep to the player, so Nano takes
+    // no input and draws nothing (sys.thimsy.power.held), as in a sleep without a suspend.
+    virtual bool dozeParksNano(Context&) { return false; }
 };
 
 // Every module the build found (src/modules/*.cpp through the generated modules.inc), by name.
@@ -538,6 +541,7 @@ class ModuleHost {
     void runSleepStep(int hook);
     // "<Module>: <reason>" for the first module holding a doze, or "".
     std::string dozeReason();
+    bool dozeParksNano();
 
  private:
     friend class Context;
