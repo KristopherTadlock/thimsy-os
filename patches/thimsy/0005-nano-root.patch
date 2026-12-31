@@ -23746,7 +23746,7 @@ index 0fa4e98c671..8724911767c 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..5b05912659c 100644
+index a0824b29e6e..1e7f7689866 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -27408,7 +27408,7 @@ index a0824b29e6e..5b05912659c 100644
 +        const dpaddefault::Store store = dpaddefault::load(dpaddefault::kStoreFile);
 +        const std::string platform = dpaddefault::platformOf(sys.romDir, sys.shortname);
 +        for (const auto& f : files) {
-+            const std::string key = dpaddefault::gameKey(platform, f);
++            const std::string key = dpaddefault::gameKey(platform, f, sys.romDir);
 +            if (store.games.count(key) &&
 +                !dpaddefault::save(dpaddefault::kStoreFile, dpaddefault::Section::Game, key, std::nullopt))
 +                ALOGW("NanoMenu: %s not written", dpaddefault::kStoreFile);

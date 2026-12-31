@@ -60,7 +60,7 @@ public:
     android::base::CachedProperty mDpadAxisProp{da::kModeKey}, mDpadResetProp{da::kResetKey}, mBuiltinSticksProp{da::kBuiltinSticksKey};
     da::Sticks mSticks;
     da::Mode mDpadMode = da::Mode::Dpad;
-    bool mDpadRead = false, mDpadSay = false, mDpadReset = true, mGameHasPad = true, mMenu = false;
+    bool mDpadChosen = false, mDpadFresh = false, mDpadRead = false, mDpadSay = false, mDpadReset = true, mGameHasPad = true, mMenu = false;
     bool mSessionFromFg = false, mSessionsFound = false, mSlotsDirty = false, mSlotInitDone = true, mCompanionRetry = false;
     int mDpadWait = 0;
     int64_t mSessionSeq = 0;
@@ -273,6 +273,64 @@ int main() {
         android::base::SetProperty(da::kDefaultKey, "right;game;app.one");
         m.session("1;app.one");
         EXPECT(m.mDpadMode == da::Mode::Dpad);
+    }
+    {   // Quick Resume: the runner's session, then the handoff to RetroArch, both take RetroArch's default
+        clean();
+        GamepadManager m;
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.retroarch");
+        m.session("1;runner:libretro");
+        EXPECT(m.mDpadMode == da::Mode::Left);
+        m.session("2;app.retroarch");
+        EXPECT(m.mDpadMode == da::Mode::Left && prop(da::kModeKey) == "left");
+    }
+    for (bool adopted : {true, false}) {   // the runner's session is there before gammapad's first look at the mode
+        clean();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.retroarch");
+        GamepadManager m;
+        if (adopted) {   // as slotStart does with a standing runner session
+            m.mSticks = {false, false};
+            m.startSlotSession("runner:libretro", false);
+        } else {   // written between the daemon's start and its first tick
+            m.mSessionSeqTracker.initFrom("");
+            m.mStarted = true;
+            m.followDpadAxis();
+            android::base::SetProperty("sys.gammaos.gamepad.session", "1;runner:libretro");
+        }
+        m.turn();
+        EXPECT(m.mDpadMode == da::Mode::Left && m.mTransformer->mode == da::Mode::Left);
+    }
+    {   // an emulator kept running and brought back keeps its mode
+        clean();
+        GamepadManager m;
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "dpad;game;app.one");
+        m.session("1;app.one");
+        m.chooseDpadAxis(da::Mode::Right);
+        android::base::SetProperty(da::kDefaultKey, da::keepValue("app.one").c_str());
+        m.session("2;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Right);
+        m.session("3;app.two");
+        EXPECT(m.mDpadMode == da::Mode::Dpad);
+    }
+    {   // the reset turned off keeps the mode the player chose, and not a default
+        clean();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.one");
+        GamepadManager m;
+        m.turn();
+        m.session("1;app.one");
+        android::base::SetProperty(da::kResetKey, "0");
+        m.turn();
+        EXPECT(prop(da::kKeptKey) == "");
+        android::base::SetProperty(da::kResetKey, "1");
+        m.turn();
+        m.chooseDpadAxis(da::Mode::Right);
+        m.turn();
+        android::base::SetProperty(da::kResetKey, "0");
+        m.turn();
+        EXPECT(prop(da::kKeptKey) == "right");
+        m.session("2;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Right);
     }
     std::printf("done, %d failed\n", failed);
     return failed ? 1 : 0;

@@ -2402,7 +2402,7 @@ bool NanoMenu::threadLoop() {
                                         runner.shutdown();
                                         // NR-4: the runner session ends here, in the same write that starts
                                         // the app's (the app is in front: its limit and idle slots from now).
-                                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));
+                                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", "com.retroarch.aarch64"));
                                         mExitRequested = true;
                                         break;
                                     }
@@ -2663,7 +2663,7 @@ bool NanoMenu::threadLoop() {
                         commitLaunch(LaunchTuple().doLaunch("1"));
                         nanoDropReclaimableCaches();   // hand the launching app the dentry/inode cache RAM
                         commitLaunch(LaunchTuple().retroarch("1"));
-                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));   // NR-4
+                        runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", "com.retroarch.aarch64"));   // NR-4
                         mExitRequested = true;
                     }
             } else if (!qrShareMissing) {

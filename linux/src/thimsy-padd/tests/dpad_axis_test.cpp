@@ -941,3 +941,20 @@ TEST(DpadDefault, AnExternalControllerStaysItsOwn) {
     EXPECT_EQ(a.host.at("ABS_HAT0X"), -1);
     EXPECT_EQ(a.host.at("ABS_X"), 0);
 }
+
+TEST(DpadDefault, TheResetTurnedOffKeepsTheChoiceAndNoDefault) {
+    Arc a;
+    launch(a, "left;builtin;p", "1");
+    a.set(pp::kDpadAxisResetKey, "0");
+    EXPECT_EQ(a.host.store[pp::kDpadAxisKeptKey], "");
+    a.set(pp::kDpadAxisResetKey, "1");
+    a.set(pp::kDpadAxisKey, "right");   // the row
+    a.set(pp::kDpadAxisResetKey, "0");
+    EXPECT_EQ(a.host.store[pp::kDpadAxisKeptKey], "right");
+    launch(a, "left;builtin;p", "2");
+    EXPECT_EQ(a.mode(), "right");
+    a.set(pp::kDpadAxisResetKey, "1");   // and once more, the mode having come from the kept one
+    EXPECT_EQ(a.host.store[pp::kDpadAxisKeptKey], "");
+    a.set(pp::kDpadAxisResetKey, "0");
+    EXPECT_EQ(a.host.store[pp::kDpadAxisKeptKey], "right");
+}

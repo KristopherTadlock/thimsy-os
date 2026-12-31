@@ -651,6 +651,8 @@ class Router {
     bool dpadAxisRead_ = false;  // the store's mode was taken as this padd started
     bool dpadAxisSay_ = false;   // a choice the player has not been told of
     bool dpadAxisExplicit_ = false;   // the launch in front started with a game or platform setting
+    bool dpadAxisChosen_ = false;     // the mode is the player's choice, not a default or a reset
+    bool dpadAxisReset_ = true;       // Reset D-pad After Each Game as the mode was last stored
     bool mouseTold_ = false;   // Mouse Mode as the session's banner last said it (tellMouse)
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
     // Asks dockWake_ about one event: true when the event goes no further, as a press while the device
@@ -686,6 +688,7 @@ class Router {
         std::string launch;
         android::dpadaxis::Mode dpadAxis;   // D-pad Acts As as it was left there
         bool dpadExplicit;                  // and whether it started with the player's setting
+        bool dpadChosen;                    // and whether that mode was a choice of theirs
     };
     std::vector<GoneLaunch> goneLaunches_;
     // Back held 3 s: the last go_home number sent, when its answer is checked (-1: none due), and how

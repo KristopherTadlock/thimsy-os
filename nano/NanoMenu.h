@@ -44,7 +44,8 @@
 #include "NanoBrowserPad.h" // mBrowserHintEdge
 #include <optional>
 
-#include "NanoDpadAxis.h"   // mDpadAxisEdge
+#include "NanoDpadAxis.h"
+#include "NanoDpadDefaults.h"   // mDpadAxisEdge
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
@@ -4699,7 +4700,10 @@ private:
     // Publishes a game's default with its launch (after its .romPath and .game) and notes it as the running one.
     static void dpadLaunchGame(const std::string& key, const std::string& disc, const std::string& romDir,
                                const std::string& package);
-    std::string dpadAppValue(const std::string& package) const;   // an emulator opened with no game
+    std::string dpadAppValue(const std::string& package);   // an emulator opened with no game
+    bool overlayKeptRunning(const std::string& package);    // kept behind the home, with a process
+    std::string quickAppPackage() const;                    // the app behind the Quick Menu (quickAppBehind)
+    bool dpadRunningGame(dpaddefault::Running* out) const;  // the running game's record, when it is that app's
     void dpadQuickResume(const std::string& qrRom, int sysIdx);   // Quick Resume's game, published again
     void openDpadDefaultChooser(bool game, const std::string& key, std::optional<dpadaxis::Mode> shipped);
     void applyDpadDefault(int sel);

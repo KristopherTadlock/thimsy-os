@@ -137,13 +137,16 @@ void Router::followDpadAxis() {
     const std::string stored = host_->get(pp::kDpadAxisKey);
     if (!dpadAxisRead_) {
         dpadAxisRead_ = true;
-        dpadAxis_ = da::atStart(stored, da::resets(host_->get(pp::kDpadAxisResetKey)), host_->get(pp::kDpadAxisKeptKey),
-                                spec_.sticks);
+        const bool reset = da::resets(host_->get(pp::kDpadAxisResetKey));
+        const std::string kept = host_->get(pp::kDpadAxisKeptKey);
+        dpadAxis_ = da::atStart(stored, reset, kept, spec_.sticks);
+        dpadAxisChosen_ = !reset && kept == da::name(dpadAxis_);
     } else {
         da::Mode mode;
         if (da::parse(stored, &mode) && da::allowed(mode, spec_.sticks) && mode != dpadAxis_) {
             dpadAxis_ = mode;
             dpadAxisSay_ = true;
+            dpadAxisChosen_ = true;
             host_->route(std::string("d-pad direction: ") + da::name(mode) + " (the menu's)");
             storeDpadAxis(/*choice=*/true);
             return;
@@ -159,6 +162,7 @@ void Router::chooseDpadAxis(da::Mode mode) {
     }
     dpadAxis_ = mode;
     dpadAxisSay_ = true;
+    dpadAxisChosen_ = true;
     storeDpadAxis(/*choice=*/true);
     host_->route(std::string("d-pad direction: ") + da::name(mode));
     if (!merger_) return;
@@ -170,6 +174,7 @@ void Router::chooseDpadAxis(da::Mode mode) {
 void Router::resetDpadAxis() {
     if (!dpadAxisRead_ || !da::offered(spec_.sticks) || !da::resets(host_->get(pp::kDpadAxisResetKey))) return;
     dpadAxisSay_ = false;
+    dpadAxisChosen_ = false;
     dpadAxis_ = da::Mode::Dpad;
     storeDpadAxis();
 }
@@ -183,6 +188,7 @@ void Router::startDpadAxis() {
     const da::Mode mode = da::atLaunch(published, reset, host_->get(pp::kDpadAxisKeptKey), dpadAxis_, spec_.sticks);
     if (reset || mode != dpadAxis_) dpadAxisSay_ = false;   // a default, like a reset, is not said
     dpadAxis_ = mode;
+    dpadAxisChosen_ = !reset && host_->get(pp::kDpadAxisKeptKey) == da::name(mode);
     storeDpadAxis();
 }
 
@@ -196,8 +202,11 @@ void Router::storeDpadAxis(bool choice) {
     const std::string mode = da::name(dpadAxis_);
     if (host_->get(pp::kDpadAxisKey) != mode) host_->set(pp::kDpadAxisKey, mode);
     const std::string was = host_->get(pp::kDpadAxisKeptKey);
-    const std::string kept =
-            da::keptAfter(da::resets(host_->get(pp::kDpadAxisResetKey)), choice, dpadAxis_, was, spec_.sticks);
+    const bool reset = da::resets(host_->get(pp::kDpadAxisResetKey));
+    // The reset just turned off: the mode the player chose is the one kept from now.
+    if (dpadAxisReset_ && !reset && dpadAxisChosen_) choice = true;
+    dpadAxisReset_ = reset;
+    const std::string kept = da::keptAfter(reset, choice, dpadAxis_, was, spec_.sticks);
     if (was != kept) host_->set(pp::kDpadAxisKeptKey, kept);
 }
 
@@ -1502,6 +1511,7 @@ void Router::followGame() {
     if (launch != hot_.launch()) {
         const da::Mode left = dpadAxis_;
         const bool leftExplicit = dpadAxisExplicit_;
+        const bool leftChosen = dpadAxisChosen_;
         if (launch.empty()) resetDpadAxis();
         else startDpadAxis();
         browser_.opened();
@@ -1513,7 +1523,7 @@ void Router::followGame() {
         // game gets every held key let go, the press that resumed it among them.
         const std::string was = hot_.launch();
         if (!was.empty() && host_->get(pp::kKeepRunningKey) == "1") {
-            goneLaunches_.push_back({was, left, leftExplicit});
+            goneLaunches_.push_back({was, left, leftExplicit, leftChosen});
             if (goneLaunches_.size() > kGoneLaunchesKept) goneLaunches_.erase(goneLaunches_.begin());
         }
         const auto back = std::find_if(goneLaunches_.begin(), goneLaunches_.end(),
@@ -1531,6 +1541,7 @@ void Router::followGame() {
                 else if (haveKept) dpadAxis_ = kept;
                 else if (da::defaultsShown(spec_.sticks)) dpadAxis_ = back->dpadAxis;
                 dpadAxisExplicit_ = back->dpadExplicit;
+                dpadAxisChosen_ = haveKept && !reset && !back->dpadExplicit ? true : back->dpadChosen;
                 storeDpadAxis();
             }
             goneLaunches_.erase(back);

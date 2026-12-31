@@ -3406,7 +3406,7 @@ void NanoMenu::gameDelete(bool withMedia) {
         const dpaddefault::Store store = dpaddefault::load(dpaddefault::kStoreFile);
         const std::string platform = dpaddefault::platformOf(sys.romDir, sys.shortname);
         for (const auto& f : files) {
-            const std::string key = dpaddefault::gameKey(platform, f);
+            const std::string key = dpaddefault::gameKey(platform, f, sys.romDir);
             if (store.games.count(key) &&
                 !dpaddefault::save(dpaddefault::kStoreFile, dpaddefault::Section::Game, key, std::nullopt))
                 ALOGW("NanoMenu: %s not written", dpaddefault::kStoreFile);

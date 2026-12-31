@@ -555,6 +555,7 @@ void NanoMenu::handleSelect() {
                 .launchedPkg(app.packageName)
                 // Clear any ROM/core properties so RootWindowContainer uses generic launch
                 .romPath("")
+                .dpadDefault(dpadAppValue(app.packageName))   // an emulator opened with no game
                 .core(""));
         // Clear any stale Quick Resume priming: the user is launching a
         // non-RetroArch app, so a leftover qr_prepared=1 from an

@@ -66,10 +66,19 @@ std::string platformOf(const std::string& romDir, const std::string& shortname) 
     return canon(lowered(romDir.empty() ? shortname : romDir));
 }
 
-std::string gameKey(const std::string& platform, const std::string& entryPath) {
-    const std::string file = entryPath.substr(entryPath.find_last_of('/') + 1);
-    if (platform.empty() || file.empty()) return std::string();
-    return platform + "/" + file;
+std::string gameKey(const std::string& platform, const std::string& entryPath, const std::string& romDir) {
+    const size_t slash = entryPath.find_last_of('/');
+    const size_t name = slash == std::string::npos ? 0 : slash + 1;
+    if (platform.empty() || name >= entryPath.size()) return std::string();
+    if (!romDir.empty()) {
+        const std::string dir = "/" + lowered(romDir) + "/";
+        const size_t at = lowered(entryPath).rfind(dir);
+        if (at != std::string::npos && at + dir.size() < entryPath.size())
+            return platform + "/" + entryPath.substr(at + dir.size());
+    }
+    const size_t up = slash == std::string::npos || slash == 0 ? std::string::npos
+                                                              : entryPath.find_last_of('/', slash - 1);
+    return platform + "/" + entryPath.substr(up == std::string::npos ? name : up + 1);
 }
 
 std::string platformOfKey(const std::string& key) {
@@ -168,12 +177,15 @@ std::string published(const Store& s, const dpadaxis::Sticks& sticks, const std:
 
 std::string publishedForApp(const Store& s, const dpadaxis::Sticks& sticks, const std::vector<std::string>& platforms,
                             const std::string& package) {
-    if (!dpadaxis::defaultsShown(sticks) || platforms.empty()) return std::string();
+    std::vector<std::string> of = platforms;
+    // PS Vita has no system of its own (mods/nano-systems.txt): its games start from the Vita3K app.
+    if (of.empty() && package == "org.vita3k.emulator") of.push_back("vita");
+    if (!dpadaxis::defaultsShown(sticks) || of.empty()) return std::string();
     std::optional<dpadaxis::Mode> common;
     bool same = true;
-    for (size_t i = 0; i < platforms.size(); ++i) {
-        if (!leftStickPlatform(platforms[i])) return std::string();
-        const auto m = chosen(s, Section::Platform, platforms[i], sticks);
+    for (size_t i = 0; i < of.size(); ++i) {
+        if (!leftStickPlatform(of[i])) return std::string();
+        const auto m = chosen(s, Section::Platform, of[i], sticks);
         if (i == 0) common = m;
         else if (m != common) same = false;
     }
@@ -185,6 +197,46 @@ std::string publishedForApp(const Store& s, const dpadaxis::Sticks& sticks, cons
     }
     d.package = package;
     return dpadaxis::defaultValue(d);
+}
+
+bool parseRunning(const std::string& text, Running* out) {
+    std::string* const part[] = {&out->key, &out->package, &out->romDir, &out->disc};
+    size_t from = 0;
+    for (std::string* p : part) {
+        const size_t to = text.find('\n', from);
+        *p = from < text.size() ? text.substr(from, to - from) : std::string();
+        from = to == std::string::npos ? text.size() : to + 1;
+    }
+    return !out->key.empty();
+}
+
+bool runningBehind(const Running& r, const std::string& behind) {
+    return !r.key.empty() && !behind.empty() && r.package == behind;
+}
+
+std::optional<dpadaxis::Mode> ShippedCache::get(const std::string& key, bool later, const Read& read, const Run& run) {
+    {
+        const std::lock_guard<std::mutex> lock(mMutex);
+        const auto it = mKnown.find(key);
+        if (it != mKnown.end()) return it->second;
+        if (later && !mPending.insert(key).second) return std::nullopt;
+    }
+    if (later) {
+        run([this, key, read] { readAndKeep(key, read); });
+        return std::nullopt;
+    }
+    readAndKeep(key, read);
+    const std::lock_guard<std::mutex> lock(mMutex);
+    const auto it = mKnown.find(key);
+    return it == mKnown.end() ? std::nullopt : it->second;
+}
+
+void ShippedCache::readAndKeep(const std::string& key, const Read& read) {
+    std::optional<dpadaxis::Mode> mode;
+    const bool known = read(&mode);
+    const std::lock_guard<std::mutex> lock(mMutex);
+    mPending.erase(key);
+    if (known) mKnown[key] = mode;
 }
 
 }  // namespace dpaddefault

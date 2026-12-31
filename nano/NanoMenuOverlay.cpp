@@ -4492,6 +4492,10 @@ void NanoMenu::overlayPrimeResume(const LaunchKeys& keys) {
     ALOGI("overlay: primed Quick Resume (qr_core=%s, rom=%s)", keys.core.c_str(), keys.rom.c_str());
 }
 
+bool NanoMenu::overlayKeptRunning(const std::string& pkg) {
+    return backgroundHas(pkg) && !overlayGetPids(pkg.c_str()).empty();
+}
+
 bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
     if (pkg.empty()) return false;
     // A BIOS install runs: no launch (bringing back the app under the scrim is not one).
@@ -4515,6 +4519,12 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
         keys.record = LaunchKeys::Record::App;
         keys.prime = LaunchKeys::Prime::Clear;
         keys.dpadApp = dpadAppValue(pkg);   // an emulator opened with no game
+        // The game Nano started last, kept running and brought back: its record stays.
+        dpaddefault::Running run;
+        if (keys.dpadApp == dpadaxis::keepValue(pkg) &&
+            dpaddefault::parseRunning(readPathFile(dpaddefault::kRunningGameFile), &run) &&
+            dpaddefault::runningBehind(run, pkg))
+            keys.record = LaunchKeys::Record::None;
         // Where the platform lists the browsers, a page opened before (overlayLaunchUrl) is not this
         // app's: the browser started from Applications restores its own tabs (CU-BROWSER).
         if (nanoplat::get().emulators->listsBrowsers()) commitLaunch(LaunchTuple().intent(""));

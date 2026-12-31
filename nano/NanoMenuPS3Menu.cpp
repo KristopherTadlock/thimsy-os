@@ -59,6 +59,7 @@
 #include "NanoButtonMapReaders.h"   // bmap::dolphinDisc: a Wii game's shipped D-pad default
 #include "NanoDolphinWii.h"         // and the table that marks it
 #include "NanoDpadDefaults.h"       // D-pad defaults per platform and per game
+#include "NanoShareConfig.h"        // a disc on a network share is read off the menu's thread
 #include "NanoWifiRadio.h" // how long the wizard's scan page waits for a radio it turned on
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoListMove.h"  // where each game, song, photo and video of a changed list is now
@@ -2477,24 +2478,23 @@ static dpadaxis::Mode dpadAxisMode() {
     return dpadaxis::parse(v, &m) ? m : dpadaxis::Mode::Dpad;
 }
 
-// dpaddefault::kRunningGameFile's lines (dpadLaunchGame); false with none.
-namespace {
-struct DpadRunning {
-    std::string key, package, romDir, disc;
-};
-}  // namespace
 // Below, with the defaults' other parts.
 static std::optional<dpadaxis::Mode> dpadShipped(const std::string& platform, const std::string& disc,
-                                                 const std::string& romDir, const std::string& package);
-static bool dpadRunningGame(const std::string& text, DpadRunning* out) {
-    std::string* const part[] = {&out->key, &out->package, &out->romDir, &out->disc};
-    size_t from = 0;
-    for (std::string* p : part) {
-        const size_t to = text.find('\n', from);
-        *p = from < text.size() ? text.substr(from, to - from) : std::string();
-        from = to == std::string::npos ? text.size() : to + 1;
-    }
-    return !out->key.empty();
+                                                 const std::string& romDir, const std::string& package,
+                                                 bool mayBlock = false);
+
+std::string NanoMenu::quickAppPackage() const {
+    const nanofocus::FocusKind shown = mRaiseFocus.shownKind();
+    if (mOverlayMode && !mOverlayWallpaper &&
+        (shown == nanofocus::FocusKind::App || shown == nanofocus::FocusKind::Game))
+        return mRaiseFocus.pkg;
+    return android::base::GetProperty("sys.gammaos.nano.launched_pkg", "");
+}
+
+// The running game's record, when it is for the app behind the menu.
+bool NanoMenu::dpadRunningGame(dpaddefault::Running* out) const {
+    return quickAppBehind() && dpaddefault::parseRunning(readPathFile(dpaddefault::kRunningGameFile), out) &&
+           dpaddefault::runningBehind(*out, quickAppPackage());
 }
 
 // Quick Menu > Controller.
@@ -2532,9 +2532,8 @@ void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
         if (!acts) da.iconR = da.iconG = da.iconB = 0.35f;
         out.items.push_back(da);
         // The running game's own default, from its next start.
-        DpadRunning run;
-        if (dpadDefaultsRowShown() && quickAppBehind() &&
-            dpadRunningGame(readPathFile(dpaddefault::kRunningGameFile), &run)) {
+        dpaddefault::Running run;
+        if (dpadDefaultsRowShown() && dpadRunningGame(&run)) {
             Ps3Item dd = quickActionItem("D-pad Default for This Game", QA_DPAD_DEFAULT, 5);
             dd.value = dpadGameValue(run.key, run.disc, run.romDir, run.package);
             dd.desc = kDpadGameDesc;
@@ -8657,8 +8656,8 @@ void NanoMenu::ps3XmbSelect() {
                     openDpadAxisChooser();
                     return;
                 case QA_DPAD_DEFAULT: {   // applyThemeSetting case 39 commits it
-                    DpadRunning run;
-                    if (!dpadRunningGame(readPathFile(dpaddefault::kRunningGameFile), &run)) return;
+                    dpaddefault::Running run;
+                    if (!dpadRunningGame(&run)) return;
                     openDpadDefaultChooser(true, run.key,
                                            dpadShipped(dpaddefault::platformOfKey(run.key), run.disc, run.romDir,
                                                        run.package));
@@ -13045,17 +13044,28 @@ void NanoMenu::openDpadAxisChooser() {
 // ---- D-pad defaults per platform and per game (NanoDpadDefaults.h; CU-DPAD-AXIS-10 on) ----
 
 // The default a Wii game's shipped layout has, on the disc's own id. Read only for a Wii system's game in
-// Dolphin or MMJR, on a device with no left stick.
+// Dolphin or MMJR, on a device with no left stick, and once: a menu (mayBlock false) reads a disc on a network
+// share off its own thread and shows the default without it until then.
 static std::optional<dpadaxis::Mode> dpadShipped(const std::string& platform, const std::string& disc,
-                                                 const std::string& romDir, const std::string& package) {
+                                                 const std::string& romDir, const std::string& package,
+                                                 bool mayBlock) {
     if (platform != "wii" || disc.empty() || (package != dolwii::kPackage && package != dolwii::kPackageMmjr) ||
         !property_get_bool(dolwii::kSwitchProp, true))
         return std::nullopt;
-    const bmap::DolphinDisc d = bmap::dolphinDisc(bmap::ReaderEnv(), disc, romDir);
-    dolwii::Data data;
-    if (!d.isWii || !dolwii::loadData(dolwii::kDataDir, &data)) return std::nullopt;
-    if (!dolwii::shipsDpad(data, package, true, d.isWii, d.id6)) return std::nullopt;
-    return dpadaxis::Mode::Dpad;
+    static dpaddefault::ShippedCache cache;
+    const bool later = !mayBlock && disc.rfind(nanoshare::shareMountPoint(std::string()), 0) == 0;
+    return cache.get(
+            package + "\n" + romDir + "\n" + disc, later,
+            [disc, romDir, package](std::optional<dpadaxis::Mode>* out) {
+                const bmap::DolphinDisc d = bmap::dolphinDisc(bmap::ReaderEnv(), disc, romDir);
+                if (d.id6.empty()) return false;
+                if (!d.isWii) return true;
+                dolwii::Data data;
+                if (!dolwii::loadData(dolwii::kDataDir, &data)) return false;
+                if (dolwii::shipsDpad(data, package, true, d.isWii, d.id6)) *out = dpadaxis::Mode::Dpad;
+                return true;
+            },
+            [](std::function<void()> work) { std::thread(std::move(work)).detach(); });
 }
 
 bool NanoMenu::dpadDefaultsRowShown() const {
@@ -13064,7 +13074,7 @@ bool NanoMenu::dpadDefaultsRowShown() const {
 
 std::string NanoMenu::dpadKeyOf(const std::string& romDir, const std::string& shortname,
                                 const std::string& entry) const {
-    return dpaddefault::gameKey(dpaddefault::platformOf(romDir, shortname), entry);
+    return dpaddefault::gameKey(dpaddefault::platformOf(romDir, shortname), entry, romDir);
 }
 
 void NanoMenu::dpadLaunchGame(const std::string& key, const std::string& disc, const std::string& romDir,
@@ -13074,14 +13084,17 @@ void NanoMenu::dpadLaunchGame(const std::string& key, const std::string& disc, c
     const std::string platform = dpaddefault::platformOfKey(key);
     commitLaunch(LaunchTuple().dpadDefault(dpaddefault::published(
             dpaddefault::load(dpaddefault::kStoreFile), sticks, platform, key,
-            dpadShipped(platform, disc, romDir, package), package)));
+            dpadShipped(platform, disc, romDir, package, /*mayBlock=*/true), package)));
     writePathFile(dpaddefault::kRunningGameFile, key + "\n" + package + "\n" + romDir + "\n" + disc);
 }
 
-std::string NanoMenu::dpadAppValue(const std::string& package) const {
+std::string NanoMenu::dpadAppValue(const std::string& package) {
     const dpadaxis::Sticks sticks = devkeys::current().sticks;
+    if (!dpadaxis::defaultsShown(sticks)) return std::string();
+    // An emulator kept running comes back as it was, with whatever game it has open.
+    if (overlayKeptRunning(package)) return dpadaxis::keepValue(package);
     // RetroArch plays every platform: nothing is taken from it.
-    if (!dpadaxis::defaultsShown(sticks) || package.rfind("com.retroarch", 0) == 0) return std::string();
+    if (package.rfind("com.retroarch", 0) == 0) return std::string();
     std::vector<std::string> platforms;
     for (const XmbSystem& s : mXmbSystems)
         if (s.isStandalone() && s.launchPkg == package)

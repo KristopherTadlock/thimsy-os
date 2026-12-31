@@ -230,6 +230,10 @@ inline Mode atLaunch(const std::string& published, bool reset, const std::string
     return defaultsShown(s) ? Mode::Dpad : current;
 }
 
+// kDefaultKey's value as Nano brings back an emulator kept running: no default, the mode stays as it is. No daemon
+// reads it as a default; gammapad leaves the mode of the same package's session alone.
+inline std::string keepValue(const std::string& pkg) { return "keep;" + pkg; }
+
 // What gammapad takes of the published default for the session of pkg: one written for that package, or any for
 // Nano's own runner; none for an app Android brought up by itself (fromFg).
 inline std::string defaultFor(const std::string& published, const std::string& pkg, bool fromFg) {

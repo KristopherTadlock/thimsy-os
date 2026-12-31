@@ -21911,7 +21911,7 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
      return true;
  }
  
-@@ -1715,4 +2473,1479 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2473,1498 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -22708,7 +22708,10 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +// browser begin anew. A runner's is written again as its package comes to the front (NR-1), which is no start.
 +void GamepadManager::launchedAgain(const std::string& pkg) {
 +    if (pkg.empty() || pkg != mSessionPkg || pkg.rfind("runner:", 0) == 0) return;
-+    startDpadAxis(pkg, false);
++    // Nano brings back an emulator kept running: the mode stays as it is (dpadaxis::keepValue).
++    if (android::base::GetProperty(android::dpadaxis::kDefaultKey, "") != android::dpadaxis::keepValue(pkg)) {
++        startDpadAxis(pkg, false);
++    }
 +    if (mBrowserMode) mBrowserMode->opened();
 +}
 +
@@ -23245,7 +23248,17 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +    const bool reset = da::resets(mDpadResetProp.Get());
 +    if (!mDpadRead) {
 +        mDpadRead = true;
-+        mDpadMode = da::atStart(stored, reset, android::base::GetProperty(da::kKeptKey, ""), mSticks);
++        const std::string kept = android::base::GetProperty(da::kKeptKey, "");
++        // No mode since the boot: a session of Nano's that is already running (a runner adopted as this daemon
++        // started, or one begun before the sticks were known) has not had its default.
++        mDpadFresh = stored[0] == '\0';
++        if (mDpadFresh && !mSessionPkg.empty() && !mSessionFromFg) {
++            mDpadMode = da::atLaunch(da::defaultFor(android::base::GetProperty(da::kDefaultKey, ""), mSessionPkg, false),
++                                     reset, kept, da::Mode::Dpad, mSticks);
++        } else {
++            mDpadMode = da::atStart(stored, reset, kept, mSticks);
++        }
++        mDpadChosen = !reset && kept == da::name(mDpadMode);
 +        storeDpadAxis();
 +    } else if (mDpadSeen != stored || reset != mDpadReset) {
 +        bool choice = false;
@@ -23253,6 +23266,7 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +        if (da::parse(stored, &mode) && da::allowed(mode, mSticks) && mode != mDpadMode) {
 +            mDpadMode = mode;
 +            mDpadSay = true;
++            mDpadChosen = true;
 +            choice = true;
 +            LOG(INFO) << "D-pad direction: " << da::name(mode) << " (the menu's)";
 +        }
@@ -23293,6 +23307,7 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +    if (!android::dpadaxis::allowed(mode, mSticks)) return;   // the device has that stick
 +    mDpadMode = mode;
 +    mDpadSay = true;
++    mDpadChosen = true;
 +    storeDpadAxis(true);
 +    LOG(INFO) << "D-pad direction: " << android::dpadaxis::name(mode);
 +}
@@ -23301,6 +23316,7 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +    // What this daemon finds running as it starts is no start and no end of it (the first slotTick).
 +    if (!mDpadRead || !mSessionsFound || !android::dpadaxis::resets(mDpadResetProp.Get())) return;
 +    mDpadSay = false;
++    mDpadChosen = false;
 +    mDpadMode = android::dpadaxis::Mode::Dpad;
 +    storeDpadAxis();
 +}
@@ -23309,13 +23325,14 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +// up by itself has none. What this daemon finds running as it starts is no start, as for the reset.
 +void GamepadManager::startDpadAxis(const std::string& pkg, bool fromFg) {
 +    namespace da = android::dpadaxis;
-+    if (!mDpadRead || !mSessionsFound) return;
++    if (!mDpadRead || (!mSessionsFound && !mDpadFresh)) return;
 +    const std::string published = da::defaultFor(android::base::GetProperty(da::kDefaultKey, ""), pkg, fromFg);
 +    const bool reset = da::resets(mDpadResetProp.Get());
 +    const da::Mode mode = da::atLaunch(published, reset, android::base::GetProperty(da::kKeptKey, ""), mDpadMode,
 +                                       mSticks);
 +    if (reset || mode != mDpadMode) mDpadSay = false;   // a default, like a reset, is not said
 +    mDpadMode = mode;
++    mDpadChosen = !reset && android::base::GetProperty(da::kKeptKey, "") == da::name(mode);
 +    storeDpadAxis();
 +}
 +
@@ -23331,6 +23348,8 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +    if (mode != mDpadAxisProp.Get()) android::base::SetProperty(da::kModeKey, mode);
 +    const bool reset = da::resets(mDpadResetProp.Get());
 +    const std::string was = android::base::GetProperty(da::kKeptKey, "");
++    // The reset just turned off: the mode the player chose is the one kept from now.
++    if (mDpadReset && !reset && mDpadChosen) choice = true;
 +    const std::string kept = da::keptAfter(reset, choice, mDpadMode, was, mSticks);
 +    if (was != kept) android::base::SetProperty(da::kKeptKey, kept);
 +    mDpadSeen = mDpadAxisProp.Get();
@@ -23531,7 +23550,7 @@ index 2e09a0836ee..0a581517f59 100644
  
      // Config
      bool mMerge;
-@@ -153,14 +236,264 @@ private:
+@@ -153,14 +236,266 @@ private:
      std::set<int> mPerAppActionKeyCodes;
      // All ACT_KEY keyboard-range (non-gamepad) targets across all per-app profiles
      std::set<int> mPerAppActionKbCodes;
@@ -23784,6 +23803,8 @@ index 2e09a0836ee..0a581517f59 100644
 +    bool mDpadRead = false;      // the first mode is read: a start of this daemon in a game resets nothing
 +    bool mDpadSay = false;
 +    bool mDpadReset = true;      // Reset D-pad After Each Game, and the mode's property, as last followed
++    bool mDpadChosen = false;    // the mode is the player's choice, not a default or a reset
++    bool mDpadFresh = false;     // no mode had been set since the boot when this daemon first looked
 +    std::string mDpadSeen;
 +    bool mDpadKeyDown = false;   // kDirectionKey
 +    int mDpadWait = 0;           // the direction whose release chooses (BTN_DPAD_*)

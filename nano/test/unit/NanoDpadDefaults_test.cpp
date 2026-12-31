@@ -68,11 +68,11 @@ TEST(DpadDefaults, APlatformUnderItsOtherNames) {
 }
 
 TEST(DpadDefaults, AGamesKeyIsItsPlatformAndFileName) {
-    EXPECT_EQ(dpaddefault::gameKey("ps2", "/storage/emulated/0/ROMs/ps2/Game.chd"), "ps2/Game.chd");
-    EXPECT_EQ(dpaddefault::gameKey("ps2", "/storage/ABCD-1234/roms/ps2/Game.chd"), "ps2/Game.chd");   // moved
-    EXPECT_EQ(dpaddefault::gameKey("dreamcast", "/r/dc/Skies.m3u"), "dreamcast/Skies.m3u");
-    EXPECT_EQ(dpaddefault::gameKey("ps2", ""), "");
-    EXPECT_EQ(dpaddefault::gameKey("", "/r/x.iso"), "");
+    EXPECT_EQ(dpaddefault::gameKey("ps2", "/storage/emulated/0/ROMs/ps2/Game.chd", "ps2"), "ps2/Game.chd");
+    EXPECT_EQ(dpaddefault::gameKey("ps2", "/storage/ABCD-1234/roms/ps2/Game.chd", "ps2"), "ps2/Game.chd");   // moved
+    EXPECT_EQ(dpaddefault::gameKey("dreamcast", "/r/dc/Skies.m3u", "dc"), "dreamcast/Skies.m3u");
+    EXPECT_EQ(dpaddefault::gameKey("ps2", "", "ps2"), "");
+    EXPECT_EQ(dpaddefault::gameKey("", "/r/x.iso", "r"), "");
     EXPECT_EQ(dpaddefault::platformOfKey("wii/a b.rvz"), "wii");
     EXPECT_EQ(dpaddefault::platformOfKey("nothing"), "");
 }
@@ -218,4 +218,62 @@ TEST(DpadDefaults, OnlyAChoiceIsKept) {
     EXPECT_EQ(dpadaxis::keptAfter(false, false, Mode::Left, "right", kNone), "right");
     EXPECT_EQ(dpadaxis::keptAfter(false, false, Mode::Left, "", kNone), "");
     EXPECT_EQ(dpadaxis::keptAfter(false, false, Mode::Right, "", kLeftOnly), "right");   // as before
+}
+
+TEST(DpadDefaults, TwoFilesOfOneNameAreTwoGames) {
+    const std::string a = dpaddefault::gameKey("dreamcast", "/r/dreamcast/Game A/disc.gdi", "dreamcast");
+    EXPECT_EQ(a, "dreamcast/Game A/disc.gdi");
+    EXPECT_NE(a, dpaddefault::gameKey("dreamcast", "/r/dreamcast/Game B/disc.gdi", "dreamcast"));
+    // The same game on the card, and a folder's name in another case.
+    EXPECT_EQ(a, dpaddefault::gameKey("dreamcast", "/storage/1234-5678/ROMs/Dreamcast/Game A/disc.gdi", "dreamcast"));
+    EXPECT_NE(dpaddefault::gameKey("ps2", "/r/ps2/x.iso", "ps2"), dpaddefault::gameKey("ps2", "/r/ps2_2/x.iso", "ps2"));
+    EXPECT_EQ(dpaddefault::gameKey("ps2", "x.iso", "ps2"), "ps2/x.iso");
+    EXPECT_EQ(dpaddefault::gameKey("ps2", "/x.iso", ""), "ps2/x.iso");
+    EXPECT_EQ(dpaddefault::gameKey("ps2", "/r/ps2/", "ps2"), "");
+}
+
+TEST(DpadDefaults, VitaFromItsAppWithNoSystem) {
+    EXPECT_EQ(dpaddefault::publishedForApp(Store(), kNone, {}, "org.vita3k.emulator"),
+              "left;builtin;org.vita3k.emulator");
+    EXPECT_EQ(dpaddefault::publishedForApp(Store(), kLeftOnly, {}, "org.vita3k.emulator"), "");
+    EXPECT_EQ(dpaddefault::publishedForApp(Store(), kNone, {}, "org.example.app"), "");
+}
+
+TEST(DpadDefaults, TheRunningGameIsTheAppBehindOrNothing) {
+    dpaddefault::Running r;
+    ASSERT_TRUE(dpaddefault::parseRunning("ps2/x.iso\ncom.armsx2\nps2\n/r/ps2/x.iso", &r));
+    EXPECT_EQ(r.disc, "/r/ps2/x.iso");
+    EXPECT_TRUE(dpaddefault::runningBehind(r, "com.armsx2"));
+    EXPECT_FALSE(dpaddefault::runningBehind(r, "org.example.app"));
+    EXPECT_FALSE(dpaddefault::runningBehind(r, ""));
+    EXPECT_FALSE(dpaddefault::parseRunning("", &r));
+}
+
+TEST(DpadDefaults, AShippedDefaultIsReadOnceAndOffThreadFromAShare) {
+    dpaddefault::ShippedCache cache;
+    int reads = 0;
+    bool readable = false;
+    std::vector<std::function<void()>> later;
+    const auto read = [&](std::optional<Mode>* out) {
+        ++reads;
+        if (readable) *out = Mode::Dpad;
+        return readable;
+    };
+    const auto run = [&](std::function<void()> f) { later.push_back(std::move(f)); };
+    EXPECT_FALSE(cache.get("a", false, read, run).has_value());   // not readable: asked again
+    readable = true;
+    EXPECT_EQ(cache.get("a", false, read, run), std::optional<Mode>(Mode::Dpad));
+    EXPECT_EQ(cache.get("a", false, read, run), std::optional<Mode>(Mode::Dpad));
+    EXPECT_EQ(reads, 2);
+    EXPECT_FALSE(cache.get("b", true, read, run).has_value());
+    EXPECT_FALSE(cache.get("b", true, read, run).has_value());   // one read under way
+    ASSERT_EQ(later.size(), 1u);
+    EXPECT_EQ(reads, 2);
+    later[0]();
+    EXPECT_EQ(cache.get("b", true, read, run), std::optional<Mode>(Mode::Dpad));
+}
+
+TEST(DpadDefaults, TheValueThatKeepsAModeIsNoDefault) {
+    dpadaxis::Default d;
+    EXPECT_FALSE(dpadaxis::parseDefault(dpadaxis::keepValue("com.flycast.emulator"), &d));
 }

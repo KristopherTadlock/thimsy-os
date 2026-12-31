@@ -23,8 +23,11 @@
 // setting, the platform's built-in default (Left Stick for kLeftStickPlatforms), the D-pad.
 #pragma once
 
+#include <functional>
 #include <map>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -46,9 +49,10 @@ bool leftStickPlatform(const std::string& platform);
 // The platform of a system by its ROM folder, the second system it plays and its short name, in that order:
 // the first that is one of kLeftStickPlatforms under any of its names, else the folder's own name.
 std::string platformOf(const std::string& romDir, const std::string& shortname);
-// "<platform>/<file name of the library entry>": a multi-disc game's playlist, never one of its discs. It stays
-// the same as the ROMs move to the card or the folders change. "" without either.
-std::string gameKey(const std::string& platform, const std::string& entryPath);
+// "<platform>/<the library entry's path inside its system's folder romDir>": a multi-disc game's playlist, never
+// one of its discs. It stays the same as the ROMs move to the card. An entry under no folder of that name has its
+// folder and file name. "" without a platform or a file name.
+std::string gameKey(const std::string& platform, const std::string& entryPath, const std::string& romDir);
 std::string platformOfKey(const std::string& key);
 
 struct Store {
@@ -71,10 +75,38 @@ dpadaxis::Default resolve(const Store& s, const dpadaxis::Sticks& sticks, const 
 // dpadaxis::kDefaultKey's value for a launch of that game by package: "" where defaults are not shown.
 std::string published(const Store& s, const dpadaxis::Sticks& sticks, const std::string& platform,
                       const std::string& game, std::optional<dpadaxis::Mode> shipped, const std::string& package);
-// And for an emulator opened with no game. platforms: those of the systems that launch package. Only when all of
+// And for an emulator opened with no game. platforms: those of the systems that launch package (none for Vita3K,
+// which has no system: PS Vita). Only when all of
 // them are Left Stick platforms: the setting they all have, else Left Stick. "" otherwise (RetroArch, any app).
 std::string publishedForApp(const Store& s, const dpadaxis::Sticks& sticks, const std::vector<std::string>& platforms,
                             const std::string& package);
+
+// kRunningGameFile's lines: the game the last launch started, and the app it runs in.
+struct Running {
+    std::string key, package, romDir, disc;
+};
+// False with no game.
+bool parseRunning(const std::string& text, Running* out);
+// Whether that game is what runs behind the menu: behind is the package of the app there. The file is emptied by
+// Nano's own launches only, so another app opened without Nano leaves the last game's lines.
+bool runningBehind(const Running& r, const std::string& behind);
+
+// The defaults shipped with games, by disc, so a menu need not read a disc again.
+class ShippedCache {
+public:
+    // False: the disc could not be read, and it is asked again the next time.
+    using Read = std::function<bool(std::optional<dpadaxis::Mode>*)>;
+    using Run = std::function<void(std::function<void()>)>;
+    // later: READ must not run on the caller's thread (a network share, whose server may not answer). RUN takes
+    // it to another, and nothing is known meanwhile. The cache must outlive what RUN was given.
+    std::optional<dpadaxis::Mode> get(const std::string& key, bool later, const Read& read, const Run& run);
+
+private:
+    void readAndKeep(const std::string& key, const Read& read);
+    std::mutex mMutex;
+    std::map<std::string, std::optional<dpadaxis::Mode>> mKnown;
+    std::set<std::string> mPending;
+};
 
 }  // namespace dpaddefault
 }  // namespace android
