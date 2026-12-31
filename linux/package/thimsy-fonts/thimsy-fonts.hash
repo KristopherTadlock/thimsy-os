@@ -9,3 +9,6 @@ sha256  df0a71814b4e63644cf40fcc4529111b61266b7a2dafbe95068b29a7520cc3cb  NotoSa
 sha256  c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  roboto/LICENSE
 sha256  6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2  noto-emoji/fonts/LICENSE
 sha256  6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2  noto-cjk/LICENSE
+# Buildroot's package/dejavu has the same two; the archive is GitHub's, checked 2026-12-30.
+sha256  fa9ca4d13871dd122f61258a80d01751d603b4d3ee14095d65453b4e846e17d7  dejavu-fonts-ttf-2.37.tar.bz2
+sha256  7a083b136e64d064794c3419751e5c7dd10d2f64c108fe5ba161eae5e5958a93  dejavu/LICENSE
