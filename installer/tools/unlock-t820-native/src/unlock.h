@@ -129,7 +129,13 @@ struct transport {
      * "connected through Unisoc's driver (COM5)") and returns 0. */
     int (*wait_open)(void *ctx, int wait_seconds, int mode, char *describe,
                      size_t describe_len, unlock_log_fn log, void *log_ctx);
-    /* Write all bytes and flush them to the device. 0 ok, -1 error. */
+    /* Write all bytes to the device. 0 ok, -1 error. Any platform
+     * flush after a successful write is best-effort only: sprdvcom
+     * answers FlushFileBuffers with ERROR_INVALID_FUNCTION
+     * (2026-12-31 rehearsal cycle 1: every sync write "failed"
+     * instantly, exit 4, although the bytes had been written), so a
+     * flush failure must never fail the write — report it through
+     * take_note instead. */
     int (*write)(void *ctx, const uint8_t *buf, size_t len, int timeout_ms);
     /* Read up to len. >0 bytes, 0 timeout, -1 error. */
     int (*read)(void *ctx, uint8_t *buf, size_t len, int timeout_ms);
@@ -139,6 +145,15 @@ struct transport {
      * GetLastError / libusb status), 0 if none. Optional: may be
      * NULL. For log lines only. */
     long (*last_error)(void *ctx);
+    /* Name of the platform call that produced last_error (e.g.
+     * "WriteFile", "SetCommTimeouts"), so a log line distinguishes
+     * which call failed instead of carrying a bare code. Optional:
+     * may be NULL; NULL return means unknown. For log lines only. */
+    const char *(*last_op)(void *ctx);
+    /* Copy out and clear a pending best-effort note (e.g. an ignored
+     * FlushFileBuffers failure). Returns 1 if a note was pending.
+     * Optional: may be NULL. For log lines only. */
+    int (*take_note)(void *ctx, char *buf, size_t buf_len);
 };
 
 /* The platform transport (Windows serial / Unix libusb). */

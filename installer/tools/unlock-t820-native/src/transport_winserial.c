@@ -28,7 +28,19 @@
 struct win_ctx {
     HANDLE port;
     long last_error;
+    const char *last_op; /* Win32 call that produced last_error */
+    char note[160];      /* pending best-effort note, or empty */
+    int flush_noted;     /* flush-failure note already queued this open */
 };
+
+/* Record a failed Win32 call: code plus which call, so log lines
+ * distinguish e.g. SetCommTimeouts from WriteFile (2026-12-31
+ * rehearsal cycle 1 logged only write-error=1). */
+static int win_fail(struct win_ctx *c, const char *op) {
+    c->last_error = (long)GetLastError();
+    c->last_op = op;
+    return -1;
+}
 
 static void wlog(unlock_log_fn log, void *log_ctx, const char *fmt, ...) {
     char line[768];
@@ -149,10 +161,8 @@ static int configure_port(struct win_ctx *c) {
     COMMTIMEOUTS timeouts;
     memset(&dcb, 0, sizeof(dcb));
     dcb.DCBlength = sizeof(dcb);
-    if (!GetCommState(c->port, &dcb)) {
-        c->last_error = (long)GetLastError();
-        return -1;
-    }
+    if (!GetCommState(c->port, &dcb))
+        return win_fail(c, "GetCommState");
     dcb.BaudRate = CBR_115200;
     dcb.ByteSize = 8;
     dcb.Parity = NOPARITY;
@@ -167,27 +177,21 @@ static int configure_port(struct win_ctx *c) {
     dcb.fInX = FALSE;
     dcb.fNull = FALSE;
     dcb.fAbortOnError = FALSE;
-    if (!SetCommState(c->port, &dcb)) {
-        c->last_error = (long)GetLastError();
-        return -1;
-    }
+    if (!SetCommState(c->port, &dcb))
+        return win_fail(c, "SetCommState");
     memset(&timeouts, 0, sizeof(timeouts));
     timeouts.ReadIntervalTimeout = 50;
     timeouts.ReadTotalTimeoutMultiplier = 0;
     timeouts.ReadTotalTimeoutConstant = 1000;
     timeouts.WriteTotalTimeoutMultiplier = 1;
     timeouts.WriteTotalTimeoutConstant = 5000;
-    if (!SetCommTimeouts(c->port, &timeouts)) {
-        c->last_error = (long)GetLastError();
-        return -1;
-    }
+    if (!SetCommTimeouts(c->port, &timeouts))
+        return win_fail(c, "SetCommTimeouts");
     /* Drop anything the driver buffered before we owned the port, so
      * the handshake reads the BootROM's reply, not stale bytes. */
     if (!PurgeComm(c->port, PURGE_TXABORT | PURGE_RXABORT |
-                               PURGE_TXCLEAR | PURGE_RXCLEAR)) {
-        c->last_error = (long)GetLastError();
-        return -1;
-    }
+                               PURGE_TXCLEAR | PURGE_RXCLEAR))
+        return win_fail(c, "PurgeComm");
     return 0;
 }
 
@@ -207,6 +211,9 @@ static int win_wait_open(void *vctx, int wait_seconds, int mode,
     long reported_open_error = 0;
     unlock_capture_gate_init(&gate, mode);
     c->last_error = 0;
+    c->last_op = NULL;
+    c->note[0] = '\0';
+    c->flush_noted = 0;
     wlog(log, log_ctx, "stage: capture-arm mode=%s wait=%ds t+0ms",
          mode == UNLOCK_CAPTURE_FRESH ? "fresh" : "reopen", wait_seconds);
     for (;;) {
@@ -265,6 +272,7 @@ static int win_wait_open(void *vctx, int wait_seconds, int mode,
                 DWORD err = GetLastError();
                 c->port = NULL;
                 c->last_error = (long)err;
+                c->last_op = "CreateFile";
                 /* The exclusive open was refused. Another program
                  * holding the port (a Unisoc tool, a serial terminal,
                  * Windows probing the new COM port) is often
@@ -291,8 +299,9 @@ static int win_wait_open(void *vctx, int wait_seconds, int mode,
             } else if (configure_port(c)) {
                 wlog(log, log_ctx,
                      "stage: capture-open-failed port=%s "
-                     "configure-error=%ld t+%llums; retrying",
+                     "configure-error=%ld op=%s t+%llums; retrying",
                      scan.port, c->last_error,
+                     c->last_op ? c->last_op : "unknown",
                      (unsigned long long)(now - arm_ms));
                 CloseHandle(c->port);
                 c->port = NULL;
@@ -308,6 +317,8 @@ static int win_wait_open(void *vctx, int wait_seconds, int mode,
                          "connected through Unisoc's driver (%s)",
                          scan.port);
                 c->last_error = 0;
+                c->last_op = NULL;
+                c->flush_noted = 0;
                 return 0;
             }
         }
@@ -357,37 +368,57 @@ static int win_write(void *vctx, const uint8_t *buf, size_t len,
     COMMTIMEOUTS timeouts;
     if (!c->port || c->port == INVALID_HANDLE_VALUE) {
         c->last_error = ERROR_INVALID_HANDLE;
+        c->last_op = "WriteFile";
         return -1;
     }
     /* Honor the caller's timeout as far as Win32 allows: a per-byte
-     * multiplier plus the caller's budget as the constant. Preserve
-     * the read fields win_read owns. */
-    if (GetCommTimeouts(c->port, &timeouts)) {
-        timeouts.WriteTotalTimeoutMultiplier = 1;
-        timeouts.WriteTotalTimeoutConstant =
-            timeout_ms > 0 ? (DWORD)timeout_ms : 5000;
-        if (!SetCommTimeouts(c->port, &timeouts)) {
-            c->last_error = (long)GetLastError();
-            return -1;
-        }
-    }
+     * multiplier plus the caller's budget as the constant. The read
+     * fields are written with the same values configure_port and
+     * win_read use, so no GetCommTimeouts round-trip is needed (one
+     * fewer driver call that could refuse). SetCommTimeouts itself
+     * is proven accepted by sprdvcom: configure_port already ran it
+     * before this open was handed out. */
+    memset(&timeouts, 0, sizeof(timeouts));
+    timeouts.ReadIntervalTimeout = 50;
+    timeouts.ReadTotalTimeoutMultiplier = 0;
+    timeouts.ReadTotalTimeoutConstant = 1000;
+    timeouts.WriteTotalTimeoutMultiplier = 1;
+    timeouts.WriteTotalTimeoutConstant =
+        timeout_ms > 0 ? (DWORD)timeout_ms : 5000;
+    if (!SetCommTimeouts(c->port, &timeouts))
+        return win_fail(c, "SetCommTimeouts");
     while (off < len) {
         DWORD done = 0;
         if (!WriteFile(c->port, buf + off, (DWORD)(len - off), &done,
-                       NULL) ||
-            done == 0) {
-            c->last_error = (long)GetLastError();
+                       NULL)) {
+            return win_fail(c, "WriteFile");
+        }
+        if (done == 0) {
+            /* Success with zero bytes: GetLastError is meaningless
+             * here, so name the failure ourselves. */
+            c->last_error = ERROR_WRITE_FAULT;
+            c->last_op = "WriteFile";
             return -1;
         }
         off += done;
     }
-    /* The sync byte (and every frame) must actually reach the device
-     * before we wait for its reply, not sit in a driver buffer. */
-    if (!FlushFileBuffers(c->port)) {
-        c->last_error = (long)GetLastError();
-        return -1;
+    /* Best-effort flush only. sprdvcom answers FlushFileBuffers
+     * with ERROR_INVALID_FUNCTION (2026-12-31 rehearsal cycle 1:
+     * captured COM17, settled, opened, then every sync "failed"
+     * instantly with write-error=1 although WriteFile had taken the
+     * byte; the pre-flush build got silence instead, and
+     * spd_dump's working flashing path never flushes). The bytes
+     * are already the driver's; a refused flush must not fail the
+     * write. Note the first refusal per open as evidence. */
+    if (!FlushFileBuffers(c->port) && !c->flush_noted) {
+        c->flush_noted = 1;
+        snprintf(c->note, sizeof(c->note),
+                 "FlushFileBuffers refused error=%lu after successful "
+                 "WriteFile; ignored (best-effort)",
+                 (unsigned long)GetLastError());
     }
     c->last_error = 0;
+    c->last_op = NULL;
     return 0;
 }
 
@@ -397,26 +428,26 @@ static int win_read(void *vctx, uint8_t *buf, size_t len, int timeout_ms) {
     COMMTIMEOUTS timeouts;
     if (!c->port || c->port == INVALID_HANDLE_VALUE) {
         c->last_error = ERROR_INVALID_HANDLE;
+        c->last_op = "ReadFile";
         return -1;
     }
-    if (!GetCommTimeouts(c->port, &timeouts)) {
-        c->last_error = (long)GetLastError();
-        return -1;
-    }
+    /* Same full-struct timeouts as win_write (see there): no
+     * GetCommTimeouts round-trip. */
+    memset(&timeouts, 0, sizeof(timeouts));
     timeouts.ReadIntervalTimeout = 50;
     timeouts.ReadTotalTimeoutMultiplier = 0;
     timeouts.ReadTotalTimeoutConstant =
         timeout_ms > 0 ? (DWORD)timeout_ms : 1000;
-    if (!SetCommTimeouts(c->port, &timeouts)) {
-        c->last_error = (long)GetLastError();
-        return -1;
-    }
-    if (!ReadFile(c->port, buf, (DWORD)len, &done, NULL)) {
-        c->last_error = (long)GetLastError();
-        return -1;
-    }
-    if (done > 0)
+    timeouts.WriteTotalTimeoutMultiplier = 1;
+    timeouts.WriteTotalTimeoutConstant = 5000;
+    if (!SetCommTimeouts(c->port, &timeouts))
+        return win_fail(c, "SetCommTimeouts");
+    if (!ReadFile(c->port, buf, (DWORD)len, &done, NULL))
+        return win_fail(c, "ReadFile");
+    if (done > 0) {
         c->last_error = 0;
+        c->last_op = NULL;
+    }
     return (int)done;
 }
 
@@ -429,6 +460,19 @@ static void win_close(void *vctx) {
 
 static long win_last_error(void *vctx) {
     return ((struct win_ctx *)vctx)->last_error;
+}
+
+static const char *win_last_op(void *vctx) {
+    return ((struct win_ctx *)vctx)->last_op;
+}
+
+static int win_take_note(void *vctx, char *buf, size_t buf_len) {
+    struct win_ctx *c = vctx;
+    if (!c->note[0] || !buf_len)
+        return 0;
+    snprintf(buf, buf_len, "%s", c->note);
+    c->note[0] = '\0';
+    return 1;
 }
 
 struct transport *transport_platform(void) {
@@ -445,6 +489,8 @@ struct transport *transport_platform(void) {
     t->read = win_read;
     t->close = win_close;
     t->last_error = win_last_error;
+    t->last_op = win_last_op;
+    t->take_note = win_take_note;
     return t;
 }
 

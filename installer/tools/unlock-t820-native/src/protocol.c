@@ -270,6 +270,22 @@ static long transport_error(struct session *s) {
     return s->t->last_error ? s->t->last_error(s->t->ctx) : 0;
 }
 
+static const char *transport_op(struct session *s) {
+    const char *op = s->t->last_op ? s->t->last_op(s->t->ctx) : NULL;
+    return op && op[0] ? op : "unknown";
+}
+
+/* Log (and clear) any best-effort transport note, e.g. sprdvcom
+ * refusing FlushFileBuffers after a successful write. The note is
+ * evidence for the next rehearsal, never a failure. */
+static void drain_transport_note(struct session *s) {
+    char note[160];
+    if (s->t->take_note &&
+        s->t->take_note(s->t->ctx, note, sizeof(note)))
+        slogf(s, "stage: transport-note %s t+%llums", note,
+              (unsigned long long)elapsed_ms(s));
+}
+
 static int send_packet(struct session *s, uint16_t cmd, const uint8_t *data,
                        size_t len) {
     uint8_t *packet = malloc(len + 4);
@@ -291,6 +307,7 @@ static int send_packet(struct session *s, uint16_t cmd, const uint8_t *data,
                                     (len + 6) * 2 + 2);
     rc = frame_len ? s->t->write(s->t->ctx, frame, frame_len, IO_TIMEOUT_MS)
                    : -1;
+    drain_transport_note(s);
     free(packet);
     free(frame);
     return rc;
@@ -459,8 +476,9 @@ static int handshake_with_reopen(struct session *s, const char *label,
                                 sizeof(describe), s->log, s->log_ctx)) {
                 slogf(s,
                       "stage: %s-open attempt=%d failed error=%ld "
-                      "t+%llums",
+                      "op=%s t+%llums",
                       label, open_idx + 1, transport_error(s),
+                      transport_op(s),
                       (unsigned long long)elapsed_ms(s));
                 if (open_idx == 0 && first_mode == UNLOCK_CAPTURE_FRESH)
                     return 1; /* never captured: capture stage */
@@ -485,15 +503,17 @@ static int handshake_with_reopen(struct session *s, const char *label,
                   open_idx + 1, sync_idx + 1,
                   (unsigned long long)elapsed_ms(s));
             if (s->t->write(s->t->ctx, &sync, 1, IO_TIMEOUT_MS)) {
+                drain_transport_note(s);
                 slogf(s,
                       "stage: %s-sync open=%d sync=%d write-error=%ld "
-                      "t+%llums",
+                      "op=%s t+%llums",
                       label, open_idx + 1, sync_idx + 1,
-                      transport_error(s),
+                      transport_error(s), transport_op(s),
                       (unsigned long long)elapsed_ms(s));
                 dead_handle = 1;
                 break;
             }
+            drain_transport_note(s);
             rep = recv_reply_data(s, HS_RECV_MS, ver, ver_len);
             if (rep == REP_VER) {
                 slogf(s,
@@ -521,9 +541,10 @@ static int handshake_with_reopen(struct session *s, const char *label,
             else if (rep < 0) {
                 slogf(s,
                       "stage: %s-sync open=%d sync=%d read-error=%ld "
-                      "rx=%zu t+%llums",
+                      "op=%s rx=%zu t+%llums",
                       label, open_idx + 1, sync_idx + 1,
-                      transport_error(s), s->rx_total - rx_before,
+                      transport_error(s), transport_op(s),
+                      s->rx_total - rx_before,
                       (unsigned long long)elapsed_ms(s));
                 dead_handle = 1;
                 break;

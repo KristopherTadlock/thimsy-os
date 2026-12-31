@@ -27,6 +27,7 @@ struct usb_ctx {
     int iface;
     uint8_t ep_in, ep_out;
     long last_error;
+    const char *last_op; /* libusb call that produced last_error */
 };
 
 static void ulog(unlock_log_fn log, void *log_ctx, const char *fmt, ...) {
@@ -131,11 +132,13 @@ static int usb_wait_open(void *vctx, int wait_seconds, int mode,
         int rc = libusb_init(&c->usb);
         if (rc) {
             c->last_error = rc;
+            c->last_op = "libusb_init";
             return -1;
         }
     }
     unlock_capture_gate_init(&gate, mode);
     c->last_error = 0;
+    c->last_op = NULL;
     ulog(log, log_ctx, "stage: capture-arm mode=%s wait=%ds t+0ms",
          mode == UNLOCK_CAPTURE_FRESH ? "fresh" : "reopen", wait_seconds);
     for (;;) {
@@ -148,6 +151,7 @@ static int usb_wait_open(void *vctx, int wait_seconds, int mode,
         uint64_t now = unlock_now_ms();
         if (n < 0) {
             c->last_error = (long)n;
+            c->last_op = "libusb_get_device_list";
             ulog(log, log_ctx,
                  "stage: capture-enumerate-failed error=%ld (%s) "
                  "t+%llums",
@@ -202,6 +206,7 @@ static int usb_wait_open(void *vctx, int wait_seconds, int mode,
             rc = open_and_claim(c, match);
             if (rc) {
                 c->last_error = rc;
+                c->last_op = "open_and_claim";
                 if (rc == LIBUSB_ERROR_ACCESS && !reported_access) {
                     reported_access = 1;
                     ulog(log, log_ctx,
@@ -266,6 +271,7 @@ static int usb_wait_open(void *vctx, int wait_seconds, int mode,
                 }
                 libusb_free_device_list(list, 1);
                 c->last_error = 0;
+                c->last_op = NULL;
                 return 0;
             }
         }
@@ -295,6 +301,7 @@ static int usb_write(void *vctx, const uint8_t *buf, size_t len,
     size_t off = 0;
     if (!c->dev) {
         c->last_error = LIBUSB_ERROR_NO_DEVICE;
+        c->last_op = "libusb_bulk_transfer(write)";
         return -1;
     }
     while (off < len) {
@@ -305,11 +312,13 @@ static int usb_write(void *vctx, const uint8_t *buf, size_t len,
                                       (unsigned)timeout_ms);
         if (rc || done == 0) {
             c->last_error = rc ? rc : LIBUSB_ERROR_IO;
+            c->last_op = "libusb_bulk_transfer(write)";
             return -1;
         }
         off += (size_t)done;
     }
     c->last_error = 0;
+    c->last_op = NULL;
     return 0;
 }
 
@@ -318,6 +327,7 @@ static int usb_read(void *vctx, uint8_t *buf, size_t len, int timeout_ms) {
     int done = 0, rc;
     if (!c->dev) {
         c->last_error = LIBUSB_ERROR_NO_DEVICE;
+        c->last_op = "libusb_bulk_transfer(read)";
         return -1;
     }
     rc = libusb_bulk_transfer(c->dev, c->ep_in, buf, (int)len, &done,
@@ -326,10 +336,13 @@ static int usb_read(void *vctx, uint8_t *buf, size_t len, int timeout_ms) {
         return done > 0 ? done : 0;
     if (rc) {
         c->last_error = rc;
+        c->last_op = "libusb_bulk_transfer(read)";
         return -1;
     }
-    if (done > 0)
+    if (done > 0) {
         c->last_error = 0;
+        c->last_op = NULL;
+    }
     return done;
 }
 
@@ -352,6 +365,10 @@ static long usb_last_error(void *vctx) {
     return ((struct usb_ctx *)vctx)->last_error;
 }
 
+static const char *usb_last_op(void *vctx) {
+    return ((struct usb_ctx *)vctx)->last_op;
+}
+
 struct transport *transport_platform(void) {
     struct transport *t = calloc(1, sizeof(*t));
     if (!t)
@@ -367,6 +384,8 @@ struct transport *transport_platform(void) {
     t->read = usb_read;
     t->close = usb_close;
     t->last_error = usb_last_error;
+    t->last_op = usb_last_op;
+    /* No flush analog: bulk transfer completion is the write. */
     return t;
 }
 

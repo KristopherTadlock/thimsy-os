@@ -49,6 +49,8 @@ struct mock {
                                  handle; answers after reopen */
     int fdl1_silent_all;      /* FDL1 sync never answers */
     int present_at_arm; /* fresh capture must wait absent->present */
+    const char *last_op; /* op tag for the staged error */
+    int flush_note;      /* queue a best-effort note on sync write */
     char log[16384];
 };
 
@@ -76,6 +78,21 @@ static void mock_reply_ver(struct mock *m, const char *ver) {
 static long mock_last_error(void *vctx) {
     (void)vctx;
     return -42;
+}
+
+static const char *mock_last_op(void *vctx) {
+    return ((struct mock *)vctx)->last_op;
+}
+
+static int mock_take_note(void *vctx, char *buf, size_t buf_len) {
+    struct mock *m = vctx;
+    if (!m->flush_note || !buf_len)
+        return 0;
+    m->flush_note = 0;
+    snprintf(buf, buf_len,
+             "FlushFileBuffers refused error=1 after successful "
+             "WriteFile; ignored (best-effort)");
+    return 1;
 }
 
 static int mock_wait_open(void *vctx, int wait_seconds, int mode,
@@ -131,9 +148,12 @@ static int mock_write(void *vctx, const uint8_t *buf, size_t len,
     if (len == 1 && buf[0] == 0x7e) { /* sync -> VER */
         unsigned open_bit = m->opens > 0 ? 1u << (m->opens - 1) : 0;
         m->syncs++;
-        if (open_bit & m->write_error_opens)
+        if (open_bit & m->write_error_opens) {
+            m->last_op = "WriteFile";
             return -1; /* stale handle: write fails */
+        }
         if (open_bit & m->read_error_opens) {
+            m->last_op = "ReadFile";
             m->pending_read_error = 1;
             return 0;
         }
@@ -252,8 +272,9 @@ static struct unlock_plan good_plan(const char *device) {
 }
 
 static enum unlock_stage probe_mock(struct mock *m, const char *device) {
-    struct transport t = {m,       mock_wait_open, mock_write,
-                          mock_read, mock_close,  mock_last_error};
+    struct transport t = {m,          mock_wait_open, mock_write,
+                          mock_read,  mock_close,     mock_last_error,
+                          mock_last_op, mock_take_note};
     struct unlock_plan plan;
     memset(&plan, 0, sizeof(plan));
     snprintf(plan.device, sizeof(plan.device), "%s", device);
@@ -270,8 +291,9 @@ static enum unlock_stage probe_mock(struct mock *m, const char *device) {
 }
 
 static enum unlock_stage run_mock(struct mock *m, const char *device) {
-    struct transport t = {m,       mock_wait_open, mock_write,
-                          mock_read, mock_close,  mock_last_error};
+    struct transport t = {m,          mock_wait_open, mock_write,
+                          mock_read,  mock_close,     mock_last_error,
+                          mock_last_op, mock_take_note};
     struct unlock_plan plan = good_plan(device);
     memset(m->log, 0, sizeof(m->log));
     m->rx_len = 0;
@@ -503,8 +525,8 @@ int main(void) {
           "probe reopen after read error succeeds");
     CHECK(m.opens == 2 && m.syncs == 2,
           "read error reopens immediately, no syncs wasted");
-    CHECK(strstr(m.log, "read-error=-42") != NULL,
-          "read error code logged");
+    CHECK(strstr(m.log, "read-error=-42 op=ReadFile") != NULL,
+          "read error code and op logged");
 
     /* Write error likewise. */
     memset(&m, 0, sizeof(m));
@@ -512,8 +534,24 @@ int main(void) {
     CHECK(probe_mock(&m, devices[0]) == UNLOCK_OK,
           "probe reopen after write error succeeds");
     CHECK(m.opens == 2, "write error reopened");
-    CHECK(strstr(m.log, "write-error=-42") != NULL,
-          "write error code logged");
+    CHECK(strstr(m.log, "write-error=-42 op=WriteFile") != NULL,
+          "write error code and op logged");
+
+    /* Best-effort flush refusal (sprdvcom ERROR_INVALID_FUNCTION,
+     * 2026-12-31 rehearsal cycle 1): the write still succeeds, the
+     * probe completes, and the refusal is logged as a note — never
+     * as a write error or a reopen. */
+    memset(&m, 0, sizeof(m));
+    m.flush_note = 1;
+    CHECK(probe_mock(&m, devices[0]) == UNLOCK_OK,
+          "flush refusal does not fail the probe");
+    CHECK(m.opens == 1 && m.syncs == 1,
+          "flush refusal causes no reopen");
+    CHECK(strstr(m.log, "transport-note FlushFileBuffers refused") !=
+              NULL,
+          "flush refusal logged as transport note");
+    CHECK(strstr(m.log, "write-error") == NULL,
+          "flush refusal is not a write error");
 
     /* Bounded: a device that never answers fails the handshake stage
      * after a fixed number of opens/syncs — no infinite loop, and
