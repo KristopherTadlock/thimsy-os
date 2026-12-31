@@ -5,12 +5,13 @@
 
 The release keeps it in pylibs.zip. Its program unpacks that at the first start, with a font archive in it, and
 Python then compiles all of it: 7 seconds on the RG ARC-D and 48 MB on the card. Here it goes to the folder CODE,
-which stays in the read-only system (INSTALLED is its path there), and RELEASE, the tree portmaster-prepare copies
-to the card, gets pylibs/ and exlibs/ with a link for each entry.
+which stays in the read-only system (INSTALLED is its path there), with pugwash and harbourmaster, the programs that
+use it. RELEASE, the tree portmaster-prepare copies to the card, keeps two small programs with their names that start
+those: the card can hold no links (CU-PORTS-FOLDERS-4). They find their code beside themselves, and PortMaster's folder
+by HM_TOOLS_DIR.
 
-Folders with links in them, not two links: PortMaster's own update brings a pylibs.zip, and the program then removes
-both folders with shutil.rmtree, which refuses a link and takes the links in a folder without following them. After
-that it has the new release's code on the card, as anywhere else.
+PortMaster's own update writes the new release's programs over the two, with a pylibs.zip, which they unpack on the
+card, as anywhere else.
 
 The .pyc files are of the kind Python never compares with the source (unchecked-hash), so no file time matters and
 none is written again. They fit the Python that runs this only: the image's is the same version.
@@ -69,15 +70,30 @@ def unpack_fonts(archive: Path, xzcat: str) -> None:
     archive.unlink()
 
 
-def link(release: Path, code: Path, installed: str) -> None:
-    for folder in FOLDERS:
-        (release / folder).mkdir()
-        for name in sorted(os.listdir(code / folder)):   # with __pycache__
-            os.symlink("%s/%s/%s" % (installed, folder, name), release / folder / name)
-    # The fonts in resources/ are for the ports. control.txt would copy them there, 37 MB, when do_init is there.
-    for font in sorted((code / "pylibs/resources").glob("*.ttf")):
-        os.symlink("%s/pylibs/resources/%s" % (installed, font.name), release / "resources" / font.name)
+# A shell reads the third line and is Python then; Python reads a string there. Both ways are used: PortMaster.sh
+# runs ./pugwash, and a port may run python3 harbourmaster.
+STUB = """#!/bin/sh
+# SPDX-License-Identifier: MIT
+''''exec python3 "%(program)s" "$@" # '''
+# Thimsy: PortMaster's %(name)s is in the system, unpacked and compiled (CU-PORTS-FOLDERS-4).
+import os
+import sys
+os.execvp("python3", ["python3", "%(program)s"] + sys.argv[1:])
+"""
+
+
+def move_programs(release: Path, code: Path, installed: str) -> None:
+    for name in KNOWN:
+        shutil.move(str(release / name), str(code / name))
+        (release / name).write_text(STUB % {"name": name, "program": installed + "/" + name}, encoding="utf-8",
+                                    newline="\n")
+        (release / name).chmod(0o755)
+    # What funcs.txt calls PM_RESOURCE_DIR, for ports: with do_init there control.txt would copy the fonts to the card,
+    # 37 MB. mod_Thimsy.txt names this folder instead.
     (release / "resources/do_init").unlink()
+    shutil.copytree(release / "resources", code / "resources")
+    for font in sorted((code / "pylibs/resources").glob("*.ttf")):
+        os.symlink("../pylibs/resources/" + font.name, code / "resources" / font.name)
 
 
 def main(release: Path, code: Path, installed: str, xzcat: str = "xzcat") -> int:
@@ -92,9 +108,9 @@ def main(release: Path, code: Path, installed: str, xzcat: str = "xzcat") -> int
     if not compileall.compile_dir(code, maxlevels=20, quiet=1, force=True, stripdir=str(code), prependdir=installed,
                                   invalidation_mode=PycInvalidationMode.UNCHECKED_HASH):
         fail("some of the code does not compile")
+    move_programs(release, code, installed)
     for path in [code, *code.rglob("*")]:
         path.chmod(0o755 if path.is_dir() else 0o644)
-    link(release, code, installed)
     (release / "pylibs.zip").unlink()
     return 0
 

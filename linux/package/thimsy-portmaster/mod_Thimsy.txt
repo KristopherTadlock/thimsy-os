@@ -20,10 +20,17 @@
 PORT_32BIT="${PORT_32BIT:-N}"
 
 # bind_directories/bind_files symlink instead of bind-mounting (A64): ports
-# run as nano without root, so $ESUDO mount cannot work, and the control
-# folder is on ext4 (the PortMaster image), where symlinks work. funcs.txt
-# has already defaulted this to Y by the time this file is sourced.
+# run without root, so $ESUDO mount cannot work. The links are made in HOME,
+# which is a folder on the device because the games card holds none
+# (run-port, CU-PORTS-FOLDERS-5). funcs.txt has already defaulted this to Y by
+# the time this file is sourced.
 export PM_CAN_MOUNT=N
+
+# PortMaster's pictures and fonts, from the system: the fonts are 37 MB, and
+# funcs.txt would copy them to the card (unpack-code.py). Moved for the tests.
+if [ -d "${THIMSY_PM_RESOURCES:=/usr/share/thimsy/portmaster/code/resources}" ]; then
+	export PM_RESOURCE_DIR="$THIMSY_PM_RESOURCES"
+fi
 
 # Godot at the panel's size, fullscreen, as mod_ROCKNIX.txt sets it.
 # DISPLAY_WIDTH/HEIGHT come from device_info.txt, sourced by control.txt

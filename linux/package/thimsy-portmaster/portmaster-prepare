@@ -13,15 +13,18 @@
 #   was cut (a power cut, the port closed), and the next start copies again.
 #   When the release is the image's and a file the caller cannot do without
 #   (prepare's arguments) is gone or empty, mend puts back what is missing;
-# - gptokeyb, gptokeyb2, libinterpose and 7-Zip there are links to the image's
-#   own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2, 7zip), made again
-#   at every start: the copies in PortMaster.zip are not in the image, and a
-#   PortMaster the user updated from its own menu brings them back. start takes
-#   them away again before PortMaster itself (drop_tools);
-# - PortMaster's Python code (pylibs/, exlibs/) that is gone, or that a cut
-#   update left in a pylibs.zip nothing can read, means the whole copy again
-#   (code_broken): PortMaster cannot start, and a part of one release beside a
-#   part of another might;
+# - nothing in the folder is a link: it is on the games card, whose format holds
+#   none (CU-PORTS-FOLDERS-4). gptokeyb, gptokeyb2 and libinterpose are copies of
+#   the image's own builds (packages thimsy-gptokeyb, thimsy-gptokeyb2) and
+#   7zzs.aarch64 is a script that runs its 7za, compared at every start: a
+#   PortMaster the user updated from its own menu brings its own back, over
+#   these files and not through them;
+# - pugwash and harbourmaster, PortMaster's programs, only start the ones in the
+#   image (code/, unpack-code.py). After PortMaster's own update they are the
+#   newer release's, with their Python code (pylibs/, exlibs/) beside them. Code
+#   that is gone then, or that a cut update left in a pylibs.zip nothing can
+#   read, means the whole copy again (code_broken): PortMaster cannot start, and
+#   a part of one release beside a part of another might;
 # - mod_Thimsy.txt, Thimsy's platform file, which a port sources after
 #   control.txt because CFW_NAME is Thimsy (/etc/os-release's NAME; research
 #   note 3.3), is put back from the image at any start that finds another there:
@@ -33,21 +36,18 @@
 #   splash (CU-ARCD-APPS-PM-3): upstream's holds the screen while PortMaster's
 #   program opens it, and that program then ends at once.
 # The paths can be moved for the tests: THIMSY_PORTMASTER_SHARE,
-# THIMSY_PORTMASTER_TOOLS, THIMSY_PORTS_DIR, THIMSY_7ZZ, and THIMSY_SYNC (the
-# sync program).
+# THIMSY_PORTMASTER_TOOLS, THIMSY_PORTS_DIR, and THIMSY_SYNC (the sync program).
 
 PM_SHARE="${THIMSY_PORTMASTER_SHARE:-/usr/share/thimsy/portmaster}"
 PM_TOOLS="${THIMSY_PORTMASTER_TOOLS:-/usr/lib/thimsy/portmaster}"
 PM_PORTS="${THIMSY_PORTS_DIR:-/roms/ports}"
-# 7zzs.aarch64 links to Buildroot's p7zip 7za (BUILD-10: no 7zip package there).
-PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7za}"
 PM_SYNC="${THIMSY_SYNC:-sync}"
 PM_CONTROL="$PM_PORTS/PortMaster"
 
 pm_log() { echo "portmaster: $*" >&2; }
 
-# place_file FILE NAME WITHOUT: puts the image's FILE in the control folder as
-# NAME, after the copy in prepare, so the zip's tree cannot overwrite it. WITHOUT
+# place_file FILE NAME MODE WITHOUT: puts the image's FILE in the control folder as
+# NAME with that mode, after the copy in prepare, so the zip's tree cannot overwrite it. WITHOUT
 # is what an image that lacks FILE means, for the log.
 # Through a temporary name, so a cut copy leaves the old file whole (the next
 # start copies again either way). The temporary name is this process's own (two
@@ -58,19 +58,19 @@ pm_log() { echo "portmaster: $*" >&2; }
 # One that is the image's already is left as it is: writing it again would fail
 # on a full card, and no port would start.
 place_file() {
-	local from="$PM_SHARE/$1" to="$PM_CONTROL/$2" tmp
+	local from="$1" to="$PM_CONTROL/$2" tmp
 	if [ ! -f "$from" ]; then
-		pm_log "$from is not in the image; $3"
+		pm_log "$from is not in the image; $4"
 		return 0
 	fi
-	if [ -f "$to" ] && [ ! -L "$to" ] && [ "$(cat "$to")" = "$(cat "$from")" ]; then
+	if [ -f "$to" ] && [ ! -L "$to" ] && cmp -s "$from" "$to"; then
 		return 0
 	fi
 	tmp="${to%/*}/.${to##*/}.tmp.$$"
 	mkdir -p "${to%/*}" || return 1
 	rm -rf "$tmp" || return 1
 	cp "$from" "$tmp" || { rm -f "$tmp"; return 1; }
-	chmod 0644 "$tmp" || { rm -f "$tmp"; return 1; }
+	chmod "$3" "$tmp" || { rm -f "$tmp"; return 1; }
 	if [ -L "$to" ]; then
 		rm -f "$to" || { rm -f "$tmp"; return 1; }
 	elif [ -d "$to" ]; then
@@ -114,32 +114,37 @@ seed_config() {
 	return 0
 }
 
-# drop_tools: the four links go. PortMaster's own update writes each file of the
-# new release under its name, through a link too: into the read-only system,
-# which fails and leaves the folder half updated (CU-W40-D10-10). PortMaster uses
-# none of the four itself, and a port's start makes the links again.
-drop_tools() {
-	rm -f "$PM_CONTROL/gptokeyb" "$PM_CONTROL/gptokeyb2" \
-		"$PM_CONTROL/libinterpose.aarch64.so" "$PM_CONTROL/7zzs.aarch64"
+# code_ours: PortMaster's programs in the control folder are the image's.
+code_ours() {
+	cmp -s "$PM_SHARE/PortMaster/pugwash" "$PM_CONTROL/pugwash" &&
+		cmp -s "$PM_SHARE/PortMaster/harbourmaster" "$PM_CONTROL/harbourmaster"
 }
 
 # code_broken FILE...: whether PortMaster's Python code in the control folder
 # must come from the image again. FILEs as for prepare.
 code_broken() {
 	local d f
-	[ -d "$PM_SHARE/PortMaster/pylibs" ] || return 1
+	# An older image put back has its code in the release's tree.
+	[ -d "$PM_SHARE/code/pylibs" ] || return 1
 	if [ -e "$PM_CONTROL/pylibs.zip" ]; then
 		# An update's, not unpacked yet: PortMaster removes the old code before it
 		# reads this. Read whole, as PortMaster would; only for PortMaster, as a port
 		# may run without it, and then a full card must not keep it from starting.
 		case " $* " in *" PortMaster.sh "*) ;; *) return 1 ;; esac
 		python3 -I -S -c 'import sys, zipfile
-sys.exit(zipfile.ZipFile(sys.argv[1]).testzip() is not None)' "$PM_CONTROL/pylibs.zip" 2>/dev/null && return 1
+sys.exit(zipfile.ZipFile(sys.argv[1]).testzip() is not None)' "$PM_CONTROL/pylibs.zip" 2>/dev/null &&
+			! code_ours && return 1
 		pm_log "$PM_CONTROL/pylibs.zip is cut: PortMaster's own update did not end"
 		return 0
 	fi
+	code_ours && return 1
+	for f in pugwash harbourmaster; do
+		[ -s "$PM_CONTROL/$f" ] && continue
+		pm_log "$PM_CONTROL/$f is gone"
+		return 0
+	done
 	for d in pylibs exlibs; do
-		# One entry that is there (not a link to nowhere) is enough.
+		# One entry that is there is enough.
 		for f in "$PM_CONTROL/$d"/*; do
 			[ -e "$f" ] && continue 2
 		done
@@ -175,13 +180,10 @@ prepare() {
 		# Made before anything is copied and removed last: the pin is copied
 		# with the rest, so alone it does not say that the copy ended.
 		: > "$PM_CONTROL/.thimsy-copying" || { pm_log "cannot write in $PM_CONTROL"; return 1; }
-		# The links the last start made go first, so the copy never writes
-		# through one; they are made again below. tar, not cp: BusyBox's cp
-		# has no way to merge into a folder. Both ends of the pipe must
-		# succeed: a reader that failed may leave a writer that saw no error.
-		drop_tools
-		# PortMaster's Python code too: links to the image's (unpack-code.py), or files where it
-		# unpacked or updated itself, and never some of each. tar puts no link over a folder.
+		# The Python code of an update PortMaster made itself goes: the image's is
+		# not in the folder. tar, not cp: BusyBox's cp has no way to merge into a
+		# folder. Both ends of the pipe must succeed: a reader that failed may leave
+		# a writer that saw no error.
 		rm -rf "$PM_CONTROL/pylibs" "$PM_CONTROL/exlibs" "$PM_CONTROL/pylibs.zip" "$PM_CONTROL/pylibs.zip.md5"
 		(cd "$src" && tar cf - .) | (cd "$PM_CONTROL" && tar xf -)
 		case "${PIPESTATUS[*]}" in
@@ -208,29 +210,11 @@ prepare() {
 			break
 		done
 	fi
-	local pair link target
-	for pair in \
-		"gptokeyb:$PM_TOOLS/gptokeyb" \
-		"gptokeyb2:$PM_TOOLS/gptokeyb2" \
-		"libinterpose.aarch64.so:$PM_TOOLS/libinterpose.so" \
-		"7zzs.aarch64:$PM_7ZZ"; do
-		link="${pair%%:*}"
-		target="${pair#*:}"
-		# A folder under the link's name (a self-update's, a user's) would take
-		# the link inside it instead (ln -sfn into a real folder), and rm -f
-		# cannot shift it: it goes first, as mod_Thimsy.txt's folder does below.
-		if [ -d "$PM_CONTROL/$link" ] && [ ! -L "$PM_CONTROL/$link" ]; then
-			pm_log "removing the folder at $PM_CONTROL/$link: $link must be a link to the image's build"
-			rm -rf "$PM_CONTROL/$link" || { pm_log "cannot remove $PM_CONTROL/$link; PortMaster cannot start"; return 1; }
-		fi
-		if [ -e "$target" ]; then
-			ln -sfn "$target" "$PM_CONTROL/$link" || return 1
-		else
-			pm_log "$target is not in the image; $link is left out"
-			rm -f "$PM_CONTROL/$link"
-		fi
-	done
-	place_file mod_Thimsy.txt mod_Thimsy.txt "ports get no Thimsy platform file" || return 1
-	place_file pmsplash.txt utils/pmsplash.txt "PortMaster's own splash stays" || return 1
+	place_file "$PM_TOOLS/gptokeyb" gptokeyb 0755 "ports get no buttons as keys" || return 1
+	place_file "$PM_TOOLS/gptokeyb2" gptokeyb2 0755 "ports get no buttons as keys" || return 1
+	place_file "$PM_TOOLS/libinterpose.so" libinterpose.aarch64.so 0755 "gptokeyb2 cannot work" || return 1
+	place_file "$PM_SHARE/7zzs" 7zzs.aarch64 0755 "ports cannot unpack their files" || return 1
+	place_file "$PM_SHARE/mod_Thimsy.txt" mod_Thimsy.txt 0644 "ports get no Thimsy platform file" || return 1
+	place_file "$PM_SHARE/pmsplash.txt" utils/pmsplash.txt 0644 "PortMaster's own splash stays" || return 1
 	return 0
 }
