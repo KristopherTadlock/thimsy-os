@@ -64,6 +64,14 @@ inline bool leftStickPoints(Layout l) { return l == Layout::Left; }
 
 // ---- the D-pad's and the triggers' speed ----
 
+// Whether a held D-pad starts slowly again as it turns from one use to another (Select let go, a hotkey chord over). With
+// two sticks it goes on, as it always has.
+inline bool useRestarts(Layout l, DpadUse was, DpadUse now) { return l != Layout::Two && was != now; }
+
+// Select + X reloads the page: where a stick is missing X alone is the right click from the start. With two sticks it
+// is X, as before.
+inline bool selectReloads(Layout l) { return l != Layout::Two; }
+
 // A share of the way from the slow start to the full speed, by how long it has been held.
 inline double ramp(double heldMs) { return std::max(0.0, std::min(1.0, heldMs / 1000.0)); }
 // Whether a D-pad going from (x, y) to (nx, ny) starts slowly again. Where the D-pad is how the page is moved in, a
@@ -79,7 +87,8 @@ inline bool stepsAtOnce(Layout l, int was, int now) { return l != Layout::Two &&
 
 // ---- the hint of the first time ----
 
-// "1" once it was shown, on this device: written by the pad daemon, never shown again.
+// "1" once it was shown, on this device: written by whoever shows it (Nano on Android, the session on Linux), as the
+// daemon can't know. Until then the daemon asks at the first use in each browser opened.
 inline constexpr const char* kHintShownKey = "persist.gammaos.gamepad.browser_layout_hint";
 // The daemon's word that it is due, with the layout's name: Nano's overlay on Android, the session on Linux.
 inline constexpr const char* kHintSaidKey = "sys.gammaos.gamepad.browser_layout_said";

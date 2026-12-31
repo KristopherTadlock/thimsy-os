@@ -24,7 +24,7 @@
     {"control": "BTN_SELECT", "action": "Bookmarks"},
     {"control": "BTN_SELECT+BTN_TL", "action": "Close tab"},
     {"control": "BTN_SELECT+BTN_TR", "action": "New tab"},
-    {"control": "BTN_SELECT+BTN_X", "action": "Refresh"},
+    {"control": "BTN_SELECT+BTN_X", "action": "Refresh", "layouts": ["left", "right", "none"]},
     {"control": "BTN_SELECT+BTN_Y", "noBookmarks": "Mobile or desktop pages"},
     {"control": "BTN_SELECT+DPAD", "action": "Scroll", "layouts": ["two", "none"]},
     {"control": "BTN_SELECT+DPAD", "action": "Scroll", "cursor": "Arrow keys", "layouts": ["left", "right"]},

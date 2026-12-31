@@ -143,7 +143,7 @@ class HostTests(util.TestCase):
         self.assertIn("AnXboxLayoutPadPassesByPositionWithSwapOff", self.build_and_run("transformer").stdout)
 
     def test_dpad_direction(self):
-        """D-pad Direction: the built-in D-pad as the stick of the mode, the four buttons as the right one by position,
+        """D-pad Acts As: the built-in D-pad as the stick of the mode, the four buttons as the right one by position,
         a direction in a hotkey chord kept from the game, nothing held over a change."""
         out = self.build_and_run("transformer").stdout
         for name in ("TheDpadIsTheStickOfTheMode", "TheFourButtonsAreTheRightStick", "OnlyTheBuiltInPadOfPlayerOne",

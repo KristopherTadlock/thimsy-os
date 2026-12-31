@@ -1,4 +1,4 @@
-// D-pad Direction's shared rules (NanoDpadAxis.h, CU-DPAD-AXIS): which modes a device has, the hotkeys, the
+// D-pad Acts As's shared rules (NanoDpadAxis.h, CU-DPAD-AXIS): which modes a device has, the hotkeys, the
 // face buttons by position, the reset and the kept choice, the daemon's word, and the sticks in the pipeline.
 #include <gtest/gtest.h>
 
@@ -53,13 +53,35 @@ TEST(DpadAxis, DirectionsAndFaceButtons) {
     Mode m;
     EXPECT_FALSE(dpadaxis::modeOfHotkey(hkcombo::kSaveState, &m));
     EXPECT_FALSE(dpadaxis::isBtnDpad(0x224));
-    int x = 9, y = 9;
-    EXPECT_TRUE(dpadaxis::faceDirection(0x130, &x, &y));   // the bottom button: down
-    EXPECT_EQ(x, 0);
-    EXPECT_EQ(y, 1);
-    EXPECT_TRUE(dpadaxis::faceDirection(0x133, &x, &y));   // the top one: up
-    EXPECT_EQ(y, -1);
-    EXPECT_FALSE(dpadaxis::faceDirection(0x136, &x, &y));
+}
+
+// BTN_SOUTH, EAST, NORTH, WEST: by their codes on a diamond, and on the RG ARC, where they are printed B, A, X, Y,
+// B is right, A down, X left and Y up.
+TEST(DpadAxis, WhereEachFaceButtonLies) {
+    using dpadaxis::Faces;
+    const struct { Faces faces; int code, x, y; } all[] = {
+        {Faces::Diamond, 0x130, 0, 1}, {Faces::Diamond, 0x131, 1, 0}, {Faces::Diamond, 0x133, 0, -1}, {Faces::Diamond, 0x134, -1, 0},
+        {Faces::Saturn, 0x130, 1, 0}, {Faces::Saturn, 0x131, 0, 1}, {Faces::Saturn, 0x133, -1, 0}, {Faces::Saturn, 0x134, 0, -1}};
+    for (const auto& c : all) {
+        int x = 9, y = 9;
+        EXPECT_TRUE(dpadaxis::faceDirection(c.code, c.faces, &x, &y));
+        EXPECT_EQ(x, c.x) << c.code;
+        EXPECT_EQ(y, c.y) << c.code;
+        EXPECT_EQ(dpadaxis::faceAt(c.faces, c.y != 0, c.x + c.y), c.code);
+    }
+    int x, y;
+    EXPECT_FALSE(dpadaxis::faceDirection(0x136, Faces::Diamond, &x, &y));
+    EXPECT_FALSE(dpadaxis::faceDirection(0x132, Faces::Saturn, &x, &y));   // C is no part of the four
+    EXPECT_EQ(dpadaxis::facesOf("saturn"), Faces::Saturn);
+    EXPECT_EQ(dpadaxis::facesOf("nintendo"), Faces::Diamond);
+    EXPECT_EQ(dpadaxis::facesOf(""), Faces::Diamond);
+}
+
+TEST(DpadAxis, AModeWithoutADpadOrButtonsBlocksMenus) {
+    EXPECT_FALSE(dpadaxis::blocksMenus(Mode::Dpad));
+    EXPECT_FALSE(dpadaxis::blocksMenus(Mode::Left));
+    EXPECT_TRUE(dpadaxis::blocksMenus(Mode::Right));
+    EXPECT_TRUE(dpadaxis::blocksMenus(Mode::Both));
 }
 
 TEST(DpadAxis, TheStart) {

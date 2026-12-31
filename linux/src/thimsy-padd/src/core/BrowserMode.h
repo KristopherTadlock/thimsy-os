@@ -119,6 +119,8 @@ class BrowserMode {
     void press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out);
     void release(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out);
     void hatChanged(std::vector<OutEvent>* out);
+    // The held d-pad may do something else now: it starts slowly again (browserpad::useRestarts).
+    void useChanged(int64_t nowNs);
     bool moving() const;
 
     bool active_ = false;
@@ -145,6 +147,7 @@ class BrowserMode {
     std::set<uint16_t> chordDown_;   // pressed during the chord (its two among them): no action
     int hatX_ = 0, hatY_ = 0;        // d-pad state as arrows/scroll/cursor see it
     int64_t hatSince_ = 0;           // the pointer and scroll speed up from here (browserpad::rampRestarts)
+    android::browserpad::DpadUse hatUse_ = android::browserpad::DpadUse::Arrows;   // what it did at the last event
     int wheelX_ = 0, wheelY_ = 0;    // the way the d-pad and L2/R2 scrolled at the last step
     int64_t nextStep_ = -1;
     double fx_ = 0, fy_ = 0, fw_ = 0, fh_ = 0;

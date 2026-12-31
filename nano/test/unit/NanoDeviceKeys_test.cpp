@@ -223,7 +223,7 @@ TEST(DeviceKeys, LinuxTakesTheFunctionButtonFromDeviceJson) {
 }
 
 // The function button let go, and held 3 s; the same cases hold ThimsyDeviceKeys.
-// D-pad Direction's sticks (CU-DPAD-AXIS): a table entry's list, and on Linux thimsy-prop's word. What does not
+// D-pad Acts As's sticks (CU-DPAD-AXIS): a table entry's list, and on Linux thimsy-prop's word. What does not
 // say counts as both, so nothing is offered on a guess.
 TEST(DeviceKeys, TheBuiltInSticks) {
     const struct { const char* field; bool left, right; } cases[] = {

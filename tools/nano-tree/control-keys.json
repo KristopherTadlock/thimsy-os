@@ -125,7 +125,7 @@
     {"match": "sys.gammaos.card_groups.", "disposition": "not-reached",
      "note": "Key prefix + package: system_server's NanoPermGrantBridge decision about a package's card groups, read by NanoSdMove.cpp. Nothing writes it on Linux, so Nano sees no decision (nano-144, W34)."},
     {"match": "sys.gammaos.gamepad.builtin_sticks", "disposition": "not-reached",
-     "note": "PhoneWindowManager writes the device's own sticks from device_keys.json for gammapad (D-pad Direction, CU-DPAD-AXIS-2). Linux: thimsy-padd reads device.json itself."},
+     "note": "PhoneWindowManager writes the device's own sticks from device_keys.json for gammapad (D-pad Acts As, CU-DPAD-AXIS-2). Linux: thimsy-padd reads device.json itself."},
     {"match": "sys.gammaos.gamepad.calibrating", "disposition": "store-only",
      "note": "Nano writes 1 while Calibrate Analog Sticks is open. Android: gammapad leaves the user calibration and Axis Remap out meanwhile (REFACTORING-482). Linux: thimsy-padd watches the store for it and does the same (linux/src/thimsy-padd/src/io/Control.h)."},
     {"match": "sys.gammaos.display.arranged", "disposition": "not-reached",

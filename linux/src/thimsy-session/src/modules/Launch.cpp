@@ -982,8 +982,10 @@ void LaunchModule::onKeyChanged(Context& ctx, const std::string& key, const std:
     if (key == padd::kBrowserHintSaidKey) {
         // The first use of the browser controls on a device that lacks a stick (CU-BROWSER-PADS): which layout.
         android::browserpad::Layout layout;
-        if (phase_ == Phase::Running && a_.spec.browser && android::browserpad::parseHint(value, &layout))
+        if (phase_ == Phase::Running && a_.spec.browser && android::browserpad::parseHint(value, &layout)) {
             writeNanoNotice(ctx, android::browserpad::kHintNotice, value, android::browserpad::kHintMs);
+            ctx.store().set(padd::kBrowserHintShownKey, "1");   // never again on this device
+        }
         return;
     }
     if (key != kKeyNanoOnCard || value != "1" || held_ >= 0 || !io_.open || !io_.ioctl) return;

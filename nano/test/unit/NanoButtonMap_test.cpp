@@ -1524,7 +1524,7 @@ TEST(ButtonMapBrowser, TheLayoutOfADeviceThatLacksAStick) {
     EXPECT_EQ("Scroll", two.at("Left stick"));
     EXPECT_EQ("Mouse cursor", two.at("Right stick"));
     EXPECT_EQ("Left click (hold to drag)", two.at("R2"));
-    EXPECT_EQ("Refresh", two.at("Select + X"));
+    EXPECT_EQ(0u, two.count("Select + X"));   // X itself there
     // Every text of every layout is one the user's language has, and every layout named is one there is.
     const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
     for (const BrowserRow& r : catalog().browser) {
@@ -2186,7 +2186,7 @@ struct PspMap {
 // PPSSPP's built-in controls on a pad behind gammapad (Android) or thimsy-padd (Linux), with the settings
 // RULES (their keys without "persist.gammaos.gamepad.").
 PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules,
-               dpadaxis::Mode axis = dpadaxis::Mode::Dpad) {
+               dpadaxis::Mode axis = dpadaxis::Mode::Dpad, dpadaxis::Faces faces = dpadaxis::Faces::Diamond) {
     nanotest::TempDir t("bmappadrules");
     const std::string prefix = "persist.gammaos.gamepad.";
     ReaderEnv env;
@@ -2212,6 +2212,7 @@ PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::
     PadModel pad = padModel(spec, gp);
     pad.sticks = {false, false};
     pad.dpadAxis = axis;
+    pad.faces = faces;
     const MapResult r = build(env, ctx, pad, catalog());
     out.notes = r.headerNotes;
     for (const Row& row : r.rows) out.phys[row.consoleId] = row.phys;
@@ -2264,7 +2265,7 @@ TEST(ButtonMapPadRules, DpadToAnalogWithoutAStick) {
     EXPECT_TRUE(m.phys["dpad-up"].empty());
 }
 
-// D-pad Direction (CU-DPAD-AXIS): the map shows what the d-pad and, with Both, the face buttons are to the game,
+// D-pad Acts As (CU-DPAD-AXIS): the map shows what the d-pad and, with Both, the face buttons are to the game,
 // and says so in its line.
 TEST(ButtonMapPadRules, DpadDirection) {
     for (bool padd : {false, true}) {
@@ -2287,6 +2288,22 @@ TEST(ButtonMapPadRules, DpadDirection) {
         m = pspWith(padd, s, {}, dpadaxis::Mode::Right);
         EXPECT_TRUE(m.phys["dpad-up"].empty());
         EXPECT_FALSE(m.phys["btn-cross"].empty());
+    }
+}
+
+// With Both, which button pushes the right stick to the right: the one that lies there, on the ARC the printed B
+// (BTN_SOUTH). Seen through an Axis to Button rule on that half of the axis.
+TEST(ButtonMapPadRules, TheFaceButtonThatIsRight) {
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PadSpec s = specBehind(padd);
+        s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
+                                    [](const PadSpec::Axis& a) { return physIsLStick(a.pos) || physIsRStick(a.pos); }),
+                     s.axes.end());
+        const std::map<std::string, std::string> rule = {{"axis_btn", "3:311:50:40:h"}};
+        const std::vector<Phys> diamond = {Phys::East, Phys::R1}, arc = {Phys::South, Phys::R1};
+        EXPECT_TRUE(pspWith(padd, s, rule, dpadaxis::Mode::Both).phys["btn-r"] == diamond);
+        EXPECT_TRUE(pspWith(padd, s, rule, dpadaxis::Mode::Both, dpadaxis::Faces::Saturn).phys["btn-r"] == arc);
     }
 }
 

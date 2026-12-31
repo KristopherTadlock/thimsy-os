@@ -213,6 +213,7 @@ void Merger::init(const std::vector<std::optional<SourceCaps>>& caps, bool gate)
         axes_.push_back(ax);
     }
     rebuildAxisRoutes();
+    faceLayout_ = android::dpadaxis::facesOf(spec_.faceLayout);
     if (spec_.passThrough) passSource_ = inputSourceOf(spec_);
 
     sourceCount_ = specSources();
@@ -390,7 +391,7 @@ void Merger::noteDpads() {
         if (in.first >= specSources() || suppressed_.count(in)) continue;
         for (const Target& t : routesOf(in)) {
             int x = 0, y = 0;
-            if (t.kind != TargetKind::PadKey || !android::dpadaxis::faceDirection(t.code, &x, &y)) continue;
+            if (t.kind != TargetKind::PadKey || !android::dpadaxis::faceDirection(t.code, faceLayout_, &x, &y)) continue;
             if (!seen.insert(t.code).second) continue;
             dir[0] += x;
             dir[1] += y;
@@ -449,7 +450,7 @@ android::padxform::Oriented Merger::orientedSticks() const {
         // A face button the hotkey layer (or a button action) keeps is no direction either.
         auto face = [this](int i) {
             const int32_t dir = faces_[i].dir;
-            const uint16_t code = i == 0 ? (dir < 0 ? BTN_WEST : BTN_EAST) : (dir < 0 ? BTN_NORTH : BTN_SOUTH);
+            const uint16_t code = static_cast<uint16_t>(android::dpadaxis::faceAt(faceLayout_, i == 1, dir));
             return dir != 0 && withheld_.count(code) ? 0 : dir;
         };
         o.rx = push(ABS_RX, face(0), faces_[0].moved);

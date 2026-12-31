@@ -155,6 +155,12 @@ void BrowserMode::setCombo(const android::hkcombo::Combo& combo) {
     thumbArmed_[0] = thumbArmed_[1] = false;
 }
 
+void BrowserMode::useChanged(int64_t nowNs) {
+    const bp::DpadUse now = chord_ ? bp::DpadUse::Arrows : dpadUse();
+    if (bp::useRestarts(use_, hatUse_, now)) hatSince_ = nowNs;
+    hatUse_ = now;
+}
+
 void BrowserMode::hatChanged(std::vector<OutEvent>* out) {
     // Arrows follow the hat/d-pad unless the cursor, the wheel or the chord owns it.
     const bool arrows = active_ && !chord_ && dpadUse() == bp::DpadUse::Arrows;
@@ -259,7 +265,7 @@ void BrowserMode::press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out
             out->push_back(OutEvent{Dev::Keys, EV_SYN, SYN_REPORT, 0});
             break;
         case BTN_WEST:    // X
-            if (cursor() && !select) setClick(BTN_RIGHT, code, true, out);
+            if (cursor() && !(select && bp::selectReloads(use_))) setClick(BTN_RIGHT, code, true, out);
             else chord(KEY_R, false, out);
             break;
         case BTN_NORTH:   // Y: no bookmarks in Cog; block ads, or with Select a phone's or a computer's pages
@@ -479,6 +485,7 @@ void BrowserMode::filter(std::vector<OutEvent>* evs, int64_t nowNs) {
         if (!active_) kept.push_back(e);
     }
     if (tagPending) kept.push_back(tag);
+    useChanged(nowNs);
     if (active_ && moving() && nextStep_ < 0) nextStep_ = nowNs;
     kept.insert(kept.end(), made.begin(), made.end());
     *evs = std::move(kept);

@@ -212,10 +212,11 @@ struct PadModel {
     bool readByPrint = false;
     // The emulator of the map gets these four buttons by that print, as an Xbox pad's (givenByPrint).
     bool givenByPrint = false;
-    // D-pad Direction (NanoDpadAxis.h), the built-in pad's only: the device's sticks (both: not offered, no hotkey
+    // D-pad Acts As (NanoDpadAxis.h), the built-in pad's only: the device's sticks (both: not offered, no hotkey
     // rows) and the mode in use.
     dpadaxis::Sticks sticks;
     dpadaxis::Mode dpadAxis = dpadaxis::Mode::Dpad;
+    dpadaxis::Faces faces = dpadaxis::Faces::Diamond;   // where its four face buttons lie (device.json's face_layout)
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
     std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button

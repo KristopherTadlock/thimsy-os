@@ -37,7 +37,7 @@ struct Map {
     // and the L3 + R3 hotkey combo is then not offered.
     bool stickClicks = true;
     // The built-in controller's sticks: "sticks": a list of "left" and "right" ([] for none). A table entry that
-    // does not say counts as both, and D-pad Direction is then not offered (NanoDpadAxis.h). On Linux from
+    // does not say counts as both, and D-pad Acts As is then not offered (NanoDpadAxis.h). On Linux from
     // device.json, by thimsy-prop.
     dpadaxis::Sticks sticks;
 

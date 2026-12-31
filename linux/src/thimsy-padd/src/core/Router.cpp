@@ -40,7 +40,7 @@ static_assert(std::string_view(pp::kKeepRunningPkgsKey) == android::keeprule::kB
 static_assert(std::string_view(pp::kDpadAxisKey) == android::dpadaxis::kModeKey &&
               std::string_view(pp::kDpadAxisResetKey) == android::dpadaxis::kResetKey &&
               std::string_view(pp::kDpadAxisKeptKey) == android::dpadaxis::kKeptKey &&
-              std::string_view(pp::kDpadAxisSaidKey) == android::dpadaxis::kSaidKey, "D-pad Direction");
+              std::string_view(pp::kDpadAxisSaidKey) == android::dpadaxis::kSaidKey, "D-pad Acts As");
 static_assert(std::string_view(pp::kBrowserHintShownKey) == android::browserpad::kHintShownKey &&
               std::string_view(pp::kBrowserHintSaidKey) == android::browserpad::kHintSaidKey, "the browser's hint");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
@@ -170,6 +170,12 @@ void Router::resetDpadAxis() {
     storeDpadAxis();
 }
 
+void Router::dpadForMenu() {
+    if (hot_.launch().empty() || browserInFront_ || !da::offered(spec_.sticks) || !da::blocksMenus(dpadAxis_)) return;
+    host_->route("d-pad direction: the emulator's menu needs the d-pad");
+    chooseDpadAxis(da::Mode::Dpad);
+}
+
 void Router::storeDpadAxis() {
     const std::string mode = da::name(dpadAxis_);
     if (host_->get(pp::kDpadAxisKey) != mode) host_->set(pp::kDpadAxisKey, mode);
@@ -185,6 +191,8 @@ void Router::orientDpad(bool mouseMode, std::vector<OutEvent>* out) {
 
 void Router::tellDpadAxis() {
     if (!dpadAxisSay_ || intercept_) return;
+    // Under the loading screen the session shows no notice yet: it waits for the game's pid.
+    if (!hot_.launch().empty() && host_->get(pp::kGamePidKey).empty()) return;
     dpadAxisSay_ = false;
     if (hot_.launch().empty()) return;  // at the home the row itself shows it
     const long n = std::strtol(host_->get(pp::kDpadAxisSaidKey).c_str(), nullptr, 10);
@@ -228,12 +236,11 @@ void Router::updateBrowser() {
 void Router::usedInBrowser(bool external, const std::vector<OutEvent>& evs) {
     if (!browser_.active() || !browser_.use(external, evs)) return;
     // The hint, at the first use: before it the browser may still be starting. The session shows it over a
-    // running game or app only, which has its pid.
+    // running game or app only, which has its pid, and writes that it was shown; until then each browser asks.
     if (browserHintDone_ || browser_.padLayout() == bp::Layout::Two || host_->get(pp::kGamePidKey).empty()) return;
     browserHintDone_ = true;
     if (host_->get(pp::kBrowserHintShownKey) == "1") return;
     host_->set(pp::kBrowserHintSaidKey, bp::name(browser_.padLayout()));
-    host_->set(pp::kBrowserHintShownKey, "1");
 }
 
 Router::PadMode Router::padMode() const {
@@ -1215,7 +1222,7 @@ void Router::tick(int64_t nowNs) {
         // closing: the pid read last, a switch's old game is seen as closing or gone, though the loop may
         // not have come to the change yet.
         hot_.setClosing(host_->get(pp::kGameClosingKey) == "1");
-        followGamePid(host_->get(pp::kGamePidKey));
+        followGamePid(host_->get(pp::kGamePidKey), true);
     }
     hot_.tick(nowNs, &hotOut_);
     runActions();
@@ -1407,6 +1414,7 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
         ok = action == "menu";
         if (ok) {
             host_->route("tap asked for the game's menu action");
+            dpadForMenu();
             hot_.runAfterThaw(action, now_, &hotOut_);
         } else {
             host_->route("action request refused: \"" + t + "\"");
@@ -1429,11 +1437,11 @@ void Router::runHotkey(const std::string& action) {
     hot_.run(action, now_, &hotOut_);
 }
 
-void Router::followGamePid(const std::string& gamePid) {
+void Router::followGamePid(const std::string& gamePid, bool sameLaunch) {
     // The first pid of a launch, or of one that came back, takes nothing away: there was none before it.
     if (!hotGame_.empty() && gamePid != hotGame_) {
         hot_.gameGone(&hotOut_);
-        resetDpadAxis();
+        if (sameLaunch) resetDpadAxis();   // another launch: followGame did, or gave a resumed one its mode back
     }
     hotGame_ = gamePid;
 }
@@ -1445,18 +1453,28 @@ void Router::followGame() {
     const std::string launch = !stagePid.empty() ? "stage " + stagePid : !gamePid.empty() ? "game " + gamePid : "";
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
     if (launch != hot_.launch()) {
+        const da::Mode left = dpadAxis_;
         resetDpadAxis();
         browser_.opened();
+        browserHintDone_ = false;
+        // The session hears a changed value only: the next browser's hint has to be one.
+        if (!host_->get(pp::kBrowserHintSaidKey).empty()) host_->set(pp::kBrowserHintSaidKey, "");
         // Keep Running (parity item 19): a launch that goes away where the image keeps apps may be
         // parked behind the home or another launch; the same launch back (its stage's pid again) was resumed, and the
         // game gets every held key let go, the press that resumed it among them.
         const std::string was = hot_.launch();
         if (!was.empty() && host_->get(pp::kKeepRunningKey) == "1") {
-            goneLaunches_.push_back(was);
+            goneLaunches_.push_back({was, left});
             if (goneLaunches_.size() > kGoneLaunchesKept) goneLaunches_.erase(goneLaunches_.begin());
         }
-        const auto back = std::find(goneLaunches_.begin(), goneLaunches_.end(), launch);
+        const auto back = std::find_if(goneLaunches_.begin(), goneLaunches_.end(),
+                                       [&launch](const GoneLaunch& g) { return g.launch == launch; });
         if (!launch.empty() && back != goneLaunches_.end()) {
+            // Going home and back is no end and no start of it: its d-pad is as it was.
+            if (dpadAxisRead_ && da::offered(spec_.sticks) && da::resets(host_->get(pp::kDpadAxisResetKey))) {
+                dpadAxis_ = back->dpadAxis;
+                storeDpadAxis();
+            }
             goneLaunches_.erase(back);
             releaseIntoGame();
         }
@@ -1478,7 +1496,7 @@ void Router::followGame() {
         if (!host_->hotkeyProfiles(host_->get(pp::kSafeModeKey) == "1", &profiles)) profiles = HotkeyProfiles();
         hot_.setProfiles(std::move(profiles));
     }
-    followGamePid(gamePid);
+    followGamePid(gamePid, launch == hot_.launch());
     hot_.setGame(definition, launch, now_, &hotOut_);
     chords_.setOwnMenu(hot_.opensMenu(), hot_.menuButton());
     hot_.setStage(!stagePid.empty());
@@ -1589,6 +1607,7 @@ void Router::runActions() {
                     host_->summonTap(player, a.summon, summonSeq_);
                     break;
                 case ChordAction::Kind::Hotkey:
+                    if (a.hotkey == "menu") dpadForMenu();
                     // The profile's action for the game that runs (overlay.md 5.2).
                     runHotkey(a.hotkey);
                     break;
@@ -1636,6 +1655,7 @@ void Router::runActions() {
                 case ChordAction::Kind::Menu:
                     // No Nano menu over this game: the profile's own "menu" action (RetroArch's
                     // MENU_TOGGLE, a standalone's menu key; overlay.md 4.5), run here, not left as a request.
+                    dpadForMenu();
                     hot_.run("menu", now_, &hotOut_);
                     break;
                 case ChordAction::Kind::DpadAxis:
@@ -1647,6 +1667,7 @@ void Router::runActions() {
             }
         }
     }
+    if (chords_.takeMenuButtons() && hot_.hasMenu()) dpadForMenu();
     propagateTriggerChord();
     runButtonActions();
     flushHotkeys();

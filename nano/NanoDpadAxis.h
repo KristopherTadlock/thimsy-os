@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: Apache-2.0 OR MIT
  * Copyright (C) 2026 The Thimsy OS Project
  *
- * D-pad Direction (docs/linux/DECISIONS.md CU-DPAD-AXIS): what the built-in D-pad is to a game on a device
+ * D-pad Acts As (docs/linux/DECISIONS.md CU-DPAD-AXIS): what the built-in D-pad is to a game on a device
  * that lacks an analog stick. The rules both platforms share: the four modes, which of them a device has,
  * the hotkeys (the hotkey combo or the function button + a direction), when the choice goes back to the
  * D-pad, and what is said. Both pad daemons compile this header, thimsy-padd on Linux and gammapad on Android
@@ -23,9 +23,9 @@ namespace dpadaxis {
 // The mode in use ("dpad", "left", "right" or "both"; empty: dpad). The hotkeys (in the pad daemon) and the
 // Quick Menu write it; the daemon follows it and puts the mode in use back over a value the device has not.
 inline constexpr const char* kModeKey = "sys.gammaos.gamepad.dpad_axis";
-// "Reset D-pad": 1 (the default) goes back to the D-pad whenever a game or app starts or ends.
+// "Reset D-pad After Each Game": 1 (the default) goes back to the D-pad whenever a game or app starts or ends.
 inline constexpr const char* kResetKey = "persist.gammaos.gamepad.dpad_axis_reset";
-// The mode to keep while Reset D-pad is off, over a restart too. Empty while it is on.
+// The mode to keep while Reset D-pad After Each Game is off, over a restart too. Empty while it is on.
 inline constexpr const char* kKeptKey = "persist.gammaos.gamepad.dpad_axis_kept";
 // "<n>;<mode>": the daemon's word that the player changed the mode over a game or app, for the notice. The
 // number makes the same mode chosen twice two notices. A reset by itself is not said.
@@ -119,24 +119,39 @@ inline bool modeOfHotkey(int hotkey, Mode* out) {
     }
 }
 
+// Where the four face buttons lie on the device. Diamond: each where its gamepad.rst code says. Saturn: the RG ARC's
+// X Y Z over A B C in a slant, whose codes are Nintendo names and no places (A is BTN_EAST, B SOUTH, X NORTH, Y WEST):
+// of its block of four A is the lowest, B the one to the right, X to the left and Y the highest, as on an Xbox pad.
+enum class Faces { Diamond, Saturn };
+// layout: device.json's face_layout.
+inline Faces facesOf(const std::string& layout) { return layout == "saturn" ? Faces::Saturn : Faces::Diamond; }
+
+// The face button (its gamepad.rst code) that is this way of the stick: dir -1 or 1, across or down.
+inline int faceAt(Faces f, bool vertical, int dir) {
+    const bool arc = f == Faces::Saturn;
+    if (vertical) return dir < 0 ? (arc ? 0x134 : 0x133) : (arc ? 0x131 : 0x130);
+    return dir < 0 ? (arc ? 0x133 : 0x134) : (arc ? 0x130 : 0x131);
+}
 // The direction a face button is while the four are the right stick, by position: -1, 0 or 1 across and down.
-// code: its gamepad.rst code (BTN_SOUTH, EAST, NORTH, WEST); false for any other button.
-inline bool faceDirection(int code, int* x, int* y) {
+// code: its gamepad.rst code; false for any other button.
+inline bool faceDirection(int code, Faces f, int* x, int* y) {
     *x = *y = 0;
-    switch (code) {
-        case 0x130: *y = 1; return true;
-        case 0x131: *x = 1; return true;
-        case 0x133: *y = -1; return true;
-        case 0x134: *x = -1; return true;
-        default: return false;
+    for (int dir : {-1, 1}) {
+        if (code == faceAt(f, false, dir)) *x = dir;
+        if (code == faceAt(f, true, dir)) *y = dir;
     }
+    return *x != 0 || *y != 0;
 }
 
-// Reset D-pad as stored: on unless 0 (as every 0/1 pad setting).
+// An emulator's own menu can't be worked in this mode: it has no D-pad and no left stick, or no button to choose with.
+// The daemon goes back to the D-pad as that menu is opened, and says so.
+inline bool blocksMenus(Mode m) { return m == Mode::Right || m == Mode::Both; }
+
+// Reset D-pad After Each Game as stored: on unless 0 (as every 0/1 pad setting).
 inline bool resets(const std::string& stored) { return stored != "0"; }
 
 // The mode a daemon starts with. mode: kModeKey, which outlives the daemon but not a restart of the device; kept:
-// kKeptKey, read only while Reset D-pad is off.
+// kKeptKey, read only while Reset D-pad After Each Game is off.
 inline Mode atStart(const std::string& mode, bool reset, const std::string& kept, const Sticks& s) {
     Mode m = Mode::Dpad;
     if (!parse(!mode.empty() || reset ? mode : kept, &m) || !allowed(m, s)) return Mode::Dpad;

@@ -26,7 +26,7 @@ THIMSY_PADD_KEY(kCalAxisRightXKey, "persist.gammaos.gamepad.cal_axis3")
 THIMSY_PADD_KEY(kCalAxisRightYKey, "persist.gammaos.gamepad.cal_axis4")
 THIMSY_PADD_KEY(kPwmEnableKey, "persist.gammaos.gamepad.pwm_enable")
 THIMSY_PADD_KEY(kPwmIntensityKey, "persist.gammaos.gamepad.pwm_intensity")
-// D-pad Direction (nano/NanoDpadAxis.h names the same, checked in core/Router.cpp; CU-DPAD-AXIS). The reset is
+// D-pad Acts As (nano/NanoDpadAxis.h names the same, checked in core/Router.cpp; CU-DPAD-AXIS). The reset is
 // Nano's row. The kept mode is padd's own, with the reset off. The mode in use is written by padd and Nano's
 // Quick Menu; the said key is padd's word to the session, for the notice.
 THIMSY_PADD_KEY(kDpadAxisResetKey, "persist.gammaos.gamepad.dpad_axis_reset")

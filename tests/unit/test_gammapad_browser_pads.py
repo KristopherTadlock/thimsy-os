@@ -177,6 +177,34 @@ int main() {
         w.send(EV_ABS, ABS_HAT0Y, 1);
         EXPECT(gOut == "DOWN");
     }
+    {   // a held D-pad that turns from the wheel to the pointer starts slowly: Select let go first, and the combo over
+        Web w(bp::Layout::None);
+        w.key(BTN_SELECT, 1);
+        w.send(EV_ABS, ABS_HAT0X, 1);
+        w.run(1200);
+        w.key(BTN_SELECT, 0);
+        w.clear();
+        w.run(32);
+        EXPECT(gX > 0 && gX <= 6);
+        w.run(1200);
+        w.key(BTN_SELECT, 1);
+        w.key(BTN_START, 1);
+        w.run(1200);
+        w.key(BTN_START, 0);
+        w.key(BTN_SELECT, 0);
+        w.clear();
+        w.run(32);
+        EXPECT(gX > 0 && gX <= 6);
+        Web two(bp::Layout::Two);   // two sticks: as before
+        two.cursorKeys();
+        two.key(BTN_SELECT, 1);
+        two.send(EV_ABS, ABS_HAT0X, 1);
+        two.run(1200);
+        two.key(BTN_SELECT, 0);
+        two.clear();
+        two.run(48);
+        EXPECT(gX > 12);
+    }
     {   // a drag, and the hotkey combo in the middle of it
         Web w(bp::Layout::None);
         w.key(BTN_A, 1);
@@ -208,7 +236,7 @@ int main() {
         w.key(BTN_SELECT, 0);
         EXPECT(gOut == "UP");   // Select was used
     }
-    {   // two sticks: as before, but for Select + X
+    {   // two sticks: as before
         Web w(bp::Layout::Two);
         EXPECT(!w.m.cursorMode());
         EXPECT(w.tap(BTN_A) == "ENTER" && w.tap(BTN_TR2) == "CLICK" && w.tap(BTN_DPAD_LEFT) == "LEFT");
@@ -219,7 +247,7 @@ int main() {
         w.cursorKeys();
         EXPECT(w.toast == "Cursor mode ON" && w.tap(BTN_X) == "MENU");
         w.key(BTN_SELECT, 1);
-        EXPECT(w.tap(BTN_X) == "C R");
+        EXPECT(w.tap(BTN_X) == "MENU");   // X itself, Select or not
         w.key(BTN_SELECT, 0);
         w.m.opened();
         EXPECT(w.m.cursorMode());   // stays as it was left
@@ -253,7 +281,7 @@ int main() {
         w.m.opened();
         EXPECT(w.m.cursorMode());
     }
-    {   // the hint: at the built-in pad's first use, with Nano there, once
+    {   // the hint: at the built-in pad's first use, with Nano there, in each browser until Nano has shown it
         Web w(bp::Layout::Left);
         struct input_event ev = {};
         ev.type = EV_KEY; ev.code = BTN_B; ev.value = 1;
@@ -261,7 +289,15 @@ int main() {
         EXPECT(android::base::GetProperty(bp::kHintShownKey, "").empty());
         w.tap(BTN_B);
         EXPECT(android::base::GetProperty(bp::kHintSaidKey, "") == "left");
-        EXPECT(android::base::GetProperty(bp::kHintShownKey, "") == "1");
+        EXPECT(android::base::GetProperty(bp::kHintShownKey, "").empty());   // Nano writes that
+        w.m.opened();
+        EXPECT(android::base::GetProperty(bp::kHintSaidKey, "").empty());   // the next one is a change
+        w.tap(BTN_B);
+        EXPECT(android::base::GetProperty(bp::kHintSaidKey, "") == "left");
+        android::base::SetProperty(bp::kHintShownKey, "1");
+        w.m.opened();
+        w.tap(BTN_B);
+        EXPECT(android::base::GetProperty(bp::kHintSaidKey, "").empty());
         gammapad::BrowserMode again;   // after a restart of the daemon
         android::base::SetProperty(bp::kHintSaidKey, "");
         again.setOwnLayout(bp::Layout::Left);

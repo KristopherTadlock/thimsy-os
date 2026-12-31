@@ -392,6 +392,58 @@ TEST(BrowserPads, AHeldAndTheDpadDrag) {
     EXPECT_EQ(w.host.calls, kLeftClick);
 }
 
+// A held D-pad that turns from the wheel to the pointer or back starts slowly again: Select let go first, Select
+// pressed, and the hotkey combo over.
+TEST(BrowserPads, ADpadThatChangesItsUseStartsSlowly) {
+    Web w;
+    w.key(BTN_SELECT, 1);
+    w.key(BTN_DPAD_RIGHT, 1);
+    w.run(1200);
+    w.key(BTN_SELECT, 0);
+    w.still();
+    w.run(32);
+    EXPECT_LE(w.moved("REL_X"), 5);
+    w.run(1200);
+    w.key(BTN_SELECT, 1);
+    w.still();
+    w.run(320);
+    EXPECT_LE(w.moved("REL_HWHEEL"), 6);   // at full speed it would be 10
+    w.key(BTN_SELECT, 0);
+    w.run(1200);
+    w.key(BTN_SELECT, 1);
+    w.key(BTN_START, 1);
+    w.run(1200);
+    w.key(BTN_START, 0);
+    w.key(BTN_SELECT, 0);
+    w.still();
+    w.run(32);
+    EXPECT_LE(w.moved("REL_X"), 5);
+    // With two sticks nothing is new.
+    Web two(kTwo);
+    two.cursorKeys();
+    two.key(BTN_SELECT, 1);
+    two.key(BTN_DPAD_RIGHT, 1);
+    two.run(1200);
+    two.key(BTN_SELECT, 0);
+    two.still();
+    two.run(32);
+    EXPECT_GE(two.moved("REL_X"), 20);
+}
+
+// Select + X with two sticks is X, as before: the right click in cursor mode, else the reload.
+TEST(BrowserPads, WithTwoSticksSelectAndXIsX) {
+    for (const bool cursor : {true, false}) {
+        Web w(kTwo);
+        if (cursor) w.cursorKeys();
+        w.key(BTN_SELECT, 1);
+        w.host.calls.clear();
+        w.key(BTN_NORTH, 1);
+        w.key(BTN_NORTH, 0);
+        EXPECT_EQ(w.host.calls, cursor ? kRightClick : ctrl("KEY_R"));
+        w.key(BTN_SELECT, 0);
+    }
+}
+
 // L2 up and R2 down, in cursor mode and without: a tap is one step, held it goes on, both at once stand still.
 TEST(BrowserPads, WithNoStickTheTriggersScroll) {
     for (const bool cursor : {true, false}) {
@@ -446,7 +498,7 @@ TEST(BrowserPads, OnALowMemoryDeviceTheTabsStaySilent) {
     EXPECT_LT(w.moved("REL_WHEEL"), 0);
 }
 
-// The hotkey combo: D-pad Direction has nothing to do here, and what was held stands still.
+// The hotkey combo: D-pad Acts As has nothing to do here, and what was held stands still.
 TEST(BrowserPads, TheComboAndADirectionDoNothing) {
     Web w;
     w.key(BTN_TR2, 1);
@@ -470,7 +522,7 @@ TEST(BrowserPads, TheComboAndADirectionDoNothing) {
     EXPECT_LT(w.moved("REL_WHEEL"), 0);
 }
 
-// D-pad Direction kept from before (Reset D-pad off): the browser has the real D-pad.
+// D-pad Acts As kept from before (Reset D-pad After Each Game off): the browser has the real D-pad.
 TEST(BrowserPads, AKeptDpadDirectionWaitsForTheBrowser) {
     Web w;
     w.host.store[pp::kDpadAxisResetKey] = "0";
@@ -611,9 +663,15 @@ TEST(BrowserPads, TheHintComesOnceAtTheFirstUse) {
         w.key(BTN_DPAD_DOWN, 1);
         w.key(BTN_DPAD_DOWN, 0);
         EXPECT_EQ(w.host.store[bp::kHintSaidKey], c.said);
-        EXPECT_EQ(w.host.store[bp::kHintShownKey], "1");
-        w.host.store[bp::kHintSaidKey] = "";
+        EXPECT_EQ(w.host.store[bp::kHintShownKey], "");   // whoever shows it writes that
+        // Nobody did: the next browser asks again, with a change the session hears.
         w.open("5353");
+        EXPECT_EQ(w.host.store[bp::kHintSaidKey], "");
+        w.key(BTN_DPAD_DOWN, 1);
+        w.key(BTN_DPAD_DOWN, 0);
+        EXPECT_EQ(w.host.store[bp::kHintSaidKey], c.said);
+        w.host.store[bp::kHintShownKey] = "1";   // shown
+        w.open("5454");
         w.key(BTN_DPAD_DOWN, 1);
         EXPECT_EQ(w.host.store[bp::kHintSaidKey], "");
     }

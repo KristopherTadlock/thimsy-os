@@ -1300,18 +1300,22 @@ int gammapadOwnAxis(int code) {
     return code == padxform::kAbsRX ? padxform::kAbsZ : code == padxform::kAbsRY ? padxform::kAbsRZ : -1;
 }
 
-// Where D-pad Direction pushes a stick while p alone is held (NanoDpadAxis.h): by position, as the pad services do.
-padxform::Oriented orientedBy(Phys p, dpadaxis::Mode mode) {
+// Where D-pad Acts As pushes a stick while p alone is held (NanoDpadAxis.h): by position, as the pad services do.
+padxform::Oriented orientedBy(Phys p, dpadaxis::Mode mode, dpadaxis::Faces faces) {
     padxform::Oriented o;
     int x = 0, y = 0;
+    bool face = false;
     switch (p) {
-        case Phys::DLeft: case Phys::West: x = -1; break;
-        case Phys::DRight: case Phys::East: x = 1; break;
-        case Phys::DUp: case Phys::North: y = -1; break;
-        case Phys::DDown: case Phys::South: y = 1; break;
+        case Phys::DLeft: x = -1; break;
+        case Phys::DRight: x = 1; break;
+        case Phys::DUp: y = -1; break;
+        case Phys::DDown: y = 1; break;
+        case Phys::South: face = dpadaxis::faceDirection(BTN_SOUTH, faces, &x, &y); break;
+        case Phys::East: face = dpadaxis::faceDirection(BTN_EAST, faces, &x, &y); break;
+        case Phys::North: face = dpadaxis::faceDirection(BTN_NORTH, faces, &x, &y); break;
+        case Phys::West: face = dpadaxis::faceDirection(BTN_WEST, faces, &x, &y); break;
         default: return o;
     }
-    const bool face = p == Phys::South || p == Phys::East || p == Phys::North || p == Phys::West;
     if (mode == dpadaxis::Mode::Dpad || (face && mode != dpadaxis::Mode::Both)) return o;
     if (face || mode == dpadaxis::Mode::Right) {
         o.rx = x;
@@ -1351,7 +1355,7 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
         }
         c.axisButtons = buttons;
     }
-    // D-pad Direction (CU-DPAD-AXIS) takes the built-in pad's d-pad, and with Both its face buttons, before these.
+    // D-pad Acts As (CU-DPAD-AXIS) takes the built-in pad's d-pad, and with Both its face buttons, before these.
     const dpadaxis::Mode dpad = pad.dpadAxis;
     if (c.identity() && dpad == dpadaxis::Mode::Dpad) return pad;
     // gammapad's Axis to Button reads the pad's own axes only, never what Button to Trigger Axis sets: a trigger
@@ -1394,7 +1398,7 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
             for (const RuleAxis& a : kRuleAxes)
                 if (caps.axes.count(a.code) && (p == a.neg || p == a.pos))
                     in.axes[a.code] = p == a.neg ? padxform::kNormMin : padxform::kNormMax;
-        const padxform::Oriented stick = orientedBy(p, dpad);
+        const padxform::Oriented stick = orientedBy(p, dpad, pad.faces);
         if (stick.any()) {
             in = padxform::State();
         }
@@ -1749,7 +1753,7 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
             rows.push_back({buf, "Quit game"});
             any = true;
         }
-        // D-pad Direction, on a device that lacks a stick (the built-in pad's sticks are known only then).
+        // D-pad Acts As, on a device that lacks a stick (the built-in pad's sticks are known only then).
         if (dpadaxis::offered(pad.sticks)) {
             static const struct { Phys p; dpadaxis::Mode mode; } kDirections[] = {
                 {Phys::DLeft, dpadaxis::Mode::Left}, {Phys::DRight, dpadaxis::Mode::Right},

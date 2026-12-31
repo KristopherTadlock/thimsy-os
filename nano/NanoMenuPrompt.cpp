@@ -846,7 +846,10 @@ void NanoMenu::dpadAxisPoll(int64_t now) {
         b.arg = android::base::GetProperty(browserpad::kHintSaidKey, "");
         b.text = bannerText(b);
         b.durationMs = browserpad::kHintMs;
-        if (!b.text.empty() && mBanner.offer(b, now)) mDisplayDirty = true;
+        if (!b.text.empty() && mBanner.offer(b, now)) {
+            property_set(browserpad::kHintShownKey, "1");   // never again on this device; until then gammapad asks
+            mDisplayDirty = true;
+        }
     }
     if (!propEdge(mDpadAxisEdge)) return;
     dpadaxis::Mode mode;
@@ -881,7 +884,7 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
     // Mouse Mode turned on or off over an app (thimsy-padd, once the menu is closed): "Mouse Mode: On".
     if (b.key == "mouse_mode") return std::string(trDyn("Mouse Mode")) + ": " + trDyn(b.arg == "on" ? "On" : "Off");
-    // D-pad Direction chosen over a game or app (CU-DPAD-AXIS): "D-pad: Left Stick".
+    // D-pad Acts As chosen over a game or app (CU-DPAD-AXIS): "D-pad: Left Stick".
     if (b.key == dpadaxis::kNotice) {
         dpadaxis::Mode mode;
         if (!dpadaxis::parse(b.arg, &mode)) return "";

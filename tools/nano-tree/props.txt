@@ -573,6 +573,7 @@ ro.product.vendor.model
 ro.surface_flinger.primary_display_orientation
 ro.thimsy.build.type
 ro.thimsy.commit
+ro.thimsy.device.face_layout
 ro.thimsy.device.function_label
 ro.thimsy.device.function_only
 ro.thimsy.device.stick_names

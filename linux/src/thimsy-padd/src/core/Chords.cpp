@@ -399,6 +399,7 @@ bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int 
         fnWaits_.clear();
         (hotkeys ? menuCombo_ : combo_).waits.clear();
         quitButtonAt_ = -1;
+        menuButtons_ = game_ && !shown_;
     }
     if (hotkeys && (act & hkcombo::kStopHold)) comboHoldAt_ = -1;
     if (hotkeys && (act & hkcombo::kStartHold)) comboHoldAt_ = now + hkcombo::kHoldMs * kMs;

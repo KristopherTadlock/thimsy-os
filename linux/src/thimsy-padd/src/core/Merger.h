@@ -26,7 +26,7 @@
 //     (setDpadKeys) the hook also hears the built-in d-pad's directions, as BTN_DPAD_* edges, and a
 //     direction it keeps stays out of the hat.
 //
-// D-pad Direction (setDpadAxis; nano/NanoDpadAxis.h, CU-DPAD-AXIS): the built-in d-pad, and with "both"
+// D-pad Acts As (setDpadAxis; nano/NanoDpadAxis.h, CU-DPAD-AXIS): the built-in d-pad, and with "both"
 // the built-in face buttons by position, push a stick instead. It is decided here, per source and before
 // the pads join, because only here is a built-in direction told from a merged pad's; the sticks then join
 // the output stage where D-Pad to Analog's does (padxform::Oriented). Never on the tap, nor for the hook.
@@ -398,6 +398,7 @@ class Merger {
     std::map<uint16_t, int32_t> passHat_;  // ABS_HAT0X/Y passed through from passSource_
     Dpad dpad_[2];                         // the built-in controls' d-pad: across, down
     std::map<uint16_t, int32_t> passHatOff_;  // a passHat_ direction held as the mode changed: nothing until it moves
+    android::dpadaxis::Faces faceLayout_ = android::dpadaxis::Faces::Diamond;   // where the built-in ones lie
     Dpad faces_[2];                        // the built-in face buttons as a stick (Mode::Both): across, down
     android::dpadaxis::Mode dpadAxis_ = android::dpadaxis::Mode::Dpad;
     bool dpadKeys_ = false;

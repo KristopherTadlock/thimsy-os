@@ -58,6 +58,7 @@ RECOVER = r'''
 #include <vector>
 #include "AnalogTriggers.h"
 #include "InputTransformer.h"
+#include "NanoBrowserPad.h"
 #include "PadSlots.h"
 #include "RumbleRoute.h"
 #include "TriggerGate.h"
@@ -181,6 +182,8 @@ struct Mode {   // takes everything, or the ONLY controls given
     bool isActive() const { return on; }
     bool update(bool) { return false; }
     void setAllowed(bool) {}
+    void setOwnLayout(android::browserpad::Layout) {}   // test_gammapad_browser_pads has these two
+    void use(bool, const struct input_event&, bool) {}
     void inputLost() {
         axes.clear();
         held.clear();
@@ -241,6 +244,7 @@ public:
     android::base::CachedProperty mTouchOnlyProp{"sys.gammaos.nano.touch_only"};
     android::base::CachedProperty mDropInputProp{"sys.gammaos.nano.drop_input"};
     android::base::CachedProperty mRescueProp{"sys.gammaos.nano.rescue_active"};
+    android::base::CachedProperty mMinimalBootProp{"persist.gammaos.minimal_boot"};
     VirtualGamepad* mVirtualGamepad = &mPads[1];
     android::dpadaxis::Sticks mSticks;   // the device has both
     android::base::CachedProperty mCalibratingProp{"sys.gammaos.gamepad.calibrating"};
@@ -265,6 +269,7 @@ public:
     void dockWakeOnPress() {}
     void identifyReport(SlotMember&, const struct input_event&, PhysicalDevice&) {}
     void dpadHotkeys(InputTransformer&) {}
+    void dpadForMenu() {}
     void triggerChordAllowed(int, bool* fn, bool* combo) { *fn = *combo = true; }
     static bool isGamepadButton(int code) { return code >= 0x100; }
     VirtualGamepad* slotPad(int slot) { return slot >= 1 && slot <= 16 ? &mPads[slot] : nullptr; }

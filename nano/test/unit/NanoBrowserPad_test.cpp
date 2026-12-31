@@ -77,6 +77,18 @@ TEST(BrowserPad, WhenTheRampStartsAgain) {
     }
 }
 
+TEST(BrowserPad, AHeldDpadThatChangesItsUseStartsSlowly) {
+    for (Layout l : kLayouts) {
+        EXPECT_FALSE(useRestarts(l, DpadUse::Pointer, DpadUse::Pointer)) << name(l);
+        EXPECT_EQ(l != Layout::Two, useRestarts(l, DpadUse::Scroll, DpadUse::Pointer)) << name(l);
+        EXPECT_EQ(l != Layout::Two, useRestarts(l, DpadUse::Arrows, DpadUse::Scroll)) << name(l);
+    }
+}
+
+TEST(BrowserPad, SelectAndXReloadsWhereAStickIsMissing) {
+    for (Layout l : kLayouts) EXPECT_EQ(l != Layout::Two, selectReloads(l)) << name(l);
+}
+
 TEST(BrowserPad, ADiagonalIsNoFaster) {
     EXPECT_EQ(1.0, diagonal(Layout::Two, 1, 1));
     for (Layout l : {Layout::Left, Layout::Right, Layout::None}) {

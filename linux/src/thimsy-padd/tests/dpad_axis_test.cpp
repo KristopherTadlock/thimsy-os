@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// D-pad Direction (nano/NanoDpadAxis.h; DECISIONS.md CU-DPAD-AXIS): in the Router, on the RG ARC's pad with a
+// D-pad Acts As (nano/NanoDpadAxis.h; DECISIONS.md CU-DPAD-AXIS): in the Router, on the RG ARC's pad with a
 // fake host. The hotkeys (combo or function button + direction, at release), each mode's sticks, the face
 // buttons as the right stick by position, held keys over a change, the menu, the reset and its switch, a padd
 // restart, Mouse Mode, a device with sticks, and what the session is told.
@@ -34,6 +34,11 @@ class Host : public RouterHost {
     std::map<std::string, int> pad;  // the state of Thimsy Gamepad: BTN_* and ABS_*
     std::vector<std::string> presses;
     std::vector<std::string> chords;
+    HotkeyProfiles profiles;
+    bool hotkeyProfiles(bool, HotkeyProfiles* out) override {
+        *out = profiles;
+        return true;
+    }
     void padEvents(const std::vector<OutEvent>& evs) override {
         for (const OutEvent& e : evs) {
             if (e.dev != Dev::Pad || e.type == EV_SYN || e.type == EV_MSC) continue;
@@ -76,13 +81,15 @@ struct Arc {
     int buttons = -1, home = -1;
     int64_t t = 10;
 
-    explicit Arc(std::map<std::string, std::string> store = {}, std::optional<da::Sticks> sticks = std::nullopt) {
+    explicit Arc(std::map<std::string, std::string> store = {}, std::optional<da::Sticks> sticks = std::nullopt,
+                 const char* faces = nullptr) {
         host.store = std::move(store);
         host.store[pp::kOverlayPathKey] = "a";
         PadSpec s;
         std::string err;
         EXPECT_TRUE(loadPadSpec(padd_test::linuxDir() + "/board/rk3566/devices/anbernic-rg-arc-d.json", &s, &err)) << err;
         if (sticks) s.sticks = *sticks;
+        if (faces) s.faceLayout = faces;
         router.reset(new Router(s, &host));
         const PadSpec& spec = router->spec();
         buttons = spec.sourceIndex("gpio-keys-control");
@@ -117,7 +124,36 @@ struct Arc {
         t += 20;
         router->applySettings(t * kMs);
     }
-    void game(const std::string& pid = "4242") { set(pp::kStagePidKey, pid); }
+    // The stage alone: the game is still loading.
+    void loading(const std::string& pid) { set(pp::kStagePidKey, pid); }
+    void game(const std::string& pid = "4242") {
+        host.store[pp::kGamePidKey] = pid.empty() ? "" : pid + "1";
+        set(pp::kStagePidKey, pid);
+    }
+    // An external controller, merged into player 1 with its own D-pad (a hat) and sticks.
+    void plug() {
+        NodeInfo n;
+        n.name = "Pad";
+        n.bus = BUS_USB;
+        n.vendor = 0x1234;
+        n.product = 1;
+        SourceCaps c;
+        c.keys = {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST, BTN_TL, BTN_TR, BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START};
+        for (uint16_t a : {ABS_X, ABS_Y, ABS_RX, ABS_RY}) c.abs[a] = AbsInfo{0, kStickMin, kStickMax, 0, 0, 0};
+        for (uint16_t a : {ABS_HAT0X, ABS_HAT0Y}) c.abs[a] = AbsInfo{0, -1, 1, 0, 0, 0};
+        router->padArrived(0, n, c, t * kMs);
+        ASSERT_EQ(router->playerOf(0), Players::kBuiltIn);
+    }
+    void other(uint16_t type, uint16_t code, int value) {
+        t += 20;
+        for (int i = 0; i < 2; ++i) {
+            SourceEvent e;
+            e.type = i ? EV_SYN : type;
+            e.code = i ? SYN_REPORT : code;
+            e.value = i ? 0 : value;
+            router->externalEvent(0, e, t * kMs);
+        }
+    }
     void combo(uint16_t direction) {
         key(BTN_SELECT, 1);
         key(BTN_START, 1);
@@ -129,6 +165,17 @@ struct Arc {
     std::string mode() { return host.store[pp::kDpadAxisKey]; }
     std::string said() { return host.store[pp::kDpadAxisSaidKey]; }
 };
+
+// RetroArch's profile on Linux: its menu action is a command.
+HotkeyProfiles retroarch() {
+    HotkeyProfiles set;
+    HotkeyProfile p;
+    std::string err;
+    EXPECT_TRUE(parseHotkeyProfile(R"({"id": "retroarch", "definitions": ["retroarch"],
+        "actions": {"menu": {"driver": "retroarch_cmd", "command": "MENU_TOGGLE"}}})", &p, &err)) << err;
+    set.add(p);
+    return set;
+}
 
 }  // namespace
 
@@ -240,27 +287,37 @@ TEST(DpadAxis, FaceButtonsAreTheRightStickByPosition) {
     a.key(BTN_DPAD_RIGHT, 1);
     EXPECT_GE(a.host.at("ABS_X"), kFull);
     a.key(BTN_DPAD_RIGHT, 0);
-    int up = 0, down = 0, left = 0, right = 0;
-    for (uint16_t c : {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST}) {
-        a.key(c, 1);
-        up += a.host.at("ABS_RY") <= -kFull;
-        down += a.host.at("ABS_RY") >= kFull;
-        left += a.host.at("ABS_RX") <= -kFull;
-        right += a.host.at("ABS_RX") >= kFull;
-        a.key(c, 0);
+    // As printed on the ARC, whose block of four is a slanted square: A the lowest, B right, X left, Y the highest.
+    const struct { uint16_t code; const char* axis; int sign; } ways[] = {
+        {BTN_EAST, "ABS_RY", 1}, {BTN_SOUTH, "ABS_RX", 1}, {BTN_NORTH, "ABS_RX", -1}, {BTN_WEST, "ABS_RY", -1}};
+    for (const auto& w : ways) {
+        a.key(w.code, 1);
+        for (const char* x : {"ABS_X", "ABS_Y", "ABS_RX", "ABS_RY"}) {
+            if (std::string(x) == w.axis) EXPECT_GE(a.host.at(x) * w.sign, kFull) << w.code;
+            else EXPECT_EQ(a.host.at(x), 0) << w.code << " " << x;
+        }
+        a.key(w.code, 0);
         EXPECT_TRUE(a.host.atRest());
     }
-    EXPECT_EQ(up, 1);
-    EXPECT_EQ(down, 1);
-    EXPECT_EQ(left, 1);
-    EXPECT_EQ(right, 1);
     EXPECT_TRUE(a.host.presses.empty());
-    a.key(BTN_SOUTH, 1);
-    EXPECT_GE(a.host.at("ABS_RY"), kFull);
-    a.key(BTN_SOUTH, 0);
     a.key(BTN_TL, 1);
     EXPECT_EQ(a.host.presses, (std::vector<std::string>{"BTN_TL"}));
     a.key(BTN_TL, 0);
+}
+
+// The same on a pad whose four lie as their codes say.
+TEST(DpadAxis, FaceButtonsOfADiamondPad) {
+    Arc a({}, std::nullopt, "nintendo");
+    a.game();
+    a.combo(BTN_DPAD_UP);
+    const struct { uint16_t code; const char* axis; int sign; } ways[] = {
+        {BTN_SOUTH, "ABS_RY", 1}, {BTN_EAST, "ABS_RX", 1}, {BTN_WEST, "ABS_RX", -1}, {BTN_NORTH, "ABS_RY", -1}};
+    for (const auto& w : ways) {
+        a.key(w.code, 1);
+        EXPECT_GE(a.host.at(w.axis) * w.sign, kFull) << w.code;
+        a.key(w.code, 0);
+        EXPECT_TRUE(a.host.atRest());
+    }
 }
 
 // Keys held while the mode changes (the row, over a running game): nothing stays pressed or tilted, and a held
@@ -308,7 +365,7 @@ TEST(DpadAxis, TheMenuLetsGoOfTheStick) {
 // Back to the d-pad as a game or app starts and ends, and as the game in a launch is another one. Not said.
 TEST(DpadAxis, ResetsAtEveryStartAndEnd) {
     Arc a;
-    a.game("100");
+    a.loading("100");
     a.set(pp::kGamePidKey, "200");  // the launch's first game process is its start, not a switch
     a.combo(BTN_DPAD_LEFT);
     ASSERT_EQ(a.mode(), "left");
@@ -450,4 +507,170 @@ TEST(DpadAxis, RetroArchsMenuComboChoosesNothing) {
     a.key(BTN_DPAD_LEFT, 1);
     a.key(BTN_DPAD_LEFT, 0);
     EXPECT_EQ(a.mode(), "dpad");
+}
+
+// An emulator's own menu can't be worked without a D-pad ("right") or without its buttons ("both"): as it is opened
+// the D-pad is a D-pad again, and that is said. RetroArch opens it by itself on the four buttons.
+TEST(DpadAxis, AnEmulatorsMenuBringsTheDpadBack) {
+    const struct { const char* mode; const char* then; } cases[] = {
+        {"right", "dpad"}, {"both", "dpad"}, {"left", "left"}, {"dpad", "dpad"}};
+    for (const auto& c : cases) {
+        for (const char* way : {"four buttons", "menu row", "a game without a menu"}) {
+            const bool none = std::string(way) == "a game without a menu";
+            Arc a;
+            a.host.profiles = none ? HotkeyProfiles() : retroarch();
+            a.host.store[pp::kGameDefinitionKey] = "retroarch";
+            a.game();
+            a.set(pp::kDpadAxisKey, c.mode);
+            const std::string said = a.said();
+            if (std::string(way) == "menu row") {
+                ASSERT_TRUE(a.router->tapRequest(7, "intercept on", (a.t += 20) * kMs));
+                ASSERT_TRUE(a.router->tapRequest(7, std::string(pp::kTapActionRequest) + "menu", (a.t += 20) * kMs));
+                EXPECT_EQ(a.said(), said);   // once the Quick Menu has closed
+                a.router->tapRequest(7, "intercept off", (a.t += 20) * kMs);
+            } else {
+                for (uint16_t b : {BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) a.key(b, 1);
+                for (uint16_t b : {BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) a.key(b, 0);
+            }
+            const std::string then = none ? c.mode : c.then;
+            EXPECT_EQ(a.mode(), then) << way << " from " << c.mode;
+            if (then == c.mode) EXPECT_EQ(a.said(), said) << way << " from " << c.mode;
+            else EXPECT_EQ(a.said().substr(a.said().find(';')), ";dpad") << way << " from " << c.mode;
+            EXPECT_TRUE(a.host.atRest());
+        }
+    }
+}
+
+// Chosen on the loading screen: in force at once, and said when the game runs, as nothing shows a notice before.
+TEST(DpadAxis, AChoiceWhileTheGameLoadsIsSaidWhenItRuns) {
+    Arc a;
+    a.loading("100");
+    a.combo(BTN_DPAD_LEFT);
+    EXPECT_EQ(a.mode(), "left");
+    EXPECT_EQ(a.said(), "");
+    a.set(pp::kGamePidKey, "200");
+    EXPECT_EQ(a.mode(), "left");
+    EXPECT_EQ(a.said(), "1;left");
+    a.set(pp::kSwapKey, "0");
+    EXPECT_EQ(a.said(), "1;left");
+    // It never came to run: nothing is said at the home, nor over the next one.
+    Arc b;
+    b.loading("100");
+    b.combo(BTN_DPAD_LEFT);
+    b.loading("");
+    EXPECT_EQ(b.mode(), "dpad");
+    b.game("101");
+    EXPECT_EQ(b.said(), "");
+}
+
+// Keep Running: going home and back is no end of the app, so it has its D-pad as it was. Another one starts anew.
+TEST(DpadAxis, AParkedAppKeepsItsOwn) {
+    Arc a({{pp::kKeepRunningKey, "1"}});
+    a.game("100");
+    a.combo(BTN_DPAD_LEFT);
+    a.set(pp::kStagePidKey, "");   // the session clears the two one after the other
+    a.set(pp::kGamePidKey, "");
+    EXPECT_EQ(a.mode(), "dpad");
+    a.game("101");
+    EXPECT_EQ(a.mode(), "dpad");
+    a.combo(BTN_DPAD_RIGHT);
+    a.game("");
+    const std::string said = a.said();
+    a.game("100");
+    EXPECT_EQ(a.mode(), "left");
+    a.key(BTN_DPAD_LEFT, 1);
+    EXPECT_LE(a.host.at("ABS_X"), -kFull);
+    a.key(BTN_DPAD_LEFT, 0);
+    a.game("101");
+    EXPECT_EQ(a.mode(), "right");
+    EXPECT_EQ(a.said(), said);
+    // Where no app is kept the pid can only be a new launch's.
+    Arc b;
+    b.game("100");
+    b.combo(BTN_DPAD_LEFT);
+    b.game("");
+    b.game("100");
+    EXPECT_EQ(b.mode(), "dpad");
+}
+
+// ---- an external controller merged into player 1: never changed ----
+
+TEST(DpadAxis, AMergedControllersOwnDpadAndButtonsStay) {
+    for (const char* mode : {"dpad", "left", "right", "both"}) {
+        Arc a;
+        a.plug();
+        a.game();
+        a.set(pp::kDpadAxisKey, mode);
+        a.other(EV_ABS, ABS_HAT0X, -1);
+        a.other(EV_ABS, ABS_HAT0Y, 1);
+        EXPECT_EQ(a.host.at("ABS_HAT0X"), -1) << mode;
+        EXPECT_EQ(a.host.at("ABS_HAT0Y"), 1) << mode;
+        for (const char* x : {"ABS_X", "ABS_Y", "ABS_RX", "ABS_RY"}) EXPECT_EQ(a.host.at(x), 0) << mode << " " << x;
+        a.other(EV_ABS, ABS_HAT0X, 0);
+        a.other(EV_ABS, ABS_HAT0Y, 0);
+        for (uint16_t b : {BTN_SOUTH, BTN_EAST, BTN_NORTH, BTN_WEST}) {
+            a.host.presses.clear();
+            a.other(EV_KEY, b, 1);
+            EXPECT_EQ(a.host.presses.size(), 1u) << mode << " " << b;
+            EXPECT_EQ(a.host.at("ABS_RX"), 0) << mode;
+            EXPECT_EQ(a.host.at("ABS_RY"), 0) << mode;
+            a.other(EV_KEY, b, 0);
+        }
+        EXPECT_TRUE(a.host.atRest()) << mode;
+    }
+}
+
+// Its stick and the built-in D-pad drive one axis: the one moved last has it, and nothing stays when both let go.
+TEST(DpadAxis, AMergedControllersStickAndTheDpadShareAnAxis) {
+    Arc a;
+    a.plug();
+    a.game();
+    a.set(pp::kDpadAxisKey, "left");
+    a.other(EV_ABS, ABS_X, kStickMax);
+    EXPECT_GE(a.host.at("ABS_X"), kFull);
+    a.key(BTN_DPAD_LEFT, 1);
+    EXPECT_LE(a.host.at("ABS_X"), -kFull);
+    a.other(EV_ABS, ABS_X, kStickMax / 2);
+    EXPECT_GT(a.host.at("ABS_X"), 0);
+    a.other(EV_ABS, ABS_X, 0);
+    EXPECT_LE(a.host.at("ABS_X"), -kFull);
+    a.key(BTN_DPAD_LEFT, 0);
+    EXPECT_TRUE(a.host.atRest());
+}
+
+TEST(DpadAxis, AMergedControllersComboAndDirectionChooseNothing) {
+    Arc a;
+    a.plug();
+    a.game();
+    const struct { uint16_t axis; int value; } ways[] = {{ABS_HAT0X, -1}, {ABS_HAT0X, 1}, {ABS_HAT0Y, -1}};
+    for (const auto& w : ways) {
+        a.other(EV_KEY, BTN_SELECT, 1);
+        a.other(EV_KEY, BTN_START, 1);
+        a.other(EV_ABS, w.axis, w.value);
+        a.other(EV_ABS, w.axis, 0);
+        a.other(EV_KEY, BTN_START, 0);
+        a.other(EV_KEY, BTN_SELECT, 0);
+        EXPECT_EQ(a.mode(), "dpad") << w.axis << " " << w.value;
+    }
+    EXPECT_EQ(a.said(), "");
+}
+
+// The device sleeps with a direction held, under Nano's lease of the pad, and it is let go there.
+TEST(DpadAxis, SleepWithADirectionHeld) {
+    for (const char* mode : {"left", "right", "both"}) {
+        Arc a;
+        a.game();
+        a.set(pp::kDpadAxisKey, mode);
+        a.key(BTN_DPAD_RIGHT, 1);
+        a.key(BTN_EAST, 1);
+        a.set(pp::kPowerStateKey, "sleeping");
+        ASSERT_TRUE(a.router->tapRequest(7, "intercept on", (a.t += 20) * kMs));
+        for (const char* x : {"ABS_X", "ABS_RX", "ABS_RY"}) EXPECT_EQ(a.host.at(x), 0) << mode << " " << x;
+        a.key(BTN_DPAD_RIGHT, 0);
+        a.key(BTN_EAST, 0);
+        a.set(pp::kPowerStateKey, "");
+        a.router->tapRequest(7, "intercept off", (a.t += 20) * kMs);
+        EXPECT_TRUE(a.host.atRest()) << mode;
+        EXPECT_EQ(a.mode(), mode);
+    }
 }

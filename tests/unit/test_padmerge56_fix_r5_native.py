@@ -166,6 +166,7 @@ public:
     // What the harness has no use for.
     void drainBrowserPadEvents() {}
     void triggerChordAllowed(int, bool* fn, bool* combo) { *fn = *combo = true; }
+    void dpadForMenu() {}
     void restoreDeviceNode(PhysicalDevice&) {}
     void closeCompanion(SlotMember::Companion&) {}
     void applyCompanionGrabs() {}

@@ -590,7 +590,7 @@ void NanoMenu::buildSettingsTree() {
                  SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0");
         b.toggle("gp_dpad_analog", "D-Pad to Analog",
                  SettingSource::kProp, "persist.gammaos.gamepad.dpad_to_analog", "0");
-        b.toggle("gp_dpad_reset", "Reset D-pad", SettingSource::kProp, dpadaxis::kResetKey, "1");
+        b.toggle("gp_dpad_reset", "Reset D-pad After Each Game", SettingSource::kProp, dpadaxis::kResetKey, "1");
         b.text("gp_dpad_threshold", "D-Pad Threshold",
                SettingSource::kProp, "persist.gammaos.gamepad.dpad_threshold", "50");
         b.text("gp_sensitivity", "Global Sensitivity",
@@ -1273,7 +1273,7 @@ std::string settingsListOptions(const SettingNode& n) {
 }
 
 bool settingSupported(SettingSource src, const std::string& key) {
-    // Reset D-pad only where D-pad Direction is: a device that lacks a stick (CU-DPAD-AXIS).
+    // Reset D-pad After Each Game only where D-pad Acts As is: a device that lacks a stick (CU-DPAD-AXIS).
     if (key == dpadaxis::kResetKey && !dpadaxis::offered(devkeys::current().sticks)) return false;
     return nanoplat::get().settings->supports(platformSource(src), key);
 }

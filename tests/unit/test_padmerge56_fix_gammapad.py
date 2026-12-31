@@ -235,7 +235,7 @@ class Wiring(dual.Sections):
         self.assertRegex(cpp, r"int InputTransformer::applyCalibration\(int axis, int value\) \{\n"
                               r"    if \(!mBuiltInSource\) return value;")
         # It once landed in loadConfig (a void function returning a value): that line and the comparison of rules
-        # (D-pad Direction, rulesChanged) are the only uses.
+        # (D-pad Acts As, rulesChanged) are the only uses.
         self.assertEqual(1, cpp.count("(mBuiltInSource && mSlot == 1 && mDpadAxis != src.mDpadAxis)"))
         self.assertEqual(2, cpp.count("mBuiltInSource"))
 

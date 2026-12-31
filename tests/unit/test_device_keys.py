@@ -132,7 +132,7 @@ class Table(util.TestCase):
                     check_key(self, key, f"{where} {field}")
             self.assertIn(entry.get("fallback", "none"), ("none", "back"), where)
             self.assertIn(entry.get("stick_clicks", True), (True, False), where)   # L3 and R3: the combo
-            self.assertIn(entry.get("sticks", []), ([], ["left"], ["right"], ["left", "right"]), where)   # D-pad Direction
+            self.assertIn(entry.get("sticks", []), ([], ["left"], ["right"], ["left", "right"]), where)   # D-pad Acts As
             if entry.get("fallback") == "back":
                 self.assertNotEqual(entry.get("back", doc["default"]["back"]), [], where)
 

@@ -254,7 +254,7 @@ struct ChordAction {
     // it began, for thimsy-rescue). Menu: ask for the game's own menu (no Nano menu over it).
     // GoHome: Back held 3 s (quitSent: this hold's long press already quit the game), or the function
     // button with holdHome. The menu of L1 + R1 + Start + Select is a Hotkey, "menu".
-    // DpadAxis: D-pad Direction chosen by its hotkey (key: a dpadaxis::Mode).
+    // DpadAxis: D-pad Acts As chosen by its hotkey (key: a dpadaxis::Mode).
     enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, FunctionHold, Menu, GoHome, DpadAxis };
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
@@ -303,7 +303,14 @@ class Chords {
         ownMenu_ = on;
         ownMenuButton_ = button;
     }
-    // The D-pad Direction hotkeys act now: the device lacks a stick, and neither the browser nor Mouse Mode has the
+    // L1 + R1 + Start + Select all came down over a game since the last call: an emulator that has a menu opens it,
+    // by its own setting (RetroArch) or by the hotkey that follows.
+    bool takeMenuButtons() {
+        const bool was = menuButtons_;
+        menuButtons_ = false;
+        return was;
+    }
+    // The D-pad Acts As hotkeys act now: the device lacks a stick, and neither the browser nor Mouse Mode has the
     // pad. Off, a direction that waits runs nothing, and the next ones are the game's.
     void setDpadAxis(bool on) { dpadAxis_ = on; }
     // The hook hears the built-in d-pad (Merger::setDpadKeys), whose directions are then no other button to the
@@ -439,6 +446,7 @@ class Chords {
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held
     bool dpadAxis_ = false;         // setDpadAxis
     bool dpadKeys_ = false;         // setDpadKeys
+    bool menuButtons_ = false;      // takeMenuButtons
     std::set<uint16_t> dpadKept_;   // the directions kept from the game, still held (never in held_)
 
     bool armed_ = false;      // the function button went down while a game ran or the menu was shown

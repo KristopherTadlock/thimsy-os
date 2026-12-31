@@ -3659,7 +3659,7 @@ TEST_F(KeepRunningTest, TheBrowsersCursorModeIsSaidInABanner) {
     services.endChild(a.stage, SIGTERM);
 }
 
-// D-pad Direction chosen over a game or app (CU-DPAD-AXIS): a notice each time, the same mode twice too.
+// D-pad Acts As chosen over a game or app (CU-DPAD-AXIS): a notice each time, the same mode twice too.
 TEST_F(KeepRunningTest, DpadDirectionIsSaidInANotice) {
     writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);
     startKeep();
@@ -3700,12 +3700,15 @@ TEST_F(KeepRunningTest, TheBrowserLayoutsHintIsSaidInANotice) {
         services.store().set("sys.gammaos.gamepad.browser_layout_said", v);
         host->keyChanged("sys.gammaos.gamepad.browser_layout_said");
     };
+    const char* const shown = "persist.gammaos.gamepad.browser_layout_hint";
     say("none");   // nothing runs
     EXPECT_EQ(readAt(toast), "");
     const Run a = run("1");
     say("two");   // no hint for it
     EXPECT_EQ(readAt(toast), "");
+    EXPECT_EQ(services.store().get(shown), "");   // so it is still to come
     say("none");
+    EXPECT_EQ(services.store().get(shown), "1");
     json::Value v;
     ASSERT_TRUE(json::parse(readAt(toast), &v));
     EXPECT_EQ(v["kind"].asString(), "notice");

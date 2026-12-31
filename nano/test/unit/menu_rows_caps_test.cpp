@@ -133,14 +133,14 @@ TEST(MenuRowsCaps, MouseModeNeedsAnAppThePlatformAndTheCap) {
     EXPECT_FALSE(mouseModeRowShown(true, true, capsWithout("MouseMode")));   // no thimsy-padd
 }
 
-// Quick Menu > Controller's D-pad Direction (CU-DPAD-AXIS).
-TEST(MenuRowsCaps, DpadDirectionOverAGameOrKeptAtTheHome) {
-    EXPECT_TRUE(dpadAxisRowShown(true, true, true, true));
-    EXPECT_TRUE(dpadAxisRowShown(true, true, true, false));
-    EXPECT_FALSE(dpadAxisRowShown(false, true, true, true));    // both sticks, or no pad service
-    EXPECT_FALSE(dpadAxisRowShown(true, true, false, false));   // the browser, Mouse Mode
-    EXPECT_FALSE(dpadAxisRowShown(true, false, true, true));    // at the home a game's start would undo it
-    EXPECT_TRUE(dpadAxisRowShown(true, false, true, false));
+// Quick Menu > Controller's D-pad Acts As (CU-DPAD-AXIS): dimmed where a choice would do nothing.
+TEST(MenuRowsCaps, DpadActsAsOverAGameOrKeptAtTheHome) {
+    EXPECT_TRUE(dpadAxisRowActs(true, true, true));
+    EXPECT_TRUE(dpadAxisRowActs(true, true, false));
+    EXPECT_FALSE(dpadAxisRowActs(true, false, true));    // the browser, Mouse Mode
+    EXPECT_FALSE(dpadAxisRowActs(true, false, false));
+    EXPECT_FALSE(dpadAxisRowActs(false, true, true));    // at the home a game's start would undo it
+    EXPECT_TRUE(dpadAxisRowActs(false, true, false));
 }
 
 // Slide Behaviour needs both: no_slide unset and Cap::SlideSwitch.
