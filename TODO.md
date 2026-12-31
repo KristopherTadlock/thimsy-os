@@ -219,14 +219,15 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] On the ARC-D: With Controller Bindings off, the Mouse Mode row is not shown.
 - [ ] PPSSPP: the older hotkey rules ("append") write a `[ControlMapping]` with only their own keys into a controls.ini that has none (one emptied by a power cut); PPSSPP then reads every other button as unbound. Android has the same kind of rule.
 - [ ] ScummVM: games that use directions and a pointer (Eye of the Beholder, Lands of Lore): try them with the D-pad on the pointer.
-- [ ] Joey64 0.2.18-linux3 on the ARC-D: Open Settings > Emulation with A, with R2 and by touch, and Emulation in the in-game menu. The page must open and answer every time (it froze in linux2); close a game and Joey64 itself, both within about 2 s; scroll the library: a step should follow the press at once.
-- [ ] Joey64 0.2.18-linux3 on the ARC-D: Start GoldenEye 64 from Nano's list. Expected: no card, the game plays. In the log the four "input added" lines come before "game: running", and there is no "isn't connected at the start".
-- [ ] Joey64 0.2.18-linux3 on the ARC-D: Press Select + Y, then use the Quick Menu's "Joey64 Menu" row. Each time the pause menu must be VISIBLE over the game and usable with the D-pad and A. This is the real test of the black-screen fix, because every pause took the faulty path. Close the menu; the game must go on.
-- [ ] Joey64 0.2.18-linux3 on the ARC-D: Go home with Nano while the menu is up, and again while playing. Expected: saved, exit 0, gone within about 2 s, no "no answer in" lines, no signal 6.
-- [ ] Joey64 0.2.18-linux3 on the ARC-D: Play for some minutes in a slow scene. The picture must keep moving after "pacing ... off while the game runs behind". The owner's first run stopped there at 79 frames in 91 s.
-- [ ] Joey64 0.2.18-linux3 on the ARC-D: Make a card on purpose: give player 2 a Bluetooth pad by name, switch it off, start the game. The card must be visible and answerable with the built-in buttons, and it must close by itself when the pad connects.
-- [ ] Joey64 0.2.18-linux3 on the ARC-D: Look for "vulkan: the display gives no image back". It should not appear. If it does, the display still holds pictures back and the log is needed.
-- [ ] Joey64 0.2.18-linux3 on the ARC-D: Compare the time of "game: first picture ... ms after the start" with the 10.6 s of today; it should not be longer.
+- [ ] Joey64 0.2.18-linux4 on the ARC-D (this build never ran on a handheld before the image): enter a GoldenEye level, also right after closing the game; start two other games; Glide64 under Video starts one; its library comes up faster than linux3's; netplay once.
+- [ ] Joey64 0.2.18-linux4 on the ARC-D: Open Settings > Emulation with A, with R2 and by touch, and Emulation in the in-game menu. The page must open and answer every time (it froze in linux2); close a game and Joey64 itself, both within about 2 s; scroll the library: a step should follow the press at once.
+- [ ] Joey64 0.2.18-linux4 on the ARC-D: Start GoldenEye 64 from Nano's list. Expected: no card, the game plays. In the log the four "input added" lines come before "game: running", and there is no "isn't connected at the start".
+- [ ] Joey64 0.2.18-linux4 on the ARC-D: Press Select + Y, then use the Quick Menu's "Joey64 Menu" row. Each time the pause menu must be VISIBLE over the game and usable with the D-pad and A. This is the real test of the black-screen fix, because every pause took the faulty path. Close the menu; the game must go on.
+- [ ] Joey64 0.2.18-linux4 on the ARC-D: Go home with Nano while the menu is up, and again while playing. Expected: saved, exit 0, gone within about 2 s, no "no answer in" lines, no signal 6.
+- [ ] Joey64 0.2.18-linux4 on the ARC-D: Play for some minutes in a slow scene. The picture must keep moving after "pacing ... off while the game runs behind". The owner's first run stopped there at 79 frames in 91 s.
+- [ ] Joey64 0.2.18-linux4 on the ARC-D: Make a card on purpose: give player 2 a Bluetooth pad by name, switch it off, start the game. The card must be visible and answerable with the built-in buttons, and it must close by itself when the pad connects.
+- [ ] Joey64 0.2.18-linux4 on the ARC-D: Look for "vulkan: the display gives no image back". It should not appear. If it does, the display still holds pictures back and the log is needed.
+- [ ] Joey64 0.2.18-linux4 on the ARC-D: Compare the time of "game: first picture ... ms after the start" with the 10.6 s of today; it should not be longer.
 - [ ] Joey64 on the ARC-D: a touch lands on the row under the finger, in the library and in the pause menu.
 - [ ] Joey64: a close in the first 4 s, while the menu layer is built, still waits for it.
 
