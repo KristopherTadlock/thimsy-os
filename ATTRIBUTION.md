@@ -94,8 +94,8 @@ the game's own project. [PACK-IN-GAMES.txt](PACK-IN-GAMES.txt) and
 | Game Boy Advance | The Hat Chooses the Wizard, by Corwin Kuiper and Gwilym Inzani | MPL-2.0; music "Sylvan Waltz" by Otto Halmén, CC BY 3.0 | https://github.com/agbrs/agb |
 | PortMaster (the Linux image only) | Mr. Rescue, by Tangram Games; port by Kompaan and Wark91 | code Zlib; art, music and text CC BY-SA 3.0 | https://github.com/SimonLarsen/mrrescue, https://github.com/PortsMaster/PortMaster-New |
 | Nintendo DS | Blimp Chicken DS, by TJ M | CC0 1.0 | https://github.com/My-name-is-TJ/blimp-chicken-ds |
-| GameCube | Vacpyre, by Martin Holtkamp (Solarscape Games) | MIT | https://github.com/mholtkamp/vacpyre |
-| Wii | chro.mono, by Thomas Perl (Wii port by Alberto Mardegan) | GPL-2.0 or later; music CC0, sound effects CC BY 3.0 / CC0, font SIL OFL, all credited in the game | https://github.com/mardy/chromono |
+| GameCube (Android; builds with Dolphin only) | Vacpyre, by Martin Holtkamp (Solarscape Games) | MIT | https://github.com/mholtkamp/vacpyre |
+| Wii (Android; builds with Dolphin only) | chro.mono, by Thomas Perl (Wii port by Alberto Mardegan) | GPL-2.0 or later; music CC0, sound effects CC BY 3.0 / CC0, font SIL OFL, all credited in the game | https://github.com/mardy/chromono |
 | Nintendo 3DS | Anarch, by Miloslav Číž (drummyfish); 3DS port by blitzdoughnuts | CC0 plus a waiver of all rights | https://gitlab.com/drummyfish/anarch |
 | ScummVM | Beneath a Steel Sky, by Revolution Software (backgrounds by Dave Gibbons) | freeware, free redistribution with its readme and notices; content (C) Revolution Software | https://www.scummvm.org/games/#games-sky |
 | NES | Lala the Magical, by The Mojon Twins | CC BY-NC-SA 3.0 | https://www.mojontwins.com/juegos_mojonos/lala-the-magical/ |
