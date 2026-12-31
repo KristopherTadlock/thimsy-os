@@ -217,7 +217,7 @@ int main() {
         android::base::SetProperty(da::kDefaultKey, "left;builtin;app.two");
         m.session("3;runner:one");
         EXPECT(m.mDpadMode == da::Mode::Left);
-        m.session("");   // the end
+        m.session("4;");   // the end: a new number with no package
         EXPECT(m.mDpadMode == da::Mode::Dpad);
     }
     {   // the same app launched again takes the new default
