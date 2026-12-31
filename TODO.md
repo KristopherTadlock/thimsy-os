@@ -694,6 +694,10 @@ Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Appl
 - [ ] 12. Another emulator still sees no Vulkan device on RK3566 (hakuX and Joey64 only).
 - [ ] 13. With the release of 0e, on a card that had 1.3.0: Applications > hakuX, leave it, start a game. `emulator_config/hakux/cache` has no `classes-*.jsa` any more, not after leaving either. Note the seconds to the library's first picture and for leaving, for the first and the second start, with nothing else running, against 1.3.0's second start (never measured; its first took 16.6 s to the first scan). The first start is to be as fast as the second.
 - [ ] 14. hakuX 1.3.0-2 without the switch: `HAKUX_HLE_CAPS=` (empty) in hakuX's environment on the RG ARC-D, then OutRun 2, Jet Set Radio Future and Halo 2. If they start and are no slower, the switch goes from `hakux-run`, and `test_hakux_run.py` with it.
+- [ ] 15. hakuX 1.3.0-3 and Mesa patch 0006 (CU-HAKUX-LINUX-12), from the image itself: OutRun 2, Jet Set Radio Future and Halo 2 start, one of them played past its title and demo for ten minutes, with nothing drawn wrongly and no crash; the frame rates noted (about 33, 51 and 21 in the titles and demos).
+- [ ] 16. With the same image, Joey64 and one RetroArch Vulkan core draw as before on RK3566 (patch 0006 is in their driver too, with no flag set).
+- [ ] 17. The hotkeys' save, load and fast forward in hakuX: each acts when the keys are let go, the state in slot 10 loads in the running game and after a restart of the game.
+- [ ] 18. Android: hakuX there has no state keys. When a public hakuX has them, `mods/hotkeys/hakux.json` gets F2, F4 and F6 too.
 
 ## Joey64 on Linux (design PR #143, docs/linux/DECISIONS.md CU-JOEY64-LINUX): host-tested, not tried on a device
 

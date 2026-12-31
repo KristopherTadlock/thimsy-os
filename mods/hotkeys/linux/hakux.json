@@ -2,8 +2,11 @@
   "id": "hakux",
   "definitions": ["hakux"],
   "menu_row": true,
-  "note": "hakuX has no save or load state key: its own menu (hakuX Menu in the Quick Menu, or the guide button) has all 10 slots. No fast forward, rewind or disc swap.",
+  "note": "Save and load state use slot 10, on keys of hakuX's Linux build (1.3.0-3); its own menu (hakuX Menu in the Quick Menu, or the guide button) has all 10 slots. Save states are experimental in hakuX. No rewind or disc swap.",
   "actions": {
+    "save_state": {"driver": "key", "key": "F2"},
+    "load_state": {"driver": "key", "key": "F4"},
+    "fast_forward": {"driver": "key", "key": "F6"},
     "menu": {"driver": "key", "key": "ESCAPE"}
   }
 }
