@@ -15,7 +15,10 @@
 # board identity at /usr/share/thimsy/board-id, and mkfs.erofs writes cards/<id>/rootfs.erofs with the tier's EROFS
 # options (lz4hc level and physical cluster size from BR2_CONFIG) or the ones
 # card.conf's CARD_ROOT_PACK names, the
-# timestamp of SOURCE_DATE_EPOCH, a name-based UUID and every file owned by
+# time of the build (build.props' date, the commit's; else SOURCE_DATE_EPOCH) on
+# every file, so that caches kept on /storage and checked against file times
+# (fontconfig's) are not taken for another build's (CU-FONTCACHE), a name-based
+# UUID and every file owned by
 # root (users.table defines no other user). The result must fit the
 # family's root partition: a warning from 75 % of it on, and no release above
 # 90 %, since the partition is as large for the life of a card.
@@ -326,11 +329,22 @@ for id in $plain ${with_bt:+--bluetooth} $with_bt; do
 		card_say "$id: no read-ahead list: its start is not sped up"
 	}
 	rm -f "$out/rootfs.erofs"
+	# The time of every file: the build's own, not SOURCE_DATE_EPOCH, which is Buildroot's
+	# version's date, the same for every build, and which mkfs.erofs takes over -T.
+	times=
+	if [ -f "$stage/usr/share/thimsy/build.props" ]; then
+		times=$(sed -n 's/^ro\.thimsy\.build\.date\.utc=//p' "$stage/usr/share/thimsy/build.props")
+	fi
+	case $times in
+	'' | *[!0-9]*) times=$epoch ;;
+	esac
 	uuid=$(card_uuid "$id:root:$epoch")
 	card_say "$id: mkfs.erofs"
 	# shellcheck disable=SC2086 # two words
-	mkfs.erofs $pack_args -T"$epoch" -U"$uuid" --all-root \
-		"$out/rootfs.erofs" "$stage" || card_die "$id: mkfs.erofs failed"
+	(
+		unset SOURCE_DATE_EPOCH
+		mkfs.erofs $pack_args -T"$times" -U"$uuid" --all-root "$out/rootfs.erofs" "$stage"
+	) || card_die "$id: mkfs.erofs failed"
 	rm -rf "$stage/.start"
 	size=$(card_size "$out/rootfs.erofs")
 	[ "$size" -le "$slot" ] ||

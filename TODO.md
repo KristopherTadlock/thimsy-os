@@ -3801,3 +3801,9 @@ With the card allowed:
 - [ ] The device checks in docs/linux/TEST-PLAN.md, "Saves on the card (CU-CARD-FILES)": first the round trip with a card from Linux to Android and back, then a power cut in the first move, a full card and a write-protected one.
 - [ ] Android: the playlist half is shared code and goes on the Cubes with the next Android build; until then a Cube shows none of the card's playlists.
 - [ ] Owner: the four questions of the audit are open (settings shared between the platforms, asking about another platform's card on Android, the same default emulators, 3DS and Xbox). Settings files stay where they are until then.
+
+## Fonts after a System Update (CU-FONTCACHE, 2026-12-31): written, host-tested, in no build
+
+- [ ] In the next image: `/usr/share/thimsy/fontconfig-cache` holds `*-le64.cache-9` files, and `stat -c %Y /usr/share/fonts/thimsy` is `ro.thimsy.build.date.utc` of `/usr/share/thimsy/build.props`.
+- [ ] A handheld that has caches from an older image on `/storage`, updated: `fc-match "DejaVu Sans Mono"` gives DejaVu as root, with `HOME=/storage`, and with `XDG_CACHE_HOME=/storage/.cache/thimsy` (Nano's). `FC_DEBUG=16 fc-match` shows the system's cache taken and no scan.
+- [ ] When the programs' files get the fixed time (above, "The programs' files have Buildroot's date"), give them the build's time or the time of their last change, so that GStreamer's registry and any like it sees a changed plugin.
