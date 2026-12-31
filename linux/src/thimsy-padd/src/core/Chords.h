@@ -9,8 +9,8 @@
 //   - the function button's tap and hold: nano/NanoDeviceKeysRules.h (devkeys::functionRelease,
 //     functionHold, functionHoldMs, kRecoveryHoldMs), as Nano and
 //     ThimsyDeviceKeys.java decide them;
-//   - the hotkey combo: nano/NanoHotkeyCombo.h (hkcombo::resolve, boolValue, step, kHoldMs and
-//     kWindowMs), as Nano and PhoneWindowManager run it;
+//   - the hotkey combo: nano/NanoHotkeyCombo.h (hkcombo::resolve, startSelectToo, boolValue, step and
+//     kHoldMs), as Nano and PhoneWindowManager run it;
 //   - which button a hotkey or Button Map setting names: nano/NanoPadStandard.h, the table Nano's
 //     standardPadSpec is built from, so a setting is matched by position on every pad (BUTTON_Y is
 //     the top button, as Android's keycode is; controls.md test 37). Each controller's keys are first
@@ -78,20 +78,34 @@
 //   A function button that went down with the menu shown and is still held once it has closed makes no
 //   chord over the game: Start and the Button Map Button open nothing (and stay from the game), any
 //   other key runs no hotkey and is the game's, and no trigger chord is on. Its 10 s emergency stays.
-//   The hotkey combo (hkcombo::step): Start + Select by default, or L3 + R3; both still reach the
-//   game. The combo + a hotkey button runs that hotkey (the button is withheld); the combo held 3 s
-//   on its own quits. It never opens the Quick Menu over a game.
+//   The hotkey combo (hkcombo::step): Off until the user picks L3 + R3 or Start + Select, and then no pad
+//   button is kept from the game or late for it but with the function button. Each of a combo's buttons is kept
+//   from the game while it is held (the owner, 2026-12-30: "those inputs need to be held from the game or
+//   app until release"). Let go without having been part of the combo, the game gets it then, as one short
+//   tap (a Tap action). Once both are down the game gets nothing of them, nor of any button pressed after
+//   them, until both are let go; a stick, the d-pad or a trigger moved meanwhile is held back too
+//   (triggerChord). The combo + a hotkey button runs that hotkey; the combo held 3 s on its own quits,
+//   unless another button was held before it. It never opens the Quick Menu over a game. While an external
+//   controller of player 1's has no L3 or R3 (setPadWithoutSticks), Start + Select is a combo as well as
+//   L3 + R3. Over the browser (setBrowser) Browser Mode is what reads the pad, so the two buttons go to
+//   it, and it keeps them from the page itself (core/BrowserMode.h).
 //   Start + Select + L1 + R1 opens the running emulator's own menu (the owner, 2026-12-27) and runs no
 //   hotkey, whatever hotkeys L1 and R1 have; none runs again until Start and Select are let go. Over a
 //   game whose profile has a "menu" action padd can send (setOwnMenu) the last of the four, pressed in any
-//   order, stays from the game, and the others it has are let go in it (takeLetGo): it never has all four
+//   order, stays from the game, and those of the others it has are let go in it (takeLetGo): it never has all four
 //   (they reset many games), and none stays pressed in an emulator that stops reading the pad. The action
 //   runs once, as the first of L1 and R1 is let go, unless the game has the button that opens its menu
 //   by itself (Flycast's Select): the key would close it again.
-//   RetroArch opens its menu by itself: the second of L1 and R1 gives the game both (takeGiven), as over
+//   RetroArch opens its menu by itself: the last of the four gives the game all of them (takeGiven), as over
 //   a game with no menu, and padd sends nothing.
 //   With the combo on L3 + R3, or off, the same four buttons still open the menu (menuCombo_), as they do
 //   in RetroArch, and Start + Select does nothing else then.
+//   The function button or the combo + a direction of the built-in d-pad, on a device that lacks a stick
+//   (setDpadAxis; nano/NanoDpadAxis.h, CU-DPAD-AXIS): what the d-pad is to games, chosen as the direction is let
+//   go (a DpadAxis action). Every direction pressed then is kept from the game; the first one counts, until all
+//   of them are let go, so a thumb that rolls chooses once. It ends the hold to quit, as any other button does. A
+//   direction held on its own is no key here: it neither stops the combo from arming nor the function button's
+//   hold, as before.
 // Toolbox's "%s Button Opens Quick Menu" off (persist.gammaos.nano.mode_quick_settings, S-9): over a
 //   game the function button is the game's. It reaches the game and arms nothing (no tap, no hold, no
 //   hotkeys, no summons); function + Select still turns the shader, and the hotkey combo still works.
@@ -150,6 +164,7 @@
 #include <vector>
 
 #include "NanoDeviceKeysRules.h"
+#include "NanoDpadAxis.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoPadStandard.h"
 #include "core/Merger.h"
@@ -200,7 +215,7 @@ struct ChordConfig {
     // Button Map Button, but a hotkey: the profile's disc_next (nano-144's nanoIsDiscButton).
     Phys disc = Phys::West;
     // The hotkey combo in effect (hkcombo::resolve); not enabled: off.
-    android::hkcombo::Combo combo = android::hkcombo::startSelect();
+    android::hkcombo::Combo combo;
     bool bindings = true;         // sys.gammaos.bindings.enabled (Controller Bindings)
     bool swap = false;            // persist.gammaos.gamepad.abxy_swap
     // Toolbox's "%s Button Opens Quick Menu" (persist.gammaos.nano.mode_quick_settings) through
@@ -247,12 +262,16 @@ struct ChordAction {
     // it began, for thimsy-rescue). Menu: ask for the game's own menu (no Nano menu over it).
     // GoHome: Back held 3 s (quitSent: this hold's long press already quit the game), or the function
     // button with holdHome. The menu of L1 + R1 + Start + Select is a Hotkey, "menu".
-    enum class Kind { Summon, Hotkey, Quit, Emergency, Shader, Back, Function, FunctionHold, Menu, GoHome };
+    // Tap: a combo button was let go and was no hotkey: the game gets a short press of it (key).
+    // DpadAxis: D-pad Acts As chosen by its hotkey (key: a dpadaxis::Mode).
+    enum class Kind {
+        Summon, Hotkey, Quit, Emergency, Shader, Back, Function, FunctionHold, Menu, GoHome, Tap, DpadAxis
+    };
     Kind kind = Kind::Summon;
     int summon = 0;       // Summon: 1 Quick Menu, 2 Applications, 3 button map
     int controller = 0;   // the controller that made the chord (Chords::kBuiltIn or a player)
     std::string hotkey;   // Hotkey: save_state, load_state, fast_forward, rewind, disc_next, menu
-    int key = -1;         // Back: the code to send on the controller's pad
+    int key = -1;         // Back, Tap: the code to send on the controller's pad; DpadAxis: the mode
     bool down = false;    // Function, FunctionHold: held now
     bool quitSent = false;  // GoHome: the long press of the same hold already sent Quit
     int64_t holdSinceMs = 0;  // FunctionHold down: the CLOCK_MONOTONIC ms the hold began
@@ -295,6 +314,30 @@ class Chords {
         ownMenu_ = on;
         ownMenuButton_ = button;
     }
+    // Browser Mode reads the pad: the combo's two buttons are its, not kept here.
+    void setBrowser(bool on) { browser_ = on; }
+    // An external controller of player 1's lacks L3 or R3: Start + Select is a hotkey combo too while the one
+    // in effect needs them (hkcombo::startSelectToo). A change drops a Start + Select under way.
+    void setPadWithoutSticks(bool on);
+    // Start + Select is a hotkey combo now, beside config().combo.
+    bool startSelectToo() const { return android::hkcombo::startSelectToo(cfg_.combo, padWithoutSticks_); }
+    // The combo's buttons held now were used for something else (Mouse Mode's switch, the device going to
+    // sleep): let go, the game gets no tap of them.
+    void spendCombo();
+    // L1 + R1 + Start + Select all came down over a game since the last call: an emulator that has a menu opens it,
+    // by its own setting (RetroArch) or by the hotkey that follows.
+    bool takeMenuButtons() {
+        const bool was = menuButtons_;
+        menuButtons_ = false;
+        return was;
+    }
+    // The D-pad Acts As hotkeys act now: the device lacks a stick, and neither the browser nor Mouse Mode has the
+    // pad. Off, a direction that waits runs nothing, and the next ones are the game's.
+    void setDpadAxis(bool on) { dpadAxis_ = on; }
+    // The hook hears the built-in d-pad (Merger::setDpadKeys), whose directions are then no other button to the
+    // combo or the function button, as on every pad whose d-pad is an axis. Off, a direction is a button like any
+    // other, as PhoneWindowManager takes a d-pad that sends keys (combo_other_buttons in the shared cases).
+    void setDpadKeys(bool on) { dpadKeys_ = on; }
     // The menu is shown (intercept on). A change cancels the holds that quit, not the 10 s emergency
     // nor plain Back's 3 s guarantee.
     void setMenuShown(bool shown);
@@ -308,7 +351,7 @@ class Chords {
     std::set<uint16_t> keys(int controller, const std::vector<KeyEdge>& edges, int64_t nowNs,
                             std::vector<ChordAction>* out);
     // Presses kept from this controller's device until now that the game gets after all, by the device's
-    // codes (L1 + R1 + Start + Select, hkcombo::kGiveBack), once. The caller stops keeping them in the same
+    // codes (L1 + R1 + Start + Select over RetroArch, hkcombo::kGiveBack), once. The caller stops keeping them in the same
     // batch, so their press goes out with the key that gave them back and their release when it comes.
     std::set<uint16_t> takeGiven(int controller);
     // Buttons the game has that this controller lets go in it now, though they are still held: L1, R1,
@@ -332,10 +375,10 @@ class Chords {
     bool comboArmed() const { return combo_.armed; }
     // A trigger chord is on now: padd acts over a game with the menu hidden, Universal
     // Hotkeys on, and either a function button held and the system's (Toolbox's switch), or
-    // the hotkey combo armed with Controller Bindings on. The function button counts only when it went
+    // the hotkey combo armed with Controller Bindings on, until both of its buttons are let go. The function button counts only when it went
     // down over the game (a hold from under a menu since closed is not one). Android's triggerChordAllowed
     // exactly: Controller Bindings gates the combo's block, not the function button's. The
-    // Router tells player 1's Merger when this changes (core/TriggerGate.h).
+    // Router tells player 1's Merger when this changes (core/TriggerGate.h, nano/NanoChordAxes.h).
     bool triggerChord() const;
     // The function button's state last sent (a Function action), tests.
     bool functionShown() const { return fnShown_; }
@@ -363,7 +406,7 @@ class Chords {
     void armGoHome(int64_t now, bool sharedBack);
     // Any key held on any pad, other than code on controller (fnHoldClean_).
     bool otherHeld(int controller, uint16_t code) const;
-    // A key on controller that, held, keeps the hotkey combo from chording: Android's
+    // A key on controller that, held before the hotkey combo, stops its hold to quit: Android's
     // ThimsyDeviceKeys.comboOtherButtons (cases.json combo_other_buttons) by the code padd hears.
     // A, B, X, Y, L1, R1, L2, R2, L3, R3, Start and Select by position (NanoPadStandard.h) and the
     // d-pad's keys, less the combo's own two. Home, a function button and the keys no standard pad
@@ -387,7 +430,10 @@ class Chords {
     void dropWaits();
     // One key edge through hkcombo::step; returns whether to keep it from the game (its hotkey waits).
     bool comboKey(int controller, uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out);
-    // The same for one of the two chords: combo_, or menuCombo_, which has only the menu.
+    // The key for one of the two chords, and one edge through it: combo_, or menuCombo_, which has only the
+    // menu unless startSelectToo().
+    android::hkcombo::ChordKey chordKey(const android::hkcombo::ChordState& s, const android::hkcombo::Combo& combo,
+                                        int controller, uint16_t code, bool down, int64_t now) const;
     bool stepCombo(android::hkcombo::ChordState* s, const android::hkcombo::Combo& combo, int controller,
                    uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out);
     // The combo's buttons went without being let go (codes: gamepad.rst's; null: the whole controller).
@@ -405,6 +451,9 @@ class Chords {
     void publishFunction(std::vector<ChordAction>* out);
     // Sends the clean hold's start or end when it changed (thimsy-rescue's D5 take-over).
     void publishHold(int64_t nowNs, std::vector<ChordAction>* out);
+    // A direction of the built-in d-pad (BTN_DPAD_*). True: kept from the game.
+    bool dpadPress(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
+    void dpadRelease(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     bool press(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
     void release(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out);
 
@@ -419,6 +468,10 @@ class Chords {
     bool game_ = false;   // a game runs (the stage's, or one without a stage)
     bool shown_ = false;
     std::map<int, std::set<uint16_t>> held_;  // controller -> keys physically held
+    bool dpadAxis_ = false;         // setDpadAxis
+    bool dpadKeys_ = false;         // setDpadKeys
+    bool menuButtons_ = false;      // takeMenuButtons
+    std::set<uint16_t> dpadKept_;   // the directions kept from the game, still held (never in held_)
 
     bool armed_ = false;      // the function button went down while a game ran or the menu was shown
     // A function button of this hold went down over a game with the menu hidden. False: the hold is the
@@ -437,8 +490,11 @@ class Chords {
 
     android::hkcombo::ChordState combo_;  // downDev: the controller each combo button came from
     int64_t comboHoldAt_ = -1;            // the combo's hold to quit
-    // Start + Select while it is not the combo: only for the menu of L1 + R1 + Start + Select.
+    // Start + Select while it is not the combo: for the menu of L1 + R1 + Start + Select, and a hotkey
+    // combo as well with startSelectToo().
     android::hkcombo::ChordState menuCombo_;
+    bool padWithoutSticks_ = false;
+    bool browser_ = false;
     bool ownMenu_ = false;                // setOwnMenu
     int ownMenuButton_ = -1;
 

@@ -22,7 +22,8 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   button, and a phys starting `thimsy-padd/`, so Nano's `NanoAbxy` reads each pad by its print.
 - **The hotkey layer** while a game runs (the stage's `sys.thimsy.stage.pid`, or with no stage the
   session's `sys.thimsy.game.pid`) or the menu is shown: the function button (`pad.hotkey.button`,
-  or `BTN_MODE` on any of player 1's pads), chords across them, the hotkey combo, the 3 s hold to quit (on a
+  or `BTN_MODE` on any of player 1's pads), chords across them, the hotkey combo (off by default; once chosen its buttons, and whatever is pressed or moved with
+  them, never reach the game, and one alone is a tap as it is let go: CU-HOTKEY-HOLD), the 3 s hold to quit (on a
   device with no Back button a 2 s hold goes Home instead, as Back's 3 s does: `go_home`, the overlay up, the
   game's quit) and the 10 s emergency. Summons are written to Android's `sys.gammaos.nano.qs_summon`, `show_overlay` and
   `bmap_dev` and sent on the tap; with no Nano menu over the game (`sys.thimsy.overlay.path` unset
@@ -93,6 +94,14 @@ What it does (the menus, the hotkeys, ABXY Swap, Mouse Mode and Thimsy Keys are 
   patterns, the search and the writes (gammapad is to use the same on Android); a pad with none is
   left alone. The pads of one Xbox 360 wireless receiver have their rings in one directory: padd notes
   each pad's own as it comes, and writes nothing when it is not certain whose is whose.
+- **D-pad Acts As** (`nano/NanoDpadAxis.h`, CU-DPAD-AXIS) where `pad.sticks` lacks a stick: the built-in D-pad
+  as the left or right stick, or with the four buttons as both, over a game or app. The hotkey combo or the
+  function button with a direction chooses (Chords), the Quick Menu writes `sys.gammaos.gamepad.dpad_axis`, and
+  every start and end of a game puts the D-pad back unless `persist.gammaos.gamepad.dpad_axis_reset` is 0. So does
+  opening an emulator's own menu from a mode it could not be worked in; a launch Keep Running parked has its mode back.
+- **The browser's layouts** (`nano/NanoBrowserPad.h`, CU-BROWSER-PADS) by the same `pad.sticks`: with one stick it
+  points and the D-pad scrolls; with none the D-pad points and L2/R2 scroll. Both begin in cursor mode at each
+  launch. Player 1's external controller has the layout for two sticks; the pad used last decides (BrowserMode).
 - **The pad settings** (`docs/linux/controls.md` 11.8): Gamepad Settings' stick transforms (Invert
   Left and Right Stick, Global Sensitivity, Analog to D-Pad, D-Pad to Analog), Button and Axis Remap,
   Button Combo Map, Axis to Button, Button to Trigger Axis and the Passthrough Blacklist on every pad's

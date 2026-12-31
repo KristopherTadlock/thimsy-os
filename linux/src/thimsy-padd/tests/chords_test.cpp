@@ -39,6 +39,8 @@ std::string fmt(const ChordAction& a) {
         case ChordAction::Kind::Function: return "";
         case ChordAction::Kind::FunctionHold: return "";
         case ChordAction::Kind::Menu: return "menu " + std::to_string(a.controller);
+        case ChordAction::Kind::Tap: return "tap " + std::to_string(a.key);
+        case ChordAction::Kind::DpadAxis: return "d-pad " + std::to_string(a.key);
         case ChordAction::Kind::GoHome: return std::string("go-home") + (a.quitSent ? " quit-sent" : "");
     }
     return "?";
@@ -50,6 +52,7 @@ class ChordsTest : public ::testing::Test {
     void SetUp() override {
         ChordConfig c;
         c.hotkey = BTN_MODE;
+        c.combo = android::hkcombo::startSelect();  // chosen: it is Off by default (WithNoComboChosen...)
         chords.setConfig(c);
         chords.setGameRunning(true);
     }
@@ -107,9 +110,9 @@ TEST_F(ChordsTest, OnlyTheBuiltInPadsHotkeyButtonIsOneThere) {
     chords.setConfig(c);
     EXPECT_TRUE(key(kPad, BTN_SELECT, true, 0));
     key(kPad, BTN_SELECT, false, 100);
-    EXPECT_FALSE(key(2, BTN_SELECT, true, 200));  // an external pad's Select is Select
+    EXPECT_TRUE(key(2, BTN_SELECT, true, 200));  // an external pad's Select is Select: half of the combo
     key(2, BTN_SELECT, false, 300);
-    EXPECT_EQ(actions, Strings{"summon 1 -1"});
+    EXPECT_EQ(actions, (Strings{"summon 1 -1", "tap 314"}));
 }
 
 TEST_F(ChordsTest, AfterAChordTheReleaseOpensNothing) {
@@ -459,6 +462,9 @@ TEST_F(ChordsTest, OpeningTheMenuEndsTheCombosHoldAndHotkeys) {
     EXPECT_EQ(chords.nextDeadlineNs(), -1);
     tick(4000);
     EXPECT_FALSE(key(kPad, BTN_TR, true, 4100));
+    key(kPad, BTN_SELECT, false, 4200);
+    chords.setMenuShown(false);
+    key(kPad, BTN_START, false, 4300);  // no tap in the game either
     EXPECT_TRUE(actions.empty());
 }
 
@@ -482,20 +488,24 @@ TEST_F(ChordsTest, AGameStartingOrEndingForgetsTheChord) {
 }
 
 TEST_F(ChordsTest, TheComboFromOneController) {
-    EXPECT_FALSE(key(kPad, BTN_START, true, 0));
-    EXPECT_FALSE(key(kPad, BTN_SELECT, true, 50));  // both still reach the game
+    EXPECT_TRUE(key(kPad, BTN_START, true, 0));
+    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 50));  // neither reaches the game
     EXPECT_TRUE(key(kPad, BTN_TR, true, 100));
     key(kPad, BTN_TR, false, 150);
-    EXPECT_FALSE(key(kPad, BTN_SOUTH, true, 200));  // not a hotkey button: reaches the game
+    EXPECT_TRUE(key(kPad, BTN_SOUTH, true, 200));  // no hotkey button: kept all the same
     key(kPad, BTN_SOUTH, false, 250);
     key(kPad, BTN_SELECT, false, 300);
+    EXPECT_TRUE(key(kPad, BTN_EAST, true, 305));  // Start is still held
+    key(kPad, BTN_EAST, false, 306);
     key(kPad, BTN_START, false, 310);
+    EXPECT_FALSE(key(kPad, BTN_EAST, true, 400));  // over: the game's again
+    key(kPad, BTN_EAST, false, 410);
     tick(5000);
     EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
 }
 
 TEST_F(ChordsTest, TheComboPressedInOneReport) {
-    EXPECT_TRUE(report(kPad, {{BTN_SELECT, true}, {BTN_START, true}}, 0).empty());  // both the game's
+    EXPECT_EQ(report(kPad, {{BTN_SELECT, true}, {BTN_START, true}}, 0), (Codes{BTN_SELECT, BTN_START}));
     EXPECT_EQ(chords.nextDeadlineNs(), 3000 * kMs);
     EXPECT_TRUE(key(kPad, BTN_TR, true, 100));
     key(kPad, BTN_TR, false, 200);
@@ -511,19 +521,128 @@ TEST_F(ChordsTest, TheComboHeldQuitsAndNeverOpensTheMenu) {
     EXPECT_EQ(actions, Strings{"quit -1"});
 }
 
-TEST_F(ChordsTest, TheComboIsNoChordAcrossPadsOrWithAnotherButtonHeld) {
+TEST_F(ChordsTest, TheComboIsNoChordAcrossPads) {
     key(kPad, BTN_START, true, 0);
     key(2, BTN_SELECT, true, 10);
     EXPECT_FALSE(key(kPad, BTN_TR, true, 20));
     key(kPad, BTN_TR, false, 30);
-    key(2, BTN_SELECT, false, 40);
-    key(kPad, BTN_START, false, 50);
-    key(kPad, BTN_SOUTH, true, 100);  // A + B + Start + Select resets many games
-    key(kPad, BTN_START, true, 110);
-    key(kPad, BTN_SELECT, true, 120);
-    EXPECT_FALSE(key(kPad, BTN_TR, true, 130));
-    tick(10000);
     EXPECT_TRUE(actions.empty());
+    key(2, BTN_SELECT, false, 40);  // each was its own press: a tap each
+    key(kPad, BTN_START, false, 50);
+    EXPECT_EQ(actions, (Strings{"tap 314", "tap 315"}));
+}
+
+// A button held before the combo stays the game's and runs no hotkey; the combo works, but does not quit.
+TEST_F(ChordsTest, TheComboWithAnotherButtonHeldRunsHotkeysAndQuitsNothing) {
+    EXPECT_FALSE(key(kPad, BTN_SOUTH, true, 100));
+    EXPECT_TRUE(key(kPad, BTN_START, true, 110));
+    EXPECT_TRUE(key(kPad, BTN_SELECT, true, 120));
+    tick(10000);
+    key(kPad, BTN_SOUTH, false, 10010);
+    EXPECT_TRUE(actions.empty());
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 10020));
+    key(kPad, BTN_TR, false, 10030);
+    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+}
+
+// ---- the combo's buttons are kept while held (CU-HOTKEY-HOLD-1). The rules are in cases.json; here what the
+// layer adds to them ----
+
+TEST_F(ChordsTest, AComboButtonLetGoIsATapHoweverLongItWasHeld) {
+    EXPECT_TRUE(key(kPad, BTN_START, true, 0));
+    tick(20000);
+    EXPECT_TRUE(actions.empty());  // nothing while it is held, however long: no timer decides
+    key(kPad, BTN_START, false, 20001);
+    EXPECT_EQ(actions, Strings{"tap 315"});
+}
+
+// The owner, 2026-12-30: "the binding of hotkeys to controller inputs should be default off" and "the
+// anbernic/home/function buttons are always enabled".
+TEST_F(ChordsTest, WithNoComboChosenEveryPadButtonIsTheGames) {
+    chords.setConfig(chordConfigFrom([](const std::string&) { return std::string(); }, BTN_MODE, true));
+    EXPECT_FALSE(chords.config().combo.enabled);
+    for (bool withoutSticks : {false, true}) {   // a controller without L3 or R3 brings no combo either
+        SCOPED_TRACE(withoutSticks);
+        chords.setPadWithoutSticks(withoutSticks);
+        const std::vector<uint16_t> all = {BTN_THUMBL, BTN_THUMBR, BTN_START, BTN_SELECT, BTN_SOUTH, BTN_EAST, BTN_NORTH,
+                                           BTN_WEST,   BTN_TL,     BTN_TR,    BTN_TL2,    BTN_TR2};
+        for (uint16_t code : all) EXPECT_FALSE(key(kPad, code, true, 100)) << code;
+        EXPECT_FALSE(chords.triggerChord());
+        EXPECT_EQ(chords.nextDeadlineNs(), -1);   // no hold to quit
+        tick(9000);
+        for (uint16_t code : all) EXPECT_FALSE(key(kPad, code, false, 9100)) << code;
+        EXPECT_TRUE(actions.empty());
+    }
+    // The function button has its hotkeys, and what it uses stays from the game.
+    key(kPad, BTN_MODE, true, 10000);
+    EXPECT_TRUE(chords.triggerChord());
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 10100));
+    key(kPad, BTN_TR, false, 10200);
+    key(kPad, BTN_MODE, false, 10300);
+    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+}
+
+TEST_F(ChordsTest, WithL3AndR3StartAndSelectAreTheGames) {
+    ChordConfig c = chords.config();
+    c.combo = android::hkcombo::resolve("BUTTON_THUMBL+BUTTON_THUMBR", "", true);
+    chords.setConfig(c);
+    EXPECT_FALSE(key(kPad, BTN_START, true, 0));
+    EXPECT_FALSE(key(kPad, BTN_SELECT, true, 10));
+    tick(9000);
+    EXPECT_FALSE(key(kPad, BTN_SOUTH, true, 9010));  // A + B + Start + Select, a port's own quit
+    for (uint16_t code : {BTN_SOUTH, BTN_START, BTN_SELECT}) key(kPad, code, false, 9100);
+    EXPECT_TRUE(actions.empty());
+}
+
+// An external controller without L3 or R3 (player 1's): Start + Select is a combo beside L3 + R3, the hold to
+// quit included, and is the game's again when that controller has gone.
+TEST_F(ChordsTest, AControllerWithoutStickClicksHasStartAndSelect) {
+    ChordConfig c = chords.config();
+    c.combo = android::hkcombo::resolve("BUTTON_THUMBL+BUTTON_THUMBR", "", true);
+    chords.setConfig(c);
+    chords.setPadWithoutSticks(true);
+    EXPECT_TRUE(key(2, BTN_START, true, 0));
+    EXPECT_TRUE(key(2, BTN_SELECT, true, 10));
+    EXPECT_TRUE(key(2, BTN_TR, true, 100));
+    key(2, BTN_TR, false, 150);
+    for (uint16_t code : {BTN_START, BTN_SELECT}) key(2, code, false, 200);
+    key(2, BTN_START, true, 1000);
+    key(2, BTN_SELECT, true, 1010);
+    tick(4010);
+    for (uint16_t code : {BTN_START, BTN_SELECT}) key(2, code, false, 4100);
+    key(kPad, BTN_THUMBL, true, 5000);
+    key(kPad, BTN_THUMBR, true, 5010);
+    key(kPad, BTN_TL, true, 5100);
+    key(kPad, BTN_TL, false, 5150);
+    for (uint16_t code : {BTN_THUMBL, BTN_THUMBR}) key(kPad, code, false, 5200);
+    EXPECT_EQ(actions, (Strings{"hotkey save_state 2", "quit 2", "hotkey load_state -1"}));
+    chords.setPadWithoutSticks(false);
+    EXPECT_FALSE(key(kPad, BTN_START, true, 6000));
+}
+
+// A setting changed, the hotkeys or the bindings turned off, a menu, the game's end or the controller's under
+// a held combo button: its release is no tap in what is there then.
+TEST_F(ChordsTest, WhatChangesUnderAHeldComboButtonLeavesNoTap) {
+    const ChordConfig all = chords.config();
+    int64_t t = 0;
+    for (int how = 0; how < 7; ++how) {
+        SCOPED_TRACE(how);
+        EXPECT_TRUE(key(kPad, BTN_START, true, t += 100));
+        ChordConfig c = all;
+        if (how == 0) c.combo = android::hkcombo::resolve("BUTTON_THUMBL+BUTTON_THUMBR", "", true);
+        if (how == 1) c.hotkeysEnabled = false;
+        if (how == 2) c.bindings = false;
+        chords.setConfig(c);
+        if (how == 3) chords.setMenuShown(true);
+        if (how == 4) chords.setGameRunning(false);
+        if (how == 5) chords.controllerGone(kPad);
+        if (how == 6) chords.spendCombo();  // asleep, or Mouse Mode's
+        key(kPad, BTN_START, false, t += 100);
+        chords.setConfig(all);
+        chords.setMenuShown(false);
+        chords.setGameRunning(true);
+        EXPECT_TRUE(actions.empty());
+    }
 }
 
 // ---- hotkeys run as their button is let go: what drops one, and L1 + R1 on Start + Select. What both
@@ -611,7 +730,7 @@ TEST_F(ChordsTest, TheFourButtonsInOneReportAreTheGames) {
     key(kPad, BTN_START, true, 0);
     key(kPad, BTN_SELECT, true, 10);
     EXPECT_EQ(report(kPad, {{BTN_TL, true}, {BTN_TR, true}}, 100), Codes{});
-    EXPECT_EQ(chords.takeGiven(kPad), Codes{});  // neither was ever kept
+    EXPECT_EQ(chords.takeGiven(kPad), (Codes{BTN_SELECT, BTN_START}));  // L1 and R1 were never kept
     report(kPad, {{BTN_TL, false}, {BTN_TR, false}}, 200);
     tick(20000);
     EXPECT_TRUE(actions.empty());
@@ -623,20 +742,19 @@ TEST_F(ChordsTest, AGivenBackPressIsSaidOnce) {
     EXPECT_TRUE(key(kPad, BTN_TL, true, 100));
     EXPECT_FALSE(key(kPad, BTN_TR, true, 400));
     EXPECT_EQ(chords.takeGiven(2), Codes{});
-    EXPECT_EQ(chords.takeGiven(kPad), Codes{BTN_TL});
+    EXPECT_EQ(chords.takeGiven(kPad), (Codes{BTN_TL, BTN_SELECT, BTN_START}));
     EXPECT_EQ(chords.takeGiven(kPad), Codes{});
 }
 
 // Over an emulator whose menu padd opens (setOwnMenu): the last of the four stays from the game, and the
-// others it has are let go in it then.
+// others it has are let go in it then (with Start + Select as the combo it has none).
 TEST_F(ChordsTest, TheFourButtonsOpenTheEmulatorsMenuAndLeaveNoneDown) {
     chords.setOwnMenu(true);
     key(kPad, BTN_START, true, 0);
     key(kPad, BTN_SELECT, true, 10);
     EXPECT_TRUE(key(kPad, BTN_TL, true, 100));
     EXPECT_TRUE(key(kPad, BTN_TR, true, 400));
-    EXPECT_EQ(chords.takeLetGo(kPad), (Codes{BTN_SELECT, BTN_START}));
-    EXPECT_EQ(chords.takeLetGo(kPad), Codes{});  // said once
+    EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
     tick(9000);  // no hold to quit
     EXPECT_EQ(chords.takeGiven(kPad), Codes{});
     EXPECT_TRUE(actions.empty());  // nothing before the release
@@ -644,7 +762,7 @@ TEST_F(ChordsTest, TheFourButtonsOpenTheEmulatorsMenuAndLeaveNoneDown) {
     EXPECT_EQ(actions, Strings{"hotkey menu -1"});
     EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
     key(kPad, BTN_TL, false, 9200);
-    EXPECT_FALSE(key(kPad, BTN_TR2, true, 9300));  // no hotkey until both are up
+    EXPECT_TRUE(key(kPad, BTN_TR2, true, 9300));  // kept, and no hotkey, until both are up
     key(kPad, BTN_TR2, false, 9400);
     key(kPad, BTN_START, false, 9500);
     key(kPad, BTN_SELECT, false, 9600);
@@ -662,7 +780,7 @@ TEST_F(ChordsTest, TheMenusButtonsInOneReportOpenItOnce) {
 }
 
 // In each of the 24 orders the game never has all four, has none left once the last is pressed, and the menu
-// opens once. An emulator that opens it with Select by itself gets the key only when Select stayed from it.
+// opens once. An emulator that opens it with Select by itself never had Select, so it gets the key too.
 TEST_F(ChordsTest, TheMenuOpensInEveryOrder) {
     int64_t t = 0;
     for (int own : {-1, BTN_SELECT}) {
@@ -685,7 +803,7 @@ TEST_F(ChordsTest, TheMenuOpensInEveryOrder) {
             EXPECT_EQ(game, Codes{});
             EXPECT_TRUE(actions.empty());
             for (uint16_t code : order) key(kPad, code, false, t += 50);
-            EXPECT_EQ(actions, own < 0 || order[3] == own ? Strings{"hotkey menu -1"} : Strings{});
+            EXPECT_EQ(actions, Strings{"hotkey menu -1"});
         } while (std::next_permutation(order.begin(), order.end()));
         EXPECT_EQ(orders, 24);
     }
@@ -706,10 +824,10 @@ TEST_F(ChordsTest, TheMenuOpensWhenStartOrSelectIsPressedAgain) {
             key(kPad, BTN_SELECT, true, t += 50);
             EXPECT_TRUE(key(kPad, first, true, t += 50));
             key(kPad, slips, false, t += 50);
-            EXPECT_FALSE(key(kPad, second, true, t += 50));
-            EXPECT_EQ(chords.takeGiven(kPad), Codes{first});  // two shoulder buttons, so far
+            EXPECT_TRUE(key(kPad, second, true, t += 50));  // the combo is not over: kept as well
+            EXPECT_EQ(chords.takeGiven(kPad), Codes{});
             EXPECT_TRUE(key(kPad, slips, true, t += 50));
-            EXPECT_EQ(chords.takeLetGo(kPad), (Codes{first, second, stays}));
+            EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
             key(kPad, first, false, t += 50);
             EXPECT_EQ(actions, Strings{"hotkey menu -1"});
             for (uint16_t code : Codes{second, BTN_START, BTN_SELECT}) key(kPad, code, false, t += 50);
@@ -724,7 +842,7 @@ TEST_F(ChordsTest, TheMenuOpensWhenStartOrSelectIsPressedAgain) {
             key(kPad, slips, false, t += 50);
             key(kPad, second, true, t += 50);
             EXPECT_FALSE(key(kPad, slips, true, t += 50));
-            EXPECT_EQ(chords.takeGiven(kPad), Codes{first});
+            EXPECT_EQ(chords.takeGiven(kPad), (Codes{first, second, stays}));
             EXPECT_FALSE(key(kPad, BTN_TR2, true, t += 50));
             tick(t += 5000);
             for (uint16_t code : Codes{BTN_TR2, first, second, BTN_START, BTN_SELECT}) key(kPad, code, false, t += 50);
@@ -740,9 +858,9 @@ TEST_F(ChordsTest, TheGameNeverHasTheFourAfterTheMenuEither) {
     for (uint16_t code : {BTN_START, BTN_SELECT, BTN_TL, BTN_TR}) key(kPad, code, true, t += 50);
     for (uint16_t code : {BTN_TL, BTN_TR, BTN_SELECT}) key(kPad, code, false, t += 50);
     chords.takeLetGo(kPad);
-    for (uint16_t code : {BTN_SELECT, BTN_TL}) EXPECT_FALSE(key(kPad, code, true, t += 50));
+    for (uint16_t code : {BTN_SELECT, BTN_TL}) EXPECT_TRUE(key(kPad, code, true, t += 50));
     EXPECT_TRUE(key(kPad, BTN_TR, true, t += 50));
-    EXPECT_EQ(chords.takeLetGo(kPad), (Codes{BTN_TL, BTN_SELECT, BTN_START}));  // Start has been since the menu
+    EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
     for (uint16_t code : {BTN_TL, BTN_TR, BTN_SELECT, BTN_START}) key(kPad, code, false, t += 50);
     EXPECT_EQ(actions, Strings{"hotkey menu -1"});
 }
@@ -771,7 +889,7 @@ TEST_F(ChordsTest, TheFourMustBeOneControllers) {
     key(kPad, BTN_TL, true, 0);
     key(kPad, BTN_START, true, 10);
     key(3, BTN_TR, true, 20);
-    EXPECT_FALSE(key(3, BTN_SELECT, true, 30));
+    EXPECT_TRUE(key(3, BTN_SELECT, true, 30));  // as half of the combo
     EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
     EXPECT_EQ(chords.takeLetGo(3), Codes{});
     key(kPad, BTN_TL, false, 100);
@@ -790,7 +908,7 @@ TEST_F(ChordsTest, AMenuThatWaitsIsDroppedAsAHotkeyIs) {
         key(kPad, BTN_SELECT, true, t += 10);
         EXPECT_TRUE(key(kPad, BTN_TL, true, t += 10));
         EXPECT_TRUE(key(kPad, BTN_TR, true, t += 10));
-        EXPECT_EQ(chords.takeLetGo(kPad), (Codes{BTN_SELECT, BTN_START}));
+        EXPECT_EQ(chords.takeLetGo(kPad), Codes{});
         if (how == 0) chords.setMenuShown(true);
         else if (how == 1) chords.setGameRunning(false);
         else if (how == 2) chords.controllerGone(kPad);
@@ -855,21 +973,21 @@ TEST_F(ChordsTest, NoMenuWithHotkeysOrBindingsOff) {
     }
 }
 
-TEST_F(ChordsTest, AStickClickComboNeedsItsWindow) {
+TEST_F(ChordsTest, NoTimeDecidesWhetherItIsTheCombo) {
     ChordConfig c = chords.config();
     ASSERT_TRUE(android::hkcombo::parse("BUTTON_THUMBL+BUTTON_THUMBR", &c.combo));
     chords.setConfig(c);
-    key(kPad, BTN_THUMBL, true, 0);
-    key(kPad, BTN_THUMBR, true, 500);  // past 200 ms: a sprint, then R3
-    EXPECT_FALSE(key(kPad, BTN_TR, true, 600));
-    key(kPad, BTN_TR, false, 650);
-    key(kPad, BTN_THUMBR, false, 700);
-    key(kPad, BTN_THUMBL, false, 700);
-    key(kPad, BTN_THUMBL, true, 1000);
-    key(kPad, BTN_THUMBR, true, 1150);
-    EXPECT_TRUE(key(kPad, BTN_TR, true, 1200));
-    key(kPad, BTN_TR, false, 1300);
-    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+    int64_t t = 0;
+    for (int64_t gap : {1, 199, 201, 5000}) {
+        SCOPED_TRACE(gap);
+        actions.clear();
+        EXPECT_TRUE(key(kPad, BTN_THUMBL, true, t += 1000));
+        EXPECT_TRUE(key(kPad, BTN_THUMBR, true, t += gap));
+        EXPECT_TRUE(key(kPad, BTN_TR, true, t += 10));
+        key(kPad, BTN_TR, false, t += 10);
+        for (uint16_t code : {BTN_THUMBL, BTN_THUMBR}) key(kPad, code, false, t += 10);
+        EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+    }
 }
 
 TEST_F(ChordsTest, TheComboNeedsBindingsAndHotkeys) {
@@ -1001,10 +1119,11 @@ TEST(ChordConfig, EachStoreKeyReachesItsSetting) {
     EXPECT_EQ(c.combo.value(), "BUTTON_THUMBL+BUTTON_THUMBR");
     EXPECT_FALSE(c.bindings);
     EXPECT_TRUE(c.swap);
-    // The legacy switch decides while the combo is unset, and stickClicks reaches resolve.
+    // The legacy switch counts while the combo is unset, and stickClicks reaches resolve.
     p.erase("persist.gammaos.hotkeys.combo");
-    p["persist.gammaos.hotkeys.startselect"] = "0";
     EXPECT_FALSE(chordConfigFrom(prop, BTN_MODE, true).combo.enabled);
+    p["persist.gammaos.hotkeys.startselect"] = "1";
+    EXPECT_EQ(chordConfigFrom(prop, BTN_MODE, true).combo.value(), "BUTTON_START+BUTTON_SELECT");
     p["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
     EXPECT_EQ(chordConfigFrom(prop, BTN_MODE, false).combo.value(), "BUTTON_START+BUTTON_SELECT");
     // The protocol header's key is NanoHotkeyCombo.h's.
@@ -1121,12 +1240,13 @@ TEST_F(ChordsTest, FunctionPlusSelectIsTheShaderHiddenOrShown) {
 }
 
 TEST_F(ChordsTest, SelectAloneAndOnTheHomeIsNoShader) {
-    EXPECT_FALSE(key(kPad, BTN_SELECT, true, 0));
+    key(kPad, BTN_SELECT, true, 0);
     key(kPad, BTN_SELECT, false, 100);
+    EXPECT_EQ(actions, Strings{"tap 314"});
     chords.setGameRunning(false);  // the home: Nano's own chord
     EXPECT_FALSE(key(kPad, BTN_MODE, true, 200));
     EXPECT_FALSE(key(kPad, BTN_SELECT, true, 300));
-    EXPECT_TRUE(actions.empty());
+    EXPECT_EQ(actions, Strings{"tap 314"});
 }
 
 TEST(ChordRules, TheShaderSwitchFlipsAsAndroidReadsIt) {
@@ -1161,7 +1281,7 @@ TEST_F(ChordsTest, TheToolboxSwitchOffGivesTheButtonToTheGame) {
     EXPECT_EQ(chords.nextDeadlineNs(), -1);  // no hold to quit, no emergency over a game
     EXPECT_FALSE(key(kPad, BTN_TR, true, 300));     // no hotkey: R1 is the game's
     key(kPad, BTN_TR, false, 350);
-    EXPECT_FALSE(key(kPad, BTN_START, true, 400));  // no Applications
+    key(kPad, BTN_START, true, 400);  // no Applications: Start, half of the combo, is a tap
     key(kPad, BTN_START, false, 450);
     EXPECT_FALSE(key(kPad, BTN_SOUTH, true, 500));  // no button map
     key(kPad, BTN_SOUTH, false, 550);
@@ -1175,7 +1295,7 @@ TEST_F(ChordsTest, TheToolboxSwitchOffGivesTheButtonToTheGame) {
     key(kPad, BTN_TR, false, 6150);
     key(kPad, BTN_SELECT, false, 6200);
     key(kPad, BTN_START, false, 6200);
-    EXPECT_EQ(actions, (Strings{"shader -1", "hotkey save_state -1"}));
+    EXPECT_EQ(actions, (Strings{"tap 315", "shader -1", "hotkey save_state -1"}));
 }
 
 TEST_F(ChordsTest, TheToolboxSwitchOffWithTheMenuShown) {
@@ -2108,29 +2228,27 @@ TEST_F(ChordsTest, TriggerChordWhileTheComboIsArmed) {
     key(kPad, BTN_START, false, 100);
     key(kPad, BTN_SELECT, false, 100);
     EXPECT_FALSE(chords.triggerChord());
-    // A trigger pulled before the combo keeps it from arming (hkcombo's rule for any held
-    // button, the synthetic BTN_TR2 among them), so no block either.
+    // A trigger pulled before the combo is no hindrance (TriggerGate leaves that one to the game).
     key(kPad, BTN_TR2, true, 200);
     key(kPad, BTN_SELECT, true, 250);
     key(kPad, BTN_START, true, 300);
-    EXPECT_FALSE(chords.comboArmed());
-    EXPECT_FALSE(chords.triggerChord());
+    EXPECT_TRUE(chords.comboArmed());
+    EXPECT_TRUE(chords.triggerChord());
 }
 
-// Android's TriggerGate ends the combo's chord when either button is let go; hkcombo keeps
-// the combo armed until both are, and a re-press of the one let go chords again.
-TEST_F(ChordsTest, TriggerChordEndsWhenOneComboButtonIsLetGo) {
+// The triggers, sticks and D-pad are held back until both buttons are let go, as Android's TriggerGate does.
+TEST_F(ChordsTest, TriggerChordEndsWhenBothComboButtonsAreLetGo) {
     key(kPad, BTN_SELECT, true, 0);
     key(kPad, BTN_START, true, 50);
     EXPECT_TRUE(chords.triggerChord());
     key(kPad, BTN_START, false, 100);
     EXPECT_TRUE(chords.comboArmed());
-    EXPECT_FALSE(chords.triggerChord());
+    EXPECT_TRUE(chords.triggerChord());
     key(kPad, BTN_START, true, 150);  // Select still held, nothing else
     EXPECT_TRUE(chords.comboArmed());
     EXPECT_TRUE(chords.triggerChord());
     key(kPad, BTN_SELECT, false, 200);
-    EXPECT_FALSE(chords.triggerChord());
+    EXPECT_TRUE(chords.triggerChord());
     key(kPad, BTN_START, false, 250);
     EXPECT_FALSE(chords.comboArmed());
     EXPECT_FALSE(chords.triggerChord());

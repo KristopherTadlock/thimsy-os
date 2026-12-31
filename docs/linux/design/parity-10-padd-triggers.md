@@ -1,6 +1,8 @@
 # padd: block analog triggers during hotkey chords, and L2/R2 keys for unmerged axis-only pads
 > Design and implementation (bb399dfe and later). Part of the Linux parity plan of 2026-12-20 (plan item 10 of 21).
 
+> Changed 2026-12-30 (CU-COMBO-DEFAULT, CU-HOTKEY-HOLD in DECISIONS.md): the hotkey combo is off until the user chooses one. A chosen one arms with another button held and has no 200 ms window, and it holds the triggers back until both of its buttons are let go. The text below is as it was written.
+
 ## Problem
 
 What a player sees on Android (nano-144, builds 52-54): with an analog trigger, function + R2 runs fast forward and function + L2 rewind, and the game reads the trigger as 0 while the chord has it. A trigger the player was already holding when the chord started stays the game's until it is let go (owner decision 2026-12-16, recorded in wt-android `HOTKEYS.md:99`, chord detector item 7). Android does this in gammapad's `TriggerGate.h` (wt-android `patches/thimsy/0001-thimsy.patch` from :298132), with one threshold for every trigger, press at half travel and release below three eighths (`TriggerThreshold.h`, :298517, `kTriggerPress` 16384 and `kTriggerRelease` 12288 of 32767). For a pad whose triggers are axes only, gammapad sends "policy keys" (KEY_MACRO1/2 on a "Thimsy Trigger Keys" device) so the L2/R2 hotkeys still fire.

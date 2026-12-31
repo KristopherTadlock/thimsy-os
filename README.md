@@ -98,8 +98,8 @@ chooser lists M64Plus FZ beside it); there is no RetroArch N64 core any more. Se
 (`mods/49-joey64-first-run.sh`, set out in `mods/joey64-first-run.hook`) gives a Joey64 that
 has never run its controller setup by position (N64 A on the bottom button, B on the left,
 so ABXY Swap moves it like every other app), its hotkeys on F2, F4, F6 and F8 (the keys
-Universal Hotkeys press, and Joey64's own quit moved off Select + Start, which is
-Thimsy's combo), the N64 ROMs folder (`ROMs/n64`) and, when a microSD card is in, its data
+Universal Hotkeys press, and Joey64's own quit moved off Select + Start, which can be
+Thimsy's Hotkey Combo), the N64 ROMs folder (`ROMs/n64`) and, when a microSD card is in, its data
 folder (saves, states, screenshots) in `emulator_config/joey64` on the card. Without a card
 Joey64 asks where to keep its data once. Nano also keeps Joey64's small settings files on
 the card (`emulator_config/joey64/app`, Keep Emulator Files on microSD). A Joey64 already
@@ -664,12 +664,9 @@ leave behind:
   moved the screens yourself in its Edit controls.
 - **Dual Screen**: L3 swaps which screen is on the monitor; R3 does nothing
   (one screen on each display whatever the layout).
-- **With the hotkey combo on L3 + R3** (Settings → Gamepad Settings →
-  Hotkeys), Nano takes these binds off again, so a combo press doesn't also
-  swap and change the layout, and puts them back when you choose another
-  combo. This takes effect from the next game start: changed during a game
-  (from the Quick Menu), the emulator keeps the binds until it closes. In
-  Azahar, if you set its own hotkey Enable button, hold it with L3 or R3.
+- **With the hotkey combo on L3 + R3** (it is off by default) they work the
+  same, as the button is let go: the emulator never sees the combo. In Azahar, if you
+  set its own hotkey Enable button, hold it with L3 or R3.
 - **A button you give to something else later** in the emulator's own
   controls (for example Azahar's Home on L3) takes Nano's L3 or R3 bind off
   at the next start, so the button does only what you chose.
@@ -1244,20 +1241,24 @@ It also changes Nano:
   keeps the picture as shown or crops it as 4:3 Cropped or 8:7 Cropped do.
   SurfaceFlinger publishes the target it resolved in
   `sys.gammaos.shader.custom.target_now`.
-- **Hotkey Combo** (Gamepad Settings → Hotkeys): Start + Select (default), L3 +
-  R3, or Off. In a game the combo works like the Anbernic button for hotkeys
-  (Start + Select + R1 saves, as R1 is let go), but never opens the Quick Menu,
-  and the game still sees both buttons. Both must come from one controller. L3
-  + R3 is offered only where the built-in controller has stick clicks, and
-  makes a chord only when both go down within 200 ms. With L3 + R3, Start +
-  Select is the game's again. L1 + R1 + Start + Select, in any order, opens the
+- **Hotkey Combo** (Gamepad Settings → Hotkeys): Off (default), L3 + R3, or
+  Start + Select. Off, no controller button is held back from a game; the
+  Anbernic button's hotkeys work either way. In a game a chosen combo works
+  like the Anbernic button for hotkeys (L3 + R3 + R1 saves, as R1 is let go),
+  but never opens the Quick Menu. The game gets nothing of a hotkey. One of the
+  combo's buttons pressed alone reaches it as a short tap when it is let go, so
+  a game can't see it held. Both must come from one controller. L3 + R3 is
+  offered only where the built-in controller has stick clicks. With it chosen,
+  a connected controller that has none gets Start + Select beside it. If you
+  used Start + Select before and never opened this setting, choose it here: the
+  update turns it off. L1 + R1 + Start + Select, in any order, opens the
   emulator's own menu (RetroArch's too, by its own setting; if you pick L3 + R3
   there, it moves to holding Start while the combo is L3 + R3) and is never a
-  hotkey. A game that needs
-  the combo's buttons gets them with another combo, Off, or Controller Bindings
-  off (Quick Menu). In Nano's menus Start and Select act when released, and
-  both pressed together open or close the Quick Menu, whatever the setting; the
-  chosen combo does too. See [HOTKEYS.md](HOTKEYS.md).
+  hotkey. A game that needs a chosen combo's buttons gets them with another
+  combo, Off, or Controller Bindings off (Quick Menu). In Nano's menus Start
+  and Select act when released, and both pressed together open or close the
+  Quick Menu, whatever the setting; the chosen combo does too. See
+  [HOTKEYS.md](HOTKEYS.md).
 - **Hold to quit:** holding the Anbernic button, or the hotkey combo, on its
   own for 3 seconds closes the game; any other button pressed during the hold
   cancels it. The optional Quit Game Button is off by default, and Start and
@@ -1340,13 +1341,17 @@ It also changes Nano:
   | Right stick | Mouse cursor |
   | D-pad | Arrow keys |
   | L3 / R3 | Close tab / new tab (on the release while L3 + R3 is the hotkey combo) |
-  | Start | Address bar |
+  | Start | Address bar (on the release while Start + Select is the hotkey combo) |
   | Select | Bookmarks |
 
   Every action also works without thumbsticks: Select + L1 / R1 close and
   open tabs, Select + D-pad scrolls, and Select + A turns cursor mode on or
   off. In cursor mode the D-pad moves the cursor (faster the longer it is
-  held), A clicks (hold to drag) and X right-clicks. The Anbernic button (with
+  held), A clicks (hold to drag) and X right-clicks; Select + X reloads there
+  too. A device that lacks a stick has a layout of its own and starts in cursor
+  mode: with one stick, that stick is the cursor and the D-pad scrolls; with
+  none, the D-pad is the cursor and L2 / R2 scroll while held. A controller
+  connected to it keeps the buttons above. The Anbernic button (with
   its hotkeys), the Back key and the hotkey combo (held together) still work as
   everywhere else, and the
   controls step aside while Nano's overlay or keyboard is up, and mouse mode
@@ -1716,7 +1721,7 @@ It also changes Nano:
   games included), the browser controls and mouse mode with its combo stop.
   The Anbernic button still opens the Quick Menu, and its hotkeys, its hold to
   quit and Back still work. Turning it off shows "Games get" and the combo
-  ("Games get Start + Select"); with Hotkey Combo Off its text names no combo.
+  ("Games get L3 + R3"); with Hotkey Combo Off its text names no combo.
   It is On again after a restart (`sys.gammaos.bindings.enabled`).
 - **Setup:** Wi-Fi comes before the time zone. With an internet connection,
   setup sets the clock from the internet, finds the time zone from the

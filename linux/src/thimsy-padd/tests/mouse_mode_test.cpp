@@ -718,14 +718,10 @@ TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
         if (c == "mouse made" || c == "mouse gone") last = c;
     }
     EXPECT_NE(last, "mouse gone");
-    // Browser Mode's pointer still goes out: Select+A turns cursor mode on, the d-pad moves it.
+    // Browser Mode's pointer still goes out: the d-pad moves it from the start on the ARC, which has no stick.
     a.host.calls.clear();
-    a.key(BTN_SELECT, 1, 10);
-    a.key(BTN_SOUTH, 1, 11);   // the ARC's bottom button
-    a.key(BTN_SOUTH, 0, 12);
-    a.key(BTN_SELECT, 0, 13);
     ASSERT_TRUE(a.router->browser().cursorMode());
-    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "1:browser-cursor:on");   // the session's banner
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "");   // nothing was switched: no banner
     a.key(BTN_DPAD_RIGHT, 1, 20);
     a.router->tick(20 * kMs);
     EXPECT_TRUE(a.host.has("mouse REL_X 2"));   // the slow start of the d-pad's pointer
@@ -739,7 +735,7 @@ TEST(RouterMouseMode, TheBrowserKeepsTheSharedDeviceWhenMouseModeStepsAside) {
 
 TEST(RouterMouseMode, CursorModeOutlivesTheMenuOverTheBrowser) {
     // The Quick Menu, the keyboard or another game takes the pad (the intercept, or the browser not in
-    // front): Browser Mode steps aside and comes back in cursor mode, as gammapad's.
+    // front): Browser Mode steps aside and comes back with cursor mode as it was left, as gammapad's.
     Arc a;
     a.set(pp::kStagePidKey, "4242", 1);
     a.set(pp::kGameBrowserKey, "1", 2);
@@ -747,14 +743,19 @@ TEST(RouterMouseMode, CursorModeOutlivesTheMenuOverTheBrowser) {
     a.key(BTN_SOUTH, 1, 11);   // the ARC's bottom button
     a.key(BTN_SOUTH, 0, 12);
     a.key(BTN_SELECT, 0, 13);
-    ASSERT_TRUE(a.router->browser().cursorMode());
+    ASSERT_FALSE(a.router->browser().cursorMode());   // on from the start on the ARC
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "1:browser-cursor:off");   // the session's banner
     a.host.store[pp::kPaddRequestKey] = "";
     a.set(pp::kGameBrowserKey, "0", 20);
     EXPECT_FALSE(a.router->browser().active());
     a.set(pp::kGameBrowserKey, "1", 30);
     EXPECT_TRUE(a.router->browser().active());
-    EXPECT_TRUE(a.router->browser().cursorMode());
+    EXPECT_FALSE(a.router->browser().cursorMode());
     EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "");   // nothing was switched: no banner
+    // Another launch of a browser begins in it again.
+    a.set(pp::kStagePidKey, "4343", 40);
+    EXPECT_TRUE(a.router->browser().cursorMode());
+    EXPECT_EQ(a.host.store[pp::kPaddRequestKey], "");
 }
 
 namespace {
@@ -1001,7 +1002,8 @@ TEST(RouterMouseMode, TheArcsButtonsAreTheSameOverJoey64) {
     EXPECT_TRUE(a.host.has("pad BTN_NORTH 1"));
 }
 
-// The browser on the ARC: A is Enter and with Select the cursor mode, B is Back, X refreshes.
+// The browser on the ARC: A clicks and with Select turns cursor mode off, B is Back, X the right click; without
+// cursor mode A is Enter and X refreshes.
 TEST(RouterMouseMode, TheArcsButtonsInTheBrowserAreAsPrinted) {
     Arc a;
     a.set(pp::kGameBrowserKey, "1", 1);
@@ -1009,6 +1011,17 @@ TEST(RouterMouseMode, TheArcsButtonsInTheBrowserAreAsPrinted) {
     a.set(pp::kStagePidKey, "4242", 1);
     ASSERT_TRUE(a.router->browser().active());
     a.host.calls.clear();
+    a.key(BTN_EAST, 1, 6);
+    EXPECT_TRUE(a.host.has("mouse BTN_LEFT 1"));
+    a.key(BTN_EAST, 0, 7);
+    a.key(BTN_NORTH, 1, 8);
+    EXPECT_TRUE(a.host.has("mouse BTN_RIGHT 1"));
+    a.key(BTN_NORTH, 0, 9);
+    a.key(BTN_SELECT, 1, 9);
+    a.key(BTN_EAST, 1, 9);
+    a.key(BTN_EAST, 0, 9);
+    a.key(BTN_SELECT, 0, 9);
+    EXPECT_FALSE(a.router->browser().cursorMode());
     a.key(BTN_EAST, 1, 10);
     EXPECT_TRUE(a.host.has("keys KEY_ENTER 1"));
     a.key(BTN_EAST, 0, 11);
@@ -1064,9 +1077,10 @@ TEST(RouterMouseMode, TheAnbernicButtonsHotkeysStillWork) {
 
 TEST(RouterMouseMode, TheHotkeyCombosHotkeysStillWork) {
     Arc a;
+    a.set(android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR", 0);
     a.mouseOn();
-    a.key(BTN_START, 1, 100);
-    a.key(BTN_SELECT, 1, 110);
+    a.key(BTN_Z, 1, 100);
+    a.key(BTN_C, 1, 110);
     a.key(BTN_TL, 1, 200);  // L1: Load State
     a.key(BTN_TL, 0, 300);
     EXPECT_TRUE(a.host.has("hotkey load_state"));
@@ -1075,9 +1089,10 @@ TEST(RouterMouseMode, TheHotkeyCombosHotkeysStillWork) {
 
 TEST(RouterMouseMode, TheHotkeyComboHeldStillQuits) {
     Arc a;
+    a.set(android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR", 0);
     a.mouseOn();
-    a.key(BTN_START, 1, 100);
-    a.key(BTN_SELECT, 1, 100);
+    a.key(BTN_Z, 1, 100);
+    a.key(BTN_C, 1, 100);
     a.router->tick(3100 * kMs);
     EXPECT_TRUE(a.host.has("quit"));
 }
@@ -1368,13 +1383,18 @@ TEST(RouterMouseMode, WithDpadToAnalogTheArcsDpadStillDrivesTheBrowser) {
     a.set(pp::kDpadToAnalogKey, "1", 2);
     a.set(pp::kGameBrowserKey, "1", 3);
     ASSERT_TRUE(a.router->browser().active());
+    const auto cursorKeys = [&](int64_t ms) {
+        a.key(BTN_SELECT, 1, ms);
+        a.key(BTN_SOUTH, 1, ms + 1);   // the ARC's bottom button
+        a.key(BTN_SOUTH, 0, ms + 2);
+        a.key(BTN_SELECT, 0, ms + 3);
+    };
+    cursorKeys(5);
+    ASSERT_FALSE(a.router->browser().cursorMode());
     a.key(BTN_DPAD_RIGHT, 1, 10);   // the arrows, from link to link
     EXPECT_TRUE(a.host.has("keys KEY_RIGHT 1"));
     a.key(BTN_DPAD_RIGHT, 0, 11);
-    a.key(BTN_SELECT, 1, 20);
-    a.key(BTN_SOUTH, 1, 21);   // the ARC's bottom button: cursor mode
-    a.key(BTN_SOUTH, 0, 22);
-    a.key(BTN_SELECT, 0, 23);
+    cursorKeys(20);
     ASSERT_TRUE(a.router->browser().cursorMode());
     a.host.calls.clear();
     a.key(BTN_DPAD_RIGHT, 1, 30);

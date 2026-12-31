@@ -31,7 +31,7 @@ LOG_STUBS = pathlib.Path(util.TESTS) / "fixtures" / "nano_filejob" / "stubs"
 # NanoButtonMap.cpp and what it includes; the readers it can call are never reached (dropped at link).
 SHIPPED = [f"{NANO}/{n}" for n in (
     "NanoButtonMap.h", "NanoButtonMap.cpp", "NanoButtonMapReaders.h", "NanoAppFiles.h", "NanoButtonLabels.h",
-    "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
+    "NanoBrowserPad.h", "NanoDpadAxis.h", "NanoEsdeSystemName.h", "NanoHotkeyCombo.h",
     "NanoJson.h", "NanoJson.cpp", "NanoSystemsHeal.h", "NanoSlots.h", "NanoAbxy.h",
     "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadRemap.h", "NanoPadStandard.h", "NanoPadTransform.h",
 )] + ["frameworks/native/services/gammapad/PadSlots.h"]
@@ -134,8 +134,8 @@ bool GetBoolProperty(const std::string&, bool def) { return def; }
 }  // namespace base
 namespace devkeys {
 struct Key { std::string label; };
-struct Keys { std::vector<Key> function; };
-const Keys& current() { static const Keys k{{{"Anbernic"}}}; return k; }
+struct Keys { std::vector<Key> function; dpadaxis::Sticks sticks; };
+const Keys& current() { static const Keys k{{{"Anbernic"}}, {}}; return k; }
 }  // namespace devkeys
 namespace nanohotkeys { int loadProfiles() { return 0; } }
 namespace nanogate {

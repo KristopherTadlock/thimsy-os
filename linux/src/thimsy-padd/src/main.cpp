@@ -551,6 +551,9 @@ void Daemon::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Back:
             if (opt_.verbose) say("Back let go: sent to the game");
             break;
+        case ChordAction::Kind::Tap:
+            if (opt_.verbose) say("a combo button let go on its own: a short press of %d for the game", a.key);
+            break;
         case ChordAction::Kind::Function:
             break;  // every press of the button: its store key is the record
         case ChordAction::Kind::FunctionHold:
@@ -558,6 +561,8 @@ void Daemon::chord(const ChordAction& a, int player) {
         case ChordAction::Kind::Menu:
             say("hotkey tap (player %d): no Nano menu over this game, the profile's menu action", player);
             break;
+        case ChordAction::Kind::DpadAxis:
+            break;  // the router's "d-pad direction" line says it
         case ChordAction::Kind::GoHome:
             say("Back (3 s) or a lone function button (2 s) held: Nano's menu in front%s", a.quitSent ? " (the long press already quit the game)" : "");
             break;

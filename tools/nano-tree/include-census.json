@@ -269,6 +269,11 @@
     "shim:compat/include/utils/StrongPointer.h"
    ]
   },
+  "NanoBrowserPad.h": {
+   "includes": [
+    "nano:NanoDpadAxis.h"
+   ]
+  },
   "NanoBtStable.cpp": {
    "includes": [
     "nano:NanoBtStable.h",
@@ -318,6 +323,8 @@
   },
   "NanoButtonMap.h": {
    "includes": [
+    "nano:NanoBrowserPad.h",
+    "nano:NanoDpadAxis.h",
     "nano:NanoSlots.h"
    ]
   },
@@ -432,6 +439,7 @@
   "NanoDeviceKeys.h": {
    "includes": [
     "nano:NanoDeviceKeysRules.h",
+    "nano:NanoDpadAxis.h",
     "nano:NanoHotkeyCombo.h"
    ]
   },
@@ -474,6 +482,11 @@
     "nano:NanoJson.h",
     "nano:NanoOwnedFiles.h",
     "nano:NanoRaConfig.h"
+   ]
+  },
+  "NanoDpadAxis.h": {
+   "includes": [
+    "nano:NanoHotkeyCombo.h"
    ]
   },
   "NanoDsLayout.cpp": {
@@ -929,11 +942,13 @@
     "nano:NanoAviDemux.h",
     "nano:NanoBackToGames.h",
     "nano:NanoBiosWorker.h",
+    "nano:NanoBrowserPad.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoConfirm.h",
     "nano:NanoDebugGate.h",
     "nano:NanoDiscs.h",
     "nano:NanoDisplayTarget.h",
+    "nano:NanoDpadAxis.h",
     "nano:NanoEsdeArt.h",
     "nano:NanoEsdePage.h",
     "nano:NanoEsdePlatforms.h",
@@ -1729,6 +1744,7 @@
   "NanoMenuPrompt.cpp": {
    "includes": [
     "nano:NanoAbxy.h",
+    "nano:NanoDeviceKeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
     "nano:NanoMenuAccent.h",
@@ -1736,6 +1752,7 @@
     "nano:NanoMenuShaders.h",
     "nano:NanoOverlayPause.h",
     "nano:NanoOverlayRaise.h",
+    "nano:NanoPadTransform.h",
     "nano:NanoPlatform.h",
     "nano:NanoTriggerKeys.h",
     "nano:platform/seams/OverlayLayer.h",
@@ -1911,6 +1928,7 @@
   },
   "NanoMenuSettingsTree.cpp": {
    "includes": [
+    "nano:NanoDeviceKeys.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
     "nano:NanoMenu.h",
@@ -6953,6 +6971,12 @@
     "nano:test/unit/nano_test_svgimpl.h"
    ]
   },
+  "test/unit/NanoBrowserPad_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoBrowserPad.h"
+   ]
+  },
   "test/unit/NanoBtRows_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -7139,6 +7163,13 @@
     "nano:NanoOwnedFiles.h",
     "nano:NanoTriggerPins.h",
     "nano:test/unit/nano_test_fs.h"
+   ]
+  },
+  "test/unit/NanoDpadAxis_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDpadAxis.h",
+    "nano:NanoPadTransform.h"
    ]
   },
   "test/unit/NanoDrmRing_test.cpp": {
@@ -7376,6 +7407,7 @@
   "test/unit/NanoHotkeyCombo_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
+    "nano:NanoChordAxes.h",
     "nano:NanoHotkeyCombo.h",
     "nano:NanoJson.h",
     "nano:test/unit/nano_test_util.h"
@@ -11588,6 +11620,12 @@
     ]
    }
   },
+  "test/unit/NanoBrowserPad_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoBtRows_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -11744,6 +11782,12 @@
    "needs": {}
   },
   "test/unit/NanoDolphinWii_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "test/unit/NanoDpadAxis_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
    ],

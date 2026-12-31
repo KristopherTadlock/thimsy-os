@@ -183,6 +183,14 @@ bmap::PadModel padFor(const bmap::DeviceId& dev, const bmap::GamepadState& gp, i
     const auto& f = devkeys::current().function;
     if (m.has(bmap::Phys::Home) && !padSpecs().empty() && m.id == padSpecs().front().id && !f.empty() && !f[0].label.empty())
         m.label[(int)bmap::Phys::Home] = f[0].label;
+    // D-pad Acts As is the built-in pad's alone (CU-DPAD-AXIS), and the pad service's: player 1's device, with no
+    // external pad in hand.
+    const int player = bmap::isSlotDevice(dev) ? bmap::slotFromDeviceName(dev.name) : bmap::paddPlayerOf(dev);
+    if (player == 1 && tag != 2) {
+        m.sticks = devkeys::current().sticks;
+        m.faces = dpadaxis::facesOf(prop("ro.thimsy.device.face_layout"));
+        if (dpadaxis::offered(m.sticks)) dpadaxis::parse(prop(dpadaxis::kModeKey), &m.dpadAxis);
+    }
     return m;
 }
 
@@ -342,6 +350,7 @@ static bool bmapBuild(NanoBmapUi* ui, const bmap::Context& ctx, const bmap::Devi
     ui->raCfg = places.raCfg;
     ui->labelsPath = store.path;
     bmap::ReaderEnv env;
+    env.stickClicks = devkeys::current().stickClicks;
     // The game's labels (wiibmap53): read once per build (a map open or a label changed), never per frame.
     const std::string path = store.path;
     const std::string rom = ctx.romPath;
@@ -510,6 +519,7 @@ std::vector<bmap::ProfileRef> profileRefs(const std::vector<nanohotkeys::Profile
 // Linux beside the config, its "~/" paths through the game's HOME).
 static std::string raHistoryPath(const BmapPlaces& places) {
     bmap::ReaderEnv env;
+    env.stickClicks = devkeys::current().stickClicks;
     env.paths = places.paths;
     const std::string def = places.paths.raHistory.empty() ? std::string(bmap::kContentHistoryPath) : places.paths.raHistory;
     auto raw = [&](const std::string& p) { return places.paths.raRaw && !p.empty() ? places.paths.raRaw(p) : p; };
@@ -522,6 +532,20 @@ static std::string raHistoryPath(const BmapPlaces& places) {
         h = pl + "/builtin/content_history.lpl";
     }
     return h;
+}
+
+// The hint of the browser controls' first use on a device that lacks a stick, with its own buttons' names.
+std::string NanoMenu::browserHint(const std::string& layout) {
+    browserpad::Layout l;
+    if (!browserpad::parseHint(layout, &l)) return "";
+    bmap::ReaderEnv env;
+    env.prop = [](const std::string& k) { return prop(k); };
+    env.paths = bmapPlaces(&NanoMenu::retroarchConfigFile).paths;
+    bmap::Context ctx;
+    ctx.kind = bmap::Context::kBrowser;
+    bmap::PadModel pad = padFor(env.paths.browserPadAlways ? bmap::paddPlayerOne() : bmap::DeviceId(), gamepadState(), 1);
+    pad.givenByPrint = bmap::givenByPrint(env.paths, ctx, pad);
+    return bmap::browserHintText(trUi(browserpad::hint(l)), env, pad);
 }
 
 // The browser rows' platform part (CU-BROWSER). A platform that lists its browsers itself (Linux:
@@ -554,6 +578,7 @@ static bmap::ContextInputs overAppInputs(const std::string& fgPkg, const BmapPla
     if (fgPkg == "com.retroarch.aarch64") {
         const std::string history = raHistoryPath(places);
         bmap::ReaderEnv env;
+        env.stickClicks = devkeys::current().stickClicks;
         env.paths = places.paths;
         bmap::readAppFile(env, history, &s.historyJson, 8u << 20);
         struct stat st {};

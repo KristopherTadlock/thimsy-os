@@ -62,6 +62,8 @@ ChordConfig chordConfigFrom(const std::function<std::string(const std::string&)>
 void Chords::setConfig(const ChordConfig& config) {
     const bool fnUsedChanged = config.fnUsed != cfg_.fnUsed;
     if (config.combo != cfg_.combo) hkcombo::reset(menuCombo_);
+    // The combo was off, or is now: a button held across that is no tap.
+    if (cfg_.hotkeysEnabled != config.hotkeysEnabled || cfg_.bindings != config.bindings) spendCombo();
     // Universal Hotkeys turned off: a button still held runs nothing when it is let go.
     if (cfg_.hotkeysEnabled && !config.hotkeysEnabled) dropWaits();
     cfg_ = config;
@@ -97,6 +99,20 @@ void Chords::setConfig(const ChordConfig& config) {
 void Chords::setControllerCodes(int controller, bmap::PadCodes codes) {
     if (codes == bmap::PadCodes::Standard) codes_.erase(controller);
     else codes_[controller] = codes;
+}
+
+void Chords::setPadWithoutSticks(bool on) {
+    if (on == padWithoutSticks_) return;
+    const bool was = startSelectToo();
+    padWithoutSticks_ = on;
+    if (was == startSelectToo()) return;
+    if (menuCombo_.armed) comboHoldAt_ = -1;
+    hkcombo::reset(menuCombo_);
+}
+
+void Chords::spendCombo() {
+    hkcombo::spend(combo_);
+    hkcombo::spend(menuCombo_);
 }
 
 uint16_t Chords::standardCode(int controller, uint16_t code) const {
@@ -154,8 +170,10 @@ void Chords::setMenuShown(bool shown) {
     if (shown == shown_) return;
     shown_ = shown;
     holdAt_ = quitButtonAt_ = comboHoldAt_ = -1;
-    // A hotkey's button held as the menu came or went runs nothing when it is let go.
+    // A hotkey's button held as the menu came or went runs nothing when it is let go, and a combo button is
+    // no tap.
     dropWaits();
+    spendCombo();
     // A menu opening under a function-button hold (the CPU menu at 2 s, CU-W40-D13-4, or a summon
     // from elsewhere) also ends a shared Back's go-home guarantee: keeping the button down under
     // the menu must not quit the game at 4.5 s. A plain Back's guarantee stands (its menu is the
@@ -200,10 +218,9 @@ bool Chords::functionHeld() const {
 bool Chords::triggerChord() const {
     if (!game_ || shown_ || !cfg_.hotkeysEnabled) return false;
     if (cfg_.fnToSystem && fnOverGame_ && functionHeld()) return true;
-    // Android's gate ends the combo's chord as soon as either button is let go
-    // (TriggerGate::onKey), though hkcombo keeps the combo armed until both are, for a
-    // re-press of the one let go: that re-press chords again.
-    return cfg_.bindings && combo_.armed && combo_.down[0] && combo_.down[1];
+    // Until both of the combo's buttons are let go, as step keeps the keys. menuCombo_ is armed only where
+    // Start + Select is a hotkey combo too.
+    return cfg_.bindings && (combo_.armed || (startSelectToo() && menuCombo_.armed));
 }
 
 bool Chords::physFunctionHeld() const {
@@ -287,6 +304,7 @@ void Chords::summon(int which, int controller, std::vector<ChordAction>* out) {
 }
 
 int Chords::hotkeyOf(uint16_t code) const {
+    if (dpadKeys_ && android::dpadaxis::isBtnDpad(code)) return android::dpadaxis::hotkeyOfDirection(code);
     // The Disc Swap Button first, by position before the swap, as nano-144's nanoHotkey checks it
     // ahead of the hotkey buttons (HOTKEYS.md, Disc swap).
     if (isDiscButton(code)) return hkcombo::kDiscNext;
@@ -328,6 +346,16 @@ void Chords::runHotkey(int hotkey, int controller, std::vector<ChordAction>* out
             // With Hold to Quit on its 1 s hold is what quits (tick); let go before that it does nothing.
             if (!cfg_.quitHold) action(ChordAction::Kind::Quit, controller, out);
             return;
+        case hkcombo::kDpadAxisLeft:
+        case hkcombo::kDpadAxisDown:
+        case hkcombo::kDpadAxisRight:
+        case hkcombo::kDpadAxisUp: {
+            android::dpadaxis::Mode mode;
+            if (!dpadAxis_ || !android::dpadaxis::modeOfHotkey(hotkey, &mode)) return;
+            action(ChordAction::Kind::DpadAxis, controller, out);
+            out->back().key = static_cast<int>(mode);
+            return;
+        }
         case hkcombo::kSaveState: name = "save_state"; break;
         case hkcombo::kLoadState: name = "load_state"; break;
         case hkcombo::kFastForward: name = "fast_forward"; break;
@@ -344,32 +372,46 @@ void Chords::runHotkey(int hotkey, int controller, std::vector<ChordAction>* out
 }
 
 bool Chords::comboKey(int controller, uint16_t code, bool down, int64_t now, std::vector<ChordAction>* out) {
-    bool keep = stepCombo(&combo_, cfg_.combo, controller, code, down, now, out);
-    // Start + Select is not the combo (L3 + R3, or none): with L1 + R1 it still opens the emulator's menu.
+    // Start + Select is not the combo (L3 + R3, or none): with L1 + R1 it still opens the emulator's menu, and
+    // for a controller without stick clicks it is a combo too (startSelectToo).
     const hkcombo::Combo startSelect = hkcombo::startSelect();
-    if (cfg_.combo != startSelect) keep |= stepCombo(&menuCombo_, startSelect, controller, code, down, now, out);
+    if (cfg_.combo == startSelect) return stepCombo(&combo_, startSelect, controller, code, down, now, out);
+    // A button pressed while one of the two is made is that one's third button, and nothing of the other's.
+    // (The other one still follows its own two buttons: hkcombo::beside.)
+    if (down && menuCombo_.armed) {
+        const bool keep = stepCombo(&menuCombo_, startSelect, controller, code, down, now, out);
+        if (keep) hkcombo::beside(combo_, cfg_.combo, chordKey(combo_, cfg_.combo, controller, code, down, now));
+        return keep;
+    }
+    bool keep = stepCombo(&combo_, cfg_.combo, controller, code, down, now, out);
+    if (down && combo_.armed) {
+        if (keep) hkcombo::beside(menuCombo_, startSelect, chordKey(menuCombo_, startSelect, controller, code, down, now));
+        return keep;
+    }
+    keep |= stepCombo(&menuCombo_, startSelect, controller, code, down, now, out);
     return keep;
 }
 
-bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int controller, uint16_t code,
-                       bool down, int64_t now, std::vector<ChordAction>* out) {
-    const bool hotkeys = s == &combo_;  // the other one has only the menu
+hkcombo::ChordKey Chords::chordKey(const hkcombo::ChordState& s, const hkcombo::Combo& combo, int controller,
+                                  uint16_t code, bool down, int64_t now) const {
+    const bool hotkeys = &s == &combo_ || startSelectToo();  // else the other one has only the menu
     // padd's (controller, code, held) state as hkcombo's key. padd hears every edge of every pad, so
     // a press is always fresh and "held" is what the pads really hold; a release counts only from
     // the controller its press came from (several pads at once).
     hkcombo::ChordKey k;
     k.slot = combo.slotOfLinux(code);
-    if (!down && k.slot >= 0 && s->downDev[k.slot] != controller) k.slot = -1;
+    if (!down && k.slot >= 0 && s.downDev[k.slot] != controller) k.slot = -1;
+    k.own = hotkeys;
     k.down = down;
     k.fresh = down;
     k.t = static_cast<long>(now / kMs);
     k.dev = controller;
     k.canArm = game_ && !shown_ && cfg_.hotkeysEnabled && cfg_.bindings;
-    // Only the pad buttons Android's comboOtherButtons lists stop it arming (A + B + Start + Select
-    // resets many games); a capture button or a paddle held does not, as on Android.
+    // Only the pad buttons Android's comboOtherButtons lists stop its hold to quit; a capture button or a
+    // paddle held does not, as on Android.
     k.otherHeld = comboOtherHeld(combo, controller, code);
     for (int i = 0; i < 2; ++i) {
-        k.held[i] = i == k.slot ? down : heldOn(s->downDev[i], combo.linuxCode(i));
+        k.held[i] = i == k.slot ? down : heldOn(s.downDev[i], combo.linuxCode(i));
     }
     k.key = code;
     k.hotkey = hotkeys && k.canArm ? hotkeyOf(code) : hkcombo::kNoHotkey;
@@ -380,6 +422,13 @@ bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int 
     k.shoulder = p == Phys::L1 ? 0 : p == Phys::R1 ? 1 : -1;
     k.shoulderHeld[0] = heldOn(controller, BTN_TL);
     k.shoulderHeld[1] = heldOn(controller, BTN_TR);
+    return k;
+}
+
+bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int controller, uint16_t code,
+                       bool down, int64_t now, std::vector<ChordAction>* out) {
+    const bool hotkeys = s == &combo_ || startSelectToo();
+    const hkcombo::ChordKey k = chordKey(*s, combo, controller, code, down, now);
     const bool wasNoop = s->noop;
     const unsigned act = hkcombo::step(*s, combo, k);
     // L1 and R1 are both down on Start + Select: whatever else was held for a hotkey runs nothing (step
@@ -388,18 +437,38 @@ bool Chords::stepCombo(hkcombo::ChordState* s, const hkcombo::Combo& combo, int 
         fnWaits_.clear();
         (hotkeys ? menuCombo_ : combo_).waits.clear();
         quitButtonAt_ = -1;
+        menuButtons_ = game_ && !shown_;
+    }
+    // A shoulder button's hotkey went as the other one was pressed: with it the Quit Game Button's hold.
+    if (quitButtonAt_ >= 0 && !fnWaits_.has(quitButtonController_, quitButtonCode_) &&
+        !combo_.waits.has(quitButtonController_, quitButtonCode_) &&
+        !menuCombo_.waits.has(quitButtonController_, quitButtonCode_)) {
+        quitButtonAt_ = -1;
     }
     if (hotkeys && (act & hkcombo::kStopHold)) comboHoldAt_ = -1;
     if (hotkeys && (act & hkcombo::kStartHold)) comboHoldAt_ = now + hkcombo::kHoldMs * kMs;
     if (act & hkcombo::kGiveBack) {
-        // L1 and R1 on Start + Select: the game's, both of them (RetroArch's menu combo).
-        given_.insert({s->give.dev, static_cast<uint16_t>(s->give.key)});
-        if (quitButtonController_ == s->give.dev && quitButtonCode_ == s->give.key) quitButtonAt_ = -1;
+        // L1, R1, Start and Select: the game's, all four (RetroArch's menu combo).
+        for (uint16_t c : {BTN_START, BTN_SELECT, BTN_TL, BTN_TR}) {
+            if (c != code && kept_.count({controller, c})) given_.insert({controller, c});
+        }
+    }
+    if (act & hkcombo::kTap) {
+        auto kept = kept_.find({controller, code});  // not one Browser Mode had
+        if (kept != kept_.end()) {
+            ChordAction a;
+            a.kind = ChordAction::Kind::Tap;
+            a.controller = controller;
+            a.key = kept->second;
+            out->push_back(a);
+        }
     }
     if (act & hkcombo::kHotkey) runHotkey(s->run, controller, out);
     if (!(act & hkcombo::kWait)) return false;
+    if (browser_ && k.slot >= 0) return false;  // Browser Mode's, which keeps it from the page
+    if (shown_ && k.slot < 0) return false;     // the menu's, the combo still held from before it
     if (!s->noop) {
-        startQuitHold(controller, code, k.hotkey, now);
+        if (s->waits.has(controller, code)) startQuitHold(controller, code, k.hotkey, now);
         return true;
     }
     // The last of the four, over a program with a menu: the game lets go of the others it has.
@@ -586,7 +655,7 @@ bool Chords::press(int controller, uint16_t code, int64_t now, std::vector<Chord
         }
     }
 
-    // The hotkey combo, over a game with the menu hidden: both buttons still reach the game.
+    // The hotkey combo, over a game with the menu hidden.
     return comboKey(controller, code, true, now, out);
 }
 
@@ -635,6 +704,33 @@ void Chords::release(int controller, uint16_t code, int64_t now, std::vector<Cho
     holdAt_ = emergencyAt_ = -1;
 }
 
+bool Chords::dpadPress(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out) {
+    if (!dpadAxis_ || !game_ || shown_ || !cfg_.hotkeysEnabled) return false;
+    const bool fn = cfg_.fnToSystem && fnOverGame_ && functionHeld();
+    // Both of a combo's buttons are held: the one chosen, or Start + Select beside it (startSelectToo). With one of
+    // them left the direction is no hotkey, and the merger's chord keeps it from the game.
+    const auto held = [](const hkcombo::ChordState& s) { return s.armed && !s.noop && s.down[0] && s.down[1]; };
+    if (!fn && !(cfg_.bindings && (held(combo_) || (startSelectToo() && held(menuCombo_))))) return false;
+    const bool first = dpadKept_.empty();
+    dpadKept_.insert(code);
+    if (fn) {
+        chordUsed_ = true;
+        holdAt_ = -1;
+        goHomeAt_ = -1;  // a Back that doubles as the function button
+        if (first) waitFor(controller, code, hotkeyOf(code));
+    } else if (first) {
+        comboKey(controller, code, true, now, out);  // its wait, and the end of the hold to quit
+    }
+    return true;
+}
+
+void Chords::dpadRelease(int controller, uint16_t code, int64_t now, std::vector<ChordAction>* out) {
+    if (dpadKept_.erase(code) == 0) return;
+    const int waited = fnWaits_.letGo(controller, code);
+    if (waited != hkcombo::kNoHotkey && acting()) runHotkey(waited, controller, out);
+    comboKey(controller, code, false, now, out);
+}
+
 void Chords::publishFunction(std::vector<ChordAction>* out) {
     const bool on = acting() && physFunctionHeld();
     if (on == fnShown_) return;
@@ -680,6 +776,10 @@ std::set<uint16_t> Chords::keys(int controller, const std::vector<KeyEdge>& edge
     for (const KeyEdge& e : edges) {
         if (e.down) continue;
         const uint16_t s = standardCode(controller, e.code);
+        if (dpadKeys_ && android::dpadaxis::isBtnDpad(s)) {
+            dpadRelease(controller, s, nowNs, out);
+            continue;
+        }
         release(controller, s, nowNs, out);
         kept_.erase({controller, s});
     }
@@ -694,6 +794,10 @@ std::set<uint16_t> Chords::keys(int controller, const std::vector<KeyEdge>& edge
         if (e.down && !isFunction(controller, s)) presses.push_back({e.code, s});
     }
     for (const auto& p : presses) {
+        if (dpadKeys_ && android::dpadaxis::isBtnDpad(p.second)) {
+            if (dpadPress(controller, p.second, nowNs, out)) keep.insert(p.first);
+            continue;
+        }
         if (press(controller, p.second, nowNs, out)) {
             keep.insert(p.first);
             kept_[{controller, p.second}] = p.first;
@@ -731,6 +835,7 @@ std::set<uint16_t> Chords::takeLetGo(int controller) {
 
 void Chords::controllerGone(int controller) {
     held_.erase(controller);
+    dpadKept_.clear();
     // What its keys' releases would have run goes with them.
     fnWaits_.dropDevice(controller);
     comboGone(&combo_, cfg_.combo, controller, nullptr);
@@ -756,6 +861,7 @@ void Chords::keysGone(int controller, const std::set<uint16_t>& codes) {
     for (uint16_t c : codes) {
         const uint16_t s = standardCode(controller, c);
         gone.insert(s);
+        dpadKept_.erase(s);
         if (backDown_ && isBack(controller, s)) {
             // Gone, not let go: it sends nothing.
             backDown_ = backTaken_ = false;
@@ -796,9 +902,13 @@ void Chords::tick(int64_t nowNs, std::vector<ChordAction>* out) {
         action(ChordAction::Kind::Quit, quitButtonController_, out);
         chordUsed_ = true;
     }
-    if (due(&comboHoldAt_) && game_ && combo_.armed && heldOn(combo_.downDev[0], cfg_.combo.linuxCode(0)) &&
-        heldOn(combo_.downDev[1], cfg_.combo.linuxCode(1))) {
-        action(ChordAction::Kind::Quit, combo_.downDev[0], out);
+    if (due(&comboHoldAt_) && game_) {
+        const bool other = menuCombo_.armed && startSelectToo();
+        const hkcombo::ChordState& s = other ? menuCombo_ : combo_;
+        const hkcombo::Combo combo = other ? hkcombo::startSelect() : cfg_.combo;
+        if (s.armed && heldOn(s.downDev[0], combo.linuxCode(0)) && heldOn(s.downDev[1], combo.linuxCode(1))) {
+            action(ChordAction::Kind::Quit, s.downDev[0], out);
+        }
     }
     // Back held to the long press over a game: the long-press exit; its release sends nothing.
     if (due(&longBackAt_) && game_ && !shown_ && backDown_ && backTaken_ && !backUsed_) {

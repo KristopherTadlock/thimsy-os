@@ -11,6 +11,7 @@ setup pad abs ABS_HAT0X -1 1
 setup pad abs ABS_HAT0Y -1 1
 setup pad msc MSC_SERIAL tag=1
 setup pad ff FF_RUMBLE FF_GAIN effects=16
+set sys.gammaos.gamepad.dpad_axis="dpad"
 set sys.thimsy.padd.player.1="- 5448:0001 Thimsy Gamepad"
 setup p2 name="Thimsy Player 2" phys="thimsy-padd/p2" version=2 keys=13 abs=6
 place event7 -> p2
@@ -65,28 +66,46 @@ set sys.thimsy.padd.pads="2:2"
 5000 set sys.thimsy.padd.fn_hold="5000"
 5100 set sys.thimsy.padd.fn_hold="0"
 9000 set sys.thimsy.padd.fn="0"
-9100 pad EV_KEY BTN_START 1
-9100 pad EV_SYN SYN_REPORT 0
-9150 pad EV_KEY BTN_SELECT 1
-9150 pad EV_SYN SYN_REPORT 0
-9250 chord hotkey save_state player 1
-9250 route save_state fallback: none
-9300 pad EV_KEY BTN_SELECT 0
-9300 pad EV_SYN SYN_REPORT 0
-9310 pad EV_KEY BTN_START 0
-9310 pad EV_SYN SYN_REPORT 0
-9400 pad EV_KEY BTN_START 1
-9400 pad EV_SYN SYN_REPORT 0
-9450 p2 EV_KEY BTN_SELECT 1
-9450 p2 EV_SYN SYN_REPORT 0
-9500 pad EV_KEY BTN_TR 1
-9500 pad EV_SYN SYN_REPORT 0
-9550 pad EV_KEY BTN_TR 0
+9010 pad EV_KEY BTN_THUMBL 1
+9010 pad EV_SYN SYN_REPORT 0
+9020 pad EV_KEY BTN_THUMBR 1
+9020 pad EV_SYN SYN_REPORT 0
+9030 pad EV_KEY BTN_TR 1
+9030 pad EV_SYN SYN_REPORT 0
+9040 pad EV_KEY BTN_TR 0
+9040 pad EV_SYN SYN_REPORT 0
+9050 pad EV_KEY BTN_THUMBR 0
+9050 pad EV_SYN SYN_REPORT 0
+9060 pad EV_KEY BTN_THUMBL 0
+9060 pad EV_SYN SYN_REPORT 0
+9230 chord hotkey save_state player 1
+9230 route save_state fallback: none
+9270 chord tap 317 player 1
+9270 pad EV_KEY BTN_THUMBL 1
+9270 pad EV_SYN SYN_REPORT 0
+9370 pad EV_KEY BTN_THUMBL 0
+9370 pad EV_SYN SYN_REPORT 0
+9372 pad EV_KEY BTN_START 1
+9372 pad EV_SYN SYN_REPORT 0
+9374 pad EV_KEY BTN_SELECT 1
+9374 pad EV_SYN SYN_REPORT 0
+9376 pad EV_KEY BTN_SELECT 0
+9376 pad EV_SYN SYN_REPORT 0
+9378 pad EV_KEY BTN_START 0
+9378 pad EV_SYN SYN_REPORT 0
+9410 p2 EV_KEY BTN_SELECT 1
+9410 p2 EV_SYN SYN_REPORT 0
+9420 pad EV_KEY BTN_TR 1
+9420 pad EV_SYN SYN_REPORT 0
+9430 pad EV_KEY BTN_TR 0
+9430 pad EV_SYN SYN_REPORT 0
+9440 p2 EV_KEY BTN_SELECT 0
+9440 p2 EV_SYN SYN_REPORT 0
+9450 chord tap 315 player 1
+9450 pad EV_KEY BTN_START 1
+9450 pad EV_SYN SYN_REPORT 0
+9550 pad EV_KEY BTN_START 0
 9550 pad EV_SYN SYN_REPORT 0
-9560 p2 EV_KEY BTN_SELECT 0
-9560 p2 EV_SYN SYN_REPORT 0
-9570 pad EV_KEY BTN_START 0
-9570 pad EV_SYN SYN_REPORT 0
 9600 intercept on
 9600 set sys.thimsy.padd.intercept="1"
 9700 set sys.thimsy.padd.fn="1"

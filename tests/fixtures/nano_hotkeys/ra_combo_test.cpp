@@ -112,7 +112,12 @@ void setUp(std::string* def, std::string* card) {
 TEST(RaMenuCombo, MovesToHoldStartAndBack) {
     std::string def, card;
     setUp(&def, &card);
-    nanohotkeys::raComboSync();   // Start + Select, the default: nothing to do
+    testProperties()[kCombo] = kStartSelect;
+    nanohotkeys::raComboSync();   // nothing to do
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "");
+    testProperties().erase(kCombo);   // nobody chose: no combo, nothing to do (CU-COMBO-DEFAULT-1)
+    nanohotkeys::raComboSync();
     EXPECT_EQ(slurp(def), config("2"));
     EXPECT_EQ(marker(), "");
     testProperties()[kCombo] = kL3R3;
@@ -319,6 +324,7 @@ TEST(RaMenuDefault, RetroArchsOwnBecomesL1R1StartSelectOnce) {
     nanohotkeys::provisionWith(h, "");
     EXPECT_EQ(slurp(def), config("3"));   // only that line changes
     // The user's pick after that stays, None and the old default included.
+    testProperties()[kCombo] = kStartSelect;   // with L3 + R3 their 2 moves: L3R3PickedLaterStillMoves
     for (const char* v : {"0", "2", "4", "7"}) {
         spit(def, config(v));
         nanohotkeys::provisionWith(h, "");

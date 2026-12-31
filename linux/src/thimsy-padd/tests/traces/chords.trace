@@ -75,33 +75,63 @@ caps event7 abs ABS_HAT0Y -1 1
 5200 event2 EV_SYN SYN_REPORT 0
 9000 event3 EV_KEY BTN_BACK 0
 9000 event3 EV_SYN SYN_REPORT 0
-# The hotkey combo (Start + Select) from one controller, then R1: save state. Start and Select still
-# reach the game; R1 does not.
-9100 event2 EV_KEY BTN_START 1
+# No hotkey combo chosen, the default: the ARC's Z and C (L3 and R3) and R1 are the game's as they are pressed.
+9010 event2 EV_KEY BTN_Z 1
+9010 event2 EV_SYN SYN_REPORT 0
+9020 event2 EV_KEY BTN_C 1
+9020 event2 EV_SYN SYN_REPORT 0
+9030 event2 EV_KEY BTN_TR 1
+9030 event2 EV_SYN SYN_REPORT 0
+9040 event2 EV_KEY BTN_TR 0
+9040 event2 EV_SYN SYN_REPORT 0
+9050 event2 EV_KEY BTN_C 0
+9050 event2 EV_SYN SYN_REPORT 0
+9060 event2 EV_KEY BTN_Z 0
+9060 event2 EV_SYN SYN_REPORT 0
+# L3 + R3 chosen: the two from one controller, then R1: save state. The game gets nothing of the three
+# (CU-HOTKEY-HOLD-1).
+9090 set persist.gammaos.hotkeys.combo=BUTTON_THUMBL+BUTTON_THUMBR
+9100 event2 EV_KEY BTN_Z 1
 9100 event2 EV_SYN SYN_REPORT 0
-9150 event2 EV_KEY BTN_SELECT 1
+9150 event2 EV_KEY BTN_C 1
 9150 event2 EV_SYN SYN_REPORT 0
 9200 event2 EV_KEY BTN_TR 1
 9200 event2 EV_SYN SYN_REPORT 0
-9250 event2 EV_KEY BTN_TR 0
+9230 event2 EV_KEY BTN_TR 0
+9230 event2 EV_SYN SYN_REPORT 0
+9240 event2 EV_KEY BTN_C 0
+9240 event2 EV_SYN SYN_REPORT 0
+9250 event2 EV_KEY BTN_Z 0
 9250 event2 EV_SYN SYN_REPORT 0
-9300 event2 EV_KEY BTN_SELECT 0
-9300 event2 EV_SYN SYN_REPORT 0
-9310 event2 EV_KEY BTN_START 0
-9310 event2 EV_SYN SYN_REPORT 0
-# Start on player 1's pad and Select on player 2's is no combo: R1 reaches the game.
+# One of them alone is a tap as it is let go. Start + Select is the game's as it is pressed.
+9260 event2 EV_KEY BTN_Z 1
+9260 event2 EV_SYN SYN_REPORT 0
+9270 event2 EV_KEY BTN_Z 0
+9270 event2 EV_SYN SYN_REPORT 0
+9372 event2 EV_KEY BTN_START 1
+9372 event2 EV_SYN SYN_REPORT 0
+9374 event2 EV_KEY BTN_SELECT 1
+9374 event2 EV_SYN SYN_REPORT 0
+9376 event2 EV_KEY BTN_SELECT 0
+9376 event2 EV_SYN SYN_REPORT 0
+9378 event2 EV_KEY BTN_START 0
+9378 event2 EV_SYN SYN_REPORT 0
+# Start + Select chosen: Start on player 1's pad and Select on player 2's is no combo. R1 reaches the game,
+# and Start as a tap once it is let go.
+9390 set persist.gammaos.hotkeys.combo=BUTTON_START+BUTTON_SELECT
 9400 event2 EV_KEY BTN_START 1
 9400 event2 EV_SYN SYN_REPORT 0
-9450 event7 EV_KEY BTN_SELECT 1
-9450 event7 EV_SYN SYN_REPORT 0
-9500 event2 EV_KEY BTN_TR 1
-9500 event2 EV_SYN SYN_REPORT 0
-9550 event2 EV_KEY BTN_TR 0
-9550 event2 EV_SYN SYN_REPORT 0
-9560 event7 EV_KEY BTN_SELECT 0
-9560 event7 EV_SYN SYN_REPORT 0
-9570 event2 EV_KEY BTN_START 0
-9570 event2 EV_SYN SYN_REPORT 0
+9410 event7 EV_KEY BTN_SELECT 1
+9410 event7 EV_SYN SYN_REPORT 0
+9420 event2 EV_KEY BTN_TR 1
+9420 event2 EV_SYN SYN_REPORT 0
+9430 event2 EV_KEY BTN_TR 0
+9430 event2 EV_SYN SYN_REPORT 0
+9440 event7 EV_KEY BTN_SELECT 0
+9440 event7 EV_SYN SYN_REPORT 0
+9450 event2 EV_KEY BTN_START 0
+9450 event2 EV_SYN SYN_REPORT 0
+9590 set persist.gammaos.hotkeys.combo=
 # Menu shown: a tap closes it (summon 1); other keys go to the menu; the function button never does.
 9600 intercept 1
 9700 event3 EV_KEY BTN_BACK 1

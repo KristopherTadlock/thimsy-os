@@ -190,6 +190,34 @@ TEST_F(PropTool, BootButtonLabels) {
               "ro.thimsy.device.button_label.BTN_THUMBR=C\n");
 }
 
+// Whether the handheld's own buttons have L3 and R3, which decides what Hotkey Combo offers.
+TEST_F(PropTool, BootStickClicks) {
+    const struct {
+        const char* pad;
+        const char* clicks;
+    } cases[] = {
+        {R"({"buttons": [{"to": "BTN_SOUTH"}, {"to": "BTN_THUMBL"}, {"to": "BTN_THUMBR"}]})", "1"},
+        {R"({"buttons": [{"to": "BTN_SOUTH"}, {"to": "BTN_THUMBL"}]})", "0"},   // one of the two is not enough
+        {R"({"buttons": [{"to": "BTN_SOUTH"}]})", "0"},
+        {R"({"buttons": []})", ""},
+        {R"({"face_buttons": 4})", ""},
+    };
+    int n = 0;
+    for (const auto& c : cases) {
+        ScratchDir d;
+        thimsy_test::spit(d / "device.json", std::string(R"({"id": "x", "pad": )") + c.pad + "}");
+        const std::vector<std::string> env2 = {
+            "THIMSY_PERSIST_FILE=" + (d / "persist.props"), "THIMSY_RUN_DIR=" + (d / "run"),
+            "THIMSY_DEVICE_JSON=" + (d / "device.json"),    "THIMSY_BUILD_PROPS=" + (d / "build.props"),
+            "THIMSY_INSTALL_JSON=" + (d / "install.json"),  "THIMSY_SERIAL_DT=" + (d / "dt-serial-number"),
+            "THIMSY_NVMEM_DIR=" + (d / "nvmem")};
+        thimsy_test::runTool({tool, "boot"}, env2);
+        EXPECT_EQ(thimsy_test::runTool({tool, "get", "ro.thimsy.device.stick_clicks"}, env2).out,
+                  std::string(c.clicks) + "\n") << n;
+        ++n;
+    }
+}
+
 // How many sticks the handheld has: "0" is an answer, and a pad block that does not say writes nothing.
 TEST_F(PropTool, BootStickCount) {
     const struct {
@@ -214,6 +242,9 @@ TEST_F(PropTool, BootStickCount) {
         thimsy_test::runTool({tool, "boot"}, env2);
         EXPECT_EQ(thimsy_test::runTool({tool, "get", "ro.thimsy.device.sticks"}, env2).out,
                   std::string(c.sticks) + "\n") << n;
+        // And which (D-pad Acts As, CU-DPAD-AXIS).
+        const std::string names = !*c.sticks ? "" : *c.sticks == '0' ? "none" : *c.sticks == '1' ? "left" : "left,right";
+        EXPECT_EQ(thimsy_test::runTool({tool, "get", "ro.thimsy.device.stick_names"}, env2).out, names + "\n") << n;
         ++n;
     }
 }

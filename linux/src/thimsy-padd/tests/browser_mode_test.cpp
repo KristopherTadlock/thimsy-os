@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Browser Mode (core/BrowserMode.h; CU-BROWSER): every row of browser.json, the chords, cursor
-// mode, the low-memory silence, the hotkey combo's rules (gammapad's onButton), and a clean
-// switch off.
+// mode, the low-memory silence, the hotkey combo's rules (gammapad's onButton), a clean switch
+// off, and the layouts for a device that lacks a stick (nano/NanoBrowserPad.h, CU-BROWSER-PADS).
 #include "core/BrowserMode.h"
 
 #include <linux/input.h>
@@ -12,10 +12,12 @@
 #include <string>
 #include <vector>
 
+#include "NanoBrowserPad.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
 
 using namespace padd;
+namespace bp = android::browserpad;
 
 namespace {
 Layout layout() {
@@ -28,9 +30,10 @@ Layout layout() {
     for (uint16_t a : {ABS_Z, ABS_RZ}) l.padAbs[a] = AbsInfo{0, kTriggerMin, kTriggerMax, 0, 0, 0};
     return l;
 }
-BrowserMode on(bool low = false) {
+BrowserMode on(bool low = false, bp::Layout own = bp::Layout::Two) {
     BrowserMode m;
-    m.configure(layout(), true, low);
+    m.configure(layout(), own, low);
+    m.setCombo(android::hkcombo::startSelect(), false);   // chosen: it is Off by default
     std::vector<OutEvent> out;
     m.setActive(true, 0, &out);
     return m;
@@ -110,7 +113,7 @@ TEST(BrowserMode, TabsAndChords) {
     EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTSHIFT, 1));
     evs = feed(m, batch({key(BTN_TR, 0), key(BTN_TL, 1)}));
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_LEFTSHIFT, 1));   // L1: Ctrl+Shift+Tab
-    // Not the hotkey combo's (Start + Select by default): the stick clicks act on the press.
+    // Not the hotkey combo's (Start + Select here): the stick clicks act on the press.
     evs = feed(m, batch({key(BTN_TL, 0), key(BTN_THUMBL, 1)}));
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_W, 1));           // L3: Ctrl+W
     evs = feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 1)}));
@@ -137,12 +140,42 @@ bool anyTab(const std::vector<OutEvent>& evs) {
 }
 }  // namespace
 
+// No combo chosen (the default): L3 and R3 act as they are pressed, also held together.
+TEST(BrowserMode, WithNoComboTheStickClicksActAtOnce) {
+    BrowserMode m = on();
+    m.setCombo(android::hkcombo::resolve("", "", true), false);
+    EXPECT_TRUE(has(feed(m, batch({key(BTN_THUMBL, 1)})), Dev::Keys, EV_KEY, KEY_W, 1));
+    EXPECT_TRUE(has(feed(m, batch({key(BTN_THUMBR, 1)})), Dev::Keys, EV_KEY, KEY_T, 1));
+    EXPECT_TRUE(has(feed(m, batch({key(BTN_SOUTH, 1)})), Dev::Keys, EV_KEY, KEY_ENTER, 1));   // no chord
+    EXPECT_FALSE(anyTab(feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 0)}))));
+}
+
+// Start too (CU-COMBO-DEFAULT-4): only where it is one of a combo's two does its Ctrl+L wait.
+TEST(BrowserMode, StartInNoComboOpensTheAddressBarAtThePress) {
+    for (const bool sticks : {false, true}) {   // nothing chosen, and L3 + R3 alone
+        BrowserMode m = on();
+        m.setCombo(sticks ? stickCombo() : android::hkcombo::resolve("", "", true), false);
+        EXPECT_TRUE(has(feed(m, batch({key(BTN_START, 1)})), Dev::Keys, EV_KEY, KEY_L, 1)) << sticks;
+        EXPECT_FALSE(has(feed(m, batch({key(BTN_START, 0)})), Dev::Keys, EV_KEY, KEY_L, 1)) << sticks;
+        // With Select held it is no chord: Select stays the tab bar's.
+        feed(m, batch({key(BTN_SELECT, 1)}));
+        auto evs = feed(m, batch({key(BTN_START, 1)}));
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1)) << sticks;
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 0)) << sticks;
+        feed(m, batch({key(BTN_START, 0), key(BTN_SELECT, 0)}));
+    }
+    BrowserMode m = on();   // beside L3 + R3, for a controller without stick clicks: on the release
+    m.setCombo(stickCombo(), true);
+    EXPECT_FALSE(has(feed(m, batch({key(BTN_START, 1)})), Dev::Keys, EV_KEY, KEY_L, 1));
+    EXPECT_TRUE(has(feed(m, batch({key(BTN_START, 0)})), Dev::Keys, EV_KEY, KEY_L, 1));
+}
+
 TEST(BrowserMode, StickClickComboNeverClosesOrOpensATab) {
     // gammapad's onButton: a stick click of the combo waits for its release, and is dropped when
     // the other one is pressed meanwhile; pressed together (either order) they are the chord.
     for (bool lFirst : {true, false}) {
         BrowserMode m = on();
-        m.setCombo(stickCombo());
+        m.setCombo(stickCombo(), false);
         const uint16_t first = lFirst ? BTN_THUMBL : BTN_THUMBR;
         const uint16_t second = lFirst ? BTN_THUMBR : BTN_THUMBL;
         auto evs = feed(m, batch({key(first, 1)}), 0);
@@ -161,28 +194,31 @@ TEST(BrowserMode, StickClickComboNeverClosesOrOpensATab) {
     }
 }
 
-TEST(BrowserMode, StickClickComboTooLateForTheChordDropsBoth) {
+TEST(BrowserMode, NoTimeDecidesWhetherTheStickClicksAreTheCombo) {
     BrowserMode m = on();
-    m.setCombo(stickCombo());
+    m.setCombo(stickCombo(), false);
     feed(m, batch({key(BTN_THUMBL, 1)}), 0);
-    auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 500);   // past hkcombo::kWindowMs
+    auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 500);   // long after the first
     EXPECT_FALSE(anyTab(evs));
+    // The chord: the hotkey layer has the rest of the pad.
+    evs = feed(m, batch({key(BTN_SOUTH, 1)}), 550);
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+    feed(m, batch({key(BTN_SOUTH, 0)}), 560);
     evs = feed(m, batch({key(BTN_THUMBR, 0)}), 600);
     EXPECT_FALSE(anyTab(evs));
     evs = feed(m, batch({key(BTN_THUMBL, 0)}), 700);
     EXPECT_FALSE(anyTab(evs));
-    // Not a chord: the rest of the pad still drives the browser.
+    // Over: the pad drives the browser again.
     evs = feed(m, batch({key(BTN_SOUTH, 1)}), 800);
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
 }
 
 TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
-    // The combo came too late, and one of the two is clicked again while the other stays down.
+    // One of the two is clicked again while the other stays down: still the chord, however late.
     for (const uint16_t again : {uint16_t(BTN_THUMBL), uint16_t(BTN_THUMBR)}) {
         const uint16_t other = again == BTN_THUMBL ? BTN_THUMBR : BTN_THUMBL;
-        // Soon after the other: the chord, as the hotkey layer has it (hkcombo::step).
         BrowserMode m = on();
-        m.setCombo(stickCombo());
+        m.setCombo(stickCombo(), false);
         feed(m, batch({key(again, 1)}), 0);
         feed(m, batch({key(other, 1)}), 500);
         EXPECT_FALSE(anyTab(feed(m, batch({key(again, 0)}), 560)));
@@ -192,15 +228,14 @@ TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
         feed(m, batch({key(BTN_SOUTH, 0)}), 660);
         EXPECT_FALSE(anyTab(feed(m, batch({key(again, 0)}), 700)));
         EXPECT_FALSE(anyTab(feed(m, batch({key(other, 0)}), 750)));
-        // Later: no chord, and no shortcut from either.
         BrowserMode n = on();
-        n.setCombo(stickCombo());
+        n.setCombo(stickCombo(), false);
         feed(n, batch({key(again, 1)}), 0);
         feed(n, batch({key(other, 1)}), 500);
         EXPECT_FALSE(anyTab(feed(n, batch({key(again, 0)}), 600)));
         EXPECT_FALSE(anyTab(feed(n, batch({key(again, 1)}), 900)));
         evs = feed(n, batch({key(BTN_SOUTH, 1)}), 950);
-        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << again;
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << again;
         feed(n, batch({key(BTN_SOUTH, 0)}), 960);
         EXPECT_FALSE(anyTab(feed(n, batch({key(again, 0)}), 1000)));
         EXPECT_FALSE(anyTab(feed(n, batch({key(other, 0)}), 1100)));
@@ -212,7 +247,7 @@ TEST(BrowserMode, AStickClickAgainWhileTheOtherIsHeldClosesNoTab) {
 
 TEST(BrowserMode, SelectHeldIntoTheStickClickComboIsNoModifierAfterIt) {
     BrowserMode m = on();
-    m.setCombo(stickCombo());
+    m.setCombo(stickCombo(), false);
     feed(m, batch({key(BTN_SELECT, 1)}), 0);
     feed(m, batch({key(BTN_THUMBL, 1)}), 100);
     auto evs = feed(m, batch({key(BTN_THUMBR, 1)}), 150);
@@ -231,7 +266,7 @@ TEST(BrowserMode, SelectHeldIntoTheStickClickComboIsNoModifierAfterIt) {
 }
 
 TEST(BrowserMode, StartSelectComboNeverOpensTheAddressBar) {
-    BrowserMode m = on();   // the default combo, Start + Select
+    BrowserMode m = on();   // Start + Select chosen
     // Start alone: Ctrl+L on its release, not its press.
     auto evs = feed(m, batch({key(BTN_START, 1)}));
     EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));
@@ -257,6 +292,32 @@ TEST(BrowserMode, StartSelectComboNeverOpensTheAddressBar) {
         EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1)) << startFirst;
         feed(m, batch({key(BTN_SOUTH, 0)}));
     }
+}
+
+// L3 + R3 is the combo, and Start + Select one beside it for a controller without stick clicks.
+TEST(BrowserMode, StartSelectBesideTheStickClicksIsAChordToo) {
+    BrowserMode m = on();
+    m.setCombo(stickCombo(), true);
+    auto evs = feed(m, batch({key(BTN_START, 1)}));
+    evs = feed(m, batch({key(BTN_SELECT, 1)}));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 1));   // no tab bar
+    evs = feed(m, batch({key(BTN_TR, 1), key(BTN_SOUTH, 1)}));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_T, 1));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+    EXPECT_FALSE(m.cursorMode());
+    evs = feed(m, batch({key(BTN_TR, 0), key(BTN_SOUTH, 0), key(BTN_START, 0), key(BTN_SELECT, 0)}));
+    EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));   // nor the address bar
+    // The stick clicks are the chord as well, and each pair ends with its own two.
+    feed(m, batch({key(BTN_THUMBL, 1), key(BTN_THUMBR, 1)}));
+    evs = feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 0)}));
+    EXPECT_FALSE(anyTab(evs));
+    evs = feed(m, batch({key(BTN_SOUTH, 1)}));
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_ENTER, 1));
+    feed(m, batch({key(BTN_SOUTH, 0)}));
+    // The controller has gone: Start and Select are the browser's again.
+    m.setCombo(stickCombo(), false);
+    evs = feed(m, batch({key(BTN_START, 1), key(BTN_SELECT, 1)}));
+    EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));
 }
 
 TEST(BrowserMode, LowMemoryTabOutputsSilent) {
@@ -330,7 +391,7 @@ TEST(BrowserMode, OffPassesTheFaceTagWithItsButton) {
     // Off (no browser in front), every game gets the pad as Merger wrote it: a face button's
     // MSC_SERIAL tag stays right before the button (Router::emitPad runs this filter first).
     BrowserMode m;
-    m.configure(layout(), true, false);
+    m.configure(layout(), bp::Layout::Two, false);
     const OutEvent tag{Dev::Pad, EV_MSC, MSC_SERIAL, 1};
     auto evs = feed(m, batch({tag, key(BTN_SOUTH, 1)}));
     ASSERT_EQ(evs.size(), 3u);
@@ -397,7 +458,7 @@ TEST(BrowserMode, TheDeadZonesAreRoundForTheCursorAndPerAxisForTheWheel) {
 
 TEST(BrowserMode, WithOnlyALeftStickOfItsOwnAControllersRightStickIsTheCursorToo) {
     BrowserMode m;
-    m.configure(layout(), /*rightStick=*/false, false);
+    m.configure(layout(), bp::Layout::Left, false);
     std::vector<OutEvent> out;
     m.setActive(true, 0, &out);
     feed(m, batch({absEv(ABS_X, kStickMax)}), 0);

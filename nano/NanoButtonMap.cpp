@@ -454,6 +454,13 @@ int southEvdev(const PadModel& m) {
     return in.kind == Input::kEvKey ? in.code : 0;
 }
 
+// The hotkey combo to show for the pad in hand: the one in effect, or Start + Select for a controller
+// without L3 or R3, which has that one instead (hkcombo::startSelectToo).
+static hkcombo::Combo comboFor(const ReaderEnv& env, const PadModel& pad) {
+    const hkcombo::Combo c = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), env.stickClicks);
+    return hkcombo::startSelectToo(c, !pad.has(Phys::L3) || !pad.has(Phys::R3)) ? hkcombo::startSelect() : c;
+}
+
 Phys settingButton(const std::string& value, const PadModel& m) {
     static const std::pair<const char*, Phys> kFace[] = {
         {"FACE_SOUTH", Phys::South}, {"FACE_EAST", Phys::East}, {"FACE_NORTH", Phys::North}, {"FACE_WEST", Phys::West}};
@@ -701,6 +708,8 @@ bool loadCatalog(const std::string& controllersJson, const std::string& retropad
                 row.action = r.getString("action");
                 row.cursorAction = r.getString("cursor");
                 row.noBookmarks = r.getString("noBookmarks");
+                if (const njson::Value* ls = r.find("layouts"); ls && ls->isArray())
+                    for (const auto& l : ls->arr) row.layouts.insert(l.str);
                 if (!row.control.empty() && !(row.action.empty() && row.noBookmarks.empty())) cat.browser.push_back(row);
             }
         }
@@ -1298,6 +1307,33 @@ int gammapadOwnAxis(int code) {
     return code == padxform::kAbsRX ? padxform::kAbsZ : code == padxform::kAbsRY ? padxform::kAbsRZ : -1;
 }
 
+// Where D-pad Acts As pushes a stick while p alone is held (NanoDpadAxis.h): by position, as the pad services do.
+padxform::Oriented orientedBy(Phys p, dpadaxis::Mode mode, dpadaxis::Faces faces) {
+    padxform::Oriented o;
+    int x = 0, y = 0;
+    bool face = false;
+    switch (p) {
+        case Phys::DLeft: x = -1; break;
+        case Phys::DRight: x = 1; break;
+        case Phys::DUp: y = -1; break;
+        case Phys::DDown: y = 1; break;
+        case Phys::South: face = dpadaxis::faceDirection(BTN_SOUTH, faces, &x, &y); break;
+        case Phys::East: face = dpadaxis::faceDirection(BTN_EAST, faces, &x, &y); break;
+        case Phys::North: face = dpadaxis::faceDirection(BTN_NORTH, faces, &x, &y); break;
+        case Phys::West: face = dpadaxis::faceDirection(BTN_WEST, faces, &x, &y); break;
+        default: return o;
+    }
+    if (mode == dpadaxis::Mode::Dpad || (face && mode != dpadaxis::Mode::Both)) return o;
+    if (face || mode == dpadaxis::Mode::Right) {
+        o.rx = x;
+        o.ry = y;
+    } else {
+        o.x = x;
+        o.y = y;
+    }
+    return o;
+}
+
 // The pad as games get it through the pad settings that make one control give another: Analog to D-Pad,
 // D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
 // Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
@@ -1326,7 +1362,9 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
         }
         c.axisButtons = buttons;
     }
-    if (c.identity()) return pad;
+    // D-pad Acts As (CU-DPAD-AXIS) takes the built-in pad's d-pad, and with Both its face buttons, before these.
+    const dpadaxis::Mode dpad = pad.dpadAxis;
+    if (c.identity() && dpad == dpadaxis::Mode::Dpad) return pad;
     // gammapad's Axis to Button reads the pad's own axes only, never what Button to Trigger Axis sets: a trigger
     // and a button can change places (btn_axis 304:10 with axis_btn 10:304). thimsy-padd's reads both.
     padxform::Config forButtons = c;
@@ -1367,13 +1405,18 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
             for (const RuleAxis& a : kRuleAxes)
                 if (caps.axes.count(a.code) && (p == a.neg || p == a.pos))
                     in.axes[a.code] = p == a.neg ? padxform::kNormMin : padxform::kNormMax;
-        if (in.keys.empty() && in.axes.empty()) {   // nothing the rules name
+        const padxform::Oriented stick = orientedBy(p, dpad, pad.faces);
+        if (stick.any()) {
+            in = padxform::State();
+        }
+        if (in.keys.empty() && in.axes.empty() && !stick.any()) {   // nothing the rules name
             for (const auto& s : pad.sends)
                 if (s.second == p) addSend(&m, s.first, p);
             continue;
         }
         padxform::Pipeline rules;
-        rules.setConfig(in.axes.empty() ? forButtons : c);
+        rules.setConfig(in.axes.empty() && !stick.any() ? forButtons : c);
+        rules.setOriented(stick);
         const padxform::State out = rules.apply(in, 0, caps);
         for (int code : out.keys) {
             const bool own = in.keys.count(code) || in.keys.count(-code);
@@ -1400,9 +1443,9 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
                 addSend(q == p ? &m : &more, s.first, p);
                 sent = true;
             }
-            // gammapad's virtual pad has both sticks and triggers, whatever the handheld has.
+            // gammapad's virtual pad has both sticks and triggers, whatever the handheld has; so has thimsy-padd's.
             int evdev = -1, android = -1;
-            if (!sent && pad.viaGammapad && virtualAxis(q, &evdev, &android))
+            if (!sent && (pad.viaGammapad || stick.any()) && virtualAxis(q, &evdev, &android))
                 addAxisSends(&more, android, evdev, v->second < 0 ? -1 : 1, p);
         }
     }
@@ -1414,6 +1457,53 @@ PadModel throughPadRules(const PadModel& pad, const ReaderEnv& env) {
 
 bool givenByPrint(const ReaderPaths& paths, const Context& ctx, const PadModel& pad) {
     return paths.facesByPrint && pad.readByPrint && ctx.emulator != "retroarch";
+}
+
+bool browserPhys(const ReaderEnv& env, const PadModel& pad, const std::string& c, std::vector<Phys>* out) {
+    // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
+    // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
+    const bool byPosition = env.paths.browserPadAlways;
+    // givenByPrint has the four change places once already: ABXY Swap over it puts them back.
+    const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap !=
+                                            pad.givenByPrint;
+    static const std::pair<const char*, int> kEv[] = {
+        {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},
+        {"BTN_TR", BTN_TR}, {"BTN_TL2", BTN_TL2}, {"BTN_TR2", BTN_TR2}, {"BTN_THUMBL", BTN_THUMBL},
+        {"BTN_THUMBR", BTN_THUMBR}, {"BTN_START", BTN_START}, {"BTN_SELECT", BTN_SELECT}};
+    if (c == "LSTICK") { for (Phys p : {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight}) out->push_back(p); return true; }
+    if (c == "RSTICK") { for (Phys p : {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}) out->push_back(p); return true; }
+    if (c == "DPAD") { for (Phys p : {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight}) out->push_back(p); return true; }
+    static const std::pair<const char*, Phys> kFace[] = {
+        {"BTN_A", Phys::South}, {"BTN_B", Phys::East}, {"BTN_X", Phys::West}, {"BTN_Y", Phys::North}};
+    for (const auto& e : kFace) {
+        if (!byPosition || c != e.first) continue;
+        const Phys p = faceSwap ? swappedPhys(e.second) : e.second;
+        if (pad.has(p)) out->push_back(p);
+        return pad.has(p);
+    }
+    for (const auto& e : kEv) {
+        if (c != e.first) continue;
+        // BrowserMode reads gammapad's codes, before Nano swaps them back.
+        std::vector<Phys> ps = pad.physFor(Input::evKey(pad.swapped ? swapAbxy(e.second) : e.second));
+        // The triggers reach BrowserMode as an axis or a button, whichever the pad has.
+        if (ps.empty() && e.second == BTN_TL2) ps = {Phys::L2};
+        if (ps.empty() && e.second == BTN_TR2) ps = {Phys::R2};
+        out->insert(out->end(), ps.begin(), ps.end());
+        return !ps.empty();
+    }
+    return false;
+}
+
+std::string browserHintText(const char* text, const ReaderEnv& env, const PadModel& pad) {
+    std::string key[4];
+    const char* const kControls[] = {"BTN_A", "BTN_SELECT", "BTN_TL2", "BTN_TR2"};
+    for (int i = 0; i < 4; i++) {
+        std::vector<Phys> ps;
+        if (browserPhys(env, pad, kControls[i], &ps)) key[i] = physLabel(ps, pad);
+    }
+    char buf[512];
+    snprintf(buf, sizeof(buf), text, key[0].c_str(), key[1].c_str(), key[2].c_str(), key[3].c_str());
+    return buf;
 }
 
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat) {
@@ -1430,46 +1520,19 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
                          : ctx.browserPkg == "com.brave.browser"           ? "Brave"
                                                                            : ctx.browserPkg;
         r.source = Source::kConfig;
-        // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
-        // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
-        const bool byPosition = env.paths.browserPadAlways;
-        // givenByPrint has the four change places once already: ABXY Swap over it puts them back.
-        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap !=
-                                                pad.givenByPrint;
-        auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {
-            static const std::pair<const char*, int> kEv[] = {
-                {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},
-                {"BTN_TR", BTN_TR}, {"BTN_TL2", BTN_TL2}, {"BTN_TR2", BTN_TR2}, {"BTN_THUMBL", BTN_THUMBL},
-                {"BTN_THUMBR", BTN_THUMBR}, {"BTN_START", BTN_START}, {"BTN_SELECT", BTN_SELECT}};
-            if (c == "LSTICK") { for (Phys p : {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight}) out->push_back(p); return true; }
-            if (c == "RSTICK") { for (Phys p : {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}) out->push_back(p); return true; }
-            if (c == "DPAD") { for (Phys p : {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight}) out->push_back(p); return true; }
-            static const std::pair<const char*, Phys> kFace[] = {
-                {"BTN_A", Phys::South}, {"BTN_B", Phys::East}, {"BTN_X", Phys::West}, {"BTN_Y", Phys::North}};
-            for (const auto& e : kFace) {
-                if (!byPosition || c != e.first) continue;
-                const Phys p = faceSwap ? swappedPhys(e.second) : e.second;
-                if (pad.has(p)) out->push_back(p);
-                return pad.has(p);
-            }
-            for (const auto& e : kEv) {
-                if (c != e.first) continue;
-                // BrowserMode reads gammapad's codes, before Nano swaps them back.
-                std::vector<Phys> ps = pad.physFor(Input::evKey(pad.swapped ? swapAbxy(e.second) : e.second));
-                // The triggers reach BrowserMode as an axis or a button, whichever the pad has.
-                if (ps.empty() && e.second == BTN_TL2) ps = {Phys::L2};
-                if (ps.empty() && e.second == BTN_TR2) ps = {Phys::R2};
-                out->insert(out->end(), ps.begin(), ps.end());
-                return !ps.empty();
-            }
-            return false;
-        };
+        // The layout of the pad in hand (CU-BROWSER-PADS); one with a stick missing opens in cursor mode.
+        const browserpad::Layout layout = browserpad::layoutOf(pad.sticks);
+        const bool cursorFirst = browserpad::startsInCursorMode(layout);
         for (const auto& b : cat.browser) {
             Row row;
             const bool own = ctx.browserNoBookmarks && !b.noBookmarks.empty();
             if (!own && b.action.empty()) continue;   // another browser's
+            if (!b.layouts.empty() && !b.layouts.count(browserpad::name(layout))) continue;
             row.consoleName = own ? b.noBookmarks : b.action;
-            if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
+            if (!b.cursorAction.empty()) {
+                row.note = (cursorFirst ? "Cursor mode off: " + row.consoleName : "Cursor mode: " + b.cursorAction);
+                if (cursorFirst) row.consoleName = b.cursorAction;
+            }
             // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
             // on any Linux device. Greyed, with the reason, rather than hidden or lying.
             const bool tabRow = b.control == "BTN_TL" || b.control == "BTN_TR" ||
@@ -1482,7 +1545,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
             // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
             std::string rest = b.control;
             if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
-                const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
+                const hkcombo::Combo combo = comboFor(env, pad);
                 if (!combo.enabled) continue;
                 rest = std::string(hkcombo::kButtons[combo.button[0]].evdev) + "+" + hkcombo::kButtons[combo.button[1]].evdev;
             }
@@ -1492,7 +1555,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
                 const size_t plus = rest.find('+');
                 const std::string part = rest.substr(0, plus);
                 std::vector<Phys> ps;
-                if (!codePhys(part, &ps)) ok = false;
+                if (!browserPhys(env, pad, part, &ps)) ok = false;
                 keys.push_back(physLabel(ps, pad));
                 row.phys.insert(row.phys.end(), ps.begin(), ps.end());
                 rest = plus == std::string::npos ? std::string() : rest.substr(plus + 1);
@@ -1519,6 +1582,7 @@ MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, c
     // needed them), and whether they can be changed here.
     r.gameKey = !rr.gameKey.empty() ? rr.gameKey : labels::gameKey(env, ctx, &cat);
     labels::LabelMap user;
+    if (sent.dpadAxis != dpadaxis::Mode::Dpad) r.headerNotes.push_back(dpadaxis::sentence(sent.dpadAxis, false));
     if (rr.userLabelsRead) user = rr.userLabels;
     else if (!r.gameKey.empty() && env.labelsFor) user = env.labelsFor(r.gameKey);
     r.labelsEditable = !r.gameKey.empty() && env.labelsWritable;
@@ -1696,9 +1760,18 @@ std::vector<HotkeyRow> chordRows(const std::map<std::string, std::string>& actio
             rows.push_back({buf, "Quit game"});
             any = true;
         }
-        // The hotkey combo, named from the pad in hand. No row when it is off, the pad lacks one of
-        // its buttons, or Controller Bindings is off (the combo does nothing then).
-        const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
+        // D-pad Acts As, on a device that lacks a stick (the built-in pad's sticks are known only then).
+        if (dpadaxis::offered(pad.sticks)) {
+            static const struct { Phys p; dpadaxis::Mode mode; } kDirections[] = {
+                {Phys::DLeft, dpadaxis::Mode::Left}, {Phys::DRight, dpadaxis::Mode::Right},
+                {Phys::DUp, dpadaxis::Mode::Both}, {Phys::DDown, dpadaxis::Mode::Dpad}};
+            for (const auto& d : kDirections)
+                if (dpadaxis::allowed(d.mode, pad.sticks))
+                    rows.push_back({fn + " + " + pad.labelOf(d.p), dpadaxis::sentence(d.mode, false)});
+            any = true;
+        }
+        // The hotkey combo, named from the pad in hand. No row when it is off, the pad has neither pair, or Controller Bindings is off (the combo does nothing then).
+        const hkcombo::Combo combo = comboFor(env, pad);
         if (any && combo.enabled && on("sys.gammaos.bindings.enabled")) {
             const Phys a = settingButton(hkcombo::kButtons[combo.button[0]].android, pad);
             const Phys b = settingButton(hkcombo::kButtons[combo.button[1]].android, pad);
@@ -2239,7 +2312,7 @@ const std::vector<const char*>& uiStrings() {
         "Bottom", "Right", "Top", "Left", "D-pad", "Left stick", "Right stick", "Up", "Down",
         "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick Up", "Left stick Down",
         "Left stick Left", "Left stick Right", "Right stick Up", "Right stick Down", "Right stick Left",
-        "Right stick Right", "Home", "Keyboard %s", "Cursor mode: %s",
+        "Right stick Right", "Home", "Keyboard %s", "Cursor mode: %s", "Cursor mode off: %s",
         // panel
         "Button Map", "Controls", "Hotkeys", "Browser Controls", "Console button", "Your controller",
         "Not mapped in %s", "Default mapping", "From your %s settings", "Per-game layout", "Close",
@@ -2248,8 +2321,8 @@ const std::vector<const char*>& uiStrings() {
         "Browser controls need Controller Enable (Settings > Gamepad Settings)",
         "Controller Bindings is off (Quick Menu)",
         "Enter", "Left click (hold to drag)", "Back", "Refresh", "Right click", "Bookmark this page", "Previous tab",
-        "Next tab", "Right click (hold to drag)", "Close tab", "New tab", "Scroll", "Mouse cursor", "Arrow keys",
-        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off", "Block ads on/off", "Mobile or desktop pages",
+        "Next tab", "Right click (hold to drag)", "Close tab", "New tab", "Scroll", "Scroll up", "Scroll down",
+        "Mouse cursor", "Arrow keys", "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off", "Block ads on/off", "Mobile or desktop pages",
         "Passes through to the system (hotkeys, hold to quit)",
         // hotkeys
         "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",

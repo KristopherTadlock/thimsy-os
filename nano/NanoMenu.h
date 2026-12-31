@@ -41,6 +41,8 @@
 #include <unistd.h>
 
 #include "NanoFolderLister.h"
+#include "NanoBrowserPad.h" // mBrowserHintEdge
+#include "NanoDpadAxis.h"   // mDpadAxisEdge
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
 #include "NanoLibraryRead.h"
@@ -102,7 +104,7 @@
 #include "NanoScreenChoice.h" // the main screen swap: holds and the settle wait
 #include "NanoScreenRoles.h"  // the built-in screen as the main screen: where the menus and apps go
 #include "NanoPrompt.h"      // Nano mode's pop-ups: the request, the press rule, the layout
-#include "NanoHotkeyCombo.h" // the hotkey combo (Start + Select by default)
+#include "NanoHotkeyCombo.h" // the hotkey combo (Off by default)
 #include "NanoUsbGuard.h"    // the USB link to a computer kept steady under a file transfer
 #include "NanoWriteBuffer.h" // the kernel's write buffer sized for the storage being written
 #include "NanoM3u.h"         // a music playlist that is the player's .m3u file: changes to it
@@ -4512,6 +4514,13 @@ private:
     // "All 16 players are taken" (plan section 10.3, X3/NM-2): the translated notice for a controller that
     // starts waiting, from the slots file when slots_gen moves (NanoMenuPrompt.cpp). gammapad sends none.
     void waitingPadsPoll(int64_t now);
+    // D-pad Acts As as gammapad says it (dpadaxis::kSaidKey); on Linux the session tells it (Launch.cpp).
+    void dpadAxisPoll(int64_t now);
+    PropEdge mDpadAxisEdge{dpadaxis::kSaidKey};
+    int64_t mDpadAxisCheckMs = 0;
+    // The browser controls' hint of the first time (CU-BROWSER-PADS), said the same way.
+    PropEdge mBrowserHintEdge{browserpad::kHintSaidKey};
+    static std::string browserHint(const std::string& layout);   // "" for no layout with a hint (NanoMenuButtonMap.cpp)
     extpads::WaitingAnnouncer mWaitingAnnouncer;
     PropEdge mWaitingEdge{nanoslots::names().slotsGen};
     int64_t mWaitingCheckMs = 0;
@@ -4678,6 +4687,7 @@ private:
     // Resume, External Display) instead presents the same DSi list dialog with the current state
     // highlighted; applyThemeSetting(themeKey, sel) commits it (sel 0 = On, 1 = Off).
     void openOnOffChooser(const char* title, int iconIdx, bool currentOn, int themeKey);
+    void openDpadAxisChooser();   // Quick Menu > Controller > D-pad Acts As (CU-DPAD-AXIS)
     // ---- GammaShader (display post-process shader control) ----------------------
     // Mirrors the ShaderControl app, driving the persist.gammaos.shader.* props and,
     // for custom presets, the /data/media/0/GammaShader/.shader_param_meta (native ->

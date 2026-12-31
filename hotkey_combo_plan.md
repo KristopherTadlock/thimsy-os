@@ -2,6 +2,8 @@
 
 Status: phases 1-6 implemented for build 43 (item `combo`), with D1 the short list and D8 the same controller (owner) and the plan's recommendations for the rest (OWNER_DECISIONS_43.md, combo-*). Not done: the §9 device checks and Phase 0's device facts (`stick_clicks` per device, the emulators' own L3/R3 binds, RetroArch's Hold Start delay); a run of the RetroArch sync right before a launch (§6.8 point 3); the profile notes (§6.9, no room on screen; HOTKEYS.md has them); a new L3 + R3 scene golden (§8); §5.1's log-only `stick_clicks` cross-check at Nano's start. Sections below are the design as planned; where the code differs, OWNER_DECISIONS_43.md says how.
 
+Changed 2026-12-30 (docs/linux/DECISIONS.md CU-COMBO-DEFAULT, CU-HOTKEY-HOLD): the default is Off, there is no 200 ms window, and the game no longer sees the combo's buttons but as a tap at their release. The sections below that say otherwise (D2, D3, D10, §5, §6) are history.
+
 Date: 2026-11-27
 
 Owner request: "The Start + Select hotkey as the root needs to be rebindable. For example, L3 + R3."
@@ -320,7 +322,7 @@ Two pairs are live: Start + Select (always, D5) and the combo. Under D1 (b) they
 
 - Read the combo from the property with a copy of resolver rules 1-2 (§4), on each button event.
 - `startChord()`/`endChord()` (P:174831-174852), the chord tracking (P:174808-174811) and the `onButton` test (P:174874-174876): chord only on the chosen pair. Today Start + Select chords whatever the settings.
-- With the combo Off or not Start + Select, Start and Select keep their own browser actions even when both are down (Ctrl+L on Start's release, Select as modifier and Ctrl+Shift+B).
+- With the combo Off or not Start + Select, Start and Select keep their own browser actions even when both are down (Ctrl+L at Start's press, since 2026-12-30; Select as modifier and Ctrl+Shift+B).
 - With L3 or R3 in the combo: Ctrl+W / Ctrl+T (P:174969-174974) fire on the release, and only if the partner wasn't pressed meanwhile, as Select is handled today.
 - Header comments (P:175154, 175186, 175230).
 

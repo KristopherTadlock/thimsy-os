@@ -42077,6 +42077,120 @@ index 00000000000..29a4223b9ae
 +// Call it from main(), on the main thread, after nanoplat::install() and after the early DRM
 +// section: NanoMenu::readyToRun takes gEarlyDrmFd (defined by each main) once, on its own thread.
 +android::sp<android::NanoMenu> nanoBootSequence(void (*platformSteps)());
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoBrowserPad.h b/frameworks/base/cmds/gammaos-nano/NanoBrowserPad.h
+new file mode 100644
+index 00000000000..ef23ef42951
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoBrowserPad.h
+@@ -0,0 +1,108 @@
++/* SPDX-License-Identifier: Apache-2.0 OR MIT
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * The browser controls' layouts (docs/linux/DECISIONS.md CU-BROWSER-PADS): what the D-pad, the sticks and the
++ * triggers do in a web page on a device with both sticks, with one, and with none. Both pad daemons compile this
++ * header, thimsy-padd on Linux and gammapad on Android (through its Android.bp's include_dirs), for their
++ * BrowserMode, and Nano reads it for the Button Map and the hint of the first time.
++ *
++ * Dual-licensed (Apache-2.0 OR MIT) so the MIT thimsy-padd may compile it (decision I5). Header only, plain
++ * C++17, no kernel or Android headers, no global state.
++ */
++#pragma once
++
++#include <algorithm>
++#include <string>
++
++#include "NanoDpadAxis.h"   // Sticks: the device's own, from its description
++
++namespace android {
++namespace browserpad {
++
++// Which layout: by the sticks of the pad in hand. An external controller has the one for two.
++enum class Layout { Two = 0, Left = 1, Right = 2, None = 3 };
++inline constexpr Layout kLayouts[] = {Layout::Two, Layout::Left, Layout::Right, Layout::None};
++
++// The names in browser.json ("layouts") and in the hint's key.
++inline const char* name(Layout l) {
++    switch (l) {
++        case Layout::Left: return "left";
++        case Layout::Right: return "right";
++        case Layout::None: return "none";
++        default: return "two";
++    }
++}
++inline bool parse(const std::string& v, Layout* out) {
++    for (Layout l : kLayouts) {
++        if (v != name(l)) continue;
++        *out = l;
++        return true;
++    }
++    return false;
++}
++
++// The layout of the device's own pad. A description that does not say has both sticks (dpadaxis::Sticks).
++inline Layout layoutOf(const dpadaxis::Sticks& s) {
++    return s.left ? (s.right ? Layout::Two : Layout::Left) : s.right ? Layout::Right : Layout::None;
++}
++
++// Cursor mode (A clicks, and what dpadUse says) as the browser opens: on where a stick is missing.
++inline bool startsInCursorMode(Layout l) { return l != Layout::Two; }
++
++// What the D-pad does now. With one stick, that stick is the pointer and the D-pad scrolls, and Select turns it into
++// the arrow keys for a step on the links; without cursor mode it is the other way round.
++enum class DpadUse { Arrows, Pointer, Scroll };
++inline DpadUse dpadUse(Layout l, bool cursorMode, bool select) {
++    if (l == Layout::Left || l == Layout::Right) return cursorMode != select ? DpadUse::Scroll : DpadUse::Arrows;
++    return select ? DpadUse::Scroll : cursorMode ? DpadUse::Pointer : DpadUse::Arrows;
++}
++
++// L2 scrolls up and R2 down while held, in place of their clicks: A and X click there.
++inline bool triggersScroll(Layout l) { return l == Layout::None; }
++// The left stick is the pointer, not the wheel.
++inline bool leftStickPoints(Layout l) { return l == Layout::Left; }
++
++// ---- the D-pad's and the triggers' speed ----
++
++// Whether a held D-pad starts slowly again as it turns from one use to another (Select let go, a hotkey chord over). With
++// two sticks it goes on, as it always has.
++inline bool useRestarts(Layout l, DpadUse was, DpadUse now) { return l != Layout::Two && was != now; }
++
++// Select + X reloads the page: where a stick is missing X alone is the right click from the start. With two sticks it
++// is X, as before.
++inline bool selectReloads(Layout l) { return l != Layout::Two; }
++
++// A share of the way from the slow start to the full speed, by how long it has been held.
++inline double ramp(double heldMs) { return std::max(0.0, std::min(1.0, heldMs / 1000.0)); }
++// Whether a D-pad going from (x, y) to (nx, ny) starts slowly again. Where the D-pad is how the page is moved in, a
++// thumb rolling to the next direction keeps the speed; with two sticks every change starts again, as it always has.
++inline bool rampRestarts(Layout l, int x, int y, int nx, int ny) {
++    if (x == nx && y == ny) return false;
++    return l == Layout::Two || (x == 0 && y == 0) || (nx == 0 && ny == 0);
++}
++// The pointer's speed on each axis of a diagonal, so that it is no faster than a straight line there.
++inline double diagonal(Layout l, int x, int y) { return l != Layout::Two && x != 0 && y != 0 ? 0.7071 : 1.0; }
++// A D-pad or trigger that begins to scroll moves the page one step at once, so that a short tap does something.
++inline bool stepsAtOnce(Layout l, int was, int now) { return l != Layout::Two && now != 0 && now != was; }
++
++// ---- the hint of the first time ----
++
++// "1" once it was shown, on this device: written by whoever shows it (Nano on Android, the session on Linux), as the
++// daemon can't know. Until then the daemon asks at the first use in each browser opened.
++inline constexpr const char* kHintShownKey = "persist.gammaos.gamepad.browser_layout_hint";
++// The daemon's word that it is due, with the layout's name: Nano's overlay on Android, the session on Linux.
++inline constexpr const char* kHintSaidKey = "sys.gammaos.gamepad.browser_layout_said";
++// The notice's name (NanoMenu::bannerText).
++inline constexpr const char* kHintNotice = "browser_layout";
++inline constexpr int kHintMs = 8000;
++
++// A layout that has a hint, from the said key.
++inline bool parseHint(const std::string& v, Layout* out) { return parse(v, out) && *out != Layout::Two; }
++// English, translated by Nano. %1$s is the button that clicks, %2$s Select, %3$s and %4$s L2 and R2, as printed.
++inline const char* hint(Layout l) {
++    return l == Layout::None ? "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys."
++                             : "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.";
++}
++
++}  // namespace browserpad
++}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoBtRows.h b/frameworks/base/cmds/gammaos-nano/NanoBtRows.h
 new file mode 100644
 index 00000000000..cec02035881
@@ -43131,10 +43245,10 @@ index 00000000000..49704a19c30
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
 new file mode 100644
-index 00000000000..c08ba85b1db
+index 00000000000..f95bab0d6fb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.cpp
-@@ -0,0 +1,2361 @@
+@@ -0,0 +1,2434 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -43591,6 +43705,13 @@ index 00000000000..c08ba85b1db
 +    return in.kind == Input::kEvKey ? in.code : 0;
 +}
 +
++// The hotkey combo to show for the pad in hand: the one in effect, or Start + Select for a controller
++// without L3 or R3, which has that one instead (hkcombo::startSelectToo).
++static hkcombo::Combo comboFor(const ReaderEnv& env, const PadModel& pad) {
++    const hkcombo::Combo c = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), env.stickClicks);
++    return hkcombo::startSelectToo(c, !pad.has(Phys::L3) || !pad.has(Phys::R3)) ? hkcombo::startSelect() : c;
++}
++
 +Phys settingButton(const std::string& value, const PadModel& m) {
 +    static const std::pair<const char*, Phys> kFace[] = {
 +        {"FACE_SOUTH", Phys::South}, {"FACE_EAST", Phys::East}, {"FACE_NORTH", Phys::North}, {"FACE_WEST", Phys::West}};
@@ -43838,6 +43959,8 @@ index 00000000000..c08ba85b1db
 +                row.action = r.getString("action");
 +                row.cursorAction = r.getString("cursor");
 +                row.noBookmarks = r.getString("noBookmarks");
++                if (const njson::Value* ls = r.find("layouts"); ls && ls->isArray())
++                    for (const auto& l : ls->arr) row.layouts.insert(l.str);
 +                if (!row.control.empty() && !(row.action.empty() && row.noBookmarks.empty())) cat.browser.push_back(row);
 +            }
 +        }
@@ -44435,6 +44558,33 @@ index 00000000000..c08ba85b1db
 +    return code == padxform::kAbsRX ? padxform::kAbsZ : code == padxform::kAbsRY ? padxform::kAbsRZ : -1;
 +}
 +
++// Where D-pad Acts As pushes a stick while p alone is held (NanoDpadAxis.h): by position, as the pad services do.
++padxform::Oriented orientedBy(Phys p, dpadaxis::Mode mode, dpadaxis::Faces faces) {
++    padxform::Oriented o;
++    int x = 0, y = 0;
++    bool face = false;
++    switch (p) {
++        case Phys::DLeft: x = -1; break;
++        case Phys::DRight: x = 1; break;
++        case Phys::DUp: y = -1; break;
++        case Phys::DDown: y = 1; break;
++        case Phys::South: face = dpadaxis::faceDirection(BTN_SOUTH, faces, &x, &y); break;
++        case Phys::East: face = dpadaxis::faceDirection(BTN_EAST, faces, &x, &y); break;
++        case Phys::North: face = dpadaxis::faceDirection(BTN_NORTH, faces, &x, &y); break;
++        case Phys::West: face = dpadaxis::faceDirection(BTN_WEST, faces, &x, &y); break;
++        default: return o;
++    }
++    if (mode == dpadaxis::Mode::Dpad || (face && mode != dpadaxis::Mode::Both)) return o;
++    if (face || mode == dpadaxis::Mode::Right) {
++        o.rx = x;
++        o.ry = y;
++    } else {
++        o.x = x;
++        o.y = y;
++    }
++    return o;
++}
++
 +// The pad as games get it through the pad settings that make one control give another: Analog to D-Pad,
 +// D-Pad to Analog, Axis Remap, Button to Trigger Axis, Axis to Button and the Passthrough Blacklist.
 +// Each control is pressed alone through the rules thimsy-padd and gammapad share (NanoPadTransform.h), and
@@ -44463,7 +44613,9 @@ index 00000000000..c08ba85b1db
 +        }
 +        c.axisButtons = buttons;
 +    }
-+    if (c.identity()) return pad;
++    // D-pad Acts As (CU-DPAD-AXIS) takes the built-in pad's d-pad, and with Both its face buttons, before these.
++    const dpadaxis::Mode dpad = pad.dpadAxis;
++    if (c.identity() && dpad == dpadaxis::Mode::Dpad) return pad;
 +    // gammapad's Axis to Button reads the pad's own axes only, never what Button to Trigger Axis sets: a trigger
 +    // and a button can change places (btn_axis 304:10 with axis_btn 10:304). thimsy-padd's reads both.
 +    padxform::Config forButtons = c;
@@ -44504,13 +44656,18 @@ index 00000000000..c08ba85b1db
 +            for (const RuleAxis& a : kRuleAxes)
 +                if (caps.axes.count(a.code) && (p == a.neg || p == a.pos))
 +                    in.axes[a.code] = p == a.neg ? padxform::kNormMin : padxform::kNormMax;
-+        if (in.keys.empty() && in.axes.empty()) {   // nothing the rules name
++        const padxform::Oriented stick = orientedBy(p, dpad, pad.faces);
++        if (stick.any()) {
++            in = padxform::State();
++        }
++        if (in.keys.empty() && in.axes.empty() && !stick.any()) {   // nothing the rules name
 +            for (const auto& s : pad.sends)
 +                if (s.second == p) addSend(&m, s.first, p);
 +            continue;
 +        }
 +        padxform::Pipeline rules;
-+        rules.setConfig(in.axes.empty() ? forButtons : c);
++        rules.setConfig(in.axes.empty() && !stick.any() ? forButtons : c);
++        rules.setOriented(stick);
 +        const padxform::State out = rules.apply(in, 0, caps);
 +        for (int code : out.keys) {
 +            const bool own = in.keys.count(code) || in.keys.count(-code);
@@ -44537,9 +44694,9 @@ index 00000000000..c08ba85b1db
 +                addSend(q == p ? &m : &more, s.first, p);
 +                sent = true;
 +            }
-+            // gammapad's virtual pad has both sticks and triggers, whatever the handheld has.
++            // gammapad's virtual pad has both sticks and triggers, whatever the handheld has; so has thimsy-padd's.
 +            int evdev = -1, android = -1;
-+            if (!sent && pad.viaGammapad && virtualAxis(q, &evdev, &android))
++            if (!sent && (pad.viaGammapad || stick.any()) && virtualAxis(q, &evdev, &android))
 +                addAxisSends(&more, android, evdev, v->second < 0 ? -1 : 1, p);
 +        }
 +    }
@@ -44551,6 +44708,53 @@ index 00000000000..c08ba85b1db
 +
 +bool givenByPrint(const ReaderPaths& paths, const Context& ctx, const PadModel& pad) {
 +    return paths.facesByPrint && pad.readByPrint && ctx.emulator != "retroarch";
++}
++
++bool browserPhys(const ReaderEnv& env, const PadModel& pad, const std::string& c, std::vector<Phys>* out) {
++    // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
++    // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
++    const bool byPosition = env.paths.browserPadAlways;
++    // givenByPrint has the four change places once already: ABXY Swap over it puts them back.
++    const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap !=
++                                            pad.givenByPrint;
++    static const std::pair<const char*, int> kEv[] = {
++        {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},
++        {"BTN_TR", BTN_TR}, {"BTN_TL2", BTN_TL2}, {"BTN_TR2", BTN_TR2}, {"BTN_THUMBL", BTN_THUMBL},
++        {"BTN_THUMBR", BTN_THUMBR}, {"BTN_START", BTN_START}, {"BTN_SELECT", BTN_SELECT}};
++    if (c == "LSTICK") { for (Phys p : {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight}) out->push_back(p); return true; }
++    if (c == "RSTICK") { for (Phys p : {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}) out->push_back(p); return true; }
++    if (c == "DPAD") { for (Phys p : {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight}) out->push_back(p); return true; }
++    static const std::pair<const char*, Phys> kFace[] = {
++        {"BTN_A", Phys::South}, {"BTN_B", Phys::East}, {"BTN_X", Phys::West}, {"BTN_Y", Phys::North}};
++    for (const auto& e : kFace) {
++        if (!byPosition || c != e.first) continue;
++        const Phys p = faceSwap ? swappedPhys(e.second) : e.second;
++        if (pad.has(p)) out->push_back(p);
++        return pad.has(p);
++    }
++    for (const auto& e : kEv) {
++        if (c != e.first) continue;
++        // BrowserMode reads gammapad's codes, before Nano swaps them back.
++        std::vector<Phys> ps = pad.physFor(Input::evKey(pad.swapped ? swapAbxy(e.second) : e.second));
++        // The triggers reach BrowserMode as an axis or a button, whichever the pad has.
++        if (ps.empty() && e.second == BTN_TL2) ps = {Phys::L2};
++        if (ps.empty() && e.second == BTN_TR2) ps = {Phys::R2};
++        out->insert(out->end(), ps.begin(), ps.end());
++        return !ps.empty();
++    }
++    return false;
++}
++
++std::string browserHintText(const char* text, const ReaderEnv& env, const PadModel& pad) {
++    std::string key[4];
++    const char* const kControls[] = {"BTN_A", "BTN_SELECT", "BTN_TL2", "BTN_TR2"};
++    for (int i = 0; i < 4; i++) {
++        std::vector<Phys> ps;
++        if (browserPhys(env, pad, kControls[i], &ps)) key[i] = physLabel(ps, pad);
++    }
++    char buf[512];
++    snprintf(buf, sizeof(buf), text, key[0].c_str(), key[1].c_str(), key[2].c_str(), key[3].c_str());
++    return buf;
 +}
 +
 +MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat) {
@@ -44567,46 +44771,19 @@ index 00000000000..c08ba85b1db
 +                         : ctx.browserPkg == "com.brave.browser"           ? "Brave"
 +                                                                           : ctx.browserPkg;
 +        r.source = Source::kConfig;
-+        // thimsy-padd's Browser Mode knows buttons by position, whatever codes the pad in hand sends Nano
-+        // (browser.json's names are gammapad's, whose BTN_X is the left button and BTN_Y the top one).
-+        const bool byPosition = env.paths.browserPadAlways;
-+        // givenByPrint has the four change places once already: ABXY Swap over it puts them back.
-+        const bool faceSwap = byPosition && gamepadStateFrom([&](const std::string& k) { return env.prop_(k); }).swap !=
-+                                                pad.givenByPrint;
-+        auto codePhys = [&](const std::string& c, std::vector<Phys>* out) {
-+            static const std::pair<const char*, int> kEv[] = {
-+                {"BTN_A", BTN_A}, {"BTN_B", BTN_B}, {"BTN_X", BTN_X}, {"BTN_Y", BTN_Y}, {"BTN_TL", BTN_TL},
-+                {"BTN_TR", BTN_TR}, {"BTN_TL2", BTN_TL2}, {"BTN_TR2", BTN_TR2}, {"BTN_THUMBL", BTN_THUMBL},
-+                {"BTN_THUMBR", BTN_THUMBR}, {"BTN_START", BTN_START}, {"BTN_SELECT", BTN_SELECT}};
-+            if (c == "LSTICK") { for (Phys p : {Phys::LUp, Phys::LDown, Phys::LLeft, Phys::LRight}) out->push_back(p); return true; }
-+            if (c == "RSTICK") { for (Phys p : {Phys::RUp, Phys::RDown, Phys::RLeft, Phys::RRight}) out->push_back(p); return true; }
-+            if (c == "DPAD") { for (Phys p : {Phys::DUp, Phys::DDown, Phys::DLeft, Phys::DRight}) out->push_back(p); return true; }
-+            static const std::pair<const char*, Phys> kFace[] = {
-+                {"BTN_A", Phys::South}, {"BTN_B", Phys::East}, {"BTN_X", Phys::West}, {"BTN_Y", Phys::North}};
-+            for (const auto& e : kFace) {
-+                if (!byPosition || c != e.first) continue;
-+                const Phys p = faceSwap ? swappedPhys(e.second) : e.second;
-+                if (pad.has(p)) out->push_back(p);
-+                return pad.has(p);
-+            }
-+            for (const auto& e : kEv) {
-+                if (c != e.first) continue;
-+                // BrowserMode reads gammapad's codes, before Nano swaps them back.
-+                std::vector<Phys> ps = pad.physFor(Input::evKey(pad.swapped ? swapAbxy(e.second) : e.second));
-+                // The triggers reach BrowserMode as an axis or a button, whichever the pad has.
-+                if (ps.empty() && e.second == BTN_TL2) ps = {Phys::L2};
-+                if (ps.empty() && e.second == BTN_TR2) ps = {Phys::R2};
-+                out->insert(out->end(), ps.begin(), ps.end());
-+                return !ps.empty();
-+            }
-+            return false;
-+        };
++        // The layout of the pad in hand (CU-BROWSER-PADS); one with a stick missing opens in cursor mode.
++        const browserpad::Layout layout = browserpad::layoutOf(pad.sticks);
++        const bool cursorFirst = browserpad::startsInCursorMode(layout);
 +        for (const auto& b : cat.browser) {
 +            Row row;
 +            const bool own = ctx.browserNoBookmarks && !b.noBookmarks.empty();
 +            if (!own && b.action.empty()) continue;   // another browser's
++            if (!b.layouts.empty() && !b.layouts.count(browserpad::name(layout))) continue;
 +            row.consoleName = own ? b.noBookmarks : b.action;
-+            if (!b.cursorAction.empty()) row.note = "Cursor mode: " + b.cursorAction;
++            if (!b.cursorAction.empty()) {
++                row.note = (cursorFirst ? "Cursor mode off: " + row.consoleName : "Cursor mode: " + b.cursorAction);
++                if (cursorFirst) row.consoleName = b.cursorAction;
++            }
 +            // CU-BROWSER: on the low-memory device the tab rows do nothing; Cog has no bookmarks
 +            // on any Linux device. Greyed, with the reason, rather than hidden or lying.
 +            const bool tabRow = b.control == "BTN_TL" || b.control == "BTN_TR" ||
@@ -44619,7 +44796,7 @@ index 00000000000..c08ba85b1db
 +            // "BTN_SELECT+BTN_TL": a chord; the row's buttons are its parts, in order.
 +            std::string rest = b.control;
 +            if (rest == "HOTKEY_COMBO") {   // the hotkey combo's buttons; no row when it is off
-+                const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
++                const hkcombo::Combo combo = comboFor(env, pad);
 +                if (!combo.enabled) continue;
 +                rest = std::string(hkcombo::kButtons[combo.button[0]].evdev) + "+" + hkcombo::kButtons[combo.button[1]].evdev;
 +            }
@@ -44629,7 +44806,7 @@ index 00000000000..c08ba85b1db
 +                const size_t plus = rest.find('+');
 +                const std::string part = rest.substr(0, plus);
 +                std::vector<Phys> ps;
-+                if (!codePhys(part, &ps)) ok = false;
++                if (!browserPhys(env, pad, part, &ps)) ok = false;
 +                keys.push_back(physLabel(ps, pad));
 +                row.phys.insert(row.phys.end(), ps.begin(), ps.end());
 +                rest = plus == std::string::npos ? std::string() : rest.substr(plus + 1);
@@ -44656,6 +44833,7 @@ index 00000000000..c08ba85b1db
 +    // needed them), and whether they can be changed here.
 +    r.gameKey = !rr.gameKey.empty() ? rr.gameKey : labels::gameKey(env, ctx, &cat);
 +    labels::LabelMap user;
++    if (sent.dpadAxis != dpadaxis::Mode::Dpad) r.headerNotes.push_back(dpadaxis::sentence(sent.dpadAxis, false));
 +    if (rr.userLabelsRead) user = rr.userLabels;
 +    else if (!r.gameKey.empty() && env.labelsFor) user = env.labelsFor(r.gameKey);
 +    r.labelsEditable = !r.gameKey.empty() && env.labelsWritable;
@@ -44833,9 +45011,18 @@ index 00000000000..c08ba85b1db
 +            rows.push_back({buf, "Quit game"});
 +            any = true;
 +        }
-+        // The hotkey combo, named from the pad in hand. No row when it is off, the pad lacks one of
-+        // its buttons, or Controller Bindings is off (the combo does nothing then).
-+        const hkcombo::Combo combo = hkcombo::resolve(env.prop_(hkcombo::kProp), env.prop_(hkcombo::kLegacyProp), true);
++        // D-pad Acts As, on a device that lacks a stick (the built-in pad's sticks are known only then).
++        if (dpadaxis::offered(pad.sticks)) {
++            static const struct { Phys p; dpadaxis::Mode mode; } kDirections[] = {
++                {Phys::DLeft, dpadaxis::Mode::Left}, {Phys::DRight, dpadaxis::Mode::Right},
++                {Phys::DUp, dpadaxis::Mode::Both}, {Phys::DDown, dpadaxis::Mode::Dpad}};
++            for (const auto& d : kDirections)
++                if (dpadaxis::allowed(d.mode, pad.sticks))
++                    rows.push_back({fn + " + " + pad.labelOf(d.p), dpadaxis::sentence(d.mode, false)});
++            any = true;
++        }
++        // The hotkey combo, named from the pad in hand. No row when it is off, the pad has neither pair, or Controller Bindings is off (the combo does nothing then).
++        const hkcombo::Combo combo = comboFor(env, pad);
 +        if (any && combo.enabled && on("sys.gammaos.bindings.enabled")) {
 +            const Phys a = settingButton(hkcombo::kButtons[combo.button[0]].android, pad);
 +            const Phys b = settingButton(hkcombo::kButtons[combo.button[1]].android, pad);
@@ -45376,7 +45563,7 @@ index 00000000000..c08ba85b1db
 +        "Bottom", "Right", "Top", "Left", "D-pad", "Left stick", "Right stick", "Up", "Down",
 +        "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Left stick Up", "Left stick Down",
 +        "Left stick Left", "Left stick Right", "Right stick Up", "Right stick Down", "Right stick Left",
-+        "Right stick Right", "Home", "Keyboard %s", "Cursor mode: %s",
++        "Right stick Right", "Home", "Keyboard %s", "Cursor mode: %s", "Cursor mode off: %s",
 +        // panel
 +        "Button Map", "Controls", "Hotkeys", "Browser Controls", "Console button", "Your controller",
 +        "Not mapped in %s", "Default mapping", "From your %s settings", "Per-game layout", "Close",
@@ -45385,8 +45572,8 @@ index 00000000000..c08ba85b1db
 +        "Browser controls need Controller Enable (Settings > Gamepad Settings)",
 +        "Controller Bindings is off (Quick Menu)",
 +        "Enter", "Left click (hold to drag)", "Back", "Refresh", "Right click", "Bookmark this page", "Previous tab",
-+        "Next tab", "Right click (hold to drag)", "Close tab", "New tab", "Scroll", "Mouse cursor", "Arrow keys",
-+        "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off", "Block ads on/off", "Mobile or desktop pages",
++        "Next tab", "Right click (hold to drag)", "Close tab", "New tab", "Scroll", "Scroll up", "Scroll down",
++        "Mouse cursor", "Arrow keys", "Move the cursor", "Address bar", "Bookmarks", "Cursor mode on/off", "Block ads on/off", "Mobile or desktop pages",
 +        "Passes through to the system (hotkeys, hold to quit)",
 +        // hotkeys
 +        "Save state", "Load state", "Fast forward", "Rewind", "Quit game", "Next disc", "Hold %s for 3 s", "Hold %s for 1 s", "Hold %s",
@@ -45498,10 +45685,10 @@ index 00000000000..c08ba85b1db
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
 new file mode 100644
-index 00000000000..8be41903954
+index 00000000000..d3730a6d7db
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoButtonMap.h
-@@ -0,0 +1,766 @@
+@@ -0,0 +1,781 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -45531,9 +45718,12 @@ index 00000000000..8be41903954
 +#include <array>
 +#include <cstdint>
 +#include "NanoSlots.h"
++#include "NanoBrowserPad.h"
++#include "NanoDpadAxis.h"
 +#include <cstdlib>
 +#include <functional>
 +#include <map>
++#include <set>
 +#include <string>
 +#include <vector>
 +
@@ -45713,6 +45903,11 @@ index 00000000000..8be41903954
 +    bool readByPrint = false;
 +    // The emulator of the map gets these four buttons by that print, as an Xbox pad's (givenByPrint).
 +    bool givenByPrint = false;
++    // D-pad Acts As (NanoDpadAxis.h), the built-in pad's only: the device's sticks (both: not offered, no hotkey
++    // rows) and the mode in use.
++    dpadaxis::Sticks sticks;
++    dpadaxis::Mode dpadAxis = dpadaxis::Mode::Dpad;
++    dpadaxis::Faces faces = dpadaxis::Faces::Diamond;   // where its four face buttons lie (device.json's face_layout)
 +    std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
 +    std::array<bool, kPhysCount> present{};
 +    std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button
@@ -45823,6 +46018,7 @@ index 00000000000..8be41903954
 +    std::string cursorAction; // in cursor mode, "" = same
 +    std::string noBookmarks;  // the action in a browser without bookmarks (Linux's Cog), "" = same; a row
 +                              // with this one only is that browser's alone
++    std::set<std::string> layouts;   // browserpad::name of the layouts that have the row, empty = all
 +};
 +struct Catalog {
 +    std::map<std::string, Drawing> drawings;
@@ -46086,6 +46282,8 @@ index 00000000000..8be41903954
 +    // Controllers makes them one); 0 when unknown. Two or more add the arcade panel's
 +    // note that each pad's Select and Start are its player's Coin and Start.
 +    int players = 0;
++    // The handheld's own controller has L3 and R3 (devkeys::Map::stickClicks): the hotkey combo's rule.
++    bool stickClicks = true;
 +    // Whether the remap file at devicePath with this text is Thimsy's own (its record in the
 +    // ownership sidecar, NanoOwnedFiles.h, still matches: nanoarcade::ownsRemap, with `settings` the
 +    // game's RetroArch settings as layered, retroarch.cfg and its overrides); unset: none is.
@@ -46107,6 +46305,10 @@ index 00000000000..8be41903954
 +// Whether the emulator of ctx, or the browser, gets the pad in hand's A, B, X and Y by their print:
 +// PadModel::givenByPrint, for build and chordRows.
 +bool givenByPrint(const ReaderPaths& paths, const Context& ctx, const PadModel& pad);
++// The buttons of PAD that a control of browser.json is ("BTN_A", "DPAD" ...); false when PAD has none.
++bool browserPhys(const ReaderEnv& env, const PadModel& pad, const std::string& control, std::vector<Phys>* out);
++// The hint of the browser controls (browserpad::hint, translated) with the names printed on PAD's buttons.
++std::string browserHintText(const char* text, const ReaderEnv& env, const PadModel& pad);
 +MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
 +
 +// The universal and fixed chords for the hotkeys section, then a row for each Button Combo Map combo (its
@@ -55151,6 +55353,73 @@ index d2480d68610..1f377b0b0af 100644
  
      bool mSawData = false;
      bool mHasCaptions = false;
+diff --git a/frameworks/base/cmds/gammaos-nano/NanoChordAxes.h b/frameworks/base/cmds/gammaos-nano/NanoChordAxes.h
+new file mode 100644
+index 00000000000..b322f563324
+--- /dev/null
++++ b/frameworks/base/cmds/gammaos-nano/NanoChordAxes.h
+@@ -0,0 +1,61 @@
++/* SPDX-License-Identifier: Apache-2.0 OR MIT
++ * Copyright (C) 2026 The Thimsy OS Project
++ *
++ * The sticks and the d-pad's hat during a hotkey chord (HOTKEYS.md; docs/linux/DECISIONS.md
++ * CU-HOTKEY-HOLD-5). The owner, 2026-12-30: "Executing a hotkey should not push control to the game or
++ * app." The hotkey layers hear keys only, so what an axis does during a chord is decided where the axes
++ * pass: thimsy-padd's Merger and gammapad's output. The triggers have NanoTriggerGate.h.
++ *
++ * Dual-licensed (Apache-2.0 OR MIT) so the MIT thimsy-padd may compile it (decision I5). Header only,
++ * plain C++17, no global state. Held to test/fixtures/devkeys/cases.json's "chord_axes" by Nano's
++ * NanoHotkeyCombo_test and padd's shared_cases_test.
++ */
++#pragma once
++
++#include <cstdint>
++#include <cstdlib>
++
++namespace nanochord {
++
++// How far off its rest a control is, in thousandths of its way. The hat is 0 or 1000.
++constexpr int kMovedAt = 250;   // from here on it is moved
++constexpr int kRestBelow = 187;  // moved, it counts as let go below this
++
++// One axis's part of it: value from min to max, resting at rest.
++inline int deflection(int32_t value, int32_t rest, int32_t min, int32_t max) {
++    const int64_t d = (int64_t)value - rest;
++    const int64_t way = d < 0 ? (int64_t)rest - min : (int64_t)max - rest;
++    if (way <= 0) return 0;
++    const int64_t part = (d < 0 ? -d : d) * 1000 / way;
++    return part > 1000 ? 1000 : (int)part;
++}
++
++// One control: a stick (the larger of its two axes' deflections) or the hat. While the chord is on, a control
++// at rest is the chord's and reads rest for the game. One already moved when the chord began stays the
++// game's until it is let go; from then on the chord has it. One still moved as the chord ends stays held
++// back until it is let go, so the game never sees the tail.
++class ChordAxis {
++public:
++    void setChord(bool on) {
++        if (on == mChord) return;
++        mChord = on;
++        if (on) mBlocked = mBlocked || !mMoved;
++        else mBlocked = mBlocked && mMoved;
++    }
++    // The control is this far off its rest now.
++    void update(int deflected) {
++        mMoved = mMoved ? deflected >= kRestBelow : deflected >= kMovedAt;
++        if (!mMoved) mBlocked = mChord;
++    }
++    // The game sees it at rest now.
++    bool blocked() const { return mBlocked; }
++    // Another reader takes over (a menu): what was held back is forgotten. The chord stays as it is.
++    void forget() { mBlocked = false; }
++
++private:
++    bool mChord = false;
++    bool mMoved = false;
++    bool mBlocked = false;
++};
++
++}  // namespace nanochord
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoCjkFace.h b/frameworks/base/cmds/gammaos-nano/NanoCjkFace.h
 new file mode 100644
 index 00000000000..8d3939e1d92
@@ -57743,10 +58012,10 @@ index 00000000000..dd90d3f4640
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
 new file mode 100644
-index 00000000000..c97c97b5df2
+index 00000000000..ed402f2e7c4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.cpp
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,215 @@
 +#define LOG_TAG "NanoDeviceKeys"
 +
 +#include "NanoDeviceKeys.h"
@@ -57791,6 +58060,18 @@ index 00000000000..c97c97b5df2
 +        if (k.linuxCode >= 0 || !k.android.empty()) out.push_back(k);
 +    }
 +    return out;
++}
++
++// "sticks": left out, or anything but a list of the two names, is not known: both.
++dpadaxis::Sticks parseTableSticks(const njson::Value& v) {
++    if (!v.isArray()) return {};
++    dpadaxis::Sticks s{false, false};
++    for (const auto& e : v.arr) {
++        const std::string n = e.isString() ? e.str : std::string();
++        if (n != "left" && n != "right") return {};
++        (n == "left" ? s.left : s.right) = true;
++    }
++    return s;
 +}
 +
 +// A wanted value matches the property case-insensitively, or as a prefix when it ends in '*'.
@@ -57888,6 +58169,8 @@ index 00000000000..c97c97b5df2
 +        m.function.insert(m.function.begin(), Key{label, 316, "BUTTON_MODE", false, ""});
 +    }
 +    if (prop("ro.thimsy.device.function_only") == "1") m.back.clear();
++    m.stickClicks = prop("ro.thimsy.device.stick_clicks") != "0";
++    m.sticks = dpadaxis::parseSticks(prop(dpadaxis::kDeviceSticksKey));
 +    return m;
 +}
 +
@@ -57913,6 +58196,7 @@ index 00000000000..c97c97b5df2
 +            if (const njson::Value* b = entry.find("back")) m.back = parseKeys(*b);
 +            m.sharedBack = entry.getString("fallback") == "back";
 +            m.stickClicks = entry.getBool("stick_clicks", m.stickClicks);
++            if (const njson::Value* st = entry.find("sticks")) m.sticks = parseTableSticks(*st);
 +            break;
 +        }
 +    }
@@ -57946,276 +58230,4 @@ index 00000000000..c97c97b5df2
 +}
 +
 +}  // namespace devkeys
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-new file mode 100644
-index 00000000000..f5b33ca2c93
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeys.h
-@@ -0,0 +1,103 @@
-+// The device's function button (the Anbernic button on the RG Cube) and Back button, from the
-+// per-device table /system/etc/gammaos/device_keys.json (HOTKEYS.md, Devices). Nano
-+// read the keys as evdev codes; PhoneWindowManager reads the same table through ThimsyDeviceKeys.java,
-+// which resolves it the same way.
-+#pragma once
-+
-+#include <functional>
-+#include <string>
-+#include <vector>
-+
-+#include "NanoDeviceKeysRules.h"
-+#include "NanoHotkeyCombo.h"
-+
-+namespace android {
-+namespace devkeys {
-+
-+constexpr const char* kTablePath = "/system/etc/gammaos/device_keys.json";
-+
-+struct Key {
-+    std::string label;
-+    int linuxCode = -1;       // evdev code, -1 when the entry gives only an Android keycode
-+    std::string android;      // Android keycode name without KEYCODE_ (F10, BUTTON_MODE)
-+    bool gamepadOnly = false; // PhoneWindowManager: only from a gamepad source (a keyboard's F10 stays)
-+    std::string prompt;       // the name printed on the button, where label is not one ("Anbernic / Home")
-+};
-+
-+struct Map {
-+    std::string id = "builtin";
-+    std::string name;
-+    std::vector<Key> function;
-+    std::vector<Key> back;
-+    // The Back button doubles as the function button (a device with no function button): pressed
-+    // with another button it is a chord, tapped on its own it is still Back.
-+    bool sharedBack = false;
-+    // The built-in controller has L3 and R3 (stick clicks): "stick_clicks": false says it has not,
-+    // and the L3 + R3 hotkey combo is then not offered.
-+    bool stickClicks = true;
-+
-+    bool isFunction(int linuxCode) const;
-+    bool isBack(int linuxCode) const;
-+    // A key that makes a chord while held: the function button, or Back where it doubles as one.
-+    bool isModifier(int linuxCode) const { return isFunction(linuxCode) || (sharedBack && isBack(linuxCode)); }
-+    std::vector<int> modifierCodes() const;
-+    // A function key whose hold is the way Home (functionIsHome): Android's HOME (an "android": "HOME"
-+    // entry), which can't be handed to an app, or any function key where the device has no Back button.
-+    // It stays the system's whatever Toolbox says: a tap opens the Quick Menu and the hold goes Home.
-+    bool isHomeFunction(int linuxCode) const;
-+    bool hasHomeFunction() const;   // Toolbox can't give this device's function button back to apps
-+    // How long that hold is: 3 s, or 2 s with no Back button.
-+    long functionHoldMs() const { return devkeys::functionHoldMs(!back.empty()); }
-+    // The button's name in hotkey prompts ("%s + R1"): the first function key's prompt or label, or
-+    // Back's where Back doubles as the function button, since the chords are made with it there.
-+    std::string functionPrompt() const;
-+};
-+
-+// Back's release (backRelease, BackRelease, kSharedBackTapMs, kSharedBackMenuMs), the function
-+// button's tap and hold (functionRelease, functionHold, functionHoldMs) and whether the button is the
-+// system's (functionToSystem) are in NanoDeviceKeysRules.h, which thimsy-padd shares on Linux.
-+
-+// A text that names the function button's 3 s hold, in any language (each names it with the digit, once;
-+// i18n_check holds them to that), with the seconds this device holds it for.
-+inline std::string withHoldSeconds(std::string text, long holdMs) {
-+    const size_t at = text.find('3');
-+    if (at != std::string::npos) text.replace(at, 1, std::to_string(holdMs / 1000));
-+    return text;
-+}
-+
-+// Kiosk Mode takes Start's ES-DE menu away, which leaves the Quick Menu, raised by the function
-+// button, as the way to every setting. So it holds only while the button opens the Quick Menu
-+// (functionToSystem), whatever its property says; the Toolbox switch turned off turns it off, and
-+// Kiosk Mode turned on turns the switch back on.
-+inline bool kioskInEffect(bool kiosk, bool buttonOpensQuickMenu) { return kiosk && buttonOpensQuickMenu; }
-+inline bool kioskAfterSwitch(bool switchOn, bool kiosk) { return switchOn && kiosk; }
-+inline bool switchAfterKiosk(bool kiosk, bool switchOn) { return kiosk || switchOn; }
-+
-+// The keys with no table: the RG Cube's (F10 from its pad, the gamepad mode button, Back).
-+Map builtin();
-+
-+// The keys with no table where thimsy-prop has written what device.json declares (Linux, whose padd
-+// sends the function button as BTN_MODE): ro.thimsy.device.function_label, the name printed on it, and
-+// ro.thimsy.device.function_only, "1" with no Back button. With neither set (Android) this is builtin().
-+Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop);
-+
-+// Picks the table entry for this device. prop returns a system property's value ("" when unset).
-+// Malformed JSON gives builtin().
-+Map resolve(const std::string& json, const std::function<std::string(const std::string&)>& prop);
-+
-+// This device's keys, read once: from kTablePath, else fromDeviceProps.
-+const Map& current();
-+
-+inline bool isFunctionCode(int code) { return current().isFunction(code); }
-+inline bool isModifierCode(int code) { return current().isModifier(code); }
-+inline bool isHomeFunctionCode(int code) { return current().isHomeFunction(code); }
-+inline std::string functionPrompt() { return current().functionPrompt(); }
-+
-+// The hotkey combo in effect now (NanoHotkeyCombo.h): persist.gammaos.hotkeys.combo, read on each
-+// call, with the old Start + Select Hotkeys switch while it is unset, and this device's stick clicks.
-+hkcombo::Combo hotkeyCombo();
-+// The combo's name in texts ("Start + Select"), "" when it is off.
-+inline std::string comboPrompt() { return hotkeyCombo().label(); }
-+
-+}  // namespace devkeys
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
-new file mode 100644
-index 00000000000..2f14600ae40
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDeviceKeysRules.h
-@@ -0,0 +1,72 @@
-+// The function button's tap and hold (HOTKEYS.md, Devices): what a press of it does when let go, and
-+// what holding it on its own does; Back's release; whether the button is the system's. Header only and plain C++, with none of NanoDeviceKeys.cpp's table
-+// reading, so Nano, the host tests and Linux's thimsy-padd (its hotkey layer,
-+// docs/linux/controls.md 6) share one copy; ThimsyDeviceKeys.java (PhoneWindowManager) follows the
-+// same rules, held to the same cases (test/fixtures/devkeys/cases.json, function_release,
-+// function_hold and back_release). NanoDeviceKeys.h includes it. backRelease and functionToSystem
-+// moved here from NanoDeviceKeys.h (CU-W40-C4-1), so padd no longer writes them again.
-+#pragma once
-+
-+namespace android {
-+namespace devkeys {
-+
-+// The hold on its own that quits (or goes Home where the key is Android's HOME); a press let go
-+// sooner opens the Quick Menu. functionHoldMs, below, is this device's.
-+constexpr long kFunctionHoldMs = 3000;
-+// The recovery hold: the function button (or Back) held this long always gives the pad back.
-+constexpr long kRecoveryHoldMs = 10000;
-+
-+// Holding the function button is the way Home: the key is Android's HOME, or the device has no Back
-+// button, whose own 3 s hold is the way Home elsewhere (NanoBackHold.h). Decided from the buttons the
-+// device declares, never its name. It is the `home` of the rules below.
-+inline bool functionIsHome(bool androidHome, bool hasBack) { return androidHome || !hasBack; }
-+
-+// How long the function button is held on its own on this device: 2 s with no Back button, where it is
-+// the one way Home (the owner, 2026-12-26, after the RG ARC-D's second run); 3 s with one, as Back's
-+// own hold. Every Android device has a Back button, so ThimsyDeviceKeys.java knows only the 3 s.
-+constexpr long kLoneFunctionHoldMs = 2000;
-+inline long functionHoldMs(bool hasBack) { return hasBack ? kFunctionHoldMs : kLoneFunctionHoldMs; }
-+
-+// What the function button does when let go after heldMs (used: another key went down while it
-+// was held), over an app or a native game. A press shorter than the hold (holdMs: functionHoldMs)
-+// opens the Quick Menu, and with Universal Hotkeys off, where a non-HOME key has no hold, anything
-+// short of the 10 s recovery hold does. ThimsyDeviceKeys.functionRelease is the same, at 3 s.
-+enum class FunctionRelease { Nothing, QuickMenu };
-+inline FunctionRelease functionRelease(bool home, bool hotkeys, bool used, long heldMs,
-+                                       long holdMs = kFunctionHoldMs) {
-+    if (used || heldMs < 0) return FunctionRelease::Nothing;
-+    const long limit = home || hotkeys ? holdMs : kRecoveryHoldMs;
-+    return heldMs < limit ? FunctionRelease::QuickMenu : FunctionRelease::Nothing;
-+}
-+
-+// What the function button held on its own for functionHoldMs does: Home where that is the way Home
-+// (functionIsHome), Universal Hotkeys or not, so Home is always reachable; else the hold to quit, with hotkeys on.
-+// ThimsyDeviceKeys.functionHold is the same.
-+enum class FunctionHold { Nothing, Quit, Home };
-+inline FunctionHold functionHold(bool home, bool hotkeys) {
-+    if (home) return FunctionHold::Home;
-+    return hotkeys ? FunctionHold::Quit : FunctionHold::Nothing;
-+}
-+
-+// What a Back key does when it is let go (it acts on release, never on press). used: another key
-+// went down while it was held. Where Back doubles as the function button, a tap is Back, a hold of
-+// 1 to 3 s the Quick Menu, and a longer hold was the hold to quit; elsewhere anything short of the
-+// 10 s recovery hold is Back. ThimsyDeviceKeys.backRelease is the same.
-+enum class BackRelease { Nothing, Back, QuickMenu };
-+constexpr long kSharedBackTapMs = 1000;
-+constexpr long kSharedBackMenuMs = 3000;
-+inline BackRelease backRelease(bool sharedBack, bool used, long heldMs) {
-+    if (used || heldMs < 0) return BackRelease::Nothing;
-+    if (sharedBack) {
-+        if (heldMs < kSharedBackTapMs) return BackRelease::Back;
-+        return heldMs < kSharedBackMenuMs ? BackRelease::QuickMenu : BackRelease::Nothing;
-+    }
-+    return heldMs < kRecoveryHoldMs ? BackRelease::Back : BackRelease::Nothing;
-+}
-+
-+// The function button is the system's rather than the app's: Toolbox's "Anbernic Button Opens Quick
-+// Menu" is on (switchOn), or it is the way Home (functionIsHome), which can't be given to an app.
-+inline bool functionToSystem(bool home, bool switchOn) { return home || switchOn; }
-+
-+}  // namespace devkeys
-+}  // namespace android
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoDigest.h b/frameworks/base/cmds/gammaos-nano/NanoDigest.h
-new file mode 100644
-index 00000000000..268e9c0d1dc
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoDigest.h
-@@ -0,0 +1,79 @@
-+/*
-+ * Copyright (C) 2026 The Thimsy OS Project
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ * You may obtain a copy of the License at
-+ *
-+ *      http://www.apache.org/licenses/LICENSE-2.0
-+ *
-+ * Unless required by applicable law or agreed to in writing, software
-+ * distributed under the License is distributed on an "AS IS" BASIS,
-+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-+ * See the License for the specific language governing permissions and
-+ * limitations under the License.
-+ */
-+
-+// A streaming MD5 or SHA-1 over libcrypto's EVP interface, which BoringSSL (Android) and OpenSSL 3
-+// (Linux) both keep. OpenSSL 3 deprecates MD5_Init/SHA1_Init and their kin, so the BIOS catalogue,
-+// the button map's ROM hashes and the N64 ROM check use this instead (CU-W40-A3-4).
-+#pragma once
-+
-+#include <openssl/evp.h>
-+
-+#include <cstddef>
-+#include <string>
-+
-+namespace android {
-+namespace nanodigest {
-+
-+class Digest {
-+ public:
-+    explicit Digest(const EVP_MD* md) : mCtx(EVP_MD_CTX_new()) {
-+        if (mCtx != nullptr && EVP_DigestInit_ex(mCtx, md, nullptr) != 1) drop();
-+    }
-+    ~Digest() { drop(); }
-+    Digest(const Digest&) = delete;
-+    Digest& operator=(const Digest&) = delete;
-+
-+    void update(const void* data, size_t len) {
-+        if (mCtx != nullptr && EVP_DigestUpdate(mCtx, data, len) != 1) drop();
-+    }
-+    // The digest's bytes, or an empty string if libcrypto failed at any step. The digest is spent.
-+    std::string finish() {
-+        unsigned char d[EVP_MAX_MD_SIZE];
-+        unsigned int n = 0;
-+        const bool ok = mCtx != nullptr && EVP_DigestFinal_ex(mCtx, d, &n) == 1;
-+        drop();
-+        return ok ? std::string(reinterpret_cast<const char*>(d), n) : std::string();
-+    }
-+
-+ private:
-+    void drop() {
-+        EVP_MD_CTX_free(mCtx);   // takes nullptr
-+        mCtx = nullptr;
-+    }
-+    EVP_MD_CTX* mCtx;
-+};
-+
-+// The bytes as two hex digits each: lower case, or upper with upper set.
-+inline std::string toHex(const std::string& bytes, bool upper = false) {
-+    static const char kLower[] = "0123456789abcdef", kUpper[] = "0123456789ABCDEF";
-+    const char* digits = upper ? kUpper : kLower;
-+    std::string out;
-+    out.reserve(bytes.size() * 2);
-+    for (unsigned char b : bytes) {
-+        out += digits[b >> 4];
-+        out += digits[b & 15];
-+    }
-+    return out;
-+}
-+
-+inline std::string md5Hex(const void* data, size_t len) {
-+    Digest d(EVP_md5());
-+    d.update(data, len);
-+    return toHex(d.finish());
-+}
-+
-+}  // namespace nanodigest
 +}  // namespace android

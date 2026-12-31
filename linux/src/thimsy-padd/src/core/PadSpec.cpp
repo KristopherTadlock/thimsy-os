@@ -229,8 +229,13 @@ bool parsePadSpec(const Value& device, PadSpec* out, std::string* err,
     };
     const Value& sticks = pad["sticks"];
     if (!sticks.isNull() && !sticks.isArray()) return fail(err, "pad.sticks is not an array");
+    if (sticks.isArray()) spec.sticks = {false, false};
     for (size_t i = 0; i < sticks.size(); ++i) {
         const Value& st = sticks[i];
+        // One with no name, or another, is not known to be either: then neither counts as missing.
+        const std::string stick = st["name"].asString();
+        if (stick != "right") spec.sticks.left = true;
+        if (stick != "left") spec.sticks.right = true;
         std::string where = "pad.sticks[" + std::to_string(i) + "]";
         int source = spec.sourceIndex(st["source"].asString());
         if (source < 0) return fail(err, where + ".source: unknown '" + st["source"].asString() + "'");

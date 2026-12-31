@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..52cdc9f54a3 100644
+index fabc43cd0d8..36523cf435f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1146,7 +1146,7 @@ index fabc43cd0d8..52cdc9f54a3 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1747,2209 @@
+@@ -1827,82 +1747,2225 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -1906,7 +1906,7 @@ index fabc43cd0d8..52cdc9f54a3 100644
 + "Games get %s": "I giochi ricevono %s",
 + "On Slide Down": "Allo scorrimento in basso",
 + "On Slide Up": "Allo scorrimento in alto",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "In gioco, questi pulsanti fanno da %s per le scorciatoie; tenerli premuti 3 s esce. Se un gioco li usa, scegline altri o Off.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "In gioco, i due pulsanti scelti qui fanno da %s per le scorciatoie; tenerli premuti 3 s esce. Off per impostazione predefinita.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "On: il pulsante di uscita va tenuto premuto per un secondo, così un tocco accidentale non può chiudere il gioco.",
 + "Open %s": "Apri %s",
 + "Opening...": "Apertura...",
@@ -3416,10 +3416,26 @@ index fabc43cd0d8..52cdc9f54a3 100644
 + "Preparing the games drive.": "Preparazione dell'unità dei giochi.",
 + "The games drive is ready.": "L'unità dei giochi è pronta.",
 + "The games drive will be ready after a restart.": "L'unità dei giochi sarà pronta dopo un riavvio.",
++ "D-pad Acts As": "Funzione del D-Pad",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Cos'è il D-Pad integrato nei giochi. Anche il pulsante funzione o la combinazione scorciatoie + una direzione lo cambia. Il D-Pad di un controller collegato non cambia.",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Si può cambiare in un gioco o in un'app. Il browser e la Modalità mouse usano il D-Pad.",
++ "Reset D-pad After Each Game": "Ripristina D-Pad dopo ogni gioco",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Sì: il D-Pad torna D-Pad quando un gioco o un'app inizia o finisce. No: la tua scelta resta.",
++ "Left Stick, Buttons: Right Stick": "Stick sinistro, Pulsanti: Stick destro",
++ "D-pad: Normal": "D-Pad: Normale",
++ "D-pad: Left Stick": "D-Pad: Stick sinistro",
++ "D-pad: Right Stick": "D-Pad: Stick destro",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Stick sinistro, Pulsanti: Stick destro",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Stick sinistro (D-Pad ad analogico)",
++ "Cursor mode off: %s": "Modalità cursore disattivata: %s",
++ "Scroll up": "Scorri su",
++ "Scroll down": "Scorri giù",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursore. %1$s: clic. %3$s / %4$s: scorri. %2$s + %1$s: tasti freccia.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursore. D-Pad: scorri. %1$s: clic. %2$s + %1$s: tasti freccia.",
 + "Preparing PortMaster.": "Preparazione di PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..4ffc0c37554 100644
+index 727476b8ab2..914c82cccec 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4546,7 +4562,7 @@ index 727476b8ab2..4ffc0c37554 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1747,2209 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -5306,7 +5322,7 @@ index 727476b8ab2..4ffc0c37554 100644
 + "Games get %s": "%s をゲームへ",
 + "On Slide Down": "スライドを下げたとき",
 + "On Slide Up": "スライドを上げたとき",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "ゲーム中、表示中のボタンがホットキー用の %s として働きます。3 秒長押しで終了。ゲームで使う場合は、別の組み合わせかオフを選んでください。",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "ゲーム中、ここで選んだ 2 つのボタンがホットキー用の %s として働きます。3 秒長押しで終了。デフォルトはオフです。",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "オン: 終了ボタンを 1 秒間押し続ける必要があるため、誤操作でゲームが終了することはありません。",
 + "Open %s": "%s を開く",
 + "Opening...": "開いています...",
@@ -6816,10 +6832,26 @@ index 727476b8ab2..4ffc0c37554 100644
 + "Preparing the games drive.": "ゲームドライブを準備しています。",
 + "The games drive is ready.": "ゲームドライブの準備ができました。",
 + "The games drive will be ready after a restart.": "ゲームドライブは再起動後に使えるようになります。",
++ "D-pad Acts As": "十字キーの役割",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "ゲームでの本体の十字キーの役割です。ファンクションボタンまたはホットキーの組み合わせ＋方向でも変更できます。接続したコントローラーの十字キーは変わりません。",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "ゲームやアプリの中で変更できます。ブラウザーとマウスモードは十字キーを自身で使います。",
++ "Reset D-pad After Each Game": "ゲームごとに十字キーをリセット",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "オン：ゲームやアプリの開始時と終了時に十字キーに戻ります。オフ：選択を保持します。",
++ "Left Stick, Buttons: Right Stick": "左スティック, ボタン: 右スティック",
++ "D-pad: Normal": "十字キー: 標準",
++ "D-pad: Left Stick": "十字キー: 左スティック",
++ "D-pad: Right Stick": "十字キー: 右スティック",
++ "D-pad: Left Stick, Buttons: Right Stick": "十字キー: 左スティック, ボタン: 右スティック",
++ "D-pad: Left Stick (D-Pad to Analog)": "十字キー: 左スティック (十字キーからアナログへ)",
++ "Cursor mode off: %s": "カーソルモード オフ: %s",
++ "Scroll up": "上にスクロール",
++ "Scroll down": "下にスクロール",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "十字キー: カーソル。%1$s: クリック。%3$s / %4$s: スクロール。%2$s + %1$s: 矢印キー。",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "スティック: カーソル。十字キー: スクロール。%1$s: クリック。%2$s + %1$s: 矢印キー。",
 + "Preparing PortMaster.": "PortMasterを準備しています。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..93d278bd916 100644
+index 88e9a1716f1..151414671f1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7946,7 +7978,7 @@ index 88e9a1716f1..93d278bd916 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1747,2209 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -8706,7 +8738,7 @@ index 88e9a1716f1..93d278bd916 100644
 + "Games get %s": "게임이 %s 버튼을 받음",
 + "On Slide Down": "슬라이드를 내렸을 때",
 + "On Slide Up": "슬라이드를 올렸을 때",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "게임 중 표시된 버튼이 단축키용 %s 버튼처럼 동작하며, 3초 길게 누르면 종료합니다. 게임에 필요하면 다른 조합이나 끄기를 고르세요.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "게임 중 여기서 고른 두 버튼이 단축키용 %s 버튼처럼 동작하며, 3초 길게 누르면 종료합니다. 기본값은 꺼짐입니다.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "켜기: 종료 버튼을 1초간 길게 눌러야 하므로 실수로 게임이 종료되지 않습니다.",
 + "Open %s": "%s 열기",
 + "Opening...": "여는 중...",
@@ -10216,14 +10248,30 @@ index 88e9a1716f1..93d278bd916 100644
 + "Preparing the games drive.": "게임 드라이브를 준비하고 있습니다.",
 + "The games drive is ready.": "게임 드라이브가 준비되었습니다.",
 + "The games drive will be ready after a restart.": "게임 드라이브는 다시 시작한 후 준비됩니다.",
++ "D-pad Acts As": "D-Pad 기능",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "게임에서 내장 D-Pad의 역할입니다. 기능 버튼 또는 단축키 조합 + 방향으로도 바꿀 수 있습니다. 연결된 컨트롤러의 D-Pad는 바뀌지 않습니다.",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "게임이나 앱에서 바꿀 수 있습니다. 브라우저와 마우스 모드는 D-Pad를 직접 사용합니다.",
++ "Reset D-pad After Each Game": "게임이 끝날 때마다 D-Pad 초기화",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "켬: 게임이나 앱이 시작되거나 끝날 때 D-Pad로 돌아갑니다. 끔: 선택이 유지됩니다.",
++ "Left Stick, Buttons: Right Stick": "왼쪽 스틱, 버튼: 오른쪽 스틱",
++ "D-pad: Normal": "D-Pad: 일반",
++ "D-pad: Left Stick": "D-Pad: 왼쪽 스틱",
++ "D-pad: Right Stick": "D-Pad: 오른쪽 스틱",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: 왼쪽 스틱, 버튼: 오른쪽 스틱",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: 왼쪽 스틱 (D-Pad -> 아날로그)",
++ "Cursor mode off: %s": "커서 모드 꺼짐: %s",
++ "Scroll up": "위로 스크롤",
++ "Scroll down": "아래로 스크롤",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: 커서. %1$s: 클릭. %3$s / %4$s: 스크롤. %2$s + %1$s: 화살표 키.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "스틱: 커서. D-Pad: 스크롤. %1$s: 클릭. %2$s + %1$s: 화살표 키.",
 + "Preparing PortMaster.": "PortMaster를 준비하고 있습니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..a515ddded5e
+index 00000000000..93487024d1f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3955 @@
+@@ -0,0 +1,3971 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -11658,7 +11706,7 @@ index 00000000000..a515ddded5e
 + "On": "På",
 + "On Slide Down": "Ved skyv ned",
 + "On Slide Up": "Ved skyv opp",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "I et spill virker knappene som vises som %s for hurtigtaster; hold dem i 3 s for å avslutte. Trenger et spill dem, velg andre eller Av.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "I et spill virker de to knappene du velger her som %s for hurtigtaster; hold dem i 3 s for å avslutte. Av som standard.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "På: avslutningsknappen må holdes i ett sekund, slik at et uhell ikke kan lukke spillet.",
 + "Open": "Åpne",
 + "Open %s": "Åpne %s",
@@ -14177,10 +14225,26 @@ index 00000000000..a515ddded5e
 + "Preparing the games drive.": "Klargjør spillstasjonen.",
 + "The games drive is ready.": "Spillstasjonen er klar.",
 + "The games drive will be ready after a restart.": "Spillstasjonen er klar etter en omstart.",
++ "D-pad Acts As": "D-Pad-funksjon",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Hva den innebygde D-Paden er i spill. Funksjonsknappen eller hurtigtastkombinasjonen + en retning endrer det også. D-Paden på en tilkoblet kontroller endres ikke.",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Dette kan endres i et spill eller en app. Nettleseren og Musemodus bruker D-Paden selv.",
++ "Reset D-pad After Each Game": "Tilbakestill D-Pad etter hvert spill",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "På: D-Paden er en D-Pad igjen når et spill eller en app starter eller slutter. Av: valget ditt beholdes.",
++ "Left Stick, Buttons: Right Stick": "Venstre spak, Knapper: Høyre spak",
++ "D-pad: Normal": "D-Pad: Normal",
++ "D-pad: Left Stick": "D-Pad: Venstre spak",
++ "D-pad: Right Stick": "D-Pad: Høyre spak",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Venstre spak, Knapper: Høyre spak",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Venstre spak (D-Pad til analog)",
++ "Cursor mode off: %s": "Markørmodus av: %s",
++ "Scroll up": "Rull opp",
++ "Scroll down": "Rull ned",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: markør. %1$s: klikk. %3$s / %4$s: rulling. %2$s + %1$s: piltaster.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markør. D-Pad: rulling. %1$s: klikk. %2$s + %1$s: piltaster.",
 + "Preparing PortMaster.": "Klargjør PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..f54677c0b6b 100644
+index 4b29a41811b..ae1ac7c47c5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -15307,7 +15371,7 @@ index 4b29a41811b..f54677c0b6b 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1747,2209 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -16067,7 +16131,7 @@ index 4b29a41811b..f54677c0b6b 100644
 + "Games get %s": "Games krijgen %s",
 + "On Slide Down": "Bij omlaag schuiven",
 + "On Slide Up": "Bij omhoog schuiven",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "In een game werken de getoonde knoppen als %s voor sneltoetsen; 3 s vasthouden stopt. Heeft een game ze nodig, kies dan andere of Uit.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "In een game werken de twee hier gekozen knoppen als %s voor sneltoetsen; 3 s vasthouden stopt. Standaard uit.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "Aan: de stopknop moet een seconde worden ingedrukt, zodat een misser de game niet kan afsluiten.",
 + "Open %s": "%s openen",
 + "Opening...": "Openen...",
@@ -17577,10 +17641,26 @@ index 4b29a41811b..f54677c0b6b 100644
 + "Preparing the games drive.": "Het gamestation wordt voorbereid.",
 + "The games drive is ready.": "Het gamestation is gereed.",
 + "The games drive will be ready after a restart.": "Het gamestation is gereed na opnieuw opstarten.",
++ "D-pad Acts As": "D-Pad-functie",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Wat de ingebouwde D-Pad in games is. De functieknop of de sneltoetscombinatie + een richting verandert het ook. De D-Pad van een verbonden controller verandert niet.",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Dit kan in een game of app worden gewijzigd. De browser en Muismodus gebruiken de D-Pad zelf.",
++ "Reset D-pad After Each Game": "D-Pad herstellen na elke game",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Aan: de D-Pad is weer een D-Pad als een game of app start of stopt. Uit: je keuze blijft.",
++ "Left Stick, Buttons: Right Stick": "Linkerstick, Knoppen: Rechter stick",
++ "D-pad: Normal": "D-Pad: Normaal",
++ "D-pad: Left Stick": "D-Pad: Linkerstick",
++ "D-pad: Right Stick": "D-Pad: Rechter stick",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Linkerstick, Knoppen: Rechter stick",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Linkerstick (D-Pad naar analoog)",
++ "Cursor mode off: %s": "Cursormodus uit: %s",
++ "Scroll up": "Omhoog scrollen",
++ "Scroll down": "Omlaag scrollen",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursor. %1$s: klik. %3$s / %4$s: scrollen. %2$s + %1$s: pijltoetsen.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. D-Pad: scrollen. %1$s: klik. %2$s + %1$s: pijltoetsen.",
 + "Preparing PortMaster.": "PortMaster wordt voorbereid."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..c7cba2b9f56 100644
+index 15afaff1086..98674007e08 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -18708,7 +18788,7 @@ index 15afaff1086..c7cba2b9f56 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1747,2209 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -19468,7 +19548,7 @@ index 15afaff1086..c7cba2b9f56 100644
 + "Games get %s": "Gry dostają %s",
 + "On Slide Down": "Przy przesunięciu w dół",
 + "On Slide Up": "Przy przesunięciu w górę",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "W grze pokazane przyciski działają jak %s dla skrótów; przytrzymanie 3 s wychodzi. Jeśli gra ich potrzebuje, wybierz inne lub Wyłącz.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "W grze dwa wybrane tu przyciski działają jak %s dla skrótów; przytrzymanie 3 s wychodzi. Domyślnie wyłączone.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "Włączone: przycisk wyjścia trzeba przytrzymać przez sekundę, aby przypadkowe naciśnięcie nie zamknęło gry.",
 + "Open %s": "Otwórz %s",
 + "Opening...": "Otwieranie...",
@@ -20978,10 +21058,26 @@ index 15afaff1086..c7cba2b9f56 100644
 + "Preparing the games drive.": "Przygotowywanie dysku gier.",
 + "The games drive is ready.": "Dysk gier jest gotowy.",
 + "The games drive will be ready after a restart.": "Dysk gier będzie gotowy po ponownym uruchomieniu.",
++ "D-pad Acts As": "Funkcja D-Pada",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Czym jest wbudowany D-Pad w grach. Zmienia to też przycisk funkcyjny lub kombinacja skrótów + kierunek. D-Pad podłączonego kontrolera się nie zmienia.",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Można to zmienić w grze lub aplikacji. Przeglądarka i Tryb myszy same używają D-Pada.",
++ "Reset D-pad After Each Game": "Resetuj D-Pad po każdej grze",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Wł.: D-Pad znów jest D-Padem, gdy gra lub aplikacja się zaczyna albo kończy. Wył.: Twój wybór zostaje.",
++ "Left Stick, Buttons: Right Stick": "Lewy drążek, Przyciski: Prawa gałka",
++ "D-pad: Normal": "D-Pad: Normalne",
++ "D-pad: Left Stick": "D-Pad: Lewy drążek",
++ "D-pad: Right Stick": "D-Pad: Prawa gałka",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Lewy drążek, Przyciski: Prawa gałka",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Lewy drążek (D-Pad na analog)",
++ "Cursor mode off: %s": "Tryb kursora wył.: %s",
++ "Scroll up": "Przewiń w górę",
++ "Scroll down": "Przewiń w dół",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: kursor. %1$s: klik. %3$s / %4$s: przewijanie. %2$s + %1$s: klawisze strzałek.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Drążek: kursor. D-Pad: przewijanie. %1$s: klik. %2$s + %1$s: klawisze strzałek.",
 + "Preparing PortMaster.": "Przygotowywanie PortMastera."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..c9cb2c68324 100644
+index 319c4a507b1..e4c392ee153 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -22108,7 +22204,7 @@ index 319c4a507b1..c9cb2c68324 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1747,2209 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -22868,7 +22964,7 @@ index 319c4a507b1..c9cb2c68324 100644
 + "Games get %s": "Os jogos recebem %s",
 + "On Slide Down": "Ao deslizar para baixo",
 + "On Slide Up": "Ao deslizar para cima",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "No jogo, os botões mostrados funcionam como %s para atalhos; segurá-los 3 s sai. Se um jogo precisar deles, escolha outros ou Desligado.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "No jogo, os dois botões escolhidos aqui funcionam como %s para atalhos; segurá-los 3 s sai. Desativado por padrão.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "Ligado: o botão de sair precisa ser segurado por um segundo, para que um toque acidental não feche o jogo.",
 + "Open %s": "Abrir %s",
 + "Opening...": "Abrindo...",
@@ -24378,10 +24474,26 @@ index 319c4a507b1..c9cb2c68324 100644
 + "Preparing the games drive.": "A preparar a unidade de jogos.",
 + "The games drive is ready.": "A unidade de jogos está pronta.",
 + "The games drive will be ready after a restart.": "A unidade de jogos estará pronta após reiniciar.",
++ "D-pad Acts As": "Função do D-Pad",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "O que o D-Pad integrado é nos jogos. O botão de função ou a combinação de atalhos + uma direção também muda isso. O D-Pad de um controle conectado não muda.",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Isso pode ser mudado em um jogo ou app. O navegador e o Modo Mouse usam o D-Pad.",
++ "Reset D-pad After Each Game": "Redefinir D-Pad após cada jogo",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Ligado: o D-Pad volta a ser D-Pad quando um jogo ou app começa ou termina. Desligado: sua escolha é mantida.",
++ "Left Stick, Buttons: Right Stick": "Analógico esquerdo, Botões: Analógico direito",
++ "D-pad: Normal": "D-Pad: Normal",
++ "D-pad: Left Stick": "D-Pad: Analógico esquerdo",
++ "D-pad: Right Stick": "D-Pad: Analógico direito",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Analógico esquerdo, Botões: Analógico direito",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Analógico esquerdo (D-Pad para Analógico)",
++ "Cursor mode off: %s": "Modo cursor desligado: %s",
++ "Scroll up": "Rolar para cima",
++ "Scroll down": "Rolar para baixo",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursor. %1$s: clique. %3$s / %4$s: rolar. %2$s + %1$s: teclas de seta.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Analógico: cursor. D-Pad: rolar. %1$s: clique. %2$s + %1$s: teclas de seta.",
 + "Preparing PortMaster.": "A preparar o PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..6eda5e9a2b8 100644
+index 82805fed7da..c0ca6ea9309 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -25508,7 +25620,7 @@ index 82805fed7da..6eda5e9a2b8 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1747,2209 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -26268,7 +26380,7 @@ index 82805fed7da..6eda5e9a2b8 100644
 + "Games get %s": "Игры получают %s",
 + "On Slide Down": "При сдвиге вниз",
 + "On Slide Up": "При сдвиге вверх",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "В игре показанные кнопки работают как %s для горячих клавиш; удержание 3 с выходит. Если они нужны игре, выберите другие или Выключено.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "В игре две выбранные здесь кнопки работают как %s для горячих клавиш; удержание 3 с выходит. По умолчанию выключено.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "Включено: кнопку выхода нужно удерживать секунду, чтобы случайное нажатие не закрыло игру.",
 + "Open %s": "Открыть %s",
 + "Opening...": "Открытие...",
@@ -27778,14 +27890,30 @@ index 82805fed7da..6eda5e9a2b8 100644
 + "Preparing the games drive.": "Подготовка диска игр.",
 + "The games drive is ready.": "Диск игр готов.",
 + "The games drive will be ready after a restart.": "Диск игр будет готов после перезапуска.",
++ "D-pad Acts As": "Функция D-Pad",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Чем служит встроенный D-Pad в играх. Кнопка функции или сочетание для горячих клавиш + направление тоже это меняют. D-Pad подключённого контроллера не меняется.",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Это можно изменить в игре или приложении. Браузер и Режим мыши сами используют D-Pad.",
++ "Reset D-pad After Each Game": "Сброс D-Pad после каждой игры",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Вкл.: D-Pad снова становится D-Pad при запуске или завершении игры или приложения. Выкл.: ваш выбор сохраняется.",
++ "Left Stick, Buttons: Right Stick": "Левый стик, Кнопки: Правый стик",
++ "D-pad: Normal": "D-Pad: Нормальный",
++ "D-pad: Left Stick": "D-Pad: Левый стик",
++ "D-pad: Right Stick": "D-Pad: Правый стик",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Левый стик, Кнопки: Правый стик",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Левый стик (D-Pad в аналог)",
++ "Cursor mode off: %s": "Режим курсора выкл.: %s",
++ "Scroll up": "Прокрутка вверх",
++ "Scroll down": "Прокрутка вниз",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: курсор. %1$s: щелчок. %3$s / %4$s: прокрутка. %2$s + %1$s: клавиши со стрелками.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Стик: курсор. D-Pad: прокрутка. %1$s: щелчок. %2$s + %1$s: клавиши со стрелками.",
 + "Preparing PortMaster.": "Подготовка PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..75da4efa286
+index 00000000000..74209e5e9be
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3955 @@
+@@ -0,0 +1,3971 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -29220,7 +29348,7 @@ index 00000000000..75da4efa286
 + "On": "På",
 + "On Slide Down": "Vid skjutning ned",
 + "On Slide Up": "Vid skjutning upp",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "I ett spel fungerar knapparna som visas som %s för snabbtangenter; håll dem i 3 s för att avsluta. Behöver ett spel dem, välj andra eller Av.",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "I ett spel fungerar de två knappar du väljer här som %s för snabbtangenter; håll dem i 3 s för att avsluta. Av som standard.",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "På: avslutsknappen måste hållas nedtryckt i en sekund, så att ett felsteg inte kan stänga spelet.",
 + "Open": "Öppna",
 + "Open %s": "Öppna %s",
@@ -31739,14 +31867,30 @@ index 00000000000..75da4efa286
 + "Preparing the games drive.": "Förbereder spelenheten.",
 + "The games drive is ready.": "Spelenheten är redo.",
 + "The games drive will be ready after a restart.": "Spelenheten är redo efter en omstart.",
++ "D-pad Acts As": "D-Pad-funktion",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Vad den inbyggda D-Paden är i spel. Funktionsknappen eller snabbtangentskombinationen + en riktning ändrar det också. D-Paden på en ansluten handkontroll ändras inte.",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Detta kan ändras i ett spel eller en app. Webbläsaren och Musläge använder själva D-Paden.",
++ "Reset D-pad After Each Game": "Återställ D-Pad efter varje spel",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "På: D-Paden är en D-Pad igen när ett spel eller en app startar eller avslutas. Av: ditt val behålls.",
++ "Left Stick, Buttons: Right Stick": "Vänster spak, Knappar: Höger spak",
++ "D-pad: Normal": "D-Pad: Normal",
++ "D-pad: Left Stick": "D-Pad: Vänster spak",
++ "D-pad: Right Stick": "D-Pad: Höger spak",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Vänster spak, Knappar: Höger spak",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Vänster spak (D-Pad till analog)",
++ "Cursor mode off: %s": "Markörläge av: %s",
++ "Scroll up": "Rulla upp",
++ "Scroll down": "Rulla ned",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: markör. %1$s: klick. %3$s / %4$s: rulla. %2$s + %1$s: piltangenter.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markör. D-Pad: rulla. %1$s: klick. %2$s + %1$s: piltangenter.",
 + "Preparing PortMaster.": "Förbereder PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..703090ac34e
+index 00000000000..d09fde44ad3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3955 @@
+@@ -0,0 +1,3971 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -33181,7 +33325,7 @@ index 00000000000..703090ac34e
 + "On": "เปิด",
 + "On Slide Down": "เมื่อเลื่อนลง",
 + "On Slide Up": "เมื่อเลื่อนขึ้น",
-+ "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "ในเกม ปุ่มที่แสดงทำงานเหมือน %s สำหรับปุ่มลัด กดค้าง 3 วินาทีเพื่อออก หากเกมต้องใช้ปุ่มเหล่านี้ ให้เลือกชุดอื่นหรือปิด",
++ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "ในเกม ปุ่มสองปุ่มที่เลือกไว้ที่นี่ทำงานเหมือน %s สำหรับปุ่มลัด กดค้าง 3 วินาทีเพื่อออก ปิดไว้เป็นค่าเริ่มต้น",
 + "On: the quit button must be held for a second, so a slip cannot close the game.": "เปิด: ต้องกดปุ่มออกค้างหนึ่งวินาที เพื่อไม่ให้เผลอปิดเกม",
 + "Open": "เปิด",
 + "Open %s": "เปิด %s",
@@ -35700,5 +35844,21 @@ index 00000000000..703090ac34e
 + "Preparing the games drive.": "กำลังเตรียมไดรฟ์เกม",
 + "The games drive is ready.": "ไดรฟ์เกมพร้อมแล้ว",
 + "The games drive will be ready after a restart.": "ไดรฟ์เกมจะพร้อมหลังจากรีสตาร์ท",
++ "D-pad Acts As": "หน้าที่ของ D-Pad",
++ "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "D-Pad ในตัวทำหน้าที่อะไรในเกม ปุ่มฟังก์ชันหรือปุ่มผสมสำหรับปุ่มลัด + ทิศทางก็เปลี่ยนได้เช่นกัน D-Pad ของคอนโทรลเลอร์ที่เชื่อมต่อจะไม่เปลี่ยน",
++ "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "เปลี่ยนได้ในเกมหรือแอป เบราว์เซอร์และโหมดเมาส์ใช้ D-Pad เอง",
++ "Reset D-pad After Each Game": "รีเซ็ต D-Pad หลังจบแต่ละเกม",
++ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "เปิด: D-Pad กลับเป็น D-Pad เมื่อเกมหรือแอปเริ่มหรือจบ ปิด: คงตัวเลือกของคุณไว้",
++ "Left Stick, Buttons: Right Stick": "ก้านซ้าย, ปุ่ม: ก้านขวา",
++ "D-pad: Normal": "D-Pad: ปกติ",
++ "D-pad: Left Stick": "D-Pad: ก้านซ้าย",
++ "D-pad: Right Stick": "D-Pad: ก้านขวา",
++ "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: ก้านซ้าย, ปุ่ม: ก้านขวา",
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: ก้านซ้าย (D-Pad เป็นอนาล็อก)",
++ "Cursor mode off: %s": "ปิดโหมดเคอร์เซอร์: %s",
++ "Scroll up": "เลื่อนขึ้น",
++ "Scroll down": "เลื่อนลง",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: เคอร์เซอร์. %1$s: คลิก. %3$s / %4$s: เลื่อน. %2$s + %1$s: ปุ่มลูกศร.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "ก้าน: เคอร์เซอร์. D-Pad: เลื่อน. %1$s: คลิก. %2$s + %1$s: ปุ่มลูกศร.",
 + "Preparing PortMaster.": "กำลังเตรียม PortMaster"
 +}

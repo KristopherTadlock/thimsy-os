@@ -1452,7 +1452,8 @@ TEST(ButtonMapBrowser, RowsNameThePositionsPaddReads) {
         for (const DeviceId& d : {thimsy, unknown}) {
             const PadModel pad = padModelFor(d, {cubeSpec()}, gp);
             std::map<std::string, std::vector<Phys>> phys;
-            for (const Row& row : build(env, ctx, pad, catalog()).rows) phys[row.consoleName] = row.phys;
+            for (const Row& row : build(env, ctx, pad, catalog()).rows)
+                if (row.keys.empty()) phys[row.consoleName] = row.phys;   // a button alone
             const auto want = [&](Phys p) { return std::vector<Phys>{on ? swappedPhys(p) : p}; };
             EXPECT_TRUE(phys["Enter"] == want(Phys::South)) << swap << " " << d.vendor;
             EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
@@ -1460,9 +1461,87 @@ TEST(ButtonMapBrowser, RowsNameThePositionsPaddReads) {
             EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
             Context cog = ctx;   // what thimsy-padd sends for it to Cog
             cog.browserNoBookmarks = true;
-            for (const Row& row : build(env, cog, pad, catalog()).rows) phys[row.consoleName] = row.phys;
+            for (const Row& row : build(env, cog, pad, catalog()).rows)
+                if (row.keys.empty()) phys[row.consoleName] = row.phys;
             EXPECT_TRUE(phys["Block ads on/off"] == want(Phys::North)) << swap << " " << d.vendor;
         }
+    }
+}
+
+// CU-BROWSER-PADS: the map shows the layout in use, by the sticks of the pad in hand. Where one is missing the browser
+// opens in cursor mode, so that is the row's text and the other the note. The RG ARC's own letters.
+TEST(ButtonMapBrowser, TheLayoutOfADeviceThatLacksAStick) {
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    env.paths.browserPadAlways = true;
+    env.paths.facesByPrint = true;
+    Context web;
+    web.kind = Context::kBrowser;
+    web.browserPkg = "emu:cog";
+    web.browserNoBookmarks = true;
+    const auto printed = [](int evdev) -> std::string {
+        return evdev == 304 ? "B" : evdev == 305 ? "A" : evdev == 307 ? "X" : evdev == 308 ? "Y" : "";
+    };
+    using Table = std::map<std::string, std::string>;   // the buttons -> the text, "text / note" with one
+    const auto table = [&](const dpadaxis::Sticks& sticks, std::string* hint = nullptr) {
+        GamepadState gp = gamepadStateFrom(env.prop);
+        gp.axisHotkeys = true;
+        PadModel m = padModelForPadd(paddPlayerOne(), nanoslots::Slots(), {}, gp, -1, printed);
+        m.givenByPrint = givenByPrint(env.paths, web, m);
+        m.sticks = sticks;
+        Table out;
+        for (const Row& row : build(env, web, m, catalog()).rows) {
+            if (row.dim) continue;
+            EXPECT_TRUE(out.emplace(rowKeys(row, m), row.consoleName + (row.note.empty() ? "" : " / " + row.note)).second)
+                    << rowKeys(row, m);
+        }
+        if (hint) *hint = browserHintText(browserpad::hint(browserpad::layoutOf(sticks)), env, m);
+        return out;
+    };
+    const std::string combo = "Passes through to the system (hotkeys, hold to quit)";
+    const Table same = {
+        {"A", "Left click (hold to drag) / Cursor mode off: Enter"}, {"B", "Back"},
+        {"X", "Right click / Cursor mode off: Refresh"}, {"Y", "Block ads on/off"}, {"L1", "Previous tab"},
+        {"R1", "Next tab"}, {"L3", "Close tab"}, {"R3", "New tab"}, {"Start", "Address bar"},
+        {"Select + L1", "Close tab"}, {"Select + R1", "New tab"}, {"Select + X", "Refresh"},
+        {"Select + Y", "Mobile or desktop pages"}, {"Select + A", "Cursor mode on/off"}};
+    const auto with = [](Table t, const Table& more) { t.insert(more.begin(), more.end()); return t; };
+    std::string hint;
+    EXPECT_EQ(with(same, {{"D-pad", "Move the cursor / Cursor mode off: Arrow keys"}, {"L2", "Scroll up"},
+                          {"R2", "Scroll down"}, {"Select + D-pad", "Scroll"}}),
+              table({false, false}, &hint));
+    EXPECT_EQ("D-pad: cursor. A: click. L2 / R2: scroll. Select + A: arrow keys.", hint);
+    const Table one = with(same, {{"D-pad", "Scroll / Cursor mode off: Arrow keys"}, {"L2", "Right click (hold to drag)"},
+                                  {"R2", "Left click (hold to drag)"},
+                                  {"Select + D-pad", "Arrow keys / Cursor mode off: Scroll"}});
+    EXPECT_EQ(with(one, {{"Left stick", "Mouse cursor"}}), table({true, false}, &hint));
+    EXPECT_EQ("Stick: cursor. D-pad: scroll. A: click. Select + A: arrow keys.", hint);
+    EXPECT_EQ(with(one, {{"Right stick", "Mouse cursor"}}), table({false, true}));
+    // A hotkey combo has its row in every layout once it is chosen: none is by default.
+    for (const dpadaxis::Sticks& sticks : {dpadaxis::Sticks{false, false}, dpadaxis::Sticks{true, false},
+                                           dpadaxis::Sticks{false, true}, dpadaxis::Sticks{true, true}}) {
+        props.clear();
+        const Table off = table(sticks);
+        props["persist.gammaos.hotkeys.combo"] = "BUTTON_START+BUTTON_SELECT";
+        EXPECT_EQ(with(off, {{"Start + Select", combo}}), table(sticks));
+        props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+        EXPECT_EQ(with(off, {{"L3 + R3", combo}}), table(sticks));
+        props.clear();
+    }
+    const Table two = table({true, true});
+    EXPECT_EQ("Enter / Cursor mode: Left click (hold to drag)", two.at("A"));
+    EXPECT_EQ("Arrow keys / Cursor mode: Move the cursor", two.at("D-pad"));
+    EXPECT_EQ("Scroll", two.at("Left stick"));
+    EXPECT_EQ("Mouse cursor", two.at("Right stick"));
+    EXPECT_EQ("Left click (hold to drag)", two.at("R2"));
+    EXPECT_EQ(0u, two.count("Select + X"));   // X itself there
+    // Every text of every layout is one the user's language has, and every layout named is one there is.
+    const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
+    for (const BrowserRow& r : catalog().browser) {
+        for (const std::string& s : {r.action, r.cursorAction, r.noBookmarks}) EXPECT_TRUE(s.empty() || ui.count(s)) << s;
+        browserpad::Layout l;
+        for (const std::string& n : r.layouts) EXPECT_TRUE(browserpad::parse(n, &l)) << n;
     }
 }
 
@@ -1479,9 +1558,14 @@ TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
             if (row.consoleName == "Passes through to the system (hotkeys, hold to quit)") return row.keys;
         return std::string("none");
     };
+    EXPECT_EQ("none", passes());   // Off by default
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_START+BUTTON_SELECT";
     EXPECT_EQ("Start + Select", passes());
     props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
     EXPECT_EQ("L3 + R3", passes());
+    env.stickClicks = false;   // a handheld without L3 and R3
+    EXPECT_EQ("Start + Select", passes());
+    env.stickClicks = true;
     props["persist.gammaos.hotkeys.combo"] = "NONE";
     EXPECT_EQ("none", passes());
 }
@@ -1597,8 +1681,11 @@ TEST(ButtonMapHotkeys, DiscSwapRowFollowsTheProfileAndPosition) {
     // Every hotkey row's text can be translated (the panel's trKey only takes uiStrings).
     std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
     for (const auto& r : rows) EXPECT_TRUE(ui.count(r.action)) << r.action;
-    // The hotkey combo works for it too, so its row shows with the disc row alone.
-    EXPECT_TRUE(has("Start + Select", "Works in place of the function button for these"));
+    // The hotkey combo works for it too, so its row shows with the disc row alone. None is chosen by default.
+    EXPECT_FALSE(has("L3 + R3", "Works in place of the function button for these"));
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+    rows = chordRows(actions, env, cube(), fn);
+    EXPECT_TRUE(has("L3 + R3", "Works in place of the function button for these"));
     // By position: with ABXY Swap on, still the left button, under its own print.
     rows = chordRows(actions, env, cube(true, true), fn);
     EXPECT_TRUE(has("Anbernic + Y", "Next disc"));
@@ -1752,9 +1839,20 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     // while Controller Bindings is off (the combo does nothing then).
     const std::string inPlace = "Works in place of the function button for these";
     props.clear();
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_START+BUTTON_SELECT";
     rows = chordRows(ra, env, cube(), fn);
     EXPECT_TRUE(has("Start + Select", inPlace));
+    EXPECT_FALSE(has("L3 + R3", inPlace));
     props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+    // A controller without L3 or R3 has Start + Select, and so has a handheld without them.
+    PadModel noSticks = cube();
+    noSticks.present[(int)Phys::R3] = false;
+    rows = chordRows(ra, env, noSticks, fn);
+    EXPECT_TRUE(has("Start + Select", inPlace));
+    env.stickClicks = false;
+    rows = chordRows(ra, env, cube(), fn);
+    EXPECT_TRUE(has("Start + Select", inPlace));
+    env.stickClicks = true;
     rows = chordRows(ra, env, cube(), fn);
     EXPECT_TRUE(has("L3 + R3", inPlace));
     EXPECT_FALSE(has("Start + Select", inPlace));
@@ -1766,9 +1864,14 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     rows = chordRows(ra, env, cube(), fn);
     for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
     props.clear();
-    props["persist.gammaos.hotkeys.startselect"] = "0";   // before Nano migrates the old switch
+    // Nothing chosen: no row, for a controller without L3 or R3 either.
+    for (const PadModel& pad : {cube(), noSticks}) {
+        rows = chordRows(ra, env, pad, fn);
+        for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
+    }
+    props["persist.gammaos.hotkeys.startselect"] = "1";   // the switch from before build 43, turned on
     rows = chordRows(ra, env, cube(), fn);
-    for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
+    EXPECT_TRUE(has("Start + Select", inPlace));
     // Where Back doubles as the function button, the chords are made with Back.
     const devkeys::Map back = devkeys::resolve(
             R"({"default": {"function": [], "back": [{"label": "Back", "linux": 158, "android": "BACK"}], "fallback": "back"}})",
@@ -1995,7 +2098,7 @@ TEST(ButtonMapSetting, TheArcsButtonsAreAsPrintedOutsideRetroArch) {
         const PadModel m = pad(tag, ctx);
         std::map<std::string, std::string> out;
         for (const Row& row : build(env, ctx, m, catalog()).rows)
-            out[row.consoleId.empty() ? row.consoleName : row.consoleId] = rowKeys(row, m);
+            out.emplace(row.consoleId.empty() ? row.consoleName : row.consoleId, rowKeys(row, m));   // X before Select + X
         return out;
     };
     for (const int tag : {1, 2}) {   // the same letters on both pads
@@ -2112,11 +2215,13 @@ namespace {
 struct PspMap {
     std::map<std::string, std::vector<Phys>> phys;   // by the PSP's control
     std::map<std::string, std::string> hotkeys;      // by action
+    std::vector<std::string> notes;
 };
 
 // PPSSPP's built-in controls on a pad behind gammapad (Android) or thimsy-padd (Linux), with the settings
 // RULES (their keys without "persist.gammaos.gamepad.").
-PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules) {
+PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::string>& rules,
+               dpadaxis::Mode axis = dpadaxis::Mode::Dpad, dpadaxis::Faces faces = dpadaxis::Faces::Diamond) {
     nanotest::TempDir t("bmappadrules");
     const std::string prefix = "persist.gammaos.gamepad.";
     ReaderEnv env;
@@ -2139,7 +2244,12 @@ PspMap pspWith(bool padd, const PadSpec& spec, const std::map<std::string, std::
     ctx.emulator = "ppsspp";
     ctx.systemId = "psp";
     PspMap out;
-    const MapResult r = build(env, ctx, padModel(spec, gp), catalog());
+    PadModel pad = padModel(spec, gp);
+    pad.sticks = {false, false};
+    pad.dpadAxis = axis;
+    pad.faces = faces;
+    const MapResult r = build(env, ctx, pad, catalog());
+    out.notes = r.headerNotes;
     for (const Row& row : r.rows) out.phys[row.consoleId] = row.phys;
     for (const HotkeyRow& h : r.hotkeys) out.hotkeys[h.action] = h.keys;
     return out;
@@ -2188,6 +2298,68 @@ TEST(ButtonMapPadRules, DpadToAnalogWithoutAStick) {
     EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
     EXPECT_EQ(1u, m.phys.count("dpad-up"));
     EXPECT_TRUE(m.phys["dpad-up"].empty());
+}
+
+// D-pad Acts As (CU-DPAD-AXIS): the map shows what the d-pad and, with Both, the face buttons are to the game,
+// and says so in its line.
+TEST(ButtonMapPadRules, DpadDirection) {
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PadSpec s = specBehind(padd);
+        s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
+                                    [](const PadSpec::Axis& a) { return physIsLStick(a.pos) || physIsRStick(a.pos); }),
+                     s.axes.end());
+        EXPECT_TRUE(pspWith(padd, s, {}).notes.empty());
+        PspMap m = pspWith(padd, s, {}, dpadaxis::Mode::Left);
+        EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
+        EXPECT_TRUE(m.phys["dpad-up"].empty());
+        EXPECT_FALSE(m.phys["btn-cross"].empty());
+        ASSERT_EQ(1u, m.notes.size());
+        EXPECT_EQ("D-pad: Left Stick", m.notes[0]);
+        m = pspWith(padd, s, {}, dpadaxis::Mode::Both);
+        EXPECT_TRUE(m.phys["stick-l"] == kDpadPhys);
+        EXPECT_TRUE(m.phys["btn-cross"].empty());
+        EXPECT_TRUE(m.phys["btn-triangle"].empty());
+        m = pspWith(padd, s, {}, dpadaxis::Mode::Right);
+        EXPECT_TRUE(m.phys["dpad-up"].empty());
+        EXPECT_FALSE(m.phys["btn-cross"].empty());
+    }
+}
+
+// With Both, which button pushes the right stick to the right: the one that lies there, on the ARC the printed B
+// (BTN_SOUTH). Seen through an Axis to Button rule on that half of the axis.
+TEST(ButtonMapPadRules, TheFaceButtonThatIsRight) {
+    for (bool padd : {false, true}) {
+        SCOPED_TRACE(padd ? "padd" : "gammapad");
+        PadSpec s = specBehind(padd);
+        s.axes.erase(std::remove_if(s.axes.begin(), s.axes.end(),
+                                    [](const PadSpec::Axis& a) { return physIsLStick(a.pos) || physIsRStick(a.pos); }),
+                     s.axes.end());
+        const std::map<std::string, std::string> rule = {{"axis_btn", "3:311:50:40:h"}};
+        const std::vector<Phys> diamond = {Phys::East, Phys::R1}, arc = {Phys::South, Phys::R1};
+        EXPECT_TRUE(pspWith(padd, s, rule, dpadaxis::Mode::Both).phys["btn-r"] == diamond);
+        EXPECT_TRUE(pspWith(padd, s, rule, dpadaxis::Mode::Both, dpadaxis::Faces::Saturn).phys["btn-r"] == arc);
+    }
+}
+
+// Its hotkeys: the directions the device has, none with both sticks.
+TEST(ButtonMapHotkeys, DpadDirectionsOnADeviceThatLacksAStick) {
+    ReaderEnv env;
+    const auto find = [&](const PadModel& pad) {
+        std::map<std::string, std::string> keys;
+        for (const auto& r : chordRows({}, env, pad, "F")) keys[r.action] = r.keys;
+        return keys;
+    };
+    PadModel pad = cube(true);
+    EXPECT_EQ(0u, find(pad).count("D-pad: Left Stick"));
+    pad.sticks = {false, false};
+    EXPECT_EQ("F + " + pad.labelOf(Phys::DLeft), find(pad)["D-pad: Left Stick"]);
+    EXPECT_EQ("F + " + pad.labelOf(Phys::DRight), find(pad)["D-pad: Right Stick"]);
+    EXPECT_EQ("F + " + pad.labelOf(Phys::DUp), find(pad)["D-pad: Left Stick, Buttons: Right Stick"]);
+    EXPECT_EQ("F + " + pad.labelOf(Phys::DDown), find(pad)["D-pad: Normal"]);
+    pad.sticks = {true, false};
+    EXPECT_EQ(0u, find(pad).count("D-pad: Left Stick"));
+    EXPECT_EQ(1u, find(pad).count("D-pad: Right Stick"));
 }
 
 // The left trigger presses R1. gammapad's rules name its virtual pad's axes (10 the left trigger, 2 the
@@ -2290,13 +2462,16 @@ TEST(ButtonMapHotkeys, SwitchesTakeEveryWordForOff) {
         return false;
     };
     const std::string combo = "Works in place of the function button for these";
-    EXPECT_TRUE(shown("Quit game"));
+    EXPECT_TRUE(shown("Quit game"));   // the function button's, with no combo chosen
+    EXPECT_FALSE(shown(combo));
+    const std::pair<const std::string, std::string> chosen = {"persist.gammaos.hotkeys.combo", "BUTTON_THUMBL+BUTTON_THUMBR"};
+    props = {chosen};
     EXPECT_TRUE(shown(combo));
     for (const char* off : {"0", "n", "no", "off", "false"}) {
         SCOPED_TRACE(off);
         props = {{"persist.gammaos.hotkeys.quithold", off}};
         EXPECT_TRUE(shown("Quit game"));   // the Quit Game Button's setting; the 3 s hold stays
-        props = {{"sys.gammaos.bindings.enabled", off}};
+        props = {chosen, {"sys.gammaos.bindings.enabled", off}};
         EXPECT_TRUE(shown("Quit game"));
         EXPECT_FALSE(shown(combo));
         props = {{"persist.gammaos.hotkeys.enable", off}};

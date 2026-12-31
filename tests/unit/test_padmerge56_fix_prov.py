@@ -37,7 +37,9 @@ def digest(obj):
 # edited a rule it already had, fails here.
 BASE_HOTKEYS = {
     "armsx2.json": ("36f4fdd136c77b57", ["67d601667a255c47"]),
-    "azahar.json": ("1d2c9da53c0e05e4", ["6f152e48edc886db", "872e68d9880b3358"]),
+    # Azahar's, SeedlessDS's and WatermelonDS's notes lost their "not with L3 + R3" (CU-COMBO-DEFAULT); the binds
+    # are as before.
+    "azahar.json": ("43b7127479999b30", ["6f152e48edc886db", "872e68d9880b3358"]),
     # Dolphin's and Joey64's notes speak of the menu combo too (CU-ARCD-RA-MENU-8); the binds are as before.
     "dolphin.json": ("4acb795a78af9f76", ["da0f2a4347dba761", "da4058e8d317a70d", "82cd22b6481b4f5c",
                                           "0c99537fddf0632e"]),
@@ -56,10 +58,10 @@ BASE_HOTKEYS = {
                                             "bbf333889b5c8643"]),
     "scummvm.json": ("a4529c95891927bd", []),
     # SeedlessDS's note speaks of L3 and R3 too (CU-ARCD-21); the hotkeys are as before.
-    "seedlessds.json": ("c58d70b9a6f8ef5f", ["3ccc542d466df695", "dd8edf53741755db", "b21d388af60a99c1",
+    "seedlessds.json": ("3dfe1951f4809b9e", ["3ccc542d466df695", "dd8edf53741755db", "b21d388af60a99c1",
                                              "8b6f11c7c29013ab"]),
     "vita3k.json": ("e0753cb2356dbce4", []),
-    "watermelonds.json": ("ba5a11a16c7a9c88", ["c0dd1b5bba297a8e", "f2c736eff489f4ee", "666b0b981ce6f7ce"]),
+    "watermelonds.json": ("18a74f46c9d9438a", ["c0dd1b5bba297a8e", "f2c736eff489f4ee", "666b0b981ce6f7ce"]),
     "yabasanshiro2.json": ("8a83b36dbce7dfa3", ["9954a7d19efeeb1c"]),
 }
 

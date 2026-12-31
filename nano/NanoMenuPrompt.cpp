@@ -29,6 +29,8 @@
 #include "NanoMenuPS3.h"       // ps3::gFontScale
 #include "NanoI18n.h"
 #include "NanoAbxy.h"
+#include "NanoDeviceKeys.h"     // the device's sticks (dpadAxisPoll)
+#include "NanoPadTransform.h"   // padxform::kDpadToAnalogKey
 #include "NanoTriggerKeys.h"
 #include "NanoPlatform.h"      // ExternalPads (waitingPadsPoll)
 
@@ -272,6 +274,7 @@ void NanoMenu::promptPoll() {
     }
     bannerPoll(now);
     waitingPadsPoll(now);
+    dpadAxisPoll(now);
 }
 
 void NanoMenu::promptShow(int64_t id, int64_t seq) {
@@ -829,6 +832,38 @@ void NanoMenu::waitingPadsPoll(int64_t now) {
     if (mBanner.offer(b, now)) mDisplayDirty = true;
 }
 
+// The player changed what the built-in D-pad is, on Android (CU-DPAD-AXIS): gammapad's word, a serial compare at
+// most every 250 ms, and only on a device that has the choice.
+void NanoMenu::dpadAxisPoll(int64_t now) {
+    if (!dpadaxis::offered(devkeys::current().sticks) || !nanoplat::get().pads->needsControllerEnable()) return;
+    if (mDpadAxisCheckMs != 0 && now - mDpadAxisCheckMs < 250) return;
+    mDpadAxisCheckMs = now;
+    if (propEdge(mBrowserHintEdge)) {
+        nanoprompt::Banner b;
+        b.gen = --mWaitingBannerGen;
+        b.notice = true;
+        b.key = browserpad::kHintNotice;
+        b.arg = android::base::GetProperty(browserpad::kHintSaidKey, "");
+        b.text = bannerText(b);
+        b.durationMs = browserpad::kHintMs;
+        if (!b.text.empty() && mBanner.offer(b, now)) {
+            property_set(browserpad::kHintShownKey, "1");   // never again on this device; until then gammapad asks
+            mDisplayDirty = true;
+        }
+    }
+    if (!propEdge(mDpadAxisEdge)) return;
+    dpadaxis::Mode mode;
+    if (!dpadaxis::parseSaid(android::base::GetProperty(dpadaxis::kSaidKey, ""), &mode)) return;
+    nanoprompt::Banner b;
+    b.gen = --mWaitingBannerGen;
+    b.notice = true;
+    b.key = dpadaxis::kNotice;
+    b.arg = dpadaxis::name(mode);
+    b.text = bannerText(b);
+    b.durationMs = 2000;
+    if (mBanner.offer(b, now)) mDisplayDirty = true;
+}
+
 // What a banner says: an app's toast as it came (cleaned), a notice in Nano's language.
 std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (!b.notice) return b.text;
@@ -849,6 +884,13 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
     if (b.key == "launch_failed") return trDyn(b.arg == "app" ? "The app did not start" : "The game did not start");
     // Mouse Mode turned on or off over an app (thimsy-padd, once the menu is closed): "Mouse Mode: On".
     if (b.key == "mouse_mode") return std::string(trDyn("Mouse Mode")) + ": " + trDyn(b.arg == "on" ? "On" : "Off");
+    // D-pad Acts As chosen over a game or app (CU-DPAD-AXIS): "D-pad: Left Stick".
+    if (b.key == dpadaxis::kNotice) {
+        dpadaxis::Mode mode;
+        if (!dpadaxis::parse(b.arg, &mode)) return "";
+        return trDyn(dpadaxis::sentence(mode, property_get_int32(padxform::kDpadToAnalogKey, 0) != 0));
+    }
+    if (b.key == browserpad::kHintNotice) return browserHint(b.arg);
     if (b.key == nanoprompt::kStorageVolatileKey) return trDyn("Internal storage failed. Changes made now are lost at restart.");
     // The first is Android's own low-storage notification, title and text.
     if (b.key == nanoprompt::kStorageLowKey) return trDyn("Storage space running out. Some system functions may not work.");

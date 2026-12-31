@@ -435,6 +435,12 @@ bool HotkeyRouter::opensMenu() const {
     }
 }
 
+bool HotkeyRouter::hasMenu() const {
+    const HotkeyProfile& p = profile();
+    const auto it = p.actions.find("menu");
+    return it != p.actions.end() && it->second.driver != HotkeyAction::Driver::None;
+}
+
 int HotkeyRouter::menuButton() const {
     const HotkeyProfile& p = profile();
     const auto it = p.actions.find("menu");

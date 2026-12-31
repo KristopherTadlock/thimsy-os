@@ -13937,10 +13937,10 @@ index 00000000000..25c872c03a1
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
 new file mode 100644
-index 00000000000..2b5ac42d557
+index 00000000000..b55b2135ef2
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoHotkeyCombo_test.cpp
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,282 @@
 +// The hotkey combo (NanoHotkeyCombo.h): what the setting resolves to, the chord over a game and
 +// RetroArch's menu combo, on the cases ThimsyDeviceKeys (PhoneWindowManager) is held to as well
 +// (test/fixtures/devkeys/cases.json). Plain C++ and NanoJson: also built and run on the host.
@@ -13952,6 +13952,7 @@ index 00000000000..2b5ac42d557
 +#include <string>
 +#include <vector>
 +
++#include "NanoChordAxes.h"
 +#include "NanoHotkeyCombo.h"
 +#include "NanoJson.h"
 +#include "nano_test_util.h"
@@ -13989,6 +13990,7 @@ index 00000000000..2b5ac42d557
 +    if (a & hkcombo::kHotkey) out.push_back(run == hkcombo::kMenu ? "menu" : "hotkey");
 +    if (a & hkcombo::kWait) out.push_back("wait");
 +    if (a & hkcombo::kGiveBack) out.push_back("give");
++    if (a & hkcombo::kTap) out.push_back("tap");
 +    return out;
 +}
 +
@@ -14003,10 +14005,48 @@ index 00000000000..2b5ac42d557
 +        const hkcombo::Combo combo =
 +                hkcombo::resolve(c.getString("combo"), c.getString("legacy"), c.getBool("stick_clicks", true));
 +        EXPECT_EQ(combo.value(), c.getString("want")) << name;
-+        EXPECT_EQ(combo.window(), c.getBool("window")) << name;
++        EXPECT_EQ(combo.sticks(), c.getBool("sticks")) << name;
 +        EXPECT_EQ(combo.label(), c.getString("label")) << name;
 +        EXPECT_EQ(combo.enabled, c.getString("want") != "NONE") << name;
 +    }
++}
++
++// A controller of player 1's with no stick clicks: Start + Select as well, unless there is no combo at all.
++TEST(HotkeyCombo, StartSelectTooSharedCases) {
++    const njson::Value doc = cases();
++    const njson::Value* list = doc.find("start_select_too");
++    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
++    for (const auto& c : list->arr) {
++        hkcombo::Combo combo;
++        ASSERT_TRUE(hkcombo::parse(c.getString("combo"), &combo));
++        EXPECT_EQ(hkcombo::startSelectToo(combo, c.getBool("pad_without_sticks")), c.getBool("want"))
++                << c.getString("combo");
++    }
++}
++
++// The sticks and the hat during a chord (NanoChordAxes.h), as thimsy-padd and gammapad have them.
++TEST(HotkeyCombo, ChordAxesSharedCases) {
++    const njson::Value doc = cases();
++    const njson::Value* list = doc.find("chord_axes");
++    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
++    for (const auto& c : list->arr) {
++        nanochord::ChordAxis axis;
++        const njson::Value* steps = c.find("steps");
++        ASSERT_TRUE(steps && steps->isArray());
++        int n = 0;
++        for (const auto& st : steps->arr) {
++            if (st.find("chord")) axis.setChord(st.getBool("chord"));
++            if (st.find("moved")) axis.update(st.getInt("moved"));
++            EXPECT_EQ(axis.blocked(), st.getBool("blocked")) << c.getString("name") << ", step " << n;
++            n++;
++        }
++    }
++    // A stick's way from its rest, in thousandths, and never more than all of it.
++    EXPECT_EQ(nanochord::deflection(128, 128, 0, 255), 0);
++    EXPECT_EQ(nanochord::deflection(0, 128, 0, 255), 1000);
++    EXPECT_EQ(nanochord::deflection(-1, 0, -1, 1), 1000);
++    EXPECT_EQ(nanochord::deflection(400, 128, 0, 255), 1000);
++    EXPECT_EQ(nanochord::deflection(5, 0, 0, 0), 0);
 +}
 +
 +TEST(HotkeyCombo, ButtonsAndSlots) {
@@ -14019,15 +14059,16 @@ index 00000000000..2b5ac42d557
 +    EXPECT_EQ(c.slotOfLinux(318), 1);
 +    EXPECT_EQ(c.slotOfLinux(315), -1);
 +    EXPECT_EQ(c.slotOfKeycode(106), 0);
-+    EXPECT_EQ(hkcombo::startSelect().value(), hkcombo::kDefault);
++    EXPECT_EQ(hkcombo::startSelect().value(), "BUTTON_START+BUTTON_SELECT");
 +    EXPECT_EQ(hkcombo::startSelect().slotOfLinux(314), 1);   // BTN_SELECT
 +    EXPECT_EQ(hkcombo::indexOfLinux(317), 2);
 +    EXPECT_EQ(hkcombo::indexOfLinux(304), -1);
-+    const hkcombo::Combo off;
++    const hkcombo::Combo off = hkcombo::resolve("", "", true);   // nothing chosen
++    EXPECT_FALSE(off.enabled);
 +    EXPECT_EQ(off.value(), "NONE");
 +    EXPECT_EQ(off.slotOfLinux(315), -1);
 +    EXPECT_EQ(off.linuxCode(0), -1);
-+    EXPECT_FALSE(off.window());
++    EXPECT_FALSE(off.sticks());
 +}
 +
 +TEST(HotkeyCombo, ChordSharedCases) {
@@ -14044,7 +14085,10 @@ index 00000000000..2b5ac42d557
 +            if (st.find("combo")) comboValue = st.getString("combo");
 +            hkcombo::Combo combo;
 +            ASSERT_TRUE(hkcombo::parse(comboValue, &combo)) << name;
++            if (st.getBool("spend", false)) hkcombo::spend(s);
 +            hkcombo::ChordKey k;
++            k.own = seq.getBool("own", true);
++            k.pad = st.getBool("pad", true);
 +            k.slot = combo.slotOfLinux(linuxOf(st.getString("key")));
 +            k.down = st.getBool("down");
 +            k.fresh = st.getBool("fresh", k.down);
@@ -14073,11 +14117,31 @@ index 00000000000..2b5ac42d557
 +            if (s.run != hkcombo::kMenu) {
 +                EXPECT_EQ(s.run, (got & hkcombo::kHotkey) ? k.key : 0) << name << ", step " << n;
 +            }
-+            if (got & hkcombo::kGiveBack) {
-+                EXPECT_EQ(s.give.key, k.key == 310 ? 311 : 310) << name << ", step " << n;
-+                EXPECT_EQ(s.give.dev, k.dev) << name << ", step " << n;
-+            }
 +            n++;
++        }
++    }
++}
++
++// A combo button let go on its own: when the game has it down (thimsy-padd's Router and PhoneWindowManager).
++TEST(HotkeyCombo, TapSharedCases) {
++    const njson::Value doc = cases();
++    const njson::Value* list = doc.find("combo_tap");
++    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
++    for (const auto& c : list->arr) {
++        const std::string name = c.getString("name");
++        std::vector<hkcombo::Tap> taps;
++        for (const auto& t : c.find("let_go")->arr) {
++            taps.push_back(hkcombo::nextTap(taps.empty() ? nullptr : &taps.back(), (long)t.num));
++        }
++        const njson::Value* want = c.find("want");
++        ASSERT_EQ(taps.size(), want->arr.size()) << name;
++        for (size_t i = 0; i < taps.size(); i++) {
++            EXPECT_EQ(taps[i].downAt, (long)want->arr[i].arr[0].num) << name << ", tap " << i;
++            EXPECT_EQ(taps[i].upAt, (long)want->arr[i].arr[1].num) << name << ", tap " << i;
++            EXPECT_GE(taps[i].upAt - taps[i].downAt, hkcombo::kTapMinMs) << name;
++            if (i > 0) {
++                EXPECT_GE(taps[i].downAt - taps[i - 1].upAt, hkcombo::kTapMinMs) << name;
++            }
 +        }
 +    }
 +}
@@ -14092,11 +14156,11 @@ index 00000000000..2b5ac42d557
 +    k.slot = 1;
 +    k.t = 10;
 +    k.held[0] = k.held[1] = true;
-+    EXPECT_EQ(hkcombo::step(s, hkcombo::startSelect(), k), unsigned(hkcombo::kStopHold | hkcombo::kStartHold));
++    EXPECT_EQ(hkcombo::step(s, hkcombo::startSelect(), k), unsigned(hkcombo::kStopHold | hkcombo::kStartHold | hkcombo::kWait));
 +    hkcombo::reset(s);
 +    EXPECT_FALSE(s.armed);
 +    EXPECT_FALSE(s.down[0]);
-+    EXPECT_EQ(s.pair, hkcombo::kDefault);
++    EXPECT_EQ(s.pair, hkcombo::startSelect().value());
 +}
 +
 +// The list both kinds of chord keep (the function button's too).
@@ -14110,6 +14174,8 @@ index 00000000000..2b5ac42d557
 +    EXPECT_EQ(w.letGo(0, 311), hkcombo::kRewind);
 +    EXPECT_EQ(w.letGo(0, 311), hkcombo::kNoHotkey);   // once
 +    EXPECT_EQ(w.letGo(3, 310), hkcombo::kNoHotkey);   // another controller's
++    EXPECT_TRUE(w.has(3, 311));
++    EXPECT_FALSE(w.has(0, 311));
 +    hkcombo::Waits::Wait got;
 +    EXPECT_FALSE(w.takeShoulder(-2, &got));
 +    ASSERT_TRUE(w.takeShoulder(0, &got));
@@ -14126,7 +14192,7 @@ index 00000000000..2b5ac42d557
 +
 +TEST(HotkeyCombo, ResetForgetsAWaitAndTheNoOp) {
 +    hkcombo::ChordState s;
-+    s.pair = hkcombo::kDefault;
++    s.pair = hkcombo::startSelect().value();
 +    s.armed = s.noop = true;
 +    s.waits.add({311, 0, hkcombo::kSaveState, 1});
 +    hkcombo::reset(s);
@@ -64122,10 +64188,10 @@ index 00000000000..5223b8de007
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp
 new file mode 100644
-index 00000000000..a44b025a460
+index 00000000000..0be88c778f4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/menu_rows_caps_test.cpp
-@@ -0,0 +1,239 @@
+@@ -0,0 +1,249 @@
 +// Rows show only where their backend is in the image (Linux parity plan item 6; NanoMenuRowRules.h;
 +// docs/linux/DECISIONS.md CU-ROWS-1 to 3): the row gates with each capability false and with
 +// all true (the firmware's answers: Android unchanged), Quick Resume's stored switch, and the Home
@@ -64259,6 +64325,16 @@ index 00000000000..a44b025a460
 +    EXPECT_FALSE(mouseModeRowShown(false, true, RowCaps{}));   // at the home
 +    EXPECT_FALSE(mouseModeRowShown(true, false, RowCaps{}));   // Android; Linux's browser
 +    EXPECT_FALSE(mouseModeRowShown(true, true, capsWithout("MouseMode")));   // no thimsy-padd
++}
++
++// Quick Menu > Controller's D-pad Acts As (CU-DPAD-AXIS): dimmed where a choice would do nothing.
++TEST(MenuRowsCaps, DpadActsAsOverAGameOrKeptAtTheHome) {
++    EXPECT_TRUE(dpadAxisRowActs(true, true, true));
++    EXPECT_TRUE(dpadAxisRowActs(true, true, false));
++    EXPECT_FALSE(dpadAxisRowActs(true, false, true));    // the browser, Mouse Mode
++    EXPECT_FALSE(dpadAxisRowActs(true, false, false));
++    EXPECT_FALSE(dpadAxisRowActs(false, true, true));    // at the home a game's start would undo it
++    EXPECT_TRUE(dpadAxisRowActs(false, true, false));
 +}
 +
 +// Slide Behaviour needs both: no_slide unset and Cap::SlideSwitch.

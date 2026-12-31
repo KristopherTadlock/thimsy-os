@@ -132,11 +132,11 @@ class Rules(util.TestCase):
         # Linux's touch pointer (s_10).
         self.assertNotRegex(json.dumps(profile("seedlessds")), r'"s_(8|10)"')
 
-    def test_l3_r3_follow_the_combo(self):
-        """The hotkey combo's own change runs provisioning (the rules, which read the combo themselves,
-        then RetroArch's menu combo), so the L3/R3 binds come off the moment the combo becomes L3 + R3,
-        and back when it changes again. The launch-time run (hkfirst53, provisionForLaunch) gives the rules
-        the same state."""
+    def test_l3_r3_stay_with_the_combo(self):
+        """The L3/R3 binds stay whatever the hotkey combo is: its chord never reaches the game and a lone
+        L3 or R3 does, as a tap (CU-COMBO-DEFAULT-5). The combo's own change still runs provisioning (the
+        rules, then RetroArch's menu combo). The launch-time run (hkfirst53, provisionForLaunch) gives the
+        rules the same state."""
         menu = shipped("NanoMenuPS3Menu.cpp")
         at = menu.index('if (!strcmp(b->key, hkcombo::kProp) || !strcmp(b->key, "persist.gammaos.hotkeys.enable"))')
         self.assertIn('std::thread([] { nanohotkeys::provision(""); }).detach();', menu[at:at + 200])
@@ -153,8 +153,7 @@ class Rules(util.TestCase):
         self.assertIn("in.state = provisionState;", src)
         fn = src[src.index("ProvisionState provisionState() {"):]
         fn = fn[:fn.index("\n}\n")]
-        self.assertIn("hkcombo::raComboActive(hkcombo::resolve(combo, legacy, devkeys::current().stickClicks)", fn)
-        self.assertIn('property_get_bool("persist.gammaos.hotkeys.enable", true)', fn)
+        self.assertNotIn("s.comboOnSticks =", fn)
 
     def test_rules_name_files_the_sync_keeps(self):
         """The files the DS rules write are in the apps' own folders, in a file or folder that is

@@ -13843,7 +13843,7 @@ index 45bf473db69..608dc506d94 100644
  
      @NonNull
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
-index 0d7e69d0a6b..081294be8ae 100644
+index 0d7e69d0a6b..1ecc6e09089 100644
 --- a/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 +++ b/frameworks/base/services/core/java/com/android/server/policy/PhoneWindowManager.java
 @@ -252,6 +252,7 @@ import com.android.server.wallpaper.WallpaperManagerInternal;
@@ -14186,10 +14186,35 @@ index 0d7e69d0a6b..081294be8ae 100644
          Slog.i(TAG, "GammaOS Nano: " + (keepAlive ? "leaving " + nanoAppPkg + " running"
                  : "killing " + nanoAppPkg) + " and returning to nano menu");
          // Set guard to prevent RootWindowContainer from launching anything
-@@ -2608,6 +2621,1122 @@ public class PhoneWindowManager implements WindowManagerPolicy {
-                         "init.svc.gammaos-nano-overlay", ""));
-     }
- 
+@@ -2585,27 +2598,1283 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+         if (!nanoRaiseOverlayHome()) {
+             android.os.SystemProperties.set("sys.gammaos.nano.restart", "1");
+         }
+-        // Clear guard after restart is triggered
+-        android.os.SystemProperties.set("sys.gammaos.nano.killing", "0");
++        // Clear guard after restart is triggered
++        android.os.SystemProperties.set("sys.gammaos.nano.killing", "0");
++    }
++
++    // GammaOS Nano: true when no nano home process is on screen - neither the DRM cold-boot
++    // home (gammaos-nano) nor the resident overlay home (gammaos-nano-overlay) is running, and
++    // no app has been launched. This is the "home died" case (a crash or an external stop left
++    // the panel dead) that the emergency-recovery hold below can restart. init publishes
++    // init.svc.<name>=running while a service is alive and stopped/"" once it exits; the DRM
++    // home is oneshot, so it flips to stopped the instant it dies with nothing to bring it back.
++    private boolean nanoHomeDead() {
++        if (!android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) {
++            return false;
++        }
++        if ("1".equals(android.os.SystemProperties.get(
++                "sys.gammaos.nano.app_launched", "0"))) {
++            return false;   // an app is up; a frozen app is handled by the appLaunched branch
++        }
++        return !"running".equals(android.os.SystemProperties.get("init.svc.gammaos-nano", ""))
++                && !"running".equals(android.os.SystemProperties.get(
++                        "init.svc.gammaos-nano-overlay", ""));
++    }
++
 +    // Thimsy: holding power for 7 s shuts the console down, in a game or in nano. The shutdown
 +    // closes the game first where it can (ShutdownThread: RetroArch saves, Quick Resume).
 +    private final Runnable mNanoPowerOff = () -> {
@@ -14224,6 +14249,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        final boolean hasHome;      // a function key is Android's HOME
 +        final int[] emergency;      // besides BACK and BUTTON_MODE, for the 10 s recovery hold
 +        final boolean stickClicks;  // the built-in controller has L3 and R3 (the hotkey combo)
++        final String sticks;        // and its analog sticks (ThimsyDeviceKeys.sticks)
 +        final String id;
 +
 +        NanoKeys(ThimsyDeviceKeys k) {
@@ -14250,6 +14276,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            sharedBack = k.sharedBack && back.length > 0;
 +            hasHome = k.hasHomeFunction();
 +            stickClicks = k.stickClicks;
++            sticks = k.sticks;
 +            // With no Back button the function button is the recovery key.
 +            emergency = back.length > 0 ? back : fn;
 +        }
@@ -14297,6 +14324,8 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            mNanoKeys = k;
 +            // gammapad's trigger gate reads the hotkey combo as nanoCombo does, stick rule included.
 +            SystemProperties.set(ThimsyDeviceKeys.STICK_CLICKS_PROP, k.stickClicks ? "1" : "0");
++            // And its D-pad Acts As the sticks the device has, never the virtual pad's.
++            SystemProperties.set(ThimsyDeviceKeys.BUILTIN_STICKS_PROP, k.sticks);
 +            Slog.i(TAG, "GammaOS Nano: device keys " + k.id + ", function "
 +                    + java.util.Arrays.toString(k.fn) + ", back " + java.util.Arrays.toString(k.back)
 +                    + (k.sharedBack ? ", Back doubles as the function button" : ""));
@@ -14378,6 +14407,12 @@ index 0d7e69d0a6b..081294be8ae 100644
 +    private final KeyEvent[] mNanoMenuKeys = new KeyEvent[4];
 +    // The device the hotkey combo going on was pressed on (nanoPassesCombo), -1 for none.
 +    private int mNanoComboDevice = -1;
++    // The combo buttons the app has as a short press now or is about to get, in the order they came, each
++    // until its release is sent (nanoTap); and the last one of each button. Under mNanoTaps.
++    private final java.util.ArrayList<NanoTap> mNanoTaps = new java.util.ArrayList<>();
++    private final java.util.HashMap<Integer, NanoTap> mNanoLastTap = new java.util.HashMap<>();
++    // Controller Enable off: a controller of player 1's has no L3 or no R3 (nanoBuildPlayerOneSnapshot).
++    private volatile boolean mNanoPadNoSticks;
 +    private ThimsyHotkeyController mNanoHotkeys;
 +    // The launch each of the two holds to quit, below, began over. The game can end by itself during the
 +    // hold, and the button's release then stays with Nano's menu (drop_input), so the hold goes on: it
@@ -14429,14 +14464,17 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            nanoKillAppAndRestart(false);
 +        }
 +    }
-+    // Thimsy: the hotkey combo (Start + Select by default, persist.gammaos.hotkeys.combo) over a
-+    // running app, the Anbernic button's stand-in for hotkeys. Both buttons still reach the app; the
-+    // chord is armed while both are held and ends once both are up (ThimsyDeviceKeys.comboStep).
-+    // Their down state is tracked from the events: the devices' key state already shows both down
-+    // when they arrive in one batch.
++    // Thimsy: the hotkey combo (persist.gammaos.hotkeys.combo, Off by default) over a
++    // running app, the Anbernic button's stand-in for hotkeys. Its buttons are kept from the app while
++    // they are held (the owner, 2026-12-30): one let go without having been part of the combo reaches it
++    // then, as one short press (nanoTap). The chord is armed while both are held and ends once both are
++    // up (ThimsyDeviceKeys.comboStep). Their down state is tracked from the events: the devices' key
++    // state already shows both down when they arrive in one batch.
 +    private final ThimsyDeviceKeys.ComboState mNanoCombo = new ThimsyDeviceKeys.ComboState();
 +    // Start + Select where it is not the hotkey combo (L3 + R3, or none): with L1 and R1 it still opens
-+    // the emulator's own menu, as RetroArch's own combo does whatever Thimsy's is, and does nothing else.
++    // the emulator's own menu, as RetroArch's own combo does whatever Thimsy's is, and does nothing else,
++    // unless a controller of player 1's has no stick clicks for the combo: then it is one too
++    // (nanoStartSelectToo).
 +    private final ThimsyDeviceKeys.ComboState mNanoMenuCombo = new ThimsyDeviceKeys.ComboState();
 +
 +    private synchronized ThimsyHotkeyController nanoHotkeys() {   // the input thread asks it too
@@ -14489,10 +14527,11 @@ index 0d7e69d0a6b..081294be8ae 100644
 +    }
 +
 +    // The hotkey combo's hotkeys work where the Anbernic button's do; Hotkey Combo Off has none
-+    // (nanoCombo), and the Quick Menu's Controller Bindings (sys.gammaos.bindings.enabled, on at
-+    // boot) turns them off with the other controller bindings.
++    // (nanoCombo), and Universal Hotkeys and the Quick Menu's Controller Bindings
++    // (sys.gammaos.bindings.enabled, on at boot) turn them off: the combo's buttons are the app's then.
 +    private boolean nanoComboOverApp(int policyFlags) {
 +        return !"0".equals(SystemProperties.get("sys.gammaos.bindings.enabled", ""))
++                && SystemProperties.getBoolean("persist.gammaos.hotkeys.enable", true)
 +                && nanoOverApp(policyFlags);
 +    }
 +
@@ -14503,6 +14542,13 @@ index 0d7e69d0a6b..081294be8ae 100644
 +                SystemProperties.get(ThimsyDeviceKeys.COMBO_PROP, ""),
 +                SystemProperties.get(ThimsyDeviceKeys.COMBO_LEGACY_PROP, ""),
 +                nanoKeys().stickClicks);
++    }
++
++    // Start + Select is a hotkey combo beside COMBO: a controller of player 1's has no L3 or no R3 for it.
++    // gammapad says so of the ones behind Thimsy Player 1, which has every button itself.
++    private boolean nanoStartSelectToo(int[] combo) {
++        return ThimsyDeviceKeys.startSelectToo(combo, nanoPlayerOneSnapshot().gammapadRunning
++                ? "1".equals(SystemProperties.get("sys.gammaos.gamepad.no_sticks", "")) : mNanoPadNoSticks);
 +    }
 +
 +    // The controller a key came from, for the combo, whose two buttons must come from one: every
@@ -14607,6 +14653,21 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        final ThimsyDeviceKeys.PlayerOneSnapshot s = new ThimsyDeviceKeys.PlayerOneSnapshot(running, now,
 +                ids, ThimsyDeviceKeys.playerOneDevices(running, merge, devices,
 +                        mNanoFirstPad.choose(running, ids, devices)));
++        boolean noSticks = false;
++        boolean own = false, ownL3 = false, ownR3 = false;   // the handheld's own, over all its nodes
++        for (int i = 0; i < ids.length && !running; i++) {
++            final InputDevice dev = s.lookup(ids[i]) > 0 ? im.getInputDevice(ids[i]) : null;
++            if (dev == null || !dev.supportsSource(InputDevice.SOURCE_GAMEPAD)) continue;
++            final boolean[] has = dev.hasKeys(KeyEvent.KEYCODE_BUTTON_THUMBL, KeyEvent.KEYCODE_BUTTON_THUMBR);
++            if (dev.isExternal()) {
++                noSticks |= !(has[0] && has[1]);
++            } else {
++                own = true;
++                ownL3 |= has[0];
++                ownR3 |= has[1];
++            }
++        }
++        mNanoPadNoSticks = noSticks || (own && !(ownL3 && ownR3));
 +        mNanoPlayerOne = s;
 +        return s;
 +    }
@@ -14703,9 +14764,9 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        return mInputManagerInternal == null || nanoHeldOnPlayerOne(keyCode);
 +    }
 +
-+    // A pad button other than the combo's two is held: the combo is then part of a game's own
-+    // combination (A + B + Start + Select resets many games), not the chord. Start and Select
-+    // count when they are not the combo.
++    // A pad button other than the combo's two is held: it was the app's before the combo and stays so
++    // until it is let go, and the combo held with it does not quit (A + B + Start + Select held resets
++    // many games). Start and Select count when they are not the combo.
 +    private boolean nanoOtherPadButtonHeld(int[] combo, int deviceId) {
 +        if (mInputManagerInternal == null) return false;
 +        if (!nanoPlayerOneSnapshot().gammapadRunning) {
@@ -14971,6 +15032,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        mHandler.removeCallbacks(mNanoQuitHold);
 +        mHandler.removeCallbacks(mNanoHoldQuit);
 +        mHandler.removeCallbacks(mNanoBackLongPress);
++        nanoEndTaps();
 +    }
 +
 +    // The hotkey bound to a button pressed with Anbernic or the hotkey combo over a running app
@@ -15004,6 +15066,8 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        mNanoFnWaits.clear();
 +        mNanoCombo.waits.clear();
 +        mNanoMenuCombo.waits.clear();
++        mNanoCombo.spend();   // a combo button held since before is no tap for the app any more
++        mNanoMenuCombo.spend();
 +        mNanoWaitFenceNs = fence;
 +    }
 +
@@ -15032,8 +15096,11 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        final int keyCode = event.getKeyCode();
 +        // The quit button let go before its hold: no quit.
 +        if (keyCode == nanoHotkeyButton("quit", -1)) mHandler.removeCallbacks(mNanoQuitHold);
++        final int[] combo = nanoCombo();
++        final int[] startSelect = ThimsyDeviceKeys.startSelect();
 +        final boolean waits = !(mNanoFnWaits.isEmpty() && mNanoCombo.waits.isEmpty()
-+                && mNanoMenuCombo.waits.isEmpty());
++                && mNanoMenuCombo.waits.isEmpty()) || ThimsyDeviceKeys.comboSlot(combo, keyCode) >= 0
++                || ThimsyDeviceKeys.comboSlot(startSelect, keyCode) >= 0;
 +        final boolean mayRun = waits && !event.isCanceled() && ThimsyDeviceKeys.waitMayRun(
 +                nanoOverApp(policyFlags), nanoDropInput(), mNanoWaitFenceNs, nanoDropFenceNs());
 +        final int hotkey = mNanoFnWaits.letGo(event.getDeviceId(), keyCode);
@@ -15041,24 +15108,26 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            if (mayRun) nanoRunHotkey(hotkey, event, nanoTrigger);
 +            return;
 +        }
-+        // The chords see it with nothing waiting too: Start and Select, once let go of in the app, come here.
++        // The chords see it with nothing waiting too: the combo's own buttons come here, and Start and
++        // Select once let go of in the app.
 +        final boolean comboMayRun = mayRun && nanoComboOverApp(policyFlags);
-+        nanoComboKeyUp(mNanoCombo, nanoCombo(), event, comboMayRun, nanoTrigger);
-+        nanoComboKeyUp(mNanoMenuCombo, ThimsyDeviceKeys.startSelect(), event, comboMayRun, nanoTrigger);
++        nanoComboKeyUp(mNanoCombo, combo, event, comboMayRun, nanoTrigger);
++        if (ThimsyDeviceKeys.isStartSelect(combo)) return;
++        nanoComboKeyUp(mNanoMenuCombo, startSelect, event, comboMayRun, nanoTrigger);
 +    }
 +
 +    // The same for one of the two chords, mNanoCombo or mNanoMenuCombo.
 +    private void nanoComboKeyUp(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, boolean mayRun,
 +            boolean nanoTrigger) {
 +        final int keyCode = event.getKeyCode();
++        final boolean own = s == mNanoCombo || nanoStartSelectToo(nanoCombo());
 +        final int act = ThimsyDeviceKeys.comboStep(s, combo, ThimsyDeviceKeys.comboSlot(combo, keyCode),
-+                false, false, event.getEventTime(), nanoComboController(event), mayRun, false, false, false,
-+                keyCode, ThimsyDeviceKeys.HOTKEY_NONE, ThimsyDeviceKeys.shoulderOf(keyCode), false, false,
-+                false, -1);
-+        if (s == mNanoCombo && (act & ThimsyDeviceKeys.COMBO_STOP_HOLD) != 0) {
-+            mHandler.removeCallbacks(mNanoHoldQuit);
-+        }
++                false, false, event.getEventTime(), nanoComboController(event), own, mayRun, false, false,
++                false, keyCode, true, ThimsyDeviceKeys.HOTKEY_NONE, ThimsyDeviceKeys.shoulderOf(keyCode),
++                false, false, false, -1);
++        if (own && (act & ThimsyDeviceKeys.COMBO_STOP_HOLD) != 0) mHandler.removeCallbacks(mNanoHoldQuit);
 +        if ((act & ThimsyDeviceKeys.COMBO_HOTKEY) != 0) nanoRunHotkey(s.run, event, nanoTrigger);
++        if ((act & ThimsyDeviceKeys.COMBO_TAP) != 0) nanoTap(event);
 +    }
 +
 +    // Controller Enable off, where player 1 can have two controllers that games see as two pads (the handheld's
@@ -15069,7 +15138,8 @@ index 0d7e69d0a6b..081294be8ae 100644
 +    // buttons. (Another player's keys never come here: they are no nanoChordKey.)
 +    private boolean nanoPassesCombo(KeyEvent event) {
 +        if (mNanoComboDevice < 0) return false;
-+        final boolean armed = mNanoCombo.armed || mNanoMenuCombo.armed;
++        final boolean first = mNanoCombo.armed || mNanoCombo.made();
++        final boolean armed = first || mNanoMenuCombo.armed || mNanoMenuCombo.made();
 +        if (!armed && mNanoChordKeys.size() == 0) {
 +            mNanoComboDevice = -1;   // over
 +            return false;
@@ -15081,7 +15151,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +        if (event.getAction() != KeyEvent.ACTION_DOWN) return true;
 +        // None of its buttons held any more: its key-ups went missing (Nano had them, or the controller is
 +        // gone). It must not keep the others from the hotkeys, and this press ends it (comboStep).
-+        final int[] combo = mNanoCombo.armed ? nanoCombo() : ThimsyDeviceKeys.startSelect();
++        final int[] combo = first ? nanoCombo() : ThimsyDeviceKeys.startSelect();
 +        for (int i = 0; armed && combo != null && i < 2; i++) {
 +            if (nanoHeldOnController(ThimsyDeviceKeys.comboKeycode(combo, i), mNanoComboDevice)) return true;
 +        }
@@ -15127,58 +15197,60 @@ index 0d7e69d0a6b..081294be8ae 100644
 +    }
 +
 +    // One key through one of the two chords; whether the app does not get it. mNanoMenuCombo has only the
-+    // menu: no hotkeys and no hold to quit.
++    // menu, no hotkeys and no hold to quit, unless Start + Select is a combo too (nanoStartSelectToo).
 +    private boolean nanoComboKey(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event, int policyFlags) {
 +        final int keyCode = event.getKeyCode();
 +        final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
 +        final boolean freshDown = down && event.getEventTime() == event.getDownTime();
-+        final boolean hotkeys = s == mNanoCombo;
++        final boolean hotkeys = s == mNanoCombo || nanoStartSelectToo(nanoCombo());
 +        final int slot = ThimsyDeviceKeys.comboSlot(combo, keyCode);
 +        final int shoulder = ThimsyDeviceKeys.shoulderOf(keyCode);
 +        final int dev = freshDown || !down ? nanoComboController(event) : 0;
 +        final boolean sameCombo = ThimsyDeviceKeys.comboValue(combo).equals(s.pair);
-+        // Read only where the step looks at them: a press that may arm, or a press while armed.
-+        final boolean mayArm = combo != null && slot >= 0 && freshDown && sameCombo
-+                && !s.armed && s.down[1 - slot];
++        // Read only where the step looks at them: a combo button's press, or a press while armed.
++        final boolean comboPress = combo != null && slot >= 0 && freshDown;
++        final boolean second = comboPress && sameCombo && s.down[1 - slot];
 +        final boolean armedPress = combo != null && freshDown && sameCombo && s.armed;
 +        final boolean four = freshDown && sameCombo
 +                && ThimsyDeviceKeys.lastOfFour(s, combo, slot, shoulder, dev);
 +        // The combo's own controller: the key may be a keyboard's (volume).
 +        final int pad = mNanoComboDevice >= 0 ? mNanoComboDevice : event.getDeviceId();
-+        final boolean held0 = (mayArm || armedPress || four)
++        final boolean held0 = (second || armedPress || four)
 +                && nanoComboButtonHeld(ThimsyDeviceKeys.comboKeycode(combo, 0), pad);
-+        final boolean held1 = (mayArm || armedPress || four)
++        final boolean held1 = (second || armedPress || four)
 +                && nanoComboButtonHeld(ThimsyDeviceKeys.comboKeycode(combo, 1), pad);
-+        final boolean heldL1 = (four || (armedPress && shoulder >= 0))
-+                && nanoComboButtonHeld(KeyEvent.KEYCODE_BUTTON_L1, pad);
-+        final boolean heldR1 = (four || (armedPress && shoulder >= 0))
-+                && nanoComboButtonHeld(KeyEvent.KEYCODE_BUTTON_R1, pad);
++        final boolean heldL1 = four && nanoComboButtonHeld(KeyEvent.KEYCODE_BUTTON_L1, pad);
++        final boolean heldR1 = four && nanoComboButtonHeld(KeyEvent.KEYCODE_BUTTON_R1, pad);
++        final boolean padButton = KeyEvent.isGamepadButton(keyCode) || nanoIsDpadKey(keyCode);
++        final boolean overApp = (comboPress || four) && nanoComboOverApp(policyFlags);
 +        final boolean disc = hotkeys && armedPress && slot < 0 && KeyEvent.isGamepadButton(keyCode)
 +                && nanoIsDiscButton(event);
-+        final int hotkey = hotkeys && armedPress && slot < 0
-+                && (KeyEvent.isGamepadButton(keyCode) || nanoIsDpadKey(keyCode))
++        final int hotkey = hotkeys && armedPress && slot < 0 && padButton
 +                && SystemProperties.getBoolean("persist.gammaos.hotkeys.enable", true)
 +                ? nanoHotkeyOf(keyCode, disc) : ThimsyDeviceKeys.HOTKEY_NONE;
-+        final String app = four && nanoComboOverApp(policyFlags)
-+                && SystemProperties.getBoolean("persist.gammaos.hotkeys.enable", true)
-+                ? getForegroundAppPackageName() : null;
++        final String app = four && overApp ? getForegroundAppPackageName() : null;
 +        final boolean menu = app != null && nanoHotkeys().hasMenu(app);
 +        final int menuSlot = menu ? ThimsyDeviceKeys.comboSlot(combo, nanoHotkeys().menuButton(app)) : -1;
 +        final boolean wasNoop = s.noop;
-+        final boolean wasArmed = s.armed;
++        final boolean wasMade = s.armed || s.made();
 +        final int act = ThimsyDeviceKeys.comboStep(s, combo, slot, down, freshDown, event.getEventTime(), dev,
-+                mayArm && nanoComboOverApp(policyFlags), mayArm && nanoOtherPadButtonHeld(combo, event.getDeviceId()),
-+                held0, held1, keyCode, hotkey, shoulder, heldL1, heldR1, menu, menuSlot);
++                hotkeys, overApp, second && !s.armed && nanoOtherPadButtonHeld(combo, event.getDeviceId()),
++                held0, held1, keyCode, padButton, hotkey, shoulder, heldL1, heldR1, menu, menuSlot);
 +        // (Or the other controller has both already as the last combo turns out to be over, nanoPassesCombo.)
-+        if (s.armed && (!wasArmed || (mNanoComboDevice < 0 && held0 && held1))) {
++        if ((s.armed || s.made()) && (!wasMade || (mNanoComboDevice < 0 && held0 && held1))) {
 +            mNanoComboDevice = event.getDeviceId();
 +        }
 +        if (s.noop && !wasNoop) {
 +            // L1 and R1 are both down on Start + Select: whatever else was held for a hotkey runs
 +            // nothing, the Quit Game Button's 1 s hold included, whichever button that is.
 +            mNanoFnWaits.clear();
-+            (hotkeys ? mNanoMenuCombo : mNanoCombo).waits.clear();
++            (s == mNanoCombo ? mNanoMenuCombo : mNanoCombo).waits.clear();
 +            mHandler.removeCallbacks(mNanoQuitHold);
++        } else if (freshDown && shoulder >= 0
++                && !mNanoFnWaits.hasHotkey(ThimsyDeviceKeys.HOTKEY_QUIT_GAME)
++                && !mNanoCombo.waits.hasHotkey(ThimsyDeviceKeys.HOTKEY_QUIT_GAME)
++                && !mNanoMenuCombo.waits.hasHotkey(ThimsyDeviceKeys.HOTKEY_QUIT_GAME)) {
++            mHandler.removeCallbacks(mNanoQuitHold);   // the other shoulder button's went as this one came
 +        }
 +        if (hotkeys && (act & ThimsyDeviceKeys.COMBO_STOP_HOLD) != 0) {
 +            mHandler.removeCallbacks(mNanoHoldQuit);
@@ -15188,23 +15260,117 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            mNanoHoldQuitLaunch = nanoLaunchId();
 +            mHandler.postDelayed(mNanoHoldQuit, NANO_HOLD_QUIT_MS);
 +        }
-+        if ((act & ThimsyDeviceKeys.COMBO_GIVE_BACK) != 0) nanoGiveBack(s.give, event);
++        if ((act & ThimsyDeviceKeys.COMBO_GIVE_BACK) != 0) nanoGiveBack(event);
 +        if ((act & ThimsyDeviceKeys.COMBO_WAIT) == 0) return false;
 +        mNanoChordKeys.put(keyCode, true);
-+        if (s.noop) {
++        // The last of the four, each time they are made: one of them may have slipped and be back in the app.
++        if (s.noop && four && (slot == 0 || held0) && (slot == 1 || held1) && (shoulder == 0 || heldL1)
++                && (shoulder == 1 || heldR1)) {
 +            nanoLetGo(event);
-+        } else {
++        } else if (s.waits.has(dev, keyCode)) {
 +            nanoStartQuitHold(hotkey);
 +        }
 +        return true;
 +    }
 +
++    // A press kept from the app as the other chord's third button: one of this combo's two is held then, and with
++    // its partner the combo is, so the app gets nothing until both are up (ThimsyDeviceKeys.comboBeside).
++    private void nanoComboBeside(ThimsyDeviceKeys.ComboState s, int[] combo, KeyEvent event) {
++        final int slot = ThimsyDeviceKeys.comboSlot(combo, event.getKeyCode());
++        if (slot < 0 || event.getEventTime() != event.getDownTime()) return;
++        ThimsyDeviceKeys.comboBeside(s, combo, slot, event.getEventTime(), nanoComboController(event),
++                s == mNanoCombo || nanoStartSelectToo(nanoCombo()), s.down[1 - slot] && nanoComboButtonHeld(
++                        ThimsyDeviceKeys.comboKeycode(combo, 1 - slot), event.getDeviceId()));
++    }
++
++    // A combo button is let go without having been part of the combo: the app gets it now, as a short press.
++    // ThimsyDeviceKeys.nextTap has its times: long enough for a game that reads its pad 30 times a second, and
++    // two quick presses of one button stay two. The second one may have to wait for that, on the handler.
++    private final class NanoTap implements Runnable {
++        final KeyEvent press;
++        final long[] times;   // when it goes down and up, uptime
++        boolean down;         // all under mNanoTaps
++
++        NanoTap(KeyEvent press, long[] times) {
++            this.press = press;
++            this.times = times;
++        }
++
++        boolean sameButton(NanoTap other) {
++            return other != this && other.press.getKeyCode() == press.getKeyCode();
++        }
++
++        void schedule() {
++            mHandler.removeCallbacks(this);
++            mHandler.postDelayed(this, Math.max(0, times[down ? 1 : 0] - SystemClock.uptimeMillis()));
++        }
++
++        // What is due of it now. The key goes out under the lock: its press before its release.
++        @Override
++        public void run() {
++            synchronized (mNanoTaps) {
++                if (!mNanoTaps.contains(this)) return;
++                final long now = SystemClock.uptimeMillis();
++                if (!down) {
++                    for (NanoTap tap : mNanoTaps) {
++                        if (tap == this) break;
++                        if (sameButton(tap)) return;   // that one's release schedules this one
++                    }
++                    down = true;
++                    times[1] = Math.max(times[1], now + ThimsyDeviceKeys.TAP_MIN_MS);
++                    nanoSendKey(press, now);
++                    schedule();
++                    return;
++                }
++                mNanoTaps.remove(this);
++                nanoSendKey(KeyEvent.changeAction(press, KeyEvent.ACTION_UP), now);
++                for (NanoTap tap : mNanoTaps) {
++                    if (!sameButton(tap)) continue;
++                    // The handler may be late: the button is up long enough all the same.
++                    tap.times[0] = Math.max(tap.times[0], now + ThimsyDeviceKeys.TAP_MIN_MS);
++                    tap.schedule();
++                    break;
++                }
++            }
++        }
++    }
++
++    private void nanoTap(KeyEvent release) {
++        final long now = SystemClock.uptimeMillis();
++        synchronized (mNanoTaps) {
++            final int keyCode = release.getKeyCode();
++            final NanoTap last = mNanoLastTap.get(keyCode);
++            final NanoTap tap = new NanoTap(KeyEvent.changeAction(release, KeyEvent.ACTION_DOWN),
++                    ThimsyDeviceKeys.nextTap(last == null ? null : last.times, now));
++            if (last != null && mNanoTaps.contains(last)) last.schedule();   // it may end sooner now
++            mNanoTaps.add(tap);
++            mNanoLastTap.put(keyCode, tap);
++            if (tap.times[0] <= now) {
++                tap.run();
++            } else {
++                tap.schedule();
++            }
++        }
++    }
++
++    // Lets go now of every short press that is down, and forgets the ones still to come.
++    private void nanoEndTaps() {
++        synchronized (mNanoTaps) {
++            final java.util.ArrayList<NanoTap> taps = new java.util.ArrayList<>(mNanoTaps);
++            mNanoTaps.clear();
++            for (NanoTap tap : taps) {
++                mHandler.removeCallbacks(tap);
++                if (tap.down) {
++                    nanoSendKey(KeyEvent.changeAction(tap.press, KeyEvent.ACTION_UP), SystemClock.uptimeMillis());
++                }
++            }
++        }
++    }
++
 +    // EVENT is the last of L1, R1, Start and Select to be pressed over an app with a menu, and is kept from
 +    // it. The app lets go of the ones it has now, before the menu opens, and does not get their real
-+    // release. The dispatcher cancels them too as EVENT is kept (InputDispatcher's
-+    // dropInboundEventLocked), but an app may pay no heed to a cancelled release (YabaSanshiro 2), and
-+    // the button then stays pressed in its game. So real ones go first, from the input thread before this
-+    // call answers for EVENT.
++    // release: no button may stay pressed behind the menu. They are real releases, from the input thread
++    // before this call answers for EVENT (YabaSanshiro 2 pays no heed to a cancelled one).
 +    private void nanoLetGo(KeyEvent event) {
 +        for (KeyEvent press : mNanoMenuKeys) {
 +            if (press == null || press.getKeyCode() == event.getKeyCode()
@@ -15212,7 +15378,7 @@ index 0d7e69d0a6b..081294be8ae 100644
 +                continue;
 +            }
 +            mNanoChordKeys.put(press.getKeyCode(), true);
-+            nanoSendKey(KeyEvent.changeAction(press, KeyEvent.ACTION_UP), event);
++            nanoSendKey(KeyEvent.changeAction(press, KeyEvent.ACTION_UP), event.getEventTime());
 +        }
 +    }
 +
@@ -15261,8 +15427,17 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            default:
 +                break;
 +        }
-+    }
-+
+     }
+ 
+-    // GammaOS Nano: true when no nano home process is on screen - neither the DRM cold-boot
+-    // home (gammaos-nano) nor the resident overlay home (gammaos-nano-overlay) is running, and
+-    // no app has been launched. This is the "home died" case (a crash or an external stop left
+-    // the panel dead) that the emergency-recovery hold below can restart. init publishes
+-    // init.svc.<name>=running while a service is alive and stopped/"" once it exits; the DRM
+-    // home is oneshot, so it flips to stopped the instant it dies with nothing to bring it back.
+-    private boolean nanoHomeDead() {
+-        if (!android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) {
+-            return false;
 +    // A universal hotkey's action, on the handler, with Universal Hotkeys still on.
 +    private void nanoPostAction(String action) {
 +        mHandler.post(() -> {
@@ -15273,43 +15448,46 @@ index 0d7e69d0a6b..081294be8ae 100644
 +    }
 +
 +    // Start + Select + L1 + R1 is no hotkey but the emulator's menu. Over one that opens it by itself
-+    // (RetroArch), and over an app that has none, the shoulder button that was kept for its hotkey
-+    // (KEPT) goes to the app after all, as the other one is pressed (EVENT) and ahead of it: the press
-+    // here, its release as it comes. Start and Select go first, if they are still held: keeping KEPT let
-+    // go of them in the app (nanoComboKey), and all four must be down there together. They are put in the
-+    // dispatcher's queue from the input thread, before this call answers for EVENT.
-+    private void nanoGiveBack(ThimsyDeviceKeys.Waits.Wait kept, KeyEvent event) {
-+        mNanoChordKeys.delete(kept.key);
-+        if (kept.hotkey == ThimsyDeviceKeys.HOTKEY_QUIT_GAME) mHandler.removeCallbacks(mNanoQuitHold);
-+        // Each only if it is still held where it was pressed: else its release went by, and none would come.
-+        if (!nanoComboButtonHeld(kept.key, mNanoMenuKeys[2 + kept.shoulder].getDeviceId())) return;
++    // (RetroArch), and over an app that has none, the ones that were kept go to the app after all as the
++    // last of the four is pressed (EVENT) and ahead of it, so all four are down there together: the
++    // presses here, their releases as they come. They are put in the dispatcher's queue from the input
++    // thread, before this call answers for EVENT.
++    private void nanoGiveBack(KeyEvent event) {
 +        for (KeyEvent press : mNanoMenuKeys) {   // Start and Select first
-+            if (press != null && (press.getKeyCode() == kept.key
-+                    || (ThimsyDeviceKeys.shoulderOf(press.getKeyCode()) < 0
-+                            && nanoComboButtonHeld(press.getKeyCode(), press.getDeviceId())))) {
-+                nanoSendKey(press, event);
++            if (press == null || press.getKeyCode() == event.getKeyCode()
++                    || !mNanoChordKeys.get(press.getKeyCode())) {
++                continue;
 +            }
-+        }
++            mNanoChordKeys.delete(press.getKeyCode());
++            // Only if it is still held where it was pressed: else its release went by, and none would come.
++            if (nanoComboButtonHeld(press.getKeyCode(), press.getDeviceId())) {
++                nanoSendKey(press, event.getEventTime());
++            }
+         }
+-        if ("1".equals(android.os.SystemProperties.get(
+-                "sys.gammaos.nano.app_launched", "0"))) {
+-            return false;   // an app is up; a frozen app is handled by the appLaunched branch
 +    }
 +
-+    // KEY to the app, at EVENT's time.
-+    private static void nanoSendKey(KeyEvent key, KeyEvent event) {
++    // KEY to the app, as of TIME.
++    private static void nanoSendKey(KeyEvent key, long time) {
 +        final Object input = android.os.ServiceManager.getService(Context.INPUT_SERVICE);
 +        if (input instanceof com.android.server.input.InputManagerService) {
 +            ((com.android.server.input.InputManagerService) input).giveBackKey(
-+                    KeyEvent.changeTimeRepeat(key, event.getEventTime(), 0));
-+        }
++                    KeyEvent.changeTimeRepeat(key, time, 0));
+         }
+-        return !"running".equals(android.os.SystemProperties.get("init.svc.gammaos-nano", ""))
+-                && !"running".equals(android.os.SystemProperties.get(
+-                        "init.svc.gammaos-nano-overlay", ""));
 +    }
 +
 +    // Lets go of a key a toggle is holding.
 +    private void nanoHotkeyReset() {
 +        if (mNanoHotkeys != null) mNanoHotkeys.reset();
-+    }
-+
+     }
+ 
      // GammaOS Nano: schedule (on key-down) or cancel (on key-up) the 10s emergency-recovery
-     // hold. Shared by BACK and BTN_MODE so either can trigger it - the retro gamepad emits
-     // BTN_MODE (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key
-@@ -2636,6 +3765,450 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2636,6 +3905,450 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -15760,7 +15938,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      /**
       * Creates an accessor to HDMI control service that performs the operation of
       * turning on TV (optional) and switching input to us. If HDMI control service
-@@ -2758,26 +4331,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2758,26 +4471,24 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * When entering RetroArch, clear any synthetic state unless BACK is physically down.
       * When leaving RetroArch or disabling override, force a BTN_SELECT up if we previously sent one.
       */
@@ -15785,22 +15963,24 @@ index 0d7e69d0a6b..081294be8ae 100644
 -        if (mInputManagerInternal == null) return mSelectPressed;
 -        return mInputManagerInternal.getKeyCodeState(-1, android.view.InputDevice.SOURCE_ANY,
 -                KeyEvent.KEYCODE_BUTTON_SELECT) == 1 /* AKEY_STATE_DOWN */;
+-    }
+-
+-    // GammaOS Nano: nano (the home, its overlay, or a drastic-nano DS session presenting as the
+-    // overlay) is in front rather than an Android app. nano reads the keys itself there.
 +    // GammaOS Nano: whether player 1 physically holds the Anbernic button right now, for
 +    // Anbernic + Volume (brightness). Read from the devices (EVIOCGKEY through InputReader), so it
 +    // is right whatever happened to the key events: the button is consumed over an app, and an
 +    // emulator that grabs the pad and eats the key-up cannot leave it "held".
 +    private boolean gammaAnbernicPhysicallyHeld() {
 +        return mInputManagerInternal != null && nanoAnbernicPhysicallyHeld();
-     }
- 
--    // GammaOS Nano: nano (the home, its overlay, or a drastic-nano DS session presenting as the
--    // overlay) is in front rather than an Android app. nano reads the keys itself there.
++    }
++
 +    // GammaOS Nano: nano (the home or its overlay) is in front rather than an Android app. nano
 +    // reads the keys itself there.
      private boolean gammaNanoForeground() {
          if (!SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)) return false;
          final boolean overlayUp = "1".equals(SystemProperties.get("sys.gammaos.nano.show_overlay", "0"));
-@@ -2818,6 +4389,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -2818,6 +4529,22 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * (Uses getRunningTasks, which is allowed for system components.)
       */
      private String getForegroundAppPackageName() {
@@ -15823,7 +16003,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          ActivityManager am = (ActivityManager) mContext.getSystemService(Context.ACTIVITY_SERVICE);
          java.util.List<ActivityManager.RunningTaskInfo> tasks = am.getRunningTasks(1);
          if (tasks != null && !tasks.isEmpty() && tasks.get(0).topActivity != null) {
-@@ -3322,8 +4909,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -3322,8 +5049,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mWakeGestureListener = new MyWakeGestureListener(mContext, mHandler);
          mSettingsObserver = new SettingsObserver(mHandler);
  
@@ -15834,7 +16014,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // ESCAPE). A shell-injected key carries FLAG_VIRTUAL_HARD_KEY and is routed
          // as an Android hard key, not the keyboard ESC RetroArch's exit hotkey wants,
          // so the overlay cannot inject it itself. PWM's triggerVirtualKeypress from
-@@ -4646,21 +6233,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4646,21 +6373,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      mBackLongPressActivated = true;
                  }
              } else {
@@ -15857,7 +16037,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              }
          }
  
-@@ -4702,10 +6275,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -4702,10 +6415,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
  
          // RetroArch: treat BACK as SELECT when another physical key is pressed simultaneously.
@@ -15871,7 +16051,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      // With BACK physically down, synthesize a single SELECT-down once per combo
                      if (!mRetroarchSelectDown) {
                      if (event.getDeviceId() != mBackDeviceId) {
-@@ -5401,27 +6976,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5401,27 +7116,18 @@ public class PhoneWindowManager implements WindowManagerPolicy {
       * the top-focused display instead of always using the default display.
       */
      private int getKeyEventDisplayId(KeyEvent event) {
@@ -15905,7 +16085,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      }
  
      private static boolean isNavigationKey(int keyCode) {
-@@ -5567,13 +7133,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5567,13 +7273,27 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                      && event.getRepeatCount() == 0;
  
              // Check for fallback actions specified by the key character map.
@@ -15934,7 +16114,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              if (fallbackAction != null) {
                  if (DEBUG_INPUT) {
                      Slog.d(TAG, "Fallback: keyCode=" + fallbackAction.keyCode
-@@ -5720,6 +7300,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -5720,6 +7440,91 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          mTopFocusedDisplayId = displayId;
      }
  
@@ -16026,7 +16206,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      @Override
      public void registerDisplayFoldListener(IDisplayFoldListener listener) {
          if (mDisplayFoldController != null) {
-@@ -6273,7 +7938,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6273,7 +8078,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          final int action = event.getAction();
          if (action == KeyEvent.ACTION_DOWN) {
              // Ignore ONLY genuine auto-repeat (repeatCount>0). Do NOT also gate on
@@ -16035,7 +16215,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // release and re-grab its input devices, and that re-grab can swallow the F12 key-UP
              // of the swivel-back, leaving mGammaRotateDown stuck true. The next genuine
              // swivel-to-open then arrives as a fresh ACTION_DOWN (repeatCount==0) but was rejected
-@@ -6413,15 +8078,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6413,15 +8218,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      // Release any held-modifier combo state that may have been left stuck by a lost key-up.
      // Called on rotate-key events (see interceptGammaRotateKey) and safe to call any time.
      private void gammaResetStuckModifiers() {
@@ -16051,7 +16231,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Release any BTN_SELECT that the RetroArch back-override synthesized, at the evdev level,
          // so the app does not see SELECT stuck down either (mirrors the BACK-up release path).
          if (mRetroarchSelectDown) {
-@@ -6727,6 +8383,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6727,6 +8523,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          int slash = target.indexOf('/');
          if (slash >= 0) pkg = target.substring(0, slash);
          if (pkg.isEmpty()) return;
@@ -16062,14 +16242,16 @@ index 0d7e69d0a6b..081294be8ae 100644
          try {
              android.app.ActivityManager am = (android.app.ActivityManager)
                      mContext.getSystemService(Context.ACTIVITY_SERVICE);
-@@ -6740,6 +8400,35 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6740,6 +8540,40 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      /** {@inheritDoc} */
      @Override
      public int interceptKeyBeforeQueueing(KeyEvent event, int policyFlags) {
 +        // Thimsy: with the virtual pad's triggers analog only, gammapad's Trigger Keys device sends a
 +        // trigger pulled past half its travel as MACRO_1 (left) or MACRO_2 (right). It goes through
 +        // the chords below as BUTTON_L2 or R2, as a trigger button did, and never reaches an app: the
-+        // game has the trigger as an axis.
++        // game has the trigger as an axis. MACRO_3, down while a D-pad direction is a hotkey (D-pad
++        // Acts As, which gammapad runs itself), goes the same way as DPAD_CENTER, which has no hotkey:
++        // the chord counts as used, so no Quick Menu opens and no hold quits the game.
 +        final int pad = nanoTriggerPadButton(event, policyFlags);
 +        if (pad != 0) {
 +            final KeyEvent padEvent = KeyEvent.obtain(event.getDownTime(), event.getEventTime(),
@@ -16084,7 +16266,10 @@ index 0d7e69d0a6b..081294be8ae 100644
 +    // The pad button a key from gammapad's Trigger Keys device stands for, else 0 (ThimsyDeviceKeys).
 +    private int nanoTriggerPadButton(KeyEvent event, int policyFlags) {
 +        final int keyCode = event.getKeyCode();
-+        if (keyCode != KeyEvent.KEYCODE_MACRO_1 && keyCode != KeyEvent.KEYCODE_MACRO_2) return 0;
++        if (keyCode != KeyEvent.KEYCODE_MACRO_1 && keyCode != KeyEvent.KEYCODE_MACRO_2
++                && keyCode != KeyEvent.KEYCODE_MACRO_3) {
++            return 0;
++        }
 +        final InputDevice dev = mInputManager == null ? null
 +                : mInputManager.getInputDevice(event.getDeviceId());
 +        if (dev == null) return 0;
@@ -16098,7 +16283,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          ensureRetroarchEntryState();
          final int keyCode = event.getKeyCode();
          final boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
-@@ -6753,9 +8442,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6753,9 +8587,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return 0; // consumed
          }
  
@@ -16110,7 +16295,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          gammaClearStaleCombosIfNanoForeground();
  
          // GammaOS Nano: the overlay / SurfaceFlinger home reads input directly and may
-@@ -6766,6 +8454,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6766,6 +8599,10 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // the display is awake, so the home stays lit while navigated yet still idles off
          // when left untouched. Power is excluded (it drives sleep/wake itself); a launched
          // app / playing media are pinned by PowerManagerService.isNanoDisplayForcedOn.
@@ -16121,7 +16306,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          if (down && keyCode != KeyEvent.KEYCODE_POWER
                  && android.os.SystemProperties.getBoolean("sys.gammaos.minimal_boot", false)
                  && !"1".equals(android.os.SystemProperties.get(
-@@ -6774,36 +8466,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6774,36 +8611,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              mPowerManager.userActivity(SystemClock.uptimeMillis(), false);
          }
  
@@ -16158,7 +16343,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // GammaOS Nano: swallow the power key only while the DRM cold-boot home
          // actually owns it, i.e. when nano grabs input exclusively
          // (persist.gammaos.nano.grab_input). There the home nano grabs the power
-@@ -6825,6 +8487,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6825,6 +8632,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                          "sys.gammaos.nano.app_launched", "0"))
                  && !"1".equals(android.os.SystemProperties.get(
                          "sys.gammaos.nano.show_overlay", "0"))) {
@@ -16166,7 +16351,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              return 0; // consume: don't queue, don't wake, don't sleep
          }
          // Keep an accurate "physical BACK" signal for combo logic
-@@ -6843,21 +8506,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6843,21 +8651,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  // toggle, not an exit signal. Without this check, QR pause
                  // leaves pending_exit=1 and the handoff that follows takes the
                  // "immediate cleanup" branch instead of the normal launch path.
@@ -16189,7 +16374,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                      android.os.SystemProperties.set(
                              "sys.gammaos.nano.pending_exit", "1");
                  }
-@@ -6868,9 +8522,375 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -6868,9 +8667,387 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // process (nanoHomeDead). MODE is included because the retro gamepad emits BTN_MODE
          // (Generic.kl -> BUTTON_MODE), not a BACK keycode, so MODE is the reachable key there
          // while BACK still works for keyboards / devices that map it.
@@ -16533,14 +16718,15 @@ index 0d7e69d0a6b..081294be8ae 100644
 +            mHandler.postDelayed(mNanoHoldQuit, NANO_HOLD_QUIT_MS);
 +            return 0;
 +        }
-+        // Thimsy: the hotkey combo (Start + Select by default) over a running app stands in for the
-+        // Anbernic button's hotkeys, but both buttons still reach the app and it never opens the
-+        // Quick Menu. Held for 3 s they quit; a hotkey button pressed while both are held does its
-+        // hotkey, once it is let go (nanoChordKeyUp), instead of reaching the app. Any other key ends
-+        // the hold until both are let go. Both must come from one controller, and a pair with a stick
-+        // click chords only when its buttons go down together. Start + Select with L1 and R1, pressed in
++        // Thimsy: the hotkey combo (Off by default) over a running app stands in for the
++        // Anbernic button's hotkeys, but never opens the Quick Menu. Its buttons are kept from the app
++        // while they are held, and so is every button pressed after them until both are let go. Held for
++        // 3 s they quit; a hotkey button pressed while both are held does its hotkey, once it is let go
++        // (nanoChordKeyUp). Any other key ends the hold until both are let go. Both must come from one
++        // controller, however far apart they are pressed. Start + Select with L1 and R1, pressed in
 +        // any order, opens the emulator's own menu, whatever the combo is (mNanoMenuCombo); in an app that
-+        // has none it does nothing and the app gets all four (ThimsyDeviceKeys.comboStep).
++        // has none it does nothing and the app gets all four (ThimsyDeviceKeys.comboStep). A button
++        // pressed while one of the two chords is made is that one's, and nothing of the other's.
 +        if (nanoChordKey && !nanoPassedBy
 +                && (mNanoCombo.armed || mNanoMenuCombo.armed || nanoMaybeComboKey(keyCode)
 +                || (freshDown && !(mNanoCombo.waits.isEmpty() && mNanoMenuCombo.waits.isEmpty())))) {
@@ -16551,23 +16737,34 @@ index 0d7e69d0a6b..081294be8ae 100644
 +                }
 +            }
 +            final int[] combo = nanoCombo();
-+            boolean keep = nanoComboKey(mNanoCombo, combo, event, policyFlags);
-+            if (combo != null && ThimsyDeviceKeys.isStartSelect(combo)) {
++            final int[] startSelect = ThimsyDeviceKeys.startSelect();
++            boolean keep;
++            if (ThimsyDeviceKeys.isStartSelect(combo)) {
 +                ThimsyDeviceKeys.comboReset(mNanoMenuCombo);   // the combo itself has the menu
++                keep = nanoComboKey(mNanoCombo, combo, event, policyFlags);
++            } else if (down && mNanoMenuCombo.armed) {
++                keep = nanoComboKey(mNanoMenuCombo, startSelect, event, policyFlags);
++                if (keep) nanoComboBeside(mNanoCombo, combo, event);
 +            } else {
-+                keep |= nanoComboKey(mNanoMenuCombo, ThimsyDeviceKeys.startSelect(), event, policyFlags);
++                keep = nanoComboKey(mNanoCombo, combo, event, policyFlags);
++                if (!(down && mNanoCombo.armed)) {
++                    keep |= nanoComboKey(mNanoMenuCombo, startSelect, event, policyFlags);
++                } else if (keep) {
++                    nanoComboBeside(mNanoMenuCombo, startSelect, event);
++                }
 +            }
 +            if (keep) return 0;
 +        }
 +        // A trigger policy key ends here: never queued, no wake, focus move or haptics. It is never
 +        // dispatched either, so the RetroArch Back override's Select runs from here for it.
 +        if (nanoTrigger) {
-+            gammaTriggerBackSelect(event);
++            // Not for MACRO_3: a D-pad direction never was a button of the RetroArch Back override.
++            if (keyCode != KeyEvent.KEYCODE_DPAD_CENTER) gammaTriggerBackSelect(event);
 +            return 0;
          }
          boolean isWakeKey = (policyFlags & WindowManagerPolicy.FLAG_WAKE) != 0
                  || event.isWakeKey();
-@@ -7056,14 +9076,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7056,14 +9233,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  break;
              }
  
@@ -16582,7 +16779,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              case KeyEvent.KEYCODE_VOLUME_DOWN:
              case KeyEvent.KEYCODE_VOLUME_UP:
              case KeyEvent.KEYCODE_VOLUME_MUTE: {
-@@ -7072,31 +9084,28 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7072,31 +9241,28 @@ public class PhoneWindowManager implements WindowManagerPolicy {
                  if (android.os.SystemProperties.getBoolean(
                          "sys.gammaos.minimal_boot", false)) {
                      // While a DRM-direct renderer owns the panels (the nano home
@@ -16625,7 +16822,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                              int direction = (keyCode == KeyEvent.KEYCODE_VOLUME_UP) ? 1 : -1;
                              adjustScreenBrightness(direction);
                              if (!drmOwnsPanel) {
-@@ -7301,6 +9310,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7301,6 +9467,7 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              }
  
              case KeyEvent.KEYCODE_POWER: {
@@ -16633,7 +16830,7 @@ index 0d7e69d0a6b..081294be8ae 100644
                  // GammaOS Nano: in the DRM-home XMB the home nano owns the power
                  // button over evdev (short press = sleep, hold = shutdown), but only
                  // when it grabs input exclusively (persist.gammaos.nano.grab_input),
-@@ -7541,8 +9551,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7541,8 +9708,12 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // If the key event is targeted to a specific display, then the user is interacting with
          // that display. Therefore, try to give focus to the display that the user is interacting
          // with.
@@ -16647,7 +16844,7 @@ index 0d7e69d0a6b..081294be8ae 100644
              // An event is targeting a non-focused display. Move the display to top so that
              // it can become the focused display to interact with the user.
              // This should be done asynchronously, once the focus logic is fully moved to input
-@@ -7907,6 +9921,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -7907,6 +10078,14 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          }
      }
  
@@ -16662,7 +16859,7 @@ index 0d7e69d0a6b..081294be8ae 100644
      // GammaOS Nano: minimal volume indicator overlay (no SystemUI volume panel)
      private void showNanoVolumeIndicator() {
          try {
-@@ -8250,15 +10272,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8250,15 +10429,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
              return;
          }
  
@@ -16678,7 +16875,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          mRequestedOrSleepingDefaultDisplay = true;
  
          if (mKeyguardDelegate != null) {
-@@ -8316,9 +10329,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8316,9 +10486,6 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          if (displayGroupId != Display.DEFAULT_DISPLAY_GROUP) {
              return;
          }
@@ -16688,7 +16885,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          EventLogTags.writeScreenToggled(1);
  
          // Slide-trigger post-wake resync window (see applyGammaRotate). Open it on any wake the
-@@ -8797,6 +10807,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8797,6 +10964,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // In normal flow, systemReady is called before other system services are ready.
          // So it is better not to bind keyguard here.
          mKeyguardDelegate.onSystemReady();
@@ -16697,7 +16894,7 @@ index 0d7e69d0a6b..081294be8ae 100644
  
          mVrManagerInternal = LocalServices.getService(VrManagerInternal.class);
          if (mVrManagerInternal != null) {
-@@ -8836,8 +10848,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -8836,8 +11005,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
          // output device in use. They were only rewritten by a volume key press here, so every
          // other change left them stale: AudioService keeps a separate STREAM_MUSIC index per
          // device (speaker / headset / headphone / Bluetooth), so plugging headphones in or out
@@ -16708,7 +16905,7 @@ index 0d7e69d0a6b..081294be8ae 100644
          // Seen as "100 percent but still quiet, and volume up keeps raising it": the prop said
          // 15/15 while the speaker index was 9/15. Republish on every volume change and on every
          // stream-device change, from AudioService's own broadcasts.
-@@ -9913,6 +11925,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
+@@ -9913,6 +12082,8 @@ public class PhoneWindowManager implements WindowManagerPolicy {
      }
  
      private int getTargetDisplayIdForKeyEvent(KeyEvent event) {
@@ -16984,10 +17181,10 @@ index 00000000000..72ffaacb18f
 +}
 diff --git a/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
 new file mode 100644
-index 00000000000..ed58402f5c5
+index 00000000000..409ad6dc33a
 --- /dev/null
 +++ b/frameworks/base/services/core/java/com/android/server/policy/ThimsyDeviceKeys.java
-@@ -0,0 +1,1348 @@
+@@ -0,0 +1,1458 @@
 +/*
 + * Copyright (C) 2026 Thimsy OS
 + *
@@ -17059,15 +17256,18 @@ index 00000000000..ed58402f5c5
 +    final boolean sharedBack;
 +    /** The built-in controller has L3 and R3 ("stick_clicks": false says it has not). */
 +    final boolean stickClicks;
++    /** The analog sticks of the device itself, "left,right" where the table does not say. */
++    final String sticks;
 +
 +    private ThimsyDeviceKeys(String id, String name, List<Key> function, List<Key> back,
-+            boolean sharedBack, boolean stickClicks) {
++            boolean sharedBack, boolean stickClicks, String sticks) {
 +        this.id = id;
 +        this.name = name;
 +        this.function = Collections.unmodifiableList(function);
 +        this.back = Collections.unmodifiableList(back);
 +        this.sharedBack = sharedBack && !back.isEmpty();
 +        this.stickClicks = stickClicks;
++        this.sticks = sticks;
 +    }
 +
 +    private static List<Key> builtinFunction() {
@@ -17770,7 +17970,8 @@ index 00000000000..ed58402f5c5
 +    static final String COMBO_LEGACY_PROP = "persist.gammaos.hotkeys.startselect";
 +    /** stickClicks as PhoneWindowManager publishes it for gammapad's trigger gate (TriggerGate.h). */
 +    static final String STICK_CLICKS_PROP = "sys.gammaos.hotkeys.stick_clicks";
-+    static final long COMBO_WINDOW_MS = 200;
++    /** sticks as PhoneWindowManager publishes it for gammapad's D-pad Acts As (NanoDpadAxis.h). */
++    static final String BUILTIN_STICKS_PROP = "sys.gammaos.gamepad.builtin_sticks";
 +    static final long COMBO_HOLD_MS = FUNCTION_HOLD_MS;
 +    // The buttons a combo can be made of, in the order a stored value lists them.
 +    private static final String[] COMBO_NAMES = {"BUTTON_START", "BUTTON_SELECT", "BUTTON_THUMBL",
@@ -17783,16 +17984,24 @@ index 00000000000..ed58402f5c5
 +    /**
 +     * The two buttons that stand in for the function button's hotkeys and hold to quit in a game,
 +     * as indexes into the combo buttons (the lower first); null when the combo is off. combo:
-+     * persist.gammaos.hotkeys.combo, two names joined by '+', or NONE; legacy: the old Start +
-+     * Select Hotkeys switch, which counts while combo is unset or not valid; stickClicks: the
-+     * built-in controller has L3 and R3, else a pair with one is Start + Select.
++     * persist.gammaos.hotkeys.combo, two names joined by '+', or NONE: a choice whenever it is valid;
++     * legacy: the old Start + Select Hotkeys switch, whose On is Start + Select while combo is unset or
++     * not valid; stickClicks: the built-in controller has L3 and R3, else a pair with one is
++     * Start + Select. With nothing chosen there is no combo.
 +     */
 +    static int[] hotkeyCombo(String combo, String legacy, boolean stickClicks) {
 +        if ("NONE".equals(combo)) return null;
 +        final int[] pair = parseCombo(combo);
-+        if (pair == null) return boolValue(legacy, true) ? new int[] {0, 1} : null;
-+        if (comboWindow(pair) && !stickClicks) return new int[] {0, 1};
-+        return pair;
++        if (pair == null) return boolValue(legacy, false) ? startSelect() : null;
++        return comboSticks(pair) && !stickClicks ? startSelect() : pair;
++    }
++
++    /**
++     * Start + Select is a hotkey combo too, beside the one in effect: a controller of player 1's
++     * has no L3 or no R3 (padWithoutSticks), and the combo needs them.
++     */
++    static boolean startSelectToo(int[] pair, boolean padWithoutSticks) {
++        return padWithoutSticks && comboSticks(pair);
 +    }
 +
 +    // Two different combo button names in either order (KEYCODE_ allowed); null for anything else.
@@ -17846,8 +18055,8 @@ index 00000000000..ed58402f5c5
 +        return COMBO_KEYCODES[pair[i]];
 +    }
 +
-+    /** The second press must come within COMBO_WINDOW_MS: the pair has a stick click. */
-+    static boolean comboWindow(int[] pair) {
++    /** The pair has a stick click: not every controller has its buttons. */
++    static boolean comboSticks(int[] pair) {
 +        return pair != null && (pair[0] >= 2 || pair[1] >= 2);
 +    }
 +
@@ -17857,7 +18066,7 @@ index 00000000000..ed58402f5c5
 +    }
 +
 +    /**
-+     * The pad buttons that, held, keep the combo from making a chord: every pad button but the
++     * The pad buttons that, held, keep the combo from quitting: every pad button but the
 +     * combo's own two, Start and Select included when they are not the combo.
 +     */
 +    static int[] comboOtherButtons(int[] pair) {
@@ -17886,18 +18095,23 @@ index 00000000000..ed58402f5c5
 +    static final int TRIGGER_KEYS_PRODUCT = 0x0f02;
 +    static final int KEYCODE_MACRO_1 = 313;
 +    static final int KEYCODE_MACRO_2 = 314;
++    /** TRIGGER_KEYS' KEY_MACRO3 (658 in Generic.kl): a D-pad direction is held in a hotkey chord. */
++    static final int KEYCODE_MACRO_3 = 315;
++    static final int KEYCODE_DPAD_CENTER = 23;
 +    /** The keys whose held state (getKeyCodeState) is a trigger pulled past half its travel. */
 +    static final int[] TRIGGER_HELD_KEYCODES = {KEYCODE_MACRO_1, KEYCODE_MACRO_2};
 +
 +    /**
 +     * The pad button a trigger policy key stands for: BUTTON_L2 for MACRO_1 and BUTTON_R2 for
-+     * MACRO_2, from the Trigger Keys device only and never injected; 0 for any other key, a real
++     * MACRO_2, DPAD_CENTER for MACRO_3 (a direction gammapad has for a D-pad Acts As hotkey), from
++     * the Trigger Keys device only and never injected; 0 for any other key, a real
 +     * macro keyboard's, or an injected one.
 +     */
 +    static int triggerPadButton(int keyCode, int vendor, int product, boolean injected) {
 +        if (injected || vendor != TRIGGER_KEYS_VENDOR || product != TRIGGER_KEYS_PRODUCT) return 0;
 +        if (keyCode == KEYCODE_MACRO_1) return BUTTON_L2;
 +        if (keyCode == KEYCODE_MACRO_2) return BUTTON_R2;
++        if (keyCode == KEYCODE_MACRO_3) return KEYCODE_DPAD_CENTER;
 +        return 0;
 +    }
 +
@@ -17968,6 +18182,16 @@ index 00000000000..ed58402f5c5
 +            return null;
 +        }
 +
++        boolean has(int dev, int key) {
++            for (Wait w : mList) if (w.dev == dev && w.key == key) return true;
++            return false;
++        }
++
++        boolean hasHotkey(int hotkey) {
++            for (Wait w : mList) if (w.hotkey == hotkey) return true;
++            return false;
++        }
++
 +        /** The menu waits on L1 and R1 together: without one of them it is forgotten. */
 +        void drop(int dev, int key) {
 +            if (letGo(dev, key) == HOTKEY_MENU) clear();
@@ -17991,44 +18215,59 @@ index 00000000000..ed58402f5c5
 +    static final int COMBO_START_HOLD = 1;   // (re)start the hold to quit
 +    static final int COMBO_STOP_HOLD = 2;    // cancel a pending hold (before the start when both)
 +    static final int COMBO_HOTKEY = 4;       // the key's hotkey waited and it is let go: run ComboState.run
-+    static final int COMBO_WAIT = 8;         // keep this press from the app, its release too: its hotkey
-+                                             // waits for the release
-+    static final int COMBO_GIVE_BACK = 16;   // the other shoulder button's press was kept
-+                                             // (ComboState.give): the app gets it now, before this one,
-+                                             // and its release when it comes
++    static final int COMBO_WAIT = 8;         // keep this press from the app, its release too, whatever
++                                             // else happens
++    static final int COMBO_GIVE_BACK = 16;   // L1, R1, Start and Select are the app's after all: those kept
++                                             // until now are pressed in it, then this one goes through,
++                                             // and each one's release as it comes
++    static final int COMBO_TAP = 32;         // this combo button is let go and was nothing's: the app gets a
++                                             // short press of it now
 +
 +    /** The combo chord's state, owned by the input thread. */
 +    static final class ComboState {
 +        String pair = "";
 +        final boolean[] down = new boolean[2];
-+        final long[] downAt = new long[2];
 +        final int[] downDev = new int[2];
++        final boolean[] kept = new boolean[2];    // this press was kept from the app
++        final boolean[] spent = new boolean[2];   // and was part of the combo, or of something else: no tap
 +        boolean armed;
 +        long armedAt;
 +        boolean noop;      // L1, R1, Start and Select were all down: no other hotkey, and no new chord, until
 +                           // Start and Select are both up
++        boolean given;     // and the app has them (COMBO_GIVE_BACK): nothing is kept until then
 +        final boolean[] shoulder = new boolean[2];   // L1 and R1 are down, by their events, on shoulderDev
 +        final int[] shoulderDev = new int[2];
 +        final Waits waits = new Waits();
 +        int run;           // COMBO_HOTKEY: the hotkey to run
-+        Waits.Wait give;   // COMBO_GIVE_BACK: the key the app gets
 +
 +        /** The chord ends: the next one may have hotkeys again. */
 +        void disarm() {
-+            armed = noop = false;
++            armed = noop = given = false;
++        }
++
++        /** Both buttons are down on one controller, armed or not. */
++        boolean made() {
++            return down[0] && down[1] && downDev[0] == downDev[1];
++        }
++
++        /**
++         * The combo's buttons held now were part of something else (Nano had the keys meanwhile): let
++         * go, they are no tap.
++         */
++        void spend() {
++            spent[0] = spent[1] = true;
 +        }
 +
 +        void clear() {
 +            down[0] = down[1] = false;
-+            downAt[0] = downAt[1] = 0;
 +            downDev[0] = downDev[1] = 0;
++            kept[0] = kept[1] = spent[0] = spent[1] = false;
 +            shoulder[0] = shoulder[1] = false;
 +            shoulderDev[0] = shoulderDev[1] = 0;
 +            disarm();
 +            armedAt = 0;
 +            waits.clear();
 +            run = HOTKEY_NONE;
-+            give = null;
 +        }
 +    }
 +
@@ -18067,30 +18306,37 @@ index 00000000000..ed58402f5c5
 +     * One key through the combo chord, as NanoHotkeyCombo.h's step: what the caller does, as
 +     * COMBO_* bits. slot: comboSlot of the key; fresh: a press, not a repeat; t: its event time;
 +     * dev: its controller (one id for all the built-in input nodes: both buttons must come from one
-+     * controller); canArm: the combo may chord now; otherHeld: a pad button other than the combo's
-+     * two is held; held0/held1: the combo's buttons are physically down; key: the keycode; hotkey:
-+     * the hotkey this key has (HOTKEY_*), pressed with hotkeys on; shoulder: shoulderOf the key;
++     * controller); own: the pair is a hotkey combo, false where it is followed only for the menu of
++     * L1 + R1 + Start + Select, and then nothing but the last of those four is kept; canArm: the combo may
++     * chord now; otherHeld: a pad button other than the combo's two is held: it stays the app's until it is
++     * let go, and the combo held with it does not quit; held0/held1: the combo's buttons are physically
++     * down; key: the keycode; pad: it is a controller's button (a volume key is not, and is never kept);
++     * hotkey: the hotkey this key has (HOTKEY_*), pressed with hotkeys on; shoulder: shoulderOf the key;
 +     * heldL1/heldR1: L1 and R1 are physically down; menu: the program in front has a menu that L1 + R1 +
 +     * Start + Select opens (its hotkey profile's "menu" action), and hotkeys may run over it now;
 +     * menuSlot: which of Start (0) and Select (1) opens that menu in the program by itself, at its press
 +     * (the action's "own_button": Flycast's Select), -1 for neither.
 +     *
-+     * Another button pressed with both of the combo's held is a hotkey, which runs once that button
-+     * is let go, the combo's own buttons still held or not. L1 + R1 + Start + Select opens the
-+     * emulator's own menu (the owner, 2026-12-27), so with Start + Select a shoulder button's hotkey
-+     * runs only if the other shoulder button was not pressed meanwhile: with both down no hotkey runs,
-+     * not even another button's that waited (PhoneWindowManager drops the Quit Game Button's own hold as
-+     * noop comes on), and none runs again until Start and Select are let go. What the four do then is the
-+     * program's. One with a menu opens it once (HOTKEY_MENU), as the first of L1 and R1 is let go. The
-+     * last of the four to be pressed, in any order, is kept from the app (COMBO_WAIT with noop on), and
-+     * the caller lets go in it of the ones it has: L1 + R1 + Start + Select together resets many games,
-+     * and no button may stay pressed behind the menu. Where the app already has the button that opens its
-+     * menu by itself (menuSlot), the menu is open and nothing runs: its key would close it again. Any
-+     * other program (RetroArch reads the combo itself) gets all four.
++     * A combo button that goes down over an app is kept from it (the owner, 2026-12-30). Let go without
++     * having been part of the combo, the app gets it then, as one short tap. Once both are down, however
++     * far apart they were pressed, the app gets nothing of them, nor of any button pressed after them,
++     * until both are let go; no timer decides any of it. A button pressed then is a hotkey, which runs once
++     * that button is let go, the combo's own buttons still held or not. L1 + R1 + Start + Select is the
++     * menu combo, so with Start + Select a shoulder button's hotkey runs only if the other shoulder button
++     * was not pressed meanwhile: with both down no hotkey runs, not even another button's that waited
++     * (PhoneWindowManager drops the Quit Game Button's own hold as noop comes on), until Start and Select
++     * are let go. What the four do then is the program's. One with a menu opens it once (HOTKEY_MENU), as
++     * the first of L1 and R1 is let go. The last of the four to be pressed, in any order, is kept from the
++     * app (COMBO_WAIT with noop on), and the caller lets go in it of the ones it has: L1 + R1 + Start +
++     * Select together resets many games, and no button may stay pressed behind the menu. Where the app
++     * already has the button that opens its menu by itself (menuSlot), the menu is open and nothing runs:
++     * its key would close it again. Any other program (RetroArch reads the combo itself) gets all four,
++     * those kept until then included (COMBO_GIVE_BACK).
 +     */
 +    static int comboStep(ComboState s, int[] pair, int slot, boolean down, boolean fresh, long t,
-+            int dev, boolean canArm, boolean otherHeld, boolean held0, boolean held1, int key,
-+            int hotkey, int shoulder, boolean heldL1, boolean heldR1, boolean menu, int menuSlot) {
++            int dev, boolean own, boolean canArm, boolean otherHeld, boolean held0, boolean held1, int key,
++            boolean pad, int hotkey, int shoulder, boolean heldL1, boolean heldR1, boolean menu,
++            int menuSlot) {
 +        int act = COMBO_PASS;
 +        s.run = HOTKEY_NONE;
 +        final String value = comboValue(pair);
@@ -18100,7 +18346,7 @@ index 00000000000..ed58402f5c5
 +            s.pair = value;
 +        }
 +        if (pair == null) return act;
-+        final boolean four = down && fresh && lastOfFour(s, pair, slot, shoulder, dev)
++        final boolean four = down && fresh && !s.given && lastOfFour(s, pair, slot, shoulder, dev)
 +                && (slot == 0 || held0) && (slot == 1 || held1)
 +                && (shoulder == 0 || heldL1) && (shoulder == 1 || heldR1);
 +        if (shoulder >= 0 && (down ? fresh : s.shoulderDev[shoulder] == dev)) {
@@ -18108,52 +18354,64 @@ index 00000000000..ed58402f5c5
 +            s.shoulderDev[shoulder] = dev;
 +        }
 +        if (four && menu) {   // L1 and R1 wait for it now, unless it is open, and nothing else does
++            // The app's own button opened it already only if the app got that button.
++            final boolean open = menuSlot >= 0 && menuSlot != slot && !s.kept[menuSlot];
 +            if (slot >= 0) {
-+                s.down[slot] = true;
-+                s.downAt[slot] = t;
++                s.down[slot] = s.kept[slot] = true;
 +                s.downDev[slot] = dev;
 +            }
++            s.spend();
 +            final boolean opens = !s.noop;   // once, until Start and Select are both up
-+            s.armed = s.noop = true;
++            s.armed = own;
++            s.noop = true;
 +            if (opens) s.waits.clear();
-+            if (opens && (menuSlot < 0 || menuSlot == slot)) {
++            if (opens && !open) {
 +                s.waits.add(BUTTON_L1, dev, HOTKEY_MENU, 0);
 +                s.waits.add(BUTTON_R1, dev, HOTKEY_MENU, 1);
 +            }
 +            return act | COMBO_STOP_HOLD | COMBO_WAIT;
 +        }
 +        if (four) {
-+            s.noop = true;
-+            if (slot >= 0) s.waits.clear();   // (a shoulder button: below, once the other one's is taken)
++            if (slot >= 0) {
++                s.down[slot] = true;
++                s.downDev[slot] = dev;
++            }
++            s.kept[0] = s.kept[1] = s.armed = false;
++            s.noop = s.given = true;
++            s.waits.clear();
++            return act | COMBO_STOP_HOLD | (own ? COMBO_GIVE_BACK : COMBO_PASS);
 +        }
 +        if (slot >= 0) {
 +            final int other = 1 - slot;
 +            final boolean otherHeldNow = other == 0 ? held0 : held1;
 +            if (down && fresh) {
-+                final boolean otherDown = s.down[other];
 +                s.down[slot] = true;
-+                s.downAt[slot] = t;
 +                s.downDev[slot] = dev;
++                s.kept[slot] = s.spent[slot] = false;
 +                // A chord whose key-ups went missing (the overlay holds them back) is over.
 +                if ((s.armed || s.noop) && !otherHeldNow) {
 +                    s.disarm();
 +                    s.waits.clear();
 +                }
++                if (s.armed) act |= COMBO_STOP_HOLD;   // pressed again before both were let go
++                if (!own || s.given || !(canArm || s.armed)) return act;   // the app's
++                s.kept[slot] = true;
++                act |= COMBO_WAIT;
 +                if (s.armed) {
-+                    act |= COMBO_STOP_HOLD;   // pressed again before both were let go
-+                } else if (otherDown && otherHeldNow && s.downDev[other] == dev
-+                        && (!comboWindow(pair) || t - s.downAt[other] <= COMBO_WINDOW_MS)
-+                        && !otherHeld && canArm && !s.noop) {
++                    s.spent[slot] = true;
++                } else if (s.down[other] && s.kept[other] && otherHeldNow && s.downDev[other] == dev
++                        && !s.noop) {
 +                    s.armed = true;
 +                    s.armedAt = t;
-+                    act |= COMBO_STOP_HOLD | COMBO_START_HOLD;
++                    s.spend();
++                    act |= COMBO_STOP_HOLD;
++                    if (!otherHeld) act |= COMBO_START_HOLD;
 +                }
 +            } else if (!down) {
-+                s.down[slot] = false;
-+                if (s.armed) {
-+                    // Past the hold the quit runs, even if the handler has not got to it yet.
-+                    if (t - s.armedAt < COMBO_HOLD_MS) act |= COMBO_STOP_HOLD;
-+                }
++                if (s.kept[slot] && !s.spent[slot] && canArm) act |= COMBO_TAP;
++                s.down[slot] = s.kept[slot] = s.spent[slot] = false;
++                // Past the hold the quit runs, even if the handler has not got to it yet.
++                if (s.armed && t - s.armedAt < COMBO_HOLD_MS) act |= COMBO_STOP_HOLD;
 +                if (!s.down[0] && !s.down[1]) s.disarm();
 +            }
 +            return act;
@@ -18169,36 +18427,66 @@ index 00000000000..ed58402f5c5
 +        }
 +        if (!fresh) return act;
 +        s.waits.drop(dev, key);   // pressed again with its release missed
-+        if (s.armed) {
-+            act |= COMBO_STOP_HOLD;   // any other key ends the hold
-+            if (!held0 && !held1) {
-+                s.disarm();   // its key-ups went missing
-+                s.down[0] = s.down[1] = false;
-+                s.waits.clear();
-+                return act;
-+            }
++        // The other shoulder button's hotkey is off: with Start and Select these are the menu's four.
++        final boolean shoulders = shoulder >= 0 && isStartSelect(pair)
++                && s.waits.takeShoulder(1 - shoulder) != null;
++        if (!s.armed) return act;
++        act |= COMBO_STOP_HOLD;   // any other key ends the hold
++        if (!held0 && !held1) {
++            s.disarm();   // its key-ups went missing
++            for (int i = 0; i < 2; i++) s.down[i] = s.kept[i] = s.spent[i] = false;
++            s.waits.clear();
++            return act;
 +        }
-+        final boolean both = s.armed && held0 && held1;
-+        if (shoulder >= 0 && isStartSelect(pair)) {
-+            final int other = 1 - shoulder;
-+            final Waits.Wait kept = s.waits.takeShoulder(other);
-+            if (kept != null) {
-+                s.give = kept;
-+                act |= COMBO_GIVE_BACK;
-+                // With Start or Select up it is not the four yet: the one pressed again may still
-+                // complete them.
-+                if (both) s.noop = true;
-+            } else if (both && s.shoulder[other] && s.shoulderDev[other] == dev
-+                    && (other == 0 ? heldL1 : heldR1)) {
-+                s.noop = true;   // the other one has no hotkey: the app has it already
-+            }
-+            if (s.noop) s.waits.clear();   // a third button that was waiting runs nothing either
-+        }
-+        if (both && !s.noop && hotkey != HOTKEY_NONE) {
++        if (pad) act |= COMBO_WAIT;
++        if (held0 && held1 && !s.noop && !shoulders && hotkey != HOTKEY_NONE) {
 +            s.waits.add(key, dev, hotkey, shoulder);
 +            act |= COMBO_WAIT;
 +        }
 +        return act;
++    }
++
++    /**
++     * A press kept from the app as the other pair's third button, where two pairs are hotkey combos at once
++     * (startSelectToo), and one of this pair's two (slot), as NanoHotkeyCombo.h's beside: with its partner
++     * pressed too (heldOther: it is physically down) this chord is held, so the app gets nothing until both
++     * are let go. It is part of a chord already: no tap, and no hold to quit.
++     */
++    static void comboBeside(ComboState s, int[] pair, int slot, long t, int dev, boolean own, boolean heldOther) {
++        final String value = comboValue(pair);
++        if (!s.pair.equals(value)) {
++            s.clear();
++            s.pair = value;
++        }
++        if (slot < 0 || !own || s.armed || s.noop || s.given) return;
++        final int other = 1 - slot;
++        s.down[slot] = s.kept[slot] = s.spent[slot] = true;
++        s.downDev[slot] = dev;
++        if (s.down[other] && s.kept[other] && heldOther && s.downDev[other] == dev) {
++            s.armed = true;
++            s.armedAt = t;
++            s.spend();
++        }
++    }
++
++    /**
++     * How long the app has a combo button down that was let go on its own (COMBO_TAP), and the least time it has
++     * one down, or up between two: a game that reads its pad 30 times a second reads it every 33.3 ms.
++     */
++    static final long TAP_MS = 100;
++    static final long TAP_MIN_MS = 40;
++
++    /**
++     * When the app has the button down that is let go at t, {from, to}, as NanoHotkeyCombo.h's nextTap. last:
++     * that button's tap before it (null: none), which ends sooner if it still has it down, or has not begun.
++     */
++    static long[] nextTap(long[] last, long t) {
++        long downAt = t;
++        if (last != null) {
++            if (last[1] > t) last[1] = Math.max(last[0] + TAP_MIN_MS, t);
++            downAt = Math.max(t, last[1] + TAP_MIN_MS);
++        }
++        return new long[] {downAt, downAt + TAP_MS};
 +    }
 +
 +    /** Forgets the combo chord: the buttons' key-ups will not come here. */
@@ -18208,7 +18496,8 @@ index 00000000000..ed58402f5c5
 +
 +    /** The keys with no table: the RG Cube's. */
 +    static ThimsyDeviceKeys builtin() {
-+        return new ThimsyDeviceKeys("builtin", "", builtinFunction(), builtinBack(), false, true);
++        return new ThimsyDeviceKeys("builtin", "", builtinFunction(), builtinBack(), false, true,
++                BOTH_STICKS);
 +    }
 +
 +    /** This device's keys; any problem with the table gives {@link #builtin()}. */
@@ -18233,12 +18522,14 @@ index 00000000000..ed58402f5c5
 +        List<Key> back = builtinBack();
 +        boolean sharedBack = false;
 +        boolean stickClicks = true;
++        String sticks = BOTH_STICKS;
 +        JSONObject def = root.optJSONObject("default");
 +        if (def != null) {
 +            if (def.has("function")) function = keys(def.opt("function"));
 +            if (def.has("back")) back = keys(def.opt("back"));
 +            sharedBack = "back".equals(def.optString("fallback"));
 +            stickClicks = boolOf(def, "stick_clicks", true);
++            sticks = sticksOf(def, BOTH_STICKS);
 +        }
 +        JSONArray devices = root.optJSONArray("devices");
 +        if (devices != null) {
@@ -18250,10 +18541,10 @@ index 00000000000..ed58402f5c5
 +                return new ThimsyDeviceKeys(entry.optString("id", "device"),
 +                        entry.optString("name"), function, back,
 +                        "back".equals(entry.optString("fallback")),
-+                        boolOf(entry, "stick_clicks", stickClicks));
++                        boolOf(entry, "stick_clicks", stickClicks), sticksOf(entry, sticks));
 +            }
 +        }
-+        return new ThimsyDeviceKeys("default", "", function, back, sharedBack, stickClicks);
++        return new ThimsyDeviceKeys("default", "", function, back, sharedBack, stickClicks, sticks);
 +    }
 +
 +    // A JSON boolean (or number), else def, as NanoJson's getBool reads it (optBoolean would take
@@ -18263,6 +18554,22 @@ index 00000000000..ed58402f5c5
 +        if (v instanceof Boolean) return (Boolean) v;
 +        if (v instanceof Number) return ((Number) v).doubleValue() != 0;
 +        return def;
++    }
++
++    static final String BOTH_STICKS = "left,right";
++
++    // "sticks": a list of "left" and "right", empty for none; anything else is def (NanoDeviceKeys.cpp).
++    private static String sticksOf(JSONObject e, String def) {
++        final JSONArray a = e.optJSONArray("sticks");
++        if (a == null) return def;
++        boolean left = false;
++        boolean right = false;
++        for (int i = 0; i < a.length(); i++) {
++            if ("left".equals(a.opt(i))) left = true;
++            else if ("right".equals(a.opt(i))) right = true;
++            else return def;
++        }
++        return left ? (right ? BOTH_STICKS : "left") : right ? "right" : "none";
 +    }
 +
 +    private static List<Key> keys(Object v) {

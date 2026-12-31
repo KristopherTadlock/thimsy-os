@@ -23,7 +23,7 @@
 #    Joey64 matches hotkeys by key code, one key per action, so those four are set as hotkeys that need no hotkey
 #    button: Save F2, Load F4, Fast-forward F6 (a toggle), Quit F8 (quits Joey64 after saving: quitTo Exit).
 #    This replaces Joey64's own Select+R1, Select+L1, Select+R2 and Select+Start for those four, and it frees
-#    Select+Start, which is Thimsy's own Quit chord (the game sees both buttons), so the combo cannot quit Joey64
+#    Select+Start, which is Thimsy's Quit chord where Hotkey Combo is Start + Select, so the combo cannot quit Joey64
 #    to its library by accident. Everything else stays at Joey64's defaults: Select+D-pad slots and volume,
 #    Select+X stats, Back (alone) the pause menu, Select+L2 rewind (off until Rewind is turned on in Joey64:
 #    it costs memory and work every frame).

@@ -806,10 +806,10 @@ index 00000000000..bbf7684003b
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h b/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h
 new file mode 100644
-index 00000000000..74c69f2cc49
+index 00000000000..67723f9af67
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRowRules.h
-@@ -0,0 +1,180 @@
+@@ -0,0 +1,187 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -920,6 +920,13 @@ index 00000000000..74c69f2cc49
 +// Linux, but not over its browser, which has a cursor of its own).
 +inline bool mouseModeRowShown(bool appBehind, bool offered, const RowCaps& caps) {
 +    return appBehind && offered && caps.mouseMode;
++}
++
++// Quick Menu > Controller's D-pad Acts As row (CU-DPAD-AXIS), which is there with its reset on every device
++// that lacks a stick: whether a choice does something now. Over a game or app where the mode is in force (inForce: not the browser, not in
++// Mouse Mode); at the home only where the choice outlives a game's start (its reset off).
++inline bool dpadAxisRowActs(bool appBehind, bool inForce, bool resets) {
++    return appBehind ? inForce : !resets;
 +}
 +
 +// Settings' Slide Behaviour submenu: the build does not say the device has no slide
@@ -8182,7 +8189,7 @@ index 978adceb21e..98ff51d4be5 100644
  
  } // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
-index 6ea6d3295dd..a4c8c9fcde9 100644
+index 6ea6d3295dd..9ccf13bba3d 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSettingsTree.cpp
 @@ -8,15 +8,16 @@
@@ -8205,13 +8212,14 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  #include <cstdio>
  #include <cstdlib>
  #include <cstring>
-@@ -30,14 +31,23 @@
+@@ -30,14 +31,24 @@
  #include <android-base/properties.h>
  #include <log/log.h>
  
 +#include "NanoHotkeys.h"   // Controller Enable going on: the player bindings are written now (PE-4)
  #include "NanoMenu.h"
  #include "NanoMenuSettingsTree.h"
++#include "NanoDeviceKeys.h"
  #include "NanoMenuStrings.h"
  #include "NanoI18n.h"
 -#include "NanoScreenCal.h"
@@ -8230,7 +8238,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  // ---------------------------------------------------------------------------
  // SettingListOption parser
  // ---------------------------------------------------------------------------
-@@ -141,13 +151,18 @@ void SettingsTreeBuilder::list(const char* id, const char* label,
+@@ -141,13 +152,18 @@ void SettingsTreeBuilder::list(const char* id, const char* label,
      mNodes.push_back(std::move(n));
  }
  
@@ -8251,7 +8259,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      n.selfIdx = idx;
      n.parentIdx = parent();
      n.screenId = -1;
-@@ -220,7 +235,14 @@ void NanoMenu::buildSettingsTree() {
+@@ -220,7 +236,14 @@ void NanoMenu::buildSettingsTree() {
               "zh-TW:\xE7\xB9\x81\xE9\xAB\x94\xE4\xB8\xAD\xE6\x96\x87,"
               "ar-SA:\xD8\xA7\xD9\x84\xD8\xB9\xD8\xB1\xD8\xA8\xD9\x8A\xD8\xA9,"
               "tr-TR:T\xC3\xBCrk\xC3\xA7""e,"
@@ -8267,7 +8275,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      b.endCategory();
  
      // ===== Connected Devices =====
-@@ -235,8 +257,9 @@ void NanoMenu::buildSettingsTree() {
+@@ -235,8 +258,9 @@ void NanoMenu::buildSettingsTree() {
               "15000:15 seconds,30000:30 seconds,60000:1 minute,"
               "120000:2 minutes,300000:5 minutes,600000:10 minutes,"
               "1800000:30 minutes,-1:Never");
@@ -8279,7 +8287,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        // Screen Orientation is the single control for accelerometer_rotation (its
        // "Auto" value enables the sensor), so no separate Auto-Rotate toggle - two
        // controls on the same key desync (Auto-Rotate On silently overrides a fixed
-@@ -275,7 +298,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -275,7 +299,7 @@ void NanoMenu::buildSettingsTree() {
      b.endCategory();
  
      // ===== GammaOS Toolbox =====
@@ -8288,7 +8296,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  
        // -- Display --
        b.beginCategory("gos_display", "Display");
-@@ -364,6 +387,11 @@ void NanoMenu::buildSettingsTree() {
+@@ -364,6 +388,11 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.bfi.flip.rgb.b", "1.0");
        b.endCategory();
  
@@ -8300,7 +8308,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        // -- CRT Shader --
        b.beginCategory("gos_shader", "CRT Shader");
          b.toggle("shader_enable", "Enable",
-@@ -372,10 +400,12 @@ void NanoMenu::buildSettingsTree() {
+@@ -372,10 +401,12 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.shader.type", "");
          b.text("shader_bp_grace", "BP Grace Frames",
                 SettingSource::kProp, "persist.gammaos.shader.bp_grace_frames", "6");
@@ -8313,7 +8321,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        b.endCategory();
  
        // -- CRT Simple --
-@@ -441,6 +471,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -441,6 +472,7 @@ void NanoMenu::buildSettingsTree() {
          b.text("blurfill_orientation", "Orientation",
                 SettingSource::kProp, "persist.gammaos.shader.blurfill.orientation", "auto");
        b.endCategory();
@@ -8321,7 +8329,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  
        // -- Dual-Stack Display --
        b.beginCategory("gos_dualstack", "Dual-Stack Display");
-@@ -470,22 +501,13 @@ void NanoMenu::buildSettingsTree() {
+@@ -470,22 +502,13 @@ void NanoMenu::buildSettingsTree() {
  
        // -- External Display --
        b.beginCategory("gos_external", "External Display");
@@ -8347,7 +8355,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.text("delay_primary_frames", "Display Delay Primary (frames)",
                 SettingSource::kProp, "persist.gammaos.display.delay.primary_frames", "0");
          b.text("delay_external_frames", "Display Delay External (frames)",
-@@ -497,7 +519,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -497,7 +520,7 @@ void NanoMenu::buildSettingsTree() {
          b.toggle("dual_focus", "Dual Focus",
                   SettingSource::kProp, "persist.gammaos.multidisplay.dual_focus", "false");
          b.toggle("split_brightness", "Split Brightness",
@@ -8356,7 +8364,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        b.endCategory();
  
        // -- IME --
-@@ -535,9 +557,15 @@ void NanoMenu::buildSettingsTree() {
+@@ -535,9 +558,15 @@ void NanoMenu::buildSettingsTree() {
          // daemon reads these via GetIntProperty, so store 0/1 (a "true"/"false" string
          // never matches =1 and fails GetIntProperty), like the transform toggles below.
          b.toggle("gp_enable", "Enable",
@@ -8375,7 +8383,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.toggle("gp_hide_source", "Hide Source Device",
                   SettingSource::kProp, "persist.gammaos.gamepad.hide_source", "1");
          b.text("gp_devices", "Device Paths",
-@@ -546,6 +574,13 @@ void NanoMenu::buildSettingsTree() {
+@@ -546,6 +575,13 @@ void NanoMenu::buildSettingsTree() {
          // store 0/1 (a "true"/"false" string parses to 0 = Off). Default "0".
          b.toggle("gp_abxy_swap", "ABXY Swap",
                   SettingSource::kProp, "persist.gammaos.gamepad.abxy_swap", "0");
@@ -8389,7 +8397,15 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.toggle("gp_invert_left", "Invert Left Stick",
                   SettingSource::kProp, "persist.gammaos.gamepad.invert_left", "0");
          b.toggle("gp_invert_right", "Invert Right Stick",
-@@ -562,8 +597,6 @@ void NanoMenu::buildSettingsTree() {
+@@ -554,6 +590,7 @@ void NanoMenu::buildSettingsTree() {
+                  SettingSource::kProp, "persist.gammaos.gamepad.analog_to_dpad", "0");
+         b.toggle("gp_dpad_analog", "D-Pad to Analog",
+                  SettingSource::kProp, "persist.gammaos.gamepad.dpad_to_analog", "0");
++        b.toggle("gp_dpad_reset", "Reset D-pad After Each Game", SettingSource::kProp, dpadaxis::kResetKey, "1");
+         b.text("gp_dpad_threshold", "D-Pad Threshold",
+                SettingSource::kProp, "persist.gammaos.gamepad.dpad_threshold", "50");
+         b.text("gp_sensitivity", "Global Sensitivity",
+@@ -562,8 +599,6 @@ void NanoMenu::buildSettingsTree() {
                   SettingSource::kProp, "persist.gammaos.gamepad.pwm_enable", "1");
          b.text("gp_pwm_intensity", "PWM Intensity",
                 SettingSource::kProp, "persist.gammaos.gamepad.pwm_intensity", "255");
@@ -8398,7 +8414,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.text("gp_remap_btn", "Button Remap",
                 SettingSource::kProp, "persist.gammaos.gamepad.remap_btn", "");
          b.text("gp_remap_axis", "Axis Remap",
-@@ -572,11 +605,15 @@ void NanoMenu::buildSettingsTree() {
+@@ -572,11 +607,15 @@ void NanoMenu::buildSettingsTree() {
                 SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
          b.text("gp_axis_btn", "Axis to Button",
                 SettingSource::kProp, "persist.gammaos.gamepad.axis_btn", "");
@@ -8419,7 +8435,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.text("gp_btn_axis", "Button to Trigger Axis",
                 SettingSource::kProp, "persist.gammaos.gamepad.btn_axis", "");
          b.text("gp_ff_device", "FF Vibrate Device",
-@@ -611,17 +648,17 @@ void NanoMenu::buildSettingsTree() {
+@@ -611,17 +650,17 @@ void NanoMenu::buildSettingsTree() {
          b.text("rgb_brightness", "LED Brightness",
                 SettingSource::kProp, "persist.gammaos.rgb.led_brightness", "255");
          b.toggle("rgb_scale", "Scale with Display Brightness",
@@ -8441,7 +8457,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.text("rgb_sat_boost", "Saturation Boost",
                 SettingSource::kProp, "persist.gammaos.rgb.saturation_boost", "1.4");
        b.endCategory();
-@@ -688,7 +725,6 @@ void NanoMenu::buildSettingsTree() {
+@@ -688,7 +727,6 @@ void NanoMenu::buildSettingsTree() {
          // path SystemUI's File Transfer notification uses), links mtp.gs0, rebinds the UDC and
          // starts MtpService. Non-persistent: resets to charge-only on unplug/reboot, as stock.
          b.action("usb_mtp",    "File Transfer (MTP)");
@@ -8449,7 +8465,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          b.toggle("dc_dimming", "DC Dimming Emulation",
                   SettingSource::kProp, "persist.gammaos.dcdimmingemulation", "0");
        b.endCategory();
-@@ -716,6 +752,10 @@ void NanoMenu::buildSettingsTree() {
+@@ -716,6 +754,10 @@ void NanoMenu::buildSettingsTree() {
                   SettingSource::kSystem, "time_12_24", "12");
        b.endCategory();
  
@@ -8460,7 +8476,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        b.beginCategory("sys_dev_options", "Developer Options");
          b.toggle("stay_awake", "Stay Awake While Charging",
                   SettingSource::kGlobal, "stay_on_while_plugged_in", "0");
-@@ -734,6 +774,10 @@ void NanoMenu::buildSettingsTree() {
+@@ -734,6 +776,10 @@ void NanoMenu::buildSettingsTree() {
                 "0:Off,0.5:0.5x,1.0:1x,1.5:1.5x,2.0:2x");
          b.toggle("usb_debug", "USB Debugging",
                   SettingSource::kGlobal, "adb_enabled", "0");
@@ -8471,7 +8487,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
        b.endCategory();
  
        b.beginCategory("sys_reset", "Reset Options");
-@@ -758,6 +802,7 @@ void NanoMenu::buildSettingsTree() {
+@@ -758,6 +804,7 @@ void NanoMenu::buildSettingsTree() {
               SettingSource::kProp, "gsm.version.baseband", "");
      b.endCategory();
  
@@ -8479,7 +8495,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      ALOGI("Settings tree built: %zu nodes", mSettingsNodes.size());
  }
  
-@@ -765,11 +810,50 @@ void NanoMenu::buildSettingsTree() {
+@@ -765,11 +812,50 @@ void NanoMenu::buildSettingsTree() {
  // Navigation
  // ---------------------------------------------------------------------------
  
@@ -8531,7 +8547,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
              out.push_back(i);
          }
      }
-@@ -777,34 +861,46 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
+@@ -777,34 +863,46 @@ void NanoMenu::settingsTreeGetChildren(int parentIdx,
  
  void NanoMenu::openSettingsTree() {
      mMenuState = MENU_SETTINGS;
@@ -8581,7 +8597,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      mDisplayDirty = true;
      startSettingsValueRefresh();
      return true;
-@@ -816,120 +912,304 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
+@@ -816,120 +914,304 @@ std::string NanoMenu::settingsTreeBreadcrumb() const {
          int idx = mSettingsNavStack[i];
          if (idx >= 0 && idx < (int)mSettingsNodes.size()) {
              if (!trail.empty()) trail += " > ";
@@ -8979,7 +8995,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      // The friendly slide-clock Parallax rows (on/off, strength, direction) recompose into the single
      // pspclock.tilt.cal "gain,rot,sx,sy" string that pspClockPollTilt re-reads ~1s. The rot field is a
      // per-device accel-mount correction the user never sets, so preserve whatever is already in
-@@ -964,29 +1244,91 @@ void writeSettingValue(SettingSource src, const std::string& key,
+@@ -964,29 +1246,93 @@ void writeSettingValue(SettingSource src, const std::string& key,
          snprintf(cal, sizeof(cal), "%.4g,%d,%d,%d", gain, rot, sx, sy);
          property_set("persist.gammaos.nano.pspclock.tilt.cal", cal);
      }
@@ -9010,6 +9026,8 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
 +}
 +
 +bool settingSupported(SettingSource src, const std::string& key) {
++    // Reset D-pad After Each Game only where D-pad Acts As is: a device that lacks a stick (CU-DPAD-AXIS).
++    if (key == dpadaxis::kResetKey && !dpadaxis::offered(devkeys::current().sticks)) return false;
 +    return nanoplat::get().settings->supports(platformSource(src), key);
 +}
 +
@@ -9087,7 +9105,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
  std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
      std::lock_guard<std::mutex> lk(mSettingsValueMutex);
      auto it = mSettingsValueCache.find(nodeIdx);
-@@ -996,22 +1338,63 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
+@@ -996,22 +1342,63 @@ std::string NanoMenu::getSettingsCachedValue(int nodeIdx) const {
      return "";
  }
  
@@ -9161,7 +9179,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      // ROM scan-behaviour toggles: re-scan the library (the recursion / .m3u
      // grouping is baked into each system's cache; a stale cache would keep the old
      // grouping). Same effect as the XMB-theme commit in closePs3Dialog.
-@@ -1029,37 +1412,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
+@@ -1029,37 +1416,37 @@ void NanoMenu::settingsToggleValue(int nodeIdx) {
  
  void NanoMenu::settingsCycleListValue(int nodeIdx, int direction) {
      if (nodeIdx < 0 || nodeIdx >= (int)mSettingsNodes.size()) return;
@@ -9217,7 +9235,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      mDisplayDirty = true;
  }
  
-@@ -1067,7 +1450,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
+@@ -1067,7 +1454,16 @@ void NanoMenu::settingsSetTextValue(int nodeIdx, const std::string& val) {
  // Input handling for MENU_SETTINGS
  // ---------------------------------------------------------------------------
  
@@ -9234,7 +9252,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      if (mSettingsTreeVisible.empty()) return;
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
-@@ -1087,6 +1479,7 @@ void NanoMenu::handleSettingsTreeSelect() {
+@@ -1087,6 +1483,7 @@ void NanoMenu::handleSettingsTreeSelect() {
          settingsCycleListValue(nodeIdx, 1);
          break;
      case SettingNodeType::kText: {
@@ -9242,7 +9260,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
          mSettingsEditNodeIdx = nodeIdx;
          std::string prompt = node.label;
          std::string cur = getSettingsCachedValue(nodeIdx);
-@@ -1106,53 +1499,66 @@ void NanoMenu::handleSettingsTreeSelect() {
+@@ -1106,53 +1503,66 @@ void NanoMenu::handleSettingsTreeSelect() {
          else if (node.screenId == 1) openBtScreen();
          break;
      case SettingNodeType::kAction:
@@ -9325,7 +9343,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
      int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
-@@ -1164,7 +1570,9 @@ void NanoMenu::handleSettingsTreeLeft() {
+@@ -1164,7 +1574,9 @@ void NanoMenu::handleSettingsTreeLeft() {
  }
  
  void NanoMenu::handleSettingsTreeRight() {
@@ -9335,7 +9353,7 @@ index 6ea6d3295dd..a4c8c9fcde9 100644
      if (mSettingsTreeSelected < 0 ||
          mSettingsTreeSelected >= (int)mSettingsTreeVisible.size()) return;
      int nodeIdx = mSettingsTreeVisible[mSettingsTreeSelected];
-@@ -1174,6 +1582,8 @@ void NanoMenu::handleSettingsTreeRight() {
+@@ -1174,6 +1586,8 @@ void NanoMenu::handleSettingsTreeRight() {
          settingsCycleListValue(nodeIdx, 1);
      } else if (node.type == SettingNodeType::kCategory) {
          settingsTreePushCategory(nodeIdx);
@@ -35150,7 +35168,7 @@ index 00000000000..54797899065
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
 new file mode 100644
-index 00000000000..a12bd9e8cb3
+index 00000000000..688fb8f428c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadRemap.h
 @@ -0,0 +1,315 @@
@@ -35202,7 +35220,7 @@ index 00000000000..a12bd9e8cb3
 +
 +// Button Combo Map: the second button of a combo counts only when it goes down within this long of
 +// the first (either order). gammapad's own window for its button chords (BrowserMode.cpp's
-+// COMBO_WINDOW_MS, 200 ms, the same as NanoHotkeyCombo.h's kWindowMs). Guess: InputTransformer.cpp's
++// COMBO_WINDOW_MS, 200 ms, when this was written; the hotkey combo has no window any more). Guess: InputTransformer.cpp's
 +// combo window is not in the patch; this is the value gammapad uses elsewhere.
 +inline constexpr int kComboWindowMs = 200;
 +
@@ -35832,10 +35850,10 @@ index 00000000000..725ab1513da
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h b/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h
 new file mode 100644
-index 00000000000..0be2fc63bb8
+index 00000000000..954e7d94657
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPadTransform.h
-@@ -0,0 +1,666 @@
+@@ -0,0 +1,688 @@
 +/* SPDX-License-Identifier: Apache-2.0 OR MIT
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -35863,6 +35881,7 @@ index 00000000000..0be2fc63bb8
 + *      guess); the stick then rests for games. D-Pad to Analog (dpad_to_analog): the d-pad pushes the
 + *      left stick fully; the d-pad then rests for games. DPAD/Analog Swap sets both, so each drives
 + *      the other. Guess: that the converted input rests is read from the rows' names and the Swap.
++ *      Then the sticks the built-in D-pad stands in for (Oriented; NanoDpadAxis.h).
 + *   4. Axis Remap and Button Remap (remap_axis, remap_btn): an input goes to its rule's target
 + *      instead of its own code; where two inputs reach one axis, the one further from rest wins (a
 + *      stick that lies idle a little off its middle never keeps the other one out).
@@ -36134,6 +36153,15 @@ index 00000000000..0be2fc63bb8
 +    std::set<int> axes;
 +};
 +
++// The sticks the built-in D-pad (and face buttons) stand in for (NanoDpadAxis.h), as directions: -1 left or
++// up, 1 right or down, 0 where they push nothing. They join in step 3, as D-Pad to Analog's stick does:
++// after Invert, Global Sensitivity and Analog to D-Pad, before the remaps. Full travel on each axis.
++struct Oriented {
++    int x = 0, y = 0;    // the left stick
++    int rx = 0, ry = 0;  // the right one
++    bool any() const { return x != 0 || y != 0 || rx != 0 || ry != 0; }
++};
++
 +class Pipeline {
 + public:
 +    // A new configuration; true when it differs from the one in use, whose state (the d-pad and
@@ -36146,7 +36174,9 @@ index 00000000000..0be2fc63bb8
 +    }
 +    const Config& config() const { return config_; }
 +    // Whether apply changes anything; when not, the caller need not call it.
-+    bool active() const { return !config_.identity(); }
++    bool active() const { return !config_.identity() || oriented_.any(); }
++    // What the next apply adds in step 3. The caller sets it with each state it gives.
++    void setOriented(const Oriented& o) { oriented_ = o; }
 +    void reset() {
 +        dpad_ = DpadHold{};
 +        axisDown_.clear();
@@ -36192,6 +36222,10 @@ index 00000000000..0be2fc63bb8
 +        } else {
 +            dpad_ = DpadHold{};
 +        }
++        pushStick(&s, kAbsX, oriented_.x);
++        pushStick(&s, kAbsY, oriented_.y);
++        pushStick(&s, kAbsRX, oriented_.rx);
++        pushStick(&s, kAbsRY, oriented_.ry);
 +        // 4. Axis Remap, then Button Remap.
 +        if (!c.remapAxes.empty()) {
 +            std::map<int, int32_t> axes;
@@ -36329,6 +36363,11 @@ index 00000000000..0be2fc63bb8
 +        if (travelOf(v) > travelOf(it->second)) it->second = v;
 +    }
 +
++    // A direction as a stick's axis, all the way; none leaves the axis to the stick itself.
++    static void pushStick(State* s, int code, int dir) {
++        if (dir != 0) s->axes[code] = dir < 0 ? kNormMin : kNormMax;
++    }
++
 +    // Step 3. The d-pad as it came is the hat and the BTN_DPAD keys together; the d-pad that goes on is
 +    // written as the hat (resolve makes it the BTN_DPAD keys on a device without one).
 +    void dpadStep(State* s) {
@@ -36371,8 +36410,8 @@ index 00000000000..0be2fc63bb8
 +        const bool ol = dpad_.left || (keep && l), orr = dpad_.right || (keep && r);
 +        const bool ou = dpad_.up || (keep && u), od = dpad_.down || (keep && d);
 +        if (c.dpadToAnalog) {
-+            if (l != r) s->axes[kAbsX] = l ? kNormMin : kNormMax;
-+            if (u != d) s->axes[kAbsY] = u ? kNormMin : kNormMax;
++            pushStick(s, kAbsX, (r ? 1 : 0) - (l ? 1 : 0));
++            pushStick(s, kAbsY, (d ? 1 : 0) - (u ? 1 : 0));
 +        }
 +        s->keys.erase(kBtnDpadUp);
 +        s->keys.erase(kBtnDpadDown);
@@ -36492,6 +36531,7 @@ index 00000000000..0be2fc63bb8
 +    }
 +
 +    Config config_;
++    Oriented oriented_;
 +    DpadHold dpad_;
 +    std::vector<bool> axisDown_;
 +    std::set<int> prevKeys_;
@@ -41402,7 +41442,7 @@ index 00000000000..6521f734b0c
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
 new file mode 100644
-index 00000000000..868e73a14a6
+index 00000000000..571a0db93f5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoProvisionFile.h
 @@ -0,0 +1,165 @@
@@ -41486,7 +41526,7 @@ index 00000000000..868e73a14a6
 +
 +// What a rule may depend on besides its file (nano-144 builds 52-54, CU-SYNC54).
 +struct RuleState {
-+    bool comboOnSticks = false;   // the hotkey combo is L3 + R3 with Universal Hotkeys on
++    bool comboOnSticks = false;   // "stickClicks" rules bind nothing (a "while" not met)
 +    // Controller Enable (persist.gammaos.gamepad.enable): off, the player-binding rules (playerRule)
 +    // write and record nothing (nanohotkeys::ProvisionState has the reason).
 +    bool controllerEnable = true;
@@ -41496,12 +41536,12 @@ index 00000000000..868e73a14a6
 +};
 +// provisionFile with a state: also "mkdir" (make the file's folder, with a template),
 +// "requires" (apply only once another file has a line; not yet counts as applied) and
-+// "stickClicks"/"freeKey" binds (taken off while the combo is on the sticks, or when the
++// "stickClicks"/"freeKey" binds (taken off while comboOnSticks, or when the
 +// user bound the same key elsewhere).
 +//
 +// "while" (CU-DS-SIDE-DEFAULT; "stickClicks" rules only): {"file", "values"}, numbers in another of the
 +// app's preference files, in the same folder. While one of them is there with another value, the rule does
-+// as while the combo is on the sticks: it binds nothing and takes Nano's own binds off. A value or a file
++// as with comboOnSticks: it binds nothing and takes Nano's own binds off. A value or a file
 +// that is missing stands in nobody's way. SeedlessDS: no moved screens in ctrl_layout.xml.
 +//
 +// "once" (owner54-6, nano-144 8a0ad128; ini, retroarch_cfg, xml_prefs and json_keys): each key is
@@ -60475,215 +60515,3 @@ index 00000000000..50c65e2f76e
 +}
 +
 +}  // namespace nanoshare
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
-new file mode 100644
-index 00000000000..081339c400b
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
-@@ -0,0 +1,206 @@
-+/*
-+ * Copyright (C) 2026 GammaOS
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ */
-+
-+// Network Shares' configuration as Nano reads and writes it: where a share is stored, its checks,
-+// and the reason its last connection failed. Moved into Nano from the gammaos-sharefs daemon's
-+// share_config.h and .cpp (SHARES, docs/linux/DECISIONS.md CU-SHARES) so both builds compile the
-+// same storage code; the menu is NanoMenuShares.cpp.
-+//
-+// A share is a slot of system properties, the same keys on both builds:
-+//
-+//   persist.gammaos.share.<n>.name      display name, also the directory under /mnt/shares
-+//   persist.gammaos.share.<n>.type      smb | nfs | webdav | ftp
-+//   persist.gammaos.share.<n>.host      hostname or address
-+//   persist.gammaos.share.<n>.port      optional, 0/unset = protocol default
-+//   persist.gammaos.share.<n>.path      SMB share name, or remote directory for WebDAV/FTP/NFS
-+//   persist.gammaos.share.<n>.user      empty = guest/anonymous
-+//   persist.gammaos.share.<n>.pass      the stored password (platform/seams/ShareSecrets.h)
-+//   persist.gammaos.share.<n>.domain    SMB workgroup, optional
-+//   persist.gammaos.share.<n>.tls       1 = https (WebDAV) / ftps (FTP)
-+//   persist.gammaos.share.<n>.insecure  1 = with tls, accept a self-signed certificate
-+//   persist.gammaos.share.<n>.ro        1 = mount read-only
-+//   persist.gammaos.share.<n>.enabled   1 = mount it
-+//   sys.gammaos.share.<n>.error         why the last attempt failed (ShareSecrets.h's errorKey)
-+//
-+// What mounts a share differs. On Android, init starts one gammaos-sharefs daemon per enabled slot
-+// (its rc triggers on .enabled) and the daemon reads the same keys through share_config.cpp, which
-+// Settings and TvSettings mirror in Java. On Linux, thimsy-session's Shares module watches the keys
-+// and mounts SMB and NFS shares with the kernel's clients (linux/docs/session.md, "Network shares").
-+// Either way the mount appears at /mnt/shares/<name>.
-+//
-+// Only the password's encoding and the error key's name are the platform's (ShareSecrets.h). The
-+// firmware's encoding is the daemon's own, called from libgammaos_sharecfg, so a share written here
-+// is byte for byte what the daemon, Settings and TvSettings expect. The names live in namespace
-+// nanoshare so they never clash with share_config.cpp's gammaos::sharefs, which the firmware links.
-+
-+#ifndef NANO_SHARE_CONFIG_H
-+#define NANO_SHARE_CONFIG_H
-+
-+#include <stddef.h>
-+
-+#include <string>
-+#include <vector>
-+
-+namespace nanoshare {
-+
-+enum class ShareType {
-+    kUnknown = 0,
-+    kSmb,      // SMB2/SMB3
-+    kWebdav,   // WebDAV over HTTP(S)
-+    kFtp,      // FTP/FTPS
-+    kNfs,      // NFS
-+};
-+
-+ShareType shareTypeFromString(const std::string& s);
-+const char* shareTypeName(ShareType t);      // "SMB", "NFS", ... for display
-+const char* shareTypeKey(ShareType t);       // "smb", "nfs", ... as stored
-+
-+// A share as configured by the user.
-+struct ShareConfig {
-+    int         slot = 0;  // 1..kMaxShares; which persist.gammaos.share.<n>.* set this came from
-+    std::string name;      // display name, also the directory under /mnt/shares
-+    ShareType   type = ShareType::kUnknown;
-+    std::string host;      // hostname or address
-+    int         port = 0;  // 0 = protocol default
-+    std::string path;      // SMB share name, or the remote directory for WebDAV/FTP/NFS
-+    std::string user;      // empty = anonymous / guest; unused for NFS, which
-+                           // authorises by address rather than by credentials
-+    std::string password;  // plain text in memory; encoded on the way to a property
-+    std::string domain;    // SMB workgroup, optional
-+    bool        readOnly = false;
-+    bool        enabled = false;   // the user's intent, not whether it is mounted right now
-+    // Encrypt the connection: https for WebDAV, ftps for FTP. Its own flag rather than inferred from
-+    // the port, because a NAS commonly serves WebDAV over TLS on a port of its own (Synology's
-+    // default is 5006). Ignored by SMB, which negotiates its own encryption, and by NFS.
-+    bool        useTls = false;
-+    // With useTls, accept a server certificate that does not chain to a system CA or does not match
-+    // the host name (home NAS boxes almost always present a self-signed one).
-+    bool        allowSelfSigned = false;
-+};
-+
-+// How many shares the system offers. Kept small deliberately: each one holds a connection, and
-+// these are memory-constrained devices.
-+constexpr int kMaxShares = 4;
-+
-+// Read every configured share, in slot order. Passwords come back decoded.
-+std::vector<ShareConfig> loadShares();
-+
-+// Read one slot (1..kMaxShares). Returns false if that slot has no share in it.
-+bool loadShare(int slot, ShareConfig* out);
-+
-+// Longest value a system property holds (PROP_VALUE_MAX - 1). A longer one is not stored at all.
-+constexpr size_t kMaxPropValue = 91;
-+
-+// The first field of cfg too long to store, as a sentence ("The password is too long."), or ""
-+// when everything fits. The password is stored hex-encoded, so it may be half as long.
-+std::string shareTooLong(const ShareConfig& cfg);
-+
-+// Write a share into its slot. Encodes the password. Does not start or stop anything. False, with
-+// nothing written, when a field is too long (shareTooLong), or when a property write failed.
-+bool saveShare(const ShareConfig& cfg);
-+
-+// Whether a share edited from a to b connects in another way: any field but the slot, the name (a
-+// rename has rules of its own in the editor) and enabled.
-+bool connectionChanged(const ShareConfig& a, const ShareConfig& b);
-+
-+// Save an edit: before is the slot as stored, after the same slot edited. A share that is switched on
-+// and connects in another way now reconnects at once, on both builds: it is switched off, its keys are
-+// written, and it is switched on again, so whatever mounts it never sees half of an edit (the old
-+// password with the new server), and the old connection is gone first. An edit that leaves it
-+// incomplete (shareProblem) leaves it off. False when it could not be saved: nothing is written when a
-+// field is too long; after a failed write the old settings are put back and connected again, and a
-+// share whose old settings cannot be put back either stays off.
-+bool saveShareEdit(const ShareConfig& before, const ShareConfig& after);
-+
-+// Save an edit after which the share is not to come back by itself: a rename (its folder is its name) or
-+// another type (the other fields were typed for the old one). A share that is switched on is switched off
-+// first and stays off. False as in saveShareEdit: a share whose edit was not saved is on as it was.
-+bool saveShareSwitchedOff(const ShareConfig& before, const ShareConfig& after);
-+
-+// What Add Share makes in a free slot: a share of this type named "Share <slot>", or the first such name no
-+// other share has. Not stored yet.
-+ShareConfig newShare(int slot, ShareType type);
-+
-+// Whether a and b are set up the same, name included (not whether they are on). A new share for which this
-+// still holds against newShare() is one nobody typed anything into.
-+bool sameSettings(const ShareConfig& a, const ShareConfig& b);
-+
-+// Text typed into a field, without the blanks around it: a server address with one is never found, and
-+// nothing on the screen shows why. Not for a password.
-+std::string trimmed(const std::string& s);
-+
-+// A port as typed: blank or 0 is the protocol's default (0). False, with *port as it was, for anything but
-+// a number up to 65535, so that a slip is not stored as the default.
-+bool parsePort(const std::string& text, int* port);
-+
-+// Clear a slot completely, stopping its mount first. False when a write failed (on Linux a full disk): the
-+// share then still has its name, so it stays in the list and can be removed again.
-+bool deleteShare(int slot);
-+
-+// The first unused slot, or 0 when all of them are taken.
-+int firstFreeSlot();
-+
-+// The slot of another share with this name (onlyOn: one that is switched on), or 0. A share's folder is
-+// its name, so two switched-on shares of one name would be mounted over each other.
-+int otherShareNamed(const std::string& name, int slot, bool onlyOn);
-+
-+// Set the enabled flag, which is what starts or stops the mount (init's trigger on Android,
-+// thimsy-session's key watch on Linux). False when it could not be written.
-+bool setShareEnabled(int slot, bool enabled);
-+
-+// Where a share appears: the platform's mount root (ShareSecrets.h, /mnt/shares on both builds),
-+// then the share's name.
-+std::string shareMountPoint(const std::string& name);
-+
-+// Is this share's mount live right now? Reads the kernel mount table, so it never blocks on an
-+// unreachable server the way statting the mount point would.
-+bool isShareMounted(const std::string& name);
-+
-+// The same check on mountinfo text; the kernel writes a space in a path as \040.
-+bool mountInfoHasMountPoint(const std::string& mountinfo, const std::string& mountPoint);
-+
-+// Whether the share a file lies on is there (Quick Resume at boot, before the network is up). From the
-+// kernel's mount table and the shares' keys only: never the file or its server.
-+enum class PathShare {
-+    kReady,     // on no share, or its share is mounted
-+    kAwaited,   // its share is switched on and not mounted yet
-+    kOff,       // its share is switched off or deleted: it does not come by itself
-+};
-+PathShare pathShare(const std::string& path);
-+
-+// The same on mountinfo text.
-+PathShare pathShareIn(const std::string& path, const std::string& mountinfo);
-+
-+// Everything wrong with this share that would stop it mounting, as a short sentence, or "" when it
-+// looks complete. Used to explain a greyed-out Enable rather than letting the mount fail silently.
-+std::string shareProblem(const ShareConfig& cfg);
-+
-+// Why a share that is switched on is not mounted, as the mounter last recorded it in
-+// sys.gammaos.share.<n>.error (cleared once the share mounts and when it is switched off). It is a
-+// sys. property rather than persist. because it only describes this boot's attempts.
-+enum class ShareError {
-+    kNone = 0,
-+    kUnreachable,   // nothing answered at the address and port
-+    kSignIn,        // the server refused the user name or password
-+    kNotFound,      // no such SMB share, or no such folder on the server
-+    kDenied,        // signed in (or NFS) but the server refused access
-+    kCertificate,   // TLS certificate not trusted: self-signed or for another name
-+    kTls,           // the encrypted connection could not be set up at all
-+    kProtocol,      // something answered, but not as the chosen protocol
-+    kFailed,        // anything else
-+};
-+
-+const char* shareErrorKey(ShareError e);              // as stored, "" for kNone
-+ShareError shareErrorFromKey(const std::string& key);
-+ShareError shareError(int slot);
-+// A short label for the status row ("Sign-in refused") and a sentence on what to do about it.
-+const char* shareErrorLabel(ShareError e);
-+std::string shareErrorHint(ShareError e, ShareType type);
-+
-+}  // namespace nanoshare
-+
-+#endif  // NANO_SHARE_CONFIG_H

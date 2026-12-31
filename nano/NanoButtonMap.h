@@ -27,9 +27,12 @@
 #include <array>
 #include <cstdint>
 #include "NanoSlots.h"
+#include "NanoBrowserPad.h"
+#include "NanoDpadAxis.h"
 #include <cstdlib>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -209,6 +212,11 @@ struct PadModel {
     bool readByPrint = false;
     // The emulator of the map gets these four buttons by that print, as an Xbox pad's (givenByPrint).
     bool givenByPrint = false;
+    // D-pad Acts As (NanoDpadAxis.h), the built-in pad's only: the device's sticks (both: not offered, no hotkey
+    // rows) and the mode in use.
+    dpadaxis::Sticks sticks;
+    dpadaxis::Mode dpadAxis = dpadaxis::Mode::Dpad;
+    dpadaxis::Faces faces = dpadaxis::Faces::Diamond;   // where its four face buttons lie (device.json's face_layout)
     std::array<std::string, kPhysCount> label{};   // printed names ("" when the pad lacks it)
     std::array<bool, kPhysCount> present{};
     std::vector<std::pair<Input, Phys>> sends;     // every Input the pad can send -> its button
@@ -319,6 +327,7 @@ struct BrowserRow {
     std::string cursorAction; // in cursor mode, "" = same
     std::string noBookmarks;  // the action in a browser without bookmarks (Linux's Cog), "" = same; a row
                               // with this one only is that browser's alone
+    std::set<std::string> layouts;   // browserpad::name of the layouts that have the row, empty = all
 };
 struct Catalog {
     std::map<std::string, Drawing> drawings;
@@ -582,6 +591,8 @@ struct ReaderEnv {
     // Controllers makes them one); 0 when unknown. Two or more add the arcade panel's
     // note that each pad's Select and Start are its player's Coin and Start.
     int players = 0;
+    // The handheld's own controller has L3 and R3 (devkeys::Map::stickClicks): the hotkey combo's rule.
+    bool stickClicks = true;
     // Whether the remap file at devicePath with this text is Thimsy's own (its record in the
     // ownership sidecar, NanoOwnedFiles.h, still matches: nanoarcade::ownsRemap, with `settings` the
     // game's RetroArch settings as layered, retroarch.cfg and its overrides); unset: none is.
@@ -603,6 +614,10 @@ struct ReaderEnv {
 // Whether the emulator of ctx, or the browser, gets the pad in hand's A, B, X and Y by their print:
 // PadModel::givenByPrint, for build and chordRows.
 bool givenByPrint(const ReaderPaths& paths, const Context& ctx, const PadModel& pad);
+// The buttons of PAD that a control of browser.json is ("BTN_A", "DPAD" ...); false when PAD has none.
+bool browserPhys(const ReaderEnv& env, const PadModel& pad, const std::string& control, std::vector<Phys>* out);
+// The hint of the browser controls (browserpad::hint, translated) with the names printed on PAD's buttons.
+std::string browserHintText(const char* text, const ReaderEnv& env, const PadModel& pad);
 MapResult build(const ReaderEnv& env, const Context& ctx, const PadModel& pad, const Catalog& cat);
 
 // The universal and fixed chords for the hotkeys section, then a row for each Button Combo Map combo (its

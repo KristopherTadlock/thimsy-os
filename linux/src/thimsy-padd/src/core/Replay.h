@@ -75,7 +75,7 @@
 //                                       the pad's LEDs asked to show its player (its number changed),
 //                                       the writes nano/NanoPadLights.h gives for its leds line; only
 //                                       for a node with a leds line
-//   <ms> chord summon S|hotkey NAME|quit|emergency|shader|back|menu player N
+//   <ms> chord summon S|hotkey NAME|quit|emergency|shader|back|menu|d-pad MODE player N
 //                                       what the hotkey layer did (the function button's state
 //                                       shows as its set line alone)
 //   [<ms>] set KEY="VALUE"              a store write: the summon keys Nano's overlay reads, the

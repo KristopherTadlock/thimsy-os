@@ -20,12 +20,14 @@
     },
     {
       "id": "modeonly",
+      "sticks": [],
       "match": {"ro.gammaos.device": ["dsa", "dsb"]},
       "function": [{"label": "Mode", "linux": 316, "android": "BUTTON_MODE"}],
       "stick_clicks": false
     },
     {
       "id": "backonly",
+      "sticks": ["left"],
       "match": [{"ro.board.platform": "ums512", "ro.product.vendor.manufacturer": "Anbernic"}],
       "function": [],
       "fallback": "back",
@@ -52,6 +54,7 @@
     },
     {
       "id": "spaced",
+      "sticks": ["left", "middle"],
       "match": {"ro.product.vendor.model": ["RG 406H", "RG 476H"]},
       "function": [{"label": "Anbernic", "linux": 68, "android": "F10", "gamepad_only": true}]
     },

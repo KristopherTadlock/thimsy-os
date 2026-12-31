@@ -25,6 +25,8 @@ namespace padd {
 namespace pp = thimsy::padd;
 namespace pm = android::padmerge;
 namespace ps = android::padslots;
+namespace da = android::dpadaxis;
+namespace bp = android::browserpad;
 
 // The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
 // (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h, nano/NanoKeepRule.h).
@@ -35,6 +37,12 @@ static_assert(std::string_view(pp::kVibrationDeviceKey) == android::rumbleroute:
               "the Vibration Device");
 static_assert(std::string_view(pp::kKeepRunningPkgsKey) == android::keeprule::kBackgroundPkgsKey,
               "Keep Running in Background");
+static_assert(std::string_view(pp::kDpadAxisKey) == android::dpadaxis::kModeKey &&
+              std::string_view(pp::kDpadAxisResetKey) == android::dpadaxis::kResetKey &&
+              std::string_view(pp::kDpadAxisKeptKey) == android::dpadaxis::kKeptKey &&
+              std::string_view(pp::kDpadAxisSaidKey) == android::dpadaxis::kSaidKey, "D-pad Acts As");
+static_assert(std::string_view(pp::kBrowserHintShownKey) == android::browserpad::kHintShownKey &&
+              std::string_view(pp::kBrowserHintSaidKey) == android::browserpad::kHintSaidKey, "the browser's hint");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
 
 namespace {
@@ -88,6 +96,7 @@ void Router::updateMouse() {
     // under it.
     if (mouse_.takeToggle(now_) && mouseComboAllowed()) {
         mouseWanted_ = !mouseWanted_;
+        chords_.spendCombo();  // a Select held for it was the switch's: no tap as it is let go
         host_->set(pp::kMouseActiveKey, mouseWanted_ ? "1" : "0");
         host_->route(std::string("Select + R1 held: mouse mode ") + (mouseWanted_ ? "on" : "off"));
     }
@@ -98,6 +107,7 @@ void Router::updateMouse() {
         if (merger_) {
             std::vector<OutEvent> changed;
             setPrinted(on, &changed);
+            orientDpad(on, &changed);
             if (!changed.empty()) emitPad(changed);
         }
         // A button action's tap ends on the side it began on (tapPad): the other would not know who has it down.
@@ -119,6 +129,75 @@ void Router::updateMouse() {
         host_->route(on ? "mouse mode on" : "mouse mode off");
     }
     tellMouse();
+}
+
+void Router::followDpadAxis() {
+    if (!da::offered(spec_.sticks)) return;
+    const std::string stored = host_->get(pp::kDpadAxisKey);
+    if (!dpadAxisRead_) {
+        dpadAxisRead_ = true;
+        dpadAxis_ = da::atStart(stored, da::resets(host_->get(pp::kDpadAxisResetKey)), host_->get(pp::kDpadAxisKeptKey),
+                                spec_.sticks);
+    } else {
+        da::Mode mode;
+        if (da::parse(stored, &mode) && da::allowed(mode, spec_.sticks) && mode != dpadAxis_) {
+            dpadAxis_ = mode;
+            dpadAxisSay_ = true;
+            host_->route(std::string("d-pad direction: ") + da::name(mode) + " (the menu's)");
+        }
+    }
+    storeDpadAxis();
+}
+
+void Router::chooseDpadAxis(da::Mode mode) {
+    if (!da::offered(spec_.sticks) || !da::allowed(mode, spec_.sticks)) {
+        host_->route(std::string("d-pad direction: this device has no ") + da::name(mode));
+        return;
+    }
+    dpadAxis_ = mode;
+    dpadAxisSay_ = true;
+    storeDpadAxis();
+    host_->route(std::string("d-pad direction: ") + da::name(mode));
+    if (!merger_) return;
+    std::vector<OutEvent> out;
+    orientDpad(mouse_.active(), &out);
+    if (!out.empty()) emitPad(out);
+}
+
+void Router::resetDpadAxis() {
+    if (!dpadAxisRead_ || !da::offered(spec_.sticks) || !da::resets(host_->get(pp::kDpadAxisResetKey))) return;
+    dpadAxisSay_ = false;
+    dpadAxis_ = da::Mode::Dpad;
+    storeDpadAxis();
+}
+
+void Router::dpadForMenu() {
+    if (hot_.launch().empty() || browserInFront_ || !da::offered(spec_.sticks) || !da::blocksMenus(dpadAxis_)) return;
+    host_->route("d-pad direction: the emulator's menu needs the d-pad");
+    chooseDpadAxis(da::Mode::Dpad);
+}
+
+void Router::storeDpadAxis() {
+    const std::string mode = da::name(dpadAxis_);
+    if (host_->get(pp::kDpadAxisKey) != mode) host_->set(pp::kDpadAxisKey, mode);
+    const std::string kept = da::resets(host_->get(pp::kDpadAxisResetKey)) ? std::string() : mode;
+    if (host_->get(pp::kDpadAxisKeptKey) != kept) host_->set(pp::kDpadAxisKeptKey, kept);
+}
+
+void Router::orientDpad(bool mouseMode, std::vector<OutEvent>* out) {
+    const bool on = da::offered(spec_.sticks) && !hot_.launch().empty() && !browserInFront_ && !mouseMode;
+    chords_.setDpadAxis(on);
+    if (merger_) merger_->setDpadAxis(on ? dpadAxis_ : da::Mode::Dpad, out);
+}
+
+void Router::tellDpadAxis() {
+    if (!dpadAxisSay_ || intercept_) return;
+    // Under the loading screen the session shows no notice yet: it waits for the game's pid.
+    if (!hot_.launch().empty() && host_->get(pp::kGamePidKey).empty()) return;
+    dpadAxisSay_ = false;
+    if (hot_.launch().empty()) return;  // at the home the row itself shows it
+    const long n = std::strtol(host_->get(pp::kDpadAxisSaidKey).c_str(), nullptr, 10);
+    host_->set(pp::kDpadAxisSaidKey, da::said(n < 0 || n >= 1000000 ? 1 : n + 1, dpadAxis_));
 }
 
 void Router::tellMouse() {
@@ -148,11 +227,24 @@ void Router::updateBrowser() {
     if (on && mouse_.active()) settleXform(PadMode::Browser);   // Mouse Mode hands over (below)
     if (!on && !mouse_.active()) modeXform(PadMode::Game);
     browser_.setActive(on, now_, &out);
+    // It reads the pad now, or a game does: a combo button held across that is no tap for either.
+    chords_.setBrowser(on);
+    chords_.spendCombo();
     if (!out.empty()) host_->padEvents(out);
     if (on) modeXform(PadMode::Browser);
     if (!on && !mouse_.active()) host_->mouseDevice(false);
     host_->route(on ? "browser mode on" : "browser mode off");
     if (on) updateMouse();   // Mouse Mode off while Browser Mode runs
+}
+
+void Router::usedInBrowser(bool external, const std::vector<OutEvent>& evs) {
+    if (!browser_.active() || !browser_.use(external, evs)) return;
+    // The hint, at the first use: before it the browser may still be starting. The session shows it over a
+    // running game or app only, which has its pid, and writes that it was shown; until then each browser asks.
+    if (browserHintDone_ || browser_.padLayout() == bp::Layout::Two || host_->get(pp::kGamePidKey).empty()) return;
+    browserHintDone_ = true;
+    if (host_->get(pp::kBrowserHintShownKey) == "1") return;
+    host_->set(pp::kBrowserHintSaidKey, bp::name(browser_.padLayout()));
 }
 
 Router::PadMode Router::padMode() const {
@@ -165,7 +257,9 @@ android::padxform::Config Router::builtInXform(PadMode mode) const {
         case PadMode::Game:
             break;
         case PadMode::Browser:
-            if (!ownLeftStick_) c.dpadToAnalog = false;
+            if (!ownLeftStick_ || browserLayout_ != bp::Layout::Two) c.dpadToAnalog = false;
+            // The left stick is the pointer there.
+            if (bp::leftStickPoints(browserLayout_)) c.analogToDpad = false;
             break;
         case PadMode::Mouse:
             // The four that gammapad's InputTransformer leaves out while its Mouse Mode runs.
@@ -199,11 +293,15 @@ KeyHook Router::builtInHook() {
     return [this](const std::vector<KeyEdge>& edges) {
         // Mouse Mode's combo (Select + R1 held 2 s), before anything takes the keys.
         mouse_.comboKeys(edges, mouseComboAllowed(), now_);
+        // The d-pad's directions (a device that lacks a stick) are the hotkey layer's alone.
+        std::vector<KeyEdge> buttons, dpad;
+        for (const KeyEdge& e : edges) (da::isBtnDpad(e.code) ? dpad : buttons).push_back(e);
         // A button with a Custom Button Action is the action's, press and release (core/ButtonActions.h);
         // the rest go to the Start+Select tracker and the hotkey layer as they came.
         std::vector<KeyEdge> rest;
-        std::set<uint16_t> keep = buttons_.keys(Chords::kBuiltIn, edges, now_, &fired_, &rest);
+        std::set<uint16_t> keep = buttons_.keys(Chords::kBuiltIn, buttons, now_, &fired_, &rest);
         startSelect_.keys(Chords::kBuiltIn, rest);  // published after the call (runActions)
+        rest.insert(rest.end(), dpad.begin(), dpad.end());
         const std::set<uint16_t> chordKeep = chords_.keys(Chords::kBuiltIn, rest, now_, &actions_);
         keep.insert(chordKeep.begin(), chordKeep.end());
         const std::set<uint16_t> given = chords_.takeGiven(Chords::kBuiltIn);
@@ -232,15 +330,18 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     merger_.reset(new Merger(spec_, caps, /*mergeRoom=*/true));
     merger_->setFaceTag(faceTagFor(spec_));
     merger_->setKeyHook(builtInHook());
+    merger_->setDpadKeys(da::offered(spec_.sticks));
+    chords_.setDpadKeys(da::offered(spec_.sticks));
     { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
-    // Browser Mode's sticks: right the pointer and left the wheel, as on Android, but where the device's one
-    // stick is the left. A device with none (the ARC) has a controller's, which has both. device.json says
-    // which it has: every layout declares ABS_X and ABS_Y. In Mouse Mode the left one always points.
+    // device.json says which sticks the device has: every layout declares ABS_X and ABS_Y. Browser Mode's layout
+    // is by them (CU-BROWSER-PADS); a lone stick without a name is the one it is mapped to. In Mouse Mode the
+    // left one always points.
     ownLeftStick_ = std::any_of(spec_.axes.begin(), spec_.axes.end(),
                                 [](const AxisMap& a) { return a.to == ABS_X; });
-    const bool rightStick = own.padAbs.count(ABS_RX) > 0 || !ownLeftStick_;
     mouse_.configure(merger_->layout(), spec_.back);
-    browser_.configure(merger_->layout(), rightStick, browserLowMemory_);
+    browserLayout_ = bp::layoutOf(spec_.sticks);
+    if (browserLayout_ == bp::Layout::Two && ownLeftStick_ && !own.padAbs.count(ABS_RX)) browserLayout_ = bp::Layout::Left;
+    browser_.configure(merger_->layout(), browserLayout_, browserLowMemory_);
     return merger_->layout();
 }
 
@@ -284,6 +385,7 @@ void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
     if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = kBuiltInPress;
     std::vector<OutEvent> out;
     merger_->process(e, &out);
+    usedInBrowser(/*external=*/false, out);
     if (!out.empty()) emitPad(out);
     runActions();
 }
@@ -466,6 +568,7 @@ void Router::externalEvent(int id, const SourceEvent& e, int64_t nowNs) {
     }
     if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = id;
     merger_->process(m, &out);
+    usedInBrowser(/*external=*/true, out);
     if (!out.empty()) emitPad(out);
     runActions();
 }
@@ -553,6 +656,7 @@ void Router::detachPad(int id, PadRec& p) {
             if (!out.empty()) host_->playerEvents(p.player, out);
         }
         p.source = -1;
+        if (p.player == Players::kBuiltIn) refreshPadSticks();
     }
     if (lastPressed_ == id) lastPressed_ = -1;
 }
@@ -562,6 +666,7 @@ void Router::attachPadTo(int id, PadRec& p, int player) {
     if (!core) return;  // the device is not there yet, or could not be made
     p.source = core->attachMember(p.caps, faceTagForExternal(p.info), padCodesOf(p.info));
     if (p.source < 0) return;
+    if (player == Players::kBuiltIn) refreshPadSticks();
     // A button held as it came here (from another player, or the row pressed on this pad) is no press on this
     // device, nor to the hotkey layer (adopt).
     std::set<uint16_t> keys;
@@ -582,6 +687,25 @@ void Router::attachPadTo(int id, PadRec& p, int player) {
     if (out.empty()) return;
     if (player == Players::kBuiltIn) emitPad(out);
     else host_->playerEvents(player, out);
+}
+
+void Router::refreshPadSticks() {
+    // By controller, not by node: a pair of Joy-Cons has one stick click on each. A node that is no whole pad
+    // (motion, a touchpad) says nothing by itself.
+    std::map<int, std::pair<bool, std::set<uint16_t>>> members;
+    for (const auto& [id, p] : pads_) {
+        if (p.player != Players::kBuiltIn || p.source < 0 || p.member == kBuiltInMember) continue;
+        auto& m = members[p.member];
+        m.first |= fullPad(p.caps);
+        for (const auto& b : mergedRoutes(p.caps, merger_->layout(), p.source, padCodesOf(p.info)).buttons) {
+            m.second.insert(b.second.code);
+        }
+    }
+    chords_.setPadWithoutSticks(std::any_of(members.begin(), members.end(), [](const auto& m) {
+        const std::set<uint16_t>& keys = m.second.second;
+        return m.second.first && !(keys.count(BTN_THUMBL) && keys.count(BTN_THUMBR));
+    }));
+    browser_.setCombo(chords_.config().combo, chords_.startSelectToo());
 }
 
 void Router::applyTo(int player, Merger* core, std::vector<OutEvent>* out) {
@@ -1054,7 +1178,7 @@ void Router::applySettings(int64_t nowNs) {
     // Mouse Mode's rows and switch. Controller Bindings turning off turns it off (gammapad's
     // setAllowed); the tile can still turn it on, and it then waits for Bindings.
     mouse_.setConfig(mouseConfigFrom(get));
-    browser_.setCombo(chords_.config().combo);   // gammapad's hotkeyCombo: its buttons only chord
+    browser_.setCombo(chords_.config().combo, chords_.startSelectToo());   // gammapad's hotkeyCombo: its buttons only chord
     browserInFront_ = host_->get(pp::kGameBrowserKey) == "1";
     gameKind_ = host_->get(pp::kGameKindKey);
     gameDefinition_ = host_->get(pp::kGameDefinitionKey);
@@ -1077,9 +1201,11 @@ void Router::applySettings(int64_t nowNs) {
     }
     buttons_.setIntercept(on);
     followGame();
+    followDpadAxis();
     if (merger_) {
         std::vector<OutEvent> out;
         merger_->setIntercept(on, &out);
+        orientDpad(mouse_.active(), &out);
         setPrinted(mouse_.active(), &out);
         merger_->setSwap(swap, &out);
         merger_->setCalibrating(calibrating, &out);
@@ -1121,7 +1247,7 @@ void Router::tick(int64_t nowNs) {
         // closing: the pid read last, a switch's old game is seen as closing or gone, though the loop may
         // not have come to the change yet.
         hot_.setClosing(host_->get(pp::kGameClosingKey) == "1");
-        followGamePid(host_->get(pp::kGamePidKey));
+        followGamePid(host_->get(pp::kGamePidKey), true);
     }
     hot_.tick(nowNs, &hotOut_);
     runActions();
@@ -1153,6 +1279,10 @@ int64_t Router::nextDeadlineNs() const {
     }
     for (const PadTap& t : padTaps_) {
         if (next < 0 || t.upAt < next) next = t.upAt;
+    }
+    for (const ComboTap& t : comboTaps_) {
+        const int64_t at = (t.down ? t.tap.upAt : t.tap.downAt) * HotkeyRouter::kMs;
+        if (next < 0 || at < next) next = at;
     }
     for (const auto& k : kept_) {
         if (k.second.endAt >= 0 && (next < 0 || k.second.endAt < next)) next = k.second.endAt;
@@ -1249,6 +1379,7 @@ void Router::setIntercept(bool on) {
     // A button an action tapped is not the merger's to let go: before the menu takes
     // the pad, so no game keeps it held under the menu.
     if (on) releasePadTaps(/*all=*/true);
+    if (on) runComboTaps(/*drop=*/true);
     host_->interceptChanged(on);
     // Every held output let go and every axis centred, in one batch per device (Q4's pass rule: held
     // buttons released within one frame); the inputs held now are suppressed until released.
@@ -1313,6 +1444,7 @@ bool Router::tapRequest(int client, const std::string& text, int64_t nowNs) {
         ok = action == "menu";
         if (ok) {
             host_->route("tap asked for the game's menu action");
+            dpadForMenu();
             hot_.runAfterThaw(action, now_, &hotOut_);
         } else {
             host_->route("action request refused: \"" + t + "\"");
@@ -1335,9 +1467,12 @@ void Router::runHotkey(const std::string& action) {
     hot_.run(action, now_, &hotOut_);
 }
 
-void Router::followGamePid(const std::string& gamePid) {
+void Router::followGamePid(const std::string& gamePid, bool sameLaunch) {
     // The first pid of a launch, or of one that came back, takes nothing away: there was none before it.
-    if (!hotGame_.empty() && gamePid != hotGame_) hot_.gameGone(&hotOut_);
+    if (!hotGame_.empty() && gamePid != hotGame_) {
+        hot_.gameGone(&hotOut_);
+        if (sameLaunch) resetDpadAxis();   // another launch: followGame did, or gave a resumed one its mode back
+    }
     hotGame_ = gamePid;
 }
 
@@ -1348,16 +1483,28 @@ void Router::followGame() {
     const std::string launch = !stagePid.empty() ? "stage " + stagePid : !gamePid.empty() ? "game " + gamePid : "";
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
     if (launch != hot_.launch()) {
+        const da::Mode left = dpadAxis_;
+        resetDpadAxis();
+        browser_.opened();
+        browserHintDone_ = false;
+        // The session hears a changed value only: the next browser's hint has to be one.
+        if (!host_->get(pp::kBrowserHintSaidKey).empty()) host_->set(pp::kBrowserHintSaidKey, "");
         // Keep Running (parity item 19): a launch that goes away where the image keeps apps may be
         // parked behind the home or another launch; the same launch back (its stage's pid again) was resumed, and the
         // game gets every held key let go, the press that resumed it among them.
         const std::string was = hot_.launch();
         if (!was.empty() && host_->get(pp::kKeepRunningKey) == "1") {
-            goneLaunches_.push_back(was);
+            goneLaunches_.push_back({was, left});
             if (goneLaunches_.size() > kGoneLaunchesKept) goneLaunches_.erase(goneLaunches_.begin());
         }
-        const auto back = std::find(goneLaunches_.begin(), goneLaunches_.end(), launch);
+        const auto back = std::find_if(goneLaunches_.begin(), goneLaunches_.end(),
+                                       [&launch](const GoneLaunch& g) { return g.launch == launch; });
         if (!launch.empty() && back != goneLaunches_.end()) {
+            // Going home and back is no end and no start of it: its d-pad is as it was.
+            if (dpadAxisRead_ && da::offered(spec_.sticks) && da::resets(host_->get(pp::kDpadAxisResetKey))) {
+                dpadAxis_ = back->dpadAxis;
+                storeDpadAxis();
+            }
             goneLaunches_.erase(back);
             releaseIntoGame();
         }
@@ -1379,11 +1526,17 @@ void Router::followGame() {
         if (!host_->hotkeyProfiles(host_->get(pp::kSafeModeKey) == "1", &profiles)) profiles = HotkeyProfiles();
         hot_.setProfiles(std::move(profiles));
     }
-    followGamePid(gamePid);
+    followGamePid(gamePid, launch == hot_.launch());
     hot_.setGame(definition, launch, now_, &hotOut_);
     chords_.setOwnMenu(hot_.opensMenu(), hot_.menuButton());
     hot_.setStage(!stagePid.empty());
+    const bool wasAsleep = asleep_;
     asleep_ = host_->get(pp::kPowerStateKey) == "sleeping" && host_->get(pp::kGameWokenKey) != "1";
+    if (asleep_ && !wasAsleep) {
+        // Nothing stays pressed in the sleeping game, and a combo button let go meanwhile is no tap for it.
+        chords_.spendCombo();
+        runComboTaps(/*drop=*/true);
+    }
     hot_.setHeld(intercept_, asleep_, now_, &hotOut_);
     // Dock wake: under a game, and at the home unless Nano's own sleep loop reads the buttons
     // itself (core/DockWake.h).
@@ -1490,6 +1643,7 @@ void Router::runActions() {
                     host_->summonTap(player, a.summon, summonSeq_);
                     break;
                 case ChordAction::Kind::Hotkey:
+                    if (a.hotkey == "menu") dpadForMenu();
                     // The profile's action for the game that runs (overlay.md 5.2).
                     runHotkey(a.hotkey);
                     break;
@@ -1525,6 +1679,9 @@ void Router::runActions() {
                                           OutEvent{Dev::Pad, EV_KEY, code, 0}, OutEvent{Dev::Pad, EV_SYN, SYN_REPORT, 0}});
                     }
                     break;
+                case ChordAction::Kind::Tap:
+                    if (a.key >= 0) comboTap(static_cast<uint16_t>(a.key));
+                    break;
                 case ChordAction::Kind::Function:
                     // The function button's state, for the session's function + Volume (C-9b).
                     host_->set(pp::kFnKey, a.down ? "1" : "0");
@@ -1537,7 +1694,11 @@ void Router::runActions() {
                 case ChordAction::Kind::Menu:
                     // No Nano menu over this game: the profile's own "menu" action (RetroArch's
                     // MENU_TOGGLE, a standalone's menu key; overlay.md 4.5), run here, not left as a request.
+                    dpadForMenu();
                     hot_.run("menu", now_, &hotOut_);
+                    break;
+                case ChordAction::Kind::DpadAxis:
+                    chooseDpadAxis(static_cast<da::Mode>(a.key));
                     break;
                 case ChordAction::Kind::GoHome:
                     goHome(a.quitSent);
@@ -1545,6 +1706,7 @@ void Router::runActions() {
             }
         }
     }
+    if (chords_.takeMenuButtons() && hot_.hasMenu()) dpadForMenu();
     propagateTriggerChord();
     runButtonActions();
     flushHotkeys();
@@ -1553,6 +1715,7 @@ void Router::runActions() {
     if (startSelect_.take(&startSelect)) host_->set(pp::kStartSelectKey, startSelect);
     updateBrowser();
     updateMouse();
+    tellDpadAxis();
     host_->deadline(nextDeadlineNs());
 }
 
@@ -1585,6 +1748,53 @@ void Router::padTap(uint16_t code) {
     padTaps_.push_back(PadTap{code, now_ + HotkeyRouter::kTapNs});
 }
 
+void Router::comboTap(uint16_t code) {
+    if (!merger_) return;
+    const auto last = lastComboTap_.find(code);
+    const long now = static_cast<long>(now_ / HotkeyRouter::kMs);
+    ComboTap t;
+    t.code = code;
+    t.tap = android::hkcombo::nextTap(last == lastComboTap_.end() ? nullptr : &last->second, now);
+    // The one before it may end sooner now.
+    for (auto it = comboTaps_.rbegin(); it != comboTaps_.rend(); ++it) {
+        if (it->code != code) continue;
+        it->tap = last->second;
+        break;
+    }
+    comboTaps_.push_back(t);
+    lastComboTap_[code] = t.tap;
+    runComboTaps(/*drop=*/false);
+}
+
+void Router::runComboTaps(bool drop) {
+    namespace hkcombo = android::hkcombo;
+    const long now = static_cast<long>(now_ / HotkeyRouter::kMs);
+    std::set<uint16_t> busy;  // the buttons with a tap earlier in the list
+    for (auto it = comboTaps_.begin(); it != comboTaps_.end();) {
+        std::vector<OutEvent> out;
+        if (it->down ? drop || it->tap.upAt <= now : drop) {
+            if (it->down && merger_) merger_->setTapped(it->code, false, &out);  // nothing where a menu let it go
+            const uint16_t code = it->code;
+            it = comboTaps_.erase(it);
+            // This may run late: the game still has the button up long enough before the next one.
+            const auto next = std::find_if(it, comboTaps_.end(), [code](const ComboTap& t) { return t.code == code; });
+            if (next != comboTaps_.end() && next->tap.downAt < now + hkcombo::kTapMinMs) {
+                next->tap.downAt = now + hkcombo::kTapMinMs;
+                next->tap.upAt = std::max(next->tap.upAt, next->tap.downAt + hkcombo::kTapMinMs);
+            }
+        } else {
+            if (merger_ && !it->down && it->tap.downAt <= now && !busy.count(it->code)) {
+                merger_->setTapped(it->code, true, &out);
+                it->down = true;
+                it->tap.upAt = std::max(it->tap.upAt, now + hkcombo::kTapMinMs);
+            }
+            busy.insert(it->code);
+            ++it;
+        }
+        if (!out.empty()) emitPad(out);
+    }
+}
+
 void Router::releasePadTaps(bool all) {
     for (auto it = padTaps_.begin(); it != padTaps_.end();) {
         if (!all && it->upAt > now_) {
@@ -1598,6 +1808,7 @@ void Router::releasePadTaps(bool all) {
 
 void Router::runButtonActions() {
     releasePadTaps(/*all=*/false);  // the taps that came due
+    runComboTaps(/*drop=*/false);
     buttons_.tick(now_, &fired_);
     std::vector<std::pair<int, ButtonActions::Fired>> fired;
     fired.swap(fired_);

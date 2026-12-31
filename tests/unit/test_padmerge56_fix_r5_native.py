@@ -18,7 +18,7 @@ from tests import util
 from tests.unit import test_dual_screen as dual
 from tests.unit import test_screen_arrangement as arrangement
 from tests.unit.padmerge56_tier import slow_tier
-from tests.unit.test_gammapad import AOSP_CXX, GTEST, PLANNER, STUBS, texts_or_skip, write_all
+from tests.unit.test_gammapad import AOSP_CXX, GTEST, PLANNER, STUBS, texts_or_skip, write_all, write_shared
 
 FILES = ("GamepadManager.cpp", "PadSlots.h", "TriggerGate.h", "TriggerThreshold.h")
 
@@ -48,6 +48,7 @@ HARNESS = r'''
 #include <memory>
 #include <set>
 #include <unordered_map>
+#include "NanoDpadAxis.h"
 #include "NanoPadMerge.h"
 #include "PadSlots.h"
 #include "TriggerGate.h"
@@ -147,6 +148,9 @@ public:
     android::base::CachedProperty mNanoSvcProp{"init.svc.gammaos-nano"};
     android::base::CachedProperty mShowOverlayProp{"sys.gammaos.nano.show_overlay"};
     android::base::CachedProperty mTouchOnlyProp{"sys.gammaos.nano.touch_only"};
+    android::dpadaxis::Sticks mSticks;   // the device has both
+    int mDpadWait = 0;
+    bool mGameHasPad = false;
     android::base::CachedProperty mDropInputProp{"sys.gammaos.nano.drop_input"};
     android::base::CachedProperty mRescueProp{"sys.gammaos.nano.rescue_active"};
 
@@ -154,7 +158,7 @@ public:
         for (auto& p : mPads) p = std::make_unique<VirtualGamepad>();
         mVirtualGamepad = mPads[1].get();
         TriggerGate::Config c;
-        c.keyL = c.keyR = c.enabled = true;
+        c.keyL = c.keyR = true;
         mTriggerGate.configure(c, &mPendingTriggerKeys);
         mTriggerGate.setCombo(BTN_SELECT, BTN_START);
     }
@@ -162,6 +166,7 @@ public:
     // What the harness has no use for.
     void drainBrowserPadEvents() {}
     void triggerChordAllowed(int, bool* fn, bool* combo) { *fn = *combo = true; }
+    void dpadForMenu() {}
     void restoreDeviceNode(PhysicalDevice&) {}
     void closeCompanion(SlotMember::Companion&) {}
     void applyCompanionGrabs() {}
@@ -586,6 +591,7 @@ class Behaviour(util.TestCase):
         try:
             write_all(work, FILES[1:] + ("NanoPadMerge.h", "harness.cpp"),
                       texts[1:] + [planner, HARNESS.replace("@CUT@", cut)])
+            write_shared(work)
             exe = os.path.join(work, "harness")
             self.assertOk(util.run([gxx] + AOSP_CXX + ["-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter", "-I", STUBS,
                                     "-I", work, os.path.join(work, "harness.cpp"), "-o", exe], timeout=300))

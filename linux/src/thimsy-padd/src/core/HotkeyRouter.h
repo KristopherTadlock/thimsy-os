@@ -194,6 +194,8 @@ class HotkeyRouter {
     // RetroArch, whose own setting opens its menu with those buttons ("menu" there is a command, for a game
     // Nano's menu cannot reach): sending it too would open and close the menu.
     bool opensMenu() const;
+    // It has one at all, RetroArch's too.
+    bool hasMenu() const;
     // The button that opens that menu in the emulator by itself, at its press ("own_button"); -1 for none.
     int menuButton() const;
     // A stage runs this launch: exit, force_stop and retroarch_cmd go to it.
