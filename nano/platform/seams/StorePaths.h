@@ -68,6 +68,10 @@ std::string defaultStoreDir();
 // a set or the list is fetched, on that worker.
 bool themesOnStore(const std::string& storeThemes);
 
+// The ROM folder of the platform's own game collection, which the Colorfully themes' platforms list puts
+// right after Applications and Recently Played. Android: "androidgames". Linux: "ports" (PortMaster).
+const char* featuredSystemDir();
+
 // Whether the store's drive is still on its way while the platform's own boot picture is on the screen,
 // so that waiting a moment for a file on it shows nothing new. Android (its boot screen is Nano's own,
 // NanoBootScreen.cpp) and the host: false. Linux: until the menu's first frame, while the drive

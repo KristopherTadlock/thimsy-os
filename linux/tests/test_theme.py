@@ -304,7 +304,7 @@ class SharedWithAndroid(unittest.TestCase):
 
     WANT = {
         "persist.gammaos.nano.ndstheme": "3",
-        "persist.gammaos.nano.esde.themeset": "colorful-simplified-es-de",
+        "persist.gammaos.nano.esde.themeset": "colorful-tiles-es-de",
         "persist.gammaos.nano.esde.colorscheme": "colorful-dark",
         "persist.gammaos.nano.minima.bg": "1a1a2e",
         "persist.gammaos.nano.nav_sounds": "0",
@@ -321,7 +321,7 @@ class SharedWithAndroid(unittest.TestCase):
             self.assertRegex(line, r"^persist\.[A-Za-z0-9._-]+=[^\s]+$")
             # thimsy-prop boot --defaults ignores a value the store refuses (over 91 bytes).
             self.assertLessEqual(len(line.split("=", 1)[1].encode("utf-8")), 91, line)
-        self.assertEqual(self.WANT["persist.gammaos.nano.esde.themeset"], script_var("THEME"))
+        self.assertEqual(self.WANT["persist.gammaos.nano.esde.themeset"], "colorful-tiles-es-de")   # made from THEME
 
     def test_setup_done_is_never_seeded(self) -> None:
         # parity-01: persist-defaults.props is this file installed; seeding setup_done

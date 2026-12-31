@@ -34,6 +34,8 @@ std::string defaultStoreDir() { return std::string(); }
 
 bool themesOnStore(const std::string& /*storeThemes*/) { return false; }
 
+const char* featuredSystemDir() { return "androidgames"; }
+
 bool storeOnItsWay() { return false; }
 
 std::vector<std::string> cardAliases(const std::string& /*cardRoot*/) { return {}; }

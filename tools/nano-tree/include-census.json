@@ -571,7 +571,8 @@
    "includes": [
     "nano:NanoEsdeEmulators.inc",
     "nano:NanoEsdeSystemName.h",
-    "nano:NanoEsdeSystemNames.inc"
+    "nano:NanoEsdeSystemNames.inc",
+    "nano:NanoEsdeSystemYears.inc"
    ]
   },
   "NanoEsdeTheme.cpp": {

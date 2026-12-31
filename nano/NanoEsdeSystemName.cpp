@@ -27,6 +27,13 @@ namespace esdesys {
 
 #include "NanoEsdeSystemNames.inc"
 #include "NanoEsdeEmulators.inc"
+#include "NanoEsdeSystemYears.inc"
+
+int esdeSystemReleaseYear(const std::string& esdeName) {
+    for (const auto& kv : kEsdeSystemYears)
+        if (esdeName == kv.first) return kv.second;
+    return 0;
+}
 
 bool esdeKnownSystem(const std::string& n) {
     // The first letter first: themes ask for each system they draw, at every frame.

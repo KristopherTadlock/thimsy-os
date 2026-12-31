@@ -9354,10 +9354,10 @@ index 00000000000..77092ae3d00
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp
 new file mode 100644
-index 00000000000..f9188388a7e
+index 00000000000..d6bde5dc178
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/firmware/StorePaths.cpp
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,45 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9393,6 +9393,8 @@ index 00000000000..f9188388a7e
 +std::string defaultStoreDir() { return std::string(); }
 +
 +bool themesOnStore(const std::string& /*storeThemes*/) { return false; }
++
++const char* featuredSystemDir() { return "androidgames"; }
 +
 +bool storeOnItsWay() { return false; }
 +
@@ -13889,10 +13891,10 @@ index 00000000000..0904f119286
 +}  // namespace nanoseam
 diff --git a/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
 new file mode 100644
-index 00000000000..9391acdcbe6
+index 00000000000..bf67634c2bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/platform/seams/StorePaths.h
-@@ -0,0 +1,191 @@
+@@ -0,0 +1,195 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13962,6 +13964,10 @@ index 00000000000..9391acdcbe6
 +// that folder is on a drive (StorePathsCard.h's setsGoToDrive). Asks the file system for /data's size: when
 +// a set or the list is fetched, on that worker.
 +bool themesOnStore(const std::string& storeThemes);
++
++// The ROM folder of the platform's own game collection, which the Colorfully themes' platforms list puts
++// right after Applications and Recently Played. Android: "androidgames". Linux: "ports" (PortMaster).
++const char* featuredSystemDir();
 +
 +// Whether the store's drive is still on its way while the platform's own boot picture is on the screen,
 +// so that waiting a moment for a file on it shows nothing new. Android (its boot screen is Nano's own,

@@ -3,8 +3,6 @@
 {"boot": {"quick_resume": "linux", "props": {"persist.gammaos.nano.ndstheme": "3", "persist.gammaos.nano.grab_input": "1", "sys.boot_completed": "1"}, "files": {"/storage/1234-ABCD/ROMs/gb/First Game.gb": "not a real ROM\n", "/data/system/packages.list": "org.test.bapp 10101 0 /data/user/0/org.test.bapp default 3003 0 1 1 @null\n", "/data/system/nano_app_labels.txt": "org.test.bapp|Bapp\n"}, "shell": {"unexpected": "allow"}, "emulators": {"cores": ["snes9x_libretro_android.so", "bsnes_libretro_android.so", "gambatte_libretro_android.so"], "defaults": [{"system": "snes", "core": "snes9x_libretro_android.so", "package": "", "intent": ""}, {"system": "gb", "core": "gambatte_libretro_android.so", "package": "", "intent": ""}]}}}
 {"expect": {"present_count_at_least": 5}, "within_ms": 30000}
 {"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
-{"press": "DPAD_LEFT", "note": "around the end of the platforms: Applications"}
-{"wait_ms": 500}
 {"press": "A", "note": "the grid"}
 {"wait_ms": 500}
 {"press": "B", "note": "the platforms list"}

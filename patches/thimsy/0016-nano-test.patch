@@ -6630,10 +6630,10 @@ index 00000000000..2c710f61c38
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePage_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePage_test.cpp
 new file mode 100644
-index 00000000000..fe6a7f2ec79
+index 00000000000..727abc9e72c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePage_test.cpp
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,117 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6721,12 +6721,42 @@ index 00000000000..fe6a7f2ec79
 +    EXPECT_TRUE(atEdgeRow(2, 1, -1, 4) && atEdgeRow(2, 1, +1, 4));
 +    EXPECT_TRUE(atEdgeRow(0, 0, -1, 4) && atEdgeRow(0, 0, +1, 4));   // Applications: no games
 +}
++
++TEST(EsdeSmoothScroll, AListFollowsTheFingerByPartsOfARow) {
++    const auto p = nanoesdepage::scrolled(20, 5, 0.0f, 0.25f);
++    EXPECT_EQ(p.sel, 5);
++    EXPECT_FLOAT_EQ(p.frac, 0.25f);
++    const auto q = nanoesdepage::scrolled(20, p.sel, p.frac, 0.5f);
++    EXPECT_EQ(q.sel, 6);
++    EXPECT_FLOAT_EQ(q.frac, -0.25f);
++}
++
++TEST(EsdeSmoothScroll, AListStopsAtBothEnds) {
++    EXPECT_EQ(nanoesdepage::scrolled(20, 0, 0.0f, -3.0f).sel, 0);
++    EXPECT_FLOAT_EQ(nanoesdepage::scrolled(20, 0, 0.0f, -3.0f).frac, 0.0f);
++    EXPECT_EQ(nanoesdepage::scrolled(20, 19, 0.0f, 3.0f).sel, 19);
++    EXPECT_EQ(nanoesdepage::scrolled(0, 0, 0.0f, 1.0f).sel, 0);
++    EXPECT_FLOAT_EQ(nanoesdepage::firstRow(20, 8, 2, 0.25f), 0.0f);
++    EXPECT_FLOAT_EQ(nanoesdepage::firstRow(20, 8, 9, 0.25f), 5.25f);
++    EXPECT_FLOAT_EQ(nanoesdepage::firstRow(20, 8, 19, 0.0f), 12.0f);
++    EXPECT_FLOAT_EQ(nanoesdepage::firstRow(3, 8, 2, 0.0f), 0.0f);
++}
++
++TEST(EsdeSmoothScroll, TheSelectionStaysOnAWhollyShownRow) {
++    // 3 columns, 2 rows shown: entry 1 (row 0) once row 0 is half gone moves down its column.
++    EXPECT_EQ(nanoesdepage::shownSelection(30, 1, 3, 0.5f, 2.0f), 4);
++    EXPECT_EQ(nanoesdepage::shownSelection(30, 10, 3, 0.5f, 2.0f), 4);
++    EXPECT_EQ(nanoesdepage::shownSelection(30, 4, 3, 1.0f, 2.0f), 4);
++    EXPECT_EQ(nanoesdepage::shownSelection(11, 2, 3, 2.0f, 2.0f), 8);
++    EXPECT_EQ(nanoesdepage::shownSelection(11, 11, 3, 2.0f, 2.0f), 10);   // a short last row
++    EXPECT_EQ(nanoesdepage::shownSelection(30, 0, 3, 0.6f, 1.0f), 3);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp
 new file mode 100644
-index 00000000000..04713c64099
+index 00000000000..de8074c4f3a
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,232 @@
 +#include <gtest/gtest.h>
 +
 +#include <string>
@@ -6937,6 +6967,28 @@ index 00000000000..04713c64099
 +    std::swap(h.library[0], h.library[1]);
 +    EXPECT_TRUE(h.stale());
 +}
++
++TEST(EsdePlatforms, ByReleaseAppsThenRecentThenTheCollectionThenYears) {
++    const std::vector<std::string> dirs = {"snes", "ports", "scummvm", "nes", "arcade", "genesis"};
++    const std::vector<int> years = {1990, kNoYear, 1990, 1983, kNoYear, 1988};
++    std::vector<int> list = {0, 1, 2, 3, 4, 5, kApps, kRecent};
++    orderByRelease(&list, [&](int id) { return dirs[id] == "ports"; }, [&](int id) { return years[id]; },
++                   [&](int id) { return dirs[id]; });
++    EXPECT_EQ(list, (std::vector<int>{kApps, kRecent, 1, 3, 5, 2, 0, 4}));
++}
++
++TEST(EsdePlatforms, ByReleaseWithoutTheExtrasOrTheCollection) {
++    std::vector<int> list = {0, 1};
++    orderByRelease(&list, [](int) { return false; }, [](int id) { return id == 0 ? 1994 : 1985; },
++                   [](int) { return std::string("x"); });
++    EXPECT_EQ(list, (std::vector<int>{1, 0}));
++}
++
++TEST(EsdePlatforms, TheHomeStartsOnRecentlyPlayedWhenItHasGames) {
++    EXPECT_EQ(startPlace({kApps, kRecent, 0, 1}), 1);
++    EXPECT_EQ(startPlace({kApps, 0, 1}), -1);
++    EXPECT_EQ(startPlace({}), -1);
++}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp
 new file mode 100644
 index 00000000000..ce89dc13ff5
@@ -7038,10 +7090,10 @@ index 00000000000..ce89dc13ff5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
 new file mode 100644
-index 00000000000..5bdbb0166b5
+index 00000000000..6bb0b93ed19
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemName_test.cpp
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,322 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -7356,6 +7408,13 @@ index 00000000000..5bdbb0166b5
 +                                                 "or list it in kNoEsdeSystem";
 +    }
 +    for (const auto& uid : kNoEsdeSystem) EXPECT_TRUE(seen.count(uid)) << uid << " is not in the catalog";
++}
++
++TEST(EsdeSystemName, ReleaseYears) {
++    EXPECT_EQ(android::esdesys::esdeSystemReleaseYear("nes"), 1985);
++    EXPECT_EQ(android::esdesys::esdeSystemReleaseYear("scummvm"), 1990);
++    EXPECT_EQ(android::esdesys::esdeSystemReleaseYear("arcade"), 0);
++    EXPECT_EQ(android::esdesys::esdeSystemReleaseYear("no-such-system"), 0);
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeThemeFallback_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeThemeFallback_test.cpp
 new file mode 100644
@@ -67274,116 +67333,4 @@ index 00000000000..7833eec6de8
 +    ASSERT_TRUE(formatFromVulkanName("A2B10G10R10_UINT_PACK32", &f, &unsupported));
 +    EXPECT_TRUE(unsupported);
 +    EXPECT_FALSE(formatFromVulkanName("r8g8b8a8_unorm", &f, &unsupported));
-+}
-diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTarget_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTarget_test.cpp
-new file mode 100644
-index 00000000000..de5fc0268b2
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/test/unit/shaderc/ShadercTarget_test.cpp
-@@ -0,0 +1,106 @@
-+// SPDX-License-Identifier: Apache-2.0 OR MIT
-+// Copyright (C) 2026 The Thimsy OS Project
-+//
-+// Test 12.6 (docs/linux/slang-global-shaders.md): OA-74's order of precedence for the target, the
-+// menu (Apply To), then the preset key, then the pragma, then surface (3.6). Every one of the 27
-+// combinations, written out with its expected target and origin. Each row runs the files through
-+// thimsy-shaderc's front end, as 12.1 does, which gives the preset's own target (what the bundle and
-+// .shader_target carry); then .shader_target's text is read back and gs_target_resolve_own() adds
-+// the menu, as Nano does. A slip such as the pragma beating the key would be silent on every device.
-+#include <cstring>
-+#include <string>
-+
-+#include <gtest/gtest.h>
-+
-+#include "shade/GlobalShaderModel.h"
-+#include "shaderc_test_util.h"
-+
-+using namespace shadercTest;
-+
-+namespace {
-+
-+enum Src { NONE, SURF, COMP };
-+
-+struct Row {
-+    Src menu, key, pragma;
-+    const char* target;
-+    const char* origin;
-+};
-+
-+// The rule, written down (not computed): the first source that is set wins.
-+const Row kRows[27] = {
-+    {NONE, NONE, NONE, "surface", "default"},      {NONE, NONE, SURF, "surface", "pragma"},
-+    {NONE, NONE, COMP, "composition", "pragma"},   {NONE, SURF, NONE, "surface", "preset"},
-+    {NONE, SURF, SURF, "surface", "preset"},       {NONE, SURF, COMP, "surface", "preset"},
-+    {NONE, COMP, NONE, "composition", "preset"},   {NONE, COMP, SURF, "composition", "preset"},
-+    {NONE, COMP, COMP, "composition", "preset"},   {SURF, NONE, NONE, "surface", "menu"},
-+    {SURF, NONE, SURF, "surface", "menu"},         {SURF, NONE, COMP, "surface", "menu"},
-+    {SURF, SURF, NONE, "surface", "menu"},         {SURF, SURF, SURF, "surface", "menu"},
-+    {SURF, SURF, COMP, "surface", "menu"},         {SURF, COMP, NONE, "surface", "menu"},
-+    {SURF, COMP, SURF, "surface", "menu"},         {SURF, COMP, COMP, "surface", "menu"},
-+    {COMP, NONE, NONE, "composition", "menu"},     {COMP, NONE, SURF, "composition", "menu"},
-+    {COMP, NONE, COMP, "composition", "menu"},     {COMP, SURF, NONE, "composition", "menu"},
-+    {COMP, SURF, SURF, "composition", "menu"},     {COMP, SURF, COMP, "composition", "menu"},
-+    {COMP, COMP, NONE, "composition", "menu"},     {COMP, COMP, SURF, "composition", "menu"},
-+    {COMP, COMP, COMP, "composition", "menu"},
-+};
-+
-+const char* word(Src s) { return s == SURF ? "surface" : "composition"; }
-+
-+gs_target_choice choice(Src s) {
-+    return s == SURF ? GS_TARGET_SURFACE : (s == COMP ? GS_TARGET_COMPOSITION : GS_TARGET_PRESET);
-+}
-+
-+// What persist.gammaos.shader.custom.target holds for the menu's choice (Preset's Choice: empty).
-+const char* property(Src s) { return s == SURF ? "surface" : (s == COMP ? "composition" : ""); }
-+
-+}  // namespace
-+
-+TEST(ShadercTarget, PrecedenceTable) {
-+    for (const Row& row : kRows) {
-+        SCOPED_TRACE(std::string("menu=") + property(row.menu) + " key=" + (row.key ? word(row.key) : "-") +
-+                     " pragma=" + (row.pragma ? word(row.pragma) : "-"));
-+        std::string preset = "shaders = 1\nshader0 = a.slang\n";
-+        if (row.key != NONE) preset += std::string("thimsy_target = ") + word(row.key) + "\n";
-+        const std::string pass = slangPass(row.pragma != NONE ? std::string("#pragma thimsy_target ") + word(row.pragma) + "\n" : "");
-+        const Run r = runFront(Files{{"/sh/p.slangp", preset}, {"/sh/a.slang", pass}}, "/sh/p.slangp");
-+        ASSERT_TRUE(r.ok) << r.error;
-+
-+        // Step one, shaderc: orders 2 to 4, written to .shader_target and the bundle.
-+        char line[64];
-+        gs_shader_target_format(r.front.target, line, sizeof(line));
-+        gs_target_resolved own;
-+        ASSERT_TRUE(gs_shader_target_parse(line, strlen(line), &own)) << line;
-+        EXPECT_EQ(r.front.target.target, own.target);
-+        EXPECT_EQ(r.front.target.origin, own.origin);
-+        EXPECT_NE(GS_ORIGIN_MENU, own.origin);
-+
-+        // Step two, Nano: the menu's choice on top, read as the property is read.
-+        const gs_target_resolved eff = gs_target_resolve_own(gs_custom_target_parse(property(row.menu)), own);
-+        EXPECT_STREQ(row.target, gs_target_name(eff.target));
-+        EXPECT_STREQ(row.origin, gs_target_origin_name(eff.origin));
-+
-+        // The same rule called in one step, with every input at once.
-+        const gs_target_resolved direct = gs_target_resolve(choice(row.menu), choice(row.key), choice(row.pragma));
-+        EXPECT_STREQ(row.target, gs_target_name(direct.target));
-+        EXPECT_STREQ(row.origin, gs_target_origin_name(direct.origin));
-+    }
-+}
-+
-+TEST(ShadercTarget, ShaderTargetFileIsStrict) {
-+    gs_target_resolved r;
-+    EXPECT_TRUE(gs_shader_target_parse("composition pragma\r\n", 20, &r));
-+    EXPECT_EQ(GS_TARGET_COMPOSITION, r.target);
-+    EXPECT_EQ(GS_ORIGIN_PRAGMA, r.origin);
-+    const char* bad[] = {"", "surface", "surface  default", "Surface default", "surface menu", "surface defaults", "composition\tpreset",
-+                         "composition default"};
-+    for (const char* b : bad) EXPECT_FALSE(gs_shader_target_parse(b, strlen(b), &r)) << b;
-+}
-+
-+TEST(ShadercTarget, ApplyToPropertyStaysLenient) {
-+    // Android's parseTarget: any case, quotes; anything else is Preset's Choice (GlobalShaderModel.h).
-+    EXPECT_EQ(GS_TARGET_COMPOSITION, gs_custom_target_parse(" \"Composition\" "));
-+    EXPECT_EQ(GS_TARGET_PRESET, gs_custom_target_parse("whole screen"));
-+    gs_target_choice t;
-+    EXPECT_FALSE(gs_target_parse_strict("Composition", 11, &t));
 +}

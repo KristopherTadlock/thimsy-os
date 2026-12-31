@@ -28,10 +28,14 @@
 #          no download and no checksum
 #        colorful_theme.sh prepare CACHE_DIR OUT
 #          fetch, then build
+#        colorful_theme.sh tiles OUT TILES_OUT
+#          makes the Colorful Tiles theme folder TILES_OUT, which must not
+#          exist, from OUT (colorful_tiles.py)
 #        colorful_theme.sh name
 #          prints the theme's folder name
 # Sourced (mods/50-nano.sh), it only defines the variables below and the
-# functions colorful_theme_fetch and colorful_theme_build. CACHE_DIR/fonts
+# functions colorful_theme_fetch, colorful_theme_build and
+# colorful_tiles_build. CACHE_DIR/fonts
 # keeps the Barlow Semi Condensed Medium and SemiBold files and Barlow-OFL.txt,
 # which 50-nano.sh also installs in place of Nano's own Akrobat.
 #
@@ -213,15 +217,21 @@ with these changes, under the same CC BY-NC-SA 2.0 license:
 EOF
 }
 
+# colorful_tiles_build COLORFUL_DIR OUT
+colorful_tiles_build() {
+  "${THIMSY_PYTHON:-python3}" -I "$(dirname "${BASH_SOURCE[0]}")/colorful_tiles.py" "$1" "$2"
+}
+
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
   usage() {
-    echo "usage: $0 fetch CACHE_DIR | build CACHE_DIR OUT [PICTURES_DIR] | prepare CACHE_DIR OUT | name" >&2
+    echo "usage: $0 fetch CACHE_DIR | build CACHE_DIR OUT [PICTURES_DIR] | prepare CACHE_DIR OUT | tiles OUT TILES_OUT | name" >&2
     exit 2
   }
   case "${1:-}" in
     fetch) [[ $# -eq 2 ]] || usage; colorful_theme_fetch "$2" ;;
     build) [[ $# -eq 3 || $# -eq 4 ]] || usage; colorful_theme_build "$2" "$3" "${4:-$COLORFUL_PICTURES}" ;;
     prepare) [[ $# -eq 3 ]] || usage; colorful_theme_fetch "$2"; colorful_theme_build "$2" "$3" ;;
+    tiles) [[ $# -eq 3 ]] || usage; colorful_tiles_build "$2" "$3" ;;
     name) [[ $# -eq 1 ]] || usage; echo "$THEME" ;;
     *) usage ;;
   esac

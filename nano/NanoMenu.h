@@ -2674,6 +2674,9 @@ private:
     float   mEsdeGridTransFactor = 1.0f;          // 0..1 focus scale/opacity ease (mTransitionFactor)
     int     mEsdeGridLastCursor = -1;             // previous selection, for its inverse ease
     int     mEsdeGridColumns = 1;                 // computed each grid frame; nav reads it for up/down
+    bool    mEsdeSysGridScrolls = false;          // the platforms grid has more rows than it shows
+    float   mEsdeListFrac = 0.0f;                 // a text list dragged part of a row past its selection,
+    int     mEsdeListFracSel = -1;                // which this is; another selection drops it
     nanoesdepage::Shown mEsdeShown;               // what the game list shows at once, noted as it is drawn: a page
     int     mEsdeGamelistGrid = -1;               // cache: gamelist primary is a grid (-1 unknown/0/1)
     bool    esdeGamelistIsGrid();                 // true if the loaded gamelist view's primary is a grid
@@ -3071,6 +3074,7 @@ private:
     void esdeSaveReturnPath();
     bool esdeApplyReturn();
     std::string mEsdeReturn;          // "systemId|inGamelist|cacheKey(rom path)", pending restore
+    bool mEsdeHadReturn = false;      // there was a place to go back to: it is not replaced by the default one
     int64_t mEsdeReturnReadMs = 0;    // uptime ms it was read, 0 = not yet
     // ES-DE variant triggers (ViewController per-system scan): a system with no matching game
     // media renders with the selected variant's <override useVariant> instead of the variant
@@ -3120,6 +3124,8 @@ private:
     // (up) or goes back (down); a tap opens a system or picks a game (a second tap launches it); a
     // drag scrolls the primary along its own axis, with fling.
     void esdeTouchListZone(const TouchRect& area, bool games, int axis, float pitch);
+    // A drag and flick that move by pixels: move(part of a row) is false when it can go no further.
+    void esdeTouchSmoothZone(const TouchRect& area, bool games, float rowPitch, std::function<bool(float)> move);
     void esdeTouchEntryZone(const TouchRect& area, const TouchRect& r, bool games, int idx);
     void esdeTouchEntry(bool games, int idx);
     bool esdeTouchStep(bool games, int axis, int dir);

@@ -81,6 +81,7 @@ linux    linux/tests/                                     # the Buildroot image,
 shared   linux/tests/test_boot_sound.py                   # scripts/boot_sound.sh, both images' sound
 shared   linux/tests/test_build_guard.py                  # what keeps two builds off one machine
 shared   linux/tests/test_card_contract.py                # LIBRARY-FORMAT.md, the card both images read
+shared   linux/tests/test_colorful_tiles.py               # scripts/colorful_tiles.py, both images' tile theme
 shared   linux/tests/test_theme.py                        # scripts/colorful_theme.sh, both images' theme
 linux    tests/unit/test_ota_notices.py                   # Linux's update notices
 linux    tests/unit/test_shade_makefile.py                # libthimsy-shade's Makefile

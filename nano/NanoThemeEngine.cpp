@@ -73,7 +73,7 @@ static const char* kEsdeDataDir = "/data/system/nano_esde_themes";
 static const char* kEsdeSystemDir = "/system/etc/nano_esde_themes";
 // The default theme set, and the one a set that fails to load falls back to: Colorful
 // (Simplified), which the Thimsy build installs in kEsdeSystemDir (mods/50-nano.sh).
-static const char* kEsdeDefaultSet = "colorful-simplified-es-de";
+static const char* kEsdeDefaultSet = "colorful-tiles-es-de";
 // The ES-DE folder's themes (on the card once ES-DE was moved there).
 static std::string esdeUserThemes() {
     char d[PROPERTY_VALUE_MAX] = {};
@@ -1072,16 +1072,34 @@ void NanoMenu::esdeRebuildSysList() {
         for (auto& ch : full) ch = (char)toupper((unsigned char)ch);
         keyed.emplace_back(std::move(full), i);
     }
-    std::stable_sort(keyed.begin(), keyed.end(),
-                     [](const std::pair<std::string, int>& a, const std::pair<std::string, int>& b) {
-                         return a.first < b.first;
-                     });
+    // The Colorfully themes order the platforms by release year instead (owner, 2026-12-31).
+    const std::string& set = mEsdeDocKey.set.empty() ? mEsdeSetName : mEsdeDocKey.set;
+    const bool byRelease = set == nanoesdeplatforms::kTilesSet || set == "colorful-simplified-es-de";
+    if (!byRelease)
+        std::stable_sort(keyed.begin(), keyed.end(),
+                         [](const std::pair<std::string, int>& a, const std::pair<std::string, int>& b) {
+                             return a.first < b.first;
+                         });
     mEsdeSysList.clear();
     for (auto& kv : keyed) mEsdeSysList.push_back(kv.second);
     esdeRefreshRecent(selSys == nanoesdeplatforms::kRecent && mEsdeInGamelist);
     nanoesdeplatforms::append(&mEsdeSysList, esdePlatformShown(nanoesdeplatforms::kApps),
                               esdePlatformShown(nanoesdeplatforms::kRecent)
                                   && !esdeSys(nanoesdeplatforms::kRecent).roms.empty());
+    if (byRelease)
+        nanoesdeplatforms::orderByRelease(
+            &mEsdeSysList,
+            [this](int i) { return mXmbSystems[i].romDir == nanoseam::featuredSystemDir(); },
+            [this](int i) {
+                const auto& s = mXmbSystems[i];
+                const int y = android::esdesys::esdeSystemReleaseYear(android::esdesys::esdeArtSystemName(s.romDir, s.shortname));
+                return y ? y : nanoesdeplatforms::kNoYear;
+            },
+            [&keyed](int i) {
+                for (const auto& kv : keyed)
+                    if (kv.second == i) return kv.first;
+                return std::string();
+            });
     // Re-point the cursor at the same system after the reorder.
     if (selSys >= 0)
         for (int i = 0; i < (int)mEsdeSysList.size(); i++)
@@ -1132,6 +1150,18 @@ void NanoMenu::esdeRebuildSysList() {
         if (mEsdeReturn.empty() && !mOverlayMode && mLastPressMs == 0) {
             property_get("persist.gammaos.nano.boot_to", v, "");
             if (strncmp(v, "sys:", 4) == 0) mEsdeReturn = std::string(v + 4) + "|1|";
+        }
+        mEsdeHadReturn = !mEsdeReturn.empty();
+    }
+    // Recently Played is where a fresh home starts, also when the library brings it in later.
+    if (byRelease && mLastPressMs == 0 && !mEsdeHadReturn && !mEsdeInGamelist) {
+        const int at = nanoesdeplatforms::startPlace(mEsdeSysList);
+        if (at >= 0 && at != mEsdeSysSel) {
+            mEsdeSysSel = at;
+            mEsdeGameSel = 0;
+            mEsdeCamCursor = -1;   // no slide to it
+            mEsdeGridCursor = -1; mEsdeGridScroll = 0.0f;
+            mDisplayDirty = true;
         }
     }
     // Retried as the library loads, for a while, and never once the user has moved.
@@ -3980,7 +4010,6 @@ void NanoMenu::renderEsde() {
             float spY = primary->has("itemSpacing")
                         ? clampf(primary->getPair("itemSpacing", 1, 0.0f), 0.0f, 0.1f) * mHeight
                         : (itemScale < 1.0f ? 0.0f : ((itemScale - 1.0f) * itemH) * 0.5f);
-            if (touchRec) esdeTouchListZone(touchArea, gamelist, TouchZones::kUpDown, itemH + spY);
             float hMargin = 0.0f, vMargin = 0.0f;
             if (itemScale >= 1.0f) {
                 hMargin = (itemW * (scaleInwards ? 1.0f : itemScale) - itemW) * 0.5f;
@@ -4008,6 +4037,30 @@ void NanoMenu::renderEsde() {
             if ((float)(cursorRow + 1) > visRows) endRow = (float)(cursorRow + 1) - visRows;
             float maxScroll = fmaxf(0.0f, (float)rowsTotal - visRows);
             endRow = clampf(endRow, 0.0f, maxScroll);
+            // A grid with more rows than it shows follows the finger.
+            if (!gamelist) mEsdeSysGridScrolls = maxScroll > 0.0f;
+            if (touchRec && maxScroll > 0.0f) {
+                const float pitch = itemH + spY;
+                esdeTouchSmoothZone(touchArea, gamelist, pitch, [this, gamelist, visRows, maxScroll](float part) {
+                    const float to = std::min(maxScroll, std::max(0.0f, mEsdeGridScroll + part));
+                    if (to == mEsdeGridScroll) return false;
+                    mEsdeGridScroll = to;
+                    mEsdeGridAnimDur = 0.0f;
+                    mEsdeGridTransFactor = 1.0f;
+                    const int n = gamelist ? (int)esdeSys(esdeFocused()).roms.size() : (int)mEsdeSysList.size();
+                    int& cur = gamelist ? mEsdeGameSel : mEsdeSysSel;
+                    const int at = nanoesdepage::shownSelection(n, cur, mEsdeGridColumns, to, visRows);
+                    if (at != cur) {
+                        cur = at;
+                        mEsdeGridCursor = mEsdeGridLastCursor = at;   // no ease: the finger places the grid
+                        if (!gamelist) mEsdeGameSel = 0;
+                        esdeSfx(gamelist ? 3 : 0);
+                    }
+                    return true;
+                });
+            } else if (touchRec) {
+                esdeTouchListZone(touchArea, gamelist, TouchZones::kUpDown, itemH + spY);
+            }
             if (mEsdeGridCursor < 0) {
                 mEsdeGridScroll = endRow; mEsdeGridTransFactor = 1.0f;
                 mEsdeGridCursor = sel; mEsdeGridLastCursor = sel; mEsdeGridAnimDur = 0.0f;
@@ -4035,7 +4088,7 @@ void NanoMenu::renderEsde() {
 
             int currRow = (int)ceilf(scroll);
             int visInt = (int)ceilf(visRows);
-            bool anim = mEsdeGridAnimDur > 0.0f;
+            bool anim = mEsdeGridAnimDur > 0.0f || scroll != floorf(scroll);   // between rows: both ends show
             int startRow, loadRows = visInt + 1;
             if (currRow > 0) {
                 startRow = (anim || spY <= vMargin) ? currRow - 1 : (fractionalRows ? currRow - 1 : currRow);
@@ -4365,15 +4418,31 @@ void NanoMenu::renderEsde() {
             lineSp = lineSp < 0.5f ? 0.5f : (lineSp > 3.0f ? 3.0f : lineSp);
             float rowH = fontPx(primary, 0.045f) * FONT_CHAR_H * lineSp;
             if (rowH < 1) rowH = mHeight * 0.06f;
-            if (touchRec) esdeTouchListZone(touchArea, gamelist, TouchZones::kUpDown, rowH);
             // ES-DE TextListComponent fits ceil-ish rows: floor((size.y + lineSpacingHeight/2) /
             // entrySize) where lineSpacingHeight = entrySize - fontSize. This can fit one more row
             // than a plain floor(h/entrySize) when the remainder is at least half the extra spacing.
             float lineSpacingH = rowH - fontPx(primary, 0.045f) * FONT_CHAR_H;
             int rows = h > 0 ? (int)std::min(1000.0f, (h + lineSpacingH * 0.5f) / rowH) : 8; if (rows < 1) rows = 8;
             if (gamelist) mEsdeShown = {rows, 1};   // a page (esdePage)
-            int first = sel - rows / 2; if (first < 0) first = 0;
-            if (first > count - rows) first = count - rows > 0 ? count - rows : 0;
+            if (sel != mEsdeListFracSel) { mEsdeListFrac = 0.0f; mEsdeListFracSel = sel; }
+            // A game list follows the finger; the platforms' list steps, and loops.
+            const float frac = gamelist ? mEsdeListFrac : 0.0f;
+            const float firstAt = nanoesdepage::firstRow(count, rows, sel, frac);
+            const int first = (int)firstAt;
+            const float shift = (firstAt - (float)first) * rowH;
+            if (touchRec && gamelist) {
+                esdeTouchSmoothZone(touchArea, gamelist, rowH, [this](float part) {
+                    const int n = (int)esdeSys(esdeFocused()).roms.size();
+                    const auto to = nanoesdepage::scrolled(n, mEsdeGameSel, mEsdeListFrac, part);
+                    if (to.sel == mEsdeGameSel && to.frac == mEsdeListFrac) return false;
+                    if (to.sel != mEsdeGameSel) esdeSfx(3);
+                    mEsdeGameSel = mEsdeListFracSel = to.sel;
+                    mEsdeListFrac = to.frac;
+                    return true;
+                });
+            } else if (touchRec) {
+                esdeTouchListZone(touchArea, gamelist, TouchZones::kUpDown, rowH);
+            }
             float primC[4]; colorOf(primary, "primaryColor", 0.85f, 0.85f, 0.85f, 1, primC);
             // ES-DE: selectedColor falls back to primaryColor when the theme omits it
             // (TextListComponent), not to white.
@@ -4420,9 +4489,9 @@ void NanoMenu::renderEsde() {
             // the list; keep every row inside (x,y,w,h).
             if (w > 1 && h > 1) scissorLogicalRect(x, y, w, h);
             float clipY = y;   // higher for a first row with a Thai tone mark, which stands above the row
-            for (int r = 0; r < rows && first + r < count; r++) {
+            for (int r = 0; r < rows + (shift > 0.0f ? 1 : 0) && first + r < count; r++) {
                 int i = first + r;
-                float ry = y + r * rowH;
+                float ry = y + r * rowH - shift;
                 if (touchRec) esdeTouchEntryZone(touchArea, {x, ry, w, rowH}, gamelist, i);
                 bool cur = (i == sel);
                 std::string lbl = label(i);
@@ -6650,6 +6719,19 @@ void NanoMenu::esdeTouchListZone(const TouchRect& area, bool games, int axis, fl
                   /*single=*/!games);
 }
 
+// A step is two pixels of the drag; TouchZones carries a flick on until move() refuses.
+void NanoMenu::esdeTouchSmoothZone(const TouchRect& area, bool games, float rowPitch,
+                                   std::function<bool(float)> move) {
+    if (rowPitch <= 0.0f) return;
+    mTouch.scroll(area, TouchZones::kUpDown, 2.0f, [this, games, rowPitch, move](int dir) {
+        if (!esdeHomeTouchLive() || games != mEsdeInGamelist || mEsdeSysList.empty()) return false;
+        if (!move((float)dir * 2.0f / rowPitch)) return false;
+        mEsdeWantsFastFrame = true;
+        mDisplayDirty = true;
+        return true;
+    });
+}
+
 // An entry where it was drawn, inside the primary's box (what is clipped off is not touchable).
 void NanoMenu::esdeTouchEntryZone(const TouchRect& area, const TouchRect& r, bool games, int idx) {
     const TouchRect hit = (area.w > 1.0f && area.h > 1.0f) ? r.clippedTo(area) : r;
@@ -6710,7 +6792,8 @@ void NanoMenu::esdeTouchSwipe(int axis, int dir) {
         esdeStepSystem(step);
         esdeSfx(0);
         mDisplayDirty = true;
-    } else if (!mEsdeInGamelist || esdeFocused() == nanoesdeplatforms::kApps) {
+    } else if ((!mEsdeInGamelist && !mEsdeSysGridScrolls) || esdeFocused() == nanoesdeplatforms::kApps) {
+        // (A platforms grid that scrolls takes a drag up as scrolling, at its end too.)
         esdeSelect();
     }
 }

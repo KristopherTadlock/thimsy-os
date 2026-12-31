@@ -41,6 +41,41 @@ inline void append(std::vector<int>* list, bool apps, bool recent) {
     if (recent) list->push_back(kRecent);
 }
 
+// The theme set of the Colorfully tiles (scripts/colorful_tiles.py), ordered as Colorfully is.
+constexpr const char* kTilesSet = "colorful-tiles-es-de";
+
+// The year of a system whose release has none: it goes after the dated ones.
+constexpr int kNoYear = 9999;
+
+// The order under the Colorfully themes (owner, 2026-12-31): Applications, Recently Played, the platform's own
+// game collection (FEATURED(id): PortMaster on Linux, Android Games on Android), then the other systems by
+// YEAR(id) of release, one year's by NAME(id).
+template <class Featured, class Year, class Name>
+void orderByRelease(std::vector<int>* list, Featured featured, Year year, Name name) {
+    struct Key { int group, year; std::string name; int id; };
+    std::vector<Key> keys;
+    keys.reserve(list->size());
+    for (int id : *list) {
+        if (isExtra(id)) keys.push_back({id == kApps ? 0 : 1, 0, std::string(), id});
+        else if (featured(id)) keys.push_back({2, 0, std::string(), id});
+        else keys.push_back({3, year(id), name(id), id});
+    }
+    std::stable_sort(keys.begin(), keys.end(), [](const Key& a, const Key& b) {
+        if (a.group != b.group) return a.group < b.group;
+        if (a.year != b.year) return a.year < b.year;
+        return a.name < b.name;
+    });
+    for (size_t i = 0; i < keys.size(); i++) (*list)[i] = keys[i].id;
+}
+
+// Where a fresh home starts under the Colorfully themes (owner, 2026-12-31): Recently Played's place in LIST,
+// or -1 when it has none (nothing played), which leaves the cursor where it is.
+inline int startPlace(const std::vector<int>& list) {
+    for (size_t i = 0; i < list.size(); i++)
+        if (list[i] == kRecent) return (int)i;
+    return -1;
+}
+
 // The platform DIR (+1, -1) away from place SEL, around the ends. WITH_APPS false: from one game list to the
 // next, where Applications has no list to show. SEL when there is no other.
 inline int step(const std::vector<int>& list, int sel, int dir, bool withApps) {

@@ -208,3 +208,25 @@ TEST(EsdePlatforms, AListSortedAgainOrAMovedSystemIsRead) {
     std::swap(h.library[0], h.library[1]);
     EXPECT_TRUE(h.stale());
 }
+
+TEST(EsdePlatforms, ByReleaseAppsThenRecentThenTheCollectionThenYears) {
+    const std::vector<std::string> dirs = {"snes", "ports", "scummvm", "nes", "arcade", "genesis"};
+    const std::vector<int> years = {1990, kNoYear, 1990, 1983, kNoYear, 1988};
+    std::vector<int> list = {0, 1, 2, 3, 4, 5, kApps, kRecent};
+    orderByRelease(&list, [&](int id) { return dirs[id] == "ports"; }, [&](int id) { return years[id]; },
+                   [&](int id) { return dirs[id]; });
+    EXPECT_EQ(list, (std::vector<int>{kApps, kRecent, 1, 3, 5, 2, 0, 4}));
+}
+
+TEST(EsdePlatforms, ByReleaseWithoutTheExtrasOrTheCollection) {
+    std::vector<int> list = {0, 1};
+    orderByRelease(&list, [](int) { return false; }, [](int id) { return id == 0 ? 1994 : 1985; },
+                   [](int) { return std::string("x"); });
+    EXPECT_EQ(list, (std::vector<int>{1, 0}));
+}
+
+TEST(EsdePlatforms, TheHomeStartsOnRecentlyPlayedWhenItHasGames) {
+    EXPECT_EQ(startPlace({kApps, kRecent, 0, 1}), 1);
+    EXPECT_EQ(startPlace({kApps, 0, 1}), -1);
+    EXPECT_EQ(startPlace({}), -1);
+}
