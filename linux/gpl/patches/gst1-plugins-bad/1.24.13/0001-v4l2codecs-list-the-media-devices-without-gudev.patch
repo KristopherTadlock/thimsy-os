@@ -1,0 +1,153 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] v4l2codecs: list the media devices without GUdev
+
+GUdev needs udev's libudev, and Thimsy has libudev-zero. The media devices are
+/dev/media0 to media63, and a video node's path is its DEVNAME in sysfs, which
+is all GUdev was asked for. Thimsy's docs/linux/DECISIONS.md CU-BROWSER-H264.
+Written for Thimsy.
+
+SPDX-License-Identifier: LGPL-2.0-or-later
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+diff --git a/sys/v4l2codecs/gstv4l2codecdevice.c b/sys/v4l2codecs/gstv4l2codecdevice.c
+index 0497a1a..be1100f 100644
+--- a/sys/v4l2codecs/gstv4l2codecdevice.c
++++ b/sys/v4l2codecs/gstv4l2codecdevice.c
+@@ -26,7 +26,8 @@
+ #include "linux/media.h"
+ 
+ #include <fcntl.h>
+-#include <gudev/gudev.h>
++#include <stdio.h>
++#include <string.h>
+ #include <sys/ioctl.h>
+ #include <sys/stat.h>
+ 
+@@ -306,27 +307,46 @@ function_to_string (guint32 function)
+   return "unknown";
+ }
+ 
++/* The /dev path of a character device, from sysfs; NULL when it has none */
++static gchar *
++find_char_device_path (guint32 major_number, guint32 minor_number)
++{
++  gchar *uevent, *text = NULL, *path = NULL;
++  gchar **lines, **line;
++
++  uevent = g_strdup_printf ("/sys/dev/char/%u:%u/uevent", major_number,
++      minor_number);
++  if (g_file_get_contents (uevent, &text, NULL, NULL)) {
++    lines = g_strsplit (text, "\n", -1);
++    for (line = lines; *line && !path; line++) {
++      if (g_str_has_prefix (*line, "DEVNAME="))
++        path = g_build_filename ("/dev", *line + strlen ("DEVNAME="), NULL);
++    }
++    g_strfreev (lines);
++  }
++  g_free (text);
++  g_free (uevent);
++
++  return path;
++}
++
++#define MAX_MEDIA_DEVICES 64
++
+ GList *
+ gst_v4l2_codec_find_devices (void)
+ {
+-  GUdevClient *client;
+-  GList *udev_devices, *d;
+   GQueue devices = G_QUEUE_INIT;
++  guint n;
+ 
+-  client = g_udev_client_new (NULL);
+-  udev_devices = g_udev_client_query_by_subsystem (client, "media");
+-
+-  if (!udev_devices)
+-    GST_DEBUG ("Found no media devices");
+-
+-  for (d = udev_devices; d; d = g_list_next (d)) {
+-    GUdevDevice *udev = (GUdevDevice *) d->data;
+-    const gchar *path = g_udev_device_get_device_file (udev);
++  /* By number, so no udev library is needed to list them */
++  for (n = 0; n < MAX_MEDIA_DEVICES; n++) {
++    gchar path[32];
+     gint fd;
+     struct media_v2_topology topology;
+     GList *codec_entities, *c;
+     gboolean ret;
+ 
++    g_snprintf (path, sizeof (path), "/dev/media%u", n);
+     fd = open (path, 0);
+     if (fd < 0)
+       continue;
+@@ -355,7 +375,7 @@ gst_v4l2_codec_find_devices (void)
+       struct media_v2_pad *sink_pad;
+       struct media_v2_entity *source_entity, *sink_entity;
+       struct media_v2_intf_devnode *source_dev, *sink_dev;
+-      GUdevDevice *v4l2_udev;
++      gchar *video_path;
+ 
+       GST_DEBUG ("Analysing entity %s", entity->name);
+ 
+@@ -382,27 +402,22 @@ gst_v4l2_codec_find_devices (void)
+           || source_dev->minor != sink_dev->minor)
+         continue;
+ 
+-      v4l2_udev = g_udev_client_query_by_device_number (client,
+-          G_UDEV_DEVICE_TYPE_CHAR,
+-          makedev (source_dev->major, source_dev->minor));
+-      if (!v4l2_udev)
++      video_path = find_char_device_path (source_dev->major, source_dev->minor);
++      if (!video_path)
+         continue;
+ 
+       GST_INFO ("Found %s device %s", function_to_string (entity->function),
+           entity->name);
+       g_queue_push_tail (&devices,
+           gst_v4l2_codec_device_new (entity->name, entity->function, path,
+-              g_udev_device_get_device_file (v4l2_udev)));
+-      g_object_unref (v4l2_udev);
++              video_path));
++      g_free (video_path);
+     }
+ 
+     clear_topology (&topology);
+     g_list_free (codec_entities);
+   }
+ 
+-  g_list_free_full (udev_devices, g_object_unref);
+-  g_object_unref (client);
+-
+   return devices.head;
+ }
+ 
+diff --git a/sys/v4l2codecs/meson.build b/sys/v4l2codecs/meson.build
+index ffdc572..d0493bd 100644
+--- a/sys/v4l2codecs/meson.build
++++ b/sys/v4l2codecs/meson.build
+@@ -14,8 +14,6 @@ v4l2codecs_sources = [
+   'gstv4l2codecalphadecodebin.c',
+ ]
+ 
+-libgudev_dep = dependency('gudev-1.0', required: get_option('v4l2codecs'), allow_fallback: true)
+-
+ if get_option('v4l2codecs').disabled()
+   have_v4l2 = false
+   message('V4L2 CODECs plugin is disabled')
+@@ -36,13 +34,13 @@ else
+ endif
+ 
+ 
+-if have_v4l2 and libgudev_dep.found()
++if have_v4l2
+   gstv4l2codecs = library('gstv4l2codecs',
+     v4l2codecs_sources,
+     c_args : gst_plugins_bad_args,
+     cpp_args: gst_plugins_bad_args,
+     include_directories : [configinc],
+-    dependencies : [gstbase_dep, gstcodecs_dep, gstallocators_dep, libgudev_dep,
++    dependencies : [gstbase_dep, gstcodecs_dep, gstallocators_dep,
+                    gstpbutils_dep,],
+     install : true,
+     install_dir : plugins_install_dir,

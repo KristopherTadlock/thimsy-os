@@ -244,6 +244,13 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Android, on such a device: the first five checks, also with Digital Triggers on (Gamepad Settings), and that no Quick Menu opens after function button + a direction. Two games of one emulator after each other: the D-pad again in the second.
 - [ ] Android, before a handheld with the RG ARC's slanted buttons is added to `mods/device-keys.json`: a `"face_layout"` field there, a property PhoneWindowManager writes from it as it does for `"sticks"`, and gammapad (`DpadAxis::face`, now a diamond) and Nano's Button Map reading it.
 
+### Browser hardware H.264 (CU-BROWSER-H264, 2026-12-31): written and host-tested, not built, on no device
+- [ ] RK3566: as the browser's user, `gst-inspect-1.0 v4l2codecs` (or a `GST_DEBUG=v4l2codecs*:5` start) lists `v4l2slh264dec`; `/dev/media0` is the Hantro decoder, not the encoder's or another's, on every boot.
+- [ ] An H.264 video (plain HTML5 and YouTube) plays with the CPU far lower than before; `/proc/<web process>/fd` shows `/dev/video*` open. Seek, pause, a change of quality, full screen.
+- [ ] The picture is right: colours, no green lines at the edges, turned the right way, and whether it is zero-copy (DMABuf caps in the log, no `videoconvert`).
+- [ ] YouTube "Stats for nerds" shows `avc1`; a VP9-only WebM elsewhere still plays; VP8 (hardware) plays.
+- [ ] A device with no stateless decoder: videos play as before and YouTube stays on VP9.
+
 ### Browser full screen (CU-BROWSER-FULLSCREEN, 2026-12-31): written and host-tested, on no device
 - [ ] Every handheld with the browser: a video's full screen button (YouTube, and a plain HTML5 `<video controls>` page) fills the screen, the right way up on a turned panel, and the video plays on.
 - [ ] In full screen, B leaves it and stays on the page; the next B goes back. On a tab's first page, the first B leaves full screen and does not close the tab.

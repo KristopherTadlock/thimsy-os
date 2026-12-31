@@ -794,7 +794,8 @@ class CommittedRecipes(unittest.TestCase):
         selected = re.findall(r"(?m)^\tselect BR2_PACKAGE_GST1_PLUGINS_((?:BASE|GOOD|BAD)_PLUGIN_\w+)", cfg)
         self.assertEqual(set(selected) - {s for s, _ in self.WEBKIT_ELEMENTS.values()}, set())
         self.assertEqual(set(checked) - {p for _, p in self.WEBKIT_ELEMENTS.values()},
-                         {"coreelements", "libav", "typefindfunctions"})
+                         {"coreelements", "libav", "typefindfunctions",
+                          "v4l2codecs"})   # external.mk builds it (CU-BROWSER-H264)
 
     @unittest.skipUnless(shutil.which("sh"), "needs sh")
     def test_a_missing_gstreamer_plugin_stops_the_build(self):

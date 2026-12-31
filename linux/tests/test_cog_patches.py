@@ -353,7 +353,7 @@ class CogPatches(unittest.TestCase):
 
     def test_the_patches_with_spdx(self):
         patches = self.patches()
-        self.assertEqual([p.name[:4] for p in patches], ["%04d" % n for n in range(1, 13)])
+        self.assertEqual([p.name[:4] for p in patches], ["%04d" % n for n in range(1, 14)])
         for patch in patches:
             self.assertIn("SPDX-License-Identifier: MIT", patch.read_text())
 

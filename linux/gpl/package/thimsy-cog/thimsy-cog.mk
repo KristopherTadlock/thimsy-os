@@ -9,10 +9,10 @@
 # control, and Thimsy's patches (linux/gpl/patches/thimsy-cog/0.18.5/, MIT:
 # keys, Nano's keyboard, process/memory, tabs, input devices that may only be
 # read, the pointer, the wheel, frame pacing, memory limits, mobile pages and
-# the ad filter, folders and a small page cache, and full screen), which Buildroot applies itself:
+# the ad filter, folders and a small page cache, full screen, and H.264 for YouTube), which Buildroot applies itself:
 # BR2_GLOBAL_PATCH_DIR's <package>/<version>/. It installs cog-start, the
 # keyboard layout it names (xkb/, Thimsy's own), the list patch 0010 blocks
-# (block-ads.json, Thimsy's own too) and the web-browser feature marker
+# (block-ads.json, Thimsy's own too), patch 0013's script (h264-sites.js) and the web-browser feature marker
 # Cap::WebBrowser reads.
 THIMSY_COG_VERSION = 0.18.5
 THIMSY_COG_SITE = https://wpewebkit.org/releases
@@ -41,6 +41,8 @@ define THIMSY_COG_INSTALL_START_AND_MARKER
 			$(TARGET_DIR)/usr/share/thimsy/xkb/$(f)$(sep))
 	$(INSTALL) -D -m 0644 $(THIMSY_COG_PKGDIR)/block-ads.json \
 		$(TARGET_DIR)/usr/share/thimsy/browser/block-ads.json
+	$(INSTALL) -D -m 0644 $(THIMSY_COG_PKGDIR)/h264-sites.js \
+		$(TARGET_DIR)/usr/share/thimsy/browser/h264-sites.js
 	$(INSTALL) -D -m 0644 /dev/null \
 		$(TARGET_DIR)/usr/share/thimsy/features/web-browser
 endef

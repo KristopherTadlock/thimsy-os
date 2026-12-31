@@ -31,6 +31,14 @@ endif
 LIBXML2_CONF_OPTS += --without-icu
 LIBPSL_CONF_OPTS += -Druntime=no
 
+# v4l2codecs (CU-BROWSER-H264): the SoC's stateless video decoders, registered only where
+# /dev/media* has one. Buildroot offers it with udev's libgudev alone, and Thimsy has
+# libudev-zero; gpl/patches/gst1-plugins-bad/ takes GUdev out. Buildroot has read its recipe
+# by now and set -Dv4l2codecs=disabled, and of an option given twice Meson takes the last.
+ifeq ($(BR2_PACKAGE_THIMSY_WPEWEBKIT),y)
+GST1_PLUGINS_BAD_CONF_OPTS += -Dv4l2codecs=enabled
+endif
+
 # linux/build.sh --fetch (BUILD-4): the downloads whose hashes wait for their
 # first download (tools/pin_hashes.py --placeholders), so the fetch run takes
 # them. Buildroot passes this list to its download wrapper only while
