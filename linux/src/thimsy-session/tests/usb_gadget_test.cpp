@@ -819,3 +819,47 @@ TEST(HostHold, AsleepHoldsNothing) {
     EXPECT_FALSE(h.holds());
     EXPECT_EQ(h.deadline(), session::kNever);
 }
+
+TEST(HostHold, TheComputerIsGoneSinceThePullOrElseTheHoldsEnd) {
+    HostHold h;
+    h.update(true, true, false, false, 0);
+    h.update(false, false, false, false, 1000);   // pulled
+    h.update(false, false, false, false, 1000 + kUnplugHoldMs);
+    EXPECT_EQ(h.goneSince(1000 + kUnplugHoldMs), 1000);
+    h.update(false, true, false, false, 9000);    // back on the cable, never configured
+    h.update(false, true, false, false, 9000 + kHostGoneHoldMs);
+    EXPECT_EQ(h.goneSince(9000 + kHostGoneHoldMs), 9000 + kHostGoneHoldMs);
+    h.update(false, false, false, false, 30000);  // and pulled: from that pull, not the first
+    EXPECT_EQ(h.goneSince(31000), 30000);
+}
+
+TEST(ScreenTimeout, ReadAsNanoReadsIt) {
+    EXPECT_EQ(screenTimeoutMs(""), 60000);
+    EXPECT_EQ(screenTimeoutMs("15000"), 15000);
+    EXPECT_EQ(screenTimeoutMs("-1"), session::kNever);
+    EXPECT_EQ(screenTimeoutMs("0"), session::kNever);
+    EXPECT_EQ(screenTimeoutMs("2147483647"), session::kNever);
+    EXPECT_EQ(screenTimeoutMs("x"), session::kNever);
+}
+
+TEST(AfterHold, EndsTheTimeoutAfterTheComputerWent) {
+    AfterHold a;
+    EXPECT_FALSE(a.on());
+    a.start(1000, 60000);
+    EXPECT_EQ(a.deadline(), 61000);
+    a.expire(60999);
+    EXPECT_TRUE(a.on());
+    a.expire(61000);
+    EXPECT_FALSE(a.on());
+    EXPECT_EQ(a.deadline(), session::kNever);
+}
+
+TEST(AfterHold, NeverStaysUntilCancelled) {
+    AfterHold a;
+    a.start(1000, session::kNever);
+    a.expire(1000000000);
+    EXPECT_TRUE(a.on());
+    EXPECT_EQ(a.deadline(), session::kNever);
+    a.cancel();
+    EXPECT_FALSE(a.on());
+}

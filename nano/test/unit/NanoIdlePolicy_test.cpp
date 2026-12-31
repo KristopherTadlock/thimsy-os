@@ -157,6 +157,12 @@ TEST(IdlePolicy, StayAwakeOnPowerPausesTheTimer) {
     EXPECT_FALSE(holdScreen(only(&MenuState::stayAwakeOnPower)));
 }
 
+// Linux: the tick a computer is gone from USB restarts the countdown, and holds no screen on.
+TEST(IdlePolicy, AComputerGoneRestartsTheTimer) {
+    EXPECT_TRUE(pauseTimer(only(&MenuState::computerLeft)));
+    EXPECT_FALSE(holdScreen(only(&MenuState::computerLeft)));
+}
+
 TEST(IdlePolicy, StayAwakeSettingValues) {
     EXPECT_FALSE(stayAwakeSettingOn(""));
     EXPECT_FALSE(stayAwakeSettingOn("0"));

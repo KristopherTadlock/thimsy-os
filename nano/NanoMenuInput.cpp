@@ -1129,6 +1129,11 @@ void NanoMenu::idleSleepTick() {
     st.stayAwakeOnPower = mStayAwakeSetting.load() && mExternalPowerCached;
     st.appLaunched = property_get_bool("sys.gammaos.nano.app_launched", false);
     st.mediaPlaying = property_get_bool("sys.gammaos.nano.media_playing", false);
+    // A computer gone from USB (Linux; false on Android): the timeout counts from then.
+    static bool sComputerConnected = false;
+    const bool computer = nanoplat::get().power->computerConnected();
+    st.computerLeft = sComputerConnected && !computer;
+    sComputerConnected = computer;
     static bool sIdleSleepUnfocused = false;
     if (nanoidle::pauseTimer(st)) {
         sIdleSleepUnfocused = true;

@@ -296,6 +296,7 @@ class Session : public Services {
     int gamePgid() const override;
     bool nanoRunning() const override { return sup_.nanoRunning(); }
     void dozeReasonsChanged() override;
+    bool lidClosed() const override { return keys_.lidClosed(); }
     Env gameEnvironment(const GameInfo& game) override;
     std::vector<std::string> gpuEnvironment() const override { return gpuEnv_; }
     std::string holdNanoForLaunch() override;
@@ -2132,6 +2133,8 @@ void Session::onKeyActions(const std::vector<KeyAction>& acts) {
                     (holding_ || monoNow() - dozeAt_ >= keyConfig_.resumeIgnoreMs)) {
                     wakeFromDoze();
                 } else {
+                    // The lid closed over a doze: a wait that a closed lid ends (Module::lidClosed) is over.
+                    if (dozing_ && keys_.lidClosed()) dozeReasonsChanged();
                     doSleep();
                 }
                 break;

@@ -96,6 +96,7 @@ class FakeServices : public Services {
     int gamePgid() const override { return gamePgidValue; }
     bool nanoRunning() const override { return true; }
     void dozeReasonsChanged() override { ++dozeChanges; }
+    bool lidClosed() const override { return lidIsClosed; }
     Env gameEnvironment(const GameInfo&) override { return Env(); }
     bool watchFd(int fd, bool /*priorityOnly*/) override {
         watched.insert(fd);
@@ -150,6 +151,7 @@ class FakeServices : public Services {
 
     Ms clock = 10000;
     int dozeChanges = 0;     // how often a module said its doze reason changed
+    bool lidIsClosed = false;
     bool failSpawn = false;
     int gamePgidValue = 0;   // a game's process group while one runs
     pid_t nextPid = 700;

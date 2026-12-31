@@ -362,11 +362,44 @@ class HostHold {
     bool holds() const { return holds_; }
     // When update has something to do without an event, or kNever.
     Ms deadline() const { return until_; }
+    // Once the hold has ended: when the computer went. With the cable pulled that is the pull; with a
+    // computer still on the cable (off, asleep, the responder down) it is `now`, the hold's end.
+    Ms goneSince(Ms now) const { return !computer_ && lostAt_ != kNever ? lostAt_ : now; }
 
  private:
     bool holds_ = false;
     bool configured_ = false;
     bool computer_ = false;
+    Ms until_ = kNever;
+    Ms lostAt_ = kNever;   // the UDC left "configured", or the computer left the cable
+};
+
+// Screen Timeout (persist.thimsy.system.screen_off_timeout, ms) as Nano reads it
+// (nanoidle::timeoutFromSetting): 60 s when unset, kNever for Never (not a positive time, or
+// Android's Integer.MAX_VALUE).
+Ms screenTimeoutMs(const std::string& setting);
+
+// The hold ended behind a dark screen: the device stays up for the screen timeout, counted from the
+// computer's going, and only then suspends. Nano, which times the home's sleep, is parked then.
+class AfterHold {
+ public:
+    void start(Ms from, Ms timeout) {
+        on_ = true;
+        until_ = timeout == kNever ? kNever : from + timeout;
+    }
+    void cancel() {
+        on_ = false;
+        until_ = kNever;
+    }
+    void expire(Ms now) {
+        if (on_ && now >= until_) cancel();
+    }
+    bool on() const { return on_; }
+    // When it ends, kNever while off or with Never.
+    Ms deadline() const { return until_; }
+
+ private:
+    bool on_ = false;
     Ms until_ = kNever;
 };
 

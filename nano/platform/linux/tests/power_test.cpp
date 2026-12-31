@@ -396,6 +396,18 @@ TEST_F(PowerTest, ScreenHoldsWriteNothing) {
     }
 }
 
+// The home's countdown starts again when this goes false (NanoIdlePolicy.h computerLeft).
+TEST_F(PowerTest, AComputerIsConnectedWhileTheSessionSaysSo) {
+    std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();
+    EXPECT_FALSE(p->computerConnected());
+    for (const char* state : {"waiting", "off", "unplugged", "charger", "connecting", "failed:bind"}) {
+        ASSERT_EQ(property_set(nanolinux::power::kUsbStateKey, state), 0);
+        EXPECT_FALSE(p->computerConnected()) << state;
+    }
+    ASSERT_EQ(property_set(nanolinux::power::kUsbStateKey, "connected"), 0);
+    EXPECT_TRUE(p->computerConnected());
+}
+
 // OA-81: the screen is held only while files move, as on Android, not for the whole connection.
 TEST_F(PowerTest, FileTransferIsTheSessionsTransferWhileConnected) {
     std::unique_ptr<nanoplat::Power> p = nanolinux::power::create();

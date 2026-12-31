@@ -3,7 +3,9 @@
 #include "core/UsbGadget.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace thimsy {
@@ -425,6 +427,8 @@ void HostHold::update(bool configured, bool computer, bool udcCable, bool asleep
         return;
     }
     const bool gone = !computer && !udcCable;
+    if (configured || (computer && !computer_)) lostAt_ = kNever;
+    if (!configured && (configured_ || (computer_ && !computer))) lostAt_ = now;
     if (configured) {
         holds_ = true;
         until_ = kNever;
@@ -443,6 +447,12 @@ void HostHold::update(bool configured, bool computer, bool udcCable, bool asleep
         holds_ = false;
         until_ = kNever;
     }
+}
+
+Ms screenTimeoutMs(const std::string& setting) {
+    if (setting.empty()) return 60000;
+    const long long ms = std::strtoll(setting.c_str(), nullptr, 10);
+    return ms <= 0 || ms >= INT_MAX ? kNever : static_cast<Ms>(ms);
 }
 
 void Connection::setReady(Ms now) {

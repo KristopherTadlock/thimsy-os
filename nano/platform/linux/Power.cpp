@@ -206,6 +206,12 @@ class LinuxPower : public nanoplat::Power {
 
     // Every menu frame: the transfer key is read only while a computer is connected, so an
     // unplugged handheld reads one key, as before OA-81.
+    bool computerConnected() override {
+        char v[PROPERTY_VALUE_MAX] = {};
+        property_get(kUsbStateKey, v, "");
+        return trimmed(v) == "connected";
+    }
+
     bool fileTransferActive() override {
         char state[PROPERTY_VALUE_MAX] = {};
         property_get(kUsbStateKey, state, "");

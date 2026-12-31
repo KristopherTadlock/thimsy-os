@@ -193,6 +193,8 @@ class Services {
     // A module's doze reason ended (or began): the session ends a doze no one holds any more, from its
     // loop and not inside this call, so every module hears an event before the device suspends for it.
     virtual void dozeReasonsChanged() = 0;
+    // The lid is closed (SW_LID): an explicit sleep, which no wait of a module's own holds up.
+    virtual bool lidClosed() const { return false; }
     // The environment a game gets from the session: the GPU pack's environment, then every
     // module's gameEnvironment contribution. SESSION-LAUNCH adds overlay.md 4.2's own variables.
     virtual Env gameEnvironment(const GameInfo& game) = 0;
@@ -273,6 +275,7 @@ class Context {
     void answer(const Request& r, const std::string& result);
     int gamePgid() const;
     bool nanoRunning() const;
+    bool lidClosed() const;
     Env gameEnvironment(const GameInfo& game);
     std::vector<std::string> gpuEnvironment() const;
 

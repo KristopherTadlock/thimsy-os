@@ -776,8 +776,12 @@ the lid, `KEY_SLEEP`) turns the screen off and keeps the device up with the gadg
 running. Unlike the other dozes it sets `sys.thimsy.power.held` to `1`, so Nano is parked: only Power
 and the lid wake. "Connected" is the UDC reading `configured`; a computer on the cable that is not
 configured holds for 10 s (coming up, a bus reset, the responder started again), an unplug lets go after
-2 s (so `PlugWake` hears it first), a charger never holds. When nothing holds, the sleep completes as
-after any doze; after that suspend `held` goes back to `0` at the first lit wake.
+2 s (so `PlugWake` hears it first), a charger never holds. The hold over with the screen still off,
+`Usb` keeps the doze for Screen Timeout (`persist.thimsy.system.screen_off_timeout`, 60 s when unset)
+counted from the unplug (with a computer still on the cable, from the hold's end); Never keeps it up.
+A wake ends that wait, a computer back holds again, and a closed lid does not wait (an explicit
+sleep). Then the sleep completes as after any doze; after that suspend `held` goes back to `0` at the
+first lit wake. With the screen on, Nano's own countdown starts again when the computer goes.
 
 **The docked doze (DOZE's `Doze` module, W40-D7d).** Docked to a TV or monitor (`sys.thimsy.display.hdmi`
 or `.docked` is `1`) on outside power, a sleep is a doze, as nano-144's `nano_dock` wakelock keeps a

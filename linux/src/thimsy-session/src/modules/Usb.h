@@ -35,9 +35,11 @@
 //     again at the next look at the UDC (every second while a connection runs).
 //   - A computer connected keeps the device from suspending (core/UsbGadget.h HostHold; mtp_plan.md
 //     4.6), as Android does: a sleep (Power, the screen timeout, the lid) turns the screen off and
-//     dozes, Nano parked (sys.thimsy.power.held), the connection up; once the computer is gone the
-//     sleep completes and the device suspends. No polling of its own: the uevents and the looks a
-//     connection already has, and one timer for the hold's end.
+//     dozes, Nano parked (sys.thimsy.power.held), the connection up. The computer gone, the screen
+//     still off, the device waits out the Screen Timeout from then (usb::AfterHold; Never: it stays
+//     up) and then suspends; a wake ends the wait, a computer back holds again, a closed lid (an
+//     explicit sleep) suspends at once. No polling of its own: the uevents and the looks a
+//     connection already has, and one timer for the hold's and the wait's ends.
 //   - Publishes sys.thimsy.usb.state, sys.thimsy.usb.responder (umtprd's pid while it runs for a
 //     connection; Nano's transfer watch, OA-81, reads its byte count) and sys.thimsy.usb.serial.
 //
@@ -114,6 +116,7 @@ class UsbModule : public Module {
     usb::Gadget gadget_;
     usb::Connection conn_;
     usb::HostHold hold_;
+    usb::AfterHold after_;
     usb::SlotTable table_;
     usb::SlotSync sync_;
     std::array<uint64_t, usb::kSlotCount> bound_{};   // the filling bound on each slot's folder (0: none)
