@@ -16,7 +16,10 @@ PICO-8's save states hold the whole game (CU-PICO8-STATES). gst-libav's
 `scummvm/`: the D-pad moves its pointer on a handheld without sticks (CU-ARCD-PAD-MENUS-1). PPSSPP's
 (GPL-2.0-or-later) is in `ppsspp/`: its default L and R are the buttons SDL sends (CU-ARCD-PAD-MENUS-3).
 BusyBox's (GPL-2.0-only) is in `busybox/`: its sh runs the small tools without starting a program for each
-(CU-BOOT-1S-SYSTEM-5).
+(CU-BOOT-1S-SYSTEM-5). uMTP
+Responder's (GPL-3.0-or-later) is in `umtprd/`: an upload that stalls or is aborted ends cleanly and write
+errors reach the computer (CU-MTP-STALL); `umtprd/tests/` holds its host test's harness
+(`tests/test_umtprd_patch.py`).
 Planned: DRM fixes for PPSSPP.
 
 Thimsy's SDL series (zlib, SDL-PATCH: docs/linux/DECISIONS.md CU-SDL-PATCH) are

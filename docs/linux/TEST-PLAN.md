@@ -1151,3 +1151,15 @@ The checks of the card itself, of the starts and of updates are in TODO.md, "The
 - [ ] With a game running, pull the cable and put it back five times, noting the clock time of each, without quitting; then five times at the home. Each second: `cat /sys/class/extcon/*/state`, the UDC's state, the charger's `online`, `sys.thimsy.usb.state`. Keep the session log and dmesg. Extcon all zeros with the charger online points at the kernel's PHY; extcon showing a computer with no `uevent extcon` line points at a lost uevent.
 - [ ] Copy one large file to the same card at the home and in the same game; on a stall, note the `udc` lines, dmesg (dwc3) and `/proc/pressure/{cpu,io}`. At the home with no game, cancel a large copy in Explorer a few times and refresh: an empty or slow storage list there puts the fault in `umtprd`'s cancel.
 - [ ] No unit test for the lost-uevent count (`Netlink.cpp`, ENOBUFS): it needs a real netlink socket. To write if a way to overflow one in the tests is found.
+
+## A stalled or aborted upload (CU-MTP-STALL)
+
+`/run/thimsy/log/umtprd.log` has an `upload ended:` line for each file; keep it with the session log.
+
+- [ ] Copy a large file to the card and cancel it in Explorer, then from an Android file manager or `mtp-tools` if at hand: the half file is gone, the log says `cancelled by the host`, and the next copy works without replugging.
+- [ ] Copy a large file and pull the cable halfway: after plugging in again the half file is gone.
+- [ ] Copy a large file and suspend the computer halfway (or stop its copying program): within about 30 s the log says `stalled`, the session log `umtprd ... exited 3`, a new `umtprd` starts, the computer sees the device again, and the half file is gone.
+- [ ] Copy several GB to a slow SD card, and many small files: every file arrives whole and no line says `stalled`.
+- [ ] Copy a file over one that exists and cancel: the file is still there and the log says it stays.
+- [ ] Fill the card: the computer says there is no room, and the half file is gone.
+- [ ] Copy a file of more than 4 GiB to an exFAT card: it arrives whole.

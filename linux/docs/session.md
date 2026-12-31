@@ -2170,6 +2170,10 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   (`mount:<name>` again) and the eject answers `error:busy: a computer is copying a file on it`;
   another failure answers `error:its file transfer slot could not be detached`. With no computer,
   or a drive in no slot, the eject runs as before.
+- **A stalled or aborted upload** (CU-MTP-STALL, the patch in `linux/gpl/patches/umtprd/`). `umtprd`
+  ends itself with exit code 3 when a computer sends nothing for 30 s in the middle of a file; the
+  module starts another after its back-off, as for any `umtprd` that ends. Its log has a line for
+  Cancel, Device Reset, a disabled function and each file's end, with the byte counts.
 - **The end.** Unplug, the sleep step and the session's stop: the UDC unbound, `umtprd` sent SIGTERM,
   the slot binds detached and `sys.thimsy.usb.serial` bumped. A `umtprd` that ends on its own while
   the computer is there is `failed:responder`, and a fresh connection starts after 1, 2, 5, 10 and

@@ -1,0 +1,849 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+Subject: [PATCH] end a stalled or aborted upload cleanly, report write errors
+
+Written for Thimsy, against uMTP-Responder 1.8.1
+(https://github.com/viveris/uMTP-Responder). DECISIONS.md CU-MTP-STALL.
+
+- An upload whose host sends nothing for 30 s ends the responder (exit 3), so
+  that it is started again and USB binds anew. Only waiting in read() counts.
+- Cancel, Device Reset, a disabled function and SIGTERM get the reader out.
+- The half-written file is deleted, but only one the upload made.
+- write() errors and short writes are answered to the host.
+- Cancel, reset, disable and each transfer's end are logged with byte counts.
+
+diff -ruN a/inc/mtp_constant.h b/inc/mtp_constant.h
+--- a/inc/mtp_constant.h
++++ b/inc/mtp_constant.h
+@@ -424,6 +424,7 @@
+ #define MTP_RESPONSE_INVALID_OBJECT_FORMAT_CODE                 0x200B
+ #define MTP_RESPONSE_STORAGE_FULL                               0x200C
+ #define MTP_RESPONSE_OBJECT_WRITE_PROTECTED                     0x200D
++#define MTP_RESPONSE_STORE_FULL                                 0x200C
+ #define MTP_RESPONSE_STORE_READ_ONLY                            0x200E
+ #define MTP_RESPONSE_ACCESS_DENIED                              0x200F
+ #define MTP_RESPONSE_NO_THUMBNAIL_PRESENT                       0x2010
+diff -ruN a/inc/mtp_watch.h b/inc/mtp_watch.h
+--- a/inc/mtp_watch.h
++++ b/inc/mtp_watch.h
+@@ -0,0 +1,65 @@
++/*
++ * uMTP Responder - watch over an object transfer from the host (Thimsy)
++ *
++ * This program is free software; you can redistribute it and/or modify it under
++ * the terms of the GNU General Public License as published by the Free Software
++ * Foundation; either version 3.0 of the License, or (at your option) any later
++ * version.
++ */
++
++#ifndef _INC_MTP_WATCH_H_
++#define _INC_MTP_WATCH_H_
++
++#include <stdint.h>
++#include <sys/types.h>
++
++#include "mtp.h"
++
++/* How long one read may wait for the host during an upload. */
++#ifndef UMTP_STALL_MS
++#define UMTP_STALL_MS 30000
++#endif
++
++/* The exit code of a responder that ended on a stalled upload. */
++#define UMTP_EXIT_STALL 3
++
++enum
++{
++	UMTP_ABORT_NONE = 0,
++	UMTP_ABORT_CANCEL,
++	UMTP_ABORT_RESET,
++	UMTP_ABORT_DISABLE
++};
++
++/* First thing in main_thread(), before any other thread exists. */
++void umtp_watch_start(void);
++
++/* SendObjectInfo made this object's file and there was none before (0xFFFFFFFF: none). */
++void umtp_watch_created(uint32_t handle);
++
++/* An upload's data is due. expected < 0: size unknown. may_delete: not for an edit in place. */
++void umtp_watch_begin(uint32_t handle, const char * path, int may_delete, int64_t expected);
++
++/* 1 from umtp_watch_begin() until umtp_watch_end(). */
++int umtp_watch_active(void);
++
++/* read_usb() for the upload's thread: -1 (errno EINTR) once the upload is aborted. */
++int umtp_watch_read(mtp_ctx * ctx, unsigned char * buffer, int size);
++
++/* Bytes that are in the file. */
++void umtp_watch_written(int size);
++
++/* From the ep0 thread. No effect when no upload runs. */
++void umtp_watch_abort(int reason);
++int umtp_watch_aborted(void);
++
++/* The upload is over: logs it, and deletes a partial file this upload made. failure: NULL for done. */
++void umtp_watch_end(const char * failure);
++
++/* The command that was due data never got it: forget it, the file stays as it is. */
++void umtp_watch_drop(void);
++
++/* write() all of it; 0, or the errno. */
++int umtp_write_all(int fd, const unsigned char * buffer, int size);
++
++#endif
+diff -ruN a/src/mtp.c b/src/mtp.c
+--- a/src/mtp.c
++++ b/src/mtp.c
+@@ -31,6 +31,7 @@
+ #include <fcntl.h>
+ #include <stdio.h>
+ #include <string.h>
++#include <errno.h>
+ 
+ #include <sys/stat.h>
+ #include <unistd.h>
+@@ -49,6 +50,7 @@
+ 
+ #include "inotify.h"
+ #include "msgqueue.h"
++#include "mtp_watch.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -200,6 +202,7 @@
+ 	char * tmp_path;
+ 	uint32_t storage_flags;
+ 	int i,ret_code,ret;
++	int made;
+ 	fs_entry * entry;
+ 	int file;
+ 	filefoundinfo tmp_file_entry;
+@@ -368,12 +371,23 @@
+ 							tmp_file_entry.size = objectsize;
+ 
+ 							file = -1;
++							umtp_watch_created(0xFFFFFFFF);
++							made = 0;
+ 
+ 							if(!set_storage_giduid(ctx, storage_id))
+ 							{
++								/* A file that was not there is this upload's to delete. */
+ 								file = open(tmp_path,
+-										O_WRONLY | O_CREAT | O_TRUNC | O_LARGEFILE,
++										O_WRONLY | O_CREAT | O_EXCL | O_LARGEFILE,
+ 										S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
++								made = file != -1;
++
++								if(file == -1 && errno == EEXIST)
++								{
++									file = open(tmp_path,
++											O_WRONLY | O_CREAT | O_TRUNC | O_LARGEFILE,
++											S_IRUSR | S_IWUSR | S_IRGRP | S_IWGRP | S_IROTH | S_IWOTH);
++								}
+ 							}
+ 
+ 							restore_giduid(ctx);
+@@ -404,6 +418,8 @@
+ 							ctx->SendObjInfoSize = objectsize;
+ 							ctx->SendObjInfoOffset = 0;
+ 							*newhandle = entry->handle;
++							if(made)
++								umtp_watch_created(entry->handle);
+ 						}
+ 						else
+ 						{
+@@ -651,7 +667,33 @@
+ 	if(!ctx)
+ 		return 0;
+ 
+-	size = read_usb(ctx->usb_ctx, ctx->rdbuffer, ctx->usb_rd_buffer_max_size);
++	if(umtp_watch_active())
++	{
++		/* The command of an upload was read; its data is due. */
++		size = umtp_watch_read(ctx, ctx->rdbuffer, ctx->usb_rd_buffer_max_size);
++		if(size < 0)
++		{
++			int aborted = umtp_watch_aborted();
++
++			umtp_watch_end("usb read failed");
++			ctx->SendObjInfoHandle = 0xFFFFFFFF;
++			if(aborted)
++				return 0;
++		}
++		else if( size >= (int)sizeof(MTP_PACKET_HEADER) &&
++				 ((MTP_PACKET_HEADER *)ctx->rdbuffer)->operation != MTP_CONTAINER_TYPE_DATA )
++		{
++			umtp_watch_drop();
++		}
++	}
++	else
++	{
++		size = read_usb(ctx->usb_ctx, ctx->rdbuffer, ctx->usb_rd_buffer_max_size);
++
++		/* A late abort signal. */
++		if(size < 0 && errno == EINTR)
++			return 0;
++	}
+ 
+ 	if(size>=0)
+ 	{
+diff -ruN a/src/mtp_operations/mtp_op_getobject.c b/src/mtp_operations/mtp_op_getobject.c
+--- a/src/mtp_operations/mtp_op_getobject.c
++++ b/src/mtp_operations/mtp_op_getobject.c
+@@ -26,6 +26,8 @@
+ #include "buildconf.h"
+ 
+ #include <inttypes.h>
++
++#include <inttypes.h>
+ #include <pthread.h>
+ #include <stdio.h>
+ 
+@@ -68,6 +70,7 @@
+ 		actualsize = send_file_data( ctx, entry, 0, entry->size );
+ 		if( actualsize >= 0)
+ 		{
++			PRINT_MSG("download ended: done, %" PRId64 " bytes", (int64_t)actualsize);
+ 			*size = sz;
+ 			response_code = MTP_RESPONSE_OK;
+ 		}
+diff -ruN a/src/mtp_operations/mtp_op_sendobject.c b/src/mtp_operations/mtp_op_sendobject.c
+--- a/src/mtp_operations/mtp_op_sendobject.c
++++ b/src/mtp_operations/mtp_op_sendobject.c
+@@ -31,6 +31,9 @@
+ #include <fcntl.h>
+ #include <pthread.h>
+ #include <stdio.h>
++#include <errno.h>
++#include <stdlib.h>
++#include <string.h>
+ #include <sys/stat.h>
+ 
+ #include "logs_out.h"
+@@ -41,6 +44,7 @@
+ #include "mtp_operations.h"
+ 
+ #include "usb_gadget_fct.h"
++#include "mtp_watch.h"
+ 
+ uint32_t mtp_op_SendObject(mtp_ctx * ctx,MTP_PACKET_HEADER * mtp_packet_hdr, int * size,uint32_t * ret_params, int * ret_params_size)
+ {
+@@ -51,6 +55,10 @@
+ 	int flags;
+ 	mode_t mode;
+ 	int sz;
++	int write_error;
++	int read_error;
++	char why[128];
++	char * full_path;
+ 
+ 	if(!ctx->fs_db)
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+@@ -79,6 +87,7 @@
+ 
+ 					if( check_handle_access( ctx, entry, 0x00000000, 1, &response_code) )
+ 					{
++						umtp_watch_end("write access refused");
+ 						pthread_mutex_unlock( &ctx->inotify_mutex );
+ 
+ 						return response_code;
+@@ -101,7 +110,11 @@
+ 					{
+ 						ctx->transferring_file_data = 1;
+ 
+-						lseek64(file, ctx->SendObjInfoOffset, SEEK_SET);
++						write_error = 0;
++						read_error = 0;
++
++						if( lseek64(file, ctx->SendObjInfoOffset, SEEK_SET) < 0 )
++							write_error = errno;
+ 
+ 						sz = *size - sizeof(MTP_PACKET_HEADER);
+ 						tmp_ptr = ((unsigned char*)mtp_packet_hdr) ;
+@@ -109,10 +122,11 @@
+ 
+ 						if(sz > 0)
+ 						{
+-							if( write(file, tmp_ptr, sz) != sz)
+-							{
+-								// TODO : Handle this error case properly
+-							}
++							if( !write_error )
++								write_error = umtp_write_all(file, tmp_ptr, sz);
++
++							if( !write_error )
++								umtp_watch_written(sz);
+ 
+ 							ctx->SendObjInfoSize -= sz;
+ 						}
+@@ -130,17 +144,31 @@
+ 
+ 						while( ( sz == ctx->usb_rd_buffer_max_size ) && ( !ctx->cancel_req ) && ( sz >= 0 ) )
+ 						{
+-							sz = read_usb(ctx->usb_ctx, ctx->rdbuffer2, ctx->usb_rd_buffer_max_size);
++							sz = umtp_watch_read(ctx, ctx->rdbuffer2, ctx->usb_rd_buffer_max_size);
+ 
+ 							if( sz >= 0 )
+ 							{
+-								if( write(file, tmp_ptr, sz) != sz)
++								/* After a failed write the rest is still read, so that the
++								 * host gets its answer. */
++								if( !write_error )
+ 								{
+-									// TODO : Handle this error case properly
++									write_error = umtp_write_all(file, tmp_ptr, sz);
++									if( !write_error )
++										umtp_watch_written(sz);
+ 								}
+ 
+ 								ctx->SendObjInfoSize -= sz;
+ 							}
++							else
++							{
++								/* A signal of no abort: read on. */
++								if( errno == EINTR && !ctx->cancel_req && !umtp_watch_aborted() )
++								{
++									sz = ctx->usb_rd_buffer_max_size;
++									continue;
++								}
++								read_error = errno;
++							}
+ 						};
+ 
+ 						entry->size = lseek64(file, 0, SEEK_END);
+@@ -150,20 +178,51 @@
+ 						if( mtp_packet_hdr->code != MTP_OPERATION_SEND_PARTIAL_OBJECT )
+ 							entry_close(ctx->fs_db, entry);
+ 
+-						if(ctx->cancel_req)
++						if(ctx->cancel_req || umtp_watch_aborted())
+ 						{
++							umtp_watch_end("cancelled by the host");
+ 							ctx->cancel_req = 0;
++							ctx->SendObjInfoHandle = 0xFFFFFFFF;
+ 
+ 							pthread_mutex_unlock( &ctx->inotify_mutex );
+ 
+ 							return MTP_RESPONSE_NO_RESPONSE;
+ 						}
+ 
+-						response_code = MTP_RESPONSE_OK;
++						if(write_error)
++						{
++							snprintf(why, sizeof(why), "write failed (%s)", strerror(write_error));
++							umtp_watch_end(why);
++
++							if( write_error == ENOSPC || write_error == EDQUOT )
++								response_code = MTP_RESPONSE_STORE_FULL;
++							else if( write_error == EFBIG )
++								response_code = MTP_RESPONSE_OBJECT_TOO_LARGE;
++							else
++								response_code = MTP_RESPONSE_INCOMPLETE_TRANSFER;
++						}
++						else if(read_error)
++						{
++							snprintf(why, sizeof(why), "usb read failed (%s)", strerror(read_error));
++							umtp_watch_end(why);
++
++							/* The endpoint is gone: an answer would wait for the next host. */
++							response_code = MTP_RESPONSE_NO_RESPONSE;
++						}
++						else
++						{
++							umtp_watch_end(NULL);
++							response_code = MTP_RESPONSE_OK;
++						}
++					}
++					else
++					{
++						umtp_watch_end("the file could not be opened");
+ 					}
+ 				}
+ 				else
+ 				{
++					umtp_watch_end("the object is gone");
+ 					response_code = MTP_RESPONSE_INVALID_OBJECT_HANDLE;
+ 				}
+ 			break;
+@@ -177,6 +236,14 @@
+ 					return response_code;
+ 				}
+ 
++				entry = get_entry_by_handle(ctx->fs_db, ctx->SendObjInfoHandle);
++				full_path = entry ? build_full_path(ctx->fs_db, mtp_get_storage_root(ctx, entry->storage_id), entry) : NULL;
++				umtp_watch_begin(ctx->SendObjInfoHandle, full_path,
++						 mtp_packet_hdr->code != MTP_OPERATION_SEND_PARTIAL_OBJECT,
++						 /* 0xFFFFFFFF: 4 GiB or more */
++						 ctx->SendObjInfoSize == 0xFFFFFFFF ? -1 : (int64_t)ctx->SendObjInfoSize);
++				free(full_path);
++
+ 				// no response to send, wait for the data...
+ 				response_code = MTP_RESPONSE_NO_RESPONSE;
+ 			break;
+@@ -188,6 +255,7 @@
+ 	{
+ 		PRINT_WARN("MTP_OPERATION_SEND_OBJECT ! : Invalid Handle (0x%.8X)", ctx->SendObjInfoHandle);
+ 
++		umtp_watch_drop();
+ 		response_code = MTP_RESPONSE_INVALID_OBJECT_HANDLE;
+ 	}
+ 
+diff -ruN a/src/mtp_operations/mtp_ops_helpers.c b/src/mtp_operations/mtp_ops_helpers.c
+--- a/src/mtp_operations/mtp_ops_helpers.c
++++ b/src/mtp_operations/mtp_ops_helpers.c
+@@ -178,7 +178,7 @@
+ 		{	
+ 			if( ctx->cancel_req )
+ 			{
+-				PRINT_DEBUG("send_file_data : Cancelled ! Aborted...");
++				PRINT_MSG("download ended: cancelled, %" PRId64 " of %" PRId64 " bytes", (int64_t)j, (int64_t)actualsize);
+ 
+ 				// Force a ZLP
+ 				//check_and_send_USB_ZLP(ctx , ctx->max_packet_size );
+diff -ruN a/src/mtp_watch.c b/src/mtp_watch.c
+--- a/src/mtp_watch.c
++++ b/src/mtp_watch.c
+@@ -0,0 +1,364 @@
++/*
++ * uMTP Responder - watch over an object transfer from the host (Thimsy)
++ *
++ * This program is free software; you can redistribute it and/or modify it under
++ * the terms of the GNU General Public License as published by the Free Software
++ * Foundation; either version 3.0 of the License, or (at your option) any later
++ * version.
++ */
++
++/*
++ * A thread of its own, because the other two can both be held: the upload's thread in read(), and
++ * the ep0 thread in pthread_join() of it (FunctionFS holds a read made after DISABLE until the next
++ * ENABLE).
++ *
++ * The stall timer runs only while a read() on the OUT endpoint is waiting. Time spent in write()
++ * to a slow card is not counted, so a long flush is never taken for a stalled host.
++ */
++
++#include "buildconf.h"
++
++#include <errno.h>
++#include <fcntl.h>
++#include <inttypes.h>
++#include <pthread.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/prctl.h>
++#include <sys/stat.h>
++#include <time.h>
++#include <unistd.h>
++
++#include "mtp.h"
++#include "mtp_watch.h"
++#include "usb_gadget_fct.h"
++#include "logs_out.h"
++
++/* How often an abort is signalled again, and the stall timer looked at. */
++#define WATCH_TICK_MS 100
++
++static struct
++{
++	pthread_mutex_t mutex;
++	pthread_t thread;
++	pthread_t reader;
++	int running;
++
++	int active;
++	int in_read;
++	int64_t read_since;
++	int abort;
++
++	int may_delete;
++	int dirfd;
++	char * name;
++	dev_t dev;
++	ino_t ino;
++	int64_t expected;
++	int64_t written;
++} watch = { .mutex = PTHREAD_MUTEX_INITIALIZER, .dirfd = -1 };
++
++static uint32_t created_handle = 0xFFFFFFFF;
++
++static int64_t now_ms(void)
++{
++	struct timespec ts;
++
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++
++static void interrupted(int sig)
++{
++	(void)sig;
++}
++
++/* Mutex held. Logs how the upload ended and removes what it left behind. */
++static void finish(const char * failure)
++{
++	char size[32];
++	const char * file;
++	struct stat st;
++
++	if (watch.expected >= 0)
++		snprintf(size, sizeof(size), "%" PRId64, watch.expected);
++	else
++		snprintf(size, sizeof(size), "unknown");
++
++	file = "";
++	/* Every announced byte is in the file: it is whole, however the transfer ended. */
++	if (failure && !(watch.expected >= 0 && watch.written >= watch.expected))
++	{
++		file = ", the incomplete file stays (it was not made by this upload)";
++
++		if (watch.may_delete && watch.dirfd >= 0 && watch.name &&
++			!fstatat(watch.dirfd, watch.name, &st, AT_SYMLINK_NOFOLLOW) &&
++			st.st_dev == watch.dev && st.st_ino == watch.ino)
++		{
++			if (!unlinkat(watch.dirfd, watch.name, 0))
++				file = ", the incomplete file is deleted";
++			else
++				file = ", the incomplete file could not be deleted";
++
++			created_handle = 0xFFFFFFFF;
++		}
++	}
++	else
++	{
++		created_handle = 0xFFFFFFFF;
++	}
++
++	PRINT_MSG("upload ended: %s, %" PRId64 " of %s bytes%s",
++		  failure ? failure : "done", watch.written, size, file);
++
++	if (watch.dirfd >= 0)
++		close(watch.dirfd);
++	watch.dirfd = -1;
++	free(watch.name);
++	watch.name = NULL;
++	watch.active = 0;
++	watch.abort = UMTP_ABORT_NONE;
++}
++
++static void * watch_thread(void * arg)
++{
++	sigset_t set;
++	struct timespec tick = { 0, WATCH_TICK_MS * 1000000L };
++	int sig, active;
++
++	(void)arg;
++	prctl(PR_SET_NAME, (unsigned long)"watch_thread");
++
++	sigemptyset(&set);
++	sigaddset(&set, SIGTERM);
++	sigaddset(&set, SIGUSR2);	/* umtp_watch_begin(): start ticking */
++
++	active = 0;
++	for (;;)
++	{
++		/* No upload, no wake-ups. */
++		sig = sigtimedwait(&set, NULL, active ? &tick : NULL);
++
++		pthread_mutex_lock(&watch.mutex);
++		if (sig == SIGTERM)
++		{
++			if (watch.active)
++				finish("the responder was told to end");
++			_exit(0);
++		}
++
++		if (watch.active && watch.in_read)
++		{
++			if (watch.abort)
++			{
++				/* Again each tick: a signal that lands before read() is lost. */
++				pthread_kill(watch.reader, SIGUSR1);
++			}
++			else if (now_ms() - watch.read_since >= UMTP_STALL_MS)
++			{
++				char why[80];
++
++				snprintf(why, sizeof(why), "stalled, nothing from the host for %d s",
++					 UMTP_STALL_MS / 1000);
++				finish(why);
++				PRINT_ERROR("ending the responder: the host stopped sending");
++				/* Closing the endpoints unbinds the gadget; whoever started us starts
++				 * a new responder. */
++				_exit(UMTP_EXIT_STALL);
++			}
++		}
++		active = watch.active;
++		pthread_mutex_unlock(&watch.mutex);
++	}
++
++	return NULL;
++}
++
++void umtp_watch_start(void)
++{
++	struct sigaction sa;
++	sigset_t set;
++
++	if (watch.running)
++		return;
++
++	memset(&sa, 0, sizeof(sa));
++	sa.sa_handler = interrupted;	/* no SA_RESTART: read() must return */
++	sigemptyset(&sa.sa_mask);
++	sigaction(SIGUSR1, &sa, NULL);
++
++	sigemptyset(&set);
++	sigaddset(&set, SIGTERM);
++	sigaddset(&set, SIGUSR2);
++	pthread_sigmask(SIG_BLOCK, &set, NULL);
++
++	if (pthread_create(&watch.thread, NULL, watch_thread, NULL))
++	{
++		pthread_sigmask(SIG_UNBLOCK, &set, NULL);
++		PRINT_ERROR("umtp_watch_start: no watch thread, a stalled upload is not ended");
++		return;
++	}
++	watch.running = 1;
++}
++
++void umtp_watch_created(uint32_t handle)
++{
++	created_handle = handle;
++}
++
++void umtp_watch_begin(uint32_t handle, const char * path, int may_delete, int64_t expected)
++{
++	const char * slash;
++	struct stat st;
++	char * folder;
++
++	pthread_mutex_lock(&watch.mutex);
++	if (watch.dirfd >= 0)
++		close(watch.dirfd);
++	watch.dirfd = -1;
++	free(watch.name);
++	watch.name = NULL;
++
++	watch.active = 1;
++	watch.in_read = 0;
++	watch.abort = UMTP_ABORT_NONE;
++	watch.expected = expected;
++	watch.written = 0;
++	watch.may_delete = may_delete && handle == created_handle;
++
++	slash = path ? strrchr(path, '/') : NULL;
++	if (watch.may_delete && slash && !lstat(path, &st))
++	{
++		/* By folder descriptor: the storage's path may be gone by the time of the delete. */
++		folder = strndup(path, slash - path);
++		if (folder)
++		{
++			watch.dirfd = open(*folder ? folder : "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++			free(folder);
++		}
++		watch.name = strdup(slash + 1);
++		watch.dev = st.st_dev;
++		watch.ino = st.st_ino;
++	}
++
++	if (watch.running)
++		pthread_kill(watch.thread, SIGUSR2);
++	pthread_mutex_unlock(&watch.mutex);
++}
++
++int umtp_watch_active(void)
++{
++	int active;
++
++	pthread_mutex_lock(&watch.mutex);
++	active = watch.active;
++	pthread_mutex_unlock(&watch.mutex);
++	return active;
++}
++
++int umtp_watch_read(mtp_ctx * ctx, unsigned char * buffer, int size)
++{
++	int ret, err;
++
++	pthread_mutex_lock(&watch.mutex);
++	if (watch.abort)
++	{
++		pthread_mutex_unlock(&watch.mutex);
++		errno = EINTR;
++		return -1;
++	}
++	watch.reader = pthread_self();
++	watch.read_since = now_ms();
++	watch.in_read = 1;
++	pthread_mutex_unlock(&watch.mutex);
++
++	ret = read_usb(ctx->usb_ctx, buffer, size);
++	err = errno;
++
++	pthread_mutex_lock(&watch.mutex);
++	watch.in_read = 0;
++	if (watch.abort)
++	{
++		ret = -1;
++		err = EINTR;
++	}
++	pthread_mutex_unlock(&watch.mutex);
++
++	errno = err;
++	return ret;
++}
++
++void umtp_watch_written(int size)
++{
++	pthread_mutex_lock(&watch.mutex);
++	watch.written += size;
++	pthread_mutex_unlock(&watch.mutex);
++}
++
++void umtp_watch_abort(int reason)
++{
++	pthread_mutex_lock(&watch.mutex);
++	if (watch.active && !watch.abort)
++		watch.abort = reason;
++	pthread_mutex_unlock(&watch.mutex);
++}
++
++int umtp_watch_aborted(void)
++{
++	int reason;
++
++	pthread_mutex_lock(&watch.mutex);
++	reason = watch.abort;
++	pthread_mutex_unlock(&watch.mutex);
++	return reason;
++}
++
++void umtp_watch_end(const char * failure)
++{
++	pthread_mutex_lock(&watch.mutex);
++	if (watch.active)
++	{
++		switch (watch.abort)
++		{
++			case UMTP_ABORT_CANCEL: failure = "cancelled by the host"; break;
++			case UMTP_ABORT_RESET: failure = "device reset by the host"; break;
++			case UMTP_ABORT_DISABLE: failure = "the USB function was disabled"; break;
++		}
++		finish(failure);
++	}
++	pthread_mutex_unlock(&watch.mutex);
++}
++
++void umtp_watch_drop(void)
++{
++	pthread_mutex_lock(&watch.mutex);
++	if (watch.active)
++	{
++		watch.may_delete = 0;
++		finish("no data followed the command");
++	}
++	pthread_mutex_unlock(&watch.mutex);
++}
++
++int umtp_write_all(int fd, const unsigned char * buffer, int size)
++{
++	ssize_t done;
++
++	while (size > 0)
++	{
++		done = write(fd, buffer, size);
++		if (done < 0)
++		{
++			if (errno == EINTR)
++				continue;
++			return errno;
++		}
++		if (!done)
++			return EIO;
++		buffer += done;
++		size -= done;
++	}
++	return 0;
++}
+diff -ruN a/src/umtprd.c b/src/umtprd.c
+--- a/src/umtprd.c
++++ b/src/umtprd.c
+@@ -46,6 +46,7 @@
+ #include "logs_out.h"
+ 
+ #include "msgqueue.h"
++#include "mtp_watch.h"
+ 
+ #include "default_cfg.h"
+ 
+@@ -78,6 +79,8 @@
+ 	int retcode = 0;
+ 	int loop_continue = 0;
+ 
++	umtp_watch_start();
++
+ 	mtp_context = mtp_init_responder();
+ 	if(!mtp_context)
+ 	{
+diff -ruN a/src/usb_gadget.c b/src/usb_gadget.c
+--- a/src/usb_gadget.c
++++ b/src/usb_gadget.c
+@@ -57,6 +57,7 @@
+ #include "usb_gadget.h"
+ 
+ #include "usb_gadget_fct.h"
++#include "mtp_watch.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -503,7 +504,8 @@
+ 		break;
+ 
+ 		case MTP_REQ_CANCEL:
+-			PRINT_DEBUG("MTP_REQ_CANCEL !");
++			PRINT_MSG("Cancel Request from the host");
++			umtp_watch_abort(UMTP_ABORT_CANCEL);
+ 
+ 			if( !pthread_mutex_lock( &mtp_context->cancel_mutex ) )
+ 			{
+@@ -525,7 +527,20 @@
+ 		break;
+ 
+ 		case MTP_REQ_RESET:
+-			PRINT_DEBUG("MTP_REQ_RESET !");
++			PRINT_MSG("Device Reset Request from the host");
++			umtp_watch_abort(UMTP_ABORT_RESET);
++
++			/* A download stops the way it does at a Cancel. */
++			if( !pthread_mutex_lock( &mtp_context->cancel_mutex ) )
++			{
++				if(mtp_context->transferring_file_data)
++				{
++					mtp_context->cancel_req = 2;
++					pthread_kill(ctx->thread, SIGUSR1);
++				}
++
++				pthread_mutex_unlock( &mtp_context->cancel_mutex );
++			}
+ 
+ 			// Just ACK
+ 			status = read (ctx->usb_device, &status, 0);
+@@ -799,13 +814,14 @@
+ 
+ 				break;
+ 			case FUNCTIONFS_DISABLE:
+-				PRINT_DEBUG("EP0 FFS DISABLE");
++				PRINT_MSG("USB function disabled");
+ 				// Set timeout for a reconnection during the enumeration...
+ 				timeout.tv_sec = 0;
+ 				timeout.tv_usec = 0;
+ 
+ 				// Stop the main rx thread.
+ 				ctx->stop = 1;
++				umtp_watch_abort(UMTP_ABORT_DISABLE);
+ 				if( !ctx->thread_not_started )
+ 				{
+ 					pthread_join(ctx->thread, NULL);
