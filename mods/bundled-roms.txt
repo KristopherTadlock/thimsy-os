@@ -15,6 +15,8 @@
 #       Create an empty ROMs folder (for platforms without a pack-in game).
 #
 # base=nano or base=1.2 at the end of a line keeps it to that base.
+# needs=dolphin or needs=azahar at the end of a line ships it only with a build that installs
+# that emulator (scripts/bundled_roms.py --installs).
 #
 # Every game ships with its license notice; GPL games also get a source link.
 # Only Anarch (3DS) has been confirmed to run on the device so far.
@@ -34,13 +36,13 @@ add  gba/The Hat Chooses the Wizard.gba  url=https://github.com/agbrs/agb/releas
 add  nds/Blimp Chicken DS.nds  url=https://github.com/My-name-is-TJ/blimp-chicken-ds/releases/download/NdsFile/BlimpChicken.nds  sha256=aab097308bcdb018a2e2516ec5d668aa5aeb7ff69d12ddb6bdf57e2506a1814e  license=https://github.com/My-name-is-TJ/blimp-chicken-ds
 
 # --- GameCube (Dolphin): Vacpyre, Martin Holtkamp. MIT; all assets by the author.
-add  gc/Vacpyre.dol  url=https://github.com/mholtkamp/vacpyre/releases/download/version-1/Vacpyre_GameCube.dol  sha256=5835a8ae54fa485a73427dd7c0d700708c8e07edfe429098cc282fe43f466798  license=https://github.com/mholtkamp/vacpyre
+add  gc/Vacpyre.dol  url=https://github.com/mholtkamp/vacpyre/releases/download/version-1/Vacpyre_GameCube.dol  sha256=5835a8ae54fa485a73427dd7c0d700708c8e07edfe429098cc282fe43f466798  license=https://github.com/mholtkamp/vacpyre  needs=dolphin
 
 # --- Wii (Dolphin): chro.mono, Thomas Perl (Wii port by Alberto Mardegan). GPL-2.0+; music CC0, sound CC BY 3.0/CC0, font OFL.
-add  wii/chro.mono.dol  url=https://github.com/mardy/chromono/releases/download/1.1.1-git3/chromono.zip  sha256=28b90fb5918ba6a1fb1f76d90f1117823028a867d004373198f0dabf82956f9f  member=chromono/boot.dol  license=https://github.com/mardy/chromono
+add  wii/chro.mono.dol  url=https://github.com/mardy/chromono/releases/download/1.1.1-git3/chromono.zip  sha256=28b90fb5918ba6a1fb1f76d90f1117823028a867d004373198f0dabf82956f9f  member=chromono/boot.dol  license=https://github.com/mardy/chromono  needs=dolphin
 
 # --- Nintendo 3DS (Azahar): Anarch, drummyfish (3DS port by blitzdoughnuts). CC0 + waiver of all rights; all assets by the author.
-add  n3ds/Anarch.3dsx  url=https://github.com/blitzdoughnuts/AnarchDEVKIT/raw/0e1a08d6e6fe036168223dfdb184551e7ad4b0c5/bin/3DS_1.0.zip  sha256=26036609788548468bf81620f4582b4896b4f12a83b6a076d42af460e9ed0f3a  member=ANARCH.3dsx  license=https://gitlab.com/drummyfish/anarch
+add  n3ds/Anarch.3dsx  url=https://github.com/blitzdoughnuts/AnarchDEVKIT/raw/0e1a08d6e6fe036168223dfdb184551e7ad4b0c5/bin/3DS_1.0.zip  sha256=26036609788548468bf81620f4582b4896b4f12a83b6a076d42af460e9ed0f3a  member=ANARCH.3dsx  license=https://gitlab.com/drummyfish/anarch  needs=azahar
 
 # --- Xbox (hakuX): no game. Second Reality (Unlicense) didn't run in hakuX on the device.
 folder  xbox

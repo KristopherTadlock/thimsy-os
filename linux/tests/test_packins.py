@@ -27,6 +27,12 @@ class Packaging(unittest.TestCase):
         self.assertIn('pack-in-media.txt" nano', text)
         self.assertIn('hashfile thimsy-packins "pack-ins-$SHA.tar.gz"', text)
 
+    def test_build_sh_names_the_target_s_packages(self):
+        """needs=: the script reads what the target selects from its build-time defconfig."""
+        text = (LINUX / "build.sh").read_text(encoding="utf-8")
+        self.assertIn('tools/defconfig.py" --build "$TARGET" --out "$packins/defconfig"', text)
+        self.assertIn('--installs="$packins/defconfig"', text)
+
     def test_the_package_installs_the_tree(self):
         mk = (LINUX / "package" / "thimsy-packins" / "thimsy-packins.mk").read_text(encoding="utf-8")
         self.assertIn("THIMSY_PACKINS_SOURCE = pack-ins-$(THIMSY_PACKINS_VERSION).tar.gz", mk)
@@ -47,6 +53,7 @@ class Packaging(unittest.TestCase):
         script = (REPO / "mods" / "30-bundled-roms.sh").read_text(encoding="utf-8")
         self.assertNotIn("--root", script)
         self.assertNotIn("--device-root", script)
+        self.assertIn('--installs="$MODS/added-apps.txt"', script)
 
 
 class RealLists(unittest.TestCase):
@@ -56,6 +63,22 @@ class RealLists(unittest.TestCase):
     def test_no_game_comes_from_gammaos(self):
         lines = (REPO / "mods" / "bundled-roms.txt").read_text(encoding="utf-8").splitlines()
         self.assertEqual([line for line in lines if line.startswith("upstream")], [])
+
+    def test_no_tier_has_dolphin_s_or_azahar_s_games(self):
+        """No Linux image selects Dolphin or Azahar, so none gets the GameCube, Wii or 3DS pack-in. When one does, its
+        build gets them by itself (scripts/bundled_roms.py NEEDS) and this test changes with it."""
+        sys.path.insert(0, str(LINUX / "tools"))
+        sys.path.insert(0, str(REPO / "scripts"))
+        import bundled_roms
+        import defconfig
+        tree = defconfig.Tree(LINUX)
+        tiers = [name for name, target in tree.targets.items() if target.kind == "tier"]
+        self.assertTrue(tiers)
+        for name in tiers:
+            with self.subTest(target=name), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "defconfig"
+                self.assertEqual(defconfig.main(["--build", name, "--out", str(out)]), 0)
+                self.assertEqual(bundled_roms.installed([str(out)]), set())
 
     def test_local_lines_and_art(self):
         tmp = Path(tempfile.mkdtemp(prefix="packins-"))

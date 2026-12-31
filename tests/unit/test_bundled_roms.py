@@ -380,3 +380,108 @@ class Main(util.TestCase):
         for option in ("--root=x", "--device-root=/games", "--device-root="):
             with self.subTest(option=option):
                 self.assertFails(self.build(in_tar="-", options=(option,))[0], "--")
+
+
+ANDROID_DOLPHIN = "apk  d.apk  name=Dolphin  package=org.dolphinemu.dolphinemu  url=https://x/d.apk  sha256=0\n"
+
+
+class Needs(util.TestCase):
+    """needs=dolphin: the GameCube and Wii pack-ins ship only with a build that installs Dolphin."""
+
+    def setUp(self):
+        super().setUp()
+        self.write("licenses/gc/LICENSE.txt", "gc license")
+        self.write("licenses/wii/LICENSE.txt", "wii license")
+        self.write("licenses/gb/LICENSE.txt", "gb license")
+        for name in ("gc/C.dol", "wii/W.dol", "gb/G.gb"):
+            self.write("local/" + name, name)
+        self.write("pack-in-art/cover.png", PNG)
+        self.games = ["local  gc/C.dol  license=MIT  needs=dolphin",
+                      "local  wii/W.dol  license=MIT  needs=dolphin",
+                      "local  gb/G.gb  license=MIT"]
+        self.media = self.write("media.txt", "".join(
+            f"[{g}]\ntitle = {g.split('.')[0]}\ncover = file=cover.png  license=CC0\n"
+            for g in ("gc/C.dol", "wii/W.dol", "gb/G.gb")))
+
+    def build(self, installs=None, extra=(), pack=False):
+        lst = self.write("list.txt", "\n".join(self.games + list(extra)) + "\n")
+        in_tar = "-"
+        if pack:
+            in_tar = self.path("in.tar")
+            with tarfile.open(in_tar, "w", format=tarfile.GNU_FORMAT) as t:
+                for name in ("sdcard/ROMs", "sdcard/ROMs/gc", "sdcard/ROMs/wii", "sdcard/ROMs/ps2"):
+                    info = tarfile.TarInfo(name)
+                    info.type, info.mode = tarfile.DIRTYPE, 0o2770
+                    t.addfile(info)
+                for name in ("sdcard/ROMs/gc/systeminfo.txt", "sdcard/ROMs/ps2/systeminfo.txt"):
+                    info = tarfile.TarInfo(name)
+                    info.size = 4
+                    t.addfile(info, io.BytesIO(b"info"))
+        options = [] if installs is None else ["--installs=" + self.write("installs", installs)]
+        out = self.path("out.tar")
+        proc = util.run_script("bundled_roms", *options, lst, in_tar, out, self.path("cache"),
+                               self.path("licenses"), self.path("local"), self.media, "nano")
+        self.assertOk(proc)
+        with tarfile.open(out) as t:
+            return proc.stdout, {m.name: t.extractfile(m).read() if m.isfile() else None for m in t}
+
+    def test_without_dolphin_only_its_games_go(self):
+        _, every = self.build()
+        for installs in ("# BR2_PACKAGE_DOLPHIN is not set\nBR2_PACKAGE_PPSSPP=y\n",
+                         "# " + ANDROID_DOLPHIN, ""):
+            with self.subTest(installs=installs):
+                said, got = self.build(installs)
+                self.assertIn("left out gc/C.dol: the build does not install dolphin", said)
+                gone = set(every) - set(got)
+                self.assertEqual(set(got) - set(every), set())
+                self.assertEqual(sorted(gone), sorted(n for n in every if {"gc", "wii"} & set(n.split("/"))))
+                for name in ("sdcard/ROMs/gc", "sdcard/ROMs/wii", "sdcard/ROMs/gc/C.dol",
+                             "sdcard/ROMs/gc/LICENSE.txt", "sdcard/ES-DE/gamelists/wii/gamelist.xml",
+                             "sdcard/ES-DE/downloaded_media/gc/covers/C.png"):
+                    self.assertIn(name, gone)
+                index = "data/system/nano_scrape/index.json"
+                self.assertEqual([i["title"] for i in json.loads(got[index])["items"]], ["gb/G"])
+                for name in set(got) - {index}:
+                    self.assertEqual(got[name], every[name], name)
+
+    def test_with_dolphin_they_ship(self):
+        _, every = self.build()
+        self.assertIn("sdcard/ROMs/gc/C.dol", every)
+        for installs in (ANDROID_DOLPHIN, "BR2_PACKAGE_DOLPHIN=y\n", "BR2_PACKAGE_DOLPHIN_EMU=y\n",
+                         "BR2_PACKAGE_LIBRETRO_DOLPHIN=y\n"):
+            with self.subTest(installs=installs):
+                self.assertEqual(self.build(installs)[1], every)
+
+    def test_azahar_s_game_goes_and_comes_by_its_own_emulator(self):
+        game = "local  n3ds/A.3dsx  license=MIT  needs=azahar"
+        self.write("licenses/n3ds/LICENSE.txt", "n3ds license")
+        self.write("local/n3ds/A.3dsx", "a")
+        self.assertNotIn("sdcard/ROMs/n3ds/A.3dsx", self.build("BR2_PACKAGE_DOLPHIN=y\n", extra=[game])[1])
+        for installs in ("BR2_PACKAGE_THIMSY_AZAHAR=y\n",
+                         "apk  azahar.apk  name=Azahar  package=org.azahar_emu.azahar  url=x\n"):
+            with self.subTest(installs=installs):
+                got = self.build(installs, extra=[game])[1]
+                self.assertIn("sdcard/ROMs/n3ds/A.3dsx", got)
+                self.assertNotIn("sdcard/ROMs/gc/C.dol", got)
+
+    def test_the_pack_s_emptied_folders_go(self):
+        _, got = self.build("", pack=True)
+        self.assertEqual([n for n in got if {"gc", "wii"} & set(n.split("/"))], [])
+        self.assertEqual(got["sdcard/ROMs/ps2/systeminfo.txt"], b"info")
+
+    def test_a_folder_with_something_else_to_hold_stays(self):
+        _, got = self.build("", extra=["folder  gc/mine"], pack=True)
+        self.assertIn("sdcard/ROMs/gc/mine", got)
+        self.assertEqual(got["sdcard/ROMs/gc/systeminfo.txt"], b"info")
+        self.assertNotIn("sdcard/ROMs/gc/C.dol", got)
+        self.assertNotIn("sdcard/ROMs/wii", got)
+
+    def test_unknown_need(self):
+        p = self.write("bad.txt", "local  gc/C.dol  license=MIT  needs=dolfin\n")
+        self.assertIn("needs= must be one of dolphin", exits(self, br.parse, p))
+
+    def test_the_real_lists(self):
+        needs = {t: f["needs"] for _, t, f in br.parse(f"{util.MODS}/bundled-roms.txt") if "needs" in f}
+        self.assertEqual(needs, {"gc/Vacpyre.dol": "dolphin", "wii/chro.mono.dol": "dolphin",
+                                 "n3ds/Anarch.3dsx": "azahar"})
+        self.assertEqual(br.installed([f"{util.MODS}/added-apps.txt"]), {"dolphin", "azahar"})

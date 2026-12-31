@@ -37,6 +37,10 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] 6. Sharp bilinear (owner54-6): after the update, go to the home once, then `adb shell ls /sdcard/GammaShader/thimsy` lists the two presets and `shaders/`. YabaSanshiro 2: Settings shows Filter Custom shader with sharp-bilinear-simple.glslp, and a game is sharp (log: `adb logcat -s yabause | grep "Thimsy: custom shader"`). RetroArch: a game shows the shader (Quick Menu > Shaders lists the global preset); turn shaders off and back at the home: they stay off. Dolphin: Graphics > Enhancements > Output Resampling is Sharp Bilinear. PPSSPP: the post-processing shader is Sharp Bilinear Upscaler. Joey64: Video > Shader is Sharp pixels. WatermelonDS: the picture uses Thimsy's sharp-bilinear (frame rate as before: the no-performance-regression check of dslayout53-5). Change one in an app, go home and back: it stays.
 - [ ] 7. YabaSanshiro 2 build 7 after an Update (owner54-7): from a Cube with build 6, Update, go to the home and wait a minute. Pass: `adb logcat -d -s NanoMenu | grep "apps:"` says it was brought to the image's build; `adb shell dumpsys package org.devmiyax.yabasanshioro2 | grep -E "versionName|lastUpdateTime"` shows a new lastUpdateTime; its saves and settings are kept; its list plays every game.
 
+## GameCube, Wii and 3DS pack-ins only with their emulators (docs/linux/DECISIONS.md CU-PACKINS-KEPT-5; branch light-packins): host-tested, no image built
+
+- Build a Linux image and check that its pack-ins have no `ROMs/gc`, `ROMs/wii` or `ROMs/n3ds`, and that the next Android build still has all three.
+
 ## BOOT-1S, the kernel (2026-12-28; docs/linux/DECISIONS.md CU-BOOT-1S-KERNEL-1 to 6): host-tested and compiled, not started on a device
 
 - [ ] CU-BOOT-1S-KERNEL-1, once per model: pair a Bluetooth controller, join a WPA3 network, open an encrypted share, `modprobe btrfs` and `mount -t btrfs` a drive by hand, start a PortMaster game and Syncthing.

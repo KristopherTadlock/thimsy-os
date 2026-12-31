@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Rebuilds the ROM pack installed on first boot from bundled-roms.txt, with the
-# games' box art, screenshots and details from pack-in-media.txt.
+# games' box art, screenshots and details from pack-in-media.txt. A game that
+# needs an emulator added-apps.txt does not add is left out (needs=).
 #
 # Usage: 30-bundled-roms.sh SYSTEM_DIR CACHE_DIR
 set -euo pipefail
@@ -16,7 +17,7 @@ list="$MODS/bundled-roms.txt"
 nano=()
 is_nano_base "$1" && nano=(nano)
 payload_to_tar "$pack" "$work/in.tar"
-python3 -I "$MODS/../scripts/bundled_roms.py" "$list" \
+python3 -I "$MODS/../scripts/bundled_roms.py" --installs="$MODS/added-apps.txt" "$list" \
   "$work/in.tar" "$work/out.tar" "$work/cache" "$MODS/rom-licenses" "$MODS/rom-files" \
   "$MODS/pack-in-media.txt" "${nano[@]}"
 tar_to_payload "$work/out.tar" "$work/${pack##*/}"
