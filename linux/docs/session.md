@@ -1361,7 +1361,7 @@ in the plain folder. Each goes into the drive's folder in three steps, every one
    next start or the drive's next time. An image that did not change since is not copied again.
 
 A cut at any point leaves each port whole in one of the two places, and the next start goes on. Too little room:
-"PortMaster needs ... free space" once, and the ports that did not fit stay in the image, not listed. An image that
+the `ports_room` notice once, and nothing is moved: all that is still in the image stays there, not listed. An image that
 cannot be repaired is never deleted: "PortMaster's files on the card could not be repaired" (`ports_damaged`).
 The move runs under a parked port never, and a launch that needs the ports waits for it.
 

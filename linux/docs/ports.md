@@ -27,5 +27,5 @@ the emulators' files or else the one Thimsy starts from.
 **After an update from an older version.** Thimsy kept the ports in one large file before, `Thimsy/PortMaster.img`.
 After the update the ports and saves are moved out of it by themselves, and then the file is deleted. That needs as
 much free space on the card as your ports take; the file itself is only gone at the end. If the space is too small,
-Thimsy says so and the file stays: make room and restart. If something could not be moved,
+Thimsy says so, moves nothing and keeps the file, and the ports in it are not in the list: make room and restart. If something could not be moved,
 `ROMs/ports/.thimsy-move/image/not-moved.txt` says what, and the file stays too.
