@@ -12,7 +12,8 @@ CU-RA-PATCH). The bsnes core's (GPL-3.0) is in `libretro-bsnes/`: its link line
 without OpenMP's library (CU-FIRST-IMAGE-2). The PicoDrive core's (its own MAME-style licence) is in
 `libretro-picodrive/`: its MP3 decoder's file type (CU-FIRST-IMAGE-9). fake08's (MIT) is in `libretro-fake08/`:
 PICO-8's save states hold the whole game (CU-PICO8-STATES). gst-plugins-bad's (LGPL-2.0-or-later) is in
-`gst1-plugins-bad/`: v4l2codecs without GUdev (CU-BROWSER-H264). gst-libav's
+`gst1-plugins-bad/`: v4l2codecs without GUdev, and its H.264 decoder limited to what
+the hardware takes (CU-BROWSER-H264). gst-libav's
 (LGPL-2.0-or-later) is in `thimsy-gst1-libav/`: FFmpeg 9.0's codec names. ScummVM's (GPL-3.0-or-later) is in
 `scummvm/`: the D-pad moves its pointer on a handheld without sticks (CU-ARCD-PAD-MENUS-1). PPSSPP's
 (GPL-2.0-or-later) is in `ppsspp/`: its default L and R are the buttons SDL sends (CU-ARCD-PAD-MENUS-3).

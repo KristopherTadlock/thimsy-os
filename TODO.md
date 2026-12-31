@@ -247,6 +247,7 @@ This list holds features to build. The Linux branch's device checks, build check
 ### Browser hardware H.264 (CU-BROWSER-H264, 2026-12-31): written and host-tested, not built, on no device
 - [ ] RK3566: as the browser's user, `gst-inspect-1.0 v4l2codecs` (or a `GST_DEBUG=v4l2codecs*:5` start) lists `v4l2slh264dec`; `/dev/media0` is the Hantro decoder, not the encoder's or another's, on every boot.
 - [ ] An H.264 video (plain HTML5 and YouTube) plays with the CPU far lower than before; `/proc/<web process>/fd` shows `/dev/video*` open. Seek, pause, a change of quality, full screen.
+- [ ] RK3566: what the Hantro cannot take still plays, on the CPU: a 720x1280 H.264 file, a YouTube Short, a 1440p H.264 MP4, a 10-bit H.264 file; `gst-inspect-1.0 v4l2slh264dec` shows the sink's width to 1920 and height to 1088. A stream that changes from 1080p to above it keeps playing.
 - [ ] The picture is right: colours, no green lines at the edges, turned the right way, and whether it is zero-copy (DMABuf caps in the log, no `videoconvert`).
 - [ ] YouTube "Stats for nerds" shows `avc1`; a VP9-only WebM elsewhere still plays; VP8 (hardware) plays.
 - [ ] A device with no stateless decoder: videos play as before and YouTube stays on VP9.

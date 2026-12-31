@@ -14,6 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 LINUX = ROOT / "linux"
 COG_PATCH = LINUX / "gpl/patches/thimsy-cog/0.18.5/0013-h264.patch"
 GST_PATCH = next((LINUX / "gpl/patches/gst1-plugins-bad/1.24.13").glob("0001-v4l2codecs-*.patch"))
+GST_LIMITS_PATCH = GST_PATCH.with_name("0002-v4l2codecs-h264-accept-only-what-the-decoder-takes.patch")
 SCRIPT = LINUX / "gpl/package/thimsy-cog/h264-sites.js"
 COG_MK = LINUX / "gpl/package/thimsy-cog/thimsy-cog.mk"
 WEBKIT_MK = LINUX / "gpl/package/thimsy-wpewebkit/thimsy-wpewebkit.mk"
@@ -128,6 +129,71 @@ int main(void)
 }
 """
 
+# Runs the frame size query, taken from the GStreamer patch, against made-up drivers.
+SIZE_PROGRAM = r"""
+#include <errno.h>
+#include <limits.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+typedef int gboolean, gint;
+typedef unsigned guint, guint32;
+#define TRUE 1
+#define FALSE 0
+#define G_MAXINT INT_MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define g_return_val_if_fail(c, v) do { if (!(c)) return (v); } while (0)
+#define VIDIOC_ENUM_FRAMESIZES 1
+#define V4L2_FRMSIZE_TYPE_DISCRETE 1
+#define V4L2_FRMSIZE_TYPE_STEPWISE 3
+struct v4l2_frmsizeenum {
+    guint32 index, pixel_format, type;
+    struct { guint32 width, height; } discrete;
+    struct { guint32 max_width, max_height; } stepwise;
+};
+typedef struct { int opened, video_fd; } GstV4l2Decoder;
+static struct v4l2_frmsizeenum sizes[2];
+static unsigned count;
+static int fake_ioctl(int fd, unsigned long request, ...)
+{
+    va_list args;
+    va_start(args, request);
+    struct v4l2_frmsizeenum *s = va_arg(args, struct v4l2_frmsizeenum *);
+    va_end(args);
+    if (s->index >= count)
+        return -1;
+    guint32 index = s->index;
+    *s = sizes[index];
+    return 0;
+}
+#define ioctl fake_ioctl
+@QUERY@
+static int bad;
+static void expect(const char *what, int want, int w, int h)
+{
+    GstV4l2Decoder d = {1, 3};
+    int width = 0, height = 0;
+    if (gst_v4l2_decoder_get_max_size(&d, 0, &width, &height) != want || width != w || height != h) {
+        printf("%s: %dx%d\n", what, width, height);
+        bad = 1;
+    }
+    memset(sizes, 0, sizeof(sizes));
+    count = 0;
+}
+int main(void)
+{
+    expect("no answer", 0, 0, 0);
+    sizes[0].type = V4L2_FRMSIZE_TYPE_STEPWISE;
+    sizes[0].stepwise.max_width = 1920; sizes[0].stepwise.max_height = 1088; count = 1;
+    expect("a range", 1, 1920, 1088);
+    sizes[0].type = sizes[1].type = V4L2_FRMSIZE_TYPE_DISCRETE; count = 2;
+    sizes[0].discrete.width = 1920; sizes[0].discrete.height = 1080;
+    sizes[1].discrete.width = 1280; sizes[1].discrete.height = 720;
+    expect("a list", 1, 1920, 1080);
+    return bad;
+}
+"""
+
 # A browser that supports everything, then the script.
 BROWSER = r"""
 var window = globalThis;
@@ -165,6 +231,29 @@ class BrowserH264(unittest.TestCase):
                                    cwd=tmp, capture_output=True, text=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr)
             run = subprocess.run([str(tmp / "probe")], capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_the_decoder_offers_only_what_it_can_take(self):
+        code = added(GST_LIMITS_PATCH)
+        caps = code[code.index("#define SINK_CAPS"):code.index("#define SINK_CAPS_QUARK")]
+        self.assertIn("constrained-baseline, baseline, main,", caps)
+        self.assertIn("constrained-high, progressive-high, high }", caps)
+        for profile in ("high-10", "4:2:2", "4:4:4"):
+            self.assertNotIn(profile, caps)
+        self.assertIn('"width", GST_TYPE_INT_RANGE, 1, max_width', code)
+        self.assertIn('"height", GST_TYPE_INT_RANGE, 1, max_height', code)
+        cc = shutil.which("cc") or shutil.which("gcc")
+        if not cc:
+            missing(self, "no C compiler")
+        query = code[code.index("gboolean\ngst_v4l2_decoder_get_max_size"):]
+        query = query[:query.index("\n}\n") + 3]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            (tmp / "size.c").write_text(SIZE_PROGRAM.replace("@QUERY@", query), encoding="utf-8")
+            build = subprocess.run([cc, "-std=c11", "-Wall", "-Werror", "size.c", "-o", "size"],
+                                   cwd=tmp, capture_output=True, text=True, timeout=120)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(tmp / "size")], capture_output=True, text=True, timeout=30)
             self.assertEqual(run.returncode, 0, run.stdout)
 
     def test_the_script_is_for_youtube_alone_and_installed(self):

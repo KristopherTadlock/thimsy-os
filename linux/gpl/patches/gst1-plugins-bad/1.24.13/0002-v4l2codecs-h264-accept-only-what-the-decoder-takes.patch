@@ -1,0 +1,141 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] v4l2codecs: h264: accept only what the decoder can take
+
+The element ranks above the software decoder and took any H.264 stream. One
+larger than the driver's limit (RK3566: 1920x1088), 10 bit or 4:2:2 then failed
+at negotiation with no fallback. Its sink template now carries the driver's
+largest frame size and the 8 bit 4:2:0 profiles, so autoplugging picks another
+decoder for the rest. Thimsy's docs/linux/DECISIONS.md CU-BROWSER-H264.
+Written for Thimsy.
+
+SPDX-License-Identifier: LGPL-2.0-or-later
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+diff --git a/sys/v4l2codecs/gstv4l2codech264dec.c b/sys/v4l2codecs/gstv4l2codech264dec.c
+--- a/sys/v4l2codecs/gstv4l2codech264dec.c
++++ b/sys/v4l2codecs/gstv4l2codech264dec.c
+@@ -42,13 +42,17 @@
+   PROP_LAST = PROP_0
+ };
+ 
+-static GstStaticPadTemplate sink_template =
+-GST_STATIC_PAD_TEMPLATE (GST_VIDEO_DECODER_SINK_NAME,
+-    GST_PAD_SINK, GST_PAD_ALWAYS,
+-    GST_STATIC_CAPS ("video/x-h264, "
+-        "stream-format=(string) { avc, avc3, byte-stream }, "
+-        "alignment=(string) au")
+-    );
++/* 8 bit 4:2:0 and 4:0:0 alone. The frame size is added per device, so that
++ * autoplugging picks another decoder for a stream this one cannot take: it
++ * cannot fall back once it has been picked. */
++#define SINK_CAPS \
++    "video/x-h264, " \
++    "stream-format=(string) { avc, avc3, byte-stream }, " \
++    "alignment=(string) au, " \
++    "profile=(string) { constrained-baseline, baseline, main, " \
++    "constrained-high, progressive-high, high }"
++
++#define SINK_CAPS_QUARK g_quark_from_static_string ("v4l2-h264-sink-caps")
+ 
+ #define SRC_CAPS \
+     GST_VIDEO_DMA_DRM_CAPS_MAKE " ; " \
+@@ -1553,7 +1557,10 @@
+       "A V4L2 based H.264 video decoder",
+       "Nicolas Dufresne <nicolas.dufresne@collabora.com>");
+ 
+-  gst_element_class_add_static_pad_template (element_class, &sink_template);
++  gst_element_class_add_pad_template (element_class,
++      gst_pad_template_new (GST_VIDEO_DECODER_SINK_NAME, GST_PAD_SINK,
++          GST_PAD_ALWAYS, gst_mini_object_get_qdata (GST_MINI_OBJECT (device),
++              SINK_CAPS_QUARK)));
+   gst_element_class_add_static_pad_template (element_class, &src_template);
+   element_class->change_state =
+       GST_DEBUG_FUNCPTR (gst_v4l2_codec_h264_dec_change_state);
+@@ -1592,7 +1599,8 @@
+ gst_v4l2_codec_h264_dec_register (GstPlugin * plugin, GstV4l2Decoder * decoder,
+     GstV4l2CodecDevice * device, guint rank)
+ {
+-  GstCaps *src_caps;
++  GstCaps *src_caps, *sink_caps;
++  gint max_width, max_height;
+   guint version;
+ 
+   GST_DEBUG_CATEGORY_INIT (v4l2_h264dec_debug, "v4l2codecs-h264dec", 0,
+@@ -1620,6 +1628,15 @@
+     goto done;
+   }
+ 
++  sink_caps = gst_caps_from_string (SINK_CAPS);
++  if (gst_v4l2_decoder_get_max_size (decoder, V4L2_PIX_FMT_H264_SLICE,
++          &max_width, &max_height))
++    gst_caps_set_simple (sink_caps,
++        "width", GST_TYPE_INT_RANGE, 1, max_width,
++        "height", GST_TYPE_INT_RANGE, 1, max_height, NULL);
++  gst_mini_object_set_qdata (GST_MINI_OBJECT (device), SINK_CAPS_QUARK,
++      sink_caps, (GDestroyNotify) gst_caps_unref);
++
+   gst_v4l2_decoder_register (plugin,
+       GST_TYPE_V4L2_CODEC_H264_DEC,
+       (GClassInitFunc) gst_v4l2_codec_h264_dec_subclass_init,
+diff --git a/sys/v4l2codecs/gstv4l2decoder.c b/sys/v4l2codecs/gstv4l2decoder.c
+--- a/sys/v4l2codecs/gstv4l2decoder.c
++++ b/sys/v4l2codecs/gstv4l2decoder.c
+@@ -316,6 +316,45 @@
+   return TRUE;
+ }
+ 
++/* The largest frame the driver takes for a coded format. A stateless decoder
++ * reports a range, not a list of sizes. */
++gboolean
++gst_v4l2_decoder_get_max_size (GstV4l2Decoder * self, guint32 pix_fmt,
++    gint * max_width, gint * max_height)
++{
++  struct v4l2_frmsizeenum size;
++  guint32 width = 0, height = 0;
++  guint i;
++
++  g_return_val_if_fail (self->opened, FALSE);
++
++  for (i = 0;; i++) {
++    memset (&size, 0, sizeof (size));
++    size.index = i;
++    size.pixel_format = pix_fmt;
++
++    if (ioctl (self->video_fd, VIDIOC_ENUM_FRAMESIZES, &size) < 0)
++      break;
++
++    if (size.type != V4L2_FRMSIZE_TYPE_DISCRETE) {
++      width = size.stepwise.max_width;
++      height = size.stepwise.max_height;
++      break;
++    }
++
++    width = MAX (width, size.discrete.width);
++    height = MAX (height, size.discrete.height);
++  }
++
++  if (!width || !height || width > G_MAXINT || height > G_MAXINT)
++    return FALSE;
++
++  *max_width = width;
++  *max_height = height;
++
++  return TRUE;
++}
++
+ gboolean
+ gst_v4l2_decoder_set_sink_fmt (GstV4l2Decoder * self, guint32 pix_fmt,
+     gint width, gint height, gint pixel_bitdepth)
+diff --git a/sys/v4l2codecs/gstv4l2decoder.h b/sys/v4l2codecs/gstv4l2decoder.h
+--- a/sys/v4l2codecs/gstv4l2decoder.h
++++ b/sys/v4l2codecs/gstv4l2decoder.h
+@@ -63,6 +63,9 @@
+ gboolean          gst_v4l2_decoder_enum_sink_fmt (GstV4l2Decoder * self,
+                                                   gint i, guint32 * out_fmt);
+ 
++gboolean          gst_v4l2_decoder_get_max_size (GstV4l2Decoder * self, guint32 fmt,
++                                                 gint * max_width, gint * max_height);
++
+ gboolean          gst_v4l2_decoder_set_sink_fmt (GstV4l2Decoder * self, guint32 fmt,
+                                                  gint width, gint height,
+                                                  gint pixel_bitdepth);
