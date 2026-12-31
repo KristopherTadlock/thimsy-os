@@ -23,6 +23,7 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
   * start sets harbourmaster's folders and runs PortMaster.sh in the control folder; --prepare
     stops after preparing;
   * run-port runs the port's script with bash in its own folder, and refuses anything but one file;
+  * PortMaster has the same HOME as the ports, and moves nothing from it to the card (CU-PM-HOME);
   * start merges each port's gameinfo.xml into the ports' gamelist.xml before and after the
     GUI (gamelist-merge.py), keeping the user's edits and the GUI's own result, and the
     after-merge still runs when the app is closed with SIGTERM to its process group;
@@ -112,7 +113,8 @@ class PortMasterScripts(unittest.TestCase):
     def env(self) -> dict:
         e = {k: v for k, v in os.environ.items() if not k.startswith(("THIMSY_", "HM_"))}
         e.update(THIMSY_PORTMASTER_SHARE=str(self.share), THIMSY_PORTMASTER_TOOLS=str(self.tools),
-                 THIMSY_PORTS_DIR=str(self.ports), THIMSY_SYNC=str(self.sync))
+                 THIMSY_PORTS_DIR=str(self.ports), THIMSY_SYNC=str(self.sync),
+                 HOME=str(self.storage))     # as both launches set it
         return e
 
     def run_script(self, name: str, *args: str, path: str = "") -> subprocess.CompletedProcess:
@@ -997,6 +999,25 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(r.returncode, rc, r.stderr)
         return r.stdout.strip()
 
+    def test_portmaster_has_the_ports_home(self) -> None:
+        """CU-PM-HOME-1, -2: PortMaster's user can make no file in /storage, the launch's HOME. It gets the ports' home,
+        and what it writes there stays until a port's start moves it (CU-PORTS-FOLDERS-5)."""
+        pm = self.share / "PortMaster" / "PortMaster.sh"
+        pm.write_text('echo "$HOME"; echo "$THIMSY_PORTS_SAVES"; cat ~/.seen 2>/dev/null; echo log > ~/pm_dialog.txt\n')
+        r = self.run_script("start")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.splitlines(), [str(self.home), str(self.saves)])
+        self.assertFalse((self.storage / "pm_dialog.txt").exists())
+        self.assertFalse((self.home / "pm_dialog.txt").is_symlink())
+        self.assertFalse((self.saves / "pm_dialog.txt").exists())
+        # A port has the same HOME, and takes the file to the card.
+        self.assertEqual(self.port('echo "$HOME"; cat ~/pm_dialog.txt; echo port > ~/.seen\n'), "%s\nlog" % self.home)
+        self.assertEqual(os.readlink(str(self.home / "pm_dialog.txt")), str(self.saves / "pm_dialog.txt"))
+        # PortMaster reads what the ports saved, and writes through the link.
+        r = self.run_script("start")
+        self.assertEqual(r.stdout.splitlines()[2:], ["port"], r.stderr)
+        self.assertEqual((self.saves / "pm_dialog.txt").read_text(), "log\n")
+
     def test_what_a_port_saves_goes_to_the_card(self) -> None:
         """CU-PORTS-FOLDERS-5: HOME is on the device, as ports make links in it; its files are on the card."""
         self.assertEqual(self.port('echo "$HOME"; mkdir -p ~/.config/game; echo one > ~/.config/game/s; echo x > ~/.rc\n'),
@@ -1159,6 +1180,36 @@ class PortMasterScripts(unittest.TestCase):
         self.assertFalse((self.saves / ".local/share/later").exists())
         self.assertEqual(self.syncs(), before)
 
+    def test_old_files_are_copied_not_linked(self) -> None:
+        """CU-PM-HOME-4: in a launch, .local/share is a mount of its own, and no hard link crosses one."""
+        old = self.storage / ".local/share"
+        (old / "love").mkdir(parents=True)
+        (old / "love/s").write_text("save")
+        r = self.run_script("start")      # which moves nothing to the card: the copy can be looked at
+        self.assertEqual(r.returncode, 0, r.stderr)
+        copy = self.home / ".local/share/love/s"
+        self.assertEqual(copy.read_text(), "save")
+        self.assertFalse(os.path.samefile(str(copy), str(old / "love/s")))
+
+    def test_old_files_without_room_for_all_of_them(self) -> None:
+        """CU-PM-HOME-4: nothing of the try stays, the old HOME is used, and it is tried again."""
+        old = self.storage / ".local/share"
+        for name in ("a", "b"):
+            (old / name).mkdir(parents=True)
+            (old / name / "s").write_text(name)
+        tools = self.root / "nospace"
+        tools.mkdir()
+        # Room for the first, none for the second.
+        (tools / "df").write_text('#!/bin/sh\necho Filesystem\n'
+                                  'if [ -e "%s/.local/share/a" ]; then echo "x 1 1 100"; else echo "x 1 1 999999"; fi\n'
+                                  % self.home)
+        os.chmod(tools / "df", 0o755)
+        self.assertEqual(self.port(path=str(tools)), str(self.storage))
+        self.assertEqual(os.listdir(str(self.home / ".local/share")), [])
+        self.assertFalse((self.home / ".thimsy-copied").exists())
+        self.assertEqual((old / "b/s").read_text(), "b")
+        self.assertEqual(self.port("cat ~/.local/share/a/s ~/.local/share/b/s\n"), "ab")
+
     def test_a_card_that_has_them_already(self) -> None:
         """An older system copied them into its image, and ports saved there since."""
         (self.storage / ".local/share/love").mkdir(parents=True)
@@ -1257,7 +1308,7 @@ class PortMasterScripts(unittest.TestCase):
         self.assertFalse(self.control.exists())
 
     def test_no_emulators_folder_is_taken_for_a_ports(self) -> None:
-        text = (PKG / "run-port").read_text(encoding="utf-8")
+        text = (PKG / "portmaster-prepare").read_text(encoding="utf-8")
         names = set(re.search(r"\n\t+(cog [^)]*)\)", text).group(1).split(" | "))
         want = {"cog"}
         for f in sorted((PKG.parents[2] / "mods/emulators").glob("*.json")):

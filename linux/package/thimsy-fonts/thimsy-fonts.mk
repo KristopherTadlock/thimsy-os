@@ -69,6 +69,9 @@ endef
 
 THIMSY_FONTS_INSTALL_STAGING = YES
 
+# fc-cache for post-build.d/45-font-cache.sh (the image's font cache).
+THIMSY_FONTS_DEPENDENCIES += host-fontconfig
+
 # THIMSY_FONTS_INSTALL_ONE DIR NAME [ROOT]: installs the one file called NAME found
 # under DIR (archive layouts differ between releases) into ROOT (the target when
 # not given), or fails.

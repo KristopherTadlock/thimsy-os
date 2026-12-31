@@ -608,6 +608,28 @@ class Rk3566CardTest(unittest.TestCase):
 
 
 @needs_sh
+class RootTimesTest(unittest.TestCase):
+    """CU-FONTCACHE: every file of a device's root has the build's own time (build.props' date), so a
+    cache on /storage that was made for another build's files is not taken for this one's."""
+
+    def test_the_root_has_the_builds_time(self) -> None:
+        rig = Rig()
+        self.addCleanup(rig.close)
+        rig.kernel_and_dtbs(ARC)
+        rig.uboot_combined()
+        tier_root(rig, {"etc/os-release": "NAME=Thimsy\n", "usr/bin/thimsy-nano": "nano\n", VULKAN_LOADER: "loader\n",
+                        "usr/share/thimsy/build.props": "ro.thimsy.build.date.utc=1800000123\n"})
+        r = rig.run("hw", "--family=rk3566", THIMSY_DEVICES="anbernic-rg-arc-d")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        root = rig.bin / "cards" / "anbernic-rg-arc-d" / "rootfs.erofs"
+        self.assertEqual(card_tree(root)["time"], 1800000123)
+        # mkfs.erofs takes SOURCE_DATE_EPOCH over -T, so it must not see it.
+        mk = [c for c in rig.calls() if c["tool"] == "mkfs.erofs" and c["argv"][-2].endswith("rootfs.erofs")]
+        self.assertEqual(len(mk), 1)
+        self.assertNotIn("SOURCE_DATE_EPOCH", mk[0]["env"])
+
+
+@needs_sh
 @unittest.skipIf(os.name == "nt", "Windows has neither these modes nor these links")
 class RootModesAndLinksTest(unittest.TestCase):
     """A real root is mostly links, and Nano and the games are not root: a link that became a copy

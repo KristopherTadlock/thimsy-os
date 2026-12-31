@@ -1329,7 +1329,7 @@ space on the card" (`launch_failed` with `ports_room`; the text is from the time
 - *PortMaster's own folder* has no link in it (CU-PORTS-FOLDERS-4): the tools in it are copies, compared at each
   start, and its programs only start the ones in the system.
 - *A port's home folder* is on the device, `/storage/.local/ports-home`, where links can be made
-  (CU-PORTS-FOLDERS-5). What a port saves there is a link to `ROMs/ports/.home`: `ports-files.py home` moves a new
+  (CU-PORTS-FOLDERS-5), which PortMaster from Applications has too (CU-PM-HOME-1). What a port saves there is a link to `ROMs/ports/.home`: `ports-files.py home` moves a new
   file or folder there after the port has ended, and what a power cut left before the next one starts. What the card
   cannot hold stays on the device, with a line in the log. What another card's port left waits beside it, in
   `ports-home.<the card's number>` (`.home/.thimsy-card`), until that card is back. A port's own link below a folder
