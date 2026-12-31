@@ -12,6 +12,12 @@ here="$(dirname "$(readlink -f "$0")")"
 . "$here/portmaster-prepare" || exit 1
 prepare PortMaster.sh control.txt || exit 1
 [ "$1" = "--prepare" ] && exit 0
+# The launch's HOME is /storage, where PortMaster's user can make no file
+# (pm_dialog.txt, device_info_*.txt). PortMaster gets the ports' home, as a
+# port does (CU-PM-HOME-1).
+saves=
+ports_home links || pm_log "the ports' home folder is not complete: HOME is $HOME"
+export THIMSY_PORTS_SAVES="$saves"	# mod_Thimsy.txt
 # Settings and lists of ports from the image (seed_config, CU-PM-READY-1). Beside
 # the merge below, which touches none of these files, and waited for after it
 # (CU-W40-D10-11).

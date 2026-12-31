@@ -3807,3 +3807,9 @@ With the card allowed:
 - [ ] In the next image: `/usr/share/thimsy/fontconfig-cache` holds `*-le64.cache-9` files, and `stat -c %Y /usr/share/fonts/thimsy` is `ro.thimsy.build.date.utc` of `/usr/share/thimsy/build.props`.
 - [ ] A handheld that has caches from an older image on `/storage`, updated: `fc-match "DejaVu Sans Mono"` gives DejaVu as root, with `HOME=/storage`, and with `XDG_CACHE_HOME=/storage/.cache/thimsy` (Nano's). `FC_DEBUG=16 fc-match` shows the system's cache taken and no scan.
 - [ ] When the programs' files get the fixed time (above, "The programs' files have Buildroot's date"), give them the build's time or the time of their last change, so that GStreamer's registry and any like it sees a changed plugin.
+
+## PortMaster's home folder (CU-PM-HOME, 2026-12-31): written, host-tested, in no build
+
+- [ ] In the next image: open PortMaster from Applications. `/run/thimsy/log/nano/game.log` has no "Permission denied" for `/storage/pm_dialog.txt` or `device_info` (the `/dev/tty0` lines stay), and no "the ports' home folder is not complete".
+- [ ] Then a port, then PortMaster again: the port starts and its save is there, and `ls -la /storage/.local/ports-home` has links to `/storage/ports/.home`.
+- [ ] A port kept behind the home, PortMaster opened and closed, back to the port: it saves as before.
