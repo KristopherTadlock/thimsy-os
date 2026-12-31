@@ -44,6 +44,10 @@ class Base(unittest.TestCase):
             patch = mock.patch.object(self.tool.os, name)
             patch.start()
             self.addCleanup(patch.stop)
+        # Other suites beside this one are in its process group, as a port that still runs would be.
+        patch = mock.patch.object(self.tool, "port_runs", return_value=False)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def like_exfat(self) -> None:
         """The card's own rules: names that differ in capitals are one, and some characters are not allowed."""
