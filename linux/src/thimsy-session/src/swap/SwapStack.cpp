@@ -235,6 +235,12 @@ bool SwapStack::tearDownDevices() {
     return true;
 }
 
+bool SwapStack::deleteFile() {
+    if (now_.drive.empty() || !openDrive()) return true;
+    const int e = sys_.removeFile();
+    return e == 0 || e == ENOENT || fail("deleting the swap file", e);
+}
+
 bool SwapStack::tearDown() {
     const int e = patient(&SwapStack::resetZram);
     if (e != 0 && e != ENOENT) return fail("resetting zram", e);
@@ -251,11 +257,7 @@ bool SwapStack::tearDown() {
     now_.on = now_.backing = false;
     now_.area = now_.file = now_.usedBlocks = now_.peakBlocks = now_.stored = now_.mem = 0;
     now_.gaveBack = false;
-    if (!now_.drive.empty() && openDrive()) {
-        const int gone = sys_.removeFile();
-        if (gone != 0 && gone != ENOENT) return fail("deleting the swap file", gone);
-    }
-    return writeNote();
+    return deleteFile() && writeNote();
 }
 
 // The two devices under zram, the room all errors. False: no card, and the reason in note_.
@@ -674,10 +676,31 @@ bool SwapStack::release() {
     return writeNote();
 }
 
+// From the room's live table, never from the note: errors alone, and no other table waiting (it would hold
+// the loop device). No room at all counts only when zram says that it has nothing behind it. Whatever cannot
+// be read, or reads otherwise, is a no.
+bool SwapStack::onlyInMemory() {
+    if (now_.file > 0 || now_.usedBlocks > 0) return false;
+    DmInfo room;
+    const int e = sys_.dmInfo(kRoomName, &room);
+    if (e == ENXIO) {
+        std::string text;
+        return sys_.read(kZram + "backing_dev", &text) == 0 && trimmed(text) == "none";
+    }
+    if (e != 0 || room.loaded || room.table.empty()) return false;
+    return std::all_of(room.table.begin(), room.table.end(), [](const DmTarget& t) { return t.type == "error"; });
+}
+
 bool SwapStack::off() {
     if (!look()) return false;
-    if (now_.on && !swapOff()) return false;
-    if (!tearDown()) return false;
+    if (onlyInMemory()) {
+        // swapoff, zram's reset and the two devices took 0.3 to 0.4 s of each shutdown (CU-SHUTDOWN-10), for
+        // memory that the reset empties.
+        if (!deleteFile()) return false;   // one that was left
+    } else {
+        if (now_.on && !swapOff()) return false;
+        if (!tearDown()) return false;
+    }
     if (now_.drive.empty()) return true;
     int e = sys_.uncover(now_.drive);
     if (e != 0) return fail("taking off the cover", e);

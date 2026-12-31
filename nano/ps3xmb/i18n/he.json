@@ -3966,5 +3966,6 @@
  "Scroll up": "גלילה למעלה",
  "Scroll down": "גלילה למטה",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: סמן. %1$s: לחיצה. %3$s / %4$s: גלילה. %2$s + %1$s: מקשי החצים.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "מקל: סמן. D-Pad: גלילה. %1$s: לחיצה. %2$s + %1$s: מקשי החצים."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "מקל: סמן. D-Pad: גלילה. %1$s: לחיצה. %2$s + %1$s: מקשי החצים.",
+ "Preparing PortMaster.": "מכין את PortMaster."
 }

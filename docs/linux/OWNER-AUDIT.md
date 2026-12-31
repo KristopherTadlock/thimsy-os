@@ -423,7 +423,7 @@ After the list: an appendix of open questions that have a recommendation but no 
 
 **A55. PortMaster lives in an ext4 image file on the ROM partition.** ATTENTION
 - **Answered (`DECISIONS.md` OA-64, 2026-11-29):** kept as written.
-- Decided: `Thimsy/PortMaster.img`, loop-mounted at `/storage/ports` by thimsy-session; a plain folder is the fallback.
+- Decided: `Thimsy/PortMaster.img`, loop-mounted at `/storage/ports` by thimsy-session; a plain folder is the fallback. *Replaced by the owner, 2026-12-30: ordinary folders in `ROMs/ports` (CU-PORTS-FOLDERS).*
 - Why: the ROM partition is exFAT and `noexec`; an ext4 image keeps ports' symlinks and exec bits.
 - You would notice: one large file on the card; a damaged image affects every port (an fsck round trip is in the device test).
 - Sources: DECISIONS.md OA-55 Q22 (l.1331); per_device_config_plan.md §2.5, §9 Q22 (l.662); LIBRARY-FORMAT.md 4.20 (l.421), §10 (l.718); portmaster.md §5 (l.237), §9 Q1 (l.318); TODO.md l.372.

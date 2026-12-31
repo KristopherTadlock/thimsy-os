@@ -303,8 +303,8 @@ class CommittedRecipes(unittest.TestCase):
         self.assertNotIn("BR2_PACKAGE_7ZIP", pm_cfg)
         frag = (LINUX / "configs/fragments/features/portmaster.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_P7ZIP_7ZA=y", frag.splitlines())
-        prepare = (LINUX / "package/thimsy-portmaster/portmaster-prepare").read_text(encoding="utf-8")
-        self.assertIn('PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7za}"', prepare)
+        tool = (LINUX / "package/thimsy-portmaster/7zzs").read_text(encoding="utf-8")
+        self.assertIn('exec /usr/bin/7za "$@"\n', tool)
 
     def test_core_recipes_use_the_shared_macro(self):
         for d in lp.package_dirs(LINUX):
@@ -1126,6 +1126,25 @@ class CommittedRecipes(unittest.TestCase):
         self.assertIn("OFL-1.1", v["THIMSY_NANO_LICENSE"])
         self.assertIn("fontpack/OFL.txt", v["THIMSY_NANO_LICENSE_FILES"].split())
         self.assertIn("noto-cjk/LICENSE", fonts[fonts.index("THIMSY_FONTS_LICENSE_FILES"):].split("\n")[0])
+
+    def test_a_font_that_is_not_there_has_a_stand_in(self):
+        """FONTS-19, FONTS-20: each family etc/fonts/local.conf names is a font thimsy-fonts installs, Roboto stands
+        last for all others (YouTube ended the browser without it), and the monospaced ones are bound "same"."""
+        import xml.etree.ElementTree as ET
+        root = ET.parse(LINUX / "board/common/rootfs-overlay/etc/fonts/local.conf").getroot()
+        fonts = (LINUX / "package/thimsy-fonts/thimsy-fonts.mk").read_text(encoding="utf-8")
+        target = fonts[fonts.index("define THIMSY_FONTS_INSTALL_TARGET_CMDS"):]
+        files = {"Roboto": "Roboto-Regular.ttf", "DejaVu Sans Mono": "DejaVuSansMono.ttf"}
+        stands = {}
+        for m in root.findall("match"):
+            test, edit = m.find("test/string"), m.find("edit")
+            stands[test.text if test is not None else None] = (
+                edit.find("string").text, edit.get("mode"), edit.get("binding"))
+        self.assertEqual(stands, {"monospace": ("DejaVu Sans Mono", "prepend", "same"),
+                                  "Noto Sans Mono": ("DejaVu Sans Mono", "prepend", "same"),
+                                  None: ("Roboto", "append_last", "weak")})
+        for family, _, _ in stands.values():
+            self.assertIn(",%s)" % files[family], target)
 
     def test_the_libraries_nano_loads_later_are_checked_in_the_image(self):
         mk = (LINUX / "package/thimsy-nano/thimsy-nano.mk").read_text(encoding="utf-8")
@@ -2950,7 +2969,7 @@ class HakuxPackage(unittest.TestCase):
     def test_recipe(self):
         pkg = LINUX / "package/hakux"
         mk = (pkg / "hakux.mk").read_text(encoding="utf-8")
-        self.assertRegex(mk, r"(?m)^HAKUX_VERSION = [0-9]+\.[0-9]+\.[0-9]+$")
+        self.assertRegex(mk, r"(?m)^HAKUX_VERSION = [0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$")
         self.assertIn("HAKUX_SITE = https://github.com/KristopherTadlock/hakuX/releases/download/", mk)
         self.assertIn("tools/elf_deps.py", mk)
         self.assertIn("ln -sfn ../lib/hakux/bin/hakux $(TARGET_DIR)/usr/bin/hakux", mk)
@@ -2988,7 +3007,7 @@ class HakuxPackage(unittest.TestCase):
         self.assertEqual(sorted(pinned), sorted(["hakux-%s-linux-aarch64.tar.gz" % version,
                                                  "hakux-%s-source.tar.gz" % version, jdk] + listed))
         self.assertIn("share/hakux/SOURCE.txt", listed)
-        # libslirp's licence text is ours to add (the 1.3.0 tarball lacks it), byte for byte upstream's.
+        # libslirp's licence text is ours to add (the 1.3.0-2 tarball lacks it), byte for byte upstream's.
         self.assertRegex(mk, r"(?m)^HAKUX_POST_EXTRACT_HOOKS \+= HAKUX_ADD_LIBSLIRP_LICENSE$")
         text = (LINUX / "package/hakux/libslirp.txt").read_bytes()
         self.assertEqual(hashlib.sha256(text).hexdigest(), pinned["share/hakux/licenses/libslirp.txt"])
@@ -2998,7 +3017,7 @@ class HakuxPackage(unittest.TestCase):
 
     def test_the_wrapper(self):
         run = (LINUX / "package/hakux/hakux-run").read_text(encoding="utf-8")
-        self.assertRegex(run, r"rk3566\) PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
+        self.assertRegex(run, r"rk3566\)\s+PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1")
         out = subprocess.run(["git", "-C", str(REPO), "ls-files", "-s", "linux/package/hakux/hakux-run"],
                              capture_output=True, text=True)
         if out.returncode == 0 and out.stdout:

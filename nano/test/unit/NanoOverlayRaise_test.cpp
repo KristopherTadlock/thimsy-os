@@ -113,6 +113,50 @@ TEST(OverlayAhead, AKeptMenuIsGivenBackToo) {
     EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
 }
 
+// CU-MENU-MEMORY-6: what is free as an app starts is what the app is about to take.
+TEST(OverlayAhead, AStartingAppGetsTheRamThatAMenuClosedOverARunningOneKeeps) {
+    EXPECT_FALSE(Ahead::keepAll(false, 600, /*launching=*/true));
+    EXPECT_TRUE(Ahead::keepAll(false, 600, false));
+    EXPECT_FALSE(Ahead::keepAll(false, 150, false));
+    EXPECT_FALSE(Ahead::keepAll(false, -1, false));
+    EXPECT_TRUE(Ahead::keepAll(true, 100, true));      // 3 GB or more
+}
+
+// Its graphics memory goes back at every launch, its own pages only when RAM is short: else each game's first
+// Quick Menu would read them back.
+TEST(OverlayAhead, ALaunchPagesTheOverlayOutOnlyWhenRamIsShort) {
+    EXPECT_FALSE(Ahead::pageOut(/*keepsAll=*/false, 600));
+    EXPECT_FALSE(Ahead::pageOut(false, Ahead::kKeepMb));
+    EXPECT_TRUE(Ahead::pageOut(false, Ahead::kKeepMb - 1));
+    EXPECT_TRUE(Ahead::pageOut(false, -1));                          // /proc/meminfo not read
+    EXPECT_FALSE(Ahead::pageOut(true, 100));                         // 3 GB or more
+}
+
+// CU-MENU-MEMORY-7: a build that waits for RAM is not one that is busy.
+TEST(OverlayAhead, ASmallSetWithoutRamIsKnownAsRefused) {
+    Ahead a;
+    long mb = Ahead::kSmallMb - 1;
+    const auto ram = [&] { return mb; };
+    EXPECT_FALSE(a.refused(true));                                   // the app loads
+    a.next(0, true, true, ram, true);
+    EXPECT_FALSE(a.refused(true));                                   // it settles: the RAM was not looked at
+    a.next(2000, true, true, ram, true);
+    EXPECT_TRUE(a.refused(true));
+    EXPECT_FALSE(a.refused(false));                                  // the small set is there
+    mb = 400;
+    EXPECT_EQ(a.next(7000, true, true, ram, true), Ahead::Do::Part);
+    EXPECT_FALSE(a.refused(true));                                   // it is being built
+
+    Ahead early;                                                     // refused while the app loaded: asked again after
+    mb = Ahead::kSmallMb - 1;
+    early.next(0, false, true, ram, true, true);
+    EXPECT_FALSE(early.refused(true));
+    early.next(100, true, true, ram, true, true);
+    EXPECT_FALSE(early.refused(true));
+    early.next(2100, true, true, ram, true, true);
+    EXPECT_TRUE(early.refused(true));
+}
+
 // The small set (CU-QUICK-RAISE-4): less RAM to start, finished once begun, and never the one a Drop is meant for.
 TEST(OverlayAhead, TheSmallSetNeedsLessRamThanTheRest) {
     Ahead a;
@@ -231,6 +275,18 @@ TEST(OverlayAhead, AnAppHasItsPictureSomeSecondsAfterFocus) {
     EXPECT_FALSE(f.up(20001 + k, "org.b"));              // an app it opened
     EXPECT_FALSE(f.up(20002 + k, "org.a"));
     EXPECT_TRUE(f.up(20002 + 2 * k, "org.a"));
+}
+
+// CU-MENU-MEMORY-8: Android's overlay is not asked while it is the home, so it sees RetroArch twice in a row.
+TEST(OverlayAhead, TheSamePackageLaunchedAgainLoadsAnew) {
+    android::overlayraise::FocusedFor f;
+    const int k = android::overlayraise::FocusedFor::kPictureMs;
+    EXPECT_FALSE(f.up(1000, "com.retroarch", "500"));
+    EXPECT_TRUE(f.up(1000 + k, "com.retroarch", "500"));
+    EXPECT_TRUE(f.up(90000, "com.retroarch", "500"));             // its Quick Menu closed: still up
+    EXPECT_FALSE(f.up(99000, "com.retroarch", "98000"));          // the next game
+    EXPECT_FALSE(f.up(99000 + k - 1, "com.retroarch", "98000"));
+    EXPECT_TRUE(f.up(99000 + k, "com.retroarch", "98000"));
 }
 
 TEST(OverlayRaise, OnlyMinimaDoesWithoutTheWave) {

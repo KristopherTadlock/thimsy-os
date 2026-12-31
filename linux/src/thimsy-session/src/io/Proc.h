@@ -33,6 +33,9 @@ struct SpawnSpec {
     std::string procRoot;            // before /proc, for the session's nice value (the tests')
     int oomScoreAdj = 0;             // written when non-zero
     bool ioprioIdle = false;         // best-effort class, lowest level (gammaos-nano.rc's ioprio be 7)
+    // The idle class: its reads and writes come after everybody else's. mq-deadline tells only the classes
+    // apart, so there the level above gives way to nothing.
+    bool ioprioLast = false;
     // Runs in the child before exec; false (with *err) makes the child exit 126 without exec.
     std::function<bool(std::string* err)> preExec;
 };
@@ -41,7 +44,8 @@ struct SpawnSpec {
 // the child exiting 127, with the reason in the log file.
 pid_t spawn(const SpawnSpec& spec, std::string* err = nullptr);
 
-// Waits up to timeoutMs for a child. False when it has not ended by then: it is still a child, and
+// Waits up to timeoutMs for a child, on its pidfd, so its end is seen at once (without one, before
+// Linux 5.3, it looks every 5 ms). False when it has not ended by then: it is still a child, and
 // the session's reap collects it later. *status as waitpid gives it. True with *status -1 when it is
 // no child (any more).
 bool waitChild(pid_t pid, int timeoutMs, int* status);

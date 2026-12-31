@@ -55,6 +55,7 @@ class LinuxBoot : public nanoplat::Boot {
     bool savedSettingsLoaded() override { return true; }
     bool locksPagesBeforeMenu() override { return false; }
     void loadBeforeLateLock() override { lazy::loadAll(); }   // what is missing is in the log
+    void readAheadForLater() override { lazy::readAheadAll("/usr/lib"); }
     bool soundSystemReady() override { return true; }
 
     // Quick Resume (parity-07): no in-process preview on Linux; a prime resumes only when the

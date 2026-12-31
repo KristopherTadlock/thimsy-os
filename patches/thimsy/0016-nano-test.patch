@@ -6099,10 +6099,10 @@ index 00000000000..b21ba06b905
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
 new file mode 100644
-index 00000000000..43948e79732
+index 00000000000..969875fd763
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
-@@ -0,0 +1,200 @@
+@@ -0,0 +1,323 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6302,6 +6302,129 @@ index 00000000000..43948e79732
 +    EXPECT_EQ(80, pick({40, 80, 60}, 100));
 +    EXPECT_EQ(100, pick({200, 100}, 100));
 +    EXPECT_EQ(0, pick({}, 100));
++}
++
++// CU-MENU-MEMORY-5.
++TEST(EsdeArt, TheLimitFollowsTheRamAndTheScreen) {
++    constexpr size_t MB = 1u << 20;
++    EXPECT_EQ(Use::limitFor(980 * 1024, 640, 480), 40 * MB);           // 1 GB
++    EXPECT_EQ(Use::limitFor(1970 * 1024, 640, 480), 64 * MB);          // 2 GB
++    EXPECT_EQ(Use::limitFor(2900 * 1024, 640, 480), 128 * MB);         // 3 GB
++    EXPECT_EQ(Use::limitFor(-1, 640, 480), 128 * MB);                  // not known
++    EXPECT_EQ(Use::limitFor(980 * 1024, 1280, 720), (size_t)1280 * 720 * 64);   // 16 screens
++    EXPECT_EQ(Use::limitFor(980 * 1024, 2560, 1440), 128 * MB);        // a monitor: never over the old limit
++}
++
++TEST(EsdeArt, ALowerLimitHoldsAndNeverTakesWhatIsShown) {
++    Use use;
++    use.limit(10 << 20);
++    for (int i = 0; i < 6; i++) { use.frame(); use.made("old" + std::to_string(i), 2 << 20); }
++    use.frame();
++    use.frame();
++    for (int i = 0; i < 6; i++) use.made("now" + std::to_string(i), 2 << 20);
++    use.over();
++    EXPECT_EQ(use.size(), 6u);                 // all of this frame's, over the limit
++    EXPECT_EQ(use.bytes(), (size_t)12 << 20);
++}
++
++// 1 GB: a theme with a 31 MB animation on the screen. Its pictures have the 40 MB to themselves.
++TEST(EsdeArt, AnAnimationTakesNoRoomFromThePictures) {
++    constexpr size_t MB = 1u << 20;
++    Use use;
++    use.limit(40 * MB);
++    std::set<std::string> have;
++    const auto step = [&](int logo) {
++        use.made("anim", 31 * MB, /*animation=*/true);
++        return draw(&use, &have, {"logo" + std::to_string(logo)}, 2 * MB);
++    };
++    for (int i = 0; i < 14; i++) EXPECT_EQ(step(i), 1);
++    for (int i = 13; i >= 0; i--) EXPECT_EQ(step(i), 0);   // all the way back: nothing decoded again
++    for (int i = 14; i < 60; i++) step(i);
++    EXPECT_LE(use.bytes(), (40 + 31 + 2) * MB);            // and they still have a limit
++    EXPECT_EQ(step(59), 0);
++}
++
++// 1 GB: an animation of 25 MB for each system, over three systems and back.
++TEST(EsdeArt, AnimationsOfThreeSystemsStayUnderALowLimit) {
++    constexpr size_t MB = 1u << 20;
++    Use use;
++    use.limit(40 * MB);
++    std::set<std::string> have;
++    size_t most = 0;
++    const auto visit = [&](int system) {
++        int decoded = 0;
++        for (int f = 0; f < 3; f++) {
++            use.frame();
++            for (const std::string& k : use.over()) have.erase(k);
++            const std::string anim = "anim" + std::to_string(system);
++            if (have.insert(anim).second) { use.made(anim, 25 * MB, true); decoded++; }
++            use.drawn(anim);
++        }
++        most = std::max(most, use.bytes());
++        return decoded;
++    };
++    for (int s = 0; s < 3; s++) EXPECT_EQ(visit(s), 1);
++    for (const int s : {1, 0, 1, 2}) EXPECT_EQ(visit(s), 0);
++    for (int s = 3; s < 20; s++) visit(s);
++    EXPECT_LE(most, Use::kMaxBytes + 25 * MB);   // the one just made
++}
++
++// CU-MENU-MEMORY-8: an app starts over the home, and the home stays.
++TEST(EsdeArt, BehindAnAppTheLastPicturesStay) {
++    Use use;
++    std::set<std::string> have;
++    for (int s = 0; s < 40; s++) draw(&use, &have, {background(s)}, kScreen);   // 3 MB each: 120
++    const size_t before = use.bytes();
++    std::vector<std::string> gone = use.downTo(Use::kBehindAppBytes);
++    EXPECT_LE(use.bytes(), Use::kBehindAppBytes);
++    EXPECT_EQ(use.bytes() + gone.size() * kScreen, before);
++    EXPECT_EQ(use.size(), 10u);
++    EXPECT_EQ(std::count(gone.begin(), gone.end(), background(0)), 1);     // the oldest goes
++    EXPECT_EQ(std::count(gone.begin(), gone.end(), background(39)), 0);    // the last one stays
++    EXPECT_TRUE(use.downTo(Use::kBehindAppBytes).empty());                 // the next park finds nothing
++}
++
++TEST(EsdeArt, BehindAnAppTheScreenShownLastStaysWhole) {
++    Use use;
++    std::set<std::string> have;
++    std::vector<std::string> screen;
++    for (int i = 0; i < 20; i++) screen.push_back(background(i));   // 60 MB: a big monitor
++    draw(&use, &have, {"/old.webp"}, kScreen);
++    use.frame();
++    use.frame();
++    draw(&use, &have, screen, kScreen);
++    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"/old.webp"});
++    EXPECT_EQ(use.size(), 20u);
++}
++
++// The app was started from Applications or the Quick Menu, open over the home for some time.
++TEST(EsdeArt, BehindAnAppTheScreenUnderAMenuStaysWhole) {
++    Use use;
++    std::set<std::string> have;
++    std::vector<std::string> screen;
++    for (int i = 0; i < 20; i++) screen.push_back(background(i));   // 60 MB
++    draw(&use, &have, {"/old.webp"}, kScreen);
++    use.theme();
++    for (int f = 0; f < 3; f++) {
++        draw(&use, &have, screen, kScreen);
++        use.theme();
++    }
++    for (int f = 0; f < 100; f++) draw(&use, &have, {"/status.svg"}, 4096);   // the menu
++    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"/old.webp"});
++    EXPECT_EQ(draw(&use, &have, screen, kScreen), 0);
++    use.clear();                                                    // another theme: nothing of this is left
++    use.made("a", 40u << 20);
++    for (int f = 0; f < 3; f++) use.frame();
++    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"a"});
++}
++
++TEST(EsdeArt, BehindAnAppPicturesGoBeforeTheAnimationDrawnLast) {
++    Use use;
++    use.frame();
++    use.made("anim", 40u << 20, /*animation=*/true);
++    use.made("still", 10u << 20);
++    for (int i = 0; i < 3; i++) use.frame();
++    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"still"});   // decoding it again would hitch
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeFiles_test.cpp
 new file mode 100644
@@ -11859,10 +11982,10 @@ index 00000000000..72d6a784a6d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp
 new file mode 100644
-index 00000000000..5e29a491a8c
+index 00000000000..7cbc736af0c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGlyphPack_test.cpp
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,210 @@
 +// The text glyph atlas arithmetic (NanoGlyphPack.h, OWNER_DECISIONS_45 text-1..text-5): the ring
 +// around every glyph, the UVs of the bitmap inside it, the raster size and magnification of text,
 +// and whole-pixel snapping.
@@ -12021,6 +12144,57 @@ index 00000000000..5e29a491a8c
 +    EXPECT_EQ(wholeOffset(1.5f), 2.0f);
 +    EXPECT_EQ(wholeOffset(2.9f), 3.0f);
 +    EXPECT_EQ(wholeOffset(0.0f), 1.0f);
++}
++
++// CU-MENU-MEMORY-4: 512 rows, then 1024, then 2048 and no more.
++TEST(GlyphPack, TheAtlasDoublesUpToItsFullHeight) {
++    EXPECT_EQ(startH(2048), 512);
++    EXPECT_EQ(grownH(512, 2048), 1024);
++    EXPECT_EQ(grownH(1024, 2048), 2048);
++    EXPECT_EQ(grownH(2048, 2048), 2048);
++}
++
++// The GPU had no memory for it once: asked again later, and not at every letter.
++TEST(GlyphPack, AnAtlasThatCouldNotGrowTriesAgain) {
++    const int64_t failed = 50000, again = failed + android::nanoglyph::kGrowAgainMs;
++    EXPECT_TRUE(android::nanoglyph::mayGrow(512, 2048, 0, 0));
++    EXPECT_FALSE(android::nanoglyph::mayGrow(512, 2048, failed, again));
++    EXPECT_FALSE(android::nanoglyph::mayGrow(512, 2048, again - 1, again));
++    EXPECT_TRUE(android::nanoglyph::mayGrow(512, 2048, again, again));
++    EXPECT_FALSE(android::nanoglyph::mayGrow(2048, 2048, again, again));   // it is at its full height
++}
++
++// A letter keeps its texels: its coordinates in the taller atlas are the ones it would be given there.
++TEST(GlyphPack, AGrownAtlasShowsTheSameLetters) {
++    for (const int y : {0, 1, 63, 130, 477}) {
++        const Slot s = pack(700, y, 34, 21, 31, 2048, 512);
++        ASSERT_TRUE(s.fits);
++        const Uv low = uv(s, 21, 31, 2048, 512), mid = uv(s, 21, 31, 2048, 1024), full = uv(s, 21, 31, 2048, 2048);
++        EXPECT_EQ(grownV(low.v0, 512, 1024), mid.v0);
++        EXPECT_EQ(grownV(low.v1, 512, 1024), mid.v1);
++        EXPECT_EQ(grownV(mid.v1, 1024, 2048), full.v1);
++        EXPECT_EQ(low.u0, full.u0);
++        EXPECT_EQ(low.u1, full.u1);
++    }
++}
++
++// The one that did not fit goes on where the row was, over none of the others.
++TEST(GlyphPack, TheLettersAfterGrowingGoBelowTheOthers) {
++    Atlas a(256, 64);
++    Slot s;
++    int id = 1;
++    while (a.add(id, 20, 28, &s)) id++;
++    a.h = 128;
++    a.owner.resize((size_t)256 * 128, 0);
++    const int before = id;
++    while (a.add(id, 20, 28, &s)) id++;
++    EXPECT_GT(id, before);
++}
++
++TEST(GlyphPack, GrownBeforeAPictureOnlyWhenNearlyFull) {
++    EXPECT_FALSE(nearlyFull(0, 0, 512));
++    EXPECT_FALSE(nearlyFull(410, 38, 512));   // 448: an eighth is left
++    EXPECT_TRUE(nearlyFull(411, 38, 512));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoGpuStall_test.cpp
 new file mode 100644
@@ -17033,15 +17207,16 @@ index 00000000000..4ffd0df5ffb
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoLibraryRead_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLibraryRead_test.cpp
 new file mode 100644
-index 00000000000..a3e1b818b14
+index 00000000000..2b758f7e5bf
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoLibraryRead_test.cpp
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,103 @@
 +#include "NanoLibraryRead.h"
 +
 +#include <gtest/gtest.h>
 +
 +using android::LibraryRead;
++using android::SetupScan;
 +
 +TEST(LibraryReadTest, UnknownUntilAScanWithTheDrivesInIsTaken) {
 +    LibraryRead r;
@@ -17083,6 +17258,61 @@ index 00000000000..a3e1b818b14
 +    r.resultIn(false);
 +    EXPECT_FALSE(r.scanDue(60000, look));
 +    EXPECT_EQ(looks, 5);
++}
++
++// CU-SETUP-WORK-1: the scan under the setup wizard's last pages.
++TEST(SetupScanTest, OnlyOnceTheCopyingIsOverAndNotBesideTheMoves) {
++    EXPECT_TRUE(SetupScan::may(true, true, false));
++    EXPECT_FALSE(SetupScan::may(false, true, false));   // Android: at the wizard's end, as before
++    EXPECT_FALSE(SetupScan::may(true, false, false));   // still copying, or given up on
++    EXPECT_FALSE(SetupScan::may(true, true, true));     // the page that moves files
++}
++
++TEST(SetupScanTest, ItsResultWaitsForTheWizardsEnd) {
++    SetupScan s;
++    EXPECT_FALSE(s.holds(true));   // another scan's result is taken as always
++    s.start("drives");
++    EXPECT_TRUE(s.holds(true));
++    EXPECT_FALSE(s.holds(false));
++    EXPECT_FALSE(s.stale("drives"));   // the home shows it at once
++}
++
++TEST(SetupScanTest, ADriveOrFolderChangedSinceMakesItStale) {
++    SetupScan s;
++    EXPECT_FALSE(s.stale("drives"));   // none was made: nothing to drop
++    s.start("drives");
++    EXPECT_TRUE(s.stale("drives and a card"));
++    EXPECT_TRUE(s.stale(""));
++}
++
++TEST(SetupScanTest, ACardTakenOutAndPutBackIsSeenWhileItIsOut) {
++    const std::string card = "/dev/a /storage/A exfat rw 0 0\n";
++    const std::string both = card + "/dev/b /storage/B exfat rw 0 0\n";
++    SetupScan s;
++    EXPECT_FALSE(s.remounted(both));   // none was made
++    s.start(both + "\n/storage/A/ROMs");
++    EXPECT_FALSE(s.remounted(both));
++    EXPECT_TRUE(s.remounted(card));    // the last line gone
++    EXPECT_TRUE(s.remounted(""));
++    EXPECT_TRUE(s.remounted(both + "/dev/c /storage/C exfat rw 0 0\n"));
++    s.forget();                        // NanoMenu::setupScanDrop
++    EXPECT_FALSE(s.remounted(both));
++}
++
++TEST(SetupScanTest, AfterTheMovesItIsMadeAgain) {
++    SetupScan s;
++    LibraryRead r;
++    s.start("before");
++    r.scanStarted(true);
++    s.forget();   // the moves' page: NanoMenu::setupScanDrop
++    r = {};
++    EXPECT_FALSE(s.holds(true));       // the old one is taken out of the way, its games dropped
++    EXPECT_FALSE(r.resultIn(false));   // and says nothing about the library
++    EXPECT_TRUE(r.scanDue(5000, [] { return true; }));
++    s.start("after");
++    r.scanStarted(true);
++    EXPECT_FALSE(s.stale("after"));
++    EXPECT_TRUE(r.resultIn(false));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoListMove_test.cpp
 new file mode 100644
@@ -21518,10 +21748,10 @@ index 00000000000..1dd36e3c5d3
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp
 new file mode 100644
-index 00000000000..417746795ec
+index 00000000000..dc4a80f7f3b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoMenuMemory_test.cpp
-@@ -0,0 +1,436 @@
+@@ -0,0 +1,514 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -21657,6 +21887,84 @@ index 00000000000..417746795ec
 +    EXPECT_EQ(starts(got, Kind::Font), Starts({0x7f36000000}));                // two neighbours are one range
 +    EXPECT_EQ(starts(got, Kind::Heap), Starts({0x55c5d000, 0x5a000000, 0x7f00000000}));   // no thread's stack
 +    for (const Range& r : got) EXPECT_LT(r.from, 0x7f37000000u);               // FFmpeg, ICU, curl, [stack], [vdso]
++}
++
++// Android's home (CU-MENU-MEMORY-1): bionic names the heap and the stacks, and neither is locked.
++TEST(MenuMemory, AndroidsHomeLocksItsProgramAndDriverAlone) {
++    Kernel k;
++    std::vector<uintptr_t> lockedAt;
++    Calls c = k.calls();
++    c.lock = [&](uintptr_t at, size_t) { lockedAt.push_back(at); return 0; };
++    c.ahead = [](uintptr_t, size_t) { return 0; };
++    EXPECT_EQ(lockProgram(c), 0);
++    EXPECT_EQ(lockedAt, Starts({0x5c00000000, 0x5c00510000, 0x7106000000, 0x7109000000}));
++}
++
++TEST(MenuMemory, PowerVrsDriverIsMoreThanItsThinGlesLibrary) {
++    for (const char* lib : {"/vendor/lib64/egl/libGLESv2_POWERVR_ROGUE.so", "/vendor/lib64/libIMGegl.so",
++                            "/vendor/lib64/libsrv_um.so"})
++        EXPECT_EQ(kindOf("r-xp", 7, lib, false), Kind::Driver) << lib;
++}
++
++// The home's lock (CU-MENU-MEMORY-1): the image's program has this name, and its tables count too.
++TEST(MenuMemory, TheHomesLockTakesTheProgramAndTheDriverAlone) {
++    Kernel k;
++    k.maps = kLinuxMaps;
++    k.maps.replace(k.maps.find("/usr/bin/nano"), 13, "/usr/bin/thimsy-nano");
++    std::vector<uintptr_t> lockedAt;
++    size_t aheadMost = 0, ahead = 0;
++    Calls c = k.calls();
++    c.lock = [&](uintptr_t at, size_t) { lockedAt.push_back(at); return 0; };
++    c.ahead = [&](uintptr_t, size_t n) { aheadMost = std::max(aheadMost, n); ahead += n; return 0; };
++    EXPECT_EQ(lockProgram(c), 0);
++    // Text and constants of both, the fonts; no heap, no stack, no FFmpeg.
++    EXPECT_EQ(lockedAt, Starts({0x5581e000, 0x55c2d000, 0x7f30000000, 0x7f36000000}));
++    EXPECT_EQ(aheadMost, (size_t)128 * 1024);   // the kernel cuts a longer one
++    EXPECT_EQ(ahead, (size_t)(0x400000 + 0x20000 + 0x2100000 + 0x60000));
++    EXPECT_EQ(k.unlockAlls, 0);
++}
++
++TEST(MenuMemory, ARefusedLockOfTheHomeIsSaidAndItsFilesAreStillReadAhead) {
++    Kernel k;
++    int ahead = 0;
++    Calls c = k.calls();
++    c.lock = [](uintptr_t, size_t) { return EPERM; };
++    c.ahead = [&](uintptr_t, size_t) { ahead++; return 0; };
++    EXPECT_EQ(lockProgram(c), EPERM);
++    EXPECT_GT(ahead, 0);
++    int n = 0;
++    c.lock = [&](uintptr_t, size_t) { return n++ == 0 ? 0 : ENOMEM; };   // the limit: what fits stays
++    EXPECT_EQ(lockProgram(c), 0);
++}
++
++TEST(MenuMemory, TheGpusShareIsReadFromItsFile) {
++    unsigned long client = 0;
++    EXPECT_EQ(gpuResidentKb("pos:\t0\nflags:\t02\ndrm-driver:\tpanfrost\ndrm-client-id:\t7\n"
++                            "drm-total-memory:\t239 MiB\ndrm-resident-memory:\t57344 KiB\n", &client), 57344);
++    EXPECT_EQ(client, 7u);
++    EXPECT_EQ(gpuResidentKb("drm-client-id: 8\ndrm-resident-memory: 57 MiB\n", &client), 57 * 1024);
++    EXPECT_EQ(gpuResidentKb("drm-client-id: 8\ndrm-resident-memory: 0\n", &client), 0);
++    EXPECT_EQ(gpuResidentKb("pos:\t0\nflags:\t02\n", &client), -1);   // another file
++    EXPECT_EQ(gpuResidentKb("drm-driver: x\ndrm-client-id: 9\n", &client), -1);   // a driver that does not tell
++}
++
++// The C library's own heap, under the names a sanitizer leaves alone (its stand-in for malloc keeps what is
++// freed). Weak: a library without them has its malloc asked.
++extern "C" void* __libc_malloc(size_t size) __attribute__((weak));
++extern "C" void __libc_free(void* p) __attribute__((weak));
++
++// This process: the call returns what was freed, and the heap works on.
++TEST(MenuMemory, FreedHeapGoesBack) {
++    const auto get = __libc_malloc ? __libc_malloc : malloc;
++    const auto put = __libc_malloc ? __libc_free : free;
++    std::vector<char*> some;
++    for (int i = 0; i < 20000; i++) some.push_back(static_cast<char*>(memset(get(1000), 1, 1000)));
++    char* const last = static_cast<char*>(get(1000));   // the heap's end stays in use
++    const long before = kbOf(readAll("/proc/self/smaps_rollup"), "Anonymous");
++    for (char* p : some) put(p);
++    giveBackFreed();
++    EXPECT_LT(kbOf(readAll("/proc/self/smaps_rollup"), "Anonymous"), before - 10000);
++    put(last);
 +}
 +
 +TEST(MenuMemory, AndroidsRanges) {
@@ -27860,10 +28168,10 @@ index 00000000000..eeed4b6f8d5
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp
 new file mode 100644
-index 00000000000..2faae24920b
+index 00000000000..09928535b8b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoOverlayRaise_test.cpp
-@@ -0,0 +1,508 @@
+@@ -0,0 +1,564 @@
 +// The overlay raise for a chord: the button map alone over a game skips the XMB, and anything else
 +// shown later catches it up.
 +
@@ -27977,6 +28285,50 @@ index 00000000000..2faae24920b
 +    EXPECT_TRUE(Ahead::keep(1200));
 +    EXPECT_FALSE(Ahead::keep(150));
 +    EXPECT_FALSE(Ahead::keep(-1));                                   // /proc/meminfo not read
++}
++
++// CU-MENU-MEMORY-6: what is free as an app starts is what the app is about to take.
++TEST(OverlayAhead, AStartingAppGetsTheRamThatAMenuClosedOverARunningOneKeeps) {
++    EXPECT_FALSE(Ahead::keepAll(false, 600, /*launching=*/true));
++    EXPECT_TRUE(Ahead::keepAll(false, 600, false));
++    EXPECT_FALSE(Ahead::keepAll(false, 150, false));
++    EXPECT_FALSE(Ahead::keepAll(false, -1, false));
++    EXPECT_TRUE(Ahead::keepAll(true, 100, true));      // 3 GB or more
++}
++
++// Its graphics memory goes back at every launch, its own pages only when RAM is short: else each game's first
++// Quick Menu would read them back.
++TEST(OverlayAhead, ALaunchPagesTheOverlayOutOnlyWhenRamIsShort) {
++    EXPECT_FALSE(Ahead::pageOut(/*keepsAll=*/false, 600));
++    EXPECT_FALSE(Ahead::pageOut(false, Ahead::kKeepMb));
++    EXPECT_TRUE(Ahead::pageOut(false, Ahead::kKeepMb - 1));
++    EXPECT_TRUE(Ahead::pageOut(false, -1));                          // /proc/meminfo not read
++    EXPECT_FALSE(Ahead::pageOut(true, 100));                         // 3 GB or more
++}
++
++// CU-MENU-MEMORY-7: a build that waits for RAM is not one that is busy.
++TEST(OverlayAhead, ASmallSetWithoutRamIsKnownAsRefused) {
++    Ahead a;
++    long mb = Ahead::kSmallMb - 1;
++    const auto ram = [&] { return mb; };
++    EXPECT_FALSE(a.refused(true));                                   // the app loads
++    a.next(0, true, true, ram, true);
++    EXPECT_FALSE(a.refused(true));                                   // it settles: the RAM was not looked at
++    a.next(2000, true, true, ram, true);
++    EXPECT_TRUE(a.refused(true));
++    EXPECT_FALSE(a.refused(false));                                  // the small set is there
++    mb = 400;
++    EXPECT_EQ(a.next(7000, true, true, ram, true), Ahead::Do::Part);
++    EXPECT_FALSE(a.refused(true));                                   // it is being built
++
++    Ahead early;                                                     // refused while the app loaded: asked again after
++    mb = Ahead::kSmallMb - 1;
++    early.next(0, false, true, ram, true, true);
++    EXPECT_FALSE(early.refused(true));
++    early.next(100, true, true, ram, true, true);
++    EXPECT_FALSE(early.refused(true));
++    early.next(2100, true, true, ram, true, true);
++    EXPECT_TRUE(early.refused(true));
 +}
 +
 +// The small set (CU-QUICK-RAISE-4): less RAM to start, finished once begun, and never the one a Drop is meant for.
@@ -28097,6 +28449,18 @@ index 00000000000..2faae24920b
 +    EXPECT_FALSE(f.up(20001 + k, "org.b"));              // an app it opened
 +    EXPECT_FALSE(f.up(20002 + k, "org.a"));
 +    EXPECT_TRUE(f.up(20002 + 2 * k, "org.a"));
++}
++
++// CU-MENU-MEMORY-8: Android's overlay is not asked while it is the home, so it sees RetroArch twice in a row.
++TEST(OverlayAhead, TheSamePackageLaunchedAgainLoadsAnew) {
++    android::overlayraise::FocusedFor f;
++    const int k = android::overlayraise::FocusedFor::kPictureMs;
++    EXPECT_FALSE(f.up(1000, "com.retroarch", "500"));
++    EXPECT_TRUE(f.up(1000 + k, "com.retroarch", "500"));
++    EXPECT_TRUE(f.up(90000, "com.retroarch", "500"));             // its Quick Menu closed: still up
++    EXPECT_FALSE(f.up(99000, "com.retroarch", "98000"));          // the next game
++    EXPECT_FALSE(f.up(99000 + k - 1, "com.retroarch", "98000"));
++    EXPECT_TRUE(f.up(99000 + k, "com.retroarch", "98000"));
 +}
 +
 +TEST(OverlayRaise, OnlyMinimaDoesWithoutTheWave) {

@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..90aec5d0e2c 100644
+index fabc43cd0d8..36523cf435f 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1146,7 +1146,7 @@ index fabc43cd0d8..90aec5d0e2c 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1747,2224 @@
+@@ -1827,82 +1747,2225 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -3431,10 +3431,11 @@ index fabc43cd0d8..90aec5d0e2c 100644
 + "Scroll up": "Scorri su",
 + "Scroll down": "Scorri giù",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursore. %1$s: clic. %3$s / %4$s: scorri. %2$s + %1$s: tasti freccia.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursore. D-Pad: scorri. %1$s: clic. %2$s + %1$s: tasti freccia."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursore. D-Pad: scorri. %1$s: clic. %2$s + %1$s: tasti freccia.",
++ "Preparing PortMaster.": "Preparazione di PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..0efa3251cf6 100644
+index 727476b8ab2..914c82cccec 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4561,7 +4562,7 @@ index 727476b8ab2..0efa3251cf6 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1747,2224 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -6846,10 +6847,11 @@ index 727476b8ab2..0efa3251cf6 100644
 + "Scroll up": "上にスクロール",
 + "Scroll down": "下にスクロール",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "十字キー: カーソル。%1$s: クリック。%3$s / %4$s: スクロール。%2$s + %1$s: 矢印キー。",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "スティック: カーソル。十字キー: スクロール。%1$s: クリック。%2$s + %1$s: 矢印キー。"
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "スティック: カーソル。十字キー: スクロール。%1$s: クリック。%2$s + %1$s: 矢印キー。",
++ "Preparing PortMaster.": "PortMasterを準備しています。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..d80024361e9 100644
+index 88e9a1716f1..151414671f1 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7976,7 +7978,7 @@ index 88e9a1716f1..d80024361e9 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1747,2224 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -10261,14 +10263,15 @@ index 88e9a1716f1..d80024361e9 100644
 + "Scroll up": "위로 스크롤",
 + "Scroll down": "아래로 스크롤",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: 커서. %1$s: 클릭. %3$s / %4$s: 스크롤. %2$s + %1$s: 화살표 키.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "스틱: 커서. D-Pad: 스크롤. %1$s: 클릭. %2$s + %1$s: 화살표 키."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "스틱: 커서. D-Pad: 스크롤. %1$s: 클릭. %2$s + %1$s: 화살표 키.",
++ "Preparing PortMaster.": "PortMaster를 준비하고 있습니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..edfcd6b6e80
+index 00000000000..93487024d1f
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3970 @@
+@@ -0,0 +1,3971 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -14237,10 +14240,11 @@ index 00000000000..edfcd6b6e80
 + "Scroll up": "Rull opp",
 + "Scroll down": "Rull ned",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: markør. %1$s: klikk. %3$s / %4$s: rulling. %2$s + %1$s: piltaster.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markør. D-Pad: rulling. %1$s: klikk. %2$s + %1$s: piltaster."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markør. D-Pad: rulling. %1$s: klikk. %2$s + %1$s: piltaster.",
++ "Preparing PortMaster.": "Klargjør PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..a36cf47cebd 100644
+index 4b29a41811b..ae1ac7c47c5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -15367,7 +15371,7 @@ index 4b29a41811b..a36cf47cebd 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1747,2224 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -17652,10 +17656,11 @@ index 4b29a41811b..a36cf47cebd 100644
 + "Scroll up": "Omhoog scrollen",
 + "Scroll down": "Omlaag scrollen",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursor. %1$s: klik. %3$s / %4$s: scrollen. %2$s + %1$s: pijltoetsen.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. D-Pad: scrollen. %1$s: klik. %2$s + %1$s: pijltoetsen."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. D-Pad: scrollen. %1$s: klik. %2$s + %1$s: pijltoetsen.",
++ "Preparing PortMaster.": "PortMaster wordt voorbereid."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..e463c36c4f0 100644
+index 15afaff1086..98674007e08 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -18783,7 +18788,7 @@ index 15afaff1086..e463c36c4f0 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1747,2224 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -21068,10 +21073,11 @@ index 15afaff1086..e463c36c4f0 100644
 + "Scroll up": "Przewiń w górę",
 + "Scroll down": "Przewiń w dół",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: kursor. %1$s: klik. %3$s / %4$s: przewijanie. %2$s + %1$s: klawisze strzałek.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Drążek: kursor. D-Pad: przewijanie. %1$s: klik. %2$s + %1$s: klawisze strzałek."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Drążek: kursor. D-Pad: przewijanie. %1$s: klik. %2$s + %1$s: klawisze strzałek.",
++ "Preparing PortMaster.": "Przygotowywanie PortMastera."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..5190c3532e3 100644
+index 319c4a507b1..e4c392ee153 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -22198,7 +22204,7 @@ index 319c4a507b1..5190c3532e3 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1747,2224 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -24483,10 +24489,11 @@ index 319c4a507b1..5190c3532e3 100644
 + "Scroll up": "Rolar para cima",
 + "Scroll down": "Rolar para baixo",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursor. %1$s: clique. %3$s / %4$s: rolar. %2$s + %1$s: teclas de seta.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Analógico: cursor. D-Pad: rolar. %1$s: clique. %2$s + %1$s: teclas de seta."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Analógico: cursor. D-Pad: rolar. %1$s: clique. %2$s + %1$s: teclas de seta.",
++ "Preparing PortMaster.": "A preparar o PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..0a3cc073bf5 100644
+index 82805fed7da..c0ca6ea9309 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -25613,7 +25620,7 @@ index 82805fed7da..0a3cc073bf5 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1747,2224 @@
+@@ -1820,82 +1747,2225 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -27898,14 +27905,15 @@ index 82805fed7da..0a3cc073bf5 100644
 + "Scroll up": "Прокрутка вверх",
 + "Scroll down": "Прокрутка вниз",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: курсор. %1$s: щелчок. %3$s / %4$s: прокрутка. %2$s + %1$s: клавиши со стрелками.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Стик: курсор. D-Pad: прокрутка. %1$s: щелчок. %2$s + %1$s: клавиши со стрелками."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Стик: курсор. D-Pad: прокрутка. %1$s: щелчок. %2$s + %1$s: клавиши со стрелками.",
++ "Preparing PortMaster.": "Подготовка PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..c7e503072b3
+index 00000000000..74209e5e9be
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3970 @@
+@@ -0,0 +1,3971 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -31874,14 +31882,15 @@ index 00000000000..c7e503072b3
 + "Scroll up": "Rulla upp",
 + "Scroll down": "Rulla ned",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: markör. %1$s: klick. %3$s / %4$s: rulla. %2$s + %1$s: piltangenter.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markör. D-Pad: rulla. %1$s: klick. %2$s + %1$s: piltangenter."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markör. D-Pad: rulla. %1$s: klick. %2$s + %1$s: piltangenter.",
++ "Preparing PortMaster.": "Förbereder PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..a07e6d036ed
+index 00000000000..d09fde44ad3
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3970 @@
+@@ -0,0 +1,3971 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -35850,5 +35859,6 @@ index 00000000000..a07e6d036ed
 + "Scroll up": "เลื่อนขึ้น",
 + "Scroll down": "เลื่อนลง",
 + "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: เคอร์เซอร์. %1$s: คลิก. %3$s / %4$s: เลื่อน. %2$s + %1$s: ปุ่มลูกศร.",
-+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "ก้าน: เคอร์เซอร์. D-Pad: เลื่อน. %1$s: คลิก. %2$s + %1$s: ปุ่มลูกศร."
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "ก้าน: เคอร์เซอร์. D-Pad: เลื่อน. %1$s: คลิก. %2$s + %1$s: ปุ่มลูกศร.",
++ "Preparing PortMaster.": "กำลังเตรียม PortMaster"
 +}

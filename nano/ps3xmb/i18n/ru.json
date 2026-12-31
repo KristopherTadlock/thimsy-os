@@ -3966,5 +3966,6 @@
  "Scroll up": "Прокрутка вверх",
  "Scroll down": "Прокрутка вниз",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: курсор. %1$s: щелчок. %3$s / %4$s: прокрутка. %2$s + %1$s: клавиши со стрелками.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Стик: курсор. D-Pad: прокрутка. %1$s: щелчок. %2$s + %1$s: клавиши со стрелками."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Стик: курсор. D-Pad: прокрутка. %1$s: щелчок. %2$s + %1$s: клавиши со стрелками.",
+ "Preparing PortMaster.": "Подготовка PortMaster."
 }

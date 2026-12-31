@@ -50,7 +50,11 @@ An EROFS image, padded to 4096 bytes, and right behind it its dm-verity hash tre
 - EROFS: `mkfs.erofs -zlz4hc,12 -C65536 -T1767225600 --all-root -U <uuid>`, the tree's root holding `usr/`
   alone. The UUID is name-based from the program's id. No input may depend on the build's date, commit or
   release, so the same tree gives the same bytes. (`SOURCE_DATE_EPOCH` changes with each commit and must
-  not be used here.)
+  not be used here. Today it is: mkfs.erofs 1.8.10 takes it from the environment over its own `-T`. In a
+  Buildroot build it is the date of Buildroot's version, not the commit's, so the files change with Buildroot; TODO.md.)
+- A program with Java class archives, hakuX: `-T` is the time they were made for, the first word of their folder's
+  `made-for`, and `SOURCE_DATE_EPOCH` is taken out of the environment. Java refuses them with jars of another time. It
+  is the release's own time, so the same release is still the same bytes (CU-HAKUX-LINUX-9).
 - Hash tree: type 1, SHA-256, data and hash blocks of 4096 bytes, **no salt**, no superblock, the top level
   first. `hash_start` is the number of data blocks. Its digest, `root`, is in the list. The kernel's table:
 
@@ -111,7 +115,8 @@ is `/usr/share/thimsy/programs.sha256`, the same files as `sha256sum -c` reads t
 The table is `linux/tools/programs.json` (the build's; not to be confused with the list). An entry there has
 `id`, `kind`, `group`, `name`, `folder`, `package` (for the version), `paths` (globs, all under `usr/`; `*` stays
 in one folder, a folder means all in it, `!` in front takes files out again), `with`, and `libraries` (globs of
-libraries it opens by name: the ones PortMaster's ports may need). The one entry `core-*` becomes a program for
+libraries it opens by name: the ones PortMaster's ports may need) and `classes` (the folder of its Java class
+archives, 1.2; a release without that folder is packed as any other program). The one entry `core-*` becomes a program for
 each core. Beside `programs` the table has `keep` (below), `drop` (deleted), `drop_dev` (deleted where
 it is there: only a development system has it) and `folders` (empty mount points that stay). `provides` is not written by hand: the build takes it from the emulator definitions, and a core's is its
 `.so` files.
@@ -125,14 +130,14 @@ it is there: only a development system has it) and `folders` (empty mount points
 | `joey64` | `usr/bin/joey64`, `usr/lib/joey64`, `usr/share/thimsy/joey64` | 128.5 |
 | `hakux` | `usr/bin/hakux`, `usr/lib/hakux`, `usr/share/thimsy/hakux` | 79.7 |
 | `browser` (cog) | `usr/bin/{cog,cogctl,bwrap,xdg-dbus-proxy,gst-*}`, `usr/lib/cog`, `usr/lib/libcogcore*`, `usr/lib/{libWPE*,libwpe*,wpe-webkit-2.0}`, `usr/libexec/{wpe-webkit-2.0,gstreamer-1.0,thimsy/cog-start}`, `usr/share/{wpe-webkit-2.0,gstreamer-1.0}`, `usr/lib/{libgst*,gstreamer-1.0,gio/modules}` | 63.0 |
-| `portmaster` | `usr/share/thimsy/portmaster`, `usr/lib/thimsy/portmaster`, Python (`usr/bin/python*`, `usr/lib/python3*`, `usr/lib/libpython3*`), its table entry's `libraries` | 44.0 |
+| `portmaster` | `usr/share/thimsy/portmaster`, `usr/lib/thimsy/portmaster`, Python (`usr/bin/python*`, `usr/lib/python3*`, `usr/lib/libpython3*`), its table entry's `libraries` | 44.0; about 17 more since CU-W40-D10-9 (its fonts and code unpacked), to be measured at the next build (PM-START-1) |
 | `ppsspp` | `usr/bin/ppsspp`, `usr/share/ppsspp` | 22.9 |
 | `flycast` | `usr/bin/flycast` | 6.4 |
 | `seedlessds` | `usr/bin/seedlessds`, `usr/share/seedlessds` but `prefs-version` | 2.4 |
 | `mupen64plus` | `usr/bin/mupen64plus`, `usr/lib/mupen64plus`, `usr/lib/libmupen64plus*` | 1.5 |
 | `yabasanshiro2` | `usr/bin/yabasanshiro2` | 1.2 |
 
-Together 565 MiB in 40 files, before hakuX, which adds one of about 80; the system without them, with the RK3566 card's modules, firmware and Bluetooth
+Together 565 MiB in 40 files (PortMaster's growth not in it), before hakuX, which adds one of about 80; the system without them, with the RK3566 card's modules, firmware and Bluetooth
 pack, is 273 MiB, 53 % of its 512. (The release tier of 2026-12-29, split by the script itself.) The build's own
 checks (3.2) say what a glob misses.
 
@@ -211,6 +216,9 @@ A layout named `*-1` is split, `*-test1g` is not. Both `card.conf` files name th
 - a definition's `argv[0]` or core is neither in the system nor in exactly one `provides`
   (`emulators_check.py STAGE --programs FILE`);
 - a packed program, read back, differs from its tree, or its hash tree does not give `root`;
+- Java would refuse a program's class archives (`classes`): `made-for` is no time and folder or names another folder,
+  a jar in the packed file has another time, an archive was made with another size or time of a jar or another size of
+  `runtime/lib/modules`, or a jar is there that it does not know or the other way round;
 - the system is over nine tenths of its entry (as before).
 
 It says, and goes on, which libraries moved, which are in more than one program and which nobody needs.
@@ -285,8 +293,8 @@ missing or does not mount is left out, and the launch goes on.
 ### 4.2 Covers
 
 In each launch's own namespace, and Syncthing's, after its drives are attached: an empty read-only tmpfs over
-`<drive>/Linux`, and an empty read-only file over `<drive>/Thimsy/PortMaster.img`, on every drive that has
-them. The child makes them itself; the session keeps no staged tree. Nano, File Transfer, USB and updates see
+`<drive>/Linux`, and an empty read-only file over `<drive>/Thimsy/PortMaster.img` (an older system's, until its
+ports are moved), on every drive that has them. The child makes them itself; the session keeps no staged tree. Nano, File Transfer, USB and updates see
 the real folder: it is the user's.
 
 **Before each unmount of a drive the session takes its covers off again**, in the namespaces of the launches

@@ -294,6 +294,10 @@ class Volumes {
     // that device is not mounted.
     // Linux: a drive of kind "sd" is being checked, or is listed mounted before its mount shows.
     virtual bool slotVolumePresent() = 0;
+    // The places the folder browser opens on, in order: true with their paths, where the platform knows
+    // them. false: the caller lists internal storage and what is under /storage and /mnt/media_rw. Linux:
+    // the mounted drives, each once; internal storage only while there is no games drive (CU-FOLDERS-1).
+    virtual bool browseRoots(std::vector<std::string>* /*out*/) { return false; }
     // Links to volume `id`'s folders may name rawRoot(id) instead of /storage/<id> for the shipped
     // emulators. The firmware: the card's own mount is group sdcard_rw with group rwx and SELinux
     // is not enforcing, so the emulators skip the slow FUSE layer. Linux: false; /storage/<id> is
@@ -735,10 +739,13 @@ class Boot {
     // a thread of its own once the menu is up, since reading every mapped file in from a card held the
     // menu back for 1.4 s (NanoPageLock.h). The overlay instance does not ask.
     virtual bool locksPagesBeforeMenu() = 0;
-    // On that thread, just before it locks: load what the start left for later, so that the lock holds it in
-    // memory too (Linux: the libraries of platform/linux/lazy). A platform that locks before the menu is
-    // never asked.
+    // Only with the full lock (persist.gammaos.nano.lock_all), on that thread, just before it locks: load what
+    // the start left for later, so that the lock holds it in memory too (Linux: the libraries of
+    // platform/linux/lazy). A platform that locks before the menu is never asked.
     virtual void loadBeforeLateLock() {}
+    // Otherwise, on the same thread: have those files read into the page cache, and load nothing, so that a
+    // first use does not wait for the card and costs no memory before.
+    virtual void readAheadForLater() {}
 
     // Non-blocking, any thread: the system service Nano's sound output goes through is up
     // (bootSoundStart's thread waits for it before it opens the boot sound; the firmware's is

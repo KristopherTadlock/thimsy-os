@@ -44,6 +44,9 @@
 //   - Resets sys.gammaos.syncthing.restart to 0 after acting on it, so the next 1 is a change.
 //   - A daemon left by a session before (its pid file names a live syncthing) is stopped first
 //     (SIGTERM, then SIGKILL after 10 s): a second one would find the database locked.
+//   - While the PortsFolder module moves an older system's ports into the drive's folder (kHoldKey), no daemon
+//     runs: it is stopped, kHeldKey says that none is there, and it starts again afterwards. Otherwise it could
+//     send a port that is half there to the other devices.
 //   - Its output goes to /run/thimsy/log/syncthing.log, cut back to nothing when it passes 1 MiB
 //     (looked at before each start and every 10 minutes while it runs); Nano's Logs screen reads
 //     the daemon's own buffer.
@@ -87,8 +90,12 @@ constexpr const char kLogFile[] = "/run/thimsy/log/syncthing.log";
 
 // The session's: it moves when a drive comes or goes (core/UsbGadget.h has it too).
 constexpr const char kDrivesKey[] = "sys.thimsy.volumes.serial";
-// The PortsImage module's: it moves when the ports' image is mounted or goes.
-constexpr const char kPortsKey[] = "sys.thimsy.ports.image";
+// The PortsFolder module's: the drive whose ports are at /storage/ports.
+constexpr const char kPortsKey[] = "sys.thimsy.ports.drive";
+// The PortsFolder module's: "1" while the daemon must leave the ports' folder alone.
+constexpr const char kHoldKey[] = "sys.thimsy.ports.hold";
+// The answer: "1" once no daemon runs, until kHoldKey goes.
+constexpr const char kHeldKey[] = "sys.thimsy.syncthing.held";
 
 // The daemon's user: its own ids and group library (network shares, a drive with no view).
 UserCreds daemonCreds();
@@ -98,7 +105,7 @@ UserCreds daemonCreds();
 extern const char* const kProgramFolders[5];
 
 // What is mounted in the daemon's sight: the drives, and a file system on a folder the plan has a view of
-// (the ports' image), each with its device.
+// (the ports of a drive), each with its device.
 std::vector<std::string> driveNames(const std::vector<MountInfo>& mounts, const LaunchViewPlan& plan);
 // The ones a running daemon was started with, against the ones mounted now. Forgets the ones that went,
 // so the same drive put in again counts as new. True when one is there that it has no view of.
@@ -215,7 +222,7 @@ class SyncthingModule : public Module {
  private:
     enum Timer { kStartTimer = 1, kKillTimer = 2, kLeftoverTimer = 3, kLogTimer = 4, kDriveTimer = 5 };
 
-    // Starts or stops the daemon to match the switch, unless a step is under way.
+    // Starts or stops the daemon to match the switch and kHoldKey, unless a step is under way.
     void evaluate(Context& ctx);
     void startDaemon(Context& ctx);
     void stopDaemon(Context& ctx, const std::string& why);
@@ -226,6 +233,7 @@ class SyncthingModule : public Module {
 
     std::unique_ptr<SyncthingIo> io_;
     bool wanted_ = false;          // the switch
+    bool held_ = false;            // kHoldKey
     pid_t pid_ = -1;               // the daemon this session started
     Ms startedAt_ = 0;
     bool stopping_ = false;        // SIGTERM sent, waiting for its end

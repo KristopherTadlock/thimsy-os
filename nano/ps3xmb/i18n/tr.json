@@ -3966,5 +3966,6 @@
  "Scroll up": "Yukarı kaydır",
  "Scroll down": "Aşağı kaydır",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Tuş: imleç. %1$s: tık. %3$s / %4$s: kaydırma. %2$s + %1$s: ok tuşları.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Çubuk: imleç. D-Tuş: kaydırma. %1$s: tık. %2$s + %1$s: ok tuşları."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Çubuk: imleç. D-Tuş: kaydırma. %1$s: tık. %2$s + %1$s: ok tuşları.",
+ "Preparing PortMaster.": "PortMaster hazırlanıyor."
 }

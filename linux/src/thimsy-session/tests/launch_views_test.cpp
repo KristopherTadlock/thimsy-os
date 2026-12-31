@@ -35,6 +35,7 @@ std::string flagText(unsigned long f) {
     if (f & MS_NOSUID) s += " nosuid";
     if (f & MS_NODEV) s += " nodev";
     if (f & MS_NOEXEC) s += " noexec";
+    if (f & kMayExec) s += " exec";
     return s;
 }
 
@@ -344,10 +345,9 @@ TEST(LaunchViewDrives, TheMountsDirectlyUnderStorage) {
     EXPECT_EQ(d[3].device, "/dev/sde1");
 }
 
-TEST(LaunchViewDrives, APortsImageIsTheSharedFolderNotADrive) {
-    // OA-55 Q22's image file, mounted over the ports folder: its programs must run, so it has the
-    // folder's view and not a drive's, which is noexec.
-    const std::vector<MountInfo> mounts = {mountOf("/storage/ports", "rw,nosuid,nodev", "ext4", "/dev/loop0"),
+TEST(LaunchViewDrives, ThePortsFolderOfADriveIsTheSharedFolderNotADrive) {
+    // Its programs must run, so it has the folder's view and not a drive's, which is noexec.
+    const std::vector<MountInfo> mounts = {mountOf("/storage/ports", "rw,nosuid,nodev,noexec", "vfat", "/dev/sda1"),
                                            mountOf("/storage/a", "rw,nosuid", "vfat", "/dev/sda1")};
     for (const char* kind : {"port", "app"}) {
         const std::vector<LaunchDrive> d = launchDrives(mounts, Bench::plan(kind));
@@ -594,6 +594,77 @@ TEST(LaunchViewDrive, FatAndExfatAreMappedAsNanosFiles) {
     }
 }
 
+// CU-PORTS-FOLDERS-3: the ports' folder runs programs for a port and for PortMaster only, and never by the drive's
+// own path.
+TEST(LaunchViewPorts, ProgramsRunForAPortAndForPortMasterOnly) {
+    const std::vector<MountInfo> on = {mountOf(kStageRoot, "rw", "tmpfs", "tmpfs"),
+                                       mountOf(kDrive, "rw,noexec", "exfat", "/dev/sda1"),
+                                       mountOf("/storage/ports", "rw,noexec", "exfat", "/dev/sda1")};
+    const std::vector<std::pair<std::string, std::string>> run = {{"port", "portmaster"}, {"app", "portmaster-gui"}};
+    for (const auto& r : run) {
+        Bench b;
+        b.info = on;
+        ASSERT_NE(b.prepare(Bench::plan(r.first, r.second)), nullptr) << b.err;
+        EXPECT_EQ(b.t.count("set /storage/ports ns=10 nosuid nodev exec"), 1) << r.second;
+        EXPECT_EQ(b.t.count(std::string("set ") + kDrive + " ns=10 nosuid nodev noexec follow"), 1) << r.second;
+        EXPECT_EQ(b.t.count("set "), b.t.count("set ") - b.t.count("set /storage/emulated/0 ns=10 nosuid nodev exec"));
+    }
+    const std::vector<std::pair<std::string, std::string>> none = {
+        {"retroarch", "retroarch"}, {"app", "cog"}, {"standalone", "portmaster"}};
+    for (const auto& r : none) {
+        Bench b;
+        b.info = on;
+        ASSERT_NE(b.prepare(Bench::plan(r.first, r.second)), nullptr) << b.err;
+        EXPECT_EQ(b.t.count("set /storage/ports ns=10 nosuid nodev noexec"), 1) << r.second;
+    }
+    Bench sync;
+    sync.info = on;
+    ASSERT_NE(sync.prepare(planSyncthingViews()), nullptr) << sync.err;
+    EXPECT_EQ(sync.t.count("set /storage/ports ns=10 nosuid nodev noexec"), 1);
+}
+
+// The kernel's marks: noexec goes only when it is asked for, and never beside MS_NOEXEC.
+TEST(LaunchViewPorts, OnlyTheAskedMarkIsTakenOff) {
+    constexpr uint64_t kNoexec = 8;   // MOUNT_ATTR_NOEXEC
+    uint64_t set = 0, clear = 0;
+    viewMarks(MS_NOSUID | MS_NODEV, &set, &clear);
+    EXPECT_EQ((set | clear) & kNoexec, 0u);
+    viewMarks(MS_NOSUID | MS_NODEV | kMayExec, &set, &clear);
+    EXPECT_EQ(set & kNoexec, 0u);
+    EXPECT_EQ(clear & kNoexec, kNoexec);
+    EXPECT_EQ(set & 6u, 6u);          // nosuid and nodev stay
+    EXPECT_EQ(clear & 6u, 0u);
+    viewMarks(MS_NOEXEC | kMayExec, &set, &clear);
+    EXPECT_EQ(set & kNoexec, kNoexec);
+    EXPECT_EQ(clear & kNoexec, 0u);
+}
+
+// The ports on an ext drive made on a computer, which the session mounted idmapped: the view is the folder of a
+// second mount, as the drive's own is. One of nano's with another group gets a map with that.
+TEST(LaunchViewPorts, OnAnExtDriveOfAnotherOwner) {
+    Bench b;
+    MountInfo ports = mountOf("/storage/ports", "rw,noexec,idmapped", "ext4", "/dev/sda1");
+    ports.root = "/ROMs/ports";
+    b.info.push_back(ports);
+    b.mounts.owners[std::string(kStageRoot) + "/view-sda1"] = {1001u, 1001u};
+    ASSERT_NE(b.prepare(Bench::plan("port")), nullptr) << b.err;
+    EXPECT_EQ(b.t.count(std::string("mount /dev/sda1 ") + kStageRoot + "/view-sda1 ext4 nosuid nodev"), 1);
+    EXPECT_EQ(b.t.count(std::string("clone ") + kStageRoot + "/view-sda1/ROMs/ports"), 1);
+    EXPECT_EQ(b.t.count("clone /storage/ports"), 0);
+    EXPECT_GE(b.t.at(std::string("umount ") + kStageRoot + "/view-sda1"), 0);
+    Bench group;
+    group.info.push_back(mountOf("/storage/ports", "rw,noexec", "ext4", "/dev/sda1"));
+    group.mounts.owners["/storage/ports"] = {1000u, 100u};
+    ASSERT_NE(group.prepare(Bench::plan("port")), nullptr) << group.err;
+    EXPECT_EQ(group.t.count("userns"), 2);
+    // No second mount: refused, or the port would run without its files.
+    Bench bad;
+    bad.info = b.info;
+    bad.t.failures = {{"mount /dev/sda1", EIO}};
+    EXPECT_EQ(bad.prepare(Bench::plan("port")), nullptr);
+    EXPECT_NE(bad.err.find("/storage/ports"), std::string::npos) << bad.err;
+}
+
 TEST(LaunchViewDrive, AnExtDriveOfNanosUsesTheSameMap) {
     for (const char* fs : {"ext2", "ext3", "ext4"}) {
         Bench b;
@@ -786,7 +857,7 @@ TEST(LaunchViewApply, TheOrder) {
     }
 }
 
-// The ports' image is a mount of its own at /storage/ports: the view takes its place, so the image is not
+// The ports of a drive are a mount of their own at /storage/ports: the view takes its place, so the drive is not
 // in use in the launch after an unmount in the session's namespace took what lay at that place.
 TEST(LaunchViewApply, AFolderThatIsAMountGoesBeforeItsView) {
     Bench plain;
@@ -795,7 +866,7 @@ TEST(LaunchViewApply, AFolderThatIsAMountGoesBeforeItsView) {
     ASSERT_TRUE(plain.apply(*v)) << plain.err;
     EXPECT_EQ(plain.t.at("detach /storage/ports"), -1);
     Bench b;
-    b.info.push_back(mountOf("/storage/ports", "rw", "ext4", "/dev/loop0"));
+    b.info.push_back(mountOf("/storage/ports", "rw,noexec", "exfat", "/dev/sda1"));
     auto image = b.prepare(Bench::plan("port"));
     ASSERT_NE(image, nullptr) << b.err;
     ASSERT_TRUE(b.apply(*image)) << b.err;

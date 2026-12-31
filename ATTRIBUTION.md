@@ -142,6 +142,7 @@ The fonts Nano uses on Linux (`/usr/share/fonts/thimsy/`, `linux/package/thimsy-
 | Noto Naskh Arabic 2.018 | `NotoNaskhArabic-Regular.ttf` | the Noto project | https://github.com/notofonts/arabic | SIL Open Font License 1.1 |
 | Noto Sans Thai 2.002 | `NotoSansThai-Regular.ttf` | the Noto project | https://github.com/notofonts/thai | SIL Open Font License 1.1 |
 | Noto Sans Hebrew 3.001 | `NotoSansHebrew-Regular.ttf` | the Noto project | https://github.com/notofonts/hebrew | SIL Open Font License 1.1 |
+| DejaVu 2.37 | `DejaVuSansMono.ttf` | the DejaVu project, on Bitstream Vera | https://github.com/dejavu-fonts/dejavu-fonts | Bitstream Vera licence; DejaVu's changes are in the public domain |
 | Noto Emoji 2.047 | `NotoColorEmoji.ttf` | the Noto project | https://github.com/googlefonts/noto-emoji | SIL Open Font License 1.1 |
 
 On both images `/system/etc/nano_xmb/fontpack/nano-fonts.pack` holds the common Japanese, Korean and Chinese

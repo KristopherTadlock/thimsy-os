@@ -3966,5 +3966,6 @@
  "Scroll up": "Κύλιση πάνω",
  "Scroll down": "Κύλιση κάτω",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: δρομέας. %1$s: κλικ. %3$s / %4$s: κύλιση. %2$s + %1$s: πλήκτρα βέλους.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Μοχλός: δρομέας. D-Pad: κύλιση. %1$s: κλικ. %2$s + %1$s: πλήκτρα βέλους."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Μοχλός: δρομέας. D-Pad: κύλιση. %1$s: κλικ. %2$s + %1$s: πλήκτρα βέλους.",
+ "Preparing PortMaster.": "Προετοιμασία του PortMaster."
 }

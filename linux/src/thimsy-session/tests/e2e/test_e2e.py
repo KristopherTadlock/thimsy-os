@@ -3093,7 +3093,8 @@ class SystemModules(PersistKeys, SessionCase):
         self.set_prop("sys.thimsy.swap.ready", "1")
         wait_for(lambda: self.ran("thimsy-swap status"), what="thimsy-swap")
         wait_for(lambda: self.prop("sys.thimsy.swap.state") == "memory", what="the state")
-        self.assertEqual(self.prop("sys.thimsy.swap.size_mb"), "0")   # nothing on the card
+        # Nothing on the card. Set after the state: a busy machine reads it before it is there.
+        wait_for(lambda: self.prop("sys.thimsy.swap.size_mb") == "0", what="the size")
         self.set_persist("persist.gammaos.swap.size_mb", "0")
         wait_for(lambda: "Swap: Virtual Memory Off" in self.log(), what="the setting")
 
@@ -3610,6 +3611,47 @@ class GpuDriverHangs(SessionCase):
     def test_nano_starts_all_the_same(self):
         wait_for(lambda: "nano started" in self.r.read("/dev/kmsg"), what="Nano")
         self.assertIn("the GPU's driver is still loading after 3000 ms: going on", self.log())
+
+
+class NanoEndsWithTheSession(SessionCase):
+    """CU-SHUTDOWN-12: the session stops as soon as Nano has gone."""
+
+    IGNORES = ""          # what Nano does with SIGTERM
+    TAKES = (0.0, 2.0)    # seconds, from the session's SIGTERM to its end
+    GIVES_UP = False
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        r.tool("thimsy-nano", TOOL + cls.IGNORES + 'echo "nano-up" >> "$THIMSY_ROOT/commands.log"\nexec sleep 600\n')
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        if not cls.proc:
+            return
+        began = time.monotonic()
+        super().tearDownClass()
+        took = time.monotonic() - began
+        log = cls.r.read("/run/thimsy/log/session.log")
+        try:
+            os.killpg(cls.nano, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        if not cls.TAKES[0] <= took < cls.TAKES[1]:
+            raise AssertionError("the session took %.2f s to stop" % took)
+        if ("Nano did not end within 2 s" in log) != cls.GIVES_UP or "thimsy-session stopped" not in log:
+            raise AssertionError("its log ends:\n" + log[-2000:])
+
+    def test_nano_runs(self):
+        wait_for(lambda: self.ran("nano-up"), what="Nano")
+        type(self).nano = int(self.r.read("/run/thimsy/nano.pid"))
+
+
+class NanoThatIgnoresTheEnd(NanoEndsWithTheSession):
+    """Two seconds, and the session stops without it: rcK's SIGKILL is for what is left."""
+
+    IGNORES = "trap '' TERM\n"
+    TAKES = (2.0, 6.0)
+    GIVES_UP = True
 
 
 class InputDevicesTold(SessionCase):

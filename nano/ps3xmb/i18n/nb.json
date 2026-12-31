@@ -3966,5 +3966,6 @@
  "Scroll up": "Rull opp",
  "Scroll down": "Rull ned",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: markør. %1$s: klikk. %3$s / %4$s: rulling. %2$s + %1$s: piltaster.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markør. D-Pad: rulling. %1$s: klikk. %2$s + %1$s: piltaster."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markør. D-Pad: rulling. %1$s: klikk. %2$s + %1$s: piltaster.",
+ "Preparing PortMaster.": "Klargjør PortMaster."
 }

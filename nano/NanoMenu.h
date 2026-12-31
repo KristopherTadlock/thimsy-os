@@ -1034,6 +1034,9 @@ private:
     void setupLogTailThreadFunc();
     setuprules::Page setupInstallPage() const;   // what the installing page shows and takes
     void setupInstallContinue();
+    bool setupMayScan() const;            // the games' scan under the wizard's pages (SetupScan)
+    std::string setupScanPlaces();        // what it reads from: the mounted drives, ES-DE's ROM folder
+    void setupScanDrop();                 // what it found, or is still finding, is not used
     static void setupProvisionAsync();    // the platform's provisioning marks, off the render thread
     static void setupProvisionResume();   // again at a start, when a finished setup did not get to them
     void renderSetupLanguage();
@@ -1219,7 +1222,7 @@ private:
     // sys.gammaos.nano.show_overlay (set by PhoneWindowManager on power-hold).
     bool mOverlayMode = false;        // this process is the overlay instance
     bool mOverlayShown = false;       // overlay layer is currently visible + grabbing input
-    bool mOverlayPagesLocked = true;  // overlay RSS pinned by the startup mlockall; released by
+    bool mOverlayPagesLocked = true;  // persist.gammaos.nano.lock_all: the startup mlockall's pin, released by
                                       // munlockall once parked behind an app, then left reclaimable
                                       // (demand-faults from zram on raise; NOT re-locked - see overlayShow)
     bool mOverlayGpuKept = false;     // the park kept the GPU working set (a roomy device): the raise rebuilds nothing
@@ -1372,7 +1375,9 @@ private:
     int64_t mFolderLookNs = 0;
     void overlayBeforeFrame();        // around each frame of the raised overlay
     void overlayAfterFrame();
-    static void overlayMemoryNote(const char* when);   // what this process holds, on a development image
+    static void overlayMemoryNote(const char* when, bool always = false);   // what this process holds; else on a development image
+    bool mHeapDue = false;            // parked: freed heap goes back once the build rests (overlayMemoryTick)
+    bool mRestNoted = false;          // and what is held then was logged once
     // The lists of games, read after the picture of a raise over an app (NanoOverlayRaise.h's LateLists).
     overlayraise::LateLists mLateLists;
     int mLateAt = 0;                  // the system whose folders are looked for next
@@ -5563,6 +5568,7 @@ private:
     // limit (NanoEsdeArt.h).
     esdeart::Use mEsdeArtUse;
     void esdeArtTrim();
+    void esdeArtDelete(const std::vector<std::string>& keys);   // what mEsdeArtUse let go
     // Read gamelists/<system>/gamelist.xml on the gamelist worker (NanoThemeEngine.cpp).
     enum { kGlPrefetch = 0, kGlNow = 1, kGlWait = 2 };
     void esdeEnsureGamelistLoaded(int sysIdx, int mode = kGlNow);
@@ -7632,6 +7638,7 @@ private:
     std::atomic<bool> mBgScanResultReady;     // set by thread, cleared by render loop
     std::atomic<bool> mBgScanThreadRunning;   // true while thread is active
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
+    SetupScan mSetupScan;                     // the scan under the setup wizard's last pages
     LibraryRead mLibraryRead;                 // whether "no games" can be said yet (NanoLibraryRead.h)
     int64_t mBgScanLastMs = 0;                // when the last scan's results were taken (elapsedRealtime), 0 = none yet
     // The thread entry point, on copies of the systems and of each one's platformGamesFor.
@@ -8053,6 +8060,12 @@ private:
     uint32_t mGlyphAtlasGen = 0;   // bumped by each recycle: glyphs looked up before it are stale
     uint32_t mGlyphGenAtFrame = 0;
     int mGlyphRecycleStreak = 0;   // frames in a row that recycled the atlas
+    // The atlas starts low and grows to mAtlasMaxH (nanoglyph::startH; CU-MENU-MEMORY-4). The letters in it stay
+    // where they are; mGlyphAtlasGen moves on, as their v coordinates change.
+    int mAtlasMaxH = 0;
+    int64_t mAtlasGrowMs = 0;   // not before this again: the GPU had no room (nanoglyph::mayGrow)
+    bool growGlyphAtlas();   // false: it is as large as it may be, or the GPU has no room
+    void glyphAtlasRoom();   // before a picture: grows one that is nearly full, so that it need not midway
     void resetGlyphAtlas();
     void glyphPanelPass();
     // Currently-set atlas MIN_FILTER (texture-object state). setGlyphAtlasAA()

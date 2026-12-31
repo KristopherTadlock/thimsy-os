@@ -1,56 +1,65 @@
 #!/bin/sh
-# D61ports: installs the game that comes with PortMaster (thimsy-portmaster's
-# seed/ports, CU-PM-READY-3), once, so the PortMaster playlist has one before
-# PortMaster was ever opened.
+# D61ports: PortMaster ready before it is asked for: the ports of an older
+# system moved to the games drive, the game that comes with PortMaster
+# (thimsy-portmaster's seed/ports, CU-PM-READY-3), once, so the PortMaster
+# playlist has one before PortMaster was ever opened, and what a port's first
+# start would copy.
 # SPDX-License-Identifier: MIT
+#
+# The ports are in the games drive's ROMs/ports, which thimsy-session's
+# PortsFolder shows at /storage/ports as soon as the drive is there
+# (CU-PORTS-FOLDERS-1); without a drive /storage/ports is a folder of the
+# device. Three steps, each only when it is not done yet (CU-PM-READY-8):
+# 1. the move. thimsy-session does it when this asks, and answers at once when
+#    there is nothing to move, so its answer also says that the folder is the one
+#    that will be used. What could not be moved ("left") may have the game and
+#    what the user did with it, so the game waits for a boot where it could;
+# 2. the game, below;
+# 3. PortMaster's control folder and the ports' home, by run-port itself:
+#    PortsFolder runs it as a launched port, since a game can write there. Its
+#    mark, ports-files, says for which PortMaster that was.
+# A launch, an eject or a power-off meanwhile is PortsFolder's to sort out.
+#
+# The setup wizard of a new card waits for the end of all this, however it went
+# (CU-PM-READY-14): its page shows the line that ask writes, and boot/ports-done
+# is the end. While the wizard is up nothing else needs the device, so nothing
+# gives way then (PortsFolder does the same for steps 1 and 3).
 #
 # In the background, the copy at the lowest priority and in a session of its own
 # (thimsy-readahead --run -), so that it gives way to a game, once the session has
-# the boot's drives: one with a PortMaster image (thimsy-session's PortsImage)
-# gets it mounted over /storage/ports. A game copied to the plain folder
-# before that would lie hidden under the image, so an image that is there is
-# waited for, and one that does not mount leaves the game to the next boot.
+# the boot's drives.
 #
 # seed.py does the copy as nano, whose folder /storage/ports is, and marks the
-# folder (.thimsy-game): a game the user removed is not put back. The mark
-# moves into an image with the folder's contents, and a new plain folder is
-# then empty, so the plain folder has a second one in root/, where only root
-# can make a name.
+# folder (.thimsy-game): a game the user removed is not put back. That mark goes
+# with the folder when the user deletes it whole, so there is a second one in
+# root/, where only root can make a name: a line for each drive that had the
+# game, and "plain" for the folder on the device (which is also what the empty
+# file of an older system says).
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D61ports
 SHARE=$R/usr/share/thimsy/portmaster
 PORTS=$R/storage/ports
 DONE=$THIMSY_CONFIG_ROOT/ports-game
+FILES_DONE=$THIMSY_CONFIG_ROOT/ports-files
 # PortMaster is a file on the games drive (docs/programs.md 4.4) in a system with this list, and the tool
 # runs a command with it in place; 125 when it is not there.
 PROGRAMS=$R/usr/share/thimsy/programs.json
 PROGRAM=$R/usr/libexec/thimsy/program
 thimsy_tool PYTHON3 python3
 : "${THIMSY_PORTS_WAIT_S:=60}"
-
-# image_mounted: whether /storage/ports is a drive's image, not the plain folder.
-image_mounted() {
-	[ -r "$R/proc/mounts" ] || return 1
-	while read -r _dev _mnt _rest; do
-		[ "$_mnt" = /storage/ports ] && return 0
-	done < "$R/proc/mounts"
-	return 1
-}
-
-# image_there: whether a drive has an image.
-image_there() {
-	for _f in "$R"/storage/*/Thimsy/PortMaster.img; do
-		[ -f "$_f" ] && return 0
-	done
-	return 1
-}
+# For an answer: the work gives way to everything, so beside a game it may take
+# long. PortsFolder gives up on a step that hangs itself.
+: "${THIMSY_PORTS_ASK_S:=960}"
+SAID=
 
 # drives_known: whether the session has the boot's drives (session.md,
 # volumes.json) and is done checking them, and with a list has looked for the
 # programs on them (docs/programs.md 4.3): a new card's drive comes a moment
-# after D60firstboot, and is "preparing" or nowhere until then.
+# after D60firstboot, and is "preparing" or nowhere until then. NO_DRIVE=1 when
+# that look found no games drive.
 drives_known() {
+	NO_DRIVE=
 	[ "$("$READFILE" --max 16 "$R/run/thimsy/props/sys.thimsy.boot.deferred_done" 2>/dev/null)" = 1 ] || return 1
 	case $("$READFILE" --max 1048576 "$R/run/thimsy/volumes.json" 2>/dev/null) in
 	*'"checking"'*) return 1 ;;
@@ -58,54 +67,168 @@ drives_known() {
 	[ -f "$PROGRAMS" ] || return 0
 	case $("$READFILE" --max 1048576 "$R/run/thimsy/programs.json" 2>/dev/null) in
 	*'"ready"'* | *'"none"'*) return 0 ;;
+	*'"nodrive"'*) NO_DRIVE=1 ;;
 	esac
 	return 1
 }
 
-# settled: the ports' folder is the one that will be used. At most
-# THIMSY_PORTS_WAIT_S seconds for the drives, and as long for an image.
+# settled: the drives are known. At most THIMSY_PORTS_WAIT_S seconds; for a games
+# drive that is not there at most 5 while the wizard's page would wait too.
 settled() {
 	_i=0
+	_none=0
 	until drives_known; do
 		[ "$_i" -lt "$THIMSY_PORTS_WAIT_S" ] || return 1
-		sleep 1
-		_i=$((_i + 1))
-	done
-	_i=0
-	while ! image_mounted; do
-		image_there || return 0
-		[ "$_i" -lt "$THIMSY_PORTS_WAIT_S" ] || return 1
+		if [ -n "$NO_DRIVE" ] && thimsy_in_setup; then
+			[ "$_none" -lt 5 ] || return 1
+			_none=$((_none + 1))
+		else
+			_none=0
+		fi
 		sleep 1
 		_i=$((_i + 1))
 	done
 }
 
-# mark_plain: root's mark, when the plain folder is the one in use.
-mark_plain() {
-	if [ -n "$plain" ] && thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
-		: > "$DONE"
+# portmaster_here: PortMaster is in the system, or whole on the games drive.
+portmaster_here() {
+	[ -f "$PROGRAMS" ] || return 0
+	case $("$READFILE" --max 1048576 "$R/run/thimsy/programs.json" 2>/dev/null) in
+	*'"portmaster":"ok"'*) return 0 ;;
+	esac
+	return 1
+}
+
+# setup_step TEXT: a line of the wizard's page, as D60firstboot's; Nano knows
+# the text (NanoMenuSetupWizard.cpp, setupStepText).
+setup_step() {
+	(umask 022 && printf '%s\n' "$1" >> "$R/run/thimsy/boot/setup.log") 2>/dev/null || :
+}
+
+# say: the wizard's page hears of the work, once.
+say() {
+	[ -n "$SAID" ] || setup_step "Preparing PortMaster."
+	SAID=1
+}
+
+# ask WHAT: "move" or "files" of thimsy-session (modules/PortsFolder.h). True
+# with ANSWER "yes", "none" or "left"; false without an answer in
+# THIMSY_PORTS_ASK_S.
+ask() {
+	"$PROP" set sys.thimsy.ports.prepare "$1" > /dev/null 2>&1 || return 1
+	_i=0
+	while :; do
+		ANSWER=$("$READFILE" --max 16 "$R/run/thimsy/props/sys.thimsy.ports.prepared" 2>/dev/null)
+		case $ANSWER in
+		"$1:yes" | "$1:none" | "$1:left")
+			ANSWER=${ANSWER#*:}
+			return 0
+			;;
+		esac
+		say
+		[ "$_i" -lt "$THIMSY_PORTS_ASK_S" ] || return 1
+		_s=1
+		[ "$_i" -lt 30 ] || _s=5   # a game runs, most likely
+		sleep "$_s"
+		_i=$((_i + _s))
+	done
+}
+
+# had_game: the folder that is in use, WHERE, had the game before.
+had_game() {
+	thimsy_own_file "$DONE" || return 1
+	[ -s "$DONE" ] || [ "$WHERE" != plain ] || return 0
+	while read -r _id; do
+		[ "$_id" = "$WHERE" ] && return 0
+	done < "$DONE"
+	return 1
+}
+
+# mark_game: root's mark for WHERE.
+mark_game() {
+	had_game && return 0
+	thimsy_own_dir "$THIMSY_CONFIG_ROOT" || return 0
+	if ! thimsy_own_file "$DONE"; then
+		rm -f "$DONE"
+	elif [ ! -s "$DONE" ]; then
+		echo plain > "$DONE"
 	fi
+	printf '%s\n' "$WHERE" >> "$DONE"
+}
+
+# release: RELEASE is what changes when an update brings another PortMaster:
+# the list of the programs, or the system's own copy's mark.
+release() {
+	RELEASE=
+	if [ -f "$PROGRAMS" ]; then
+		RELEASE=$("$SHA256SUM" "$PROGRAMS" 2>/dev/null) || return 1
+		RELEASE=${RELEASE%% *}
+	elif [ -r "$SHARE/PortMaster/.thimsy-pin" ]; then
+		read -r RELEASE < "$SHARE/PortMaster/.thimsy-pin" || :
+	fi
+	[ -n "$RELEASE" ]
+}
+
+# files_there: the last release prepared is this one, and this folder has it all.
+files_there() {
+	_was=
+	thimsy_own_file "$FILES_DONE" && read -r _was < "$FILES_DONE"
+	[ "$_was" = "$RELEASE" ] && [ -e "$PORTS/PortMaster/.thimsy-ready" ] &&
+		[ ! -e "$PORTS/PortMaster/.thimsy-copying" ]
+}
+
+files_ahead() {
+	release || return 0
+	files_there && return 0
+	say
+	if ask files && [ "$ANSWER" = yes ]; then
+		if thimsy_own_dir "$THIMSY_CONFIG_ROOT"; then
+			rm -f "$FILES_DONE"
+			printf '%s\n' "$RELEASE" > "$FILES_DONE"
+		fi
+		thimsy_log $TAG "PortMaster's files are ready"
+	else
+		thimsy_log $TAG "PortMaster's files are not ready: a port's start or the next boot does it"
+	fi
+}
+
+ready_ahead() {
+	if ! settled; then
+		thimsy_log $TAG "the drives are not ready: PortMaster waits for the next boot"
+		return 0
+	fi
+	if ! portmaster_here; then
+		thimsy_log $TAG "PortMaster is not on this card"
+		return 0
+	fi
+	if ! ask move; then
+		thimsy_log $TAG "no answer about the ports' folder: PortMaster waits for the next boot"
+		return 0
+	fi
+	WHERE=$("$READFILE" --max 64 "$R/run/thimsy/props/sys.thimsy.ports.drive" 2>/dev/null)
+	WHERE=${WHERE:-plain}
+	if [ "$ANSWER" = left ]; then
+		thimsy_log $TAG "not all older ports could be moved: again at the next boot"
+	else
+		install_game
+	fi
+	files_ahead
 }
 
 install_game() {
-	if ! settled; then
-		thimsy_log $TAG "the drives or the ports' image are not ready: the game waits for the next boot"
-		return 0
-	fi
-	plain=1
-	if image_mounted; then
-		plain=
-	elif thimsy_own_file "$DONE"; then
-		return 0
-	fi
+	had_game && return 0
 	if [ -e "$PORTS/.thimsy-game" ]; then
-		mark_plain   # a power cut came between the two marks
+		mark_game   # a card from another device, or a power cut came between the two marks
 		return 0
 	fi
 	# Where Nano looks for its cover. A new games drive has it from D60firstboot.
 	thimsy_persist persist.gammaos.nano.esde.dir ""
 	set -- "$READAHEAD" --run -
 	command -v "$READAHEAD" > /dev/null 2>&1 || set --
+	if thimsy_in_setup; then
+		set --
+		export THIMSY_PORTS_SETUP=1   # seed.py's own nice
+	fi
 	[ -f "$PROGRAMS" ] && set -- "$@" "$PROGRAM" run portmaster --
 	"$@" "$PYTHON3" -I "$SHARE/seed.py" game "$SHARE/seed/ports" "$PORTS" "$PERSIST_OUT"
 	rc=$?
@@ -117,7 +240,7 @@ install_game() {
 		thimsy_log $TAG "the game was not installed (no room?): again at the next boot"
 		return 0
 	fi
-	mark_plain
+	mark_game
 	thimsy_log $TAG "PortMaster's game is installed"
 }
 
@@ -128,8 +251,11 @@ start)
 		# of rcD's descriptors.
 		(
 			exec < /dev/null > /dev/null 2>&1
-			install_game
+			ready_ahead
+			thimsy_mark ports-done
 		) &
+	else
+		thimsy_mark ports-done
 	fi
 	;;
 stop) ;;

@@ -3966,5 +3966,6 @@
  "Scroll up": "Omhoog scrollen",
  "Scroll down": "Omlaag scrollen",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursor. %1$s: klik. %3$s / %4$s: scrollen. %2$s + %1$s: pijltoetsen.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. D-Pad: scrollen. %1$s: klik. %2$s + %1$s: pijltoetsen."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. D-Pad: scrollen. %1$s: klik. %2$s + %1$s: pijltoetsen.",
+ "Preparing PortMaster.": "PortMaster wordt voorbereid."
 }

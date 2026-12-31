@@ -1,7 +1,7 @@
-# From the fork's release job for linux-v1.3.0 (2026-12-22), run 51104984144; the tarball's is also in the
+# From the fork's release job for linux-v1.3.0-2 (2026-12-30), run 52855836816; the tarball's is also in the
 # release's SHA256SUMS. The source archive is GitHub's own of the tag.
-sha256  92a8d2c093cd6ec2f299c0ec9024e22c03e01fb55fbb6efc2a2edcb3ba6ff5ca  hakux-1.3.0-linux-aarch64.tar.gz
-sha256  533903af1128ee9ddd6ab94efffa8057233c8ff051897932e834c47c1a592a1b  hakux-1.3.0-source.tar.gz
+sha256  096a1f0246d7107f1bf02ef0a828cee6d17dcb9bb40498e8a69f2c96a31a9472  hakux-1.3.0-2-linux-aarch64.tar.gz
+sha256  04c511ede4300ec68bf3c974dc68763ad90080890e127de32952bff95937a9bc  hakux-1.3.0-2-source.tar.gz
 # OpenJDK's source for the trimmed runtime in runtime/: Temurin 21.0.13.1+2,
 # as in joey64.hash.
 sha256  427e3eaec042f61c93258b5a42c86f3ddbad45a2ba95132dd4a3e3c07414bc8c  OpenJDK21U-jdk-sources_21.0.13.1_2.tar.gz
@@ -33,4 +33,4 @@ sha256  4f5a62734899ec0ba85d3e8264a7ed1fcb4bcb8f0b4359c0afd627b6314ae599  share/
 sha256  e85b35831f01da6aa8c029f0a06a0468be143534babe9014e37ee03bf078bf36  share/hakux/licenses/volk.txt
 sha256  f56ab0392925231e34dd008a7670bb5c5ead490203bc9e125de3106fef642a27  share/hakux/licenses/vulkanmemoryallocator.txt
 sha256  6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a  share/hakux/licenses/xxhash.txt
-sha256  a06df930bf1c2d7f3e2791c5dc4e2901a6aa80c30f168f4f327ad680600dd0a3  share/hakux/SOURCE.txt
+sha256  0fa7ef1a63677c656d01ee49c8d466e7e1e979fd9a09fea236f569464dcc254f  share/hakux/SOURCE.txt

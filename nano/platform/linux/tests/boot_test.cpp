@@ -112,7 +112,8 @@ TEST_F(LinuxBootTest, ThePageLockDoesNotHoldTheMenu) {
     EXPECT_FALSE(boot->locksPagesBeforeMenu());
 }
 
-// The lock's thread first loads the libraries the start left out (lazylibs_test has each case).
+// With persist.gammaos.nano.lock_all the lock's thread first loads the libraries the start left out
+// (lazylibs_test has each case).
 TEST_F(LinuxBootTest, TheLateLockFindsTheLibrariesLoaded) {
     boot->loadBeforeLateLock();
     EXPECT_EQ(nanolinux::lazy::loadAll(), 0);

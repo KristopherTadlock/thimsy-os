@@ -470,7 +470,7 @@ using namespace syncthing;
 SyncthingModule::SyncthingModule(std::unique_ptr<SyncthingIo> io) : io_(std::move(io)) {}
 
 void SyncthingModule::declare(Declarations& d) {
-    d.watch(kEnabledKey).watch(kRestartKey).watch(kDrivesKey).watch(kPortsKey);
+    d.watch(kEnabledKey).watch(kRestartKey).watch(kDrivesKey).watch(kPortsKey).watch(kHoldKey);
 }
 
 bool SyncthingModule::start(Context& ctx) {
@@ -479,6 +479,8 @@ bool SyncthingModule::start(Context& ctx) {
     ctx.store().set(kErrorKey, "");
     error_.clear();
     wanted_ = switchOn(ctx.store().get(kEnabledKey));
+    ctx.store().set(kHeldKey, "");
+    held_ = ctx.store().get(kHoldKey) == "1";
     if (ctx.store().get(kRestartKey) == "1") ctx.store().set(kRestartKey, "0");
     const pid_t old = io_->leftover();
     if (old > 0) {
@@ -520,6 +522,12 @@ void SyncthingModule::onKeyChanged(Context& ctx, const std::string& key, const s
         ctx.log(on ? "switched on" : "switched off");
         failures_ = 0;
         if (!on) ctx.cancelTimer(kStartTimer);
+        evaluate(ctx);
+        return;
+    }
+    if (key == kHoldKey) {
+        held_ = value == "1";
+        if (!held_) ctx.store().set(kHeldKey, "");
         evaluate(ctx);
         return;
     }
@@ -595,6 +603,15 @@ void SyncthingModule::coverDrive(Context&, const std::string& drive, bool on) {
 
 void SyncthingModule::evaluate(Context& ctx) {
     if (leftover_ > 0 || stopping_) return;   // the step under way ends with evaluate again
+    if (held_) {
+        if (pid_ > 0) {
+            stopDaemon(ctx, "the ports are being moved");
+            return;
+        }
+        publish(ctx, wanted_ ? "starting" : "off", "");
+        ctx.store().set(kHeldKey, "1");
+        return;
+    }
     if (wanted_ && pid_ < 0) {
         if (!ctx.timerSet(kStartTimer)) startDaemon(ctx);
         return;
@@ -668,7 +685,7 @@ void SyncthingModule::daemonEnded(Context& ctx, pid_t pid, int waitStatus) {
         if (restartAfterStop_) {
             restartAfterStop_ = false;
             failures_ = 0;
-            if (wanted_) {
+            if (wanted_ && !held_) {
                 startDaemon(ctx);
                 return;
             }

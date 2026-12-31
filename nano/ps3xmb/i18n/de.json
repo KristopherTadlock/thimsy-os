@@ -3966,5 +3966,6 @@
  "Scroll up": "Nach oben scrollen",
  "Scroll down": "Nach unten scrollen",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: Cursor. %1$s: Klick. %3$s / %4$s: Scrollen. %2$s + %1$s: Pfeiltasten.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: Cursor. D-Pad: Scrollen. %1$s: Klick. %2$s + %1$s: Pfeiltasten."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: Cursor. D-Pad: Scrollen. %1$s: Klick. %2$s + %1$s: Pfeiltasten.",
+ "Preparing PortMaster.": "PortMaster wird vorbereitet."
 }

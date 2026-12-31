@@ -16,9 +16,9 @@
 
 // Linux's SetupInstall (parity-01; ../SetupInstall.cpp): the wizard's installing step is ready
 // once rcD has begun the deferred work and done once the boot's first drive scan has happened (the
-// session's deferred-done key; rcD's breadcrumb alone does not count), given up kDeferredGiveUpSec after deferred-start
-// or after start(); it tails D60firstboot's step log; no Android setup.sh key is written and no
-// command is run.
+// session's deferred-done key; rcD's breadcrumb alone does not count) and D61ports has ended, well or
+// not (CU-PM-READY-14), given up kDeferredGiveUpSec after deferred-start or after start(); it tails
+// D60firstboot's step log; no Android setup.sh key is written and no command is run.
 
 #include <stdio.h>
 
@@ -96,6 +96,31 @@ TEST(LinuxSetupInstall, DoneWaitsForTheFirstScanNotForStart) {
     rig.now = 12.5 + 200;                 // past the wizard's 120 s cap, short of the give-up
     EXPECT_EQ(rig.install->result(), Result::Running);
     rig.sessionDone = true;               // the session reaped rcD and read its uevents
+    EXPECT_EQ(rig.install->result(), Result::Running);    // PortMaster is being prepared
+    writeFile(dir / "ports-done", "45.00\n");
+    EXPECT_EQ(rig.install->result(), Result::Done);
+}
+
+// CU-PM-READY-14: D61ports ends after rcD, so its mark alone is not the end either, and one that hangs is
+// given up on from start(), not at once because rcD began long ago.
+TEST(LinuxSetupInstall, PortMastersWorkIsWaitedForAndGivenUpOn) {
+    compat_test::ScratchDir dir;
+    Rig rig(dir.path());
+    writeFile(dir / "deferred-start", "12.50\n");
+    writeFile(dir / "deferred-done", "40.00\n");
+    writeFile(dir / "ports-done", "45.00\n");
+    rig.install->start();
+    EXPECT_EQ(rig.install->result(), Result::Running);    // the session has not read its uevents
+    ASSERT_EQ(remove((dir / "ports-done").c_str()), 0);
+    rig.sessionDone = true;
+    rig.now = 1000;                       // the user took long over the pages before
+    rig.install->start();
+    EXPECT_EQ(rig.install->result(), Result::Running);
+    rig.now = 1000 + nanolinux::kDeferredGiveUpSec;
+    EXPECT_EQ(rig.install->result(), Result::Running);
+    rig.now = 1000 + nanolinux::kDeferredGiveUpSec + 0.5;
+    EXPECT_EQ(rig.install->result(), Result::GaveUp);     // the user may go on
+    writeFile(dir / "ports-done", "1400.00\n");
     EXPECT_EQ(rig.install->result(), Result::Done);
 }
 
@@ -106,6 +131,7 @@ TEST(LinuxSetupInstall, TheBreadcrumbAloneIsNotDone) {
     rig.install->start();
     EXPECT_EQ(rig.install->result(), Result::Running);
     writeFile(dir / "deferred-done", "40.00\n");
+    writeFile(dir / "ports-done", "41.00\n");
     EXPECT_EQ(rig.install->result(), Result::Running);    // rcD ended; the session may not have read its uevents
     rig.sessionDone = true;
     EXPECT_EQ(rig.install->result(), Result::Done);
@@ -132,8 +158,16 @@ TEST(LinuxSetupInstall, GivesUpOnAStuckDeferredRun) {
     EXPECT_EQ(rig.install->result(), Result::Running);
     rig.now = 12.5 + nanolinux::kDeferredGiveUpSec + 0.5;   // killed, or hung in a script
     EXPECT_EQ(rig.install->result(), Result::GaveUp);
-    rig.sessionDone = true;               // it ended after all, while the user waited
+    rig.now = 330;
+    writeFile(dir / "deferred-done", "330.00\n");   // it ended after all, while the user waited
+    EXPECT_EQ(rig.install->result(), Result::GaveUp);
+    rig.sessionDone = true;               // PortMaster is still being prepared: the user may go on all the same
+    EXPECT_EQ(rig.install->result(), Result::GaveUp);
+    writeFile(dir / "ports-done", "340.00\n");
     EXPECT_EQ(rig.install->result(), Result::Done);
+    ASSERT_EQ(remove((dir / "ports-done").c_str()), 0);
+    rig.install->start();                 // another installing step waits anew
+    EXPECT_EQ(rig.install->result(), Result::Running);
 }
 
 TEST(LinuxSetupInstall, GivesUpWhenTheDeferredRunNeverBegins) {
@@ -152,6 +186,7 @@ TEST(LinuxSetupInstall, ResetForgetsAnEarlierStart) {
     compat_test::ScratchDir dir;
     Rig rig(dir.path());
     rig.sessionDone = true;
+    writeFile(dir / "ports-done", "45.00\n");
     rig.install->start();
     EXPECT_EQ(rig.install->result(), Result::Done);
     rig.install->reset();
@@ -172,6 +207,7 @@ TEST(LinuxSetupInstall, TheSessionKeyIsReadThroughThePropertyStore) {
     ASSERT_TRUE(nanocompat::init(compat_test::storeOptions(dir)));
     compat_test::ScratchDir boot;
     writeFile(boot / "deferred-start", "12.50\n");
+    writeFile(boot / "ports-done", "45.00\n");
     nanolinux::SetupInstallOptions o;
     o.bootDir = boot.path();
     o.uptime = [] { return 20.0; };
@@ -197,6 +233,7 @@ TEST(LinuxSetupInstall, TheSeamWritesNoAndroidKeyAndRunsNoCommand) {
     nanoseam::setupinstall::reset();
     EXPECT_EQ(nanoseam::setupinstall::result(), Result::Running);
     EXPECT_EQ(nanoseam::setupinstall::logPath(), "/run/thimsy/boot/setup.log");
+    EXPECT_TRUE(nanoseam::setupinstall::scanGamesAhead());   // CU-SETUP-WORK-1
     EXPECT_EQ(get("persist.gammaos.setupwizard_run"), "");
     EXPECT_EQ(get("persist.gammaos.setupwizard_done"), "");
     EXPECT_EQ(get("persist.gammaos.setupwizard_exit_code"), "");

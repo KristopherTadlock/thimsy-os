@@ -133,9 +133,9 @@ pid_t spawn(const SpawnSpec& spec, std::string* err) {
         }
     }
 #ifdef SYS_ioprio_set
-    if (spec.ioprioIdle) {
-        // IOPRIO_WHO_PROCESS, this process, best-effort class (2) level 7.
-        syscall(SYS_ioprio_set, 1, 0, (2 << 13) | 7);
+    if (spec.ioprioIdle || spec.ioprioLast) {
+        // IOPRIO_WHO_PROCESS, this process: the idle class (3), or best-effort (2) level 7.
+        syscall(SYS_ioprio_set, 1, 0, spec.ioprioLast ? 3 << 13 : (2 << 13) | 7);
     }
 #endif
     if (spec.preExec) {
@@ -169,22 +169,42 @@ int exitCodeOf(int st) {
 bool waitChild(pid_t pid, int timeoutMs, int* status) {
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
+    int fd = -1;
+    bool asked = false, ready = false;
+    const auto done = [&fd](bool ended) {
+        if (fd >= 0) close(fd);
+        return ended;
+    };
     for (;;) {
         int st = 0;
         pid_t r = waitpid(pid, &st, WNOHANG);
         if (r == pid) {
             *status = st;
-            return true;
+            return done(true);
         }
         if (r < 0 && errno != EINTR) {
             *status = -1;
-            return true;
+            return done(true);
         }
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
         long ms = (now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
-        if (timeoutMs >= 0 && ms > timeoutMs) return false;
-        poll(nullptr, 0, 5);
+        if (timeoutMs >= 0 && ms > timeoutMs) return done(false);
+        if (!asked) {   // not collected yet, so the number still is the child's
+            asked = true;
+            fd = pidfdOpen(pid);
+        }
+        if (ready) {   // ended, and still nothing to collect (a debugger has it): look now and then
+            close(fd);
+            fd = -1;
+            ready = false;
+        }
+        if (fd < 0) {
+            poll(nullptr, 0, 5);
+            continue;
+        }
+        struct pollfd p = {fd, POLLIN, 0};
+        ready = poll(&p, 1, timeoutMs < 0 ? -1 : static_cast<int>(timeoutMs - ms) + 1) > 0;
     }
 }
 

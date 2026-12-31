@@ -25,9 +25,9 @@ def planned() -> dict:
     for path in re.findall(r'"([^"]+)"', folders):
         out[path] = ("ReadWrite", False)
     for line in PLAN.splitlines():
-        m = re.search(r'(if \(!app\) )?add\((?:"([^"]+)"|(kInternalStorage)), ViewAccess::(\w+)', line)
+        m = re.search(r'(if \(!app\) )?add\((?:"([^"]+)"|(kInternalStorage|kPortsFolder)), ViewAccess::(\w+)', line)
         if m:
-            out[m.group(2) or "/storage/emulated/0"] = (m.group(4), bool(m.group(1)))
+            out[m.group(2) or {"kInternalStorage": "/storage/emulated/0", "kPortsFolder": "/storage/ports"}[m.group(3)]] = (m.group(4), bool(m.group(1)))
     return out
 
 

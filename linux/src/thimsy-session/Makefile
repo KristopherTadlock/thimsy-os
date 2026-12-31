@@ -58,9 +58,9 @@ CORE_NAMES += core/ShareMounts io/ShareIo
 # W40-D8c: USB file transfer's rules and its system calls (core/UsbGadget.h, io/UsbIo.h).
 CORE_NAMES += core/UsbGadget io/UsbIo
 # ROOT-ORDERS-2: the file views of a launched game or app (core/LaunchViews.h, io/LaunchViews.h).
-CORE_NAMES += core/LaunchViews io/LaunchViews
-# OA-55 Q22: PortMaster's image file (core/PortsImage.h, io/PortsImageIo.h), on a loop device (io/Loop.h).
-CORE_NAMES += core/PortsImage io/PortsImageIo io/Loop
+CORE_NAMES += core/LaunchViews io/LaunchViews io/LaunchFiles
+# CU-PORTS-FOLDERS: the ports' folder (core/PortsFolder.h, io/PortsFolderIo.h); io/Loop.h mounts older images.
+CORE_NAMES += core/PortsFolder io/PortsFolderIo io/Loop
 # Where a sleep stopped, on a development image (io/SleepLog.h).
 CORE_NAMES += io/SleepLog
 # The way back from a deep sleep that does not wake (io/DeepSleepGuard.h).

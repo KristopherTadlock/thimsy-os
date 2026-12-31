@@ -1477,6 +1477,12 @@ bool NanoMenu::threadLoop() {
     // large buffers concurrently during startup).
     mallopt(M_CACHE_COUNT_MAX, 0);
     mallopt(M_PURGE_ALL, 0);
+    //
+    // THAT LOCK IS GONE (CU-MENU-MEMORY-1); persist.gammaos.nano.lock_all=1 brings it back. It filled every
+    // reserved page: whole thread stacks (8 MB each under glibc) and heaps, and freed heap could not go back.
+    // The home locks its program and the GL driver instead, as they are used, and has their files read ahead
+    // (menumemory::lockProgram). The overlay locks nothing: it let go at its first park anyway. What follows
+    // is the old lock's:
     // MCL_CURRENT | MCL_FUTURE: keep EVERY mapping (what is held of the fonts, glyph atlases, textures)
     // pinned resident. (The fonts are no mappings any more: Nano reads what it needs of them into its own
     // memory, on a thread, so no letter faults one back in: NanoFontSet.h.) This is REQUIRED on this EROFS/loop panel: dropping
@@ -1493,6 +1499,7 @@ bool NanoMenu::threadLoop() {
     // Linux's home locks on a thread of its own once the menu is up (locksPagesBeforeMenu,
     // NanoPageLock.h). The overlay locks here everywhere: it unlocks as soon as it parks.
     gHomePagesLocked = true;   // but for the lock on a thread below: true once that is through
+    const bool lockAll = property_get_bool("persist.gammaos.nano.lock_all", false);
     if (!property_get_bool("persist.gammaos.nano.mlockall", true)) {
         ALOGW("NanoMenu: mlockall skipped by persist.gammaos.nano.mlockall=0");
     } else if (mOverlayMode && overlayLockCapMb() > 0) {
@@ -1500,22 +1507,41 @@ bool NanoMenu::threadLoop() {
         // as used: this overlay locks what its menu draws from, behind the app (overlayMemoryTick).
         mOverlayPagesLocked = false;
         ALOGI("NanoMenu: no mlockall: the Quick Menu's own memory is locked behind the app");
-    } else if (!mOverlayMode && !nanoplat::get().boot->locksPagesBeforeMenu()) {
-        gHomePagesLocked = false;
+    } else if (mOverlayMode && !lockAll) {
+        mOverlayPagesLocked = false;
         nanopagelock::Calls calls;
-        const auto lock = calls.lock;
-        calls.lock = [lock] {
-            nanoplat::get().boot->loadBeforeLateLock();
-            return lock();
+        calls.lock = [] {   // only the files, as the old lock read them in
+            menumemory::Calls k;
+            menumemory::readAhead(k, menumemory::choose(k.maps(), /*constants=*/true));
+            return 0;
         };
-        const int rc = nanopagelock::lockLater(nanopagelock::kAfterMenuMs, [](int err, long ms) {
+        nanopagelock::lockLater(0, [](int, long ms) {
+            ALOGI("NanoMenu: no page lock in the overlay: its program was read ahead in %ld ms", ms);
+        }, calls);
+    } else if (!mOverlayMode && (!lockAll || !nanoplat::get().boot->locksPagesBeforeMenu())) {
+        gHomePagesLocked = false;
+        const int delayMs = nanoplat::get().boot->locksPagesBeforeMenu() ? 0 : nanopagelock::kAfterMenuMs;
+        nanopagelock::Calls calls;
+        const auto all = calls.lock;
+        calls.lock = [all, lockAll] {
+            if (lockAll) {
+                nanoplat::get().boot->loadBeforeLateLock();
+                return all();
+            }
+            const int err = menumemory::lockProgram();
+            nanoplat::get().boot->readAheadForLater();
+            errno = err;
+            return err == 0 ? 0 : -1;
+        };
+        const char* const what = lockAll ? "mlockall" : "the program's page lock";
+        const int rc = nanopagelock::lockLater(delayMs, [what](int err, long ms) {
             gHomePagesLocked = true;
             FrameFlag::nudge();   // an idle home may build its menu now (homeAheadTick)
-            if (err == 0) ALOGW("NanoMenu: mlockall done in %ld ms, beside the menu", ms);
-            else ALOGW("NanoMenu: mlockall failed (%s), beside the menu", strerror(err));
+            if (err == 0) ALOGW("NanoMenu: %s done in %ld ms, beside the menu", what, ms);
+            else ALOGW("NanoMenu: %s failed (%s), beside the menu", what, strerror(err));
         }, calls);
-        if (rc == 0) ALOGI("NanoMenu: mlockall in %d ms, on its own thread", nanopagelock::kAfterMenuMs);
-        else ALOGE("NanoMenu: no thread for mlockall (%s): the pages stay unlocked", strerror(rc));
+        if (rc == 0) ALOGI("NanoMenu: %s in %d ms, on its own thread", what, delayMs);
+        else ALOGE("NanoMenu: no thread for %s (%s): the pages stay unlocked", what, strerror(rc));
         if (rc != 0) gHomePagesLocked = true;
     } else if (mlockall(MCL_CURRENT | MCL_FUTURE) == 0) {
         ALOGW("NanoMenu: mlockall done (scudo secondary cache disabled)");
@@ -2767,8 +2793,8 @@ bool NanoMenu::threadLoop() {
                 // Parked behind a foreground app: the overlay renders nothing here, so
                 // release its mlockall pin (~122MB) and let those idle pages swap to zram
                 // for the running game (this is the single biggest RAM lever for in-game
-                // stutter). Re-locked in overlayShow() BEFORE the overlay draws again, so
-                // the visible home/OSK keep the no-glyph-fault guarantee. Latched so it
+                // stutter). Only with persist.gammaos.nano.lock_all: without it the overlay
+                // locks nothing (CU-MENU-MEMORY-1). Never locked again (overlayShow). Latched so it
                 // runs once per park transition, not on every 250ms wait wakeup. Does NOT
                 // touch the wake path: overlayPoll() above still runs each tick and the
                 // property-wait below still fires the instant power-hold flips the trigger.
@@ -3993,6 +4019,8 @@ bool NanoMenu::threadLoop() {
         // Check every ~0.5s if an external trigger requested exit
         int exitCheckInterval = animating ? 30 : 5; // 30*16ms or 5*100ms
         if (ndsIdleSkip) exitCheckCounter = exitCheckInterval;   // idle ticks are 100 ms apart: check every tick
+        // Setup just ended and its scan's games wait: the home shows them now, not in half a second.
+        if (mBgScanResultReady && mSetupScan.begun() && !mSetupWizardActive) exitCheckCounter = exitCheckInterval;
         if (++exitCheckCounter >= exitCheckInterval) {
             exitCheckCounter = 0;
             // Test hook: sys.gammaos.nano.direct_test=<wav> plays that file through the direct
@@ -4378,6 +4406,8 @@ bool NanoMenu::threadLoop() {
                         // pressure (RetroArch/ROM extraction). Defer the initial ROM scan, which
                         // reads and caches every share, until setup finishes. finishSetupWizard()
                         // calls forceRescanAllSystems() itself, so the scan resumes automatically.
+                        // A platform whose copying is over earlier scans under the wizard's last pages
+                        // (setupMayScan, below).
                         if (!mSetupWizardActive) {
                             forceRescanAllSystems();
                         }
@@ -4388,7 +4418,8 @@ bool NanoMenu::threadLoop() {
                 std::vector<std::pair<std::string, std::vector<std::string>>>
                     pendingCacheWrites;
                 bool newGameFolder = false;   // games in a folder that had none (copied in, or on a card put in)
-                if (mBgScanResultReady) {
+                // The scan under the wizard's last pages waits for the wizard's end (SetupScan).
+                if (mBgScanResultReady && !mSetupScan.holds(mSetupWizardActive)) {
                     std::lock_guard<std::mutex> lock(mBgScanMutex);
                     if (mBgScanResultReady) {
                         mBgScanLastMs = elapsedRealtime();   // the 30 s to the next one (below) count from here
@@ -4485,6 +4516,7 @@ bool NanoMenu::threadLoop() {
                         }
                         mBgScanResultReady = false;
                         mXmbRomScanDone = true;
+                        mSetupScan.forget();
                         if (mLibraryRead.resultIn(mBgScanAgain)) mDisplayDirty = true;   // "Scanning for games..." ends
                     }
                 }
@@ -4547,6 +4579,9 @@ bool NanoMenu::threadLoop() {
                 // Internet Radio: same, for the open stations screen (Music category).
                 radioDrain();
 
+                // A card pulled or put in under the wizard's scan: that one is not used, and made again.
+                if (mSetupWizardActive && mSetupScan.begun() && mSetupScan.remounted(readSelfMounts())) setupScanDrop();
+
                 // Periodic rescan every 30s (runs on background thread).
                 // SUPPRESSED while a full-screen media player owns the screen
                 // (video/stream, music Now-Playing, photo viewer): the rescan
@@ -4558,17 +4593,20 @@ bool NanoMenu::threadLoop() {
                 // there is nothing to refresh; the timer stays due and a single
                 // rescan fires the moment the player closes.
                 if (mXmbBootCompleted && !mBgScanThreadRunning
-                    && !mXmbSystems.empty() && !mSetupWizardActive
+                    && !mXmbSystems.empty() && (!mSetupWizardActive || setupMayScan())
                     && !mVidActive && !mMpActive && !mPvActive) {
                     // !mSetupWizardActive: never walk the ROM tree during setup (competes with
-                    // setup.sh extraction I/O). Already unreachable in setup because the initial
-                    // scan is deferred (mXmbSystems empty), but gate explicitly to survive refactors.
+                    // setup.sh extraction I/O), except once, with the drives in, where the platform's
+                    // copying is over (setupMayScan, CU-SETUP-WORK-1).
                     // Nor while a computer writes to the card over MTP (and for 30 s after): the scan
                     // reads the same card, and a slow card's copy stalled under it (owner bug, build
                     // 43). The timer stays due and the scan runs once the copy ends.
                     int64_t now = elapsedRealtime();
                     const bool drivesCameIn = !mBgScanResultReady && mLibraryRead.scanDue(now, nanoseam::romFoldersReady);
-                    if ((mBgScanAgain || drivesCameIn || (mBgScanLastMs > 0 && (now - mBgScanLastMs) > 30000)) && !mtpWritingNow()) {
+                    const bool due = drivesCameIn || (!mSetupWizardActive
+                            && (mBgScanAgain || (mBgScanLastMs > 0 && (now - mBgScanLastMs) > 30000)));
+                    if (due && !mtpWritingNow()) {
+                        if (mSetupWizardActive) mSetupScan.start(setupScanPlaces());
                         forceRescanAllSystems();
                     }
                 }

@@ -3966,5 +3966,6 @@
  "Scroll up": "Desplazar arriba",
  "Scroll down": "Desplazar abajo",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "Cruceta: cursor. %1$s: clic. %3$s / %4$s: desplazar. %2$s + %1$s: teclas de flecha.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. Cruceta: desplazar. %1$s: clic. %2$s + %1$s: teclas de flecha."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. Cruceta: desplazar. %1$s: clic. %2$s + %1$s: teclas de flecha.",
+ "Preparing PortMaster.": "Preparando PortMaster."
 }

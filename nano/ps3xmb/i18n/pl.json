@@ -3966,5 +3966,6 @@
  "Scroll up": "Przewiń w górę",
  "Scroll down": "Przewiń w dół",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: kursor. %1$s: klik. %3$s / %4$s: przewijanie. %2$s + %1$s: klawisze strzałek.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Drążek: kursor. D-Pad: przewijanie. %1$s: klik. %2$s + %1$s: klawisze strzałek."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Drążek: kursor. D-Pad: przewijanie. %1$s: klik. %2$s + %1$s: klawisze strzałek.",
+ "Preparing PortMaster.": "Przygotowywanie PortMastera."
 }

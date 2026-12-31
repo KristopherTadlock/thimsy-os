@@ -13,7 +13,7 @@
 #include <set>
 #include <utility>
 
-#include "core/PortsImage.h"
+#include "core/PortsFolder.h"
 #include "io/Proc.h"
 
 namespace thimsy {
@@ -66,10 +66,10 @@ int coverDrive(const std::string& drive) {
         e = coverFolder(folder);
         close(folder);
     }
-    const int dir = openat(top, portsimage::kImageDir, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    const int dir = openat(top, portsfolder::kImageDir, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     close(top);
     if (dir < 0) return e;
-    const std::string image = std::string(portsimage::kImageName);
+    const std::string image = std::string(portsfolder::kImageName);
     const int file = openat(dir, image.substr(image.rfind('/') + 1).c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
     close(dir);
     if (file < 0) return e;
@@ -84,7 +84,7 @@ int coverDrive(const std::string& drive) {
 }
 
 void uncoverDrive(const std::string& drive) {
-    for (const char* name : {kSystemFolder, portsimage::kImageName}) {
+    for (const char* name : {kSystemFolder, portsfolder::kImageName}) {
         // EINVAL: nothing is mounted there.
         umount2((drive + "/" + name).c_str(), MNT_DETACH | UMOUNT_NOFOLLOW);
     }

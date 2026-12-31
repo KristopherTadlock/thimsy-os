@@ -10,7 +10,9 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
   * a file that PortMaster (start) or a port (run-port) cannot do without, gone or empty, is put
     back alone, so that a card with no room never costs a port that is whole;
   * gptokeyb, gptokeyb2, libinterpose and 7-Zip are links to the image's own builds, made at every
-    start, and left out when the image lacks one;
+    start, and left out when the image lacks one; PortMaster itself runs without them, or its
+    own update would write through them;
+  * its Python code that is gone, or cut by its own update, comes from the image again;
   * mod_Thimsy.txt, Thimsy's platform file (CFW_NAME is Thimsy from /etc/os-release, research
     3.3), is copied into the control folder at every start, over whatever a PortMaster
     self-update or an older copy left there, and only logged when the image lacks it; sourced,
@@ -32,6 +34,8 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
     user's; start works without a seed, and PortMaster starts even when seed.py fails;
   * the release's own code reads that seed with every list full and without asking the network
     (with THIMSY_PORTMASTER_ZIP naming the release's zip; skipped without it);
+  * the image's PortMaster has its Python code unpacked and compiled in the read-only system, with links to it
+    in the control folder; an older folder's code goes, and PortMaster's own update still works;
   * the game that comes with it is installed once, whole, only where there is room, and never
     over the user's own or after the user removed it (CU-PM-READY-3);
   * a copy has the execute bits before anything of it runs, start ends with 1 when PortMaster
@@ -41,14 +45,17 @@ folder in place of /usr/share/thimsy/portmaster, /usr/lib/thimsy/portmaster and 
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -57,7 +64,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 PKG = HERE.parent / "package" / "thimsy-portmaster"
 BASH = shutil.which("bash")
-SCRIPTS = ("portmaster-prepare", "start", "run-port", "gamelist-merge.py")
+SCRIPTS = ("portmaster-prepare", "start", "run-port", "gamelist-merge.py", "ports-files.py", "7zzs")
 
 
 @unittest.skipUnless(BASH, "needs bash")
@@ -69,7 +76,6 @@ class PortMasterScripts(unittest.TestCase):
         self.tools = self.root / "tools"
         self.storage = self.root / "storage"
         self.ports = self.root / "roms-ports"
-        self.zz = self.root / "7zz"
         (self.share / "PortMaster").mkdir(parents=True)
         for s in SCRIPTS:
             shutil.copy(PKG / s, self.share / s)
@@ -81,7 +87,6 @@ class PortMasterScripts(unittest.TestCase):
         self.tools.mkdir()
         for t in ("gptokeyb", "gptokeyb2", "libinterpose.so"):
             (self.tools / t).write_text(t)
-        self.zz.write_text("7zz")
         # sync: not the machine's (slow, and nothing here needs it). The fake records whether the
         # copy's mark was still there when it ran.
         self.sync = self.root / "sync"
@@ -107,7 +112,7 @@ class PortMasterScripts(unittest.TestCase):
     def env(self) -> dict:
         e = {k: v for k, v in os.environ.items() if not k.startswith(("THIMSY_", "HM_"))}
         e.update(THIMSY_PORTMASTER_SHARE=str(self.share), THIMSY_PORTMASTER_TOOLS=str(self.tools),
-                 THIMSY_PORTS_DIR=str(self.ports), THIMSY_7ZZ=str(self.zz), THIMSY_SYNC=str(self.sync))
+                 THIMSY_PORTS_DIR=str(self.ports), THIMSY_SYNC=str(self.sync))
         return e
 
     def run_script(self, name: str, *args: str, path: str = "") -> subprocess.CompletedProcess:
@@ -124,17 +129,24 @@ class PortMasterScripts(unittest.TestCase):
     def control(self) -> Path:
         return self.storage / "ports" / "PortMaster"
 
-    def test_prepare_copies_and_links(self) -> None:
+    def has_tool(self, name: str = "gptokeyb") -> None:
+        """The image's build, as a file: the games card holds no links (CU-PORTS-FOLDERS-4)."""
+        file, source = self.control / name, self.tools / name.replace(".aarch64", "")
+        self.assertFalse(file.is_symlink(), name)
+        self.assertEqual(file.read_text(), source.read_text(), name)
+        self.assertTrue(os.access(str(file), os.X_OK), name)
+
+    def test_prepare_copies_and_links_nothing(self) -> None:
         r = self.run_script("start", "--prepare")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout, "")
         self.assertEqual((self.control / ".thimsy-pin").read_text().strip(), "2026.06.23-0015")
         self.assertEqual((self.control / "control.txt").read_text(), "echo control 1\n")
-        links = {"gptokeyb": self.tools / "gptokeyb", "gptokeyb2": self.tools / "gptokeyb2",
-                 "libinterpose.aarch64.so": self.tools / "libinterpose.so", "7zzs.aarch64": self.zz}
-        for name, target in links.items():
-            self.assertTrue((self.control / name).is_symlink(), name)
-            self.assertEqual(os.readlink(str(self.control / name)), str(target), name)
+        for name in ("gptokeyb", "gptokeyb2", "libinterpose.aarch64.so"):
+            self.has_tool(name)
+        self.assertEqual((self.control / "7zzs.aarch64").read_text(), (PKG / "7zzs").read_text())
+        self.assertIn('exec /usr/bin/7za "$@"', (self.control / "7zzs.aarch64").read_text())
+        self.assertEqual([p for p in (self.storage / "ports").rglob("*") if p.is_symlink()], [])
         # Where a port looks for it: mod_${CFW_NAME}.txt in the control folder.
         self.assertEqual((self.control / "mod_Thimsy.txt").read_text(),
                          (PKG / "mod_Thimsy.txt").read_text())
@@ -156,9 +168,20 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual((self.control / "control.txt").read_text(), "echo control 2\n")
         self.assertEqual((self.control / ".thimsy-pin").read_text().strip(), "2026.12.01-0001")
         self.assertEqual((self.control / "libs" / "a-port.squashfs").read_text(), "runtime")
-        self.assertTrue((self.control / "gptokeyb").is_symlink())
-        # The copy never wrote through the old links into the image's tools.
-        self.assertEqual((self.tools / "gptokeyb").read_text(), "gptokeyb")
+        self.has_tool()
+
+    def test_the_images_tools_take_the_place_of_an_updates(self) -> None:
+        """The release PortMaster updates itself to brings its own builds. An older folder had links there."""
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        (self.control / "gptokeyb").write_text("the update's")
+        (self.control / "7zzs.aarch64").write_text("the update's")
+        (self.control / "gptokeyb2").unlink()
+        os.symlink(str(self.tools / "gptokeyb2"), str(self.control / "gptokeyb2"))
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.has_tool()
+        self.has_tool("gptokeyb2")
+        self.assertEqual((self.control / "7zzs.aarch64").read_text(), (PKG / "7zzs").read_text())
+        self.assertEqual((self.tools / "gptokeyb2").read_text(), "gptokeyb2")   # not written through
 
     def test_the_copys_mark_goes_after_the_sync(self) -> None:
         self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
@@ -176,7 +199,7 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("sync failed", r.stderr)
         self.assertTrue((self.control / ".thimsy-copying").exists())
-        self.assertTrue((self.control / "gptokeyb").is_symlink())
+        self.has_tool()
         self.sync.write_text(good)
         self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
         self.assertEqual(self.syncs(), ["marked"])
@@ -207,7 +230,7 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual((self.control / "PortMaster.sh").read_text(),
                          (self.share / "PortMaster" / "PortMaster.sh").read_text())
         self.assertFalse((self.control / ".thimsy-copying").exists())
-        self.assertTrue((self.control / "gptokeyb").is_symlink())
+        self.has_tool()
         self.assertEqual(self.syncs(), ["marked"])
 
     def test_a_missing_or_empty_program_is_put_back(self) -> None:
@@ -325,23 +348,16 @@ class PortMasterScripts(unittest.TestCase):
         r = self.run_script("start", "--prepare")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(os.path.lexists(str(self.control / "gptokeyb2")))
-        self.assertIn("gptokeyb2 is left out", r.stderr)
-        self.assertTrue((self.control / "gptokeyb").is_symlink())
-        # A folder under a tool link's name: ln -sfn would put the link inside
-        # it and leave ports a folder where gptokeyb should be; it goes first,
-        # whether the tool is in the image or left out.
+        self.assertIn("gptokeyb2 is not in the image", r.stderr)
+        self.has_tool()
+        # A folder under a tool's name: the file would go inside it.
         (self.control / "gptokeyb").unlink()
         (self.control / "gptokeyb").mkdir()
-        (self.control / "gptokeyb2").mkdir()
         r = self.run_script("start", "--prepare")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertTrue((self.control / "gptokeyb").is_symlink())
-        self.assertEqual(os.readlink(str(self.control / "gptokeyb")), str(self.tools / "gptokeyb"))
-        self.assertFalse(os.path.lexists(str(self.control / "gptokeyb2")))
+        self.has_tool()
         # Removing a real folder is said, not silent: it may be the user's.
-        # Each folder's removal is said, gptokeyb's and gptokeyb2's alike.
-        self.assertIn("/gptokeyb: gptokeyb must be a link to the image's build", r.stderr)
-        self.assertIn("/gptokeyb2: gptokeyb2 must be a link to the image's build", r.stderr)
+        self.assertIn("removing the folder at", r.stderr)
 
     def test_mod_thimsy_is_copied_at_every_start(self) -> None:
         """Research 3.3/A64: the zip has no mod_Thimsy.txt, so the pin-gated copy alone would
@@ -396,7 +412,7 @@ class PortMasterScripts(unittest.TestCase):
         """As a port sources it: after control.txt, which has sourced device_info.txt
         (DISPLAY_*) and funcs.txt (PM_CAN_MOUNT defaulted to Y, pm_message_close)."""
         script = (
-            'PM_CAN_MOUNT=Y; DISPLAY_WIDTH=640; DISPLAY_HEIGHT=480\n'
+            'PM_CAN_MOUNT=Y; DISPLAY_WIDTH=640; DISPLAY_HEIGHT=480; PM_RESOURCE_DIR=/upstream; THIMSY_PM_RESOURCES="$3"\n'
             'pm_message_close() { echo closed; }\n'
             'PortMasterDialogExit() { echo dialog-exit; }\n'
             'PM_PIPE="$1"\n'
@@ -404,16 +420,18 @@ class PortMasterScripts(unittest.TestCase):
             'echo "mount=$PM_CAN_MOUNT 32bit=$PORT_32BIT"\n'
             'echo "godot=$GODOT_OPTS"\n'
             'echo "godot2=$GODOT2_OPTS"\n'
+            'echo "res=$PM_RESOURCE_DIR"\n'
             'pm_platform_helper /roms/ports/game/game\n')
         pipe = self.root / "pipe"
         pipe.write_text("")
-        r = subprocess.run([BASH, "-c", script, "bash", str(pipe), str(PKG / "mod_Thimsy.txt")],
+        r = subprocess.run([BASH, "-c", script, "bash", str(pipe), str(PKG / "mod_Thimsy.txt"), str(self.root)],
                            capture_output=True, text=True, timeout=30)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(),
                          ["mount=N 32bit=N",
                           "godot=--resolution 640x480 -f",
                           "godot2=-r 640x480 -f",
+                          "res=" + str(self.root),      # the fonts, which are not on the card
                           "closed", "dialog-exit"])
         # No panel size known, no message functions, no pipe: still sources, and
         # the helper is a no-op rather than an error under a port's set -e.
@@ -533,17 +551,23 @@ class PortMasterScripts(unittest.TestCase):
 
     def test_a_slow_server_does_not_end_portmaster(self) -> None:
         """CU-ARCD-APPS-PM-6: the build changes the one line, and refuses a text it does not know. The same for
-        CU-PM-READY-5's, by which Options > Update Ports loads Featured Ports whatever the date."""
-        member, other = "pylibs/harbourmaster/util.py", "pylibs/harbourmaster/harbour.py"
+        CU-PM-READY-5's, by which Options > Update Ports loads Featured Ports whatever the date, and for the log's line
+        for each missing picture (CU-W40-D10-8)."""
+        member, other, third = ("pylibs/harbourmaster/%s.py" % n for n in ("util", "harbour", "source"))
         late = "        if TIME_SINCE_CHECK < self.INFO_CHECK_INTERVAL%s:\n            return\n"
         util = "    except requests.exceptions.%s as err:\n        return None\n"
+        loop = ("        for port_name in (all_ports - seen_ports):\n"
+                "            logger.warning(f\"Port image {port_name}: missing.\")\n")
+        one = ("        if all_ports - seen_ports:\n"
+               "            logger.warning(f\"Port images: {len(all_ports - seen_ports)} missing.\")\n")
         pylibs = self.root / "pylibs.zip"
 
-        def make(text: str, info: str = late % "") -> None:
+        def make(text: str, info: str = late % "", source: str = loop + "\n" + loop) -> None:
             with zipfile.ZipFile(pylibs, "w") as z:
                 z.writestr("pylibs/a.txt", "kept", zipfile.ZIP_DEFLATED)
                 z.writestr(member, text)
                 z.writestr(other, info)
+                z.writestr(third, source)
 
         def run() -> int:
             return subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(pylibs)],
@@ -553,12 +577,14 @@ class PortMasterScripts(unittest.TestCase):
         for _ in range(2):   # an install that runs again changes nothing more
             self.assertEqual(run(), 0)
             with zipfile.ZipFile(pylibs) as z:
-                self.assertEqual(z.namelist(), ["pylibs/a.txt", member, other])
+                self.assertEqual(z.namelist(), ["pylibs/a.txt", member, other, third])
                 self.assertEqual(z.read(member).decode(), util % "RequestException")
                 self.assertEqual(z.read(other).decode(), late % " and not force_load")
+                self.assertEqual(z.read(third).decode(), one + "\n" + one)
                 self.assertEqual(z.read("pylibs/a.txt"), b"kept")
                 self.assertEqual(z.getinfo("pylibs/a.txt").compress_type, zipfile.ZIP_DEFLATED)
-        for texts in ((util % "SomethingElse",), (util % "ConnectionError", "        return\n")):
+        for texts in ((util % "SomethingElse",), (util % "ConnectionError", "        return\n"),
+                      (util % "ConnectionError", late % "", loop)):
             make(*texts)
             self.assertEqual(run(), 1)
         self.assertFalse(Path(str(pylibs) + ".new").exists())
@@ -567,6 +593,163 @@ class PortMasterScripts(unittest.TestCase):
         # A device with the release's own copy gets the changed one: the pin differs.
         self.assertIn('echo "$(THIMSY_PORTMASTER_VERSION)$(THIMSY_PORTMASTER_CHANGES)" >', mk)
         self.assertRegex(mk, r"(?m)^THIMSY_PORTMASTER_CHANGES = -thimsy\d+$")
+
+    def image_code(self) -> None:
+        """The image's release as unpack-code.py leaves it: programs that start the ones in code/."""
+        (self.share / "code" / "pylibs").mkdir(parents=True)
+        for name in ("pugwash", "harbourmaster"):
+            (self.share / "PortMaster" / name).write_text("starts code/%s" % name)
+
+    def updated(self, exlibs: bool = True) -> None:
+        """PortMaster updated itself, and its program has unpacked the code."""
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        for name in ("pugwash", "harbourmaster"):
+            (self.control / name).write_text("newer: pylibs" + (" exlibs" if exlibs else ""))
+        for folder, name in (("pylibs", "harbourmaster"), ("exlibs", "requests"))[:2 if exlibs else 1]:
+            (self.control / folder / name).mkdir(parents=True, exist_ok=True)
+            (self.control / folder / name / "v.py").write_text("newer")
+
+    def test_an_older_folders_python_code_goes(self) -> None:
+        """CU-W40-D10-9: a folder an older image made (with links), or one PortMaster updated itself: none of its code
+        stays beside the image's programs."""
+        self.image_code()
+        old = self.control
+        for f in ("pylibs/harbourmaster/v.py", "exlibs/gone/v.py", "pylibs.zip", "pylibs.zip.md5",
+                  "libs/a-port.squashfs", "themes/mine/theme.json"):
+            (old / f).parent.mkdir(parents=True, exist_ok=True)
+            (old / f).write_text("old")
+        os.symlink(str(self.share / "code" / "pylibs"), str(old / "pylibs" / "link"))
+        (old / ".thimsy-pin").write_text("2026.06.23-0015-thimsy2\n")
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for name in ("pylibs", "exlibs", "pylibs.zip", "pylibs.zip.md5"):
+            self.assertFalse(os.path.lexists(str(old / name)), name)
+        self.assertTrue((self.share / "code" / "pylibs").is_dir())
+        self.assertEqual((old / "pugwash").read_text(), "starts code/pugwash")
+        self.assertEqual((old / "libs" / "a-port.squashfs").read_text(), "old")
+        self.assertEqual((old / "themes" / "mine" / "theme.json").read_text(), "old")
+        syncs = self.syncs()                        # whole, without any code there: not copied again
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual(self.syncs(), syncs)
+
+    def test_the_code_of_portmasters_own_update_stays(self) -> None:
+        self.image_code()
+        self.updated()
+        # Also when something else is mended.
+        (self.control / "PortMaster.sh").unlink()
+        r = self.run_script("start", "--prepare")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.control / "pylibs" / "harbourmaster" / "v.py").read_text(), "newer")
+        self.assertIn("newer", (self.control / "pugwash").read_text())
+
+    def test_code_that_is_gone_is_put_back(self) -> None:
+        """Everything in the folder deleted but the hidden files, as a file manager does it, a program, or the code of
+        an update: PortMaster, and a port (its runtimes come through this code), get it back."""
+        self.image_code()
+        port = self.storage / "ports" / "Game.sh"
+
+        def all_but_hidden() -> None:
+            for p in self.control.iterdir():
+                if not p.name.startswith("."):
+                    shutil.rmtree(p) if p.is_dir() else p.unlink()
+
+        def program() -> None:
+            (self.control / "harbourmaster").unlink()
+
+        def emptied() -> None:
+            self.updated()
+            shutil.rmtree(self.control / "pylibs")
+            (self.control / "pylibs").mkdir()
+
+        def half() -> None:
+            self.updated()
+            shutil.rmtree(self.control / "exlibs")
+        for breaks in (all_but_hidden, program, emptied, half):
+            for args in (("start", "--prepare"), ("run-port", str(port))):
+                with self.subTest(breaks.__name__, script=args[0]):
+                    self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+                    port.write_text("echo the port runs\n")
+                    breaks()
+                    r = self.run_script(*args)
+                    self.assertEqual(r.returncode, 0, r.stderr)
+                    for name in ("pugwash", "harbourmaster"):
+                        self.assertEqual((self.control / name).read_text(), "starts code/" + name)
+                    self.assertFalse((self.control / "pylibs").exists())
+                    self.assertTrue((self.control / "PortMaster.sh").is_file())
+
+    def test_a_folder_a_later_portmaster_does_without_is_not_missing(self) -> None:
+        # Or every start would put the image's release over the one PortMaster updated itself to.
+        self.image_code()
+        self.updated(exlibs=False)
+        r = self.run_script("start", "--prepare")
+        self.assertEqual((r.returncode, r.stderr), (0, ""))
+        self.assertFalse((self.control / "exlibs").exists())
+
+    def cut_update(self, data: bytes) -> None:
+        self.updated()
+        (self.control / "control.txt").write_text("newer\n")
+        (self.control / "pylibs.zip").write_bytes(data)
+
+    @staticmethod
+    def whole_zip() -> bytes:
+        whole = io.BytesIO()
+        with zipfile.ZipFile(whole, "w") as z:
+            z.writestr("pylibs/a.py", "x = 1\n" * 100)
+        return whole.getvalue()
+
+    def test_an_update_cut_in_the_code_is_undone(self) -> None:
+        """PortMaster would remove its code, find that it cannot read the new one, and never start again."""
+        self.image_code()
+        whole = self.whole_zip()
+        # Empty (a power cut), cut (no room), and whole in size with a block that never reached the card.
+        for data in (b"", whole[:200], whole[:100] + bytes(100) + whole[200:]):
+            with self.subTest(len(data)):
+                self.cut_update(data)
+                (self.control / "PortMaster.sh").write_text("")
+                r = self.run_script("start", "--prepare")
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("update did not end", r.stderr)
+                for name in ("pylibs.zip", "pylibs"):
+                    self.assertFalse((self.control / name).exists())
+                for name in ("control.txt", "PortMaster.sh", "pugwash"):       # one release, not some of each
+                    self.assertEqual((self.control / name).read_text(),
+                                     (self.share / "PortMaster" / name).read_text())
+        # One that is whole is PortMaster's to unpack.
+        self.cut_update(whole)
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertEqual((self.control / "pylibs.zip").read_bytes(), whole)
+        self.assertEqual((self.control / "control.txt").read_text(), "newer\n")
+
+    def test_an_update_cut_after_the_code_is_undone(self) -> None:
+        """Its pylibs.zip is whole, but the program that unpacks it is still the image's."""
+        self.image_code()
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        (self.control / "pylibs.zip").write_bytes(self.whole_zip())
+        (self.control / "control.txt").write_text("newer\n")
+        self.assertEqual(self.run_script("start", "--prepare").returncode, 0)
+        self.assertFalse((self.control / "pylibs.zip").exists())
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 1\n")
+
+    def test_a_cut_update_on_a_full_card_costs_no_port(self) -> None:
+        self.image_code()
+        self.cut_update(b"cut")
+        port = self.storage / "ports" / "Game.sh"
+        port.write_text("echo the port runs\n")
+        r = self.run_script("run-port", str(port), path=self.no_room())
+        self.assertEqual((r.returncode, r.stdout), (0, "the port runs\n"), r.stderr)
+
+    def test_portmasters_update_writes_no_file_of_the_system(self) -> None:
+        """CU-W40-D10-10: it writes each file under its name, through a link too. A port then has the image's."""
+        (self.share / "PortMaster" / "PortMaster.sh").write_text(
+            "for t in gptokeyb gptokeyb2 libinterpose.aarch64.so 7zzs.aarch64; do echo new > $t; done\n")
+        port = self.storage / "ports" / "Game.sh"
+        for _ in range(2):
+            self.assertEqual(self.run_script("start").returncode, 0)
+            self.assertEqual((self.control / "gptokeyb").read_text(), "new\n")
+            self.assertEqual((self.tools / "gptokeyb").read_text(), "gptokeyb")
+        port.write_text("cat PortMaster/gptokeyb PortMaster/gptokeyb2 PortMaster/libinterpose.aarch64.so\n")
+        r = self.run_script("run-port", str(port))
+        self.assertEqual((r.returncode, r.stdout), (0, "gptokeybgptokeyb2libinterpose.so"), r.stderr)
 
     def test_no_portmaster_in_the_image(self) -> None:
         (self.share / "PortMaster" / ".thimsy-pin").unlink()
@@ -597,6 +780,15 @@ class PortMasterScripts(unittest.TestCase):
         self.assertTrue(lines[1].startswith("pwd="), r.stdout)
         self.assertIn("could not all be prepared", r.stderr)
 
+    def test_portmaster_waits_for_its_lists(self) -> None:
+        # Slower than the merge of the game list beside it: PortMaster still finds them.
+        (self.share / "seed" / "config").mkdir(parents=True)
+        (self.share / "seed.py").write_text("import sys, time\ntime.sleep(2)\n"
+                                            "open(sys.argv[3] + '/seeded', 'w').close()\n")
+        (self.share / "PortMaster" / "PortMaster.sh").write_text("[ -e seeded ] && echo seeded\n")
+        r = self.run_script("start")
+        self.assertEqual((r.returncode, r.stdout, r.stderr.count("could not")), (0, "seeded\n", 0), r.stderr)
+
     def test_the_copy_can_run_before_portmaster_ever_did(self) -> None:
         # The zip has the LÖVE runtime 0644; PortMaster.sh's splash runs before its own chmod.
         love = self.share / "PortMaster" / "runtimes" / "love_11.5" / "love.aarch64"
@@ -606,8 +798,6 @@ class PortMasterScripts(unittest.TestCase):
         (self.share / "PortMaster" / "PortMaster.sh").write_text("runtimes/love_11.5/love.aarch64 && echo splash\n")
         r = self.run_script("start")
         self.assertEqual((r.returncode, r.stdout), (0, "splash\n"), r.stderr)
-        # The links made after it name the image's own files, which stay as they are.
-        self.assertFalse(os.access(str(self.tools / "gptokeyb"), os.X_OK))
 
     def test_an_error_portmaster_caught_itself_is_the_starts_error(self) -> None:
         # What the owner's RG ARC-D gave (2026-12-26): the program logs it and ends with 0, and so does
@@ -634,6 +824,8 @@ class PortMasterScripts(unittest.TestCase):
         bb = (HERE.parent / "board" / "common" / "busybox.fragment").read_text(encoding="utf-8").splitlines()
         self.assertIn("CONFIG_PGREP=y", bb)
         self.assertIn("CONFIG_PKILL=y", bb)
+        for name in ("CMP", "FIND", "HEAD"):   # portmaster-prepare and run-port
+            self.assertIn("CONFIG_%s=y" % name, bb)
 
     def test_start_merges_the_gamelist_and_keeps_the_guis_result(self) -> None:
         # A port already there is merged before the GUI (the GUI sees it in
@@ -784,104 +976,289 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(r.stdout.splitlines(), ["pwd=%s arg0=%s" % (self.storage / "ports", script), "control"])
 
-    def port_home(self, path: str = "") -> str:
-        """A port's $HOME, with the old one in the scratch storage."""
+    @property
+    def home(self) -> Path:
+        return self.storage / ".local/ports-home"
+
+    @property
+    def saves(self) -> Path:
+        return self.storage / "ports/.home"
+
+    def port(self, text: str = "echo \"$HOME\"\n", path: str = "", rc: int = 0) -> str:
+        """Runs a port, with HOME as the launch sets it: /storage."""
         script = self.storage / "ports" / "Home.sh"
         script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_text("echo \"$HOME\"\n")
+        script.write_text(text)
         env = dict(self.env(), HOME=str(self.storage))
         if path:
             env["PATH"] = path + os.pathsep + env.get("PATH", "")
         r = subprocess.run([BASH, str(self.share / "run-port"), str(script)], env=env, capture_output=True, text=True,
-                           timeout=30)
-        self.assertEqual(r.returncode, 0, r.stderr)
+                           timeout=30, start_new_session=True)
+        self.assertEqual(r.returncode, rc, r.stderr)
         return r.stdout.strip()
 
-    def test_a_ports_home_is_beside_the_ports(self) -> None:
-        """CU-CARD-FILES-16: its saves are in the image on the card. What it had in /storage is copied once and
-        left there; the emulators' folders and the browser's are no port's."""
+    def test_what_a_port_saves_goes_to_the_card(self) -> None:
+        """CU-PORTS-FOLDERS-5: HOME is on the device, as ports make links in it; its files are on the card."""
+        self.assertEqual(self.port('echo "$HOME"; mkdir -p ~/.config/game; echo one > ~/.config/game/s; echo x > ~/.rc\n'),
+                         str(self.home))
+        self.assertEqual((self.saves / ".config/game/s").read_text(), "one\n")
+        self.assertEqual((self.saves / ".rc").read_text(), "x\n")
+        self.assertEqual(os.readlink(str(self.home / ".config/game")), str(self.saves / ".config/game"))
+        self.assertEqual([p for p in self.saves.rglob("*") if p.is_symlink() or p.name.startswith(".thimsy")], [])
+        # The next port reads and writes it on the card.
+        self.assertEqual(self.port("cat ~/.config/game/s; echo two > ~/.config/game/s\n"), "one")
+        self.assertEqual((self.saves / ".config/game/s").read_text(), "two\n")
+        # A file written new and renamed takes the link's place: it goes over, and the one before is kept.
+        self.port("echo y > ~/.new; mv ~/.new ~/.rc\n")
+        self.assertEqual((self.saves / ".rc").read_text(), "y\n")
+        self.assertEqual((self.saves / ".previous/.rc").read_text(), "x\n")
+        self.assertTrue((self.home / ".rc").is_symlink())
+        # What is kept for the user is not in a port's way.
+        self.port(":\n")
+        self.assertFalse(os.path.lexists(str(self.home / ".previous")))
+
+    def test_a_ports_own_links_stay(self) -> None:
+        """funcs.txt's bind_directories: rm -f, ln -sfv to the port's folder, at each of its starts."""
+        text = ("d=\"$PWD/game/conf\"; mkdir -p \"$d\" ~/.config; rm -f ~/.config/game; ln -sfv \"$d\" ~/.config/game >&2\n"
+                "echo save >> ~/.config/game/s; cat ~/.config/game/s\n")
+        self.assertEqual(self.port(text), "save")
+        self.assertEqual(self.port(text), "save\nsave")
+        self.assertEqual((self.storage / "ports/game/conf/s").read_text(), "save\nsave\n")
+        self.assertFalse((self.saves / ".config/game").exists())
+
+    def test_another_card_has_its_own_files(self) -> None:
+        self.port("mkdir ~/.first; echo 1 > ~/.first/s; mkdir -p ~/.local/share/both; echo 1 > ~/.local/share/both/s\n")
+        (self.storage / "ports").rename(self.storage / "card1")
+        self.port("mkdir -p ~/.local/share/both; echo 2 > ~/.local/share/both/s\n")
+        self.assertFalse(os.path.lexists(str(self.home / ".first")))
+        self.assertEqual((self.saves / ".local/share/both/s").read_text(), "2\n")
+        (self.storage / "ports").rename(self.storage / "card2")
+        (self.storage / "card1").rename(self.storage / "ports")
+        self.assertEqual(self.port("cat ~/.first/s ~/.local/share/both/s\n"), "1\n1")
+
+    def test_a_port_killed_before_its_files_went_over(self) -> None:
+        """The next start takes them, and the newer of two wins; the other one is kept."""
+        self.port("mkdir ~/.game; echo card > ~/.game/s\n")
+        (self.home / ".game").unlink()
+        (self.home / ".game").mkdir()
+        (self.home / ".game/s").write_text("left\n")
+        os.utime(str(self.saves / ".game/s"), (1000, 1000))
+        self.assertEqual(self.port("cat ~/.game/s\n"), "left")
+        self.assertEqual((self.saves / ".game/s").read_text(), "left\n")
+        self.assertEqual([p.read_text() for p in (self.saves / "older-saves").rglob("s")], ["card\n"])
+
+    def test_a_ports_end_and_its_answer(self) -> None:
+        """Its own code, and a close by the stage (TERM to the group) after which its files still go over."""
+        self.port("exit 7\n", rc=7)
+        import signal
+        script = self.storage / "ports" / "Close.sh"
+        script.write_text("mkdir ~/.closed; echo s > ~/.closed/s; echo up; exec sleep 20\n")
+        proc = subprocess.Popen([BASH, str(self.share / "run-port"), str(script)], stdout=subprocess.PIPE, text=True,
+                                env=dict(self.env(), HOME=str(self.storage)), start_new_session=True)
+        self.addCleanup(proc.stdout.close)
+        self.assertEqual(proc.stdout.readline(), "up\n")
+        os.killpg(proc.pid, signal.SIGTERM)
+        self.assertEqual(proc.wait(timeout=20), -signal.SIGTERM)
+        self.assertEqual((self.saves / ".closed/s").read_text(), "s\n")
+
+    def like_exfat(self) -> str:
+        """A folder for PATH with an ln that makes no link on the card."""
+        tools = self.root / "exfat"
+        tools.mkdir(exist_ok=True)
+        (tools / "ln").write_text('#!/bin/bash\nto="${@: -1}"; [ -d "$to" ] || to="$(dirname "$to")"\n'
+                                  'case "$(readlink -f "$to")/" in "%s"/*) echo "ln: $to: Operation not permitted" >&2; exit 1 ;; esac\n'
+                                  'exec "%s" "$@"\n' % ((self.storage / "ports").resolve(), shutil.which("ln")))
+        os.chmod(tools / "ln", 0o755)
+        return str(tools)
+
+    BIND = ('. "$PWD/PortMaster/mod_Thimsy.txt"; mkdir -p "$PWD/game/roms"; echo rom > "$PWD/game/roms/r"\n'
+            'bind_directories "%s" "$PWD/game/roms" >&2\n')
+
+    def test_a_ports_link_below_a_new_folder(self) -> None:
+        """xroar's ~/.xroar/roms: the folder above it is not there, and the program saves beside the link."""
+        text = self.BIND % "$HOME/.xroar/roms" + "echo c >> ~/.xroar/conf; cat ~/.xroar/roms/r ~/.xroar/conf\n"
+        for start in (1, 2, 3):
+            self.assertEqual(self.port(text, path=self.like_exfat()), "rom\n" + "c\n" * (start - 1) + "c", start)
+        self.assertEqual((self.saves / ".xroar/conf").read_text(), "c\nc\nc\n")
+        self.assertFalse((self.saves / ".xroar/roms").exists())
+
+    def test_a_ports_link_in_a_folder_that_is_on_the_card(self) -> None:
+        """~/.local/share/Tribute Games of two ports; and a HOME that is new, with the card's files there."""
+        one = 'mkdir -p ~/".local/share/Tribute Games/one"; echo 1 > ~/".local/share/Tribute Games/one/s"; echo f > ~/".local/share/Tribute Games/f"\n'
+        two = self.BIND % "$HOME/.local/share/Tribute Games/two" + 'cd ~/".local/share/Tribute Games"; cat two/r one/s f; echo n > new\n'
+        path = self.like_exfat()
+        self.port(one, path=path)
+        shared = self.home / ".local/share/Tribute Games"
+        self.assertTrue(shared.is_symlink())
+        for start in ("shared", "again", "new home"):
+            if start == "new home":
+                shutil.rmtree(str(self.home))
+            self.assertEqual(self.port(two, path=path), "rom\n1\nf", start)
+            self.assertFalse(shared.is_symlink())
+            self.assertEqual(os.readlink(str(shared / "one")), str(self.saves / ".local/share/Tribute Games/one"))
+        self.assertEqual(sorted(os.listdir(str(self.saves / ".local/share/Tribute Games"))), ["f", "new", "one"])
+
+    def test_a_ports_link_to_a_file(self) -> None:
+        text = ('. "$PWD/PortMaster/mod_Thimsy.txt"; mkdir -p "$PWD/game"; echo conf > "$PWD/game/conf"\n'
+                'bind_files ~/.deep/er/conf "$PWD/game/conf" >&2; cat ~/.deep/er/conf\n')
+        for _ in range(2):
+            self.assertEqual(self.port(text, path=self.like_exfat()), "conf")
+
+    def test_what_a_power_cut_left_waits_for_its_own_card(self) -> None:
+        tools = self.root / "cards"
+        tools.mkdir()
+        (tools / "stat").write_text('#!/bin/sh\ncase "$3" in */ports/.home) echo card ;; *) echo device ;; esac\n')
+        os.chmod(tools / "stat", 0o755)
+        path, ports = str(tools), self.storage / "ports"
+        self.port(":\n", path=path)
+        (self.home / ".config/g").mkdir()                       # the battery died
+        (self.home / ".config/g/save").write_text("a\n")
+        ports.rename(self.storage / "a")
+        (self.saves / ".config/g").mkdir(parents=True)
+        (self.saves / ".config/g/save").write_text("b\n")
+        os.utime(str(self.saves / ".config/g/save"), (1000, 1000))
+        for _ in range(2):
+            self.assertEqual(self.port("cat ~/.config/g/save\n", path=path), "b")
+        self.assertFalse((self.saves / "older-saves").exists())
+        ports.rename(self.storage / "b")
+        (self.storage / "a").rename(ports)
+        self.assertEqual(self.port("cat ~/.config/g/save\n", path=path), "a")
+        self.assertEqual((self.saves / ".config/g/save").read_text(), "a\n")
+        self.assertEqual([p.name for p in self.home.parent.iterdir() if p.name.startswith("ports-home")], ["ports-home"])
+
+    def test_what_a_power_cut_left_without_a_card_goes_to_the_next(self) -> None:
+        """As the device's ports do."""
+        self.port(":\n")
+        (self.home / ".left").write_text("s")
+        tools = self.root / "cards"
+        tools.mkdir()
+        (tools / "stat").write_text('#!/bin/sh\ncase "$3" in */ports/.home) echo card ;; *) echo device ;; esac\n')
+        os.chmod(tools / "stat", 0o755)
+        self.port(":\n", path=str(tools))
+        self.assertEqual((self.saves / ".left").read_text(), "s")
+
+    def test_what_older_systems_kept_in_storage(self) -> None:
+        """Taken over once, and left there; the emulators' folders and the browser's are no port's."""
         old = self.storage / ".local/share"
         (old / "love/game").mkdir(parents=True)
         (old / "love/game/save.txt").write_text("save")
         for other in ("joey64", "hakux", "cog", "PortMaster"):
             (old / other).mkdir()
         os.symlink(str(self.root / "card"), str(old / "flycast"))
-        home = self.storage / "ports/.home"
-        self.assertEqual(self.port_home(), str(home))
-        self.assertEqual((home / ".local/share/love/game/save.txt").read_text(), "save")
+        self.assertEqual(self.port(), str(self.home))
+        self.assertEqual((self.saves / ".local/share/love/game/save.txt").read_text(), "save")
         self.assertEqual((old / "love/game/save.txt").read_text(), "save")
-        self.assertEqual(sorted(p.name for p in (home / ".local/share").iterdir()), ["love"])
-        self.assertTrue((home / ".config").is_dir())
+        self.assertEqual(sorted(p.name for p in (self.saves / ".local/share").iterdir()), ["love"])
         # Once: a later start does not bring back what is there, nor write through a sync.
-        (home / ".local/share/love/game/save.txt").write_text("newer")
+        (self.saves / ".local/share/love/game/save.txt").write_text("newer")
         (old / "later").mkdir()
         before = self.syncs()
-        self.assertEqual(self.port_home(), str(home))
-        self.assertEqual((home / ".local/share/love/game/save.txt").read_text(), "newer")
-        self.assertFalse((home / ".local/share/later").exists())
+        self.port()
+        self.assertEqual((self.saves / ".local/share/love/game/save.txt").read_text(), "newer")
+        self.assertEqual((old / "love/game/save.txt").read_text(), "save")
+        self.assertFalse((self.saves / ".local/share/later").exists())
         self.assertEqual(self.syncs(), before)
 
-    def test_a_home_that_cannot_be_filled_is_not_used(self) -> None:
-        """No room, or a copy that was cut: the port has its old HOME with its saves, and the next start copies."""
-        old = self.storage / ".local/share"
-        (old / "love").mkdir(parents=True)
-        (old / "love/save.txt").write_text("save")
-        home = self.storage / "ports/.home"
-        self.port_home()   # prepare's own copy is done
-        shutil.rmtree(str(home))
+    def test_a_card_that_has_them_already(self) -> None:
+        """An older system copied them into its image, and ports saved there since."""
+        (self.storage / ".local/share/love").mkdir(parents=True)
+        (self.storage / ".local/share/love/s").write_text("old")
+        self.saves.mkdir(parents=True)
+        (self.saves / ".thimsy-copied").write_text("")
+        self.port()
+        self.assertFalse((self.saves / ".local/share/love").exists())
+
+    def test_a_home_that_cannot_be_made_is_not_used(self) -> None:
+        (self.storage / ".local/share/love").mkdir(parents=True)
+        (self.storage / ".local/share/love/s").write_text("save")
+        self.run_script("start", "--prepare")
         tools = self.root / "full"
         tools.mkdir()
-        (tools / "cp").write_text("#!/bin/sh\nmkdir -p \"$3\"; exit 1\n")
+        (tools / "cp").write_text("#!/bin/sh\nexit 1\n")
         os.chmod(tools / "cp", 0o755)
-        self.assertEqual(self.port_home(path=str(tools)), str(self.storage))
-        self.assertFalse((home / ".local/share").exists())
-        self.assertFalse((home / ".thimsy-part").exists())
-        (home / ".thimsy-part").mkdir()   # a power cut left half a copy
-        self.assertEqual(self.port_home(), str(home))
-        self.assertEqual((home / ".local/share/love/save.txt").read_text(), "save")
+        self.assertEqual(self.port(path=str(tools)), str(self.storage))
+        self.assertEqual(self.port("echo \"$HOME\"; cat ~/.local/share/love/s\n"), str(self.home) + "\nsave")
 
-    def test_a_port_never_goes_back_to_an_older_save(self) -> None:
-        """Room for one folder and not for the other: the port goes on in its old HOME, so what was copied
-        is not kept, and the start that copies all takes the save as it is then."""
-        old = self.storage / ".local/share"
-        for name in ("a", "b"):
-            (old / name).mkdir(parents=True)
-            (old / name / "save.txt").write_text("first")
-        home = self.storage / "ports/.home"
-        self.port_home()
-        shutil.rmtree(str(home))
-        tools = self.root / "half"
-        tools.mkdir()
-        (tools / "cp").write_text("#!/bin/bash\n/bin/cp -a \"$2\" \"${@: -1}\"; exit 1\n")
-        os.chmod(tools / "cp", 0o755)
-        self.assertEqual(self.port_home(path=str(tools)), str(self.storage))
-        (home / ".local/share/a").mkdir(parents=True)   # as if one had got its name before a power cut
-        (home / ".local/share/a/save.txt").write_text("first")
-        (old / "a/save.txt").write_text("second")
-        self.assertEqual(self.port_home(), str(home))
-        self.assertEqual((home / ".local/share/a/save.txt").read_text(), "second")
-        self.assertEqual((home / ".local/share/b/save.txt").read_text(), "first")
+    def prepare_ahead(self, path: str = "") -> subprocess.CompletedProcess:
+        env = dict(self.env(), HOME=str(self.storage))
+        if path:
+            env["PATH"] = path + os.pathsep + env.get("PATH", "")
+        return subprocess.run([BASH, str(self.share / "run-port"), "--prepare"], env=env, capture_output=True,
+                              text=True, timeout=30)
 
-    def test_too_little_room_is_not_tried(self) -> None:
+    def tree(self) -> dict:
+        top = self.storage / "ports"
+        return {str(p.relative_to(top)): (oct(p.lstat().st_mode), os.readlink(str(p)) if p.is_symlink() else
+                                          p.read_bytes() if p.is_file() else None)
+                for p in sorted(top.rglob("*")) if p.name != "Home.sh"}
+
+    def test_prepared_ahead_a_port_has_nothing_left_to_do(self) -> None:
+        """CU-PM-READY-8: the first port after --prepare copies nothing."""
         old = self.storage / ".local/share"
         (old / "love").mkdir(parents=True)
         (old / "love/save.txt").write_text("save")
-        home = self.storage / "ports/.home"
-        self.port_home()
-        shutil.rmtree(str(home))
-        tools = self.root / "small"
-        tools.mkdir()
-        (tools / "df").write_text("#!/bin/sh\necho head; echo /dev/loop0 9 9 1000 99% /x\n")
-        (tools / "cp").write_text("#!/bin/sh\ntouch \"%s\"; exit 1\n" % (tools / "called"))
-        for tool in ("df", "cp"):
-            os.chmod(tools / tool, 0o755)
-        self.assertEqual(self.port_home(path=str(tools)), str(self.storage))
-        self.assertFalse((tools / "called").exists())
-        self.assertEqual(self.port_home(), str(home))
+        r = self.prepare_ahead()
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        ahead, syncs = self.tree(), self.syncs()
+        for name in ("PortMaster/control.txt", "PortMaster/.thimsy-ready", "PortMaster/gptokeyb", "autoinstall",
+                     ".home/.local/share/love/save.txt", ".home/.cache"):
+            self.assertIn(name, ahead)
+        self.assertEqual(self.port(), str(self.home))
+        self.assertEqual(self.tree(), ahead)
+        self.assertEqual(self.syncs(), syncs)
+        self.assertEqual(self.prepare_ahead().returncode, 0)   # again: nothing new either
+        self.assertEqual(self.tree(), ahead)
+        # Another release: ahead again.
+        self.release("2027.01.01-0001", control="echo control 2\n")
+        self.assertEqual(self.prepare_ahead().returncode, 0)
+        self.assertEqual((self.control / "control.txt").read_text(), "echo control 2\n")
+
+    def test_portmasters_lists_are_there_ahead(self) -> None:
+        """Not its settings, which start with the time of its own first start. A failure does not count."""
+        (self.share / "seed/config").mkdir(parents=True)
+        (self.share / "seed.py").write_text("import sys\nprint('seed', *sys.argv[1:])\nsys.exit(1)\n")
+        r = self.prepare_ahead()
+        self.assertEqual((r.returncode, r.stdout),
+                         (0, "seed lists %s %s\n" % (self.share / "seed/config", self.ports / "PortMaster")), r.stderr)
+        script = self.storage / "ports/Game.sh"
+        script.write_text("echo ran\n")
+        self.assertEqual(self.run_script("run-port", str(script)).stdout, "ran\n")   # a port's own start does not
+
+    def test_what_was_cut_ahead_is_not_ready(self) -> None:
+        good = self.sync.read_text()
+        self.sync.write_text("#!/bin/sh\nexit 1\n")
+        self.assertNotEqual(self.prepare_ahead().returncode, 0)
+        self.assertFalse((self.control / ".thimsy-ready").exists())
+        self.sync.write_text(good)
+        real, fake = shutil.which("tar"), self.root / "cut"
+        fake.mkdir()
+        # Killed in the middle of the copy, as an eject or a power-off does it.
+        (fake / "tar").write_text("#!/bin/sh\n[ \"$1\" = xf ] || exec \"%s\" \"$@\"\n"
+                                  "\"%s\" xf - ./.thimsy-pin\nkill -KILL $PPID; exit 1\n" % (real, real))
+        os.chmod(fake / "tar", 0o755)
+        shutil.rmtree(str(self.storage / "ports"))
+        self.assertNotEqual(self.prepare_ahead(path=str(fake)).returncode, 0)
+        self.assertTrue((self.control / ".thimsy-copying").exists())
+        self.assertFalse((self.control / "control.txt").exists())
+        self.assertEqual(self.port(), str(self.home))   # the port copies it itself
+        self.assertTrue((self.control / "control.txt").exists())
+        self.assertFalse((self.control / ".thimsy-copying").exists())
+
+    def test_run_port_moves_ports_from_another_place(self) -> None:
+        """What thimsy-session runs for the image of an older system: exit code, and all that is in it."""
+        image = self.root / "image"
+        (image / "game").mkdir(parents=True)
+        (image / "game/data").write_text("data")
+        (image / "Game.sh").write_text("echo\n")
+        (self.storage / "ports").mkdir(parents=True)
+        r = self.run_script("run-port", "--move", str(image), "image", "1:2")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.storage / "ports/game/data").read_text(), "data")
+        self.assertFalse(self.control.exists())
 
     def test_no_emulators_folder_is_taken_for_a_ports(self) -> None:
         text = (PKG / "run-port").read_text(encoding="utf-8")
-        names = set(re.search(r"\n\t\t\t(cog [^)]*)\)", text).group(1).split(" | "))
+        names = set(re.search(r"\n\t+(cog [^)]*)\)", text).group(1).split(" | "))
         want = {"cog"}
         for f in sorted((PKG.parents[2] / "mods/emulators").glob("*.json")):
             d = json.loads(f.read_text(encoding="utf-8"))
@@ -894,7 +1271,7 @@ class PortMasterScripts(unittest.TestCase):
         self.assertEqual(want - names, set())
 
     def test_run_port_refuses_anything_but_one_file(self) -> None:
-        for args in ((), (str(self.root / "missing.sh"),), ("a.sh", "b.sh")):
+        for args in ((), (str(self.root / "missing.sh"),), ("a.sh", "b.sh"), ("--move", "x"), ("--prepare", "x")):
             r = self.run_script("run-port", *args)
             self.assertEqual(r.returncode, 2, args)
             self.assertIn("usage: run-port", r.stderr)
@@ -951,6 +1328,14 @@ class SeedConfig(unittest.TestCase):
         self.assertIn("r.squashfs", self.get("runtimes.json"))
         self.assertEqual(sorted(p.name for p in self.config.iterdir()),
                          [self.LIST, "config.json", "runtimes.json"])    # no temporary file stays
+
+    def test_the_lists_alone_leave_the_settings_to_the_first_start(self) -> None:
+        self.assertEqual(self.tool.main(["lists", str(self.seed), str(self.control)]), 0)
+        self.assertEqual(sorted(p.name for p in self.config.iterdir()), [self.LIST, "runtimes.json"])
+        before = (self.config / self.LIST).stat().st_mtime_ns
+        self.assertEqual(self.tool.main(["config", str(self.seed), str(self.control)]), 0)
+        self.assertEqual((self.config / self.LIST).stat().st_mtime_ns, before)
+        self.assertIn("update_checked", self.get("config.json"))
 
     def test_the_users_settings_stay(self) -> None:
         self.put(self.config / "config.json", {"theme": "mine", "language": "de_DE", "first-run": True,
@@ -1207,6 +1592,110 @@ class SeedPackage(unittest.TestCase):
                     load("make-seed").make_game(z, PKG / "mrrescue.gptk", Path(tmp) / "out")
 
 
+@unittest.skipUnless(os.name == "posix" and shutil.which("xzcat"), "needs links and xzcat")
+class UnpackCode(unittest.TestCase):
+    """unpack-code.py: the Python code goes to the read-only system, compiled (CU-W40-D10-9)."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        self.tool = load("unpack-code")
+        self.pm = self.root / "PortMaster"
+        self.code = self.root / "code"
+        self.make()
+
+    def make(self, extra: str = "", fonts: tuple = ("NotoSansJP-Regular.ttf", "NotoSansTC-Regular.ttf")) -> None:
+        shutil.rmtree(self.pm, ignore_errors=True)
+        shutil.rmtree(self.code, ignore_errors=True)
+        (self.pm / "resources").mkdir(parents=True)
+        (self.pm / "resources" / "do_init").touch()
+        (self.pm / "resources" / "error.ini").touch()
+        for name, lines in self.tool.KNOWN.items():
+            (self.pm / name).write_text("".join(lines))
+        packed = io.BytesIO()
+        with tarfile.open(fileobj=packed, mode="w:xz") as tar:
+            for font in fonts:
+                info = tarfile.TarInfo(font)
+                info.size, info.mode = 4, 0o600
+                tar.addfile(info, io.BytesIO(b"font"))
+        with zipfile.ZipFile(self.pm / "pylibs.zip", "w") as z:
+            z.writestr("pylibs/pug.py", "import mod.part\nX = 1\n")
+            z.writestr("exlibs/mod/__init__.py", "")
+            z.writestr("exlibs/mod/part.py", "Y = 2\n")
+            z.writestr("pylibs/resources/DejaVuSans.ttf", "font")
+            z.writestr(self.tool.FONTS, packed.getvalue())
+            for tests in self.tool.LEAVE_OUT:
+                z.writestr(tests + "/a_test.py", "")
+            if extra:
+                z.writestr(extra, "def (")
+
+    def unpack(self) -> None:
+        self.tool.main(self.pm, self.code, str(self.code))
+
+    def test_the_release_gets_two_programs_and_nothing_to_unpack(self) -> None:
+        self.unpack()
+        self.assertEqual(sorted(os.listdir(self.pm)), ["harbourmaster", "pugwash", "resources"])
+        self.assertEqual(sorted(os.listdir(self.pm / "resources")), ["error.ini"])      # no do_init: nothing to copy
+        self.assertEqual([p for p in self.pm.rglob("*") if p.is_symlink()], [])         # the card holds none
+        fonts = ["DejaVuSans.ttf", "NotoSansJP-Regular.ttf", "NotoSansTC-Regular.ttf"]
+        self.assertEqual(sorted(os.listdir(self.code / "pylibs/resources")), fonts)
+        self.assertEqual(sorted(os.listdir(self.code / "resources")), sorted([*fonts, "error.ini"]))
+        self.assertEqual((self.code / "resources" / fonts[2]).read_text(), "font")
+        self.assertFalse(any((self.code / t).exists() for t in self.tool.LEAVE_OUT))
+        self.assertEqual({p.stat().st_mode & 0o777 for p in self.code.rglob("*") if p.is_file()}, {0o644})
+
+    def test_the_programs_start_the_ones_in_the_system(self) -> None:
+        """./pugwash, as PortMaster.sh does it, and python3 harbourmaster; with their arguments and their answer."""
+        for name in self.tool.KNOWN:
+            lines = "".join(self.tool.KNOWN[name])      # what unpack-code.py looks for
+            (self.pm / name).write_text("import sys\n'''\n%s'''\nprint(__file__, sys.argv[1:])\nsys.exit(3)\n"
+                                        % lines.replace("'''", ""))
+        self.unpack()
+        for name in self.tool.KNOWN:
+            for how in ([str(self.pm / name)], [sys.executable, str(self.pm / name)]):
+                r = subprocess.run([*how, "a b", "--c"], capture_output=True, text=True, timeout=30)
+                self.assertEqual((r.returncode, r.stdout), (3, "%s ['a b', '--c']\n" % (self.code / name)), r.stderr)
+
+    def test_python_uses_the_compiled_code_whatever_the_times(self) -> None:
+        self.unpack()
+        compiled = sorted(self.code.rglob("*.pyc"))
+        self.assertEqual(len(compiled), 3)
+        for p in compiled:
+            self.assertEqual(p.read_bytes()[4:8], b"\1\0\0\0", p)      # by hash, never compared (PEP 552)
+        before = {p: p.read_bytes() for p in compiled}
+        for p in self.code.rglob("*.py"):
+            os.utime(p, (0, 0))
+        script = ("import sys; sys.path[:0] = [%r, %r]; import pug, mod.part; print(pug.__cached__, pug.X.__add__(1))"
+                  % (str(self.code / "exlibs"), str(self.code / "pylibs")))
+        r = subprocess.run([sys.executable, "-v", "-c", script], capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        for name in ("pug", "mod/__pycache__/part"):
+            self.assertRegex(r.stderr, r"code object from '?\S*%s\S*\.pyc" % name)
+        self.assertNotIn("wrote '%s" % self.root, r.stderr)
+        self.assertEqual({p: p.read_bytes() for p in self.code.rglob("*.pyc")}, before)
+
+    def test_a_release_laid_out_otherwise_stops_the_build(self) -> None:
+        for more in ({"extra": "newlibs/a.py"}, {"extra": "pylibs/../a.py"}, {"extra": "pylibs/broken.py"},
+                     {"fonts": ("NotoSansJP-Regular.ttf",)}, {"fonts": ("sub/NotoSansTC-Regular.ttf",)}):
+            with self.subTest(more):
+                self.make(**more)
+                with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                    self.unpack()
+        self.make()
+        (self.pm / "pugwash").write_text("something else\n")
+        with self.assertRaises(SystemExit):
+            self.unpack()
+
+    def test_the_package_unpacks_the_changed_code_for_the_right_place(self) -> None:
+        mk = (PKG / "thimsy-portmaster.mk").read_text(encoding="utf-8")
+        install = mk[mk.index("define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS"):]
+        self.assertLess(install.index("/read-timeout.py"), install.index("/unpack-code.py"))
+        self.assertIn("\t\t/usr/share/thimsy/portmaster/code \"$(XZCAT)\"\n", install)
+        # What an earlier build installed goes: unpacking over it would keep old files.
+        self.assertRegex(install, r"rm -rf [^\n]*/thimsy/portmaster/code\n")
+
+
 RELEASE_ZIP = os.environ.get("THIMSY_PORTMASTER_ZIP", "")
 
 
@@ -1282,13 +1771,126 @@ print(json.dumps({"calls": before, "asked": calls, "lists": {k: len(s.ports) for
             self.assertEqual(got["status"]["mrrescue.zip"]["status"], "Installed")
 
 
-class PortsImage(unittest.TestCase):
-    """The image file thimsy-session mounts at /storage/ports (its core/PortsImage.h) needs these."""
+@unittest.skipUnless(RELEASE_ZIP and os.name == "posix", "THIMSY_PORTMASTER_ZIP (the pinned release's PortMaster.zip) is not set")
+class CodeOfTheRelease(unittest.TestCase):
+    """unpack-code.py and read-timeout.py with the pinned release: its own start, and its own update."""
+    UPDATE = """
+import sys, types
+from pathlib import Path
+control, new, code = map(Path, sys.argv[1:4])
+code = control if (control / "pylibs").is_dir() else code
+offline = types.ModuleType("requests")
+offline.exceptions = types.SimpleNamespace(RequestException=OSError, ConnectionError=OSError)
+sys.modules["requests"] = offline
+sys.path[:0] = [str(code / "exlibs"), str(code / "pylibs")]
+import harbourmaster
+hm = harbourmaster.HarbourMaster({"quiet": True, "offline": True}, tools_dir=control.parent, ports_dir=control.parent,
+                                 scripts_dir=control.parent, temp_dir=control.parent)
+hm.sources = {}
+sys.exit(hm._install_portmaster(new))
+"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name).resolve()
+        with zipfile.ZipFile(RELEASE_ZIP) as z:
+            z.extractall(self.root / "image")
+        self.image = self.root / "image" / "PortMaster"
+        self.code = self.root / "image" / "code"
+        subprocess.run([sys.executable, str(PKG / "read-timeout.py"), str(self.image / "pylibs.zip")], check=True)
+        subprocess.run([sys.executable, "-B", "-I", str(PKG / "unpack-code.py"), str(self.image), str(self.code),
+                        str(self.code)], check=True, timeout=120)
+        self.control = self.root / "ports" / "PortMaster"
+        shutil.copytree(self.image, self.control, symlinks=True)
+
+    def head(self) -> subprocess.CompletedProcess:
+        """pugwash up to where it has its modules' folders."""
+        folder = self.control if (self.control / "pylibs.zip").exists() else self.code
+        text = (folder / "pugwash").read_text(encoding="utf-8")
+        head = folder / "head"
+        head.write_text(text[:text.index("## Now load the stuff we include")])
+        self.addCleanup(lambda: head.unlink(missing_ok=True))
+        return subprocess.run([sys.executable, "-B", str(head)], capture_output=True, text=True, timeout=60)
+
+    def files(self) -> dict:
+        return {p: p.stat().st_mtime_ns for p in self.code.rglob("*") if p.is_file()}
+
+    def test_the_first_start_unpacks_nothing(self) -> None:
+        r = self.head()
+        self.assertEqual((r.returncode, r.stdout), (0, ""), r.stderr)
+        self.assertFalse((self.control / "pylibs").exists())
+        self.assertFalse((self.control / "pylibs.zip").exists())
+        self.assertEqual([p for p in self.control.rglob("*") if p.is_symlink()], [])
+        for name in ("pugwash", "harbourmaster"):
+            self.assertIn(str(self.code / name), (self.control / name).read_text())
+
+    def test_a_start_compiles_nothing(self) -> None:
+        """What pugwash imports before it draws, less sdl2, which needs SDL itself: all from the image's .pyc files."""
+        for path in [self.code, *self.code.rglob("*")]:
+            path.chmod(0o555 if path.is_dir() else 0o444)
+        self.addCleanup(lambda: [p.chmod(0o755) for p in [self.code, *self.code.rglob("*")] if p.is_dir()])
+        r = subprocess.run([sys.executable, "-W", "ignore", "-v", "-c",
+                            "import sys; sys.path[:0] = sys.argv[1:]; import utility, harbourmaster, png, requests, loguru",
+                            str(self.code / "pylibs"), str(self.code / "exlibs")],
+                           env=dict(os.environ, HOME=str(self.root)), cwd=str(self.root), capture_output=True, text=True,
+                           timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        ours = [n for n in r.stderr.splitlines() if n.startswith(("# code object from", "# wrote")) and
+                ("/pylibs/" in n or "/exlibs/" in n)]
+        self.assertGreater(len(ours), 50)
+        self.assertEqual([n for n in ours if not re.match(r"# code object from '?\S+\.pyc'?$", n)], [])
+
+    def test_portmasters_own_update_replaces_the_code_and_the_tools(self) -> None:
+        """Twice, through start: the second time with the code the first one brought, which has none of Thimsy's lines."""
+        share, tools = self.root / "image", self.root / "tools"
+        for s in SCRIPTS:
+            shutil.copy(PKG / s, share / s)
+        (self.image / ".thimsy-pin").write_text("a pin\n")
+        tools.mkdir()
+        for t in ("gptokeyb", "gptokeyb2", "libinterpose.so"):
+            (tools / t).write_text("the image's")
+            os.chmod(tools / t, 0o444)
+        shutil.rmtree(self.control)
+        before = self.files()
+        (self.root / "update.py").write_text(self.UPDATE)
+        env = dict(os.environ, HOME=str(self.root), THIMSY_PORTMASTER_SHARE=str(share),
+                   THIMSY_PORTMASTER_TOOLS=str(tools), THIMSY_PORTS_DIR=str(self.root / "ports"),
+                   THIMSY_SYNC="true")
+
+        def start(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run([BASH, str(share / "start"), *args], env=env, capture_output=True, text=True, timeout=120)
+        for turn in ("first", "second"):
+            with self.subTest(turn):
+                self.assertEqual(start("--prepare").returncode, 0)
+                (self.control / "PortMaster.sh").write_text(
+                    "exec \"%s\" -W ignore \"%s\" \"$PWD\" \"%s\" \"%s\"\n" % (sys.executable, self.root / "update.py", RELEASE_ZIP, self.code))
+                r = start()
+                self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+                self.assertFalse((self.control / "gptokeyb").is_symlink())
+                self.assertIn("exec > >(tee", (self.control / "PortMaster.sh").read_text())     # the release's
+                self.updated(before)
+        for t in tools.iterdir():
+            self.assertEqual(t.read_text(), "the image's")      # not written through the links
+
+    def updated(self, before: dict) -> None:
+        self.assertTrue((self.control / "pylibs.zip").is_file())
+        r = self.head()                                         # .pugwash-reboot: it starts again at once
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("extracting new pylibs", r.stdout)
+        self.assertFalse((self.control / "pylibs.zip").exists())
+        self.assertFalse(any(p.is_symlink() for f in ("pylibs", "exlibs") for p in (self.control / f).rglob("*")))
+        self.assertTrue((self.control / "pylibs/resources/NotoSansTC-Regular.ttf").is_file())
+        self.assertEqual(self.files(), before)                  # the image's is as it was
+
+
+class PortsFolder(unittest.TestCase):
+    """What thimsy-session needs to move the ports out of an older system's image (its core/PortsFolder.h)."""
 
     def test_the_package_brings_the_programs(self) -> None:
         config = (PKG / "Config.in").read_text(encoding="utf-8")
-        self.assertIn("select BR2_PACKAGE_E2FSPROGS\n", config)              # mke2fs, e2fsck
-        self.assertIn("select BR2_PACKAGE_E2FSPROGS_RESIZE2FS\n", config)    # off by default
+        self.assertIn("select BR2_PACKAGE_E2FSPROGS\n", config)              # e2fsck
+        self.assertNotIn("RESIZE2FS", config)
 
     def test_every_kernel_has_the_loop_device_and_ext4(self) -> None:
         board = HERE.parent / "board"
@@ -1299,12 +1901,34 @@ class PortsImage(unittest.TestCase):
 
     def test_the_session_and_nano_name_the_same_things(self) -> None:
         root = HERE.parent.parent
-        module = (HERE.parent / "src" / "thimsy-session" / "src" / "modules" / "PortsImage.h").read_text(encoding="utf-8")
+        module = (HERE.parent / "src" / "thimsy-session" / "src" / "modules" / "PortsFolder.h").read_text(encoding="utf-8")
         prompt = (root / "nano" / "NanoPrompt.h").read_text(encoding="utf-8")
         for arg in ("ports_room", "ports_damaged"):
             self.assertIn('"%s"' % arg, module)
             self.assertIn('b.arg == "%s"' % arg, prompt)
-        self.assertIn('kBrowserDefinition = "portmaster-gui"', module)
+        d61 = (HERE.parent / "board/common/rootfs-overlay/etc/init.d/deferred/D61ports").read_text(encoding="utf-8")
+        views = (HERE.parent / "src/thimsy-session/src/core/LaunchViews.h").read_text(encoding="utf-8")
+        self.assertIn('kPortMasterDefinition = "portmaster-gui"', views)
+        self.assertIn("run/thimsy/props/sys.thimsy.ports.drive", d61)
+        # The program the session prepares ahead with, and D61ports' questions.
+        self.assertIn('kRunPort = "/usr/share/thimsy/portmaster/run-port"', module)
+        for name in ("sys.thimsy.ports.prepare", "sys.thimsy.ports.prepared"):
+            self.assertIn('"%s"' % name, module)
+            self.assertIn(name, d61)
+        # The setup wizard: whether it is up, the end of D61ports' work, and its line on the page (CU-PM-READY-14).
+        self.assertIn('kKeySetup = "sys.gammaos.nano.setup_active"', module)
+        lib = (HERE.parent / "board/common/rootfs-overlay/usr/share/thimsy/init/lib.sh").read_text(encoding="utf-8")
+        self.assertIn("props/sys.gammaos.nano.setup_active", lib)
+        self.assertIn("if thimsy_in_setup; then", d61)
+        marks = (root / "libthimsy/include/thimsy/boot_marks.h").read_text(encoding="utf-8")
+        self.assertIn('kPortsDone = "ports-done"', marks)
+        self.assertEqual(d61.count("thimsy_mark ports-done"), 2)
+        wizard = (root / "nano" / "NanoMenuSetupWizard.cpp").read_text(encoding="utf-8")
+        self.assertIn('setup_step "Preparing PortMaster."', d61)
+        self.assertIn('trDyn("Preparing PortMaster.")', wizard)
+        for what in ("move", "files"):
+            self.assertIn('= "%s"' % what, module)
+            self.assertIn("ask " + what, d61)
         self.assertTrue((root / "mods" / "emulators" / "portmaster-gui.json").is_file())
 
 

@@ -2179,10 +2179,10 @@ index 00000000000..4492053070b
 +#endif /* NANOCOMPAT_LOG_LOG_H */
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/bionic.h b/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/bionic.h
 new file mode 100644
-index 00000000000..2d135afa0a3
+index 00000000000..740ac69764d
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/include/nanocompat/bionic.h
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,136 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -2220,7 +2220,8 @@ index 00000000000..2d135afa0a3
 + * Bionic's mallopt() parameters. glibc's and musl's mallopt() (and the sanitizers' replacements)
 + * don't know these values and do nothing, which is what Nano needs on Linux, where they are only
 + * hints (purge the allocator's caches, cap its cache) and Nano ignores the result. They never
-+ * collide with glibc's own M_* values (1 to 8 and -1 to -8).
++ * collide with glibc's own M_* values (1 to 8 and -1 to -8). C++ files under glibc get one of them:
++ * M_PURGE_ALL is malloc_trim there (below), as freed heap would stay with Nano otherwise.
 + */
 +#ifndef M_DECAY_TIME
 +#define M_DECAY_TIME (-100)
@@ -2267,6 +2268,14 @@ index 00000000000..2d135afa0a3
 +
 +#if defined(__GLIBC__)
 +#include <sys/syscall.h>
++#endif
++
++#if defined(__GLIBC__)
++/* mallopt(M_PURGE_ALL): the freed heap goes back to the kernel. 1: some of it did. */
++static inline int nanocompat_mallopt(int what, int value) {
++    return what == M_PURGE_ALL ? malloc_trim(0) : (mallopt)(what, value);
++}
++#define mallopt(what, value) nanocompat_mallopt(what, value)
 +#endif
 +
 +/*
@@ -10340,7 +10349,7 @@ index 00000000000..4bcea952e64
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
-index 6ea9728fdc3..a332de17f7a 100644
+index 6ea9728fdc3..69aeed8c156 100644
 --- a/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 +++ b/frameworks/base/cmds/gammaos-nano/docs/ARCHITECTURE.md
 @@ -1,7 +1,7 @@
@@ -10352,6 +10361,15 @@ index 6ea9728fdc3..a332de17f7a 100644
  the hot path: the launcher talks to DRM/KMS (or SurfaceFlinger as a fallback), EGL,
  FreeType, libpng, and the media NDK directly. This keeps it fast and small enough for
  Allwinner A133 / 1 GB devices.
+@@ -30,7 +30,7 @@ up EGL/DRM; `threadLoop()` is the application.
+ `threadLoop()` (NanoMenu.cpp) has two parts:
+ 
+ 1. **One-time setup** — `SCHED_FIFO` priority + `nice -20`, the Bluetooth-stability
+-   thread, `mallopt` + `mlockall(MCL_CURRENT|MCL_FUTURE)` to keep pages resident, a
++   thread, `mallopt` + a lock of the home's program and GL driver to keep them resident (`NanoMenuMemory.h`), a
+    wait for `ro.persistent_properties.ready`, locale init, the setup-wizard gate, and
+    the **one-time theme-flag reads** (see THEME_SYSTEM.md).
+ 2. **The frame loop** — `while (!exitPending() && !mExitRequested)`:
 @@ -52,14 +52,14 @@ up EGL/DRM; `threadLoop()` is the application.
  `render()` (NanoMenuRender.cpp) is the per-frame orchestrator:
  

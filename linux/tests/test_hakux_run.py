@@ -44,19 +44,22 @@ class HakuxRun(unittest.TestCase):
         self.put("proc/mounts", MOUNTS)
         self.put("run/thimsy/family", "rk3566\n")
         self.put("stub", '#!/bin/sh\necho "games=$HAKUX_GAMES"\necho "home=$HAKUX_HOME"\n'
-                         'echo "panvk=${PAN_I_WANT_A_BROKEN_VULKAN_DRIVER:-}"\necho "card=${HAKUX_DRM_CARD:-}"\necho "args=$*"\nexit 3\n')
+                         'echo "panvk=${PAN_I_WANT_A_BROKEN_VULKAN_DRIVER:-}"\necho "caps=${HAKUX_HLE_CAPS:-}"\necho "card=${HAKUX_DRM_CARD:-}"\necho "args=$*"\nexit 3\n')
         os.chmod(self.root / "stub", 0o755)
 
     def put(self, name, text):
         (self.root / name).write_text(text, encoding="utf-8", newline="\n")
 
-    def start(self, *args, card_files=None):
+    def start(self, *args, card_files=None, caps=None):
         env = dict(os.environ, THIMSY_ROOT=self.root.as_posix(), HAKUX_BIN=(self.root / "stub").as_posix(),
                    MSYS2_ARG_CONV_EXCL="*", MSYS2_ENV_CONV_EXCL="*")
-        for name in ("HAKUX_HOME", "HAKUX_DRM_CARD", "THIMSY_CARD_FILES", "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER"):
+        for name in ("HAKUX_HOME", "HAKUX_DRM_CARD", "THIMSY_CARD_FILES", "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER",
+                     "HAKUX_HLE_CAPS"):
             env.pop(name, None)
         if card_files:
             env["THIMSY_CARD_FILES"] = card_files
+        if caps is not None:
+            env["HAKUX_HLE_CAPS"] = caps
         shell = SH if isinstance(SH, (list, tuple)) else [SH]
         p = subprocess.run([*map(str, shell), RUN.as_posix(), *args], capture_output=True, text=True, env=env,
                            timeout=60)
@@ -75,6 +78,12 @@ class HakuxRun(unittest.TestCase):
         self.assertEqual(self.start()[0]["panvk"], "1")
         self.put("run/thimsy/family", "rk3588\n")
         self.assertEqual(self.start()[0]["panvk"], "")
+
+    def test_vulkan_1_1_on_rk3566_only(self):
+        self.assertEqual(self.start()[0]["caps"], "-vk13")
+        self.assertEqual(self.start(caps="")[0]["caps"], "")   # the trial without it (TODO.md, hakuX on Linux, 14)
+        self.put("run/thimsy/family", "rk3588\n")
+        self.assertEqual(self.start()[0]["caps"], "")
 
     def test_the_displays_card(self):
         self.assertEqual(self.start()[0]["card"], "")            # nothing there to tell by

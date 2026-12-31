@@ -3966,5 +3966,6 @@
  "Scroll up": "위로 스크롤",
  "Scroll down": "아래로 스크롤",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: 커서. %1$s: 클릭. %3$s / %4$s: 스크롤. %2$s + %1$s: 화살표 키.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "스틱: 커서. D-Pad: 스크롤. %1$s: 클릭. %2$s + %1$s: 화살표 키."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "스틱: 커서. D-Pad: 스크롤. %1$s: 클릭. %2$s + %1$s: 화살표 키.",
+ "Preparing PortMaster.": "PortMaster를 준비하고 있습니다."
 }

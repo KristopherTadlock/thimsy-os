@@ -3966,5 +3966,6 @@
  "Scroll up": "Rolar para cima",
  "Scroll down": "Rolar para baixo",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursor. %1$s: clique. %3$s / %4$s: rolar. %2$s + %1$s: teclas de seta.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Analógico: cursor. D-Pad: rolar. %1$s: clique. %2$s + %1$s: teclas de seta."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Analógico: cursor. D-Pad: rolar. %1$s: clique. %2$s + %1$s: teclas de seta.",
+ "Preparing PortMaster.": "A preparar o PortMaster."
 }

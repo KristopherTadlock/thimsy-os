@@ -32,7 +32,7 @@ linux/board/common/rootfs-overlay/
   etc/init.d/deferred/D40time      BusyBox ntpd; "sync" for Date & Time's Sync Now
   etc/init.d/deferred/D50ssh       SSH: tcpsvd and dropbear (dev images; release: opt-in)
   etc/init.d/deferred/D60firstboot the games partition on the boot disk
-  etc/init.d/deferred/D61ports     PortMaster's game, once
+  etc/init.d/deferred/D61ports     older ports moved, PortMaster's game and its files, before the first port
   etc/init.d/deferred/D62fwcheck   checks the firmware pack's files once per pack
   etc/init.d/rcK                   shutdown
   etc/thimsy/init.conf             tunables (shell assignments)
@@ -133,7 +133,7 @@ nano removed in between gives `/dev/null` (`session.md`, step 3).
 `rcS` writes `thimsy: rcS done` to `/dev/kmsg` when it ends (the QEMU test's
 first marker, E.9). Each stage leaves a breadcrumb in `/run/thimsy/boot/`
 (`s00-mounts`, `s00-done`, `s01-done`, `s03-done`, `s04-done`, `rcs-done`,
-`deferred-start`, `menu-wait-done`, `deferred-done`) holding `/proc/uptime` at that moment,
+`deferred-start`, `menu-wait-done`, `deferred-done`, `ports-done`) holding `/proc/uptime` at that moment,
 read with shell builtins (no fork). `gpudriver` and `gpudriver-done` are there only when the
 GPU's driver is a module; `late-modules`, `late-modules-wanted`, `late-modules-done` and
 `late-modules-given-up` are there only when the device has modules that load after the menu ("Modules" below).
@@ -430,7 +430,8 @@ mount, a missing folder or a kernel without the parameter is a warning, and
 the device boots without the pack: Wi-Fi and Bluetooth may not work then
 (a card written from an image without firmware; Nano says so, C++, later).
 The log line is `firmware pack: <device> <release> (manifest N) on <part>`;
-the files are counted and hashed later by `D62fwcheck`, which writes `ok`, or
+the files are counted and hashed later by `D62fwcheck`, in the background and
+at the lowest priority (nothing waits for it, CU-SETUP-WORK-3), which writes `ok`, or
 one `missing <path>` or `differs <path>` line per file (`differs
 firmware.json` for a list that is cut short or names no file), to
 `/storage/.config/thimsy/firmware-check`, once per pack (keyed by
@@ -550,10 +551,9 @@ and is kept (OQ-RESET, OA-83; `linux/docs/session.md`, System modules).
 /storage/.local/share/  XDG's data home (Flycast's BIOS and VMUs, saves)
 /storage/.cache/        XDG's cache home (thimsy/shaders, the shares' spool)
 /storage/ports/         PortMaster's folder (/roms/ports links here): plain, or the
-                        mount point of <drive>/Thimsy/PortMaster.img, which
-                        thimsy-session mounts after Nano's first frame and rcK
-                        unmounts before its drive (session.md, "The ports'
-                        image file"). The owner is set on the plain folder only
+                        place where thimsy-session shows <drive>/ROMs/ports and
+                        rcK unmounts it before its drive (session.md, "The
+                        ports' folder"). The owner is set on the plain folder only
 ```
 
 The last four entries are the game folders (`.tree-v2`; SeedlessDS's since
@@ -564,7 +564,7 @@ what a definition, a wrapper script or XDG puts there is made here and given
 to nano below, and the game, whose own these folders are in its view
 (ROOT-ORDERS-2), makes the rest inside. A program that writes
 another name straight into `$HOME` or `$HOME/.config` still cannot (a port
-can: its `$HOME` is `.home` beside the ports, CU-CARD-FILES-16); a new emulator's folder is added here, to `nano_owner` and to the
+can: its `$HOME` is `/storage/.local/ports-home`, CU-PORTS-FOLDERS-5); a new emulator's folder is added here, to `nano_owner` and to the
 session's `core/LaunchViews.cpp`
 (`test_rcs.py` checks every path the definitions name).
 
@@ -797,8 +797,8 @@ At a shutdown `rcK` runs `D20sound stop` (and `D60firstboot stop` while that hol
 | `D40time` | `ntpd -n -p ...` in the background (it retries until the network is up); not a second one while the one it started runs. `sync`: one exchange in the foreground, `ntpd -n -q`, at most `THIMSY_NTP_SYNC_S` (20) seconds; exit 0 when the clock was set, 1 when no server answered (the session's `sync-time`, which then writes the RTC). The session's Clock module runs `start` and `stop` when the switch changes | `persist.thimsy.time.ntp=0` turns it off |
 | `D50ssh` | `tcpsvd -c 10 <::, or 0.0.0.0 without IPv6> 22 ssh-gate dropbear -i -r <host key on /storage>` in a background job; dev images by default, release images only when turned on; passwords and keys (below) | `persist.thimsy.ssh.enabled` (dev 1, release 0), `persist.thimsy.ssh.any_network` (0) |
 | `D60firstboot` | the games partition, below | |
-| `D61ports` | the game that comes with PortMaster, Mr. Rescue, into `/storage/ports`, once (CU-PM-READY-3). `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json` (with programs on the games drive also for `ready` or `none` in `programs.json`), then for the mount of a drive's `Thimsy/PortMaster.img` when there is one (60 s each, `THIMSY_PORTS_WAIT_S`; else the next boot). `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and the plain folder also with root's `/storage/.config/thimsy/root/ports-game`, so a removed game stays away and a plain folder whose files moved into an image does not get it again. In a system whose programs are on the games drive the seed is PortMaster's own file's, so it runs through `/usr/libexec/thimsy/program run portmaster --`; when PortMaster is not on the card there is no game, and the next boot asks again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
-| `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack (The firmware pack, above) | |
+| `D61ports` | PortMaster ready before the first port (CU-PM-READY-8), in three steps: the move of older ports, the game, PortMaster's files. `start` returns at once; a background shell waits for `sys.thimsy.boot.deferred_done` and for no drive to be `checking` in `volumes.json` (with programs on the games drive also for `ready` or `none` in `programs.json`; 60 s, `THIMSY_PORTS_WAIT_S`, else the next boot; while the wizard is up only 5 s for `nodrive`). A new card's setup wizard waits for the end (CU-PM-READY-14): the breadcrumb `ports-done`, written however it went and also when there is nothing to do; once the session has something to do the script adds "Preparing PortMaster." to `boot/setup.log`, whose texts Nano translates. **Move and files** are `thimsy-session`'s work (session.md, "The ports' folder"): the script writes `move`, later `files`, to `sys.thimsy.ports.prepare` and waits for the answer in `sys.thimsy.ports.prepared` (at most `THIMSY_PORTS_ASK_S`, 16 minutes, as the work gives way to a game; without an answer the rest waits for the next boot). `move` is asked at every start and answered at once when there is nothing; `sys.thimsy.ports.drive` then says whose folder is in use. The files are asked for when root's `ports-files` (in `/storage/.config/thimsy/root`) names another release (the SHA-256 of `programs.json`, or `.thimsy-pin`), or the folder's `PortMaster/.thimsy-ready` is missing or its copy was cut. **The game** that comes with PortMaster, Mr. Rescue, goes into `/storage/ports`, once for each folder (CU-PM-READY-3), and not while older ports could not be moved, as it may be among them. `seed.py game` (`thimsy-portmaster`) copies as nano at the lowest priority, in a session of its own so that it gives way to a game (`thimsy-readahead --run -`; not while the wizard is up): to `.thimsy-game.part`, synced, then renamed; only when 64 MB stay free. It marks the folder with `.thimsy-game`, and root's `ports-game` has a line for it, the drive's id or `plain`, so a removed game stays away, also when the whole folder was deleted. In a system whose programs are on the games drive the seed is PortMaster's own file's, so it runs through `/usr/libexec/thimsy/program run portmaster --`; when PortMaster is not on the card nothing is done, and the next boot asks again. A game or folder of the same name is left alone. It adds the title to `gamelist.xml` and the cover to the ES-DE folder's `downloaded_media/ports/covers` when that `downloaded_media` exists | |
+| `D62fwcheck` | the firmware pack's files against `firmware.json`, once per pack, in the background: `deferred-done` does not wait for it (The firmware pack, above) | |
 
 ## SSH (decision OA-3)
 
@@ -1038,7 +1038,10 @@ and rcK waits up to 10 s for the lock before it signals everyone, so a
 shutdown never cuts the write (review finding device-safety-1). The pack-in
 copy runs under the lock too and can take longer than 10 s; a shutdown that
 cuts it leaves entry 6 Linux reserved, so the next boot formats and copies
-again. The bundle's copy takes minutes, so `D60firstboot stop` (from
+again. The bundle's copy runs at the lowest priority, but at the usual one
+when the setup wizard is on the screen and waits for it (CU-SETUP-WORK-2);
+when setup ends first, the reading gives way from the next piece on.
+It takes minutes, so `D60firstboot stop` (from
 `rcK`, before it waits for the lock and at each look) ends it: it makes `/run/thimsy/boot/firstboot.stop`, which the copy
 looks for before each piece and each check, and entry 6 stays reserved.
 
@@ -1133,12 +1136,13 @@ partition named `games` there.
 
 ## Shutdown
 
-`rcK` (CU-SHUTDOWN): the game's process group (`sys.thimsy.game.pid`) gets TERM, 3 s, KILL;
+`rcK` (CU-SHUTDOWN): quick RCU on; `wpa_cli` gets TERM (KILL just before the others' TERM if it stayed);
+the game's process group (`sys.thimsy.game.pid`) gets TERM, 3 s, KILL;
 `D20sound stop` saves the mixer; every other process, the services too, gets TERM at once,
 up to 5 s, then KILL and up to 1 s, both by the clock and one look longer at most (a frontend needs time to exit cleanly, and a program that is
 left keeps files busy; one that has ended and waits for its parent does not count);
-`thimsy-swap off`, which reads back what is still swapped and deletes the file on
-the games drive, 20 s at most (`THIMSY_SWAP_OFF_TENTHS=200`, tenths of a second, in
+`thimsy-swap off`, which with a file on the games drive in use reads back what is still swapped and
+deletes it, and else only takes the cover and the folder off the drive, 20 s at most (`THIMSY_SWAP_OFF_TENTHS=200`, tenths of a second, in
 `init.conf`); `sync`;
 drives under `/storage` (and the new games drive on
 `/run/thimsy/boot/firstboot.seed`, when `D60firstboot` left it there), every
@@ -1153,9 +1157,10 @@ two times 1 s. Without that file (`reboot` at a root shell, Ctrl-Alt-Del) init e
 The time each step took goes into the kernel's log (`rcK done: ...`; a development image keeps it
 through a restart, in `crash/console-ramoops-0`) and into
 `/storage/.config/thimsy/root/last-shutdown`. The next start's `rcD` moves that line into its
-`boot.log`: `rcD: last shutdown: poweroff at 812.40 s: games closed 0.00, init 0.03, sound 0.02,
-programs 0.41 (last session), written 0.02, drives 0.03`. "last" is the program waited for last;
-"killed" stands there when it did not end by itself. Closing `/storage` comes after the line is
+`boot.log`: `rcD: last shutdown: poweroff at 812.40 s, asked for at 811.89 s (0.51 s): games closed 0.00,
+init 0.03, sound 0.02, programs (last thimsy-session) 0.41, written 0.02, drives 0.03`. "last" is the
+program waited for last; "killed" stands behind the names of all that did not end by themselves. The time in
+brackets is all of it up to that line. Closing `/storage` comes after the line is
 written, so that time is in the kernel's log only.
 
 ## Test seams

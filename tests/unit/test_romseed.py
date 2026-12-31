@@ -54,7 +54,7 @@ class RomSeedTriggers(util.TestCase):
         texts = dict(zip(names, shipped(self, *names)))
         calls = {n: t.count("romSeedFollow(") for n, t in texts.items()}
         self.assertEqual({"NanoEsdeStore.cpp": 2, "NanoMenuXmb.cpp": 2, "NanoMenu.cpp": 4, "NanoMenuRomSeed.cpp": 1,
-                          "NanoMenuSetupWizard.cpp": 1}, calls)
+                          "NanoMenuSetupWizard.cpp": 2}, calls)
         # Nor from any other file: a call from a drawing one would run per frame.
         if os.path.isdir(units.NANO_FILES):
             callers = set()
@@ -95,6 +95,22 @@ class RomSeedTriggers(util.TestCase):
         (wizard,) = shipped(self, "NanoMenuSetupWizard.cpp")
         body = function_body(wizard, "void NanoMenu::finishSetupWizard() {")
         self.assertLess(body.index("mSetupWizardActive = false;"), body.index("    hakuxFoldersFollow();\n    romSeedFollow();\n"))
+
+    def test_the_last_setup_page_seeds_only_after_the_moves_and_what_they_changed_is_scanned_again(self):
+        """CU-SETUP-WORK-1: on a platform that scans under the wizard, the emulators get their folders on the last
+        page, where nothing moves their files any more; the moves' page and the wizard's end drop an old scan."""
+        (wizard,) = shipped(self, "NanoMenuSetupWizard.cpp")
+        step = function_body(wizard, "void NanoMenu::updateSetupTransition() {")
+        self.assertIn("if (mSetupStep == SETUP_FINISH && setupMayScan()) romSeedFollow();", step)
+        self.assertLess(step.index("mSetupStep == SETUP_SDMOVE"), step.index("if (mSetupScan.begun()) setupScanDrop();"))
+        self.assertLess(step.index("if (mSetupScan.begun()) setupScanDrop();"), step.index("mSetupStep == SETUP_BIOS)"))
+        # A card taken out and put back leaves the same mounts: seen while it is out, before the next scan is asked for.
+        (menu,) = shipped(self, "NanoMenu.cpp")
+        self.assertLess(menu.index("mSetupScan.begun() && mSetupScan.remounted(readSelfMounts())) setupScanDrop();"),
+                        menu.index("mSetupScan.start(setupScanPlaces());"))
+        end = function_body(wizard, "void NanoMenu::finishSetupWizard() {")
+        self.assertLess(end.index("if (mSetupScan.stale(setupScanPlaces())) setupScanDrop();"),
+                        end.index("forceRescanAllSystems();\n"))
 
     def test_an_emulator_installed_with_the_home_in_front_is_seeded(self):
         """The same for one a store installs in the background after the user went back to the home. Not at the

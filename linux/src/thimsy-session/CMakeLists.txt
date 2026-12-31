@@ -101,9 +101,9 @@ set(_core_sources
 # SHARES: the Shares module's pure planner and its system calls (core/ShareMounts.h, io/ShareIo.h).
 list(APPEND _core_sources src/core/ShareMounts.cpp src/io/ShareIo.cpp)
 # ROOT-ORDERS-2: the file views of a launched game or app (core/LaunchViews.h, io/LaunchViews.h).
-list(APPEND _core_sources src/core/LaunchViews.cpp src/io/LaunchViews.cpp)
-# OA-55 Q22: PortMaster's image file (core/PortsImage.h, io/PortsImageIo.h), on a loop device (io/Loop.h).
-list(APPEND _core_sources src/core/PortsImage.cpp src/io/PortsImageIo.cpp src/io/Loop.cpp)
+list(APPEND _core_sources src/core/LaunchViews.cpp src/io/LaunchViews.cpp src/io/LaunchFiles.cpp)
+# CU-PORTS-FOLDERS: the ports' folder (core/PortsFolder.h, io/PortsFolderIo.h); io/Loop.h mounts older images.
+list(APPEND _core_sources src/core/PortsFolder.cpp src/io/PortsFolderIo.cpp src/io/Loop.cpp)
 # Where a sleep stopped, on a development image (io/SleepLog.h).
 list(APPEND _core_sources src/io/SleepLog.cpp)
 # The way back from a deep sleep that does not wake (io/DeepSleepGuard.h).

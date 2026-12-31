@@ -3966,5 +3966,6 @@
  "Scroll up": "Vieritä ylös",
  "Scroll down": "Vieritä alas",
  "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: kohdistin. %1$s: napsautus. %3$s / %4$s: vieritys. %2$s + %1$s: nuolinäppäimet.",
- "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Sauva: kohdistin. D-Pad: vieritys. %1$s: napsautus. %2$s + %1$s: nuolinäppäimet."
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Sauva: kohdistin. D-Pad: vieritys. %1$s: napsautus. %2$s + %1$s: nuolinäppäimet.",
+ "Preparing PortMaster.": "Valmistellaan PortMasteria."
 }

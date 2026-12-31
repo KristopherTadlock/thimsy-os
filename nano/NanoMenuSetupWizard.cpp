@@ -261,6 +261,9 @@ void NanoMenu::finishSetupWizard() {
     // forceRescanAllSystems kicks a background ROM rescan (no-op if one is already running).
     loadInstalledApps();
     mPs3CatsStale = true;
+    // A scan made under the last pages (setupMayScan) shows its games at once, unless a drive or the
+    // ROM folder changed since; the one started here finds what the pages after it brought.
+    if (mSetupScan.stale(setupScanPlaces())) setupScanDrop();
     forceRescanAllSystems();
     // The emulators were installed while the wizard ran, after the home's start had looked for them: they get
     // their ROM folders now, not after the first closed game or app.
@@ -525,7 +528,7 @@ void NanoMenu::stopSetupLogThread() {
     mSetupScriptRunning = false;
 }
 
-// The first start's own lines (Linux: D60firstboot's setup_step) in the player's language; any other line,
+// The first start's own lines (Linux: D60firstboot's and D61ports' setup_step) in the player's language; any other line,
 // and the copying's "<n> %", as it came.
 static std::string setupStepText(const std::string& line) {
     if (line == "Copying the programs and games.") return trDyn("Copying the programs and games.");
@@ -535,6 +538,7 @@ static std::string setupStepText(const std::string& line) {
     if (line == "The games drive is ready.") return trDyn("The games drive is ready.");
     if (line == "The games drive will be ready after a restart.")
         return trDyn("The games drive will be ready after a restart.");
+    if (line == "Preparing PortMaster.") return trDyn("Preparing PortMaster.");
     return line;
 }
 
@@ -618,6 +622,27 @@ void NanoMenu::setupLogTailThreadFunc() {
         }
         usleep(250 * 1000); // 250ms
     }
+}
+
+// Render loop: whether the games may be scanned while the wizard is up. The microSD page's moves take the
+// emulators' files and ES-DE's folder along: no scan beside them, and one from before them is not used.
+bool NanoMenu::setupMayScan() const {
+    static const bool kAhead = nanoseam::setupinstall::scanGamesAhead();
+    return SetupScan::may(kAhead, mSetupResult.load() == nanoseam::setupinstall::Result::Done,
+                          mSetupStep == SETUP_SDMOVE || mFileJobKind != 0);
+}
+
+std::string NanoMenu::setupScanPlaces() { return readSelfMounts() + "\n" + esdeRomDirectory(); }
+
+void NanoMenu::setupScanDrop() {
+    for (auto& sys : mXmbSystems) sys.scanInputsGen++;   // one still running: its result is not taken
+    {
+        std::lock_guard<std::mutex> lock(mBgScanMutex);
+        mBgScanResults.clear();
+        mBgScanResultReady = false;
+    }
+    mLibraryRead = {};   // "Scanning for games..." until the next one is in
+    mSetupScan.forget();
 }
 
 // The installing page's state (NanoSetupRules.h). Before the step starts (the page fading in) the
@@ -800,6 +825,7 @@ void NanoMenu::updateSetupTransition() {
             mSetupSdHasEmu = emu;
         } else if (mSetupStep == SETUP_SDMOVE) {
             mMenuState = MENU_SETUP_WIZARD;
+            if (mSetupScan.begun()) setupScanDrop();   // the moves come after it: scanned again when they are over
             mSetupMovePhase = 0;
             mSetupMoveDoneMs = 0;
             mSetupMoveCancel = false;
@@ -809,6 +835,8 @@ void NanoMenu::updateSetupTransition() {
             biosDialogOpen(true);
         } else {
             mMenuState = MENU_SETUP_WIZARD;
+            // Nothing changes the emulators' files any more: they get their ROM folders under this page.
+            if (mSetupStep == SETUP_FINISH && setupMayScan()) romSeedFollow();
         }
 
         // Start the fade-in phase

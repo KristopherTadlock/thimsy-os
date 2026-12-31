@@ -9441,7 +9441,7 @@ index 61c22621c2a..a496aa293a6 100644
      void screen(const char* id, const char* label, int screenId);
  
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
-index b44ae98de35..796ba475adc 100644
+index b44ae98de35..ab2a2dcb773 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuSetupWizard.cpp
 @@ -18,6 +18,8 @@
@@ -9606,9 +9606,13 @@ index b44ae98de35..796ba475adc 100644
      mDisplayDirty = true;
  
      // Refresh the Applications + Games lists now that setup is complete: first-boot
-@@ -245,14 +262,10 @@ void NanoMenu::finishSetupWizard() {
+@@ -244,15 +261,14 @@ void NanoMenu::finishSetupWizard() {
+     // forceRescanAllSystems kicks a background ROM rescan (no-op if one is already running).
      loadInstalledApps();
      mPs3CatsStale = true;
++    // A scan made under the last pages (setupMayScan) shows its games at once, unless a drive or the
++    // ROM folder changed since; the one started here finds what the pages after it brought.
++    if (mSetupScan.stale(setupScanPlaces())) setupScanDrop();
      forceRescanAllSystems();
 -
 -    // The blocking system() calls above (settings/ime/locksettings) stall the
@@ -9625,7 +9629,7 @@ index b44ae98de35..796ba475adc 100644
  
      ALOGI("NanoMenu: setup wizard finished, device provisioned");
  }
-@@ -268,6 +281,15 @@ void NanoMenu::buildTimezoneList() {
+@@ -268,6 +284,15 @@ void NanoMenu::buildTimezoneList() {
      // Read current timezone to pre-select it
      char curTz[PROPERTY_VALUE_MAX] = {};
      property_get("persist.sys.timezone", curTz, "UTC");
@@ -9641,7 +9645,7 @@ index b44ae98de35..796ba475adc 100644
  
      mTzSelected = -1;
      for (int i = 0; i < kNumTimezones; i++) {
-@@ -282,6 +304,14 @@ void NanoMenu::buildTimezoneList() {
+@@ -282,6 +307,14 @@ void NanoMenu::buildTimezoneList() {
              mTzSelected = i;
          }
      }
@@ -9656,7 +9660,7 @@ index b44ae98de35..796ba475adc 100644
      // Fallback when the saved tz id is not in the list: prefer London (the web
      // default), then index 0, so the globe always opens on a sensible location.
      if (mTzSelected < 0 || mTzSelected >= (int)mTzEntries.size()) {
-@@ -291,39 +321,199 @@ void NanoMenu::buildTimezoneList() {
+@@ -291,39 +324,199 @@ void NanoMenu::buildTimezoneList() {
      }
  }
  
@@ -9872,11 +9876,11 @@ index b44ae98de35..796ba475adc 100644
      mSetupLogThread = std::thread(&NanoMenu::setupLogTailThreadFunc, this);
  }
  
-@@ -335,23 +525,59 @@ void NanoMenu::stopSetupLogThread() {
+@@ -335,23 +528,60 @@ void NanoMenu::stopSetupLogThread() {
      mSetupScriptRunning = false;
  }
  
-+// The first start's own lines (Linux: D60firstboot's setup_step) in the player's language; any other line,
++// The first start's own lines (Linux: D60firstboot's and D61ports' setup_step) in the player's language; any other line,
 +// and the copying's "<n> %", as it came.
 +static std::string setupStepText(const std::string& line) {
 +    if (line == "Copying the programs and games.") return trDyn("Copying the programs and games.");
@@ -9886,6 +9890,7 @@ index b44ae98de35..796ba475adc 100644
 +    if (line == "The games drive is ready.") return trDyn("The games drive is ready.");
 +    if (line == "The games drive will be ready after a restart.")
 +        return trDyn("The games drive will be ready after a restart.");
++    if (line == "Preparing PortMaster.") return trDyn("Preparing PortMaster.");
 +    return line;
 +}
 +
@@ -9941,7 +9946,7 @@ index b44ae98de35..796ba475adc 100644
              if (waited >= kStorageWaitMaxMs) {
                  ALOGW("NanoMenu: external storage not ready after %d ms, "
                        "running setup.sh anyway", waited);
-@@ -364,110 +590,156 @@ void NanoMenu::setupLogTailThreadFunc() {
+@@ -364,110 +594,177 @@ void NanoMenu::setupLogTailThreadFunc() {
              std::lock_guard<std::mutex> lk(mSetupLogMutex);
              mSetupLogLines.clear();
              mSetupLogLines.push_back(tr(STR_SETUP_INSTALL_STARTING));
@@ -10021,14 +10026,35 @@ index b44ae98de35..796ba475adc 100644
 -            }
 -            fclose(f);
 -        }
++// Render loop: whether the games may be scanned while the wizard is up. The microSD page's moves take the
++// emulators' files and ES-DE's folder along: no scan beside them, and one from before them is not used.
++bool NanoMenu::setupMayScan() const {
++    static const bool kAhead = nanoseam::setupinstall::scanGamesAhead();
++    return SetupScan::may(kAhead, mSetupResult.load() == nanoseam::setupinstall::Result::Done,
++                          mSetupStep == SETUP_SDMOVE || mFileJobKind != 0);
++}
+ 
+-        usleep(250 * 1000); // 250ms
++std::string NanoMenu::setupScanPlaces() { return readSelfMounts() + "\n" + esdeRomDirectory(); }
++
++void NanoMenu::setupScanDrop() {
++    for (auto& sys : mXmbSystems) sys.scanInputsGen++;   // one still running: its result is not taken
++    {
++        std::lock_guard<std::mutex> lock(mBgScanMutex);
++        mBgScanResults.clear();
++        mBgScanResultReady = false;
+     }
++    mLibraryRead = {};   // "Scanning for games..." until the next one is in
++    mSetupScan.forget();
++}
++
 +// The installing page's state (NanoSetupRules.h). Before the step starts (the page fading in) the
 +// result is Running and the log quiet since now.
 +setuprules::Page NanoMenu::setupInstallPage() const {
 +    const int64_t last = mSetupLogLastMs.load();
 +    return setuprules::page(mSetupResult.load(), last > 0 ? elapsedRealtime() - last : 0);
 +}
- 
--        usleep(250 * 1000); // 250ms
++
 +// A and Start on the installing page. A step that has not ended is no longer watched, so its page's
 +// slower drawing (mSetupScriptRunning) does not stay for the rest of setup.
 +void NanoMenu::setupInstallContinue() {
@@ -10038,7 +10064,7 @@ index b44ae98de35..796ba475adc 100644
 +        ALOGW("NanoMenu: setup goes on without a finished install step");
 +        mSetupLogExitRequested = true;
 +        mSetupScriptRunning = false;
-     }
++    }
 +    advanceSetupStep();
  }
  
@@ -10165,7 +10191,7 @@ index b44ae98de35..796ba475adc 100644
      float speed = 0.08f;
  
      mSetupTransitionAlpha -= speed;
-@@ -476,7 +748,11 @@ void NanoMenu::updateSetupTransition() {
+@@ -476,7 +773,11 @@ void NanoMenu::updateSetupTransition() {
  
      if (mSetupTransitionAlpha <= 0.0f) {
          // Switch step at midpoint, then fade in
@@ -10177,7 +10203,7 @@ index b44ae98de35..796ba475adc 100644
  
          // Trigger step-specific actions
          if (mSetupStep == SETUP_WIFI) {
-@@ -499,6 +775,38 @@ void NanoMenu::updateSetupTransition() {
+@@ -499,8 +800,43 @@ void NanoMenu::updateSetupTransition() {
              mMenuState = MENU_SETUP_WIZARD;
              buildTimezoneList();
              beginTzGlobeFade();
@@ -10206,6 +10232,7 @@ index b44ae98de35..796ba475adc 100644
 +            mSetupSdHasEmu = emu;
 +        } else if (mSetupStep == SETUP_SDMOVE) {
 +            mMenuState = MENU_SETUP_WIZARD;
++            if (mSetupScan.begun()) setupScanDrop();   // the moves come after it: scanned again when they are over
 +            mSetupMovePhase = 0;
 +            mSetupMoveDoneMs = 0;
 +            mSetupMoveCancel = false;
@@ -10215,8 +10242,12 @@ index b44ae98de35..796ba475adc 100644
 +            biosDialogOpen(true);
          } else {
              mMenuState = MENU_SETUP_WIZARD;
++            // Nothing changes the emulators' files any more: they get their ROM folders under this page.
++            if (mSetupStep == SETUP_FINISH && setupMayScan()) romSeedFollow();
          }
-@@ -530,19 +838,31 @@ void NanoMenu::handleSetupSelect() {
+ 
+         // Start the fade-in phase
+@@ -530,19 +866,31 @@ void NanoMenu::handleSetupSelect() {
          // A in WiFi mode is handled by the WiFi screen
          handleWifiScreenSelect();
          break;
@@ -10256,7 +10287,7 @@ index b44ae98de35..796ba475adc 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -573,11 +893,19 @@ void NanoMenu::handleSetupBack() {
+@@ -573,11 +921,19 @@ void NanoMenu::handleSetupBack() {
          }
          goBackSetupStep();
          break;
@@ -10277,7 +10308,7 @@ index b44ae98de35..796ba475adc 100644
          break;
      case SETUP_FINISH:
          // No going back from finish
-@@ -588,6 +916,7 @@ void NanoMenu::handleSetupBack() {
+@@ -588,6 +944,7 @@ void NanoMenu::handleSetupBack() {
  }
  
  void NanoMenu::handleSetupUp() {
@@ -10285,7 +10316,7 @@ index b44ae98de35..796ba475adc 100644
      switch (mSetupStep) {
      case SETUP_LANGUAGE:
          if (mLangSelected > 0) mLangSelected--;
-@@ -595,6 +924,9 @@ void NanoMenu::handleSetupUp() {
+@@ -595,6 +952,9 @@ void NanoMenu::handleSetupUp() {
      case SETUP_WIFI:
          handleWifiScreenUp();
          break;
@@ -10295,7 +10326,7 @@ index b44ae98de35..796ba475adc 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(-1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -603,12 +935,19 @@ void NanoMenu::handleSetupUp() {
+@@ -603,12 +963,19 @@ void NanoMenu::handleSetupUp() {
          if (mSetupLogScrollTop > 0) mSetupLogScrollTop--;
          break;
      }
@@ -10315,7 +10346,7 @@ index b44ae98de35..796ba475adc 100644
      switch (mSetupStep) {
      case SETUP_LANGUAGE:
          if (mLangSelected < LOCALE_COUNT - 1) mLangSelected++;
-@@ -616,6 +955,9 @@ void NanoMenu::handleSetupDown() {
+@@ -616,6 +983,9 @@ void NanoMenu::handleSetupDown() {
      case SETUP_WIFI:
          handleWifiScreenDown();
          break;
@@ -10325,7 +10356,7 @@ index b44ae98de35..796ba475adc 100644
      case SETUP_TIMEZONE:
          tzGlobeNav(+1);   // move selection (wraps) + ease the globe to the new city
          break;
-@@ -626,6 +968,12 @@ void NanoMenu::handleSetupDown() {
+@@ -626,6 +996,12 @@ void NanoMenu::handleSetupDown() {
          if (mSetupLogScrollTop < maxScroll) mSetupLogScrollTop++;
          break;
      }
@@ -10338,7 +10369,7 @@ index b44ae98de35..796ba475adc 100644
      default:
          break;
      }
-@@ -658,18 +1006,28 @@ void NanoMenu::handleSetupStart() {
+@@ -658,18 +1034,28 @@ void NanoMenu::handleSetupStart() {
              advanceSetupStep();
          }
          break;
@@ -10374,7 +10405,7 @@ index b44ae98de35..796ba475adc 100644
          break;
      case SETUP_FINISH:
          finishSetupWizard();
-@@ -732,47 +1090,13 @@ void NanoMenu::renderSetupNdsBackdrop() {
+@@ -732,47 +1118,13 @@ void NanoMenu::renderSetupNdsBackdrop() {
  
  void NanoMenu::renderSetupWizard() {
      updateSetupTransition();
@@ -10423,7 +10454,7 @@ index b44ae98de35..796ba475adc 100644
  
      // Anti-alias the wizard text on every step AFTER the Hello/Welcome screen
      // (language, timezone, the Wi-Fi/Bluetooth net wizard, installing, finish).
-@@ -830,13 +1154,14 @@ void NanoMenu::renderSetupWizard() {
+@@ -830,13 +1182,14 @@ void NanoMenu::renderSetupWizard() {
  
      // Auto-advance: once setup.sh has finished, move on to the finish screen by itself after
      // 10 s. The "Continue" footer hint with its Start glyph left people unsure what to press
@@ -10442,7 +10473,7 @@ index b44ae98de35..796ba475adc 100644
              mSetupScriptDoneMs = 0;
              advanceSetupStep();
          }
-@@ -863,8 +1188,12 @@ void NanoMenu::renderSetupWizard() {
+@@ -863,8 +1216,12 @@ void NanoMenu::renderSetupWizard() {
      case SETUP_LANGUAGE:   renderSetupLanguage();      break;
      case SETUP_WELCOME:    renderSetupWelcome();       break;
      case SETUP_WIFI:       renderSetupWifiStep();      break;
@@ -10455,7 +10486,7 @@ index b44ae98de35..796ba475adc 100644
      case SETUP_FINISH:     renderSetupFinish();        break;
      default: break;
      }
-@@ -933,6 +1262,20 @@ void NanoMenu::renderSetupWelcome() {
+@@ -933,6 +1290,20 @@ void NanoMenu::renderSetupWelcome() {
           "T\xC3\xBCrk\xC3\xA7""e"},
          {"Cze\xC5\x9B\xC4\x87",
           "Polski"},
@@ -10476,7 +10507,7 @@ index b44ae98de35..796ba475adc 100644
      };
      static const int kNumGreetings = sizeof(kGreetings) / sizeof(kGreetings[0]);
  
-@@ -1040,7 +1383,8 @@ void NanoMenu::renderSetupWelcome() {
+@@ -1040,7 +1411,8 @@ void NanoMenu::renderSetupWelcome() {
      // Pulsing "Press A to begin" at the bottom
      float promptScale = 1.8f * sf;
      float pulse = 0.5f + 0.5f * sinf((float)elapsedRealtime() * 0.003f);
@@ -10486,7 +10517,7 @@ index b44ae98de35..796ba475adc 100644
      float promptW = measureText(prompt, promptScale);
      float promptX = ((float)mWidth - promptW) / 2.0f;
      float promptY = (float)mHeight - 80.0f * sf;
-@@ -1088,6 +1432,7 @@ void NanoMenu::renderSetupWifiStep() {
+@@ -1088,6 +1460,7 @@ void NanoMenu::renderSetupWifiStep() {
      // Setup footer
      float footScale = 1.3f * sf;
      const char* footer = tr(STR_SETUP_WIFI_FOOTER);
@@ -10494,7 +10525,7 @@ index b44ae98de35..796ba475adc 100644
      float footW = measureText(footer, footScale);
      drawText(footer, ((float)mWidth - footW) / 2.0f,
               (float)mHeight - 70.0f * sf, footScale,
-@@ -1103,11 +1448,113 @@ void NanoMenu::renderSetupTimezone() {
+@@ -1103,11 +1476,113 @@ void NanoMenu::renderSetupTimezone() {
      renderTimezoneGlobe();
  }
  
@@ -10609,7 +10640,7 @@ index b44ae98de35..796ba475adc 100644
      { ps3::LayoutParams lp; lp.panelW = mWidth; lp.panelH = mHeight;
        lp.uiScale = mPs3UiScale; ps3::layoutCompute(lp); }
      float ui = mPs3UiScale; if (ui < 0.5f) ui = 0.5f; if (ui > 2.0f) ui = 2.0f;
-@@ -1131,8 +1578,10 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1131,8 +1606,10 @@ void NanoMenu::renderSetupInstalling() {
      mTextOutlineMode = 1; mTextOutlineRatio = 0.5f;
  
      // Header: title + dividers.
@@ -10622,7 +10653,7 @@ index b44ae98de35..796ba475adc 100644
      ps3DlgText(title, X(160.0f), Y(187.0f), FS(28.0f), 1, 1, 1, alpha, 0);
      float divLw = fmaxf(1.0f, DS(1.0f));
      drawQuad(ps3::gFrameX, Y(innerTop), ps3::gFrameW, divLw, 1, 1, 1, 0.55f * alpha);
-@@ -1150,9 +1599,9 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1150,9 +1627,9 @@ void NanoMenu::renderSetupInstalling() {
      const float logTopV = innerTop + 46.0f, logRowV = 28.0f;
      float availV = (innerBot - 26.0f) - logTopV;
      int visibleRows = (int)(availV / logRowV); if (visibleRows < 4) visibleRows = 4;
@@ -10635,7 +10666,7 @@ index b44ae98de35..796ba475adc 100644
          std::vector<std::string> tail;
          {
              std::lock_guard<std::mutex> lk(mSetupLogMutex);
-@@ -1188,7 +1637,7 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1188,7 +1665,7 @@ void NanoMenu::renderSetupInstalling() {
              }
              if (!cur.empty()) mSetupLogRows.push_back({cur, kind});
          }
@@ -10644,7 +10675,7 @@ index b44ae98de35..796ba475adc 100644
          mSetupLogRowsForW = maxLogW;
      }
      int totalRows = (int)mSetupLogRows.size();
-@@ -1204,13 +1653,21 @@ void NanoMenu::renderSetupInstalling() {
+@@ -1204,13 +1681,21 @@ void NanoMenu::renderSetupInstalling() {
                     lfs, r, g, b, alpha * 0.92f, 0);
      }
  
@@ -10671,7 +10702,7 @@ index b44ae98de35..796ba475adc 100644
          // Countdown to the automatic continue (see renderSetupWizard), so the screen says what
          // happens next instead of waiting on a glyph the user may not recognise.
          if (mSetupScriptDoneMs > 0) {
-@@ -1300,6 +1757,7 @@ void NanoMenu::renderSetupLanguage() {
+@@ -1300,6 +1785,7 @@ void NanoMenu::renderSetupLanguage() {
      // list (1:1 with the Settings -> System Language picker). renderLanguageList
      // keeps the native names verbatim, so the English row stays "English".
      nanoSetLocale((NanoLocale)mLangSelected);
@@ -18317,7 +18348,7 @@ index 0fa4e98c671..8724911767c 100644
  
  }  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
-index a0824b29e6e..f864d377667 100644
+index a0824b29e6e..ad9c1d10ccc 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuXmb.cpp
 @@ -27,6 +27,7 @@
@@ -20868,7 +20899,7 @@ index a0824b29e6e..f864d377667 100644
  }
  
  // Fold multi-disc entries under their .m3u playlist. For every scanned .m3u, parse
-@@ -1493,328 +2570,92 @@ static int romScanMaxDepth() {
+@@ -1493,328 +2570,94 @@ static int romScanMaxDepth() {
      bool on = (buf[0] == '1' || strcasecmp(buf, "true") == 0);
      return on ? kRomScanMaxDepth : 0;
  }
@@ -21262,14 +21293,16 @@ index a0824b29e6e..f864d377667 100644
 +        to.deviceSources = from.deviceSources;
 +        to.disabledDefaultFolders = from.disabledDefaultFolders;
 +    }
++    const bool underSetup = mSetupScan.holds(mSetupWizardActive);
 +    std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), systems = std::move(systems),
-+                 platform = std::move(platform)]() mutable {
++                 platform = std::move(platform), underSetup]() mutable {
++        if (underSetup) nanoThreadNormalPriority();   // not the render thread's, which draws the wizard
 +        bgScanThreadFunc(std::move(systems), platform, quit);
 +    }).detach();
  }
  
  // Re-scan the whole ROM library after a scan-behaviour toggle (Scan ROM
-@@ -1824,28 +2665,33 @@ void NanoMenu::forceRescanAllSystems() {
+@@ -1824,28 +2667,33 @@ void NanoMenu::forceRescanAllSystems() {
  // the scanned flags so the fresh bg scan re-derives the library with the new
  // settings and republishes it to the render thread.
  void NanoMenu::romRescanFromSettings() {
@@ -21312,7 +21345,7 @@ index a0824b29e6e..f864d377667 100644
  
          // Build extension set
          std::set<std::string> exts;
-@@ -1874,7 +2720,9 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1874,7 +2722,9 @@ void NanoMenu::bgScanThreadFunc() {
  
          for (const auto& cp : scanPaths) {
              int cnt = 0;
@@ -21323,7 +21356,7 @@ index a0824b29e6e..f864d377667 100644
              if (cnt > 0) {
                  res.activePaths.push_back(cp);
                  res.valid = true;
-@@ -1889,9 +2737,11 @@ void NanoMenu::bgScanThreadFunc() {
+@@ -1889,9 +2739,11 @@ void NanoMenu::bgScanThreadFunc() {
          // Sort by display name
          buildRomDisplayNames(res.roms, res.displayNames);
          sortRomEntriesByDisplayName(res.roms, res.displayNames);
@@ -21335,7 +21368,7 @@ index a0824b29e6e..f864d377667 100644
      {
          std::lock_guard<std::mutex> lock(mBgScanMutex);
          mBgScanResults = std::move(results);
-@@ -1921,30 +2771,17 @@ void NanoMenu::loadXmbRecent() {
+@@ -1921,30 +2773,17 @@ void NanoMenu::loadXmbRecent() {
      if (rd <= 0) return;
      content.resize(rd);
  
@@ -21375,7 +21408,7 @@ index a0824b29e6e..f864d377667 100644
          mXmbRecent.push_back(std::move(e));
      }
      if (dropHiddenRecents()) saveXmbRecent();   // a game hidden by the other nano process
-@@ -1952,23 +2789,33 @@ void NanoMenu::loadXmbRecent() {
+@@ -1952,23 +2791,33 @@ void NanoMenu::loadXmbRecent() {
      ALOGD("NanoMenu: loaded %zu recent XMB entries", mXmbRecent.size());
  }
  
@@ -21417,7 +21450,7 @@ index a0824b29e6e..f864d377667 100644
      mXmbCollections.clear();
      FILE* f = fopen(kCollectionsFile, "r");
      if (!f) return;
-@@ -1990,21 +2837,23 @@ void NanoMenu::loadCollections() {
+@@ -1990,21 +2839,23 @@ void NanoMenu::loadCollections() {
  }
  
  void NanoMenu::saveCollections() {
@@ -21449,7 +21482,7 @@ index a0824b29e6e..f864d377667 100644
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          const XmbSystem& sys = mXmbSystems[s];
          for (size_t r = 0; r < sys.roms.size(); r++) {
-@@ -2013,17 +2862,27 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
+@@ -2013,17 +2864,27 @@ bool NanoMenu::collectionResolveRom(const std::string& romPath, int* sysIdx, int
                  if (romIdx) *romIdx = (int)r;
                  return true;
              }
@@ -21480,7 +21513,7 @@ index a0824b29e6e..f864d377667 100644
          Ps3Item it;
          it.label = mXmbCollections[i].name;
          it.kind = PS3_COLLECTION; it.a = (int)i;
-@@ -2043,9 +2902,11 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2043,9 +2904,11 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      const XmbCollection& c = mXmbCollections[colIdx];
      out.title = c.name;
@@ -21495,7 +21528,7 @@ index a0824b29e6e..f864d377667 100644
          const XmbSystem& sys = mXmbSystems[s];
          Ps3Item it;
          it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
-@@ -2065,7 +2926,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
+@@ -2065,7 +2928,9 @@ void NanoMenu::buildCollectionSubmenu(int colIdx, Ps3Level& out) {
  int NanoMenu::collectionCreate(const std::string& name) {
      if (name.empty()) return -1;
      for (size_t i = 0; i < mXmbCollections.size(); i++)
@@ -21506,7 +21539,7 @@ index a0824b29e6e..f864d377667 100644
      XmbCollection c; c.name = name;
      mXmbCollections.push_back(c);
      saveCollections();
-@@ -2075,7 +2938,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
+@@ -2075,7 +2940,8 @@ int NanoMenu::collectionCreate(const std::string& name) {
  void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size() || romPath.empty()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -21516,7 +21549,7 @@ index a0824b29e6e..f864d377667 100644
      roms.push_back(romPath);
      saveCollections();
  }
-@@ -2083,50 +2947,98 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
+@@ -2083,50 +2949,98 @@ void NanoMenu::collectionAddRom(int colIdx, const std::string& romPath) {
  void NanoMenu::collectionRemoveRom(int colIdx, const std::string& romPath) {
      if (colIdx < 0 || colIdx >= (int)mXmbCollections.size()) return;
      auto& roms = mXmbCollections[colIdx].roms;
@@ -21634,7 +21667,7 @@ index a0824b29e6e..f864d377667 100644
      saveFavorites();
  }
  
-@@ -2135,9 +3047,11 @@ void NanoMenu::toggleFavorite(const std::string& romPath) {
+@@ -2135,9 +3049,11 @@ void NanoMenu::toggleFavorite(const std::string& romPath) {
  // collection's game list. Games whose system is gone/disabled are skipped.
  void NanoMenu::buildFavoritesSubmenu(Ps3Level& out) {
      out.items.clear(); out.sel = 0; out.title = "Favorites";
@@ -21649,7 +21682,7 @@ index a0824b29e6e..f864d377667 100644
          const XmbSystem& sys = mXmbSystems[s];
          Ps3Item it;
          it.label = (r >= 0 && r < (int)sys.displayNames.size()) ? sys.displayNames[r] : romPath;
-@@ -2160,27 +3074,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
+@@ -2160,27 +3076,55 @@ static const char* kHiddenGamesFile = "/data/system/nano_hidden_games.txt";
  // One key per game whichever mount path it was reached through: the primary storage is seen as
  // /data/media/0, /storage/emulated/0 and /sdcard, and a card as /mnt/media_rw/X or /storage/X
  // (Recently Played stores the app-visible form, the scan the raw one).
@@ -21713,7 +21746,7 @@ index a0824b29e6e..f864d377667 100644
          char line[4096];
          while (fgets(line, sizeof(line), f)) {
              size_t n = strlen(line);
-@@ -2196,6 +3138,10 @@ bool NanoMenu::loadHiddenGames() {
+@@ -2196,6 +3140,10 @@ bool NanoMenu::loadHiddenGames() {
  }
  
  void NanoMenu::saveHiddenGames() {
@@ -21724,7 +21757,7 @@ index a0824b29e6e..f864d377667 100644
      // Written beside the real file and renamed over it, so a power cut mid-write can never leave
      // a truncated list that brings every hidden game back (or a half path that hides nothing).
      const std::string tmp = std::string(kHiddenGamesFile) + ".tmp";
-@@ -2232,32 +3178,273 @@ void NanoMenu::refreshListsAfterHide() {
+@@ -2232,32 +3180,273 @@ void NanoMenu::refreshListsAfterHide() {
      for (size_t s = 0; s < mXmbSystems.size(); s++) {
          XmbSystem& sys = mXmbSystems[s];
          const size_t before = sys.roms.size();
@@ -22018,7 +22051,7 @@ index a0824b29e6e..f864d377667 100644
  }
  
  void NanoMenu::unhideGame(const std::string& key) {
-@@ -2297,7 +3484,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
+@@ -2297,7 +3486,8 @@ void NanoMenu::buildHiddenGamesSubmenu(Ps3Level& out) {
              }
              if (!mine) continue;
              it.value = sys.shortname;
@@ -22028,7 +22061,7 @@ index a0824b29e6e..f864d377667 100644
              GLuint tex = 0, nmap = 0; resolveSystemIcon(sys.iconRef, &tex, &nmap);
              if (tex) { it.iconTex = tex; it.nmapTex = nmap; it.iconR = sys.iconR; it.iconG = sys.iconG; it.iconB = sys.iconB; }
              break;
-@@ -2382,54 +3570,55 @@ void NanoMenu::recentRemoveAt(int idx) {
+@@ -2382,54 +3572,55 @@ void NanoMenu::recentRemoveAt(int idx) {
  }
  
  // Tell the user why nothing launched. Kept in one place so every launch path says the same thing.
@@ -22124,7 +22157,7 @@ index a0824b29e6e..f864d377667 100644
  }
  
  // Tell the user a game's emulator/core is not on the device, instead of launching into a black
-@@ -2437,18 +3626,29 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
+@@ -2437,18 +3628,29 @@ bool NanoMenu::packageInstalled(const std::string& pkg) {
  void NanoMenu::showEmuMissingMsg(const std::string& displayName, bool standalone) {
      ALOGW("NanoMenu: refusing to launch, emulator missing (%s, standalone=%d)",
            displayName.c_str(), standalone ? 1 : 0);
@@ -22160,7 +22193,7 @@ index a0824b29e6e..f864d377667 100644
          else it = mXmbRecent.erase(it);
      }
      if (mXmbRecent.size() != before) {
-@@ -2472,13 +3672,13 @@ void NanoMenu::gamesRefresh() {
+@@ -2472,13 +3674,13 @@ void NanoMenu::gamesRefresh() {
      // "had to refresh twice" report). The running scan's results then prune without the guard.
      mRecentPrunePending = true;
      if (mBgScanThreadRunning) {
@@ -22176,7 +22209,7 @@ index a0824b29e6e..f864d377667 100644
      mDisplayDirty = true;
  }
  
-@@ -2486,28 +3686,12 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2486,28 +3688,12 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
      const auto& sys = mXmbSystems[sysIdx];
      if (gameIdx < 0 || gameIdx >= (int)sys.roms.size()) return;
@@ -22208,7 +22241,7 @@ index a0824b29e6e..f864d377667 100644
              mXmbRecent.erase(it);
              break;
          }
-@@ -2521,27 +3705,92 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
+@@ -2521,27 +3707,92 @@ void NanoMenu::addXmbRecent(int sysIdx, int gameIdx) {
      saveXmbRecent();
  }
  
@@ -22304,7 +22337,7 @@ index a0824b29e6e..f864d377667 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(-6);   // Minima: LEFT jumps up a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(-1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(-1, 0);       // ES-DE: previous system
-@@ -2564,23 +3813,35 @@ void NanoMenu::handleLeft() {
+@@ -2564,23 +3815,35 @@ void NanoMenu::handleLeft() {
  }
  
  void NanoMenu::handleRight() {
@@ -22343,7 +22376,7 @@ index a0824b29e6e..f864d377667 100644
          else if (mMinimaTheme && mPs3Xmb && !ndsInModal()) ndsNavHoriz(+6);   // Minima: RIGHT jumps down a page (clamped)
          else if (mEsdeTheme && (mEsdeMenuActive || mEsdeMenuClosing)) esdeMenuCycle(+1);  // ES-DE menu: cycle value / row
          else if (mEsdeTheme && mPs3Xmb && !ndsInModal() && mPs3Stack.empty()) esdeNav(+1, 0);       // ES-DE: next system
-@@ -2602,6 +3863,602 @@ void NanoMenu::handleRight() {
+@@ -2602,6 +3865,602 @@ void NanoMenu::handleRight() {
      }
  }
  
@@ -22946,7 +22979,7 @@ index a0824b29e6e..f864d377667 100644
  void NanoMenu::launchXmbGame() {
      // Overlay: the home exit-to-launch handshake (set launch_* props + exit so the framework starts
      // the app) does not apply to the resident overlay - running it would make the overlay
-@@ -2613,6 +4470,7 @@ void NanoMenu::launchXmbGame() {
+@@ -2613,6 +4472,7 @@ void NanoMenu::launchXmbGame() {
      // first was a dead no-op: once an app is behind it the home runs as the resident overlay, so
      // launching from the overlay or after returning to the theme did nothing.
      if (mOverlayMode) { overlayLaunchGame(); return; }
@@ -22954,7 +22987,7 @@ index a0824b29e6e..f864d377667 100644
      int sysIdx, gameIdx;
  
      // GammaOS Nano: gate the entire XMB launch path until the system
-@@ -2635,6 +4493,8 @@ void NanoMenu::launchXmbGame() {
+@@ -2635,6 +4495,8 @@ void NanoMenu::launchXmbGame() {
          if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
          // Take a copy -- the vector reorder below invalidates references.
          XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -22963,7 +22996,7 @@ index a0824b29e6e..f864d377667 100644
  
          // A recent entry outlives the file it points at (game deleted, card removed). Refuse the
          // launch and drop the dead row rather than starting an emulator that cannot open it.
-@@ -2646,128 +4506,131 @@ void NanoMenu::launchXmbGame() {
+@@ -2646,128 +4508,131 @@ void NanoMenu::launchXmbGame() {
              return;
          }
  
@@ -23184,7 +23217,7 @@ index a0824b29e6e..f864d377667 100644
                  property_set("persist.gammaos.nano.qr_prepared", "0");
                  android::base::SetProperty("persist.gammaos.nano.qr_core", "");
              }
-@@ -2776,10 +4639,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2776,10 +4641,10 @@ void NanoMenu::launchXmbGame() {
          mSearchActive = false; mOskActive = false;
          property_set("sys.gammaos.nano.xmb_return_sys", "-1");
          property_set("sys.gammaos.nano.xmb_return_game", "0");
@@ -23197,7 +23230,7 @@ index a0824b29e6e..f864d377667 100644
          struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
          int64_t fenceNs = (int64_t)ts.tv_sec * 1000000000LL + ts.tv_nsec;
          char buf[32]; snprintf(buf, sizeof(buf), "%" PRId64, fenceNs);
-@@ -2789,9 +4652,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2789,9 +4654,10 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (mSearchActive) {
@@ -23210,7 +23243,7 @@ index a0824b29e6e..f864d377667 100644
          sysIdx = mSearchResults[mSearchSelectedIndex].sysIdx;
          gameIdx = mSearchResults[mSearchSelectedIndex].gameIdx;
      } else {
-@@ -2800,16 +4664,30 @@ void NanoMenu::launchXmbGame() {
+@@ -2800,16 +4666,30 @@ void NanoMenu::launchXmbGame() {
      }
  
      if (sysIdx < 0 || sysIdx >= (int)mXmbSystems.size()) return;
@@ -23249,7 +23282,7 @@ index a0824b29e6e..f864d377667 100644
      // The library can be out of date (game deleted, or its card is not mounted). Check before
      // handing the path to an emulator, which would otherwise start and die on the missing file.
      if (!romLaunchExists(romPath)) {
-@@ -2820,172 +4698,119 @@ void NanoMenu::launchXmbGame() {
+@@ -2820,172 +4700,119 @@ void NanoMenu::launchXmbGame() {
  
      // The emulator for this system may not be installed (a bulk-added system whose core was never
      // fetched, or an uninstalled standalone app). Warn instead of launching into a black screen.
@@ -23491,7 +23524,7 @@ index a0824b29e6e..f864d377667 100644
              property_set("sys.gammaos.nano.xmb_return_sys", buf);
              snprintf(buf, sizeof(buf), "%d", gameIdx);
              property_set("sys.gammaos.nano.xmb_return_game", buf);
-@@ -2995,10 +4820,10 @@ void NanoMenu::launchXmbGame() {
+@@ -2995,10 +4822,10 @@ void NanoMenu::launchXmbGame() {
          }
      }
  
@@ -23504,7 +23537,7 @@ index a0824b29e6e..f864d377667 100644
  
      struct timespec ts;
      clock_gettime(CLOCK_MONOTONIC, &ts);
-@@ -3010,29 +4835,6 @@ void NanoMenu::launchXmbGame() {
+@@ -3010,29 +4837,6 @@ void NanoMenu::launchXmbGame() {
      mWaitForRelease = true;
  }
  
@@ -23534,7 +23567,7 @@ index a0824b29e6e..f864d377667 100644
  // ---------------------------------------------------------------------------
  // XMB Rendering
  // ---------------------------------------------------------------------------
-@@ -3110,8 +4912,8 @@ void NanoMenu::renderXmb() {
+@@ -3110,8 +4914,8 @@ void NanoMenu::renderXmb() {
          float cb = isSel ? iconB : dimIconB;
          drawIcon(iconId, ix, iy, sz, cr, cg, cb, alpha);
          if (isSel) {
@@ -23545,7 +23578,7 @@ index a0824b29e6e..f864d377667 100644
                               : (idx >= 0 && idx < numSys) ? mXmbSystems[idx].name.c_str()
                               : "";
              float nameY = iy + sz + 6.0f * sf;
-@@ -3244,10 +5046,10 @@ void NanoMenu::renderXmb() {
+@@ -3244,10 +5048,10 @@ void NanoMenu::renderXmb() {
          }
          glDisable(GL_SCISSOR_TEST);
      } else if (!mSearchActive) {
@@ -23558,7 +23591,7 @@ index a0824b29e6e..f864d377667 100644
          float msgW = measureText(msg, textScale);
          drawText(msg, (mWidth - msgW) / 2.0f, iconBarY + 40.0f * sf,
                   textScale, 0.5f, 0.5f, 0.5f, 0.7f);
-@@ -3257,16 +5059,17 @@ void NanoMenu::renderXmb() {
+@@ -3257,16 +5061,17 @@ void NanoMenu::renderXmb() {
      float footH = FONT_CHAR_H * footScale;
      float footY = mHeight - footH - 8.0f * sf;
      const char* footer = mSearchActive
@@ -32890,10 +32923,10 @@ index 00000000000..2bb00cb31be
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
 new file mode 100644
-index 00000000000..89198736701
+index 00000000000..08a3784c69c
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoOverlayRaise.h
-@@ -0,0 +1,375 @@
+@@ -0,0 +1,390 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -33116,6 +33149,15 @@ index 00000000000..89198736701
 +    // A park: whether the set stays (freeMb -1: not known, so no).
 +    static bool keep(long freeMb) { return freeMb >= kKeepMb; }
 +
++    // Whether all of the menu stays at a park, or only its small set. roomy: a device with 3 GB or more.
++    // launching: the app has no picture yet, and this overlay was the home before it (Android): RAM that is free
++    // now is what the app is about to take, and the home's pictures are the overlay's too (CU-MENU-MEMORY-6).
++    static bool keepAll(bool roomy, long freeMb, bool launching) { return roomy || (!launching && keep(freeMb)); }
++
++    // Whether the overlay's own pages go to compressed memory at such a park: only when RAM is short now. Else the
++    // first raise in each game would wait for them to come back, and the kernel takes them itself if it must.
++    static bool pageOut(bool keepsAll, long freeMb) { return !keepsAll && !keep(freeMb); }
++
 +    // The overlay parked (again): the app settles anew, and a set given back may be built again.
 +    void parked() { *this = Ahead(pace_); }
 +
@@ -33184,6 +33226,10 @@ index 00000000000..89198736701
 +    // next is of the small set).
 +    bool busy(bool left, bool small) const { return left && (small || (!gone_ && (begun_ || ramMs_ == 0))); }
 +
++    // The app is up and leaves too little RAM for the small set, so it is not begun: nothing is on its way, though
++    // busy() says that something is left.
++    bool refused(bool small) const { return small && readyMs_ >= 0 && ramMs_ != 0 && !smallBegun_; }
++
 +    // How long the parked loop may sleep (idleMs: what it sleeps by itself).
 +    long long waitMs(long long nowMs, bool left, long long idleMs, bool small = false, bool early = false) const {
 +        // No picture (the app loads, or the hook went): next() has nothing until it is there, so no waking up
@@ -33221,17 +33267,19 @@ index 00000000000..89198736701
 +class FocusedFor {
 + public:
 +    static constexpr int kPictureMs = 4000;
-+    // app: the package with focus, "" none.
-+    bool up(long long nowMs, const std::string& app) {
-+        if (app != app_) {
++    // app: the package with focus, "" none. launch: what the launch that brought it is known by, another for
++    // each: RetroArch with the next game is the same package, and loads anew (CU-MENU-MEMORY-8).
++    bool up(long long nowMs, const std::string& app, const std::string& launch = std::string()) {
++        if (app != app_ || launch != launch_) {
 +            app_ = app;
++            launch_ = launch;
 +            sinceMs_ = nowMs;
 +        }
 +        return !app_.empty() && nowMs - sinceMs_ >= kPictureMs;
 +    }
 +
 + private:
-+    std::string app_;
++    std::string app_, launch_;
 +    long long sinceMs_ = 0;
 +};
 +
@@ -36496,10 +36544,10 @@ index 00000000000..954e7d94657
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPageLock.h b/frameworks/base/cmds/gammaos-nano/NanoPageLock.h
 new file mode 100644
-index 00000000000..81748c0a6f5
+index 00000000000..08efa1702d1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPageLock.h
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,95 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -36516,8 +36564,9 @@ index 00000000000..81748c0a6f5
 + * limitations under the License.
 + */
 +
-+// The start-up lock of the home's pages in memory (threadLoop's mlockall), done later on a thread of
-+// its own where the platform asks for that. mlockall reads in every file Nano has mapped before it
++// The start-up lock of the home's pages in memory (threadLoop), done on a thread of its own. Since
++// CU-MENU-MEMORY-1 it is the program's alone (NanoMenuMemory.h lockProgram); the default here is the full
++// one of before, persist.gammaos.nano.lock_all. mlockall reads in every file Nano has mapped before it
 +// returns: 1.4 s on the RG ARC-D (its first starts, 2026-12-26), all of it on the render thread
 +// between the splash and the menu. Locking is per process, so any thread can do it, and the other
 +// threads go on meanwhile: the kernel lets go of the process's memory map while it reads.
@@ -37060,10 +37109,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..a778fa50af2
+index 00000000000..144896f59a4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1318 @@
+@@ -0,0 +1,1325 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37360,6 +37409,10 @@ index 00000000000..a778fa50af2
 +    // that device is not mounted.
 +    // Linux: a drive of kind "sd" is being checked, or is listed mounted before its mount shows.
 +    virtual bool slotVolumePresent() = 0;
++    // The places the folder browser opens on, in order: true with their paths, where the platform knows
++    // them. false: the caller lists internal storage and what is under /storage and /mnt/media_rw. Linux:
++    // the mounted drives, each once; internal storage only while there is no games drive (CU-FOLDERS-1).
++    virtual bool browseRoots(std::vector<std::string>* /*out*/) { return false; }
 +    // Links to volume `id`'s folders may name rawRoot(id) instead of /storage/<id> for the shipped
 +    // emulators. The firmware: the card's own mount is group sdcard_rw with group rwx and SELinux
 +    // is not enforcing, so the emulators skip the slow FUSE layer. Linux: false; /storage/<id> is
@@ -37801,10 +37854,13 @@ index 00000000000..a778fa50af2
 +    // a thread of its own once the menu is up, since reading every mapped file in from a card held the
 +    // menu back for 1.4 s (NanoPageLock.h). The overlay instance does not ask.
 +    virtual bool locksPagesBeforeMenu() = 0;
-+    // On that thread, just before it locks: load what the start left for later, so that the lock holds it in
-+    // memory too (Linux: the libraries of platform/linux/lazy). A platform that locks before the menu is
-+    // never asked.
++    // Only with the full lock (persist.gammaos.nano.lock_all), on that thread, just before it locks: load what
++    // the start left for later, so that the lock holds it in memory too (Linux: the libraries of
++    // platform/linux/lazy). A platform that locks before the menu is never asked.
 +    virtual void loadBeforeLateLock() {}
++    // Otherwise, on the same thread: have those files read into the page cache, and load nothing, so that a
++    // first use does not wait for the card and costs no memory before.
++    virtual void readAheadForLater() {}
 +
 +    // Non-blocking, any thread: the system service Nano's sound output goes through is up
 +    // (bootSoundStart's thread waits for it before it opens the boot sound; the firmware's is
@@ -60459,215 +60515,3 @@ index 00000000000..50c65e2f76e
 +}
 +
 +}  // namespace nanoshare
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
-new file mode 100644
-index 00000000000..081339c400b
---- /dev/null
-+++ b/frameworks/base/cmds/gammaos-nano/NanoShareConfig.h
-@@ -0,0 +1,206 @@
-+/*
-+ * Copyright (C) 2026 GammaOS
-+ *
-+ * Licensed under the Apache License, Version 2.0 (the "License");
-+ * you may not use this file except in compliance with the License.
-+ */
-+
-+// Network Shares' configuration as Nano reads and writes it: where a share is stored, its checks,
-+// and the reason its last connection failed. Moved into Nano from the gammaos-sharefs daemon's
-+// share_config.h and .cpp (SHARES, docs/linux/DECISIONS.md CU-SHARES) so both builds compile the
-+// same storage code; the menu is NanoMenuShares.cpp.
-+//
-+// A share is a slot of system properties, the same keys on both builds:
-+//
-+//   persist.gammaos.share.<n>.name      display name, also the directory under /mnt/shares
-+//   persist.gammaos.share.<n>.type      smb | nfs | webdav | ftp
-+//   persist.gammaos.share.<n>.host      hostname or address
-+//   persist.gammaos.share.<n>.port      optional, 0/unset = protocol default
-+//   persist.gammaos.share.<n>.path      SMB share name, or remote directory for WebDAV/FTP/NFS
-+//   persist.gammaos.share.<n>.user      empty = guest/anonymous
-+//   persist.gammaos.share.<n>.pass      the stored password (platform/seams/ShareSecrets.h)
-+//   persist.gammaos.share.<n>.domain    SMB workgroup, optional
-+//   persist.gammaos.share.<n>.tls       1 = https (WebDAV) / ftps (FTP)
-+//   persist.gammaos.share.<n>.insecure  1 = with tls, accept a self-signed certificate
-+//   persist.gammaos.share.<n>.ro        1 = mount read-only
-+//   persist.gammaos.share.<n>.enabled   1 = mount it
-+//   sys.gammaos.share.<n>.error         why the last attempt failed (ShareSecrets.h's errorKey)
-+//
-+// What mounts a share differs. On Android, init starts one gammaos-sharefs daemon per enabled slot
-+// (its rc triggers on .enabled) and the daemon reads the same keys through share_config.cpp, which
-+// Settings and TvSettings mirror in Java. On Linux, thimsy-session's Shares module watches the keys
-+// and mounts SMB and NFS shares with the kernel's clients (linux/docs/session.md, "Network shares").
-+// Either way the mount appears at /mnt/shares/<name>.
-+//
-+// Only the password's encoding and the error key's name are the platform's (ShareSecrets.h). The
-+// firmware's encoding is the daemon's own, called from libgammaos_sharecfg, so a share written here
-+// is byte for byte what the daemon, Settings and TvSettings expect. The names live in namespace
-+// nanoshare so they never clash with share_config.cpp's gammaos::sharefs, which the firmware links.
-+
-+#ifndef NANO_SHARE_CONFIG_H
-+#define NANO_SHARE_CONFIG_H
-+
-+#include <stddef.h>
-+
-+#include <string>
-+#include <vector>
-+
-+namespace nanoshare {
-+
-+enum class ShareType {
-+    kUnknown = 0,
-+    kSmb,      // SMB2/SMB3
-+    kWebdav,   // WebDAV over HTTP(S)
-+    kFtp,      // FTP/FTPS
-+    kNfs,      // NFS
-+};
-+
-+ShareType shareTypeFromString(const std::string& s);
-+const char* shareTypeName(ShareType t);      // "SMB", "NFS", ... for display
-+const char* shareTypeKey(ShareType t);       // "smb", "nfs", ... as stored
-+
-+// A share as configured by the user.
-+struct ShareConfig {
-+    int         slot = 0;  // 1..kMaxShares; which persist.gammaos.share.<n>.* set this came from
-+    std::string name;      // display name, also the directory under /mnt/shares
-+    ShareType   type = ShareType::kUnknown;
-+    std::string host;      // hostname or address
-+    int         port = 0;  // 0 = protocol default
-+    std::string path;      // SMB share name, or the remote directory for WebDAV/FTP/NFS
-+    std::string user;      // empty = anonymous / guest; unused for NFS, which
-+                           // authorises by address rather than by credentials
-+    std::string password;  // plain text in memory; encoded on the way to a property
-+    std::string domain;    // SMB workgroup, optional
-+    bool        readOnly = false;
-+    bool        enabled = false;   // the user's intent, not whether it is mounted right now
-+    // Encrypt the connection: https for WebDAV, ftps for FTP. Its own flag rather than inferred from
-+    // the port, because a NAS commonly serves WebDAV over TLS on a port of its own (Synology's
-+    // default is 5006). Ignored by SMB, which negotiates its own encryption, and by NFS.
-+    bool        useTls = false;
-+    // With useTls, accept a server certificate that does not chain to a system CA or does not match
-+    // the host name (home NAS boxes almost always present a self-signed one).
-+    bool        allowSelfSigned = false;
-+};
-+
-+// How many shares the system offers. Kept small deliberately: each one holds a connection, and
-+// these are memory-constrained devices.
-+constexpr int kMaxShares = 4;
-+
-+// Read every configured share, in slot order. Passwords come back decoded.
-+std::vector<ShareConfig> loadShares();
-+
-+// Read one slot (1..kMaxShares). Returns false if that slot has no share in it.
-+bool loadShare(int slot, ShareConfig* out);
-+
-+// Longest value a system property holds (PROP_VALUE_MAX - 1). A longer one is not stored at all.
-+constexpr size_t kMaxPropValue = 91;
-+
-+// The first field of cfg too long to store, as a sentence ("The password is too long."), or ""
-+// when everything fits. The password is stored hex-encoded, so it may be half as long.
-+std::string shareTooLong(const ShareConfig& cfg);
-+
-+// Write a share into its slot. Encodes the password. Does not start or stop anything. False, with
-+// nothing written, when a field is too long (shareTooLong), or when a property write failed.
-+bool saveShare(const ShareConfig& cfg);
-+
-+// Whether a share edited from a to b connects in another way: any field but the slot, the name (a
-+// rename has rules of its own in the editor) and enabled.
-+bool connectionChanged(const ShareConfig& a, const ShareConfig& b);
-+
-+// Save an edit: before is the slot as stored, after the same slot edited. A share that is switched on
-+// and connects in another way now reconnects at once, on both builds: it is switched off, its keys are
-+// written, and it is switched on again, so whatever mounts it never sees half of an edit (the old
-+// password with the new server), and the old connection is gone first. An edit that leaves it
-+// incomplete (shareProblem) leaves it off. False when it could not be saved: nothing is written when a
-+// field is too long; after a failed write the old settings are put back and connected again, and a
-+// share whose old settings cannot be put back either stays off.
-+bool saveShareEdit(const ShareConfig& before, const ShareConfig& after);
-+
-+// Save an edit after which the share is not to come back by itself: a rename (its folder is its name) or
-+// another type (the other fields were typed for the old one). A share that is switched on is switched off
-+// first and stays off. False as in saveShareEdit: a share whose edit was not saved is on as it was.
-+bool saveShareSwitchedOff(const ShareConfig& before, const ShareConfig& after);
-+
-+// What Add Share makes in a free slot: a share of this type named "Share <slot>", or the first such name no
-+// other share has. Not stored yet.
-+ShareConfig newShare(int slot, ShareType type);
-+
-+// Whether a and b are set up the same, name included (not whether they are on). A new share for which this
-+// still holds against newShare() is one nobody typed anything into.
-+bool sameSettings(const ShareConfig& a, const ShareConfig& b);
-+
-+// Text typed into a field, without the blanks around it: a server address with one is never found, and
-+// nothing on the screen shows why. Not for a password.
-+std::string trimmed(const std::string& s);
-+
-+// A port as typed: blank or 0 is the protocol's default (0). False, with *port as it was, for anything but
-+// a number up to 65535, so that a slip is not stored as the default.
-+bool parsePort(const std::string& text, int* port);
-+
-+// Clear a slot completely, stopping its mount first. False when a write failed (on Linux a full disk): the
-+// share then still has its name, so it stays in the list and can be removed again.
-+bool deleteShare(int slot);
-+
-+// The first unused slot, or 0 when all of them are taken.
-+int firstFreeSlot();
-+
-+// The slot of another share with this name (onlyOn: one that is switched on), or 0. A share's folder is
-+// its name, so two switched-on shares of one name would be mounted over each other.
-+int otherShareNamed(const std::string& name, int slot, bool onlyOn);
-+
-+// Set the enabled flag, which is what starts or stops the mount (init's trigger on Android,
-+// thimsy-session's key watch on Linux). False when it could not be written.
-+bool setShareEnabled(int slot, bool enabled);
-+
-+// Where a share appears: the platform's mount root (ShareSecrets.h, /mnt/shares on both builds),
-+// then the share's name.
-+std::string shareMountPoint(const std::string& name);
-+
-+// Is this share's mount live right now? Reads the kernel mount table, so it never blocks on an
-+// unreachable server the way statting the mount point would.
-+bool isShareMounted(const std::string& name);
-+
-+// The same check on mountinfo text; the kernel writes a space in a path as \040.
-+bool mountInfoHasMountPoint(const std::string& mountinfo, const std::string& mountPoint);
-+
-+// Whether the share a file lies on is there (Quick Resume at boot, before the network is up). From the
-+// kernel's mount table and the shares' keys only: never the file or its server.
-+enum class PathShare {
-+    kReady,     // on no share, or its share is mounted
-+    kAwaited,   // its share is switched on and not mounted yet
-+    kOff,       // its share is switched off or deleted: it does not come by itself
-+};
-+PathShare pathShare(const std::string& path);
-+
-+// The same on mountinfo text.
-+PathShare pathShareIn(const std::string& path, const std::string& mountinfo);
-+
-+// Everything wrong with this share that would stop it mounting, as a short sentence, or "" when it
-+// looks complete. Used to explain a greyed-out Enable rather than letting the mount fail silently.
-+std::string shareProblem(const ShareConfig& cfg);
-+
-+// Why a share that is switched on is not mounted, as the mounter last recorded it in
-+// sys.gammaos.share.<n>.error (cleared once the share mounts and when it is switched off). It is a
-+// sys. property rather than persist. because it only describes this boot's attempts.
-+enum class ShareError {
-+    kNone = 0,
-+    kUnreachable,   // nothing answered at the address and port
-+    kSignIn,        // the server refused the user name or password
-+    kNotFound,      // no such SMB share, or no such folder on the server
-+    kDenied,        // signed in (or NFS) but the server refused access
-+    kCertificate,   // TLS certificate not trusted: self-signed or for another name
-+    kTls,           // the encrypted connection could not be set up at all
-+    kProtocol,      // something answered, but not as the chosen protocol
-+    kFailed,        // anything else
-+};
-+
-+const char* shareErrorKey(ShareError e);              // as stored, "" for kNone
-+ShareError shareErrorFromKey(const std::string& key);
-+ShareError shareError(int slot);
-+// A short label for the status row ("Sign-in refused") and a sentence on what to do about it.
-+const char* shareErrorLabel(ShareError e);
-+std::string shareErrorHint(ShareError e, ShareType type);
-+
-+}  // namespace nanoshare
-+
-+#endif  // NANO_SHARE_CONFIG_H

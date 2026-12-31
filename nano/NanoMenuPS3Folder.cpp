@@ -19,6 +19,7 @@
 #include "NanoBiosUtil.h"  // rawView, appView
 #include "NanoHotkeys.h"   // raComboSync
 #include "NanoLaunch.h"    // shellQuote
+#include "NanoPlatform.h"  // Volumes::browseRoots
 #include "NanoPowerHold.h" // isRetroArchProcess
 #include "NanoRaConfig.h"
 #include "NanoScanRules.h" // isLinuxFolder
@@ -248,8 +249,8 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
     // OA-56, OA-60: a card's system that showed this device's own systems (the same platform): the
     // view shows them again, in its place, as they are stored.
     std::vector<XmbSystem> back;
-    if (!s.deviceOnly)
-        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end();)
+    if (!s.deviceOnly) {
+        for (auto h = mXmbHeld.begin(); h != mXmbHeld.end();) {
             if (h->shownBy == s.id) {
                 back.push_back(std::move(*h));
                 back.back().shownBy.clear();
@@ -257,6 +258,8 @@ void NanoMenu::gsRemoveSystem(int sysIdx) {
             } else {
                 ++h;
             }
+        }
+    }
     if (!back.empty()) {
         for (const auto& b : back) ALOGI("ps3menu: this device's own %s is shown again", b.id.c_str());
         mXmbSystems[sysIdx] = std::move(back[0]);
@@ -675,7 +678,16 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
             it.iconTex = iconTexForIcon(22); it.nmapTex = nmapForIcon(22); it.iconR = it.iconG = it.iconB = 1.0f;
             out.items.push_back(it);
         }
-        addDir("Internal storage", "/storage/emulated/0");
+        // Where the platform knows its drives, they are the list (Linux: /storage holds the system's own
+        // folders too, and /mnt/media_rw is a second name of the same drives). Else both folders are read.
+        std::vector<std::string> roots;
+        const bool known = nanoplat::get().volumes && nanoplat::get().volumes->browseRoots(&roots);
+        if (known) {
+            const std::string slot = emuSdSlotCard();
+            for (const std::string& p : roots) addDir(folderBrowserName(p, slot), p);
+        } else {
+            addDir("Internal storage", "/storage/emulated/0");
+        }
         // Network shares are bind-mounted into /storage so apps can open them by path, which means
         // they turn up in this scan too and would otherwise be listed twice: once here as "SD: name"
         // and again below as "Share: name". Skip them here and let the share pass label them, since
@@ -685,7 +697,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
             return std::find(shareNames.begin(), shareNames.end(), std::string(n)) != shareNames.end();
         };
         const std::string card = emuSdSlotCard();   // named as such, not by its long volume id
-        DIR* d = opendir("/storage");
+        DIR* d = known ? nullptr : opendir("/storage");
         if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
             if (e->d_name[0] == '.') continue;
             if (!strcmp(e->d_name, "emulated") || !strcmp(e->d_name, "self")) continue;
@@ -693,7 +705,7 @@ void NanoMenu::buildFolderBrowser(const std::string& path, Ps3Level& out) {
             const std::string p = std::string("/storage/") + e->d_name;
             addDir(p == card ? std::string(trDyn("microSD card")) : folderFmt(trDyn("SD: %s"), e->d_name), p);
         } closedir(d); }
-        d = opendir("/mnt/media_rw");
+        d = known ? nullptr : opendir("/mnt/media_rw");
         if (d) { struct dirent* e; while ((e = readdir(d)) != nullptr) {
             if (e->d_name[0] == '.') continue;
             addDir(folderFmt(trDyn("Removable: %s"), e->d_name), std::string("/mnt/media_rw/") + e->d_name);

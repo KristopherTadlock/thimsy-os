@@ -259,6 +259,7 @@ std::vector<MountInfo> parseMountInfo(const std::string& text) {
         while (dash < f.size() && f[dash] != "-") ++dash;
         if (dash + 3 >= f.size()) continue;
         MountInfo m;
+        m.root = f[3];
         m.mountPoint = f[4];
         m.mountOptions = f[5];
         m.fsType = f[dash + 1];

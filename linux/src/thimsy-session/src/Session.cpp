@@ -40,7 +40,7 @@
 #include "core/Module.h"
 #include "core/NanoJail.h"
 #include "core/NodePolicy.h"
-#include "core/PortsImage.h"
+#include "core/PortsFolder.h"
 #include "core/PowerWatch.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
@@ -190,6 +190,8 @@ constexpr Ms kGameCloseWaitMs = 4000;
 // more, in /proc/uptime's seconds. With it rcK ends the device itself, without init's own two waits of
 // 1 s, and says how long each step took. In boot/, root's own folder.
 constexpr const char* kShutdownFile = "/run/thimsy/boot/shutdown";
+// How long Nano has to end after its SIGTERM when the session stops.
+constexpr int kNanoEndMs = 2000;
 // Fake hardware: where the emergency power-off is recorded instead of done.
 constexpr const char* kEmergencyMarker = "/run/thimsy/session/emergency";
 
@@ -1239,7 +1241,7 @@ void Session::adoptMounts() {
         if (m.mountPoint.compare(0, 9, "/storage/") != 0 || m.source.compare(0, 5, "/dev/") != 0) continue;
         std::string id = m.mountPoint.substr(9);
         if (id.empty() || id.find('/') != std::string::npos) continue;
-        if (m.mountPoint == portsimage::kPortsDir) continue;   // the ports' image: the PortsImage module's
+        if (m.mountPoint == portsfolder::kPortsDir) continue;   // a drive's folder: the PortsFolder module's
         // A mount its device knows nothing of is of a card pulled while no session ran: the card, put
         // in again, is another device. Taken for that card's, it would take saves and lose them.
         if (!opts_.fakeHw && deviceHold(P(m.source)) == DeviceHold::Free) {
@@ -3352,11 +3354,8 @@ int Session::loop() {
             kill(-kv.first, SIGTERM);
         }
     }
-    for (int i = 0; i < 40 && nano > 0; ++i) {
-        int st;
-        if (waitpid(nano, &st, WNOHANG) == nano) break;
-        usleep(50000);
-    }
+    int st = 0;
+    if (nano > 0 && !waitChild(nano, kNanoEndMs, &st)) log("Nano did not end within 2 s");
     log("thimsy-session stopped");
     return 0;
 }
