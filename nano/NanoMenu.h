@@ -2674,6 +2674,7 @@ private:
     float   mEsdeGridTransFactor = 1.0f;          // 0..1 focus scale/opacity ease (mTransitionFactor)
     int     mEsdeGridLastCursor = -1;             // previous selection, for its inverse ease
     int     mEsdeGridColumns = 1;                 // computed each grid frame; nav reads it for up/down
+    bool    esdeThemeSortsByRelease() const;       // the Colorfully themes'
     bool    mEsdeSysGridScrolls = false;          // the platforms grid has more rows than it shows
     float   mEsdeListFrac = 0.0f;                 // a text list dragged part of a row past its selection,
     int     mEsdeListFracSel = -1;                // which this is; another selection drops it

@@ -68,6 +68,21 @@ void orderByRelease(std::vector<int>* list, Featured featured, Year year, Name n
     for (size_t i = 0; i < keys.size(); i++) (*list)[i] = keys[i].id;
 }
 
+// Colorful Tiles' platforms view is in the Colour setting's colour, not the selected platform's (owner,
+// 2026-12-31): these elements of it are drawn in that colour. Its game lists keep the platform's.
+inline bool accentElement(const std::string& set, bool gamelist, const std::string& name) {
+    return !gamelist && set == kTilesSet && (name == "background" || name == "system-name-background");
+}
+
+// The ES-DE menu's Platform Sort row (owner, 2026-12-31): the property holds "release" or "name"; unset, the
+// Colorfully themes (THEME_BY_RELEASE) sort by release year and the others by name.
+inline const char* const kSortProp = "persist.gammaos.nano.esde.platformsort";
+inline bool byReleaseYear(const std::string& choice, bool themeByRelease) {
+    if (choice == "release") return true;
+    if (choice == "name") return false;
+    return themeByRelease;
+}
+
 // Where a fresh home starts under the Colorfully themes (owner, 2026-12-31): Recently Played's place in LIST,
 // or -1 when it has none (nothing played), which leaves the cursor where it is.
 inline int startPlace(const std::vector<int>& list) {

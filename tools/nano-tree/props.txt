@@ -204,6 +204,7 @@ persist.gammaos.nano.esde.gotosys
 persist.gammaos.nano.esde.mediadir
 persist.gammaos.nano.esde.menublur
 persist.gammaos.nano.esde.menucolorscheme
+persist.gammaos.nano.esde.platformsort
 persist.gammaos.nano.esde.recent
 persist.gammaos.nano.esde.themes_url
 persist.gammaos.nano.esde.themeset

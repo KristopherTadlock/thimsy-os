@@ -6753,10 +6753,10 @@ index 00000000000..727abc9e72c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp
 new file mode 100644
-index 00000000000..de8074c4f3a
+index 00000000000..530171d37aa
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,247 @@
 +#include <gtest/gtest.h>
 +
 +#include <string>
@@ -6988,6 +6988,21 @@ index 00000000000..de8074c4f3a
 +    EXPECT_EQ(startPlace({kApps, kRecent, 0, 1}), 1);
 +    EXPECT_EQ(startPlace({kApps, 0, 1}), -1);
 +    EXPECT_EQ(startPlace({}), -1);
++}
++
++TEST(EsdePlatforms, PlatformSortFollowsTheRowElseTheTheme) {
++    EXPECT_TRUE(byReleaseYear("", true));
++    EXPECT_FALSE(byReleaseYear("", false));
++    EXPECT_TRUE(byReleaseYear("release", false));
++    EXPECT_FALSE(byReleaseYear("name", true));
++}
++
++TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheColourSettingsColour) {
++    EXPECT_TRUE(accentElement(kTilesSet, false, "background"));
++    EXPECT_TRUE(accentElement(kTilesSet, false, "system-name-background"));
++    EXPECT_FALSE(accentElement(kTilesSet, true, "background"));   // game lists: the platform's
++    EXPECT_FALSE(accentElement(kTilesSet, false, "system-metadata-background"));
++    EXPECT_FALSE(accentElement("colorful-simplified-es-de", false, "background"));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp
 new file mode 100644

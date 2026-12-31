@@ -68,7 +68,9 @@ static const EsdeMenuRowDef kEsdeMenuRows[] = {
     {"THEME COLOR SCHEME", "persist.gammaos.nano.esde.colorscheme"},
     {"THEME FONT SIZE",    "persist.gammaos.nano.esde.fontsize"},
     {"THEME ASPECT RATIO", "persist.gammaos.nano.esde.aspectratio"},
+    {"PLATFORM SORT",      nanoesdeplatforms::kSortProp},   // no theme's own: never greyed out
 };
+static const int kEsdeRowSort = 5;
 static const int kEsdeMenuRowCount = (int)(sizeof(kEsdeMenuRows) / sizeof(kEsdeMenuRows[0]));
 
 // Below the theme-option rows the root page carries nano action rows (A only): the focused
@@ -168,7 +170,7 @@ int NanoMenu::esdeMenuOptionCtx(int row, std::string& label, std::string& prop,
     const nanoesde::Capabilities& caps = mEsdeDoc.capabilities();
     // OA-37: while the default stands in for a missing chosen set, the option rows are that set's:
     // they are greyed out (no options), so the stand-in's options never overwrite the set's own.
-    if (row > 0 && !mEsdeMissingSet.empty()) return 0;
+    if (row > 0 && row != kEsdeRowSort && !mEsdeMissingSet.empty()) return 0;
 
     if (row == 0) {                                   // THEME: installed sets
         // ES-DE labels a set by its <themeName> ("Slate"), not the directory ("slate-es-de").
@@ -193,6 +195,9 @@ int NanoMenu::esdeMenuOptionCtx(int row, std::string& label, std::string& prop,
             opts.push_back({c.name, esdeMenuDisplay(c.label.empty() ? c.name : c.label, false)});
     } else if (row == 3) {                            // FONT SIZE
         for (auto& f : caps.fontSizes) opts.push_back({f, esdeFontSizeDisplay(f)});
+    } else if (row == kEsdeRowSort) {
+        opts.push_back({"release", trDyn("RELEASE YEAR")});
+        opts.push_back({"name", trDyn("NAME")});
     } else if (row == 4) {                            // ASPECT RATIO ("automatic" + declared)
         opts.push_back({"automatic", trDyn("AUTOMATIC")});
         for (auto& a : caps.aspectRatios) {
@@ -203,7 +208,11 @@ int NanoMenu::esdeMenuOptionCtx(int row, std::string& label, std::string& prop,
 
     // Current value from the prop (THEME uses the loaded set name).
     std::string cur;
-    if (row == 0) {
+    if (row == kEsdeRowSort) {
+        char buf[PROPERTY_VALUE_MAX] = {0};
+        property_get(prop.c_str(), buf, "");
+        cur = nanoesdeplatforms::byReleaseYear(buf, esdeThemeSortsByRelease()) ? "release" : "name";
+    } else if (row == 0) {
         cur = mEsdeSetName;
     } else {
         char buf[PROPERTY_VALUE_MAX] = {0};

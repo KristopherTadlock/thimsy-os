@@ -230,3 +230,18 @@ TEST(EsdePlatforms, TheHomeStartsOnRecentlyPlayedWhenItHasGames) {
     EXPECT_EQ(startPlace({kApps, 0, 1}), -1);
     EXPECT_EQ(startPlace({}), -1);
 }
+
+TEST(EsdePlatforms, PlatformSortFollowsTheRowElseTheTheme) {
+    EXPECT_TRUE(byReleaseYear("", true));
+    EXPECT_FALSE(byReleaseYear("", false));
+    EXPECT_TRUE(byReleaseYear("release", false));
+    EXPECT_FALSE(byReleaseYear("name", true));
+}
+
+TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheColourSettingsColour) {
+    EXPECT_TRUE(accentElement(kTilesSet, false, "background"));
+    EXPECT_TRUE(accentElement(kTilesSet, false, "system-name-background"));
+    EXPECT_FALSE(accentElement(kTilesSet, true, "background"));   // game lists: the platform's
+    EXPECT_FALSE(accentElement(kTilesSet, false, "system-metadata-background"));
+    EXPECT_FALSE(accentElement("colorful-simplified-es-de", false, "background"));
+}

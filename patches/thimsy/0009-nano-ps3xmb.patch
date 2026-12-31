@@ -19274,7 +19274,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..72b88f47faf 100644
+index 41460c4134e..72a453011d6 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20401,7 +20401,7 @@ index 41460c4134e..72b88f47faf 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1749,2223 @@
+@@ -1822,82 +1749,2226 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -21480,6 +21480,9 @@ index 41460c4134e..72b88f47faf 100644
 + "System Storage": "تخزين النظام",
 + "System software version %s is available.": "إصدار برنامج النظام %s متاح.",
 + "THEME": "المظهر",
++ "PLATFORM SORT": "ترتيب المنصات",
++ "RELEASE YEAR": "سنة الإصدار",
++ "NAME": "الاسم",
 + "THEME ASPECT RATIO": "نسبة أبعاد المظهر",
 + "THEME COLOR SCHEME": "نظام ألوان المظهر",
 + "THEME DOWNLOADER": "منزّل المظاهر",
@@ -22689,10 +22692,10 @@ index 41460c4134e..72b88f47faf 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..679cc431dd2
+index 00000000000..4f682a3fb92
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3971 @@
+@@ -0,0 +1,3974 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -24806,6 +24809,9 @@ index 00000000000..679cc431dd2
 + "System Update": "Systemopdatering",
 + "System software version %s is available.": "Systemsoftwareversion %s er tilgængelig.",
 + "THEME": "TEMA",
++ "PLATFORM SORT": "SORTERING AF PLATFORME",
++ "RELEASE YEAR": "UDGIVELSESÅR",
++ "NAME": "NAVN",
 + "THEME ASPECT RATIO": "TEMAETS BILLEDFORMAT",
 + "THEME COLOR SCHEME": "TEMAETS FARVESKEMA",
 + "THEME DOWNLOADER": "TEMADOWNLOADER",
@@ -26665,7 +26671,7 @@ index 00000000000..679cc431dd2
 + "Preparing PortMaster.": "Klargør PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..b215e9c375b 100644
+index 807f860d69d..ccd9c215b6a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27792,7 +27798,7 @@ index 807f860d69d..b215e9c375b 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1747,2225 @@
+@@ -1820,82 +1747,2228 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -28871,6 +28877,9 @@ index 807f860d69d..b215e9c375b 100644
 + "System Storage": "Systemspeicher",
 + "System software version %s is available.": "Die Systemsoftware-Version %s ist verfügbar.",
 + "THEME": "DESIGN",
++ "PLATFORM SORT": "PLATTFORM-SORTIERUNG",
++ "RELEASE YEAR": "ERSCHEINUNGSJAHR",
++ "NAME": "NAME",
 + "THEME ASPECT RATIO": "DESIGN-SEITENVERHÄLTNIS",
 + "THEME COLOR SCHEME": "DESIGN-FARBSCHEMA",
 + "THEME DOWNLOADER": "DESIGN-DOWNLOADER",
@@ -30082,10 +30091,10 @@ index 807f860d69d..b215e9c375b 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..96a30dfbab1
+index 00000000000..3f72151a3fe
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3971 @@
+@@ -0,0 +1,3974 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -32199,6 +32208,9 @@ index 00000000000..96a30dfbab1
 + "System Update": "Ενημέρωση συστήματος",
 + "System software version %s is available.": "Η έκδοση %s του λογισμικού συστήματος είναι διαθέσιμη.",
 + "THEME": "ΘΕΜΑ",
++ "PLATFORM SORT": "ΤΑΞΙΝΟΜΗΣΗ ΠΛΑΤΦΟΡΜΩΝ",
++ "RELEASE YEAR": "ΕΤΟΣ ΚΥΚΛΟΦΟΡΙΑΣ",
++ "NAME": "ΟΝΟΜΑ",
 + "THEME ASPECT RATIO": "ΑΝΑΛΟΓΙΑ ΟΘΟΝΗΣ ΘΕΜΑΤΟΣ",
 + "THEME COLOR SCHEME": "ΣΧΗΜΑ ΧΡΩΜΑΤΩΝ ΘΕΜΑΤΟΣ",
 + "THEME DOWNLOADER": "ΛΗΨΗ ΘΕΜΑΤΩΝ",
@@ -34058,7 +34070,7 @@ index 00000000000..96a30dfbab1
 + "Preparing PortMaster.": "Προετοιμασία του PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..4cf37ae26b5 100644
+index 8735fdbe40f..b783c61b3f8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -35216,7 +35228,7 @@ index 8735fdbe40f..4cf37ae26b5 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1747,2225 @@
+@@ -1834,82 +1747,2228 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -36295,6 +36307,9 @@ index 8735fdbe40f..4cf37ae26b5 100644
 + "System Storage": "Almacenamiento del sistema",
 + "System software version %s is available.": "Hay disponible la versión %s del software del sistema.",
 + "THEME": "TEMA",
++ "PLATFORM SORT": "ORDEN DE PLATAFORMAS",
++ "RELEASE YEAR": "AÑO DE LANZAMIENTO",
++ "NAME": "NOMBRE",
 + "THEME ASPECT RATIO": "PROPORCIÓN DE ASPECTO DEL TEMA",
 + "THEME COLOR SCHEME": "ESQUEMA DE COLOR DEL TEMA",
 + "THEME DOWNLOADER": "DESCARGADOR DE TEMAS",
@@ -37506,10 +37521,10 @@ index 8735fdbe40f..4cf37ae26b5 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..10e6a70df6d
+index 00000000000..59d50fad811
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3971 @@
+@@ -0,0 +1,3974 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -39623,6 +39638,9 @@ index 00000000000..10e6a70df6d
 + "System Update": "Järjestelmäpäivitys",
 + "System software version %s is available.": "Järjestelmäohjelmistoversio %s on saatavilla.",
 + "THEME": "TEEMA",
++ "PLATFORM SORT": "ALUSTOJEN JÄRJESTYS",
++ "RELEASE YEAR": "JULKAISUVUOSI",
++ "NAME": "NIMI",
 + "THEME ASPECT RATIO": "TEEMAN KUVASUHDE",
 + "THEME COLOR SCHEME": "TEEMAN VÄRIMAAILMA",
 + "THEME DOWNLOADER": "TEEMOJEN LATAUS",
@@ -41482,7 +41500,7 @@ index 00000000000..10e6a70df6d
 + "Preparing PortMaster.": "Valmistellaan PortMasteria."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..a74165bce9a 100644
+index 0ced4d0cba7..10511dc8cf5 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -42610,7 +42628,7 @@ index 0ced4d0cba7..a74165bce9a 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1747,2225 @@
+@@ -1820,82 +1747,2228 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -43689,6 +43707,9 @@ index 0ced4d0cba7..a74165bce9a 100644
 + "System Storage": "Stockage système",
 + "System software version %s is available.": "La version %s du logiciel système est disponible.",
 + "THEME": "THÈME",
++ "PLATFORM SORT": "TRI DES PLATEFORMES",
++ "RELEASE YEAR": "ANNÉE DE SORTIE",
++ "NAME": "NOM",
 + "THEME ASPECT RATIO": "FORMAT D'IMAGE DU THÈME",
 + "THEME COLOR SCHEME": "SCHÉMA DE COULEURS DU THÈME",
 + "THEME DOWNLOADER": "TÉLÉCHARGEUR DE THÈMES",
@@ -44900,10 +44921,10 @@ index 0ced4d0cba7..a74165bce9a 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..ceb434eb152
+index 00000000000..b5ea44af279
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3971 @@
+@@ -0,0 +1,3974 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -47017,6 +47038,9 @@ index 00000000000..ceb434eb152
 + "System Update": "עדכון מערכת",
 + "System software version %s is available.": "גרסה %s של תוכנת המערכת זמינה.",
 + "THEME": "ערכת נושא",
++ "PLATFORM SORT": "מיון פלטפורמות",
++ "RELEASE YEAR": "שנת יציאה",
++ "NAME": "שם",
 + "THEME ASPECT RATIO": "יחס תמונה של ערכת הנושא",
 + "THEME COLOR SCHEME": "ערכת צבעים של ערכת הנושא",
 + "THEME DOWNLOADER": "מוריד ערכות נושא",

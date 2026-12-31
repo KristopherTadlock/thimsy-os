@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..6f25af6e668 100644
+index 858e735ad3e..0667125b5c6 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1126,7 +1126,7 @@ index 858e735ad3e..6f25af6e668 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1747,2225 @@
+@@ -1820,82 +1747,2228 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -2205,6 +2205,9 @@ index 858e735ad3e..6f25af6e668 100644
 + "System Storage": "Sistem Depolaması",
 + "System software version %s is available.": "Sistem yazılımı %s sürümü mevcut.",
 + "THEME": "TEMA",
++ "PLATFORM SORT": "PLATFORM SIRALAMASI",
++ "RELEASE YEAR": "ÇIKIŞ YILI",
++ "NAME": "AD",
 + "THEME ASPECT RATIO": "TEMA EN-BOY ORANI",
 + "THEME COLOR SCHEME": "TEMA RENK ŞEMASI",
 + "THEME DOWNLOADER": "TEMA İNDİRİCİ",
@@ -3415,7 +3418,7 @@ index 858e735ad3e..6f25af6e668 100644
 + "Preparing PortMaster.": "PortMaster hazırlanıyor."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..6b2574ba41d 100644
+index cfdda019e0b..7ebf26bd147 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4575,7 +4578,7 @@ index cfdda019e0b..6b2574ba41d 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1747,2225 @@
+@@ -1836,82 +1747,2228 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -5654,6 +5657,9 @@ index cfdda019e0b..6b2574ba41d 100644
 + "System Storage": "系统存储",
 + "System software version %s is available.": "系统软件版本%s可用。",
 + "THEME": "主题",
++ "PLATFORM SORT": "平台排序",
++ "RELEASE YEAR": "发行年份",
++ "NAME": "名称",
 + "THEME ASPECT RATIO": "主题宽高比",
 + "THEME COLOR SCHEME": "主题配色方案",
 + "THEME DOWNLOADER": "主题下载器",
@@ -6864,7 +6870,7 @@ index cfdda019e0b..6b2574ba41d 100644
 + "Preparing PortMaster.": "正在准备 PortMaster。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..38a4c26d7a8 100644
+index dfca5685285..d39144e7a1c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -8024,7 +8030,7 @@ index dfca5685285..38a4c26d7a8 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1747,2225 @@
+@@ -1836,82 +1747,2228 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -9103,6 +9109,9 @@ index dfca5685285..38a4c26d7a8 100644
 + "System Storage": "系統儲存空間",
 + "System software version %s is available.": "系統軟體版本 %s 已可使用。",
 + "THEME": "佈景主題",
++ "PLATFORM SORT": "平台排序",
++ "RELEASE YEAR": "發行年份",
++ "NAME": "名稱",
 + "THEME ASPECT RATIO": "佈景主題長寬比",
 + "THEME COLOR SCHEME": "佈景主題配色",
 + "THEME DOWNLOADER": "佈景主題下載器",

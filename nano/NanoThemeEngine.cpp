@@ -1054,6 +1054,11 @@ int NanoMenu::esdeFocusedLibrarySystem() const {
 
 // The platforms list: the library's systems that are on and have games, then Applications and Recently
 // Played. Rebuilt into a reused member vector so there is no per-frame allocation after warmup.
+bool NanoMenu::esdeThemeSortsByRelease() const {
+    const std::string& set = mEsdeDocKey.set.empty() ? mEsdeSetName : mEsdeDocKey.set;
+    return set == nanoesdeplatforms::kTilesSet || set == "colorful-simplified-es-de";
+}
+
 void NanoMenu::esdeRebuildSysList() {
     // Remember the selected SYSTEM (not its index) so it survives the reorder below.
     int selSys = (mEsdeSysSel >= 0 && mEsdeSysSel < (int)mEsdeSysList.size())
@@ -1072,9 +1077,10 @@ void NanoMenu::esdeRebuildSysList() {
         for (auto& ch : full) ch = (char)toupper((unsigned char)ch);
         keyed.emplace_back(std::move(full), i);
     }
-    // The Colorfully themes order the platforms by release year instead (owner, 2026-12-31).
-    const std::string& set = mEsdeDocKey.set.empty() ? mEsdeSetName : mEsdeDocKey.set;
-    const bool byRelease = set == nanoesdeplatforms::kTilesSet || set == "colorful-simplified-es-de";
+    // By release year or by name: the Platform Sort row, else the theme (owner, 2026-12-31).
+    char sort[PROPERTY_VALUE_MAX] = {0};
+    property_get(nanoesdeplatforms::kSortProp, sort, "");
+    const bool byRelease = nanoesdeplatforms::byReleaseYear(sort, esdeThemeSortsByRelease());
     if (!byRelease)
         std::stable_sort(keyed.begin(), keyed.end(),
                          [](const std::pair<std::string, int>& a, const std::pair<std::string, int>& b) {
@@ -1154,7 +1160,7 @@ void NanoMenu::esdeRebuildSysList() {
         mEsdeHadReturn = !mEsdeReturn.empty();
     }
     // Recently Played is where a fresh home starts, also when the library brings it in later.
-    if (byRelease && mLastPressMs == 0 && !mEsdeHadReturn && !mEsdeInGamelist) {
+    if (esdeThemeSortsByRelease() && mLastPressMs == 0 && !mEsdeHadReturn && !mEsdeInGamelist) {
         const int at = nanoesdeplatforms::startPlace(mEsdeSysList);
         if (at >= 0 && at != mEsdeSysSel) {
             mEsdeSysSel = at;
@@ -4704,6 +4710,7 @@ void NanoMenu::renderEsde() {
         if (t == "image") {
             float x, y, w, h; rectOf(e, x, y, w, h);
             float c[4]; colorOf(e, "color", 1, 1, 1, 1, c);
+            if (nanoesdeplatforms::accentElement(mEsdeDocKey.set, gamelist, e->name)) minimaAccent(c[0], c[1], c[2]);
             // ES-DE rotates the element `rotation` degrees clockwise on screen about rotationOrigin
             // (default 0.5 0.5 = centre; GuiComponent::getTransform). drawIconTex rotates about the
             // quad centre, matching the default origin; themes use it for tilted frames/gradients
