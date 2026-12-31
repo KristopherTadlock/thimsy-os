@@ -2099,11 +2099,13 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
 
 - **A game in front changes nothing here.** The module needs nothing from Nano after its first frame
   (latched), and `umtprd` is a process of its own, outside the launch's cgroup.
-- **What the log says** (for a cable not seen, or a copy that stalls): each change of the UDC's state
-  as `udc <state>`; `uevent <source>: ...` with the extcon's lines, the cable held and the UDC, at a
-  udc, extcon or power_supply uevent whose reading differs from that source's last one (a
-  power_supply uevent is only logged, it never connects); and from the session, `uevents were lost`
-  when the kernel's receive buffer overflowed.
+- **What the log says** (for a cable not seen, or a copy that stalls): `udc <state>` for each change
+  of the UDC's state seen while a connection is up or coming up (read once a second and at a udc or
+  extcon uevent; with no connection there is no such line, so none does not mean the state stayed);
+  `uevent <source>: ...` with the extcon's lines, the cable held and the UDC, at a udc, extcon or
+  power_supply uevent whose reading differs from that source's last one (a power_supply uevent is
+  only logged, it never connects); and from the session, `uevents were lost` when the kernel's
+  receive buffer overflowed.
 - **At start, and again while unsupported.** No `usb.gadget` block: `sys.thimsy.usb.supported=0`
   for good (device.json does not change under a running session). No `/sys/class/udc/<udc>` yet --
   the port in host role at boot, a controller probing late -- or a gadget that could not be made
