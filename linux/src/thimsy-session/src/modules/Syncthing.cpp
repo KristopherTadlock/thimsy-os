@@ -605,7 +605,7 @@ void SyncthingModule::evaluate(Context& ctx) {
     if (leftover_ > 0 || stopping_) return;   // the step under way ends with evaluate again
     if (held_) {
         if (pid_ > 0) {
-            stopDaemon(ctx, "the ports' folder is being moved or grown");
+            stopDaemon(ctx, "the ports are being moved");
             return;
         }
         publish(ctx, wanted_ ? "starting" : "off", "");

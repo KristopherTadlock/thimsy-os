@@ -80,7 +80,11 @@ CONFIG_FEATURE_TAR_CREATE=y
 # PortMaster (package thimsy-portmaster): its program asks pgrep whether its
 # splash still runs before it opens its window, and ends without one when there
 # is no pgrep (CU-ARCD-APPS-PM-1); a port's end (funcs.txt's pm_finish) stops
-# gptokeyb with "pkill -9 -f". Neither is in Buildroot's default.
+# gptokeyb with "pkill -9 -f". Neither is in Buildroot's default. Its own scripts
+# compare files and look for them (portmaster-prepare, run-port).
+CONFIG_CMP=y
+CONFIG_FIND=y
+CONFIG_HEAD=y
 CONFIG_PGREP=y
 CONFIG_PKILL=y
 # What ports call themselves (CU-W40-D10-7). No taskset: PortMaster's tasksetter would then start ports with

@@ -23,8 +23,9 @@
 //     init of Thimsy's will (no breadcrumbs folder). The wizard's shared 120 s cap bounds this.
 //   result(): Done when, after start(), the boot's first drive scan has happened (BootMarks.h's
 //     firstScanDoneIn: the session's deferred-done key; rcD's breadcrumb alone does not count), the
-//     signal the drive list waits for, so the microSD step that follows sees the card. GaveUp from
-//     kDeferredGiveUpSec after deferred-start, or after start() when rcD never began, until then.
+//     signal the drive list waits for, so the microSD step that follows sees the card, and D61ports
+//     has ended after it, well or not (its ports-done; CU-PM-READY-14). GaveUp from kDeferredGiveUpSec
+//     after deferred-start, or after start() when rcD never began or D61ports does not end, until then.
 // The class takes its folder, clock and session key as options so tests drive them; the seam's
 // free functions use one with the image's.
 #pragma once
@@ -62,16 +63,16 @@ class SetupInstall {
     void start();
     // Forgets an earlier start(), so a second installing step waits again.
     void reset() { started_.store(false); }
-    // Whether the deferred work has ended since start(), or is given up on (see above).
+    // Whether the deferred work and D61ports' have ended since start(), or is given up on (see above).
     nanoseam::setupinstall::Result result() const;
-    // D60firstboot's user-facing step lines, beside the breadcrumbs.
+    // D60firstboot's and D61ports' user-facing step lines, beside the breadcrumbs.
     std::string logPath() const { return opt_.bootDir + "/setup.log"; }
 
  private:
     SetupInstallOptions opt_;
     std::atomic<bool> started_{false};
     std::atomic<double> startedAt_{0};    // uptime() at start()
-    mutable std::atomic<bool> gaveUp_{false};   // logged once
+    mutable std::atomic<bool> gaveUp_{false};   // since start(); logged once
 };
 
 }  // namespace nanolinux

@@ -6,55 +6,127 @@
 # bash from its own folder. `run-port --prepare` stops before the script:
 # thimsy-session runs that after a start (D61ports asks, CU-PM-READY-8), so that
 # the first port has nothing to wait for. It ends with 0 only when all is there.
+# `run-port --move SOURCE image|device KEY` brings ports from where they were
+# before (ports-files.py, CU-PORTS-FOLDERS-7).
 here="$(dirname "$(readlink -f "$0")")"
 . "$here/portmaster-prepare" || exit 1
-if [ $# -ne 1 ] || { [ "$1" != --prepare ] && [ ! -f "$1" ]; }; then
-	echo "usage: run-port <port script> | --prepare" >&2
-	exit 2
-fi
-# ports_home: HOME is a folder beside the ports, so what a port saves there is in
-# the image on the card with it (CU-CARD-FILES-16). In /storage, the HOME until
-# now, a port could make nothing but in .local and .cache; what it made there is
-# copied once, under a temporary name first, and stays where it was too.
-# Emulators and the browser have their folders in the same place: not a port's.
-# When it cannot be done the port starts with the HOME it had, and its saves. So
-# all is copied or nothing: a folder kept from a try that failed would be older
-# than what ports saved in the old one since. Until the copy is noted no port has
-# had this HOME, and a new try begins with nothing.
-ports_home() {
-	local home old="${HOME:-/storage}/.local/share" part f name need=0 free
-	home="$(readlink -f "$PM_PORTS")/.home"
-	mkdir -p "$home/.config" "$home/.cache" "$home/.local" || return 1
-	if [ ! -e "$home/.thimsy-copied" ]; then
-		part="$home/.thimsy-part"
-		rm -rf "$part" "$home/.local/share" && mkdir "$part" || return 1
-		set --
-		for f in "$old"/*; do
-			name="${f##*/}"
-			case "$name" in
-			cog | flycast | hakux | joey64 | mupen64plus | ppsspp | retroarch | scummvm | seedlessds | yabasanshiro2) continue ;;
-			PortMaster) continue ;;   # ports take that one for the control folder
-			esac
-			[ -e "$f" ] && [ ! -L "$f" ] || continue
-			set -- "$@" "$f"
-		done
-		if [ $# -gt 0 ]; then
-			# With too little room not even begun: it would be tried at each port's start.
-			need="$(du -skc "$@" | awk 'END { print $1 }')"
-			free="$(df -Pk "$home" | awk 'NR == 2 { print $4 }')"
-			if [ "${free:-0}" -le $((${need:-0} + 1024)) ]; then
-				pm_log "no room for the $need KB ports have in $old"
-				rm -rf "$part"
-				return 1
-			fi
-			pm_log "copying to $home: $*"
-			cp -a "$@" "$part/" || { rm -rf "$part"; return 1; }
-		fi
-		"$PM_SYNC" && mv "$part" "$home/.local/share" && "$PM_SYNC" && : > "$home/.thimsy-copied" && "$PM_SYNC" ||
-			return 1
+case "$1:$#" in
+--prepare:1) ;;
+--move:4)
+	umask 022
+	ports="$(readlink -f "$PM_PORTS")" || exit 1
+	exec python3 -I -S "$here/ports-files.py" move "$2" "$ports" "$PM_SHARE/PortMaster" "$3" "$4"
+	;;
+*)
+	if [ $# -ne 1 ] || [ ! -f "$1" ]; then
+		echo "usage: run-port <port script> | --prepare | --move <folder> image|device <key>" >&2
+		exit 2
 	fi
-	mkdir -p "$home/.local/share"
+	;;
+esac
+
+# link_home FROM TO: each entry of FROM that TO lacks becomes a link in TO. Where
+# both have a real folder, the entries in it.
+link_home() {
+	local f to
+	for f in "$1"/*; do
+		to="$2/${f##*/}"
+		case "$f" in "$saves"/.thimsy-* | "$saves"/.previous | "$saves"/older-saves) continue ;; esac
+		if [ -L "$to" ]; then
+			[ -e "$to" ] || ln -sfn "$f" "$to" || return 1
+		elif [ -d "$to" ] && [ -d "$f" ]; then
+			link_home "$f" "$to" || return 1
+		elif [ ! -e "$to" ]; then
+			ln -s "$f" "$to" || return 1
+		fi
+	done
+}
+
+has_files() {
+	[ -n "$(find "$1" -name '.thimsy-*' -prune -o -type f -print | head -n 1)" ]
+}
+
+# card_id: which card SAVES is on, or "device".
+card_id() {
+	local id
+	if [ "$(stat -c %d "$saves")" = "$(stat -c %d "$1")" ]; then
+		echo device
+		return
+	fi
+	id="$(cat "$saves/.thimsy-card" 2>/dev/null)"
+	case "$id" in "" | *[!0-9a-f-]*)
+		id="$(cat /proc/sys/kernel/random/uuid)" && echo "$id" > "$saves/.thimsy-card" || return ;;
+	esac
+	echo "$id"
+}
+
+# collect start|end: what is a file in HOME, not a link, goes to the card. Python
+# only runs when there is one.
+collect() {
+	has_files "$HOME" || return 0
+	python3 -I -S "$here/ports-files.py" home "$1" "$HOME" "$saves"
+}
+
+# ports_home: what ports save in their home folder is on the card with them, in
+# PM_PORTS/.home (CU-CARD-FILES-16). Ports make links in HOME, and the card's
+# format holds none, so HOME itself is a folder on the device: a link for each
+# thing that is on the card, and what a port adds goes there after it ran
+# (CU-PORTS-FOLDERS-5).
+# In /storage, the HOME of older systems, a port could make nothing but in .local
+# and .cache; what it made there is taken over once and stays where it was too.
+# Emulators and the browser have their folders in the same place: not a port's.
+# When it cannot be done the port starts with the HOME it had, and its saves.
+ports_home() {
+	local old="${HOME:-/storage}/.local/share" home f name id was
+	saves="$(readlink -f "$PM_PORTS")/.home"
+	home="${HOME:-/storage}/.local/ports-home"
+	mkdir -p "$home" "$saves/.config" "$saves/.local/share" "$saves/.cache" || return 1
+	# What a power cut left of another card's ports waits beside HOME for that card.
+	# The device's own goes to the card that comes, as its ports do.
+	id="$(card_id "$home")"
+	was="$(cat "$home/.thimsy-card" 2>/dev/null)"
+	case "$was" in
+	"" | device | "$id" | *[!0-9a-f-]*) ;;
+	*)
+		if has_files "$home" && [ ! -e "$home.$was" ]; then
+			mv "$home" "$home.$was" && mkdir "$home" && : > "$home/.thimsy-copied" || return 1
+		fi
+		;;
+	esac
+	mkdir -p "$home/.config" "$home/.local/share" "$home/.local/state" || return 1
+	if [ ! -e "$home/.thimsy-copied" ]; then
+		# .home/.thimsy-copied: an older system copied them to the card.
+		if [ ! -e "$saves/.thimsy-copied" ]; then
+			for f in "$old"/*; do
+				name="${f##*/}"
+				case "$name" in
+				cog | flycast | hakux | joey64 | mupen64plus | ppsspp | retroarch | scummvm | seedlessds | yabasanshiro2) continue ;;
+				PortMaster) continue ;;   # ports take that one for the control folder
+				esac
+				[ -e "$f" ] && [ ! -L "$f" ] || continue
+				# Second names of the same files, which need no room.
+				rm -rf "$home/.thimsy-part" "$home/.local/share/$name"
+				cp -al "$f" "$home/.thimsy-part" && mv "$home/.thimsy-part" "$home/.local/share/$name" || return 1
+			done
+		fi
+		"$PM_SYNC" && : > "$home/.thimsy-copied" || return 1
+	fi
 	export HOME="$home"
+	collect start
+	if [ -n "$id" ] && [ -d "$home.$id" ] && ! has_files "$home"; then
+		rm -rf "$home" && mv "$home.$id" "$home" || return 1
+		collect start
+	fi
+	[ "$(cat "$home/.thimsy-card" 2>/dev/null)" = "$id" ] || echo "$id" > "$home/.thimsy-card"
+	# Links to what is gone from the card, or was on another one.
+	find "$HOME" -type l | while IFS= read -r f; do
+		[ -e "$f" ] || case "$(readlink "$f")" in "$saves"/*) rm -f "$f" ;; esac
+	done
+	shopt -s dotglob nullglob
+	link_home "$saves" "$HOME"
+	name=$?
+	shopt -u dotglob nullglob
+	return $name
 }
 # Not PortMaster.sh: a port never runs it.
 prepare control.txt || exit 1
@@ -63,9 +135,28 @@ if [ "$1" = --prepare ]; then
 	# settings: they hold the hour until PortMaster looks for its own update, from
 	# the first start on (CU-PM-READY-2).
 	seed_config lists
-	ports_home && [ ! -e "$PM_CONTROL/.thimsy-copying" ]
+	ports_home && mkdir -p "$PM_PORTS/autoinstall" && [ ! -e "$PM_CONTROL/.thimsy-copying" ] &&
+		"$PM_SYNC" && : > "$PM_CONTROL/.thimsy-ready"
 	exit
 fi
-ports_home || pm_log "no home folder beside the ports: HOME stays $HOME"
+saves=
+ports_home || pm_log "the ports' home folder is not complete: HOME is $HOME"
+export THIMSY_PORTS_SAVES="$saves"	# mod_Thimsy.txt
 cd "$(dirname "$1")" || exit 1
-exec /bin/bash "$1"
+# The port is not this shell's end: what it saved goes to the card after it. A
+# close (the stage's TERM to the whole group) ends the port and is noted here;
+# the second one must not cut the copy, which a kill may: it goes on at the next
+# start.
+closed=
+trap 'closed=TERM' TERM
+trap 'closed=INT' INT
+trap 'closed=HUP' HUP
+/bin/bash "$1"
+rc=$?
+trap '' TERM INT HUP
+case "$HOME" in */.local/ports-home) collect end ;; esac
+if [ -n "$closed" ]; then
+	trap - TERM INT HUP
+	kill -"$closed" $$
+fi
+exit $rc

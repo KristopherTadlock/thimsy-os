@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
-index fabc43cd0d8..d65676ae0f9 100644
+index fabc43cd0d8..52cdc9f54a3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/it.json
 @@ -1,4 +1,8 @@
@@ -1146,7 +1146,7 @@ index fabc43cd0d8..d65676ae0f9 100644
   "This Device": "Questo dispositivo",
   "This build does not include the Syncthing service.": "Questa build non include il servizio Syncthing.",
   "Transferred": "Trasferito",
-@@ -1827,82 +1747,2208 @@
+@@ -1827,82 +1747,2209 @@
   "{1} devices": "{1} dispositivi",
   "{1}, {2} files": "{1}, {2} file",
   "Choose a folder on internal storage or on an SD card.": "Scegli una cartella nella memoria interna o su una scheda SD.",
@@ -3415,10 +3415,11 @@ index fabc43cd0d8..d65676ae0f9 100644
 + "Listing the pack-in games.": "Aggiunta dei giochi inclusi all'elenco.",
 + "Preparing the games drive.": "Preparazione dell'unità dei giochi.",
 + "The games drive is ready.": "L'unità dei giochi è pronta.",
-+ "The games drive will be ready after a restart.": "L'unità dei giochi sarà pronta dopo un riavvio."
++ "The games drive will be ready after a restart.": "L'unità dei giochi sarà pronta dopo un riavvio.",
++ "Preparing PortMaster.": "Preparazione di PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
-index 727476b8ab2..a2928ff5f5a 100644
+index 727476b8ab2..4ffc0c37554 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ja.json
 @@ -1,4 +1,8 @@
@@ -4545,7 +4546,7 @@ index 727476b8ab2..a2928ff5f5a 100644
   "This Device": "このデバイス",
   "This build does not include the Syncthing service.": "このビルドには Syncthing サービスが含まれていません。",
   "Transferred": "転送量",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "{1} 台のデバイス",
   "{1}, {2} files": "{1}、{2} ファイル",
   "Choose a folder on internal storage or on an SD card.": "内部ストレージまたは SD カード上のフォルダーを選んでください。",
@@ -6814,10 +6815,11 @@ index 727476b8ab2..a2928ff5f5a 100644
 + "Listing the pack-in games.": "付属のゲームを一覧に追加しています。",
 + "Preparing the games drive.": "ゲームドライブを準備しています。",
 + "The games drive is ready.": "ゲームドライブの準備ができました。",
-+ "The games drive will be ready after a restart.": "ゲームドライブは再起動後に使えるようになります。"
++ "The games drive will be ready after a restart.": "ゲームドライブは再起動後に使えるようになります。",
++ "Preparing PortMaster.": "PortMasterを準備しています。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
-index 88e9a1716f1..f0e58ac0aed 100644
+index 88e9a1716f1..93d278bd916 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ko.json
 @@ -1,4 +1,8 @@
@@ -7944,7 +7946,7 @@ index 88e9a1716f1..f0e58ac0aed 100644
   "This Device": "이 기기",
   "This build does not include the Syncthing service.": "이 빌드에는 Syncthing 서비스가 포함되어 있지 않습니다.",
   "Transferred": "전송량",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "기기 {1}대",
   "{1}, {2} files": "{1}, 파일 {2}개",
   "Choose a folder on internal storage or on an SD card.": "내부 저장소 또는 SD 카드의 폴더를 선택하세요.",
@@ -10213,14 +10215,15 @@ index 88e9a1716f1..f0e58ac0aed 100644
 + "Listing the pack-in games.": "기본 제공 게임을 목록에 추가하고 있습니다.",
 + "Preparing the games drive.": "게임 드라이브를 준비하고 있습니다.",
 + "The games drive is ready.": "게임 드라이브가 준비되었습니다.",
-+ "The games drive will be ready after a restart.": "게임 드라이브는 다시 시작한 후 준비됩니다."
++ "The games drive will be ready after a restart.": "게임 드라이브는 다시 시작한 후 준비됩니다.",
++ "Preparing PortMaster.": "PortMaster를 준비하고 있습니다."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
 new file mode 100644
-index 00000000000..8dad8cf2a6c
+index 00000000000..a515ddded5e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nb.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3955 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne kontrolleren",
@@ -14173,10 +14176,11 @@ index 00000000000..8dad8cf2a6c
 + "Listing the pack-in games.": "Lager listen over spillene som følger med.",
 + "Preparing the games drive.": "Klargjør spillstasjonen.",
 + "The games drive is ready.": "Spillstasjonen er klar.",
-+ "The games drive will be ready after a restart.": "Spillstasjonen er klar etter en omstart."
++ "The games drive will be ready after a restart.": "Spillstasjonen er klar etter en omstart.",
++ "Preparing PortMaster.": "Klargjør PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
-index 4b29a41811b..1bbb7b4f3be 100644
+index 4b29a41811b..f54677c0b6b 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/nl.json
 @@ -1,4 +1,8 @@
@@ -15303,7 +15307,7 @@ index 4b29a41811b..1bbb7b4f3be 100644
   "This Device": "Dit apparaat",
   "This build does not include the Syncthing service.": "Deze build bevat de Syncthing-service niet.",
   "Transferred": "Overgedragen",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "{1} apparaten",
   "{1}, {2} files": "{1}, {2} bestanden",
   "Choose a folder on internal storage or on an SD card.": "Kies een map op de interne opslag of op een SD-kaart.",
@@ -17572,10 +17576,11 @@ index 4b29a41811b..1bbb7b4f3be 100644
 + "Listing the pack-in games.": "De meegeleverde games worden aan de lijst toegevoegd.",
 + "Preparing the games drive.": "Het gamestation wordt voorbereid.",
 + "The games drive is ready.": "Het gamestation is gereed.",
-+ "The games drive will be ready after a restart.": "Het gamestation is gereed na opnieuw opstarten."
++ "The games drive will be ready after a restart.": "Het gamestation is gereed na opnieuw opstarten.",
++ "Preparing PortMaster.": "PortMaster wordt voorbereid."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
-index 15afaff1086..1ee73ba2328 100644
+index 15afaff1086..c7cba2b9f56 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pl.json
 @@ -1,4 +1,8 @@
@@ -18703,7 +18708,7 @@ index 15afaff1086..1ee73ba2328 100644
   "This Device": "To urządzenie",
   "This build does not include the Syncthing service.": "Ta kompilacja nie zawiera usługi Syncthing.",
   "Transferred": "Przesłano",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "{1} urządzeń",
   "{1}, {2} files": "{1}, {2} plików",
   "Choose a folder on internal storage or on an SD card.": "Wybierz folder w pamięci wewnętrznej lub na karcie SD.",
@@ -20972,10 +20977,11 @@ index 15afaff1086..1ee73ba2328 100644
 + "Listing the pack-in games.": "Dodawanie dołączonych gier do listy.",
 + "Preparing the games drive.": "Przygotowywanie dysku gier.",
 + "The games drive is ready.": "Dysk gier jest gotowy.",
-+ "The games drive will be ready after a restart.": "Dysk gier będzie gotowy po ponownym uruchomieniu."
++ "The games drive will be ready after a restart.": "Dysk gier będzie gotowy po ponownym uruchomieniu.",
++ "Preparing PortMaster.": "Przygotowywanie PortMastera."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
-index 319c4a507b1..d17efa3b8f1 100644
+index 319c4a507b1..c9cb2c68324 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/pt.json
 @@ -1,4 +1,8 @@
@@ -22102,7 +22108,7 @@ index 319c4a507b1..d17efa3b8f1 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilação não inclui o serviço Syncthing.",
   "Transferred": "Transferido",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} ficheiros",
   "Choose a folder on internal storage or on an SD card.": "Escolha uma pasta no armazenamento interno ou num cartão SD.",
@@ -24371,10 +24377,11 @@ index 319c4a507b1..d17efa3b8f1 100644
 + "Listing the pack-in games.": "A adicionar os jogos incluídos à lista.",
 + "Preparing the games drive.": "A preparar a unidade de jogos.",
 + "The games drive is ready.": "A unidade de jogos está pronta.",
-+ "The games drive will be ready after a restart.": "A unidade de jogos estará pronta após reiniciar."
++ "The games drive will be ready after a restart.": "A unidade de jogos estará pronta após reiniciar.",
++ "Preparing PortMaster.": "A preparar o PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
-index 82805fed7da..99384942eba 100644
+index 82805fed7da..6eda5e9a2b8 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ru.json
 @@ -1,4 +1,8 @@
@@ -25501,7 +25508,7 @@ index 82805fed7da..99384942eba 100644
   "This Device": "Это устройство",
   "This build does not include the Syncthing service.": "Эта сборка не содержит службу Syncthing.",
   "Transferred": "Передано",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "{1} устройств",
   "{1}, {2} files": "{1}, файлов: {2}",
   "Choose a folder on internal storage or on an SD card.": "Выберите папку во внутренней памяти или на SD-карте.",
@@ -27770,14 +27777,15 @@ index 82805fed7da..99384942eba 100644
 + "Listing the pack-in games.": "Добавление игр из комплекта в список.",
 + "Preparing the games drive.": "Подготовка диска игр.",
 + "The games drive is ready.": "Диск игр готов.",
-+ "The games drive will be ready after a restart.": "Диск игр будет готов после перезапуска."
++ "The games drive will be ready after a restart.": "Диск игр будет готов после перезапуска.",
++ "Preparing PortMaster.": "Подготовка PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
 new file mode 100644
-index 00000000000..e62edaf35f0
+index 00000000000..75da4efa286
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/sv.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3955 @@
 +{
 + "Player %d": "Spelare %d",
 + "This controller": "Den här handkontrollen",
@@ -31730,14 +31738,15 @@ index 00000000000..e62edaf35f0
 + "Listing the pack-in games.": "Lägger till de medföljande spelen i listan.",
 + "Preparing the games drive.": "Förbereder spelenheten.",
 + "The games drive is ready.": "Spelenheten är redo.",
-+ "The games drive will be ready after a restart.": "Spelenheten är redo efter en omstart."
++ "The games drive will be ready after a restart.": "Spelenheten är redo efter en omstart.",
++ "Preparing PortMaster.": "Förbereder PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
 new file mode 100644
-index 00000000000..57375a2ff2c
+index 00000000000..703090ac34e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/th.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3955 @@
 +{
 + "Player %d": "ผู้เล่น %d",
 + "This controller": "คอนโทรลเลอร์ตัวนี้",
@@ -35690,5 +35699,6 @@ index 00000000000..57375a2ff2c
 + "Listing the pack-in games.": "กำลังเพิ่มเกมที่แถมมาลงในรายการ",
 + "Preparing the games drive.": "กำลังเตรียมไดรฟ์เกม",
 + "The games drive is ready.": "ไดรฟ์เกมพร้อมแล้ว",
-+ "The games drive will be ready after a restart.": "ไดรฟ์เกมจะพร้อมหลังจากรีสตาร์ท"
++ "The games drive will be ready after a restart.": "ไดรฟ์เกมจะพร้อมหลังจากรีสตาร์ท",
++ "Preparing PortMaster.": "กำลังเตรียม PortMaster"
 +}

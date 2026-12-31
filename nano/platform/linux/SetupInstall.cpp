@@ -61,15 +61,21 @@ nanoseam::setupinstall::Result SetupInstall::result() const {
     const DeferredMarks m = readDeferredMarks(opt_.bootDir, opt_.uptime(), opt_.sessionDeferredDone());
     // The signal the drive list waits for (BootMarks.h's firstScanDoneIn): the session's key, not
     // rcD's breadcrumb alone, so the microSD step that follows sees the drives D60firstboot made.
-    if (m.sessionDone || !m.folder) return Result::Done;
+    // Then D61ports' work, which begins after it: PortMaster is ready before the home shows. How that
+    // went does not matter here, a port's own start does what is missing (CU-PM-READY-14).
+    if (!m.folder || (m.sessionDone && m.portsDone)) return Result::Done;
     // rcD started more than kDeferredGiveUpSec ago (killed, or hung in a script), or never began,
-    // or ended without the session saying so, within kDeferredGiveUpSec of start(): the wizard says
-    // so and lets the user go on rather than waiting for the boot.
-    const bool stale = firstScanDoneIn(m);
-    const bool late = m.startedAt < 0 && m.now - startedAt_.load() > kDeferredGiveUpSec;
-    if (!stale && !late) return Result::Running;
+    // or ended without the session saying so, or D61ports has not ended, within kDeferredGiveUpSec of
+    // start(): the wizard says so and lets the user go on rather than waiting for the boot. It stays so
+    // until the end: rcD's own end, with D61ports still at work, does not take the way on back.
+    const bool stale = !m.sessionDone && firstScanDoneIn(m);
+    const bool late = (m.sessionDone || m.startedAt < 0) && m.now - startedAt_.load() > kDeferredGiveUpSec;
+    if (!stale && !late && !gaveUp_.load()) return Result::Running;
     if (!gaveUp_.exchange(true)) {
-        if (m.done) {
+        if (m.sessionDone) {
+            ALOGW("setup: PortMaster is not ready %.0f s after the installing step started; the user "
+                  "may go on", m.now - startedAt_.load());
+        } else if (m.done) {
             ALOGW("setup: the deferred boot work ended but the session has not said so %.0f s "
                   "after the installing step started; the user may go on", m.now - startedAt_.load());
         } else if (stale) {
@@ -100,6 +106,7 @@ bool ready() { return install().ready(); }
 void start() { install().start(); }
 Result result() { return install().result(); }
 std::string logPath() { return install().logPath(); }
+bool scanGamesAhead() { return true; }
 bool markProvisioned() { return true; }
 void markProvisionedEarly() {}
 

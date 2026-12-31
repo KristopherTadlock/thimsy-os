@@ -1032,6 +1032,9 @@ private:
     void setupLogTailThreadFunc();
     setuprules::Page setupInstallPage() const;   // what the installing page shows and takes
     void setupInstallContinue();
+    bool setupMayScan() const;            // the games' scan under the wizard's pages (SetupScan)
+    std::string setupScanPlaces();        // what it reads from: the mounted drives, ES-DE's ROM folder
+    void setupScanDrop();                 // what it found, or is still finding, is not used
     static void setupProvisionAsync();    // the platform's provisioning marks, off the render thread
     static void setupProvisionResume();   // again at a start, when a finished setup did not get to them
     void renderSetupLanguage();
@@ -7625,6 +7628,7 @@ private:
     std::atomic<bool> mBgScanResultReady;     // set by thread, cleared by render loop
     std::atomic<bool> mBgScanThreadRunning;   // true while thread is active
     bool mBgScanAgain = false;                // a rescan was asked for while one was running
+    SetupScan mSetupScan;                     // the scan under the setup wizard's last pages
     LibraryRead mLibraryRead;                 // whether "no games" can be said yet (NanoLibraryRead.h)
     int64_t mBgScanLastMs = 0;                // when the last scan's results were taken (elapsedRealtime), 0 = none yet
     // The thread entry point, on copies of the systems and of each one's platformGamesFor.

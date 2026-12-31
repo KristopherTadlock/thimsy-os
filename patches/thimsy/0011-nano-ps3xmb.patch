@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..793befdb1bd 100644
+index 858e735ad3e..3789fcc88b9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1126,7 +1126,7 @@ index 858e735ad3e..793befdb1bd 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -3395,10 +3395,11 @@ index 858e735ad3e..793befdb1bd 100644
 + "Listing the pack-in games.": "Birlikte gelen oyunlar listeleniyor.",
 + "Preparing the games drive.": "Oyun sürücüsü hazırlanıyor.",
 + "The games drive is ready.": "Oyun sürücüsü hazır.",
-+ "The games drive will be ready after a restart.": "Oyun sürücüsü yeniden başlatmanın ardından hazır olacak."
++ "The games drive will be ready after a restart.": "Oyun sürücüsü yeniden başlatmanın ardından hazır olacak.",
++ "Preparing PortMaster.": "PortMaster hazırlanıyor."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..afa24882e29 100644
+index cfdda019e0b..83c9d0264bd 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4558,7 +4559,7 @@ index cfdda019e0b..afa24882e29 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1747,2208 @@
+@@ -1836,82 +1747,2209 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -6827,10 +6828,11 @@ index cfdda019e0b..afa24882e29 100644
 + "Listing the pack-in games.": "正在将附带的游戏加入列表。",
 + "Preparing the games drive.": "正在准备游戏驱动器。",
 + "The games drive is ready.": "游戏驱动器已就绪。",
-+ "The games drive will be ready after a restart.": "游戏驱动器将在重新启动后就绪。"
++ "The games drive will be ready after a restart.": "游戏驱动器将在重新启动后就绪。",
++ "Preparing PortMaster.": "正在准备 PortMaster。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..a12e7ca3d3a 100644
+index dfca5685285..ada32a3a042 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -7990,7 +7992,7 @@ index dfca5685285..a12e7ca3d3a 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1747,2208 @@
+@@ -1836,82 +1747,2209 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -10259,5 +10261,6 @@ index dfca5685285..a12e7ca3d3a 100644
 + "Listing the pack-in games.": "正在將附贈的遊戲加入清單。",
 + "Preparing the games drive.": "正在準備遊戲磁碟機。",
 + "The games drive is ready.": "遊戲磁碟機已就緒。",
-+ "The games drive will be ready after a restart.": "遊戲磁碟機將在重新啟動後就緒。"
++ "The games drive will be ready after a restart.": "遊戲磁碟機將在重新啟動後就緒。",
++ "Preparing PortMaster.": "正在準備 PortMaster。"
  }

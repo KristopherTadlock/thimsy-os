@@ -19268,7 +19268,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..15e3fe640be 100644
+index 41460c4134e..fcefd28f22c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20395,7 +20395,7 @@ index 41460c4134e..15e3fe640be 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1749,2206 @@
+@@ -1822,82 +1749,2207 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -22662,14 +22662,15 @@ index 41460c4134e..15e3fe640be 100644
 + "Listing the pack-in games.": "جارٍ إدراج الألعاب المرفقة في القائمة.",
 + "Preparing the games drive.": "جارٍ تجهيز محرك الألعاب.",
 + "The games drive is ready.": "محرك الألعاب جاهز.",
-+ "The games drive will be ready after a restart.": "سيكون محرك الألعاب جاهزًا بعد إعادة التشغيل."
++ "The games drive will be ready after a restart.": "سيكون محرك الألعاب جاهزًا بعد إعادة التشغيل.",
++ "Preparing PortMaster.": "جارٍ تجهيز PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..362f6053ac4
+index 00000000000..4cf2b7098b1
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3955 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -26622,10 +26623,11 @@ index 00000000000..362f6053ac4
 + "Listing the pack-in games.": "Opretter listen over de medfølgende spil.",
 + "Preparing the games drive.": "Klargør spildrevet.",
 + "The games drive is ready.": "Spildrevet er klar.",
-+ "The games drive will be ready after a restart.": "Spildrevet er klar efter en genstart."
++ "The games drive will be ready after a restart.": "Spildrevet er klar efter en genstart.",
++ "Preparing PortMaster.": "Klargør PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..050a49cb9ca 100644
+index 807f860d69d..7e57671ff0c 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27752,7 +27754,7 @@ index 807f860d69d..050a49cb9ca 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -30021,14 +30023,15 @@ index 807f860d69d..050a49cb9ca 100644
 + "Listing the pack-in games.": "Die mitgelieferten Spiele werden aufgelistet.",
 + "Preparing the games drive.": "Das Spielelaufwerk wird vorbereitet.",
 + "The games drive is ready.": "Das Spielelaufwerk ist bereit.",
-+ "The games drive will be ready after a restart.": "Das Spielelaufwerk ist nach einem Neustart bereit."
++ "The games drive will be ready after a restart.": "Das Spielelaufwerk ist nach einem Neustart bereit.",
++ "Preparing PortMaster.": "PortMaster wird vorbereitet."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..5f46e36bd25
+index 00000000000..c74f0644749
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3955 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -33981,10 +33984,11 @@ index 00000000000..5f46e36bd25
 + "Listing the pack-in games.": "Καταχώριση των παιχνιδιών που περιλαμβάνονται.",
 + "Preparing the games drive.": "Προετοιμασία της μονάδας παιχνιδιών.",
 + "The games drive is ready.": "Η μονάδα παιχνιδιών είναι έτοιμη.",
-+ "The games drive will be ready after a restart.": "Η μονάδα παιχνιδιών θα είναι έτοιμη μετά από επανεκκίνηση."
++ "The games drive will be ready after a restart.": "Η μονάδα παιχνιδιών θα είναι έτοιμη μετά από επανεκκίνηση.",
++ "Preparing PortMaster.": "Προετοιμασία του PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..7c1e58ab69f 100644
+index 8735fdbe40f..191feb204e3 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -35142,7 +35146,7 @@ index 8735fdbe40f..7c1e58ab69f 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1747,2208 @@
+@@ -1834,82 +1747,2209 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -37411,14 +37415,15 @@ index 8735fdbe40f..7c1e58ab69f 100644
 + "Listing the pack-in games.": "Añadiendo los juegos incluidos a la lista.",
 + "Preparing the games drive.": "Preparando la unidad de juegos.",
 + "The games drive is ready.": "La unidad de juegos está lista.",
-+ "The games drive will be ready after a restart.": "La unidad de juegos estará lista después de reiniciar."
++ "The games drive will be ready after a restart.": "La unidad de juegos estará lista después de reiniciar.",
++ "Preparing PortMaster.": "Preparando PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..6f84e1f32a4
+index 00000000000..44906376db8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3955 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -41371,10 +41376,11 @@ index 00000000000..6f84e1f32a4
 + "Listing the pack-in games.": "Luetteloidaan mukana tulevat pelit.",
 + "Preparing the games drive.": "Valmistellaan peliasemaa.",
 + "The games drive is ready.": "Peliasema on valmis.",
-+ "The games drive will be ready after a restart.": "Peliasema on valmis uudelleenkäynnistyksen jälkeen."
++ "The games drive will be ready after a restart.": "Peliasema on valmis uudelleenkäynnistyksen jälkeen.",
++ "Preparing PortMaster.": "Valmistellaan PortMasteria."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..11422fb2d2d 100644
+index 0ced4d0cba7..eef9acff87a 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -42502,7 +42508,7 @@ index 0ced4d0cba7..11422fb2d2d 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1747,2208 @@
+@@ -1820,82 +1747,2209 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -44771,14 +44777,15 @@ index 0ced4d0cba7..11422fb2d2d 100644
 + "Listing the pack-in games.": "Ajout des jeux fournis à la liste.",
 + "Preparing the games drive.": "Préparation du lecteur de jeux.",
 + "The games drive is ready.": "Le lecteur de jeux est prêt.",
-+ "The games drive will be ready after a restart.": "Le lecteur de jeux sera prêt après un redémarrage."
++ "The games drive will be ready after a restart.": "Le lecteur de jeux sera prêt après un redémarrage.",
++ "Preparing PortMaster.": "Préparation de PortMaster."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..3a1dfc86b7d
+index 00000000000..45df77c7d7b
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3954 @@
+@@ -0,0 +1,3955 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -48731,5 +48738,6 @@ index 00000000000..3a1dfc86b7d
 + "Listing the pack-in games.": "מוסיף את המשחקים המצורפים לרשימה.",
 + "Preparing the games drive.": "מכין את כונן המשחקים.",
 + "The games drive is ready.": "כונן המשחקים מוכן.",
-+ "The games drive will be ready after a restart.": "כונן המשחקים יהיה מוכן לאחר הפעלה מחדש."
++ "The games drive will be ready after a restart.": "כונן המשחקים יהיה מוכן לאחר הפעלה מחדש.",
++ "Preparing PortMaster.": "מכין את PortMaster."
 +}

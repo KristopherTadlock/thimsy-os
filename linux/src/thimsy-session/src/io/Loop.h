@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Thimsy OS contributors
 //
-// A file on a free loop device, for a mount of it: Syncthing's pack (read-only), the ports' image
-// (core/PortsImage.h) and the programs on the games drive (io/ProgramMounts.h).
+// A file on a free loop device, for a mount of it: Syncthing's pack and the ports' image of an older
+// system (read-only, core/PortsFolder.h) and the programs on the games drive (io/ProgramMounts.h).
 #pragma once
 
 #include <string>

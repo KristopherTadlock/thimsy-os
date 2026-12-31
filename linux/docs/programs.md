@@ -293,8 +293,8 @@ missing or does not mount is left out, and the launch goes on.
 ### 4.2 Covers
 
 In each launch's own namespace, and Syncthing's, after its drives are attached: an empty read-only tmpfs over
-`<drive>/Linux`, and an empty read-only file over `<drive>/Thimsy/PortMaster.img`, on every drive that has
-them. The child makes them itself; the session keeps no staged tree. Nano, File Transfer, USB and updates see
+`<drive>/Linux`, and an empty read-only file over `<drive>/Thimsy/PortMaster.img` (an older system's, until its
+ports are moved), on every drive that has them. The child makes them itself; the session keeps no staged tree. Nano, File Transfer, USB and updates see
 the real folder: it is the user's.
 
 **Before each unmount of a drive the session takes its covers off again**, in the namespaces of the launches

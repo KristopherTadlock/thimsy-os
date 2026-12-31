@@ -13,8 +13,8 @@
 //   and gives it its own /tmp.
 //
 // The copies are private mounts: what the child mounts on them stays in its namespace. The drives, and
-// the ports' image, stay at their own mount points, so an eject in the session's namespace still reaches
-// the launch.
+// the ports' folder of one, stay at their own mount points, so an eject in the session's namespace still
+// reaches the launch.
 //
 // A drive's copy also has what is mounted on the drive, and follows it: the cover over the swap file's
 // folder (core/SwapCover.h) is on it whether it was mounted before the launch or comes during it, and is
@@ -60,8 +60,8 @@ class ViewSys {
     // A detached copy of the mount at the folder; withMounts: and of the mounts below it.
     virtual int cloneTree(int folderFd, bool withMounts, int* treeFd) = 0;
     // The copy's settings, in one call: a private mount, or with follow one that gets what is mounted on
-    // and unmounted from the original later (a slave), these MS_NOSUID, MS_NODEV, MS_NOEXEC and
-    // MS_RDONLY, links followed again, and the ids mapped by the user namespace (nsFd < 0: not mapped).
+    // and unmounted from the original later (a slave), these MS_NOSUID, MS_NODEV, MS_NOEXEC, MS_RDONLY
+    // and kMayExec, links followed again, and the ids mapped by the user namespace (nsFd < 0: not mapped).
     virtual int setTree(int treeFd, int nsFd, unsigned long flags, bool follow) = 0;
     // A link's target.
     virtual int readLink(const std::string& path, std::string* target) = 0;
@@ -84,9 +84,13 @@ class ViewSys {
 
 ViewSys& realViewSys();
 
+// Beside the MS_ flags of a view: programs run from it though the mount it is copied from says noexec. A bit
+// mount(2) has no use for; no mount call gets it.
+constexpr unsigned long kMayExec = 1ul << 31;
+
 // What mount_setattr puts on a copied view and takes off it for these mount flags. A copy has the marks of the
 // mount it is made of, and its drive's nosymfollow has to go for a launch, whose saves are links; a USB slot's
-// flags ask for it (ROOT-ORDERS-2).
+// flags ask for it (ROOT-ORDERS-2). Its noexec stays, but with kMayExec.
 void viewMarks(unsigned long flags, uint64_t* set, uint64_t* clear);
 
 // Mounts the folder's file system at `to` as well, with these flags and what is mounted on it now and
@@ -123,7 +127,7 @@ class PreparedViews {
     struct Tree {
         std::string path;
         int fd = -1;        // -1: hidden, an empty folder goes there
-        // A file system of its own is mounted there (the ports' image): the view takes its place, as a
+        // Something is mounted there (a drive's folder, for the ports): the view takes its place, as a
         // drive's does.
         bool mounted = false;
     };

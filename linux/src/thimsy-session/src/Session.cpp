@@ -40,7 +40,7 @@
 #include "core/Module.h"
 #include "core/NanoJail.h"
 #include "core/NodePolicy.h"
-#include "core/PortsImage.h"
+#include "core/PortsFolder.h"
 #include "core/PowerWatch.h"
 #include "core/Requests.h"
 #include "core/SleepPlan.h"
@@ -1241,7 +1241,7 @@ void Session::adoptMounts() {
         if (m.mountPoint.compare(0, 9, "/storage/") != 0 || m.source.compare(0, 5, "/dev/") != 0) continue;
         std::string id = m.mountPoint.substr(9);
         if (id.empty() || id.find('/') != std::string::npos) continue;
-        if (m.mountPoint == portsimage::kPortsDir) continue;   // the ports' image: the PortsImage module's
+        if (m.mountPoint == portsfolder::kPortsDir) continue;   // a drive's folder: the PortsFolder module's
         // A mount its device knows nothing of is of a card pulled while no session ran: the card, put
         // in again, is another device. Taken for that card's, it would take saves and lose them.
         if (!opts_.fakeHw && deviceHold(P(m.source)) == DeviceHold::Free) {

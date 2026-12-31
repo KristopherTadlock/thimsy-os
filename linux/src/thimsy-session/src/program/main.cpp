@@ -21,7 +21,7 @@
 #include "io/Proc.h"
 #include "io/ProgramFiles.h"
 #include "io/ProgramMounts.h"
-#include "modules/PortsImage.h"
+#include "modules/PortsFolder.h"
 #include "thimsy/atomic_file.h"
 
 using namespace thimsy;
@@ -60,7 +60,7 @@ int main(int argc, char** argv) {
     const programs::Program* p = programs::byId(list, id);
     if (!p) return say(kNotThere, "no program " + id);
     text.clear();
-    readFile(portsimage::kVolumesFile, &text);
+    readFile(portsfolder::kVolumesFile, &text);
     const programs::GamesDrive drive = programs::gamesDriveOf(text);
     if (drive.path.empty()) return say(kNotThere, "the games drive is not there");
 

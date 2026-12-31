@@ -21,6 +21,9 @@ inline constexpr const char* kDir = "/run/thimsy/boot";
 // /proc/uptime's first field gives them (CLOCK_BOOTTIME).
 inline constexpr const char* kDeferredStart = "deferred-start";
 inline constexpr const char* kDeferredDone = "deferred-done";
+// D61ports' work in the background after deferred-done has ended, well or not, or there was none
+// (CU-PM-READY-14): the setup wizard waits for it.
+inline constexpr const char* kPortsDone = "ports-done";
 // "1" once rcD has finished AND the session has read the uevents that were waiting then; "0" from the
 // session's start until that.
 inline constexpr const char* kDeferredDoneKey = "sys.thimsy.boot.deferred_done";

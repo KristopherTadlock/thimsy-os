@@ -303,8 +303,8 @@ class CommittedRecipes(unittest.TestCase):
         self.assertNotIn("BR2_PACKAGE_7ZIP", pm_cfg)
         frag = (LINUX / "configs/fragments/features/portmaster.fragment").read_text(encoding="utf-8")
         self.assertIn("BR2_PACKAGE_P7ZIP_7ZA=y", frag.splitlines())
-        prepare = (LINUX / "package/thimsy-portmaster/portmaster-prepare").read_text(encoding="utf-8")
-        self.assertIn('PM_7ZZ="${THIMSY_7ZZ:-/usr/bin/7za}"', prepare)
+        tool = (LINUX / "package/thimsy-portmaster/7zzs").read_text(encoding="utf-8")
+        self.assertIn('exec /usr/bin/7za "$@"\n', tool)
 
     def test_core_recipes_use_the_shared_macro(self):
         for d in lp.package_dirs(LINUX):

@@ -45,6 +45,11 @@
 # folder), and a planted key naming this pack would skip the check.
 # The old name is left unused (S00base's old_names removes it before Nano
 # at every boot): the pack is checked again.
+#
+# In the background and at the lowest priority (CU-SETUP-WORK-3): rcD ends, and
+# with it the setup wizard's page and D61ports go on, without waiting for the
+# sums. A shutdown ends it with every other program: the key is written last,
+# so the next boot checks again.
 . "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
 
 TAG=D62fwcheck
@@ -113,6 +118,13 @@ publish() {
 	return 1
 }
 
+# sum FILE: sha256sum's line for FILE, giving way to everything.
+sum() {
+	set -- "$SHA256SUM" "$1"
+	command -v "$READAHEAD" > /dev/null 2>&1 && set -- "$READAHEAD" --run - "$@"
+	"$@" 2>/dev/null
+}
+
 check_pack() {
 	if [ ! -r "$INFO/firmware.json" ]; then
 		thimsy_log $TAG "no firmware pack to check"
@@ -163,7 +175,7 @@ check_pack() {
 			bad=$((bad + 1))
 			continue
 		fi
-		got=$("$SHA256SUM" "$f" 2>/dev/null) || got=
+		got=$(sum "$f") || got=
 		got=${got%% *}
 		if [ "$got" != "$want" ]; then
 			printf 'differs %s\n' "$p" >> "$tmp"
@@ -200,7 +212,14 @@ check_pack() {
 }
 
 case ${1:-start} in
-start) check_pack || thimsy_warn $TAG "the check could not be written" ;;
+start)
+	# exec: redirected as a whole, the function's shell would keep copies of
+	# rcD's descriptors.
+	(
+		exec < /dev/null > /dev/null 2>&1
+		check_pack || thimsy_warn $TAG "the check could not be written"
+	) &
+	;;
 stop) ;;
 *)
 	echo "usage: $0 start|stop" >&2

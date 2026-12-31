@@ -2652,8 +2652,10 @@ void NanoMenu::forceRescanAllSystems() {
         to.deviceSources = from.deviceSources;
         to.disabledDefaultFolders = from.disabledDefaultFolders;
     }
+    const bool underSetup = mSetupScan.holds(mSetupWizardActive);
     std::thread([this, running = mWorkerExit.enter(), quit = mWorkerExit.quitAsker(), systems = std::move(systems),
-                 platform = std::move(platform)]() mutable {
+                 platform = std::move(platform), underSetup]() mutable {
+        if (underSetup) nanoThreadNormalPriority();   // not the render thread's, which draws the wizard
         bgScanThreadFunc(std::move(systems), platform, quit);
     }).detach();
 }

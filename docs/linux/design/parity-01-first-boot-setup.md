@@ -25,7 +25,7 @@ What Android's `setup.sh` does, and what Linux needs of it. The base script is n
 | MTP as the default USB mode (25-usb-mtp) | thimsy-session's Usb module serves MTP by default (OA-60, MTP Q1). |
 | Add Beneath a Steel Sky to `scummvm.ini` (46-scummvm-game) | Nano adds the section once the games drive has the game, and once only (DECISIONS CU-SCUMMVM-SKY-1). |
 
-So the only Linux first-boot work that the wizard should wait for is the deferred boot work (the games drive, the pack-ins and the scrape reload), which is root's and already runs in `D60firstboot`. rcD leaves `/run/thimsy/boot/deferred-done` when every deferred script has ended (`linux/docs/init.md:101-109`), and Linux's Volumes seam already reads that marker (`nano/platform/linux/Volumes.cpp:100`).
+(Since CU-PM-READY-14 it waits for `D61ports` too.) So the only Linux first-boot work that the wizard should wait for is the deferred boot work (the games drive, the pack-ins and the scrape reload), which is root's and already runs in `D60firstboot`. rcD leaves `/run/thimsy/boot/deferred-done` when every deferred script has ended (`linux/docs/init.md:101-109`), and Linux's Volumes seam already reads that marker (`nano/platform/linux/Volumes.cpp:100`).
 
 ## Goal
 
@@ -110,7 +110,7 @@ rcS, then Nano starts (no `setup_done`), wizard Welcome to Time Zone while rcD r
 
 ## Risks
 
-- A deferred script that never ends (a hung `D40time` or `D62fwcheck`) holds the page until 300 s after `deferred-start`, Volumes' give-up, then the page says that it takes longer than expected and takes A Continue; logged once. Android's `result()` has no give-up (setup.sh always writes `setupwizard_done`; the page's own 10 minutes without a log line cover one that is killed); Linux needs one because rcD can be killed or hang, and an rcD that never begins is given up 300 s after `start()`.
+- A deferred script that never ends (a hung `D40time` or `D60firstboot`; not `D62fwcheck`, whose sums run in the background, CU-SETUP-WORK-3) holds the page until 300 s after `deferred-start`, Volumes' give-up, then the page says that it takes longer than expected and takes A Continue; logged once. Android's `result()` has no give-up (setup.sh always writes `setupwizard_done`; the page's own 10 minutes without a log line cover one that is killed); Linux needs one because rcD can be killed or hang, and an rcD that never begins is given up 300 s after `start()`.
 - The page waits for the session's `sys.thimsy.boot.deferred_done`, which a session started again sets too when it finds rcD's `deferred-done` of this boot (CU-SESSION-ROWS-1). If no session ever sets it, the give-up ends the wait; no risk of waiting forever.
 - The microSD step on Linux offers moves onto the drive the device already boots from. "Keep ES-DE on microSD" is a no-op there (the folder is already the store); "Emulator files" is a real move through the Linux store seams and is the one path in this wizard not yet run on a device. Device check 3 covers it.
 - `setup.log` is written by root and read by Nano; if `D60firstboot` cannot write it (a full `/run`), the page shows only "Starting system configuration..." and "Configuration Complete", as Android's does with no log.

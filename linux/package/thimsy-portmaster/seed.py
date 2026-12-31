@@ -149,7 +149,8 @@ def add_cover(seed: Path, esde: str) -> None:
 
 
 def game(seed: Path, ports: Path, esde: str) -> int:
-    os.nice(19)   # D61ports has it give way to a game (thimsy-readahead --run -), where the image has that
+    if not os.environ.get("THIMSY_PORTS_SETUP"):   # the setup wizard waits for it, and no game runs
+        os.nice(19)   # D61ports has it give way to a game (thimsy-readahead --run -), where the system has that
     if os.geteuid() == 0:
         os.setgroups([])
         os.setgid(NANO)
@@ -183,7 +184,7 @@ def game(seed: Path, ports: Path, esde: str) -> int:
         if (part / name).exists() and not os.path.lexists(ports / name):
             os.rename(part / name, ports / name)
     if not all(os.path.lexists(ports / n) for n in names):
-        # PortMaster was opened meanwhile and the folder has moved into the card's image.
+        # The games drive went or came meanwhile: another folder is there now.
         print("seed.py: %s changed during the copy" % ports, file=sys.stderr)
         return 3
     stamp.touch()

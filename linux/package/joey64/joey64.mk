@@ -12,9 +12,9 @@
 # included), against a glibc no newer than the image's (the fork's REQUIREMENTS); the install's ELF check
 # below refuses one that needs a newer GLIBC_ version or a library the image lacks.
 # Version: the fork's Linux release tag without its v: main's versionName (0.2.18) and the Linux release's own
-# number (-linux3), v0.2.18-linux3 on ac48215fad12764c4011b113215bd0eef88baa7d. joey64.hash pins the release's
+# number (-linux4), v0.2.18-linux4 on e0178b4eb70c274923bfdf82fe8e8746a276c45c. joey64.hash pins the release's
 # files; the pin moves with the fork's releases.
-JOEY64_VERSION = 0.2.18-linux3
+JOEY64_VERSION = 0.2.18-linux4
 JOEY64_SOURCE = joey64-$(JOEY64_VERSION)-linux-aarch64.tar.gz
 JOEY64_SITE = https://github.com/KristopherTadlock/Joey64/releases/download/v$(JOEY64_VERSION)
 # legal-info keeps the corresponding source: the fork at the tagged commit (the tarball's SOURCE.txt names
@@ -25,7 +25,7 @@ JOEY64_SITE = https://github.com/KristopherTadlock/Joey64/releases/download/v$(J
 # unless it is a whole URL, and legal-info saves each beside the actual source (pkg-generic.mk). Both move
 # with the pin. The fork's own source is named there too: it is downloaded with the rest, not only for
 # legal-info, because Joey64's icon is in it and not in the release tarball (JOEY64_INSTALL_APP_ICON).
-JOEY64_CORE_VERSION = 959868eb5ff73ad9c86ec83a48eded1aa454a0f4
+JOEY64_CORE_VERSION = 34020b5bdd3d10b38b9e09dcd436cf66ea8c92b3
 JOEY64_JDK_VERSION = 21.0.13.1
 JOEY64_JDK_BUILD = 2
 JOEY64_EXTRA_DOWNLOADS = \
@@ -35,7 +35,7 @@ JOEY64_EXTRA_DOWNLOADS = \
 JOEY64_ACTUAL_SOURCE_TARBALL = joey64-$(JOEY64_VERSION)-source.tar.gz
 JOEY64_ACTUAL_SOURCE_SITE = $(call github,KristopherTadlock,Joey64,v$(JOEY64_VERSION))
 JOEY64_LICENSE = GPL-3.0+ (Joey64), GPL-3.0 (the RMG voice word list), GPL-2.0+ (mupen64plus core, RSP HLE), \
-	GPL-2.0 (GLideN64), GPL-2.0 with Classpath-exception-2.0 (JRE), \
+	GPL-2.0 (GLideN64), GPL-2.0+ (Glide64), GPL-2.0 with Classpath-exception-2.0 (JRE), \
 	LGPL-3.0+ (GNU lightning), MIT or LGPL-3.0 (parallel-RSP), MPL-2.0 (librashader), \
 	Apache-2.0 (Compose, Kotlin, AndroidX, Skiko, vosk, sqlite-jdbc, Okio, Commons Compress), \
 	BSD-3-Clause (Skia, protobuf, zstd, miniupnpc, libnatpmp), BSD-2-Clause (LZ4, xxHash), \
@@ -51,6 +51,7 @@ JOEY64_LICENSE_FILES = \
 	share/joey64/licenses/ares.txt \
 	share/joey64/licenses/compose-multiplatform.txt \
 	share/joey64/licenses/cxd4.txt \
+	share/joey64/licenses/glide64.txt \
 	share/joey64/licenses/gliden64.txt \
 	share/joey64/licenses/gpl-2.0.txt \
 	share/joey64/licenses/gpl-3.0.txt \

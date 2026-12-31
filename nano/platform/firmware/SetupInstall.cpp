@@ -66,6 +66,9 @@ std::string logPath() {
     return "/data/data/org.lineageos.setupwizard/files/gammaos_setup.log";
 }
 
+// A 1 GB device has no memory to spare until its setup is over: the scan waits for the wizard's end.
+bool scanGamesAhead() { return false; }
+
 bool markProvisioned() {
     // Order matters: DEVICE_PROVISIONED first (triggers AMS's watchDeviceProvisioning()
     // ContentObserver, which mirrors it to persist.sys.device_provisioned), then

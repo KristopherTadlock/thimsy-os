@@ -157,9 +157,9 @@ TEST(SyncthingRules, OnlyADriveItHasNoViewOfIsNew) {
     EXPECT_TRUE(st::newDrive(names({a}), &known));      // and put in again: its view went with it
     known = names({a});
     EXPECT_TRUE(st::newDrive(names({mounted("/storage/A", "/dev/sdc1", "exfat")}), &known));
-    // The ports' image, mounted after the daemon had its view of the plain folder there.
+    // The ports of a drive, mounted after the daemon had its view of the plain folder there.
     known = names({a});
-    const MountInfo ports = mounted("/storage/ports", "/dev/loop0", "ext4");
+    const MountInfo ports = mounted("/storage/ports", "/dev/sda1", "exfat");
     EXPECT_TRUE(st::newDrive(names({a, ports}), &known));
     known = names({a, ports});
     EXPECT_FALSE(st::newDrive(names({a, ports}), &known));
@@ -433,7 +433,7 @@ TEST(Syncthing, HeldWhileItIsOffOrFails) {
     EXPECT_EQ(rig.svc.spawned.size(), 2u);
 }
 
-// A session started again: PortsImage holds before this module starts, and the daemon of before still ends.
+// A session started again: PortsFolder holds before this module starts, and the daemon of before still ends.
 TEST(Syncthing, HeldFromTheStartWaitsForALeftoverDaemon) {
     StRig rig;
     rig.svc.store().set(st::kEnabledKey, "1");
