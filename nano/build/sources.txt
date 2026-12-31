@@ -130,6 +130,7 @@ NanoRaConfig.cpp
 NanoOwnedFiles.cpp
 NanoTriggerPins.cpp
 NanoDolphinWii.cpp
+NanoDpadDefaults.cpp
 NanoDsLayout.cpp
 NanoDsLayoutIo.cpp
 NanoDsLayoutApply.cpp

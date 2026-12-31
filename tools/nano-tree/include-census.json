@@ -489,6 +489,20 @@
     "nano:NanoHotkeyCombo.h"
    ]
   },
+  "NanoDpadDefaults.cpp": {
+   "includes": [
+    "nano:NanoAtomicFile.h",
+    "nano:NanoDpadDefaults.h",
+    "nano:NanoEsdeSystemName.h",
+    "nano:NanoJson.h",
+    "nano:NanoSystemsHeal.h"
+   ]
+  },
+  "NanoDpadDefaults.h": {
+   "includes": [
+    "nano:NanoDpadAxis.h"
+   ]
+  },
   "NanoDsLayout.cpp": {
    "includes": [
     "nano:NanoAtomicFile.h",
@@ -1614,8 +1628,11 @@
     "nano:NanoBtRows.h",
     "nano:NanoButtonMap.h",
     "nano:NanoButtonMapArcade.h",
+    "nano:NanoButtonMapReaders.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoDeviceKeys.h",
+    "nano:NanoDolphinWii.h",
+    "nano:NanoDpadDefaults.h",
     "nano:NanoDsLayout.h",
     "nano:NanoFileExplorerRules.h",
     "nano:NanoFontScripts.h",
@@ -2046,6 +2063,7 @@
   },
   "NanoMenuUtils.h": {
    "includes": [
+    "nano:NanoDpadDefaults.h",
     "nano:NanoRaConfig.h",
     "shim:compat/include/android-base/properties.h",
     "shim:compat/include/cutils/properties.h",
@@ -2091,6 +2109,7 @@
     "nano:NanoBiosUtil.h",
     "nano:NanoDigest.h",
     "nano:NanoDiscs.h",
+    "nano:NanoDpadDefaults.h",
     "nano:NanoEmuSync.h",
     "nano:NanoHotkeys.h",
     "nano:NanoI18n.h",
@@ -7172,6 +7191,12 @@
     "nano:NanoPadTransform.h"
    ]
   },
+  "test/unit/NanoDpadDefaults_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoDpadDefaults.h"
+   ]
+  },
   "test/unit/NanoDrmRing_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -8897,6 +8922,13 @@
    "needs": {}
   },
   "NanoDolphinWii.cpp": {
+   "modules": [
+    "gammaos-nano",
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
+  "NanoDpadDefaults.cpp": {
    "modules": [
     "gammaos-nano",
     "gammaos_nano_unit_tests"
@@ -11793,6 +11825,12 @@
    ],
    "needs": {}
   },
+  "test/unit/NanoDpadDefaults_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
+  },
   "test/unit/NanoDrmRing_test.cpp": {
    "modules": [
     "gammaos_nano_unit_tests"
@@ -12970,6 +13008,7 @@
    "NanoOwnedFiles.cpp": "",
    "NanoTriggerPins.cpp": "",
    "NanoDolphinWii.cpp": "",
+   "NanoDpadDefaults.cpp": "",
    "NanoDsLayout.cpp": "",
    "NanoDsLayoutIo.cpp": "",
    "NanoDsLayoutApply.cpp": "",

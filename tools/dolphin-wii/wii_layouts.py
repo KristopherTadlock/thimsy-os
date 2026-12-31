@@ -439,10 +439,38 @@ def files_of(games):
     return out
 
 
+# The games whose shipped layout plays on the Wii Remote's (or the Classic Controller's) D-pad: on a device
+# with no left stick their built-in D-pad stays a D-pad, not the left stick the Wii platform defaults to
+# (docs/linux/DECISIONS.md CU-DPAD-AXIS-13). games.json carries it as "dpad": "dpad".
+DPAD_GAMES = (
+    # The D-pad moves or chooses, and nothing else is on a stick.
+    "SF8", "SUK", "RPB", "RB6", "WM8", "ST7", "RK5", "RMK", "S2L", "R7P", "SIL",
+    "SMN", "R8P", "R3O",                    # held sideways
+    "RSS", "RNC", "RJZ", "SVM", "RKF",      # Classic Controller, only the D-pad moves
+    "RGS", "SBD",                           # Nunchuk layout, no stick action
+    # To be confirmed by the owner: party games with tilt minigames, and Classic games where D-pad and
+    # stick do the same.
+    "RM8", "SSQ", "SUP", "RG2", "R3N", "SOJ", "RF7", "RKM", "RFE",
+)
+
+
+def with_dpad(game):
+    """The game's entry with "dpad" as DPAD_GAMES has it, after "profile"."""
+    out = {}
+    for k, v in game.items():
+        if k == "dpad":
+            continue
+        out[k] = v
+        if k == "profile" and game["id3"] in DPAD_GAMES:
+            out["dpad"] = "dpad"
+    return out
+
+
 def updated_games(games):
     """games.json with "profiles" from PROFILES and every current text's hash in "history" (a new
     text gets the next version of its name; earlier versions stay, so Nano still recognises them)."""
     g = dict(games)
+    g["games"] = [with_dpad(game) for game in games["games"]]
     g["profiles"] = [{"name": n, "file": "profiles/%s.ini" % PROFILES[n][0], "about": PROFILES[n][2]}
                      for n in PROFILES]
     history = list(games.get("history", []))

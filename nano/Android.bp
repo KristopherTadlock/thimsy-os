@@ -155,6 +155,7 @@ cc_binary {
         "NanoOwnedFiles.cpp",    // what Nano wrote on its own: migrations, owned files (host-tested)
         "NanoTriggerPins.cpp",   // emulators' saved L2/R2 key pins moved to the trigger axes (host-tested)
         "NanoDolphinWii.cpp",    // Thimsy's Wii Remote layouts for Dolphin (host-tested)
+        "NanoDpadDefaults.cpp",  // D-pad defaults per platform and per game (host-tested)
         "NanoDsLayout.cpp",      // DS/3DS screen profiles: geometry, choices, the apps' settings (host-tested)
         "NanoDsLayoutIo.cpp",    // ... their files, read and written
         "NanoDsLayoutApply.cpp", // ... written before WatermelonDS, SeedlessDS or Azahar starts
@@ -834,6 +835,7 @@ cc_test_host {
         "NanoOwnedFiles.cpp",
         "NanoTriggerPins.cpp",
         "NanoDolphinWii.cpp",
+        "NanoDpadDefaults.cpp",
         "NanoDsLayout.cpp",
         "NanoArcadeRemap.cpp",
         "NanoProvisionFile.cpp",

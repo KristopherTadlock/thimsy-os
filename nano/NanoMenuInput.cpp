@@ -66,6 +66,8 @@ extern "C" uint32_t __system_property_serial(const prop_info* __pi);
 #include "NanoMenuSettingsTree.h"
 #include "NanoMenuDrm.h"
 #include "NanoMenuShaders.h"
+#include <algorithm>
+
 #include "NanoMenuUtils.h"
 #include "NanoLaunchCommit.h"   // commitLaunch: the launch handshake's writes
 #include "NanoMediaKeys.h"   // SleepHold: a Bluetooth remote's pause with the screen off
@@ -469,11 +471,28 @@ void NanoMenu::handleSelect() {
         const auto& entry = mRecentEntries[mRecentSelectedIndex];
         ALOGI("NanoMenu: launching game: %s core: %s",
               entry.romPath.c_str(), entry.corePath.c_str());
+        std::string dpadKey;
         commitLaunch(LaunchTuple()
                 .romPath(entry.romPath)
                 .game("", entry.romPath, entry.corePath));
         nanohotkeys::arcadeRemap(entry.corePath, entry.romPath);   // Thimsy's arcade remap (NanoArcadeRemap.h)
         commitLaunch(LaunchTuple().core(entry.corePath));
+        // D-pad Acts As's default: this list has no system, so the library says it, else the game's folder.
+        {
+            std::string romDir, shortname;
+            for (const XmbSystem& s : mXmbSystems) {
+                if (std::find(s.roms.begin(), s.roms.end(), entry.romPath) == s.roms.end()) continue;
+                romDir = s.romDir;
+                shortname = s.shortname;
+                break;
+            }
+            if (romDir.empty()) {
+                const std::string dir = entry.romPath.substr(0, entry.romPath.find_last_of('/'));
+                romDir = dir.substr(dir.find_last_of('/') + 1);
+            }
+            dpadKey = dpadKeyOf(romDir, shortname, entry.romPath);
+            dpadLaunchGame(dpadKey, entry.romPath, romDir, "com.retroarch.aarch64");
+        }
         // Track launched package so NanoMenu can force-stop it on next restart
         {
             char launchApp[PROPERTY_VALUE_MAX] = {};
@@ -488,7 +507,7 @@ void NanoMenu::handleSelect() {
         // playlist if the user loaded a different game, but this ensures the
         // flag survives even if the reboot races the persist write.
         if (mQuickResumeEnabled) {
-            setQrRomPath(entry.romPath);
+            setQrRomPath(entry.romPath, dpadKey);
             android::base::SetProperty("persist.gammaos.nano.qr_core", entry.corePath);
             property_set("persist.gammaos.nano.qr_prepared", "1");
         }

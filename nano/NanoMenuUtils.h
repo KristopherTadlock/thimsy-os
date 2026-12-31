@@ -28,6 +28,7 @@
 #include <cutils/properties.h>
 #include <utils/Log.h>
 
+#include "NanoDpadDefaults.h"   // kRunningGameFile, kQrGameFile (header only here)
 #include "NanoRaConfig.h"
 
 namespace android {
@@ -138,6 +139,9 @@ inline void setLaunchRomPath(const std::string& romPath) {
     writePathFile(kLaunchGameFile, "");
     android::base::SetProperty("sys.gammaos.nano.launch_game_core", "");
     android::base::SetProperty("sys.gammaos.nano.launch_time", std::to_string((long long)time(nullptr)));
+    // D-pad Acts As's default (NanoDpadDefaults.h): none until the site commits one, and no running game's key.
+    android::base::SetProperty(dpadaxis::kDefaultKey, "");
+    writePathFile(dpaddefault::kRunningGameFile, "");
 }
 
 // The game a launch runs, for the button map over it (NanoButtonMap.h, OverAppState): its system
@@ -155,9 +159,12 @@ inline void setLaunchGame(const std::string& systemId, const std::string& romPat
     android::base::SetProperty("sys.gammaos.nano.launch_game_core", corePath);
 }
 
-inline void setQrRomPath(const std::string& romPath) {
+// dpadGame: the key of the game in the library (NanoDpadDefaults.h), whose D-pad default Quick Resume takes;
+// the path it is for is written with it, as RetroArch's close can name another game.
+inline void setQrRomPath(const std::string& romPath, const std::string& dpadGame = std::string()) {
     android::base::SetProperty("persist.gammaos.nano.qr_rom", romPath);
     writePathFile("/data/system/nano_qr_rom.txt", romPath);
+    writePathFile(dpaddefault::kQrGameFile, dpadGame.empty() ? std::string() : dpadGame + "\n" + romPath);
 }
 
 inline std::string getQrRomPath() {

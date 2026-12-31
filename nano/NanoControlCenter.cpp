@@ -1133,7 +1133,8 @@ void NanoMenu::ccReplaceTopApp(const std::string& cur, const std::string& pkg, i
     mCcTopStart.store(true, std::memory_order_release);
     const uint32_t goHome = mGoHomeCount.load(), launchGen = mLaunchGen.load();
     NanoMenu* self = this;
-    ccAppsRun([self, cur, pkg, display, goHome, launchGen] {
+    const std::string dpad = dpadAppValue(pkg);   // an emulator opened with no game (read on the menu's thread)
+    ccAppsRun([self, cur, pkg, display, goHome, launchGen, dpad] {
         bool began = false;
         self->startAppOnScreen(cur, pkg, display, [&] {
             // Not when Back was held or the menu launched something else meanwhile (as overlayLaunchCommand).
@@ -1143,7 +1144,10 @@ void NanoMenu::ccReplaceTopApp(const std::string& cur, const std::string& pkg, i
                 // its startHome handling while killing=1, so force-stopping the old app cannot make it raise
                 // the home in the gap before the new app registers. Cleared once it is foreground.
                 property_set("sys.gammaos.nano.killing", "1");
-                if (cur != pkg) clearLaunchedGame();
+                if (cur != pkg) {
+                    clearLaunchedGame();
+                    if (!dpad.empty()) commitLaunch(LaunchTuple().dpadDefault(dpad));
+                }
                 // review X1: this app has the pad: gammapad's session for it first (a property write; the
                 // force-stop and start take far longer than its answer).
                 self->appSessionWrite(pkg);

@@ -85,6 +85,8 @@ struct Game {
     std::string others;         // the layout of players 2-4 where theirs differs (Mario Galaxy's
                                 // Co-Star), "" for the same as player 1
     int sidevice0 = -1;         // >= 0: [Core] SIDevice0 for that game
+    bool dpad = false;          // games.json "dpad": "dpad": the shipped layout plays on the Wii Remote's (or
+                                // Classic Controller's) D-pad, so a device with no left stick keeps the D-pad
     std::string title;
     // The profile player n's Wii Remote takes: others for 2-4 when set, as "<name> P<n>".
     std::string playerProfile(int n) const;
@@ -104,6 +106,9 @@ struct Data {
 // profile is missing, or a profile lacks the marker or [Profile].
 bool loadData(const std::string& dir, Data* out, std::string* why = nullptr);
 bool parseGames(const std::string& json, Data* out);
+// Whether a launch of the disc (isWii, id6) by package keeps the D-pad a D-pad by its shipped layout: a Wii
+// disc, in Dolphin or MMJR, with Wii Layouts on (layoutsOn: kSwitchProp), of a game the table marks.
+bool shipsDpad(const Data& d, const std::string& package, bool layoutsOn, bool isWii, const std::string& id6);
 
 // ---- texts ----
 

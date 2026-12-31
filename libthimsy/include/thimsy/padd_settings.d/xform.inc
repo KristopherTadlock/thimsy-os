@@ -33,6 +33,7 @@ THIMSY_PADD_KEY(kDpadAxisResetKey, "persist.gammaos.gamepad.dpad_axis_reset")
 THIMSY_PADD_KEY(kDpadAxisKeptKey, "persist.gammaos.gamepad.dpad_axis_kept")
 THIMSY_PADD_KEY(kDpadAxisKey, "sys.gammaos.gamepad.dpad_axis")
 THIMSY_PADD_KEY(kDpadAxisSaidKey, "sys.gammaos.gamepad.dpad_axis_said")
+THIMSY_PADD_KEY(kDpadAxisDefaultKey, "sys.gammaos.gamepad.dpad_axis_default")   // Nano's, with each launch
 THIMSY_PADD_KEY(kCalibratingKey, "sys.gammaos.gamepad.calibrating")
 THIMSY_PADD_SETTING(kInvertLeftKey)
 THIMSY_PADD_SETTING(kInvertRightKey)

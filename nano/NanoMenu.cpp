@@ -1824,6 +1824,7 @@ bool NanoMenu::threadLoop() {
                 // gammapad lets slots 2..8 through (not menu context). The
                 // device types come from RetroArch's remap chain, read by
                 // the runner itself (setDeviceTypeSource below).
+                dpadQuickResume(qrRom, -1);   // D-pad Acts As's default is there before the session
                 runnerSessionStart("runner:libretro");
                 // GammaOS: Ensure rotation uniforms are set for the QR screens.
                 // The QR path runs before render(), which uploads the matrix
@@ -2059,6 +2060,7 @@ bool NanoMenu::threadLoop() {
                                     .game(returnSysIdx >= 0 ? mXmbSystems[returnSysIdx].romDir : std::string(),
                                           qrRom, qrCore)
                                     .core(qrCore));
+                            dpadQuickResume(qrRom, returnSysIdx);
                             property_set("sys.gammaos.nano.cache_ready", "0");
                             property_set("sys.gammaos.nano.cache_op", "populate");
 
@@ -2491,6 +2493,7 @@ bool NanoMenu::threadLoop() {
                                 .game(returnSysIdx >= 0 ? mXmbSystems[returnSysIdx].romDir : std::string(),
                                       qrRom, qrCore)
                                 .core(qrCore));
+                        dpadQuickResume(qrRom, returnSysIdx);
                         property_set("sys.gammaos.nano.cache_ready", "0");
                         property_set("sys.gammaos.nano.cache_op", "populate");
                         // Set return navigation to matching system/game

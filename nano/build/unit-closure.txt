@@ -54,7 +54,7 @@ NanoLocaleCode_test	-	-
 NanoMameProfiles_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
 NanoManual_test	NanoManual.cpp	-
 NanoMenuMemory_test	-	-
-NanoMenuUtils_test	NanoJson.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp	-
+NanoMenuUtils_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoRaConfig.cpp NanoOwnedFiles.cpp NanoSystemsHeal.cpp NanoDpadDefaults.cpp	-
 NanoMonitorMode_test	NanoMonitorMode.cpp	-
 NanoMonitorPolicy_test	NanoJson.cpp NanoMonitorPolicy.cpp	-
 NanoMonitorHolder_test	NanoJson.cpp NanoMonitorPolicy.cpp NanoMonitorHolder.cpp	-
@@ -130,6 +130,7 @@ NanoCanyonGround_test	-	-
 NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
 NanoDpadAxis_test	-	-
+NanoDpadDefaults_test	NanoJson.cpp NanoEsdeSystemName.cpp NanoSystemsHeal.cpp NanoDpadDefaults.cpp	-
 NanoDrmRing_test	-	-
 NanoEarlyAudio_test	-	-
 NanoEffectSteps_test	-	-

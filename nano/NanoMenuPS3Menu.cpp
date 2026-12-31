@@ -56,6 +56,9 @@
 #include "NanoFileExplorerRules.h" // fexp: what the File Explorer's side menu offers on a row
 #include "NanoMenuDrm.h"   // sDrmGlRotation / sDrmRotationDeg for ticker scissor
 #include "NanoMenuUtils.h" // setLaunchRomPath for the Applications launch
+#include "NanoButtonMapReaders.h"   // bmap::dolphinDisc: a Wii game's shipped D-pad default
+#include "NanoDolphinWii.h"         // and the table that marks it
+#include "NanoDpadDefaults.h"       // D-pad defaults per platform and per game
 #include "NanoWifiRadio.h" // how long the wizard's scan page waits for a radio it turned on
 #include "NanoLaunchCommit.h" // commitLaunch: the launch handshake's writes
 #include "NanoListMove.h"  // where each game, song, photo and video of a changed list is now
@@ -1628,6 +1631,7 @@ enum {
     QA_EMU_MENU,         // over a game whose profile says menu_row: closes the Quick Menu and runs its menu action (parity item 21)
     QA_EXT_PADS_MERGE,   // the Merge Controllers row in External Controllers: toggle it
     QA_DPAD_AXIS,        // Quick Menu > Controller: D-pad Acts As (NanoDpadAxis.h, CU-DPAD-AXIS)
+    QA_DPAD_DEFAULT,     // and D-pad Default for This Game (NanoDpadDefaults.h)
     QA_MOUSE_MODE,       // Quick Menu > Controller over an app: Mouse Mode On/Off (CU-ARCD-PAD-MENUS-5)
 };
 
@@ -2460,12 +2464,37 @@ static const char* const kDpadAxisDesc =
 static const char* const kDpadAxisIdleDesc =
     "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.";
 static const char* const kDpadResetDesc =
-    "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.";
+    "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform "
+    "has its own setting.";
+static const char* const kDpadPlatformDesc =
+    "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.";
+static const char* const kDpadGameDesc =
+    "What the built-in D-pad is as this game starts. System Default uses the one for its game system.";
 static dpadaxis::Mode dpadAxisMode() {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get(dpadaxis::kModeKey, v, "");
     dpadaxis::Mode m = dpadaxis::Mode::Dpad;
     return dpadaxis::parse(v, &m) ? m : dpadaxis::Mode::Dpad;
+}
+
+// dpaddefault::kRunningGameFile's lines (dpadLaunchGame); false with none.
+namespace {
+struct DpadRunning {
+    std::string key, package, romDir, disc;
+};
+}  // namespace
+// Below, with the defaults' other parts.
+static std::optional<dpadaxis::Mode> dpadShipped(const std::string& platform, const std::string& disc,
+                                                 const std::string& romDir, const std::string& package);
+static bool dpadRunningGame(const std::string& text, DpadRunning* out) {
+    std::string* const part[] = {&out->key, &out->package, &out->romDir, &out->disc};
+    size_t from = 0;
+    for (std::string* p : part) {
+        const size_t to = text.find('\n', from);
+        *p = from < text.size() ? text.substr(from, to - from) : std::string();
+        from = to == std::string::npos ? text.size() : to + 1;
+    }
+    return !out->key.empty();
 }
 
 // Quick Menu > Controller.
@@ -2502,6 +2531,15 @@ void NanoMenu::buildQuickControllerSubmenu(Ps3Level& out) {
         da.value = dpadaxis::label(acts ? dpadAxisMode() : dpadaxis::Mode::Dpad);
         if (!acts) da.iconR = da.iconG = da.iconB = 0.35f;
         out.items.push_back(da);
+        // The running game's own default, from its next start.
+        DpadRunning run;
+        if (dpadDefaultsRowShown() && quickAppBehind() &&
+            dpadRunningGame(readPathFile(dpaddefault::kRunningGameFile), &run)) {
+            Ps3Item dd = quickActionItem("D-pad Default for This Game", QA_DPAD_DEFAULT, 5);
+            dd.value = dpadGameValue(run.key, run.disc, run.romDir, run.package);
+            dd.desc = kDpadGameDesc;
+            out.items.push_back(dd);
+        }
         quickLeafItem(out.items, "Reset D-pad After Each Game", nullptr, 5, "dpadreset", kDpadResetDesc);
     }
     quickLeafItem(out.items, "ABXY Swap",          nullptr, 5, "abxy", kAbxySwapDesc);
@@ -3430,6 +3468,14 @@ void NanoMenu::buildGameOptions(Ps3Level& out) {
     const GameEmulator* ge = gameEmulatorFor(rom);
     add("Emulator", "romemu", 22, ge ? ge->label : std::string("System Default"),
         "The emulator this game opens with. System Default uses the one set for its game system.");
+    if (dpadDefaultsRowShown()) {
+        XmbSystem s = sys;
+        applyGameEmulator(rom, s);
+        add("D-pad Default", "dpaddefault", 5,
+            dpadGameValue(dpadKeyOf(sys.romDir, sys.shortname, rom), rom, sys.romDir,
+                          s.isStandalone() ? s.launchPkg : std::string()),
+            kDpadGameDesc);
+    }
     // An arcade game under one of the three arcade cores: Thimsy's per-game layout (NanoArcadeRemap.h).
     {
         XmbSystem s = sys;
@@ -6588,7 +6634,8 @@ enum {
     GSF_ENABLED = 0, GSF_NAME, GSF_SHORT, GSF_LTYPE, GSF_EMULATOR, GSF_CORE, GSF_PACKAGE,
     GSF_ARGS, GSF_INTENT, GSF_EXTS, GSF_SCAN, GSF_ICON, GSF_TINT,
     GSF_SCRAPER, GSF_SCRAPE_USER, GSF_SCRAPE_PASS, GSF_SCRAPE_NOW, GSF_CLEAR_ART, GSF_RESET, GSF_DELETE,
-    GSF_DS_LAYOUT, GSF_DS_SWAP   // the DS/3DS screen profile for every game of the system (dslayout53)
+    GSF_DS_LAYOUT, GSF_DS_SWAP,  // the DS/3DS screen profile for every game of the system (dslayout53)
+    GSF_DPAD_DEFAULT             // what the built-in D-pad is as the system's games start (NanoDpadDefaults.h)
 };
 
 // Per-system scraper-override row value: "Default" (inherit global) or the chosen
@@ -6641,6 +6688,10 @@ void NanoMenu::buildGameSystemEditor(int sysIdx, Ps3Level& out) {
                 kept.empty() ? std::string(trDyn(nanodsl::systemValue(c, con, nanodsl::Item::kLayout).c_str())) : kept);
             add("Swap Top and Bottom", GSF_DS_SWAP, trDyn(nanodsl::systemValue(c, con, nanodsl::Item::kSwap).c_str()));
         }
+    }
+    if (dpadDefaultsRowShown()) {
+        add("D-pad Default", GSF_DPAD_DEFAULT, dpadPlatformValue(sys));
+        out.items.back().desc = kDpadPlatformDesc;
     }
     if (sys.launchType != XLT_CUSTOM_PACKAGE)
         add("Core (.so)", GSF_CORE, sys.coreSo.empty() ? "(none)" : sys.coreSo);
@@ -6721,6 +6772,10 @@ void NanoMenu::gsEditField(int field) {
         case GSF_CLEAR_ART:    gsOpenClearArtConfirm(); return;
         case GSF_RESET:   gsOpenResetConfirm(); return;
         case GSF_DELETE:  gsOpenRemoveConfirm(idx); return;
+        case GSF_DPAD_DEFAULT:
+            openDpadDefaultChooser(false, dpaddefault::platformOf(mXmbSystems[idx].romDir, mXmbSystems[idx].shortname),
+                                   std::nullopt);
+            return;
         case GSF_DS_LAYOUT:
         case GSF_DS_SWAP: {
             // The system's screen profile, stored now and written into the app at its next launch.
@@ -8601,6 +8656,14 @@ void NanoMenu::ps3XmbSelect() {
                     }
                     openDpadAxisChooser();
                     return;
+                case QA_DPAD_DEFAULT: {   // applyThemeSetting case 39 commits it
+                    DpadRunning run;
+                    if (!dpadRunningGame(readPathFile(dpaddefault::kRunningGameFile), &run)) return;
+                    openDpadDefaultChooser(true, run.key,
+                                           dpadShipped(dpaddefault::platformOfKey(run.key), run.disc, run.romDir,
+                                                       run.package));
+                    return;
+                }
                 case QA_SECONDARY_DISPLAY:
                     // On/Off chooser (consistent with the other Quick Settings tiles, which are
                     // choosers). applyThemeSetting case 34 runs enable/disable-display 2.
@@ -12979,6 +13042,150 @@ void NanoMenu::openDpadAxisChooser() {
     mPs3DlgOrigSel = mPs3DlgSel;
 }
 
+// ---- D-pad defaults per platform and per game (NanoDpadDefaults.h; CU-DPAD-AXIS-10 on) ----
+
+// The default a Wii game's shipped layout has, on the disc's own id. Read only for a Wii system's game in
+// Dolphin or MMJR, on a device with no left stick.
+static std::optional<dpadaxis::Mode> dpadShipped(const std::string& platform, const std::string& disc,
+                                                 const std::string& romDir, const std::string& package) {
+    if (platform != "wii" || disc.empty() || (package != dolwii::kPackage && package != dolwii::kPackageMmjr) ||
+        !property_get_bool(dolwii::kSwitchProp, true))
+        return std::nullopt;
+    const bmap::DolphinDisc d = bmap::dolphinDisc(bmap::ReaderEnv(), disc, romDir);
+    dolwii::Data data;
+    if (!d.isWii || !dolwii::loadData(dolwii::kDataDir, &data)) return std::nullopt;
+    if (!dolwii::shipsDpad(data, package, true, d.isWii, d.id6)) return std::nullopt;
+    return dpadaxis::Mode::Dpad;
+}
+
+bool NanoMenu::dpadDefaultsRowShown() const {
+    return dpadaxis::defaultsShown(devkeys::current().sticks) && extPadsEnableOn();
+}
+
+std::string NanoMenu::dpadKeyOf(const std::string& romDir, const std::string& shortname,
+                                const std::string& entry) const {
+    return dpaddefault::gameKey(dpaddefault::platformOf(romDir, shortname), entry);
+}
+
+void NanoMenu::dpadLaunchGame(const std::string& key, const std::string& disc, const std::string& romDir,
+                              const std::string& package) {
+    const dpadaxis::Sticks sticks = devkeys::current().sticks;
+    if (key.empty() || !dpadaxis::defaultsShown(sticks)) return;   // setLaunchRomPath left both empty
+    const std::string platform = dpaddefault::platformOfKey(key);
+    commitLaunch(LaunchTuple().dpadDefault(dpaddefault::published(
+            dpaddefault::load(dpaddefault::kStoreFile), sticks, platform, key,
+            dpadShipped(platform, disc, romDir, package), package)));
+    writePathFile(dpaddefault::kRunningGameFile, key + "\n" + package + "\n" + romDir + "\n" + disc);
+}
+
+std::string NanoMenu::dpadAppValue(const std::string& package) const {
+    const dpadaxis::Sticks sticks = devkeys::current().sticks;
+    // RetroArch plays every platform: nothing is taken from it.
+    if (!dpadaxis::defaultsShown(sticks) || package.rfind("com.retroarch", 0) == 0) return std::string();
+    std::vector<std::string> platforms;
+    for (const XmbSystem& s : mXmbSystems)
+        if (s.isStandalone() && s.launchPkg == package)
+            platforms.push_back(dpaddefault::platformOf(s.romDir, s.shortname));
+    return dpaddefault::publishedForApp(dpaddefault::load(dpaddefault::kStoreFile), sticks, platforms, package);
+}
+
+void NanoMenu::dpadQuickResume(const std::string& qrRom, int sysIdx) {
+    if (!dpadaxis::defaultsShown(devkeys::current().sticks)) return;
+    // The key noted with the prime, while it is for this path (RetroArch's close can have named another game);
+    // else the game as its folder says it.
+    const std::string note = readPathFile(dpaddefault::kQrGameFile);
+    const size_t nl = note.find('\n');
+    std::string key, romDir;
+    if (nl != std::string::npos && note.compare(nl + 1, qrRom.size(), qrRom) == 0) key = note.substr(0, nl);
+    if (sysIdx >= 0 && sysIdx < (int)mXmbSystems.size()) romDir = mXmbSystems[sysIdx].romDir;
+    if (key.empty()) {
+        std::string shortname;
+        if (!romDir.empty()) {
+            shortname = mXmbSystems[sysIdx].shortname;
+        } else {
+            const std::string dir = qrRom.substr(0, qrRom.find_last_of('/'));
+            romDir = dir.substr(dir.find_last_of('/') + 1);
+        }
+        key = dpadKeyOf(romDir, shortname, qrRom);
+    }
+    dpadLaunchGame(key, qrRom, romDir, "com.retroarch.aarch64");
+}
+
+std::string NanoMenu::dpadPlatformValue(const XmbSystem& sys) const {
+    const dpadaxis::Sticks sticks = devkeys::current().sticks;
+    const std::string platform = dpaddefault::platformOf(sys.romDir, sys.shortname);
+    dpaddefault::Store store = dpaddefault::load(dpaddefault::kStoreFile);
+    if (auto m = dpaddefault::chosen(store, dpaddefault::Section::Platform, platform, sticks))
+        return trDyn(dpadaxis::label(*m));
+    store.platforms.clear();
+    return ps3Fmt(trDyn("Default (%s)"), trDyn(dpadaxis::label(
+            dpaddefault::resolve(store, sticks, platform, std::string(), std::nullopt).mode)));
+}
+
+std::string NanoMenu::dpadGameValue(const std::string& key, const std::string& disc, const std::string& romDir,
+                                    const std::string& package) const {
+    const dpadaxis::Sticks sticks = devkeys::current().sticks;
+    const std::string platform = dpaddefault::platformOfKey(key);
+    dpaddefault::Store store = dpaddefault::load(dpaddefault::kStoreFile);
+    if (auto m = dpaddefault::chosen(store, dpaddefault::Section::Game, key, sticks))
+        return trDyn(dpadaxis::label(*m));
+    return ps3Fmt(trDyn("System Default (%s)"), trDyn(dpadaxis::label(dpaddefault::resolve(
+            store, sticks, platform, std::string(), dpadShipped(platform, disc, romDir, package)).mode)));
+}
+
+// The choices: the default (what it is now), then the modes this device has; applyThemeSetting case 39.
+void NanoMenu::openDpadDefaultChooser(bool game, const std::string& key, std::optional<dpadaxis::Mode> shipped) {
+    if (key.empty()) return;
+    const dpadaxis::Sticks sticks = devkeys::current().sticks;
+    mDpadDefaultGame = game;
+    mDpadDefaultKey = key;
+    dpaddefault::Store store = dpaddefault::load(dpaddefault::kStoreFile);
+    const dpaddefault::Section section = game ? dpaddefault::Section::Game : dpaddefault::Section::Platform;
+    const std::optional<dpadaxis::Mode> now = dpaddefault::chosen(store, section, key, sticks);
+    const std::string platform = game ? dpaddefault::platformOfKey(key) : key;
+    if (game) store.games.erase(key); else store.platforms.erase(key);
+    const dpadaxis::Mode fallback =
+            dpaddefault::resolve(store, sticks, platform, std::string(), shipped).mode;
+    openOnOffChooser(game ? "D-pad Default for This Game" : "D-pad Default", 5, true, 39);
+    mPs3DlgOptions.clear(); mPs3DlgSwatch.clear();
+    mPs3DlgOptions.push_back(ps3Fmt(trDyn(game ? "System Default (%s)" : "Default (%s)"),
+                                    trDyn(dpadaxis::label(fallback))));
+    mPs3DlgSwatch.push_back(-1);
+    mPs3DlgSel = 0;
+    for (dpadaxis::Mode m : dpadaxis::choices(sticks)) {
+        if (now && *now == m) mPs3DlgSel = (int)mPs3DlgOptions.size();
+        mPs3DlgOptions.push_back(dpadaxis::label(m)); mPs3DlgSwatch.push_back(-1);
+    }
+    mPs3DlgOrigSel = mPs3DlgSel;
+}
+
+void NanoMenu::applyDpadDefault(int sel) {
+    const std::vector<dpadaxis::Mode> modes = dpadaxis::choices(devkeys::current().sticks);
+    if (sel < 0 || sel > (int)modes.size()) return;
+    const std::optional<dpadaxis::Mode> mode =
+            sel == 0 ? std::nullopt : std::optional<dpadaxis::Mode>(modes[sel - 1]);
+    if (!dpaddefault::save(dpaddefault::kStoreFile,
+                           mDpadDefaultGame ? dpaddefault::Section::Game : dpaddefault::Section::Platform,
+                           mDpadDefaultKey, mode))
+        ALOGW("NanoMenu: %s not written", dpaddefault::kStoreFile);
+    // The row the chooser was opened from names the new value.
+    if (!mPs3Stack.empty()) {
+        Ps3Level& top = mPs3Stack.back();
+        const int keep = top.sel;
+        if (top.screenKind == GS_EDITOR && mGsEditIdx >= 0) {
+            buildGameSystemEditor(mGsEditIdx, top);
+            top.sel = keep;
+        } else if (isGameOptionsLevel(top)) {
+            buildGameOptions(top);
+            top.sel = keep;
+        } else if (!top.items.empty() && top.title == "Controller") {
+            buildQuickControllerSubmenu(top);
+            top.sel = std::min(keep, (int)top.items.size() - 1);
+        }
+    }
+    mDisplayDirty = true;
+}
+
 // ---------------------------------------------------------------------------
 // Dual-SCREEN app detect prompt. system_server's NanoDualScreenBridge publishes
 // sys.gammaos.nano.dualscreen_detected=<pkg> when it sees an app with visible
@@ -14216,6 +14423,9 @@ void NanoMenu::applyThemeSetting(int themeKey, int sel) {
             mDisplayDirty = true;
             break;
         }
+        case 39:  // D-pad Default, of a platform or a game (openDpadDefaultChooser)
+            applyDpadDefault(sel);
+            break;
         case 34: {  // External Display On/Off (sel 0 = On). enable/disable display id 2 off-thread.
             mSecondaryDisplayOn = (sel == 0);
             bool on = mSecondaryDisplayOn;
@@ -15208,6 +15418,7 @@ void NanoMenu::openXmbOpt() {
                     add("Delete Game", "romdelete", false);
             }
             add("Emulator for This Game", "romemu", false);
+            if (dpadDefaultsRowShown()) add("D-pad Default for This Game", "dpaddefault", false);
             add("Scrape This Game", "romscrape", false);
             // One-off scrape with a typed-in search name (does NOT rename the game): useful when the
             // filename does not match the database (a region tag, a fan-translation title, etc.).
@@ -16405,6 +16616,29 @@ void NanoMenu::xmbOptAction(const std::string& act) {
         } else {
             resetBoxart(romPath);
         }
+        return;
+    }
+    if (act == "dpaddefault") {
+        // The game's own D-pad default, keyed by its platform and file (NanoDpadDefaults.h).
+        int sysIdx = -1; std::string romPath, romDir, shortname;
+        if (mPs3OptCtxKind == PS3_ROM && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mXmbSystems.size()
+            && mPs3OptCtxB >= 0 && mPs3OptCtxB < (int)mXmbSystems[mPs3OptCtxA].roms.size()) {
+            sysIdx = mPs3OptCtxA; romPath = mXmbSystems[sysIdx].roms[mPs3OptCtxB];
+        } else if (mPs3OptCtxKind == PS3_RECENT && mPs3OptCtxA >= 0 && mPs3OptCtxA < (int)mXmbRecent.size()) {
+            const XmbRecentEntry& re = mXmbRecent[mPs3OptCtxA];
+            romPath = re.romPath; romDir = re.romDir; shortname = re.systemName;
+            sysIdx = recentSystemIndex(re);
+        }
+        if (romPath.empty()) return;
+        std::string package;
+        if (sysIdx >= 0) {
+            XmbSystem s = mXmbSystems[sysIdx];
+            romDir = s.romDir; shortname = s.shortname;
+            applyGameEmulator(romPath, s);
+            if (s.isStandalone()) package = s.launchPkg;
+        }
+        const std::string key = dpadKeyOf(romDir, shortname, romPath);
+        openDpadDefaultChooser(true, key, dpadShipped(dpaddefault::platformOfKey(key), romPath, romDir, package));
         return;
     }
     if (act == "romemu") {

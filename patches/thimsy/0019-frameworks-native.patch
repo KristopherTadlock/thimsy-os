@@ -21911,7 +21911,7 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
      return true;
  }
  
-@@ -1715,4 +2473,1461 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2473,1479 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -22708,7 +22708,7 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +// browser begin anew. A runner's is written again as its package comes to the front (NR-1), which is no start.
 +void GamepadManager::launchedAgain(const std::string& pkg) {
 +    if (pkg.empty() || pkg != mSessionPkg || pkg.rfind("runner:", 0) == 0) return;
-+    resetDpadAxis();
++    startDpadAxis(pkg, false);
 +    if (mBrowserMode) mBrowserMode->opened();
 +}
 +
@@ -22718,7 +22718,7 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +    if (!mSessionPkg.empty()) endSlotSession();
 +    mSessionPkg = pkg;
 +    mSessionFromFg = fromFg;
-+    resetDpadAxis();
++    startDpadAxis(pkg, fromFg);
 +    if (mBrowserMode) mBrowserMode->opened();
 +    const int standby = android::padslots::limitFor(mPlayers, pkg).standby;
 +    mLifecycle.startSession(pkg, standby);
@@ -23248,13 +23248,15 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +        mDpadMode = da::atStart(stored, reset, android::base::GetProperty(da::kKeptKey, ""), mSticks);
 +        storeDpadAxis();
 +    } else if (mDpadSeen != stored || reset != mDpadReset) {
++        bool choice = false;
 +        da::Mode mode;
 +        if (da::parse(stored, &mode) && da::allowed(mode, mSticks) && mode != mDpadMode) {
 +            mDpadMode = mode;
 +            mDpadSay = true;
++            choice = true;
 +            LOG(INFO) << "D-pad direction: " << da::name(mode) << " (the menu's)";
 +        }
-+        storeDpadAxis();
++        storeDpadAxis(choice);
 +    }
 +    // Nano reads the pad: what waits for a release is forgotten, as PhoneWindowManager's hotkeys are.
 +    const bool menu = menuTakesPadFromModes();
@@ -23291,7 +23293,7 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +    if (!android::dpadaxis::allowed(mode, mSticks)) return;   // the device has that stick
 +    mDpadMode = mode;
 +    mDpadSay = true;
-+    storeDpadAxis();
++    storeDpadAxis(true);
 +    LOG(INFO) << "D-pad direction: " << android::dpadaxis::name(mode);
 +}
 +
@@ -23303,20 +23305,36 @@ index 77d0b8b9aa0..7d64a1f42bc 100644
 +    storeDpadAxis();
 +}
 +
++// A game or app starts: with Nano's default for it (NanoDpadDefaults.h), else as a reset. An app Android brought
++// up by itself has none. What this daemon finds running as it starts is no start, as for the reset.
++void GamepadManager::startDpadAxis(const std::string& pkg, bool fromFg) {
++    namespace da = android::dpadaxis;
++    if (!mDpadRead || !mSessionsFound) return;
++    const std::string published = da::defaultFor(android::base::GetProperty(da::kDefaultKey, ""), pkg, fromFg);
++    const bool reset = da::resets(mDpadResetProp.Get());
++    const da::Mode mode = da::atLaunch(published, reset, android::base::GetProperty(da::kKeptKey, ""), mDpadMode,
++                                       mSticks);
++    if (reset || mode != mDpadMode) mDpadSay = false;   // a default, like a reset, is not said
++    mDpadMode = mode;
++    storeDpadAxis();
++}
++
 +void GamepadManager::dpadForMenu() {
 +    if (!mDpadRead || !android::dpadaxis::blocksMenus(mDpadMode) || !overApp()) return;
 +    if (mBrowserMode && mBrowserMode->isActive()) return;
 +    chooseDpadAxis(android::dpadaxis::Mode::Dpad);
 +}
 +
-+void GamepadManager::storeDpadAxis() {
++void GamepadManager::storeDpadAxis(bool choice) {
 +    namespace da = android::dpadaxis;
 +    const std::string mode = da::name(mDpadMode);
 +    if (mode != mDpadAxisProp.Get()) android::base::SetProperty(da::kModeKey, mode);
-+    const std::string kept = da::resets(mDpadResetProp.Get()) ? std::string() : mode;
-+    if (android::base::GetProperty(da::kKeptKey, "") != kept) android::base::SetProperty(da::kKeptKey, kept);
++    const bool reset = da::resets(mDpadResetProp.Get());
++    const std::string was = android::base::GetProperty(da::kKeptKey, "");
++    const std::string kept = da::keptAfter(reset, choice, mDpadMode, was, mSticks);
++    if (was != kept) android::base::SetProperty(da::kKeptKey, kept);
 +    mDpadSeen = mDpadAxisProp.Get();
-+    mDpadReset = kept.empty();
++    mDpadReset = reset;
 +}
 +
 +void GamepadManager::tellDpadAxis() {
@@ -23513,7 +23531,7 @@ index 2e09a0836ee..0a581517f59 100644
  
      // Config
      bool mMerge;
-@@ -153,14 +236,263 @@ private:
+@@ -153,14 +236,264 @@ private:
      std::set<int> mPerAppActionKeyCodes;
      // All ACT_KEY keyboard-range (non-gamepad) targets across all per-app profiles
      std::set<int> mPerAppActionKbCodes;
@@ -23748,10 +23766,11 @@ index 2e09a0836ee..0a581517f59 100644
 +    void chooseDpadAxis(android::dpadaxis::Mode mode);
 +    // Reset D-pad After Each Game: a game or app starts or ends.
 +    void resetDpadAxis();
++    void startDpadAxis(const std::string& pkg, bool fromFg);
 +    // L1 + R1 + Start + Select came down over an app, which opens an emulator's own menu: a mode it can't be worked in
 +    // ends (dpadaxis::blocksMenus). Which emulator has one isn't known here, so it does so over every app.
 +    void dpadForMenu();
-+    void storeDpadAxis();
++    void storeDpadAxis(bool choice = false);
 +    // A choice of the player's over a game, for Nano's notice; one made in the menu once that is closed.
 +    void tellDpadAxis();
 +    // Nano's overlay over an app, nothing of Nano's in front, input not dropped (PhoneWindowManager's nanoOverApp).

@@ -42,6 +42,8 @@
 
 #include "NanoFolderLister.h"
 #include "NanoBrowserPad.h" // mBrowserHintEdge
+#include <optional>
+
 #include "NanoDpadAxis.h"   // mDpadAxisEdge
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
@@ -256,6 +258,9 @@ struct OverlayLaunchKeys {
     // an app), Leave writes nothing.
     enum class Prime { Leave, Clear, Set } prime = Prime::Leave;
     std::string qrName;
+    // D-pad defaults (NanoDpadDefaults.h): a game's key in the library, for the worker to resolve (the disc
+    // read can block on a share); an app's published value, resolved already.
+    std::string dpadKey, dpadApp;
 };
 
 class NanoMenu : public Thread, public IBinder::DeathRecipient {
@@ -4688,6 +4693,21 @@ private:
     // highlighted; applyThemeSetting(themeKey, sel) commits it (sel 0 = On, 1 = Off).
     void openOnOffChooser(const char* title, int iconIdx, bool currentOn, int themeKey);
     void openDpadAxisChooser();   // Quick Menu > Controller > D-pad Acts As (CU-DPAD-AXIS)
+    // D-pad defaults (NanoDpadDefaults.h; CU-DPAD-AXIS-10 on). The rows show on a device with no left stick.
+    bool dpadDefaultsRowShown() const;
+    std::string dpadKeyOf(const std::string& romDir, const std::string& shortname, const std::string& entry) const;
+    // Publishes a game's default with its launch (after its .romPath and .game) and notes it as the running one.
+    static void dpadLaunchGame(const std::string& key, const std::string& disc, const std::string& romDir,
+                               const std::string& package);
+    std::string dpadAppValue(const std::string& package) const;   // an emulator opened with no game
+    void dpadQuickResume(const std::string& qrRom, int sysIdx);   // Quick Resume's game, published again
+    void openDpadDefaultChooser(bool game, const std::string& key, std::optional<dpadaxis::Mode> shipped);
+    void applyDpadDefault(int sel);
+    std::string dpadPlatformValue(const XmbSystem& sys) const;
+    std::string dpadGameValue(const std::string& key, const std::string& disc, const std::string& romDir,
+                              const std::string& package) const;
+    bool mDpadDefaultGame = false;       // the chooser's target: a game's key, or a platform
+    std::string mDpadDefaultKey;
     // ---- GammaShader (display post-process shader control) ----------------------
     // Mirrors the ShaderControl app, driving the persist.gammaos.shader.* props and,
     // for custom presets, the /data/media/0/GammaShader/.shader_param_meta (native ->

@@ -34,6 +34,10 @@ inline constexpr const char* kSaidKey = "sys.gammaos.gamepad.dpad_axis_said";
 // for gammapad, from device_keys.json, which Nano reads itself; on Linux thimsy-prop the second from device.json, for Nano.
 inline constexpr const char* kBuiltinSticksKey = "sys.gammaos.gamepad.builtin_sticks";
 inline constexpr const char* kDeviceSticksKey = "ro.thimsy.device.stick_names";
+// "<mode>;<source>;<package>": what the launch being made starts with, on a device that lacks a left stick
+// (NanoDpadDefaults.h; CU-DPAD-AXIS-10). Nano writes it, empty with every launch first; the pad daemons read it
+// as a game or app starts. Source: "game", "shipped", "platform" or "builtin".
+inline constexpr const char* kDefaultKey = "sys.gammaos.gamepad.dpad_axis_default";
 // The notice's name (NanoMenu::bannerText).
 inline constexpr const char* kNotice = "dpad_axis";
 
@@ -156,6 +160,89 @@ inline Mode atStart(const std::string& mode, bool reset, const std::string& kept
     Mode m = Mode::Dpad;
     if (!parse(!mode.empty() || reset ? mode : kept, &m) || !allowed(m, s)) return Mode::Dpad;
     return m;
+}
+
+// ---- defaults for a launch ----
+
+// The per-game and per-platform defaults are shown, and act, only where the left stick is missing: narrower
+// than offered(), so a device with a left stick behaves as it did without them.
+inline bool defaultsShown(const Sticks& s) { return !s.left; }
+
+enum class Source { Game, Shipped, Platform, Builtin };
+inline const char* sourceName(Source s) {
+    switch (s) {
+        case Source::Game: return "game";
+        case Source::Shipped: return "shipped";
+        case Source::Platform: return "platform";
+        default: return "builtin";
+    }
+}
+// Set by the player, for the game or its platform: it applies with Reset D-pad After Each Game off too.
+inline bool isExplicit(Source s) { return s == Source::Game || s == Source::Platform; }
+
+struct Default {
+    Mode mode = Mode::Dpad;
+    Source source = Source::Builtin;
+    std::string package;
+};
+inline std::string defaultValue(const Default& d) {
+    return std::string(name(d.mode)) + ";" + sourceName(d.source) + ";" + d.package;
+}
+inline bool parseDefault(const std::string& v, Default* out) {
+    const size_t a = v.find(';');
+    const size_t b = a == std::string::npos ? a : v.find(';', a + 1);
+    if (b == std::string::npos || a == 0) return false;
+    Default d;
+    if (!parse(v.substr(0, a), &d.mode)) return false;
+    const std::string source = v.substr(a + 1, b - a - 1);
+    bool known = false;
+    for (Source s : {Source::Game, Source::Shipped, Source::Platform, Source::Builtin}) {
+        if (source != sourceName(s)) continue;
+        d.source = s;
+        known = true;
+    }
+    if (!known) return false;
+    d.package = v.substr(b + 1);
+    *out = d;
+    return true;
+}
+// The default in force for this device: false when none was published, it says no sense, the device has a left
+// stick or the device has not the mode.
+inline bool shownDefault(const std::string& published, const Sticks& s, Default* out) {
+    Default d;
+    if (!defaultsShown(s) || !parseDefault(published, &d) || !allowed(d.mode, s)) return false;
+    *out = d;
+    return true;
+}
+
+// The mode a game or app starts with. published: kDefaultKey; kept: kKeptKey; current: the mode in use.
+// Reset on: the default, else the D-pad. Reset off: the player's game or platform setting, else the kept choice,
+// else the shipped or built-in default; with neither, the D-pad where defaults are shown (a default of the game
+// before must not stay) and the mode as it was elsewhere.
+inline Mode atLaunch(const std::string& published, bool reset, const std::string& kept, Mode current, const Sticks& s) {
+    Default d;
+    const bool have = shownDefault(published, s, &d);
+    if (reset) return have ? d.mode : Mode::Dpad;
+    if (have && isExplicit(d.source)) return d.mode;
+    Mode k = Mode::Dpad;
+    if (!kept.empty() && parse(kept, &k) && allowed(k, s)) return k;
+    if (have) return d.mode;
+    return defaultsShown(s) ? Mode::Dpad : current;
+}
+
+// What gammapad takes of the published default for the session of pkg: one written for that package, or any for
+// Nano's own runner; none for an app Android brought up by itself (fromFg).
+inline std::string defaultFor(const std::string& published, const std::string& pkg, bool fromFg) {
+    Default d;
+    if (fromFg || !parseDefault(published, &d)) return std::string();
+    return d.package == pkg || pkg.rfind("runner:", 0) == 0 ? published : std::string();
+}
+
+// What kKeptKey holds after the mode was stored: nothing with the reset on; with it off the mode, but where
+// defaults are shown only a choice of the player's is written (a default applied is none), and the value stays.
+inline std::string keptAfter(bool reset, bool choice, Mode m, const std::string& was, const Sticks& s) {
+    if (reset) return std::string();
+    return choice || !defaultsShown(s) ? std::string(name(m)) : was;
 }
 
 inline std::string said(long n, Mode m) { return std::to_string(n) + ";" + name(m); }

@@ -446,11 +446,13 @@ class Router {
     void followDpadAxis();
     // The player's choice. A mode the device has not does nothing.
     void chooseDpadAxis(android::dpadaxis::Mode mode);
-    void resetDpadAxis();
+    void resetDpadAxis();       // a game or app ended
+    void startDpadAxis();       // one starts: its published default, else as a reset
     // The emulator's own menu is about to open: a mode it can't be worked in ends, and that is said.
     void dpadForMenu();
-    // The store as the mode is: the mode in use, and the kept one with the reset off.
-    void storeDpadAxis();
+    // The store as the mode is: the mode in use, and the kept one with the reset off (dpadaxis::keptAfter).
+    // choice: the player's, by a hotkey, the row or a menu that needs the d-pad.
+    void storeDpadAxis(bool choice = false);
     // The mode in force now, to the merger and the hotkey layer.
     void orientDpad(bool mouseMode, std::vector<OutEvent>* out);
     void tellDpadAxis();
@@ -648,6 +650,7 @@ class Router {
     android::dpadaxis::Mode dpadAxis_ = android::dpadaxis::Mode::Dpad;  // D-pad Acts As as chosen
     bool dpadAxisRead_ = false;  // the store's mode was taken as this padd started
     bool dpadAxisSay_ = false;   // a choice the player has not been told of
+    bool dpadAxisExplicit_ = false;   // the launch in front started with a game or platform setting
     bool mouseTold_ = false;   // Mouse Mode as the session's banner last said it (tellMouse)
     bool bindings_ = true;     // Controller Bindings as last read (its turning off writes the switch "0")
     // Asks dockWake_ about one event: true when the event goes no further, as a press while the device
@@ -682,6 +685,7 @@ class Router {
     struct GoneLaunch {
         std::string launch;
         android::dpadaxis::Mode dpadAxis;   // D-pad Acts As as it was left there
+        bool dpadExplicit;                  // and whether it started with the player's setting
     };
     std::vector<GoneLaunch> goneLaunches_;
     // Back held 3 s: the last go_home number sent, when its answer is checked (-1: none due), and how

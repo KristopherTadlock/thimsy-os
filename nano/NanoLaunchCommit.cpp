@@ -44,6 +44,7 @@ const char* launchKeyProperty(LaunchKey key) {
         case LaunchKey::HandoffFired: return "sys.gammaos.nano.handoff_fired";
         case LaunchKey::PendingExit: return "sys.gammaos.nano.pending_exit";
         case LaunchKey::DoLaunch: return "sys.gammaos.nano.do_launch";
+        case LaunchKey::DpadDefault: return "sys.gammaos.gamepad.dpad_axis_default";
         case LaunchKey::Retroarch: return "service.bootanim.nano_retroarch";
     }
     return nullptr;

@@ -856,3 +856,88 @@ TEST(DpadAxis, SleepWithADirectionHeld) {
         EXPECT_EQ(a.mode(), mode);
     }
 }
+
+// ---- defaults per platform and per game (CU-DPAD-AXIS-10 on): Nano publishes one with each launch ----
+
+namespace {
+
+void launch(Arc& a, const char* published, const char* pid) {
+    a.host.store[pp::kDpadAxisDefaultKey] = published;
+    a.game(pid);
+}
+
+}  // namespace
+
+TEST(DpadDefault, AppliedAtAStartAndGoneAtItsEnd) {
+    Arc a;
+    launch(a, "left;builtin;p", "1");
+    EXPECT_EQ(a.mode(), "left");
+    EXPECT_EQ(a.said(), "");   // a default, like a reset, is not said
+    launch(a, "dpad;builtin;p", "2");
+    EXPECT_EQ(a.mode(), "dpad");
+    launch(a, "right;game;p", "3");
+    EXPECT_EQ(a.mode(), "right");
+    a.game("");
+    EXPECT_EQ(a.mode(), "dpad");
+}
+
+TEST(DpadDefault, ASwitchOfGameUnderOneStage) {
+    Arc a;
+    launch(a, "left;builtin;p", "1");
+    a.host.store[pp::kDpadAxisDefaultKey] = "right;game;p";
+    a.set(pp::kGamePidKey, "99");
+    EXPECT_EQ(a.mode(), "right");
+}
+
+TEST(DpadDefault, TheSameGameKeepsAChoiceMadeInIt) {
+    Arc a;
+    launch(a, "left;builtin;p", "1");
+    a.set(pp::kDpadAxisKey, "dpad");
+    a.set(pp::kGamePidKey, "11");
+    EXPECT_EQ(a.mode(), "dpad");
+}
+
+TEST(DpadDefault, WithResetOffOnlyAChoiceIsKept) {
+    Arc a({{pp::kDpadAxisResetKey, "0"}});
+    launch(a, "left;builtin;p", "1");
+    EXPECT_EQ(a.mode(), "left");
+    EXPECT_EQ(a.host.store[pp::kDpadAxisKeptKey], "");
+    a.set(pp::kDpadAxisKey, "right");   // the row
+    EXPECT_EQ(a.host.store[pp::kDpadAxisKeptKey], "right");
+    launch(a, "left;builtin;p", "2");
+    EXPECT_EQ(a.mode(), "right");
+    launch(a, "dpad;platform;p", "3");   // the player's setting for it comes first
+    EXPECT_EQ(a.mode(), "dpad");
+    EXPECT_EQ(a.host.store[pp::kDpadAxisKeptKey], "right");
+    launch(a, "dpad;shipped;p", "4");   // the kept choice over a shipped default
+    EXPECT_EQ(a.mode(), "right");
+}
+
+TEST(DpadDefault, AParkedGameComesBackAsItWasLeft) {
+    for (const char* reset : {"1", "0"}) {
+        Arc a({{pp::kDpadAxisResetKey, reset}, {pp::kKeepRunningKey, "1"}});
+        launch(a, "right;game;p", "1");
+        a.set(pp::kDpadAxisKey, "both");
+        a.host.store[pp::kDpadAxisDefaultKey] = "";
+        a.game("");
+        launch(a, "dpad;builtin;p", "2");
+        launch(a, "right;game;p", "1");
+        EXPECT_EQ(a.mode(), "both") << reset;
+    }
+}
+
+TEST(DpadDefault, NothingWithALeftStick) {
+    Arc a({}, da::Sticks{true, false});
+    launch(a, "left;builtin;p", "1");
+    EXPECT_EQ(a.mode(), "dpad");
+}
+
+TEST(DpadDefault, AnExternalControllerStaysItsOwn) {
+    Arc a;
+    a.plug();
+    launch(a, "left;builtin;p", "1");
+    EXPECT_EQ(a.mode(), "left");
+    a.other(EV_ABS, ABS_HAT0X, -1);
+    EXPECT_EQ(a.host.at("ABS_HAT0X"), -1);
+    EXPECT_EQ(a.host.at("ABS_X"), 0);
+}

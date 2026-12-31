@@ -93,7 +93,8 @@ const char* const kRomPathEmpty =
         "launch_system=\n"
         "launch_game=\n"
         "launch_game_core=\n"
-        "launch_time=<time>\n";
+        "launch_time=<time>\n"
+        "sys.gammaos.gamepad.dpad_axis_default=\n";   // no default until the launch publishes one (CU-DPAD-AXIS-11)
 
 TEST_F(LaunchCommit, EveryKeyNamesItsProperty) {
     struct Row { LaunchKey key; const char* prop; };
@@ -109,6 +110,7 @@ TEST_F(LaunchCommit, EveryKeyNamesItsProperty) {
         {LaunchKey::PendingExit, "sys.gammaos.nano.pending_exit"},
         {LaunchKey::DoLaunch, "sys.gammaos.nano.do_launch"},
         {LaunchKey::Retroarch, "service.bootanim.nano_retroarch"},
+        {LaunchKey::DpadDefault, "sys.gammaos.gamepad.dpad_axis_default"},
     };
     for (const Row& r : rows) {
         ASSERT_TRUE(android::launchKeyProperty(r.key) != nullptr) << r.prop;
