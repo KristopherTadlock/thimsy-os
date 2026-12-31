@@ -1,0 +1,3 @@
+# The browser controls' layouts, header-only (NanoBrowserPad.h).
+[test-unit]
+test/unit/NanoBrowserPad_test.cpp

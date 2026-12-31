@@ -246,6 +246,20 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] **Owner decision (Android):** which handhelds get `"sticks"` in `mods/device-keys.json`. By their published descriptions the TrimUI Brick and the Retroid Pocket Classic have no stick; neither was checked, and the Brick shares its entry with handhelds that have sticks, so it needs one of its own.
 - [ ] Android, on such a device: the first five checks, also with Digital Triggers on (Gamepad Settings), and that no Quick Menu opens after function button + a direction.
 
+### Browser layouts (CU-BROWSER-PADS, 2026-12-30): written and host-tested, on no device
+- [ ] RG ARC-D, the browser for the first time: the first press shows the hint for 8 seconds, on two lines at most, with A, L2, R2 and Select. A second launch and a restart show none. Once in a language with long words (German, Russian).
+- [ ] RG ARC-D: the D-pad moves the pointer at once, a tap a few pixels, a held direction across the screen in a little over a second. A small link and a long way are both comfortable; say if the speed is not.
+- [ ] RG ARC-D: A clicks and drags, X opens the context menu, L2 and R2 scroll (a tap one step, held on), Select + D-pad scrolls sideways on a wide page.
+- [ ] RG ARC-D: Select + A says "Cursor mode OFF"; the D-pad goes from link to link, A opens one, X reloads. It stays off after the Quick Menu, and a new launch is in cursor mode again.
+- [ ] RG ARC-D: tabs (L1, R1, Z, C, the bar with Select), address (Start), ad filter (Y), phone's or computer's pages (Select + Y), reload (Select + X), Back (B).
+- [ ] RG ARC-D: A on a text field opens Nano's keyboard, which types and closes with the D-pad and buttons; the pointer is there afterwards. Hold R2 or A while the Quick Menu opens: nothing goes on scrolling or stays pressed.
+- [ ] RG ARC-D: Start + Select + a direction does nothing in the browser; with Reset D-pad off and a D-pad Direction chosen in a game, the browser still has the D-pad.
+- [ ] RG ARC-D: the Button Map over the browser names the ARC's letters and the layout above.
+- [ ] RG ARC-D with a controller with two sticks: its right stick points and its left one scrolls, R2 clicks. Back on the ARC's own buttons, the D-pad points again.
+- [ ] RG ARC-S: the same layout, the tab buttons do nothing, and the page still draws as before with the pointer moving.
+- [ ] RG Cube (two sticks): the browser is as it was, plus Select + X.
+- [ ] Android, on a device given `"sticks"`: the checks above in Brave and Fulguris (Y and Select are the bookmarks there).
+
 ### RetroArch's own menu and hotkeys on release (CU-ARCD-RA-MENU): written and host-tested, on no device
 - [x] ~~**Owner decision (Android):** L1 + R1 + Start + Select as RetroArch's menu combo there too?~~ Yes (2026-12-27, "yes, make android match linux"). Written, not compiled, on no device (CU-ARCD-RA-MENU-3). Both faults of the first draft are closed: the `ra_combo_moved` marker stays while RetroArch's folder is on a card that is out, and the once-only mark is in the config itself, so a config moved to a card keeps the user's pick.
 - [ ] Android, new install: L1 + R1 + Start + Select, pressed in any order, opens and closes RetroArch's menu, also with a slow last button. Select with R1, L2, R2 or any other button does nothing of RetroArch's; Start + Select + L1, R1, L2 and R2 still run the hotkeys they are set to.

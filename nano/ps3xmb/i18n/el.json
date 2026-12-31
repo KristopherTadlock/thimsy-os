@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "D-Pad: Αριστερός μοχλός",
  "D-pad: Right Stick": "D-Pad: Δεξιός μοχλός",
  "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Αριστερός μοχλός, Κουμπιά: Δεξιός μοχλός",
- "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Αριστερός μοχλός (D-Pad σε αναλογικό)"
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Αριστερός μοχλός (D-Pad σε αναλογικό)",
+ "Cursor mode off: %s": "Λειτουργία δρομέα ανενεργή: %s",
+ "Scroll up": "Κύλιση πάνω",
+ "Scroll down": "Κύλιση κάτω",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: δρομέας. %1$s: κλικ. %3$s / %4$s: κύλιση. %2$s + %1$s: πλήκτρα βέλους.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Μοχλός: δρομέας. D-Pad: κύλιση. %1$s: κλικ. %2$s + %1$s: πλήκτρα βέλους."
 }

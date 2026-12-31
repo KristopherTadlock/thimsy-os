@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "D-Pad: Vasen sauva",
  "D-pad: Right Stick": "D-Pad: Oikea sauva",
  "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Vasen sauva, Painikkeet: Oikea sauva",
- "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Vasen sauva (D-Pad analogiksi)"
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Vasen sauva (D-Pad analogiksi)",
+ "Cursor mode off: %s": "Kohdistintila pois: %s",
+ "Scroll up": "Vieritä ylös",
+ "Scroll down": "Vieritä alas",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: kohdistin. %1$s: napsautus. %3$s / %4$s: vieritys. %2$s + %1$s: nuolinäppäimet.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Sauva: kohdistin. D-Pad: vieritys. %1$s: napsautus. %2$s + %1$s: nuolinäppäimet."
 }

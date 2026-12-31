@@ -5399,3 +5399,50 @@ The owner, 2026-12-30: hotkeys and Quick Menu rows that make the built-in D-pad 
 - **CU-DPAD-AXIS-7, one owner of the mode.** `sys.gammaos.gamepad.dpad_axis` (`dpad`, `left`, `right`, `both`) is the pad daemon's: the hotkeys change it there, the Quick Menu writes it, and a value the device has no use for is put back. The notice comes from `sys.gammaos.gamepad.dpad_axis_said` (`n;mode`), which the daemon writes for a choice of the player's over a game, for one made in the menu once that is closed. The Button Map shows the mode and the directions' hotkeys.
 - **CU-DPAD-AXIS-8, Android.** The D-pad reaches Android as an axis, which PhoneWindowManager never sees, so gammapad runs these hotkeys itself, with the chord it already follows for the triggers (`TriggerGate.h`, now also with digital triggers on such a device). It holds `KEY_MACRO3` on its Trigger Keys device meanwhile: PhoneWindowManager takes that for a used chord, so no Quick Menu opens as the function button is let go and the hold does not quit. In normal Android (Nano off) the mode is always the D-pad, as no menu could change it back.
 - **CU-DPAD-AXIS-9, conflicts, and what was settled.** No universal hotkey can be on a direction (HOTKEYS.md), so none is displaced. A direction ends the 3 s hold to quit, as any button does. After L1 + R1 + Start + Select (the emulator's own menu) no direction counts until the combo is let go. RetroArch's and Joey64's own Select + direction get no direction while the combo or the function button is held; Select alone with a direction is theirs as before. In "Left Stick, Buttons: Right Stick" an emulator's own menu has no A or B: combo + down first, or the Quick Menu. PortMaster's `.gptk` files were not searched for combinations of their own.
+
+## CU-BROWSER-PADS (2026-12-30, branch `stickless-controls`): browser controls for a device that lacks a stick
+
+The owner, 2026-12-30: another layout of the browser's buttons for devices without a right stick, another for those without a left stick, and one for those with neither. Written and host-tested, on no device. The rules are in `nano/NanoBrowserPad.h`, which thimsy-padd, gammapad, thimsy-session and Nano share.
+
+- **CU-BROWSER-PADS-1, which layout.** By the sticks of the device's own description (CU-DPAD-AXIS-2), never of the virtual pad: both, only the left, only the right, or none. A description that says nothing counts as both, which keeps the layout there was. On Linux the RG ARC-D and ARC-S have none; no device of ours has one stick yet. There is no setting: nothing to choose, as the other layouts leave something out on such a device.
+- **CU-BROWSER-PADS-2, one stick, left or right.** That stick moves the pointer (the speed and curve of the right stick today) and the D-pad scrolls, up, down and sideways. Without cursor mode the D-pad goes from link to link. Select turns the D-pad over in either mode, so one step on the links needs no switch.
+- **CU-BROWSER-PADS-3, no stick.** The D-pad moves the pointer, A clicks (held with the D-pad it drags), L2 scrolls up and R2 down for as long as they are held, in cursor mode and without it. L2 and R2 only clicked before, which A and X do in cursor mode. Without cursor mode there is no right click, and A is Enter on the chosen link.
+- **CU-BROWSER-PADS-4, the tables.** Buttons by their print on the RG ARC (A right, B bottom, X top, Y left). The same in all three:
+
+  | Button | Does |
+  |---|---|
+  | A | Left click, held to drag. Cursor mode off: Enter |
+  | X | Right click. Cursor mode off: reload |
+  | B | Back |
+  | Y | Ad filter on or off (Android: bookmark this page) |
+  | L1, R1 | Previous, next tab |
+  | L3, R3 (Z, C on the ARC) | Close tab, new tab |
+  | Start | Address bar |
+  | Select | Tab bar while held (Android: a tap opens the bookmarks) |
+  | Select + L1, R1 | Close tab, new tab |
+  | Select + X | Reload, in either mode |
+  | Select + Y | Phone's or computer's pages (Linux only; Android: as Y) |
+  | Select + A | Cursor mode off or on |
+  | F or the function button | Quick Menu, home and the hotkeys, as everywhere |
+
+  And what differs:
+
+  | Control | No stick | One stick | Two sticks (as before) |
+  |---|---|---|---|
+  | Opens in cursor mode | yes | yes | no, stays as it was left |
+  | D-pad, cursor mode | pointer | scrolls | pointer |
+  | D-pad, cursor mode off | link to link | link to link | link to link |
+  | Select + D-pad, cursor mode | scrolls, sideways too | link to link | scrolls |
+  | Select + D-pad, cursor mode off | scrolls, sideways too | scrolls | scrolls |
+  | L2, R2 | scroll up, down while held | right, left click | right, left click |
+  | The left stick | - | pointer, if it is the one | scrolls |
+  | The right stick | - | pointer, if it is the one | pointer |
+
+  On a device with little memory (the RG ARC-S) the tab buttons do nothing, as before. The browser has no zoom from the pad today, so no layout has one.
+- **CU-BROWSER-PADS-5, the speeds.** The D-pad's pointer starts at 2 pixels a step (16 ms) and reaches 12 after a second, as cursor mode's always did: a tap moves a few pixels, and a held direction crosses the ARC's screen (640 pixels) in about 1.3 seconds. New for these layouts: a diagonal is no faster than a straight way, a thumb that rolls from one direction to the next keeps its speed, and a tap that scrolls moves the page one step at once. The layout for two sticks keeps its numbers.
+- **CU-BROWSER-PADS-6, cursor mode.** These layouts begin in it at every launch of a browser; a switch with Select + A holds until the browser is closed, over the Quick Menu too. The layout for two sticks has its own cursor mode, which stays as it was left.
+- **CU-BROWSER-PADS-7, an external controller.** Player 1's external controller has the layout for two sticks. Merged with the device's own controls, the pad used last decides: a press, a direction, a trigger or a stick past half way. The change waits until nothing is held, so nothing stays pressed and a stick that rests badly changes nothing. An external controller that lacks sticks itself is not told apart (nothing says so); it keeps the two-stick layout with Select + A, as today.
+- **CU-BROWSER-PADS-8, the settings of the pad and the D-pad Direction hotkeys.** Over the browser D-pad Direction does not act: its mode waits, and the hotkey combo with a direction does nothing (CU-DPAD-AXIS-3). D-Pad to Analog waits wherever a stick is missing, Analog to D-Pad where the left stick is the pointer. Every other hotkey works as over any app.
+- **CU-BROWSER-PADS-9, Select + X reloads in every layout,** also the one for two sticks and on Android: in cursor mode X is the right click, and nothing reloaded the page there.
+- **CU-BROWSER-PADS-10, the hint.** Nano's notice, for 8 seconds, at the first use of the device's own controls in the browser, once on a device: "D-pad: cursor. A: click. L2 / R2: scroll. Select + A: arrow keys." or the one for a stick, with the letters on the buttons, in the user's language. It comes with the first press and not at the start, as the browser's loading screen is still up then. The pad daemon keeps `persist.gammaos.gamepad.browser_layout_hint` and writes the layout to `sys.gammaos.gamepad.browser_layout_said`; on Linux the session makes the notice of it, on Android Nano reads it. The Button Map has the full list at any time: the rows of the layout in use, with cursor mode's action first where the browser opens in it.
+- **CU-BROWSER-PADS-11, Android.** The same rules in gammapad for Brave and Fulguris, by the header above. No Android device is described as lacking a stick yet, so none has these layouts until its entry says so (CU-DPAD-AXIS-2, TODO.md); only Select + X is new for all.

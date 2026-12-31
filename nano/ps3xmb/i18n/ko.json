@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "D-Pad: 왼쪽 스틱",
  "D-pad: Right Stick": "D-Pad: 오른쪽 스틱",
  "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: 왼쪽 스틱, 버튼: 오른쪽 스틱",
- "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: 왼쪽 스틱 (D-Pad -> 아날로그)"
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: 왼쪽 스틱 (D-Pad -> 아날로그)",
+ "Cursor mode off: %s": "커서 모드 꺼짐: %s",
+ "Scroll up": "위로 스크롤",
+ "Scroll down": "아래로 스크롤",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: 커서. %1$s: 클릭. %3$s / %4$s: 스크롤. %2$s + %1$s: 화살표 키.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "스틱: 커서. D-Pad: 스크롤. %1$s: 클릭. %2$s + %1$s: 화살표 키."
 }

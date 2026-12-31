@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "十字键: 左摇杆",
  "D-pad: Right Stick": "十字键: 右摇杆",
  "D-pad: Left Stick, Buttons: Right Stick": "十字键: 左摇杆, 按键: 右摇杆",
- "D-pad: Left Stick (D-Pad to Analog)": "十字键: 左摇杆 (D-Pad转模拟摇杆)"
+ "D-pad: Left Stick (D-Pad to Analog)": "十字键: 左摇杆 (D-Pad转模拟摇杆)",
+ "Cursor mode off: %s": "光标模式关闭：%s",
+ "Scroll up": "向上滚动",
+ "Scroll down": "向下滚动",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "十字键：光标。%1$s：单击。%3$s / %4$s：滚动。%2$s + %1$s：键盘方向键。",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "摇杆：光标。十字键：滚动。%1$s：单击。%2$s + %1$s：键盘方向键。"
 }

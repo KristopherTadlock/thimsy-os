@@ -41,6 +41,7 @@
 #include <unistd.h>
 
 #include "NanoFolderLister.h"
+#include "NanoBrowserPad.h" // mBrowserHintEdge
 #include "NanoDpadAxis.h"   // mDpadAxisEdge
 #include "NanoFrameFlag.h"
 #include "NanoLibraryFile.h"   // nano_music.json, nano_video.json and nano_photo.json, written on a thread
@@ -4512,6 +4513,9 @@ private:
     void dpadAxisPoll(int64_t now);
     PropEdge mDpadAxisEdge{dpadaxis::kSaidKey};
     int64_t mDpadAxisCheckMs = 0;
+    // The browser controls' hint of the first time (CU-BROWSER-PADS), said the same way.
+    PropEdge mBrowserHintEdge{browserpad::kHintSaidKey};
+    static std::string browserHint(const std::string& layout);   // "" for no layout with a hint (NanoMenuButtonMap.cpp)
     extpads::WaitingAnnouncer mWaitingAnnouncer;
     PropEdge mWaitingEdge{nanoslots::names().slotsGen};
     int64_t mWaitingCheckMs = 0;

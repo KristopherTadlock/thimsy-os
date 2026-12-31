@@ -28,7 +28,7 @@ set(THIMSY_NANO_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../nano" CACHE PATH
     "Where Nano's shared headers are (shade/ShadeCompile.h and the others)")
 foreach(_h shade/ShadeCompile.h shade/GlobalShaderModel.h shade/GlobalShaderParams.inc shade/ShadeBundle.h
            NanoWriteBufferCap.h NanoProxyKey.h NanoLowMem.h NanoKeepRule.h NanoAutoState.h NanoSwapPlan.h
-           NanoDpadAxis.h NanoHotkeyCombo.h)
+           NanoDpadAxis.h NanoHotkeyCombo.h NanoBrowserPad.h)
     if(NOT EXISTS "${THIMSY_NANO_DIR}/${_h}")
         message(FATAL_ERROR "thimsy-session: ${THIMSY_NANO_DIR}/${_h} not found: set THIMSY_NANO_DIR")
     endif()

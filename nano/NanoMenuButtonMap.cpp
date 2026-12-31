@@ -531,6 +531,20 @@ static std::string raHistoryPath(const BmapPlaces& places) {
     return h;
 }
 
+// The hint of the browser controls' first use on a device that lacks a stick, with its own buttons' names.
+std::string NanoMenu::browserHint(const std::string& layout) {
+    browserpad::Layout l;
+    if (!browserpad::parseHint(layout, &l)) return "";
+    bmap::ReaderEnv env;
+    env.prop = [](const std::string& k) { return prop(k); };
+    env.paths = bmapPlaces(&NanoMenu::retroarchConfigFile).paths;
+    bmap::Context ctx;
+    ctx.kind = bmap::Context::kBrowser;
+    bmap::PadModel pad = padFor(env.paths.browserPadAlways ? bmap::paddPlayerOne() : bmap::DeviceId(), gamepadState(), 1);
+    pad.givenByPrint = bmap::givenByPrint(env.paths, ctx, pad);
+    return bmap::browserHintText(trUi(browserpad::hint(l)), env, pad);
+}
+
 // The browser rows' platform part (CU-BROWSER). A platform that lists its browsers itself (Linux:
 // the runnable browser definitions, Cog among them) gives the default browser packages and their
 // names, and those browsers have no bookmarks; the firmware lists none, so gammapad's default

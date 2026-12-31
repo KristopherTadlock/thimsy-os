@@ -455,11 +455,15 @@ class Router {
     // Browser Mode follows the browser in front, Controller Bindings and the intercept lease;
     // Mouse Mode is off while it runs (CU-BROWSER).
     void updateBrowser();
+    // One of player 1's pads made evs, before Browser Mode gets them: its layout follows the pad in hand
+    // (BrowserMode::use), and the first use of one for a device that lacks a stick asks for the hint.
+    void usedInBrowser(bool external, const std::vector<OutEvent>& evs);
     // Who has player 1's pad: the game, Browser Mode or Mouse Mode.
     enum class PadMode { Game, Browser, Mouse };
     PadMode padMode() const;
-    // Player 1's pad settings. In Browser Mode on a device with no stick of its own (the RG ARC) D-Pad to
-    // Analog waits: the left stick is its wheel, and the d-pad would move nothing. In Mouse Mode Global
+    // Player 1's pad settings. In Browser Mode on a device that lacks a stick (the RG ARC has none) D-Pad to
+    // Analog waits, as the d-pad has work of its own there, and Analog to D-Pad where the left stick is the pointer.
+    // In Mouse Mode Global
     // Sensitivity, Analog to D-Pad, D-Pad to Analog and Axis to Button wait on every device, as on Android: it
     // has speeds of its own, and wants the sticks and the d-pad as they are.
     android::padxform::Config builtInXform(PadMode mode) const;
@@ -621,6 +625,8 @@ class Router {
     DockWake dockWake_;        // a button wakes a docked, sleeping device (CU-W40-D7-4)
     MouseMode mouse_;          // the pad as a pointer (PADD-MOUSE)
     BrowserMode browser_;      // the pad drives the browser (CU-BROWSER)
+    android::browserpad::Layout browserLayout_ = android::browserpad::Layout::Two;  // the device's own pad's
+    bool browserHintDone_ = false;  // the hint was asked for, or had been shown before
     bool browserInFront_ = false;  // sys.thimsy.game.browser as last read
     std::string gameKind_;         // sys.thimsy.game.kind as last read
     std::string gameDefinition_;   // sys.thimsy.game.definition as last read

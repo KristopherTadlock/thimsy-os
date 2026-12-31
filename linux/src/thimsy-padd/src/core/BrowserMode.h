@@ -11,6 +11,13 @@
 //   release), Select nothing on its own (it shows Cog's tab bar while held, KEY_F13),
 //   Select+L1/R1 close/new tab, Select+d-pad scroll, Select+A cursor mode on/off. On a low-memory
 //   device (NanoLowMem.h's rule, read by the daemon) the tab outputs are silent: one page only.
+//   Select + X is Refresh in cursor mode too.
+//
+// That is the layout for two sticks. A device that lacks one has another (nano/NanoBrowserPad.h, CU-BROWSER-PADS), in
+// cursor mode from the start of each browser: with one stick, that stick is the cursor and the d-pad scrolls (with
+// Select: arrows); with none, the d-pad is the cursor and L2/R2 scroll up and down while held. An external controller
+// used as player 1 has the layout for two; the layout changes with the pad in hand (use).
+//
 //   Mouse Mode is off while this runs (Router). Cursor mode stays as it was left when the menu opens over
 //   the browser or another program comes to the front, as on Android; Router has the banner said.
 //
@@ -40,6 +47,7 @@
 #include <set>
 #include <vector>
 
+#include "NanoBrowserPad.h"
 #include "NanoHotkeyCombo.h"
 #include "core/Merger.h"
 
@@ -49,9 +57,8 @@ class BrowserMode {
  public:
     static constexpr int64_t kTickNs = 16000000;   // the pointer's step, as Mouse Mode's
 
-    // rightStick: the right stick is the cursor and the left one scrolls, as on Android. False on a
-    // device whose own pad has only a left stick: that one is the cursor as well.
-    void configure(const Layout& layout, bool rightStick, bool lowMemory);
+    // own: the layout of the device's own pad, in use until an external controller is.
+    void configure(const Layout& layout, android::browserpad::Layout own, bool lowMemory);
     void setLowMemory(bool low) { lowMemory_ = low; }
     // The hotkey combo in effect (Chords' config().combo); a change drops a chord in progress.
     void setCombo(const android::hkcombo::Combo& combo);
@@ -61,7 +68,15 @@ class BrowserMode {
     static const std::set<uint16_t>& outputKeys();
 
     bool active() const { return active_; }
-    bool cursorMode() const { return cursor_; }
+    bool cursorMode() const { return cursor(); }
+    // The layout in use.
+    android::browserpad::Layout padLayout() const { return use_; }
+    // A browser has just been started: a layout for a device that lacks a stick begins in cursor mode again.
+    void opened() { cursor_[1] = true; }
+    // Thimsy Gamepad's events that one of player 1's pads caused, before filter() gets them. True when they say
+    // that the player uses it: a press, or a stick past half way. The layout is then that pad's, unless something
+    // is still held.
+    bool use(bool external, const std::vector<OutEvent>& evs);
     // Select + A since the last call: true once per switch (cursorMode() is the new state).
     bool takeCursorToggle() { const bool t = cursorToggled_; cursorToggled_ = false; return t; }
     void setActive(bool on, int64_t nowNs, std::vector<OutEvent>* out);
@@ -75,7 +90,18 @@ class BrowserMode {
 
  private:
     struct Axis { int32_t min = 0, max = 0, rest = 0, value = 0; bool trigger = false; };
+    static double partOf(const Axis& a);   // how far a stick's axis is over, -1 to 1
     double stickPart(uint16_t code) const;
+    // Nothing of the pad is held or pushed past half way.
+    bool idle() const;
+    // Cursor mode of the layout in use: a device's own and an external controller's are kept apart.
+    bool cursor() const { return cursor_[use_ == android::browserpad::Layout::Two ? 0 : 1]; }
+    android::browserpad::DpadUse dpadUse() const {
+        return android::browserpad::dpadUse(use_, cursor(), selectHeld());
+    }
+    // L2 or R2 (BTN_ or ABS_ code: source) went down or up: a click, or the wheel where triggers scroll.
+    void trigger(bool left, uint16_t source, bool down, int64_t nowNs, std::vector<OutEvent>* out);
+    int triggerScroll() const { return (scroll_[1].empty() ? 0 : 1) - (scroll_[0].empty() ? 0 : 1); }
     // The trigger is at or above the point where it lets go.
     bool triggerPulled(const Axis& a) const;
     void setHat(int x, int y, int64_t nowNs);
@@ -91,14 +117,15 @@ class BrowserMode {
     void chord(uint16_t code, bool shift, std::vector<OutEvent>* out);   // Ctrl(+Shift)+code tap
     void setClick(uint16_t button, uint16_t source, bool down, std::vector<OutEvent>* out);
     void press(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out);
-    void release(uint16_t code, std::vector<OutEvent>* out);
+    void release(uint16_t code, int64_t nowNs, std::vector<OutEvent>* out);
     void hatChanged(std::vector<OutEvent>* out);
     bool moving() const;
 
     bool active_ = false;
-    bool cursor_ = false;
+    bool cursor_[2] = {false, true};   // for two sticks, and where one is missing
     bool cursorToggled_ = false;
-    bool rightStick_ = true;
+    android::browserpad::Layout own_ = android::browserpad::Layout::Two;
+    android::browserpad::Layout use_ = android::browserpad::Layout::Two;
     bool lowMemory_ = false;
     std::set<uint16_t> keys_;        // pad keys present
     std::map<uint16_t, Axis> axes_;
@@ -107,6 +134,8 @@ class BrowserMode {
     std::set<uint16_t> triggerDown_;
     std::set<uint16_t> triggerLatched_;
     std::map<uint16_t, std::set<uint16_t>> clicks_;   // BTN_LEFT/RIGHT -> sources
+    std::set<uint16_t> scroll_[2];   // L2 and R2 as the wheel, up and down: what holds each
+    int64_t scrollSince_ = 0;        // when that direction began
     std::set<uint16_t> keysOut_;     // Thimsy Keys held by us
     android::hkcombo::Combo combo_ = android::hkcombo::startSelect();
     bool startArmed_ = false;        // Start held: Ctrl+L on its release
@@ -115,7 +144,8 @@ class BrowserMode {
     bool chord_ = false;             // both of the combo's buttons went down together
     std::set<uint16_t> chordDown_;   // pressed during the chord (its two among them): no action
     int hatX_ = 0, hatY_ = 0;        // d-pad state as arrows/scroll/cursor see it
-    int64_t hatSince_ = 0;           // when it last changed: the pointer and scroll speed up from there
+    int64_t hatSince_ = 0;           // the pointer and scroll speed up from here (browserpad::rampRestarts)
+    int wheelX_ = 0, wheelY_ = 0;    // the way the d-pad and L2/R2 scrolled at the last step
     int64_t nextStep_ = -1;
     double fx_ = 0, fy_ = 0, fw_ = 0, fh_ = 0;
 };

@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "D-Pad: Linker Stick",
  "D-pad: Right Stick": "D-Pad: Rechter Stick",
  "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Linker Stick, Tasten: Rechter Stick",
- "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Linker Stick (D-Pad zu Analog)"
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Linker Stick (D-Pad zu Analog)",
+ "Cursor mode off: %s": "Cursormodus aus: %s",
+ "Scroll up": "Nach oben scrollen",
+ "Scroll down": "Nach unten scrollen",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: Cursor. %1$s: Klick. %3$s / %4$s: Scrollen. %2$s + %1$s: Pfeiltasten.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: Cursor. D-Pad: Scrollen. %1$s: Klick. %2$s + %1$s: Pfeiltasten."
 }

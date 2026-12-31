@@ -18388,10 +18388,10 @@ index a164106..22c5bbb 100644
 +}
 diff --git a/frameworks/native/services/gammapad/BrowserMode.cpp b/frameworks/native/services/gammapad/BrowserMode.cpp
 new file mode 100644
-index 0000000..72908f3
+index 0000000..7b0efb8
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/BrowserMode.cpp
-@@ -0,0 +1,630 @@
+@@ -0,0 +1,706 @@
 +#define LOG_TAG "gammapad"
 +
 +#include "BrowserMode.h"
@@ -18414,6 +18414,7 @@ index 0000000..72908f3
 +using android::base::GetBoolProperty;
 +using android::base::GetIntProperty;
 +using android::base::GetProperty;
++namespace bp = android::browserpad;
 +
 +static constexpr int TICK_INTERVAL_MS = 16;
 +// Entries ending in * match by prefix (every Fulguris build: F-Droid, Play Store, GitHub).
@@ -18425,10 +18426,10 @@ index 0000000..72908f3
 +static constexpr int SCROLL_DEADZONE = 6000;
 +static constexpr float CURSOR_SPEED = 12.0f;   // px per tick, right stick fully over
 +static constexpr float SCROLL_SPEED = 0.5f;    // wheel steps per tick, left stick fully over
-+// The D-pad (cursor mode, Select + D-pad) speeds up from min to max over DPAD_RAMP_MS.
++// The D-pad (cursor mode, Select + D-pad) and L2/R2 as the wheel speed up from min to max (browserpad::ramp).
 +static constexpr float DPAD_CURSOR_MIN = 2.0f, DPAD_CURSOR_MAX = 12.0f;
 +static constexpr float DPAD_SCROLL_MIN = 0.15f, DPAD_SCROLL_MAX = 0.5f;
-+static constexpr float DPAD_RAMP_MS = 1000.0f;
++static constexpr int STICK_USED = 16384;   // half way: the player uses that pad
 +
 +// A pair with a stick click passes through only when its second button goes down this soon after
 +// the first, as PhoneWindowManager chords it (NanoHotkeyCombo.h kWindowMs).
@@ -18507,6 +18508,46 @@ index 0000000..72908f3
 +    return true;
 +}
 +
++void BrowserMode::setOwnLayout(bp::Layout layout) {
++    if (layout == mOwn) return;
++    if (mActive) releaseOutputs();
++    mOwn = mUse = layout;
++}
++
++void BrowserMode::opened() {
++    mCursorMode[1] = true;
++    if (mActive) refreshArrows();
++}
++
++bool BrowserMode::idle() const {
++    return mRelease.empty() && mPadDown.empty() && !mChord && !mModeHeld && !mHatX && !mHatY && !mLtBtn && !mRtBtn &&
++           !mLtAxis && !mRtAxis && !mLtBlock && !mRtBlock && std::abs(mLX) < STICK_USED &&
++           std::abs(mLY) < STICK_USED && std::abs(mRX) < STICK_USED && std::abs(mRY) < STICK_USED;
++}
++
++void BrowserMode::use(bool builtIn, const struct input_event& ev, bool nano) {
++    if (!mActive || mOwn == bp::Layout::Two) return;
++    bool used = false;
++    if (ev.type == EV_KEY) {
++        used = ev.value == 1 && ev.code != BTN_MODE && ((ev.code >= BTN_A && ev.code <= BTN_THUMBR) ||
++                                                       (ev.code >= BTN_DPAD_UP && ev.code <= BTN_DPAD_RIGHT));
++    } else if (ev.type == EV_ABS) {
++        if (ev.code == ABS_HAT0X || ev.code == ABS_HAT0Y) used = ev.value != 0;
++        else if (ev.code == mLtCode || ev.code == mRtCode) used = triggerPressed(false, ev.value);
++        else if (ev.code == ABS_X || ev.code == ABS_Y || ev.code == mRxCode || ev.code == mRyCode)
++            used = std::abs(ev.value) >= STICK_USED;
++    }
++    if (!used) return;
++    // An external controller has two sticks for all that is known of it.
++    const bp::Layout next = builtIn ? mOwn : bp::Layout::Two;
++    if (next != mUse && idle()) mUse = next;
++    if (mHintDone || !builtIn || !nano) return;
++    mHintDone = true;
++    if (GetProperty(bp::kHintShownKey, "") == "1") return;
++    android::base::SetProperty(bp::kHintShownKey, "1");
++    android::base::SetProperty(bp::kHintSaidKey, bp::name(mOwn));
++}
++
 +void BrowserMode::activate() {
 +    if (!mMouse) {
 +        mMouse = std::make_unique<VirtualMouse>();
@@ -18575,6 +18616,7 @@ index 0000000..72908f3
 +    mLX = mLY = mRX = mRY = mHatX = mHatY = mDpadBtns = 0;
 +    mLtBtn = mRtBtn = mLtAxis = mRtAxis = mCursorA = mCursorX = mLtBlock = mRtBlock = false;
 +    mAccX = mAccY = mScrollX = mScrollY = 0;
++    mTriggerScroll = mWheelX = mWheelY = 0;
 +}
 +
 +void BrowserMode::releaseOutputs() {
@@ -18784,19 +18826,24 @@ index 0000000..72908f3
 +            case BTN_TR:
 +                shortcut({KEY_LEFTCTRL, KEY_T});
 +                return;
-+            case BTN_A:
-+                mCursorMode = !mCursorMode;
++            case BTN_X:
++                shortcut({KEY_LEFTCTRL, KEY_R});   // in cursor mode too, where X alone is the right click
++                return;
++            case BTN_A: {
++                bool& mode = mCursorMode[mUse == bp::Layout::Two ? 0 : 1];
++                mode = !mode;
 +                mCursorA = mCursorX = false;
 +                refreshMouseButtons();
 +                refreshArrows();
-+                toast(mCursorMode ? "Cursor mode ON" : "Cursor mode OFF");
++                toast(mode ? "Cursor mode ON" : "Cursor mode OFF");
 +                return;
++            }
 +        }
 +    }
 +
 +    switch (code) {
 +        case BTN_A:
-+            if (mCursorMode) {
++            if (cursorMode()) {
 +                mCursorA = true;
 +                refreshMouseButtons();
 +                mRelease[code] = [this] {
@@ -18817,7 +18864,7 @@ index 0000000..72908f3
 +            };
 +            break;
 +        case BTN_X:
-+            if (mCursorMode) {
++            if (cursorMode()) {
 +                mCursorX = true;
 +                refreshMouseButtons();
 +                mRelease[code] = [this] {
@@ -18885,10 +18932,9 @@ index 0000000..72908f3
 +    } else if (code == ABS_HAT0X || code == ABS_HAT0Y) {
 +        int& hat = code == ABS_HAT0X ? mHatX : mHatY;
 +        int dir = (value > 0) - (value < 0);
-+        if (dir != hat) {
-+            hat = dir;
-+            mHatSince = std::chrono::steady_clock::now();
-+        }
++        const int x = code == ABS_HAT0X ? dir : mHatX, y = code == ABS_HAT0Y ? dir : mHatY;
++        if (bp::rampRestarts(mUse, mHatX, mHatY, x, y)) mHatSince = std::chrono::steady_clock::now();
++        hat = dir;
 +    } else if (code == mLtCode) {
 +        // The trigger clicks use the shared threshold (TriggerThreshold.h): press at half the pull,
 +        // release below three eighths. A trigger held through a hotkey stays blocked until then.
@@ -18919,10 +18965,10 @@ index 0000000..72908f3
 +    if (mSelectHeld && (mHatX || mHatY || mLtAxis || mRtAxis)) mSelectUsed = true;
 +}
 +
-+// The D-pad is the arrow keys (Android repeats them while held) unless Select is held (it
-+// scrolls) or cursor mode is on (it moves the cursor); both of those run in tick().
++// The D-pad is the arrow keys (Android repeats them while held) unless it scrolls or moves the cursor
++// (browserpad::dpadUse); both of those run in tick().
 +void BrowserMode::refreshArrows() {
-+    bool arrows = !mSelectHeld && !mCursorMode && !mChord && !mModeHeld;
++    bool arrows = dpadUse() == bp::DpadUse::Arrows && !mChord && !mModeHeld;
 +    int x = arrows ? mHatX : 0, y = arrows ? mHatY : 0;
 +    if (x != mArrowX) {
 +        if (mArrowX) mKeyboard->emitKey(mArrowX < 0 ? KEY_LEFT : KEY_RIGHT, false);
@@ -18937,8 +18983,20 @@ index 0000000..72908f3
 +}
 +
 +void BrowserMode::refreshMouseButtons() {
-+    // R2 clicks: the same side as the right stick that moves the cursor.
-+    bool left = mRtBtn || mRtAxis || mCursorA, right = mLtBtn || mLtAxis || mCursorX;
++    // R2 clicks: the same side as the right stick that moves the cursor. With no stick at all R2 scrolls
++    // down and L2 up (tick), and A and X click.
++    bool left = mRtBtn || mRtAxis, right = mLtBtn || mLtAxis;
++    int scroll = 0;
++    if (bp::triggersScroll(mUse)) {
++        scroll = int(left) - int(right);
++        left = right = false;
++    }
++    if (scroll != mTriggerScroll) {
++        mTriggerScroll = scroll;
++        mTriggerSince = std::chrono::steady_clock::now();
++    }
++    left = left || mCursorA;
++    right = right || mCursorX;
 +    if (left != mLeftDown) {
 +        if (left) {
 +            mMouse->buttonDown(BTN_LEFT);
@@ -18969,35 +19027,49 @@ index 0000000..72908f3
 +
 +    float dx = 0, dy = 0, sx = 0, sy = 0;
 +
-+    // Right stick: the cursor, on a square curve for precision near the center.
-+    float fx = mRX / 32767.0f, fy = mRY / 32767.0f;
-+    float mag = std::sqrt(fx * fx + fy * fy);
-+    if (mag > CURSOR_DEADZONE / 32767.0f) {
++    // Right stick: the cursor, on a square curve for precision near the center. On a device whose one
++    // stick is the left, that one too.
++    const auto point = [&](int x, int y) {
++        float fx = x / 32767.0f, fy = y / 32767.0f;
++        float mag = std::sqrt(fx * fx + fy * fy);
++        if (mag <= CURSOR_DEADZONE / 32767.0f) return;
 +        dx += fx * mag * CURSOR_SPEED;
 +        dy += fy * mag * CURSOR_SPEED;
-+    }
++    };
++    point(mRX, mRY);
++    const bool leftPoints = bp::leftStickPoints(mUse);
++    if (leftPoints) point(mLX, mLY);
 +
-+    // Left stick: the wheel, on the same curve per axis.
-+    if (std::abs(mLX) > SCROLL_DEADZONE) {
++    // Left stick: the wheel, where it is not the cursor's, on the same curve per axis.
++    if (!leftPoints && std::abs(mLX) > SCROLL_DEADZONE) {
 +        float f = mLX / 32767.0f;
 +        sx += f * std::abs(f) * SCROLL_SPEED;
 +    }
-+    if (std::abs(mLY) > SCROLL_DEADZONE) {
++    if (!leftPoints && std::abs(mLY) > SCROLL_DEADZONE) {
 +        float f = mLY / 32767.0f;
 +        sy += f * std::abs(f) * SCROLL_SPEED;
 +    }
 +
-+    if ((mHatX || mHatY) && (mSelectHeld || mCursorMode)) {
-+        float heldMs = std::chrono::duration<float, std::milli>(
-+                std::chrono::steady_clock::now() - mHatSince).count();
-+        float ramp = std::min(1.0f, heldMs / DPAD_RAMP_MS);
-+        if (mSelectHeld) {
-+            mSelectUsed = true;
-+            float speed = DPAD_SCROLL_MIN + (DPAD_SCROLL_MAX - DPAD_SCROLL_MIN) * ramp;
++    // The D-pad and L2/R2, faster the longer they are held.
++    const auto speedAt = [](float min, float max, std::chrono::steady_clock::time_point since) {
++        const double heldMs = std::chrono::duration<double, std::milli>(
++                std::chrono::steady_clock::now() - since).count();
++        return min + (max - min) * static_cast<float>(bp::ramp(heldMs));
++    };
++    int stepX = 0, stepY = mTriggerScroll;
++    if (stepY) sy += stepY * speedAt(DPAD_SCROLL_MIN, DPAD_SCROLL_MAX, mTriggerSince);
++    if (mHatX || mHatY) {
++        if (mSelectHeld) mSelectUsed = true;
++        const bp::DpadUse what = dpadUse();
++        if (what == bp::DpadUse::Scroll) {
++            float speed = speedAt(DPAD_SCROLL_MIN, DPAD_SCROLL_MAX, mHatSince);
 +            sx += mHatX * speed;
 +            sy += mHatY * speed;
-+        } else {
-+            float speed = DPAD_CURSOR_MIN + (DPAD_CURSOR_MAX - DPAD_CURSOR_MIN) * ramp;
++            stepX = mHatX;
++            if (mHatY) stepY = mHatY;
++        } else if (what == bp::DpadUse::Pointer) {
++            float speed = speedAt(DPAD_CURSOR_MIN, DPAD_CURSOR_MAX, mHatSince) *
++                          static_cast<float>(bp::diagonal(mUse, mHatX, mHatY));
 +            dx += mHatX * speed;
 +            dy += mHatY * speed;
 +        }
@@ -19014,6 +19086,10 @@ index 0000000..72908f3
 +    if (sy == 0) mScrollY = 0;
 +    mScrollX += sx;
 +    mScrollY += sy;
++    if (bp::stepsAtOnce(mUse, mWheelX, stepX)) mScrollX = stepX;
++    if (bp::stepsAtOnce(mUse, mWheelY, stepY)) mScrollY = stepY;
++    mWheelX = stepX;
++    mWheelY = stepY;
 +    int wheelX = static_cast<int>(mScrollX), wheelY = static_cast<int>(mScrollY);
 +    mScrollX -= wheelX;
 +    mScrollY -= wheelY;
@@ -19024,14 +19100,16 @@ index 0000000..72908f3
 +} // namespace gammapad
 diff --git a/frameworks/native/services/gammapad/BrowserMode.h b/frameworks/native/services/gammapad/BrowserMode.h
 new file mode 100644
-index 0000000..0fb91ff
+index 0000000..0c18c6a
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/BrowserMode.h
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,156 @@
 +#pragma once
 +
 +#include "VirtualKeyboard.h"
 +#include "VirtualMouse.h"
++
++#include "NanoBrowserPad.h"
 +
 +#include <android-base/properties.h>
 +#include <linux/input.h>
@@ -19056,6 +19134,11 @@ index 0000000..0fb91ff
 +// the system hotkeys; the Anbernic button (Mode, or F10 on the RG Cube) always does, with the
 +// buttons pressed while it is held, and so does any key that is not one of the pad's buttons (a
 +// Back key).
++//
++// A device whose own pad lacks a stick has a layout of its own (Nano's NanoBrowserPad.h, shared with
++// Linux; docs/linux/DECISIONS.md CU-BROWSER-PADS): its one stick moves the cursor and the D-pad
++// scrolls, or with no stick the D-pad moves the cursor and L2/R2 scroll. Player 1's external
++// controller keeps the layout for two sticks; the pad used last says which one it is.
 +class BrowserMode {
 +public:
 +    using ToastCallback = std::function<void(const std::string&)>;
@@ -19076,6 +19159,17 @@ index 0000000..0fb91ff
 +    // A pad went away: let go of everything held through it.
 +    void inputLost();
 +    bool isActive() const { return mActive; }
++
++    // The layout of the device's own pad, by its sticks (sys.gammaos.gamepad.builtin_sticks).
++    void setOwnLayout(android::browserpad::Layout layout);
++    // Before processEvent: which pad the player uses, the built-in one or player 1's external one. The
++    // layout follows a press or a stick past half way, once nothing is held. The built-in pad's first
++    // use asks Nano for the hint (nano: Nano is there to show it), once on a device.
++    void use(bool builtIn, const struct input_event& ev, bool nano);
++    // Another app was opened: a layout that starts in cursor mode is in it again.
++    void opened();
++    android::browserpad::Layout layout() const { return mUse; }
++    bool cursorMode() const { return mCursorMode[mUse == android::browserpad::Layout::Two ? 0 : 1]; }
 +
 +    // A transformed event. True when the profile consumed it, false when it goes to the
 +    // virtual gamepad.
@@ -19106,10 +19200,17 @@ index 0000000..0fb91ff
 +    void refreshArrows();
 +    void refreshMouseButtons();
 +    void shortcut(std::initializer_list<int> keys);
++    bool idle() const;
++    android::browserpad::DpadUse dpadUse() const {
++        return android::browserpad::dpadUse(mUse, cursorMode(), mSelectHeld);
++    }
 +
 +    bool mActive = false;
 +    bool mUnavailable = false;   // the mouse or keyboard could not be created
-+    bool mCursorMode = false;
++    bool mCursorMode[2] = {false, true};   // of the layout for two sticks, and of the others
++    android::browserpad::Layout mOwn = android::browserpad::Layout::Two;   // the built-in pad's
++    android::browserpad::Layout mUse = android::browserpad::Layout::Two;   // the one in use
++    bool mHintDone = false;
 +    int mTimerFd = -1;
 +    ToastCallback mToast;
 +    std::unique_ptr<VirtualMouse> mMouse;
@@ -19150,6 +19251,9 @@ index 0000000..0fb91ff
 +    int mArrowX = 0, mArrowY = 0;   // arrow keys held
 +    std::chrono::steady_clock::time_point mHatSince;
 +    bool mLtBtn = false, mRtBtn = false, mLtAxis = false, mRtAxis = false;
++    int mTriggerScroll = 0;   // -1 up, 1 down: L2 or R2 where they scroll
++    std::chrono::steady_clock::time_point mTriggerSince;
++    int mWheelX = 0, mWheelY = 0;   // the way the D-pad and the triggers scrolled at the last tick
 +    bool mCursorA = false, mCursorX = false;   // cursor mode clicks
 +    bool mLeftDown = false, mRightDown = false, mBackDown = false;
 +    float mAccX = 0, mAccY = 0, mScrollX = 0, mScrollY = 0;
@@ -21253,7 +21357,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
                  releaseDevice(fd);
                  mPendingRescanPaths.push_back(std::move(path));
                  return;
-@@ -1047,63 +1539,260 @@ void GamepadManager::handleInputEvent(int fd) {
+@@ -1047,63 +1539,262 @@ void GamepadManager::handleInputEvent(int fd) {
          }
          if (n != sizeof(ev)) break;
  
@@ -21322,6 +21426,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
 +        if (directions) dpadHotkeys(source);
 +        if (sent && (slot != 1 || gateEvent(ev))) {
 +            if (browserActive) {
++                mBrowserMode->use(member.builtIn, ev, propBool(mMinimalBootProp.Get(), false));
 +                // A release the profile consumed still goes to slotWrite: with merged pads another
 +                // member's release may have used up the code (SlotOutput knows who holds what).
 +                if (!mBrowserMode->processEvent(ev) || (ev.type == EV_KEY && ev.value == 0)) {
@@ -21505,6 +21610,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
 +
 +void GamepadManager::updateBrowserMode() {
 +    bool bindings = strcmp(mBindingsProp.Get(), "0") != 0;
++    mBrowserMode->setOwnLayout(android::browserpad::layoutOf(mSticks));   // both sticks where nothing is said
 +    if (mBrowserMode->update(bindings)) drainBrowserPadEvents();
 +    // The browser profile stands in for mouse mode while it runs.
 +    mMouseMode->setAllowed(bindings && !mBrowserMode->isActive());
@@ -21537,7 +21643,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
  void GamepadManager::handleInotifyEvent() {
      char buf[4096] __attribute__((aligned(__alignof__(struct inotify_event))));
      ssize_t len = read(mInotifyFd, buf, sizeof(buf));
-@@ -1128,11 +1817,18 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1128,11 +1819,18 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -21557,7 +21663,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
                      }
                  } else if (trackedHidden) {
                      // We hid this path (unlinked the source node) yet a fresh
-@@ -1154,8 +1850,10 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1154,8 +1852,10 @@ void GamepadManager::handleInotifyEvent() {
                  // ignore.
              } else if (event->mask & IN_DELETE) {
                  // Find and release by path, but skip if we intentionally hid this node
@@ -21568,7 +21674,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
                          if (!dev.nodeHidden) {
                              releaseDevice(fd);
                              needRebuild = true;
-@@ -1163,6 +1861,8 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1163,6 +1863,8 @@ void GamepadManager::handleInotifyEvent() {
                          break;
                      }
                  }
@@ -21577,7 +21683,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
              }
          }
  
-@@ -1189,6 +1889,9 @@ void GamepadManager::handleInotifyEvent() {
+@@ -1189,6 +1891,9 @@ void GamepadManager::handleInotifyEvent() {
  void GamepadManager::handleUinputEvent() {
      struct input_event ev;
  
@@ -21587,7 +21693,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
      while (true) {
          ssize_t n = read(mVirtualGamepad->fd(), &ev, sizeof(ev));
          if (n < 0) {
-@@ -1199,14 +1902,14 @@ void GamepadManager::handleUinputEvent() {
+@@ -1199,14 +1904,14 @@ void GamepadManager::handleUinputEvent() {
          if (n != sizeof(ev)) break;
  
          if (ev.type == EV_UINPUT) {
@@ -21604,7 +21710,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
              mForceFeedback->handlePlayStop(ev, mDevices);
          }
      }
-@@ -1230,9 +1933,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1230,9 +1935,22 @@ void GamepadManager::checkConfigChange() {
  
          if (needFullReload) {
              LOG(INFO) << "Full config reload (devices + virtual pad)";
@@ -21627,7 +21733,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
  
              if (!mDevices.empty()) {
                  rebuildGlobalMaps();
-@@ -1244,13 +1960,22 @@ void GamepadManager::checkConfigChange() {
+@@ -1244,13 +1962,22 @@ void GamepadManager::checkConfigChange() {
                      LOG(INFO) << "Code change detected, recreating virtual device";
                      recreateVirtualGamepad(reqButtons, reqAxes);
                  }
@@ -21650,7 +21756,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
          }
  
          // Add/recreate/tear-down the companion keyboard to match the (possibly
-@@ -1277,6 +2002,7 @@ void GamepadManager::checkForegroundApp() {
+@@ -1277,6 +2004,7 @@ void GamepadManager::checkForegroundApp() {
      // profile for the new foreground package on top of the global config.
      loadPerAppProfiles();
      applyPerAppProfile(fgPkg);
@@ -21658,7 +21764,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
  
      // A per-app key-emit action target may need advertising on the keyboard.
      refreshVirtualKeyboard();
-@@ -1284,6 +2010,8 @@ void GamepadManager::checkForegroundApp() {
+@@ -1284,6 +2012,8 @@ void GamepadManager::checkForegroundApp() {
      // Notify screen map mode about foreground app change
      if (mScreenMapMode) {
          mScreenMapMode->checkForegroundApp(fgPkg);
@@ -21667,7 +21773,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
      }
  }
  
-@@ -1295,6 +2023,7 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1295,6 +2025,7 @@ void GamepadManager::loadPerAppProfiles() {
      mPerAppComboCodes.clear();
      mPerAppActionKeyCodes.clear();
      mPerAppActionKbCodes.clear();
@@ -21675,7 +21781,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
  
      int paCount = GetIntProperty("persist.gammaos.gamepad.pa_count", 0);
      for (int i = 0; i < paCount && i < 20; i++) {
-@@ -1334,6 +2063,20 @@ void GamepadManager::loadPerAppProfiles() {
+@@ -1334,6 +2065,20 @@ void GamepadManager::loadPerAppProfiles() {
  
          mPerAppProfiles[pkg] = profile;
  
@@ -21696,7 +21802,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
          // Collect combo emit codes for virtual device creation
          if (!profile.comboMap.empty()) {
              std::istringstream ss(profile.comboMap);
-@@ -1428,11 +2171,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
+@@ -1428,11 +2173,13 @@ void GamepadManager::executeAction(int type, const std::string& arg) {
              if (code <= 0) return;
              if (isGamepadButton(code)) {
                  if (mVirtualGamepad && mVirtualGamepad->isValid()) {
@@ -21715,7 +21821,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
                  }
              } else if (mVirtualKeyboard && mVirtualKeyboard->isValid()) {
                  mVirtualKeyboard->tapKey(code);
-@@ -1522,45 +2267,26 @@ void GamepadManager::refreshVirtualKeyboard() {
+@@ -1522,45 +2269,26 @@ void GamepadManager::refreshVirtualKeyboard() {
      }
  }
  
@@ -21777,7 +21883,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
  }
  
  bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
-@@ -1572,10 +2298,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1572,10 +2300,13 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
      mVirtualGamepad->destroy();
  
      // Create new virtual device with updated codes
@@ -21791,7 +21897,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
  
      // Re-add to epoll
      struct epoll_event ev = {};
-@@ -1588,6 +2317,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
+@@ -1588,6 +2319,7 @@ bool GamepadManager::recreateVirtualGamepad(const std::set<int>& buttons,
  
      LOG(INFO) << "Virtual gamepad recreated with " << buttons.size()
                << " buttons and " << axes.size() << " axes";
@@ -21799,7 +21905,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
      return true;
  }
  
-@@ -1715,4 +2445,1438 @@ void GamepadManager::recoverHiddenNodes() {
+@@ -1715,4 +2447,1439 @@ void GamepadManager::recoverHiddenNodes() {
      unlink(HIDDEN_NODES_FILE);
  }
  
@@ -22598,6 +22704,7 @@ index 77d0b8b9aa0..6390f18ba2a 100644
 +    mSessionPkg = pkg;
 +    mSessionFromFg = fromFg;
 +    resetDpadAxis();
++    if (mBrowserMode) mBrowserMode->opened();
 +    const int standby = android::padslots::limitFor(mPlayers, pkg).standby;
 +    mLifecycle.startSession(pkg, standby);
 +    reconcileSlotDevices();
@@ -27250,7 +27357,7 @@ index fff4b1f0569..d18fb60e739 100644
  
  Fields:
  - **center**: Center offset to subtract from raw values
-@@ -174,14 +259,19 @@ Fields:
+@@ -174,14 +259,21 @@ Fields:
  - **sensitivity**: Multiplier (float, default 1.0)
  - **invert**: `1` to invert axis, `0` normal
  
@@ -27267,10 +27374,12 @@ index fff4b1f0569..d18fb60e739 100644
  
 +**D-pad Direction** (`DpadAxis.h`, with Nano's `NanoDpadAxis.h`; docs/linux/DECISIONS.md CU-DPAD-AXIS), only where `device_keys.json` says the device lacks a stick (`sys.gammaos.gamepad.builtin_sticks`, from PhoneWindowManager), and only for the built-in pad as player 1: `sys.gammaos.gamepad.dpad_axis` is `dpad`, `left`, `right` or `both` (the D-pad is the left stick and the four face buttons, by position, the right one). It acts while a game or app has the pad, before ABXY Swap and D-Pad to Analog, and never under Nano's menus, in mouse mode or in the browser. A direction pressed with the function button or the hotkey combo held is kept from the game and chooses the mode as it is let go; `KEY_MACRO3` is held on "Thimsy Trigger Keys" meanwhile, so that PhoneWindowManager counts the chord as used.
 +
++**Browser controls on a device that lacks a stick** (`BrowserMode`, with Nano's `NanoBrowserPad.h`; docs/linux/DECISIONS.md CU-BROWSER-PADS), by the same `sys.gammaos.gamepad.builtin_sticks`: with one stick, that stick moves the cursor and the D-pad scrolls; with none, the D-pad moves the cursor and L2/R2 scroll. Both start in cursor mode in each browser session. Player 1's external controller keeps the layout for two sticks, and the pad used last says which layout is in use. Select + X reloads the page in every layout. The first use asks Nano for a hint (`sys.gammaos.gamepad.browser_layout_said`), once on a device (`persist.gammaos.gamepad.browser_layout_hint`).
++
  ### Axis-to-Button Triggers
  
  | Property | Type | Default | Description |
-@@ -191,11 +281,11 @@ Fields:
+@@ -191,11 +283,11 @@ Fields:
  Rule format:
  - **axis**: Linux ABS code of the source axis (mapped code, not physical scancode)
  - **btn**: Linux BTN code to emit
@@ -27285,7 +27394,7 @@ index fff4b1f0569..d18fb60e739 100644
  
  ### Button Blacklists
  
-@@ -208,8 +298,9 @@ Example: `2:312:80:60:h` — when ABS_Z reaches 80%, emit BTN_TL2 press; release
+@@ -208,8 +300,9 @@ Example: `2:312:80:60:h` — when ABS_Z reaches 80%, emit BTN_TL2 press; release
  
  | Property | Type | Default | Description |
  |----------|------|---------|-------------|
@@ -27296,7 +27405,7 @@ index fff4b1f0569..d18fb60e739 100644
  
  ## Event Processing Pipeline
  
-@@ -219,13 +310,21 @@ For each raw `input_event` from a physical device:
+@@ -219,13 +312,21 @@ For each raw `input_event` from a physical device:
  2. **EV_KEY processing:**
     - Apply `.kl` key mapping (physical scancode → mapped code)
     - Apply user button remap (`remap_btn`)
@@ -27319,7 +27428,7 @@ index fff4b1f0569..d18fb60e739 100644
  
  ## Key Layout (.kl) File Support
  
-@@ -236,29 +335,44 @@ The parser handles:
+@@ -236,29 +337,44 @@ The parser handles:
  - `key` directives: maps physical scan codes to Android key constants
  - `split` axes: e.g., `axis 0x02 split 0x0a 0x09` splits a bipolar axis into two unipolar triggers
  

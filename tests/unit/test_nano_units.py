@@ -128,7 +128,7 @@ READERS_HELPERS = ENGINE_HELPERS + ("NanoButtonMap.cpp", "NanoButtonMapReaders.c
                                     "NanoButtonLabels.cpp",
                                     "NanoJson.cpp", "NanoSystemsHeal.cpp", "NanoEsdeSystemName.cpp")
 READERS_HEADERS = ("NanoAppFiles.h", "NanoLocaleCode.h", "NanoBiosCatalog.h", "NanoBiosUtil.h", "NanoButtonMap.h", "NanoButtonLabels.h", "NanoDigest.h",
-                   "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoDpadAxis.h", "NanoEsdeSystemName.h",
+                   "NanoBrowserPad.h", "NanoButtonMapArcade.h", "NanoButtonMapReaders.h", "NanoDpadAxis.h", "NanoEsdeSystemName.h",
                    "NanoHotkeyCombo.h",
                    "NanoJson.h", "NanoPackageMatch.h", "NanoPadMerge.h", "NanoPadRemap.h", "NanoPadStandard.h",
                    "NanoPadTransform.h", "NanoSlots.h", "NanoSystemsHeal.h",

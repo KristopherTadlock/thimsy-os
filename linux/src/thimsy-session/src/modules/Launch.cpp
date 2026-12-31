@@ -20,6 +20,7 @@
 #include <sstream>
 
 #include "NanoAutoState.h"
+#include "NanoBrowserPad.h"
 #include "NanoDpadAxis.h"
 #include "NanoKeepRule.h"
 #include "NanoLowMem.h"
@@ -705,6 +706,7 @@ class LaunchModule : public Module {
         d.watch(kKeyNanoOnCard);
         d.watch(padd::kMouseSaidKey);
         d.watch(padd::kDpadAxisSaidKey);
+        d.watch(padd::kBrowserHintSaidKey);
         d.sleepStep(SleepPhase::PreSuspend, kFreezeRank, "freeze");
         d.sleepStep(SleepPhase::PostWake, kThawRank, "thaw");
     }
@@ -975,6 +977,13 @@ void LaunchModule::onKeyChanged(Context& ctx, const std::string& key, const std:
         android::dpadaxis::Mode mode;
         if (phase_ == Phase::Running && android::dpadaxis::parseSaid(value, &mode))
             writeNanoNotice(ctx, android::dpadaxis::kNotice, android::dpadaxis::name(mode), kToastMs);
+        return;
+    }
+    if (key == padd::kBrowserHintSaidKey) {
+        // The first use of the browser controls on a device that lacks a stick (CU-BROWSER-PADS): which layout.
+        android::browserpad::Layout layout;
+        if (phase_ == Phase::Running && a_.spec.browser && android::browserpad::parseHint(value, &layout))
+            writeNanoNotice(ctx, android::browserpad::kHintNotice, value, android::browserpad::kHintMs);
         return;
     }
     if (key != kKeyNanoOnCard || value != "1" || held_ >= 0 || !io_.open || !io_.ioctl) return;

@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "D-Pad: Venstre spak",
  "D-pad: Right Stick": "D-Pad: Høyre spak",
  "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Venstre spak, Knapper: Høyre spak",
- "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Venstre spak (D-Pad til analog)"
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Venstre spak (D-Pad til analog)",
+ "Cursor mode off: %s": "Markørmodus av: %s",
+ "Scroll up": "Rull opp",
+ "Scroll down": "Rull ned",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: markør. %1$s: klikk. %3$s / %4$s: rulling. %2$s + %1$s: piltaster.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Spak: markør. D-Pad: rulling. %1$s: klikk. %2$s + %1$s: piltaster."
 }

@@ -3688,6 +3688,37 @@ TEST_F(KeepRunningTest, DpadDirectionIsSaidInANotice) {
     services.endChild(a.stage, SIGTERM);
 }
 
+// The browser controls' hint on a device that lacks a stick (CU-BROWSER-PADS): a notice over the browser with the
+// layout, and at no other time.
+TEST_F(KeepRunningTest, TheBrowserLayoutsHintIsSaidInANotice) {
+    writeAt(services.root() + "/usr/share/thimsy/emulators/cog.json", R"({"id": "cog", "kind": "app", "browser": true})");
+    writeAt(services.root() + "/run/thimsy/launch.json", R"({"version": 1, "definition": "cog", "kind": "app",
+        "argv": ["/c"], "package": "emu:cog", "browser": "1"})");
+    startKeep();
+    const std::string toast = services.root() + "/storage/.config/thimsy/data/system/nano_prompt/toast.json";
+    const auto say = [&](const char* v) {
+        services.store().set("sys.gammaos.gamepad.browser_layout_said", v);
+        host->keyChanged("sys.gammaos.gamepad.browser_layout_said");
+    };
+    say("none");   // nothing runs
+    EXPECT_EQ(readAt(toast), "");
+    const Run a = run("1");
+    say("two");   // no hint for it
+    EXPECT_EQ(readAt(toast), "");
+    say("none");
+    json::Value v;
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["kind"].asString(), "notice");
+    EXPECT_EQ(v["key"].asString(), "browser_layout");
+    EXPECT_EQ(v["arg"].asString(), "none");
+    say("left");
+    ASSERT_TRUE(json::parse(readAt(toast), &v));
+    EXPECT_EQ(v["arg"].asString(), "left");
+    services.endChild(a.game, SIGTERM);
+    stageRecvOn(a.end);
+    services.endChild(a.stage, SIGTERM);
+}
+
 // Mouse Mode turned on or off over any game or app: a notice, which Nano words in the user's language.
 TEST_F(KeepRunningTest, MouseModeIsSaidInANotice) {
     writeAt(services.root() + "/run/thimsy/launch.json", kPpssppLaunch);

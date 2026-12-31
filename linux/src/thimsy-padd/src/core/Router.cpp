@@ -26,6 +26,7 @@ namespace pp = thimsy::padd;
 namespace pm = android::padmerge;
 namespace ps = android::padslots;
 namespace da = android::dpadaxis;
+namespace bp = android::browserpad;
 
 // The keys padd reads by thimsy/padd_protocol.h's names are the ones Nano's rows and gammapad use
 // (nano/NanoPadMerge.h, nano/NanoRumbleRoute.h, nano/NanoKeepRule.h).
@@ -40,6 +41,8 @@ static_assert(std::string_view(pp::kDpadAxisKey) == android::dpadaxis::kModeKey 
               std::string_view(pp::kDpadAxisResetKey) == android::dpadaxis::kResetKey &&
               std::string_view(pp::kDpadAxisKeptKey) == android::dpadaxis::kKeptKey &&
               std::string_view(pp::kDpadAxisSaidKey) == android::dpadaxis::kSaidKey, "D-pad Direction");
+static_assert(std::string_view(pp::kBrowserHintShownKey) == android::browserpad::kHintShownKey &&
+              std::string_view(pp::kBrowserHintSaidKey) == android::browserpad::kHintSaidKey, "the browser's hint");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
 
 namespace {
@@ -222,6 +225,17 @@ void Router::updateBrowser() {
     if (on) updateMouse();   // Mouse Mode off while Browser Mode runs
 }
 
+void Router::usedInBrowser(bool external, const std::vector<OutEvent>& evs) {
+    if (!browser_.active() || !browser_.use(external, evs)) return;
+    // The hint, at the first use: before it the browser may still be starting. The session shows it over a
+    // running game or app only, which has its pid.
+    if (browserHintDone_ || browser_.padLayout() == bp::Layout::Two || host_->get(pp::kGamePidKey).empty()) return;
+    browserHintDone_ = true;
+    if (host_->get(pp::kBrowserHintShownKey) == "1") return;
+    host_->set(pp::kBrowserHintSaidKey, bp::name(browser_.padLayout()));
+    host_->set(pp::kBrowserHintShownKey, "1");
+}
+
 Router::PadMode Router::padMode() const {
     return browser_.active() ? PadMode::Browser : mouse_.active() ? PadMode::Mouse : PadMode::Game;
 }
@@ -232,7 +246,9 @@ android::padxform::Config Router::builtInXform(PadMode mode) const {
         case PadMode::Game:
             break;
         case PadMode::Browser:
-            if (!ownLeftStick_) c.dpadToAnalog = false;
+            if (!ownLeftStick_ || browserLayout_ != bp::Layout::Two) c.dpadToAnalog = false;
+            // The left stick is the pointer there.
+            if (bp::leftStickPoints(browserLayout_)) c.analogToDpad = false;
             break;
         case PadMode::Mouse:
             // The four that gammapad's InputTransformer leaves out while its Mouse Mode runs.
@@ -306,14 +322,15 @@ const Layout& Router::attachPad(const std::vector<std::optional<SourceCaps>>& ca
     merger_->setDpadKeys(da::offered(spec_.sticks));
     chords_.setDpadKeys(da::offered(spec_.sticks));
     { std::vector<OutEvent> none; merger_->setTriggerChord(triggerChord_, &none); }
-    // Browser Mode's sticks: right the pointer and left the wheel, as on Android, but where the device's one
-    // stick is the left. A device with none (the ARC) has a controller's, which has both. device.json says
-    // which it has: every layout declares ABS_X and ABS_Y. In Mouse Mode the left one always points.
+    // device.json says which sticks the device has: every layout declares ABS_X and ABS_Y. Browser Mode's layout
+    // is by them (CU-BROWSER-PADS); a lone stick without a name is the one it is mapped to. In Mouse Mode the
+    // left one always points.
     ownLeftStick_ = std::any_of(spec_.axes.begin(), spec_.axes.end(),
                                 [](const AxisMap& a) { return a.to == ABS_X; });
-    const bool rightStick = own.padAbs.count(ABS_RX) > 0 || !ownLeftStick_;
     mouse_.configure(merger_->layout(), spec_.back);
-    browser_.configure(merger_->layout(), rightStick, browserLowMemory_);
+    browserLayout_ = bp::layoutOf(spec_.sticks);
+    if (browserLayout_ == bp::Layout::Two && ownLeftStick_ && !own.padAbs.count(ABS_RX)) browserLayout_ = bp::Layout::Left;
+    browser_.configure(merger_->layout(), browserLayout_, browserLowMemory_);
     return merger_->layout();
 }
 
@@ -357,6 +374,7 @@ void Router::padEvent(const SourceEvent& e, int64_t nowNs) {
     if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = kBuiltInPress;
     std::vector<OutEvent> out;
     merger_->process(e, &out);
+    usedInBrowser(/*external=*/false, out);
     if (!out.empty()) emitPad(out);
     runActions();
 }
@@ -539,6 +557,7 @@ void Router::externalEvent(int id, const SourceEvent& e, int64_t nowNs) {
     }
     if (android::rumbleroute::isPadPress(e.type, e.code, e.value)) lastPressed_ = id;
     merger_->process(m, &out);
+    usedInBrowser(/*external=*/true, out);
     if (!out.empty()) emitPad(out);
     runActions();
 }
@@ -1427,6 +1446,7 @@ void Router::followGame() {
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
     if (launch != hot_.launch()) {
         resetDpadAxis();
+        browser_.opened();
         // Keep Running (parity item 19): a launch that goes away where the image keeps apps may be
         // parked behind the home or another launch; the same launch back (its stage's pid again) was resumed, and the
         // game gets every held key let go, the press that resumed it among them.

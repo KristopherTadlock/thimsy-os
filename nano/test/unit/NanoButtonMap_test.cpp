@@ -1452,7 +1452,8 @@ TEST(ButtonMapBrowser, RowsNameThePositionsPaddReads) {
         for (const DeviceId& d : {thimsy, unknown}) {
             const PadModel pad = padModelFor(d, {cubeSpec()}, gp);
             std::map<std::string, std::vector<Phys>> phys;
-            for (const Row& row : build(env, ctx, pad, catalog()).rows) phys[row.consoleName] = row.phys;
+            for (const Row& row : build(env, ctx, pad, catalog()).rows)
+                if (row.keys.empty()) phys[row.consoleName] = row.phys;   // a button alone
             const auto want = [&](Phys p) { return std::vector<Phys>{on ? swappedPhys(p) : p}; };
             EXPECT_TRUE(phys["Enter"] == want(Phys::South)) << swap << " " << d.vendor;
             EXPECT_TRUE(phys["Back"] == want(Phys::East)) << swap << " " << d.vendor;
@@ -1460,9 +1461,76 @@ TEST(ButtonMapBrowser, RowsNameThePositionsPaddReads) {
             EXPECT_TRUE(phys["Bookmark this page"] == want(Phys::North)) << swap << " " << d.vendor;
             Context cog = ctx;   // what thimsy-padd sends for it to Cog
             cog.browserNoBookmarks = true;
-            for (const Row& row : build(env, cog, pad, catalog()).rows) phys[row.consoleName] = row.phys;
+            for (const Row& row : build(env, cog, pad, catalog()).rows)
+                if (row.keys.empty()) phys[row.consoleName] = row.phys;
             EXPECT_TRUE(phys["Block ads on/off"] == want(Phys::North)) << swap << " " << d.vendor;
         }
+    }
+}
+
+// CU-BROWSER-PADS: the map shows the layout in use, by the sticks of the pad in hand. Where one is missing the browser
+// opens in cursor mode, so that is the row's text and the other the note. The RG ARC's own letters.
+TEST(ButtonMapBrowser, TheLayoutOfADeviceThatLacksAStick) {
+    std::map<std::string, std::string> props;
+    ReaderEnv env;
+    env.prop = [&](const std::string& k) { auto it = props.find(k); return it == props.end() ? std::string() : it->second; };
+    env.paths.browserPadAlways = true;
+    env.paths.facesByPrint = true;
+    Context web;
+    web.kind = Context::kBrowser;
+    web.browserPkg = "emu:cog";
+    web.browserNoBookmarks = true;
+    const auto printed = [](int evdev) -> std::string {
+        return evdev == 304 ? "B" : evdev == 305 ? "A" : evdev == 307 ? "X" : evdev == 308 ? "Y" : "";
+    };
+    using Table = std::map<std::string, std::string>;   // the buttons -> the text, "text / note" with one
+    const auto table = [&](const dpadaxis::Sticks& sticks, std::string* hint = nullptr) {
+        GamepadState gp = gamepadStateFrom(env.prop);
+        gp.axisHotkeys = true;
+        PadModel m = padModelForPadd(paddPlayerOne(), nanoslots::Slots(), {}, gp, -1, printed);
+        m.givenByPrint = givenByPrint(env.paths, web, m);
+        m.sticks = sticks;
+        Table out;
+        for (const Row& row : build(env, web, m, catalog()).rows) {
+            if (row.dim) continue;
+            EXPECT_TRUE(out.emplace(rowKeys(row, m), row.consoleName + (row.note.empty() ? "" : " / " + row.note)).second)
+                    << rowKeys(row, m);
+        }
+        if (hint) *hint = browserHintText(browserpad::hint(browserpad::layoutOf(sticks)), env, m);
+        return out;
+    };
+    const std::string combo = "Passes through to the system (hotkeys, hold to quit)";
+    const Table same = {
+        {"A", "Left click (hold to drag) / Cursor mode off: Enter"}, {"B", "Back"},
+        {"X", "Right click / Cursor mode off: Refresh"}, {"Y", "Block ads on/off"}, {"L1", "Previous tab"},
+        {"R1", "Next tab"}, {"L3", "Close tab"}, {"R3", "New tab"}, {"Start", "Address bar"},
+        {"Select + L1", "Close tab"}, {"Select + R1", "New tab"}, {"Select + X", "Refresh"},
+        {"Select + Y", "Mobile or desktop pages"}, {"Select + A", "Cursor mode on/off"}, {"Start + Select", combo}};
+    const auto with = [](Table t, const Table& more) { t.insert(more.begin(), more.end()); return t; };
+    std::string hint;
+    EXPECT_EQ(with(same, {{"D-pad", "Move the cursor / Cursor mode off: Arrow keys"}, {"L2", "Scroll up"},
+                          {"R2", "Scroll down"}, {"Select + D-pad", "Scroll"}}),
+              table({false, false}, &hint));
+    EXPECT_EQ("D-pad: cursor. A: click. L2 / R2: scroll. Select + A: arrow keys.", hint);
+    const Table one = with(same, {{"D-pad", "Scroll / Cursor mode off: Arrow keys"}, {"L2", "Right click (hold to drag)"},
+                                  {"R2", "Left click (hold to drag)"},
+                                  {"Select + D-pad", "Arrow keys / Cursor mode off: Scroll"}});
+    EXPECT_EQ(with(one, {{"Left stick", "Mouse cursor"}}), table({true, false}, &hint));
+    EXPECT_EQ("Stick: cursor. D-pad: scroll. A: click. Select + A: arrow keys.", hint);
+    EXPECT_EQ(with(one, {{"Right stick", "Mouse cursor"}}), table({false, true}));
+    const Table two = table({true, true});
+    EXPECT_EQ("Enter / Cursor mode: Left click (hold to drag)", two.at("A"));
+    EXPECT_EQ("Arrow keys / Cursor mode: Move the cursor", two.at("D-pad"));
+    EXPECT_EQ("Scroll", two.at("Left stick"));
+    EXPECT_EQ("Mouse cursor", two.at("Right stick"));
+    EXPECT_EQ("Left click (hold to drag)", two.at("R2"));
+    EXPECT_EQ("Refresh", two.at("Select + X"));
+    // Every text of every layout is one the user's language has, and every layout named is one there is.
+    const std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
+    for (const BrowserRow& r : catalog().browser) {
+        for (const std::string& s : {r.action, r.cursorAction, r.noBookmarks}) EXPECT_TRUE(s.empty() || ui.count(s)) << s;
+        browserpad::Layout l;
+        for (const std::string& n : r.layouts) EXPECT_TRUE(browserpad::parse(n, &l)) << n;
     }
 }
 

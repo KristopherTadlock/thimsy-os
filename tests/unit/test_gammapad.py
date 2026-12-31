@@ -63,8 +63,9 @@ HEADERS = ("AnalogTriggers.h", "BrowserMode.h", "DockWake.h", "DpadAxis.h", "For
            "VirtualKeyboard.h", "VirtualMouse.h", "VirtualTouchscreen.h")
 # GamepadManager.h includes the planner from Nano's directory (Android.bp include_dirs).
 PLANNER = "frameworks/base/cmds/gammaos-nano/NanoPadMerge.h"
-# DpadAxis.h includes the first of these from there too, which includes the second.
-SHARED = ("frameworks/base/cmds/gammaos-nano/NanoDpadAxis.h", "frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h")
+# DpadAxis.h includes the first of these from there too, which includes the second; BrowserMode.h the third.
+SHARED = ("frameworks/base/cmds/gammaos-nano/NanoDpadAxis.h", "frameworks/base/cmds/gammaos-nano/NanoHotkeyCombo.h",
+          "frameworks/base/cmds/gammaos-nano/NanoBrowserPad.h")
 
 
 def texts_or_skip(case, rels):

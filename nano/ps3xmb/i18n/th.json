@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "D-Pad: ก้านซ้าย",
  "D-pad: Right Stick": "D-Pad: ก้านขวา",
  "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: ก้านซ้าย, ปุ่ม: ก้านขวา",
- "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: ก้านซ้าย (D-Pad เป็นอนาล็อก)"
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: ก้านซ้าย (D-Pad เป็นอนาล็อก)",
+ "Cursor mode off: %s": "ปิดโหมดเคอร์เซอร์: %s",
+ "Scroll up": "เลื่อนขึ้น",
+ "Scroll down": "เลื่อนลง",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: เคอร์เซอร์. %1$s: คลิก. %3$s / %4$s: เลื่อน. %2$s + %1$s: ปุ่มลูกศร.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "ก้าน: เคอร์เซอร์. D-Pad: เลื่อน. %1$s: คลิก. %2$s + %1$s: ปุ่มลูกศร."
 }

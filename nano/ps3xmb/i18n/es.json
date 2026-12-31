@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "Cruceta: Stick izquierdo",
  "D-pad: Right Stick": "Cruceta: Stick derecho",
  "D-pad: Left Stick, Buttons: Right Stick": "Cruceta: Stick izquierdo, Botones: Stick derecho",
- "D-pad: Left Stick (D-Pad to Analog)": "Cruceta: Stick izquierdo (Cruceta a analógico)"
+ "D-pad: Left Stick (D-Pad to Analog)": "Cruceta: Stick izquierdo (Cruceta a analógico)",
+ "Cursor mode off: %s": "Modo cursor desactivado: %s",
+ "Scroll up": "Desplazar arriba",
+ "Scroll down": "Desplazar abajo",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "Cruceta: cursor. %1$s: clic. %3$s / %4$s: desplazar. %2$s + %1$s: teclas de flecha.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursor. Cruceta: desplazar. %1$s: clic. %2$s + %1$s: teclas de flecha."
 }

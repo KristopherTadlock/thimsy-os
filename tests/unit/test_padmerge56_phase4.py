@@ -244,7 +244,8 @@ class Phase4(util.TestCase):
             self.skipTest("g++ isn't on PATH")
         work = pathlib.Path(tempfile.mkdtemp(prefix="pad56-p4-"))
         # NanoAbxy.h with the shared headers it reads the pads' code families from.
-        for name in ("NanoAbxy.h", "NanoPadStandard.h", "NanoButtonMap.h", "NanoDpadAxis.h", "NanoHotkeyCombo.h", "NanoSlots.h"):
+        for name in ("NanoAbxy.h", "NanoPadStandard.h", "NanoButtonMap.h", "NanoBrowserPad.h", "NanoDpadAxis.h",
+                     "NanoHotkeyCombo.h", "NanoSlots.h"):
             header = new_file(self.patch, f"{NANO}/{name}")
             self.assertIsNotNone(header, name)
             (work / name).write_text(header, encoding="utf-8")

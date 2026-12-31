@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "D-Pad: العصا اليسرى",
  "D-pad: Right Stick": "D-Pad: العصا اليمنى",
  "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: العصا اليسرى, الأزرار: العصا اليمنى",
- "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: العصا اليسرى (D-Pad إلى تناظري)"
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: العصا اليسرى (D-Pad إلى تناظري)",
+ "Cursor mode off: %s": "وضع المؤشر متوقف: %s",
+ "Scroll up": "تمرير لأعلى",
+ "Scroll down": "تمرير لأسفل",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: المؤشر. %1$s: نقر. %3$s / %4$s: تمرير. %2$s + %1$s: مفاتيح الأسهم.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "العصا: المؤشر. D-Pad: تمرير. %1$s: نقر. %2$s + %1$s: مفاتيح الأسهم."
 }

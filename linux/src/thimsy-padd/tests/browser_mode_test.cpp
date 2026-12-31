@@ -2,8 +2,8 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // Browser Mode (core/BrowserMode.h; CU-BROWSER): every row of browser.json, the chords, cursor
-// mode, the low-memory silence, the hotkey combo's rules (gammapad's onButton), and a clean
-// switch off.
+// mode, the low-memory silence, the hotkey combo's rules (gammapad's onButton), a clean switch
+// off, and the layouts for a device that lacks a stick (nano/NanoBrowserPad.h, CU-BROWSER-PADS).
 #include "core/BrowserMode.h"
 
 #include <linux/input.h>
@@ -12,10 +12,12 @@
 #include <string>
 #include <vector>
 
+#include "NanoBrowserPad.h"
 #include "gtest/gtest.h"
 #include "padd_test_util.h"
 
 using namespace padd;
+namespace bp = android::browserpad;
 
 namespace {
 Layout layout() {
@@ -28,9 +30,9 @@ Layout layout() {
     for (uint16_t a : {ABS_Z, ABS_RZ}) l.padAbs[a] = AbsInfo{0, kTriggerMin, kTriggerMax, 0, 0, 0};
     return l;
 }
-BrowserMode on(bool low = false) {
+BrowserMode on(bool low = false, bp::Layout own = bp::Layout::Two) {
     BrowserMode m;
-    m.configure(layout(), true, low);
+    m.configure(layout(), own, low);
     std::vector<OutEvent> out;
     m.setActive(true, 0, &out);
     return m;
@@ -330,7 +332,7 @@ TEST(BrowserMode, OffPassesTheFaceTagWithItsButton) {
     // Off (no browser in front), every game gets the pad as Merger wrote it: a face button's
     // MSC_SERIAL tag stays right before the button (Router::emitPad runs this filter first).
     BrowserMode m;
-    m.configure(layout(), true, false);
+    m.configure(layout(), bp::Layout::Two, false);
     const OutEvent tag{Dev::Pad, EV_MSC, MSC_SERIAL, 1};
     auto evs = feed(m, batch({tag, key(BTN_SOUTH, 1)}));
     ASSERT_EQ(evs.size(), 3u);
@@ -397,7 +399,7 @@ TEST(BrowserMode, TheDeadZonesAreRoundForTheCursorAndPerAxisForTheWheel) {
 
 TEST(BrowserMode, WithOnlyALeftStickOfItsOwnAControllersRightStickIsTheCursorToo) {
     BrowserMode m;
-    m.configure(layout(), /*rightStick=*/false, false);
+    m.configure(layout(), bp::Layout::Left, false);
     std::vector<OutEvent> out;
     m.setActive(true, 0, &out);
     feed(m, batch({absEv(ABS_X, kStickMax)}), 0);

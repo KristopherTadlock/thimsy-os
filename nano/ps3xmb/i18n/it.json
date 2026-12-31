@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "D-Pad: Stick sinistro",
  "D-pad: Right Stick": "D-Pad: Stick destro",
  "D-pad: Left Stick, Buttons: Right Stick": "D-Pad: Stick sinistro, Pulsanti: Stick destro",
- "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Stick sinistro (D-Pad ad analogico)"
+ "D-pad: Left Stick (D-Pad to Analog)": "D-Pad: Stick sinistro (D-Pad ad analogico)",
+ "Cursor mode off: %s": "Modalità cursore disattivata: %s",
+ "Scroll up": "Scorri su",
+ "Scroll down": "Scorri giù",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Pad: cursore. %1$s: clic. %3$s / %4$s: scorri. %2$s + %1$s: tasti freccia.",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Stick: cursore. D-Pad: scorri. %1$s: clic. %2$s + %1$s: tasti freccia."
 }

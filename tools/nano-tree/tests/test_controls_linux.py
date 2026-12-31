@@ -52,6 +52,7 @@ ABXY_H = os.path.join(NANO, "NanoAbxy.h")
 # each with why.
 DELIBERATELY_UNSUPPORTED: dict = {
     "persist.gammaos.gamepad.dpad_axis_kept": "padd's own copy of the D-pad's direction, while Reset D-pad is off (CU-DPAD-AXIS-4)",
+    "persist.gammaos.gamepad.browser_layout_hint": "padd's own note that the browser controls' hint was shown (CU-BROWSER-PADS-10)",
 }
 CONTROLS_PREFIXES = ("persist.gammaos.hotkeys.", "persist.gammaos.gamepad.", "sys.gammaos.bindings.")
 # Settings padd reads outside those prefixes, each with why: Toolbox's "%s Button Opens Quick Menu"

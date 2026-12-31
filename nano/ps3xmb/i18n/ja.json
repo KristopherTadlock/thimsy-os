@@ -3960,5 +3960,10 @@
  "D-pad: Left Stick": "十字キー: 左スティック",
  "D-pad: Right Stick": "十字キー: 右スティック",
  "D-pad: Left Stick, Buttons: Right Stick": "十字キー: 左スティック, ボタン: 右スティック",
- "D-pad: Left Stick (D-Pad to Analog)": "十字キー: 左スティック (十字キーからアナログへ)"
+ "D-pad: Left Stick (D-Pad to Analog)": "十字キー: 左スティック (十字キーからアナログへ)",
+ "Cursor mode off: %s": "カーソルモード オフ: %s",
+ "Scroll up": "上にスクロール",
+ "Scroll down": "下にスクロール",
+ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "十字キー: カーソル。%1$s: クリック。%3$s / %4$s: スクロール。%2$s + %1$s: 矢印キー。",
+ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "スティック: カーソル。十字キー: スクロール。%1$s: クリック。%2$s + %1$s: 矢印キー。"
 }

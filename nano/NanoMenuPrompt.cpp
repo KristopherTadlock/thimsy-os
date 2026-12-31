@@ -838,6 +838,16 @@ void NanoMenu::dpadAxisPoll(int64_t now) {
     if (!dpadaxis::offered(devkeys::current().sticks) || !nanoplat::get().pads->needsControllerEnable()) return;
     if (mDpadAxisCheckMs != 0 && now - mDpadAxisCheckMs < 250) return;
     mDpadAxisCheckMs = now;
+    if (propEdge(mBrowserHintEdge)) {
+        nanoprompt::Banner b;
+        b.gen = --mWaitingBannerGen;
+        b.notice = true;
+        b.key = browserpad::kHintNotice;
+        b.arg = android::base::GetProperty(browserpad::kHintSaidKey, "");
+        b.text = bannerText(b);
+        b.durationMs = browserpad::kHintMs;
+        if (!b.text.empty() && mBanner.offer(b, now)) mDisplayDirty = true;
+    }
     if (!propEdge(mDpadAxisEdge)) return;
     dpadaxis::Mode mode;
     if (!dpadaxis::parseSaid(android::base::GetProperty(dpadaxis::kSaidKey, ""), &mode)) return;
@@ -877,6 +887,7 @@ std::string NanoMenu::bannerText(const nanoprompt::Banner& b) {
         if (!dpadaxis::parse(b.arg, &mode)) return "";
         return trDyn(dpadaxis::sentence(mode, property_get_int32(padxform::kDpadToAnalogKey, 0) != 0));
     }
+    if (b.key == browserpad::kHintNotice) return browserHint(b.arg);
     if (b.key == nanoprompt::kStorageVolatileKey) return trDyn("Internal storage failed. Changes made now are lost at restart.");
     // The first is Android's own low-storage notification, title and text.
     if (b.key == nanoprompt::kStorageLowKey) return trDyn("Storage space running out. Some system functions may not work.");

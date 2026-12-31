@@ -10,7 +10,7 @@ import tempfile
 
 from tests import util
 from tests.unit import test_dual_screen as dual
-from tests.unit.test_gammapad import AOSP_CXX, GP, STUBS, texts_or_skip, write_all
+from tests.unit.test_gammapad import AOSP_CXX, GP, STUBS, texts_or_skip, write_all, write_shared
 from tests.unit.padmerge56_tier import slow_tier
 
 FILES = ("GamepadManager.cpp", "PadSlots.h", "BrowserMode.h", "BrowserMode.cpp", "TriggerThreshold.h",
@@ -255,6 +255,7 @@ class Behaviour(util.TestCase):
         work = tempfile.mkdtemp(prefix="thimsy-gammapad4-")
         try:
             write_all(work, FILES[1:], texts[1:])
+            write_shared(work)
             write_all(work, ["harness.cpp"], [HARNESS.replace("@CUT@", cut)])
             exe = os.path.join(work, "harness")
             self.assertOk(util.run([gxx] + AOSP_CXX + ["-I", STUBS, "-I", work, os.path.join(work, "harness.cpp"),
