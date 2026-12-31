@@ -5,8 +5,9 @@
 # so this file uses shell builtins only (read, printf, case, test) and is
 # sourced, never executed. Nothing here may start a program: check_rcs.py
 # treats it as part of the synchronous rcS path.
-# The two exceptions are thimsy_persist, which the rcS path may not call
-# (it has thimsy_persist_rcs), and thimsy_late_modules_wait, which only rcD and
+# The exceptions are thimsy_persist, which the rcS path may not call
+# (it has thimsy_persist_rcs), thimsy_in_setup, which only the deferred
+# scripts call, and thimsy_late_modules_wait, which only rcD and
 # the deferred scripts call.
 #
 # Test seams (docs/init.md):
@@ -179,12 +180,9 @@ thimsy_menu_shown() {
 }
 
 # thimsy_in_setup: true while Nano's setup wizard is up (sys.gammaos.nano.setup_active).
+# By thimsy-readfile, as thimsy_persist: nano may put a FIFO under the name.
 thimsy_in_setup() {
-	_setup=
-	if [ -r "$R/run/thimsy/props/sys.gammaos.nano.setup_active" ]; then
-		read -r _setup < "$R/run/thimsy/props/sys.gammaos.nano.setup_active" || :
-	fi
-	[ "$_setup" = 1 ]
+	[ "$("$READFILE" --max 16 "$R/run/thimsy/props/sys.gammaos.nano.setup_active" 2>/dev/null)" = 1 ] # rcs-allow: READFILE (not called on the rcS path)
 }
 
 # thimsy_status KEY: the boot screen's line, a key of

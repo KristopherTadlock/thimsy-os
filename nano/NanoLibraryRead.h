@@ -53,6 +53,12 @@ public:
     }
     bool begun() const { return mBegun; }
     bool stale(const std::string& placesNow) const { return mBegun && mPlaces != placesNow; }
+    // A drive came or went since, asked while the wizard is up: the same card taken out and put back is
+    // mounted with the same text, so the wizard's end alone cannot tell. (places is the mounts' text,
+    // an empty line, the ROM folder.)
+    bool remounted(const std::string& mountsNow) const {
+        return mBegun && mPlaces.compare(0, mountsNow.size() + 1, mountsNow + "\n") != 0;
+    }
     // Its result waits: the lists stay as they are while the wizard is up.
     bool holds(bool wizardUp) const { return mBegun && wizardUp; }
     void forget() {

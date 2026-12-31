@@ -1040,7 +1040,8 @@ shutdown never cuts the write (review finding device-safety-1). The pack-in
 copy runs under the lock too and can take longer than 10 s; a shutdown that
 cuts it leaves entry 6 Linux reserved, so the next boot formats and copies
 again. The bundle's copy runs at the lowest priority, but at the usual one
-when the setup wizard is on the screen and waits for it (CU-SETUP-WORK-2).
+when the setup wizard is on the screen and waits for it (CU-SETUP-WORK-2);
+when setup ends first, the reading gives way from the next piece on.
 It takes minutes, so `D60firstboot stop` (from
 `rcK`, before it waits for the lock and at each look) ends it: it makes `/run/thimsy/boot/firstboot.stop`, which the copy
 looks for before each piece and each check, and entry 6 stays reserved.

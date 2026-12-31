@@ -30950,10 +30950,10 @@ index 00000000000..a10ef14bdba
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoLibraryRead.h b/frameworks/base/cmds/gammaos-nano/NanoLibraryRead.h
 new file mode 100644
-index 00000000000..2f9404549c8
+index 00000000000..64ad10ee6fd
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoLibraryRead.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,74 @@
 +// LibraryRead: whether the game library is known yet, and SetupScan: the scan made while the setup
 +// wizard is up (see NanoMenu.h). Header-only and free of Android dependencies so the host tests can exercise it.
 +#pragma once
@@ -31009,6 +31009,12 @@ index 00000000000..2f9404549c8
 +    }
 +    bool begun() const { return mBegun; }
 +    bool stale(const std::string& placesNow) const { return mBegun && mPlaces != placesNow; }
++    // A drive came or went since, asked while the wizard is up: the same card taken out and put back is
++    // mounted with the same text, so the wizard's end alone cannot tell. (places is the mounts' text,
++    // an empty line, the ROM folder.)
++    bool remounted(const std::string& mountsNow) const {
++        return mBegun && mPlaces.compare(0, mountsNow.size() + 1, mountsNow + "\n") != 0;
++    }
 +    // Its result waits: the lists stay as they are while the wizard is up.
 +    bool holds(bool wizardUp) const { return mBegun && wizardUp; }
 +    void forget() {
@@ -35661,7 +35667,7 @@ index 00000000000..a37ee5532ca
 +}  // namespace mediakeys
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
-index dcd7bbaf475..b303f08c723 100644
+index dcd7bbaf475..aefaf916c3c 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenu.cpp
 @@ -19,6 +19,7 @@
@@ -39555,7 +39561,7 @@ index dcd7bbaf475..b303f08c723 100644
 +                        sParkOrientAtMs = nowMs + 1000;
 +                        orientationTick();
 +                    }
-+                }
+                 }
 +                // Dual screen: a monitor plugged in or out behind the game, checked about once a
 +                // second, and the displays followed. Nothing is raised for it (owner, 2026-12-08: no
 +                // Quick Menu by itself on a plug-in; the game keeps the controller, NanoInputMode.h).
@@ -39573,7 +39579,7 @@ index dcd7bbaf475..b303f08c723 100644
 +                        mParkMode = mode;
 +                        if (mDualPanel || mParkMode == "dual") followDisplay0();
 +                    }
-                 }
++                }
 +                panelAppTick();   // dual screen: the panel's app exiting while a game runs
                  continue;
              }
@@ -40152,15 +40158,15 @@ index dcd7bbaf475..b303f08c723 100644
 +                if (extPadsScreenOpen()) {  // pressed/vibrated checks, capped at 100 ms (10.5)
 +                    extPadsTick();
 +                    waitMs = std::min<int64_t>(waitMs, 100);
-                 }
--                if (mInotifyFd >= 0) { pfds[nf].fd = mInotifyFd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; nf++; }
--                if (nf > 0) poll(pfds, nf, (int)waitMs);
--                else usleep((useconds_t)(waitMs * 1000));
++                }
 +                if (!mMpQueue.empty() && mMusicPlayer.isPlaying()) {   // wake for mpAutoAdvance at the track's end
 +                    const double dur = mMusicPlayer.duration(), left = dur - mMusicPlayer.position();
 +                    if (dur > 0.0 && left > -1.0)
 +                        waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(20, (int64_t)(left * 1000.0) + 20));
-+                }
+                 }
+-                if (mInotifyFd >= 0) { pfds[nf].fd = mInotifyFd; pfds[nf].events = POLLIN; pfds[nf].revents = 0; nf++; }
+-                if (nf > 0) poll(pfds, nf, (int)waitMs);
+-                else usleep((useconds_t)(waitMs * 1000));
 +                if (!mStorageReady) waitMs = std::min<int64_t>(waitMs, 100);   // its poll
 +                if (mPowerHoldMs != 0)   // the 7 s power-hold shutdown (powerHoldTick)
 +                    waitMs = std::min<int64_t>(waitMs, std::max<int64_t>(1, 7000 - (nowMs - mPowerHoldMs)));
@@ -40558,7 +40564,17 @@ index dcd7bbaf475..b303f08c723 100644
  
                  // IPTV: rebuild the open channel-groups screen when the background fetch/
                  // parse finishes. Must run every frame (not only at the settled XMB root)
-@@ -5849,18 +4605,29 @@ if (sRingPrimedCount >= 2) {
+@@ -5838,6 +4594,9 @@ if (sRingPrimedCount >= 2) {
+                 // Internet Radio: same, for the open stations screen (Music category).
+                 radioDrain();
+ 
++                // A card pulled or put in under the wizard's scan: that one is not used, and made again.
++                if (mSetupWizardActive && mSetupScan.begun() && mSetupScan.remounted(readSelfMounts())) setupScanDrop();
++
+                 // Periodic rescan every 30s (runs on background thread).
+                 // SUPPRESSED while a full-screen media player owns the screen
+                 // (video/stream, music Now-Playing, photo viewer): the rescan
+@@ -5849,18 +4608,29 @@ if (sRingPrimedCount >= 2) {
                  // there is nothing to refresh; the timer stays due and a single
                  // rescan fires the moment the player closes.
                  if (mXmbBootCompleted && !mBgScanThreadRunning
@@ -40593,7 +40609,7 @@ index dcd7bbaf475..b303f08c723 100644
                  // Deferred Game-column refreshes, applied only at the settled
                  // XMB root (never mid-navigation, mid-animation or with UI on
                  // top, so the user's position is preserved):
-@@ -5890,7 +4657,8 @@ if (sRingPrimedCount >= 2) {
+@@ -5890,7 +4660,8 @@ if (sRingPrimedCount >= 2) {
                  if (mPs3Xmb && mPs3Stack.empty()
                      && !mVidActive && !mMpActive && !mPvActive
                      && !mPs3DlgActive && !mOskActive && !mPs3WizActive
@@ -40603,7 +40619,7 @@ index dcd7bbaf475..b303f08c723 100644
                      && animSettledOrNonXmbTheme) {
                      // During the SetupWizard (esp. INSTALLING, while setup.sh extracts ~1.3GB of ROMs on a
                      // ~1GB device) do NOT drain scan results / rebuild the XMB columns / kick library scans:
-@@ -5898,21 +4666,18 @@ if (sRingPrimedCount >= 2) {
+@@ -5898,21 +4669,18 @@ if (sRingPrimedCount >= 2) {
                      // extraction for the scarce MemAvailable and the slow SD I/O. finishSetupWizard() already
                      // re-runs loadInstalledApps() + mPs3CatsStale + forceRescanAllSystems() when setup ends,
                      // so all content is discovered/loaded then instead of during the memory-critical window.
@@ -40635,7 +40651,7 @@ index dcd7bbaf475..b303f08c723 100644
                      }
                      // Home category order/visibility: reload nano_categories.json
                      // if the OTHER nano process (overlay vs DRM home) edited it, so
-@@ -5923,50 +4688,63 @@ if (sRingPrimedCount >= 2) {
+@@ -5923,50 +4691,63 @@ if (sRingPrimedCount >= 2) {
                          mCatOrderCfgStamp = catOrderConfigStamp();
                          mPs3CatsStale = true;
                      }
@@ -40722,7 +40738,7 @@ index dcd7bbaf475..b303f08c723 100644
                      }
                  }
              }
-@@ -5991,11 +4769,41 @@ if (sRingPrimedCount >= 2) {
+@@ -5991,11 +4772,41 @@ if (sRingPrimedCount >= 2) {
      // We only do this when mExitRequested is set -- that way the
      // bootanim.exit "die quietly" path at the start of threadLoop also
      // exits cleanly without disturbing DRM state.
@@ -40764,7 +40780,7 @@ index dcd7bbaf475..b303f08c723 100644
          drmStop();
          if (!mDrmBootPath) {
              setupSecondaryEglSurfaces();
-@@ -6004,13 +4812,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6004,13 +4815,12 @@ if (sRingPrimedCount >= 2) {
  
      // Only re-apply performance clocks when launching an app (not on bootanim.exit)
      // Run in background — setclock_max.sh has a 20s retry loop that must not block exit.
@@ -40783,7 +40799,7 @@ index dcd7bbaf475..b303f08c723 100644
      }
  
      // Transition: grab input devices. drop_input was already set in handleSelect()
-@@ -6019,8 +4826,7 @@ if (sRingPrimedCount >= 2) {
+@@ -6019,8 +4829,7 @@ if (sRingPrimedCount >= 2) {
      // ONLY the DRM home grabs here. The resident --overlay instance isolates a running app's
      // input through the framework drop_input prop, NEVER EVIOCGRAB (see openInputDevices /
      // NanoMenuInput.cpp). It also does not exit after a hand-off - it re-raises as the
@@ -40793,7 +40809,7 @@ index dcd7bbaf475..b303f08c723 100644
      // outlive the hand-off and starve InputReader, leaving the next app (a RetroArch game)
      // with no input until the overlay is restarted. Gate the grab on the DRM-home instance.
      if (!mOverlayMode) {
-@@ -6066,14 +4872,12 @@ if (sRingPrimedCount >= 2) {
+@@ -6066,14 +4875,12 @@ if (sRingPrimedCount >= 2) {
              char launched[PROPERTY_VALUE_MAX] = {};
              for (int wait = 0; wait < 600; wait++) {
                  for (int fd : mInputFds) {
@@ -40812,7 +40828,7 @@ index dcd7bbaf475..b303f08c723 100644
                  glClearColor(0.05f, 0.05f, 0.10f, 1.0f);
                  glClear(GL_COLOR_BUFFER_BIT);
                  glEnable(GL_BLEND);
-@@ -6102,6 +4906,15 @@ if (sRingPrimedCount >= 2) {
+@@ -6102,6 +4909,15 @@ if (sRingPrimedCount >= 2) {
          }
      }
  
@@ -40828,7 +40844,7 @@ index dcd7bbaf475..b303f08c723 100644
      // GammaOS: tear down secondary wallpaper EGL surfaces / SurfaceControls
      // BEFORE eglTerminate. The destructor (~NanoMenu) was previously doing
      // this cleanup, but by then eglTerminate had already invalidated the
-@@ -6118,6 +4931,7 @@ if (sRingPrimedCount >= 2) {
+@@ -6118,6 +4934,7 @@ if (sRingPrimedCount >= 2) {
      for (size_t i = 0; i < mSecondaryEglSurfaces.size(); i++) {
          eglDestroySurface(mDisplay, mSecondaryEglSurfaces[i]);
      }
@@ -40836,7 +40852,7 @@ index dcd7bbaf475..b303f08c723 100644
      mSecondaryEglSurfaces.clear();
      mSecondarySurfaces.clear();
      if (!mSecondaryWallpaperControls.empty()) {
-@@ -6150,6 +4964,9 @@ if (sRingPrimedCount >= 2) {
+@@ -6150,6 +4967,9 @@ if (sRingPrimedCount >= 2) {
      eglDestroySurface(mDisplay, mSurface);
      mFlingerSurface.clear();
      mFlingerSurfaceControl.clear();
@@ -40846,7 +40862,7 @@ index dcd7bbaf475..b303f08c723 100644
      eglTerminate(mDisplay);
      eglReleaseThread();
      // Ensure the PSP live-app capture worker is fully out of its binder call before
-@@ -6157,7 +4974,146 @@ if (sRingPrimedCount >= 2) {
+@@ -6157,7 +4977,146 @@ if (sRingPrimedCount >= 2) {
      // stopProcess() is the residual hazard). Bounded wait (listener wait is bounded);
      // worst case covers one callback+fence timeout. No-op if the worker never ran.
      pspClockStopCaptureWorker(1300);

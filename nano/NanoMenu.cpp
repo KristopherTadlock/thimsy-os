@@ -4594,6 +4594,9 @@ bool NanoMenu::threadLoop() {
                 // Internet Radio: same, for the open stations screen (Music category).
                 radioDrain();
 
+                // A card pulled or put in under the wizard's scan: that one is not used, and made again.
+                if (mSetupWizardActive && mSetupScan.begun() && mSetupScan.remounted(readSelfMounts())) setupScanDrop();
+
                 // Periodic rescan every 30s (runs on background thread).
                 // SUPPRESSED while a full-screen media player owns the screen
                 // (video/stream, music Now-Playing, photo viewer): the rescan

@@ -104,6 +104,10 @@ class RomSeedTriggers(util.TestCase):
         self.assertIn("if (mSetupStep == SETUP_FINISH && setupMayScan()) romSeedFollow();", step)
         self.assertLess(step.index("mSetupStep == SETUP_SDMOVE"), step.index("if (mSetupScan.begun()) setupScanDrop();"))
         self.assertLess(step.index("if (mSetupScan.begun()) setupScanDrop();"), step.index("mSetupStep == SETUP_BIOS)"))
+        # A card taken out and put back leaves the same mounts: seen while it is out, before the next scan is asked for.
+        (menu,) = shipped(self, "NanoMenu.cpp")
+        self.assertLess(menu.index("mSetupScan.begun() && mSetupScan.remounted(readSelfMounts())) setupScanDrop();"),
+                        menu.index("mSetupScan.start(setupScanPlaces());"))
         end = function_body(wizard, "void NanoMenu::finishSetupWizard() {")
         self.assertLess(end.index("if (mSetupScan.stale(setupScanPlaces())) setupScanDrop();"),
                         end.index("forceRescanAllSystems();\n"))

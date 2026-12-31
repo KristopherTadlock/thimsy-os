@@ -677,7 +677,10 @@ read_bundle() {
 		[ ! -e "$COPY_STOP" ] || return 1
 		_c=$((BUNDLE_MIB - _at))
 		[ "$_c" -le "$COPY_PIECE_MIB" ] || _c=$COPY_PIECE_MIB
-		"$DD" if="$DISK_DEV" bs=1048576 skip=$((BUNDLE_AT + _at)) count="$_c" 2>/dev/null || return 1
+		# Setup ended before the copy did: the reading gives way from here on, and tar waits for it.
+		set -- "$DD"
+		[ -z "$_usual" ] || thimsy_in_setup || set -- "$READAHEAD" --run - "$DD"
+		"$@" if="$DISK_DEV" bs=1048576 skip=$((BUNDLE_AT + _at)) count="$_c" 2>/dev/null || return 1
 		_at=$((_at + _c))
 		while [ "$_tenth" -lt 10 ] && [ $((_at * 10)) -ge $((BUNDLE_MIB * _tenth)) ]; do
 			setup_step "$((_tenth * 10)) %"
@@ -717,7 +720,9 @@ copy_bundle() {
 	# it (CU-SETUP-WORK-2). Before the menu's first frame it always gives way.
 	_slow=
 	command -v "$READAHEAD" > /dev/null 2>&1 && _slow=1
+	_usual=
 	if thimsy_in_setup && thimsy_menu_shown; then
+		_usual=$_slow
 		_slow=
 	fi
 	_ok=1

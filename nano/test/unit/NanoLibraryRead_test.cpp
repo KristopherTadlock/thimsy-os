@@ -72,6 +72,20 @@ TEST(SetupScanTest, ADriveOrFolderChangedSinceMakesItStale) {
     EXPECT_TRUE(s.stale(""));
 }
 
+TEST(SetupScanTest, ACardTakenOutAndPutBackIsSeenWhileItIsOut) {
+    const std::string card = "/dev/a /storage/A exfat rw 0 0\n";
+    const std::string both = card + "/dev/b /storage/B exfat rw 0 0\n";
+    SetupScan s;
+    EXPECT_FALSE(s.remounted(both));   // none was made
+    s.start(both + "\n/storage/A/ROMs");
+    EXPECT_FALSE(s.remounted(both));
+    EXPECT_TRUE(s.remounted(card));    // the last line gone
+    EXPECT_TRUE(s.remounted(""));
+    EXPECT_TRUE(s.remounted(both + "/dev/c /storage/C exfat rw 0 0\n"));
+    s.forget();                        // NanoMenu::setupScanDrop
+    EXPECT_FALSE(s.remounted(both));
+}
+
 TEST(SetupScanTest, AfterTheMovesItIsMadeAgain) {
     SetupScan s;
     LibraryRead r;

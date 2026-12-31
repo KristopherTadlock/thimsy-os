@@ -6914,6 +6914,35 @@ class TestD60Bundle(D60Case):
         """CU-SETUP-WORK-2: the wizard waits for it."""
         self.assertFalse(self.low("1", "1"))
 
+    def test_the_copy_gives_way_again_when_setup_ends_first(self) -> None:
+        """The wizard goes on after 300 s: from the next piece on the reading, which tar waits for, is lowered."""
+        d60 = self.w.root / self.D60
+        text = d60.read_text(encoding="utf-8")
+        self.assertEqual(text.count("COPY_PIECE_MIB=8\n"), 1)
+        write_lf(d60, text.replace("COPY_PIECE_MIB=8\n", "COPY_PIECE_MIB=1\n"))
+        # During the first piece; and it reads the archive's padding (as in low()).
+        self.tool("tar", 'printf 0 > "$R/run/thimsy/props/sys.gammaos.nano.setup_active"\n'
+                         'tar "$@"\nrc=$?\ncat > /dev/null\nexit "$rc"')
+        write_lf(self.w.bin / "thimsy-readahead", '#!/bin/sh\necho "$1 $2 ${3##*/}" >> "$THIMSY_ROOT/low.log"\n'
+                                                  'shift 2\nexec "$@"\n')
+        os.chmod(str(self.w.bin / "thimsy-readahead"), 0o755)
+        self.w.write("run/thimsy/props/sys.gammaos.nano.setup_active", "1")
+        self.w.write("run/thimsy/props/sys.thimsy.nano.menu_shown", "1")
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assert_copied()
+        self.assertEqual(set(self.w.read("low.log").splitlines()), {"--run - dd"})
+
+    def test_a_fifo_as_the_wizards_key_does_not_hold_the_copy(self) -> None:
+        """Nano's user may put one there (CU-REVIEW-47): it reads as no wizard."""
+        if not hasattr(os, "mkfifo"):
+            self.skipTest("no FIFOs here")
+        (self.w.root / "run/thimsy/props").mkdir(parents=True, exist_ok=True)
+        os.mkfifo(str(self.w.root / "run/thimsy/props/sys.gammaos.nano.setup_active"))
+        self.w.run(self.D60, "start")
+        self.assert_done()
+        self.assert_copied()
+
     def test_the_copy_gives_way_before_the_menu_shows(self) -> None:
         self.assertTrue(self.low("1", "0"))
 
