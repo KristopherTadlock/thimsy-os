@@ -269,6 +269,11 @@
     "shim:compat/include/utils/StrongPointer.h"
    ]
   },
+  "NanoBrowserPad.h": {
+   "includes": [
+    "nano:NanoDpadAxis.h"
+   ]
+  },
   "NanoBtStable.cpp": {
    "includes": [
     "nano:NanoBtStable.h",
@@ -318,6 +323,7 @@
   },
   "NanoButtonMap.h": {
    "includes": [
+    "nano:NanoBrowserPad.h",
     "nano:NanoDpadAxis.h",
     "nano:NanoSlots.h"
    ]
@@ -936,6 +942,7 @@
     "nano:NanoAviDemux.h",
     "nano:NanoBackToGames.h",
     "nano:NanoBiosWorker.h",
+    "nano:NanoBrowserPad.h",
     "nano:NanoCloseLabel.h",
     "nano:NanoConfirm.h",
     "nano:NanoDebugGate.h",
@@ -6961,6 +6968,12 @@
     "nano:test/unit/nano_test_svgimpl.h"
    ]
   },
+  "test/unit/NanoBrowserPad_test.cpp": {
+   "includes": [
+    "gtest:gtest/gtest.h",
+    "nano:NanoBrowserPad.h"
+   ]
+  },
   "test/unit/NanoBtRows_test.cpp": {
    "includes": [
     "gtest:gtest/gtest.h",
@@ -11602,6 +11615,12 @@
      "ft2build.h"
     ]
    }
+  },
+  "test/unit/NanoBrowserPad_test.cpp": {
+   "modules": [
+    "gammaos_nano_unit_tests"
+   ],
+   "needs": {}
   },
   "test/unit/NanoBtRows_test.cpp": {
    "modules": [

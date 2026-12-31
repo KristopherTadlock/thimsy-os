@@ -1,5 +1,5 @@
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
-index 858e735ad3e..7da5f2d23ae 100644
+index 858e735ad3e..6844d26df22 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/tr.json
 @@ -1,4 +1,8 @@
@@ -1126,7 +1126,7 @@ index 858e735ad3e..7da5f2d23ae 100644
   "This Device": "Bu Cihaz",
   "This build does not include the Syncthing service.": "Bu derleme Syncthing hizmetini içermiyor.",
   "Transferred": "Aktarılan",
-@@ -1820,82 +1747,2218 @@
+@@ -1820,82 +1747,2223 @@
   "{1} devices": "{1} cihaz",
   "{1}, {2} files": "{1}, {2} dosya",
   "Choose a folder on internal storage or on an SD card.": "Dahili depolamada veya bir SD kartta bir klasör seçin.",
@@ -3405,10 +3405,15 @@ index 858e735ad3e..7da5f2d23ae 100644
 + "D-pad: Left Stick": "D-Tuş: Sol Çubuk",
 + "D-pad: Right Stick": "D-Tuş: Sağ çubuk",
 + "D-pad: Left Stick, Buttons: Right Stick": "D-Tuş: Sol Çubuk, Düğmeler: Sağ çubuk",
-+ "D-pad: Left Stick (D-Pad to Analog)": "D-Tuş: Sol Çubuk (D-Tuş'tan Analog'a)"
++ "D-pad: Left Stick (D-Pad to Analog)": "D-Tuş: Sol Çubuk (D-Tuş'tan Analog'a)",
++ "Cursor mode off: %s": "İmleç modu kapalı: %s",
++ "Scroll up": "Yukarı kaydır",
++ "Scroll down": "Aşağı kaydır",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "D-Tuş: imleç. %1$s: tık. %3$s / %4$s: kaydırma. %2$s + %1$s: ok tuşları.",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "Çubuk: imleç. D-Tuş: kaydırma. %1$s: tık. %2$s + %1$s: ok tuşları."
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
-index cfdda019e0b..cc2572ab66a 100644
+index cfdda019e0b..e12193326b9 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-cn.json
 @@ -1,4 +1,8 @@
@@ -4568,7 +4573,7 @@ index cfdda019e0b..cc2572ab66a 100644
   "This Device": "本设备",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服务。",
   "Transferred": "已传输",
-@@ -1836,82 +1747,2218 @@
+@@ -1836,82 +1747,2223 @@
   "{1} devices": "{1} 台设备",
   "{1}, {2} files": "{1}，{2} 个文件",
   "Choose a folder on internal storage or on an SD card.": "请选择内部存储或 SD 卡上的文件夹。",
@@ -6847,10 +6852,15 @@ index cfdda019e0b..cc2572ab66a 100644
 + "D-pad: Left Stick": "十字键: 左摇杆",
 + "D-pad: Right Stick": "十字键: 右摇杆",
 + "D-pad: Left Stick, Buttons: Right Stick": "十字键: 左摇杆, 按键: 右摇杆",
-+ "D-pad: Left Stick (D-Pad to Analog)": "十字键: 左摇杆 (D-Pad转模拟摇杆)"
++ "D-pad: Left Stick (D-Pad to Analog)": "十字键: 左摇杆 (D-Pad转模拟摇杆)",
++ "Cursor mode off: %s": "光标模式关闭：%s",
++ "Scroll up": "向上滚动",
++ "Scroll down": "向下滚动",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "十字键：光标。%1$s：单击。%3$s / %4$s：滚动。%2$s + %1$s：键盘方向键。",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "摇杆：光标。十字键：滚动。%1$s：单击。%2$s + %1$s：键盘方向键。"
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
-index dfca5685285..0d79a484d33 100644
+index dfca5685285..bebaec456f7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/zh-tw.json
 @@ -1,4 +1,8 @@
@@ -8010,7 +8020,7 @@ index dfca5685285..0d79a484d33 100644
   "This Device": "本裝置",
   "This build does not include the Syncthing service.": "此版本不包含 Syncthing 服務。",
   "Transferred": "已傳輸",
-@@ -1836,82 +1747,2218 @@
+@@ -1836,82 +1747,2223 @@
   "{1} devices": "{1} 台裝置",
   "{1}, {2} files": "{1}，{2} 個檔案",
   "Choose a folder on internal storage or on an SD card.": "請選擇內部儲存空間或 SD 卡上的資料夾。",
@@ -10289,5 +10299,10 @@ index dfca5685285..0d79a484d33 100644
 + "D-pad: Left Stick": "方向鍵: 左搖桿",
 + "D-pad: Right Stick": "方向鍵: 右搖桿",
 + "D-pad: Left Stick, Buttons: Right Stick": "方向鍵: 左搖桿, 按鍵: 右搖桿",
-+ "D-pad: Left Stick (D-Pad to Analog)": "方向鍵: 左搖桿 (方向鍵至類比搖桿)"
++ "D-pad: Left Stick (D-Pad to Analog)": "方向鍵: 左搖桿 (方向鍵至類比搖桿)",
++ "Cursor mode off: %s": "游標模式關閉：%s",
++ "Scroll up": "向上捲動",
++ "Scroll down": "向下捲動",
++ "D-pad: cursor. %1$s: click. %3$s / %4$s: scroll. %2$s + %1$s: arrow keys.": "方向鍵：游標。%1$s：點按。%3$s / %4$s：捲動。%2$s + %1$s：鍵盤方向鍵。",
++ "Stick: cursor. D-pad: scroll. %1$s: click. %2$s + %1$s: arrow keys.": "搖桿：游標。方向鍵：捲動。%1$s：點按。%2$s + %1$s：鍵盤方向鍵。"
  }

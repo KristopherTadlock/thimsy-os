@@ -123,9 +123,9 @@ NanoAudioCore_test	-	-
 NanoAutoState_test	-	-
 NanoBackToGames_test	-	-
 NanoBaseparam_test	-	zlib.h
+NanoBrowserPad_test	-	-
 NanoLowMem_test	-	-
 NanoSearchEngines_test	-	-
-NanoBrowserPad_test	-	-
 NanoCanyonGround_test	-	-
 NanoControlCenterRules_test	-	-
 NanoDockWake_test	-	-
