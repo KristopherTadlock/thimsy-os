@@ -78,7 +78,7 @@ THEME_KEYS = frozenset("""
     dsi.dark dsi.effect dsi.tile_icon dsi.rom_title
     minima.background minima.long_names
     esde_theme.set esde_theme.variant esde_theme.color_scheme esde_theme.font_size
-    esde.menu_color_scheme esde.menu_blur esde.transition esde.clock esde.variant_triggers
+    esde.menu_color_scheme esde.platform_sort esde.menu_blur esde.transition esde.clock esde.variant_triggers
 """.split())
 
 # The four wallpaper keys: in theme.json only for an image on the library card, as a path relative to
@@ -724,12 +724,12 @@ class Vectors(unittest.TestCase):
         self.assertEqual({r["ini"] for r in rows if r.get("card") == "theme"}, set(THEME_KEYS))
 
     def test_theme_json_holds_only_theme_keys(self):
-        """What this build writes to theme.json is the 30 theme keys and, for an image on the library card,
+        """What this build writes to theme.json is the 31 theme keys and, for an image on the library card,
         the four wallpaper keys as card-relative paths; never aspect ratio (4.26)."""
         theme = card_json(LINUXW, "Thimsy/theme.json")["theme"]
         self.assertTrue(theme)
         self.assertLessEqual(set(theme), THEME_KEYS | WALLPAPER_KEYS)
-        self.assertEqual(len(THEME_KEYS), 30)
+        self.assertEqual(len(THEME_KEYS), 31)
         for key in sorted(WALLPAPER_KEYS & set(theme)):
             with self.subTest(key=key):
                 self.assertNotRegex(theme[key], r"^(/|[A-Za-z]:|\\|%)|(^|/)\.\.(/|$)", "relative to the card")

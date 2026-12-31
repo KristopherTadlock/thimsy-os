@@ -127,7 +127,7 @@ class Prefs(unittest.TestCase):
         self.assertIn("mods/nano-theme.props", u.files)
         self.assertIn("set", u.ops)
         self.assertIn("1a1a2e", u.defaults)
-        self.assertIn("colorful-simplified-es-de", self.found["persist.gammaos.nano.esde.themeset"].defaults)
+        self.assertIn("colorful-tiles-es-de", self.found["persist.gammaos.nano.esde.themeset"].defaults)
         s01 = os.path.join(ROOT, "linux", "board", "common", "rootfs-overlay", "etc", "init.d", "S02props")
         with open(s01, encoding="utf-8") as f:
             self.assertIn('--defaults "$R/usr/share/thimsy/persist-defaults.props"', f.read())
@@ -229,7 +229,7 @@ class Prefs(unittest.TestCase):
     def test_theme_keys_are_the_only_card_keys(self):
         """OA-47 and OA-51: only the theme switches and each theme's settings are on the card, in theme.json."""
         theme = sorted(r["ini"] for r in self.rows if r.get("card") == "theme")
-        self.assertEqual(len(theme), 30)
+        self.assertEqual(len(theme), 31)
         self.assertEqual([r["match"] for r in self.rows if r.get("card") not in (None, "theme")], [])
         for r in self.rows:
             if r.get("card"):

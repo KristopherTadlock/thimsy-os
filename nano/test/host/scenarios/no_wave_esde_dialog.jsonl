@@ -13,6 +13,8 @@
 {"expect_persist": {"key": "persist.gammaos.nano.dualscreen_dismissed", "equals": "com.example.twoscreens"}, "within_ms": 10000, "note": "the dialog had the keys"}
 {"wait_ms": 1000}
 {"expect_no_event": {"ev": "prop", "key": "sys.gammaos.nano.wave"}, "note": "the home stayed behind it"}
+{"press": "DPAD_RIGHT", "note": "past Applications, where the home starts with nothing played"}
+{"wait_ms": 500}
 {"press": "A", "note": "the platform"}
 {"wait_ms": 1500}
 {"press": "A", "note": "its game"}

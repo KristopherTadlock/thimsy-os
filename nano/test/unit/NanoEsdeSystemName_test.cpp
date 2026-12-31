@@ -313,3 +313,10 @@ TEST(EsdeSystemName, EveryCatalogPlatformHasAnEsdeSystemOrIsListed) {
     }
     for (const auto& uid : kNoEsdeSystem) EXPECT_TRUE(seen.count(uid)) << uid << " is not in the catalog";
 }
+
+TEST(EsdeSystemName, ReleaseYears) {
+    EXPECT_EQ(android::esdesys::esdeSystemReleaseYear("nes"), 1985);
+    EXPECT_EQ(android::esdesys::esdeSystemReleaseYear("scummvm"), 1990);
+    EXPECT_EQ(android::esdesys::esdeSystemReleaseYear("arcade"), 0);
+    EXPECT_EQ(android::esdesys::esdeSystemReleaseYear("no-such-system"), 0);
+}

@@ -16,6 +16,8 @@
 {"wait_ms": 500}
 {"press": "B", "note": "the platforms list"}
 {"wait_ms": 500}
+{"press": "DPAD_RIGHT", "note": "past Applications, where the home starts with nothing played"}
+{"wait_ms": 500}
 {"press": "A", "note": "the platform"}
 {"wait_ms": 1500}
 {"press": "A", "note": "its game"}

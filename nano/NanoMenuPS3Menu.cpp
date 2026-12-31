@@ -1296,7 +1296,7 @@ void NanoMenu::openHelpPage() {
         "Themes. Home Theme (in Settings, Theme Settings) switches the home between Thimsy XMB, DSi "
         "Menu and Minima. Applying restarts the home screen.\n\n"
         "Accent colour. Colour (in Theme Settings) sets the accent for all three home themes: Thimsy "
-        "XMB, the DSi Menu chrome, and Minima. Leave it on Original for each theme's own signature colour. "
+        "XMB, the DSi Menu chrome, and Minima. Thimsy Red, the default, keeps each theme's own signature colour. "
         "Minima also has its own solid Background Colour. The ES-DE menu has the same colour as Minima.\n\n"
         "Collections. On any game press the Options button and choose Add to Collection to group games "
         "across systems (for example a Favourites list). Collections appear under Game.\n\n"
@@ -10583,7 +10583,7 @@ struct Ps3ColorOpt { const char* name; float r, g, b; float sr, sg, sb; };
 // original GammaRGB JoystickLedPicker palette) or the LED reads as pale/washed-out. The
 // r,g,b tint stays soft for the on-screen icon look and is intentionally separate.
 static const Ps3ColorOpt kPs3ColorOpts[] = {
-    {"Original",    0.82f,0.62f,0.90f,  0.722f,0.749f,0.792f},
+    {"Original",    0.82f,0.62f,0.90f,  0.722f,0.749f,0.792f},   // the Colour setting calls it kThimsyRed
     {"Yellow",      1.00f,0.88f,0.20f,  1.000f,0.957f,0.000f},
     {"Green",       0.65f,0.87f,0.30f,  0.443f,1.000f,0.208f},
     {"Pink",        1.00f,0.64f,0.72f,  1.000f,0.235f,0.553f},
@@ -10606,13 +10606,16 @@ static const Ps3ColorOpt kPs3ColorOpts[] = {
     {"Crimson",     0.80f,0.10f,0.30f,  0.863f,0.078f,0.235f},
 };
 static const int kPs3ColorCount = 21;
+// What Theme Settings > Colour calls its default, Original (owner, 2026-12-31). The LED and icon tint lists
+// keep "Original": theirs is not red.
+static const char* const kThimsyRed = "Thimsy Red";
 
 // Background Colour presets ("none" = the plain black canvas), listed above its "Custom..." row.
 struct MinimaBgOpt { const char* name; const char* hex; };
 static const MinimaBgOpt kMinimaBgOpts[] = {
     {"Black", "none"},   {"Slate", "20222b"}, {"Graphite", "3a3f4b"}, {"White", "ffffff"},
     {"Berry", "9b2257"}, {"Navy", "1e3a5f"},  {"Teal", "0d5c46"},     {"Forest", "2e5d34"},
-    {"Purple", "6a1b9a"}, {"Crimson", "b3122b"}, {"Amber", "d2691e"}, {"Midnight", "1a1a2e"},
+    {"Purple", "6a1b9a"}, {"Crimson", "b3122b"}, {"Amber", "d2691e"}, {"Thimsy Blue", "1a1a2e"},
 };
 static const int kMinimaBgCount = (int)(sizeof(kMinimaBgOpts) / sizeof(kMinimaBgOpts[0]));
 static int minimaBgPreset(const std::string& v) {
@@ -10625,6 +10628,10 @@ static int minimaBgPreset(const std::string& v) {
 // real colour swatches - kPs3ColorOpts is static/file-local here.
 bool NanoMenu::ps3SwatchColor(int ci, float& r, float& g, float& b) const {
     if (ci < 0 || ci >= kPs3ColorCount) return false;
+    if (ci == 0 && !mPs3DlgOptions.empty() && mPs3DlgOptions[0] == kThimsyRed) {   // the Colour list's swatch
+        r = menuaccent::kOriginal.r; g = menuaccent::kOriginal.g; b = menuaccent::kOriginal.b;
+        return true;
+    }
     r = kPs3ColorOpts[ci].sr; g = kPs3ColorOpts[ci].sg; b = kPs3ColorOpts[ci].sb;
     return true;
 }
@@ -12254,7 +12261,7 @@ std::string NanoMenu::resolvePs3ItemValue(const Ps3Item& it) {
         if (mPs3ThemeIdx >= 0 && mPs3ThemeIdx < c) return kPs3ThemeOpts[mPs3ThemeIdx];
     } else if (n == "Colour" || n == "Color") {
         if (mPs3ColorIdx == kPs3ColorCount) return trDyn("Custom");
-        if (mPs3ColorIdx >= 0 && mPs3ColorIdx < kPs3ColorCount) return kPs3ColorOpts[mPs3ColorIdx].name;
+        if (mPs3ColorIdx >= 0 && mPs3ColorIdx < kPs3ColorCount) return mPs3ColorIdx ? kPs3ColorOpts[mPs3ColorIdx].name : kThimsyRed;
     } else if (n == "Background") {
         int c = (int)(sizeof(kPs3BgOpts) / sizeof(kPs3BgOpts[0]));
         if (mPs3BgIdx >= 0 && mPs3BgIdx < c) return kPs3BgOpts[mPs3BgIdx];
@@ -12849,7 +12856,7 @@ void NanoMenu::openPs3Dialog(const Ps3Item& it) {
         mPs3DlgSel = mPs3ThemeIdx;
     } else if (n == "Colour" || n == "Color") {
         mPs3DlgSlider = false; mPs3DlgKind = 1; mPs3DlgThemeKey = 2;
-        for (int i = 0; i < kPs3ColorCount; i++) { mPs3DlgOptions.push_back(kPs3ColorOpts[i].name); mPs3DlgSwatch.push_back(i); }
+        for (int i = 0; i < kPs3ColorCount; i++) { mPs3DlgOptions.push_back(i ? kPs3ColorOpts[i].name : kThimsyRed); mPs3DlgSwatch.push_back(i); }
         // "Custom..." (swatch sentinel -2) opens the full-screen d-pad HSV picker, exactly like the
         // GammaRGB LED Colour chooser; its committed colour drives the accent across all three themes.
         mPs3DlgOptions.push_back(trDyn("Custom...")); mPs3DlgSwatch.push_back(-2);
@@ -17399,8 +17406,9 @@ void NanoMenu::renderPs3Dialog() {
             if (isColorChooser && !sel && i < (int)mPs3DlgSwatch.size() && mPs3DlgSwatch[i] >= 0) {
                 int ci = mPs3DlgSwatch[i];
                 float swDev = ps3::devS(SP_SWATCH_SIZE);
-                drawQuad(txDev, cyDev - swDev * 0.5f, swDev, swDev,
-                         kPs3ColorOpts[ci].sr, kPs3ColorOpts[ci].sg, kPs3ColorOpts[ci].sb, ap);
+                float cr = 0, cg = 0, cb = 0;
+                ps3SwatchColor(ci, cr, cg, cb);
+                drawQuad(txDev, cyDev - swDev * 0.5f, swDev, swDev, cr, cg, cb, ap);
                 continue;
             }
             float fs = ps3::fontScale((sel ? 26.0f : 22.0f) * fb);

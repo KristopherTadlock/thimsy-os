@@ -559,7 +559,7 @@ User emulator definitions to import (`user_emulators_plan.md` §1 and §1a: `sch
   - DSi style: `dsi.dark`, `dsi.effect`, `dsi.tile_icon`, `dsi.rom_title`;
   - Minima style: `minima.background`, `minima.long_names`;
   - ES-DE theme: `esde_theme.set`, `esde_theme.variant`, `esde_theme.color_scheme`, `esde_theme.font_size`;
-  - ES-DE home: `esde.menu_color_scheme`, `esde.menu_blur`, `esde.transition`, `esde.clock`, `esde.variant_triggers`.
+  - ES-DE home: `esde.menu_color_scheme`, `esde.platform_sort`, `esde.menu_blur`, `esde.transition`, `esde.clock`, `esde.variant_triggers`.
 - **Never in it, kept local:** the aspect ratio (OA-51, decided by the coordinator for owner audit) and the other screen-dependent keys; the two-screen keys; sounds, `nav_sounds` included (OA-55 Q3); the battery percentage, boot target and theme download URL; wallpaper images that are not on the library card.
 - **Wallpaper images** (OA-55 Q3): a custom wallpaper image stored on the library card travels with the card's theme. Its key (`home.wallpaper_xmb_top`, `home.wallpaper_xmb_bottom`, `home.wallpaper_dsi_top`, `home.wallpaper_dsi_bottom`) goes into `theme.json` as a path relative to the card's root, and each device reads it against its own mount of the card. An image anywhere else stays local: its key is not written, and the device's own value is used.
 - **The device's own theme** (OA-55 Q1, plan §4.7): the card's theme and the device's are separate values. Before a card's theme is shown, the device's own values are saved on the device; when the card leaves, they are put back. Theme edits made while a card is in use go to `theme.json` and the live keys, not to the device's own values. There is no switch for it: the storage prompt is the only question (OA-55 Q2, OA-56).

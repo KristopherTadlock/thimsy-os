@@ -75,6 +75,10 @@ std::string esdeThemeSystemName(const std::string& romDir, const std::string& sh
 // system of a platform the first's, so "psx_2" has PlayStation's logo and art.
 std::string esdeArtSystemName(const std::string& romDir, const std::string& shortname);
 
+// The year a system was released (NanoEsdeSystemYears.inc), 0 when it has none (arcade, ports). esdeName: an
+// ES-DE system name (esdeArtSystemName's).
+int esdeSystemReleaseYear(const std::string& esdeName);
+
 // One of ES-DE's commands for a system (es_systems.xml <command>).
 struct EsdeCommand {
     std::string label;               // "" for a system with one unlabelled command

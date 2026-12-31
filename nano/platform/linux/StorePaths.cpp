@@ -65,6 +65,8 @@ bool themesOnStore(const std::string& storeThemes) {
     return nanolinux::storecard::setsGoToDrive(known ? (uint64_t)data.f_blocks * data.f_frsize : 0, storeThemes);
 }
 
+const char* featuredSystemDir() { return "ports"; }
+
 bool storeOnItsWay() {
     nanoplat::Volumes* volumes = nanoplat::get().volumes.get();
     if (!volumes || property_get_bool(nanolinux::display::kMenuShownKey, false)) return false;

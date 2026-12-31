@@ -85,3 +85,33 @@ TEST(EsdePage, AGridsFirstAndLastRow) {
     EXPECT_TRUE(atEdgeRow(2, 1, -1, 4) && atEdgeRow(2, 1, +1, 4));
     EXPECT_TRUE(atEdgeRow(0, 0, -1, 4) && atEdgeRow(0, 0, +1, 4));   // Applications: no games
 }
+
+TEST(EsdeSmoothScroll, AListFollowsTheFingerByPartsOfARow) {
+    const auto p = nanoesdepage::scrolled(20, 5, 0.0f, 0.25f);
+    EXPECT_EQ(p.sel, 5);
+    EXPECT_FLOAT_EQ(p.frac, 0.25f);
+    const auto q = nanoesdepage::scrolled(20, p.sel, p.frac, 0.5f);
+    EXPECT_EQ(q.sel, 6);
+    EXPECT_FLOAT_EQ(q.frac, -0.25f);
+}
+
+TEST(EsdeSmoothScroll, AListStopsAtBothEnds) {
+    EXPECT_EQ(nanoesdepage::scrolled(20, 0, 0.0f, -3.0f).sel, 0);
+    EXPECT_FLOAT_EQ(nanoesdepage::scrolled(20, 0, 0.0f, -3.0f).frac, 0.0f);
+    EXPECT_EQ(nanoesdepage::scrolled(20, 19, 0.0f, 3.0f).sel, 19);
+    EXPECT_EQ(nanoesdepage::scrolled(0, 0, 0.0f, 1.0f).sel, 0);
+    EXPECT_FLOAT_EQ(nanoesdepage::firstRow(20, 8, 2, 0.25f), 0.0f);
+    EXPECT_FLOAT_EQ(nanoesdepage::firstRow(20, 8, 9, 0.25f), 5.25f);
+    EXPECT_FLOAT_EQ(nanoesdepage::firstRow(20, 8, 19, 0.0f), 12.0f);
+    EXPECT_FLOAT_EQ(nanoesdepage::firstRow(3, 8, 2, 0.0f), 0.0f);
+}
+
+TEST(EsdeSmoothScroll, TheSelectionStaysOnAWhollyShownRow) {
+    // 3 columns, 2 rows shown: entry 1 (row 0) once row 0 is half gone moves down its column.
+    EXPECT_EQ(nanoesdepage::shownSelection(30, 1, 3, 0.5f, 2.0f), 4);
+    EXPECT_EQ(nanoesdepage::shownSelection(30, 10, 3, 0.5f, 2.0f), 4);
+    EXPECT_EQ(nanoesdepage::shownSelection(30, 4, 3, 1.0f, 2.0f), 4);
+    EXPECT_EQ(nanoesdepage::shownSelection(11, 2, 3, 2.0f, 2.0f), 8);
+    EXPECT_EQ(nanoesdepage::shownSelection(11, 11, 3, 2.0f, 2.0f), 10);   // a short last row
+    EXPECT_EQ(nanoesdepage::shownSelection(30, 0, 3, 0.6f, 1.0f), 3);
+}

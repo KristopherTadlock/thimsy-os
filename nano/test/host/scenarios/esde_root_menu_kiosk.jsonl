@@ -5,6 +5,8 @@
 {"wait_ms": 5000, "note": "the home and its theme are up, the ROMs are scanned"}
 {"press": "B", "note": "nothing"}
 {"wait_ms": 500}
+{"press": "DPAD_RIGHT", "note": "past Applications, where the home starts with nothing played"}
+{"wait_ms": 500}
 {"press": "A", "note": "the platform"}
 {"wait_ms": 1500}
 {"press": "A", "note": "its game"}
