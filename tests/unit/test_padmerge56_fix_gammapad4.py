@@ -13,7 +13,7 @@ from tests.unit import test_dual_screen as dual
 from tests.unit.test_gammapad import AOSP_CXX, GP, STUBS, texts_or_skip, write_all
 from tests.unit.padmerge56_tier import slow_tier
 
-FILES = ("GamepadManager.cpp", "PadSlots.h", "BrowserMode.h", "BrowserMode.cpp", "TriggerThreshold.h",
+FILES = ("GamepadManager.cpp", "PadSlots.h", "BrowserMode.h", "BrowserMode.cpp", "TriggerGate.h", "TriggerThreshold.h",
          "VirtualKeyboard.h", "VirtualMouse.h")
 
 CUT = ("bool GamepadManager::slotWrite(", "void GamepadManager::writeSlot1Direct(",
