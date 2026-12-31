@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Thimsy OS contributors
 //
 // The files a launched program finds, from the plan to the child: the Launch module's games and apps, and
-// the PortsImage module's `run-port --prepare`, which must leave files as a port's own start does. One place,
+// the PortsFolder module's `run-port --prepare`, which must leave files as a port's own start does. One place,
 // so that the two cannot come apart (CU-PM-READY-10).
 #pragma once
 

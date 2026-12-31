@@ -20,7 +20,7 @@
 #include "io/Proc.h"
 #include "io/ProgramFiles.h"
 #include "io/ProgramMounts.h"
-#include "modules/PortsImage.h"
+#include "modules/PortsFolder.h"
 #include "modules/Update.h"
 #include "thimsy/atomic_file.h"
 #include "thimsy/boot_marks.h"
@@ -40,7 +40,7 @@ class ProgramsModule : public Module {
     const char* name() const override { return "Programs"; }
 
     void declare(Declarations& d) override {
-        d.verb(kVerb).watch(update::kMenuShownKey).watch(portsimage::kKeyVolumes).watch(bootmarks::kDeferredDoneKey);
+        d.verb(kVerb).watch(update::kMenuShownKey).watch(portsfolder::kKeyVolumes).watch(bootmarks::kDeferredDoneKey);
     }
 
     bool start(Context& ctx) override {
@@ -179,7 +179,7 @@ class ProgramsModule : public Module {
         std::string text;
         const bool working = ctx.sysfs().exists(kFirstBootLock);
         drive_ = GamesDrive();
-        if (readFile(ctx.path(portsimage::kVolumesFile), &text)) drive_ = gamesDriveOf(text);
+        if (readFile(ctx.path(portsfolder::kVolumesFile), &text)) drive_ = gamesDriveOf(text);
         if (firstStart_ && !working) ctx.dozeReasonChanged();
         firstStart_ = working;
         // It may end without a new drive, long after the session has stopped waiting for the services.

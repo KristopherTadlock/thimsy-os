@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+#
+# PortMaster/7zzs.aarch64 of the control folder: the image's own 7-Zip, Buildroot's
+# p7zip (BUILD-10: there is no 7zip package). A script, as the games card can hold no
+# link and a copy of 7za would not find its library.
+exec /usr/bin/7za "$@"

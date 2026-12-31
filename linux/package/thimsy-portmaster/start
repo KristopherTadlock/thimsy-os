@@ -82,8 +82,6 @@ if [ -n "$pending_close" ]; then
 	kill -"$pending_close" $$
 	exit 1
 fi
-# PortMaster's own update must find no links to the image's tools (portmaster-prepare).
-drop_tools
 # The GUI runs in the background under the trap, not in the foreground with
 # this shell waiting on it untrapped: closing the app sends SIGTERM to the
 # whole process group (thimsy-stage), and an untrapped non-interactive

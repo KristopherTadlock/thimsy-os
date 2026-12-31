@@ -2458,11 +2458,8 @@ a=none
 
     def session_makes(self, what: str) -> None:
         self.w.write("answer/" + what, {
-            "image": "printf '/dev/loop0 /storage/ports ext4 rw 0 0\\n' >> \"$R/proc/mounts\"; a=yes\n"
-                     "printf AAAA-BBBB > \"$R/run/thimsy/props/sys.thimsy.ports.image\"\n",
-            "files": "mkdir -p \"$R/storage/ports/PortMaster\" \"$R/storage/ports/.home\"\n"
-                     ": > \"$R/storage/ports/PortMaster/.thimsy-pin\"\n"
-                     ": > \"$R/storage/ports/.home/.thimsy-copied\"; a=yes\n"}[what])
+            "files": "mkdir -p \"$R/storage/ports/PortMaster\"\n"
+                     ": > \"$R/storage/ports/PortMaster/.thimsy-ready\"; a=yes\n"}[what])
 
     def asked(self) -> List[str]:
         p = self.w.root / "asked.log"
@@ -2472,17 +2469,18 @@ a=none
         self.w.write("usr/share/thimsy/portmaster/PortMaster/.thimsy-pin", release + "\n")
 
     def test_all_is_ready_before_the_first_port(self) -> None:
-        """CU-PM-READY-8: the image, the game in it, then the files; the next boot asks for nothing."""
+        """CU-PM-READY-8: the move, the game, then the files; the next boot only asks what there is to move."""
         self.pin("1")
-        self.session_makes("image")
+        self.on_drive()
         self.session_makes("files")
         self.start()
-        self.assertEqual(self.asked(), ["image", "files"])
+        self.assertEqual(self.asked(), ["move", "files"])
         self.assertEqual(len(self.calls()), 1)
-        self.assertFalse((self.w.root / self.STAMP).exists())      # the game is in the image
+        self.assertEqual(self.w.read(self.STAMP), "AAAA-BBBB\n")
         self.assertIn("PortMaster's files are ready", self.w.boot_log())
         self.start()
-        self.assertEqual(self.asked(), ["image", "files"])
+        self.assertEqual(self.asked(), ["move", "files", "move"])
+        self.assertEqual(len(self.calls()), 1)
 
     DONE = "run/thimsy/boot/ports-done"
     STEPS = "run/thimsy/boot/setup.log"
@@ -2490,7 +2488,6 @@ a=none
     def test_the_wizard_hears_of_the_work_and_its_end(self) -> None:
         """CU-PM-READY-14: one line for the page, and the end, however it went."""
         self.pin("1")
-        self.session_makes("image")
         self.session_makes("files")
         self.w.write("answer/files", self.w.read("answer/files") +
                      "[ -e \"$R/%s\" ] && echo early >> \"$R/early\"\n" % self.DONE)
@@ -2513,7 +2510,7 @@ a=none
 
         self.pin("1")
         ended("no room")
-        self.w.write("answer/image", "a=\n")
+        self.w.write("answer/move", "a=\n")
         ended("no answer")
         self.drives("checking")
         ended("the drives are not known")
@@ -2543,108 +2540,97 @@ a=none
 
     def test_another_release_is_prepared_again(self) -> None:
         self.pin("1")
-        self.mounted()
+        self.on_drive()
         self.session_makes("files")
+        files = lambda: self.asked().count("files")
         self.start()
         self.pin("2")
         self.start()
-        self.assertEqual(self.asked(), ["files", "files"])
+        self.assertEqual(files(), 2)
         self.start()
-        self.assertEqual(len(self.asked()), 2)
-        # Cut in the middle, or another card's image: not ready, whatever root's mark says.
+        self.assertEqual(files(), 2)
+        # Cut in the middle, or another card: not ready, whatever root's mark says.
         copying = self.w.root / self.PORTS / "PortMaster/.thimsy-copying"
         self.w.write(self.PORTS + "/PortMaster/.thimsy-copying", "")
         self.start()
-        self.assertEqual(len(self.asked()), 3)
+        self.assertEqual(files(), 3)
         copying.unlink()
-        (self.w.root / self.PORTS / ".home/.thimsy-copied").unlink()
+        (self.w.root / self.PORTS / "PortMaster/.thimsy-ready").unlink()
         self.start()
-        self.assertEqual(len(self.asked()), 4)
+        self.assertEqual(files(), 4)
 
     def test_a_new_list_of_programs_is_a_new_release(self) -> None:
         self.with_list()
-        self.mounted()
+        self.on_drive()
         self.session_makes("files")
         self.start()
         self.start()
-        self.assertEqual(self.asked(), ["files"])
+        self.assertEqual(self.asked().count("files"), 1)
         self.w.write("usr/share/thimsy/programs.json", '{"other":1}\n')
         self.start()
-        self.assertEqual(self.asked(), ["files", "files"])
+        self.assertEqual(self.asked().count("files"), 2)
 
-    def test_no_image_leaves_all_as_it_was(self) -> None:
-        # FAT, little room, no drive: the game goes in the plain folder, where nothing else is prepared.
+    def test_the_folder_on_the_device(self) -> None:
+        # No games drive: the game goes there, and the files where there is room (the session says "none").
         self.pin("1")
         self.start()
-        self.assertEqual(self.asked(), ["image"])
+        self.assertEqual(self.asked(), ["move", "files"])
+        self.assertEqual(self.w.read(self.STAMP), "plain\n")
+        self.assertFalse((self.w.root / "storage/.config/thimsy/root/ports-files").exists())
+        self.start()
+        self.assertEqual(self.asked().count("files"), 2)            # there may be room now
         self.assertEqual(len(self.calls()), 1)
-        self.assertTrue((self.w.root / self.STAMP).is_file())
-        self.start()
-        self.assertEqual(self.asked(), ["image", "image"])         # there may be room now
-        self.assertEqual(len(self.calls()), 1)
 
-    def test_an_image_the_user_deleted_is_not_made_ahead_again(self) -> None:
-        self.session_makes("image")
-        self.start()
-        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n")
-        self.start()
-        self.assertEqual(self.asked(), ["image"])
-        # Nor one that was there before this was ever asked.
-        (self.w.root / "storage/.config/thimsy/root/ports-image").unlink()
-        self.mounted()
-        self.start()
-        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n")
-        self.start()
-        self.assertEqual(self.asked(), ["image"])
-
-    def test_each_card_gets_its_image_ahead_once(self) -> None:
-        def out() -> None:
-            self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n")
-            self.w.write("run/thimsy/props/sys.thimsy.ports.image", "")
-
-        mark = self.w.root / "storage/.config/thimsy/root/ports-image"
-        self.session_makes("image")
-        self.start()
-        self.assertEqual(mark.read_text(encoding="utf-8"), "AAAA-BBBB\n")
-        out()
-        self.drives("mounted", card="CCCC-DDDD")            # another games card
-        self.w.write("answer/image", "a=none\n")            # no room on it: asked again at the next boot
-        self.start()
-        self.assertEqual(self.asked(), ["image", "image"])
-        self.assertEqual(mark.read_text(encoding="utf-8"), "AAAA-BBBB\n")
-        self.w.write("answer/image", "printf '/dev/loop0 /storage/ports ext4 rw 0 0\\n' >> \"$R/proc/mounts\"; a=yes\n"
-                                     "printf CCCC-DDDD > \"$R/run/thimsy/props/sys.thimsy.ports.image\"\n")
-        self.start()
-        self.assertEqual(mark.read_text(encoding="utf-8"), "AAAA-BBBB\nCCCC-DDDD\n")
-        for card in ("CCCC-DDDD", "AAAA-BBBB"):             # both had theirs
-            out()
-            self.drives("mounted", card=card)
+    def test_each_card_gets_the_game_once(self) -> None:
+        def folder(card: str) -> None:
+            """What the session shows at /storage/ports, new or deleted whole on a computer."""
+            shutil.rmtree(self.w.root / self.PORTS)
+            (self.w.root / self.PORTS).mkdir()
+            self.on_drive(card)
             self.start()
-        self.assertEqual(len(self.asked()), 3)
-        # The emulator files' card, with its serial, goes before the boot card.
-        self.w.write("storage/.config/thimsy/persist.props", "persist.gammaos.nano.emu_sd_card=EEEE-FFFF#0x12\n")
-        self.w.write("answer/image", "a=none\n")
+
+        self.w.write(self.STAMP, "")                                # an older system's, for the device's folder
+        for card, games in (("", 0), ("AAAA-BBBB", 1), ("AAAA-BBBB", 1), ("CCCC-DDDD", 2), ("AAAA-BBBB", 2), ("", 2)):
+            folder(card)
+            self.assertEqual(len(self.calls()), games, card)
+        self.assertEqual(self.w.read(self.STAMP), "plain\nAAAA-BBBB\nCCCC-DDDD\n")
+        # A card that has it from another device.
+        self.on_drive("EEEE-FFFF")
+        self.w.write(self.PORTS + "/.thimsy-game", "")
         self.start()
-        self.assertEqual(len(self.asked()), 4)
-        self.w.write("storage/.config/thimsy/persist.props", "persist.gammaos.nano.emu_sd_card=CCCC-DDDD#0x12\n")
+        self.assertEqual(len(self.calls()), 2)
+        self.assertTrue(self.w.read(self.STAMP).endswith("EEEE-FFFF\n"))
+
+    def test_ports_that_could_not_be_moved(self) -> None:
+        # The game, or that the user removed it, may be among them; PortMaster is made ready all the same.
+        self.pin("1")
+        self.on_drive()
+        self.w.write("answer/move", "a=left\n")
+        self.session_makes("files")
         self.start()
-        self.assertEqual(len(self.asked()), 4)
+        self.assertEqual(self.asked(), ["move", "files"])
+        self.assertEqual(self.calls(), [])
+        self.assertIn("could be moved", self.w.boot_log())
+        self.w.write("answer/move", "a=yes\n")
+        self.start()
+        self.assertEqual(len(self.calls()), 1)
 
     def test_no_answer_leaves_all_for_the_next_boot(self) -> None:
-        self.w.write("answer/image", "a=\n")
+        self.w.write("answer/move", "a=\n")
         self.start()
         self.assertEqual(self.calls(), [])
+        self.assertEqual(self.asked(), ["move"])
+        self.assertEqual(self.w.read(self.STEPS), "Preparing PortMaster.\n")
         self.assertFalse((self.w.root / self.STAMP).exists())
         self.assertIn("next boot", self.w.boot_log())
         # An answer to another question is none.
         self.pin("1")
-        self.mounted()
+        self.w.write("answer/move", "a=yes\n")
         self.w.write("answer/files", "a=\n")
-        self.w.write("run/thimsy/props/sys.thimsy.ports.prepared", "image:yes")
         self.start()
         self.assertFalse((self.w.root / "storage/.config/thimsy/root/ports-files").exists())
 
-    def test_without_portmaster_on_the_card_no_image_is_made(self) -> None:
+    def test_without_portmaster_on_the_card_nothing_is_asked(self) -> None:
         self.with_list(rc=125)
         self.w.write("run/thimsy/programs.json",
                      '{"format":1,"state":"ready","drive":"","programs":{"portmaster":"missing"}}\n')
@@ -2658,12 +2644,8 @@ a=none
                      '{"id":"9999-0000","state":"mounted","boot_disk":false},'
                      '{"id":"%s","state":"%s","boot_disk":true}]}\n' % (card, state))
 
-    def image(self) -> None:
-        self.w.write("storage/AAAA-BBBB/Thimsy/PortMaster.img", "x")
-
-    def mounted(self) -> None:
-        self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\n/dev/loop0 /storage/ports ext4 rw 0 0\n")
-        self.w.write("run/thimsy/props/sys.thimsy.ports.image", "AAAA-BBBB")
+    def on_drive(self, card: str = "AAAA-BBBB") -> None:
+        self.w.write("run/thimsy/props/sys.thimsy.ports.drive", card)
 
     def start(self, wait: str = "0", before: str = "", **env: str) -> None:
         """start, and its work in the background to the end (it keeps no pipe of start's)."""
@@ -2705,7 +2687,7 @@ exec "$@"
 
     def test_no_games_drive_does_not_hold_the_wizard(self) -> None:
         """CU-PM-READY-14: "nodrive" is waited for a few seconds in setup, the whole time without the wizard
-        or while a card is checked (it may be the games drive, or have the ports' image)."""
+        or while a card is checked (it may be the games drive)."""
         self.with_list()
         self.look("nodrive")
         # In sleep's place: counts, and does what sleep.sh says.
@@ -2778,38 +2760,11 @@ exec "$@"
         self.assertEqual(len(self.calls()), 2)
         self.assertTrue((self.w.root / self.STAMP).is_file())
 
-    def test_not_again_when_the_folder_moved_into_an_image_that_is_out(self) -> None:
-        self.start()
-        shutil.rmtree(self.w.root / self.PORTS)
-        (self.w.root / self.PORTS).mkdir()
-        self.start()
-        self.assertEqual(len(self.calls()), 1)
-
     def test_a_power_cut_between_the_two_marks_is_made_good(self) -> None:
         self.w.write(self.PORTS + "/.thimsy-game", "")
         self.start()
         self.assertEqual(self.calls(), [])
         self.assertTrue((self.w.root / self.STAMP).is_file())
-
-    def test_a_mounted_image_gets_it_and_the_plain_folder_stays_unmarked(self) -> None:
-        self.image()
-        self.mounted()
-        self.start()
-        self.assertEqual(len(self.calls()), 1)
-        self.assertFalse((self.w.root / self.STAMP).exists())
-
-    def test_an_image_from_another_device_gets_it_too(self) -> None:
-        self.w.write(self.STAMP, "")
-        self.image()
-        self.mounted()
-        self.start()
-        self.assertEqual(len(self.calls()), 1)
-
-    def test_an_image_that_does_not_mount_leaves_it_for_the_next_boot(self) -> None:
-        self.image()
-        self.start()
-        self.assertEqual(self.calls(), [])
-        self.assertIn("next boot", self.w.boot_log())
 
     def test_drives_not_known_yet_leave_it_for_the_next_boot(self) -> None:
         for state, done in (("mounted", "0"), ("checking", "1")):
@@ -4349,12 +4304,12 @@ class RcKMountsTest(WorldCase):
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
                          [["/storage/1234-ABCD"], ["/root"], ["/storage"]])
 
-    def test_the_ports_image_goes_before_its_drive(self) -> None:
-        # CU-PORTS-IMAGE: mounted, and a new one that thimsy-session was filling when it was killed.
+    def test_the_ports_go_before_their_drive(self) -> None:
+        # CU-PORTS-FOLDERS: the drive's folder, and an older image that thimsy-session was moving when it was killed.
         fill = "/run/thimsy-ports/image"
         self.w.write("proc/mounts", "/dev/root / erofs ro 0 0\ntmpfs /run tmpfs rw 0 0\n"
                      "/dev/mmcblk1p4 /storage ext4 rw 0 0\n/dev/mmcblk1p5 /storage/1234-ABCD exfat rw 0 0\n"
-                     "/dev/loop0 /storage/ports ext4 rw 0 0\n/dev/loop1 %s ext4 rw 0 0\n" % fill)
+                     "/dev/mmcblk1p5 /storage/ports exfat rw 0 0\n/dev/loop1 %s ext4 ro 0 0\n" % fill)
         self.w.run("etc/init.d/rcK")
         self.assertEqual([c["args"] for c in self.w.calls() if c["tool"] == "umount"],
                          [[fill], ["/storage/ports"], ["/storage/1234-ABCD"], ["/storage"]])

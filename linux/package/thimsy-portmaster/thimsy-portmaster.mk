@@ -91,7 +91,7 @@ endef
 
 # Counted up when the image's copy of the same release changes: .thimsy-pin has
 # it, so a control folder with the old copy gets the new one.
-THIMSY_PORTMASTER_CHANGES = -thimsy4
+THIMSY_PORTMASTER_CHANGES = -thimsy5
 
 # What the image leaves out of the zip (see above); the find names are globs.
 THIMSY_PORTMASTER_LEAVE_OUT = \
@@ -99,10 +99,11 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 	oga_controls retrodeck muos pmsplash *.armhf *.x86_64 libs.x86_64
 
 # /usr/share/thimsy/portmaster/PortMaster   the release, with .thimsy-pin
-# /usr/share/thimsy/portmaster/code         its Python code and fonts, unpacked
-#                                            and compiled (unpack-code.py); the
-#                                            release's tree has links to it
-# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port,gamelist-merge.py}
+# /usr/share/thimsy/portmaster/code         its programs, their Python code and
+#                                            fonts, unpacked and compiled
+#                                            (unpack-code.py); two small programs
+#                                            in the release's tree start them
+# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port,gamelist-merge.py,ports-files.py,7zzs}
 # /usr/share/thimsy/portmaster/mod_Thimsy.txt
 #                                            Thimsy's platform file (MIT, this
 #                                            package's own): portmaster-prepare
@@ -163,7 +164,7 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 	cp -r $(@D)/licenses $(TARGET_DIR)/usr/share/thimsy/portmaster/
 	$(INSTALL) -D -m 0644 $(TARGET_DIR)/usr/share/thimsy/portmaster/seed/ports/mrrescue/cover.png \
 		"$(TARGET_DIR)/usr/share/thimsy/pack-ins/ES-DE/downloaded_media/ports/covers/Mr. Rescue.png"
-	for f in portmaster-prepare start run-port gamelist-merge.py seed.py; do \
+	for f in portmaster-prepare start run-port gamelist-merge.py seed.py ports-files.py 7zzs; do \
 		$(INSTALL) -D -m 0755 $(THIMSY_PORTMASTER_PKGDIR)/$$f \
 			$(TARGET_DIR)/usr/share/thimsy/portmaster/$$f || exit 1; \
 	done

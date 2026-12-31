@@ -382,7 +382,7 @@ class Module {
     virtual void onFdReady(Context&, int /*fd*/, int /*id*/) {}
     // Nano, which it held for a launch (Context::holdNanoForLaunch), has gone: the card is free.
     virtual void onLaunchReady(Context&) {}
-    // Whether the files this launch needs are there (the ports' image is mounted). False: the launch
+    // Whether the files this launch needs are there (the ports are in their folder). False: the launch
     // waits, Nano's "Starting..." picture stays, and prepareLaunchFiles follows, which ends with
     // Context::launchFilesDone. Quick, and changes nothing: it is asked for a launch that may not come.
     // One module at a time is asked to prepare.
@@ -412,8 +412,7 @@ class Module {
     // left false (the default), the session signals its group itself (Supervisor::quitGame), also
     // beside a wait returned for launches parked behind the home.
     virtual Ms closeGame(Context&, bool /*now*/, bool* /*running*/) { return 0; }
-    // A launch of this module's is still open: running, parked, or not yet cleaned up after; for
-    // PortsImage, a job on the ports' image. A
+    // A launch of this module's is still open: running, parked, or not yet cleaned up after. A
     // power-off or reboot closes it (closeGame) and goes on once none is, or the wait is over.
     virtual bool launchOpen(Context&) { return false; }
 

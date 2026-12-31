@@ -1072,7 +1072,7 @@ TEST_F(LaunchTest, WithNoStageTheSessionForksTheGameItself) {
     EXPECT_EQ(services.ended, 2);
 }
 
-// A module that gets a launch's files ready first (the ports' image, modules/PortsImage.h).
+// A module that gets a launch's files ready first (the ports' folder, modules/PortsFolder.h).
 struct FilesModule : Module {
     struct State {
         Context* ctx = nullptr;

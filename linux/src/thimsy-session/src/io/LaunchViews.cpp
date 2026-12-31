@@ -306,10 +306,10 @@ int viewOf(ViewSys& sys, const std::string& path, int nsFd, unsigned long flags,
     return 0;
 }
 
-// The view of an ext drive the session mounted idmapped: the device again, at the private staging
-// point, whose ids are the drive's own.
-bool remappedDrive(const ViewContext& ctx, const LaunchViewPlan& plan, const LaunchDrive& d, unsigned long flags,
-                   int* treeFd, std::string* err) {
+// The view of an ext drive the session mounted idmapped, or of its folder `root`: the device again, at the
+// private staging point, whose ids are the drive's own.
+bool remappedDrive(const ViewContext& ctx, const LaunchViewPlan& plan, const LaunchDrive& d, const std::string& root,
+                   unsigned long flags, int* treeFd, std::string* err) {
     bool staged = false;
     for (const MountInfo& m : ctx.mountInfo) staged = staged || m.mountPoint == ctx.stageRoot;
     if (!staged) return fail(err, "no private staging point");
@@ -318,7 +318,8 @@ bool remappedDrive(const ViewContext& ctx, const LaunchViewPlan& plan, const Lau
         ctx.stageRoot + "/view-" + (slash == std::string::npos ? d.device : d.device.substr(slash + 1));
     int e = ctx.mounts.makeDir(at);
     if (e != 0) return fail(err, "make " + at + ": " + strerror(e));
-    e = ctx.mounts.mount(d.device, at, d.fs, flags | (d.readOnly ? static_cast<unsigned long>(MS_RDONLY) : 0ul), "");
+    const unsigned long ro = d.readOnly ? static_cast<unsigned long>(MS_RDONLY) : 0ul;
+    e = ctx.mounts.mount(d.device, at, d.fs, (flags & ~kMayExec) | ro, "");
     if (e != 0) return fail(err, "second mount: " + std::string(strerror(e)));
     unsigned uid = 0, gid = 0;
     int ns = -1;
@@ -327,12 +328,31 @@ bool remappedDrive(const ViewContext& ctx, const LaunchViewPlan& plan, const Lau
     if (e != 0) ok = fail(err, std::string("its owner: ") + strerror(e));
     if (ok) ok = ctx.namespaces.forOwner(plan, uid, gid, &ns, err);
     if (ok) {
-        e = viewOf(ctx.sys, at, ns, flags, treeFd);
+        e = viewOf(ctx.sys, root == "/" ? at : at + root, ns, flags, treeFd);
         if (e != 0) ok = fail(err, std::string("its view: ") + strerror(e));
     }
     if (ns >= 0) ctx.sys.closeFd(ns);
     ctx.mounts.umount(at, MNT_DETACH);   // the file system stays mounted through the copy
     return ok;
+}
+
+// The view of a drive, or of its folder `root` that is mounted at d.path (the ports'): -1 with *why.
+int driveView(const ViewContext& ctx, const LaunchViewPlan& plan, const LaunchDrive& d, const std::string& root,
+              int nanoNs, unsigned long flags, bool withMounts, std::string* why) {
+    int tree = -1;
+    if (d.mapped) return remappedDrive(ctx, plan, d, root, flags, &tree, why) ? tree : -1;
+    // An ext drive of nano's own may have another group (a PC user's 1000:100): the map names it beside
+    // nano's, as a file whose group is not in the map cannot be written.
+    unsigned uid = 0, gid = 0;
+    int own = -1;
+    if (d.fs.compare(0, 3, "ext") == 0 && ctx.mounts.ownerOf(d.path, &uid, &gid) == 0 && uid == kNanoUid &&
+        gid != kNanoGid && !ctx.namespaces.forOwner(plan, uid, gid, &own, why)) {
+        ctx.log(d.path + "'s group is not mapped: " + *why);
+    }
+    const int e = viewOf(ctx.sys, d.path, own >= 0 ? own : nanoNs, flags, &tree, withMounts);
+    if (own >= 0) ctx.sys.closeFd(own);
+    if (e != 0) *why = strerror(e);
+    return e == 0 ? tree : -1;
 }
 
 }  // namespace
@@ -347,7 +367,11 @@ void viewMarks(unsigned long flags, uint64_t* set, uint64_t* clear) {
     if (flags & MS_RDONLY) *set |= kAttrRdonly;
     if (flags & MS_NOSUID) *set |= kAttrNosuid;
     if (flags & MS_NODEV) *set |= kAttrNodev;
-    if (flags & MS_NOEXEC) *set |= kAttrNoexec;
+    if (flags & MS_NOEXEC) {
+        *set |= kAttrNoexec;
+    } else if (flags & kMayExec) {
+        *clear |= kAttrNoexec;
+    }
     *(flags & kNoSymFollow ? set : clear) |= kAttrNosymfollow;
 }
 
@@ -411,12 +435,27 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         if (e != 0) return refuse(v.path + ": " + strerror(e));
         PreparedViews::Tree t;
         t.path = v.path;
-        for (const MountInfo& m : ctx.mountInfo) t.mounted = t.mounted || m.mountPoint == v.path;
+        const MountInfo* on = nullptr;   // the topmost, listed last
+        for (const MountInfo& m : ctx.mountInfo) on = m.mountPoint == v.path ? &m : on;
+        t.mounted = on != nullptr;
         if (v.access != ViewAccess::Hidden) {
             const unsigned long ro = v.access == ViewAccess::ReadOnly ? static_cast<unsigned long>(MS_RDONLY) : 0ul;
-            const unsigned long flags = viewFlags | ro;
-            e = viewOf(ctx.sys, v.path, ns, flags, &t.fd);
-            if (e != 0) return refuse(v.path + ": " + strerror(e));
+            unsigned long flags = viewFlags | ro;
+            if (!plan.noexec && v.exec == ViewExec::Yes) flags |= kMayExec;
+            if (v.exec == ViewExec::No) flags |= MS_NOEXEC;
+            if (on && on->fsType.compare(0, 3, "ext") == 0) {
+                LaunchDrive d;
+                d.path = v.path;
+                d.device = on->source;
+                d.fs = on->fsType;
+                d.readOnly = hasMountOption(on->mountOptions, "ro");
+                d.mapped = hasMountOption(on->mountOptions, "idmapped");
+                t.fd = driveView(ctx, plan, d, on->root, ns, flags, false, &why);
+                if (t.fd < 0) return refuse(v.path + ": " + why);
+            } else {
+                e = viewOf(ctx.sys, v.path, ns, flags, &t.fd);
+                if (e != 0) return refuse(v.path + ": " + strerror(e));
+            }
         }
         out->views.push_back(t);
     }
@@ -501,21 +540,7 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         // The drives' own flags (core/VolumePolicy.h); the copy has its mount's read-only flag too.
         const unsigned long flags = MS_NOSUID | MS_NODEV | MS_NOEXEC;
         why.clear();
-        if (d.mapped) {
-            remappedDrive(ctx, plan, d, flags, &t.fd, &why);
-        } else {
-            // An ext drive of nano's own may have another group (a PC user's 1000:100): the map
-            // names it beside nano's, as a file whose group is not in the map cannot be written.
-            unsigned uid = 0, gid = 0;
-            int own = -1;
-            if (d.fs.compare(0, 3, "ext") == 0 && ctx.mounts.ownerOf(d.path, &uid, &gid) == 0 && uid == kNanoUid &&
-                gid != kNanoGid && !ctx.namespaces.forOwner(plan, uid, gid, &own, &why)) {
-                ctx.log(d.path + "'s group is not mapped: " + why);
-            }
-            e = viewOf(ctx.sys, d.path, own >= 0 ? own : ns, flags, &t.fd, true);
-            if (own >= 0) ctx.sys.closeFd(own);
-            if (e != 0) why = strerror(e);
-        }
+        t.fd = driveView(ctx, plan, d, "/", ns, flags, true, &why);
         if (t.fd < 0) {
             ctx.log("the launch keeps the plain mount of " + d.path + " (" + d.fs + "): " + why);
             continue;

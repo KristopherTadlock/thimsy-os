@@ -178,12 +178,13 @@ listed under System modules.
 | `sys.thimsy.programs.rev` | Programs | Raised after each change of `/run/thimsy/programs.json`. |
 | `sys.thimsy.programs.state` | Programs, then `thimsy-update programs` | `copying:<percent>`, `done` or `failed:<reason>` while programs are got back (`linux/docs/programs.md` 6.5). |
 | `sys.thimsy.update.result` | `thimsy-update` (commit, settle) | `installed:<version>` after a trial boot was kept, `rolled-back:<version>` when the old system was put back, `not-installed:<version>` when nothing was changed because the prepared files were, or the start system did not come up; unset otherwise. |
-| `sys.thimsy.ports.hold` | session (`PortsImage` module) | `1` while the ports' folder moves into an image or the image grows: Syncthing's daemon must not run ("The ports' image file"). |
+| `sys.thimsy.ports.drive` | session (`PortsFolder` module) | The id of the drive whose `ROMs/ports` is at `/storage/ports`; empty for the plain folder on the device ("The ports' folder"). |
+| `sys.thimsy.ports.hold` | session (`PortsFolder` module) | `1` while an older system's ports are moved: Syncthing's daemon must not run ("The ports' folder"). |
 | `sys.thimsy.syncthing.held` | session (`Syncthing` module) | The answer: `1` once no daemon runs, until `sys.thimsy.ports.hold` goes. |
 | `init.svc.gammaos-nano-scrape` | session | The scraper's state as Android init keeps it: `running` from its start, `stopped` at its exit and when the session starts. Nano reads it to follow a scrape, to notice a scraper that died, and to wait for the last scraper to exit before it starts the next (W37-docs). |
 | `sys.thimsy.volumes.serial` | session | Bumped after each write of `volumes.json`. |
-| `sys.thimsy.ports.prepare` | D61ports | `image` or `files`: what to do ahead of the first port ("The ports' image file"). |
-| `sys.thimsy.ports.prepared` | session (`PortsImage` module) | The answer: `image:yes`, `files:yes`, or either with `:none`. |
+| `sys.thimsy.ports.prepare` | D61ports | `move` or `files`: what to do ahead of the first port ("The ports' folder"). |
+| `sys.thimsy.ports.prepared` | session (`PortsFolder` module) | The answer: `yes` or `none` after either (`move:yes`), `move:left` when not all could be moved. |
 | `sys.thimsy.usb.supported` | session (`Usb` module) | `1` when `device.json` has a `usb.gadget` block, its UDC exists and the gadget could be made; `0` otherwise. A missing UDC or a failed make is looked at again (a udc/extcon uevent, Nano's first frame, the wake, a `usb:transfer:on`, and every 5 s for a minute after the start and after each of those), so it can turn `1` without a session restart (USB file transfer, below). |
 | `sys.thimsy.net.wifi` | session (`Wlan` module) | `1` when the device has Wi-Fi: a `wlan*` interface (built in or a USB stick), or a chip on the SDIO bus whose driver is not up. `0` only when neither was there 10 s after the session's start and the drivers that load after the menu are in (`late-modules-done`), and again 10 s after a stick plugged in since then is pulled. Unset until then, which Nano reads as `1` (`Cap::Wifi`). The module also loads a stick's driver and keeps Wi-Fi on the interface that is there (USB Wi-Fi sticks, below). |
 | `sys.thimsy.boot.deferred_done` | session | `1` once rcD has finished and the session has read the uevents that were waiting when it did; a session respawned while an earlier session's rcD still runs scans the drives itself but keeps it `0` until rcD's `deferred-done` breadcrumb lands and its waiting uevents are read (giving up 300 s after `deferred-start`'s stamp, as Nano does: counted on CLOCK_BOOTTIME, so a suspend during the wait does not move it later, clamped to 300 s for a stamp in the future, and 300 s from the respawn when the stamp is empty or does not parse; `core/DeferredWatch.h`); `0` from the session's start until then. The boot's first drive scan is in the list then (`/run/thimsy/volumes.json`, above). |
@@ -950,6 +951,7 @@ reads, writes, renames and deletes everything there, and what it makes is `nano`
 | The browser's `/storage/.local/share/cog` and `/storage/.cache/cog` | hidden | read and write |
 | `/storage/.config/thimsy` | covered: only `localtime`, `data/media/0` and, for a definition of the user's own, its folder in `emulators/` | the same |
 | `Linux/` and `Thimsy/PortMaster.img` on each drive, in a system whose programs are on the games drive | covered: an empty read-only folder, an empty read-only file | the same |
+| `/storage/ports`, which programs may run from | for a port only | for PortMaster only |
 | `/tmp` | the user's own (`/run/thimsy-tmp/<uid>`) | the same |
 | Anything else | as its owner and mode say | the same |
 
@@ -959,7 +961,7 @@ group (`1000:100`, or `1000:0` after `chown 1000`), that group is the launch's, 
 is in the map too: what Nano and File Transfer make there is `1000:1000`, and nobody can write a file
 whose group is not in the map. A drive that cannot be mapped keeps its plain mount
 and a line in the log; any other failure refuses the launch. An ejected drive goes from a running
-launch too. A folder of the table that is a mount of its own (`/storage/ports` with the ports' image) is
+launch too. A folder of the table that is a mount of its own (`/storage/ports` with a drive's ports) is
 detached in the launch's namespace before its view is attached, so an unmount in the session's reaches it.
 
 **A program from the games drive (CU-PROGRAMS; Programs, below).** In a system with
@@ -1197,7 +1199,7 @@ partition:
   or a repair would destroy its files. One that starts where the new one starts can end inside its
   filesystem: files past that can't be read or written. Such a card shows no drive until its old table is
   erased on a computer;
-- never what is mounted at `/storage/ports` (the ports' image file, below).
+- never what is mounted at `/storage/ports` (the ports' folder, below).
 
 A drive is checked, then mounted at `/storage/<id>` with plan 7.3's options:
 
@@ -1285,232 +1287,96 @@ session that starts again detaches a `/storage/<id>` whose device no longer know
 was pulled while no session ran). Filesystem serials and labels are read from the superblocks by the session itself
 (`src/io/Blkid.cpp`): there is no libblkid.
 
-### The ports' image file
+### The ports' folder
 
-PortMaster and its ports need links and execute bits, which exFAT and FAT do not keep, and more room than the
-128 MiB data partition has. So `/storage/ports` is an ext4 image file on the drive with the games,
-`<drive>/Thimsy/PortMaster.img` (OA-55 Q22, DECISIONS.md CU-PORTS-IMAGE; `core/PortsImage.h` has the rules and
-the steps, `io/PortsImageIo.h` the device's side, `modules/PortsImage.h` when they run). Without one it is the
-plain folder on the data partition, as before.
+PortMaster and its ports are ordinary folders on the drive with the games, `<drive>/ROMs/ports` (DECISIONS.md
+CU-PORTS-FOLDERS; `core/PortsFolder.h` has the rules and the steps of the move, `io/PortsFolderIo.h` the device's
+side, `modules/PortsFolder.h` when they run). Nothing is reserved for them, and what is deleted there is free at
+once. The session binds that folder over `/storage/ports`, where everything on the device looks for them. A card of
+another system with scripts in `<drive>/ports` and none in `ROMs/ports` keeps that folder. Without a drive
+`/storage/ports` is a plain folder on the data partition, as before.
 
 | When | What |
 |---|---|
-| Boot | Nothing before Nano's first frame. Then, in a child at low priority: the image a drive has is checked and mounted. None is made, and a drive without one costs one look for the file |
-| After the deferred services, `D61ports` asks | What a first port would wait for is done ahead, at nice 19 in a session of its own and in the disk's idle class (CU-PM-READY-8, "Ahead of the first start" below) |
-| PortMaster starts | No image: it is made, and what the plain folder has moves in. Nearly full: it grows. The launch waits meanwhile (`Module::launchFilesReady`), with Nano's start picture on the screen |
-| A port starts | A mount that still runs is waited for, and a damaged image is repaired. With no image on any drive one is made, as at PortMaster's start, so a port's saves are on the card from its first game on (CU-CARD-FILES-15). With no drive, no room or a step that fails the port starts in the plain folder, without a notice, and no other port tries again while the card stays in |
-| A port or PortMaster has ended | What the image still has in memory is written to the card (`syncfs`, in a child) |
-| "Safely remove" | The image is unmounted first. While a port, PortMaster or a job uses it, the eject is refused with the reason |
-| The card is pulled | The image is detached at once; ports that run lose their files, as games on that card do |
-| Sleep | Nothing of its own: the sleep's `sync` covers it, and the drives stay mounted |
-| Power off | A job is waited for at most 15 s. Then init's `rcK` unmounts everything under `/storage`, the last mounted first, so the image before its drive |
-| A session that starts again | The image stays mounted and is taken over. `/run/thimsy-ports.lock` keeps a job that still runs and a new one apart |
+| A drive has been mounted (or was, when the session starts) | Its folder is bound over `/storage/ports`, made as `nano` when it is missing. Nothing is checked or mounted anew, and nothing waits |
+| After the deferred services, `D61ports` asks | An older system's ports are moved into the folder, and what a first port would wait for is done ("Ahead of the first start" below) |
+| A port or PortMaster starts | Starts at once. Only a move or a preparation that still runs is waited for (`Module::launchFilesReady`), or a move that nobody has begun yet, with Nano's start picture on the screen; the work then gets the usual priorities |
+| A port or PortMaster has ended | What the folder's drive still has in memory is written (`syncfs`, in a child) |
+| "Safely remove" | The bind is undone first. While a port or PortMaster runs or is parked the eject is refused with the reason. When only another program has a file open there (Syncthing), the bind is detached and the drive's own unmount decides |
+| The card is pulled | The bind is detached at once; ports that run lose their files, as games on that card do |
+| The folder was deleted and made again (over USB) | The bind still shows the deleted one, so it is compared by its number and bound again: at a change of the drives, and before a port or PortMaster starts |
+| Power off | A move is ended (it can be begun again anywhere). init's `rcK` unmounts everything under `/storage`, the last mounted first, and what the move had under `/run/thimsy-ports` |
+| A session that starts again | The bind stays and is taken over |
 
-**Ahead of the first start (CU-PM-READY-8).** `D61ports` writes `image` and then `files` to
-`sys.thimsy.ports.prepare`; `sys.thimsy.ports.prepared` answers `image:yes` (one is mounted), `files:yes`, or
-`:none` when there will be none now.
+**Which drive.** Only a writable exFAT, FAT or ext4 one, never NTFS. Of the drives
+that have ports (scripts in the folder, or an older system's image), the emulator files' card
+(`persist.gammaos.nano.emu_sd_card`; a `#` and the serial may follow the id), else the boot card, else the first.
+When none has any, the emulator files' card or, where none is set, the boot card; a stick no one chose gets a folder
+only when PortMaster is opened and the device has no room for it. The ports of one drive are shown at a time.
+`sys.thimsy.ports.drive` has its id, "" for the plain folder; Syncthing's views follow it. PortMaster in the plain
+folder needs 160 MB free there or to be in it already; else its start says "PortMaster needs at least 1 GB of free
+space on the card" (`launch_failed` with `ports_room`; the text is from the time of the image).
 
-- `image`: with no image on any drive one of 640 MB is made (`Goal::Ahead`), only on the drive meant for it: the
-  emulator files' card, or the boot card where none is set. Not on FAT, not where a start's own image would be
-  smaller (under 2.5 GB free), not read-only, not once a port or PortMaster has started or is parked. What the
-  plain folder has moves in, as at a start. It has the usual steps, so a cut leaves `PortMaster.img.new` and
-  nothing else.
-- `files`: `run-port --prepare` copies PortMaster's control folder, puts its lists of ports there and makes the
-  ports' home. The session runs it as it runs a port (`io/LaunchFiles.h` has what the two share): PortMaster mounted from the games drive, the launch's view of the folders, user `game`. A
-  game can write in that folder, so nothing of it is done as `nano` or root. Only in an image.
-- During the setup wizard (`sys.gammaos.nano.setup_active` is `1` when the job starts; CU-PM-READY-15) the image
-  gets a start's own size at once, under the same rules, and both jobs have the usual priorities. When the wizard
-  ends beside one, it goes to nice 19 and the idle class. The wizard waits for the end of `D61ports`, not for
-  these keys.
-- A launch that needs the ports waits for the job that runs, which then gets the usual priorities; what failed it
-  tries itself. A power-off does not wait: init ends the job with the other programs. "Safely remove" ends it,
-  deletes a half image and goes on; when the job does not end at once the eject is refused, and the half image goes
-  with the job. A question a session did not answer is answered by the next one.
+**What the card's format cannot do.** exFAT and FAT keep no links, no owner and no execute bit, and `save` and
+`Save` are one name there.
 
-**Beside Syncthing (CU-PM-READY-13).** A job that makes an image or grows one starts only once Syncthing's daemon has
-ended: the module sets `sys.thimsy.ports.hold`, the `Syncthing` module ends the daemon and answers in
-`sys.thimsy.syncthing.held`, and after the job the daemon starts again with a view of the image. Without a daemon
-that costs one turn of the session's loop. A daemon that has not ended after 12 s stops the work ahead, which the
-next boot asks for again; a start of the user's goes on.
+- *Programs* run from the folder all the same, but only in a launch's own view of `/storage/ports`, and only for a
+  port and for PortMaster (`ViewExec`, CU-PORTS-FOLDERS-3). Everything else about the drive stays `noexec`: the
+  drive's own path in the same launch, the folder for a game, an app and Syncthing, and the session's bind.
+  `nosuid` and `nodev` stay everywhere.
+- *PortMaster's own folder* has no link in it (CU-PORTS-FOLDERS-4): the tools in it are copies, compared at each
+  start, and its programs only start the ones in the system.
+- *A port's home folder* is on the device, `/storage/.local/ports-home`, where links can be made
+  (CU-PORTS-FOLDERS-5). What a port saves there is a link to `ROMs/ports/.home`: `ports-files.py home` moves a new
+  file or folder there after the port has ended, and what a power cut left before the next one starts. What the card
+  cannot hold stays on the device, with a line in the log. What another card's port left waits beside it, in
+  `ports-home.<the card's number>` (`.home/.thimsy-card`), until that card is back. A port's own link below a folder
+  that is on the card: `mod_Thimsy.txt`'s `bind_directories` turns that folder into one on the device first.
 
-**Which drive.** Of the writable drives that have an image, the emulator files' card
-(`persist.gammaos.nano.emu_sd_card`), else the boot card, else the first; a new image goes by the same order.
-`sys.thimsy.ports.image` has the drive's id, "" for the plain folder; Syncthing's views follow it. In
-`emu_sd_card` a `#` and the card's serial may follow the id; the id counts. Linux's Nano does not set that key today, so in practice it is the boot card.
+**Ahead of the first start (CU-PM-READY-8).** `D61ports` writes `move` and then `files` to
+`sys.thimsy.ports.prepare`; `sys.thimsy.ports.prepared` answers `move:yes`, `move:none` (there was nothing),
+`move:left` (some or all of it is where it was), `files:yes` or `files:none`.
 
-**Size.** 4 GB, but at most a quarter of what the card has free, at least 512 MB, and 256 MB stay free on the
-card. It grows at PortMaster's start, back to that much free room, once a quarter of it is used up and there
-are 256 MB to gain. So the 640 MB image made ahead without the wizard gets its full size when PortMaster is first opened, and that start waits
-for it. While a port is kept behind the home, which has files open there, PortMaster starts at once with the room
-there is, and a later start grows the image; other kept games and Syncthing do not stand in the way. On FAT 1
-GB at a time and never 4 GB in all. With no room for an image PortMaster uses the plain folder while that has
-160 MB free or PortMaster in it already; else the home says "PortMaster needs at least 1 GB of free space on
-the card" (the `launch_failed` notice with `ports_room`). One install larger than what is free fails in
-PortMaster; its next start grows the image.
+- `files`: `run-port --prepare` copies PortMaster's control folder, puts its lists of ports there, makes the ports'
+  home and marks the folder `PortMaster/.thimsy-ready`. The session runs it as it runs a port (`io/LaunchFiles.h` has
+  what the two share): PortMaster mounted from the games drive, the launch's view of the folders, user `game`. A game
+  can write in that folder, so nothing of it is done as `nano` or root.
+- Both run at nice 19 in a session of their own and in the disk's idle class. During the setup wizard
+  (`sys.gammaos.nano.setup_active` is `1`; CU-PM-READY-15) they have the usual priorities, and go to the lowest when
+  it ends beside one. The wizard waits for the end of `D61ports`, not for these keys.
+- A question a session did not answer is answered by the next one.
 
-**Why it is not an ordinary ext4 image.** exFAT has no sparse files: giving a file its size is quick, but the
-first write past a file's valid length writes zeros up to there, with the file locked. An ordinary ext4 file
-system writes at its middle and end, which would write the whole image once. This one has one flex group, its
-metadata and journal at the front and no backup superblocks (`mke2fsArgs`), and is mounted with
-`mb_optimize_scan=0`, so it fills from the front. It is made as a sparse file in `/run`, and only the blocks
-that hold something go to the card. Such a file system grows only while it is unmounted. FAT has no valid
-length: the kernel writes zeros over all of a new file.
+**The move (CU-PORTS-FOLDERS-7).** Older systems kept the ports in `<drive>/Thimsy/PortMaster.img`, an ext4 image, or
+in the plain folder. Each goes into the drive's folder in three steps, every one a process of its own:
 
-**Moving in.** The new image is `PortMaster.img.new` until it is complete: the plain folder's files are copied
-into it and synced, and only then does it get its name. Then `/storage/ports` is renamed to
-`/storage/.ports-moved-<the image's UUID>`, a new `/storage/ports` is made, the image is mounted there, and the
-old folder is removed. A cut at any step leaves the files whole in one of the two places, and the next mount of
-that image finishes the removal. Set aside in one step, the old folder is never one that is in use again: ports
-installed in the plain folder while the card was out stay there, under the image. A cut in the moment between
-the two renames leaves the old folder under the image for good, which costs room and no file. Nothing moves
-while a port or PortMaster is parked behind the home (`parked.json`), since it would go on saving in the old
-folder: PortMaster then starts in the plain folder, and a later start moves it.
+1. *Root opens the source.* The image must be a plain file with a whole ext4 superblock and only the features ours
+   had; `e2fsck -f -p`, then `-f -y` when that is not enough; then a read-only mount at `/run/thimsy-ports/image`
+   (`nosuid,nodev,noexec,nosymfollow`). The plain folder lies under the bind; it is shown at `/run/thimsy-ports/plain`
+   through a bind of the data partition that is not recursive.
+2. *`run-port --move` copies*, as user `game` in a port's view with the source read-only: one port after the other
+   under `ROMs/ports/.thimsy-move`, synced, read back and compared, then renamed. Nothing is overwritten: a port that
+   is there with other content stays, and the older one goes to `from-PortMaster.img/` or `from-the-device/`. A link
+   within a port becomes the file or folder it names. PortMaster's programs are not taken along (the system's are newer), its
+   settings, runtimes and themes are. What the card cannot hold and what cannot be read is named in
+   `not-moved.txt` and keeps the source; the rest of that port is moved. No message says so yet (TODO.md).
+3. *Root closes it.* Only when all of it is over and nothing is in `lost+found` the image is deleted or the plain
+   folder emptied (no link is followed); otherwise it is only unmounted and stays for the next try, which is at the
+   next start or the drive's next time. An image that did not change since is not copied again.
 
-**Checks.** `e2fsck -p` before every mount, all of it (`-f`) for an image this device did not make or check
-before (`/storage/.config/thimsy/ports-images`). What `-p` leaves is repaired (`-y`) only when the user starts
-PortMaster or a port, since it can take files away; an image that stays damaged is never mounted or replaced:
-"PortMaster's files on the card could not be repaired" (`ports_damaged`). To start again, delete the file on a
-computer. The image has no backup superblock, and `resize2fs` writes the superblock in pieces, so a copy of it is
-kept in `/storage/.config/thimsy/ports-image-head` while the image grows, and put back if `e2fsck` cannot open
-the image afterwards. A file cut short, or an ext4 with features ours lacks (all three feature words), is refused
-before any program reads it. While a loop device still has the file, whatever namespace has it mounted, it is neither
-checked nor grown, and mounted through that same device: two devices would be two file systems over each other.
+A cut at any point leaves each port whole in one of the two places, and the next start goes on. Too little room:
+the `ports_room` notice once, and nothing is moved: all that is still in the image stays there, not listed. An image that
+cannot be repaired is never deleted: "PortMaster's files on the card could not be repaired" (`ports_damaged`).
+The move runs under a parked port never, and a launch that needs the ports waits for it.
 
-**Security.** The image is where a computer, and any game that sees the drive, can write, and the kernel's ext4
-code reads it as root: a made-up image could reach a fault in that code, as an ext4 card can that is put in
-the slot. Taken against it: `nosuid`, `nodev`, `errors=remount-ro`, the checks above, and only the features our
-own image has. `noexec` cannot be set: ports are programs. Not closed: a game run as `game` can write into the
-file on exFAT, where files have no owners. Hiding the folder from launches would need a mount inside the
-drive's view, which an eject would not take along, so the card would stay in use after "Safely remove".
+**Beside Syncthing (CU-PM-READY-13).** The move starts only once Syncthing's daemon has ended: the module sets
+`sys.thimsy.ports.hold`, the `Syncthing` module ends the daemon and answers in `sys.thimsy.syncthing.held`, and after
+the move the daemon starts again. It would send a port that is half there to the other devices otherwise. Without a
+daemon that costs one turn of the session's loop; one that has not ended after 12 s stops the move for this start.
 
-**On a computer.** Copied to another card the image works there. Overwritten or deleted over USB while the
-device runs, the old file stays in use until it is unmounted. Restore Default Settings keeps it, as all on the
-games drive, and erases the plain folder.
-
-A job writes `/run/thimsy/log/ports.log` and is stopped after 15 minutes. It closes the session's descriptors
-first, so the display and the drives are not held by it. Nano finds the ports at its next scan of the lists,
-within half a minute of the mount.
-
-## Modules
-
-The session features of the Linux catch-up (`linux-catchup-plan-v2`: performance profiles, the
-battery, docked output, the sound card route, shader preload, the USB gadget and the rest) are
-modules, so each adds files instead of editing `Session.cpp` (DECISIONS.md CU-REG-SESSION). Written,
-uncompiled (OA-36). The interface is `src/core/Module.h`; `src/modules/README.md` says how to add one.
-
-**What a module is.** One file pair, `src/modules/<Name>.h` and `.cpp` (MIT, I5), defining
-`make<Name>Module()`. The Makefile and CMakeLists.txt find `src/modules/*.cpp` by wildcard and write
-the sorted list into a generated `modules.inc`, which `src/modules/ModuleList.cpp` turns into
-`makeModules()`. Its tests are `tests/<name>_test.cpp`, found the same way. Modules start in name
-order before Nano and stop in reverse order when the session stops. A module whose start fails is
-left out (logged) until the session starts again; one that throws is logged and keeps running.
-
-**What a module declares**, once, before it starts:
-
-| Declaration | What the session does with it |
-|---|---|
-| Request verbs, by prefix (`perf:`, `launch`, `reboot:safe`) | A request the built-in verbs refuse goes to the module with the longest matching prefix. A prefix matches a body equal to it, a body starting with it when it ends in `:`, or a body starting with it and then `:`. Built-ins win: a built-in's bare name, or anything under a built-in that takes an argument (`eject:`), is refused at start and logged. The module answers at once (`ok`, `error:<why>`) or later, through its context. |
-| Uevent subsystems (`drm`, `power_supply`, `extcon`, `udc` ...) | Added to the uevent filter (`io/Netlink.h`); each event of the subsystem goes to the modules that declared it. Events of a subsystem nobody declared are dropped before they are parsed. |
-| Store keys to watch: a key, or a prefix ending in `.` or `*` | The module hears of a change of value (not of a write of the same value, unless a module asked for the key's next write with `Context::hearNextWrite`, as `WriteBuffer` does after a write that failed; a removed key reads empty). Keys in the run directory come through the session's existing watch. `persist.*` keys live in one file, so the session watches that file's directory too, only when some module watches a `persist.*` key, and compares the watched keys after each replace. |
-| Sleep steps: before the suspend or after the wake, at a rank | Put into the sleep plan by rank (`core/SleepPlan.h`'s `sleeprank`: 100 the power state, 110 the backlight, 200 the game stopped, 300 Wi-Fi, 500 sync, 600 the family hook, 700 `mem_sleep`, 800 the suspend; after the wake 200 the backlight, 210 the hook, 300 the game continued, 400 Wi-Fi, 900 the power state). A step runs after the built-in steps of its rank or lower; nothing runs after the suspend or after `sys.thimsy.power.state=awake`. Steps run on the session's thread and keep under a second. |
-
-**What a module gets** (`Context`): the store, the clock, `sysfs()` and `path()` under `--root`
-(so the same code runs on fake hardware), `device.json` and the family, `tool()` and `spawn()` (its
-child's exit comes back to it), the session's log, `request()` to run any request body unanswered
-(`sleep`, `poweroff`, `brightness:40`, another module's verb), the game's process group, whether
-Nano runs, timers, and `gameEnvironment()`. Two more since SESSION-LAUNCH (CU-SESSION-LAUNCH-2):
-`watchFd()` puts a descriptor of the module's into the session's epoll loop (`onFdReady` while it is
-readable or hung up; with `priorityOnly`, on a priority event such as a PSI trigger's instead of readable), and `holdNanoForLaunch()` holds Nano for a launch the module starts itself
-(`onLaunchReady` once Nano has gone; `cancelLaunch()` or `launchEnded()` let it come back). One
-module holds Nano at a time; the Launch module is the one that does.
-
-**At run time** a module can also:
-
-- set timers. They are deadlines the epoll loop already waits for, on `CLOCK_MONOTONIC` (which
-  stops during a suspend). A module with no timer adds no wake-up, and nothing in the session runs
-  per frame;
-- add to the environment of each Nano the session starts, after the GPU pack's environment and the
-  session's `ALSA_CARD` (Sound card, above); a module's value for a name replaces the session's;
-- add to a game's environment (`gameEnvironment(GameInfo)`: the definition id, kind, ABI, hook mode
-  and display of the launch, and launch.json's other string fields). The game's environment is the
-  GPU pack's, then every module's contribution; SESSION-LAUNCH's Launch module, which forks the
-  game, adds overlay.md 4.2's own variables. Modules contribute in name order, and a later module's
-  value replaces an earlier one's;
-- hold a doze: while its doze reason is not empty, a sleep turns the screen off and waits (Sleep,
-  above). It tells the session when the reason ends, so a doze nobody holds any more becomes the
-  sleep. The session looks who holds it from its loop, once every module has heard the event, never
-  inside the module's call.
-- say what is wrong with a launch's programs, mount them and hear when they are done with (`programTrouble`,
-  `mountPrograms`, `programsDone`; the `Programs` module answers), and take its covers off a drive before an
-  unmount (`coverDrive(drive, on)`; `Launch` and `Syncthing` have them), CU-PROGRAMS;
-- hold back an eject (`releaseDrive(id)`, W40-D8d): the session asks every module before it
-  unmounts a mounted drive, and a module that still uses the drive lets go of it first or answers
-  why it can't, which becomes the eject's `error:` answer. The `Usb` module is the one that does.
-- hear which screen the game about to start or come back is for (`onLaunchScreen(output)`), before it has
-  a pid. `DisplayRoute` is the one that does (Docked output, above).
-- give a launch's children a descriptor (`launchFds(GameInfo, LaunchFds&)`, DUAL-1): once Nano has
-  gone for a launch, the module holding Nano asks every module (`Context::launchFds`), and each may
-  add one descriptor for the game and one for the overlay. The Launch module has the game inherit
-  its as fd 9 with `THIMSY_DRM_LEASE_FD=9`, and thimsy-stage its overlay's as `--lease-fd 4`; a second
-  descriptor for the same child is not passed on (logged). The module keeps its copy open and hears
-  `onLaunchEnded` when the launch ends, before Nano is started again. `DualScreen` is the one that
-  does (Dual Screen, below).
-
-**Shared runtime keys.** Keys that several catch-up packages of one wave write and read, fixed here
-so they agree. Each is written by one module only.
-
-| Key | Written by | Read by | Meaning |
-|---|---|---|---|
-| `sys.thimsy.safe_mode` | SESSION-SYS's `SafeMode` module, at boot, from `persist.thimsy.safe_mode_next` (which it then clears, so safe mode lasts one boot) | SHADER-PKG's `ShaderPreload` module (adds no `LD_PRELOAD` while it is `1`); EMU-DEFS' `NanoEmuDefs` (skips user definition folders and port definitions while it is `1`) | `1` for a one-boot safe mode; unset otherwise. |
-| `sys.thimsy.display.docked`, `.output`, `.hdmi`, `.external` | DISP-OUT's `DisplayRoute` module | Nano (its Linux Display reads `.output`; `Cap::ExternalDisplay` reads `.external`); the session's sound card for Nano and AUDIO-ROUTE (`.docked`); STAGE-2's unplug ladder (`.hdmi` with `.docked`); LAUNCH-NANO's `THIMSY_OUTPUT` (`.output`) | Docked output, above. |
-| `sys.thimsy.dock.idle` | DOZE's `Doze` module (W40-D7d) | PADD-ACTIONS' dock wake (thimsy-padd asks the session's `wake` for a button, at most once per 2 s, under a game and at the home unless Nano's own sleep loop holds the screen off); Nano's Linux Dock seam (its home sleep loop wakes on a button) | `1` while the device dozes docked (a TV or monitor connected, on outside power, a sleep turned into a doze that a button wakes); `0` otherwise (The docked doze, above; DECISIONS.md CU-W40-D7-4). |
-| `sys.thimsy.game.definition` | SESSION-LAUNCH's `Launch` module | PADD-ACTIONS (per-emulator action sets); the overlay | The running launch's definition id (Other keys, above). |
-| `sys.thimsy.game.package` | SESSION-LAUNCH's `Launch` module | padd's Back hold (is this app on Keep Running's list); the shader hook in the game (`4x3.exclude`, `4x3.window.<package>`) | The running launch's package, from launch.json; empty with none, and while it is parked. |
-| `sys.thimsy.game.browser` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`BrowserMode`) | `1` while the running launch's definition is a web browser (CU-BROWSER), so the pad drives the page; empty otherwise. |
-| `sys.thimsy.game.kind` | SESSION-LAUNCH's `Launch` module | thimsy-padd (`facesByPrint`) | The kind of the running launch's definition (`retroarch`, `standalone`, `app` or `port`), written before the pids: outside RetroArch the RG ARC's A, B, X and Y go by their print (CU-ARCD-LABELS-1); empty with none. |
-| `sys.thimsy.launch.parked` | SESSION-LAUNCH's `Launch` module | thimsy-padd, which keeps a parked app's players' devices (Nano reads `parked.json`) | The parked launches that stay, the newest that fit (Parked launches, above). |
-| `sys.thimsy.bt.resume` | BT-AGENT's `BtSleep` module, after a wake that follows a sleep it powered Bluetooth off for | `thimsy-btagent` (`bluetooth.md`) | A number that changes at each such wake (the session's clock in ms): power the controller on and reconnect the trusted input devices. |
-| `sys.thimsy.btagent.ready` | `thimsy-btagent` (not a module) | `BtSleep`; Nano's Linux Network | `1` while the pairing agent is BlueZ's default agent. |
-| `sys.thimsy.leds.follow` | RGB-FOLLOW's sampler at Sampling FPS: Nano at the home (`NanoMenuRgbFollow.cpp` with the shared `NanoRgbFollow.h`, `#RRGGBB`, W40-D12), and over a game the plane hook (W40-D12b) | RGB-LED's `Leds` module | Follow Screen's colour: `RRGGBB` for every LED, or `RRGGBB,RRGGBB` for the left and the right side (`#` allowed). Shown as it comes (the sampler applied the brightness), with a fade of one sample period. Unset: no sample yet (the LEDs stay dark in Follow Screen). |
-| `sys.thimsy.padd.startselect` | thimsy-padd, only while `persist.gammaos.startselectled` is `1` (`core/StartSelect.h`, CU-RGB-LED-12) | RGB-LED's `Leds` module | `1` while Start and Select are held together on a pad, `0` after; written on a change only. Its turning `1` flashes the LEDs when Start+Select LED is on. |
-| a game's `ALSA_CARD` | AUDIO-ROUTE's `AudioCard` module, as a game-environment contribution, chosen at the launch | the game (ALSA's `default`, `default`'s `CARD` argument in 20-route.conf) | From SESSION-LAUNCH on (the session forks every game) this module contribution is the game's one source of `ALSA_CARD`, and Nano's launcher does not set it; the session's own code puts no `ALSA_CARD` in a game's environment. Until then a game Nano starts inherits Nano's `ALSA_CARD` (Sound card, above). Nano's own `ALSA_CARD` stays the session's choice (Sound card, above): `AudioCard` adds only `THIMSY_AUDIO_ROUTE` to Nano's environment. |
-| `sys.thimsy.audio.headphones` | EQ's `Jack` module, on every change | thimsy-eq's plugin (Speaker Only); AUDIO-BT's Multi-Volume | `1` while a plug is in the headphone jack, else `0`. From the jack's extcon (`HEADPHONE=1` or `MICROPHONE=1`, Android's source), re-read at each extcon uevent, or from its input switch (`SW_HEADPHONE_INSERT`, `SW_MICROPHONE_INSERT`), read with `EVIOCGSW` every 500 ms only while Enable EQ with Speaker Only, or Multi-Volume, needs it (DECISIONS.md CU-EQ-9). |
-| `THIMSY_AUDIO_EQ` (Nano's and each game's environment) | EQ's `Jack` module | `/etc/alsa/conf.d/30-eq.conf` | `plugin` when thimsy-eq's alsa-lib plugin for the program's ABI is on the image, else `plain` (unset is `plain`): which end AUDIO-ROUTE's `thimsy_pre` takes (CU-EQ-6). |
-| `sys.thimsy.audio.a2dp` | AUDIO-BT's `thimsy-btaudio` (not a module) | AUDIO-ROUTE's `AudioCard` module (the card rule); the session's volume (through the card) | `1` while a Bluetooth sink is connected and forwarded to; removed otherwise, and by `D35bluetooth stop` (`bluetooth.md`, Bluetooth audio). |
-| `sys.thimsy.display.leases`, `.dual`, `.leased`, `.second`; `sys.gammaos.display.main_now` | DUAL-1's `DualScreen` module | Nano (`Cap::DualScreen` reads `.dual`; the Main Screen row and `DisplayRoute` read `main_now`; the home lights `.second`); a device check (`.leases`, `.leased`) | Dual Screen, above. |
-| `sys.thimsy.audio.card` | AUDIO-ROUTE's `AudioCard` module | Nano's `AudioAlsa` (under `launch`), the routing PCM (`type thimsy_route`, under `live`) | The card the session chose, `0` to `7`, written on every change of the choice (Sound card, above). |
-
-The plan names the modules of each package (`linux-catchup-plan-v2.json`, the ownedPaths under
-`src/modules/`). REG-SESSION added the registry and no module: with none, the session behaves
-exactly as before. The modules so far (catch-up wave 2): SESSION-LAUNCH's `Launch` (Launches, above),
-AUDIO-ROUTE's `AudioCard` (Sound card, above), DISP-OUT's `DisplayRoute` (Docked output, above),
-BT-AGENT's `BtSleep` (Sleep, above), SHADER-PKG's `ShaderPreload`, SHARES' `Shares`, UPDATER's
-`Update`, RGB-LED's `Leds`, EQ's `Jack`, CHARGE-SCREEN's `Charge` (Charge screen, below; wave 3), SESSION-SYS's (System modules, below) and SESSION-POWER's;
-in wave 3, SYNCTHING's `Syncthing` (Syncthing, below); in W40, `Usb` (USB file transfer, below) and
-IIO-ACCEL's `Accel` (Screen Orientation Auto, below);
-on the Later list, `DualScreen` (Dual Screen, above).
-
-**Screen Orientation Auto (`Accel`, IIO-ACCEL; DECISIONS.md CU-IIO-ACCEL-1).** Only on a device
-whose `device.json` has a `sensors.accel` block: the session reads that IIO accelerometer (by name,
-`in_accel_*` with scale/offset and the block's mount matrix) and publishes `sys.thimsy.accel.present`
-and `.turn` (Other keys, above). It polls every 500 ms only while Screen Orientation is Auto, and
-asks for `restart-nano` when the stable turn no longer matches the home's
-(`sys.thimsy.display.home_turn`) on the panel, awake, with no game, at most once per 5 s. A declared
-sensor that has not probed is looked for again every 5 s and on an `iio` uevent, and one that goes
-away drops `present` on its uevent, so Auto (`Cap::Accelerometer`: the device flag and `present`)
-is offered only where the reader can turn the home. No supported device declares one yet.
-
-**SESSION-POWER's modules** (DECISIONS.md CU-SESSION-POWER; written, uncompiled):
-
-| Module | Declares | Does |
-|---|---|---|
-| `Battery` | `power_supply` uevents; a wake step (rank 850) | Reads `/sys/class/power_supply` (a supply with `scope` Device, a pad's battery, is left out) at each uevent, every 60 s and after each wake. While not on outside power: the `battery_low` notice once at 20 % and once at 10 % (re-armed by outside power or the level back at 25 %). At 0 % or under `device.json` `power.shutdown_mv`, not on outside power or on a charger too weak to stop the battery's "Discharging": read again 10 s later, the notice, then read once more and `poweroff` 3 s after it; a plug-in, or a level that is no longer empty at either reading, starts the 10 s again. |
-| `PlugWake` | `power_supply` uevents; `sys.thimsy.power.state`; a sleep step (rank 650) and a wake step (rank 150) | Before the suspend, each charger's `power/wakeup` on (`device.json` `power.charger_wakeup`, else each charger's `device/power/wakeup`); after the wake, back as it was. A plug change that woke the device (its `wakeup_active_count` rose and Power was not pressed; with no readable count, one that did not rise, or no power key to read, the wake lights as usual; `wakeup_count` stands still, since the session does not write `/sys/power/wakeup_count`): a plug-in after 20 s without power, or the first since boot, lights the screen, except at 95 % or more less than 5 minutes after an unplug at 95 % or more once a plug-in met the wake rule (fix-review2-3); any other change inside 20 s, a full replug, or an unplug at 95 % or more, keeps the wake dark; an unplug after 20 s with power keeps it dark, holds a doze 10 s and lights the screen if the power is still out, unless Power or the lid lit it meanwhile, which ends the check. The same while dozing. Times on `CLOCK_BOOTTIME`. `device.json` `power.plug_wake` false turns it off. |
-| `Doze` | `power_supply` uevents; `sys.thimsy.display.hdmi`, `.docked`; `sys.thimsy.power.state`; the verb `wake` | Holds a doze (its reason "docked on outside power") while docked on outside power, so a sleep keeps the device up; lets it go when undocked or unplugged. Writes `sys.thimsy.dock.idle` (`1` while dozing for it, else `0`). `wake`: ends a doze with the screen on (`wakeScreen`); awake, nothing (The docked doze, above; W40-D7d). `device.json` `power.dock_wake` false turns it off. |
-| `Sounds` | `power_supply` uevents; a sleep step (rank 150) and a wake step (rank 250) | With the marker `/usr/share/thimsy/features/charging-sounds` and `persist.thimsy.sound.charging` not `0`: `charging.wav` when outside power comes. With the marker `lock-sounds` and `persist.thimsy.sound.lock` not `0`: `lock.wav` before the sleep (waited for, under 0.9 s) and `unlock.wav` after a wake that lights the screen; neither while the screen is kept dark (a dark wake and the sleep again after it). `aplay -q -D default` from `/usr/share/thimsy/sounds`, with the `ALSA_CARD` Nano was started with. |
-
-Two calls on the session were added for PlugWake (`Services`, not pure virtual): `keepScreenOff` and
-`wakeScreen` (Sleep, above), with `screenKeptOff` to ask whether the panel is dark from such a wake.
+**Security.** The folder can be written by a computer, by File Transfer and by every game that sees the drive. Root
+opens it part by part without following a link, makes a folder with `nano`'s rights only, and neither reads nor
+writes a file in it. The image's ext4 is read by the kernel as root, as before, but once, read-only and after
+`e2fsck`; loop mounts are no longer part of every start.
 
 ### Charge screen (`Charge`, CHARGE-SCREEN)
 
@@ -2082,8 +1948,8 @@ the documented paths and keys and shares no code with Nano (I5).
 - **A drive put in while it runs** appears in its namespace by itself, but with the plain mount. When
   `sys.thimsy.volumes.serial` moves and a drive is there that the daemon has no view of, the module
   restarts it 3 s after the last change.
-- **Held** while the ports' folder moves into its image or the image grows (`sys.thimsy.ports.hold`, "The ports'
-  image file"): the daemon is stopped, none starts, and it runs again afterwards. The state is `starting` meanwhile.
+- **Held** while an older system's ports move into the drive's folder (`sys.thimsy.ports.hold`, "The ports'
+  folder"): the daemon is stopped, none starts, and it runs again afterwards. The state is `starting` meanwhile.
 - **Supervision:** a daemon that ends while switched on is started again after 2 s, 5 s, 10 s, 30 s,
   then every 60 s (back to 2 s after a run of a minute or more); after 1 s when it ended with 0 or 3
   (its own shutdown or restart). Switching off or a restart sends SIGTERM to its group, and SIGKILL
@@ -2186,8 +2052,7 @@ to spare it runs as fast as before.
 | Program | Its session |
 |---|---|
 | Syncthing, the scraper, a button action's command (`pad-shell`) | 10 |
-| the mount of a drive's ports image after it came | 10, and 0 once a launch waits for it (written every 200 ms until the mount ends; the job's own nice and disk priorities too) |
-| the ports' image and PortMaster's files made ahead | 19, and 0 in the same way |
+| the move of older ports, and PortMaster's files made ahead | 19, and 0 once a launch waits for it (written again until the job ends; the disk priority too) |
 | `thimsy-shaderc` | 10, and 19 while a game runs |
 
 A program that calls `setsid` itself starts a session at 0 again; none of these does, but a button action's

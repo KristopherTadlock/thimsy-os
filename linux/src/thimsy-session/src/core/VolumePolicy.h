@@ -190,6 +190,7 @@ bool hasMountOption(const std::string& options, const std::string& opt);
 
 // One line of /proc/self/mountinfo (paths keep the kernel's octal escapes).
 struct MountInfo {
+    std::string root = "/";   // the folder of its file system that is mounted there
     std::string mountPoint;
     std::string mountOptions;  // this mount's: "rw" or "ro", then nosuid, nodev, idmapped and so on
     std::string fsType;
