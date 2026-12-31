@@ -350,8 +350,8 @@ void NanoMenu::esdeMenuSelect() {
             openApplicationsView();
             if (applicationsViewOpen()) { mEsdeMenuReturn = true; mEsdeMenuReturnSel = row; }
             return;
-        } else if (mEsdeMenuSel == esdeRowThimsySettings()) {   // THIMSY SETTINGS: the root menu
-            esdeOpenRootMenu(1);
+        } else if (mEsdeMenuSel == esdeRowThimsySettings()) {   // THIMSY SETTINGS: the root menu, in Settings
+            esdeOpenSettings();
             return;
         } else {                                     // open an option picker
             int optRow = mEsdeMenuSel - 1;
@@ -450,6 +450,16 @@ void NanoMenu::esdeOpenRootMenu(int sfx) {
     mEsdeRootMenu = true;
     esdeApplySettingsTheme();
     mDisplayDirty = true;
+}
+
+// The root menu with its Settings category entered (owner, 2026-12-31): Back goes up to the categories.
+void NanoMenu::esdeOpenSettings() {
+    esdeOpenRootMenu(1);
+    if (!mEsdeRootMenu || mPs3SettingsCatIdx < 0 || mPs3SettingsCatIdx >= (int)mPs3Cats.size()) return;
+    mPs3CatIdx = mPs3SettingsCatIdx;
+    mPs3ItemIdx = 0;
+    mNdsAtRoot = false;
+    mNdsCamera = 0.0f;
 }
 
 // Game in the root menu, and Back at its top, is the ES-DE platforms list, on the system it was left on.

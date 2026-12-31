@@ -2927,7 +2927,8 @@ private:
     // The ES-DE home shows Minima's root menu (its categories, or a level under them): Minima is lent with no
     // level pushed too. Set for the whole visit (CU-ESDE-ROOT).
     bool         mEsdeRootMenu = false;
-    void         esdeOpenRootMenu(int sfx);       // Back at the platforms list, THIMSY SETTINGS; not in Kiosk Mode
+    void         esdeOpenRootMenu(int sfx);       // Back at the platforms list; not in Kiosk Mode
+    void         esdeOpenSettings();              // THIMSY SETTINGS: that menu, in its Settings
     void         esdeCloseRootMenu(bool back = false);  // its Game entry, and Back at its top: the ES-DE platforms list
     bool         mEsdeMenuClosing = false;        // fade-out in progress
     float        mEsdeMenuAnim = 0.0f;            // 0..1 open ease

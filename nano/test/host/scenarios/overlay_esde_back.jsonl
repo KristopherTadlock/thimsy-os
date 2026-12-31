@@ -16,7 +16,17 @@
 {"wait_ms": 500}
 {"feed": [{"press": "DPAD_UP"}], "note": "wraps to Thimsy Settings"}
 {"wait_ms": 200}
-{"feed": [{"press": "A"}], "note": "the root menu, on Game"}
+{"feed": [{"press": "A"}], "note": "the root menu, in Settings"}
+{"wait_ms": 500}
+{"feed": [{"press": "B"}], "note": "the categories, on Settings"}
+{"wait_ms": 300}
+{"feed": [{"press": "DPAD_DOWN"}]}
+{"wait_ms": 300}
+{"feed": [{"press": "DPAD_DOWN"}]}
+{"wait_ms": 300}
+{"feed": [{"press": "DPAD_DOWN"}]}
+{"wait_ms": 300}
+{"feed": [{"press": "DPAD_DOWN"}], "note": "Game"}
 {"wait_ms": 500}
 {"feed": [{"press": "A"}], "note": "Game: the platforms list"}
 {"wait_ms": 1000}

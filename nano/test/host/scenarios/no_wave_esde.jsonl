@@ -15,17 +15,7 @@
 {"wait_ms": 500}
 {"press": "DPAD_UP", "note": "wraps to Thimsy Settings, the last row"}
 {"wait_ms": 300}
-{"press": "A", "note": "the root menu, on Game"}
-{"wait_ms": 500}
-{"press": "DPAD_UP"}
-{"wait_ms": 300}
-{"press": "DPAD_UP"}
-{"wait_ms": 300}
-{"press": "DPAD_UP"}
-{"wait_ms": 300}
-{"press": "DPAD_UP", "note": "past Video, Music and Photo: Settings"}
-{"wait_ms": 300}
-{"press": "A", "note": "into it, on User Guide"}
+{"press": "A", "note": "the root menu, in Settings, on User Guide"}
 {"wait_ms": 500}
 {"press": "DPAD_DOWN"}
 {"wait_ms": 300}
