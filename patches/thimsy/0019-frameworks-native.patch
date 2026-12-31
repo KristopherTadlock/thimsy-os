@@ -18391,7 +18391,7 @@ new file mode 100644
 index 0000000..72908f3
 --- /dev/null
 +++ b/frameworks/native/services/gammapad/BrowserMode.cpp
-@@ -0,0 +1,600 @@
+@@ -0,0 +1,602 @@
 +#define LOG_TAG "gammapad"
 +
 +#include "BrowserMode.h"
@@ -18740,6 +18740,8 @@ index 0000000..72908f3
 +                if (!mSelectUsed) shortcut({KEY_LEFTCTRL, KEY_LEFTSHIFT, KEY_B});
 +                refreshArrows();
 +            };
++        } else if (!inCombo) {   // no hotkey combo's button: at the press, as the stick clicks
++            shortcut({KEY_LEFTCTRL, KEY_L});
 +        } else {
 +            mStartHeld = true;
 +            mRelease[code] = [this] {
