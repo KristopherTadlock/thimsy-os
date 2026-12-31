@@ -702,7 +702,7 @@ No `stop; start` with a monitor attached, no dwc3 debugfs, no `/sys/class/displa
 
 ## hakuX on Linux (docs/linux/DECISIONS.md CU-HAKUX-LINUX): host-tested, not tried on a device
 
-- [x] 0a. The tarball is pinned: the fork's release `linux-v1.3.0-3`. A new version: `HAKUX_VERSION` and the hashes its release job prints.
+- [x] 0a. The tarball is pinned: the fork's release `linux-v1.3.0-4`. A new version: `HAKUX_VERSION` and the hashes its release job prints.
 - [ ] 0b. The first image build with it: `elf_deps.py` passes, and hakuX is one file of about 80 MiB in the games drive's `Linux/opt/hakux`, not in the system (`linux/tools/programs.json`). Write its real size in CU-HAKUX-LINUX-1 and `linux/docs/programs.md` 1.4.
 - [ ] 0c. Before a public release: the sources of the parts linked into the release (`share/hakux/SOURCE.txt`: the FEX fork, SDL3, glslang, libslirp and others) in the source offer, best as one archive the fork's release job attaches. Nothing stops `build.sh --publish` before that. The fork's next release should also bring libslirp's licence text; then `linux/package/hakux/libslirp.txt` goes.
 - [x] 0d. hakuX has its row in `linux/tools/programs.json` (2026-12-29, with `programs-folder`).
@@ -729,6 +729,7 @@ Device checks (RG ARC-D; the ARC-S must show no Xbox system and no hakuX in Appl
 - [ ] 16. With the same image, Joey64 and one RetroArch Vulkan core draw as before on RK3566 (patch 0006 is in their driver too, with no flag set).
 - [ ] 17. The hotkeys' save, load and fast forward in hakuX: each acts when the keys are let go, the state in slot 10 loads in the running game and after a restart of the game.
 - [ ] 18. Android: hakuX there has no state keys. When a public hakuX has them, `mods/hotkeys/hakux.json` gets F2, F4 and F6 too.
+- [ ] 19. hakuX 1.3.0-4 (CU-HAKUX-LINUX-13), from the image itself: taps land where they are made in the game's menu and in Applications > hakuX; with no pad attached, or after Show on-screen controls, the Android controls draw and work, and their editor saves; the Hacks section is in the settings.
 
 ## Joey64 on Linux (design PR #143, docs/linux/DECISIONS.md CU-JOEY64-LINUX): host-tested, not tried on a device
 

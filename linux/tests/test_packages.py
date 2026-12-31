@@ -3007,7 +3007,7 @@ class HakuxPackage(unittest.TestCase):
         self.assertEqual(sorted(pinned), sorted(["hakux-%s-linux-aarch64.tar.gz" % version,
                                                  "hakux-%s-source.tar.gz" % version, jdk] + listed))
         self.assertIn("share/hakux/SOURCE.txt", listed)
-        # libslirp's licence text is ours to add (the 1.3.0-3 tarball lacks it), byte for byte upstream's.
+        # libslirp's licence text is ours to add (the 1.3.0-4 tarball lacks it), byte for byte upstream's.
         self.assertRegex(mk, r"(?m)^HAKUX_POST_EXTRACT_HOOKS \+= HAKUX_ADD_LIBSLIRP_LICENSE$")
         text = (LINUX / "package/hakux/libslirp.txt").read_bytes()
         self.assertEqual(hashlib.sha256(text).hexdigest(), pinned["share/hakux/licenses/libslirp.txt"])
