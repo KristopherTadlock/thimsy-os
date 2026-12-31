@@ -244,6 +244,12 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Android, on such a device: the first five checks, also with Digital Triggers on (Gamepad Settings), and that no Quick Menu opens after function button + a direction. Two games of one emulator after each other: the D-pad again in the second.
 - [ ] Android, before a handheld with the RG ARC's slanted buttons is added to `mods/device-keys.json`: a `"face_layout"` field there, a property PhoneWindowManager writes from it as it does for `"sticks"`, and gammapad (`DpadAxis::face`, now a diamond) and Nano's Button Map reading it.
 
+### Browser full screen (CU-BROWSER-FULLSCREEN, 2026-12-31): written and host-tested, on no device
+- [ ] Every handheld with the browser: a video's full screen button (YouTube, and a plain HTML5 `<video controls>` page) fills the screen, the right way up on a turned panel, and the video plays on.
+- [ ] In full screen, B leaves it and stays on the page; the next B goes back. On a tab's first page, the first B leaves full screen and does not close the tab.
+- [ ] The page's own button leaves full screen, and B then goes back at once. The same after a second entry, and in a second tab.
+- [ ] Touch and the pointer hit the player's controls in full screen; the tab bar (Select held) still shows.
+
 ### Browser layouts (CU-BROWSER-PADS, 2026-12-30): written and host-tested, on no device
 - [ ] RG ARC-D, the browser for the first time: the first press shows the hint for 8 seconds, on two lines at most, with A, L2, R2 and Select. A second launch and a restart show none; if the first one was not seen, the next launch shows it. Once in a language with long words (German, Russian).
 - [ ] RG ARC-D: the D-pad moves the pointer at once, a tap a few pixels, a held direction across the screen in a little over a second. A small link and a long way are both comfortable; say if the speed is not.

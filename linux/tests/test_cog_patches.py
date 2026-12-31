@@ -283,13 +283,77 @@ def patched_sources(patches, into):
     return [into / "core" / name for name in SOURCES], ""
 
 
+# Runs patch 0012's own functions, taken from the patch: the DRM platform's answer to a page that asks
+# for the full screen, and the pad's B on a page that has it.
+FULLSCREEN_PROGRAM = r"""
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdio.h>
+#define G_GNUC_UNUSED __attribute__((unused))
+#define FALSE 0
+#define TRUE 1
+#define GINT_TO_POINTER(i) ((void *) (long) (i))
+#define G_OBJECT(o) (o)
+typedef int gboolean;
+typedef void *gpointer;
+typedef void GAction, GVariant;
+struct wpe_view_backend { int entered, left, asked_out; };
+typedef struct wpe_view_backend WebKitWebViewBackend;
+typedef struct { void *mark; int can_go_back, back; struct wpe_view_backend backend; } WebKitWebView;
+typedef struct { WebKitWebView *shell; int closed; } CogLauncher;
+#define g_object_set_data(o, key, value) ((o)->mark = (value))
+static void *g_object_steal_data(WebKitWebView *o, const char *key)
+{
+    (void) key;
+    void *mark = o->mark;
+    o->mark = NULL;
+    return mark;
+}
+static void wpe_view_backend_dispatch_did_enter_fullscreen(struct wpe_view_backend *b) { b->entered++; }
+static void wpe_view_backend_dispatch_did_exit_fullscreen(struct wpe_view_backend *b) { b->left++; }
+static void wpe_view_backend_dispatch_request_exit_fullscreen(struct wpe_view_backend *b) { b->asked_out++; }
+static WebKitWebViewBackend *webkit_web_view_get_backend(WebKitWebView *v) { return &v->backend; }
+static struct wpe_view_backend *webkit_web_view_backend_get_wpe_backend(WebKitWebViewBackend *b) { return b; }
+static WebKitWebView *cog_shell_get_web_view(WebKitWebView *shell) { return shell; }
+static gboolean webkit_web_view_can_go_back(WebKitWebView *v) { return v->can_go_back; }
+static void webkit_web_view_go_back(WebKitWebView *v) { v->back++; }
+static void tabs_close_current(CogLauncher *l) { l->closed++; }
+@FUNCTIONS@
+#define expect(what) do { if (!(what)) { printf("line %d: %s\\n", __LINE__, #what); return 1; } } while (0)
+int main(void)
+{
+    WebKitWebView view = {0};
+    CogLauncher launcher = {&view, 0};
+    expect(on_dom_fullscreen(&view.backend, true) && view.backend.entered == 1);
+    expect(on_dom_fullscreen(&view.backend, false) && view.backend.left == 1);
+    view.can_go_back = 1;
+    on_enter_fullscreen(&view, NULL);
+    on_action_browser_back(NULL, NULL, &launcher);      /* B leaves full screen, and stays on the page */
+    expect(view.backend.asked_out == 1 && !view.back && !launcher.closed);
+    on_action_browser_back(NULL, NULL, &launcher);      /* never said it left (its process ended): B goes back */
+    expect(view.backend.asked_out == 1 && view.back == 1);
+    on_enter_fullscreen(&view, NULL);
+    on_leave_fullscreen(&view, NULL);                   /* the page left by itself */
+    on_action_browser_back(NULL, NULL, &launcher);
+    expect(view.backend.asked_out == 1 && view.back == 2);
+    view.can_go_back = 0;
+    on_enter_fullscreen(&view, NULL);
+    on_action_browser_back(NULL, NULL, &launcher);      /* a tab's only page is not closed by leaving */
+    expect(!launcher.closed);
+    on_action_browser_back(NULL, NULL, &launcher);
+    expect(launcher.closed == 1);
+    return 0;
+}
+"""
+
+
 class CogPatches(unittest.TestCase):
     def patches(self):
         return sorted(PATCH_DIR.glob("*.patch"))
 
     def test_the_patches_with_spdx(self):
         patches = self.patches()
-        self.assertEqual([p.name[:4] for p in patches], ["%04d" % n for n in range(1, 12)])
+        self.assertEqual([p.name[:4] for p in patches], ["%04d" % n for n in range(1, 13)])
         for patch in patches:
             self.assertIn("SPDX-License-Identifier: MIT", patch.read_text())
 
@@ -548,6 +612,34 @@ class CogPatches(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             src, exe = pathlib.Path(tmp) / "open_test.c", pathlib.Path(tmp) / "open_test"
             src.write_text(OPEN_PROGRAM.replace("@OPEN@", function), encoding="utf-8")
+            build = subprocess.run([cc, "-std=gnu11", "-Wall", "-Werror", "-o", str(exe), str(src)],
+                                   capture_output=True, text=True, timeout=120)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            self.assertEqual((run.returncode, run.stdout), (0, ""))
+
+    def test_a_page_may_have_the_full_screen(self):
+        """Patch 0012 (CU-BROWSER-FULLSCREEN): every view gets a libwpe fullscreen handler, without which
+        WebKit cancels the request, and the pad's B leaves full screen before it goes back."""
+        text = (PATCH_DIR / "0012-fullscreen.patch").read_text(encoding="utf-8")
+        after = after_patch(text)
+        self.assertIn("wpe_view_backend_set_fullscreen_handler(backend, on_dom_fullscreen, backend);", after)
+        for signal, handler in (("enter-fullscreen", "on_enter_fullscreen"), ("leave-fullscreen", "on_leave_fullscreen")):
+            self.assertIn('g_signal_connect(web_view, "%s", G_CALLBACK(%s), NULL);' % (signal, handler), after)
+        functions = []
+        for name in ("on_dom_fullscreen", "on_enter_fullscreen", "on_leave_fullscreen", "on_action_browser_back"):
+            found = re.search(r"(?ms)^static (?:bool|gboolean|void)\n%s\(.*?^\}\n" % name, after)
+            self.assertIsNotNone(found, name)
+            functions.append(found[0])
+        cc = shutil.which("cc") or shutil.which("gcc")
+        if not cc:
+            if os.environ.get("CI"):
+                self.fail("no C compiler")
+            self.skipTest("no C compiler")
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = pathlib.Path(tmp) / "fullscreen_test.c", pathlib.Path(tmp) / "fullscreen_test"
+            define = re.search(r"(?m)^#define THIMSY_FULLSCREEN .*\n", after)[0]
+            src.write_text(FULLSCREEN_PROGRAM.replace("@FUNCTIONS@", define + "".join(functions)), encoding="utf-8")
             build = subprocess.run([cc, "-std=gnu11", "-Wall", "-Werror", "-o", str(exe), str(src)],
                                    capture_output=True, text=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr)

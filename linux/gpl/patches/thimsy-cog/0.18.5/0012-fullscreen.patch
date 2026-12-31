@@ -1,0 +1,114 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Thimsy OS contributors <noreply@thimsy.invalid>
+Date: Thu, 31 Dec 2026 00:00:00 +0000
+Subject: [PATCH] 0012 fullscreen: a page may have the full screen, B leaves it
+
+The DRM platform registers no libwpe fullscreen handler, so WebKit 2.50
+cancels every request. KEY_BACK leaves full screen before it goes back.
+
+SPDX-License-Identifier: MIT
+---
+ launcher/cog-launcher.c         | 26 ++++++++++++++++++++++++++
+ platform/drm/cog-platform-drm.c | 15 +++++++++++++++
+ 2 files changed, 41 insertions(+)
+
+diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
+index 9dce3a9..a42dc06 100644
+--- a/launcher/cog-launcher.c
++++ b/launcher/cog-launcher.c
+@@ -260,14 +260,38 @@ on_action_browser_address(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant
+     struct AddressPrompt *prompt = g_new0(struct AddressPrompt, 1);
+     prompt->launcher = launcher;
+     prompt->source = g_timeout_add(50, address_prompt_poll, prompt);
+ }
+ 
++/* Whether a tab's page has the full screen (patch 0012), kept on its view. */
++#define THIMSY_FULLSCREEN "thimsy-fullscreen"
++
++static gboolean
++on_enter_fullscreen(WebKitWebView *view, G_GNUC_UNUSED gpointer data)
++{
++    g_object_set_data(G_OBJECT(view), THIMSY_FULLSCREEN, GINT_TO_POINTER(TRUE));
++    return FALSE;
++}
++
++static gboolean
++on_leave_fullscreen(WebKitWebView *view, G_GNUC_UNUSED gpointer data)
++{
++    g_object_set_data(G_OBJECT(view), THIMSY_FULLSCREEN, NULL);
++    return FALSE;
++}
++
+ static void
+ on_action_browser_back(G_GNUC_UNUSED GAction *action, G_GNUC_UNUSED GVariant *param, CogLauncher *launcher)
+ {
+     WebKitWebView *view = cog_shell_get_web_view(launcher->shell);
++    if (g_object_steal_data(G_OBJECT(view), THIMSY_FULLSCREEN)) {
++        /* B leaves full screen first. The mark goes at the press: a page process
++         * that ended in full screen never says that it left. */
++        wpe_view_backend_dispatch_request_exit_fullscreen(
++            webkit_web_view_backend_get_wpe_backend(webkit_web_view_get_backend(view)));
++        return;
++    }
+     if (webkit_web_view_can_go_back(view))
+         webkit_web_view_go_back(view);
+     else
+         tabs_close_current(launcher); /* last tab quits; low-memory: the one page */
+ }
+@@ -1129,10 +1153,12 @@ create_web_view(CogLauncher *self)
+         webkit_user_content_manager_add_filter(manager, s_options.filter);
+         g_clear_pointer(&s_options.filter, webkit_user_content_filter_unref);
+     }
+ 
+     g_signal_connect(web_view, "create", G_CALLBACK(on_web_view_create), NULL);
++    g_signal_connect(web_view, "enter-fullscreen", G_CALLBACK(on_enter_fullscreen), NULL);
++    g_signal_connect(web_view, "leave-fullscreen", G_CALLBACK(on_leave_fullscreen), NULL);
+ 
+     if (platform) {
+         cog_platform_init_web_view(platform, web_view);
+         if (plane_osk_open_fn()) {
+             g_autoptr(WebKitInputMethodContext) im_context =
+diff --git a/platform/drm/cog-platform-drm.c b/platform/drm/cog-platform-drm.c
+index f578818..d901e3b 100644
+--- a/platform/drm/cog-platform-drm.c
++++ b/platform/drm/cog-platform-drm.c
+@@ -1628,10 +1628,24 @@ cog_drm_platform_finalize(GObject *object)
+     clear_drm();
+ 
+     G_OBJECT_CLASS(cog_drm_platform_parent_class)->finalize(object);
+ }
+ 
++/* A page's full screen (patch 0012). The view has the whole screen already, so
++ * there is nothing to resize; but without a handler WebKit takes every request
++ * back at once. */
++static bool
++on_dom_fullscreen(void *data, bool fullscreen)
++{
++    struct wpe_view_backend *backend = data;
++    if (fullscreen)
++        wpe_view_backend_dispatch_did_enter_fullscreen(backend);
++    else
++        wpe_view_backend_dispatch_did_exit_fullscreen(backend);
++    return true;
++}
++
+ static WebKitWebViewBackend *
+ cog_drm_platform_get_view_backend(CogPlatform *platform, WebKitWebView *related_view, GError **error)
+ {
+     CogDrmPlatform *self = COG_DRM_PLATFORM(platform);
+     /* One exportable per tab view (CU-BROWSER); the globals keep the first
+@@ -1645,10 +1659,11 @@ cog_drm_platform_get_view_backend(CogPlatform *platform, WebKitWebView *related_
+ 
+     struct wpe_view_backend *backend = wpe_view_backend_exportable_fdo_get_view_backend (exportable);
+     g_assert (backend);
+     if (!wpe_view_data.backend)
+         wpe_view_data.backend = backend;
++    wpe_view_backend_set_fullscreen_handler(backend, on_dom_fullscreen, backend);
+ 
+     WebKitWebViewBackend *wk_view_backend =
+         webkit_web_view_backend_new (backend, (GDestroyNotify) view_frames_destroy, exportable);
+     g_assert (wk_view_backend);
+ 
+
+-- 
+2.51.0
