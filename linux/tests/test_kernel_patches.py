@@ -85,6 +85,10 @@ class SeriesTest(unittest.TestCase):
                                  "0228-media-rkvdec-check-the-vp9-profile.patch",
                                  "0229-media-rkvdec-vdpu381-vp9-refused-controls-and-bit-depth.patch",
                                  "0230-media-rkvdec-vdpu346-h264-only-on-request.patch",
+                                 "0231-media-rkvdec-vdpu381-reset-the-core-after-an-error.patch",
+                                 "0232-media-rkvdec-size-the-rcb-for-the-picture-decoded.patch",
+                                 "0233-media-rkvdec-vdpu381-fail-a-refused-h264-or-hevc-job.patch",
+                                 "0234-media-rkvdec-vdpu346-off-unless-asked.patch",
                                  "0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch"])
 
     def test_uboot_series(self):

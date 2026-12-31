@@ -1,0 +1,58 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-31); compiled, not run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] media: rkvdec: vdpu346: leave the decoder off unless asked
+
+No decode on this chip has been run with these patches, recovery from a
+damaged stream included, and earlier reports are of boards hanging. Until
+a device has passed those tests, offer nothing on the VDPU346 unless
+rockchip_vdec.vdpu346=1 is on the kernel's command line. All userspace
+(Nano, GStreamer) then decodes as it did before the VDPU346 patches.
+rockchip_vdec.vdpu346_h264=1 still adds H.264, on top of it.
+
+---
+ drivers/media/platform/rockchip/rkvdec/rkvdec.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.c b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+index a355c10c..0761ab82 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+@@ -37,6 +37,10 @@
+ #include "rkvdec-vdpu383-regs.h"
+ #include "rkvdec-rcb.h"
+ 
++static bool vdpu346;
++module_param(vdpu346, bool, 0644);
++MODULE_PARM_DESC(vdpu346, "Use the VDPU346 (RK356x) decoder, read when it is bound (not yet proven on a device)");
++
+ static bool vdpu346_h264;
+ module_param(vdpu346_h264, bool, 0444);
+ MODULE_PARM_DESC(vdpu346_h264, "Offer H.264 on the VDPU346 (RK356x) as well as on Hantro");
+@@ -2126,6 +2130,16 @@ static int rkvdec_probe(struct platform_device *pdev)
+ 	if (!variant)
+ 		return -EINVAL;
+ 
++	/*
++	 * Bound, with no video device and no drvdata. A probe that failed
++	 * would keep the power controller waiting for this consumer.
++	 */
++	if ((variant == &vdpu346_variant || variant == &vdpu346_h264_variant) &&
++	    !vdpu346) {
++		dev_info(&pdev->dev, "off; rockchip_vdec.vdpu346=1 turns it on\n");
++		return devm_pm_runtime_enable(&pdev->dev);
++	}
++
+ 	rkvdec = devm_kzalloc(&pdev->dev, sizeof(*rkvdec), GFP_KERNEL);
+ 	if (!rkvdec)
+ 		return -ENOMEM;
+@@ -2230,6 +2244,9 @@ static void rkvdec_remove(struct platform_device *pdev)
+ {
+ 	struct rkvdec_dev *rkvdec = platform_get_drvdata(pdev);
+ 
++	if (!rkvdec)	/* the VDPU346 left off */
++		return;
++
+ 	cancel_delayed_work_sync(&rkvdec->watchdog_work);
+ 
+ 	rkvdec_v4l2_cleanup(rkvdec);

@@ -173,12 +173,14 @@ TEST(HwDecodeTest, TenBitOnlyWhereTheBlockHasIt) {
     Choice h264 = p.choose(stream(Codec::kH264, 1920, 1080, 10));
     EXPECT_EQ(h264.output, Output::kSoftware);
     EXPECT_EQ(h264.reason, "10-bit H.264 has no hardware decoder");
-    Choice hevc = p.choose(stream(Codec::kHevc, 1920, 1080, 10));
-    EXPECT_EQ(hevc.output, Output::kHardwareZeroCopy);
-    EXPECT_EQ(hevc.node, "/dev/video2");
     EXPECT_EQ(p.choose(stream(Codec::kVp9, 1920, 1080, 12)).output, Output::kSoftware);
     // An unknown depth counts as 8.
     EXPECT_EQ(p.choose(stream(Codec::kH264, 1280, 720, 0)).output, Output::kHardwareZeroCopy);
+    // A block with 10-bit HEVC whose driver is not rkvdec is used.
+    Decoder other = rkvdec();
+    other.driver = "other";
+    HwDecodePolicy q({other}, Settings());
+    EXPECT_EQ(q.choose(stream(Codec::kHevc, 1920, 1080, 10)).output, Output::kHardwareZeroCopy);
 }
 
 TEST(HwDecodeTest, WithVdpu346HevcAndVp9InHardware) {
@@ -317,6 +319,18 @@ TEST(HwDecodeTest, WorkedIsForItsOwnCodecAndNotForTheGpuImport) {
     p.worked(Codec::kH264);
     EXPECT_EQ(p.choose(stream(Codec::kVp8, 640, 360)).output, Output::kSoftware);
     EXPECT_EQ(p.choose(stream(Codec::kH264, 640, 360)).output, Output::kHardwareCopy);
+}
+
+TEST(HwDecodeTest, TenBitOnRkvdecDecodesInSoftware) {
+    // rkvdec's 10-bit is NV15: no copy path, and its import is unproven.
+    HwDecodePolicy p({hantro(), rkvdec()}, Settings());
+    for (Codec codec : {Codec::kHevc, Codec::kVp9}) {
+        Choice c = p.choose(stream(codec, 1280, 720, 10));
+        EXPECT_EQ(c.output, Output::kSoftware);
+        EXPECT_NE(c.reason.find("as NV15"), std::string::npos) << c.reason;
+        EXPECT_FALSE(p.takes(stream(codec, 0, 0, 10)));
+        EXPECT_EQ(p.choose(stream(codec, 1280, 720, 8)).output, Output::kHardwareZeroCopy);
+    }
 }
 
 TEST(HwTrialTest, WorkedIsDueOncePerVideo) {

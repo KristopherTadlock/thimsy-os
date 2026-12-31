@@ -160,6 +160,13 @@ Stream streamOf(Codec c, const AVFrame* f) {
     return s;
 }
 
+Stream decodedStreamOf(Codec c, const AVCodecContext* ctx) {
+    Stream s;
+    s.codec = c;
+    samplesOf(ctx->sw_pix_fmt, &s);
+    return s;
+}
+
 bool prepareHardware(AVCodecContext* ctx) {
     AVBufferRef* dev = deviceRef();
     if (!dev) return false;

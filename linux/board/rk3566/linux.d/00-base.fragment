@@ -70,8 +70,8 @@ CONFIG_V4L_MEM2MEM_DRIVERS=y
 CONFIG_VIDEO_HANTRO=y
 CONFIG_VIDEO_HANTRO_ROCKCHIP=y
 # rkvdec. Mainline matches rk3288, rk3328, rk3399, rk3588 and rk3576 only;
-# the RK3566's VDPU346 comes from gpl/board/rk3566/linux/patches/0200 to 0230
-# (HEVC and VP9; H.264 stays on Hantro, DECISIONS.md CU-VP9).
+# the RK3566's VDPU346 comes from gpl/board/rk3566/linux/patches/0200 to 0234
+# (HEVC and VP9, off unless rockchip_vdec.vdpu346=1; H.264 stays on Hantro, DECISIONS.md CU-VP9).
 CONFIG_VIDEO_ROCKCHIP_VDEC=y
 # The VPU sits behind its own IOMMU (vdpu_mmu); so do the display and GPU.
 CONFIG_ROCKCHIP_IOMMU=y

@@ -64,6 +64,9 @@ Codec codecOf(enum AVCodecID id);
 Stream streamOf(const AVCodecParameters* par);
 // The same from a frame in memory, for a stream whose format was not known when it was opened.
 Stream streamOf(Codec c, const AVFrame* f);
+// The bit depth and chroma of what a hardware decoder is giving (ctx->sw_pix_fmt, which the codec
+// knows once it has decoded), size left unknown. For streams whose parameters did not tell.
+Stream decodedStreamOf(Codec c, const AVCodecContext* ctx);
 
 // Before avcodec_open2: the shared v4l2request device, a get_format that takes DRM_PRIME when it
 // is offered and a software format otherwise, one decoding thread (the VPU does the work) and four

@@ -1397,8 +1397,19 @@ void onVideoFrame(AMediaCodec* c, AVFrame* f) {
             reopenSoftware(c);
             return;
         }
+        // Parameters made from a MediaFormat do not tell the depth: ask what came out.
+        if (!nm::policy().takes(nm::ff::decodedStreamOf(c->hwCodec, c->ctx))) {
+            ALOGI("video: %s in hardware gives frames Nano cannot show: software", nm::codecName(c->hwCodec));
+            reopenSoftware(c);
+            return;
+        }
     }
     c->firstFrameSeen = true;
+    if (c->hardware && c->sink && c->sink->takeCopyFailure()) {
+        nm::policy().report(c->hwCodec, nm::Failure::kDecode);
+        reopenSoftware(c);
+        return;
+    }
     const int64_t us = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
     if (nm::ff::isHardwareFrame(f)) {
         if (c->trial.hardwareFrame()) nm::policy().worked(c->hwCodec);
@@ -1766,6 +1777,7 @@ media_status_t AMediaCodec_configure(AMediaCodec* c, const AMediaFormat* format,
     if (!c->frame) c->frame = av_frame_alloc();
     if (!c->packet) c->packet = av_packet_alloc();
     c->trial = nm::HwTrial();
+    if (c->sink) c->sink->takeCopyFailure();   // one left by the video before
     if (!c->frame || !c->packet || !openDecoder(c, true)) {
         releaseAll(c);
         return AMEDIA_ERROR_UNKNOWN;

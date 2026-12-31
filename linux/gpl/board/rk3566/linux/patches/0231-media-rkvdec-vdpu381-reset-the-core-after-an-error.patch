@@ -1,0 +1,184 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-31); compiled, not run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] media: rkvdec: vdpu381: reset the core after an error or a timeout
+
+After an error interrupt the driver only rewrote the MMU, and after a
+watchdog timeout it wrote the old core's interrupt register, which this
+core does not have: nothing reset it, and a wedged core could go on
+writing into buffers already returned. The carried HEVC series reports
+RK3568 boards hanging in the MMU's force reset after such errors.
+
+Soft reset the core (the bit Rockchip's vendor kernel uses), wait for
+SOFTRESET_RDY, pulse the node's reset lines, then restore the MMU. The
+vendor kernel also idles the power domain's bus around the line reset,
+which a driver cannot do here; the soft reset comes first for that.
+
+Also reset after a finished frame that reports an error or a timeout, and
+leave the job to the watchdog when it is already running.
+
+---
+ .../platform/rockchip/rkvdec/rkvdec-vdpu381-regs.h |  1 +
+ drivers/media/platform/rockchip/rkvdec/rkvdec.c    | 66 +++++++++++++++++-----
+ drivers/media/platform/rockchip/rkvdec/rkvdec.h    |  3 +
+ 3 files changed, 55 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-regs.h b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-regs.h
+index 08f2d978..f37b9f51 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-regs.h
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-regs.h
+@@ -36,6 +36,7 @@
+ 
+ #define VDPU381_REG_IMPORTANT_EN	0x02c
+ #define VDPU381_DEC_IRQ_DISABLE	BIT(4)
++#define VDPU381_SOFTRST_EN	BIT(20)
+ 
+ #define VDPU381_REG_STA_INT		0x380
+ #define VDPU381_STA_INT_DEC_RDY_STA	BIT(2)
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.c b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+index 4ae003b5..3ead85c5 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+@@ -12,14 +12,17 @@
+ #include <linux/hw_bitfield.h>
+ #include <linux/clk.h>
+ #include <linux/genalloc.h>
++#include <linux/delay.h>
+ #include <linux/interrupt.h>
+ #include <linux/iommu.h>
++#include <linux/iopoll.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/of_device.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm.h>
+ #include <linux/pm_runtime.h>
++#include <linux/reset.h>
+ #include <linux/slab.h>
+ #include <linux/videodev2.h>
+ #include <linux/workqueue.h>
+@@ -1732,11 +1735,36 @@ static irqreturn_t rk3399_irq_handler(struct rkvdec_dev *rkvdec,
+ 	return IRQ_HANDLED;
+ }
+ 
++/*
++ * A core that stopped on an error, or never stopped, may still hold bus
++ * transfers and its MMU. Soft reset it (it ends its transfers and says when),
++ * then pulse its reset lines, and only then rewrite the MMU.
++ */
++static void vdpu381_reset(struct rkvdec_dev *rkvdec)
++{
++	u32 status;
++
++	/* With the interrupt off, or the reset raises one for the next frame. */
++	writel(VDPU381_DEC_IRQ_DISABLE | VDPU381_SOFTRST_EN,
++	       rkvdec->regs + VDPU381_REG_IMPORTANT_EN);
++	if (readl_poll_timeout(rkvdec->regs + VDPU381_REG_STA_INT, status,
++			       status & VDPU381_STA_INT_SOFTRESET_RDY, 5, 1000))
++		dev_err(rkvdec->dev, "soft reset not ready (status %#x)\n", status);
++
++	if (rkvdec->resets) {
++		reset_control_assert(rkvdec->resets);
++		udelay(5);
++		reset_control_deassert(rkvdec->resets);
++	}
++
++	writel(0, rkvdec->regs + VDPU381_REG_STA_INT);
++	rkvdec_iommu_restore(rkvdec);
++}
++
+ static irqreturn_t vdpu381_irq_handler(struct rkvdec_dev *rkvdec,
+ 				       struct rkvdec_ctx *ctx)
+ {
+ 	enum vb2_buffer_state state;
+-	bool need_reset = 0;
+ 	u32 status;
+ 
+ 	status = readl(rkvdec->regs + VDPU381_REG_STA_INT);
+@@ -1745,21 +1773,17 @@ static irqreturn_t vdpu381_irq_handler(struct rkvdec_dev *rkvdec,
+ 	if (!ctx)
+ 		return IRQ_HANDLED;
+ 
+-	if (status & VDPU381_STA_INT_DEC_RDY_STA) {
+-		state = VB2_BUF_STATE_DONE;
+-	} else {
+-		state = VB2_BUF_STATE_ERROR;
+-		if (status & (VDPU381_STA_INT_SOFTRESET_RDY |
+-			      VDPU381_STA_INT_TIMEOUT |
+-			      VDPU381_STA_INT_ERROR))
+-			rkvdec_iommu_restore(rkvdec);
+-	}
++	/* If the watchdog is running, the job and the core are its to handle. */
++	if (!cancel_delayed_work(&rkvdec->watchdog_work))
++		return IRQ_HANDLED;
+ 
+-	if (need_reset)
+-		rkvdec_iommu_restore(rkvdec);
++	state = status & VDPU381_STA_INT_DEC_RDY_STA ? VB2_BUF_STATE_DONE :
++						       VB2_BUF_STATE_ERROR;
++	if (state == VB2_BUF_STATE_ERROR ||
++	    status & (VDPU381_STA_INT_TIMEOUT | VDPU381_STA_INT_ERROR))
++		vdpu381_reset(rkvdec);
+ 
+-	if (cancel_delayed_work(&rkvdec->watchdog_work))
+-		rkvdec_job_finish(ctx, state);
++	rkvdec_job_finish(ctx, state);
+ 
+ 	return IRQ_HANDLED;
+ }
+@@ -1887,7 +1911,11 @@ static void rkvdec_watchdog_func(struct work_struct *work)
+ 	ctx = v4l2_m2m_get_curr_priv(rkvdec->m2m_dev);
+ 	if (ctx) {
+ 		dev_err(rkvdec->dev, "Frame processing timed out!\n");
+-		writel(RKVDEC_IRQ_DIS, rkvdec->regs + RKVDEC_REG_INTERRUPT);
++		/* The RKVDEC_REG_* offsets are the old core's only. */
++		if (rkvdec->variant->ops->reset)
++			rkvdec->variant->ops->reset(rkvdec);
++		else
++			writel(RKVDEC_IRQ_DIS, rkvdec->regs + RKVDEC_REG_INTERRUPT);
+ 		rkvdec_job_finish(ctx, VB2_BUF_STATE_ERROR);
+ 	}
+ }
+@@ -1981,6 +2009,7 @@ static const struct rcb_size_info vdpu381_rcb_sizes[] = {
+ 
+ static const struct rkvdec_variant_ops vdpu381_variant_ops = {
+ 	.irq_handler = vdpu381_irq_handler,
++	.reset = vdpu381_reset,
+ 	.colmv_size = rkvdec_colmv_size,
+ 	.flatten_matrices = transpose_and_flatten_matrices,
+ };
+@@ -2120,6 +2149,13 @@ static int rkvdec_probe(struct platform_device *pdev)
+ 			return PTR_ERR(rkvdec->cache);
+ 	}
+ 
++	if (rkvdec->variant->ops->reset) {
++		rkvdec->resets =
++			devm_reset_control_array_get_optional_exclusive(&pdev->dev);
++		if (IS_ERR(rkvdec->resets))
++			return PTR_ERR(rkvdec->resets);
++	}
++
+ 	ret = dma_set_coherent_mask(&pdev->dev, DMA_BIT_MASK(32));
+ 	if (ret) {
+ 		dev_err(&pdev->dev, "Could not set DMA coherent mask.\n");
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.h b/drivers/media/platform/rockchip/rkvdec/rkvdec.h
+index e9225eb4..1052220f 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec.h
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.h
+@@ -77,6 +77,8 @@ struct rkvdec_variant_ops {
+ 				   struct rkvdec_ctx *ctx);
+ 	u32 (*colmv_size)(u16 width, u16 height);
+ 	void (*flatten_matrices)(u8 *output, const u8 *input, int matrices, int row_length);
++	/* Stop and reset a core that failed or hangs, before its buffers go back. */
++	void (*reset)(struct rkvdec_dev *rkvdec);
+ };
+ 
+ struct rkvdec_variant {
+@@ -144,6 +146,7 @@ struct rkvdec_dev {
+ 	struct gen_pool *sram_pool;
+ 	struct iommu_domain *iommu_domain;
+ 	struct iommu_domain *empty_domain;
++	struct reset_control *resets;
+ 	const struct rkvdec_variant *variant;
+ };
+ 

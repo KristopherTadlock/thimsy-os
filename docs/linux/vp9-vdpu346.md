@@ -1,6 +1,6 @@
 # VP9 on the RK3566's VDPU346
 
-Date: 2026-12-31. Status: the study behind DECISIONS.md CU-VP9. The patches it recommends are now in `linux/gpl/board/rk3566/linux/patches/` (0200 to 0230): every one applies to 7.3.5 as Buildroot applies it, and the driver and device trees compile. Nothing has run on a device. The text below is the state before that work.
+Date: 2026-12-31. Status: the study behind DECISIONS.md CU-VP9. The patches it recommends are now in `linux/gpl/board/rk3566/linux/patches/` (0200 to 0234; off unless `rockchip_vdec.vdpu346=1`, DECISIONS.md CU-VP9): every one applies to 7.3.5 as Buildroot applies it, and the driver and device trees compile. Nothing has run on a device. The text below is the state before that work.
 
 ## Answer
 
