@@ -665,7 +665,12 @@ fn spd_unlock(
             _ => {}
         }
     }
-    check_connected(cat, d, identity)?;
+    if let Err(e) = check_connected(cat, d, identity) {
+        // The driver step may have disabled conflicting packages;
+        // no unlock follows, so re-enable them now.
+        crate::drivers::restore_disabled(rep);
+        return Err(e);
+    }
 
     // Pre-arm: the tool starts waiting first, then the user plugs in, so
     // it catches the first BootROM appearance.
@@ -792,9 +797,10 @@ fn spd_unlock(
         on_line,
         |_| Ok(()),
     );
-    if ran.is_err() {
-        // Unlock didn't complete: no install follows, re-enable now.
-        // On success the drivers stay disabled until the install ends.
+    if ran.is_err() || opts.probe {
+        // Unlock didn't complete, or this was only a probe: no
+        // install follows, re-enable now. On unlock success the
+        // drivers stay disabled until the install ends.
         crate::drivers::restore_disabled(rep);
     }
     if let Err(e) = ran {
