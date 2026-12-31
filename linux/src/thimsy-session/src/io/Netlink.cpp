@@ -26,7 +26,10 @@ class NetlinkSource : public UeventSource {
             if (n < 0) {
                 if (errno == EINTR) continue;
                 if (errno == EAGAIN || errno == EWOULDBLOCK) return true;
-                if (errno == ENOBUFS) continue;  // events were lost; D10cards-style rescans cover it
+                if (errno == ENOBUFS) {
+                    ++overflows_;   // events were lost; D10cards-style rescans cover it
+                    continue;
+                }
                 return false;
             }
             if (n == 0) return true;

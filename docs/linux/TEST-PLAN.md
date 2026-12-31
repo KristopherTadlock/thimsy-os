@@ -1145,3 +1145,9 @@ The checks of the card itself, of the starts and of updates are in TODO.md, "The
 - [ ] 13. An image of the layout with the programs inside: no Programs row, every emulator there as before.
 - [ ] 14. PC installer, a Linux PC and a spare card: a check of a card with games and without programs shows how to get the emulators, as do the end of the writing and Done; the note about other programs erasing the games is on the page on Windows and macOS.
 - [ ] 15. Android build window: Soong compiles `NanoMenuPrograms.cpp` and `platform/firmware/Programs.cpp`; on the Cube there is no Programs row and launches are as before.
+
+## MTP during a game (CU-MTP-GAME)
+
+- [ ] With a game running, pull the cable and put it back five times, noting the clock time of each, without quitting; then five times at the home. Each second: `cat /sys/class/extcon/*/state`, the UDC's state, the charger's `online`, `sys.thimsy.usb.state`. Keep the session log and dmesg. Extcon all zeros with the charger online points at the kernel's PHY; extcon showing a computer with no `uevent extcon` line points at a lost uevent.
+- [ ] Copy one large file to the same card at the home and in the same game; on a stall, note the `udc` lines, dmesg (dwc3) and `/proc/pressure/{cpu,io}`. At the home with no game, cancel a large copy in Explorer a few times and refresh: an empty or slow storage list there puts the fault in `umtprd`'s cancel.
+- [ ] No unit test for the lost-uevent count (`Netlink.cpp`, ENOBUFS): it needs a real netlink socket. To write if a way to overflow one in the tests is found.

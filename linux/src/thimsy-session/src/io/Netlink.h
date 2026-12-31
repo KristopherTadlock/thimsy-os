@@ -59,11 +59,14 @@ class UeventSource {
     // Reads what is ready (non-blocking). False on an unrecoverable error. Events the filter does
     // not want are not returned.
     virtual bool read(std::vector<Uevent>* out) = 0;
+    // How often the kernel said events were lost (a full receive buffer) since the last call.
+    unsigned takeOverflows() { return std::exchange(overflows_, 0u); }
     void setFilter(SubsystemFilter f) { filter_ = std::move(f); }
     const SubsystemFilter& filter() const { return filter_; }
 
  protected:
     SubsystemFilter filter_;
+    unsigned overflows_ = 0;
 };
 
 std::unique_ptr<UeventSource> openNetlink(std::string* err);

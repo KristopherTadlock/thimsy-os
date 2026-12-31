@@ -2097,6 +2097,13 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
 |---|---|---|
 | `usb:transfer:on` | Nano's USB row (W40-D8b, `nanoplat::UsbTransfer`). Keeps a connection that is up; tries a failed one again now. There is no off: transfer is always on, as nano-144 (CU-W40-D8-2). | `ok`; `error:unsupported` without a gadget; `error:unknown request usb:...` for anything else |
 
+- **A game in front changes nothing here.** The module needs nothing from Nano after its first frame
+  (latched), and `umtprd` is a process of its own, outside the launch's cgroup.
+- **What the log says** (for a cable not seen, or a copy that stalls): each change of the UDC's state
+  as `udc <state>`; `uevent <source>: ...` with the extcon's lines, the cable held and the UDC, at a
+  udc, extcon or power_supply uevent whose reading differs from that source's last one (a
+  power_supply uevent is only logged, it never connects); and from the session, `uevents were lost`
+  when the kernel's receive buffer overflowed.
 - **At start, and again while unsupported.** No `usb.gadget` block: `sys.thimsy.usb.supported=0`
   for good (device.json does not change under a running session). No `/sys/class/udc/<udc>` yet --
   the port in host role at boot, a controller probing late -- or a gadget that could not be made
