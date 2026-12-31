@@ -1432,7 +1432,7 @@
  "On": "מופעל",
  "On Slide Down": "בהחלקה למטה",
  "On Slide Up": "בהחלקה למעלה",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "במשחק, הלחצנים המוצגים פועלים כמו %s לקיצורים; החזקה של 3 שניות יוצאת. אם משחק צריך אותם, בחר אחרים או כבוי.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "במשחק, שני הלחצנים שנבחרו כאן פועלים כמו %s לקיצורים; החזקה של 3 שניות יוצאת. כבוי כברירת מחדל.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "מופעל: יש להחזיק את לחצן היציאה למשך שנייה, כך שטעות לא תסגור את המשחק.",
  "Open": "פתח",
  "Open %s": "פתח את %s",

@@ -166,6 +166,7 @@ METHODS = (
 )
 
 # (what is pressed, what happens). The app's keys are +key and -key; the rest are the hotkeys.
+L3R3 = "combo=BUTTON_THUMBL+BUTTON_THUMBR "
 SS = "combo=BUTTON_START+BUTTON_SELECT"   # the hotkey combo of every case that names none
 COMBO = "+start | +select"   # where the two are the app's: the combo is another one, or hotkeys are off
 SHARED = "shared_back=1 "   # Back doubles as the function button (TrimUI Brick, RG405M, Retroid Pocket Classic)
@@ -507,72 +508,89 @@ CASES.update({
 
 
 CASES.update({
-    # "combo=" is a build with nothing chosen: L3 + R3.
-    "a combo button is kept from the app while it is held, and let go on its own it is one short press": [
-        ("combo= +l3 5000", ""),
-        ("combo= +l3 -l3 100", "+l3 given from 7 | -l3 given from 7"),   # 100 ms: a game reading 30 times a second
-        ("combo= +l3 5000 -l3 100", "+l3 given from 7 | -l3 given from 7"),   # no timer decides it
-        ("combo= +l3 -l3 +r3 -r3 100", "+l3 given from 7 | +r3 given from 7 | -l3 given from 7 | -r3 given from 7"),
-        # Let go twice within the 100 ms: two presses, not one.
-        ("combo= +l3 -l3 +l3 -l3 200", "+l3 given from 7 | -l3 given from 7 | +l3 given from 7 | -l3 given from 7"),
-        # The second one waits until the app has had the button up for 40 ms.
-        ("combo= +l3 -l3 +l3 -l3 30", "+l3 given from 7 | -l3 given from 7"),
-        ("combo= +l3 -l3 +l3 -l3 +l3 -l3 400", " | ".join(["+l3 given from 7 | -l3 given from 7"] * 3)),
-        ("+select -select 100", "+select given from 7 | -select given from 7"),
-        ("combo= +a +l3 -l3 -a 100", "+a | +l3 given from 7 | -a | -l3 given from 7"),   # A stays the app's
-    ],
-    "the combo and its hotkeys send the app nothing, in whatever order they are let go": [
-        ("combo= +l3 +r3 -r3 -l3 100", ""),
-        ("combo= +l3 2000 +r3 -l3 -r3 100", ""),   # however far apart
-        ("combo= +l3 +r3 +r1 -r1 -r3 -l3 100", "save"),
-        ("combo= +l3 +r3 +r1 -l3 -r3 -r1 100", "save"),
-        ("combo= +l3 +r3 -l3 +l3 -l3 -r3 100", ""),   # pressed again before both were let go
-        ("combo= +l3 +r3 -l3 +a -a -r3 +a -a 100", "+a | -a"),   # the third button too, until both are up
-        ("combo= +l3 +r3 3000 -r3 -l3 100", "quit"),
-        ("combo= +l3 +r3 +start +select +l1 +r1 -r1 -l1 -start -select -l3 -r3", "save | load"),
-    ],
-    "a button held before the combo is the app's until it is let go, and runs no hotkey": [
-        ("combo= +r1 +l3 +r3 -r1 -l3 -r3 100", "+r1 | -r1"),
-        ("combo= +r1 +l3 +r3 4000 -l3 -r3 -r1 100", "+r1 | -r1"),
-    ],
-    "with L3 + R3 as the combo Start and Select are the app's": [
-        ("combo= +start +select 4000 -start -select", COMBO + " | -start | -select"),
+    # "combo=" is a build with nothing chosen: no combo (the owner, 2026-12-30: "the binding of hotkeys to controller
+    # inputs should be default off").
+    "with nothing chosen every controller button is the app's as it is pressed, however long it is held": [
+        ("combo= +l3 -l3 +r3 -r3 +start -start +select -select", "+l3 | -l3 | +r3 | -r3 | +start | -start | +select | -select"),
+        ("combo= +l3 +r3 4000 +r1 -r1 -l3 -r3", "+l3 | +r3 | +r1 | -r1 | -l3 | -r3"),
+        ("combo= +start +select 4000 +r1 -r1 -start -select", COMBO + " | +r1 | -r1 | -start | -select"),
+        ("combo= sys.gammaos.gamepad.no_sticks=1 +start +select 4000 -start -select", COMBO + " | -start | -select"),
         ("combo= +start +select +l1 +r1 -l1 -r1 -start -select",
          COMBO + " | +l1 | +r1 | -l1 | -r1 | -start | -select"),   # RetroArch's own menu combo
-        ("combo= " + MENU + "+start +select +l1 +r1 -r1 -l1 -select -start", L1_GONE + " | menu"),
+    ],
+    "with nothing chosen the function button has its hotkeys, and the app gets none of it": [
+        ("combo= +fn +r1 -r1 -fn 100", "save"),
+        ("combo= +fn +l1 -l1 -fn 100", "load"),
+        ("combo= +fn +l3 -l3 -fn 100", ""),
+    ],
+    "nothing chosen and the old Start + Select Hotkeys switch turned on is Start + Select": [
+        ("combo= persist.gammaos.hotkeys.startselect=1 +start +select +r1 -r1 -start -select 100", "save"),
+    ],
+    "a combo button is kept from the app while it is held, and let go on its own it is one short press": [
+        (L3R3 + "+l3 5000", ""),
+        (L3R3 + "+l3 -l3 100", "+l3 given from 7 | -l3 given from 7"),   # 100 ms: a game reading 30 times a second
+        (L3R3 + "+l3 5000 -l3 100", "+l3 given from 7 | -l3 given from 7"),   # no timer decides it
+        (L3R3 + "+l3 -l3 +r3 -r3 100", "+l3 given from 7 | +r3 given from 7 | -l3 given from 7 | -r3 given from 7"),
+        # Let go twice within the 100 ms: two presses, not one.
+        (L3R3 + "+l3 -l3 +l3 -l3 200", "+l3 given from 7 | -l3 given from 7 | +l3 given from 7 | -l3 given from 7"),
+        # The second one waits until the app has had the button up for 40 ms.
+        (L3R3 + "+l3 -l3 +l3 -l3 30", "+l3 given from 7 | -l3 given from 7"),
+        (L3R3 + "+l3 -l3 +l3 -l3 +l3 -l3 400", " | ".join(["+l3 given from 7 | -l3 given from 7"] * 3)),
+        ("+select -select 100", "+select given from 7 | -select given from 7"),
+        (L3R3 + "+a +l3 -l3 -a 100", "+a | +l3 given from 7 | -a | -l3 given from 7"),   # A stays the app's
+    ],
+    "the combo and its hotkeys send the app nothing, in whatever order they are let go": [
+        (L3R3 + "+l3 +r3 -r3 -l3 100", ""),
+        (L3R3 + "+l3 2000 +r3 -l3 -r3 100", ""),   # however far apart
+        (L3R3 + "+l3 +r3 +r1 -r1 -r3 -l3 100", "save"),
+        (L3R3 + "+l3 +r3 +r1 -l3 -r3 -r1 100", "save"),
+        (L3R3 + "+l3 +r3 -l3 +l3 -l3 -r3 100", ""),   # pressed again before both were let go
+        (L3R3 + "+l3 +r3 -l3 +a -a -r3 +a -a 100", "+a | -a"),   # the third button too, until both are up
+        (L3R3 + "+l3 +r3 3000 -r3 -l3 100", "quit"),
+        (L3R3 + "+l3 +r3 +start +select +l1 +r1 -r1 -l1 -start -select -l3 -r3", "save | load"),
+    ],
+    "a button held before the combo is the app's until it is let go, and runs no hotkey": [
+        (L3R3 + "+r1 +l3 +r3 -r1 -l3 -r3 100", "+r1 | -r1"),
+        (L3R3 + "+r1 +l3 +r3 4000 -l3 -r3 -r1 100", "+r1 | -r1"),
+    ],
+    "with L3 + R3 as the combo Start and Select are the app's": [
+        (L3R3 + "+start +select 4000 -start -select", COMBO + " | -start | -select"),
+        (L3R3 + "+start +select +l1 +r1 -l1 -r1 -start -select",
+         COMBO + " | +l1 | +r1 | -l1 | -r1 | -start | -select"),   # RetroArch's own menu combo
+        (L3R3 + MENU + "+start +select +l1 +r1 -r1 -l1 -select -start", L1_GONE + " | menu"),
     ],
     "a combo button is the app's with the combo, Universal Hotkeys or Controller Bindings off": [
         ("combo=NONE +l3 -l3 +start -start", "+l3 | -l3 | +start | -start"),
-        ("combo= persist.gammaos.hotkeys.enable=0 +l3 +r3 -l3 -r3", "+l3 | +r3 | -l3 | -r3"),
-        ("combo= sys.gammaos.bindings.enabled=0 +l3 +r3 -l3 -r3", "+l3 | +r3 | -l3 | -r3"),
+        (L3R3 + "persist.gammaos.hotkeys.enable=0 +l3 +r3 -l3 -r3", "+l3 | +r3 | -l3 | -r3"),
+        (L3R3 + "sys.gammaos.bindings.enabled=0 +l3 +r3 -l3 -r3", "+l3 | +r3 | -l3 | -r3"),
     ],
     "a combo button held as something else happens is no press afterwards": [
-        ("combo= +l3 menu -l3 100", ""),
-        ("combo= +l3 menu +a -l3 -a 100", "+a | -a"),
-        ("combo= +l3 show_overlay=1 -l3 100", ""),
-        ("combo= +l3 persist.gammaos.hotkeys.enable=0 -l3 100", ""),
-        ("combo= +l3 combo=NONE -l3 100", ""),
-        ("combo= +l3 !-l3 100", ""),
-        ("combo= +l3 gone 200", ""),
-        ("combo= +l3 reset +a -a 100", "+a | -a"),
-        ("combo= +l3 -l3 reset +a 200", "+l3 given from 7 | +a | -l3 given from 7"),
-        ("combo= +fn +l3 -l3 -fn 100", ""),   # with the function button it is that one's
+        (L3R3 + "+l3 menu -l3 100", ""),
+        (L3R3 + "+l3 menu +a -l3 -a 100", "+a | -a"),
+        (L3R3 + "+l3 show_overlay=1 -l3 100", ""),
+        (L3R3 + "+l3 persist.gammaos.hotkeys.enable=0 -l3 100", ""),
+        (L3R3 + "+l3 combo=NONE -l3 100", ""),
+        (L3R3 + "+l3 !-l3 100", ""),
+        (L3R3 + "+l3 gone 200", ""),
+        (L3R3 + "+l3 reset +a -a 100", "+a | -a"),
+        (L3R3 + "+l3 -l3 reset +a 200", "+l3 given from 7 | +a | -l3 given from 7"),
+        (L3R3 + "+fn +l3 -l3 -fn 100", ""),   # with the function button it is that one's
     ],
     "a controller of player 1's without stick clicks has Start + Select beside L3 + R3": [
-        ("combo= sys.gammaos.gamepad.no_sticks=1 +start +select +r1 -r1 -start -select 100", "save"),
-        ("combo= sys.gammaos.gamepad.no_sticks=1 +start +select 3100 -start -select 100", "quit"),
-        ("combo= sys.gammaos.gamepad.no_sticks=1 +start -start 100", "+start given from 7 | -start given from 7"),
-        ("combo= sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +l1 -l1 -l3 -r3 100", "load"),
+        (L3R3 + "sys.gammaos.gamepad.no_sticks=1 +start +select +r1 -r1 -start -select 100", "save"),
+        (L3R3 + "sys.gammaos.gamepad.no_sticks=1 +start +select 3100 -start -select 100", "quit"),
+        (L3R3 + "sys.gammaos.gamepad.no_sticks=1 +start -start 100", "+start given from 7 | -start given from 7"),
+        (L3R3 + "sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +l1 -l1 -l3 -r3 100", "load"),
         ("combo=NONE sys.gammaos.gamepad.no_sticks=1 +start +select +r1 -r1", COMBO + " | +r1 | -r1"),
         # One pair pressed while the other is held: nothing reaches the app until all four are up.
-        ("combo= sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +start +select -l3 -r3 +a -a 4000 +r1 -r1 -start +b -b -select 100 "
+        (L3R3 + "sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +start +select -l3 -r3 +a -a 4000 +r1 -r1 -start +b -b -select 100 "
          "+a", "save | +a"),
-        ("combo= sys.gammaos.gamepad.no_sticks=1 +start +select +l3 +r3 -start -select +a -a 4000 +r1 -r1 -l3 +b -b -r3 100 "
+        (L3R3 + "sys.gammaos.gamepad.no_sticks=1 +start +select +l3 +r3 -start -select +a -a 4000 +r1 -r1 -l3 +b -b -r3 100 "
          "+a", "save | +a"),
-        ("combo= sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +start -l3 -r3 -start 200", ""),
+        (L3R3 + "sys.gammaos.gamepad.no_sticks=1 +l3 +r3 +start -l3 -r3 -start 200", ""),
         # Controller Enable off: read from the controllers themselves.
-        (OFF + "combo= pad2=no_sticks +start@2 +select@2 +r1@2 -r1@2", "save"),
-        (TWO + "combo= pad2=no_sticks +start +select +r1 -r1", COMBO + " | +r1 | -r1"),   # player 2's changes nothing
+        (OFF + L3R3 + "pad2=no_sticks +start@2 +select@2 +r1@2 -r1@2", "save"),
+        (TWO + L3R3 + "pad2=no_sticks +start +select +r1 -r1", COMBO + " | +r1 | -r1"),   # player 2's changes nothing
     ],
 })
 

@@ -190,7 +190,7 @@ TEST_F(PropTool, BootButtonLabels) {
               "ro.thimsy.device.button_label.BTN_THUMBR=C\n");
 }
 
-// Whether the handheld's own buttons have L3 and R3, which decides the hotkey combo's default.
+// Whether the handheld's own buttons have L3 and R3, which decides what Hotkey Combo offers.
 TEST_F(PropTool, BootStickClicks) {
     const struct {
         const char* pad;

@@ -174,7 +174,7 @@ TEST(SharedCases, TheFileLoads) {
     // tests and test_device_keys.py run them.
     const std::set<std::string> others = {"start_select_too_note", "chord_axes_note", "table", "cases", "button_map", "ra_combo", "hotkey_combo_note",
                                           "combo_step_note", "combo_other_buttons_note", "ra_combo_note",
-                                          "chords_note", "combo_tap_note", "combo_stored_note", "combo_stored"};
+                                          "chords_note", "combo_tap_note"};
     EXPECT_EQ(misfit(cases(), run, others), "");
     for (const std::string& section : run) EXPECT_GT(cases()[section].size(), 0u) << section;
 }

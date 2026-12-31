@@ -1479,10 +1479,11 @@ TEST(ButtonMapBrowser, HotkeyComboRowFollowsTheSetting) {
             if (row.consoleName == "Passes through to the system (hotkeys, hold to quit)") return row.keys;
         return std::string("none");
     };
-    EXPECT_EQ("L3 + R3", passes());
+    EXPECT_EQ("none", passes());   // Off by default
     props["persist.gammaos.hotkeys.combo"] = "BUTTON_START+BUTTON_SELECT";
     EXPECT_EQ("Start + Select", passes());
-    props.clear();
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+    EXPECT_EQ("L3 + R3", passes());
     env.stickClicks = false;   // a handheld without L3 and R3
     EXPECT_EQ("Start + Select", passes());
     env.stickClicks = true;
@@ -1601,7 +1602,10 @@ TEST(ButtonMapHotkeys, DiscSwapRowFollowsTheProfileAndPosition) {
     // Every hotkey row's text can be translated (the panel's trKey only takes uiStrings).
     std::set<std::string> ui(uiStrings().begin(), uiStrings().end());
     for (const auto& r : rows) EXPECT_TRUE(ui.count(r.action)) << r.action;
-    // The hotkey combo works for it too, so its row shows with the disc row alone.
+    // The hotkey combo works for it too, so its row shows with the disc row alone. None is chosen by default.
+    EXPECT_FALSE(has("L3 + R3", "Works in place of the function button for these"));
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
+    rows = chordRows(actions, env, cube(), fn);
     EXPECT_TRUE(has("L3 + R3", "Works in place of the function button for these"));
     // By position: with ABXY Swap on, still the left button, under its own print.
     rows = chordRows(actions, env, cube(true, true), fn);
@@ -1760,7 +1764,7 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     rows = chordRows(ra, env, cube(), fn);
     EXPECT_TRUE(has("Start + Select", inPlace));
     EXPECT_FALSE(has("L3 + R3", inPlace));
-    props.clear();
+    props["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
     // A controller without L3 or R3 has Start + Select, and so has a handheld without them.
     PadModel noSticks = cube();
     noSticks.present[(int)Phys::R3] = false;
@@ -1781,9 +1785,14 @@ TEST(ButtonMapHotkeys, ChordRowsFollowTheProfileAndProperties) {
     rows = chordRows(ra, env, cube(), fn);
     for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
     props.clear();
-    props["persist.gammaos.hotkeys.startselect"] = "0";   // before Nano migrates the old switch
+    // Nothing chosen: no row, for a controller without L3 or R3 either.
+    for (const PadModel& pad : {cube(), noSticks}) {
+        rows = chordRows(ra, env, pad, fn);
+        for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
+    }
+    props["persist.gammaos.hotkeys.startselect"] = "1";   // the switch from before build 43, turned on
     rows = chordRows(ra, env, cube(), fn);
-    for (const auto& r : rows) EXPECT_NE(inPlace, r.action) << r.keys;
+    EXPECT_TRUE(has("Start + Select", inPlace));
     // Where Back doubles as the function button, the chords are made with Back.
     const devkeys::Map back = devkeys::resolve(
             R"({"default": {"function": [], "back": [{"label": "Back", "linux": 158, "android": "BACK"}], "fallback": "back"}})",

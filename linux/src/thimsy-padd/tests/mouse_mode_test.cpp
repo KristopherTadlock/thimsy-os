@@ -1064,6 +1064,7 @@ TEST(RouterMouseMode, TheAnbernicButtonsHotkeysStillWork) {
 
 TEST(RouterMouseMode, TheHotkeyCombosHotkeysStillWork) {
     Arc a;
+    a.set(android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR", 0);
     a.mouseOn();
     a.key(BTN_Z, 1, 100);
     a.key(BTN_C, 1, 110);
@@ -1075,6 +1076,7 @@ TEST(RouterMouseMode, TheHotkeyCombosHotkeysStillWork) {
 
 TEST(RouterMouseMode, TheHotkeyComboHeldStillQuits) {
     Arc a;
+    a.set(android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR", 0);
     a.mouseOn();
     a.key(BTN_Z, 1, 100);
     a.key(BTN_C, 1, 100);

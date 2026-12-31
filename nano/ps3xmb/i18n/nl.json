@@ -2441,7 +2441,7 @@
  "Games get %s": "Games krijgen %s",
  "On Slide Down": "Bij omlaag schuiven",
  "On Slide Up": "Bij omhoog schuiven",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "In een game werken de getoonde knoppen als %s voor sneltoetsen; 3 s vasthouden stopt. Heeft een game ze nodig, kies dan andere of Uit.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "In een game werken de twee hier gekozen knoppen als %s voor sneltoetsen; 3 s vasthouden stopt. Standaard uit.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "Aan: de stopknop moet een seconde worden ingedrukt, zodat een misser de game niet kan afsluiten.",
  "Open %s": "%s openen",
  "Opening...": "Openen...",

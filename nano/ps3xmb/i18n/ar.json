@@ -2443,7 +2443,7 @@
  "Games get %s": "الألعاب تحصل على %s",
  "On Slide Down": "عند الانزلاق لأسفل",
  "On Slide Up": "عند الانزلاق لأعلى",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "في اللعبة، تعمل الأزرار الظاهرة مثل %s للاختصارات؛ الضغط عليها مطولا 3 ثوان يخرج. إن احتاجتها لعبة، اختر غيرها أو إيقاف.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "في اللعبة، يعمل الزران المختاران هنا مثل %s للاختصارات؛ الضغط عليهما مطولا 3 ثوان يخرج. متوقف افتراضيا.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "تشغيل: يجب الضغط مطولا على زر الخروج لمدة ثانية، حتى لا تُغلق اللعبة بالخطأ.",
  "Open %s": "فتح %s",
  "Opening...": "جاري الفتح...",

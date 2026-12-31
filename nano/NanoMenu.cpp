@@ -738,9 +738,6 @@ status_t NanoMenu::readyToRunSetup() {
             property_set(key.c_str(), "NONE");
     }
     bmapMigrateSetting();   // Button Map, Switch Screen and Disc Swap Buttons off a button another row had
-    // The hotkey combo (build 43) takes over Start + Select Hotkeys, and is not put by default on two buttons
-    // the user's Button Combo Map has (hkcombo::stored).
-    devkeys::storeHotkeyCombo();
     // Dual screen: Controller Screen is gone (the controller stays on the main screen). Cleared
     // at the first home start; later starts find it empty (one property read).
     char cs[PROPERTY_VALUE_MAX] = {};

@@ -2441,7 +2441,7 @@
  "Games get %s": "I giochi ricevono %s",
  "On Slide Down": "Allo scorrimento in basso",
  "On Slide Up": "Allo scorrimento in alto",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "In gioco, questi pulsanti fanno da %s per le scorciatoie; tenerli premuti 3 s esce. Se un gioco li usa, scegline altri o Off.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "In gioco, i due pulsanti scelti qui fanno da %s per le scorciatoie; tenerli premuti 3 s esce. Off per impostazione predefinita.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "On: il pulsante di uscita va tenuto premuto per un secondo, così un tocco accidentale non può chiudere il gioco.",
  "Open %s": "Apri %s",
  "Opening...": "Apertura...",

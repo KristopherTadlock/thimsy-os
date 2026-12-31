@@ -549,7 +549,7 @@ request (CU-DUAL-PANEL-6).
 
 ### 5.2 The chord table while the menu is hidden (padd's hotkey layer)
 
-The layer is ported from the PhoneWindowManager behaviour in `patches/thimsy/0001-thimsy.patch`:181808-181924, with the same timings. "Hotkey" means the device's `pad.hotkey.button`. On a device without one, the Hotkey Combo (L3 + R3 by default since 2026-12-30) stands in, as on Android.
+The layer is ported from the PhoneWindowManager behaviour in `patches/thimsy/0001-thimsy.patch`:181808-181924, with the same timings. "Hotkey" means the device's `pad.hotkey.button`. On a device without one, the Hotkey Combo stands in once the user has chosen one (off by default since 2026-12-30), as on Android; Power held raises the Quick Menu there either way (CU-COMBO-DEFAULT-7).
 
 | Gesture (a game runs, the menu is hidden) | Android | Linux | v1 |
 |---|---|---|---|

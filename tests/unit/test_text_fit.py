@@ -55,8 +55,8 @@ RODIN, CJK = FONTS[0], FONTS[2]
 DESC = ("Off until restart: games get %2$s. Shortcuts, hold to quit, browser controls, mouse mode stop. "
         "%1$s opens this menu.")
 DESC_OFF = "Off until restart: browser controls and mouse mode stop. %s opens this menu."
-HOTKEYS = ("In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs "
-           "them, choose another or Off.")
+HOTKEYS = ("In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. "
+           "Off by default.")
 TOAST = "Games get %s"   # comboName
 QUIT = ("%1$s + this button closes the game and returns to the menu, as holding the %1$s button for 3 "
         "seconds does. The emulator saves first where it can. Off by default.")
@@ -112,7 +112,10 @@ OLD = ("Off: the controller reaches apps as a plain gamepad, with no browser con
        "stop. %s opens this menu.",
        "%1$s + this button closes the game and returns to the menu, as holding the %1$s button or Start + "
        "Select for 3 seconds does. The emulator saves first where it can. Off by default.",
-       "Games get Start + Select")
+       "Games get Start + Select",
+       # retired as Hotkey Combo became Off by default (CU-COMBO-DEFAULT)
+       "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs "
+       "them, choose another or Off.")
 # External Display's Main Screen (item dualscreen2, NanoMenuMonitorMode.cpp; its Controller Focus is gone): the
 # descriptions, the choices of both side panels, and the messages (showXmbMessage, one line each; the
 # refusals are in NanoScreenChoice.h's mainRefusalMessage).

@@ -198,14 +198,6 @@ inline std::string serializeCodeList(const std::set<int>& codes) {
     return out;
 }
 
-// Whether combo_map gives another button for these two held together, in either order.
-inline bool mapsPair(const std::string& comboMap, int a, int b) {
-    for (const Combo& c : parseCombos(comboMap)) {
-        if ((c.first == a && c.second == b) || (c.first == b && c.second == a)) return true;
-    }
-    return false;
-}
-
 // ---- axis_btn ----
 
 struct AxisButton {

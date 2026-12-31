@@ -31,7 +31,7 @@ Layout layout() {
 BrowserMode on(bool low = false) {
     BrowserMode m;
     m.configure(layout(), true, low);
-    m.setCombo(android::hkcombo::startSelect(), false);   // the tests of L3 + R3, the default, choose it
+    m.setCombo(android::hkcombo::startSelect(), false);   // chosen: it is Off by default
     std::vector<OutEvent> out;
     m.setActive(true, 0, &out);
     return m;
@@ -137,6 +137,16 @@ bool anyTab(const std::vector<OutEvent>& evs) {
     return has(evs, Dev::Keys, EV_KEY, KEY_W, 1) || has(evs, Dev::Keys, EV_KEY, KEY_T, 1);
 }
 }  // namespace
+
+// No combo chosen (the default): L3 and R3 act as they are pressed, also held together.
+TEST(BrowserMode, WithNoComboTheStickClicksActAtOnce) {
+    BrowserMode m = on();
+    m.setCombo(android::hkcombo::resolve("", "", true), false);
+    EXPECT_TRUE(has(feed(m, batch({key(BTN_THUMBL, 1)})), Dev::Keys, EV_KEY, KEY_W, 1));
+    EXPECT_TRUE(has(feed(m, batch({key(BTN_THUMBR, 1)})), Dev::Keys, EV_KEY, KEY_T, 1));
+    EXPECT_TRUE(has(feed(m, batch({key(BTN_SOUTH, 1)})), Dev::Keys, EV_KEY, KEY_ENTER, 1));   // no chord
+    EXPECT_FALSE(anyTab(feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 0)}))));
+}
 
 TEST(BrowserMode, StickClickComboNeverClosesOrOpensATab) {
     // gammapad's onButton: a stick click of the combo waits for its release, and is dropped when

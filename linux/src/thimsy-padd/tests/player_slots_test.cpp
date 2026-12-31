@@ -897,12 +897,12 @@ TEST(PlayerSlots, AKeyOnlyNodeIsItsPads) {
     Pad own;
     own.info.name = "gpio-extra";
     own.info.bus = BUS_HOST;
-    own.caps.keys = {BTN_TL};
+    own.caps.keys = {BTN_THUMBL};
     b.plug(&own);
     EXPECT_EQ(b.router->handleOf(own.id), Router::kBuiltInMember);
     EXPECT_EQ(b.router->playerOf(own.id), 1);
-    b.press(&own, BTN_TL);
-    EXPECT_TRUE(b.holds(1, BTN_TL));
+    b.press(&own, BTN_THUMBL);
+    EXPECT_TRUE(b.holds(1, BTN_THUMBL));
 }
 
 TEST(PlayerSlots, APadThatReEnumeratesTakesItsPlaceBack) {

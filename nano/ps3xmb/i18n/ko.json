@@ -2441,7 +2441,7 @@
  "Games get %s": "게임이 %s 버튼을 받음",
  "On Slide Down": "슬라이드를 내렸을 때",
  "On Slide Up": "슬라이드를 올렸을 때",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "게임 중 표시된 버튼이 단축키용 %s 버튼처럼 동작하며, 3초 길게 누르면 종료합니다. 게임에 필요하면 다른 조합이나 끄기를 고르세요.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "게임 중 여기서 고른 두 버튼이 단축키용 %s 버튼처럼 동작하며, 3초 길게 누르면 종료합니다. 기본값은 꺼짐입니다.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "켜기: 종료 버튼을 1초간 길게 눌러야 하므로 실수로 게임이 종료되지 않습니다.",
  "Open %s": "%s 열기",
  "Opening...": "여는 중...",

@@ -75,8 +75,22 @@ caps event7 abs ABS_HAT0Y -1 1
 5200 event2 EV_SYN SYN_REPORT 0
 9000 event3 EV_KEY BTN_BACK 0
 9000 event3 EV_SYN SYN_REPORT 0
-# The hotkey combo (L3 + R3 by default: the ARC's Z and C) from one controller, then R1: save state. The game
-# gets nothing of the three (CU-HOTKEY-HOLD-1).
+# No hotkey combo chosen, the default: the ARC's Z and C (L3 and R3) and R1 are the game's as they are pressed.
+9010 event2 EV_KEY BTN_Z 1
+9010 event2 EV_SYN SYN_REPORT 0
+9020 event2 EV_KEY BTN_C 1
+9020 event2 EV_SYN SYN_REPORT 0
+9030 event2 EV_KEY BTN_TR 1
+9030 event2 EV_SYN SYN_REPORT 0
+9040 event2 EV_KEY BTN_TR 0
+9040 event2 EV_SYN SYN_REPORT 0
+9050 event2 EV_KEY BTN_C 0
+9050 event2 EV_SYN SYN_REPORT 0
+9060 event2 EV_KEY BTN_Z 0
+9060 event2 EV_SYN SYN_REPORT 0
+# L3 + R3 chosen: the two from one controller, then R1: save state. The game gets nothing of the three
+# (CU-HOTKEY-HOLD-1).
+9090 set persist.gammaos.hotkeys.combo=BUTTON_THUMBL+BUTTON_THUMBR
 9100 event2 EV_KEY BTN_Z 1
 9100 event2 EV_SYN SYN_REPORT 0
 9150 event2 EV_KEY BTN_C 1

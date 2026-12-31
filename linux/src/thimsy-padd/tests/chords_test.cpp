@@ -51,7 +51,7 @@ class ChordsTest : public ::testing::Test {
     void SetUp() override {
         ChordConfig c;
         c.hotkey = BTN_MODE;
-        c.combo = android::hkcombo::startSelect();  // the tests of L3 + R3, the default, choose it
+        c.combo = android::hkcombo::startSelect();  // chosen: it is Off by default (WithNoComboChosen...)
         chords.setConfig(c);
         chords.setGameRunning(true);
     }
@@ -555,9 +555,35 @@ TEST_F(ChordsTest, AComboButtonLetGoIsATapHoweverLongItWasHeld) {
     EXPECT_EQ(actions, Strings{"tap 315"});
 }
 
+// The owner, 2026-12-30: "the binding of hotkeys to controller inputs should be default off" and "the
+// anbernic/home/function buttons are always enabled".
+TEST_F(ChordsTest, WithNoComboChosenEveryPadButtonIsTheGames) {
+    chords.setConfig(chordConfigFrom([](const std::string&) { return std::string(); }, BTN_MODE, true));
+    EXPECT_FALSE(chords.config().combo.enabled);
+    for (bool withoutSticks : {false, true}) {   // a controller without L3 or R3 brings no combo either
+        SCOPED_TRACE(withoutSticks);
+        chords.setPadWithoutSticks(withoutSticks);
+        const std::vector<uint16_t> all = {BTN_THUMBL, BTN_THUMBR, BTN_START, BTN_SELECT, BTN_SOUTH, BTN_EAST, BTN_NORTH,
+                                           BTN_WEST,   BTN_TL,     BTN_TR,    BTN_TL2,    BTN_TR2};
+        for (uint16_t code : all) EXPECT_FALSE(key(kPad, code, true, 100)) << code;
+        EXPECT_FALSE(chords.triggerChord());
+        EXPECT_EQ(chords.nextDeadlineNs(), -1);   // no hold to quit
+        tick(9000);
+        for (uint16_t code : all) EXPECT_FALSE(key(kPad, code, false, 9100)) << code;
+        EXPECT_TRUE(actions.empty());
+    }
+    // The function button has its hotkeys, and what it uses stays from the game.
+    key(kPad, BTN_MODE, true, 10000);
+    EXPECT_TRUE(chords.triggerChord());
+    EXPECT_TRUE(key(kPad, BTN_TR, true, 10100));
+    key(kPad, BTN_TR, false, 10200);
+    key(kPad, BTN_MODE, false, 10300);
+    EXPECT_EQ(actions, Strings{"hotkey save_state -1"});
+}
+
 TEST_F(ChordsTest, WithL3AndR3StartAndSelectAreTheGames) {
     ChordConfig c = chords.config();
-    c.combo = android::hkcombo::resolve("", "", true);
+    c.combo = android::hkcombo::resolve("BUTTON_THUMBL+BUTTON_THUMBR", "", true);
     chords.setConfig(c);
     EXPECT_FALSE(key(kPad, BTN_START, true, 0));
     EXPECT_FALSE(key(kPad, BTN_SELECT, true, 10));
@@ -571,7 +597,7 @@ TEST_F(ChordsTest, WithL3AndR3StartAndSelectAreTheGames) {
 // quit included, and is the game's again when that controller has gone.
 TEST_F(ChordsTest, AControllerWithoutStickClicksHasStartAndSelect) {
     ChordConfig c = chords.config();
-    c.combo = android::hkcombo::resolve("", "", true);
+    c.combo = android::hkcombo::resolve("BUTTON_THUMBL+BUTTON_THUMBR", "", true);
     chords.setConfig(c);
     chords.setPadWithoutSticks(true);
     EXPECT_TRUE(key(2, BTN_START, true, 0));
@@ -602,7 +628,7 @@ TEST_F(ChordsTest, WhatChangesUnderAHeldComboButtonLeavesNoTap) {
         SCOPED_TRACE(how);
         EXPECT_TRUE(key(kPad, BTN_START, true, t += 100));
         ChordConfig c = all;
-        if (how == 0) c.combo = android::hkcombo::resolve("", "", true);
+        if (how == 0) c.combo = android::hkcombo::resolve("BUTTON_THUMBL+BUTTON_THUMBR", "", true);
         if (how == 1) c.hotkeysEnabled = false;
         if (how == 2) c.bindings = false;
         chords.setConfig(c);
@@ -1092,10 +1118,11 @@ TEST(ChordConfig, EachStoreKeyReachesItsSetting) {
     EXPECT_EQ(c.combo.value(), "BUTTON_THUMBL+BUTTON_THUMBR");
     EXPECT_FALSE(c.bindings);
     EXPECT_TRUE(c.swap);
-    // The legacy switch decides while the combo is unset, and stickClicks reaches resolve.
+    // The legacy switch counts while the combo is unset, and stickClicks reaches resolve.
     p.erase("persist.gammaos.hotkeys.combo");
-    p["persist.gammaos.hotkeys.startselect"] = "0";
     EXPECT_FALSE(chordConfigFrom(prop, BTN_MODE, true).combo.enabled);
+    p["persist.gammaos.hotkeys.startselect"] = "1";
+    EXPECT_EQ(chordConfigFrom(prop, BTN_MODE, true).combo.value(), "BUTTON_START+BUTTON_SELECT");
     p["persist.gammaos.hotkeys.combo"] = "BUTTON_THUMBL+BUTTON_THUMBR";
     EXPECT_EQ(chordConfigFrom(prop, BTN_MODE, false).combo.value(), "BUTTON_START+BUTTON_SELECT");
     // The protocol header's key is NanoHotkeyCombo.h's.

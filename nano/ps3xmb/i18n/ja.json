@@ -2441,7 +2441,7 @@
  "Games get %s": "%s をゲームへ",
  "On Slide Down": "スライドを下げたとき",
  "On Slide Up": "スライドを上げたとき",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "ゲーム中、表示中のボタンがホットキー用の %s として働きます。3 秒長押しで終了。ゲームで使う場合は、別の組み合わせかオフを選んでください。",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "ゲーム中、ここで選んだ 2 つのボタンがホットキー用の %s として働きます。3 秒長押しで終了。デフォルトはオフです。",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "オン: 終了ボタンを 1 秒間押し続ける必要があるため、誤操作でゲームが終了することはありません。",
  "Open %s": "%s を開く",
  "Opening...": "開いています...",

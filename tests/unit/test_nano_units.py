@@ -182,7 +182,7 @@ PLAIN = {
               ("NanoJson.cpp", "NanoDiscs.cpp"), "test/unit/NanoDiscs_test.cpp"),
     # The hotkey combo (NanoHotkeyCombo.h, a header only), on the cases PhoneWindowManager's resolver
     # is held to (test/fixtures/devkeys/cases.json, written where nano_test_util.h finds it).
-    "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "NanoPadRemap.h", "NanoChordAxes.h", "test/unit/nano_test_util.h",
+    "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "NanoChordAxes.h", "test/unit/nano_test_util.h",
                      "test/fixtures/devkeys/cases.json"), ("NanoJson.cpp",), "test/unit/NanoHotkeyCombo_test.cpp"),
     # The button map's arcade tables (NanoButtonMapArcade, pure: the Linux build shares it), on excerpts of mods/buttonmap-arcade written where nano_test_util.h finds them.
     "bmaparcade": (("NanoButtonMapArcade.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
@@ -1237,15 +1237,15 @@ class HostTests(util.TestCase):
 
     def test_hotkey_combo(self):
         """The hotkey combo (all of test/unit/NanoHotkeyCombo_test.cpp, hotkey_combo_plan.md): what the
-        setting and the old Start + Select Hotkeys switch resolve to, L3 + R3 by default and only with stick
-        clicks; the chord over a game (both buttons from one controller, no time window, hotkeys, the tap, the
+        setting and the old Start + Select Hotkeys switch resolve to, Off by default and L3 + R3 only with
+        stick clicks; the chord over a game (both buttons from one controller, no time window, hotkeys, the tap, the
         hold, a lost key-up, a combo that changed); and RetroArch's menu combo, moved off L3 + R3 and
         put back only where Nano moved it."""
         proc = self.build_and_run_plain("hotkeycombo")
         for name in ("HotkeyCombo.ResolveSharedCases", "HotkeyCombo.ButtonsAndSlots", "HotkeyCombo.ChordSharedCases",
                      "HotkeyCombo.ResetKeepsThePair", "HotkeyCombo.StartSelectTooSharedCases",
                      "HotkeyCombo.ChordAxesSharedCases", "HotkeyCombo.RetroArchMenuComboSharedCases",
-                     "HotkeyCombo.TapSharedCases", "HotkeyCombo.StoredSharedCases"):
+                     "HotkeyCombo.TapSharedCases"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_app_refresh(self):

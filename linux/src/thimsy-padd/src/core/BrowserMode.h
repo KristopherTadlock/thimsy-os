@@ -17,7 +17,7 @@
 // Speeds and dead zones are gammapad's BrowserMode's own, not Mouse Mode's rows: the constants in
 // BrowserMode.cpp.
 //
-// The hotkey combo (hkcombo::resolve; L3 + R3 by default, or Start + Select), as gammapad's
+// The hotkey combo (hkcombo::resolve; Off by default, L3 + R3 or Start + Select), as gammapad's
 // BrowserMode::onButton has it: the hotkey layer upstream (core/Chords.h) sees the combo's buttons
 // and, over the browser, lets the two through to here, where they only must not act (Chords::setBrowser).
 // Start's Ctrl+L waits for its release. A stick click
@@ -112,7 +112,7 @@ class BrowserMode {
     std::set<uint16_t> triggerLatched_;
     std::map<uint16_t, std::set<uint16_t>> clicks_;   // BTN_LEFT/RIGHT -> sources
     std::set<uint16_t> keysOut_;     // Thimsy Keys held by us
-    android::hkcombo::Combo combo_ = android::hkcombo::resolve("", "", /*stickClicks=*/true);
+    android::hkcombo::Combo combo_;
     bool startSelectToo_ = false;    // Start + Select is a combo as well
     bool startArmed_ = false;        // Start held: Ctrl+L on its release
     bool thumbArmed_[2] = {false, false};   // L3/R3 as the combo's: the shortcut on release

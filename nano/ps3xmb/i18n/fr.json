@@ -2441,7 +2441,7 @@
  "Games get %s": "%s pour les jeux",
  "On Slide Down": "Au glissement vers le bas",
  "On Slide Up": "Au glissement vers le haut",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "En jeu, ces boutons font office de %s pour les raccourcis ; les maintenir 3 s quitte. Si un jeu les utilise, choisissez-en d'autres ou Désactivé.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "En jeu, les deux boutons choisis ici font office de %s pour les raccourcis ; les maintenir 3 s quitte. Désactivé par défaut.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "Activé : le bouton Quitter doit être maintenu une seconde, pour qu'un faux mouvement ne ferme pas le jeu.",
  "Open %s": "Ouvrir %s",
  "Opening...": "Ouverture...",

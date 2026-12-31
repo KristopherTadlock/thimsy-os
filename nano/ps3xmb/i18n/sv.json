@@ -1432,7 +1432,7 @@
  "On": "På",
  "On Slide Down": "Vid skjutning ned",
  "On Slide Up": "Vid skjutning upp",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "I ett spel fungerar knapparna som visas som %s för snabbtangenter; håll dem i 3 s för att avsluta. Behöver ett spel dem, välj andra eller Av.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "I ett spel fungerar de två knappar du väljer här som %s för snabbtangenter; håll dem i 3 s för att avsluta. Av som standard.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "På: avslutsknappen måste hållas nedtryckt i en sekund, så att ett felsteg inte kan stänga spelet.",
  "Open": "Öppna",
  "Open %s": "Öppna %s",

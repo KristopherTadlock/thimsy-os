@@ -3921,7 +3921,7 @@ void NanoMenu::buildGpTouch(Ps3Level& out) {
     if (!mouse.items.empty()) gpAct(out, "Mouse Mode", QA_MOUSE_MENU, 53, nullptr);
 }
 
-// Hotkeys: hold the Anbernic button, or the hotkey combo (L3 + R3 by default), and press
+// Hotkeys: hold the Anbernic button, or the hotkey combo (Off by default), and press
 // another button in a game (HOTKEYS.md).
 void NanoMenu::buildGpHotkeys(Ps3Level& out) {
     out.items.clear(); out.sel = 0; out.title = "Hotkeys"; out.screenKind = 0;
@@ -3931,7 +3931,7 @@ void NanoMenu::buildGpHotkeys(Ps3Level& out) {
             ? fnText("In a game, hold the %s button and press another button to save, load, fast forward or rewind. On its own, a tap is still Back, holding it for a second opens the Quick Menu, and holding it for 3 seconds closes the game.")
             : fnText("In a game, hold the %1$s button and press another button to save, load, fast forward or rewind. Pressing the %1$s button on its own still opens the Quick Menu. Holding it on its own for 3 seconds closes the game.", devkeys::current().functionHoldMs());
     if (gpLeaf(out, "Hotkey Combo", nullptr, 5))
-        out.items.back().desc = fnText("In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.");
+        out.items.back().desc = fnText("In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.");
     if (gpLeaf(out, "Save State Button", nullptr, 5))
         out.items.back().desc = fnText("%s + this button saves the game's state.");
     if (gpLeaf(out, "Load State Button", nullptr, 5))
@@ -8383,7 +8383,6 @@ void NanoMenu::ps3XmbSelect() {
                         const std::string cur = readSettingValue(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", "");
                         saveSetting(SettingSource::kProp, "persist.gammaos.gamepad.combo_map", padremap::addCombo(cur,
                             std::to_string(mComboB1) + "+" + std::to_string(mComboB2) + "=" + std::to_string(it.b)));
-                        if (devkeys::storeHotkeyCombo()) mPs3BindCache.erase("Hotkey Combo");   // its default was these two
                         mComboStage = 0;
                     }
                     if (!mPs3Stack.empty()) buildComboSubmenu(mPs3Stack.back());
@@ -11069,9 +11068,8 @@ static const char* const kHotkeyButtons =
 static const char* const kButtonMapButtons =
     "FACE_SOUTH:Bottom (B),FACE_EAST:Right (A),FACE_NORTH:Top (X),FACE_WEST:Left (Y),BUTTON_L1:L1,BUTTON_R1:R1,"
     "BUTTON_L2:L2,BUTTON_R2:R2,BUTTON_THUMBL:L3,BUTTON_THUMBR:R3,NONE:Off";
-// The hotkey combo (NanoHotkeyCombo.h): L3 + R3, the default, only where the built-in controller has
-// stick clicks (ps3BindingOptions), else Start + Select. While nothing is stored the row shows the one in
-// effect (ps3BoundValue), so its default here is never read alone. Button names are not translated.
+// The hotkey combo (NanoHotkeyCombo.h), Off until one is picked: L3 + R3 only where the built-in controller
+// has stick clicks (ps3BindingOptions). Button names are not translated.
 static const char* const kHotkeyCombos =
     "BUTTON_THUMBL+BUTTON_THUMBR:L3 + R3,BUTTON_START+BUTTON_SELECT:Start + Select,NONE:Off";
 static const char* const kHotkeyCombosNoSticks = "BUTTON_START+BUTTON_SELECT:Start + Select,NONE:Off";
@@ -11294,7 +11292,7 @@ static const Ps3SettingBinding kPs3Bindings[] = {
     {"Load State Button", SettingSource::kProp, "persist.gammaos.hotkeys.load", "BUTTON_L1", kHotkeyButtons},
     {"Fast Forward Button", SettingSource::kProp, "persist.gammaos.hotkeys.fastforward", "BUTTON_R2", kHotkeyButtons},
     {"Rewind Button", SettingSource::kProp, "persist.gammaos.hotkeys.rewind", "BUTTON_L2", kHotkeyButtons},
-    {"Hotkey Combo", SettingSource::kProp, "persist.gammaos.hotkeys.combo", hkcombo::kDefaultSticks, kHotkeyCombos},
+    {"Hotkey Combo", SettingSource::kProp, "persist.gammaos.hotkeys.combo", hkcombo::kOff, kHotkeyCombos},
     {"Quit Game Button", SettingSource::kProp, "persist.gammaos.hotkeys.quit", "NONE", kHotkeyButtons},
     {"Hold to Quit", SettingSource::kProp, "persist.gammaos.hotkeys.quithold", "1", "0:Off,1:On"},
     {"Button Map Button", SettingSource::kProp, "persist.gammaos.hotkeys.buttonmap", "FACE_SOUTH", kButtonMapButtons},
@@ -11829,7 +11827,7 @@ std::string NanoMenu::ps3BoundValue(const Ps3SettingBinding* b) {
     if (it != mPs3BindCache.end()) return it->second;
     std::string v = ps3AutomaticSwap(b)
         ? settingrows::automaticSwapChoice(readSettingValue(b->source, b->key, swapplan::kSettingAuto))
-        // The combo in effect, whatever is stored: the default goes by the built-in controller's buttons.
+        // The combo in effect: the switch from before build 43 and the built-in controller's buttons count too.
         : b->options == kHotkeyCombos ? devkeys::hotkeyCombo().value()
         : readSettingValue(b->source, b->key, b->def);
     mPs3BindCache[b->label] = v;

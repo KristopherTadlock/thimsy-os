@@ -1,6 +1,7 @@
-// The hotkey combo (hotkey_combo_plan.md): the two buttons that stand in for the function button's
-// hotkeys and its hold to quit in a game: L3 + R3 by default, or Start + Select where the built-in
-// controller has no stick clicks. persist.gammaos.hotkeys.combo
+// The hotkey combo (hotkey_combo_plan.md): the two controller buttons that stand in for the function button's
+// hotkeys and its hold to quit in a game. Off until the user picks one (the owner, 2026-12-30: "the binding of
+// hotkeys to controller inputs should be default off. IT must be enabled explicitly"): L3 + R3, or
+// Start + Select. The function button is not affected. persist.gammaos.hotkeys.combo
 // holds two keycode names ("BUTTON_THUMBL+BUTTON_THUMBR") or NONE. Header only and plain C++, so
 // Nano and the host tests share it; ThimsyDeviceKeys.java (PhoneWindowManager) and
 // gammapad's BrowserMode follow the same rules, held to the same cases (test/fixtures/devkeys).
@@ -13,13 +14,9 @@ namespace android {
 namespace hkcombo {
 
 inline constexpr const char* kProp = "persist.gammaos.hotkeys.combo";
-// Before build 43: Start + Select Hotkeys, On or Off. Read only while the combo is unset, and only when
-// it was set: On is Start + Select chosen on purpose, Off is no combo.
+// Before build 43: Start + Select Hotkeys, On or Off. Read only while the combo is unset: On, which is only
+// ever stored by somebody who chose it, is Start + Select.
 inline constexpr const char* kLegacyProp = "persist.gammaos.hotkeys.startselect";
-// The default of a built-in controller with stick clicks, and of one without (defaultValue).
-inline constexpr const char* kDefaultSticks = "BUTTON_THUMBL+BUTTON_THUMBR";
-inline constexpr const char* kDefaultNoSticks = "BUTTON_START+BUTTON_SELECT";
-inline constexpr const char* defaultValue(bool stickClicks) { return stickClicks ? kDefaultSticks : kDefaultNoSticks; }
 inline constexpr const char* kOff = "NONE";
 // The combo held on its own this long quits, as the function button held (devkeys::kFunctionHoldMs).
 inline constexpr long kHoldMs = 3000;
@@ -122,34 +119,14 @@ inline bool boolValue(const std::string& v, bool def) {
 
 // The combo in effect. combo: persist.gammaos.hotkeys.combo, a choice whenever it is valid (nothing but
 // the setting writes it, so Start + Select stored there was picked); legacy: Start + Select Hotkeys'
-// property, which counts while the combo is unset or not valid: Off is no combo, On is Start + Select;
-// stickClicks: the device's built-in controller has L3 and R3 (device_keys.json; Linux: device.json),
-// else a pair with one is Start + Select. With nothing chosen: L3 + R3, or Start + Select without them.
+// property, On is Start + Select while the combo is unset or not valid; stickClicks: the device's built-in
+// controller has L3 and R3 (device_keys.json; Linux: device.json), else a pair with one is Start + Select.
+// With nothing chosen there is no combo.
 inline Combo resolve(const std::string& combo, const std::string& legacy, bool stickClicks) {
     Combo c;
-    if (!parse(combo, &c)) {
-        if (!boolValue(legacy, true)) return Combo();
-        if (boolValue(legacy, false)) return startSelect();
-        parse(defaultValue(stickClicks), &c);
-    }
+    if (!parse(combo, &c) && boolValue(legacy, false)) return startSelect();
     if (c.sticks() && !stickClicks) return startSelect();
     return c;
-}
-
-// What Nano stores as it starts, "" to leave the setting: Off for a Start + Select Hotkeys that was Off, a pair
-// with a stick click as Start + Select where the built-in controller has none, and a pair in the order the
-// menu lists it. A value that is not valid is left (resolve goes by the old switch).
-// sticksMapped: the user's Button Combo Map has L3 + R3 as another button. Where L3 + R3 would be the hotkey
-// combo by default only, that choice stands, and the hotkeys are on Start + Select, as they were when it was
-// made. A combo that was picked is left.
-inline std::string stored(const std::string& combo, const std::string& legacy, bool stickClicks,
-                          bool sticksMapped) {
-    Combo parsed;
-    const bool valid = parse(combo, &parsed);
-    const std::string want = resolve(combo, legacy, stickClicks).value();
-    if (valid) return want != combo ? want : std::string();
-    if (sticksMapped && want == kDefaultSticks) return kDefaultNoSticks;
-    return combo.empty() && want == kOff ? want : std::string();
 }
 
 // Start + Select is a hotkey combo too, beside the one in effect: a controller of player 1's has no L3 or

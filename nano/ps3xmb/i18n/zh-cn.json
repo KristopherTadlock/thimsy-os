@@ -2441,7 +2441,7 @@
  "Games get %s": "游戏获得 %s",
  "On Slide Down": "向下滑动时",
  "On Slide Up": "向上滑动时",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "游戏中，所示按键在快捷键上等同 %s 键；按住 3 秒退出。若游戏需要这些键，请选择其他组合或关闭。",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "游戏中，此处所选的两个按键在快捷键上等同 %s 键；按住 3 秒退出。默认关闭。",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "开启：退出键需按住一秒，避免误触关闭游戏。",
  "Open %s": "打开%s",
  "Opening...": "正在打开...",

@@ -116,7 +116,11 @@ TEST(RaMenuCombo, MovesToHoldStartAndBack) {
     nanohotkeys::raComboSync();   // nothing to do
     EXPECT_EQ(slurp(def), config("2"));
     EXPECT_EQ(marker(), "");
-    testProperties().erase(kCombo);   // nobody chose: L3 + R3 (CU-COMBO-DEFAULT-1)
+    testProperties().erase(kCombo);   // nobody chose: no combo, nothing to do (CU-COMBO-DEFAULT-1)
+    nanohotkeys::raComboSync();
+    EXPECT_EQ(slurp(def), config("2"));
+    EXPECT_EQ(marker(), "");
+    testProperties()[kCombo] = kL3R3;
     nanohotkeys::raComboSync();
     EXPECT_EQ(slurp(def), config("7"));   // only that line changes
     EXPECT_EQ(marker(), "1");

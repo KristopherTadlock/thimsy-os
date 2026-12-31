@@ -564,7 +564,7 @@ std::vector<std::string> gameGot(const Arc& a, const std::set<std::string>& keys
 }
 
 TEST(RouterHotkeyRelease, TheComboRunsAsTheButtonIsLetGoAndTheGameNeverSeesIt) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.key(a.buttons, BTN_C, 1, 1050);
@@ -604,20 +604,23 @@ TEST(RouterHotkeyRelease, TheFourButtonsRunNothingAndTheGameGetsThemAll) {
     EXPECT_NE(a.host.store[pp::kMouseActiveKey], "1");
 }
 
-// With L3 + R3 as the combo the four are the game's from the first press on.
-TEST(RouterHotkeyRelease, WithTheStickClicksAsTheComboTheFourButtonsAreTheGames) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
-    runWithProfile(&a);
-    a.key(a.buttons, BTN_START, 1, 1000);
-    a.key(a.buttons, BTN_SELECT, 1, 1050);
-    a.key(a.buttons, BTN_TR, 1, 1100);
-    a.key(a.buttons, BTN_TL, 1, 1900);
-    EXPECT_EQ(gameGot(a, {"BTN_START", "BTN_SELECT", "BTN_TR", "BTN_TL"}),
-              (std::vector<std::string>{"BTN_START 1", "BTN_SELECT 1", "BTN_TR 1", "BTN_TL 1"}));
-    a.router->tick(6000 * kMs);
-    a.key(a.buttons, BTN_TR, 0, 6100);
-    EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
-    EXPECT_FALSE(a.host.called("stage quit"));
+// With L3 + R3 as the combo, or none, the four are the game's from the first press on.
+TEST(RouterHotkeyRelease, WithTheStickClicksAsTheComboOrNoneTheFourButtonsAreTheGames) {
+    for (const char* combo : {"BUTTON_THUMBL+BUTTON_THUMBR", ""}) {
+        SCOPED_TRACE(combo);
+        Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, combo}});
+        runWithProfile(&a);
+        a.key(a.buttons, BTN_START, 1, 1000);
+        a.key(a.buttons, BTN_SELECT, 1, 1050);
+        a.key(a.buttons, BTN_TR, 1, 1100);
+        a.key(a.buttons, BTN_TL, 1, 1900);
+        EXPECT_EQ(gameGot(a, {"BTN_START", "BTN_SELECT", "BTN_TR", "BTN_TL"}),
+                  (std::vector<std::string>{"BTN_START 1", "BTN_SELECT 1", "BTN_TR 1", "BTN_TL 1"}));
+        a.router->tick(6000 * kMs);
+        a.key(a.buttons, BTN_TR, 0, 6100);
+        EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
+        EXPECT_FALSE(a.host.called("stage quit"));
+    }
 }
 
 // The same over an emulator whose profile has a menu: its key is sent once, as the first of L1 and R1 is let go.
@@ -1522,8 +1525,36 @@ bool gameGotADirection(const Arc& a) {
 const std::set<std::string> kSticks = {"BTN_THUMBL", "BTN_THUMBR"};
 using Got = std::vector<std::string>;
 
-TEST(RouterHotkeyHold, AComboButtonAloneIsATapAsItIsLetGo) {
+// The owner, 2026-12-30: no combo until the user picks one. Every button reaches the game as it is pressed, held
+// included, and the function button has its hotkeys as before.
+TEST(RouterHotkeyHold, WithNoComboChosenTheGameHasEveryButtonAsItIsPressed) {
     Arc a({{pp::kOverlayPathKey, "a"}});
+    runWithProfile(&a);
+    const std::vector<std::pair<uint16_t, std::string>> buttons = {
+        {BTN_Z, "BTN_THUMBL"}, {BTN_C, "BTN_THUMBR"}, {BTN_START, "BTN_START"}, {BTN_SELECT, "BTN_SELECT"}, {BTN_TR, "BTN_TR"}};
+    int64_t t = 1000;
+    for (const auto& [code, name] : buttons) {
+        a.key(a.buttons, code, 1, t += 10);
+        EXPECT_EQ(gameGot(a, {name}), Got{name + " 1"});
+    }
+    a.router->tick((t += 9000) * kMs);   // held together: no hold to quit
+    for (const auto& [code, name] : buttons) {
+        a.key(a.buttons, code, 0, t += 10);
+        EXPECT_EQ(gameGot(a, {name}), (Got{name + " 1", name + " 0"}));
+    }
+    EXPECT_FALSE(a.host.called("stage quit"));
+    EXPECT_FALSE(a.host.called("keys KEY_PAGEUP 1"));
+    a.host.calls.clear();
+    a.fn(1, t += 100);
+    a.key(a.buttons, BTN_TR, 1, t += 100);
+    a.key(a.buttons, BTN_TR, 0, t += 100);
+    a.fn(0, t += 100);
+    EXPECT_TRUE(a.host.called("keys KEY_PAGEUP 1"));
+    EXPECT_EQ(gameGot(a, {"BTN_TR"}), Got{});
+}
+
+TEST(RouterHotkeyHold, AComboButtonAloneIsATapAsItIsLetGo) {
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.router->tick(6000 * kMs);  // however long it is held
@@ -1537,7 +1568,7 @@ TEST(RouterHotkeyHold, AComboButtonAloneIsATapAsItIsLetGo) {
 }
 
 TEST(RouterHotkeyHold, TwoQuickPressesAreTwoTaps) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.key(a.buttons, BTN_Z, 0, 1020);
@@ -1551,7 +1582,7 @@ TEST(RouterHotkeyHold, TwoQuickPressesAreTwoTaps) {
 // How often a game that looks at its pad every EVERY ms (its first look OFFSET ms in) sees L3 pressed anew,
 // the router ticking at its own deadlines.
 int pressesSeen(const std::vector<int64_t>& letGo, int64_t every, int64_t offset) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     size_t read = a.host.padBatches.size();
     bool down = false, was = false;
@@ -1585,7 +1616,7 @@ TEST(RouterHotkeyHold, AGameReadingThirtyTimesASecondSeesEveryQuickPress) {
 }
 
 TEST(RouterHotkeyHold, ALateTickStillLeavesTheButtonUpBetweenTwoPresses) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.key(a.buttons, BTN_Z, 0, 1010);
@@ -1601,7 +1632,7 @@ TEST(RouterHotkeyHold, ALateTickStillLeavesTheButtonUpBetweenTwoPresses) {
 }
 
 TEST(RouterHotkeyHold, APressStillWaitingIsForgottenAsTheMenuOpens) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.key(a.buttons, BTN_Z, 0, 1010);
@@ -1614,7 +1645,7 @@ TEST(RouterHotkeyHold, APressStillWaitingIsForgottenAsTheMenuOpens) {
 }
 
 TEST(RouterHotkeyHold, AMenuOpeningUnderATapLeavesNothingPressed) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.key(a.buttons, BTN_Z, 0, 1020);
@@ -1632,7 +1663,7 @@ TEST(RouterHotkeyHold, AMenuOpeningUnderATapLeavesNothingPressed) {
 }
 
 TEST(RouterHotkeyHold, ADirectionInTheComboNeverReachesTheGame) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.host.padBatches.clear();
     a.key(a.buttons, BTN_Z, 1, 1000);
@@ -1650,7 +1681,7 @@ TEST(RouterHotkeyHold, ADirectionInTheComboNeverReachesTheGame) {
 
 // A controller of player 1's without stick clicks: Start + Select as well, for as long as it is there.
 TEST(RouterHotkeyHold, AControllerWithoutStickClicksBringsStartAndSelect) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     const auto startSelectR1 = [&a](int64_t ms) {
         a.host.calls.clear();
@@ -1693,7 +1724,7 @@ TEST(RouterHotkeyHold, AControllerWithoutStickClicksBringsStartAndSelect) {
 }
 
 TEST(RouterHotkeyHold, AGameThatEndsUnderTheComboLeavesNothingForTheNext) {
-    Arc a({{pp::kOverlayPathKey, "a"}});
+    Arc a({{pp::kOverlayPathKey, "a"}, {android::hkcombo::kProp, "BUTTON_THUMBL+BUTTON_THUMBR"}});
     runWithProfile(&a);
     a.key(a.buttons, BTN_Z, 1, 1000);
     a.key(a.buttons, BTN_C, 1, 1050);

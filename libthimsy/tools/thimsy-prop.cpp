@@ -338,7 +338,7 @@ Source deviceSource(const json::Value& d, const std::string& path, int* warnings
     // as games get them (nano/platform/linux/ButtonMapPaths.cpp, CU-ARCD-LABELS-3).
     const json::Value& faces = d["pad"]["face_layout"];
     if (faces.isString()) addUnique(&src, "ro.thimsy.device.face_layout", faces.asString());
-    // "0" where the handheld's own buttons have no L3 or no R3: Nano's hotkey combo is Start + Select then
+    // "0" where the handheld's own buttons have no L3 or no R3: Nano offers only Start + Select as the hotkey combo then
     // (NanoDeviceKeys.cpp fromDeviceProps, CU-COMBO-DEFAULT-2), as thimsy-padd decides from the same rows. A
     // pad block with no buttons writes nothing.
     const json::Value& padButtons = d["pad"]["buttons"];

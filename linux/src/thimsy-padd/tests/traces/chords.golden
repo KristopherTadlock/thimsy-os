@@ -65,6 +65,18 @@ set sys.thimsy.padd.pads="2:2"
 5000 set sys.thimsy.padd.fn_hold="5000"
 5100 set sys.thimsy.padd.fn_hold="0"
 9000 set sys.thimsy.padd.fn="0"
+9010 pad EV_KEY BTN_THUMBL 1
+9010 pad EV_SYN SYN_REPORT 0
+9020 pad EV_KEY BTN_THUMBR 1
+9020 pad EV_SYN SYN_REPORT 0
+9030 pad EV_KEY BTN_TR 1
+9030 pad EV_SYN SYN_REPORT 0
+9040 pad EV_KEY BTN_TR 0
+9040 pad EV_SYN SYN_REPORT 0
+9050 pad EV_KEY BTN_THUMBR 0
+9050 pad EV_SYN SYN_REPORT 0
+9060 pad EV_KEY BTN_THUMBL 0
+9060 pad EV_SYN SYN_REPORT 0
 9230 chord hotkey save_state player 1
 9230 route save_state fallback: none
 9270 chord tap 317 player 1

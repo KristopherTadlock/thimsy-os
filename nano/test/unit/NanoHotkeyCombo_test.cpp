@@ -12,7 +12,6 @@
 #include "NanoChordAxes.h"
 #include "NanoHotkeyCombo.h"
 #include "NanoJson.h"
-#include "NanoPadRemap.h"
 #include "nano_test_util.h"
 
 using namespace android;
@@ -69,13 +68,6 @@ TEST(HotkeyCombo, ResolveSharedCases) {
     }
 }
 
-// The setting's row shows this value while nothing is chosen, so it must be what resolve gives then.
-TEST(HotkeyCombo, DefaultValueIsWhatUnsetResolvesTo) {
-    for (const bool sticks : {true, false}) {
-        EXPECT_EQ(hkcombo::resolve("", "", sticks).value(), hkcombo::defaultValue(sticks));
-    }
-}
-
 // A controller of player 1's with no stick clicks: Start + Select as well, unless there is no combo at all.
 TEST(HotkeyCombo, StartSelectTooSharedCases) {
     const njson::Value doc = cases();
@@ -124,11 +116,12 @@ TEST(HotkeyCombo, ButtonsAndSlots) {
     EXPECT_EQ(c.slotOfLinux(318), 1);
     EXPECT_EQ(c.slotOfLinux(315), -1);
     EXPECT_EQ(c.slotOfKeycode(106), 0);
-    EXPECT_EQ(hkcombo::startSelect().value(), hkcombo::defaultValue(false));
+    EXPECT_EQ(hkcombo::startSelect().value(), "BUTTON_START+BUTTON_SELECT");
     EXPECT_EQ(hkcombo::startSelect().slotOfLinux(314), 1);   // BTN_SELECT
     EXPECT_EQ(hkcombo::indexOfLinux(317), 2);
     EXPECT_EQ(hkcombo::indexOfLinux(304), -1);
-    const hkcombo::Combo off;
+    const hkcombo::Combo off = hkcombo::resolve("", "", true);   // nothing chosen
+    EXPECT_FALSE(off.enabled);
     EXPECT_EQ(off.value(), "NONE");
     EXPECT_EQ(off.slotOfLinux(315), -1);
     EXPECT_EQ(off.linuxCode(0), -1);
@@ -208,25 +201,6 @@ TEST(HotkeyCombo, TapSharedCases) {
             }
         }
     }
-}
-
-// What Nano stores as it starts, the user's Button Combo Map on L3 + R3 included.
-TEST(HotkeyCombo, StoredSharedCases) {
-    const njson::Value doc = cases();
-    const njson::Value* list = doc.find("combo_stored");
-    ASSERT_TRUE(list && list->isArray() && !list->arr.empty());
-    for (const auto& c : list->arr) {
-        EXPECT_EQ(hkcombo::stored(c.getString("combo"), c.getString("legacy"), c.getBool("stick_clicks"),
-                                  c.getBool("sticks_mapped")),
-                  c.getString("want"))
-                << c.getString("name");
-    }
-    // The map's entry, in either order and among others.
-    EXPECT_TRUE(padremap::mapsPair("310+311=316,318+317=314", 317, 318));
-    EXPECT_TRUE(padremap::mapsPair("0x13d+0x13e=314", 317, 318));
-    EXPECT_FALSE(padremap::mapsPair("317+310=314,318+311=315", 317, 318));
-    EXPECT_FALSE(padremap::mapsPair("317+318", 317, 318));
-    EXPECT_FALSE(padremap::mapsPair("", 317, 318));
 }
 
 TEST(HotkeyCombo, ResetKeepsThePair) {

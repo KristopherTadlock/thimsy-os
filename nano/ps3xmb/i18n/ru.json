@@ -2441,7 +2441,7 @@
  "Games get %s": "Игры получают %s",
  "On Slide Down": "При сдвиге вниз",
  "On Slide Up": "При сдвиге вверх",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "В игре показанные кнопки работают как %s для горячих клавиш; удержание 3 с выходит. Если они нужны игре, выберите другие или Выключено.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "В игре две выбранные здесь кнопки работают как %s для горячих клавиш; удержание 3 с выходит. По умолчанию выключено.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "Включено: кнопку выхода нужно удерживать секунду, чтобы случайное нажатие не закрыло игру.",
  "Open %s": "Открыть %s",
  "Opening...": "Открытие...",

@@ -78,7 +78,8 @@
 //   A function button that went down with the menu shown and is still held once it has closed makes no
 //   chord over the game: Start and the Button Map Button open nothing (and stay from the game), any
 //   other key runs no hotkey and is the game's, and no trigger chord is on. Its 10 s emergency stays.
-//   The hotkey combo (hkcombo::step): L3 + R3 by default, or Start + Select. Each of its buttons is kept
+//   The hotkey combo (hkcombo::step): Off until the user picks L3 + R3 or Start + Select, and then no pad
+//   button is kept from the game or late for it but with the function button. Each of a combo's buttons is kept
 //   from the game while it is held (the owner, 2026-12-30: "those inputs need to be held from the game or
 //   app until release"). Let go without having been part of the combo, the game gets it then, as one short
 //   tap (a Tap action). Once both are down the game gets nothing of them, nor of any button pressed after
@@ -207,7 +208,7 @@ struct ChordConfig {
     // Button Map Button, but a hotkey: the profile's disc_next (nano-144's nanoIsDiscButton).
     Phys disc = Phys::West;
     // The hotkey combo in effect (hkcombo::resolve); not enabled: off.
-    android::hkcombo::Combo combo = android::hkcombo::resolve("", "", /*stickClicks=*/true);
+    android::hkcombo::Combo combo;
     bool bindings = true;         // sys.gammaos.bindings.enabled (Controller Bindings)
     bool swap = false;            // persist.gammaos.gamepad.abxy_swap
     // Toolbox's "%s Button Opens Quick Menu" (persist.gammaos.nano.mode_quick_settings) through

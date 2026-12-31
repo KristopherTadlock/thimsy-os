@@ -1432,7 +1432,7 @@
  "On": "Ενεργό",
  "On Slide Down": "Στο σύρσιμο προς τα κάτω",
  "On Slide Up": "Στο σύρσιμο προς τα πάνω",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "Στο παιχνίδι, αυτά τα κουμπιά δουλεύουν όπως το %s για συντομεύσεις· 3 δευτ. κράτημα κάνει έξοδο. Αν τα θέλει το παιχνίδι, επιλέξτε άλλα ή Ανενεργό.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "Στο παιχνίδι, τα δύο κουμπιά που επιλέγετε εδώ δουλεύουν όπως το %s για συντομεύσεις· 3 δευτ. κράτημα κάνει έξοδο. Ανενεργό από προεπιλογή.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "Ενεργό: το κουμπί εξόδου πρέπει να κρατηθεί για ένα δευτερόλεπτο, ώστε μια ολίσθηση να μην κλείσει το παιχνίδι.",
  "Open": "Άνοιγμα",
  "Open %s": "Άνοιγμα %s",

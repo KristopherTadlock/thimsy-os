@@ -26,11 +26,16 @@ The checks owed by the PR 160 work, on Android and Linux, are in [device-checks.
   - dual screen: the game on the monitor pauses and the built-in screen's app is not covered (`am start` has no `--display` yet);
   - summon-to-first-frame of the map stays within its budget, and `getprop aaudio.mmap_policy` per SoC (only for the opt-in `sigstop`).
 
-### Hotkey combo L3 + R3, and nothing of a hotkey in the game (CU-COMBO-DEFAULT, CU-HOTKEY-HOLD, 2026-12-30): host-tested, device checks open
+### Hotkey combo off by default, and nothing of a hotkey in the game (CU-COMBO-DEFAULT, CU-HOTKEY-HOLD, 2026-12-30): host-tested, device checks open
 
 Android (Cube) and Linux (RG ARC, where L3 and R3 are Z and C), unless one is named.
 
-- [ ] An install whose Hotkey Combo was never set: the row says L3 + R3. One with Start + Select chosen: it still says so after the update.
+- [ ] An install whose Hotkey Combo was never set: the row says Off, and lists L3 + R3 first. One with Start + Select chosen: it still says so after the update.
+- [ ] With it off: L3 held in a PlayStation 2 game sprints from the press on; L3 + R3 + R1 and Start + Select + R1 save nothing, and neither pair held 3 s quits. The function button + R1 saves, held it quits (goes Home on the RG ARC), a tap opens the Quick Menu.
+- [ ] With it off: a DS game's L3 and R3 swap and change the screens at the press; the browser's tabs close and open at the press; Select + R1 still turns Mouse Mode on.
+
+The rest with Hotkey Combo on L3 + R3, unless the check names another:
+
 - [ ] In a RetroArch game L3 + R3 + R1 saves as R1 is let go, also with R3 pressed two seconds after L3. The game does nothing for any of the three. Held 3 s, the two quit.
 - [ ] In a game that uses L3 (a PlayStation 2 one): a short click works as before; held, the game acts once as it is let go.
 - [ ] L3 + R3 held, a stick and the D-pad moved, all let go in different orders: the game's character does not move, and nothing stays pressed or tilted afterwards. The same with a stick held before the combo: the character walks on until the stick is let go.
@@ -44,7 +49,7 @@ Android (Cube) and Linux (RG ARC, where L3 and R3 are Z and C), unless one is na
 - [ ] Android, a Wii game with the Remote: Select held, R3 clicked opens Home as R3 is let go.
 - [ ] The same controller with the browser in front: Start + Select + R1 opens no address bar and no tab.
 - [ ] L3 clicked twice quickly in a 30 fps game: two clicks.
-- [ ] A Button Combo Map entry for L3 + R3 made before the update: it still acts, and the Hotkey Combo row says Start + Select.
+- [ ] A Button Combo Map entry for L3 + R3 made before the update: it still acts, and the Hotkey Combo row says Off.
 - [ ] `getevent -lp` on an RG Rotate, a Retroid Pocket Classic, a GKD 350H Ultra, a ZPG A1 Unicorn, a TrimUI Brick and a MagicX Zero 40, Mini Zero 28 and XU20 V32: whether they have BTN_THUMBL and BTN_THUMBR (their `stick_clicks` in `mods/device-keys.json` is not confirmed).
 
 ### Analog triggers in hotkey chords (parity-10, #131): host-tested, device checks open
@@ -60,7 +65,7 @@ On an RG ARC-D or ARC-S (`controls.md` 6.2, DECISIONS.md CU-PARITY-10):
 - [ ] A DualSense as player 2: press guide and pull R2 fully at the same moment, then ease R2 back slowly with guide held: fast forward, and no acceleration at any point.
 - [ ] A Custom Button Action rule on R2 (a keyboard key): on the Xbox pad as player 2, pulling R2 past halfway fires the action and the car does not accelerate until R2 is let go.
 - [ ] Hold Select + Start (the combo armed), let go of Start only, keep Select held, pull R2: the car does not accelerate; it does at the next pull once Select is let go too (CU-HOTKEY-HOLD-1; with Hotkey Combo on Start + Select, or L3 + R3 likewise).
-- [ ] Pull the pad's USB cable while R2 is held, reconnect: the hotkey combo (L3 + R3 by default) and function chords still work.
+- [ ] Pull the pad's USB cable while R2 is held, reconnect: the hotkey combo (L3 + R3 chosen) and function chords still work.
 - [ ] Merge Controllers on with one Xbox pad: the first and third checks on player 1 behave as before this change (regression check).
 
 ### Button Map for Flycast and Mupen64Plus on Linux (parity-11, #132): host-tested, device checks open

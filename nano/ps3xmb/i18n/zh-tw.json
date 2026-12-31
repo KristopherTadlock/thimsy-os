@@ -2441,7 +2441,7 @@
  "Games get %s": "遊戲取得 %s",
  "On Slide Down": "向下滑動時",
  "On Slide Up": "向上滑動時",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "遊戲中，所示按鍵在快速鍵上等同 %s 鍵；按住 3 秒退出。若遊戲需要這些按鍵，請選擇其他組合或關閉。",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "遊戲中，此處所選的兩個按鍵在快速鍵上等同 %s 鍵；按住 3 秒退出。預設為關閉。",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "啟用：退出鍵需按住一秒，避免誤觸而關閉遊戲。",
  "Open %s": "開啟 %s",
  "Opening...": "開啟中...",

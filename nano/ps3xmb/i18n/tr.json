@@ -2441,7 +2441,7 @@
  "Games get %s": "Oyunlar %s alır",
  "On Slide Down": "Aşağı Kaydırıldığında",
  "On Slide Up": "Yukarı Kaydırıldığında",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "Oyunda gösterilen düğmeler kısayollar için %s gibi çalışır; 3 sn basılı tutmak çıkar. Bir oyun bunları kullanıyorsa başkasını veya Kapalı'yı seçin.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "Oyunda burada seçilen iki düğme kısayollar için %s gibi çalışır; 3 sn basılı tutmak çıkar. Varsayılan olarak kapalı.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "Açık: çıkış düğmesi bir saniye basılı tutulmalıdır; böylece yanlışlıkla basmak oyunu kapatmaz.",
  "Open %s": "Aç: %s",
  "Opening...": "Açılıyor...",

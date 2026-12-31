@@ -1432,7 +1432,7 @@
  "On": "Päällä",
  "On Slide Down": "Liu'ussa alas",
  "On Slide Up": "Liu'ussa ylös",
- "In a game, the buttons shown work like %s for hotkeys; holding them 3 s quits. If a game needs them, choose another or Off.": "Pelissä näytetyt painikkeet toimivat kuin %s pikanäppäimille; 3 s pito poistuu. Jos peli tarvitsee niitä, valitse muut tai Pois.",
+ "In a game, the two buttons chosen here work like %s for hotkeys; holding them 3 s quits. Off by default.": "Pelissä kaksi tässä valittua painiketta toimivat kuin %s pikanäppäimille; 3 s pito poistuu. Oletuksena pois.",
  "On: the quit button must be held for a second, so a slip cannot close the game.": "Päällä: lopetuspainiketta on pidettävä painettuna sekunti, jotta lipsahdus ei sulje peliä.",
  "Open": "Avaa",
  "Open %s": "Avaa %s",

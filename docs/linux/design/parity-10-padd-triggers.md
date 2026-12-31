@@ -1,7 +1,7 @@
 # padd: block analog triggers during hotkey chords, and L2/R2 keys for unmerged axis-only pads
 > Design and implementation (bb399dfe and later). Part of the Linux parity plan of 2026-12-20 (plan item 10 of 21).
 
-> Changed 2026-12-30 (CU-COMBO-DEFAULT, CU-HOTKEY-HOLD in DECISIONS.md): the hotkey combo is L3 + R3 by default. It arms with another button held and has no 200 ms window, and it holds the triggers back until both of its buttons are let go. The text below is as it was written.
+> Changed 2026-12-30 (CU-COMBO-DEFAULT, CU-HOTKEY-HOLD in DECISIONS.md): the hotkey combo is off until the user chooses one. A chosen one arms with another button held and has no 200 ms window, and it holds the triggers back until both of its buttons are let go. The text below is as it was written.
 
 ## Problem
 

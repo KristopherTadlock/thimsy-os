@@ -365,8 +365,8 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 ### combo-D2: the default
 - Plan: D2 (recommended: Start + Select, as before).
 - Chosen: Start + Select. An update from a build with Start + Select Hotkeys Off gets Hotkey Combo Off.
-- Changed 2026-12-30 (owner): L3 + R3, or Start + Select without stick clicks (docs/linux/DECISIONS.md CU-COMBO-DEFAULT).
-- To change: `kDefaultSticks` in NanoHotkeyCombo.h, `hotkeyCombo` in ThimsyDeviceKeys.java, `hotkeyCombo` in gammapad's BrowserMode.cpp and the row's default in NanoMenuPS3Menu.cpp.
+- Changed 2026-12-30 (owner): Off until the user chooses one (docs/linux/DECISIONS.md CU-COMBO-DEFAULT).
+- To change: `resolve` in NanoHotkeyCombo.h, `hotkeyCombo` in ThimsyDeviceKeys.java, `hotkeyCombo` in gammapad's BrowserMode.cpp and the row's default in NanoMenuPS3Menu.cpp.
 
 ### combo-D3: the combo's buttons still reach the game
 - Plan: D3 (recommended: delivered).

@@ -79,7 +79,7 @@ Map builtin();
 // The keys with no table where thimsy-prop has written what device.json declares (Linux, whose padd
 // sends the function button as BTN_MODE): ro.thimsy.device.function_label, the name printed on it, and
 // ro.thimsy.device.function_only, "1" with no Back button. With neither set (Android) this is builtin().
-// ro.thimsy.device.stick_clicks "0": the pad has no L3 or no R3, so the hotkey combo is Start + Select.
+// ro.thimsy.device.stick_clicks "0": the pad has no L3 or no R3, so L3 + R3 is not offered as the hotkey combo.
 Map fromDeviceProps(const std::function<std::string(const std::string&)>& prop);
 
 // Picks the table entry for this device. prop returns a system property's value ("" when unset).
@@ -97,9 +97,6 @@ inline std::string functionPrompt() { return current().functionPrompt(); }
 // The hotkey combo in effect now (NanoHotkeyCombo.h): persist.gammaos.hotkeys.combo, read on each
 // call, with the old Start + Select Hotkeys switch while it is unset, and this device's stick clicks.
 hkcombo::Combo hotkeyCombo();
-// Stores what hkcombo::stored gives, at Nano's start and after a change of the Button Combo Map: the
-// hotkeys' default never takes L3 + R3 from a map the user made of them. True when it wrote.
-bool storeHotkeyCombo();
 // The combo's name in texts ("L3 + R3"), "" when it is off.
 inline std::string comboPrompt() { return hotkeyCombo().label(); }
 
