@@ -2063,7 +2063,7 @@ TEST(ButtonMapSetting, TheArcsButtonsAreAsPrintedOutsideRetroArch) {
         const PadModel m = pad(tag, ctx);
         std::map<std::string, std::string> out;
         for (const Row& row : build(env, ctx, m, catalog()).rows)
-            out[row.consoleId.empty() ? row.consoleName : row.consoleId] = rowKeys(row, m);
+            out.emplace(row.consoleId.empty() ? row.consoleName : row.consoleId, rowKeys(row, m));   // X before Select + X
         return out;
     };
     for (const int tag : {1, 2}) {   // the same letters on both pads
