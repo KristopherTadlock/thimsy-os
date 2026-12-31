@@ -129,8 +129,7 @@ LINUX_MAY_ADD = re.compile(
     r"|ROMs/[^/]+/(?:[^/]+/)*(?:(?:opera|yabasanshiro|mame|fbneo|cdata)/(?:[^/]+/)*[^/]+|scd_[A-Za-z]+\.brm)$"
     r"|Thimsy/theme\.json$"
     r"|Thimsy/playlists/[^/]+\.m3u8$"
-    r"|Thimsy/PortMaster\.img$"
-    r"|Thimsy/PortMaster/"
+    r"|(?:ROMs/)?ports/"                           # PortMaster's (4.20)
     r"|ES-DE/gamelists/[^/]+/gamelist\.xml$"
     r"|ES-DE/collections/custom-[^/]+\.cfg$"
     r"|ES-DE/downloaded_media/)")
@@ -543,16 +542,17 @@ class Vectors(unittest.TestCase):
         self.assertNotEqual(BESIDE_ROM.match("ROMs/snes/USA/Game.srm").group("folders"),
                             BESIDE_ROM.match("ROMs/snes/Europe/Game.srm").group("folders"))
 
-    def test_portmaster_image_is_linux_only_card_data(self):
-        """4.20 (OA-55 Q22): PortMaster is on the card in an ext4 image file, with a plain folder as the
-        fallback; nothing of it is in ROMs/ports/ or on the Android-written card."""
-        for rel in ("Thimsy/PortMaster.img", "Thimsy/PortMaster/ports/Game.sh"):
+    def test_ports_are_ordinary_folders(self):
+        """4.20 (CU-PORTS-FOLDERS): PortMaster and its ports are in ROMs/ports/, or in the ports/ another system
+        made; no image file is made any more, and an older one is only emptied and deleted."""
+        for rel in ("ROMs/ports/Game.sh", "ROMs/ports/game/data.bin", "ROMs/ports/PortMaster/control.txt",
+                    "ROMs/ports/.home/.config/game/save", "ports/Game.sh"):
             with self.subTest(file=rel):
                 self.assertRegex(rel, LINUX_MAY_ADD)
-        self.assertNotRegex("ROMs/ports/Game.sh", LINUX_MAY_ADD)
-        self.assertFalse((ANDROID / "Thimsy/PortMaster.img").exists())
+        self.assertNotRegex("Thimsy/PortMaster.img", LINUX_MAY_ADD)
+        self.assertFalse((ANDROID / "ROMs/ports/PortMaster").exists())
         text = DOC.read_text(encoding="utf-8")
-        for name in ("Thimsy/PortMaster.img", "/storage/ports"):
+        for name in ("Thimsy/PortMaster.img", "/storage/ports", "ROMs/ports/.home/"):
             self.assertIn(name, text)
 
     def test_no_clash_copies_or_fallback_on_the_card(self):

@@ -28,7 +28,7 @@ Where this comes from:
 - RetroArch's live config on Android moves to device storage; under OA-56 its live file holds the set in use (the card set while the card is in use, else the local set), with nothing synced; the card slot (markers, kept copies, put-back) is dropped (4.17, 4.24).
 - With the card out, an emulator whose shared storage is on the card starts from an internal fallback, merged back when the card returns. *(Replaced by OA-56, below.)*
 - A system with no emulator set on a device is disabled on that device until the user picks one (4.20).
-- PortMaster is on the card with the ROMs, for Linux only, in an ext4 image file, `Thimsy/PortMaster.img` (4.20).
+- PortMaster and its ports are ordinary folders on the card with the ROMs, `ROMs/ports/`, for Linux only (4.20).
 - On Linux the card is the boot card's exFAT game partition; a second slot works like Android's card slot (1.1, 4.24).
 - A set's id is the platform and the raw chip serial (4.24).
 
@@ -110,7 +110,7 @@ Schemas of Thimsy's new files (`card.json`, a set's `device.json`, `picks.json`,
 
 Shipped Android builds never check a `version` field (INTEROP-AUDIT.md). So:
 
-- **Changes are additive only.** A new file, a new field or a new folder. Never a new meaning for an existing field. `devices/`, `theme.json`, the playlists and `Thimsy/PortMaster.img` are new; shipped builds leave them alone (plan §6.3).
+- **Changes are additive only.** A new file, a new field or a new folder. Never a new meaning for an existing field. `devices/`, `theme.json`, the playlists and what PortMaster has in `ROMs/ports/` are new; shipped builds leave them alone (plan §6.3).
 - **Labels are kept.** No writer removes or rewrites an existing `<altemulator>` or `<alternativeEmulator>`. From the per-device change on, neither build writes them at all; Android reads them once, at migration (OA-55 Q5, plan §2.3). Older builds and the real ES-DE app read only these labels, and they stay valid.
 - **`names.json` and `index.json` keep their absolute form**, which every build reads and writes; relative keys would be pruned or cleared by every shipped build (check.md B1, B2). Linux writes them that way too (4.11, OA-64 A30).
 - **The ROMDirectory re-root rule stays "only when the stored folder is missing"**, widened only to "or the stored id is a known alias of this card" (check.md B6).
@@ -206,8 +206,9 @@ A path to an id that is neither mounted nor an alias is a missing volume. Nothin
     theme.json                          the theme, shared (4.26)                  both
     playlists/<name>.m3u8               music playlists (4.22)                    both
     emulators/*.json                    user emulator definitions (4.23)          user
-    PortMaster.img                      PortMaster, its runtimes, the ports and   Linux
-                                        their list, an ext4 image (4.20)
+    PortMaster.img                      the ports of an older Linux build, an     Linux
+                                        ext4 image; moved to ROMs/ports/ and
+                                        deleted (4.20)
   .thimsy-installer.json                what the Universal Installer wrote:       the installer
                                         path, sha256, origin (4.28)
 ```
@@ -318,7 +319,7 @@ Read by both as a theme root. Downloaded themes go to the theme card's `ES-DE/th
 - Folder names are ES-DE system names. Aliases are read (`esdeCanonSystemName`), never written.
 - **RetroArch's in-game saves and save states sit beside the ROM** (OA-55, 4.17): shipped Android builds put them here (their `retroarch.cfg` has `savefiles_in_content_dir` and `savestates_in_content_dir` true), and builds with this contract keep them here on both platforms. Every core and every device uses the one save beside the ROM. The files and folders a core keeps itself in its save folder (`opera/per_game/`, `yabasanshiro/backup.bin`, `mame/`, Sega CD's `scd_U.brm`) are here too. So are the files of a game with several discs: RetroArch's disc index file, `<game>.ldci`, which Nano writes too when a disc is picked, and the resume points Nano puts aside for the other discs, `<game>.nano-disc<N>.state.auto`, or `<game>.nano-prev.state.auto` and `<game>.nano-prev<N>.state.auto` (N from 2 to 99) for one whose disc is not known or whose disc's place is in use (`NanoDiscs.h`, `NanoDiscs.cpp`), each with its `.png` when it has one.
 - **RetroArch's screenshots are here too,** beside the game, on both platforms (`screenshots_in_content_dir` true; on Linux since CU-CARD-FILES-11).
-- `ROMs/androidgames/<name>.app` holds one package name on its first line (Android only; `/` and what follows it are ignored). `ROMs/scummvm/*.scummvm` holds a ScummVM game id on its first line. `ROMs/ports/` is Android ES-DE's `ports` system; Linux's PortMaster ports are not here but in `Thimsy/PortMaster.img` (4.20).
+- `ROMs/androidgames/<name>.app` holds one package name on its first line (Android only; `/` and what follows it are ignored). `ROMs/scummvm/*.scummvm` holds a ScummVM game id on its first line. `ROMs/ports/` is Android ES-DE's `ports` system and holds Linux's PortMaster ports: `<name>.sh` and a folder for each (4.20).
 - Both scan by extension, so `.srm`, `.state*` and screenshot files are never listed as games.
 
 ### 4.14 `bios/`
@@ -455,10 +456,10 @@ The same emulator on both platforms shares one `SAVEDATA` and one `PPSSPP_STATE`
 - **A system with no emulator set on a device is disabled on that device by default** (OA-55 Q15): one with no system pick in this device's set and no image default, such as GameCube on a device too weak to ship Dolphin, or a custom system another device added. The user enables it by choosing an emulator as this device's default for that system, which writes the system pick (4.25). `enabled` in `systems.json` is not written for this: it stays the library's choice, and a system shows on a device only when both allow it (plan §2.6).
 - Such a system's games, saves and settings on the card are left untouched for the devices that run it.
 - A system can be enabled when an emulator definition on the device gives it a launch entry for this platform (4.27) and the device profile says the device can run it, so no card format changes when stronger devices arrive.
-- **PortMaster is on the card, for Linux** (OA-55 Q22, replacing OA-50). PortMaster, its runtimes, the ports, their saves, their launch scripts and the ports' game list are on the partition that holds the ROMs, in `Thimsy/PortMaster.img`: an ext4 image file that thimsy-session loop-mounts at `/storage/ports`, so ports that use symbolic links work (decided by the coordinator, for owner audit). When the image cannot be made or mounted, a plain folder, `Thimsy/PortMaster/` *(name proposed)*, is the fallback. The image is made at the first start of PortMaster or of a port (4 GiB *(guess)*), grown while unmounted when it is nearly full, and needs an exFAT card: FAT32 holds no file over 4 GiB.
-- **What a port saves in its home folder** is in the image too, in `.home/` beside the ports (CU-CARD-FILES-16).
-- **Portable between Linux devices, card only.** Removing the card removes the ports and their list. With two cards that both have PortMaster, the card set for emulator files is used (4.24). No PortMaster file is kept on device storage.
-- **Android leaves it alone.** It never reads, writes or deletes `Thimsy/PortMaster.img` or `Thimsy/PortMaster/`, and its Ports system stays disabled. `ROMs/ports/` stays Android ES-DE's `ports` system; Linux's Ports system lists the launch scripts in the image, not `ROMs/ports/` (`docs/linux/research/portmaster.md` §4, §5).
+- **PortMaster is on the card, for Linux** (OA-55 Q22, replacing OA-50; the owner, 2026-12-30, CU-PORTS-FOLDERS: "Yes, switch"). Its ports are ordinary folders in `ROMs/ports/`: `<name>.sh` beside `<name>/` with the game and its saves, `gamelist.xml`, and `PortMaster/` with the program, its settings and runtimes. thimsy-session shows the folder at `/storage/ports`. Nothing is reserved. A card with scripts in `ports/` at its top and no `ROMs/ports/` keeps that folder. Older Linux builds had all of it in an ext4 image file, `Thimsy/PortMaster.img`; its ports are moved to `ROMs/ports/` and the file is then deleted. What cannot be moved is named in `ROMs/ports/.thimsy-move/image/not-moved.txt`, and the image stays. Names there that begin with `.thimsy-` are Thimsy's own marks.
+- **What a port saves in its home folder** is in `ROMs/ports/.home/` (CU-PORTS-FOLDERS-5). The folder itself is on the device, as ports make links in it and the card holds none.
+- **Portable between Linux devices.** Removing the card removes the ports and their list. The ports of one card are used at a time: the one that has ports, and when both have, the card set for emulator files (4.24). Without a card PortMaster uses a folder on the device, whose ports go to the next card's `ROMs/ports/`.
+- **Android leaves it alone.** It never writes or deletes PortMaster's files in `ROMs/ports/` or `Thimsy/PortMaster.img`, and its Ports system stays disabled. `ROMs/ports/` is also Android ES-DE's `ports` system; Linux lists the `.sh` files in it.
 
 ### 4.21 `Thimsy/settings.ini` (removed)
 
@@ -623,7 +624,7 @@ Between any two devices that use one card, whatever their platform:
 | Emulator settings and the launch configuration (picks, `systems.json`'s launch fields) | per device: each device's set rides on the card in `devices/<id>/` and is used only by that device (OA-46) |
 | RetroArch `.lpl` playlists | per platform (OA-23) |
 | Thimsy's own settings, scraper accounts | never on the card (OA-47) |
-| PortMaster and its ports | Linux only: on the card in `Thimsy/PortMaster.img`, shared by every Linux device using the card; Android leaves it alone (OA-55 Q22) |
+| PortMaster and its ports | Linux only: on the card in `ROMs/ports/`, shared by every Linux device using the card; Android leaves it alone (OA-55 Q22) |
 | Systems with no emulator on a device | kept on the card; disabled on that device until the user picks an emulator (OA-22, OA-55 Q15) |
 
 | From | To | Arrives | Does not arrive |
@@ -639,7 +640,7 @@ Between any two devices that use one card, whatever their platform:
   - a missing `format.json`, `card.json`, `picks.json` or `theme.json`, and a partial set (no `device.json`);
   - other devices' sets in `devices/` (left alone, never deleted);
   - save and state files of cores it does not have, beside the ROM or in RetroArch's own folders (left alone);
-  - a `Thimsy/PortMaster.img` (Android leaves it alone; Linux mounts it, 4.20);
+  - PortMaster's folders in `ROMs/ports/`, or an older build's `Thimsy/PortMaster.img` (Android leaves both alone; Linux moves the image's ports out, 4.20);
   - a `systems.linux.json` or `Thimsy/settings.ini` (ignored, never written);
   - gamelists and media from mainline ES-DE;
   - temporary files left by a pull.
@@ -650,7 +651,7 @@ Between any two devices that use one card, whatever their platform:
   - resolves forms (c) and (d);
   - treats an id in `card.json`'s aliases as this card;
   - skips `devices/` in its emulator_config move;
-  - never reads, writes or deletes `Thimsy/PortMaster.img`.
+  - never writes or deletes what PortMaster has in `ROMs/ports/`, nor `Thimsy/PortMaster.img`.
 
 ## 8. Tests
 
@@ -663,7 +664,7 @@ Between any two devices that use one card, whatever their platform:
 - collection lines are kept verbatim;
 - no file the card had is gone;
 - no `emulator_config/conflicts/` or `emulator_config/fallback/` folder is written (OA-56);
-- every file Linux added is one this contract lets Linux write: the library files (`es_settings.xml`, gamelists, collections, `downloaded_media/`, `es_systems.xml`, `format.json`, `systems.json`, `names.json`, `index.json` and a damaged `names.json` or `index.json` set aside; 4.1 to 4.4, 4.6 to 4.8, 4.11, 4.12), its own set, `card.json`, `theme.json`, playlists, `Thimsy/PortMaster.img` or its fallback folder, saves and states beside the ROM with the disc files (4.13) and the files a core keeps itself there, the BIOS folders the emulator definitions name (4.14), and shared storage in the per-emulator folders (4.17 to 4.20);
+- every file Linux added is one this contract lets Linux write: the library files (`es_settings.xml`, gamelists, collections, `downloaded_media/`, `es_systems.xml`, `format.json`, `systems.json`, `names.json`, `index.json` and a damaged `names.json` or `index.json` set aside; 4.1 to 4.4, 4.6 to 4.8, 4.11, 4.12), its own set, `card.json`, `theme.json`, playlists, PortMaster's files in `ROMs/ports/` (4.20), saves and states beside the ROM with the disc files (4.13) and the files a core keeps itself there, the BIOS folders the emulator definitions name (4.14), and shared storage in the per-emulator folders (4.17 to 4.20);
 - each RetroArch save and state Linux added sits beside its own ROM (4.17), and none is in a save-family or per-core folder;
 - nothing Thimsy owns holds an absolute card path;
 - every Cube prefix in the card's files is in `card.json`'s aliases;
@@ -700,7 +701,7 @@ From INTEROP-AUDIT.md and its reports, and from `per_device_config_plan.md` §8.
 | G3, C-6: Linux RetroArch saves to ext4, states unset | HIGH | Linux | the image's `retroarch.cfg` ships `savefiles_in_content_dir` and `savestates_in_content_dir` true and the four sort keys false, as Android's does (4.17; CU-FIRST-IMAGE-3, no device has shown it); `Launcher.cpp` writes `/run/thimsy/ra-append.cfg` and passes `--appendconfig`, its folder keys from RetroArch's definition |
 | OA-52, OA-53, OA-55: shared storage; RetroArch's live config on Android on device storage | HIGH | shared, Android-surface, AOSP and Linux | plan §8: `NanoSdMove.cpp` `emuMoveStart` moves the definitions' shared storage, RetroArch's settings staying on device storage; `EmulatorFiles::point` (links on `/storage`, keys, binds through thimsy-session) and the device's own shared root with no card in use (OA-56); `raLaunchConfig`, `retroarchConfigFile()` and the framework's `NanoRetroArchConfig.java` name RetroArch's live config on device storage (OA-55 Q9) |
 | OA-55 Q15: systems with no emulator on this device are shown | MED | shared, Android-surface | `NanoMenuXmb.cpp` `loadSystemsConfig` disables them on this device; `NanoMenuPS3EmuCatalog.cpp`: choosing a system's emulator enables it (4.20) |
-| OA-55 Q22: PortMaster has no home on Linux | MED | Linux | `linux/src/thimsy-session` loop-mounts `Thimsy/PortMaster.img` from the chosen card at `/storage/ports`, makes and grows it, and unmounts it before the card goes; Linux's Ports system lists its scripts (4.20, plan §8.3) |
+| OA-55 Q22: PortMaster has no home on Linux | MED | Linux | `linux/src/thimsy-session` shows the card's `ROMs/ports/` at `/storage/ports`, and moves the ports of an older `Thimsy/PortMaster.img` there; Linux's Ports system lists its scripts (4.20, plan §8.3) |
 | OA-54: per-emulator tables in code | MED | shared, Android-surface | `nano/NanoEmuDefs.cpp` (new, `user_emulators_plan.md` phase 1) loads the definitions; `NanoEmuSync`'s `items()`, `raDirKeys` and the Dolphin and hakuX link lists become the shipped definitions' data, with no change of behaviour (plan §2.8) |
 | G7: BIOS on the card unusable on Linux | HIGH | Linux, via OA-4 | `NanoBiosWorker.cpp` slot-base check (557-575) and `NanoBiosUtil.cpp` `canonical` behind the platform; `NanoRaConfig.cpp` `retroarchConfigFile` gains Linux's system folder; copy rules for Flycast BIOS (4.16 `copies`) |
 | G6, N5: `packageInstalled` fails open | HIGH | Linux, via OA-4 | `NanoMenuXmb.cpp` `NanoMenu::packageInstalled` (3357) to `Emulators::installed`, failing closed on Linux; emulator_config move and app-mirror sync report unsupported on Linux |
