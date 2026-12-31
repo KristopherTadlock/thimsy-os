@@ -100,9 +100,12 @@ FAMILIES: Dict[str, Dict[str, Any]] = {
         # it is first handed to the allocator (BOOT-1S 1.1; the owner, 2026-12-28: "Yes, allow it"). Now it
         # is cleared as it is given out, before a program or the kernel gets it (init_on_alloc, on in the
         # kernel's config).
+        # rg_arc_restart_off_ms=120: the RG Arc's panel is switched off with one wait at a restart, not two
+        # (patch 0125, CU-RESTART-4). No other panel reads it.
         "bootargs": "init=/init rootfstype=erofs ro rootwait=15 gpt quiet loglevel=3 "
                     "vt.global_cursor_default=0 console=ttyS2,1500000n8 snd_usb_audio.index=-4,-4,-4,-4 "
-                    "driver_async_probe=Goodix-TS init_on_free=0",
+                    "driver_async_probe=Goodix-TS init_on_free=0 "
+                    "panel_sitronix_st7701.rg_arc_restart_off_ms=120",
         "magic": b"THIMSFIT",
     },
 }
