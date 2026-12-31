@@ -804,6 +804,7 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] Browser Mode moves and scrolls as on Android at the same settings: the pointer, the stick wheel, the held d-pad's speeding up; cursor mode is still on after the Quick Menu, and each change of it shows the banner (CU-GROUP-PARITY-B-5).
 - [ ] Nano's keyboard opens on the field's text and, for Ctrl+L, on the current address; empty and masked for a password.
 - [ ] Internet Browser, Internet Search and Go to URL over a running game replace it with the browser; Go to URL with the browser kept running opens that page (CU-GROUP-PARITY-B-2).
+- [ ] FONTS-19: m.youtube.com opens in Internet Browser on a device with a narrow screen, plays a video, and the browser does not go back to the menu (off screen on the RG ARC-D, 2026-12-30: ends without `/etc/fonts/local.conf`, loads with it).
 - [ ] The memory pressure limits (300 MB at or below the low-memory cutoff, six tenths of the memory above it) and the floor for tabs in the background (350 MB available on the ARC-D) are set from device check 6's numbers.
 - [ ] A download is refused with a message.
 

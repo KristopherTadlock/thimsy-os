@@ -118,7 +118,7 @@ class ShippedApps(unittest.TestCase):
         for name in fonts:
             with self.subTest(font=name):
                 self.assertIn("`%s`" % name, section)
-        for version in re.findall(r"(?m)^THIMSY_FONTS_(?:NOTO_\w+_)?VERSION = ([\d.]+)$", mk):
+        for version in re.findall(r"(?m)^THIMSY_FONTS_(?:NOTO_\w+_|DEJAVU_)?VERSION = ([\d.]+)$", mk):
             self.assertRegex(section, r"(?m)^\| [\w ]+ %s \|" % re.escape(version))
         for package in re.findall(r"(?m)^\|[^|]*\| `([\w-]+)` \| https://", section):
             self.assertTrue((LINUX / "package" / package).is_dir(), package)
