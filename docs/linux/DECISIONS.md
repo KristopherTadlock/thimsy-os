@@ -5669,3 +5669,31 @@ On a handheld, PortMaster opened from Applications logged "Permission denied" fo
 - **CU-PM-HOME-2, PortMaster moves nothing to the card.** `start` makes the links to the card and no more. A file PortMaster made new stays on the device until the next port's start moves it. PortMaster runs as `app`, ports as `game`: moving, it could not see the files that a port kept behind the home has open, and what that port wrote afterwards would be lost.
 - **CU-PM-HOME-4, older data is copied, not linked (review; amends CU-PORTS-FOLDERS-5).** The takeover of `/storage/.local/share` used hard links. In a launch, `/storage/.local/share` is a mount of its own (LaunchViews.cpp), and `link` across mounts fails, so on a device with such data the ports' home was never made. It is a plain copy now. *The price:* room on the data partition for a second copy, until a port's start moves it to the card. Each entry needs its size and 8 MiB to spare; without that, what was copied is removed, the old `HOME` stays, and the next start tries again (and copies the entries that did fit once more). From reading the code; not seen on a device.
 - **CU-PM-HOME-3, `/dev/tty0` is left.** `PortMaster.sh` tries to open up the console and write to it. Without sudo both fail and only print a line. Nothing to see is lost, as the screen is drawn through KMS; giving programs the console would loosen its rights.
+
+## CU-MTP-GAME (2026-12-31, branch `mtp-background`): MTP during a game, logging only
+
+The owner: "oh mtp can't start while a game is playing", "mtp should be a background thread for sure". Android's behaviour (MTP works whatever is in front) is the standard.
+
+- *What the code shows.* MTP already runs in the background: `umtprd` is its own process outside the launch's cgroup, and the `Usb` module needs nothing from Nano or the game to see a cable and start it. In the ARC-D's log the session loop ran during the game and no `cable` line appeared between the pull and 9 s after the game ended. Whether the cable was put back before the game ended is not known, and neither is the cause of the stall during the game. So nothing about how a connection is made changed.
+- *Added to settle it on the next device run:* the log lines in `linux/docs/session.md` "Usb" (UDC state changes while a connection is up or coming up, what extcon reads at a udc, extcon or power_supply uevent, lost uevents). A power_supply uevent is only logged: acting on it would be a fix for a cause not shown.
+
+## CU-MTP-STALL (2026-12-31, branch `mtp-background`): an upload that stalls or is aborted ends cleanly
+
+A patch to uMTP Responder 1.8.1 (`linux/gpl/patches/umtprd/`, written for Thimsy, GPL-3.0-or-later). Read in the 1.8.1 source: an upload's read had no time limit; a Cancel signal that landed before `read()` was lost; Device Reset was only acknowledged; after DISABLE the reader could stay in `read()` with the ep0 thread waiting to join it; a failed or short `write()` and a failed USB read were both answered with OK.
+
+- *Stall.* One `read()` of an upload (at most 8 KiB, from the SendObject command on) that gets nothing for 30 s ends the responder with exit code 3. The session's `Usb` module starts another after its back-off (1 s the first time) and binds again: `exited` to `Backoff` to `StartResponder` (`core/UsbGadget.cpp`), already covered by `UsbConnection.AResponderThatEndsIsStartedAgain`, so the session did not change.
+- *Why 30 s does not end a healthy transfer.* The time counts only while waiting for the computer. A card's flush happens in `write()`, which is not timed, however long it takes. At USB full speed a read is filled in milliseconds. What is left is a computer that itself stops for 30 s in the middle of a file (its source disk or network share hanging): that upload is ended. The value is a build constant (`UMTP_STALL_MS`); not tried against real computers yet.
+- *Which file is deleted.* Only one that did not exist when the upload was announced (`O_EXCL` at SendObjectInfo), is still the same inode, and lacks some of its announced bytes. An overwritten file is already truncated by 1.8.1 at SendObjectInfo: it stays, and the log says it is incomplete. An edit in place (SendPartialObject) is never deleted. A file of 4 GiB or more has no announced size and counts as incomplete whenever its upload does not end normally.
+- *Also deleted* after Cancel, Device Reset, DISABLE, SIGTERM (the session's unplug and sleep) and a failed write or read. Not after a power cut or SIGKILL.
+- *Write errors.* The rest of the data is still read, then the computer gets Store Full (no space), Object Too Large, or Incomplete Transfer. Errors the kernel reports only at write-back are not seen (`sync_when_close` stays off).
+- *Not changed.* A computer that ends the data early with a short packet still gets OK (the log shows both byte counts). A download the computer stops reading has no time limit.
+- *Tests:* `tests/test_umtprd_patch.py`: the patched responder built for the host with its endpoints on packet sockets, one case for each of the above; needs gcc and the source archive, so it is skipped where either is missing.
+
+## CU-MTP-GAME (2026-12-31, branch `mtp-background`): the PHY could keep a computer to itself
+
+Kernel patch `gpl/board/rk3566/linux/patches/0109` (RK3566 is the only family here with this driver). Read in the 7.3.5 source of `phy-rockchip-inno-usb2.c`: a second run of `rockchip_usb2phy_otg_sm_work` while charger detection was running set `vbus_attached` without telling extcon, and the run at the end of the detection then saw no change. Such a second run comes from another bvalid interrupt, the first run after PHY init or the USB host notifier. It leaves extcon empty with the cable in, so the session never starts MTP.
+
+- That run now returns and changes nothing; the detection's own last run announces the cable.
+- PHY exit, which cancels the detection work, now switches the detection sources off and forgets a detection that was not finished; with the return alone it would stay "running" until the cable was pulled.
+- Not shown to be what the owner saw: no device run. The logging above tells on the next one.
+- Not changed: the interrupt and the work item can still run the state machine at the same time (no lock), and a detection whose cable is pulled runs to its end unannounced, as before.

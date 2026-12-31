@@ -3028,6 +3028,9 @@ void Session::drainUevents() {
     if (!uevents_) return;
     std::vector<Uevent> list;
     if (!uevents_->read(&list)) log("reading uevents failed");
+    if (const unsigned n = uevents_->takeOverflows()) {
+        log("uevents were lost: the receive buffer overflowed " + std::to_string(n) + " time(s)");
+    }
     for (const Uevent& ev : list) handleUevent(ev);
 }
 

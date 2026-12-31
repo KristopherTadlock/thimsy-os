@@ -89,6 +89,8 @@ class UsbModule : public Module {
     // false only for the retry timer's own look, which does not open a new window of looks.
     bool ensureSupported(Context& ctx, bool event);
     void readCable(Context& ctx);
+    void noteUevent(Context& ctx, const Uevent& ev);   // logs only
+    std::string readUdc(Context& ctx);                  // the UDC's state, logged when it changed
     void readDrives(Context& ctx);
     void applyDrives(Context& ctx);
     void adopt(Context& ctx, pid_t pid);
@@ -117,6 +119,8 @@ class UsbModule : public Module {
     bool debug_ = false;                               // USB Debugging (persist.thimsy.usb.debug)
     bool debugLinkUp_ = false;                         // usb0 + udhcpd are up
     bool noExtconLogged_ = false;
+    std::map<std::string, std::string> noted_;   // noteUevent's last line, by source
+    std::string udc_;                            // readUdc's last state
     bool retryable_ = false;      // unsupported for a reason that can change (no UDC yet, prepare)
     int retriesLeft_ = 0;         // the timer's looks left in this window (kSupportedRetries)
     std::string unsupportedWhy_;  // the last reason logged, so a retry does not repeat it

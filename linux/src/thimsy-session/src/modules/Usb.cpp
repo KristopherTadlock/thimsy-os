@@ -31,6 +31,7 @@ void UsbModule::declare(Declarations& d) {
     d.verb(kVerbPrefix)
         .uevents("extcon")
         .uevents("udc")
+        .uevents("power_supply")   // only logged (noteUevent): a charger's news with no cable's
         .watch(kFirstFrameKey)
         .watch(bootmarks::kDeferredDoneKey)
         .watch(kVolumesSerialKey)
@@ -115,7 +116,7 @@ void UsbModule::adopt(Context& ctx, pid_t pid) {
     sync_.adopt(have, bound_);
     conn_.adopt(pid, ctx.now());
     shown_ = true;   // that session's computer may have gone since
-    conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
+    conn_.setUdcState(readUdc(ctx), ctx.now());
     // The debug link of that session too: run() keeps it, or ends it when USB Debugging went off.
     debugLinkUp_ = io_->adoptDebugLink();
     pid_ = pid;
@@ -194,13 +195,51 @@ std::string UsbModule::onRequest(Context& ctx, const Request& r) {
     return "ok";
 }
 
-void UsbModule::onUevent(Context& ctx, const Uevent&) {
+void UsbModule::onUevent(Context& ctx, const Uevent& ev) {
+    // The charger's news never changes what this module does; it is only noted.
+    if (ev.subsystem == "power_supply") {
+        if (conn_.supported()) noteUevent(ctx, ev);
+        return;
+    }
     // A udc or extcon uevent is the controller arriving (or its role changing): the moment an
     // unsupported gadget may become supported (Usb.h).
     if (!ensureSupported(ctx, true)) return;
     readCable(ctx);
-    if (conn_.active()) conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
+    noteUevent(ctx, ev);
+    if (conn_.active()) conn_.setUdcState(readUdc(ctx), ctx.now());
     run(ctx);
+}
+
+// What the kernel shows when it says something about the port, logged when it differs from the last
+// time for that source: a cable that is not seen is then either no uevent, or an extcon that reads
+// nothing while the charger reads online.
+void UsbModule::noteUevent(Context& ctx, const Uevent& ev) {
+    std::string source = ev.subsystem;
+    std::string line;
+    if (source == "power_supply") {
+        const std::string name = ev.get("POWER_SUPPLY_NAME", "?");
+        source += " " + name;
+        line = "online=" + ev.get("POWER_SUPPLY_ONLINE", "-") + ", ";
+    }
+    if (gadget_.cable == "extcon") {
+        std::string extcon = io_->extconState();
+        std::replace(extcon.begin(), extcon.end(), '\n', ' ');
+        line += "extcon " + extcon + ", ";
+    }
+    line += std::string("cable ") + toString(conn_.cable()) + ", udc " + io_->udcState(gadget_.udc);
+    std::string& last = noted_[source];
+    if (line == last) return;
+    last = line;
+    ctx.log("uevent " + source + ": " + line);
+}
+
+std::string UsbModule::readUdc(Context& ctx) {
+    const std::string state = io_->udcState(gadget_.udc);
+    if (state != udc_) {
+        udc_ = state;
+        ctx.log("udc " + state);
+    }
+    return state;
 }
 
 void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
@@ -238,7 +277,7 @@ void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::st
 void UsbModule::onTimer(Context& ctx, int) {
     if (!ensureSupported(ctx, false)) return;   // the retry timer, while unsupported
     if (gadget_.cable == "udc") readCable(ctx);
-    if (conn_.active()) conn_.setUdcState(io_->udcState(gadget_.udc), ctx.now());
+    if (conn_.active()) conn_.setUdcState(readUdc(ctx), ctx.now());
     conn_.tick(ctx.now());
     run(ctx);
 }

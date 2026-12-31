@@ -1197,3 +1197,51 @@ TEST(UsbSlotMount, IsAsStrictAsTheDrivesOwnMount) {
     }
     EXPECT_EQ(usb::slotMountFlags(false) & MS_RDONLY, 0ul);
 }
+
+// A game is running: Nano has exited and says nothing more. A cable pulled and put back connects
+// from the extcon uevent alone.
+TEST(UsbModule, AReplugNeedsNothingFromNano) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.cable("USB=0\nSDP=0\n");
+    r.io->udc = "not attached";
+    r.advance(5 * 60 * 1000);
+    r.io->calls.clear();
+    r.cable("USB=1\nSDP=1\n");
+    EXPECT_TRUE(r.io->count("start"));
+    r.advance(usb::kBindFirstMs);
+    EXPECT_TRUE(r.io->count("bind fcc00000.usb"));
+}
+
+TEST(UsbModule, AChargersNewsWithNoCableIsLoggedOnceAndChangesNothing) {
+    UsbRig r;
+    r.startModule();
+    r.setKey(usb::kFirstFrameKey, "1");
+    Uevent ev;
+    ev.action = "change";
+    ev.subsystem = "power_supply";
+    ev.env["POWER_SUPPLY_NAME"] = "usb";
+    ev.env["POWER_SUPPLY_ONLINE"] = "1";
+    r.io->extcon = "USB=1\nSDP=1\n";   // changed with no extcon uevent: only noted
+    r.io->calls.clear();
+    r.host->uevent(ev);
+    r.host->uevent(ev);
+    EXPECT_TRUE(r.io->calls.empty());
+    EXPECT_EQ(r.key(usb::kStateKey), "unplugged");
+    size_t lines = 0;
+    for (const std::string& l : r.svc.logs) {
+        if (l.find("uevent power_supply usb: online=1, extcon USB=1 SDP=1") != std::string::npos) ++lines;
+    }
+    EXPECT_EQ(lines, 1u);
+}
+
+TEST(UsbModule, TheUdcsStatesAreLogged) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    EXPECT_TRUE(r.svc.logged("udc configured"));
+    r.io->udc = "suspended";
+    r.advance(usb::kPollMs);
+    EXPECT_TRUE(r.svc.logged("udc suspended"));
+}

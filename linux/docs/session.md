@@ -2097,6 +2097,15 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
 |---|---|---|
 | `usb:transfer:on` | Nano's USB row (W40-D8b, `nanoplat::UsbTransfer`). Keeps a connection that is up; tries a failed one again now. There is no off: transfer is always on, as nano-144 (CU-W40-D8-2). | `ok`; `error:unsupported` without a gadget; `error:unknown request usb:...` for anything else |
 
+- **A game in front changes nothing here.** The module needs nothing from Nano after its first frame
+  (latched), and `umtprd` is a process of its own, outside the launch's cgroup.
+- **What the log says** (for a cable not seen, or a copy that stalls): `udc <state>` for each change
+  of the UDC's state seen while a connection is up or coming up (read once a second and at a udc or
+  extcon uevent; with no connection there is no such line, so none does not mean the state stayed);
+  `uevent <source>: ...` with the extcon's lines, the cable held and the UDC, at a udc, extcon or
+  power_supply uevent whose reading differs from that source's last one (a power_supply uevent is
+  only logged, it never connects); and from the session, `uevents were lost` when the kernel's
+  receive buffer overflowed.
 - **At start, and again while unsupported.** No `usb.gadget` block: `sys.thimsy.usb.supported=0`
   for good (device.json does not change under a running session). No `/sys/class/udc/<udc>` yet --
   the port in host role at boot, a controller probing late -- or a gadget that could not be made
@@ -2161,6 +2170,10 @@ Responder (`umtprd`) and the UDC's bind. Its rules are pure code in `src/core/Us
   (`mount:<name>` again) and the eject answers `error:busy: a computer is copying a file on it`;
   another failure answers `error:its file transfer slot could not be detached`. With no computer,
   or a drive in no slot, the eject runs as before.
+- **A stalled or aborted upload** (CU-MTP-STALL, the patch in `linux/gpl/patches/umtprd/`). `umtprd`
+  ends itself with exit code 3 when a computer sends nothing for 30 s in the middle of a file; the
+  module starts another after its back-off, as for any `umtprd` that ends. Its log has a line for
+  Cancel, Device Reset, a disabled function and each file's end, with the byte counts.
 - **The end.** Unplug, the sleep step and the session's stop: the UDC unbound, `umtprd` sent SIGTERM,
   the slot binds detached and `sys.thimsy.usb.serial` bumped. A `umtprd` that ends on its own while
   the computer is there is `failed:responder`, and a fresh connection starts after 1, 2, 5, 10 and
