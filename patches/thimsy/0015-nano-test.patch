@@ -50555,7 +50555,7 @@ index 00000000000..ecaeffd6bdd
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 new file mode 100644
-index 00000000000..2bc93c87706
+index 00000000000..1632cc1bce4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoButtonMap_test.cpp
 @@ -0,0 +1,2425 @@
@@ -52624,7 +52624,7 @@ index 00000000000..2bc93c87706
 +        const PadModel m = pad(tag, ctx);
 +        std::map<std::string, std::string> out;
 +        for (const Row& row : build(env, ctx, m, catalog()).rows)
-+            out[row.consoleId.empty() ? row.consoleName : row.consoleId] = rowKeys(row, m);
++            out.emplace(row.consoleId.empty() ? row.consoleName : row.consoleId, rowKeys(row, m));   // X before Select + X
 +        return out;
 +    };
 +    for (const int tag : {1, 2}) {   // the same letters on both pads
