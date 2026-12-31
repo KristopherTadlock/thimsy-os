@@ -452,6 +452,18 @@ class Needs(util.TestCase):
             with self.subTest(installs=installs):
                 self.assertEqual(self.build(installs)[1], every)
 
+    def test_azahar_s_game_goes_and_comes_by_its_own_emulator(self):
+        game = "local  n3ds/A.3dsx  license=MIT  needs=azahar"
+        self.write("licenses/n3ds/LICENSE.txt", "n3ds license")
+        self.write("local/n3ds/A.3dsx", "a")
+        self.assertNotIn("sdcard/ROMs/n3ds/A.3dsx", self.build("BR2_PACKAGE_DOLPHIN=y\n", extra=[game])[1])
+        for installs in ("BR2_PACKAGE_THIMSY_AZAHAR=y\n",
+                         "apk  azahar.apk  name=Azahar  package=org.azahar_emu.azahar  url=x\n"):
+            with self.subTest(installs=installs):
+                got = self.build(installs, extra=[game])[1]
+                self.assertIn("sdcard/ROMs/n3ds/A.3dsx", got)
+                self.assertNotIn("sdcard/ROMs/gc/C.dol", got)
+
     def test_the_pack_s_emptied_folders_go(self):
         _, got = self.build("", pack=True)
         self.assertEqual([n for n in got if {"gc", "wii"} & set(n.split("/"))], [])
@@ -470,5 +482,6 @@ class Needs(util.TestCase):
 
     def test_the_real_lists(self):
         needs = {t: f["needs"] for _, t, f in br.parse(f"{util.MODS}/bundled-roms.txt") if "needs" in f}
-        self.assertEqual(needs, {"gc/Vacpyre.dol": "dolphin", "wii/chro.mono.dol": "dolphin"})
-        self.assertEqual(br.installed([f"{util.MODS}/added-apps.txt"]), {"dolphin"})
+        self.assertEqual(needs, {"gc/Vacpyre.dol": "dolphin", "wii/chro.mono.dol": "dolphin",
+                                 "n3ds/Anarch.3dsx": "azahar"})
+        self.assertEqual(br.installed([f"{util.MODS}/added-apps.txt"]), {"dolphin", "azahar"})

@@ -64,8 +64,8 @@ class RealLists(unittest.TestCase):
         lines = (REPO / "mods" / "bundled-roms.txt").read_text(encoding="utf-8").splitlines()
         self.assertEqual([line for line in lines if line.startswith("upstream")], [])
 
-    def test_no_tier_has_dolphin_s_games(self):
-        """No Linux image selects Dolphin, so none gets the GameCube or Wii pack-in. When one does, its
+    def test_no_tier_has_dolphin_s_or_azahar_s_games(self):
+        """No Linux image selects Dolphin or Azahar, so none gets the GameCube, Wii or 3DS pack-in. When one does, its
         build gets them by itself (scripts/bundled_roms.py NEEDS) and this test changes with it."""
         sys.path.insert(0, str(LINUX / "tools"))
         sys.path.insert(0, str(REPO / "scripts"))

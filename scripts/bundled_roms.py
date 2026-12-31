@@ -21,7 +21,7 @@ the list names, adds each "add" game after checking its sha256, copies each
 "local" file from LOCAL_DIR, and creates each "folder" line's folder. A line with
 base=nano is only for the 1.4.4 (Nano) base, base=1.2 only for the 1.2 base.
 
-A line with needs=dolphin ships only when the build installs Dolphin, as
+A line with needs=dolphin or needs=azahar ships only when the build installs that emulator, as
 --installs=FILE says: the file naming what it installs, Android's
 added-apps.txt or Linux's build-time defconfig (NEEDS has what counts in each).
 Without it the game, its license file and its media are left out, and so are a
@@ -75,6 +75,8 @@ FIELDS = {"license", "url", "sha256", "member", "base", "needs"}
 NEEDS = {
     "dolphin": (r"^apk .*  package=org\.dolphinemu\.dolphinemu(  |\s*$)",
                 r"^BR2_PACKAGE_(THIMSY_|LIBRETRO_)?DOLPHIN(_EMU)?=y\s*$"),
+    "azahar": (r"^apk .*  package=org\.azahar_emu\.azahar(  |\s*$)",
+               r"^BR2_PACKAGE_(THIMSY_|LIBRETRO_)?(AZAHAR|CITRA)=y\s*$"),
 }
 # What reading a damaged archive raises, or a web page saved in an archive's place.
 ARCHIVE_ERRORS = (EOFError, KeyError, OSError, tarfile.TarError, zipfile.BadZipFile, zlib.error, lzma.LZMAError)
