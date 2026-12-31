@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT
 """hakuX's launch wrapper (linux/package/hakux/hakux-run, DECISIONS.md CU-HAKUX-LINUX-2) under a POSIX shell on a
-temporary root (THIMSY_ROOT): the games folders it gives, where the cache goes, the display's card and PanVK's opt-in.
+temporary root (THIMSY_ROOT): the games folders it gives, where the cache goes, the display's card, PanVK's opt-in and its shortcuts.
 
 Standard library only; skipped without a shell (check_rcs.find_shells()).
 
@@ -44,22 +44,24 @@ class HakuxRun(unittest.TestCase):
         self.put("proc/mounts", MOUNTS)
         self.put("run/thimsy/family", "rk3566\n")
         self.put("stub", '#!/bin/sh\necho "games=$HAKUX_GAMES"\necho "home=$HAKUX_HOME"\n'
-                         'echo "panvk=${PAN_I_WANT_A_BROKEN_VULKAN_DRIVER:-}"\necho "caps=${HAKUX_HLE_CAPS:-}"\necho "card=${HAKUX_DRM_CARD:-}"\necho "args=$*"\nexit 3\n')
+                         'echo "panvk=${PAN_I_WANT_A_BROKEN_VULKAN_DRIVER:-}"\necho "caps=${HAKUX_HLE_CAPS:-}"\necho "debug=${PANVK_DEBUG:-}"\necho "card=${HAKUX_DRM_CARD:-}"\necho "args=$*"\nexit 3\n')
         os.chmod(self.root / "stub", 0o755)
 
     def put(self, name, text):
         (self.root / name).write_text(text, encoding="utf-8", newline="\n")
 
-    def start(self, *args, card_files=None, caps=None):
+    def start(self, *args, card_files=None, caps=None, debug=None):
         env = dict(os.environ, THIMSY_ROOT=self.root.as_posix(), HAKUX_BIN=(self.root / "stub").as_posix(),
                    MSYS2_ARG_CONV_EXCL="*", MSYS2_ENV_CONV_EXCL="*")
         for name in ("HAKUX_HOME", "HAKUX_DRM_CARD", "THIMSY_CARD_FILES", "PAN_I_WANT_A_BROKEN_VULKAN_DRIVER",
-                     "HAKUX_HLE_CAPS"):
+                     "HAKUX_HLE_CAPS", "PANVK_DEBUG"):
             env.pop(name, None)
         if card_files:
             env["THIMSY_CARD_FILES"] = card_files
         if caps is not None:
             env["HAKUX_HLE_CAPS"] = caps
+        if debug is not None:
+            env["PANVK_DEBUG"] = debug
         shell = SH if isinstance(SH, (list, tuple)) else [SH]
         p = subprocess.run([*map(str, shell), RUN.as_posix(), *args], capture_output=True, text=True, env=env,
                            timeout=60)
@@ -84,6 +86,18 @@ class HakuxRun(unittest.TestCase):
         self.assertEqual(self.start(caps="")[0]["caps"], "")   # the trial without it (TODO.md, hakuX on Linux, 14)
         self.put("run/thimsy/family", "rk3588\n")
         self.assertEqual(self.start()[0]["caps"], "")
+
+    def test_the_drivers_shortcuts_on_rk3566_only(self):
+        # Each flag is one the image's Mesa patch knows.
+        flags = self.start()[0]["debug"].split(",")
+        patch, = (LINUX / "package" / "mesa3d").glob("*/0006-panvk-*.patch")
+        for flag in flags:
+            self.assertIn('{"%s", PANVK_DEBUG_%s}' % (flag, flag.upper()), patch.read_text(encoding="utf-8"))
+        self.assertEqual(len(flags), 6)
+        self.assertEqual(self.start(debug="")[0]["debug"], "")
+        self.assertEqual(self.start(debug="trace")[0]["debug"], "trace")
+        self.put("run/thimsy/family", "rk3588\n")
+        self.assertEqual(self.start()[0]["debug"], "")
 
     def test_the_displays_card(self):
         self.assertEqual(self.start()[0]["card"], "")            # nothing there to tell by

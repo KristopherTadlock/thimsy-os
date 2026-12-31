@@ -1,0 +1,496 @@
+From: kris <6538032+KristopherTadlock@users.noreply.github.com>
+Date: Wed, 30 Dec 2026 20:30:00 -0800
+Subject: [PATCH] panvk: opt-in shortcuts for draw-heavy games on Bifrost (JM)
+
+For hakuX on the Mali-G52 (RK3566), against Mesa 26.3.3 (CU-HAKUX-LINUX-12).
+Each part runs only when PANVK_DEBUG names it; hakux-run names them on rk3566,
+so every other program gets the driver as it was:
+
+  cpu_index_scan  an index buffer's lowest and highest vertex found on the
+                  CPU instead of by a GPU job that splits the batch. Only for
+                  a program that writes its indices before it records the draw
+  big_slabs       larger command memory blocks
+  cpu_desc_copy   descriptor tables copied on the CPU instead of by GPU jobs
+  link_varyings   outputs the fragment shader doesn't read are left out
+  mediump         RelaxedPrecision arithmetic in 16 bits
+  index_hint      a draw's index range read from the 8 bytes before its indices
+
+Without a flag these lines still run and change nothing: a buffer records its
+memory and offset, a binding the host address of its indices and of its
+descriptor tables.
+
+Written for Thimsy OS with Claude; MIT, as the files it changes. Not sent to
+Mesa.
+---
+diff --git a/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c b/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c
+--- a/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c	2026-12-30 20:25:01.965656706 -0800
++++ b/src/panfrost/vulkan/bifrost/panvk_vX_meta_desc_copy.c	2026-12-30 20:25:02.065656693 -0800
+@@ -384,6 +384,64 @@
+    return panvk_priv_mem_dev_addr(shader->rsd);
+ }
+ 
++/* What the copy job does, on the CPU as the draw is recorded: a job per draw
++ * costs a small GPU more than a few descriptors cost here. A set that may be
++ * updated after it was bound is left to the job, images too (their attribute
++ * needs patching). */
++static bool
++copy_descs_on_cpu(const struct panvk_shader_desc_info *desc_info,
++                  const struct panvk_descriptor_state *desc_state,
++                  const struct panvk_shader_desc_state *shader_desc_state)
++{
++   if (!PANVK_DEBUG(CPU_DESC_COPY) ||
++       desc_info->others.count[PANVK_BIFROST_DESC_TABLE_IMG])
++      return false;
++
++   const uint32_t *map = panvk_priv_mem_host_addr(desc_info->others.map);
++   if (!map)
++      return false;
++
++   uint32_t total = 0;
++   for (uint32_t t = 0; t < ARRAY_SIZE(desc_info->others.count); t++) {
++      if (desc_info->others.count[t] && !shader_desc_state->host_tables[t])
++         return false;
++      total += desc_info->others.count[t];
++   }
++
++   for (uint32_t i = 0; i < total; i++) {
++      const uint32_t set_idx = COPY_DESC_HANDLE_EXTRACT_TABLE(map[i]);
++      const struct panvk_descriptor_set *set =
++         set_idx < MAX_SETS ? desc_state->sets[set_idx] : NULL;
++
++      if (!set || !set->descs.host || !set->layout ||
++          (set->layout->flags &
++           VK_DESCRIPTOR_SET_LAYOUT_CREATE_UPDATE_AFTER_BIND_POOL_BIT))
++         return false;
++   }
++
++   for (uint32_t t = 0, h = 0; t < ARRAY_SIZE(desc_info->others.count); t++) {
++      const uint32_t size =
++         t == PANVK_BIFROST_DESC_TABLE_UBO ? 8 : PANVK_DESCRIPTOR_SIZE;
++      uint8_t *dst = shader_desc_state->host_tables[t];
++
++      for (uint32_t i = 0; i < desc_info->others.count[t]; i++, h++) {
++         const struct panvk_descriptor_set *set =
++            desc_state->sets[COPY_DESC_HANDLE_EXTRACT_TABLE(map[h])];
++         const uint32_t idx = COPY_DESC_HANDLE_EXTRACT_INDEX(map[h]);
++
++         if (idx < set->desc_count)
++            memcpy(dst + i * size,
++                   (const uint8_t *)set->descs.host +
++                      (size_t)idx * PANVK_DESCRIPTOR_SIZE,
++                   size);
++         else
++            memset(dst + i * size, 0, size);
++      }
++   }
++
++   return true;
++}
++
+ VkResult
+ panvk_per_arch(meta_get_copy_desc_job)(
+    struct panvk_cmd_buffer *cmdbuf,
+@@ -400,6 +458,9 @@
+    if (!copy_table)
+       return VK_SUCCESS;
+ 
++   if (copy_descs_on_cpu(desc_info, desc_state, shader_desc_state))
++      return VK_SUCCESS;
++
+    struct pan_nir_desc_copy_info copy_info = {
+       .img_attrib_table = shader_desc_state->img_attrib_table,
+       .desc_copy =
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c	2026-12-30 20:25:01.965656706 -0800
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_buffer.c	2026-12-30 20:25:01.433656785 -0800
+@@ -485,7 +485,7 @@
+    struct panvk_pool_properties desc_pool_props = {
+       .create_flags =
+          panvk_device_adjust_bo_flags(device, PAN_KMOD_BO_FLAG_WB_MMAP),
+-      .slab_size = 64 * 1024,
++      .slab_size = PANVK_DEBUG(BIG_SLABS) ? 512 * 1024 : 64 * 1024,
+       .label = "Command buffer descriptor pool",
+       .prealloc = true,
+       .owns_bos = true,
+@@ -509,7 +509,10 @@
+    struct panvk_pool_properties var_pool_props = {
+       .create_flags =
+          panvk_device_adjust_bo_flags(device, PAN_KMOD_BO_FLAG_NO_MMAP),
+-      .slab_size = 64 * 1024,
++      /* A buffer over the slab's size is not kept for the next recording. A
++       * frame of many big draws then has the kernel clear and map tens of
++       * megabytes each time, and lists hundreds of slabs in each submit. */
++      .slab_size = PANVK_DEBUG(BIG_SLABS) ? 2048 * 1024 : 64 * 1024,
+       .label = "Varying pool",
+       .prealloc = false,
+       .owns_bos = true,
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c	2026-12-30 20:25:01.965656706 -0800
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c	2026-12-30 20:25:02.061656693 -0800
+@@ -10,6 +10,10 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#if defined(__aarch64__)
++#include <arm_neon.h>
++#endif
++
+ #include "genxml/gen_macros.h"
+ 
+ #include "panvk_buffer.h"
+@@ -85,8 +89,9 @@
+ static bool
+ is_indirect_draw(const struct panvk_draw_data *draw)
+ {
++   /* With PANVK_DEBUG=cpu_index_scan an indexed draw may be a plain one. */
+    return draw->info.indirect.buffer_dev_addr != 0 ||
+-          draw->info.index.index_size != 0;
++          (draw->info.index.index_size != 0 && !PANVK_DEBUG(CPU_INDEX_SCAN));
+ }
+ 
+ static bool
+@@ -920,6 +925,14 @@
+       /* In case of indirect draw, the descriptor will be patched at runtime */
+       cfg.index_count = is_indirect_draw(draw) ? 1 : draw->info.vertex.count;
+ 
++      if (!is_indirect_draw(draw) && draw->info.index.index_size) {
++         cfg.indices = draw->info.index.buffer_dev_addr +
++                       (uint64_t)draw->info.index.offset *
++                          draw->info.index.index_size;
++         cfg.base_vertex_offset =
++            (int64_t)draw->info.vertex.base - draw->info.vertex.raw_offset;
++      }
++
+       cfg.low_depth_cull = cfg.high_depth_cull =
+          vk_rasterization_state_depth_clip_enable(rs);
+ 
+@@ -1767,6 +1780,92 @@
+    panvk_cmd_draw(cmdbuf, &draw);
+ }
+ 
++/* The lowest and highest of count indices, restart indices left out. false:
++ * there is none. */
++static bool
++index_range(const void *indices, uint32_t index_size, uint32_t count,
++            bool restart, uint32_t *min_out, uint32_t *max_out)
++{
++   uint32_t lo = UINT32_MAX, hi = 0, i = 0;
++
++   if (index_size == 2) {
++      const uint16_t *p = indices;
++      uint16_t l = UINT16_MAX, h = 0;
++#if defined(__aarch64__)
++      if (count >= 8) {
++         const uint16x8_t skip = vdupq_n_u16(restart ? UINT16_MAX : 0);
++         const uint16x8_t on = vdupq_n_u16(restart ? UINT16_MAX : 0);
++         uint16x8_t vl = vdupq_n_u16(UINT16_MAX), vh = vdupq_n_u16(0);
++         for (; i + 8 <= count; i += 8) {
++            const uint16x8_t v = vld1q_u16(p + i);
++            /* the restart index is the highest value: it never lowers the
++             * minimum, and counts as 0 for the maximum */
++            vl = vminq_u16(vl, v);
++            vh = vmaxq_u16(vh, vbicq_u16(v, vandq_u16(on, vceqq_u16(v, skip))));
++         }
++         l = vminvq_u16(vl);
++         h = vmaxvq_u16(vh);
++      }
++#endif
++      for (; i < count; i++) {
++         if (restart && p[i] == UINT16_MAX)
++            continue;
++         l = MIN2(l, p[i]);
++         h = MAX2(h, p[i]);
++      }
++      lo = l;
++      hi = h;
++      /* nothing but restart indices */
++      if (restart && lo == UINT16_MAX)
++         return false;
++   } else {
++      const uint8_t *p8 = indices;
++      const uint32_t *p32 = indices;
++      const uint32_t cut = index_size == 4 ? UINT32_MAX : UINT8_MAX;
++      for (; i < count; i++) {
++         const uint32_t v = index_size == 4 ? p32[i] : p8[i];
++         if (restart && v == cut)
++            continue;
++         lo = MIN2(lo, v);
++         hi = MAX2(hi, v);
++      }
++   }
++
++   *min_out = lo;
++   *max_out = hi;
++   return lo <= hi;
++}
++
++/* PANVK_DEBUG=index_hint: an application that knows a draw's index range can
++ * leave it in the 8 bytes before its first (16-bit) index: a mark XOR the
++ * index count, then the lowest index and, in the high half, the highest.
++ * 32-bit indices: the mark XOR the count, then the highest; the lowest is 0.
++ * Reading the indices back from uncached memory is slow. */
++static bool
++index_range_hint(const void *indices, uint32_t first, uint32_t index_size,
++                 uint32_t count, uint32_t *min_out, uint32_t *max_out)
++{
++   uint64_t h;
++
++   if (!PANVK_DEBUG(INDEX_HINT) || index_size < 2 ||
++       first < sizeof(h) / index_size)
++      return false;
++
++   memcpy(&h, (const uint8_t *)indices - sizeof(h), sizeof(h));
++   if ((uint32_t)h != (0x58444e49u ^ count))
++      return false;
++
++   if (index_size == 4) {
++      *min_out = 0;
++      *max_out = h >> 32;
++      return true;
++   }
++
++   *min_out = (h >> 32) & 0xffff;
++   *max_out = h >> 48;
++   return *min_out <= *max_out;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ panvk_per_arch(CmdDrawIndexed)(VkCommandBuffer commandBuffer,
+                                uint32_t indexCount, uint32_t instanceCount,
+@@ -1782,6 +1881,44 @@
+     * firstInstnace. */
+    assert(firstInstance < INT32_MAX);
+ 
++   /* The GPU finds a draw's index range with a chain of jobs, each waiting for
++    * the one before: a value write, a compute job that reads up to 1024
++    * indices one after the other in a single thread, one that patches the
++    * draw's descriptors, then the draw. An application that writes its indices
++    * before it records the draw, and says so (PANVK_DEBUG=cpu_index_scan), has
++    * them scanned here, and the draw is a plain one. */
++   const uint32_t isz = cmdbuf->state.gfx.ib.index_size;
++   if (PANVK_DEBUG(CPU_INDEX_SCAN) && cmdbuf->state.gfx.ib.host &&
++       ((uint64_t)firstIndex + indexCount) * isz <= cmdbuf->state.gfx.ib.size) {
++      const void *indices = (const uint8_t *)cmdbuf->state.gfx.ib.host +
++                            (uint64_t)firstIndex * isz;
++      uint32_t min, max;
++      if (!index_range_hint(indices, firstIndex, isz, indexCount, &min, &max) &&
++          !index_range(indices, isz, indexCount,
++                       cmdbuf->vk.dynamic_graphics_state.ia
++                          .primitive_restart_enable,
++                       &min, &max))
++         return;
++
++      struct panvk_draw_data direct = {
++         .info = {
++            .index = panvk_draw_info_index(cmdbuf, firstIndex),
++            .vertex.base = vertexOffset,
++            .vertex.raw_offset = min + vertexOffset,
++            .vertex.count = indexCount,
++            .instance.base = firstInstance,
++            .instance.count = instanceCount,
++            .prim = panvk_get_client_prim(cmdbuf),
++         },
++         .vertex_range = max - min + 1,
++         .padded_vertex_count =
++            padded_vertex_count(cmdbuf, max - min + 1, instanceCount),
++      };
++
++      panvk_cmd_draw(cmdbuf, &direct);
++      return;
++   }
++
+    struct pan_ptr indirect_index_alloc = panvk_cmd_alloc_dev_mem(
+       cmdbuf, desc, sizeof(struct VkDrawIndexedIndirectCommand), 8);
+ 
+diff --git a/src/panfrost/vulkan/panvk_buffer.c b/src/panfrost/vulkan/panvk_buffer.c
+--- a/src/panfrost/vulkan/panvk_buffer.c	2026-12-30 20:25:01.969656705 -0800
++++ b/src/panfrost/vulkan/panvk_buffer.c	2026-12-30 20:25:01.441656782 -0800
+@@ -89,6 +89,8 @@
+          *bind_status->pResult = VK_SUCCESS;
+ 
+       buffer->vk.device_address = mem->addr.dev + pBindInfos[i].memoryOffset;
++      buffer->mem = mem;
++      buffer->mem_offset = pBindInfos[i].memoryOffset;
+ 
+       panvk_address_binding_report(device, &buffer->vk.base,
+                                    buffer->vk.device_address, buffer->vk.size,
+diff --git a/src/panfrost/vulkan/panvk_buffer.h b/src/panfrost/vulkan/panvk_buffer.h
+--- a/src/panfrost/vulkan/panvk_buffer.h	2026-12-30 20:25:01.969656705 -0800
++++ b/src/panfrost/vulkan/panvk_buffer.h	2026-12-30 20:25:01.441656782 -0800
+@@ -14,6 +14,11 @@
+ 
+ struct panvk_buffer {
+    struct vk_buffer vk;
++
++   /* The memory bound and the buffer's place in it, for the index scan on the
++    * CPU (PANVK_DEBUG=cpu_index_scan). NULL for sparse buffers. */
++   const struct panvk_device_memory *mem;
++   uint64_t mem_offset;
+ };
+ 
+ VK_DEFINE_NONDISP_HANDLE_CASTS(panvk_buffer, vk.base, VkBuffer,
+diff --git a/src/panfrost/vulkan/panvk_cmd_desc_state.h b/src/panfrost/vulkan/panvk_cmd_desc_state.h
+--- a/src/panfrost/vulkan/panvk_cmd_desc_state.h	2026-12-30 20:25:01.969656705 -0800
++++ b/src/panfrost/vulkan/panvk_cmd_desc_state.h	2026-12-30 20:25:01.441656782 -0800
+@@ -30,6 +30,7 @@
+ struct panvk_shader_desc_state {
+ #if PAN_ARCH < 9
+    uint64_t tables[PANVK_BIFROST_DESC_TABLE_COUNT];
++   void *host_tables[PANVK_BIFROST_DESC_TABLE_COUNT];
+    uint64_t img_attrib_table;
+    uint64_t dyn_ssbos;
+ #else
+diff --git a/src/panfrost/vulkan/panvk_cmd_draw.h b/src/panfrost/vulkan/panvk_cmd_draw.h
+--- a/src/panfrost/vulkan/panvk_cmd_draw.h	2026-12-30 20:25:01.973656706 -0800
++++ b/src/panfrost/vulkan/panvk_cmd_draw.h	2026-12-30 20:25:01.441656782 -0800
+@@ -217,6 +217,7 @@
+       uint64_t dev_addr;
+       uint64_t size;
+       uint8_t index_size;
++      const void *host; /* mapped by the application, or NULL */
+    } ib;
+ 
+    struct {
+diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
+--- a/src/panfrost/vulkan/panvk_instance.c	2026-12-30 20:25:01.973656706 -0800
++++ b/src/panfrost/vulkan/panvk_instance.c	2026-12-30 20:25:01.449656782 -0800
+@@ -54,6 +54,12 @@
+    {"no_extended_va_range", PANVK_DEBUG_NO_EXTENDED_VA_RANGE},
+    {"hsr_prepass", PANVK_DEBUG_HSR_PREPASS},
+    {"no_crc", PANVK_DEBUG_NO_CRC},
++   {"cpu_index_scan", PANVK_DEBUG_CPU_INDEX_SCAN},
++   {"big_slabs", PANVK_DEBUG_BIG_SLABS},
++   {"cpu_desc_copy", PANVK_DEBUG_CPU_DESC_COPY},
++   {"link_varyings", PANVK_DEBUG_LINK_VARYINGS},
++   {"mediump", PANVK_DEBUG_MEDIUMP},
++   {"index_hint", PANVK_DEBUG_INDEX_HINT},
+    {NULL, 0},
+ };
+ 
+diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
+--- a/src/panfrost/vulkan/panvk_instance.h	2026-12-30 20:25:01.973656706 -0800
++++ b/src/panfrost/vulkan/panvk_instance.h	2026-12-30 20:25:01.457656781 -0800
+@@ -35,6 +35,12 @@
+    PANVK_DEBUG_NO_EXTENDED_VA_RANGE = 1 << 17,
+    PANVK_DEBUG_HSR_PREPASS = 1 << 18,
+    PANVK_DEBUG_NO_CRC = 1 << 19,
++   PANVK_DEBUG_CPU_INDEX_SCAN = 1 << 20,
++   PANVK_DEBUG_BIG_SLABS = 1 << 21,
++   PANVK_DEBUG_CPU_DESC_COPY = 1 << 22,
++   PANVK_DEBUG_LINK_VARYINGS = 1 << 23,
++   PANVK_DEBUG_MEDIUMP = 1 << 24,
++   PANVK_DEBUG_INDEX_HINT = 1 << 25,
+ };
+ 
+ extern uint64_t panvk_debug;
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c
+--- a/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c	2026-12-30 20:25:01.977656705 -0800
++++ b/src/panfrost/vulkan/panvk_vX_cmd_desc_state.c	2026-12-30 20:25:01.457656781 -0800
+@@ -191,6 +191,7 @@
+          return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+ 
+       shader_desc_state->tables[i] = ptr.gpu;
++      shader_desc_state->host_tables[i] = ptr.cpu;
+ 
+       if (i == PANVK_BIFROST_DESC_TABLE_UBO)
+          panvk_cmd_fill_dyn_ubos(desc_state, desc_info, ptr.cpu, desc_count);
+diff --git a/src/panfrost/vulkan/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/panvk_vX_cmd_draw.c
+--- a/src/panfrost/vulkan/panvk_vX_cmd_draw.c	2026-12-30 20:25:01.977656705 -0800
++++ b/src/panfrost/vulkan/panvk_vX_cmd_draw.c	2026-12-30 20:25:01.457656781 -0800
+@@ -1062,6 +1062,11 @@
+    VK_FROM_HANDLE(panvk_cmd_buffer, cmdbuf, commandBuffer);
+    VK_FROM_HANDLE(panvk_buffer, buf, buffer);
+ 
++   cmdbuf->state.gfx.ib.host =
++      buf && buf->mem && buf->mem->addr.host
++         ? (const uint8_t *)buf->mem->addr.host + buf->mem_offset + offset
++         : NULL;
++
+    if (buf) {
+       cmdbuf->state.gfx.ib.size = panvk_buffer_range(buf, offset, size);
+       assert(cmdbuf->state.gfx.ib.size <= UINT32_MAX);
+diff --git a/src/panfrost/vulkan/panvk_vX_shader.c b/src/panfrost/vulkan/panvk_vX_shader.c
+--- a/src/panfrost/vulkan/panvk_vX_shader.c	2026-12-30 20:25:01.981656704 -0800
++++ b/src/panfrost/vulkan/panvk_vX_shader.c	2026-12-30 20:25:02.061656693 -0800
+@@ -424,6 +424,8 @@
+       .shared_addr_format = nir_address_format_32bit_offset,
+       .min_ubo_alignment = 16,
+       .min_ssbo_alignment = 16,
++      /* RelaxedPrecision float math in 16 bits (PANVK_DEBUG=mediump) */
++      .mediump_16bit_alu = PANVK_DEBUG(MEDIUMP),
+       .debug_info = pan_want_debug_info(PAN_ARCH),
+    };
+ }
+@@ -522,6 +524,10 @@
+    struct mesa_blake3 blake3_ctx;
+    _mesa_blake3_init(&blake3_ctx);
+ 
++   const bool options[2] = {PANVK_DEBUG(LINK_VARYINGS), PANVK_DEBUG(MEDIUMP)};
++   if (options[0] || options[1])
++      _mesa_blake3_update(&blake3_ctx, options, sizeof(options));
++
+    if (state != NULL) {
+       /* This doesn't impact the shader compile but it does go in the
+        * panvk_shader and gets [de]serialized along with the binary so
+@@ -1014,6 +1020,19 @@
+    /* We're going to modify this so make our own copy to be nicer to callers */
+    struct pan_compile_inputs input = *compile_input;
+ 
++   if (PANVK_DEBUG(MEDIUMP) && nir->info.stage == MESA_SHADER_FRAGMENT) {
++      /* texture results that are only ever read as 16-bit floats */
++      nir_opt_16bit_tex_image_options tex16 = {
++         .rounding_mode = nir_rounding_mode_undef,
++         .opt_tex_dest_types = nir_type_float,
++      };
++      NIR_PASS(_, nir, nir_opt_algebraic);
++      NIR_PASS(_, nir, nir_opt_copy_prop);
++      NIR_PASS(_, nir, nir_opt_cse);
++      NIR_PASS(_, nir, nir_opt_dce);
++      NIR_PASS(_, nir, nir_opt_16bit_tex_image, &tex16);
++   }
++
+    pan_postprocess_nir(nir, &input, &shader->info);
+ 
+    if (noperspective_varyings && nir->info.stage == MESA_SHADER_VERTEX) {
+@@ -1684,6 +1703,27 @@
+    return result;
+ }
+ 
++/* Compiled together, the vertex shader's outputs that the fragment shader
++ * doesn't read are dropped, and with them their computation, their attribute
++ * and uniform loads and the memory they are written to. */
++static void
++link_vs_fs(nir_shader *vs, nir_shader *fs)
++{
++   NIR_PASS(_, fs, nir_opt_dce);
++   NIR_PASS(_, fs, nir_remove_dead_variables, nir_var_shader_in, NULL);
++
++   if (!nir_remove_unused_varyings(vs, fs))
++      return;
++
++   NIR_PASS(_, vs, nir_lower_global_vars_to_local);
++   NIR_PASS(_, vs, nir_opt_dce);
++   NIR_PASS(_, vs, nir_remove_dead_variables,
++            nir_var_shader_in | nir_var_shader_temp | nir_var_function_temp,
++            NULL);
++   nir_shader_gather_info(vs, nir_shader_get_entrypoint(vs));
++   nir_shader_gather_info(fs, nir_shader_get_entrypoint(fs));
++}
++
+ static VkResult
+ compile_shaders(struct vk_device *vk_dev, uint32_t shader_count,
+                 struct vk_shader_compile_info *infos,
+@@ -1708,6 +1748,13 @@
+       use_static_noperspective = true;
+    }
+ 
++   if (PANVK_DEBUG(LINK_VARYINGS) && shader_count == 2 &&
++       infos[0].stage == MESA_SHADER_VERTEX &&
++       infos[1].stage == MESA_SHADER_FRAGMENT &&
++       infos[0].next_stage_mask == VK_SHADER_STAGE_FRAGMENT_BIT &&
++       !infos[0].nir->xfb_info)
++      link_vs_fs(infos[0].nir, infos[1].nir);
++
+    /* Vulkan runtime passes us shaders in stage order */
+    for (i = 0; i < shader_count; i++) {
+       const uint32_t *noperspective_varyings_ptr =
