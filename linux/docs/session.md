@@ -780,7 +780,7 @@ configured holds for 10 s (coming up, a bus reset, the responder started again),
 `Usb` keeps the doze for Screen Timeout (`persist.thimsy.system.screen_off_timeout`, 60 s when unset)
 counted from the unplug (with a computer still on the cable, from the hold's end); Never keeps it up.
 A wake ends that wait, a computer back holds again, and a closed lid does not wait (an explicit
-sleep). Then the sleep completes as after any doze; after that suspend `held` goes back to `0` at the
+sleep). Nor does a port no computer configured, or a screen turned off after the computer had gone. Then the sleep completes as after any doze; after that suspend `held` goes back to `0` at the
 first lit wake. With the screen on, Nano's own countdown starts again when the computer goes.
 
 **The docked doze (DOZE's `Doze` module, W40-D7d).** Docked to a TV or monitor (`sys.thimsy.display.hdmi`

@@ -430,6 +430,7 @@ void HostHold::update(bool configured, bool computer, bool udcCable, bool asleep
     if (configured || (computer && !computer_)) lostAt_ = kNever;
     if (!configured && (configured_ || (computer_ && !computer))) lostAt_ = now;
     if (configured) {
+        used_ = true;
         holds_ = true;
         until_ = kNever;
     } else if (configured_) {

@@ -204,10 +204,21 @@ bool UsbModule::dozeParksNano(Context&) { return hold_.holds(); }
 void UsbModule::updateHold(Context& ctx) {
     const bool held = hold_.holds();
     const bool waiting = after_.on();
+    const bool off = screenIsOff(ctx);
+    // A screen turned off when the computer had already gone is an explicit sleep: no wait. Asked
+    // before the update, so a pull first seen in this look came after the screen.
+    if (!off || conn_.configured()) {
+        sleptAlone_ = false;
+    } else if (!screenWasOff_) {
+        sleptAlone_ = hold_.lost();
+    }
+    screenWasOff_ = off;
     hold_.update(conn_.configured(), isComputer(conn_.cable()), gadget_.cable == "udc", conn_.asleep(), ctx.now());
-    if (hold_.holds() || conn_.asleep() || !screenIsOff(ctx) || ctx.lidClosed()) {
+    // A computer whose hold ended with the screen lit is over with.
+    if (!hold_.holds() && !off) hold_.forget();
+    if (hold_.holds() || conn_.asleep() || !off || ctx.lidClosed()) {
         after_.cancel();
-    } else if (held) {
+    } else if (held && hold_.used() && !sleptAlone_) {
         after_.start(hold_.goneSince(ctx.now()), screenTimeoutMs(ctx.store().get(kScreenTimeoutKey)));
     }
     after_.expire(ctx.now());

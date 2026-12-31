@@ -360,6 +360,12 @@ class HostHold {
     // connection.
     void update(bool configured, bool computer, bool udcCable, bool asleep, Ms now);
     bool holds() const { return holds_; }
+    // The UDC has read "configured" since the last sleep or forget(): a computer really was there,
+    // not only a port that never answered.
+    bool used() const { return used_; }
+    void forget() { used_ = false; }
+    // A computer that was there, or on the cable, has gone and none has come since.
+    bool lost() const { return lostAt_ != kNever; }
     // When update has something to do without an event, or kNever.
     Ms deadline() const { return until_; }
     // Once the hold has ended: when the computer went. With the cable pulled that is the pull; with a
@@ -369,6 +375,7 @@ class HostHold {
  private:
     bool holds_ = false;
     bool configured_ = false;
+    bool used_ = false;
     bool computer_ = false;
     Ms until_ = kNever;
     Ms lostAt_ = kNever;   // the UDC left "configured", or the computer left the cable

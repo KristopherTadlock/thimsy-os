@@ -3810,6 +3810,8 @@ Linux (first on an RG ARC-D):
 - [ ] The same with Power, over a game, and with the lid where there is one. The game is where it was after the wake.
 - [ ] Pull the cable while the screen is off, plugged in for more than 20 s, battery below 95 %: no suspend yet, and `PlugWake` lights the screen about 10 s after the unplug; Nano's timeout then counts from there. With a full battery, or right after plugging in, the screen stays off and the device suspends one Screen Timeout after the unplug (`sleep.txt`), not before.
 - [ ] The same with Screen Timeout at 15 s, 5 min and Never (Never: still up after 30 minutes). Power inside the wait lights the screen; Power again suspends at once.
+- [ ] Pull the cable with the screen on and press Power within a second: the device suspends about 2 s after the pull, with no wait.
+- [ ] Screen Timeout Never, a sleeping device, plugged into a PC that is off (port still powered) or asleep: it suspends again about 10 s later and does not stay up.
 - [ ] Lid (where there is one): closed before the pull, the device suspends about 2 s after it; closed during the wait, at once.
 - [ ] Screen on at the home, idle for most of the timeout while connected, then pull: the dim and sleep come one whole timeout after the pull.
 - [ ] Pull the cable with the screen off and put it back after about 1.5 s: the device stays up and the PC gets the storage again.

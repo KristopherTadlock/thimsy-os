@@ -2875,6 +2875,30 @@ class ComputerHoldsTheDevice(SessionCase):
         self.keys("event2", "SW_LID 0\n")
 
 
+    def test_05_power_after_the_pull_does_not_wait(self):
+        before = self.suspends()
+        self.connect()
+        time.sleep(1.2)
+        pulled = time.monotonic()
+        self.pull()
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") != "connected", what="the pull seen")
+        self.power()
+        wait_for(lambda: self.suspends() == before + 1, what="the suspend")
+        self.assertLess(time.monotonic() - pulled, self.TIMEOUT - 0.5)
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+
+    def test_06_a_port_that_never_answered_is_not_waited_for(self):
+        before = self.suspends()
+        self.cable("USB=1\nSDP=1\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connecting", what="bound")
+        began = time.monotonic()
+        time.sleep(1.2)   # past the wake before
+        self.screen_off()
+        wait_for(lambda: self.suspends() == before + 1, timeout=20.0, what="the suspend")
+        self.assertLess(time.monotonic() - began, 10.0 + self.TIMEOUT - 1.0)   # the hold alone
+        self.pull()
+
+
 class KeepReadOnlyIsAFifo(SessionCase):
     """/storage/.config/thimsy is a folder Nano's user can make names in. A FIFO where the list of
     drives kept read-only belongs is not waited on: the session starts (a plain open of it, with no

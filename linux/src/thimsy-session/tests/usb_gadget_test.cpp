@@ -811,6 +811,23 @@ TEST(HostHold, BackOnTheCableBeforeTheUnplugsTimeEndsHoldsAgain) {
     EXPECT_EQ(h.deadline(), session::kNever);
 }
 
+TEST(HostHold, UsedOnlyByAComputerThatConfiguredUntilASleepOrForget) {
+    HostHold h;
+    h.update(false, true, false, false, 0);
+    EXPECT_FALSE(h.used());
+    EXPECT_FALSE(h.lost());
+    h.update(true, true, false, false, 10);
+    h.update(false, false, false, false, 20);
+    EXPECT_TRUE(h.used());
+    EXPECT_TRUE(h.lost());
+    h.forget();
+    EXPECT_FALSE(h.used());
+    h.update(true, true, false, false, 30);
+    EXPECT_FALSE(h.lost());
+    h.update(false, true, false, true, 40);
+    EXPECT_FALSE(h.used());
+}
+
 TEST(HostHold, AsleepHoldsNothing) {
     HostHold h;
     h.update(true, true, false, false, 0);

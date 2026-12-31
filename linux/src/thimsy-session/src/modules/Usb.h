@@ -38,7 +38,9 @@
 //     dozes, Nano parked (sys.thimsy.power.held), the connection up. The computer gone, the screen
 //     still off, the device waits out the Screen Timeout from then (usb::AfterHold; Never: it stays
 //     up) and then suspends; a wake ends the wait, a computer back holds again, a closed lid (an
-//     explicit sleep) suspends at once. No polling of its own: the uevents and the looks a
+//     explicit sleep) suspends at once. No wait either when no computer ever configured the device
+//     (a port in a PC that is off or asleep), or when the screen went off after the computer had
+//     (an explicit sleep): those suspend when the hold ends. No polling of its own: the uevents and the looks a
 //     connection already has, and one timer for the hold's and the wait's ends.
 //   - Publishes sys.thimsy.usb.state, sys.thimsy.usb.responder (umtprd's pid while it runs for a
 //     connection; Nano's transfer watch, OA-81, reads its byte count) and sys.thimsy.usb.serial.
@@ -117,6 +119,8 @@ class UsbModule : public Module {
     usb::Connection conn_;
     usb::HostHold hold_;
     usb::AfterHold after_;
+    bool screenWasOff_ = false;   // at the last updateHold
+    bool sleptAlone_ = false;     // the screen went off after the computer had: no AfterHold
     usb::SlotTable table_;
     usb::SlotSync sync_;
     std::array<uint64_t, usb::kSlotCount> bound_{};   // the filling bound on each slot's folder (0: none)

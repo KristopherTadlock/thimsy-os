@@ -900,6 +900,66 @@ TEST(UsbModule, AResponderThatStaysDownBehindADarkScreenStartsTheWait) {
     EXPECT_EQ(r.host->dozeReason(), kWaiting);
 }
 
+// A PC port that is off or asleep at the wake (the dark wake of an unplug or a plug-in): no computer
+// was there, so there is nothing to wait out, with Never too.
+TEST(UsbModule, AWakeOnAPortNoComputerAnswersSuspendsWhenTheHoldEnds) {
+    UsbRig r;
+    sleepConnected(r);
+    r.setKey(kTimeout, "-1");
+    r.sleepSteps(SleepPhase::PreSuspend);
+    r.io->udc = "powered";
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_NE(r.host->dozeReason(), "");
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, ADeadPortAfterAComputerUsedWithTheScreenOnDoesNotWait) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    pull(r);
+    r.io->udc = "not attached";
+    r.cable("USB=1\nSDP=1\n");
+    r.setKey(kState, "sleeping");
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, PowerAfterThePullInsideTheHoldDoesNotWait) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.cable("USB=0\n");
+    r.setKey(kState, "sleeping");
+    EXPECT_NE(r.host->dozeReason(), "");   // PlugWake's 2 s
+    r.advance(usb::kUnplugHoldMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, PowerAfterTheComputerWentWithTheCableInDoesNotWait) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.io->udc = "suspended";
+    r.advance(usb::kPollMs);
+    r.setKey(kState, "sleeping");
+    for (Ms t = 0; t < usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+// The computer back behind that dark screen is connected with the screen off again: its unplug waits.
+TEST(UsbModule, AComputerBackAfterAnExplicitSleepWaitsAtItsUnplug) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.cable("USB=0\n");
+    r.setKey(kState, "sleeping");
+    r.connect();
+    pull(r);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+}
+
 // ---- Eject (W40-D8d) --------------------------------------------------------------------------------
 
 TEST(UsbModule, AnEjectTellsTheComputerThenLetsTheSlotGo) {
