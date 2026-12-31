@@ -5,5 +5,6 @@
 namespace android {
 namespace base {
 inline std::string GetProperty(const std::string&, const std::string& def) { return def; }
+inline bool SetProperty(const std::string&, const std::string&) { return false; }
 }  // namespace base
 }  // namespace android

@@ -182,7 +182,7 @@ PLAIN = {
               ("NanoJson.cpp", "NanoDiscs.cpp"), "test/unit/NanoDiscs_test.cpp"),
     # The hotkey combo (NanoHotkeyCombo.h, a header only), on the cases PhoneWindowManager's resolver
     # is held to (test/fixtures/devkeys/cases.json, written where nano_test_util.h finds it).
-    "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "NanoChordAxes.h", "test/unit/nano_test_util.h",
+    "hotkeycombo": (("NanoJson.h", "NanoHotkeyCombo.h", "NanoPadRemap.h", "NanoChordAxes.h", "test/unit/nano_test_util.h",
                      "test/fixtures/devkeys/cases.json"), ("NanoJson.cpp",), "test/unit/NanoHotkeyCombo_test.cpp"),
     # The button map's arcade tables (NanoButtonMapArcade, pure: the Linux build shares it), on excerpts of mods/buttonmap-arcade written where nano_test_util.h finds them.
     "bmaparcade": (("NanoButtonMapArcade.h", "test/unit/nano_test_fs.h", "test/unit/nano_test_util.h",
@@ -1244,7 +1244,8 @@ class HostTests(util.TestCase):
         proc = self.build_and_run_plain("hotkeycombo")
         for name in ("HotkeyCombo.ResolveSharedCases", "HotkeyCombo.ButtonsAndSlots", "HotkeyCombo.ChordSharedCases",
                      "HotkeyCombo.ResetKeepsThePair", "HotkeyCombo.StartSelectTooSharedCases",
-                     "HotkeyCombo.ChordAxesSharedCases", "HotkeyCombo.RetroArchMenuComboSharedCases"):
+                     "HotkeyCombo.ChordAxesSharedCases", "HotkeyCombo.RetroArchMenuComboSharedCases",
+                     "HotkeyCombo.TapSharedCases", "HotkeyCombo.StoredSharedCases"):
             self.assertIn("[       OK ] " + name + "\n", proc.stdout)
 
     def test_app_refresh(self):
