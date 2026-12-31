@@ -1917,7 +1917,9 @@ class PortsFolder(unittest.TestCase):
             self.assertIn(name, d61)
         # The setup wizard: whether it is up, the end of D61ports' work, and its line on the page (CU-PM-READY-14).
         self.assertIn('kKeySetup = "sys.gammaos.nano.setup_active"', module)
-        self.assertIn("props/sys.gammaos.nano.setup_active", d61)
+        lib = (HERE.parent / "board/common/rootfs-overlay/usr/share/thimsy/init/lib.sh").read_text(encoding="utf-8")
+        self.assertIn("props/sys.gammaos.nano.setup_active", lib)
+        self.assertIn("if thimsy_in_setup; then", d61)
         marks = (root / "libthimsy/include/thimsy/boot_marks.h").read_text(encoding="utf-8")
         self.assertIn('kPortsDone = "ports-done"', marks)
         self.assertEqual(d61.count("thimsy_mark ports-done"), 2)
