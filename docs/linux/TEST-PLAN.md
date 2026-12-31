@@ -32,7 +32,7 @@ Android (Cube) and Linux (RG ARC, where L3 and R3 are Z and C), unless one is na
 
 - [ ] An install whose Hotkey Combo was never set: the row says Off, and lists L3 + R3 first. One with Start + Select chosen: it still says so after the update.
 - [ ] With it off: L3 held in a PlayStation 2 game sprints from the press on; L3 + R3 + R1 and Start + Select + R1 save nothing, and neither pair held 3 s quits. The function button + R1 saves, held it quits (goes Home on the RG ARC), a tap opens the Quick Menu.
-- [ ] With it off: a DS game's L3 and R3 swap and change the screens at the press; the browser's tabs close and open at the press; Select + R1 still turns Mouse Mode on.
+- [ ] With it off: a DS game's L3 and R3 swap and change the screens at the press; the browser's tabs close and open and its address bar comes (Start) at the press; Select + R1 still turns Mouse Mode on.
 
 The rest with Hotkey Combo on L3 + R3, unless the check names another:
 

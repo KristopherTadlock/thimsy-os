@@ -30,12 +30,13 @@ HARNESS = r'''
 #include <set>
 
 namespace gammapad {
-// The virtual devices of the browser profile: nothing to record.
+// The virtual devices of the browser profile: the keys pressed on the keyboard are recorded.
+static std::vector<int> gKeys;
 VirtualKeyboard::VirtualKeyboard() {}
 VirtualKeyboard::~VirtualKeyboard() {}
 bool VirtualKeyboard::create(const std::set<int>&, const char*, uint16_t, const char*) { return true; }
 void VirtualKeyboard::destroy() {}
-bool VirtualKeyboard::emitKey(int, bool) { return true; }
+bool VirtualKeyboard::emitKey(int code, bool down) { if (down) gKeys.push_back(code); return true; }
 bool VirtualKeyboard::tapKey(int) { return true; }
 VirtualMouse::VirtualMouse() {}
 VirtualMouse::~VirtualMouse() {}
@@ -106,7 +107,44 @@ using gammapad::GamepadManager;
 static int failed = 0;
 #define EXPECT(c) do { if (!(c)) { ++failed; std::printf("FAILED line %d: %s\n", __LINE__, #c); } } while (0)
 
+static void combo(const char* value) { android::base::SetProperty("persist.gammaos.hotkeys.combo", value); }
+// How often Ctrl+L (the address bar) went out since the last call.
+static int addressBar() {
+    int n = 0;
+    for (int k : gammapad::gKeys) n += k == KEY_L;
+    gammapad::gKeys.clear();
+    return n;
+}
+
 int main() {
+    {   // CU-COMBO-DEFAULT-4: Start opens the address bar at the press, on the release only as a combo's button.
+        for (const char* chosen : {"", "NONE", "BUTTON_THUMBL+BUTTON_THUMBR"}) {
+            combo(chosen);
+            GamepadManager m;
+            m.browser(true);
+            addressBar();
+            m.key(1, BTN_START, 1);
+            EXPECT(addressBar() == 1);
+            m.key(1, BTN_SELECT, 1);   // no chord
+            EXPECT(!m.down(BTN_START) && !m.down(BTN_SELECT));
+            m.key(1, BTN_START, 0);
+            m.key(1, BTN_SELECT, 0);
+            EXPECT(addressBar() == 0);
+        }
+        for (bool beside : {false, true}) {   // chosen, and beside L3 + R3 for a controller without them
+            combo(beside ? "BUTTON_THUMBL+BUTTON_THUMBR" : "BUTTON_START+BUTTON_SELECT");
+            android::base::SetProperty("sys.gammaos.gamepad.no_sticks", beside ? "1" : "0");
+            GamepadManager m;
+            m.browser(true);
+            addressBar();
+            m.key(1, BTN_START, 1);
+            EXPECT(addressBar() == 0);
+            m.key(1, BTN_START, 0);
+            EXPECT(addressBar() == 1);
+        }
+        android::base::SetProperty("sys.gammaos.gamepad.no_sticks", "0");
+    }
+    combo("BUTTON_START+BUTTON_SELECT");   // chosen: it is Off by default
     {   // R2G-1: the hotkey chord's buttons come up when they are let go (either order, merged pads).
         GamepadManager m;
         m.browser(true);

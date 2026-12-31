@@ -417,7 +417,8 @@ The owner's rules are used as written (native mode at the rate nearest 60 Hz, na
 ### combo-2: what the old switch's Off becomes
 - Plan: §4 rule 2 and §6.7.
 - Chosen: while `persist.gammaos.hotkeys.combo` is unset or not valid, the old `persist.gammaos.hotkeys.startselect` Off means Off (every reader). At start Nano writes `NONE` for it, turns a stick-click pair into Start + Select where the device has no stick clicks, and stores a pair written in the other order as the menu lists it. The old property is left in place, unused.
-- To change: the migration block next to the hotkey clean-up in NanoMenu.cpp.
+- Changed 2026-12-30 (owner): unset is Off too, so Nano stores nothing at start any more and that block is gone; the old switch counts only where it was stored as On (docs/linux/DECISIONS.md CU-COMBO-DEFAULT-1).
+- To change: `hkcombo::resolve` in nano/NanoHotkeyCombo.h.
 
 ### combo-3: the texts
 - Plan: §2.1, §2.4, §6.10.

@@ -229,7 +229,10 @@ void BrowserMode::press(uint16_t code, std::vector<OutEvent>* out) {
         }
         case BTN_TR2: setClick(BTN_LEFT, code, true, out); break;
         case BTN_TL2: setClick(BTN_RIGHT, code, true, out); break;
-        case BTN_START: startArmed_ = true; break;   // Ctrl+L on the release
+        case BTN_START:   // Ctrl+L: on the press, or a combo's button on the release, as the stick clicks
+            if (combo) startArmed_ = true;
+            else chord(KEY_L, false, out);
+            break;
         case BTN_SELECT:
             keyOut(KEY_F13, 1, out);   // Cog shows its tab bar while Select is held
             out->push_back(OutEvent{Dev::Keys, EV_SYN, SYN_REPORT, 0});

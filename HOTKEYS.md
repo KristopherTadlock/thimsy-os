@@ -180,7 +180,7 @@ It runs while a game is in front (`app_launched`, overlay down, screen on):
    - Held for 3 s with nothing else pressed, it runs quit. Any other key, or one of its buttons pressed again, cancels the hold until both are let go.
    - It never opens the Quick Menu over a game.
    - The setting is read at each of its keys. A chord made with a combo that has since changed is dropped.
-   - *Hotkey Combo* Off (`persist.gammaos.hotkeys.combo` = `NONE`) turns it off. Before build 43 this was *Start + Select Hotkeys* (`persist.gammaos.hotkeys.startselect`): while the new property is unset its Off still counts, and at start Nano turns it into `NONE`. Its On, where it was ever stored, still means Start + Select.
+   - *Hotkey Combo* Off is `persist.gammaos.hotkeys.combo` = `NONE`, or nothing stored, which is the default. Nano writes nothing there at start. Before build 43 this was *Start + Select Hotkeys* (`persist.gammaos.hotkeys.startselect`): while the new property is unset, its On, where it was ever stored, still means Start + Select; its Off is no combo, as unset is.
 6. **Quit button:** if *Quit Game Button* is set, that button must stay down for 1 s (*Hold to Quit*). Releasing it earlier cancels. With *Hold to Quit* off it quits as the button is let go. The 3 s holds of the Anbernic button and the combo do not depend on *Hold to Quit*.
 7. **Order of presses:** only Anbernic first, then the button, is a chord. A button already held when Anbernic goes down passes through untouched. That holds for the analog triggers too (owner decision 2026-12-16): a trigger already held (pulled past 50% and not yet let back below 37.5%) when the Anbernic button or the combo goes down stays held for the game, its moves keep reaching the game, and it runs no hotkey. Once it falls below 37.5% the chord has it: a pull during the chord runs the L2/R2 hotkey and the game reads 0, and a trigger still pulled when the chord ends reaches the game only after it has been let go (gammapad `TriggerGate.h`). A trigger resting short of 50% (a part throttle) when the chord starts is not held: the game reads 0 until the chord ends. A tap of the Anbernic button with a trigger held still opens the Quick Menu (the held trigger is not a chord press).
 8. **A lost key-up:** if the Anbernic button's key-up goes missing, a later chord checks that it is physically down before acting. The hotkey combo reads both buttons' physical state.
@@ -629,7 +629,7 @@ Owner rule (2026-12-08): holding Back for three seconds always returns to Nano's
   - Being `BACK`, it is the 10 s recovery key too.
   - B is not Back on these devices.
 - **A device with a function button but no Back button** (on Linux the RG ARC-D and ARC-S; no Android device known): holding the function button for 2 s goes Home ([above](#the-function-button-is-home)), and held for 10 s it is the recovery key. PhoneWindowManager adds the recovery when a device's entry has no Back.
-- **On every device:** a hotkey combo, where one is chosen (it is off by default), does every hotkey and the 3 s quit, Start + Select opens the Quick Menu in Nano's menus, and Power held raises the Quick Menu over a game.
+- **On every device:** a hotkey combo, where one is chosen (it is off by default), does every hotkey and the 3 s quit, Start + Select opens the Quick Menu in Nano's menus, and Power held raises the Quick Menu over a game (on Linux only over one that Nano's overlay reaches, [docs/linux/overlay.md](docs/linux/overlay.md) 5.2).
 
 ### The Quick Menu stays reachable
 

@@ -1341,7 +1341,7 @@ It also changes Nano:
   | Right stick | Mouse cursor |
   | D-pad | Arrow keys |
   | L3 / R3 | Close tab / new tab (on the release while L3 + R3 is the hotkey combo) |
-  | Start | Address bar |
+  | Start | Address bar (on the release while Start + Select is the hotkey combo) |
   | Select | Bookmarks |
 
   Every action also works without thumbsticks: Select + L1 / R1 close and

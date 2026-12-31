@@ -322,7 +322,7 @@ Two pairs are live: Start + Select (always, D5) and the combo. Under D1 (b) they
 
 - Read the combo from the property with a copy of resolver rules 1-2 (§4), on each button event.
 - `startChord()`/`endChord()` (P:174831-174852), the chord tracking (P:174808-174811) and the `onButton` test (P:174874-174876): chord only on the chosen pair. Today Start + Select chords whatever the settings.
-- With the combo Off or not Start + Select, Start and Select keep their own browser actions even when both are down (Ctrl+L on Start's release, Select as modifier and Ctrl+Shift+B).
+- With the combo Off or not Start + Select, Start and Select keep their own browser actions even when both are down (Ctrl+L at Start's press, since 2026-12-30; Select as modifier and Ctrl+Shift+B).
 - With L3 or R3 in the combo: Ctrl+W / Ctrl+T (P:174969-174974) fire on the release, and only if the partner wasn't pressed meanwhile, as Select is handled today.
 - Header comments (P:175154, 175186, 175230).
 

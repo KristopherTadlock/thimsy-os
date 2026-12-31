@@ -7,8 +7,8 @@
 //   click), Y block ads on/off (Ctrl+Shift+B; Cog has no bookmarks), Select+Y a phone's or a
 //   computer's pages (Ctrl+Shift+M; CU-BROWSER-SPEED), L1/R1 previous/next tab (Ctrl+Shift+Tab/Ctrl+Tab),
 //   L3 close tab (Ctrl+W), R3 new tab (Ctrl+T), R2/L2 left/right click, left stick scroll, right
-//   stick cursor, d-pad arrows (cursor mode: move the cursor), Start address bar (Ctrl+L, on
-//   release), Select nothing on its own (it shows Cog's tab bar while held, KEY_F13),
+//   stick cursor, d-pad arrows (cursor mode: move the cursor), Start address bar (Ctrl+L),
+//   Select nothing on its own (it shows Cog's tab bar while held, KEY_F13),
 //   Select+L1/R1 close/new tab, Select+d-pad scroll, Select+A cursor mode on/off. On a low-memory
 //   device (NanoLowMem.h's rule, read by the daemon) the tab outputs are silent: one page only.
 //   Mouse Mode is off while this runs (Router). Cursor mode stays as it was left when the menu opens over
@@ -20,7 +20,7 @@
 // The hotkey combo (hkcombo::resolve; Off by default, L3 + R3 or Start + Select), as gammapad's
 // BrowserMode::onButton has it: the hotkey layer upstream (core/Chords.h) sees the combo's buttons
 // and, over the browser, lets the two through to here, where they only must not act (Chords::setBrowser).
-// Start's Ctrl+L waits for its release. A stick click
+// Start or a stick click
 // that is not one of the combo's acts on its press; one that is waits for its release and is
 // dropped when the other is pressed meanwhile, however long after: no timer decides (CU-HOTKEY-HOLD-2).
 // Both of the combo's buttons down: the chord. What either was
@@ -114,7 +114,7 @@ class BrowserMode {
     std::set<uint16_t> keysOut_;     // Thimsy Keys held by us
     android::hkcombo::Combo combo_;
     bool startSelectToo_ = false;    // Start + Select is a combo as well
-    bool startArmed_ = false;        // Start held: Ctrl+L on its release
+    bool startArmed_ = false;        // Start as the combo's: Ctrl+L on its release
     bool thumbArmed_[2] = {false, false};   // L3/R3 as the combo's: the shortcut on release
     bool chord_ = false;             // both of the combo's buttons went down together
     android::hkcombo::Combo chordCombo_;   // which two

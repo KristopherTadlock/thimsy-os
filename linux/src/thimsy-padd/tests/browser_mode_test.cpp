@@ -148,6 +148,26 @@ TEST(BrowserMode, WithNoComboTheStickClicksActAtOnce) {
     EXPECT_FALSE(anyTab(feed(m, batch({key(BTN_THUMBL, 0), key(BTN_THUMBR, 0)}))));
 }
 
+// Start too (CU-COMBO-DEFAULT-4): only where it is one of a combo's two does its Ctrl+L wait.
+TEST(BrowserMode, StartInNoComboOpensTheAddressBarAtThePress) {
+    for (const bool sticks : {false, true}) {   // nothing chosen, and L3 + R3 alone
+        BrowserMode m = on();
+        m.setCombo(sticks ? stickCombo() : android::hkcombo::resolve("", "", true), false);
+        EXPECT_TRUE(has(feed(m, batch({key(BTN_START, 1)})), Dev::Keys, EV_KEY, KEY_L, 1)) << sticks;
+        EXPECT_FALSE(has(feed(m, batch({key(BTN_START, 0)})), Dev::Keys, EV_KEY, KEY_L, 1)) << sticks;
+        // With Select held it is no chord: Select stays the tab bar's.
+        feed(m, batch({key(BTN_SELECT, 1)}));
+        auto evs = feed(m, batch({key(BTN_START, 1)}));
+        EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1)) << sticks;
+        EXPECT_FALSE(has(evs, Dev::Keys, EV_KEY, KEY_F13, 0)) << sticks;
+        feed(m, batch({key(BTN_START, 0), key(BTN_SELECT, 0)}));
+    }
+    BrowserMode m = on();   // beside L3 + R3, for a controller without stick clicks: on the release
+    m.setCombo(stickCombo(), true);
+    EXPECT_FALSE(has(feed(m, batch({key(BTN_START, 1)})), Dev::Keys, EV_KEY, KEY_L, 1));
+    EXPECT_TRUE(has(feed(m, batch({key(BTN_START, 0)})), Dev::Keys, EV_KEY, KEY_L, 1));
+}
+
 TEST(BrowserMode, StickClickComboNeverClosesOrOpensATab) {
     // gammapad's onButton: a stick click of the combo waits for its release, and is dropped when
     // the other one is pressed meanwhile; pressed together (either order) they are the chord.
@@ -294,8 +314,7 @@ TEST(BrowserMode, StartSelectBesideTheStickClicksIsAChordToo) {
     feed(m, batch({key(BTN_SOUTH, 0)}));
     // The controller has gone: Start and Select are the browser's again.
     m.setCombo(stickCombo(), false);
-    feed(m, batch({key(BTN_START, 1), key(BTN_SELECT, 1)}));
-    evs = feed(m, batch({key(BTN_START, 0)}));
+    evs = feed(m, batch({key(BTN_START, 1), key(BTN_SELECT, 1)}));
     EXPECT_TRUE(has(evs, Dev::Keys, EV_KEY, KEY_L, 1));
 }
 
