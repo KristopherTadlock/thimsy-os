@@ -208,17 +208,43 @@ while the full unlock remains Windows-claimed — that is how a host
 earns its claim. Mock tests assert zero data frames; hardware
 rehearsal below is still the go/no-go gate.
 
+Capture reliability behavior (2026-12-31, after a probe captured
+COM17 but the BootROM never answered — stale handle opened
+mid-enumeration): the first capture is *fresh* — a device already in
+download mode when capture arms is ignored (`stage:
+capture-present-at-arm …`) until it is unplugged (`stage:
+capture-absent`) and plugged in again, because a stale BootROM
+window may not answer. Every open waits for the same device
+instance + port + driver service to be stable across scans spanning
+400 ms (`stage: capture-first-seen` → `stage: capture-open …
+settled-ms=…`). If sync bytes go unanswered (or a read/write error
+kills the handle), the tool closes, re-enumerates, settles and
+reopens — at most 4 opens × 3 syncs within 60 s of first capture,
+only ever resending the sync byte (`stage: handshake-sync
+open=N sync=M …`, `stage: handshake-reopen …`). The same reopen
+applies at the FDL1 re-handshake (`stage: fdl1-handshake-…`), where
+the device legitimately re-enumerates and no replug is asked for;
+the stub/FDL payloads are never replayed.
+
 Rehearse 2–3 times:
 
 1. Pre-arm probe (`--wait 300`), device off/unplugged, hold Back,
    plug in. Record: time-to-enumerate, COM port + driver name in
    Device Manager, tool log (`connected through Unisoc's driver
-   (COMx)`, `VER` payload exactly `"SPRD3"`, identity-warning line).
+   (COMx)`, `VER` payload exactly `"SPRD3"`, identity-warning line,
+   and the capture lines above: arm mode, first-seen instance/port/
+   service, settled-ms, sync attempts with t+ms timestamps).
 2. Exit safely: probe exits on its own; device should time out of
    download mode or power off with long Power press. Boot stock
    Android, confirm normal operation + ADB identity unchanged.
 3. Timing feel: how long the BootROM window actually stays open if
    plug-in is late; confirm 300 s pre-arm removes the race.
+4. Present-at-arm drill: plug the device into download mode
+   *before* starting the probe. The tool must log
+   `capture-present-at-arm`, send no sync to that window, and only
+   capture after an unplug (`capture-absent`) and a fresh plug-in.
+   Record the log; a capture of the already-present window is a
+   defect, stop and file it.
 
 Also rehearse the abort paths that need no stub: capture timeout
 (never plug in → exit 3), wrong-device drill in the app (select a

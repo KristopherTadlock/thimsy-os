@@ -2,20 +2,44 @@
  * the same driver flashing uses, no WinUSB swap, no Channel9.dll.
  * The engine's driver-fix step runs before launch; if the only
  * download-mode binding is WinUSB this refuses instead of opening it.
+ *
+ * Capture reliability (2026-12-31): opening the COM port on the
+ * first scan that sees sprdvcom can land mid-enumeration, while PnP
+ * is still rebinding the port; writes then go into a stale handle
+ * and the BootROM never answers. So capture goes through the shared
+ * capture gate: FRESH mode ignores a device already present at arm
+ * time until it is unplugged and replugged (stale BootROM windows
+ * don't answer), and every open waits for the same device instance
+ * + port + service to be stable across scans spanning
+ * UNLOCK_SETTLE_MS. Reopens re-enumerate from scratch — a remembered
+ * COM name is never trusted.
  */
 #ifdef _WIN32
 #include "unlock.h"
 
+#include <ctype.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include <windows.h>
 #include <setupapi.h>
 
 struct win_ctx {
     HANDLE port;
+    long last_error;
 };
+
+static void wlog(unlock_log_fn log, void *log_ctx, const char *fmt, ...) {
+    char line[768];
+    va_list ap;
+    if (!log)
+        return;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    log(log_ctx, line);
+}
 
 static int contains_ci(const char *hay, const char *needle) {
     size_t n = strlen(needle), i;
@@ -33,151 +57,296 @@ static int contains_ci(const char *hay, const char *needle) {
     return 0;
 }
 
-/* One scan: find the sprdvcom COM port for 1782:4d00. Returns 1 and
- * fills port_name, 0 not present, -1 present only on another driver,
- * 2 more than one download-mode device (they share the USB id and
- * can't be told apart, so unlocking must refuse rather than open the
- * first). Every class is scanned, not just Ports: a WinUSB-bound
- * download-mode device is in the USBDevice class, and scanning Ports
- * alone made "present on another driver" unreachable for exactly the
- * binding this must refuse. A sprdvcom match wins over another-driver
- * nodes in the same scan (a composite parent on usbccgp beside its
- * sprdvcom interface is one usable device, not a conflict). */
-static int scan_once(char *port_name, size_t port_len) {
-    HDEVINFO set = SetupDiGetClassDevsA(NULL, "USB", NULL,
-                                        DIGCF_PRESENT | DIGCF_ALLCLASSES);
+struct scan_result {
+    int present;     /* any 1782:4d00 node at all */
+    int other_driver; /* a node not on sprdvcom (incl. composite parent) */
+    int matches;     /* sprdvcom nodes with a PortName */
+    char port[64];
+    char instance[512];
+    char service[256];
+};
+
+/* One scan for 1782:4d00 nodes. Every class is scanned, not just
+ * Ports: a WinUSB-bound download-mode device is in the USBDevice
+ * class, and scanning Ports alone made "present on another driver"
+ * unreachable for exactly the binding this must refuse. A sprdvcom
+ * match wins over another-driver nodes in the same scan (a composite
+ * parent on usbccgp beside its sprdvcom interface is one usable
+ * device, not a conflict). */
+static void scan_once(struct scan_result *r) {
+    HDEVINFO set;
     SP_DEVINFO_DATA info;
     DWORD idx;
-    int other_driver = 0, matches = 0;
-    if (port_len)
-        port_name[0] = '\0';
+    memset(r, 0, sizeof(*r));
+    set = SetupDiGetClassDevsA(NULL, "USB", NULL,
+                               DIGCF_PRESENT | DIGCF_ALLCLASSES);
     if (set == INVALID_HANDLE_VALUE)
-        return 0;
+        return;
     info.cbSize = sizeof(info);
     for (idx = 0; SetupDiEnumDeviceInfo(set, idx, &info); idx++) {
         char hwids[1024] = "", service[256] = "";
-        HKEY key;
         if (!SetupDiGetDeviceRegistryPropertyA(
                 set, &info, SPDRP_HARDWAREID, NULL, (PBYTE)hwids,
                 sizeof(hwids), NULL))
             continue;
         if (!contains_ci(hwids, "VID_1782&PID_4D00"))
             continue;
+        r->present = 1;
         SetupDiGetDeviceRegistryPropertyA(set, &info, SPDRP_SERVICE, NULL,
                                           (PBYTE)service, sizeof(service),
                                           NULL);
+        if (!r->instance[0]) {
+            /* First present node, whatever its driver: evidence for
+             * the present-at-arm log line. */
+            DWORD need = 0;
+            if (!SetupDiGetDeviceInstanceIdA(set, &info, r->instance,
+                                             sizeof(r->instance), &need))
+                r->instance[0] = '\0';
+            if (!r->service[0])
+                snprintf(r->service, sizeof(r->service), "%s", service);
+        }
         if (!contains_ci(service, "sprdvcom")) {
-            other_driver = 1;
+            r->other_driver = 1;
             continue;
         }
-        matches++;
-        if (matches == 1) {
-            key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL, 0,
-                                       DIREG_DEV, KEY_READ);
+        {
+            char port[64] = "";
+            HKEY key = SetupDiOpenDevRegKey(set, &info, DICS_FLAG_GLOBAL,
+                                            0, DIREG_DEV, KEY_READ);
             if (key != INVALID_HANDLE_VALUE) {
-                DWORD len = (DWORD)port_len, type = 0;
+                DWORD len = sizeof(port), type = 0;
                 if (RegQueryValueExA(key, "PortName", NULL, &type,
-                                     (LPBYTE)port_name, &len) !=
+                                     (LPBYTE)port, &len) !=
                         ERROR_SUCCESS ||
                     type != REG_SZ)
-                    port_name[0] = '\0';
+                    port[0] = '\0';
                 RegCloseKey(key);
+            }
+            if (!port[0])
+                continue; /* sprdvcom node without a port yet: settling */
+            r->matches++;
+            if (r->matches == 1) {
+                DWORD need = 0;
+                snprintf(r->port, sizeof(r->port), "%s", port);
+                snprintf(r->service, sizeof(r->service), "%s", service);
+                if (!SetupDiGetDeviceInstanceIdA(set, &info, r->instance,
+                                                 sizeof(r->instance),
+                                                 &need))
+                    snprintf(r->instance, sizeof(r->instance),
+                             "(instance unknown, error %lu)",
+                             (unsigned long)GetLastError());
             }
         }
     }
     SetupDiDestroyDeviceInfoList(set);
-    if (matches > 1)
-        return 2;
-    if (matches == 1 && port_name[0])
-        return 1;
-    return other_driver ? -1 : 0;
 }
 
-static int win_wait_open(void *vctx, int wait_seconds, char *describe,
-                         size_t describe_len, unlock_log_fn log,
-                         void *log_ctx) {
+/* Configure a freshly opened port. Every step is checked: a port we
+ * could not configure is not a capture, it is a retry. Returns 0 ok,
+ * -1 with ctx->last_error set (caller closes and keeps waiting). */
+static int configure_port(struct win_ctx *c) {
+    DCB dcb;
+    COMMTIMEOUTS timeouts;
+    memset(&dcb, 0, sizeof(dcb));
+    dcb.DCBlength = sizeof(dcb);
+    if (!GetCommState(c->port, &dcb)) {
+        c->last_error = (long)GetLastError();
+        return -1;
+    }
+    dcb.BaudRate = CBR_115200;
+    dcb.ByteSize = 8;
+    dcb.Parity = NOPARITY;
+    dcb.StopBits = ONESTOPBIT;
+    dcb.fBinary = TRUE;
+    dcb.fParity = FALSE;
+    dcb.fOutxCtsFlow = FALSE;
+    dcb.fOutxDsrFlow = FALSE;
+    dcb.fDtrControl = DTR_CONTROL_ENABLE;
+    dcb.fRtsControl = RTS_CONTROL_ENABLE;
+    dcb.fOutX = FALSE;
+    dcb.fInX = FALSE;
+    dcb.fNull = FALSE;
+    dcb.fAbortOnError = FALSE;
+    if (!SetCommState(c->port, &dcb)) {
+        c->last_error = (long)GetLastError();
+        return -1;
+    }
+    memset(&timeouts, 0, sizeof(timeouts));
+    timeouts.ReadIntervalTimeout = 50;
+    timeouts.ReadTotalTimeoutMultiplier = 0;
+    timeouts.ReadTotalTimeoutConstant = 1000;
+    timeouts.WriteTotalTimeoutMultiplier = 1;
+    timeouts.WriteTotalTimeoutConstant = 5000;
+    if (!SetCommTimeouts(c->port, &timeouts)) {
+        c->last_error = (long)GetLastError();
+        return -1;
+    }
+    /* Drop anything the driver buffered before we owned the port, so
+     * the handshake reads the BootROM's reply, not stale bytes. */
+    if (!PurgeComm(c->port, PURGE_TXABORT | PURGE_RXABORT |
+                               PURGE_TXCLEAR | PURGE_RXCLEAR)) {
+        c->last_error = (long)GetLastError();
+        return -1;
+    }
+    return 0;
+}
+
+#define POLL_MS 100
+#define OPEN_RETRY_MS 500
+
+static int win_wait_open(void *vctx, int wait_seconds, int mode,
+                         char *describe, size_t describe_len,
+                         unlock_log_fn log, void *log_ctx) {
     struct win_ctx *c = vctx;
-    int waited = 0, reported_other = 0, other_polls = 0;
+    struct unlock_capture_gate gate;
+    uint64_t arm_ms = unlock_now_ms();
+    uint64_t deadline_ms = arm_ms + (uint64_t)wait_seconds * 1000u;
+    uint64_t other_since_ms = 0, last_open_try_ms = 0;
+    int reported_other = 0;
     char reported_busy[64] = "";
+    long reported_open_error = 0;
+    unlock_capture_gate_init(&gate, mode);
+    c->last_error = 0;
+    wlog(log, log_ctx, "stage: capture-arm mode=%s wait=%ds t+0ms",
+         mode == UNLOCK_CAPTURE_FRESH ? "fresh" : "reopen", wait_seconds);
     for (;;) {
-        char port[64] = "", path[80];
-        int scan = scan_once(port, sizeof(port));
-        if (scan == 2) {
-            if (log)
-                log(log_ctx,
-                    "error: capture: more than one download-mode device; "
-                    "unplug the others");
+        struct scan_result scan;
+        char candidate[640] = "";
+        int events = 0;
+        enum unlock_gate_decision decision;
+        uint64_t now = unlock_now_ms();
+        scan_once(&scan);
+        if (scan.matches > 1) {
+            /* They share the USB id and can't be told apart, so
+             * unlocking must refuse rather than open the first. */
+            wlog(log, log_ctx,
+                 "error: capture: more than one download-mode device; "
+                 "unplug the others");
             return -1;
         }
-        if (scan == 1) {
-            DCB dcb;
-            COMMTIMEOUTS timeouts;
-            snprintf(path, sizeof(path), "\\\\.\\%s", port);
+        if (scan.matches == 1)
+            snprintf(candidate, sizeof(candidate), "%s|%s|%s",
+                     scan.instance, scan.port, scan.service);
+        decision = unlock_capture_gate_observe(
+            &gate, scan.present, candidate[0] ? candidate : NULL, now,
+            &events);
+        if (events & UNLOCK_GATE_EVENT_PRESENT_AT_ARM)
+            wlog(log, log_ctx,
+                 "stage: capture-present-at-arm instance=%s port=%s "
+                 "service=%s t+%llums; a device already connected when "
+                 "capture armed may be in a stale download-mode window "
+                 "that will not answer: unplug it, then plug it in "
+                 "again holding Home/Back",
+                 scan.instance[0] ? scan.instance : "(unknown)",
+                 scan.port[0] ? scan.port : "(none)",
+                 scan.service[0] ? scan.service : "(other driver)",
+                 (unsigned long long)(now - arm_ms));
+        if (events & UNLOCK_GATE_EVENT_BECAME_ABSENT)
+            wlog(log, log_ctx,
+                 "stage: capture-absent t+%llums; waiting for a fresh "
+                 "plug-in",
+                 (unsigned long long)(now - arm_ms));
+        if (events & (UNLOCK_GATE_EVENT_FIRST_SEEN |
+                      UNLOCK_GATE_EVENT_IDENTITY_CHANGED))
+            wlog(log, log_ctx,
+                 "stage: capture-first-seen instance=%s port=%s "
+                 "service=%s t+%llums; settling %dms before open",
+                 scan.instance, scan.port, scan.service,
+                 (unsigned long long)(now - arm_ms), UNLOCK_SETTLE_MS);
+        if (decision == UNLOCK_GATE_OPEN_NOW &&
+            now - last_open_try_ms >=
+                (last_open_try_ms ? OPEN_RETRY_MS : 0)) {
+            char path[80];
+            last_open_try_ms = now;
+            snprintf(path, sizeof(path), "\\\\.\\%s", scan.port);
             c->port = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0,
                                   NULL, OPEN_EXISTING, 0, NULL);
-            if (c->port != INVALID_HANDLE_VALUE) {
-                memset(&dcb, 0, sizeof(dcb));
-                dcb.DCBlength = sizeof(dcb);
-                if (GetCommState(c->port, &dcb)) {
-                    dcb.BaudRate = CBR_115200;
-                    dcb.ByteSize = 8;
-                    dcb.Parity = NOPARITY;
-                    dcb.StopBits = ONESTOPBIT;
-                    dcb.fDtrControl = DTR_CONTROL_ENABLE;
-                    dcb.fRtsControl = RTS_CONTROL_ENABLE;
-                    SetCommState(c->port, &dcb);
-                }
-                memset(&timeouts, 0, sizeof(timeouts));
-                timeouts.ReadIntervalTimeout = 50;
-                timeouts.ReadTotalTimeoutConstant = 1000;
-                timeouts.WriteTotalTimeoutConstant = 5000;
-                SetCommTimeouts(c->port, &timeouts);
-                snprintf(describe, describe_len,
-                         "connected through Unisoc's driver (%s)", port);
-                return 0;
-            }
-            /* The exclusive open was refused. Another program holding
-             * the port (a Unisoc tool, a serial terminal, Windows
-             * probing the new COM port) is often transient, so keep
-             * retrying until the wait runs out — but say so once per
-             * port, in the wording the engine classifies, instead of
-             * waiting silently and reporting a missing device. */
-            {
+            if (c->port == INVALID_HANDLE_VALUE) {
                 DWORD err = GetLastError();
+                c->port = NULL;
+                c->last_error = (long)err;
+                /* The exclusive open was refused. Another program
+                 * holding the port (a Unisoc tool, a serial terminal,
+                 * Windows probing the new COM port) is often
+                 * transient, so keep retrying until the wait runs out
+                 * — but say so once per port, in the wording the
+                 * engine classifies, instead of waiting silently and
+                 * reporting a missing device. */
                 if ((err == ERROR_ACCESS_DENIED ||
                      err == ERROR_SHARING_VIOLATION) &&
-                    strcmp(reported_busy, port) != 0) {
-                    char msg[128];
+                    strcmp(reported_busy, scan.port) != 0) {
                     snprintf(reported_busy, sizeof(reported_busy), "%s",
-                             port);
-                    snprintf(msg, sizeof(msg),
-                             "serial port %s is in use by another program",
-                             port);
-                    if (log)
-                        log(log_ctx, msg);
+                             scan.port);
+                    wlog(log, log_ctx,
+                         "serial port %s is in use by another program",
+                         scan.port);
+                } else if (reported_open_error != (long)err) {
+                    reported_open_error = (long)err;
+                    wlog(log, log_ctx,
+                         "stage: capture-open-failed port=%s error=%lu "
+                         "t+%llums; retrying",
+                         scan.port, (unsigned long)err,
+                         (unsigned long long)(now - arm_ms));
                 }
+            } else if (configure_port(c)) {
+                wlog(log, log_ctx,
+                     "stage: capture-open-failed port=%s "
+                     "configure-error=%ld t+%llums; retrying",
+                     scan.port, c->last_error,
+                     (unsigned long long)(now - arm_ms));
+                CloseHandle(c->port);
+                c->port = NULL;
+            } else {
+                wlog(log, log_ctx,
+                     "stage: capture-open instance=%s port=%s "
+                     "service=%s settled-ms=%llu t+%llums",
+                     scan.instance, scan.port, scan.service,
+                     (unsigned long long)(now -
+                                          gate.candidate_since_ms),
+                     (unsigned long long)(now - arm_ms));
+                snprintf(describe, describe_len,
+                         "connected through Unisoc's driver (%s)",
+                         scan.port);
+                c->last_error = 0;
+                return 0;
             }
-        } else if (scan == -1) {
+        }
+        if (scan.present && scan.matches == 0 && scan.other_driver &&
+            decision != UNLOCK_GATE_WAIT_ABSENT) {
             /* Only once it lasts: mid-enumeration the device can show
              * on a parent/other binding for a moment before sprdvcom
              * binds its interface. */
-            if (++other_polls >= 20 && !reported_other) {
+            if (!other_since_ms)
+                other_since_ms = now;
+            if (now - other_since_ms >= 5000 && !reported_other) {
                 reported_other = 1;
-                if (log)
-                    log(log_ctx,
-                        "error: capture: download mode uses another driver, "
-                        "not Unisoc's (SPRD U2S Diag); run the installer's "
-                        "driver fix first");
+                wlog(log, log_ctx,
+                     "error: capture: download mode uses another "
+                     "driver, not Unisoc's (SPRD U2S Diag); run the "
+                     "installer's driver fix first");
             }
+        } else {
+            other_since_ms = 0;
         }
-        if (scan != -1)
-            other_polls = 0;
-        if (scan != 1)
+        if (!scan.present) {
             reported_busy[0] = '\0';
-        Sleep(250);
-        waited += 1; /* quarter-second polls; wait_seconds is a ceiling */
-        if (waited >= wait_seconds * 4)
+            reported_open_error = 0;
+            reported_other = 0;
+        }
+        /* A candidate first seen just before the deadline still gets
+         * its settle window + open attempt (2 s grace), so a plug-in
+         * at the last moment isn't failed by the settle itself. */
+        if (unlock_now_ms() >= deadline_ms &&
+            !((decision == UNLOCK_GATE_WAIT_SETTLE ||
+               decision == UNLOCK_GATE_OPEN_NOW) &&
+              unlock_now_ms() < deadline_ms + 2000)) {
+            wlog(log, log_ctx,
+                 "stage: capture-timeout mode=%s waited-ms=%llu",
+                 mode == UNLOCK_CAPTURE_FRESH ? "fresh" : "reopen",
+                 (unsigned long long)(unlock_now_ms() - arm_ms));
             return -1;
+        }
+        Sleep(POLL_MS);
     }
 }
 
@@ -185,15 +354,40 @@ static int win_write(void *vctx, const uint8_t *buf, size_t len,
                      int timeout_ms) {
     struct win_ctx *c = vctx;
     size_t off = 0;
-    (void)timeout_ms;
+    COMMTIMEOUTS timeouts;
+    if (!c->port || c->port == INVALID_HANDLE_VALUE) {
+        c->last_error = ERROR_INVALID_HANDLE;
+        return -1;
+    }
+    /* Honor the caller's timeout as far as Win32 allows: a per-byte
+     * multiplier plus the caller's budget as the constant. Preserve
+     * the read fields win_read owns. */
+    if (GetCommTimeouts(c->port, &timeouts)) {
+        timeouts.WriteTotalTimeoutMultiplier = 1;
+        timeouts.WriteTotalTimeoutConstant =
+            timeout_ms > 0 ? (DWORD)timeout_ms : 5000;
+        if (!SetCommTimeouts(c->port, &timeouts)) {
+            c->last_error = (long)GetLastError();
+            return -1;
+        }
+    }
     while (off < len) {
         DWORD done = 0;
         if (!WriteFile(c->port, buf + off, (DWORD)(len - off), &done,
                        NULL) ||
-            done == 0)
+            done == 0) {
+            c->last_error = (long)GetLastError();
             return -1;
+        }
         off += done;
     }
+    /* The sync byte (and every frame) must actually reach the device
+     * before we wait for its reply, not sit in a driver buffer. */
+    if (!FlushFileBuffers(c->port)) {
+        c->last_error = (long)GetLastError();
+        return -1;
+    }
+    c->last_error = 0;
     return 0;
 }
 
@@ -201,12 +395,28 @@ static int win_read(void *vctx, uint8_t *buf, size_t len, int timeout_ms) {
     struct win_ctx *c = vctx;
     DWORD done = 0;
     COMMTIMEOUTS timeouts;
-    memset(&timeouts, 0, sizeof(timeouts));
-    timeouts.ReadIntervalTimeout = 50;
-    timeouts.ReadTotalTimeoutConstant = (DWORD)timeout_ms;
-    SetCommTimeouts(c->port, &timeouts);
-    if (!ReadFile(c->port, buf, (DWORD)len, &done, NULL))
+    if (!c->port || c->port == INVALID_HANDLE_VALUE) {
+        c->last_error = ERROR_INVALID_HANDLE;
         return -1;
+    }
+    if (!GetCommTimeouts(c->port, &timeouts)) {
+        c->last_error = (long)GetLastError();
+        return -1;
+    }
+    timeouts.ReadIntervalTimeout = 50;
+    timeouts.ReadTotalTimeoutMultiplier = 0;
+    timeouts.ReadTotalTimeoutConstant =
+        timeout_ms > 0 ? (DWORD)timeout_ms : 1000;
+    if (!SetCommTimeouts(c->port, &timeouts)) {
+        c->last_error = (long)GetLastError();
+        return -1;
+    }
+    if (!ReadFile(c->port, buf, (DWORD)len, &done, NULL)) {
+        c->last_error = (long)GetLastError();
+        return -1;
+    }
+    if (done > 0)
+        c->last_error = 0;
     return (int)done;
 }
 
@@ -217,15 +427,24 @@ static void win_close(void *vctx) {
     c->port = NULL;
 }
 
+static long win_last_error(void *vctx) {
+    return ((struct win_ctx *)vctx)->last_error;
+}
+
 struct transport *transport_platform(void) {
     struct transport *t = calloc(1, sizeof(*t));
     if (!t)
         return NULL;
     t->ctx = calloc(1, sizeof(struct win_ctx));
+    if (!t->ctx) {
+        free(t);
+        return NULL;
+    }
     t->wait_open = win_wait_open;
     t->write = win_write;
     t->read = win_read;
     t->close = win_close;
+    t->last_error = win_last_error;
     return t;
 }
 

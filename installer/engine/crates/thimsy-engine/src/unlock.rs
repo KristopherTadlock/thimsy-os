@@ -116,6 +116,15 @@ pub struct UnlockResult {
     pub commands: Vec<String>,
 }
 
+/// The native tool's fresh capture ignores a device that was already
+/// in download mode when capture armed (a stale BootROM window may
+/// never answer) and waits for an unplug/replug. Its log line is the
+/// signal to show the download-mode steps again, since the pre-arm
+/// prompt has already been shown by then.
+fn present_at_arm(line: &str) -> bool {
+    line.trim().starts_with("stage: capture-present-at-arm")
+}
+
 fn guided(why: String) -> anyhow::Error {
     EngineError::new(Code::UnlockGuided, why)
         .hint("Follow the unlock steps shown in the installer, then continue.")
@@ -741,6 +750,24 @@ fn spd_unlock(
             started.set(true);
             return Ok(());
         }
+        if present_at_arm(l) {
+            // Already plugged in when capture armed: the tool is
+            // waiting for an unplug and a fresh plug-in (stale
+            // download-mode windows don't answer). Show the steps
+            // again; the tool keeps waiting meanwhile.
+            rep.info(
+                "The device was already connected when capture started, so it is being ignored until it is unplugged and plugged in again",
+            );
+            rep.prompt(
+                "enter_download_mode",
+                download_step
+                    .as_ref()
+                    .map_or("Connect the device in download mode", |s| s.title.as_str()),
+                download_step.as_ref().map_or("", |s| s.body.as_str()),
+                None,
+            );
+            return Ok(());
+        }
         if l.starts_with("connected through libusb") || l.contains("connected through WinUSB") {
             // Stopped as soon as the line is seen, but the tool has no
             // confirmation step, so this can't promise nothing ran.
@@ -979,6 +1006,20 @@ mod tests {
 
     fn set_devices(devices: Option<Vec<detect::UsbDevice>>) {
         detect::test::DEVICES.with(|d| *d.borrow_mut() = devices);
+    }
+
+    #[test]
+    fn present_at_arm_line_is_classified() {
+        // The native tool's exact log prefix (transport_winserial.c /
+        // transport_libusb.c); other capture lines must not prompt.
+        assert!(present_at_arm(
+            "stage: capture-present-at-arm instance=USB\\VID_1782&PID_4D00\\x port=COM17 service=sprdvcom t+12ms; unplug it"
+        ));
+        assert!(!present_at_arm("stage: capture-absent t+900ms"));
+        assert!(!present_at_arm(
+            "stage: capture-first-seen instance=x port=COM17"
+        ));
+        assert!(!present_at_arm("connected through Unisoc's driver (COM17)"));
     }
 
     // The fake component is a shell script: execution tests are unix-only,

@@ -60,17 +60,85 @@ enum unlock_stage {
 
 typedef void (*unlock_log_fn)(void *ctx, const char *line);
 
+/* Monotonic milliseconds for log timestamps and deadlines. */
+uint64_t unlock_now_ms(void);
+
+/* How a capture may treat a device that is already present.
+ * FRESH (initial capture): a device present at arm time is a stale
+ * BootROM window from an earlier plug-in and must not be captured;
+ * the transport waits for it to disappear, then for a fresh
+ * absent->present transition. REOPEN (handshake retry, FDL1
+ * re-enumeration): the device is legitimately already present, so
+ * presence is accepted — but the open still waits for the
+ * enumeration to settle (see the capture gate below). */
+enum unlock_capture_mode {
+    UNLOCK_CAPTURE_FRESH = 0,
+    UNLOCK_CAPTURE_REOPEN = 1,
+};
+
+/* Settle window: the same device identity must be seen on scans
+ * spanning at least this long before the transport opens it.
+ * Opening mid-enumeration is how the host ends up writing sync bytes
+ * into a stale COM handle the device never answers (2026-12-31
+ * probe: captured COM17, BootROM silent); spd_dump's flashing path
+ * already settles ~300 ms, this is the same cure for the unlock
+ * tool. */
+#define UNLOCK_SETTLE_MS 400
+
+/* Capture gate: the absent->present + settle state machine shared by
+ * both transports (Windows serial, libusb) so the policy is written
+ * and tested once. The transport scans, then feeds each scan here:
+ * `present` says any 1782:4d00 node exists; `candidate` is a stable
+ * identity string for an openable node (instance id + port + driver
+ * service on Windows, bus/address/port path on libusb), or NULL when
+ * present-but-not-openable (another driver) or absent. */
+enum unlock_gate_decision {
+    UNLOCK_GATE_WAIT_ABSENT = 0, /* present at arm; wait for unplug */
+    UNLOCK_GATE_WAIT_PRESENT,    /* nothing (openable) yet */
+    UNLOCK_GATE_WAIT_SETTLE,     /* candidate seen, not yet stable */
+    UNLOCK_GATE_OPEN_NOW,        /* candidate stable: open it */
+};
+
+/* Events the transport logs (bitmask from unlock_capture_gate_observe). */
+#define UNLOCK_GATE_EVENT_PRESENT_AT_ARM 0x01
+#define UNLOCK_GATE_EVENT_BECAME_ABSENT 0x02
+#define UNLOCK_GATE_EVENT_FIRST_SEEN 0x04
+#define UNLOCK_GATE_EVENT_IDENTITY_CHANGED 0x08
+#define UNLOCK_GATE_EVENT_SETTLED 0x10
+
+struct unlock_capture_gate {
+    int mode;          /* enum unlock_capture_mode */
+    int armed;         /* first scan observed */
+    int need_absent;   /* FRESH and present at arm: unplug first */
+    char candidate[640];
+    uint64_t candidate_since_ms;
+};
+
+void unlock_capture_gate_init(struct unlock_capture_gate *gate, int mode);
+enum unlock_gate_decision unlock_capture_gate_observe(
+    struct unlock_capture_gate *gate, int present, const char *candidate,
+    uint64_t now_ms, int *events_out);
+
 struct transport {
     void *ctx;
-    /* Wait up to wait_seconds for the download-mode device and open it.
-     * On success fills describe (e.g. "COM5" / "libusb") and returns 0. */
-    int (*wait_open)(void *ctx, int wait_seconds, char *describe,
+    /* Wait up to wait_seconds for the download-mode device and open
+     * it, honoring the capture mode and settle gate above. May be
+     * called again after close() to reopen (fresh enumeration each
+     * time; never a remembered port/handle). On success fills
+     * describe (the engine's connection-evidence wording, e.g.
+     * "connected through Unisoc's driver (COM5)") and returns 0. */
+    int (*wait_open)(void *ctx, int wait_seconds, int mode, char *describe,
                      size_t describe_len, unlock_log_fn log, void *log_ctx);
-    /* Write all bytes. 0 ok, -1 error. */
+    /* Write all bytes and flush them to the device. 0 ok, -1 error. */
     int (*write)(void *ctx, const uint8_t *buf, size_t len, int timeout_ms);
     /* Read up to len. >0 bytes, 0 timeout, -1 error. */
     int (*read)(void *ctx, uint8_t *buf, size_t len, int timeout_ms);
+    /* Idempotent; the transport stays reusable for a reopen. */
     void (*close)(void *ctx);
+    /* Platform error code of the last failed operation (Win32
+     * GetLastError / libusb status), 0 if none. Optional: may be
+     * NULL. For log lines only. */
+    long (*last_error)(void *ctx);
 };
 
 /* The platform transport (Windows serial / Unix libusb). */

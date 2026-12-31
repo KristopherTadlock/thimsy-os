@@ -35,7 +35,21 @@ struct mock {
     const char *bootrom_ver; /* VER payload; NULL means "SPRD3" */
     int start_datas;   /* START_DATA frames seen (stub/payload loads) */
     int final_reply;   /* reply code for the final exec */
-    char log[8192];
+    /* Reliability staging: bit N set = the (N+1)th open misbehaves. */
+    int opens;             /* wait_open calls that succeeded */
+    int closes;
+    int syncs;             /* sync bytes written (or attempted) */
+    int modes[16];         /* capture mode of each wait_open call */
+    int wait_calls;
+    unsigned silent_opens;      /* sync gets no reply on these opens */
+    unsigned read_error_opens;  /* sync read errors on these opens */
+    unsigned write_error_opens; /* sync write errors on these opens */
+    int pending_read_error;
+    int fdl1_silent_existing; /* FDL1 sync silent on the loaded-over
+                                 handle; answers after reopen */
+    int fdl1_silent_all;      /* FDL1 sync never answers */
+    int present_at_arm; /* fresh capture must wait absent->present */
+    char log[16384];
 };
 
 static void mock_reply(struct mock *m, uint16_t code) {
@@ -59,14 +73,53 @@ static void mock_reply_ver(struct mock *m, const char *ver) {
     m->rx_len += n;
 }
 
-static int mock_wait_open(void *vctx, int wait_seconds, char *describe,
-                          size_t len, unlock_log_fn log, void *log_ctx) {
+static long mock_last_error(void *vctx) {
+    (void)vctx;
+    return -42;
+}
+
+static int mock_wait_open(void *vctx, int wait_seconds, int mode,
+                          char *describe, size_t len, unlock_log_fn log,
+                          void *log_ctx) {
     struct mock *m = vctx;
     (void)wait_seconds;
-    (void)log;
-    (void)log_ctx;
+    if (m->wait_calls < 16)
+        m->modes[m->wait_calls] = mode;
+    m->wait_calls++;
     if (m->fail_capture)
         return -1;
+    if (m->present_at_arm && mode == UNLOCK_CAPTURE_FRESH) {
+        /* Emulate the transport gate contract: present at arm is not
+         * captured; absent, then a fresh present that settles. The
+         * gate itself is unit-tested directly below. */
+        struct unlock_capture_gate gate;
+        int events = 0;
+        unlock_capture_gate_init(&gate, mode);
+        if (unlock_capture_gate_observe(&gate, 1, "dev|COM17|sprdvcom",
+                                        1000, &events) !=
+                UNLOCK_GATE_WAIT_ABSENT ||
+            !(events & UNLOCK_GATE_EVENT_PRESENT_AT_ARM))
+            return -1;
+        if (log)
+            log(log_ctx,
+                "stage: capture-present-at-arm instance=dev port=COM17 "
+                "service=sprdvcom t+0ms; unplug it, then plug it in "
+                "again holding Home/Back");
+        if (unlock_capture_gate_observe(&gate, 0, NULL, 2000, &events) !=
+                UNLOCK_GATE_WAIT_PRESENT ||
+            !(events & UNLOCK_GATE_EVENT_BECAME_ABSENT))
+            return -1;
+        if (unlock_capture_gate_observe(&gate, 1, "dev|COM17|sprdvcom",
+                                        3000, &events) !=
+            UNLOCK_GATE_WAIT_SETTLE)
+            return -1;
+        if (unlock_capture_gate_observe(
+                &gate, 1, "dev|COM17|sprdvcom",
+                3000 + UNLOCK_SETTLE_MS, &events) !=
+            UNLOCK_GATE_OPEN_NOW)
+            return -1;
+    }
+    m->opens++;
     snprintf(describe, len, "connected through libusb");
     return 0;
 }
@@ -76,6 +129,20 @@ static int mock_write(void *vctx, const uint8_t *buf, size_t len,
     struct mock *m = vctx;
     (void)timeout_ms;
     if (len == 1 && buf[0] == 0x7e) { /* sync -> VER */
+        unsigned open_bit = m->opens > 0 ? 1u << (m->opens - 1) : 0;
+        m->syncs++;
+        if (open_bit & m->write_error_opens)
+            return -1; /* stale handle: write fails */
+        if (open_bit & m->read_error_opens) {
+            m->pending_read_error = 1;
+            return 0;
+        }
+        if (open_bit & m->silent_opens)
+            return 0; /* stale handle: sync swallowed, no reply */
+        if (!m->crc16 && m->fdl1_silent_all)
+            return 0;
+        if (!m->crc16 && m->fdl1_silent_existing && m->opens == 1)
+            return 0; /* FDL1 re-enumerated: old handle is stale */
         if (m->crc16) /* BootROM stage */
             mock_reply_ver(m, m->bootrom_ver ? m->bootrom_ver : "SPRD3");
         else /* FDL1 stage */
@@ -128,6 +195,10 @@ static int mock_read(void *vctx, uint8_t *buf, size_t len, int timeout_ms) {
     struct mock *m = vctx;
     size_t n;
     (void)timeout_ms;
+    if (m->pending_read_error) {
+        m->pending_read_error = 0;
+        return -1;
+    }
     if (!m->rx_len)
         return 0;
     n = m->rx_len < len ? m->rx_len : len;
@@ -137,7 +208,7 @@ static int mock_read(void *vctx, uint8_t *buf, size_t len, int timeout_ms) {
     return (int)n;
 }
 
-static void mock_close(void *vctx) { (void)vctx; }
+static void mock_close(void *vctx) { ((struct mock *)vctx)->closes++; }
 
 static void collect_log(void *ctx, const char *line) {
     struct mock *m = ctx;
@@ -181,8 +252,8 @@ static struct unlock_plan good_plan(const char *device) {
 }
 
 static enum unlock_stage probe_mock(struct mock *m, const char *device) {
-    struct transport t = {m, mock_wait_open, mock_write, mock_read,
-                          mock_close};
+    struct transport t = {m,       mock_wait_open, mock_write,
+                          mock_read, mock_close,  mock_last_error};
     struct unlock_plan plan;
     memset(&plan, 0, sizeof(plan));
     snprintf(plan.device, sizeof(plan.device), "%s", device);
@@ -199,8 +270,8 @@ static enum unlock_stage probe_mock(struct mock *m, const char *device) {
 }
 
 static enum unlock_stage run_mock(struct mock *m, const char *device) {
-    struct transport t = {m, mock_wait_open, mock_write, mock_read,
-                          mock_close};
+    struct transport t = {m,       mock_wait_open, mock_write,
+                          mock_read, mock_close,  mock_last_error};
     struct unlock_plan plan = good_plan(device);
     memset(m->log, 0, sizeof(m->log));
     m->rx_len = 0;
@@ -333,6 +404,163 @@ int main(void) {
     m.fail_capture = 1;
     CHECK(probe_mock(&m, devices[0]) == UNLOCK_ERR_CAPTURE,
           "probe capture stage");
+
+    /* --- reliability: settle gate, reopen, absent->present ------- */
+
+    /* Capture gate: fresh mode ignores a device present at arm until
+     * it disappears and reappears; the candidate must then be stable
+     * for the whole settle window; an identity change restarts it. */
+    {
+        struct unlock_capture_gate gate;
+        int events = 0;
+        unlock_capture_gate_init(&gate, UNLOCK_CAPTURE_FRESH);
+        CHECK(unlock_capture_gate_observe(&gate, 1, "a|COM17|sprdvcom",
+                                          1000, &events) ==
+                  UNLOCK_GATE_WAIT_ABSENT,
+              "gate: present at arm waits for unplug");
+        CHECK(events & UNLOCK_GATE_EVENT_PRESENT_AT_ARM,
+              "gate: present-at-arm event");
+        CHECK(unlock_capture_gate_observe(&gate, 1, "a|COM17|sprdvcom",
+                                          5000, &events) ==
+                  UNLOCK_GATE_WAIT_ABSENT,
+              "gate: still present, still waiting (no stale capture)");
+        CHECK(unlock_capture_gate_observe(&gate, 0, NULL, 6000,
+                                          &events) ==
+                  UNLOCK_GATE_WAIT_PRESENT,
+              "gate: absent after unplug");
+        CHECK(events & UNLOCK_GATE_EVENT_BECAME_ABSENT,
+              "gate: became-absent event");
+        CHECK(unlock_capture_gate_observe(&gate, 1, "a|COM17|sprdvcom",
+                                          7000, &events) ==
+                  UNLOCK_GATE_WAIT_SETTLE,
+              "gate: fresh plug-in settles first");
+        CHECK(events & UNLOCK_GATE_EVENT_FIRST_SEEN,
+              "gate: first-seen event");
+        CHECK(unlock_capture_gate_observe(
+                  &gate, 1, "a|COM17|sprdvcom",
+                  7000 + UNLOCK_SETTLE_MS - 1, &events) ==
+                  UNLOCK_GATE_WAIT_SETTLE,
+              "gate: not open before settle window ends");
+        CHECK(unlock_capture_gate_observe(&gate, 1, "b|COM18|sprdvcom",
+                                          7400, &events) ==
+                  UNLOCK_GATE_WAIT_SETTLE,
+              "gate: identity change restarts settle");
+        CHECK(events & UNLOCK_GATE_EVENT_IDENTITY_CHANGED,
+              "gate: identity-changed event");
+        CHECK(unlock_capture_gate_observe(
+                  &gate, 1, "b|COM18|sprdvcom",
+                  7400 + UNLOCK_SETTLE_MS, &events) ==
+                  UNLOCK_GATE_OPEN_NOW,
+              "gate: stable identity opens");
+        CHECK(events & UNLOCK_GATE_EVENT_SETTLED, "gate: settled event");
+        /* Present but not openable (another driver) is no candidate. */
+        unlock_capture_gate_init(&gate, UNLOCK_CAPTURE_FRESH);
+        CHECK(unlock_capture_gate_observe(&gate, 0, NULL, 0, &events) ==
+                  UNLOCK_GATE_WAIT_PRESENT,
+              "gate: absent at arm waits for plug-in");
+        CHECK(unlock_capture_gate_observe(&gate, 1, NULL, 1000,
+                                          &events) ==
+                  UNLOCK_GATE_WAIT_PRESENT,
+              "gate: other-driver present is not a candidate");
+        /* Reopen mode: already-present is legitimate (FDL1), but the
+         * settle still applies. */
+        unlock_capture_gate_init(&gate, UNLOCK_CAPTURE_REOPEN);
+        CHECK(unlock_capture_gate_observe(&gate, 1, "a|COM17|sprdvcom",
+                                          1000, &events) ==
+                  UNLOCK_GATE_WAIT_SETTLE,
+              "gate: reopen accepts present, still settles");
+        CHECK(!(events & UNLOCK_GATE_EVENT_PRESENT_AT_ARM),
+              "gate: reopen has no present-at-arm refusal");
+        CHECK(unlock_capture_gate_observe(
+                  &gate, 1, "a|COM17|sprdvcom",
+                  1000 + UNLOCK_SETTLE_MS, &events) ==
+                  UNLOCK_GATE_OPEN_NOW,
+              "gate: reopen opens after settle");
+    }
+
+    /* Probe reopen: first open's syncs are swallowed (stale handle),
+     * the tool closes, re-enumerates and succeeds on the second
+     * open — sending only sync bytes the whole time. */
+    memset(&m, 0, sizeof(m));
+    m.silent_opens = 0x1; /* first open silent */
+    CHECK(probe_mock(&m, devices[0]) == UNLOCK_OK,
+          "probe reopen after no-answer succeeds");
+    CHECK(m.opens == 2, "probe reopened once");
+    CHECK(m.modes[0] == UNLOCK_CAPTURE_FRESH &&
+              m.modes[1] == UNLOCK_CAPTURE_REOPEN,
+          "probe first capture fresh, retry reopen");
+    CHECK(m.syncs == 4, "probe syncs: 3 swallowed + 1 answered");
+    CHECK(m.start_datas == 0 && m.execs == 0,
+          "probe reopen sends only sync bytes");
+    CHECK(strstr(m.log, "handshake-reopen") != NULL, "reopen logged");
+    CHECK(strstr(m.log, "handshake-sync open=1 sync=1") != NULL,
+          "sync attempts logged with open/sync numbers");
+
+    /* Read error on the first open: dead handle, reopen, succeed. */
+    memset(&m, 0, sizeof(m));
+    m.read_error_opens = 0x1;
+    CHECK(probe_mock(&m, devices[0]) == UNLOCK_OK,
+          "probe reopen after read error succeeds");
+    CHECK(m.opens == 2 && m.syncs == 2,
+          "read error reopens immediately, no syncs wasted");
+    CHECK(strstr(m.log, "read-error=-42") != NULL,
+          "read error code logged");
+
+    /* Write error likewise. */
+    memset(&m, 0, sizeof(m));
+    m.write_error_opens = 0x1;
+    CHECK(probe_mock(&m, devices[0]) == UNLOCK_OK,
+          "probe reopen after write error succeeds");
+    CHECK(m.opens == 2, "write error reopened");
+    CHECK(strstr(m.log, "write-error=-42") != NULL,
+          "write error code logged");
+
+    /* Bounded: a device that never answers fails the handshake stage
+     * after a fixed number of opens/syncs — no infinite loop, and
+     * still nothing but sync bytes sent. */
+    memset(&m, 0, sizeof(m));
+    m.silent_opens = 0xff;
+    CHECK(probe_mock(&m, devices[0]) == UNLOCK_ERR_HANDSHAKE,
+          "probe never-answers stages as handshake");
+    CHECK(m.opens == 4, "probe opens bounded at 4");
+    CHECK(m.syncs == 12, "probe syncs bounded at 3 per open");
+    CHECK(m.start_datas == 0 && m.execs == 0,
+          "bounded probe sends only sync bytes");
+
+    /* Present at arm: fresh capture waits for unplug/replug, then
+     * captures; the stale window is never handshaked. */
+    memset(&m, 0, sizeof(m));
+    m.present_at_arm = 1;
+    CHECK(probe_mock(&m, devices[0]) == UNLOCK_OK,
+          "probe present-at-arm replug succeeds");
+    CHECK(m.modes[0] == UNLOCK_CAPTURE_FRESH, "present-at-arm is fresh");
+    CHECK(strstr(m.log, "capture-present-at-arm") != NULL,
+          "present-at-arm logged with guidance");
+    CHECK(m.syncs == 1, "no sync sent to the stale window");
+
+    /* FDL1 re-handshake: silent on the handle FDL1 was loaded over
+     * (re-enumeration), answers after reopen; stub/FDL1 are not
+     * replayed (START_DATA count is stub+FDL1+4 payloads = 6). */
+    memset(&m, 0, sizeof(m));
+    m.final_reply = 0x80;
+    m.fdl1_silent_existing = 1;
+    CHECK(run_mock(&m, devices[0]) == UNLOCK_OK,
+          "run FDL1 reopen succeeds");
+    CHECK(m.opens == 2, "FDL1 reopened once");
+    CHECK(m.modes[1] == UNLOCK_CAPTURE_REOPEN, "FDL1 reopen mode");
+    CHECK(m.start_datas == 6, "FDL1 reopen replays no payload");
+    CHECK(strstr(m.log, "fdl1-handshake-reopen") != NULL,
+          "FDL1 reopen logged");
+
+    /* FDL1 never answers: bounded, FDL1 stage, payloads after FDL1
+     * never sent (START_DATA = stub + FDL1 only). */
+    memset(&m, 0, sizeof(m));
+    m.final_reply = 0x80;
+    m.fdl1_silent_all = 1;
+    CHECK(run_mock(&m, devices[0]) == UNLOCK_ERR_FDL1,
+          "run FDL1 never-answers stages as fdl1");
+    CHECK(m.start_datas == 2, "FDL1 failure sends no later payload");
+    CHECK(m.opens == 4, "FDL1 opens bounded (existing + 3 reopens)");
 
     /* Probe validation: selection only, no sequence allowed. */
     plan = good_plan(devices[0]);

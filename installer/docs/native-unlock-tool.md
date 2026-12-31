@@ -138,10 +138,21 @@ Sequence (the catalog args, unchanged):
 
 1. **Capture.** Wait up to `--wait N` seconds for the download-mode
    device to appear (pre-armed before plug-in; the BootROM window is
-   brief). Exactly the transport seam differs per host (section 3).
+   brief). Capture is *fresh*: a device already present when capture
+   arms is ignored until unplugged and replugged (stale BootROM
+   windows may not answer), and every open waits for the same device
+   identity (instance/port/service on Windows, bus/address/port path
+   on libusb) to be stable across scans spanning 400 ms, so the port
+   is never opened mid-enumeration. Exactly the transport seam
+   differs per host (section 3); the absent→present + settle gate is
+   shared core.
 2. **Handshake + identity gate.** Sync byte, expect `VER` with
    payload exactly `"SPRD3"` (BootROM stage, CRC16); anything else
-   aborts staged `identity` before the stub (section 1).
+   aborts staged `identity` before the stub (section 1). Unanswered
+   syncs or a transport error close and reopen with fresh
+   enumeration + settle (≤4 opens × 3 syncs, 60 s from first capture;
+   only the sync byte is ever resent) instead of retrying a possibly
+   stale handle.
 3. **Exec stub.** Load `custom_exec_no_verify_65012f48.bin` at
    `0x65012f48` (`START_DATA`/`MIDST_DATA`/`END_DATA`) and `EXEC_DATA`.
    This is the CVE-2022-38694 step: the stub overwrites the BootROM's
@@ -149,8 +160,11 @@ Sequence (the catalog args, unchanged):
    The stub is a payload file, pinned by the catalog like the others;
    the tool contains no stub bytes.
 4. **FDL1.** Load `fdl1-boot.bin` @ `0x65000800`, `EXEC_DATA`, switch to
-   the additive checksum, re-handshake (sync, expect `VER`, retries —
-   FDL1 takes a moment to come up; the first message is one byte, as
+   the additive checksum, re-handshake (sync, expect `VER` — FDL1
+   takes a moment to come up and re-enumerates USB as it starts, so
+   the existing handle is tried first and reopened with fresh
+   enumeration + settle if it doesn't answer; only the sync byte is
+   resent, never the stub/FDL1; the first message is one byte, as
    flashing already learned on this chipset).
 5. **FDL2 + trust chain.** Load `fdl2-cboot.bin`, `trustos_a.bin`,
    `teecfg_a.bin`, `sml_a.bin` at their addresses via FDL1.
@@ -172,7 +186,8 @@ present — is the gate for claiming any host.
 ## 3. Transports (the only platform seam)
 
 Shared C core: framing, checksums, state machine, file loading, logging.
-One transport vtable (`wait_open`, `write`, `read`, `close`, `describe`)
+One transport vtable (`wait_open` with a fresh/reopen capture mode,
+`write`, `read`, `close`, `last_error`)
 with three implementations:
 
 - **Windows: serial over sprdvcom.** Enumerate COM ports whose device

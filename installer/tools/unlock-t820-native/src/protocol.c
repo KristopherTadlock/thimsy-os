@@ -4,10 +4,79 @@
  */
 #include "unlock.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
+
+uint64_t unlock_now_ms(void) {
+#ifdef _WIN32
+    return (uint64_t)GetTickCount64();
+#else
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+#endif
+}
+
+/* --- capture gate (shared absent->present + settle policy) -------- */
+
+void unlock_capture_gate_init(struct unlock_capture_gate *gate, int mode) {
+    memset(gate, 0, sizeof(*gate));
+    gate->mode = mode;
+}
+
+enum unlock_gate_decision unlock_capture_gate_observe(
+    struct unlock_capture_gate *gate, int present, const char *candidate,
+    uint64_t now_ms, int *events_out) {
+    int events = 0;
+    enum unlock_gate_decision decision;
+    if (!gate->armed) {
+        gate->armed = 1;
+        if (gate->mode == UNLOCK_CAPTURE_FRESH && present) {
+            /* Already plugged in when capture armed: that BootROM
+             * window may be stale (entered before we were listening)
+             * and stale windows don't answer. Require an unplug and
+             * a fresh plug-in instead of capturing it. */
+            gate->need_absent = 1;
+            events |= UNLOCK_GATE_EVENT_PRESENT_AT_ARM;
+        }
+    }
+    if (!present) {
+        if (gate->need_absent) {
+            gate->need_absent = 0;
+            events |= UNLOCK_GATE_EVENT_BECAME_ABSENT;
+        }
+        gate->candidate[0] = '\0';
+        decision = UNLOCK_GATE_WAIT_PRESENT;
+    } else if (gate->need_absent) {
+        gate->candidate[0] = '\0';
+        decision = UNLOCK_GATE_WAIT_ABSENT;
+    } else if (!candidate || !candidate[0]) {
+        /* Present but not openable (another driver): not a candidate,
+         * and any earlier candidate identity no longer holds. */
+        gate->candidate[0] = '\0';
+        decision = UNLOCK_GATE_WAIT_PRESENT;
+    } else if (strcmp(gate->candidate, candidate) != 0) {
+        events |= gate->candidate[0] ? UNLOCK_GATE_EVENT_IDENTITY_CHANGED
+                                     : UNLOCK_GATE_EVENT_FIRST_SEEN;
+        snprintf(gate->candidate, sizeof(gate->candidate), "%s", candidate);
+        gate->candidate_since_ms = now_ms;
+        decision = UNLOCK_GATE_WAIT_SETTLE;
+    } else if (now_ms - gate->candidate_since_ms >= UNLOCK_SETTLE_MS) {
+        events |= UNLOCK_GATE_EVENT_SETTLED;
+        decision = UNLOCK_GATE_OPEN_NOW;
+    } else {
+        decision = UNLOCK_GATE_WAIT_SETTLE;
+    }
+    if (events_out)
+        *events_out = events;
+    return decision;
+}
 
 const struct t820_payload t820_payloads[T820_FDL_COUNT] = {
     {"fdl1-boot.bin", 0x65000800u},
@@ -174,11 +243,31 @@ struct session {
     int crc16; /* 1 in BootROM stage, 0 once FDL1 runs */
     uint8_t rx[8192];
     size_t rx_len;
+    uint64_t t0_ms;   /* monotonic start of the run/probe, for t+ logs */
+    size_t rx_total;  /* bytes read over the whole session */
+    int last_reply;   /* last reply code parsed, -1 none yet */
 };
 
 static void slog(struct session *s, const char *line) {
     if (s->log)
         s->log(s->log_ctx, line);
+}
+
+static uint64_t elapsed_ms(struct session *s) {
+    return unlock_now_ms() - s->t0_ms;
+}
+
+static void slogf(struct session *s, const char *fmt, ...) {
+    char line[640];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof(line), fmt, ap);
+    va_end(ap);
+    slog(s, line);
+}
+
+static long transport_error(struct session *s) {
+    return s->t->last_error ? s->t->last_error(s->t->ctx) : 0;
 }
 
 static int send_packet(struct session *s, uint16_t cmd, const uint8_t *data,
@@ -208,7 +297,10 @@ static int send_packet(struct session *s, uint16_t cmd, const uint8_t *data,
 }
 
 /* Receive one reply packet. Returns reply code, 0 on timeout, -1 on
- * transport/checksum error. When data/data_len are given, the reply
+ * transport error, -2 on a frame whose checksum doesn't verify (the
+ * device sent something, but not a reply we can trust — handshake
+ * treats it as no-answer and retries/reopens rather than aborting).
+ * When data/data_len are given, the reply
  * payload (after the 4-byte header) is copied out NUL-terminated,
  * truncated to data_len-1; the identity check needs the VER string. */
 static int recv_reply_data(struct session *s, int timeout_ms, char *data,
@@ -252,7 +344,7 @@ static int recv_reply_data(struct session *s, int timeout_ms, char *data,
                                            ? unlock_crc16_xmodem(buf, o - 2)
                                            : unlock_checksum_fdl(buf, o - 2);
                         if (want != got)
-                            return -1;
+                            return -2;
                     }
                     if (data && data_len) {
                         /* Payload is buf[4..o-2]; declared length is
@@ -265,7 +357,8 @@ static int recv_reply_data(struct session *s, int timeout_ms, char *data,
                         memcpy(data, buf + 4, n);
                         data[n] = '\0';
                     }
-                    return (buf[0] << 8) | buf[1];
+                    s->last_reply = (buf[0] << 8) | buf[1];
+                    return s->last_reply;
                 } else {
                     start = i; /* empty frame / repeated flag */
                 }
@@ -281,6 +374,7 @@ static int recv_reply_data(struct session *s, int timeout_ms, char *data,
             if (n == 0)
                 return 0;
             s->rx_len += (size_t)n;
+            s->rx_total += (size_t)n;
         }
     }
 }
@@ -298,21 +392,158 @@ static int cmd_expect(struct session *s, uint16_t cmd, const uint8_t *data,
     return rep == expect ? 0 : -1;
 }
 
-/* Sync byte, expect VER; copies the VER payload (e.g. "SPRD3") to
- * ver when given. Retries cover FDL1 coming up. */
-static int handshake(struct session *s, int tries, char *ver,
-                     size_t ver_len) {
-    int i;
-    for (i = 0; i < tries; i++) {
-        uint8_t sync = 0x7e;
-        int rep;
-        if (s->t->write(s->t->ctx, &sync, 1, IO_TIMEOUT_MS))
-            return -1;
-        rep = recv_reply_data(s, 1000, ver, ver_len);
-        if (rep == REP_VER)
-            return 0;
-        if (rep < 0)
-            return -1;
+/* Handshake with reopen: capture (or reopen) the device, send the
+ * sync byte, expect VER; copies the VER payload (e.g. "SPRD3") to
+ * ver. Only the sync byte is ever (re)sent here — reopening never
+ * replays a stub/FDL payload, so this is safe at the initial capture
+ * (probe included) and at the FDL1 re-handshake alike.
+ *
+ * Why reopen: a handle opened mid-enumeration can be stale — writes
+ * succeed into the void and the device never answers (2026-12-31
+ * probe). Retrying syncs on that same handle cannot recover; closing
+ * and re-enumerating (with the transport's settle gate) can, which
+ * is the cure spd_dump's flashing path already uses. A transport
+ * read/write error likewise means the handle is dead, not that the
+ * device refused, so it reopens instead of aborting.
+ *
+ * Bounded: at most HS_MAX_OPENS opens, HS_SYNCS_PER_OPEN syncs each,
+ * and an overall deadline once the device has first been captured
+ * (the initial plug-in wait is the caller's wait_seconds, not part
+ * of the deadline). Returns 0 on VER, 1 when the first FRESH capture
+ * never produced a device, -1 when captured/reopened handshakes
+ * never answered. On failure the transport is closed. */
+#define HS_MAX_OPENS 4
+#define HS_SYNCS_PER_OPEN 3
+#define HS_RECV_MS 1000
+#define HS_DEADLINE_MS 60000
+#define HS_REOPEN_WAIT_MAX_S 30
+
+static int handshake_with_reopen(struct session *s, const char *label,
+                                 int first_mode, int first_wait_seconds,
+                                 int already_open, char *ver,
+                                 size_t ver_len) {
+    int open_idx;
+    uint64_t deadline_ms = 0; /* set once a device is in hand */
+    if (already_open || first_mode == UNLOCK_CAPTURE_REOPEN)
+        deadline_ms = unlock_now_ms() + HS_DEADLINE_MS;
+    for (open_idx = 0; open_idx < HS_MAX_OPENS; open_idx++) {
+        char describe[160] = "";
+        int mode = open_idx == 0 ? first_mode : UNLOCK_CAPTURE_REOPEN;
+        int wait_seconds = first_wait_seconds;
+        int sync_idx, dead_handle = 0;
+        if (open_idx > 0) {
+            uint64_t now = unlock_now_ms();
+            long remain_s;
+            if (deadline_ms && now >= deadline_ms)
+                break;
+            remain_s = deadline_ms
+                           ? (long)((deadline_ms - now + 999) / 1000)
+                           : HS_REOPEN_WAIT_MAX_S;
+            if (remain_s > HS_REOPEN_WAIT_MAX_S)
+                remain_s = HS_REOPEN_WAIT_MAX_S;
+            if (remain_s < 1)
+                remain_s = 1;
+            wait_seconds = (int)remain_s;
+        }
+        if (already_open && open_idx == 0) {
+            /* FDL1 re-handshake: try the handle FDL1 was loaded over
+             * first; reopen only if it doesn't answer. */
+            slogf(s, "stage: %s-open attempt=1 mode=existing t+%llums",
+                  label, (unsigned long long)elapsed_ms(s));
+        } else {
+            slogf(s, "stage: %s-open attempt=%d mode=%s wait=%ds t+%llums",
+                  label, open_idx + 1,
+                  mode == UNLOCK_CAPTURE_FRESH ? "fresh" : "reopen",
+                  wait_seconds, (unsigned long long)elapsed_ms(s));
+            if (s->t->wait_open(s->t->ctx, wait_seconds, mode, describe,
+                                sizeof(describe), s->log, s->log_ctx)) {
+                slogf(s,
+                      "stage: %s-open attempt=%d failed error=%ld "
+                      "t+%llums",
+                      label, open_idx + 1, transport_error(s),
+                      (unsigned long long)elapsed_ms(s));
+                if (open_idx == 0 && first_mode == UNLOCK_CAPTURE_FRESH)
+                    return 1; /* never captured: capture stage */
+                return -1;
+            }
+            /* describe carries the engine's connection-evidence
+             * wording. */
+            slog(s, describe);
+        }
+        if (!deadline_ms)
+            deadline_ms = unlock_now_ms() + HS_DEADLINE_MS;
+        s->rx_len = 0; /* nothing buffered survives a (re)open */
+        for (sync_idx = 0; sync_idx < HS_SYNCS_PER_OPEN; sync_idx++) {
+            uint8_t sync = 0x7e;
+            size_t rx_before = s->rx_total;
+            int rep;
+            if (unlock_now_ms() >= deadline_ms)
+                break;
+            if (ver && ver_len)
+                ver[0] = '\0';
+            slogf(s, "stage: %s-sync open=%d sync=%d t+%llums", label,
+                  open_idx + 1, sync_idx + 1,
+                  (unsigned long long)elapsed_ms(s));
+            if (s->t->write(s->t->ctx, &sync, 1, IO_TIMEOUT_MS)) {
+                slogf(s,
+                      "stage: %s-sync open=%d sync=%d write-error=%ld "
+                      "t+%llums",
+                      label, open_idx + 1, sync_idx + 1,
+                      transport_error(s),
+                      (unsigned long long)elapsed_ms(s));
+                dead_handle = 1;
+                break;
+            }
+            rep = recv_reply_data(s, HS_RECV_MS, ver, ver_len);
+            if (rep == REP_VER) {
+                slogf(s,
+                      "stage: %s-sync open=%d sync=%d reply=0x%04x "
+                      "rx=%zu t+%llums",
+                      label, open_idx + 1, sync_idx + 1, rep,
+                      s->rx_total - rx_before,
+                      (unsigned long long)elapsed_ms(s));
+                return 0;
+            }
+            if (rep == 0)
+                slogf(s,
+                      "stage: %s-sync open=%d sync=%d timeout rx=%zu "
+                      "t+%llums",
+                      label, open_idx + 1, sync_idx + 1,
+                      s->rx_total - rx_before,
+                      (unsigned long long)elapsed_ms(s));
+            else if (rep == -2)
+                slogf(s,
+                      "stage: %s-sync open=%d sync=%d bad-frame rx=%zu "
+                      "t+%llums",
+                      label, open_idx + 1, sync_idx + 1,
+                      s->rx_total - rx_before,
+                      (unsigned long long)elapsed_ms(s));
+            else if (rep < 0) {
+                slogf(s,
+                      "stage: %s-sync open=%d sync=%d read-error=%ld "
+                      "rx=%zu t+%llums",
+                      label, open_idx + 1, sync_idx + 1,
+                      transport_error(s), s->rx_total - rx_before,
+                      (unsigned long long)elapsed_ms(s));
+                dead_handle = 1;
+                break;
+            } else
+                slogf(s,
+                      "stage: %s-sync open=%d sync=%d reply=0x%04x "
+                      "(not VER) rx=%zu t+%llums",
+                      label, open_idx + 1, sync_idx + 1, rep,
+                      s->rx_total - rx_before,
+                      (unsigned long long)elapsed_ms(s));
+        }
+        s->t->close(s->t->ctx);
+        if (open_idx + 1 < HS_MAX_OPENS &&
+            unlock_now_ms() < deadline_ms)
+            slogf(s,
+                  "stage: %s-reopen after open=%d (%s); fresh "
+                  "enumeration, settle, reopen t+%llums",
+                  label, open_idx + 1,
+                  dead_handle ? "transport error" : "no answer",
+                  (unsigned long long)elapsed_ms(s));
     }
     return -1;
 }
@@ -389,31 +620,36 @@ static int send_file(struct session *s, const char *path, uint32_t addr) {
  * BootROM answered "SPRD3"; nothing beyond the sync byte was sent.
  * On any other stage the transport is already closed. Logs the
  * connection description (descriptors on libusb, COM port on
- * Windows) and capture/handshake timing in whole seconds. */
+ * Windows) and capture/handshake timing. The first capture is
+ * FRESH (a device already present at arm time is ignored until it
+ * is unplugged and replugged — stale BootROM windows don't answer);
+ * unanswered syncs reopen with fresh enumeration + settle instead
+ * of retrying a possibly stale handle (handshake_with_reopen). */
 static enum unlock_stage capture_identity(struct session *s,
                                           const struct unlock_plan *plan) {
-    char describe[128] = "";
-    char line[256];
-    time_t t0 = time(NULL);
-    slog(s, "stage: capture");
-    if (s->t->wait_open(s->t->ctx, plan->wait_seconds, describe,
-                        sizeof(describe), s->log, s->log_ctx)) {
-        slog(s, "error: capture: download-mode device did not appear");
-        return UNLOCK_ERR_CAPTURE;
-    }
-    /* describe carries the engine's connection-evidence wording. */
-    slog(s, describe);
-    snprintf(line, sizeof(line), "stage: capture-seconds %ld",
-             (long)(time(NULL) - t0));
-    slog(s, line);
-
+    char line[512];
+    uint64_t capture_t0 = unlock_now_ms();
+    int rc;
+    slogf(s, "stage: capture wait=%ds t+%llums", plan->wait_seconds,
+          (unsigned long long)elapsed_ms(s));
     slog(s, "stage: handshake");
     {
         char ver[128] = "";
-        if (handshake(s, 10, ver, sizeof(ver))) {
+        rc = handshake_with_reopen(s, "handshake", UNLOCK_CAPTURE_FRESH,
+                                   plan->wait_seconds, 0, ver,
+                                   sizeof(ver));
+        if (rc == 1) {
+            slog(s, "error: capture: download-mode device did not appear");
+            return UNLOCK_ERR_CAPTURE;
+        }
+        /* Legacy whole-second timing lines (test-plan evidence). */
+        snprintf(line, sizeof(line), "stage: capture-seconds %llu",
+                 (unsigned long long)((unlock_now_ms() - capture_t0) /
+                                      1000));
+        slog(s, line);
+        if (rc != 0) {
             slog(s,
                  "error: handshake: BootROM did not answer with its version");
-            s->t->close(s->t->ctx);
             return UNLOCK_ERR_HANDSHAKE;
         }
         /* Pre-stub identity check, and its honest limit. The BootROM
@@ -455,8 +691,8 @@ static enum unlock_stage capture_identity(struct session *s,
                  plan->device);
         slog(s, line);
     }
-    snprintf(line, sizeof(line), "stage: handshake-seconds %ld",
-             (long)(time(NULL) - t0));
+    snprintf(line, sizeof(line), "stage: handshake-seconds %llu",
+             (unsigned long long)((unlock_now_ms() - capture_t0) / 1000));
     slog(s, line);
     return UNLOCK_OK;
 }
@@ -471,6 +707,8 @@ enum unlock_stage unlock_probe(struct transport *t,
     s.log = log;
     s.log_ctx = log_ctx;
     s.crc16 = 1;
+    s.t0_ms = unlock_now_ms();
+    s.last_reply = -1;
     slog(&s, "stage: probe (handshake only; nothing will be sent "
              "beyond the sync byte)");
     stage = capture_identity(&s, plan);
@@ -494,6 +732,8 @@ enum unlock_stage unlock_run(struct transport *t,
     s.log = log;
     s.log_ctx = log_ctx;
     s.crc16 = 1;
+    s.t0_ms = unlock_now_ms();
+    s.last_reply = -1;
 
     stage = capture_identity(&s, plan);
     if (stage != UNLOCK_OK)
@@ -546,10 +786,18 @@ enum unlock_stage unlock_run(struct transport *t,
     s.crc16 = 0;
     s.rx_len = 0;
     {
+        /* FDL1 re-enumerates the USB device as it starts, so the
+         * handle FDL1 was loaded over may be stale exactly like a
+         * mid-enumeration capture. Close it and reopen with fresh
+         * enumeration + settle (REOPEN mode: the device is
+         * legitimately already present; no replug is asked for).
+         * Only the sync byte is resent — never the stub or FDL1. */
         char ver[128] = "";
-        if (handshake(&s, 10, ver, sizeof(ver))) {
+        if (handshake_with_reopen(&s, "fdl1-handshake",
+                                  UNLOCK_CAPTURE_REOPEN,
+                                  HS_REOPEN_WAIT_MAX_S, 1, ver,
+                                  sizeof(ver))) {
             slog(&s, "error: fdl1: FDL1 did not answer with its version");
-            t->close(t->ctx);
             return UNLOCK_ERR_FDL1;
         }
         sanitize(ver);
