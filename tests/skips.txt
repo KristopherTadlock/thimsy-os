@@ -38,6 +38,9 @@ set THIMSY_\w+
 THIMSY_\w+ (is not set|not set|isn't set|\()
 no local nano-144 branch
 
+# The kernel's and uMTP Responder's sources, which a build fetches: the run cases of their patches' tests.
+needs (Linux, )?gcc, patch and (THIMSY_KERNEL_TARBALL|the umtprd source archive)
+
 # The .pac build's own tools, which scripts/build.sh stops without: its container has them, a Linux host need not.
 fsck\.erofs isn't on PATH
 avbtool isn't on PATH
