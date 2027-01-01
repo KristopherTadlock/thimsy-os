@@ -144,6 +144,7 @@ void Context::request(const std::string& body) { services().request(body); }
 void Context::answer(const Request& r, const std::string& result) { services().answer(r, result); }
 int Context::gamePgid() const { return services().gamePgid(); }
 bool Context::nanoRunning() const { return services().nanoRunning(); }
+bool Context::lidClosed() const { return services().lidClosed(); }
 Env Context::gameEnvironment(const GameInfo& game) { return services().gameEnvironment(game); }
 std::vector<std::string> Context::gpuEnvironment() const { return services().gpuEnvironment(); }
 
@@ -689,6 +690,14 @@ std::string ModuleHost::dozeReason() {
         if (!why.empty()) return entries_[i].name + ": " + why;
     }
     return {};
+}
+
+bool ModuleHost::dozeParksNano() {
+    bool parks = false;
+    for (size_t i = 0; i < entries_.size() && !parks; ++i) {
+        call(i, "doze reason", [&] { parks = entries_[i].module->dozeParksNano(*entries_[i].ctx); });
+    }
+    return parks;
 }
 
 }  // namespace session

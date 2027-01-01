@@ -2,7 +2,10 @@
 // Copyright (c) 2026 Thimsy OS contributors
 #include "core/UsbGadget.h"
 
+#include <algorithm>
+#include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace thimsy {
@@ -417,6 +420,41 @@ std::string renderUdhcpdConf(const std::string& ifname) {
 }
 
 // ---- Connection ----------------------------------------------------------------------------------
+
+void HostHold::update(bool configured, bool computer, bool udcCable, bool asleep, Ms now) {
+    if (asleep) {
+        *this = HostHold();
+        return;
+    }
+    const bool gone = !computer && !udcCable;
+    if (configured || (computer && !computer_)) lostAt_ = kNever;
+    if (!configured && (configured_ || (computer_ && !computer))) lostAt_ = now;
+    if (configured) {
+        used_ = true;
+        holds_ = true;
+        until_ = kNever;
+    } else if (configured_) {
+        until_ = now + (gone ? kUnplugHoldMs : kHostGoneHoldMs);
+    } else if (computer && !computer_) {
+        // Also while the unplug's short time still runs: back on the cable, it comes up again.
+        holds_ = true;
+        until_ = now + kHostGoneHoldMs;
+    } else if (holds_ && gone && computer_) {
+        until_ = std::min(until_, now + kUnplugHoldMs);
+    }
+    configured_ = configured;
+    computer_ = computer;
+    if (!configured && holds_ && now >= until_) {
+        holds_ = false;
+        until_ = kNever;
+    }
+}
+
+Ms screenTimeoutMs(const std::string& setting) {
+    if (setting.empty()) return 60000;
+    const long long ms = std::strtoll(setting.c_str(), nullptr, 10);
+    return ms <= 0 || ms >= INT_MAX ? kNever : static_cast<Ms>(ms);
+}
 
 void Connection::setReady(Ms now) {
     ready_ = true;

@@ -637,7 +637,327 @@ TEST(UsbModule, NoTimerWhileUnplugged) {
     r.connect();
     EXPECT_NE(r.host->nextDeadline(), kNever);   // the UDC's state, once a second
     r.cable("USB=0\n");
+    r.advance(usb::kUnplugHoldMs);   // the hold's end, the one timer left
     EXPECT_EQ(r.host->nextDeadline(), kNever);
+}
+
+// ---- A computer keeps the device from suspending (mtp_plan.md 4.6) ----------------------------------
+
+TEST(UsbModule, AConnectedComputerThatStaysIdleHoldsTheDevice) {
+    UsbRig r;
+    r.startModule();
+    EXPECT_EQ(r.host->dozeReason(), "");
+    EXPECT_FALSE(r.host->dozeParksNano());
+    r.connect();
+    EXPECT_EQ(r.host->dozeReason(), "Usb: a computer is connected over USB");
+    EXPECT_TRUE(r.host->dozeParksNano());
+    const int changes = r.svc.dozeChanges;
+    for (int i = 0; i < 3600; ++i) r.advance(usb::kPollMs);   // an hour with nothing moving
+    EXPECT_NE(r.host->dozeReason(), "");
+    EXPECT_EQ(r.svc.dozeChanges, changes);
+}
+
+TEST(UsbModule, AnUnplugLetsTheDeviceGoAfterAMomentForTheChargersEvent) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    const int changes = r.svc.dozeChanges;
+    r.cable("USB=0\n");
+    r.advance(usb::kUnplugHoldMs - 1);
+    EXPECT_NE(r.host->dozeReason(), "");
+    r.advance(1);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    EXPECT_EQ(r.svc.dozeChanges, changes + 1);
+}
+
+TEST(UsbModule, AChargerNeverHoldsTheDevice) {
+    UsbRig r;
+    r.startModule();
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.cable("USB=0\nDCP=1\n");
+    EXPECT_EQ(r.host->dozeReason(), "");
+    EXPECT_EQ(r.host->nextDeadline(), kNever);
+}
+
+// A charger that reads as a computer's port, with no data lines: held only while it might still come up.
+TEST(UsbModule, AChargerThatReadsAsAPortIsLetGo) {
+    UsbRig r;
+    r.startModule();
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.cable("USB=1\nSDP=1\n");
+    EXPECT_NE(r.host->dozeReason(), "");
+    for (Ms t = 0; t < usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    r.advance(usb::kPollMs);   // and it does not come back while the cable stays
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, AComputerThatGoesToSleepWithTheCableInIsLetGo) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.io->udc = "suspended";
+    r.advance(usb::kPollMs);
+    EXPECT_NE(r.host->dozeReason(), "");   // a moment: a bus reset looks the same
+    for (Ms t = 0; t < usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    r.io->udc = "configured";   // the computer is back before the device slept
+    r.advance(usb::kPollMs);
+    EXPECT_NE(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, AResponderThatCrashesIsStartedAgainWithTheDeviceStillHeld) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    const int changes = r.svc.dozeChanges;
+    ASSERT_TRUE(r.svc.finish(0, 1));
+    EXPECT_NE(r.host->dozeReason(), "");
+    r.advance(usb::retryDelay(1));
+    r.advance(usb::kBindFirstMs);
+    r.advance(usb::kPollMs);
+    ASSERT_EQ(r.key(usb::kStateKey), "connected");
+    r.advance(usb::kHostGoneHoldMs);
+    EXPECT_NE(r.host->dozeReason(), "");
+    EXPECT_EQ(r.svc.dozeChanges, changes);
+}
+
+TEST(UsbModule, AResponderThatStaysDownLetsTheDeviceGo) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.svc.failSpawn = true;
+    ASSERT_TRUE(r.svc.finish(0, 1));
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, TheSleepStepEndsTheHoldAndTheWakeHoldsWhileItComesUp) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.sleepSteps(SleepPhase::PreSuspend);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    // Woken (a computer plugged into a sleeping device, a dark wake too): not configured yet.
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_NE(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, ABoardThatReadsItsUdcHoldsOnlyForAHostThatWasSeen) {
+    UsbRig r;
+    r.startModule(
+        R"({"model":"x","usb":{"gadget":{"udc":"fcc00000.usb","role":"peripheral","cable":"udc"}}})");
+    r.setKey(usb::kFirstFrameKey, "1");
+    r.advance(usb::kBindFirstMs);
+    r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");   // bound and waiting for a cable
+    r.io->udc = "configured";
+    r.advance(usb::kPollMs);
+    EXPECT_NE(r.host->dozeReason(), "");
+    r.io->udc = "not attached";
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+// ---- Once the computer has gone behind a dark screen: the screen timeout ----------------------------
+
+namespace {
+
+constexpr const char kState[] = "sys.thimsy.power.state";
+constexpr const char kTimeout[] = "persist.thimsy.system.screen_off_timeout";
+constexpr const char kWaiting[] = "Usb: the computer is gone: the screen timeout runs";
+
+// A computer connected, the screen off (Power, or Nano's timeout).
+void sleepConnected(UsbRig& r) {
+    r.startModule();
+    r.connect();
+    r.setKey(kState, "sleeping");
+}
+
+// The cable pulled, and the hold's short time over.
+void pull(UsbRig& r) {
+    r.cable("USB=0\n");
+    r.advance(usb::kUnplugHoldMs);
+}
+
+}  // namespace
+
+TEST(UsbModule, AnUnplugBehindADarkScreenWaitsTheScreenTimeoutFromTheUnplug) {
+    UsbRig r;
+    sleepConnected(r);
+    const int changes = r.svc.dozeChanges;
+    pull(r);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+    r.advance(60000 - usb::kUnplugHoldMs - 1);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+    const int before = r.svc.dozeChanges;
+    r.advance(1);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    EXPECT_GT(before, changes);
+    EXPECT_EQ(r.svc.dozeChanges, before + 1);   // the doze ends
+    EXPECT_EQ(r.host->nextDeadline(), kNever);
+}
+
+TEST(UsbModule, TheWaitIsTheUsersScreenTimeout) {
+    UsbRig r;
+    sleepConnected(r);
+    r.setKey(kTimeout, "300000");
+    pull(r);
+    r.advance(300000 - usb::kUnplugHoldMs - 1);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+    r.advance(1);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, WithScreenTimeoutNeverTheDeviceStaysUpAfterTheUnplug) {
+    UsbRig r;
+    sleepConnected(r);
+    r.setKey(kTimeout, "-1");
+    pull(r);
+    r.advance(24 * 3600 * 1000);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+}
+
+TEST(UsbModule, AnUnplugWithTheScreenOnLeavesTheTimeoutToNano) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.setKey(kState, "awake");
+    pull(r);
+    EXPECT_EQ(r.host->dozeReason(), "");
+    r.setKey(kState, "sleeping");   // nothing left to wait for
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, AComputerBackInsideTheWaitHoldsAgain) {
+    UsbRig r;
+    sleepConnected(r);
+    pull(r);
+    r.advance(30000);
+    r.connect();
+    EXPECT_EQ(r.host->dozeReason(), "Usb: a computer is connected over USB");
+    r.advance(120000);
+    EXPECT_NE(r.host->dozeReason(), "");
+    pull(r);   // and pulled again: the whole timeout from this pull
+    r.advance(60000 - usb::kUnplugHoldMs - 1);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+}
+
+TEST(UsbModule, AWakeEndsTheWaitAndTheNextSleepSuspends) {
+    UsbRig r;
+    sleepConnected(r);
+    pull(r);
+    r.setKey(kState, "awake");
+    EXPECT_EQ(r.host->dozeReason(), "");
+    r.setKey(kState, "sleeping");
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, ASleepAskedBeforeTheWakeIsHeardDoesNotWait) {
+    UsbRig r;
+    sleepConnected(r);
+    pull(r);
+    r.svc.store().set(kState, "awake");   // the module's key watch not yet told
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, AClosedLidSuspendsOnceTheComputerIsGone) {
+    UsbRig r;
+    r.svc.lidIsClosed = true;
+    sleepConnected(r);
+    EXPECT_NE(r.host->dozeReason(), "");   // connected: held, lid closed or not
+    pull(r);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, ALidClosedDuringTheWaitEndsIt) {
+    UsbRig r;
+    sleepConnected(r);
+    pull(r);
+    r.svc.lidIsClosed = true;
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, AComputerThatGoesWithTheCableInStartsTheWaitAtTheHoldsEnd) {
+    UsbRig r;
+    sleepConnected(r);
+    r.io->udc = "suspended";
+    r.advance(usb::kPollMs);
+    for (Ms t = 0; t < usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+    r.advance(60000 - 1);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+    r.advance(1);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, AResponderThatStaysDownBehindADarkScreenStartsTheWait) {
+    UsbRig r;
+    sleepConnected(r);
+    r.svc.failSpawn = true;
+    ASSERT_TRUE(r.svc.finish(0, 1));
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
+}
+
+// A PC port that is off or asleep at the wake (the dark wake of an unplug or a plug-in): no computer
+// was there, so there is nothing to wait out, with Never too.
+TEST(UsbModule, AWakeOnAPortNoComputerAnswersSuspendsWhenTheHoldEnds) {
+    UsbRig r;
+    sleepConnected(r);
+    r.setKey(kTimeout, "-1");
+    r.sleepSteps(SleepPhase::PreSuspend);
+    r.io->udc = "powered";
+    r.sleepSteps(SleepPhase::PostWake);
+    EXPECT_NE(r.host->dozeReason(), "");
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, ADeadPortAfterAComputerUsedWithTheScreenOnDoesNotWait) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    pull(r);
+    r.io->udc = "not attached";
+    r.cable("USB=1\nSDP=1\n");
+    r.setKey(kState, "sleeping");
+    for (Ms t = 0; t <= usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, PowerAfterThePullInsideTheHoldDoesNotWait) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.cable("USB=0\n");
+    r.setKey(kState, "sleeping");
+    EXPECT_NE(r.host->dozeReason(), "");   // PlugWake's 2 s
+    r.advance(usb::kUnplugHoldMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+TEST(UsbModule, PowerAfterTheComputerWentWithTheCableInDoesNotWait) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.io->udc = "suspended";
+    r.advance(usb::kPollMs);
+    r.setKey(kState, "sleeping");
+    for (Ms t = 0; t < usb::kHostGoneHoldMs; t += usb::kPollMs) r.advance(usb::kPollMs);
+    EXPECT_EQ(r.host->dozeReason(), "");
+}
+
+// The computer back behind that dark screen is connected with the screen off again: its unplug waits.
+TEST(UsbModule, AComputerBackAfterAnExplicitSleepWaitsAtItsUnplug) {
+    UsbRig r;
+    r.startModule();
+    r.connect();
+    r.cable("USB=0\n");
+    r.setKey(kState, "sleeping");
+    r.connect();
+    pull(r);
+    EXPECT_EQ(r.host->dozeReason(), kWaiting);
 }
 
 // ---- Eject (W40-D8d) --------------------------------------------------------------------------------

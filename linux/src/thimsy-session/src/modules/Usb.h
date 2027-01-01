@@ -33,6 +33,15 @@
 //     the computer ("unmount:<slot name>", once the UDC is configured) and its bind detached; a new
 //     one is bound and mounted ("mount:<slot name>"). A message the queue refuses (EAGAIN) is sent
 //     again at the next look at the UDC (every second while a connection runs).
+//   - A computer connected keeps the device from suspending (core/UsbGadget.h HostHold; mtp_plan.md
+//     4.6), as Android does: a sleep (Power, the screen timeout, the lid) turns the screen off and
+//     dozes, Nano parked (sys.thimsy.power.held), the connection up. The computer gone, the screen
+//     still off, the device waits out the Screen Timeout from then (usb::AfterHold; Never: it stays
+//     up) and then suspends; a wake ends the wait, a computer back holds again, a closed lid (an
+//     explicit sleep) suspends at once. No wait either when no computer ever configured the device
+//     (a port in a PC that is off or asleep), or when the screen went off after the computer had
+//     (an explicit sleep): those suspend when the hold ends. No polling of its own: the uevents and the looks a
+//     connection already has, and one timer for the hold's and the wait's ends.
 //   - Publishes sys.thimsy.usb.state, sys.thimsy.usb.responder (umtprd's pid while it runs for a
 //     connection; Nano's transfer watch, OA-81, reads its byte count) and sys.thimsy.usb.serial.
 //
@@ -75,6 +84,8 @@ class UsbModule : public Module {
     void onSleepStep(Context& ctx, SleepPhase phase, const std::string& id) override;
     void onFdReady(Context& ctx, int fd, int id) override;
     std::string releaseDrive(Context& ctx, const std::string& id) override;
+    std::string dozeReason(Context& ctx) override;
+    bool dozeParksNano(Context& ctx) override;
 
     // For the tests.
     const usb::Connection& connection() const { return conn_; }
@@ -103,10 +114,15 @@ class UsbModule : public Module {
     void writeOut(Context& ctx, const std::string& dev);
     void flush(Context& ctx);
     void publish(Context& ctx);
+    void updateHold(Context& ctx);
 
     std::unique_ptr<usb::UsbIo> io_;
     usb::Gadget gadget_;
     usb::Connection conn_;
+    usb::HostHold hold_;
+    usb::AfterHold after_;
+    bool screenWasOff_ = false;   // at the last updateHold
+    bool sleptAlone_ = false;     // the screen went off after the computer had: no AfterHold
     usb::SlotTable table_;
     usb::SlotSync sync_;
     std::array<uint64_t, usb::kSlotCount> bound_{};   // the filling bound on each slot's folder (0: none)

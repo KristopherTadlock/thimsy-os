@@ -64,6 +64,8 @@ struct MenuState {
     // Stay Awake While Charging is on and outside power is in (parity-13, OA-83 OQ-IDLE): the
     // timer waits, and counts again from the moment the charger goes.
     bool stayAwakeOnPower = false;
+    // A computer connected over USB has just gone (Linux): the timeout counts from then.
+    bool computerLeft = false;
 };
 
 // Nano asks PowerManagerService to keep the screen on (sys.gammaos.nano.screen_hold). The press
@@ -82,7 +84,7 @@ inline bool holdScreen(const MenuState& s) {
 // home never sleeps the instant a long game, copy or video ends (reported 2026-09-22).
 inline bool pauseTimer(const MenuState& s) {
     return holdScreen(s) || s.launchInFlight || s.powerPress || s.setupWizard
-            || s.appLaunched || s.panelApp || s.mediaPlaying || s.stayAwakeOnPower;
+            || s.appLaunched || s.panelApp || s.mediaPlaying || s.stayAwakeOnPower || s.computerLeft;
 }
 
 // Stay Awake While Charging (global stay_on_while_plugged_in) as a setting value: Android's bit

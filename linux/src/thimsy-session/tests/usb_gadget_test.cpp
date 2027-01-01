@@ -785,3 +785,98 @@ TEST(UsbDebug, TogglingRestartsAConnectionThatIsUp) {
     EXPECT_NE(std::find(acts.begin(), acts.end(), Act::Unbind), acts.end());
     EXPECT_NE(std::find(acts.begin(), acts.end(), Act::StopResponder), acts.end());
 }
+
+TEST(HostHold, UnpluggedWhileItWaitsForTheComputerEndsSoon) {
+    HostHold h;
+    h.update(true, true, false, false, 0);
+    h.update(false, true, false, false, 1000);   // not configured, the cable still a computer
+    EXPECT_EQ(h.deadline(), 1000 + kHostGoneHoldMs);
+    h.update(false, false, false, false, 2000);
+    EXPECT_EQ(h.deadline(), 2000 + kUnplugHoldMs);
+    h.update(false, false, false, false, 2000 + kUnplugHoldMs);
+    EXPECT_FALSE(h.holds());
+    EXPECT_EQ(h.deadline(), session::kNever);
+}
+
+TEST(HostHold, BackOnTheCableBeforeTheUnplugsTimeEndsHoldsAgain) {
+    HostHold h;
+    h.update(true, true, false, false, 0);
+    h.update(false, false, false, false, 1000);   // pulled
+    h.update(false, true, false, false, 2500);    // back in, not configured yet
+    EXPECT_EQ(h.deadline(), 2500 + kHostGoneHoldMs);
+    h.update(false, true, false, false, 1000 + kUnplugHoldMs);
+    EXPECT_TRUE(h.holds());
+    h.update(true, true, false, false, 4000);
+    EXPECT_TRUE(h.holds());
+    EXPECT_EQ(h.deadline(), session::kNever);
+}
+
+TEST(HostHold, UsedOnlyByAComputerThatConfiguredUntilASleepOrForget) {
+    HostHold h;
+    h.update(false, true, false, false, 0);
+    EXPECT_FALSE(h.used());
+    EXPECT_FALSE(h.lost());
+    h.update(true, true, false, false, 10);
+    h.update(false, false, false, false, 20);
+    EXPECT_TRUE(h.used());
+    EXPECT_TRUE(h.lost());
+    h.forget();
+    EXPECT_FALSE(h.used());
+    h.update(true, true, false, false, 30);
+    EXPECT_FALSE(h.lost());
+    h.update(false, true, false, true, 40);
+    EXPECT_FALSE(h.used());
+}
+
+TEST(HostHold, AsleepHoldsNothing) {
+    HostHold h;
+    h.update(true, true, false, false, 0);
+    EXPECT_TRUE(h.holds());
+    h.update(false, true, false, true, 10);
+    EXPECT_FALSE(h.holds());
+    EXPECT_EQ(h.deadline(), session::kNever);
+}
+
+TEST(HostHold, TheComputerIsGoneSinceThePullOrElseTheHoldsEnd) {
+    HostHold h;
+    h.update(true, true, false, false, 0);
+    h.update(false, false, false, false, 1000);   // pulled
+    h.update(false, false, false, false, 1000 + kUnplugHoldMs);
+    EXPECT_EQ(h.goneSince(1000 + kUnplugHoldMs), 1000);
+    h.update(false, true, false, false, 9000);    // back on the cable, never configured
+    h.update(false, true, false, false, 9000 + kHostGoneHoldMs);
+    EXPECT_EQ(h.goneSince(9000 + kHostGoneHoldMs), 9000 + kHostGoneHoldMs);
+    h.update(false, false, false, false, 30000);  // and pulled: from that pull, not the first
+    EXPECT_EQ(h.goneSince(31000), 30000);
+}
+
+TEST(ScreenTimeout, ReadAsNanoReadsIt) {
+    EXPECT_EQ(screenTimeoutMs(""), 60000);
+    EXPECT_EQ(screenTimeoutMs("15000"), 15000);
+    EXPECT_EQ(screenTimeoutMs("-1"), session::kNever);
+    EXPECT_EQ(screenTimeoutMs("0"), session::kNever);
+    EXPECT_EQ(screenTimeoutMs("2147483647"), session::kNever);
+    EXPECT_EQ(screenTimeoutMs("x"), session::kNever);
+}
+
+TEST(AfterHold, EndsTheTimeoutAfterTheComputerWent) {
+    AfterHold a;
+    EXPECT_FALSE(a.on());
+    a.start(1000, 60000);
+    EXPECT_EQ(a.deadline(), 61000);
+    a.expire(60999);
+    EXPECT_TRUE(a.on());
+    a.expire(61000);
+    EXPECT_FALSE(a.on());
+    EXPECT_EQ(a.deadline(), session::kNever);
+}
+
+TEST(AfterHold, NeverStaysUntilCancelled) {
+    AfterHold a;
+    a.start(1000, session::kNever);
+    a.expire(1000000000);
+    EXPECT_TRUE(a.on());
+    EXPECT_EQ(a.deadline(), session::kNever);
+    a.cancel();
+    EXPECT_FALSE(a.on());
+}

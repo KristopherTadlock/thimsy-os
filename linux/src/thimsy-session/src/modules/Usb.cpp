@@ -19,6 +19,11 @@ using namespace usb;
 
 namespace {
 
+constexpr const char* kPowerStateKey = "sys.thimsy.power.state";                     // the session
+constexpr const char* kScreenTimeoutKey = "persist.thimsy.system.screen_off_timeout";   // Nano's setting
+
+bool screenIsOff(Context& ctx) { return ctx.store().get(kPowerStateKey) == "sleeping"; }
+
 // Written only on a change: a write of the same value still wakes every reader of the folder, and a
 // connection is looked at once a second.
 void putKey(Context& ctx, const char* key, const std::string& value) {
@@ -36,6 +41,7 @@ void UsbModule::declare(Declarations& d) {
         .watch(bootmarks::kDeferredDoneKey)
         .watch(kVolumesSerialKey)
         .watch(kDebugKey)
+        .watch(kPowerStateKey)
         .sleepStep(SleepPhase::PreSuspend, kSleepRank, kStepOff)
         .sleepStep(SleepPhase::PostWake, kWakeRank, kStepOn);
 }
@@ -187,6 +193,40 @@ void UsbModule::stop(Context& ctx) {
     run(ctx);
 }
 
+std::string UsbModule::dozeReason(Context& ctx) {
+    if (hold_.holds()) return "a computer is connected over USB";
+    // Asked before the key watch has told of a wake too: a sleep from a lit screen never waits.
+    if (after_.on() && screenIsOff(ctx) && !ctx.lidClosed()) return "the computer is gone: the screen timeout runs";
+    return std::string();
+}
+
+bool UsbModule::dozeParksNano(Context&) { return hold_.holds(); }
+
+void UsbModule::updateHold(Context& ctx) {
+    const bool held = hold_.holds();
+    const bool waiting = after_.on();
+    const bool off = screenIsOff(ctx);
+    // A screen turned off when the computer had already gone is an explicit sleep: no wait. Asked
+    // before the update, so a pull first seen in this look came after the screen.
+    if (!off || conn_.configured()) {
+        sleptAlone_ = false;
+    } else if (!screenWasOff_) {
+        sleptAlone_ = hold_.lost();
+    }
+    screenWasOff_ = off;
+    hold_.update(conn_.configured(), isComputer(conn_.cable()), gadget_.cable == "udc", conn_.asleep(), ctx.now());
+    // A computer whose hold ended with the screen lit is over with.
+    if (!hold_.holds() && !off) hold_.forget();
+    if (hold_.holds() || conn_.asleep() || !off || ctx.lidClosed()) {
+        after_.cancel();
+    } else if (held && hold_.used() && !sleptAlone_) {
+        after_.start(hold_.goneSince(ctx.now()), screenTimeoutMs(ctx.store().get(kScreenTimeoutKey)));
+    }
+    after_.expire(ctx.now());
+    // A doze held only for the computer, or for the wait after it, ends.
+    if (hold_.holds() != held || after_.on() != waiting) ctx.dozeReasonChanged();
+}
+
 std::string UsbModule::onRequest(Context& ctx, const Request& r) {
     if (r.arg != kTransferOn) return "error:unknown request usb:" + r.arg;
     if (!ensureSupported(ctx, true)) return "error:unsupported";
@@ -243,6 +283,10 @@ std::string UsbModule::readUdc(Context& ctx) {
 }
 
 void UsbModule::onKeyChanged(Context& ctx, const std::string& key, const std::string& value) {
+    if (key == kPowerStateKey) {
+        if (conn_.supported()) run(ctx);   // a wake ends the wait after the computer
+        return;
+    }
     if (key == kDebugKey) {
         const bool on = value == "1";
         if (!conn_.supported()) {
@@ -494,7 +538,8 @@ void UsbModule::run(Context& ctx) {
         kept_ = kept;
     }
     publish(ctx);
-    Ms next = conn_.nextDeadline();
+    updateHold(ctx);
+    Ms next = std::min({conn_.nextDeadline(), hold_.deadline(), after_.deadline()});
     if (conn_.supported() && (conn_.active() || gadget_.cable == "udc")) next = std::min(next, ctx.now() + kPollMs);
     if (next == kNever) {
         ctx.cancelTimer(kTick);

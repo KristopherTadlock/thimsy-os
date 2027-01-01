@@ -425,6 +425,10 @@ class Power {
     // the whole connection (DECISIONS.md OA-81). The host's is what the test set. Any thread; reads
     // one key (Linux two while connected).
     virtual bool fileTransferActive() = 0;
+    // idleSleepTick: a computer has the device connected over USB, files moving or not, so that Nano's
+    // own timeout counts again from its going. Linux's is sys.thimsy.usb.state "connected". The
+    // firmware keeps false: Android is unchanged (DECISIONS.md CU-MTP-AWAKE-4).
+    virtual bool computerConnected() { return false; }
 
     // The power hold (parity plan item 5). On Android PhoneWindowManager owns the power button
     // on a standard home: at the home it sends the "powermenu" nav hook, over an app it toggles

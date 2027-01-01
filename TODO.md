@@ -3819,3 +3819,28 @@ With the card allowed:
 - [ ] Then a port, then PortMaster again: the port starts and its save is there, and `ls -la /storage/.local/ports-home` has links to `/storage/ports/.home`.
 - [ ] A port kept behind the home, PortMaster opened and closed, back to the port: it saves as before.
 - [ ] CU-PM-HOME-4: a card with old data in `/storage/.local/share` (a folder with a file, none of the emulators' names) and no `.thimsy-copied` in `ports-home` or `ROMs/ports/.home`. Open PortMaster: the data is in `ports-home/.local/share`, the original stays, `game.log` has no "cannot copy". Then a port: it is in `ROMs/ports/.home/.local/share`.
+
+## A computer connected keeps the device awake (CU-MTP-AWAKE, 2026-12-31): written, host-tested, on no device
+
+Linux (first on an RG ARC-D):
+
+- [ ] Connected to a PC, nothing copying: leave the home idle past the screen timeout. The screen goes off, `sys.thimsy.usb.state` stays `connected`, session.log says `doze: Usb: a computer is connected over USB` and no `sleep: suspend`, and the PC can still browse and copy 10 minutes later. Power wakes; buttons and the stick do not.
+- [ ] The same with Power, over a game, and with the lid where there is one. The game is where it was after the wake.
+- [ ] Pull the cable while the screen is off, plugged in for more than 20 s, battery below 95 %: no suspend yet, and `PlugWake` lights the screen about 10 s after the unplug; Nano's timeout then counts from there. With a full battery, or right after plugging in, the screen stays off and the device suspends one Screen Timeout after the unplug (`sleep.txt`), not before.
+- [ ] The same with Screen Timeout at 15 s, 5 min and Never (Never: still up after 30 minutes). Power inside the wait lights the screen; Power again suspends at once.
+- [ ] Pull the cable with the screen on and press Power within a second: the device suspends about 2 s after the pull, with no wait.
+- [ ] Screen Timeout Never, a sleeping device, plugged into a PC that is off (port still powered) or asleep: it suspends again about 10 s later and does not stay up.
+- [ ] Lid (where there is one): closed before the pull, the device suspends about 2 s after it; closed during the wait, at once.
+- [ ] Screen on at the home, idle for most of the timeout while connected, then pull: the dim and sleep come one whole timeout after the pull.
+- [ ] Pull the cable with the screen off and put it back after about 1.5 s: the device stays up and the PC gets the storage again.
+- [ ] A charger (and a power bank) alone: the device sleeps as before. Note `/sys/class/extcon/*/state` for each: one that reads SDP holds for 10 s only.
+- [ ] Plug a PC into a sleeping device, soon after an unplug too (a wake kept dark): the PC gets the storage and the device stays up.
+- [ ] The PC put to sleep and shut down with the cable in: the handheld suspends. Windows 10 and 11, macOS, Linux left idle for 30 minutes: the UDC's state stays `configured` (a PC that suspends an idle device would let it sleep).
+- [ ] `kill` umtprd while the screen is off: it is started again and the device does not suspend between.
+- [ ] Battery draw with the screen off on a PC's port and on a high-current port; does the battery fill?
+
+Android (the Cube; nothing was changed there):
+
+- [ ] Check the unplug rule (CU-MTP-AWAKE-4): screen on at the home, pull the cable late in the timeout (Nano's own timer is not reset by the unplug in the code); screen off, pull, and see when the device suspends. Change Android if it differs.
+
+- [ ] Connected to a PC, nothing copying, screen off for 10 minutes: the PC still browses it, and `grep . /sys/class/wakeup/*/name` shows the USB source active (no debugfs). Then the same on a charger alone, and with the PC asleep.

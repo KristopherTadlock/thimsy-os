@@ -2756,6 +2756,149 @@ class UsbTransfer(SessionCase):
         self.assertIsNone(self.proc.poll())
 
 
+class ComputerHoldsTheDevice(SessionCase):
+    """A sleep with a computer connected over USB (modules/Usb.h): the screen goes off and the device
+    dozes with the connection up and Nano parked; the computer gone, it suspends."""
+
+    cable = UsbTransfer.cable
+    TIMEOUT = 5.0   # the Screen Timeout these tests set
+
+    @classmethod
+    def prepare(cls, r: Root) -> None:
+        UsbTransfer.prepare.__func__(cls, r)
+        r.write("/storage/.config/thimsy/persist.props", "persist.thimsy.system.screen_off_timeout=5000\n", 0o600)
+
+    def pull(self) -> None:
+        self.r.write("/sys/class/udc/fcc00000.usb/state", "not attached\n")
+        self.cable("USB=0\nSDP=0\n")
+
+    def suspends(self) -> int:
+        return self.log().count("sleep: suspend ")
+
+    def power(self) -> None:
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+
+    def screen_off(self) -> None:
+        self.power()
+        wait_for(lambda: self.prop("sys.thimsy.power.held") == "1" and self.prop("sys.thimsy.power.state") == "sleeping",
+                 what="the screen off, Nano parked")
+
+    def connect(self) -> None:
+        self.cable("USB=1\nSDP=1\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.responder"), what="the responder")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connecting", what="bound")
+        self.r.write("/sys/class/udc/fcc00000.usb/state", "configured\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connected", what="connected")
+
+    def held(self) -> None:
+        # held comes first, then the doze's steps.
+        wait_for(lambda: self.prop("sys.thimsy.power.held") == "1" and self.prop("sys.thimsy.power.state") == "sleeping",
+                 what="the screen off, Nano parked")
+        self.assertEqual(self.prop("sys.thimsy.usb.state"), "connected")
+        self.assertNotIn("sleep: suspend ", self.log())
+
+    def test_01_power_and_the_lid_turn_the_screen_off_and_on_without_a_suspend(self):
+        self.connect()
+        pid = self.prop("sys.thimsy.usb.responder")
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        self.held()
+        time.sleep(1.2)   # past the press that began it
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+        # Nano's own screen timeout asks for the same sleep.
+        self.set_prop("sys.thimsy.session.request", "1:sleep")
+        self.held()
+        self.set_prop("sys.thimsy.session.request", "2:sleep")   # asked again: nothing changes
+        time.sleep(1.2)
+        self.keys("event0", "KEY_POWER 1 0\nKEY_POWER 0 200\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake again")
+        self.keys("event2", "SW_LID 1\n")
+        self.held()
+        self.keys("event2", "SW_LID 0\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="the lid opened")
+        self.set_prop("sys.thimsy.session.request", "3:sleep")
+        self.held()
+        self.assertEqual(self.prop("sys.thimsy.usb.responder"), pid)
+
+    def test_02_the_cable_pulled_completes_the_sleep_after_the_screen_timeout(self):
+        pulled = time.monotonic()
+        self.pull()
+        time.sleep(3.0)   # past the hold's 2 s: still up, the screen still off
+        self.assertEqual(self.suspends(), 0)
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        wait_for(lambda: self.suspends() == 1, what="the suspend")
+        self.assertGreaterEqual(time.monotonic() - pulled, self.TIMEOUT - 0.2)
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="the wake")
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+
+    def test_03_back_on_the_cable_inside_the_wait_holds_and_power_inside_it_wakes(self):
+        before = self.suspends()
+        self.connect()
+        self.screen_off()
+        self.pull()
+        time.sleep(3.0)
+        self.connect()
+        time.sleep(self.TIMEOUT)
+        self.assertEqual(self.suspends(), before)
+        self.assertEqual(self.prop("sys.thimsy.power.state"), "sleeping")
+        self.pull()
+        time.sleep(3.0)
+        self.power()
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        self.assertEqual(self.prop("sys.thimsy.power.held"), "0")
+        time.sleep(self.TIMEOUT)
+        self.assertEqual(self.suspends(), before)
+
+    def test_04_a_closed_lid_does_not_wait(self):
+        before = self.suspends()
+        self.connect()
+        self.keys("event2", "SW_LID 1\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "sleeping", what="the screen off")
+        pulled = time.monotonic()
+        self.pull()
+        wait_for(lambda: self.suspends() == before + 1, what="the suspend")
+        self.assertLess(time.monotonic() - pulled, self.TIMEOUT - 0.5)
+        self.keys("event2", "SW_LID 0\n")
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+        # Closed during the wait: it ends there.
+        self.connect()
+        time.sleep(1.2)
+        self.screen_off()
+        self.pull()
+        time.sleep(2.5)
+        self.assertEqual(self.suspends(), before + 1)
+        closed = time.monotonic()
+        self.keys("event2", "SW_LID 1\n")
+        wait_for(lambda: self.suspends() == before + 2, what="the lid's suspend")
+        self.assertLess(time.monotonic() - closed, 1.5)
+        self.keys("event2", "SW_LID 0\n")
+
+
+    def test_05_power_after_the_pull_does_not_wait(self):
+        before = self.suspends()
+        self.connect()
+        time.sleep(1.2)
+        pulled = time.monotonic()
+        self.pull()
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") != "connected", what="the pull seen")
+        self.power()
+        wait_for(lambda: self.suspends() == before + 1, what="the suspend")
+        self.assertLess(time.monotonic() - pulled, self.TIMEOUT - 0.5)
+        wait_for(lambda: self.prop("sys.thimsy.power.state") == "awake", what="awake")
+
+    def test_06_a_port_that_never_answered_is_not_waited_for(self):
+        before = self.suspends()
+        self.cable("USB=1\nSDP=1\n")
+        wait_for(lambda: self.prop("sys.thimsy.usb.state") == "connecting", what="bound")
+        began = time.monotonic()
+        time.sleep(1.2)   # past the wake before
+        self.screen_off()
+        wait_for(lambda: self.suspends() == before + 1, timeout=20.0, what="the suspend")
+        self.assertLess(time.monotonic() - began, 10.0 + self.TIMEOUT - 1.0)   # the hold alone
+        self.pull()
+
+
 class KeepReadOnlyIsAFifo(SessionCase):
     """/storage/.config/thimsy is a folder Nano's user can make names in. A FIFO where the list of
     drives kept read-only belongs is not waited on: the session starts (a plain open of it, with no
