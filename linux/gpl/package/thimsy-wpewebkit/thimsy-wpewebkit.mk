@@ -102,7 +102,7 @@ THIMSY_WPEWEBKIT_GST_PLUGINS = \
 	alsa app audioconvert audiofx audioparsers audioresample autodetect \
 	coreelements debugutilsbad gio icydemux id3demux interleave isomp4 libav \
 	matroska mpegtsdemux ogg opengl opus opusparse playback subenc typefindfunctions \
-	videoconvertscale videoparsersbad volume vorbis vpx
+	v4l2codecs videoconvertscale videoparsersbad volume vorbis vpx
 define THIMSY_WPEWEBKIT_CHECK_GST_PLUGINS
 	missing=; \
 	for p in $(THIMSY_WPEWEBKIT_GST_PLUGINS); do \

@@ -1,0 +1,105 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] 0013 h264: YouTube in H.264 where only that is decoded in hardware
+
+Where a video node the sandbox binds decodes H.264 and none decodes VP9, and
+GStreamer's v4l2codecs is in the image, YouTube's pages get a script that
+says VP9 and AV1 are not supported, so they send H.264.
+Thimsy's docs/linux/DECISIONS.md CU-BROWSER-H264.
+
+SPDX-License-Identifier: MIT
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+ launcher/cog-launcher.c | 62 +++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 62 insertions(+)
+
+diff --git a/launcher/cog-launcher.c b/launcher/cog-launcher.c
+index a42dc06..de76194 100644
+--- a/launcher/cog-launcher.c
++++ b/launcher/cog-launcher.c
+@@ -8,10 +8,14 @@
+ 
+ #include "cog-launcher.h"
+ #include <dlfcn.h>
++#include <fcntl.h>
+ #include <glib-unix.h>
++#include <linux/videodev2.h>
+ #include <math.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
+ 
+ #define HAVE_WEBKIT_NETWORK_PROXY_API WEBKIT_CHECK_VERSION(2, 32, 0)
+ 
+@@ -1036,6 +1040,62 @@ choices_path(void)
+     return g_build_filename(g_get_user_data_dir(), g_get_prgname(), "browser.conf", NULL);
+ }
+ 
++/* CU-BROWSER-H264: where the hardware decodes H.264 and not VP9, the sites that
++ * offer both are asked for H.264. */
++#define H264_SCRIPT "/usr/share/thimsy/browser/h264-sites.js"
++#define V4L2_PLUGIN "/usr/lib/gstreamer-1.0/libgstv4l2codecs.so"
++
++static void
++decoder_formats(int fd, guint32 type, gboolean *h264, gboolean *vp9)
++{
++    struct v4l2_fmtdesc format = {.type = type};
++    for (; ioctl(fd, VIDIOC_ENUM_FMT, &format) == 0; format.index++) {
++        if (format.pixelformat == V4L2_PIX_FMT_H264_SLICE)
++            *h264 = TRUE;
++        else if (format.pixelformat == V4L2_PIX_FMT_VP9_FRAME)
++            *vp9 = TRUE;
++    }
++}
++
++/* Only video0 to video2 and media0: WebKit's sandbox gives a page no other, so
++ * a decoder elsewhere decodes nothing for it. */
++static gboolean
++h264_decoder_only(void)
++{
++    gboolean h264 = FALSE, vp9 = FALSE;
++    if (access(V4L2_PLUGIN, F_OK) != 0)
++        return FALSE;
++    for (int n = 0; n < 3; n++) {
++        char node[32], media[80];
++        g_snprintf(node, sizeof(node), "/dev/video%d", n);
++        g_snprintf(media, sizeof(media), "/sys/class/video4linux/video%d/device/media0", n);
++        int fd = open(node, O_RDWR | O_NONBLOCK);
++        if (fd < 0)
++            continue;
++        gboolean here = FALSE;
++        decoder_formats(fd, V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE, &here, &vp9);
++        decoder_formats(fd, V4L2_BUF_TYPE_VIDEO_OUTPUT, &here, &vp9);
++        close(fd);
++        h264 = h264 || (here && access(media, F_OK) == 0);
++    }
++    return h264 && !vp9;
++}
++
++/* YouTube alone: it has H.264 of its videos, so nothing is lost that a site
++ * with VP9 only would lose. */
++static void
++h264_sites_apply(WebKitUserContentManager *content)
++{
++    static const char *const sites[] = {"https://*.youtube.com/*", "https://*.youtube-nocookie.com/*", NULL};
++    g_autofree char *source = NULL;
++    if (!h264_decoder_only() || !g_file_get_contents(H264_SCRIPT, &source, NULL, NULL))
++        return;
++    WebKitUserScript *script = webkit_user_script_new(source, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
++                                                      WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, sites, NULL);
++    webkit_user_content_manager_add_script(content, script);
++    webkit_user_script_unref(script);
++}
++
+ static void
+ choices_init(CogLauncher *self)
+ {
+@@ -1044,6 +1104,8 @@ choices_init(CogLauncher *self)
+     g_file_get_contents(path, &text, NULL, NULL);
+     cog_browser_choices_parse(&self->choices, text);
+     self->content = webkit_user_content_manager_new();
++    if (!self->automated)
++        h264_sites_apply(self->content);
+     if (self->choices.block_ads && !self->automated)
+         ad_filter_load(self);
+ }
