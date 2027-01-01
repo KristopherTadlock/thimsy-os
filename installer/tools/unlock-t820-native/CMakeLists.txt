@@ -11,7 +11,20 @@ add_library(unlock-core STATIC src/protocol.c)
 target_include_directories(unlock-core PUBLIC src)
 
 if(WIN32)
-  add_executable(thimsy-unlock-t820 src/main.c src/transport_winserial.c)
+  # Identity resources (version-info + asInvoker manifest): see the
+  # .rc.in header. Version kept in step with the engine workspace
+  # version in installer/engine/Cargo.toml.
+  set(THIMSY_VERSION "0.1.0")
+  string(REPLACE "." "," THIMSY_VERSION_COMMA "${THIMSY_VERSION},0")
+  set(THIMSY_VERSION_DOTTED "${THIMSY_VERSION}.0")
+  configure_file(src/thimsy-unlock-t820.rc.in
+                 ${CMAKE_CURRENT_BINARY_DIR}/thimsy-unlock-t820.rc @ONLY)
+  # The manifest is referenced from the .rc by bare filename; stage
+  # it beside the generated .rc so rc.exe and windres both find it.
+  configure_file(src/thimsy-unlock-t820.manifest
+                 ${CMAKE_CURRENT_BINARY_DIR}/thimsy-unlock-t820.manifest COPYONLY)
+  add_executable(thimsy-unlock-t820 src/main.c src/transport_winserial.c
+                 ${CMAKE_CURRENT_BINARY_DIR}/thimsy-unlock-t820.rc)
   target_link_libraries(thimsy-unlock-t820 PRIVATE unlock-core setupapi)
 else()
   find_package(PkgConfig REQUIRED)

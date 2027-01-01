@@ -1,0 +1,38 @@
+/* Windows identity resources for thimsy-unlock-t820.exe.
+ * Same rationale and identity strings as the engine's build.rs:
+ * Defender convicted the anonymous engine binary (Bearfoos.A!ml,
+ * 2026-12-31); every shipped exe states who made it and what it is.
+ * Version comes from CMake (THIMSY_VERSION, kept in step with
+ * installer/engine/Cargo.toml workspace version). */
+#include <windows.h>
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "thimsy-unlock-t820.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION @THIMSY_VERSION_COMMA@
+ PRODUCTVERSION @THIMSY_VERSION_COMMA@
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS__WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904e4"
+        BEGIN
+            VALUE "CompanyName", "org.thimsy\0"
+            VALUE "FileDescription", "Thimsy Installer T820 unlock tool\0"
+            VALUE "FileVersion", "@THIMSY_VERSION_DOTTED@\0"
+            VALUE "InternalName", "thimsy-unlock-t820\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 org.thimsy. All rights reserved.\0"
+            VALUE "OriginalFilename", "thimsy-unlock-t820.exe\0"
+            VALUE "ProductName", "Thimsy Installer\0"
+            VALUE "ProductVersion", "@THIMSY_VERSION_DOTTED@\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END

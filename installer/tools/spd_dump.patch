@@ -1290,3 +1290,13 @@ index f8ba370..f139022 100644
  			argc -= 5; argv += 5;
  
  		} else if (!strcmp(argv[1], "partition_list")) {
+diff --git a/Makefile b/Makefile
+index 7f49a3b..fb9a1a0 100644
+--- a/Makefile
++++ b/Makefile
+@@ -15,4 +15,4 @@ clean:
+ 	$(RM) $(APPNAME)
+ 
+ $(APPNAME): $(APPNAME).c spd_cmd.h
+-	$(CC) -s $(CFLAGS) -o $@ $< $(LIBS)
++	$(CC) $(CFLAGS) -o $@ $< $(LIBS)

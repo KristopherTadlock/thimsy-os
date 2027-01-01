@@ -250,8 +250,14 @@ jobs:
           # what Windows has for Unisoc USB devices.
           # (The checkout may have turned its line ends into CRLF.)
           tr -d '\r' < ../thimsy/installer/tools/spd_dump.patch | git apply
+          # Identity resources (version-info + manifest), same as the
+          # engine/unlock tool: an anonymous stripped binary is what
+          # Defender's ML convicted (Bearfoos.A!ml, 2026-12-31). The
+          # patch also drops the Makefile's -s strip.
+          windres --include-dir ../thimsy/installer/tools \
+            ../thimsy/installer/tools/spd_dump.rc -O coff -o spd_dump_res.o
           make CFLAGS="-O2 -Wall -Wextra -std=c99 -pedantic -DUSE_LIBUSB=1 -I$USB/include" \
-            LIBS="-static-libgcc -L$USB/lib -Wl,-Bstatic -lusb-1.0 -Wl,-Bdynamic -lsetupapi -lcfgmgr32"
+            LIBS="-static-libgcc -L$USB/lib -Wl,-Bstatic -lusb-1.0 -Wl,-Bdynamic -lsetupapi -lcfgmgr32 $PWD/spd_dump_res.o"
           mkdir -p ../out && cp spd_dump.exe ../out/ && cp LICENSE ../out/spd_dump-LICENSE
       - name: Unisoc's driver and Channel9.dll
         run: |

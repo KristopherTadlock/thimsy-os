@@ -1,0 +1,38 @@
+/* Windows identity resources for the spd_dump.exe Thimsy ships.
+ * Built by CI (tools-windows job) from spreadtrum_flash plus
+ * spd_dump.patch; this file lives in installer/tools/ and is
+ * compiled with windres there. Same rationale/identity as the
+ * engine's build.rs (Defender Bearfoos.A!ml, 2026-12-31).
+ * Version kept in step with installer/engine/Cargo.toml. */
+#include <windows.h>
+
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "spd_dump.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+ FILEVERSION 0,1,0,0
+ PRODUCTVERSION 0,1,0,0
+ FILEFLAGSMASK 0x3fL
+ FILEFLAGS 0x0L
+ FILEOS VOS__WINDOWS32
+ FILETYPE VFT_APP
+ FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904e4"
+        BEGIN
+            VALUE "CompanyName", "org.thimsy\0"
+            VALUE "FileDescription", "Thimsy Installer flashing tool (spd_dump)\0"
+            VALUE "FileVersion", "0.1.0.0\0"
+            VALUE "InternalName", "spd_dump\0"
+            VALUE "OriginalFilename", "spd_dump.exe\0"
+            VALUE "ProductName", "Thimsy Installer\0"
+            VALUE "ProductVersion", "0.1.0.0\0"
+            VALUE "Comments", "Built by Thimsy from spreadtrum_flash (ilyakurdyukov) with Thimsy patches; see spd_dump-LICENSE\0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1252
+    END
+END
