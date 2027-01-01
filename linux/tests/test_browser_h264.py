@@ -201,8 +201,9 @@ var asked = [];
 window.MediaSource = {isTypeSupported: function (t) { asked.push(t); return true; }};
 function HTMLMediaElement() {}
 HTMLMediaElement.prototype.canPlayType = function () { return "probably"; };
-var navigator = {mediaCapabilities: {decodingInfo: function () { return Promise.resolve({supported: true}); }}};
-Object.defineProperty(globalThis, "navigator", {value: navigator, configurable: true});
+// Newer Node has a navigator of its own, which a var does not replace.
+Object.defineProperty(globalThis, "navigator", {configurable: true, writable: true,
+    value: {mediaCapabilities: {decodingInfo: function () { return Promise.resolve({supported: true}); }}}});
 @SCRIPT@
 var types = ['video/webm; codecs="vp9"', 'video/webm; codecs="vp9, opus"', 'video/mp4; codecs="vp09.00.40.08"',
     'video/mp4; codecs=av01.0.05M.08', 'video/mp4; codecs="avc1.64001F"', 'audio/webm; codecs="opus"',
