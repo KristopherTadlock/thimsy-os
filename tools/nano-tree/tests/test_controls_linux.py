@@ -451,8 +451,8 @@ class MergeControllers(unittest.TestCase):
         self.assertEqual(self.consts["kPlayersFile"], "/usr/share/thimsy/padd/players.txt")
         self.assertIn("$(TARGET_DIR)" + self.consts["kPlayersFile"], mk)
         self.assertIn("players-linux.txt", mk)
-        # Every emulator with a Linux build has a row, by each of its packages, and every app definition by the
-        # name Nano launches it by: one left out would get 16 players. A port is a game of its own (16).
+        # Every emulator with a Linux build has a row, by each of its packages, and every app definition, and a
+        # standalone with no package, by the name Nano launches it by: one left out would get 16 players. A port is a game of its own (16).
         def rows(path):
             return {l.split()[0] for l in read(path).splitlines() if l.strip() and not l.startswith("#")}
         android = rows(PLAYERS_TABLE)
@@ -469,7 +469,8 @@ class MergeControllers(unittest.TestCase):
             for package in doc.get("packages", []):
                 if not package.endswith(".debug"):  # a developer's own build of one
                     self.assertIn(package, android, name)
-            if doc["kind"] == "app":
+            # A standalone with no Android package goes by that name too (Pocket Native).
+            if doc["kind"] == "app" or (doc["kind"] == "standalone" and not doc.get("packages")):
                 apps.add("emu:" + doc["id"])
         self.assertEqual(linux - differ - {"org.scummvm.scummvm.debug"}, apps)
 
