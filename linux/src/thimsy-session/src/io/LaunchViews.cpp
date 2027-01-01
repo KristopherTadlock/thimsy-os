@@ -553,13 +553,27 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
         if (plan.driveExec.empty() || d.readOnly) continue;
         // Made before the launch, as the first game is translated and played in one. Each part on its own;
         // an exFAT drive may refuse the owner of a folder it did make, so the view decides.
+        // Only what is missing is made: makeFolder removes a link or a file under the name, and a link of
+        // the user's there (to another folder or drive) would take the saves behind it out of sight.
         std::string rel;
-        for (size_t from = 0; from < plan.driveExec.size();) {
+        bool folders = true;
+        for (size_t from = 0; folders && from < plan.driveExec.size();) {
             const size_t slash = std::min(plan.driveExec.find('/', from), plan.driveExec.size());
             rel += "/" + plan.driveExec.substr(from, slash - from);
-            ctx.sys.makeFolder(d.path + rel, kNanoUid, kNanoGid, 0755);
+            int at = -1;
+            const int found = ctx.sys.openFolder(d.path + rel, &at);
+            if (found == 0) {
+                ctx.sys.closeFd(at);
+            } else if (found == ENOENT) {
+                ctx.sys.makeFolder(d.path + rel, kNanoUid, kNanoGid, 0755);
+            } else {
+                ctx.log("no programs run from " + d.path + "/" + plan.driveExec + ": " + d.path + rel + ": " +
+                        strerror(found));
+                folders = false;
+            }
             from = slash + 1;
         }
+        if (!folders) continue;
         LaunchDrive sub = d;
         sub.path = d.path + rel;
         PreparedViews::Tree exec;

@@ -82,6 +82,14 @@ class PocketNativeRun(unittest.TestCase):
         self.assertIn("turn=90\n", seen)
         self.assertIn("engine=%s/root/usr/lib/pocket-native/engine\n" % self.dir, seen)
 
+    def test_the_apps_copy_plays_as_the_update_and_dlc_are_beside_it(self):
+        self.translated()
+        copy = self.files / "roms" / (TITLE + ".3ds")
+        copy.parent.mkdir(parents=True)
+        cartridge(copy)
+        self.run_it(self.rom)
+        self.assertEqual(self.starts(), [str(copy)])
+
     def test_one_not_translated_and_another_format_open_the_app(self):
         other = self.dir / "game.cia"
         other.write_bytes(b"\0" * 0x200)

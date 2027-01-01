@@ -121,6 +121,7 @@ class FakeViews : public ViewSys {
     int openFolder(const std::string& path, int* fd) override {
         if (int e = t.record("open " + path)) return e;
         if (missing.count(path)) return ENOENT;
+        if (links.count(path)) return ENOTDIR;
         t.newFd(fd);
         names[*fd] = path;
         return 0;
@@ -164,6 +165,7 @@ class FakeViews : public ViewSys {
     int detach(const std::string& path) override { return t.record("detach " + path); }
 
     std::set<std::string> missing;
+    std::set<std::string> links;   // a link or a file is under the name
     std::string zone = "/usr/share/zoneinfo/Europe/Oslo";
     std::map<int, std::string> names;
     Trace& t;
@@ -672,6 +674,8 @@ TEST(LaunchViewPocketNative, ItsGamesFolderOfADriveRunsProgramsAndNothingElseOfI
     for (const char* fs : {"exfat", "ext4"}) {
         Bench b;
         b.info.push_back(mountOf(kDrive, "rw,noexec", fs, "/dev/sda1"));
+        const std::string config = std::string(kDrive) + "/emulator_config";
+        b.views.missing = {config, config + "/pocket-native", games};
         auto v = b.prepare(Bench::plan("standalone", "pocket-native"));
         ASSERT_NE(v, nullptr) << b.err;
         ASSERT_EQ(v->drives.size(), 1u) << fs;
@@ -683,6 +687,23 @@ TEST(LaunchViewPocketNative, ItsGamesFolderOfADriveRunsProgramsAndNothingElseOfI
         EXPECT_EQ(b.t.count("folder " + games + " "), 1) << fs;
         ASSERT_TRUE(b.apply(*v)) << b.err;
         EXPECT_LT(b.t.at(std::string("attach ") + kDrive + " " + kDrive), b.t.at("attach " + games + " " + games));
+    }
+}
+
+// makeFolder removes what is not a folder: a link of the user's must never reach it.
+TEST(LaunchViewPocketNative, ALinkOfTheUsersOnTheWayStaysAndNothingRunsFromTheDrive) {
+    const std::string config = std::string(kDrive) + "/emulator_config";
+    for (const std::string& at : {config, config + "/pocket-native", std::string(kDrive) + "/" + kPocketNativeGames}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw,noexec", "ext4", "/dev/sda1"));
+        b.views.links = {at};
+        auto v = b.prepare(Bench::plan("standalone", "pocket-native"));
+        ASSERT_NE(v, nullptr) << b.err;
+        EXPECT_EQ(b.t.count("folder " + at), 0) << at;
+        EXPECT_TRUE(v->execFolders.empty()) << at;
+        EXPECT_EQ(v->drives.size(), 1u) << at;
+        ASSERT_FALSE(b.log.empty()) << at;
+        EXPECT_NE(b.log.back().find(at), std::string::npos) << b.log.back();
     }
 }
 

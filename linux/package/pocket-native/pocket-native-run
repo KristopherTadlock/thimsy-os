@@ -68,7 +68,9 @@ if [ $# -gt 0 ]; then
 	id=$(title_id "$1")
 	if [ -n "$id" ] && [ -f "$NATIVE/games/$id/title.so" ]; then
 		start=$id
-		choose "$id" "$1"
+		# the app's copy of the game when there is one: it translated from that, and the game's
+		# update and DLC lie beside it, where alone the program looks for them
+		if [ -f "$NATIVE/roms/$id.3ds" ]; then choose "$id"; else choose "$id" "$1"; fi
 	else
 		echo "pocket-native-run: $1 is not translated yet: add it in Pocket Native" >&2
 		choose manage
