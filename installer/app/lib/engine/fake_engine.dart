@@ -375,7 +375,14 @@ class FakeEngine extends Engine {
     final automatedUnlock = device == 'retroid-pocket-4-pro';
     // Like the real catalog: the RG Cube unlocks over SPD on Windows
     // (external tool, unpinned), guided everywhere else.
-    final spdUnlock = device == 'anbernic-rg-cube';
+    final spdUnlock = const {
+      'anbernic-rg-cube',
+      'anbernic-rg-slide',
+      'anbernic-rg406h',
+      'anbernic-rg406v',
+      'anbernic-rg476h',
+      'anbernic-rg556',
+    }.contains(device);
     return Plan.fromJson({
       'type': 'plan',
       'device': device,
@@ -456,6 +463,7 @@ class FakeEngine extends Engine {
               : <String>[],
           'automated_here': spdUnlock ? host == 'windows' : automatedUnlock,
           'component_pinned': true,
+          'validated': false,
           'steps': [
             {
               'title': 'Follow the upstream unlock steps',
@@ -867,7 +875,7 @@ class FakeEngine extends Engine {
       'ok': true,
       'status': status,
       'detail': status == 'conflict'
-          ? 'Both Unisoc\'s USB driver and a WinUSB driver are installed for 1782:4d00. The installer can remove the WinUSB driver package for the device and keep Unisoc\'s driver; Windows will ask for administrator permission.'
+          ? 'Both Unisoc\'s USB driver and a WinUSB driver are installed for 1782:4d00. The installer can disable the WinUSB driver package for the device (backed up first, re-enabled afterwards) and keep Unisoc\'s driver; Windows will ask for administrator permission.'
           : status != 'missing'
           ? ''
           : host == 'windows'

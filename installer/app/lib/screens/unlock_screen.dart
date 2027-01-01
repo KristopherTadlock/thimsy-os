@@ -30,6 +30,7 @@ class UnlockScreen extends StatelessWidget {
           !s.unlockRun.running &&
           !s.unlockRun.ok &&
           s.unlockConsentErase &&
+          s.unlockConsentModel &&
           (!driverConflict || s.unlockConsentDriverFix);
       return StepPage(
         title: l.unlockTitle,
@@ -47,6 +48,14 @@ class UnlockScreen extends StatelessWidget {
             title: l.unlockBundledTitle,
             body: l.unlockBundledBody,
           ),
+          if (!s.unlockValidated) ...[
+            const SizedBox(height: 12),
+            Notice(
+              icon: Icons.science_outlined,
+              title: l.unlockUnvalidatedTitle,
+              body: l.unlockUnvalidatedBody(deviceName),
+            ),
+          ],
           if (driverConflict) ...[
             const SizedBox(height: 12),
             Notice(
@@ -64,6 +73,15 @@ class UnlockScreen extends StatelessWidget {
                 ? null
                 : (v) => s.setUnlockConsentErase(v ?? false),
             title: Text(l.unlockConsentErase(deviceName)),
+          ),
+          CheckboxListTile(
+            key: const ValueKey('unlock-consent-model'),
+            contentPadding: EdgeInsets.zero,
+            value: s.unlockConsentModel,
+            onChanged: s.unlockRun.running
+                ? null
+                : (v) => s.setUnlockConsentModel(v ?? false),
+            title: Text(l.unlockConsentModel(deviceName)),
           ),
           CheckboxListTile(
             key: const ValueKey('unlock-consent-driver-fix'),

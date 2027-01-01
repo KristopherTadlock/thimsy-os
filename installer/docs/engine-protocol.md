@@ -174,7 +174,7 @@ One line:
  "guides":{
    "backup":[{"title":"…","body":"…","link":null}],
    "unlock":{"route":"automated|guided|none","method":"fastboot|spd-t820|null",
-             "hosts":["windows"],"automated_here":true,"component_pinned":true,
+             "hosts":["windows"],"automated_here":true,"component_pinned":true,"validated":false,
              "steps":[{"title":"…","body":"…","link":null}]},
    "download_mode":[{"title":"…","body":"…","link":null}],
    "first_boot":[{"title":"…","body":"…","link":null}]}}
@@ -465,7 +465,9 @@ Errors while flashing:
   or `no answer through Unisoc's driver (COMn, how)` for each way and then
   `the device didn't answer through Unisoc's driver; connect it again`;
   the engine then shows `enter_download_mode` again, and `spd_dump` tries
-  the next connection. While it waits, it logs what Windows has for any
+  the next connection. A port that couldn't be opened at all is retried
+  instead, without the connect-again prompt. While it waits, it logs
+  what Windows has for any
   Unisoc USB device whenever that changes (`Windows has: 1782:4d00
   sprdvcom Ports COM9`, with `problem N` when Device Manager reports one),
   and says, once per change, when the device has a driver it can't use
@@ -474,13 +476,17 @@ Errors while flashing:
   setting it up) or its port is in use (`serial port COMn is in use by
   another program`, when opening it is refused).
 
-  Errors: a port in use, another driver, or a lasting problem with the
-  driver end the run at once (`device_not_found`, nothing written): a
-  port in use says to close Unisoc's tools; another driver points to
-  Device Manager and the SPRD U2S Diag driver; a problem (`WinUSB
-  USBDevice problem 10`, `no driver USB problem 28`) suggests another USB
-  port. No driver without a problem keeps it waiting, since Windows may
-  still be installing one. When another program holds the WinUSB device
+  Errors: another driver or a lasting problem with the driver ends the
+  run at once (`device_not_found`, nothing written): another driver
+  points to Device Manager and the SPRD U2S Diag driver; a problem
+  (`WinUSB USBDevice problem 10`, `no driver USB problem 28`) suggests
+  another USB port. No driver without a problem keeps it waiting, since
+  Windows may still be installing one. A port in use also keeps it
+  waiting: `spd_dump` retries opening the port every few seconds (the
+  holder is often transient, and the user can close it meanwhile), the
+  engine says so once, and only a port still held when `spd_dump` gives
+  up is the error, saying to close Unisoc's tools. When another program
+  holds the WinUSB device
   (`LIBUSB_ERROR_ACCESS`/`BUSY`), or libusb couldn't open it for another
   reason (`download mode is connected, but libusb can't open it : …`),
   the error says so when `spd_dump` gives up. What `spd_dump` said about
@@ -548,29 +554,36 @@ partitions and are kept even when flashing fails; one of the wrong size gets
 `device-partitions.xml` and `device.json` (`device`, `device_name`,
 `partition_table_sha256`, `time`, `mode`, `engine`).
 
-### `unlock --device ID [--workspace DIR] [--consent-erase] [--identity S] [--lock-state locked|unlocked|unknown] [--consent-driver-fix] [--component-dir DIR] [--allow-unpinned-component] [--dry-run] --json`
+### `unlock --device ID [--workspace DIR] [--consent-erase] [--identity S] [--lock-state locked|unlocked|unknown] [--consent-driver-fix] [--component-dir DIR] [--allow-unpinned-component] [--dry-run] [--probe] --json`
 For devices whose unlock is `automated` on this host (`guides.unlock`
 `method`/`hosts`/`automated_here` in the plan). For `guided` devices — and
 automated devices on a host where their unlock doesn't run — it returns
 `{"type":"result","ok":false,...}` with code `unlock_guided`; the app shows
 `guides.unlock` steps instead. Success ends with
 ```json
-{"type":"result","ok":true,"outcome":"unlocked_unverified","verified":false,"method":"spd-t820","commands":["spd_dump.exe --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]}
+{"type":"result","ok":true,"outcome":"unlocked_unverified","verified":false,"method":"spd-t820","commands":["thimsy-unlock-t820 --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]}
 ```
 `outcome` is `not_needed`, `already_unlocked`, `unlocked`,
-`unlocked_unverified` or `dry_run`. `verified:false` means the tool
+`unlocked_unverified`, `dry_run` or `probe_ok` (`--probe`, spd-t820
+only: capture + BootROM VER check, nothing beyond the sync byte
+sent; needs `--identity`, no erase consent/lock state; the app never
+passes it). The probe bypasses catalog host membership only, so
+per-host capture rehearsal runs on Linux/macOS while the full unlock
+is still Windows-claimed; every other gate (six-device allowlist,
+identity, exactly-one, per-host driver check) still applies, and it
+needs only the tool, no payloads. `verified:false` means the tool
 finished but no lock-flag signal was seen: the app asks the user to confirm
 the on-screen flag before installing; exit code alone is never success.
 
 - `method: fastboot`: `flashing unlock`, confirmed on the device.
-- `method: spd-t820` (RG Cube, Windows): the installer prompts through the
-  unlock over the same Unisoc USB driver (sprdvcom) as flashing, running
-  the published UnlockBootloader package's `spd_dump.exe` bundled with
-  the installer (`engine/tools/unlock-t820/`, `component_pinned:true`),
-  with the exact sequence its `UnlockBootloader.bat` runs and a longer
-  `--wait` for the prompted flow. Every file the tool loads (exe,
-  `Channel9.dll`, the `fdl` payloads and the `exec_addr` payload) is
-  pinned per file by sha256 in the catalog and verified before any
+- `method: spd-t820` (six T820 devices, Windows-claimed): the installer
+  prompts through the unlock over the same Unisoc USB driver (sprdvcom)
+  as flashing, running Thimsy's native `thimsy-unlock-t820`
+  (`engine/tools/unlock-t820/`, `component_pinned:true`) with the
+  published sequence and a longer `--wait` for the prompted flow.
+  Every payload file the tool loads (the `fdl` payloads and the
+  `exec_addr` payload) is pinned per file by sha256 in the catalog
+  and verified before any
   device step; a missing or mismatched file is refused by name
   (`unlock_component_missing` / `hash_mismatch`), and all sha256s are
   reported in the log. `--component-dir` (command line only; the app

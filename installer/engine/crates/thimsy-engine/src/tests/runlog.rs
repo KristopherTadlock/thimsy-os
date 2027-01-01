@@ -167,6 +167,7 @@ fn where_each_command_logs() {
         allow_unpinned_component: false,
         consent_driver_fix: false,
         dry_run: false,
+        probe: false,
     })
     .unwrap();
     assert_eq!(u.dir, Some(user.clone()));

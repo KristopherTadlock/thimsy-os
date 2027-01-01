@@ -1,36 +1,32 @@
 //! Bootloader unlock: the vendor-standard fastboot route, and the Unisoc
-//! T820 route (`spd-t820`) that prompts the user through the unlock over
-//! the same sprdvcom USB driver flashing uses. See
-//! docs/unlock-integration.md for the design and the external-component
-//! contract this implements.
+//! T820 route (`spd-t820`) that prompts the user through the unlock.
+//! See docs/unlock-integration.md for the integration design and
+//! docs/native-unlock-tool.md for the tool.
 //!
-//! The T820 unlock tool itself is the published UnlockBootloader
-//! package (its `spd_dump.exe`, `Channel9.dll` and payload files),
-//! bundled with the installer: its files are committed under
-//! `installer/tools/unlock-t820/`, pinned per file by sha256 in the
-//! catalog, and shipped in the Windows artifact's
-//! `engine/tools/unlock-t820/` (provenance in that folder's README).
-//! The contract below is that package as inspected on the owner's
-//! machine on 2026-12-26 — its `UnlockBootloader.bat` runs one
-//! `spd_dump` sequence and nothing else:
+//! The T820 unlock tool is Thimsy's own native C tool
+//! (`installer/tools/unlock-t820-native/`, built in CI per host:
+//! Windows serial over sprdvcom, Linux/macOS libusb bulk), shipped in
+//! `engine/tools/unlock-t820/` beside the payload files (committed,
+//! pinned per file by sha256 in the catalog once extracted). It runs
+//! the one T820 sequence for all six T820 devices:
 //!
-//! - started with the catalog's args (the bat's `--wait N exec_addr ...
-//!   fdl ... exec` sequence, with a longer wait) *before* the device is
-//!   plugged in, so it catches the first BootROM appearance (pre-arm +
-//!   fresh-plug), in the package folder so the payloads and
-//!   `Channel9.dll` (the serial transport, hence sprdvcom) are beside it;
+//! - started with the catalog's args (`--device <id> --wait N
+//!   exec_addr ... fdl ... exec`) *before* the device is plugged in,
+//!   so it catches the first BootROM appearance (pre-arm +
+//!   fresh-plug), in the component folder so the payloads are beside
+//!   it;
 //! - has **no confirmation prompt**: once it connects it runs the whole
 //!   sequence. So every check that can refuse — consent bound to the
 //!   device, exactly one download-mode device, driver conflict,
-//!   companion files — happens before launch, and a libusb/WinUSB
-//!   connection line can only be reported and stopped after the fact,
+//!   companion files — happens before launch, and a WinUSB connection
+//!   line on Windows can only be reported and stopped after the fact,
 //!   never promised as caught before anything happened;
 //! - prints no lock-flag signal the engine can rely on, so a clean exit
 //!   is `unlocked_unverified`: the user confirms the on-screen flag
 //!   (after the reboot and wipe prompt) before installing. Exit code
 //!   alone is never taken as success.
 
-use crate::catalog::{Catalog, Device, UnlockComponent};
+use crate::catalog::{Catalog, Device, UnlockComponent, T820_UNLOCK_DEVICE_IDS};
 use crate::detect;
 use crate::drivers;
 use crate::error::{Code, EngineError};
@@ -99,11 +95,17 @@ pub struct UnlockOptions {
     /// driver conflict refuses; nothing is removed silently.
     pub consent_driver_fix: bool,
     pub dry_run: bool,
+    /// Handshake-only probe (spd-t820 only): capture, sync, VER
+    /// identity check, log, exit — nothing beyond the sync byte is
+    /// sent, so no erase consent or lock state is needed, but the
+    /// identity must still name the selected device. Capture
+    /// rehearsal before a real unlock (docs/unlock-test-plan.md).
+    pub probe: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct UnlockResult {
-    /// not_needed | already_unlocked | unlocked | unlocked_unverified | dry_run
+    /// not_needed | already_unlocked | unlocked | unlocked_unverified | dry_run | probe_ok
     pub outcome: String,
     /// The lock-flag signal was seen (or the device needed no unlock).
     /// False means the tool finished but the user must confirm the
@@ -112,6 +114,15 @@ pub struct UnlockResult {
     pub method: Option<String>,
     /// Tool command lines run (or, for a dry run, that would run).
     pub commands: Vec<String>,
+}
+
+/// The native tool's fresh capture ignores a device that was already
+/// in download mode when capture armed (a stale BootROM window may
+/// never answer) and waits for an unplug/replug. Its log line is the
+/// signal to show the download-mode steps again, since the pre-arm
+/// prompt has already been shown by then.
+fn present_at_arm(line: &str) -> bool {
+    line.trim().starts_with("stage: capture-present-at-arm")
 }
 
 fn guided(why: String) -> anyhow::Error {
@@ -125,6 +136,16 @@ fn guided(why: String) -> anyhow::Error {
 pub fn unlock(cat: &Catalog, opts: &UnlockOptions, rep: &Reporter) -> Result<UnlockResult> {
     let d = cat.device(&opts.device)?;
     let u = &d.guides.unlock;
+    if opts.probe && !(u.route == "automated" && u.method.as_deref() == Some("spd-t820")) {
+        return Err(EngineError::new(
+            Code::BadInput,
+            format!(
+                "the {} has no spd-t820 unlock to probe; nothing was run",
+                d.name
+            ),
+        )
+        .into());
+    }
     match u.route.as_str() {
         "none" => {
             rep.info(format!("{} doesn't need unlocking", d.name));
@@ -230,6 +251,26 @@ fn component_invocation(d: &Device, c: &UnlockComponent, dir: &Path, exe_name: &
     }
 }
 
+/// The probe invocation: same tool, selection gates and wait, but
+/// `--probe` and no sequence — the tool itself refuses a probe that
+/// carries exec_addr/fdl/exec, so this can never become a run.
+fn probe_invocation(d: &Device, exe_name: &str) -> Invocation {
+    Invocation {
+        tool: exe_name.to_string(),
+        args: vec![
+            "--probe".into(),
+            "--device".into(),
+            d.id.clone(),
+            "--confirm-device".into(),
+            d.id.clone(),
+            "--wait".into(),
+            d.guides.unlock.wait_seconds().to_string(),
+        ],
+        stdin: vec![],
+        answer_prompt: None,
+    }
+}
+
 fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
     let c = d
         .guides
@@ -267,7 +308,7 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
                     d.name
                 ),
             )
-            .hint("Choose the UnlockBootloader folder from the unlock package obtained from its public upstream, or follow the guided unlock steps shown in the installer.")
+            .hint("Follow the guided unlock steps shown in the installer.")
             .into());
         }
     };
@@ -280,13 +321,18 @@ fn resolve_component(d: &Device, opts: &UnlockOptions) -> Result<Component> {
     // (the exec_addr payload). All are checked — present, and matching
     // their pin — before any device step, naming the file, rather than
     // failing halfway through the sequence.
+    // A probe sends nothing beyond the sync byte and loads no
+    // payload, so it needs only the tool itself — on Linux/macOS the
+    // packaged artifact ships the tool without the payloads (the
+    // full unlock isn't claimed there yet), and requiring them
+    // would block the very rehearsal that validates the host.
     let mut names: Vec<String> = vec![exe_name.clone()];
-    for name in &c.requires {
+    for name in if opts.probe { &[][..] } else { &c.requires[..] } {
         if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
             names.push(name.clone());
         }
     }
-    for f in &c.files {
+    for f in if opts.probe { &[][..] } else { &c.files[..] } {
         if !names.iter().any(|n| n.eq_ignore_ascii_case(&f.name)) {
             names.push(f.name.clone());
         }
@@ -377,16 +423,20 @@ fn check_seen(d: &Device, identity: &str, seen: &[detect::Seen]) -> Result<()> {
         .hint("Disconnect every other device in download mode, then try again.")
         .into());
     }
-    if let Some(serial) = seen.first().and_then(|s| s.serial.as_deref()) {
-        if identity != serial && identity != d.name && identity != d.id {
-            return Err(EngineError::new(
-                Code::WrongDevice,
-                // No serials in the message: run logs are shared.
-                "the connected device's serial isn't the one the unlock was confirmed for; nothing was erased".to_string(),
-            )
-            .hint("Connect the device the unlock was confirmed for, then try again.")
-            .into());
-        }
+    // The consent must name this device: its name/id as shown to the
+    // user, or the serial of the one connected download-mode device.
+    // Any other identity (a stale confirmation for another unit, a
+    // mistyped CLI value) refuses even before plug-in, because once
+    // the tool is waiting it acts on whatever appears.
+    let serial = seen.first().and_then(|s| s.serial.as_deref());
+    if identity != d.name && identity != d.id && Some(identity) != serial {
+        return Err(EngineError::new(
+            Code::WrongDevice,
+            // No serials in the message: run logs are shared.
+            "the unlock was confirmed for a different device than the one selected; nothing was erased".to_string(),
+        )
+        .hint("Confirm the unlock for the selected device, then try again.")
+        .into());
     }
     Ok(())
 }
@@ -399,7 +449,31 @@ fn spd_unlock(
 ) -> Result<UnlockResult> {
     let u = &d.guides.unlock;
     rep.stage("unlock_check", "Checking the unlock");
-    if !u.automated_on(opts.host) {
+    // Mistaken-selection guard, independent of the catalog: the T820
+    // tool runs only for the six T820 devices, whatever the catalog
+    // says. Catalog validation already refuses spd-t820 elsewhere;
+    // this is the second lock on the same door.
+    if !T820_UNLOCK_DEVICE_IDS.contains(&d.id.as_str()) {
+        return Err(EngineError::new(
+            Code::WrongDevice,
+            format!(
+                "the {} isn't one of the six Unisoc T820 devices the automated unlock supports ({}); nothing was run",
+                d.name,
+                T820_UNLOCK_DEVICE_IDS.join(", ")
+            ),
+        )
+        .hint("Select the device you actually have, then start again. Unlocking a different Unisoc device with the T820 tool could damage it.")
+        .into());
+    }
+    // Host gate: the full unlock runs only where the catalog claims
+    // it (`hosts`, Windows today). A probe is the per-host validation
+    // step that earns a host its claim, so it bypasses host
+    // membership — and only that: route/method (checked by the
+    // caller), the six-device allowlist above, identity, exactly-one
+    // and the per-host driver check below all still apply. Android
+    // has no native tool build, so no probe there either.
+    let probe_host = matches!(opts.host, Host::Windows | Host::Linux | Host::Macos);
+    if !u.automated_on(opts.host) && !(opts.probe && probe_host) {
         return Err(guided(format!(
             "{}'s automated unlock runs on {} only; on {} it is unlocked with upstream's own steps",
             d.name,
@@ -411,7 +485,7 @@ fn spd_unlock(
             opts.host.display()
         )));
     }
-    if opts.lock_state == LockState::Unlocked {
+    if !opts.probe && opts.lock_state == LockState::Unlocked {
         rep.info(format!(
             "{} is already unlocked; unlocking again would erase it, so nothing was run",
             d.name
@@ -423,7 +497,7 @@ fn spd_unlock(
             commands: vec![],
         });
     }
-    if opts.lock_state == LockState::Unknown {
+    if !opts.probe && opts.lock_state == LockState::Unknown {
         return Err(EngineError::new(
             Code::UnlockLockUnknown,
             format!(
@@ -440,7 +514,15 @@ fn spd_unlock(
         .map(str::trim)
         .filter(|s| !s.is_empty());
     if !opts.dry_run {
-        if !opts.consent_erase {
+        if opts.probe && identity.is_none() {
+            return Err(EngineError::new(
+                Code::UnlockConsentMissing,
+                "the probe doesn't name the device it is for; nothing was run".to_string(),
+            )
+            .hint("Name the selected device (--identity), then probe again. Download mode can't tell Unisoc models apart.")
+            .into());
+        }
+        if !opts.probe && !opts.consent_erase {
             return Err(EngineError::new(
                 Code::UnlockConsentMissing,
                 format!(
@@ -451,7 +533,7 @@ fn spd_unlock(
             .hint("Confirm the erase warning for this device, then start the unlock again.")
             .into());
         }
-        if identity.is_none() {
+        if !opts.probe && identity.is_none() {
             return Err(EngineError::new(
                 Code::UnlockConsentMissing,
                 "the unlock consent doesn't name the device it is for; nothing was run".to_string(),
@@ -475,16 +557,21 @@ fn spd_unlock(
         }
         Err(e) => return Err(e),
     };
-    let invocation = match &component {
-        Some(c) => c.invocation.clone(),
-        None => {
-            let c = u.component.as_ref().expect("validated");
-            component_invocation(
-                d,
-                c,
-                opts.component_dir.as_deref().unwrap_or(Path::new(".")),
-                &format!("{}{}", c.file, opts.host.exe_suffix()),
-            )
+    let invocation = if opts.probe {
+        let c = u.component.as_ref().expect("validated");
+        probe_invocation(d, &format!("{}{}", c.file, opts.host.exe_suffix()))
+    } else {
+        match &component {
+            Some(c) => c.invocation.clone(),
+            None => {
+                let c = u.component.as_ref().expect("validated");
+                component_invocation(
+                    d,
+                    c,
+                    opts.component_dir.as_deref().unwrap_or(Path::new(".")),
+                    &format!("{}{}", c.file, opts.host.exe_suffix()),
+                )
+            }
         }
     };
     if opts.dry_run {
@@ -500,9 +587,11 @@ fn spd_unlock(
             }
         }
         rep.info(format!("Would run: {}", invocation.display()));
-        rep.info(
-            "Dry run: the device would be unlocked over Unisoc's USB driver (SPRD U2S Diag), erasing it. Nothing was run.",
-        );
+        rep.info(if opts.probe {
+            "Dry run: the probe would capture the device in download mode, handshake and check its BootROM version, sending nothing beyond the sync byte. Nothing was run."
+        } else {
+            "Dry run: the device would be unlocked over Unisoc's USB driver (SPRD U2S Diag), erasing it. Nothing was run."
+        });
         return Ok(UnlockResult {
             outcome: "dry_run".into(),
             verified: false,
@@ -543,49 +632,92 @@ fn spd_unlock(
     }
 
     // Same lock as flashing: an unlock and a flash never run at once.
-    let workspace = opts.workspace.as_deref().ok_or_else(|| {
-        EngineError::new(
-            Code::BadInput,
-            "the SPD unlock needs the install workspace (it holds the workspace lock, like flashing); nothing was run".to_string(),
-        )
-    })?;
-    if !workspace.is_dir() {
-        return Err(EngineError::new(
-            Code::BadInput,
-            format!(
-                "the workspace {} doesn't exist; build first, then unlock; nothing was run",
-                workspace.display()
-            ),
-        )
-        .into());
-    }
-    let _lock = job::lock_workspace(workspace)?;
+    // A probe may run before any build exists, so its workspace is
+    // optional; when given, it holds the same lock.
+    let _lock = match opts.workspace.as_deref() {
+        Some(workspace) => {
+            if !workspace.is_dir() {
+                return Err(EngineError::new(
+                    Code::BadInput,
+                    format!(
+                        "the workspace {} doesn't exist; build first, then unlock; nothing was run",
+                        workspace.display()
+                    ),
+                )
+                .into());
+            }
+            Some(job::lock_workspace(workspace)?)
+        }
+        None if opts.probe => None,
+        None => {
+            return Err(EngineError::new(
+                Code::BadInput,
+                "the SPD unlock needs the install workspace (it holds the workspace lock, like flashing); nothing was run".to_string(),
+            )
+            .into());
+        }
+    };
 
     rep.stage("unlock_driver", "Checking the USB driver");
+    // Windows-only inside: on Linux/macOS this is a no-op (libusb
+    // bulk, no pnputil/driver fix ever runs there); the guidance
+    // below is the per-host equivalent.
     drivers::ensure_for_unlock(d, opts.host, opts.consent_driver_fix, rep)?;
-    check_connected(cat, d, identity)?;
+    if opts.probe {
+        match opts.host {
+            Host::Linux => rep.info(
+                "Probe over libusb; if capture fails with access denied, install the udev rule (the drivers step) and plug in again",
+            ),
+            Host::Macos => rep.info(
+                "Probe over libusb; if macOS asks to allow the accessory to connect, allow it — the probe waits the full window",
+            ),
+            _ => {}
+        }
+    }
+    if let Err(e) = check_connected(cat, d, identity) {
+        // The driver step may have disabled conflicting packages;
+        // no unlock follows, so re-enable them now.
+        crate::drivers::restore_disabled(rep);
+        return Err(e);
+    }
 
     // Pre-arm: the tool starts waiting first, then the user plugs in, so
     // it catches the first BootROM appearance.
-    rep.stage("unlock_wait", "Waiting for the device");
+    if opts.probe {
+        rep.stage("unlock_probe", "Probing download mode (handshake only)");
+    } else {
+        rep.stage("unlock_wait", "Waiting for the device");
+    }
     let download_step = crate::resolve::trs(&d.guides.download_mode, &d.name)
         .into_iter()
         .next();
-    rep.prompt(
-        "unlock_prearm",
-        "Turn it off, then plug it in when ready",
-        &crate::i18n::tr(
-            "Unlocking erases the {device} and it will show an unlocked warning at every start-up. Back up anything you want to keep first, and charge it to at least 50%. Turn the {device} completely off and unplug it. The installer is already waiting: hold the Home/Back button and, still holding it, connect the USB cable to this computer. You can let go once the unlock is running, and don't unplug it until it finishes.",
-        )
-        .replace("{device}", &d.name),
-        None,
-    );
-    rep.stage("unlock", "Unlocking");
+    if opts.probe {
+        rep.prompt(
+            "unlock_probe",
+            "Turn it off, then plug it in when ready",
+            &crate::i18n::tr(
+                "Probe only: the installer captures the {device} in download mode, handshakes and checks its BootROM version, sending nothing beyond the sync byte — nothing is erased or unlocked. Only plug in the {device} you selected: download mode can't tell Unisoc models apart. Turn it completely off and unplug it. The installer is already waiting: hold the Home/Back button and, still holding it, connect the USB cable to this computer.",
+            )
+            .replace("{device}", &d.name),
+            None,
+        );
+    } else {
+        rep.prompt(
+            "unlock_prearm",
+            "Turn it off, then plug it in when ready",
+            &crate::i18n::tr(
+                "Unlocking erases the {device} and it will show an unlocked warning at every start-up. Back up anything you want to keep first, and charge it to at least 50%. Only plug in the {device} you selected: download mode can't tell Unisoc models apart, and unlocking a different device by mistake could damage it. Turn the {device} completely off and unplug it. The installer is already waiting: hold the Home/Back button and, still holding it, connect the USB cable to this computer. You can let go once the unlock is running, and don't unplug it until it finishes.",
+            )
+            .replace("{device}", &d.name),
+            None,
+        );
+        rep.stage("unlock", "Unlocking");
+    }
 
-    // The real tool asks nothing: once it connects it runs the whole
-    // sequence, so `started` (connection or payload evidence in its
-    // output) is the staging line for failure wording, and every
-    // refusal that can happen before launch already has.
+    // The tool asks nothing once connected, but its pre-stub identity
+    // gate can still refuse, so `started` (stub stage or payload
+    // evidence in its output, not mere connection) is the staging
+    // line for failure wording.
     let started = Cell::new(false);
     let lock_flag = Cell::new(false);
     let already = Cell::new(false);
@@ -600,8 +732,40 @@ fn spd_unlock(
             already.set(true);
         }
         if l.starts_with("connected through Unisoc's driver") {
-            started.set(true);
+            // Connected is not started: the tool's identity check runs
+            // next and can still refuse before the stub, so failure
+            // wording stays "nothing was erased" until the stub stage.
             rep.info("Connected through Unisoc's USB driver, the same driver as flashing");
+            return Ok(());
+        }
+        if l.starts_with("connected through libusb") && opts.host != Host::Windows {
+            // Linux/macOS: libusb bulk is the native tool's transport.
+            return Ok(());
+        }
+        if l.starts_with("stage: identity") {
+            rep.info(l.to_string());
+            return Ok(());
+        }
+        if l == "stage: stub" {
+            started.set(true);
+            return Ok(());
+        }
+        if present_at_arm(l) {
+            // Already plugged in when capture armed: the tool is
+            // waiting for an unplug and a fresh plug-in (stale
+            // download-mode windows don't answer). Show the steps
+            // again; the tool keeps waiting meanwhile.
+            rep.info(
+                "The device was already connected when capture started, so it is being ignored until it is unplugged and plugged in again",
+            );
+            rep.prompt(
+                "enter_download_mode",
+                download_step
+                    .as_ref()
+                    .map_or("Connect the device in download mode", |s| s.title.as_str()),
+                download_step.as_ref().map_or("", |s| s.body.as_str()),
+                None,
+            );
             return Ok(());
         }
         if l.starts_with("connected through libusb") || l.contains("connected through WinUSB") {
@@ -611,7 +775,7 @@ fn spd_unlock(
                 Code::UnlockDriverConflict,
                 "the unlock tool connected through WinUSB instead of Unisoc's USB driver (SPRD U2S Diag), so it was stopped; the tool has no confirmation step, so check the device screen before trying again — it may already be erased but isn't flashed yet".to_string(),
             )
-            .hint("Remove the WinUSB driver package for the device so only Unisoc's driver matches download mode, then try again.")
+            .hint("Let the installer disable the WinUSB driver package for the device so only Unisoc's driver matches download mode, then try again.")
             .into());
         }
         // Payload-load evidence if the connected line's wording differs
@@ -643,10 +807,15 @@ fn spd_unlock(
         }
         Ok(())
     };
-    rep.info(format!(
-        "Confirmed: unlocking the {}; it will be erased",
-        d.name
-    ));
+    rep.info(if opts.probe {
+        format!(
+            "Probing the {}; handshake only, nothing will be erased",
+            d.name
+        )
+    } else {
+        format!("Confirmed: unlocking the {}; it will be erased", d.name)
+    });
+    tools::quiesce_adb(rep);
     let ran = tools::run_exe(
         &component.exe,
         &invocation,
@@ -655,6 +824,12 @@ fn spd_unlock(
         on_line,
         |_| Ok(()),
     );
+    if ran.is_err() || opts.probe {
+        // Unlock didn't complete, or this was only a probe: no
+        // install follows, re-enable now. On unlock success the
+        // drivers stay disabled until the install ends.
+        crate::drivers::restore_disabled(rep);
+    }
     if let Err(e) = ran {
         let code = crate::error::code_of(&e).0;
         // Driver/identity refusals already say nothing was erased.
@@ -663,6 +838,26 @@ fn spd_unlock(
             Code::UnlockDriverConflict | Code::WrongDevice | Code::DeviceNotFound | Code::Cancelled
         ) {
             return Err(e);
+        }
+        // A port another program held for the whole wait is named as
+        // such, not as a device that never appeared: the tool retries
+        // opening it until its wait runs out.
+        let busy = wait
+            .borrow()
+            .seen
+            .port_busy
+            .clone()
+            .map(|port| format!(" — another program is using the device's serial port ({port})"))
+            .unwrap_or_default();
+        if opts.probe {
+            return Err(EngineError::new(
+                Code::UnlockFailed,
+                format!(
+                    "the probe didn't finish ({e:#}); nothing was erased — a probe sends nothing beyond the sync byte{busy}"
+                ),
+            )
+            .hint("Check the cable, USB port and driver binding, close any other program that talks to the device, rehearse the download-mode entry, then probe again.")
+            .into());
         }
         if started.get() {
             return Err(EngineError::new(
@@ -678,13 +873,25 @@ fn spd_unlock(
         return Err(EngineError::new(
             Code::UnlockFailed,
             format!(
-                "unlocking didn't finish ({e:#}); nothing was erased — the device never connected in download mode"
+                "unlocking didn't finish ({e:#}); nothing was erased — the device never connected in download mode{busy}"
             ),
         )
         .hint("Check the cable and USB port, make sure no other program that talks to the device is open, charge the device to at least 50%, then try again.")
         .into());
     }
 
+    if opts.probe {
+        rep.info(format!(
+            "Probe ok: the {} answered in download mode with the expected BootROM version; nothing was sent beyond the sync byte. Exit download mode (long-press Power) and boot stock to confirm it's untouched.",
+            d.name
+        ));
+        return Ok(UnlockResult {
+            outcome: "probe_ok".into(),
+            verified: false,
+            method: Some("spd-t820".into()),
+            commands: vec![invocation.display()],
+        });
+    }
     rep.stage("unlock_verify", "Checking it's unlocked");
     if already.get() {
         rep.info(format!(
@@ -757,6 +964,7 @@ mod tests {
             allow_unpinned_component: true,
             consent_driver_fix: false,
             dry_run: false,
+            probe: false,
         }
     }
 
@@ -768,7 +976,6 @@ mod tests {
         std::fs::create_dir_all(&comp).unwrap();
         std::fs::create_dir_all(dir.join("ws")).unwrap();
         for name in [
-            "Channel9.dll",
             "custom_exec_no_verify_65012f48.bin",
             "fdl1-boot.bin",
             "fdl2-cboot.bin",
@@ -778,11 +985,11 @@ mod tests {
         ] {
             std::fs::write(comp.join(name), b"payload").unwrap();
         }
-        let exe = comp.join("spd_dump.exe");
+        let exe = comp.join("thimsy-unlock-t820.exe");
         std::fs::write(
             &exe,
             format!(
-                "#!/bin/sh\necho \"args: $@\"\necho \"connected through Unisoc's driver (COM5, Channel9.dll)\"\n{body}\n"
+                "#!/bin/sh\necho \"args: $@\"\necho \"connected through Unisoc's driver (COM5)\"\n{body}\n"
             ),
         )
         .unwrap();
@@ -799,6 +1006,20 @@ mod tests {
 
     fn set_devices(devices: Option<Vec<detect::UsbDevice>>) {
         detect::test::DEVICES.with(|d| *d.borrow_mut() = devices);
+    }
+
+    #[test]
+    fn present_at_arm_line_is_classified() {
+        // The native tool's exact log prefix (transport_winserial.c /
+        // transport_libusb.c); other capture lines must not prompt.
+        assert!(present_at_arm(
+            "stage: capture-present-at-arm instance=USB\\VID_1782&PID_4D00\\x port=COM17 service=sprdvcom t+12ms; unplug it"
+        ));
+        assert!(!present_at_arm("stage: capture-absent t+900ms"));
+        assert!(!present_at_arm(
+            "stage: capture-first-seen instance=x port=COM17"
+        ));
+        assert!(!present_at_arm("connected through Unisoc's driver (COM17)"));
     }
 
     // The fake component is a shell script: execution tests are unix-only,
@@ -821,7 +1042,7 @@ mod tests {
         assert!(r.verified);
         assert_eq!(
             r.commands,
-            ["spd_dump.exe --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]
+            ["thimsy-unlock-t820.exe --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300 exec_addr 0x65012f48 fdl fdl1-boot.bin 0x65000800 fdl fdl2-cboot.bin 0xb4fffe00 fdl trustos_a.bin 0xbd05fe00 fdl teecfg_a.bin 0xbd03fe00 fdl sml_a.bin 0xbcfffe00 exec"]
         );
         set_driver(None);
         set_devices(None);
@@ -901,7 +1122,9 @@ mod tests {
         o.identity = None;
         let r = unlock(&cat, &o, &rep()).unwrap();
         assert_eq!(r.outcome, "dry_run");
-        assert!(r.commands[0].starts_with("spd_dump.exe --wait 300 exec_addr 0x65012f48"));
+        assert!(r.commands[0].starts_with(
+            "thimsy-unlock-t820.exe --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300 exec_addr 0x65012f48"
+        ));
         assert!(r.commands[0].ends_with("fdl sml_a.bin 0xbcfffe00 exec"));
         set_driver(None);
         set_devices(None);
@@ -920,7 +1143,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fake_component(dir.path(), "exit 1");
         std::fs::write(
-            dir.path().join("component/spd_dump.exe"),
+            dir.path().join("component/thimsy-unlock-t820.exe"),
             "#!/bin/sh\necho 'usb_send failed' >&2\nexit 1\n",
         )
         .unwrap();
@@ -991,13 +1214,270 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         fake_component(dir.path(), "echo should-not-run");
         std::fs::write(
-            dir.path().join("component/spd_dump.exe"),
+            dir.path().join("component/thimsy-unlock-t820.exe"),
             "#!/bin/sh\necho 'connected through libusb'\nsleep 5\n",
         )
         .unwrap();
         let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
         assert_eq!(crate::error::code_of(&e).0, Code::UnlockDriverConflict);
         assert!(e.to_string().contains("may already be erased"), "{e}");
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spd_unlock_identity_abort_says_nothing_erased() {
+        // The tool connected, then its pre-stub identity check refused
+        // (exit 10): connected is not started, so the wording must not
+        // claim the device may be erased.
+        let cat = Catalog::bundled().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "exit 10");
+        std::fs::write(
+            dir.path().join("component/thimsy-unlock-t820.exe"),
+            "#!/bin/sh\necho \"connected through Unisoc's driver (COM5)\"\necho 'stage: identity bootrom_ver=\"SPRD4:AutoD\" selected=anbernic-rg-cube'\necho 'error: identity: refusing' >&2\nexit 10\n",
+        )
+        .unwrap();
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockFailed);
+        assert!(e.to_string().contains("nothing was erased"), "{e}");
+        assert!(!e.to_string().contains("may already be erased"), "{e}");
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spd_unlock_busy_port_is_named_not_a_missing_device() {
+        // The tool retries a held port for its whole wait, then gives
+        // up: the error names the busy port, and the busy line alone
+        // doesn't stop the wait early (the tool's own exit does).
+        let cat = Catalog::bundled().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "exit 1");
+        std::fs::write(
+            dir.path().join("component/thimsy-unlock-t820.exe"),
+            "#!/bin/sh\necho 'serial port COM5 is in use by another program'\necho 'serial port COM5 is in use by another program'\nexit 1\n",
+        )
+        .unwrap();
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        let e = unlock(&cat, &opts(dir.path()), &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::UnlockFailed);
+        assert!(
+            e.to_string()
+                .contains("another program is using the device's serial port (COM5)"),
+            "{e}"
+        );
+        assert!(e.to_string().contains("nothing was erased"), "{e}");
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spd_probe_handshakes_without_consent_or_sequence() {
+        // Probe: no erase consent, unknown lock state, no workspace —
+        // but identity must name the device, and the tool gets
+        // --probe with no sequence tokens.
+        let cat = Catalog::bundled().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(
+            dir.path(),
+            "echo 'stage: identity bootrom_ver=\"SPRD3\" selected=anbernic-rg-cube'\necho 'stage: probe-ok'",
+        );
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        let mut o = opts(dir.path());
+        o.probe = true;
+        o.consent_erase = false;
+        o.lock_state = LockState::Unknown;
+        o.workspace = None;
+        let r = unlock(&cat, &o, &rep()).unwrap();
+        assert_eq!(r.outcome, "probe_ok");
+        assert!(!r.verified);
+        assert_eq!(
+            r.commands,
+            ["thimsy-unlock-t820.exe --probe --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300"]
+        );
+        // Identity is still required and must name this device.
+        let mut o2 = o.clone();
+        o2.identity = None;
+        assert_eq!(
+            crate::error::code_of(&unlock(&cat, &o2, &rep()).unwrap_err()).0,
+            Code::UnlockConsentMissing
+        );
+        let mut o3 = o.clone();
+        o3.identity = Some("Anbernic RG556".into());
+        assert_eq!(
+            crate::error::code_of(&unlock(&cat, &o3, &rep()).unwrap_err()).0,
+            Code::WrongDevice
+        );
+        // Probe failure (identity abort) says nothing was erased.
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "exit 10");
+        let mut o4 = opts(dir.path());
+        o4.probe = true;
+        o4.consent_erase = false;
+        let e = unlock(&cat, &o4, &rep()).unwrap_err();
+        assert!(e.to_string().contains("nothing was erased"), "{e}");
+        // Dry-run probe shows the probe command, runs nothing.
+        let mut o5 = o.clone();
+        o5.dry_run = true;
+        o5.identity = None;
+        let r = unlock(&cat, &o5, &rep()).unwrap();
+        assert_eq!(r.outcome, "dry_run");
+        assert!(r.commands[0].contains("--probe"), "{}", r.commands[0]);
+        assert!(!r.commands[0].contains("exec_addr"), "{}", r.commands[0]);
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probe_bypasses_host_membership_only() {
+        // Per-host validation: the probe runs on Linux/macOS even
+        // though the catalog claims Windows only, needing only the
+        // tool (no payloads beside it, as packaged there); the full
+        // unlock on those hosts stays guided-refused, and Android
+        // (no tool build) gets no probe either.
+        let cat = Catalog::bundled().unwrap();
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![(0x1782, 0x4d00, None, None)]));
+        for host in [Host::Linux, Host::Macos] {
+            let dir = tempfile::tempdir().unwrap();
+            fake_component(dir.path(), "echo 'stage: probe-ok'");
+            let comp = dir.path().join("component");
+            std::fs::copy(
+                comp.join("thimsy-unlock-t820.exe"),
+                comp.join("thimsy-unlock-t820"),
+            )
+            .unwrap();
+            for name in [
+                "custom_exec_no_verify_65012f48.bin",
+                "fdl1-boot.bin",
+                "fdl2-cboot.bin",
+                "trustos_a.bin",
+                "teecfg_a.bin",
+                "sml_a.bin",
+            ] {
+                std::fs::remove_file(comp.join(name)).unwrap();
+            }
+            let mut o = opts(dir.path());
+            o.host = host;
+            o.probe = true;
+            o.consent_erase = false;
+            o.lock_state = LockState::Unknown;
+            o.workspace = None;
+            // Dry-run probe allowed off-Windows.
+            let mut dry = o.clone();
+            dry.dry_run = true;
+            let r = unlock(&cat, &dry, &rep()).unwrap();
+            assert_eq!(r.outcome, "dry_run", "{host:?}");
+            assert_eq!(
+                r.commands,
+                ["thimsy-unlock-t820 --probe --device anbernic-rg-cube --confirm-device anbernic-rg-cube --wait 300"],
+                "{host:?}"
+            );
+            // Real probe allowed, payloads absent.
+            let r = unlock(&cat, &o, &rep()).unwrap();
+            assert_eq!(r.outcome, "probe_ok", "{host:?}");
+            // Identity still required off-Windows.
+            let mut no_id = o.clone();
+            no_id.identity = None;
+            assert_eq!(
+                crate::error::code_of(&unlock(&cat, &no_id, &rep()).unwrap_err()).0,
+                Code::UnlockConsentMissing,
+                "{host:?}"
+            );
+            // Full unlock still guided-refused off-Windows.
+            let mut full = opts(dir.path());
+            full.host = host;
+            assert_eq!(
+                crate::error::code_of(&unlock(&cat, &full, &rep()).unwrap_err()).0,
+                Code::UnlockGuided,
+                "{host:?}"
+            );
+        }
+        // Android: no probe.
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "echo should-not-run");
+        let mut o = opts(dir.path());
+        o.host = Host::Android;
+        o.probe = true;
+        o.consent_erase = false;
+        assert_eq!(
+            crate::error::code_of(&unlock(&cat, &o, &rep()).unwrap_err()).0,
+            Code::UnlockGuided
+        );
+        set_driver(None);
+        set_devices(None);
+    }
+
+    #[test]
+    fn probe_refused_for_non_spd_devices() {
+        let cat = Catalog::bundled().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        for d in &cat.devices {
+            if d.guides.unlock.method.as_deref() == Some("spd-t820") {
+                continue;
+            }
+            let mut o = opts(dir.path());
+            o.device = d.id.clone();
+            o.identity = Some(d.name.clone());
+            o.probe = true;
+            let e = unlock(&cat, &o, &rep()).unwrap_err();
+            assert_eq!(crate::error::code_of(&e).0, Code::BadInput, "{}: {e}", d.id);
+        }
+    }
+
+    #[test]
+    fn non_t820_devices_cannot_reach_the_t820_tool() {
+        // Every catalog device outside the six: unlock() is guided,
+        // not-needed, or fastboot — never spd-t820 — even with full
+        // consent and a component folder offered.
+        let cat = Catalog::bundled().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fake_component(dir.path(), "echo should-not-run");
+        set_driver(Some(drivers::SpdDriver::Sprdvcom));
+        set_devices(Some(vec![]));
+        for d in &cat.devices {
+            if T820_UNLOCK_DEVICE_IDS.contains(&d.id.as_str()) {
+                continue;
+            }
+            assert_ne!(
+                d.guides.unlock.method.as_deref(),
+                Some("spd-t820"),
+                "{}",
+                d.id
+            );
+            if d.guides.unlock.method.as_deref() == Some("fastboot") {
+                continue; // would run fastboot; method assertion above is the guard
+            }
+            let mut o = opts(dir.path());
+            o.device = d.id.clone();
+            o.identity = Some(d.name.clone());
+            match unlock(&cat, &o, &rep()) {
+                Ok(r) => {
+                    assert_eq!(r.outcome, "not_needed", "{}", d.id);
+                    assert!(r.commands.is_empty(), "{}", d.id);
+                }
+                Err(e) => assert_eq!(
+                    crate::error::code_of(&e).0,
+                    Code::UnlockGuided,
+                    "{}: {e}",
+                    d.id
+                ),
+            }
+        }
+        // Consent naming a different device refuses before the tool.
+        let mut o = opts(dir.path());
+        o.identity = Some("Anbernic RG556".into());
+        let e = unlock(&cat, &o, &rep()).unwrap_err();
+        assert_eq!(crate::error::code_of(&e).0, Code::WrongDevice);
         set_driver(None);
         set_devices(None);
     }

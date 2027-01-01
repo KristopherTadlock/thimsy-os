@@ -139,7 +139,7 @@ fn unlock_routes_are_validated() {
     let dev = |guides: &str, extra: &str| {
         format!(
             "{}{extra}",
-            DEV.replace(
+            DEV.replace("id: d", "id: anbernic-rg-cube").replace(
                 "guides: { unlock: { route: none } }",
                 &format!("guides: {{ unlock: {guides} }}")
             )
@@ -161,7 +161,7 @@ fn unlock_routes_are_validated() {
         "",
     );
     let spd = "flash: { method: spd, writes_full: [super] }\n";
-    let comp = "component: { file: spd_dump, args: ['--wait', '{wait_seconds}', 'exec'], requires: [Channel9.dll, fdl1-boot.bin] }";
+    let comp = "component: { file: thimsy-unlock-t820, args: ['--device', '{device}', '--confirm-device', '{device}', '--wait', '{wait_seconds}', 'exec'], requires: [fdl1-boot.bin] }";
     ok(
         &format!(
             "{{ route: automated, method: spd-t820, hosts: [windows], wait_seconds: 300, {comp} }}"
@@ -188,9 +188,15 @@ fn unlock_routes_are_validated() {
         spd,
         "fastboot unlock can't be used",
     );
-    bad(
+    // Candidate T820 siblings: automated unlock without a flash route
+    // yet is allowed; a non-spd flash route is not.
+    ok(
         &format!("{{ route: automated, method: spd-t820, hosts: [windows], {comp} }}"),
         "",
+    );
+    bad(
+        &format!("{{ route: automated, method: spd-t820, hosts: [windows], {comp} }}"),
+        "flash: { method: fastboot, writes_full: [super] }\n",
         "needs flash method spd",
     );
     // Guided/none carry no executable parts.
@@ -222,15 +228,14 @@ fn unlock_routes_are_validated() {
     let h = "a".repeat(64);
     let pinned = |files: &str| {
         format!(
-            "{{ route: automated, method: spd-t820, hosts: [windows], component: {{ file: spd_dump, args: ['exec_addr', '0x65012f48', 'fdl', 'fdl1-boot.bin', '0x65000800', 'exec'], requires: [Channel9.dll, fdl1-boot.bin], files: [{files}] }} }}"
+            "{{ route: automated, method: spd-t820, hosts: [windows], component: {{ file: thimsy-unlock-t820, args: ['--device', '{{device}}', '--confirm-device', '{{device}}', 'exec_addr', '0x65012f48', 'fdl', 'fdl1-boot.bin', '0x65000800', 'exec'], requires: [fdl1-boot.bin], files: [{files}] }} }}"
         )
     };
     let pin = |name: &str| format!("{{ name: {name}, sha256: {h} }}");
     ok(
         &pinned(
             &[
-                pin("spd_dump.exe"),
-                pin("Channel9.dll"),
+                pin("thimsy-unlock-t820.exe"),
                 pin("fdl1-boot.bin"),
                 pin("custom_exec_no_verify_65012f48.bin"),
             ]
@@ -239,15 +244,14 @@ fn unlock_routes_are_validated() {
         spd,
     );
     bad(
-        &pinned(&[pin("spd_dump.exe"), pin("Channel9.dll")].join(", ")),
+        &pinned(&[pin("thimsy-unlock-t820.exe")].join(", ")),
         spd,
         "doesn't pin",
     );
     bad(
         &pinned(
             &[
-                pin("spd_dump.exe"),
-                pin("Channel9.dll"),
+                pin("thimsy-unlock-t820.exe"),
                 pin("fdl1-boot.bin"),
                 pin("fdl1-boot.bin"),
                 pin("custom_exec_no_verify_65012f48.bin"),
@@ -271,35 +275,64 @@ fn unlock_routes_are_validated() {
     // validated like the rest: args required, requires plain, once each,
     // and not the executable itself (case-insensitively, for Windows).
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820 } }",
         spd,
         "needs args",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [../sml_a.bin] } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: [exec], requires: [../sml_a.bin] } }",
         spd,
         "must be a plain name, listed once",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [sml_a.bin, SML_A.BIN] } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: [exec], requires: [sml_a.bin, SML_A.BIN] } }",
         spd,
         "must be a plain name, listed once",
     );
     bad(
-        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: [exec], requires: [SPD_DUMP] } }",
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: [exec], requires: [THIMSY-UNLOCK-T820] } }",
         spd,
         "must be a plain name, listed once",
     );
-    // The bundled Cube is the one spd-t820 device; its siblings stay guided.
+    // Mistaken-selection guards: spd-t820 on a non-T820 device, a
+    // different component executable, or args that don't pass the
+    // selected+confirmed model all refuse the catalog.
+    {
+        let guides = format!("{{ route: automated, method: spd-t820, hosts: [windows], {comp} }}");
+        let text = DEV.replace(
+            "guides: { unlock: { route: none } }",
+            &format!("guides: {{ unlock: {guides} }}"),
+        );
+        let err = Catalog::from_files(files(&[("devices/d.yaml", &text)]))
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("only for the six T820 devices"), "{err}");
+    }
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: spd_dump, args: ['--device', '{device}', '--confirm-device', '{device}', 'exec'] } }",
+        spd,
+        "must be thimsy-unlock-t820",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: ['--device', '{device}', 'exec'] } }",
+        spd,
+        "--confirm-device",
+    );
+    bad(
+        "{ route: automated, method: spd-t820, hosts: [windows], component: { file: thimsy-unlock-t820, args: ['--device', 'anbernic-rg556', '--confirm-device', 'anbernic-rg556', 'exec'] } }",
+        spd,
+        "--confirm-device",
+    );
+    // All six T820 devices share the native tool and payload set;
+    // none is validated yet.
     let c = Catalog::bundled().unwrap();
     let cube = c.device("anbernic-rg-cube").unwrap();
     assert_eq!(cube.guides.unlock.method.as_deref(), Some("spd-t820"));
     let comp = cube.guides.unlock.component.as_ref().unwrap();
-    assert_eq!(comp.file, "spd_dump");
+    assert_eq!(comp.file, "thimsy-unlock-t820");
     assert_eq!(
         comp.requires,
         [
-            "Channel9.dll",
             "custom_exec_no_verify_65012f48.bin",
             "fdl1-boot.bin",
             "fdl2-cboot.bin",
@@ -312,12 +345,41 @@ fn unlock_routes_are_validated() {
     assert_eq!(comp.args.last().map(String::as_str), Some("exec"));
     assert!(cube.guides.unlock.automated_on(Host::Windows));
     assert!(!cube.guides.unlock.automated_on(Host::Linux));
-    for sibling in ["anbernic-rg556", "anbernic-rg406h", "anbernic-rg-slide"] {
+    for dev in [
+        "anbernic-rg-cube",
+        "anbernic-rg-slide",
+        "anbernic-rg406h",
+        "anbernic-rg406v",
+        "anbernic-rg476h",
+        "anbernic-rg556",
+    ] {
+        let u = &c.device(dev).unwrap().guides.unlock;
+        assert_eq!(u.route, "automated", "{dev}");
+        assert_eq!(u.method.as_deref(), Some("spd-t820"), "{dev}");
+        assert!(!u.validated, "{dev} not validated yet");
         assert_eq!(
-            c.device(sibling).unwrap().guides.unlock.route,
-            "guided",
-            "{sibling} stays guided until validated"
+            u.component.as_ref().unwrap().file,
+            "thimsy-unlock-t820",
+            "{dev}"
         );
+        let args = &u.component.as_ref().unwrap().args;
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--confirm-device" && w[1] == "{device}"),
+            "{dev} args confirm the selected model: {args:?}"
+        );
+    }
+    // And no other catalog device can reach the T820 tool.
+    for d in &c.devices {
+        if !crate::catalog::T820_UNLOCK_DEVICE_IDS.contains(&d.id.as_str()) {
+            assert_ne!(
+                d.guides.unlock.method.as_deref(),
+                Some("spd-t820"),
+                "{} must not use the T820 unlock",
+                d.id
+            );
+            assert!(d.guides.unlock.component.is_none(), "{}", d.id);
+        }
     }
 }
 
@@ -352,11 +414,30 @@ fn bundled_unlock_component_pins_match_sha256sums() {
             (name, hash)
         })
         .collect();
+    // Payloads only: SHA256SUMS lists exactly the catalog pins (the
+    // package's spd_dump.exe/Channel9.dll are not committed here;
+    // the native tool loads none of them).
     assert_eq!(
         listed, pins,
-        "SHA256SUMS and the catalog pins disagree; update both (and the \
-         folder's README) together"
+        "SHA256SUMS must list exactly the catalog pins"
     );
+    // All six T820 devices pin the same payload set.
+    for id in crate::catalog::T820_UNLOCK_DEVICE_IDS {
+        let comp = c
+            .device(id)
+            .unwrap()
+            .guides
+            .unlock
+            .component
+            .as_ref()
+            .unwrap();
+        let theirs: BTreeMap<&str, &str> = comp
+            .files
+            .iter()
+            .map(|f| (f.name.as_str(), f.sha256.as_str()))
+            .collect();
+        assert_eq!(theirs, pins, "{id} payload pins differ from the Cube's");
+    }
 
     // The committed files hash to their pins, and the folder holds
     // nothing else besides the pins and the provenance README.
@@ -371,12 +452,12 @@ fn bundled_unlock_component_pins_match_sha256sums() {
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     present.sort();
-    let mut expected: Vec<String> = pins.keys().map(|n| n.to_string()).collect();
+    let mut expected: Vec<String> = listed.keys().map(|n| n.to_string()).collect();
     expected.extend(["README.md".into(), "SHA256SUMS".into()]);
     expected.sort();
     assert_eq!(
         present, expected,
-        "unlock-t820/ holds exactly the pinned files"
+        "unlock-t820/ holds exactly the SHA256SUMS files"
     );
 }
 

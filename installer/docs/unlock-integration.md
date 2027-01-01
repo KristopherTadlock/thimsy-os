@@ -240,15 +240,23 @@ Built, following the three-round design review of this document:
   a declined prompt or a failed stage is a named refusal. Neither
   installs the bundled Unisoc package as flashing does, then re-checks.
   Flashing refuses the flapping conflict instead of starting.
-- **Engine flow** (`unlock.rs`): host check, lock-state gate (locked /
+- **Engine flow** (`unlock.rs`): six-T820-device allowlist (catalog
+  validation refuses `spd-t820` on any other device; the unlock path
+  re-checks), host check, lock-state gate (locked /
   already-unlocked success-noop / unknown refuses), engine-side erase
-  consent bound to the consented identity (USB serial when reported,
-  else the device name shown), workspace lock, exactly-one
-  download-mode device, and pre-arm prompt then plug-in. The real tool
-  has no confirmation prompt, so every refusal happens before launch;
-  staged errors distinguish "nothing was erased" (never connected)
-  from "may already be erased but isn't flashed yet" (connected and
-  started), and a clean exit is `unlocked_unverified` — the tool
+  consent bound to the selected device (its name/id, or the connected
+  unit's USB serial), workspace lock, exactly-one
+  download-mode device, and pre-arm prompt (naming the model, with the
+  download-mode-can't-tell-models-apart warning) then plug-in. The
+  tool has no confirmation prompt, so refusals happen before launch
+  or at its pre-stub identity gate (BootROM `VER` must be exactly
+  `"SPRD3"`; generic across Unisoc chips, so the confirmed selection
+  carries the residual mistaken-device risk — see
+  `docs/native-unlock-tool.md` section 1);
+  staged errors distinguish "nothing was erased" (never reached the
+  stub stage, identity aborts included)
+  from "may already be erased but isn't flashed yet" (stub stage
+  reached), and a clean exit is `unlocked_unverified` — the tool
   prints no lock-flag signal — confirmed by the user on screen after
   the reboot and wipe prompt. `--dry-run` shows the tool invocation.
 - **Component boundary**: the unlock tool is the published
@@ -257,23 +265,25 @@ Built, following the three-round design review of this document:
   upstream carries no redistribution licence): its files are committed
   under `installer/tools/unlock-t820/` with provenance recorded there,
   shipped in the Windows artifact's `engine/tools/unlock-t820/`, and
-  pinned per file by sha256 in the catalog (exe, `Channel9.dll`, every
-  payload including the `exec_addr` one; a partial pin list refuses the
-  catalog). The engine verifies every pin before any device step and
-  reports the sha256s; no folder is asked for. A command-line
-  `--component-dir` override must match the pins unless
-  `--allow-unpinned-component` is explicit. The contract is the
-  published UnlockBootloader package as inspected on the owner's
-  machine on 2026-12-26: `spd_dump.exe` with `Channel9.dll` and the
-  payload files beside it, run with the exact sequence its
-  `UnlockBootloader.bat` runs (`--wait N exec_addr ... fdl ... exec`;
-  the catalog's 300 s wait instead of the bat's 60 s, because the
-  installer prompts first). It asks no confirmation and prints no
-  lock-flag signal; a WinUSB connection line, if one appears, is
-  stopped and reported after the fact.
+  pinned per file by sha256 in the catalog (every payload including
+  the `exec_addr` one; a partial pin list refuses the catalog). The
+  engine verifies every pin before any device step and reports the
+  sha256s; no folder is asked for. A command-line `--component-dir`
+  override must match the pins unless `--allow-unpinned-component`
+  is explicit. The sequence is the published UnlockBootloader
+  package's as inspected on the owner's machine on 2026-12-26
+  (`exec_addr ... fdl ... exec`; the catalog's 300 s wait instead of
+  the bat's 60 s, because the installer prompts first), run by
+  Thimsy's native tool — the package's `spd_dump.exe`/`Channel9.dll`
+  are not committed in `tools/unlock-t820/` and nothing loads them
+  (payloads only; the flashing copies are separate). It asks no
+  confirmation and prints no lock-flag signal; a WinUSB connection
+  line, if one appears, is stopped and reported after the fact.
 - **App**: the unlock screen prompts through consent (erase + permanent
-  boot warning, naming the device; driver-fix consent when a conflict
-  is detected), plug-in sequence, progress, and the
+  boot warning, naming the device; a separate named-model checkbox —
+  the device being plugged in is the selected T820 model, since
+  download mode can't tell Unisoc models apart; driver-fix consent
+  when a conflict is detected), plug-in sequence, progress, and the
   reboot/charging-screen/wipe verification steps; no folder choice.
   Automated devices on a host where their unlock doesn't run get the
   guided steps.
@@ -290,7 +300,10 @@ Still open:
 - **Windows driver behaviour** on a machine with both infs (removal,
   re-enumeration, UAC-decline and reboot-required paths) and a clean-VM
   packaged-artifact run: fixture-tested logic, not yet run on Windows.
-- **Siblings** (RG556, RG406H/V, RG476H, RG Slide): guided until each
-  is validated; **Linux/macOS** unlock: guided (Windows-only v1).
+- **Native tool**: superseded component — Thimsy's own C tool
+  (`docs/native-unlock-tool.md`) replaces the package's exe/Channel9
+  for all six T820 devices on Linux/macOS/Windows in code, catalog
+  `validated: false` for every device and hosts still Windows-only
+  until per-device/per-host locked-unit validation.
 - **Relock / restore-stock**: not offered; the boot warning is
   permanent while unlocked.

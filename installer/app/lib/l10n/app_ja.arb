@@ -224,13 +224,30 @@
       }
     }
   },
+  "unlockUnvalidatedTitle": "Not yet validated on this device",
+  "unlockUnvalidatedBody": "Automated unlocking for the {device} is built but hasn't been validated on a locked unit yet. It erases the device; if it fails, follow the guided steps.",
+  "@unlockUnvalidatedBody": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
   "unlockBundledTitle": "アンロックツール同梱",
   "unlockBundledBody": "アンロックツールはこのインストーラーに含まれており、想定バージョンと照合されます。ダウンロードや選択は不要です。フラッシュ用ドライバーで動作します。",
-  "unlockConsentDriverFix": "ダウンロードモード用に互換性のない WinUSB ドライバーがインストールされている場合は、それを削除して Unisoc のドライバーをインストールする（Windows が管理者権限を求めます）",
+  "unlockConsentDriverFix": "If an incompatible WinUSB driver is installed for download mode, disable it (backed up first), install Unisoc's driver, and re-enable it after the unlock and install (Windows will ask for administrator permission)",
   "driverConflictTitle": "USB ドライバーの競合",
   "fixDriver": "ドライバーを修正",
   "unlockConsentErase": "ロック解除で私の {device} が消去され、起動のたびに警告が表示されることを理解しています",
   "@unlockConsentErase": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "unlockConsentModel": "The device I will plug in is my {device} (Unisoc T820). Download mode can't tell Unisoc models apart, so unlocking a different device by mistake could damage it.",
+  "@unlockConsentModel": {
     "placeholders": {
       "device": {
         "type": "String"
@@ -243,5 +260,23 @@
   "errTitleUnlockDriverConflict": "USB ドライバーの競合",
   "errTitleUnlockComponentMissing": "ロック解除ツールが見つかりません",
   "errTitleUnlockLockUnknown": "ロック状態が不明です",
-  "errTitleUnlockFailed": "ロック解除が完了しませんでした"
+  "errTitleUnlockFailed": "ロック解除が完了しませんでした",
+  "errUnlockEraseUnconfirmed": "Confirm the erase warning for your {device} before unlocking.",
+  "@errUnlockEraseUnconfirmed": {
+    "description": "Shown when the T820 unlock is started without the erase consent.",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "errUnlockModelUnconfirmed": "Confirm the device you will plug in is your {device} (Unisoc T820) before unlocking. Download mode can't tell Unisoc models apart.",
+  "@errUnlockModelUnconfirmed": {
+    "description": "Shown when the T820 unlock is started without the named-model confirmation.",
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  }
 }

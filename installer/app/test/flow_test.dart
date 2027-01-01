@@ -357,13 +357,25 @@ void main() {
     // Run stays disabled until the erase consent.
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
     await tap(tester, key('unlock-consent-erase'));
+    // Erase consent alone isn't enough: the selected model must be
+    // confirmed as the device being plugged in (download mode can't
+    // tell Unisoc models apart).
+    expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
+    expect(
+      find.textContaining("can't tell Unisoc models apart"),
+      findsOneWidget,
+    );
+    await tap(tester, key('unlock-consent-model'));
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNotNull);
     await tap(tester, key('run-unlock'));
     expect(engine.calls, contains('unlock anbernic-rg-cube'));
     // The real tool prints no lock-flag signal: the reboot/wipe/check
     // steps show, and proceeding waits for the user's confirmation.
     expect(find.textContaining('charging screen'), findsOneWidget);
-    expect(find.textContaining('volume buttons to choose wipe'), findsOneWidget);
+    expect(
+      find.textContaining('volume buttons to choose wipe'),
+      findsOneWidget,
+    );
     expect(s.canProceed(WizardStep.unlock), isFalse);
     await tap(tester, key('unlock-confirm'));
     expect(s.canProceed(WizardStep.unlock), isTrue);
@@ -385,6 +397,7 @@ void main() {
     await next(tester);
     expect(find.text('USB driver conflict'), findsOneWidget);
     await tap(tester, key('unlock-consent-erase'));
+    await tap(tester, key('unlock-consent-model'));
     // Erase consent alone isn't enough while the conflict stands.
     expect(tester.widget<FilledButton>(key('run-unlock')).onPressed, isNull);
     await tap(tester, key('unlock-consent-driver-fix'));
@@ -504,6 +517,32 @@ void main() {
     }
     expect(state.unlockRun.ok, isTrue);
     expect(engine.calls, contains('unlock retroid-pocket-4-pro'));
+  });
+
+  test('spd unlock without model confirmation names the model', () async {
+    // consentErase folds erase + named-model into one engine flag;
+    // startUnlock must surface which confirmation is missing instead
+    // of a generic engine refusal, and send nothing to the engine.
+    final engine = FakeEngine(step: Duration.zero, host: 'windows');
+    final state = AppState(engine, onAndroid: false);
+    await state.loadCatalog();
+    state.selectDevice('anbernic-rg-cube');
+    expect(state.deviceNext(), DeviceNext.proceeded);
+    await state.loadPlans();
+    state.selectJourney('first_time');
+    expect(state.unlockMethod, 'spd-t820');
+    state.setUnlockConsentErase(true);
+    state.startUnlock();
+    expect(state.unlockRun.running, isFalse);
+    expect(state.unlockRun.error?.code, 'unlock_model_unconfirmed');
+    expect(state.unlockRun.error?.message, contains('RG Cube'));
+    expect(engine.calls.any((c) => c.startsWith('unlock')), isFalse);
+    // Erase missing (model ticked) names the erase warning instead.
+    state.setUnlockConsentErase(false);
+    state.setUnlockConsentModel(true);
+    state.startUnlock();
+    expect(state.unlockRun.error?.code, 'unlock_erase_unconfirmed');
+    expect(engine.calls.any((c) => c.startsWith('unlock')), isFalse);
   });
 
   group('disk space', () {

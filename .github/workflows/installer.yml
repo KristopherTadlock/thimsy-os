@@ -242,7 +242,7 @@ jobs:
           echo "$LIBUSB_SHA256  libusb.tar.bz2" | sha256sum -c -
           mkdir libusb32 && tar -xjf libusb.tar.bz2 -C libusb32 --strip-components=1
           USB="$PWD/usb32"
-          (cd libusb32 && ./configure --host=i686-w64-mingw32 --prefix="$USB" --enable-static --disable-shared \
+          (cd libusb32 && CFLAGS="-D_WIN32_WINNT_VISTA=0x0600 -D_WIN32_WINNT=0x0600" ./configure --host=i686-w64-mingw32 --prefix="$USB" --enable-static --disable-shared \
              && make -j3 && make install)
           git -c core.autocrlf=false clone "$SPD_DUMP_REPO" spd && cd spd && git checkout "$SPD_DUMP_COMMIT"
           # On Windows it also opens the device through WinUSB or Unisoc's
@@ -250,8 +250,14 @@ jobs:
           # what Windows has for Unisoc USB devices.
           # (The checkout may have turned its line ends into CRLF.)
           tr -d '\r' < ../thimsy/installer/tools/spd_dump.patch | git apply
+          # Identity resources (version-info + manifest), same as the
+          # engine/unlock tool: an anonymous stripped binary is what
+          # Defender's ML convicted (Bearfoos.A!ml, 2026-12-31). The
+          # patch also drops the Makefile's -s strip.
+          windres --include-dir ../thimsy/installer/tools \
+            ../thimsy/installer/tools/spd_dump.rc -O coff -o spd_dump_res.o
           make CFLAGS="-O2 -Wall -Wextra -std=c99 -pedantic -DUSE_LIBUSB=1 -I$USB/include" \
-            LIBS="-static-libgcc -L$USB/lib -Wl,-Bstatic -lusb-1.0 -Wl,-Bdynamic -lsetupapi -lcfgmgr32"
+            LIBS="-static-libgcc -L$USB/lib -Wl,-Bstatic -lusb-1.0 -Wl,-Bdynamic -lsetupapi -lcfgmgr32 $PWD/spd_dump_res.o"
           mkdir -p ../out && cp spd_dump.exe ../out/ && cp LICENSE ../out/spd_dump-LICENSE
       - name: Unisoc's driver and Channel9.dll
         run: |
@@ -278,9 +284,7 @@ jobs:
           # them again at runtime before any unlock step.
           (cd thimsy/installer/tools/unlock-t820 && sha256sum -c SHA256SUMS)
           mkdir -p out/unlock-t820
-          cp thimsy/installer/tools/unlock-t820/spd_dump.exe \
-             thimsy/installer/tools/unlock-t820/Channel9.dll \
-             thimsy/installer/tools/unlock-t820/custom_exec_no_verify_65012f48.bin \
+          cp thimsy/installer/tools/unlock-t820/custom_exec_no_verify_65012f48.bin \
              thimsy/installer/tools/unlock-t820/fdl1-boot.bin \
              thimsy/installer/tools/unlock-t820/fdl2-cboot.bin \
              thimsy/installer/tools/unlock-t820/trustos_a.bin \
@@ -298,8 +302,9 @@ jobs:
             "$UNISOC_TOOLS_URL" \
             "(SHA-256 $UNISOC_TOOLS_SHA256)." \
             "" \
-            "unlock-t820/ holds the published UnlockBootloader package's spd_dump.exe," \
-            "Channel9.dll and payload files, unchanged from the same UnisocTools.7z" \
+            "unlock-t820/ holds Thimsy's native unlock tool (built from source in" \
+            "installer/tools/unlock-t820-native/) and the published UnlockBootloader" \
+            "package's payload files, unchanged from the same UnisocTools.7z" \
             "(see unlock-t820/README.md for provenance and hashes). They are not" \
             "Thimsy's and aren't covered by Thimsy's license." > out/UNISOC-NOTICE.txt
           find out -type f | sort
@@ -307,10 +312,9 @@ jobs:
         run: |
           test -x out/spd_dump.exe
           test -f out/Channel9.dll && test -f out/unisoc-driver/sprdvcom.inf
-          for f in spd_dump.exe Channel9.dll custom_exec_no_verify_65012f48.bin fdl1-boot.bin fdl2-cboot.bin trustos_a.bin teecfg_a.bin sml_a.bin; do
+          for f in custom_exec_no_verify_65012f48.bin fdl1-boot.bin fdl2-cboot.bin trustos_a.bin teecfg_a.bin sml_a.bin; do
             test -f "out/unlock-t820/$f" || { echo "::error::unlock-t820/$f missing"; exit 1; }
           done
-          objdump -f out/unlock-t820/spd_dump.exe | grep -q 'pei-i386' || { echo "::error::unlock-t820/spd_dump.exe isn't 32-bit"; exit 1; }
           grep -q 'download mode uses another driver' out/spd_dump.exe || { echo "::error::spd_dump.exe was built without the Windows driver patch"; exit 1; }
           grep -q "through Unisoc's driver" out/spd_dump.exe || { echo "::error::spd_dump.exe can't use Unisoc's driver"; exit 1; }
           # 32-bit, like Channel9.dll.
@@ -355,9 +359,41 @@ jobs:
           name: tools-Windows
           path: out/*
 
+  unlock-tool:
+    name: Native T820 unlock tool (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Dependencies (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libusb-1.0-0-dev
+      - name: Dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install libusb pkg-config
+      - name: Build and test
+        shell: bash
+        run: |
+          cmake -S installer/tools/unlock-t820-native -B build-unlock -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-unlock --config Release
+          ctest --test-dir build-unlock -C Release --output-on-failure
+          mkdir -p out-unlock
+          cp build-unlock/thimsy-unlock-t820* out-unlock/ 2>/dev/null || cp build-unlock/Release/thimsy-unlock-t820.exe out-unlock/
+          rm -f out-unlock/*.cmake out-unlock/Makefile
+          ls -la out-unlock
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unlock-tool-${{ runner.os }}
+          path: out-unlock/*
+
   app:
     name: App (${{ matrix.os }})
-    needs: [engine, tools-unix, tools-windows]
+    needs: [engine, tools-unix, tools-windows, unlock-tool]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -371,6 +407,29 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+      # flutter-action's setup.sh unpacks Flutter with unzip on a cache
+      # miss; current Windows runner images no longer ship unzip (Git for
+      # Windows dropped it). Shim it with the runner's 7-Zip.
+      - name: Windows unzip shim for Flutter setup
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $shimDir = Join-Path $env:RUNNER_TEMP "unzip-shim"
+          New-Item -ItemType Directory -Force $shimDir | Out-Null
+          $shim = @(
+            '#!/usr/bin/env bash'
+            'dest=.; zip='
+            'while [ $# -gt 0 ]; do'
+            '  case "$1" in'
+            '    -d) dest=$2; shift 2 ;;'
+            '    -*) shift ;;'
+            '    *) zip=$1; shift ;;'
+            '  esac'
+            'done'
+            'exec 7z x -y "-o$dest" "$zip"'
+          ) -join "`n"
+          [IO.File]::WriteAllText((Join-Path $shimDir "unzip"), $shim + "`n")
+          Add-Content $env:GITHUB_PATH $shimDir
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
         with:
           channel: stable
@@ -398,6 +457,10 @@ jobs:
         with:
           name: tools-${{ runner.os }}
           path: installer/app/dl/tools
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unlock-tool-${{ runner.os }}
+          path: installer/app/dl/tools/unlock-t820
       - name: Package
         run: |
           VER=$(grep '^version' ../engine/Cargo.toml | head -1 | cut -d'"' -f2)
@@ -411,16 +474,16 @@ jobs:
           mkdir -p "$ENG/tools"
           cp dl/engine/* "$ENG/" && cp -R dl/tools/. "$ENG/tools/"
           chmod +x "$ENG"/thimsy-installer* "$ENG"/tools/* 2>/dev/null || true
-          [ "$RUNNER_OS" = Windows ] && chmod +x "$ENG/tools/unlock-t820/spd_dump.exe" 2>/dev/null || true
+          chmod +x "$ENG/tools/unlock-t820/thimsy-unlock-t820"* 2>/dev/null || true
           cp ../../LICENSE ../../NOTICE "$ENG/" 2>/dev/null || true
           # Everything the engine runs must be there and executable.
           X=""; [ "$RUNNER_OS" = Windows ] && X=.exe
-          need=("$ENG/thimsy-installer$X" "$ENG/tools/spd_dump$X")
-          [ "$RUNNER_OS" = Windows ] && need+=("$ENG/tools/Channel9.dll" "$ENG/tools/unisoc-driver/sprdvcom.inf" "$ENG/tools/unlock-t820/spd_dump.exe" "$ENG/tools/unlock-t820/Channel9.dll" "$ENG/tools/unlock-t820/custom_exec_no_verify_65012f48.bin" "$ENG/tools/unlock-t820/fdl1-boot.bin" "$ENG/tools/unlock-t820/fdl2-cboot.bin" "$ENG/tools/unlock-t820/trustos_a.bin" "$ENG/tools/unlock-t820/teecfg_a.bin" "$ENG/tools/unlock-t820/sml_a.bin")
+          need=("$ENG/thimsy-installer$X" "$ENG/tools/spd_dump$X" "$ENG/tools/unlock-t820/thimsy-unlock-t820$X")
+          [ "$RUNNER_OS" = Windows ] && need+=("$ENG/tools/Channel9.dll" "$ENG/tools/unisoc-driver/sprdvcom.inf" "$ENG/tools/unlock-t820/thimsy-unlock-t820.exe" "$ENG/tools/unlock-t820/custom_exec_no_verify_65012f48.bin" "$ENG/tools/unlock-t820/fdl1-boot.bin" "$ENG/tools/unlock-t820/fdl2-cboot.bin" "$ENG/tools/unlock-t820/trustos_a.bin" "$ENG/tools/unlock-t820/teecfg_a.bin" "$ENG/tools/unlock-t820/sml_a.bin")
           [ "$RUNNER_OS" = macOS ] && need+=("$ENG/tools/libusb-1.0.0.dylib")
           for f in "${need[@]}"; do
-            # (Libraries and driver files needn't be executable.)
-            [ -f "$f" ] && { [ -x "$f" ] || case "${f##*.}" in dylib|dll|inf) true ;; *) false ;; esac; } || { echo "::error::missing or not executable: $f"; exit 1; }
+            # (Libraries, driver files and unlock payloads needn't be executable.)
+            [ -f "$f" ] && { [ -x "$f" ] || case "${f##*.}" in dylib|dll|inf|bin) true ;; *) false ;; esac; } || { echo "::error::missing or not executable: $f"; exit 1; }
           done
           if [ "$RUNNER_OS" = macOS ]; then
             # Everything that runs is universal, like the app itself.
@@ -483,7 +546,7 @@ jobs:
                   "engine/thimsy-installer.exe", "engine/tools/spd_dump.exe",
                   "engine/tools/Channel9.dll", "engine/tools/unisoc-driver/sprdvcom.inf",
                   "engine/tools/unisoc-driver/sprdvcom.cat", "engine/tools/unisoc-driver/amd64/sprdvcom.sys",
-                  "engine/tools/unlock-t820/spd_dump.exe", "engine/tools/unlock-t820/Channel9.dll",
+                  "engine/tools/unlock-t820/thimsy-unlock-t820.exe",
                   "engine/tools/unlock-t820/custom_exec_no_verify_65012f48.bin",
                   "engine/tools/unlock-t820/fdl1-boot.bin", "engine/tools/unlock-t820/fdl2-cboot.bin",
                   "engine/tools/unlock-t820/trustos_a.bin", "engine/tools/unlock-t820/teecfg_a.bin",

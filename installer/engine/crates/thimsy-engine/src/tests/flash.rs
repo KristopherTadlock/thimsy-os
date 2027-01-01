@@ -190,6 +190,7 @@ fn unlock_routes() {
         allow_unpinned_component: false,
         consent_driver_fix: false,
         dry_run: false,
+        probe: false,
     };
     // The Cube's automated SPD unlock is Windows-only: elsewhere guided.
     let err = crate::unlock::unlock(
@@ -199,14 +200,18 @@ fn unlock_routes() {
     )
     .unwrap_err();
     assert_eq!(crate::error::code_of(&err).0, crate::Code::UnlockGuided);
-    // Siblings stay guided everywhere until validated.
+    // All six T820 devices are automated on Windows (unvalidated);
+    // the lock-state gate is what refuses here.
     let err = crate::unlock::unlock(
         &c,
         &opts("anbernic-rg556", crate::host::Host::Windows),
         &rep,
     )
     .unwrap_err();
-    assert_eq!(crate::error::code_of(&err).0, crate::Code::UnlockGuided);
+    assert_eq!(
+        crate::error::code_of(&err).0,
+        crate::Code::UnlockLockUnknown
+    );
     // Route none needs nothing.
     crate::unlock::unlock(
         &c,

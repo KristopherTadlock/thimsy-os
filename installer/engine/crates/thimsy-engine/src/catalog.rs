@@ -240,6 +240,22 @@ pub struct Step {
     pub link: Option<String>,
 }
 
+/// The only devices the `spd-t820` unlock may ever run for: the six
+/// Anbernic Unisoc T820 (ums9620) models sharing the native tool's one
+/// sequence. Catalog validation refuses `spd-t820` on any other
+/// device, and the unlock path re-checks this list before launching
+/// anything, so a catalog edit alone can't aim the T820 tool at an
+/// incompatible device selected by mistake. The tool itself carries
+/// the same list and refuses other `--device` ids.
+pub const T820_UNLOCK_DEVICE_IDS: [&str; 6] = [
+    "anbernic-rg-cube",
+    "anbernic-rg-slide",
+    "anbernic-rg406h",
+    "anbernic-rg406v",
+    "anbernic-rg476h",
+    "anbernic-rg556",
+];
+
 /// One file of the unlock component, pinned by sha256.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -318,6 +334,11 @@ pub struct Unlock {
     /// `steps`. Required (non-empty) when automated.
     #[serde(default)]
     pub hosts: Vec<Host>,
+    /// A locked unit of this device was unlocked end-to-end with the
+    /// automated route. False ships labeled unvalidated, never as a
+    /// silent promise (docs/native-unlock-tool.md).
+    #[serde(default)]
+    pub validated: bool,
     /// Seconds the unlock tool waits for the device to appear in
     /// download mode (spd-t820; the BootROM window is brief, so the tool
     /// is started first and the user plugs in after).
@@ -584,10 +605,21 @@ impl Catalog {
                         );
                     }
                     let flash_method = d.flash.as_ref().map(|f| f.method.as_str());
-                    if method == "spd-t820" && flash_method != Some("spd") {
+                    // Candidate T820 siblings have no flash route yet;
+                    // unlock support must not invent one. A flash
+                    // route, when present, must be spd.
+                    if method == "spd-t820" && flash_method.is_some() && flash_method != Some("spd")
+                    {
                         bail!(
                             "device {}: an spd-t820 unlock needs flash method spd, not {flash_method:?}",
                             d.id
+                        );
+                    }
+                    if method == "spd-t820" && !T820_UNLOCK_DEVICE_IDS.contains(&d.id.as_str()) {
+                        bail!(
+                            "device {}: an spd-t820 unlock is only for the six T820 devices ({}); this device isn't one",
+                            d.id,
+                            T820_UNLOCK_DEVICE_IDS.join(", ")
                         );
                     }
                     if method == "fastboot" && flash_method == Some("spd") {
@@ -649,10 +681,13 @@ impl Catalog {
                         }
                     }
                     // Per-file pins: plain names, listed once, hashes
-                    // well-formed. A pinned component must pin
-                    // everything the unlock loads — a partial pin list
-                    // would let an unpinned payload run beside a
-                    // pinned executable.
+                    // well-formed. A pinned component must pin every
+                    // payload the unlock loads — a partial pin list
+                    // would let an unpinned payload run. The
+                    // executable itself may be unpinned when it is
+                    // built from source in CI (the native T820 tool);
+                    // its provenance is the source tree, and the
+                    // payloads it loads are what must not drift.
                     let mut pinned = std::collections::BTreeSet::new();
                     for f in &c.files {
                         if !plain(&f.name) || !pinned.insert(f.name.to_ascii_lowercase()) {
@@ -676,7 +711,7 @@ impl Catalog {
                         }
                     }
                     if !c.files.is_empty() {
-                        let mut needed: Vec<String> = vec![format!("{}.exe", c.file)];
+                        let mut needed: Vec<String> = Vec::new();
                         needed.extend(c.requires.iter().cloned());
                         let mut args = c.args.iter();
                         while let Some(a) = args.next() {
@@ -736,6 +771,30 @@ impl Catalog {
                                 d.id
                             );
                         }
+                    }
+                    // The component is Thimsy's native tool, invoked
+                    // for the selected device and confirmed by name:
+                    // --device {device} --confirm-device {device}. A
+                    // catalog that names another executable, omits the
+                    // selection, or hardcodes a different model is
+                    // refused, so the tool can only ever be aimed at
+                    // the device the user selected.
+                    if c.file != "thimsy-unlock-t820" {
+                        bail!(
+                            "device {}: the spd-t820 unlock component must be thimsy-unlock-t820, not {:?}",
+                            d.id, c.file
+                        );
+                    }
+                    let has_pair = |flag: &str| {
+                        c.args
+                            .windows(2)
+                            .any(|w| w[0] == flag && w[1] == "{device}")
+                    };
+                    if !has_pair("--device") || !has_pair("--confirm-device") {
+                        bail!(
+                            "device {}: the unlock component args must pass --device {{device}} and --confirm-device {{device}} (the selected, confirmed model)",
+                            d.id
+                        );
                     }
                 }
                 (Some(m), None) if m == "spd-t820" => {

@@ -332,6 +332,7 @@ class AppState extends ChangeNotifier {
 
   /// 'fastboot', 'spd-t820' or null (guided/none).
   String? get unlockMethod => plan?.guides.unlockMethod;
+  bool get unlockValidated => plan?.guides.unlockValidated ?? false;
 
   /// The automated unlock runs on this computer; otherwise the guided
   /// steps are this host's route even for an automated device.
@@ -342,7 +343,14 @@ class AppState extends ChangeNotifier {
   /// screen for this device. The engine refuses without it.
   bool unlockConsentErase = false;
 
-  /// Consent to remove an incompatible WinUSB driver package for
+  /// The mistaken-selection confirmation for an spd-t820 unlock: the
+  /// user confirms the device they will plug in is the selected model.
+  /// Download mode can't tell Unisoc models/chips apart, so this
+  /// named-model check is a real gate, not decoration; the engine and
+  /// tool re-check the selection independently.
+  bool unlockConsentModel = false;
+
+  /// Consent to disable an incompatible WinUSB driver package (backed up, re-enabled afterwards) for
   /// download mode and install Unisoc's driver, ticked on the unlock
   /// screen. The engine refuses a driver conflict without it and
   /// removes nothing silently.
@@ -618,6 +626,7 @@ class AppState extends ChangeNotifier {
       flashMode = defaultMode;
       unlockConfirmed = false;
       unlockConsentErase = false;
+      unlockConsentModel = false;
       // The unlock step may now be needed, and the confirmed install no
       // longer matches: go through the steps after the journey again.
       _invalidateFlash(WizardStep.journey);
@@ -828,6 +837,11 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setUnlockConsentModel(bool v) {
+    unlockConsentModel = v;
+    notifyListeners();
+  }
+
   void setUnlockConsentDriverFix(bool v) {
     unlockConsentDriverFix = v;
     notifyListeners();
@@ -835,14 +849,37 @@ class AppState extends ChangeNotifier {
 
   void startUnlock() {
     if (busy || _shutDown || deviceId == null) return;
+    final spd = unlockMethod == 'spd-t820';
+    // The engine takes one consent flag, so erase and named-model
+    // confirmation would fold into a generic "erase not confirmed".
+    // Refuse here instead, naming the confirmation that's missing
+    // (the run button already requires both; this covers any other
+    // caller). Nothing is sent to the engine.
+    if (spd && !(unlockConsentErase && unlockConsentModel)) {
+      unlockRun.reset();
+      final name = device?.name ?? deviceId!;
+      unlockRun.error = ErrorEvent(
+        code: unlockConsentErase
+            ? 'unlock_model_unconfirmed'
+            : 'unlock_erase_unconfirmed',
+        message: unlockConsentErase
+            ? 'Confirm the device you will plug in is your $name '
+                  '(Unisoc T820) before unlocking. Download mode '
+                  "can't tell Unisoc models apart."
+            : 'Confirm the erase warning for your $name before unlocking.',
+        local: true,
+        args: {'device': name},
+      );
+      notifyListeners();
+      return;
+    }
     unlockRun.reset();
     unlockRun.running = true;
     notifyListeners();
-    final spd = unlockMethod == 'spd-t820';
     final run = engine.unlock(
       device: deviceId!,
       workspace: spd ? workspace.trim() : null,
-      consentErase: spd && unlockConsentErase,
+      consentErase: spd && unlockConsentErase && unlockConsentModel,
       identity: spd ? unlockIdentity : null,
       // The first-time journey is the user saying the device still runs
       // its original firmware (locked); anything else is unknown and
@@ -1345,6 +1382,7 @@ class AppState extends ChangeNotifier {
     backedUp = false;
     unlockConfirmed = false;
     unlockConsentErase = false;
+    unlockConsentModel = false;
     unlockRun.reset();
     flashRun.reset();
     _confirmed = null;

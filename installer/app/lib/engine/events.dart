@@ -322,6 +322,9 @@ class Guides {
   /// An spd-t820 unlock whose external tool is pinned in the catalog.
   /// When false, the user chooses the folder holding the tool.
   final bool unlockComponentPinned;
+
+  /// Locked-unit validated for this device; false labels unvalidated.
+  final bool unlockValidated;
   final List<GuideStep> unlock;
   final List<GuideStep> downloadMode;
   final List<GuideStep> firstBoot;
@@ -331,6 +334,7 @@ class Guides {
     this.unlockMethod,
     this.unlockAutomatedHere = false,
     this.unlockComponentPinned = false,
+    this.unlockValidated = false,
     this.unlock = const [],
     this.downloadMode = const [],
     this.firstBoot = const [],
@@ -348,6 +352,7 @@ class Guides {
       unlockMethod: unlock['method'] as String?,
       unlockAutomatedHere: unlock['automated_here'] == true,
       unlockComponentPinned: unlock['component_pinned'] == true,
+      unlockValidated: unlock['validated'] == true,
       unlock: _steps(unlock['steps']),
       downloadMode: _steps(j['download_mode']),
       firstBoot: _steps(j['first_boot']),

@@ -160,6 +160,13 @@ enum Cmd {
         /// Show the unlock tool command line without running it.
         #[arg(long)]
         dry_run: bool,
+        /// Handshake-only probe (Unisoc T820): capture the device in
+        /// download mode, check its BootROM version, log and exit.
+        /// Sends nothing beyond the sync byte; erases nothing. Needs
+        /// --identity naming the selected device; no --consent-erase
+        /// or --lock-state. Capture rehearsal before a real unlock.
+        #[arg(long)]
+        probe: bool,
     },
     /// USB driver (Windows) or USB access (Linux) status / install.
     Drivers {
@@ -167,7 +174,7 @@ enum Cmd {
         device: String,
         #[arg(long)]
         install: bool,
-        /// With --install: remove an incompatible WinUSB driver package
+        /// With --install: disable an incompatible WinUSB driver package (backed up, re-enabled afterwards)
         /// scoped to the device's download mode and install Unisoc's
         /// driver (administrator permission asked). Giving this flag is
         /// the confirmation.
@@ -380,6 +387,7 @@ fn main() {
             allow_unpinned_component,
             consent_driver_fix,
             dry_run,
+            probe,
         } => cli::Command::Unlock {
             device,
             workspace,
@@ -390,6 +398,7 @@ fn main() {
             allow_unpinned_component,
             consent_driver_fix,
             dry_run,
+            probe,
         },
         Cmd::Drivers {
             device,

@@ -11,7 +11,11 @@ repository = "https://github.com/KristopherTadlock/thimsy-os"
 [profile.release]
 lto = "thin"
 codegen-units = 4
-strip = true
+# Keep symbols: a stripped, anonymous binary is what Defender's ML
+# convicted (Bearfoos.A!ml, 2026-12-31). Symbols make the binary
+# look like ordinary software and let false-positive analysis see
+# what it actually is. Size cost is accepted.
+strip = false
 # Offsets come from untrusted firmware and archives: overflow is a bug to
 # stop at, never to wrap.
 overflow-checks = true
