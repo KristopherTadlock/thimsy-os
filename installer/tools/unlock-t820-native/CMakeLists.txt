@@ -26,6 +26,13 @@ if(WIN32)
   add_executable(thimsy-unlock-t820 src/main.c src/transport_winserial.c
                  ${CMAKE_CURRENT_BINARY_DIR}/thimsy-unlock-t820.rc)
   target_link_libraries(thimsy-unlock-t820 PRIVATE unlock-core setupapi)
+  if(MSVC)
+    # The .rc already embeds the manifest (RT_MANIFEST 1); MSVC's
+    # linker would otherwise add its own default manifest and
+    # CVTRES fails with duplicate resource MANIFEST/1 (CI
+    # 2026-12-31). windres/MinGW adds none, so this is MSVC-only.
+    target_link_options(thimsy-unlock-t820 PRIVATE /MANIFEST:NO)
+  endif()
 else()
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(LIBUSB REQUIRED libusb-1.0)
