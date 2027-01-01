@@ -183,7 +183,8 @@ class LaunchPathsWriteTheSession(unittest.TestCase):
             if "runnerSessionEnd(" in before:
                 covered += 1
         self.assertEqual(2, covered, "libretro hand-off, APK fallback")
-        self.assertEqual(2, text.count('runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", ""));'))
+        self.assertEqual(2, text.count(
+            'runnerSessionEnd(android::base::GetProperty("sys.gammaos.nano.launch_app", "com.retroarch.aarch64"));'))
         end = function_text(self.input_cpp, "void NanoMenu::runnerSessionEnd(const std::string& handoffPkg) {")
         self.assertIn("launchSessionTarget(handoffPkg", end)
         self.assertIn("mRunnerRetry.end();", end)

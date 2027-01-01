@@ -212,11 +212,11 @@ class NanoSystems(util.TestCase):
             self.catalog, icons, "-", "-", self.out)
         self.assertOk(proc)
         dropped = {line.split()[2] for line in proc.stdout.splitlines() if "dropping" in line}
-        self.assertEqual(dropped, {"gc", "wii", "n3ds", "ps2", "androidgames"})
+        self.assertEqual(dropped, {"gc", "wii", "ps2", "androidgames"})
         out = json.loads(util.slurp(self.out))
         kept = [s["romDir"] for s in out["systems"]]
-        self.assertEqual(len(kept), 36)
-        self.assertEqual([s["order"] for s in out["systems"]], list(range(36)))
+        self.assertEqual(len(kept), 37)   # n3ds has Pocket Native
+        self.assertEqual([s["order"] for s in out["systems"]], list(range(37)))
 
     def test_errors(self):
         for line, message in [

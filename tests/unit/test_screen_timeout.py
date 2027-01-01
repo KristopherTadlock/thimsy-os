@@ -276,7 +276,7 @@ class ScreenTimeout(util.TestCase):
             self.assertIn(state, tick)
         policy = self.new(REL_POLICY)
         fields = re.findall(r"^\s+bool (\w+) = false;", policy, re.M)
-        self.assertEqual(13, len(fields))
+        self.assertEqual(14, len(fields))
         for field in fields:
             self.assertIn(f"st.{field} = ", tick)
             self.assertIn(f"s.{field}", arrangement.block(policy, "inline bool pauseTimer", "\n}\n")
