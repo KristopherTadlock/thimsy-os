@@ -387,7 +387,7 @@ class ArcDeviceTest(unittest.TestCase):
                 want[m.group(1)] = m.group(2)
         for opt, val in (("CONFIG_RTW88_8821CS", "m"), ("CONFIG_BT_HCIUART", "m"), ("CONFIG_BT_HCIUART_RTL", "y"),
                          ("CONFIG_BT_HCIUART_3WIRE", "y"), ("CONFIG_SERIAL_DEV_BUS", "y"),
-                         ("CONFIG_SERIAL_DEV_CTRL_TTYPORT", "y"), ("CONFIG_CFG80211", "y"),
+                         ("CONFIG_SERIAL_DEV_CTRL_TTYPORT", "y"), ("CONFIG_CFG80211", "m"),
                          ("CONFIG_PWRSEQ_SIMPLE", "m"), ("CONFIG_MMC_DW_ROCKCHIP", "y")):
             self.assertEqual(want.get(opt), val, opt)
         crit = (LINUX / "tools" / "thimsy-import" / "kernel-critical.d" / "wifi-bt.conf").read_text(encoding="utf-8")
@@ -395,8 +395,8 @@ class ArcDeviceTest(unittest.TestCase):
         # ROCKNIX's RK3566 config, as imported, already has each one
         base = (LINUX / "gpl" / "generated" / "rk3566" / "linux" / "config").read_text(encoding="utf-8")
         for opt, val in want.items():
-            # The power sequence is built in there; ours is a module that loads after the menu (BOOT-1S 1.3).
-            self.assertIn("%s=%s\n" % (opt, "y" if opt == "CONFIG_PWRSEQ_SIMPLE" else val), base, opt)
+            # The power sequence and the Wi-Fi stack are built in there; ours are modules that load after the menu.
+            self.assertIn("%s=%s\n" % (opt, "y" if opt in ("CONFIG_PWRSEQ_SIMPLE", "CONFIG_CFG80211", "CONFIG_MAC80211") else val), base, opt)
 
     def test_the_device_tree_describes_both_halves(self):
         # Mainline's rgxx3 dtsi (included by the ARC's) has the SDIO node and the Bluetooth node;

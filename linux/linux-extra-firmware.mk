@@ -7,7 +7,8 @@
 #
 # A family's generated linux-firmware.fragment (thimsy-import) names the files
 # ROCKNIX builds into its kernel: RK3566's regulatory.db and regulatory.db.p7s,
-# since cfg80211 is built in and asks for them before any filesystem is up. The
+# since ROCKNIX's built-in cfg80211 asks for them before any filesystem is up
+# (Thimsy's is a module and the database stays built in). The
 # kernel reads them at build time from CONFIG_EXTRA_FIRMWARE_DIR
 # ("external-firmware", inside the kernel tree, as ROCKNIX's pre_make_target
 # fills it). Buildroot's packages install them into the pack's /lib/firmware

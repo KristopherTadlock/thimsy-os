@@ -9,7 +9,7 @@
 # Below them, what no device tree of the family has the hardware for.
 # linux/tests/test_kernel_drivers.py holds both.
 
-# --- Modules: HID devices' own drivers (the HID core, hid-generic, usbhid, i2c-hid, uhid stay) ---
+# --- Modules: HID devices' own drivers (the HID core, hid-generic, usbhid, uhid stay) ---
 CONFIG_HID_A4TECH=m
 CONFIG_HID_ACRUX=m
 CONFIG_HID_BELKIN=m

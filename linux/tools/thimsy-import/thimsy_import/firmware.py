@@ -28,7 +28,8 @@ ROCKNIX names firmware in these places, all read here and never run:
    copy), read from makeinstall_target's lines as data; a line this module does not know
    stops the import, and a scripts/cleanup.sh found by find_file_path stops it too (exit 3).
 2. The family's CONFIG_EXTRA_FIRMWARE block in packages/linux/package.mk (built into the
-   kernel), plus regulatory.db when CONFIG_CFG80211=y.
+   kernel), plus regulatory.db when CONFIG_CFG80211=y
+   (ROCKNIX's or ours; ours may make ROCKNIX's built-in one a module and keep the database).
 3. The FIRMWARE="..." option: whole packages. extra-firmware copies <FAMILY>/* from the
    ROCKNIX/extra-firmware repository at its PKG_VERSION commit; others are recorded with
    their source, their files not listed (said so in the entry).
