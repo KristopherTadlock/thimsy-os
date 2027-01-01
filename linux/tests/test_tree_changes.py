@@ -171,8 +171,8 @@ class RealTree(unittest.TestCase):
         self.assertIn(LINUX / "board/common/busybox.fragment", seen)
         self.assertEqual(sorted(seen - followed), [])
 
-    def test_the_libraries_without_icu_are_followed(self):
-        self.assertEqual(sorted(tree_changes.options(LINUX)), ["libpsl", "libxml2"])
+    def test_the_packages_with_options_of_ours_are_followed(self):
+        self.assertEqual(sorted(tree_changes.options(LINUX)), ["gst1-plugins-bad", "libpsl", "libxml2"])
 
     def test_command_line(self):
         d = Path(tempfile.mkdtemp(prefix="thimsy-changes-"))
