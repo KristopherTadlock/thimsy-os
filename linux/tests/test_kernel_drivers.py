@@ -94,6 +94,8 @@ LATE_MODULES = {
     "JOYSTICK_XPAD": ["xpad"], "BT_HIDP": ["hidp"],
     "CRYPTO_LZO": ["lzo"], "CRYPTO_LZ4": ["lz4"], "CRYPTO_LZ4HC": ["lz4hc"], "CRYPTO_ZSTD": ["zstd"],
     "IKCONFIG": ["configs"], "MAC80211": ["mac80211"],
+    "XFRM_USER": ["xfrm_user"], "NET_KEY": ["af_key"], "INET_AH": ["ah4"], "INET_ESP": ["esp4"],
+    "INET_IPCOMP": ["ipcomp", "xfrm4_tunnel"],
 }
 # Modules that come with another listed one: the SCSI core with sd_mod.
 OTHER_LOADERS = ("SCSI",)

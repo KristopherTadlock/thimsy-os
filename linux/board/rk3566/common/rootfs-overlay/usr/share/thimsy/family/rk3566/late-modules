@@ -143,6 +143,15 @@ snd-seq-midi
 snd-seq-dummy
 snd-hrtimer
 
+# IPsec: the kernel asks for each by name when a rule uses it. xfrm4_tunnel is
+# the IP-in-IP half of IPCOMP, which nothing depends on.
+xfrm_user
+af_key
+ah4
+esp4
+ipcomp
+xfrm4_tunnel
+
 # Small parts that were built in: the SMB compression helpers, the crypto API's
 # compressors and /proc/config.gz.
 smb_compress

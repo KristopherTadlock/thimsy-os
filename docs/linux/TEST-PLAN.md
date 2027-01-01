@@ -1157,3 +1157,4 @@ The checks of the card itself, of the starts and of updates are in TODO.md, "The
 - [ ] 7. An SMB share and an NFS share (version 3 and 4) mount, also right after a restart.
 - [ ] 8. A video in the menu plays with hardware decoding as before (`hardware decode:` in Nano's log).
 - [ ] 9. File transfer to a computer, and zram and the swap file (`cat /proc/swaps`) as before.
+- [ ] 10. IPsec: `lsmod` has `xfrm_user`, `af_key`, `ah4`, `esp4`, `ipcomp` and `xfrm4_tunnel`, and `/proc/net/pfkey` is there.

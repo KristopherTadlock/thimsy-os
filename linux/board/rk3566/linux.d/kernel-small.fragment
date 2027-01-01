@@ -107,6 +107,14 @@ CONFIG_IKCONFIG=m
 # needs: CONFIG_IKCONFIG
 CONFIG_IKCONFIG_PROC=y
 
+# --- Modules: IPsec (XFRM's netlink interface, PF_KEY, AH, ESP, IPCOMP over IPv4; their XFRM helpers and tunnel4 come
+# with them). The XFRM core, CONFIG_XFRM, is a bool and stays built in. ---
+CONFIG_XFRM_USER=m
+CONFIG_NET_KEY=m
+CONFIG_INET_AH=m
+CONFIG_INET_ESP=m
+CONFIG_INET_IPCOMP=m
+
 # --- Out: other SoCs' clocks ---
 # CONFIG_CLK_RK3576 is not set
 # CONFIG_CLK_RK3562 is not set
