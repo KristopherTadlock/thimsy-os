@@ -1,0 +1,139 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-31); compiled, not run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] media: rkvdec: vdpu381: vp9: refuse what would decode wrongly
+
+Three points of the review of the VDPU381 VP9 series (v1), and one more
+found when compiling it:
+
+- A request control that is refused (a bit depth change while the capture
+  queue holds buffers) left the previous frame header in place, and the
+  frame was decoded with it. rkvdec_run_preamble() now returns the error
+  and VP9 refuses the job.
+- Nothing compared the header's bit depth with the capture format. Refuse
+  a frame whose depth does not match it.
+- Setting the output format went back to NV12, and the same header sent
+  again did not restore NV15, since an unchanged control is not applied
+  again. Take the depth from the header the driver holds.
+- The counts buffer was 13208 bytes and the structure read from it is
+  13224. Allocate and clear the whole structure.
+
+---
+ .../platform/rockchip/rkvdec/rkvdec-vdpu381-vp9.c  | 14 +++++++++++-
+ drivers/media/platform/rockchip/rkvdec/rkvdec.c    | 25 +++++++++++++++++++---
+ drivers/media/platform/rockchip/rkvdec/rkvdec.h    |  2 +-
+ 3 files changed, 36 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-vp9.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-vp9.c
+index 12258f2..d332796 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-vp9.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-vp9.c
+@@ -637,6 +637,16 @@ static int validate_dec_params(struct rkvdec_ctx *ctx,
+ 			       const struct v4l2_ctrl_vp9_frame *dec_params)
+ {
+ 	unsigned int aligned_width, aligned_height;
++	enum rkvdec_image_fmt image_fmt;
++
++	image_fmt = dec_params->bit_depth == 10 ? RKVDEC_IMG_FMT_420_10BIT :
++						  RKVDEC_IMG_FMT_420_8BIT;
++	if (image_fmt != ctx->image_fmt) {
++		dev_err_ratelimited(ctx->dev->dev,
++				    "bit depth %u does not match the capture format\n",
++				    dec_params->bit_depth);
++		return -EINVAL;
++	}
+ 
+ 	aligned_width = round_up(dec_params->frame_width_minus_1 + 1, 64);
+ 	aligned_height = round_up(dec_params->frame_height_minus_1 + 1, 64);
+@@ -668,7 +678,9 @@ static int rkvdec_vp9_run_preamble(struct rkvdec_ctx *ctx,
+ 	int ret;
+ 
+ 	/* v4l2-specific stuff */
+-	rkvdec_run_preamble(ctx, &run->base);
++	ret = rkvdec_run_preamble(ctx, &run->base);
++	if (ret)
++		return ret;
+ 
+ 	ctrl = v4l2_ctrl_find(&ctx->ctrl_hdl,
+ 			      V4L2_CID_STATELESS_VP9_FRAME);
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.c b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+index e5eaaff..e822f66 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+@@ -1030,9 +1030,25 @@ static int rkvdec_s_output_fmt(struct file *file, void *priv,
+ 	/* VP9 bit depth is per-frame, not up-front like HEVC's SPS;
+ 	 * default to 8-bit/NV12 until get_image_fmt() switches it.
+ 	 */
+-	if (desc->fourcc == V4L2_PIX_FMT_VP9_FRAME)
++	if (desc->fourcc == V4L2_PIX_FMT_VP9_FRAME) {
++		struct v4l2_ctrl *ctrl;
++
+ 		ctx->image_fmt = RKVDEC_IMG_FMT_420_8BIT;
+ 
++		/*
++		 * A header the driver already holds is not applied again,
++		 * so take its depth here.
++		 */
++		ctrl = v4l2_ctrl_find(&ctx->ctrl_hdl,
++				      V4L2_CID_STATELESS_VP9_FRAME);
++		if (ctrl) {
++			v4l2_ctrl_lock(ctrl);
++			if (ctrl->p_cur.p_vp9_frame->bit_depth == 10)
++				ctx->image_fmt = RKVDEC_IMG_FMT_420_10BIT;
++			v4l2_ctrl_unlock(ctrl);
++		}
++	}
++
+ 	rkvdec_reset_decoded_fmt(ctx);
+ 
+ 	/* Propagate colorspace information to capture. */
+@@ -1332,9 +1348,10 @@ static void rkvdec_job_finish(struct rkvdec_ctx *ctx,
+ 	rkvdec_job_finish_no_pm(ctx, result);
+ }
+ 
+-void rkvdec_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_run *run)
++int rkvdec_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_run *run)
+ {
+ 	struct media_request *src_req;
++	int ret = 0;
+ 
+ 	memset(run, 0, sizeof(*run));
+ 
+@@ -1344,9 +1361,11 @@ void rkvdec_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_run *run)
+ 	/* Apply request(s) controls if needed. */
+ 	src_req = run->bufs.src->vb2_buf.req_obj.req;
+ 	if (src_req)
+-		v4l2_ctrl_request_setup(src_req, &ctx->ctrl_hdl);
++		ret = v4l2_ctrl_request_setup(src_req, &ctx->ctrl_hdl);
+ 
+ 	v4l2_m2m_buf_copy_metadata(run->bufs.src, run->bufs.dst);
++
++	return ret;
+ }
+ 
+ void rkvdec_run_postamble(struct rkvdec_ctx *ctx, struct rkvdec_run *run)
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.h b/drivers/media/platform/rockchip/rkvdec/rkvdec.h
+index 5061273..e9225eb 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec.h
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.h
+@@ -179,7 +179,7 @@ struct rkvdec_aux_buf {
+ 	enum rkvdec_alloc_type type;
+ };
+ 
+-void rkvdec_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_run *run);
++int rkvdec_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_run *run);
+ void rkvdec_run_postamble(struct rkvdec_ctx *ctx, struct rkvdec_run *run);
+ void rkvdec_memcpy_toio(void __iomem *dst, void *src, size_t len);
+ void rkvdec_schedule_watchdog(struct rkvdec_dev *rkvdec, u32 timeout_threshold);
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-vp9.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-vp9.c
+@@ -29,7 +29,8 @@
+ #include "rkvdec-vp9-common.h"
+ 
+ #define RKVDEC_VP9_PROBE_SIZE      4864
+-#define RKVDEC_VP9_COUNT_SIZE      13208
++/* The inter frame counts are the larger of the two layouts, 13224 bytes. */
++#define RKVDEC_VP9_COUNT_SIZE      sizeof(struct rkvdec_vp9_inter_frame_symbol_counts)
+ /*
+  * VP9 segmap size: ceil(width/64) * ceil(height/64) * 256 / 4
+  * For 4K (3840x2160): 60 * 34 * 64 = 130,560 bytes

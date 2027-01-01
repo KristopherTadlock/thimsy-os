@@ -1,0 +1,121 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-31); compiled, not run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] media: rkvdec: vdpu381: fail an H.264 or HEVC job whose controls were refused
+
+As for VP9: a refused request control (a bit depth change while the
+capture queue holds buffers) leaves the previous SPS and whatever follows
+it in the request unapplied. Do not start the hardware with that mix.
+
+---
+ drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.c  | 4 ++--
+ drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.h  | 2 +-
+ drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.c  | 7 +++++--
+ drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.h  | 2 +-
+ drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-h264.c | 7 ++++++-
+ drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c | 6 +++++-
+ 6 files changed, 20 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.c
+index 54639512..ddcab85d 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.c
+@@ -193,7 +193,7 @@ int rkvdec_h264_validate_sps(struct rkvdec_ctx *ctx,
+ 	return 0;
+ }
+ 
+-void rkvdec_h264_run_preamble(struct rkvdec_ctx *ctx,
++int rkvdec_h264_run_preamble(struct rkvdec_ctx *ctx,
+ 			      struct rkvdec_h264_run *run)
+ {
+ 	struct v4l2_ctrl *ctrl;
+@@ -211,5 +211,5 @@ void rkvdec_h264_run_preamble(struct rkvdec_ctx *ctx,
+ 			      V4L2_CID_STATELESS_H264_SCALING_MATRIX);
+ 	run->scaling_matrix = ctrl ? ctrl->p_cur.p : NULL;
+ 
+-	rkvdec_run_preamble(ctx, &run->base);
++	return rkvdec_run_preamble(ctx, &run->base);
+ }
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.h b/drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.h
+index f04b700b..a3ca127b 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.h
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-h264-common.h
+@@ -60,4 +60,4 @@ void assemble_hw_scaling_list(struct rkvdec_h264_run *run,
+ int rkvdec_h264_adjust_fmt(struct rkvdec_ctx *ctx, struct v4l2_format *f);
+ enum rkvdec_image_fmt rkvdec_h264_get_image_fmt(struct rkvdec_ctx *ctx, struct v4l2_ctrl *ctrl);
+ int rkvdec_h264_validate_sps(struct rkvdec_ctx *ctx, const struct v4l2_ctrl_h264_sps *sps);
+-void rkvdec_h264_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_h264_run *run);
++int rkvdec_h264_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_h264_run *run);
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.c
+index 80df05ba..3ef969fd 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.c
+@@ -442,12 +442,13 @@ enum rkvdec_image_fmt rkvdec_hevc_get_image_fmt(struct rkvdec_ctx *ctx,
+ 	return RKVDEC_IMG_FMT_ANY;
+ }
+ 
+-void rkvdec_hevc_run_preamble(struct rkvdec_ctx *ctx,
++int rkvdec_hevc_run_preamble(struct rkvdec_ctx *ctx,
+ 			      struct rkvdec_hevc_run *run)
+ {
+ 	struct v4l2_ctrl *ctrl;
++	int ret;
+ 
+-	rkvdec_run_preamble(ctx, &run->base);
++	ret = rkvdec_run_preamble(ctx, &run->base);
+ 
+ 	ctrl = v4l2_ctrl_find(&ctx->ctrl_hdl,
+ 			      V4L2_CID_STATELESS_HEVC_DECODE_PARAMS);
+@@ -480,4 +481,6 @@ void rkvdec_hevc_run_preamble(struct rkvdec_ctx *ctx,
+ 		if (ctrl && ctrl->elems >= run->sps->num_long_term_ref_pics_sps)
+ 			run->ext_sps_lt_rps = ctrl->p_cur.p;
+ 	}
++
++	return ret;
+ }
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.h b/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.h
+index 32f19274..884d7b35 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.h
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-hevc-common.h
+@@ -82,4 +82,4 @@ struct vb2_buffer *get_ref_buf(struct rkvdec_ctx *ctx,
+ 			       unsigned int dpb_idx);
+ int rkvdec_hevc_adjust_fmt(struct rkvdec_ctx *ctx, struct v4l2_format *f);
+ enum rkvdec_image_fmt rkvdec_hevc_get_image_fmt(struct rkvdec_ctx *ctx, struct v4l2_ctrl *ctrl);
+-void rkvdec_hevc_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_hevc_run *run);
++int rkvdec_hevc_run_preamble(struct rkvdec_ctx *ctx, struct rkvdec_hevc_run *run);
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-h264.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-h264.c
+index 40db8ba3..f6c19100 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-h264.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-h264.c
+@@ -424,8 +424,13 @@ static int rkvdec_h264_run(struct rkvdec_ctx *ctx)
+ 	struct rkvdec_h264_ctx *h264_ctx = ctx->priv;
+ 	struct rkvdec_h264_priv_tbl *tbl = h264_ctx->priv_tbl.cpu;
+ 	struct rkvdec_h264_run run;
++	int ret;
+ 
+-	rkvdec_h264_run_preamble(ctx, &run);
++	ret = rkvdec_h264_run_preamble(ctx, &run);
++	if (ret) {
++		rkvdec_run_postamble(ctx, &run.base);
++		return ret;
++	}
+ 
+ 	/* Build the P/B{0,1} ref lists. */
+ 	v4l2_h264_init_reflist_builder(&reflist_builder, run.decode_params,
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c
+index cd23aeee..c3d8ac14 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-vdpu381-hevc.c
+@@ -595,7 +595,11 @@ static int rkvdec_hevc_run(struct rkvdec_ctx *ctx)
+ 	struct rkvdec_hevc_priv_tbl *tbl = hevc_ctx->priv_tbl.cpu;
+ 	int ret;
+ 
+-	rkvdec_hevc_run_preamble(ctx, &run);
++	ret = rkvdec_hevc_run_preamble(ctx, &run);
++	if (ret) {
++		rkvdec_run_postamble(ctx, &run.base);
++		return ret;
++	}
+ 
+ 	if ((!run.ext_sps_lt_rps && run.sps->num_long_term_ref_pics_sps) ||
+ 	    (!run.ext_sps_st_rps && run.sps->num_short_term_ref_pic_sets)) {

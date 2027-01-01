@@ -59,6 +59,10 @@ class VideoSink {
     // itself in queueFrame; a sink that always works in memory (the image reader) ignores this.
     virtual void useMemoryFrames() = 0;
 
+    // True once after a hardware frame could not be copied to memory, so nothing showed it: the
+    // decoder is then to go on in software. Any thread.
+    virtual bool takeCopyFailure() { return false; }
+
     // From configure on: the pictures are to be shown turned by this much clockwise (0, 90, 180 or 270),
     // which the texture's transform tells, as a window's buffer transform does on Android. The image
     // reader ignores it: there too its images come as they are stored.

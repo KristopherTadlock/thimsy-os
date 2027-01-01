@@ -3858,3 +3858,17 @@ Android (the Cube; nothing was changed there):
 - [ ] Check the unplug rule (CU-MTP-AWAKE-4): screen on at the home, pull the cable late in the timeout (Nano's own timer is not reset by the unplug in the code); screen off, pull, and see when the device suspends. Change Android if it differs.
 
 - [ ] Connected to a PC, nothing copying, screen off for 10 minutes: the PC still browses it, and `grep . /sys/class/wakeup/*/name` shows the USB source active (no debugfs). Then the same on a charger alone, and with the PC asleep.
+
+## VP9 and HEVC on the RK3566's decoder (CU-VP9, 2026-12-31; docs/linux/DECISIONS.md): compiled, on no device
+
+Needs a dev image on an RK3566 (RG ARC-D), with `rockchip_vdec.vdpu346=1` on the kernel's command line: the decoder is off without it (DECISIONS.md CU-VP9-6). In this order; a failed step stops the ones after it. When conformance, recovery and playback pass, turn it on by default (0234).
+
+- [ ] **Off.** Without the parameter: `dmesg` says the decoder is off, there is no `rkvdec` video node, HEVC and VP9 play in software, sleep and wake work, and the decoder's power domain is off (`/sys/kernel/debug/pm_genpd/pm_genpd_summary`).
+- [ ] **Probe.** `dmesg | grep -iE "rkvdec|rockchip-vdec|iommu"` shows the decoder bound with no fault. `v4l2-ctl --list-formats-out` on its node lists `VP9F` and `S265`, and no `S264`. Nano's log lists it at the first video, and H.264 still goes to Hantro.
+- [ ] **Conformance.** fluster's `VP9-TEST-VECTORS` (and `VP9-TEST-VECTORS-HIGH`'s 10-bit 4:2:0 ones) against libvpx, by GStreamer's `v4l2slvp9dec` or FFmpeg. For single files, compare frame checksums with software decode: `ffmpeg -i F -pix_fmt nv12 -f framemd5 sw.md5`, then `ffmpeg -hwaccel v4l2request -hwaccel_output_format drm_prime -i F -vf hwdownload,format=nv12 -f framemd5 hw.md5`. List every failure (sizes under 64x64 are expected); watch `dmesg` for timeouts and resets. The RK3588 passes 224 of 305; nothing is published for this chip.
+- [ ] **Damaged streams and recovery.** Cut and corrupted files, a seek storm, 500 opens and closes: no hang, no reset of the handheld, the next video decodes. `dmesg` shows no `soft reset not ready` and no IOMMU force reset failure.
+- [ ] **Playback.** 480p, 720p and 1080p VP9 in Nano and the browser: colours, no dropped frames, sleep and wake during and after.
+- [ ] **HEVC** the same way (fluster `JCT-VC-HEVC_V1`).
+- [ ] **Power and CPU against H.264**, before VP9 is preferred anywhere. The same source encoded in both at matched quality (VMAF) at 480p, 720p and 1080p; VP9 on `rkvdec`, H.264 on Hantro; screen brightness, Wi-Fi and volume fixed; 10 minutes each, three runs, alternating: battery current and voltage from `/sys/class/power_supply`, CPU load, the decoder's and CPU's frequencies, dropped frames, bytes. Then one streaming run (YouTube) each, since fewer bytes save Wi-Fi power. VP9 becomes the default only if it is correct and uses less energy, or the same energy and clearly less data.
+- [ ] **10-bit:** 10-bit VP9 and HEVC files play in software (CU-VP9-8). NV15 import on the Mali-G52 is for later; `YuvCopy` has no NV15 path.
+- [ ] **H.264 on `rkvdec`** (`rockchip_vdec.vdpu346_h264=1`): conformance, and streams that switch CABAC and CAVLC (the vendor's workaround is not ported). Above 1080p against software.

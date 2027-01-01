@@ -80,6 +80,12 @@ std::string unfit(const Decoder& d, uint32_t fmt, const Stream& s) {
     if (!d.requests) return d.node + " takes no media requests";
     for (const Decoder::Format& f : d.formats) {
         if (f.fourcc != fmt) continue;
+        // rkvdec gives 10-bit as NV15 only: the copy path has no NV15, and no device has shown its
+        // import (TODO.md, CU-VP9). Software until one has.
+        if (s.bitDepth > 8 && d.driver == "rkvdec") {
+            return d.node + " gives " + std::to_string(s.bitDepth) + "-bit " + codecName(s.codec) +
+                   " as NV15, which Nano cannot show yet";
+        }
         // A size not known yet (a fed stream Nano opens before its first picture, CU-MEDIA-CORE)
         // does not rule the decoder out; FORMAT_CHANGED brings the real one.
         if (s.width <= 0 || s.height <= 0) return "";
@@ -174,8 +180,8 @@ Choice HwDecodePolicy::choose(const Stream& s) const {
         }
         broken = importBroken_;
     }
-    // A decoder that has the codec but not this stream's size is the reason worth logging.
-    std::string sizeWhy;
+    // A decoder that has the codec but not this stream's size or depth is the reason worth logging.
+    std::string why;
     for (const Decoder& d : decoders_) {
         std::string u = unfit(d, fmt, s);
         if (u.empty()) {
@@ -185,13 +191,14 @@ Choice HwDecodePolicy::choose(const Stream& s) const {
                        (broken ? "; frames copied, the GPU refused an import earlier" : "");
             return c;
         }
-        if (sizeWhy.empty() && (u.find(" is larger than ") != std::string::npos ||
-                                u.find(" is smaller than ") != std::string::npos)) {
-            sizeWhy = u;
+        if (why.empty() && (u.find(" is larger than ") != std::string::npos ||
+                            u.find(" is smaller than ") != std::string::npos ||
+                            u.find(" as NV15") != std::string::npos)) {
+            why = u;
         }
     }
-    if (!sizeWhy.empty()) {
-        c.reason = sizeWhy;
+    if (!why.empty()) {
+        c.reason = why;
     } else if (decoders_.empty()) {
         c.reason = "no V4L2 stateless decoder";
     } else {

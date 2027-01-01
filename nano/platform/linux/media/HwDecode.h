@@ -29,7 +29,8 @@
 //
 // Hardware is tried only when a probed decoder lists the codec's stateless format with the request
 // API, the stream fits its frame sizes, its bit depth is one the block decodes, its chroma is
-// 4:2:0 or grey, and persist.thimsy.video.hwdec is not "off". FFmpeg then picks the device itself
+// 4:2:0 or grey, and persist.thimsy.video.hwdec is not "off". rkvdec is used for 8 bits only, its
+// 10-bit NV15 frames being unproven. FFmpeg then picks the device itself
 // (it walks the media devices through libudev and takes the first that can decode the stream); the
 // probe only decides whether trying is worth it, and names the node Nano expects in the log.
 //

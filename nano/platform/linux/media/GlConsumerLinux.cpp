@@ -95,7 +95,10 @@ class GlQueue : public VideoSink {
                 m = memoryFrame(frame, kCopyFormats, kCopyFormatCount, AV_PIX_FMT_YUV420P, &sws_);
             }
             av_frame_free(&frame);
-            if (!m) return;
+            if (!m) {
+                if (hardware) copyFailed();
+                return;
+            }
             frame = m;
         }
         std::lock_guard<std::mutex> l(mu_);
@@ -104,6 +107,9 @@ class GlQueue : public VideoSink {
     }
 
     void useMemoryFrames() override { memory_.store(true); }
+
+    void copyFailed() { copyFailed_.store(true); }
+    bool takeCopyFailure() override { return copyFailed_.exchange(false); }
 
     void setRotation(int degrees) override { rotation_.store(degrees); }
     int rotation() const { return rotation_.load(); }
@@ -122,6 +128,7 @@ class GlQueue : public VideoSink {
 
  private:
     std::atomic<bool> memory_{false};
+    std::atomic<bool> copyFailed_{false};
     std::atomic<int> rotation_{0};
     std::mutex convertMu_;
     SwsCache sws_;
@@ -246,7 +253,10 @@ status_t GLConsumer::updateTexImage() {
         nl::SwsCache once;
         AVFrame* m = nl::memoryFrame(f, nl::kCopyFormats, nl::kCopyFormatCount, AV_PIX_FMT_YUV420P, &once);
         av_frame_free(&f);
-        if (!m) return OK;
+        if (!m) {
+            s->queue->copyFailed();
+            return OK;
+        }
         f = m;
     }
     if (!s->copy) s->copy.reset(new nl::YuvCopy());

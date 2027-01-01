@@ -1,0 +1,103 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2026-12-31); compiled, not run on a device
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] media: rkvdec: size the row and column buffers for the picture decoded
+
+The RCB buffers are sized from the capture format when the output queue
+starts streaming, but the capture format can still grow until its own
+queue has buffers: OUTPUT 64x64, STREAMON, then CAPTURE 4096x2304 gave
+the hardware buffers for 64 pixels. Allocate them again before a job
+whose picture is larger than they were sized for.
+
+Also forget the freed configuration, which a failed allocation left
+pointing at freed memory for stop_streaming to free again.
+
+---
+ drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c | 12 ++++++++++++
+ drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.h |  1 +
+ drivers/media/platform/rockchip/rkvdec/rkvdec.c     | 19 +++++++++++++++++++
+ 3 files changed, 32 insertions(+)
+
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c b/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c
+index fdcf1f17..1116281a 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.c
+@@ -17,6 +17,7 @@
+ struct rkvdec_rcb_config {
+ 	struct rkvdec_aux_buf *rcb_bufs;
+ 	size_t rcb_count;
++	u32 width, height;	/* the picture they were sized for */
+ };
+ 
+ static size_t rkvdec_rcb_size(const struct rcb_size_info *size_info,
+@@ -40,6 +41,14 @@ int rkvdec_rcb_buf_count(struct rkvdec_ctx *ctx)
+ 	return ctx->rcb_config->rcb_count;
+ }
+ 
++bool rkvdec_rcb_covers(struct rkvdec_ctx *ctx)
++{
++	struct rkvdec_rcb_config *cfg = ctx->rcb_config;
++
++	return cfg && ctx->decoded_fmt.fmt.pix_mp.width <= cfg->width &&
++	       ctx->decoded_fmt.fmt.pix_mp.height <= cfg->height;
++}
++
+ void rkvdec_free_rcb(struct rkvdec_ctx *ctx)
+ {
+ 	struct rkvdec_dev *dev = ctx->dev;
+@@ -77,6 +86,7 @@ void rkvdec_free_rcb(struct rkvdec_ctx *ctx)
+ 		devm_kfree(dev->dev, cfg->rcb_bufs);
+ 
+ 	devm_kfree(dev->dev, cfg);
++	ctx->rcb_config = NULL;
+ }
+ 
+ int rkvdec_allocate_rcb(struct rkvdec_ctx *ctx,
+@@ -107,6 +117,8 @@ int rkvdec_allocate_rcb(struct rkvdec_ctx *ctx,
+ 
+ 	width = ctx->decoded_fmt.fmt.pix_mp.width;
+ 	height = ctx->decoded_fmt.fmt.pix_mp.height;
++	cfg->width = width;
++	cfg->height = height;
+ 
+ 	for (i = 0; i < rcb_count; i++) {
+ 		void *cpu = NULL;
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.h b/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.h
+index 30e80025..ebfe5177 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.h
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec-rcb.h
+@@ -27,3 +27,4 @@ dma_addr_t rkvdec_rcb_buf_dma_addr(struct rkvdec_ctx *ctx, int id);
+ size_t rkvdec_rcb_buf_size(struct rkvdec_ctx *ctx, int id);
+ int rkvdec_rcb_buf_count(struct rkvdec_ctx *ctx);
+ void rkvdec_free_rcb(struct rkvdec_ctx *ctx);
++bool rkvdec_rcb_covers(struct rkvdec_ctx *ctx);
+diff --git a/drivers/media/platform/rockchip/rkvdec/rkvdec.c b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+index 3ead85c5..a355c10c 100644
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+@@ -1449,6 +1449,25 @@ static void rkvdec_device_run(void *priv)
+ 		return;
+ 	}
+ 
++	/*
++	 * The capture format may have grown since streaming started, and the
++	 * row and column buffers were sized then.
++	 */
++	if (rkvdec->variant->num_rcb_sizes && !rkvdec_rcb_covers(ctx)) {
++		rkvdec_free_rcb(ctx);
++		ret = rkvdec_allocate_rcb(ctx, rkvdec->variant->rcb_sizes,
++					  rkvdec->variant->num_rcb_sizes);
++		if (ret) {
++			struct vb2_v4l2_buffer *src;
++
++			src = v4l2_m2m_next_src_buf(ctx->fh.m2m_ctx);
++			v4l2_ctrl_request_complete(src->vb2_buf.req_obj.req,
++						   &ctx->ctrl_hdl);
++			rkvdec_job_finish(ctx, VB2_BUF_STATE_ERROR);
++			return;
++		}
++	}
++
+ 	ret = desc->ops->run(ctx);
+ 	if (ret)
+ 		rkvdec_job_finish(ctx, VB2_BUF_STATE_ERROR);
