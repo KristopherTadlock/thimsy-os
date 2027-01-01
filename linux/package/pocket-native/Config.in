@@ -1,0 +1,29 @@
+config BR2_PACKAGE_POCKET_NATIVE
+	bool "pocket-native"
+	depends on BR2_aarch64
+	depends on BR2_TOOLCHAIN_USES_GLIBC
+	depends on BR2_PACKAGE_HAS_LIBEGL
+	depends on BR2_PACKAGE_HAS_LIBGLES
+	depends on BR2_PACKAGE_MESA3D_GBM
+	select BR2_PACKAGE_ALSA_LIB
+	select BR2_PACKAGE_LIBDRM
+	help
+	  Pocket Native, which translates a Nintendo 3DS game to native
+	  code on the device and plays it, as built by Kristopher's fork
+	  (KristopherTadlock/pocket-native): the release tarball pinned
+	  by SHA-256, in /usr/lib/pocket-native, with Thimsy's
+	  pocket-native-run in /usr/share/thimsy/pocket-native. Started
+	  from mods/emulators/pocket-native.json (CU-POCKET-NATIVE).
+	  MIT, its multiplayer code GPL-3.0+, so GPL-3.0+ as a whole;
+	  legal-info keeps the fork's source with its crates.
+
+	  Multiplayer code from Pocket Native by whovian
+	  (https://github.com/whovian64/pocket-native)
+
+	  https://github.com/KristopherTadlock/pocket-native
+
+comment "pocket-native needs an aarch64 glibc toolchain"
+	depends on !BR2_aarch64 || !BR2_TOOLCHAIN_USES_GLIBC
+
+comment "pocket-native needs EGL, OpenGL ES and GBM"
+	depends on !BR2_PACKAGE_HAS_LIBEGL || !BR2_PACKAGE_HAS_LIBGLES || !BR2_PACKAGE_MESA3D_GBM

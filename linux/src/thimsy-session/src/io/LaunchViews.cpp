@@ -13,6 +13,7 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cstdint>
 
 #include "core/Accounts.h"
@@ -413,6 +414,9 @@ PreparedViews::~PreparedViews() {
     for (const Tree& t : drives) {
         if (t.fd >= 0) sys.closeFd(t.fd);
     }
+    for (const Tree& t : execFolders) {
+        if (t.fd >= 0) sys.closeFd(t.fd);
+    }
     for (int fd : {emulatorFd, homeFd, tmpFd, busIdFd}) {
         if (fd >= 0) sys.closeFd(fd);
     }
@@ -546,6 +550,27 @@ std::shared_ptr<PreparedViews> prepareLaunchViews(const ViewContext& ctx, const 
             continue;
         }
         out->drives.push_back(t);
+        if (plan.driveExec.empty() || d.readOnly) continue;
+        // Made before the launch, as the first game is translated and played in one. Each part on its own;
+        // an exFAT drive may refuse the owner of a folder it did make, so the view decides.
+        std::string rel;
+        for (size_t from = 0; from < plan.driveExec.size();) {
+            const size_t slash = std::min(plan.driveExec.find('/', from), plan.driveExec.size());
+            rel += "/" + plan.driveExec.substr(from, slash - from);
+            ctx.sys.makeFolder(d.path + rel, kNanoUid, kNanoGid, 0755);
+            from = slash + 1;
+        }
+        LaunchDrive sub = d;
+        sub.path = d.path + rel;
+        PreparedViews::Tree exec;
+        exec.path = sub.path;
+        why.clear();
+        exec.fd = driveView(ctx, plan, sub, rel, ns, MS_NOSUID | MS_NODEV | kMayExec, false, &why);
+        if (exec.fd < 0) {
+            ctx.log("no programs run from " + sub.path + ": " + why);
+            continue;
+        }
+        out->execFolders.push_back(exec);
     }
     return out;
 }
@@ -597,6 +622,11 @@ bool applyLaunchViews(const PreparedViews& v, bool inNamespace, std::string* err
         const int e = sys.detach(t.path);
         if (e == EINVAL || e == ENOENT) continue;
         if (!step(e, t.path + ", its plain mount") || !step(sys.attach(t.fd, t.path), t.path)) return false;
+    }
+    // Over the drives' views. One whose drive was ejected since has no place to go, and is left.
+    for (const PreparedViews::Tree& t : v.execFolders) {
+        const int e = sys.attach(t.fd, t.path);
+        if (e != ENOENT && !step(e, t.path)) return false;
     }
     for (const std::string& drive : v.covered) {
         if (!step(sys.coverDrive(drive), "the system's files on " + drive)) return false;

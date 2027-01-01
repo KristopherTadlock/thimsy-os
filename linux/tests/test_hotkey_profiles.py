@@ -432,7 +432,7 @@ class ShippedProfiles(unittest.TestCase):
         self.assertEqual(rows, {"ppsspp", "flycast", "scummvm", "joey64", "seedlessds", "hakux"})
         self.assertEqual(set(reasons["no_menu"]), {"mupen64plus", "yabasanshiro2", "portmaster", "portmaster-gui", "cog"})
         self.assertEqual(set(reasons["menu_elsewhere"]), {"retroarch", "bsnes", "doublecherrygb", "gpsp",
-                                                          "mednafen-psx-hw", "mednafen-saturn", "swanstation"})
+                                                          "mednafen-psx-hw", "mednafen-saturn", "swanstation", "pocket-native"})
         for name, p in self.profiles.items():
             for key in hp.MENU_REASONS:   # for readers and tests, not shipped
                 self.assertNotIn(key, p, name)

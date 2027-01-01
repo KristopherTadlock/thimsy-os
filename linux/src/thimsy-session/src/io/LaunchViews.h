@@ -146,6 +146,8 @@ class PreparedViews {
     int tmpFd = -1;                 // the user's /tmp
     int busIdFd = -1;               // /tmp/dbus; -1 when the image runs no bus
     std::vector<Tree> drives;
+    // LaunchViewPlan::driveExec on each writable drive, shown over the drive's view.
+    std::vector<Tree> execFolders;
     std::vector<std::string> covered;   // drives that get the covers of the system's own (io/DriveCovers.h)
 };
 

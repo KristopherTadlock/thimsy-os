@@ -545,7 +545,7 @@ class CommittedRecipes(unittest.TestCase):
                 "joey64": (4, ["standby=4"]), "yabasanshiro2": (2, []),
                 "hakux": (4, []),   # reads each pad's player number from its phys, so none has to stand by
                 "ppsspp": (1, []), "scummvm": (1, []), "seedlessds": (1, []), "cog": (1, ["menu"]),
-                "portmaster-gui": (1, ["menu"]),
+                "portmaster-gui": (1, ["menu"]), "pocket-native": (1, []),
                 # RetroArch's cores with a definition of their own, and PortMaster's games: no row, 16.
                 "bsnes": None, "doublecherrygb": None, "gpsp": None, "mednafen-psx-hw": None,
                 "mednafen-saturn": None, "swanstation": None, "portmaster": None}
@@ -3022,6 +3022,24 @@ class HakuxPackage(unittest.TestCase):
                              capture_output=True, text=True)
         if out.returncode == 0 and out.stdout:
             self.assertTrue(out.stdout.startswith("100755"), out.stdout)
+
+
+class PocketNativePackage(unittest.TestCase):
+    """linux/package/pocket-native (CU-POCKET-NATIVE-1); its wrapper is test_pocket_native_run.py's."""
+
+    def test_recipe_and_pins(self):
+        pkg = LINUX / "package/pocket-native"
+        mk = (pkg / "pocket-native.mk").read_text(encoding="utf-8")
+        version = re.search(r"(?m)^POCKET_NATIVE_VERSION = (\S+)$", mk).group(1)
+        self.assertIn("POCKET_NATIVE_SITE = https://github.com/KristopherTadlock/pocket-native/releases/download/", mk)
+        self.assertIn("tools/elf_deps.py", mk)
+        # Upstream's scripts for other systems stay out of the image.
+        self.assertIn("engine/,run 3ds migrate power)", mk)
+        listed = mk.split("POCKET_NATIVE_LICENSE_FILES = \\\n", 1)[1].split("\nPOCKET_NATIVE_", 1)[0]
+        listed = listed.replace("\\\n", " ").split()
+        pinned = re.findall(r"(?m)^sha256  [0-9a-f]{64}  (\S+)$", (pkg / "pocket-native.hash").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(pinned), sorted(["pocket-native-%s-linux-aarch64.tar.gz" % version,
+                                                 "pocket-native-%s-source.tar.gz" % version] + listed))
 
 
 class BtPack(unittest.TestCase):

@@ -72,6 +72,8 @@ bool planLaunchViews(const std::string& kind, const std::string& definition, boo
     p.views.back().exec = kind == "port" || definition == kPortMasterDefinition ? ViewExec::Yes : ViewExec::No;
     add(kInternalStorage, ViewAccess::ReadWrite, 0755);
     if (userDefinition) p.emulatorId = definition;
+    // The image's Pocket Native alone, and that one folder: the drives stay noexec otherwise.
+    if (!userDefinition && definition == kPocketNativeDefinition) p.driveExec = kPocketNativeGames;
     *plan = p;
     return true;
 }

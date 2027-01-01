@@ -1323,7 +1323,8 @@ space on the card" (`launch_failed` with `ports_room`; the text is from the time
 `Save` are one name there.
 
 - *Programs* run from the folder all the same, but only in a launch's own view of `/storage/ports`, and only for a
-  port and for PortMaster (`ViewExec`, CU-PORTS-FOLDERS-3). Everything else about the drive stays `noexec`: the
+  port and for PortMaster (`ViewExec`, CU-PORTS-FOLDERS-3), and from `emulator_config/pocket-native/games` for
+  Pocket Native's launches (CU-POCKET-NATIVE-4). Everything else about the drive stays `noexec`: the
   drive's own path in the same launch, the folder for a game, an app and Syncthing, and the session's bind.
   `nosuid` and `nodev` stay everywhere.
 - *PortMaster's own folder* has no link in it (CU-PORTS-FOLDERS-4): the tools in it are copies, compared at each

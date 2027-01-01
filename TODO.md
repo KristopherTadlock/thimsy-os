@@ -3801,3 +3801,12 @@ With the card allowed:
 - [ ] The device checks in docs/linux/TEST-PLAN.md, "Saves on the card (CU-CARD-FILES)": first the round trip with a card from Linux to Android and back, then a power cut in the first move, a full card and a write-protected one.
 - [ ] Android: the playlist half is shared code and goes on the Cubes with the next Android build; until then a Cube shows none of the card's playlists.
 - [ ] Owner: the four questions of the audit are open (settings shared between the platforms, asking about another platform's card on Android, the same default emulators, 3DS and Xbox). Settings files stay where they are until then.
+
+## Pocket Native on Linux (docs/linux/DECISIONS.md CU-POCKET-NATIVE): host-tested, in no image, not run on a device
+
+- [ ] The first image build with it: `elf_deps.py` passes, and it is a program file on the games drive. Write its size in `linux/docs/programs.md`.
+- [ ] RG ARC-D: open Pocket Native from Applications; the pad moves in its menus with "Thimsy Gamepad", the picture is the right way up and fills the screen.
+- [ ] Add a dumped game, translate it (note the time and the memory use), and play it; then start it from the 3DS list: it plays at once.
+- [ ] `title.so` loads from the drive (exFAT, and an ext4 card); a file made executable elsewhere on the drive does not run.
+- [ ] Buttons by position (the 3DS's A is the east button), both sticks, the touch screen, hotkey+Start closes it, the Quick Menu pauses it, a save survives closing.
+- [ ] The app's Reset and choosing another game work; sleep and wake in a game; speed in a few games.

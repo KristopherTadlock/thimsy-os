@@ -1,0 +1,16 @@
+{
+  "id": "pocket-native",
+  "name": "Pocket Native",
+  "definitions": ["pocket-native"],
+  "note": "Pocket Native takes no keys from outside: no save or load state, fast forward, rewind or disc swap by hotkey. Its own menu opens with a tap of the function button, or L3 + R2, and has them where it has them.",
+  "actions": {
+    "save_state": {"driver": "none"},
+    "load_state": {"driver": "none"},
+    "fast_forward": {"driver": "none"},
+    "rewind": {"driver": "none"},
+    "quit": {"driver": "exit"},
+    "disc_next": {"driver": "none"},
+    "menu": {"driver": "none"}
+  },
+  "menu_elsewhere": {"pocket-native": "A tap of the function button, or L3 + R2, opens its own menu."}
+}

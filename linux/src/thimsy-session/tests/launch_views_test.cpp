@@ -665,6 +665,39 @@ TEST(LaunchViewPorts, OnAnExtDriveOfAnotherOwner) {
     EXPECT_NE(bad.err.find("/storage/ports"), std::string::npos) << bad.err;
 }
 
+// CU-POCKET-NATIVE-4: Pocket Native's translated games are libraries on the drive. Their folder alone runs
+// programs, and only for the image's own definition.
+TEST(LaunchViewPocketNative, ItsGamesFolderOfADriveRunsProgramsAndNothingElseOfItDoes) {
+    const std::string games = std::string(kDrive) + "/" + kPocketNativeGames;
+    for (const char* fs : {"exfat", "ext4"}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw,noexec", fs, "/dev/sda1"));
+        auto v = b.prepare(Bench::plan("standalone", "pocket-native"));
+        ASSERT_NE(v, nullptr) << b.err;
+        ASSERT_EQ(v->drives.size(), 1u) << fs;
+        ASSERT_EQ(v->execFolders.size(), 1u) << fs;
+        EXPECT_EQ(v->execFolders[0].path, games);
+        EXPECT_GE(b.t.at(std::string("set ") + kDrive + " ns=10 nosuid nodev noexec"), 0) << fs;
+        EXPECT_EQ(b.t.count("set " + games + " ns=10 nosuid nodev exec"), 1) << fs;
+        EXPECT_EQ(b.t.count("folder " + std::string(kDrive) + "/emulator_config "), 1) << fs;
+        EXPECT_EQ(b.t.count("folder " + games + " "), 1) << fs;
+        ASSERT_TRUE(b.apply(*v)) << b.err;
+        EXPECT_LT(b.t.at(std::string("attach ") + kDrive + " " + kDrive), b.t.at("attach " + games + " " + games));
+    }
+}
+
+TEST(LaunchViewPocketNative, NoOtherLaunchAndNoReadOnlyDriveRunsIt) {
+    EXPECT_EQ(Bench::plan("standalone", "pocket-native").driveExec, kPocketNativeGames);
+    EXPECT_EQ(Bench::plan("standalone", "pocket-native", true).driveExec, "");   // a user's own of the name
+    EXPECT_EQ(Bench::plan("standalone", "azahar").driveExec, "");
+    EXPECT_EQ(Bench::plan("port", "portmaster").driveExec, "");
+    Bench b;
+    b.info.push_back(mountOf(kDrive, "ro,noexec", "exfat", "/dev/sda1"));
+    auto v = b.prepare(Bench::plan("standalone", "pocket-native"));
+    ASSERT_NE(v, nullptr) << b.err;
+    EXPECT_TRUE(v->execFolders.empty());
+}
+
 TEST(LaunchViewDrive, AnExtDriveOfNanosUsesTheSameMap) {
     for (const char* fs : {"ext2", "ext3", "ext4"}) {
         Bench b;
