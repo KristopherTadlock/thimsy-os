@@ -49,7 +49,7 @@ PREFIX = "frameworks/base/cmds/gammaos-nano/"
 # another branch that is the merge that joined the two, not the commit itself, which would bring back
 # everything older that its branch lacks. The same after a merge from nano-144, whose commits carry no
 # such line.
-CHECKED_FROM = "a119371d4271051703c6eb708eea490c019da6d0"
+CHECKED_FROM = "c2c0bacdd407df97f99e37fa00c6771662ac0f56"
 
 FIXTURE_BP = """
 cc_binary {
