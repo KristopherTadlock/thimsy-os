@@ -4,15 +4,20 @@
 #
 # The touchscreen's, Wi-Fi's and Bluetooth's modules of ro.thimsy.modules
 # (device.json's "modules"; lib.sh's thimsy_module_kind), which S03modules left.
+# And the family's late-modules list (lib.sh's thimsy_family_modules), the
+# drivers that were built into the kernel before (CU-BOOT-1S-KERNEL-SIZE).
 # In the background, in one fixed order:
 #   1. the touchscreen;
 #   2. the power sequence of the Wi-Fi chip's slot. It switches on the chip's
 #      32 kHz clock too, which the Bluetooth half needs, and the kernel looks for
 #      the chip only once it is there: that slot waits, the other card slots and
 #      the eMMC do not;
-#   3. until the chip is found, at most THIMSY_SDIO_WAIT_S seconds;
-#   4. the Wi-Fi driver, then the Bluetooth driver;
-#   5. the mark boot/late-modules-done, whatever failed: rcD, D30net and
+#   3. the family's list, by one modprobe, while the chip is looked for: it has
+#      the network file systems and the USB network adapters, which must be
+#      there before anything brings a network up;
+#   4. until the chip is found, at most THIMSY_SDIO_WAIT_S seconds;
+#   5. the Wi-Fi driver, then the Bluetooth driver;
+#   6. the mark boot/late-modules-done, whatever failed: rcD, D30net and
 #      D35bluetooth wait for it, and an update on trial is kept only after it.
 #      A driver that hangs leaves no mark, and one that brings the system down
 #      after the menu makes the trial fail (docs/update.md).
@@ -34,6 +39,17 @@ load() {
 			"$MODPROBE" "$m"
 		fi || thimsy_warn $TAG "modprobe $m failed"
 	done
+}
+
+# load_list NAME...: all of them by one modprobe, which goes on past one that
+# fails.
+load_list() {
+	[ $# -gt 0 ] || return 0
+	if command -v "$READAHEAD" > /dev/null 2>&1; then
+		"$READAHEAD" --run "$R/run/thimsy/boot/late-modules-wanted" "$MODPROBE" -a "$@"
+	else
+		"$MODPROBE" -a "$@"
+	fi || thimsy_warn $TAG "modprobe of the family's late-modules list: at least one failed"
 }
 
 # wait_for_chip: until the SDIO bus has a device (a memory card is never on it).
@@ -65,10 +81,12 @@ start)
 		bluetooth) bluetooth="$bluetooth $m" ;;
 		esac
 	done
-	[ -n "$touch$power$wifi$bluetooth" ] || exit 0
+	thimsy_family_modules
+	[ -n "$touch$power$wifi$bluetooth$FAMILY_MODULES_OUT" ] || exit 0
 	{
 		load $touch
 		load $power
+		load_list $FAMILY_MODULES_OUT
 		if [ -n "$power" ] && [ -n "$wifi$bluetooth" ]; then
 			wait_for_chip
 		fi

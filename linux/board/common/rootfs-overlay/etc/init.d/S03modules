@@ -11,6 +11,7 @@
 #
 # The touchscreen's, Wi-Fi's and Bluetooth's (lib.sh's thimsy_module_kind) are
 # left to D12drivers, after Nano's menu, which needs none of them (BOOT-1S 1.3);
+# so is the family's late-modules list (lib.sh's thimsy_family_modules), and
 # the mark boot/late-modules says that they come. The GPU's loads beside S04board
 # and thimsy-session's start (BOOT-1S 1.5): the session waits for the mark
 # boot/gpudriver-done, when there is a boot/gpudriver, before it starts Nano.
@@ -40,7 +41,8 @@ start)
 		*) late=1 ;;
 		esac
 	done
-	[ -z "$late" ] || thimsy_mark late-modules
+	thimsy_family_modules
+	[ -z "$late$FAMILY_MODULES_OUT" ] || thimsy_mark late-modules
 	if [ -n "$gpu" ]; then
 		thimsy_mark gpudriver
 		{

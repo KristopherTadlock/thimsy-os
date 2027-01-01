@@ -165,7 +165,10 @@ def build(args) -> Result:
     thimsy_frag, res.fragment_used = _thimsy_fragment(args, fam)
     merged = OrderedDict(base)
     merged.update(thimsy_frag or {})
-    cfg80211 = merged.get("CONFIG_CFG80211") == "y"
+    # Where ROCKNIX builds cfg80211 in and we make it a module, the regulatory database stays
+    # in the kernel (P2A-6).
+    cfg80211 = (merged.get("CONFIG_CFG80211") == "y"
+                or (base.get("CONFIG_CFG80211") == "y" and merged.get("CONFIG_CFG80211") == "m"))
 
     # -- guards ----------------------------------------------------------------------------
     blocks = mk.guard_blocks(family, cfg80211)

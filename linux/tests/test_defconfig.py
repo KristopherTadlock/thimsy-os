@@ -248,15 +248,21 @@ class CommittedTree(unittest.TestCase):
             with self.subTest(fragment=name):
                 rk = kernel_options(LINUX / "board" / "rk3566" / "linux.d" / (name + ".fragment"))
                 qemu = kernel_options(LINUX / "board" / "qemu-aarch64-virt" / "linux.d" / (name + ".fragment"))
+                # RK3566 has the pads' drivers, the adapters' and the share clients as modules that its
+                # late-modules list loads (CU-BOOT-1S-KERNEL-SIZE); the test disk has no such list and
+                # keeps them built in.
+                if name in ("shares", "pads", "wired"):
+                    rk = {o: "y" if v == "m" and o != "CONFIG_BT_HIDP" else v for o, v in rk.items()}
                 if name == "shares":
                     # NFS 4.1 is an option of its own up to that kernel, 6.12; in 7.3.5 NFS_V4 is 4.1.
                     self.assertEqual(qemu.pop("CONFIG_NFS_V4_1", None), "y")
                 self.assertTrue(rk)
                 self.assertEqual(qemu, rk)
         every = critical_options()
-        for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m"), ("CONFIG_CIFS", "y"),
-                         ("CONFIG_NFS_V4", "y")):
+        for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m")):
             self.assertEqual(every.get(opt), val, opt)
+        for opt in ("CONFIG_CIFS", "CONFIG_NFS_V4"):
+            self.assertEqual(critical_options("RK3566").get(opt), "m", opt)
 
     def test_every_familys_kernel_fragments_meet_kernel_critical(self):
         # board/<family>/linux.d states every [all] and [<FAMILY>] option of kernel-critical.conf
@@ -390,13 +396,15 @@ class CommittedTree(unittest.TestCase):
         frags = self.tree.build_merge("thimsy_rk3566_hw").value("BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES")
         self.assertIn("board/rk3566/linux.d/late-drivers.fragment", frags)
 
-    def test_usb_ethernet_adapters_are_built_in(self):
-        # CU-FIRST-BOOT-12: nothing loads a module when an adapter is plugged in.
-        for board in ("rk3566", "qemu-aarch64-virt"):
+    def test_usb_ethernet_adapters_are_loaded(self):
+        # CU-FIRST-BOOT-12, CU-BOOT-1S-KERNEL-SIZE: nothing loads a module when an adapter is plugged in, so
+        # RK3566's are modules of the late-modules list (test_kernel_drivers.py holds the list), and the
+        # test disk, which has no list, has them built in.
+        for board, want in (("rk3566", "m"), ("qemu-aarch64-virt", "y")):
             have = kernel_options(LINUX / "board" / board / "linux.d")
             for opt in ("CONFIG_USB_RTL8152", "CONFIG_USB_NET_AX8817X", "CONFIG_USB_NET_AX88179_178A",
                         "CONFIG_USB_NET_CDCETHER", "CONFIG_USB_NET_CDC_NCM"):
-                self.assertEqual(have.get(opt), "y", (board, opt))
+                self.assertEqual(have.get(opt), want, (board, opt))
 
     def test_rk3566_portmaster_fragment_names_the_squashfs_choice_entry(self):
         # fs/squashfs/Kconfig since the threads= mount option: the user-settable name of the

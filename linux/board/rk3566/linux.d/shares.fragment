@@ -1,14 +1,15 @@
 # Network shares (SHARES, FEATURE-GAPS N-1; DECISIONS.md CU-SHARES): the kernel's
 # SMB and NFS clients, which thimsy-session's Shares module mounts at
-# /mnt/shares/<name> (linux/docs/session.md, "Network shares"). Built in, so
-# no module has to be found and loaded before a share mounts; the critical ones
-# are kernel-critical.d/shares.conf.
+# /mnt/shares/<name> (linux/docs/session.md, "Network shares"). The clients are
+# modules, which the late-modules list loads after Nano's menu and before the
+# network drivers, as the kernel cannot load a file system itself
+# (CU-BOOT-1S-KERNEL-SIZE). The critical ones are kernel-critical.d/shares.conf.
 # SPDX-License-Identifier: MIT
 CONFIG_NETWORK_FILESYSTEMS=y
 
 # SMB 3 and 2.1 (cifs). SMB 1 and the insecure 2.0 dialect stay out: the
 # module asks for 3, then 2.1.
-CONFIG_CIFS=y
+CONFIG_CIFS=m
 # CONFIG_CIFS_ALLOW_INSECURE_LEGACY is not set
 # The UTF-8 name table: the module mounts SMB with iocharset=utf8, and cifs
 # refuses the mount (ELIBACC) when load_nls("utf8") finds no table. CIFS
@@ -36,6 +37,6 @@ CONFIG_CRYPTO_GHASH_ARM64_CE=y
 # NFS 3 (as Android's libnfs) and 4.1, which has no option of its own in this
 # kernel: NFS_V4 is 4.1 (fs/nfs/Kconfig). No rpc.statd on the image: the module
 # mounts version 3 with nolock.
-CONFIG_NFS_FS=y
-CONFIG_NFS_V3=y
-CONFIG_NFS_V4=y
+CONFIG_NFS_FS=m
+CONFIG_NFS_V3=m
+CONFIG_NFS_V4=m

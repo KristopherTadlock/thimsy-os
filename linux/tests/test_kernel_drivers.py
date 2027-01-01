@@ -79,6 +79,47 @@ KEPT = {
     "drives": ["EXFAT_FS", "VFAT_FS", "EXT4_FS", "NTFS_FS", "USB_STORAGE", "BLK_DEV_SD"],
 }
 
+# What is a module so that the kernel is smaller (CU-BOOT-1S-KERNEL-SIZE), and the modules of the late-modules
+# list that load each. A module another listed one depends on comes with it.
+LATE = LINUX / "board/rk3566/common/rootfs-overlay/usr/share/thimsy/family/rk3566/late-modules"
+LATE_MODULES = {
+    "NFS_FS": ["nfs"], "NFS_V3": ["nfsv3"], "NFS_V4": ["nfsv4", "nfs_layout_nfsv41_files", "nfs_layout_flexfiles"],
+    "CIFS": ["cifs"],
+    "AX88796B_PHY": ["ax88796b"], "USB_USBNET": ["usbnet"], "USB_RTL8152": ["r8152"], "USB_RTL8150": ["rtl8150"],
+    "USB_NET_AX8817X": ["asix"], "USB_NET_AX88179_178A": ["ax88179_178a"], "USB_NET_CDCETHER": ["cdc_ether"],
+    "USB_NET_CDC_NCM": ["cdc_ncm"], "USB_NET_RNDIS_HOST": ["rndis_host"],
+    "BLK_DEV_SD": ["sd_mod"], "USB_STORAGE": ["usb-storage"], "USB_UAS": ["uas"],
+    "SND_USB_AUDIO": ["snd-usb-audio"], "SND_SEQUENCER": ["snd-seq"], "SND_SEQ_DUMMY": ["snd-seq-dummy"],
+    "SND_HRTIMER": ["snd-hrtimer"],
+    "JOYSTICK_XPAD": ["xpad"], "BT_HIDP": ["hidp"],
+    "CRYPTO_LZO": ["lzo"], "CRYPTO_LZ4": ["lz4"], "CRYPTO_LZ4HC": ["lz4hc"], "CRYPTO_ZSTD": ["zstd"],
+    "IKCONFIG": ["configs"], "MAC80211": ["mac80211"],
+    "XFRM_USER": ["xfrm_user"], "NET_KEY": ["af_key"], "INET_AH": ["ah4"], "INET_ESP": ["esp4"],
+    "INET_IPCOMP": ["ipcomp", "xfrm4_tunnel"],
+}
+# Modules that come with another listed one: the SCSI core with sd_mod.
+OTHER_LOADERS = ("SCSI",)
+# The HID drivers whose module is not "hid-" and the option's name in lower case with "-" for "_".
+HID_NAMES = {"HID_ACRUX": "hid-axff", "HID_BETOP_FF": "hid-betopff", "HID_DRAGONRISE": "hid-dr",
+             "HID_EMS_FF": "hid-emsff", "HID_GREENASIA": "hid-gaff", "HID_PANTHERLORD": "hid-pl",
+             "HID_SMARTJOYPLUS": "hid-sjoy", "HID_SENSOR_CUSTOM_SENSOR": "hid-sensor-custom",
+             "HID_WACOM": "wacom", "HID_ZEROPLUS": "hid-zpff",
+             "HID_THINGM": "hid-led"}   # HID_THINGM is the old name of a driver merged into hid-led
+
+# Out, for no device tree of the family has the hardware (CU-BOOT-1S-KERNEL-SIZE).
+UNUSED = ["CLK_RK3576", "CLK_RK3562", "CLK_RV1126B", "DRM_PANEL_ELIDA_KD35T133", "DRM_PANEL_JADARD_JD9365DA_H3",
+          "DRM_PANEL_MIPI_DBI", "ARM_SMMU", "ARM_SMMU_V3", "TCG_TPM", "SERIAL_AMBA_PL011", "ARM_SCPI_PROTOCOL",
+          "ARM_FFA_TRANSPORT", "PHY_ROCKCHIP_DP", "PHY_ROCKCHIP_EMMC", "PHY_ROCKCHIP_DPHY_RX0",
+          "PHY_ROCKCHIP_INNO_CSIDPHY", "PHY_ROCKCHIP_INNO_HDMI", "PHY_ROCKCHIP_PCIE", "PHY_ROCKCHIP_SNPS_PCIE3",
+          "PHY_ROCKCHIP_USB", "ROCKCHIP_PHY", "REGULATOR_ACT8865", "REGULATOR_TPS6586X", "MFD_TPS6586X",
+          "REGULATOR_GPIO", "REGULATOR_VCTRL", "REGULATOR_VIRTUAL_CONSUMER", "REGULATOR_USERSPACE_CONSUMER",
+          "TOUCHSCREEN_ATMEL_MXT", "I2C_HID_OF_GOODIX", "SENSORS_PWM_FAN", "LEDS_IS31FL32XX", "SPI_ROCKCHIP",
+          "KEYBOARD_GPIO_POLLED", "GAMEPORT", "SND_SOC_ROCKCHIP_PDM", "SND_SOC_ROCKCHIP_SPDIF"]
+UNUSED_CHIPS = ["elida,kd35t133", "panel-mipi-dbi-spi", "arm,smmu-v3", "arm,pl011", "arm,scpi", "arm,ffa",
+                "active-semi,act8865", "regulator-gpio", "vctrl-regulator", "atmel,maxtouch", "hid-over-i2c",
+                "pwm-fan", "rockchip,rk3568-spi", "rockchip,rk3066-spi", "gpio-keys-polled",
+                "rockchip,rk3568-spdif"]
+
 # The compatible strings the removed chips' drivers answer to.
 CHIPS = ["everest,es8316", "everest,es8328", "everest,es8388", "maxim,max98090", "maxim,max98091", "ti,ts3a227e",
          "rockchip,rk3288-hdmi-analog", "linux,spdif-dit", "linux,spdif-dir", "ti,bq24735", "gpio-charger",
@@ -130,6 +171,46 @@ class KernelDrivers(unittest.TestCase):
             for option in options:
                 with self.subTest(group=group, option=option):
                     self.assertIn(self.value(option), ("y", "m"))
+
+    def late_list(self) -> list:
+        lines = LATE.read_text(encoding="utf-8").splitlines()
+        return [ln.strip() for ln in lines if ln.strip() and not ln.startswith("#")]
+
+    def test_every_late_module_has_its_loader(self) -> None:
+        listed = self.late_list()
+        self.assertEqual(len(listed), len(set(listed)))
+        small = kconfig.read_fragments([LINUX / "board/rk3566/linux.d/kernel-small.fragment"])
+        asked = {o[len("CONFIG_"):] for o, v in small.items() if v == "m"}
+        wanted = dict(LATE_MODULES)
+        for option in asked | {o for o in self.config if o.startswith("HID_") and self.config[o] == "m"}:
+            if option.startswith("HID_"):
+                wanted[option] = [HID_NAMES.get(option, option.lower().replace("_", "-"))]
+        for option in asked - set(OTHER_LOADERS) - {o for o in asked if o.startswith("USB_STORAGE_")}:
+            self.assertIn(option, wanted, "no module named for it")
+        for option, modules in wanted.items():
+            with self.subTest(option=option):
+                self.assertEqual(self.value(option), "m")
+                for module in modules:
+                    self.assertIn(module, listed)
+        for option in asked:
+            if option.startswith("USB_STORAGE_"):
+                name = "ums-" + option[len("USB_STORAGE_"):].lower().replace("ene_ub6250", "eneub6250")
+                self.assertIn(name, listed)
+
+    def test_the_network_file_systems_load_before_the_adapters(self) -> None:
+        listed = self.late_list()
+        self.assertLess(max(listed.index(m) for m in ("nfs", "nfsv3", "nfsv4", "cifs")), listed.index("usbnet"))
+        self.assertLess(listed.index("ax88796b"), listed.index("asix"))
+
+    def test_what_no_tree_has_the_hardware_for_is_out(self) -> None:
+        for option in UNUSED:
+            with self.subTest(option=option):
+                self.assertEqual(self.value(option), "n")
+        roots = [LINUX / "gpl/generated/rk3566", LINUX / "gpl/board/rk3566"]
+        for path in [p for root in roots for p in root.rglob("*") if p.suffix in (".dts", ".dtsi", ".dtso")]:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            for chip in UNUSED_CHIPS:
+                self.assertNotIn('"%s"' % chip, text, path.name)
 
     def test_ntfs_is_one_driver_loaded_when_needed(self) -> None:
         # A module: thimsy-session loads it for the first such drive (Session::loadNtfs).

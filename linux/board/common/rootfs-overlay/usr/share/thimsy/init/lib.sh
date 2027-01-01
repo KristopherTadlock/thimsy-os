@@ -145,6 +145,23 @@ thimsy_module_kind() {
 	esac
 }
 
+# thimsy_family_modules: FAMILY_MODULES_OUT is the family's late-modules list
+# (usr/share/thimsy/family/<family>/late-modules: one module a line, "#" begins a
+# comment), the drivers its kernel has as modules for every device of the family
+# (CU-BOOT-1S-KERNEL-SIZE); empty where the family has no such file.
+thimsy_family_modules() {
+	FAMILY_MODULES_OUT=
+	thimsy_family || return 0
+	_list=$R/usr/share/thimsy/family/$FAMILY/late-modules
+	[ -r "$_list" ] || return 0
+	while read -r _m _rest || [ -n "$_m" ]; do
+		case $_m in
+		'' | '#'*) ;;
+		*) FAMILY_MODULES_OUT="$FAMILY_MODULES_OUT $_m" ;;
+		esac
+	done < "$_list"
+}
+
 # thimsy_late_modules_wait TAG: until the drivers D12drivers loads after the
 # menu are there, at most THIMSY_MODULES_WAIT_S seconds (a driver that hangs
 # must not hold the rest); at once where the device has none. For what looks for

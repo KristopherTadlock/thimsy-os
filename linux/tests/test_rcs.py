@@ -3002,6 +3002,9 @@ class TestPropsAndFamily(WorldCase):
         cpu = "sys/devices/system/cpu/cpufreq"
         self.w.write(cpu + "/policy0/scaling_governor", "schedutil\n")
         self.w.write("sys/class/devfreq/fde60000.gpu/governor", "simple_ondemand\n")
+        # The image's own late-modules list of the family would add its modprobe to every test of the
+        # late drivers; the tests of the list write their own.
+        (self.w.root / "usr/share/thimsy/family/rk3566/late-modules").unlink()
 
     def test_family_from_prop(self) -> None:
         self.w.run(INITD + "/S02props", "start", env={"THIMSY_FAKE_FAMILY": "rk3566"})
@@ -3235,6 +3238,32 @@ class TestPropsAndFamily(WorldCase):
         self.assertFalse((self.w.root / self.BOOT / "late-modules-done").exists())
         (self.w.root / ".hold-hci_uart").unlink()
         self.wait_for(self.BOOT + "late-modules-done")
+
+    def family_list(self, text: str) -> None:
+        self.w.write("run/thimsy/family", "rk3566\n")
+        self.w.write("usr/share/thimsy/family/rk3566/late-modules", text)
+
+    def test_the_familys_late_modules_load_by_one_modprobe_before_the_radios(self) -> None:
+        # CU-BOOT-1S-KERNEL-SIZE: every device of the family, whatever its device.json names.
+        self.family_list("# a comment\n\ncifs\nusbnet\n# another\nhid-sony")   # no newline at the end
+        self.w.write(self.CHIP, "0x07\n")
+        self.with_modules(self.ARC_D)
+        self.w.run(self.D12, "start")
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertEqual([" ".join(c["args"]) for c in self.w.calls() if c["tool"] == "modprobe"],
+                         ["goodix_ts", "pwrseq_simple", "-a cifs usbnet hid-sony", "rtw88_8821cs", "hci_uart"])
+
+    def test_the_familys_list_alone_is_waited_for(self) -> None:
+        # A device that names no late driver of its own (the RG ARC-S names the GPU's only).
+        self.family_list("cifs\n")
+        self.with_modules("panfrost")
+        self.w.run(INITD + "/S03modules", "start")
+        self.assertTrue((self.w.root / self.BOOT / "late-modules").exists())
+        self.wait_for(self.BOOT + "gpudriver-done")
+        self.w.run(self.D12, "start", env={"THIMSY_FAKE_FAIL": "-a"})
+        self.wait_for(self.BOOT + "late-modules-done")
+        self.assertIn(["-a", "cifs"], [c["args"] for c in self.w.calls() if c["tool"] == "modprobe"])
+        self.assertIn("late-modules list: at least one failed", self.w.boot_log())
 
     def test_no_late_driver_leaves_no_mark(self) -> None:
         # btrfs: a file system, though bt* are Bluetooth drivers. The RG ARC-S's list is panfrost alone.

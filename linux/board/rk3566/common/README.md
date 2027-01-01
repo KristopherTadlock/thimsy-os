@@ -256,8 +256,10 @@ TODO items). Nothing on the device reads or writes a BL31.
   touchscreen), `pwrseq_simple` (the power sequence of the Wi-Fi chip's slot),
   `rtw88_8821cs` (Wi-Fi) and `hci_uart` (Bluetooth) (DECISIONS.md BUILD-14 and
   CU-BOOT-1S-SYSTEM-4). `D12drivers` loads them after Nano's menu.
-  `bluetooth` and `btrtl` come with `hci_uart` (module dependencies), and
-  `hidp` is loaded on demand by the kernel's socket module request.
+  `bluetooth` and `btrtl` come with `hci_uart` (module dependencies). The kernel
+  cannot load a module itself (`STATIC_USERMODEHELPER`), so `hidp` is in the
+  family's late-modules list, `usr/share/thimsy/family/rk3566/late-modules`,
+  which `D12drivers` loads too (CU-BOOT-1S-KERNEL-SIZE).
 - The chip (BUILD-14): one RTL8821CS, Wi-Fi on SDIO (`sdmmc2`) and Bluetooth
   on `uart1`, both described by mainline's `rk3566-anbernic-rgxx3.dtsi` at
   7.3.5 (its `bluetooth` node is `"realtek,rtl8821cs-bt"`), which the ARC's

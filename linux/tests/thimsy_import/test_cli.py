@@ -132,6 +132,17 @@ class ImportTest(unittest.TestCase):
         rj.write_bytes(b"<<<<<<< HEAD\n" + rj.read_bytes())
         self.assertIn("cannot be read", self.refused())
 
+    def test_a_module_cfg80211_keeps_the_built_in_regulatory_database(self):
+        """RK3566's config has cfg80211 built in; as our module, its database stays in the kernel."""
+        frag, critical = self.root / "f.fragment", self.root / "critical.conf"
+        critical.write_text("[all]\nCONFIG_EROFS_FS=y\n", encoding="utf-8")
+        frag.write_text("CONFIG_EROFS_FS=y\nCONFIG_CFG80211=m\n", encoding="utf-8")
+        code, _o, err = c.run(self.out, "RK3566", self.src, "--fragment", str(frag),
+                              "--critical", str(critical), "--accept-guards")
+        self.assertEqual(code, 0, err)
+        text = (self.out / "generated/rk3566/linux-firmware.fragment").read_text(encoding="utf-8")
+        self.assertIn("regulatory.db regulatory.db.p7s", text)
+
     def test_the_regulatory_database_follows_the_kernel_we_build(self):
         """RK3326's config has cfg80211 as a module; built in by our fragment, it needs its database."""
         frag, critical = self.root / "f.fragment", self.root / "critical.conf"

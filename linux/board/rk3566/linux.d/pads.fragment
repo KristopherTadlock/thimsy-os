@@ -1,12 +1,14 @@
 # External pads (LAUNCH-NANO, docs/linux/controls.md 7.4 and 4.12; DECISIONS.md
 # CU-LAUNCH-NANO): the kernel drivers of the common pads thimsy-padd takes,
 # their force feedback, the player LEDs and lightbars padd lights, and HID over
-# Bluetooth. Built in, not modules: the image loads only the modules
-# device.json names (S03modules), and a pad is plugged in at any time.
-# The one exception is HIDP: it belongs to the Bluetooth stack, which
-# ROCKNIX builds as modules (CONFIG_BT=m, common/README.md), so Kconfig caps
-# it at m. It stays a module, and the kernel loads it on demand when
-# bluetoothd opens its socket. ROCKNIX's RK3566 config has most of them; stating them keeps a change on
+# Bluetooth. The HID core, hid-generic and usbhid are built in; the pads'
+# own drivers and xpad are modules, loaded after Nano's menu from the family's
+# late-modules list (CU-BOOT-1S-KERNEL-SIZE): a pad is plugged in at any time,
+# and the HID core takes a pad from hid-generic when its driver arrives.
+# HIDP belongs to the Bluetooth stack, which ROCKNIX builds as modules
+# (CONFIG_BT=m, common/README.md), so Kconfig caps it at m. The kernel cannot
+# load it itself, so the late-modules list names it.
+# ROCKNIX's RK3566 config has most of them; stating them keeps a change on
 # ROCKNIX's side from dropping one. None is critical to boot, so none is in
 # kernel-critical.d. Option names from Linux 6.x's Kconfig as remembered
 # (guess: thimsy-import's conformance check reads them against the merged
@@ -31,18 +33,18 @@ CONFIG_LEDS_CLASS=y
 CONFIG_LEDS_CLASS_MULTICOLOR=y
 
 # Xbox 360, Xbox One and Series pads over USB (xpad), their rumble and LEDs.
-CONFIG_JOYSTICK_XPAD=y
+CONFIG_JOYSTICK_XPAD=m
 CONFIG_JOYSTICK_XPAD_FF=y
 CONFIG_JOYSTICK_XPAD_LEDS=y
 # Xbox One S and Series pads over Bluetooth (rumble).
-CONFIG_HID_MICROSOFT=y
+CONFIG_HID_MICROSOFT=m
 # DualSense and DualShock 4 (hid-playstation).
-CONFIG_HID_PLAYSTATION=y
+CONFIG_HID_PLAYSTATION=m
 CONFIG_PLAYSTATION_FF=y
 # DualShock 3 and older Sony pads (hid-sony).
-CONFIG_HID_SONY=y
+CONFIG_HID_SONY=m
 CONFIG_SONY_FF=y
 # Switch Pro, Joy-Cons and the NSO pads (hid-nintendo).
-CONFIG_HID_NINTENDO=y
+CONFIG_HID_NINTENDO=m
 # needs: CONFIG_HID_NINTENDO
 CONFIG_NINTENDO_FF=y

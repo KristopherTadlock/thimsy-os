@@ -20,8 +20,8 @@ BR2_ROOTFS_OVERLAY="$(BR2_EXTERNAL_THIMSY_PATH)/board/common/rootfs-overlay $(BR
 # the merge allows a value only once (TODO.md, Phase 2a). The kernel tarball's
 # hash is gpl/patches/linux/7.3.5/linux.hash (BR2_DOWNLOAD_FORCE_CHECK_HASHES).
 #
-# ROCKNIX builds cfg80211 into the kernel, so regulatory.db and its signature
-# are built in too (linux-firmware.fragment's CONFIG_EXTRA_FIRMWARE): Buildroot
+# ROCKNIX builds cfg80211 into the kernel; Thimsy builds it as a module
+# (CU-BOOT-1S-KERNEL-SIZE). regulatory.db and its signature stay built in (linux-firmware.fragment's CONFIG_EXTRA_FIRMWARE): Buildroot
 # builds wireless-regdb before the kernel, and linux/linux-extra-firmware.mk
 # copies each CONFIG_EXTRA_FIRMWARE file from the pack's /lib/firmware into
 # the kernel tree (ROCKNIX's pre_make_target does the same).

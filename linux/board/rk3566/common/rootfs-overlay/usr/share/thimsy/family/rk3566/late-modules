@@ -1,0 +1,163 @@
+# The RK3566 family's late modules (CU-BOOT-1S-KERNEL-SIZE; docs/linux/DECISIONS.md).
+# SPDX-License-Identifier: MIT
+#
+# Drivers the kernel had built in and now has as modules, so that U-Boot reads
+# and unpacks less. D12drivers loads all of them after Nano's menu by one
+# modprobe, on every device of the family: nothing loads a module on hotplug,
+# and the kernel cannot load one itself. One module a line, "#" begins a
+# comment; a module another one here depends on needs no line.
+# Each is =m in board/rk3566/linux.d; linux/tests/test_kernel_drivers.py holds
+# the two together.
+
+# Network file systems: before anything brings a network up.
+nfs
+nfsv3
+nfsv4
+# pNFS layouts and Kerberos, which the NFS client asks the kernel for by name
+nfs_layout_nfsv41_files
+nfs_layout_flexfiles
+rpcsec_gss_krb5
+cifs
+
+# The Wi-Fi stack (brings cfg80211), there whether a radio is or not, as before
+mac80211
+
+# USB network adapters, docks and a phone's tethering. The PHY driver goes
+# before asix, which would otherwise take the generic one.
+ax88796b
+usbnet
+r8152
+rtl8150
+asix
+ax88179_178a
+cdc_ether
+cdc_ncm
+rndis_host
+r8153_ecm
+
+# USB drives.
+sd_mod
+usb-storage
+ums-alauda
+ums-datafab
+ums-eneub6250
+ums-freecom
+ums-isd200
+ums-jumpshot
+ums-karma
+ums-onetouch
+ums-realtek
+ums-sddr09
+ums-sddr55
+ums-usbat
+uas
+
+# Controllers, keyboards and other HID devices' own drivers. A pad that came up
+# as a plain HID device is taken over when its driver arrives.
+xpad
+# HID over classic Bluetooth, which bluetoothd cannot load itself
+hidp
+hid-a4tech
+hid-alps
+hid-axff
+hid-belkin
+hid-betopff
+hid-cherry
+hid-chicony
+hid-corsair
+hid-corsair-void
+hid-cp2112
+hid-dr
+hid-elo
+hid-emsff
+hid-ezkey
+hid-gaff
+hid-gembird
+hid-gyration
+hid-icade
+hid-kensington
+hid-keytouch
+hid-kye
+hid-lcpower
+hid-led
+hid-lenovo
+hid-lg-g15
+hid-logitech
+hid-logitech-dj
+hid-logitech-hidpp
+hid-magicmouse
+hid-microsoft
+hid-monterey
+hid-multitouch
+hid-nintendo
+hid-ntrig
+hid-ortek
+hid-penmount
+hid-petalynx
+hid-pl
+hid-plantronics
+hid-playstation
+hid-primax
+hid-prodikeys
+hid-rmi
+hid-roccat
+hid-roccat-arvo
+hid-roccat-common
+hid-roccat-isku
+hid-roccat-kone
+hid-roccat-koneplus
+hid-roccat-konepure
+hid-roccat-kovaplus
+hid-roccat-lua
+hid-roccat-pyra
+hid-roccat-ryos
+hid-roccat-savu
+hid-saitek
+hid-samsung
+hid-sensor-custom
+hid-sensor-hub
+hid-sjoy
+hid-sony
+hid-speedlink
+hid-steelseries
+hid-steelseries-arctis
+hid-sunplus
+hid-thrustmaster
+hid-tivo
+hid-tmff
+hid-topseed
+hid-twinhan
+hid-uclogic
+hid-waltop
+hid-wiimote
+hid-xinmo
+hid-zpff
+hid-zydacron
+wacom
+
+# USB sound and MIDI. BusyBox's modprobe gives snd-usb-audio the command line's
+# snd_usb_audio.index, as the built-in driver took it.
+snd-usb-audio
+snd-seq
+snd-seq-midi
+snd-seq-dummy
+snd-hrtimer
+
+# IPsec: the kernel asks for each by name when a rule uses it. xfrm4_tunnel is
+# the IP-in-IP half of IPCOMP, which nothing depends on.
+xfrm_user
+af_key
+ah4
+esp4
+ipcomp
+xfrm4_tunnel
+
+# Small parts that were built in: the SMB compression helpers, the crypto API's
+# compressors and /proc/config.gz.
+smb_compress
+lzo
+lzo-rle
+lz4
+lz4hc
+zstd
+configs

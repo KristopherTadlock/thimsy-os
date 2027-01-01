@@ -1,0 +1,158 @@
+# A smaller kernel for U-Boot to read and unpack (DECISIONS.md CU-BOOT-1S-KERNEL-SIZE).
+# SPDX-License-Identifier: MIT
+#
+# Two kinds of lines. Drivers and file systems the menu does not need are modules:
+# the family's late-modules list (rootfs-overlay/usr/share/thimsy/family/rk3566/
+# late-modules) has D12drivers load them after Nano's menu, all of them, hardware
+# or not, since nothing loads a module on hotplug and the kernel loads none itself.
+# A line added as =m needs its module in that list, or one that depends on it.
+# Below them, what no device tree of the family has the hardware for.
+# linux/tests/test_kernel_drivers.py holds both.
+
+# --- Modules: HID devices' own drivers (the HID core, hid-generic, usbhid, uhid stay) ---
+CONFIG_HID_A4TECH=m
+CONFIG_HID_ACRUX=m
+CONFIG_HID_BELKIN=m
+CONFIG_HID_BETOP_FF=m
+CONFIG_HID_CHERRY=m
+CONFIG_HID_CHICONY=m
+CONFIG_HID_CORSAIR=m
+CONFIG_HID_PRODIKEYS=m
+CONFIG_HID_CP2112=m
+CONFIG_HID_DRAGONRISE=m
+CONFIG_HID_EMS_FF=m
+CONFIG_HID_ELO=m
+CONFIG_HID_EZKEY=m
+CONFIG_HID_GEMBIRD=m
+CONFIG_HID_KEYTOUCH=m
+CONFIG_HID_KYE=m
+CONFIG_HID_UCLOGIC=m
+CONFIG_HID_WALTOP=m
+CONFIG_HID_GYRATION=m
+CONFIG_HID_ICADE=m
+CONFIG_HID_TWINHAN=m
+CONFIG_HID_KENSINGTON=m
+CONFIG_HID_LCPOWER=m
+CONFIG_HID_LED=m
+CONFIG_HID_LENOVO=m
+CONFIG_HID_LOGITECH=m
+CONFIG_HID_LOGITECH_DJ=m
+CONFIG_HID_LOGITECH_HIDPP=m
+CONFIG_HID_MAGICMOUSE=m
+CONFIG_HID_MONTEREY=m
+CONFIG_HID_MULTITOUCH=m
+CONFIG_HID_NTRIG=m
+CONFIG_HID_ORTEK=m
+CONFIG_HID_PANTHERLORD=m
+CONFIG_HID_PENMOUNT=m
+CONFIG_HID_PETALYNX=m
+CONFIG_HID_PLANTRONICS=m
+CONFIG_HID_PRIMAX=m
+CONFIG_HID_ROCCAT=m
+CONFIG_HID_SAITEK=m
+CONFIG_HID_SAMSUNG=m
+CONFIG_HID_SPEEDLINK=m
+CONFIG_HID_STEELSERIES=m
+CONFIG_HID_SUNPLUS=m
+CONFIG_HID_RMI=m
+CONFIG_HID_GREENASIA=m
+CONFIG_HID_SMARTJOYPLUS=m
+CONFIG_HID_TIVO=m
+CONFIG_HID_TOPSEED=m
+CONFIG_HID_THINGM=m
+CONFIG_HID_THRUSTMASTER=m
+CONFIG_HID_WACOM=m
+CONFIG_HID_WIIMOTE=m
+CONFIG_HID_XINMO=m
+CONFIG_HID_ZEROPLUS=m
+CONFIG_HID_ZYDACRON=m
+CONFIG_HID_SENSOR_HUB=m
+CONFIG_HID_SENSOR_CUSTOM_SENSOR=m
+CONFIG_HID_ALPS=m
+
+# --- Modules: USB drives (and the disk layer under them) ---
+CONFIG_SCSI=m
+CONFIG_USB_STORAGE=m
+CONFIG_USB_STORAGE_REALTEK=m
+CONFIG_USB_STORAGE_DATAFAB=m
+CONFIG_USB_STORAGE_FREECOM=m
+CONFIG_USB_STORAGE_ISD200=m
+CONFIG_USB_STORAGE_USBAT=m
+CONFIG_USB_STORAGE_SDDR09=m
+CONFIG_USB_STORAGE_SDDR55=m
+CONFIG_USB_STORAGE_JUMPSHOT=m
+CONFIG_USB_STORAGE_ALAUDA=m
+CONFIG_USB_STORAGE_ONETOUCH=m
+CONFIG_USB_STORAGE_KARMA=m
+CONFIG_USB_STORAGE_ENE_UB6250=m
+CONFIG_USB_UAS=m
+
+# --- Modules: USB network adapters not named elsewhere, and the PHY driver asix binds ---
+CONFIG_USB_RTL8150=m
+CONFIG_AX88796B_PHY=m
+
+# --- Modules: USB sound and MIDI ---
+CONFIG_SND_USB_AUDIO=m
+CONFIG_SND_SEQUENCER=m
+# needs: CONFIG_SND_SEQUENCER
+CONFIG_SND_SEQ_DUMMY=m
+CONFIG_SND_HRTIMER=m
+
+# --- Modules: compressors only modules use, and /proc/config.gz ---
+CONFIG_CRYPTO_LZO=m
+CONFIG_CRYPTO_LZ4=m
+CONFIG_CRYPTO_LZ4HC=m
+CONFIG_CRYPTO_ZSTD=m
+CONFIG_IKCONFIG=m
+# needs: CONFIG_IKCONFIG
+CONFIG_IKCONFIG_PROC=y
+
+# --- Modules: IPsec (XFRM's netlink interface, PF_KEY, AH, ESP, IPCOMP over IPv4; their XFRM helpers and tunnel4 come
+# with them). The XFRM core, CONFIG_XFRM, is a bool and stays built in. ---
+CONFIG_XFRM_USER=m
+CONFIG_NET_KEY=m
+CONFIG_INET_AH=m
+CONFIG_INET_ESP=m
+CONFIG_INET_IPCOMP=m
+
+# --- Out: other SoCs' clocks ---
+# CONFIG_CLK_RK3576 is not set
+# CONFIG_CLK_RK3562 is not set
+# CONFIG_CLK_RV1126B is not set
+# --- Out: panels no tree names (the family's are himax, magnachip, nv3051d, st7701, st7703 and rocknix's generic DSI) ---
+# CONFIG_DRM_PANEL_ELIDA_KD35T133 is not set
+# CONFIG_DRM_PANEL_JADARD_JD9365DA_H3 is not set
+# CONFIG_DRM_PANEL_MIPI_DBI is not set
+# --- Out: blocks the RK3566 does not have ---
+# CONFIG_ARM_SMMU is not set
+# CONFIG_ARM_SMMU_V3 is not set
+# CONFIG_TCG_TPM is not set
+# CONFIG_SERIAL_AMBA_PL011 is not set
+# CONFIG_ARM_SCPI_PROTOCOL is not set
+# CONFIG_ARM_FFA_TRANSPORT is not set
+# CONFIG_PHY_ROCKCHIP_DP is not set
+# CONFIG_PHY_ROCKCHIP_EMMC is not set
+# CONFIG_PHY_ROCKCHIP_DPHY_RX0 is not set
+# CONFIG_PHY_ROCKCHIP_INNO_CSIDPHY is not set
+# CONFIG_PHY_ROCKCHIP_INNO_HDMI is not set
+# CONFIG_PHY_ROCKCHIP_PCIE is not set
+# CONFIG_PHY_ROCKCHIP_SNPS_PCIE3 is not set
+# CONFIG_PHY_ROCKCHIP_USB is not set
+# CONFIG_ROCKCHIP_PHY is not set
+# --- Out: chips on no board ---
+# CONFIG_REGULATOR_ACT8865 is not set
+# CONFIG_REGULATOR_TPS6586X is not set
+# CONFIG_MFD_TPS6586X is not set
+# CONFIG_REGULATOR_GPIO is not set
+# CONFIG_REGULATOR_VCTRL is not set
+# CONFIG_REGULATOR_VIRTUAL_CONSUMER is not set
+# CONFIG_REGULATOR_USERSPACE_CONSUMER is not set
+# CONFIG_TOUCHSCREEN_ATMEL_MXT is not set
+# CONFIG_I2C_HID_OF_GOODIX is not set
+# CONFIG_SENSORS_PWM_FAN is not set
+# CONFIG_LEDS_IS31FL32XX is not set
+# CONFIG_SPI_ROCKCHIP is not set
+# CONFIG_KEYBOARD_GPIO_POLLED is not set
+# CONFIG_GAMEPORT is not set
+# CONFIG_SND_SOC_ROCKCHIP_PDM is not set
+# CONFIG_SND_SOC_ROCKCHIP_SPDIF is not set
