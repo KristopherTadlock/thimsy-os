@@ -40,7 +40,8 @@ static_assert(std::string_view(pp::kKeepRunningPkgsKey) == android::keeprule::kB
 static_assert(std::string_view(pp::kDpadAxisKey) == android::dpadaxis::kModeKey &&
               std::string_view(pp::kDpadAxisResetKey) == android::dpadaxis::kResetKey &&
               std::string_view(pp::kDpadAxisKeptKey) == android::dpadaxis::kKeptKey &&
-              std::string_view(pp::kDpadAxisSaidKey) == android::dpadaxis::kSaidKey, "D-pad Acts As");
+              std::string_view(pp::kDpadAxisSaidKey) == android::dpadaxis::kSaidKey &&
+              std::string_view(pp::kDpadAxisDefaultKey) == android::dpadaxis::kDefaultKey, "D-pad Acts As");
 static_assert(std::string_view(pp::kBrowserHintShownKey) == android::browserpad::kHintShownKey &&
               std::string_view(pp::kBrowserHintSaidKey) == android::browserpad::kHintSaidKey, "the browser's hint");
 static_assert(pm::PlayerPlan::kBuiltIn == Players::kBuiltIn, "the built-in pad is player 1");
@@ -136,14 +137,19 @@ void Router::followDpadAxis() {
     const std::string stored = host_->get(pp::kDpadAxisKey);
     if (!dpadAxisRead_) {
         dpadAxisRead_ = true;
-        dpadAxis_ = da::atStart(stored, da::resets(host_->get(pp::kDpadAxisResetKey)), host_->get(pp::kDpadAxisKeptKey),
-                                spec_.sticks);
+        const bool reset = da::resets(host_->get(pp::kDpadAxisResetKey));
+        const std::string kept = host_->get(pp::kDpadAxisKeptKey);
+        dpadAxis_ = da::atStart(stored, reset, kept, spec_.sticks);
+        dpadAxisChosen_ = !reset && kept == da::name(dpadAxis_);
     } else {
         da::Mode mode;
         if (da::parse(stored, &mode) && da::allowed(mode, spec_.sticks) && mode != dpadAxis_) {
             dpadAxis_ = mode;
             dpadAxisSay_ = true;
+            dpadAxisChosen_ = true;
             host_->route(std::string("d-pad direction: ") + da::name(mode) + " (the menu's)");
+            storeDpadAxis(/*choice=*/true);
+            return;
         }
     }
     storeDpadAxis();
@@ -156,7 +162,8 @@ void Router::chooseDpadAxis(da::Mode mode) {
     }
     dpadAxis_ = mode;
     dpadAxisSay_ = true;
-    storeDpadAxis();
+    dpadAxisChosen_ = true;
+    storeDpadAxis(/*choice=*/true);
     host_->route(std::string("d-pad direction: ") + da::name(mode));
     if (!merger_) return;
     std::vector<OutEvent> out;
@@ -167,7 +174,21 @@ void Router::chooseDpadAxis(da::Mode mode) {
 void Router::resetDpadAxis() {
     if (!dpadAxisRead_ || !da::offered(spec_.sticks) || !da::resets(host_->get(pp::kDpadAxisResetKey))) return;
     dpadAxisSay_ = false;
+    dpadAxisChosen_ = false;
     dpadAxis_ = da::Mode::Dpad;
+    storeDpadAxis();
+}
+
+void Router::startDpadAxis() {
+    if (!dpadAxisRead_ || !da::offered(spec_.sticks)) return;
+    const std::string published = host_->get(pp::kDpadAxisDefaultKey);
+    const bool reset = da::resets(host_->get(pp::kDpadAxisResetKey));
+    da::Default d;
+    dpadAxisExplicit_ = da::shownDefault(published, spec_.sticks, &d) && da::isExplicit(d.source);
+    const da::Mode mode = da::atLaunch(published, reset, host_->get(pp::kDpadAxisKeptKey), dpadAxis_, spec_.sticks);
+    if (reset || mode != dpadAxis_) dpadAxisSay_ = false;   // a default, like a reset, is not said
+    dpadAxis_ = mode;
+    dpadAxisChosen_ = !reset && host_->get(pp::kDpadAxisKeptKey) == da::name(mode);
     storeDpadAxis();
 }
 
@@ -177,11 +198,16 @@ void Router::dpadForMenu() {
     chooseDpadAxis(da::Mode::Dpad);
 }
 
-void Router::storeDpadAxis() {
+void Router::storeDpadAxis(bool choice) {
     const std::string mode = da::name(dpadAxis_);
     if (host_->get(pp::kDpadAxisKey) != mode) host_->set(pp::kDpadAxisKey, mode);
-    const std::string kept = da::resets(host_->get(pp::kDpadAxisResetKey)) ? std::string() : mode;
-    if (host_->get(pp::kDpadAxisKeptKey) != kept) host_->set(pp::kDpadAxisKeptKey, kept);
+    const std::string was = host_->get(pp::kDpadAxisKeptKey);
+    const bool reset = da::resets(host_->get(pp::kDpadAxisResetKey));
+    // The reset just turned off: the mode the player chose is the one kept from now.
+    if (dpadAxisReset_ && !reset && dpadAxisChosen_) choice = true;
+    dpadAxisReset_ = reset;
+    const std::string kept = da::keptAfter(reset, choice, dpadAxis_, was, spec_.sticks);
+    if (was != kept) host_->set(pp::kDpadAxisKeptKey, kept);
 }
 
 void Router::orientDpad(bool mouseMode, std::vector<OutEvent>* out) {
@@ -1484,7 +1510,10 @@ void Router::followGame() {
     const std::string definition = launch.empty() ? std::string() : host_->get(pp::kGameDefinitionKey);
     if (launch != hot_.launch()) {
         const da::Mode left = dpadAxis_;
-        resetDpadAxis();
+        const bool leftExplicit = dpadAxisExplicit_;
+        const bool leftChosen = dpadAxisChosen_;
+        if (launch.empty()) resetDpadAxis();
+        else startDpadAxis();
         browser_.opened();
         browserHintDone_ = false;
         // The session hears a changed value only: the next browser's hint has to be one.
@@ -1494,21 +1523,32 @@ void Router::followGame() {
         // game gets every held key let go, the press that resumed it among them.
         const std::string was = hot_.launch();
         if (!was.empty() && host_->get(pp::kKeepRunningKey) == "1") {
-            goneLaunches_.push_back({was, left});
+            goneLaunches_.push_back({was, left, leftExplicit, leftChosen});
             if (goneLaunches_.size() > kGoneLaunchesKept) goneLaunches_.erase(goneLaunches_.begin());
         }
         const auto back = std::find_if(goneLaunches_.begin(), goneLaunches_.end(),
                                        [&launch](const GoneLaunch& g) { return g.launch == launch; });
         if (!launch.empty() && back != goneLaunches_.end()) {
             // Going home and back is no end and no start of it: its d-pad is as it was.
-            if (dpadAxisRead_ && da::offered(spec_.sticks) && da::resets(host_->get(pp::kDpadAxisResetKey))) {
-                dpadAxis_ = back->dpadAxis;
+            if (dpadAxisRead_ && da::offered(spec_.sticks)) {
+                // Reset on, or a mode the player set for it: as it was left. Else the kept choice, and where a
+                // default could have replaced it, again as it was left.
+                const bool reset = da::resets(host_->get(pp::kDpadAxisResetKey));
+                da::Mode kept = da::Mode::Dpad;
+                const std::string stored = host_->get(pp::kDpadAxisKeptKey);
+                const bool haveKept = !stored.empty() && da::parse(stored, &kept) && da::allowed(kept, spec_.sticks);
+                if (reset || back->dpadExplicit) dpadAxis_ = back->dpadAxis;
+                else if (haveKept) dpadAxis_ = kept;
+                else if (da::defaultsShown(spec_.sticks)) dpadAxis_ = back->dpadAxis;
+                dpadAxisExplicit_ = back->dpadExplicit;
+                dpadAxisChosen_ = haveKept && !reset && !back->dpadExplicit ? true : back->dpadChosen;
                 storeDpadAxis();
             }
             goneLaunches_.erase(back);
             releaseIntoGame();
         }
     }
+    bool switched = false;
     bool read = !launch.empty() && launch != hot_.launch();
     if (read) {
         profilesGame_ = gamePid;
@@ -1516,7 +1556,7 @@ void Router::followGame() {
         // Parity item 4: a switch starts a new game under the same stage, whose pid replaces the old
         // one's after a gap with none (Between). Its profiles are read once, when its pid appears; the
         // launch's first game, whose pid follows the stage's, was read with the launch.
-        read = !profilesGame_.empty();
+        read = switched = !profilesGame_.empty();
         profilesGame_ = gamePid;
     }
     if (read) {
@@ -1527,6 +1567,8 @@ void Router::followGame() {
         hot_.setProfiles(std::move(profiles));
     }
     followGamePid(gamePid, launch == hot_.launch());
+    // A switch of game under one stage is a start: Nano published its default before the old game was closed.
+    if (switched) startDpadAxis();
     hot_.setGame(definition, launch, now_, &hotOut_);
     chords_.setOwnMenu(hot_.opensMenu(), hot_.menuButton());
     hot_.setStage(!stagePid.empty());

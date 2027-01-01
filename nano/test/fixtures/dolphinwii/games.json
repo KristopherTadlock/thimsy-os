@@ -44,6 +44,7 @@
   {
    "id3": "SF8",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Donkey Kong Country Returns",
    "reason": "2 = jump (right face), 1 = grab (bottom), R1/R2 = roll, pound and blow.",
@@ -78,6 +79,7 @@
   {
    "id3": "RFE",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Fire Emblem: Radiant Dawn",
    "reason": "Native Classic Controller support, no motion.",
@@ -160,6 +162,7 @@
   {
    "id3": "SUK",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Kirby's Return to Dream Land",
    "reason": "Sideways only; shake = R1/R2.",
@@ -493,6 +496,7 @@
   {
    "id3": "R3O",
    "profile": "Thimsy Metroid Other M",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Metroid: Other M",
    "reason": "Hold L2 for first person.",
@@ -630,6 +634,7 @@
   {
    "id3": "RKM",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Mortal Kombat: Armageddon",
    "reason": "The Classic Controller works in all modes; no gestures.",
@@ -663,6 +668,7 @@
   {
    "id3": "SMN",
    "profile": "Thimsy NSMB Wii",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "New Super Mario Bros. Wii",
    "reason": "Sideways, shake on R1/R2, tilt on the right stick.",
@@ -707,6 +713,7 @@
   {
    "id3": "RPB",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Pokemon Battle Revolution",
    "reason": "Full D-pad menu mode.",
@@ -731,6 +738,7 @@
   {
    "id3": "SOJ",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Rayman Origins",
    "reason": "Native Classic Controller support.",
@@ -1024,6 +1032,7 @@
   {
    "id3": "R8P",
    "profile": "Thimsy Super Paper Mario",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Super Paper Mario",
    "reason": "Sideways; Tippi = hold R2, point with the right stick, plus Wii A (L1); stylish moves = R1.",
@@ -1315,6 +1324,7 @@
   {
    "id3": "RB6",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Bomberman",
    "reason": "Held sideways; GameCube pads count as extra players, so they are unplugged.",
@@ -1339,6 +1349,7 @@
   {
    "id3": "WM8",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Bomberman Blast",
    "reason": "Held sideways; GameCube pads count as extra players, so they are unplugged.",
@@ -2169,6 +2180,7 @@
   {
    "id3": "ST7",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Fortune Street",
    "reason": "Played with the remote sideways, every player.",
@@ -2198,6 +2210,7 @@
   {
    "id3": "RGS",
    "profile": "default",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Ghost Squad",
    "reason": "Wii Remote and Nunchuk, every player.",
@@ -2345,6 +2358,7 @@
   {
    "id3": "RG2",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Guilty Gear XX Accent Core",
    "reason": "Native Classic Controller support, every player.",
@@ -2394,6 +2408,7 @@
   {
    "id3": "R3N",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Guilty Gear XX Accent Core Plus",
    "reason": "Native Classic Controller support, every player.",
@@ -2520,6 +2535,7 @@
   {
    "id3": "RK5",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Kirby's Epic Yarn",
    "reason": "Played with the remote sideways, every player.",
@@ -2979,6 +2995,7 @@
   {
    "id3": "RM8",
    "profile": "Thimsy Party",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Mario Party 8",
    "reason": "Upright for pointing, L3 turns the remote sideways and back; big gestures only partly work.",
@@ -3043,6 +3060,7 @@
   {
    "id3": "SSQ",
    "profile": "Thimsy Party",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Mario Party 9",
    "reason": "Upright for pointing, L3 turns the remote sideways and back; big gestures only partly work.",
@@ -3112,6 +3130,7 @@
   {
    "id3": "RMK",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Mario Sports Mix",
    "reason": "Played with the remote sideways, every player.",
@@ -3914,6 +3933,7 @@
   {
    "id3": "S2L",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "PokePark 2: Wonders Beyond",
    "reason": "Held sideways; in the attractions, Wonder Flight steers by tilt, which is not bound.",
@@ -4118,6 +4138,7 @@
   {
    "id3": "R7P",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Punch-Out!!",
    "reason": "Sideways 1 and 2 punch; with a Nunchuk the game wants real punches.",
@@ -4347,6 +4368,7 @@
   {
    "id3": "SBD",
    "profile": "default",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Resident Evil: The Darkside Chronicles",
    "reason": "Wii Remote and Nunchuk, every player.",
@@ -4444,6 +4466,7 @@
   {
    "id3": "RSS",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Samurai Shodown Anthology",
    "reason": "Native Classic Controller support, every player.",
@@ -4614,6 +4637,7 @@
   {
    "id3": "RNC",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "SNK Arcade Classics Vol. 1",
    "reason": "Native Classic Controller support, every player.",
@@ -4628,6 +4652,7 @@
   {
    "id3": "RJZ",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "SNK Arcade Classics Vol. 1",
    "reason": "Native Classic Controller support, every player.",
@@ -4773,6 +4798,7 @@
   {
    "id3": "SVM",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Super Mario All-Stars: 25th Anniversary Edition",
    "reason": "Native Classic Controller support, every player.",
@@ -4939,6 +4965,7 @@
   {
    "id3": "RF7",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "Tatsunoko vs. Capcom: Cross Generation of Heroes",
    "reason": "Native Classic Controller support, every player.",
@@ -5001,6 +5028,7 @@
   {
    "id3": "RKF",
    "profile": "Thimsy Classic",
+   "dpad": "dpad",
    "sidevice0": 0,
    "title": "The King of Fighters Collection: The Orochi Saga",
    "reason": "Native Classic Controller support, every player.",
@@ -5196,6 +5224,7 @@
   {
    "id3": "SUP",
    "profile": "Thimsy Party",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Wii Party",
    "reason": "Upright for pointing, L3 turns the remote sideways and back; big gestures only partly work; House Party games need real remotes.",
@@ -5352,6 +5381,7 @@
   {
    "id3": "SIL",
    "profile": "Thimsy Sideways",
+   "dpad": "dpad",
    "sidevice0": null,
    "title": "Worms: Battle Islands",
    "reason": "Played with the remote sideways, every player.",

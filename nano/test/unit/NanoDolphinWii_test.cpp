@@ -242,6 +242,35 @@ TEST(DolphinWiiData, EveryGameNamesAShippedProfile) {
     }
 }
 
+// The games whose shipped layout plays on the D-pad keep it as their default on a device with no left stick
+// (CU-DPAD-AXIS-13): these and no others, each with a D-pad bound in its profile.
+TEST(DolphinWiiData, TheGamesThatKeepTheDpad) {
+    const std::set<std::string> want = {"SF8", "SUK", "RPB", "RB6", "WM8", "ST7", "RK5", "RMK", "S2L", "R7P",
+                                        "SIL", "SMN", "R8P", "R3O", "RSS", "RNC", "RJZ", "SVM", "RKF", "RGS",
+                                        "SBD", "RM8", "SSQ", "SUP", "RG2", "R3N", "SOJ", "RF7", "RKM", "RFE"};
+    std::set<std::string> got;
+    for (const auto& g : data().games) {
+        if (!g.dpad) continue;
+        got.insert(g.id3);
+        const dolwii::Profile* p = data().profile(g.profile == "default" ? dolwii::kDefaultProfile : g.profile);
+        ASSERT_NE(nullptr, p) << g.id3;
+        EXPECT_NE(std::string::npos, p->text.find("D-Pad/")) << g.id3 << " " << p->name;
+    }
+    EXPECT_EQ(want, got);
+}
+
+TEST(DolphinWiiData, TheShippedDpadDefault) {
+    const std::string dolphin = dolwii::kPackage, mmjr = dolwii::kPackageMmjr;
+    EXPECT_TRUE(dolwii::shipsDpad(data(), dolphin, true, true, "SF8E01"));
+    EXPECT_TRUE(dolwii::shipsDpad(data(), mmjr, true, true, "SF8P01"));
+    EXPECT_FALSE(dolwii::shipsDpad(data(), dolphin, false, true, "SF8E01"));    // Wii Layouts off
+    EXPECT_FALSE(dolwii::shipsDpad(data(), dolphin, true, false, "SF8E01"));    // a GameCube disc
+    EXPECT_FALSE(dolwii::shipsDpad(data(), "com.retroarch.aarch64", true, true, "SF8E01"));
+    EXPECT_FALSE(dolwii::shipsDpad(data(), dolphin, true, true, "RUUE01"));     // a Nunchuk game
+    EXPECT_FALSE(dolwii::shipsDpad(data(), dolphin, true, true, "ZZZE01"));     // not in the table
+    EXPECT_FALSE(dolwii::shipsDpad(data(), dolphin, true, true, "SF8"));        // no disc id
+}
+
 // One of each kind of the multiplayer games.
 TEST(DolphinWiiData, MultiplayerGamesTakeTheirLayout) {
     const std::pair<const char*, const char*> kSome[] = {

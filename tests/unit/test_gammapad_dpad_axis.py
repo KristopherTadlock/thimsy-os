@@ -14,7 +14,8 @@ DPAD = "frameworks/base/cmds/gammaos-nano/NanoDpadAxis.h"
 CUT = ("void GamepadManager::launchedAgain(", "void GamepadManager::startSlotSession(", "void GamepadManager::endSlotSession() {",
        "void GamepadManager::followSession() {", "void GamepadManager::followDpadAxis() {",
        "void GamepadManager::chooseDpadAxis(", "void GamepadManager::resetDpadAxis() {", "void GamepadManager::dpadForMenu() {",
-       "void GamepadManager::storeDpadAxis() {", "void GamepadManager::tellDpadAxis() {", "void GamepadManager::slotTick() {")
+       "void GamepadManager::storeDpadAxis(bool choice) {",
+       "void GamepadManager::startDpadAxis(", "void GamepadManager::tellDpadAxis() {", "void GamepadManager::slotTick() {")
 
 HARNESS = r'''
 #include <android-base/logging.h>
@@ -59,7 +60,7 @@ public:
     android::base::CachedProperty mDpadAxisProp{da::kModeKey}, mDpadResetProp{da::kResetKey}, mBuiltinSticksProp{da::kBuiltinSticksKey};
     da::Sticks mSticks;
     da::Mode mDpadMode = da::Mode::Dpad;
-    bool mDpadRead = false, mDpadSay = false, mDpadReset = true, mGameHasPad = true, mMenu = false;
+    bool mDpadChosen = false, mDpadFresh = false, mDpadRead = false, mDpadSay = false, mDpadReset = true, mGameHasPad = true, mMenu = false;
     bool mSessionFromFg = false, mSessionsFound = false, mSlotsDirty = false, mSlotInitDone = true, mCompanionRetry = false;
     int mDpadWait = 0;
     int64_t mSessionSeq = 0;
@@ -87,7 +88,8 @@ public:
     void chooseDpadAxis(da::Mode mode);
     void resetDpadAxis();
     void dpadForMenu();
-    void storeDpadAxis();
+    void storeDpadAxis(bool choice = false);
+    void startDpadAxis(const std::string& pkg, bool fromFg);
     void tellDpadAxis();
     void slotTick();
 
@@ -110,7 +112,7 @@ static int failed = 0;
 static std::string prop(const char* key) { return android::base::GetProperty(key, ""); }
 static void clean() {
     for (const char* key : {da::kModeKey, da::kResetKey, da::kKeptKey, da::kSaidKey, "sys.gammaos.gamepad.session",
-                            "sys.gammaos.gamepad.fg_pkg"}) android::base::SetProperty(key, "");
+                            "sys.gammaos.gamepad.fg_pkg", da::kDefaultKey}) android::base::SetProperty(key, "");
 }
 
 int main() {
@@ -202,6 +204,133 @@ int main() {
         m.mMenu = true;   // the buttons are Nano's menu's
         m.dpadForMenu();
         EXPECT(m.mDpadMode == da::Mode::Both);
+    }
+    {   // Nano's default comes with a game's session, for its package and Nano's own runner only
+        clean();
+        GamepadManager m;
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.one");
+        m.session("1;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Left && prop(da::kModeKey) == "left" && prop(da::kSaidKey) == "");
+        m.session("2;app.other");   // written for another package
+        EXPECT(m.mDpadMode == da::Mode::Dpad);
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.two");
+        m.session("3;runner:one");
+        EXPECT(m.mDpadMode == da::Mode::Left);
+        m.session("4;");   // the end: a new number with no package
+        EXPECT(m.mDpadMode == da::Mode::Dpad);
+    }
+    {   // the same app launched again takes the new default
+        clean();
+        GamepadManager m;
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.one");
+        m.session("1;app.one");
+        android::base::SetProperty(da::kDefaultKey, "right;game;app.one");
+        m.session("2;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Right);
+    }
+    {   // an app Android brought up by itself takes none
+        clean();
+        GamepadManager m;
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.one");
+        m.front("app.one");
+        EXPECT(m.mDpadMode == da::Mode::Dpad);
+    }
+    {   // the daemon starting again in a game applies nothing
+        clean();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.game");
+        android::base::SetProperty("sys.gammaos.gamepad.session", "7;app.game");
+        android::base::SetProperty("sys.gammaos.gamepad.fg_pkg", "app.game");
+        GamepadManager m;
+        m.followDpadAxis();
+        m.turn();
+        EXPECT(m.mDpadMode == da::Mode::Dpad);
+    }
+    {   // reset off: a default is not kept, the player's choice comes back, the game's own setting comes first
+        clean();
+        android::base::SetProperty(da::kResetKey, "0");
+        GamepadManager m;
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.one");
+        m.session("1;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Left && prop(da::kKeptKey) == "");
+        m.chooseDpadAxis(da::Mode::Right);
+        EXPECT(prop(da::kKeptKey) == "right");
+        m.session("2;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Right);
+        android::base::SetProperty(da::kDefaultKey, "dpad;game;app.one");
+        m.session("3;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Dpad && prop(da::kKeptKey) == "right");
+    }
+    {   // with a left stick nothing is taken
+        clean();
+        android::base::SetProperty(da::kBuiltinSticksKey, "left");
+        GamepadManager m;
+        android::base::SetProperty(da::kBuiltinSticksKey, "left");
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "right;game;app.one");
+        m.session("1;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Dpad);
+    }
+    {   // Quick Resume: the runner's session, then the handoff to RetroArch, both take RetroArch's default
+        clean();
+        GamepadManager m;
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.retroarch");
+        m.session("1;runner:libretro");
+        EXPECT(m.mDpadMode == da::Mode::Left);
+        m.session("2;app.retroarch");
+        EXPECT(m.mDpadMode == da::Mode::Left && prop(da::kModeKey) == "left");
+    }
+    for (bool adopted : {true, false}) {   // the runner's session is there before gammapad's first look at the mode
+        clean();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.retroarch");
+        GamepadManager m;
+        if (adopted) {   // as slotStart does with a standing runner session
+            m.mSticks = {false, false};
+            m.startSlotSession("runner:libretro", false);
+        } else {   // written between the daemon's start and its first tick
+            m.mSessionSeqTracker.initFrom("");
+            m.mStarted = true;
+            m.followDpadAxis();
+            android::base::SetProperty("sys.gammaos.gamepad.session", "1;runner:libretro");
+        }
+        m.turn();
+        EXPECT(m.mDpadMode == da::Mode::Left && m.mTransformer->mode == da::Mode::Left);
+    }
+    {   // an emulator kept running and brought back keeps its mode
+        clean();
+        GamepadManager m;
+        m.turn();
+        android::base::SetProperty(da::kDefaultKey, "dpad;game;app.one");
+        m.session("1;app.one");
+        m.chooseDpadAxis(da::Mode::Right);
+        android::base::SetProperty(da::kDefaultKey, da::keepValue("app.one").c_str());
+        m.session("2;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Right);
+        m.session("3;app.two");
+        EXPECT(m.mDpadMode == da::Mode::Dpad);
+    }
+    {   // the reset turned off keeps the mode the player chose, and not a default
+        clean();
+        android::base::SetProperty(da::kDefaultKey, "left;builtin;app.one");
+        GamepadManager m;
+        m.turn();
+        m.session("1;app.one");
+        android::base::SetProperty(da::kResetKey, "0");
+        m.turn();
+        EXPECT(prop(da::kKeptKey) == "");
+        android::base::SetProperty(da::kResetKey, "1");
+        m.turn();
+        m.chooseDpadAxis(da::Mode::Right);
+        m.turn();
+        android::base::SetProperty(da::kResetKey, "0");
+        m.turn();
+        EXPECT(prop(da::kKeptKey) == "right");
+        m.session("2;app.one");
+        EXPECT(m.mDpadMode == da::Mode::Right);
     }
     std::printf("done, %d failed\n", failed);
     return failed ? 1 : 0;

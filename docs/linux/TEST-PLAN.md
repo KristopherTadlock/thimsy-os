@@ -1165,3 +1165,12 @@ The checks of the card itself, of the starts and of updates are in TODO.md, "The
 - [ ] Copy a file over one that exists and cancel: the file is still there and the log says it stays.
 - [ ] Fill the card: the computer says there is no room, and the half file is gone.
 - [ ] Copy a file of more than 4 GiB to an exFAT card: it arrives whole.
+
+### D-pad Default (CU-DPAD-AXIS-10 to -13): written and host-tested, on no device
+- [ ] RG ARC-D: a Dreamcast, a PS2 and a GameCube game start with the left stick on the D-pad, a SNES game and a naomi game with the D-pad; the menus keep the D-pad. After each game the D-pad again.
+- [ ] RG ARC-D: D-pad Default in a system's editor, in Game Options, in the game's option menu (XMB and Minima) and in Quick Menu > Controller over a game; a game's setting wins over its system's; all usable with the controller alone. The Quick Menu row changes the next start, not the running game.
+- [ ] RG ARC-D: the default holds from Recently Played, the Recently Played list outside the menu, a launch from over a running game, Quick Resume after a restart, a multi-disc game, and an emulator opened from Applications.
+- [ ] RG ARC-D with Keep Running: home and back keeps a mode chosen by hotkey; with Reset D-pad After Each Game off a chosen mode stays, and a game's or system's setting still applies.
+- [ ] RG ARC-D with a controller merged in: its D-pad and sticks are unchanged.
+- [ ] RG Cube: no D-pad Default row anywhere, and no game starts differently.
+- [ ] Android, once a handheld is given `"sticks"`: the checks above, and on a Wii game marked in games.json (Donkey Kong Country Returns) the D-pad stays a D-pad, with Wii Layouts off it follows the Wii setting.

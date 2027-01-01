@@ -233,6 +233,7 @@ bool parseGames(const std::string& json, Data* out) {
         x.profile = g.getString("profile");
         x.others = g.getString("others");
         x.title = g.getString("title");
+        x.dpad = g.getString("dpad") == "dpad";
         if (const njson::Value* s = g.find("sidevice0"); s && s->isNumber()) x.sidevice0 = s->asInt(-1);
         // A 3-letter id names the file: letters and digits only.
         if (x.id3.size() != 3 || x.profile.empty() ||
@@ -250,6 +251,14 @@ bool parseGames(const std::string& json, Data* out) {
             if (!s.name.empty() && s.sha256.size() == 64) out->history.push_back(s);
         }
     return true;
+}
+
+bool shipsDpad(const Data& d, const std::string& package, bool layoutsOn, bool isWii, const std::string& id6) {
+    if (!layoutsOn || !isWii || id6.size() != 6 || (package != kPackage && package != kPackageMmjr)) return false;
+    const std::string id3 = id6.substr(0, 3);
+    for (const auto& g : d.games)
+        if (g.id3 == id3) return g.dpad;
+    return false;
 }
 
 bool loadData(const std::string& dir, Data* out, std::string* why) {

@@ -4096,6 +4096,7 @@ static void clearLaunchSignals() {
 namespace {
 struct LaunchRecord {
     std::string time, launchRom, system, game, gameCore;
+    std::string dpadDefault, dpadGame;   // the running game's D-pad default and key (NanoDpadDefaults.h)
 };
 LaunchRecord launchRecordNow() {
     LaunchRecord r;
@@ -4104,6 +4105,8 @@ LaunchRecord launchRecordNow() {
     r.system = android::base::GetProperty("sys.gammaos.nano.launch_system", "");
     r.game = android::base::GetProperty("sys.gammaos.nano.launch_game", "");
     r.gameCore = android::base::GetProperty("sys.gammaos.nano.launch_game_core", "");
+    r.dpadDefault = android::base::GetProperty(dpadaxis::kDefaultKey, "");
+    r.dpadGame = readPathFile(dpaddefault::kRunningGameFile);
     if (r.game.empty() && !r.time.empty()) {   // a path too long for a property: setLaunchGame's file
         const std::string f = readPathFile(kLaunchGameFile);
         if (f.size() > r.time.size() && f.compare(0, r.time.size() + 1, r.time + "\n") == 0)
@@ -4116,6 +4119,8 @@ void restoreLaunchRecord(const LaunchRecord& r) {
     commitLaunch(LaunchTuple().romPath(r.launchRom));
     android::base::SetProperty("sys.gammaos.nano.launch_time", r.time);   // before the game: its file names it
     commitLaunch(LaunchTuple().game(r.system, r.game, r.gameCore));
+    commitLaunch(LaunchTuple().dpadDefault(r.dpadDefault));
+    writePathFile(dpaddefault::kRunningGameFile, r.dpadGame);
 }
 }  // namespace
 
@@ -4333,6 +4338,10 @@ void NanoMenu::overlayLaunchCommand(const std::string& pkg, const std::string& a
         // here, on the worker (nothing waits on the render or input thread), and not at all when no
         // gammapad runs to answer (appSessionAnswered). The same package continues
         // its session (a relaunch keeps the idle slots); another package ends the old one.
+        // D-pad Acts As's default, resolved here (a Wii disc's read can block on a share) and published
+        // before gammapad's session and the start; a switch of game under one stage reads it too.
+        if (!keys.dpadKey.empty()) dpadLaunchGame(keys.dpadKey, keys.rom, keys.system, pkg);
+        else if (!keys.dpadApp.empty()) commitLaunch(LaunchTuple().dpadDefault(keys.dpadApp));
         if (startsApp) {
             const int seq = appSessionWrite(pkg);
             if (seq > 0 && appSessionAnswered() && !appSessionWait(seq, nullptr))
@@ -4469,7 +4478,7 @@ void NanoMenu::overlayPrimeResume(const LaunchKeys& keys) {
             return;
         case LaunchKeys::Prime::Set: break;
     }
-    setQrRomPath(keys.rom);   // Quick Resume runs what was launched: a chosen disc's own file too
+    setQrRomPath(keys.rom, keys.dpadKey);   // Quick Resume runs what was launched: a chosen disc's own file too
     property_set("persist.gammaos.nano.qr_core", keys.core.c_str());
     property_set("persist.gammaos.nano.qr_prepared", "1");
     property_set("persist.gammaos.nano.qr_game_name", keys.qrName.c_str());
@@ -4481,6 +4490,10 @@ void NanoMenu::overlayPrimeResume(const LaunchKeys& keys) {
     property_set("sys.gammaos.nano.cache_ready", "0");
     property_set("sys.gammaos.nano.cache_op", "populate");
     ALOGI("overlay: primed Quick Resume (qr_core=%s, rom=%s)", keys.core.c_str(), keys.rom.c_str());
+}
+
+bool NanoMenu::overlayKeptRunning(const std::string& pkg) {
+    return backgroundHas(pkg) && !overlayGetPids(pkg.c_str()).empty();
 }
 
 bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
@@ -4505,6 +4518,13 @@ bool NanoMenu::overlayLaunchPackage(const std::string& pkg) {
         // the next boot has no game to resume (launchInstalledApp's rule at the home).
         keys.record = LaunchKeys::Record::App;
         keys.prime = LaunchKeys::Prime::Clear;
+        keys.dpadApp = dpadAppValue(pkg);   // an emulator opened with no game
+        // The game Nano started last, kept running and brought back: its record stays.
+        dpaddefault::Running run;
+        if (keys.dpadApp == dpadaxis::keepValue(pkg) &&
+            dpaddefault::parseRunning(readPathFile(dpaddefault::kRunningGameFile), &run) &&
+            dpaddefault::runningBehind(run, pkg))
+            keys.record = LaunchKeys::Record::None;
         // Where the platform lists the browsers, a page opened before (overlayLaunchUrl) is not this
         // app's: the browser started from Applications restores its own tabs (CU-BROWSER).
         if (nanoplat::get().emulators->listsBrowsers()) commitLaunch(LaunchTuple().intent(""));
@@ -5104,6 +5124,7 @@ void NanoMenu::overlayLaunchGame() {
     std::string romPath, romDir, coreSo, launchPkg, launchIntent, launchArgs, romName;
     bool standalone;
     bool fromRecent = false;
+    std::string dpadShortname;
     if (mXmbSystemIndex == -1) {                  // Recently Played
         if (mXmbGameIndex < 0 || mXmbGameIndex >= (int)mXmbRecent.size()) return;
         XmbRecentEntry re = mXmbRecent[mXmbGameIndex];
@@ -5111,6 +5132,7 @@ void NanoMenu::overlayLaunchGame() {
         romPath = re.romPath; romDir = re.romDir; coreSo = re.coreSo;
         launchPkg = re.launchPkg; launchIntent = re.launchIntent; standalone = re.standalone;
         romName = re.displayName; fromRecent = true;
+        dpadShortname = re.systemName;
         // The system's extra launch args, while the entry still uses that system's emulator.
         const int si = recentSystemIndex(re);
         if (si >= 0 && mXmbSystems[si].launchIntent == re.launchIntent)
@@ -5122,6 +5144,7 @@ void NanoMenu::overlayLaunchGame() {
         romPath = sys.roms[mXmbGameIndex]; romDir = sys.romDir; coreSo = sys.coreSo;
         launchPkg = sys.launchPkg; launchIntent = sys.launchIntent; launchArgs = sys.launchArgs;
         standalone = sys.isStandalone();
+        dpadShortname = sys.shortname;
         if (mXmbGameIndex < (int)sys.displayNames.size())
             romName = sys.displayNames[mXmbGameIndex];
     }
@@ -5256,6 +5279,7 @@ void NanoMenu::overlayLaunchGame() {
     keys.record = LaunchKeys::Record::Game;
     keys.system = romDir;
     keys.rom = gameFile;
+    keys.dpadKey = dpadKeyOf(romDir, dpadShortname, romPath);   // the library entry (the playlist), not the disc
     if (!standalone && !coreSo.empty()) keys.core = "/data/data/com.retroarch.aarch64/cores/" + coreSo;
     // Thimsy's arcade remap (NanoArcadeRemap.h) runs in overlayLaunchCommand's worker, once the app
     // under the overlay is closed and before RetroArch starts.

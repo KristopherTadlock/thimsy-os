@@ -19274,7 +19274,7 @@ index 20b108caa40..48622b684a0 100644
  }
 \ No newline at end of file
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
-index 41460c4134e..ffe79c60e23 100644
+index 41460c4134e..61a31ff47a7 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/ar.json
 @@ -1,4 +1,8 @@
@@ -20401,7 +20401,7 @@ index 41460c4134e..ffe79c60e23 100644
   "This Device": "هذا الجهاز",
   "This build does not include the Syncthing service.": "هذا الإصدار لا يتضمن خدمة Syncthing.",
   "Transferred": "المنقول",
-@@ -1822,82 +1749,2226 @@
+@@ -1822,82 +1749,2231 @@
   "{1} devices": "{1} أجهزة",
   "{1}, {2} files": "{1}، {2} ملفات",
   "Choose a folder on internal storage or on an SD card.": "اختر مجلداً في وحدة التخزين الداخلية أو على بطاقة SD.",
@@ -22676,7 +22676,12 @@ index 41460c4134e..ffe79c60e23 100644
 + "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "وظيفة D-Pad المدمج في الألعاب. يغيّرها أيضًا زر الوظيفة أو تركيبة الاختصارات + اتجاه. لا يتغير D-Pad في وحدة التحكم المتصلة.",
 + "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "يمكن تغيير هذا داخل لعبة أو تطبيق. المتصفح ووضع الماوس يستخدمان D-Pad بنفسيهما.",
 + "Reset D-pad After Each Game": "إعادة ضبط D-Pad بعد كل لعبة",
-+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "تشغيل: يعود D-Pad إلى وضعه العادي عند بدء لعبة أو تطبيق أو إنهائه. إيقاف: يبقى اختيارك.",
++ "D-pad Default": "الوضع الافتراضي لـ D-Pad",
++ "D-pad Default for This Game": "الوضع الافتراضي لـ D-Pad لهذه اللعبة",
++ "Default (%s)": "افتراضي (%s)",
++ "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform has its own setting.": "تشغيل: تبدأ كل لعبة بإعداد D-Pad الافتراضي لها. إيقاف: يبقى اختيارك، ما لم يكن للعبة أو للمنصة إعدادها الخاص.",
++ "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.": "وظيفة D-Pad المدمج عند بدء لعبة من هذا النظام. إعداد اللعبة نفسها له الأولوية.",
++ "What the built-in D-pad is as this game starts. System Default uses the one for its game system.": "وظيفة D-Pad المدمج عند بدء هذه اللعبة. «افتراضي النظام» يستخدم إعداد نظام اللعبة.",
 + "Left Stick, Buttons: Right Stick": "العصا اليسرى, الأزرار: العصا اليمنى",
 + "D-pad: Normal": "D-Pad: عادي",
 + "D-pad: Left Stick": "D-Pad: العصا اليسرى",
@@ -22692,10 +22697,10 @@ index 41460c4134e..ffe79c60e23 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
 new file mode 100644
-index 00000000000..2047a6267a4
+index 00000000000..c64ba414b66
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/da.json
-@@ -0,0 +1,3974 @@
+@@ -0,0 +1,3979 @@
 +{
 + "Player %d": "Spiller %d",
 + "This controller": "Denne controller",
@@ -26656,7 +26661,12 @@ index 00000000000..2047a6267a4
 + "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Hvad det indbyggede D-Pad er i spil. Funktionsknappen eller genvejskombinationen + en retning ændrer det også. D-Pad på en tilsluttet controller ændres ikke.",
 + "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Dette kan ændres i et spil eller en app. Browseren og Musetilstand bruger selv D-Pad.",
 + "Reset D-pad After Each Game": "Nulstil D-Pad efter hvert spil",
-+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Til: D-Pad er igen et D-Pad, når et spil eller en app starter eller slutter. Fra: dit valg bevares.",
++ "D-pad Default": "D-Pad-standard",
++ "D-pad Default for This Game": "D-Pad-standard for dette spil",
++ "Default (%s)": "Standard (%s)",
++ "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform has its own setting.": "Til: hvert spil starter med sin standardindstilling for D-Pad. Fra: dit valg bevares, medmindre spillet eller platformen har sin egen indstilling.",
++ "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.": "Hvad det indbyggede D-Pad er, når et spil til dette system starter. Spillets egen indstilling går forud.",
++ "What the built-in D-pad is as this game starts. System Default uses the one for its game system.": "Hvad det indbyggede D-Pad er, når dette spil starter. Systemstandard bruger indstillingen for spillets system.",
 + "Left Stick, Buttons: Right Stick": "Venstre stick, Knapper: Højre stick",
 + "D-pad: Normal": "D-Pad: Normal",
 + "D-pad: Left Stick": "D-Pad: Venstre stick",
@@ -26671,7 +26681,7 @@ index 00000000000..2047a6267a4
 + "Preparing PortMaster.": "Klargør PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
-index 807f860d69d..344f1e98db4 100644
+index 807f860d69d..ed4b16ed144 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/de.json
 @@ -1,4 +1,8 @@
@@ -27798,7 +27808,7 @@ index 807f860d69d..344f1e98db4 100644
   "This Device": "Dieses Gerät",
   "This build does not include the Syncthing service.": "Dieser Build enthält den Syncthing-Dienst nicht.",
   "Transferred": "Übertragen",
-@@ -1820,82 +1747,2228 @@
+@@ -1820,82 +1747,2233 @@
   "{1} devices": "{1} Geräte",
   "{1}, {2} files": "{1}, {2} Dateien",
   "Choose a folder on internal storage or on an SD card.": "Wähle einen Ordner im internen Speicher oder auf einer SD-Karte.",
@@ -30075,7 +30085,12 @@ index 807f860d69d..344f1e98db4 100644
 + "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Was das eingebaute D-Pad in Spielen ist. Die Funktionstaste oder die Hotkey-Kombination + eine Richtung ändert es auch. Das D-Pad eines verbundenen Controllers bleibt unverändert.",
 + "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Das lässt sich in einem Spiel oder einer App ändern. Der Browser und der Mausmodus nutzen das D-Pad selbst.",
 + "Reset D-pad After Each Game": "D-Pad nach jedem Spiel zurücksetzen",
-+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Ein: Das D-Pad ist wieder ein D-Pad, wenn ein Spiel oder eine App startet oder endet. Aus: Deine Wahl bleibt.",
++ "D-pad Default": "D-Pad-Standard",
++ "D-pad Default for This Game": "D-Pad-Standard für dieses Spiel",
++ "Default (%s)": "Standard (%s)",
++ "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform has its own setting.": "Ein: Jedes Spiel startet mit seiner D-Pad-Standardeinstellung. Aus: Deine Wahl bleibt, außer das Spiel oder die Plattform hat eine eigene Einstellung.",
++ "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.": "Was das eingebaute D-Pad ist, wenn ein Spiel dieses Systems startet. Die Einstellung des Spiels hat Vorrang.",
++ "What the built-in D-pad is as this game starts. System Default uses the one for its game system.": "Was das eingebaute D-Pad ist, wenn dieses Spiel startet. Systemstandard verwendet die Einstellung des Spielsystems.",
 + "Left Stick, Buttons: Right Stick": "Linker Stick, Tasten: Rechter Stick",
 + "D-pad: Normal": "D-Pad: Normal",
 + "D-pad: Left Stick": "D-Pad: Linker Stick",
@@ -30091,10 +30106,10 @@ index 807f860d69d..344f1e98db4 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
 new file mode 100644
-index 00000000000..0d89f3440d5
+index 00000000000..3bbee663235
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/el.json
-@@ -0,0 +1,3974 @@
+@@ -0,0 +1,3979 @@
 +{
 + "Player %d": "Παίκτης %d",
 + "This controller": "Αυτό το χειριστήριο",
@@ -34055,7 +34070,12 @@ index 00000000000..0d89f3440d5
 + "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Τι είναι το ενσωματωμένο D-Pad στα παιχνίδια. Το κουμπί λειτουργίας ή ο συνδυασμός συντομεύσεων + μια κατεύθυνση το αλλάζει επίσης. Το D-Pad ενός συνδεδεμένου χειριστηρίου δεν αλλάζει.",
 + "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Αυτό αλλάζει μέσα σε παιχνίδι ή εφαρμογή. Ο browser και η Λειτουργία ποντικιού χρησιμοποιούν τα ίδια το D-Pad.",
 + "Reset D-pad After Each Game": "Επαναφορά D-Pad μετά από κάθε παιχνίδι",
-+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Ναι: το D-Pad γίνεται ξανά D-Pad όταν ξεκινά ή τελειώνει ένα παιχνίδι ή μια εφαρμογή. Όχι: η επιλογή σας μένει.",
++ "D-pad Default": "Προεπιλογή D-Pad",
++ "D-pad Default for This Game": "Προεπιλογή D-Pad για αυτό το παιχνίδι",
++ "Default (%s)": "Προεπιλογή (%s)",
++ "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform has its own setting.": "Ναι: κάθε παιχνίδι ξεκινά με την προεπιλεγμένη ρύθμιση D-Pad. Όχι: η επιλογή σας μένει, εκτός αν το παιχνίδι ή η πλατφόρμα έχει δική του ρύθμιση.",
++ "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.": "Τι είναι το ενσωματωμένο D-Pad όταν ξεκινά ένα παιχνίδι αυτού του συστήματος. Προηγείται η ρύθμιση του ίδιου του παιχνιδιού.",
++ "What the built-in D-pad is as this game starts. System Default uses the one for its game system.": "Τι είναι το ενσωματωμένο D-Pad όταν ξεκινά αυτό το παιχνίδι. Η προεπιλογή συστήματος χρησιμοποιεί τη ρύθμιση του συστήματος του παιχνιδιού.",
 + "Left Stick, Buttons: Right Stick": "Αριστερός μοχλός, Κουμπιά: Δεξιός μοχλός",
 + "D-pad: Normal": "D-Pad: Κανονικό",
 + "D-pad: Left Stick": "D-Pad: Αριστερός μοχλός",
@@ -34070,7 +34090,7 @@ index 00000000000..0d89f3440d5
 + "Preparing PortMaster.": "Προετοιμασία του PortMaster."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
-index 8735fdbe40f..bb12df07454 100644
+index 8735fdbe40f..3cfe5cbc003 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/es.json
 @@ -1,4 +1,8 @@
@@ -35228,7 +35248,7 @@ index 8735fdbe40f..bb12df07454 100644
   "This Device": "Este dispositivo",
   "This build does not include the Syncthing service.": "Esta compilación no incluye el servicio Syncthing.",
   "Transferred": "Transferido",
-@@ -1834,82 +1747,2228 @@
+@@ -1834,82 +1747,2233 @@
   "{1} devices": "{1} dispositivos",
   "{1}, {2} files": "{1}, {2} archivos",
   "Choose a folder on internal storage or on an SD card.": "Elige una carpeta en el almacenamiento interno o en una tarjeta SD.",
@@ -37505,7 +37525,12 @@ index 8735fdbe40f..bb12df07454 100644
 + "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Qué es la cruceta integrada en los juegos. El botón de función o la combinación de atajos + una dirección también la cambia. La cruceta de un mando conectado no cambia.",
 + "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Esto se puede cambiar en un juego o una app. El navegador y el Modo ratón usan la cruceta.",
 + "Reset D-pad After Each Game": "Restablecer cruceta tras cada juego",
-+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Sí: la cruceta vuelve a ser cruceta al empezar o terminar un juego o una app. No: se mantiene tu elección.",
++ "D-pad Default": "Cruceta predeterminada",
++ "D-pad Default for This Game": "Cruceta predeterminada para este juego",
++ "Default (%s)": "Predeterminado (%s)",
++ "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform has its own setting.": "Sí: cada juego empieza con su ajuste predeterminado de la cruceta. No: se mantiene tu elección, salvo que el juego o la plataforma tenga su propio ajuste.",
++ "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.": "Qué es la cruceta integrada al empezar un juego de este sistema. El ajuste del propio juego tiene prioridad.",
++ "What the built-in D-pad is as this game starts. System Default uses the one for its game system.": "Qué es la cruceta integrada al empezar este juego. Predeterminado del sistema usa el ajuste del sistema del juego.",
 + "Left Stick, Buttons: Right Stick": "Stick izquierdo, Botones: Stick derecho",
 + "D-pad: Normal": "Cruceta: Normal",
 + "D-pad: Left Stick": "Cruceta: Stick izquierdo",
@@ -37521,10 +37546,10 @@ index 8735fdbe40f..bb12df07454 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
 new file mode 100644
-index 00000000000..437c089e995
+index 00000000000..dbd68ce961e
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fi.json
-@@ -0,0 +1,3974 @@
+@@ -0,0 +1,3979 @@
 +{
 + "Player %d": "Pelaaja %d",
 + "This controller": "Tämä ohjain",
@@ -41485,7 +41510,12 @@ index 00000000000..437c089e995
 + "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Mikä sisäänrakennettu D-Pad on peleissä. Myös toimintopainike tai pikanäppäinyhdistelmä + suunta vaihtaa sen. Yhdistetyn ohjaimen D-Pad ei muutu.",
 + "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Tämän voi vaihtaa pelissä tai sovelluksessa. Selain ja Hiiritila käyttävät D-Padia itse.",
 + "Reset D-pad After Each Game": "Palauta D-Pad jokaisen pelin jälkeen",
-+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Päällä: D-Pad on taas D-Pad, kun peli tai sovellus alkaa tai päättyy. Pois: valintasi säilyy.",
++ "D-pad Default": "D-Padin oletus",
++ "D-pad Default for This Game": "Tämän pelin D-Pad-oletus",
++ "Default (%s)": "Oletus (%s)",
++ "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform has its own setting.": "Päällä: jokainen peli alkaa omalla D-Pad-oletusasetuksellaan. Pois: valintasi säilyy, ellei pelillä tai alustalla ole omaa asetusta.",
++ "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.": "Mikä sisäänrakennettu D-Pad on, kun tämän järjestelmän peli alkaa. Pelin oma asetus menee edelle.",
++ "What the built-in D-pad is as this game starts. System Default uses the one for its game system.": "Mikä sisäänrakennettu D-Pad on, kun tämä peli alkaa. Järjestelmän oletus käyttää pelin järjestelmän asetusta.",
 + "Left Stick, Buttons: Right Stick": "Vasen sauva, Painikkeet: Oikea sauva",
 + "D-pad: Normal": "D-Pad: Normaali",
 + "D-pad: Left Stick": "D-Pad: Vasen sauva",
@@ -41500,7 +41530,7 @@ index 00000000000..437c089e995
 + "Preparing PortMaster.": "Valmistellaan PortMasteria."
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
-index 0ced4d0cba7..de5c3f58174 100644
+index 0ced4d0cba7..10fd66a5e10 100644
 --- a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/fr.json
 @@ -1,4 +1,8 @@
@@ -42628,7 +42658,7 @@ index 0ced4d0cba7..de5c3f58174 100644
   "This Device": "Cet appareil",
   "This build does not include the Syncthing service.": "Cette version n'inclut pas le service Syncthing.",
   "Transferred": "Transféré",
-@@ -1820,82 +1747,2228 @@
+@@ -1820,82 +1747,2233 @@
   "{1} devices": "{1} appareils",
   "{1}, {2} files": "{1}, {2} fichiers",
   "Choose a folder on internal storage or on an SD card.": "Choisissez un dossier sur le stockage interne ou sur une carte SD.",
@@ -44905,7 +44935,12 @@ index 0ced4d0cba7..de5c3f58174 100644
 + "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "Ce qu'est le D-Pad intégré dans les jeux. Le bouton de fonction ou la combinaison de raccourcis + une direction le change aussi. Le D-Pad d'une manette connectée ne change pas.",
 + "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "Cela se change dans un jeu ou une appli. Le navigateur et le Mode souris utilisent eux-mêmes le D-Pad.",
 + "Reset D-pad After Each Game": "Réinitialiser le D-Pad après chaque jeu",
-+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "Activé : le D-Pad redevient un D-Pad quand un jeu ou une appli démarre ou se termine. Désactivé : votre choix est gardé.",
++ "D-pad Default": "D-Pad par défaut",
++ "D-pad Default for This Game": "D-Pad par défaut pour ce jeu",
++ "Default (%s)": "Par défaut (%s)",
++ "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform has its own setting.": "Activé : chaque jeu démarre avec son réglage de D-Pad par défaut. Désactivé : votre choix est gardé, sauf si le jeu ou la plateforme a son propre réglage.",
++ "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.": "Ce qu'est le D-Pad intégré au démarrage d'un jeu de ce système. Le réglage propre au jeu passe avant.",
++ "What the built-in D-pad is as this game starts. System Default uses the one for its game system.": "Ce qu'est le D-Pad intégré au démarrage de ce jeu. Défaut du système utilise le réglage du système du jeu.",
 + "Left Stick, Buttons: Right Stick": "Stick gauche, Boutons: Stick droit",
 + "D-pad: Normal": "D-Pad: Normal",
 + "D-pad: Left Stick": "D-Pad: Stick gauche",
@@ -44921,10 +44956,10 @@ index 0ced4d0cba7..de5c3f58174 100644
  }
 diff --git a/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
 new file mode 100644
-index 00000000000..80e346c191f
+index 00000000000..f8f63950633
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/ps3xmb/i18n/he.json
-@@ -0,0 +1,3974 @@
+@@ -0,0 +1,3979 @@
 +{
 + "Player %d": "שחקן %d",
 + "This controller": "הבקר הזה",
@@ -48885,7 +48920,12 @@ index 00000000000..80e346c191f
 + "What the built-in D-pad is in games. The function button or the hotkey combo + a direction changes it too. A connected controller's D-pad is not changed.": "מה ה-D-Pad המובנה עושה במשחקים. גם לחצן הפונקציה או צירוף מקשי הקיצור + כיוון משנים זאת. ה-D-Pad של בקר מחובר לא משתנה.",
 + "This can be changed in a game or app. The browser and Mouse Mode use the D-pad themselves.": "אפשר לשנות זאת במשחק או באפליקציה. הדפדפן ומצב עכבר משתמשים ב-D-Pad בעצמם.",
 + "Reset D-pad After Each Game": "איפוס D-Pad אחרי כל משחק",
-+ "On: the D-pad is a D-pad again when a game or app starts or ends. Off: your choice stays.": "פועל: ה-D-Pad חוזר להיות D-Pad כשמשחק או אפליקציה מתחילים או מסתיימים. כבוי: הבחירה שלך נשמרת.",
++ "D-pad Default": "ברירת מחדל ל-D-Pad",
++ "D-pad Default for This Game": "ברירת מחדל ל-D-Pad למשחק הזה",
++ "Default (%s)": "ברירת מחדל (%s)",
++ "On: each game starts with its default D-pad setting. Off: your choice stays, unless the game or platform has its own setting.": "פועל: כל משחק מתחיל עם הגדרת ברירת המחדל שלו ל-D-Pad. כבוי: הבחירה שלך נשמרת, אלא אם למשחק או לפלטפורמה יש הגדרה משלהם.",
++ "What the built-in D-pad is as a game of this system starts. A game's own setting comes first.": "מה ה-D-Pad המובנה עושה כשמשחק של המערכת הזו מתחיל. ההגדרה של המשחק עצמו קודמת.",
++ "What the built-in D-pad is as this game starts. System Default uses the one for its game system.": "מה ה-D-Pad המובנה עושה כשהמשחק הזה מתחיל. ברירת המחדל של המערכת משתמשת בהגדרה של מערכת המשחק.",
 + "Left Stick, Buttons: Right Stick": "מקל שמאלי, לחצנים: מקל ימני",
 + "D-pad: Normal": "D-Pad: רגיל",
 + "D-pad: Left Stick": "D-Pad: מקל שמאלי",

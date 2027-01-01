@@ -42,6 +42,7 @@
 #include <GLES2/gl2.h>
 
 #include "NanoMenuDrm.h"
+#include "NanoDpadDefaults.h"   // a deleted game's D-pad default goes with it
 #include "NanoMenuUtils.h"
 #include "NanoHotkeys.h"   // nanohotkeys::arcadeRemap before a RetroArch launch
 #include "NanoMenu.h"
@@ -3400,6 +3401,17 @@ void NanoMenu::gameDelete(bool withMedia) {
         esdeForgetGameMedia(f);
     }
     if (!picked.empty()) setGameEmulators(picked, nullptr);
+    // And the game's D-pad default (NanoDpadDefaults.h), by each of its files' names.
+    {
+        const dpaddefault::Store store = dpaddefault::load(dpaddefault::kStoreFile);
+        const std::string platform = dpaddefault::platformOf(sys.romDir, sys.shortname);
+        for (const auto& f : files) {
+            const std::string key = dpaddefault::gameKey(platform, f, sys.romDir);
+            if (store.games.count(key) &&
+                !dpaddefault::save(dpaddefault::kStoreFile, dpaddefault::Section::Game, key, std::nullopt))
+                ALOGW("NanoMenu: %s not written", dpaddefault::kStoreFile);
+        }
+    }
     if (favs) saveFavorites();
     if (recents) saveXmbRecent();
     if (names) saveRomNameOverrides();
@@ -3899,7 +3911,8 @@ void NanoMenu::launchInstalledApp(const std::string& pkg, bool returnToApps) {
             .app(pkg.c_str())
             .launchedPkg(pkg.c_str())
             .romPath("")
-            .core(""));
+            .core("")
+            .dpadDefault(dpadAppValue(pkg)));   // an emulator opened with no game
     if (!plain.empty() && intentFile[0]) commitLaunch(LaunchTuple().intent(plainWrote ? "file" : ""));
     property_set("sys.gammaos.nano.return_apps", returnToApps ? "1" : "0");
     armAppLaunchTrigger();
@@ -4586,6 +4599,11 @@ void NanoMenu::launchXmbGame() {
             std::swap(mXmbRecent, saved); // restore in-memory order
         }
 
+        // D-pad Acts As's default, from the library entry (the playlist), not the disc played.
+        const int dpadSi = recentSystemIndex(re);
+        const std::string dpadDir = dpadSi >= 0 ? mXmbSystems[dpadSi].romDir : re.romDir;
+        const std::string dpadKey =
+                dpadKeyOf(dpadDir, dpadSi >= 0 ? mXmbSystems[dpadSi].shortname : re.systemName, re.romPath);
         if (re.standalone) {
             // Thimsy's Wii Remote layouts (NanoDolphinWii.h) before Dolphin starts, as the game list's launch.
             if (re.launchPkg == "org.dolphinemu.dolphinemu")
@@ -4598,6 +4616,7 @@ void NanoMenu::launchXmbGame() {
                     .romPath("")
                     .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, gameFile)
                     .core(""));
+            dpadLaunchGame(dpadKey, gameFile, dpadDir, re.launchPkg);
 
             // A standalone app (PPSSPP, WatermelonDS, etc.) has no Quick Resume:
             // clear any stale prime so the next nano start does not auto-resume an
@@ -4610,6 +4629,7 @@ void NanoMenu::launchXmbGame() {
                     .romPath(gameFile)
                     .game(recentSystemIndex(re) >= 0 ? mXmbSystems[recentSystemIndex(re)].romDir : re.romDir, gameFile,
                           corePath));
+            dpadLaunchGame(dpadKey, gameFile, dpadDir, "com.retroarch.aarch64");
             nanohotkeys::arcadeRemap(corePath, re.romPath);
             commitLaunch(LaunchTuple()
                     .core(corePath)
@@ -4619,7 +4639,7 @@ void NanoMenu::launchXmbGame() {
             property_set("sys.gammaos.nano.cache_ready", "0");
             property_set("sys.gammaos.nano.cache_op", "populate");
             if (mQuickResumeEnabled) {
-                setQrRomPath(gameFile);   // Quick Resume runs what was launched: a chosen disc's own file too
+                setQrRomPath(gameFile, dpadKey);   // Quick Resume runs what was launched: a chosen disc's own file too
                 android::base::SetProperty("persist.gammaos.nano.qr_core", corePath);
                 property_set("persist.gammaos.nano.qr_prepared", "1");
                 std::string gameName;
@@ -4757,6 +4777,8 @@ void NanoMenu::launchXmbGame() {
                 .romPath("")
                 .game(sys.romDir, fullRomPath)
                 .core(""));
+        dpadLaunchGame(dpadKeyOf(sys.romDir, sys.shortname, sys.roms[gameIdx]), fullRomPath, sys.romDir,
+                       sys.launchPkg);
 
         // A standalone app (PPSSPP, WatermelonDS, etc.) has no Quick Resume:
         // clear any stale prime so the next nano start does not auto-resume an
@@ -4771,6 +4793,8 @@ void NanoMenu::launchXmbGame() {
         commitLaunch(LaunchTuple()
                 .romPath(gameFile)
                 .game(sys.romDir, gameFile, corePath));
+        const std::string dpadKey = dpadKeyOf(sys.romDir, sys.shortname, sys.roms[gameIdx]);
+        dpadLaunchGame(dpadKey, gameFile, sys.romDir, "com.retroarch.aarch64");
         nanohotkeys::arcadeRemap(corePath, romPath);   // Thimsy's arcade remap, before RetroArch starts
         commitLaunch(LaunchTuple()
                 .core(corePath)
@@ -4781,7 +4805,7 @@ void NanoMenu::launchXmbGame() {
         property_set("sys.gammaos.nano.cache_op", "populate");
 
         if (mQuickResumeEnabled) {
-            setQrRomPath(gameFile);   // Quick Resume runs what was launched: a chosen disc's own file too
+            setQrRomPath(gameFile, dpadKey);   // Quick Resume runs what was launched: a chosen disc's own file too
             android::base::SetProperty("persist.gammaos.nano.qr_core", corePath);
             property_set("persist.gammaos.nano.qr_prepared", "1");
             std::string gameName;

@@ -262,6 +262,11 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] The page's own button leaves full screen, and B then goes back at once. The same after a second entry, and in a second tab.
 - [ ] Touch and the pointer hit the player's controls in full screen; the tab bar (Select held) still shows.
 
+### D-pad Default (CU-DPAD-AXIS-10 to -13, 2026-12-30): written and host-tested, on no device
+- [ ] Device checks: docs/linux/TEST-PLAN.md, "D-pad Default".
+- [ ] **Owner:** confirm the unsure Wii games RM8 SSQ SUP RG2 R3N SOJ RF7 RKM RFE (marked D-pad), and STK, RY4, RPU, SAU (left as Left Stick).
+- [ ] **Owner:** with Reset D-pad After Each Game off, a kept choice comes before a Wii game's shipped D-pad; and should naomi and atomiswave start with Left Stick too?
+
 ### Browser layouts (CU-BROWSER-PADS, 2026-12-30): written and host-tested, on no device
 - [ ] RG ARC-D, the browser for the first time: the first press shows the hint for 8 seconds, on two lines at most, with A, L2, R2 and Select. A second launch and a restart show none; if the first one was not seen, the next launch shows it. Once in a language with long words (German, Russian).
 - [ ] RG ARC-D: the D-pad moves the pointer at once, a tap a few pixels, a held direction across the screen in a little over a second. A small link and a long way are both comfortable; say if the speed is not.

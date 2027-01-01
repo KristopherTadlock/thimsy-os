@@ -612,6 +612,7 @@ sys.gammaos.gamepad.browser_layout_said
 sys.gammaos.gamepad.builtin_sticks
 sys.gammaos.gamepad.calibrating
 sys.gammaos.gamepad.dpad_axis
+sys.gammaos.gamepad.dpad_axis_default
 sys.gammaos.gamepad.dpad_axis_said
 sys.gammaos.gamepad.fg_live
 sys.gammaos.gamepad.fg_pkg

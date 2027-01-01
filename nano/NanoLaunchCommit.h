@@ -46,6 +46,7 @@ enum class LaunchKey {
     HandoffFired,  // sys.gammaos.nano.handoff_fired
     PendingExit,   // sys.gammaos.nano.pending_exit
     DoLaunch,      // sys.gammaos.nano.do_launch
+    DpadDefault,   // sys.gammaos.gamepad.dpad_axis_default (NanoDpadAxis.h), after Rom/RomPath/Game
     Retroarch,     // service.bootanim.nano_retroarch
 };
 
@@ -75,6 +76,7 @@ struct LaunchTuple {
     LaunchTuple& handoffFired(std::string v) { return put(LaunchKey::HandoffFired, std::move(v)); }
     LaunchTuple& pendingExit(std::string v) { return put(LaunchKey::PendingExit, std::move(v)); }
     LaunchTuple& doLaunch(std::string v) { return put(LaunchKey::DoLaunch, std::move(v)); }
+    LaunchTuple& dpadDefault(std::string v) { return put(LaunchKey::DpadDefault, std::move(v)); }
     LaunchTuple& retroarch(std::string v) { return put(LaunchKey::Retroarch, std::move(v)); }
 
  private:

@@ -1,3 +1,5 @@
-# D-pad Acts As, header-only (NanoDpadAxis.h).
+# D-pad Acts As, header-only (NanoDpadAxis.h), and its defaults per platform and per game (NanoDpadDefaults.cpp).
 [test-unit]
+NanoDpadDefaults.cpp
 test/unit/NanoDpadAxis_test.cpp
+test/unit/NanoDpadDefaults_test.cpp
