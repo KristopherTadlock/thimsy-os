@@ -7663,10 +7663,10 @@ index 00000000000..b1d8dc3bf56
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp b/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp
 new file mode 100644
-index 00000000000..b4c4ef39995
+index 00000000000..5c050a9a0bb
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/compat/src/ndk_media_ffmpeg.cpp
-@@ -0,0 +1,1961 @@
+@@ -0,0 +1,1973 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -9066,8 +9066,19 @@ index 00000000000..b4c4ef39995
 +            reopenSoftware(c);
 +            return;
 +        }
++        // Parameters made from a MediaFormat do not tell the depth: ask what came out.
++        if (!nm::policy().takes(nm::ff::decodedStreamOf(c->hwCodec, c->ctx))) {
++            ALOGI("video: %s in hardware gives frames Nano cannot show: software", nm::codecName(c->hwCodec));
++            reopenSoftware(c);
++            return;
++        }
 +    }
 +    c->firstFrameSeen = true;
++    if (c->hardware && c->sink && c->sink->takeCopyFailure()) {
++        nm::policy().report(c->hwCodec, nm::Failure::kDecode);
++        reopenSoftware(c);
++        return;
++    }
 +    const int64_t us = f->best_effort_timestamp != AV_NOPTS_VALUE ? f->best_effort_timestamp : f->pts;
 +    if (nm::ff::isHardwareFrame(f)) {
 +        if (c->trial.hardwareFrame()) nm::policy().worked(c->hwCodec);
@@ -9435,6 +9446,7 @@ index 00000000000..b4c4ef39995
 +    if (!c->frame) c->frame = av_frame_alloc();
 +    if (!c->packet) c->packet = av_packet_alloc();
 +    c->trial = nm::HwTrial();
++    if (c->sink) c->sink->takeCopyFailure();   // one left by the video before
 +    if (!c->frame || !c->packet || !openDecoder(c, true)) {
 +        releaseAll(c);
 +        return AMEDIA_ERROR_UNKNOWN;

@@ -29782,10 +29782,10 @@ index 3e5649a1b3c..cb1ca772f92 100644
      int mOutRate = 0;
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoIdlePolicy.h b/frameworks/base/cmds/gammaos-nano/NanoIdlePolicy.h
 new file mode 100644
-index 00000000000..1c8078c62a2
+index 00000000000..f2426b346f4
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoIdlePolicy.h
-@@ -0,0 +1,155 @@
+@@ -0,0 +1,157 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -29852,6 +29852,8 @@ index 00000000000..1c8078c62a2
 +    // Stay Awake While Charging is on and outside power is in (parity-13, OA-83 OQ-IDLE): the
 +    // timer waits, and counts again from the moment the charger goes.
 +    bool stayAwakeOnPower = false;
++    // A computer connected over USB has just gone (Linux): the timeout counts from then.
++    bool computerLeft = false;
 +};
 +
 +// Nano asks PowerManagerService to keep the screen on (sys.gammaos.nano.screen_hold). The press
@@ -29870,7 +29872,7 @@ index 00000000000..1c8078c62a2
 +// home never sleeps the instant a long game, copy or video ends (reported 2026-09-22).
 +inline bool pauseTimer(const MenuState& s) {
 +    return holdScreen(s) || s.launchInFlight || s.powerPress || s.setupWizard
-+            || s.appLaunched || s.panelApp || s.mediaPlaying || s.stayAwakeOnPower;
++            || s.appLaunched || s.panelApp || s.mediaPlaying || s.stayAwakeOnPower || s.computerLeft;
 +}
 +
 +// Stay Awake While Charging (global stay_on_while_plugged_in) as a setting value: Android's bit

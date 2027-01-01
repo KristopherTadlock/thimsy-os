@@ -15102,10 +15102,10 @@ index 00000000000..42dbefc051d
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
 new file mode 100644
-index 00000000000..c74e772bb29
+index 00000000000..c06bc8e82b6
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoIdlePolicy_test.cpp
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,173 @@
 +// The menu's screen timeout (NanoIdlePolicy.h): what keeps the screen on, what pauses Nano's own
 +// timer, who runs the timer, and its dim and sleep.
 +
@@ -15263,6 +15263,12 @@ index 00000000000..c74e772bb29
 +TEST(IdlePolicy, StayAwakeOnPowerPausesTheTimer) {
 +    EXPECT_TRUE(pauseTimer(only(&MenuState::stayAwakeOnPower)));
 +    EXPECT_FALSE(holdScreen(only(&MenuState::stayAwakeOnPower)));
++}
++
++// Linux: the tick a computer is gone from USB restarts the countdown, and holds no screen on.
++TEST(IdlePolicy, AComputerGoneRestartsTheTimer) {
++    EXPECT_TRUE(pauseTimer(only(&MenuState::computerLeft)));
++    EXPECT_FALSE(holdScreen(only(&MenuState::computerLeft)));
 +}
 +
 +TEST(IdlePolicy, StayAwakeSettingValues) {

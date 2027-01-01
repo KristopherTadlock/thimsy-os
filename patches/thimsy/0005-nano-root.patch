@@ -37109,10 +37109,10 @@ index 00000000000..1dca69e253c
 +}  // namespace nanoplat
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoPlatform.h b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
 new file mode 100644
-index 00000000000..144896f59a4
+index 00000000000..a7892d2b2e5
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoPlatform.h
-@@ -0,0 +1,1325 @@
+@@ -0,0 +1,1329 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -37540,6 +37540,10 @@ index 00000000000..144896f59a4
 +    // the whole connection (DECISIONS.md OA-81). The host's is what the test set. Any thread; reads
 +    // one key (Linux two while connected).
 +    virtual bool fileTransferActive() = 0;
++    // idleSleepTick: a computer has the device connected over USB, files moving or not, so that Nano's
++    // own timeout counts again from its going. Linux's is sys.thimsy.usb.state "connected". The
++    // firmware keeps false: Android is unchanged (DECISIONS.md CU-MTP-AWAKE-4).
++    virtual bool computerConnected() { return false; }
 +
 +    // The power hold (parity plan item 5). On Android PhoneWindowManager owns the power button
 +    // on a standard home: at the home it sends the "powermenu" nav hook, over an app it toggles
