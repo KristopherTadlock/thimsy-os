@@ -18,10 +18,10 @@
 # CONFIG_USB_NET_QMI_WWAN is not set
 # CONFIG_USB_NET_CDC_MBIM is not set
 # CONFIG_USB_WDM is not set
-CONFIG_USB_USBNET=y
-CONFIG_USB_NET_CDCETHER=y
-CONFIG_USB_NET_CDC_NCM=y
-CONFIG_USB_NET_RNDIS_HOST=y
+CONFIG_USB_USBNET=m
+CONFIG_USB_NET_CDCETHER=m
+CONFIG_USB_NET_CDC_NCM=m
+CONFIG_USB_NET_RNDIS_HOST=m
 
 # --- Networking for servers, routers and container hosts ---------------------
 # The firewall and all that hangs on it: iptables, nftables, connection
@@ -99,15 +99,16 @@ CONFIG_DRM_DW_HDMI_I2S_AUDIO=y
 CONFIG_NTFS_FS=m
 # CONFIG_NTFS3_FS is not set
 CONFIG_NLS_UTF8=y
-# USB drives: USB_STORAGE and UAS alone make no /dev/sdX (CU-DRIVERS-6). Built in: nothing loads sd_mod by name.
-CONFIG_BLK_DEV_SD=y
+# USB drives: USB_STORAGE and UAS alone make no /dev/sdX (CU-DRIVERS-6). A module: the
+# late-modules list loads sd_mod by name.
+CONFIG_BLK_DEV_SD=m
 
 # --- USB Wi-Fi ---------------------------------------------------------------
 # Every driver thimsy-session may load for a stick (core/UsbWifi.cpp). The
 # first group was not built, though its firmware is in the image.
 CONFIG_WLAN=y
-CONFIG_CFG80211=y
-CONFIG_MAC80211=y
+CONFIG_CFG80211=m
+CONFIG_MAC80211=m
 CONFIG_WLAN_VENDOR_ATH=y
 CONFIG_ATH9K_HTC=m
 CONFIG_CARL9170=m

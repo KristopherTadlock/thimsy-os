@@ -8,8 +8,8 @@
 # builds them: nothing loads modules on hotplug, so D12drivers loads rtw88_8821cs and
 # hci_uart from the ARC-D's device.json "modules", and modprobe brings their dependencies
 # (rtw88_8821c, rtw88_sdio, rtw88_core; bluetooth, btrtl). Their firmware is
-# thimsy-firmware's, in /lib/firmware; cfg80211 and mac80211 are built in, with the
-# regulatory database (P2A-6). No userspace attach step: the kernel's serdev binds the UART.
+# thimsy-firmware's, in /lib/firmware; cfg80211 and mac80211 are modules too, and the
+# kernel still carries the regulatory database (P2A-6). No userspace attach step: the kernel's serdev binds the UART.
 # SPDX-License-Identifier: MIT
 
 # The SDIO host, built in as the memory cards' is, and the chip's power sequence, a module
@@ -22,10 +22,11 @@ CONFIG_MMC=y
 CONFIG_MMC_DW=y
 CONFIG_MMC_DW_ROCKCHIP=y
 CONFIG_PWRSEQ_SIMPLE=m
-# Wi-Fi: the 802.11 stack built in, rtw88's 8821CS SDIO driver as a module.
+# Wi-Fi: the 802.11 stack and rtw88's 8821CS SDIO driver as modules; modprobe
+# brings the stack with the driver (CU-BOOT-1S-KERNEL-SIZE).
 CONFIG_WLAN=y
-CONFIG_CFG80211=y
-CONFIG_MAC80211=y
+CONFIG_CFG80211=m
+CONFIG_MAC80211=m
 CONFIG_WLAN_VENDOR_REALTEK=y
 CONFIG_RTW88=m
 CONFIG_RTW88_8821CS=m

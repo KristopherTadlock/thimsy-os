@@ -32,11 +32,20 @@ EVERY_FAMILY += (c.LINUX / "board/common/linux.d/swap.fragment").read_text(encod
 EVERY_FAMILY += (c.LINUX / "board/common/linux.d/programs.fragment").read_text(encoding="utf-8")
 
 
+MODULE_SHARES = ("CONFIG_CIFS", "CONFIG_NFS_FS", "CONFIG_NFS_V3", "CONFIG_NFS_V4")
+
 class ConformanceTest(unittest.TestCase):
     def test_good_fragment_passes(self):
         with c.TempDir() as tmp:
+            good = (c.DATA / "good.fragment").read_text(encoding="utf-8")
+            # RK3566 has the share clients as modules, which its late-modules list loads.
+            small = good
+            for opt in MODULE_SHARES:
+                small = small.replace(opt + "=y", opt + "=m")
             for fam in c.FAMILIES:
-                code, out, err = c.run(tmp, fam, None, "--fragment", str(c.DATA / "good.fragment"))
+                frag = tmp / (fam + ".fragment")
+                frag.write_text(small if fam == "RK3566" else good, encoding="utf-8")
+                code, out, err = c.run(tmp, fam, None, "--fragment", str(frag))
                 self.assertEqual(code, 0, err)
                 self.assertNotIn("conformance:", out)
 
@@ -99,7 +108,8 @@ class ConformanceTest(unittest.TestCase):
         share clients fails, H700 included, until its fragment states them."""
         for fam in c.FAMILIES:
             crit = c.cli.kconfig.read_critical_set(c.cli.CRITICAL, fam)
-            for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m"), ("CONFIG_CIFS", "y")):
+            share = "m" if fam == "RK3566" else "y"
+            for opt, val in (("CONFIG_CGROUPS", "y"), ("CONFIG_SND_ALOOP", "m"), ("CONFIG_CIFS", share)):
                 self.assertEqual(crit[opt][0], val, (fam, opt))
 
 

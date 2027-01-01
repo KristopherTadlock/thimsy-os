@@ -1145,3 +1145,15 @@ The checks of the card itself, of the starts and of updates are in TODO.md, "The
 - [ ] 13. An image of the layout with the programs inside: no Programs row, every emulator there as before.
 - [ ] 14. PC installer, a Linux PC and a spare card: a check of a card with games and without programs shows how to get the emulators, as do the end of the writing and Done; the note about other programs erasing the games is on the page on Windows and macOS.
 - [ ] 15. Android build window: Soong compiles `NanoMenuPrograms.cpp` and `platform/firmware/Programs.cpp`; on the Cube there is no Programs row and launches are as before.
+
+### A smaller kernel (CU-BOOT-1S-KERNEL-SIZE): host-tested, the kernel built, device checks owed
+
+- [ ] 1. RG ARC-D and ARC-S, and every other RK3566 device at hand: starts, the picture, the built-in controls and touch, the speaker, headphones and HDMI, the battery level, sleep and wake. `/run/thimsy/log/modules.log` and `dmesg` show no failed or missing module.
+- [ ] 2. `lsmod` a few seconds after the menu has the list of `usr/share/thimsy/family/rk3566/late-modules`; the time from kernel start to `late-modules-done` (`/run/thimsy/boot`) beside the last build's, and the menu's time not later.
+- [ ] 3. The time from power on to the menu, several starts, beside the last build's.
+- [ ] 4. Built-in Wi-Fi connects; a USB Wi-Fi stick connects, plugged in before the start and after it.
+- [ ] 5. Pads: an Xbox pad by cable, a DualShock 4 or DualSense by cable and by Bluetooth, a Switch Pro controller by Bluetooth, a keyboard. Each works plugged in or paired before the start and after it, with rumble and player lights. A classic Bluetooth pad pairs and gives input (`hidp`).
+- [ ] 6. A dock or USB hub: Ethernet comes up (an ASIX and a Realtek adapter if both are at hand), a phone's tethering works, a USB drive is listed when it was in at the start and when it is plugged in later, a USB headset and HDMI through the dock give sound, a game starts with the headset in.
+- [ ] 7. An SMB share and an NFS share (version 3 and 4) mount, also right after a restart.
+- [ ] 8. A video in the menu plays with hardware decoding as before (`hardware decode:` in Nano's log).
+- [ ] 9. File transfer to a computer, and zram and the swap file (`cat /proc/swaps`) as before.

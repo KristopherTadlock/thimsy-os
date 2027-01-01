@@ -5633,3 +5633,26 @@ The owner, 2026-12-30: "we should handle this as part of setup" (PortMaster, CU-
 - **CU-SETUP-WORK-2, the copy of the programs and the first games does not give way during setup.** `D60firstboot` unpacked the card's bundle at the lowest priority also while the wizard waited for exactly that. It now has the usual priority when the wizard is up (`thimsy_in_setup`, in `lib.sh`, which `D61ports` asks too) and the menu's first frame is on the screen (`thimsy_menu_shown`). The second condition is for the start: `rcD` begins this step half a second after that frame, but also when the frame does not come in time, and then the copy still gives way. Someone may leave the "Configuring Thimsy..." page before the copy is done: then the reading of the bundle gives way from the next 8 MiB on, and the unpacking gets no more than that hands it (its own priority stays). Only the unpacking was slowed; the reading, the checks and the copy of single files were not.
 - **CU-SETUP-WORK-3, nothing waits for the firmware pack's checksums.** `D62fwcheck` is the last step of `rcD`, and both the "Configuring Thimsy..." page and `D61ports` wait for the end of `rcD`. So the page and PortMaster's work waited for a check that nobody needs at that moment. It runs in the background now, each sum at the lowest priority, on every start with a new pack. What it writes and when it checks again are as before; its key is written last, so a power cut means a new check at the next start.
 - *Tests:* `test_rcs` (`TestD60Bundle`, `TestD62`, `TestD61`), `check_rcs`.
+
+## CU-BOOT-1S-KERNEL-SIZE (2026-12-31, branch `kernel-small`): a smaller RK3566 kernel
+
+The owner asked for 1.5 s less of boot loader and kernel start and approved making the kernel smaller. U-Boot reads and unpacks the kernel in every start (0.51 s and 0.30 s, measured on an RG ARC-D).
+
+*Measured, both built from the same patched 7.3.5 tree and toolchain (the unchanged build's Image has the release's size to the byte):*
+
+| | before | after | less |
+|---|---|---|---|
+| Image | 24,107,016 B | 18,767,880 B | 5,339,136 B (22%) |
+| Image.zst (`fit.py`'s settings) | 10,468,320 B | 8,114,912 B | 2,353,408 B (22%) |
+| modules | 120 | 265 | (145 more) |
+| modules' bytes, stripped | 14.1 MB | 22.9 MB | (8.7 MB more on the card) |
+
+*Time saved: about 0.18 s of read and unpack [estimate, from the sizes]; not measured on a device.* The modules' load after the menu is not measured.
+
+- **CU-BOOT-1S-KERNEL-SIZE-1, drivers the menu does not need are modules.** Wi-Fi's stack (cfg80211, mac80211), the NFS and SMB clients, the HID devices' own drivers and xpad, USB sound and MIDI, the USB network adapters, USB drives with the SCSI disk layer, the compressors only modules use, and `/proc/config.gz`. What reaches the root card, shows the menu or takes its input stays built in, as do the HID core, hid-generic, usbhid and i2c-hid.
+- **CU-BOOT-1S-KERNEL-SIZE-2, one list, loaded after the menu.** Nothing loads a module on hotplug, and the kernel cannot load one itself (`STATIC_USERMODEHELPER`, no helper in the image). So `board/rk3566/common/rootfs-overlay/usr/share/thimsy/family/rk3566/late-modules` names them all, and `D12drivers` loads them by one `modprobe -a` on every device of the family, with or without the hardware, between the Wi-Fi slot's power and the radios. The network file systems come first in it, before any network is up. `rcD` waits for the mark as before, before `D30net`. The way back for any of them is `=y`: `modprobe` takes a built-in driver for a loaded one.
+- **CU-BOOT-1S-KERNEL-SIZE-3, `hidp` is in the list.** `CONFIG_BT_HIDP=m` was there before, and nothing loaded it: pads over classic Bluetooth depend on it [read in the config and the scripts; not tried on a device].
+- **CU-BOOT-1S-KERNEL-SIZE-4, what is out: no device tree of the 16 the family builds has the hardware.** Clocks of the RK3576, RK3562 and RV1126B; the panels ELIDA KD35T133, JADARD JD9365DA-H3 and MIPI DBI; ARM SMMU and SMMUv3; TPM; the PL011 UART; ARM SCPI and FF-A; the Rockchip PHYs for DP, eMMC (RK3399's), D-PHY RX0, CSI, HDMI (Inno), PCIe (two), USB (RK3288's) and Ethernet; the regulators ACT8865, TPS6586X, GPIO, VCTRL and the two test consumers; Atmel maXTouch; Goodix over I2C-HID (and with it the I2C-HID core, which no tree uses); the PWM fan; IS31FL32XX LEDs; the Rockchip SPI controller (the RG503 uses SPI on GPIOs); polled GPIO keys; gameport; the PDM and S/PDIF sound interfaces. A new device that needs one turns it back on; `test_kernel_drivers.py` lists them.
+- **CU-BOOT-1S-KERNEL-SIZE-5, looked at and left.** *V4L2 and Hantro stay built in:* Nano looks for the decoders once, at its first video, which can come before the late drivers, and would then decode in software until it ends. *rkvdec and the CW2015 gauge stay* (CU-DRIVERS, OA-64), though no tree binds them. *The USB gadget's functions* (file transfer) stay: the gain is small and configfs cannot load them. *Software choices for the owner:* XFRM/IPsec (about 90 KiB compressed), `bpf()` (about 300), the kernel log's buffer, dynamic debug, Kerberos NFS, the other cores' CPU features.
+
+*Tests:* `test_kernel_drivers.py`, `test_defconfig.py`, `test_rcs.py`.
