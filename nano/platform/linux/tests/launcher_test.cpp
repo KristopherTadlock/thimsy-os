@@ -450,6 +450,7 @@ TEST_F(LauncherTest, CommitWritesTheHandshakeInOrder) {
                  "sys.gammaos.nano.launch_game=\n"
                  "sys.gammaos.nano.launch_game_core=\n"
                  "sys.gammaos.nano.launch_time=<time>\n"
+                 "sys.gammaos.gamepad.dpad_axis_default=\n"
                  "sys.gammaos.nano.launch_system=snes\n"
                  "sys.gammaos.nano.launch_game=/r/a.sfc\n"
                  "sys.gammaos.nano.launch_game_core=/c/x.so\n"
