@@ -46,6 +46,8 @@ per_device_config_plan.md phase 0b, user_emulators_plan.md 1a).
   hakuX and the xbox default where the device has a Vulkan driver and 2 GB of memory; its `app` entry
   lists hakuX's own library in Applications. Both start `/usr/share/thimsy/hakux/hakux-run`
   (docs/linux/DECISIONS.md CU-HAKUX-LINUX).
+- `pocket-native.json` is Pocket Native (our fork, package `pocket-native`), which translates 3DS
+  games on the device: the n3ds default on RK3566 (docs/linux/DECISIONS.md CU-POCKET-NATIVE).
 - `yabasanshiro2.json` is the YabaSanshiro 2 standalone (Thimsy's fork with an SDL2 frontend,
   package `yabasanshiro2`), standing for Android's app and Saturn's default on every device
   (docs/linux/DECISIONS.md CU-YABA2-LINUX-1); `seedlessds.json` is SeedlessDS's, the DS default.

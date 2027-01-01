@@ -1783,6 +1783,9 @@ TEST_F(ShippedDefinitions, EachDeviceGetsTheTablesDefaultsAndTheyRunThere) {
         std::vector<std::string> want = all;
         for (const auto& kv : table.find("defaults_not_on")->obj)
             if (!notOn(kv.second, f)) want.push_back(kv.first + "=" + kv.second.find("emulator")->asString());
+        // 3DS: Pocket Native, on the families named alone (CU-POCKET-NATIVE-3).
+        for (const auto& kv : table.find("defaults_only_on")->obj)
+            if (notOn(kv.second, f)) want.push_back(kv.first + "=" + kv.second.find("emulator")->asString());
         std::sort(want.begin(), want.end());
         auto emus = make(f);
         std::vector<std::string> got;
@@ -1832,6 +1835,10 @@ TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
                                       "com.retroarch.aarch64=RetroArch", "org.scummvm.scummvm=ScummVM",
                                       "emu:cog=Web Browser"};
         if (xbox) want.insert(want.begin() + 1, "com.rfandango.haku_x=hakuX");
+        // Pocket Native, which an unknown family hides nothing of (CU-POCKET-NATIVE-3).
+        const bool native = f.family.empty() || notOn(*table.find("defaults_only_on")->find("n3ds"), f);
+        if (native)
+            want.insert(std::find(want.begin(), want.end(), "emu:portmaster-gui=PortMaster"), "emu:pocket-native=Pocket Native");
         EXPECT_EQ(got, want) << f.family;
         got.clear();
         std::set<std::string> labels;   // no two rows alike
@@ -1842,6 +1849,7 @@ TEST_F(ShippedDefinitions, TheMenusListTheSameAppsOnEveryDevice) {
         want = {"flycast", "joey64", "mupen64plus", "portmaster-gui", "portmaster", "ppsspp",
                 "retroarch", "scummvm", "seedlessds", "cog", "yabasanshiro2"};
         if (xbox) want.insert(want.begin() + 1, "hakux");
+        if (native) want.insert(std::find(want.begin(), want.end(), "portmaster-gui"), "pocket-native");
         EXPECT_EQ(got, want) << f.family;
         ASSERT_EQ(browsers->size(), 1u);
         EXPECT_EQ((*browsers)[0].component, "emu:cog/browser");

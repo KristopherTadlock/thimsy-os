@@ -1,0 +1,12 @@
+# The fork's release v0.7.5-1 (KristopherTadlock/pocket-native at
+# 68607d6b09b894efa5a763beaaa22544dd6e96d7), hashed from the release's own
+# files on 2026-12-31 (its SHA256SUMS and GitHub's digests agree).
+sha256  ae164e6a071971eee5448596ac9e25b5075292a6a6bd4adbc9379fdcaef25486  pocket-native-0.7.5-1-linux-aarch64.tar.gz
+sha256  bfeb9322663b3a172d224fd7cd9cbcc49995a874ecb963707ae6099de626b0d6  pocket-native-0.7.5-1-source.tar.gz
+# Every licence text in the tarball, and its source offer.
+sha256  452371ffb5a3156e7d25dd5ae38c13c13826d6453f13d991ade96706fe3af030  engine/LICENSE
+sha256  8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643  engine/GPL-2.0.txt
+sha256  67f64c5509e5151796599e3ad47c3131cbe0c80c4f9430b90236a1249c2eacc9  engine/OFL.txt
+sha256  2a333d719e7c571e2f96528bbf0ef38bb387b0cc9e4286a38ca937abf4131da2  engine/THIRD_PARTY_LICENSES.txt
+sha256  1b6642f891ffb746b75e694e03ca9a185cff07ed9c6bbcf142e1002de3bd49db  engine/tools/LICENSES.txt
+sha256  4078a87e7a382445ba86e69447d8487e0e3f125dd37a420b2954500c27e571b5  engine/SOURCE.txt

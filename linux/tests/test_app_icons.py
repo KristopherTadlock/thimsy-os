@@ -61,8 +61,8 @@ class ShippedApps(unittest.TestCase):
                 self.assertEqual(d["icon"], "/usr/share/thimsy/app-icons/%s.png" % d["id"])
                 listed[d["icon"]] = d["id"]
         # The list a device shows today (PA-227): a new app is added here with its icon.
-        self.assertEqual(sorted(listed.values()), ["cog", "flycast", "hakux", "joey64", "portmaster-gui", "ppsspp",
-                                                   "retroarch", "scummvm"])
+        self.assertEqual(sorted(listed.values()), ["cog", "flycast", "hakux", "joey64", "pocket-native",
+                                                   "portmaster-gui", "ppsspp", "retroarch", "scummvm"])
         installed = {}
         for mk in sorted(LINUX.glob("package/*/*.mk")) + sorted(LINUX.glob("gpl/package/*/*.mk")):
             text = mk.read_text(encoding="utf-8")
@@ -277,7 +277,7 @@ class Check(unittest.TestCase):
     def test_an_image_with_every_icon_passes(self):
         code, out, err = self.check()
         self.assertEqual(code, 0, err)
-        self.assertIn("8 apps have their icon", out)
+        self.assertIn("9 apps have their icon", out)
 
     def test_retroarch_without_its_icon_stops_the_build(self):
         (self.target / "usr/share/thimsy/app-icons/retroarch.png").unlink()
@@ -312,7 +312,7 @@ class Check(unittest.TestCase):
         (self.target / "usr/share/thimsy/app-icons/cog.png").unlink()
         code, out, err = self.check()
         self.assertEqual(code, 0, err)
-        self.assertIn("7 apps have their icon", out)
+        self.assertIn("8 apps have their icon", out)
 
 
 if __name__ == "__main__":

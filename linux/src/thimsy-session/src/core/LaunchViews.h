@@ -39,6 +39,10 @@ constexpr const char* kInternalStorage = "/storage/emulated/0";
 constexpr const char* kPortsFolder = "/storage/ports";
 // PortMaster's own definition (mods/emulators/portmaster-gui.json).
 constexpr const char* kPortMasterDefinition = "portmaster-gui";
+// Pocket Native's definition (mods/emulators/pocket-native.json) and, under a drive, the folder its
+// translated games are in: a title.so each, which it loads with dlopen (CU-POCKET-NATIVE-4).
+constexpr const char* kPocketNativeDefinition = "pocket-native";
+constexpr const char* kPocketNativeGames = "emulator_config/pocket-native/games";
 // The launch users' own /tmp folders: <kLaunchTmpRoot>/<uid>, bound over /tmp. One for each user, not
 // for each launch: a kept game and a switch go on sharing it.
 constexpr const char* kLaunchTmpRoot = "/run/thimsy-tmp";
@@ -76,6 +80,7 @@ struct LaunchViewPlan {
     std::string emulatorHome;        // that definition's own settings folder (userEmulatorHome); "" for none
     std::string home;                // a folder directly in kConfigFolder that the cover shows; "" for none
     bool noexec = false;             // no program runs from any view
+    std::string driveExec;           // a folder of each writable drive programs run from; "" for none
     bool coverSystem = false;        // hide what of the system's is on the drives (io/DriveCovers.h)
 };
 

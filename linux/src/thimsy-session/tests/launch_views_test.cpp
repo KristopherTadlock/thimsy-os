@@ -121,6 +121,7 @@ class FakeViews : public ViewSys {
     int openFolder(const std::string& path, int* fd) override {
         if (int e = t.record("open " + path)) return e;
         if (missing.count(path)) return ENOENT;
+        if (links.count(path)) return ENOTDIR;
         t.newFd(fd);
         names[*fd] = path;
         return 0;
@@ -164,6 +165,7 @@ class FakeViews : public ViewSys {
     int detach(const std::string& path) override { return t.record("detach " + path); }
 
     std::set<std::string> missing;
+    std::set<std::string> links;   // a link or a file is under the name
     std::string zone = "/usr/share/zoneinfo/Europe/Oslo";
     std::map<int, std::string> names;
     Trace& t;
@@ -663,6 +665,58 @@ TEST(LaunchViewPorts, OnAnExtDriveOfAnotherOwner) {
     bad.t.failures = {{"mount /dev/sda1", EIO}};
     EXPECT_EQ(bad.prepare(Bench::plan("port")), nullptr);
     EXPECT_NE(bad.err.find("/storage/ports"), std::string::npos) << bad.err;
+}
+
+// CU-POCKET-NATIVE-4: Pocket Native's translated games are libraries on the drive. Their folder alone runs
+// programs, and only for the image's own definition.
+TEST(LaunchViewPocketNative, ItsGamesFolderOfADriveRunsProgramsAndNothingElseOfItDoes) {
+    const std::string games = std::string(kDrive) + "/" + kPocketNativeGames;
+    for (const char* fs : {"exfat", "ext4"}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw,noexec", fs, "/dev/sda1"));
+        const std::string config = std::string(kDrive) + "/emulator_config";
+        b.views.missing = {config, config + "/pocket-native", games};
+        auto v = b.prepare(Bench::plan("standalone", "pocket-native"));
+        ASSERT_NE(v, nullptr) << b.err;
+        ASSERT_EQ(v->drives.size(), 1u) << fs;
+        ASSERT_EQ(v->execFolders.size(), 1u) << fs;
+        EXPECT_EQ(v->execFolders[0].path, games);
+        EXPECT_GE(b.t.at(std::string("set ") + kDrive + " ns=10 nosuid nodev noexec"), 0) << fs;
+        EXPECT_EQ(b.t.count("set " + games + " ns=10 nosuid nodev exec"), 1) << fs;
+        EXPECT_EQ(b.t.count("folder " + std::string(kDrive) + "/emulator_config "), 1) << fs;
+        EXPECT_EQ(b.t.count("folder " + games + " "), 1) << fs;
+        ASSERT_TRUE(b.apply(*v)) << b.err;
+        EXPECT_LT(b.t.at(std::string("attach ") + kDrive + " " + kDrive), b.t.at("attach " + games + " " + games));
+    }
+}
+
+// makeFolder removes what is not a folder: a link of the user's must never reach it.
+TEST(LaunchViewPocketNative, ALinkOfTheUsersOnTheWayStaysAndNothingRunsFromTheDrive) {
+    const std::string config = std::string(kDrive) + "/emulator_config";
+    for (const std::string& at : {config, config + "/pocket-native", std::string(kDrive) + "/" + kPocketNativeGames}) {
+        Bench b;
+        b.info.push_back(mountOf(kDrive, "rw,noexec", "ext4", "/dev/sda1"));
+        b.views.links = {at};
+        auto v = b.prepare(Bench::plan("standalone", "pocket-native"));
+        ASSERT_NE(v, nullptr) << b.err;
+        EXPECT_EQ(b.t.count("folder " + at), 0) << at;
+        EXPECT_TRUE(v->execFolders.empty()) << at;
+        EXPECT_EQ(v->drives.size(), 1u) << at;
+        ASSERT_FALSE(b.log.empty()) << at;
+        EXPECT_NE(b.log.back().find(at), std::string::npos) << b.log.back();
+    }
+}
+
+TEST(LaunchViewPocketNative, NoOtherLaunchAndNoReadOnlyDriveRunsIt) {
+    EXPECT_EQ(Bench::plan("standalone", "pocket-native").driveExec, kPocketNativeGames);
+    EXPECT_EQ(Bench::plan("standalone", "pocket-native", true).driveExec, "");   // a user's own of the name
+    EXPECT_EQ(Bench::plan("standalone", "azahar").driveExec, "");
+    EXPECT_EQ(Bench::plan("port", "portmaster").driveExec, "");
+    Bench b;
+    b.info.push_back(mountOf(kDrive, "ro,noexec", "exfat", "/dev/sda1"));
+    auto v = b.prepare(Bench::plan("standalone", "pocket-native"));
+    ASSERT_NE(v, nullptr) << b.err;
+    EXPECT_TRUE(v->execFolders.empty());
 }
 
 TEST(LaunchViewDrive, AnExtDriveOfNanosUsesTheSameMap) {

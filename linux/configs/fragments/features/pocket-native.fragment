@@ -1,0 +1,6 @@
+# Pocket Native, 3DS games translated on the device (CU-POCKET-NATIVE-1):
+# the fork's release tarball, started through
+# /usr/share/thimsy/pocket-native/pocket-native-run
+# (mods/emulators/pocket-native.json). Every tier; the definition shows it
+# on RK3566 only.
+BR2_PACKAGE_POCKET_NATIVE=y

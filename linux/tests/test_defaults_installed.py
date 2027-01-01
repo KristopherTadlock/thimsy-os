@@ -125,9 +125,11 @@ class DefaultsInstalledTest(unittest.TestCase):
 
     def test_every_packin_system_has_an_installed_default_on_every_tier(self):
         want = packin_systems() & self.listed
-        # GameCube, Wii and 3DS have no Linux emulator definition (their pack-ins go only into
-        # builds with Dolphin or Azahar, which Linux has neither of): they are not listed, so no default is owed for them (FEATURE-GAPS Q-21).
-        self.assertEqual(packin_systems() - self.listed, {"gc", "wii", "n3ds"})
+        # GameCube and Wii pack-ins have no Linux emulator definition: they
+        # are not listed, so no default is owed for them (FEATURE-GAPS Q-21).
+        self.assertEqual(packin_systems() - self.listed, {"gc", "wii"})
+        # 3DS has its default on RK3566 alone (Pocket Native, CU-POCKET-NATIVE-3), so none on every family.
+        want.discard("n3ds")
         self.assertGreaterEqual(len(want), 20)
         for name, target in self.tree.targets.items():
             if target.kind != "tier":

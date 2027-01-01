@@ -301,8 +301,8 @@ class TestRestoreDefaultsKeepsWhatItSays(unittest.TestCase):
     """The confirm says that saves on the games drive or a card are kept, and names no emulator whose saves go:
     so every emulator with a folder of its own on the data partition has its saves on the card (CU-CARD-FILES)."""
 
-    # Told the card's folder itself (joey-linux), so it needs no list.
-    TOLD = {"joey64"}
+    # Told the card's folder itself (joey-linux, pocket-native-run), so it needs no list.
+    TOLD = {"joey64", "pocket-native"}
 
     def test_every_emulators_saves_are_on_the_card(self) -> None:
         header = (LINUX.parent / "nano/NanoMenuSysRules.h").read_text(encoding="utf-8")

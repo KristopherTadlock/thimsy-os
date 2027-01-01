@@ -1,0 +1,113 @@
+#!/bin/sh
+# SPDX-License-Identifier: MIT
+# Starts Pocket Native for Thimsy (CU-POCKET-NATIVE-2; mods/emulators/pocket-native.json's argv[0]).
+#
+#   pocket-native-run ROM    plays the game when it has been translated, else opens the app to add it
+#   pocket-native-run        opens the app (the games, adding them, settings)
+#
+# Pocket Native keeps one folder: games/<title id>/title.so (the translated game), roms/, saves/,
+# config/. It is emulator_config/pocket-native on the games drive, else the data partition. The
+# programs stay in /usr/lib/pocket-native/engine. title.so is a library the program loads, and the
+# drive is noexec: thimsy-session lets this launch alone run from that one games/ folder
+# (CU-POCKET-NATIVE-4).
+#
+# This stands for upstream's engine/run, which is not used: it drives other systems' frontends and
+# services. Test seam (linux/tests/test_pocket_native_run.py): THIMSY_ROOT prefixes the system's
+# paths; a device sets none.
+set -u
+
+ROOT=${THIMSY_ROOT:-}
+ENGINE=$ROOT/usr/lib/pocket-native/engine
+NATIVE=${THIMSY_CARD_FILES:-${POCKET_NATIVE_HOME:-/storage/.local/share/pocket-native}}
+# engine/next is where the app says which game was picked
+mkdir -p "$NATIVE/engine" "$NATIVE/games" "$NATIVE/roms" "$NATIVE/saves" "$NATIVE/config" || exit 1
+
+export ZAKURO_FAST=1 ZAKURO_KMS=1 ZAKURO_ROOT="$NATIVE"
+export POCKET_NATIVE_ENGINE="$ENGINE" POCKET_NATIVE_TITLES="$ENGINE/titles" POCKET_NATIVE_CONFIG="$NATIVE/config"
+case ${THIMSY_CARD_FILES:-} in
+*/emulator_config/*) export POCKET_NATIVE_ROMS="${THIMSY_CARD_FILES%/emulator_config/*}/ROMs/n3ds" ;;
+esac
+
+# Thimsy's rotation counts counter-clockwise, Pocket Native's 90 turns clockwise
+case ${THIMSY_PANEL_ROTATION:-} in
+0) ZAKURO_PANEL_ROTATE=0 ;;
+90) ZAKURO_PANEL_ROTATE=270 ;;
+180) ZAKURO_PANEL_ROTATE=180 ;;
+270) ZAKURO_PANEL_ROTATE=90 ;;
+esac
+[ -z "${ZAKURO_PANEL_ROTATE:-}" ] || export ZAKURO_PANEL_ROTATE
+
+# A cartridge image names its title: "NCSD" at 0x100, the id at 0x108, least byte first. Nothing for
+# any other file (a .cia or a compressed dump), which the app reads itself.
+title_id() {
+	[ -f "$1" ] && [ "$(dd if="$1" bs=1 skip=256 count=4 2>/dev/null | tr -cd A-Z)" = NCSD ] || return 0
+	id=
+	for byte in $(od -An -tx1 -j264 -N8 "$1"); do id=$byte$id; done
+	printf %s "$id" | tr a-f A-F
+}
+
+# What plays, with its build folder: a title id with its ROM, or "manage" for the app
+choose() {
+	current=$1
+	if [ "$1" = manage ]; then
+		game=$NATIVE/engine rom=--manage data=$NATIVE/config/manage
+	else
+		game=$NATIVE/games/$1 rom=${2:-$NATIVE/roms/$1.3ds} data=$NATIVE/saves/$1
+	fi
+	mkdir -p "$data" "$game" || exit 1
+	# a build the power went out on as it put the new one in place
+	[ -f "$game/title.so" ] || [ ! -f "$game/title.so.old" ] || mv "$game/title.so.old" "$game/title.so"
+	export ZAKURO_DATA="$data" ZAKURO_RECOMPILED="$game/title.so" ZAKURO_SHADER_MANIFEST="$data/shaders.txt" ZAKURO_VERTEX_LIST="$game/vertex/vertex.txt"
+	unset ZAKURO_DROP_DRAWS
+	[ ! -f "$data/drops.txt" ] || export ZAKURO_DROP_DRAWS="$(cat "$data/drops.txt")"
+	cd "$game" || exit 1
+}
+
+start=manage
+if [ $# -gt 0 ]; then
+	id=$(title_id "$1")
+	if [ -n "$id" ] && [ -f "$NATIVE/games/$id/title.so" ]; then
+		start=$id
+		# the app's copy of the game when there is one: it translated from that, and the game's
+		# update and DLC lie beside it, where alone the program looks for them
+		if [ -f "$NATIVE/roms/$id.3ds" ]; then choose "$id"; else choose "$id" "$1"; fi
+	else
+		echo "pocket-native-run: $1 is not translated yet: add it in Pocket Native" >&2
+		choose manage
+	fi
+else
+	choose manage
+fi
+rm -f "$NATIVE/engine/next"
+
+# the stage's SIGTERM goes on to the program, and nothing starts after it
+child= stopped=
+trap 'stopped=1; [ -z "$child" ] || kill -TERM "$child" 2>/dev/null' TERM INT
+while :; do
+	[ ! -s "$data/log.txt" ] || mv -f "$data/log.txt" "$data/log.prev.txt"
+	"$ENGINE/pocket-native" "$rom" >"$data/log.txt" 2>&1 &
+	child=$!
+	wait "$child"
+	status=$?
+	# a trapped signal ends wait before the program has ended
+	while kill -0 "$child" 2>/dev/null; do
+		wait "$child"
+		status=$?
+	done
+	[ -z "$stopped" ] || exit "$status"
+	# 4: the game picked in the app; 3: the same again, as its menu's Reset asks
+	if [ "$status" -eq 4 ] && [ -f "$game/next" ]; then
+		next=$(cat "$game/next")
+		rm -f "$game/next"
+		case $next in
+		*[!0-9A-F]* | '') exit 1 ;;
+		esac
+		choose "$next"
+		continue
+	fi
+	[ "$status" -ne 3 ] || continue
+	[ "$status" -eq 0 ] || echo "exit status $status" >>"$data/log.txt"
+	# a game picked in the app goes back to it; one started from the menu ends
+	[ "$start" = manage ] && [ "$current" != manage ] || exit "$status"
+	choose manage
+done

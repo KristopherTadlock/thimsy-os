@@ -80,7 +80,7 @@ class SchemaTest(unittest.TestCase):
     def test_the_package_ships_its_files(self):
         self.assertEqual(sorted(self.defs), [
             "bsnes", "cog", "doublecherrygb", "flycast", "gpsp", "hakux", "joey64", "mednafen-psx-hw",
-            "mednafen-saturn", "mupen64plus", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm",
+            "mednafen-saturn", "mupen64plus", "pocket-native", "portmaster", "portmaster-gui", "ppsspp", "retroarch", "scummvm",
             "seedlessds",
             "swanstation",
             "yabasanshiro2"])
@@ -196,7 +196,8 @@ class RulesTest(unittest.TestCase):
                     first = d["launch"]["linux"][0]
                     self.assertNotEqual(first["id"], "app")   # the content entry stays the first
                     self.assertEqual(e["argv"][0], first["argv"][0])
-        self.assertEqual(with_app, {"ppsspp", "flycast", "hakux", "joey64", "scummvm"})   # Mupen64Plus has no screen of its own
+        self.assertEqual(with_app, {"ppsspp", "flycast", "hakux", "joey64", "pocket-native",
+                                    "scummvm"})   # Mupen64Plus has no screen of its own
         self.assertIn("--config={config}", self.defs["scummvm"]["launch"]["linux"][1]["argv"])
 
     def test_paths(self):
@@ -378,6 +379,9 @@ class DefaultsTest(unittest.TestCase):
                 want = dict(self.LIGHT)
                 for system, d in SHIPPED["defaults_not_on"].items():   # Xbox, where Vulkan is (CU-HAKUX-LINUX-2)
                     if family not in d["families"]:
+                        want[system] = d["emulator"]
+                for system, d in SHIPPED["defaults_only_on"].items():   # 3DS, CU-POCKET-NATIVE-3
+                    if family in d["families"]:
                         want[system] = d["emulator"]
                 self.assertEqual(image_defaults(self.defs, family, ram), want)
 

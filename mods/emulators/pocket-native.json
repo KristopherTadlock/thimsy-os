@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "id": "pocket-native",
+  "name": "Pocket Native",
+  "kind": "standalone",
+  "icon": "/usr/share/thimsy/app-icons/pocket-native.png",
+  "systems": ["n3ds"],
+  "extensions": [".3ds", ".cci", ".cia", ".cxi", ".zcci", ".zcia"],
+  "config": {"home": "/storage/.local/share/pocket-native"},
+  "devices": {"families": ["rk3566"]},
+  "storage": {"card_folder": "pocket-native"},
+  "defaults": [{"system": "n3ds", "devices": {"families": ["rk3566"]}}],
+  "launch": {
+    "linux": [
+      {
+        "id": "pocket-native",
+        "name": "Pocket Native",
+        "argv": ["/usr/share/thimsy/pocket-native/pocket-native-run", "{file.path}"],
+        "env": {"HOME": "/storage"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": false,
+        "rotation": {"mode": "none"},
+        "first_frame_timeout_s": 60,
+        "close": {"step": "sigterm", "grace_ms": 12000},
+        "exit_key": "hotkey+start"
+      },
+      {
+        "id": "app",
+        "name": "Pocket Native",
+        "argv": ["/usr/share/thimsy/pocket-native/pocket-native-run"],
+        "env": {"HOME": "/storage"},
+        "hook": "preload",
+        "display": "kms",
+        "sdl": false,
+        "rotation": {"mode": "none"},
+        "first_frame_timeout_s": 60,
+        "close": {"step": "sigterm", "grace_ms": 12000},
+        "exit_key": "hotkey+start"
+      }
+    ]
+  },
+  "notes": [
+    "The Linux build of Kristopher's fork of Pocket Native (KristopherTadlock/pocket-native), package pocket-native (linux/package/pocket-native; docs/linux/DECISIONS.md CU-POCKET-NATIVE-1). Multiplayer code from Pocket Native by whovian (https://github.com/whovian64/pocket-native).",
+    "A 3DS game is translated on the device before it plays at speed. pocket-native-run plays a translated cartridge image at once and opens Pocket Native's own screen for any other file, where the user adds the game.",
+    "The translated games, their saves and the settings are emulator_config/pocket-native on the games drive. thimsy-session lets this definition's launches alone run programs from its games/ folder (CU-POCKET-NATIVE-4).",
+    "devices: built against the image's glibc and OpenGL ES for RK3566; no other family has run it. Its speed and a translation's time and memory on a 1 GB device are not measured.",
+    "n3ds has no other emulator on Linux, so this default replaces none; Android's default (Azahar) is not touched.",
+    "hook preload: it shows its frames through libdrm's page flips, which libthimsy-plane takes over. rotation none: pocket-native-run turns ZAKURO_PANEL_ROTATE from THIMSY_PANEL_ROTATION."
+  ]
+}

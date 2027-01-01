@@ -3878,3 +3878,12 @@ Needs a dev image on an RK3566 (RG ARC-D), with `rockchip_vdec.vdpu346=1` on the
 - [ ] **Power and CPU against H.264**, before VP9 is preferred anywhere. The same source encoded in both at matched quality (VMAF) at 480p, 720p and 1080p; VP9 on `rkvdec`, H.264 on Hantro; screen brightness, Wi-Fi and volume fixed; 10 minutes each, three runs, alternating: battery current and voltage from `/sys/class/power_supply`, CPU load, the decoder's and CPU's frequencies, dropped frames, bytes. Then one streaming run (YouTube) each, since fewer bytes save Wi-Fi power. VP9 becomes the default only if it is correct and uses less energy, or the same energy and clearly less data.
 - [ ] **10-bit:** 10-bit VP9 and HEVC files play in software (CU-VP9-8). NV15 import on the Mali-G52 is for later; `YuvCopy` has no NV15 path.
 - [ ] **H.264 on `rkvdec`** (`rockchip_vdec.vdpu346_h264=1`): conformance, and streams that switch CABAC and CAVLC (the vendor's workaround is not ported). Above 1080p against software.
+
+## Pocket Native on Linux (docs/linux/DECISIONS.md CU-POCKET-NATIVE): host-tested, in no image, not run on a device
+
+- [ ] The first image build with it: `elf_deps.py` passes, and it is a program file on the games drive. Write its size in `linux/docs/programs.md`.
+- [ ] RG ARC-D: open Pocket Native from Applications; the pad moves in its menus with "Thimsy Gamepad", the picture is the right way up and fills the screen.
+- [ ] Add a dumped game, translate it (note the time and the memory use), and play it; then start it from the 3DS list: it plays at once.
+- [ ] `title.so` loads from the drive (exFAT, and an ext4 card); a file made executable elsewhere on the drive does not run.
+- [ ] Buttons by position (the 3DS's A is the east button), both sticks, the touch screen, hotkey+Start closes it, the Quick Menu pauses it, a save survives closing.
+- [ ] The app's Reset and choosing another game work; sleep and wake in a game; speed in a few games.
