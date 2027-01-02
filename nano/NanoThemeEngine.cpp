@@ -4496,19 +4496,17 @@ void NanoMenu::renderEsde() {
             // transparent selector from drawing anything.
             float selBar[4] = {0.2f, 0.2f, 0.2f, 1.0f}; primary->getColor("selectorColor", selBar);
             float selBg[4] = {0, 0, 0, 0}; bool hasSelBg = primary->getColor("selectedBackgroundColor", selBg);
-            // Thimsy's game list (owner, 2027-01-01): on the Background Colour background, text is
-            // white on a dark colour and black on a light one; the selected row is the Colour
-            // highlight with whichever of white/black reads on it.
+            // Thimsy's game list (owner, 2027-01-01/02): on the Background Colour background,
+            // text is white on a dark colour and black on a light one; the selected row inverts:
+            // white plate with black text on dark, dark plate with white text on light.
             if (gamelist && mEsdeDocKey.set == nanoesdeplatforms::kTilesSet) {
                 float bg[3] = {0.0f, 0.0f, 0.0f};
                 minimaSolidBg(&bg[0], &bg[1], &bg[2]);
                 const float v = nanoesdeplatforms::darkTextOn(bg[0], bg[1], bg[2]) ? 0.0f : 1.0f;
                 primC[0] = primC[1] = primC[2] = v;
-                float hi[3]; minimaAccent(hi[0], hi[1], hi[2]);
-                selBg[0] = hi[0]; selBg[1] = hi[1]; selBg[2] = hi[2]; selBg[3] = 1.0f;
+                selBg[0] = selBg[1] = selBg[2] = v; selBg[3] = 1.0f;
                 hasSelBg = true;
-                const float sv = nanoesdeplatforms::darkTextOn(hi[0], hi[1], hi[2]) ? 0.0f : 1.0f;
-                selC[0] = selC[1] = selC[2] = sv; selC[3] = 1.0f;
+                selC[0] = selC[1] = selC[2] = 1.0f - v; selC[3] = 1.0f;
             }
             // ES-DE selectedBackgroundMargins default to {0,0} (no invented pad) so the plate hugs
             // the text; a positive x margin would push the plate left of the row and its rounded
@@ -5144,11 +5142,16 @@ void NanoMenu::renderEsde() {
         } else if (t == "text" || t == "gamelistinfo") {
             float x, y, w, h; rectOf(e, x, y, w, h);
             float c[4]; colorOf(e, "color", 1, 1, 1, 1, c);
-            // Thimsy's platform banner text (owner, 2027-01-01): white always, on the transparent
-            // banner over the page (the Game Boy banner is the reference look).
+            // Thimsy's platform banner text (owner, 2027-01-01/02): on the transparent banner
+            // over the page (the Game Boy banner is the reference look), white on a dark
+            // Background Colour and black on a light one.
             if (e->name == "system-name" &&
-                nanoesdeplatforms::tilesPlatforms(mEsdeDocKey.set, gamelist))
-                c[0] = c[1] = c[2] = 1.0f;
+                nanoesdeplatforms::tilesPlatforms(mEsdeDocKey.set, gamelist)) {
+                float bg[3] = {0.0f, 0.0f, 0.0f};
+                minimaSolidBg(&bg[0], &bg[1], &bg[2]);
+                c[0] = c[1] = c[2] =
+                    nanoesdeplatforms::darkTextOn(bg[0], bg[1], bg[2]) ? 0.0f : 1.0f;
+            }
             // ES-DE TextComponent default fontSize is 0.045; the system-view game counter path keeps
             // its historical 0.035 default, so only branch the fallback for a fontPath-less gamelistinfo.
             float sc = fontPx(e, t == "gamelistinfo" ? 0.045f : 0.035f);
@@ -6409,6 +6412,8 @@ void NanoMenu::esdeDrawClock(const nanoesde::Element* e, TouchRect* measure) {
     if (s.empty()) return;
     float c[4];
     if (!e->getColor("color", c)) { c[0] = c[1] = c[2] = c[3] = 1.0f; }
+    // Thimsy (owner, 2027-01-02): clock ink follows the Background Colour, not theme white.
+    if (mEsdeDocKey.set == nanoesdeplatforms::kTilesSet) c[0] = c[1] = c[2] = minimaInk();
     c[3] *= e->getF("opacity", 1.0f);
     const float sc = e->getF("fontSize", 0.033f) * (float)std::min(mWidth, mHeight) / (float)FONT_CHAR_H;
     const int face = esdeFontFace(e->getPath("fontPath"));
@@ -6490,6 +6495,8 @@ void NanoMenu::esdeDrawSystemStatus(const nanoesde::Element* e, TouchRect* measu
     float gap = std::min(0.04f, std::max(0.0f, e->getF("entrySpacing", 0.005f))) * mWidth;
 
     float col[4]; if (!e->getColor("color", col)) { col[0]=col[1]=col[2]=1; col[3]=1; }
+    // Thimsy (owner, 2027-01-02): status icons/text ink follows the Background Colour.
+    if (mEsdeDocKey.set == nanoesdeplatforms::kTilesSet) col[0] = col[1] = col[2] = minimaInk();
     col[3] *= e->getF("opacity", 1.0f);
 
     // Icon source: the theme's customIcon if it sets one, else ES-DE's built-in default status

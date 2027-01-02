@@ -75,6 +75,16 @@ void NanoMenu::minimaSfxTick() {
 // (default: pure-black NextUI canvas) or a 6-digit hex RGB. Returns true + the parsed colour when
 // a solid colour is set, so the Minima backdrop fills with it instead of black / the wave. Read
 // live each frame so a chooser change applies immediately (property_get is a cheap shmem read).
+// Whole-UI contrast (owner, 2027-01-02): on a light Background Colour, text and the selection
+// plate are black with white selected text; on a dark one (or none: black canvas, wave, wallpaper,
+// in-game scrim) white with black selected text. One ink value: text/plate = ink, selected = 1-ink.
+float NanoMenu::minimaInk() const {
+    float r, g, b;
+    if (!minimaSolidBg(&r, &g, &b)) return 1.0f;
+    const float lum = 0.2126f * r * r + 0.7152f * g * g + 0.0722f * b * b;
+    return lum > 0.2f ? 0.0f : 1.0f;
+}
+
 bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) const {
     char v[PROPERTY_VALUE_MAX] = {};
     property_get("persist.gammaos.nano.minima.bg", v, "none");
@@ -165,6 +175,7 @@ float NanoMenu::minimaStatusPill(float rx, float ry, float rw, float rh, bool dr
     float ar, ag, ab; minimaAccent(ar, ag, ab);
     const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
     const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;   // black on a light accent, white on a dark one
+    const float ink = inGameScrim ? 1.0f : minimaInk();   // rows/pill ink; selected text is 1-ink
     drawRoundedRect(px, py, pw, ph, ph * 0.5f, ar, ag, ab, 1.0f);   // accent pill
     float ix = px + btnPad;
     const float iconY = py + (ph - iconH) * 0.5f;
@@ -417,7 +428,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
     if (n == 0) {
         const char* empty = trDyn("Empty");
         float tw = measureText(empty, fsRow);
-        drawText(empty, rx + rw * 0.5f - tw * 0.5f, listTop + listRowH * 0.5f, fsRow, 1.0f, 1.0f, 1.0f, 0.55f);
+        drawText(empty, rx + rw * 0.5f - tw * 0.5f, listTop + listRowH * 0.5f, fsRow, ink, ink, ink, 0.55f);
     }
     for (int i = 0; i < n; i++) {
         float rowY = listTop + ((float)i - mMinimaScroll) * listRowH;
@@ -449,7 +460,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         const bool  isCk = (checks[i] >= 0);
         const float lblX = (lx + btnPad) + (isCk ? ckShiftW : 0.0f);
         if (isCk)
-            drawMinCheck(lx + btnPad, rowY + (listRowH - ckSide) * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, checks[i] == 1);
+            drawMinCheck(lx + btnPad, rowY + (listRowH - ckSide) * 0.5f, ink, ink, ink, 1.0f, checks[i] == 1);
         // A value-bearing row draws its value right-aligned (dim white); the label is clipped to
         // the space before it so the two never overlap. rowRight tracks slideX so the value slides
         // with the row during a level-change transition, like the label does.
@@ -468,10 +479,10 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
             const float valMax = minimaValueMaxW(rowRight - lblX, measureText(rows[i].c_str(), fsRow), vw, sc);
             if (vw > valMax) {
                 scissorLogicalRect(rowRight - valMax, rowY, valMax, listRowH);
-                drawText(vals[i].c_str(), rowRight - valMax, ty, fsRow, 1.0f, 1.0f, 1.0f, 0.70f);
+                drawText(vals[i].c_str(), rowRight - valMax, ty, fsRow, ink, ink, ink, 0.70f);
                 glDisable(GL_SCISSOR_TEST);
             } else {
-                drawText(vals[i].c_str(), rowRight - vw, ty, fsRow, 1.0f, 1.0f, 1.0f, 0.70f);
+                drawText(vals[i].c_str(), rowRight - vw, ty, fsRow, ink, ink, ink, 0.70f);
             }
             labelMaxW = (rowRight - std::min(vw, valMax) - 12.0f * sc) - lblX;
         }
@@ -482,13 +493,13 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
                 // to its column instead of shrinking. The focused row marquee-scrolls (below); a
                 // non-focused long name just truncates at the column edge, at full size.
                 scissorLogicalRect(lblX, rowY, labelMaxW, listRowH);
-                drawText(rows[i].c_str(), lblX, ty, fs, 1.0f, 1.0f, 1.0f, 1.0f);
+                drawText(rows[i].c_str(), lblX, ty, fs, ink, ink, ink, 1.0f);
                 glDisable(GL_SCISSOR_TEST);
                 continue;
             }
             fs *= labelMaxW / tw;   // default "Shrink to Fit": scale the font down so it all fits
         }
-        drawText(rows[i].c_str(), lblX, ty, fs, 1.0f, 1.0f, 1.0f, 1.0f);   // COLOR_LIST_TEXT white
+        drawText(rows[i].c_str(), lblX, ty, fs, ink, ink, ink, 1.0f);   // COLOR_LIST_TEXT white
     }
     // The capsule pill, hugging the selected label, glided to the eased position. A label too long to
     // fit MARQUEE-scrolls (NextUI: after a short pause, 2px/frame with a 30px gap, looping) inside a
@@ -520,8 +531,8 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
         if (rowKey != mMinimaMarqueeKey) { mMinimaMarqueeKey = rowKey; mMinimaMarquee = 0.0f; mMinimaMarqueeStart = (int64_t)uptimeMillis(); }
         if (!val.empty()) {
             // value-bearing selected row: full-width capsule, label left + value right (both black)
-            drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);
-            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 0.0f, 0.0f, 0.0f, 1.0f, checks[si] == 1);
+            drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, ink, ink, ink, 1.0f);
+            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f, checks[si] == 1);
             const float vw = measureText(val.c_str(), fs);
             float valRight = lx + maxPillW - btnPad;
             if (pillY < statusBandBot && pillY + pillH > ry + pad)
@@ -537,23 +548,23 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
                 }
                 mDisplayDirty = true; mMinimaWantsFrame = true;
                 scissorLogicalRect(vx, pillY - markRoom, valMax, pillH + markRoom);
-                drawText(val.c_str(), vx - mMinimaMarquee,         ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
-                drawText(val.c_str(), vx - mMinimaMarquee + loopW, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
+                drawText(val.c_str(), vx - mMinimaMarquee,         ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
+                drawText(val.c_str(), vx - mMinimaMarquee + loopW, ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
                 glDisable(GL_SCISSOR_TEST);
             } else {
-                drawText(val.c_str(), vx, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
+                drawText(val.c_str(), vx, ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
             }
             const float lblMax = (vx - 12.0f * sc) - pillLblX;
             float lfs = fs; if (tw > lblMax && lblMax > 0.0f) lfs *= lblMax / tw;
-            drawText(lbl.c_str(), pillLblX, ty, lfs, 0.0f, 0.0f, 0.0f, 1.0f);
+            drawText(lbl.c_str(), pillLblX, ty, lfs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
         } else if (tw <= maxTextW || maxTextW <= 0.0f) {
             const float pillW = fminf((isCkSel ? ckShiftW : 0.0f) + tw + btnPad * 2.0f, maxPillW);
-            drawRoundedRect(lx, pillY, pillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);   // white capsule
-            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 0.0f, 0.0f, 0.0f, 1.0f, checks[si] == 1);
-            drawText(lbl.c_str(), pillLblX, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);   // COLOR_LIST_TEXT_SELECTED black
+            drawRoundedRect(lx, pillY, pillW, pillH, pillH * 0.5f, ink, ink, ink, 1.0f);   // selection capsule
+            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f, checks[si] == 1);
+            drawText(lbl.c_str(), pillLblX, ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);   // COLOR_LIST_TEXT_SELECTED black
         } else {
-            drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);   // full-width pill
-            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 0.0f, 0.0f, 0.0f, 1.0f, checks[si] == 1);
+            drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, ink, ink, ink, 1.0f);   // full-width pill
+            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f, checks[si] == 1);
             const float gap = 30.0f * sc, loopW = tw + gap;
             if ((int64_t)uptimeMillis() - mMinimaMarqueeStart > 700) {            // ~0.7s read pause, then scroll
                 mMinimaMarquee += 2.0f * sc * fmaxf(0.0f, fminf(3.0f, mFrameDt * 60.0f));   // 2px per 1/60s
@@ -562,8 +573,8 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
             mDisplayDirty = true; mMinimaWantsFrame = true;   // long label: keeps scrolling, never idle
             const float clipX = pillLblX, tx0 = clipX - mMinimaMarquee;
             scissorLogicalRect(clipX, pillY - markRoom, maxTextW, pillH + markRoom);   // clip to the pill's text area
-            drawText(lbl.c_str(), tx0,         ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
-            drawText(lbl.c_str(), tx0 + loopW, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);   // wrap copy for a seamless loop
+            drawText(lbl.c_str(), tx0,         ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
+            drawText(lbl.c_str(), tx0 + loopW, ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);   // wrap copy for a seamless loop
             glDisable(GL_SCISSOR_TEST);
         }
     }
@@ -675,6 +686,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
     const int minPrevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // flat text: no drop shadow
     const bool inGameScrim = overAppScrim();
     bool drew = false;
+    const float ink = minimaInk();
     float bgR, bgG, bgB;
     if (wallpaperActive(1)) { drawWallpaperFill(1); drew = true; }   // applies the adjustable Wallpaper Dimming scrim
     if (drew)                        { /* dimming handled inside drawWallpaperFill */ }
@@ -754,7 +766,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
         float tw = measureText(sub.c_str(), fsS);
         float maxW = rw * 0.90f;
         if (tw > maxW && maxW > 0.0f) { fsS *= maxW / tw; tw = measureText(sub.c_str(), fsS); }
-        drawText(sub.c_str(), cx - tw * 0.5f, ry + rh * 0.82f, fsS, 1.0f, 1.0f, 1.0f, 1.0f);
+        drawText(sub.c_str(), cx - tw * 0.5f, ry + rh * 0.82f, fsS, ink, ink, ink, 1.0f);
     }
     // game-system rows: echo the On/Off (or field value) in the accent colour under the label,
     // so the enable state is visible on the bottom screen too.
@@ -1529,6 +1541,7 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
     const int totalRows = (n + cols - 1) / cols;
 
     const bool inGameScrim = minimaBackdrop(rx, ry, rw, rh);
+    const float ink = inGameScrim ? 1.0f : minimaInk();   // text/selection ink on the backdrop
     if (!inGameScrim) {
         drawPs3CinfoBg("", std::string());   // fade out a game's fanart left over from the list
         mTextOutlineMode = 2;
@@ -1651,7 +1664,7 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
     const float tileW = cellW - hlIn * 2.0f, tileH = pitch - hlIn * 2.0f;
     if (onTile)   // the white capsule tile under the focused app (Minima's selected-row look)
         drawRoundedRect(gridX + mAppGridHlX * cellW + hlIn + slideX, gridTop + (mAppGridHlY - mAppGridScroll) * pitch + hlIn,
-                        tileW, tileH, fminf(tileW, tileH) * 0.16f, 1.0f, 1.0f, 1.0f, 1.0f);
+                        tileW, tileH, fminf(tileW, tileH) * 0.16f, ink, ink, ink, 1.0f);
     const float blockH = iconSz + tGap + lineH * (float)nLines;
     const int firstRow = std::max(0, (int)floorf(mAppGridScroll));
     const int lastRow  = std::min(totalRows - 1, (int)ceilf(mAppGridScroll) + rows);
@@ -1668,15 +1681,15 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
             if (it.iconTex) {
                 // A real app icon draws in its own colours; the white placeholder glyph turns black on the
                 // focused tile so it still shows.
-                const float tint = (focused && it.nmapTex) ? 0.0f : 1.0f;
+                const float tint = (focused && it.nmapTex) ? 1.0f - ink : 1.0f;
                 drawIconTex(it.iconTex, cx + (cellW - iconSz) * 0.5f, iy, iconSz, iconSz, tint, tint, tint, 1.0f);
             }
             if (it.pinned && mIconTextures[20]) {   // the ES-DE home: a push-pin in the tile's corner
-                const float ps = cellW * 0.14f, pt = focused ? 0.0f : 1.0f;
+                const float ps = cellW * 0.14f, pt = focused ? 1.0f - ink : ink;
                 drawIconTex(mIconTextures[20], cx + cellW - hlIn - 2.0f * sc - ps, cy + hlIn + 2.0f * sc, ps, ps, pt, pt, pt, 1.0f);
             }
             if (!mAppGridLblOk[ii]) fitLabel(ii);
-            const float tc = focused ? 0.0f : 1.0f;   // black on the white tile, white on the canvas
+            const float tc = focused ? 1.0f - ink : ink;   // selected text inverts on the tile
             const float ly = iy + iconSz + tGap + (lineH - lblPx * lfg) * 0.5f;
             if (focused && nLines == 1 && mAppGridLbl[(size_t)ii * 2] != it.label) {
                 // A focused name too long for its tile marquee-scrolls like a long list row (pause, then loop).
@@ -1729,34 +1742,34 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
     if (n == 0) {
         const char* empty = trDyn(lvl.items.empty() ? "Empty" : "No matching apps");
         const float fs = (MIN_FONT * sc) / (float)FONT_CHAR_H;
-        drawText(empty, rx + rw * 0.5f - measureText(empty, fs) * 0.5f, gridTop + rowH, fs, 1.0f, 1.0f, 1.0f, 0.55f);
+        drawText(empty, rx + rw * 0.5f - measureText(empty, fs) * 0.5f, gridTop + rowH, fs, ink, ink, ink, 0.55f);
     }
     if (totalRows > rows) {   // slim scroll thumb in the right margin
         const float tw = fmaxf(2.0f, 3.0f * sc);
         const float tx = fminf(gridX + gridW + pad * 0.5f, rx + rw - tw) - tw * 0.5f;
         const float th = gridH * (float)rows / (float)totalRows;
         const float ty = gridTop + gridH * mAppGridScroll / (float)totalRows;
-        drawRoundedRect(tx, ty, tw, th, tw * 0.5f, 1.0f, 1.0f, 1.0f, 0.35f);
+        drawRoundedRect(tx, ty, tw, th, tw * 0.5f, ink, ink, ink, 0.35f);
     }
 
     // ---- search bar: a capsule, white with black ink while it has the focus ----
     {
         const bool focus = mAppGridOnSearch;
-        const float ink = focus ? 0.0f : 1.0f;
-        drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, 1.0f, 1.0f, 1.0f, focus ? 1.0f : 0.14f);
+        const float barInk = focus ? 1.0f - ink : ink;
+        drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, barInk, barInk, barInk, focus ? 1.0f : 0.14f);
         const float lw = fmaxf(1.5f, 2.0f * sc);
         const float mr = barH * 0.16f, mcx = barX + btnPad + mr, mcy = barY + barH * 0.46f;   // magnifier
         const bool localBatch = !mSolidBatchActive;
         if (localBatch) beginSolidBatch();
-        ps3StrokeRing(mcx, mcy, mr, mr, lw, ink, ink, ink, 0.85f);
+        ps3StrokeRing(mcx, mcy, mr, mr, lw, barInk, barInk, barInk, 0.85f);
         if (localBatch) endSolidBatch();
-        ps3ThickLine(mcx + mr * 0.72f, mcy + mr * 0.72f, mcx + mr * 1.65f, mcy + mr * 1.65f, lw, ink, ink, ink, 0.85f);
+        ps3ThickLine(mcx + mr * 0.72f, mcy + mr * 0.72f, mcx + mr * 1.65f, mcy + mr * 1.65f, lw, barInk, barInk, barInk, 0.85f);
         const bool hasQuery = !mAppGridQuery.empty();
         const float clrW = hasQuery ? barH : 0.0f;
         if (hasQuery) {   // clear (x)
             const float ccx = barX + barW - barH * 0.5f, ccy = barY + barH * 0.5f, d = barH * 0.14f;
-            ps3ThickLine(ccx - d, ccy - d, ccx + d, ccy + d, lw, ink, ink, ink, 0.85f);
-            ps3ThickLine(ccx + d, ccy - d, ccx - d, ccy + d, lw, ink, ink, ink, 0.85f);
+            ps3ThickLine(ccx - d, ccy - d, ccx + d, ccy + d, lw, barInk, barInk, barInk, 0.85f);
+            ps3ThickLine(ccx + d, ccy - d, ccx - d, ccy + d, lw, barInk, barInk, barInk, 0.85f);
         }
         const float txtPx = 13.0f * sc, fsBar = txtPx / (float)FONT_CHAR_H;
         const float tx = mcx + mr * 1.65f + 8.0f * sc;
@@ -1768,14 +1781,14 @@ void NanoMenu::renderMinimaAppGrid(float rx, float ry, float rw, float rh) {
         const float ta = hasQuery ? 1.0f : 0.55f;
         if (tw > availW) {   // a long query shows its end, as a text field does
             scissorLogicalRect(tx, barY, availW, barH);
-            drawText(txt, tRight - tw, ty, fsBar, ink, ink, ink, ta);
+            drawText(txt, tRight - tw, ty, fsBar, barInk, barInk, barInk, ta);
             glDisable(GL_SCISSOR_TEST);
         } else {
-            drawText(txt, tx, ty, fsBar, ink, ink, ink, ta);
+            drawText(txt, tx, ty, fsBar, barInk, barInk, barInk, ta);
         }
         if (mAppGridOskOpen) {   // caret while typing
             const float caretX = hasQuery ? fminf(tx + tw, tRight) + 2.0f * sc : tx;
-            drawQuad(caretX, ty, fmaxf(1.5f, 2.0f * sc), txtPx * lfg, ink, ink, ink, 0.9f);
+            drawQuad(caretX, ty, fmaxf(1.5f, 2.0f * sc), txtPx * lfg, barInk, barInk, barInk, 0.9f);
         }
         if (touchOk) {
             mTouch.tap(TouchRect{barX, barY, barW, barH}, [this]() {

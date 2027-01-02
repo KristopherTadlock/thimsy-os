@@ -3242,6 +3242,7 @@ private:
     void ndsRecolor(float& r, float& g, float& b) const;            // hue-rotate a DSi blue shade toward the accent
     GLuint ndsFrameTexAccented();                                   // selection-frame sprite hue-rotated toward the accent (cached)
     bool minimaSolidBg(float* r, float* g, float* b) const;               // Theme > Background Colour: solid backdrop (else black)
+    float minimaInk() const;                                              // 0 black / 1 white text+selection on that backdrop
     void minimaSfx(int which);                                      // trigger a Minima SFX (MIN_SFX_* id, NanoMenuPS3Boot.cpp)
     void minimaSfxTick();                                           // per-frame: fire nav/drill/back/launch by state diff
     // Minima render/animation state (NextUI feel: pill glides between rows, list windows to keep sel visible).

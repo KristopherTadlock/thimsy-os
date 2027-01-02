@@ -20266,6 +20266,7 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
     float ar, ag, ab; minimaAccent(ar, ag, ab);
     const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
     const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;   // legible text on the accent
+    const float ink = minimaInk();
 
     MinimaWizGeom g = minimaWizGeomCalc(rx, ry, rw, rh);
     if (g.sc < 1e-4f) { mTextOutlineMode = prevOutline; return; }
@@ -20332,7 +20333,7 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
             return wiztext::fitNamed(meas, [&](const std::string& nm) { return ps3Fmt(body.c_str(), nm.c_str()); },
                                      name, pxHint, line, maxW, maxH);
         });
-        sayBlock(b, cx, top, 0.85f, 0.85f, 0.88f, 1);
+        sayBlock(b, cx, top, ink * 0.85f, ink * 0.85f, ink * 0.88f, 1);
         return top + b.height() - b.em + b.lineH + pad * 0.4f;
     };
     // ---- Minima capsule list (choosers + scan lists), NextUI style: LEFT-aligned rows, the selected
@@ -20377,9 +20378,9 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
                     for (const std::string& ln : it.name) tw = fmaxf(tw, meas.width(ln, pxRow));
                     pillW = fminf(tw + btnPad * 2.0f, pillW);
                 }
-                drawRoundedRect(g.listLeft, rowY + rowH * 0.07f, pillW, it.h - rowH * 0.14f, rowH * 0.43f, 1.0f, 1.0f, 1.0f, 1.0f);
+                drawRoundedRect(g.listLeft, rowY + rowH * 0.07f, pillW, it.h - rowH * 0.14f, rowH * 0.43f, ink, ink, ink, 1.0f);
             }
-            const float tr = sel ? 0.0f : 1.0f;   // black on the white pill, white otherwise
+            const float tr = sel ? 1.0f - ink : ink;
             float ty = rowY + (rowH - MW_FONT * sc) * 0.5f;
             for (const std::string& ln : it.name) { say(ln, g.listLeft + btnPad, ty, pxRow, tr, tr, tr, 0); ty += rowSpec.nameLine; }
             const float dc = sel ? 0.20f : 0.55f;   // dark on the white pill, dim otherwise
@@ -20399,7 +20400,7 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
         const wiztext::Block& b = sWizPage.extra.get(key() << text << listTop, [&]() {
             return wiztext::fitBlock(meas, text, pxRow, bodyLine, bodyW, g.bodyBot - listTop);
         });
-        sayBlock(b, cx, wiztext::placed(b, (listTop + g.bodyBot) * 0.5f, listTop, g.bodyBot), 0.85f, 0.85f, 0.85f, 1);
+        sayBlock(b, cx, wiztext::placed(b, (listTop + g.bodyBot) * 0.5f, listTop, g.bodyBot), ink * 0.85f, ink * 0.85f, ink * 0.85f, 1);
         if (touchWiz) mTouch.tap({rx, listTop, rw, g.footerTop - listTop}, [this, id]() {
             if (mPs3WizActive && mPs3WizId == id) { wizRescan(); mDisplayDirty = true; } });
     };

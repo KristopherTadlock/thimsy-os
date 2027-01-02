@@ -132,14 +132,15 @@ def thimsy_default(path, content):
     variables = colorful.split(marker)[0] + marker + dark.split(marker)[1]
     # Owner, 2027-01-01: the platform top banner is transparent with white text (the Game Boy
     # banner is the reference), and the gamelist background is the tile view's Background Colour
-    # (Thimsy Blue here; Nano draws the selected colour) with a Thimsy Red selected row.
+    # (Thimsy Blue here; Nano draws the selected colour) with a white selected row and black selected text
+    # (Nano inverts both on a light Background Colour).
     for name, value in (("systemMetadataBackgroundColor", "00000000"),
                         ("systemNameBackgroundColor", "00000000"),
                         ("systemNameBackgroundShadeColor", "00000000"),
                         ("systemNameColor", "ffffff"),
                         ("gamelistTextlistBackgroundColor", "1a1a2e"),
-                        ("gamelistTextlistSelectedColor", "ffffff"),
-                        ("gamelistTextlistSelectorColor", "ca1b22")):
+                        ("gamelistTextlistSelectedColor", "000000"),
+                        ("gamelistTextlistSelectorColor", "ffffff")):
         variables, n = re.subn(r"(<%s>).*?(</%s>)" % (name, name),
                                lambda m: m.group(1) + value + m.group(2), variables)
         if n != 1:

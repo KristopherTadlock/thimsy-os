@@ -5638,7 +5638,7 @@ index 00000000000..49cf4651ae4
 +}  // namespace menumemory
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp
-index 38089f122b6..68558cab67d 100644
+index 38089f122b6..fe9b5638406 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp
 @@ -6,8 +6,8 @@
@@ -5690,16 +5690,26 @@ index 38089f122b6..68558cab67d 100644
  
  void NanoMenu::minimaSfxTick() {
      // Fire exactly one nav/drill/back sound per frame by diffing this frame's focus vs last.
-@@ -64,7 +75,7 @@ void NanoMenu::minimaSfxTick() {
+@@ -64,7 +75,17 @@ void NanoMenu::minimaSfxTick() {
  // (default: pure-black NextUI canvas) or a 6-digit hex RGB. Returns true + the parsed colour when
  // a solid colour is set, so the Minima backdrop fills with it instead of black / the wave. Read
  // live each frame so a chooser change applies immediately (property_get is a cheap shmem read).
 -bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) {
++// Whole-UI contrast (owner, 2027-01-02): on a light Background Colour, text and the selection
++// plate are black with white selected text; on a dark one (or none: black canvas, wave, wallpaper,
++// in-game scrim) white with black selected text. One ink value: text/plate = ink, selected = 1-ink.
++float NanoMenu::minimaInk() const {
++    float r, g, b;
++    if (!minimaSolidBg(&r, &g, &b)) return 1.0f;
++    const float lum = 0.2126f * r * r + 0.7152f * g * g + 0.0722f * b * b;
++    return lum > 0.2f ? 0.0f : 1.0f;
++}
++
 +bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) const {
      char v[PROPERTY_VALUE_MAX] = {};
      property_get("persist.gammaos.nano.minima.bg", v, "none");
      if (v[0] == '\0' || !strcmp(v, "none") || !strcmp(v, "black") || !strcmp(v, "0")) return false;
-@@ -81,22 +92,17 @@ bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) {
+@@ -81,22 +102,17 @@ bool NanoMenu::minimaSolidBg(float* r, float* g, float* b) {
  void NanoMenu::renderMinima() {
      // Single interactive list, full panel. The dual-screen (RG DS) secondary panel is filled with
      // just the backdrop by the render() dispatch, so there is only ever one list to drive.
@@ -5731,7 +5741,7 @@ index 38089f122b6..68558cab67d 100644
      float bgR, bgG, bgB;
      if (inGameScrim) {
          // leave the framebuffer's app-dimming scrim untouched; the white list draws over it
-@@ -110,10 +116,97 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -110,10 +126,98 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
      } else if (mXmbWave && mXmbWaveExplicit) {
          renderEffect();                                           // opt-in XMB wave / gradient background
          drawQuad(rx, ry, rw, rh, 0.0f, 0.0f, 0.0f, 0.34f);
@@ -5784,6 +5794,7 @@ index 38089f122b6..68558cab67d 100644
 +    float ar, ag, ab; minimaAccent(ar, ag, ab);
 +    const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
 +    const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;   // black on a light accent, white on a dark one
++    const float ink = inGameScrim ? 1.0f : minimaInk();   // rows/pill ink; selected text is 1-ink
 +    drawRoundedRect(px, py, pw, ph, ph * 0.5f, ar, ag, ab, 1.0f);   // accent pill
 +    float ix = px + btnPad;
 +    const float iconY = py + (ph - iconH) * 0.5f;
@@ -5829,7 +5840,7 @@ index 38089f122b6..68558cab67d 100644
  
      // ---- scrolling fanart hover background for a focused scraped game (same as the XMB) ----
      // A focused game with scraped fanart shows it as a slow Ken-Burns background under the list (a
-@@ -142,8 +235,8 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -142,8 +246,8 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
          if (mCinfoAlpha > 0.001f) mDisplayDirty = true;
      }
  
@@ -5840,7 +5851,7 @@ index 38089f122b6..68558cab67d 100644
      // so the status/hint legends stay legible for every colour preset.
      const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
      const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;
-@@ -166,13 +259,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -166,13 +270,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
      const float fsHint  = (MIN_FONT_S * sc) / (float)FONT_CHAR_H;
      // Theme Settings > Long Names: 1 = keep the font size and scroll the focused name / clip the rest
      // (default), 0 = shrink a too-long name to fit. Read live so a chooser change applies at once.
@@ -5855,7 +5866,7 @@ index 38089f122b6..68558cab67d 100644
  
      // ---- resolve the current level's rows (categories at root, else the category/submenu items) ----
      // vals holds the inline right-aligned value for value-bearing rows (else empty). Only the
-@@ -186,22 +273,33 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -186,22 +284,33 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
      // builders: Slide Up/Down actions, Devices to Capture, Passthrough Blacklist) has to be carried
      // alongside or the Minima list loses it. The XMB theme draws these boxes; this keeps parity.
      std::vector<int> checks;
@@ -5893,7 +5904,7 @@ index 38089f122b6..68558cab67d 100644
          sel = mPs3ItemIdx;
      }
      const int n = (int)rows.size();
-@@ -210,27 +308,9 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -210,27 +319,9 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
      // ---- status-pill band geometry (top-right): computed up-front so the list can start BELOW the
      // pill on a narrow/portrait panel where the wide clock+icons pill would otherwise crowd the first
      // row's label into an unreadable sliver. statusPillLeft = pill's left x; statusBandBot = bottom y.
@@ -5924,7 +5935,7 @@ index 38089f122b6..68558cab67d 100644
  
      // ---- list geometry: fills from the top inset down to above the hint bar ----
      const float listLeft   = rx + pad + btnMg;
-@@ -240,7 +320,6 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -240,7 +331,6 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
      const float rowContentW = (rx + rw - pad) - listLeft;
      const float pillSpanW   = (rx + rw - pad) - statusPillLeft;
      const float listTop     = (pillSpanW > rowContentW * 0.5f) ? (statusBandBot + 6.0f * sc) : (ry + pad);
@@ -5932,7 +5943,7 @@ index 38089f122b6..68558cab67d 100644
      const float hintTop    = ry + rh - pad - rowH;          // hint bar occupies the bottom PILL_SIZE band
      const float listBottom = hintTop - btnMg;
      const int   visRows    = (int)fmaxf(1.0f, floorf((listBottom - listTop) / listRowH));
-@@ -319,15 +398,50 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -319,15 +409,50 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
  
      // (status-pill band geometry computed up-front, before listTop, so the list starts below it)
  
@@ -5956,7 +5967,8 @@ index 38089f122b6..68558cab67d 100644
 -        const char* empty = "Empty";
 +        const char* empty = trDyn("Empty");
          float tw = measureText(empty, fsRow);
-         drawText(empty, rx + rw * 0.5f - tw * 0.5f, listTop + listRowH * 0.5f, fsRow, 1.0f, 1.0f, 1.0f, 0.55f);
+-        drawText(empty, rx + rw * 0.5f - tw * 0.5f, listTop + listRowH * 0.5f, fsRow, 1.0f, 1.0f, 1.0f, 0.55f);
++        drawText(empty, rx + rw * 0.5f - tw * 0.5f, listTop + listRowH * 0.5f, fsRow, ink, ink, ink, 0.55f);
      }
      for (int i = 0; i < n; i++) {
          float rowY = listTop + ((float)i - mMinimaScroll) * listRowH;
@@ -5984,7 +5996,16 @@ index 38089f122b6..68558cab67d 100644
          if (i == sel) continue;                                                    // selected drawn on the pill below
          float ty = rowY + (listRowH - MIN_FONT * sc * lfg) * 0.5f;
          // Multi-select rows draw a white checkbox in the left gutter; the label shifts right by
-@@ -348,9 +462,18 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -335,7 +460,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+         const bool  isCk = (checks[i] >= 0);
+         const float lblX = (lx + btnPad) + (isCk ? ckShiftW : 0.0f);
+         if (isCk)
+-            drawMinCheck(lx + btnPad, rowY + (listRowH - ckSide) * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f, checks[i] == 1);
++            drawMinCheck(lx + btnPad, rowY + (listRowH - ckSide) * 0.5f, ink, ink, ink, 1.0f, checks[i] == 1);
+         // A value-bearing row draws its value right-aligned (dim white); the label is clipped to
+         // the space before it so the two never overlap. rowRight tracks slideX so the value slides
+         // with the row during a level-change transition, like the label does.
+@@ -348,9 +473,18 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
          if (rowY < statusBandBot && rowY + listRowH > ry + pad)
              labelMaxW = fminf(labelMaxW, (statusPillLeft - 8.0f * sc) - lblX);
          if (!vals[i].empty()) {
@@ -5997,16 +6018,32 @@ index 38089f122b6..68558cab67d 100644
 +            const float valMax = minimaValueMaxW(rowRight - lblX, measureText(rows[i].c_str(), fsRow), vw, sc);
 +            if (vw > valMax) {
 +                scissorLogicalRect(rowRight - valMax, rowY, valMax, listRowH);
-+                drawText(vals[i].c_str(), rowRight - valMax, ty, fsRow, 1.0f, 1.0f, 1.0f, 0.70f);
++                drawText(vals[i].c_str(), rowRight - valMax, ty, fsRow, ink, ink, ink, 0.70f);
 +                glDisable(GL_SCISSOR_TEST);
 +            } else {
-+                drawText(vals[i].c_str(), rowRight - vw, ty, fsRow, 1.0f, 1.0f, 1.0f, 0.70f);
++                drawText(vals[i].c_str(), rowRight - vw, ty, fsRow, ink, ink, ink, 0.70f);
 +            }
 +            labelMaxW = (rowRight - std::min(vw, valMax) - 12.0f * sc) - lblX;
          }
          float fs = fsRow, tw = measureText(rows[i].c_str(), fs);
          if (tw > labelMaxW && labelMaxW > 0.0f) {
-@@ -381,6 +504,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -359,13 +493,13 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+                 // to its column instead of shrinking. The focused row marquee-scrolls (below); a
+                 // non-focused long name just truncates at the column edge, at full size.
+                 scissorLogicalRect(lblX, rowY, labelMaxW, listRowH);
+-                drawText(rows[i].c_str(), lblX, ty, fs, 1.0f, 1.0f, 1.0f, 1.0f);
++                drawText(rows[i].c_str(), lblX, ty, fs, ink, ink, ink, 1.0f);
+                 glDisable(GL_SCISSOR_TEST);
+                 continue;
+             }
+             fs *= labelMaxW / tw;   // default "Shrink to Fit": scale the font down so it all fits
+         }
+-        drawText(rows[i].c_str(), lblX, ty, fs, 1.0f, 1.0f, 1.0f, 1.0f);   // COLOR_LIST_TEXT white
++        drawText(rows[i].c_str(), lblX, ty, fs, ink, ink, ink, 1.0f);   // COLOR_LIST_TEXT white
+     }
+     // The capsule pill, hugging the selected label, glided to the eased position. A label too long to
+     // fit MARQUEE-scrolls (NextUI: after a short pause, 2px/frame with a 30px gap, looping) inside a
+@@ -381,6 +515,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
          const float fs = fsRow, tw = measureText(lbl.c_str(), fs);
          const float pillY = listTop + (mMinimaSelAnim - mMinimaScroll) * listRowH + listRowH * 0.07f;
          const float pillH = listRowH * 0.86f;
@@ -6014,7 +6051,7 @@ index 38089f122b6..68558cab67d 100644
          const float ckYsel = pillY + (pillH - ckSide) * 0.5f;
          // The selected capsule normally runs to the right list margin, but the FIRST row sits under
          // the top-right status pill (portrait especially): cap the pill's right edge to statusPillLeft
-@@ -392,7 +516,8 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -392,28 +527,44 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
          const float maxPillW = pillRightLimit - lx;
          const float maxTextW = maxPillW - btnPad * 2.0f - (isCkSel ? ckShiftW : 0.0f);
          const float ty = pillY + (pillH - MIN_FONT * sc * lfg) * 0.5f;
@@ -6023,8 +6060,11 @@ index 38089f122b6..68558cab67d 100644
 +        if (rowKey != mMinimaMarqueeKey) { mMinimaMarqueeKey = rowKey; mMinimaMarquee = 0.0f; mMinimaMarqueeStart = (int64_t)uptimeMillis(); }
          if (!val.empty()) {
              // value-bearing selected row: full-width capsule, label left + value right (both black)
-             drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);
-@@ -401,8 +526,23 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+-            drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);
+-            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 0.0f, 0.0f, 0.0f, 1.0f, checks[si] == 1);
++            drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, ink, ink, ink, 1.0f);
++            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f, checks[si] == 1);
+             const float vw = measureText(val.c_str(), fs);
              float valRight = lx + maxPillW - btnPad;
              if (pillY < statusBandBot && pillY + pillH > ry + pad)
                  valRight = fminf(valRight, statusPillLeft - 8.0f * sc);   // clear the status pill
@@ -6041,25 +6081,44 @@ index 38089f122b6..68558cab67d 100644
 +                }
 +                mDisplayDirty = true; mMinimaWantsFrame = true;
 +                scissorLogicalRect(vx, pillY - markRoom, valMax, pillH + markRoom);
-+                drawText(val.c_str(), vx - mMinimaMarquee,         ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
-+                drawText(val.c_str(), vx - mMinimaMarquee + loopW, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
++                drawText(val.c_str(), vx - mMinimaMarquee,         ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
++                drawText(val.c_str(), vx - mMinimaMarquee + loopW, ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
 +                glDisable(GL_SCISSOR_TEST);
 +            } else {
-+                drawText(val.c_str(), vx, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
++                drawText(val.c_str(), vx, ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
 +            }
              const float lblMax = (vx - 12.0f * sc) - pillLblX;
              float lfs = fs; if (tw > lblMax && lblMax > 0.0f) lfs *= lblMax / tw;
-             drawText(lbl.c_str(), pillLblX, ty, lfs, 0.0f, 0.0f, 0.0f, 1.0f);
-@@ -421,7 +561,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+-            drawText(lbl.c_str(), pillLblX, ty, lfs, 0.0f, 0.0f, 0.0f, 1.0f);
++            drawText(lbl.c_str(), pillLblX, ty, lfs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
+         } else if (tw <= maxTextW || maxTextW <= 0.0f) {
+             const float pillW = fminf((isCkSel ? ckShiftW : 0.0f) + tw + btnPad * 2.0f, maxPillW);
+-            drawRoundedRect(lx, pillY, pillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);   // white capsule
+-            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 0.0f, 0.0f, 0.0f, 1.0f, checks[si] == 1);
+-            drawText(lbl.c_str(), pillLblX, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);   // COLOR_LIST_TEXT_SELECTED black
++            drawRoundedRect(lx, pillY, pillW, pillH, pillH * 0.5f, ink, ink, ink, 1.0f);   // selection capsule
++            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f, checks[si] == 1);
++            drawText(lbl.c_str(), pillLblX, ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);   // COLOR_LIST_TEXT_SELECTED black
+         } else {
+-            drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, 1.0f, 1.0f, 1.0f, 1.0f);   // full-width pill
+-            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 0.0f, 0.0f, 0.0f, 1.0f, checks[si] == 1);
++            drawRoundedRect(lx, pillY, maxPillW, pillH, pillH * 0.5f, ink, ink, ink, 1.0f);   // full-width pill
++            if (isCkSel) drawMinCheck(lx + btnPad, ckYsel, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f, checks[si] == 1);
+             const float gap = 30.0f * sc, loopW = tw + gap;
+             if ((int64_t)uptimeMillis() - mMinimaMarqueeStart > 700) {            // ~0.7s read pause, then scroll
+                 mMinimaMarquee += 2.0f * sc * fmaxf(0.0f, fminf(3.0f, mFrameDt * 60.0f));   // 2px per 1/60s
+@@ -421,69 +572,21 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
              }
              mDisplayDirty = true; mMinimaWantsFrame = true;   // long label: keeps scrolling, never idle
              const float clipX = pillLblX, tx0 = clipX - mMinimaMarquee;
 -            scissorLogicalRect(clipX, pillY, maxTextW, pillH);                    // clip to the pill's text area
+-            drawText(lbl.c_str(), tx0,         ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
+-            drawText(lbl.c_str(), tx0 + loopW, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);   // wrap copy for a seamless loop
 +            scissorLogicalRect(clipX, pillY - markRoom, maxTextW, pillH + markRoom);   // clip to the pill's text area
-             drawText(lbl.c_str(), tx0,         ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);
-             drawText(lbl.c_str(), tx0 + loopW, ty, fs, 0.0f, 0.0f, 0.0f, 1.0f);   // wrap copy for a seamless loop
++            drawText(lbl.c_str(), tx0,         ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);
++            drawText(lbl.c_str(), tx0 + loopW, ty, fs, 1.0f - ink, 1.0f - ink, 1.0f - ink, 1.0f);   // wrap copy for a seamless loop
              glDisable(GL_SCISSOR_TEST);
-@@ -429,61 +569,13 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+         }
      }
  
      // ---- status pill (top-right): real Wi-Fi / Bluetooth / battery icons + clock, in the accent pill ----
@@ -6128,7 +6187,7 @@ index 38089f122b6..68558cab67d 100644
  
      // ---- focused game boxart, bottom-right, above the A Open pill ----
      if (minSe && !minSe->box.empty() && (scraperBoxartEnabled() || romUsesCartArt(focusedRomPath()))) {
-@@ -529,25 +621,37 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -529,25 +632,37 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
          // so grow the button glyph to match, capped so it still fits inside the pill height.
          const float fg = (mUserFontScale > 0.05f) ? mUserFontScale : 1.0f;
          const float glyphR = fminf(MIN_FONT_S * sc * 0.70f * fg, ph * 0.40f), lw = fmaxf(1.5f, 2.0f * sc);
@@ -6175,7 +6234,7 @@ index 38089f122b6..68558cab67d 100644
      }
  
      // ---- level-change black-wash crossfade (paired with the horizontal slide above) ----
-@@ -556,12 +660,6 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -556,12 +671,6 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
          if (a > 0.0f) { drawQuad(rx, ry, rw, rh, 0.0f, 0.0f, 0.0f, a); mDisplayDirty = true; mMinimaWantsFrame = true; }
          else mMinimaTransStart = 0;
      }
@@ -6188,16 +6247,18 @@ index 38089f122b6..68558cab67d 100644
      // Sort / Group / Folder-view change banner (Y), drawn on top so it shows in the Minima theme too
      // (the XMB path draws it in renderPs3Xmb; the DSi path in renderNdsCarousel).
      drawPhotoBanner();
-@@ -575,7 +673,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
+@@ -575,8 +684,9 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
  void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
      setUiBlend();
      const int minPrevOutline = mTextOutlineMode; mTextOutlineMode = 2;   // flat text: no drop shadow
 -    const bool inGameScrim = mOverlayMode && !mOverlayWallpaper;
 +    const bool inGameScrim = overAppScrim();
      bool drew = false;
++    const float ink = minimaInk();
      float bgR, bgG, bgB;
      if (wallpaperActive(1)) { drawWallpaperFill(1); drew = true; }   // applies the adjustable Wallpaper Dimming scrim
-@@ -591,7 +689,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
+     if (drew)                        { /* dimming handled inside drawWallpaperFill */ }
+@@ -591,7 +701,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
      // Resolve the current level's title and the focused item, like the NDS top screen.
      std::string head, sub; const Ps3Item* selItem = nullptr;
      if (mNdsAtRoot) {
@@ -6206,7 +6267,7 @@ index 38089f122b6..68558cab67d 100644
          if (mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size()) sub = mPs3Cats[mPs3CatIdx].name;
      } else if (!mPs3Stack.empty()) {
          head = mPs3Stack.back().title;
-@@ -602,7 +700,9 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
+@@ -602,7 +712,9 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
          const auto& its = mPs3Cats[mPs3CatIdx].items; int s = mPs3ItemIdx;
          if (s >= 0 && s < (int)its.size()) { sub = its[s].label; selItem = &its[s]; }
      }
@@ -6217,7 +6278,7 @@ index 38089f122b6..68558cab67d 100644
  
      // Boxart for the focused game (async / cached, exactly like the XMB column + NDS top screen),
      // else fall back to the item's own icon (or the category icon at root).
-@@ -617,7 +717,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
+@@ -617,7 +729,7 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
      GLuint boxTex = 0; float boxAR = 1.0f;
      if (!romPath.empty() && (scraperBoxartEnabled() || romUsesCartArt(romPath)))
          boxTex = romBoxartTex(romPath, &boxAR);
@@ -6226,7 +6287,12 @@ index 38089f122b6..68558cab67d 100644
                     : (mNdsAtRoot && mPs3CatIdx >= 0 && mPs3CatIdx < (int)mPs3Cats.size() ? mPs3Cats[mPs3CatIdx].iconTex : 0);
  
      // category header (accent, top)
-@@ -658,13 +758,14 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
+@@ -654,17 +766,18 @@ void NanoMenu::renderMinimaSecondary(float rx, float ry, float rw, float rh) {
+         float tw = measureText(sub.c_str(), fsS);
+         float maxW = rw * 0.90f;
+         if (tw > maxW && maxW > 0.0f) { fsS *= maxW / tw; tw = measureText(sub.c_str(), fsS); }
+-        drawText(sub.c_str(), cx - tw * 0.5f, ry + rh * 0.82f, fsS, 1.0f, 1.0f, 1.0f, 1.0f);
++        drawText(sub.c_str(), cx - tw * 0.5f, ry + rh * 0.82f, fsS, ink, ink, ink, 1.0f);
      }
      // game-system rows: echo the On/Off (or field value) in the accent colour under the label,
      // so the enable state is visible on the bottom screen too.
@@ -6245,7 +6311,7 @@ index 38089f122b6..68558cab67d 100644
      }
      mTextOutlineMode = minPrevOutline;
  }
-@@ -688,21 +789,22 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
+@@ -688,21 +801,22 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
      if (ap < 0.999f) mDisplayDirty = true;
  
      std::vector<std::string> rows; std::string title; int sel = 0; bool slider = false;
@@ -6275,7 +6341,7 @@ index 38089f122b6..68558cab67d 100644
          sel = mPs3DlgSel;
      }
      int n = (int)rows.size(); if (sel < 0) sel = 0; if (n > 0 && sel >= n) sel = n - 1;
-@@ -714,7 +816,11 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
+@@ -714,7 +828,11 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
      // Scale the option-list row pitch + pill with the user font size (matches the home list) so the
      // options are not crowded at a large font. fg 1.0 = unchanged.
      const float lfg = (mUserFontScale > 0.05f) ? mUserFontScale : 1.0f;
@@ -6288,7 +6354,7 @@ index 38089f122b6..68558cab67d 100644
      float panelW = fminf(rw * 0.60f, rw - pad * 2.0f);
      float px = rx + rw - panelW + (1.0f - ap) * panelW;             // slide in from the right
      drawQuad(px, ry, panelW, rh, 0.05f, 0.05f, 0.06f, 0.98f * ap);  // dark panel
-@@ -722,36 +828,81 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
+@@ -722,36 +840,81 @@ void NanoMenu::renderMinimaSidePanel(float rx, float ry, float rw, float rh) {
      drawText(title.c_str(), px + pad + inset, ry + pad, (18.0f * sc) / (float)FONT_CHAR_H, ar, ag, ab, ap);
      float listLeft = px + pad + inset;
      float contentTop = ry + pad + listRowH * 0.9f + 6.0f * sc;
@@ -6379,7 +6445,7 @@ index 38089f122b6..68558cab67d 100644
          }
      }
      mTextOutlineMode = minPrevOutline;
-@@ -772,18 +923,54 @@ void NanoMenu::renderMinimaDialog(float rx, float ry, float rw, float rh) {
+@@ -772,18 +935,54 @@ void NanoMenu::renderMinimaDialog(float rx, float ry, float rw, float rh) {
      const float sc = fminf(rw, rh) / MIN_REF_H, pad = MIN_PAD * sc, rowH = MIN_PILL * sc, btnPad = MIN_BTNPAD * sc;
  
      drawQuad(rx, ry, rw, rh, 0.0f, 0.0f, 0.0f, 0.55f * ap);   // scrim
@@ -6435,7 +6501,7 @@ index 38089f122b6..68558cab67d 100644
          drawText(t, cxC - tw * 0.5f, yy, fs, ar, ag, ab, ap);
          yy += rowH * 1.05f;
      }
-@@ -797,22 +984,30 @@ void NanoMenu::renderMinimaDialog(float rx, float ry, float rw, float rh) {
+@@ -797,22 +996,30 @@ void NanoMenu::renderMinimaDialog(float rx, float ry, float rw, float rh) {
          std::string body = trDyn(mPs3DlgBody.c_str());
          float fs = (15.0f * sc) / (float)FONT_CHAR_H;
          float maxW = pw - pad * 2.0f, lineH = 18.0f * sc;
@@ -6480,7 +6546,7 @@ index 38089f122b6..68558cab67d 100644
          const int total = (int)lines.size();
          int maxVis = (int)((bodyBot - bodyTop) / lineH); if (maxVis < 1) maxVis = 1;
          if (infoStyle && total > maxVis) {
-@@ -843,6 +1038,13 @@ void NanoMenu::renderMinimaDialog(float rx, float ry, float rw, float rh) {
+@@ -843,6 +1050,13 @@ void NanoMenu::renderMinimaDialog(float rx, float ry, float rw, float rh) {
              };
              pill(pxL + pad,            "L", mNdsInfoPage > 0);
              pill(pxL + pw - pad - pwl, "R", mNdsInfoPage < pages - 1);
@@ -6494,7 +6560,7 @@ index 38089f122b6..68558cab67d 100644
          } else {
              float ty = bodyTop;
              for (int k = 0; k < total && ty < bodyBot; k++) {
-@@ -852,221 +1054,105 @@ void NanoMenu::renderMinimaDialog(float rx, float ry, float rw, float rh) {
+@@ -852,221 +1066,105 @@ void NanoMenu::renderMinimaDialog(float rx, float ry, float rw, float rh) {
              }
          }
      }
@@ -6798,7 +6864,7 @@ index 38089f122b6..68558cab67d 100644
  }
  
  // Game / app INFORMATION page in Minima's language. The shared info dialog carries the scraped
-@@ -1098,17 +1184,33 @@ void NanoMenu::renderMinimaInfoPage(float rx, float ry, float rw, float rh) {
+@@ -1098,17 +1196,33 @@ void NanoMenu::renderMinimaInfoPage(float rx, float ry, float rw, float rh) {
          drawIconTex(mPs3DlgFanTex, fx, fy, fw, fh, 1.0f, 1.0f, 1.0f, 0.30f * ap);
          drawQuad(rx, ry, rw, rh, 0.0f, 0.0f, 0.0f, 0.55f * ap);
      }
@@ -6833,7 +6899,7 @@ index 38089f122b6..68558cab67d 100644
  
      float descTop;
      const float rowH = 15.0f * sc;
-@@ -1140,21 +1242,21 @@ void NanoMenu::renderMinimaInfoPage(float rx, float ry, float rw, float rh) {
+@@ -1140,21 +1254,21 @@ void NanoMenu::renderMinimaInfoPage(float rx, float ry, float rw, float rh) {
              drawText(val.c_str(), valX, vy, f, 1.0f, 1.0f, 1.0f, ap);
              vy += rowH;
          };
@@ -6864,7 +6930,7 @@ index 38089f122b6..68558cab67d 100644
      float bodyFs = (13.0f * sc) / FCH, lineH = 17.0f * sc;
      float bodyLeft = rx + pad, wrapW = rw - pad * 2.0f;
      float capY = descTop, bodyTop = descTop + (mPs3DlgRomInfo ? rowH : 0.0f);
-@@ -1177,14 +1279,14 @@ void NanoMenu::renderMinimaInfoPage(float rx, float ry, float rw, float rh) {
+@@ -1177,14 +1291,14 @@ void NanoMenu::renderMinimaInfoPage(float rx, float ry, float rw, float rh) {
      }
      int linesPerPage = (int)((bodyBot - bodyTop) / lineH); if (linesPerPage < 1) linesPerPage = 1;
      int total = (int)lines.size();
@@ -6882,7 +6948,7 @@ index 38089f122b6..68558cab67d 100644
      for (int i = firstL; i < lastL; i++) {
          if (!lines[i].empty()) drawText(lines[i].c_str(), bodyLeft, ly, bodyFs, 0.90f, 0.90f, 0.92f, ap);
          ly += lineH;
-@@ -1195,15 +1297,566 @@ void NanoMenu::renderMinimaInfoPage(float rx, float ry, float rw, float rh) {
+@@ -1195,15 +1309,567 @@ void NanoMenu::renderMinimaInfoPage(float rx, float ry, float rw, float rh) {
          char pg[24]; snprintf(pg, sizeof(pg), "%d / %d", mNdsInfoPage + 1, pages);
          float pgw = measureText(pg, pf);
          drawText(pg, rx + rw * 0.5f - pgw * 0.5f, by, pf, ar, ag, ab, ap);
@@ -7121,6 +7187,7 @@ index 38089f122b6..68558cab67d 100644
 +    const int totalRows = (n + cols - 1) / cols;
 +
 +    const bool inGameScrim = minimaBackdrop(rx, ry, rw, rh);
++    const float ink = inGameScrim ? 1.0f : minimaInk();   // text/selection ink on the backdrop
 +    if (!inGameScrim) {
 +        drawPs3CinfoBg("", std::string());   // fade out a game's fanart left over from the list
 +        mTextOutlineMode = 2;
@@ -7243,7 +7310,7 @@ index 38089f122b6..68558cab67d 100644
 +    const float tileW = cellW - hlIn * 2.0f, tileH = pitch - hlIn * 2.0f;
 +    if (onTile)   // the white capsule tile under the focused app (Minima's selected-row look)
 +        drawRoundedRect(gridX + mAppGridHlX * cellW + hlIn + slideX, gridTop + (mAppGridHlY - mAppGridScroll) * pitch + hlIn,
-+                        tileW, tileH, fminf(tileW, tileH) * 0.16f, 1.0f, 1.0f, 1.0f, 1.0f);
++                        tileW, tileH, fminf(tileW, tileH) * 0.16f, ink, ink, ink, 1.0f);
 +    const float blockH = iconSz + tGap + lineH * (float)nLines;
 +    const int firstRow = std::max(0, (int)floorf(mAppGridScroll));
 +    const int lastRow  = std::min(totalRows - 1, (int)ceilf(mAppGridScroll) + rows);
@@ -7260,15 +7327,15 @@ index 38089f122b6..68558cab67d 100644
 +            if (it.iconTex) {
 +                // A real app icon draws in its own colours; the white placeholder glyph turns black on the
 +                // focused tile so it still shows.
-+                const float tint = (focused && it.nmapTex) ? 0.0f : 1.0f;
++                const float tint = (focused && it.nmapTex) ? 1.0f - ink : 1.0f;
 +                drawIconTex(it.iconTex, cx + (cellW - iconSz) * 0.5f, iy, iconSz, iconSz, tint, tint, tint, 1.0f);
 +            }
 +            if (it.pinned && mIconTextures[20]) {   // the ES-DE home: a push-pin in the tile's corner
-+                const float ps = cellW * 0.14f, pt = focused ? 0.0f : 1.0f;
++                const float ps = cellW * 0.14f, pt = focused ? 1.0f - ink : ink;
 +                drawIconTex(mIconTextures[20], cx + cellW - hlIn - 2.0f * sc - ps, cy + hlIn + 2.0f * sc, ps, ps, pt, pt, pt, 1.0f);
 +            }
 +            if (!mAppGridLblOk[ii]) fitLabel(ii);
-+            const float tc = focused ? 0.0f : 1.0f;   // black on the white tile, white on the canvas
++            const float tc = focused ? 1.0f - ink : ink;   // selected text inverts on the tile
 +            const float ly = iy + iconSz + tGap + (lineH - lblPx * lfg) * 0.5f;
 +            if (focused && nLines == 1 && mAppGridLbl[(size_t)ii * 2] != it.label) {
 +                // A focused name too long for its tile marquee-scrolls like a long list row (pause, then loop).
@@ -7321,34 +7388,34 @@ index 38089f122b6..68558cab67d 100644
 +    if (n == 0) {
 +        const char* empty = trDyn(lvl.items.empty() ? "Empty" : "No matching apps");
 +        const float fs = (MIN_FONT * sc) / (float)FONT_CHAR_H;
-+        drawText(empty, rx + rw * 0.5f - measureText(empty, fs) * 0.5f, gridTop + rowH, fs, 1.0f, 1.0f, 1.0f, 0.55f);
++        drawText(empty, rx + rw * 0.5f - measureText(empty, fs) * 0.5f, gridTop + rowH, fs, ink, ink, ink, 0.55f);
 +    }
 +    if (totalRows > rows) {   // slim scroll thumb in the right margin
 +        const float tw = fmaxf(2.0f, 3.0f * sc);
 +        const float tx = fminf(gridX + gridW + pad * 0.5f, rx + rw - tw) - tw * 0.5f;
 +        const float th = gridH * (float)rows / (float)totalRows;
 +        const float ty = gridTop + gridH * mAppGridScroll / (float)totalRows;
-+        drawRoundedRect(tx, ty, tw, th, tw * 0.5f, 1.0f, 1.0f, 1.0f, 0.35f);
++        drawRoundedRect(tx, ty, tw, th, tw * 0.5f, ink, ink, ink, 0.35f);
 +    }
 +
 +    // ---- search bar: a capsule, white with black ink while it has the focus ----
 +    {
 +        const bool focus = mAppGridOnSearch;
-+        const float ink = focus ? 0.0f : 1.0f;
-+        drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, 1.0f, 1.0f, 1.0f, focus ? 1.0f : 0.14f);
++        const float barInk = focus ? 1.0f - ink : ink;
++        drawRoundedRect(barX, barY, barW, barH, barH * 0.5f, barInk, barInk, barInk, focus ? 1.0f : 0.14f);
 +        const float lw = fmaxf(1.5f, 2.0f * sc);
 +        const float mr = barH * 0.16f, mcx = barX + btnPad + mr, mcy = barY + barH * 0.46f;   // magnifier
 +        const bool localBatch = !mSolidBatchActive;
 +        if (localBatch) beginSolidBatch();
-+        ps3StrokeRing(mcx, mcy, mr, mr, lw, ink, ink, ink, 0.85f);
++        ps3StrokeRing(mcx, mcy, mr, mr, lw, barInk, barInk, barInk, 0.85f);
 +        if (localBatch) endSolidBatch();
-+        ps3ThickLine(mcx + mr * 0.72f, mcy + mr * 0.72f, mcx + mr * 1.65f, mcy + mr * 1.65f, lw, ink, ink, ink, 0.85f);
++        ps3ThickLine(mcx + mr * 0.72f, mcy + mr * 0.72f, mcx + mr * 1.65f, mcy + mr * 1.65f, lw, barInk, barInk, barInk, 0.85f);
 +        const bool hasQuery = !mAppGridQuery.empty();
 +        const float clrW = hasQuery ? barH : 0.0f;
 +        if (hasQuery) {   // clear (x)
 +            const float ccx = barX + barW - barH * 0.5f, ccy = barY + barH * 0.5f, d = barH * 0.14f;
-+            ps3ThickLine(ccx - d, ccy - d, ccx + d, ccy + d, lw, ink, ink, ink, 0.85f);
-+            ps3ThickLine(ccx + d, ccy - d, ccx - d, ccy + d, lw, ink, ink, ink, 0.85f);
++            ps3ThickLine(ccx - d, ccy - d, ccx + d, ccy + d, lw, barInk, barInk, barInk, 0.85f);
++            ps3ThickLine(ccx + d, ccy - d, ccx - d, ccy + d, lw, barInk, barInk, barInk, 0.85f);
 +        }
 +        const float txtPx = 13.0f * sc, fsBar = txtPx / (float)FONT_CHAR_H;
 +        const float tx = mcx + mr * 1.65f + 8.0f * sc;
@@ -7360,14 +7427,14 @@ index 38089f122b6..68558cab67d 100644
 +        const float ta = hasQuery ? 1.0f : 0.55f;
 +        if (tw > availW) {   // a long query shows its end, as a text field does
 +            scissorLogicalRect(tx, barY, availW, barH);
-+            drawText(txt, tRight - tw, ty, fsBar, ink, ink, ink, ta);
++            drawText(txt, tRight - tw, ty, fsBar, barInk, barInk, barInk, ta);
 +            glDisable(GL_SCISSOR_TEST);
 +        } else {
-+            drawText(txt, tx, ty, fsBar, ink, ink, ink, ta);
++            drawText(txt, tx, ty, fsBar, barInk, barInk, barInk, ta);
 +        }
 +        if (mAppGridOskOpen) {   // caret while typing
 +            const float caretX = hasQuery ? fminf(tx + tw, tRight) + 2.0f * sc : tx;
-+            drawQuad(caretX, ty, fmaxf(1.5f, 2.0f * sc), txtPx * lfg, ink, ink, ink, 0.9f);
++            drawQuad(caretX, ty, fmaxf(1.5f, 2.0f * sc), txtPx * lfg, barInk, barInk, barInk, 0.9f);
 +        }
 +        if (touchOk) {
 +            mTouch.tap(TouchRect{barX, barY, barW, barH}, [this]() {
@@ -27968,7 +28035,7 @@ index a778ea7da0d..02d54e800c3 100644
      // device px -> NDC (pre-rotation logical), matching drawIconTex.
      float x0 = (x / mWidth) * 2.0f - 1.0f;          // left
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
-index c6a8e9c9dc1..3afd76d9a7b 100644
+index c6a8e9c9dc1..13724aaad84 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPS3Menu.cpp
 @@ -25,26 +25,61 @@
@@ -42456,9 +42523,11 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      return g;
  }
  
-@@ -16824,117 +20267,190 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16823,118 +20266,192 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+     float ar, ag, ab; minimaAccent(ar, ag, ab);
      const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
      const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;   // legible text on the accent
++    const float ink = minimaInk();
  
 -    MinimaWizGeom g = minimaWizGeomCalc(rx, ry, rw, rh, 0, mPs3WizSel);
 +    MinimaWizGeom g = minimaWizGeomCalc(rx, ry, rw, rh);
@@ -42561,7 +42630,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
 +            return wiztext::fitNamed(meas, [&](const std::string& nm) { return ps3Fmt(body.c_str(), nm.c_str()); },
 +                                     name, pxHint, line, maxW, maxH);
 +        });
-+        sayBlock(b, cx, top, 0.85f, 0.85f, 0.88f, 1);
++        sayBlock(b, cx, top, ink * 0.85f, ink * 0.85f, ink * 0.88f, 1);
 +        return top + b.height() - b.em + b.lineH + pad * 0.4f;
      };
      // ---- Minima capsule list (choosers + scan lists), NextUI style: LEFT-aligned rows, the selected
@@ -42625,7 +42694,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
 +                    for (const std::string& ln : it.name) tw = fmaxf(tw, meas.width(ln, pxRow));
 +                    pillW = fminf(tw + btnPad * 2.0f, pillW);
 +                }
-+                drawRoundedRect(g.listLeft, rowY + rowH * 0.07f, pillW, it.h - rowH * 0.14f, rowH * 0.43f, 1.0f, 1.0f, 1.0f, 1.0f);
++                drawRoundedRect(g.listLeft, rowY + rowH * 0.07f, pillW, it.h - rowH * 0.14f, rowH * 0.43f, ink, ink, ink, 1.0f);
              }
 -            float tr = sel ? 0.0f : 1.0f;   // black on the white pill, white otherwise
 -            drawText(lbl.c_str(), lg.listLeft + btnPad, ty, fs, tr, tr, tr, 1.0f);
@@ -42635,7 +42704,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
 -            drawQuad(rowRight - 1.0f * sc, lg.listTop, 2.0f * sc, trackH, 1.0f, 1.0f, 1.0f, 0.12f);
 -            float thumbH = fmaxf(rowH * 0.5f, trackH * (float)lg.visRows / (float)n);
 -            float thumbY = lg.listTop + (trackH - thumbH) * ((float)lg.first / (float)(n - lg.visRows));
-+            const float tr = sel ? 0.0f : 1.0f;   // black on the white pill, white otherwise
++            const float tr = sel ? 1.0f - ink : ink;
 +            float ty = rowY + (rowH - MW_FONT * sc) * 0.5f;
 +            for (const std::string& ln : it.name) { say(ln, g.listLeft + btnPad, ty, pxRow, tr, tr, tr, 0); ty += rowSpec.nameLine; }
 +            const float dc = sel ? 0.20f : 0.55f;   // dark on the white pill, dim otherwise
@@ -42656,7 +42725,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
 +        const wiztext::Block& b = sWizPage.extra.get(key() << text << listTop, [&]() {
 +            return wiztext::fitBlock(meas, text, pxRow, bodyLine, bodyW, g.bodyBot - listTop);
 +        });
-+        sayBlock(b, cx, wiztext::placed(b, (listTop + g.bodyBot) * 0.5f, listTop, g.bodyBot), 0.85f, 0.85f, 0.85f, 1);
++        sayBlock(b, cx, wiztext::placed(b, (listTop + g.bodyBot) * 0.5f, listTop, g.bodyBot), ink * 0.85f, ink * 0.85f, ink * 0.85f, 1);
 +        if (touchWiz) mTouch.tap({rx, listTop, rw, g.footerTop - listTop}, [this, id]() {
 +            if (mPs3WizActive && mPs3WizId == id) { wizRescan(); mDisplayDirty = true; } });
      };
@@ -42736,7 +42805,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
              if (ok) {
                  ps3StrokeRing(mcx, mcy, r, r, lw, 0.45f, 0.90f, 0.45f, 1.0f);
                  ps3ThickLine(mcx - r * 0.45f, mcy + r * 0.05f, mcx - r * 0.10f, mcy + r * 0.45f, lw, 0.5f, 0.95f, 0.5f, 1.0f);
-@@ -16947,216 +20463,167 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
+@@ -16947,216 +20464,167 @@ void NanoMenu::renderMinimaNetWizardBody(float rx, float ry, float rw, float rh)
          }
      } else if (d.kind == WK_TEST) {
          std::string body; { std::lock_guard<std::mutex> lk(mPs3NetTestMutex); body = mPs3NetTestBody; }
@@ -43064,7 +43133,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
  // ===========================================================================
  // Time Zone 3D-globe selector (1:1 web tzglobe screen, index.html 9344-9355,
  // 9728-9735, 9794-9820, 10394-10421). Shared by the XMB Date and Time -> Time
-@@ -17178,11 +20645,19 @@ float NanoMenu::ps3TzFadeAlpha() {
+@@ -17178,11 +20646,19 @@ float NanoMenu::ps3TzFadeAlpha() {
  // it opens already showing that location (web initGlobe sets tzGlobe lon/lat =
  // target = the selected zone, then renderGlobe; the fade only cross-fades the
  // composite, not the rotation).
@@ -43088,7 +43157,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      mTzGlobeWarmFrames = 0;
      mTzGlobeFadeStart = -1.0f;
      mTzSelOnOpen = mTzSelected;   // remember the applied zone so cancel can revert
-@@ -17201,11 +20676,18 @@ void NanoMenu::openTimezoneGlobe() {
+@@ -17201,11 +20677,18 @@ void NanoMenu::openTimezoneGlobe() {
  }
  
  void NanoMenu::closeTimezoneGlobe(bool apply) {
@@ -43111,7 +43180,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
          ALOGI("ps3menu: timezone set to %s", mTzEntries[mTzSelected].id.c_str());
      } else if (!apply) {
          // Cancel: revert the highlighted zone to the one that was applied when the
-@@ -17220,8 +20702,9 @@ void NanoMenu::closeTimezoneGlobe(bool apply) {
+@@ -17220,8 +20703,9 @@ void NanoMenu::closeTimezoneGlobe(bool apply) {
      // picker is closed (the globe only renders while mPs3TzActive, gated at the
      // renderTimezoneGlobe call site, so nothing samples these once it is false).
      // ps3globe re-inits lazily (2-frame warm-up) the next time the picker opens.
@@ -43123,7 +43192,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      // Snap the menu animation to settled so the item list draws immediately when
      // the globe was open across an mEffectTime wrap (defensive; the wrap guards in
      // renderPs3Xmb already handle the math).
-@@ -17231,12 +20714,21 @@ void NanoMenu::closeTimezoneGlobe(bool apply) {
+@@ -17231,12 +20715,21 @@ void NanoMenu::closeTimezoneGlobe(bool apply) {
      mPs3AnimItem = (float)ps3CurSel();
  }
  
@@ -43145,7 +43214,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      const TimezoneEntry& z = mTzEntries[mTzSelected];
      ps3globe::setTarget(z.lon * (float)M_PI / 180.0f, z.lat * (float)M_PI / 180.0f);
  }
-@@ -17257,7 +20749,14 @@ void NanoMenu::openLanguagePicker() {
+@@ -17257,7 +20750,14 @@ void NanoMenu::openLanguagePicker() {
  void NanoMenu::closeLanguagePicker(bool apply) {
      if (apply) {
          nanoSetLocale((NanoLocale)mLangSelected);   // commit the previewed locale
@@ -43161,7 +43230,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
          ALOGI("ps3menu: system language set to %s",
                nanoGetLocaleInfo(nanoGetLocale()).englishName);
          // If an App Information level is open, re-fetch it so its facts (Updated /
-@@ -17295,6 +20794,15 @@ void NanoMenu::closeLanguagePicker(bool apply) {
+@@ -17295,6 +20795,15 @@ void NanoMenu::closeLanguagePicker(bool apply) {
      mPs3AnimItem = (float)ps3CurSel();
  }
  
@@ -43177,7 +43246,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
  void NanoMenu::langPickerNav(int dir) {
      int next = mLangSelected + dir;
      if (next < 0) next = 0;
-@@ -17304,6 +20812,7 @@ void NanoMenu::langPickerNav(int dir) {
+@@ -17304,6 +20813,7 @@ void NanoMenu::langPickerNav(int dir) {
  
  void NanoMenu::renderLanguagePicker() {
      nanoSetLocale((NanoLocale)mLangSelected);   // live locale preview as you scroll
@@ -43185,7 +43254,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      setGlyphAtlasAA(true);                       // crisp list text (renderPs3Xmb turned it off)
      // Open transition: ease the panel + frosted backdrop in exactly like the
      // fullscreen System Update dialog (renderPs3Dialog: exp ease + per-frame
-@@ -17322,6 +20831,9 @@ void NanoMenu::renderLanguagePicker() {
+@@ -17322,6 +20832,9 @@ void NanoMenu::renderLanguagePicker() {
      if (mPs3DlgBlurValid && frostBg)
          drawFrostedGlass(0.0f, 0.0f, (float)mWidth, (float)mHeight, 0.0f,
                           1.0f, 1.0f, 1.0f, 1.0f, ap, /*waveSpace=*/true);
@@ -43195,7 +43264,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      renderLanguageList("System Language", ap);
  }
  
-@@ -17368,6 +20880,11 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
+@@ -17368,6 +20881,11 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
          if (firstVis > n - visibleCount) firstVis = n - visibleCount;
          lastVis = firstVis + visibleCount - 1;
      }
@@ -43207,7 +43276,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      for (int i = firstVis; i <= lastVis; i++) {
          const LocaleInfo& info = nanoGetLocaleInfo((NanoLocale)i);
          ps3DlgOption(info.nativeName, XC(VW * 0.5f),
-@@ -17384,8 +20901,9 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
+@@ -17384,8 +20902,9 @@ void NanoMenu::renderLanguageList(const char* title, float alpha) {
  
      // Footer hints (X Enter / O Cancel).
      float hintY = Y(909.0f);
@@ -43219,7 +43288,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
  
      mTextOutlineMode = savedMode;
      mTextOutlineRatio = savedRatio;
-@@ -17404,14 +20922,16 @@ void NanoMenu::renderTimezoneGlobe() {
+@@ -17404,14 +20923,16 @@ void NanoMenu::renderTimezoneGlobe() {
  
      // Warm-up: on the first open the three earth textures load on this thread on
      // the first render, which spikes one frame. Hold the screen on black (ap=0)
@@ -43239,7 +43308,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
              mTzGlobeFadeStart = mEffectTime;   // begin the smooth fade now (post-spike)
              mTzGlobeWarmFrames = -1;
          }
-@@ -17440,7 +20960,7 @@ void NanoMenu::renderTimezoneGlobe() {
+@@ -17440,7 +20961,7 @@ void NanoMenu::renderTimezoneGlobe() {
      auto FS = [&](float px) { return S * px * fb / 16.0f; };
  
      // Header: Date/Time icon (xmb_icon_022) + "Time Zone" + the two dividers.
@@ -43248,7 +43317,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      float iconSz = DS(36.0f);
      if (mPs3TzHeaderTex)
          drawIconTex(mPs3TzHeaderTex, X(130.0f) - iconSz * 0.5f, Y(175.0f) - iconSz * 0.5f,
-@@ -17453,6 +20973,26 @@ void NanoMenu::renderTimezoneGlobe() {
+@@ -17453,6 +20974,26 @@ void NanoMenu::renderTimezoneGlobe() {
      // Caption "Select a time zone." (web XCF(V.W*0.04), yT+56, 24px, left).
      ps3DlgText("Select a time zone.", XC(VW * 0.04f), Y(innerTop + 56.0f), FS(24.0f),
                 1, 1, 1, 0.95f * ap, 0);
@@ -43275,7 +43344,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
  
      // Right-aligned scrolling zone list "GMT+hh:mm  City" (web drawWizTzGlobe).
      const float rxDev = XC(VW * 0.965f);
-@@ -17487,6 +21027,11 @@ void NanoMenu::renderTimezoneGlobe() {
+@@ -17487,6 +21028,11 @@ void NanoMenu::renderTimezoneGlobe() {
      };
  
      int last = first + vis; if (last > n) last = n;
@@ -43287,7 +43356,7 @@ index c6a8e9c9dc1..3afd76d9a7b 100644
      for (int i = first; i < last; i++) {
          float midDev = Y(topV + (float)(i - first) * pitchV);
          bool sel = (i == mTzSelected);
-@@ -17502,8 +21047,9 @@ void NanoMenu::renderTimezoneGlobe() {
+@@ -17502,8 +21048,9 @@ void NanoMenu::renderTimezoneGlobe() {
  
      // Footer hints: Enter (select) / Cancel (back), same slots as the wizard.
      float hintY = Y(909.0f);
@@ -43999,7 +44068,7 @@ index 00000000000..6f99d6e8b51
 +
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuPhotos.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuPhotos.cpp
-index 0fe8f2e31e5..4523e4a9155 100644
+index 0fe8f2e31e5..4340d01b8df 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuPhotos.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuPhotos.cpp
 @@ -15,7 +15,7 @@
@@ -45329,7 +45398,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      float dt = mFrameDt; if (dt < 0.0f) dt = 0.0f; if (dt > 0.1f) dt = 0.1f;
      mPhotoGridAnim += (1.0f - mPhotoGridAnim) * (1.0f - expf(-13.0f * dt));
      if (mPhotoGridAnim > 0.999f) mPhotoGridAnim = 1.0f;
-@@ -1488,8 +1509,12 @@ void NanoMenu::renderPhotoGrid() {
+@@ -1488,9 +1509,14 @@ void NanoMenu::renderPhotoGrid() {
      float slide = (1.0f - a) * 24.0f;
      // dark scrim over the wave background. In the Minima theme the picker must not reveal the
      // PS3 wave underneath (it renders over renderPs3Xmb via the "other modal" fallback), so lay
@@ -45342,9 +45411,11 @@ index 0fe8f2e31e5..4523e4a9155 100644
 +        drawQuad(0, 0, (float)W, (float)H, r, g, b, 1.0f);
 +    }
      else              drawQuad(0, 0, (float)W, (float)H, 0.04f, 0.05f, 0.06f, 0.88f * a);
++    const float ink = mMinimaTheme ? minimaInk() : 1.0f;
  
      float ts = fmaxf(1.0f, (float)H / 768.0f);
-@@ -1512,18 +1537,18 @@ void NanoMenu::renderPhotoGrid() {
+     float margin = W * 0.055f;
+@@ -1512,18 +1538,18 @@ void NanoMenu::renderPhotoGrid() {
      drawText(bchev, chX + so, chY + so, chFs, 0.0f, 0.0f, 0.0f, 0.55f * a);
      drawText(bchev, chX, chY, chFs, 0.86f, 0.92f, 1.0f, 0.96f * a);
      float titleX = margin + chW + 20.0f * ts;
@@ -45353,12 +45424,13 @@ index 0fe8f2e31e5..4523e4a9155 100644
 -    const char* unit = mWpVideoPick ? (mPhotoGridList.size() == 1 ? "video" : "videos")
 -                                    : (mPhotoGridList.size() == 1 ? "image" : "images");
 -    snprintf(info, sizeof(info), "%zu %s", mPhotoGridList.size(), unit);
-+    drawText(trDyn(mPhotoGridTitle.c_str()), titleX, 34.0f * ts + slide, 1.7f * ts, 1.0f, 1.0f, 1.0f, a);
+-    drawText(info, titleX, 84.0f * ts + slide, 1.0f * ts, 0.75f, 0.85f, 0.95f, a);
++    drawText(trDyn(mPhotoGridTitle.c_str()), titleX, 34.0f * ts + slide, 1.7f * ts, ink, ink, ink, a);
 +    char info[96];
 +    const char* fmt = mWpVideoPick ? (mPhotoGridList.size() == 1 ? trDyn("%zu video") : trDyn("%zu videos"))
 +                                   : (mPhotoGridList.size() == 1 ? trDyn("%zu image") : trDyn("%zu images"));
 +    snprintf(info, sizeof(info), fmt, mPhotoGridList.size());
-     drawText(info, titleX, 84.0f * ts + slide, 1.0f * ts, 0.75f, 0.85f, 0.95f, a);
++    drawText(info, titleX, 84.0f * ts + slide, 1.0f * ts, ink * 0.75f, ink * 0.85f, ink * 0.95f, a);
  
      // focus grow tween (1.0 -> 1.36, easeOutCubic, mirrors the web drawPhotoGrid).
      // Duration matches the web V.ITEM_ANIM_MS (200ms), same as the XMB item scroll.
@@ -45369,7 +45441,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          fe = 1.0f - powf(1.0f - fe, 3.0f);
          if (fe >= 1.0f) mPhotoGridFocusStart = -1.0f;
      }
-@@ -1539,9 +1564,22 @@ void NanoMenu::renderPhotoGrid() {
+@@ -1539,9 +1565,22 @@ void NanoMenu::renderPhotoGrid() {
      else if (mPhotoGridScrollY > maxScrollY) mPhotoGridScrollY = maxScrollY;
      float scrollY = mPhotoGridScrollY;
      mPhotoGridTop = (int)floorf(scrollY / cell + 0.5f);
@@ -45393,7 +45465,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      for (int rr = firstRow; rr <= lastRow; rr++)
        for (int cc = 0; cc < PG_COLS; cc++) {
          int idx = rr * PG_COLS + cc;
-@@ -1549,6 +1587,7 @@ void NanoMenu::renderPhotoGrid() {
+@@ -1549,6 +1588,7 @@ void NanoMenu::renderPhotoGrid() {
          if (idx < 0) continue;
          float ccx = margin + cc * cell + cell * 0.5f;
          float ccy = top + (float)rr * cell + cell * 0.5f - scrollY;
@@ -45401,7 +45473,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          bool sel = (idx == mPhotoGridCursor);
          float sc = 1.0f;
          if (sel) sc = 1.0f + 0.36f * fe;
-@@ -1557,13 +1596,13 @@ void NanoMenu::renderPhotoGrid() {
+@@ -1557,13 +1597,13 @@ void NanoMenu::renderPhotoGrid() {
          float x = ccx - w * 0.5f, y = ccy - h * 0.5f;
          int pIdx = mPhotoGridList[idx];
          GLuint tex = 0;
@@ -45417,7 +45489,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          }
          // opaque base (drop-shadow substitute): a dark card behind the thumb
          drawQuad(x - 2, y - 2, w + 4, h + 4, 0.0f, 0.0f, 0.0f, (sel ? 0.8f : 0.6f) * a);
-@@ -1602,20 +1641,9 @@ void NanoMenu::renderPhotoGrid() {
+@@ -1602,20 +1642,9 @@ void NanoMenu::renderPhotoGrid() {
              drawQuad(x + w - iw2, y, iw2, h, 1, 1, 1, 0.95f * a);
          }
      }
@@ -45440,7 +45512,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      }
  
      // focused caption (name + date/codec) under the grid
-@@ -1624,7 +1652,7 @@ void NanoMenu::renderPhotoGrid() {
+@@ -1624,16 +1653,16 @@ void NanoMenu::renderPhotoGrid() {
          if (mWpVideoPick) {
              int vi = (mPhotoGridCursor < (int)mWpPickVidList.size()) ? mWpPickVidList[mPhotoGridCursor] : -1;
              if (vi >= 0 && vi < (int)mVideos.size()) { capName = mVideos[vi].name; capSub = mVideos[vi].vcodec; }
@@ -45449,7 +45521,33 @@ index 0fe8f2e31e5..4523e4a9155 100644
              const PhotoItem& p = mPhotos[mPhotoGridList[mPhotoGridCursor]];
              capName = p.name; capSub = fmtPhotoDate(p.date);
          }
-@@ -1695,23 +1723,27 @@ void NanoMenu::pvDecodeThreadFunc() {
+         float ns = 1.25f * ts;
+         float nw = measureText(capName.c_str(), ns);
+-        drawText(capName.c_str(), (W - nw) * 0.5f, (float)H - 60.0f * ts, ns, 1.0f, 1.0f, 1.0f, a);
++        drawText(capName.c_str(), (W - nw) * 0.5f, (float)H - 60.0f * ts, ns, ink, ink, ink, a);
+         float ds = 0.95f * ts;
+         float dw = measureText(capSub.c_str(), ds);
+-        drawText(capSub.c_str(), (W - dw) * 0.5f, (float)H - 32.0f * ts, ds, 0.8f, 0.85f, 0.92f, a);
++        drawText(capSub.c_str(), (W - dw) * 0.5f, (float)H - 32.0f * ts, ds, ink * 0.8f, ink * 0.85f, ink * 0.92f, a);
+     }
+ 
+     // Scroll indicator on the right edge when the grid overflows (a scrollable hint,
+@@ -1644,12 +1673,12 @@ void NanoMenu::renderPhotoGrid() {
+         float trackX = (float)W - margin * 0.5f - trackW;
+         float trackY = top;
+         float trackH = (float)visRows * cell - cell * 0.16f;
+-        drawQuad(trackX, trackY, trackW, trackH, 1.0f, 1.0f, 1.0f, 0.14f * a);
++        drawQuad(trackX, trackY, trackW, trackH, ink, ink, ink, 0.14f * a);
+         float thumbH = trackH * (float)visRows / (float)totalRows;
+         if (thumbH < trackW * 3.0f) thumbH = trackW * 3.0f;
+         float pos = (maxScrollY > 0.0f) ? scrollY / maxScrollY : 0.0f;
+         if (pos < 0.0f) pos = 0.0f; else if (pos > 1.0f) pos = 1.0f;
+-        drawQuad(trackX, trackY + (trackH - thumbH) * pos, trackW, thumbH, 1.0f, 1.0f, 1.0f, 0.5f * a);
++        drawQuad(trackX, trackY + (trackH - thumbH) * pos, trackW, thumbH, ink, ink, ink, 0.5f * a);
+     }
+ }
+ 
+@@ -1695,23 +1724,27 @@ void NanoMenu::pvDecodeThreadFunc() {
              mPvDecCv.wait(lk, [&]{ return mPvDecStop.load() || !mPvDecQueue.empty(); });
              if (mPvDecStop.load()) return;
              int focus = mPvFocusIdx.load();
@@ -45486,7 +45584,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
              }
          }
      }
-@@ -1728,6 +1760,17 @@ void NanoMenu::pvRequestDecode(int photoIdx) {
+@@ -1728,6 +1761,17 @@ void NanoMenu::pvRequestDecode(int photoIdx) {
          PvDecReq r; r.idx = photoIdx; r.path = mPhotos[photoIdx].file;
          r.maxDim = mPvMaxDim; r.gen = mPvDecGen.load();
          mPvDecQueue.push_back(r);
@@ -45504,7 +45602,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      }
      mPvDecCv.notify_one();
  }
-@@ -1739,8 +1782,14 @@ void NanoMenu::pvDrainDecodes() {
+@@ -1739,8 +1783,14 @@ void NanoMenu::pvDrainDecodes() {
      uint64_t gen = mPvDecGen.load();
      for (auto& r : done) {
          if (r.gen != gen) continue;
@@ -45520,7 +45618,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          mPvTexCache[r.idx] = tex; mPvTexW[r.idx] = r.w; mPvTexH[r.idx] = r.h;
      }
  }
-@@ -1763,15 +1812,21 @@ void NanoMenu::pvPrefetch() {
+@@ -1763,15 +1813,21 @@ void NanoMenu::pvPrefetch() {
          mPvTexW.erase(i->first); mPvTexH.erase(i->first);
          i = mPvTexCache.erase(i);
      }
@@ -45546,7 +45644,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
  }
  
  void NanoMenu::openPhotoViewer(const std::vector<int>& list, int idx) {
-@@ -1785,13 +1840,13 @@ void NanoMenu::openPhotoViewer(const std::vector<int>& list, int idx) {
+@@ -1785,13 +1841,13 @@ void NanoMenu::openPhotoViewer(const std::vector<int>& list, int idx) {
      mPvSlideshow = false; mPvPaused = false; mPvWpMode = false; mPvTrimMode = false;
      mPvTrans = false;
      mPvDragActive = false; mPvDragSettle = false; mPvDragDx = 0.0f; mPvDragCommitDir = 0; mPvPanning = false;
@@ -45562,7 +45660,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      pvStartDecodeWorker();
      mPvFocusIdx.store(mPvList[mPvIdx]);
      pvRequestDecode(mPvList[mPvIdx]);  // current; neighbours requested by pvPrefetch
-@@ -1820,6 +1875,7 @@ void NanoMenu::pvGoTo(int newIdx) {
+@@ -1820,6 +1876,7 @@ void NanoMenu::pvGoTo(int newIdx) {
  
  void NanoMenu::pvStep(int d) {
      if (mPvList.empty()) return;
@@ -45570,7 +45668,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      mPvDragActive = false; mPvDragSettle = false; mPvDragDx = 0.0f; mPvDragCommitDir = 0; mPvPanning = false;
      const std::string& eff = mPvEffect.empty() ? std::string("Normal") : mPvEffect;
      if (eff == "Slide" || eff == "Fade") {
-@@ -1849,9 +1905,13 @@ void NanoMenu::renderPhotoViewer() {
+@@ -1849,9 +1906,13 @@ void NanoMenu::renderPhotoViewer() {
      int W = mWidth, H = mHeight;
      float dt = mFrameDt; if (dt < 0.0f || dt > 0.2f) dt = 0.016f;
      // slideshow auto-advance
@@ -45587,7 +45685,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      }
      // enter / exit fade from black (~0.4s, smoothstep) - eased toward 1 while active
      float target = mPvActive ? 1.0f : 0.0f;
-@@ -1870,7 +1930,7 @@ void NanoMenu::renderPhotoViewer() {
+@@ -1870,7 +1931,7 @@ void NanoMenu::renderPhotoViewer() {
          int iw = 0, ih = 0;
          GLuint tex = pvTex(photoIdx, &iw, &ih);
          if (!tex) {   // full image not decoded yet: show the disk-cached thumbnail
@@ -45596,7 +45694,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
              if (photoIdx >= 0 && photoIdx < (int)mPhotos.size()) {
                  iw = mPhotos[photoIdx].w; ih = mPhotos[photoIdx].h;   // native aspect = same fit rect
              }
-@@ -1933,7 +1993,7 @@ void NanoMenu::renderPhotoViewer() {
+@@ -1933,7 +1994,7 @@ void NanoMenu::renderPhotoViewer() {
      // Change Effect transition (Slide/Fade) when stepping photos
      float tp = 1.0f;
      if (mPvTrans) {
@@ -45605,7 +45703,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          if (tp >= 1.0f) mPvTrans = false;
      }
      // Resolve the interactive swipe offset: live while a finger drags, then eased to
-@@ -1942,7 +2002,7 @@ void NanoMenu::renderPhotoViewer() {
+@@ -1942,7 +2003,7 @@ void NanoMenu::renderPhotoViewer() {
      float ddx = 0.0f; bool showDrag = false;
      if (mPvDragActive) { ddx = mPvDragDx; showDrag = true; }
      else if (mPvDragSettle) {
@@ -45614,7 +45712,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          if (p >= 1.0f) {
              mPvDragSettle = false;
              if (mPvDragCommitDir != 0) { pvGoTo(mPvIdx + mPvDragCommitDir); mPvDragCommitDir = 0; }
-@@ -1979,15 +2039,34 @@ void NanoMenu::renderPhotoViewer() {
+@@ -1979,15 +2040,34 @@ void NanoMenu::renderPhotoViewer() {
  
      pvPrefetch();
  
@@ -45652,7 +45750,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          float shortSide = (float)(mWidth < mHeight ? mWidth : mHeight);
          float afs = (shortSide * 0.11f) / 16.0f;
          const char* arrow = "\xE2\x80\xB9";   // U+2039 single left angle quote (renders in Rodin; U+276E was tofu)
-@@ -1997,6 +2076,14 @@ void NanoMenu::renderPhotoViewer() {
+@@ -1997,6 +2077,14 @@ void NanoMenu::renderPhotoViewer() {
          float so = shortSide * 0.003f;
          drawText(arrow, ax + so, ay + so, afs, 0.0f, 0.0f, 0.0f, 0.55f * a);
          drawText(arrow, ax, ay, afs, 0.86f, 0.92f, 1.0f, 0.96f * a);
@@ -45667,7 +45765,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      }
  
      // (The bottom-right controller-button help hint was removed per user request.)
-@@ -2005,10 +2092,13 @@ void NanoMenu::renderPhotoViewer() {
+@@ -2005,10 +2093,13 @@ void NanoMenu::renderPhotoViewer() {
      if (mPvInfo) drawPvInfo();
      if (mPvPanel) drawPvPanel(-1.0f);
      else if (mPvCpClosing) {
@@ -45683,7 +45781,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      if (mPvPlChooserActive || mPvPlChooserAnim > 0.004f) drawPvPlChooser();
      drawPhotoMsg();
  }
-@@ -2018,7 +2108,7 @@ void NanoMenu::renderPhotoViewer() {
+@@ -2018,7 +2109,7 @@ void NanoMenu::renderPhotoViewer() {
  void NanoMenu::drawPhotoMsg() {
      if (mPvMsgStart < 0.0f) return;
      int W = mWidth, H = mHeight;
@@ -45692,7 +45790,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      if (el >= mPvMsgDur) { mPvMsgStart = -1.0f; return; }
      float fade = fminf(1.0f, el / 150.0f) * fminf(1.0f, fmaxf(0.0f, (mPvMsgDur - el)) / 200.0f);
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 0.45f * fade);
-@@ -2038,7 +2128,7 @@ static const char* kPvExifFields[] = {
+@@ -2038,7 +2129,7 @@ static const char* kPvExifFields[] = {
  static const int kPvExifCount = (int)(sizeof(kPvExifFields) / sizeof(kPvExifFields[0]));
  
  void NanoMenu::drawPvInfo() {
@@ -45701,7 +45799,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      const PhotoItem& p = mPhotos[mPvList[mPvIdx]];
      int W = mWidth, H = mHeight;
      float labelX = PXP(0.7037f), valueX = PXP(0.7161f);
-@@ -2060,23 +2150,24 @@ void NanoMenu::drawPvInfo() {
+@@ -2060,23 +2151,24 @@ void NanoMenu::drawPvInfo() {
          else if (!strcmp(f, "Image size")) val = (p.w && p.h)
                   ? (std::to_string(p.w) + " x " + std::to_string(p.h)) : "-";
          else if (!strcmp(f, "Exposure program") || !strcmp(f, "MeteringMode")
@@ -45733,7 +45831,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      float fs = PFS(27.0f);
      float tw = measureText(label, fs);
      float pad = PXD(0.012f), gx = PXD(0.020f), gap = PXD(0.008f);
-@@ -2163,8 +2254,8 @@ static const PvCp* pvCpTable(bool slideshow, int* count) {
+@@ -2163,8 +2255,8 @@ static const PvCp* pvCpTable(bool slideshow, int* count) {
      *count = kPvCpCount; return kPvCp;
  }
  
@@ -45744,7 +45842,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
  // side (see ps3::mediaGrid), adapting to any size/aspect instead of the letterboxed XMB frame.
  // Photos' cy = oy + (gy-1)*cellY, so oy is placed to centre the row block vertically on the panel.
  struct PvLayout { float ox, oy, cellX, cellY, ih, cx, labBaseY; };
-@@ -2183,7 +2274,7 @@ static PvLayout pvLayout(int W, int H, const PvCp* cp, int cnt) {
+@@ -2183,7 +2275,7 @@ static PvLayout pvLayout(int W, int H, const PvCp* cp, int cnt) {
  }
  
  void NanoMenu::openPvPanel(bool byTouch) {
@@ -45753,7 +45851,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      mPvPanelTouch = byTouch;
      int cnt; const PvCp* cp = pvCpTable(mPvSlideshow, &cnt);
      mPvPanel = true; mPvCpClosing = false; mPvCpSub = false;
-@@ -2294,41 +2385,40 @@ void NanoMenu::pvPanelActivate() {
+@@ -2294,41 +2386,40 @@ void NanoMenu::pvPanelActivate() {
      else if (!strcmp(a, "trim"))      { mPvPanel = false; mPvTrimMode = true; mPvWpZoom = 1.0f; mPvHintUntil = 0.0f; }
      else if (!strcmp(a, "print"))     { mPvPanel = false; }   // no printer in this environment (web closes too)
      else if (!strcmp(a, "addpl"))     { mPvPanel = false;
@@ -45818,7 +45916,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
              } else {
                  float z = mPvPinchStartZoom * (dist / mPvPinchStartDist);
                  mPvZoom = fmaxf(1.0f, fminf(8.0f, z));
-@@ -2336,30 +2426,25 @@ void NanoMenu::pvTouchFrame() {
+@@ -2336,30 +2427,25 @@ void NanoMenu::pvTouchFrame() {
                  mDisplayDirty = true;
              }
          }
@@ -45864,7 +45962,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
              if (mPvZoom > 1.01f) {
                  mPvPanX += (px - mXmbTouchLastPX);
                  mPvPanY += (py - mXmbTouchLastPY);
-@@ -2371,95 +2456,34 @@ void NanoMenu::pvTouchFrame() {
+@@ -2371,95 +2457,34 @@ void NanoMenu::pvTouchFrame() {
                  mDisplayDirty = true;
              }
          }
@@ -45979,7 +46077,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      if (t < 0) t = 0;
      int cnt; const PvCp* cp = pvCpTable(mPvSlideshow, &cnt);
      // Full-panel grid: spans the whole width, sized to the short side, centred (see ps3::mediaGrid
-@@ -2469,22 +2493,31 @@ void NanoMenu::drawPvPanel(float closeT) {
+@@ -2469,22 +2494,31 @@ void NanoMenu::drawPvPanel(float closeT) {
      float ox = vl.ox - (1.0f - t) * vl.cellX * 0.5f;   // slide in from the left
      float oy = vl.oy;
      float pulse = 0.5f + 0.5f * cosf(mEffectTime * 2.0f * 3.14159f / 1.5f);
@@ -46013,7 +46111,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
              if (e < 1.0f) { float s = sinf(e * 3.14159265f); ps *= 1.0f - 0.18f * s; flash = s * 0.55f; }
          }
          auto glyph = [&](GLuint tex, int arIdx, float dx, float dy, float r, float gg, float bl, float al) {
-@@ -2531,15 +2564,36 @@ void NanoMenu::drawPvPanel(float closeT) {
+@@ -2531,15 +2565,36 @@ void NanoMenu::drawPvPanel(float closeT) {
      if (mPvCpSel >= 0 && mPvCpSel < cnt) {
          // focused label, centred under the grid. (SELECT/START button-hint pills dropped per
          // user request - meaningless on a touch panel.)
@@ -46053,7 +46151,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      }
  }
  
-@@ -2552,6 +2606,8 @@ void NanoMenu::photoTick() {
+@@ -2552,6 +2607,8 @@ void NanoMenu::photoTick() {
      float dt0 = mFrameDt; if (dt0 < 0.0f || dt0 > 0.2f) dt0 = 0.016f;
      float ct = mPvPlChooserActive ? 1.0f : 0.0f;
      mPvPlChooserAnim += (ct - mPvPlChooserAnim) * fminf(1.0f, dt0 * 10.0f);
@@ -46062,7 +46160,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      // Once the exit fade has fully run (renderPhotoViewer eases mPvEnterRaw down; the
      // render dispatch stops calling it below ~0.004), drop the kept textures + list.
      if (!mPvActive && mPvEnterRaw <= 0.004f && (!mPvList.empty() || !mPvTexCache.empty())) {
-@@ -2580,8 +2636,9 @@ void NanoMenu::pvShowDeleteConfirm() {
+@@ -2580,8 +2637,9 @@ void NanoMenu::pvShowDeleteConfirm() {
      if (f.empty()) return;
      closePhotoViewer();
      mMediaDelPaths.assign(1, f); mMediaDelLib = 1;
@@ -46074,7 +46172,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
  }
  void NanoMenu::pvShow3D() {
      // 3D display cannot render here; report it the way the firmware fallback does.
-@@ -2596,8 +2653,10 @@ void NanoMenu::drawPvWallpaperSel() {
+@@ -2596,8 +2654,10 @@ void NanoMenu::drawPvWallpaperSel() {
      if (mPvList.empty()) return;
      int W = mWidth, H = mHeight;
      drawQuad(0, 0, (float)W, (float)H, 0, 0, 0, 1.0f);   // black backdrop over the photo
@@ -46086,7 +46184,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          float fs = PFS(26.0f); float hw = measureText(hdr, fs);
          drawText(hdr, (W - hw) * 0.5f, ps3::baselineToTopY(PYP(0.085f), fs), fs, 0.92f, 0.92f, 0.92f, 0.95f);
      }
-@@ -2632,14 +2691,23 @@ void NanoMenu::drawPvWallpaperSel() {
+@@ -2632,14 +2692,23 @@ void NanoMenu::drawPvWallpaperSel() {
      drawQuad(fx + fw - bw, fy, bw, fh, 1, 1, 1, 0.9f);
      // bottom button hints
      float hs = PFS(24.0f);
@@ -46115,7 +46213,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      }
      pvShowMsg(trDyn("The wallpaper has been set."), 1100.0f);
      // Launched from Theme Settings (picker mode): close the viewer + grid and drop back to the menu so the
-@@ -2654,26 +2722,39 @@ void NanoMenu::pvWallpaperConfirm() {
+@@ -2654,26 +2723,39 @@ void NanoMenu::pvWallpaperConfirm() {
  // Write the chosen image file to the wallpaper prop for the active theme (XMB vs DSi) and target screen
  // (0 top, 1 bottom), decode it into the render slot, and apply live. Setting an XMB wallpaper turns the
  // wave off by default (materialize the prop so the Theme Settings row agrees). Render-thread only.
@@ -46164,7 +46262,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      // re-reads the prop we just set, and property_set may not have propagated to this process's read cache
      // yet (a socket round-trip to property_service), so it would read the stale value and the live apply
      // would not show until the next restart.
-@@ -2681,53 +2762,38 @@ void NanoMenu::wallpaperApplyPick(const std::string& file) {
+@@ -2681,53 +2763,38 @@ void NanoMenu::wallpaperApplyPick(const std::string& file) {
      int&    w    = (tgt == 1) ? mWpBottomW   : mWpTopW;
      int&    h    = (tgt == 1) ? mWpBottomH   : mWpTopH;
      std::string& path = (tgt == 1) ? mWpPathBottom : mWpPathTop;
@@ -46227,7 +46325,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
  }
  
  // Clear the active theme's wallpaper on both screens and bring the wave back (Theme Settings leaf action).
-@@ -2739,7 +2805,7 @@ void NanoMenu::clearWallpaper() {
+@@ -2739,7 +2806,7 @@ void NanoMenu::clearWallpaper() {
                  mPs3BindCache.erase("XMB Wave"); }   // wave restored outside the chooser: drop the cached row so it re-reads
      // Free the textures directly (the just-cleared props may not have propagated to this process's read
      // cache yet, so re-reading them could keep the old wallpaper alive).
@@ -46236,7 +46334,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      if (mWpTexTop)    { glDeleteTextures(1, &mWpTexTop);    mWpTexTop = 0; }    mWpTopW = 0; mWpTopH = 0; mWpPathTop.clear();
      if (mWpTexBottom) { glDeleteTextures(1, &mWpTexBottom); mWpTexBottom = 0; } mWpBottomW = 0; mWpBottomH = 0; mWpPathBottom.clear();
      mDisplayDirty = true;
-@@ -2754,11 +2820,11 @@ void NanoMenu::photoCreatePlaylist(const std::string& name) {
+@@ -2754,11 +2821,11 @@ void NanoMenu::photoCreatePlaylist(const std::string& name) {
      mPhotoPlaylists.push_back(pl);
      savePhotoConfig();
  }
@@ -46251,7 +46349,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
  }
  void NanoMenu::photoDeletePlaylist(int plIdx) {
      if (plIdx < 0 || plIdx >= (int)mPhotoPlaylists.size()) return;
-@@ -2795,7 +2861,7 @@ void NanoMenu::buildPhotoPlaylistsScreen(Ps3Level& out) {
+@@ -2795,7 +2862,7 @@ void NanoMenu::buildPhotoPlaylistsScreen(Ps3Level& out) {
      for (size_t p = 0; p < mPhotoPlaylists.size(); p++) {
          Ps3Item it; it.label = mPhotoPlaylists[p].name; it.kind = PS3_PHOTO_PLAYLIST; it.a = (int)p;
          size_t n = mPhotoPlaylists[p].files.size();
@@ -46260,7 +46358,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          it.iconTex = iconTexForIcon(62); it.nmapTex = nmapForIcon(62); it.iconR = it.iconG = it.iconB = 1.0f;
          out.items.push_back(it);
      }
-@@ -2832,13 +2898,13 @@ void NanoMenu::pvPlChooserSelect() {
+@@ -2832,13 +2899,13 @@ void NanoMenu::pvPlChooserSelect() {
              [this, file](const std::string& nm) {
                  if (nm.empty()) return;
                  photoCreatePlaylist(nm);
@@ -46278,7 +46376,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      }
  }
  void NanoMenu::drawPvPlChooser() {
-@@ -2850,19 +2916,51 @@ void NanoMenu::drawPvPlChooser() {
+@@ -2850,19 +2917,51 @@ void NanoMenu::drawPvPlChooser() {
      const char* plTitle = trDyn("Add to Playlist");
      float mw = measureText(plTitle, fs);
      for (auto& o : mPvPlChooserOpts) mw = fmaxf(mw, measureText(o.c_str(), fs));
@@ -46335,7 +46433,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
                   sel ? 1.0f : 0.82f, sel ? 1.0f : 0.82f, sel ? 1.0f : 0.85f, 0.95f * t);
      }
  }
-@@ -2920,12 +3018,16 @@ void NanoMenu::photoMultiActivate() {
+@@ -2920,12 +3019,16 @@ void NanoMenu::photoMultiActivate() {
          photoMultiClose();
          if (n > 0) {
              mMediaDelLib = 1;
@@ -46358,7 +46456,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          }
          return;
      }
-@@ -2935,10 +3037,11 @@ void NanoMenu::photoMultiActivate() {
+@@ -2935,10 +3038,11 @@ void NanoMenu::photoMultiActivate() {
  }
  void NanoMenu::renderPhotoMulti() {
      int W = mWidth, H = mHeight;
@@ -46371,7 +46469,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      drawText(hdr, W * 0.10f, 44.0f * ts, 1.2f * ts, 1.0f, 1.0f, 1.0f, 1.0f);
      // scrolling list: checkbox + 16:9 thumb + name + date
      float rowH = 86.0f * ts, listTop = 110.0f * ts;
-@@ -2946,11 +3049,34 @@ void NanoMenu::renderPhotoMulti() {
+@@ -2946,11 +3050,34 @@ void NanoMenu::renderPhotoMulti() {
      int n = (int)mPhotoMultiItems.size();
      int top = mPhotoMultiSel - visRows / 2; if (top > n - visRows) top = n - visRows; if (top < 0) top = 0;
      float cbCx = W * 0.07f, thX = W * 0.11f, thW = rowH * 1.55f, thH = thW * 9.0f / 16.0f, nameX = W * 0.11f + thW + W * 0.02f;
@@ -46406,7 +46504,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
          // checkbox
          float cbS = 28.0f * ts, cbx = cbCx - cbS * 0.5f, cby = cy - cbS * 0.5f;
          drawQuad(cbx, cby, cbS, cbS, 0.9f, 0.9f, 0.92f, focus ? 0.95f : 0.6f);
-@@ -2973,17 +3099,8 @@ void NanoMenu::renderPhotoMulti() {
+@@ -2973,17 +3100,8 @@ void NanoMenu::renderPhotoMulti() {
          }
      }
      if (!need.empty()) {
@@ -46426,7 +46524,7 @@ index 0fe8f2e31e5..4523e4a9155 100644
      }
      // side buttons
      const char* btnLabels[3] = {trDyn("Select All"), trDyn("Clear All"), trDyn("OK")};
-@@ -2992,11 +3109,23 @@ void NanoMenu::renderPhotoMulti() {
+@@ -2992,11 +3110,23 @@ void NanoMenu::renderPhotoMulti() {
          bool sel = (mPhotoMultiBtn == b);
          float by = by0 + b * bpitch;
          drawRoundedRect(bx, by, bw, bh, 6.0f, sel ? 0.55f : 0.32f, sel ? 0.55f : 0.32f, sel ? 0.58f : 0.34f, 0.95f);
@@ -53399,198 +53497,3 @@ index b0e278f3bc0..971ace14313 100644
  
      // Perf probe (throttled ~1/s): while the SetupWizard runs, report render() CPU cost so we can
      // see nano's per-frame contribution during setup.sh provisioning and confirm the dual-screen
-diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuRgbFollow.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuRgbFollow.cpp
-index 3402de01208..cbfa939b3e4 100644
---- a/frameworks/base/cmds/gammaos-nano/NanoMenuRgbFollow.cpp
-+++ b/frameworks/base/cmds/gammaos-nano/NanoMenuRgbFollow.cpp
-@@ -15,66 +15,31 @@
- // rgb.effect=="follow" AND screen on. Any other mode leaves the prop alone so
- // the static/hardware-effect paths (owned by gammargb / the SF sampler) are
- // untouched.
-+//
-+// The gate, the keys, the pacing and the fade are shared code (NanoRgbFollow.h),
-+// and where the colour goes is the platform's (platform/seams/RgbFollow.h): on
-+// Linux, thimsy-session's Leds module reads sys.thimsy.leds.follow and fades
-+// itself (W40-D12, docs/linux/DECISIONS.md CU-W40-D12). This file finds and
-+// locks Nano's last presented frame; Linux's GBM back end locks its linear
-+// buffer for reading (platform/linux/display/DrmBuffersGbm.cpp).
- 
--#include <android/hardware_buffer.h>
--#include <cutils/properties.h>
- #include <time.h>
--#include <stdlib.h>
--#include <string.h>
--#include <string>
--#include <algorithm>
--#include <cmath>
- 
--#include "NanoMenuDrm.h"          // AHB ring globals + sDrmActive
--#include "GammaRgbProcess.h"      // shared selection pipeline (libgammargb_process_headers)
-+#include "NanoMenuDrm.h"          // AHB ring globals + sDrmActive, <android/hardware_buffer.h>
-+#include "NanoRgbFollow.h"        // the shared gate, keys, pipeline and pacing
-+#include "platform/seams/RgbFollow.h"
- 
- namespace android {
- 
- namespace {
- 
--int    propInt  (const char* k, int def)          { char v[PROPERTY_VALUE_MAX]; return (property_get(k, v, "") > 0 && v[0]) ? atoi(v) : def; }
--float  propFloat(const char* k, float def)         { char v[PROPERTY_VALUE_MAX]; return (property_get(k, v, "") > 0 && v[0]) ? strtof(v, nullptr) : def; }
--bool   propBool (const char* k, bool def)          { char v[PROPERTY_VALUE_MAX]; if (property_get(k, v, "") > 0 && v[0]) return (!strcmp(v, "1") || !strcmp(v, "true")); return def; }
--bool   propEq   (const char* k, const char* val)   { char v[PROPERTY_VALUE_MAX]; property_get(k, v, ""); return !strcmp(v, val); }
--
- double nowMs() {
-     struct timespec ts;
-     clock_gettime(CLOCK_MONOTONIC, &ts);
-     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
- }
- 
--double      sLastSampleMs = 0.0;
--double      sLastFadeMs   = 0.0;
--std::string sLastHex;
--
--// Fade state: the published colour (sCur) eases from sFrom to sTgt as sProg
--// runs 0->1, so a freshly sampled colour ramps in instead of snapping - the
--// same "balance out sudden colour changes" the SF sampler's fade provides.
--bool   sHaveTarget = false;
--int    sFromR = 0, sFromG = 0, sFromB = 0;
--int    sTgtR  = 0, sTgtG  = 0, sTgtB  = 0;
--int    sCurR  = 0, sCurG  = 0, sCurB  = 0;
--double sProg  = 1.0;
--
--// gammargb reads persist.gammaos.primary.rgb_hex on its fixed ~12 Hz loop, so
--// publishing the ramp faster than this is wasted work. SF ramps at fade.fps
--// (120 Hz); we honour fade.enable/fade.fps but clamp the publish rate here to
--// keep the render-thread property_set cost negligible while still handing
--// gammargb a fresh value on every read. The ramp DURATION stays one sample
--// period regardless of this cap, so the visible fade matches SF.
--constexpr int kFadeCapHz = 20;
--
--inline int lerpi(int a, int b, double p) {
--    return a + (int)std::lround((double)(b - a) * p);
--}
--
--void publishCur() {
--    const std::string hex = gammargb::toHex(sCurR, sCurG, sCurB);
--    if (hex != sLastHex) {
--        sLastHex = hex;
--        property_set("persist.gammaos.primary.rgb_hex", hex.c_str());
--    }
--}
-+nanorgbfollow::Follower sFollower;
- 
- // Lock the most-recently-presented AHB ring slot (GPU-complete, being scanned
- // out) and strided-sample it through the shared selection + brightness
-@@ -97,42 +62,11 @@ bool sampleTarget(int& R, int& G, int& B) {
-         return false;
-     }
- 
--    const int w        = (int)desc.width;
--    const int h        = (int)desc.height;
-     const int rowBytes = (int)desc.stride * 4;   // stride is in pixels, RGBA8888
--    const int sampleN  = std::max(8, std::min(256, propInt("persist.gammaos.rgb.sample_size_px", 64)));
--    const int stepX    = std::max(1, w / sampleN);
--    const int stepY    = std::max(1, h / sampleN);
--
--    gammargb::GammaRgbParams P;
--    P.grayTol             = propInt  ("persist.gammaos.rgb.gray_tolerance",         4);
--    P.whiteAvg            = propInt  ("persist.gammaos.rgb.white_avg_threshold",  200);
--    P.blackAvg            = propInt  ("persist.gammaos.rgb.black_avg_threshold",    3);
--    P.boostThresh         = propInt  ("persist.gammaos.rgb.boost_threshold",        1);
--    P.maxBoost            = propFloat("persist.gammaos.rgb.max_boost_factor",    1.0f);
--    P.satPixelThreshold   = propInt  ("persist.gammaos.rgb.sat_pixel_threshold",   30);
--    P.clusterOverWhite    = propBool ("persist.gammaos.rgb.cluster_over_white",  true);
--    P.clusterMinShare     = propFloat("persist.gammaos.rgb.cluster_min_share",  0.03f);
--    P.colorShareOverWhite = propFloat("persist.gammaos.rgb.color_share_over_white", 0.03f);
--    P.bestSatGrayShareMax = propFloat("persist.gammaos.rgb.best_sat_gray_share_max", 0.05f);
--    P.scaleWithBrightness = propBool ("persist.gammaos.rgb.scale_with_brightness", false);
--    P.brightOverrideThresh= propInt  ("persist.gammaos.rgb.brightness_override_threshold", 3);
--    P.backlightExp        = propFloat("persist.gammaos.rgb.brightness_curve_exp", 1.0f);
--    P.minLedFloor         = propInt  ("persist.gammaos.rgb.min_led_brightness",     3);
--    P.satBoost            = propFloat("persist.gammaos.rgb.saturation_boost",    1.4f);
--    P.ledBrightness       = propInt  ("persist.gammaos.rgb.led_brightness",      255);
--    // Brightness-follow scalar (only used when scale_with_brightness=1). The
--    // framework publishes the panel brightness as a 0..1 float here.
--    P.brightnessScalar    = propFloat("debug.tracing.screen_brightness", -1.0f);
--    P.rawBrightness       = 255;
--
--    const bool ok = gammargb::selectFromPixels((const uint8_t*)addr, w, h, rowBytes,
--                                               stepX, stepY, P, R, G, B);
-+    const bool ok = nanorgbfollow::colourOf((const uint8_t*)addr, (int)desc.width, (int)desc.height,
-+                                            rowBytes, nanoseam::rgbfollow::screenLevel(), R, G, B);
-     AHardwareBuffer_unlock(ahb, nullptr);
--    if (!ok) return false;   // blank/secure frame
--
--    gammargb::applyBrightness(R, G, B, P);
--    return true;
-+    return ok;   // false: blank/secure frame
- }
- 
- } // namespace
-@@ -141,57 +75,19 @@ bool sampleTarget(int& R, int& G, int& B) {
- // Cheap early-out in every non-follow / non-DRM case.
- void nanoRgbFollowSample() {
-     if (!sDrmActive) return;
--    const double t = nowMs();
- 
--    // Gating: only drive the prop in genuine Follow-Screen mode.
--    if (!propBool("persist.gammaos.rgb.enable", false) ||
--        propEq("persist.gammargb.control", "off") ||
--        !propEq("persist.gammaos.rgb.effect", "follow") ||
--        !propEq("sys.screen.state", "on")) {
--        sHaveTarget = false;
--        sLastHex.clear();   // republish immediately when follow resumes
-+    // Gating: only drive the colour in genuine Follow-Screen mode. The keys first and the screen's
-+    // state only when they say Follow Screen, as nano-144's gate read them: with the LEDs off or on
-+    // another effect, a frame reads no screen state.
-+    if (!nanorgbfollow::followOn(nanoseam::rgbfollow::gateDefaults(), true) ||
-+        !nanoseam::rgbfollow::screenOn()) {
-+        sFollower.reset();   // republish immediately when follow resumes
-         return;
-     }
- 
--    const int  fps        = std::max(1, std::min(60, propInt("persist.gammaos.rgb.fps", 6)));
--    const bool fadeEnable = propBool("persist.gammaos.rgb.fade.enable", true);
--    int fadeHz = std::max(1, std::min(240, propInt("persist.gammaos.rgb.fade.fps", 60)));
--    if (fadeHz > kFadeCapHz) fadeHz = kFadeCapHz;
--
--    // 1) SAMPLE (the only expensive step) paced at rgb.fps -> new target colour.
--    if (t - sLastSampleMs >= 1000.0 / (double)fps) {
--        sLastSampleMs = t;
--        int R = 0, G = 0, B = 0;
--        if (sampleTarget(R, G, B)) {
--            if (!sHaveTarget || !fadeEnable) {
--                // First sample after (re)entry, or fade off: jump straight.
--                sFromR = sTgtR = sCurR = R;
--                sFromG = sTgtG = sCurG = G;
--                sFromB = sTgtB = sCurB = B;
--                sProg = 1.0; sHaveTarget = true;
--                publishCur();
--            } else if (R != sTgtR || G != sTgtG || B != sTgtB) {
--                // New target: restart the ramp from wherever we currently are.
--                sFromR = sCurR; sFromG = sCurG; sFromB = sCurB;
--                sTgtR = R; sTgtG = G; sTgtB = B;
--                sProg = 0.0;
--            }
--        }
--    }
--
--    // 2) FADE (cheap: lerp + one property_set) paced at the capped rate. sProg
--    // advances fps/fadeHz per tick so the ramp always spans exactly one sample
--    // period, matching SF's fade duration independent of the publish rate.
--    if (sHaveTarget && fadeEnable && sProg < 1.0 &&
--        (t - sLastFadeMs >= 1000.0 / (double)fadeHz)) {
--        sLastFadeMs = t;
--        sProg += (double)fps / (double)fadeHz;
--        if (sProg > 1.0) sProg = 1.0;
--        sCurR = lerpi(sFromR, sTgtR, sProg);
--        sCurG = lerpi(sFromG, sTgtG, sProg);
--        sCurB = lerpi(sFromB, sTgtB, sProg);
--        publishCur();
--    }
-+    sFollower.tick(nowMs(), nanorgbfollow::readRates(), nanoseam::rgbfollow::rampHere(),
-+                   [](int& R, int& G, int& B) { return sampleTarget(R, G, B); },
-+                   [](const std::string& hex) { nanoseam::rgbfollow::publish(hex); });
- }
- 
- } // namespace android
