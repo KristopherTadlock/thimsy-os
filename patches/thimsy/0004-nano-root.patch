@@ -5638,7 +5638,7 @@ index 00000000000..49cf4651ae4
 +}  // namespace menumemory
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp b/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp
-index 38089f122b6..fe9b5638406 100644
+index 38089f122b6..eeeadf772d0 100644
 --- a/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp
 +++ b/frameworks/base/cmds/gammaos-nano/NanoMenuMinima.cpp
 @@ -6,8 +6,8 @@
@@ -5794,7 +5794,6 @@ index 38089f122b6..fe9b5638406 100644
 +    float ar, ag, ab; minimaAccent(ar, ag, ab);
 +    const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
 +    const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;   // black on a light accent, white on a dark one
-+    const float ink = inGameScrim ? 1.0f : minimaInk();   // rows/pill ink; selected text is 1-ink
 +    drawRoundedRect(px, py, pw, ph, ph * 0.5f, ar, ag, ab, 1.0f);   // accent pill
 +    float ix = px + btnPad;
 +    const float iconY = py + (ph - iconH) * 0.5f;
@@ -5837,6 +5836,7 @@ index 38089f122b6..fe9b5638406 100644
 +    if (!mRehearsal.on()) minimaSfxTick();
 +
 +    const bool inGameScrim = minimaBackdrop(rx, ry, rw, rh);
++    const float ink = inGameScrim ? 1.0f : minimaInk();   // rows/pill ink; selected text is 1-ink
  
      // ---- scrolling fanart hover background for a focused scraped game (same as the XMB) ----
      // A focused game with scraped fanart shows it as a slow Ken-Burns background under the list (a

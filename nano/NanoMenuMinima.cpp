@@ -175,7 +175,6 @@ float NanoMenu::minimaStatusPill(float rx, float ry, float rw, float rh, bool dr
     float ar, ag, ab; minimaAccent(ar, ag, ab);
     const float accLum = 0.299f * ar + 0.587f * ag + 0.114f * ab;
     const float atc = (accLum > 0.62f) ? 0.0f : 1.0f;   // black on a light accent, white on a dark one
-    const float ink = inGameScrim ? 1.0f : minimaInk();   // rows/pill ink; selected text is 1-ink
     drawRoundedRect(px, py, pw, ph, ph * 0.5f, ar, ag, ab, 1.0f);   // accent pill
     float ix = px + btnPad;
     const float iconY = py + (ph - iconH) * 0.5f;
@@ -218,6 +217,7 @@ void NanoMenu::renderMinimaList(float rx, float ry, float rw, float rh) {
     if (!mRehearsal.on()) minimaSfxTick();
 
     const bool inGameScrim = minimaBackdrop(rx, ry, rw, rh);
+    const float ink = inGameScrim ? 1.0f : minimaInk();   // rows/pill ink; selected text is 1-ink
 
     // ---- scrolling fanart hover background for a focused scraped game (same as the XMB) ----
     // A focused game with scraped fanart shows it as a slow Ken-Burns background under the list (a
