@@ -6213,6 +6213,14 @@ void NanoMenu::esdeHelpLayout(const std::vector<const nanoesde::Element*>& elems
         }
         if (!e->getColor("iconColor", b.iconC)) { b.iconC[0] = b.iconC[1] = b.iconC[2] = 0.47f; b.iconC[3] = 1; }
         if (!e->getColor("textColor", b.textC)) { b.textC[0] = b.textC[1] = b.textC[2] = 0.47f; b.textC[3] = 1; }
+        // Thimsy (owner, 2027-01-02): the button prompts invert against a bright Background
+        // Colour, as the clock and the status icons already do; alpha is the theme's. This
+        // layout serves the platform view, the gamelist and the menu's help bar alike.
+        if (mEsdeDocKey.set == nanoesdeplatforms::kTilesSet) {
+            const float ink = minimaInk();
+            b.iconC[0] = b.iconC[1] = b.iconC[2] = ink;
+            b.textC[0] = b.textC[1] = b.textC[2] = ink;
+        }
         const float op = e->getF("opacity", 1.0f); b.iconC[3] *= op; b.textC[3] *= op;
 
         r.entrySp = e->getF("entrySpacing", 0.00833f) * W;
@@ -6679,9 +6687,18 @@ void NanoMenu::esdeNav(int dx, int dy) {
         const nanoesde::View* sv = mEsdeDoc.valid() ? mEsdeDoc.view("system") : nullptr;
         const nanoesde::Element* svp = esdeChosenPrimary(sv);
         bool sysGrid = svp && svp->type == "grid";
-        int step = (sysGrid && dy != 0) ? (mEsdeGridColumns > 0 ? mEsdeGridColumns : 1) * dy : dx + dy;
-        if (step) { mEsdeSysSel = wrap(mEsdeSysSel + step, nSys); mEsdeGameSel = 0;
-                    esdeSfx(0); }              // systembrowse: system carousel/list move
+        if (sysGrid && dy != 0) {
+            // A whole row, wrapping at the ends; down into a partial last row with no entry
+            // in this column lands on that row's first entry (owner, 2027-01-02), where a
+            // plain wrap(sel + cols) overshot it and cycled to the top.
+            mEsdeSysSel = nanoesdeplatforms::gridVerticalStep(mEsdeSysSel, nSys,
+                                                              mEsdeGridColumns, dy, /*wrap=*/true);
+            mEsdeGameSel = 0;
+            esdeSfx(0);                        // systembrowse: system grid move
+        } else if (dx + dy) {
+            mEsdeSysSel = wrap(mEsdeSysSel + dx + dy, nSys); mEsdeGameSel = 0;
+            esdeSfx(0);                        // systembrowse: system carousel/list move
+        }
     } else if (dx) {                           // gamelist L/R
         if (esdeGamelistIsGrid() || esdeGamelistIsHorizontal()) {
             // A grid needs L/R to move the cursor one item (with wrap, ES-DE List::listInput):
@@ -6716,15 +6733,14 @@ void NanoMenu::esdeNav(int dx, int dy) {
             if (esdeGamelistIsGrid()) {
                 // ES-DE GridComponent guards vertical moves by row membership: Up in the
                 // first row and Down in the (possibly partial) last row are no-ops, so the
-                // highlight never jumps sideways to a different column at an edge.
-                int cols = mEsdeGridColumns > 0 ? mEsdeGridColumns : 1;
-                if (dy < 0) {
-                    if (mEsdeGameSel >= cols) mEsdeGameSel -= cols;
-                } else {
-                    int mod = n % cols;
-                    int lastRowStart = n - (mod == 0 ? cols : mod);
-                    if (mEsdeGameSel < lastRowStart) mEsdeGameSel += cols;
-                }
+                // highlight never jumps sideways to a different column at an edge. That
+                // no-wrap edge behaviour stays (beside a monitor it is also what hands the
+                // press to the system switch above); down from the second-to-last row into
+                // a partial last row with no entry in this column lands on that row's first
+                // entry instead of stepping past the end (owner, 2027-01-02).
+                mEsdeGameSel = nanoesdeplatforms::gridVerticalStep(mEsdeGameSel, n,
+                                                                   mEsdeGridColumns, dy,
+                                                                   /*wrap=*/false);
             } else {
                 mEsdeGameSel = wrap(mEsdeGameSel + dy, n);
             }

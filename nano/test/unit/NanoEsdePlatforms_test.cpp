@@ -269,3 +269,87 @@ TEST(EsdePlatforms, TheOldColorfulTilesNameStillMeansThimsy) {
     EXPECT_EQ(migratedSet("colorful-simplified-es-de"), "colorful-simplified-es-de");
     EXPECT_EQ(std::string(kTilesSet), "thimsy-es-de");
 }
+
+// ---- one vertical step in a grid (owner, 2027-01-02)
+
+TEST(EsdePlatforms, GridDownIntoAPartialLastRowLandsOnItsFirstEntry) {
+    // 10 in 4 columns: rows 0-3, 4-7, 8-9. The last column of the second-to-last row has
+    // no entry below it; down takes the first position of the last row, not the top.
+    EXPECT_EQ(gridVerticalStep(7, 10, 4, +1, true), 8);
+    EXPECT_EQ(gridVerticalStep(6, 10, 4, +1, true), 8);
+    EXPECT_EQ(gridVerticalStep(5, 10, 4, +1, true), 9);   // its column exists below
+    EXPECT_EQ(gridVerticalStep(4, 10, 4, +1, true), 8);
+    EXPECT_EQ(gridVerticalStep(3, 10, 4, +1, true), 7);
+    EXPECT_EQ(gridVerticalStep(0, 10, 4, +1, true), 4);
+    // 7 in 3 columns: rows 0-2, 3-5, 6.
+    EXPECT_EQ(gridVerticalStep(5, 7, 3, +1, true), 6);
+    EXPECT_EQ(gridVerticalStep(4, 7, 3, +1, true), 6);
+    EXPECT_EQ(gridVerticalStep(3, 7, 3, +1, true), 6);
+    EXPECT_EQ(gridVerticalStep(2, 7, 3, +1, true), 5);
+    // 5 in 2 columns: rows 0-1, 2-3, 4.
+    EXPECT_EQ(gridVerticalStep(3, 5, 2, +1, true), 4);
+    EXPECT_EQ(gridVerticalStep(2, 5, 2, +1, true), 4);
+    EXPECT_EQ(gridVerticalStep(1, 5, 2, +1, true), 3);
+}
+
+TEST(EsdePlatforms, GridWrapAtTheEndsKeepsTheColumnWhereItExists) {
+    // Down from the (partial) last row wraps to the top in the same column.
+    EXPECT_EQ(gridVerticalStep(8, 10, 4, +1, true), 0);
+    EXPECT_EQ(gridVerticalStep(9, 10, 4, +1, true), 1);
+    EXPECT_EQ(gridVerticalStep(6, 7, 3, +1, true), 0);
+    EXPECT_EQ(gridVerticalStep(4, 5, 2, +1, true), 0);
+    // Up from the first row wraps to the last row: same column, else its first entry.
+    EXPECT_EQ(gridVerticalStep(0, 10, 4, -1, true), 8);
+    EXPECT_EQ(gridVerticalStep(1, 10, 4, -1, true), 9);
+    EXPECT_EQ(gridVerticalStep(2, 10, 4, -1, true), 8);
+    EXPECT_EQ(gridVerticalStep(3, 10, 4, -1, true), 8);
+    EXPECT_EQ(gridVerticalStep(0, 7, 3, -1, true), 6);
+    EXPECT_EQ(gridVerticalStep(2, 7, 3, -1, true), 6);
+    EXPECT_EQ(gridVerticalStep(1, 5, 2, -1, true), 4);
+    // Up from the last row is a plain row step.
+    EXPECT_EQ(gridVerticalStep(9, 10, 4, -1, true), 5);
+    EXPECT_EQ(gridVerticalStep(6, 7, 3, -1, true), 3);
+    EXPECT_EQ(gridVerticalStep(4, 5, 2, -1, true), 2);
+}
+
+TEST(EsdePlatforms, GridWithoutWrapStopsAtTheEdgesButNotPastTheEnd) {
+    // The gamelist grid: ES-DE's guard at the edges, the partial-row landing still applies
+    // (a plain sel + cols from 7 of 10 in 4 columns stepped to 11, past the end).
+    EXPECT_EQ(gridVerticalStep(7, 10, 4, +1, false), 8);
+    EXPECT_EQ(gridVerticalStep(6, 10, 4, +1, false), 8);
+    EXPECT_EQ(gridVerticalStep(8, 10, 4, +1, false), 8);
+    EXPECT_EQ(gridVerticalStep(9, 10, 4, +1, false), 9);
+    EXPECT_EQ(gridVerticalStep(0, 10, 4, -1, false), 0);
+    EXPECT_EQ(gridVerticalStep(3, 10, 4, -1, false), 3);
+    EXPECT_EQ(gridVerticalStep(5, 7, 3, +1, false), 6);
+    EXPECT_EQ(gridVerticalStep(6, 7, 3, +1, false), 6);
+    EXPECT_EQ(gridVerticalStep(2, 7, 3, -1, false), 2);
+    EXPECT_EQ(gridVerticalStep(3, 5, 2, +1, false), 4);
+    EXPECT_EQ(gridVerticalStep(4, 5, 2, +1, false), 4);
+    EXPECT_EQ(gridVerticalStep(1, 5, 2, -1, false), 1);
+}
+
+TEST(EsdePlatforms, GridWithFullRowsStepsAndWrapsByColumn) {
+    // 12 in 4, 6 in 3, 4 in 2: no partial row, every column exists in every row.
+    EXPECT_EQ(gridVerticalStep(7, 12, 4, +1, true), 11);
+    EXPECT_EQ(gridVerticalStep(11, 12, 4, +1, true), 3);
+    EXPECT_EQ(gridVerticalStep(3, 12, 4, -1, true), 11);
+    EXPECT_EQ(gridVerticalStep(0, 12, 4, -1, true), 8);
+    EXPECT_EQ(gridVerticalStep(11, 12, 4, +1, false), 11);
+    EXPECT_EQ(gridVerticalStep(3, 12, 4, -1, false), 3);
+    EXPECT_EQ(gridVerticalStep(5, 6, 3, +1, true), 2);
+    EXPECT_EQ(gridVerticalStep(2, 6, 3, -1, true), 5);
+    EXPECT_EQ(gridVerticalStep(3, 4, 2, +1, true), 1);
+    EXPECT_EQ(gridVerticalStep(1, 4, 2, -1, true), 3);
+}
+
+TEST(EsdePlatforms, GridDegenerateShapesStayInRange) {
+    EXPECT_EQ(gridVerticalStep(2, 3, 4, +1, true), 2);    // one partial row: nowhere to go
+    EXPECT_EQ(gridVerticalStep(1, 3, 4, -1, true), 1);
+    EXPECT_EQ(gridVerticalStep(2, 3, 4, +1, false), 2);
+    EXPECT_EQ(gridVerticalStep(0, 1, 4, +1, true), 0);
+    EXPECT_EQ(gridVerticalStep(0, 0, 4, +1, true), 0);
+    EXPECT_EQ(gridVerticalStep(5, 10, 4, 0, true), 5);    // no step asked for
+    EXPECT_EQ(gridVerticalStep(1, 3, 0, +1, true), 2);    // no column count yet: one column
+    EXPECT_EQ(gridVerticalStep(2, 3, 0, +1, true), 0);
+}

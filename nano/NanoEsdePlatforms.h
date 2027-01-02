@@ -131,6 +131,33 @@ inline int step(const std::vector<int>& list, int sel, int dir, bool withApps) {
     return sel;
 }
 
+// One vertical step in a grid of COUNT entries in COLUMNS columns, from SEL, DY rows down
+// (negative: up; only its sign counts). Owner, 2027-01-02: down from the second-to-last row
+// whose column the partial last row has no entry for lands on the FIRST entry of the last
+// row, not wrapped to the top. With WRAP (the system grid), down from the last row wraps to
+// the top in the same column, and up from the first row wraps to the last row in the same
+// column -- or to its first entry when that column is missing there. Without WRAP (the
+// gamelist grid, ES-DE's guard), up in the first row and down in the last row stay put;
+// the partial-row landing above still applies, so the result is never past the end.
+inline int gridVerticalStep(int sel, int count, int columns, int dy, bool wrap) {
+    if (count <= 0) return 0;
+    const int cols = columns > 0 ? columns : 1;
+    sel = sel < 0 ? 0 : (sel >= count ? count - 1 : sel);
+    if (dy == 0) return sel;
+    const int row = sel / cols, col = sel % cols;
+    const int rows = (count + cols - 1) / cols;
+    const int lastRowStart = (rows - 1) * cols;
+    const int lastRowCount = count - lastRowStart;
+    if (dy > 0) {
+        if (row < rows - 1)
+            return (row + 1 == rows - 1 && col >= lastRowCount) ? lastRowStart : sel + cols;
+        return wrap ? col : sel;   // the first row is full whenever there is a row below it
+    }
+    if (row > 0) return sel - cols;
+    if (!wrap) return sel;
+    return col < lastRowCount ? lastRowStart + col : lastRowStart;
+}
+
 // Recently Played: where each of its games is in the library, newest first. ROMS (the list the view draws)
 // has the library's own spelling of each path, so art, metadata and favourites are the game's own.
 class RecentGames {
