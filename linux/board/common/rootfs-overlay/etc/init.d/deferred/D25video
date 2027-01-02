@@ -4,10 +4,12 @@
 # SPDX-License-Identifier: MIT
 #
 # WebKit's sandbox gives a page /dev/video0 to video2, /dev/media0 and the
-# folder /dev/v4l. The decoders take no fixed numbers, so each video and media
-# node of the SoC (never a USB device's) has a second node in /dev/v4l, which
-# GStreamer's v4l2codecs and Cog's probe open there. A symbolic link would not
-# do: its target is not in the sandbox.
+# folder /dev/v4l. The decoders take no fixed numbers, so each decoder's video
+# and media node has a second node in /dev/v4l, which GStreamer's v4l2codecs and
+# Cog's probe open there. A symbolic link would not do: its target is not in the
+# sandbox. Decoders only, told by the driver's name for the video node (Hantro's
+# "...-dec", "rkvdec", "cedrus"): a page has no use for an encoder, the 2D
+# blitter (rockchip-rga) or a camera, and never for a USB device.
 #
 # persist.thimsy.video.vdpu346=off (or 0, false, no) turns the decoder off from
 # the next start: its parameter is cleared and it is bound again.
@@ -31,20 +33,34 @@ vdpu346_off() {
 
 decoder_nodes() {
 	mkdir -p "$R/dev/v4l" || return 0
-	for _s in "$R"/sys/class/video4linux/video* "$R"/sys/bus/media/devices/media*; do
-		[ -r "$_s/dev" ] || continue
+	for _s in "$R"/sys/class/video4linux/video*; do
+		[ -r "$_s/name" ] || continue
+		IFS= read -r _name < "$_s/name" || continue
+		case $_name in
+		*-dec | rkvdec | cedrus) ;;
+		*) continue ;;
+		esac
 		case $(readlink -f "$_s") in
 		*/usb*) continue ;;
 		esac
-		_n=${_s##*/}
-		IFS=: read -r _major _minor < "$_s/dev" || continue
-		rm -f "$R/dev/v4l/$_n"
-		if mknod -m 0660 "$R/dev/v4l/$_n" c "$_major" "$_minor"; then
-			chown root:video "$R/dev/v4l/$_n"
-		else
-			thimsy_warn $TAG "no node /dev/v4l/$_n"
-		fi
+		decoder_node "$_s"
+		for _m in "$_s"/device/media*; do
+			decoder_node "$_m"
+		done
 	done
+}
+
+# decoder_node SYSFS_DIR: the device's second node in /dev/v4l
+decoder_node() {
+	[ -r "$1/dev" ] || return 0
+	_n=${1##*/}
+	IFS=: read -r _major _minor < "$1/dev" || return 0
+	rm -f "$R/dev/v4l/$_n"
+	if mknod -m 0660 "$R/dev/v4l/$_n" c "$_major" "$_minor"; then
+		chown root:video "$R/dev/v4l/$_n"
+	else
+		thimsy_warn $TAG "no node /dev/v4l/$_n"
+	fi
 }
 
 case ${1:-start} in

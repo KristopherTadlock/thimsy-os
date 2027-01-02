@@ -304,8 +304,13 @@ class BrowserH264(unittest.TestCase):
             put("usr/share/thimsy/init/lib.sh",
                 'R=$THIMSY_ROOT\nthimsy_persist() { PERSIST_OUT=${SWITCH:-$2}; }\n'
                 'thimsy_log() { :; }\nthimsy_warn() { echo "$*"; }\n')
-            put("sys/class/video4linux/video2/dev", "81:2\n")
-            put("sys/bus/media/devices/media2/dev", "250:2\n")
+            for number, name in enumerate(("rockchip,rk3568-vpu-dec", "rockchip,rk3568-vepu-enc",
+                                           "rkvdec", "rockchip-rga")):
+                node = "sys/class/video4linux/video%d/" % number
+                put(node + "name", name + "\n")
+                put(node + "dev", "81:%d\n" % number)
+                if name != "rockchip-rga":
+                    put(node + "device/media%d/dev" % number, "250:%d\n" % number)
             put("sys/module/rockchip_vdec/parameters/vdpu346", "Y\n")
             put("sys/bus/platform/drivers/rkvdec/fdf80200.video-codec/dev", "")
             run_it = ('mknod() { echo "$*" >> "$THIMSY_ROOT/made"; }; chown() { :; }; '
@@ -316,8 +321,10 @@ class BrowserH264(unittest.TestCase):
                 run = subprocess.run([sh, "-c", run_it], env=env, capture_output=True, text=True, timeout=60)
                 self.assertEqual(run.returncode, 0, run.stderr)
                 made = (root / "made").read_text()
-                self.assertIn("/dev/v4l/video2 c 81 2", made)
-                self.assertIn("/dev/v4l/media2 c 250 2", made)
+                (root / "made").unlink()
+                # The decoders' nodes alone: no encoder's, no blitter's.
+                self.assertEqual(sorted(line.split("/dev/v4l/")[1] for line in made.splitlines()),
+                                 ["media0 c 250 0", "media2 c 250 2", "video0 c 81 0", "video2 c 81 2"])
                 param = (root / "sys/module/rockchip_vdec/parameters/vdpu346").read_text().strip()
                 bound = (root / "sys/bus/platform/drivers/rkvdec/bind").exists()
                 self.assertEqual((param, bound), ("Y", False) if switch == "on" else ("0", True))
