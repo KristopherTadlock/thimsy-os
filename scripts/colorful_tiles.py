@@ -56,6 +56,10 @@ def grid_position(columns, rows):
     )
 
 
+# The tile backdrop is Thimsy Blue and the highlight Thimsy Red, the defaults of Theme Settings >
+# Background Colour and Colour; Nano draws both from those settings (NanoEsdePlatforms.h), so these
+# values are what another ES-DE shows. The art is fitted into 90% of the tile, a margin on every side;
+# Nano trims the pictures' transparent padding first, so the content itself reaches that 90%.
 GRID_LOOK = """<grid name="
          system-grid
          ">
@@ -64,9 +68,10 @@ GRID_LOOK = """<grid name="
          <itemSpacing>%s %s</itemSpacing>
          <staticImage>./_inc/systems/images/${system.theme}.webp</staticImage>
          <defaultImage>./_inc/systems/images/_default.webp</defaultImage>
-         <backgroundColor>00000026</backgroundColor>
+         <backgroundColor>1a1a2e</backgroundColor>
          <backgroundCornerRadius>0.012</backgroundCornerRadius>
-         <selectorColor>ffffff59</selectorColor>
+         <selectorColor>ca1b22</selectorColor>
+         <imageRelativeScale>0.9</imageRelativeScale>
          <selectorCornerRadius>0.012</selectorCornerRadius>
          <selectorLayer>middle</selectorLayer>
          <textColor>ffffff</textColor>

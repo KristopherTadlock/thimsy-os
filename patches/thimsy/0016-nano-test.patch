@@ -6099,10 +6099,10 @@ index 00000000000..b21ba06b905
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
 new file mode 100644
-index 00000000000..969875fd763
+index 00000000000..2abc3215d34
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
-@@ -0,0 +1,323 @@
+@@ -0,0 +1,348 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6134,6 +6134,7 @@ index 00000000000..969875fd763
 +using android::esdeart::fit;
 +using android::esdeart::restingScale;
 +using android::esdeart::standsInBetter;
++using android::esdeart::trimTransparent;
 +using android::esdeart::Use;
 +
 +namespace {
@@ -6416,6 +6417,30 @@ index 00000000000..969875fd763
 +    use.made("a", 40u << 20);
 +    for (int f = 0; f < 3; f++) use.frame();
 +    EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"a"});
++}
++
++TEST(EsdeArt, TrimmingTakesTheTransparentPaddingOff) {
++    // 4x3, content in x 1..2, y 1..2.
++    std::vector<unsigned char> px(4 * 3 * 4, 0);
++    for (int y = 1; y <= 2; y++)
++        for (int x = 1; x <= 2; x++) px[((size_t)y * 4 + x) * 4 + 3] = 255;
++    int w = 4, h = 3;
++    EXPECT_TRUE(trimTransparent(&px, &w, &h));
++    EXPECT_EQ(w, 2);
++    EXPECT_EQ(h, 2);
++    EXPECT_EQ(px.size(), 2u * 2u * 4u);
++    EXPECT_EQ(px[3], 255);
++    // Trimmed already, opaque, and wholly transparent pictures are left alone.
++    EXPECT_FALSE(trimTransparent(&px, &w, &h));
++    std::vector<unsigned char> opaque(2 * 2 * 4, 255);
++    int ow = 2, oh = 2;
++    EXPECT_FALSE(trimTransparent(&opaque, &ow, &oh));
++    EXPECT_EQ(ow, 2);
++    std::vector<unsigned char> empty(3 * 3 * 4, 0);
++    int ew = 3, eh = 3;
++    EXPECT_FALSE(trimTransparent(&empty, &ew, &eh));
++    EXPECT_EQ(ew, 3);
++    EXPECT_EQ(eh, 3);
 +}
 +
 +TEST(EsdeArt, BehindAnAppPicturesGoBeforeTheAnimationDrawnLast) {
@@ -6753,10 +6778,10 @@ index 00000000000..727abc9e72c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp
 new file mode 100644
-index 00000000000..530171d37aa
+index 00000000000..8c695ea26f8
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp
-@@ -0,0 +1,247 @@
+@@ -0,0 +1,250 @@
 +#include <gtest/gtest.h>
 +
 +#include <string>
@@ -6997,12 +7022,15 @@ index 00000000000..530171d37aa
 +    EXPECT_FALSE(byReleaseYear("name", true));
 +}
 +
-+TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheColourSettingsColour) {
-+    EXPECT_TRUE(accentElement(kTilesSet, false, "background"));
-+    EXPECT_TRUE(accentElement(kTilesSet, false, "system-name-background"));
-+    EXPECT_FALSE(accentElement(kTilesSet, true, "background"));   // game lists: the platform's
-+    EXPECT_FALSE(accentElement(kTilesSet, false, "system-metadata-background"));
-+    EXPECT_FALSE(accentElement("colorful-simplified-es-de", false, "background"));
++TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheBackgroundColour) {
++    EXPECT_TRUE(backgroundElement(kTilesSet, false, "background"));
++    EXPECT_TRUE(backgroundElement(kTilesSet, false, "system-name-background"));
++    EXPECT_FALSE(backgroundElement(kTilesSet, true, "background"));   // game lists: the platform's
++    EXPECT_FALSE(backgroundElement(kTilesSet, false, "system-metadata-background"));
++    EXPECT_FALSE(backgroundElement("colorful-simplified-es-de", false, "background"));
++    EXPECT_TRUE(tilesPlatforms(kTilesSet, false));
++    EXPECT_FALSE(tilesPlatforms(kTilesSet, true));
++    EXPECT_FALSE(tilesPlatforms("colorful-simplified-es-de", false));
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp
 new file mode 100644

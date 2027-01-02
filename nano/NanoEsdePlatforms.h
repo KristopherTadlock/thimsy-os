@@ -68,10 +68,15 @@ void orderByRelease(std::vector<int>* list, Featured featured, Year year, Name n
     for (size_t i = 0; i < keys.size(); i++) (*list)[i] = keys[i].id;
 }
 
-// Colorful Tiles' platforms view is in the Colour setting's colour, not the selected platform's (owner,
-// 2026-12-31): these elements of it are drawn in that colour. Its game lists keep the platform's.
-inline bool accentElement(const std::string& set, bool gamelist, const std::string& name) {
-    return !gamelist && set == kTilesSet && (name == "background" || name == "system-name-background");
+// Colorful Tiles' platforms view (owner, 2027-01-01): the page and the tiles' backdrop are the
+// Background Colour setting's colour (Thimsy Blue by default), the selected tile's highlight is the
+// Colour setting's (Thimsy Red by default), and the tile art is trimmed of its transparent padding so
+// the content itself fits the tile. Its game lists keep the platform's colours and art as they are.
+inline bool tilesPlatforms(const std::string& set, bool gamelist) {
+    return !gamelist && set == kTilesSet;
+}
+inline bool backgroundElement(const std::string& set, bool gamelist, const std::string& name) {
+    return tilesPlatforms(set, gamelist) && (name == "background" || name == "system-name-background");
 }
 
 // The ES-DE menu's Platform Sort row (owner, 2026-12-31): the property holds "release" or "name"; unset, the

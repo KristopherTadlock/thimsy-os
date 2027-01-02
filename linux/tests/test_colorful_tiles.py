@@ -96,6 +96,10 @@ class ColorfulTiles(unittest.TestCase):
         self.assertIn('<aspectRatio name="3:2">', theme)
         self.assertNotIn("carousel", theme)
         self.assertIn("<staticImage>./_inc/systems/images/${system.theme}.webp</staticImage>", theme)
+        # Thimsy Blue tiles, a Thimsy Red highlight, art fitted into 90% of the tile (owner, 2027-01-01).
+        self.assertIn("<backgroundColor>1a1a2e</backgroundColor>", theme)
+        self.assertIn("<selectorColor>ca1b22</selectorColor>", theme)
+        self.assertIn("<imageRelativeScale>0.9</imageRelativeScale>", theme)
 
     def test_colorful_stays_as_it_was(self):
         before = {p: p.read_bytes() for p in self.source.rglob("*") if p.is_file()}

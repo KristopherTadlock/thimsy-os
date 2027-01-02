@@ -238,10 +238,13 @@ TEST(EsdePlatforms, PlatformSortFollowsTheRowElseTheTheme) {
     EXPECT_FALSE(byReleaseYear("name", true));
 }
 
-TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheColourSettingsColour) {
-    EXPECT_TRUE(accentElement(kTilesSet, false, "background"));
-    EXPECT_TRUE(accentElement(kTilesSet, false, "system-name-background"));
-    EXPECT_FALSE(accentElement(kTilesSet, true, "background"));   // game lists: the platform's
-    EXPECT_FALSE(accentElement(kTilesSet, false, "system-metadata-background"));
-    EXPECT_FALSE(accentElement("colorful-simplified-es-de", false, "background"));
+TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheBackgroundColour) {
+    EXPECT_TRUE(backgroundElement(kTilesSet, false, "background"));
+    EXPECT_TRUE(backgroundElement(kTilesSet, false, "system-name-background"));
+    EXPECT_FALSE(backgroundElement(kTilesSet, true, "background"));   // game lists: the platform's
+    EXPECT_FALSE(backgroundElement(kTilesSet, false, "system-metadata-background"));
+    EXPECT_FALSE(backgroundElement("colorful-simplified-es-de", false, "background"));
+    EXPECT_TRUE(tilesPlatforms(kTilesSet, false));
+    EXPECT_FALSE(tilesPlatforms(kTilesSet, true));
+    EXPECT_FALSE(tilesPlatforms("colorful-simplified-es-de", false));
 }

@@ -1525,7 +1525,8 @@ struct NanoMenu::EsdeArtResult {
 // asks again if it still draws it. cancelAll bumps the epoch, so a decode already running when the
 // cache was cleared is thrown away instead of delivered.
 struct NanoMenu::EsdeArtPool {
-    struct Job { std::string key, path; uint64_t ticket = 0; bool svg = false; int boxW = 0, boxH = 0; };
+    struct Job { std::string key, path; uint64_t ticket = 0; bool svg = false; bool trim = false;
+                 int boxW = 0, boxH = 0; };
     static constexpr size_t kMaxQueued = 64;
     const size_t kMaxDoneBytes = esdeArtDoneBudget();
 
@@ -1639,6 +1640,12 @@ struct NanoMenu::EsdeArtPool {
             bool ok = job.svg ? esdeArtRasterSvgCpu(job.path, job.boxW, job.boxH, &r.px)
                               : esdeArtDecodeRaster(job.path, job.boxW, job.boxH, &r.px);
             if (!ok) r.px = EsdeArtPixels{};
+            // Trimmed art (Colorful Tiles): the content alone is the picture, so its size is the
+            // native size the fit and the upgrade check go by.
+            if (ok && job.trim && esdeart::trimTransparent(&r.px.rgba, &r.px.texW, &r.px.texH)) {
+                r.px.nativeW = r.px.texW;
+                r.px.nativeH = r.px.texH;
+            }
             decodes.fetch_add(1, std::memory_order_relaxed);
             decodeUs.fetch_add(std::chrono::duration_cast<std::chrono::microseconds>(
                                    std::chrono::steady_clock::now() - t0).count(),
@@ -1656,14 +1663,15 @@ struct NanoMenu::EsdeArtPool {
 };
 
 void NanoMenu::esdeArtSubmit(const std::string& key, const std::string& path, bool svg, int boxW, int boxH,
-                             bool upgrade) {
+                             bool upgrade, bool trim) {
     if (!mEsdeArtPool) mEsdeArtPool = std::make_shared<EsdeArtPool>((int)esdeWorkerCount());
     EsdeArtPending p;
     p.ticket = ++mEsdeArtTicket;
     p.upgrade = upgrade;
     mEsdeArtPending[key] = p;
     EsdeArtPool::Job j;
-    j.key = key; j.path = path; j.ticket = p.ticket; j.svg = svg; j.boxW = boxW; j.boxH = boxH;
+    j.key = key; j.path = path; j.ticket = p.ticket; j.svg = svg; j.trim = trim;
+    j.boxW = boxW; j.boxH = boxH;
     mEsdeArtPool->submit(std::move(j));
 }
 
@@ -1780,6 +1788,10 @@ void NanoMenu::esdeArtForget(const std::string& path) {
     mEsdeArtPending.erase(path);
     mEsdeTexDecDims.erase(path);
     mEsdeArtUse.forget(path);
+    const std::string trimmed = path + "\x1f" "trim";   // the same picture trimmed (esdeArtTex)
+    mEsdeArtPending.erase(trimmed);
+    mEsdeTexDecDims.erase(trimmed);
+    mEsdeArtUse.forget(trimmed);
 }
 
 void NanoMenu::esdeArtStats(int* decodes, int64_t* decodeMs) const {
@@ -2016,9 +2028,15 @@ GLuint NanoMenu::esdeDecodeImageTex(const std::string& path, int* w, int* h) {
 }
 
 // Load theme art (SVG or raster) and return the texture + its contain-fit size in the box.
-NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int boxH, int texW, int texH) {
+NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int boxH, int texW, int texH,
+                                       bool trim) {
     if (path.empty() || boxW < 1 || boxH < 1) return EsdeSvg{};
     if (texW < 1 || texH < 1) { texW = boxW; texH = boxH; }
+    // Trimmed art is cached apart from the whole picture. It is decoded a third larger than the box
+    // it is drawn in, so the content left after the padding comes off is still made at about the
+    // size it is drawn.
+    const std::string key = trim ? path + "\x1f" "trim" : path;
+    const int decW = trim ? texW * 4 / 3 : texW, decH = trim ? texH * 4 / 3 : texH;
     if (path.size() > 4 && path.compare(path.size() - 4, 4, ".svg") == 0)
         return esdeRasterSvg(path, boxW, boxH, texW, texH);   // vector: aspect-fit + cached internally
     // Raster: texture owned by mEsdeTexCache, native dims cached in mEsdePngDims. A miss is decoded
@@ -2028,24 +2046,24 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
     // never stalls a frame toward the 8s render watchdog. Uploads are capped per frame
     // (mEsdeDecodeBudget).
     GLuint tex;
-    auto tit = mEsdeTexCache.find(path);
+    auto tit = mEsdeTexCache.find(key);
     if (tit != mEsdeTexCache.end()) {
         tex = tit->second;
         // Drawn larger than it was decoded for (a focus scale, another element): decode it again at
         // the new size and keep drawing the smaller one meanwhile.
-        auto dd = tex ? mEsdeTexDecDims.find(path) : mEsdeTexDecDims.end();
-        auto nd = mEsdePngDims.find(path);
+        auto dd = tex ? mEsdeTexDecDims.find(key) : mEsdeTexDecDims.end();
+        auto nd = mEsdePngDims.find(key);
         if (dd != mEsdeTexDecDims.end() && nd != mEsdePngDims.end() && dd->second.first < nd->second.first &&
-            mEsdeArtPending.find(path) == mEsdeArtPending.end()) {
+            mEsdeArtPending.find(key) == mEsdeArtPending.end()) {
             int tw, th;
             esdeArtTargetSize(nd->second.first, nd->second.second, texW, texH, &tw, &th);
             if (tw * 20 > dd->second.first * 23 || th * 20 > dd->second.second * 23)
-                esdeArtSubmit(path, path, /*svg=*/false, texW, texH, /*upgrade=*/true);
+                esdeArtSubmit(key, path, /*svg=*/false, decW, decH, /*upgrade=*/true, trim);
         }
     } else {
-        if (!esdeArtTakeNow(path) && mEsdeArtPending.find(path) == mEsdeArtPending.end())
-            esdeArtSubmit(path, path, /*svg=*/false, texW, texH, /*upgrade=*/false);
-        tit = mEsdeTexCache.find(path);
+        if (!esdeArtTakeNow(key) && mEsdeArtPending.find(key) == mEsdeArtPending.end())
+            esdeArtSubmit(key, path, /*svg=*/false, decW, decH, /*upgrade=*/false, trim);
+        tit = mEsdeTexCache.find(key);
         if (tit == mEsdeTexCache.end()) {
             mEsdeArtPendingFrame++;
             mEsdeWantsFastFrame = true;
@@ -2057,16 +2075,17 @@ NanoMenu::EsdeSvg NanoMenu::esdeArtTex(const std::string& path, int boxW, int bo
         tex = tit->second;
     }
     if (!tex) return EsdeSvg{};
-    mEsdeArtUse.drawn(path);
+    mEsdeArtUse.drawn(key);
     int iw, ih;
-    auto dit = mEsdePngDims.find(path);
+    auto dit = mEsdePngDims.find(key);
     if (dit != mEsdePngDims.end()) { iw = dit->second.first; ih = dit->second.second; }
+    else if (trim) { iw = boxW; ih = boxH; }   // the decode sets the trimmed size; never the whole file's
     else {
         int ic = 0;
         if (!stbi_info(path.c_str(), &iw, &ih, &ic) || iw < 1 || ih < 1) {
             if (!esdeImageDecoderDims(path.c_str(), &iw, &ih)) { iw = ih = 1; }   // webp/heif dims
         }
-        mEsdePngDims[path] = {iw, ih};
+        mEsdePngDims[key] = {iw, ih};
     }
     float s = std::min((float)boxW / iw, (float)boxH / ih);   // contain-fit
     EsdeSvg out;
@@ -4116,6 +4135,12 @@ void NanoMenu::renderEsde() {
             float unfDim = clampf(primary->getF("unfocusedItemDimming", 1.0f), 0.0f, 1.0f);
             std::string defTmpl = primary->getPath("defaultImage");
             std::string glc = primary->getS("letterCase", std::string());
+            // Colorful Tiles' platforms (owner, 2027-01-01): a tile's backdrop is the Background
+            // Colour setting's colour and the selected tile's highlight the Colour setting's, in
+            // place of the theme's own (which carry the Thimsy Blue / Thimsy Red defaults).
+            const bool tiles = nanoesdeplatforms::tilesPlatforms(mEsdeDocKey.set, gamelist);
+            float tileBg[3] = {0.0f, 0.0f, 0.0f}, tileHi[3];
+            if (tiles) { minimaSolidBg(&tileBg[0], &tileBg[1], &tileBg[2]); minimaAccent(tileHi[0], tileHi[1], tileHi[2]); }
             bool anyPending = false;
 
             auto drawCell = [&](int i) {
@@ -4171,7 +4196,8 @@ void NanoMenu::renderEsde() {
                     if (i != sel) return;
                     float srs = clampf(primary->getF("selectorRelativeScale", 1.0f), 0.2f, 1.0f);
                     float selW = cellW * srs, selH = cellH * srs;
-                    float selc[4]; bool hasCol = primary->getColor("selectorColor", selc);
+                    float selc[4] = {}; bool hasCol = primary->getColor("selectorColor", selc);
+                    if (tiles) { selc[0] = tileHi[0]; selc[1] = tileHi[1]; selc[2] = tileHi[2]; selc[3] = 1.0f; hasCol = true; }
                     std::string selImg = primary->getPath("selectorImage");
                     if (!selImg.empty()) {
                         EsdeSvg si = esdeArtTex(selImg, (int)selW, (int)selH, (int)(artW * srs), (int)(artH * srs));
@@ -4193,8 +4219,9 @@ void NanoMenu::renderEsde() {
                                         selc[0], selc[1], selc[2], selc[3] * opacity);
                 };
                 if (selBottom) emitSel();       // behind the background box
-                float bgc[4];
-                const bool hasBgc = primary->getColor("backgroundColor", bgc);
+                float bgc[4] = {};
+                bool hasBgc = primary->getColor("backgroundColor", bgc);
+                if (tiles) { bgc[0] = tileBg[0]; bgc[1] = tileBg[1]; bgc[2] = tileBg[2]; bgc[3] = 1.0f; hasBgc = true; }
                 // ES-DE GridComponent backgroundImage: drawn behind every cell, stretched to
                 // itemSize * backgroundRelativeScale (setResize), tinted by backgroundColor, rounded by
                 // backgroundCornerRadius; only without one does backgroundColor draw a plain rect.
@@ -4243,8 +4270,9 @@ void NanoMenu::renderEsde() {
                     std::string tmpl = primary->getPath("staticImage");
                     EsdeSvg a{};
                     if (cellSys >= 0 && !tmpl.empty())
-                        a = esdeArtTex(esdeResolveSystemPath(tmpl, cellSys), bW, bH, tW, tH);
-                    if (!a.tex && !a.pending && !defTmpl.empty()) a = esdeArtTex(defTmpl, bW, bH, tW, tH);
+                        a = esdeArtTex(esdeResolveSystemPath(tmpl, cellSys), bW, bH, tW, tH, tiles);
+                    if (!a.tex && !a.pending && !defTmpl.empty())
+                        a = esdeArtTex(defTmpl, bW, bH, tW, tH, tiles);
                     if (a.pending) {
                         // still decoding: neither the default nor the name meanwhile
                     } else if (a.tex) {
@@ -4710,7 +4738,9 @@ void NanoMenu::renderEsde() {
         if (t == "image") {
             float x, y, w, h; rectOf(e, x, y, w, h);
             float c[4]; colorOf(e, "color", 1, 1, 1, 1, c);
-            if (nanoesdeplatforms::accentElement(mEsdeDocKey.set, gamelist, e->name)) minimaAccent(c[0], c[1], c[2]);
+            if (nanoesdeplatforms::backgroundElement(mEsdeDocKey.set, gamelist, e->name) &&
+                !minimaSolidBg(&c[0], &c[1], &c[2]))
+                c[0] = c[1] = c[2] = 0.0f;   // Background Colour is Black: the page is black
             // ES-DE rotates the element `rotation` degrees clockwise on screen about rotationOrigin
             // (default 0.5 0.5 = centre; GuiComponent::getTransform). drawIconTex rotates about the
             // quad centre, matching the default origin; themes use it for tilted frames/gradients

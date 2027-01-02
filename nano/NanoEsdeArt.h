@@ -156,6 +156,35 @@ inline std::pair<int, int> fit(int w, int h, int boxW, int boxH) {
     return {std::max(1, (int)((float)w * s + 0.5f)), std::max(1, (int)((float)h * s + 0.5f))};
 }
 
+// Trim a tight RGBA picture to the box its non-transparent texels fill, in place: the platforms'
+// pictures are square with the console in the middle, so fitted whole into a tile the content is
+// small in a largely empty tile (owner, 2027-01-01). W and H become the trimmed size. A picture with
+// no transparent texel, or none opaque, is left as it is. True when it was trimmed.
+inline bool trimTransparent(std::vector<unsigned char>* rgba, int* w, int* h) {
+    if (!rgba || !w || !h || *w < 1 || *h < 1 || rgba->size() < (size_t)*w * (size_t)*h * 4) return false;
+    int x0 = *w, y0 = *h, x1 = -1, y1 = -1;
+    for (int y = 0; y < *h; y++) {
+        const unsigned char* row = rgba->data() + (size_t)y * (size_t)*w * 4;
+        for (int x = 0; x < *w; x++) {
+            if (row[(size_t)x * 4 + 3] == 0) continue;
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+        }
+    }
+    if (x1 < 0 || (x0 == 0 && y0 == 0 && x1 == *w - 1 && y1 == *h - 1)) return false;
+    const int nw = x1 - x0 + 1, nh = y1 - y0 + 1;
+    std::vector<unsigned char> out((size_t)nw * (size_t)nh * 4);
+    for (int y = 0; y < nh; y++)
+        std::copy_n(rgba->data() + ((size_t)(y0 + y) * (size_t)*w + (size_t)x0) * 4, (size_t)nw * 4,
+                    out.data() + (size_t)y * (size_t)nw * 4);
+    *rgba = std::move(out);
+    *w = nw;
+    *h = nh;
+    return true;
+}
+
 // Whether a picture w wide stands in better than one bestW wide (0: none yet) for one that is still being
 // made at wantW: the smallest that is large enough, else the largest.
 inline bool standsInBetter(int w, int bestW, int wantW) {
