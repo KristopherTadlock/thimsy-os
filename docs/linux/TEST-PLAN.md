@@ -834,6 +834,8 @@ protocol, stage_core, launch, router_lease, libthimsy config). Device checks, fr
 - [ ] The memory pressure limits (300 MB at or below the low-memory cutoff, six tenths of the memory above it) and the floor for tabs in the background (350 MB available on the ARC-D) are set from device check 6's numbers.
 - [ ] A download is refused with a message.
 
+Video in the browser (CU-VP9-9): TODO.md's CU-VP9 and CU-BROWSER-H264 lists (`/dev/v4l` on several starts, VP9 and H.264 in hardware with no copy, YouTube never AV1, the `persist.thimsy.video.vdpu346=off` switch). Host tests: `test_browser_h264`, `test_vp9_decoder`.
+
 The browser's speed (CU-BROWSER-SPEED), on the ARC-D, all on the same three pages (a light one, a heavy one, a long one), against the image before:
 
 - [x] `test_cog_patches.py` (the wheel, the pointer and page's turns, the limits, the choices, the list), `browser_mode_test`, `NanoButtonMap_test`.

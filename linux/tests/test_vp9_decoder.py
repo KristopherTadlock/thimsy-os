@@ -25,7 +25,7 @@ def patch(number):
 
 class DecoderPatchesTest(unittest.TestCase):
     def test_each_names_its_licence_origin_and_author(self):
-        self.assertEqual(len(decoder_patches()), 31)
+        self.assertEqual(len(decoder_patches()), 32)
         for p in decoder_patches():
             text = p.read_text(encoding="utf-8")
             head = text.split("\n", 2)
@@ -37,7 +37,7 @@ class DecoderPatchesTest(unittest.TestCase):
 
     def test_the_base_comes_before_vp9(self):
         numbers = [int(p.name[:4]) for p in decoder_patches()]
-        self.assertEqual(numbers, list(range(200, 215)) + list(range(220, 236)))
+        self.assertEqual(numbers, list(range(200, 215)) + list(range(220, 237)))
         self.assertIn('"rockchip,rk3568-vdec"', added(patch("0201")))
         self.assertIn("V4L2_PIX_FMT_VP9_FRAME", added(patch("0223")))
 
@@ -53,7 +53,8 @@ class DecoderPatchesTest(unittest.TestCase):
         self.assertIn(".num_coded_fmts = ARRAY_SIZE(vdpu346_coded_fmts) - 1,", text)
         self.assertRegex(text, r"(?s)/\* Last: offered only with vdpu346_h264")
 
-    def test_the_decoder_is_off_unless_asked(self):
+    def test_the_decoder_is_on_and_can_be_turned_off(self):
+        self.assertIn("static bool vdpu346 = true;", added(patch("0236")))
         text = added(patch("0234"))
         self.assertIn("static bool vdpu346;", text)
         self.assertIn("if ((variant == &vdpu346_variant || variant == &vdpu346_h264_variant) &&", text)

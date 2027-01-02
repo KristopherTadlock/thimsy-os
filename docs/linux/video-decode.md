@@ -13,15 +13,19 @@ The RK3566 has two decoder blocks. Both are V4L2 *stateless* decoders: the kerne
 | H.264 | VDPU2, `hantro_vpu` | hardware | 1920x1088 | 8 |
 | MPEG-2 | VDPU2, `hantro_vpu` | hardware | 1920x1088 | 8 |
 | VP8 | VDPU2, `hantro_vpu` | hardware | 3840x2160 | 8 |
-| HEVC | VDPU346, `rkvdec` | software; `rockchip_vdec.vdpu346=1` offers our patches (CU-VP9), untested | 4096x2304 | 8 (10-bit in software) |
-| VP9 | VDPU346, `rkvdec` | software; `rockchip_vdec.vdpu346=1` offers our patches (CU-VP9), untested | 4096x2304 | 8 (10-bit in software) |
-| H.264 above 1080p | VDPU346, `rkvdec` | software; `vdpu346=1` and `rockchip_vdec.vdpu346_h264=1` offer it | 4096x2304 | 8 |
+| HEVC | VDPU346, `rkvdec` | hardware with our patches (CU-VP9), untested | 4096x2304 | 8 (10-bit in software) |
+| VP9 | VDPU346, `rkvdec` | hardware with our patches (CU-VP9-9); decodes measured on an RG ARC-D | 4096x2304 | 8 (10-bit in software) |
+| H.264 above 1080p | VDPU346, `rkvdec` | software; `rockchip_vdec.vdpu346_h264=1` offers it | 4096x2304 | 8 |
 | MPEG-4 Part 2, DivX, MJPEG | none | software | | |
 | AV1 | none | software, with dav1d | | 8, 10 |
 
 Sources, read 2026-11-30: mainline `rockchip_vpu_hw.c` (`rk3568_vpu_variant` uses `rockchip_vdpu2_dec_fmts`: H.264 and MPEG-2 to `FMT_FHD` 1920x1088, VP8 to `FMT_UHD` 3840x2160, at least 48x48); mainline `rkvdec.c` matches rk3288, rk3328, rk3399, rk3588 and rk3576 only. The VDPU346 is not in mainline. Christian Hewitt's posted series (v3, January 2026, under review) adds H.264 and HEVC; VP9 comes from further patches (`vp9-vdpu346.md`). Both are in `linux/gpl/board/rk3566/linux/patches/` (DECISIONS.md CU-VP9), compiled and not run on a device.
 
-So a game's video snap (usually H.264 in mp4, at most 640x480) and most theme videos decode on Hantro, and HEVC and VP9 files in software, or on `rkvdec` once `rockchip_vdec.vdpu346=1` offers it (off until a device has passed the tests, DECISIONS.md CU-VP9-6). None of it has run on a device.
+So a game's video snap (usually H.264 in mp4, at most 640x480) and most theme videos decode on Hantro, and HEVC and VP9 files on `rkvdec` (on by default, CU-VP9-9).
+
+**Turning the VP9 and HEVC decoder off:** `thimsy-prop set persist.thimsy.video.vdpu346 off` and restart (or `rockchip_vdec.vdpu346=0` on the kernel's command line). They then decode in software.
+
+**The browser** reaches the decoders by second nodes in `/dev/v4l` (`D25video`), which WebKit's sandbox binds.
 
 A video the CPU cannot decode in time still plays, with no picture left out: each one is shown as soon as it is decoded and the sound goes on at its own speed, so the picture falls further and further behind the sound. That is the same for AV1, HEVC and VP9. Which sizes an RK3566 decodes in time is not measured yet.
 
@@ -96,8 +100,8 @@ On a dev image on the ARC-D:
 2. Nano's log at the first video: the probe lists `/dev/videoN (hantro-vpu, rockchip,rk3568-vpu-dec)` with `S264`, `MG2S` and `VP8F`, and their sizes.
 3. `ffmpeg -hwaccel v4l2request -hwaccel_output_format drm_prime -i snap.mp4 -f null -` on an H.264 snap, a 720p and a 1080p H.264 file, an MPEG-2 file and a VP8 webm: it decodes with low CPU (`top`), and `-benchmark` against the same file without `-hwaccel`.
 4. A 10-bit H.264 file and a 4K H.264 file: Nano's log says software, and they play.
-5. HEVC and VP9 files: Nano's log says hardware, on `rkvdec`, and they play (with `rockchip_vdec.vdpu346=1`; TODO.md, CU-VP9, has the decoder's own tests).
+5. HEVC and VP9 files: Nano's log says hardware, on `rkvdec`, and they play (TODO.md, CU-VP9, has the decoder's own tests).
 6. Snaps and theme videos in Nano: colours right (NV12 import into Panfrost), no tearing, no stall after many videos in a row (the 32-buffer stall reported for the series), and memory flat over an hour of scrolling.
 7. `persist.thimsy.video.hwdec=off`, restart Nano: everything plays in software.
-8. With `rockchip_vdec.vdpu346=1 rockchip_vdec.vdpu346_h264=1`: 4K H.264 moves to hardware.
+8. With `rockchip_vdec.vdpu346_h264=1`: 4K H.264 moves to hardware.
 9. The media apps (CU-MEDIA-APPS): a seek in a long MP3 and in an `.mka` lands where the bar says; an IPTV channel and a radio station play; the DSi Menu Music and a Video Wallpaper loop.

@@ -249,12 +249,12 @@ This list holds features to build. The Linux branch's device checks, build check
 - [ ] Android, before a handheld with the RG ARC's slanted buttons is added to `mods/device-keys.json`: a `"face_layout"` field there, a property PhoneWindowManager writes from it as it does for `"sticks"`, and gammapad (`DpadAxis::face`, now a diamond) and Nano's Button Map reading it.
 
 ### Browser hardware H.264 (CU-BROWSER-H264, 2026-12-31): written and host-tested, not built, on no device
-- [ ] RK3566: as the browser's user, `gst-inspect-1.0 v4l2codecs` (or a `GST_DEBUG=v4l2codecs*:5` start) lists `v4l2slh264dec`; `/dev/media0` is the Hantro decoder, not the encoder's or another's, on every boot.
-- [ ] An H.264 video (plain HTML5 and YouTube) plays with the CPU far lower than before; `/proc/<web process>/fd` shows `/dev/video*` open. Seek, pause, a change of quality, full screen.
+- [ ] RK3566: as the browser's user, `gst-inspect-1.0 v4l2codecs` (or a `GST_DEBUG=v4l2codecs*:5` start) lists `v4l2slh264dec`; `/dev/v4l` has the Hantro's video and media nodes on every boot.
+- [ ] An H.264 video (plain HTML5 and YouTube) plays with the CPU far lower than before; `/proc/<web process>/fd` shows `/dev/v4l/video*` open. Seek, pause, a change of quality, full screen.
 - [ ] RK3566: what the Hantro cannot take still plays, on the CPU: a 720x1280 H.264 file, a YouTube Short, a 1440p H.264 MP4, a 10-bit H.264 file; `gst-inspect-1.0 v4l2slh264dec` shows the sink's width to 1920 and height to 1088. A stream that changes from 1080p to above it keeps playing.
 - [ ] The picture is right: colours, no green lines at the edges, turned the right way, and whether it is zero-copy (DMABuf caps in the log, no `videoconvert`).
-- [ ] YouTube "Stats for nerds" shows `avc1`; a VP9-only WebM elsewhere still plays; VP8 (hardware) plays.
-- [ ] A device with no stateless decoder: videos play as before and YouTube stays on VP9.
+- [ ] VP8 (hardware) plays. What YouTube asks for: under CU-VP9 below.
+- [ ] A device with no stateless decoder: videos play as before and YouTube is unchanged.
 
 ### Browser full screen (CU-BROWSER-FULLSCREEN, 2026-12-31): written and host-tested, on no device
 - [ ] Every handheld with the browser: a video's full screen button (YouTube, and a plain HTML5 `<video controls>` page) fills the screen, the right way up on a turned panel, and the video plays on.
@@ -3864,13 +3864,15 @@ Android (the Cube; nothing was changed there):
 
 - [ ] Connected to a PC, nothing copying, screen off for 10 minutes: the PC still browses it, and `grep . /sys/class/wakeup/*/name` shows the USB source active (no debugfs). Then the same on a charger alone, and with the PC asleep.
 
-## VP9 and HEVC on the RK3566's decoder (CU-VP9, 2026-12-31; docs/linux/DECISIONS.md): compiled, on no device
+## VP9 and HEVC on the RK3566's decoder (CU-VP9, 2026-12-31; docs/linux/DECISIONS.md)
 
-Needs a dev image on an RK3566 (RG ARC-D), with `rockchip_vdec.vdpu346=1` on the kernel's command line: the decoder is off without it (DECISIONS.md CU-VP9-6). In this order; a failed step stops the ones after it. When conformance, recovery and playback pass, turn it on by default (0234).
+Needs an image on an RK3566 (RG ARC-D). The decoder is on by default (CU-VP9-9, owner, 2027-01-01, after decodes on the ARC-D were pixel exact).
 
-- [ ] **Off.** Without the parameter: `dmesg` says the decoder is off, there is no `rkvdec` video node, HEVC and VP9 play in software, sleep and wake work, and the decoder's power domain is off (`/sys/kernel/debug/pm_genpd/pm_genpd_summary`).
+- [ ] **Off.** `thimsy-prop set persist.thimsy.video.vdpu346 off`, restart: no `rkvdec` video node, HEVC and VP9 play in software, sleep and wake work, and `dmesg` shows no oops. Unset it again: the node is back.
 - [ ] **Probe.** `dmesg | grep -iE "rkvdec|rockchip-vdec|iommu"` shows the decoder bound with no fault. `v4l2-ctl --list-formats-out` on its node lists `VP9F` and `S265`, and no `S264`. Nano's log lists it at the first video, and H.264 still goes to Hantro.
-- [ ] **Browser H.264 beside `rkvdec`.** WebKit's sandbox binds `video0` to `video2` and `media0` only (CU-BROWSER-H264-2), and both decoders are built into the kernel. With `vdpu346=1`, on several boots: `media-ctl -p -d /dev/media0` still names the Hantro decoder (not `rkvdec`), and a plain H.264 video in the browser decodes in hardware. YouTube's H.264 script turns off when any of `video0` to `video2` offers VP9, reachable by pages or not: check that "Stats for nerds" then shows a codec that is decoded in hardware. Before 0234's default is turned on, patch WebKit's sandbox to bind `rkvdec`'s video and media nodes, or otherwise keep the Hantro on `media0` and have Cog's probe count VP9 only where a page can reach it.
+- [ ] **Browser, on several starts.** `ls -l /dev/v4l` has `video*` and `media*` for Hantro (both) and `rkvdec`, `root video 0660`. In Cog, a VP9 WebM and an H.264 MP4 play with low CPU, and `/proc/<web process>/fd` shows `/dev/v4l/video*`. `GST_DEBUG=v4l2codecs*:5` lists `v4l2slvp9dec` and `v4l2slh264dec`. The caps are DMABuf and the CPU load shows no copy per frame (VP9 1080p keeps full rate).
+- [ ] **YouTube** "Stats for nerds": `vp09.00` or `avc1`, never `av01`; 1080p VP9 drops no frames; a change of quality, seek and full screen work.
+- [ ] **A 10-bit VP9 file** in the browser plays (on the CPU); an HEVC file behaves as before.
 - [ ] **Conformance.** fluster's `VP9-TEST-VECTORS` (and `VP9-TEST-VECTORS-HIGH`'s 10-bit 4:2:0 ones) against libvpx, by GStreamer's `v4l2slvp9dec` or FFmpeg. For single files, compare frame checksums with software decode: `ffmpeg -i F -pix_fmt nv12 -f framemd5 sw.md5`, then `ffmpeg -hwaccel v4l2request -hwaccel_output_format drm_prime -i F -vf hwdownload,format=nv12 -f framemd5 hw.md5`. List every failure (sizes under 64x64 are expected); watch `dmesg` for timeouts and resets. The RK3588 passes 224 of 305; nothing is published for this chip.
 - [ ] **Damaged streams and recovery.** Cut and corrupted files, a seek storm, 500 opens and closes: no hang, no reset of the handheld, the next video decodes. `dmesg` shows no `soft reset not ready` and no IOMMU force reset failure.
 - [ ] **Playback.** 480p, 720p and 1080p VP9 in Nano and the browser: colours, no dropped frames, sleep and wake during and after.

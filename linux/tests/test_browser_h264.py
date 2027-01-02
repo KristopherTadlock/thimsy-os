@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT
-"""CU-BROWSER-H264: the browser decodes H.264 with the SoC's stateless decoder. GStreamer's
-v4l2codecs without GUdev (a patch), Cog's probe for an H.264-only decoder (patch 0013) and the
-script it then gives YouTube's pages."""
+"""CU-BROWSER-H264, CU-VP9-9: the browser decodes H.264 and VP9 with the SoC's stateless
+decoders. GStreamer's v4l2codecs without GUdev (patches), the decoders' nodes in /dev/v4l
+(D25video), Cog's probe of them (patch 0013) and the script it then gives YouTube's pages."""
 import json
 import os
 import pathlib
@@ -16,6 +16,8 @@ COG_PATCH = LINUX / "gpl/patches/thimsy-cog/0.18.5/0013-h264.patch"
 GST_PATCH = next((LINUX / "gpl/patches/gst1-plugins-bad/1.24.13").glob("0001-v4l2codecs-*.patch"))
 GST_LIMITS_PATCH = GST_PATCH.with_name("0002-v4l2codecs-h264-accept-only-what-the-decoder-takes.patch")
 SCRIPT = LINUX / "gpl/package/thimsy-cog/h264-sites.js"
+SANDBOX_PATCH = next((LINUX / "gpl/patches/gst1-plugins-bad/1.24.13").glob("0003-*.patch"))
+NODES_SCRIPT = LINUX / "board/common/rootfs-overlay/etc/init.d/deferred/D25video"
 COG_MK = LINUX / "gpl/package/thimsy-cog/thimsy-cog.mk"
 WEBKIT_MK = LINUX / "gpl/package/thimsy-wpewebkit/thimsy-wpewebkit.mk"
 
@@ -56,24 +58,27 @@ typedef unsigned guint32;
 #define H264 V4L2_PIX_FMT_H264_SLICE
 #define VP9 V4L2_PIX_FMT_VP9_FRAME
 #define VP8 1u
-/* What each of video0 to video3 takes; 0 ends a list, and a node with none there is not there. */
+/* What each of video0 to video3 takes in /dev/v4l; 0 ends a list, and a node with none there is not
+ * there. media_of[n] is the number of node n's media device + 1; one is in /dev/v4l unless hidden. */
 static unsigned takes[4][4];
-static int media_of = -1, plugin = 1;
+static int media_of[4], hidden_media, plugin = 1;
 static int fake_access(const char *path, int mode)
 {
     (void) mode;
-    int n;
+    int n, m;
     if (strstr(path, "libgstv4l2codecs.so"))
         return plugin ? 0 : -1;
-    if (sscanf(path, "/sys/class/video4linux/video%d/device/media0", &n) == 1)
-        return n == media_of ? 0 : -1;
+    if (sscanf(path, "/sys/class/video4linux/video%d/device/media%d", &n, &m) == 2)
+        return n < 4 && media_of[n] == m + 1 ? 0 : -1;
+    if (sscanf(path, "/dev/v4l/media%d", &m) == 1)
+        return hidden_media ? -1 : 0;
     return -1;
 }
 static int fake_open(const char *path, int flags)
 {
     int n;
     (void) flags;
-    return sscanf(path, "/dev/video%d", &n) == 1 && n < 4 && takes[n][0] ? 100 + n : -1;
+    return sscanf(path, "/dev/v4l/video%d", &n) == 1 && n < 4 && takes[n][0] ? 100 + n : -1;
 }
 static int fake_close(int fd) { (void) fd; return 0; }
 static int fake_ioctl(int fd, unsigned long request, ...)
@@ -96,35 +101,36 @@ static int fake_ioctl(int fd, unsigned long request, ...)
 #define O_NONBLOCK 4
 @PROBE@
 static int bad;
-static void expect(const char *what, int want)
+static void expect(const char *what, int want_h264, int want_vp9)
 {
-    if (h264_decoder_only() != want) {
-        printf("%s: not %d\n", what, want);
+    int h264, vp9;
+    page_decoders(&h264, &vp9);
+    if (h264 != want_h264 || vp9 != want_vp9) {
+        printf("%s: %d %d\n", what, h264, vp9);
         bad = 1;
     }
     memset(takes, 0, sizeof(takes));
-    media_of = -1;
+    memset(media_of, 0, sizeof(media_of));
+    hidden_media = 0;
     plugin = 1;
 }
 int main(void)
 {
-    expect("no video node", 0);
-    takes[0][0] = VP8; takes[0][1] = H264; media_of = 0;
-    expect("an H.264 and VP8 decoder", 1);
-    takes[1][0] = H264; media_of = 1; takes[0][0] = VP8;
-    expect("the decoder is video1", 1);
-    takes[0][0] = H264; takes[0][1] = VP9; media_of = 0;
-    expect("it decodes VP9 too", 0);
-    takes[0][0] = H264; media_of = 0; takes[2][0] = VP9;
-    expect("another one decodes VP9", 0);
+    expect("no video node", 0, 0);
+    takes[0][0] = VP8; takes[0][1] = H264; media_of[0] = 1;
+    expect("an H.264 and VP8 decoder", 1, 0);
+    takes[0][0] = H264; media_of[0] = 1; takes[2][0] = VP9; media_of[2] = 3;
+    expect("Hantro and rkvdec", 1, 1);
+    takes[3][0] = VP9; media_of[3] = 1;
+    expect("any numbers", 0, 1);
     takes[0][0] = H264;
-    expect("its media device is not the sandbox's", 0);
-    takes[3][0] = H264; media_of = 3;
-    expect("a node the sandbox lacks", 0);
-    takes[0][0] = H264; media_of = 0; plugin = 0;
-    expect("no plugin in the image", 0);
-    takes[0][0] = VP8; media_of = 0;
-    expect("no H.264", 0);
+    expect("no media device", 0, 0);
+    takes[0][0] = H264; media_of[0] = 1; hidden_media = 1;
+    expect("its media device is not in /dev/v4l", 0, 0);
+    takes[0][0] = H264; media_of[0] = 1; plugin = 0;
+    expect("no plugin in the image", 0, 0);
+    takes[0][0] = VP8; media_of[0] = 1;
+    expect("neither codec", 0, 0);
     return bad;
 }
 """
@@ -206,6 +212,7 @@ Object.defineProperty(globalThis, "navigator", {configurable: true, writable: tr
     value: {mediaCapabilities: {decodingInfo: function () { return Promise.resolve({supported: true}); }}}});
 @SCRIPT@
 var types = ['video/webm; codecs="vp9"', 'video/webm; codecs="vp9, opus"', 'video/mp4; codecs="vp09.00.40.08"',
+    'video/webm; codecs="vp09.02.51.10"', 'video/webm; codecs="vp9.2"',
     'video/mp4; codecs=av01.0.05M.08', 'video/mp4; codecs="avc1.64001F"', 'audio/webm; codecs="opus"',
     'video/webm; codecs="vp8"', 'video/mp4'];
 var video = new HTMLMediaElement();
@@ -218,12 +225,12 @@ Promise.all(types.map(function (t) {
 
 
 class BrowserH264(unittest.TestCase):
-    def test_the_probe_wants_a_bound_h264_decoder_and_no_vp9(self):
+    def test_the_probe_finds_the_decoders_a_page_reaches(self):
         cc = shutil.which("cc") or shutil.which("gcc")
         if not cc:
             missing(self, "no C compiler")
         code = added(COG_PATCH)
-        probe = code[code.index("#define H264_SCRIPT"):code.index("/* YouTube alone")]
+        probe = code[code.index("#define HW_SCRIPT"):code.index("/* YouTube alone")]
         with tempfile.TemporaryDirectory() as tmp:
             tmp = pathlib.Path(tmp)
             (tmp / "videodev2.h").write_text(VIDEODEV, encoding="utf-8")
@@ -263,15 +270,57 @@ class BrowserH264(unittest.TestCase):
         self.assertIn('"/usr/share/thimsy/browser/h264-sites.js"', code)
         self.assertIn("$(TARGET_DIR)/usr/share/thimsy/browser/h264-sites.js", COG_MK.read_text(encoding="utf-8"))
 
-    def test_the_script_refuses_vp9_and_av1_and_nothing_else(self):
+    def test_the_script_refuses_what_the_hardware_does_not_take(self):
         node = shutil.which("node") or shutil.which("nodejs")
         if not node:
             self.skipTest("no node")
-        program = BROWSER.replace("@SCRIPT@", SCRIPT.read_text(encoding="utf-8"))
-        run = subprocess.run([node, "-"], input=program, capture_output=True, text=True, timeout=30)
-        self.assertEqual(run.returncode, 0, run.stderr)
         no, yes = [False, "", False], [True, "probably", True]
-        self.assertEqual(json.loads(run.stdout), [no, no, no, no, yes, yes, yes, yes])
+        # Without VP9 hardware: no VP9, no AV1. With it: 8 bit VP9, not 10 bit, no AV1.
+        for vp9, want in (("false", [no] * 6 + [yes] * 4), ("true", [yes] * 3 + [no] * 3 + [yes] * 4)):
+            script = SCRIPT.read_text(encoding="utf-8") + "(%s);" % vp9
+            run = subprocess.run([node, "-"], input=BROWSER.replace("@SCRIPT@", script),
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual(json.loads(run.stdout), want, vp9)
+
+    def test_the_plugin_looks_in_the_sandboxs_folder_and_takes_8_bit_vp9(self):
+        code = added(SANDBOX_PATCH)
+        self.assertIn('"/dev/v4l/media%u"', code)
+        self.assertIn('{ "/dev", "/dev/v4l", NULL }', code)
+        self.assertIn('"profile=(string) 0"', code)
+        self.assertIn("GST_RANK_NONE", code)
+
+    def test_the_decoders_get_nodes_in_dev_v4l(self):
+        sh = shutil.which("sh")
+        if not sh:
+            missing(self, "no POSIX shell")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+
+            def put(path, text):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes(text.encode())
+
+            put("usr/share/thimsy/init/lib.sh",
+                'R=$THIMSY_ROOT\nthimsy_persist() { PERSIST_OUT=${SWITCH:-$2}; }\n'
+                'thimsy_log() { :; }\nthimsy_warn() { echo "$*"; }\n')
+            put("sys/class/video4linux/video2/dev", "81:2\n")
+            put("sys/bus/media/devices/media2/dev", "250:2\n")
+            put("sys/module/rockchip_vdec/parameters/vdpu346", "Y\n")
+            put("sys/bus/platform/drivers/rkvdec/fdf80200.video-codec/dev", "")
+            run_it = ('mknod() { echo "$*" >> "$THIMSY_ROOT/made"; }; chown() { :; }; '
+                      'set -- start; . "$SCRIPT"')
+            for switch in ("on", "off"):
+                env = dict(os.environ, THIMSY_ROOT=root.as_posix(), SWITCH=switch,
+                           SCRIPT=NODES_SCRIPT.as_posix())
+                run = subprocess.run([sh, "-c", run_it], env=env, capture_output=True, text=True, timeout=60)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                made = (root / "made").read_text()
+                self.assertIn("/dev/v4l/video2 c 81 2", made)
+                self.assertIn("/dev/v4l/media2 c 250 2", made)
+                param = (root / "sys/module/rockchip_vdec/parameters/vdpu346").read_text().strip()
+                bound = (root / "sys/bus/platform/drivers/rkvdec/bind").exists()
+                self.assertEqual((param, bound), ("Y", False) if switch == "on" else ("0", True))
 
     def test_v4l2codecs_is_built_without_gudev(self):
         code = added(GST_PATCH)

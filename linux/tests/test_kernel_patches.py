@@ -91,6 +91,7 @@ class SeriesTest(unittest.TestCase):
                                  "0233-media-rkvdec-vdpu381-fail-a-refused-h264-or-hevc-job.patch",
                                  "0234-media-rkvdec-vdpu346-off-unless-asked.patch",
                                  "0235-media-rkvdec-vdpu346-no-clock-work-when-left-off.patch",
+                                 "0236-media-rkvdec-vdpu346-on-by-default.patch",
                                  "0900-arm64-dts-rockchip-rg-arc-bl31-suspend.patch"])
 
     def test_uboot_series(self):

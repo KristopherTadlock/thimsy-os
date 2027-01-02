@@ -25,6 +25,8 @@ linux/board/common/rootfs-overlay/
                                    in the background and in one order
   etc/init.d/deferred/D15swap      compressed memory (session.md, "Compressed memory and the swap file")
   etc/init.d/deferred/D20sound     alsactl restore (and store on stop)
+  etc/init.d/deferred/D25video     the video decoders' nodes in /dev/v4l for web pages, and the VP9/HEVC
+                                   decoder's off switch (DECISIONS.md CU-VP9-9)
   etc/init.d/deferred/D30net       loopback, host name, Wi-Fi if it was on
   etc/init.d/deferred/D35bluetooth D-Bus, bluetoothd and Bluetooth audio, if the device has
                                    Bluetooth and it was on
@@ -69,7 +71,7 @@ kernel (mounts devtmpfs) -> /init, a link to busybox init
                D05family, D10cards, D20sound
                ... Nano sets sys.thimsy.nano.menu_shown=1 (its menu is on the panel) ...
                the boot screen ends; the session ends the full CPU clock;
-               rcD goes on half a second later: D12drivers, D15swap, D30net, D35bluetooth, D40time, D50ssh,
+               rcD goes on half a second later: D12drivers, D15swap, D25video, D30net, D35bluetooth, D40time, D50ssh,
                D60firstboot, D61ports, D62fwcheck
                ... 10 s after the last of them the session commits an update on trial ...
   ::shutdown:  rcK

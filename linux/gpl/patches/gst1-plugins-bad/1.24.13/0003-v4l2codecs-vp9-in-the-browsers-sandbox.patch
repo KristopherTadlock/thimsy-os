@@ -1,0 +1,79 @@
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] v4l2codecs: decoders in a web page's sandbox, and VP9 8 bit only
+
+WebKit's sandbox gives a page /dev/media0 and the folder /dev/v4l, where
+Thimsy makes a node for each decoder: the devices are looked for there
+first, and the registry is rebuilt when that folder's media nodes change.
+The VP9 element takes profile 0 alone, so a 10 bit stream goes to a
+software decoder, and H.265 is not picked by itself until it has been
+checked in the browser. Thimsy's docs/linux/DECISIONS.md CU-VP9-9.
+Written for Thimsy.
+
+SPDX-License-Identifier: LGPL-2.0-or-later
+Signed-off-by: Thimsy <thimsy@users.noreply.github.com>
+---
+diff --git a/sys/v4l2codecs/gstv4l2codecdevice.c b/sys/v4l2codecs/gstv4l2codecdevice.c
+--- a/sys/v4l2codecs/gstv4l2codecdevice.c
++++ b/sys/v4l2codecs/gstv4l2codecdevice.c
+@@ -321,8 +321,14 @@
+   if (g_file_get_contents (uevent, &text, NULL, NULL)) {
+     lines = g_strsplit (text, "\n", -1);
+     for (line = lines; *line && !path; line++) {
+-      if (g_str_has_prefix (*line, "DEVNAME="))
+-        path = g_build_filename ("/dev", *line + strlen ("DEVNAME="), NULL);
++      if (g_str_has_prefix (*line, "DEVNAME=")) {
++        /* A web page's sandbox has the decoders' nodes under /dev/v4l */
++        path = g_build_filename ("/dev/v4l", *line + strlen ("DEVNAME="), NULL);
++        if (!g_file_test (path, G_FILE_TEST_EXISTS)) {
++          g_free (path);
++          path = g_build_filename ("/dev", *line + strlen ("DEVNAME="), NULL);
++        }
++      }
+     }
+     g_strfreev (lines);
+   }
+@@ -346,7 +352,9 @@
+     GList *codec_entities, *c;
+     gboolean ret;
+ 
+-    g_snprintf (path, sizeof (path), "/dev/media%u", n);
++    g_snprintf (path, sizeof (path), "/dev/v4l/media%u", n);
++    if (!g_file_test (path, G_FILE_TEST_EXISTS))
++      g_snprintf (path, sizeof (path), "/dev/media%u", n);
+     fd = open (path, 0);
+     if (fd < 0)
+       continue;
+diff --git a/sys/v4l2codecs/plugin.c b/sys/v4l2codecs/plugin.c
+--- a/sys/v4l2codecs/plugin.c
++++ b/sys/v4l2codecs/plugin.c
+@@ -57,7 +57,7 @@
+         GST_INFO_OBJECT (decoder, "Registering %s as H265 Decoder",
+             device->name);
+         gst_v4l2_codec_h265_dec_register (plugin, decoder, device,
+-            GST_RANK_PRIMARY + 1);
++            GST_RANK_NONE);
+         break;
+ 
+       case V4L2_PIX_FMT_VP8_FRAME:
+@@ -101,7 +101,7 @@
+ plugin_init (GstPlugin * plugin)
+ {
+   GList *devices, *d;
+-  const gchar *paths[] = { "/dev", NULL };
++  const gchar *paths[] = { "/dev", "/dev/v4l", NULL };
+   const gchar *names[] = { "media", NULL };
+ 
+   GST_DEBUG_CATEGORY_INIT (gstv4l2codecs_debug, "v4l2codecs", 0,
+diff --git a/sys/v4l2codecs/gstv4l2codecvp9dec.c b/sys/v4l2codecs/gstv4l2codecvp9dec.c
+--- a/sys/v4l2codecs/gstv4l2codecvp9dec.c
++++ b/sys/v4l2codecs/gstv4l2codecvp9dec.c
+@@ -60,7 +60,8 @@
+ static GstStaticPadTemplate sink_template =
+ GST_STATIC_PAD_TEMPLATE (GST_VIDEO_DECODER_SINK_NAME,
+     GST_PAD_SINK, GST_PAD_ALWAYS,
+-    GST_STATIC_CAPS ("video/x-vp9, " "alignment=(string) frame")
++    GST_STATIC_CAPS ("video/x-vp9, " "alignment=(string) frame, "
++        "profile=(string) 0")
+     );
+ 
+ static GstStaticPadTemplate alpha_template =

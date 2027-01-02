@@ -1,0 +1,63 @@
+#!/bin/sh
+# D25video: the video decoders' nodes for web pages, and the switch that turns
+# the RK3566's VP9 and HEVC decoder off (DECISIONS.md CU-VP9-9).
+# SPDX-License-Identifier: MIT
+#
+# WebKit's sandbox gives a page /dev/video0 to video2, /dev/media0 and the
+# folder /dev/v4l. The decoders take no fixed numbers, so each video and media
+# node of the SoC (never a USB device's) has a second node in /dev/v4l, which
+# GStreamer's v4l2codecs and Cog's probe open there. A symbolic link would not
+# do: its target is not in the sandbox.
+#
+# persist.thimsy.video.vdpu346=off (or 0, false, no) turns the decoder off from
+# the next start: its parameter is cleared and it is bound again.
+. "${THIMSY_ROOT:-}/usr/share/thimsy/init/lib.sh"
+
+TAG=D25video
+
+vdpu346_off() {
+	_param=$R/sys/module/rockchip_vdec/parameters/vdpu346
+	[ -w "$_param" ] || return 0
+	echo 0 > "$_param"
+	_driver=$R/sys/bus/platform/drivers/rkvdec
+	for _d in "$_driver"/*.video-codec; do
+		[ -e "$_d" ] || continue
+		echo "${_d##*/}" > "$_driver/unbind" &&
+			echo "${_d##*/}" > "$_driver/bind" ||
+			thimsy_warn $TAG "could not bind ${_d##*/} again"
+	done
+	thimsy_log $TAG "the VDPU346 decoder is off (persist.thimsy.video.vdpu346)"
+}
+
+decoder_nodes() {
+	mkdir -p "$R/dev/v4l" || return 0
+	for _s in "$R"/sys/class/video4linux/video* "$R"/sys/bus/media/devices/media*; do
+		[ -r "$_s/dev" ] || continue
+		case $(readlink -f "$_s") in
+		*/usb*) continue ;;
+		esac
+		_n=${_s##*/}
+		IFS=: read -r _major _minor < "$_s/dev" || continue
+		rm -f "$R/dev/v4l/$_n"
+		if mknod -m 0660 "$R/dev/v4l/$_n" c "$_major" "$_minor"; then
+			chown root:video "$R/dev/v4l/$_n"
+		else
+			thimsy_warn $TAG "no node /dev/v4l/$_n"
+		fi
+	done
+}
+
+case ${1:-start} in
+start)
+	thimsy_persist persist.thimsy.video.vdpu346 on
+	case $PERSIST_OUT in
+	off | 0 | false | no) vdpu346_off ;;
+	esac
+	decoder_nodes
+	;;
+stop) ;;
+*)
+	echo "usage: $0 start|stop" >&2
+	exit 2
+	;;
+esac
