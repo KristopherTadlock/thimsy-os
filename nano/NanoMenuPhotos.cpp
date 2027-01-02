@@ -1516,6 +1516,7 @@ void NanoMenu::renderPhotoGrid() {
         drawQuad(0, 0, (float)W, (float)H, r, g, b, 1.0f);
     }
     else              drawQuad(0, 0, (float)W, (float)H, 0.04f, 0.05f, 0.06f, 0.88f * a);
+    const float ink = mMinimaTheme ? minimaInk() : 1.0f;
 
     float ts = fmaxf(1.0f, (float)H / 768.0f);
     float margin = W * 0.055f;
@@ -1537,12 +1538,12 @@ void NanoMenu::renderPhotoGrid() {
     drawText(bchev, chX + so, chY + so, chFs, 0.0f, 0.0f, 0.0f, 0.55f * a);
     drawText(bchev, chX, chY, chFs, 0.86f, 0.92f, 1.0f, 0.96f * a);
     float titleX = margin + chW + 20.0f * ts;
-    drawText(trDyn(mPhotoGridTitle.c_str()), titleX, 34.0f * ts + slide, 1.7f * ts, 1.0f, 1.0f, 1.0f, a);
+    drawText(trDyn(mPhotoGridTitle.c_str()), titleX, 34.0f * ts + slide, 1.7f * ts, ink, ink, ink, a);
     char info[96];
     const char* fmt = mWpVideoPick ? (mPhotoGridList.size() == 1 ? trDyn("%zu video") : trDyn("%zu videos"))
                                    : (mPhotoGridList.size() == 1 ? trDyn("%zu image") : trDyn("%zu images"));
     snprintf(info, sizeof(info), fmt, mPhotoGridList.size());
-    drawText(info, titleX, 84.0f * ts + slide, 1.0f * ts, 0.75f, 0.85f, 0.95f, a);
+    drawText(info, titleX, 84.0f * ts + slide, 1.0f * ts, ink * 0.75f, ink * 0.85f, ink * 0.95f, a);
 
     // focus grow tween (1.0 -> 1.36, easeOutCubic, mirrors the web drawPhotoGrid).
     // Duration matches the web V.ITEM_ANIM_MS (200ms), same as the XMB item scroll.
@@ -1658,10 +1659,10 @@ void NanoMenu::renderPhotoGrid() {
         }
         float ns = 1.25f * ts;
         float nw = measureText(capName.c_str(), ns);
-        drawText(capName.c_str(), (W - nw) * 0.5f, (float)H - 60.0f * ts, ns, 1.0f, 1.0f, 1.0f, a);
+        drawText(capName.c_str(), (W - nw) * 0.5f, (float)H - 60.0f * ts, ns, ink, ink, ink, a);
         float ds = 0.95f * ts;
         float dw = measureText(capSub.c_str(), ds);
-        drawText(capSub.c_str(), (W - dw) * 0.5f, (float)H - 32.0f * ts, ds, 0.8f, 0.85f, 0.92f, a);
+        drawText(capSub.c_str(), (W - dw) * 0.5f, (float)H - 32.0f * ts, ds, ink * 0.8f, ink * 0.85f, ink * 0.92f, a);
     }
 
     // Scroll indicator on the right edge when the grid overflows (a scrollable hint,
@@ -1672,12 +1673,12 @@ void NanoMenu::renderPhotoGrid() {
         float trackX = (float)W - margin * 0.5f - trackW;
         float trackY = top;
         float trackH = (float)visRows * cell - cell * 0.16f;
-        drawQuad(trackX, trackY, trackW, trackH, 1.0f, 1.0f, 1.0f, 0.14f * a);
+        drawQuad(trackX, trackY, trackW, trackH, ink, ink, ink, 0.14f * a);
         float thumbH = trackH * (float)visRows / (float)totalRows;
         if (thumbH < trackW * 3.0f) thumbH = trackW * 3.0f;
         float pos = (maxScrollY > 0.0f) ? scrollY / maxScrollY : 0.0f;
         if (pos < 0.0f) pos = 0.0f; else if (pos > 1.0f) pos = 1.0f;
-        drawQuad(trackX, trackY + (trackH - thumbH) * pos, trackW, thumbH, 1.0f, 1.0f, 1.0f, 0.5f * a);
+        drawQuad(trackX, trackY + (trackH - thumbH) * pos, trackW, thumbH, ink, ink, ink, 0.5f * a);
     }
 }
 

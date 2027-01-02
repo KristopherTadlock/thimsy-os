@@ -29,6 +29,7 @@
 using android::esdeart::fit;
 using android::esdeart::restingScale;
 using android::esdeart::standsInBetter;
+using android::esdeart::trimTransparent;
 using android::esdeart::Use;
 
 namespace {
@@ -311,6 +312,40 @@ TEST(EsdeArt, BehindAnAppTheScreenUnderAMenuStaysWhole) {
     use.made("a", 40u << 20);
     for (int f = 0; f < 3; f++) use.frame();
     EXPECT_EQ(use.downTo(Use::kBehindAppBytes), std::vector<std::string>{"a"});
+}
+
+TEST(EsdeArt, TrimmingTakesTheTransparentPaddingOff) {
+    // 4x3, content in x 1..2, y 1..2.
+    std::vector<unsigned char> px(4 * 3 * 4, 0);
+    for (int y = 1; y <= 2; y++)
+        for (int x = 1; x <= 2; x++) px[((size_t)y * 4 + x) * 4 + 3] = 255;
+    int w = 4, h = 3;
+    EXPECT_TRUE(trimTransparent(&px, &w, &h));
+    EXPECT_EQ(w, 2);
+    EXPECT_EQ(h, 2);
+    EXPECT_EQ(px.size(), 2u * 2u * 4u);
+    EXPECT_EQ(px[3], 255);
+    // Trimmed already, opaque, and wholly transparent pictures are left alone.
+    EXPECT_FALSE(trimTransparent(&px, &w, &h));
+    std::vector<unsigned char> opaque(2 * 2 * 4, 255);
+    int ow = 2, oh = 2;
+    EXPECT_FALSE(trimTransparent(&opaque, &ow, &oh));
+    EXPECT_EQ(ow, 2);
+    std::vector<unsigned char> empty(3 * 3 * 4, 0);
+    int ew = 3, eh = 3;
+    EXPECT_FALSE(trimTransparent(&empty, &ew, &eh));
+    EXPECT_EQ(ew, 3);
+    EXPECT_EQ(eh, 3);
+    // A faint glow/shadow around the content (the system pictures' padding, owner 2027-01-01) is
+    // not content: 6x6, glow at alpha 32 everywhere, opaque content in x 2..3, y 2..3.
+    std::vector<unsigned char> glow(6 * 6 * 4, 0);
+    for (size_t i = 3; i < glow.size(); i += 4) glow[i] = 32;
+    for (int y = 2; y <= 3; y++)
+        for (int x = 2; x <= 3; x++) glow[((size_t)y * 6 + x) * 4 + 3] = 255;
+    int gw = 6, gh = 6;
+    EXPECT_TRUE(trimTransparent(&glow, &gw, &gh));
+    EXPECT_EQ(gw, 2);
+    EXPECT_EQ(gh, 2);
 }
 
 TEST(EsdeArt, BehindAnAppPicturesGoBeforeTheAnimationDrawnLast) {

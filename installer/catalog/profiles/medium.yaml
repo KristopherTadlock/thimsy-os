@@ -31,7 +31,7 @@ cores:
   - { id: mame2003_plus, system: "Arcade (MAME 0.78)" }
 settings:
   nano.theme: esde
-  nano.esde.themeset: colorful-tiles
+  nano.esde.themeset: thimsy
   nano.animations: standard
   shader.global: "off"
   browser.default: com.brave.browser

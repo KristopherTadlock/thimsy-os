@@ -3029,8 +3029,11 @@ private:
     // native dims (mEsdePngDims, one stbi_info per file). No double-free: raster textures
     // are owned by mEsdeTexCache, mEsdePngDims holds only sizes (cleared on reload).
     // texW x texH: the box to make the picture for when it is drawn at a passing size, as the focused
-    // item of a carousel growing (esdeart::restingScale); 0 = the box it is drawn in.
-    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH, int texW = 0, int texH = 0);
+    // item of a carousel growing (esdeart::restingScale); 0 = the box it is drawn in. trim: the
+    // picture is trimmed of its transparent padding when decoded (esdeart::trimTransparent) and
+    // cached apart from the whole picture, so the content itself is fitted into the box.
+    EsdeSvg esdeArtTex(const std::string& path, int boxW, int boxH, int texW = 0, int texH = 0,
+                       bool trim = false);
     std::map<std::string, std::pair<int, int>> mEsdePngDims;
     // Theme-art decode workers (NanoThemeEngine.cpp). esdeArtTex queues raster decodes and SVG
     // rasters to a small pool that decodes into RGBA buffers; the render thread only
@@ -3045,7 +3048,8 @@ private:
     std::map<std::string, std::pair<int, int>> mEsdeTexDecDims;        // raster path -> decoded texture size
     uint64_t mEsdeArtTicket = 0;
     int mEsdeArtPendingFrame = 0;   // art asked for in this ES-DE frame that is still decoding
-    void esdeArtSubmit(const std::string& key, const std::string& path, bool svg, int boxW, int boxH, bool upgrade);
+    void esdeArtSubmit(const std::string& key, const std::string& path, bool svg, int boxW, int boxH, bool upgrade,
+                       bool trim = false);
     void esdeArtApply(EsdeArtResult& r);
     bool esdeArtTakeNow(const std::string& key);
     void esdeArtPump();
@@ -3244,6 +3248,7 @@ private:
     void ndsRecolor(float& r, float& g, float& b) const;            // hue-rotate a DSi blue shade toward the accent
     GLuint ndsFrameTexAccented();                                   // selection-frame sprite hue-rotated toward the accent (cached)
     bool minimaSolidBg(float* r, float* g, float* b) const;               // Theme > Background Colour: solid backdrop (else black)
+    float minimaInk() const;                                              // 0 black / 1 white text+selection on that backdrop
     void minimaSfx(int which);                                      // trigger a Minima SFX (MIN_SFX_* id, NanoMenuPS3Boot.cpp)
     void minimaSfxTick();                                           // per-frame: fire nav/drill/back/launch by state diff
     // Minima render/animation state (NextUI feel: pill glides between rows, list windows to keep sel visible).

@@ -127,7 +127,7 @@ class Prefs(unittest.TestCase):
         self.assertIn("mods/nano-theme.props", u.files)
         self.assertIn("set", u.ops)
         self.assertIn("1a1a2e", u.defaults)
-        self.assertIn("colorful-tiles-es-de", self.found["persist.gammaos.nano.esde.themeset"].defaults)
+        self.assertIn("thimsy-es-de", self.found["persist.gammaos.nano.esde.themeset"].defaults)
         s01 = os.path.join(ROOT, "linux", "board", "common", "rootfs-overlay", "etc", "init.d", "S02props")
         with open(s01, encoding="utf-8") as f:
             self.assertIn('--defaults "$R/usr/share/thimsy/persist-defaults.props"', f.read())

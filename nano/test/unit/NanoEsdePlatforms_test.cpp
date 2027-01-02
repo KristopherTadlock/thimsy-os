@@ -238,10 +238,34 @@ TEST(EsdePlatforms, PlatformSortFollowsTheRowElseTheTheme) {
     EXPECT_FALSE(byReleaseYear("name", true));
 }
 
-TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheColourSettingsColour) {
-    EXPECT_TRUE(accentElement(kTilesSet, false, "background"));
-    EXPECT_TRUE(accentElement(kTilesSet, false, "system-name-background"));
-    EXPECT_FALSE(accentElement(kTilesSet, true, "background"));   // game lists: the platform's
-    EXPECT_FALSE(accentElement(kTilesSet, false, "system-metadata-background"));
-    EXPECT_FALSE(accentElement("colorful-simplified-es-de", false, "background"));
+TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheBackgroundColour) {
+    EXPECT_TRUE(backgroundElement(kTilesSet, false, "background"));
+    // The top banner stays transparent (owner, 2027-01-01): only the page takes the colour.
+    EXPECT_FALSE(backgroundElement(kTilesSet, false, "system-name-background"));
+    EXPECT_FALSE(backgroundElement(kTilesSet, true, "background"));
+    EXPECT_FALSE(backgroundElement(kTilesSet, false, "system-metadata-background"));
+    // The game list's background takes the same Background Colour as the tile view.
+    EXPECT_TRUE(gamelistBackgroundElement(kTilesSet, true, "gamelist-background"));
+    EXPECT_FALSE(gamelistBackgroundElement(kTilesSet, false, "gamelist-background"));
+    EXPECT_FALSE(gamelistBackgroundElement("colorful-simplified-es-de", true, "gamelist-background"));
+    EXPECT_FALSE(backgroundElement("colorful-simplified-es-de", false, "background"));
+    EXPECT_TRUE(tilesPlatforms(kTilesSet, false));
+    EXPECT_FALSE(tilesPlatforms(kTilesSet, true));
+    EXPECT_FALSE(tilesPlatforms("colorful-simplified-es-de", false));
+}
+
+TEST(EsdePlatforms, SelectionTextIsDarkOnLightColoursAndWhiteOnDark) {
+    // Thimsy Blue 1a1a2e and Thimsy Red ca1b22 take white text; white and yellow take dark.
+    EXPECT_FALSE(darkTextOn(0x1a / 255.0f, 0x1a / 255.0f, 0x2e / 255.0f));
+    EXPECT_FALSE(darkTextOn(0xca / 255.0f, 0x1b / 255.0f, 0x22 / 255.0f));
+    EXPECT_FALSE(darkTextOn(0.0f, 0.0f, 0.0f));
+    EXPECT_TRUE(darkTextOn(1.0f, 1.0f, 1.0f));
+    EXPECT_TRUE(darkTextOn(1.0f, 1.0f, 0.0f));
+}
+
+TEST(EsdePlatforms, TheOldColorfulTilesNameStillMeansThimsy) {
+    EXPECT_EQ(migratedSet("colorful-tiles-es-de"), "thimsy-es-de");
+    EXPECT_EQ(migratedSet("thimsy-es-de"), "thimsy-es-de");
+    EXPECT_EQ(migratedSet("colorful-simplified-es-de"), "colorful-simplified-es-de");
+    EXPECT_EQ(std::string(kTilesSet), "thimsy-es-de");
 }
