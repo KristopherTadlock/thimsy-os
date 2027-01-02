@@ -1,0 +1,33 @@
+SPDX-License-Identifier: GPL-2.0-only
+Thimsy-Provenance: written for Thimsy (2027-01-01); the fault it fixes was seen on an RG ARC-D
+From: Thimsy <thimsy@users.noreply.github.com>
+Subject: [PATCH] media: rkvdec: vdpu346: no clock work when left off
+
+Left off (0234), the driver is bound with runtime PM on and no drvdata.
+Unbinding it resumes the device first, and the resume read the missing
+drvdata: a NULL pointer oops that left the device locked, so that the
+restart hung too.
+
+---
+--- a/drivers/media/platform/rockchip/rkvdec/rkvdec.c
++++ b/drivers/media/platform/rockchip/rkvdec/rkvdec.c
+@@ -2262,6 +2262,9 @@
+ {
+ 	struct rkvdec_dev *rkvdec = dev_get_drvdata(dev);
+ 
++	if (!rkvdec)	/* the VDPU346 left off */
++		return 0;
++
+ 	return clk_bulk_prepare_enable(rkvdec->num_clocks, rkvdec->clocks);
+ }
+ 
+@@ -2269,6 +2272,9 @@
+ {
+ 	struct rkvdec_dev *rkvdec = dev_get_drvdata(dev);
+ 
++	if (!rkvdec)	/* the VDPU346 left off */
++		return 0;
++
+ 	clk_bulk_disable_unprepare(rkvdec->num_clocks, rkvdec->clocks);
+ 	return 0;
+ }
