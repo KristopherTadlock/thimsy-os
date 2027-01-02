@@ -11752,10 +11752,10 @@ index 00000000000..621b17e675a
 +}  // namespace android
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdeArt.h b/frameworks/base/cmds/gammaos-nano/NanoEsdeArt.h
 new file mode 100644
-index 00000000000..4e679cdb326
+index 00000000000..c83a3b55fce
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdeArt.h
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,201 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -11916,15 +11916,19 @@ index 00000000000..4e679cdb326
 +
 +// Trim a tight RGBA picture to the box its non-transparent texels fill, in place: the platforms'
 +// pictures are square with the console in the middle, so fitted whole into a tile the content is
-+// small in a largely empty tile (owner, 2027-01-01). W and H become the trimmed size. A picture with
-+// no transparent texel, or none opaque, is left as it is. True when it was trimmed.
++// small in a largely empty tile (owner, 2027-01-01). The box is the texels at least half opaque:
++// the pictures carry a faint glow/shadow well past the console (Mega Drive 32X: 887x657 at any
++// alpha, 627x622 at half), and counting it leaves the tile largely empty; across the 226 system
++// pictures the box stops shrinking between alpha 96 and 128, so half clips no real content.
++// W and H become the trimmed size. A picture with no texel outside the box, or none half opaque,
++// is left as it is. True when it was trimmed.
 +inline bool trimTransparent(std::vector<unsigned char>* rgba, int* w, int* h) {
 +    if (!rgba || !w || !h || *w < 1 || *h < 1 || rgba->size() < (size_t)*w * (size_t)*h * 4) return false;
 +    int x0 = *w, y0 = *h, x1 = -1, y1 = -1;
 +    for (int y = 0; y < *h; y++) {
 +        const unsigned char* row = rgba->data() + (size_t)y * (size_t)*w * 4;
 +        for (int x = 0; x < *w; x++) {
-+            if (row[(size_t)x * 4 + 3] == 0) continue;
++            if (row[(size_t)x * 4 + 3] < 128) continue;
 +            if (x < x0) x0 = x;
 +            if (x > x1) x1 = x;
 +            if (y < y0) y0 = y;
@@ -13182,10 +13186,10 @@ index 00000000000..6303b40e0ff
 +}  // namespace nanoesdepage
 diff --git a/frameworks/base/cmds/gammaos-nano/NanoEsdePlatforms.h b/frameworks/base/cmds/gammaos-nano/NanoEsdePlatforms.h
 new file mode 100644
-index 00000000000..3371cec74c1
+index 00000000000..86643dd9599
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/NanoEsdePlatforms.h
-@@ -0,0 +1,190 @@
+@@ -0,0 +1,207 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -13209,6 +13213,7 @@ index 00000000000..3371cec74c1
 +#pragma once
 +
 +#include <algorithm>
++#include <cmath>
 +#include <cstddef>
 +#include <string>
 +#include <utility>
@@ -13229,8 +13234,13 @@ index 00000000000..3371cec74c1
 +    if (recent) list->push_back(kRecent);
 +}
 +
-+// The theme set of the Colorfully tiles (scripts/colorful_tiles.py), ordered as Colorfully is.
-+constexpr const char* kTilesSet = "colorful-tiles-es-de";
++// The Thimsy theme set (scripts/thimsy_theme.py), ordered as Colorful is. It was Colorful Tiles
++// (colorful-tiles-es-de) until the owner renamed it Thimsy (2027-01-01); a stored choice of the old
++// name still means this set.
++constexpr const char* kTilesSet = "thimsy-es-de";
++inline std::string migratedSet(const std::string& set) {
++    return set == "colorful-tiles-es-de" ? std::string(kTilesSet) : set;
++}
 +
 +// The year of a system whose release has none: it goes after the dated ones.
 +constexpr int kNoYear = 9999;
@@ -13256,7 +13266,7 @@ index 00000000000..3371cec74c1
 +    for (size_t i = 0; i < keys.size(); i++) (*list)[i] = keys[i].id;
 +}
 +
-+// Colorful Tiles' platforms view (owner, 2027-01-01): the page and the tiles' backdrop are the
++// Thimsy's platforms view (owner, 2027-01-01): the page and the tiles' backdrop are the
 +// Background Colour setting's colour (Thimsy Blue by default), the selected tile's highlight is the
 +// Colour setting's (Thimsy Red by default), and the tile art is trimmed of its transparent padding so
 +// the content itself fits the tile. Its game lists keep the platform's colours and art as they are.
@@ -13265,6 +13275,17 @@ index 00000000000..3371cec74c1
 +}
 +inline bool backgroundElement(const std::string& set, bool gamelist, const std::string& name) {
 +    return tilesPlatforms(set, gamelist) && (name == "background" || name == "system-name-background");
++}
++
++// The platform selection text (owner, 2027-01-01) is dark on a light chosen colour and white on a
++// dark one: relative luminance of the sRGB colour, dark text past the point where black reads
++// better than white (Thimsy Blue and Thimsy Red both take white; white and yellow take dark).
++inline bool darkTextOn(float r, float g, float b) {
++    auto lin = [](float v) {
++        v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
++        return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
++    };
++    return 0.2126f * lin(r) + 0.7152f * lin(g) + 0.0722f * lin(b) > 0.35f;
 +}
 +
 +// The ES-DE menu's Platform Sort row (owner, 2026-12-31): the property holds "release" or "name"; unset, the

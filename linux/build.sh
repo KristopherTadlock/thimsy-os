@@ -526,7 +526,7 @@ if [ "$dry" = 0 ]; then
   # pictures, so both builds ship the same tree; the filter below still applies
   # assets.list to it. Slate is not shipped, as on Android.
   git -C "$REPO" archive -o "$assets/theme-src.tar" HEAD scripts/colorful_theme.sh mods/console-pictures scripts/boot_sound.sh \
-    scripts/check_buttonmap_assets.py mods/buttonmap-arcade scripts/colorful_tiles.py
+    scripts/check_buttonmap_assets.py mods/buttonmap-arcade scripts/thimsy_theme.py
   mkdir -p "$assets/theme-src"
   tar -xf "$assets/theme-src.tar" -C "$assets/theme-src"
   theme_sh="$assets/theme-src/scripts/colorful_theme.sh"
@@ -535,8 +535,8 @@ if [ "$dry" = 0 ]; then
   mkdir -p "$themes"
   THIMSY_PYTHON="$PY" bash "$theme_sh" prepare "$DL/colorful-theme" "$themes/$(bash "$theme_sh" name)" ||
     die 1 "the Colorful theme could not be prepared (scripts/colorful_theme.sh)"
-  THIMSY_PYTHON="$PY" bash "$theme_sh" tiles "$themes/$(bash "$theme_sh" name)" "$themes/colorful-tiles-es-de" ||
-    die 1 "the Colorful Tiles theme could not be made (scripts/colorful_tiles.py)"
+  THIMSY_PYTHON="$PY" bash "$theme_sh" tiles "$themes/$(bash "$theme_sh" name)" "$themes/thimsy-es-de" ||
+    die 1 "the Thimsy theme could not be made (scripts/thimsy_theme.py)"
   # The arcade cores' per-game tables (arcade_controls_plan.md 7.1 and its
   # Android / Linux parity line; W37-arcade), at HEAD: mods/buttonmap-arcade's
   # tables and FinalBurn Neo's licence beside its table (D4), where Android's

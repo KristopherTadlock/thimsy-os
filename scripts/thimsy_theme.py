@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Makes the "Colorful Tiles" ES-DE theme from a prepared Colorful (Simplified) tree.
+"""Makes the "Thimsy" ES-DE theme from a prepared Colorful (Simplified) tree.
 
-Usage: colorful_tiles.py COLORFUL_DIR OUT   (OUT must not exist)
+Usage: thimsy_theme.py COLORFUL_DIR OUT   (OUT must not exist)
 
 The system view is a grid of the platforms' pictures in place of Colorful's one-picture carousel: columns x
 rows 3x2 on 4:3, 2x3 on 1:1 and 4x2 on 16:9 and 16:10; other screens take the nearest of these (the theme
-engine's own choice of aspect ratio). Everything else is Colorful's, under its license (CC BY-NC-SA 2.0).
+engine's own choice of aspect ratio). It adds a "Thimsy Default" colour scheme (owner, 2027-01-01): the
+platform view of Colorful with the gamelist view of Colorful (Dark). Everything else is Colorful's, under
+its license (CC BY-NC-SA 2.0).
 Files that do not change are hard links where the file system allows it, so they take no room twice.
 """
 import os
@@ -59,7 +61,8 @@ def grid_position(columns, rows):
 # The tile backdrop is Thimsy Blue and the highlight Thimsy Red, the defaults of Theme Settings >
 # Background Colour and Colour; Nano draws both from those settings (NanoEsdePlatforms.h), so these
 # values are what another ES-DE shows. The art is fitted into 90% of the tile, a margin on every side;
-# Nano trims the pictures' transparent padding first, so the content itself reaches that 90%.
+# Nano trims the pictures' transparent padding and faint glow first, so the content itself reaches
+# that 90% (owner, 2027-01-01: shrink the empty space within the tile, not the margin).
 GRID_LOOK = """<grid name="
          system-grid
          ">
@@ -108,6 +111,30 @@ def link_or_copy(src, dst):
         shutil.copy2(src, dst)
 
 
+def scheme_variables(path, content, name):
+    """The <variables> body of colour scheme NAME in colors.xml, split at its view comments."""
+    m = re.search(r'<colorScheme name="%s">\s*<variables>(.*?)</variables>' % re.escape(name),
+                  content, re.S)
+    if not m:
+        sys.exit("%s: no colour scheme %s" % (path, name))
+    return m.group(1)
+
+
+def thimsy_default(path, content):
+    """Thimsy Default: Colorful's Global and System View variables, Colorful (Dark)'s Gamelist View."""
+    colorful = scheme_variables(path, content, "colorful")
+    dark = scheme_variables(path, content, "colorful-dark")
+    marker = "<!-- Gamelist View -->"
+    for name, body in (("colorful", colorful), ("colorful-dark", dark)):
+        if body.count(marker) != 1:
+            sys.exit("%s: colour scheme %s has %d Gamelist View blocks, not one"
+                     % (path, name, body.count(marker)))
+    variables = colorful.split(marker)[0] + marker + dark.split(marker)[1]
+    return ('   <colorScheme name="thimsy-default">\n'
+            "      <variables>%s</variables>\n"
+            "   </colorScheme>\n" % variables)
+
+
 def build(source, out):
     if os.path.exists(out):
         sys.exit("%s already exists" % out)
@@ -123,23 +150,34 @@ def build(source, out):
     content = replace_once(theme, re.compile(r'(?=<aspectRatio name="4:3">)'), block, content)
     write(theme, content)
 
+    colors = os.path.join(out, "colors.xml")
+    content = read(colors)
+    content = replace_once(colors, re.compile(r"(?=   <colorScheme name=\"colorful\">)"),
+                           "\n" + thimsy_default(colors, content), content)
+    write(colors, content)
+
     caps = os.path.join(out, "capabilities.xml")
     content = replace_once(caps, re.compile(r"<themeName>.*?</themeName>"),
-                           "<themeName>Colorful Tiles</themeName>", read(caps))
+                           "<themeName>Thimsy</themeName>", read(caps))
     content = replace_once(caps, re.compile(r"(?=<aspectRatio>4:3</aspectRatio>)"),
                            "<aspectRatio>3:2</aspectRatio>\n   ", content)
+    content = replace_once(caps, re.compile(r'(?=<colorScheme name="colorful">)'),
+                           '<colorScheme name="thimsy-default">\n'
+                           "      <label>Thimsy Default</label>\n"
+                           "   </colorScheme>\n   ", content)
     write(caps, content)
 
     readme = os.path.join(out, "README.md")
     write(readme, read(readme) + """
-## Colorful Tiles
+## Thimsy
 
 This copy of Colorful (Simplified), by the Thimsy OS project under the same CC BY-NC-SA 2.0 license,
-shows the platforms as a grid of tiles (`scripts/colorful_tiles.py` in Thimsy OS).
+shows the platforms as a grid of tiles (`scripts/thimsy_theme.py` in Thimsy OS), and adds the
+Thimsy Default colour scheme: Colorful's platform view with Colorful (Dark)'s gamelist view.
 """)
 
 
 if __name__ == "__main__":
     if len(sys.argv) != 3:
-        sys.exit("usage: colorful_tiles.py COLORFUL_DIR OUT")
+        sys.exit("usage: thimsy_theme.py COLORFUL_DIR OUT")
     build(sys.argv[1], sys.argv[2])

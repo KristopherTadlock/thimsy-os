@@ -158,15 +158,19 @@ inline std::pair<int, int> fit(int w, int h, int boxW, int boxH) {
 
 // Trim a tight RGBA picture to the box its non-transparent texels fill, in place: the platforms'
 // pictures are square with the console in the middle, so fitted whole into a tile the content is
-// small in a largely empty tile (owner, 2027-01-01). W and H become the trimmed size. A picture with
-// no transparent texel, or none opaque, is left as it is. True when it was trimmed.
+// small in a largely empty tile (owner, 2027-01-01). The box is the texels at least half opaque:
+// the pictures carry a faint glow/shadow well past the console (Mega Drive 32X: 887x657 at any
+// alpha, 627x622 at half), and counting it leaves the tile largely empty; across the 226 system
+// pictures the box stops shrinking between alpha 96 and 128, so half clips no real content.
+// W and H become the trimmed size. A picture with no texel outside the box, or none half opaque,
+// is left as it is. True when it was trimmed.
 inline bool trimTransparent(std::vector<unsigned char>* rgba, int* w, int* h) {
     if (!rgba || !w || !h || *w < 1 || *h < 1 || rgba->size() < (size_t)*w * (size_t)*h * 4) return false;
     int x0 = *w, y0 = *h, x1 = -1, y1 = -1;
     for (int y = 0; y < *h; y++) {
         const unsigned char* row = rgba->data() + (size_t)y * (size_t)*w * 4;
         for (int x = 0; x < *w; x++) {
-            if (row[(size_t)x * 4 + 3] == 0) continue;
+            if (row[(size_t)x * 4 + 3] < 128) continue;
             if (x < x0) x0 = x;
             if (x > x1) x1 = x;
             if (y < y0) y0 = y;

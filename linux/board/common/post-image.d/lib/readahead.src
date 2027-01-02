@@ -49,9 +49,9 @@ full usr/lib/libgallium-*.so
 full usr/share/drirc.d/*.conf
 
 # The first theme's own files; the systems' pictures are chosen by the games on the card.
-full usr/share/thimsy/system/etc/nano_esde_themes/colorful-tiles-es-de/*.xml
-full usr/share/thimsy/system/etc/nano_esde_themes/colorful-tiles-es-de/_inc/fonts/*
-full usr/share/thimsy/system/etc/nano_esde_themes/colorful-tiles-es-de/_inc/images/*
+full usr/share/thimsy/system/etc/nano_esde_themes/thimsy-es-de/*.xml
+full usr/share/thimsy/system/etc/nano_esde_themes/thimsy-es-de/_inc/fonts/*
+full usr/share/thimsy/system/etc/nano_esde_themes/thimsy-es-de/_inc/images/*
 
 # The players' catalogue (loadEmuCatalog).
 full usr/share/thimsy/system/etc/nano_xmb/daijishou/*.json

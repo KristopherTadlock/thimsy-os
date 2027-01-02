@@ -6099,10 +6099,10 @@ index 00000000000..b21ba06b905
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
 new file mode 100644
-index 00000000000..2abc3215d34
+index 00000000000..ffc08b312a0
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeArt_test.cpp
-@@ -0,0 +1,348 @@
+@@ -0,0 +1,358 @@
 +/*
 + * Copyright (C) 2026 The Thimsy OS Project
 + *
@@ -6441,6 +6441,16 @@ index 00000000000..2abc3215d34
 +    EXPECT_FALSE(trimTransparent(&empty, &ew, &eh));
 +    EXPECT_EQ(ew, 3);
 +    EXPECT_EQ(eh, 3);
++    // A faint glow/shadow around the content (the system pictures' padding, owner 2027-01-01) is
++    // not content: 6x6, glow at alpha 32 everywhere, opaque content in x 2..3, y 2..3.
++    std::vector<unsigned char> glow(6 * 6 * 4, 0);
++    for (size_t i = 3; i < glow.size(); i += 4) glow[i] = 32;
++    for (int y = 2; y <= 3; y++)
++        for (int x = 2; x <= 3; x++) glow[((size_t)y * 6 + x) * 4 + 3] = 255;
++    int gw = 6, gh = 6;
++    EXPECT_TRUE(trimTransparent(&glow, &gw, &gh));
++    EXPECT_EQ(gw, 2);
++    EXPECT_EQ(gh, 2);
 +}
 +
 +TEST(EsdeArt, BehindAnAppPicturesGoBeforeTheAnimationDrawnLast) {
@@ -6778,10 +6788,10 @@ index 00000000000..727abc9e72c
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp
 new file mode 100644
-index 00000000000..8c695ea26f8
+index 00000000000..17901bb5f07
 --- /dev/null
 +++ b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdePlatforms_test.cpp
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,266 @@
 +#include <gtest/gtest.h>
 +
 +#include <string>
@@ -7031,6 +7041,22 @@ index 00000000000..8c695ea26f8
 +    EXPECT_TRUE(tilesPlatforms(kTilesSet, false));
 +    EXPECT_FALSE(tilesPlatforms(kTilesSet, true));
 +    EXPECT_FALSE(tilesPlatforms("colorful-simplified-es-de", false));
++}
++
++TEST(EsdePlatforms, SelectionTextIsDarkOnLightColoursAndWhiteOnDark) {
++    // Thimsy Blue 1a1a2e and Thimsy Red ca1b22 take white text; white and yellow take dark.
++    EXPECT_FALSE(darkTextOn(0x1a / 255.0f, 0x1a / 255.0f, 0x2e / 255.0f));
++    EXPECT_FALSE(darkTextOn(0xca / 255.0f, 0x1b / 255.0f, 0x22 / 255.0f));
++    EXPECT_FALSE(darkTextOn(0.0f, 0.0f, 0.0f));
++    EXPECT_TRUE(darkTextOn(1.0f, 1.0f, 1.0f));
++    EXPECT_TRUE(darkTextOn(1.0f, 1.0f, 0.0f));
++}
++
++TEST(EsdePlatforms, TheOldColorfulTilesNameStillMeansThimsy) {
++    EXPECT_EQ(migratedSet("colorful-tiles-es-de"), "thimsy-es-de");
++    EXPECT_EQ(migratedSet("thimsy-es-de"), "thimsy-es-de");
++    EXPECT_EQ(migratedSet("colorful-simplified-es-de"), "colorful-simplified-es-de");
++    EXPECT_EQ(std::string(kTilesSet), "thimsy-es-de");
 +}
 diff --git a/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp b/frameworks/base/cmds/gammaos-nano/test/unit/NanoEsdeSystemArt_test.cpp
 new file mode 100644

@@ -26,13 +26,13 @@ import zipfile
 ART = {
     "slate-es-de": "{system}/images/logo.svg",
     "colorful-simplified-es-de": "_inc/systems/images/{system}.webp",
-    "colorful-tiles-es-de": "_inc/systems/images/{system}.webp",
+    "thimsy-es-de": "_inc/systems/images/{system}.webp",
 }
 
 # The themes that must draw every catalog platform with its own picture, and what that takes.
 CATALOG_ART = {
     "colorful-simplified-es-de": ("_inc/systems/images/{system}.webp", "_inc/systems/metadata-global/{system}.xml"),
-    "colorful-tiles-es-de": ("_inc/systems/images/{system}.webp", "_inc/systems/metadata-global/{system}.xml"),
+    "thimsy-es-de": ("_inc/systems/images/{system}.webp", "_inc/systems/metadata-global/{system}.xml"),
 }
 
 # esdeThemeSystemName()'s tables, from Nano's NanoEsdeSystemName.cpp and NanoEsdeSystemNames.inc;

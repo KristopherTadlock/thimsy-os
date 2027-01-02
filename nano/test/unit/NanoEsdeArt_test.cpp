@@ -336,6 +336,16 @@ TEST(EsdeArt, TrimmingTakesTheTransparentPaddingOff) {
     EXPECT_FALSE(trimTransparent(&empty, &ew, &eh));
     EXPECT_EQ(ew, 3);
     EXPECT_EQ(eh, 3);
+    // A faint glow/shadow around the content (the system pictures' padding, owner 2027-01-01) is
+    // not content: 6x6, glow at alpha 32 everywhere, opaque content in x 2..3, y 2..3.
+    std::vector<unsigned char> glow(6 * 6 * 4, 0);
+    for (size_t i = 3; i < glow.size(); i += 4) glow[i] = 32;
+    for (int y = 2; y <= 3; y++)
+        for (int x = 2; x <= 3; x++) glow[((size_t)y * 6 + x) * 4 + 3] = 255;
+    int gw = 6, gh = 6;
+    EXPECT_TRUE(trimTransparent(&glow, &gw, &gh));
+    EXPECT_EQ(gw, 2);
+    EXPECT_EQ(gh, 2);
 }
 
 TEST(EsdeArt, BehindAnAppPicturesGoBeforeTheAnimationDrawnLast) {

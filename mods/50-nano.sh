@@ -80,14 +80,14 @@ sudo chown -R root:root "$dest"
 sudo find "$dest" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
 sudo find "$dest" -exec setfattr -n security.selinux -v u:object_r:system_file:s0 {} +
 echo "bundled $THEME ($(sudo du -sh "$dest" | cut -f1))"
-# Colorful Tiles, made from the installed tree: the files they share are hard links.
-tiles="$ETC/nano_esde_themes/colorful-tiles-es-de"
+# Thimsy, made from the installed tree: the files they share are hard links.
+tiles="$ETC/nano_esde_themes/thimsy-es-de"
 sudo rm -rf "$tiles"
-sudo python3 -I "$MODS/../scripts/colorful_tiles.py" "$dest" "$tiles"
+sudo python3 -I "$MODS/../scripts/thimsy_theme.py" "$dest" "$tiles"
 sudo chown -R root:root "$tiles"
 sudo find "$tiles" -type d -exec chmod 755 {} + -o -type f -exec chmod 644 {} +
 sudo find "$tiles" -exec setfattr -n security.selinux -v u:object_r:system_file:s0 {} +
-echo "bundled colorful-tiles-es-de"
+echo "bundled thimsy-es-de"
 
 # Nano draws ES-DE theme text that has no fontPath in Akrobat, from these two
 # paths. Barlow Semi Condensed Medium and SemiBold take their place.

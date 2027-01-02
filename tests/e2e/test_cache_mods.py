@@ -237,9 +237,9 @@ class CacheMods(ModCase):
         env = {"ANDROID_JAR": os.environ["ANDROID_JAR"], "NEW_KEYSTORE": "1"}
         self.assertOk(self.run_mod("50", env=env))
         prop = util.slurp(f"{self.system}/build.prop", text=True)
-        self.assertIn("persist.gammaos.nano.esde.themeset=colorful-tiles-es-de", prop)
+        self.assertIn("persist.gammaos.nano.esde.themeset=thimsy-es-de", prop)
         self.assertEqual(sorted(os.listdir(f"{etc}/nano_esde_themes")),
-                         ["colorful-simplified-es-de", "colorful-tiles-es-de"])
+                         ["colorful-simplified-es-de", "thimsy-es-de"])
         self.assertNotIn("persist.gammaos.ext.", prop)   # no external display modes any more
         self.assertTrue(os.path.isfile(f"{etc}/gammaos/nano_systems.json"))
         # The Quick Settings tiles, without the HDMI ones.

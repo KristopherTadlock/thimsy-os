@@ -248,3 +248,19 @@ TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheBackgroundColour) {
     EXPECT_FALSE(tilesPlatforms(kTilesSet, true));
     EXPECT_FALSE(tilesPlatforms("colorful-simplified-es-de", false));
 }
+
+TEST(EsdePlatforms, SelectionTextIsDarkOnLightColoursAndWhiteOnDark) {
+    // Thimsy Blue 1a1a2e and Thimsy Red ca1b22 take white text; white and yellow take dark.
+    EXPECT_FALSE(darkTextOn(0x1a / 255.0f, 0x1a / 255.0f, 0x2e / 255.0f));
+    EXPECT_FALSE(darkTextOn(0xca / 255.0f, 0x1b / 255.0f, 0x22 / 255.0f));
+    EXPECT_FALSE(darkTextOn(0.0f, 0.0f, 0.0f));
+    EXPECT_TRUE(darkTextOn(1.0f, 1.0f, 1.0f));
+    EXPECT_TRUE(darkTextOn(1.0f, 1.0f, 0.0f));
+}
+
+TEST(EsdePlatforms, TheOldColorfulTilesNameStillMeansThimsy) {
+    EXPECT_EQ(migratedSet("colorful-tiles-es-de"), "thimsy-es-de");
+    EXPECT_EQ(migratedSet("thimsy-es-de"), "thimsy-es-de");
+    EXPECT_EQ(migratedSet("colorful-simplified-es-de"), "colorful-simplified-es-de");
+    EXPECT_EQ(std::string(kTilesSet), "thimsy-es-de");
+}

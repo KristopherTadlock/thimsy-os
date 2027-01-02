@@ -21,6 +21,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <string>
 #include <utility>
@@ -41,8 +42,13 @@ inline void append(std::vector<int>* list, bool apps, bool recent) {
     if (recent) list->push_back(kRecent);
 }
 
-// The theme set of the Colorfully tiles (scripts/colorful_tiles.py), ordered as Colorfully is.
-constexpr const char* kTilesSet = "colorful-tiles-es-de";
+// The Thimsy theme set (scripts/thimsy_theme.py), ordered as Colorful is. It was Colorful Tiles
+// (colorful-tiles-es-de) until the owner renamed it Thimsy (2027-01-01); a stored choice of the old
+// name still means this set.
+constexpr const char* kTilesSet = "thimsy-es-de";
+inline std::string migratedSet(const std::string& set) {
+    return set == "colorful-tiles-es-de" ? std::string(kTilesSet) : set;
+}
 
 // The year of a system whose release has none: it goes after the dated ones.
 constexpr int kNoYear = 9999;
@@ -68,7 +74,7 @@ void orderByRelease(std::vector<int>* list, Featured featured, Year year, Name n
     for (size_t i = 0; i < keys.size(); i++) (*list)[i] = keys[i].id;
 }
 
-// Colorful Tiles' platforms view (owner, 2027-01-01): the page and the tiles' backdrop are the
+// Thimsy's platforms view (owner, 2027-01-01): the page and the tiles' backdrop are the
 // Background Colour setting's colour (Thimsy Blue by default), the selected tile's highlight is the
 // Colour setting's (Thimsy Red by default), and the tile art is trimmed of its transparent padding so
 // the content itself fits the tile. Its game lists keep the platform's colours and art as they are.
@@ -77,6 +83,17 @@ inline bool tilesPlatforms(const std::string& set, bool gamelist) {
 }
 inline bool backgroundElement(const std::string& set, bool gamelist, const std::string& name) {
     return tilesPlatforms(set, gamelist) && (name == "background" || name == "system-name-background");
+}
+
+// The platform selection text (owner, 2027-01-01) is dark on a light chosen colour and white on a
+// dark one: relative luminance of the sRGB colour, dark text past the point where black reads
+// better than white (Thimsy Blue and Thimsy Red both take white; white and yellow take dark).
+inline bool darkTextOn(float r, float g, float b) {
+    auto lin = [](float v) {
+        v = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v;
+        return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f);
+    };
+    return 0.2126f * lin(r) + 0.7152f * lin(g) + 0.0722f * lin(b) > 0.35f;
 }
 
 // The ES-DE menu's Platform Sort row (owner, 2026-12-31): the property holds "release" or "name"; unset, the

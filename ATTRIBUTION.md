@@ -235,8 +235,8 @@ theme's release.
 The system pictures show consoles, their screens and their makers' marks, which belong
 to their respective owners (see Third-party marks below).
 
-`colorful-tiles-es-de/` beside it is Thimsy OS's copy of that tree with the platforms as a grid of tiles
-(`scripts/colorful_tiles.py`), under the same license and credits.
+`thimsy-es-de/` beside it is Thimsy OS's copy of that tree with the platforms as a grid of tiles
+(`scripts/thimsy_theme.py`), under the same license and credits.
 
 Changes in Thimsy OS's copy (also noted at the end of its README):
 

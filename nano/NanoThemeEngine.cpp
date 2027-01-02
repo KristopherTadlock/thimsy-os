@@ -73,7 +73,7 @@ static const char* kEsdeDataDir = "/data/system/nano_esde_themes";
 static const char* kEsdeSystemDir = "/system/etc/nano_esde_themes";
 // The default theme set, and the one a set that fails to load falls back to: Colorful
 // (Simplified), which the Thimsy build installs in kEsdeSystemDir (mods/50-nano.sh).
-static const char* kEsdeDefaultSet = "colorful-tiles-es-de";
+static const char* kEsdeDefaultSet = "thimsy-es-de";
 // The ES-DE folder's themes (on the card once ES-DE was moved there).
 static std::string esdeUserThemes() {
     char d[PROPERTY_VALUE_MAX] = {};
@@ -587,7 +587,7 @@ void NanoMenu::esdePrebuildStart() {
     property_get("persist.gammaos.nano.esde.aspectratio", ar, "automatic");
     property_get("persist.sys.locale", loc, "");
     if (!loc[0]) property_get("ro.product.locale", loc, "en-US");
-    const std::string want = ts[0] ? ts : kEsdeDefaultSet;
+    const std::string want = ts[0] ? nanoesdeplatforms::migratedSet(ts) : kEsdeDefaultSet;
     const std::string dir = esdeSetDir(want);
     const std::string locale = nanolocale::themeLocale(loc);
     std::vector<EsdeBuildKey> keys;
@@ -701,7 +701,7 @@ void NanoMenu::esdePredictRecord(const char* tag, const EsdeBuildKey* k) {
 void NanoMenu::ensureEsdeTheme() {
     char buf[PROPERTY_VALUE_MAX] = {0};
     property_get("persist.gammaos.nano.esde.themeset", buf, "");
-    std::string want = buf[0] ? buf : kEsdeDefaultSet;
+    std::string want = buf[0] ? nanoesdeplatforms::migratedSet(buf) : kEsdeDefaultSet;
     if (mEsdeLoaded && want == mEsdeSetName) {
         if (sEsdeRetryAtMs == 0 || want != sEsdeRetrySet || (int64_t)uptimeMillis() < sEsdeRetryAtMs) return;
         sEsdeRetryAtMs = 0;
@@ -1640,7 +1640,7 @@ struct NanoMenu::EsdeArtPool {
             bool ok = job.svg ? esdeArtRasterSvgCpu(job.path, job.boxW, job.boxH, &r.px)
                               : esdeArtDecodeRaster(job.path, job.boxW, job.boxH, &r.px);
             if (!ok) r.px = EsdeArtPixels{};
-            // Trimmed art (Colorful Tiles): the content alone is the picture, so its size is the
+            // Trimmed art (Thimsy): the content alone is the picture, so its size is the
             // native size the fit and the upgrade check go by.
             if (ok && job.trim && esdeart::trimTransparent(&r.px.rgba, &r.px.texW, &r.px.texH)) {
                 r.px.nativeW = r.px.texW;
@@ -4135,11 +4135,11 @@ void NanoMenu::renderEsde() {
             float unfDim = clampf(primary->getF("unfocusedItemDimming", 1.0f), 0.0f, 1.0f);
             std::string defTmpl = primary->getPath("defaultImage");
             std::string glc = primary->getS("letterCase", std::string());
-            // Colorful Tiles' platforms (owner, 2027-01-01): a tile's backdrop is the Background
+            // Thimsy's platforms (owner, 2027-01-01): a tile's backdrop is the Background
             // Colour setting's colour and the selected tile's highlight the Colour setting's, in
             // place of the theme's own (which carry the Thimsy Blue / Thimsy Red defaults).
             const bool tiles = nanoesdeplatforms::tilesPlatforms(mEsdeDocKey.set, gamelist);
-            float tileBg[3] = {0.0f, 0.0f, 0.0f}, tileHi[3];
+            float tileBg[3] = {0.0f, 0.0f, 0.0f}, tileHi[3] = {0.0f, 0.0f, 0.0f};
             if (tiles) { minimaSolidBg(&tileBg[0], &tileBg[1], &tileBg[2]); minimaAccent(tileHi[0], tileHi[1], tileHi[2]); }
             bool anyPending = false;
 
@@ -4294,6 +4294,13 @@ void NanoMenu::renderEsde() {
                         // vs grey (textPrimary A8A8A8); without this the selected system read grey too.
                         if (i == sel) { float ts[4]; if (primary->getColor("textSelectedColor", ts))
                                         { tc[0] = ts[0]; tc[1] = ts[1]; tc[2] = ts[2]; tc[3] = ts[3]; } }
+                        // Thimsy's coverless tile label (owner, 2027-01-01): dark or white on the
+                        // tile it sits on, the highlight when selected, the backdrop when not.
+                        if (tiles) {
+                            const float* on = i == sel ? tileHi : tileBg;
+                            const float v = nanoesdeplatforms::darkTextOn(on[0], on[1], on[2]) ? 0.0f : 1.0f;
+                            tc[0] = tc[1] = tc[2] = v; tc[3] = 1.0f;
+                        }
                         // A grid element without a themed <fontSize> uses ES-DE's default grid font,
                         // FONT_SIZE_MEDIUM_FIXED = 0.045 * min(screenH, screenW) (Font.h getMediumFixedFont),
                         // not 0.03 - so a coverless cell's label wraps at the same width as the real app.
@@ -5122,6 +5129,15 @@ void NanoMenu::renderEsde() {
         } else if (t == "text" || t == "gamelistinfo") {
             float x, y, w, h; rectOf(e, x, y, w, h);
             float c[4]; colorOf(e, "color", 1, 1, 1, 1, c);
+            // Thimsy's platform selection text (owner, 2027-01-01): dark or white, whichever reads
+            // on the chosen Background Colour (black when it is Black/unset).
+            if (e->name == "system-name" &&
+                nanoesdeplatforms::tilesPlatforms(mEsdeDocKey.set, gamelist)) {
+                float bg[3] = {0.0f, 0.0f, 0.0f};
+                minimaSolidBg(&bg[0], &bg[1], &bg[2]);
+                const float v = nanoesdeplatforms::darkTextOn(bg[0], bg[1], bg[2]) ? 0.0f : 1.0f;
+                c[0] = c[1] = c[2] = v;
+            }
             // ES-DE TextComponent default fontSize is 0.045; the system-view game counter path keeps
             // its historical 0.035 default, so only branch the fallback for a fontPath-less gamelistinfo.
             float sc = fontPx(e, t == "gamelistinfo" ? 0.045f : 0.035f);
