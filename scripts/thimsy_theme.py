@@ -160,6 +160,14 @@ def build(source, out):
 
     theme = os.path.join(out, "theme.xml")
     content = replace_once(theme, CAROUSEL, GRID_LOOK, read(theme))
+    # theme.xml only defines colorSchemePath (the include of colors.xml) for the schemes it
+    # names; without thimsy-default there, selecting it loads no scheme variables at all and
+    # every scheme-coloured element falls back to white (owner's white banner strip, 2027-01-01).
+    content, n = re.subn(r'(<colorScheme name=")(colorful[^"]*)(">\s*<variables>\s*'
+                         r'<colorSchemePath>)',
+                         r'\g<1>thimsy-default,\g<2>\g<3>', content)
+    if n != 1:
+        sys.exit("%s: found %d colour-scheme path blocks, not one" % (theme, n))
     block = '<aspectRatio name="3:2">\n      <include>./aspect-ratio-3-2.xml</include>\n   </aspectRatio>\n   '
     content = replace_once(theme, re.compile(r'(?=<aspectRatio name="4:3">)'), block, content)
     write(theme, content)

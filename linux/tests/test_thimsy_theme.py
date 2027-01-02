@@ -22,7 +22,10 @@ SCRIPT = REPO / "scripts" / "thimsy_theme.py"
 
 CAROUSEL = '<carousel name="\n         system-carousel\n         ">\n         <size>1 1</size>\n      </carousel>'
 LAYOUT = '<theme>\n   <view name="system">\n      %s\n   </view>\n</theme>\n' % CAROUSEL
-THEME = ('<theme>\n   <view name="system">\n      %s\n   </view>\n'
+THEME = ('<theme>\n   <colorScheme name="colorful,colorful-dark">\n      <variables>\n'
+         '         <colorSchemePath>./colors.xml</colorSchemePath>\n      </variables>\n'
+         '   </colorScheme>\n   <include>${colorSchemePath}</include>\n'
+         '   <view name="system">\n      %s\n   </view>\n'
          '   <aspectRatio name="4:3">\n      <include>./aspect-ratio-4-3.xml</include>\n   </aspectRatio>\n'
          '</theme>\n' % CAROUSEL)
 CAPS = ("<themeCapabilities>\n   <themeName>Colorful (Simplified)</themeName>\n"
@@ -147,6 +150,10 @@ class ThimsyTheme(unittest.TestCase):
         self.assertNotIn("colorful-gamelist", scheme)
         self.assertNotIn("dark-system", scheme)
         self.assertLess(colors.index("thimsy-default"), colors.index('name="colorful"'))
+        # theme.xml must name thimsy-default where it defines colorSchemePath, or selecting
+        # the scheme loads no colours at all and scheme-coloured elements render white.
+        self.assertIn('<colorScheme name="thimsy-default,colorful,colorful-dark">',
+                      self.read("theme.xml"))
 
     def test_colorful_stays_as_it_was(self):
         before = {p: p.read_bytes() for p in self.source.rglob("*") if p.is_file()}
