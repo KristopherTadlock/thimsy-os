@@ -34,14 +34,21 @@ COLORS = ("<theme>\n"
           '   <colorScheme name="colorful">\n      <variables>\n'
           "         <!-- Global -->\n         <backgroundColor>colorful-global</backgroundColor>\n"
           "         <!-- System View -->\n         <systemNameColor>colorful-system</systemNameColor>\n"
+          "         <systemMetadataBackgroundColor>colorful-meta</systemMetadataBackgroundColor>\n"
+          "         <systemNameBackgroundColor>colorful-banner</systemNameBackgroundColor>\n"
+          "         <systemNameBackgroundShadeColor>colorful-shade</systemNameBackgroundShadeColor>\n"
           "         <!-- Gamelist View -->\n"
           "         <gamelistTextlistBackgroundColor>colorful-gamelist</gamelistTextlistBackgroundColor>\n"
+          "         <gamelistTextlistSelectedColor>colorful-sel</gamelistTextlistSelectedColor>\n"
+          "         <gamelistTextlistSelectorColor>colorful-selbg</gamelistTextlistSelectorColor>\n"
           "      </variables>\n   </colorScheme>\n"
           '   <colorScheme name="colorful-dark">\n      <variables>\n'
           "         <!-- Global -->\n         <backgroundColor>dark-global</backgroundColor>\n"
           "         <!-- System View -->\n         <systemMetadataBackgroundColor>dark-system</systemMetadataBackgroundColor>\n"
           "         <!-- Gamelist View -->\n"
           "         <gamelistTextlistBackgroundColor>dark-gamelist</gamelistTextlistBackgroundColor>\n"
+          "         <gamelistTextlistSelectedColor>dark-sel</gamelistTextlistSelectedColor>\n"
+          "         <gamelistTextlistSelectorColor>dark-selbg</gamelistTextlistSelectorColor>\n"
           "      </variables>\n   </colorScheme>\n</theme>\n")
 
 
@@ -127,8 +134,16 @@ class ThimsyTheme(unittest.TestCase):
         colors = self.read("colors.xml")
         scheme = re.search(r'<colorScheme name="thimsy-default">(.*?)</colorScheme>', colors, re.S).group(1)
         self.assertIn("colorful-global", scheme)
-        self.assertIn("colorful-system", scheme)
-        self.assertIn("dark-gamelist", scheme)
+        # Platform banner transparent, white text; gamelist on Thimsy Blue, red selected row
+        # (owner, 2027-01-01). Nano draws the selected Background Colour/Colour over these.
+        self.assertIn("<systemMetadataBackgroundColor>00000000</systemMetadataBackgroundColor>", scheme)
+        self.assertIn("<systemNameBackgroundColor>00000000</systemNameBackgroundColor>", scheme)
+        self.assertIn("<systemNameBackgroundShadeColor>00000000</systemNameBackgroundShadeColor>", scheme)
+        self.assertIn("<systemNameColor>ffffff</systemNameColor>", scheme)
+        self.assertIn("<gamelistTextlistBackgroundColor>1a1a2e</gamelistTextlistBackgroundColor>", scheme)
+        self.assertIn("<gamelistTextlistSelectedColor>ffffff</gamelistTextlistSelectedColor>", scheme)
+        self.assertIn("<gamelistTextlistSelectorColor>ca1b22</gamelistTextlistSelectorColor>", scheme)
+        self.assertNotIn("dark-gamelist", scheme)
         self.assertNotIn("colorful-gamelist", scheme)
         self.assertNotIn("dark-system", scheme)
         self.assertLess(colors.index("thimsy-default"), colors.index('name="colorful"'))

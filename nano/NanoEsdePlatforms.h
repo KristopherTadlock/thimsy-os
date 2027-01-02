@@ -82,7 +82,14 @@ inline bool tilesPlatforms(const std::string& set, bool gamelist) {
     return !gamelist && set == kTilesSet;
 }
 inline bool backgroundElement(const std::string& set, bool gamelist, const std::string& name) {
-    return tilesPlatforms(set, gamelist) && (name == "background" || name == "system-name-background");
+    // Only the page: the top banner (system-name-background / system-metadata-background) stays
+    // transparent with white text (owner, 2027-01-01, the Game Boy banner as the reference).
+    return tilesPlatforms(set, gamelist) && name == "background";
+}
+// Thimsy's game lists (owner, 2027-01-01): the list background is the same Background Colour as
+// the tile view (Thimsy Blue by default), not Colorful (Dark)'s near-black.
+inline bool gamelistBackgroundElement(const std::string& set, bool gamelist, const std::string& name) {
+    return gamelist && set == kTilesSet && name == "gamelist-background";
 }
 
 // The platform selection text (owner, 2027-01-01) is dark on a light chosen colour and white on a

@@ -240,9 +240,14 @@ TEST(EsdePlatforms, PlatformSortFollowsTheRowElseTheTheme) {
 
 TEST(EsdePlatforms, TheTilesPlatformsViewTakesTheBackgroundColour) {
     EXPECT_TRUE(backgroundElement(kTilesSet, false, "background"));
-    EXPECT_TRUE(backgroundElement(kTilesSet, false, "system-name-background"));
-    EXPECT_FALSE(backgroundElement(kTilesSet, true, "background"));   // game lists: the platform's
+    // The top banner stays transparent (owner, 2027-01-01): only the page takes the colour.
+    EXPECT_FALSE(backgroundElement(kTilesSet, false, "system-name-background"));
+    EXPECT_FALSE(backgroundElement(kTilesSet, true, "background"));
     EXPECT_FALSE(backgroundElement(kTilesSet, false, "system-metadata-background"));
+    // The game list's background takes the same Background Colour as the tile view.
+    EXPECT_TRUE(gamelistBackgroundElement(kTilesSet, true, "gamelist-background"));
+    EXPECT_FALSE(gamelistBackgroundElement(kTilesSet, false, "gamelist-background"));
+    EXPECT_FALSE(gamelistBackgroundElement("colorful-simplified-es-de", true, "gamelist-background"));
     EXPECT_FALSE(backgroundElement("colorful-simplified-es-de", false, "background"));
     EXPECT_TRUE(tilesPlatforms(kTilesSet, false));
     EXPECT_FALSE(tilesPlatforms(kTilesSet, true));

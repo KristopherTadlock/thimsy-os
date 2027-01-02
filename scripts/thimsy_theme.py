@@ -130,6 +130,20 @@ def thimsy_default(path, content):
             sys.exit("%s: colour scheme %s has %d Gamelist View blocks, not one"
                      % (path, name, body.count(marker)))
     variables = colorful.split(marker)[0] + marker + dark.split(marker)[1]
+    # Owner, 2027-01-01: the platform top banner is transparent with white text (the Game Boy
+    # banner is the reference), and the gamelist background is the tile view's Background Colour
+    # (Thimsy Blue here; Nano draws the selected colour) with a Thimsy Red selected row.
+    for name, value in (("systemMetadataBackgroundColor", "00000000"),
+                        ("systemNameBackgroundColor", "00000000"),
+                        ("systemNameBackgroundShadeColor", "00000000"),
+                        ("systemNameColor", "ffffff"),
+                        ("gamelistTextlistBackgroundColor", "1a1a2e"),
+                        ("gamelistTextlistSelectedColor", "ffffff"),
+                        ("gamelistTextlistSelectorColor", "ca1b22")):
+        variables, n = re.subn(r"(<%s>).*?(</%s>)" % (name, name),
+                               lambda m: m.group(1) + value + m.group(2), variables)
+        if n != 1:
+            sys.exit("%s: thimsy-default has %d <%s>, not one" % (path, n, name))
     return ('   <colorScheme name="thimsy-default">\n'
             "      <variables>%s</variables>\n"
             "   </colorScheme>\n" % variables)

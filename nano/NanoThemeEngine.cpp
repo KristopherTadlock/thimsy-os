@@ -4496,6 +4496,20 @@ void NanoMenu::renderEsde() {
             // transparent selector from drawing anything.
             float selBar[4] = {0.2f, 0.2f, 0.2f, 1.0f}; primary->getColor("selectorColor", selBar);
             float selBg[4] = {0, 0, 0, 0}; bool hasSelBg = primary->getColor("selectedBackgroundColor", selBg);
+            // Thimsy's game list (owner, 2027-01-01): on the Background Colour background, text is
+            // white on a dark colour and black on a light one; the selected row is the Colour
+            // highlight with whichever of white/black reads on it.
+            if (gamelist && mEsdeDocKey.set == nanoesdeplatforms::kTilesSet) {
+                float bg[3] = {0.0f, 0.0f, 0.0f};
+                minimaSolidBg(&bg[0], &bg[1], &bg[2]);
+                const float v = nanoesdeplatforms::darkTextOn(bg[0], bg[1], bg[2]) ? 0.0f : 1.0f;
+                primC[0] = primC[1] = primC[2] = v;
+                float hi[3]; minimaAccent(hi[0], hi[1], hi[2]);
+                selBg[0] = hi[0]; selBg[1] = hi[1]; selBg[2] = hi[2]; selBg[3] = 1.0f;
+                hasSelBg = true;
+                const float sv = nanoesdeplatforms::darkTextOn(hi[0], hi[1], hi[2]) ? 0.0f : 1.0f;
+                selC[0] = selC[1] = selC[2] = sv; selC[3] = 1.0f;
+            }
             // ES-DE selectedBackgroundMargins default to {0,0} (no invented pad) so the plate hugs
             // the text; a positive x margin would push the plate left of the row and its rounded
             // corner would be clipped by the row scissor.
@@ -4745,9 +4759,10 @@ void NanoMenu::renderEsde() {
         if (t == "image") {
             float x, y, w, h; rectOf(e, x, y, w, h);
             float c[4]; colorOf(e, "color", 1, 1, 1, 1, c);
-            if (nanoesdeplatforms::backgroundElement(mEsdeDocKey.set, gamelist, e->name) &&
+            if ((nanoesdeplatforms::backgroundElement(mEsdeDocKey.set, gamelist, e->name) ||
+                 nanoesdeplatforms::gamelistBackgroundElement(mEsdeDocKey.set, gamelist, e->name)) &&
                 !minimaSolidBg(&c[0], &c[1], &c[2]))
-                c[0] = c[1] = c[2] = 0.0f;   // Background Colour is Black: the page is black
+                c[0] = c[1] = c[2] = 0.0f;   // Background Colour is Black: the page/list is black
             // ES-DE rotates the element `rotation` degrees clockwise on screen about rotationOrigin
             // (default 0.5 0.5 = centre; GuiComponent::getTransform). drawIconTex rotates about the
             // quad centre, matching the default origin; themes use it for tilted frames/gradients
@@ -5129,15 +5144,11 @@ void NanoMenu::renderEsde() {
         } else if (t == "text" || t == "gamelistinfo") {
             float x, y, w, h; rectOf(e, x, y, w, h);
             float c[4]; colorOf(e, "color", 1, 1, 1, 1, c);
-            // Thimsy's platform selection text (owner, 2027-01-01): dark or white, whichever reads
-            // on the chosen Background Colour (black when it is Black/unset).
+            // Thimsy's platform banner text (owner, 2027-01-01): white always, on the transparent
+            // banner over the page (the Game Boy banner is the reference look).
             if (e->name == "system-name" &&
-                nanoesdeplatforms::tilesPlatforms(mEsdeDocKey.set, gamelist)) {
-                float bg[3] = {0.0f, 0.0f, 0.0f};
-                minimaSolidBg(&bg[0], &bg[1], &bg[2]);
-                const float v = nanoesdeplatforms::darkTextOn(bg[0], bg[1], bg[2]) ? 0.0f : 1.0f;
-                c[0] = c[1] = c[2] = v;
-            }
+                nanoesdeplatforms::tilesPlatforms(mEsdeDocKey.set, gamelist))
+                c[0] = c[1] = c[2] = 1.0f;
             // ES-DE TextComponent default fontSize is 0.045; the system-view game counter path keeps
             // its historical 0.035 default, so only branch the fallback for a fontPath-less gamelistinfo.
             float sc = fontPx(e, t == "gamelistinfo" ? 0.045f : 0.035f);
