@@ -81,6 +81,11 @@ if [ -n "$seed" ]; then
 	wait "$seed" || [ -n "$pending_close" ] ||
 		echo "start: PortMaster's settings or lists could not all be prepared" >&2
 fi
+# PortMaster in the chosen Background Colour and Colour (theme.py): the default theme's
+# layout with Thimsy's colours, remade each start. After the seed, whose settings it may
+# point at the theme; a failure only logs, and PortMaster starts as it would have.
+[ ! -f "$here/theme.py" ] || python3 -I -S "$here/theme.py" "$PM_CONTROL" "$PM_SHARE" ||
+	echo "start: PortMaster's Thimsy theme could not be made" >&2
 if [ -n "$pending_close" ]; then
 	# Closed before the GUI ever started: die by the signal that
 	# closed us, as an untrapped shell would have.

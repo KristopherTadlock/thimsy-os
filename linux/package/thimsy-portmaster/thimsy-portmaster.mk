@@ -103,7 +103,7 @@ THIMSY_PORTMASTER_LEAVE_OUT = \
 #                                            fonts, unpacked and compiled
 #                                            (unpack-code.py); two small programs
 #                                            in the release's tree start them
-# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port,gamelist-merge.py,ports-files.py,7zzs}
+# /usr/share/thimsy/portmaster/{portmaster-prepare,start,run-port,gamelist-merge.py,theme.py,ports-files.py,7zzs}
 # /usr/share/thimsy/portmaster/mod_Thimsy.txt
 #                                            Thimsy's platform file (MIT, this
 #                                            package's own): portmaster-prepare
@@ -164,7 +164,7 @@ define THIMSY_PORTMASTER_INSTALL_TARGET_CMDS
 	cp -r $(@D)/licenses $(TARGET_DIR)/usr/share/thimsy/portmaster/
 	$(INSTALL) -D -m 0644 $(TARGET_DIR)/usr/share/thimsy/portmaster/seed/ports/mrrescue/cover.png \
 		"$(TARGET_DIR)/usr/share/thimsy/pack-ins/ES-DE/downloaded_media/ports/covers/Mr. Rescue.png"
-	for f in portmaster-prepare start run-port gamelist-merge.py seed.py ports-files.py 7zzs; do \
+	for f in portmaster-prepare start run-port gamelist-merge.py seed.py theme.py ports-files.py 7zzs; do \
 		$(INSTALL) -D -m 0755 $(THIMSY_PORTMASTER_PKGDIR)/$$f \
 			$(TARGET_DIR)/usr/share/thimsy/portmaster/$$f || exit 1; \
 	done
