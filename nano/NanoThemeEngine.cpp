@@ -6215,9 +6215,15 @@ void NanoMenu::esdeHelpLayout(const std::vector<const nanoesde::Element*>& elems
         if (!e->getColor("textColor", b.textC)) { b.textC[0] = b.textC[1] = b.textC[2] = 0.47f; b.textC[3] = 1; }
         // Thimsy (owner, 2027-01-02): the button prompts invert against a bright Background
         // Colour, as the clock and the status icons already do; alpha is the theme's. This
-        // layout serves the platform view, the gamelist and the menu's help bar alike.
+        // layout serves the platform view, the gamelist and the menu's help bar alike. The
+        // platform/gamelist element has no plate, so the ink is minimaInk(); an element
+        // with a mostly opaque plate (the menu-scope one, 222222) keeps ink that reads on
+        // the plate instead of on the page behind it.
         if (mEsdeDocKey.set == nanoesdeplatforms::kTilesSet) {
-            const float ink = minimaInk();
+            float plate[4];
+            const float ink = (e->getColor("backgroundColor", plate) && plate[3] > 0.5f)
+                ? (nanoesdeplatforms::darkTextOn(plate[0], plate[1], plate[2]) ? 0.0f : 1.0f)
+                : minimaInk();
             b.iconC[0] = b.iconC[1] = b.iconC[2] = ink;
             b.textC[0] = b.textC[1] = b.textC[2] = ink;
         }
